@@ -18,6 +18,9 @@ from pathlib import Path
 from nexus_core.sandbox import FileChunk, FileEntry, SandboxError, SearchHit
 from . import paths
 
+
+_WINDOWS = os.name == 'nt'
+
 #: Largest file `read_file` and `edit_file` will load; larger files are searched or read with commands.
 MAX_READ_BYTES = 5_000_000
 #: Largest single write through `write_file`.
@@ -72,6 +75,22 @@ class HostFileStore:
         parent = Path(os.path.realpath(host.parent))
         if not any(parent == root.resolve() or root.resolve() in parent.parents for root in self.roots.values()):
             raise SandboxError('sandbox_path_invalid')
+        if _WINDOWS:
+            # Windows lacks openat/dir_fd. Local is explicitly trusted host execution;
+            # retain resolved-root validation and atomic replacement, without claiming
+            # the descriptor-anchored race protection of the Linux implementation.
+            import tempfile
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=parent, prefix='.write-', delete=False) as stream:
+                    temporary = Path(stream.name)
+                    stream.write(payload)
+                os.replace(temporary, host)
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+            self.mutation_epoch += 1
+            return
         with directory(parent) as descriptor:
             temporary = '.write-' + uuid.uuid4().hex
             handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,

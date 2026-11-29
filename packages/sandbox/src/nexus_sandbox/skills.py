@@ -3,7 +3,7 @@
 A skill is stored in the database; to run one of its scripts, its files are written to the session's ``skills``
 directory under a content-addressed name, ``<skill>@<first 12 hex of the content hash>``. The directory is mounted
 read-only into the sandbox (``/skills`` for docker and bwrap; the host path for the ``local`` profile, whose commands
-see host paths), so a command can read the skill but not change it, and a changed skill never overwrites the
+see host paths), so isolated commands can read the skill but not change it (local retains Worker permissions), and a changed skill never overwrites the
 copy a running script is using. Only skills the Run may use are projected, one at a time and on first use; other
 sessions, other spaces and unbound skills are never in the directory. The host never executes anything it wrote.
 """

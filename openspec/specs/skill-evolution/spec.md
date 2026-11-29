@@ -40,10 +40,10 @@
 
 ### R4 沙箱档位
 - 部署配置可定义多个命名档位，类型为 `local`、`docker`、`bwrap`；`default_profile` 默认为 `local`；档位只能由运维定义，智能体只能选择已定义的档位名，已发布的智能体版本固定其档位。
-- `local` 档位仅当 `allow_local` 开启且认证为开发模式时可用，否则可用性为 `sandbox_local_not_allowed`，沙箱工具组与技能脚本不出现；不因此启动失败。
+- `local` 档位仅当 `allow_local` 开启（生产同样允许，无需 bubblewrap 或隔离报告）时可用，否则可用性为 `sandbox_local_not_allowed`，沙箱工具组与技能脚本不出现；不因此启动失败。
 - 档位参数有明确默认值与校验；非法值只报键名；`docker` 的网络只接受 `none` 与 `bridge`；`docker` 的加固（只读根、`cap-drop ALL`、`no-new-privileges`、非 root）不可关闭；不支持向 `docker run` 透传任意参数；显式转发的环境变量名含敏感词时被拒绝。
 - 沙箱工具组与技能脚本的可用性、隔离验收及其报告均按智能体所选档位判定；报告指纹含档位参数。
-- 技能的 `execution`（`sandbox` 默认 / `local`）是声明而非权限：声明 `sandbox` 要求所选档位为 `docker` 或 `bwrap`（开发模式下 `local` 档位也满足）；声明 `local` 仅限内置来源、所选档位为 `local` 且 `allow_local_scripts` 开启；不满足时脚本不可用并说明原因，不回退；其他来源声明 `local` 在保存或发布时被拒绝。
+- 技能的 `execution`（`sandbox` 默认 / `local`）是声明而非权限：声明 `sandbox` 要求所选档位为 `docker` 或 `bwrap`（部署允许的 `local` 档位也满足）；声明 `local` 仅限内置来源、所选档位为 `local` 且 `allow_local_scripts` 开启；不满足时脚本不可用并说明原因，不回退；其他来源声明 `local` 在保存或发布时被拒绝。
 - 没有 `profiles` 时，旧的扁平 `[sandbox]` 键映射为名为 `default` 的档位，旧配置继续有效。
 - bwrap 档位的已知缺口（无进程数限制、无 CPU 配额、不支持后台命令）在配置说明与管理接口中如实标注。
 

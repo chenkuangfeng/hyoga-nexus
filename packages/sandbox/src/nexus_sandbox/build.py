@@ -7,7 +7,7 @@ that needs the network, so it runs in a temporary environment of the chosen prof
 - ``docker``: a throw-away container (label ``nexus.sandbox.build``) on the profile's ``install_network``; only the
   manifests (read-only) and the empty ``env`` directory (writable) are mounted;
 - ``bwrap``: a jail like a run-time one, with the network opened and ``env`` writable;
-- ``local``: host subprocesses (development only, no isolation).
+- ``local``: direct host subprocesses (including production), with independent dependency directories.
 
 The result is ``env/venv`` (Python) and/or ``env/node/node_modules``. Python scripts find it through a ``PATH`` prefix
 (``python3`` resolves to the venv's interpreter), Node scripts through ``NODE_PATH``. The build has a wall-clock limit,
@@ -22,9 +22,9 @@ import asyncio
 import hashlib
 import os
 import shutil
-import signal
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,6 +52,8 @@ def environment_fingerprint(settings: SandboxSettings) -> str:
     """What an environment depends on besides the skill: the image for docker, the host Python for bwrap and local."""
     if settings.backend == 'docker':
         material = f'docker\0{settings.image}'
+    elif settings.backend == 'local':
+        material = f'local\0{sys.executable}\0{sys.version}\0{sys.platform}'
     else:
         try:
             version = subprocess.run(['python3', '-c', 'import sys;print(sys.version)'], capture_output=True, text=True,
@@ -141,25 +143,19 @@ def _tail(text: str) -> str:
 
 async def _run(argv: list[str], *, timeout: float, cwd: Path | None = None, env: dict[str, str] | None = None,
                on_start: Callable[[int], None] | None = None) -> tuple[int | None, str]:
+    from .backends.local import kill_tree, process_options
     process = await asyncio.create_subprocess_exec(
         *argv, cwd=str(cwd) if cwd else None, env=env, stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, **process_options())
     if on_start:
         on_start(process.pid)
     try:
         out, _ = await asyncio.wait_for(process.communicate(), timeout)
     except asyncio.TimeoutError:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        await process.wait()
+        await kill_tree(process)
         return None, 'the build exceeded its time limit'
     except BaseException:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        await kill_tree(process)
         raise
     return process.returncode, out.decode('utf-8', 'replace')
 
@@ -176,13 +172,14 @@ async def build_environment(settings: SandboxSettings, staging: Path, files: dic
         return BuildResult(True)
     if settings.backend not in ('local', 'docker', 'bwrap'):
         return BuildResult(False, 'sandbox_build_unsupported', 'build the dependencies in the execution image')
+    staging = staging.resolve()
     inputs, env_dir = staging / 'in', staging / 'env'
     inputs.mkdir(parents=True, exist_ok=True)
     env_dir.mkdir(parents=True, exist_ok=True)
     for name in manifests:
         content = files[name]
         (inputs / name).write_bytes(content.encode('utf-8') if isinstance(content, str) else content)
-    if os.getuid() == 0 and settings.backend != 'local':
+    if settings.backend != 'local' and hasattr(os, 'getuid') and os.getuid() == 0:
         env_dir.chmod(0o777)  # the build runs as nobody; the server is root
     timeout = float(settings.build_timeout_seconds)
     if settings.backend == 'docker':
@@ -199,12 +196,54 @@ async def build_environment(settings: SandboxSettings, staging: Path, files: dic
         argv = bwrap_arguments(settings, env_dir, inputs, build_script(manifests, '/env', '/in'), bwrap_binary)
         code, output = await _run(argv, timeout=timeout, env={'PATH': '/usr/local/bin:/usr/bin:/bin'})
     else:
-        script = build_script(manifests, str(env_dir.resolve()), str(inputs.resolve()))
-        base = {'PATH': '/usr/local/bin:/usr/bin:/bin', 'HOME': str(staging.resolve()), 'PIP_CACHE_DIR': str(staging / 'cache'),
-                'npm_config_cache': str(staging / 'cache' / 'npm')}
+        from .settings import sandbox_local_allowed
+        from .backends.local import LocalExecutor
+        if not sandbox_local_allowed(settings):
+            return BuildResult(False, 'sandbox_local_not_allowed')
+        base = LocalExecutor({'/workspace': inputs, '/outputs': env_dir}, settings.env_passthrough).environment()
+        base.update(PIP_CACHE_DIR=str(staging / 'cache'), npm_config_cache=str(staging / 'cache' / 'npm'))
         base.update({key: os.environ[key] for key in ('PIP_INDEX_URL', 'PIP_FIND_LINKS', 'PIP_NO_INDEX',
-                                                      'PIP_EXTRA_INDEX_URL', 'PIP_TRUSTED_HOST') if key in os.environ})
-        code, output = await _run(['/bin/sh', '-c', script], timeout=timeout, cwd=inputs, env=base)
+                    'PIP_EXTRA_INDEX_URL', 'PIP_TRUSTED_HOST') if key in os.environ})
+        # Use argv instead of POSIX shell syntax; paths with spaces and Windows venv
+        # layouts must work identically. All steps share one wall-clock deadline.
+        deadline = time.monotonic() + timeout
+        commands: list[tuple[list[str], Path]] = []
+        python = env_dir / 'venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+        if PYTHON_MANIFEST in manifests:
+            commands.extend([([sys.executable, '-m', 'venv', str(env_dir / 'venv')], inputs),
+                ([str(python), '-m', 'pip', 'install', *_PIP.split(), '-r', str(inputs / PYTHON_MANIFEST)], inputs)])
+        node = env_dir / 'node'
+        if 'package.json' in manifests:
+            node.mkdir(exist_ok=True)
+            for name in NODE_MANIFESTS:
+                if name in manifests:
+                    shutil.copyfile(inputs / name, node / name)
+            # npm.cmd is a batch file on Windows; launch it explicitly via cmd.
+            npm = shutil.which('npm.cmd' if os.name == 'nt' else 'npm') or 'npm'
+            args = [npm, 'install', '--no-audit', '--no-fund', '--loglevel=error']
+            commands.append(([os.environ.get('COMSPEC', 'cmd.exe'), '/d', '/c', subprocess.list2cmdline(args)]
+                            if os.name == 'nt' else args, node))
+        code, output = 0, ''
+        for argv, directory in commands:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                code = None
+                break
+            code, chunk = await _run(argv, timeout=remaining, cwd=directory, env=base)
+            output = _tail(output + '\n' + chunk)
+            if code != 0:
+                break
+        if code == 0 and PYTHON_MANIFEST in manifests:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                code = None
+            else:
+                code, installed = await _run([str(python), '-m', 'pip', 'list', '--format=json'],
+                    timeout=remaining, cwd=inputs, env=base)
+                if code == 0:
+                    (env_dir / 'installed.json').write_text(installed, encoding='utf-8')
+                else:
+                    output = _tail(output + '\n' + installed)
     log = _tail(output)
     if code is None:
         return BuildResult(False, 'build_timeout', log or output)

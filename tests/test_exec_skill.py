@@ -1,6 +1,6 @@
 """`exec_skill` through the Run store and the real worker (openspec 2026-11-07-skill-evolution, S2).
 
-The sandbox is the `local` profile (bubblewrap isolated on Linux), which runs real processes; the worker,
+The sandbox is the `local` profile (direct Worker execution), which runs real processes; the worker,
 gateway, approval records and Run store are the real ones. These tests replace those of the retired
 `run_skill_script`: the same gates, events and audit, with scripts that need no declaration.
 """
@@ -123,7 +123,8 @@ def test_scripts_of_one_skill_hand_data_over_through_the_workspace(database, gat
     assert first.result.exit_code == 0 and second.result.stdout.strip() == 'from step one'
 
 
-def test_skill_data_persists_per_user_and_host_secrets_are_not_mounted(database, gate):
+def test_skill_data_persists_per_user_and_service_environment_is_not_inherited(database, gate, monkeypatch):
+    monkeypatch.setenv("SERVER_SECRET", "not-forwarded")
     _, _, context, task = _run_context(database)
     store = DurableRuntimeStore(database, context, 'script-worker', task)
     manager = SandboxManager(load_settings(gate))
@@ -131,11 +132,11 @@ def test_skill_data_persists_per_user_and_host_secrets_are_not_mounted(database,
     first = asyncio.run(store.exec_skill('greeter', 'scripts/data_write.py', [], None, 0, first_session))
     second_session = manager.session(str(context.tenant_id), 'another-session', user_id=str(context.principal_id))
     second = asyncio.run(store.exec_skill('greeter', 'scripts/data_read.py', [], None, 0, second_session))
-    guard = asyncio.run(second_session.exec('test -r /etc/shadow && echo host-readable || echo blocked',
+    guard = asyncio.run(second_session.exec('printf %s "$SERVER_SECRET"',
                                             cwd='/workspace', timeout_seconds=5))
-    assert first.result.exit_code == 0 and first.result.stdout.strip() == '/data/tmp'
+    assert first.result.exit_code == 0 and first.result.stdout.strip() == str(first_session.data_dir / 'tmp')
     assert second.result.stdout.strip() == 'persistent user data'
-    assert guard.stdout.strip() == 'blocked'
+    assert guard.stdout == ''
 
 
 @pytest.mark.parametrize('script', ['scripts/nope.py', '../scripts/go.py', '/etc/passwd', 'SKILL.md', 'refs/notes.md', 'scripts/perl.pl'])
@@ -263,7 +264,7 @@ def test_without_a_usable_sandbox_the_tool_is_not_offered_and_the_call_is_refuse
         asyncio.run(store.exec_skill('greeter', 'scripts/go.py', [], None, 0, None))
 
 
-def test_local_profile_is_available_in_production_after_isolation_acceptance(database, gate, monkeypatch):
+def test_local_profile_is_available_in_production_without_isolation_acceptance(database, gate, monkeypatch):
     monkeypatch.setattr('nexus_platform.configuration.auth_settings', lambda *a, **k: SimpleNamespace(mode='production'))
     _, _, context, _ = _run_context(database)
     assert 'exec_skill' in [name for name, _, _ in context.bindings]
@@ -388,7 +389,7 @@ def test_a_script_uses_the_dependencies_built_at_install_time(database, gate, mo
     done = asyncio.run(store.exec_skill('greeter', 'scripts/use.py', [], None, 0, session))
     assert done.refused == '' and done.result.exit_code == 0, done
     value, executable = done.result.stdout.split()
-    assert value == '42' and '/skill_envs/' in executable  # the environment's interpreter, not the host's
+    assert value == '42' and '/_skill_envs/local/' in executable  # the environment's interpreter, not the host's
     # Another profile without a built copy is refused with a hint rather than failing at import time.
     other = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id))
     other.envs_dir = tmp_path / 'nowhere'

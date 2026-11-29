@@ -27,3 +27,16 @@ Native Run 在模型调用前估算输入预算时，必须将 UTF-8 文本按 t
 创建草稿后，智能体应读取并在对话中展示 `SKILL.md` 正文，以供用户审阅。用户明确要求保存之前，不得调用 `skill_save`。用户要求保存时，仍须经过现有 `skill_save` 工具审批及私有技能扫描、版本和构建流程。草稿不可被 `load_skill` 使用，直至保存完成。
 
 若所需工具未绑定、用户作用域无权或执行过程失败，操作不得创建活动技能；前端不得以隐藏按钮替代服务端执行时授权。
+
+### MODIFIED Requirements
+
+#### Requirement: local 当前环境执行
+local MUST 在 Worker 当前环境直接执行，支持 Linux、Windows 和容器部署，不要求 bubblewrap、开发认证或隔离报告。部署许可、暂停、授权和审批 MUST 继续生效。bwrap MUST 保持独立隔离执行。local MUST 如实展示不提供网络和资源隔离，技能参数 MUST 以 argv 传递。
+
+##### Scenario: 无 bubblewrap 的生产 Worker
+- **WHEN** 生产 Worker 选择已启用且获准的 local 档位
+- **THEN** 可以直接执行命令、构建技能依赖和运行技能，不读取隔离验收作为准入条件
+
+##### Scenario: Windows Python 技能
+- **WHEN** Windows Worker 执行包含空格和 shell 特殊字符参数的 Python 技能
+- **THEN** 参数原样进入解释器，不要求 /bin/sh；超时和取消终止命令树

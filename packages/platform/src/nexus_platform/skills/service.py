@@ -560,7 +560,7 @@ def exec_skill_available(db: Session, policy_flag: bool, profile: str | None) ->
 
     The tool is not an arbitrary shell (a script of a bound skill, arguments not interpreted), so it does not wait for
     the agent to switch the whole `sandbox` group on; it does need a sandbox that passed acceptance, or a `local`
-    profile in development mode.
+    profile allowed by the deployment (including production).
     """
     if not policy_flag:
         return False

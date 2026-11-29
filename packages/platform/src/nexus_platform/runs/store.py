@@ -794,9 +794,17 @@ class DurableRuntimeStore:
         skill_dir = sandbox.project_skill(name, prepared.content_hash, prepared.files)
         command = build_command(prepared.script.interpreter, skill_dir, prepared.script.path, arguments, path_prefix)
         await self.emit('skill.script.started', detail)
-        result = await sandbox.exec(command, cwd='/workspace', env=sandbox.skill_environment(skill_dir, env_name), stdin=stdin,
-                                    timeout_seconds=timeout_seconds or settings.skill_timeout_seconds,
-                                    max_timeout=settings.skill_timeout_max_seconds)
+        if settings.backend == 'local' and callable(getattr(sandbox, 'exec_script', None)):
+            result = await sandbox.exec_script(prepared.script.interpreter,
+                f"{skill_dir.rstrip('/')}/{prepared.script.path}", arguments,
+                env=sandbox.skill_environment(skill_dir, env_name), stdin=stdin,
+                env_base=sandbox.env_path(env_name) if env_name else None,
+                timeout_seconds=timeout_seconds or settings.skill_timeout_seconds,
+                max_timeout=settings.skill_timeout_max_seconds)
+        else:
+            result = await sandbox.exec(command, cwd='/workspace', env=sandbox.skill_environment(skill_dir, env_name), stdin=stdin,
+                                        timeout_seconds=timeout_seconds or settings.skill_timeout_seconds,
+                                        max_timeout=settings.skill_timeout_max_seconds)
         summary = detail | {'exit_code': result.exit_code, 'timed_out': result.timed_out,
                             'duration_ms': result.duration_ms, 'stdout_truncated': result.stdout_truncated,
                             'stderr_truncated': result.stderr_truncated}

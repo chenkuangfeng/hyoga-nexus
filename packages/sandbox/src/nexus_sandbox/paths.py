@@ -1,4 +1,4 @@
-"""Virtual path handling: models name `/workspace/...` and `/outputs/...`; the host path stays hidden.
+"""Virtual path handling: models name `/workspace/...` and `/outputs/...`; file tools retain virtual paths; direct local commands use host paths.
 
 `resolve` maps a virtual path onto a host root and refuses anything that leaves it: `..`, NUL bytes,
 other roots, and symbolic links whose target lies outside the root (checked on the real path, so a link
@@ -14,6 +14,9 @@ from pathlib import Path
 from nexus_core.sandbox import SandboxError, VIRTUAL_ROOTS
 
 
+_WINDOWS = os.name == 'nt'
+
+
 def split(virtual: str) -> tuple[str, list[str]]:
     """Return (root, parts) for a virtual path, or raise `sandbox_path_invalid`."""
     if not isinstance(virtual, str) or not virtual or '\x00' in virtual or len(virtual) > 1024:
@@ -21,7 +24,7 @@ def split(virtual: str) -> tuple[str, list[str]]:
     if not virtual.startswith('/'):
         raise SandboxError('sandbox_path_invalid', 'paths must be absolute, for example /workspace/notes.txt')
     parts = [part for part in virtual.split('/') if part not in ('', '.')]
-    if '..' in parts:
+    if '..' in parts or (_WINDOWS and any('\\' in part or ':' in part for part in parts)):
         raise SandboxError('sandbox_path_invalid')
     root = '/' + parts[0] if parts else ''
     if root not in VIRTUAL_ROOTS:
@@ -73,6 +76,14 @@ def open_regular(host: Path, roots: dict[str, Path] | None = None) -> int:
         target != base.resolve() and base.resolve() in target.parents for base in roots.values()
     ):
         raise SandboxError('sandbox_path_invalid')
+    if _WINDOWS:
+        if target.is_symlink() or not target.is_file():
+            raise SandboxError('sandbox_path_invalid')
+        descriptor = os.open(target, os.O_RDONLY | getattr(os, 'O_BINARY', 0))
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            os.close(descriptor)
+            raise SandboxError('sandbox_path_invalid')
+        return descriptor
     with directory(target.parent) as parent:
         descriptor = os.open(target.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
     if not stat.S_ISREG(os.fstat(descriptor).st_mode):

@@ -109,14 +109,14 @@ def test_invalid_profiles_are_rejected_without_echoing_values(tmp_path, body):
         assert leaked not in str(error.value)
 
 
-def test_a_local_profile_requires_operator_switch_and_bubblewrap(monkeypatch):
+def test_a_local_profile_requires_only_operator_switch(monkeypatch):
     off, on = SandboxSettings(backend='local'), SandboxSettings(backend='local', allow_local=True)
     monkeypatch.setattr('nexus_sandbox.backends.bwrap.find_binary', lambda: '/usr/bin/bwrap')
     monkeypatch.setattr('nexus_sandbox.settings.os.sys.platform', 'linux')
     assert not sandbox_local_allowed(off)
     assert sandbox_local_allowed(on)
     monkeypatch.setattr('nexus_sandbox.settings.os.sys.platform', 'win32')
-    assert not sandbox_local_allowed(on)
+    assert sandbox_local_allowed(on)
 
 
 # ------------------------------------------------------------------ parameters reach the backends
@@ -196,8 +196,9 @@ def test_gating_follows_the_agents_profile(db, monkeypatch, tmp_path):
     assert tool_gates.deployment_gate_facts(db, '').sandbox_accepted is False                # the empty name is the default: docker
 
 
-def test_a_local_profile_is_available_in_production_after_isolation_acceptance(db, monkeypatch, tmp_path):
+def test_a_local_profile_is_available_in_production_without_isolation_acceptance(db, monkeypatch, tmp_path):
     _facts(monkeypatch, tmp_path, FULL, mode='production')
+    monkeypatch.setattr(acceptance, 'passed', lambda *a, **k: (_ for _ in ()).throw(AssertionError('local must not read acceptance')))
     facts = tool_gates.deployment_gate_facts(db, 'local')
     assert facts.sandbox_accepted
     assert 'sandbox' not in hidden_groups(facts, {'sandbox': True})
@@ -245,7 +246,7 @@ def _exec_tool(monkeypatch, tmp_path, body):
     ('[sandbox.profiles.d]\ntype = "docker"\n[sandbox.profiles.b]\ntype = "bwrap"', 'write', 135),
     ('[sandbox.profiles.d]\ntype = "docker"\n[sandbox.profiles.b]\ntype = "bwrap"\nnetwork = "bridge"', 'destructive', 135),
     ('[sandbox.profiles.d]\ntype = "docker"\nnetwork = "bridge"\nexec_timeout_max_seconds = 300', 'destructive', 315),
-    ('[sandbox.profiles.l]\ntype = "local"\nexec_timeout_max_seconds = 30', 'write', 45),   # local is not counted as a network
+    ('[sandbox.profiles.l]\ntype = "local"\nexec_timeout_max_seconds = 30', 'write', 45),   # local retains the existing deployment trust policy
     ('[sandbox]\nnetwork = "bridge"', 'destructive', 135),                                 # the older flat layout
     ('[sandbox]\nexec_timeout_max_seconds = 60', 'write', 75),
     ('[sandbox\nbroken', 'destructive', 135),                                              # unreadable: the cautious answer

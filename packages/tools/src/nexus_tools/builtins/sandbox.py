@@ -61,8 +61,8 @@ def _exec_settings() -> tuple[float, bool]:
 
     The tool definitions are shared by the whole process while an agent picks its own profile, so the answer has to
     hold for every profile: the risk is `destructive` as soon as one docker or bwrap profile has a network, and the
-    timeout covers the largest `exec_timeout_max_seconds`. A `local` profile is development-only and is not counted
-    as opening the network. Both the profile layout and the older flat keys are read; an unreadable section counts as
+    timeout covers the largest `exec_timeout_max_seconds`. Local follows the deployment trust decision and retains its existing tool-access policy;
+    only isolating profiles participate in this network-risk classification. Both the profile layout and the older flat keys are read; an unreadable section counts as
     open, which is the cautious answer.
     """
     try:

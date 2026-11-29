@@ -17,6 +17,7 @@ from pathlib import Path
 from .backends.docker import DockerBackend, DockerExecutor, container_name
 from .backends.bwrap import BwrapBackend, BwrapExecutor
 from .backends.remote import RemoteExecutor
+from .backends.local import LocalExecutor
 from .files import HostFileStore
 from . import leases
 from .session import SandboxSession
@@ -59,6 +60,17 @@ class _TouchingExecutor:
         finally:
             self._touch()
 
+    async def run_script(self, *args, **kwargs):
+        """Apply the same user-data serialization to direct local skill execution."""
+        self._touch()
+        try:
+            if self._data_lock is not None:
+                async with leases.hold(*self._data_lock):
+                    return await self._inner.run_script(*args, **kwargs)
+            return await self._inner.run_script(*args, **kwargs)
+        finally:
+            self._touch()
+
     def __getattr__(self, name):
         return getattr(self._inner, name)
 
@@ -69,7 +81,7 @@ class SandboxManager:
     def __init__(self, settings: SandboxSettings, *, docker: DockerBackend | None = None):
         self.settings = settings
         self.docker = docker or (DockerBackend(settings) if settings.backend == 'docker' else None)
-        self.bwrap = BwrapBackend(settings) if settings.backend in ('bwrap', 'local') else None
+        self.bwrap = BwrapBackend(settings) if settings.backend == 'bwrap' else None
         self._last_used: dict[str, float] = {}
         self._executors: dict[str, object] = {}
 
@@ -105,7 +117,7 @@ class SandboxManager:
                     raise SandboxError('sandbox_workspace_invalid') from None
                 if not stat.S_ISDIR(mode):
                     raise SandboxError('sandbox_workspace_invalid')
-            if sys.platform.startswith('linux') and os.getuid() == 0:
+            if self.settings.backend != 'local' and sys.platform.startswith('linux') and os.getuid() == 0:
                 # Bwrap drops root before the script starts. Give the isolated execution uid access to this
                 # one mounted user directory; the jail does not expose another user's directory.
                 for directory in (data, temporary):
@@ -127,14 +139,10 @@ class SandboxManager:
         elif self.settings.backend == 'bwrap':
             executor = BwrapExecutor(self.bwrap, workspace, outputs, skills, envs, data)
         elif self.settings.backend == 'local':
-            # Production local is a host-local workspace behind the same per-command jail as bwrap.
-            # It must never silently fall back to the unrestricted LocalExecutor.
-            from .backends.bwrap import find_binary
-            if self.bwrap is None:
-                self.bwrap = BwrapBackend(self.settings)
-            if find_binary(self.bwrap.binary) is None or not sys.platform.startswith('linux'):
-                raise SandboxError('sandbox_local_isolation_unavailable')
-            executor = BwrapExecutor(self.bwrap, workspace, outputs, skills, envs, data)
+            from .settings import sandbox_local_allowed
+            if not sandbox_local_allowed(self.settings):
+                raise SandboxError('sandbox_local_not_allowed')
+            executor = LocalExecutor(files.roots, self.settings.env_passthrough, skills, envs, data)
         else:
             executor = RemoteExecutor(self.settings, str(tenant_id), str(session_id))
         self._last_used[key] = time.monotonic()

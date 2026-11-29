@@ -94,11 +94,10 @@ def test_user_data_is_persistent_and_exposed_only_at_the_data_mount(tmp_path):
     assert first.data_dir == second.data_dir
     assert (first.data_dir / 'tmp').is_dir()
     env = first.skill_environment('/skills/hello@hash')
-    assert env['NEXUS_DATA_DIR'] == '/data' and env['TMPDIR'] == '/data/tmp'
-    args = manager.bwrap.jail_arguments(first.files.roots['/workspace'], first.files.roots['/outputs'], '/workspace', 'true',
-                                        skills=first.skills_dir, data=first.data_dir)
-    assert [str(first.data_dir.resolve()), '/data'] == args[args.index('--bind', args.index('/outputs')) + 1:
-                                                                args.index('--bind', args.index('/outputs')) + 3]
+    assert env['NEXUS_DATA_DIR'] == str(first.data_dir.resolve())
+    assert env['TMPDIR'] == str(first.data_dir.resolve()) + '/tmp'
+    assert manager.bwrap is None
+
 
 
 # ------------------------------------------------------------------ the session
@@ -107,9 +106,9 @@ def test_the_session_projects_a_hashed_skill_into_the_jail_visible_read_only_roo
     session = local_session(tmp_path)
     directory = session.project_skill('report-writer', HASH, {'SKILL.md': 'body', 'scripts/hello.sh': 'echo hi'})
     assert directory.endswith('/skills/report-writer@' + 'a' * 12)
-    assert directory.startswith('/skills/')
+    assert directory.startswith(str(session.skills_dir.resolve()))
     env = session.skill_environment(directory)
-    assert env['NEXUS_SKILL_DIR'] == directory and env['NEXUS_SKILL_OUTPUT_DIR'] == '/outputs'
+    assert env['NEXUS_SKILL_DIR'] == directory and env['NEXUS_SKILL_OUTPUT_DIR'] == str(session.files.roots['/outputs'].resolve())
     result = run(session.exec('sh "$NEXUS_SKILL_DIR/scripts/hello.sh"', cwd='/workspace', timeout_seconds=5, env=env))
     assert (result.exit_code, result.stdout.strip()) == (0, 'hi')
 

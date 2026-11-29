@@ -1,6 +1,7 @@
 """Administrative sandbox profile policy and redacted acceptance diagnostics."""
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from uuid import UUID
 
@@ -84,7 +85,7 @@ def _detail(db: Session, user: UserRecord, config: SandboxConfig, settings: Sand
         'remote_profile': settings.remote_profile or None,
         'workspace_quota_mb': settings.workspace_quota_mb,
         'limits': resource_limits,
-        'background': settings.backend in ('local', 'docker'),
+        'background': settings.backend == 'docker' or (settings.backend == 'local' and os.name != 'nt'),
         'build': settings.backend in ('local', 'bwrap', 'docker'),
         'connection': settings.remote_capabilities or None,
         'hard_disk_quota': bool(settings.quota_mount),

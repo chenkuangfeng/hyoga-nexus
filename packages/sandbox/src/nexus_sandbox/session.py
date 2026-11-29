@@ -75,6 +75,20 @@ class SandboxSession:
         return await self.executor.run(command, cwd=cwd, timeout_seconds=timeout, output_limit=self.output_limit,
                                        env=env or None, stdin=stdin)
 
+    async def exec_script(self, interpreter: str, script: str, args: list[str], *,
+                          env: dict[str, str], stdin: str | None, timeout_seconds: float,
+                          max_timeout: float, env_base: str | None = None) -> ExecResult:
+        """Run a prepared local skill via argv; callers validate its version and arguments.
+
+        This trusted entry retains stdin bounds and the skill timeout ceiling, without
+        encoding arguments into a platform-dependent shell command.
+        """
+        if stdin is not None and (not isinstance(stdin, str) or len(stdin.encode('utf-8')) > MAX_STDIN_BYTES):
+            raise SandboxError('sandbox_stdin_too_large')
+        return await self.executor.run_script(interpreter, script, args, env_base=env_base,
+            cwd='/workspace', env=env, stdin=stdin, output_limit=self.output_limit,
+            timeout_seconds=min(timeout_seconds, max_timeout))
+
     # ------------------------------------------------------------------ skills
 
     def project_skill(self, name: str, content_hash: str, files: dict[str, str | bytes]) -> str:

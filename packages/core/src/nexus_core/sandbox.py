@@ -1,8 +1,9 @@
 """Vendor-neutral sandbox contracts (openspec 2026-11-07-tool-expansion, section 3).
 
 The tools package depends only on core, so the session surface the sandbox tools call lives here; the
-`nexus_sandbox` package implements it. Models see virtual paths (`/workspace`, `/outputs`) only; host paths
-never cross this boundary. Every failure is a `SandboxError` whose `code` is stable and safe to show.
+`nexus_sandbox` package implements it. File tools use virtual paths (`/workspace`, `/outputs`);
+explicit local execution may expose host paths. Every failure is a `SandboxError` whose
+`code` is stable and safe to show.
 """
 from __future__ import annotations
 
@@ -97,6 +98,11 @@ class SandboxSessionPort(Protocol):
     async def exec(self, command: str, *, cwd: str, timeout_seconds: float,
                    env: dict[str, str] | None = None, stdin: str | None = None,
                    max_timeout: float | None = None) -> ExecResult: ...
+    async def exec_script(self, interpreter: str, script: str, args: list[str], *,
+                          env: dict[str, str], stdin: str | None, timeout_seconds: float,
+                          max_timeout: float, env_base: str | None = None) -> ExecResult:
+        """Trusted local skill entry: prepared script path and validated argv, without shell quoting."""
+        ...
     def project_skill(self, name: str, content_hash: str, files: dict[str, str | bytes]) -> str: ...
     def skill_environment(self, skill_dir: str, env_name: str | None = None) -> dict[str, str]: ...
     def env_path(self, env_name: str) -> str | None: ...

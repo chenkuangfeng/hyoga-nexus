@@ -22,3 +22,5 @@ worker 启动时通过 platform 配置模块自动读取 `configs/nexus.toml`，
 内置处理器仍进程级共享，`ToolRegistry.fork()` 为每个 Run 创建独立注册映射，MCP 注册不修改共享 builtin 表；发给模型的 schema 深拷贝。初始目录授权支持一次批量操作，调用时再检查资源或 MCP 当前状态。MCP 使用服务绑定和当前 schema/风险指纹授权，不伪造普通工具 ResourceBindingRecord ID。
 
 可信应用可通过 `execute_native(..., context_providers=registrations)`（同步 `run_once` 或 `run_async.execution_options` 同样支持）传入 ProviderRegistration。注册时明确 name、generation、lifetime、大小、超时与 system_allowed；会话/Run 资料按来源校验后复用，step 资料随模型 step 生成。应用停用实现时从组合入口移除该注册并调用 `unregister_plugin_generation`，其旧来源在下一请求失效；重新部署的 generation 必须显式一致才能复用。该入口不接受模型参数、上传路径或任意第三方代码。
+
+local 执行档位使用 Worker 当前操作系统环境直接执行，支持 Linux、Windows 与容器部署，不要求 bubblewrap 或隔离报告。部署许可、暂停、工具授权和审批仍有效；Python 技能使用 argv 与 Worker/技能 venv 解释器。Windows 当前不提供后台作业，管理端据实际平台返回能力。

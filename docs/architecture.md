@@ -63,7 +63,7 @@
 | `mcp` | MCP 客户端、服务端、按工具暴露 | 不默认开放整个服务 |
 | `memory` | 记忆规则：草稿审核、版本、归档、有界索引；经存储端口访问数据 | 只依赖 core，不导入数据库或平台包；写入带来源与作用域 |
 | `knowledge` | 文档、解析、分块、索引、检索、引用 | 全 Python；不与记忆或结构化行情数据混用 |
-| `sandbox` | 执行后端接缝、工作区、租约、产物 | `local` 在 Linux 上经 bubblewrap 隔离验收后可用于生产 |
+| `sandbox` | 执行后端接缝、工作区、租约、产物 | `local` 在 Worker 当前环境直接执行，可用于生产；隔离由独立后端或部署提供 |
 | `connectors` | 渠道消息标准化与投递 | 不复制智能体循环 |
 | `guanlan` | 股票数据、研究、回测、领域工具 | 通过公共协议注册工具和技能 |
 
@@ -201,7 +201,7 @@ RunOrchestrator     生命周期、取消、预算、事件持久化、租约检
 - **注册**：按名称与版本登记。处理器必须可协作取消；阻塞或资源密集的函数需要独立执行器或隔离后端。
 - **ToolGateway（单调守卫）**：每次调用依次经过 schema 校验、当前授权查询（查数据库，不读快照）、风险分级、审批（如需）、执行、结果投影、审计。守卫只能收紧权限；模型不能通过参数选择主体、空间或 Run。
 - **结果投影与 Spill**：工具作者提供公开结果投影。未绑定 `read_tool_output` 时，结果最多 4000 字符进入模型与事件并截断。绑定后，超过 `tool_output_inline_limit` 的公开结果写入 Run 级 `tool_outputs` 表，模型只看到预览与句柄；`read_tool_output` 按句柄与 offset 分页读取，只能读取同一 Run 的输出，每次读取写入审计。引擎在视图层裁剪更早的工具结果（只改模型视图，不改源消息）。截断与外置必须显式标注。
-- **内置工具**：平台类（知识检索、记忆读取、检查点、待办、询问用户）；领域类（观澜，由领域包注册）；受控执行类（代码、文件、Web），仅在沙箱后端通过验收后开放（见 2.9）。
+- **内置工具**：平台类（知识检索、记忆读取、检查点、待办、询问用户）；领域类（观澜，由领域包注册）；受控执行类（代码、文件、Web），按部署可用性开放（隔离后端要求验收，local 要求部署许可）（见 2.9）。
 - **工具分组与门控**（提案 `openspec/changes/2026-11-07-tool-expansion`，实施中，设计见 `packages/tools/docs/design.md`）：每个工具声明 `group`；工具组出现在 Run 里需要两层同时满足——部署侧可用（沙箱通过验收、`[web].enabled`、绑定了 Wiki 库……）与智能体开关（`tool_groups_enabled`，高影响组默认关闭）。门控只收紧，授权、访问级别、守卫、审批照常。调度按调用声明 `parallel` / `exclusive` / `serial(key)`；可能进入审批的调用一律独占。绑定工具的 schema 过大时，MCP 等可延迟工具改经 `tool_search` / `tool_describe` / `tool_call`，Run 内工具块不变。
 - **协作与定时**：`delegate_task` 在进程内嵌套一个 Run，工具集是父级的子集且不含 `collab`，需审批的操作被拒绝，用掉的 token 计入父级；`cronjob_*` 创建的任务以所有者身份在固定智能体版本上无人值守运行，没有提问与审批，每人最多 10 个活动任务，最短间隔 15 分钟。
 - **定时任务的管理界面**：`/api/v1/tenants/{id}/schedules` 提供列表、创建（选一个已发布智能体，固定其当前已发布版本，创建后不能换）、详情、修改（名称、提示词、规则、时区）、暂停 / 恢复 / 删除、立即运行（不改下次触发，60 秒内限一次）、任务会话的运行记录与触发预览；规则仍只有每 N 分钟、每天、每周一天。默认只管理本人的任务，空间 owner / admin 可用 `scope=all` 查看全部并暂停他人的任务，不能改内容、恢复、删除或运行。前端 `/platform/automations` 复用 WeKnora 自动化页，经 `nexusAutomationAdapter` 把 Nexus 任务转成其数据形状：触发器只接受与三种规则一一对应的 cron 形式（`@every Nm`、`M H * * *`、`M H * * D`），其余调度类型、重叠与漏触发策略、授权、通知在界面标「待实现」。
@@ -290,14 +290,14 @@ RunOrchestrator     生命周期、取消、预算、事件持久化、租约检
 
 借鉴：DeerFlow `sandbox/`（lease 租约、虚拟路径、原子写入、文件锁）；Hermes `tools/environments/`（多后端）；DeepSeek Harness（接缝）；FastGPT `agent-sandbox`（容器镜像，仅参考）；Octop `infra/backend/`（工作区后端可插拔：本地、Docker、PostgreSQL、对象存储，与控制面数据库分离）；octop-harness（`backends/docker_sandbox.py`、`backends/bwrap_shell.py` 目录隔离、`backends/local_shell.py` 虚拟路径转换、`backends/composite.py`、`backends/probe.py` 写读删连通探测、`security/ssrf.py` 出站请求 SSRF 防护）；octop-browser（`cdp/` 纯 asyncio CDP 客户端与进程管理、`dom/builder.py` 面向模型的分层 DOM、`profile.py` 会话持久化、`idle.py` 空闲回收、`mcp_server.py` 以 MCP 暴露浏览器操作）。
 
-- **接缝**：`CommandExecutorPort`（命令执行）与 `FileStorePort`（文件读写与产物）。后端包括 `local`（Worker 本机 bubblewrap jail）、`bwrap`、`docker`、`ssh`（可信部署）与 `managed`（HTTPS 托管接口）。local 仍在 Worker 主机运行，但只挂载当前会话和当前用户数据，不提供无隔离宿主执行；必须显式启用并通过节点隔离验收。SSH 节点共用文件卷；HTTPS 网关与 worker 共用会话目录，云实例通过有界文件 API 同步当前会话，隔离由执行节点提供。
+- **接缝**：`CommandExecutorPort`（命令执行）与 `FileStorePort`（文件读写与产物）。后端包括 `local`（Worker 当前环境直接执行）、`bwrap`、`docker`、`ssh`（可信部署）与 `managed`（HTTPS 托管接口）。local 在 Worker 当前 Linux、Windows 或 Docker 环境以服务账号直接执行，可用于生产，由部署 allow_local 与暂停/授权控制，不要求 bubblewrap 或隔离报告。SSH 节点共用文件卷；HTTPS 网关与 worker 共用会话目录，云实例通过有界文件 API 同步当前会话，隔离由执行节点提供。
 - **用户数据与技能缓存**：技能正文、脚本、版本和授权仍由数据库作为事实源；Worker 按 Run 当前授权把版本投射到 `<workspace_root>/<tenant>/users/<user>/skills/` 的哈希目录，执行时只读。用户持久数据位于同根 `data/`，临时文件位于 `data/tmp/`，供该用户的技能共享；多 Worker 部署需把该 workspace 根挂载为共享持久卷。私有技能草稿的 workspace 镜像可重建，显式保存仍经数据库扫描、版本及审批流程。
 - **租约**：执行方持有租约，到期或任务结束后回收；超时与取消释放租约。
 - **虚拟路径**：模型看到 `/workspace`、`/outputs` 等虚拟路径，宿主路径由后端映射，不泄露宿主结构。
 - **文件写入**：临时文件加原子替换；不对并发写入做仲裁。
 - **产物**：Run 结束时（不论成功、失败或取消）worker 把 `/outputs` 下的普通文件复制到 `<[sandbox].workspace_root>/_artifacts/<tenant>/<artifact>` 并写入 `artifacts` 表（关联会话、Run 与发起人，记 `sha256`、大小、类型）；符号链接跳过，同会话同路径内容未变不重复登记，单文件 50 MB、每 Run 50 个且 200 MB、每空间 2 GB，超出的跳过并写入 `artifacts.registered` 事件的 `skipped`。接口 `/api/v1/tenants/{id}/artifacts`（列表、详情、下载、删除）：会话所有者看自己会话的，空间 owner / admin 看全空间的，其他人一律不存在；下载以附件、`application/octet-stream` 与 `nosniff` 返回并写审计，登记、下载、删除均有审计。列表支持 `q`（名称）、`extensions`、`latest`（每个文件只取最新版本并带 `version_count`）、`session_id`、`run_id` 并返回 `total`；`DELETE ?all_versions=true` 连同同会话同路径的所有版本一起删。前端 `/platform/artifacts` 复用 WeKnora 的产物库页面，经 `nexusArtifactAdapter` 适配：按产物 id 下载与预览，删除即删全部版本。聊天页在打开会话和每次 Run 结束后读取该会话的产物，按 `run_id` 在对应回复下显示「本次生成的文件」卡片（可预览的类型在抽屉里预览，其余仅下载，超过 4 个折叠）。API 与 worker 需共享该目录（单机或共享卷部署）。
 - **实现状态**（提案 `2026-11-07-tool-expansion`，进行中）：`docker` 后端、文件存储、租约、验收与六个 `sandbox_*` 工具已实现，单元测试覆盖；**真实 Docker 守护进程上的验收尚未运行**，对应 Docker 档位在验收之前不可用。企业管理端可查看档位验收，企业 owner/admin 与平台管理员可暂停档位及调整超时。SSH 与 HTTPS 网关支持前台任务，供应商实例使用独立文件根和有界输出采集，网关持久记录实例并恢复回收。企业 owner/admin 与平台管理员可配置加密供应商凭据、绑定连接策略并重试回收。bwrap 可选 cgroup v2 限额，Docker/bwrap 可选 XFS 项目配额。远程后台作业和跨 Run 结果回投未实现；产物登记、下载接口与产物库页面已实现（页面未在浏览器验证）。
-- **门禁**：只有通过隔离验收的后端才能注册任意代码、shell、文件写入工具。验收项：CPU、内存、时间、输出大小限制；网络隔离；用户隔离；清理；崩溃后残留检查。local 必须在 Linux 安装 bubblewrap，不能满足隔离或验收时 fail closed；Windows 原生 local 不开放生产执行。未通过时工具不出现在工具列表中，而不是返回错误。
+- **门禁**：只有通过隔离验收的后端才能注册任意代码、shell、文件写入工具。验收项：CPU、内存、时间、输出大小限制；网络隔离；用户隔离；清理；崩溃后残留检查。local 为直接执行例外，只要求部署允许，不声明文件系统、网络与资源隔离；Windows 支持前台命令和技能。未通过时工具不出现在工具列表中，而不是返回错误。
 - **部署环境**：远程档位需要已配置的 Linux 执行节点和共享工作区，具体入口见 [沙箱使用说明](../packages/sandbox/README.md)。
 - **执行类工具约束**（提案 `2026-11-06-tool-call-hardening` 决定 3，随第 8 步实现）：工具可按参数声明能否并行（deepseek `isConcurrencySafe`）；同一路径的写入串行化（WeKnora `file_mutation_queue.go`）；shell 类工具必须经过参数守卫。
 

@@ -43,3 +43,9 @@ Hermes 的 `HERMES_WRITE_SAFE_ROOT` 仅限制专用文件写工具，官方安�
 - 工具绑定可能在会话创建后被管理员撤销；实际工具调用仍由 Run 执行授权复核，按钮可见性只是用户体验，不构成权限。
 - 长正文可能被工具结果投影截断；此时必须通过 `load_skill` / `read_skill_file` 的受控工具结果查看，不能声称用户已审阅未展示的内容。
 - 当前首期只支持会话内材料；本地目录、URL、上传文档和后台自动复盘不包含在本变更。
+
+## local 直接执行（2026-11-29 决定，取代上述 local 强制隔离方案）
+
+local 使用 LocalExecutor，Linux/Docker 调用 /bin/sh，Windows 调用 cmd.exe；技能使用参数数组直接调用解释器，避免将 POSIX 引号用于 Windows。默认继承宿主 PATH 和运行平台必要变量，其他环境变量仅显式转发。路径为当前执行环境真实路径，文件工具仍接受虚拟根。local 不承诺网络、CPU、内存、PID 隔离；由 Worker 部署环境控制。allow_local 与暂停及授权继续有效，不要求隔离报告。local 依赖在本机独立 venv/Node 目录构建，不经过 bwrap。保留 POSIX 后台作业，Windows 后台作业在本次实现中明确不支持，前台 Python/Node/shell 可用。
+
+参考源码：本地 octop-harness/backends/local_shell.py 的宿主执行与路径适配、Hermes tools/environments/local.py 的 Windows 分支。选择保留本项目 asyncio 有界输出与取消；技能直接 argv 执行避免 shell 重写歧义，环境继续采用显式白名单。文件与用户锁补充 Windows 分支，POSIX 描述符安全逻辑不变。真实 Windows 验证需在 Windows 节点执行，Linux 上的分支测试不替代真实节点验收。

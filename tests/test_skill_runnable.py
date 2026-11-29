@@ -83,7 +83,7 @@ def test_a_container_profile_needs_a_passed_isolation_check(database, space, mon
     assert _runs(database, space, 'docker')['scripted'] == {'ok': True, 'reason': ''}
 
 
-def test_a_local_profile_runs_scripts_in_production_after_isolation_acceptance(database, space, monkeypatch, tmp_path):
+def test_a_local_profile_runs_scripts_in_production_without_isolation_acceptance(database, space, monkeypatch, tmp_path):
     _deployment(monkeypatch, tmp_path, PROFILES)
     assert _runs(database, space, 'local')['scripted'] == {'ok': True, 'reason': ''}
     _deployment(monkeypatch, tmp_path, PROFILES, mode='production')

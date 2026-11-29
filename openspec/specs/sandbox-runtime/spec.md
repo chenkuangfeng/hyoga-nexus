@@ -4,7 +4,7 @@
 
 ### Requirement: 命名档位与执行授权
 
-部署 SHALL 提供 local、bwrap、Docker、SSH 和 HTTPS 托管执行档位。智能体通过档位名称选择执行环境。全局启用、档位状态、验收和工具授权 SHALL 共同决定执行工具是否可用。local SHALL 仅在开发认证和部署允许时启用。SSH SHALL 仅在部署显式授权可信执行且通过对应验收时启用。
+部署 SHALL 提供 local、bwrap、Docker、SSH 和 HTTPS 托管执行档位。智能体通过档位名称选择执行环境。全局启用、档位状态、验收和工具授权 SHALL 共同决定执行工具是否可用。local SHALL 在部署允许时于 Worker 当前 Linux、Windows 或容器环境直接执行，可用于生产，不要求 bubblewrap、开发认证或隔离报告。SSH SHALL 仅在部署显式授权可信执行且通过对应验收时启用。
 
 #### Scenario: 远程档位通过验收
 
@@ -67,7 +67,7 @@
 
 ### Requirement: 缺省本地引擎
 
-没有显式沙箱配置时，系统 SHALL 启用沙箱和本地执行许可，预置 docker/local 并默认选择 docker。显式关闭、档位覆盖和删除标记 SHALL 优先，Docker SHALL 继续要求验收，Local SHALL 继续要求开发认证，智能体工具组 SHALL 继续按原有授权开启。
+没有显式沙箱配置时，系统 SHALL 启用沙箱和本地执行许可，预置 docker/local 并默认选择 docker。显式关闭、档位覆盖和删除标记 SHALL 优先，Docker SHALL 继续要求验收，Local SHALL 仅要求部署许可并直接使用 Worker 环境，智能体工具组 SHALL 继续按原有授权开启。
 
 #### Scenario: 首次部署
 - **WHEN** 部署尚未配置沙箱
@@ -88,3 +88,11 @@
 #### Scenario: Windows API 保存
 - **WHEN** Windows 宿主的管理员保存合法配置
 - **THEN** 配置可持久化并重新读取，不因 POSIX 文件锁依赖失败
+
+### Requirement: local 平台能力
+
+local SHALL 使用 Worker 当前账号、网络和文件系统权限，Linux/容器调用 /bin/sh，Windows 调用 cmd.exe。技能参数 SHALL 直接通过 argv 传递，Python SHALL 使用 Worker 解释器或对应技能 venv。local SHALL 保留超时、取消、有界输出和文件工具路径/配额检查，不声明网络、CPU、内存、PID 隔离。local SHALL 拒绝隔离专属配置字段。Windows 后台任务 SHALL 明确返回不支持，不复用 POSIX setsid 协议。
+
+#### Scenario: Windows 前台技能
+- **WHEN** 已获授权的技能包含空格、引号和 shell 特殊字符参数
+- **THEN** Windows local 将参数原样传给解释器，且不依赖 /bin/sh 或 bubblewrap

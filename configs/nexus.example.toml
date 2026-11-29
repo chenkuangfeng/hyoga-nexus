@@ -131,13 +131,13 @@ index_concurrency = 1
 # docker, bwrap, ssh and managed profile, or --profile NAME) and have it pass, then switch the "sandbox" tool group on per agent.
 # A report is stored per profile under workspace_root and is valid only for the profile's type, image and limits.
 enabled = true
-# Profile used by agents that name none. "local" is for development only: it runs commands as the server user with NO
-# isolation and is usable only with allow_local = true AND the development auth mode. In production, point this at an
-# isolation profile (or name one per agent).
+# Profile used by agents that name none. local runs directly as the Worker account on Linux,
+# Windows or inside its deployment container, including production. No bubblewrap or acceptance
+# report is required for local; permissions and networking come from the Worker deployment.
 default_profile = "docker"
 workspace_root = "data/sandbox"
 allow_local = true
-# Lets builtin skills that declare `execution = "local"` run on a `local` profile. Development only.
+# Lets builtin skills that declare `execution = "local"` run on a `local` profile, including production.
 allow_local_scripts = false
 
 [sandbox.profiles.local]

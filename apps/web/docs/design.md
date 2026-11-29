@@ -332,3 +332,5 @@ useEditorPresentation 在 core 提供管理端注入的 modal/route/drawer 偏�
 ### Workspace 我的记忆分区
 
 `NexusMemorySettings.vue` 对照 WeKnora 固定版本 `e1f9a6166` 的 `frontend/src/views/settings/MemorySettings.vue` 列表工具栏、状态标签、记忆卡片和添加弹层；个人页不承载记忆策略配置，状态依次为生效中、待确认、自动提炼、归档。归档列表来自 owner-scoped `list_memory` 返回值；自动提炼复用主题跟踪数据。类别含事实、偏好、个人信息、长期关注、在办事项，旧 `memory` / `sop` / `profile` 数据继续兼容。智能体编辑器在模型配置之后提供独立记忆区；偏好和个人信息默认常驻，其他类别只通过主动召回或受授权的记忆工具加载。
+
+沙箱引擎 local 表单沿用 WeKnora `SandboxConfigEditorDrawer.vue` 的布局；local 表示 Worker 当前环境直接执行，隐藏不适用的网络、cgroup、CPU、内存和 PID 限额字段，保留超时、环境转发与依赖构建参数，不要求隔离验收或开发认证。

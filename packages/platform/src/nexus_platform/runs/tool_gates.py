@@ -22,10 +22,10 @@ from nexus_core.native import GROUP_IDS, group_enabled
 class GateFacts:
     """Deployment facts the availability checks read. Built once per process or request, never per tool call."""
     sandbox_enabled: bool = False
-    #: Latest isolation acceptance passed for the agent's sandbox profile.
+    #: Profile execution is permitted: isolation acceptance, or deployment consent for local.
     sandbox_accepted: bool = False
     #: Why an enabled sandbox is not usable when that is not simply "no accepted report": an unknown profile name or
-    #: a `local` profile without its Linux bubblewrap isolation prerequisites.
+    #: a local profile without operator permission.
     sandbox_reason: str = ''
     #: The operator enabled outbound web access (`[web].enabled`).
     web_enabled: bool = False
@@ -79,10 +79,7 @@ def profile_facts(db, config, settings, web_enabled: bool = False) -> GateFacts:
         if not allowed:
             return GateFacts(sandbox_enabled=True, sandbox_reason='sandbox_local_not_allowed',
                              web_enabled=web_enabled)
-        from nexus_platform.runs.sandbox_acceptance import DbReportStore
-        accepted = acceptance.passed(settings, DbReportStore(db))
-        return GateFacts(sandbox_enabled=True, sandbox_accepted=accepted,
-                         sandbox_reason='' if accepted else 'sandbox_not_accepted', web_enabled=web_enabled)
+        return GateFacts(sandbox_enabled=True, sandbox_accepted=True, web_enabled=web_enabled)
     if settings.backend == 'ssh' and not settings.trusted_ssh:
         return GateFacts(sandbox_enabled=True, sandbox_reason='sandbox_ssh_not_allowed', web_enabled=web_enabled)
     from nexus_platform.runs.sandbox_acceptance import DbReportStore
@@ -95,7 +92,7 @@ def deployment_gate_facts(db, profile: str | None = None) -> GateFacts:
 
     `profile` is the agent's `sandbox_profile`; empty or None takes the deployment's default profile. A stored
     isolation report counts only when it matches that profile's backend, image and limits. A `local` profile uses
-    bubblewrap on Linux and requires explicit `allow_local` plus a passed isolation acceptance. A broken `[sandbox]` section leaves the group
+    the Worker environment directly and requires `allow_local`; it needs no isolation report. A broken `[sandbox]` section leaves the group
     unavailable rather than failing the Run. `db` is read for the acceptance report only.
     """
     from nexus_core.deployment import DeploymentConfigError
