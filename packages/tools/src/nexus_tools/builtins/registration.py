@@ -18,16 +18,16 @@ from .todo import todo_tool
 from .web import web_tools
 
 # Keep a small ambient set for clarification, checkpoints, memory recall, skill discovery/
-# execution, the main knowledge search entry point, and everyday workspace operations.
+# execution, the main knowledge search entry point, and everyday workspace operations (pi-aligned).
 # Everything else remains bound and authorized, but its schema is offered through the
 # existing bridge when the combined estimate crosses the agent's threshold.
 _DEFERRABLE_BUILTINS = frozenset({
     'cronjob_list', 'cronjob_manage', 'delegate_task', 'document_outline', 'grep_chunks',
     'list_documents', 'propose_memory_draft', 'query_knowledge_graph', 'read_conversation',
-    'read_document', 'read_skill_file', 'sandbox_edit_file', 'sandbox_exec_async',
-    'sandbox_job_cancel', 'sandbox_job_wait', 'sandbox_search_files', 'search_conversations',
-    'skill_manage', 'skill_rollback', 'skill_save', 'start_long_term_update', 'vision_analyze',
-    'web_fetch', 'web_search',
+    'read_document', 'read_memory', 'read_skill_file', 'sandbox_exec_async',
+    'sandbox_job_cancel', 'sandbox_job_wait', 'sandbox_list_files', 'sandbox_search_files',
+    'search_conversations', 'skill_manage', 'skill_rollback', 'skill_save',
+    'start_long_term_update', 'vision_analyze', 'web_fetch', 'web_search',
 })
 
 

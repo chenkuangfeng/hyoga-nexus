@@ -54,12 +54,12 @@ def test_policy_accepts_switchable_groups_only():
 
 
 def test_high_impact_groups_default_to_off_and_old_versions_gain_nothing():
-    for group in ('sandbox', 'web', 'collab', 'schedule', 'media'):
+    for group in ('web', 'collab', 'schedule', 'media'):
         assert group_enabled({}, group) is False
         assert group_enabled(None, group) is False
-    for group in ('base', 'memory', 'knowledge', 'skills'):
+    for group in ('base', 'memory', 'knowledge', 'skills', 'sandbox'):
         assert group_enabled({}, group) is True
-    assert group_enabled({'sandbox': True}, 'sandbox') is True
+    assert group_enabled({'web': True}, 'web') is True
 
 
 # ------------------------------------------------------------ gates
@@ -77,8 +77,20 @@ def test_switch_cannot_open_an_unavailable_group_and_availability_cannot_open_a_
     assert 'sandbox' in hidden_groups(GateFacts(), on)
     ready = GateFacts(sandbox_enabled=True, sandbox_accepted=True)
     assert 'sandbox' not in hidden_groups(ready, on)
-    assert 'sandbox' in hidden_groups(ready, {})
+    assert 'sandbox' not in hidden_groups(ready, {})
     assert 'base' not in hidden_groups(GateFacts(), {})
+
+
+def test_pi_aligned_non_deferrable_tools():
+    """Verify that the 4 core workspace tools (bash, read, edit, write) are non-deferrable (pi alignment)."""
+    from nexus_tools.builtins.registration import builtins, _DEFERRABLE_BUILTINS
+    definitions = builtins().definitions()
+    non_deferrable = {t.name for t in definitions if t.name not in _DEFERRABLE_BUILTINS}
+    assert {'sandbox_exec', 'sandbox_read_file', 'sandbox_write_file', 'sandbox_edit_file'} <= non_deferrable
+    assert 'sandbox_list_files' in _DEFERRABLE_BUILTINS
+    assert 'read_memory' in _DEFERRABLE_BUILTINS
+    assert 'search_memory' in non_deferrable
+    assert len(non_deferrable) == 13
 
 
 # ------------------------------------------------------------ gateway
