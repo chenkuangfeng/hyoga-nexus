@@ -135,7 +135,8 @@ enabled = true
 # Windows or inside its deployment container, including production. No bubblewrap or acceptance
 # report is required for local; permissions and networking come from the Worker deployment.
 default_profile = "docker"
-workspace_root = "data/sandbox"
+# Shared workspace for local and isolated profiles. Existing explicit paths remain valid.
+workspace_root = "data/workspaces"
 allow_local = true
 # Lets builtin skills that declare `execution = "local"` run on a `local` profile, including production.
 allow_local_scripts = false

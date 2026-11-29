@@ -42,3 +42,7 @@
 ## 2026-11-29 用户确认：local 直接执行
 
 local 在 Worker 当前 Linux、Windows 或 Docker 容器环境以服务账号直接执行，可用于生产。取消强制 bubblewrap、开发认证与隔离验收要求，保留部署 allow_local、暂停、工具授权与审批。bwrap 保持独立隔离后端。
+
+## 公共工作区默认目录命名
+
+local 与隔离后端共用的工作区新部署默认改为 data/workspaces，避免 data/sandbox 暗示强制隔离。显式 workspace_root 原样保留；未配置且旧 data/sandbox 目录存在时沿用旧目录，不自动移动或复制已有数据。

@@ -96,3 +96,11 @@ local SHALL 使用 Worker 当前账号、网络和文件系统权限，Linux/容
 #### Scenario: Windows 前台技能
 - **WHEN** 已获授权的技能包含空格、引号和 shell 特殊字符参数
 - **THEN** Windows local 将参数原样传给解释器，且不依赖 /bin/sh 或 bubblewrap
+
+### Requirement: 公共工作区根目录命名
+
+新部署未配置 workspace_root 时 SHALL 使用 data/workspaces，所有执行后端共享同一根目录规则。显式配置 SHALL 优先；未配置且旧 data/sandbox 目录存在时 SHALL 沿用原目录，不自动移动、复制或切换数据。默认对象、配置加载与修订检测 SHALL 一致。
+
+#### Scenario: 已有旧目录
+- **WHEN** 未配置工作区且 data/sandbox 已存在
+- **THEN** API 和 Worker 继续使用原数据及注册文件，即使新目录同时存在

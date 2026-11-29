@@ -110,3 +110,7 @@ worker 以部署文件和注册文件的修改标识刷新配置。运行参数�
 ## local 跨平台执行
 
 local 以 Worker 账号直接运行，可以用于生产；Docker 内 Worker 的 local 即在该容器内执行。Linux 使用 /bin/sh，Windows 使用 cmd.exe；Python 技能直接 argv 调用 Worker Python 或技能 venv，避免 shell 参数转义。继承 PATH 和平台必需变量，其他环境变量显式转发。local 不声明网络/CPU/内存/PID 隔离，对应配置字段不适用。超时、取消、有界输出、用户数据锁和文件工具配额保留。Windows 锁使用 msvcrt，文件读写采用路径校验与原子替换，不声明 Linux 描述符竞态防护。后台任务仅 POSIX local 支持。详见 README 的配置和部署边界。
+
+## 公共工作区默认位置
+
+`workspace_root` 是所有执行后端共用的数据根，新部署默认 `data/workspaces`。默认 DTO、配置加载与修订检测统一调用 `default_workspace_root()`：显式路径优先；未配置且已有 `data/sandbox` 目录时沿用旧目录，否则采用新默认。即使两个目录并存，也不会自动放弃旧数据。选择过程不创建或移动目录；内部注册、验收、技能缓存与产物均跟随所选根。路径相对于进程工作目录解析。

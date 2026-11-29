@@ -17,6 +17,12 @@ local 保留超时、取消和有界输出。Linux/Docker 支持原有后台作�
 
 Native Run 会按当前用户 ID 在 `<workspace_root>/<tenant-id>/users/<user-id>/` 建立持久目录：`skills/` 保存从数据库按内容哈希投射的只读技能版本与可重建草稿镜像，`data/` 是该用户技能共享的数据区，`data/tmp/` 用作临时目录。多 Worker 部署必须将 `workspace_root` 配置为 API/worker 共享的持久卷；技能数据库仍是事实源，工作区缓存不代表授权。
 
+## 工作区根目录
+
+local 与 Docker/bwrap 等后端共用 `[sandbox].workspace_root`，新部署默认 `data/workspaces`，相对于 API/Worker 启动目录解析。会话文件放在 `<根>/<tenant>/<session>/workspace` 和 `outputs`，用户持久数据在 `<根>/<tenant>/users/<user>/data`。部署中建议显式填写所有进程可访问的绝对路径。
+
+显式配置的路径保持不变；未配置且已有 `data/sandbox` 目录时继续使用旧目录（即使 `data/workspaces` 同时存在），保留会话数据、技能环境、控制注册与产物位置，不自动搬迁。已有部署切换根目录前，应由运维迁移数据并同步 API/Worker 配置；不要直接用新样例覆盖原路径。配置节点 `[sandbox]` 和控制文件名保持兼容，不影响 local 的直接执行语义。
+
 ## 模块
 
 见 [设计](docs/design.md)。
@@ -72,6 +78,6 @@ Docker 命令、文件工具写入和供应商同步使用共享卷上的跨进�
 
 ## 控制台保存位置与反馈
 
-控制台新增、编辑、删除写入 `<workspace_root>/_sandbox_profiles.json`，默认路径为 `data/sandbox/_sandbox_profiles.json`，不修改 `configs/nexus.toml`。API 与 worker 必须读取同一共享目录。保存成功会重新读取目录并显示配置；保存配置不等于通过执行验收。编辑器固定底部显示未满足的保存条件及保存错误，输入不会因失败丢失；发生修订冲突时关闭编辑器并刷新列表后再提交。
+控制台新增、编辑、删除写入 `<workspace_root>/_sandbox_profiles.json`，新部署默认路径为 `data/workspaces/_sandbox_profiles.json`，不修改 `configs/nexus.toml`。API 与 worker 必须读取同一共享目录。保存成功会重新读取目录并显示配置；保存配置不等于通过执行验收。编辑器固定底部显示未满足的保存条件及保存错误，输入不会因失败丢失；发生修订冲突时关闭编辑器并刷新列表后再提交。
 
 配置保存支持 Windows API 宿主，使用 Windows 文件锁并在临时文件关闭后替换共享注册文件；无需安装 `fcntl`。配置使用 UTF-8，支持中文名称。执行节点仍须满足各后端的运行条件，配置保存兼容不等于 Windows 原生隔离验收通过。

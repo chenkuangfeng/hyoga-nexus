@@ -40,3 +40,16 @@ local MUST 在 Worker 当前环境直接执行，支持 Linux、Windows 和容�
 ##### Scenario: Windows Python 技能
 - **WHEN** Windows Worker 执行包含空格和 shell 特殊字符参数的 Python 技能
 - **THEN** 参数原样进入解释器，不要求 /bin/sh；超时和取消终止命令树
+
+### MODIFIED Requirements
+
+#### Requirement: 公共工作区默认位置
+工作区 MUST 与执行后端的隔离方式解耦，新部署未配置时 MUST 使用 data/workspaces。显式 workspace_root MUST 优先；未配置且旧 data/sandbox 目录存在时 MUST 沿用旧目录，MUST NOT 自动移动数据。加载与修订检测 MUST 选择同一目录。
+
+##### Scenario: 新部署
+- **WHEN** 未配置 workspace_root 且旧默认目录不存在
+- **THEN** local 与隔离档位使用 data/workspaces 根目录
+
+##### Scenario: 已有默认目录
+- **WHEN** 未配置 workspace_root 且 data/sandbox 已存在
+- **THEN** 继续使用原目录与控制注册，不自动创建或切换到另一目录

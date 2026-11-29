@@ -9,7 +9,7 @@ and the isolation acceptance need, so they work per profile without knowing abou
     [sandbox]
     enabled = false                  # the sandbox stays off until the operator turns it on
     default_profile = "local"        # used by agents that name no profile
-    workspace_root = "data/sandbox"
+    workspace_root = "data/workspaces"
     allow_local = false              # permit direct execution in the Worker environment, including production
     allow_local_scripts = false      # builtin skills declaring execution = "local" may run on a `local` profile
 
@@ -68,6 +68,20 @@ _TYPE_KEYS = {
 }
 
 
+DEFAULT_WORKSPACE_ROOT = 'data/workspaces'
+LEGACY_WORKSPACE_ROOT = 'data/sandbox'
+
+
+def default_workspace_root() -> str:
+    """Choose the shared workspace root without moving or creating deployment data.
+
+    Explicit configuration takes precedence at the call site. For an unspecified root,
+    existing legacy deployments keep their data and control registry; new deployments
+    use the backend-neutral directory name. Relative paths use the process cwd.
+    """
+    return LEGACY_WORKSPACE_ROOT if Path(LEGACY_WORKSPACE_ROOT).is_dir() else DEFAULT_WORKSPACE_ROOT
+
+
 @dataclass(frozen=True)
 class SandboxSettings:
     """One profile, resolved. `backend` is the profile's type (``docker`` / ``bwrap`` / ``local``)."""
@@ -90,7 +104,7 @@ class SandboxSettings:
     #: Timeouts of `exec_skill`: skill scripts are often slower than interactive commands.
     skill_timeout_seconds: int = 120
     skill_timeout_max_seconds: int = 600
-    workspace_root: str = 'data/sandbox'
+    workspace_root: str = field(default_factory=default_workspace_root)
     #: Wall-clock limit and size limit of building one skill's dependency environment.
     build_timeout_seconds: int = 600
     env_max_mb: int = 512
@@ -139,7 +153,7 @@ class SandboxConfig:
     enabled: bool = True
     default_profile: str = 'docker'
     registry_revision: int = 0
-    workspace_root: str = 'data/sandbox'
+    workspace_root: str = field(default_factory=default_workspace_root)
     allow_local: bool = True
     allow_local_scripts: bool = False
     profiles: dict[str, SandboxSettings] = field(default_factory=lambda: {
@@ -317,7 +331,7 @@ def load_config(path: Path | None = None, *, include_policies: bool = True) -> S
     values = section('sandbox', path)
     top = {
         'enabled': _pick(values, 'sandbox', 'enabled', bool, True),
-        'workspace_root': _pick(values, 'sandbox', 'workspace_root', str, 'data/sandbox', lambda v: bool(v.strip())),
+        'workspace_root': _pick(values, 'sandbox', 'workspace_root', str, default_workspace_root(), lambda v: bool(v.strip())),
         'allow_local': _pick(values, 'sandbox', 'allow_local', bool, True),
         'allow_local_scripts': _pick(values, 'sandbox', 'allow_local_scripts', bool, False),
     }
@@ -370,7 +384,7 @@ def configuration_revision() -> tuple:
     from nexus_core.deployment import config_path
     target = config_path()
     values = section('sandbox')
-    root = _pick(values, 'sandbox', 'workspace_root', str, 'data/sandbox', lambda value: bool(value.strip()))
+    root = _pick(values, 'sandbox', 'workspace_root', str, default_workspace_root(), lambda value: bool(value.strip()))
     registry = Path(root) / '_sandbox_profiles.json'
     def stamp(path):
         try:

@@ -49,3 +49,7 @@ Hermes 的 `HERMES_WRITE_SAFE_ROOT` 仅限制专用文件写工具，官方安�
 local 使用 LocalExecutor，Linux/Docker 调用 /bin/sh，Windows 调用 cmd.exe；技能使用参数数组直接调用解释器，避免将 POSIX 引号用于 Windows。默认继承宿主 PATH 和运行平台必要变量，其他环境变量仅显式转发。路径为当前执行环境真实路径，文件工具仍接受虚拟根。local 不承诺网络、CPU、内存、PID 隔离；由 Worker 部署环境控制。allow_local 与暂停及授权继续有效，不要求隔离报告。local 依赖在本机独立 venv/Node 目录构建，不经过 bwrap。保留 POSIX 后台作业，Windows 后台作业在本次实现中明确不支持，前台 Python/Node/shell 可用。
 
 参考源码：本地 octop-harness/backends/local_shell.py 的宿主执行与路径适配、Hermes tools/environments/local.py 的 Windows 分支。选择保留本项目 asyncio 有界输出与取消；技能直接 argv 执行避免 shell 重写歧义，环境继续采用显式白名单。文件与用户锁补充 Windows 分支，POSIX 描述符安全逻辑不变。真实 Windows 验证需在 Windows 节点执行，Linux 上的分支测试不替代真实节点验收。
+
+## 公共工作区根目录
+
+新增 default_workspace_root() 统一配置加载、默认 DTO 与 Worker 配置修订检测的路径选择。优先显式 workspace_root；未配置且 data/sandbox 为已有目录时继续使用旧目录（即使新目录同时存在，也不静默切换）；否则使用 data/workspaces。相对路径仍基于服务启动目录。控制注册、技能环境、验收和产物路径均跟随根目录，不重命名配置节点或内部控制文件。默认选择不创建、不迁移目录；运维要切换已有部署时显式配置新路径并安排数据迁移。参考 octop-harness local_shell.py 将宿主 root_dir 与执行后端解耦的方式，本项目保留原有租户/会话目录布局。
