@@ -6,21 +6,22 @@
 
 在 `nexus_tools.builtins.registration` 中维护的 `_DEFERRABLE_BUILTINS` 集合决定了渐进加载触发后哪些工具被折叠进 `tool_search`/`tool_describe`/`tool_call` 桥接，哪些工具直接作为首选暴露给大模型。
 
-调整前后对比：
+为实现每次请求模型仅携带 8 个工具的目标，将常驻工具收敛至最核心的 5 个基座工具（`ask_user` + pi 沙箱四大件），其余所有业务工具统一纳入 `_DEFERRABLE_BUILTINS` 延迟集：
 
-| 工具名称 | 调整前状态 | 调整后状态 | 调整理由 |
-| :--- | :--- | :--- | :--- |
-| `sandbox_edit_file` | Deferrable（延迟） | **Non-deferrable（常驻）** | 契合 `pi` 的 `edit` 理念，精准替换代码块，省 Token 且安全 |
-| `sandbox_list_files` | Non-deferrable（常驻） | **Deferrable（延迟）** | 契合 `pi` 的 `bash` 理念，工作区列文件由 `sandbox_exec` 兜底 |
-| `read_memory` | Non-deferrable（常驻） | **Deferrable（延迟）** | 常驻保留 `search_memory` 即可，避免读和搜工具并存冗余 |
+- **5 个常驻基座**：`ask_user`、`sandbox_exec`、`sandbox_read_file`、`sandbox_write_file`、`sandbox_edit_file`
+- **全部其他工具延迟**：`todo`、`checkpoint`、`memory`、`skills`、`knowledge`、`sandbox_list_files` 等全部纳入延迟集。
 
-### 2. 优化后智能体默认工具面
+### 2. 优化后智能体默认工具面（精确 8 个）
 
-对于一个未绑定独立知识库的默认 Native 智能体，直接传递给模型的工具列表变为：
-* **工作区四大件（匹配 pi）**：`sandbox_exec`、`sandbox_read_file`、`sandbox_write_file`、`sandbox_edit_file`
-* **基础交互与流控**：`ask_user`、`todo`、`update_working_checkpoint`、`read_tool_output`
-* **记忆与技能入口**：`search_memory`、`skill_search`、`load_skill`、`exec_skill`
-* **动态桥接工具**：`tool_search`、`tool_describe`、`tool_call`
+触发渐进加载后，大模型请求每次仅暴露以下 **8 个工具**：
+1. `ask_user`（人机交互 / 澄清确认）
+2. `sandbox_exec`（终端命令 / bash 兜底）
+3. `sandbox_read_file`（精准读取）
+4. `sandbox_edit_file`（精准打补丁 / 局部修改）
+5. `sandbox_write_file`（新建文件）
+6. `tool_search`（动态发现所有延迟业务工具）
+7. `tool_describe`（按需查看具体延迟工具的 Schema）
+8. `tool_call`（动态执行延迟业务工具）
 
 ### 3. 向后兼容性保障
 
