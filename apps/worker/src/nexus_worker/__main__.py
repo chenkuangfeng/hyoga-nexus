@@ -33,8 +33,11 @@ def start_process_epoch(factory, instance_id: str) -> int:
     """
     with factory() as db:
         epoch = ledger.begin_process(db, instance_id=instance_id, now=utc_now())
+        repaired = ledger.reconcile_released_runs(db, now=utc_now())
         recovered = ledger.recover_previous_epochs(db, epoch=epoch, now=utc_now())
         db.commit()
+    if repaired:
+        logger.warning("Closed %d released Runs left unfinished by earlier recovery", len(repaired))
     if recovered:
         # Scheduled tasks have nobody to ask whether to resend, and an operator may allow clearing the Runs that
         # provably left nothing half-done; every other block waits for a person (openspec 2026-11-07-worker-concurrency).

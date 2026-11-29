@@ -165,3 +165,48 @@ def test_api_lists_resolves_and_flags_the_blocked_session(database):
     finally:
         app.dependency_overrides.clear()
         app.state.session_factory = None
+
+
+@pytest.mark.parametrize('status', ['running', 'waiting_input', 'waiting_approval'])
+@pytest.mark.parametrize('release', ['api', 'epoch', 'operator', 'startup'])
+def test_release_ends_old_run_before_next_run_starts(database, status, release):
+    """A cleared ledger must also free SQLite's unique per-session execution slot."""
+    from nexus_core.runtime import ModelChunk
+    from nexus_platform.persistence.models import OutboxRecord, RunRecord, RunEventRecord
+    from nexus_platform.runs.service import create_run
+    from nexus_worker.__main__ import run_once
+    from test_native_runtime import FakeModel, run_row
+
+    principal, tenant, session, run, _ = stack(database)
+    with database() as db:
+        db.get(RunRecord, run.id).status = status
+        db.commit()
+    lose_worker(database, run)
+    with database() as db:
+        row = db.scalar(select(SessionAdmissionRecord).where(SessionAdmissionRecord.run_id == run.id))
+        if release == 'api':
+            unknown.resolve_unknown_run(db, principal, tenant.id, run.id)
+        elif release == 'epoch':
+            ledger.resolve_unknown(db, epoch=ledger.current_epoch(db), admission_id=row.admission_id,
+                                   tenant_id=tenant.id, actor_id=run.principal_id, now=utc_now())
+        elif release == 'operator':
+            unknown.resolve_unknown_operator(db, run.id)
+        else:
+            # Old versions only released the ledger. Startup must repair such databases.
+            row.status = 'terminal'
+        db.commit()
+    epoch = start_process_epoch(database, 'replacement')
+    assert run_row(database, run.id).status == 'interrupted'
+    assert run_row(database, run.id).error_code == 'worker_lease_expired'
+    with database() as db:
+        tasks = list(db.scalars(select(OutboxRecord).where(OutboxRecord.run_id == run.id)))
+        assert tasks and all(task.completed_at and task.lease_owner is None for task in tasks)
+        assert len(list(db.scalars(select(RunEventRecord).where(
+            RunEventRecord.run_id == run.id, RunEventRecord.event_type == 'run.interrupted')))) == 1
+    with database() as db:
+        second, _ = create_run(db, principal, tenant.id, session.id, message='continue', idempotency_key='next')
+    run_once(database, 'replacement', ledger_epoch=epoch,
+             model_factory=lambda _: FakeModel([[ModelChunk('text', text='done')]]))
+    assert run_row(database, second.id).status == 'completed'
+    start_process_epoch(database, 'again')
+    assert run_row(database, run.id).status == 'interrupted'

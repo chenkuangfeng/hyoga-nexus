@@ -373,6 +373,7 @@ def resolve_unknown(
         raise NotUnknown(f"admission {admission_id} is {row.status}, not unknown")
     row.status = "terminal"
     row.updated_at = now
+    _close_released_run(db, row.run_id, now)
     audit(db, tenant_id, actor_id, "run.unknown_resolved", "session_admission", str(admission_id),
           {"run_id": str(row.run_id), "session_id": str(row.session_id)})
     db.flush()
@@ -394,9 +395,41 @@ def resolve_unknown_admin(db: Session, *, admission_id: UUID, tenant_id: UUID, a
     ).values(status="terminal", updated_at=now)).rowcount
     if cleared != 1:
         return False
+    _close_released_run(db, row.run_id, now)
     audit(db, tenant_id, actor_id, "run.unknown_resolved", "session_admission", str(admission_id),
           {"run_id": str(row.run_id), "session_id": str(row.session_id), "by": by})
     return True
+
+
+def _close_released_run(db: Session, run_id: UUID, now: datetime) -> None:
+    """End a released lost Run and its deliveries in the caller's transaction; never replay it."""
+    from nexus_core.runtime import RuntimeOutcome
+    from nexus_platform.persistence.models import OutboxRecord
+    from .completion import _finish
+
+    run = db.scalar(select(RunRecord).where(RunRecord.id == run_id).with_for_update())
+    if run is None:
+        return
+    if not RunStatus(run.status).terminal:
+        _finish(db, run, RuntimeOutcome('interrupted', 'worker_lease_expired'))
+    for task in db.scalars(select(OutboxRecord).where(
+            OutboxRecord.run_id == run_id, OutboxRecord.completed_at.is_(None))):
+        task.completed_at, task.lease_owner, task.lease_until = now, None, None
+
+
+def reconcile_released_runs(db: Session, *, now: datetime) -> list[UUID]:
+    """Repair historical releases whose ledger is terminal but whose Run still holds an execution slot.
+
+    Called before startup recovery. Unknown/started admissions remain untouched so tool
+    safety classification and explicit resolution keep their existing semantics.
+    """
+    run_ids = list(db.scalars(select(RunRecord.id).join(
+        SessionAdmissionRecord, SessionAdmissionRecord.run_id == RunRecord.id).where(
+        SessionAdmissionRecord.status == 'terminal',
+        RunRecord.status.in_(('queued', 'running', 'waiting_input', 'waiting_approval')))))
+    for run_id in run_ids:
+        _close_released_run(db, run_id, now)
+    return run_ids
 
 
 def install_run_terminal_hook() -> None:
