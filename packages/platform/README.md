@@ -6,5 +6,8 @@
 
 - [功能需求](docs/requirements.md)
 - [模块设计](docs/design.md)
+- [会话与产物永久删除](docs/session-deletion.md)
 
 Run 写入规则位于 `runs/submission.py`、`cancellation.py`、`inputs.py`；领域值对象、事务端口和 SQLAlchemy 适配分别组织。原 `runs.service`、`runs.execution` 调用入口保持兼容，具体边界见 [平台设计](docs/design.md)。
+
+IM 五平台个人绑定与统一会话见 [IM 渠道说明](docs/im-channels.md)。

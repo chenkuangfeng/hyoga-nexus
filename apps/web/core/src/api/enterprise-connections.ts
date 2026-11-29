@@ -1,11 +1,11 @@
 /** 企业渠道与 MCP 连接客户端；只使用 Nexus 租户作用域接口，响应在消费前校验。 */
 import { del, get, patch, post } from '../utils/request'
 
-export type ChannelKind = 'wecom_app' | 'wecom_bot' | 'wechat' | 'qq'
+export type ChannelKind = 'wecom_app' | 'wecom_bot' | 'wechat' | 'qq' | 'dingtalk' | 'feishu'
 export type ChannelStatus = 'active' | 'binding' | 'pending_review' | 'rejected' | 'disabled' | 'expired'
 export interface AgentChannel {
   id: string; agent_id: string; kind: ChannelKind; status: ChannelStatus; name: string
-  owner_user_id: string; bound: boolean; review_note: string | null; created_at?: string; updated_at?: string
+  member_bound?: boolean; can_manage?: boolean; personal_binding?: boolean; owner_user_id: string; bound: boolean; review_note: string | null; created_at?: string; updated_at?: string
 }
 export interface WecomAgentApp { id: string; name: string; purpose: string; nexus_agent_id: string | null; status: string }
 export interface Endpoint {
@@ -26,9 +26,9 @@ function strings(value: unknown): string[] { return array(value).map(string) }
 /** 校验渠道响应，仅保留非秘密字段；格式不符时抛出 connection_response_invalid。 */
 export function channelFromResponse(value: unknown): AgentChannel {
   const row = object(value)
-  if (!['wecom_app', 'wecom_bot', 'wechat', 'qq'].includes(string(row.kind)) || !['active', 'binding', 'pending_review', 'rejected', 'disabled', 'expired'].includes(string(row.status))) throw new Error('connection_response_invalid')
+  if (!['wecom_app', 'wecom_bot', 'wechat', 'qq', 'dingtalk', 'feishu'].includes(string(row.kind)) || !['active', 'binding', 'pending_review', 'rejected', 'disabled', 'expired'].includes(string(row.status))) throw new Error('connection_response_invalid')
   return { id: string(row.id), agent_id: string(row.agent_id), kind: row.kind as ChannelKind, status: row.status as ChannelStatus,
-    name: string(row.name), owner_user_id: string(row.owner_user_id), bound: boolean(row.bound), review_note: row.review_note == null ? null : string(row.review_note),
+    member_bound: row.member_bound === true, can_manage: row.can_manage === true, personal_binding: row.personal_binding === true, name: string(row.name), owner_user_id: string(row.owner_user_id), bound: boolean(row.bound), review_note: row.review_note == null ? null : string(row.review_note),
     ...(row.created_at === undefined ? {} : { created_at: string(row.created_at) }), ...(row.updated_at === undefined ? {} : { updated_at: string(row.updated_at) }) }
 }
 /** 校验企业连接元数据并剔除 token，避免列表状态持有凭据。 */
@@ -50,7 +50,7 @@ export async function listAgentChannels(tenantId: string, agentId: string) {
   return { items, unverified: strings(data.unverified_kinds) }
 }
 /** 为指定企业和智能体创建渠道；策略、维护权及类型核验由服务端执行。 */
-export async function createAgentChannel(tenantId: string, agentId: string, input: { kind: ChannelKind; name: string; wecom_app_id?: string }) {
+export async function createAgentChannel(tenantId: string, agentId: string, input: { kind: ChannelKind; name: string; wecom_app_id?: string; personal_binding?: boolean; config?: Record<string, string> }) {
   return channelFromResponse(await post(`${tenant(tenantId)}/agents/${encodeURIComponent(agentId)}/channels`, input))
 }
 /** 停用当前企业内的渠道；服务端检查维护权限。 */
@@ -134,3 +134,14 @@ export async function listEndpointKnowledge(tenantId: string, admin = false): Pr
 }
 /** 与平台 MCP 无状态只读工具面一致；服务端仍逐次校验白名单与知识库范围。 */
 export const ENDPOINT_TOOLS = ['grep_chunks', 'document_outline', 'query_knowledge_graph', 'search_knowledge', 'read_document', 'list_documents', 'web_search', 'web_fetch', 'load_skill', 'read_skill_file', 'skill_search', 'read_memory', 'search_memory', 'search_conversations', 'read_conversation'] as const
+
+/** 为本人刷新一次性认领码；个人连接限所有者，共享入口按成员隔离。关闭弹窗时清空。 */
+export async function issueChannelClaim(tenantId: string, id: string): Promise<{ code: string; expires_at: string }> {
+  const row = object(await post(`${channel(tenantId, id)}/claim-code`, {}))
+  return { code: string(row.code), expires_at: string(row.expires_at) }
+}
+
+/** 当前成员退出共享机器人，不改变机器人配置和他人绑定。 */
+export async function unbindChannelMember(tenantId: string, id: string): Promise<void> {
+  await del(`${channel(tenantId, id)}/member-binding`)
+}

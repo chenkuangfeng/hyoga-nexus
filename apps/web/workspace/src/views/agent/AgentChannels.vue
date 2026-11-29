@@ -30,13 +30,12 @@ onBeforeUnmount(() => { epoch++ })
     <header><t-link href="/platform/agents">{{ t('connectionUi.backAgents') }}</t-link><h1>{{ agent?.name || t('connectionUi.channels') }}</h1></header>
     <t-alert v-if="error" theme="error" :message="error" /><t-button v-if="error" @click="load">{{ t('connectionUi.refresh') }}</t-button>
     <t-loading :loading="loading">
-      <t-alert v-if="agent && agent.can_maintain !== true" theme="warning" :message="t('connectionUi.maintainersOnly')" />
-      <template v-else-if="agent && (agent.ownership === 'personal' || agent.ownership === 'enterprise')">
+      <template v-if="agent && (agent.ownership === 'personal' || agent.ownership === 'enterprise')">
         <div class="channel-tabs" role="tablist" :aria-label="t('connectionUi.channels')">
           <t-button role="tab" :aria-selected="tab === 'im'" @click="router.replace({ query: { tab: 'im' } })">{{ t('connectionUi.im') }}</t-button>
           <t-button role="tab" :aria-selected="tab === 'embed'" @click="router.replace({ query: { tab: 'embed' } })">{{ t('connectionUi.embed') }}</t-button>
         </div>
-        <IMChannelPanel v-if="tab === 'im'" :tenant-id="tenantId" :agent-id="agentId" :ownership="agent.ownership" />
+        <IMChannelPanel v-if="tab === 'im'" :tenant-id="tenantId" :agent-id="agentId" :ownership="agent.ownership" :personal-only="agent.can_maintain !== true" />
         <t-alert v-else theme="info" :message="t('connectionUi.embedPlanned')" />
       </template>
     </t-loading>

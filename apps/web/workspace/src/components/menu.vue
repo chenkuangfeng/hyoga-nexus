@@ -163,6 +163,7 @@
                                     <div class="session-list-row__body">
                                         <SessionSidebarRow :item="subitem" :batch-mode="false"
                                             :running="Boolean(sessionActivityEntries[subitem.id])"
+                                            :deleting="deletingSessions.has(subitem.id) || ('status' in subitem && subitem.status === 'deleting')"
                                             :unread="Boolean(sessionUnread[subitem.id])"
                                             :active-path="currentSecondpath" :selected-ids="[]"
                                             :menu-options="subitem.owner_user_id === authStore.user?.id
@@ -205,6 +206,7 @@ import PanelResizeHandle from './PanelResizeHandle.vue';
 import { SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from '@/utils/sidebarWidth';
 import {
     SESSION_MUTATION_EVENT,
+    notifySessionMutation,
     type SessionMutationDetail,
 } from './sessionMutations';
 import SessionSourceFilter from './SessionSourceFilter.vue';
@@ -550,6 +552,7 @@ const mapSessionRow = (item: any) => ({
     path: `chat/${item.id}`,
     id: item.id,
     owner_user_id: item.owner_user_id,
+    status: item.status,
     isMore: false,
     isNoTitle: item.title ? false : true,
     created_at: item.created_at,
@@ -562,15 +565,53 @@ const mapSessionRow = (item: any) => ({
     parent_session_id: item.parent_session_id || '',
 });
 
+const deletingSessions = ref(new Set<string>())
+
 async function handleSessionAction(item: { id: string; title: string }, action: string) {
-    if (action !== 'delete' || !item.id) return
+    if (action !== 'delete' || !item.id || deletingSessions.value.has(item.id)) return
     const tenantId = authStore.effectiveTenantId
     if (!tenantId) return
+    deletingSessions.value.add(item.id)
+    let pending = false
     try {
-        await removeNativeSession(tenantId, item.id)
-        MessagePlugin.success(t('chatHeader.deleteSuccess'))
-    } catch (error: any) {
-        MessagePlugin.error(error?.message || t('chatHeader.deleteFailed'))
+        const complete = await removeNativeSession(tenantId, item.id)
+        pending = !complete
+        if (complete) MessagePlugin.success(t('chatHeader.deleteSuccess'))
+        else MessagePlugin.info(t('chatHeader.deletePending'))
+    } catch (error: unknown) {
+        const message = typeof error === 'object' && error !== null && 'message' in error
+            && typeof error.message === 'string' ? error.message : t('chatHeader.deleteFailed')
+        MessagePlugin.error(message)
+    } finally {
+        if (!pending) deletingSessions.value.delete(item.id)
+    }
+}
+
+let refreshingDeletions = false
+async function refreshPendingDeletions(): Promise<void> {
+    const tenantId = authStore.effectiveTenantId
+    const pending = new Set(deletingSessions.value)
+    for (const bucket of Object.values(sessionBuckets.value)) {
+        for (const item of bucket.items) {
+            if ('status' in item && item.status === 'deleting') pending.add(item.id)
+        }
+    }
+    if (!tenantId || !pending.size || refreshingDeletions) return
+    refreshingDeletions = true
+    try {
+        const rows = await listSessions(tenantId)
+        if (tenantId !== authStore.effectiveTenantId) return
+        const existing = new Set(rows.map(row => row.id))
+        for (const id of pending) {
+            if (!existing.has(id)) {
+                deletingSessions.value.delete(id)
+                notifySessionMutation({ sessionId: id, removed: true })
+            }
+        }
+    } catch {
+        // Keep the pending state after transient network errors; the next tick retries.
+    } finally {
+        refreshingDeletions = false
     }
 }
 
@@ -765,7 +806,7 @@ onMounted(async () => {
     window.addEventListener('resize', onViewportResize);
     sessionActivity.restore();
     void sessionActivity.refresh();
-    sessionActivityTimer = setInterval(() => { void sessionActivity.refresh(); }, 5000);
+    sessionActivityTimer = setInterval(() => { void sessionActivity.refresh(); void refreshPendingDeletions(); }, 5000);
     const routeName = typeof route.name === 'string' ? route.name : (route.name ? String(route.name) : '')
     currentpath.value = routeName;
     if (route.params.chatid) {

@@ -114,7 +114,7 @@
               {{ t('chatHeader.deleteConfirmTitle') }}
             </div>
             <div class="chat-header-confirm__body">
-              {{ t('chatHeader.deleteConfirmBody') }}
+              {{ t(busyAction === 'delete' ? 'chatHeader.deletingWithArtifacts' : 'chatHeader.deleteWithArtifactsBody') }}
             </div>
             <div class="chat-header-confirm__footer">
               <button type="button" class="chat-header-confirm__btn" :disabled="Boolean(busyAction)" @click="backToMenu">
@@ -145,12 +145,13 @@ import { getMessageList } from '@nexus-web/core/api/chat/index'
 import { getAutomationBySession } from '@nexus-web/core/api/automation'
 import { listAgentGrants, revokeAgentGrant, type AgentGrant } from '@nexus-web/core/api/mcp-service'
 import {
-  removeSession,
+  removeNativeSession,
   renameSession,
 } from './sessionMutations'
 import { normalizeSessionTitleDraft, SESSION_TITLE_MAX_LENGTH } from './sessionTitleEdit'
 import { buildSessionMarkdown, collectAllSessionMessages } from '@/utils/sessionMarkdown'
 import { useSessionTitleMotion } from '@/composables/useSessionTitleMotion'
+import { useAuthStore } from '@nexus-web/core/stores/auth'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
 import { hostWorkspaceHeaderText, shouldRenderHostProjectSettings } from '@/utils/hostWorkspace'
 
@@ -172,6 +173,7 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const deploymentCapabilities = useDeploymentCapabilitiesStore()
+const authStore = useAuthStore()
 const busyAction = ref('')
 const menuVisible = ref(false)
 const menuMode = ref<MenuMode>('menu')
@@ -353,10 +355,13 @@ async function submitDeleteSession(): Promise<void> {
   if (!session || busyAction.value) return
   busyAction.value = 'delete'
   try {
-    await removeSession(session.id)
+    const tenantId = session.tenant_id || authStore.effectiveTenantId
+    if (!tenantId) return
+    const complete = await removeNativeSession(tenantId, session.id)
     menuVisible.value = false
     menuMode.value = 'menu'
-    MessagePlugin.success(t('chatHeader.deleteSuccess'))
+    if (complete) MessagePlugin.success(t('chatHeader.deleteSuccess'))
+    else MessagePlugin.info(t('chatHeader.deletePending'))
   } catch {
     MessagePlugin.error(t('chat.deleteSessionFailed'))
   } finally {

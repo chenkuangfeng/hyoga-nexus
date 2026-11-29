@@ -8,7 +8,6 @@ from uuid import UUID
 
 import pytest
 from cryptography.fernet import Fernet
-from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from nexus_api.dependencies.platform import get_database_session, get_principal
@@ -118,15 +117,15 @@ def _finish(factory, run_id, text):
 def test_who_may_add_which_channel(env):
     factory, tid, company, personal = env
     with factory() as db:
-        with pytest.raises(InvalidConfiguration, match='personal agents only'):
+        with pytest.raises(InvalidConfiguration, match='personal binding'):
             service.create_channel(db, OWNER, tid, company, kind='wechat')
     with factory() as db:
         with pytest.raises(InvalidConfiguration, match='enterprise agents only'):
             service.create_channel(db, MEMBER, tid, personal, kind='wecom_app')
-    for kind in ('wecom_bot', 'qq'):
+    for kind in ('wecom_bot', 'qq', 'dingtalk', 'feishu'):
         with factory() as db:
-            with pytest.raises(InvalidConfiguration, match='unverified'):
-                service.create_channel(db, MEMBER, tid, personal, kind=kind)
+            with pytest.raises(InvalidConfiguration, match='credentials'):
+                service.create_channel(db, MEMBER, tid, personal, kind=kind, personal_binding=True)
     with factory() as db:
         with pytest.raises(Forbidden):  # only the agent's maintainers
             service.create_channel(db, OTHER, tid, personal, kind='wechat')
@@ -263,15 +262,21 @@ def test_wechat_binding_and_long_poll_serve_only_the_owner(env):
     app.dependency_overrides[get_database_session] = override_db
     app.dependency_overrides[get_principal] = lambda: MEMBER
     try:
-        with TestClient(app) as client:
-            created = client.post(f'/api/v1/tenants/{tid}/agents/{personal}/channels', json={'kind': 'wechat'})
-            assert created.status_code == 201, created.text
-            channel_id = created.json()['id']
-            assert client.post(f'/api/v1/tenants/{tid}/channels/{channel_id}/wechat/qr').json()['qrcode_url']
-            confirmed = client.get(f'/api/v1/tenants/{tid}/channels/{channel_id}/wechat/status').json()
-            assert confirmed['status'] == 'confirmed' and confirmed['channel']['status'] == 'active'
-            listed = client.get(f'/api/v1/tenants/{tid}/agents/{personal}/channels').json()
-            assert 'bot-token' not in str(listed) and listed['unverified_kinds'] == ['qq', 'wecom_bot']
+        # Call endpoint functions directly: this restricted environment forbids the
+        # socketpair wakeups used by TestClient's cross-thread event loop.
+        from types import SimpleNamespace
+        from nexus_api.http.channels import (ChannelInput, create_channel, wechat_qr, wechat_status, list_channels)
+        with factory() as db:
+            created = create_channel(tid, personal, ChannelInput(kind='wechat'), MEMBER, db)
+        channel_id = created['id']
+        with factory() as db:
+            assert wechat_qr(tid, UUID(channel_id), SimpleNamespace(app=app), MEMBER, db)['qrcode_url']
+        with factory() as db:
+            confirmed = wechat_status(tid, UUID(channel_id), SimpleNamespace(app=app), MEMBER, db)
+        assert confirmed['status'] == 'confirmed' and confirmed['channel']['status'] == 'active'
+        with factory() as db:
+            listed = list_channels(tid, personal, MEMBER, db)
+        assert 'bot-token' not in str(listed) and listed['unverified_kinds'] == []
     finally:
         app.dependency_overrides.clear()
         app.state.session_factory = None
@@ -285,8 +290,25 @@ def test_wechat_binding_and_long_poll_serve_only_the_owner(env):
         {'id': '1', 'from': 'someone-else', 'text': 'hi', 'context_token': 'c1'},
         {'id': '2', 'from': 'me@im.wechat', 'text': '帮我总结', 'context_token': 'c2'},
     ])
-    asyncio.run(_poll_wechat(factory, UUID(channel_id), 'worker-1', stopped, lambda credentials: fake))
+    async def run_poll():
+        # Keep this protocol test deterministic; executor scheduling has separate worker coverage.
+        loop = asyncio.get_running_loop()
+        original = loop.run_in_executor
+        def immediate(executor, fn, *args):
+            future = loop.create_future()
+            try:
+                future.set_result(fn(*args))
+            except Exception as exc:
+                future.set_exception(exc)
+            return future
+        loop.run_in_executor = immediate
+        try:
+            await _poll_wechat(factory, UUID(channel_id), 'worker-1', stopped, lambda credentials: fake)
+        finally:
+            loop.run_in_executor = original
+    asyncio.run(run_poll())
     with factory() as db:
         deliveries = db.scalars(select(ChannelDeliveryRecord)).all()
-        assert [(row.recipient, row.reply_context) for row in deliveries] == [('me@im.wechat', 'c2')]
+        assert [row.recipient for row in deliveries] == ['me@im.wechat']
+        assert deliveries[0].reply_context.startswith('sealed:')
         assert db.get(AgentChannelRecord, UUID(channel_id)).cursor == 'cursor-2'

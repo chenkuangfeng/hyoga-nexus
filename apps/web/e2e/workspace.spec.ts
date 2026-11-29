@@ -408,3 +408,39 @@ test('员工知识库新建目录并将所选文件上传到当前目录', async
   await page.getByRole('button', { name: '卡片视图', exact: true }).click()
   await expect(page.locator('.doc-card-view').getByRole('button', { name: 'manual', exact: true })).toBeVisible()
 })
+
+
+test('删除会话确认包含产物，等待后台清理后再移除侧栏', async ({ page, api }) => {
+  await api.signIn()
+  bootWorkspace(api)
+  let deleting = false
+  let complete = false
+  let requests = 0
+  api.handle(request => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/v1/tenants/a/sessions' && request.method() === 'GET') {
+      return { body: complete ? [] : [{ id: 'delete-me', title: '待删除报告', owner_user_id: 'u',
+        created_at: '2026-11-29T00:00:00Z', status: deleting ? 'deleting' : 'active' }] }
+    }
+    if (url.pathname === '/api/v1/tenants/a/sessions/delete-me' && request.method() === 'DELETE') {
+      expect(url.searchParams.get('force')).toBe('true')
+      requests += 1
+      if (requests === 1) { deleting = true; return { status: 202, body: { status: 'deleting' } } }
+      complete = true
+      return { status: 404, body: { error: { code: 'session_unavailable', message: 'Session unavailable' } } }
+    }
+  })
+  await page.goto('/platform/knowledge-bases')
+  const row = page.locator('[data-session-id="delete-me"]')
+  await expect(row).toBeVisible()
+  await row.hover()
+  await row.getByRole('button', { name: '更多对话操作' }).click()
+  await page.getByRole('button', { name: '删除对话', exact: true }).click()
+  const confirm = page.locator('.session-action-confirm')
+  await expect(confirm).toContainText('全部产物文件')
+  expect(requests).toBe(0)
+  await confirm.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(row.getByRole('status')).toHaveAttribute('aria-label', /删除会话及产物/)
+  await expect(row).toHaveCount(0)
+  expect(requests).toBe(2)
+})

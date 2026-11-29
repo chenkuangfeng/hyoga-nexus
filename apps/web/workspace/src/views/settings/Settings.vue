@@ -6,13 +6,14 @@ import { useI18n } from 'vue-i18n'
 import SettingsModalShell from '@nexus-web/core/components/SettingsModalShell.vue'
 import { useModalShell } from '@nexus-web/core/composables/useModalShell'
 import { useUIStore } from '@/stores/ui'
+import IMConnections from './IMConnections.vue'
 import GeneralSettings from './GeneralSettings.vue'
 import UserProfile from './UserProfile.vue'
 import NexusMemorySettings from './NexusMemorySettings.vue'
 import EnterpriseSectionMoved from './EnterpriseSectionMoved.vue'
 import { isMigratedEnterpriseSection } from '@/config/settingsRoute'
-const route = useRoute(), router = useRouter(), ui = useUIStore(), { t } = useI18n()
-const allowed = ['general', 'userprofile', 'mymemory']
+const route = useRoute(), router = useRouter(), ui = useUIStore(), { t, locale } = useI18n()
+const allowed = ['general', 'userprofile', 'mymemory', 'im-connections']
 const visible = computed(() => route.path === '/platform/settings' || ui.showSettingsModal)
 const section = computed(() => {
   const candidate = route.path === '/platform/settings' ? route.query.section : ui.settingsInitialSection
@@ -21,6 +22,7 @@ const section = computed(() => {
 const groups = computed(() => [{ key: 'account', label: t('settings.navGroups.account'), items: [
   { key: 'general', label: t('general.title'), icon: 'setting' },
   { key: 'userprofile', label: t('userProfile.title'), icon: 'user' },
+  { key: 'im-connections', label: locale.value.startsWith('zh') ? 'IM 连接' : 'IM connections', icon: 'chat' },
   { key: 'mymemory', label: t('memorySettings.title'), icon: 'bookmark' },
 ] }])
 function select(value: string) {
@@ -43,6 +45,7 @@ const shell = useModalShell({ visible: () => visible.value, close })
   <SettingsModalShell :visible="visible" overlay-class="all-settings-overlay workspace-account-settings" :title="t('general.settings')" :model-value="section" :nav-groups="groups" @update:model-value="select" @close="shell.requestClose">
     <div class="content-wrapper" :class="{ 'content-wrapper--resource-list': section === 'mymemory' }"><div class="section">
       <GeneralSettings v-if="section === 'general'" />
+      <IMConnections v-else-if="section === 'im-connections'" />
       <UserProfile v-else-if="section === 'userprofile'" />
       <NexusMemorySettings v-else-if="section === 'mymemory'" />
       <EnterpriseSectionMoved v-else-if="isMigratedEnterpriseSection(section)" :section="section" />

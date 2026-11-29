@@ -181,6 +181,11 @@ class SessionMessageAction(BaseModel):
     message_id: UUID
 
 
+class SessionDeletionPending(BaseModel):
+    """A durable deletion accepted while execution shutdown or file cleanup is pending."""
+    status: Literal['deleting'] = 'deleting'
+
+
 class SessionView(BaseModel):
     id: UUID
     tenant_id: UUID

@@ -1346,6 +1346,10 @@ export default {
     noSessions: 'No conversations yet'
   },
   chatHeader: {
+    deleteWithArtifactsBody: "Stop active tasks and permanently delete this conversation, its execution records, and all artifact files? Long-term memories, saved skills, and shared data are kept. This cannot be undone.",
+    deletingWithArtifacts: "Stopping tasks and deleting the conversation and artifacts…",
+    deletePending: "Deletion continues in the background. The conversation will be removed after file cleanup.",
+
     grants: {
       menu: 'Allowed actions',
       description: 'Actions allowed for this conversation without asking again. Revoke one to be asked next time.',

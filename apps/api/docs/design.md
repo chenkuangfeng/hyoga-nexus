@@ -63,3 +63,9 @@ TenantView 与 tenant_view 映射现有 tenants.code（string/null），用于�
 ## 知识库文档目录
 
 `GET /knowledge/bases/{kb_id}/folders` 返回目录树和文档计数，`POST` 接收 `{path}` 并创建持久目录，`PUT` 重命名目录和下级路径。文档上传 `POST /knowledge/bases/{kb_id}/documents` 接受 multipart `folder_path`。旧客户端也可在 `filename` 传递相对目录和文件名。企业管理路径在租户 ID 后增加 `/admin`，使用相同的文档维护授权。
+
+## 会话删除响应
+
+`DELETE /api/v1/tenants/{tenant_id}/sessions/{session_id}?force=true` 请求停止任务并删除会话及产物。完成为 204，处理中为 `202 {"status":"deleting"}`；所有者权限与默认非 force 行为保持不变。生命周期和清理范围见 [平台说明](../../../packages/platform/docs/session-deletion.md)。
+
+IM 渠道接口新增 `personal_binding` 与受约束的 `config` 输入，普通成员以使用权限创建本人连接；`claim-code` 仅所有者可调用。飞书公开回调独立校验加密签名、时间窗口与应用身份；微信轮询拒绝已被替换的二维码结果。接口与数据边界见 [IM 渠道说明](../../../packages/platform/docs/im-channels.md)。

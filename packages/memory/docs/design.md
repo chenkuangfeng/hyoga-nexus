@@ -74,7 +74,7 @@ nexus_platform.memory (门面 + SqlMemoryRepository)  ──>  nexus_memory (规
 
 `Snapshot.dependencies` 返回实际展示的索引/常驻条目的 ID 和选定版本；平台会话快照保存这些来源。普通编辑与新发布不自动改变冻结文本，但删除、停用或过期会触发安全重建，当前 Run 已引用的内容则在下一请求授权时拒绝继续发送。模型读取和搜索获得的条目也写入 Run 来源账本，后续历史、摘要和检查点不能清除这些限制。
 
-外部提供方由平台在事务外收集；其资料以 user_memory 包装，不成为新指令。来源授权区分空间的实际选择/实现注册与短暂故障暂停，后者只控制是否调用 hook。真实模型的召回质量与新消息布局仍由 eval 验收。
+外部提供方由平台在事务外收集；其资料以 user_memory 包装，不成为新指令。来源授权区分空间的实际选择/实现注册与短暂故障暂停，后者只控制是否调用 hook。默认上下文居民类别由智能体 budget 的 `memory.context_kinds` 控制，受限为 preference 与 personal_info，默认两者均启用；旧 profile 类别映射为 personal_info。普通 Run 不再注入完整记忆索引，其他类别只通过主动召回或 owner-scoped 记忆工具进入请求。真实模型的召回质量与新消息布局仍由 eval 验收。
 
 ## 常驻内容的前缀稳定性
 

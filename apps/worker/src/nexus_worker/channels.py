@@ -41,16 +41,26 @@ def _wecom_api():
 
 def _send(factory, reply, *, wecom=None, ilink=None) -> None:
     from nexus_platform.channels import service
-    from nexus_platform.persistence.models import AgentChannelRecord
+    from nexus_platform.persistence.models import AgentChannelRecord, RunRecord
     with factory() as db, db.begin():
+        channel = db.get(AgentChannelRecord, reply.channel_id)
+        if channel is None or not service.delivery_authorized(db, db.get(RunRecord, reply.run_id), channel, reply.recipient):
+            from nexus_connectors.common.im import DeliveryError
+            raise DeliveryError('channel_unavailable')
         if reply.kind == 'wecom_app':
             target = service.wecom_app_target(db, reply.channel_id)
-        elif reply.kind == 'wechat':
+        elif reply.kind in ('wechat', 'qq', 'dingtalk', 'feishu'):
             credentials = service.channel_config(db.get(AgentChannelRecord, reply.channel_id))
         else:
             raise ValueError(f'no sender for {reply.kind}')
     if reply.kind == 'wecom_app':
         (wecom or _wecom_api()).send_text(*target, reply.recipient, reply.text)
+    elif reply.kind != 'wechat':
+        from nexus_connectors.common.bots import Bot
+        from uuid import uuid5
+        asyncio.run(Bot(reply.kind, credentials).send_text(reply.recipient, reply.text, reply.reply_context or '',
+                                                        delivery_id=uuid5(reply.run_id, str(reply.message_sequence)).hex,
+                                                        message_sequence=reply.message_sequence))
     else:
         client = (ilink or _ilink_client)(credentials)
         asyncio.run(client.send_text(reply.recipient, reply.text, reply.reply_context or ''))
@@ -64,20 +74,37 @@ def delivery_tick(factory: sessionmaker[Session], *, wecom=None, ilink=None) -> 
         from nexus_connectors.wechat.ilink import ILinkError
     except ImportError:  # pragma: no cover
         ILinkError = RuntimeError
+    from nexus_connectors.common.im import DeliveryError
+    from sqlalchemy import update
+    from nexus_core.platform import utc_now
+    from nexus_platform.persistence.models import ChannelDeliveryRecord
     with factory() as db, db.begin():
-        replies = service.pending_replies(db)
+        db.execute(update(ChannelDeliveryRecord).where(ChannelDeliveryRecord.status == 'sending',
+            ChannelDeliveryRecord.lease_until < utc_now()).values(status='unknown', last_error='sender_interrupted'))
+    with factory() as db:
+        pending = service.recover_inbound(db)
+    for channel_id, payload in pending:
+        try:
+            with factory() as db:
+                service.process_inbound(db, channel_id, **payload)
+        except Exception:
+            logger.warning('IM inbound retry deferred', extra={'channel_id': str(channel_id)})
+    with factory() as db, db.begin():
+        replies = service.pending_replies(db, limit=1)
     for reply in replies:
         sent, retry, error = False, False, ''
         try:
             _send(factory, reply, wecom=wecom, ilink=ilink)
             sent = True
-        except WeComError as exc:
-            retry, error = exc.code == 'unavailable', str(exc)
-        except ILinkError as exc:
+        except DeliveryError as exc:
             retry, error = exc.retry, str(exc)
+        except WeComError as exc:
+            retry, error = exc.code == 'unavailable', ('platform_result_unknown' if exc.code == 'unknown' else str(exc))
+        except ILinkError as exc:
+            retry, error = False, 'platform_result_unknown'
         except Exception as exc:  # unexpected: do not loop on it
             error = type(exc).__name__
-            logger.warning('Channel reply failed', extra={'run_id': str(reply.run_id)}, exc_info=True)
+            logger.warning('Channel reply failed', extra={'run_id': str(reply.run_id)})
         with factory() as db, db.begin():
             service.mark_delivery(db, reply.run_id, sent=sent, error=error, retry=retry)
     return bool(replies)
@@ -145,6 +172,7 @@ async def wechat_poller(factory, stopped: threading.Event, worker_id: str, *, il
     from nexus_platform.channels import service
     loop = asyncio.get_running_loop()
     tasks: dict = {}
+    bots = asyncio.create_task(bot_poller(factory, stopped, worker_id, claim_interval=claim_interval))
     try:
         while not stopped.is_set():
             try:
@@ -161,5 +189,109 @@ async def wechat_poller(factory, stopped: threading.Event, worker_id: str, *, il
                 tasks.pop(channel_id)
             await asyncio.sleep(claim_interval)
     finally:
+        bots.cancel()
         for task in tasks.values():
             task.cancel()
+        await asyncio.gather(bots, *tasks.values(), return_exceptions=True)
+
+
+async def _bot_channel(factory, channel_id, owner: str, stopped: threading.Event) -> None:
+    """在租约内运行原生网关；读消息、回投和续租并行，失租即关闭所有任务。"""
+    import random
+    from nexus_connectors.common.bots import Bot
+    from nexus_platform.channels import service
+    from nexus_platform.persistence.models import AgentChannelRecord
+
+    def state(db):
+        row = db.get(AgentChannelRecord, channel_id)
+        return row.kind, service.channel_config(row)
+
+    kind, config = await asyncio.to_thread(_sync, factory, state)
+    bot = Bot(kind, config)
+    immediate = set()
+
+    async def inbound(message):
+        with_factory = partial(_submit_text, factory, channel_id, message)
+        result = await asyncio.to_thread(with_factory)
+        if result.reply or (kind == 'wecom_bot' and result.run_id):
+            task = asyncio.create_task(bot.send_text(message.sender, result.reply or '已收到，正在处理…', message.context,
+                delivery_id=str(result.run_id) if result.run_id else '', finish=not bool(result.run_id)))
+            immediate.add(task)
+            task.add_done_callback(lambda done: (immediate.discard(done), done.exception() if not done.cancelled() else None))
+
+    async def maintain():
+        while not stopped.is_set():
+            held = await asyncio.to_thread(_sync, factory, service.renew_lease, channel_id, owner,
+                                           lease_seconds=LEASE_SECONDS)
+            if not held:
+                return
+            if kind == 'wecom_bot' and bot.socket is not None:
+                replies = await asyncio.to_thread(_sync, factory, service.pending_replies,
+                                                 kinds=('wecom_bot',), channel_id=channel_id, limit=1)
+                for reply in replies:
+                    try:
+                        await bot.send_text(reply.recipient, reply.text, reply.reply_context or '',
+                                            delivery_id=str(reply.run_id), finish=reply.status not in ('waiting_input', 'waiting_approval'))
+                    except Exception:
+                        await asyncio.to_thread(_sync, factory, service.mark_delivery, reply.run_id,
+                                                sent=False, error='platform_result_unknown')
+                    else:
+                        await asyncio.to_thread(_sync, factory, service.mark_delivery, reply.run_id, sent=True)
+            await asyncio.sleep(2)
+
+    delay = 1
+    while not stopped.is_set():
+        connection = asyncio.create_task(bot.run(inbound))
+        maintenance = asyncio.create_task(maintain())
+        try:
+            done, _ = await asyncio.wait([connection, maintenance], return_when=asyncio.FIRST_COMPLETED)
+            if maintenance in done:
+                return
+            # Retrieve the exception without logging credentials or endpoint tickets.
+            if connection.exception():
+                logger.warning('IM connection interrupted', extra={'channel_id': str(channel_id), 'kind': kind})
+        finally:
+            for task in (connection, maintenance, *immediate):
+                task.cancel()
+            await asyncio.gather(connection, maintenance, *immediate, return_exceptions=True)
+            immediate.clear()
+        await asyncio.sleep(delay + random.random())
+        delay = min(delay * 2, 30)
+        if not await asyncio.to_thread(_sync, factory, service.renew_lease, channel_id, owner,
+                                       lease_seconds=LEASE_SECONDS):
+            return
+
+
+def _submit_text(factory, channel_id, message):
+    from nexus_platform.channels import service
+    with factory() as db:
+        return service.process_inbound(db, channel_id, sender=message.sender, conversation=message.conversation,
+                                       text=message.text, message_id=message.id, reply_context=message.context)
+
+
+async def bot_poller(factory, stopped: threading.Event, worker_id: str, *, claim_interval: float = 10) -> None:
+    """领取企微智能机器人、钉钉 Stream 和 QQ 网关；复用数据库租约。"""
+    from nexus_platform.channels import service
+    tasks = {}
+    try:
+        while not stopped.is_set():
+            for key in list(tasks):
+                if tasks[key].done():
+                    task = tasks.pop(key)
+                    if not task.cancelled():
+                        task.exception()
+            for kind in ('wecom_bot', 'dingtalk', 'qq'):
+                try:
+                    claimed = await asyncio.to_thread(_sync, factory, service.claim_channels, kind, worker_id,
+                        lease_seconds=LEASE_SECONDS, limit=max(0, MAX_WECHAT_CHANNELS - len(tasks)))
+                except Exception:
+                    logger.warning('Claiming IM connections deferred', extra={'kind': kind})
+                    continue
+                for channel_id in claimed:
+                    if channel_id not in tasks:
+                        tasks[channel_id] = asyncio.create_task(_bot_channel(factory, channel_id, worker_id, stopped))
+            await asyncio.sleep(claim_interval)
+    finally:
+        for task in tasks.values():
+            task.cancel()
+        await asyncio.gather(*tasks.values(), return_exceptions=True)

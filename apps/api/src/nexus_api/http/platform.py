@@ -48,6 +48,7 @@ from nexus_api.dependencies.platform import get_database_session, get_principal,
 from nexus_api.http.admin_routes import tenant_admin_route
 from nexus_api.schemas.platform import (
     InputResponse,
+    SessionDeletionPending,
     AgentDraftInput,
     AgentView,
     AgentVersionView,
@@ -501,12 +502,17 @@ def list_sessions(
     return [SessionView.model_validate(row, from_attributes=True) for row in rows]
 
 
-@router.delete("/tenants/{tenant_id}/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_session(tenant_id: UUID, session_id: UUID,
+@router.delete("/tenants/{tenant_id}/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT,
+               responses={202: {"model": SessionDeletionPending,
+                                "description": "Execution cancellation or file cleanup is pending"}})
+def delete_session(tenant_id: UUID, session_id: UUID, force: bool = False,
                    principal: Principal = Depends(get_principal), db: Session = Depends(get_database_session)):
-    """Permanently delete an owned idle conversation and its retained Run records."""
+    """Delete an owned conversation and artifacts; force requests may return 202 while stopping work."""
     from nexus_platform.sessions.actions import delete_session as delete_owned_session
-    delete_owned_session(db, principal, tenant_id, session_id)
+    from fastapi.responses import JSONResponse
+    if delete_owned_session(db, principal, tenant_id, session_id, force=force):
+        return Response(status_code=204)
+    return JSONResponse(SessionDeletionPending().model_dump(), status_code=202)
 
 
 @router.post("/tenants/{tenant_id}/sessions/{session_id}/fork", status_code=201)

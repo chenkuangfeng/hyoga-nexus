@@ -8333,6 +8333,10 @@ export default {
     }
   },
   chatHeader: {
+    deleteWithArtifactsBody: "실행 중인 작업을 중지하고 이 대화, 실행 기록 및 모든 결과물 파일을 영구 삭제합니다. 장기 기억, 저장된 스킬과 공유 데이터는 유지됩니다. 되돌릴 수 없습니다.",
+    deletingWithArtifacts: "작업을 중지하고 대화와 결과물을 삭제하는 중…",
+    deletePending: "백그라운드에서 삭제를 계속합니다. 파일 정리가 끝나면 대화가 삭제됩니다.",
+
     grants: {
       menu: '허용된 작업',
       description: '이 대화에서 다시 묻지 않도록 허용된 작업입니다. 취소하면 다음에 다시 묻습니다.',

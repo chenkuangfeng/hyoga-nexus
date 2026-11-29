@@ -55,9 +55,12 @@ export async function listSessions(tenantId: string): Promise<SessionView[]> {
   return data as SessionView[]
 }
 
-/** Permanently delete an owned idle conversation; the server refuses active or unresolved Runs. */
-export async function deleteSession(tenantId: string, sessionId: string): Promise<void> {
-  await del(`${tenantPath(tenantId)}/sessions/${encodeURIComponent(sessionId)}`)
+/** Stop work and delete all conversation artifacts; false means durable cleanup is still pending. */
+export async function deleteSession(tenantId: string, sessionId: string): Promise<boolean> {
+  const response: unknown = await del(`${tenantPath(tenantId)}/sessions/${encodeURIComponent(sessionId)}?force=true`)
+  if (response === '' || response === undefined || response === null) return true
+  if (isRecord(response) && response.status === 'deleting') return false
+  throw new Error('Unexpected conversation deletion response')
 }
 
 export interface UnknownAdmission { admission_id: string; session_id: string; run_id: string; run_status: string; interrupted_at: string; safe: boolean }

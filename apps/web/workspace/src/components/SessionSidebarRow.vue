@@ -22,8 +22,8 @@
     </span>
     <div v-if="!batchMode || hasBadge" class="session-row-menu-wrap"
       :class="{ 'session-row-menu-wrap--badge': hasBadge }" @click.stop>
-      <span v-if="running" class="session-row-badge session-running-indicator" role="status"
-        :aria-label="t('menu.sessionInProgress')" :title="t('menu.sessionInProgress')">
+      <span v-if="running || deleting" class="session-row-badge session-running-indicator" role="status"
+        :aria-label="t(deleting ? 'chatHeader.deletingWithArtifacts' : 'menu.sessionInProgress')" :title="t(deleting ? 'chatHeader.deletingWithArtifacts' : 'menu.sessionInProgress')">
         <span class="session-running-indicator__spinner" aria-hidden="true" />
       </span>
       <span v-else-if="showUnread" class="session-row-badge session-unread-indicator" role="status"
@@ -33,9 +33,9 @@
       <span v-else-if="item.parent_session_id" class="session-row-badge session-fork-indicator" role="img" aria-label="由其他会话分叉而来">
         <t-icon name="git-branch" class="submenu_fork_icon" />
       </span>
-      <t-popup v-if="!batchMode && menuOptions.length > 0" v-model:visible="menuOpen" :overlay-class-name="menuOverlayClass" trigger="click" destroy-on-close
+      <t-popup v-if="!batchMode && menuOptions.length > 0" v-model:visible="menuOpen" :disabled="deleting" :overlay-class-name="menuOverlayClass" trigger="click" destroy-on-close
         placement="bottom-right" @visible-change="onMenuVisibleChange">
-        <button type="button" class="menu-more-wrap" :aria-label="t('chatHeader.moreActions')" aria-haspopup="menu" :aria-expanded="menuOpen" @click.stop>
+        <button type="button" class="menu-more-wrap" :disabled="deleting" :aria-label="t('chatHeader.moreActions')" aria-haspopup="menu" :aria-expanded="menuOpen" @click.stop>
           <t-icon name="ellipsis" class="menu-more" />
         </button>
         <template #content>
@@ -56,7 +56,7 @@
                 {{ menuMode === 'clear' ? t('chatHeader.clearConfirmTitle') : t('chatHeader.deleteConfirmTitle') }}
               </div>
               <div class="session-action-confirm__body">
-                {{ menuMode === 'clear' ? t('chatHeader.clearConfirmBody') : t('chatHeader.deleteConfirmBody') }}
+                {{ menuMode === 'clear' ? t('chatHeader.clearConfirmBody') : t('chatHeader.deleteWithArtifactsBody') }}
               </div>
               <div class="session-action-confirm__footer">
                 <button type="button" class="session-action-confirm__btn" @click="backToMenu">
@@ -96,6 +96,7 @@ const props = defineProps<{
   selectedIds: string[]
   menuOptions: SessionMenuOption[]
   running?: boolean
+  deleting?: boolean
   unread?: boolean
   /** 渠道文件夹下的会话（样式与聊天区会话共用文案列对齐） */
   nested?: boolean
@@ -121,7 +122,7 @@ const titleTextRef = ref<HTMLElement | null>(null)
 useSessionTitleMotion(titleTextRef, () => props.item.id, () => props.item.title)
 
 const showUnread = computed(() => Boolean(props.unread) && !props.running && props.activePath !== props.item.path)
-const hasBadge = computed(() => Boolean(props.running || showUnread.value || props.item.parent_session_id))
+const hasBadge = computed(() => Boolean(props.running || props.deleting || showUnread.value || props.item.parent_session_id))
 
 const menuOverlayClass = computed(() => (
   menuMode.value === 'menu'

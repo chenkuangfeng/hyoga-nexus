@@ -11,7 +11,7 @@ import { beginWechatBinding, createAgentChannel, deleteAgentChannel, disableAgen
 import { useEnterpriseContext } from '../../stores/context'
 
 const route = useRoute()
-const { t } = useI18n(), auth = useAuthStore(), context = useEnterpriseContext()
+const { t, locale } = useI18n(), auth = useAuthStore(), context = useEnterpriseContext()
 const tenant = computed(() => String(auth.effectiveTenantId || '')), canManage = computed(() => context.can('enterprise_agents:manage'))
 const rows = ref<AgentChannel[]>([]), agents = ref<Awaited<ReturnType<typeof listChannelAgentNames>>>([]), ready = ref(false), loading = ref(false), busy = ref(false), error = ref('')
 const filter = ref<'all' | ChannelStatus>('all'), rejection = ref<AgentChannel | null>(null), note = ref('')
@@ -75,7 +75,11 @@ async function load() {
 watch(() => `${tenant.value}:${auth.user?.id || ''}:${context.revision}:${canManage.value}`, () => { invalidate(); void load() }, { immediate: true, flush: 'sync' })
 watch(filter, () => { if (canManage.value) void load() })
 onBeforeUnmount(invalidate)
-function channelKind(value: string) { return t(`adminChannels.kind.${value}`) }
+function channelKind(value: string) {
+  if (value === 'dingtalk') return locale.value.startsWith('zh') ? '钉钉' : 'DingTalk'
+  if (value === 'feishu') return locale.value.startsWith('zh') ? '飞书' : 'Feishu'
+  return t(`adminChannels.kind.${value}`)
+}
 function agentName(id: string) { return agents.value.find(agent => agent.id === id)?.name || t('adminChannels.unknownAgent') }
 function closeReject() { if (busy.value) return; rejection.value = null; note.value = '' }
 async function writeReview(row: AgentChannel, approve: boolean, reason = '') {

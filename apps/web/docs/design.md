@@ -334,3 +334,9 @@ useEditorPresentation 在 core 提供管理端注入的 modal/route/drawer 偏�
 `NexusMemorySettings.vue` 对照 WeKnora 固定版本 `e1f9a6166` 的 `frontend/src/views/settings/MemorySettings.vue` 列表工具栏、状态标签、记忆卡片和添加弹层；个人页不承载记忆策略配置，状态依次为生效中、待确认、自动提炼、归档。归档列表来自 owner-scoped `list_memory` 返回值；自动提炼复用主题跟踪数据。类别含事实、偏好、个人信息、长期关注、在办事项，旧 `memory` / `sop` / `profile` 数据继续兼容。智能体编辑器在模型配置之后提供独立记忆区；偏好和个人信息默认常驻，其他类别只通过主动召回或受授权的记忆工具加载。
 
 沙箱引擎 local 表单沿用 WeKnora `SandboxConfigEditorDrawer.vue` 的布局；local 表示 Worker 当前环境直接执行，隐藏不适用的网络、cgroup、CPU、内存和 PID 限额字段，保留超时、环境转发与依赖构建参数，不要求隔离验收或开发认证。
+
+## 会话与产物永久删除
+
+沿用 WeKnora `frontend/src/components/ChatHeader.vue`、`SessionSidebarRow.vue` 的菜单内确认，文案明确停止任务并删除所有产物。Native 删除客户端发送 force 请求；202 时展示删除中并轮询，后台确认完成后再移除侧栏，超时提示后台继续。保留原有组件结构与样式。服务端的永久删除范围依用户要求覆盖产物文件，与参考项目的软删除保留产物语义不同。详见 [平台说明](../../../packages/platform/docs/session-deletion.md)。
+
+个人设置新增 `IMConnections.vue`，从有使用权的已发布智能体中选择并复用 `IMChannelPanel.vue` 绑定五平台；`AgentChannels.vue` 对普通使用者开放个人绑定。平台凭据仅保留在表单内存，切换账号、智能体与卸载时清空；微信过期重绑、一次性认领码和飞书回调地址分别显示。界面参考固定版本 WeKnora `frontend/src/components/IMChannelPanel.vue` 的卡片和配置反馈，适配 Nexus 本人权限、文字私聊与现有 TDesign 面板。配置边界见 [IM 接入说明](../../../packages/connectors/docs/setup.md)。

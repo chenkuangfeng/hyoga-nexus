@@ -29,7 +29,7 @@ export default defineConfig({
     launchOptions: chromiumPath ? { executablePath: chromiumPath } : {},
   },
   projects: [
-    { name: 'workspace', testMatch: preview ? ['workspace.spec.ts', 'workspace-preview.spec.ts'] : 'workspace.spec.ts', use: { baseURL: 'http://127.0.0.1:5193' } },
+    { name: 'workspace', testMatch: preview ? ['workspace.spec.ts', 'workspace-preview.spec.ts', 'im-connections.spec.ts'] : ['workspace.spec.ts', 'im-connections.spec.ts'], use: { baseURL: 'http://127.0.0.1:5193' } },
     { name: 'enterprise', testMatch: ['enterprise.spec.ts', 'enterprise-usage.spec.ts'], use: { baseURL: 'http://127.0.0.1:5194/enterprise/' } },
   ],
   webServer: [

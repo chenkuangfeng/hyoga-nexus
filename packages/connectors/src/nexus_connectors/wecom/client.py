@@ -90,7 +90,7 @@ class HttpWeComApi:
                 data = self._client.post('/cgi-bin/message/send', params={'access_token': token}, json={
                     'touser': userid, 'msgtype': 'text', 'agentid': int(agentid), 'text': {'content': content}}).json()
             except (httpx.HTTPError, ValueError) as exc:
-                raise self._error('unavailable', 'WeCom message send failed') from exc
+                raise self._error('unknown', 'WeCom message send result is unknown') from exc
             if data.get('errcode') in TOKEN_ERRORS and attempt == 0:
                 continue
             if data.get('errcode') != 0:

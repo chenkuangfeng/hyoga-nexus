@@ -480,10 +480,10 @@ Tenant 角色与资源共享不能替代 ActionGrant 或审批。共享智能体
 
 借鉴：LobeHub 渠道适配器的组织方式（`chat-adapter-*`）；Octop `infra/gateway/`（多 IM 通道归一为同一处理链路，渠道内审批 `gateway/hitl/`）；octop-gateway（`channel.py` 渠道抽象、`manager.py` 按会话合批、`constraints.py` 平台限制与限流、`push_routing.py` 主动推送路由、`channels/wecom.py`、`channels/feishu.py`、`channels/dingtalk.py`、`channels/telegram/delivery.py` 只在明确拒绝时重试、`channels/telegram/policy.py` 先准入再取媒体）。
 
-- **每个渠道绑定一个智能体**（提案 `2026-11-11-enterprise-saas` 决定 6，`agent_channels`）。种类：`wecom_app`（智能体用途的企微自建应用消息，经企业的企微回调进入）、`wechat`（创建者本人的微信，腾讯 iLink 扫码绑定、长轮询收消息，只服务绑定者）、`wecom_bot`、`qq`（平台条件未核对，创建时返回 `channel_kind_unverified`）。企业智能体的渠道由 `enterprise_agents:manage` 添加并立即生效；个人智能体的企微机器人按企业策略 `personal_wecom_channels` 审核、开放或禁止，微信与 QQ 由 `personal_external_channels` 控制；策略收紧时已启用的渠道随之停用。
-- **入站**（`channels/service.process_inbound`）：按平台消息 id 去重（`channel_messages`）→ 企微渠道按 `(wecom, corp_id, userid)` 找到成员，微信与 QQ 只接受绑定者 → 检查渠道状态、企业策略、成员身份与智能体使用权（不满足时立即回复“无权限”或“未开通”）→ 以该成员身份在其（渠道、会话、成员）专属会话（`channel_session_bindings`）中提交 Run，并记下待发回复（`channel_deliveries`）。
-- **回复**：worker 的空闲任务在 Run 停下（完成、失败、取消，或需要到工作台确认）后发送回复，超过 1800 字截断并附工作台链接；只有网络类错误重试，最多 3 次。
-- **长连接**：worker 按租约（`lease_owner`、`lease_until`，90 秒）领取渠道，同一渠道同一时刻只有一个持有者；令牌失效的微信渠道转为 `expired`，由创建者重新扫码。
+- **渠道与个人绑定**：`agent_channels` 关联一个智能体；微信、企微智能机器人、钉钉、飞书和 QQ 支持有使用权的用户建立个人连接，仅服务其已验证绑定者。`personal_binding` 区分个人连接与共享企微自建应用；个人列表不暴露他人的绑定，管理员可通过总览治理。企微机器人、钉钉、飞书和 QQ 支持一个共享入口由多成员分别认领，`channel_member_bindings` 映射实际发送者；一个机器人仅有一个已认领连接，避免重复消费者。企业外部渠道策略与企微审核继续生效。
+- **统一会话**：IM 与 Web 共用 Session、Message、Run 与事件；入站通过 `create_run` 提交，以真实用户身份加载技能和资源。`channel_session_bindings` 映射渠道、聊天、用户；Web 可继续该会话，只有 IM 来源 Run 创建回投任务。
+- **接收与回复**：加密 Inbox、处理租约及 Run 幂等键支持故障恢复；投递通过条件更新领取并复核权限，未知发送结果不盲目重试。等待审批/输入的提示与最终回复分别记账，平台投递序号区分阶段。完整正文留在会话，回复超过 1800 个 UTF-8 字节时提示查看工作台。
+- **平台传输**：微信 iLink 长轮询，企微智能机器人 WebSocket、钉钉 Stream、QQ C2C 签名回调（默认）与兼容网关，飞书加密签名 HTTPS 回调；共享企微应用沿用加密回调。主动连接受 90 秒数据库租约保护，失租取消；微信过期可重新扫码。首期文字私聊，真实账号验收尚待执行。配置与边界见 [连接器设计](../packages/connectors/docs/design.md) 和 [接入说明](../packages/connectors/docs/setup.md)。
 - **企业微信自建应用**（E3，`wecom/`）：每家企业绑定一个企微企业（`tenant_wecom_corps`），登记多个自建应用（`tenant_wecom_apps`，用途 `workspace` / `admin` / `agent`）。应用主页 `/wecom/apps/{id}/entry` 在企微内免登，扫码登录经 `/api/v1/auth/wecom/qr?enterprise_code=`；已同步的成员首次进入自动开户（`contributor`）。通讯录由扫码登录应用的密钥读取（只含其可见范围），每天同步一次，或在请求或回调后尽快同步；部门写入 `org_units`（`source = wecom`），成员写入 `wecom_members`；被删除或移出范围的成员撤销企业成员身份（owner 除外），资产不动。回调 `/api/v1/integrations/wecom/{tenant}/callback` 先验签解密再处理。
 
 ### 2.15 Web 工作台

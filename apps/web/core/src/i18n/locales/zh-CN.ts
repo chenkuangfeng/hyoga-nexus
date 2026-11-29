@@ -8440,6 +8440,10 @@ export default {
     }
   },
   chatHeader: {
+    deleteWithArtifactsBody: "将停止正在执行的任务，并永久删除此会话的消息、执行记录和全部产物文件。长期记忆、已保存技能和共享数据保留。此操作无法撤销。",
+    deletingWithArtifacts: "正在停止任务并删除会话及产物，请稍候…",
+    deletePending: "删除仍在后台进行，文件清理完成后会话将自动移除。",
+
     grants: {
       menu: '已允许的操作',
       description: '本对话中已允许、不再询问的操作。撤销后再次调用时会重新询问。',

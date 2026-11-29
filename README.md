@@ -11,7 +11,7 @@ Python 3.11+ / FastAPI / 多包 uv workspace；Vue 3 / TypeScript / TDesign / Vi
 ## 目录入口
 
 - apps/：API、worker、Vue 3 + TDesign Web 前端（[Web workspace](apps/web/README.md)）。
-- packages/：[core](packages/core/README.md)、[platform](packages/platform/README.md)、runtimes、skills、tools、mcp、knowledge、sandbox、connectors、guanlan。
+- packages/：[core](packages/core/README.md)、[platform](packages/platform/README.md)、runtimes、skills、tools、mcp、knowledge、sandbox、[connectors](packages/connectors/README.md)、guanlan。
 - skills/：通用与股票领域技能内容，当前只有草稿。
 - [configs/](configs/README.md)：部署数据库配置；migrations/、infra/：数据迁移和部署。
 - tests/：软件测试；evals/：Agent、检索、技能与股票分析质量评估预留。

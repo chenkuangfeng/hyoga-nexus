@@ -8335,6 +8335,10 @@ export default {
     }
   },
   chatHeader: {
+    deleteWithArtifactsBody: "將停止執行中的工作，並永久刪除此對話的訊息、執行記錄與全部產物檔案。長期記憶、已儲存技能和共用資料保留。此操作無法復原。",
+    deletingWithArtifacts: "正在停止工作並刪除對話及產物，請稍候…",
+    deletePending: "刪除仍在背景進行，檔案清理完成後對話將自動移除。",
+
     grants: {
       menu: '已允許的操作',
       description: '本對話中已允許、不再詢問的操作。撤銷後再次呼叫時會重新詢問。',

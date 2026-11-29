@@ -49,7 +49,7 @@ from .mcp import (McpServiceRecord, McpServiceToolRecord, McpToolApprovalRecord,
 from .auth import LocalCredentialRecord, AuthSessionRecord, AuthStateRecord
 from .org import OrgUnitRecord, UserOrgUnitRecord, OrgAuditRecord
 from .wecom import WeComCorpRecord, WeComAppRecord, WeComMemberRecord
-from .channel import AgentChannelRecord, ChannelSessionBindingRecord, ChannelMessageRecord, ChannelDeliveryRecord
+from .channel import ChannelMemberBindingRecord, AgentChannelRecord, ChannelSessionBindingRecord, ChannelMessageRecord, ChannelDeliveryRecord
 from .audience import AgentAudienceRecord, KnowledgeBaseAudienceRecord
 from .usage import UsageLedgerRecord, UsageRecordedRunRecord, UsageLimitRecord
 from .space import AgentShareRecord, KnowledgeBaseShareRecord, SpaceInviteLinkRecord, SpaceJoinRequestRecord, SharedSpaceRecord, SharedSpaceTenantMemberRecord, SharedSpaceJoinRequestRecord
@@ -151,6 +151,7 @@ __all__ = [
     'WeComCorpRecord',
     'WeComAppRecord',
     'WeComMemberRecord',
+    'ChannelMemberBindingRecord',
     'AgentChannelRecord',
     'ChannelSessionBindingRecord',
     'ChannelMessageRecord',

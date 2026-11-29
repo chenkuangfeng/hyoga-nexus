@@ -93,6 +93,21 @@ def _copy(source: Path, destination: Path) -> tuple[str, int]:
 
 def register_run_outputs(db: Session, *, tenant_id: UUID, session_id: UUID, run_id: UUID, owner_user_id: UUID,
                          files: Iterable[tuple[str, Path, int]], root: Path | None = None) -> dict:
+    """Serialize artifact publication with deletion; a deleting/missing session accepts no new copies."""
+    from nexus_sandbox import leases
+    from nexus_sandbox.settings import load_config
+    workspace_root = Path(load_config().workspace_root).resolve() if root is None else root.resolve().parent
+    with leases.mutation(workspace_root, leases.session_name(str(tenant_id), str(session_id))):
+        with db.begin():
+            session_status = db.scalar(select(SessionRecord.status).where(SessionRecord.id == session_id))
+            if session_status != 'active':
+                return {'registered': [], 'skipped': [{'path': '', 'reason': 'session_deleted'}]}
+        return _register_run_outputs(db, tenant_id=tenant_id, session_id=session_id, run_id=run_id,
+                                     owner_user_id=owner_user_id, files=files, root=root)
+
+
+def _register_run_outputs(db: Session, *, tenant_id: UUID, session_id: UUID, run_id: UUID, owner_user_id: UUID,
+                         files: Iterable[tuple[str, Path, int]], root: Path | None = None) -> dict:
     """Copy and record the files a Run left under `/outputs`.
 
     ``files`` is what the sandbox session lists: (virtual path, host path, size). Files over the limits and files

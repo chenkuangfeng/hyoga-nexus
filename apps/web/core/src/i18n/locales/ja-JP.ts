@@ -1271,6 +1271,10 @@ export default {
     noSessions: '会話はまだありません'
   },
   chatHeader: {
+    deleteWithArtifactsBody: "実行中のタスクを停止し、この会話、実行記録、すべての成果物ファイルを完全に削除します。長期メモリ、保存済みスキル、共有データは保持されます。この操作は元に戻せません。",
+    deletingWithArtifacts: "タスクを停止し、会話と成果物を削除しています…",
+    deletePending: "削除はバックグラウンドで続行されます。ファイルの削除後に会話が削除されます。",
+
     grants: {
       menu: '許可済みの操作',
       description: 'この会話で確認なしに許可された操作です。取り消すと次回また確認されます。',

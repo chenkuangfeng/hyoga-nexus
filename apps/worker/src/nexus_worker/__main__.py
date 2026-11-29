@@ -189,6 +189,8 @@ def run_loop(factory, worker_id: str, stopped: threading.Event, *, epoch: int, w
     """
     while not stopped.is_set():
         try:
+            from nexus_platform.sessions.deletion import deletion_tick
+            deletion_tick(factory)
             processed = run_once(factory, worker_id, stopped=stopped, ledger_epoch=epoch, watchdog=watchdog)
             if background and not processed:
                 # Scheduled tasks that are due start their Runs here (openspec 2026-11-07-tool-expansion 8.2).
@@ -267,6 +269,9 @@ def _background_pass(factory, worker_id: str, knowledge_concurrency: int) -> boo
     Each job keeps its synchronous implementation (some use ``asyncio.run`` or this thread's own event loop),
     so it runs in a thread of its own and never on the loop that executes Runs.
     """
+    from nexus_platform.sessions.deletion import deletion_tick
+    if deletion_tick(factory):
+        return True
     from .schedule import schedule_tick
     if schedule_tick(factory):
         return True
