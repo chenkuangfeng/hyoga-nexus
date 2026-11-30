@@ -8180,6 +8180,16 @@ export default {
     }
   },
   integrations: {
+    boundAgent: "Linked agent",
+    selectAgentPlaceholder: "Select an agent",
+    filterByAgent: "Filter by agent",
+    filterByAgentWithName: "Filter by agent: {name}",
+    filterAllAgents: "All agents",
+    enterpriseBotsTitle: "Enterprise bots",
+    personalBotsTitle: "My bots",
+    enterpriseIMDescription: "Connect WeCom, DingTalk, Feishu, Lark, Slack, Mattermost, and Yunzhijia to agents. Members can then bind their own accounts in personal IM connections and start chatting.",
+    enterpriseBotsDescription: "Bind your account to a bot configured by your enterprise to chat with its linked agent. No channel credentials are needed.",
+    personalBotsDescription: "Connect WeChat, QQ, or Telegram, select an agent, and bind your account to create your personal bot.",
     cli: {
       title: 'Nexus CLI',
     },

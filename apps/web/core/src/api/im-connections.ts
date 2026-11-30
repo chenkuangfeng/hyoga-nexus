@@ -1,6 +1,9 @@
 /** 企业/个人 IM 管理；账号映射只允许企业连接管理员写入。 */
 import { get, patch, put } from '../utils/request'
-import { channelFromResponse, type AgentChannel } from './enterprise-connections'
+import { channelFromResponse, type AgentChannel, type ChannelKind } from './enterprise-connections'
+/** 新建入口按产品归属互斥；企业微信应用和智能机器人都属于企业。 */
+export const PERSONAL_IM_KINDS: readonly ChannelKind[] = ['wechat', 'qq', 'telegram']
+export const ENTERPRISE_IM_KINDS: readonly ChannelKind[] = ['wecom_app', 'wecom_bot', 'dingtalk', 'feishu', 'lark', 'slack', 'mattermost', 'yunzhijia']
 export interface AccountBinding { user_id: string; display_name: string; external_user_id: string }
 export interface AccountChoice { user_id: string; display_name: string; wecom_userid: string | null }
 function object(value: unknown): Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('connection_response_invalid'); return value as Record<string, unknown> }

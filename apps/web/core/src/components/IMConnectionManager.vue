@@ -3,11 +3,13 @@
     <t-alert v-if="error" theme="error" :message="error" />
     <div class="channels-section">
       <div class="channels-header">
-        <span class="channels-title">{{ scope === 'available' ? label('企业机器人', 'Enterprise bots') : scope === 'personal' ? label('我的机器人', 'My bots') : $t('agentEditor.im.channelsTitle') }}</span>
+        <span class="channels-title">{{ scope === 'available' ? $t('integrations.enterpriseBotsTitle') : scope === 'personal' ? $t('integrations.personalBotsTitle') : $t('agentEditor.im.channelsTitle') }}</span>
         <IntegrationsAgentFilter v-model="filterAgentId" :agents="agents" />
         <span class="channels-count">{{ channels.length }}</span>
       </div>
 
+      <p v-if="scope === 'available'" class="channels-description">{{ $t('integrations.enterpriseBotsDescription') }}</p>
+      <p v-else-if="scope === 'personal'" class="channels-description">{{ $t('integrations.personalBotsDescription') }}</p>
       <t-loading :loading="loading" size="small" class="channels-loading-wrap">
         <div v-if="!loading && channels.length === 0 && !editable" class="channels-empty">
           <t-empty :description="$t('agentEditor.im.empty')" />
@@ -90,7 +92,7 @@
         </t-button>
       </template>
 
-      <t-alert v-if="error" theme="error" :message="error" /><t-alert v-if="editingChannel" theme="info" :message="label('密钥不回显；留空保留原值。', 'Secrets are not displayed. Leave blank to retain.')" />
+      <t-alert v-if="error" theme="error" :message="error" />
       <div class="im-steps">
         <div v-for="(title, i) in stepTitles" :key="i"
           :class="['im-step', { active: wizardStep === i, done: wizardStep > i }]">
@@ -110,7 +112,7 @@
           <div class="form-item">
             <label class="form-label required">{{ $t('integrations.boundAgent') }}</label>
             <div class="agent-field-row">
-              <t-select v-model="formData.target_agent_id" :options="agentOptions" filterable
+              <t-select v-model="formData.target_agent_id" :options="agentOptions" filterable :aria-label="$t('integrations.boundAgent')"
                 :placeholder="$t('integrations.selectAgentPlaceholder')" />
             </div>
           </div>
@@ -612,7 +614,7 @@ import IntegrationsAgentFilter from './IntegrationsAgentFilter.vue'
 import { useAuthStore } from '../stores/auth'
 import { listNexusAgents } from '../api/nexus-agents'
 import { createAgentChannel, deleteAgentChannel, listEnterpriseChannels, listChannelAgentNames, beginWechatBinding, pollWechatBinding, issueChannelClaim, unbindChannelMember, fetchChannelPolicy, fetchConnectionPermissions, listEndpointKnowledge, type AgentChannel, type ChannelKind } from '../api/enterprise-connections'
-import { listMyIMConnections, updateIMConnection, listIMAccounts, listIMAccountChoices, mapIMAccount, type AccountBinding, type AccountChoice } from '../api/im-connections'
+import { PERSONAL_IM_KINDS, ENTERPRISE_IM_KINDS, listMyIMConnections, updateIMConnection, listIMAccounts, listIMAccountChoices, mapIMAccount, type AccountBinding, type AccountChoice } from '../api/im-connections'
 import wecomLogo from '../assets/img/im/wecom.svg'
 import feishuLogo from '../assets/img/im/feishu.svg'
 import larkLogo from '../assets/img/im/lark.svg'
@@ -646,7 +648,13 @@ const loading = ref(false), saving = ref(false), error = ref(''), ready = ref(fa
 const editable = computed(() => ready.value && (props.scope === 'enterprise' ? managed.value : props.scope === 'personal' && policyAllowed.value))
 const channels = computed(() => filterAgentId.value ? rows.value.filter(row => row.agent_id === filterAgentId.value) : rows.value)
 const agentOptions = computed(() => agents.value.map(agent => ({label: agent.name, value: agent.id})))
-const platformOptions = computed(() => Object.keys(logos).map(value => ({ value, label: platformLabel(value), logo: logos[value] })))
+const platformOptions = computed(() => {
+  const kinds = props.scope === 'personal' ? PERSONAL_IM_KINDS : ENTERPRISE_IM_KINDS
+  const allowed = new Set(kinds.map(platform))
+  // 旧连接可继续编辑既有平台；禁用的平台选择不会开放跨分类新建。
+  if (editingChannel.value) allowed.add(editingChannel.value.platform)
+  return Object.keys(logos).filter(value => allowed.has(value)).map(value => ({ value, label: platformLabel(value), logo: logos[value] }))
+})
 const localeOptions = computed(() => [{value: '', label: label('默认语言', 'Default language')}, ...['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'ru-RU'].map(value => ({value, label: value}))])
 const showCreateDialog = ref(false), editingChannel = ref<PanelChannel | null>(null), editingEnabled = ref(true), wizardStep = ref(0)
 const stepTitles = computed(() => ['stepBasic', 'stepConnection', 'stepKnowledge', 'stepCredentials'].map(key => t(`agentEditor.im.${key}`)))
@@ -694,7 +702,7 @@ function onPlatformChange(value: string | number | boolean) {
   formData.value.output_mode = current === 'wechat' ? 'full' : 'stream'
   if (!platformSupportsThread(current)) formData.value.session_mode = 'user'
 }
-function openCreate() { if (!editable.value) return; resetForm(); formData.value.target_agent_id = props.agentId || filterAgentId.value || agents.value[0]?.id || ''; showCreateDialog.value = true }
+function openCreate() { if (!editable.value) return; resetForm(); formData.value.target_agent_id = props.agentId || filterAgentId.value || ''; showCreateDialog.value = true }
 function openDrawer(row: PanelChannel) {
   if (props.scope === 'available') return
   resetForm(); editingChannel.value = row; editingEnabled.value = row.enabled
@@ -727,14 +735,14 @@ function credentialInput(): Record<string, string | number | boolean> {
 }
 async function persist() {
   const form = formData.value
-  if (!editable.value || !form.target_agent_id || !agents.value.some(agent => agent.id === form.target_agent_id)) throw new Error(label('请选择可使用的已发布智能体', 'Choose an available published agent'))
+  if (!editable.value || !form.target_agent_id || !agents.value.some(agent => agent.id === form.target_agent_id)) throw new Error(t('integrations.selectAgentPlaceholder'))
   const input = {name: form.name.trim() || platformLabel(form.platform), mode: form.mode, output_mode: form.output_mode, session_mode: form.session_mode, locale: form.locale, knowledge_base_id: form.knowledge_base_id || null, config: credentialInput()}
   const row = editingChannel.value || wechatChannel.value
   return panel(row ? await updateIMConnection(props.tenantId, row.id, {...input, agent_id: form.target_agent_id, ...(row.status === 'pending_review' || row.status === 'rejected' ? {} : {enabled: editingEnabled.value})}) : await createAgentChannel(props.tenantId, form.target_agent_id, {...input, kind: kindFor(), personal_binding: props.scope === 'personal'}))
 }
 async function handleDrawerConfirm() {
   if (saving.value) return
-  if (wizardStep.value < 3) { if (!formData.value.target_agent_id) { error.value = label('请选择智能体', 'Choose an agent'); return }; wizardStep.value++; return }
+  if (wizardStep.value < 3) { if (!formData.value.target_agent_id) { error.value = t('integrations.selectAgentPlaceholder'); return }; wizardStep.value++; return }
   const current = epoch, form = formEpoch
   saving.value = true; error.value = ''
   try { await persist(); if (current === epoch && form === formEpoch) { MessagePlugin.success(t('common.updateSuccess')); await loadChannels() } }
@@ -775,6 +783,8 @@ onBeforeUnmount(() => { epoch++; resetForm() })
 </script>
 <style scoped lang="less">
 @import '../styles/channel-panel-list.less';
+
+.channels-description { margin: 0 0 16px; color: var(--td-text-color-secondary); line-height: 1.6; }
 
 .im-panel {
   display: flex;

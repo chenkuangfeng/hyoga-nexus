@@ -567,18 +567,20 @@ test('IM 集成沿用 WeKnora 四步配置并由管理员绑定成员账号', as
   await expect(page.getByRole('heading', {name: 'IM 集成', exact: true})).toBeVisible()
   await page.locator('.channel-card--add').click()
   const drawer = page.locator('.setting-drawer:visible')
+  await drawer.locator('.agent-field-row .t-select').click()
+  await page.locator('.t-select-option:visible').filter({hasText: '客服智能体'}).click()
   await drawer.getByRole('textbox', {name: '渠道名称'}).fill('企业客服')
   await expect(drawer.locator('.im-step')).toHaveText(['1基本信息', '2连接设置', '3文件存储', '4平台凭证'])
   const next = drawer.getByRole('button', {name: '下一步', exact: true})
   for (let step = 0; step < 3; step++) await next.click()
   await drawer.getByRole('textbox', {name: 'Bot ID', exact: true}).fill('bot')
-  await drawer.getByRole('textbox', {name: 'Bot Secret', exact: true}).fill('example-secret')
+  await drawer.locator('input[type="password"]').first().fill('example-secret')
   await drawer.getByRole('button', {name: '保存', exact: true}).click()
   await expect(page.locator('.channel-card__title').filter({hasText: '企业客服'})).toBeVisible()
   expect(writes[0]).toMatchObject({kind: 'wecom_bot', personal_binding: false, config: {bot_id: 'bot', secret: 'example-secret'}})
   await page.locator('.channel-card--clickable').hover()
   await page.locator('.channel-card__more').click()
-  await page.getByText('绑定成员账号', {exact: true}).click()
+  await page.locator('.t-dropdown__item-text:visible').filter({hasText: '绑定成员账号'}).click()
   const accounts = page.locator('.setting-drawer:visible')
   await accounts.locator('.t-select').click()
   await page.locator('.t-select-option:visible').filter({hasText: '张三'}).click()
@@ -614,32 +616,28 @@ test('MCP 发布从新增卡片保存端点并展示一次性配置', async ({ p
   expect(writes).toEqual([{ name: 'new-endpoint', description: '', tool_allowlist: [], kb_ids: [] }])
 })
 
-test('企业微信连接配置保留十个平台并支持微信扫码', async ({ page, api }) => {
+test('企业渠道只提供七类企业机器人并说明成员绑定流程', async ({ page, api }) => {
   await api.signIn()
   const root = '/api/v1/tenants/a'
-  const row = {id: 'wechat', name: '微信', agent_id: 'agent', kind: 'wechat', mode: 'longpoll', status: 'binding', owner_user_id: 'u', bound: false, review_note: null}
-  const writes: unknown[] = []
   api.handle(request => {
-    const url = new URL(request.url()), path = url.pathname
+    const path = new URL(request.url()).pathname
     if (path === root + '/me/permissions') return {body: {apis: ['enterprise_agents:manage']}}
     if (path === root + '/admin/agents') return {body: [{id: 'agent', tenant_id: 'a', name: '企业助手', ownership: 'enterprise', can_maintain: true, status: 'published'}]}
     if (path === root + '/admin/channels') return {body: {items: []}}
     if (path === root + '/admin/policy') return {body: {personal_external_channels: true}}
     if (path === root + '/admin/knowledge/bases') return {body: {items: []}}
-    if (path === root + '/agents/agent/channels' && request.method() === 'POST') {writes.push(request.postDataJSON()); return {body: row}}
-    if (path === root + '/channels/wechat/wechat/qr') return {body: {qrcode_url: 'https://example.test/mock-binding'}}
-    if (path === root + '/channels/wechat/wechat/status') return {body: {status: 'wait'}}
   })
-  await page.goto('channels'); await page.locator('.channel-card--add').click()
+  await page.goto('channels')
+  await expect(page.locator('.section-header p')).toContainText('成员可在个人 IM 接入中绑定自己的账号')
+  await page.locator('.channel-card--add').click()
   const drawer = page.locator('.setting-drawer:visible')
+  await expect(drawer.getByText('绑定智能体', {exact: true})).toBeVisible()
   await drawer.locator('.im-platform-select').click()
-  await expect(page.locator('.t-select-option:visible')).toHaveCount(10)
-  await page.locator('.t-select-option:visible').filter({hasText: /^微信$/}).click()
-  const next = drawer.getByRole('button', {name: '下一步', exact: true})
-  for (let step = 0; step < 3; step++) await next.click()
-  await drawer.getByRole('button', {name: '扫码绑定微信', exact: true}).click()
-  await expect(drawer.locator('.t-qrcode')).toBeVisible()
-  expect(writes).toHaveLength(1)
+  await expect(page.locator('.t-select-option:visible')).toHaveCount(7)
+  for (const name of ['微信', 'QQ', 'Telegram'])
+    await expect(page.locator('.t-select-option:visible').filter({hasText: new RegExp(`^${name}$`)})).toHaveCount(0)
+  await page.locator('.t-select-option:visible').filter({hasText: /^飞书$/}).click()
+  await expectResponsive(page)
 })
 
 test('沙箱引擎读取部署档位并按引擎和名称筛选', async ({ page, api }) => {

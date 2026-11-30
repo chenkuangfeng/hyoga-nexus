@@ -8109,6 +8109,16 @@ export default {
     }
   },
   integrations: {
+    boundAgent: "接続するエージェント",
+    selectAgentPlaceholder: "エージェントを選択してください",
+    filterByAgent: "エージェントで絞り込み",
+    filterByAgentWithName: "エージェントで絞り込み：{name}",
+    filterAllAgents: "すべてのエージェント",
+    enterpriseBotsTitle: "企業ボット",
+    personalBotsTitle: "マイボット",
+    enterpriseIMDescription: "WeCom、DingTalk、Feishu、Lark、Slack、Mattermost、Yunzhijia をエージェントに接続します。メンバーは個人 IM 接続で自分のアカウントを紐付けて会話を開始できます。",
+    enterpriseBotsDescription: "企業が設定したボットに自分のアカウントを紐付けると、接続先のエージェントと会話できます。チャネルの認証情報は不要です。",
+    personalBotsDescription: "WeChat、QQ、Telegram を接続し、エージェントを選択して自分のアカウントを紐付け、専用ボットを作成します。",
     cli: {
       title: 'Nexus CLI',
     },

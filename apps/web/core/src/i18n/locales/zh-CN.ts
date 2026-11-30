@@ -1573,6 +1573,16 @@ export default {
     confirmRemove: '确认移除'
   },
   integrations: {
+    boundAgent: "绑定智能体",
+    selectAgentPlaceholder: "请选择一个智能体",
+    filterByAgent: "按智能体筛选",
+    filterByAgentWithName: "按智能体筛选：{name}",
+    filterAllAgents: "全部智能体",
+    enterpriseBotsTitle: "企业机器人",
+    personalBotsTitle: "我的机器人",
+    enterpriseIMDescription: "将企业微信、钉钉、飞书、Lark、Slack、Mattermost、云之家接入智能体。接入后，成员可在个人 IM 接入中绑定自己的账号并开始对话。",
+    enterpriseBotsDescription: "使用企业已接入的机器人，绑定自己的账号即可与对应智能体对话，无需填写渠道密钥。",
+    personalBotsDescription: "在这里接入微信、QQ、Telegram，选择一个智能体并绑定自己的账号，创建专属机器人。",
     cli: {
       title: 'Nexus CLI',
     },

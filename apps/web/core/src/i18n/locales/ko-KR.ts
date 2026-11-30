@@ -1463,6 +1463,16 @@ export default {
     confirmRemove: '제거 확인'
   },
   integrations: {
+    boundAgent: "연결할 에이전트",
+    selectAgentPlaceholder: "에이전트를 선택하세요",
+    filterByAgent: "에이전트별 필터",
+    filterByAgentWithName: "에이전트별 필터: {name}",
+    filterAllAgents: "모든 에이전트",
+    enterpriseBotsTitle: "기업 봇",
+    personalBotsTitle: "내 봇",
+    enterpriseIMDescription: "WeCom, DingTalk, Feishu, Lark, Slack, Mattermost, Yunzhijia를 에이전트에 연결합니다. 구성 후 구성원은 개인 IM 연결에서 본인 계정을 연결하고 대화를 시작할 수 있습니다.",
+    enterpriseBotsDescription: "기업에서 구성한 봇에 본인 계정을 연결하면 해당 에이전트와 대화할 수 있습니다. 채널 인증 정보는 입력할 필요가 없습니다.",
+    personalBotsDescription: "WeChat, QQ, Telegram을 연결하고 에이전트를 선택한 다음 본인 계정을 연결하여 개인 봇을 만드세요.",
     cli: {
       title: 'Nexus CLI',
     },

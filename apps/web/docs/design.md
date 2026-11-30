@@ -339,4 +339,6 @@ useEditorPresentation 在 core 提供管理端注入的 modal/route/drawer 偏�
 
 沿用 WeKnora `frontend/src/components/ChatHeader.vue`、`SessionSidebarRow.vue` 的菜单内确认，文案明确停止任务并删除所有产物。Native 删除客户端发送 force 请求；202 时展示删除中并轮询，后台确认完成后再移除侧栏，超时提示后台继续。保留原有组件结构与样式。服务端的永久删除范围依用户要求覆盖产物文件，与参考项目的软删除保留产物语义不同。详见 [平台说明](../../../packages/platform/docs/session-deletion.md)。
 
-个人设置新增 `IMConnections.vue`，从有使用权的已发布智能体中选择并复用 `IMChannelPanel.vue` 绑定五平台；`AgentChannels.vue` 对普通使用者开放个人绑定。平台凭据仅保留在表单内存，切换账号、智能体与卸载时清空；微信过期重绑、一次性认领码和飞书回调地址分别显示。界面参考固定版本 WeKnora `frontend/src/components/IMChannelPanel.vue` 的卡片和配置反馈，适配 Nexus 本人权限、文字私聊与现有 TDesign 面板。配置边界见 [IM 接入说明](../../../packages/connectors/docs/setup.md)。
+个人设置 `IMConnections.vue` 通过共享 `IMConnectionManager.vue` 展示企业机器人和我的机器人，从有使用权的已发布智能体中选择目标；`AgentChannels.vue` 通过 `IMChannelPanel.vue` 提供同样的个人接入入口。平台凭据仅保留在表单内存，切换账号、智能体与卸载时清空；微信过期重绑、一次性认领码和飞书回调地址分别显示。界面参考固定版本 WeKnora `frontend/src/components/IMChannelPanel.vue` 的卡片和配置反馈，适配 Nexus 本人权限、文字私聊与现有 TDesign 面板。配置边界见 [IM 接入说明](../../../packages/connectors/docs/setup.md)。
+
+IM 新建平台按个人（微信、QQ、Telegram）与企业（企业微信、钉钉、飞书、Lark、Slack、Mattermost、云之家）互斥展示；旧连接编辑保留已选平台以兼容历史。企业页说明列出接入渠道及员工绑定流程；个人 IM 的企业机器人、我的机器人区域使用普通段落说明。智能体选择、占位、分组说明和筛选补齐六语言，删除编辑密钥信息框，密钥不回显和空白保留规则不变。四步抽屉继续沿用 WeKnora 固定版本的 `IMChannelPanel.vue`；从普通新增入口必须显式选择智能体，已有筛选或智能体页面可带入选择。

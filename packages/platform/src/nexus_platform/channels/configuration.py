@@ -10,6 +10,10 @@ from urllib.parse import urlsplit
 from nexus_platform.errors import InvalidConfiguration
 
 KINDS = ('wecom_app', 'wecom_bot', 'wechat', 'qq', 'dingtalk', 'feishu', 'lark', 'slack', 'telegram', 'mattermost', 'yunzhijia')
+#: 产品入口分类；企业微信的两种实现共享企业归属。
+PERSONAL_CHANNEL_KINDS = frozenset(('wechat', 'qq', 'telegram'))
+ENTERPRISE_CHANNEL_KINDS = frozenset(KINDS) - PERSONAL_CHANNEL_KINDS
+
 MODES = {
     'wecom_app': ('webhook',), 'wecom_bot': ('websocket',), 'wechat': ('longpoll',),
     'qq': ('websocket', 'webhook'), 'dingtalk': ('websocket',), 'feishu': ('websocket', 'webhook'),

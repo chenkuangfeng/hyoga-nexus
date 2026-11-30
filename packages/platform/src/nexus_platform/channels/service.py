@@ -113,6 +113,10 @@ def create_channel(db: Session, principal: Principal, tenant_id: UUID, agent_id:
                 raise InvalidConfiguration('WeCom app channels are for enterprise agents only')
             else:
                 status = 'active'
+        from .configuration import PERSONAL_CHANNEL_KINDS, ENTERPRISE_CHANNEL_KINDS
+        allowed = PERSONAL_CHANNEL_KINDS if personal_binding else ENTERPRISE_CHANNEL_KINDS
+        if kind not in allowed:
+            raise InvalidConfiguration('Channel kind is not available for this ownership')
         mode, config = normalize(kind, mode, config) if kind != 'wecom_app' or not wecom_app_id else ('webhook', {})
         _validate_options(db, tenant_id, user.id, kind, output_mode, session_mode, locale, knowledge_base_id)
         if kind == 'wecom_app' and wecom_app_id:

@@ -32,7 +32,7 @@ onBeforeUnmount(() => { epoch++ })
 <template>
   <t-alert v-if="!canManage" theme="warning" :message="t('enterpriseNav.noPermission')" />
   <section v-else class="enterprise-im">
-    <header class="section-header"><div><h2>{{ t('integrations.tabs.im') }}</h2><p>{{ t('adminChannels.description') }}</p></div></header>
+    <header class="section-header"><div><h2>{{ t('integrations.tabs.im') }}</h2><p>{{ t('integrations.enterpriseIMDescription') }}</p></div></header>
     <IMConnectionManager v-if="tenant" :tenant-id="tenant" :agent-id="agent" scope="enterprise" />
     <t-alert v-if="error" theme="error" :message="error" />
     <section v-if="reviews.length" class="channel-reviews"><h3>{{ t('adminChannels.status.pending_review') }}</h3>

@@ -1463,6 +1463,16 @@ export default {
     confirmRemove: 'Подтвердить удаление'
   },
   integrations: {
+    boundAgent: "Подключённый агент",
+    selectAgentPlaceholder: "Выберите агента",
+    filterByAgent: "Фильтр по агенту",
+    filterByAgentWithName: "Фильтр по агенту: {name}",
+    filterAllAgents: "Все агенты",
+    enterpriseBotsTitle: "Корпоративные боты",
+    personalBotsTitle: "Мои боты",
+    enterpriseIMDescription: "Подключите WeCom, DingTalk, Feishu, Lark, Slack, Mattermost и Yunzhijia к агентам. Затем сотрудники смогут привязать свои аккаунты в личных IM-подключениях и начать общение.",
+    enterpriseBotsDescription: "Привяжите свой аккаунт к боту, настроенному компанией, чтобы общаться с подключённым агентом. Вводить ключи канала не нужно.",
+    personalBotsDescription: "Подключите WeChat, QQ или Telegram, выберите агента и привяжите свой аккаунт, чтобы создать личного бота.",
     cli: {
       title: 'Nexus CLI',
     },

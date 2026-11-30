@@ -272,3 +272,17 @@ test('工具中文名称和说明完整，并在动态目录文案裁剪时保�
     assert.ok(referencedKeys.has(`toolUi.tools.${name}.desc`), name)
   }
 })
+
+test('IM 接入标签、分组说明和筛选在六种语言中均可读', () => {
+  const keys = ['boundAgent', 'selectAgentPlaceholder', 'filterByAgent', 'filterByAgentWithName', 'filterAllAgents',
+    'enterpriseBotsTitle', 'personalBotsTitle', 'enterpriseIMDescription', 'enterpriseBotsDescription', 'personalBotsDescription']
+  for (const [locale, bundle] of Object.entries(LOCALE_BUNDLES)) {
+    for (const name of keys) {
+      const key = `integrations.${name}`
+      const value = getLocaleValueAtPath(bundle, key)
+      assert.equal(typeof value, 'string', `${locale}: ${key}`)
+      assert.notEqual(value, key)
+      assert.ok(String(value).trim())
+    }
+  }
+})

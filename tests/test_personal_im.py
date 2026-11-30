@@ -21,8 +21,10 @@ from test_channels import env, _grant_use, _finish, OWNER, MEMBER, OTHER
 from test_platform import database
 
 
-def create(factory, tid, agent, actor=MEMBER, kind='dingtalk'):
+def create(factory, tid, agent, actor=MEMBER, kind='qq'):
     config = {'bot_id': 'bot', 'secret': 'secret'} if kind == 'wecom_bot' else {'app_id': 'app-' + actor.id, 'app_secret': 'secret'}
+    if kind == 'telegram':
+        config = {'bot_token': '123:' + actor.id}
     if kind == 'feishu':
         config.update(verification_token='token', encrypt_key='encrypt')
     with factory() as db:
@@ -45,7 +47,7 @@ def send(factory, channel, sender='external', message_id='m1'):
                                        text='你好', message_id=message_id)
 
 
-@pytest.mark.parametrize('kind', ['wechat', 'wecom_bot', 'dingtalk', 'feishu', 'qq'])
+@pytest.mark.parametrize('kind', ['wechat', 'qq', 'telegram'])
 def test_member_binds_shared_agent_with_use_permission(env, kind):
     factory, tid, company, _ = env
     _grant_use(factory, tid, company, MEMBER)
@@ -271,7 +273,7 @@ def test_qq_signed_webhook_challenge_and_message(env):
         assert service.claim_channels(db, 'qq', 'worker', lease_seconds=90, limit=5) == []
 
 
-@pytest.mark.parametrize('kind', ['wecom_bot', 'dingtalk', 'feishu', 'qq'])
+@pytest.mark.parametrize('kind', ['wecom_bot', 'dingtalk', 'feishu', 'lark'])
 def test_shared_bot_serves_members_as_themselves_and_unbind_revokes_delivery(env, kind):
     from nexus_platform.persistence.models import ChannelMemberBindingRecord
     factory, tid, company, _ = env

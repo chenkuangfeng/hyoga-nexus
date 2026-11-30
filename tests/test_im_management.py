@@ -5,8 +5,8 @@ import pytest
 from sqlalchemy import select
 
 from nexus_platform.channels import service
-from nexus_platform.channels.configuration import normalize
-from nexus_platform.errors import Conflict, Forbidden
+from nexus_platform.channels.configuration import normalize, PERSONAL_CHANNEL_KINDS, ENTERPRISE_CHANNEL_KINDS
+from nexus_platform.errors import Conflict, Forbidden, InvalidConfiguration
 from nexus_platform.persistence.models import AgentChannelRecord, RunRecord, ChannelSessionBindingRecord, ChannelDeliveryRecord
 from test_channels import env, OWNER, MEMBER, OTHER, _grant_use, _finish, _wecom_app, _wecom_identity
 from test_platform import database
@@ -27,7 +27,7 @@ CONFIGS = {
 }
 
 
-@pytest.mark.parametrize('kind', list(CONFIGS))
+@pytest.mark.parametrize('kind', sorted(ENTERPRISE_CHANNEL_KINDS))
 def test_admin_creates_each_platform_without_secret_readback(env, kind):
     factory, tid, agent, _ = env
     mode = 'webhook' if kind in ('wecom_app', 'mattermost', 'yunzhijia') else 'longpoll' if kind == 'wechat' else 'websocket'
@@ -86,8 +86,8 @@ def test_edit_and_reenable_preserve_secrets_and_remove_old_route(env):
     factory, tid, agent, _ = env
     _grant_use(factory, tid, agent, MEMBER)
     with factory() as db:
-        channel = service.create_channel(db, MEMBER, tid, agent, kind='slack', personal_binding=True,
-            mode='websocket', config=CONFIGS['slack'])
+        channel = service.create_channel(db, MEMBER, tid, agent, kind='telegram', personal_binding=True,
+            mode='websocket', config=CONFIGS['telegram'])
     bind(factory, tid, channel, sender='alice')
     first = send(factory, channel, 'alice')
     with factory() as db:
@@ -97,7 +97,7 @@ def test_edit_and_reenable_preserve_secrets_and_remove_old_route(env):
         value = service.update_channel(db, MEMBER, tid, UUID(channel['id']), {'enabled': True, 'session_mode': 'thread'})
     assert value['status'] == 'active'
     with factory() as db:
-        assert service.channel_config(db.get(AgentChannelRecord, UUID(channel['id'])))['bot_token'] == 'xoxb-secret-value'
+        assert service.channel_config(db.get(AgentChannelRecord, UUID(channel['id'])))['bot_token'] == '123:secret-value'
         assert not db.scalar(select(ChannelSessionBindingRecord).where(ChannelSessionBindingRecord.session_id == db.get(RunRecord, first.run_id).session_id))
     with factory() as db:
         with pytest.raises(Exception):
@@ -109,3 +109,33 @@ def test_modes_and_missing_callback_secrets_fail_closed():
     for kind in ('feishu', 'lark', 'slack', 'telegram'):
         with pytest.raises(Exception):
             normalize(kind, 'webhook', CONFIGS[kind])
+
+
+@pytest.mark.parametrize('kind', list(CONFIGS))
+def test_channel_kinds_have_one_creation_ownership(env, kind):
+    factory, tid, agent, _ = env
+    _grant_use(factory, tid, agent, MEMBER)
+    personal = kind in PERSONAL_CHANNEL_KINDS
+    assert personal != (kind in ENTERPRISE_CHANNEL_KINDS)
+    with factory() as db:
+        with pytest.raises(InvalidConfiguration, match='ownership'):
+            service.create_channel(db, OWNER, tid, agent, kind=kind,
+                                   personal_binding=not personal, config=CONFIGS[kind])
+
+
+def test_existing_cross_category_connection_remains_editable(env):
+    factory, tid, agent, _ = env
+    _grant_use(factory, tid, agent, MEMBER)
+    with factory() as db:
+        channel = service.create_channel(db, OWNER, tid, agent, kind='slack', config=CONFIGS['slack'])
+    # Simulate a personal Slack connection saved before the product taxonomy changed.
+    with factory() as db, db.begin():
+        row = db.get(AgentChannelRecord, UUID(channel['id']))
+        row.personal_binding, row.owner_user_id = True, _uid(factory, MEMBER)
+    with factory() as db:
+        updated = service.update_channel(db, MEMBER, tid, UUID(channel['id']),
+                                         {'name': 'Legacy Slack', 'config': {'bot_token': ''}})
+    assert updated['name'] == 'Legacy Slack'
+    assert 'secret-value' not in str(updated)
+    with factory() as db:
+        assert service.channel_config(db.get(AgentChannelRecord, UUID(channel['id'])))['bot_token'] == 'xoxb-secret-value'
