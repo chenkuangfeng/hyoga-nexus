@@ -159,6 +159,7 @@ export default {
       "failed": "知识库删除失败，请刷新后重试。"
     },
     "content": {
+      'open': '查看内容',
       'back': '返回知识库列表',
       'title': '知识库内容',
       'description': '在企业管理后台维护文档、问答条目与 Wiki 页面。',

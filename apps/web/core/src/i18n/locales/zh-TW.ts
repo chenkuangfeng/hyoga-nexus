@@ -160,6 +160,7 @@ export default {
       "failed": "Could not delete the knowledge base. Refresh and retry."
     },
     "content": {
+      'open': '檢視內容',
       'back': 'Back to knowledge bases',
       'title': 'Knowledge base content',
       'description': 'Manage documents, FAQ entries and Wiki pages in the enterprise admin app.',
