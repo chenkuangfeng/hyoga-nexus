@@ -7,7 +7,7 @@ test('普通员工可选择共享智能体并配置自己的 IM 连接', async (
     const boot: Record<string, unknown> = {
       '/api/v1/tenants/a/knowledge/bases': { items: [] }, '/api/v1/tenants/a/knowledge/shared-bases': { items: [] },
       '/api/v1/tenants/a/agents': [{ id: 'shared', tenant_id: 'a', name: '共享助手', ownership: 'enterprise', status: 'published', published_version_id: 'v1', can_maintain: false }],
-      '/api/v1/tenants/a/agents/shared/channels': { items: [], unverified_kinds: [] },
+      '/api/v1/tenants/a/me/channels': {enterprise: [], personal: []},
       '/api/v1/tenants/a/admin/policy': { personal_external_channels: true },
       '/api/v1/tenants/a/me/permissions': { apis: [] },
       '/api/v1/agents': { data: [] }, '/api/v1/shared-agents': { success: true, data: [] },
@@ -19,14 +19,17 @@ test('普通员工可选择共享智能体并配置自己的 IM 连接', async (
     if (path === '/api/v1/system/capabilities') return { body: { data: { capabilities: {}, edition: 'community' } } }
   })
   await page.goto('/platform/settings?section=im-connections')
-  await expect(page.getByRole('heading', { name: '我的 IM 连接' })).toBeVisible()
-  await expect(page.getByText('共享助手', { exact: true })).toBeVisible()
-  await page.locator('.connection-form .t-select').first().click()
-  await expect(page.getByText('钉钉', { exact: true })).toBeVisible()
-  await expect(page.getByText('飞书', { exact: true })).toBeVisible()
-  await page.getByText('钉钉', { exact: true }).click()
-  await expect(page.getByText('App ID / Client ID', { exact: true })).toBeVisible()
-  await expect(page.locator('.connection-form input[type="password"]')).toBeVisible()
-  await expect(page.locator('.connection-form button[type="submit"]')).toBeDisabled()
+  await expect(page.getByText('企业机器人', {exact: true})).toBeVisible()
+  await expect(page.getByText('我的机器人', {exact: true})).toBeVisible()
+  await page.locator('.channel-card--add').click()
+  const drawer = page.locator('.setting-drawer:visible')
+  await expect(drawer.locator('.im-step')).toHaveText(['1基本信息', '2连接设置', '3文件存储', '4平台凭证'])
+  await drawer.locator('.im-platform-select').click()
+  await expect(page.locator('.t-select-option:visible')).toHaveCount(10)
+  await page.locator('.t-select-option:visible').filter({hasText: '钉钉'}).click()
+  const next = drawer.getByRole('button', {name: '下一步', exact: true})
+  for (let step = 0; step < 3; step++) await next.click()
+  await expect(drawer.getByRole('textbox', {name: 'Client ID (AppKey)', exact: true})).toBeVisible()
+  await expect(drawer.locator('input[type="password"]')).toBeVisible()
   await expectResponsive(page)
 })

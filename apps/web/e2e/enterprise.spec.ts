@@ -544,47 +544,47 @@ test('企业模型用同一抽屉新增与修改接入，测试当前草稿并�
   })
 })
 
-test('IM 集成从发布集成进入并绑定已登记的企业微信应用', async ({ page, api }) => {
+test('IM 集成沿用 WeKnora 四步配置并由管理员绑定成员账号', async ({ page, api }) => {
   await api.signIn()
   const root = '/api/v1/tenants/a'
-  const row = { id: 'channel', name: '企业客服', agent_id: 'agent', kind: 'wecom_app', status: 'active', owner_user_id: 'u', bound: true, review_note: null }
-  const writes: unknown[] = []
+  const row = {id: 'channel', name: '企业客服', agent_id: 'agent', kind: 'wecom_bot', mode: 'websocket', status: 'active', owner_user_id: 'u', bound: false, personal_binding: false, review_note: null}
+  const writes: Record<string, unknown>[] = [], mappings: unknown[] = []
   api.handle(request => {
-    const path = new URL(request.url()).pathname
-    if (path === root + '/me/permissions') return { body: { apis: ['org:manage', 'enterprise_agents:manage'] } }
-    if (path === root + '/admin/agents') return { body: [
-      { id: 'agent', tenant_id: 'a', name: '客服智能体', ownership: 'enterprise', can_maintain: true, status: 'published' },
-      { id: 'personal', tenant_id: 'a', name: '个人智能体', ownership: 'personal', can_maintain: false, status: 'published' },
-    ] }
-    if (path === root + '/admin/channels') return { body: { items: writes.length ? [row] : [] } }
-    if (path === root + '/admin/wecom') return { body: { apps: [{ id: 'app', name: '微信应用', purpose: 'agent', nexus_agent_id: 'agent', status: 'active' }] } }
-    if (path === root + '/agents/agent/channels' && request.method() === 'POST') {
-      writes.push(request.postDataJSON())
-      return { body: row }
+    const url = new URL(request.url()), path = url.pathname
+    if (path === root + '/me/permissions') return {body: {apis: ['enterprise_agents:manage']}}
+    if (path === root + '/admin/agents') return {body: [{id: 'agent', tenant_id: 'a', name: '客服智能体', ownership: 'enterprise', can_maintain: true, status: 'published'}]}
+    if (path === root + '/admin/channels') return {body: {items: url.searchParams.has('status_filter') ? [] : writes.length ? [row] : []}}
+    if (path === root + '/admin/policy') return {body: {personal_external_channels: false}}
+    if (path === root + '/admin/knowledge/bases') return {body: {items: []}}
+    if (path === root + '/agents/agent/channels' && request.method() === 'POST') { writes.push(request.postDataJSON()); return {body: row} }
+    if (path === root + '/admin/channel-members') return {body: {items: [{user_id: 'member', display_name: '张三', wecom_userid: 'zhangsan'}]}}
+    if (path === root + '/admin/channels/channel/accounts') {
+      if (request.method() === 'PUT') { mappings.push(request.postDataJSON()); return {body: {updated: true}} }
+      return {body: {items: mappings.length ? [{user_id: 'member', display_name: '张三', external_user_id: 'zhangsan'}] : []}}
     }
   })
-  await page.goto('settings')
-  await page.locator('#enterprise-navigation').getByRole('link', { name: 'IM 集成' }).click()
-  await expect(page.getByRole('heading', { name: 'IM 集成' })).toBeVisible()
+  await page.goto('channels')
+  await expect(page.getByRole('heading', {name: 'IM 集成', exact: true})).toBeVisible()
   await page.locator('.channel-card--add').click()
   const drawer = page.locator('.setting-drawer:visible')
-  const select = drawer.locator('.t-select')
-  await select.first().click()
-  await expect(page.locator('.t-select-option:visible').filter({ hasText: '个人智能体' })).toHaveCount(0)
-  await page.locator('.t-select-option:visible').filter({ hasText: '客服智能体' }).click()
-  await drawer.getByRole('textbox', { name: '渠道名称' }).fill('企业客服')
+  await drawer.getByRole('textbox', {name: '渠道名称'}).fill('企业客服')
   await expect(drawer.locator('.im-step')).toHaveText(['1基本信息', '2连接设置', '3文件存储', '4平台凭证'])
-  const next = drawer.getByRole('button', { name: '下一步', exact: true })
-  await next.click()
-  await expect(drawer.getByText('Webhook', { exact: true })).toBeVisible()
-  await next.click()
-  await expect(drawer.getByText('渠道使用所选智能体的知识库配置。')).toBeVisible()
-  await next.click()
-  await select.last().click()
-  await page.locator('.t-select-option:visible').filter({ hasText: '微信应用' }).click()
-  await drawer.getByRole('button', { name: '保存', exact: true }).click()
-  await expect(page.locator('.channel-card__title').filter({ hasText: '企业客服' })).toBeVisible()
-  expect(writes).toEqual([{ kind: 'wecom_app', name: '企业客服', wecom_app_id: 'app' }])
+  const next = drawer.getByRole('button', {name: '下一步', exact: true})
+  for (let step = 0; step < 3; step++) await next.click()
+  await drawer.getByRole('textbox', {name: 'Bot ID', exact: true}).fill('bot')
+  await drawer.getByRole('textbox', {name: 'Bot Secret', exact: true}).fill('example-secret')
+  await drawer.getByRole('button', {name: '保存', exact: true}).click()
+  await expect(page.locator('.channel-card__title').filter({hasText: '企业客服'})).toBeVisible()
+  expect(writes[0]).toMatchObject({kind: 'wecom_bot', personal_binding: false, config: {bot_id: 'bot', secret: 'example-secret'}})
+  await page.locator('.channel-card--clickable').hover()
+  await page.locator('.channel-card__more').click()
+  await page.getByText('绑定成员账号', {exact: true}).click()
+  const accounts = page.locator('.setting-drawer:visible')
+  await accounts.locator('.t-select').click()
+  await page.locator('.t-select-option:visible').filter({hasText: '张三'}).click()
+  await expect(accounts.locator('input').last()).toHaveValue('zhangsan')
+  await accounts.getByRole('button', {name: '保存', exact: true}).click()
+  expect(mappings).toEqual([{user_id: 'member', external_user_id: 'zhangsan'}])
   await expectResponsive(page)
 })
 
@@ -614,37 +614,32 @@ test('MCP 发布从新增卡片保存端点并展示一次性配置', async ({ p
   expect(writes).toEqual([{ name: 'new-endpoint', description: '', tool_allowlist: [], kb_ids: [] }])
 })
 
-test('IM 微信渠道按企业策略接入并生成绑定二维码', async ({ page, api }) => {
+test('企业微信连接配置保留十个平台并支持微信扫码', async ({ page, api }) => {
   await api.signIn()
   const root = '/api/v1/tenants/a'
-  const row = { id: 'wechat', name: '微信', agent_id: 'personal', kind: 'wechat', status: 'binding', owner_user_id: 'u', bound: false, review_note: null }
+  const row = {id: 'wechat', name: '微信', agent_id: 'agent', kind: 'wechat', mode: 'longpoll', status: 'binding', owner_user_id: 'u', bound: false, review_note: null}
   const writes: unknown[] = []
   api.handle(request => {
-    const path = new URL(request.url()).pathname
-    if (path === root + '/me/permissions') return { body: { apis: ['enterprise_agents:manage'] } }
-    if (path === root + '/admin/agents') return { body: [
-      { id: 'personal', tenant_id: 'a', name: '个人智能体', ownership: 'personal', can_maintain: true, status: 'published' },
-    ] }
-    if (path === root + '/admin/channels') return { body: { items: writes.length ? [row] : [] } }
-    if (path === root + '/admin/policy') return { body: { personal_external_channels: true } }
-    if (path === root + '/agents/personal/channels' && request.method() === 'POST') {
-      writes.push(request.postDataJSON())
-      return { body: row }
-    }
-    if (path === root + '/channels/wechat/wechat/qr') return { body: { qrcode_url: 'https://example.test/mock-binding' } }
-    if (path === root + '/channels/wechat/wechat/status') return { body: { status: 'wait' } }
+    const url = new URL(request.url()), path = url.pathname
+    if (path === root + '/me/permissions') return {body: {apis: ['enterprise_agents:manage']}}
+    if (path === root + '/admin/agents') return {body: [{id: 'agent', tenant_id: 'a', name: '企业助手', ownership: 'enterprise', can_maintain: true, status: 'published'}]}
+    if (path === root + '/admin/channels') return {body: {items: []}}
+    if (path === root + '/admin/policy') return {body: {personal_external_channels: true}}
+    if (path === root + '/admin/knowledge/bases') return {body: {items: []}}
+    if (path === root + '/agents/agent/channels' && request.method() === 'POST') {writes.push(request.postDataJSON()); return {body: row}}
+    if (path === root + '/channels/wechat/wechat/qr') return {body: {qrcode_url: 'https://example.test/mock-binding'}}
+    if (path === root + '/channels/wechat/wechat/status') return {body: {status: 'wait'}}
   })
-  await page.goto('channels')
-  await page.locator('.channel-card--add').click()
+  await page.goto('channels'); await page.locator('.channel-card--add').click()
   const drawer = page.locator('.setting-drawer:visible')
-  await drawer.locator('.t-select').first().click()
-  await page.locator('.t-select-option:visible').filter({ hasText: '个人智能体' }).click()
-  await expect(drawer.locator('.t-select').last().locator('input')).toHaveValue('微信')
-  const next = drawer.getByRole('button', { name: '下一步', exact: true })
+  await drawer.locator('.im-platform-select').click()
+  await expect(page.locator('.t-select-option:visible')).toHaveCount(10)
+  await page.locator('.t-select-option:visible').filter({hasText: /^微信$/}).click()
+  const next = drawer.getByRole('button', {name: '下一步', exact: true})
   for (let step = 0; step < 3; step++) await next.click()
-  await drawer.getByRole('button', { name: '保存', exact: true }).click()
-  await expect(page.locator('.t-qrcode')).toBeVisible()
-  expect(writes).toEqual([{ kind: 'wechat', name: '微信' }])
+  await drawer.getByRole('button', {name: '扫码绑定微信', exact: true}).click()
+  await expect(drawer.locator('.t-qrcode')).toBeVisible()
+  expect(writes).toHaveLength(1)
 })
 
 test('沙箱引擎读取部署档位并按引擎和名称筛选', async ({ page, api }) => {

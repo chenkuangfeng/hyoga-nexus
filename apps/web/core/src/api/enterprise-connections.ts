@@ -1,10 +1,12 @@
 /** 企业渠道与 MCP 连接客户端；只使用 Nexus 租户作用域接口，响应在消费前校验。 */
 import { del, get, patch, post } from '../utils/request'
 
-export type ChannelKind = 'wecom_app' | 'wecom_bot' | 'wechat' | 'qq' | 'dingtalk' | 'feishu'
+export type ChannelKind = 'wecom_app' | 'wecom_bot' | 'wechat' | 'qq' | 'dingtalk' | 'feishu' | 'lark' | 'slack' | 'telegram' | 'mattermost' | 'yunzhijia'
 export type ChannelStatus = 'active' | 'binding' | 'pending_review' | 'rejected' | 'disabled' | 'expired'
 export interface AgentChannel {
   id: string; agent_id: string; kind: ChannelKind; status: ChannelStatus; name: string
+  mode?: 'websocket' | 'webhook' | 'longpoll'; output_mode?: 'stream' | 'full'; session_mode?: 'user' | 'thread'; locale?: string
+  knowledge_base_id?: string | null; config?: Record<string, string | boolean | number>; configured_fields?: string[]
   member_bound?: boolean; can_manage?: boolean; personal_binding?: boolean; owner_user_id: string; bound: boolean; review_note: string | null; created_at?: string; updated_at?: string
 }
 export interface WecomAgentApp { id: string; name: string; purpose: string; nexus_agent_id: string | null; status: string }
@@ -26,8 +28,9 @@ function strings(value: unknown): string[] { return array(value).map(string) }
 /** 校验渠道响应，仅保留非秘密字段；格式不符时抛出 connection_response_invalid。 */
 export function channelFromResponse(value: unknown): AgentChannel {
   const row = object(value)
-  if (!['wecom_app', 'wecom_bot', 'wechat', 'qq', 'dingtalk', 'feishu'].includes(string(row.kind)) || !['active', 'binding', 'pending_review', 'rejected', 'disabled', 'expired'].includes(string(row.status))) throw new Error('connection_response_invalid')
+  if (!['wecom_app', 'wecom_bot', 'wechat', 'qq', 'dingtalk', 'feishu', 'lark', 'slack', 'telegram', 'mattermost', 'yunzhijia'].includes(string(row.kind)) || !['active', 'binding', 'pending_review', 'rejected', 'disabled', 'expired'].includes(string(row.status))) throw new Error('connection_response_invalid')
   return { id: string(row.id), agent_id: string(row.agent_id), kind: row.kind as ChannelKind, status: row.status as ChannelStatus,
+    ...parseChannelOptions(row),
     member_bound: row.member_bound === true, can_manage: row.can_manage === true, personal_binding: row.personal_binding === true, name: string(row.name), owner_user_id: string(row.owner_user_id), bound: boolean(row.bound), review_note: row.review_note == null ? null : string(row.review_note),
     ...(row.created_at === undefined ? {} : { created_at: string(row.created_at) }), ...(row.updated_at === undefined ? {} : { updated_at: string(row.updated_at) }) }
 }
@@ -50,7 +53,7 @@ export async function listAgentChannels(tenantId: string, agentId: string) {
   return { items, unverified: strings(data.unverified_kinds) }
 }
 /** 为指定企业和智能体创建渠道；策略、维护权及类型核验由服务端执行。 */
-export async function createAgentChannel(tenantId: string, agentId: string, input: { kind: ChannelKind; name: string; wecom_app_id?: string; personal_binding?: boolean; config?: Record<string, string> }) {
+export async function createAgentChannel(tenantId: string, agentId: string, input: { kind: ChannelKind; name: string; wecom_app_id?: string; personal_binding?: boolean; config?: Record<string, string | number | boolean>; mode?: string; output_mode?: string; session_mode?: string; locale?: string; knowledge_base_id?: string | null }) {
   return channelFromResponse(await post(`${tenant(tenantId)}/agents/${encodeURIComponent(agentId)}/channels`, input))
 }
 /** 停用当前企业内的渠道；服务端检查维护权限。 */
@@ -144,4 +147,33 @@ export async function issueChannelClaim(tenantId: string, id: string): Promise<{
 /** 当前成员退出共享机器人，不改变机器人配置和他人绑定。 */
 export async function unbindChannelMember(tenantId: string, id: string): Promise<void> {
   await del(`${channel(tenantId, id)}/member-binding`)
+}
+
+
+/** 配置元数据采用显式枚举校验，秘密输入不会出现在响应中。 */
+function parseChannelOptions(row: Record<string, unknown>): Partial<AgentChannel> {
+  const result: Partial<AgentChannel> = {}
+  if (row.mode !== undefined) {
+    if (row.mode !== 'webhook' && row.mode !== 'websocket' && row.mode !== 'longpoll') throw new Error('connection_response_invalid')
+    result.mode = row.mode
+  }
+  if (row.output_mode !== undefined) {
+    if (row.output_mode !== 'stream' && row.output_mode !== 'full') throw new Error('connection_response_invalid')
+    result.output_mode = row.output_mode
+  }
+  if (row.session_mode !== undefined) {
+    if (row.session_mode !== 'user' && row.session_mode !== 'thread') throw new Error('connection_response_invalid')
+    result.session_mode = row.session_mode
+  }
+  if (row.locale !== undefined) result.locale = string(row.locale)
+  if (row.knowledge_base_id !== undefined) result.knowledge_base_id = row.knowledge_base_id == null ? null : string(row.knowledge_base_id)
+  if (row.config !== undefined) {
+    result.config = {}
+    for (const [key, value] of Object.entries(object(row.config))) {
+      if (!['string', 'number', 'boolean'].includes(typeof value)) throw new Error('connection_response_invalid')
+      result.config[key] = value as string | number | boolean
+    }
+  }
+  if (row.configured_fields !== undefined) result.configured_fields = strings(row.configured_fields)
+  return result
 }

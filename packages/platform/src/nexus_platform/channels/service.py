@@ -34,7 +34,7 @@ from nexus_platform.persistence.models import (AgentChannelRecord, AgentRecord, 
 from nexus_platform.tenants.policies import get_policy
 from nexus_platform.wecom.service import _open, _seal
 
-KINDS = ('wecom_app', 'wecom_bot', 'wechat', 'qq', 'dingtalk', 'feishu')
+from .configuration import KINDS, MODES, THREADS, normalize, public_config, identity
 #: 保留旧接口字段：协议已实现的平台可配置，真实账号验收另见模块文档。
 UNVERIFIED = frozenset()
 STOPPED = frozenset({'completed', 'failed', 'cancelled', 'interrupted', 'waiting_input', 'waiting_approval'})
@@ -45,6 +45,9 @@ NOT_MEMBER = '你还不是这个企业的成员，或者账号尚未开通。'
 
 def channel_view(row: AgentChannelRecord) -> dict[str, Any]:
     return {'id': str(row.id), 'agent_id': str(row.agent_id), 'kind': row.kind, 'name': row.name,
+            'mode': row.mode, 'output_mode': row.output_mode, 'session_mode': row.session_mode, 'locale': row.locale,
+            'knowledge_base_id': str(row.knowledge_base_id) if row.knowledge_base_id else None,
+            'config': public_config(channel_config(row)),
             'status': row.status, 'owner_user_id': str(row.owner_user_id),
             'wecom_app_id': str(row.wecom_app_id) if row.wecom_app_id else None,
             'personal_binding': row.personal_binding, 'bound': bool(row.bound_external_id), 'review_note': row.review_note,
@@ -73,7 +76,8 @@ def _manages_channels(db: Session, tenant_id: UUID, user_id: UUID) -> bool:
 
 def create_channel(db: Session, principal: Principal, tenant_id: UUID, agent_id: UUID, *, kind: str,
                    name: str = '', wecom_app_id: UUID | None = None, config: dict[str, Any] | None = None,
-                   personal_binding: bool = False
+                   personal_binding: bool = False, mode: str | None = None, output_mode: str = 'full',
+                   session_mode: str = 'user', locale: str = '', knowledge_base_id: UUID | None = None
                    ) -> dict[str, Any]:
     """创建个人或企微共享渠道；校验成员、智能体使用/维护权与企业策略，不回显凭据。"""
     if kind not in KINDS:
@@ -85,11 +89,11 @@ def create_channel(db: Session, principal: Principal, tenant_id: UUID, agent_id:
         agent = _agent(db, tenant_id, agent_id)
         policy = get_policy(db, tenant_id)
         if personal_binding:
-            if kind == 'wecom_app' or not can_use_agent(db, tenant_id, user.id, agent):
+            if wecom_app_id or not can_use_agent(db, tenant_id, user.id, agent):
                 raise Forbidden('You cannot bind this agent')
             if not policy.personal_external_channels:
                 raise Forbidden('Your enterprise does not allow personal external channels')
-            if kind == 'wecom_bot' and policy.personal_wecom_channels == 'disabled':
+            if kind in ('wecom_bot', 'wecom_app') and policy.personal_wecom_channels == 'disabled':
                 raise Forbidden('Your enterprise does not allow WeCom bots')
             status = 'binding'
         else:
@@ -97,8 +101,8 @@ def create_channel(db: Session, principal: Principal, tenant_id: UUID, agent_id:
                 raise Forbidden("Only the agent's maintainers can add channels")
             if kind != 'wecom_app':
                 # Legacy personal-agent callers retain the same ownership, now through explicit binding.
-                if agent.ownership == ENTERPRISE and kind in ('wecom_bot', 'dingtalk', 'feishu', 'qq'):
-                    status = 'active'
+                if agent.ownership == ENTERPRISE and kind != 'wecom_app':
+                    status = 'binding' if kind == 'wechat' else 'active'
                 elif agent.ownership == PERSONAL and kind in ('wechat', 'qq'):
                     if not policy.personal_external_channels:
                         raise Forbidden('Your enterprise does not allow personal external channels')
@@ -109,37 +113,26 @@ def create_channel(db: Session, principal: Principal, tenant_id: UUID, agent_id:
                 raise InvalidConfiguration('WeCom app channels are for enterprise agents only')
             else:
                 status = 'active'
-        if kind not in ('wechat', 'wecom_app'):
-            required = {'wecom_bot': ('bot_id', 'secret'), 'qq': ('app_id', 'app_secret'),
-                        'dingtalk': ('app_id', 'app_secret'),
-                        'feishu': ('app_id', 'app_secret', 'verification_token', 'encrypt_key')}[kind]
-            config = config or {}
-            if any(not isinstance(config.get(key), str) or not config[key].strip() for key in required):
-                raise InvalidConfiguration('Required channel credentials are missing')
-            optional = {'transport'} if kind == 'qq' else set()
-            if kind == 'qq' and config.get('transport', 'webhook') not in ('webhook', 'websocket'):
-                raise InvalidConfiguration('Unknown QQ transport')
-            if set(config) - set(required) - optional:
-                raise InvalidConfiguration('Unknown channel configuration field')
-            if any(len(value) > 2048 for value in config.values()):
-                raise InvalidConfiguration('Channel credentials are too long')
-        if kind == 'wecom_app':
+        mode, config = normalize(kind, mode, config) if kind != 'wecom_app' or not wecom_app_id else ('webhook', {})
+        _validate_options(db, tenant_id, user.id, kind, output_mode, session_mode, locale, knowledge_base_id)
+        if kind == 'wecom_app' and wecom_app_id:
             app = db.get(WeComAppRecord, wecom_app_id) if wecom_app_id else None
             if app is None or app.tenant_id != tenant_id or app.purpose != 'agent' or app.nexus_agent_id != agent.id:
                 raise InvalidConfiguration('Choose the WeCom app registered for this agent')
             if db.scalar(select(AgentChannelRecord.id).where(AgentChannelRecord.wecom_app_id == app.id)):
                 raise Conflict('This WeCom app already has a channel')
         connection_key = None
-        if config and kind not in ('wechat', 'wecom_app'):
-            account = config.get('app_id') or config.get('bot_id')
-            connection_key = hashlib.sha256(account.encode()).hexdigest()
+        if config and kind != 'wechat' and not wecom_app_id:
+            connection_key = hashlib.sha256(identity(kind, config).encode()).hexdigest()
             if db.scalar(select(AgentChannelRecord.id).where(AgentChannelRecord.kind == kind,
                                                             AgentChannelRecord.connection_key == connection_key)):
                 raise Conflict('This bot already has a connection; remove it before binding another agent')
         now, channel_id = utc_now(), new_id()
         row = AgentChannelRecord(id=channel_id, tenant_id=tenant_id, agent_id=agent.id, kind=kind,
                                  name=(name or kind)[:80], owner_user_id=user.id, wecom_app_id=wecom_app_id,
-                                 personal_binding=personal_binding, connection_key=None,
+                                 personal_binding=personal_binding, connection_key=connection_key if not personal_binding else None,
+                                 mode=mode, output_mode=output_mode, session_mode=session_mode, locale=locale,
+                                 knowledge_base_id=knowledge_base_id,
                                  config_ciphertext=_seal(channel_id, json.dumps(config)) if config else None,
                                  status=status, created_at=now, updated_at=now)
         try:
@@ -168,7 +161,7 @@ def list_agent_channels(db: Session, principal: Principal, tenant_id: UUID, agen
         for row in rows:
             view = channel_view(row)
             member = db.get(ChannelMemberBindingRecord, (row.id, user.id)) if not row.personal_binding else None
-            view['member_bound'] = bool(member and member.external_user_id)
+            view['member_bound'] = bool(member and member.external_user_id and not member.disabled)
             view['can_manage'] = row.owner_user_id == user.id or can_maintain_agent(db, tenant_id, user.id, agent)
             views.append(view)
         return views
@@ -266,7 +259,7 @@ def usable(db: Session, row: AgentChannelRecord) -> bool:
         policy = get_policy(db, row.tenant_id)
         if row.personal_binding and not policy.personal_external_channels:
             return False
-        if row.kind == 'wecom_bot' and policy.personal_wecom_channels == 'disabled':
+        if row.kind in ('wecom_bot', 'wecom_app') and policy.personal_wecom_channels == 'disabled':
             return False
         if row.kind in ('wechat', 'qq', 'dingtalk', 'feishu') and not policy.personal_external_channels:
             return False
@@ -334,38 +327,21 @@ def _principal_for(db: Session, user_id: UUID, prefer_provider: str | None = Non
 
 def _member_for(db: Session, row: AgentChannelRecord, sender: str, text: str) -> tuple[UUID | None, str | None]:
     """个人连接校验绑定者，共享机器人映射认领成员，企微应用映射企业身份。"""
-    if not row.personal_binding and row.kind != 'wecom_app':
-        existing = db.scalar(select(ChannelMemberBindingRecord).where(
-            ChannelMemberBindingRecord.channel_id == row.id, ChannelMemberBindingRecord.external_user_id == sender))
+    if not row.personal_binding:
         digest = hashlib.sha256(text.strip().encode()).hexdigest()
-        claim = db.scalar(select(ChannelMemberBindingRecord).where(
-            ChannelMemberBindingRecord.channel_id == row.id, ChannelMemberBindingRecord.claim_code_hash == digest)
-            .with_for_update())
+        claim = db.scalar(select(ChannelMemberBindingRecord).where(ChannelMemberBindingRecord.channel_id == row.id,
+            ChannelMemberBindingRecord.claim_code_hash == digest).with_for_update())
         if claim and claim.claim_expires_at and aware(claim.claim_expires_at) > utc_now():
-            if existing and existing.user_id != claim.user_id:
-                return None, '该账号已绑定其他成员，请先在工作台解绑。'
-            if not membership_is_active(db, db.get(MembershipRecord, (row.tenant_id, claim.user_id))):
-                return None, NOT_MEMBER
-            if not can_use_agent(db, row.tenant_id, claim.user_id, db.get(AgentRecord, row.agent_id)):
+            previous = _enterprise_member(db, row, sender)
+            if previous and previous != claim.user_id:
+                return None, '该账号已绑定其他成员，请先解绑或联系管理员。'
+            if (not membership_is_active(db, db.get(MembershipRecord, (row.tenant_id, claim.user_id)))
+                    or not can_use_agent(db, row.tenant_id, claim.user_id, db.get(AgentRecord, row.agent_id))):
                 return None, NO_ACCESS
-            config = channel_config(row)
-            key = hashlib.sha256((config.get('app_id') or config.get('bot_id') or '').encode()).hexdigest()
-            duplicate = db.scalar(select(AgentChannelRecord.id).where(AgentChannelRecord.kind == row.kind,
-                AgentChannelRecord.connection_key == key, AgentChannelRecord.id != row.id))
-            if duplicate:
-                return None, '该机器人已有其他入口，请联系管理员。'
-            row.connection_key = key
-            claim.external_user_id, claim.claim_code_hash, claim.claim_expires_at = sender, None, None
+            claim.external_user_id, claim.claim_code_hash, claim.claim_expires_at, claim.disabled = sender, None, None, False
             return None, '绑定成功，现在可以和智能体对话了。'
-        if existing:
-            return existing.user_id, None
-        return None, '请先登录工作台，在 IM 连接中获取绑定码并私聊发送。'
-    if row.kind in ('wecom_app', 'wecom_bot') and not row.personal_binding:
-        corp = db.get(WeComCorpRecord, row.tenant_id)
-        identity = db.scalar(select(UserIdentityRecord).where(
-            UserIdentityRecord.provider == 'wecom', UserIdentityRecord.scope == (corp.corp_id if corp else ''),
-            UserIdentityRecord.external_id == sender)) if corp else None
-        return (identity.user_id, None) if identity else (None, NOT_MEMBER)
+        user_id = _enterprise_member(db, row, sender)
+        return (user_id, None) if user_id else (None, NOT_MEMBER)
     if row.bound_external_id is None and row.claim_code_hash:
         if not row.claim_expires_at or aware(row.claim_expires_at) <= utc_now() or row.claim_attempts >= 10:
             return None, None
@@ -392,7 +368,7 @@ def _member_for(db: Session, row: AgentChannelRecord, sender: str, text: str) ->
 
 
 def process_inbound(db: Session, channel_id: UUID, *, sender: str, conversation: str, text: str,
-                    message_id: str, reply_context: str | None = None) -> Inbound:
+                    message_id: str, reply_context: str | None = None, config_version: int | None = None) -> Inbound:
     from nexus_platform.runs.compatibility import create_run
     from nexus_platform.sessions.service import create_session
     text = (text or '').strip()
@@ -402,6 +378,8 @@ def process_inbound(db: Session, channel_id: UUID, *, sender: str, conversation:
         row = db.scalar(select(AgentChannelRecord).where(AgentChannelRecord.id == channel_id).with_for_update())
         if row is None:
             return Inbound('unknown_channel')
+        if config_version is not None and row.config_version != config_version:
+            return Inbound('ignored')
         if not sender or len(sender) > 128 or not message_id or len(message_id) > 128 or len(conversation) > 255:
             return Inbound('ignored')
         inbox = db.get(ChannelMessageRecord, (channel_id, message_id))
@@ -435,6 +413,13 @@ def process_inbound(db: Session, channel_id: UUID, *, sender: str, conversation:
         if user_id is None:
             inbox.processed, inbox.payload_ciphertext = True, None
             return Inbound('refused' if reply else 'ignored', reply=reply)
+        if row.session_mode == 'thread' and reply_context and reply_context.startswith('{'):
+            try:
+                thread = json.loads(reply_context).get('thread')
+                if thread:
+                    conversation = 'thread:' + hashlib.sha256((conversation + ':' + str(thread)).encode()).hexdigest()
+            except (ValueError, TypeError):
+                pass
         agent = db.get(AgentRecord, row.agent_id)
         if not membership_is_active(db, db.get(MembershipRecord, (row.tenant_id, user_id))):
             inbox.processed, inbox.payload_ciphertext = True, None
@@ -447,10 +432,11 @@ def process_inbound(db: Session, channel_id: UUID, *, sender: str, conversation:
             ChannelSessionBindingRecord.channel_id == row.id,
             ChannelSessionBindingRecord.conversation == conversation[:255],
             ChannelSessionBindingRecord.user_id == user_id))
-        tenant_id, version_id, kind = row.tenant_id, agent.published_version_id, row.kind
+        tenant_id, version_id, kind, channel_locale = row.tenant_id, agent.published_version_id, row.kind, row.locale
     if binding is None:
         platform_name = {'wechat': '微信', 'wecom_app': '企业微信', 'wecom_bot': '企业微信',
-                         'dingtalk': '钉钉', 'feishu': '飞书', 'qq': 'QQ'}[kind]
+                         'dingtalk': '钉钉', 'feishu': '飞书', 'qq': 'QQ', 'lark': 'Lark', 'slack': 'Slack',
+                         'telegram': 'Telegram', 'mattermost': 'Mattermost', 'yunzhijia': '云之家'}[kind]
         session = create_session(db, principal, tenant_id, agent_version_id=version_id, title=f'{platform_name}对话')
         with db.begin():
             binding = ChannelSessionBindingRecord(id=new_id(), channel_id=channel_id, conversation=conversation[:255],
@@ -470,7 +456,7 @@ def process_inbound(db: Session, channel_id: UUID, *, sender: str, conversation:
     else:
         session_id = binding.session_id
     run, _ = create_run(db, principal, tenant_id, session_id, message=text,
-                        idempotency_key=f'channel:{channel_id}:' + hashlib.sha256(message_id.encode()).hexdigest())
+                        idempotency_key=f'channel:{channel_id}:' + hashlib.sha256(message_id.encode()).hexdigest(), channel_locale=channel_locale)
     with db.begin():
         now = utc_now()
         inbox = db.get(ChannelMessageRecord, (channel_id, message_id))
@@ -494,6 +480,7 @@ class Reply:
     text: str
     message_sequence: int = 1
     status: str = 'completed'
+    remote_message_id: str | None = None
 
 
 def reply_text(db: Session, run: RunRecord, workspace_url: str = '') -> str:
@@ -516,9 +503,8 @@ def delivery_authorized(db: Session, run: RunRecord, channel: AgentChannelRecord
     from nexus_platform.runs.messages import histories_allowed
     if run is None or not usable(db, channel) or channel.status != 'active':
         return False
-    if not channel.personal_binding and channel.kind != 'wecom_app':
-        member = db.get(ChannelMemberBindingRecord, (channel.id, run.principal_id))
-        if member is None or not member.external_user_id or (recipient is not None and member.external_user_id != recipient):
+    if not channel.personal_binding and recipient is not None:
+        if _enterprise_member(db, channel, recipient) != run.principal_id:
             return False
     binding = db.scalar(select(ChannelSessionBindingRecord).where(
         ChannelSessionBindingRecord.channel_id == channel.id,
@@ -531,7 +517,7 @@ def delivery_authorized(db: Session, run: RunRecord, channel: AgentChannelRecord
 
 
 def pending_replies(db: Session, *, limit: int = 20, workspace_url: str = '',
-                    kinds: tuple[str, ...] = ('wecom_app', 'wechat', 'qq', 'dingtalk', 'feishu'),
+                    kinds: tuple[str, ...] = tuple(kind for kind in KINDS if kind != 'wecom_bot'),
                     channel_id: UUID | None = None) -> list[Reply]:
     """Replies owed for Runs that have stopped (finished, or waiting for the member in the workspace)."""
     rows = db.execute(select(ChannelDeliveryRecord, RunRecord, AgentChannelRecord)
@@ -539,8 +525,9 @@ def pending_replies(db: Session, *, limit: int = 20, workspace_url: str = '',
                       .join(AgentChannelRecord, AgentChannelRecord.id == ChannelDeliveryRecord.channel_id)
                       .where(or_(ChannelDeliveryRecord.status == 'pending',
                                  (ChannelDeliveryRecord.status == 'sent') &
-                                 (ChannelDeliveryRecord.last_notified_status.in_(('waiting_input', 'waiting_approval'))) &
-                                 (ChannelDeliveryRecord.last_notified_status != RunRecord.status)), RunRecord.status.in_(STOPPED),
+                                 (ChannelDeliveryRecord.last_notified_status.in_(('waiting_input', 'waiting_approval', 'running'))) &
+                                 or_(ChannelDeliveryRecord.last_notified_status != RunRecord.status, RunRecord.status == 'running')),
+                             or_(RunRecord.status.in_(STOPPED), (RunRecord.status == 'running') & (AgentChannelRecord.output_mode == 'stream')),
                              AgentChannelRecord.kind.in_(kinds),
                              *([AgentChannelRecord.id == channel_id] if channel_id else []))
                       .order_by(ChannelDeliveryRecord.created_at).limit(limit)).all()
@@ -549,20 +536,37 @@ def pending_replies(db: Session, *, limit: int = 20, workspace_url: str = '',
         if not delivery_authorized(db, run, channel, delivery.recipient):
             delivery.status, delivery.last_error = 'failed', 'permission_revoked'
             continue
-        message_sequence = (delivery.message_sequence or 0) + (delivery.last_notified_status != run.status)
+        streamed_sequence = delivery.streamed_sequence or 0
+        text = reply_text(db, run, workspace_url)
+        if run.status == 'running':
+            # Platforms without a remote edit API fall back to one complete reply, as in WeKnora.
+            if channel.kind not in ('wecom_bot', 'feishu', 'lark', 'slack', 'telegram', 'mattermost') and not (channel.kind == 'dingtalk' and channel_config(channel).get('card_template_id')):
+                continue
+            from nexus_platform.persistence.models import RunEventRecord
+            events = db.scalars(select(RunEventRecord).where(RunEventRecord.run_id == run.id,
+                RunEventRecord.event_type == 'message.delta').order_by(RunEventRecord.sequence)).all()
+            if not events or events[-1].sequence <= streamed_sequence:
+                continue
+            turn = events[-1].payload.get('turn')
+            text = ''.join(str(event.payload.get('text') or '') for event in events if event.payload.get('turn') == turn)
+            if not text:
+                continue
+            text = text.encode()[:REPLY_LIMIT].decode('utf-8', 'ignore')
+            streamed_sequence = events[-1].sequence
+        message_sequence = (delivery.message_sequence or 0) + (delivery.last_notified_status != run.status or streamed_sequence != (delivery.streamed_sequence or 0))
         claimed = db.execute(update(ChannelDeliveryRecord).where(
             ChannelDeliveryRecord.run_id == run.id, ChannelDeliveryRecord.status == delivery.status,
             *([ChannelDeliveryRecord.last_notified_status == delivery.last_notified_status] if delivery.status == 'sent' else [])).values(
-                status='sending', message_sequence=message_sequence, last_notified_status=run.status, lease_until=utc_now() + timedelta(seconds=60)))
+                status='sending', streamed_sequence=streamed_sequence, message_sequence=message_sequence, last_notified_status=run.status, lease_until=utc_now() + timedelta(seconds=60)))
         if claimed.rowcount:
             replies.append(Reply(delivery.run_id, channel.id, channel.kind, delivery.recipient,
                                  (_open(channel.id, delivery.reply_context[7:]) if delivery.reply_context and delivery.reply_context.startswith('sealed:')
-                                  else delivery.reply_context), reply_text(db, run, workspace_url), message_sequence, run.status))
+                                  else delivery.reply_context), text, message_sequence, run.status, delivery.remote_message_id))
     return replies
 
 
 def mark_delivery(db: Session, run_id: UUID, *, sent: bool, error: str = '', retry: bool = False,
-                  max_attempts: int = 3) -> None:
+                  max_attempts: int = 3, remote_message_id: str | None = None) -> None:
     """Record a send. Only an explicit retryable failure (``retry``) is tried again, up to ``max_attempts``."""
     row = db.get(ChannelDeliveryRecord, run_id)
     if row is None:
@@ -572,6 +576,8 @@ def mark_delivery(db: Session, run_id: UUID, *, sent: bool, error: str = '', ret
     row.lease_until = None
     if sent:
         row.status, row.last_error = 'sent', None
+        if remote_message_id:
+            row.remote_message_id = remote_message_id
     elif error in ('platform_result_unknown', 'TimeoutError', 'ConnectionError'):
         row.status, row.last_error = 'unknown', 'platform_result_unknown'
     elif retry and row.attempts < max_attempts:
@@ -600,6 +606,9 @@ def wecom_app_message(db: Session, tenant_id: UUID, message) -> Inbound:
 def wecom_app_target(db: Session, channel_id: UUID) -> tuple[str, str, str]:
     """(corp id, app secret, AgentId) to send a reply through a WeCom app channel."""
     channel = db.get(AgentChannelRecord, channel_id)
+    if not channel.wecom_app_id:
+        config = channel_config(channel)
+        return config['corp_id'], config['agent_secret'], config['corp_agent_id']
     app = db.get(WeComAppRecord, channel.wecom_app_id)
     corp = db.get(WeComCorpRecord, channel.tenant_id)
     return corp.corp_id, _open(app.id, app.secret_ciphertext), app.wecom_agentid
@@ -621,18 +630,18 @@ def claim_channels(db: Session, kind: str, owner: str, *, lease_seconds: int, li
             continue
         if not usable(db, row):
             continue
-        if kind == 'qq' and channel_config(row).get('transport', 'webhook') != 'websocket':
+        if row.kind != 'wechat' and row.mode != 'websocket':
             continue
         row.lease_owner, row.lease_until = owner, now + timedelta(seconds=lease_seconds)
         claimed.append(row.id)
     return claimed
 
 
-def renew_lease(db: Session, channel_id: UUID, owner: str, *, lease_seconds: int) -> bool:
+def renew_lease(db: Session, channel_id: UUID, owner: str, *, lease_seconds: int, config_version: int | None = None) -> bool:
     """Extend a lease this worker holds; False when it was lost or the channel can no longer serve."""
     from datetime import timedelta
     row = db.get(AgentChannelRecord, channel_id)
-    if row is None or row.lease_owner != owner or not usable(db, row):
+    if row is None or row.lease_owner != owner or not usable(db, row) or (config_version is not None and row.config_version != config_version):
         return False
     row.lease_until = utc_now() + timedelta(seconds=lease_seconds)
     return True
@@ -645,17 +654,13 @@ def issue_claim(db: Session, principal: Principal, tenant_id: UUID, channel_id: 
         row = _channel(db, tenant_id, channel_id)
         db.execute(select(AgentChannelRecord.id).where(AgentChannelRecord.id == row.id).with_for_update())
         if not row.personal_binding:
-            if row.kind == 'wecom_app' or row.status != 'active':
-                raise Conflict('This shared channel does not accept binding')
-            agent = _agent(db, tenant_id, row.agent_id)
-            if not can_use_agent(db, tenant_id, user.id, agent):
+            if row.status != 'active' or not can_use_agent(db, tenant_id, user.id, _agent(db, tenant_id, row.agent_id)):
                 raise Forbidden(NO_ACCESS)
             member = db.get(ChannelMemberBindingRecord, (row.id, user.id))
             if member is None:
                 member = ChannelMemberBindingRecord(channel_id=row.id, user_id=user.id, created_at=utc_now())
                 db.add(member)
-            code = new_claim_code(member)
-            return {'code': code, 'expires_at': member.claim_expires_at.isoformat()}
+            return {'code': new_claim_code(member), 'expires_at': member.claim_expires_at.isoformat()}
         if row.owner_user_id != user.id or row.kind == 'wechat':
             raise NotFound('Channel not found')
         if row.status != 'binding' or row.bound_external_id:
@@ -684,5 +689,211 @@ def unbind_member(db: Session, principal: Principal, tenant_id: UUID, channel_id
             raise Conflict('Remove a personal channel to unbind it')
         member = db.get(ChannelMemberBindingRecord, (channel_id, user.id))
         if member:
-            db.delete(member)
+            member.disabled, member.claim_code_hash, member.claim_expires_at = True, None, None
+        else:
+            corp = db.get(WeComCorpRecord, tenant_id)
+            identity_row = db.scalar(select(UserIdentityRecord).where(UserIdentityRecord.user_id == user.id, UserIdentityRecord.provider == 'wecom', UserIdentityRecord.scope == corp.corp_id)) if corp else None
+            if identity_row:
+                db.add(ChannelMemberBindingRecord(channel_id=row.id, user_id=user.id, external_user_id=identity_row.external_id, disabled=True, created_at=utc_now()))
         audit(db, tenant_id, user.id, 'channel.member_unbound', 'agent_channel', str(channel_id), {})
+
+
+def _validate_options(db, tenant_id, user_id, kind, output_mode, session_mode, locale, knowledge_base_id):
+    """配置与知识库在写入事务内校验，跨企业或无内容维护权的库不能转存。"""
+    if output_mode not in ('stream', 'full') or session_mode not in ('user', 'thread'):
+        raise InvalidConfiguration('Invalid channel output or session mode')
+    if session_mode == 'thread' and kind not in THREADS:
+        raise InvalidConfiguration('This platform does not support thread sessions')
+    if locale not in ('', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'ru-RU'):
+        raise InvalidConfiguration('Unsupported channel locale')
+    if knowledge_base_id:
+        from nexus_platform.knowledge.access import maintainable_base
+        maintainable_base(db, knowledge_base_id, tenant_id, user_id)
+
+
+def _managed(db, principal, tenant_id, channel_id):
+    user = _actor(db, principal, tenant_id)
+    row = _channel(db, tenant_id, channel_id)
+    if row.personal_binding:
+        if row.owner_user_id != user.id:
+            raise NotFound('Channel not found')
+    elif not _manages_channels(db, tenant_id, user.id):
+        raise Forbidden('Your tenant role does not allow this action')
+    return user, row
+
+
+def update_channel(db: Session, principal: Principal, tenant_id: UUID, channel_id: UUID, changes: dict) -> dict:
+    """编辑配置或恢复启用；秘密只写、旧连接失租，路由变更不复用旧会话。"""
+    with db.begin():
+        user, row = _managed(db, principal, tenant_id, channel_id)
+        old = channel_config(row)
+        mode, config = normalize(row.kind, changes.get('mode', row.mode), changes.get('config'), existing=old) if not row.wecom_app_id else ('webhook', old)
+        target = UUID(str(changes.get('agent_id', row.agent_id)))
+        agent = _agent(db, tenant_id, target)
+        if row.personal_binding:
+            if not can_use_agent(db, tenant_id, user.id, agent) or not get_policy(db, tenant_id).personal_external_channels:
+                raise Forbidden(NO_ACCESS)
+        elif agent.ownership != ENTERPRISE or not can_maintain_agent(db, tenant_id, user.id, agent):
+            raise Forbidden('Choose an enterprise agent you can maintain')
+        output = changes.get('output_mode', row.output_mode)
+        session = changes.get('session_mode', row.session_mode)
+        locale = changes.get('locale', row.locale)
+        kb = changes.get('knowledge_base_id', row.knowledge_base_id)
+        kb = UUID(str(kb)) if kb else None
+        _validate_options(db, tenant_id, user.id, row.kind, output, session, locale, kb)
+        if row.wecom_app_id and target != row.agent_id:
+            raise InvalidConfiguration('Change the registered WeCom app agent first')
+        changed_identity = identity(row.kind, old) != identity(row.kind, config)
+        if target != row.agent_id or session != row.session_mode or changed_identity:
+            # Only remove routing links; original sessions/messages remain owned by their users.
+            from sqlalchemy import delete
+            db.execute(delete(ChannelSessionBindingRecord).where(ChannelSessionBindingRecord.channel_id == row.id))
+        if changed_identity and row.kind != 'wechat':
+            # Account replacement must not inherit previously verified external identities.
+            from sqlalchemy import delete
+            db.execute(delete(ChannelMemberBindingRecord).where(ChannelMemberBindingRecord.channel_id == row.id))
+            row.bound_external_id, row.connection_key, row.claim_code_hash, row.claim_expires_at = None, None, None, None
+            if row.personal_binding:
+                row.status = 'binding'
+        key = hashlib.sha256(identity(row.kind, config).encode()).hexdigest() if identity(row.kind, config) else None
+        if key and (not row.personal_binding or row.bound_external_id):
+            if db.scalar(select(AgentChannelRecord.id).where(AgentChannelRecord.kind == row.kind, AgentChannelRecord.connection_key == key, AgentChannelRecord.id != row.id)):
+                raise Conflict('This bot already has a connection')
+            row.connection_key = key
+        row.agent_id, row.mode, row.output_mode, row.session_mode, row.locale, row.knowledge_base_id = target, mode, output, session, locale, kb
+        if 'name' in changes:
+            row.name = changes['name'].strip() or row.kind
+        if 'enabled' in changes:
+            if changes['enabled'] and row.status in ('pending_review', 'rejected'):
+                raise Conflict('This channel requires review')
+            row.status = ('active' if not row.personal_binding or row.bound_external_id else 'binding') if changes['enabled'] else 'disabled'
+        store_config(row, config)
+        row.lease_owner, row.lease_until, row.updated_at = None, None, utc_now()
+        row.config_version += 1
+        audit(db, tenant_id, user.id, 'channel.updated', 'agent_channel', str(row.id), {'fields': sorted(changes)})
+        return channel_view(row)
+
+
+def list_my_connections(db: Session, principal: Principal, tenant_id: UUID) -> dict:
+    """个人两区列表：企业机器人只读，个人凭据和连接仅所有者可维护。"""
+    with db.begin():
+        user = _actor(db, principal, tenant_id)
+        rows = db.scalars(select(AgentChannelRecord).where(AgentChannelRecord.tenant_id == tenant_id).order_by(AgentChannelRecord.created_at)).all()
+        company, personal = [], []
+        for row in rows:
+            if row.personal_binding and row.owner_user_id != user.id:
+                continue
+            agent = db.get(AgentRecord, row.agent_id)
+            if not can_use_agent(db, tenant_id, user.id, agent):
+                continue
+            view = channel_view(row)
+            view['can_manage'] = row.personal_binding
+            if not row.personal_binding:
+                view['config'] = {}
+            binding = db.get(ChannelMemberBindingRecord, (row.id, user.id))
+            view['member_bound'] = bool(binding and binding.external_user_id and not binding.disabled)
+            if not row.personal_binding and row.kind.startswith('wecom') and not (binding and binding.disabled):
+                corp = db.get(WeComCorpRecord, tenant_id)
+                if corp:
+                    view['member_bound'] = view['member_bound'] or bool(db.scalar(select(UserIdentityRecord.id).where(UserIdentityRecord.user_id == user.id, UserIdentityRecord.provider == 'wecom', UserIdentityRecord.scope == corp.corp_id)))
+            (personal if row.personal_binding else company).append(view)
+        return {'enterprise': company, 'personal': personal}
+
+
+def _enterprise_member(db: Session, row: AgentChannelRecord, sender: str) -> UUID | None:
+    """管理员映射优先；企微使用企业可信身份，绝不以机器人所有者代替发送者。"""
+    explicit = db.scalar(select(ChannelMemberBindingRecord).where(
+        ChannelMemberBindingRecord.channel_id == row.id, ChannelMemberBindingRecord.external_user_id == sender))
+    if explicit:
+        return None if explicit.disabled else explicit.user_id
+    if row.kind not in ('wecom_app', 'wecom_bot'):
+        return None
+    corp = db.get(WeComCorpRecord, row.tenant_id)
+    config = channel_config(row)
+    corp_id = config.get('corp_id') or (corp.corp_id if corp else None)
+    if not corp_id:
+        return None
+    # A per-channel Corp ID must agree with the trusted directory's enterprise.
+    if corp is None or corp.corp_id != corp_id:
+        return None
+    identity_row = db.scalar(select(UserIdentityRecord).where(UserIdentityRecord.provider == 'wecom',
+        UserIdentityRecord.scope == corp_id, UserIdentityRecord.external_id == sender))
+    if identity_row:
+        return identity_row.user_id
+    from nexus_platform.persistence.models import WeComMemberRecord, UserRecord
+    from nexus_platform.wecom.service import _ensure_membership, _place_member
+    member = db.get(WeComMemberRecord, (row.tenant_id, sender))
+    if member is None or not member.active:
+        return None
+    now = utc_now()
+    user = db.get(UserRecord, member.user_id) if member.user_id else None
+    if user is None:
+        user = UserRecord(id=new_id(), display_name=(member.name or sender)[:160], status='active',
+                          must_change_password=False, created_at=now)
+        db.add(user)
+        db.flush()
+    if user.status != 'active':
+        return None
+    db.add(UserIdentityRecord(id=new_id(), user_id=user.id, provider='wecom', scope=corp_id,
+        external_id=sender, verified_at=now, created_at=now))
+    _ensure_membership(db, row.tenant_id, user.id, member)
+    member.user_id = user.id
+    _place_member(db, row.tenant_id, user.id, member.department_ids)
+    audit(db, row.tenant_id, user.id, 'channel.directory_linked', 'agent_channel', str(row.id), {})
+    return user.id
+
+
+def list_account_bindings(db: Session, principal: Principal, tenant_id: UUID, channel_id: UUID) -> list[dict]:
+    """管理员读取成员映射，不返回任何认领摘要或平台密钥。"""
+    with db.begin():
+        user, row = _managed(db, principal, tenant_id, channel_id)
+        if row.personal_binding or not _manages_channels(db, tenant_id, user.id):
+            raise Forbidden('Enterprise connection management required')
+        from nexus_platform.persistence.models import UserRecord
+        return [{'user_id': str(item.user_id), 'display_name': name, 'external_user_id': item.external_user_id}
+                for item, name in db.execute(select(ChannelMemberBindingRecord, UserRecord.display_name)
+                    .join(UserRecord, UserRecord.id == ChannelMemberBindingRecord.user_id)
+                    .where(ChannelMemberBindingRecord.channel_id == row.id)) if item.external_user_id and not item.disabled]
+
+
+def bind_account(db: Session, principal: Principal, tenant_id: UUID, channel_id: UUID,
+                 user_id: UUID, external_user_id: str | None) -> None:
+    """管理员将已确认的外部账号映射到活跃企业成员；空值解除显式映射。"""
+    with db.begin():
+        actor, row = _managed(db, principal, tenant_id, channel_id)
+        if row.personal_binding or not _manages_channels(db, tenant_id, actor.id):
+            raise Forbidden('Enterprise connection management required')
+        if not membership_is_active(db, db.get(MembershipRecord, (tenant_id, user_id))):
+            raise NotFound('Active enterprise member not found')
+        if external_user_id is not None and (not external_user_id.strip() or len(external_user_id) > 128):
+            raise InvalidConfiguration('Invalid external account')
+        existing = db.get(ChannelMemberBindingRecord, (row.id, user_id))
+        if external_user_id is None:
+            if existing:
+                existing.disabled = True
+        else:
+            external_user_id = external_user_id.strip()
+            conflict = db.scalar(select(ChannelMemberBindingRecord).where(ChannelMemberBindingRecord.channel_id == row.id,
+                ChannelMemberBindingRecord.external_user_id == external_user_id, ChannelMemberBindingRecord.user_id != user_id))
+            if conflict:
+                raise Conflict('External account is already assigned to another member')
+            if existing is None:
+                existing = ChannelMemberBindingRecord(channel_id=row.id, user_id=user_id, created_at=utc_now())
+                db.add(existing)
+            existing.external_user_id, existing.claim_code_hash, existing.claim_expires_at, existing.disabled = external_user_id, None, None, False
+        audit(db, tenant_id, actor.id, 'channel.account_mapped' if external_user_id else 'channel.account_unmapped',
+              'agent_channel', str(row.id), {'user_id': str(user_id)})
+
+
+def account_choices(db: Session, principal: Principal, tenant_id: UUID) -> list[dict]:
+    """连接管理员选择活跃成员；不依赖额外的成员管理权限。"""
+    with db.begin():
+        actor = _actor(db, principal, tenant_id)
+        if not _manages_channels(db, tenant_id, actor.id):
+            raise Forbidden('Enterprise connection management required')
+        from nexus_platform.persistence.models import UserRecord, WeComMemberRecord
+        return [{'user_id': str(user.id), 'display_name': user.display_name,
+                 'wecom_userid': db.scalar(select(WeComMemberRecord.userid).where(
+                     WeComMemberRecord.tenant_id == tenant_id, WeComMemberRecord.user_id == user.id))}
+                for user in db.scalars(select(UserRecord).join(MembershipRecord, MembershipRecord.user_id == UserRecord.id)
+                    .where(MembershipRecord.tenant_id == tenant_id, MembershipRecord.status == 'active', UserRecord.status == 'active'))]

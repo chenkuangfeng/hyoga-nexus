@@ -20,7 +20,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ..base import Base
 
-CHANNEL_KINDS = ('wecom_app', 'wecom_bot', 'wechat', 'qq', 'dingtalk', 'feishu')
+from nexus_platform.channels.configuration import KINDS as CHANNEL_KINDS
 CHANNEL_STATUSES = ('binding', 'pending_review', 'active', 'rejected', 'disabled', 'expired')
 
 
@@ -29,7 +29,7 @@ class AgentChannelRecord(Base):
     __table_args__ = (
         ForeignKeyConstraint(['agent_id', 'tenant_id'], ['agents.id', 'agents.tenant_id'], ondelete='CASCADE',
                              name='fk_agent_channels_agent_tenant'),
-        CheckConstraint("kind IN ('wecom_app', 'wecom_bot', 'wechat', 'qq', 'dingtalk', 'feishu')", name='ck_agent_channels_kind'),
+        CheckConstraint("kind IN ('wecom_app','wecom_bot','wechat','qq','dingtalk','feishu','lark','slack','telegram','mattermost','yunzhijia')", name='ck_agent_channels_kind'),
         CheckConstraint("status IN ('binding', 'pending_review', 'active', 'rejected', 'disabled', 'expired')",
                         name='ck_agent_channels_status'),
         UniqueConstraint('kind', 'connection_key', name='uq_channel_connection'),
@@ -41,6 +41,12 @@ class AgentChannelRecord(Base):
     tenant_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     agent_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    config_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default='websocket')
+    output_mode: Mapped[str] = mapped_column(String(16), nullable=False, default='full')
+    session_mode: Mapped[str] = mapped_column(String(16), nullable=False, default='user')
+    locale: Mapped[str] = mapped_column(String(16), nullable=False, default='')
+    knowledge_base_id: Mapped[UUID | None] = mapped_column(ForeignKey('knowledge_bases.id', ondelete='SET NULL'))
     name: Mapped[str] = mapped_column(String(80), nullable=False, default='')
     #: Who created the connection; personal_binding channels serve only their bound owner.
     owner_user_id: Mapped[UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
@@ -103,6 +109,8 @@ class ChannelDeliveryRecord(Base):
     #: Platform context needed to reply (for example the iLink ``context_token``).
     reply_context: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default='pending')
+    remote_message_id: Mapped[str | None] = mapped_column(String(255))
+    streamed_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     message_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_notified_status: Mapped[str | None] = mapped_column(String(32))
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -119,6 +127,7 @@ class ChannelMemberBindingRecord(Base):
 
     channel_id: Mapped[UUID] = mapped_column(ForeignKey('agent_channels.id', ondelete='CASCADE'), primary_key=True)
     user_id: Mapped[UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    disabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     external_user_id: Mapped[str | None] = mapped_column(String(128))
     claim_code_hash: Mapped[str | None] = mapped_column(String(64), index=True)
     claim_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -104,15 +104,29 @@ class ILinkClient:
         body = await self._post('ilink/bot/getupdates', {
             'get_updates_buf': cursor or '', 'longpolling_timeout_ms': POLL_TIMEOUT_MS,
             'base_info': {'channel_version': CHANNEL_VERSION}}, timeout=POLL_TIMEOUT_MS / 1000 + 5)
+        from urllib.parse import quote
         messages = []
         for item in body.get('msgs') or []:
             texts = [part.get('text_item', part.get('textItem', {})).get('text', '')
                      for part in item.get('item_list') or item.get('itemList') or [] if part.get('type') == 1]
+            parts = item.get('item_list') or item.get('itemList') or []
+            texts += [part.get('voice_item', {}).get('text', '') for part in parts if part.get('type') == 3]
+            files = []
+            for part in parts:
+                if part.get('type') not in (2, 4):
+                    continue
+                media_item = part.get('image_item' if part['type'] == 2 else 'file_item', {})
+                media = media_item.get('media', {})
+                param = media.get('encrypt_query_param')
+                if param:
+                    files.append({'url': 'https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=' + quote(param, safe=''),
+                        'name': media_item.get('file_name') or 'image.png',
+                        'aes_key': media_item.get('aeskey') or media.get('aes_key', ''), 'cipher': 'ecb'})
             sender = item.get('from_user_id') or item.get('fromUserId')
             message_type = item.get('message_type', item.get('messageType'))
-            if sender and message_type != 2 and any(texts):  # 2 is the bot's own message
+            if sender and message_type != 2 and (any(texts) or files):  # 2 is the bot's own message
                 messages.append({'id': str(item.get('message_id') or item.get('messageId') or item.get('seq') or ''),
-                                 'from': str(sender), 'text': '\n'.join(text for text in texts if text),
+                                 'from': str(sender), 'text': '\n'.join(text for text in texts if text) or '请查看附件', **({'files': tuple(files)} if files else {}),
                                  'context_token': item.get('context_token') or item.get('contextToken') or ''})
         return messages, str(body.get('get_updates_buf') or body.get('getUpdatesBuf') or cursor or '')
 

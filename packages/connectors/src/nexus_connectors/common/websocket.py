@@ -87,8 +87,10 @@ async def connect(url: str, allowed_hosts: tuple[str, ...]):
             or not any(host == suffix or host.endswith('.' + suffix) for suffix in allowed_hosts)
             or parsed.fragment):
         raise ValueError('websocket_endpoint_not_allowed')
+    from nexus_core.egress import validate_destination
+    address = await validate_destination(host, 443)
     reader, writer = await asyncio.wait_for(asyncio.open_connection(
-        host, 443, ssl=ssl.create_default_context(), server_hostname=host), 15)
+        address, 443, ssl=ssl.create_default_context(), server_hostname=host), 15)
     try:
         key = base64.b64encode(os.urandom(16)).decode()
         path = (parsed.path or '/') + ('?' + parsed.query if parsed.query else '')

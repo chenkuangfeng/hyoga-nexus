@@ -117,8 +117,9 @@ def _finish(factory, run_id, text):
 def test_who_may_add_which_channel(env):
     factory, tid, company, personal = env
     with factory() as db:
-        with pytest.raises(InvalidConfiguration, match='personal binding'):
-            service.create_channel(db, OWNER, tid, company, kind='wechat')
+        shared = service.create_channel(db, OWNER, tid, company, kind='wechat')
+    assert shared['personal_binding'] is False
+    assert shared['status'] == 'binding'
     with factory() as db:
         with pytest.raises(InvalidConfiguration, match='enterprise agents only'):
             service.create_channel(db, MEMBER, tid, personal, kind='wecom_app')

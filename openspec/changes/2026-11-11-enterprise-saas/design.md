@@ -633,3 +633,15 @@ E6.3 已有 UsagePage 与 enterprise-usage 客户端，本批修复其状态边�
 E4 QQ 补充：对照腾讯 botgo `interaction/webhook/webhook.go` 和 `interaction/signature/interaction.go`，默认使用签名 Webhook，每次请求包括 op=13 均先验签，防止未认证的签名挑战成为签名预言机。兼容网关需显式选择，回调模式不领取连接租约。
 
 E4 共享入口补充：企微智能机器人、钉钉、飞书和 QQ 可由企业智能体维护者配置一次，共享入口不以创建者身份执行。`channel_member_bindings` 按（渠道、用户）保存一次性认领摘要、期限、尝试次数与外部身份，（渠道、外部身份）唯一。普通使用者可见共享入口并只领取本人的认领码。消息映射到已证明的成员，继续复用（渠道、聊天、成员）会话映射；未绑定或撤权成员不创建 Run。企微自建应用保留原企业成员映射。共享入口配置只由维护者管理，个人设置提供加入入口。
+
+## 7.5 企业与个人 IM 连接统一管理
+
+参考源码：WeKnora `frontend/src/components/IMChannelPanel.vue`、`internal/handler/im.go`、`internal/im/{types,service}.go` 和十个平台目录。平台凭据和收发位于 connectors，身份映射、配置持久化、授权及会话位于 platform，API/worker 显式装配。复用 agent_channels，不新建重复的连接实体；personal_binding 是连接归属，agent_id 是默认路由。
+
+企业入口仅管理共享连接，个人入口仅修改本人连接；共享连接的外部账号既可由管理员映射到活跃成员，也支持员工前端领取一次性认领码自行绑定（用户追加确认）。企微消息优先解析可信企业通讯录 UserIdentity；其他外部 ID 由管理员明确登记。无法识别的账号拒绝执行，不使用创建者或合成管理员身份。旧成员绑定保留。
+
+新增 mode、output_mode、session_mode、locale、knowledge_base_id 配置，字段校验按平台和模式执行。更新秘密采用只写输入，空值保留旧密钥，列表不回显；变更连接配置撤销租约并让旧代连接退出。切换智能体保留历史会话并仅为后续消息创建新映射，未发送旧结果不得回投至新的路由。管理员映射和停用均记录审计。配置编辑和恢复启用执行同样的权限与企业策略检查。
+
+平台包括企微（长连接/自建应用回调）、飞书/Lark（长连接/加密回调）、Slack（Socket Mode/验签回调）、Telegram（轮询/secret-token 回调）、钉钉 Stream、Mattermost 出站 Webhook、微信 iLink、QQ 网关/签名回调、云之家签名回调。官方 SDK 仅在实际安装、锁定且生命周期可取消后使用。自定义端点逐次执行地址校验；回调认证先于解析、挑战和入站提交。
+
+界面复用 WeKnora 原卡片样式及 SettingDrawer 的四步：基本、连接、文件知识库、凭据。企业成员映射增加独立管理抽屉。工作台企业区只读展示可用机器人和本人识别状态；个人区提供完整配置。不得展示只有字段而没有实际行为的选项；所有自动化测试与真实平台账号验收分别记录。

@@ -215,6 +215,10 @@ class ExecutionPreparer:
                 checkpoint = db.get(WorkingCheckpointRecord, run.session_id)
                 blocks = [ContextBlock('agent:instructions', 'agent', 'system', 'system_static', 0,
                                        version.instructions, trust='instructions')]
+                channel_locale = run.config_snapshot.get('channel_locale')
+                if channel_locale in ('zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'ru-RU'):
+                    blocks.append(ContextBlock('channel:locale', 'agent', 'system', 'system_static', 1,
+                        f'Reply in {channel_locale} unless the user explicitly requests another language.', trust='instructions'))
                 dependencies = []
                 from .context_access import dependencies_from
                 for source in source_runs.values():

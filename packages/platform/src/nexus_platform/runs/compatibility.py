@@ -14,13 +14,13 @@ if TYPE_CHECKING:
 
 
 def create_run(session: Session, principal: Principal, tenant_id: UUID, session_id: UUID, *,
-               message: str, idempotency_key: str) -> tuple[RunRecord, bool]:
+               message: str, idempotency_key: str, channel_locale: str = '') -> tuple[RunRecord, bool]:
     """Preserve the existing mapped return and idempotent replay flag for API callers."""
     from .submission import RunSubmissionService
     from nexus_platform.persistence.unit_of_work import SqlAlchemyUnitOfWork
     work = SqlAlchemyUnitOfWork(session)
     run, replayed = RunSubmissionService(work).submit(
-        principal, tenant_id, session_id, message=message, idempotency_key=idempotency_key,
+        principal, tenant_id, session_id, message=message, idempotency_key=idempotency_key, **({'channel_locale': channel_locale} if channel_locale else {}),
     )
     return work.runs.legacy_record(run.id), replayed
 

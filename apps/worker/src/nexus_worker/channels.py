@@ -49,15 +49,18 @@ def _send(factory, reply, *, wecom=None, ilink=None) -> None:
             raise DeliveryError('channel_unavailable')
         if reply.kind == 'wecom_app':
             target = service.wecom_app_target(db, reply.channel_id)
-        elif reply.kind in ('wechat', 'qq', 'dingtalk', 'feishu'):
+        elif reply.kind != 'wecom_bot':
             credentials = service.channel_config(db.get(AgentChannelRecord, reply.channel_id))
         else:
             raise ValueError(f'no sender for {reply.kind}')
     if reply.kind == 'wecom_app':
         (wecom or _wecom_api()).send_text(*target, reply.recipient, reply.text)
     elif reply.kind != 'wechat':
-        from nexus_connectors.common.bots import Bot
+        from nexus_connectors.common.extended import Bot
         from uuid import uuid5
+        if reply.status == 'running' or reply.remote_message_id:
+            return asyncio.run(Bot(reply.kind, credentials).send_update(reply.recipient, reply.text, reply.reply_context or '',
+                remote_id=reply.remote_message_id, delivery_id=uuid5(reply.run_id, str(reply.message_sequence)).hex, finish=reply.status in ('completed', 'failed', 'cancelled', 'interrupted')))
         asyncio.run(Bot(reply.kind, credentials).send_text(reply.recipient, reply.text, reply.reply_context or '',
                                                         delivery_id=uuid5(reply.run_id, str(reply.message_sequence)).hex,
                                                         message_sequence=reply.message_sequence))
@@ -92,9 +95,9 @@ def delivery_tick(factory: sessionmaker[Session], *, wecom=None, ilink=None) -> 
     with factory() as db, db.begin():
         replies = service.pending_replies(db, limit=1)
     for reply in replies:
-        sent, retry, error = False, False, ''
+        sent, retry, error, remote = False, False, '', None
         try:
-            _send(factory, reply, wecom=wecom, ilink=ilink)
+            remote = _send(factory, reply, wecom=wecom, ilink=ilink)
             sent = True
         except DeliveryError as exc:
             retry, error = exc.retry, str(exc)
@@ -106,7 +109,7 @@ def delivery_tick(factory: sessionmaker[Session], *, wecom=None, ilink=None) -> 
             error = type(exc).__name__
             logger.warning('Channel reply failed', extra={'run_id': str(reply.run_id)})
         with factory() as db, db.begin():
-            service.mark_delivery(db, reply.run_id, sent=sent, error=error, retry=retry)
+            service.mark_delivery(db, reply.run_id, sent=sent, error=error, retry=retry, remote_message_id=remote)
     return bool(replies)
 
 
@@ -115,12 +118,12 @@ def _sync(factory, fn, *args, **kwargs):
         return fn(db, *args, **kwargs)
 
 
-def _inbound(factory, channel_id, message: dict, message_id: str):
+def _inbound(factory, channel_id, message: dict, message_id: str, config_version=None):
     from nexus_platform.channels import service
     with factory() as db:
         return service.process_inbound(db, channel_id, sender=message['from'], conversation=message['from'],
                                        text=message['text'], message_id=message_id,
-                                       reply_context=message['context_token'])
+                                       reply_context=message['context_token'], config_version=config_version)
 
 
 async def _poll_wechat(factory, channel_id, owner: str, stopped: threading.Event, ilink) -> None:
@@ -131,14 +134,14 @@ async def _poll_wechat(factory, channel_id, owner: str, stopped: threading.Event
 
     def state(db):
         row = db.get(AgentChannelRecord, channel_id)
-        return service.channel_config(row), row.cursor or '', row.tenant_id
+        return service.channel_config(row), row.cursor or '', row.tenant_id, row.config_version
 
     while not stopped.is_set():
         held = await loop.run_in_executor(None, partial(_sync, factory, service.renew_lease, channel_id, owner,
                                                         lease_seconds=LEASE_SECONDS))
         if not held:
             return
-        credentials, cursor, _ = await loop.run_in_executor(None, _sync, factory, state)
+        credentials, cursor, _, config_version = await loop.run_in_executor(None, _sync, factory, state)
         client = (ilink or _ilink_client)(credentials)
         try:
             messages, cursor = await client.get_updates(cursor)
@@ -152,9 +155,18 @@ async def _poll_wechat(factory, channel_id, owner: str, stopped: threading.Event
             await asyncio.sleep(5)
             continue
         for message in messages:
+            if message.get('files'):
+                from nexus_platform.channels.files import prepare
+                from nexus_connectors.common.files import fetch
+                from nexus_connectors.common.extended import Bot
+                try:
+                    message['text'] += await prepare(factory, channel_id, message['from'], message['files'], lambda item: fetch(Bot('wechat', credentials), item))
+                except Exception:
+                    await client.send_text(message['from'], '附件暂时无法处理，请检查文件权限或稍后重试。', message['context_token'])
+                    continue
             message_id = message['id'] or hashlib.sha256(
                 f"{message['from']}:{message['text']}:{message['context_token']}".encode()).hexdigest()[:40]
-            result = await loop.run_in_executor(None, _inbound, factory, channel_id, message, message_id)
+            result = await loop.run_in_executor(None, _inbound, factory, channel_id, message, message_id, config_version)
             if result.reply:
                 try:
                     await client.send_text(message['from'], result.reply, message['context_token'])
@@ -162,7 +174,9 @@ async def _poll_wechat(factory, channel_id, owner: str, stopped: threading.Event
                     logger.warning('WeChat refusal not delivered', extra={'channel_id': str(channel_id)})
 
         def save(db, value=cursor):
-            db.get(AgentChannelRecord, channel_id).cursor = value
+            row = db.get(AgentChannelRecord, channel_id)
+            if row and row.config_version == config_version:
+                row.cursor = value
         await loop.run_in_executor(None, _sync, factory, save)
 
 
@@ -198,20 +212,32 @@ async def wechat_poller(factory, stopped: threading.Event, worker_id: str, *, il
 async def _bot_channel(factory, channel_id, owner: str, stopped: threading.Event) -> None:
     """在租约内运行原生网关；读消息、回投和续租并行，失租即关闭所有任务。"""
     import random
-    from nexus_connectors.common.bots import Bot
+    from nexus_connectors.common.extended import Bot
     from nexus_platform.channels import service
     from nexus_platform.persistence.models import AgentChannelRecord
 
     def state(db):
         row = db.get(AgentChannelRecord, channel_id)
-        return row.kind, service.channel_config(row)
+        return row.kind, service.channel_config(row), row.config_version
 
-    kind, config = await asyncio.to_thread(_sync, factory, state)
+    kind, config, config_version = await asyncio.to_thread(_sync, factory, state)
     bot = Bot(kind, config)
     immediate = set()
 
     async def inbound(message):
-        with_factory = partial(_submit_text, factory, channel_id, message)
+        if message.files:
+            from dataclasses import replace
+            from nexus_platform.channels.files import prepare
+            from nexus_connectors.common.files import fetch
+            try:
+                reference = await prepare(factory, channel_id, message.sender, message.files, lambda item: fetch(bot, item))
+            except Exception:
+                task = asyncio.create_task(bot.send_text(message.sender, '附件暂时无法处理，请检查账号关联、文件权限或稍后重试。', message.context))
+                immediate.add(task)
+                task.add_done_callback(lambda done: (immediate.discard(done), done.exception() if not done.cancelled() else None))
+                return
+            message = replace(message, text=message.text + reference)
+        with_factory = partial(_submit_text, factory, channel_id, message, config_version)
         result = await asyncio.to_thread(with_factory)
         if result.reply or (kind == 'wecom_bot' and result.run_id):
             task = asyncio.create_task(bot.send_text(message.sender, result.reply or '已收到，正在处理…', message.context,
@@ -222,7 +248,7 @@ async def _bot_channel(factory, channel_id, owner: str, stopped: threading.Event
     async def maintain():
         while not stopped.is_set():
             held = await asyncio.to_thread(_sync, factory, service.renew_lease, channel_id, owner,
-                                           lease_seconds=LEASE_SECONDS)
+                                           lease_seconds=LEASE_SECONDS, config_version=config_version)
             if not held:
                 return
             if kind == 'wecom_bot' and bot.socket is not None:
@@ -231,7 +257,7 @@ async def _bot_channel(factory, channel_id, owner: str, stopped: threading.Event
                 for reply in replies:
                     try:
                         await bot.send_text(reply.recipient, reply.text, reply.reply_context or '',
-                                            delivery_id=str(reply.run_id), finish=reply.status not in ('waiting_input', 'waiting_approval'))
+                                            delivery_id=str(reply.run_id), finish=reply.status not in ('running', 'waiting_input', 'waiting_approval'))
                     except Exception:
                         await asyncio.to_thread(_sync, factory, service.mark_delivery, reply.run_id,
                                                 sent=False, error='platform_result_unknown')
@@ -258,15 +284,15 @@ async def _bot_channel(factory, channel_id, owner: str, stopped: threading.Event
         await asyncio.sleep(delay + random.random())
         delay = min(delay * 2, 30)
         if not await asyncio.to_thread(_sync, factory, service.renew_lease, channel_id, owner,
-                                       lease_seconds=LEASE_SECONDS):
+                                       lease_seconds=LEASE_SECONDS, config_version=config_version):
             return
 
 
-def _submit_text(factory, channel_id, message):
+def _submit_text(factory, channel_id, message, config_version=None):
     from nexus_platform.channels import service
     with factory() as db:
         return service.process_inbound(db, channel_id, sender=message.sender, conversation=message.conversation,
-                                       text=message.text, message_id=message.id, reply_context=message.context)
+                                       text=message.text, message_id=message.id, reply_context=message.context, config_version=config_version)
 
 
 async def bot_poller(factory, stopped: threading.Event, worker_id: str, *, claim_interval: float = 10) -> None:
@@ -280,7 +306,7 @@ async def bot_poller(factory, stopped: threading.Event, worker_id: str, *, claim
                     task = tasks.pop(key)
                     if not task.cancelled():
                         task.exception()
-            for kind in ('wecom_bot', 'dingtalk', 'qq'):
+            for kind in ('wecom_bot', 'dingtalk', 'qq', 'feishu', 'lark', 'slack', 'telegram', 'yunzhijia'):
                 try:
                     claimed = await asyncio.to_thread(_sync, factory, service.claim_channels, kind, worker_id,
                         lease_seconds=LEASE_SECONDS, limit=max(0, MAX_WECHAT_CHANNELS - len(tasks)))

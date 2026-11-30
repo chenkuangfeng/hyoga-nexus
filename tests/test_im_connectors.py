@@ -148,9 +148,14 @@ def test_tls_upgrade_preserves_case_sensitive_accept_header(monkeypatch):
         reader.feed_data(('HTTP/1.1 101 Switching Protocols\r\nUpgrade: WebSocket\r\n'
                           'Connection: keep-alive, Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n').encode())
         async def open_connection(host, port, **kwargs):
-            assert host == 'openws.work.weixin.qq.com' and port == 443
-            assert kwargs['server_hostname'] == host and kwargs['ssl'].check_hostname
+            assert host == '93.184.216.34' and port == 443
+            assert kwargs['server_hostname'] == 'openws.work.weixin.qq.com' and kwargs['ssl'].check_hostname
             return reader, writer
+        from nexus_core import egress
+        async def destination(host, port):
+            assert host == 'openws.work.weixin.qq.com' and port == 443
+            return '93.184.216.34'
+        monkeypatch.setattr(egress, 'validate_destination', destination)
         monkeypatch.setattr(websocket.asyncio, 'open_connection', open_connection)
         async with connect('wss://openws.work.weixin.qq.com', ('openws.work.weixin.qq.com',)) as socket:
             assert socket.writer is writer

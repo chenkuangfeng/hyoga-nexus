@@ -10,6 +10,7 @@ class TextMessage:
     conversation: str
     text: str
     context: str = ''
+    files: tuple[dict, ...] = ()
 
 
 class DeliveryError(Exception):

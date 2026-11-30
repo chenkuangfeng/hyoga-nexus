@@ -20,7 +20,7 @@ class RunSubmissionService:
         return existing, True
 
     def submit(self, principal: Principal, tenant_id: UUID, session_id: UUID, *,
-               message: str, idempotency_key: str) -> tuple[Run, bool]:
+               message: str, idempotency_key: str, channel_locale: str = '') -> tuple[Run, bool]:
         """Submit or replay after current authorization, preserving the Session's fixed version.
 
         Invalid keys raise ValueError; invisible resources raise NotFound/Forbidden and
@@ -84,6 +84,7 @@ class RunSubmissionService:
                 "mcp_service_ids": [binding.resource_id for binding in bindings if binding.kind == "mcp_service"],
                 "principal_id": str(member.user_id),
                 "membership_role": member.role,
+                **({"channel_locale": channel_locale} if channel_locale else {}),
                 "authorized_at": now.isoformat(),
             }
             candidate = Run(

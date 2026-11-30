@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 from uuid import uuid4
 
 import httpx
@@ -75,19 +75,27 @@ class Bot:
         self.respond_lock = asyncio.Lock()
         self.acks: dict[str, asyncio.Future] = {}
 
+    @staticmethod
+    async def request(client, method, url, **kwargs):
+        return await request(client, method, url, **kwargs)
+
+    @staticmethod
+    def parse_message(kind, body, context=''):
+        return parse_message(kind, body, context)
+
     async def headers(self, client: httpx.AsyncClient) -> dict[str, str]:
         """请求平台访问令牌；响应中的秘密只保留在连接实例内。"""
         c = self.config
         if self.kind == 'qq':
-            data = await request(client, 'POST', 'https://api.bot.qq.com/app/getAppAccessToken',
+            data = await self.request(client, 'POST', 'https://api.bot.qq.com/app/getAppAccessToken',
                                  json={'appId': c['app_id'], 'clientSecret': c['app_secret']})
             self.token = data['access_token']
             return {'Authorization': f'QQBot {self.token}'}
         if self.kind == 'dingtalk':
-            data = await request(client, 'POST', 'https://api.dingtalk.com/v1.0/oauth2/accessToken',
+            data = await self.request(client, 'POST', 'https://api.dingtalk.com/v1.0/oauth2/accessToken',
                                  json={'appKey': c['app_id'], 'appSecret': c['app_secret']})
             return {'x-acs-dingtalk-access-token': data['accessToken']}
-        data = await request(client, 'POST', 'https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal',
+        data = await self.request(client, 'POST', 'https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal',
                              json={'app_id': c['app_id'], 'app_secret': c['app_secret']})
         return {'Authorization': f"Bearer {data['tenant_access_token']}"}
 
@@ -99,14 +107,14 @@ class Bot:
         async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False) as client:
             headers = await self.headers(client)
             if self.kind == 'qq':
-                await request(client, 'POST', f'https://api.bot.qq.com/v2/users/{quote(recipient, safe="")}/messages',
+                await self.request(client, 'POST', f'https://api.bot.qq.com/v2/users/{quote(recipient, safe="")}/messages',
                     headers=headers, json={'content': text, 'msg_type': 0, 'msg_id': context, 'msg_seq': message_sequence})
             elif self.kind == 'dingtalk':
-                await request(client, 'POST', 'https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend',
+                await self.request(client, 'POST', 'https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend',
                     headers=headers, json={'robotCode': self.config['app_id'], 'userIds': [recipient],
                         'msgKey': 'sampleText', 'msgParam': json.dumps({'content': text})})
             else:
-                await request(client, 'POST', 'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=open_id',
+                await self.request(client, 'POST', 'https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=open_id',
                     headers=headers, json={'receive_id': recipient, 'msg_type': 'text',
                         'content': json.dumps({'text': text}), **({'uuid': delivery_id} if delivery_id else {})})
 
@@ -132,9 +140,9 @@ class Bot:
         """运行一代连接；只有 Inbox 持久化成功才 ACK。重连由外层租约管理器负责。"""
         async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False) as client:
             if self.kind == 'wecom_bot':
-                url, hosts = 'wss://openws.work.weixin.qq.com', ('openws.work.weixin.qq.com',)
+                url, hosts = self.config.get('ws_endpoint') or 'wss://openws.work.weixin.qq.com', ('work.weixin.qq.com', urlsplit(url).hostname or '')
             elif self.kind == 'dingtalk':
-                data = await request(client, 'POST', 'https://api.dingtalk.com/v1.0/gateway/connections/open',
+                data = await self.request(client, 'POST', 'https://api.dingtalk.com/v1.0/gateway/connections/open',
                     json={'clientId': self.config['app_id'], 'clientSecret': self.config['app_secret'],
                           'subscriptions': [{'type': 'CALLBACK', 'topic': '/v1.0/im/bot/messages/get'}],
                           'ua': 'hyoga-nexus/0.1', 'localIp': ''})
@@ -142,8 +150,8 @@ class Bot:
                 hosts = ('dingtalk.com',)
             else:
                 headers = await self.headers(client)
-                data = await request(client, 'GET', 'https://api.bot.qq.com/gateway/bot', headers=headers)
-                url, hosts = data['url'], ('qq.com',)
+                data = await self.request(client, 'GET', str(self.config.get('api_base_url') or 'https://api.bot.qq.com').rstrip('/') + '/gateway/bot', headers=headers)
+                url, hosts = self.config.get('gateway_url') or data['url'], ('qq.com', urlsplit(self.config.get('gateway_url') or 'wss://api.bot.qq.com').hostname or '')
         async with connect(url, hosts) as socket:
             self.socket = socket
             heartbeat = None
@@ -171,13 +179,13 @@ class Bot:
                             elif frame['errcode']:
                                 raise DeliveryError('platform_auth_rejected')
                         if frame.get('cmd') == 'aibot_msg_callback':
-                            message = parse_message(self.kind, frame.get('body', {}), req_id)
+                            message = self.parse_message(self.kind, frame.get('body', {}), req_id)
                             if message:
                                 await inbound(message)
                     elif self.kind == 'dingtalk':
                         headers = frame.get('headers', {})
                         if frame.get('type') == 'CALLBACK' and headers.get('topic') == '/v1.0/im/bot/messages/get':
-                            message = parse_message(self.kind, json.loads(frame.get('data') or '{}'))
+                            message = self.parse_message(self.kind, json.loads(frame.get('data') or '{}'))
                             if message:
                                 await inbound(message)
                         await socket.send(json.dumps({'code': 200, 'headers': {'messageId': headers.get('messageId', ''),
@@ -206,7 +214,7 @@ class Bot:
                                 self.session_id = frame.get('d', {}).get('session_id')
                             if frame.get('t') == 'C2C_MESSAGE_CREATE':
                                 body = frame.get('d', {})
-                                message = parse_message(self.kind, body, body.get('id', ''))
+                                message = self.parse_message(self.kind, body, body.get('id', ''))
                                 if message:
                                     await inbound(message)
                             self.sequence = frame.get('s')
