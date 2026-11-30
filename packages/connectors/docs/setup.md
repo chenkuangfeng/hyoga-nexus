@@ -31,3 +31,12 @@
 官方入口：[企业微信智能机器人接入](https://developer.work.weixin.qq.com/document/path/101463)、[钉钉 Stream SDK](https://github.com/open-dingtalk/dingtalk-stream-sdk-python)、[飞书事件接收](https://open.feishu.cn/document/event-subscription-guide/callback-subscription/receive-and-handle-callbacks)、[QQ 接口鉴权](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/api-use.html)。
 
 QQ 默认使用官方签名 Webhook；每次请求（含地址校验挑战）均校验 Ed25519、时间窗口及 App ID。兼容网关仅供仍具备相应接入资格的账号选择，不能据此承诺所有新账号均可免公网接入。参考 [腾讯 botgo Webhook 实现](https://github.com/tencent-connect/botgo/blob/master/interaction/webhook/webhook.go)。
+
+## 在 IM 内新建会话
+
+企业微信应用、企业微信机器人及其他已接入的文字渠道共用以下指令：
+
+- `/new`、`/clear` 或“新建会话”：立即新建并切换会话，收到确认后直接发送新问题。这里只切换上下文，历史记录仍可在 Web 工作台查看。
+- `/help`：查看指令及自动切换规则。
+
+每天按北京时间跨日后，下一条普通消息自动开始新会话；有任务运行、等待输入/审批或回复未送达时延后。手动切换后旧任务可在工作台查看，旧回复不再回投当前聊天。指令必须单独发送，普通问题中提到“新建会话”不会触发切换。

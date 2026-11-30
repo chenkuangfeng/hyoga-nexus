@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 import json
 import secrets
 from dataclasses import dataclass
@@ -371,10 +372,38 @@ def _member_for(db: Session, row: AgentChannelRecord, sender: str, text: str) ->
     return row.owner_user_id, None
 
 
+# 命令只匹配完整消息，不把自然语言中提到“新建会话”的问题误当作操作。
+NEW_SESSION_COMMANDS = frozenset({'/new', '/clear', '新建会话'})
+SESSION_DAY_ZONE = ZoneInfo('Asia/Shanghai')
+SESSION_HELP = ('发送 /new、/clear 或“新建会话”可新建并切换会话，历史记录保留。'
+                '每天北京时间跨日后，下一条消息自动进入新会话；'
+                '有任务未完成或回复未送达时延后。发送 /help 查看此说明。')
+
+
+def _daily_session_due(db: Session, binding: ChannelSessionBindingRecord) -> bool:
+    """跨日且旧任务、回投均已结束时切换；等待输入/审批也属于未完成。"""
+    if aware(binding.created_at).astimezone(SESSION_DAY_ZONE).date() >= utc_now().astimezone(SESSION_DAY_ZONE).date():
+        return False
+    unfinished = db.scalar(select(RunRecord.id).where(
+        RunRecord.session_id == binding.session_id,
+        RunRecord.status.not_in(('completed', 'failed', 'cancelled', 'interrupted'))).limit(1))
+    pending = db.scalar(select(ChannelDeliveryRecord.run_id).join(
+        RunRecord, RunRecord.id == ChannelDeliveryRecord.run_id).where(
+        RunRecord.session_id == binding.session_id,
+        ChannelDeliveryRecord.status.in_(('pending', 'sending', 'unknown'))).limit(1))
+    return unfinished is None and pending is None
+
+
 def process_inbound(db: Session, channel_id: UUID, *, sender: str, conversation: str, text: str,
                     message_id: str, reply_context: str | None = None, config_version: int | None = None) -> Inbound:
+    """处理已验证的文字入站，按本人授权执行命令或提交统一会话 Run。
+
+    平台消息 ID 去重；手动指令和每日切换只替换当前成员/聊天映射，保留历史。
+    Session 与映射同事务写入，模型 Run 仍通过既有提交服务完成权限及幂等校验。
+    返回 Inbound 状态、立即回复或 Run ID；数据库/授权异常交给调用方重试策略。
+    """
     from nexus_platform.runs.compatibility import create_run
-    from nexus_platform.sessions.service import create_session
+    from nexus_platform.sessions.service import create_session_in_transaction
     text = (text or '').strip()
     if len(text) > 32000:
         return Inbound('ignored')
@@ -436,31 +465,39 @@ def process_inbound(db: Session, channel_id: UUID, *, sender: str, conversation:
             ChannelSessionBindingRecord.channel_id == row.id,
             ChannelSessionBindingRecord.conversation == conversation[:255],
             ChannelSessionBindingRecord.user_id == user_id))
-        tenant_id, version_id, kind, channel_locale = row.tenant_id, agent.published_version_id, row.kind, row.locale
-    if binding is None:
-        platform_name = {'wechat': '微信', 'wecom_app': '企业微信', 'wecom_bot': '企业微信',
-                         'dingtalk': '钉钉', 'feishu': '飞书', 'qq': 'QQ', 'lark': 'Lark', 'slack': 'Slack',
-                         'telegram': 'Telegram', 'mattermost': 'Mattermost', 'yunzhijia': '云之家'}[kind]
-        session = create_session(db, principal, tenant_id, agent_version_id=version_id, title=f'{platform_name}对话')
-        with db.begin():
-            binding = ChannelSessionBindingRecord(id=new_id(), channel_id=channel_id, conversation=conversation[:255],
-                                                  user_id=user_id, session_id=session.id, created_at=utc_now())
-            try:
-                with db.begin_nested():
+        if text.casefold() == '/help':
+            inbox.processed, inbox.payload_ciphertext = True, None
+            return Inbound('command', reply=SESSION_HELP)
+        reset = text.casefold() in NEW_SESSION_COMMANDS
+        tenant_id, channel_locale = row.tenant_id, row.locale
+        key = f'channel:{channel_id}:' + hashlib.sha256(message_id.encode()).hexdigest()
+        # Inbox 租约到期后重放必须继续已提交的 Run，而非因跨日/手动切换另开会话。
+        previous = db.scalar(select(RunRecord).where(
+            RunRecord.tenant_id == tenant_id, RunRecord.principal_id == user_id,
+            RunRecord.idempotency_key == key)) if not reset else None
+        if previous is not None:
+            session_id = previous.session_id
+        else:
+            if binding is None or reset or _daily_session_due(db, binding):
+                platform_name = {'wechat': '微信', 'wecom_app': '企业微信', 'wecom_bot': '企业微信',
+                                 'dingtalk': '钉钉', 'feishu': '飞书', 'qq': 'QQ', 'lark': 'Lark', 'slack': 'Slack',
+                                 'telegram': 'Telegram', 'mattermost': 'Mattermost', 'yunzhijia': '云之家'}[row.kind]
+                session = create_session_in_transaction(db, principal, tenant_id,
+                    agent_version_id=agent.published_version_id, title=f'{platform_name}对话')
+                if binding is None:
+                    binding = ChannelSessionBindingRecord(id=new_id(), channel_id=channel_id,
+                        conversation=conversation[:255], user_id=user_id, session_id=session.id, created_at=utc_now())
                     db.add(binding)
-                    db.flush()
-            except IntegrityError:
-                binding = db.scalar(select(ChannelSessionBindingRecord).where(
-                    ChannelSessionBindingRecord.channel_id == channel_id,
-                    ChannelSessionBindingRecord.conversation == conversation,
-                    ChannelSessionBindingRecord.user_id == user_id))
-                from nexus_platform.persistence.models import SessionRecord
-                db.delete(db.get(SessionRecord, session.id))
-        session_id = binding.session_id
-    else:
-        session_id = binding.session_id
+                else:
+                    binding.session_id, binding.created_at = session.id, utc_now()
+                # Session 与映射在渠道行锁的同一个事务中提交，避免两个首条消息各建一个会话。
+            session_id = binding.session_id
+        if reset:
+            inbox.processed, inbox.payload_ciphertext = True, None
+            return Inbound('session_reset', reply='已新建并切换会话，请发送新问题。历史记录保留；'
+                           '旧会话的任务可在工作台查看，回复不再发送到当前聊天。')
     run, _ = create_run(db, principal, tenant_id, session_id, message=text,
-                        idempotency_key=f'channel:{channel_id}:' + hashlib.sha256(message_id.encode()).hexdigest(), channel_locale=channel_locale)
+                        idempotency_key=key, channel_locale=channel_locale)
     with db.begin():
         now = utc_now()
         inbox = db.get(ChannelMessageRecord, (channel_id, message_id))
