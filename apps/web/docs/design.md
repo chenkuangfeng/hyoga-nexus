@@ -342,3 +342,5 @@ useEditorPresentation 在 core 提供管理端注入的 modal/route/drawer 偏�
 个人设置 `IMConnections.vue` 通过共享 `IMConnectionManager.vue` 展示企业机器人和我的机器人，从有使用权的已发布智能体中选择目标；`AgentChannels.vue` 通过 `IMChannelPanel.vue` 提供同样的个人接入入口。平台凭据仅保留在表单内存，切换账号、智能体与卸载时清空；微信过期重绑、一次性认领码和飞书回调地址分别显示。界面参考固定版本 WeKnora `frontend/src/components/IMChannelPanel.vue` 的卡片和配置反馈，适配 Nexus 本人权限、文字私聊与现有 TDesign 面板。配置边界见 [IM 接入说明](../../../packages/connectors/docs/setup.md)。
 
 IM 新建平台按个人（微信、QQ、Telegram）与企业（企业微信、钉钉、飞书、Lark、Slack、Mattermost、云之家）互斥展示；旧连接编辑保留已选平台以兼容历史。企业页说明列出接入渠道及员工绑定流程；个人 IM 的企业机器人、我的机器人区域使用普通段落说明。智能体选择、占位、分组说明和筛选补齐六语言，删除编辑密钥信息框，密钥不回显和空白保留规则不变。四步抽屉继续沿用 WeKnora 固定版本的 `IMChannelPanel.vue`；从普通新增入口必须显式选择智能体，已有筛选或智能体页面可带入选择。
+
+个人 IM 账号绑定沿用 WeKnora `IMChannelPanel.vue` 的平台图标和渠道卡片，将本人绑定操作独立成卡片底部操作区。Nexus 特有的认领流程使用 `IMAccountBindingDialog.vue`：展示机器人与目标智能体、可选择复制的绑定码、按用户语言格式化的有效期和编号私聊步骤，普通文字说明隐私与成功条件。复制复用公共 clipboard 工具并在弹窗内反馈；父组件负责领取中加载、重复操作保护和账号/租户切换后的旧响应隔离。弹窗宽度随视口收缩，使用语义色适配深浅主题；关闭即清除页面中的绑定码。绑定 API 与验证方式保持不变。

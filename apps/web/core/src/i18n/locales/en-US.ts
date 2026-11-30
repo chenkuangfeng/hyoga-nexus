@@ -8180,6 +8180,19 @@ export default {
     }
   },
   integrations: {
+    accountBinding: {
+      "title": "Bind my account",
+      "intro": "Send this code in a private message to this bot to link your IM account.",
+      "codeLabel": "Your binding code",
+      "copyCode": "Copy code",
+      "copied": "Copied",
+      "copySuccess": "Code copied. Send it to the bot in a private message.",
+      "expiresAt": "Expires at",
+      "stepCopy": "Copy the complete code above.",
+      "stepSend": "Find “{name}” in {platform} and send the code as a private message.",
+      "completeHint": "Start chatting after the bot confirms your account is linked.",
+      "privacy": "This code verifies your account. Keep it private."
+    },
     boundAgent: "Linked agent",
     selectAgentPlaceholder: "Select an agent",
     filterByAgent: "Filter by agent",

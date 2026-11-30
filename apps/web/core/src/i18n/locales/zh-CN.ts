@@ -1573,6 +1573,19 @@ export default {
     confirmRemove: '确认移除'
   },
   integrations: {
+    accountBinding: {
+      "title": "绑定我的账号",
+      "intro": "将绑定码私聊发送给此机器人，关联你的 IM 账号。",
+      "codeLabel": "专属绑定码",
+      "copyCode": "复制绑定码",
+      "copied": "已复制",
+      "copySuccess": "绑定码已复制，请前往机器人私聊发送。",
+      "expiresAt": "有效期至",
+      "stepCopy": "复制上方完整的绑定码。",
+      "stepSend": "在 {platform} 中找到“{name}”，将绑定码作为一条私聊消息发送。",
+      "completeHint": "收到绑定成功回复后，即可开始对话。",
+      "privacy": "绑定码仅用于验证你的账号，请勿分享给他人。"
+    },
     boundAgent: "绑定智能体",
     selectAgentPlaceholder: "请选择一个智能体",
     filterByAgent: "按智能体筛选",

@@ -9,7 +9,7 @@ function setup(t: Parameters<typeof fixture>[0], scope = 'personal', policy = tr
   const api = {listEnterpriseChannels: async () => [], listChannelAgentNames: async () => [{id: 'agent', name: 'Shared agent', ownership: 'enterprise', canMaintainPublished: true}], listEndpointKnowledge: async () => [], fetchChannelPolicy: async () => ({personal_external_channels: policy}), fetchConnectionPermissions: async () => ['enterprise_agents:manage'], createAgentChannel: async (_tenant: string, _agent: string, input: Record<string, unknown>) => { calls.push(input); return row }, beginWechatBinding: async () => 'private-qr-content', pollWechatBinding: () => { polls++; return new Promise(resolve => { resolvePoll = resolve }) }, issueChannelClaim: async () => ({code: 'private-code', expires_at: 'expiry'})}
   const deps: Record<string, unknown> = {'../stores/auth': {useAuthStore: () => auth}, '../api/enterprise-connections': api, '../api/im-connections': {PERSONAL_IM_KINDS: ['wechat', 'qq', 'telegram'], ENTERPRISE_IM_KINDS: ['wecom_app', 'wecom_bot', 'dingtalk', 'feishu', 'lark', 'slack', 'mattermost', 'yunzhijia'], listMyIMConnections: async () => ({enterprise: [], personal: [row]})}, '../api/nexus-agents': {listNexusAgents: async () => [{id: 'agent', name: 'Shared agent', ownership: 'enterprise', status: 'published', published_version_id: 'v1'}]}, './settings/SettingDrawer.vue': {}, './IntegrationsAgentFilter.vue': {}, 'vue-i18n': {useI18n: () => ({t: (key: string) => key, locale: ref('zh-CN')})}, 'tdesign-vue-next': {MessagePlugin: {success() {}}, QRCode: {}}}
   for (const [name, ext] of Object.entries({wecom: 'svg', feishu: 'svg', lark: 'svg', slack: 'svg', telegram: 'svg', dingtalk: 'svg', mattermost: 'svg', wechat: 'svg', qqbot: 'png', yunzhijia: 'svg'})) deps[`../assets/img/im/${name}.${ext}`] = `${name}.${ext}`
-  return {...f.component(new URL('./IMConnectionManager.vue', import.meta.url), deps, {tenantId: 'tenant', scope}), auth, row, calls, polls: () => polls, finishPoll: () => resolvePoll({status: 'wait'})}
+  return {...f.component(new URL('./IMConnectionManager.vue', import.meta.url), deps, {tenantId: 'tenant', scope}), auth, row, calls, api, polls: () => polls, finishPoll: () => resolvePoll({status: 'wait'})}
 }
 test('个人端只提供个人渠道；策略关闭禁止个人创建', async t => { const s = setup(t, 'personal', false); await flush(); assert.deepEqual(Array.from(s.vm.platformOptions, (option: {value: string}) => option.value), ['telegram', 'wechat', 'qqbot']); assert.equal(s.vm.editable, false); s.vm.openCreate(); assert.equal(s.vm.showCreateDialog, false) })
 test('个人与企业入口只展示各自渠道且要求选择智能体', async t => {
@@ -52,4 +52,20 @@ test('旧跨分类连接仅在编辑时保留平台，秘密字段仍为空', as
   s.vm.resetForm()
   s.vm.openCreate()
   assert.equal(s.vm.platformOptions.some((option: {value: string}) => option.value === 'feishu'), false)
+})
+
+test('领取绑定码期间阻止重复请求，重置后不展示迟到的绑定码', async t => {
+  const s = setup(t, 'available'); await flush()
+  let resolve: (value: {code: string; expires_at: string}) => void = () => {}
+  let calls = 0
+  s.api.issueChannelClaim = () => { calls++; return new Promise(done => { resolve = done }) }
+  const pending = s.vm.showClaim(s.row)
+  assert.equal(s.vm.claimLoading, s.row.id)
+  await s.vm.showClaim(s.row)
+  assert.equal(calls, 1)
+  s.vm.resetForm()
+  resolve({code: 'expired-context-code', expires_at: 'expiry'})
+  await pending
+  assert.equal(s.vm.claim, null)
+  assert.equal(s.vm.claimLoading, null)
 })

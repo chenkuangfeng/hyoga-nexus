@@ -8109,6 +8109,19 @@ export default {
     }
   },
   integrations: {
+    accountBinding: {
+      "title": "自分のアカウントを連携",
+      "intro": "このボットにコードを個別メッセージで送り、IM アカウントを連携します。",
+      "codeLabel": "連携コード",
+      "copyCode": "コードをコピー",
+      "copied": "コピー済み",
+      "copySuccess": "コードをコピーしました。ボットに個別メッセージで送ってください。",
+      "expiresAt": "有効期限",
+      "stepCopy": "上のコードをすべてコピーします。",
+      "stepSend": "{platform} で「{name}」を探し、コードを個別メッセージで送ります。",
+      "completeHint": "連携完了の返信を受け取ったら、会話を開始できます。",
+      "privacy": "このコードはアカウント確認専用です。他の人に共有しないでください。"
+    },
     boundAgent: "接続するエージェント",
     selectAgentPlaceholder: "エージェントを選択してください",
     filterByAgent: "エージェントで絞り込み",

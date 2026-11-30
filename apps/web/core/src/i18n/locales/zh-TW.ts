@@ -1464,6 +1464,19 @@ export default {
     confirmRemove: '確認移除'
   },
   integrations: {
+    accountBinding: {
+      "title": "綁定我的帳號",
+      "intro": "將綁定碼私訊傳送給此機器人，關聯你的 IM 帳號。",
+      "codeLabel": "專屬綁定碼",
+      "copyCode": "複製綁定碼",
+      "copied": "已複製",
+      "copySuccess": "綁定碼已複製，請前往機器人私訊傳送。",
+      "expiresAt": "有效期限",
+      "stepCopy": "複製上方完整的綁定碼。",
+      "stepSend": "在 {platform} 中找到「{name}」，將綁定碼作為一則私訊傳送。",
+      "completeHint": "收到綁定成功回覆後，即可開始對話。",
+      "privacy": "綁定碼僅用於驗證你的帳號，請勿分享給他人。"
+    },
     boundAgent: "綁定智能體",
     selectAgentPlaceholder: "請選擇一個智能體",
     filterByAgent: "依智能體篩選",

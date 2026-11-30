@@ -276,6 +276,7 @@ test('工具中文名称和说明完整，并在动态目录文案裁剪时保�
 test('IM 接入标签、分组说明和筛选在六种语言中均可读', () => {
   const keys = ['boundAgent', 'selectAgentPlaceholder', 'filterByAgent', 'filterByAgentWithName', 'filterAllAgents',
     'enterpriseBotsTitle', 'personalBotsTitle', 'enterpriseIMDescription', 'enterpriseBotsDescription', 'personalBotsDescription']
+  keys.push(...['title', 'intro', 'codeLabel', 'copyCode', 'copied', 'copySuccess', 'expiresAt', 'stepCopy', 'stepSend', 'completeHint', 'privacy'].map(name => `accountBinding.${name}`))
   for (const [locale, bundle] of Object.entries(LOCALE_BUNDLES)) {
     for (const name of keys) {
       const key = `integrations.${name}`

@@ -16,8 +16,8 @@
         </div>
 
         <div v-else-if="!loading" class="channel-grid">
-          <article v-for="channel in channels" :key="channel.id" tabindex="0" role="button" @keydown.enter="openDrawer(channel)"
-            class="channel-card channel-card--clickable" @click="openDrawer(channel)">
+          <article v-for="channel in channels" :key="channel.id" :tabindex="scope === 'available' ? undefined : 0" :role="scope === 'available' ? undefined : 'button'" @keydown.enter.self="openDrawer(channel)"
+            class="channel-card" :class="{'channel-card--clickable': scope !== 'available', 'channel-card--binding': scope === 'available' || (scope === 'personal' && channel.kind !== 'wechat' && channel.status === 'binding')}" @click="openDrawer(channel)">
             <div class="channel-card__badge" :class="`channel-card__badge--${channel.platform}`">
               <img v-if="platformLogo(channel.platform)" :src="platformLogo(channel.platform)"
                 :alt="platformLabel(channel.platform)" class="channel-card__logo" />
@@ -35,7 +35,7 @@
               </span>
             </div>
             <div v-if="scope === 'available' || (scope === 'personal' && channel.kind !== 'wechat' && channel.status === 'binding')" class="connection-binding-actions">
-              <t-button :disabled="saving || channel.status !== 'active' && channel.status !== 'binding'" variant="outline" @click.stop="showClaim(channel)">{{ channel.member_bound ? label('重新绑定', 'Rebind') : label('绑定我的账号', 'Bind my account') }}</t-button>
+              <t-button :loading="claimLoading === channel.id" :disabled="saving || !!claimLoading || channel.status !== 'active' && channel.status !== 'binding'" :theme="channel.member_bound ? 'default' : 'primary'" variant="outline" @click.stop="showClaim(channel)">{{ channel.member_bound ? label('重新绑定', 'Rebind') : $t('integrations.accountBinding.title') }}</t-button>
               <t-popconfirm v-if="scope === 'available' && channel.member_bound" :content="label('解除本人绑定？历史会话保留。', 'Unbind your account? History remains.')" @confirm="leave(channel)"><t-button variant="text" @click.stop>{{ label('解绑', 'Unbind') }}</t-button></t-popconfirm>
             </div>
             <div v-if="editable" class="channel-card__actions" @click.stop>
@@ -592,9 +592,10 @@
       </div>
     </SettingDrawer>
 
-    <t-dialog :visible="!!claim" :header="label('绑定我的账号', 'Bind my account')" :footer="false" @close="claim = null">
-      <p>{{ label('在有效期内将以下绑定码私聊发送给机器人。请勿分享。', 'Send this code privately to the bot before expiry. Keep it private.') }}</p><code>{{ claim?.code }}</code><p>{{ claim?.expires_at }}</p>
-    </t-dialog>
+    <IMAccountBindingDialog v-if="claim" :code="claim.code" :expires-at="claim.expires_at"
+      :channel-name="claim.channel.name || platformLabel(claim.channel.platform)"
+      :platform-name="platformLabel(claim.channel.platform)" :platform-logo="platformLogo(claim.channel.platform)"
+      :agent-name="agentDisplayName(claim.channel)" @close="claim = null" />
     <SettingDrawer :visible="!!accountChannel" :title="label('绑定成员账号', 'Member accounts')" :confirm-loading="saving" :confirm-disabled="!accountUser || !externalAccount" @confirm="saveAccount()" @cancel="accountChannel = null" @update:visible="value => { if (!value) accountChannel = null }">
       <t-alert theme="info" :message="label('已有企业微信通讯录身份的成员可直接使用。也可由管理员关联账号，或由成员在我的 IM 连接自行绑定。', 'WeCom directory identities work automatically. Admins may link accounts; members may also bind in My IM connections.')" />
       <t-alert v-if="error" theme="error" :message="error" />
@@ -611,6 +612,7 @@ import { useI18n } from 'vue-i18n'
 import { MessagePlugin, QRCode } from 'tdesign-vue-next'
 import SettingDrawer from './settings/SettingDrawer.vue'
 import IntegrationsAgentFilter from './IntegrationsAgentFilter.vue'
+import IMAccountBindingDialog from './IMAccountBindingDialog.vue'
 import { useAuthStore } from '../stores/auth'
 import { listNexusAgents } from '../api/nexus-agents'
 import { createAgentChannel, deleteAgentChannel, listEnterpriseChannels, listChannelAgentNames, beginWechatBinding, pollWechatBinding, issueChannelClaim, unbindChannelMember, fetchChannelPolicy, fetchConnectionPermissions, listEndpointKnowledge, type AgentChannel, type ChannelKind } from '../api/enterprise-connections'
@@ -662,7 +664,9 @@ const drawerTitle = computed(() => editingChannel.value ? label('编辑 IM 连�
 const drawerStepDescription = computed(() => stepTitles.value[wizardStep.value] || '')
 const drawerConfirmText = computed(() => t(wizardStep.value < 3 ? 'common.next' : 'common.save'))
 const openPlatformConsole = computed(() => formData.value.platform === 'lark' ? {url: 'https://open.larksuite.com/app', labelKey: 'agentEditor.im.larkConsole'} : {url: 'https://open.feishu.cn/app', labelKey: 'agentEditor.im.feishuConsole'})
-const claim = ref<{code: string; expires_at: string} | null>(null)
+const claim = ref<{code: string; expires_at: string; channel: PanelChannel} | null>(null)
+const claimLoading = ref<string | null>(null)
+let claimEpoch = 0
 const wechatLoading = ref(false), wechatQRContent = ref(''), wechatQRStatus = ref(''), wechatChannel = ref<PanelChannel | null>(null)
 const wechatBound = computed(() => !!wechatChannel.value?.bound || !!(editingChannel.value?.platform === 'wechat' && editingChannel.value.bound))
 const accountChannel = ref<PanelChannel | null>(null), accounts = ref<AccountBinding[]>([]), accountChoices = ref<AccountChoice[]>([]), accountUser = ref(''), externalAccount = ref('')
@@ -674,7 +678,7 @@ function kindFor(): ChannelKind { return (formData.value.platform === 'wecom' ? 
 function agentDisplayName(channel: PanelChannel) { return agents.value.find(agent => agent.id === channel.agent_id)?.name || '' }
 function platformSupportsThread(value: string) { return ['slack', 'mattermost', 'feishu', 'lark', 'telegram', 'yunzhijia'].includes(value) }
 function stopWeChatPolling() { qrEpoch++; if (timer) clearTimeout(timer); timer = undefined; wechatQRContent.value = ''; wechatQRStatus.value = ''; wechatLoading.value = false }
-function resetForm() { formEpoch++; stopWeChatPolling(); showCreateDialog.value = false; editingChannel.value = null; wechatChannel.value = null; claim.value = null; formData.value = defaultForm(); wizardStep.value = 0 }
+function resetForm() { claimEpoch++; claimLoading.value = null; formEpoch++; stopWeChatPolling(); showCreateDialog.value = false; editingChannel.value = null; wechatChannel.value = null; claim.value = null; formData.value = defaultForm(); wizardStep.value = 0 }
 async function loadAgentChoices(): Promise<Array<{id: string; name: string}>> {
   if (props.scope === 'enterprise') return (await listChannelAgentNames(props.tenantId)).filter(agent => agent.ownership === 'enterprise' && agent.canMaintainPublished)
   return (await listNexusAgents(props.tenantId)).filter(agent => agent.status === 'published' && agent.published_version_id)
@@ -773,7 +777,20 @@ async function startWeChatBinding() {
   } catch (reason) { if (live()) error.value = fail(reason) }
   finally { if (live()) wechatLoading.value = false }
 }
-async function showClaim(row: PanelChannel) { const current = epoch; try { const code = await issueChannelClaim(props.tenantId, row.id); if (current === epoch) claim.value = code } catch (reason) { if (current === epoch) error.value = fail(reason) } }
+/** 领取中禁用重复操作；账号切换或表单重置后不展示旧请求中的绑定码。 */
+async function showClaim(row: PanelChannel) {
+  if (claimLoading.value) return
+  const current = epoch, request = ++claimEpoch
+  claimLoading.value = row.id; error.value = ''
+  try {
+    const code = await issueChannelClaim(props.tenantId, row.id)
+    if (current === epoch && request === claimEpoch) claim.value = {...code, channel: row}
+  } catch (reason) {
+    if (current === epoch && request === claimEpoch) error.value = fail(reason)
+  } finally {
+    if (current === epoch && request === claimEpoch) claimLoading.value = null
+  }
+}
 async function leave(row: PanelChannel) { const current = epoch; try { await unbindChannelMember(props.tenantId, row.id); if (current === epoch) await loadChannels() } catch (reason) { if (current === epoch) error.value = fail(reason) } }
 async function openAccounts(row: PanelChannel) { const current = epoch; try { const [links, choices] = await Promise.all([listIMAccounts(props.tenantId, row.id), listIMAccountChoices(props.tenantId)]); if (current !== epoch) return; accountChannel.value = row; accounts.value = links; accountChoices.value = choices; accountUser.value = ''; externalAccount.value = '' } catch (reason) { if (current === epoch) error.value = fail(reason) } }
 async function saveAccount(user = accountUser.value, external: string | null = externalAccount.value) { if (!accountChannel.value || !user || saving.value) return; const current = epoch, row = accountChannel.value; saving.value = true; try { await mapIMAccount(props.tenantId, row.id, user, external); if (current === epoch) await openAccounts(row) } catch (reason) { if (current === epoch) error.value = fail(reason) } finally { if (current === epoch) saving.value = false } }
@@ -1136,7 +1153,28 @@ onBeforeUnmount(() => { epoch++; resetForm() })
   color: var(--td-text-color-secondary);
   text-align: center;
 }
-.connection-binding-actions,.account-mapping { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.channel-card--binding {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 16px;
+  .channel-card__badge { grid-column: 1; grid-row: 1; }
+  .channel-card__body { grid-column: 2; grid-row: 1; }
+  .channel-card__actions { grid-column: 3; grid-row: 1; }
+}
+.connection-binding-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--td-component-stroke);
+  :deep(.t-button) { min-height: 36px; }
+  @media (hover: none) { :deep(.t-button) { min-height: 44px; } }
+}
+.account-mapping { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .account-mapping { justify-content: space-between; padding: 12px 0; }
 </style>
 
@@ -1152,6 +1190,6 @@ onBeforeUnmount(() => { epoch++; resetForm() })
   height: 20px;
   object-fit: contain;
 }
-.connection-binding-actions,.account-mapping { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.account-mapping { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .account-mapping { justify-content: space-between; padding: 12px 0; }
 </style>

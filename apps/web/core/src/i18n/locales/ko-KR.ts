@@ -1463,6 +1463,19 @@ export default {
     confirmRemove: '제거 확인'
   },
   integrations: {
+    accountBinding: {
+      "title": "내 계정 연결",
+      "intro": "이 봇에게 코드를 개인 메시지로 보내 IM 계정을 연결하세요.",
+      "codeLabel": "계정 연결 코드",
+      "copyCode": "코드 복사",
+      "copied": "복사됨",
+      "copySuccess": "코드를 복사했습니다. 봇에게 개인 메시지로 보내세요.",
+      "expiresAt": "만료 시간",
+      "stepCopy": "위의 코드 전체를 복사하세요.",
+      "stepSend": "{platform}에서 “{name}”을 찾아 코드를 개인 메시지로 보내세요.",
+      "completeHint": "연결 완료 응답을 받은 후 대화를 시작할 수 있습니다.",
+      "privacy": "이 코드는 계정 확인용입니다. 다른 사람과 공유하지 마세요."
+    },
     boundAgent: "연결할 에이전트",
     selectAgentPlaceholder: "에이전트를 선택하세요",
     filterByAgent: "에이전트별 필터",
