@@ -283,7 +283,9 @@ class ExecutionPreparer:
                 if type(agent_window_k) is not int or agent_window_k < 0:
                     raise RuntimeFault('runtime_budget_invalid')
                 effective_window_tokens = min(agent_window_k or model_window_k, model_window_k) * 1000
-                runtime_budgets = dict(version.budgets)
+                # New Runs freeze global policy at submission. Legacy Runs retain their original path.
+                runtime_budgets = dict(run.config_snapshot['budgets'] if 'runtime_policy_version' in run.config_snapshot
+                                       else version.budgets)
                 runtime_budgets.pop('context_window_k', None)
                 runtime_budgets['max_context_tokens'] = effective_window_tokens
                 context = ExecutionContext(run.id, run.session_id, run.tenant_id, run.principal_id,

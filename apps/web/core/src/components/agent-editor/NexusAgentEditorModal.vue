@@ -126,17 +126,23 @@
           </div>
 
           <div class="setting-row">
+            <div class="setting-info"><label for="follow-global-runtime">{{ $t('runtimeSettings.follow') }}</label>
+              <p class="desc">{{ $t('runtimeSettings.followHint') }}</p>
+              <p v-if="!form.follow_global_runtime" class="desc">{{ $t('runtimeSettings.explicitHint') }}</p>
+            </div>
+            <div class="setting-control"><t-switch id="follow-global-runtime" v-model="form.follow_global_runtime" :aria-label="$t('runtimeSettings.follow')" /></div>
+          </div>
+          <div v-if="!form.follow_global_runtime" class="setting-row">
             <div class="setting-info">
               <label>{{ $t('agent.editor.maxCompletionTokens') }}</label>
               <p class="desc">{{ $t('nexusAgent.maxTokensDesc', { count: DEFAULT_MAX_OUTPUT_TOKENS }) }}</p>
             </div>
             <div class="setting-control max-tokens-control">
               <t-radio-group v-model="maxTokensMode">
-                <t-radio-button value="default">{{ $t('agent.editor.maxCompletionTokensDefault') }}</t-radio-button>
+                <t-radio-button value="default">{{ $t('runtimeSettings.inheritValue') }}</t-radio-button>
                 <t-radio-button value="custom">{{ $t('agent.editor.maxCompletionTokensCustom') }}</t-radio-button>
               </t-radio-group>
-              <span v-if="maxTokensMode === 'default'" class="max-tokens-value">{{ DEFAULT_MAX_OUTPUT_TOKENS }}</span>
-              <t-input-number v-else v-model="form.max_completion_tokens" :min="100" :max="MAX_OUTPUT_TOKENS_LIMIT"
+              <t-input-number v-if="maxTokensMode !== 'default'" v-model="form.max_completion_tokens" :min="100" :max="MAX_OUTPUT_TOKENS_LIMIT"
                 :step="100" theme="column" />
             </div>
           </div>
@@ -160,7 +166,7 @@
             </div>
           </div>
 
-          <div class="setting-row">
+          <div v-if="!form.follow_global_runtime" class="setting-row">
             <div class="setting-info">
               <label>{{ $t('agent.editor.maxIterations') }}</label>
               <p class="desc">{{ $t('nexusAgent.maxIterationsDesc', { max: MAX_ROUNDS_LIMIT }) }}</p>
@@ -170,7 +176,7 @@
             </div>
           </div>
 
-          <div class="setting-row">
+          <div v-if="!form.follow_global_runtime" class="setting-row">
             <div class="setting-info">
               <label>{{ $t('nexusAgent.runTokenLimit') }}</label>
               <p class="desc">{{ $t('nexusAgent.runTokenLimitDesc') }}</p>
@@ -202,16 +208,23 @@
             </div>
           </div>
 
-          <div class="setting-row">
+          <div v-if="!form.follow_global_runtime" class="setting-row">
             <div class="setting-info">
               <label>{{ $t('agentEditor.llmCallTimeout.label') }}</label>
-              <p class="desc">{{ $t('nexusAgent.llmCallTimeoutDesc', { seconds: DEFAULT_MODEL_TIMEOUT_SECONDS }) }}</p>
+              <p class="desc">{{ $t('runtimeSettings.inheritTimeout') }}</p>
             </div>
             <div class="setting-control">
               <t-input-number v-model="timeoutInput" :min="1" :max="3600" theme="column"
-                :placeholder="String(DEFAULT_MODEL_TIMEOUT_SECONDS)" clearable />
+                :placeholder="$t('runtimeSettings.inheritValue')" clearable />
             </div>
           </div>
+          <template v-if="!form.follow_global_runtime">
+            <div v-for="field in explicitRuntimeFields" :key="field.key" class="setting-row">
+              <div class="setting-info"><label :for="`agent-${field.key}`">{{ $t(`runtimeSettings.fields.${field.label}`) }}</label></div>
+              <div class="setting-control"><t-input-number :value="form[field.key] ?? undefined" @change="setExplicitRuntime(field.key, $event)" :min="field.min" :max="field.max" :decimal-places="0" clearable :placeholder="$t('runtimeSettings.inheritValue')"
+                v-number-input-label="{ id: `agent-${field.key}`, label: $t(`runtimeSettings.fields.${field.label}`) }" /></div>
+            </div>
+          </template>
         </div>
       </div>
 
@@ -600,11 +613,12 @@ import {
   type AgentToolCatalog, type AgentToolEntry, type NativeDefaults, type NexusAgent, type TenantSkill,
 } from '@nexus-web/core/api/nexus-agents'
 import { getModelSettings, type ModelSettingsView } from '@nexus-web/core/api/nexus-models'
+import { vNumberInputLabel } from '@nexus-web/core/directives/numberInputLabel'
 import { getCaptureSettings, type CaptureSettings } from '@nexus-web/core/api/nexus-memory'
 import { createEnterpriseAgent, updateEnterpriseAgent, publishEnterpriseAgent, getEnterpriseAgent, listAgentKnowledgeChoices, type AgentKnowledgeChoice } from '@nexus-web/core/api/enterprise-agents'
 import { chatModelOptions, defaultChatVersion, findModelByVersion } from '@nexus-web/core/utils/nexusModelCards'
 import {
-  DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_MODEL_TIMEOUT_SECONDS, MAX_OUTPUT_TOKENS_LIMIT, MAX_ROUNDS_LIMIT, MAX_RUN_TOKENS_LIMIT, REASONING_EFFORTS,
+  DEFAULT_MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS_LIMIT, MAX_ROUNDS_LIMIT, MAX_RUN_TOKENS_LIMIT, REASONING_EFFORTS,
   KNOWLEDGE_TOOLS, draftFromForm, formForNewAgent, formFromAgent, skillHasNewerVersion, skillToolNeeds, validateForm,
   type AgentEditorForm,
 } from './nexusAgentForm'
@@ -624,6 +638,15 @@ const agent = ref<NexusAgent | null>(null)
 const catalog = ref<AgentToolCatalog | null>(null)
 const modelSettings = ref<ModelSettingsView | null>(null)
 const nativeDefaults = ref<NativeDefaults | null>(null)
+const explicitRuntimeFields = [
+  { key: 'max_run_seconds', label: 'max_seconds', min: 1, max: 86400 },
+  { key: 'max_tool_errors', label: 'max_errors', min: 1, max: 10000 },
+  { key: 'max_model_attempts', label: 'max_model_attempts', min: 0, max: 100000 },
+  { key: 'model_retries', label: 'model_retries', min: 0, max: 5 },
+] as const
+function setExplicitRuntime(key: (typeof explicitRuntimeFields)[number]['key'], value: unknown): void {
+  form[key] = typeof value === 'number' ? value : null
+}
 const form = reactive<AgentEditorForm>(formForNewAgent(null, '', []))
 const errors = reactive<Partial<Record<keyof AgentEditorForm, string>>>({})
 

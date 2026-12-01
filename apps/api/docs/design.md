@@ -69,3 +69,7 @@ TenantView 与 tenant_view 映射现有 tenants.code（string/null），用于�
 `DELETE /api/v1/tenants/{tenant_id}/sessions/{session_id}?force=true` 请求停止任务并删除会话及产物。完成为 204，处理中为 `202 {"status":"deleting"}`；所有者权限与默认非 force 行为保持不变。生命周期和清理范围见 [平台说明](../../../packages/platform/docs/session-deletion.md)。
 
 IM 渠道接口新增 `personal_binding` 与受约束的 `config` 输入，普通成员以使用权限创建本人连接；`claim-code` 仅所有者可调用。飞书公开回调独立校验加密签名、时间窗口与应用身份；微信轮询拒绝已被替换的二维码结果。接口与数据边界见 [IM 渠道说明](../../../packages/platform/docs/im-channels.md)。
+
+## 全局运行配置 API
+
+`http/runtime_settings.py` 提供平台级 `GET/PUT /api/v1/platform/runtime-settings`，依赖当前 Principal，不接受客户端提供企业或管理员身份。输入为 `defaults: {budgets, behavior}`、`hard_limits` 与 `expected_version`；响应包含版本、完整默认值、硬上限及数字字段元数据。领域校验、权限、事务和审计均由 `nexus_platform.runs.global_settings` 管理；非平台管理员返回 403，版本冲突返回 409，参数不合法返回现有参数错误响应。

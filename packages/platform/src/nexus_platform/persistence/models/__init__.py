@@ -127,6 +127,7 @@ __all__ = [
     'SessionRecord',
     'MessageRecord',
     'RuntimeSessionBindingRecord',
+    'GlobalRuntimeSettingsRecord',
     'RunRecord',
     'NativeRunStateRecord',
     'RunDirectiveRecord',
@@ -194,3 +195,5 @@ __all__ = [
     'WikiPageRecord',
     'WikiRevisionRecord',
 ]
+
+from .runtime_settings import GlobalRuntimeSettingsRecord

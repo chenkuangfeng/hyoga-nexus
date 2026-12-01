@@ -11,3 +11,5 @@
 Run 写入规则位于 `runs/submission.py`、`cancellation.py`、`inputs.py`；领域值对象、事务端口和 SQLAlchemy 适配分别组织。原 `runs.service`、`runs.execution` 调用入口保持兼容，具体边界见 [平台设计](docs/design.md)。
 
 IM 五平台个人绑定与统一会话见 [IM 渠道说明](docs/im-channels.md)。
+
+全局 Native 运行策略见 [需求](docs/requirements.md#全局-native-运行配置) 与 [设计](docs/design.md#全局运行策略)。平台管理员统一维护默认预算和硬上限，Run 提交时冻结生效配置。

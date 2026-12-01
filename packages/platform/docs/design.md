@@ -169,3 +169,13 @@ local 档位的执行可用性由全局启用、部署 allow_local 与暂停状�
 所有者确认后可停止任务并删除会话及全部产物，使用持久 `deleting` 状态、有效租约等待、文件锁与后台重试；关联记录、独立长期记忆和共享目录的边界见 [会话删除](session-deletion.md)。
 
 IM 五平台个人绑定与统一会话见 [IM 渠道说明](im-channels.md)。
+
+## 全局运行策略
+
+`runs/global_settings.py` 管理 `global_runtime_settings` 单例。`defaults.budgets` 提供七个 ExecutionBudget 字段，`defaults.behavior` 提供重试、工具循环和上下文整理的十六个数字策略；模型上下文窗口仍由模型及智能体的 K 配置派生。`hard_limits` 按预算字段提供可选正值上限，不用于扩大部署权限。
+
+`POST` Run 的事务通过 `SubmissionCatalog.runtime_policy()` 读取全局策略，以“代码兜底 → 全局默认 → 智能体显式值 → 硬上限”解析，结果保存至 `config_snapshot.budgets`，并登记 `runtime_policy_version` 与 `runtime_hard_limits`。Worker 对有策略版本标记的 Run 消费快照；无标记的旧 Run 仍使用原版本路径。累计 Token 的 0 表示无限，遇硬上限收敛到该上限；模型请求次数的 0 在存在对应硬上限时按有效回合数和重试次数解析后取较小值。没有硬上限时保留 0，由执行器按既有规则推导。
+
+全局写操作比较 `expected_version`，并在同事务写入系统空间审计；首次并发创建通过主键唯一约束转成冲突，后续更新使用带版本条件的 UPDATE。未知字段、布尔/字符串冒充数字、非有限数值、非法上下文比例和预览/重复调用关系均拒绝。默认值不得超过已设置的硬上限（无限 Token 由上限约束）。个人 Native 默认仍是创建偏好，不在运行时覆盖策略。
+
+参考实现：Octop `infra/agents/settings/runtime_limits.py` 的显式覆盖与删除继承；GenericAgent `agent_loop.py` 的模型回合语义。保留 Nexus 的独立 Run、发布版本、授权和恢复契约，未引入参考项目的单机状态。

@@ -78,6 +78,11 @@ def view(db, user_id, tenant_id) -> dict:
     """Read current preference in the caller's transaction, including typed form metadata."""
     row = db.get(NativePreferenceRecord, (tenant_id, user_id))
     settings = _with_defaults(row.settings) if row else defaults()
+    from .global_settings import read_policy
+    global_defaults = read_policy(db)['defaults']
+    # Personal settings remain creation-time preferences, never a running Run override.
+    for group in ('budgets', 'behavior'):
+        settings[group].update(global_defaults[group] | dict((row.settings if row else {}).get(group, {})))
     schema = {group: [{'name': key, 'label': LABELS[key], 'type': 'boolean' if type(value) is bool else 'number' if type(value) in (int, float) else 'tools' if key == 'enabled_tools' else 'tool_groups' if key == 'tool_groups_enabled' else 'models' if isinstance(value, list) else 'string'}
                       for key, value in values.items()] for group, values in defaults().items()}
     from nexus_core.native import BUILTIN_TOOL_NAMES

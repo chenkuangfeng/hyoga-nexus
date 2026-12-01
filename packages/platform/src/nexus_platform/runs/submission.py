@@ -66,6 +66,9 @@ class RunSubmissionService:
             # A run left unknown by a crash blocks the session until an operator resolves it.
             if work.admissions.blocked(session_id):
                 raise Conflict("Session is blocked by an unresolved run")
+            from .global_settings import resolve
+            policy = work.catalog.runtime_policy() if agent.runtime_type == 'native' else None
+            effective_budgets = resolve(agent.budgets, policy) if policy is not None else agent.budgets
             config_snapshot = {
                 "agent_id": str(agent.agent_id),
                 "agent_version_id": str(agent.id),
@@ -77,7 +80,9 @@ class RunSubmissionService:
                 "model_profile_content_hash": model.content_hash,
                 "credential_reference_id": str(model.credential_reference_id)
                 if model.credential_reference_id else None,
-                "budgets": agent.budgets,
+                "budgets": effective_budgets,
+                **({"runtime_policy_version": policy["version"], "runtime_hard_limits": policy["hard_limits"]}
+                   if policy is not None else {}),
                 "resources": [binding.snapshot() for binding in bindings],
                 # MCP services bound to the agent (kind `mcp_service`); resolved live at execution, never trusted
                 # as an authorization grant (openspec 2026-11-08-mcp, 1.6). Stored as resource ids for the worker.

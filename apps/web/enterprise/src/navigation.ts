@@ -1,5 +1,5 @@
 /** 企业侧栏六组固定顺序。链接可见性由当前企业权限决定。 */
-export interface AdminNavigationItem { path: string; label: string; icon: string; permission?: string; roles?: string[] }
+export interface AdminNavigationItem { path: string; label: string; icon: string; permission?: string; roles?: string[]; platformAdmin?: boolean }
 export interface AdminNavigationGroup { key: string; label: string; items: AdminNavigationItem[] }
 const groups: AdminNavigationGroup[] = [
   { key: 'configuration', label: 'enterpriseNav.configuration', items: [
@@ -30,12 +30,13 @@ const groups: AdminNavigationGroup[] = [
   ] },
   { key: 'system', label: 'consoleLayout.system', items: [
     { path: '/settings', label: 'consoleLayout.settings', icon: 'setting' },
+    { path: '/runtime-settings', label: 'runtimeSettings.title', icon: 'control-platform', platformAdmin: true },
     { path: '/runtime', label: 'adminRuntime.title', icon: 'queue', roles: ['owner', 'admin'] },
     { path: '/audit', label: 'adminAudit.title', icon: 'history', permission: 'audit:read' },
   ] },
 ]
 /** 展示过滤不替代服务端逐请求鉴权。 */
-export function visibleAdminNavigation(role: string, can: (permission: string) => boolean): AdminNavigationGroup[] {
+export function visibleAdminNavigation(role: string, can: (permission: string) => boolean, platformAdmin = false): AdminNavigationGroup[] {
   return groups.map(group => ({ ...group, items: group.items.filter(item =>
-    (!item.roles || item.roles.includes(role)) && (!item.permission || can(item.permission))) })).filter(group => group.items.length)
+    (!item.platformAdmin || platformAdmin) && (!item.roles || item.roles.includes(role)) && (!item.permission || can(item.permission))) })).filter(group => group.items.length)
 }

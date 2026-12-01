@@ -89,7 +89,7 @@
           <t-icon name="setting" class="menu-icon" />
           <span>{{ $t('general.settings') }}</span>
         </div>
-        <a v-if="authStore.currentEntries.includes('enterprise')" class="menu-item enterprise-management-link"
+        <a v-if="authStore.currentEntries.includes('enterprise') || authStore.user?.is_platform_admin" class="menu-item enterprise-management-link"
           :href="enterpriseHref" target="_blank" rel="noopener">
           <t-icon name="system-sum" class="menu-icon" aria-hidden="true" />
           <span>{{ $t('adminConsole.title') }}</span>
@@ -184,7 +184,8 @@ const { t } = useI18n()
 const router = useRouter()
 const uiStore = useUIStore()
 const authStore = useAuthStore()
-const enterpriseHref = enterpriseSettingsLocation(import.meta.env.BASE_URL)
+const enterpriseHref = computed(() => enterpriseSettingsLocation(import.meta.env.BASE_URL,
+  authStore.currentEntries.includes('enterprise') ? '' : 'runtime-settings'))
 const { formatRole, roleIcon } = useRoleLabel()
 const { homeTenantId, isHomeTenantActive, isHomeTenant } = useHomeTenant()
 

@@ -57,7 +57,7 @@ test('default token and timeout remove the budget keys', () => {
 })
 
 test('Run token cap is optional and zero means unlimited', () => {
-  const form = { ...formFromAgent(agent({ budgets: {} })), name: 'Agent', system_prompt: 'Help' }
+  const form = { ...formFromAgent(agent({ budgets: {} })), follow_global_runtime: false, name: 'Agent', system_prompt: 'Help' }
   const draft = draftFromForm(form, null, null, TENANT)
   assert.equal(draft.budgets.max_tokens, 0)
   const capped = draftFromForm({ ...form, max_run_tokens: 24000 }, null, null, TENANT)
@@ -79,7 +79,9 @@ test('new agent starts from native defaults and default tools', () => {
   assert.deepEqual(form.allowed_tools, ['todo'])
   const draft = draftFromForm({ ...form, name: ' New ', system_prompt: 'x' }, null, defaults, TENANT)
   assert.equal(draft.name, 'New')
-  assert.equal(draft.budgets.max_tokens, 16000)
+  assert.equal(draft.budgets.max_tokens, undefined)
+  assert.equal(draft.budgets.max_rounds, undefined)
+  assert.equal(form.follow_global_runtime, true)
   assert.deepEqual(draft.budgets.behavior, { enabled_tools: ['todo'] })
   assert.equal(draft.model_profile_version_id, 'm-9')
 })

@@ -19,6 +19,7 @@ export interface LoginResponse {
     avatar?: string
     tenant_id: string
     can_access_all_tenants?: boolean
+    is_platform_admin?: boolean
     is_system_admin?: boolean
     is_active: boolean
     created_at: string
@@ -124,6 +125,7 @@ export interface UserInfo {
   tenant_id: string
   can_access_all_tenants?: boolean
   preferences?: UserPreferences
+  is_platform_admin?: boolean
   is_system_admin?: boolean
   created_at: string
   updated_at: string
@@ -156,6 +158,7 @@ export function userInfoFromApi(
     tenant_id: String(tid) || '',
     can_access_all_tenants: u?.can_access_all_tenants === true,
     is_system_admin: u?.is_system_admin === true,
+    is_platform_admin: u?.is_platform_admin === true,
     must_change_password: u?.must_change_password === true,
     preferences: u?.preferences,
     created_at: u?.created_at || new Date().toISOString(),

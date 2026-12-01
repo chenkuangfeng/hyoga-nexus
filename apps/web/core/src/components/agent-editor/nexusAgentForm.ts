@@ -5,6 +5,7 @@
  * Pure functions with no Vue or network dependency, so they are unit tested directly.
  * Type-only imports keep this module loadable by `tsx --test` without the HTTP client.
  */
+import { RUNTIME_BUDGET_KEYS, RUNTIME_BEHAVIOR_KEYS } from './runtimeSettingFields'
 import { switchesOf, type GroupSwitches } from './nexusToolGroups'
 import type { AgentDraftInput, AgentResourceBinding, NativeDefaults, NexusAgent } from '@nexus-web/core/api/nexus-agents'
 
@@ -38,6 +39,12 @@ export interface AgentEditorForm {
   max_run_tokens: number
   /** 0 follows the model profile; positive values cap this agent's context in thousands of tokens. */
   context_window_k: number
+  /** Inheritance removes managed runtime overrides on save, without changing bindings or permissions. */
+  follow_global_runtime: boolean
+  max_run_seconds: number | null
+  max_tool_errors: number | null
+  max_model_attempts: number | null
+  model_retries: number | null
   max_iterations: number
   /** Seconds; null means "follow the default". */
   llm_call_timeout: number | null
@@ -158,6 +165,13 @@ export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, un
     max_completion_tokens: typeof budgets.max_output_tokens === 'number' ? budgets.max_output_tokens : 0,
     max_run_tokens: numberOr(budgets.max_tokens, 0),
     context_window_k: numberOr(budgets.context_window_k, 0),
+    follow_global_runtime: !RUNTIME_BUDGET_KEYS.some(key => key in budgets)
+      && !RUNTIME_BEHAVIOR_KEYS.some(key => key in ((budgets.behavior as Record<string, unknown>) || {})),
+    max_run_seconds: typeof budgets.max_seconds === 'number' ? budgets.max_seconds : null,
+    max_tool_errors: typeof budgets.max_errors === 'number' ? budgets.max_errors : null,
+    max_model_attempts: typeof budgets.max_model_attempts === 'number' ? budgets.max_model_attempts : null,
+    model_retries: typeof (budgets.behavior as Record<string, unknown> | undefined)?.model_retries === 'number'
+      ? (budgets.behavior as Record<string, number>).model_retries! : null,
     max_iterations: numberOr(budgets.max_rounds, DEFAULT_MAX_ROUNDS),
     llm_call_timeout: typeof budgets.model_timeout_seconds === 'number' ? budgets.model_timeout_seconds : null,
     allowed_tools: (agent.resource_bindings || []).filter(b => b.kind === 'tool').map(b => b.resource_id),
@@ -196,6 +210,11 @@ export function formForNewAgent(defaults: NativeDefaults | null, modelId: string
     max_completion_tokens: 0,
     max_run_tokens: numberOr(budgets.max_tokens, 0),
     context_window_k: 0,
+    follow_global_runtime: true,
+    max_run_seconds: numberOr(budgets.max_seconds, 120),
+    max_tool_errors: numberOr(budgets.max_errors, 4),
+    max_model_attempts: numberOr(budgets.max_model_attempts, 0),
+    model_retries: numberOr(defaults?.settings.behavior.model_retries, 2),
     max_iterations: numberOr(budgets.max_rounds, DEFAULT_MAX_ROUNDS),
     llm_call_timeout: null,
     allowed_tools: [...defaultTools],
@@ -282,7 +301,21 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   // Only explicit choices are stored; an agent with none inherits every group's default.
   if (Object.keys(form.tool_groups_enabled).length) behavior.tool_groups_enabled = { ...form.tool_groups_enabled }
   else delete behavior.tool_groups_enabled
+  if (form.follow_global_runtime) {
+    for (const key of RUNTIME_BUDGET_KEYS) delete budgets[key]
+    for (const key of RUNTIME_BEHAVIOR_KEYS) delete behavior[key]
+  } else {
+    if (form.max_run_seconds !== null) budgets.max_seconds = form.max_run_seconds
+    else delete budgets.max_seconds
+    if (form.max_tool_errors !== null) budgets.max_errors = form.max_tool_errors
+    else delete budgets.max_errors
+    if (form.max_model_attempts !== null) budgets.max_model_attempts = form.max_model_attempts
+    else delete budgets.max_model_attempts
+    if (form.model_retries !== null) behavior.model_retries = form.model_retries
+    else delete behavior.model_retries
+  }
   if (Object.keys(behavior).length) budgets.behavior = behavior
+  else delete budgets.behavior
 
   const kept = (base?.resource_bindings || []).filter(b => b.kind !== 'tool' && b.kind !== 'knowledge_base' && b.kind !== 'skill')
   // Binding a knowledge base needs search_knowledge (the server refuses to publish otherwise). The other knowledge
