@@ -30,6 +30,25 @@ def classify(call, definition, gateway) -> ConcurrencyHint:
     """
     if definition is None:
         return _EXCLUSIVE
+    # A progressive tool bridge must retain the wrapped read's scheduling properties;
+    # the synthetic tool_call declaration is deliberately conservative by itself.
+    target = getattr(gateway, 'scheduling_target', None)
+    if target is not None:
+        try:
+            resolved = target(call)
+            if resolved is not None:
+                call, definition = resolved
+        except Exception:
+            return _EXCLUSIVE
+    # Argument guards may request approval even for a declared read. Such calls cannot
+    # overlap: resuming from the waiting call must never replay already executed siblings.
+    may_suspend = getattr(gateway, 'may_suspend', None)
+    if may_suspend is not None:
+        try:
+            if may_suspend(call):
+                return _EXCLUSIVE
+        except Exception:
+            return _EXCLUSIVE
     if definition.concurrency is None:
         safe = (definition.read_only and definition.idempotent
                 and not definition.side_effects and not definition.requires_approval)
@@ -46,8 +65,7 @@ def classify(call, definition, gateway) -> ConcurrencyHint:
     if hint.mode not in ('parallel', 'serial') or definition.requires_approval:
         return _EXCLUSIVE
     if definition.side_effects or definition.risk not in ('read', 'probe'):
-        may_suspend = getattr(gateway, 'may_suspend', None)
-        if may_suspend is None or may_suspend(call):
+        if may_suspend is None:
             return _EXCLUSIVE
     return hint
 

@@ -54,7 +54,7 @@ class OpenAICompatibleModel:
         if request.tools:
             options['tools'] = [{'type': 'function', 'function': {
                 'name': t.name, 'description': t.description, 'parameters': canonical_schema(sanitize_schema(t.parameters))}} for t in ordered_tools(request.tools)]
-            options['parallel_tool_calls'] = False
+            options['parallel_tool_calls'] = request.parallel_tool_calls
         stream, started = None, False
         try:
             if self._options.get('stream') is False:

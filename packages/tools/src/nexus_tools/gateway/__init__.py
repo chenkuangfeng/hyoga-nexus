@@ -9,11 +9,12 @@ from typing import Protocol
 
 from nexus_core.native.policy import TOOL_OUTPUT_READER, TOOL_OUTPUT_STORE_LIMIT
 from nexus_core.schema import restore as restore_schema_names
-from nexus_core.runtime import CancellationTokenPort, RuntimeFault, ToolCall, ToolResult
+from nexus_core.runtime import CancellationTokenPort, RuntimeFault, ToolCall, ToolDefinition, ToolResult
 from nexus_tools import arguments as tool_arguments
 from nexus_tools import bridge as tool_bridge
 from nexus_tools import guard as tool_guard
 from nexus_tools import output as tool_output
+from nexus_tools import pipeline
 from nexus_tools import policy as tool_policy
 from nexus_tools import threats
 from nexus_tools.registry import ToolContext, ToolRegistry
@@ -122,7 +123,7 @@ class AuthorizedToolGateway:
         self.hidden_groups = frozenset(hidden_groups)
         #: Progressive loading (R4): deferrable tools heavier than this many tokens are reached through the bridge tools.
         self.defer_min_tokens = defer_min_tokens
-        self._catalog: dict | None = None
+        self._catalog: dict[str, ToolDefinition] | None = None
 
     def _decide(self, tool) -> str:
         definition = tool.definition
@@ -165,6 +166,26 @@ class AuthorizedToolGateway:
         """Called by the engine before each turn's tool calls: resets the per-turn output budget."""
         self.turn_used = 0
 
+    def scheduling_target(self, call: ToolCall) -> tuple[ToolCall, ToolDefinition] | None:
+        """Expose a deferred call's real scheduling declaration without granting authority.
+
+        Only the frozen authorized catalog can supply this metadata. Invalid wrappers stay
+        exclusive; actual execution still validates arguments and rechecks current access.
+        """
+        if call.name != tool_bridge.TOOL_CALL or self._catalog is None:
+            return None
+        try:
+            arguments = json.loads(call.arguments)
+            name, inner = arguments['name'], arguments['arguments']
+            if isinstance(inner, str):
+                inner = json.loads(inner)
+            definition = self._catalog.get(name)
+            if definition is None or not isinstance(inner, dict):
+                return None
+            return replace(call, name=name, arguments=json.dumps(inner, ensure_ascii=False)), definition
+        except (ValueError, TypeError, KeyError, RecursionError):
+            return None
+
     async def _offered(self):
         """Offer eligible definitions with one request-local bulk check when supported."""
         candidates = []
@@ -195,7 +216,8 @@ class AuthorizedToolGateway:
         """Callable tool definitions, sorted by name so the tool block is byte-stable across agent versions
         whose bindings differ only in order (prompt caching; WeKnora registry, octop `tool_order`).
 
-        With progressive loading active, heavy deferrable tools are replaced by the three bridge tools; the
+        With progressive loading active, heavy deferrable tools are replaced by discovery/call bridges and
+        an optional read pipeline; the
         choice depends only on the bound tools, so it is the same for every turn of a Run."""
         offered = await self._offered()
         deferrable = [d for d in offered if tool_bridge.is_deferrable(d)]
@@ -207,14 +229,31 @@ class AuthorizedToolGateway:
         return tuple(sorted(offered, key=lambda definition: definition.name))
 
     async def _bridge(self, call: ToolCall, cancellation: CancellationTokenPort) -> ToolResult:
-        """Serve `tool_search` / `tool_describe` / `tool_call` while progressive loading is active."""
+        """Serve discovery, single-call and read-pipeline bridges while progressive loading is active."""
         catalog = self._catalog or {}
+        if call.name == pipeline.TOOL_BATCH and len(call.arguments) > pipeline.MAX_PROGRAM_CHARS:
+            return ToolResult('Batch program exceeds 32000 characters.', error_code='tool_arguments_invalid')
         try:
             arguments = json.loads(call.arguments or '{}')
             if not isinstance(arguments, dict):
                 raise ValueError
-        except ValueError:
+        except (ValueError, RecursionError):
             return ToolResult('参数必须是 JSON 对象。', error_code='tool_arguments_invalid')
+        definition = next((d for d in tool_bridge.bridge_definitions(catalog) if d.name == call.name), None)
+        if definition is None:
+            return ToolResult('Tool is not available.', error_code='tool_not_registered')
+        try:
+            # Preserve legacy JSON-string arguments while validating all other fields.
+            checked = arguments
+            if call.name == tool_bridge.TOOL_CALL and isinstance(arguments.get('arguments'), str):
+                checked = {**arguments, 'arguments': json.loads(arguments['arguments'])}
+            problems = tool_arguments.describe_errors(definition.parameters, checked)
+        except ValueError:
+            problems = 'Arguments must contain a JSON object.'
+        except RecursionError:
+            problems = 'Arguments are nested too deeply.'
+        if problems:
+            return ToolResult(problems, error_code='tool_arguments_invalid')
         if call.name == tool_bridge.TOOL_CALL:
             name, inner = arguments.get('name'), arguments.get('arguments', {})
             if isinstance(inner, str):
@@ -227,17 +266,41 @@ class AuthorizedToolGateway:
             # The real tool runs the whole pipeline under its own name.
             return await self.execute(replace(call, name=name, arguments=json.dumps(inner, ensure_ascii=False)), cancellation)
         invocation_id = await self.access.start(call, None)
+        if call.name == pipeline.TOOL_BATCH:
+            try:
+                result = await pipeline.execute(self, call, arguments, cancellation)
+                public = await self._externalize(invocation_id, definition.name, result.data)
+                cap = DEFAULT_PUBLIC_LIMIT if self.spill is None else max(self.spill.inline_limit, self.spill.page_chars) + MARKER_ALLOWANCE
+                public = tool_output.truncate(public, cap)
+                # Internal results have already contributed to the turn budget. The final
+                # projection is an additional model-facing output, not a second tool run.
+                self.turn_used += len(public)
+                await self.access.finish(invocation_id, 'failed' if result.error_code else 'completed', public, result.error_code)
+                return replace(result, data=public)
+            except (RuntimeFault, asyncio.CancelledError) as exc:
+                code = getattr(exc, 'code', 'cancelled')
+                await self.access.finish(invocation_id, 'cancelled' if code == 'cancelled' else 'failed', code, code)
+                raise
+            except Exception:
+                await self.access.finish(invocation_id, 'failed', 'tool_failed', 'tool_failed')
+                return ToolResult('tool_failed', error_code='tool_failed')
         if call.name == tool_bridge.TOOL_SEARCH:
             found = tool_bridge.search(catalog, [q for q in arguments.get('queries', []) if isinstance(q, str)],
                                        min(int(arguments.get('limit', 5) or 5), tool_bridge.MAX_RESULTS))
-            text = '\n'.join(f'- {n}: {catalog[n].description.strip().splitlines()[0][:100]}' for n in found) or 'no matching tools'
+            text = (tool_bridge.describe(catalog, found) if arguments.get('include_schema') else
+                    '\n'.join(f'- {n}: {catalog[n].description.strip().splitlines()[0][:100]}' for n in found)) or 'no matching tools'
         else:
             names = [n for n in arguments.get('names', []) if isinstance(n, str)]
             text = tool_bridge.describe(catalog, names)
-        await self.access.finish(invocation_id, 'completed', text[:1000], None)
+        # Schema discovery also shares the public output budget and recoverable spill path.
+        text = await self._externalize(invocation_id, definition.name, text)
+        text = tool_output.truncate(text, DEFAULT_PUBLIC_LIMIT if self.spill is None else
+                                    max(self.spill.inline_limit, self.spill.page_chars) + MARKER_ALLOWANCE)
+        self.turn_used += len(text)
+        await self.access.finish(invocation_id, 'completed', text, None)
         return ToolResult(text)
 
-    async def _externalize(self, invocation_id: str, tool, public: str) -> str:
+    async def _externalize(self, invocation_id: str, tool_name: str, public: str) -> str:
         """Replace a large public output with a preview and a handle; the full text goes to the store (P2).
 
         The reader's own output is never externalized, so paging cannot loop. If the access port cannot
@@ -245,7 +308,7 @@ class AuthorizedToolGateway:
         """
         spill = self.spill
         over_turn = bool(self.turn_budget) and self.turn_used + len(public) > self.turn_budget
-        if spill is None or tool.definition.name == TOOL_OUTPUT_READER or (len(public) <= spill.inline_limit and not over_turn):
+        if spill is None or tool_name == TOOL_OUTPUT_READER or (len(public) <= spill.inline_limit and not over_turn):
             return public
         if not hasattr(self.access, 'spill'):
             return public
@@ -345,7 +408,7 @@ class AuthorizedToolGateway:
                     if hasattr(self.access, 'observe'):
                         await self.access.observe(invocation_id, 'tool.injection_suspected',
                                                   {'tool': tool.definition.name, 'patterns': findings[:10]})
-            public = await self._externalize(invocation_id, tool, public) if not error else public
+            public = await self._externalize(invocation_id, tool.definition.name, public) if not error else public
             # Without the page reader the public cap stays as before. With it, anything up to the inline
             # limit (or one page) is kept whole, and the markers have room to survive the cap. A cut keeps
             # the head and the tail (B5).

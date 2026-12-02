@@ -70,6 +70,7 @@ class StructuredModel:
                            'max_tokens': request.max_output_tokens, 'stream': streaming}
                 if request.tools:
                     payload['tools'] = [{'name': t.name, 'description': t.description, 'input_schema': canonical_schema(t.parameters)} for t in ordered_tools(request.tools)]
+                    payload['tool_choice'] = {'type': 'auto', 'disable_parallel_tool_use': not request.parallel_tool_calls}
                 mark_anthropic_cache(payload)
                 headers = {'x-api-key': self._key, 'anthropic-version': '2023-06-01'}
                 path = '/messages'
@@ -78,6 +79,7 @@ class StructuredModel:
                            'max_output_tokens': request.max_output_tokens, 'stream': streaming}
                 if request.tools:
                     payload['tools'] = [{'type': 'function', 'name': t.name, 'description': t.description, 'parameters': canonical_schema(t.parameters)} for t in ordered_tools(request.tools)]
+                    payload['parallel_tool_calls'] = request.parallel_tool_calls
                 headers = {'Authorization': 'Bearer ' + self._key}
                 path = '/responses'
             if self.options.get('temperature') is not None:

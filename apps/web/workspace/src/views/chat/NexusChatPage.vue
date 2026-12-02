@@ -196,7 +196,7 @@ const activeTab = ref<ChatTabId>('conversation')
 const chatTabs = [
   { id: 'conversation' as const, label: 'nexusChat.trajectory.conversation' },
   { id: 'trajectory' as const, label: 'nexusChat.trajectory.title' },
-  { id: 'artifacts' as const, label: 'consoleLayout.artifacts' },
+  { id: 'artifacts' as const, label: 'nexusChat.trajectory.artifacts' },
 ]
 function moveChatTab(direction: 1 | -1) {
   const current = chatTabs.findIndex(tab => tab.id === activeTab.value)

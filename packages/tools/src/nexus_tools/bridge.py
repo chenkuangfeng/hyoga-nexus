@@ -1,8 +1,8 @@
 """Progressive tool loading: `tool_search`, `tool_describe` and `tool_call` (openspec 2026-11-07-tool-expansion, R4).
 
 When the schemas of the *deferrable* tools (MCP tools and tools that declare `deferrable`) would take more than
-`defer_min_tokens` of the context, they are not sent to the model. The model sees three bridge tools instead:
-it searches a catalog, asks for the schema of the tools it needs, and calls them through `tool_call`. The tool
+`defer_min_tokens` of the context, they are not sent to the model. Search/describe/call bridges replace them;
+eligible read-only tools also enable `tool_batch`. Search can return schemas immediately. The tool
 block therefore never changes inside a Run (provider prompt caches stay valid), unlike designs that add tools
 mid-Run. Hermes `tools/tool_search.py` is the model; the bridge never grants anything: `tool_call` unwraps to the
 real tool and runs the full gateway pipeline for it (authorization, access level, guard, approval, audit).
@@ -14,9 +14,10 @@ import re
 
 from nexus_core.runtime import ToolDefinition
 from nexus_core.schema import sanitize
+from nexus_tools import pipeline
 
 TOOL_SEARCH, TOOL_DESCRIBE, TOOL_CALL = 'tool_search', 'tool_describe', 'tool_call'
-BRIDGE_NAMES = frozenset({TOOL_SEARCH, TOOL_DESCRIBE, TOOL_CALL})
+BRIDGE_NAMES = frozenset({TOOL_SEARCH, TOOL_DESCRIBE, TOOL_CALL, pipeline.TOOL_BATCH})
 #: Rough characters per token for schema text; only used to decide whether deferral is worth it.
 CHARS_PER_TOKEN = 3
 MAX_QUERIES, MAX_DESCRIBE, MAX_RESULTS = 7, 10, 10
@@ -79,10 +80,11 @@ def bridge_definitions(catalog: dict[str, ToolDefinition]) -> list[ToolDefinitio
     return [
         ToolDefinition(TOOL_SEARCH,
                        'Find additional tools by keyword. These tools are not loaded yet: use tool_describe for the schema, '
-                       'then tool_call to run one. Available:\n' + listing,
+                       'then tool_call to run one. Set include_schema=true to get matching schemas immediately. Available:\n' + listing,
                        {'type': 'object', 'properties': {
                            'queries': {'type': 'array', 'items': {'type': 'string', 'maxLength': 200}, 'maxItems': MAX_QUERIES},
-                           'limit': {'type': 'integer', 'minimum': 1, 'maximum': MAX_RESULTS}},
+                           'limit': {'type': 'integer', 'minimum': 1, 'maximum': MAX_RESULTS},
+                           'include_schema': {'type': 'boolean'}},
                         'additionalProperties': False},
                        read_only=True, idempotent=True),
         ToolDefinition(TOOL_DESCRIBE, 'Return the description and parameter schema of tools found with tool_search.',
@@ -95,7 +97,7 @@ def bridge_definitions(catalog: dict[str, ToolDefinition]) -> list[ToolDefinitio
                                                          'arguments': {'type': 'object'}},
                         'required': ['name', 'arguments'], 'additionalProperties': False},
                        side_effects=True, risk='write'),
-    ]
+    ] + ([pipeline.definition()] if any(pipeline.eligible(d) for d in catalog.values()) else [])
 
 
 def describe(catalog: dict[str, ToolDefinition], names: list[str]) -> str:

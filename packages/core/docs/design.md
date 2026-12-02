@@ -23,3 +23,7 @@
 `runtime/context.py` 提供 `ContextDependency`、`ContextBlock`、`ContextBuildInput`、`AssemblyManifest`、`RunContextSnapshot` 与 `ContextProvider`。依赖标识引用来源与版本，不代表授权；块明确角色、位置、生命周期与信任级别，正文摘要由实际文本计算。`ModelMessage.context_source` 是宿主赋予的贡献名，供可信 hook 的持久化来源记录使用，不成为供应商指令。
 
 `runtime/context_assembly.py` 的 `RequestContextAssembler` 是无 I/O 的确定性装配器，由平台准备与 Native 共用；放在 core 是为了避免 platform 导入 runtimes。它只使用本包 DTO 和标准库，拒绝重复贡献名，不在未完成的工具交换后插入尾部资料。v1 复现现有消息布局；v2 资料尾置已有纯装配支持，但未通过真实模型评测前不作为默认布局。工具 schema 仍是请求的独立字段。
+
+ModelRequest.parallel_tool_calls 为默认 True 的附加布尔字段，由执行器传入既有并行策略，再由供应商适配器翻译；无工具请求不发送相关 wire 参数。单次响应包含多个调用与工具实际并发是不同层次，工具网关与调度约束保持独立。
+
+`runtime/failures.py` 定义失败原因白名单、诊断过滤和服务端可读说明，`RuntimeFault.details` 与 `RuntimeOutcome.error_details` 携带 `reason`、`used`、`limit`，不改变异常字符串和既有错误码。模型重试包装须保留受控诊断。`ExecutionBudget.max_seconds` 缺省为 600，契约单位继续是秒。

@@ -146,3 +146,11 @@ def test_may_suspend_follows_access_level_and_guard_findings():
     assert _real_gateway('bash', 'standard').may_suspend(_call('1', 'bash', command='ls')) is False
     assert _real_gateway('bash', 'standard').may_suspend(_call('1', 'bash', command='rm -rf build')) is True
     assert _real_gateway('write_file', 'strict').may_suspend(_call('1', 'ghost')) is False
+
+
+def test_failed_suspension_classification_keeps_even_reads_exclusive():
+    class Uncertain(Recorder):
+        def may_suspend(self, call):
+            raise RuntimeError('cannot classify')
+    read = ToolDefinition('read', 'r', SCHEMA, read_only=True, idempotent=True)
+    assert classify(_call('1', 'read'), read, Uncertain()).mode == 'exclusive'

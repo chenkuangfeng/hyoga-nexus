@@ -61,7 +61,7 @@ def run(gateway, tool, **arguments):
 def test_heavy_deferrable_tools_are_replaced_by_the_bridge():
     gateway, _, _ = make()
     names = [d.name for d in asyncio.run(gateway.definitions())]
-    assert names == ['local_tool', 'tool_call', 'tool_describe', 'tool_search']
+    assert names == ['local_tool', 'tool_batch', 'tool_call', 'tool_describe', 'tool_search']
     listing = next(d for d in asyncio.run(gateway.definitions()) if d.name == 'tool_search').description
     assert 'weather_lookup' in listing and 'stock_quote' in listing and 'forbidden' not in listing
 

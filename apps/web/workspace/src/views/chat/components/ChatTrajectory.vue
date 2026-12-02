@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import type { ConversationMessage, RunTrajectoryRecord } from '@nexus-web/core/api/native-runs'
 import { toolDisplayName } from '@nexus-web/core/utils/toolPresentation'
 import { formatMessageTimestamp } from '@/utils/messageTimestamp'
+import { requestTokens, toolResultDeliveries, type ToolResultDelivery } from '../trajectoryRelations'
 
 interface ToolCallSnapshot {
   id: string
@@ -16,7 +17,7 @@ interface Activity {
   runId: string
   sequence: number
   turn: number | null
-  kind: 'user' | 'assistant' | 'tool' | 'memory'
+  kind: 'user' | 'assistant' | 'tool' | 'memory' | 'request'
   memorySource?: 'default_context' | 'auto_recall'
   summary: string
   content: string
@@ -26,6 +27,8 @@ interface Activity {
   toolName?: string
   toolArguments?: string
   toolResult?: string
+  deliveries?: ToolResultDelivery[]
+  origin?: RunTrajectoryRecord
 }
 
 const props = defineProps<{
@@ -66,6 +69,7 @@ const activities = computed<Activity[]>(() => {
     messagesByRun.set(message.run_id, [...(messagesByRun.get(message.run_id) ?? []), message])
     if (message.role === 'tool' && message.tool_call_id) resultsByCall.set(`${message.run_id}:${message.tool_call_id}`, message)
   }
+  for (const runId of recordsByRun.keys()) if (!messagesByRun.has(runId)) messagesByRun.set(runId, [])
   for (const [runId, runMessages] of messagesByRun) {
     const runRecords = (recordsByRun.get(runId) ?? []).slice().sort((a, b) => a.sequence - b.sequence)
     const used = new Set<string>()
@@ -92,12 +96,14 @@ const activities = computed<Activity[]>(() => {
     const callActivities = new Map<string, Activity>()
     for (const record of runRecords) {
       for (const call of calls(record)) {
+        const deliveries = toolResultDeliveries(runRecords, record, call.id)
         const result = resultsByCall.get(`${runId}:${call.id}`)
         callActivities.set(call.id, { id: `tool:${runId}:${call.id}`, runId,
           sequence: result?.sequence ?? record.sequence + call.id.length / 1000, turn: record.turn,
           kind: 'tool', summary: call.name, content: '', createdAt: result?.created_at ?? record.started_at,
           status: result ? 'completed' : record.status === 'completed' ? 'running' : record.status,
-          records: [record], toolName: call.name, toolArguments: call.arguments, toolResult: result?.content })
+          records: [record, ...deliveries.map(delivery => delivery.record)], origin: record, deliveries,
+          toolName: call.name, toolArguments: call.arguments, toolResult: result?.content ?? deliveries[0]?.content })
       }
       const requestMessages = record.request_snapshot.messages as Array<Record<string, unknown>> | undefined
       for (const message of requestMessages ?? []) {
@@ -124,8 +130,8 @@ const activities = computed<Activity[]>(() => {
         content: memory.blocks.join('\n\n'),
         createdAt: runInput?.created_at ?? memory.record.started_at, status: 'completed',
         // This row describes context provenance. The memory text was included in a model
-        // request, but it is not itself a model request; keep the request snapshot on the
-        // assistant activity where it belongs.
+        // request, but it is not itself a model request; usage belongs to the independent
+        // request activity rather than this provenance row.
         records: [] })
     }
     all.push(...callActivities.values())
@@ -138,10 +144,8 @@ const activities = computed<Activity[]>(() => {
     }
     for (const record of runRecords) {
       const responseText = typeof record.response_snapshot.text === 'string' ? record.response_snapshot.text : ''
-      if (used.has(record.id) || (calls(record).length && record.status === 'completed')) continue
       all.push({ id: `request:${record.id}`, runId, sequence: record.sequence - 0.25,
-        turn: record.turn, kind: 'assistant', summary: record.status === 'failed'
-          ? (record.error_code ?? t('nexusChat.trajectory.failed')) : responseText || t('nexusChat.trajectory.modelRequest'),
+        turn: record.turn, kind: 'request', summary: `${t('nexusChat.trajectory.modelRequest')} #${record.sequence} · ${record.status}${record.error_code ? ` · ${record.error_code}` : ''}`,
         content: responseText, createdAt: record.started_at, status: record.status, records: [record] })
     }
   }
@@ -177,6 +181,25 @@ const inspectorTools = computed(() => {
   const activity = selected.value
   return activity?.kind === 'tool' ? [activity] : []
 })
+const inspectorTabs = computed(() => [
+  { id: 'activity', label: t('nexusChat.trajectory.details') },
+  ...(inspectorTools.value.length ? [{ id: 'tools', label: `${t('nexusChat.trajectory.toolList')} (${inspectorTools.value.length})` }] : []),
+  ...(inspectorRecords.value.length ? [{ id: 'requests', label: `${t('nexusChat.trajectory.modelRequest')} (${inspectorRecords.value.length})` }] : []),
+])
+/** Keep keyboard selection and focus together across currently available inspector tabs. */
+function navigateInspector(event: KeyboardEvent): void {
+  const tabs = inspectorTabs.value
+  const current = tabs.findIndex(tab => tab.id === inspectorTab.value)
+  const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+    : event.key === 'ArrowRight' ? (current + 1) % tabs.length
+    : event.key === 'ArrowLeft' ? (current + tabs.length - 1) % tabs.length : -1
+  const next = tabs[index]
+  if (!next) return
+  event.preventDefault()
+  inspectorTab.value = next.id
+  const navigation = event.currentTarget as HTMLElement
+  navigation.querySelector<HTMLElement>(`[data-inspector-tab="${next.id}"]`)?.focus()
+}
 const totalSessionTokens = computed(() => {
   const totals = new Map<string, number>()
   for (const record of props.records) {
@@ -185,32 +208,59 @@ const totalSessionTokens = computed(() => {
   return [...totals.values()].reduce((sum, value) => sum + value, 0)
 })
 const requestCount = computed(() => props.records.length)
-const cacheReadTokens = computed(() => props.records.reduce((sum, record) => sum + (record.usage.cache_read ?? 0), 0))
-const inputTokens = computed(() => props.records.reduce((sum, record) => sum + (record.usage.input ?? 0), 0))
-const cacheHitRate = computed(() => inputTokens.value > 0 ? Math.round(cacheReadTokens.value / inputTokens.value * 100) : null)
+const cacheReadTokens = computed(() => {
+  const known = props.records.filter(record => typeof record.usage.cache_read === 'number')
+  return known.length ? known.reduce((sum, record) => sum + (record.usage.cache_read ?? 0), 0) : null
+})
+const inputTokens = computed(() => props.records.reduce((sum, record) => {
+  const total = requestTokens(record)
+  return sum + (total !== null && typeof record.usage.output === 'number'
+    ? Math.max(0, total - record.usage.output) : record.usage.input ?? 0)
+}, 0))
+const cacheHitRate = computed(() => inputTokens.value > 0 && cacheReadTokens.value !== null
+  ? Math.round(cacheReadTokens.value / inputTokens.value * 100) : null)
 
 function formatTokens(value: number | null | undefined): string {
   return value === null || value === undefined ? '—' : new Intl.NumberFormat().format(value)
 }
 function activityTokens(activity: Activity): string | null {
-  if (activity.kind === 'tool' || activity.kind === 'user') return null
+  if (activity.kind === 'tool') {
+    const first = activity.deliveries?.[0]
+    return first ? `${formatTokens(first.estimatedTokens)} ${t('nexusChat.trajectory.resultEstimateShort')}` : null
+  }
+  if (activity.kind === 'user' || activity.kind === 'assistant') return null
   if (activity.kind === 'memory') {
     const estimate = Math.ceil(activity.content.length / 3)
     return `${formatTokens(estimate)} ${t('nexusChat.trajectory.tokensEstimated')}`
   }
   const usageRecords = activity.records.filter(record => typeof record.usage.input === 'number' || typeof record.usage.output === 'number')
   if (usageRecords.length) {
-    const total = usageRecords.reduce((sum, record) => sum + (record.usage.input ?? 0) + (record.usage.output ?? 0), 0)
-    return `${formatTokens(total)} ${t('nexusChat.trajectory.tokensActual')}`
+    const total = usageRecords.reduce((sum, record) => sum + (requestTokens(record) ?? (record.usage.input ?? 0) + (record.usage.output ?? 0)), 0)
+    return `${formatTokens(total)} ${t(usageRecords.every(record => requestTokens(record) !== null)
+      ? 'nexusChat.trajectory.tokensActual' : 'nexusChat.trajectory.legacyUsageSubtotal')}`
   }
   const estimate = activity.records.reduce((sum, record) => sum + record.input_estimate_tokens, 0)
   return estimate > 0 ? `${formatTokens(estimate)} ${t('nexusChat.trajectory.tokensEstimated')}` : null
 }
 function activityLabel(kind: Activity['kind']): string {
+  if (kind === 'request') return t('nexusChat.trajectory.modelRequest')
   if (kind === 'user') return t('nexusChat.trajectory.activityUser')
   if (kind === 'assistant') return t('nexusChat.trajectory.activityAssistant')
   if (kind === 'memory') return t('nexusChat.trajectory.memoryRecall')
   return t('nexusChat.trajectory.activityTool')
+}
+/** A persisted request is evidence of a send attempt, not proof of model reasoning. */
+function deliveryLabel(activity: Activity): string {
+  const deliveries = activity.deliveries ?? []
+  const completed = deliveries.find(delivery => delivery.record.status === 'completed')
+  if (completed) return t('nexusChat.trajectory.resultCarried', { sequence: completed.record.sequence })
+  const latest = deliveries[deliveries.length - 1]
+  if (latest) return t(latest.record.status === 'running' ? 'nexusChat.trajectory.resultSending' : 'nexusChat.trajectory.resultSendFailed', { sequence: latest.record.sequence })
+  return t(activity.toolResult === undefined ? 'nexusChat.trajectory.resultPending' : 'nexusChat.trajectory.resultNotObserved')
+}
+function requestRelation(record: RunTrajectoryRecord): string {
+  return record.id === selected.value?.origin?.id
+    ? t('nexusChat.trajectory.originRequest') : t('nexusChat.trajectory.resultRequest')
 }
 function displayTool(name: string): string {
   return toolDisplayName(name, key => t(key), te)
@@ -223,7 +273,7 @@ function toggleGroup(id: string): void {
 }
 function selectActivity(activity: Activity): void {
   selectedId.value = activity.id
-  inspectorTab.value = activity.kind === 'tool' ? 'tools' : 'activity'
+  inspectorTab.value = activity.kind === 'tool' ? 'tools' : activity.kind === 'request' ? 'requests' : 'activity'
 }
 function duration(record: RunTrajectoryRecord): string {
   if (!record.completed_at) return '—'
@@ -272,7 +322,7 @@ function details(value: unknown): string {
                   @click="selectActivity(activity)" @keydown.enter.prevent="selectActivity(activity)"
                   @keydown.space.prevent="selectActivity(activity)">
                   <td class="trajectory__kind" :title="activity.turn ? t('nexusChat.trajectory.turn', { turn: activity.turn }) : activity.createdAt"><strong>{{ activityLabel(activity.kind) }}</strong></td>
-                  <td class="trajectory__summary" :title="activity.summary"><span>{{ activity.kind === 'tool' && activity.toolName ? displayTool(activity.toolName) : activity.summary }}</span></td>
+                  <td class="trajectory__summary" :title="activity.kind === 'tool' ? `${activity.summary} · ${deliveryLabel(activity)}` : activity.summary"><span>{{ activity.kind === 'tool' && activity.toolName ? displayTool(activity.toolName) : activity.summary }}<template v-if="activity.kind === 'tool'"> · {{ deliveryLabel(activity) }}</template></span></td>
                   <td class="trajectory__time" :title="activity.createdAt">{{ formatMessageTimestamp(activity.createdAt) || '—' }}</td>
                   <td class="trajectory__tokens" :title="activityTokens(activity) ?? ''"><span v-if="activityTokens(activity)">{{ activityTokens(activity) }}</span></td>
                 </tr>
@@ -282,25 +332,43 @@ function details(value: unknown): string {
         </div>
         <aside v-if="selected" class="trajectory__inspector" data-testid="trajectory-inspector">
           <header><div><h2>{{ activityLabel(selected.kind) }}<template v-if="selected.toolName"> · {{ displayTool(selected.toolName) }}</template></h2><small>{{ selected.turn ? t('nexusChat.trajectory.turn', { turn: selected.turn }) : selected.createdAt }} · {{ selected.status }}</small></div></header>
-          <t-tabs v-model="inspectorTab" class="trajectory__inspector-tabs">
-            <t-tab-panel value="activity" :label="t('nexusChat.trajectory.details')">
+          <div class="trajectory__inspector-tabs">
+            <nav class="trajectory__inspector-nav" role="tablist" :aria-label="t('nexusChat.trajectory.details')" @keydown="navigateInspector">
+              <t-button v-for="tab in inspectorTabs" :key="tab.id" role="tab" variant="text"
+                :id="`trajectory-inspector-tab-${tab.id}`" :data-inspector-tab="tab.id"
+                :theme="inspectorTab === tab.id ? 'primary' : 'default'" :aria-selected="inspectorTab === tab.id"
+                :aria-controls="`trajectory-inspector-panel-${tab.id}`" :tabindex="inspectorTab === tab.id ? 0 : -1"
+                @click="inspectorTab = tab.id">{{ tab.label }}</t-button>
+            </nav>
+            <section v-if="inspectorTab === 'activity'" id="trajectory-inspector-panel-activity" role="tabpanel" aria-labelledby="trajectory-inspector-tab-activity">
               <section class="trajectory__detail-section"><h3>{{ activityLabel(selected.kind) }}</h3><pre>{{ selected.content || selected.summary }}</pre></section>
-            </t-tab-panel>
-            <t-tab-panel v-if="inspectorTools.length" value="tools" :label="`${t('nexusChat.trajectory.toolList')} (${inspectorTools.length})`">
+            </section>
+            <section v-if="inspectorTab === 'tools' && inspectorTools.length" id="trajectory-inspector-panel-tools" role="tabpanel" aria-labelledby="trajectory-inspector-tab-tools">
               <section v-for="activity in inspectorTools" :key="activity.id" class="trajectory__detail-section trajectory__tool-item">
                 <h3>{{ displayTool(activity.toolName ?? activity.summary) }}</h3>
-                <p v-if="activity.toolArguments !== undefined"><strong>{{ t('nexusChat.trajectory.toolArguments') }}</strong><pre>{{ activity.toolArguments }}</pre></p>
-                <p v-if="activity.toolResult !== undefined"><strong>{{ t('nexusChat.trajectory.toolResult') }}</strong><pre>{{ activity.toolResult }}</pre></p>
+                <p class="trajectory__delivery" role="status">{{ deliveryLabel(activity) }}</p>
+                <p v-if="activity.origin">{{ t('nexusChat.trajectory.originRequest') }} #{{ activity.origin.sequence }}</p>
+                <p>{{ t('nexusChat.trajectory.toolUsageHint') }}</p>
+                <section v-for="delivery in activity.deliveries" :key="delivery.record.id" class="trajectory__snapshot">
+                  <h4>{{ t('nexusChat.trajectory.resultRequest') }} #{{ delivery.record.sequence }} · {{ delivery.record.status }}</h4>
+                  <p>{{ t('nexusChat.trajectory.resultEstimate') }}: {{ formatTokens(delivery.estimatedTokens) }}</p>
+                  <pre>{{ delivery.content }}</pre>
+                </section>
+                <div v-if="activity.toolArguments !== undefined"><strong>{{ t('nexusChat.trajectory.toolArguments') }}</strong><pre>{{ activity.toolArguments }}</pre></div>
+                <div v-if="activity.toolResult !== undefined"><strong>{{ t('nexusChat.trajectory.toolResult') }}</strong><pre>{{ activity.toolResult }}</pre></div>
                 <p v-if="activity.toolResult === undefined" class="trajectory__pending">{{ activity.status }}</p>
               </section>
               <p v-if="inspectorTools.length === 0" class="trajectory__empty">—</p>
-            </t-tab-panel>
-            <t-tab-panel v-if="inspectorRecords.length" value="requests" :label="`${t('nexusChat.trajectory.modelRequest')} (${inspectorRecords.length})`">
+            </section>
+            <section v-if="inspectorTab === 'requests' && inspectorRecords.length" id="trajectory-inspector-panel-requests" role="tabpanel" aria-labelledby="trajectory-inspector-tab-requests">
               <section v-for="record in inspectorRecords" :key="record.id" class="trajectory__detail-section trajectory__request-item" :data-request-sequence="record.sequence">
               <h3>{{ t('nexusChat.trajectory.modelRequest') }} #{{ record.sequence }} · {{ record.status }}</h3>
+              <p v-if="selected.kind === 'tool'">{{ requestRelation(record) }}</p>
+              <p>{{ t('nexusChat.trajectory.requestUsageHint') }}</p>
               <div class="trajectory__metrics">
                 <div><span>{{ t('nexusChat.trajectory.inputEstimate') }}</span><strong>{{ formatTokens(record.input_estimate_tokens) }}</strong></div>
                 <div><span>{{ t('nexusChat.trajectory.actualUsage') }}</span><strong>{{ formatTokens(record.usage.input) }} / {{ formatTokens(record.usage.output) }}</strong></div>
+                <div><span>{{ t('nexusChat.trajectory.cacheHits') }}</span><strong>{{ formatTokens(record.usage.cache_read) }}</strong></div>
                 <div><span>{{ t('nexusChat.trajectory.runTotal') }}</span><strong>{{ formatTokens(record.run_total_tokens) }}</strong></div>
                 <div><span>{{ t('nexusChat.trajectory.duration') }}</span><strong>{{ duration(record) }}</strong></div>
               </div>
@@ -312,8 +380,8 @@ function details(value: unknown): string {
               <section v-if="Array.isArray(record.request_snapshot.tools)" class="trajectory__snapshot"><h4>{{ t('nexusChat.trajectory.tools') }} ({{ (record.request_snapshot.tools as unknown[]).length }})</h4><pre>{{ details(record.request_snapshot.tools) }}</pre></section>
               <section class="trajectory__snapshot"><h4>{{ t('nexusChat.trajectory.response') }}</h4><pre>{{ details(record.response_snapshot) }}</pre><p v-if="record.error_code" class="trajectory__error">{{ record.error_code }}</p></section>
               </section>
-            </t-tab-panel>
-          </t-tabs>
+            </section>
+          </div>
         </aside>
       </div>
     </t-loading>
@@ -321,7 +389,7 @@ function details(value: unknown): string {
 </template>
 
 <style scoped>
-.trajectory { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px 18px; box-sizing: border-box; }
+.trajectory { color: var(--td-text-color-primary); height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px 18px; box-sizing: border-box; }
 .trajectory__overview { display: grid; flex: 0 0 auto; grid-template-columns: repeat(3, minmax(120px, 168px)); gap: 10px; }
 .trajectory__stat { display: flex; min-height: 76px; flex-direction: column; justify-content: center; gap: 3px; padding: 9px 12px; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-md); background: var(--td-bg-color-container); box-shadow: var(--app-shadow-sm); }
 .trajectory__stat span, .trajectory__stat small, .trajectory__table small, .trajectory__inspector header small { color: var(--td-text-color-secondary); font-size: var(--app-text-xs); }
@@ -329,7 +397,7 @@ function details(value: unknown): string {
 .trajectory__split { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr); overflow: hidden; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-md); background: var(--td-bg-color-container); }
 .trajectory__split--inspector { grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr); }
 .trajectory__table-scroll { height: 100%; min-width: 0; min-height: 0; overflow: auto; border-right: 1px solid var(--td-component-stroke); }
-.trajectory__table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; font-size: var(--app-text-sm); }
+.trajectory__table { min-width: 640px; width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; font-size: var(--app-text-sm); }
 .trajectory__kind-column { width: 104px; }
 .trajectory__time-column { width: 136px; }
 .trajectory__token-column { width: 88px; }
@@ -353,9 +421,13 @@ function details(value: unknown): string {
 .trajectory__time { overflow: hidden; color: var(--td-text-color-secondary); font-size: 11px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .trajectory__summary span, .trajectory__tokens span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 14px; }
 .trajectory__summary span { font-size: 12px; }
+.trajectory__delivery { font-weight: 600; }
+.trajectory__activity-row:focus-visible, .trajectory__input-row:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: -2px; }
 .trajectory__tokens { color: var(--td-text-color-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
 .trajectory__inspector { min-width: 0; overflow: auto; padding: 14px; }
 .trajectory__inspector-tabs { min-height: 0; }
+.trajectory__inspector-nav { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--td-component-stroke); }
+.trajectory__inspector-nav [aria-selected="true"] { box-shadow: inset 0 -2px var(--td-brand-color); }
 .trajectory__inspector header h2 { margin: 0 0 3px; font-size: var(--app-text-md); }
 .trajectory__metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 12px 0; }
 .trajectory__metrics div { display: grid; gap: 3px; min-width: 0; padding: 8px; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-sm); }

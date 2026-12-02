@@ -1,0 +1,35 @@
+# 验证记录
+
+## 实施范围与参考映射
+
+- Hermes `run_agent.py`、`agent/tool_executor.py`：安全分段、批次执行和结果顺序映射到既有 Native 调度；渐进 `tool_call` 解析真实调度声明，审批调用保持独占。
+- Hermes `tools/tool_search.py`：搜索可携带命中 schema，工具块仍冻结。
+- Hermes `tools/code_execution_tool.py`、`code_execution_rpc.py`：内部多调用和最终输出投影映射为有界只读声明式 `tool_batch`，不引入解释器或扩大权限。
+- GenericAgent `agent_loop.py`：多工具、StepOutcome 继续/等待/终止；WeKnora `internal/agent/act.go`：调用审计与顺序边界；WeKnora `AgentStreamDisplay.vue`：活动层级与状态文本。
+
+## 已通过
+
+- `uv sync --locked --extra dev`、`pnpm install --frozen-lockfile`。
+- 最终后端专项回归：372 项通过，覆盖模型协议、调度、审批、输出外置、取消、Native 事件基线、流水线及真实 worker。
+- 追加验证：30 项通过，包含依赖工具逐步调用需三次模型请求、预先规划的只读流水线只需两次；后续模型只见最终投影，各步独立审计。
+- 前端纯函数及六语言新增文案检查：6 项通过，覆盖共享请求、重试状态、缺少 ID、跨 Run 隔离、结果实际发送内容、协议总量与旧用量小计。
+- 完整 `pnpm type-check`：core 682 项声明依赖、workspace 45 个严格工程/1415 项依赖、enterprise 5 个严格工程/426 项依赖全部通过。
+
+## 回归边界
+
+- 扩展 Native 回归发现两个历史断言失败：检查点应在首条 system 消息、续写消息应为历史最后一条。以已提交版本的 TurnExecutor 在内存中替换后，两项以相同原因失败，确认不是本次字段/策略变更引入；未修改原有测试或上下文策略。
+- 完整前端 `pnpm test` 在 core 阶段 230 项通过、8 项失败，涉及智能体分组旧断言、部分组件测试、既有多语言键/术语及引用已不存在的 `apps/web/admin/src`。新增轨迹键在六语言中分别验证通过；不将全量结果描述为通过。
+- 早期并行检查出现 SIGKILL；串行执行已完成完整类型检查。完整生产构建分别以默认参数、512 MB 和 640 MB 堆串行执行：512 MB 出现 V8 heap OOM，其他运行被 SIGKILL，640 MB 已到 rendering chunks；未获得完整生产产物，不能标为通过。
+- 本记录中的模型和 API 均为明确模拟，真实供应商 Token、提示缓存命中、模型多调用质量与实际金额未验收，不能根据调用次数推断固定节费比例。
+
+## 最终界面验证
+
+- 真实组件浏览器命令：`NEXUS_TRAJECTORY_BROWSER=1 pnpm --filter @nexus-web/workspace exec node --test src/views/chat/components/ChatTrajectory.browser.test.mjs`，1 项通过；真实 Vue、TDesign 组件及工作台主题，未替换业务组件。验证请求独立列账、两工具共用后续请求、失败/进行中/未观察到发送、无结果、方向键/Home/End 与焦点、375px 无页面横向溢出、暗色主题和 reduced-motion。
+- 补齐检查器标签的 tab/tabpanel 语义及方向键操作；修复统计请求次数缺失文案、暗色文字继承，并让窄屏表格在内部横向滚动以保留内容列。六语言新增键检查通过。
+- 完整类型检查通过后，对最终更新的轨迹严格工程再次执行 `vue-tsc --project workspace/node_modules/.cache/nexus-types/25.json --noEmit`，通过。
+- 暂存使用独立 index 和逐项变换，共享文件仅纳入本任务差异；预算错误详情等其他任务改动保持原状。
+
+- `pnpm test:browser --max-failures=1` 已执行，首个失败为现有 `im-connections.spec.ts` 的「绑定智能体」抽屉断言，因 fail-fast 停止，其余 17 项未运行、企业应用未进入；未修改该任务的 IM 功能或用例。会话页专项另行执行。
+
+- 修复顶栏「产物」的独立文案并给整页用例补齐 Native 智能体/会话数据后，会话页专项仍未通过：首次页面初始化未能取得标签，随后用例在 browserContext.newPage 创建阶段超时（90 秒）；未得到整页通过证据。组件级真实浏览器验证独立通过。
+- 构建和整页验收任务保持未完成，规格已同步当前实现，OpenSpec 变更保留在活动目录，不提前归档。

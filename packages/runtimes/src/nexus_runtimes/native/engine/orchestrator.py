@@ -47,6 +47,9 @@ def _trajectory_response_snapshot(response: TurnResponse) -> dict[str, object]:
     """Capture model text and structured calls without provider SDK objects."""
     return {
         'text': response.text,
+        # Protocol-normalized total includes Anthropic cache input, while Chat/Responses
+        # cache reads are already part of input. Do not reconstruct a bill from input+output.
+        'total_tokens': response.tokens if response.usage else None,
         'finish_reason': response.finish_reason,
         'tool_calls': [{'id': call.id, 'name': call.name, 'arguments': call.arguments}
                        for call in response.calls],

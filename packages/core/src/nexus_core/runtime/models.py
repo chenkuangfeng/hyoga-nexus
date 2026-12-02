@@ -27,6 +27,8 @@ class ModelRequest:
     messages: tuple[ModelMessage, ...]
     tools: tuple[ToolDefinition, ...]
     max_output_tokens: int
+    #: Allow multiple calls in one response; execution ordering remains the dispatcher's responsibility.
+    parallel_tool_calls: bool = True
 
 
 @dataclass(frozen=True)

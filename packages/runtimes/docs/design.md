@@ -67,3 +67,13 @@ Chat Completions 将已有模型版本的空字符串思考强度视为使用服
 实际缓存读写继续由供应商 usage 归一化并进入既有回合用量和轨迹。Chat/Responses 的 cache_read 是 input 的子集；Anthropic 的总输入需合计 input、cache_read、cache_creation。离线共同前缀字节数只衡量可复用结构，不能替代真实 cached_tokens、首字延迟或语义质量验收。
 
 运行时参考块携带 `context_source`；确定性裁剪和模型摘要只将真正的用户/历史消息作为任务边界，尾部检查点、召回资料和工作锚点不能使最新用户请求被当作旧历史压缩。
+
+## 模型一轮多工具与轨迹用量
+
+ModelRequest.parallel_tool_calls 由现有 parallel_reads 设置控制，默认开启；Chat Completions 与 Responses 发送同名参数，Anthropic 使用 tool_choice.disable_parallel_tool_use。无工具请求不附加工具控制字段，末轮撤销工具保持有效。模型可一次生成多条调用，执行顺序、审批、按 key 串行和副作用屏障仍由 execute_batch 决定；关闭开关同时请求供应商限制单次调用数量。供应商是否支持此控制仍需真实接入验收。
+
+工具结果批量写入历史后再请求模型，不在每个结果后强制插入一次模型请求。声明式流水线通过授权网关执行，见 [工具流水线](../../tools/docs/tool-pipelines.md)。模型响应轨迹快照记录 total_tokens，保留协议归一化总量，避免漏计 Anthropic 缓存输入或重复加算 OpenAI 缓存子集；缺少 usage 时不把预算估算填成实际总量。旧快照缺少该值，只能呈现已记录输入/输出小计。
+
+渐进 tool_call 包装通过网关可选 scheduling_target 返回真实工具的调度声明，不再把所有延迟只读工具一律串行。调度前也检查只读参数是否会要求审批，未知或异常分类退回独占。真实调用仍在执行点复核授权，结果保持模型声明顺序。
+
+Native 的预算抛出点携带受控诊断：`max_seconds` 为总活跃时间，`max_rounds` 为模型回合，`max_tokens` 为累计 Token，`max_errors` 为累计工具错误，`max_model_attempts` 为真实请求尝试；输入拟合和响应保护携带实际所需/已用与上限。总超时同样发出 `budget.exhausted` 事件；模型单次超时保持 `model_timeout` 并携带秒数。模型协议和重试层透传诊断，原始供应商异常仍不越界。重复/连续失败守卫在不改变 `tool_loop_detected` 的前提下区分重复次数与同一工具连续错误次数。
