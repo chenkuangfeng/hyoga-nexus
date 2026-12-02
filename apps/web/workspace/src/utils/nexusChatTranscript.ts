@@ -99,6 +99,12 @@ export function buildChatRows(messages: readonly ConversationMessage[],
   eventsByRun: ReadonlyMap<string, readonly RunEvent[]>, pendingUsers: readonly string[] = [],
   live: LiveRun | null = null, baseOptions: AgentEventStreamOptions = {}): ChatRow[] {
   const rows: ChatRow[] = []
+  // A Run may fail before creating any assistant/tool message. Preserve that terminal explanation,
+  // placing it after its last user message rather than hiding it or borrowing a newer Run's cause.
+  const replyRuns = new Set(messages.filter(message => message.role === 'assistant' || message.role === 'tool')
+    .map(message => message.run_id).filter(Boolean))
+  const lastUserMessageByRun = new Map<string, number>()
+  messages.forEach((message, index) => { if (message.role === 'user' && message.run_id) lastUserMessageByRun.set(message.run_id, index) })
   let group: { runId: string | null; key: string; texts: string[]; createdAt: string;
     citations: KnowledgeCitation[]; lastAssistantMessageId: string } | null = null
 
@@ -116,10 +122,20 @@ export function buildChatRows(messages: readonly ConversationMessage[],
     group = null
   }
 
-  for (const message of messages) {
+  for (const [index, message] of messages.entries()) {
     if (message.role === 'user') {
       flush()
       rows.push({ role: 'user', id: message.id, content: message.content, created_at: message.created_at })
+      if (message.run_id && !replyRuns.has(message.run_id) && lastUserMessageByRun.get(message.run_id) === index) {
+        const current = live?.id === message.run_id ? live : null
+        const events = current?.events ?? eventsByRun.get(message.run_id)
+        const status = current?.status ?? (events ? statusFromEvents(events) : 'completed')
+        if (status === 'failed' || status === 'interrupted') {
+          const row = assistantRow(message.run_id, message.run_id, '', message.created_at, events ?? [], status,
+            false, { ...baseOptions, ...current?.options })
+          if (row.agentEventStream.length > 0) rows.push(row)
+        }
+      }
       continue
     }
     if (message.role !== 'assistant' && message.role !== 'tool') continue
@@ -142,7 +158,8 @@ export function buildChatRows(messages: readonly ConversationMessage[],
   })
 
   const persisted = live !== null && rows.some(row => row.role === 'assistant' && row.run_id === live.id)
-  if (live && !persisted && (live.events.length > 0 || !TERMINAL_RUN_STATUSES.has(live.status))) {
+  if (live && !persisted && (live.events.length > 0 || !TERMINAL_RUN_STATUSES.has(live.status)
+    || live.status === 'failed' || live.status === 'interrupted')) {
     const row = assistantRow(live.id, live.id, '', '', live.events, live.status,
       !TERMINAL_RUN_STATUSES.has(live.status), { ...baseOptions, ...live.options })
     if (row.agentEventStream.length > 0) rows.push(row)

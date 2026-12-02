@@ -108,8 +108,9 @@ async def collect_response(model, request: ModelRequest, token, store, turn: int
     response = TurnResponse()
     finished, output_chars = False, 0
     buffer = DeltaBuffer(store, turn, flush_ms, flush_chars)
+    model_deadline = asyncio.timeout(timeout)
     try:
-        async with asyncio.timeout(timeout):
+        async with model_deadline:
             async with aclosing(model.stream(request)) as stream:
                 reader = _ChunkReader(stream, token, buffer)
                 try:
@@ -136,13 +137,16 @@ async def collect_response(model, request: ModelRequest, token, store, turn: int
                             response.calls.append(call); output_chars += len(call.arguments)
                         else:
                             raise RuntimeFault('model_stream_invalid')
-                        if output_chars > request.max_output_tokens * 8 or len(response.calls) > 32:
-                            raise RuntimeFault('budget_exhausted')
+                        if output_chars > request.max_output_tokens * 8:
+                            raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars',
+                                'used': output_chars, 'limit': request.max_output_tokens * 8})
+                        if len(response.calls) > 32:
+                            raise RuntimeFault('budget_exhausted', details={'reason': 'model_tool_calls', 'used': len(response.calls), 'limit': 32})
                     await buffer.flush()
                 finally:
                     await reader.close()
     except TimeoutError:
-        raise RuntimeFault('model_timeout') from None
+        raise RuntimeFault('model_timeout', details={'reason': 'model_timeout', 'limit': timeout} if model_deadline.expired() else None) from None
     if not finished or len({call.id for call in response.calls}) != len(response.calls):
         raise RuntimeFault('model_stream_invalid')
     if response.finish_reason in ('stop', 'tool_calls') and bool(response.calls) != (response.finish_reason == 'tool_calls'):

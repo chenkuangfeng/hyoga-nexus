@@ -126,12 +126,12 @@ class ContextAssembler:
             framing = 4 * len(candidate) + 4 * sum(len(message.tool_calls) for message in candidate)
             payload_tokens = token_budget - definition_tokens - framing
             if payload_tokens <= 0:
-                raise RuntimeFault(failure_code)
+                raise RuntimeFault(failure_code, details={'reason': 'input_tokens', 'used': estimate, 'limit': max(0, token_budget)})
             try:
                 compacted, omitted = compact_history(tuple(candidate), payload_tokens)
             except RuntimeFault:
-                raise RuntimeFault(failure_code) from None
+                raise RuntimeFault(failure_code, details={'reason': 'input_tokens', 'used': estimate, 'limit': max(0, token_budget)}) from None
             if not omitted or len(compacted) >= len(candidate):
-                raise RuntimeFault(failure_code)
+                raise RuntimeFault(failure_code, details={'reason': 'input_tokens', 'used': estimate, 'limit': max(0, token_budget)})
             candidate = list(compacted)
             removed += omitted

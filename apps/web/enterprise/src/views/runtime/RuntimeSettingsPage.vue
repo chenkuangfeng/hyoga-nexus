@@ -6,6 +6,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@nexus-web/core/stores/auth'
 import { getRuntimeSettings, saveRuntimeSettings, type RuntimeSettings } from '@nexus-web/core/api/runtime-settings'
 import { vNumberInputLabel } from '@nexus-web/core/directives/numberInputLabel'
+import { runtimeDisplayValue, runtimeStoredValue } from '@nexus-web/core/utils/runtimeBudgetUnits'
 import { invalidRuntimeFields } from './runtimeSettingsValidation'
 const { t } = useI18n(), auth = useAuthStore()
 const settings = ref<RuntimeSettings | null>(null), loading = ref(false), saving = ref(false), failure = ref('')
@@ -20,8 +21,12 @@ async function load() {
 }
 function setCap(name: string, value: unknown) {
   if (!settings.value) return
-  if (typeof value === 'number') settings.value.hard_limits[name] = value
+  const stored = runtimeStoredValue(name, value)
+  if (stored !== undefined) settings.value.hard_limits[name] = stored
   else delete settings.value.hard_limits[name]
+}
+function setDefault(group: 'budgets' | 'behavior', name: string, value: unknown) {
+  if (settings.value) settings.value.defaults[group][name] = runtimeStoredValue(name, value) ?? Number.NaN
 }
 async function save() {
   if (!settings.value || errors.value.size || saving.value) return
@@ -56,19 +61,20 @@ onBeforeUnmount(() => { sequence++ })
             <p v-if="group === 'budgets'" class="policy-hint">{{ t('runtimeSettings.hardLimitHint') }}</p>
             <div v-for="field in settings.fields[group]" :key="field.name" class="setting-row">
               <div class="setting-info"><label :for="`default-${field.name}`">{{ t(`runtimeSettings.fields.${field.name}`) }}</label>
-                <p :id="`hint-${field.name}`" class="desc">{{ t('runtimeSettings.range', { min: field.min, max: field.max }) }}</p>
+                <p :id="`hint-${field.name}`" class="desc">{{ t(`runtimeSettings.help.${field.name}`) }}</p>
+                <p class="desc">{{ t('runtimeSettings.range', { min: runtimeDisplayValue(field.name, field.min), max: runtimeDisplayValue(field.name, field.max) }) }}</p>
               </div>
               <div class="setting-control">
                 <div class="number-control"><span>{{ t('runtimeSettings.defaultValue') }}</span>
-                  <t-input-number v-model="settings.defaults[group][field.name]" :min="field.min" :max="field.max"
-                    :step="field.integer ? 1 : 0.1" :decimal-places="field.integer ? 0 : 2" :disabled="saving"
+                  <t-input-number :value="runtimeDisplayValue(field.name, settings.defaults[group][field.name])" @change="setDefault(group, field.name, $event)" :min="runtimeDisplayValue(field.name, field.min)" :max="runtimeDisplayValue(field.name, field.max)"
+                    :step="field.name === 'max_seconds' || field.integer ? 1 : 0.1" :decimal-places="field.integer ? 0 : 2" :disabled="saving"
                     :status="errors.has(`${group}.${field.name}`) ? 'error' : 'default'"
                     :key="`default-${field.name}`" v-number-input-label="{ id: `default-${field.name}`, describedBy: `hint-${field.name}`, label: t(`runtimeSettings.fields.${field.name}`), invalid: errors.has(`${group}.${field.name}`) }" />
                 </div>
                 <div v-if="group === 'budgets'" class="number-control">
                   <label :for="`cap-${field.name}`">{{ t('runtimeSettings.hardLimit') }}</label>
-                  <t-input-number :value="settings.hard_limits[field.name]" :min="Math.max(1, field.min)" :max="field.max"
-                    :step="field.integer ? 1 : 0.1" :disabled="saving" clearable :placeholder="t('runtimeSettings.noLimit')"
+                  <t-input-number :value="runtimeDisplayValue(field.name, settings.hard_limits[field.name])" :min="runtimeDisplayValue(field.name, Math.max(1, field.min))" :max="runtimeDisplayValue(field.name, field.max)"
+                    :step="field.name === 'max_seconds' || field.integer ? 1 : 0.1" :disabled="saving" clearable :placeholder="t('runtimeSettings.noLimit')"
                     :status="errors.has(`cap.${field.name}`) ? 'error' : 'default'"
                     v-number-input-label="{ id: `cap-${field.name}`, label: `${t('runtimeSettings.hardLimit')} · ${t(`runtimeSettings.fields.${field.name}`)}`, invalid: errors.has(`cap.${field.name}`) }"
                     @change="setCap(field.name, $event)" />

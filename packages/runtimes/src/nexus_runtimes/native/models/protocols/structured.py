@@ -102,7 +102,7 @@ class StructuredModel:
                     body = bytearray()
                     async for part in response.aiter_bytes():
                         if len(body) + len(part) > limit:
-                            raise RuntimeFault('budget_exhausted')
+                            raise RuntimeFault('budget_exhausted', details={'reason': 'model_response_bytes', 'used': len(body) + len(part), 'limit': limit})
                         body.extend(part)
                     visible = state.decode_json(json.loads(body))
                     reason, calls = state.complete()
@@ -115,7 +115,7 @@ class StructuredModel:
                     async for line in response.aiter_lines():
                         received += len(line)
                         if received > limit:
-                            raise RuntimeFault('budget_exhausted')
+                            raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': received, 'limit': limit})
                         if not line.startswith('data:'):
                             continue
                         value = line[5:].strip()

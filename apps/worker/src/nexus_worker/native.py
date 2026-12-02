@@ -144,11 +144,12 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
     store = DurableRuntimeStore(factory, context, worker_id, task_id)
     token = CancellationToken()
     monitor_error = None
+    monitor_reason = None
     # Watchdog state lives for this Run only; a worker restart forgets it, so an open stall may be re-reported once.
     watch_alerted: set[str] = set()
     await run_db(store.stream_start)
     async def monitor():
-        nonlocal monitor_error
+        nonlocal monitor_error, monitor_reason
         next_watch = 0.0
         next_check = 0.0
         while True:
@@ -156,13 +157,24 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
                 # The database lease and cancel check runs every `lease_check_seconds`; a cancel signal on the
                 # run-event channel brings it forward, so cancelling is quick without a check every 0.2 s.
                 due = time.monotonic() >= next_check
-                if (stopped and stopped.is_set()) or (due and await run_db(store.heartbeat)):
+                if stopped and stopped.is_set():
+                    monitor_error, monitor_reason = 'interrupted', 'worker_shutdown'
                     token.cancel()
+                    return
+                if due and await run_db(store.heartbeat):
+                    token.cancel()  # Cancellation request or revoked access; distinct from worker shutdown.
                     return
                 if due:
                     next_check = time.monotonic() + store.lease_check_seconds
-            except Exception:
+            except RuntimeFault as exc:
                 monitor_error = 'interrupted'
+                monitor_reason = exc.details.get('reason', 'worker_monitor_failed')
+                token.cancel()
+                return
+            except Exception as exc:
+                logger.error('Run heartbeat monitoring failed: run_id=%s exception_type=%s',
+                             context.run_id, type(exc).__name__)
+                monitor_error, monitor_reason = 'interrupted', 'worker_monitor_failed'
                 token.cancel()
                 return
             if watchdog is not None and time.monotonic() >= next_watch:
@@ -281,8 +293,14 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget),
             RunContext(token=token, progress=context.progress))
     except RuntimeFault as exc:
-        outcome = RuntimeOutcome('interrupted' if exc.code == 'interrupted' else 'failed', exc.code)
-    except Exception:
+        outcome = RuntimeOutcome('interrupted' if exc.code == 'interrupted' else 'failed', exc.code, error_details=exc.details)
+    except Exception as exc:
+        # Log exception type and code locations, never provider bodies, exception text or local variables.
+        import traceback
+        locations = ' -> '.join(f'{frame.filename}:{frame.lineno} ({frame.name})'
+                                for frame in traceback.extract_tb(exc.__traceback__)[-8:])
+        logger.error('Native Run failed: run_id=%s exception_type=%s locations=%s',
+                     context.run_id, type(exc).__name__, locations)
         outcome = RuntimeOutcome('failed', 'runtime_error')
     finally:
         if sandbox is not None:
@@ -298,6 +316,6 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             with suppress(Exception):
                 await model.close()
     if monitor_error:
-        outcome = RuntimeOutcome('interrupted', monitor_error)
+        outcome = RuntimeOutcome('interrupted', monitor_error, error_details={'reason': monitor_reason})
     await run_db(store.finish, outcome)
     await run_db(store.stream_finish)

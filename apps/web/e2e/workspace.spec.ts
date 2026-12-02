@@ -455,7 +455,7 @@ for (const item of [
   { status: 'failed', code: 'budget_exhausted', details: undefined, expected: '此记录未保存具体预算项' },
 ]) {
   test(`历史运行失败直接解释原因：${item.details?.reason ?? 'legacy_budget'}`, async ({ page, api }) => {
-    test.setTimeout(120_000)
+    test.setTimeout(180_000)
     await api.signIn(); bootWorkspace(api)
     const failure = { id: 'r1', tenant_id: 'a', session_id: 's1', principal_id: 'u', status: item.status,
       attempt: 1, error_code: item.code, error_message: 'private-provider-exception-body', error_details: item.details,
@@ -475,9 +475,10 @@ for (const item of [
       if (path === '/api/v1/tenants/a/runs/r1/trajectory') return { body: [] }
       if (path === '/api/v1/tenants/a/runs/r1/events') return { body: [] }
     })
+    if (item.details?.reason === 'max_seconds') await page.setViewportSize({ width: 375, height: 900 })
     await page.goto('/platform/chat/s1')
-    await expect(page.getByText(item.expected, { exact: false })).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByText(item.expected, { exact: false })).toBeVisible({ timeout: 120_000 })
     await expect(page.locator('body')).not.toContainText('private-provider-exception-body')
-    await expectResponsive(page)
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
 }

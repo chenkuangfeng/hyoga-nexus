@@ -14,7 +14,7 @@ class ExecutionBudget:
     max_rounds: int = 12
     max_tokens: int = 0
     max_output_tokens: int = 2048
-    max_seconds: float = 120
+    max_seconds: float = 600
     model_timeout_seconds: float = 60
     max_errors: int = 4
     # Effective model input window in tokens after resolving model and agent K settings.

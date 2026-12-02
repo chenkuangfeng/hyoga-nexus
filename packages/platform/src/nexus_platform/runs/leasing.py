@@ -62,11 +62,14 @@ class RunLeaseService:
                 if run.status == RunStatus.RUNNING.value or run.attempt > 0:
                     transition_run(run, RunStatus.INTERRUPTED)
                     run.error_code = 'worker_lease_expired'
-                    run.error_message = 'Worker lost the lease before the run reached a known outcome'
+                    from nexus_core.runtime.failures import failure_message
+                    run.error_details = {'reason': 'worker_lease_lost'}
+                    run.error_message = failure_message(run.error_code, run.error_details)
                     run.ended_at = now
                     work.runs.save(run)
                     work.events.append(run.id, 'run.interrupted', {
                         'status': run.status, 'error_code': run.error_code,
+                        'error_message': run.error_message, 'error_details': run.error_details,
                     }, now)
                     work.audit.write(run.tenant_id, run.principal_id, 'run.interrupted', 'run', str(run.id),
                                      {'error_code': run.error_code})
@@ -78,11 +81,13 @@ class RunLeaseService:
                     work.events.append(run.id, 'run.started', {'status': run.status}, now)
                     transition_run(run, RunStatus.FAILED)
                     run.error_code = 'runtime_not_configured'
-                    run.error_message = 'P1 persists runs; no runtime executor is configured yet'
+                    from nexus_core.runtime.failures import failure_message
+                    run.error_message = failure_message(run.error_code)
                     run.ended_at = now
                     work.runs.save(run)
                     work.events.append(run.id, 'run.failed', {
                         'status': run.status, 'error_code': run.error_code,
+                        'error_message': run.error_message, 'error_details': run.error_details,
                     }, now)
                     work.audit.write(run.tenant_id, run.principal_id, 'run.failed', 'run', str(run.id),
                                      {'error_code': run.error_code})

@@ -77,7 +77,7 @@ class OpenAICompatibleModel:
                 usage = usage_chunk(reply.usage.model_dump(), 'openai_chat_completions') if reply.usage else None
                 if choice.message.content:
                     if len(choice.message.content) > request.max_output_tokens * 8:
-                        raise RuntimeFault('budget_exhausted')
+                        raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': len(choice.message.content), 'limit': request.max_output_tokens * 8})
                     started = True
                     yield ModelChunk('text', text=choice.message.content)
                 for call in calls:
@@ -103,7 +103,7 @@ class OpenAICompatibleModel:
                 if choice.delta.content:
                     total_chars += len(choice.delta.content)
                     if total_chars > request.max_output_tokens * 8:
-                        raise RuntimeFault('budget_exhausted')
+                        raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': total_chars, 'limit': request.max_output_tokens * 8})
                     started = True
                     yield ModelChunk('text', text=choice.delta.content)
                 for delta in choice.delta.tool_calls or []:
@@ -133,7 +133,7 @@ class OpenAICompatibleModel:
                     if (len(calls) > 32 or len(current['id']) > 255 or len(current['name']) > 64):
                         raise RuntimeFault('model_stream_invalid')
                 if total_chars > request.max_output_tokens * 8:
-                    raise RuntimeFault('budget_exhausted')
+                    raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': total_chars, 'limit': request.max_output_tokens * 8})
                 if choice.finish_reason:
                     reason = choice.finish_reason
             raw_calls = [calls[k] for k in sorted(calls)]

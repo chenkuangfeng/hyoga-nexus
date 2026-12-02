@@ -19,3 +19,5 @@ API 提供认证上下文下的空间、模型、智能体、会话、运行、�
 员工工作台的知识库创建入口 `POST /tenants/{tenant_id}/knowledge/bases` 在校验当前成员后返回 403。企业建库使用 `POST /tenants/{tenant_id}/admin/knowledge/bases` 并检查 `enterprise_kbs:manage`。已有库不迁移或删除，指定维护员的内容维护接口与权限保持不变。
 
 平台管理员可通过 `GET/PUT /api/v1/platform/runtime-settings` 读取和维护跨企业 Native 运行策略；PUT 以 `expected_version` 防止覆盖其他管理员修改，拒绝非平台管理员、非法预算和冲突版本。
+
+运行查询和终态事件需提供受控的失败来源与计数，保留原稳定错误分类；错误说明必须可读且不得含供应商原始异常或凭据。历史记录缺少来源时不得虚构原因。

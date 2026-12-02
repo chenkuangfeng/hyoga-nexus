@@ -73,3 +73,5 @@ IM 渠道接口新增 `personal_binding` 与受约束的 `config` 输入，普�
 ## 全局运行配置 API
 
 `http/runtime_settings.py` 提供平台级 `GET/PUT /api/v1/platform/runtime-settings`，依赖当前 Principal，不接受客户端提供企业或管理员身份。输入为 `defaults: {budgets, behavior}`、`hard_limits` 与 `expected_version`；响应包含版本、完整默认值、硬上限及数字字段元数据。领域校验、权限、事务和审计均由 `nexus_platform.runs.global_settings` 管理；非平台管理员返回 403，版本冲突返回 409，参数不合法返回现有参数错误响应。
+
+RunView 追加 `error_details`（受控原因及计数）；终态事件携带同一详情和平台生成的可读 `error_message`。稳定错误码保持兼容，原始供应商错误体不通过接口返回。部署时运行新的 Alembic 迁移升级 `runs.error_details`，已有记录默认 `{}`。

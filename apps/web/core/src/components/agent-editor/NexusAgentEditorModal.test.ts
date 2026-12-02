@@ -1,3 +1,4 @@
+import * as runtimeUnits from '@nexus-web/core/utils/runtimeBudgetUnits'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fixture, flush } from '../../test-utils/vueFixture'
@@ -16,6 +17,7 @@ function setup(t: Parameters<typeof fixture>[0], options: {personal?:boolean; de
  const settings={providers:[{id:'provider',scope:'tenant',name:'Models',models:[{id:'model',version_id:'m',name:'Chat',model_type:'chat',options:{}}]}],defaults:{tenant:{chat:'m'}},can_manage_tenant:true}
  const write=async(kind:string)=>{calls.push(kind);if(options.deferred)return new Promise(resolve=>{finish=resolve});return {...agent}}
  const deps={
+  '@nexus-web/core/utils/runtimeBudgetUnits': runtimeUnits,
   '@nexus-web/core/directives/numberInputLabel':{vNumberInputLabel:{}},
   '@nexus-web/core/api/nexus-memory':{getCaptureSettings:async()=>null},
   'vue-i18n':{useI18n:()=>({t:(key:string)=>key,te:()=>false})},

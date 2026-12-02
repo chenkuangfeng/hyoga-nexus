@@ -8,6 +8,7 @@ import asyncio
 import time
 from dataclasses import replace
 from typing import Sequence
+from nexus_core.runtime.errors import budget_fault
 from nexus_core.native import HookContext, NativePolicy
 from nexus_core.runtime import (
     LifecycleEvent, ModelMessage, RunContext, RunRequest, RuntimeCapabilities, RuntimeFault,
@@ -73,7 +74,7 @@ class AttemptCounter:
 
     async def begin_attempt(self) -> None:
         if self.progress.model_attempts >= self.limit:
-            raise RuntimeFault('budget_exhausted')
+            raise budget_fault('max_model_attempts', self.progress.model_attempts, self.limit)
         self.progress.model_attempts += 1
         await self.store.emit('model.attempt', {'attempt': self.progress.model_attempts, 'turn': self.progress.turns})
 
@@ -171,8 +172,9 @@ class RunOrchestrator:
             if message is not None:
                 history.append(replace(message, source_id=str(identifier)) if identifier else message)
             return identifier
+        run_deadline = asyncio.timeout(max(0.001, budget.max_seconds - previous_seconds))
         try:
-            async with asyncio.timeout(max(0.001, budget.max_seconds - previous_seconds)):
+            async with run_deadline:
                 # Tool definitions are fixed for the Run (P4). Execution-time authorization still
                 # runs per call, so a revoked tool is refused even if it is still listed here.
                 definitions = await self.tools.definitions()
@@ -199,8 +201,10 @@ class RunOrchestrator:
                         return resumed
                 while progress.turns < budget.max_rounds:
                     token.check()
-                    if (budget.max_tokens > 0 and progress.tokens >= budget.max_tokens) or progress.errors >= budget.max_errors:
-                        raise RuntimeFault('budget_exhausted')
+                    if budget.max_tokens > 0 and progress.tokens >= budget.max_tokens:
+                        raise budget_fault('max_tokens', progress.tokens, budget.max_tokens)
+                    if progress.errors >= budget.max_errors:
+                        raise budget_fault('max_errors', progress.errors, budget.max_errors)
                     # Steer is optional for standalone stores; production persists before returning it.
                     if hasattr(self.store, 'drain_steer'):
                         for message in await self.store.drain_steer():
@@ -241,7 +245,7 @@ class RunOrchestrator:
                         output_reserve = min(budget.max_output_tokens, max(256, remaining_total // 8))
                         input_allowance = remaining_total - output_reserve
                         if input_allowance <= 0:
-                            raise RuntimeFault('budget_exhausted')
+                            raise budget_fault('request_tokens', output_reserve, max(0, remaining_total))
                         fit_failure = 'budget_exhausted'
                     else:
                         # With no cumulative cap, keep the independent model context ceiling.
@@ -294,7 +298,7 @@ class RunOrchestrator:
                                 output_reserve = min(budget.max_output_tokens, max(256, remaining_total // 8))
                                 input_allowance = remaining_total - output_reserve
                                 if input_allowance <= 0:
-                                    raise RuntimeFault('budget_exhausted')
+                                    raise budget_fault('request_tokens', output_reserve, max(0, remaining_total))
                                 fit_failure = 'budget_exhausted'
                             else:
                                 remaining_total = None
@@ -313,7 +317,7 @@ class RunOrchestrator:
                             if remaining_total is not None:
                                 remaining = remaining_total - retry_estimate
                                 if remaining <= 0:
-                                    raise RuntimeFault('budget_exhausted')
+                                    raise budget_fault('request_tokens', retry_estimate + 1, max(0, remaining_total))
                             else:
                                 remaining = budget.max_output_tokens
                             await self.store.emit('model.recovery', {'turn': turn,
@@ -353,7 +357,7 @@ class RunOrchestrator:
                         'usage': response.usage})
                     if budget.max_tokens > 0 and progress.tokens > budget.max_tokens:
                         await self.store.emit(*completed)
-                        raise RuntimeFault('budget_exhausted')
+                        raise budget_fault('max_tokens', progress.tokens, budget.max_tokens)
                     working.record(response.text)
                     # The completion event and the assistant message are adjacent writes (P7).
                     # `message.completed` carries the turn's whole text as a stored event: streamed `message.delta`
@@ -413,13 +417,21 @@ class RunOrchestrator:
                             history.extend(corrections); terminal = False
                     if terminal:
                         return outcome
-                raise RuntimeFault('budget_exhausted')
+                raise budget_fault('max_rounds', progress.turns, budget.max_rounds)
         except RuntimeFault as exc:
             if exc.code == 'budget_exhausted':
-                await self.store.emit('budget.exhausted', {'turns': progress.turns, 'tokens': progress.tokens})
-            return RuntimeOutcome('cancelled' if exc.code == 'cancelled' else 'interrupted' if exc.code == 'interrupted' else 'failed', exc.code)
+                await self.store.emit('budget.exhausted', {'turns': progress.turns, 'tokens': progress.tokens,
+                    'errors': progress.errors, 'model_attempts': progress.model_attempts, **exc.details})
+            return RuntimeOutcome('cancelled' if exc.code == 'cancelled' else 'interrupted' if exc.code == 'interrupted' else 'failed', exc.code, error_details=exc.details)
         except TimeoutError:
-            return RuntimeOutcome('failed', 'budget_exhausted')
+            if not run_deadline.expired():
+                # A nested operation timed out; do not invent exhaustion of the Run duration.
+                return RuntimeOutcome('failed', 'runtime_timeout')
+            # This outer timeout bounds total active execution, distinct from one model request.
+            details = {'reason': 'max_seconds', 'used': previous_seconds + time.monotonic() - started,
+                       'limit': budget.max_seconds}
+            await self.store.emit('budget.exhausted', {'turns': progress.turns, 'tokens': progress.tokens, **details})
+            return RuntimeOutcome('failed', 'budget_exhausted', error_details=details)
         finally:
             progress.active_seconds = previous_seconds + time.monotonic() - started
             try:

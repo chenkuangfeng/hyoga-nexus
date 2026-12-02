@@ -1,4 +1,5 @@
 """Resume a suspended tool batch without repeating any already completed invocation."""
+from nexus_core.runtime.errors import budget_fault
 from dataclasses import asdict
 import json
 from nexus_core.runtime import ModelMessage, RuntimeFault, RuntimeOutcome, ToolCall, ToolDisposition
@@ -32,5 +33,5 @@ async def resume_tools(state, gateway, token, definitions, hook, turn, append, *
         if result.continuation:
             await append(ModelMessage('user', result.continuation))
         if progress.errors >= budget.max_errors:
-            raise RuntimeFault('budget_exhausted')
+            raise budget_fault('max_errors', progress.errors, budget.max_errors)
     return None

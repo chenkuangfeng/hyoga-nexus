@@ -211,6 +211,7 @@ class RunView(BaseModel):
     attempt: int
     error_code: str | None
     error_message: str | None
+    error_details: dict[str, str | int | float] = Field(default_factory=dict)
     created_at: datetime
     started_at: datetime | None
     ended_at: datetime | None

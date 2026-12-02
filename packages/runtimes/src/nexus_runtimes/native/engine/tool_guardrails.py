@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 #: Signatures kept for cycle detection, and the result prefix that enters a signature.
 HISTORY_LIMIT = 64
@@ -33,6 +33,7 @@ class GuardDecision:
     """`notice` is a continuation for the model; `stop` is the RuntimeFault code that ends the Run."""
     notice: str | None = None
     stop: str | None = None
+    details: dict[str, str | int] = field(default_factory=dict)
 
 
 def signature(name: str, arguments: str, result: str) -> str:
@@ -71,10 +72,10 @@ class ToolLoopGuard:
 
         repeats = max(self._streak(history), self._cycle_laps(history))
         if self.stop_at and repeats >= self.stop_at:
-            return GuardDecision(stop='tool_loop_detected')
+            return GuardDecision(stop='tool_loop_detected', details={'reason': 'tool_repeats', 'used': repeats, 'limit': self.stop_at})
         failed_count = failures.get(name, 0)
         if failed and self.failure_stop_at and failed_count >= self.failure_stop_at:
-            return GuardDecision(stop='tool_loop_detected')
+            return GuardDecision(stop='tool_loop_detected', details={'reason': 'tool_failures', 'used': failed_count, 'limit': self.failure_stop_at})
         if self.warn_at and repeats in (self.warn_at, self.warn_at + 2):
             return GuardDecision(notice=(
                 f'[提醒] 工具 {name} 已经以相同参数被调用 {repeats} 次并得到相同结果，继续重复不会有新进展。'

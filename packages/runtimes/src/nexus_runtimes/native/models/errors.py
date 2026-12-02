@@ -20,8 +20,8 @@ class ModelFault(RuntimeFault):
     output_started survives buffering wrappers. retry_after is a vendor minimum wait;
     recovery_blocked prevents an outer retry layer bypassing an excessive wait.
     """
-    def __init__(self, code, *, retry_after=None, output_started=False, recovery_blocked=False):
-        super().__init__(code)
+    def __init__(self, code, *, retry_after=None, output_started=False, recovery_blocked=False, details=None):
+        super().__init__(code, details=details)
         self.retry_after = retry_after
         self.output_started = output_started
         self.recovery_blocked = recovery_blocked
@@ -88,7 +88,7 @@ def mark_output(exc, started):
     if isinstance(exc, ModelFault):
         exc.output_started |= started
         return exc
-    return ModelFault(exc.code, output_started=started)
+    return ModelFault(exc.code, output_started=started, details=exc.details)
 
 
 class _ErrorStream(httpx.AsyncByteStream):

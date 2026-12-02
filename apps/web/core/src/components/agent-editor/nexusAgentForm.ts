@@ -211,7 +211,7 @@ export function formForNewAgent(defaults: NativeDefaults | null, modelId: string
     max_run_tokens: numberOr(budgets.max_tokens, 0),
     context_window_k: 0,
     follow_global_runtime: true,
-    max_run_seconds: numberOr(budgets.max_seconds, 120),
+    max_run_seconds: numberOr(budgets.max_seconds, 600),
     max_tool_errors: numberOr(budgets.max_errors, 4),
     max_model_attempts: numberOr(budgets.max_model_attempts, 0),
     model_retries: numberOr(defaults?.settings.behavior.model_retries, 2),

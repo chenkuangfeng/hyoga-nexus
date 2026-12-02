@@ -117,7 +117,9 @@ export interface AgentEventStreamOptions {
   /** Arguments of pending approvals by approval id, from `GET .../approvals`. */
   approvalArgs?: ReadonlyMap<string, Record<string, unknown>>
   /** Text shown as the answer of a failed or interrupted Run, from its error code (may be empty). */
-  failureMessage?: (errorCode: string) => string
+  failureMessage?: (errorCode: string, details?: unknown) => string
+  failureCode?: string | null
+  failureDetails?: unknown
 }
 
 /** 运行结束时的状态；只有 cancelled 会追加 stop 事件。 */
@@ -304,9 +306,9 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
   if (runStatus === 'cancelled') stream.push({ type: 'stop' })
   if ((runStatus === 'failed' || runStatus === 'interrupted') && options.failureMessage) {
     const terminal = [...events].reverse().find(e => e.event_type === `run.${runStatus}`)
-    const code = typeof terminal?.payload.error_code === 'string' ? terminal.payload.error_code : ''
+    const code = typeof terminal?.payload.error_code === 'string' ? terminal.payload.error_code : options.failureCode ?? (runStatus === 'interrupted' ? 'interrupted' : '')
     const runId = terminal?.run_id ?? events[events.length - 1]?.run_id ?? 'run'
-    stream.push({ type: 'answer', id: `answer-${runId}-failure`, turn: -1, content: options.failureMessage(code), done: true })
+    stream.push({ type: 'answer', id: `answer-${runId}-failure`, turn: -1, content: options.failureMessage(code, terminal?.payload.error_details ?? options.failureDetails), done: true })
   }
   return stream
 }

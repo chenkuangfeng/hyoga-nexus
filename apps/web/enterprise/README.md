@@ -246,3 +246,5 @@
 界面参照 WeKnora `frontend/src/views/system/SystemSettings.vue` 的分组设置行，复用已有 TDesign 和设置样式；为统一校验默认值与硬上限，采用显式保存、保存中禁用、字段错误及版本冲突提示。界面翻译提供中文与英文，其余语言使用英文。
 
 部署管理员可使用已有命令 `uv run python -m nexus_api.cli set-platform-admin --username <用户名>` 授予平台管理员身份；这与企业 owner/admin 角色独立。部署新版本前执行 `uv run alembic -c alembic.ini upgrade head`，并重启 API / worker；前端需重新构建部署。修改全局策略本身无需重启。
+
+Run 活跃执行时长以分钟配置，未显式设置时默认 10 分钟，包含模型等待、重试和工具执行，不包含等待用户输入或审批。内部/API 仍保存秒：10 分钟保存为 600 秒，旧的显式 120 秒显示为 2 分钟并保留。其余超时/重试间隔仍按各字段标注的秒配置。字段下方说明计数方式、0/空值含义及关联约束。

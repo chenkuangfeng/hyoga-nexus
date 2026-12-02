@@ -158,6 +158,7 @@ import { useNativeRun } from '@/composables/useNativeRun'
 import { provideNexusChatActions } from '@/composables/nexusChatActions'
 import { archiveMemoryEntry, listPendingDraftIds, reviewMemoryDraft } from '@nexus-web/core/api/nexus-memory'
 import { providePromptDock } from '@/composables/usePromptDock'
+import { describeRunFailure } from '@nexus-web/core/utils/runFailure'
 import { canSteer, failureCode, isActive, isTerminal } from '@/views/native/nativeRunState'
 import InputField from '@/components/Input-field.vue'
 import MessageTimestamp from '@/components/chat/MessageTimestamp.vue'
@@ -260,7 +261,7 @@ const rows = computed<ChatRow[]>(() => {
     id: current.id,
     status: current.status,
     events: native.state.value.events,
-    options: { approvalArgs: approvalArgs.value },
+    options: { approvalArgs: approvalArgs.value, failureCode: current.error_code ?? current.status, failureDetails: current.error_details },
   } : null
   return buildChatRows(messages.value, eventsByRun.value, pendingUsers.value, live, { failureMessage })
 })
@@ -278,8 +279,8 @@ const agentOptions = computed(() => agents.value.map(agent => ({
 
 const isReplying = computed(() => isActive(run.value))
 /** WeKnora shows a run-level error as the answer text; the code identifies the cause. */
-function failureMessage(code: string): string {
-  return code ? t('nativeRuns.failure', { code }) : t('chat.processError')
+function failureMessage(code: string, details?: unknown): string {
+  return describeRunFailure(code, details, t)
 }
 /** WeKnora showGlobalTypingIndicator: submitted, nothing streamed yet. */
 const showGlobalWait = computed(() => isActive(run.value) && native.state.value.events.length === 0)
@@ -671,7 +672,7 @@ watch(() => run.value?.status, (status, previous) => {
   if (status === 'waiting_approval') void loadApprovals()
   if (previous && (status === 'failed' || status === 'interrupted')) {
     // WeKnora reportError: a toast next to the error text in the answer.
-    MessagePlugin.error(failureMessage(failureCode(run.value) ?? ''))
+    MessagePlugin.error(failureMessage(failureCode(run.value) ?? run.value?.status ?? '', run.value?.error_details))
   }
   if (previous && isTerminal(run.value)) {
     settleRun().catch(() => { /* keep current rows and pending inputs */ })

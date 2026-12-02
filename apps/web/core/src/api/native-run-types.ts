@@ -17,6 +17,8 @@ export type RunStatus = (typeof RUN_STATUSES)[number]
 
 export const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled', 'interrupted'])
 
+/** Safe, version-tolerant diagnostics. Provider messages are deliberately not part of this shape. */
+export interface RunFailureDetails { reason?: string; used?: number; limit?: number }
 export interface RunView {
   id: string
   tenant_id: string
@@ -26,6 +28,7 @@ export interface RunView {
   attempt: number
   error_code: string | null
   error_message: string | null
+  error_details?: RunFailureDetails
   created_at: string
   started_at: string | null
   ended_at: string | null
@@ -152,6 +155,15 @@ function isInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value)
 }
 
+/** Reject malformed diagnostics while accepting old runs without the new field. */
+export function isRunFailureDetails(value: unknown): value is RunFailureDetails {
+  if (!isRecord(value) || (value.reason !== undefined && typeof value.reason !== 'string')) return false
+  return ['used', 'limit'].every(key => {
+    const count = value[key]
+    return count === undefined || (typeof count === 'number' && Number.isFinite(count) && count >= 0)
+  })
+}
+
 /** True when `value` has the RunView shape the workbench relies on. */
 export function isRunView(value: unknown): value is RunView {
   return isRecord(value)
@@ -160,6 +172,7 @@ export function isRunView(value: unknown): value is RunView {
     && (RUN_STATUSES as readonly string[]).includes(value.status as string)
     && isInteger(value.attempt)
     && isNullableString(value.error_code) && isNullableString(value.error_message)
+    && (value.error_details === undefined || isRunFailureDetails(value.error_details))
     && isString(value.created_at)
     && isNullableString(value.started_at) && isNullableString(value.ended_at)
     && (value.queue_position === null || isInteger(value.queue_position))

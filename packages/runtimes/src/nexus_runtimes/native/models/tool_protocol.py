@@ -77,8 +77,10 @@ class TextToolModel:
                         if reason:
                             raise RuntimeFault('model_stream_invalid')
                         reason = chunk.finish_reason
-                    if len(text) > request.max_output_tokens * 8 or len(native) > 32:
-                        raise RuntimeFault('budget_exhausted')
+                    if len(text) > request.max_output_tokens * 8:
+                        raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': len(text), 'limit': request.max_output_tokens * 8})
+                    if len(native) > 32:
+                        raise RuntimeFault('budget_exhausted', details={'reason': 'model_tool_calls', 'used': len(native), 'limit': 32})
             if reason not in ('stop', 'tool_calls', 'length', 'max_tokens', 'content_filter'):
                 raise RuntimeFault('model_stream_invalid')
         except RuntimeFault as exc:

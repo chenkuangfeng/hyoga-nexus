@@ -8,6 +8,7 @@ purpose: its outcome rules differ, and merging them would change observable beha
 from __future__ import annotations
 
 import json
+from nexus_core.runtime.errors import budget_fault
 from dataclasses import asdict, dataclass, field
 
 from nexus_core.runtime import ModelMessage, RuntimeFault, RuntimeOutcome, ToolDisposition
@@ -82,9 +83,9 @@ class ToolDispatcher:
                 decision = guard.observe(call.name, call.arguments, result.data, failed=bool(result.error_code),
                                          side_effects=side_effects.get(call.name, True))
                 if decision.stop:
-                    raise RuntimeFault(decision.stop)
+                    raise RuntimeFault(decision.stop, details=decision.details)
                 if decision.notice:
                     continuations.append(decision.notice)
             if progress.errors >= budget.max_errors:
-                raise RuntimeFault('budget_exhausted')
+                raise budget_fault('max_errors', progress.errors, budget.max_errors)
         return DispatchResult(terminal=False, continuations=continuations)

@@ -1,5 +1,5 @@
 """Run write models, independent of ORM identity and transaction infrastructure."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -29,6 +29,7 @@ class Run:
     error_message: str | None = None
     started_at: datetime | None = None
     ended_at: datetime | None = None
+    error_details: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

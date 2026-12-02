@@ -220,8 +220,8 @@
           </div>
           <template v-if="!form.follow_global_runtime">
             <div v-for="field in explicitRuntimeFields" :key="field.key" class="setting-row">
-              <div class="setting-info"><label :for="`agent-${field.key}`">{{ $t(`runtimeSettings.fields.${field.label}`) }}</label></div>
-              <div class="setting-control"><t-input-number :value="form[field.key] ?? undefined" @change="setExplicitRuntime(field.key, $event)" :min="field.min" :max="field.max" :decimal-places="0" clearable :placeholder="$t('runtimeSettings.inheritValue')"
+              <div class="setting-info"><label :for="`agent-${field.key}`">{{ $t(`runtimeSettings.fields.${field.label}`) }}</label><p class="desc">{{ $t(`runtimeSettings.help.${field.label}`) }}</p></div>
+              <div class="setting-control"><t-input-number :value="runtimeDisplayValue(field.label, form[field.key])" @change="setExplicitRuntime(field.key, $event)" :min="runtimeDisplayValue(field.label, field.min)" :max="runtimeDisplayValue(field.label, field.max)" :decimal-places="field.label === 'max_seconds' ? 2 : 0" clearable :placeholder="$t('runtimeSettings.inheritValue')"
                 v-number-input-label="{ id: `agent-${field.key}`, label: $t(`runtimeSettings.fields.${field.label}`) }" /></div>
             </div>
           </template>
@@ -613,6 +613,7 @@ import {
   type AgentToolCatalog, type AgentToolEntry, type NativeDefaults, type NexusAgent, type TenantSkill,
 } from '@nexus-web/core/api/nexus-agents'
 import { getModelSettings, type ModelSettingsView } from '@nexus-web/core/api/nexus-models'
+import { runtimeDisplayValue, runtimeStoredValue } from '@nexus-web/core/utils/runtimeBudgetUnits'
 import { vNumberInputLabel } from '@nexus-web/core/directives/numberInputLabel'
 import { getCaptureSettings, type CaptureSettings } from '@nexus-web/core/api/nexus-memory'
 import { createEnterpriseAgent, updateEnterpriseAgent, publishEnterpriseAgent, getEnterpriseAgent, listAgentKnowledgeChoices, type AgentKnowledgeChoice } from '@nexus-web/core/api/enterprise-agents'
@@ -645,7 +646,7 @@ const explicitRuntimeFields = [
   { key: 'model_retries', label: 'model_retries', min: 0, max: 5 },
 ] as const
 function setExplicitRuntime(key: (typeof explicitRuntimeFields)[number]['key'], value: unknown): void {
-  form[key] = typeof value === 'number' ? value : null
+  form[key] = runtimeStoredValue(key === 'max_run_seconds' ? 'max_seconds' : key, value) ?? null
 }
 const form = reactive<AgentEditorForm>(formForNewAgent(null, '', []))
 const errors = reactive<Partial<Record<keyof AgentEditorForm, string>>>({})

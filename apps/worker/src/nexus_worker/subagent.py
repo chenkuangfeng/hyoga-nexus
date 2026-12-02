@@ -89,7 +89,7 @@ class SubagentRunner:
             remaining_tokens = max(parent.max_tokens - self.parent_progress.tokens, 0)
             tokens = min(remaining_tokens, max(4000, parent.max_tokens // 3))
             if tokens < 1000:
-                raise RuntimeFault('budget_exhausted')
+                raise RuntimeFault('budget_exhausted', details={'reason': 'request_tokens', 'used': 1000, 'limit': tokens})
         else:
             tokens = 0
         return ExecutionBudget(max_rounds=min(max_rounds or DEFAULT_SUB_ROUNDS, MAX_SUB_ROUNDS, parent.max_rounds),

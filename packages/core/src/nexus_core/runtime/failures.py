@@ -1,0 +1,85 @@
+"""Safe failure diagnostics shared by execution and persistence; never carry exception text."""
+from collections.abc import Mapping
+import math
+
+FAILURE_REASONS = frozenset({
+    'max_seconds', 'max_rounds', 'max_tokens', 'max_errors', 'max_model_attempts',
+    'input_tokens', 'request_tokens', 'tool_repeats', 'tool_failures', 'model_output_chars', 'model_response_bytes', 'model_tool_calls',
+    'model_timeout', 'worker_shutdown', 'worker_lease_lost', 'worker_monitor_failed',
+})
+
+
+def safe_failure_details(value: object) -> dict[str, str | int | float]:
+    """Copy allowlisted reason and non-negative finite counters; discard all free text and unknown keys."""
+    if not isinstance(value, Mapping):
+        return {}
+    result: dict[str, str | int | float] = {}
+    reason = value.get('reason')
+    if isinstance(reason, str) and reason in FAILURE_REASONS:
+        result['reason'] = reason
+    for key in ('used', 'limit'):
+        number = value.get(key)
+        if type(number) not in (int, float):
+            continue
+        try:
+            if math.isfinite(number) and number >= 0:
+                result[key] = number
+        except OverflowError:
+            pass  # Unrepresentable provider counters must not break failure reporting itself.
+    return result
+
+
+ERROR_DESCRIPTIONS = {
+    'budget_exhausted': '运行预算已耗尽，但此记录没有保存具体预算项；请查看运行详情和当时的预算配置。',
+    'interrupted': '运行被中断，但此记录没有保存具体中断来源；请按 Run ID 检查 Worker 日志和租约记录。',
+    'worker_lease_expired': 'Worker 租约已过期，无法确认原执行是否完整结束；请检查 Worker 重启、进程退出和数据库连接记录。',
+    'cancelled': '运行已收到取消请求并停止。',
+    'model_timeout': '等待模型响应超时；请检查模型服务响应速度或调整单次模型调用超时。',
+    'model_authentication_failed': '模型服务拒绝认证；请检查模型凭据是否有效及是否有访问权限。',
+    'model_quota_exhausted': '模型服务的账户额度不足；请检查供应商账户额度。',
+    'model_rate_limited': '模型服务限制了本次请求；请检查供应商限流与请求并发。',
+    'model_provider_unavailable': '模型服务暂时不可用；请检查供应商状态与网络连接。',
+    'model_request_rejected': '模型服务拒绝请求；请检查模型名称、请求参数和供应商支持的功能。',
+    'model_response_failed': '模型服务返回失败响应；请检查供应商状态与模型请求记录。',
+    'model_request_failed': '模型请求失败；请检查网络连接、模型地址及请求记录。',
+    'model_context_exceeded': '请求超过模型上下文窗口，整理后仍无法容纳；请缩小输入或检查模型上下文配置。',
+    'model_stream_invalid': '模型响应流不符合协议；请检查模型供应商协议配置与请求记录。',
+    'model_response_unusable': '模型返回空白或不可用内容，恢复策略未能完成本次运行；请检查模型请求记录。',
+    'model_content_filtered': '模型服务拦截了本次响应；请检查请求内容和供应商内容策略。',
+    'tool_loop_detected': '工具调用重复且没有进展，运行已停止；请检查重复调用及任务指令。',
+    'tool_repeated': '相同工具调用达到重复停止阈值；请检查工具结果和任务指令。',
+    'tool_failure_limit': '同一工具连续失败达到停止阈值；请检查该工具的失败记录。',
+    'runtime_timeout': '执行过程中的内部操作超时，但未触发 Run 活跃时长上限；请按 Run ID 检查 Worker 日志和基础服务连接。',
+    'runtime_error': '运行时发生内部错误；请按 Run ID 检查 Worker 日志。',
+    'runtime_not_configured': '没有可用的运行执行器；请检查 Worker 是否启动及 Runtime 配置。',
+    'runtime_budget_invalid': '运行预算配置无效；请检查智能体与全局运行配置的数值和约束。',
+    'run_authorization_denied': '执行授权检查未通过，运行已停止；请检查账号、企业及资源权限。',
+    'context_changed': '准备期间上下文来源或授权发生变化，无法安全继续；请刷新后重试。',
+}
+
+
+def failure_message(code: str | None, details: object = None) -> str | None:
+    """Generate a public Chinese explanation solely from stable codes and bounded diagnostics."""
+    if not code:
+        return None
+    data = safe_failure_details(details)
+    reason, used, limit = data.get('reason'), data.get('used'), data.get('limit')
+    if reason == 'max_seconds' and isinstance(used, (int, float)) and isinstance(limit, (int, float)):
+        return f'Run 活跃执行时长已耗尽：已用 {used / 60:.2f} 分钟，上限 {limit / 60:g} 分钟。请调整活跃时长预算或缩小任务。'
+    labels = {'max_rounds': '模型回合数', 'max_tokens': 'Run 累计 Token', 'max_errors': '累计工具错误数',
+              'max_model_attempts': '模型请求次数（含重试）', 'input_tokens': '下一次请求的输入 Token',
+              'model_output_chars': '模型输出字符数', 'model_response_bytes': '模型响应字节数',
+              'model_tool_calls': '单次响应工具调用数', 'request_tokens': '下一次模型请求所需 Token',
+              'tool_repeats': '相同工具调用重复次数', 'tool_failures': '同一工具连续失败次数'}
+    if reason in labels and used is not None and limit is not None:
+        return f'{labels[reason]}达到或超过限制：已用/所需 {used:g}，上限/可用 {limit:g}。请检查运行详情及对应预算。'
+    interruptions = {
+        'worker_shutdown': 'Worker 正在关闭，执行已中断；请检查服务重启或停机记录，确认工具结果后重新发起任务。',
+        'worker_lease_lost': 'Worker 已失去本次任务的执行租约，运行被中断；请检查 Worker 心跳、数据库连接和服务重启记录。',
+        'worker_monitor_failed': 'Worker 的心跳或取消状态监测失败，运行被中断；请检查数据库和事件通道连接。',
+    }
+    if reason in interruptions:
+        return interruptions[reason]
+    if reason == 'model_timeout' and limit is not None:
+        return f'单次模型调用超过 {limit:g} 秒；请检查模型服务响应速度或调整模型调用超时。'
+    return ERROR_DESCRIPTIONS.get(code, '运行失败，具体错误分类请查看错误码和运行详情；可按 Run ID 检查 Worker 日志。')

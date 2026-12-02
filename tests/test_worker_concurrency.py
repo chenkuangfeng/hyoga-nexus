@@ -118,8 +118,9 @@ def test_stopping_the_worker_ends_running_runs_and_returns_promptly(file_databas
     runs = [stack(file_database)[3] for _ in range(2)]
     elapsed = drive(file_database, runs, lambda _: SlowModel(30.0), max_runs=2, until=None, stop_after=1.5)
     assert elapsed < 15
-    # Stopping ends a Run the way it always has: through its cancellation token, so it is recorded as cancelled.
-    assert all(run_row(file_database, r.id).status == "cancelled" for r in runs)
+    # Service shutdown is an interruption, distinguishable from an explicit user cancellation.
+    assert all(run_row(file_database, r.id).status == "interrupted" for r in runs)
+    assert all(run_row(file_database, r.id).error_details == {"reason": "worker_shutdown"} for r in runs)
 
 
 def test_database_calls_do_not_stall_the_loop(file_database):

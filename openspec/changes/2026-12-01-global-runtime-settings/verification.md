@@ -25,8 +25,18 @@
 
 ## 环境与未通过门禁
 
-后续补充的平台管理员无企业角色用例已能通过全局页面可见性的断言；导航拒绝步骤及再次运行时，Chromium 被系统 OOM 终止/创建页面超时，尚须在资源空闲时完整复跑。同一工作区另有独立任务运行构建与测试，未终止其进程。
+平台管理员无企业角色用例已在本轮完整复跑通过：全局页面可用，其他企业管理页面拒绝访问。管理端全局配置三个浏览器用例均通过。
 
 当前机器约 1.9GB RAM。完整 `corepack pnpm type-check` 在工作台工程被 SIGKILL（137）；降低 Node 堆上限后报 JavaScript heap out of memory。完整 `corepack pnpm build` 在工作台渲染 chunk 阶段被系统 OOM 终止；640MB 堆上限则报 Node 堆不足。已按串行方式重试，未将失败当作通过。
 
 本地开发数据库仍处于较早的迁移版本，本次未对其执行跨多条历史迁移的升级；空库升级和迁移回环在临时数据库验证。正式使用需升级数据库、重启后端并部署新前端。
+
+## 分钟配置与失败诊断补充验证
+
+- 后端定向回归 253 项通过：`uv run --locked pytest tests/test_run_failure_details.py tests/test_native_behaviour.py tests/test_global_runtime_settings.py tests/test_platform_migrations.py tests/test_worker_concurrency.py tests/test_run_transactions.py tests/test_model_terminals.py -q`。覆盖预算来源与计数、结构化字段清洗、持久化/API/事件、迁移回环、Worker 关闭及取消区分、内部提前超时不会误判 Run 预算耗尽、模型提前超时不伪造等待时间、日志不回显原始异常。
+- 前端专项 44 项通过：分钟转换、配置编辑、实时及历史失败展示、无助手输出的早期失败、旧记录回退、隐私保护和输入状态。修改后的历史消息专项 10 项再次通过。
+- pure helpers/API 严格 TypeScript 检查通过；针对本次修改的 core、enterprise、workspace Vue/TS 工程使用临时配置分别严格检查通过。临时配置及声明缓存位于忽略目录，不加入提交；此结果不替代完整工程门禁。
+- 管理端全局配置三个 Playwright 用例通过：历史 120 秒显示 2 分钟、编辑 10 分钟保存 600 秒、硬上限 15 分钟保存 900 秒、权限及多宽度布局。
+- 工作台新增三种失败展示浏览器用例：活跃时长耗尽、Worker 停止和旧预算记录。部分运行已通过原因文本及私密异常不显示的断言，但完整执行时 Chromium OOM；低内存参数重试也发生页面崩溃，因此三个用例不记为通过。
+- 本轮标准完整生产构建在工作台渲染 chunk 阶段 SIGKILL（137），关闭压缩并降低内存后的重试仍失败；完整类型检查的共享 core 步骤也受内存竞争被终止。保留任务 6、10 未完成，不归档变更。
+- 新增 `96ea04c3fb52` 迁移保存 `error_details`；旧记录缺少计数时明确提示未记录原因，不反推具体超限来源。已有显式时长值保持不变，新默认才采用 600 秒。

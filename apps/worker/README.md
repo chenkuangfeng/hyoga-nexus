@@ -43,3 +43,21 @@ uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_
 启动新版本前在仓库根执行 `uv run alembic -c alembic.ini upgrade head`。上下文使用版本化来源账本；旧记忆/技能快照会按当前权限重建，无法追溯注入来源的旧执行历史保留在存储与审计中，但不直接回放给模型。Run 等待恢复时继续复用已保存的插件资料，并校验工具 schema；来源撤权、删除或禁用会阻止继续发送旧内容。
 
 受信任的应用扩展通过 `ProviderRegistration` 与 worker 的 `context_providers` 组合参数提供具名资料，具体接口与生命周期见 [设计说明](docs/design.md)。提供方实例应无 Run 状态，依赖由输入显式传入，不在实例上保存上一位用户的内容；普通提供方不能提升 system 角色或扩展工具授权。
+
+## 运行失败原因
+
+运行记录同时提供稳定的 `error_code`、受控的 `error_details` 和平台生成的 `error_message`；聊天中的实时提示与历史回放按这些分类解释失败，不回显供应商原始异常。
+
+| 原因 | 排查重点 |
+| --- | --- |
+| `max_seconds` | 总活跃时长，含模型等待、重试与工具执行，不含等待用户/审批；界面按分钟显示，默认 10 分钟 |
+| `max_rounds` / `max_model_attempts` | 模型回合与真实请求次数分别计数；同一回合可调用多个工具，传输重试计入请求次数 |
+| `max_tokens` / `input_tokens` / `request_tokens` | 区分累计 Token 达上限、下一次输入放不下和剩余额度不足，不凭累计数字猜测 |
+| `max_errors` / `tool_repeats` / `tool_failures` | 区分累计工具错误、相同调用反复无进展与同一工具连续失败 |
+| `worker_shutdown` | Worker 关闭或服务重启导致中断，区别于用户主动取消 |
+| `worker_lease_lost` / `worker_monitor_failed` | 检查任务租约、心跳、数据库与事件通道连接 |
+| `model_timeout` / `runtime_timeout` | 模型超时与内部操作超时；只有对应 Run 截止器到期才报告总活跃时长耗尽 |
+
+例如预算为 600 秒、实际用了 603 秒时，界面显示“Run 活跃执行时长已耗尽：已用 10.05 分钟，上限 10 分钟”，并保留错误码 `budget_exhausted`。旧记录没有具体来源时明确说明未记录，不事后改写。未知内部错误日志按 Run ID 记录异常类型及代码位置，不记录原始异常文本或局部变量。
+
+部署前执行 `uv run alembic -c alembic.ini upgrade head` 升级运行诊断字段，随后重启 API / worker 并部署新前端。已有显式时长设置和已提交 Run 的快照继续保留原值。

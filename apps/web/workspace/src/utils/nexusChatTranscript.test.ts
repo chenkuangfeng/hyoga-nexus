@@ -78,3 +78,43 @@ test('knowledge citations of a Run are merged by handle onto its answer row', ()
   assert.ok(answer && answer.role === 'assistant')
   assert.deepEqual(answer.citations.map(item => item.handle), [1, 2])
 })
+
+test('latest failed Run explains its snapshot even when no terminal events were loaded yet', async () => {
+  const { describeRunFailure } = await import('@nexus-web/core/utils/runFailure')
+  const { runtimeFailuresZh } = await import('@nexus-web/core/i18n/runtimeFailureMessages')
+  const t = (key: string, values: Record<string, string | number> = {}) => {
+    const template = key.split('.').slice(1).reduce<unknown>((value, name) => (value as Record<string, unknown>)[name], runtimeFailuresZh)
+    return String(template).replace(/\{(\w+)\}/g, (_, name: string) => String(values[name]))
+  }
+  const failureMessage = (code: string, details?: unknown) => describeRunFailure(code, details, t)
+  const messages = [msg('user', 'check', 'r1'), msg('assistant', 'partial answer', 'r1')]
+  const rows = buildChatRows(messages, new Map(), [], { id: 'r1', status: 'failed', events: [], options: {
+    failureCode: 'budget_exhausted', failureDetails: { reason: 'max_seconds', used: 603, limit: 600 },
+  } }, { failureMessage })
+  const answer = rows.at(-1) as { agentEventStream: Array<{ type: string; content?: string; done?: boolean }> }
+  assert.match(answer.agentEventStream.at(-1)?.content ?? '', /已用 10.05 分钟，上限 10 分钟/)
+  assert.equal(answer.agentEventStream.at(-1)?.done, true)
+})
+
+test('historical interruption uses its own terminal diagnostic rather than a newer Run budget', () => {
+  const messages = [msg('user', 'old', 'old'), msg('assistant', 'old partial', 'old'), msg('user', 'new', 'new')]
+  const events = new Map([['old', [ev('old', 'run.interrupted', { error_code: 'interrupted', error_details: { reason: 'worker_shutdown' } })]]])
+  const rows = buildChatRows(messages, events, [], { id: 'new', status: 'failed', events: [], options: {
+    failureCode: 'budget_exhausted', failureDetails: { reason: 'max_tokens', used: 1000, limit: 1000 },
+  } }, { failureMessage: (_code, details) => String((details as { reason?: string })?.reason) })
+  const old = rows[1] as { agentEventStream: Array<{ content?: string }> }
+  assert.equal(old.agentEventStream.at(-1)?.content, 'worker_shutdown')
+  const recent = rows.at(-1) as { agentEventStream: Array<{ content?: string }> }
+  assert.equal(recent.agentEventStream.at(-1)?.content, 'max_tokens')
+})
+
+test('an earlier Run that failed before any assistant message still gets exactly one failure answer', () => {
+  const messages = [msg('user', 'first instruction', 'early'), msg('user', 'correction', 'early'), msg('system', 'internal note', 'early'),
+    msg('user', 'later instruction', 'later'), msg('assistant', 'later answer', 'later')]
+  const events = new Map([['early', [ev('early', 'run.failed', { error_code: 'model_authentication_failed' })]]])
+  const rows = buildChatRows(messages, events, [], null, { failureMessage: code => `Failure: ${code}` })
+  assert.deepEqual(rows.map(row => row.role), ['user', 'user', 'assistant', 'user', 'assistant'])
+  const failed = rows[2] as { run_id: string; agentEventStream: Array<{ content?: string }> }
+  assert.equal(failed.run_id, 'early')
+  assert.equal(failed.agentEventStream.at(-1)?.content, 'Failure: model_authentication_failed')
+})

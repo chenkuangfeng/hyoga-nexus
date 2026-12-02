@@ -1,6 +1,6 @@
 """Vendor-neutral outcomes contracts; no SDK, database or platform imports."""
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 
@@ -11,3 +11,5 @@ class RuntimeOutcome:
     error_code: str | None = None
     question: str | None = None
     candidates: tuple[str, ...] = ()
+    # Controlled diagnostics only: reason plus used/limit; platform sanitizes before persistence.
+    error_details: dict[str, str | int | float] = field(default_factory=dict)

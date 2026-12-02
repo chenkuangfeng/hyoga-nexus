@@ -77,3 +77,5 @@ ModelRequest.parallel_tool_calls 由现有 parallel_reads 设置控制，默认�
 渐进 tool_call 包装通过网关可选 scheduling_target 返回真实工具的调度声明，不再把所有延迟只读工具一律串行。调度前也检查只读参数是否会要求审批，未知或异常分类退回独占。真实调用仍在执行点复核授权，结果保持模型声明顺序。
 
 Native 的预算抛出点携带受控诊断：`max_seconds` 为总活跃时间，`max_rounds` 为模型回合，`max_tokens` 为累计 Token，`max_errors` 为累计工具错误，`max_model_attempts` 为真实请求尝试；输入拟合和响应保护携带实际所需/已用与上限。总超时同样发出 `budget.exhausted` 事件；模型单次超时保持 `model_timeout` 并携带秒数。模型协议和重试层透传诊断，原始供应商异常仍不越界。重复/连续失败守卫在不改变 `tool_loop_detected` 的前提下区分重复次数与同一工具连续错误次数。
+
+超时分类通过截止器的 `expired()` 确认：Run 截止器未到期时的内部 TimeoutError 归类 `runtime_timeout`，模型提前返回的超时不附加虚构的配置秒数。Worker 停机与监测失败由装配入口记录具体中断来源；无法确认租约状态的执行由既有回收流程处理，不重放有副作用的调用。

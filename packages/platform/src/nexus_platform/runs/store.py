@@ -165,10 +165,10 @@ class DurableRuntimeStore:
         task = db.get(OutboxRecord, self.task_id)
         if (not task or task.completed_at or task.lease_owner != self.worker_id or
                 not task.lease_until or task.lease_until.replace(tzinfo=timezone.utc) <= utc_now()):
-            raise RuntimeFault('interrupted')
+            raise RuntimeFault('interrupted', details={'reason': 'worker_lease_lost'})
         run = db.scalar(select(RunRecord).where(RunRecord.id == self.context.run_id).with_for_update())
         if not run or run.status != 'running' or run.lease_owner != self.worker_id:
-            raise RuntimeFault('interrupted')
+            raise RuntimeFault('interrupted', details={'reason': 'worker_lease_lost'})
         return run
 
     def _context_write_run(self, db: Session) -> RunRecord:
@@ -228,7 +228,7 @@ class DurableRuntimeStore:
             run = self._run(db)
             row = db.get(RunTrajectoryRecord, UUID(record_id))
             if not row or row.run_id != run.id or row.status != 'running':
-                raise RuntimeFault('interrupted')
+                raise RuntimeFault('interrupted', details={'reason': 'worker_lease_lost'})
             row.status = status
             row.response_snapshot = response_snapshot
             row.usage = usage
@@ -400,7 +400,7 @@ class DurableRuntimeStore:
             db = work.session
             task = db.scalar(select(OutboxRecord).where(OutboxRecord.id == self.task_id).with_for_update())
             if not task or task.completed_at or task.lease_owner != self.worker_id:
-                raise RuntimeFault('interrupted')
+                raise RuntimeFault('interrupted', details={'reason': 'worker_lease_lost'})
             run = self._run(db)
             task.lease_until = run.lease_until = now + timedelta(seconds=60)
             self._renew_stream()
@@ -551,7 +551,7 @@ class DurableRuntimeStore:
             previous = db.scalar(select(ToolInvocationRecord).where(
                 ToolInvocationRecord.run_id == run.id, ToolInvocationRecord.operation_id == call.id))
             if previous:
-                raise RuntimeFault('interrupted')
+                raise RuntimeFault('interrupted', details={'reason': 'worker_lease_lost'})
             invocation_id = new_id()
             db.add(ToolInvocationRecord(id=invocation_id, run_id=run.id,
                 resource_binding_id=UUID(binding_id) if binding_id else None,
@@ -591,7 +591,7 @@ class DurableRuntimeStore:
             run = self._run(db)
             row = db.get(ToolInvocationRecord, UUID(invocation_id))
             if not row or row.run_id != run.id or row.status != 'running':
-                raise RuntimeFault('interrupted')
+                raise RuntimeFault('interrupted', details={'reason': 'worker_lease_lost'})
             row.status, row.error_code, row.ended_at = status, error_code, utc_now()
             row.output_summary = {'text': summary[:4000]}
             append_event(db, run.id, 'tool.completed' if status == 'completed' else 'tool.failed',
@@ -611,7 +611,7 @@ class DurableRuntimeStore:
             run = self._run(db)
             invocation = db.get(ToolInvocationRecord, UUID(invocation_id))
             if not invocation or invocation.run_id != run.id or invocation.status != 'running':
-                raise RuntimeFault('interrupted')
+                raise RuntimeFault('interrupted', details={'reason': 'worker_lease_lost'})
             require_membership(db, run.tenant_id, run.principal_id)
             stored = content[:TOOL_OUTPUT_STORE_LIMIT]
             row = ToolOutputRecord(id=new_id(), run_id=run.id, tenant_id=run.tenant_id, invocation_id=invocation.id,

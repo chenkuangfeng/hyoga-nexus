@@ -172,3 +172,14 @@ test('message.completed replaces streamed text of the same turn and closes the a
   assert.deepEqual(stream[0], { ...stream[0], content: '结果如下', done: true })
   assert.deepEqual(stream[1], { ...stream[1], content: '补充', done: false })
 })
+
+test('failed and interrupted history preserve structured diagnostics in their visible explanation', () => {
+  for (const status of ['failed', 'interrupted']) {
+    const details = { reason: status === 'failed' ? 'max_errors' : 'worker_shutdown', used: 4, limit: 4 }
+    let received: unknown
+    const events = [ev(`run.${status}`, { error_code: status === 'failed' ? 'budget_exhausted' : 'interrupted', error_details: details })]
+    const stream = toAgentEventStream(events, status, { failureMessage: (code, info) => { received = info; return `Explained: ${code}` } })
+    assert.deepEqual(received, details)
+    assert.match((stream.at(-1) as { content: string }).content, /Explained:/)
+  }
+})
