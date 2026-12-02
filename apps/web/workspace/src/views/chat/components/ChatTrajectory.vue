@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import type { ConversationMessage, RunTrajectoryRecord } from '@nexus-web/core/api/native-runs'
 import { toolDisplayName } from '@nexus-web/core/utils/toolPresentation'
 import { formatMessageTimestamp } from '@/utils/messageTimestamp'
-import { requestTokens, toolResultDeliveries, type ToolResultDelivery } from '../trajectoryRelations'
+import { requestTokens, toolResultDeliveries, toolCallPresentation } from '../trajectoryRelations'
 
 interface ToolCallSnapshot {
   id: string
@@ -27,8 +27,7 @@ interface Activity {
   toolName?: string
   toolArguments?: string
   toolResult?: string
-  deliveries?: ToolResultDelivery[]
-  origin?: RunTrajectoryRecord
+  resultEstimateTokens?: number
 }
 
 const props = defineProps<{
@@ -41,7 +40,7 @@ const emit = defineEmits<{ retry: [] }>()
 const { t, te } = useI18n()
 const selectedId = ref('')
 const collapsedGroups = ref(new Set<string>())
-const inspectorTab = ref('activity')
+const inspectorTab = ref<'request' | 'response'>('request')
 
 function object(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -98,16 +97,18 @@ const activities = computed<Activity[]>(() => {
       for (const call of calls(record)) {
         const deliveries = toolResultDeliveries(runRecords, record, call.id)
         const result = resultsByCall.get(`${runId}:${call.id}`)
+        const presentation = toolCallPresentation(call.name, call.arguments)
         callActivities.set(call.id, { id: `tool:${runId}:${call.id}`, runId,
           sequence: result?.sequence ?? record.sequence + call.id.length / 1000, turn: record.turn,
-          kind: 'tool', summary: call.name, content: '', createdAt: result?.created_at ?? record.started_at,
+          kind: 'tool', summary: presentation.name, content: '', createdAt: result?.created_at ?? record.started_at,
           status: result ? 'completed' : record.status === 'completed' ? 'running' : record.status,
-          records: [record, ...deliveries.map(delivery => delivery.record)], origin: record, deliveries,
-          toolName: call.name, toolArguments: call.arguments, toolResult: result?.content ?? deliveries[0]?.content })
+          records: [], resultEstimateTokens: deliveries[0]?.estimatedTokens,
+          toolName: presentation.name, toolArguments: presentation.arguments, toolResult: result?.content ?? deliveries[0]?.content })
       }
-      const requestMessages = record.request_snapshot.messages as Array<Record<string, unknown>> | undefined
-      for (const message of requestMessages ?? []) {
-        if (typeof message.content !== 'string') continue
+      const requestMessages: unknown = record.request_snapshot.messages
+      for (const value of Array.isArray(requestMessages) ? requestMessages : []) {
+        const message = object(value)
+        if (!message || typeof message.content !== 'string') continue
         const blocks = message.content.match(/<user_memory\b[^>]*>[\s\S]*?<\/user_memory>/g) ?? []
         for (const block of blocks) {
           const source = /<user_memory\s+kind="resident"/.test(block) ? 'default_context' : 'auto_recall'
@@ -127,7 +128,7 @@ const activities = computed<Activity[]>(() => {
       all.push({ id: `memory:${source}:${runId}`, runId, sequence: runInput ? runInput.sequence + 0.1 : memory.record.sequence - 0.5,
         turn: memory.record.turn, kind: 'memory', memorySource: source,
         summary: `${source === 'default_context' ? t('nexusMemory.defaultContextIncluded') : t('nexusMemory.autoRecallUsed')} · ${t('nexusChat.trajectory.memoryUsedCount', { count })}`,
-        content: memory.blocks.join('\n\n'),
+        content: memory.blocks.map(block => block.replace(/^<user_memory\b[^>]*>/, '').replace(/<\/user_memory>$/, '').trim()).join('\n\n'),
         createdAt: runInput?.created_at ?? memory.record.started_at, status: 'completed',
         // This row describes context provenance. The memory text was included in a model
         // request, but it is not itself a model request; usage belongs to the independent
@@ -176,16 +177,13 @@ watch(activities, items => {
   if (!items.some(item => item.id === selectedId.value)) selectedId.value = ''
 }, { immediate: true })
 const selected = computed(() => activities.value.find(item => item.id === selectedId.value) ?? null)
-const inspectorRecords = computed(() => (selected.value?.records ?? []).slice().sort((a, b) => b.sequence - a.sequence))
-const inspectorTools = computed(() => {
-  const activity = selected.value
-  return activity?.kind === 'tool' ? [activity] : []
-})
-const inspectorTabs = computed(() => [
-  { id: 'activity', label: t('nexusChat.trajectory.details') },
-  ...(inspectorTools.value.length ? [{ id: 'tools', label: `${t('nexusChat.trajectory.toolList')} (${inspectorTools.value.length})` }] : []),
-  ...(inspectorRecords.value.length ? [{ id: 'requests', label: `${t('nexusChat.trajectory.modelRequest')} (${inspectorRecords.value.length})` }] : []),
-])
+const isModelActivity = computed(() => selected.value?.kind === 'request' || selected.value?.kind === 'assistant')
+// Assistant rows retain their own matching request, never the newest request in the Run.
+const inspectorRecord = computed(() => selected.value?.records[0] ?? null)
+const inspectorTabs = computed(() => isModelActivity.value ? [
+  { id: 'request' as const, label: t('nexusChat.trajectory.requestInfo') },
+  { id: 'response' as const, label: t('nexusChat.trajectory.responseInfo') },
+] : [])
 /** Keep keyboard selection and focus together across currently available inspector tabs. */
 function navigateInspector(event: KeyboardEvent): void {
   const tabs = inspectorTabs.value
@@ -225,8 +223,8 @@ function formatTokens(value: number | null | undefined): string {
 }
 function activityTokens(activity: Activity): string | null {
   if (activity.kind === 'tool') {
-    const first = activity.deliveries?.[0]
-    return first ? `${formatTokens(first.estimatedTokens)} ${t('nexusChat.trajectory.resultEstimateShort')}` : null
+    return activity.resultEstimateTokens !== undefined
+      ? `${formatTokens(activity.resultEstimateTokens)} ${t('nexusChat.trajectory.resultEstimateShort')}` : null
   }
   if (activity.kind === 'user' || activity.kind === 'assistant') return null
   if (activity.kind === 'memory') {
@@ -249,19 +247,6 @@ function activityLabel(kind: Activity['kind']): string {
   if (kind === 'memory') return t('nexusChat.trajectory.memoryRecall')
   return t('nexusChat.trajectory.activityTool')
 }
-/** A persisted request is evidence of a send attempt, not proof of model reasoning. */
-function deliveryLabel(activity: Activity): string {
-  const deliveries = activity.deliveries ?? []
-  const completed = deliveries.find(delivery => delivery.record.status === 'completed')
-  if (completed) return t('nexusChat.trajectory.resultCarried', { sequence: completed.record.sequence })
-  const latest = deliveries[deliveries.length - 1]
-  if (latest) return t(latest.record.status === 'running' ? 'nexusChat.trajectory.resultSending' : 'nexusChat.trajectory.resultSendFailed', { sequence: latest.record.sequence })
-  return t(activity.toolResult === undefined ? 'nexusChat.trajectory.resultPending' : 'nexusChat.trajectory.resultNotObserved')
-}
-function requestRelation(record: RunTrajectoryRecord): string {
-  return record.id === selected.value?.origin?.id
-    ? t('nexusChat.trajectory.originRequest') : t('nexusChat.trajectory.resultRequest')
-}
 function displayTool(name: string): string {
   return toolDisplayName(name, key => t(key), te)
 }
@@ -273,12 +258,16 @@ function toggleGroup(id: string): void {
 }
 function selectActivity(activity: Activity): void {
   selectedId.value = activity.id
-  inspectorTab.value = activity.kind === 'tool' ? 'tools' : activity.kind === 'request' ? 'requests' : 'activity'
+  inspectorTab.value = 'request'
 }
 function duration(record: RunTrajectoryRecord): string {
   if (!record.completed_at) return '—'
   const elapsed = Math.max(0, new Date(record.completed_at).getTime() - new Date(record.started_at).getTime())
   return `${new Intl.NumberFormat().format(elapsed)} ${t('nexusChat.trajectory.milliseconds')}`
+}
+/** Format valid tool JSON as data while retaining malformed original arguments for diagnosis. */
+function parseArguments(value: string): unknown {
+  try { return JSON.parse(value) as unknown } catch { return value }
 }
 function details(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
@@ -322,7 +311,7 @@ function details(value: unknown): string {
                   @click="selectActivity(activity)" @keydown.enter.prevent="selectActivity(activity)"
                   @keydown.space.prevent="selectActivity(activity)">
                   <td class="trajectory__kind" :title="activity.turn ? t('nexusChat.trajectory.turn', { turn: activity.turn }) : activity.createdAt"><strong>{{ activityLabel(activity.kind) }}</strong></td>
-                  <td class="trajectory__summary" :title="activity.kind === 'tool' ? `${activity.summary} · ${deliveryLabel(activity)}` : activity.summary"><span>{{ activity.kind === 'tool' && activity.toolName ? displayTool(activity.toolName) : activity.summary }}<template v-if="activity.kind === 'tool'"> · {{ deliveryLabel(activity) }}</template></span></td>
+                  <td class="trajectory__summary" :title="activity.summary"><span>{{ activity.kind === 'tool' && activity.toolName ? displayTool(activity.toolName) : activity.summary }}</span></td>
                   <td class="trajectory__time" :title="activity.createdAt">{{ formatMessageTimestamp(activity.createdAt) || '—' }}</td>
                   <td class="trajectory__tokens" :title="activityTokens(activity) ?? ''"><span v-if="activityTokens(activity)">{{ activityTokens(activity) }}</span></td>
                 </tr>
@@ -331,8 +320,24 @@ function details(value: unknown): string {
           </table>
         </div>
         <aside v-if="selected" class="trajectory__inspector" data-testid="trajectory-inspector">
-          <header><div><h2>{{ activityLabel(selected.kind) }}<template v-if="selected.toolName"> · {{ displayTool(selected.toolName) }}</template></h2><small>{{ selected.turn ? t('nexusChat.trajectory.turn', { turn: selected.turn }) : selected.createdAt }} · {{ selected.status }}</small></div></header>
-          <div class="trajectory__inspector-tabs">
+          <header>
+            <h2>{{ activityLabel(selected.kind) }}<template v-if="selected.toolName"> · {{ displayTool(selected.toolName) }}</template></h2>
+            <small v-if="isModelActivity && inspectorRecord">#{{ inspectorRecord.sequence }} · {{ inspectorRecord.status }}</small>
+          </header>
+          <pre v-if="selected.kind === 'user' || selected.kind === 'memory'" class="trajectory__body" data-testid="trajectory-content">{{ selected.content }}</pre>
+          <section v-else-if="selected.kind === 'tool'" class="trajectory__tool-item">
+            <section class="trajectory__detail-section">
+              <h3>{{ t('nexusChat.trajectory.toolCallContent') }}</h3>
+              <pre v-if="selected.toolArguments !== undefined" data-testid="trajectory-tool-call">{{ details({ name: selected.toolName, arguments: parseArguments(selected.toolArguments) }) }}</pre>
+              <p v-else class="trajectory__empty">—</p>
+            </section>
+            <section class="trajectory__detail-section">
+              <h3>{{ t('nexusChat.trajectory.toolResult') }}</h3>
+              <pre v-if="selected.toolResult !== undefined" data-testid="trajectory-tool-result">{{ selected.toolResult }}</pre>
+              <p v-else class="trajectory__pending" role="status">{{ t('nexusChat.trajectory.resultPending') }}</p>
+            </section>
+          </section>
+          <div v-else-if="isModelActivity" class="trajectory__inspector-tabs">
             <nav class="trajectory__inspector-nav" role="tablist" :aria-label="t('nexusChat.trajectory.details')" @keydown="navigateInspector">
               <t-button v-for="tab in inspectorTabs" :key="tab.id" role="tab" variant="text"
                 :id="`trajectory-inspector-tab-${tab.id}`" :data-inspector-tab="tab.id"
@@ -340,46 +345,22 @@ function details(value: unknown): string {
                 :aria-controls="`trajectory-inspector-panel-${tab.id}`" :tabindex="inspectorTab === tab.id ? 0 : -1"
                 @click="inspectorTab = tab.id">{{ tab.label }}</t-button>
             </nav>
-            <section v-if="inspectorTab === 'activity'" id="trajectory-inspector-panel-activity" role="tabpanel" aria-labelledby="trajectory-inspector-tab-activity">
-              <section class="trajectory__detail-section"><h3>{{ activityLabel(selected.kind) }}</h3><pre>{{ selected.content || selected.summary }}</pre></section>
+            <section v-if="inspectorTab === 'request'" id="trajectory-inspector-panel-request" role="tabpanel" aria-labelledby="trajectory-inspector-tab-request">
+              <template v-if="inspectorRecord">
+                <div class="trajectory__metrics">
+                  <div><span>{{ t('nexusChat.trajectory.inputEstimate') }}</span><strong>{{ formatTokens(inspectorRecord.input_estimate_tokens) }}</strong></div>
+                  <div><span>{{ t('nexusChat.trajectory.actualUsage') }}</span><strong>{{ formatTokens(inspectorRecord.usage.input) }} / {{ formatTokens(inspectorRecord.usage.output) }}</strong></div>
+                  <div><span>{{ t('nexusChat.trajectory.actualTotal') }}</span><strong>{{ formatTokens(requestTokens(inspectorRecord)) }}</strong></div>
+                  <div><span>{{ t('nexusChat.trajectory.cacheHits') }}</span><strong>{{ formatTokens(inspectorRecord.usage.cache_read) }}</strong></div>
+                  <div><span>{{ t('nexusChat.trajectory.duration') }}</span><strong>{{ duration(inspectorRecord) }}</strong></div>
+                </div>
+                <pre data-testid="trajectory-request">{{ details(inspectorRecord.request_snapshot) }}</pre>
+              </template>
+              <p v-else class="trajectory__empty">{{ t('nexusChat.trajectory.requestUnavailable') }}</p>
             </section>
-            <section v-if="inspectorTab === 'tools' && inspectorTools.length" id="trajectory-inspector-panel-tools" role="tabpanel" aria-labelledby="trajectory-inspector-tab-tools">
-              <section v-for="activity in inspectorTools" :key="activity.id" class="trajectory__detail-section trajectory__tool-item">
-                <h3>{{ displayTool(activity.toolName ?? activity.summary) }}</h3>
-                <p class="trajectory__delivery" role="status">{{ deliveryLabel(activity) }}</p>
-                <p v-if="activity.origin">{{ t('nexusChat.trajectory.originRequest') }} #{{ activity.origin.sequence }}</p>
-                <p>{{ t('nexusChat.trajectory.toolUsageHint') }}</p>
-                <section v-for="delivery in activity.deliveries" :key="delivery.record.id" class="trajectory__snapshot">
-                  <h4>{{ t('nexusChat.trajectory.resultRequest') }} #{{ delivery.record.sequence }} · {{ delivery.record.status }}</h4>
-                  <p>{{ t('nexusChat.trajectory.resultEstimate') }}: {{ formatTokens(delivery.estimatedTokens) }}</p>
-                  <pre>{{ delivery.content }}</pre>
-                </section>
-                <div v-if="activity.toolArguments !== undefined"><strong>{{ t('nexusChat.trajectory.toolArguments') }}</strong><pre>{{ activity.toolArguments }}</pre></div>
-                <div v-if="activity.toolResult !== undefined"><strong>{{ t('nexusChat.trajectory.toolResult') }}</strong><pre>{{ activity.toolResult }}</pre></div>
-                <p v-if="activity.toolResult === undefined" class="trajectory__pending">{{ activity.status }}</p>
-              </section>
-              <p v-if="inspectorTools.length === 0" class="trajectory__empty">—</p>
-            </section>
-            <section v-if="inspectorTab === 'requests' && inspectorRecords.length" id="trajectory-inspector-panel-requests" role="tabpanel" aria-labelledby="trajectory-inspector-tab-requests">
-              <section v-for="record in inspectorRecords" :key="record.id" class="trajectory__detail-section trajectory__request-item" :data-request-sequence="record.sequence">
-              <h3>{{ t('nexusChat.trajectory.modelRequest') }} #{{ record.sequence }} · {{ record.status }}</h3>
-              <p v-if="selected.kind === 'tool'">{{ requestRelation(record) }}</p>
-              <p>{{ t('nexusChat.trajectory.requestUsageHint') }}</p>
-              <div class="trajectory__metrics">
-                <div><span>{{ t('nexusChat.trajectory.inputEstimate') }}</span><strong>{{ formatTokens(record.input_estimate_tokens) }}</strong></div>
-                <div><span>{{ t('nexusChat.trajectory.actualUsage') }}</span><strong>{{ formatTokens(record.usage.input) }} / {{ formatTokens(record.usage.output) }}</strong></div>
-                <div><span>{{ t('nexusChat.trajectory.cacheHits') }}</span><strong>{{ formatTokens(record.usage.cache_read) }}</strong></div>
-                <div><span>{{ t('nexusChat.trajectory.runTotal') }}</span><strong>{{ formatTokens(record.run_total_tokens) }}</strong></div>
-                <div><span>{{ t('nexusChat.trajectory.duration') }}</span><strong>{{ duration(record) }}</strong></div>
-              </div>
-              <section class="trajectory__snapshot"><h4>{{ t('nexusChat.trajectory.request') }}</h4>
-                <section v-for="(message, index) in (record.request_snapshot.messages as Record<string, unknown>[])" :key="index" class="trajectory__message">
-                  <strong>{{ String(message.role ?? '') }}</strong><pre>{{ details(message.content ?? '') }}</pre>
-                </section>
-              </section>
-              <section v-if="Array.isArray(record.request_snapshot.tools)" class="trajectory__snapshot"><h4>{{ t('nexusChat.trajectory.tools') }} ({{ (record.request_snapshot.tools as unknown[]).length }})</h4><pre>{{ details(record.request_snapshot.tools) }}</pre></section>
-              <section class="trajectory__snapshot"><h4>{{ t('nexusChat.trajectory.response') }}</h4><pre>{{ details(record.response_snapshot) }}</pre><p v-if="record.error_code" class="trajectory__error">{{ record.error_code }}</p></section>
-              </section>
+            <section v-if="inspectorTab === 'response'" id="trajectory-inspector-panel-response" role="tabpanel" aria-labelledby="trajectory-inspector-tab-response">
+              <pre data-testid="trajectory-response">{{ inspectorRecord ? details(inspectorRecord.response_snapshot) : selected.content }}</pre>
+              <p v-if="inspectorRecord?.error_code" class="trajectory__error" role="alert">{{ inspectorRecord.error_code }}</p>
             </section>
           </div>
         </aside>
@@ -421,7 +402,6 @@ function details(value: unknown): string {
 .trajectory__time { overflow: hidden; color: var(--td-text-color-secondary); font-size: 11px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .trajectory__summary span, .trajectory__tokens span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 14px; }
 .trajectory__summary span { font-size: 12px; }
-.trajectory__delivery { font-weight: 600; }
 .trajectory__activity-row:focus-visible, .trajectory__input-row:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: -2px; }
 .trajectory__tokens { color: var(--td-text-color-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
 .trajectory__inspector { min-width: 0; overflow: auto; padding: 14px; }

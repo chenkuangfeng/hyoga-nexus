@@ -8725,6 +8725,10 @@ export default {
       showLess: 'Свернуть'
     },
     trajectory: {
+      requestInfo: "Информация о запросе",
+      responseInfo: "Информация об ответе",
+      toolCallContent: "Вызов инструмента",
+      requestUnavailable: "Информация о запросе для этого сообщения ассистента не сохранена",
       artifacts: "Артефакты",
       requests: "Запросы модели",
       legacyUsageSubtotal: "фактический итог ввода/вывода",

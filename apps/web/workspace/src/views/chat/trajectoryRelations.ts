@@ -45,3 +45,21 @@ export function toolResultDeliveries(
       return content.length ? [{ record, content: content.join('\n'), estimatedTokens: estimateResultTokens(content.join('\n')) }] : []
     })
 }
+
+/** Present the real tool behind a progressive tool_call without changing its identity or execution.
+ * Unknown/malformed wrappers retain their original call text rather than guessing parameters.
+ */
+export function toolCallPresentation(name: string, argumentsText: string): { name: string; arguments: string } {
+  if (name !== 'tool_call') return { name, arguments: argumentsText }
+  try {
+    const value: unknown = JSON.parse(argumentsText)
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return { name, arguments: argumentsText }
+    const wrapper = value as Record<string, unknown>
+    if (typeof wrapper.name !== 'string' || !wrapper.name.trim()) return { name, arguments: argumentsText }
+    const argumentsValue: unknown = typeof wrapper.arguments === 'string' ? JSON.parse(wrapper.arguments) : wrapper.arguments
+    if (typeof argumentsValue !== 'object' || argumentsValue === null || Array.isArray(argumentsValue)) return { name, arguments: argumentsText }
+    return { name: wrapper.name, arguments: JSON.stringify(argumentsValue, null, 2) }
+  } catch {
+    return { name, arguments: argumentsText }
+  }
+}

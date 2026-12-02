@@ -8717,6 +8717,10 @@ export default {
       showLess: 'Show less'
     },
     trajectory: {
+      requestInfo: "Request information",
+      responseInfo: "Response information",
+      toolCallContent: "Tool call",
+      requestUnavailable: "No request information was saved for this assistant message",
       artifacts: "Artifacts",
       requests: "Model requests",
       legacyUsageSubtotal: "actual input/output subtotal",

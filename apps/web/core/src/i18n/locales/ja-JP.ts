@@ -8725,6 +8725,10 @@ export default {
       showLess: '折りたたむ'
     },
     trajectory: {
+      requestInfo: "リクエスト情報",
+      responseInfo: "レスポンス情報",
+      toolCallContent: "ツール呼び出し内容",
+      requestUnavailable: "このアシスタントメッセージに対応するリクエスト情報は保存されていません",
       artifacts: "成果物",
       requests: "モデルリクエスト数",
       legacyUsageSubtotal: "実際の入出力小計",

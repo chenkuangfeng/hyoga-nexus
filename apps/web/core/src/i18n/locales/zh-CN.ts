@@ -8717,6 +8717,10 @@ export default {
       showLess: '收起'
     },
     trajectory: {
+      requestInfo: "请求信息",
+      responseInfo: "响应信息",
+      toolCallContent: "工具调用内容",
+      requestUnavailable: "未保存该条助手消息关联的请求信息",
       artifacts: "产物",
       requests: "模型请求次数",
       legacyUsageSubtotal: "实际输入/输出小计",

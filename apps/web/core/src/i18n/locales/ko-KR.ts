@@ -8725,6 +8725,10 @@ export default {
       showLess: '접기'
     },
     trajectory: {
+      requestInfo: "요청 정보",
+      responseInfo: "응답 정보",
+      toolCallContent: "도구 호출 내용",
+      requestUnavailable: "이 도우미 메시지에 연결된 요청 정보가 저장되지 않았습니다",
       artifacts: "산출물",
       requests: "모델 요청 수",
       legacyUsageSubtotal: "실제 입력/출력 소계",

@@ -55,3 +55,14 @@ test('request total uses recorded protocol accounting, and never guesses legacy 
   assert.equal(requestTokens(record(1)), null)
   assert.equal(requestTokens(record(1, [], { response_snapshot: { total_tokens: -1 } })), null)
 })
+
+test('progressive tool calls display the real tool and only its own arguments', async () => {
+  const { toolCallPresentation } = await import('./trajectoryRelations')
+  const shown = toolCallPresentation('tool_call', JSON.stringify({ name: 'weather_lookup', arguments: { city: '北京' } }))
+  assert.equal(shown.name, 'weather_lookup')
+  assert.deepEqual(JSON.parse(shown.arguments), { city: '北京' })
+  assert.equal(toolCallPresentation('echo', '{bad').arguments, '{bad')
+  assert.equal(toolCallPresentation('tool_call', '{bad').name, 'tool_call')
+  assert.equal(toolCallPresentation('tool_call', JSON.stringify({ name: 'echo', arguments: null })).name, 'tool_call')
+  assert.deepEqual(JSON.parse(toolCallPresentation('tool_call', JSON.stringify({ name: 'echo', arguments: '{"text":"x"}' })).arguments), { text: 'x' })
+})
