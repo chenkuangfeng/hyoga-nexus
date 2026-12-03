@@ -27,3 +27,9 @@ ModelRequest 追加默认开启的 parallel_tool_calls 字段，TurnExecutor 使
 以选中活动类型直接决定详情结构：user/memory 渲染一个正文区域，不创建标签；tool 渲染调用内容和运行结果两个区域，不创建标签或后续请求列表；request/assistant 共用同一模型检查器，仅显示 request/response 两个标签，默认选中 request。请求标签保留该次请求快照、输入估算、实际输入/输出、缓存、单次总量及耗时；响应标签显示该次响应快照和错误。助手使用自己的直接关联请求，不使用同 Run 的最新请求。无关联快照的旧助手保留两个标签，请求明确缺失，响应展示保存的助手文本。
 
 工具结果继续按 call id 与持久化结果一对一匹配；渐进 tool_call 的工具名和参数仅用于展示时展开，原调用 ID 和授权语义保持不变。发送关系只在内部用于结果 Token 估算，不向详情投影重复结果；表格内容列不再混入结果发送状态。输入/输出分区参考 WeKnora tool-results/McpToolResult.vue 的单次结果区域，保留既有 TDesign 按钮、tab/tabpanel 语义和键盘焦点切换。
+
+## 可读请求与响应
+
+模型请求唯一使用 request/response/definitions 三个标签，默认 request，顺序固定。纯展示投影按快照消息顺序生成 conversation/call/result 内容段，assistant 消息的工具调用即使无文本也单独显示；按相同请求中的 call id 关联结果工具名，无法关联时不猜测。响应仅投影 text 和 tool_calls 为返回结果/工具调用两块，错误码独立显示。工具定义在末尾标签展示名称、说明和参数 schema 的字段树，不在请求消息内混入。
+
+只读 TrajectoryValue 将对象呈现为字段列表、数组呈现为有序列表、标量/无效参数呈现原文，不 JSON.stringify 整个请求/响应或隐藏嵌套字段；真实对话文本仍按原文显示，工具内容中的对象/数组文本可解析为只读字段。不使用 v-html，不执行工具数据。助手仅显示 MessageRecord 的回复正文，移除基于文本匹配模型请求的展示关联。交互沿用现有 TDesign 标签按钮与键盘导航，字段分区参考 WeKnora tool-results/ResultRow.vue。

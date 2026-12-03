@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 
-const keys = ['requestInfo', 'responseInfo', 'toolCallContent', 'requestUnavailable', 'artifacts', 'requests', 'resultEstimateShort', 'resultEstimate', 'resultCarried', 'resultSending', 'resultSendFailed',
+const keys = ['toolCalls', 'returnedResult', 'systemRole', 'developerRole', 'unknownRole', 'parameterDefinition', 'emptyMessages', 'emptyToolCalls', 'emptyDefinitions', 'requestInfo', 'responseInfo', 'toolCallContent', 'requestUnavailable', 'artifacts', 'requests', 'resultEstimateShort', 'resultEstimate', 'resultCarried', 'resultSending', 'resultSendFailed',
   'resultPending', 'resultNotObserved', 'originRequest', 'resultRequest', 'toolUsageHint', 'requestUsageHint', 'legacyUsageSubtotal']
 
 test('tool result relationship and cost labels exist in all six locales', () => {

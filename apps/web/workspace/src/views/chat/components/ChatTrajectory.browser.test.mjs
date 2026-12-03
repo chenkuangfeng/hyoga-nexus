@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
-test('five activity kinds show focused details, exact model snapshots, and single tool results with keyboard/mobile support',
+test('readable request segments, separate definitions, response sections and plain assistant results support keyboard/mobile',
   { skip: process.env.NEXUS_TRAJECTORY_BROWSER !== '1', timeout: 120_000 }, async () => {
     const root = fileURLToPath(new URL('../../../../', import.meta.url))
     const core = fileURLToPath(new URL('../../../../../core/src', import.meta.url))
@@ -42,6 +42,13 @@ test('five activity kinds show focused details, exact model snapshots, and singl
               usage:{input:100,output:20,cache_read:40},error_code:null,
               started_at:'2026-12-01T00:00:0'+sequence+'Z',completed_at:'2026-12-01T00:00:0'+sequence+'Z' });
             const origin = record(1, [{role:'system',content:'<user_memory kind="resident">用户偏好简洁说明</user_memory>'}]);
+            origin.request_snapshot.messages.push(
+              {role:'user',content:'检查两项'},
+              {role:'assistant',content:'先读取存档',tool_calls:[{id:'history',name:'archive_lookup',arguments:JSON.stringify({query:'archive',filters:{enabled:true,tags:['a','b']}})}]},
+              {role:'tool',tool_call_id:'history',content:JSON.stringify({answer:'先前资料',rows:[{id:1}]})}
+            );
+            origin.request_snapshot.tools = [{name:'read_a',description:'定义说明只在独立标签出现',parameters:{type:'object',properties:{query:{type:'string',description:'检索词'}},required:['query']},side_effects:false}];
+            origin.response_snapshot.tool_calls[0].arguments = JSON.stringify({query:'alpha',options:{enabled:true,ids:[1,2]}});
             const failed = record(2, [result('a'),result('b')], 'failed');
             const completed = record(3, [result('a'),result('b')]);
             completed.response_snapshot.text = '检查完成';
@@ -95,28 +102,48 @@ test('five activity kinds show focused details, exact model snapshots, and singl
       await expect(inspector.getByTestId('trajectory-request')).toHaveCount(0)
 
       await page.locator('[data-kind="request"]').filter({hasText:'模型请求 #1'}).click()
-      await expect(inspector.getByRole('tab')).toHaveCount(2)
+      await expect(inspector.getByRole('tab')).toHaveCount(3)
       await expect(inspector.getByRole('tab').nth(0)).toHaveText('请求信息')
       await expect(inspector.getByRole('tab').nth(1)).toHaveText('响应信息')
+      await expect(inspector.getByRole('tab').nth(2)).toHaveText('工具定义')
       await expect(inspector.getByRole('tab', {name:'请求信息'})).toHaveAttribute('aria-selected','true')
-      await expect(inspector.getByTestId('trajectory-request')).toContainText('user_memory')
+      await expect(inspector.getByTestId('trajectory-request')).toContainText('先前资料')
+      await expect(inspector.getByTestId('trajectory-request').locator('[data-segment-kind]')).toHaveCount(5)
+      assert.deepEqual(await inspector.getByTestId('trajectory-request').locator('[data-segment-kind]').evaluateAll(elements => elements.map(element => element.getAttribute('data-segment-kind'))), ['conversation','conversation','conversation','call','result'])
+      await expect(inspector.getByTestId('trajectory-request')).toContainText('archive_lookup')
+      await expect(inspector.getByTestId('trajectory-request')).not.toContainText('"messages"')
+      await expect(inspector.getByTestId('trajectory-request')).not.toContainText('定义说明只在独立标签出现')
+      await expect(inspector.getByTestId('trajectory-request').locator('.trajectory-value__fields')).not.toHaveCount(0)
       await expect(inspector.locator('.trajectory__metrics')).toContainText('100 / 20')
       await expect(inspector.getByTestId('trajectory-response')).toHaveCount(0)
       await inspector.getByRole('tab', {name:'请求信息'}).press('ArrowRight')
       await expect(inspector.getByRole('tab', {name:'响应信息'})).toBeFocused()
-      await expect(inspector.getByTestId('trajectory-response')).toContainText('read_a')
+      await expect(inspector.getByTestId('trajectory-response-call')).toHaveCount(2)
+      await expect(inspector.getByTestId('trajectory-response-call').first()).toContainText('read_a')
+      await expect(inspector.getByTestId('trajectory-response-call').first()).toContainText('alpha')
+      await expect(inspector.getByTestId('trajectory-returned-result')).toContainText('无文本响应')
+      await expect(inspector.getByTestId('trajectory-response')).not.toContainText('"tool_calls"')
+      await expect(inspector.getByTestId('trajectory-response')).not.toContainText('"query"')
       await expect(inspector.getByTestId('trajectory-response')).not.toContainText('检查完成')
       await inspector.getByRole('tab', {name:'响应信息'}).press('Home')
       await expect(inspector.getByRole('tab', {name:'请求信息'})).toBeFocused()
       await inspector.getByRole('tab', {name:'请求信息'}).press('End')
-      await expect(inspector.getByRole('tab', {name:'响应信息'})).toBeFocused()
+      await expect(inspector.getByRole('tab', {name:'工具定义'})).toBeFocused()
+      await expect(inspector.getByTestId('trajectory-definitions')).toContainText('定义说明只在独立标签出现')
+      await expect(inspector.getByTestId('trajectory-definitions')).toContainText('检索词')
+      await expect(inspector.getByTestId('trajectory-definitions')).not.toContainText('"properties"')
 
       await page.locator('[data-kind="assistant"]').click()
-      await expect(inspector.getByRole('tab')).toHaveCount(2)
-      await expect(inspector.locator('header')).toContainText('#3')
-      await expect(inspector.getByTestId('trajectory-request')).toContainText('结果b')
+      await expect(inspector.getByRole('tab')).toHaveCount(0)
+      await expect(inspector.getByTestId('trajectory-content')).toHaveText('检查完成')
+      await expect(inspector.getByTestId('trajectory-request')).toHaveCount(0)
+      await page.locator('[data-kind="request"]').filter({hasText:'模型请求 #3'}).click()
       await inspector.getByRole('tab', {name:'响应信息'}).click()
-      await expect(inspector.getByTestId('trajectory-response')).toContainText('检查完成')
+      await expect(inspector.getByTestId('trajectory-returned-result')).toContainText('检查完成')
+      await expect(inspector.getByTestId('trajectory-response-calls')).toContainText('本次响应没有工具调用')
+      await page.evaluate(() => { window.trajectoryFixture.records[2].response_snapshot.text = JSON.stringify({answer:'结构化结果',meta:{ok:true}}) })
+      await expect(inspector.getByTestId('trajectory-returned-result')).toContainText('结构化结果')
+      await expect(inspector.getByTestId('trajectory-returned-result')).not.toContainText('"answer"')
       await page.locator('[data-kind="request"]').filter({hasText:'模型请求 #2'}).click()
       await inspector.getByRole('tab', {name:'响应信息'}).click()
       await expect(inspector.getByRole('alert')).toHaveText('model_request_failed')
@@ -125,10 +152,8 @@ test('five activity kinds show focused details, exact model snapshots, and singl
         window.trajectoryFixture.messages.push({id:'legacy',run_id:'r',sequence:9,role:'assistant',content:'旧助手正文',created_at:'2026-12-01T00:00:09Z'})
       })
       await page.locator('[data-kind="assistant"]').filter({hasText:'旧助手正文'}).click()
-      await expect(inspector.getByRole('tab')).toHaveCount(2)
-      await expect(inspector).toContainText('未保存该条助手消息关联的请求信息')
-      await inspector.getByRole('tab', {name:'响应信息'}).click()
-      await expect(inspector.getByTestId('trajectory-response')).toHaveText('旧助手正文')
+      await expect(inspector.getByRole('tab')).toHaveCount(0)
+      await expect(inspector.getByTestId('trajectory-content')).toHaveText('旧助手正文')
 
       await page.evaluate(() => {
         window.trajectoryData.origin.response_snapshot.tool_calls[0] = {id:'a',name:'tool_call',arguments:JSON.stringify({name:'read_a',arguments:{query:'single-call'}})}
@@ -146,6 +171,8 @@ test('five activity kinds show focused details, exact model snapshots, and singl
       })
       await expect(inspector.getByTestId('trajectory-tool-result')).toHaveCount(1)
       await expect(inspector.getByTestId('trajectory-tool-result')).toHaveText('结果a')
+      await page.locator('[data-kind="request"]').filter({hasText:'模型请求 #1'}).click()
+      await inspector.getByRole('tab', {name:'工具定义'}).click()
       await page.setViewportSize({ width: 375, height: 812 })
       await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' })
       await page.evaluate(() => document.documentElement.setAttribute('theme-mode', 'dark'))
