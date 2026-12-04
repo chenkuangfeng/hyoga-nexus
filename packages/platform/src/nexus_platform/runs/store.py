@@ -191,15 +191,21 @@ class DurableRuntimeStore:
 
     @offloaded
     def start_trajectory_record(self, turn: int, attempt: int, input_estimate_tokens: int,
-                                request_snapshot: dict[str, object]) -> str:
-        """Persist the exact model-visible request independently from the Run event stream."""
+                                request_snapshot: dict[str, object], *, purpose: str = 'assistant') -> str:
+        """Persist a main request, summary request or context operation under the active lease.
+
+        Only main requests advance the context manifest; auxiliary traces do not change the
+        provenance of the assistant request being assembled. All purposes use the same read ACL.
+        """
+        if purpose not in ('assistant', 'context_summary', 'context_compaction'):
+            raise ValueError('unsupported trajectory purpose')
         with SqlAlchemyUnitOfWork(self.factory) as work:
             db = work.session
             run = self._context_write_run(db)
             from nexus_core.runtime.context import context_digest
             manifest = dict(run.context_manifest or {'schema_version': 1, 'dependencies': []})
             digest = context_digest(request_snapshot)
-            if manifest.get('assembly_id') != digest:
+            if purpose == 'assistant' and manifest.get('assembly_id') != digest:
                 manifest['assembly_id'] = digest
                 run.context_manifest = manifest
                 append_event(db, run.id, 'context.assembled', {'assembly_id': digest,
@@ -211,7 +217,7 @@ class DurableRuntimeStore:
             latest = db.scalar(select(func.max(RunTrajectoryRecord.sequence)).where(
                 RunTrajectoryRecord.run_id == run.id)) or 0
             row = RunTrajectoryRecord(id=new_id(), run_id=run.id, sequence=latest + 1,
-                turn=turn, attempt=attempt, purpose='assistant', status='running',
+                turn=turn, attempt=attempt, purpose=purpose, status='running',
                 input_estimate_tokens=input_estimate_tokens, run_total_tokens=None,
                 request_snapshot=request_snapshot, response_snapshot={}, usage={},
                 started_at=utc_now())

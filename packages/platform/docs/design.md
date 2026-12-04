@@ -189,3 +189,5 @@ IM 五平台个人绑定与统一会话见 [IM 渠道说明](im-channels.md)。
 企业模型发现复用 provider_settings.context/provider_access 的模型管理授权和加密凭据。地址未变可读取当前企业共享供应商的已存 Key，修改地址必须提供替换 Key；不允许企业发现接口读取个人或其他企业供应商。审计 provider.models_discovered 只记录目标，不记录 Key、地址或返回目录；发现本身不保存模型及供应商草稿。
 
 上下文整理增加 `compact_threshold_tokens`（0–2000000，0 表示仅按比例），纳入全局默认、硬上限及 Native 个人设置。新默认基础触发比例为 0.5、目标比例为 0.2；运行时应用 Hermes 有效输入窗口与保护规则，详情见 Runtime 设计。读取旧配置补齐缺失字段，不改写已发布版本中的显式比例。
+
+轨迹存储复用 `RunTrajectoryRecord` 的 purpose 与 JSON 快照，支持 assistant、context_summary、context_compaction；结构无变化，无迁移。`start_trajectory_record` 仅允许这三类写入，辅助操作不改变主请求的 context_manifest。摘要请求通过 parent_record_id 关联父操作，读写权限、Run 归属和 worker 租约沿用现有接口。已有 `/runs/{run_id}/trajectory` 返回三类记录，父操作 usage 为空、run_total_tokens 是同一累计账本快照，客户端必须区分操作数和模型请求数。

@@ -7,6 +7,7 @@ so the prefix the provider caches is stable for the whole Run.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from dataclasses import dataclass
 
@@ -16,6 +17,7 @@ from .assembly import append_context
 from .history import compact_history
 from .budgeting import compression_threshold, effective_input_window
 from .tokens import estimate_tokens as estimate_tokens
+from .trajectory import CompactionTrace, changed_context_text
 from .tool_history import tool_history_budget, trim_tool_history
 
 
@@ -69,7 +71,7 @@ class ContextAssembler:
         if self._digest is None or _digest(definitions) != self._digest:
             raise RuntimeFault('context_prefix_changed')
 
-    async def compact(self, history, *, token, budget, progress, force=False):
+    async def compact(self, history, *, token, budget, progress, force=False, turn=None):
         """Bound the history to the Run's context limit. Returns (history, removed_count)."""
         from nexus_runtimes.native.context.compaction import compact, compact_within
         input_window = effective_input_window(budget.max_context_tokens, budget.max_output_tokens)
@@ -88,12 +90,24 @@ class ContextAssembler:
             model_view = trim_tool_history(history, token_budget=tool_history_budget(input_window))
             if estimate_message_tokens(model_view) + definition_tokens < trigger:
                 return history, 0
-        if self.policy.summarize_context:
-            compacted, removed = await compact(self.model, tuple(history), limit, token, budget, progress, self.store,
-                high=high, low=low, summary_max=self.policy.summary_max_chars,
-                summarizer_factory=self.compaction_model_factory)
-        else:
-            compacted, removed = compact_within(tuple(history), high, low, limit)
+        before = estimate_message_tokens(trim_tool_history(history,
+            token_budget=tool_history_budget(input_window))) + definition_tokens
+        trace = CompactionTrace(self.store, progress, turn if turn is not None else progress.turns + 1,
+            before, reason='provider_overflow' if force else 'threshold', trigger=trigger, target=target)
+        await trace.start()
+        try:
+            if self.policy.summarize_context:
+                compacted, removed = await compact(self.model, tuple(history), limit, token, budget, progress, self.store,
+                    high=high, low=low, summary_max=self.policy.summary_max_chars,
+                    summarizer_factory=self.compaction_model_factory, trace=trace)
+            else:
+                compacted, removed = compact_within(tuple(history), high, low, limit)
+        except BaseException as exc:
+            await trace.finish(before, 0, error='cancelled' if isinstance(exc, asyncio.CancelledError) else getattr(exc, 'code', 'context_compaction_failed'))
+            raise
+        after = estimate_message_tokens(trim_tool_history(compacted,
+            token_budget=tool_history_budget(input_window))) + definition_tokens
+        await trace.finish(after, removed, changed_context_text(history, compacted))
         if removed:
             history = list(compacted)
             await self.store.emit('context.compacted', {'omitted_messages': removed,
@@ -110,6 +124,29 @@ class ContextAssembler:
                                   working.anchor(turn), tail=self.policy.working_memory_tail)
         definition_tokens = self._definitions_tokens if definitions is None else estimate_tokens(str(definitions))
         return ModelView(messages, estimate_message_tokens(messages) + definition_tokens)
+
+    async def fit_request(self, messages, *, definitions, token_budget, progress, turn,
+                          reason='input_budget', failure_code='budget_exhausted'):
+        """Fit the sending view, recording reductions and failures without charging model usage."""
+        before = estimate_message_tokens(messages) + estimate_tokens(str(definitions))
+        trace = CompactionTrace(self.store, progress, turn, before, reason=reason, target=token_budget)
+        started = before > token_budget
+        if started:
+            await trace.start()
+        try:
+            fitted, estimate, removed = self.fit_token_budget(messages, definitions=definitions,
+                token_budget=token_budget, failure_code=failure_code)
+        except BaseException as exc:
+            if started:
+                await trace.finish(before, 0, error='cancelled' if isinstance(exc, asyncio.CancelledError) else getattr(exc, 'code', 'context_compaction_failed'))
+            raise
+        if estimate < before:
+            if not started:
+                await trace.start()
+            trace.strategy = 'tool_trim_and_excerpts'
+        if started or estimate < before:
+            await trace.finish(estimate, removed, changed_context_text(messages, fitted))
+        return fitted, estimate, removed
 
     def fit_token_budget(self, messages, *, definitions, token_budget: int,
                          failure_code: str = 'budget_exhausted') -> tuple[list, int, int]:

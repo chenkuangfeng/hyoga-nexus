@@ -94,3 +94,12 @@
 - 保留 Nexus 现有估算和近期交换保护；未引入 Hermes usage 锚点、lean 尾部算法或厂商自由文本错误解析。
 
 环境未安装 `openspec` CLI，严格校验命令未能执行；提案、设计、delta/current 规格和任务记录已同步。
+
+## 2026-12-05 压缩轨迹
+
+- 参考 WeKnora e1f9a6166 的 compactor.go（TokensBefore/TokensAfter/Degraded）与 frontend/src/views/chat/components/AgentStreamDisplay.vue（context_compacted/compactionSummaryText），复用 Nexus 既有持久化轨迹与详情，保留估算和实际账单的区别。UI 技能搜索 status timeline details 命中状态反馈与上下文状态公告，应用于整理状态和详情。
+- 后端专项：`uv run --locked pytest tests/test_compaction_trajectory.py tests/test_context_budgeting.py tests/test_compaction_policy.py tests/test_context_policy_config.py tests/test_native_engine_components.py tests/test_tool_history_context.py tests/test_global_runtime_settings.py tests/test_context_summary_cut.py -q`，112 passed。新增 10 项覆盖父子快照、实际 66 Token 只累计一次、实际 0 与未知区分、摘要失败/取消、超窗不发请求、摘录、阈值以下无虚构记录、拟合失败与跨空间拒绝读取，以及持久 API DTO。随后资源释放的 finally 调整后重跑新增用例：10 passed。
+- 初次 run_events 联跑 31 个相关用例中 embedded_worker 用例出现 SQLite OperationalError 导致 heartbeat 中断；单独与新测试重跑该用例：9 passed（新增测试当时为 8 项），未改变其测试或生产 heartbeat 逻辑。
+- 前端 trajectoryCompaction/trajectoryPresentation/trajectoryRelations/trajectoryLocales：14 passed。真实 Vue/TDesign 浏览器用例通过：压缩前后/阈值/降级文本、父子跳转、分段请求与响应、66 Token、计数排除父操作、键盘 Enter、375px 无页面溢出及暗色。截图 /tmp/nexus-compaction-mobile.png；当前浏览器环境缺少中文字体，中文内容以 DOM 文本断言核验。
+- 专项 vue-tsc：临时继承 workspace/tsconfig.json，仅 include ChatTrajectory.vue 和 trajectoryCompaction.ts（依赖闭包一同检查），通过；临时配置已删除。未重复完整生产构建或原整页验收，不提前归档本变更。
+- `git diff --check` 通过。结构复用现有表，无迁移；旧轨迹缺失压缩记录不伪造回填。OpenSpec CLI 仍未安装，按仓库约定更新同一变更和当前规格。

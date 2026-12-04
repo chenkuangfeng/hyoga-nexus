@@ -6,6 +6,7 @@ import { toolDisplayName } from '@nexus-web/core/utils/toolPresentation'
 import { formatMessageTimestamp } from '@/utils/messageTimestamp'
 import { requestTokens, toolResultDeliveries, toolCallPresentation } from '../trajectoryRelations'
 import { requestSegments, presentedToolCalls, toolDefinitions, readableValue } from '../trajectoryPresentation'
+import { compactionInfo, compactionNumber, isModelRequest } from '../trajectoryCompaction'
 import TrajectoryValue from './TrajectoryValue.vue'
 
 interface ToolCallSnapshot {
@@ -19,7 +20,7 @@ interface Activity {
   runId: string
   sequence: number
   turn: number | null
-  kind: 'user' | 'assistant' | 'tool' | 'memory' | 'request'
+  kind: 'user' | 'assistant' | 'tool' | 'memory' | 'request' | 'compaction'
   memorySource?: 'default_context' | 'auto_recall'
   summary: string
   content: string
@@ -91,7 +92,7 @@ const activities = computed<Activity[]>(() => {
     // Tool rows come from each actual model response, keyed by call id rather than turn-number alignment.
     // This remains correct when a Run resumes with a non-zero persisted turn counter.
     const callActivities = new Map<string, Activity>()
-    for (const record of runRecords) {
+    for (const record of runRecords.filter(record => record.purpose !== 'context_compaction' && record.purpose !== 'context_summary')) {
       for (const call of calls(record)) {
         const deliveries = toolResultDeliveries(runRecords, record, call.id)
         const result = resultsByCall.get(`${runId}:${call.id}`)
@@ -143,8 +144,14 @@ const activities = computed<Activity[]>(() => {
     }
     for (const record of runRecords) {
       const responseText = typeof record.response_snapshot.text === 'string' ? record.response_snapshot.text : ''
-      all.push({ id: `request:${record.id}`, runId, sequence: record.sequence - 0.25,
-        turn: record.turn, kind: 'request', summary: `${t('nexusChat.trajectory.modelRequest')} #${record.sequence} · ${record.status}${record.error_code ? ` · ${record.error_code}` : ''}`,
+      const compaction = record.purpose === 'context_compaction'
+      const info = compactionInfo(record)
+      const label = record.purpose === 'context_summary' ? t('nexusChat.trajectory.summaryRequest') : t('nexusChat.trajectory.modelRequest')
+      all.push({ id: `${compaction ? 'compaction' : 'request'}:${record.id}`, runId, sequence: record.sequence - 0.25,
+        turn: record.turn, kind: compaction ? 'compaction' : 'request',
+        summary: compaction
+          ? `${formatTokens(compactionNumber(info, 'tokens_before'))} → ${formatTokens(compactionNumber(info, 'tokens_after'))} · ${stateLabel(record.status)}${info.degraded_reason ? ` · ${t('nexusChat.trajectory.compactionDegraded')}` : ''}`
+          : `${label} #${record.sequence} · ${record.status}${record.error_code ? ` · ${record.error_code}` : ''}`,
         content: responseText, createdAt: record.started_at, status: record.status, records: [record] })
     }
   }
@@ -216,12 +223,13 @@ const totalSessionTokens = computed(() => {
   }
   return [...totals.values()].reduce((sum, value) => sum + value, 0)
 })
-const requestCount = computed(() => props.records.length)
+const modelRecords = computed(() => props.records.filter(isModelRequest))
+const requestCount = computed(() => modelRecords.value.length)
 const cacheReadTokens = computed(() => {
-  const known = props.records.filter(record => typeof record.usage.cache_read === 'number')
+  const known = modelRecords.value.filter(record => typeof record.usage.cache_read === 'number')
   return known.length ? known.reduce((sum, record) => sum + (record.usage.cache_read ?? 0), 0) : null
 })
-const inputTokens = computed(() => props.records.reduce((sum, record) => {
+const inputTokens = computed(() => modelRecords.value.reduce((sum, record) => {
   const total = requestTokens(record)
   return sum + (total !== null && typeof record.usage.output === 'number'
     ? Math.max(0, total - record.usage.output) : record.usage.input ?? 0)
@@ -237,12 +245,12 @@ function activityTokens(activity: Activity): string | null {
     return activity.resultEstimateTokens !== undefined
       ? `${formatTokens(activity.resultEstimateTokens)} ${t('nexusChat.trajectory.resultEstimateShort')}` : null
   }
-  if (activity.kind === 'user' || activity.kind === 'assistant') return null
+  if (activity.kind === 'user' || activity.kind === 'assistant' || activity.kind === 'compaction') return null
   if (activity.kind === 'memory') {
     const estimate = Math.ceil(activity.content.length / 3)
     return `${formatTokens(estimate)} ${t('nexusChat.trajectory.tokensEstimated')}`
   }
-  const usageRecords = activity.records.filter(record => typeof record.usage.input === 'number' || typeof record.usage.output === 'number')
+  const usageRecords = activity.records.filter(record => requestTokens(record) !== null || typeof record.usage.input === 'number' || typeof record.usage.output === 'number')
   if (usageRecords.length) {
     const total = usageRecords.reduce((sum, record) => sum + (requestTokens(record) ?? (record.usage.input ?? 0) + (record.usage.output ?? 0)), 0)
     return `${formatTokens(total)} ${t(usageRecords.every(record => requestTokens(record) !== null)
@@ -252,12 +260,36 @@ function activityTokens(activity: Activity): string | null {
   return estimate > 0 ? `${formatTokens(estimate)} ${t('nexusChat.trajectory.tokensEstimated')}` : null
 }
 function activityLabel(kind: Activity['kind']): string {
+  if (kind === 'compaction') return t('nexusChat.trajectory.contextCompaction')
   if (kind === 'request') return t('nexusChat.trajectory.modelRequest')
   if (kind === 'user') return t('nexusChat.trajectory.activityUser')
   if (kind === 'assistant') return t('nexusChat.trajectory.activityAssistant')
   if (kind === 'memory') return t('nexusChat.trajectory.memoryRecall')
   return t('nexusChat.trajectory.activityTool')
 }
+function stateLabel(status: string): string {
+  return t(`nexusChat.trajectory.${status === 'running' ? 'compactionRunning' : status === 'failed' ? 'compactionFailed' : 'compactionCompleted'}`)
+}
+function rowLabel(activity: Activity): string {
+  return activity.records[0]?.purpose === 'context_summary' ? t('nexusChat.trajectory.summaryRequest') : activityLabel(activity.kind)
+}
+const selectedCompaction = computed(() => inspectorRecord.value ? compactionInfo(inspectorRecord.value) : {})
+const compactionMetrics = computed(() => {
+  const info = selectedCompaction.value
+  return ['tokens_before', 'tokens_after', 'trigger_tokens', 'target_tokens', 'omitted_messages'].map(key => ({
+    key, label: t(`nexusChat.trajectory.compaction_${key}`), value: formatTokens(compactionNumber(info, key)),
+  }))
+})
+function compactionTerm(key: string): string {
+  const value = selectedCompaction.value[key]
+  if (typeof value !== 'string' || !value) return '—'
+  const translation = `nexusChat.trajectory.compaction_${value}`
+  return te(translation) ? t(translation) : value
+}
+const summaryChildren = computed(() => activities.value.filter(activity => activity.kind === 'request'
+  && activity.records[0]?.request_snapshot.parent_record_id === inspectorRecord.value?.id))
+const summaryParent = computed(() => activities.value.find(activity => activity.kind === 'compaction'
+  && activity.records[0]?.id === inspectorRecord.value?.request_snapshot.parent_record_id))
 function displayTool(name: string): string {
   return toolDisplayName(name, key => t(key), te)
 }
@@ -314,7 +346,7 @@ function duration(record: RunTrajectoryRecord): string {
                   :data-kind="activity.kind" :data-status="activity.status" tabindex="0"
                   @click="selectActivity(activity)" @keydown.enter.prevent="selectActivity(activity)"
                   @keydown.space.prevent="selectActivity(activity)">
-                  <td class="trajectory__kind" :title="activity.turn ? t('nexusChat.trajectory.turn', { turn: activity.turn }) : activity.createdAt"><strong>{{ activityLabel(activity.kind) }}</strong></td>
+                  <td class="trajectory__kind" :title="activity.turn ? t('nexusChat.trajectory.turn', { turn: activity.turn }) : activity.createdAt"><strong>{{ rowLabel(activity) }}</strong></td>
                   <td class="trajectory__summary" :title="activity.summary"><span>{{ activity.kind === 'tool' && activity.toolName ? displayTool(activity.toolName) : activity.summary }}</span></td>
                   <td class="trajectory__time" :title="activity.createdAt">{{ formatMessageTimestamp(activity.createdAt) || '—' }}</td>
                   <td class="trajectory__tokens" :title="activityTokens(activity) ?? ''"><span v-if="activityTokens(activity)">{{ activityTokens(activity) }}</span></td>
@@ -325,10 +357,27 @@ function duration(record: RunTrajectoryRecord): string {
         </div>
         <aside v-if="selected" class="trajectory__inspector" data-testid="trajectory-inspector">
           <header>
-            <h2>{{ activityLabel(selected.kind) }}<template v-if="selected.toolName"> · {{ displayTool(selected.toolName) }}</template></h2>
+            <t-button v-if="summaryParent" variant="text" @click="selectActivity(summaryParent)">{{ t('nexusChat.trajectory.contextCompaction') }} #{{ summaryParent.records[0]?.sequence }}</t-button>
+            <h2>{{ rowLabel(selected) }}<template v-if="selected.toolName"> · {{ displayTool(selected.toolName) }}</template></h2>
             <small v-if="isModelActivity && inspectorRecord">#{{ inspectorRecord.sequence }} · {{ inspectorRecord.status }}</small>
           </header>
           <pre v-if="selected.kind === 'user' || selected.kind === 'memory' || selected.kind === 'assistant'" class="trajectory__body" data-testid="trajectory-content">{{ selected.content }}</pre>
+          <section v-else-if="selected.kind === 'compaction'" data-testid="trajectory-compaction">
+            <p role="status">{{ stateLabel(selected.status) }}</p>
+            <div class="trajectory__metrics">
+              <div v-for="metric in compactionMetrics" :key="metric.key"><span>{{ metric.label }}</span><strong>{{ metric.value }}</strong></div>
+              <div><span>{{ t('nexusChat.trajectory.compactionReason') }}</span><strong>{{ compactionTerm('reason') }}</strong></div>
+              <div><span>{{ t('nexusChat.trajectory.compactionStrategy') }}</span><strong>{{ compactionTerm('strategy') }}</strong></div>
+            </div>
+            <p class="trajectory__pending">{{ t('nexusChat.trajectory.compactionEstimateHint') }}</p>
+            <p v-if="selectedCompaction.degraded_reason" class="trajectory__pending">{{ t('nexusChat.trajectory.compactionDegraded') }} · {{ compactionTerm('degraded_reason') }}</p>
+            <p v-if="selectedCompaction.changed === false">{{ t('nexusChat.trajectory.compactionUnchanged') }}</p>
+            <p v-if="inspectorRecord?.error_code" class="trajectory__error" role="alert">{{ inspectorRecord.error_code }}</p>
+            <h3>{{ t('nexusChat.trajectory.compactionResult') }}</h3>
+            <TrajectoryValue v-if="selected.content" :value="selected.content" />
+            <p v-else class="trajectory__empty">—</p>
+            <t-button v-for="child in summaryChildren" :key="child.id" variant="text" @click="selectActivity(child)">{{ t('nexusChat.trajectory.summaryRequest') }} #{{ child.records[0]?.sequence }}</t-button>
+          </section>
           <section v-else-if="selected.kind === 'tool'" class="trajectory__tool-item">
             <section class="trajectory__detail-section">
               <h3>{{ t('nexusChat.trajectory.toolCallContent') }}</h3>

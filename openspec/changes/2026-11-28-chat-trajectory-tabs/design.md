@@ -74,3 +74,7 @@ ModelRequest 追加默认开启的 parallel_tool_calls 字段，TurnExecutor 使
 正常请求与供应商溢出重试共用输入额度计算：有效输入窗口和剩余 Run 输入额度取较小值，保留至少一个输出 Token 和有界安全余量。TurnExecutor 将本次输出限制在配置上限、剩余累计额度与 W−实际输入−安全余量之内；标准窗口使用 64 Token 余量，小窗口按比例缩小。摘要辅助请求也须放入自身可用输入/输出预算，不能把旧超长结果无界发送。
 
 不照搬 Hermes 对上游自由文本的错误解析、原地会话改写或 usage 估计锚点；本次继续使用 Nexus 已有本地估算和供应商实际用量计费。明确此兼容范围，不声称完整复制 Hermes 压缩器。
+
+## 压缩观测
+
+对照 WeKnora frontend/src/views/chat/components/AgentStreamDisplay.vue 的 context_compacted 卡片与 compactionSummaryText（前后 Token、降级与可展开摘要）；Nexus 沿用现有轨迹表格和键盘可选详情。复用 RunTrajectoryRecord.purpose 字符串及 JSON 快照：context_compaction 表示整理操作，context_summary 表示真实摘要请求，assistant 保持旧行为；不改表结构。辅助操作不更新主请求 context_manifest。父操作在执行前持久化，完成后记录 tokens_before/tokens_after（包含定义的发送视图估算）、trigger/target、reason（threshold/provider_overflow/input_budget）、strategy、omitted_messages、degraded_reason 与摘要/摘录。确定性输入拟合也写入操作记录；失败及未缩小情况可识别。摘要请求通过 parent_record_id 关联，保存消息/输出上限及实际 usage；无 usage 时只标估算，仍沿用现有累计记账，父记录不重复累计。独立记录的请求数和缓存分母排除父操作。授权/租约沿用现有 store，读取沿用原 Run 授权与归属；不从未授权 event payload 拼接记录，不为旧运行伪造缺失轨迹。

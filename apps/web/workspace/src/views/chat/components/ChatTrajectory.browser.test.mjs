@@ -175,6 +175,43 @@ test('readable request segments, separate definitions, response sections and pla
       })
       await expect(inspector.getByTestId('trajectory-tool-result')).toHaveCount(1)
       await expect(inspector.getByTestId('trajectory-tool-result')).toHaveText('结果a')
+      await page.evaluate(() => {
+        const parent = structuredClone(window.trajectoryData.completed)
+        Object.assign(parent, {id:'compaction-4',sequence:4,purpose:'context_compaction',input_estimate_tokens:9000,
+          usage:{},run_total_tokens:426,request_snapshot:{compaction:{reason:'threshold',tokens_before:9000,trigger_tokens:8500,target_tokens:2000}},
+          response_snapshot:{text:'压缩摘要：保留任务目标',compaction:{tokens_after:1800,omitted_messages:8,strategy:'model_summary',changed:true}}})
+        const child = structuredClone(window.trajectoryData.completed)
+        Object.assign(child, {id:'summary-5',sequence:5,purpose:'context_summary',usage:{input:60,output:6},run_total_tokens:426,
+          request_snapshot:{parent_record_id:parent.id,messages:[{role:'system',content:'Summarize history'},{role:'user',content:'旧历史正文'}],tools:[]},
+          response_snapshot:{text:'压缩摘要：保留任务目标',tool_calls:[],total_tokens:66}})
+        window.trajectoryFixture.records.push(parent, child)
+      })
+      const compression = page.locator('[data-kind="compaction"]')
+      await expect(compression).toContainText('9,000 → 1,800')
+      await expect(compression.locator('.trajectory__tokens')).toBeEmpty()
+      await expect(page.locator('.trajectory__stat').first()).toContainText('4')
+      await compression.focus()
+      await page.keyboard.press('Enter')
+      await expect(inspector.getByTestId('trajectory-compaction')).toContainText('8,500')
+      await expect(inspector.getByTestId('trajectory-compaction')).toContainText('达到压缩阈值')
+      await expect(inspector.getByTestId('trajectory-compaction')).toContainText('压缩摘要：保留任务目标')
+      await inspector.getByRole('button', {name:'摘要模型请求 #5'}).click()
+      await expect(inspector.getByTestId('trajectory-request')).toContainText('旧历史正文')
+      await expect(inspector).toContainText('66')
+      await inspector.getByRole('tab', {name:'响应信息'}).click()
+      await expect(inspector.getByTestId('trajectory-returned-result')).toContainText('压缩摘要：保留任务目标')
+      await inspector.getByRole('button', {name:'上下文压缩 #4'}).click()
+      await page.evaluate(() => {
+        const parent = window.trajectoryFixture.records.find(record => record.id === 'compaction-4')
+        parent.response_snapshot.compaction.strategy = 'bounded_excerpts'
+        parent.response_snapshot.compaction.degraded_reason = 'summary_input_exceeds_window'
+      })
+      await expect(inspector.getByTestId('trajectory-compaction')).toContainText('摘要输入超过窗口')
+      await page.setViewportSize({width:375,height:812})
+      await expect(inspector.getByTestId('trajectory-compaction')).toBeVisible()
+      await page.screenshot({path:'/tmp/nexus-compaction-mobile.png',fullPage:true})
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'compaction has no mobile page overflow')
+      await page.setViewportSize({width:1280,height:800})
       await page.locator('[data-kind="request"]').filter({hasText:'模型请求 #1'}).click()
       await inspector.getByRole('tab', {name:'工具定义'}).click()
       await page.setViewportSize({ width: 375, height: 812 })

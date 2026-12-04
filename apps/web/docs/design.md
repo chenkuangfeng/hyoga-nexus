@@ -368,3 +368,7 @@ IM 新建平台按个人（微信、QQ、Telegram）与企业（企业微信、�
 企业 ModelEditorDialog.vue 沿用 WeKnora 的可搜索模型候选模式，模型名与获取按钮同排，输入文本也作为自定义候选，避免 TDesign 空列表无法创建和重复创建行。enterprise-models.ts 提供类型化企业发现接口并校验列表 DTO；API Key 仅按草稿提交，不进本地存储。独立请求序号防止地址、Key、协议、供应商、企业变化和卸载后的旧列表回写；获取不自动保存、不改变当前名称，也不推断模型能力。
 
 运行设置的动态字段目录包含压缩绝对阈值（0 表示仅按比例）；跟随全局默认时与其他托管策略一并移除显式覆盖。比例帮助说明区分基础触发比例、Hermes 小窗口保护和 Nexus 压缩目标，最大生成帮助说明实际输出可因输入占用窗口而下调。
+
+## 压缩轨迹呈现
+
+参考 WeKnora e1f9a6166 的 frontend/src/views/chat/components/AgentStreamDisplay.vue（context_compacted 与 compactionSummaryText）的前后 Token、降级说明与可展开摘要；Nexus 复用现有轨迹表格、键盘选中与详情面板。context_compaction 展示为「上下文压缩」，内容列为前后估算及状态，详情用指标卡、可读原因/策略与纯正文展示整理结果；context_summary 展示为「摘要模型请求」，沿用分段请求/响应页签，提供父子跳转。运行中或旧快照缺失值用破折号，不将未知记为零。请求次数与缓存统计排除压缩操作，摘要请求正常参与统计；父操作 Token 消耗列留空，详情明确前后数值为估算。六种语言均有本轮文案。

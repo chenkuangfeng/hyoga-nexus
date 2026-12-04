@@ -48,6 +48,10 @@ export interface RunEvent {
   ephemeral?: boolean
 }
 
+/** Durable trajectory entry. `context_compaction` is a non-billable operation;
+ * `context_summary` is its optional model request, linked by request_snapshot.parent_record_id.
+ * Other purposes retain the existing model-request presentation for historical compatibility.
+ */
 export interface RunTrajectoryRecord {
   id: string
   run_id: string

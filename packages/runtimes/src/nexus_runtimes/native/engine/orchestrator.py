@@ -242,9 +242,9 @@ class RunOrchestrator:
                         await self.store.emit('turn.tools_disabled', {'turn': turn})
                     input_allowance, remaining_total = request_input_allowance(budget, progress.tokens)
                     fit_failure = 'budget_exhausted' if remaining_total is not None else 'model_context_exceeded'
-                    model_history, input_estimate, omitted = self.context.fit_token_budget(
+                    model_history, input_estimate, omitted = await self.context.fit_request(
                         model_history, definitions=turn_definitions, token_budget=input_allowance,
-                        failure_code=fit_failure)
+                        failure_code=fit_failure, progress=progress, turn=turn)
                     request_input_estimate = input_estimate
                     if omitted:
                         await self.store.emit('context.compacted', {'omitted_messages': omitted,
@@ -274,7 +274,7 @@ class RunOrchestrator:
                             model_hook_active = False
                             old_size = sum(len(message.content) for message in model_history)
                             history, recovered = await self.context.compact(
-                                history, token=token, budget=budget, progress=progress, force=True)
+                                history, token=token, budget=budget, progress=progress, force=True, turn=turn)
                             recovery_view = self.context.view(
                                 history, working=working, turn=turn, definitions=turn_definitions)
                             retry_messages = list(recovery_view.messages)
@@ -283,9 +283,9 @@ class RunOrchestrator:
                                 retry_messages.append(ModelMessage('user', FINAL_ANSWER_HINT))
                             input_allowance, remaining_total = request_input_allowance(budget, progress.tokens)
                             fit_failure = 'budget_exhausted' if remaining_total is not None else 'model_context_exceeded'
-                            retry_messages, retry_estimate, retry_omitted = self.context.fit_token_budget(
+                            retry_messages, retry_estimate, retry_omitted = await self.context.fit_request(
                                 retry_messages, definitions=turn_definitions, token_budget=input_allowance,
-                                failure_code=fit_failure)
+                                failure_code=fit_failure, progress=progress, turn=turn, reason='provider_overflow')
                             request_input_estimate = retry_estimate
                             if not recovered and not retry_omitted and sum(len(message.content) for message in retry_messages) >= old_size:
                                 await self.store.emit('context.recovery_failed', {'turn': turn, 'reason': exc.code})
