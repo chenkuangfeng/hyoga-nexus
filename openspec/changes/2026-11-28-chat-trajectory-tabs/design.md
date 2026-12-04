@@ -49,3 +49,12 @@ ModelRequest 追加默认开启的 parallel_tool_calls 字段，TurnExecutor 使
 | WeKnora | `internal/agent/observe.go:appendToolResults` 向每轮消息添加 assistant 调用及 tool 结果；跨用户轮由 `internal/application/service/agent_history.go:LoadAgentHistory` 在预算内从数据库重建，支持摘要检查点 | `HistoryAsSent` 在未启用 retain_retrieval_history 时将早先用户轮的知识库/Wiki 检索结果替换为重新检索提示，保留调用配对；同轮不是每次工具循环都清空结果。`manageContextWindow` 超过窗口减输出预留的阈值后先摘要，仍超预算再裁剪工具结果。结果预算为窗口 20%，下限 8K、上限 32K Token，优先保留较新的内容；原 ToolResult 不被发送视图裁剪改写 |
 
 工具调用历史（实际名称、参数、结果）与工具定义（可用工具的说明和参数 schema）是两件事；轨迹工具定义标签只显示名称与描述不代表请求省略 schema。Native 每次请求仍附带当轮允许的定义，最终禁用工具轮可为空。仅把界面框合并不会减少输入 Token。优化方向是按工具结果的长度、复用价值及实时性缩减上下文，并保持 call/result 协议配对；不能把重新发送历史等同于再次执行工具，也不能把缓存命中等同于零输入用量。
+
+## 工具历史预算与去重实现
+
+- WeKnora observe.go:trimToolResultsToBudget 的独立发送副本、旧结果优先缩减及保留调用配对；Hermes context_compressor_prune.py 的重复结果引用、近期尾部保护与避免低收益改写。当前轮数窗口继续作为旧结果年龄上限，小结果不因年龄增加更长的省略标记。
+- 新的 context/tool_history.py 只改 ModelMessage.content，保持 role、tool_call_id、source_id 及调用参数。旧长结果采用有界首尾预览，保留末尾错误/外置句柄；不删除消息。最新发起工具调用的 assistant 及其对应结果不缩减。
+- 预算拟合在 fit_token_budget 内、确定性整轮压缩之前执行，工具结果软预算为可用输入的 20%，上限 32768 估算 Token（不照搬 WeKnora 8K 下限，兼容小窗口）。超过软预算时目标为其 80%，只做至少节省 64 估算 Token 的裁剪，以降低频繁小改写。最新交换和消息协议开销可能使软预算无法满足，最终仍由既有完整输入拟合/错误机制保证上限。
+- 去重只匹配工具名称、完整参数与结果正文完全一致的较长结果，且目标副本属于最新受保护交换并在最终视图中仍为完整正文；目标按 call ID 引用，至少节省 64 估算 Token。不合并执行，不跨主体/Run 建缓存，不移除最新结果。
+- 保留现有新 Run 历史装配规则：较早工具追踪不作为普通会话消息直接回放，摘要按既有授权恢复。因而不额外添加 WeKnora 的跨轮知识库失效开关，也不照搬 Hermes 的原地持久化改写。
+- 轨迹既有请求快照继续记录裁剪后的真实输入，实际用量仍取供应商 usage，字符估算只用于预算和离线验证。

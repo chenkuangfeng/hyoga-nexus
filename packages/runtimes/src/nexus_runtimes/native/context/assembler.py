@@ -14,6 +14,8 @@ from nexus_core.runtime import RuntimeFault
 
 from .assembly import append_context, trim_tool_results
 from .history import compact_history
+from .tokens import estimate_tokens as estimate_tokens
+from .tool_history import tool_history_budget, trim_tool_history
 
 
 def message_bytes(messages) -> int:
@@ -24,17 +26,6 @@ def message_bytes(messages) -> int:
         for call in message.tool_calls:
             total += len(call.arguments.encode()) + len(call.name.encode())
     return total
-
-
-def estimate_tokens(text: str) -> int:
-    """Conservatively estimate tokens from UTF-8 text without treating every byte as a token.
-
-    Roughly one token per three UTF-8 bytes is deliberately above typical English token density while
-    counting common CJK characters close to one token each. Provider usage replaces this estimate as
-    soon as a response arrives.
-    """
-    size = len(text.encode('utf-8'))
-    return (size + 2) // 3
 
 
 def estimate_message_tokens(messages) -> int:
@@ -83,6 +74,13 @@ class ContextAssembler:
         limit = budget.max_context_tokens
         high = 0 if force else int(limit * self.policy.compact_high_ratio)
         low = int(limit * (min(self.policy.compact_low_ratio, 0.5) if force else self.policy.compact_low_ratio))
+        # Judge pressure on what the model will actually see. Large archived tool bodies must
+        # not trigger a paid summary when their bounded sending view already fits the window.
+        if not force:
+            tool_budget = tool_history_budget(max(1, limit - budget.max_output_tokens))
+            model_view = trim_tool_history(history, self.policy.tool_result_window_rounds, token_budget=tool_budget)
+            if estimate_message_tokens(model_view) + self._definitions_tokens <= high:
+                return history, 0
         if self.policy.summarize_context:
             compacted, removed = await compact(self.model, tuple(history), limit, token, budget, progress, self.store,
                 high=high, low=low, summary_max=self.policy.summary_max_chars,
@@ -114,10 +112,12 @@ class ContextAssembler:
         Character compaction may not account for tool definitions and the assembled system prefix.
         This deterministic pass keeps the system message and newest complete user/tool exchange intact;
         older turns become labelled excerpts. It returns fitted messages, estimated input tokens and the
-        number of omitted source messages.
+        number of omitted source messages. Old tool-result bodies are reduced against a soft
+        input-derived budget first, so useful conversation is not discarded merely for tool output.
         """
         definition_tokens = estimate_tokens(str(definitions))
-        candidate = list(messages)
+        candidate = trim_tool_history(messages, self.policy.tool_result_window_rounds,
+                                      token_budget=tool_history_budget(token_budget - definition_tokens))
         removed = 0
         while True:
             estimate = estimate_message_tokens(candidate) + definition_tokens

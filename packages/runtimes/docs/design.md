@@ -79,3 +79,15 @@ ModelRequest.parallel_tool_calls 由现有 parallel_reads 设置控制，默认�
 Native 的预算抛出点携带受控诊断：`max_seconds` 为总活跃时间，`max_rounds` 为模型回合，`max_tokens` 为累计 Token，`max_errors` 为累计工具错误，`max_model_attempts` 为真实请求尝试；输入拟合和响应保护携带实际所需/已用与上限。总超时同样发出 `budget.exhausted` 事件；模型单次超时保持 `model_timeout` 并携带秒数。模型协议和重试层透传诊断，原始供应商异常仍不越界。重复/连续失败守卫在不改变 `tool_loop_detected` 的前提下区分重复次数与同一工具连续错误次数。
 
 超时分类通过截止器的 `expired()` 确认：Run 截止器未到期时的内部 TimeoutError 归类 `runtime_timeout`，模型提前返回的超时不附加虚构的配置秒数。Worker 停机与监测失败由装配入口记录具体中断来源；无法确认租约状态的执行由既有回收流程处理，不重放有副作用的调用。
+
+## 工具历史发送视图
+
+`context/tool_history.py` 参考 WeKnora `internal/agent/observe.go:trimToolResultsToBudget` 的独立模型副本、旧结果优先预算，以及 Hermes `agent/context_compressor_prune.py` 的重复结果引用、近期保护与最小回收收益。固定轮数窗口继续生效，但短结果不会被更长的省略标记替换。
+
+`ContextAssembler.fit_token_budget` 在整轮历史摘录前为工具结果分配可用输入（扣除定义）的 20%，最多 32768 估算 Token；不使用 WeKnora 的 8K 下限，以适配小模型和累计预算尾部。超过软预算时优先缩减旧大结果，目标为软预算的 80%。首尾预览保留前 160、后 240 字符，便于保留末尾错误与常规外置输出句柄；每次改写至少节省 64 估算 Token。最新一组工具交换、无法唯一配对的结果不缩减，因而此值是软预算，最终完整输入仍通过既有拟合检查，无法安全拟合则显式失败。
+
+去重只在工具名称、完整参数字符串和完整结果正文相同时生效，旧结果引用最新受保护交换的完整结果 call ID。仅使用受限 ASCII ID 作为引用；不省略工具调用、不复用执行、不跨 Run 保存结果缓存。引用目标受保护，后续紧急裁剪仍保留完整正文。先去重再做首尾裁剪，避免重复内容挤占独特结果；引用目标始终为最新受保护的完整正文。
+
+普通压缩触发先检查经过上述策略的模型视图，已能放入上下文窗口时不调用摘要模型；强制溢出恢复继续沿用既有压缩流程。文本 Token 估算抽至 `context/tokens.py` 共用，`assembler.estimate_tokens` 保留导入兼容。轨迹请求快照记录实际视图；源 ModelMessage、source_id、tool_call_id、调用参数和平台持久化记录不被缩减函数改写。新 Run 继续使用授权摘要及非工具历史的既有装配，不额外回放旧知识库工具结果。
+
+这里的 20% 和最小收益为内部派生预算规则，现有工具结果轮数、输出外置和模型窗口配置继续通过工作台管理，不新增仅环境变量可控的用户参数。离线节省量来自发送视图估算，真实 Token 和缓存命中以供应商 usage 验收。

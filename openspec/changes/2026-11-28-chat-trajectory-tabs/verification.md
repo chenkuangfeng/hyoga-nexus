@@ -67,3 +67,13 @@
 - 完整构建转换 1015 个模块，在 rendering chunks 阶段 V8 heap OOM（640 MB 堆），退出码 134。
 - 整页定向命令 pnpm test:browser --grep '会话页顶部' --max-failures=1 未通过：对话标签按 ArrowRight 后，轨迹标签 aria-selected 未变为 true（workspace.spec.ts:320）；失败发生在打开轨迹详情之前，不能用组件验证代替整页通过。完整构建、整页回归及归档任务保持未完成。
 - 已核对本地 Hermes eb1b4c5b61 与 WeKnora e1f9a6166 的历史装配、结果外置、裁剪、摘要及跨用户轮检索结果处理，源码路径及 Native 默认策略记录在设计文档。该对比为源码检查，不是供应商实际用量或当前部署配置验收。
+
+## 2026-12-04 工具历史上下文优化验证
+
+- 锁定依赖 uv sync --locked --extra dev 通过；uv build --package hyoga-nexus-runtimes 成功构建 sdist 与 wheel；git diff --check 通过。
+- 最终专项命令：uv run --locked pytest tests/test_tool_history_context.py tests/test_tool_output_spill.py tests/test_native_engine_components.py tests/test_context_policy_config.py tests/test_context_summary_cut.py tests/test_context_placement.py tests/test_native_parity.py tests/test_native_behaviour.py -q，99 项通过。覆盖近期并行交换、未匹配/歧义 ID、预算首尾预览、低收益不裁剪、重复结果与不同工具/参数隔离、先去重保留独特结果、完整请求超限、避免不必要摘要。
+- 最终协议/运行回归：uv run --locked pytest tests/test_native_hardening.py tests/test_native_engine_golden.py tests/test_parallel_tool_models.py tests/test_context_summary_cut.py tests/test_context_placement.py -q，41 项通过（与专项含重叠，不累计成去重总数）。
+- 真实 SQLite worker 用例验证两次工具确实执行，旧结果仅在模型视图中转为引用，最新结果完整，实际 ModelRequest 与持久化轨迹请求快照一致，两个原始工具消息仍保存完整正文。测试使用 FakeModel，没有真实供应商请求。
+- 初次扩大回归 126 项通过、11 项失败；使用 /tmp 下 git HEAD 的 context 源码覆盖导入路径复跑同组失败所在套件，修改前也为同样 11 项失败、23 项通过。失败集中于记忆注入/权限测试以及续写消息末尾顺序（工作区其他改动与环境保持原状）；不把扩大回归描述为全部通过，不修改这些其他任务文件。基线与本次日志分别为 /tmp/nexus-history-baseline.log 和 /tmp/nexus-history-regression.log。
+- 离线样例（两个各 9000 ASCII 字符旧结果、一个短最新结果，输入限额 2000）输入估算从 6066 降至 389 Token，未删除消息，最新结果保持完整。该数值为本地估算与样例，不是线上计费用量或通用节费承诺。
+- 本次只修改 Runtime 内部发送视图、模块文档和测试；未修改公开 API、数据库、供应商 usage 口径、授权或前端。已有前端完整构建与整页验收未完成项继续保留，变更不提前归档。

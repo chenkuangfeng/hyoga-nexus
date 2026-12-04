@@ -273,7 +273,7 @@ def test_emergency_tool_result_window_keeps_only_the_latest_exchange():
     from nexus_runtimes.native.context.assembly import trim_tool_results
     first, latest = ToolCall('first', 'lookup', '{}'), ToolCall('latest', 'lookup', '{}')
     messages = [ModelMessage('user', 'question'), ModelMessage('assistant', '', (first,)),
-                ModelMessage('tool', 'old full result', tool_call_id='first'),
+                ModelMessage('tool', 'old full result ' * 200, tool_call_id='first'),
                 ModelMessage('assistant', '', (latest,)),
                 ModelMessage('tool', 'latest full result', tool_call_id='latest')]
     trimmed = trim_tool_results(messages, 0)

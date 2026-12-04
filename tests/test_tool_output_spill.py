@@ -100,14 +100,15 @@ def test_trim_keeps_recent_rounds_and_replaces_older_results_with_one_line():
     messages = [
         ModelMessage('user', 'question'),
         ModelMessage('assistant', '', tool_calls=(ToolCall('a', 'echo', '{}'),)),
-        ModelMessage('tool', 'first line\nlong body', tool_call_id='a'),
+        ModelMessage('tool', 'first line\n' + 'long body ' * 200, tool_call_id='a'),
         ModelMessage('assistant', '', tool_calls=(ToolCall('b', 'echo', '{}'),)),
         ModelMessage('tool', 'second result', tool_call_id='b'),
     ]
     trimmed = trim_tool_results(messages, 1)
-    assert trimmed[2].content == '[历史工具结果已省略：echo] first line'
+    assert trimmed[2].content.startswith('[历史工具结果已省略：echo] first line')
+    assert trimmed[2].content.endswith(messages[2].content[-240:])
     assert trimmed[4].content == 'second result'  # within the window, untouched
-    assert messages[2].content == 'first line\nlong body'  # the source history is not modified
+    assert messages[2].content == 'first line\n' + 'long body ' * 200  # the source history is not modified
     assert trim_tool_results(messages, 2) == messages  # nothing outside a window of 2 rounds
 
 
@@ -173,3 +174,26 @@ def test_without_reader_bound_large_result_is_truncated_end_to_end(database):
     assert len(content) == 4000 and 'artifact:' not in content
     with database() as db:
         assert db.query(ToolOutputRecord).count() == 0
+
+
+def test_repeated_long_tool_results_only_shrink_in_sending_view_and_trajectory(database):
+    from nexus_platform.persistence.models import MessageRecord, RunRecord, RunTrajectoryRecord, ToolInvocationRecord
+    _, _, _, run, _ = stack(database, ['echo'], {'max_tokens': 100000})
+    body = 'stable result with details\n' * 70
+    model = FakeModel([[call('echo', '{"text":"same"}', id='old')],
+                       [call('echo', '{"text":"same"}', id='new')],
+                       [ModelChunk('text', text='done')]])
+    run_once(database, 'worker', model_factory=lambda _: model,
+             registry_factory=lambda _: registry(lambda arguments, context: ToolResult(body)))
+    sent = {m.tool_call_id: m.content for m in model.requests[2].messages if m.role == 'tool'}
+    assert '重复工具结果' in sent['old'] and 'new' in sent['old']
+    assert sent['new'] == body and len(model.requests) == 3
+    with database() as db:
+        assert db.get(RunRecord, run.id).status == 'completed'
+        traces = db.query(RunTrajectoryRecord).filter_by(run_id=run.id).order_by(RunTrajectoryRecord.sequence).all()
+        saved_view = {m['tool_call_id']: m['content'] for m in traces[-1].request_snapshot['messages'] if m['role'] == 'tool'}
+        assert saved_view == sent
+        # Both real executions happened; shortening the model context is never a tool-result cache.
+        assert db.query(ToolInvocationRecord).filter_by(run_id=run.id, status='completed').count() == 2
+        source = db.query(MessageRecord).filter_by(run_id=run.id, role='tool').all()
+        assert len(source) == 2 and all(row.content == body for row in source)
