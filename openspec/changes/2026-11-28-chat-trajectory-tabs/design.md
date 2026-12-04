@@ -30,6 +30,22 @@ ModelRequest 追加默认开启的 parallel_tool_calls 字段，TurnExecutor 使
 
 ## 可读请求与响应
 
-模型请求唯一使用 request/response/definitions 三个标签，默认 request，顺序固定。纯展示投影按快照消息顺序生成 conversation/call/result 内容段，assistant 消息的工具调用即使无文本也单独显示；按相同请求中的 call id 关联结果工具名，无法关联时不猜测。响应仅投影 text 和 tool_calls 为返回结果/工具调用两块，错误码独立显示。工具定义在末尾标签仅展示工具名称列表和描述，不在请求消息内混入。
+模型请求唯一使用 request/response/definitions 三个标签，默认 request，顺序固定。纯展示投影按快照中对话及调用出现顺序生成 conversation/call/result 内容段，调用卡片包含对应结果，assistant 消息的工具调用即使无文本也单独显示；按相同请求中的 call id 关联结果工具名，无法关联时不猜测。响应仅投影 text 和 tool_calls 为返回结果/工具调用两块，错误码独立显示。工具定义在末尾标签仅展示工具名称列表和描述，不在请求消息内混入。
 
 只读 TrajectoryValue 将对象呈现为字段列表、数组呈现为有序列表、标量/无效参数呈现原文，不 JSON.stringify 整个请求/响应或隐藏嵌套字段；真实对话文本仍按原文显示，工具内容中的对象/数组文本可解析为只读字段。不使用 v-html，不执行工具数据。助手仅显示 MessageRecord 的回复正文，移除基于文本匹配模型请求的展示关联。交互沿用现有 TDesign 标签按钮与键盘导航，字段分区参考 WeKnora tool-results/ResultRow.vue。
+
+## 请求内工具配对展示
+
+按保存的消息顺序投影对话与工具卡片，调用卡片位于原调用位置。只把后续结果按非空且唯一待配对的 call id 挂到调用卡片，允许并行调用逆序返回；同名工具不按名称配对。缺失、重复歧义 ID 和没有先前调用的结果保留独立结果卡片，无结果调用显示提示。框内分调用参数和返回结果两节。合并为只读展示，不调整发送消息、持久化、计量或 Runtime 策略。
+
+## 本地工具历史策略对比（2026-12-04）
+
+源码版本：Hermes `eb1b4c5b61`，WeKnora `e1f9a6166`；以下为源码行为核对，不代表当前部署的有效配置或供应商线上验收。
+
+| 项目 | 后续模型请求如何携带工具历史 | 缩减策略 |
+| --- | --- | --- |
+| Native | `engine/orchestrator.py` 保存 assistant 调用；`engine/dispatcher.py` 追加 tool 结果；`context/assembler.py` 在每次请求前构建视图，`models/openai_compatible.py` 发送调用及 tool_call_id 配对结果 | 默认保留最近 6 组发起工具调用的 assistant 消息对应结果（不是用户轮数，也不是无工具的模型请求数）；更早结果在模型视图中替换为工具名及首行至多 160 字符的索引，调用参数仍保留。大输出由工具网关外置为预览与句柄；触及上下文/请求预算时再摘要或摘录，保存的来源消息不因视图裁剪而重写 |
+| Hermes | `agent/turn_tool_round.py` 将 assistant 调用加入 messages；`agent/tool_executor.py` 将配对 tool 结果加入；`agent/turn_context.py:build_api_messages` 为每次请求构造历史的发送副本 | `tools/tool_result_storage.py` 对超大结果外置、返回预览与路径；`agent/context_compressor_prune.py` 支持重复结果去重、旧大结果及大参数裁剪，保护近期尾部，并用触发阈值/最小回收量/重新增长门槛减少频繁破坏缓存；`agent/turn_preflight.py` 接入预裁剪与压缩。压缩器也支持历史摘要，均受配置/预算约束 |
+| WeKnora | `internal/agent/observe.go:appendToolResults` 向每轮消息添加 assistant 调用及 tool 结果；跨用户轮由 `internal/application/service/agent_history.go:LoadAgentHistory` 在预算内从数据库重建，支持摘要检查点 | `HistoryAsSent` 在未启用 retain_retrieval_history 时将早先用户轮的知识库/Wiki 检索结果替换为重新检索提示，保留调用配对；同轮不是每次工具循环都清空结果。`manageContextWindow` 超过窗口减输出预留的阈值后先摘要，仍超预算再裁剪工具结果。结果预算为窗口 20%，下限 8K、上限 32K Token，优先保留较新的内容；原 ToolResult 不被发送视图裁剪改写 |
+
+工具调用历史（实际名称、参数、结果）与工具定义（可用工具的说明和参数 schema）是两件事；轨迹工具定义标签只显示名称与描述不代表请求省略 schema。Native 每次请求仍附带当轮允许的定义，最终禁用工具轮可为空。仅把界面框合并不会减少输入 Token。优化方向是按工具结果的长度、复用价值及实时性缩减上下文，并保持 call/result 协议配对；不能把重新发送历史等同于再次执行工具，也不能把缓存命中等同于零输入用量。

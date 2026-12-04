@@ -8,7 +8,7 @@ test('structured content uses fields while literal and malformed text stays unch
   for (const text of ['普通对话', '{bad', '66', 'false', 'null', '']) assert.equal(readableValue(text), text)
 })
 
-test('request sections preserve message/call/result order and match tool names only by call ID', () => {
+test('request sections preserve conversation/call order and group results only by call ID', () => {
   const snapshot = { messages: [
     { role: 'system', content: '系统说明' },
     { role: 'user', content: '查资料' },
@@ -20,10 +20,9 @@ test('request sections preserve message/call/result order and match tool names o
     { role: 'tool', tool_call_id: 'missing', content: '未知对应调用' },
   ], tools: [{ name: 'hidden_definition', parameters: {} }] }
   const segments = requestSegments(snapshot)
-  assert.deepEqual(segments.map(segment => segment.kind), ['conversation', 'conversation', 'conversation', 'call', 'call', 'result', 'result'])
-  assert.deepEqual(segments[3], { kind: 'call', call: { id: 'a', name: 'lookup', arguments: { query: 'alpha' } } })
-  assert.deepEqual(segments[5], { kind: 'result', id: 'a', name: 'lookup', content: { answer: '第一项' } })
-  assert.deepEqual(segments[6], { kind: 'result', id: 'missing', name: '', content: '未知对应调用' })
+  assert.deepEqual(segments.map(segment => segment.kind), ['conversation', 'conversation', 'conversation', 'call', 'call', 'result'])
+  assert.deepEqual(segments[3], { kind: 'call', call: { id: 'a', name: 'lookup', arguments: { query: 'alpha' } }, result: { content: { answer: '第一项' } } })
+  assert.deepEqual(segments[5], { kind: 'result', id: 'missing', name: '', content: '未知对应调用' })
   assert.ok(!JSON.stringify(segments).includes('hidden_definition'))
 })
 
@@ -42,4 +41,23 @@ test('tool definitions retain nested schemas and metadata independently from mes
   assert.deepEqual(result, [{ name: 'lookup', description: '查询资料', parameters: schema, metadata: { side_effects: false, requires_approval: true } }])
   assert.equal(result[0]?.parameters, schema)
   assert.deepEqual(toolDefinitions({ tools: 'bad' }), [])
+})
+
+test('parallel results pair by ID in reverse order; ambiguous and missing IDs remain standalone', () => {
+  const call = (id: string) => ({ id, name: 'read', arguments: '{}' })
+  const segments = requestSegments({ messages: [
+    { role: 'assistant', tool_calls: [call('a'), call('b'), call('duplicate'), call('duplicate'), call('')] },
+    { role: 'tool', tool_call_id: 'b', content: 'B' },
+    { role: 'tool', tool_call_id: 'a', content: 'A' },
+    { role: 'tool', tool_call_id: 'duplicate', content: 'ambiguous' },
+    { role: 'tool', content: 'missing' },
+    { role: 'tool', tool_call_id: 'a', content: 'extra' },
+  ] })
+  assert.equal(segments.length, 8)
+  assert.deepEqual(segments.slice(0, 2), [
+    { kind: 'call', call: { id: 'a', name: 'read', arguments: {} }, result: { content: 'A' } },
+    { kind: 'call', call: { id: 'b', name: 'read', arguments: {} }, result: { content: 'B' } },
+  ])
+  assert.deepEqual(segments.slice(5).map(segment => segment.kind), ['result', 'result', 'result'])
+  assert.ok(segments.slice(2, 5).every(segment => segment.kind === 'call' && !segment.result))
 })

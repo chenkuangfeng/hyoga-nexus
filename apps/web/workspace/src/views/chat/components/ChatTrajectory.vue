@@ -369,7 +369,15 @@ function duration(record: RunTrajectoryRecord): string {
                     </template>
                     <template v-else-if="segment.kind === 'call'">
                       <h3>{{ t('nexusChat.trajectory.toolCalls') }} · {{ displayTool(segment.call.name) }}</h3>
-                      <TrajectoryValue :value="segment.call.arguments" />
+                      <section class="trajectory__call" data-testid="trajectory-request-call">
+                        <h4>{{ t('nexusChat.trajectory.toolCallContent') }}</h4>
+                        <TrajectoryValue :value="segment.call.arguments" />
+                      </section>
+                      <section class="trajectory__call" data-testid="trajectory-request-result">
+                        <h4>{{ t('nexusChat.trajectory.toolResult') }}</h4>
+                        <TrajectoryValue v-if="segment.result" :value="segment.result.content" />
+                        <p v-else class="trajectory__pending" role="status">{{ t('nexusChat.trajectory.resultPending') }}</p>
+                      </section>
                     </template>
                     <template v-else>
                       <h3>{{ t('nexusChat.trajectory.toolResult') }}<template v-if="segment.name"> · {{ displayTool(segment.name) }}</template></h3>

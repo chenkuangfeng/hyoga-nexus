@@ -7,7 +7,7 @@ export interface PresentedToolCall {
 }
 export type RequestSegment =
   | { kind: 'conversation'; role: string; content: unknown }
-  | { kind: 'call'; call: PresentedToolCall }
+  | { kind: 'call'; call: PresentedToolCall; result?: { content: unknown } }
   | { kind: 'result'; id: string; name: string; content: unknown }
 
 export interface PresentedToolDefinition {
@@ -44,30 +44,41 @@ export function presentedToolCalls(value: unknown): PresentedToolCall[] {
   })
 }
 
-/** Keep conversation/call/result segments in original message order, including calls with no assistant text.
- * Result names come only from matching call IDs in this snapshot; missing IDs never imply a tool identity.
+/** Keep conversations and calls in saved order, grouping each unambiguous later result into its call.
+ * Only non-empty call IDs pair results. Orphans and ambiguous IDs stay visible as standalone results;
+ * the saved snapshot and model context are never rewritten by this presentation projection.
  */
 export function requestSegments(snapshot: Record<string, unknown>): RequestSegment[] {
   const messages = Array.isArray(snapshot.messages) ? snapshot.messages : []
-  const names = new Map<string, string>()
+  const segments: RequestSegment[] = []
+  const pending = new Map<string, Array<Extract<RequestSegment, { kind: 'call' }>>>()
   for (const item of messages) {
     const message = record(item)
-    for (const call of presentedToolCalls(message?.tool_calls)) if (call.id) names.set(call.id, call.name)
-  }
-  return messages.flatMap((item): RequestSegment[] => {
-    const message = record(item)
-    if (!message) return []
+    if (!message) continue
     if (message.role === 'tool') {
       const id = typeof message.tool_call_id === 'string' ? message.tool_call_id : ''
-      return [{ kind: 'result', id, name: names.get(id) ?? '', content: readableValue(message.content) }]
+      const candidates = id ? pending.get(id) : undefined
+      const content = readableValue(message.content)
+      if (candidates?.length === 1) {
+        candidates[0]!.result = { content }
+        pending.delete(id)
+      } else {
+        segments.push({ kind: 'result', id, name: '', content })
+      }
+      continue
     }
     const calls = presentedToolCalls(message.tool_calls)
     const content = message.content
-    const hasContent = content !== '' && content !== undefined && content !== null
-    const text: RequestSegment[] = hasContent || calls.length === 0
-      ? [{ kind: 'conversation', role: typeof message.role === 'string' ? message.role : '', content }] : []
-    return [...text, ...calls.map((call): RequestSegment => ({ kind: 'call', call }))]
-  })
+    if ((content !== '' && content !== undefined && content !== null) || calls.length === 0) {
+      segments.push({ kind: 'conversation', role: typeof message.role === 'string' ? message.role : '', content })
+    }
+    for (const call of calls) {
+      const segment: Extract<RequestSegment, { kind: 'call' }> = { kind: 'call', call }
+      segments.push(segment)
+      if (call.id) pending.set(call.id, [...(pending.get(call.id) ?? []), segment])
+    }
+  }
+  return segments
 }
 
 /** Separate frozen tool definitions from message content, retaining schemas and extra metadata as fields. */
