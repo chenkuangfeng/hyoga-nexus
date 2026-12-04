@@ -17,7 +17,7 @@ class ExecutionBudget:
     max_seconds: float = 600
     model_timeout_seconds: float = 60
     max_errors: int = 4
-    # Effective model input window in tokens after resolving model and agent K settings.
+    # Shared model input/output context window in tokens after resolving model and agent K settings.
     max_context_tokens: int = 200000
     # Kept for older saved settings; Native execution uses max_context_tokens.
     max_context_chars: int = 100000

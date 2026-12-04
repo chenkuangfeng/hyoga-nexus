@@ -174,7 +174,7 @@ IM 五平台个人绑定与统一会话见 [IM 渠道说明](im-channels.md)。
 
 工具历史保留不再按轮数裁剪。个人和全局设置不再返回 tool_result_window_rounds，旧已发布配置由 NativePolicy 的兼容构造输入接收并忽略；旧设置读取时过滤该项，不原地修改历史版本或数据库记录。
 
-`runs/global_settings.py` 管理 `global_runtime_settings` 单例。`defaults.budgets` 提供七个 ExecutionBudget 字段，`defaults.behavior` 提供重试、工具循环和上下文整理的十六个数字策略；模型上下文窗口仍由模型及智能体的 K 配置派生。`hard_limits` 按预算字段提供可选正值上限，不用于扩大部署权限。
+`runs/global_settings.py` 管理 `global_runtime_settings` 单例。`defaults.budgets` 提供七个 ExecutionBudget 字段，`defaults.behavior` 提供重试、工具循环和上下文整理的十七个数字策略；模型上下文窗口仍由模型及智能体的 K 配置派生。`hard_limits` 按预算字段提供可选正值上限，不用于扩大部署权限。
 
 `POST` Run 的事务通过 `SubmissionCatalog.runtime_policy()` 读取全局策略，以“代码兜底 → 全局默认 → 智能体显式值 → 硬上限”解析，结果保存至 `config_snapshot.budgets`，并登记 `runtime_policy_version` 与 `runtime_hard_limits`。Worker 对有策略版本标记的 Run 消费快照；无标记的旧 Run 仍使用原版本路径。累计 Token 的 0 表示无限，遇硬上限收敛到该上限；模型请求次数的 0 在存在对应硬上限时按有效回合数和重试次数解析后取较小值。没有硬上限时保留 0，由执行器按既有规则推导。
 
@@ -187,3 +187,5 @@ IM 五平台个人绑定与统一会话见 [IM 渠道说明](im-channels.md)。
 输入回答的事务同时消费 InputRequest、保存用户答案与 input.received、将 waiting_input 切为 queued 并重新投递执行任务。重复同幂等键/同答案复用结果，不重复入队；已发布消息与恢复状态同事务可见，SSE 订阅不再因残留等待状态提前结束。
 
 企业模型发现复用 provider_settings.context/provider_access 的模型管理授权和加密凭据。地址未变可读取当前企业共享供应商的已存 Key，修改地址必须提供替换 Key；不允许企业发现接口读取个人或其他企业供应商。审计 provider.models_discovered 只记录目标，不记录 Key、地址或返回目录；发现本身不保存模型及供应商草稿。
+
+上下文整理增加 `compact_threshold_tokens`（0–2000000，0 表示仅按比例），纳入全局默认、硬上限及 Native 个人设置。新默认基础触发比例为 0.5、目标比例为 0.2；运行时应用 Hermes 有效输入窗口与保护规则，详情见 Runtime 设计。读取旧配置补齐缺失字段，不改写已发布版本中的显式比例。

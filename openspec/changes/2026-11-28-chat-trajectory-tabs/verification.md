@@ -83,3 +83,14 @@
 - 删除按轮数/年龄裁剪的分支和上下文溢出恢复时的轮数覆盖，仅保留精确去重、Token 软预算、首尾预览和最新交换保护。
 - 轮数设置从个人/全局默认、表单字段和文案中退役；旧已发布配置由不保存的兼容构造参数接收并忽略，读取旧个人/全局设置时过滤，不执行数据库改写。
 - 现有用例的导入、参数和断言同步新接口；按用户明确要求，本次未运行测试、类型检查、依赖安装或构建，仅检查源码引用和 Git 差异。前一节的通过结果不适用于本次改动。
+
+## 2026-12-05 Hermes 压缩配置与预算
+
+- 本地源码：Hermes eb1b4c5b61 的 context_compressor.py/config_defaults.py；对照 WeKnora e1f9a6166 的 const.go/compaction/settings.go。Hermes 30K/15K 的默认阈值为 12750，WeKnora 同配置为 10904（严格超过才触发）。
+- `uv run --locked pytest tests/test_context_budgeting.py tests/test_context_policy_config.py tests/test_native_engine_components.py tests/test_tool_history_context.py tests/test_global_runtime_settings.py tests/test_context_summary_cut.py -q`：94 passed。覆盖数值边界、绝对阈值、真实摘要调用、超长摘要输入不发送、输出/窗口相等、旧配置和溢出恢复。
+- `uv run --locked pytest tests/test_compaction_policy.py tests/test_context_placement.py -q`：15 passed。配置摘要模型的原 2K fixture 含约 2.3K 归档，已改为 4K 窗口，确保辅助请求自身合法且仍超过自动阈值。
+- 前端 runtimeInheritance.test.ts：3 passed，新增绝对阈值的显式值保留与跟随全局清除验证。localeKeyAudit.test.ts：16 passed、1 failed；失败是 zh-CN/zh-TW 原有 toolGroupSwitch.executionUnavailable 与 toolLoading.desc/label 额外键。临时恢复 HEAD 的 runtimeSettingsMessages.ts 后复跑得到相同失败（/tmp/nexus-hermes-locale-baseline.log），已恢复本次文件。新增文案的语法编译检查通过。
+- `git diff --check` 通过。无结构布局改动，未重复完整前端生产构建或浏览器全量回归；原变更的未完成构建/整页验收仍保留，不归档。
+- 保留 Nexus 现有估算和近期交换保护；未引入 Hermes usage 锚点、lean 尾部算法或厂商自由文本错误解析。
+
+环境未安装 `openspec` CLI，严格校验命令未能执行；提案、设计、delta/current 规格和任务记录已同步。

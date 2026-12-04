@@ -13,8 +13,9 @@ def test_defaults_match_the_specified_values():
     assert policy.tool_preview_chars == 500
     assert policy.tool_output_page_chars == 4000
     assert 'tool_result_window_rounds' not in asdict(policy)
-    assert policy.compact_high_ratio == 1.0
-    assert policy.compact_low_ratio == 0.6
+    assert policy.compact_high_ratio == 0.5
+    assert policy.compact_low_ratio == 0.2
+    assert policy.compact_threshold_tokens == 0
     assert policy.summary_max_chars == 8000
     assert policy.compaction_model_profile_version_id == ''
     assert policy.summarize_context is True
@@ -28,7 +29,9 @@ def test_defaults_match_the_specified_values():
     {'tool_output_page_chars': 100},
     {'summary_max_chars': 40000},
     {'compact_high_ratio': 0.2},
-    {'compact_low_ratio': 1.0},  # not below the high ratio
+    {'compact_low_ratio': 1.0},  # no compression target can occupy the whole input window
+    {'compact_threshold_tokens': -1},
+    {'compact_threshold_tokens': True},
     {'compaction_model_profile_version_id': 'not-a-uuid'},
     {'working_memory_tail': 1},
 ])

@@ -22,7 +22,7 @@ from nexus_platform.persistence.models import GlobalRuntimeSettingsRecord, UserR
 FLOAT_FIELDS = frozenset({'max_seconds', 'model_timeout_seconds', 'retry_delay_seconds',
                           'max_retry_delay_seconds', 'compact_high_ratio', 'compact_low_ratio'})
 
-# name: (minimum, supported maximum). Zero has special semantics only on two fields.
+# name: (minimum, supported maximum). Zero has field-specific semantics for optional limits and thresholds.
 BUDGET_FIELDS = {
     'max_rounds': (1, 1000), 'max_tokens': (0, 10000000),
     'max_output_tokens': (1, 128000), 'max_seconds': (1, 86400),
@@ -37,6 +37,7 @@ BEHAVIOR_FIELDS = {
     'tool_output_inline_limit': (200, 100000), 'tool_preview_chars': (0, 100000),
     'tool_output_page_chars': (500, 20000),
     'compact_high_ratio': (0.5, 1), 'compact_low_ratio': (0.1, 1),
+    'compact_threshold_tokens': (0, 2000000),
     'summary_max_chars': (500, 32000),
 }
 

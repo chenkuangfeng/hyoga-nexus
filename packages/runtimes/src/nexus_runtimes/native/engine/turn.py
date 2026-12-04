@@ -9,6 +9,8 @@ import time
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from nexus_core.runtime import ModelRequest, RuntimeFault, ToolCall
+from nexus_runtimes.native.context.assembler import estimate_message_tokens, estimate_tokens
+from nexus_runtimes.native.context.budgeting import output_token_cap
 
 _END = object()  # sentinel: the model stream finished normally
 
@@ -156,6 +158,7 @@ async def collect_response(model, request: ModelRequest, token, store, turn: int
     return response
 
 
+
 class TurnExecutor:
     """Build one model request for a turn, stream it and return the collected response (3.5).
 
@@ -168,7 +171,9 @@ class TurnExecutor:
 
     async def execute(self, messages, definitions, remaining: int, token, turn: int, budget):
         """Send the current context with per-request output and optional Run caps."""
-        request = ModelRequest(tuple(messages), definitions, min(budget.max_output_tokens, remaining),
+        input_tokens = estimate_message_tokens(messages) + estimate_tokens(str(definitions))
+        output_limit = output_token_cap(budget, input_tokens, remaining)
+        request = ModelRequest(tuple(messages), definitions, output_limit,
                                parallel_tool_calls=self.policy.parallel_reads)
         return await collect_response(self.model, request, token, self.store, turn, budget.model_timeout_seconds,
                                       flush_ms=self.policy.delta_flush_ms, flush_chars=self.policy.delta_flush_chars)

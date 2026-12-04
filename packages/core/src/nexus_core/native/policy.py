@@ -71,8 +71,10 @@ class NativePolicy:
     tool_output_page_chars: int = 4000
     # Retired constructor input: old published snapshots still pass it, but it has no effect or serialized field.
     tool_result_window_rounds: InitVar[int | None] = None
-    compact_high_ratio: float = 1.0
-    compact_low_ratio: float = 0.6
+    compact_high_ratio: float = 0.5
+    compact_low_ratio: float = 0.2
+    # Optional absolute trigger cap; 0 leaves the Hermes-derived ratio threshold in control.
+    compact_threshold_tokens: int = 0
     summary_max_chars: int = 8000
     # Empty string means the agent's own model profile performs summarization.
     compaction_model_profile_version_id: str = ''
@@ -136,6 +138,7 @@ class NativePolicy:
         _check_int(self.tool_output_inline_limit, 200, 100000, 'tool_output_inline_limit')
         _check_int(self.tool_preview_chars, 0, self.tool_output_inline_limit, 'tool_preview_chars')
         _check_int(self.tool_output_page_chars, 500, 20000, 'tool_output_page_chars')
+        _check_int(self.compact_threshold_tokens, 0, 2000000, 'compact_threshold_tokens')
         _check_int(self.summary_max_chars, 500, 32000, 'summary_max_chars')
         _check_int(self.delta_flush_ms, 0, 5000, 'delta_flush_ms')
         _check_int(self.delta_flush_chars, 1, 10000, 'delta_flush_chars')
@@ -164,8 +167,10 @@ class NativePolicy:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.1 <= value <= 1.0:
                 raise ValueError(f'{name} must be a number between 0.1 and 1.0')
-        if not self.compact_low_ratio < self.compact_high_ratio or self.compact_high_ratio < 0.5:
-            raise ValueError('Compaction low ratio must be below high ratio, and high ratio at least 0.5')
+        # The base trigger can be raised by the small-window floor. Clamp the actual target
+        # below that effective trigger at planning time; old explicit 0.6 targets remain valid.
+        if self.compact_low_ratio >= 1.0 or self.compact_high_ratio < 0.5:
+            raise ValueError('Compaction target must be below 1.0, and base trigger at least 0.5')
         if self.vision_model_profile_version_id:
             from uuid import UUID
             try:

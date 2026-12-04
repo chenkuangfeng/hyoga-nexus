@@ -14,6 +14,7 @@ from nexus_core.runtime import RuntimeFault
 
 from .assembly import append_context
 from .history import compact_history
+from .budgeting import compression_threshold, effective_input_window
 from .tokens import estimate_tokens as estimate_tokens
 from .tool_history import tool_history_budget, trim_tool_history
 
@@ -71,15 +72,21 @@ class ContextAssembler:
     async def compact(self, history, *, token, budget, progress, force=False):
         """Bound the history to the Run's context limit. Returns (history, removed_count)."""
         from nexus_runtimes.native.context.compaction import compact, compact_within
-        limit = budget.max_context_tokens
-        high = 0 if force else int(limit * self.policy.compact_high_ratio)
-        low = int(limit * (min(self.policy.compact_low_ratio, 0.5) if force else self.policy.compact_low_ratio))
-        # Judge pressure on what the model will actually see. Large archived tool bodies must
-        # not trigger a paid summary when their bounded sending view already fits the window.
+        input_window = effective_input_window(budget.max_context_tokens, budget.max_output_tokens)
+        trigger = compression_threshold(budget.max_context_tokens, budget.max_output_tokens,
+                                        self.policy.compact_high_ratio, self.policy.compact_threshold_tokens)
+        # The ratio is an input-window target in Nexus, not Hermes' protected-tail ratio.
+        target = max(1, min(int(input_window * self.policy.compact_low_ratio), int(trigger * 0.8)))
+        if force:
+            target = min(target, max(1, (estimate_message_tokens(history) + self._definitions_tokens) // 2))
+        definition_tokens = self._definitions_tokens
+        limit = max(1, input_window - definition_tokens)
+        high = 0 if force else max(0, trigger - definition_tokens - 1)
+        low = max(1, target - definition_tokens)
+        # Judge pressure on the actual model view; count frozen definitions once, and trigger at >=.
         if not force:
-            tool_budget = tool_history_budget(max(1, limit - budget.max_output_tokens))
-            model_view = trim_tool_history(history, token_budget=tool_budget)
-            if estimate_message_tokens(model_view) + self._definitions_tokens <= high:
+            model_view = trim_tool_history(history, token_budget=tool_history_budget(input_window))
+            if estimate_message_tokens(model_view) + definition_tokens < trigger:
                 return history, 0
         if self.policy.summarize_context:
             compacted, removed = await compact(self.model, tuple(history), limit, token, budget, progress, self.store,
@@ -90,7 +97,8 @@ class ContextAssembler:
         if removed:
             history = list(compacted)
             await self.store.emit('context.compacted', {'omitted_messages': removed,
-                'strategy': 'summary_or_archive' if self.policy.summarize_context else 'bounded_excerpts'})
+                'strategy': 'summary_or_archive' if self.policy.summarize_context else 'bounded_excerpts',
+                'trigger_tokens': trigger, 'input_window_tokens': input_window, 'target_tokens': target})
         return history, removed
 
     def view(self, history, *, working, turn: int, definitions=None) -> ModelView:

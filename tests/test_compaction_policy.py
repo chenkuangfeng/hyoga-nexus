@@ -115,7 +115,7 @@ def test_deterministic_path_is_a_no_op_at_or_below_high_threshold():
 
 def test_run_uses_the_configured_compaction_model_end_to_end(database):
     behavior = {'summarize_context': True}
-    principal, tenant, session, run, _ = stack(database, budgets={'max_tokens': 100000, 'context_window_k': 2,
+    principal, tenant, session, run, _ = stack(database, budgets={'max_tokens': 100000, 'context_window_k': 4,
                                                                   'behavior': behavior})
     first = FakeModel([[ModelChunk('text', text='A' * 7000)]])
     run_once(database, 'worker', model_factory=lambda _: first)

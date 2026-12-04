@@ -21,6 +21,7 @@ from nexus_runtimes.native.hooks import HookRegistry
 from .completion import CompletionJudge, JudgeDecision
 from .turn import TurnExecutor, TurnResponse
 from .dispatcher import ToolDispatcher
+from nexus_runtimes.native.context.budgeting import request_input_allowance
 
 
 def _trajectory_request_snapshot(messages: Sequence[ModelMessage],
@@ -239,20 +240,8 @@ class RunOrchestrator:
                     if last_turn:
                         model_history.append(ModelMessage('user', FINAL_ANSWER_HINT))
                         await self.store.emit('turn.tools_disabled', {'turn': turn})
-                    if budget.max_tokens > 0:
-                        remaining_total = budget.max_tokens - progress.tokens
-                        # For an explicitly capped Run, reserve output from its remaining allowance.
-                        output_reserve = min(budget.max_output_tokens, max(256, remaining_total // 8))
-                        input_allowance = remaining_total - output_reserve
-                        if input_allowance <= 0:
-                            raise budget_fault('request_tokens', output_reserve, max(0, remaining_total))
-                        fit_failure = 'budget_exhausted'
-                    else:
-                        # With no cumulative cap, keep the independent model context ceiling.
-                        output_reserve = budget.max_output_tokens
-                        input_allowance = max(1, budget.max_context_tokens - output_reserve)
-                        remaining_total = None
-                        fit_failure = 'model_context_exceeded'
+                    input_allowance, remaining_total = request_input_allowance(budget, progress.tokens)
+                    fit_failure = 'budget_exhausted' if remaining_total is not None else 'model_context_exceeded'
                     model_history, input_estimate, omitted = self.context.fit_token_budget(
                         model_history, definitions=turn_definitions, token_budget=input_allowance,
                         failure_code=fit_failure)
@@ -292,17 +281,8 @@ class RunOrchestrator:
                             retry_messages.extend(step_messages)
                             if last_turn:
                                 retry_messages.append(ModelMessage('user', FINAL_ANSWER_HINT))
-                            if budget.max_tokens > 0:
-                                remaining_total = budget.max_tokens - progress.tokens
-                                output_reserve = min(budget.max_output_tokens, max(256, remaining_total // 8))
-                                input_allowance = remaining_total - output_reserve
-                                if input_allowance <= 0:
-                                    raise budget_fault('request_tokens', output_reserve, max(0, remaining_total))
-                                fit_failure = 'budget_exhausted'
-                            else:
-                                remaining_total = None
-                                input_allowance = max(1, budget.max_context_tokens - budget.max_output_tokens)
-                                fit_failure = 'model_context_exceeded'
+                            input_allowance, remaining_total = request_input_allowance(budget, progress.tokens)
+                            fit_failure = 'budget_exhausted' if remaining_total is not None else 'model_context_exceeded'
                             retry_messages, retry_estimate, retry_omitted = self.context.fit_token_budget(
                                 retry_messages, definitions=turn_definitions, token_budget=input_allowance,
                                 failure_code=fit_failure)

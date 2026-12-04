@@ -62,3 +62,15 @@ ModelRequest 追加默认开启的 parallel_tool_calls 字段，TurnExecutor 使
 ## 取消轮数裁剪
 
 移除 trim_tool_history 的年龄裁剪分支及 view/溢出恢复的轮数覆盖参数，预算足够的旧独特结果持续保留。NativePolicy 将旧 tool_result_window_rounds 作为不保存、不生效的 InitVar 接收，以兼容已发布版本和旧快照；默认值、表单和全局策略不再展示该字段，读取旧个人/全局设置时过滤退役项。仅按用户要求更新代码及规格，不运行测试、类型检查或构建。
+
+## Hermes 压缩配置（2026-12-05）
+
+参考本地 Hermes eb1b4c5b61 的 context_compressor.py:_effective_input_window/_effective_threshold_percent/_compute_threshold_tokens 和 config_defaults.py:compression。W 为有效窗口，O 为最大输出，B=W−O；B≤0 时回退 W。默认 compact_high_ratio=0.5，W<512000 时有效比例至少 0.75；T=max(int(B×比例),64000)，保底绑定时使用 85% 保护，最终 T 必须小于 B；compact_threshold_tokens=0 表示不设绝对上限，正值进一步限制 T。30K/15K 默认 T=12750，128K/8K 默认 T=90000。
+
+已有 compact_low_ratio 保留为 Nexus 整理后的输入窗口目标比例，新默认 0.2（不伪装为 Hermes lean 的近期尾部比例）；目标在实际触发阈值以下收敛，防止旧显式比例 1.0/0.6 等组合失去间隔。旧已发布值不改写，仅缺省值采用新默认。新增绝对阈值走现有个人/企业运行设置、校验和字段目录，不新增环境变量配置。
+
+阈值判断包含模型视图、工具定义和消息/调用开销；传入旧摘要算法的可用值扣除冻结定义开销，达到阈值即尝试整理。对最新完整交换大于软目标的情况允许接受实际变小且低于触发上限的摘要，避免无效摘要重试；必要内容仍超限时沿用确定性摘录与明确失败。
+
+正常请求与供应商溢出重试共用输入额度计算：有效输入窗口和剩余 Run 输入额度取较小值，保留至少一个输出 Token 和有界安全余量。TurnExecutor 将本次输出限制在配置上限、剩余累计额度与 W−实际输入−安全余量之内；标准窗口使用 64 Token 余量，小窗口按比例缩小。摘要辅助请求也须放入自身可用输入/输出预算，不能把旧超长结果无界发送。
+
+不照搬 Hermes 对上游自由文本的错误解析、原地会话改写或 usage 估计锚点；本次继续使用 Nexus 已有本地估算和供应商实际用量计费。明确此兼容范围，不声称完整复制 Hermes 压缩器。

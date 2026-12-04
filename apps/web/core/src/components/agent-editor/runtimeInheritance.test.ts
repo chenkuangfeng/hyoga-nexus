@@ -5,7 +5,7 @@ import type { NexusAgent } from '../../api/nexus-agents'
 const base: NexusAgent = {
   id: 'a', tenant_id: 't', name: 'Agent', description: '', status: 'published', instructions: 'Help', runtime_type: 'native',
   model_profile_version_id: 'm', budgets: { max_seconds: 600, max_errors: 10, max_model_attempts: 80,
-    max_tokens: 0, behavior: { model_retries: 3, tool_access: 'strict', tool_repeat_stop_at: 10 } },
+    max_tokens: 0, behavior: { model_retries: 3, tool_access: 'strict', tool_repeat_stop_at: 10, compact_threshold_tokens: 10000 } },
   resource_bindings: [], published_version_id: 'v', version_counter: 1, created_at: '', updated_at: '',
 }
 test('new agents inherit managed defaults instead of copying them into a version', () => {
@@ -26,6 +26,7 @@ test('existing explicit budgets remain editable and inheritance removes only man
   assert.equal(explicit.budgets.max_errors, 12)
   assert.equal(explicit.budgets.max_model_attempts, 90)
   assert.equal((explicit.budgets.behavior as Record<string, unknown>).model_retries, 4)
+  assert.equal((explicit.budgets.behavior as Record<string, unknown>).compact_threshold_tokens, 10000)
   const inherited = draftFromForm({ ...form, follow_global_runtime: true }, base, null, 't')
   assert.equal('max_seconds' in inherited.budgets, false)
   assert.equal('max_tokens' in inherited.budgets, false)
