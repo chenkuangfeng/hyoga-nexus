@@ -1,9 +1,10 @@
 """Input response policy and atomic resume orchestration, with no ORM dependencies."""
 from uuid import UUID
-from nexus_core.platform import Principal, utc_now
+from nexus_core.platform import Principal, RunStatus, utc_now
 from nexus_platform.errors import Conflict, NotFound
 from .command_ports import RunCommandUnitOfWork
 from .domain import Run
+from .state import transition_run
 
 
 class RunInputService:
@@ -38,6 +39,8 @@ class RunInputService:
             work.inputs.consume(request.id, response, key, utc_now())
             work.messages.user_input(run, response)
             work.events.append(run.id, 'input.received', {'input_request_id': str(request.id)}, utc_now())
+            transition_run(run, RunStatus.QUEUED)
+            work.runs.save(run)
             work.outbox.requeue_execute(run.id, utc_now())
             work.audit.write(tenant_id, user_id, 'input.received', 'run', str(run.id))
             return run

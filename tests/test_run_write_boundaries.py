@@ -117,6 +117,7 @@ def test_legacy_results_reuse_mapped_identity_without_post_commit_transaction(da
         responded = respond_input(db, principal, tenant.id, run.id, request.id, 'A', 'answer')
         assert inspect(responded).session is db
         assert not db.in_transaction()
+        assert responded.status == 'queued'
 
 
 def waiting_new_session(factory, principal, tenant, previous_session):

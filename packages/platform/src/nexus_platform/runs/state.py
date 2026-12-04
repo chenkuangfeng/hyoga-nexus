@@ -16,8 +16,8 @@ ALLOWED_TRANSITIONS = {
         RunStatus.WAITING_INPUT, RunStatus.WAITING_APPROVAL, RunStatus.COMPLETED,
         RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED,
     },
-    RunStatus.WAITING_INPUT: {RunStatus.RUNNING, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED},
-    RunStatus.WAITING_APPROVAL: {RunStatus.RUNNING, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED},
+    RunStatus.WAITING_INPUT: {RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED},
+    RunStatus.WAITING_APPROVAL: {RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED},
 }
 
 

@@ -55,6 +55,14 @@ export function useNativeRun(getTenantId: () => string | null) {
   /** Set while a lost worker's Run holds the loaded session; cleared by `releaseBlocked`. */
   const blocked = ref<BlockedSession | null>(null)
   let controller: AbortController | null = null
+  // Aborting SSE does not cancel HTTP refreshes already in flight. Both must lose write access.
+  let generation = 0
+  let runRefresh = 0
+  let inputRefresh = 0
+
+  function isCurrent(tenantId: string, runId: string, expected: number): boolean {
+    return generation === expected && getTenantId() === tenantId && state.value.run?.id === runId
+  }
 
   function requireTenant(): string {
     const tenantId = getTenantId()
@@ -63,6 +71,9 @@ export function useNativeRun(getTenantId: () => string | null) {
   }
 
   function stopStream() {
+    generation += 1
+    runRefresh += 1
+    inputRefresh += 1
     controller?.abort()
     controller = null
   }
@@ -71,49 +82,66 @@ export function useNativeRun(getTenantId: () => string | null) {
     state.value = withRun(state.value, run)
   }
 
-  async function refreshRun(tenantId: string, runId: string) {
+  async function refreshRun(tenantId: string, runId: string, expected = generation) {
+    const request = ++runRefresh
     const run = await getRun(tenantId, runId)
-    if (state.value.run?.id === runId) applyRun(run)
+    if (isCurrent(tenantId, runId, expected) && request === runRefresh) {
+      applyRun(run)
+      streamError.value = null
+    }
   }
 
-  async function refreshPendingInput(tenantId: string, runId: string) {
-    pendingInput.value = await getPendingInput(tenantId, runId)
+  async function refreshPendingInput(tenantId: string, runId: string, expected = generation) {
+    const request = ++inputRefresh
+    const pending = await getPendingInput(tenantId, runId)
+    if (isCurrent(tenantId, runId, expected) && request === inputRefresh) pendingInput.value = pending
   }
 
-  function handleEvent(tenantId: string, runId: string, event: Parameters<typeof appendEvent>[1]) {
+  function handleEvent(tenantId: string, runId: string, expected: number, event: Parameters<typeof appendEvent>[1]) {
+    if (!isCurrent(tenantId, runId, expected) || event.run_id !== runId) return
+    streamError.value = null
     state.value = appendEvent(state.value, event)
     if (event.event_type === 'input.requested') {
-      refreshPendingInput(tenantId, runId).catch(() => { pendingInput.value = null })
+      refreshPendingInput(tenantId, runId, expected).catch(() => { /* retain the current question */ })
     }
     if (changesRunView(event)) {
-      refreshRun(tenantId, runId).catch(() => { /* a failed refresh keeps the last known view */ })
+      refreshRun(tenantId, runId, expected).catch(() => { /* retain the last known view */ })
     }
   }
 
-  /**
-   * Follow the Run's events until it ends. Each pass resumes after the last sequence held. The loop
-   * stops when the Run is no longer active, or when the stream is aborted by a newer action.
-   */
-  async function follow(tenantId: string, runId: string, signal: AbortSignal) {
+  /** Follow this subscription generation, reconnecting from the durable cursor after a dropped stream. */
+  async function follow(tenantId: string, runId: string, signal: AbortSignal, expected: number) {
     streamError.value = null
-    while (!signal.aborted) {
+    const current = () => !signal.aborted && isCurrent(tenantId, runId, expected)
+    while (current()) {
       try {
         await streamRunEvents(tenantId, runId, {
           afterSequence: state.value.lastSequence,
           signal,
-          onEvent: event => handleEvent(tenantId, runId, event),
-          onResync: () => { state.value = dropEphemeral(state.value) },
-          onEnd: () => { /* handled after the loop body */ },
+          onEvent: event => handleEvent(tenantId, runId, expected, event),
+          onResync: () => { if (current()) state.value = dropEphemeral(state.value) },
+          onEnd: () => { /* reconcile with the server below */ },
         })
       } catch (error) {
-        if (signal.aborted) return
+        if (!current()) return
         streamError.value = error instanceof Error ? error.message : String(error)
-        return
       }
-      if (signal.aborted) return
-      await refreshRun(tenantId, runId)
+      if (!current()) return
+      try {
+        await refreshRun(tenantId, runId, expected)
+      } catch (error) {
+        if (!current()) return
+        streamError.value = error instanceof Error ? error.message : String(error)
+        await sleep(RECONNECT_DELAY_MS)
+        continue
+      }
+      if (!current()) return
       if (needsInput(state.value.run)) {
-        await refreshPendingInput(tenantId, runId)
+        try {
+          await refreshPendingInput(tenantId, runId, expected)
+        } catch (error) {
+          if (current()) streamError.value = error instanceof Error ? error.message : String(error)
+        }
         return
       }
       if (!isActive(state.value.run)) return
@@ -125,7 +153,10 @@ export function useNativeRun(getTenantId: () => string | null) {
     stopStream()
     const next = new AbortController()
     controller = next
-    void follow(tenantId, runId, next.signal)
+    const expected = generation
+    void follow(tenantId, runId, next.signal, expected).catch(error => {
+      if (isCurrent(tenantId, runId, expected)) streamError.value = error instanceof Error ? error.message : String(error)
+    })
   }
 
   /**
@@ -136,7 +167,9 @@ export function useNativeRun(getTenantId: () => string | null) {
     const tenantId = requireTenant()
     stopStream()
     pendingInput.value = null
+    const expected = generation
     const page = await getConversation(tenantId, sessionId)
+    if (generation !== expected || getTenantId() !== tenantId) return []
     blocked.value = page.blocked
     const latest = page.latest_run
     state.value = emptyRunState(latest)
@@ -151,8 +184,10 @@ export function useNativeRun(getTenantId: () => string | null) {
   async function send(sessionId: string, message: string): Promise<void> {
     const tenantId = requireTenant()
     submitting.value = true
+    const expected = generation
     try {
       const run = await submitRun(tenantId, sessionId, message, newIdempotencyKey())
+      if (generation !== expected || getTenantId() !== tenantId) return
       stopStream()
       pendingInput.value = null
       state.value = emptyRunState(run)
@@ -165,14 +200,21 @@ export function useNativeRun(getTenantId: () => string | null) {
   async function acknowledge(): Promise<void> {
     const run = state.value.run
     if (!run) return
-    applyRun(await acknowledgeWatchdog(requireTenant(), run.id))
+    const tenantId = requireTenant()
+    const expected = generation
+    const updated = await acknowledgeWatchdog(tenantId, run.id)
+    if (isCurrent(tenantId, run.id, expected)) applyRun(updated)
   }
 
   async function cancel(): Promise<void> {
     const run = state.value.run
     if (!run) return
     const tenantId = requireTenant()
-    applyRun(await cancelRun(tenantId, run.id))
+    const expected = generation
+    const updated = await cancelRun(tenantId, run.id)
+    if (!isCurrent(tenantId, run.id, expected)) return
+    stopStream()
+    applyRun(updated)
     startFollowing(tenantId, run.id)
   }
 
@@ -184,12 +226,21 @@ export function useNativeRun(getTenantId: () => string | null) {
   }
 
   /** Answer the question the Run is waiting for, then follow it again. */
-  async function answerInput(response: string): Promise<void> {
+  async function answerInput(response: string, inputRequestId?: string): Promise<void> {
     const run = state.value.run
-    const request = pendingInput.value
-    if (!run || !request) return
+    if (!run) return
     const tenantId = requireTenant()
-    const updated = await submitInput(tenantId, run.id, request.input_request_id, response, newIdempotencyKey())
+    const expected = generation
+    let requestId = inputRequestId || pendingInput.value?.input_request_id
+    if (!requestId) {
+      await refreshPendingInput(tenantId, run.id)
+      requestId = pendingInput.value?.input_request_id
+    }
+    if (!isCurrent(tenantId, run.id, expected)) return
+    if (!requestId) throw new Error('Input request is no longer pending')
+    const updated = await submitInput(tenantId, run.id, requestId, response, newIdempotencyKey())
+    if (!isCurrent(tenantId, run.id, expected)) return
+    stopStream()
     pendingInput.value = null
     applyRun(updated)
     startFollowing(tenantId, run.id)
@@ -200,8 +251,10 @@ export function useNativeRun(getTenantId: () => string | null) {
     const run = state.value.run
     if (!run) return
     const tenantId = requireTenant()
-    await refreshRun(tenantId, run.id)
-    startFollowing(tenantId, run.id)
+    stopStream()
+    const expected = generation
+    await refreshRun(tenantId, run.id, expected)
+    if (isCurrent(tenantId, run.id, expected)) startFollowing(tenantId, run.id)
   }
 
   function dispose() {
@@ -212,8 +265,10 @@ export function useNativeRun(getTenantId: () => string | null) {
   async function releaseBlocked(): Promise<void> {
     const current = blocked.value
     if (!current) return
-    await resolveUnknownRun(requireTenant(), current.run_id)
-    blocked.value = null
+    const expected = generation
+    const tenantId = requireTenant()
+    await resolveUnknownRun(tenantId, current.run_id)
+    if (generation === expected && getTenantId() === tenantId && blocked.value === current) blocked.value = null
   }
 
   return {

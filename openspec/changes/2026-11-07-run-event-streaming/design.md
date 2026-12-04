@@ -134,3 +134,7 @@ embedded：       apps/api 进程
 - 现状：`session_ledger` 每会话 FIFO，`max_concurrent_sessions` 全局上限；占用槽位的状态为 `queued / started / unknown`。
 - 新增 `TenantQuota` 检查，在 `admission_repository` 提交流程中、全局上限之后执行：统计该租户 / 用户占用槽位的会话数，超限抛 `LedgerError` 子类（稳定错误码 `tenant_session_limit`、`user_session_limit`）。上限为空即不检查。
 - 按模型限流 `ModelLimiter`：`acquire(model_profile_id, kind)` 返回许可，`kind` 为 `interactive` 或 `background`；只对 `background` 阻塞（超出并发则任务保持未领取，下个 tick 重试），`interactive` 不阻塞但计数。许可带过期时间，worker 崩溃后自动回收。`redis` 后端用带 TTL 的计数键，其余后端用进程内计数。
+
+## 输入恢复与订阅竞态
+
+输入消费、用户消息、input.received、waiting_input→queued、Outbox 和审计同事务提交，幂等重复不重复入队。前端传递卡片的 input_request_id，缺失时补查，不能静默不提交。每个订阅/会话有代次，Run 和待答问题查询分别带递增请求序号；旧代次或被更新请求覆盖的响应不再写回。回答成功后先使旧代次失效，再应用接口返回状态并从已有持久序号跟进。流错误后重查服务端状态，仍活跃则有界间隔重连；终态触发既有会话消息加载。离开会话和销毁时失效所有异步回写。

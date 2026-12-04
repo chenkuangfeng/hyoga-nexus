@@ -433,14 +433,16 @@ async function openSession() {
   void loadAgents()
   void loadSessionAgentVersion(id)
   try {
-    messages.value = await native.loadSession(id)
+    const loaded = await native.loadSession(id)
+    if (activeSessionId.value !== id) return
+    messages.value = loaded
     if (run.value?.status === 'waiting_approval') void loadApprovals()
     void loadRunEvents(id)
     void loadSessionTrajectory(id)
   } catch (error) {
-    errorText.value = messageOf(error, t('nativeRuns.loadError'))
+    if (activeSessionId.value === id) errorText.value = messageOf(error, t('nativeRuns.loadError'))
   } finally {
-    loading.value = false
+    if (activeSessionId.value === id) loading.value = false
   }
 }
 
@@ -449,7 +451,10 @@ async function settleRun() {
   const current = run.value
   if (!tenantId.value || !activeSessionId.value || !current) return
   eventsByRun.value = new Map(eventsByRun.value).set(current.id, [...native.state.value.events])
-  const page = await getConversation(tenantId.value, activeSessionId.value)
+  const sessionId = activeSessionId.value
+  const tenant = tenantId.value
+  const page = await getConversation(tenant, sessionId)
+  if (tenantId.value !== tenant || activeSessionId.value !== sessionId || run.value?.id !== current.id) return
   messages.value = page.messages
   pendingUsers.value = []
   void loadRunTrajectory(current.id, activeSessionId.value)
@@ -578,7 +583,7 @@ provideNexusChatActions({
   async answerPrompt(pendingId, response) {
     const text = response.declined ? t('agentStream.askUser.declinedTag')
       : summarizeAskUserAnswer(promptRequest(pendingId), response)
-    await native.answerInput(text)
+    await native.answerInput(text, pendingId)
   },
   planned,
   async reviewMemoryDraft(draftId, approve, title) {
