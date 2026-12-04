@@ -404,12 +404,6 @@ function duration(record: RunTrajectoryRecord): string {
                 <article v-for="(definition, index) in inspectorDefinitions" :key="`${index}:${definition.name}`" class="trajectory__segment">
                   <h3>{{ displayTool(definition.name) }}</h3>
                   <p v-if="definition.description">{{ definition.description }}</p>
-                  <h4>{{ t('nexusChat.trajectory.parameterDefinition') }}</h4>
-                  <TrajectoryValue :value="definition.parameters" />
-                  <template v-if="Object.keys(definition.metadata).length">
-                    <h4>{{ t('nexusChat.trajectory.details') }}</h4>
-                    <TrajectoryValue :value="definition.metadata" />
-                  </template>
                 </article>
                 <p v-if="inspectorDefinitions.length === 0" class="trajectory__empty">{{ t('nexusChat.trajectory.emptyDefinitions') }}</p>
               </div>

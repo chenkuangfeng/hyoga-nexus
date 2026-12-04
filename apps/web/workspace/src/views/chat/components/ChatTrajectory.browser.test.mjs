@@ -130,8 +130,8 @@ test('readable request segments, separate definitions, response sections and pla
       await inspector.getByRole('tab', {name:'请求信息'}).press('End')
       await expect(inspector.getByRole('tab', {name:'工具定义'})).toBeFocused()
       await expect(inspector.getByTestId('trajectory-definitions')).toContainText('定义说明只在独立标签出现')
-      await expect(inspector.getByTestId('trajectory-definitions')).toContainText('检索词')
-      await expect(inspector.getByTestId('trajectory-definitions')).not.toContainText('"properties"')
+      await expect(inspector.getByTestId('trajectory-definitions')).not.toContainText('检索词')
+      await expect(inspector.getByTestId('trajectory-definitions')).not.toContainText('properties')
 
       await page.locator('[data-kind="assistant"]').click()
       await expect(inspector.getByRole('tab')).toHaveCount(0)
