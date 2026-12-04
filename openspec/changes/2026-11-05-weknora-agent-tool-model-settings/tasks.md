@@ -42,3 +42,5 @@
 - [x] 5.1 更新 `apps/web/docs`、`apps/api/docs`、`packages/platform/docs/design.md`（`packages/tools` 无模块文档，目录说明写在 `builtins/catalog.py` docstring）。
 - [x] 5.2 更新 `docs/roadmap.md`（3.25）与父提案 `2026-11-02-weknora-parity/tasks.md` 的进度。
 - [ ] 5.3 同步 OpenSpec 规格并归档（未完成：规格增量已写入本变更的 `specs/`，待 4.3、4.4 验证后合并到 `openspec/specs/` 并归档）。
+
+- [x] SenseNova 官方 Chat 端点使用 max_tokens 传递输出上限，其他端点保持原行为；同步文档和规格，说明未做真实接口验证。

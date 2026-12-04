@@ -85,3 +85,7 @@ WeKnora 的一条模型 = 名称 + 类型 + 地址 + Key；Nexus 的一条模型
 
 - `AgentEditorModal.vue` 体量大，映射集中在加载与保存函数，避免散改模板；以单元测试覆盖映射。
 - 前端完整类型检查与构建在本机曾因内存不足失败（见 `2026-11-04-weknora-chat-dialog` 5.2），验证时需在内存充足的环境执行。
+
+## SenseNova 输出上限字段
+
+参考官方 https://github.com/OpenSenseNova/SenseNova6.8/blob/main/API_CN.md 的 Chat Completions 请求，以及 WeKnora internal/models/providers/generic.go、deepseek.go 中按供应商选择 MaxTokensField 的做法。保持显式协议选择不变，仅在 OpenAICompatibleModel 内对精确主机 token.sensenova.cn 发送 max_tokens；其他端点继续 max_completion_tokens。不按模型名称猜协议，不改变重试、用量或输出预算，不同时发送两个字段。探测与真实模型调用使用同一适配器。没有本地该模型配置或上游原始拒绝内容，不能声称已真实连通；Responses、权限或其他参数问题仍需实际配置/响应确认。

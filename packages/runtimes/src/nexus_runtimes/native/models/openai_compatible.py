@@ -22,6 +22,9 @@ class OpenAICompatibleModel:
             raise RuntimeFault('model_configuration_invalid')
         self._options = options or {}
         self._model = model
+        # SenseNova's documented Chat API uses max_tokens. Keep the SDK/OpenAI field for
+        # other endpoints; the model name alone must never select a provider or protocol.
+        self._output_token_field = 'max_tokens' if parsed.hostname.lower() == 'token.sensenova.cn' else 'max_completion_tokens'
         http_client = http_client or httpx.AsyncClient(timeout=timeout, follow_redirects=False)
         if bound_error_response not in http_client.event_hooks['response']:
             http_client.event_hooks['response'].append(bound_error_response)
@@ -44,8 +47,8 @@ class OpenAICompatibleModel:
                 item['tool_call_id'] = message.tool_call_id
             messages.append(item)
         options = dict(model=self._model, messages=messages, stream=True,
-                       max_completion_tokens=request.max_output_tokens,
                        stream_options={'include_usage': True})
+        options[self._output_token_field] = request.max_output_tokens
         if 'temperature' in self._options:
             options['temperature'] = self._options['temperature']
         # Older profiles use an empty string for the supplier's default effort.

@@ -67,3 +67,7 @@
 - 设置 → 模型管理不再显示占位页；添加、编辑、删除、测试、默认模型行为满足 `model-management` 规格 R1–R5，API Key 不回显、不写入浏览器存储。
 - 前端不再调用 `/api/v1/agents*`、`/api/v1/models*` 等 WeKnora 接口（以测试断言请求路径）。
 - 后端 pytest 覆盖新增接口的授权（非成员 404、角色不足 403）、校验（422）、审计；前端单元测试覆盖适配层映射。
+
+## 2026-12-04 SenseNova Chat 参数兼容
+
+用户报告 token.sensenova.cn/v1 与 sensenova-6.8-flash-lite 返回 model_request_rejected。官方 API_CN.md 的模型 ID、地址一致，输出上限示例使用 max_tokens，当前适配器固定使用 max_completion_tokens。针对该官方端点匹配主机名修正输出上限字段，连接测试与实际调用共用；不将缺少原始上游错误的静态判断表述为真实故障根因已证实。

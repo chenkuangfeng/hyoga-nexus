@@ -10,3 +10,9 @@
 - 默认模型在卡片菜单中按作用域设置或取消；空间默认只对空间共享模型、且调用者可管理空间时提供；卡片显示默认标签。
 - 智能体的模型下拉只列出对话模型。
 - API Key 只在提交时发送，提交后清空，不回显、不写入浏览器存储。
+
+### 需求：SenseNova Chat 输出预算兼容
+
+#### 场景：官方 SenseNova Chat Completions 请求
+- **当** 配置显式 Chat Completions 协议且端点主机为 token.sensenova.cn
+- **那么** 连接测试与正式调用均使用 max_tokens 传递既有输出上限，不同时发送 max_completion_tokens；其他端点维持既有输出上限字段

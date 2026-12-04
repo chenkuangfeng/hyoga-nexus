@@ -57,3 +57,9 @@
 - 模型调试器与协议兼容覆盖 JSON。
 - 知识库业务调用、视觉与语音适配器。
 - 知识库、智能体对模型的引用检查与删除保护。
+
+### 需求：SenseNova Chat 输出预算兼容
+
+#### 场景：官方 SenseNova Chat Completions 请求
+- **当** 配置显式 Chat Completions 协议且端点主机为 token.sensenova.cn
+- **那么** 连接测试与正式调用均使用 max_tokens 传递既有输出上限，不同时发送 max_completion_tokens；其他端点维持既有输出上限字段

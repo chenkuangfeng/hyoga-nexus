@@ -93,3 +93,5 @@ Native 的预算抛出点携带受控诊断：`max_seconds` 为总活跃时间�
 这里的 20% 和最小收益为内部派生预算规则，现有输出外置和模型窗口配置继续通过工作台管理，不新增仅环境变量可控的用户参数。离线节省量来自发送视图估算，真实 Token 和缓存命中以供应商 usage 验收。
 
 旧 tool_result_window_rounds 仅作为 NativePolicy 的兼容构造输入接收，不参与运行行为或序列化；设置表单与全局策略不再展示，旧配置读取时过滤。普通请求及上下文溢出恢复均只按 Token 预算裁剪工具结果。
+
+SenseNova 官方 token.sensenova.cn 的 Chat Completions 请求按官方 API_CN.md 使用 max_tokens 传递输出预算；其他 Chat 端点继续使用 max_completion_tokens。仅精确匹配端点主机，不根据模型名选择协议，不同时发送两个字段；模型连接测试与正式请求共用此适配逻辑。该兼容映射不等同于真实连接验收，模型选项与上游拒绝原因仍需实际响应确认。
