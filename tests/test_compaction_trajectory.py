@@ -71,6 +71,11 @@ def test_summary_has_parent_trace_and_exact_usage_is_only_charged_once():
     assert summary['usage'] == {'input': 60, 'output': 6, 'cache_read': 20}
     assert parent['total'] == summary['total'] == progress.tokens == 166
     assert result[-1].content == 'current question'
+    phase = [(name, payload) for name, payload in store.events if name.startswith('context.compaction.')]
+    assert [name for name, _ in phase] == ['context.compaction.started', 'context.compaction.finished']
+    assert phase[0][1]['operation_id'] == phase[1][1]['operation_id'] == parent['id']
+    assert phase[1][1]['status'] == 'completed'
+    assert all('text' not in payload for _, payload in phase)
 
 
 @pytest.mark.parametrize('usage', [0, None])
@@ -158,5 +163,23 @@ def test_durable_records_use_existing_authorized_api_shape(database):
         assert views[1]['request_snapshot']['parent_record_id'] == views[0]['id']
         assert views[1]['response_snapshot']['total_tokens'] == 66
         assert views[0]['usage'] == {}
+    from nexus_platform.runs.events import list_events
+    with database() as db:
+        phase = [event for event in list_events(db, principal, tenant.id, run.id, after_sequence=0)
+                 if event.event_type.startswith('context.compaction.')]
+        assert [event.event_type for event in phase] == ['context.compaction.started', 'context.compaction.finished']
+        assert phase[0].payload['operation_id'] == phase[1].payload['operation_id'] == views[0]['id']
     with database() as db, pytest.raises((Forbidden, NotFound)):
         list_trajectory_records(db, principal, uuid4(), run.id)
+
+
+def test_failed_fit_emits_matching_finished_event():
+    store, progress = RecordingStore(), RuntimeProgress()
+    assembler = ContextAssembler(None, store, NativePolicy())
+    with pytest.raises(RuntimeFault):
+        asyncio.run(assembler.fit_request([ModelMessage('user','protected request')], definitions=(),
+            token_budget=1, progress=progress, turn=1))
+    phase = [(name, payload) for name, payload in store.events if name.startswith('context.compaction.')]
+    assert len(phase) == 2
+    assert phase[0][1]['operation_id'] == phase[1][1]['operation_id']
+    assert phase[1][1]['status'] == 'failed'

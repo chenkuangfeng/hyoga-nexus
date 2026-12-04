@@ -191,3 +191,5 @@ IM 五平台个人绑定与统一会话见 [IM 渠道说明](im-channels.md)。
 上下文整理增加 `compact_threshold_tokens`（0–2000000，0 表示仅按比例），纳入全局默认、硬上限及 Native 个人设置。新默认基础触发比例为 0.5、目标比例为 0.2；运行时应用 Hermes 有效输入窗口与保护规则，详情见 Runtime 设计。读取旧配置补齐缺失字段，不改写已发布版本中的显式比例。
 
 轨迹存储复用 `RunTrajectoryRecord` 的 purpose 与 JSON 快照，支持 assistant、context_summary、context_compaction；结构无变化，无迁移。`start_trajectory_record` 仅允许这三类写入，辅助操作不改变主请求的 context_manifest。摘要请求通过 parent_record_id 关联父操作，读写权限、Run 归属和 worker 租约沿用现有接口。已有 `/runs/{run_id}/trajectory` 返回三类记录，父操作 usage 为空、run_total_tokens 是同一累计账本快照，客户端必须区分操作数和模型请求数。
+
+`context.compaction.started` 与 `context.compaction.finished` 作为普通持久 RunEvent 使用已有授权、sequence 和 SSE 续读机制；operation_id 对应压缩轨迹 id（没有轨迹端口的独立 runtime 使用 UUID）。事件不携带历史正文，不改变 Run 状态或摘要用量。

@@ -119,6 +119,25 @@ export function isActive(run: RunView | null): boolean {
   return run !== null && (run.status === 'queued' || run.status === 'running')
 }
 
+/** Recover the in-flight context phase from durable, already deduplicated Run events.
+ * Matching operation ids prevent an old completion from hiding a newer operation. A new model
+ * request/worker attempt or terminal event also clears stale starts after interrupted recovery.
+ */
+export function isCompacting(state: RunState): boolean {
+  if (!isActive(state.run)) return false
+  const pending = new Set<string>()
+  for (const event of state.events) {
+    if (event.run_id !== state.run?.id) continue
+    const id = event.payload.operation_id
+    if (event.event_type === 'context.compaction.started' && typeof id === 'string' && id) pending.add(id)
+    else if (event.event_type === 'context.compaction.finished' && typeof id === 'string') pending.delete(id)
+    else if (event.event_type === 'model.started' || event.event_type === 'run.started'
+      || event.event_type === 'run.completed' || event.event_type === 'run.failed'
+      || event.event_type === 'run.cancelled' || event.event_type === 'run.interrupted') pending.clear()
+  }
+  return pending.size > 0
+}
+
 /** The watchdog banner: only while the server reports attention and the Run has not ended. */
 export function showWatchdogBanner(run: RunView | null): boolean {
   return run !== null && run.attention_required && !isTerminal(run)

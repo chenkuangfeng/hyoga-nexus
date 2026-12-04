@@ -8725,6 +8725,7 @@ export default {
     }
   },
   nexusChat: {
+    compactingContext: "Упорядочивание контекста разговора…",
     artifacts: {
       title: 'Файлы этого запуска ({count})',
       library: 'Все артефакты',

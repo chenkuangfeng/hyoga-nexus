@@ -79,6 +79,7 @@
               </div>
             </div>
 
+            <ContextCompactionStatus :active="isCompacting(native.state.value)" />
             <div v-if="showGlobalWait" class="chat-global-wait" role="status" :aria-label="$t('chat.thinkingAlt')"
               data-testid="chat-global-wait">
               <span class="chat-global-wait__spinner" aria-hidden="true"></span>
@@ -124,6 +125,7 @@
 <script setup lang="ts">
 import KnowledgeCitations from '@/components/knowledge/KnowledgeCitations.vue'
 import RunArtifactCards from '@/views/chat/components/RunArtifactCards.vue'
+import ContextCompactionStatus from '@/views/chat/components/ContextCompactionStatus.vue'
 import ChatTrajectory from '@/views/chat/components/ChatTrajectory.vue'
 /**
  * Conversation core. The session comes from the parent as `sessionId`; empty means the welcome state.
@@ -159,7 +161,7 @@ import { provideNexusChatActions } from '@/composables/nexusChatActions'
 import { archiveMemoryEntry, listPendingDraftIds, reviewMemoryDraft } from '@nexus-web/core/api/nexus-memory'
 import { providePromptDock } from '@/composables/usePromptDock'
 import { describeRunFailure } from '@nexus-web/core/utils/runFailure'
-import { canSteer, failureCode, isActive, isTerminal } from '@/views/native/nativeRunState'
+import { canSteer, failureCode, isActive, isCompacting, isTerminal } from '@/views/native/nativeRunState'
 import InputField from '@/components/Input-field.vue'
 import MessageTimestamp from '@/components/chat/MessageTimestamp.vue'
 import ChatQuestionMinimap from '@/components/chat/ChatQuestionMinimap.vue'

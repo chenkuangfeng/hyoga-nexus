@@ -12,6 +12,7 @@ import {
   emptyRunState,
   failureCode,
   isTerminal,
+  isCompacting,
   needsInput,
   showWatchdogBanner,
   toolCalls,
@@ -137,4 +138,33 @@ test('live-only text is kept in arrival order, never moves the resume cursor, an
   // The stored whole text then supplies the answer.
   state = appendEvent(state, stored(5, 'message.completed', { turn: 1, text: '你好吗' }))
   assert.deepEqual(assistantSegments(state.events), [{ turn: 1, text: '你好吗' }])
+})
+
+
+test('context compaction survives replay and resync, and ends only for matching operation', () => {
+  const start = event(1, 'context.compaction.started', {operation_id:'c1'})
+  let state = appendEvent(emptyRunState(run()), start)
+  assert.equal(isCompacting(state), true)
+  state = appendEvent(state, start)
+  assert.equal(state.events.length, 1)
+  assert.equal(isCompacting(dropEphemeral(state)), true)
+  state = appendEvent(state, event(2, 'context.compaction.finished', {operation_id:'old'}))
+  assert.equal(isCompacting(state), true)
+  state = appendEvent(state, event(3, 'context.compaction.finished', {operation_id:'c1',status:'completed'}))
+  assert.equal(isCompacting(state), false)
+  assert.equal(isCompacting({...state, events:[start, ...state.events.slice(1)]}), false)
+})
+
+test('context compaction hides after failure, terminal status or the next model attempt', () => {
+  const start = event(1, 'context.compaction.started', {operation_id:'c1'})
+  const state = appendEvent(emptyRunState(run()), start)
+  for (const status of ['completed','failed','cancelled','interrupted','waiting_input','waiting_approval'] as const) {
+    assert.equal(isCompacting({...state,run:run({status})}), false, status)
+  }
+  for (const kind of ['model.started','run.started','run.completed','run.failed','run.cancelled','run.interrupted']) {
+    assert.equal(isCompacting(appendEvent(state,event(2,kind))), false, kind)
+  }
+  assert.equal(isCompacting(appendEvent(state,event(2,'context.compaction.finished',{operation_id:'c1',status:'failed'}))), false)
+  assert.equal(isCompacting({...state,events:[{...start,run_id:'another-run'}]}), false)
+  assert.equal(isCompacting(emptyRunState(run())), false)
 })

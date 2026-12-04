@@ -8725,6 +8725,7 @@ export default {
     }
   },
   nexusChat: {
+    compactingContext: "대화 컨텍스트 정리 중…",
     artifacts: {
       title: '이번 실행에서 생성된 파일({count})',
       library: '전체 산출물',

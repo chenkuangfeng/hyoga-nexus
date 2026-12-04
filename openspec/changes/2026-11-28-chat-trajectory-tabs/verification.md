@@ -103,3 +103,12 @@
 - 前端 trajectoryCompaction/trajectoryPresentation/trajectoryRelations/trajectoryLocales：14 passed。真实 Vue/TDesign 浏览器用例通过：压缩前后/阈值/降级文本、父子跳转、分段请求与响应、66 Token、计数排除父操作、键盘 Enter、375px 无页面溢出及暗色。截图 /tmp/nexus-compaction-mobile.png；当前浏览器环境缺少中文字体，中文内容以 DOM 文本断言核验。
 - 专项 vue-tsc：临时继承 workspace/tsconfig.json，仅 include ChatTrajectory.vue 和 trajectoryCompaction.ts（依赖闭包一同检查），通过；临时配置已删除。未重复完整生产构建或原整页验收，不提前归档本变更。
 - `git diff --check` 通过。结构复用现有表，无迁移；旧轨迹缺失压缩记录不伪造回填。OpenSpec CLI 仍未安装，按仓库约定更新同一变更和当前规格。
+
+## 2026-12-05 聊天整理状态
+
+- 生命周期使用已授权的持久事件，配对 operation_id；对照 WeKnora AgentStreamDisplay.vue 与 compaction/compactor.go 的整理阶段，沿用现有聊天事件回放。继续使用 UI 技能的状态反馈、上下文公告和减少动画约束。
+- `uv run --locked pytest tests/test_compaction_trajectory.py tests/test_context_budgeting.py tests/test_native_engine_components.py -q`：56 passed；覆盖开始/结束事件、稳定标识、失败配对、真实持久事件重读与摘要用量。`tests/test_compaction_policy.py tests/test_context_placement.py`：15 passed。
+- Native 状态规则与聊天占位检查联跑：14 passed、3 failed；新增整理状态的回放、重复事件、错配结束、失败、取消、终态、后续模型请求及跨 Run 隔离通过。3 项失败均为原有 nexusChatPlaceholders（suggestedQuestions/旧卡片与 composer 占位）约束；临时恢复 HEAD 的 NexusChatPage.vue 复跑占位检查仍 3 passed/3 failed（/tmp/nexus-chat-placeholders-baseline.log），已恢复本次代码，不修改无关占位行为。
+- 真实 Vue 浏览器专项 ContextCompactionStatus.browser.test.mjs：1 passed。基于同一 Native reducer 验证隐藏/显示、文字、回放恢复、结束撤下、取消撤下、ARIA 状态、375px 无页面溢出、暗色、reduced-motion 与无 pageerror。
+- 临时专项 vue-tsc（ContextCompactionStatus.vue 与 nativeRunState.ts 的依赖闭包）通过，临时配置已删除。`git diff --check` 通过。未运行全量构建或无关回归。
+- 本次新增状态从更新后的事件开始生效，未给旧运行伪造开始事件；既有未完成整页验收项保留，不提前归档。

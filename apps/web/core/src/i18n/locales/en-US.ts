@@ -8717,6 +8717,7 @@ export default {
     }
   },
   nexusChat: {
+    compactingContext: "Organizing conversation context…",
     artifacts: {
       title: 'Files from this run ({count})',
       library: 'All artifacts',

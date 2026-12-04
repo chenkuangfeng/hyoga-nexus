@@ -1,0 +1,21 @@
+<script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+
+/** A transient Run phase, never an assistant message or an invented percentage. */
+defineProps<{ active: boolean }>()
+const { t } = useI18n()
+</script>
+
+<template>
+  <div v-if="active" class="context-compaction-status" role="status" aria-atomic="true" data-testid="chat-compaction-status">
+    <span class="context-compaction-status__spinner" aria-hidden="true"></span>
+    <span>{{ t('nexusChat.compactingContext') }}</span>
+  </div>
+</template>
+
+<style scoped>
+.context-compaction-status { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 4px; color: var(--td-text-color-secondary); font-size: var(--app-text-sm, 14px); overflow-wrap: anywhere; }
+.context-compaction-status__spinner { flex: 0 0 12px; height: 12px; box-sizing: border-box; border: 1.5px solid var(--td-component-stroke); border-top-color: var(--td-text-color-secondary); border-radius: 50%; animation: context-compaction-spin 0.8s linear infinite; }
+@keyframes context-compaction-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .context-compaction-status__spinner { animation: none; } }
+</style>

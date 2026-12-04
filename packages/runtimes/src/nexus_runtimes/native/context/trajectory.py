@@ -5,6 +5,8 @@ store capability keep their existing behavior. All token sizes here are sending-
 """
 from __future__ import annotations
 
+from uuid import uuid4
+
 
 class CompactionTrace:
     """Own one operation record and metadata shared with its optional summary request."""
@@ -13,6 +15,7 @@ class CompactionTrace:
                  trigger: int | None = None, target: int | None = None):
         self.store, self.progress, self.turn = store, progress, turn
         self.record_id: str | None = None
+        self.operation_id = str(uuid4())
         self.metadata = {'reason': reason, 'tokens_before': before, 'trigger_tokens': trigger,
                          'target_tokens': target}
         self.strategy = 'bounded_excerpts'
@@ -24,6 +27,9 @@ class CompactionTrace:
             self.record_id = await self.store.start_trajectory_record(
                 self.turn, 1, self.metadata['tokens_before'], {'compaction': self.metadata},
                 purpose='context_compaction')
+            self.operation_id = self.record_id
+        await self.store.emit('context.compaction.started', {
+            'operation_id': self.operation_id, 'turn': self.turn, **self.metadata})
 
     async def finish(self, after: int, omitted: int, text: str = '', *, error: str | None = None) -> None:
         """Complete without recording model usage; the child summary record owns that usage."""
@@ -33,6 +39,10 @@ class CompactionTrace:
                 'strategy': self.strategy, 'degraded_reason': self.degraded_reason,
                 'changed': after < self.metadata['tokens_before']}, 'text': text}, {},
                 self.progress.tokens, 'failed' if error else 'completed', error)
+        await self.store.emit('context.compaction.finished', {
+            'operation_id': self.operation_id, 'turn': self.turn,
+            'status': 'failed' if error else 'completed', 'error_code': error,
+            'tokens_after': after, 'omitted_messages': omitted})
 
 
 def changed_context_text(before, after) -> str:

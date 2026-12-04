@@ -8717,6 +8717,7 @@ export default {
     }
   },
   nexusChat: {
+    compactingContext: "正在整理上下文…",
     artifacts: {
       title: '本次生成的文件（{count}）',
       library: '全部产物',

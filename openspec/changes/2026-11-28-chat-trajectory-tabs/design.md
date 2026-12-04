@@ -78,3 +78,7 @@ ModelRequest 追加默认开启的 parallel_tool_calls 字段，TurnExecutor 使
 ## 压缩观测
 
 对照 WeKnora frontend/src/views/chat/components/AgentStreamDisplay.vue 的 context_compacted 卡片与 compactionSummaryText（前后 Token、降级与可展开摘要）；Nexus 沿用现有轨迹表格和键盘可选详情。复用 RunTrajectoryRecord.purpose 字符串及 JSON 快照：context_compaction 表示整理操作，context_summary 表示真实摘要请求，assistant 保持旧行为；不改表结构。辅助操作不更新主请求 context_manifest。父操作在执行前持久化，完成后记录 tokens_before/tokens_after（包含定义的发送视图估算）、trigger/target、reason（threshold/provider_overflow/input_budget）、strategy、omitted_messages、degraded_reason 与摘要/摘录。确定性输入拟合也写入操作记录；失败及未缩小情况可识别。摘要请求通过 parent_record_id 关联，保存消息/输出上限及实际 usage；无 usage 时只标估算，仍沿用现有累计记账，父记录不重复累计。独立记录的请求数和缓存分母排除父操作。授权/租约沿用现有 store，读取沿用原 Run 授权与归属；不从未授权 event payload 拼接记录，不为旧运行伪造缺失轨迹。
+
+## 聊天压缩状态事件
+
+CompactionTrace 在持久化操作开始/结束后分别发出可回放的 context.compaction.started/context.compaction.finished，携带 operation_id、turn 以及非敏感状态/估算，不携带正文。操作标识优先使用轨迹 id，独立 store 无轨迹能力时使用进程内生成的 UUID。前端从当前 Run 的有序去重事件维护未结束操作集合；完整回放恢复状态，匹配结束事件撤销，后续 model.started 或 Run 离开活跃状态清理遗留提示。聊天复用轻量状态组件，role=status、aria-atomic，文字「正在整理上下文…」与装饰性 spinner；不替换回答、不改写历史消息、不显示百分比。完成后恢复既有回复流程；失败/取消沿用原错误和终态呈现。

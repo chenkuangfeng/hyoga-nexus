@@ -111,3 +111,5 @@ models/discovery.py 使用既有 provider_client 的受控传输获取 /models�
 `context/trajectory.py` 将整理操作作为 `context_compaction` 持久化；`ContextAssembler.compact` 在达到阈值或强制溢出恢复时先保存运行中记录，结束后保存前后发送视图估算 Token（包含工具定义）、阈值、目标、原因、策略、整理消息数及生成的摘要/摘录，失败记录稳定错误码。`fit_request` 为单次输入预算导致的工具缩减/历史摘录以及无法安全拟合的失败保存同类记录；纯 `fit_token_budget` 保持同步确定性接口。未达到阈值且无需缩减时不产生虚构记录。
 
 真正发送的辅助摘要请求另写 `context_summary`，以 `parent_record_id` 关联整理操作，保留分段请求、输出上限、响应、实际 usage 与规范化 total_tokens。辅助请求不推进主请求的装配 manifest。usage 缺失时实际总量为 null，0 与未知分开；估算仍用于既有 Run 累计预算。父操作 usage 为空，不重复增加消耗。摘要超窗口、预算不足、无旧交换或模型失败的摘录路径注明降级原因。旧运行不追补不存在的请求快照。
+
+压缩轨迹生命周期同时发出持久化 `context.compaction.started` / `context.compaction.finished` 事件，以 operation_id 配对并包含 turn；开始事件含原因及阈值/目标，结束事件含状态、错误码和整理后的估算/消息数，不含历史正文。事件在对应轨迹状态写入之后保存并通过已有 SSE 通道投递，独立 store 使用生成的 UUID 配对。聊天可回放阶段，实际用量仍只记录在摘要请求中。
