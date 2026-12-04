@@ -22,6 +22,9 @@ export interface EnterpriseProviderInput { name: string; base_url: string; scope
 export type NewEnterpriseProvider = Pick<EnterpriseProviderInput, 'name' | 'base_url'> & { api_key: string }
 export interface EnterpriseModelInput { name: string; display_name?: string; model_type: EnterpriseModelType; options: Record<string, unknown> }
 export interface EnterpriseModelConnectionResult { ok: boolean; message: string; code?: string }
+export interface EnterpriseModelDiscoveryResult {
+  ok: boolean; models: string[]; truncated: boolean; message?: string; code?: string
+}
 export interface EnterpriseModelDebugInput {
   text: string
   documents?: string[]
@@ -59,6 +62,23 @@ function providerFromResponse(value: unknown): ModelProviderResponse {
     key_configured: row.key_configured, key_mask: string(row.key_mask), models }
 }
 const root = (tenant: string) => `/api/v1/tenants/${encodeURIComponent(tenant)}/admin/model-settings`
+
+/** Fetch upstream IDs for the current connection draft, reusing a saved Key only at its original address. */
+export async function discoverEnterpriseModels(tenant: string, provider: EnterpriseProviderInput,
+  protocol: EnterpriseModelProtocol, providerId?: string): Promise<EnterpriseModelDiscoveryResult> {
+  const reply = object(await post(`${root(tenant)}/discover-models`, {
+    base_url: provider.base_url, protocol,
+    ...(providerId ? { provider_id: providerId } : {}),
+    ...(provider.api_key ? { api_key: provider.api_key } : {}),
+  }))
+  if (typeof reply.ok !== 'boolean' || typeof reply.truncated !== 'boolean') throw invalid()
+  const models = array(reply.models).map(string)
+  if (models.length > 1000 || models.some(id => !id.trim() || id.length > 160)) throw invalid()
+  return { ok: reply.ok, models, truncated: reply.truncated,
+    ...(reply.message === undefined ? {} : { message: string(reply.message) }),
+    ...(reply.code === undefined ? {} : { code: string(reply.code) }),
+  }
+}
 
 /** Load settings for the selected enterprise and omit all personal-provider records. */
 export async function listEnterpriseModelSettings(tenant: string): Promise<EnterpriseModelSettings> {

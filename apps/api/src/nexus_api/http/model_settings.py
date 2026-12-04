@@ -29,8 +29,51 @@ from nexus_runtimes.native.models.embeddings import create_embedder
 from nexus_runtimes.native.models.factory import create_model
 from nexus_runtimes.native.models.media import create_transcriber, create_vision
 from nexus_runtimes.native.models.rerank import create_reranker
+from nexus_runtimes.native.models.discovery import discover_models
 
 router = APIRouter(prefix='/api/v1/tenants/{tenant_id}', tags=['Model settings'])
+
+
+class ModelDiscoveryInput(BaseModel):
+    """Current enterprise connection draft; no model selection or save is required."""
+    base_url: str = Field(min_length=1, max_length=512)
+    protocol: Literal['openai_chat_completions', 'openai_responses', 'anthropic_messages'] = 'openai_chat_completions'
+    api_key: SecretStr | None = None
+    provider_id: UUID | None = None
+
+
+@router.post('/admin/model-settings/discover-models')
+async def discover_enterprise_models(tenant_id: UUID, body: ModelDiscoveryInput,
+                                    principal: Principal = Depends(get_principal), db: Session = Depends(get_database_session)):
+    """Authorize a shared-provider draft, then query IDs outside the database transaction.
+
+    Saved credentials can only be reused at their original address. This endpoint never persists
+    the draft or returns provider errors/keys; a successful list does not establish model capability.
+    """
+    base_url = validate_url(body.base_url)
+    with db.begin():
+        user, _ = settings.context(db, principal, tenant_id)
+        require_membership(db, tenant_id, user.id)
+        require_api_permission(db, tenant_id, user.id, 'models:manage')
+        key = body.api_key.get_secret_value() if body.api_key is not None else None
+        if body.provider_id:
+            provider = settings.provider_access(db, tenant_id, user.id, body.provider_id, manage=True)
+            if provider.owner_user_id is not None:
+                raise NotFound('Provider unavailable')
+            if body.api_key is None:
+                if base_url != provider.base_url:
+                    raise ValueError('Changing API address requires a replacement Key')
+                key = settings.decrypt(db.get(settings.StoredKey, provider.credential_id))
+        if not key or not key.strip():
+            raise ValueError('API Key is required')
+        audit(db, tenant_id, user.id, 'provider.models_discovered', 'model_provider',
+              str(body.provider_id) if body.provider_id else 'draft')
+    try:
+        models, truncated = await discover_models(base_url=base_url, api_key=key, protocol=body.protocol)
+        return {'ok': True, 'models': models, 'truncated': truncated}
+    except RuntimeFault as exc:
+        return {'ok': False, 'models': [], 'truncated': False, 'code': exc.code,
+                'message': CONNECTION_FAILURE_MESSAGES.get(exc.code, DEFAULT_FAILURE_MESSAGE)}
 
 
 class ProviderInput(BaseModel):

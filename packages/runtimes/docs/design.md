@@ -95,3 +95,5 @@ Native 的预算抛出点携带受控诊断：`max_seconds` 为总活跃时间�
 旧 tool_result_window_rounds 仅作为 NativePolicy 的兼容构造输入接收，不参与运行行为或序列化；设置表单与全局策略不再展示，旧配置读取时过滤。普通请求及上下文溢出恢复均只按 Token 预算裁剪工具结果。
 
 SenseNova 官方 token.sensenova.cn 的 Chat Completions 请求按官方 API_CN.md 使用 max_tokens 传递输出预算；其他 Chat 端点继续使用 max_completion_tokens。仅精确匹配端点主机，不根据模型名选择协议，不同时发送两个字段；模型连接测试与正式请求共用此适配逻辑。该兼容映射不等同于真实连接验收，模型选项与上游拒绝原因仍需实际响应确认。
+
+models/discovery.py 使用既有 provider_client 的受控传输获取 /models；Chat/Responses 使用 Bearer，Anthropic 使用版本头和 x-api-key。只提取去重排序的 ID，跳过控制字符、超长和反射 Key 的值；每页 1 MiB、最多 3 页/1000 个模型、总超时 15 秒。分页仅向同一端点传递 after_id，不跟随上游 URL；不调用生成模型、不保存凭据，404/405 显式报告不支持发现，其他失败沿用模型稳定错误码。

@@ -185,3 +185,5 @@ IM 五平台个人绑定与统一会话见 [IM 渠道说明](im-channels.md)。
 运行终态的 `error_details` 使用独立 JSON 列保存白名单 `reason`、有限非负 `used`/`limit`；由 `nexus_core.runtime.failures` 过滤，`error_message` 只由平台控制的文本模板生成。`_finish` 在同事务更新 Run、终态事件及审计；租约回收路径也保存明确原因。RunView 追加诊断字段；旧记录迁移后为 `{}`，不改写历史原因或快照。界面依错误码和受控详情本地化，忽略历史自由文本。API 与存储的时长仍为秒，代码缺省 600 秒，UI 在读写边界转换分钟；已有显式值不重写。
 
 输入回答的事务同时消费 InputRequest、保存用户答案与 input.received、将 waiting_input 切为 queued 并重新投递执行任务。重复同幂等键/同答案复用结果，不重复入队；已发布消息与恢复状态同事务可见，SSE 订阅不再因残留等待状态提前结束。
+
+企业模型发现复用 provider_settings.context/provider_access 的模型管理授权和加密凭据。地址未变可读取当前企业共享供应商的已存 Key，修改地址必须提供替换 Key；不允许企业发现接口读取个人或其他企业供应商。审计 provider.models_discovered 只记录目标，不记录 Key、地址或返回目录；发现本身不保存模型及供应商草稿。

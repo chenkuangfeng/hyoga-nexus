@@ -253,6 +253,13 @@ export default {
     "open": "Manage knowledge bases"
   },
   adminModels: {
+    fetchModels: "Получить модели",
+    fetchModelsSuccess: "Получено моделей: {count}. Выберите из списка.",
+    fetchModelsEmpty: "Список моделей пуст. Можно ввести ID вручную.",
+    fetchModelsFailed: "Не удалось получить модели. Проверьте адрес, ключ и сеть или введите ID вручную.",
+    fetchModelsUnsupported: "Провайдер не поддерживает получение списка моделей. Введите ID вручную.",
+    fetchModelsTruncated: "Получены первые {count} моделей. Можно ввести другой ID вручную.",
+
     title: 'Enterprise models',
     description: 'Manage shared chat, embedding, rerank, vision and speech models for this enterprise.',
     scopeHint: 'Only shared enterprise models are shown. Member personal models are not read or changed. API keys are sent only when submitted and are never displayed in full.',

@@ -253,6 +253,13 @@ export default {
     "open": "Manage knowledge bases"
   },
   adminModels: {
+    fetchModels: "Fetch models",
+    fetchModelsSuccess: "Fetched {count} models. Choose one from the list.",
+    fetchModelsEmpty: "The provider returned no models. You can still enter a model ID.",
+    fetchModelsFailed: "Could not fetch models. Check the address, key and network, or enter an ID.",
+    fetchModelsUnsupported: "This provider does not support model discovery. Enter a model ID.",
+    fetchModelsTruncated: "Fetched the first {count} models. You can also enter another model ID.",
+
     title: 'Enterprise models',
     description: 'Manage shared chat, embedding, rerank, vision and speech models for this enterprise.',
     scopeHint: 'Only shared enterprise models are shown. Member personal models are not read or changed. API keys are sent only when submitted and are never displayed in full.',

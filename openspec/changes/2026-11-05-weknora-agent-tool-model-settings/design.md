@@ -89,3 +89,11 @@ WeKnora 的一条模型 = 名称 + 类型 + 地址 + Key；Nexus 的一条模型
 ## SenseNova 输出上限字段
 
 参考官方 https://github.com/OpenSenseNova/SenseNova6.8/blob/main/API_CN.md 的 Chat Completions 请求，以及 WeKnora internal/models/providers/generic.go、deepseek.go 中按供应商选择 MaxTokensField 的做法。保持显式协议选择不变，仅在 OpenAICompatibleModel 内对精确主机 token.sensenova.cn 发送 max_tokens；其他端点继续 max_completion_tokens。不按模型名称猜协议，不改变重试、用量或输出预算，不同时发送两个字段。探测与真实模型调用使用同一适配器。没有本地该模型配置或上游原始拒绝内容，不能声称已真实连通；Responses、权限或其他参数问题仍需实际配置/响应确认。
+
+## 企业草稿模型发现
+
+- 前端沿用 WeKnora ModelEditorDialog.vue 的可搜索/自定义模型选择；使用搜索文本候选，避免 TDesign 空列表不能创建和原生 creatable 重复行，固定增加同排获取按钮；候选来自首次预设目录或本次获取结果，当前选值始终可见，获取不依赖已填写模型名称。返回列表不推断模型能力类型。
+- POST /api/v1/tenants/{tenant_id}/admin/model-settings/discover-models 接收 base_url、protocol、可选 api_key/provider_id；需要 models:manage 和当前企业可管理的共享 Provider。未传 Key 时只有地址与已存地址一致才可解密复用，地址改变必须换 Key。授权和审计在短事务完成，远程请求在事务外执行，不保存草稿。
+- Runtime discovery 使用既有 provider_client 的目的地址验证/固定连接和禁止跳转；OpenAI Chat/Responses 使用 Bearer，Anthropic 使用 x-api-key 与版本头，均请求配置地址下的 /models。最多读取 1 MiB/页、3 页和 1000 个 ID，总超时 15 秒；Anthropic has_more 仅用 last_id/after_id 继续原地址，不跟随上游任意 URL。
+- 仅返回去重排序后的有效模型 ID（1–160 字符），不返回原始响应、错误或凭据；异常沿用稳定错误码，404/405 显示不支持自动获取提示。响应携带 truncated；空列表、截断、失败均提示仍可手动填写。
+- 前端通过独立请求序号处理地址/Key/协议/类型/供应商/企业变化及抽屉关闭，迟到结果不得覆盖新表单；获取与连接测试状态独立，候选 ID 不进入浏览器持久存储。

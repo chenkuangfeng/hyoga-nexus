@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SettingDrawer from '@nexus-web/core/components/settings/SettingDrawer.vue'
 import {
-  createEnterpriseModelWithProvider, enterpriseModelProtocol, saveEnterpriseModel, testEnterpriseModelDraft,
+  createEnterpriseModelWithProvider, discoverEnterpriseModels, enterpriseModelProtocol, saveEnterpriseModel, testEnterpriseModelDraft,
   type EnterpriseModelConnectionResult, type EnterpriseModelInput, type EnterpriseModelProtocol,
   type EnterpriseModelType, type EnterpriseProviderInput,
 } from '@nexus-web/core/api/enterprise-models'
@@ -36,7 +36,15 @@ const supplierOptions = computed(() => [
   ...providerPresets.filter(item => form.type === 'chat' || item.protocol !== 'anthropic_messages'),
   { value: 'custom', label: t('modelSettings.source.custom'), icon: '', baseUrl: '' },
 ])
-const catalogModels = computed(() => (preset.value?.models[form.type] ?? []).map(value => ({ value, label: value })))
+const fetchedModels = ref<string[] | null>(null)
+const modelSearch = ref('')
+const catalogModels = computed(() => {
+  const candidates = fetchedModels.value ?? preset.value?.models[form.type] ?? existing?.models.map(model => model.name) ?? []
+  // Include typed text as an option: TDesign hides an empty popup, including its create row.
+  // This keeps manual input usable for custom providers and empty discovery responses.
+  return [...new Set([form.name, modelSearch.value.trim(), ...candidates].filter(Boolean))]
+    .map(value => ({ value, label: value }))
+})
 const protocols: EnterpriseModelProtocol[] = ['openai_chat_completions', 'openai_responses', 'anthropic_messages']
 const rerankApis = [
   { value: 'cohere', label: 'Cohere' },
@@ -61,6 +69,8 @@ const modelInput = computed<EnterpriseModelInput>(() => {
 const testable = computed(() => ['chat', 'embedding', 'rerank'].includes(form.type))
 const advanced = ref(false), saving = ref(false), checking = ref(false), error = ref('')
 const result = ref<EnterpriseModelConnectionResult | null>(null), stale = ref(false)
+const fetchingModels = ref(false), discoveryMessage = ref(''), discoveryFailed = ref(false)
+let discoveryRevision = 0
 let generation = 0, alive = true
 
 function selectSupplier(value: unknown) {
@@ -78,14 +88,24 @@ function selectType(type: EnterpriseModelType) {
     form.protocol = 'openai_chat_completions'
   }
 }
-function validate() {
-  if (!modelInput.value.name) return t('adminModels.modelRequired')
+function validateProvider() {
   if (!isApiAddress(providerInput.value.base_url)) return t('adminModels.providerAddressInvalid')
   if (!form.apiKey.trim() && (!existing || providerInput.value.base_url !== existing.base_url)) {
     return t(existing ? 'adminModels.keyRequiredForAddressChange' : 'adminModels.keyRequired')
   }
   return ''
 }
+function validate() {
+  return !modelInput.value.name ? t('adminModels.modelRequired') : validateProvider()
+}
+watch([supplier, () => form.baseUrl, () => form.apiKey, () => form.protocol, () => form.type, () => props.tenant], () => {
+  discoveryRevision++
+  fetchingModels.value = false
+  fetchedModels.value = null
+  modelSearch.value = ''
+  discoveryMessage.value = ''
+  discoveryFailed.value = false
+}, { flush: 'sync' })
 watch([modelInput, providerInput], () => {
   generation++
   checking.value = false
@@ -93,7 +113,37 @@ watch([modelInput, providerInput], () => {
   result.value = null
   error.value = ''
 }, { flush: 'sync' })
-onBeforeUnmount(() => { alive = false; form.apiKey = '' })
+onBeforeUnmount(() => { alive = false; discoveryRevision++; form.apiKey = '' })
+
+async function fetchModels() {
+  if (fetchingModels.value || saving.value || checking.value) return
+  error.value = validateProvider()
+  if (error.value) return
+  const attempt = ++discoveryRevision
+  fetchingModels.value = true
+  discoveryMessage.value = ''
+  discoveryFailed.value = false
+  try {
+    const reply = await discoverEnterpriseModels(props.tenant, providerInput.value, form.protocol, existing?.id)
+    if (!alive || attempt !== discoveryRevision) return
+    if (!reply.ok) {
+      discoveryFailed.value = true
+      discoveryMessage.value = reply.code === 'model_discovery_unsupported'
+        ? t('adminModels.fetchModelsUnsupported') : (reply.message || t('adminModels.fetchModelsFailed'))
+      return
+    }
+    fetchedModels.value = reply.models
+    discoveryMessage.value = reply.truncated ? t('adminModels.fetchModelsTruncated', { count: reply.models.length })
+      : reply.models.length ? t('adminModels.fetchModelsSuccess', { count: reply.models.length }) : t('adminModels.fetchModelsEmpty')
+  } catch {
+    if (alive && attempt === discoveryRevision) {
+      discoveryFailed.value = true
+      discoveryMessage.value = t('adminModels.fetchModelsFailed')
+    }
+  } finally {
+    if (alive && attempt === discoveryRevision) fetchingModels.value = false
+  }
+}
 
 async function testConnection() {
   if (checking.value || saving.value) return
@@ -191,11 +241,20 @@ async function save() {
             </t-option>
           </t-select>
         </label>
-        <label>{{ t('model.modelName') }}
-          <t-select v-if="catalogModels.length" v-model="form.name"
-            :options="catalogModels" filterable creatable clearable @create="(value: unknown) => { form.name = String(value) }" />
-          <t-input v-else v-model="form.name" :maxlength="160" clearable autocomplete="off" />
-        </label>
+        <div class="model-name-field">
+          <div class="model-name-row">
+            <label class="model-name-label">{{ t('model.modelName') }}
+              <t-select v-model="form.name" class="model-name-select"
+                :options="catalogModels" :input-props="{ maxlength: 160 }" filterable clearable
+                @input-change="(value: string) => { modelSearch = value.slice(0, 160) }"
+                @change="() => { modelSearch = '' }" />
+            </label>
+            <t-button variant="outline" :loading="fetchingModels" :disabled="saving || checking"
+              @click="fetchModels">{{ t('adminModels.fetchModels') }}</t-button>
+          </div>
+          <p v-if="discoveryMessage" class="form-desc" :class="{ 'discovery-error': discoveryFailed }"
+            :role="discoveryFailed ? 'alert' : 'status'">{{ discoveryMessage }}</p>
+        </div>
         <label>{{ t('model.editor.displayNameLabel') }}
           <t-input v-model="form.displayName" :maxlength="160" :placeholder="t('model.editor.displayNamePlaceholder')" />
           <span class="form-desc">{{ t('model.editor.displayNameDesc') }}</span>
@@ -247,6 +306,12 @@ async function save() {
 .editor-fields { display: grid; gap: 16px; }
 .editor-fields .setting-drawer__section-title { margin-bottom: 0; }
 .editor-fields label { display: grid; min-width: 0; gap: 8px; }
+.model-name-field { display: grid; min-width: 0; gap: 8px; }
+.model-name-row { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
+.model-name-label { flex: 1; min-width: 0; }
+.model-name-select { width: 100%; min-width: 0; }
+.model-name-row > :last-child { flex-shrink: 0; }
+.discovery-error { color: var(--td-error-color); }
 .source-option { cursor: default; }
 .provider-option { display: flex; align-items: center; gap: 8px; padding-block: 4px; }
 .provider-option img { width: 20px; height: 20px; object-fit: contain; }

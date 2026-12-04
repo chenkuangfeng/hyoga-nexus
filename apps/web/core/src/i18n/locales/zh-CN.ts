@@ -253,6 +253,13 @@ export default {
     "open": "管理知识库"
   },
   adminModels: {
+    fetchModels: "获取模型",
+    fetchModelsSuccess: "已获取 {count} 个模型，可在下拉框中选择。",
+    fetchModelsEmpty: "供应商返回的模型列表为空，仍可手动填写。",
+    fetchModelsFailed: "获取模型失败，请检查地址、Key 和网络，或手动填写。",
+    fetchModelsUnsupported: "该供应商不支持自动获取模型，请手动填写。",
+    fetchModelsTruncated: "已获取前 {count} 个模型，也可手动填写其他模型。",
+
     title: '企业模型',
     description: '管理当前企业共享的对话、向量化、重排、视觉和语音模型。',
     scopeHint: '仅显示当前企业共享模型，不读取或修改成员个人模型。模型 Key 只在提交时发送，页面不会回显完整密钥。',

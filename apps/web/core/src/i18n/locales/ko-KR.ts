@@ -253,6 +253,13 @@ export default {
     "open": "Manage knowledge bases"
   },
   adminModels: {
+    fetchModels: "모델 가져오기",
+    fetchModelsSuccess: "모델 {count}개를 가져왔습니다. 목록에서 선택하세요.",
+    fetchModelsEmpty: "모델 목록이 비어 있습니다. 모델 ID를 직접 입력할 수 있습니다.",
+    fetchModelsFailed: "모델을 가져오지 못했습니다. 주소, 키, 네트워크를 확인하거나 ID를 직접 입력하세요.",
+    fetchModelsUnsupported: "이 공급자는 모델 목록 조회를 지원하지 않습니다. ID를 직접 입력하세요.",
+    fetchModelsTruncated: "처음 {count}개 모델을 가져왔습니다. 다른 모델 ID도 직접 입력할 수 있습니다.",
+
     title: 'Enterprise models',
     description: 'Manage shared chat, embedding, rerank, vision and speech models for this enterprise.',
     scopeHint: 'Only shared enterprise models are shown. Member personal models are not read or changed. API keys are sent only when submitted and are never displayed in full.',

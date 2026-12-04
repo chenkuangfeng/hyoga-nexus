@@ -254,6 +254,13 @@ export default {
     "open": "Manage knowledge bases"
   },
   adminModels: {
+    fetchModels: "取得模型",
+    fetchModelsSuccess: "已取得 {count} 個模型，可在下拉選單中選取。",
+    fetchModelsEmpty: "供應商回傳的模型清單為空，仍可手動填寫。",
+    fetchModelsFailed: "取得模型失敗，請檢查位址、Key 與網路，或手動填寫。",
+    fetchModelsUnsupported: "此供應商不支援自動取得模型，請手動填寫。",
+    fetchModelsTruncated: "已取得前 {count} 個模型，也可手動填寫其他模型。",
+
     title: 'Enterprise models',
     description: 'Manage shared chat, embedding, rerank, vision and speech models for this enterprise.',
     scopeHint: 'Only shared enterprise models are shown. Member personal models are not read or changed. API keys are sent only when submitted and are never displayed in full.',
