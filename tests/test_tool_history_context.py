@@ -15,10 +15,10 @@ def exchange(identifier, content, *, name='read', arguments='{}'):
             ModelMessage('tool', content, tool_call_id=identifier, source_id='source-' + identifier)]
 
 
-def test_old_preview_retains_head_tail_and_metadata_without_touching_originals():
+def test_budget_preview_retains_head_tail_and_metadata_without_touching_originals():
     body = 'HEAD\n' + '长结果' * 1000 + '\nERROR: permission denied; artifact:00000000-0000-0000-0000-000000000000'
     history = [ModelMessage('user', 'task'), *exchange('old', body), *exchange('new', 'latest')]
-    result = trim_tool_history(history, 1)
+    result = trim_tool_history(history, token_budget=500)
     assert result[2].content.startswith('[历史工具结果已省略：read] HEAD')
     assert result[2].content.endswith(body[-240:])
     assert replace(result[2], content=body) == history[2]
@@ -28,39 +28,39 @@ def test_old_preview_retains_head_tail_and_metadata_without_touching_originals()
 
 def test_short_results_do_not_grow_into_longer_omission_markers():
     history = [*exchange('old', 'not found'), *exchange('new', 'ok')]
-    assert trim_tool_history(history, 1, token_budget=1) == history
+    assert trim_tool_history(history, token_budget=1) == history
 
 
-def test_budget_reduces_old_large_results_even_inside_the_retention_window():
+def test_budget_reduces_old_large_results_without_a_round_window():
     history = [*exchange('old', 'A' * 9000), *exchange('middle', 'B' * 9000), *exchange('new', 'new result')]
-    result = trim_tool_history(history, 6, token_budget=1000)
+    result = trim_tool_history(history, token_budget=1000)
     assert all('历史工具结果已省略' in result[i].content for i in (1, 3))
     assert result[-2:] == history[-2:]
     assert estimate_message_tokens(result) < 1000
-    assert trim_tool_history(result, 6, token_budget=1000) == result
+    assert trim_tool_history(result, token_budget=1000) == result
 
 
 def test_budget_retains_newer_old_result_when_older_preview_reclaims_enough():
     history = [*exchange('old', 'A' * 12000), *exchange('middle', 'B' * 600), *exchange('new', 'ok')]
-    result = trim_tool_history(history, 6, token_budget=1500)
+    result = trim_tool_history(history, token_budget=1500)
     assert result[1] != history[1] and result[3:] == history[3:]
 
 
 def test_duplicate_long_results_reference_the_latest_protected_full_copy():
     body = 'same result\n' * 200
     history = [*exchange('old', body), *exchange('new', body)]
-    result = trim_tool_history(history, 6)
+    result = trim_tool_history(history)
     assert '重复工具结果' in result[1].content and 'new' in result[1].content
     assert result[-1].content == body
     # The referenced target stays intact even under a later, tighter budget pass.
-    assert trim_tool_history(result, 6, token_budget=1)[-1].content == body
+    assert trim_tool_history(result, token_budget=1)[-1].content == body
     assert [m.tool_call_id for m in result] == [m.tool_call_id for m in history]
 
 
 @pytest.mark.parametrize('name,arguments', [('other', '{}'), ('read', '{"path":"other"}')])
 def test_equal_text_from_different_tools_or_arguments_is_not_deduplicated(name, arguments):
     history = [*exchange('old', 'R' * 2000), *exchange('new', 'R' * 2000, name=name, arguments=arguments)]
-    assert trim_tool_history(history, 6) == history
+    assert trim_tool_history(history) == history
 
 
 def test_parallel_latest_exchange_and_ambiguous_or_orphan_results_are_protected():
@@ -68,11 +68,11 @@ def test_parallel_latest_exchange_and_ambiguous_or_orphan_results_are_protected(
                ModelMessage('assistant', '', (ToolCall('a', 'read', '{}'), ToolCall('b', 'read', '{}'))),
                ModelMessage('tool', 'B' * 5000, tool_call_id='b'),
                ModelMessage('tool', 'C' * 5000, tool_call_id='a')]
-    result = trim_tool_history(history, 1, token_budget=1)
+    result = trim_tool_history(history, token_budget=1)
     assert result[2:] == history[2:]
     malformed = [*exchange('dup', 'D' * 4000), *exchange('dup', 'D' * 4000),
                  ModelMessage('tool', 'E' * 4000, tool_call_id='unknown'), *exchange('new', 'ok')]
-    assert trim_tool_history(malformed, 1, token_budget=1) == malformed
+    assert trim_tool_history(malformed, token_budget=1) == malformed
 
 
 def test_fit_reduces_tool_history_before_discarding_user_context():
@@ -108,7 +108,7 @@ def test_duplicate_output_does_not_evict_unique_history_that_fits_after_deduplic
     body = 'R' * 6000
     history = [*exchange('unique', 'U' * 1000, arguments='{"unique":true}'),
                *exchange('old', body), *exchange('new', body)]
-    result = trim_tool_history(history, 6, token_budget=2700)
+    result = trim_tool_history(history, token_budget=2700)
     assert result[1].content == history[1].content
     assert '重复工具结果' in result[3].content
     assert result[-1].content == body

@@ -33,11 +33,10 @@ def _preview(content: str, name: str) -> str:
 
 
 def trim_tool_history(
-    messages: Sequence[ModelMessage], rounds: int, *, token_budget: int | None = None,
+    messages: Sequence[ModelMessage], *, token_budget: int | None = None,
 ) -> list[ModelMessage]:
-    """Apply exact-duplicate, age and budget reduction to a fresh model-only message list.
+    """Apply exact-duplicate and budget reduction to a fresh model-only message list.
 
-    `rounds` counts assistant messages issuing tool calls, with at least one exchange retained.
     `token_budget` covers tool-result bodies plus their message overhead. Above that soft limit,
     older large results shrink toward 80% of it; every rewrite must reclaim at least 64 estimated
     tokens. Deduplication refers only to a newer result that remains full in the final view and
@@ -59,8 +58,6 @@ def trim_tool_history(
     }
     eligible = [i for i, (call_at, _) in paired.items() if call_at < starts[-1]]
     eligible_set = set(eligible)
-    keep = max(1, rounds)
-    cutoff = starts[-keep] if len(starts) > keep else -1
 
     def shorten(index: int) -> int:
         content = result[index].content
@@ -88,10 +85,6 @@ def trim_tool_history(
                     result[index] = replace(result[index], content=reference)
         if result[index].content == original and paired[index][0] == starts[-1]:
             newest.setdefault(key, index)
-
-    for index in eligible:
-        if paired[index][0] < cutoff:
-            shorten(index)
 
     if token_budget is not None:
         used = sum(estimate_tokens(m.content) + 4 for m in result if m.role == 'tool')

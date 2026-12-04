@@ -1,4 +1,6 @@
 """Configuration contract for context and tool-output governance (openspec 2026-11-01-context-token-performance, design §14)."""
+from dataclasses import asdict
+
 import pytest
 
 from nexus_core.native import NativePolicy
@@ -10,7 +12,7 @@ def test_defaults_match_the_specified_values():
     assert policy.tool_output_inline_limit == 2000
     assert policy.tool_preview_chars == 500
     assert policy.tool_output_page_chars == 4000
-    assert policy.tool_result_window_rounds == 6
+    assert 'tool_result_window_rounds' not in asdict(policy)
     assert policy.compact_high_ratio == 1.0
     assert policy.compact_low_ratio == 0.6
     assert policy.summary_max_chars == 8000
@@ -24,7 +26,6 @@ def test_defaults_match_the_specified_values():
     {'tool_output_inline_limit': True},
     {'tool_preview_chars': 3000},  # larger than the inline limit
     {'tool_output_page_chars': 100},
-    {'tool_result_window_rounds': 0},
     {'summary_max_chars': 40000},
     {'compact_high_ratio': 0.2},
     {'compact_low_ratio': 1.0},  # not below the high ratio

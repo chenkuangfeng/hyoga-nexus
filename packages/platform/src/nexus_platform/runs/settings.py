@@ -24,7 +24,7 @@ LABELS = {
     'user_direction_interval': '询问用户方向间隔', 'project_name': '项目名称', 'project_context': '项目规则与记忆指针',
     'working_memory_tail': '工作记忆放在历史尾部（提高提示缓存复用）', 'tool_output_inline_limit': '工具输出外置阈值（字符）',
     'tool_preview_chars': '外置后的预览长度（字符）', 'tool_output_page_chars': '分页读取每页上限（字符）',
-    'tool_result_window_rounds': '工具结果保留的模型调用轮数', 'compact_high_ratio': '触发压缩的上下文比例',
+    'compact_high_ratio': '触发压缩的上下文比例',
     'compact_low_ratio': '压缩后的目标上下文比例', 'summary_max_chars': '单条摘要字符上限',
     'compaction_model_profile_version_id': '压缩摘要使用的模型（空为智能体模型）',
     'delta_flush_ms': '流式文本合并时间窗口（毫秒，0 为逐块写入）', 'delta_flush_chars': '流式文本合并字符数',
@@ -52,13 +52,17 @@ def _with_defaults(stored: dict) -> dict:
     Stored rows are never rewritten here; the next save persists the full set.
     """
     baseline = defaults()
-    return {group: baseline[group] | dict(stored.get(group, {})) for group in baseline}
+    merged = {group: baseline[group] | dict(stored.get(group, {})) for group in baseline}
+    merged['behavior'].pop('tool_result_window_rounds', None)
+    return merged
 
 
 def validate(settings: dict) -> dict:
     """Reject unknown keys, wrong scalar types and excessive budgets before persistence."""
     if set(settings) != {'budgets', 'behavior'} or not all(isinstance(v, dict) for v in settings.values()):
         raise ValueError('Expected Native budgets and behavior objects')
+    settings = {group: dict(values) for group, values in settings.items()}
+    settings['behavior'].pop('tool_result_window_rounds', None)
     baseline = defaults()
     for group, values in settings.items():
         if set(values) - set(baseline[group]):
@@ -83,6 +87,7 @@ def view(db, user_id, tenant_id) -> dict:
     # Personal settings remain creation-time preferences, never a running Run override.
     for group in ('budgets', 'behavior'):
         settings[group].update(global_defaults[group] | dict((row.settings if row else {}).get(group, {})))
+    settings['behavior'].pop('tool_result_window_rounds', None)
     schema = {group: [{'name': key, 'label': LABELS[key], 'type': 'boolean' if type(value) is bool else 'number' if type(value) in (int, float) else 'tools' if key == 'enabled_tools' else 'tool_groups' if key == 'tool_groups_enabled' else 'models' if isinstance(value, list) else 'string'}
                       for key, value in values.items()] for group, values in defaults().items()}
     from nexus_core.native import BUILTIN_TOOL_NAMES

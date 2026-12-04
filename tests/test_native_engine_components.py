@@ -269,14 +269,14 @@ def test_view_estimates_tokens_for_messages_and_tool_definitions():
     assert view.input_estimate >= (len('hello'.encode()) + 2) // 3
 
 
-def test_emergency_tool_result_window_keeps_only_the_latest_exchange():
-    from nexus_runtimes.native.context.assembly import trim_tool_results
+def test_tight_tool_result_budget_preserves_the_latest_exchange():
+    from nexus_runtimes.native.context.tool_history import trim_tool_history
     first, latest = ToolCall('first', 'lookup', '{}'), ToolCall('latest', 'lookup', '{}')
     messages = [ModelMessage('user', 'question'), ModelMessage('assistant', '', (first,)),
                 ModelMessage('tool', 'old full result ' * 200, tool_call_id='first'),
                 ModelMessage('assistant', '', (latest,)),
                 ModelMessage('tool', 'latest full result', tool_call_id='latest')]
-    trimmed = trim_tool_results(messages, 0)
+    trimmed = trim_tool_history(messages, token_budget=128)
     assert '[历史工具结果已省略：lookup]' in trimmed[2].content
     assert trimmed[4].content == 'latest full result'
 

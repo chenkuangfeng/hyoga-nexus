@@ -1,6 +1,6 @@
 """Immutable user-configured Native policy and validation; never grants authority."""
 import re
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 
 BUILTIN_TOOL_NAMES = ('ask_user', 'update_working_checkpoint', 'propose_memory_draft', 'start_long_term_update', 'read_memory', 'search_memory',
                       'search_conversations', 'read_conversation', 'read_tool_output', 'todo', 'load_skill', 'read_skill_file', 'exec_skill',
@@ -69,7 +69,8 @@ class NativePolicy:
     tool_output_inline_limit: int = 2000
     tool_preview_chars: int = 500
     tool_output_page_chars: int = 4000
-    tool_result_window_rounds: int = 6
+    # Retired constructor input: old published snapshots still pass it, but it has no effect or serialized field.
+    tool_result_window_rounds: InitVar[int | None] = None
     compact_high_ratio: float = 1.0
     compact_low_ratio: float = 0.6
     summary_max_chars: int = 8000
@@ -106,7 +107,7 @@ class NativePolicy:
     #: Only profiles the operator defined can be chosen (openspec 2026-11-07-skill-evolution, S2).
     sandbox_profile: str = ''
 
-    def __post_init__(self):
+    def __post_init__(self, tool_result_window_rounds=None):
         if not isinstance(self.enabled_tools, list) or any(name not in BUILTIN_TOOL_NAMES and name not in RETIRED_TOOL_NAMES for name in self.enabled_tools) or len(set(self.enabled_tools)) != len(self.enabled_tools):
             raise ValueError('Invalid or duplicate builtin tool selection')
         from uuid import UUID
@@ -135,7 +136,6 @@ class NativePolicy:
         _check_int(self.tool_output_inline_limit, 200, 100000, 'tool_output_inline_limit')
         _check_int(self.tool_preview_chars, 0, self.tool_output_inline_limit, 'tool_preview_chars')
         _check_int(self.tool_output_page_chars, 500, 20000, 'tool_output_page_chars')
-        _check_int(self.tool_result_window_rounds, 1, 100, 'tool_result_window_rounds')
         _check_int(self.summary_max_chars, 500, 32000, 'summary_max_chars')
         _check_int(self.delta_flush_ms, 0, 5000, 'delta_flush_ms')
         _check_int(self.delta_flush_chars, 1, 10000, 'delta_flush_chars')

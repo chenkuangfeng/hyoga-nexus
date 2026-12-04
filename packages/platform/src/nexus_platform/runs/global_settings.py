@@ -35,7 +35,7 @@ BEHAVIOR_FIELDS = {
     'tool_repeat_warn_at': (0, 50), 'tool_repeat_stop_at': (0, 50),
     'tool_failure_stop_at': (0, 50), 'tool_turn_budget_chars': (0, 500000),
     'tool_output_inline_limit': (200, 100000), 'tool_preview_chars': (0, 100000),
-    'tool_output_page_chars': (500, 20000), 'tool_result_window_rounds': (1, 100),
+    'tool_output_page_chars': (500, 20000),
     'compact_high_ratio': (0.5, 1), 'compact_low_ratio': (0.1, 1),
     'summary_max_chars': (500, 32000),
 }
@@ -55,6 +55,7 @@ def read_policy(db: Session) -> dict[str, Any]:
     if row:
         for group in defaults:
             defaults[group].update(row.defaults.get(group, {}))
+    defaults['behavior'].pop('tool_result_window_rounds', None)
     return {'version': row.version if row else 0, 'defaults': defaults,
             'hard_limits': deepcopy(row.hard_limits) if row else {}}
 

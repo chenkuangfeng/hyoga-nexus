@@ -1,4 +1,4 @@
-"""Externalized tool output (P2): gateway spill, paged reads bound to the Run, and the rolling view trim."""
+"""Externalized tool output (P2): gateway spill, paged reads bound to the Run, and budget-based view reduction."""
 import asyncio
 import json
 import re
@@ -8,7 +8,7 @@ from nexus_core.runtime import ModelChunk, ModelMessage, ToolCall, ToolDefinitio
 from nexus_core.platform import Principal
 from nexus_platform.persistence.models import ToolOutputRecord
 from nexus_platform.runs.service import create_run
-from nexus_runtimes.native.context.assembly import trim_tool_results
+from nexus_runtimes.native.context.tool_history import trim_tool_history
 from nexus_runtimes.native.engine.cancellation import CancellationToken
 from nexus_tools.builtins.tool_output import tool_output_tools
 from nexus_tools.gateway import AuthorizedToolGateway, OutputSpill
@@ -96,7 +96,7 @@ def test_reader_output_is_never_externalized():
     assert access.spilled == [] and result.data == 'D' * 3000
 
 
-def test_trim_keeps_recent_rounds_and_replaces_older_results_with_one_line():
+def test_budget_trim_reduces_old_large_results_and_keeps_latest_results():
     messages = [
         ModelMessage('user', 'question'),
         ModelMessage('assistant', '', tool_calls=(ToolCall('a', 'echo', '{}'),)),
@@ -104,12 +104,12 @@ def test_trim_keeps_recent_rounds_and_replaces_older_results_with_one_line():
         ModelMessage('assistant', '', tool_calls=(ToolCall('b', 'echo', '{}'),)),
         ModelMessage('tool', 'second result', tool_call_id='b'),
     ]
-    trimmed = trim_tool_results(messages, 1)
+    trimmed = trim_tool_history(messages, token_budget=200)
     assert trimmed[2].content.startswith('[历史工具结果已省略：echo] first line')
     assert trimmed[2].content.endswith(messages[2].content[-240:])
-    assert trimmed[4].content == 'second result'  # within the window, untouched
+    assert trimmed[4].content == 'second result'  # newest exchange, untouched
     assert messages[2].content == 'first line\n' + 'long body ' * 200  # the source history is not modified
-    assert trim_tool_results(messages, 2) == messages  # nothing outside a window of 2 rounds
+    assert trim_tool_history(messages, token_budget=10000) == messages  # enough budget, untouched
 
 
 def test_end_to_end_spill_then_page_within_the_same_run(database):

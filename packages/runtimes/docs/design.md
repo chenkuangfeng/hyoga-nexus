@@ -48,7 +48,7 @@ Chat Completions 将已有模型版本的空字符串思考强度视为使用服
 
 模型调用前按消息、工具参数、工具定义估算输入 token：文本约每三个 UTF-8 字节计一个 token，另计消息/调用 framing；供应商返回 usage 后以实际计数累计。`ExecutionBudget.max_tokens=0`（默认）表示不限制 Run 累计 Token；正值仍可作为显式成本上限。模型档案的 `context_window_k` 和智能体可选的 `context_window_k` 均以 K tokens 表示；运行准备时按较小值解析为 `max_context_tokens`（模型缺省 200K），Native 压缩和请求拟合共用该 token 上限。每次模型调用继续受 `max_output_tokens` 和最大回合、活跃时长、错误数及模型请求次数限制。
 
-上下文摘要保存在平台的追加式 `context_summaries` 链中，包含来源 Run 和覆盖到的会话消息序号。新 Run 重新校验历史授权后复用最新有效摘要，并追加覆盖边界之后可见的非工具消息；原始 Session 消息和 Run 工具追踪不删除。模型调用 `update_working_checkpoint` 时，工作检查点同时作为会话摘要写入该链，切点推进到当前 Run 最新已保存消息；同一 Run 下一次模型请求立即使用检查点摘要并保留当前完整工具交换，新 Run 继续复用检查点并跳过其覆盖的旧消息。摘要链通过 Session 行锁串行推进，拒绝不前移的检查点。上下文视图超出单次输入预算时压缩较早轮次，保留系统指令、当前用户请求和最近完整工具交换。供应商仍报告上下文溢出时，额外强制压缩到更低目标，缩短旧工具结果窗口，再拟合并重试一次；第二次溢出或无安全压缩空间则返回 `model_context_exceeded`。工具结果只在模型视图里裁剪，持久化执行记录保持完整并可通过受限句柄读取长输出。显式 Run 累计预算耗尽仍返回 `budget_exhausted`。字符预算是估算边界，不等价于任意供应商的真实 Context Window。
+上下文摘要保存在平台的追加式 `context_summaries` 链中，包含来源 Run 和覆盖到的会话消息序号。新 Run 重新校验历史授权后复用最新有效摘要，并追加覆盖边界之后可见的非工具消息；原始 Session 消息和 Run 工具追踪不删除。模型调用 `update_working_checkpoint` 时，工作检查点同时作为会话摘要写入该链，切点推进到当前 Run 最新已保存消息；同一 Run 下一次模型请求立即使用检查点摘要并保留当前完整工具交换，新 Run 继续复用检查点并跳过其覆盖的旧消息。摘要链通过 Session 行锁串行推进，拒绝不前移的检查点。上下文视图超出单次输入预算时压缩较早轮次，保留系统指令、当前用户请求和最近完整工具交换。供应商仍报告上下文溢出时，额外强制压缩到更低目标，按 Token 预算裁剪旧工具结果，再拟合并重试一次；第二次溢出或无安全压缩空间则返回 `model_context_exceeded`。工具结果只在模型视图里裁剪，持久化执行记录保持完整并可通过受限句柄读取长输出。显式 Run 累计预算耗尽仍返回 `budget_exhausted`。字符预算是估算边界，不等价于任意供应商的真实 Context Window。
 
 ## 请求装配与提供方
 
@@ -82,7 +82,7 @@ Native 的预算抛出点携带受控诊断：`max_seconds` 为总活跃时间�
 
 ## 工具历史发送视图
 
-`context/tool_history.py` 参考 WeKnora `internal/agent/observe.go:trimToolResultsToBudget` 的独立模型副本、旧结果优先预算，以及 Hermes `agent/context_compressor_prune.py` 的重复结果引用、近期保护与最小回收收益。固定轮数窗口继续生效，但短结果不会被更长的省略标记替换。
+`context/tool_history.py` 参考 WeKnora `internal/agent/observe.go:trimToolResultsToBudget` 的独立模型副本、旧结果优先预算，以及 Hermes `agent/context_compressor_prune.py` 的重复结果引用、近期保护与最小回收收益。不按工具调用轮数限制历史保留；预算足够时保留旧独特结果，短结果不会被更长的省略标记替换。
 
 `ContextAssembler.fit_token_budget` 在整轮历史摘录前为工具结果分配可用输入（扣除定义）的 20%，最多 32768 估算 Token；不使用 WeKnora 的 8K 下限，以适配小模型和累计预算尾部。超过软预算时优先缩减旧大结果，目标为软预算的 80%。首尾预览保留前 160、后 240 字符，便于保留末尾错误与常规外置输出句柄；每次改写至少节省 64 估算 Token。最新一组工具交换、无法唯一配对的结果不缩减，因而此值是软预算，最终完整输入仍通过既有拟合检查，无法安全拟合则显式失败。
 
@@ -90,4 +90,6 @@ Native 的预算抛出点携带受控诊断：`max_seconds` 为总活跃时间�
 
 普通压缩触发先检查经过上述策略的模型视图，已能放入上下文窗口时不调用摘要模型；强制溢出恢复继续沿用既有压缩流程。文本 Token 估算抽至 `context/tokens.py` 共用，`assembler.estimate_tokens` 保留导入兼容。轨迹请求快照记录实际视图；源 ModelMessage、source_id、tool_call_id、调用参数和平台持久化记录不被缩减函数改写。新 Run 继续使用授权摘要及非工具历史的既有装配，不额外回放旧知识库工具结果。
 
-这里的 20% 和最小收益为内部派生预算规则，现有工具结果轮数、输出外置和模型窗口配置继续通过工作台管理，不新增仅环境变量可控的用户参数。离线节省量来自发送视图估算，真实 Token 和缓存命中以供应商 usage 验收。
+这里的 20% 和最小收益为内部派生预算规则，现有输出外置和模型窗口配置继续通过工作台管理，不新增仅环境变量可控的用户参数。离线节省量来自发送视图估算，真实 Token 和缓存命中以供应商 usage 验收。
+
+旧 tool_result_window_rounds 仅作为 NativePolicy 的兼容构造输入接收，不参与运行行为或序列化；设置表单与全局策略不再展示，旧配置读取时过滤。普通请求及上下文溢出恢复均只按 Token 预算裁剪工具结果。

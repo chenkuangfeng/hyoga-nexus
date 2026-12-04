@@ -21,12 +21,3 @@ def append_context(messages, context: str, *, tail: bool = False):
         else:
             result.insert(1 if result and result[0].role == 'system' else 0, ModelMessage('user', context, context_source='runtime:working_memory'))
     return result
-
-
-def trim_tool_results(messages, rounds: int):
-    """Build the age-bounded model view, preserving short results and the newest tool exchange.
-
-    Result reduction is shared with the final input-budget pass; source records are never rewritten.
-    """
-    from .tool_history import trim_tool_history
-    return trim_tool_history(messages, rounds)

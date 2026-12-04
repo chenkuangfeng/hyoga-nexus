@@ -280,15 +280,14 @@ class RunOrchestrator:
                             if not isinstance(exc, RuntimeFault) or exc.code != 'model_context_exceeded' or getattr(exc, 'output_started', False):
                                 raise
                             # Provider context windows can be smaller than our configured estimate.
-                            # Compact once more, aggressively trim older tool output, then retry once.
+                            # Compact once more and fit the tool-result token budget, then retry once.
                             await self._hook(run_id, 'model.after', turn)
                             model_hook_active = False
                             old_size = sum(len(message.content) for message in model_history)
                             history, recovered = await self.context.compact(
                                 history, token=token, budget=budget, progress=progress, force=True)
                             recovery_view = self.context.view(
-                                history, working=working, turn=turn, definitions=turn_definitions,
-                                tool_result_window_rounds=1)
+                                history, working=working, turn=turn, definitions=turn_definitions)
                             retry_messages = list(recovery_view.messages)
                             retry_messages.extend(step_messages)
                             if last_turn:
