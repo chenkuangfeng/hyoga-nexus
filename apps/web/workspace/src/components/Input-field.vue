@@ -33,7 +33,9 @@ import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
 import { hostSkillsOnly, mentionSkillTargetId } from '@/utils/skillTarget';
 import { useI18n } from 'vue-i18n'
 import type { NexusAgentOption } from '@/composables/nexusChatActions';
+import type { ContextUsage } from '@/utils/contextUsage';
 import NexusAgentSelector from '@/components/NexusAgentSelector.vue';
+import ContextUsageIndicator from '@/components/chat/ContextUsageIndicator.vue';
 import AttachmentUpload, { type AttachmentFile } from './AttachmentUpload.vue';
 import {
   kbSatisfiesAgentRequirements,
@@ -566,6 +568,11 @@ const props = defineProps({
   nexusAgentLocked: {
     type: Boolean,
     default: false
+  },
+  /** Nexus mode: latest context-window usage; null hides the indicator (no request yet). */
+  contextUsage: {
+    type: Object as () => ContextUsage | null,
+    default: null
   }
 });
 
@@ -3015,6 +3022,7 @@ defineExpose({
             <NexusAgentSelector :visible="showNexusAgentSelector" :anchor-el="nexusAgentButtonRef"
               :current-agent-id="nexusAgentId" :agents="(nexusAgents as NexusAgentOption[])"
               @close="showNexusAgentSelector = false" @select="(id: string) => emit('update:nexusAgentId', id)" />
+            <ContextUsageIndicator v-if="contextUsage" :usage="contextUsage" />
           </template>
 
           <!-- 模型显示 -->

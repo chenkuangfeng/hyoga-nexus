@@ -162,6 +162,10 @@ def test_model_events_record_request_estimate_and_run_total(database):
     assert started.payload['input_estimate_tokens'] > 0
     assert completed.payload['request_input_estimate_tokens'] == started.payload['input_estimate_tokens']
     assert completed.payload['run_total_tokens'] == completed.payload['tokens']
+    # The effective window travels with the request so the workbench can show usage from either
+    # the live event or the persisted trajectory (openspec 2026-12-05-context-usage-indicator).
+    assert started.payload['max_context_tokens'] > 0
+    assert completed.payload['max_context_tokens'] == started.payload['max_context_tokens']
     with database() as db:
         records = list(db.scalars(select(RunTrajectoryRecord)
             .where(RunTrajectoryRecord.run_id == run.id).order_by(RunTrajectoryRecord.sequence)))
@@ -169,5 +173,6 @@ def test_model_events_record_request_estimate_and_run_total(database):
     assert records[0].status == 'completed'
     assert records[0].input_estimate_tokens == started.payload['input_estimate_tokens']
     assert records[0].request_snapshot['messages']
+    assert records[0].request_snapshot['max_context_tokens'] == started.payload['max_context_tokens']
     assert records[0].response_snapshot['text'] == 'Done'
     assert records[0].run_total_tokens == completed.payload['tokens']

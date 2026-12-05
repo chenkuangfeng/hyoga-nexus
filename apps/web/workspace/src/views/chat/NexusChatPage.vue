@@ -17,6 +17,7 @@
       <div class="create-chat-composer">
         <InputField nexus-mode data-testid="chat-composer" :auto-focus="true" :is-replying="false" :can-steer="false"
           :nexus-agents="agentOptions" :nexus-agent-id="selectedAgent ?? ''" :nexus-agent-locked="!allowAgentSelect"
+          :context-usage="contextUsage"
           @update:nexus-agent-id="(id: string) => { selectedAgent = id }" @send-msg="onSendMsg" />
       </div>
     </div>
@@ -100,7 +101,7 @@
           <InputField ref="inputFieldRef" nexus-mode compact data-testid="chat-composer" :auto-focus="isWelcome" :is-replying="isReplying"
             :can-steer="canSteer(run)" :embedded-mode="compact"
             :nexus-agents="agentOptions" :nexus-agent-id="isWelcome ? (selectedAgent ?? '') : sessionAgentVersion"
-            :nexus-agent-locked="!isWelcome || !allowAgentSelect"
+            :nexus-agent-locked="!isWelcome || !allowAgentSelect" :context-usage="contextUsage"
             @update:nexus-agent-id="(id: string) => { selectedAgent = id }"
             @send-msg="onSendMsg" @steer-msg="onSteerMsg" @stop-generation="cancelRun" />
         </div>
@@ -171,6 +172,7 @@ import { listSessionArtifacts, type ArtifactLibraryItem } from '@nexus-web/core/
 import { deriveSessionTitle } from '@/utils/nexusChatTitle'
 import { summarizeAskUserAnswer, type AskUserQuestion } from '@/utils/askUser'
 import { buildChatRows, runsNeedingEvents, type ChatRow } from '@/utils/nexusChatTranscript'
+import { usageFromEvents, usageFromTrajectory } from '@/utils/contextUsage'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -238,6 +240,9 @@ const scrollbarGutter = ref(0)
 let createdSessionId = ''
 
 const run = computed(() => native.state.value.run)
+/** Live events win; a reloaded session falls back to its persisted model-request records. */
+const contextUsage = computed(() => usageFromEvents(native.state.value.events)
+  ?? usageFromTrajectory(trajectoryRecords.value))
 const streamError = computed(() => native.streamError.value)
 const blockedSession = computed(() => native.blocked.value)
 const releasing = ref(false)

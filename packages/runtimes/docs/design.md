@@ -78,6 +78,8 @@ ModelRequest.parallel_tool_calls 由现有 parallel_reads 设置控制，默认�
 
 工具结果批量写入历史后再请求模型，不在每个结果后强制插入一次模型请求。声明式流水线通过授权网关执行，见 [工具流水线](../../tools/docs/tool-pipelines.md)。模型响应轨迹快照记录 total_tokens，保留协议归一化总量，避免漏计 Anthropic 缓存输入或重复加算 OpenAI 缓存子集；缺少 usage 时不把预算估算填成实际总量。旧快照缺少该值，只能呈现已记录输入/输出小计。
 
+`model.started`（含溢出恢复后的重试）与 `model.completed` 同时携带本次 Run 生效的 `max_context_tokens`，实际请求快照顶层保存同一值。工作台用它和请求输入估算显示上下文占用；窗口由平台按模型与智能体设置解析，Runtime 只记录，客户端不重复推导。
+
 渐进 tool_call 包装通过网关可选 scheduling_target 返回真实工具的调度声明，不再把所有延迟只读工具一律串行。调度前也检查只读参数是否会要求审批，未知或异常分类退回独占。真实调用仍在执行点复核授权，结果保持模型声明顺序。
 
 Native 的预算抛出点携带受控诊断：`max_seconds` 为总活跃时间，`max_rounds` 为模型回合，`max_tokens` 为累计 Token，`max_errors` 为累计工具错误，`max_model_attempts` 为真实请求尝试；输入拟合和响应保护携带实际所需/已用与上限。总超时同样发出 `budget.exhausted` 事件；模型单次超时保持 `model_timeout` 并携带秒数。模型协议和重试层透传诊断，原始供应商异常仍不越界。重复/连续失败守卫在不改变 `tool_loop_detected` 的前提下区分重复次数与同一工具连续错误次数。

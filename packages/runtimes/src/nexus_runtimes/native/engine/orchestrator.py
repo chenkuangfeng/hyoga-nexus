@@ -25,9 +25,14 @@ from nexus_runtimes.native.context.budgeting import request_input_allowance
 
 
 def _trajectory_request_snapshot(messages: Sequence[ModelMessage],
-                                 definitions: Sequence[ToolDefinition]) -> dict[str, object]:
-    """Capture the vendor-neutral request view for later authorized inspection."""
+                                 definitions: Sequence[ToolDefinition], *,
+                                 max_context_tokens: int) -> dict[str, object]:
+    """Capture the vendor-neutral request view for later authorized inspection.
+
+    ``max_context_tokens`` is the effective window for this Run, so a reloaded session can show
+    context usage without re-resolving model and agent limits on the client."""
     return {
+        'max_context_tokens': max_context_tokens,
         'messages': [{
             'role': message.role,
             'content': message.content,
@@ -255,9 +260,12 @@ class RunOrchestrator:
                     trajectory_record_id = None
                     if hasattr(self.store, 'start_trajectory_record'):
                         trajectory_record_id = await self.store.start_trajectory_record(
-                            turn, 1, input_estimate, _trajectory_request_snapshot(model_history, turn_definitions))
+                            turn, 1, input_estimate,
+                            _trajectory_request_snapshot(model_history, turn_definitions,
+                                                         max_context_tokens=budget.max_context_tokens))
                     await self.store.emit('model.started', {'turn': turn,
-                        'input_estimate_tokens': input_estimate})
+                        'input_estimate_tokens': input_estimate,
+                        'max_context_tokens': budget.max_context_tokens})
                     model_hook_active = True
                     try:
                         try:
@@ -306,9 +314,12 @@ class RunOrchestrator:
                             retry_record_id = None
                             if hasattr(self.store, 'start_trajectory_record'):
                                 retry_record_id = await self.store.start_trajectory_record(
-                                    turn, 2, retry_estimate, _trajectory_request_snapshot(retry_messages, turn_definitions))
+                                    turn, 2, retry_estimate,
+                                    _trajectory_request_snapshot(retry_messages, turn_definitions,
+                                                                 max_context_tokens=budget.max_context_tokens))
                             await self.store.emit('model.started', {'turn': turn, 'recovery_attempt': 1,
-                                'input_estimate_tokens': retry_estimate})
+                                'input_estimate_tokens': retry_estimate,
+                                'max_context_tokens': budget.max_context_tokens})
                             try:
                                 response = await self.turn_executor.execute(
                                     retry_messages, turn_definitions, remaining, token, turn, budget)
@@ -333,6 +344,7 @@ class RunOrchestrator:
                     completed = ('model.completed', {'turn': turn, 'tokens': progress.tokens,
                         'run_total_tokens': progress.tokens,
                         'request_input_estimate_tokens': request_input_estimate,
+                        'max_context_tokens': budget.max_context_tokens,
                         'usage': response.usage})
                     if budget.max_tokens > 0 and progress.tokens > budget.max_tokens:
                         await self.store.emit(*completed)
