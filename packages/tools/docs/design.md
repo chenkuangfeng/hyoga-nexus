@@ -81,3 +81,5 @@
 
 
 `read_conversation` 可用 `session_id=current` 回查当前会话的授权原文和工具结果，来源仍加入当前 Run 的上下文授权依赖，不能重放工具。其他会话继续遵守本人、同空间和来源授权约束。`offset` 仅作用于指定消息序号，工具文本明确提供 `next_offset`，单页和单条长度限制保持。
+
+外置返回的 `ToolResult` 由网关设置 tool_output_id/output_complete，不信任工具处理器自报的引用；执行器普通和审批恢复都将宿主字段写入消息元数据。未绑定读取器或超过保存上限造成缺失时明确不完整。`read_conversation` 可用 message_id（摘要中的 source_id）替代 sequence；当前会话选中工具消息时，通过平台验证其关联调用后读取外置保存正文，offset/next_offset 分页。其他 Run 的直接 read_tool_output 仍拒绝；其他会话不扩展工具正文范围。

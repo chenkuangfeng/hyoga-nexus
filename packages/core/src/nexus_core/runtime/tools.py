@@ -111,6 +111,9 @@ class ToolResult:
     error_code: str | None = None
     exit_status: Literal['completed', 'failed'] | None = None
     candidates: tuple[str, ...] = ()
+    #: Gateway-assigned provenance for externally stored public text, not handler authority.
+    tool_output_id: str | None = None
+    output_complete: bool = True
 
 
 class ToolGatewayPort(Protocol):

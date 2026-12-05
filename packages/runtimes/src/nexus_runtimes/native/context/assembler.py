@@ -1,9 +1,8 @@
-"""Context assembly for one Run (OpenSpec native-engine-split, 3.6).
+"""Canonical summary-first request planning after turn transforms and step providers.
 
-Two steps keep the engine's existing order: `compact` runs before the turn.before transforms (which
-may append messages), and `view` builds the model input after them. Definitions are frozen at Run
-start: `freeze` records a digest and `ensure_frozen` refuses to continue if the tool schema changed,
-so the prefix the provider caches is stable for the whole Run.
+Source history is distinct from request-local working/step contributions. Only ``prepare``
+coordinates source reduction and wire rebuilding; final fitting validates without changing
+evidence. Tool definitions stay frozen for the Run, and recovery state lives in progress.
 """
 from __future__ import annotations
 
@@ -14,11 +13,9 @@ from dataclasses import dataclass
 from nexus_core.runtime import RuntimeFault
 
 from .assembly import append_context
-from .history import compact_history
-from .budgeting import compression_threshold, effective_input_window
+from .budgeting import compression_threshold, effective_input_window, request_input_allowance
 from .tokens import estimate_tokens as estimate_tokens
 from .trajectory import CompactionTrace, changed_context_text
-from .tool_history import hermes_tail_budget, trim_tool_history
 
 
 def message_bytes(messages) -> int:
@@ -53,7 +50,7 @@ class ModelView:
 
 
 class ContextAssembler:
-    """Owns compaction and the per-turn model view. Stateless between turns except the frozen digest."""
+    """Own the frozen tool prefix and use durable progress for compaction recovery state."""
 
     def __init__(self, model, store, policy, *, compaction_model_factory=None):
         self.model, self.store, self.policy = model, store, policy
@@ -72,63 +69,91 @@ class ContextAssembler:
         if self._digest is None or _digest(definitions) != self._digest:
             raise RuntimeFault('context_prefix_changed')
 
-    async def compact(self, history, *, token, budget, progress, force=False, turn=None):
-        """Bound the history to the Run's context limit. Returns (history, removed_count)."""
-        from nexus_runtimes.native.context.compaction import compact, compact_within
-        input_window = effective_input_window(budget.max_context_tokens, budget.max_output_tokens, self.policy.compact_budget_version)
-        trigger = compression_threshold(budget.max_context_tokens, budget.max_output_tokens,
-                                        self.policy.compact_high_ratio, self.policy.compact_threshold_tokens, self.policy.compact_budget_version)
-        # The ratio is an input-window target in Nexus, not Hermes' protected-tail ratio.
-        target = max(1, min(int(input_window * self.policy.compact_low_ratio), int(trigger * 0.8)))
-        if force:
-            target = min(target, max(1, (estimate_message_tokens(history) + self._definitions_tokens) // 2))
-        definition_tokens = self._definitions_tokens
-        limit = max(1, input_window - definition_tokens)
-        high = 0 if force else max(0, trigger - definition_tokens - 1)
-        low = max(1, target - definition_tokens)
-        # Hermes phase 1 runs under context pressure before paying for a model summary.
-        before = estimate_message_tokens(history) + definition_tokens
+    async def compact(self, history, *, token, budget, progress, force=False, turn=None,
+                      overhead_tokens=0, definitions=None, input_limit=None):
+        """Publish one summary-first source projection, preserving originals on failure.
+
+        ``overhead_tokens`` prices immutable working/step contributions without putting them
+        into the historical summary. All thresholds and traces include the complete request.
+        """
+        from .compaction import compact, compact_within
+        from .planning import plan_exchanges
+        definition_tokens = self._definitions_tokens if definitions is None else estimate_tokens(str(definitions))
+        input_window = effective_input_window(budget.max_context_tokens, budget.max_output_tokens,
+                                             self.policy.compact_budget_version)
+        allowance = min(input_window, input_limit if input_limit is not None else input_window)
+        trigger = min(allowance, compression_threshold(budget.max_context_tokens, budget.max_output_tokens,
+            self.policy.compact_high_ratio, self.policy.compact_threshold_tokens, self.policy.compact_budget_version))
+        fixed = definition_tokens + overhead_tokens
+        before = estimate_message_tokens(history) + fixed
         if not force and before < trigger:
             return history, 0
-        tail_budget = hermes_tail_budget(budget.max_context_tokens, trigger)
-        tool_after = before
-        if any(m.role == 'tool' for m in history):
-            tool_trace = CompactionTrace(self.store, progress, turn if turn is not None else progress.turns + 1,
-                before, reason='provider_overflow' if force else 'threshold', trigger=trigger, target=tail_budget, phase='tool')
-            await tool_trace.start()
-            pruned = trim_tool_history(history, token_budget=tail_budget, input_window=input_window,
-                                       context_window=budget.max_context_tokens)
-            tool_after = estimate_message_tokens(pruned) + definition_tokens
-            tool_trace.strategy = 'hermes_tool_prune'
-            tool_trace.metadata['tool_results_changed'] = sum(a != b for a, b in zip(history, pruned) if a.role == 'tool')
-            await tool_trace.finish(tool_after, 0, changed_context_text(history, pruned))
-            history = pruned
-        if not force and tool_after < trigger:
+        target = max(1, min(int(input_window * self.policy.compact_low_ratio), int(trigger * .8)))
+        if force:
+            target = min(target, max(1, before // 2))
+        limit = allowance - fixed
+        if limit <= 0:
+            raise RuntimeFault('model_context_exceeded', details={'reason': 'fixed_context', 'used': fixed, 'limit': allowance})
+        high = 0 if force else max(0, trigger - fixed - 1)
+        low = max(1, target - fixed)
+        # An indivisible fresh batch below the hard limit need not be summarized. Never
+        # turn unread evidence into generic metadata merely to satisfy a soft target.
+        if not force and before <= allowance and not plan_exchanges(history, max(64, low // 2)).older:
             return history, 0
-        before = tool_after
+        guard = progress.state.setdefault('context_compaction', {})
+        rapid = (guard.get('rapid_refills', 0) + 1
+                 if guard and progress.turns - guard.get('turn', -100) <= 2 else 0)
+        if rapid >= 3:
+            raise RuntimeFault('context_compaction_thrashing', details={
+                'reason': 'rapid_refill', 'used': rapid, 'limit': 3,
+                'input_tokens': before, 'last_after_tokens': guard.get('after', 0)})
         trace = CompactionTrace(self.store, progress, turn if turn is not None else progress.turns + 1,
             before, reason='provider_overflow' if force else 'threshold', trigger=trigger, target=target,
             phase='model' if self.policy.summarize_context else 'history')
-        trace.metadata['definition_tokens'] = definition_tokens
+        trace.metadata.update(definition_tokens=definition_tokens, request_overhead_tokens=overhead_tokens,
+                              fixed_tokens=fixed)
         await trace.start()
         try:
             if self.policy.summarize_context:
                 compacted, removed = await compact(self.model, tuple(history), limit, token, budget, progress, self.store,
                     high=high, low=low, summary_max=self.policy.summary_max_chars,
-                    summarizer_factory=self.compaction_model_factory, trace=trace, policy=self.policy)
+                    summarizer_factory=self.compaction_model_factory, trace=trace, policy=self.policy, strict=True)
             else:
                 compacted, removed = compact_within(tuple(history), high, low, limit)
         except BaseException as exc:
             await trace.finish(before, 0, error='cancelled' if isinstance(exc, asyncio.CancelledError) else getattr(exc, 'code', 'context_compaction_failed'))
             raise
-        after = estimate_message_tokens(compacted) + definition_tokens
+        after = estimate_message_tokens(compacted) + fixed
         await trace.finish(after, removed, changed_context_text(history, compacted))
         if removed:
             history = list(compacted)
+            progress.state['context_compaction'] = {'turn': progress.turns, 'after': after,
+                                                    'rapid_refills': rapid}
+            await self.store.save_progress(progress)
             await self.store.emit('context.compacted', {'omitted_messages': removed,
-                'strategy': 'summary_or_archive' if self.policy.summarize_context else 'bounded_excerpts',
+                'strategy': 'model_summary' if self.policy.summarize_context else 'bounded_excerpts',
                 'trigger_tokens': trigger, 'input_window_tokens': input_window, 'target_tokens': target})
         return history, removed
+
+    async def prepare(self, history, *, working, turn, definitions, token, budget, progress,
+                      extra_messages=(), force=False):
+        """Return the canonical source history and checked wire view for a single attempt.
+
+        The summary consumes Run tokens, so the input allowance is recomputed afterwards.
+        A later allowance failure does not silently replace evidence with another excerpt.
+        """
+        view = self.view(history, working=working, turn=turn, definitions=definitions)
+        messages = [*view.messages, *extra_messages]
+        overhead = max(0, estimate_message_tokens(messages) - estimate_message_tokens(history))
+        allowance, _ = request_input_allowance(budget, progress.tokens, self.policy.compact_budget_version)
+        history, removed = await self.compact(history, token=token, budget=budget, progress=progress,
+            force=force, turn=turn, overhead_tokens=overhead, definitions=definitions, input_limit=allowance)
+        messages = [*self.view(history, working=working, turn=turn, definitions=definitions).messages, *extra_messages]
+        allowance, remaining = request_input_allowance(budget, progress.tokens, self.policy.compact_budget_version)
+        failure = 'budget_exhausted' if remaining is not None else 'model_context_exceeded'
+        messages, estimate, _ = await self.fit_request(messages, definitions=definitions,
+            token_budget=allowance, failure_code=failure, progress=progress, turn=turn)
+        return history, messages, estimate, remaining, removed
 
     def view(self, history, *, working, turn: int, definitions=None) -> ModelView:
         """Build this turn's model view after turn.before transforms have run.
@@ -142,63 +167,24 @@ class ContextAssembler:
 
     async def fit_request(self, messages, *, definitions, token_budget, progress, turn,
                           reason='input_budget', failure_code='budget_exhausted'):
-        """Fit the sending view, recording reductions and failures without charging model usage."""
-        before = estimate_message_tokens(messages) + estimate_tokens(str(definitions))
-        if before <= token_budget:
-            return list(messages), before, 0
-        estimate = before
-        pruned = list(messages)
-        if any(m.role == 'tool' for m in messages):
-            trace = CompactionTrace(self.store, progress, turn, before, reason=reason, target=token_budget, phase='tool')
-            await trace.start()
-            tail_budget = hermes_tail_budget(token_budget, token_budget)
-            pruned = trim_tool_history(messages, token_budget=tail_budget, input_window=token_budget, context_window=token_budget)
-            estimate = estimate_message_tokens(pruned) + estimate_tokens(str(definitions))
-            trace.strategy = 'hermes_tool_prune'
-            trace.metadata['tool_results_changed'] = sum(a != b for a, b in zip(messages, pruned) if a.role == 'tool')
-            await trace.finish(estimate, 0, changed_context_text(messages, pruned))
-            if estimate <= token_budget:
-                return pruned, estimate, 0
-        trace = CompactionTrace(self.store, progress, turn, estimate, reason=reason, target=token_budget, phase='history')
-        await trace.start()
+        """Validate the exact sending view; reductions belong exclusively to ``prepare``."""
         try:
-            fitted, estimate, removed = self.fit_token_budget(pruned, definitions=definitions,
-                token_budget=token_budget, failure_code=failure_code, prune_tools=False)
-        except BaseException as exc:
-            await trace.finish(estimate, 0, error='cancelled' if isinstance(exc, asyncio.CancelledError) else getattr(exc, 'code', 'context_compaction_failed'))
+            return self.fit_token_budget(messages, definitions=definitions, token_budget=token_budget,
+                                         failure_code=failure_code)
+        except RuntimeFault as exc:
+            before = estimate_message_tokens(messages) + estimate_tokens(str(definitions))
+            trace = CompactionTrace(self.store, progress, turn, before, reason=reason,
+                                    target=token_budget, phase='history')
+            trace.strategy = 'budget_validation'
+            await trace.start()
+            await trace.finish(before, 0, error=exc.code)
             raise
-        await trace.finish(estimate, removed, changed_context_text(pruned, fitted))
-        return fitted, estimate, removed
 
     def fit_token_budget(self, messages, *, definitions, token_budget: int,
                          failure_code: str = 'budget_exhausted', prune_tools: bool = True) -> tuple[list, int, int]:
-        """Compact this model view to fit the current input allowance without changing stored history.
-
-        Character compaction may not account for tool definitions and the assembled system prefix.
-        This deterministic pass keeps the system message and newest complete user/tool exchange intact;
-        older turns become labelled excerpts. It returns fitted messages, estimated input tokens and the
-        number of omitted source messages. Hermes Phase-1 tool pruning runs first under pressure;
-        only the remaining oversized view proceeds to whole-history excerpts.
-        """
-        definition_tokens = estimate_tokens(str(definitions))
-        candidate = list(messages)
-        if prune_tools and estimate_message_tokens(candidate) + definition_tokens > token_budget:
-            candidate = trim_tool_history(candidate, token_budget=hermes_tail_budget(token_budget, token_budget),
-                input_window=token_budget, context_window=token_budget)
-        removed = 0
-        while True:
-            estimate = estimate_message_tokens(candidate) + definition_tokens
-            if estimate <= token_budget:
-                return candidate, estimate, removed
-            framing = 4 * len(candidate) + 4 * sum(len(message.tool_calls) for message in candidate)
-            payload_tokens = token_budget - definition_tokens - framing
-            if payload_tokens <= 0:
-                raise RuntimeFault(failure_code, details={'reason': 'input_tokens', 'used': estimate, 'limit': max(0, token_budget)})
-            try:
-                compacted, omitted = compact_history(tuple(candidate), payload_tokens)
-            except RuntimeFault:
-                raise RuntimeFault(failure_code, details={'reason': 'input_tokens', 'used': estimate, 'limit': max(0, token_budget)}) from None
-            if not omitted or len(compacted) >= len(candidate):
-                raise RuntimeFault(failure_code, details={'reason': 'input_tokens', 'used': estimate, 'limit': max(0, token_budget)})
-            candidate = list(compacted)
-            removed += omitted
+        """Validate without modifying evidence; ``prune_tools`` is a compatibility-only argument."""
+        estimate = estimate_message_tokens(messages) + estimate_tokens(str(definitions))
+        if estimate > token_budget:
+            raise RuntimeFault(failure_code, details={'reason': 'input_tokens', 'used': estimate,
+                                                      'limit': max(0, token_budget)})
+        return list(messages), estimate, 0

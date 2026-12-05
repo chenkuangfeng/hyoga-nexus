@@ -5,6 +5,7 @@ import math
 FAILURE_REASONS = frozenset({
     'max_seconds', 'max_rounds', 'max_tokens', 'max_errors', 'max_model_attempts',
     'input_tokens', 'request_tokens', 'tool_repeats', 'tool_failures', 'model_output_chars', 'model_response_bytes', 'model_tool_calls',
+    'rapid_refill', 'fixed_context', 'context_summary_failed',
     'model_timeout', 'worker_shutdown', 'worker_lease_lost', 'worker_monitor_failed',
 })
 
@@ -30,6 +31,19 @@ def safe_failure_details(value: object) -> dict[str, str | int | float]:
 
 
 ERROR_DESCRIPTIONS = {
+    'context_compaction_thrashing': '压缩后上下文连续被重新填满，已停止重复整理。请缩小工具读取范围或调整上下文窗口。',
+    'summary_output_incomplete': '历史摘要输出被截断或未完成，已保留原历史并停止本次运行。请检查摘要输出上限。',
+    'summary_output_too_large': '历史摘要超过容量上限，已保留原历史。请检查摘要输出与上下文配置。',
+    'summary_not_smaller': '历史摘要未能缩小上下文，已保留原历史并停止重复整理。可缩小工具读取范围后继续。',
+    'summary_above_budget': '摘要与近期消息仍超过输入预算，已保留原历史。请缩小读取范围或调整上下文配置。',
+    'summary_snapshot_stale': '摘要生成期间历史版本已更新，本次候选未采用。请重新继续任务。原始记录仍保留，可按最新历史继续。',
+    'no_older_exchange': '没有可安全压缩的较早完整交换，请缩小最新输入或工具结果。请按范围分页读取。',
+    'protected_context_above_budget': '当前请求与最新工具交换已占满输入预算，请缩小工具读取范围。原始记录仍保留，可调整上下文窗口。',
+    'summary_input_exceeds_window': '摘要材料无法在模型窗口内安全装配，已保留原历史。请检查摘要模型的窗口配置。',
+    'summary_cooldown': '历史摘要处于失败冷却期，原历史仍保留。请稍后继续或调整上下文配置。',
+    'summary_probe_in_progress': '另一次历史摘要正在执行，请稍后继续。原始记录仍保留，本次不会重复请求摘要模型。',
+    'compaction_model_unavailable': '摘要模型不可用，已保留原历史。请检查模型配置与访问权限。确认配置后可重新继续任务。',
+    'summary_budget_insufficient': '剩余运行预算不足以生成历史摘要，已保留原历史。请调整预算后继续任务。',
     'budget_exhausted': '运行预算已耗尽，但此记录没有保存具体预算项；请查看运行详情和当时的预算配置。',
     'interrupted': '运行被中断，但此记录没有保存具体中断来源；请按 Run ID 检查 Worker 日志和租约记录。',
     'worker_lease_expired': 'Worker 租约已过期，无法确认原执行是否完整结束；请检查 Worker 重启、进程退出和数据库连接记录。',

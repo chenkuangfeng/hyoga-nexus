@@ -64,7 +64,7 @@
   - [x] 3.3 运行时契约：`AgentRuntime` 端口、`RuntimeCapabilities`、`RunRequest` 与 `RunContext`（`nexus_core.runtime.port`）；删除未使用的旧 `contracts.AgentRuntime`。`RunEvent` 未引入：事件仍以 `(kind, payload)` 经存储端口传递，改动需另行提案。
   - [x] 3.4 运行编排 `RunOrchestrator`：生命周期、取消、预算、事件持久化、租约检查；由 `NativeEngine` 改名而来，实现 `AgentRuntime`，不保留兼容门面（worker 与测试已同步）。
   - [x] 3.5 单回合执行 `TurnExecutor`：组装请求、调用模型、收集流式响应并解析结果（预算计数与 model.before/after 钩子仍由编排器负责）。
-  - [x] 3.6 上下文装配 `ContextAssembler`：Run 开始时冻结工具定义（摘要校验，变化则 `context_prefix_changed`）、回合视图、压缩结果作为 `context.compacted` 事件写入；证据句柄沿用既有外置机制。 补充压缩恢复：完整交换规划、版本化预算、摘要能力与超时、持久冷却/CAS 探测、降级检查点和当前会话授权回查已实现（`openspec/changes/archive/2026-12-05-context-compaction-recovery`）；真实模型质量与缓存收益待有授权模型配置后验收。
+  - [x] 3.6 上下文装配 `ContextAssembler`：Run 开始时冻结工具定义（摘要校验，变化则 `context_prefix_changed`）、回合视图、压缩结果作为 `context.compacted` 事件写入；证据句柄沿用既有外置机制。 补充压缩恢复：完整交换规划、版本化预算、摘要能力与超时、持久冷却/CAS 探测、降级检查点和当前会话授权回查已实现（`openspec/changes/archive/2026-12-05-context-compaction-recovery`）；摘要优先统一请求规划、外置来源授权回读与连续填满保护见 `openspec/changes/archive/2026-12-05-summary-first-context`；真实模型质量与缓存收益待有授权模型配置后验收。
   - [x] 3.7 完成判断 `CompletionJudge`：截断续写（最多 `max_continuations` 次，默认 2，发出 `answer.continued`）、空响应有限次重试、重复内容停滞判定、不完整工具调用不执行、最后一轮禁用工具（工具定义为空并追加提示；模型仍返回的调用一律拒绝执行）。
   - [x] 3.8 工具调度 `ToolDispatcher`：结果投影、审批挂起、错误预算、终态与续写。参数 schema 校验与授权网关复核由工具网关完成；大输出 Spill 沿用既有 P2 机制；同一回合按声明顺序，有副作用的工具不并发。
   - [x] 3.9 工具定义与网关：`ToolDefinition` 新增 `risk_level`（low/medium/high）与 `required_capabilities`（已声明，执行前的能力检查随沙箱接入实现）；网关每次调用复核授权；处理器可协作取消。

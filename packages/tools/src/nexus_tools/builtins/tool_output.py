@@ -19,7 +19,8 @@ def tool_output_tools():
             return ToolResult('tool_output_not_found', error_code='tool_output_not_found')
         text, total, following = page
         note = (f'\n[本页为 {offset}-{offset + len(text)} / 共 {total} 字符；'
-                + (f'继续读取请传入 offset={following}]' if following is not None else '已到末尾]'))
+                + (f'继续读取请传入 offset={following}]' if following is not None else
+                   '已到保存内容末尾，超出存储上限的部分未保存]' if offset + len(text) < total else '已到末尾]'))
         return ToolResult(text + note)
     schema = {'type': 'object', 'properties': {
         'handle': {'type': 'string', 'minLength': 36, 'maxLength': 36},

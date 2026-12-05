@@ -54,6 +54,12 @@ def is_summary(message: ModelMessage) -> bool:
 def record(message: ModelMessage) -> str:
     """Serialize text plus tool invocation/result correlation into untrusted source data."""
     label = f'{message.role}; tool_call_id={message.tool_call_id}' if message.tool_call_id else message.role
+    if message.source_id:
+        label += f'; source_id={message.source_id}'
+    if message.tool_output_id:
+        label += f'; offloaded_output={message.tool_output_id}; body_is_preview'
+    if not message.output_complete:
+        label += '; output_incomplete: unavailable text must not be inferred'
     body = bounded(clean(message.content, thinking=message.role == 'assistant'), 2000)
     calls = '\n'.join(f'[tool_call id={c.id}] {c.name}({bounded(clean(c.arguments), 500)})'
                       for c in message.tool_calls)

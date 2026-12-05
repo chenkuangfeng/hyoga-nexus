@@ -75,13 +75,15 @@ def plan_exchanges(messages: Sequence[ModelMessage], tail_tokens: int) -> Exchan
         used += cost
         cut = start
     cut = align_tool_boundary(history, min(cut, unread_start))
-    if cut >= len(history) or cut <= latest:
+    if cut >= len(history) or cut <= latest + 1:
+        # Moving only the task anchor into a summary duplicates it in ``recent``
+        # and cannot reclaim evidence. Wait for a completed older exchange instead.
         return ExchangePlan(tuple(history[:latest]), tuple(history[latest:]))
     # Never move the newest user message itself, or an unresolved owning call, into a prose-only tail.
     if pending:
         owner = max((i for i, m in enumerate(history) if m.tool_calls), default=cut)
         cut = min(cut, owner)
-    if cut <= latest:
+    if cut <= latest + 1:
         return ExchangePlan(tuple(history[:latest]), tuple(history[latest:]))
     return ExchangePlan(tuple(history[:cut]), (history[latest], *history[cut:]), True)
 

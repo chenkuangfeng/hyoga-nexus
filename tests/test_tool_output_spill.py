@@ -175,17 +175,22 @@ def test_without_reader_bound_large_result_is_truncated_end_to_end(database):
         assert db.query(ToolOutputRecord).count() == 0
 
 
-def test_repeated_long_tool_results_only_shrink_in_sending_view_and_trajectory(database):
+def test_repeated_long_tool_results_are_summarized_before_leaving_context(database):
     from nexus_platform.persistence.models import MessageRecord, RunRecord, RunTrajectoryRecord, ToolInvocationRecord
     _, _, _, run, _ = stack(database, ['echo'], {'max_tokens': 100000, 'context_window_k': 16, 'behavior': {'compact_threshold_tokens': 500}})
     body = 'stable result with details\n' * 70
     model = FakeModel([[call('echo', '{"text":"same"}', id='old')],
                        [call('echo', '{"text":"same"}', id='new')],
                        [ModelChunk('text', text='done')]])
-    run_once(database, 'worker', model_factory=lambda _: model,
+    summary = FakeModel([[ModelChunk('text', text='The first tool result was stable with details.')]])
+    run_once(database, 'worker', model_factory=lambda _: model, compaction_model_factory=lambda: summary,
              registry_factory=lambda _: registry(lambda arguments, context: ToolResult(body)))
+    with database() as db:
+        row = db.get(RunRecord, run.id)
+        assert row.status == 'completed', (row.error_code, row.error_details)
     sent = {m.tool_call_id: m.content for m in model.requests[2].messages if m.role == 'tool'}
-    assert sent['old'] == '[Duplicate tool output — same content as a more recent call]'
+    assert 'old' not in sent
+    assert 'stable result with details' in summary.requests[0].messages[-1].content
     assert sent['new'] == body and len(model.requests) == 3
     with database() as db:
         assert db.get(RunRecord, run.id).status == 'completed'
@@ -196,3 +201,12 @@ def test_repeated_long_tool_results_only_shrink_in_sending_view_and_trajectory(d
         assert db.query(ToolInvocationRecord).filter_by(run_id=run.id, status='completed').count() == 2
         source = db.query(MessageRecord).filter_by(run_id=run.id, role='tool').all()
         assert len(source) == 2 and all(row.content == body for row in source)
+
+
+def test_tool_handler_cannot_assign_a_host_output_reference():
+    access = Access()
+    tools = registry(lambda args, ctx: ToolResult('short', tool_output_id=str(uuid4()), output_complete=False))
+    gateway = _gateway(tools, access, {'echo': 'v1', 'read_tool_output': 'v1'},
+                       OutputSpill(inline_limit=2000, preview_chars=50, page_chars=4000))
+    result = asyncio.run(gateway.execute(ToolCall('call', 'echo', '{"text":"go"}'), CancellationToken()))
+    assert result.data == 'short' and result.tool_output_id is None and result.output_complete

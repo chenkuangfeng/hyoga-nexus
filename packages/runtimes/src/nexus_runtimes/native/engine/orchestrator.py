@@ -21,7 +21,6 @@ from nexus_runtimes.native.hooks import HookRegistry
 from .completion import CompletionJudge, JudgeDecision
 from .turn import TurnExecutor, TurnResponse
 from .dispatcher import ToolDispatcher
-from nexus_runtimes.native.context.budgeting import request_input_allowance
 
 
 def _trajectory_request_snapshot(messages: Sequence[ModelMessage],
@@ -148,6 +147,7 @@ class RunOrchestrator:
         state = progress.state
         history = list(messages) if state.get('pending_calls') else list(resolve_incomplete_exchanges(messages))
         if history and history[-1].role == 'user':
+            state.pop('context_compaction', None)
             state.pop('tool_guard', None)  # resumed with the user's answer: earlier repeats no longer count
         judge = CompletionJudge(self.policy, state)
         working = WorkingMemory(state, self.policy)
@@ -217,7 +217,7 @@ class RunOrchestrator:
                             history.append(message)
                             # New user direction clears tool-loop counts (tool-call-hardening C).
                             state.pop('tool_guard', None)
-                    history, removed = await self.context.compact(history, token=token, budget=budget, progress=progress)
+                            state.pop('context_compaction', None)
                     progress.turns += 1
                     turn = active_turn = progress.turns
                     await self._hook(run_id, 'turn.before', turn)
@@ -229,8 +229,6 @@ class RunOrchestrator:
                     turn_definitions = definitions
                     if last_turn:
                         turn_definitions = ()
-                    view = self.context.view(history, working=working, turn=turn, definitions=turn_definitions)
-                    model_history = list(view.messages)
                     step_messages = ()
                     if self.context_providers is not None:
                         from nexus_core.runtime.context_assembly import RequestContextAssembler
@@ -241,19 +239,13 @@ class RunOrchestrator:
                             extra = RequestContextAssembler().assemble(blocks, ())
                             await self.store.save_context_blocks(blocks, step=turn)
                             step_messages = extra.messages[1:]
-                            model_history.extend(step_messages)
                     if last_turn:
-                        model_history.append(ModelMessage('user', FINAL_ANSWER_HINT))
                         await self.store.emit('turn.tools_disabled', {'turn': turn})
-                    input_allowance, remaining_total = request_input_allowance(budget, progress.tokens, self.policy.compact_budget_version)
-                    fit_failure = 'budget_exhausted' if remaining_total is not None else 'model_context_exceeded'
-                    model_history, input_estimate, omitted = await self.context.fit_request(
-                        model_history, definitions=turn_definitions, token_budget=input_allowance,
-                        failure_code=fit_failure, progress=progress, turn=turn)
+                    extra_messages = (*step_messages, *((ModelMessage('user', FINAL_ANSWER_HINT),) if last_turn else ()))
+                    history, model_history, input_estimate, remaining_total, _ = await self.context.prepare(
+                        history, working=working, turn=turn, definitions=turn_definitions,
+                        token=token, budget=budget, progress=progress, extra_messages=extra_messages)
                     request_input_estimate = input_estimate
-                    if omitted:
-                        await self.store.emit('context.compacted', {'omitted_messages': omitted,
-                            'strategy': 'token_budget_excerpts'})
                     remaining = remaining_total - input_estimate if remaining_total is not None else budget.max_output_tokens
                     await self.store.save_progress(progress)
                     await self._hook(run_id, 'model.before', turn)
@@ -277,30 +269,18 @@ class RunOrchestrator:
                             if not isinstance(exc, RuntimeFault) or exc.code != 'model_context_exceeded' or getattr(exc, 'output_started', False):
                                 raise
                             # Provider context windows can be smaller than our configured estimate.
-                            # Compact once more and fit the tool-result token budget, then retry once.
+                            # Reuse the canonical planner once; never run a second lossy fitter.
                             await self._hook(run_id, 'model.after', turn)
                             model_hook_active = False
-                            old_size = sum(len(message.content) for message in model_history)
-                            history, recovered = await self.context.compact(
-                                history, token=token, budget=budget, progress=progress, force=True, turn=turn)
-                            recovery_view = self.context.view(
-                                history, working=working, turn=turn, definitions=turn_definitions)
-                            retry_messages = list(recovery_view.messages)
-                            retry_messages.extend(step_messages)
-                            if last_turn:
-                                retry_messages.append(ModelMessage('user', FINAL_ANSWER_HINT))
-                            input_allowance, remaining_total = request_input_allowance(budget, progress.tokens, self.policy.compact_budget_version)
-                            fit_failure = 'budget_exhausted' if remaining_total is not None else 'model_context_exceeded'
-                            retry_messages, retry_estimate, retry_omitted = await self.context.fit_request(
-                                retry_messages, definitions=turn_definitions, token_budget=input_allowance,
-                                failure_code=fit_failure, progress=progress, turn=turn, reason='provider_overflow')
+                            old_estimate = request_input_estimate
+                            history, retry_messages, retry_estimate, remaining_total, _ = await self.context.prepare(
+                                history, working=working, turn=turn, definitions=turn_definitions,
+                                token=token, budget=budget, progress=progress,
+                                extra_messages=extra_messages, force=True)
                             request_input_estimate = retry_estimate
-                            if not recovered and not retry_omitted and sum(len(message.content) for message in retry_messages) >= old_size:
+                            if retry_estimate >= old_estimate:
                                 await self.store.emit('context.recovery_failed', {'turn': turn, 'reason': exc.code})
                                 raise exc
-                            if retry_omitted:
-                                await self.store.emit('context.compacted', {'omitted_messages': retry_omitted,
-                                    'strategy': 'overflow_tool_trim_and_excerpts'})
                             if remaining_total is not None:
                                 remaining = remaining_total - retry_estimate
                                 if remaining <= 0:

@@ -5,11 +5,12 @@ from dataclasses import replace
 import pytest
 
 from nexus_core.native import NativePolicy
-from nexus_core.runtime import ExecutionBudget, ModelMessage, RuntimeProgress, ToolCall
+from nexus_core.runtime import ExecutionBudget, ModelMessage, RuntimeProgress, RuntimeFault, ToolCall
 from nexus_runtimes.native.context.assembler import ContextAssembler, estimate_message_tokens
 from nexus_runtimes.native.context.tool_history import hermes_tail_budget, trim_tool_history
 from nexus_runtimes.native.context.tool_summaries import _summarize_tool_result
-from test_compaction_trajectory import RecordingStore
+from test_compaction_trajectory import RecordingStore, SummaryModel
+from nexus_runtimes.native.engine.cancellation import CancellationToken
 
 
 def exchange(identifier, content, *, name='read', arguments='{}'):
@@ -68,8 +69,8 @@ def test_oversized_latest_round_is_not_unconditionally_protected():
     assert result[-1].content == '[read] (30,000 chars result)'
     assert result[-2].tool_calls == history[-2].tool_calls
     assembler = ContextAssembler(None, None, NativePolicy())
-    fitted, estimate, omitted = assembler.fit_token_budget(history, definitions=(), token_budget=500)
-    assert estimate <= 500 and omitted == 0 and fitted[-1] == result[-1]
+    with pytest.raises(RuntimeFault):
+        assembler.fit_token_budget(history, definitions=(), token_budget=500)
 
 
 def test_ambiguous_and_orphan_pairs_remain_intact():
@@ -78,18 +79,19 @@ def test_ambiguous_and_orphan_pairs_remain_intact():
     assert trim_tool_history(history, token_budget=1) == history
 
 
-def test_tool_pruning_runs_before_paid_summary_and_is_recorded_as_local():
+def test_tool_sources_reach_paid_summary_without_generic_pruning():
     store = RecordingStore()
-    assembler = ContextAssembler(None, store, NativePolicy())
+    assembler = ContextAssembler(SummaryModel(store), store, NativePolicy())
     assembler.freeze(())
     history = [ModelMessage('system', 'rules'), ModelMessage('user', 'task'),
                *exchange('old', 'A' * 20000), *exchange('new', 'latest')]
-    result, omitted = asyncio.run(assembler.compact(history, token=None,
+    result, omitted = asyncio.run(assembler.compact(history, token=CancellationToken(),
         budget=ExecutionBudget(max_context_tokens=2000, max_output_tokens=500), progress=RuntimeProgress()))
-    assert result != history and omitted == 0
-    assert len(store.records) == 1 and store.records[0]['purpose'] == 'context_compaction'
-    assert store.records[0]['response']['compaction']['phase'] == 'tool'
-    assert store.records[0]['response']['compaction']['model_called'] is False
+    assert result != history and omitted > 0
+    assert len(store.records) == 2 and store.records[0]['purpose'] == 'context_compaction'
+    assert store.records[0]['response']['compaction']['phase'] == 'model'
+    assert store.records[0]['response']['compaction']['model_called'] is True
+    assert 'AAA' in store.records[1]['request']['messages'][1]['content']
     assert store.records[0]['usage'] == {}
     assert history[3].content == 'A' * 20000
 

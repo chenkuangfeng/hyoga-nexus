@@ -42,12 +42,12 @@ class SummaryModel:
         yield ModelChunk('done', finish_reason='stop')
 
 
-def run_compaction(*, old_size=39000, summarize=True, failure=None, absolute=0, usage=66):
-    store = RecordingStore()
+def run_compaction(*, old_size=39000, summarize=True, failure=None, absolute=0, usage=66, store=None, progress=None):
+    store = store or RecordingStore()
     assembler = ContextAssembler(SummaryModel(store, failure, usage), store,
         NativePolicy(summarize_context=summarize, compact_threshold_tokens=absolute))
     assembler.freeze(())
-    progress = RuntimeProgress(tokens=100)
+    progress = progress or RuntimeProgress(tokens=100)
     history = [ModelMessage('system', 'instructions'), ModelMessage('user', 'x' * old_size),
                ModelMessage('assistant', 'old answer'), ModelMessage('user', 'current question')]
     result, removed = asyncio.run(assembler.compact(history, token=CancellationToken(),
@@ -92,17 +92,14 @@ def test_zero_actual_usage_and_missing_usage_remain_distinct(usage):
 
 @pytest.mark.parametrize('failure', ['model_request_rejected', 'cancelled'])
 def test_failed_and_cancelled_summary_keeps_its_usage_and_trace(failure):
-    if failure == 'cancelled':
-        with pytest.raises(RuntimeFault, match='cancelled'):
-            run_compaction(failure=failure)
-        return
-    store, result, progress = run_compaction(failure=failure)
+    store, progress = RecordingStore(), RuntimeProgress(tokens=100)
+    with pytest.raises(RuntimeFault, match=failure):
+        run_compaction(failure=failure, store=store, progress=progress)
     parent, summary = store.records
     assert summary['status'] == 'failed' and summary['error'] == failure
     assert summary['response']['total_tokens'] == 66 and progress.tokens == 166
-    assert parent['status'] == 'completed'
-    assert parent['response']['compaction']['degraded_reason'] == failure
-    assert parent['response']['compaction']['strategy'] == 'bounded_excerpts'
+    assert parent['status'] == 'failed' and parent['error'] == failure
+    assert parent['response']['compaction']['phase'] == 'model'
 
 
 @pytest.mark.parametrize('old_size,summarize,reason', [
@@ -126,10 +123,12 @@ def test_input_budget_fit_and_failed_fit_are_visible():
     assembler = ContextAssembler(None, store, NativePolicy())
     messages = [ModelMessage('system', 'instructions'), ModelMessage('user', 'x' * 10000),
                 ModelMessage('assistant', 'previous answer'), ModelMessage('user', 'current question')]
-    asyncio.run(assembler.fit_request(messages, definitions=(), token_budget=500,
-        progress=progress, turn=2))
-    assert store.records[0]['response']['compaction']['reason'] == 'input_budget'
-    assert store.records[0]['response']['compaction']['tokens_after'] <= 500
+    with pytest.raises(RuntimeFault):
+        asyncio.run(assembler.fit_request(messages, definitions=(), token_budget=500,
+            progress=progress, turn=2))
+    assert store.records[0]['status'] == 'failed'
+    assert store.records[0]['response']['compaction']['strategy'] == 'budget_validation'
+    assert messages[1].content == 'x' * 10000
     with pytest.raises(RuntimeFault):
         asyncio.run(assembler.fit_request(messages[-1:], definitions=(), token_budget=1,
             progress=progress, turn=3, reason='provider_overflow'))

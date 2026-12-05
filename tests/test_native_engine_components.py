@@ -287,7 +287,7 @@ def test_cjk_input_estimate_is_not_charged_as_three_tokens_per_character():
     assert estimate_message_tokens([message]) < message_bytes([message]) // 2
 
 
-def test_model_view_compacts_old_exchanges_to_fit_remaining_token_allowance():
+def test_model_view_budget_check_does_not_implicitly_compact_old_exchanges():
     assembler = _assembler()
     definitions = _defs('echo')
     assembler.freeze(definitions)
@@ -300,16 +300,13 @@ def test_model_view_compacts_old_exchanges_to_fit_remaining_token_allowance():
         ModelMessage('assistant', '', (call,)),
         ModelMessage('tool', 'latest tool result', tool_call_id=call.id),
     ]
-    fitted, estimate, omitted = assembler.fit_token_budget(messages, definitions=definitions, token_budget=500)
-    assert omitted == 2
-    assert estimate <= 500
-    assert 'current skill request' in [message.content for message in fitted]
-    assert 'latest tool result' in [message.content for message in fitted]
-    assert not any('x' * 1500 in message.content for message in fitted)
-    assert any('omitted' in message.content for message in fitted)
+    with pytest.raises(RuntimeFault, match='budget_exhausted'):
+        assembler.fit_token_budget(messages, definitions=definitions, token_budget=500)
+    assert 'x' * 1500 in messages[1].content
+    assert messages[-1].content == 'latest tool result'
 
 
-def test_orchestrator_compacts_history_when_total_token_budget_is_nearly_spent():
+def test_explicit_local_mode_compacts_history_when_total_token_budget_is_nearly_spent():
     class _Model:
         def __init__(self):
             self.requests = []
@@ -334,7 +331,8 @@ def test_orchestrator_compacts_history_when_total_token_budget_is_nearly_spent()
         ModelMessage('assistant', 'older result'), ModelMessage('user', 'create a skill from this'),
     ), budget)
     context = RunContext(CancellationToken(), progress=RuntimeProgress())
-    outcome = asyncio.run(RunOrchestrator(model, _Tools(), store).run(request, context))
+    outcome = asyncio.run(RunOrchestrator(model, _Tools(), store,
+        policy=NativePolicy(summarize_context=False)).run(request, context))
     assert outcome.status == 'completed'
     sent = model.requests[0].messages
     assert any('Earlier conversation excerpts' in message.content for message in sent)

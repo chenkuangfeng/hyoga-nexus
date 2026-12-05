@@ -57,7 +57,8 @@ class ToolDispatcher:
                 state['pending_calls'] = [asdict(pending) for pending in calls[index:]]
                 return DispatchResult(terminal=True, outcome=RuntimeOutcome('waiting_approval'))
             progress.errors += bool(result.error_code)
-            await append(ModelMessage('tool', result.data, tool_call_id=call.id))
+            await append(ModelMessage('tool', result.data, tool_call_id=call.id,
+                                      tool_output_id=result.tool_output_id, output_complete=result.output_complete))
             if call.name == 'update_working_checkpoint' and not result.error_code:
                 arguments = json.loads(call.arguments)
                 working.key_info = str(arguments.get('key_info', arguments.get('content', '')))

@@ -201,7 +201,8 @@ class ExecutionPreparer:
                             continue
                         allowed_runs.add(source_id)
                     history.append(ModelMessage(row['role'], row['content'],
-                        tuple(ToolCall(**call) for call in metadata.get('tool_calls', [])), metadata.get('tool_call_id'), row['id'], metadata.get('context_source')))
+                        tuple(ToolCall(**call) for call in metadata.get('tool_calls', [])), metadata.get('tool_call_id'), row['id'], metadata.get('context_source'),
+                        metadata.get('tool_output_id'), metadata.get('output_complete', True)))
                 checkpoint = db.get(WorkingCheckpointRecord, run.session_id)
                 blocks = [ContextBlock('agent:instructions', 'agent', 'system', 'system_static', 0,
                                        version.instructions, trust='instructions')]

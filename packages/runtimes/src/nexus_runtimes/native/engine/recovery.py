@@ -15,7 +15,8 @@ async def resume_tools(state, gateway, token, definitions, hook, turn, append, *
         if result.disposition == ToolDisposition.WAIT_APPROVAL:
             state['pending_calls'] = [asdict(call) for call in pending[index:]]
             return RuntimeOutcome('waiting_approval')
-        await append(ModelMessage('tool', result.data, tool_call_id=pending[index].id))
+        await append(ModelMessage('tool', result.data, tool_call_id=pending[index].id,
+                                  tool_output_id=result.tool_output_id, output_complete=result.output_complete))
         state['pending_calls'] = [asdict(call) for call in pending[index + 1:]]
         progress.errors += bool(result.error_code)
         if pending[index].name == 'update_working_checkpoint' and not result.error_code:

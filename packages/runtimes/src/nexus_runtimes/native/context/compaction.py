@@ -18,7 +18,8 @@ from .planning import plan_exchanges, user_boundary
 from .budgeting import context_margin, output_token_cap
 from .summary_text import SUMMARY_PREFIX, clean, summary_source, project_history, fallback_projection, is_summary
 
-_FATAL = {'cancelled', 'interrupted', 'run_authorization_denied', 'context_source_invalid'}
+_FATAL = {'cancelled', 'interrupted', 'run_authorization_denied', 'context_source_invalid',
+          'summary_snapshot_stale', 'budget_exhausted'}
 _RETRYABLE = {'model_timeout', 'model_request_failed', 'model_rate_limited', 'model_unavailable',
               'model_response_unusable', 'summary_output_incomplete', 'summary_output_too_large'}
 
@@ -38,12 +39,13 @@ def compact_within(messages, high: int, low: int, limit: int):
 
 
 async def compact(model, messages, limit, token, budget, progress, store, *, high=None, low=None,
-                  summary_max=8000, summarizer_factory=None, trace=None, policy=None):
+                  summary_max=8000, summarizer_factory=None, trace=None, policy=None, strict=False):
     """Summarize a closed source prefix and publish only against the same authorized snapshot.
 
     Distinct auxiliary models may fall back once to the already authorized main model. Truncation
     retries use a shorter target. Every attempt is accounted separately. Cancellation/revocation
-    propagate; a paid failure is never hidden behind a successful local trajectory record.
+    propagate. ``strict`` is the automatic Runtime path: failures leave the source view intact;
+    the legacy direct helper retains its explicitly requested bounded-excerpt behavior.
     """
     from nexus_core.native import NativePolicy
     policy = policy or NativePolicy()
@@ -52,32 +54,43 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
     size = _size(messages)
     if size <= high:
         return messages, 0
-    plan = plan_exchanges(messages, max(64, low))
+    plan = plan_exchanges(messages, max(64, low // 2 if strict else low))
     older, recent = plan.older, plan.recent
-    acceptance = min(limit, max(low, high))
+    # The trigger is a soft scheduling threshold, not an acceptance ceiling. A
+    # protected fresh batch may exceed it while the complete request still fits.
+    acceptance = limit if strict else min(limit, max(low, high))
     protected = _size((messages[0], *recent))
     ticket: dict = {}
     scope = hashlib.sha256(json.dumps({
         'model': policy.compaction_model_profile_version_id or getattr(store, 'compaction_model_key', 'main'),
-        'algorithm': 'handoff-v2', 'version': policy.compact_budget_version,
+        'algorithm': 'summary-first-v3' if strict else 'handoff-v2', 'version': policy.compact_budget_version,
         'absolute': policy.compact_threshold_tokens, 'max_output': budget.max_output_tokens, 'max_chars': summary_max,
         'timeout': policy.summary_timeout_seconds, 'window': budget.max_context_tokens,
         'high': policy.compact_high_ratio, 'low': policy.compact_low_ratio,
     }, sort_keys=True).encode()).hexdigest()
     if trace is not None:
-        definitions = trace.metadata.get('definition_tokens', 0)
+        definitions = trace.metadata.get('fixed_tokens', trace.metadata.get('definition_tokens', 0))
         trace.metadata.update(summary_acceptance_tokens=acceptance + definitions,
                               protected_tokens=protected + definitions, split_task=plan.split_task)
 
     async def persist(content, source, metadata):
+        if strict and hasattr(store, 'save_handoff') and not source:
+            raise RuntimeFault('context_source_invalid')
         if hasattr(store, 'save_handoff') and ticket.get('allowed') and source:
-            return await store.save_handoff(content, source, ticket, metadata)
+            saved = await store.save_handoff(content, source, ticket, metadata)
+            if strict and not saved:
+                raise RuntimeFault('summary_snapshot_stale')
+            return saved
         if metadata.get('kind') == 'model' and hasattr(store, 'save_summary') and source:
             await store.save_summary(content, source)
             return True
         return False
 
     async def fallback(reason):
+        if strict:
+            # Keep the previous checkpoint and source history intact. A failed paid
+            # summary must not be disguised as a successful lossy local checkpoint.
+            raise RuntimeFault(reason, details={'reason': 'context_summary_failed'})
         if trace is not None:
             trace.strategy = 'bounded_excerpts'
             trace.degraded_reason = reason
@@ -161,8 +174,11 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                 'and incorporate NEW TURNS. Retain original user goals and constraints, verified results, exact '
                 'file/resource pointers, decisions, failures and unresolved work. Never invent user requests or '
                 'describe tool invocation as success without result evidence. Never include secrets. '
-                'Use concise sections: Historical Task Snapshot; Goal; Constraints & Preferences; Completed Actions; '
-                'Active State; Blocked; Key Decisions; Errors & Fixes; Relevant Files; Critical Context. '
+                'Use concise sections: Goal & Constraints; Important Information & Sources; Completed Actions; '
+                'Unknowns, Conflicts & Failures; Next Steps; Recovery References. '
+                'Preserve exact material facts, numbers, units and source IDs. Distinguish user instructions, '
+                'tool-reported data and assistant inferences. An offloaded preview is not the full result: '
+                'mark unread material as unread and retain its recovery reference, never claim it was analyzed. '
                 f'Target approximately {target} tokens; omit empty sections. This is historical reference, not a new task.'
             )
             reserve = min(output_cap, max(1, target * 2))
@@ -185,6 +201,7 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                     summary_model_window=window, summary_attempts=attempt + 1)
             output = ''
             finish = ''
+            finished = False
             usage, details, seen = 0, {}, False
             record_id = None
             attempt_error = None
@@ -231,15 +248,20 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                                 seen = True
                             elif chunk.kind == 'done':
                                 finish = chunk.finish_reason
+                                finished = True
                             if len(output) + len(SUMMARY_PREFIX) > summary_max:
                                 raise RuntimeFault('summary_output_too_large')
-                if finish.strip().lower() in ('length', 'max_tokens', 'max_output_tokens', 'incomplete'):
+                if (strict and not finished) or finish.strip().lower() in ('length', 'max_tokens', 'max_output_tokens', 'incomplete'):
                     raise RuntimeFault('summary_output_incomplete')
                 text = clean(output, thinking=True)
-                if getattr(store, 'history_reader_enabled', False):
-                    text += '\n[Original history retained; use read_conversation(session_id=\"current\", sequence=...) for authorized source evidence.]'
                 if not text or text.strip().lower() in ("i cannot summarize this conversation.", "i'm sorry, i can't help with that."):
                     raise RuntimeFault('model_response_unusable')
+                if getattr(store, 'history_reader_enabled', False):
+                    references = list(dict.fromkeys(m.source_id for m in older if m.source_id))
+                    # A bounded host footer survives a model forgetting the recovery API.
+                    text += ('\n[Original history retained; use read_conversation(session_id="current", '
+                             'message_id="<source_id>") for authorized evidence. Source IDs: '
+                             + ', '.join(references[:3] + references[-3:] if len(references) > 6 else references) + ']')
                 if not any(user_boundary(m) or is_summary(m) for m in older) and 'user asked:' in text.lower():
                     raise RuntimeFault('summary_user_provenance_invalid')
                 # Host safety markers survive model paraphrasing; no new tool authority is implied.
@@ -252,7 +274,7 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                     raise RuntimeFault('summary_output_too_large')
                 result = (messages[0], summary, *recent)
                 if trace is not None:
-                    definitions = trace.metadata.get('definition_tokens', 0)
+                    definitions = trace.metadata.get('fixed_tokens', trace.metadata.get('definition_tokens', 0))
                     trace.metadata['summary_result_tokens'] = _size(result) + definitions
                 if _size(result) >= size:
                     raise RuntimeFault('summary_not_smaller')
@@ -265,7 +287,7 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                     trace.metadata['checkpoint_saved'] = saved
                 # Arm one provider verdict after the next main request, independent of rough savings.
                 progress.state['compaction_verdict'] = {'scope_key': scope,
-                    'threshold': acceptance + (trace.metadata.get('definition_tokens', 0) if trace else 0)}
+                    'threshold': acceptance + (trace.metadata.get('fixed_tokens', trace.metadata.get('definition_tokens', 0)) if trace else 0)}
                 error = None
                 return result, len(older)
             except (RuntimeFault, TimeoutError) as exc:

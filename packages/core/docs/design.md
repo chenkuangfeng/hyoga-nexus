@@ -30,3 +30,7 @@ ModelRequest.parallel_tool_calls 为默认 True 的附加布尔字段，由执�
 
 
 摘要能力契约 `runtime/compaction.py::SummaryModelLimits` 只携带授权应用解析的模型窗口、输出容量和身份键，未知容量为 0，不包含 ORM 或凭据。`ModelChunk.input_tokens_total` 为可选的、已包含缓存的实际输入计数，供路由之后统一判断压缩效果；旧生产者不填时保持兼容。Native 的预算版本与摘要超时由平台冻结配置，不授予模型或工具权限。
+
+## 工具输出来源契约
+
+`ModelMessage` 与 `ToolResult` 追加可选 tool_output_id 和 output_complete，前者为宿主创建的外置公开输出引用，后者标记公开输出是否完整保存。字段属于来源元数据，不赋予读取权限，不作为供应商协议消息的额外指令；旧构造和快照缺失时使用默认值。平台将其保存在 messages.runtime_metadata，恢复与审批路径均保留，原文读取仍由平台实时授权。

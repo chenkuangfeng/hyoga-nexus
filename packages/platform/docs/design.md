@@ -217,3 +217,11 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 `runs/space_settings.py` 将 `tenant_runtime_settings` 的部分 `budgets/behavior` 覆写合并到平台默认。空间 owner/admin 可通过 `/api/v1/tenants/{id}/runtime-settings` 读取、CAS 保存和清除覆写；平台管理员身份不替代空间成员身份。响应给出完整默认、平台继承值、空间覆写、只读平台硬上限和版本，服务端拒绝未知字段、非法数值及超上限默认。
 
 新 Run 在当前执行空间中按「智能体显式值 > 空间默认 > 平台默认」解析，最后应用平台硬上限；快照增加 `runtime_space_policy_version`，全局版本继续使用 `runtime_policy_version`。新空间无记录时动态继承平台默认，旧 Run 不重新解析，幂等重放保持原快照。个人创建偏好也显示当前空间的合并默认。迁移 `b8e4f601923a` 只新建空间配置表，不批量复制全局参数或修改已有 Run。
+
+### 摘要优先请求与外置来源恢复
+
+`messages.runtime_metadata` 增加可选 `tool_output_id` 与 `output_complete`，由宿主网关结果写入；旧行缺失字段保持兼容，不需要数据库迁移。`tool_outputs` 仍以 Run 和 invocation 归属保存公开正文，最多 200000 字符，`size_chars` 是原始长度，实际保存长度不足须明确提示；不声称保存工具内部未公开数据。
+
+`read_conversation` 接受 sequence 或 message_id，当前会话中选定的工具消息可回读对应外置正文，offset 作用于正文，返回 next_offset；不会展开邻近结果。先验证消息所属会话/空间/所有者和历史来源权限，再验证 output 与来源 Run、tenant、调用 operation_id 匹配。旧正文标记仅兼容定位，不能授权；错误引用不返回外部正文。`read_tool_output` 仍仅访问当前 Run。其他会话和 stateless MCP 阅读范围不扩大。每次原文回读记录审计和来源依赖。
+
+摘要继续使用 context_summaries 追加链、through_sequence、watermark 与 CAS 单探测；原生自动摘要发布失败不采用候选，也不生成替代性的降级检查点。已有降级记录兼容读取。native_run_states.progress 保存压缩后大小与快速填满计数，无新事实表或索引服务。轨迹校验失败标明 budget_validation，辅助用量仍独立留账。

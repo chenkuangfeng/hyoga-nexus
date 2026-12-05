@@ -17,6 +17,10 @@ class ModelMessage:
     source_id: str | None = None
     #: Host-assigned contribution key (for example a trusted hook); never vendor instructions.
     context_source: str | None = None
+    #: Host-validated external output reference; never trusted from model text or sent as wire metadata.
+    tool_output_id: str | None = None
+    #: False when the public output exceeded its durable storage/capacity limit.
+    output_complete: bool = True
 
 
 @dataclass(frozen=True)

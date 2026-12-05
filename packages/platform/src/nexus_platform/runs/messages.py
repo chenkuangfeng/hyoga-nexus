@@ -24,7 +24,8 @@ def add_message(db: Session, run: RunRecord | Run, message: ModelMessage, *, ori
     row = MessageRecord(id=new_id(), session_id=run.session_id, run_id=run.id, sequence=sequence,
         role=message.role, content=message.content, created_at=utc_now(),
         runtime_metadata={'origin': origin, 'context_source': message.context_source, 'tool_calls': [asdict(call) for call in message.tool_calls],
-                          'tool_call_id': message.tool_call_id})
+                          'tool_call_id': message.tool_call_id, 'tool_output_id': message.tool_output_id,
+                          'output_complete': message.output_complete})
     db.add(row)
     if message.context_source:
         from nexus_core.runtime.context import context_digest

@@ -1,0 +1,33 @@
+# 验收记录
+
+## 实现映射
+- Pi 的完整交换/检查点机制：ContextAssembler.prepare 统一装配后规划；planning 不再为仅含当前任务原文的前缀发摘要请求。
+- Codex 的有效历史安装：辅助摘要发布通过后才返回新历史，最终 fit 只校验；保存候选被来源水位/基摘要拒绝时不采用。
+- Deep Agents 的恢复引用：网关创建 tool_output_id/output_complete；普通、审批恢复、消息存储和准备加载贯通。历史入口按消息 ID/序号读取关联公开正文，调用、Run、租户和历史权限全部验证。
+- OpenCode 的工作交接格式：目标约束、重要信息及来源、操作、未知失败、下一步和恢复引用；不复制后台摘要及近期文本截断。
+- Gemini CLI 的完整预算/原始材料思想：摘要前不执行通用工具占位；临时宿主贡献计入预算但不放入历史摘要；摘要计费后重算剩余额度。
+- Claude Code 官方 thrashing 语义：三次在两回合内重新达到阈值，在第四次付费整理前停止；具体算法是 Nexus 实现，不宣称是 Claude Code 源码。
+
+## 检查
+- 后端专项回归：305 passed。覆盖 summary-first、摘要策略/恢复/轨迹、工具历史兼容、上下文预算、Native 组件/黄金路径/执行/加固/行为/恢复、工具外置、循环守卫、失败诊断、历史会话读取、只读流水线、schema 与迁移。
+- 最后调整轨迹固定开销和外置完整性后，受影响的六组专项再次验证：95 passed（与上述集合重叠，不合计为独立400项）。
+- Web 错误说明：`corepack pnpm exec tsx --test core/src/utils/runFailure.test.ts`，4 passed。
+- Web 定向类型检查：`corepack pnpm exec tsc --ignoreConfig --noEmit --strict --target ES2022 --moduleResolution bundler --module ESNext --skipLibCheck core/src/i18n/runtimeFailureMessages.ts` 通过。初次命令未加 --ignoreConfig 被当前 TypeScript 拒绝，修正后通过。
+- Git 差异空白检查通过；未运行完整前端构建/浏览器测试，本次未修改组件或交互结构。
+
+## 关键场景
+- 三次工具调用分别返回中间位置的事实，执行中生成持久摘要，第四次主请求同时接收到三份事实并产生综合回答；原始工具消息不变。
+- 首批未读结果高于软阈值但低于硬预算时不裁剪；不会仅总结用户问题造成反向增长。
+- 模型摘要失败/无协议终态/候选过期不发布本地替代；取消和实际用量独立记录。
+- step 附加内容计入总预算且不污染摘要输入；摘要消耗后累计余额不足明确失败。
+- 压缩快速填满计数经 JSON 往返保持，在第四次请求前阻止再次付费；新用户方向重置。
+- 新 Run 根据旧工具消息 ID 分页读取保存正文，旧正文标记兼容；直接旧 Run 句柄仍不可读。
+- 伪造为另一调用的输出引用、撤销来源授权、不同会话均不能读到原文；缺失存储尾部明确告知。
+- 宿主引用不可由工具处理器自报；审批恢复保留引用与完整性字段。
+
+## 已知基线与限制
+- `tests/test_context_assembly.py` 的9项既有失败：外部记忆 hook、常驻记忆装配/删除、逐请求记忆授权及来源策略等。使用 git archive 提取未修改 HEAD 的 packages/apps 源码，在独立 Python 进程导入后复跑，同样9 failed / 23 passed；未以本次重构掩盖或修复。
+- `tests/test_publish_native_validation.py::test_publish_rejects_invalid_native_behavior[behavior1]` 既有失败，未修改 HEAD 源码同样复现；本次没有修改配置合法值策略。
+- 未运行真实供应商质量/缓存/耗时验收。FakeModel 场景验证流程和来源，不证明任意模型摘要不会遗漏事实。
+- 无新表和数据库迁移；复用既有JSON元数据、摘要链与执行状态。旧常规模型摘要失败后的本地降级已退出原生自动路径，显式关闭摘要的本地交接及旧检查点读取保持兼容。
+- 外置存储仍有200000字符上限；其他会话及stateless MCP不扩展工具正文读取范围；原文读取以已有会话/来源权限为准。
