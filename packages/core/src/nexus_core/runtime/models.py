@@ -27,12 +27,16 @@ class ModelMessage:
 class ModelRequest:
     """Immutable sending view and authorized tool definitions for one model attempt.
 
-    max_output_tokens bounds this attempt; conversation ownership remains with the caller."""
+    max_output_tokens bounds normal attempts. With use_provider_output_default it is
+    only a fallback for protocols requiring a limit; optional wire limits are omitted.
+    Conversation ownership and result acceptance budgets remain with the caller."""
     messages: tuple[ModelMessage, ...]
     tools: tuple[ToolDefinition, ...]
     max_output_tokens: int
     #: Allow multiple calls in one response; execution ordering remains the dispatcher's responsibility.
     parallel_tool_calls: bool = True
+    #: Auxiliary summaries may use provider defaults; normal requests keep their explicit cap.
+    use_provider_output_default: bool = False
 
 
 @dataclass(frozen=True)

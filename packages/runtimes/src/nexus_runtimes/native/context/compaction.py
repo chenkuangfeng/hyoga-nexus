@@ -43,7 +43,8 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
     """Summarize a closed source prefix and publish only against the same authorized snapshot.
 
     Distinct auxiliary models may fall back once to the already authorized main model. Truncation
-    recovery may reduce source input, never derive output from a prose target. Every attempt
+    recovery may reduce source input, never derive output from a prose target. Summaries
+    omit optional wire limits; required protocols receive an independent fallback. Every attempt
     is accounted separately. Cancellation/revocation
     propagate. ``strict`` is the automatic Runtime path: failures leave the source view intact;
     the legacy direct helper retains its explicitly requested bounded-excerpt behavior.
@@ -76,7 +77,7 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
     ticket: dict = {}
     scope = hashlib.sha256(json.dumps({
         'model': policy.compaction_model_profile_version_id or getattr(store, 'compaction_model_key', 'main'),
-        'algorithm': 'summary-independent-output-v2' if strict else 'handoff-v2', 'version': policy.compact_budget_version,
+        'algorithm': 'summary-provider-default-v1' if strict else 'handoff-provider-default-v1', 'version': policy.compact_budget_version,
         'absolute': policy.compact_threshold_tokens, 'max_output': budget.max_output_tokens, 'max_chars': summary_max,
         'timeout': policy.summary_timeout_seconds, 'window': budget.max_context_tokens,
         'high': policy.compact_high_ratio, 'low': policy.compact_low_ratio,
@@ -205,7 +206,8 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                            'and unresolved work. Omit repetition and explanatory prose, not critical evidence.')
             prompt_tokens = estimate_tokens(prompt) + 8
             # Fit source input first. Normal-sized histories are not reduced to reserve
-            # an arbitrary output fraction; the generation cap uses the actual remainder.
+            # an arbitrary output fraction. Only protocols requiring a cap use the
+            # actual remainder as a fallback; Chat/Responses keep provider defaults.
             capacity = window - context_margin(window) - prompt_tokens - 1
             if remaining is not None:
                 capacity = min(capacity, remaining - prompt_tokens - 1)
@@ -227,7 +229,8 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                 remaining - input_tokens if remaining is not None else output_cap)
             if trace is not None:
                 trace.metadata.update(projection.coverage,
-                    summary_output_tokens=summary_output, summary_max_chars=summary_max,
+                    summary_output_tokens=None, summary_required_output_fallback_tokens=summary_output,
+                    summary_output_policy='provider_default_or_required', summary_max_chars=summary_max,
                     summary_model_window=window, summary_attempts=attempt + 1,
                     summary_input_tokens=input_tokens, summary_configured_output_tokens=budget.max_output_tokens,
                     summary_model_output_cap=output_cap, summary_source_tokens=source_tokens,
@@ -263,7 +266,8 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                 if hasattr(store, 'start_trajectory_record'):
                     record_id = await store.start_trajectory_record(trace.turn if trace else progress.turns + 1,
                         attempt + 1, input_tokens, {'messages': [{'role': 'system', 'content': prompt},
-                        {'role': 'user', 'content': archive}], 'tools': [], 'max_output_tokens': summary_output,
+                        {'role': 'user', 'content': archive}], 'tools': [], 'max_output_tokens': None,
+                        'use_provider_output_default': True, 'required_output_token_fallback': summary_output,
                         'max_context_tokens': window,
                         'summary_rewrite_reason': rewrite_reason,
                         'parent_record_id': trace.record_id if trace else None}, purpose='context_summary')
@@ -271,7 +275,8 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                     trace.metadata['model_called'] = True
                 async with asyncio.timeout(max(.01, timeout - (time.monotonic() - started))):
                     async with aclosing(summarizer.stream(ModelRequest((ModelMessage('system', prompt),
-                            ModelMessage('user', archive)), (), summary_output))) as stream:
+                            ModelMessage('user', archive)), (), summary_output,
+                            use_provider_output_default=True))) as stream:
                         async for chunk in _chunks(stream, token):
                             if chunk.kind == 'text':
                                 output += chunk.text

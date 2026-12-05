@@ -61,6 +61,7 @@ class TextToolModel:
         actual = replace(request, messages=(guidance, *request.messages), tools=())
         text, native, usage, reason = '', [], [], ''
         started = False
+        output_chars = 128000 if request.use_provider_output_default else request.max_output_tokens * 8
         try:
             async with aclosing(self.model.stream(actual)) as stream:
                 async for chunk in stream:
@@ -77,8 +78,8 @@ class TextToolModel:
                         if reason:
                             raise RuntimeFault('model_stream_invalid')
                         reason = chunk.finish_reason
-                    if len(text) > request.max_output_tokens * 8:
-                        raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': len(text), 'limit': request.max_output_tokens * 8})
+                    if len(text) > output_chars:
+                        raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': len(text), 'limit': output_chars})
                     if len(native) > 32:
                         raise RuntimeFault('budget_exhausted', details={'reason': 'model_tool_calls', 'used': len(native), 'limit': 32})
             if reason not in ('stop', 'tool_calls', 'length', 'max_tokens', 'content_filter'):

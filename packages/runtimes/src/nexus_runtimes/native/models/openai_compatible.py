@@ -48,7 +48,10 @@ class OpenAICompatibleModel:
             messages.append(item)
         options = dict(model=self._model, messages=messages, stream=True,
                        stream_options={'include_usage': True})
-        options[self._output_token_field] = request.max_output_tokens
+        if not request.use_provider_output_default:
+            options[self._output_token_field] = request.max_output_tokens
+        # Bound local buffers independently when the optional wire cap is omitted.
+        output_chars = 128000 if request.use_provider_output_default else request.max_output_tokens * 8
         if 'temperature' in self._options:
             options['temperature'] = self._options['temperature']
         # Older profiles use an empty string for the supplier's default effort.
@@ -79,8 +82,8 @@ class OpenAICompatibleModel:
                 calls = validate_calls(raw_calls, reason)
                 usage = usage_chunk(reply.usage.model_dump(), 'openai_chat_completions') if reply.usage else None
                 if choice.message.content:
-                    if len(choice.message.content) > request.max_output_tokens * 8:
-                        raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': len(choice.message.content), 'limit': request.max_output_tokens * 8})
+                    if len(choice.message.content) > output_chars:
+                        raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': len(choice.message.content), 'limit': output_chars})
                     started = True
                     yield ModelChunk('text', text=choice.message.content)
                 for call in calls:
@@ -105,8 +108,8 @@ class OpenAICompatibleModel:
                     refused = True
                 if choice.delta.content:
                     total_chars += len(choice.delta.content)
-                    if total_chars > request.max_output_tokens * 8:
-                        raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': total_chars, 'limit': request.max_output_tokens * 8})
+                    if total_chars > output_chars:
+                        raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': total_chars, 'limit': output_chars})
                     started = True
                     yield ModelChunk('text', text=choice.delta.content)
                 for delta in choice.delta.tool_calls or []:
@@ -135,8 +138,8 @@ class OpenAICompatibleModel:
                         total_chars += len(delta.function.arguments or '')
                     if (len(calls) > 32 or len(current['id']) > 255 or len(current['name']) > 64):
                         raise RuntimeFault('model_stream_invalid')
-                if total_chars > request.max_output_tokens * 8:
-                    raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': total_chars, 'limit': request.max_output_tokens * 8})
+                if total_chars > output_chars:
+                    raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': total_chars, 'limit': output_chars})
                 if choice.finish_reason:
                     reason = choice.finish_reason
             raw_calls = [calls[k] for k in sorted(calls)]

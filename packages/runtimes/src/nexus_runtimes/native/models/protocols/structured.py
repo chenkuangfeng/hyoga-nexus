@@ -62,9 +62,12 @@ class StructuredModel:
         streaming = self.options.get('stream', True)
         state = ProtocolState(anthropic)
         started = False
-        limit, received = request.max_output_tokens * 12 + 128000, 0
+        limit = (128000 if request.use_provider_output_default else request.max_output_tokens * 12) + 128000
+        received = 0
         try:
             if anthropic:
+                # Messages API version 2023-06-01 requires max_tokens. The planner's
+                # independent fallback remains available even for provider-default summaries.
                 system, messages = anthropic_messages(request.messages)
                 payload = {'model': self.model, 'system': system, 'messages': messages,
                            'max_tokens': request.max_output_tokens, 'stream': streaming}
@@ -75,8 +78,9 @@ class StructuredModel:
                 headers = {'x-api-key': self._key, 'anthropic-version': '2023-06-01'}
                 path = '/messages'
             else:
-                payload = {'model': self.model, 'input': responses_messages(request.messages),
-                           'max_output_tokens': request.max_output_tokens, 'stream': streaming}
+                payload = {'model': self.model, 'input': responses_messages(request.messages), 'stream': streaming}
+                if not request.use_provider_output_default:
+                    payload['max_output_tokens'] = request.max_output_tokens
                 if request.tools:
                     payload['tools'] = [{'type': 'function', 'name': t.name, 'description': t.description, 'parameters': canonical_schema(t.parameters)} for t in ordered_tools(request.tools)]
                     payload['parallel_tool_calls'] = request.parallel_tool_calls

@@ -556,3 +556,79 @@ def test_connection_test_explains_each_failure_code():
     for code in ('model_authentication_failed', 'model_request_rejected', 'model_destination_denied',
                  'model_provider_unavailable', 'model_timeout'):
         assert CONNECTION_FAILURE_MESSAGES[code]
+
+
+@pytest.mark.parametrize('protocol', PROTOCOLS)
+@pytest.mark.parametrize('streaming', [True, False])
+@pytest.mark.parametrize('text_tools', [True, False])
+@pytest.mark.parametrize('provider_default', [True, False])
+def test_summary_provider_default_reaches_wire_without_hidden_small_buffer_cap(
+        protocol, streaming, text_tools, provider_default):
+    """Optional limits are absent, Messages keeps its fallback, normal requests stay capped."""
+    from dataclasses import replace
+    request = replace(REQUEST, max_output_tokens=1, use_provider_output_default=provider_default)
+    text = 'z' * 128 if provider_default else 'OK'
+    data, events = fixtures(protocol)
+    # A reply larger than fallback * 8 proves adapters/wrappers do not reapply a hidden prose cap.
+    data = json.loads(json.dumps(data).replace('"OK"', json.dumps(text)))
+    events = json.loads(json.dumps(events).replace('"OK"', json.dumps(text)))
+    sent = []
+    def handler(http_request):
+        payload = json.loads(http_request.content)
+        sent.append(payload)
+        if protocol == 'anthropic_messages':
+            assert payload['max_tokens'] == 1
+        elif provider_default:
+            assert not {'max_tokens', 'max_completion_tokens', 'max_output_tokens'} & payload.keys()
+        else:
+            key = 'max_completion_tokens' if protocol == 'openai_chat_completions' else 'max_output_tokens'
+            assert payload[key] == 1
+        return httpx.Response(200, text=wire(events)) if streaming else httpx.Response(200, json=data)
+    async def scenario():
+        model = model_for(protocol, handler, streaming=streaming)
+        if text_tools:
+            model = TextToolModel(model)
+        try:
+            chunks = [chunk async for chunk in model.stream(request)]
+            assert ''.join(chunk.text for chunk in chunks if chunk.kind == 'text') == text
+            assert chunks[-1].finish_reason == 'stop'
+        finally:
+            await model.close()
+    asyncio.run(scenario())
+    assert len(sent) == 1
+
+
+def test_sensenova_summary_omits_max_tokens_but_primary_keeps_it():
+    from dataclasses import replace
+    sent = []
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, text=wire([chat({'content': 'OK'}, 'stop')]))
+    async def scenario():
+        model = OpenAICompatibleModel(model='fake', api_key='secret-marker',
+            base_url='https://token.sensenova.cn/v1',
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        try:
+            for request in (replace(REQUEST, use_provider_output_default=True), REQUEST):
+                assert [chunk.kind async for chunk in model.stream(request)] == ['text', 'done']
+        finally:
+            await model.close()
+    asyncio.run(scenario())
+    assert 'max_tokens' not in sent[0]
+    assert sent[1]['max_tokens'] == REQUEST.max_output_tokens
+
+
+@pytest.mark.parametrize('protocol', PROTOCOLS)
+def test_provider_default_keeps_an_independent_response_buffer_bound(protocol):
+    """Omitting a wire generation cap does not allow unbounded response buffering."""
+    from dataclasses import replace
+    data, _ = fixtures(protocol)
+    data = json.loads(json.dumps(data).replace('"OK"', json.dumps('z' * 300000)))
+    async def scenario():
+        model = model_for(protocol, lambda _: httpx.Response(200, json=data), streaming=False)
+        try:
+            with pytest.raises(RuntimeFault, match='budget_exhausted'):
+                _ = [chunk async for chunk in model.stream(replace(REQUEST, use_provider_output_default=True))]
+        finally:
+            await model.close()
+    asyncio.run(scenario())

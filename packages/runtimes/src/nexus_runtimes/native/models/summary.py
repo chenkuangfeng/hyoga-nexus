@@ -9,7 +9,7 @@ class SummaryModel:
         self.supports_attempt_accounting = callable(getattr(model, 'bind_attempts', None))
 
     def stream(self, request):
-        """Forward a bounded, already planned summary request without changing protocol data."""
+        """Forward the planned summary, including provider-default policy, without overriding it."""
         return self.model.stream(request)
 
     def bind_attempts(self, attempts):

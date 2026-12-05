@@ -45,3 +45,6 @@ ModelMessage/ToolResult 追加 tool_output_id/output_complete；字段仅由网�
 真实可用正文预算由min(主请求接受上限,原上下文大小−1)减去保护消息、摘要前缀/恢复提示/技能安全标记及消息开销计算；字符正文空间扣除相同宿主信封。这是结果可接受的物理空间，不是按历史百分比推导的篇幅目标，也不作为max_output_tokens。若空间非正，在调用前明确失败。
 
 正常提示说明可接受正文空间与字符容量。严格自动路径中，第一次完整生成的summary_above_budget或summary_not_smaller不再立即终止，进入现有最多两轮生成中的第二轮；保留同一原始来源投影，提示必须更精简并满足真实正文空间。独立摘要路由可切换已授权主模型，用量/超时/权限/来源水位规则不变。第二次仍失败就保留原记录，不发布、不截断、不无限重试。兼容的strict=False低层旧调用行为保持。
+
+## 摘要生成上限的协议适配
+参考 Hermes `agent/context_compressor.py::_call_summary_llm` 明确省略 max_tokens，以及 auxiliary_client 仅在非空时透传的逻辑；Pi 底层会补默认上限，因此不能仅删除上层数字。Core ModelRequest 追加默认 False 的 use_provider_output_default，原整数 max_output_tokens 保留为必需协议的兼容回退值，原位置参数与主请求语义兼容。所有模型摘要设置该标志；Chat（含SenseNova）和Responses在最终请求体省略输出参数；Anthropic按现有2023-06-01协议继续发送基于配置/模型/窗口/余额计算的回退值。传输与文本工具缓冲在默认模式使用独立128000字符界限，不由回退值乘8产生隐性短摘要限制；摘要自身仍由字符容量和接受预算校验。轨迹记录 provider_default_or_required、空生成上限与单独的兼容回退值，避免将其误认作已发送上限。累计预算仍按请求前余额检查和请求后实际usage入账，省略参数不提供单请求生成成本的硬保证。无模型供应商参数错误的盲目重试。

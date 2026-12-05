@@ -314,7 +314,7 @@ def test_length_recovery_reduces_input_then_uses_actual_window_remainder(finish)
     assert 'summary_output_floor_tokens' not in trace.metadata
 
 
-def test_length_recovery_never_exceeds_configured_output_cap():
+def test_length_recovery_keeps_required_protocol_fallback_within_configured_cap():
     from nexus_runtimes.native.context.compaction import compact
     requests = []
     class Limited:
@@ -367,7 +367,7 @@ def test_old_short_target_inputs_use_window_remainder_without_numeric_target(tar
     assert 'summary_output_floor_tokens' not in trace.metadata
 
 
-def test_length_recovery_reuses_independent_output_formula():
+def test_length_recovery_reuses_independent_required_protocol_fallback():
     from nexus_runtimes.native.context.compaction import compact
     from nexus_runtimes.native.context.assembler import estimate_message_tokens
     requests = []
@@ -385,7 +385,7 @@ def test_length_recovery_reuses_independent_output_formula():
 
 
 @pytest.mark.parametrize('configured,model_cap', [(15000, 600), (300, 2000)])
-def test_independent_summary_output_respects_configured_and_model_caps(configured, model_cap):
+def test_required_protocol_fallback_respects_configured_and_model_caps(configured, model_cap):
     from nexus_core.runtime.compaction import SummaryModelLimits
     from nexus_runtimes.native.context.compaction import compact
     model = Summary()
@@ -397,7 +397,7 @@ def test_independent_summary_output_respects_configured_and_model_caps(configure
     assert model.requests[0].max_output_tokens == min(configured, model_cap)
 
 
-def test_independent_summary_output_uses_remaining_run_tokens_after_input():
+def test_required_protocol_fallback_uses_remaining_run_tokens_after_input():
     from nexus_runtimes.native.context.compaction import compact
     from nexus_runtimes.native.context.assembler import estimate_message_tokens
     model, progress = Summary(), RuntimeProgress(tokens=500)
@@ -472,3 +472,24 @@ def test_summary_reserves_host_recovery_notes_before_request():
     assert room(recovery) < room(plain)
     assert recovery.requests[0].max_output_tokens == plain.requests[0].max_output_tokens == 600
     assert 'read_conversation' in store.summaries[0][0]
+
+
+def test_summary_requests_provider_default_and_reports_only_required_protocol_fallback():
+    from nexus_runtimes.native.context.compaction import compact
+    from nexus_runtimes.native.context.trajectory import CompactionTrace
+    from test_compaction_trajectory import RecordingStore
+    model, store, progress = Summary(), RecordingStore(), RuntimeProgress()
+    trace = CompactionTrace(store, progress, 1, 2000, reason='threshold', phase='model')
+    asyncio.run(compact(model, source_history(), 8000, CancellationToken(),
+        ExecutionBudget(max_context_tokens=10000, max_output_tokens=256), progress, store,
+        high=1000, low=500, strict=True, trace=trace))
+    assert model.requests[0].use_provider_output_default is True
+    assert model.requests[0].max_output_tokens == 256  # required-protocol fallback only
+    assert trace.metadata['summary_output_tokens'] is None
+    assert trace.metadata['summary_required_output_fallback_tokens'] == 256
+    assert trace.metadata['summary_output_policy'] == 'provider_default_or_required'
+    child = next(row for row in store.records if row['purpose'] == 'context_summary')
+    assert child['request']['max_output_tokens'] is None
+    assert child['request']['required_output_token_fallback'] == 256
+    assert child['request']['use_provider_output_default'] is True
+    assert progress.tokens == 50

@@ -34,3 +34,5 @@ ModelRequest.parallel_tool_calls 为默认 True 的附加布尔字段，由执�
 ## 工具输出来源契约
 
 `ModelMessage` 与 `ToolResult` 追加可选 tool_output_id 和 output_complete，前者为宿主创建的外置公开输出引用，后者标记公开输出是否完整保存。字段属于来源元数据，不赋予读取权限，不作为供应商协议消息的额外指令；旧构造和快照缺失时使用默认值。平台将其保存在 messages.runtime_metadata，恢复与审批路径均保留，原文读取仍由平台实时授权。
+
+ModelRequest.use_provider_output_default 默认False，普通调用保持显式生成上限。摘要设置True时，适配器省略可选wire生成上限；max_output_tokens整数仅为必须指定上限的协议提供兼容回退，不代表已发送参数。默认模式本地缓冲容量独立于该回退值，正文接受预算由Runtime校验。该字段不参与消息持久化或权限授予。
