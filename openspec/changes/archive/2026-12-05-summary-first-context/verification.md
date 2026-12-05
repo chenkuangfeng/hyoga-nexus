@@ -53,3 +53,13 @@
 ## 失败策略标签
 模型摘要失败时旧默认strategy可能仍为bounded_excerpts，导致界面显示“历史摘录”，即使严格路径没有执行本地交接。默认策略现在按初始phase选择，只有真实fallback才改为摘录；不改历史记录。失败与取消轨迹用例同时断言phase=model、strategy=model_summary、status=failed。
 验证：`uv run --locked pytest -q tests/test_compaction_trajectory.py`，15 passed。
+
+
+## 独立生成预算简化（当前实现）
+
+用户确认按Pi式职责拆分替代此前的软目标/硬额度耦合。删除来源20%目标、五个目标约束、目标乘2、2048基准与输出翻倍；不新增配置和迁移。现有触发/切点配置保持兼容。先构造提示与来源投影，再用配置、模型能力、窗口扣输入与安全余量、累计余额扣输入取最小值。字符容量仍检查，不转为Token目标。输入不超容量时不为任意输出预留裁剪；超容量时折半投影预算至可发送，明确长度恢复把上次输入预算减半，再用同一个输出公式。协议完整性、收益、授权与来源发布校验保持。
+
+初次6组专项95 passed。补充模型/配置上限、累计余额和字符容量独立性后，16组回归297 passed（包含前述集合，不相加）：
+`uv run --locked pytest -q tests/test_summary_first_context.py tests/test_summary_handoff.py tests/test_compaction_policy.py tests/test_compaction_recovery.py tests/test_compaction_trajectory.py tests/test_context_budgeting.py tests/test_native_engine_components.py tests/test_native_engine_golden.py tests/test_native_runtime.py tests/test_tool_output_spill.py tests/test_tool_call_hardening.py tests/test_native_parity.py tests/test_native_behaviour.py tests/test_native_hardening.py tests/test_tool_pipeline.py tests/test_run_failure_details.py`。
+
+新轨迹无summary_target_tokens/summary_output_floor_tokens，辅助请求不再包含数值化Token目标。实际输入输出、投影覆盖、窗口、字符容量、结束原因仍保留；旧轨迹可继续展示。未修改Web组件，检查现有字段列表对缺失可选数字自动隐藏，因此未运行前端构建/浏览器测试。本次未运行远端真实模型验收，不宣称消除全部供应商截断或证明摘要事实完整。

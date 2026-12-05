@@ -63,7 +63,8 @@ def test_small_window_large_output_accepts_complete_summary_above_old_character_
     assert result[-1] == messages[-1]
     request = model.request
     prompt, archive = (m.content for m in request.messages)
-    assert 'Target approximately' in prompt
+    assert 'Target approximately' not in prompt
+    assert 'concise handoff' in prompt
     assert estimate_tokens(prompt) + estimate_tokens(archive) + 8 + request.max_output_tokens + 64 <= 10000
     assert request.max_output_tokens < 15000
     assert store.events == []

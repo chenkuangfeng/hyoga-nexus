@@ -278,7 +278,7 @@ def test_read_conversation_message_id_schema_requires_a_valid_locator():
 
 
 @pytest.mark.parametrize('finish', ['length', 'max_tokens', 'max_output_tokens', 'incomplete'])
-def test_length_recovery_shrinks_target_but_increases_output_reserve_within_10k(finish):
+def test_length_recovery_reduces_input_then_uses_actual_window_remainder(finish):
     from nexus_runtimes.native.context.compaction import compact
     from nexus_runtimes.native.context.assembler import estimate_message_tokens
     from nexus_runtimes.native.context.trajectory import CompactionTrace
@@ -306,11 +306,12 @@ def test_length_recovery_shrinks_target_but_increases_output_reserve_within_10k(
     assert removed > 0 and result[-1] == history[-1]
     assert len(requests) == 2
     assert requests[1].max_output_tokens > requests[0].max_output_tokens
-    assert requests[1].max_output_tokens <= 5000
+    assert all(r.max_output_tokens == 10000 - 64 - estimate_message_tokens(r.messages) for r in requests)
     assert trace.metadata['summary_configured_output_tokens'] == 15000
     assert trace.metadata['summary_protocol_completed'] is True
     assert trace.metadata['summary_finish_reason'] == 'stop'
-    assert trace.metadata['summary_target_tokens'] < 2000
+    assert 'summary_target_tokens' not in trace.metadata
+    assert 'summary_output_floor_tokens' not in trace.metadata
 
 
 def test_length_recovery_never_exceeds_configured_output_cap():
@@ -331,13 +332,13 @@ def test_length_recovery_never_exceeds_configured_output_cap():
 
 
 @pytest.mark.parametrize('target', [295, 591])
-def test_short_handoff_target_does_not_starve_initial_generation(target):
+def test_old_short_target_inputs_use_window_remainder_without_numeric_target(target):
     from nexus_runtimes.native.context.compaction import compact
     from nexus_runtimes.native.context.summary_text import summary_source
     from nexus_runtimes.native.context.tokens import estimate_tokens
     from nexus_runtimes.native.context.trajectory import CompactionTrace
     source = [ModelMessage('user', ''), ModelMessage('assistant', 'a' * 3000)]
-    # Build a real, untruncated serialized prefix whose size yields the reported target.
+    # Build real source sizes that previously yielded 295/591; neither is a new target.
     low, high = 0, 5900
     while low < high:
         n = (low + high) // 2
@@ -355,13 +356,18 @@ def test_short_handoff_target_does_not_starve_initial_generation(target):
         ExecutionBudget(max_context_tokens=10000, max_output_tokens=15000), progress, store,
         high=100, low=1600, summary_max=15000, strict=True, trace=trace))
     assert removed == 2 and result[-1] == history[-1]
-    assert trace.metadata['summary_target_tokens'] == target
+    assert 'summary_target_tokens' not in trace.metadata
     assert trace.metadata['summary_source_tokens'] == target * 5
-    assert model.requests[0].max_output_tokens == 2048
-    assert trace.metadata['summary_output_floor_tokens'] == 2048
+    assert trace.metadata['partial_records'] == 0 and trace.metadata['omitted_records'] == 0
+    assert model.requests[0].messages[-1].content == summary_source(source)
+    from nexus_runtimes.native.context.assembler import estimate_message_tokens
+    request = model.requests[0]
+    assert request.max_output_tokens == 10000 - 64 - estimate_message_tokens(request.messages)
+    assert 'Target approximately' not in request.messages[0].content
+    assert 'summary_output_floor_tokens' not in trace.metadata
 
 
-def test_short_target_length_recovery_reserves_more_without_increasing_prose_target():
+def test_length_recovery_reuses_independent_output_formula():
     from nexus_runtimes.native.context.compaction import compact
     from nexus_runtimes.native.context.assembler import estimate_message_tokens
     requests = []
@@ -374,4 +380,43 @@ def test_short_target_length_recovery_reserves_more_without_increasing_prose_tar
     asyncio.run(compact(Recover(), source_history(), 8000, CancellationToken(),
         ExecutionBudget(max_context_tokens=10000, max_output_tokens=15000), RuntimeProgress(), Store(),
         high=1000, low=1600, summary_max=15000, strict=True))
-    assert [r.max_output_tokens for r in requests] == [2048, 4096]
+    assert requests[1].max_output_tokens > requests[0].max_output_tokens
+    assert all(r.max_output_tokens == 10000 - 64 - estimate_message_tokens(r.messages) for r in requests)
+
+
+@pytest.mark.parametrize('configured,model_cap', [(15000, 600), (300, 2000)])
+def test_independent_summary_output_respects_configured_and_model_caps(configured, model_cap):
+    from nexus_core.runtime.compaction import SummaryModelLimits
+    from nexus_runtimes.native.context.compaction import compact
+    model = Summary()
+    model.summary_limits = SummaryModelLimits(context_tokens=10000, output_tokens=model_cap)
+    asyncio.run(compact(model, source_history(), 8000, CancellationToken(),
+        ExecutionBudget(max_context_tokens=10000, max_output_tokens=configured), RuntimeProgress(), Store(),
+        high=1000, low=1600, strict=True))
+    assert len(model.requests) == 1
+    assert model.requests[0].max_output_tokens == min(configured, model_cap)
+
+
+def test_independent_summary_output_uses_remaining_run_tokens_after_input():
+    from nexus_runtimes.native.context.compaction import compact
+    from nexus_runtimes.native.context.assembler import estimate_message_tokens
+    model, progress = Summary(), RuntimeProgress(tokens=500)
+    budget = ExecutionBudget(max_context_tokens=10000, max_output_tokens=15000, max_tokens=3000)
+    asyncio.run(compact(model, source_history(), 8000, CancellationToken(), budget, progress, Store(),
+        high=1000, low=1600, strict=True))
+    request = model.requests[0]
+    assert request.max_output_tokens == 2500 - estimate_message_tokens(request.messages)
+    assert progress.tokens == 550
+
+
+@pytest.mark.parametrize('characters', [500, 15000])
+def test_summary_character_storage_limit_does_not_become_a_token_cap(characters):
+    from nexus_runtimes.native.context.compaction import compact
+    from nexus_runtimes.native.context.assembler import estimate_message_tokens
+    model = Summary()
+    asyncio.run(compact(model, source_history(), 8000, CancellationToken(),
+        ExecutionBudget(max_context_tokens=10000, max_output_tokens=15000), RuntimeProgress(), Store(),
+        high=1000, low=1600, summary_max=characters, strict=True))
+    request = model.requests[0]
+    assert request.max_output_tokens == 10000 - 64 - estimate_message_tokens(request.messages)
+    assert request.max_output_tokens > characters // 3
