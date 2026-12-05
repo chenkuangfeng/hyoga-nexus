@@ -277,7 +277,7 @@ function rowLabel(activity: Activity): string {
 const selectedCompaction = computed(() => inspectorRecord.value ? compactionInfo(inspectorRecord.value) : {})
 const compactionMetrics = computed(() => {
   const info = selectedCompaction.value
-  return ['tokens_before', 'tokens_after', 'trigger_tokens', 'target_tokens', 'omitted_messages', 'tool_results_changed', 'summary_result_tokens', 'summary_acceptance_tokens', 'protected_tokens'].filter(key => !['tool_results_changed', 'summary_result_tokens', 'summary_acceptance_tokens', 'protected_tokens'].includes(key) || compactionNumber(info, key) !== null).map(key => ({
+  return ['tokens_before', 'tokens_after', 'trigger_tokens', 'target_tokens', 'omitted_messages', 'tool_results_changed', 'summary_result_tokens', 'summary_acceptance_tokens', 'protected_tokens', 'source_records', 'complete_records', 'partial_records', 'omitted_records', 'summary_attempts', 'summary_target_tokens', 'summary_output_tokens', 'summary_model_window', 'summary_max_chars'].filter(key => ['tokens_before', 'tokens_after', 'trigger_tokens', 'target_tokens', 'omitted_messages'].includes(key) || compactionNumber(info, key) !== null).map(key => ({
     key, label: t(`nexusChat.trajectory.compaction_${key}`), value: formatTokens(compactionNumber(info, key)),
   }))
 })
@@ -372,6 +372,8 @@ function duration(record: RunTrajectoryRecord): string {
             </div>
             <p class="trajectory__pending">{{ t(`nexusChat.trajectory.${compactionPhaseLabel(selectedCompaction) === 'tool' ? 'toolPruneHint' : summaryChildren.length || selectedCompaction.model_called === true ? 'modelSummaryHint' : compactionPhaseLabel(selectedCompaction) === 'history' && selectedCompaction.model_called === false ? 'historyExcerptHint' : 'compactionEstimateHint'}`) }}</p>
             <p v-if="selectedCompaction.degraded_reason" class="trajectory__pending">{{ t('nexusChat.trajectory.compactionDegraded') }} · {{ compactionTerm('degraded_reason') }}</p>
+            <p v-if="selectedCompaction.checkpoint_saved === true">{{ t('nexusChat.trajectory.compaction_checkpoint_saved') }}</p>
+            <p v-if="selectedCompaction.checkpoint_saved === false">{{ t('nexusChat.trajectory.compaction_checkpoint_not_saved') }}</p>
             <p v-if="selectedCompaction.changed === false">{{ t('nexusChat.trajectory.compactionUnchanged') }}</p>
             <p v-if="inspectorRecord?.error_code" class="trajectory__error" role="alert">{{ inspectorRecord.error_code }}</p>
             <h3>{{ t('nexusChat.trajectory.compactionResult') }}</h3>

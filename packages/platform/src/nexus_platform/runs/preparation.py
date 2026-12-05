@@ -41,7 +41,7 @@ from nexus_platform.authz.audit import audit
 from nexus_platform.agents.access import require_agent_permission
 from nexus_platform.agents.generation import merged_model_options
 from .context import ExecutionContext
-from .summaries import effective_summary
+from .summaries import effective_handoff
 from .messages import histories_allowed
 from .completion import _finish
 
@@ -158,7 +158,7 @@ class ExecutionPreparer:
                 # Watermark and rows are read in this transaction; grants are rechecked below on every run.
                 session_row = db.get(SessionRecord, run.session_id)
                 watermark = session_row.watermark
-                summary = effective_summary(db, run.session_id)
+                summary = effective_handoff(db, run.session_id)
                 cut = 0
                 # Legacy task checkpoints replaced all prior history with partial notes.
                 # Their source rows still exist: rebuild authorized history instead of using that cut.
@@ -283,7 +283,7 @@ class ExecutionPreparer:
                     merged_model_options(model.options, version.budgets), credential, assembled.messages, bindings,
                     runtime_budgets, RuntimeProgress(**state.progress), tuple(allowed_runs),
                     mcp_service_ids=tuple(run.config_snapshot.get("mcp_service_ids") or []),
-                    context_blocks=tuple(blocks), source_watermark=watermark)
+                    context_blocks=tuple(blocks), source_watermark=watermark, handoff_id=str(summary.id) if summary else None, model_version_id=str(model.id))
                 prepared = PreparedContext(context, tuple(events), tuple(history), memory.provider_name,
                     memory.provider_generation, memory.need_snapshot,
                     context_digest(run.config_snapshot), query, str(version.id), started_at)

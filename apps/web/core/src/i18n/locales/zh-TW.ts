@@ -8743,6 +8743,25 @@ export default {
       showLess: '收合'
     },
     trajectory: {
+      compaction_summary_snapshot_stale: "历史版本已更新，本次未调用摘要模型",
+      compaction_summary_user_provenance_invalid: "摘要错误归因用户请求，已弃用",
+      compaction_summary_output_incomplete: "摘要输出被截断或未完成，已弃用",
+      compaction_checkpoint_not_saved: "检查点未保存，整理结果仅用于当前运行",
+
+      compaction_source_records: "来源记录数",
+      compaction_complete_records: "完整投影记录数",
+      compaction_partial_records: "部分投影记录数",
+      compaction_omitted_records: "省略记录数",
+      compaction_summary_attempts: "摘要尝试次数",
+      compaction_summary_target_tokens: "摘要目标 Token",
+      compaction_summary_output_tokens: "摘要输出上限",
+      compaction_summary_model_window: "摘要模型窗口",
+      compaction_summary_max_chars: "摘要字符容量",
+      compaction_checkpoint_saved: "检查点已保存",
+      compaction_summary_cooldown: "摘要模型冷却中，已使用本地交接",
+      compaction_summary_probe_in_progress: "另一个摘要请求正在执行，已使用本地交接",
+      compaction_summary_handoff_insufficient: "空间不足以保留有效历史交接",
+
       compaction_protected_context_above_budget: "受保護的近期內容已達到摘要接受上限，未呼叫摘要模型",
       phase_tool: "工具結果整理",
       phase_model: "模型摘要",

@@ -30,3 +30,6 @@ class ExecutionContext:
     #: Authorized, named contributions; worker renders these with the pure request assembler.
     context_blocks: tuple[ContextBlock, ...] = ()
     source_watermark: int = 0
+    #: Summary version observed while preparing the source history; used for optimistic publication.
+    handoff_id: str | None = None
+    model_version_id: str = ''

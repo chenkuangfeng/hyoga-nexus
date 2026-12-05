@@ -138,6 +138,7 @@ class ContextSummaryRecord(Base):
     source_run_id: Mapped[UUID] = mapped_column(ForeignKey('runs.id'), nullable=False)
     through_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    summary_metadata: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict, server_default='{}')
     supersedes_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -341,3 +342,14 @@ class MemoryDocAffinityRecord(Base):
     document_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     hits: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
     last_cited_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ContextCompactionStateRecord(Base):
+    """CAS-versioned recovery/probe state scoped to a session and model-policy fingerprint."""
+    __tablename__ = 'context_compaction_states'
+    session_id: Mapped[UUID] = mapped_column(ForeignKey('sessions.id', ondelete='CASCADE'), primary_key=True)
+    scope_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey('tenants.id', ondelete='CASCADE'), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    state: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

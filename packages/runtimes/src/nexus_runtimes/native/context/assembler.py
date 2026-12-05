@@ -65,6 +65,7 @@ class ContextAssembler:
         """Record the tool schema for this Run. Call once, before the first turn."""
         self._digest = _digest(definitions)
         self._definitions_tokens = estimate_tokens(str(definitions))
+        self.store.history_reader_enabled = any(d.name == 'read_conversation' for d in definitions)
 
     def ensure_frozen(self, definitions) -> None:
         """Fail explicitly if the tool schema differs from the one frozen at Run start."""
@@ -74,9 +75,9 @@ class ContextAssembler:
     async def compact(self, history, *, token, budget, progress, force=False, turn=None):
         """Bound the history to the Run's context limit. Returns (history, removed_count)."""
         from nexus_runtimes.native.context.compaction import compact, compact_within
-        input_window = effective_input_window(budget.max_context_tokens, budget.max_output_tokens)
+        input_window = effective_input_window(budget.max_context_tokens, budget.max_output_tokens, self.policy.compact_budget_version)
         trigger = compression_threshold(budget.max_context_tokens, budget.max_output_tokens,
-                                        self.policy.compact_high_ratio, self.policy.compact_threshold_tokens)
+                                        self.policy.compact_high_ratio, self.policy.compact_threshold_tokens, self.policy.compact_budget_version)
         # The ratio is an input-window target in Nexus, not Hermes' protected-tail ratio.
         target = max(1, min(int(input_window * self.policy.compact_low_ratio), int(trigger * 0.8)))
         if force:
@@ -114,7 +115,7 @@ class ContextAssembler:
             if self.policy.summarize_context:
                 compacted, removed = await compact(self.model, tuple(history), limit, token, budget, progress, self.store,
                     high=high, low=low, summary_max=self.policy.summary_max_chars,
-                    summarizer_factory=self.compaction_model_factory, trace=trace)
+                    summarizer_factory=self.compaction_model_factory, trace=trace, policy=self.policy)
             else:
                 compacted, removed = compact_within(tuple(history), high, low, limit)
         except BaseException as exc:

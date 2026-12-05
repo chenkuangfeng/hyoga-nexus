@@ -197,3 +197,5 @@ __all__ = [
 ]
 
 from .runtime_settings import GlobalRuntimeSettingsRecord
+
+from .memory import ContextCompactionStateRecord

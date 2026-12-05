@@ -75,6 +75,9 @@ class NativePolicy:
     compact_low_ratio: float = 0.2
     # Optional absolute trigger cap; 0 leaves the Hermes-derived ratio threshold in control.
     compact_threshold_tokens: int = 0
+    # Version 1 is the interpretation of legacy frozen Run snapshots; new defaults select 2.
+    compact_budget_version: int = 1
+    summary_timeout_seconds: int = 30
     summary_max_chars: int = 8000
     # Empty string means the agent's own model profile performs summarization.
     compaction_model_profile_version_id: str = ''
@@ -139,6 +142,8 @@ class NativePolicy:
         _check_int(self.tool_preview_chars, 0, self.tool_output_inline_limit, 'tool_preview_chars')
         _check_int(self.tool_output_page_chars, 500, 20000, 'tool_output_page_chars')
         _check_int(self.compact_threshold_tokens, 0, 2000000, 'compact_threshold_tokens')
+        _check_int(self.compact_budget_version, 1, 2, 'compact_budget_version')
+        _check_int(self.summary_timeout_seconds, 1, 3600, 'summary_timeout_seconds')
         _check_int(self.summary_max_chars, 500, 32000, 'summary_max_chars')
         _check_int(self.delta_flush_ms, 0, 5000, 'delta_flush_ms')
         _check_int(self.delta_flush_chars, 1, 10000, 'delta_flush_chars')

@@ -129,7 +129,7 @@ def test_deterministic_path_is_a_no_op_at_or_below_high_threshold():
 
 
 def test_run_uses_the_configured_compaction_model_end_to_end(database):
-    behavior = {'summarize_context': True}
+    behavior = {'summarize_context': True, 'compact_budget_version': 1}
     principal, tenant, session, run, _ = stack(database, budgets={'max_tokens': 100000, 'context_window_k': 4,
                                                                   'behavior': behavior})
     first = FakeModel([[ModelChunk('text', text='A' * 7000)]])
@@ -149,7 +149,7 @@ def test_automatic_summary_survives_next_run_and_checkpoint_update(database):
     from nexus_platform.runs.summaries import effective_summary
     from test_native_runtime import call
     principal, tenant, session, run, _ = stack(database, ['update_working_checkpoint'],
-        budgets={'max_tokens': 100000, 'context_window_k': 4, 'behavior': {'summarize_context': True}})
+        budgets={'max_tokens': 100000, 'context_window_k': 4, 'behavior': {'summarize_context': True, 'compact_budget_version': 1}})
     first = FakeModel([[ModelChunk('text', text='EARLY-FACT ' + 'A' * 7000)]])
     run_once(database, 'worker', model_factory=lambda _: first)
     with database() as db:

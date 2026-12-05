@@ -8746,6 +8746,25 @@ export default {
       showLess: 'Свернуть'
     },
     trajectory: {
+      compaction_summary_snapshot_stale: "History version changed; summary call skipped",
+      compaction_summary_user_provenance_invalid: "Summary invented user attribution and was discarded",
+      compaction_summary_output_incomplete: "Summary output was truncated or incomplete and was discarded",
+      compaction_checkpoint_not_saved: "Checkpoint not saved; handoff applies to this Run only",
+
+      compaction_source_records: "Source records",
+      compaction_complete_records: "Complete projected records",
+      compaction_partial_records: "Partial projected records",
+      compaction_omitted_records: "Omitted records",
+      compaction_summary_attempts: "Summary attempts",
+      compaction_summary_target_tokens: "Summary target tokens",
+      compaction_summary_output_tokens: "Summary output cap",
+      compaction_summary_model_window: "Summary model window",
+      compaction_summary_max_chars: "Summary character capacity",
+      compaction_checkpoint_saved: "Checkpoint saved",
+      compaction_summary_cooldown: "Summary cooldown; local handoff used",
+      compaction_summary_probe_in_progress: "Summary probe already in progress; local handoff used",
+      compaction_summary_handoff_insufficient: "Insufficient space for an effective handoff",
+
       compaction_protected_context_above_budget: "Защищённый недавний контекст уже заполняет допустимый бюджет; модель сводки не вызывалась",
       phase_tool: "Обработка результатов инструментов",
       phase_model: "Сводка модели",

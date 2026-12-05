@@ -4,6 +4,7 @@ from .cancellation import CancellationTokenPort
 from .tools import ConcurrencyHint, ToolCall, ToolDefinition, ToolDisposition, ToolResult, ToolGatewayPort
 from .models import ModelMessage, ModelRequest, ModelChunk, ChatModelPort
 from .events import LifecycleEvent, RuntimeLifecycleHook
+from .compaction import SummaryModelLimits
 from .budgets import ExecutionBudget, RuntimeProgress
 from .store import RuntimeStorePort
 from .memory import MemoryDraftPort
@@ -15,6 +16,7 @@ from .port import AgentRuntime, RunContext, RunRequest, RuntimeCapabilities
 __all__ = [
     'ContextDependency', 'ContextBlock', 'ContextBuildInput', 'AssemblyManifest', 'RunContextSnapshot', 'ContextProvider',
     'RuntimeFault',
+    'SummaryModelLimits',
     'CancellationTokenPort',
     'ToolCall',
     'ConcurrencyHint',

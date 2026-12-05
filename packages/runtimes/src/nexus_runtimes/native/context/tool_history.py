@@ -16,6 +16,7 @@ from typing import Sequence
 
 from nexus_core.runtime import ModelMessage
 from .tokens import estimate_tokens
+from .planning import align_tool_boundary
 from .tool_summaries import (
     SKILL_PRUNED_MARKER_PREFIX, SKILL_SAFETY_RULE, _is_summary_stub,
     _json_dict, _summarize_tool_result,
@@ -44,7 +45,7 @@ def _boundary(messages: Sequence[ModelMessage], budget: int) -> int:
             break
         used += cost
         cut = i
-    return min(cut, len(messages) - floor)
+    return align_tool_boundary(messages, min(cut, len(messages) - floor))
 
 
 def _tool_identity(call) -> tuple[str, str]:

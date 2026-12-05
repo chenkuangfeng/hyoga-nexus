@@ -8,19 +8,20 @@ from __future__ import annotations
 from nexus_core.runtime import ExecutionBudget, RuntimeFault
 
 
-def effective_input_window(window: int, max_output: int) -> int:
+def effective_input_window(window: int, max_output: int, version: int = 1) -> int:
     """Subtract a positive output reservation; Hermes falls back to the window if none remains."""
-    available = window - max(0, max_output)
+    reserve = min(max_output, max(1, window // 5)) if version >= 2 else max_output
+    available = window - max(0, reserve)
     return available if available > 0 else window
 
 
-def compression_threshold(window: int, max_output: int, ratio: float, absolute: int = 0) -> int:
+def compression_threshold(window: int, max_output: int, ratio: float, absolute: int = 0, version: int = 1) -> int:
     """Return the trigger, including Hermes' 512K/75%, 64K floor and 85% floor protection.
 
     `absolute=0` leaves the ratio policy in control. Positive absolute caps only lower the trigger.
     A configured ratio of 100% cannot produce an unreachable trigger at the end of the window.
     """
-    available = effective_input_window(window, max_output)
+    available = effective_input_window(window, max_output, version)
     effective_ratio = max(ratio, 0.75) if window < 512000 else ratio
     percentage = int(available * effective_ratio)
     trigger = max(percentage, 64000)
@@ -37,14 +38,14 @@ def context_margin(window: int) -> int:
     return min(64, max(0, window // 20))
 
 
-def request_input_allowance(budget: ExecutionBudget, used: int) -> tuple[int, int | None]:
+def request_input_allowance(budget: ExecutionBudget, used: int, version: int = 1) -> tuple[int, int | None]:
     """Bound input by both the model window and the optional remaining cumulative Run allowance.
 
     Output/window equality uses the full-window fallback, then reserves framing slack and at least
     one output token. The exact output cap is computed only once the actual input view is known.
     """
     window = budget.max_context_tokens
-    allowance = min(effective_input_window(window, budget.max_output_tokens), window - context_margin(window) - 1)
+    allowance = min(effective_input_window(window, budget.max_output_tokens, version), window - context_margin(window) - 1)
     remaining = budget.max_tokens - used if budget.max_tokens > 0 else None
     if remaining is not None:
         reserved = min(budget.max_output_tokens, max(256, remaining // 8))

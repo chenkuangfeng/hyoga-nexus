@@ -305,7 +305,8 @@ def test_model_view_compacts_old_exchanges_to_fit_remaining_token_allowance():
     assert estimate <= 500
     assert 'current skill request' in [message.content for message in fitted]
     assert 'latest tool result' in [message.content for message in fitted]
-    assert not any('x' * 100 in message.content for message in fitted)
+    assert not any('x' * 1500 in message.content for message in fitted)
+    assert any('omitted' in message.content for message in fitted)
 
 
 def test_orchestrator_compacts_history_when_total_token_budget_is_nearly_spent():

@@ -245,7 +245,7 @@ class RunOrchestrator:
                     if last_turn:
                         model_history.append(ModelMessage('user', FINAL_ANSWER_HINT))
                         await self.store.emit('turn.tools_disabled', {'turn': turn})
-                    input_allowance, remaining_total = request_input_allowance(budget, progress.tokens)
+                    input_allowance, remaining_total = request_input_allowance(budget, progress.tokens, self.policy.compact_budget_version)
                     fit_failure = 'budget_exhausted' if remaining_total is not None else 'model_context_exceeded'
                     model_history, input_estimate, omitted = await self.context.fit_request(
                         model_history, definitions=turn_definitions, token_budget=input_allowance,
@@ -289,7 +289,7 @@ class RunOrchestrator:
                             retry_messages.extend(step_messages)
                             if last_turn:
                                 retry_messages.append(ModelMessage('user', FINAL_ANSWER_HINT))
-                            input_allowance, remaining_total = request_input_allowance(budget, progress.tokens)
+                            input_allowance, remaining_total = request_input_allowance(budget, progress.tokens, self.policy.compact_budget_version)
                             fit_failure = 'budget_exhausted' if remaining_total is not None else 'model_context_exceeded'
                             retry_messages, retry_estimate, retry_omitted = await self.context.fit_request(
                                 retry_messages, definitions=turn_definitions, token_budget=input_allowance,
@@ -349,6 +349,10 @@ class RunOrchestrator:
                     if budget.max_tokens > 0 and progress.tokens > budget.max_tokens:
                         await self.store.emit(*completed)
                         raise budget_fault('max_tokens', progress.tokens, budget.max_tokens)
+                    from nexus_runtimes.native.context.feedback import record_feedback
+                    await record_feedback(self.store, progress, response.usage,
+                        anthropic=getattr(self.store, 'usage_protocol', '') == 'anthropic_messages',
+                        input_tokens_total=response.input_tokens_total)
                     working.record(response.text)
                     # The completion event and the assistant message are adjacent writes (P7).
                     # `message.completed` carries the turn's whole text as a stored event: streamed `message.delta`

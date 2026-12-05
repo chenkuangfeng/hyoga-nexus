@@ -38,13 +38,14 @@ BEHAVIOR_FIELDS = {
     'tool_output_page_chars': (500, 20000),
     'compact_high_ratio': (0.5, 1), 'compact_low_ratio': (0.1, 1),
     'compact_threshold_tokens': (0, 2000000),
-    'summary_max_chars': (500, 32000),
+    'summary_max_chars': (500, 32000), 'compact_budget_version': (1, 2), 'summary_timeout_seconds': (1, 3600),
 }
 
 
 def baseline() -> dict[str, dict[str, Any]]:
     """Fresh code fallback for the administratively managed fields only."""
     budget, behavior = asdict(ExecutionBudget()), asdict(NativePolicy())
+    behavior['compact_budget_version'] = 2
     return {'budgets': {k: budget[k] for k in BUDGET_FIELDS},
             'behavior': {k: behavior[k] for k in BEHAVIOR_FIELDS}}
 

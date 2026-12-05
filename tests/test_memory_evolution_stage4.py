@@ -59,7 +59,8 @@ def test_search_and_read_cover_only_the_owners_other_sessions(database):  # noqa
     page = asyncio.run(store.read_conversation(str(old), 2, 1, 1))
     assert page.startswith(f'<past_conversation session="{old}">') and '#1 user: 我们决定发布窗口' in page
     assert '#3' not in page and '#4 user: 另外回滚负责人是小王' in page  # tool rows are skipped
-    assert asyncio.run(store.read_conversation(str(session.id), 1, 1, 1)) == 'Conversation not found.'
+    assert '#1 user: Hello' in asyncio.run(store.read_conversation(str(session.id), 1, 1, 1))
+    assert '#1 user: Hello' in asyncio.run(store.read_conversation('current', 1, 1, 1))
     assert asyncio.run(store.read_conversation('not-a-uuid', 1, 1, 1)) == 'Conversation not found.'
     with database() as db:
         assert db.scalar(select(AuditRecord).where(AuditRecord.action == 'conversation.search')) is not None

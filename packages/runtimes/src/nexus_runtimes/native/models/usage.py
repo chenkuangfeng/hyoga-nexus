@@ -46,4 +46,5 @@ def usage_chunk(value, protocol='openai_responses'):
     if explicit is not None:
         total = count(explicit)
     return ModelChunk('usage', total_tokens=total,
-                      usage={'input': inp, 'output': out, 'cache_read': cached, 'cache_creation': creation})
+                      usage={'input': inp, 'output': out, 'cache_read': cached, 'cache_creation': creation},
+                      input_tokens_total=inp + cached + creation if anthropic else inp)

@@ -24,6 +24,8 @@ LABELS = {
     'user_direction_interval': '询问用户方向间隔', 'project_name': '项目名称', 'project_context': '项目规则与记忆指针',
     'working_memory_tail': '工作记忆放在历史尾部（提高提示缓存复用）', 'tool_output_inline_limit': '工具输出外置阈值（字符）',
     'tool_preview_chars': '外置后的预览长度（字符）', 'tool_output_page_chars': '分页读取每页上限（字符）',
+    'compact_budget_version': '压缩预算策略版本（1 旧版，2 平滑预留）',
+    'summary_timeout_seconds': '摘要请求超时（秒）',
     'compact_high_ratio': '上下文压缩基础触发比例',
     'compact_threshold_tokens': '上下文压缩绝对阈值（Token，0 为按比例）',
     'compact_low_ratio': '压缩后的目标上下文比例', 'summary_max_chars': '单条摘要字符上限',

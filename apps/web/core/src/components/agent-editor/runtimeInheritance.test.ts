@@ -42,3 +42,17 @@ test('editing a legacy agent does not materialize previously absent timeout, err
   assert.equal('max_model_attempts' in draft.budgets, false)
   assert.deepEqual(draft.budgets.behavior, { project_name: 'X' })
 })
+
+
+test('summary policy and timeout can be overridden and return to inheritance', () => {
+  const form = formFromAgent(base)
+  form.compact_budget_version = 2
+  form.summary_timeout_seconds = 45
+  const explicit = draftFromForm(form, base, null, 'tenant')
+  assert.equal((explicit.budgets.behavior as Record<string, unknown>).compact_budget_version, 2)
+  assert.equal((explicit.budgets.behavior as Record<string, unknown>).summary_timeout_seconds, 45)
+  form.follow_global_runtime = true
+  const inherited = draftFromForm(form, base, null, 'tenant')
+  assert.equal('compact_budget_version' in ((inherited.budgets.behavior as Record<string, unknown>) || {}), false)
+  assert.equal('summary_timeout_seconds' in ((inherited.budgets.behavior as Record<string, unknown>) || {}), false)
+})

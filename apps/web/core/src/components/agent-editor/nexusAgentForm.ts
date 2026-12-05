@@ -44,6 +44,8 @@ export interface AgentEditorForm {
   max_run_seconds: number | null
   max_tool_errors: number | null
   max_model_attempts: number | null
+  compact_budget_version: number | null
+  summary_timeout_seconds: number | null
   model_retries: number | null
   max_iterations: number
   /** Seconds; null means "follow the default". */
@@ -170,6 +172,8 @@ export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, un
     max_run_seconds: typeof budgets.max_seconds === 'number' ? budgets.max_seconds : null,
     max_tool_errors: typeof budgets.max_errors === 'number' ? budgets.max_errors : null,
     max_model_attempts: typeof budgets.max_model_attempts === 'number' ? budgets.max_model_attempts : null,
+    compact_budget_version: typeof (budgets.behavior as Record<string, unknown> | undefined)?.compact_budget_version === 'number' ? (budgets.behavior as Record<string, number>).compact_budget_version! : null,
+    summary_timeout_seconds: typeof (budgets.behavior as Record<string, unknown> | undefined)?.summary_timeout_seconds === 'number' ? (budgets.behavior as Record<string, number>).summary_timeout_seconds! : null,
     model_retries: typeof (budgets.behavior as Record<string, unknown> | undefined)?.model_retries === 'number'
       ? (budgets.behavior as Record<string, number>).model_retries! : null,
     max_iterations: numberOr(budgets.max_rounds, DEFAULT_MAX_ROUNDS),
@@ -214,6 +218,8 @@ export function formForNewAgent(defaults: NativeDefaults | null, modelId: string
     max_run_seconds: numberOr(budgets.max_seconds, 600),
     max_tool_errors: numberOr(budgets.max_errors, 4),
     max_model_attempts: numberOr(budgets.max_model_attempts, 0),
+    compact_budget_version: numberOr(defaults?.settings.behavior.compact_budget_version, 2),
+    summary_timeout_seconds: numberOr(defaults?.settings.behavior.summary_timeout_seconds, 30),
     model_retries: numberOr(defaults?.settings.behavior.model_retries, 2),
     max_iterations: numberOr(budgets.max_rounds, DEFAULT_MAX_ROUNDS),
     llm_call_timeout: null,
@@ -311,6 +317,10 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
     else delete budgets.max_errors
     if (form.max_model_attempts !== null) budgets.max_model_attempts = form.max_model_attempts
     else delete budgets.max_model_attempts
+    for (const key of ['compact_budget_version', 'summary_timeout_seconds'] as const) {
+      if (form[key] !== null) behavior[key] = form[key]
+      else delete behavior[key]
+    }
     if (form.model_retries !== null) behavior.model_retries = form.model_retries
     else delete behavior.model_retries
   }

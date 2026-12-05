@@ -42,6 +42,8 @@ class ModelChunk:
     total_tokens: int = 0
     finish_reason: str = ''
     usage: dict[str, int] = field(default_factory=dict)
+    #: Actual provider input including cache, normalized before routing hides the wire protocol.
+    input_tokens_total: int | None = None
 
 
 class ChatModelPort(Protocol):

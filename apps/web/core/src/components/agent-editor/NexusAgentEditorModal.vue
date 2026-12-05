@@ -643,6 +643,8 @@ const explicitRuntimeFields = [
   { key: 'max_run_seconds', label: 'max_seconds', min: 1, max: 86400 },
   { key: 'max_tool_errors', label: 'max_errors', min: 1, max: 10000 },
   { key: 'max_model_attempts', label: 'max_model_attempts', min: 0, max: 100000 },
+  { key: 'compact_budget_version', label: 'compact_budget_version', min: 1, max: 2 },
+  { key: 'summary_timeout_seconds', label: 'summary_timeout_seconds', min: 1, max: 3600 },
   { key: 'model_retries', label: 'model_retries', min: 0, max: 5 },
 ] as const
 function setExplicitRuntime(key: (typeof explicitRuntimeFields)[number]['key'], value: unknown): void {

@@ -148,7 +148,7 @@ def test_durable_records_use_existing_authorized_api_shape(database):
     from nexus_platform.runs.service import create_run
     from nexus_platform.runs.trajectory import list_trajectory_records
     principal, tenant, session, _, _ = stack(database,
-        budgets={'context_window_k': 4, 'behavior': {'summarize_context': True}})
+        budgets={'context_window_k': 4, 'behavior': {'summarize_context': True, 'compact_budget_version': 1}})
     run_once(database, 'worker', model_factory=lambda _: FakeModel([[ModelChunk('text', text='A' * 7000)]]))
     with database() as db:
         run, _ = create_run(db, principal, tenant.id, session.id, message='Second', idempotency_key='second')
@@ -166,7 +166,7 @@ def test_durable_records_use_existing_authorized_api_shape(database):
     from nexus_platform.runs.events import list_events
     with database() as db:
         phase = [event for event in list_events(db, principal, tenant.id, run.id, after_sequence=0)
-                 if event.event_type.startswith('context.compaction.')]
+                 if event.event_type in ('context.compaction.started', 'context.compaction.phase', 'context.compaction.finished')]
         assert [event.event_type for event in phase] == ['context.compaction.started', 'context.compaction.finished']
         assert phase[0].payload['operation_id'] == phase[1].payload['operation_id'] == views[0]['id']
     with database() as db, pytest.raises((Forbidden, NotFound)):
@@ -219,7 +219,8 @@ def test_summary_rejection_has_specific_diagnostics_and_does_not_look_like_tool_
     if case == 'protected':
         assert len(store.records) == 1 and info['model_called'] is False and progress.tokens == 0
     else:
-        assert len(store.records) == 2 and progress.tokens == 66
+        assert len(store.records) == (3 if case == 'oversized_output' else 2)
+        assert progress.tokens == (132 if case == 'oversized_output' else 66)
         child = store.records[1]
         assert child['response']['discard_reason'] == expected
         assert child['response']['accepted'] is False

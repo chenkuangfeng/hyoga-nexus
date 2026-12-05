@@ -211,10 +211,17 @@ test('readable request segments, separate definitions, response sections and pla
       await expect(inspector.getByTestId('trajectory-compaction')).toContainText('摘要输入超过窗口')
       await page.evaluate(() => {
         const parent = window.trajectoryFixture.records.find(record => record.id === 'compaction-4')
-        Object.assign(parent.response_snapshot.compaction,{phase:'history',model_called:true,degraded_reason:'summary_above_budget',summary_result_tokens:9000,summary_acceptance_tokens:8499,protected_tokens:7000})
+        Object.assign(parent.response_snapshot.compaction,{phase:'history',model_called:true,degraded_reason:'summary_above_budget',summary_result_tokens:9000,summary_acceptance_tokens:8499,protected_tokens:7000,source_records:300,omitted_records:290,summary_attempts:2,checkpoint_saved:true})
       })
       await expect(inspector.getByTestId('trajectory-compaction')).toContainText('摘要加近期消息后仍超过接受上限，已弃用')
       await expect(inspector.getByTestId('trajectory-compaction')).toContainText('8,499')
+      await expect(inspector.getByTestId('trajectory-compaction')).toContainText('来源记录数')
+      await expect(inspector.getByTestId('trajectory-compaction')).toContainText('290')
+      await expect(inspector.getByTestId('trajectory-compaction')).toContainText('检查点已保存')
+      await page.evaluate(() => {
+        window.trajectoryFixture.records.find(record => record.id === 'compaction-4').response_snapshot.compaction.checkpoint_saved = false
+      })
+      await expect(inspector.getByTestId('trajectory-compaction')).toContainText('检查点未保存')
       await page.evaluate(() => {
         window.trajectoryFixture.records = window.trajectoryFixture.records.filter(record => record.id !== 'summary-5')
         const parent = window.trajectoryFixture.records.find(record => record.id === 'compaction-4')

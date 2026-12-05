@@ -61,3 +61,6 @@ uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_
 例如预算为 600 秒、实际用了 603 秒时，界面显示“Run 活跃执行时长已耗尽：已用 10.05 分钟，上限 10 分钟”，并保留错误码 `budget_exhausted`。旧记录没有具体来源时明确说明未记录，不事后改写。未知内部错误日志按 Run ID 记录异常类型及代码位置，不记录原始异常文本或局部变量。
 
 部署前执行 `uv run alembic -c alembic.ini upgrade head` 升级运行诊断字段，随后重启 API / worker 并部署新前端。已有显式时长设置和已提交 Run 的快照继续保留原值。
+
+
+上下文摘要可使用独立模型版本。worker 授权解析该模型的 `context_window_k` 后通过中立能力契约提供给 Runtime；未配置窗口时保守使用 Run 窗口。摘要仍共享 Run 的用量、请求次数与活跃时间预算；主模型切换恢复不会绕过来源授权。部署此版本前执行根目录的 Alembic 升级命令，增加压缩恢复状态和检查点元数据。

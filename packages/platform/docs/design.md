@@ -201,3 +201,12 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 ## 压缩续接与工作检查点
 
 `ExecutionPreparer` 重建“有效自动摘要＋切点后的完整授权历史”，以 `runtime:compaction_summary` 标明摘要来源。旧版 Session checkpoint 摘要不能保证覆盖全部历史，因此忽略其切点，从保留的源消息重建；后续自动摘要可重新推进。`DurableRuntimeStore.checkpoint` 只更新会话工作笔记与审计，不登记替代完整历史的摘要。自动摘要仍按已有 Session 行锁追加，来源授权及工具执行时授权不变。此逻辑对照本地 Hermes `agent/conversation_compression.py` 的持久续接和 `agent/context_compressor.py` 的历史 handoff 恢复。
+
+
+### 上下文压缩恢复与检查点
+
+`runs/compaction.py` 维护 `context_compaction_states`，按 Session 与模型/策略哈希隔离，使用版本 CAS 和过期租约限制同时探测；失败冷却从 30 秒递增，最高 900 秒，结构性无收益独立计数。取消、过期源快照不增加故障次数；真实用量连续无效会短暂退避。状态不存凭据或上游错误正文。
+
+`context_summaries.summary_metadata` 保存生成方式、输入覆盖、来源和策略版本。降级检查点不 supersede 成功摘要；`effective_summary` 保留最后有效模型链，`effective_handoff` 选最远的检查点。准备历史时记录基版本到 `ExecutionContext.handoff_id`，读时复核全部覆盖来源；保存锁定 Session，校验水位、基版本、来源归属和授权，拒绝截断。降级还要求投影完整、真实用户依据、全部来源持久且哈希与原文一致；经过工具内容裁剪的投影不能伪装完整原文检查点。后续模型摘要可在相同降级切点生成成功版本。
+
+读取工具复用 `read_conversation`，支持 `session_id=current`，当前会话可读取工具结果但不执行。其他会话仍限本人的用户/助手消息；每次按当前 Run 来源权限过滤，并把返回来源加入依赖清单。单消息按 `offset` 分页，显式返回 `next_offset`，防止长消息尾部无法回查。新迁移为 `a7d3e5f80912`，升级旧数据的元数据默认为空；不重写原消息和已有成功摘要。

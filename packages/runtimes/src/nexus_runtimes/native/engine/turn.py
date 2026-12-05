@@ -23,6 +23,7 @@ class TurnResponse:
     finish_reason: str = ''
     tokens: int = 0
     usage: dict[str, int] = field(default_factory=dict)
+    input_tokens_total: int | None = None
 
 
 class DeltaBuffer:
@@ -123,6 +124,8 @@ async def collect_response(model, request: ModelRequest, token, store, turn: int
                         if chunk.kind == 'usage':
                             response.tokens = max(response.tokens, chunk.total_tokens)
                             response.usage.update(chunk.usage)
+                            if chunk.input_tokens_total is not None:
+                                response.input_tokens_total = chunk.input_tokens_total
                         elif chunk.kind == 'done':
                             if finished or chunk.finish_reason not in ('stop', 'tool_calls', 'length', 'max_tokens', 'content_filter'):
                                 raise RuntimeFault('model_stream_invalid')

@@ -27,3 +27,6 @@
 ModelRequest.parallel_tool_calls 为默认 True 的附加布尔字段，由执行器传入既有并行策略，再由供应商适配器翻译；无工具请求不发送相关 wire 参数。单次响应包含多个调用与工具实际并发是不同层次，工具网关与调度约束保持独立。
 
 `runtime/failures.py` 定义失败原因白名单、诊断过滤和服务端可读说明，`RuntimeFault.details` 与 `RuntimeOutcome.error_details` 携带 `reason`、`used`、`limit`，不改变异常字符串和既有错误码。模型重试包装须保留受控诊断。`ExecutionBudget.max_seconds` 缺省为 600，契约单位继续是秒。
+
+
+摘要能力契约 `runtime/compaction.py::SummaryModelLimits` 只携带授权应用解析的模型窗口、输出容量和身份键，未知容量为 0，不包含 ORM 或凭据。`ModelChunk.input_tokens_total` 为可选的、已包含缓存的实际输入计数，供路由之后统一判断压缩效果；旧生产者不填时保持兼容。Native 的预算版本与摘要超时由平台冻结配置，不授予模型或工具权限。

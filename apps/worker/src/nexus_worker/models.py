@@ -28,14 +28,18 @@ def routed_context(context, factory, identifier: str, *, agent_generation: bool 
         # Agent generation settings apply to fallback models too, so a failover keeps the agent's temperature.
         from nexus_platform.agents.generation import merged_model_options
         options = merged_model_options(version.options, context.budgets) if agent_generation else version.options
-        return replace(context, options=options,
+        return replace(context, options=options, model_version_id=identifier,
                        model_name=version.model_name, provider=profile.provider, credential=credential)
 
 
 def compaction_model(context, factory, resolver, identifier: str):
     """Build the configured summarizer for context compaction through the same authorized path (P3)."""
     from .native import configured_model
-    return configured_model(routed_context(context, factory, identifier, agent_generation=False), resolver)
+    from nexus_core.runtime.compaction import SummaryModelLimits
+    from nexus_runtimes.native.models.summary import SummaryModel
+    resolved = routed_context(context, factory, identifier, agent_generation=False)
+    window = resolved.options.get('context_window_k', 0) * 1000
+    return SummaryModel(configured_model(resolved, resolver), SummaryModelLimits(context_tokens=window, model_key=identifier))
 
 
 def configured_routing(context, factory, resolver):

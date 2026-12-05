@@ -5,8 +5,8 @@ Curated memory is small and reviewed; this is the other half (hermes-agent `sess
 any model summarization.
 
 Scope and authorization, checked on every call:
-- only sessions the caller owns in the Run's space, never the current session;
-- only `user` and `assistant` messages (tool output and runtime notes are not conversation);
+- search scans the caller's other sessions; authorized paging can also read the current session;
+- other sessions expose user/assistant text; current-session recovery may include tool-result data;
 - a message produced by a Run whose resource grants were revoked is not returned (`histories_allowed`),
   the same rule that hides it from that session's own history; forked copies are checked against
   the Run they came from.
@@ -47,11 +47,11 @@ def _source_run(message: MessageRecord) -> UUID | None:
     return UUID(str(origin)) if origin else None
 
 
-def _visible(db: Session, messages: list[MessageRecord]) -> list[MessageRecord]:
+def _visible(db: Session, messages: list[MessageRecord], viewer: RunRecord | None = None) -> list[MessageRecord]:
     """Drop messages whose producing Run's history is no longer visible to its owner."""
     run_ids = {run_id for run_id in (_source_run(m) for m in messages) if run_id is not None}
     runs = list(db.scalars(select(RunRecord).where(RunRecord.id.in_(run_ids)))) if run_ids else []
-    allowed = histories_allowed(db, runs)
+    allowed = histories_allowed(db, runs, viewer=viewer)
     return [m for m in messages if (_source_run(m) is None) or allowed.get(_source_run(m), False)]
 
 
@@ -90,27 +90,30 @@ def search(db: Session, *, tenant_id: UUID, owner_id: UUID, current_session_id: 
 
 
 def read_page(db: Session, *, tenant_id: UUID, owner_id: UUID, current_session_id: UUID | None, session_id: UUID,
-              around: int, before: int = 5, after: int = 5) -> dict[str, Any] | None:
-    """Messages around `around` in one of the owner's other sessions; None when not readable."""
+              around: int, before: int = 5, after: int = 5, allow_current: bool = False, viewer: RunRecord | None = None, offset: int = 0) -> dict[str, Any] | None:
+    """Bounded authorized source page; current-session recovery is explicit, other callers retain legacy scope."""
     session = db.get(SessionRecord, session_id)
     if (session is None or session.tenant_id != tenant_id or session.owner_user_id != owner_id
-            or (current_session_id is not None and session.id == current_session_id)):
+            or (current_session_id is not None and session.id == current_session_id and not allow_current)):
         return None
     before, after = max(0, min(before, MAX_SIDE)), max(0, min(after, MAX_SIDE))
+    roles = (*ROLES, 'tool') if allow_current and session_id == current_session_id else ROLES
     rows = list(db.scalars(select(MessageRecord).where(
-        MessageRecord.session_id == session_id, MessageRecord.role.in_(ROLES),
+        MessageRecord.session_id == session_id, MessageRecord.role.in_(roles),
         MessageRecord.sequence >= around - before * 4, MessageRecord.sequence <= around + after * 4)
         .order_by(MessageRecord.sequence)))
     earlier = [m for m in rows if m.sequence < around][-before:] if before else []
     later = [m for m in rows if m.sequence >= around][:after + 1]
-    messages = _visible(db, earlier + later)
+    messages = _visible(db, earlier + later, viewer=viewer)
     out, used = [], 0
     for message in messages:
-        content = message.content[:MESSAGE_CHARS]
+        start = max(0, min(offset, len(message.content))) if message.sequence == around else 0
+        content = message.content[start:start + MESSAGE_CHARS]
         if used + len(content) > PAGE_CHARS:
             break
         used += len(content)
-        out.append({'sequence': message.sequence, 'role': message.role, 'content': content})
+        out.append({'sequence': message.sequence, 'role': message.role, 'content': content, 'truncated': start + len(content) < len(message.content),
+                    'offset': start, 'next_offset': start + len(content) if start + len(content) < len(message.content) else None})
     audit(db, tenant_id, owner_id, 'conversation.read', 'session', str(session_id), {'messages': len(out)})
     return {'session_id': str(session_id), 'session_title': session.title, 'messages': out}
 

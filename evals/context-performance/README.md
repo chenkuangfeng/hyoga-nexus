@@ -30,3 +30,10 @@ uv run python evals/context-performance/harness.py --json out.json       # 每�
 ## 提示前缀结构对比
 
 执行 `uv run python evals/context-performance/prompt_prefix_benchmark.py`，复用 `cases.py` 的 20 段固定语料，对比工作记忆在历史前与尾部时的共同消息前缀字节数。结果写入 `prompt-prefix-results.json`，解释与验证限制见 [报告](prompt-prefix-report.md)。此脚本不调用真实模型，也不报告缓存 token 或回答质量。
+
+
+## 压缩交接质量评估
+
+`uv run --locked python evals/context-performance/compaction_quality.py --json /tmp/compaction.json` 使用固定合成场景评估输入预算、首尾事实、早期约束、中英文和工具证据保留；`compaction-structural-results.json` 是本次离线结果，不是模型质量或缓存命中率。
+
+在线入口接受 `--model-factory module:function`，工厂必须使用应用既有授权、凭据解析、网络和请求计数路径构造 ModelPort，并在每次尝试复核权限。入口对同一批合成场景实际生成摘要后追问，输出精确锚点命中、usage 和耗时；精确匹配只是可复现代理指标，语义正确性仍需人工评审。工厂不在报告中记录凭据。当前配置数据库没有模型版本，本次未执行在线摘要、回答质量及真实缓存收益验收。

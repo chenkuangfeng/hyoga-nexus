@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from nexus_core.runtime import ModelMessage, RuntimeFault
 from .summary_text import fallback_handoff
+from .planning import plan_exchanges, user_boundary
 
 
 def is_user_boundary(message: ModelMessage) -> bool:
     """Only original user/history messages start a task, never model-only reference blocks."""
-    return message.role == 'user' and message.context_source is None
+    return user_boundary(message)
 
 
 def _estimated_tokens(messages: tuple[ModelMessage, ...]) -> int:
@@ -26,25 +27,20 @@ def compact_history(messages: tuple[ModelMessage, ...], limit: int) -> tuple[tup
     if _estimated_tokens(messages) <= limit:
         return messages, 0
     system = messages[0]
-    history = list(messages[1:])
-    boundaries = [index for index, message in enumerate(history) if is_user_boundary(message)]
-    latest_user = boundaries[-1] if boundaries else 0
-    latest_tool_turn = max((index for index, message in enumerate(history) if message.tool_calls), default=latest_user)
-    protected_start = min(latest_user, latest_tool_turn)
-    for boundary in boundaries[1:]:
-        if boundary > protected_start:
-            continue
-        older, recent = history[:boundary], history[boundary:]
-        # Allocate only the space left by protected messages; structured anchors remain model-only.
+    # Prefer a small protected tail; retry with a larger handoff envelope if the target is too tight.
+    plan = plan_exchanges(messages, max(64, limit // 2))
+    older, recent = plan.older, plan.recent
+    if older:
         available = max(0, limit - _estimated_tokens((system, *recent)) - 4)
-        if available < 64:
-            # A nearly empty handoff cannot safely stand in for the removed historical prefix.
-            continue
-        summary = ModelMessage('user', fallback_handoff(older, min(2600, available)),
-                               context_source='runtime:compaction_summary')
-        result = (system, summary, *recent)
-        if _estimated_tokens(result) <= limit:
-            return result, len(older)
+        try:
+            text = fallback_handoff(older, min(2600, available))
+        except RuntimeFault:
+            text = ''
+        if text:
+            summary = ModelMessage('user', text, context_source='runtime:compaction_summary')
+            result = (system, summary, *recent)
+            if _estimated_tokens(result) <= limit:
+                return result, len(older)
     raise RuntimeFault('model_context_exceeded')
 
 
