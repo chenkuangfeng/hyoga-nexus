@@ -8726,6 +8726,10 @@ export default {
     }
   },
   nexusChat: {
+    compactingTools: "Обработка результатов инструментов…",
+    compactingModel: "Создание сводки контекста…",
+    compactingHistory: "Извлечение выдержек истории…",
+
     compactingContext: "Упорядочивание контекста разговора…",
     artifacts: {
       title: 'Файлы этого запуска ({count})',
@@ -8734,6 +8738,24 @@ export default {
       showLess: 'Свернуть'
     },
     trajectory: {
+      compaction_protected_context_above_budget: "Защищённый недавний контекст уже заполняет допустимый бюджет; модель сводки не вызывалась",
+      phase_tool: "Обработка результатов инструментов",
+      phase_model: "Сводка модели",
+      phase_history: "Выдержки истории (локально)",
+      phase_unknown: "Обработка контекста",
+      toolPruneHint: "Результаты обрабатываются локально без вызова модели и дополнительного расхода токенов.",
+      modelSummaryHint: "Токены до и после являются оценкой; фактический расход модели сводки указан в связанном запросе.",
+      historyExcerptHint: "Локальные выдержки истории; модель сводки для этой операции не вызывалась.",
+      compaction_hermes_tool_prune: "Дедупликация и краткие сводки инструментов Hermes",
+      compaction_summary_not_smaller: "Сводка не уменьшила контекст и была отклонена",
+      compaction_summary_above_budget: "Сводка с последними сообщениями превысила допустимый бюджет и была отклонена",
+      compaction_summary_output_too_large: "Вывод сводки превысил безопасную длину и был остановлен",
+      compaction_tool_results_changed: "Изменено результатов инструментов",
+      compaction_summary_result_tokens: "Токены после сводки (оценка)",
+      compaction_summary_acceptance_tokens: "Допустимый бюджет сводки",
+      compaction_protected_tokens: "Токены защищённого недавнего и фиксированного контекста",
+      summaryDiscarded: "Модель ответила, но сводка не использована. Причина и бюджет указаны в родительской операции.",
+
       contextCompaction: "Сжатие контекста",
       summaryRequest: "Запрос модели для сводки",
       compactionRunning: "Сжатие",
@@ -8746,8 +8768,8 @@ export default {
       compaction_omitted_messages: "Обработано сообщений",
       compactionReason: "Причина запуска",
       compactionStrategy: "Способ",
-      compactionEstimateHint: "Число токенов до и после является оценкой; расход модели учитывается в отдельном запросе сводки.",
-      compactionDegraded: "Резервный режим",
+      compactionEstimateHint: "Токены до и после являются оценкой; вызовы модели и расход указаны в связанных запросах сводки.",
+      compactionDegraded: "Использованы локальные выдержки истории",
       compactionUnchanged: "Контекст не уменьшился",
       compactionResult: "Сводка / выдержки",
       compaction_threshold: "Достигнут порог сжатия",
@@ -8762,7 +8784,7 @@ export default {
       compaction_compaction_model_unavailable: "Модель сводки недоступна",
       compaction_model_timeout: "Истекло время запроса сводки",
       compaction_model_response_unusable: "Непригодный ответ сводки",
-      compaction_model_context_exceeded: "Сводка превышает ограничения контекста",
+      compaction_model_context_exceeded: "Сводка превысила окно или бюджет (причина в старой записи не уточнена)",
 
       toolCalls: "Вызовы инструментов",
       returnedResult: "Результат",

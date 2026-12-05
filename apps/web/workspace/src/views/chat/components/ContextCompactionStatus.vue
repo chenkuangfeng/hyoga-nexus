@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import type { CompactionPhase } from '@/views/native/nativeRunState'
 
 /** A transient Run phase, never an assistant message or an invented percentage. */
-defineProps<{ active: boolean }>()
+defineProps<{ active: boolean; phase?: CompactionPhase | null }>()
 const { t } = useI18n()
 </script>
 
 <template>
-  <div v-if="active" class="context-compaction-status" role="status" aria-atomic="true" data-testid="chat-compaction-status">
+  <div v-if="active" class="context-compaction-status" role="status" aria-atomic="true" data-testid="chat-compaction-status" :data-phase="phase ?? 'unknown'">
     <span class="context-compaction-status__spinner" aria-hidden="true"></span>
-    <span>{{ t('nexusChat.compactingContext') }}</span>
+    <span>{{ t(phase === 'tool' ? 'nexusChat.compactingTools' : phase === 'model' ? 'nexusChat.compactingModel' : phase === 'history' ? 'nexusChat.compactingHistory' : 'nexusChat.compactingContext') }}</span>
   </div>
 </template>
 

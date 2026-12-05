@@ -18,7 +18,7 @@ from .history import compact_history
 from .budgeting import compression_threshold, effective_input_window
 from .tokens import estimate_tokens as estimate_tokens
 from .trajectory import CompactionTrace, changed_context_text
-from .tool_history import tool_history_budget, trim_tool_history
+from .tool_history import hermes_tail_budget, trim_tool_history
 
 
 def message_bytes(messages) -> int:
@@ -85,15 +85,30 @@ class ContextAssembler:
         limit = max(1, input_window - definition_tokens)
         high = 0 if force else max(0, trigger - definition_tokens - 1)
         low = max(1, target - definition_tokens)
-        # Judge pressure on the actual model view; count frozen definitions once, and trigger at >=.
-        if not force:
-            model_view = trim_tool_history(history, token_budget=tool_history_budget(input_window))
-            if estimate_message_tokens(model_view) + definition_tokens < trigger:
-                return history, 0
-        before = estimate_message_tokens(trim_tool_history(history,
-            token_budget=tool_history_budget(input_window))) + definition_tokens
+        # Hermes phase 1 runs under context pressure before paying for a model summary.
+        before = estimate_message_tokens(history) + definition_tokens
+        if not force and before < trigger:
+            return history, 0
+        tail_budget = hermes_tail_budget(budget.max_context_tokens, trigger)
+        tool_after = before
+        if any(m.role == 'tool' for m in history):
+            tool_trace = CompactionTrace(self.store, progress, turn if turn is not None else progress.turns + 1,
+                before, reason='provider_overflow' if force else 'threshold', trigger=trigger, target=tail_budget, phase='tool')
+            await tool_trace.start()
+            pruned = trim_tool_history(history, token_budget=tail_budget, input_window=input_window,
+                                       context_window=budget.max_context_tokens)
+            tool_after = estimate_message_tokens(pruned) + definition_tokens
+            tool_trace.strategy = 'hermes_tool_prune'
+            tool_trace.metadata['tool_results_changed'] = sum(a != b for a, b in zip(history, pruned) if a.role == 'tool')
+            await tool_trace.finish(tool_after, 0, changed_context_text(history, pruned))
+            history = pruned
+        if not force and tool_after < trigger:
+            return history, 0
+        before = tool_after
         trace = CompactionTrace(self.store, progress, turn if turn is not None else progress.turns + 1,
-            before, reason='provider_overflow' if force else 'threshold', trigger=trigger, target=target)
+            before, reason='provider_overflow' if force else 'threshold', trigger=trigger, target=target,
+            phase='model' if self.policy.summarize_context else 'history')
+        trace.metadata['definition_tokens'] = definition_tokens
         await trace.start()
         try:
             if self.policy.summarize_context:
@@ -105,8 +120,7 @@ class ContextAssembler:
         except BaseException as exc:
             await trace.finish(before, 0, error='cancelled' if isinstance(exc, asyncio.CancelledError) else getattr(exc, 'code', 'context_compaction_failed'))
             raise
-        after = estimate_message_tokens(trim_tool_history(compacted,
-            token_budget=tool_history_budget(input_window))) + definition_tokens
+        after = estimate_message_tokens(compacted) + definition_tokens
         await trace.finish(after, removed, changed_context_text(history, compacted))
         if removed:
             history = list(compacted)
@@ -120,7 +134,7 @@ class ContextAssembler:
 
         Pass the actual turn definitions when tools are withdrawn so the estimate matches the request.
         """
-        messages = append_context(trim_tool_history(history),
+        messages = append_context(list(history),
                                   working.anchor(turn), tail=self.policy.working_memory_tail)
         definition_tokens = self._definitions_tokens if definitions is None else estimate_tokens(str(definitions))
         return ModelView(messages, estimate_message_tokens(messages) + definition_tokens)
@@ -129,37 +143,47 @@ class ContextAssembler:
                           reason='input_budget', failure_code='budget_exhausted'):
         """Fit the sending view, recording reductions and failures without charging model usage."""
         before = estimate_message_tokens(messages) + estimate_tokens(str(definitions))
-        trace = CompactionTrace(self.store, progress, turn, before, reason=reason, target=token_budget)
-        started = before > token_budget
-        if started:
+        if before <= token_budget:
+            return list(messages), before, 0
+        estimate = before
+        pruned = list(messages)
+        if any(m.role == 'tool' for m in messages):
+            trace = CompactionTrace(self.store, progress, turn, before, reason=reason, target=token_budget, phase='tool')
             await trace.start()
+            tail_budget = hermes_tail_budget(token_budget, token_budget)
+            pruned = trim_tool_history(messages, token_budget=tail_budget, input_window=token_budget, context_window=token_budget)
+            estimate = estimate_message_tokens(pruned) + estimate_tokens(str(definitions))
+            trace.strategy = 'hermes_tool_prune'
+            trace.metadata['tool_results_changed'] = sum(a != b for a, b in zip(messages, pruned) if a.role == 'tool')
+            await trace.finish(estimate, 0, changed_context_text(messages, pruned))
+            if estimate <= token_budget:
+                return pruned, estimate, 0
+        trace = CompactionTrace(self.store, progress, turn, estimate, reason=reason, target=token_budget, phase='history')
+        await trace.start()
         try:
-            fitted, estimate, removed = self.fit_token_budget(messages, definitions=definitions,
-                token_budget=token_budget, failure_code=failure_code)
+            fitted, estimate, removed = self.fit_token_budget(pruned, definitions=definitions,
+                token_budget=token_budget, failure_code=failure_code, prune_tools=False)
         except BaseException as exc:
-            if started:
-                await trace.finish(before, 0, error='cancelled' if isinstance(exc, asyncio.CancelledError) else getattr(exc, 'code', 'context_compaction_failed'))
+            await trace.finish(estimate, 0, error='cancelled' if isinstance(exc, asyncio.CancelledError) else getattr(exc, 'code', 'context_compaction_failed'))
             raise
-        if estimate < before:
-            if not started:
-                await trace.start()
-            trace.strategy = 'tool_trim_and_excerpts'
-        if started or estimate < before:
-            await trace.finish(estimate, removed, changed_context_text(messages, fitted))
+        await trace.finish(estimate, removed, changed_context_text(pruned, fitted))
         return fitted, estimate, removed
 
     def fit_token_budget(self, messages, *, definitions, token_budget: int,
-                         failure_code: str = 'budget_exhausted') -> tuple[list, int, int]:
+                         failure_code: str = 'budget_exhausted', prune_tools: bool = True) -> tuple[list, int, int]:
         """Compact this model view to fit the current input allowance without changing stored history.
 
         Character compaction may not account for tool definitions and the assembled system prefix.
         This deterministic pass keeps the system message and newest complete user/tool exchange intact;
         older turns become labelled excerpts. It returns fitted messages, estimated input tokens and the
-        number of omitted source messages. Old tool-result bodies are reduced against a soft
-        input-derived budget first, so useful conversation is not discarded merely for tool output.
+        number of omitted source messages. Hermes Phase-1 tool pruning runs first under pressure;
+        only the remaining oversized view proceeds to whole-history excerpts.
         """
         definition_tokens = estimate_tokens(str(definitions))
-        candidate = trim_tool_history(messages, token_budget=tool_history_budget(token_budget - definition_tokens))
+        candidate = list(messages)
+        if prune_tools and estimate_message_tokens(candidate) + definition_tokens > token_budget:
+            candidate = trim_tool_history(candidate, token_budget=hermes_tail_budget(token_budget, token_budget),
+                input_window=token_budget, context_window=token_budget)
         removed = 0
         while True:
             estimate = estimate_message_tokens(candidate) + definition_tokens

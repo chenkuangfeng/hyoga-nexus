@@ -183,3 +183,46 @@ def test_failed_fit_emits_matching_finished_event():
     assert len(phase) == 2
     assert phase[0][1]['operation_id'] == phase[1][1]['operation_id']
     assert phase[1][1]['status'] == 'failed'
+
+
+@pytest.mark.parametrize('case,expected', [
+    ('growing', 'summary_not_smaller'), ('over_budget','summary_above_budget'),
+    ('oversized_output','summary_output_too_large'), ('protected','protected_context_above_budget'),
+])
+def test_summary_rejection_has_specific_diagnostics_and_does_not_look_like_tool_failure(case,expected):
+    from nexus_runtimes.native.context.compaction import compact
+    from nexus_runtimes.native.context.assembler import estimate_message_tokens
+    from nexus_runtimes.native.context.trajectory import CompactionTrace
+    store, progress = RecordingStore(), RuntimeProgress()
+    old = 'old ' * (100 if case == 'growing' else 9750)
+    recent = 'r' * (39000 if case == 'protected' else 36000 if case == 'over_budget' else 10)
+    messages = [ModelMessage('system','rules'),ModelMessage('user',old),
+                ModelMessage('assistant','old answer'),ModelMessage('user',recent)]
+    high = 100 if case == 'growing' else 12749
+    text = 's' * (1000 if case == 'growing' else 6000 if case == 'oversized_output' else 3000)
+    trace = CompactionTrace(store,progress,1,estimate_message_tokens(messages),reason='threshold',phase='model')
+    class Model:
+        async def stream(self, request):
+            yield ModelChunk('usage',total_tokens=66,usage={'input':60,'output':6})
+            yield ModelChunk('text',text=text)
+            yield ModelChunk('done',finish_reason='stop')
+    async def execute():
+        await trace.start()
+        result, removed = await compact(Model(),messages,15000,CancellationToken(),
+            ExecutionBudget(max_context_tokens=30000,max_output_tokens=15000),progress,store,
+            high=high,low=80 if case == 'growing' else 3000,trace=trace)
+        await trace.finish(estimate_message_tokens(result),removed)
+    asyncio.run(execute())
+    info = store.records[0]['response']['compaction']
+    assert info['phase'] == 'history' and info['degraded_reason'] == expected
+    assert isinstance(info['protected_tokens'],int) and isinstance(info['summary_acceptance_tokens'],int)
+    if case == 'protected':
+        assert len(store.records) == 1 and info['model_called'] is False and progress.tokens == 0
+    else:
+        assert len(store.records) == 2 and progress.tokens == 66
+        child = store.records[1]
+        assert child['response']['discard_reason'] == expected
+        assert child['response']['accepted'] is False
+        if case != 'oversized_output':
+            assert child['status'] == 'completed' and child['error'] is None
+            assert isinstance(info['summary_result_tokens'],int)

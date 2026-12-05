@@ -27,21 +27,21 @@ test('chat compaction status follows live events, replay, completion and cancell
             import {createApp,h,shallowRef} from 'vue';
             import {createI18n} from 'vue-i18n';
             import ContextCompactionStatus from '/src/views/chat/components/ContextCompactionStatus.vue';
-            import {emptyRunState,appendEvent,isCompacting} from '/src/views/native/nativeRunState.ts';
+            import {emptyRunState,appendEvent,isCompacting,compactionPhase} from '/src/views/native/nativeRunState.ts';
             import zh from '@nexus-web/core/i18n/locales/zh-CN.ts';
             import '/src/assets/theme/theme.css';
             const run = {id:'r',status:'running'};
             const state = shallowRef(emptyRunState(run));
             let sequence = 0;
             window.compactionFixture = {
-              send(kind,id) {
-                const event = {event_id:'e'+(++sequence),run_id:'r',sequence,event_type:kind,schema_version:1,payload:{operation_id:id},occurred_at:new Date().toISOString()};
+              send(kind,id,phase) {
+                const event = {event_id:'e'+(++sequence),run_id:'r',sequence,event_type:kind,schema_version:1,payload:{operation_id:id,phase},occurred_at:new Date().toISOString()};
                 state.value = appendEvent(state.value,event);
               },
               status(status) { state.value = {...state.value,run:{...run,status}} },
               replay() { const events = state.value.events; state.value = events.reduce(appendEvent,emptyRunState(run)) }
             };
-            createApp({render:()=>h(ContextCompactionStatus,{active:isCompacting(state.value)})})
+            createApp({render:()=>h(ContextCompactionStatus,{active:isCompacting(state.value),phase:compactionPhase(state.value)})})
               .use(createI18n({legacy:false,locale:'zh-CN',messages:{'zh-CN':zh}})).mount('#app');
           `
         },
@@ -62,11 +62,15 @@ test('chat compaction status follows live events, replay, completion and cancell
       await page.waitForFunction(()=>Boolean(window.compactionFixture))
       const hint=page.getByRole('status')
       await expect(hint).toHaveCount(0)
-      await page.evaluate(()=>window.compactionFixture.send('context.compaction.started','c1'))
-      await expect(hint).toHaveText('正在整理上下文…')
+      await page.evaluate(()=>window.compactionFixture.send('context.compaction.started','c1','tool'))
+      await expect(hint).toHaveText('正在整理工具结果…')
       await expect(hint).toHaveAttribute('aria-atomic','true')
       await page.evaluate(()=>window.compactionFixture.replay())
-      await expect(hint).toHaveText('正在整理上下文…')
+      await expect(hint).toHaveText('正在整理工具结果…')
+      await page.evaluate(()=>window.compactionFixture.send('context.compaction.phase','c1','model'))
+      await expect(hint).toHaveText('正在生成上下文摘要…')
+      await page.evaluate(()=>window.compactionFixture.send('context.compaction.phase','c1','history'))
+      await expect(hint).toHaveText('正在提取历史摘录…')
       await page.emulateMedia({reducedMotion:'reduce',colorScheme:'dark'})
       await page.evaluate(()=>document.documentElement.setAttribute('theme-mode','dark'))
       assert.equal(await hint.locator('[aria-hidden]').evaluate(el=>getComputedStyle(el).animationName),'none')

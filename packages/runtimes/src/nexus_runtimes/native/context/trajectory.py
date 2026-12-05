@@ -12,12 +12,12 @@ class CompactionTrace:
     """Own one operation record and metadata shared with its optional summary request."""
 
     def __init__(self, store, progress, turn: int, before: int, *, reason: str,
-                 trigger: int | None = None, target: int | None = None):
+                 trigger: int | None = None, target: int | None = None, phase: str = 'history'):
         self.store, self.progress, self.turn = store, progress, turn
         self.record_id: str | None = None
         self.operation_id = str(uuid4())
         self.metadata = {'reason': reason, 'tokens_before': before, 'trigger_tokens': trigger,
-                         'target_tokens': target}
+                         'target_tokens': target, 'phase': phase, 'model_called': False}
         self.strategy = 'bounded_excerpts'
         self.degraded_reason: str | None = None
 
@@ -31,6 +31,14 @@ class CompactionTrace:
         await self.store.emit('context.compaction.started', {
             'operation_id': self.operation_id, 'turn': self.turn, **self.metadata})
 
+    async def set_phase(self, phase: str) -> None:
+        """Publish a durable stage change, e.g. model summary falling back to local excerpts."""
+        if self.metadata['phase'] == phase:
+            return
+        self.metadata['phase'] = phase
+        await self.store.emit('context.compaction.phase', {
+            'operation_id': self.operation_id, 'turn': self.turn, 'phase': phase})
+
     async def finish(self, after: int, omitted: int, text: str = '', *, error: str | None = None) -> None:
         """Complete without recording model usage; the child summary record owns that usage."""
         if self.record_id is not None:
@@ -41,7 +49,7 @@ class CompactionTrace:
                 self.progress.tokens, 'failed' if error else 'completed', error)
         await self.store.emit('context.compaction.finished', {
             'operation_id': self.operation_id, 'turn': self.turn,
-            'status': 'failed' if error else 'completed', 'error_code': error,
+            'status': 'failed' if error else 'completed', 'error_code': error, 'phase': self.metadata['phase'],
             'tokens_after': after, 'omitted_messages': omitted})
 
 

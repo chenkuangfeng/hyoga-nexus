@@ -207,6 +207,26 @@ test('readable request segments, separate definitions, response sections and pla
         parent.response_snapshot.compaction.degraded_reason = 'summary_input_exceeds_window'
       })
       await expect(inspector.getByTestId('trajectory-compaction')).toContainText('摘要输入超过窗口')
+      await page.evaluate(() => {
+        const parent = window.trajectoryFixture.records.find(record => record.id === 'compaction-4')
+        Object.assign(parent.response_snapshot.compaction,{phase:'history',model_called:true,degraded_reason:'summary_above_budget',summary_result_tokens:9000,summary_acceptance_tokens:8499,protected_tokens:7000})
+      })
+      await expect(inspector.getByTestId('trajectory-compaction')).toContainText('摘要加近期消息后仍超过接受上限，已弃用')
+      await expect(inspector.getByTestId('trajectory-compaction')).toContainText('8,499')
+      await page.evaluate(() => {
+        window.trajectoryFixture.records = window.trajectoryFixture.records.filter(record => record.id !== 'summary-5')
+        const parent = window.trajectoryFixture.records.find(record => record.id === 'compaction-4')
+        Object.assign(parent.response_snapshot.compaction,{phase:'tool',model_called:false,strategy:'hermes_tool_prune',degraded_reason:null})
+      })
+      await expect(inspector.getByRole('heading',{name:'工具结果整理',exact:true})).toBeVisible()
+      await expect(inspector.getByTestId('trajectory-compaction')).toContainText('不调用模型、不产生额外模型 Token 消耗')
+      await expect(page.locator('.trajectory__stat').first()).toContainText('3')
+      await page.evaluate(() => {
+        const parent = window.trajectoryFixture.records.find(record => record.id === 'compaction-4')
+        Object.assign(parent.response_snapshot.compaction,{phase:'history',model_called:false,strategy:'bounded_excerpts'})
+      })
+      await expect(inspector.getByTestId('trajectory-compaction')).toContainText('本次没有调用摘要模型')
+
       await page.setViewportSize({width:375,height:812})
       await expect(inspector.getByTestId('trajectory-compaction')).toBeVisible()
       await page.screenshot({path:'/tmp/nexus-compaction-mobile.png',fullPage:true})

@@ -277,7 +277,7 @@ def test_tight_tool_result_budget_preserves_the_latest_exchange():
                 ModelMessage('assistant', '', (latest,)),
                 ModelMessage('tool', 'latest full result', tool_call_id='latest')]
     trimmed = trim_tool_history(messages, token_budget=128)
-    assert '[历史工具结果已省略：lookup]' in trimmed[2].content
+    assert trimmed[2].content == '[lookup] (3,200 chars result)'
     assert trimmed[4].content == 'latest full result'
 
 

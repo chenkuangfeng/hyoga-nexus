@@ -8726,6 +8726,10 @@ export default {
     }
   },
   nexusChat: {
+    compactingTools: "ツール結果を整理しています…",
+    compactingModel: "コンテキストの要約を生成しています…",
+    compactingHistory: "履歴を抜粋しています…",
+
     compactingContext: "コンテキストを整理しています…",
     artifacts: {
       title: 'この実行で生成されたファイル（{count}）',
@@ -8734,6 +8738,24 @@ export default {
       showLess: '折りたたむ'
     },
     trajectory: {
+      compaction_protected_context_above_budget: "保護された直近の内容が採用予算を満たしているため、要約モデルを呼び出していません",
+      phase_tool: "ツール結果の整理",
+      phase_model: "モデル要約",
+      phase_history: "履歴の抜粋（ローカル）",
+      phase_unknown: "コンテキスト整理",
+      toolPruneHint: "モデルを呼び出さずローカルルールでツール結果を整理します。追加のモデル使用量は発生しません。",
+      modelSummaryHint: "前後のトークン数は推定値です。要約モデルの実使用量は関連リクエストに記録します。",
+      historyExcerptHint: "ローカルの履歴抜粋です。この処理では要約モデルを呼び出していません。",
+      compaction_hermes_tool_prune: "Hermes ツール重複除去と短い要約",
+      compaction_summary_not_smaller: "要約でコンテキストが縮小されなかったため不採用",
+      compaction_summary_above_budget: "要約と直近メッセージが採用上限を超えたため不採用",
+      compaction_summary_output_too_large: "要約出力が安全な長さを超えたため中止",
+      compaction_tool_results_changed: "整理したツール結果数",
+      compaction_summary_result_tokens: "要約生成後トークン（推定）",
+      compaction_summary_acceptance_tokens: "要約の採用上限トークン",
+      compaction_protected_tokens: "保護された直近と固定コンテキストのトークン",
+      summaryDiscarded: "モデルは応答しましたが、要約は不採用です。理由と予算は親の整理記録を参照してください。",
+
       contextCompaction: "コンテキスト圧縮",
       summaryRequest: "要約モデルリクエスト",
       compactionRunning: "圧縮中",
@@ -8746,8 +8768,8 @@ export default {
       compaction_omitted_messages: "整理したメッセージ数",
       compactionReason: "開始理由",
       compactionStrategy: "整理方法",
-      compactionEstimateHint: "前後のトークン数は推定値です。モデル使用量は個別の要約リクエストに計上します。",
-      compactionDegraded: "代替処理",
+      compactionEstimateHint: "前後のトークン数は推定値です。モデルの呼び出しと実使用量は関連する要約リクエストを参照してください。",
+      compactionDegraded: "ローカルの履歴抜粋に切替済み",
       compactionUnchanged: "コンテキストは縮小されませんでした",
       compactionResult: "要約 / 抜粋",
       compaction_threshold: "圧縮しきい値に到達",
@@ -8762,7 +8784,7 @@ export default {
       compaction_compaction_model_unavailable: "要約モデルを利用不可",
       compaction_model_timeout: "要約リクエストがタイムアウト",
       compaction_model_response_unusable: "要約応答を利用不可",
-      compaction_model_context_exceeded: "要約がコンテキスト制限を超過",
+      compaction_model_context_exceeded: "要約がウィンドウまたは予算を超過（旧記録は詳細なし）",
 
       toolCalls: "ツール呼び出し",
       returnedResult: "返却結果",

@@ -19,3 +19,10 @@ export function compactionNumber(info: Record<string, unknown>, key: string): nu
   const value = info[key]
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
 }
+
+/** New snapshots carry a phase. Legacy strategies are inferred only when unambiguous. */
+export function compactionPhaseLabel(info: Record<string, unknown>): 'tool' | 'model' | 'history' | 'unknown' {
+  const phase = info.phase
+  if (phase === 'tool' || phase === 'model' || phase === 'history') return phase
+  return info.strategy === 'model_summary' ? 'model' : info.strategy === 'bounded_excerpts' ? 'history' : 'unknown'
+}

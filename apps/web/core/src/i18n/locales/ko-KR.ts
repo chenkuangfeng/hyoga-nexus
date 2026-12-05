@@ -8726,6 +8726,10 @@ export default {
     }
   },
   nexusChat: {
+    compactingTools: "도구 결과 정리 중…",
+    compactingModel: "컨텍스트 요약 생성 중…",
+    compactingHistory: "기록 발췌 중…",
+
     compactingContext: "대화 컨텍스트 정리 중…",
     artifacts: {
       title: '이번 실행에서 생성된 파일({count})',
@@ -8734,6 +8738,24 @@ export default {
       showLess: '접기'
     },
     trajectory: {
+      compaction_protected_context_above_budget: "보호된 최근 내용이 허용 예산을 채워 요약 모델을 호출하지 않았습니다",
+      phase_tool: "도구 결과 정리",
+      phase_model: "모델 요약",
+      phase_history: "기록 발췌(로컬)",
+      phase_unknown: "컨텍스트 정리",
+      toolPruneHint: "모델 호출 없이 로컬 규칙으로 도구 결과를 정리합니다. 추가 모델 토큰 사용량은 없습니다.",
+      modelSummaryHint: "전후 토큰은 컨텍스트 추정치이며 실제 요약 모델 사용량은 연결된 요청에 기록됩니다.",
+      historyExcerptHint: "로컬 기록 발췌이며 이번 작업에서는 요약 모델을 호출하지 않았습니다.",
+      compaction_hermes_tool_prune: "Hermes 도구 중복 제거 및 짧은 요약",
+      compaction_summary_not_smaller: "요약이 컨텍스트를 줄이지 못해 사용하지 않음",
+      compaction_summary_above_budget: "요약과 최근 메시지가 허용 한도를 초과하여 사용하지 않음",
+      compaction_summary_output_too_large: "요약 출력이 안전 길이를 초과하여 중지됨",
+      compaction_tool_results_changed: "정리한 도구 결과 수",
+      compaction_summary_result_tokens: "요약 생성 후 토큰(추정)",
+      compaction_summary_acceptance_tokens: "요약 허용 토큰 한도",
+      compaction_protected_tokens: "보호된 최근 및 고정 컨텍스트 토큰",
+      summaryDiscarded: "모델이 응답했으나 이번 요약은 사용하지 않았습니다. 원인과 예산은 상위 정리 기록을 확인하세요.",
+
       contextCompaction: "컨텍스트 압축",
       summaryRequest: "요약 모델 요청",
       compactionRunning: "압축 중",
@@ -8746,8 +8768,8 @@ export default {
       compaction_omitted_messages: "정리한 메시지 수",
       compactionReason: "실행 이유",
       compactionStrategy: "정리 방식",
-      compactionEstimateHint: "전후 토큰은 컨텍스트 추정치이며 모델 사용량은 별도 요약 요청에 기록됩니다.",
-      compactionDegraded: "대체 처리",
+      compactionEstimateHint: "전후 토큰은 추정치입니다. 모델 호출 및 실제 사용량은 연결된 요약 요청을 확인하세요.",
+      compactionDegraded: "로컬 기록 발췌로 전환됨",
       compactionUnchanged: "컨텍스트가 줄어들지 않았습니다",
       compactionResult: "요약 / 발췌 결과",
       compaction_threshold: "압축 기준 도달",
@@ -8762,7 +8784,7 @@ export default {
       compaction_compaction_model_unavailable: "요약 모델 사용 불가",
       compaction_model_timeout: "요약 요청 시간 초과",
       compaction_model_response_unusable: "요약 응답 사용 불가",
-      compaction_model_context_exceeded: "요약이 컨텍스트 제한 초과",
+      compaction_model_context_exceeded: "요약이 창 또는 예산을 초과함(이전 기록에 상세 원인 없음)",
 
       toolCalls: "도구 호출",
       returnedResult: "반환 결과",

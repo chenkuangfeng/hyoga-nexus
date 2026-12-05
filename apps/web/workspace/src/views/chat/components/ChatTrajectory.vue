@@ -6,7 +6,7 @@ import { toolDisplayName } from '@nexus-web/core/utils/toolPresentation'
 import { formatMessageTimestamp } from '@/utils/messageTimestamp'
 import { requestTokens, toolResultDeliveries, toolCallPresentation } from '../trajectoryRelations'
 import { requestSegments, presentedToolCalls, toolDefinitions, readableValue } from '../trajectoryPresentation'
-import { compactionInfo, compactionNumber, isModelRequest } from '../trajectoryCompaction'
+import { compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from '../trajectoryCompaction'
 import TrajectoryValue from './TrajectoryValue.vue'
 
 interface ToolCallSnapshot {
@@ -271,12 +271,13 @@ function stateLabel(status: string): string {
   return t(`nexusChat.trajectory.${status === 'running' ? 'compactionRunning' : status === 'failed' ? 'compactionFailed' : 'compactionCompleted'}`)
 }
 function rowLabel(activity: Activity): string {
+  if (activity.kind === 'compaction') return t(`nexusChat.trajectory.phase_${compactionPhaseLabel(compactionInfo(activity.records[0]!))}`)
   return activity.records[0]?.purpose === 'context_summary' ? t('nexusChat.trajectory.summaryRequest') : activityLabel(activity.kind)
 }
 const selectedCompaction = computed(() => inspectorRecord.value ? compactionInfo(inspectorRecord.value) : {})
 const compactionMetrics = computed(() => {
   const info = selectedCompaction.value
-  return ['tokens_before', 'tokens_after', 'trigger_tokens', 'target_tokens', 'omitted_messages'].map(key => ({
+  return ['tokens_before', 'tokens_after', 'trigger_tokens', 'target_tokens', 'omitted_messages', 'tool_results_changed', 'summary_result_tokens', 'summary_acceptance_tokens', 'protected_tokens'].filter(key => !['tool_results_changed', 'summary_result_tokens', 'summary_acceptance_tokens', 'protected_tokens'].includes(key) || compactionNumber(info, key) !== null).map(key => ({
     key, label: t(`nexusChat.trajectory.compaction_${key}`), value: formatTokens(compactionNumber(info, key)),
   }))
 })
@@ -369,7 +370,7 @@ function duration(record: RunTrajectoryRecord): string {
               <div><span>{{ t('nexusChat.trajectory.compactionReason') }}</span><strong>{{ compactionTerm('reason') }}</strong></div>
               <div><span>{{ t('nexusChat.trajectory.compactionStrategy') }}</span><strong>{{ compactionTerm('strategy') }}</strong></div>
             </div>
-            <p class="trajectory__pending">{{ t('nexusChat.trajectory.compactionEstimateHint') }}</p>
+            <p class="trajectory__pending">{{ t(`nexusChat.trajectory.${compactionPhaseLabel(selectedCompaction) === 'tool' ? 'toolPruneHint' : summaryChildren.length || selectedCompaction.model_called === true ? 'modelSummaryHint' : compactionPhaseLabel(selectedCompaction) === 'history' && selectedCompaction.model_called === false ? 'historyExcerptHint' : 'compactionEstimateHint'}`) }}</p>
             <p v-if="selectedCompaction.degraded_reason" class="trajectory__pending">{{ t('nexusChat.trajectory.compactionDegraded') }} · {{ compactionTerm('degraded_reason') }}</p>
             <p v-if="selectedCompaction.changed === false">{{ t('nexusChat.trajectory.compactionUnchanged') }}</p>
             <p v-if="inspectorRecord?.error_code" class="trajectory__error" role="alert">{{ inspectorRecord.error_code }}</p>
@@ -454,6 +455,7 @@ function duration(record: RunTrajectoryRecord): string {
                   <p v-if="inspectorCalls.length === 0" class="trajectory__empty">{{ t('nexusChat.trajectory.emptyToolCalls') }}</p>
                 </section>
               </div>
+              <p v-if="inspectorRecord?.status === 'completed' && inspectorRecord.response_snapshot.accepted === false" class="trajectory__pending">{{ t('nexusChat.trajectory.summaryDiscarded') }}</p>
               <p v-if="inspectorRecord?.error_code" class="trajectory__error" role="alert">{{ inspectorRecord.error_code }}</p>
             </section>
             <section v-if="inspectorTab === 'definitions'" id="trajectory-inspector-panel-definitions" role="tabpanel" aria-labelledby="trajectory-inspector-tab-definitions">

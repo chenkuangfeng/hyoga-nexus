@@ -8723,6 +8723,10 @@ export default {
     }
   },
   nexusChat: {
+    compactingTools: "正在整理工具結果…",
+    compactingModel: "正在產生上下文摘要…",
+    compactingHistory: "正在擷取歷史摘錄…",
+
     compactingContext: "正在整理上下文…",
     artifacts: {
       title: '本次產生的檔案（{count}）',
@@ -8731,6 +8735,24 @@ export default {
       showLess: '收合'
     },
     trajectory: {
+      compaction_protected_context_above_budget: "受保護的近期內容已達到摘要接受上限，未呼叫摘要模型",
+      phase_tool: "工具結果整理",
+      phase_model: "模型摘要",
+      phase_history: "歷史摘錄（本機）",
+      phase_unknown: "上下文整理",
+      toolPruneHint: "按本機規則整理工具結果，不呼叫模型、不產生額外模型 Token 消耗。",
+      modelSummaryHint: "前後 Token 為上下文估算；摘要模型的實際消耗見關聯請求。",
+      historyExcerptHint: "本機歷史摘錄，本次沒有呼叫摘要模型。",
+      compaction_hermes_tool_prune: "Hermes 工具去重與短摘要",
+      compaction_summary_not_smaller: "摘要沒有縮小上下文，已棄用",
+      compaction_summary_above_budget: "摘要加近期訊息後仍超過接受上限，已棄用",
+      compaction_summary_output_too_large: "摘要輸出超過本次安全長度，已中止",
+      compaction_tool_results_changed: "整理工具結果數",
+      compaction_summary_result_tokens: "摘要合併後上下文 Token（估算）",
+      compaction_summary_acceptance_tokens: "摘要接受上限 Token",
+      compaction_protected_tokens: "受保護近期與固定上下文 Token",
+      summaryDiscarded: "模型已回應，但本次摘要未採用；原因與預算見所屬整理記錄。",
+
       contextCompaction: "上下文壓縮",
       summaryRequest: "摘要模型請求",
       compactionRunning: "整理中",
@@ -8743,8 +8765,8 @@ export default {
       compaction_omitted_messages: "整理訊息數",
       compactionReason: "觸發原因",
       compactionStrategy: "整理方式",
-      compactionEstimateHint: "前後 Token 為上下文估算；模型消耗計入獨立摘要請求。",
-      compactionDegraded: "已降級",
+      compactionEstimateHint: "前後 Token 為上下文估算；是否呼叫模型及實際消耗，以關聯摘要請求為準。",
+      compactionDegraded: "已改用本機歷史摘錄",
       compactionUnchanged: "本次未縮小上下文",
       compactionResult: "摘要 / 摘錄結果",
       compaction_threshold: "達到壓縮閾值",
@@ -8759,7 +8781,7 @@ export default {
       compaction_compaction_model_unavailable: "摘要模型無法使用",
       compaction_model_timeout: "摘要請求逾時",
       compaction_model_response_unusable: "摘要回應無法使用",
-      compaction_model_context_exceeded: "摘要未滿足上下文限制",
+      compaction_model_context_exceeded: "摘要請求超窗或未通過預算檢查（舊記錄未細分）",
 
       toolCalls: "工具呼叫",
       returnedResult: "回傳結果",

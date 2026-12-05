@@ -105,8 +105,7 @@ def test_budget_trim_reduces_old_large_results_and_keeps_latest_results():
         ModelMessage('tool', 'second result', tool_call_id='b'),
     ]
     trimmed = trim_tool_history(messages, token_budget=200)
-    assert trimmed[2].content.startswith('[历史工具结果已省略：echo] first line')
-    assert trimmed[2].content.endswith(messages[2].content[-240:])
+    assert trimmed[2].content == '[echo] (2,011 chars result)'
     assert trimmed[4].content == 'second result'  # newest exchange, untouched
     assert messages[2].content == 'first line\n' + 'long body ' * 200  # the source history is not modified
     assert trim_tool_history(messages, token_budget=10000) == messages  # enough budget, untouched
@@ -178,7 +177,7 @@ def test_without_reader_bound_large_result_is_truncated_end_to_end(database):
 
 def test_repeated_long_tool_results_only_shrink_in_sending_view_and_trajectory(database):
     from nexus_platform.persistence.models import MessageRecord, RunRecord, RunTrajectoryRecord, ToolInvocationRecord
-    _, _, _, run, _ = stack(database, ['echo'], {'max_tokens': 100000})
+    _, _, _, run, _ = stack(database, ['echo'], {'max_tokens': 100000, 'context_window_k': 16, 'behavior': {'compact_threshold_tokens': 500}})
     body = 'stable result with details\n' * 70
     model = FakeModel([[call('echo', '{"text":"same"}', id='old')],
                        [call('echo', '{"text":"same"}', id='new')],
@@ -186,7 +185,7 @@ def test_repeated_long_tool_results_only_shrink_in_sending_view_and_trajectory(d
     run_once(database, 'worker', model_factory=lambda _: model,
              registry_factory=lambda _: registry(lambda arguments, context: ToolResult(body)))
     sent = {m.tool_call_id: m.content for m in model.requests[2].messages if m.role == 'tool'}
-    assert '重复工具结果' in sent['old'] and 'new' in sent['old']
+    assert sent['old'] == '[Duplicate tool output — same content as a more recent call]'
     assert sent['new'] == body and len(model.requests) == 3
     with database() as db:
         assert db.get(RunRecord, run.id).status == 'completed'

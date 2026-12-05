@@ -82,3 +82,11 @@ ModelRequest 追加默认开启的 parallel_tool_calls 字段，TurnExecutor 使
 ## 聊天压缩状态事件
 
 CompactionTrace 在持久化操作开始/结束后分别发出可回放的 context.compaction.started/context.compaction.finished，携带 operation_id、turn 以及非敏感状态/估算，不携带正文。操作标识优先使用轨迹 id，独立 store 无轨迹能力时使用进程内生成的 UUID。前端从当前 Run 的有序去重事件维护未结束操作集合；完整回放恢复状态，匹配结束事件撤销，后续 model.started 或 Run 离开活跃状态清理遗留提示。聊天复用轻量状态组件，role=status、aria-atomic，文字「正在整理上下文…」与装饰性 spinner；不替换回答、不改写历史消息、不显示百分比。完成后恢复既有回复流程；失败/取消沿用原错误和终态呈现。
+
+## Hermes 文本工具 Phase-1
+
+依据 context_compressor.py 的 _prune_old_tool_results、_prune_boundary、_walk_tail_budget、_dedupe_tool_results、_pressure_demote_tail、_spared_pending_tool_round 和工具结果 formatter 等价迁移，默认 lean tail 预算按 2.5%窗口、10K/25K、50%阈值和20%窗口保护计算。执行四步中的适用文本步骤：按完整结果内容去重（不再以工具名/参数作为去重条件）；200字符以上旧结果改成确定性一行工具摘要；按 token 尾部保留与8条消息底线/3条压力保留回收；尚未读取的完整并行工具组（含调用参数）在有效输入20%以内时保护，超大组允许压力回收。参数/调用ID/来源字段及存储原文不变，歧义配对在 Nexus 中保持 fail-closed，不猜测归属。ModelMessage 当前只承载文本，没有 Hermes 图片/思考/网关多模态 sidecar，不复制不存在的数据通道；技能正文保留近期引用，降级明确重载标记。保留用户先前取消按轮数裁剪的要求，不引入 lean tail 后续的6轮历史规则或完整 lean 会话重写。工具 formatter 复用适用 Hermes 源码，Nexus 特有工具走通用一行摘要，保留失败/拒绝与原文记录提示。
+
+每次达到压力阈值先真正应用文本工具整理并单独记录，再重算；足够回收即不发付费摘要。摘要应接收整理后的历史，避免原文再次膨胀。工具整理只更新 Run 的模型历史副本，跨 Run 持久原文不改；最终请求拟合共用同一工具规则。轨迹 phase 字段标记 tool/model/history，开始与阶段切换事件传递 phase，聊天显示对应阶段；模型失败后的摘录切换到 history 并记录 fallback_reason。新摘要弃用原因区分 summary_not_smaller、summary_above_budget、summary_output_too_large 等，快照含生成后 Token、接受上限、保护近期量；旧 model_context_exceeded 文案明确原因不详，不能断言工具失败。
+
+Native 的渐进 tool_call 仅为 formatter 解析真实名称/参数，canonical 调用不变；load_skill 采用 Hermes skill_view 的近期保护与重载标记，重载指令映射回真实 load_skill。原文外置指针只保留合法 UUID，通过实际 read_tool_output 恢复，不引入不存在的 session_search。Nexus 缺少 display_kind，未读检测越过紧邻工具批次的用户纠正/参考块，它们不代表助手已读取结果；不改变用户边界。摘要预算预检发现固定/近期量已达到接受上限时，直接本地摘录并标明未调用模型。

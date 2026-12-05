@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { compactionInfo, compactionNumber, isModelRequest } from './trajectoryCompaction'
+import { compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from './trajectoryCompaction'
 import type { RunTrajectoryRecord } from '@nexus-web/core/api/native-runs'
 
 const record = (purpose: string, request_snapshot = {}, response_snapshot = {}): RunTrajectoryRecord => ({
@@ -22,4 +22,12 @@ test('running operations retain request metadata, completed results add measured
   assert.equal(compactionNumber({tokens_after:'1800'}, 'tokens_after'), null)
   assert.equal(compactionNumber({tokens_after:-1}, 'tokens_after'), null)
   assert.deepEqual(compactionInfo(record('assistant', {compaction:[]}, {compaction:null})), {})
+})
+
+
+test('phase labels use explicit stages and avoid guessing old mixed tool/history operations', () => {
+  assert.equal(compactionPhaseLabel({phase:'tool',strategy:'hermes_tool_prune'}),'tool')
+  assert.equal(compactionPhaseLabel({phase:'history',strategy:'bounded_excerpts',model_called:true}),'history')
+  assert.equal(compactionPhaseLabel({strategy:'model_summary'}),'model')
+  assert.equal(compactionPhaseLabel({strategy:'tool_trim_and_excerpts'}),'unknown')
 })

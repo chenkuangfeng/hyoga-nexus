@@ -112,3 +112,12 @@
 - 真实 Vue 浏览器专项 ContextCompactionStatus.browser.test.mjs：1 passed。基于同一 Native reducer 验证隐藏/显示、文字、回放恢复、结束撤下、取消撤下、ARIA 状态、375px 无页面溢出、暗色、reduced-motion 与无 pageerror。
 - 临时专项 vue-tsc（ContextCompactionStatus.vue 与 nativeRunState.ts 的依赖闭包）通过，临时配置已删除。`git diff --check` 通过。未运行全量构建或无关回归。
 - 本次新增状态从更新后的事件开始生效，未给旧运行伪造开始事件；既有未完成整页验收项保留，不提前归档。
+
+## 2026-12-05 Hermes 文本工具 Phase-1 与阶段区分
+
+- 阅读并映射 Hermes eb1b4c5b61 的 context_compressor.py（_prune_old_tool_results/_dedupe_tool_results/_prune_boundary/_walk_tail_budget/_pressure_demote_tail/_spared_pending_tool_round/formatter）、context_compressor_tail.py 的技能安全标记和 config_defaults.py 默认 lean 预算。纯 formatter 直接复制为本地无依赖辅助模块。未引入被用户取消的轮数裁剪，不声称复制整个 Hermes 压缩器或不存在的多模态通道。
+- 从本地源码 AST 提取实际 Hermes 方法，接入相同 Native 文本估算器做算法差分（/tmp/nexus-hermes-tool-reference.py）：窗口 15K/30K/128K、1/3/7/12/50 轮、180/300/3000/30000 字符和重复/独特结果，共 120 组输出一致。该审计覆盖有效文本配对，不将 Native 歧义配对保留、技能加载器和 artifact 适配伪称上游原样行为。
+- 后端专项 `tests/test_tool_history_context.py tests/test_tool_output_spill.py tests/test_compaction_trajectory.py tests/test_compaction_policy.py tests/test_context_budgeting.py tests/test_native_engine_components.py tests/test_context_placement.py tests/test_context_summary_cut.py tests/test_global_runtime_settings.py`：120 passed。其后补充尾部用户纠正保护并重跑工具专项：18 passed（其中 1 项新增）。覆盖工具本地整理、无无效付费摘要、超大最新结果、内容去重、调用原文/持久记录、技能重载和 artifact 指针、阶段与明确摘要拒绝原因/诊断、有效但未采用请求仍计实际用量、固定内容超预算时零摘要调用。
+- 前端 Native 状态、trajectoryCompaction 与 trajectoryLocales：16 passed。两个真实 Vue 浏览器专项：2 passed，验证工具/模型/历史聊天阶段切换、回放/取消、轨迹阶段与无额外模型消耗说明、弃用摘要的接受预算、父子请求和统计、窄屏/键盘/减少动画。
+- 专项 vue-tsc（ChatTrajectory.vue、ContextCompactionStatus.vue 与 nativeRunState.ts 依赖闭包）通过；临时配置已删除。`git diff --check` 通过。未重复完整生产构建和无关回归，原变更的未完成整页验收项保留，不提前归档。
+- 旧 model_context_exceeded 无法追溯具体拒绝分支，文案标为旧原因未细分；新记录区分未缩小/超过接受预算/输出过长/保护区已满，模型调用由 model_called 和独立摘要请求共同证明。

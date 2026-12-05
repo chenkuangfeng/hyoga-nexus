@@ -8718,6 +8718,10 @@ export default {
     }
   },
   nexusChat: {
+    compactingTools: "Pruning tool results…",
+    compactingModel: "Generating context summary…",
+    compactingHistory: "Extracting local history…",
+
     compactingContext: "Organizing conversation context…",
     artifacts: {
       title: 'Files from this run ({count})',
@@ -8726,6 +8730,24 @@ export default {
       showLess: 'Show less'
     },
     trajectory: {
+      compaction_protected_context_above_budget: "Protected recent context already fills the acceptance budget; no summary model was called",
+      phase_tool: "Tool result pruning",
+      phase_model: "Model summary",
+      phase_history: "History excerpts (local)",
+      phase_unknown: "Context processing",
+      toolPruneHint: "Tool results are processed locally without a model call or additional model token usage.",
+      modelSummaryHint: "Before/after tokens are context estimates; actual summary model usage is in the linked request.",
+      historyExcerptHint: "Local history excerpts; no summary model was called for this operation.",
+      compaction_hermes_tool_prune: "Hermes tool deduplication and short summaries",
+      compaction_summary_not_smaller: "Summary did not reduce context and was discarded",
+      compaction_summary_above_budget: "Summary plus recent messages exceeded the acceptance limit and was discarded",
+      compaction_summary_output_too_large: "Summary output exceeded the safety length and was stopped",
+      compaction_tool_results_changed: "Tool results changed",
+      compaction_summary_result_tokens: "Tokens after summary (estimated)",
+      compaction_summary_acceptance_tokens: "Summary acceptance limit",
+      compaction_protected_tokens: "Protected recent and fixed context tokens",
+      summaryDiscarded: "The model returned, but this summary was not used. See the parent operation for the reason and budget.",
+
       contextCompaction: "Context compaction",
       summaryRequest: "Summary model request",
       compactionRunning: "Compacting",
@@ -8738,8 +8760,8 @@ export default {
       compaction_omitted_messages: "Messages compacted",
       compactionReason: "Trigger reason",
       compactionStrategy: "Strategy",
-      compactionEstimateHint: "Before/after tokens are context estimates; model usage belongs to the separate summary request.",
-      compactionDegraded: "Degraded",
+      compactionEstimateHint: "Before/after tokens are context estimates; model calls and actual usage are determined by linked summary requests.",
+      compactionDegraded: "Using local history excerpts",
       compactionUnchanged: "Context was not reduced",
       compactionResult: "Summary / excerpts",
       compaction_threshold: "Compaction threshold reached",
@@ -8754,7 +8776,7 @@ export default {
       compaction_compaction_model_unavailable: "Summary model unavailable",
       compaction_model_timeout: "Summary request timed out",
       compaction_model_response_unusable: "Unusable summary response",
-      compaction_model_context_exceeded: "Summary exceeds context constraints",
+      compaction_model_context_exceeded: "Summary exceeded the window or failed a budget check (legacy reason not detailed)",
 
       toolCalls: "Tool calls",
       returnedResult: "Returned result",

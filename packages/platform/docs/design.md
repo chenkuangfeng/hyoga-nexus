@@ -193,3 +193,5 @@ IM 五平台个人绑定与统一会话见 [IM 渠道说明](im-channels.md)。
 轨迹存储复用 `RunTrajectoryRecord` 的 purpose 与 JSON 快照，支持 assistant、context_summary、context_compaction；结构无变化，无迁移。`start_trajectory_record` 仅允许这三类写入，辅助操作不改变主请求的 context_manifest。摘要请求通过 parent_record_id 关联父操作，读写权限、Run 归属和 worker 租约沿用现有接口。已有 `/runs/{run_id}/trajectory` 返回三类记录，父操作 usage 为空、run_total_tokens 是同一累计账本快照，客户端必须区分操作数和模型请求数。
 
 `context.compaction.started` 与 `context.compaction.finished` 作为普通持久 RunEvent 使用已有授权、sequence 和 SSE 续读机制；operation_id 对应压缩轨迹 id（没有轨迹端口的独立 runtime 使用 UUID）。事件不携带历史正文，不改变 Run 状态或摘要用量。
+
+上下文整理的 JSON 快照/事件新增 phase、model_called 与摘要接受诊断；phase 变更通过同一 Run 的持久事件回放。数据仍使用现有 JSON 与 purpose，不增加表或迁移，不改变调用记录原文和读权限；有效返回但未被采用的摘要请求保存 accepted=false 和 discard_reason，实际用量保持独立累计。
