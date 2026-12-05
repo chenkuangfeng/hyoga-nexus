@@ -488,7 +488,7 @@ function duration(record: RunTrajectoryRecord): string {
 </template>
 
 <style scoped>
-.trajectory { color: var(--td-text-color-primary); height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px 18px; box-sizing: border-box; }
+.trajectory { color: var(--td-text-color-primary); flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px 18px; box-sizing: border-box; }
 .trajectory__overview { display: grid; flex: 0 0 auto; grid-template-columns: repeat(3, minmax(120px, 168px)); gap: 10px; }
 .trajectory__stat { display: flex; min-height: 76px; flex-direction: column; justify-content: center; gap: 3px; padding: 9px 12px; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-md); background: var(--td-bg-color-container); box-shadow: var(--app-shadow-sm); }
 .trajectory__stat span, .trajectory__stat small, .trajectory__table small, .trajectory__inspector header small { color: var(--td-text-color-secondary); font-size: var(--app-text-xs); }

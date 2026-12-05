@@ -110,7 +110,7 @@
         <ChatQuestionMinimap :scroll-container="scrollContainer" :messages="rows" @jump="jumpToQuestion" />
       </div>
     </div>
-    <section v-if="!compact && activeTab === 'trajectory'" id="chat-panel-trajectory" class="chat-tab-panel" role="tabpanel" aria-labelledby="chat-tab-trajectory">
+    <section v-if="!compact && activeTab === 'trajectory'" id="chat-panel-trajectory" class="chat-tab-panel chat-trajectory-panel" role="tabpanel" aria-labelledby="chat-tab-trajectory">
       <ChatTrajectory :records="trajectoryRecords" :messages="messages" :loading="trajectoryLoading" :error="trajectoryError" @retry="loadSessionTrajectory(activeSessionId)" />
     </section>
     <section v-else-if="!compact && activeTab === 'artifacts'" id="chat-panel-artifacts" class="chat-tab-panel chat-artifacts-panel" role="tabpanel" aria-labelledby="chat-tab-artifacts">
@@ -1293,5 +1293,6 @@ defineExpose({ sendText })
 .chat-view-tab:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: -2px; }
 .chat-view-tab span { padding: 1px 6px; border-radius: 10px; background: var(--td-bg-color-secondarycontainer); font-size: var(--app-text-xs); }
 .chat-tab-panel { flex: 1; min-height: 0; overflow: auto; }
+.chat-trajectory-panel { width: 100%; display: flex; flex-direction: column; overflow: hidden; }
 .chat-artifacts-panel { padding: 20px clamp(16px, 4vw, 48px); box-sizing: border-box; }
 </style>
