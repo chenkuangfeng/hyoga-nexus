@@ -100,6 +100,7 @@ def test_failed_and_cancelled_summary_keeps_its_usage_and_trace(failure):
     assert summary['response']['total_tokens'] == 66 and progress.tokens == 166
     assert parent['status'] == 'failed' and parent['error'] == failure
     assert parent['response']['compaction']['phase'] == 'model'
+    assert parent['response']['compaction']['strategy'] == 'model_summary'
 
 
 @pytest.mark.parametrize('old_size,summarize,reason', [

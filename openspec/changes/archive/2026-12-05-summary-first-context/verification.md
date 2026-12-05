@@ -49,3 +49,7 @@
 修正首次余量为min(2048,window/4)，与两倍目标/长度恢复余量取大，再受配置和路由输出上限、window/2、剩余累计额度/2约束。目标仍要求简洁，不强迫生成更多正文。采用summary-first-v4算法指纹，避免沿用旧额度策略的失败冷却。新增summary_source_tokens、summary_text_room_tokens、summary_output_floor_tokens，帮助定位目标来源。
 
 专项检查：`uv run --locked pytest -q tests/test_summary_first_context.py tests/test_compaction_policy.py tests/test_compaction_recovery.py tests/test_compaction_trajectory.py tests/test_context_budgeting.py`，87 passed。真实序列化材料分别构造1475和2955估算Token，得到295与591目标，首次实际预留均2048；10K/15K配置下长度重试2048→4096，配置较小的输出上限仍严格生效。未运行远端真实供应商验收，不保证所有摘要都不截断。
+
+## 失败策略标签
+模型摘要失败时旧默认strategy可能仍为bounded_excerpts，导致界面显示“历史摘录”，即使严格路径没有执行本地交接。默认策略现在按初始phase选择，只有真实fallback才改为摘录；不改历史记录。失败与取消轨迹用例同时断言phase=model、strategy=model_summary、status=failed。
+验证：`uv run --locked pytest -q tests/test_compaction_trajectory.py`，15 passed。

@@ -18,7 +18,9 @@ class CompactionTrace:
         self.operation_id = str(uuid4())
         self.metadata = {'reason': reason, 'tokens_before': before, 'trigger_tokens': trigger,
                          'target_tokens': target, 'phase': phase, 'model_called': False}
-        self.strategy = 'bounded_excerpts'
+        # A failed model attempt is still a model-summary operation. Only an
+        # actual local fallback may relabel it as excerpts; status conveys success.
+        self.strategy = 'model_summary' if phase == 'model' else 'bounded_excerpts'
         self.degraded_reason: str | None = None
 
     async def start(self) -> None:
