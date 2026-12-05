@@ -183,8 +183,13 @@ watch(activities, items => {
   if (!items.some(item => item.id === selectedId.value)) selectedId.value = ''
 }, { immediate: true })
 const selected = computed(() => activities.value.find(item => item.id === selectedId.value) ?? null)
+function markdownOf(value: unknown): string {
+  return typeof value === 'string' && value.trim()
+    ? renderDocumentPreviewMarkdown(value)
+    : ''
+}
 const assistantMarkdown = computed(() => selected.value?.kind === 'assistant'
-  ? renderDocumentPreviewMarkdown(String(selected.value.content ?? ''))
+  ? markdownOf(selected.value.content)
   : '')
 const isModelActivity = computed(() => selected.value?.kind === 'request')
 // Only an actual request row owns the request/response/definition inspector.
@@ -423,7 +428,8 @@ function duration(record: RunTrajectoryRecord): string {
                   <article v-for="(group, index) in inspectorGroups" :key="index" class="trajectory__segment" :data-segment-kind="group.kind">
                     <template v-if="group.kind === 'conversation'">
                       <h3>{{ messageRole(group.role) }}</h3>
-                      <TrajectoryValue :value="group.content" />
+                      <div v-if="group.role === 'assistant'" class="trajectory__markdown" v-html="markdownOf(group.content)"></div>
+                      <TrajectoryValue v-else :value="group.content" />
                     </template>
                     <template v-else-if="group.kind === 'result'">
                       <h3>{{ t('nexusChat.trajectory.toolResult') }}<template v-if="group.name"> · {{ displayTool(group.name) }}</template></h3>
@@ -460,7 +466,7 @@ function duration(record: RunTrajectoryRecord): string {
               <div data-testid="trajectory-response" class="trajectory__sections">
                 <section class="trajectory__segment" data-testid="trajectory-returned-result">
                   <h3>{{ t('nexusChat.trajectory.returnedResult') }}</h3>
-                  <TrajectoryValue v-if="inspectorResult" :value="inspectorResult" parse-text />
+                  <div v-if="inspectorResult" class="trajectory__markdown" v-html="markdownOf(inspectorResult)"></div>
                   <p v-else class="trajectory__empty">{{ t('nexusChat.trajectory.noResponse') }}</p>
                 </section>
                 <section class="trajectory__segment" data-testid="trajectory-response-calls">
@@ -561,8 +567,9 @@ function duration(record: RunTrajectoryRecord): string {
 .trajectory__tool-item p strong { font-size: var(--app-text-xs); }
 .trajectory__pending, .trajectory__empty { color: var(--td-text-color-secondary); }
 .trajectory__message { margin: 7px 0; padding: 8px; border-radius: var(--app-radius-sm); background: var(--td-bg-color-secondarycontainer); }
-.trajectory pre { flex: 1; min-height: 0; height: auto; overflow: auto; margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.55 var(--app-font-mono); }
-.trajectory__markdown { flex: 1; min-height: 0; height: auto; overflow: auto; margin: 6px 0 0; overflow-wrap: anywhere; line-height: 1.6; font-size: var(--app-text-sm); }
+.trajectory__body { flex: 1; min-height: 0; height: auto; overflow: auto; margin: 6px 0 0; }
+.trajectory pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.55 var(--app-font-mono); }
+.trajectory__markdown { overflow-wrap: anywhere; line-height: 1.6; font-size: var(--app-text-sm); }
 .trajectory__markdown :deep(p) { margin: 0 0 8px; }
 .trajectory__markdown :deep(h1), .trajectory__markdown :deep(h2), .trajectory__markdown :deep(h3), .trajectory__markdown :deep(h4), .trajectory__markdown :deep(h5), .trajectory__markdown :deep(h6) { margin: 12px 0 6px; font-weight: 600; line-height: 1.3; }
 .trajectory__markdown :deep(h1) { font-size: 1.4em; }
