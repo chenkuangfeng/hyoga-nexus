@@ -81,6 +81,29 @@ export function requestSegments(snapshot: Record<string, unknown>): RequestSegme
   return segments
 }
 
+export type RequestGroup =
+  | Extract<RequestSegment, { kind: 'conversation' }>
+  | Extract<RequestSegment, { kind: 'result' }>
+  | { kind: 'calls'; calls: Array<Extract<RequestSegment, { kind: 'call' }>> }
+
+/** Collapse each run of consecutive tool calls into one boxed group, keeping conversation and
+ * orphan-result segments in place. Call/result pairing and saved order are untouched; this only
+ * changes how the request inspector lays them out. */
+export function groupRequestSegments(segments: readonly RequestSegment[]): RequestGroup[] {
+  const groups: RequestGroup[] = []
+  let pending: Array<Extract<RequestSegment, { kind: 'call' }>> = []
+  const flush = () => {
+    if (pending.length) { groups.push({ kind: 'calls', calls: pending }); pending = [] }
+  }
+  for (const segment of segments) {
+    if (segment.kind === 'call') { pending.push(segment); continue }
+    flush()
+    groups.push(segment)
+  }
+  flush()
+  return groups
+}
+
 /** Separate frozen tool definitions from message content, retaining schemas and extra metadata as fields. */
 export function toolDefinitions(snapshot: Record<string, unknown>): PresentedToolDefinition[] {
   const tools = Array.isArray(snapshot.tools) ? snapshot.tools : []

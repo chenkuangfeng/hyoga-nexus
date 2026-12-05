@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readableValue, presentedToolCalls, requestSegments, toolDefinitions } from './trajectoryPresentation'
+import { readableValue, presentedToolCalls, requestSegments, groupRequestSegments, toolDefinitions, type RequestGroup } from './trajectoryPresentation'
 
 test('structured content uses fields while literal and malformed text stays unchanged', () => {
   assert.deepEqual(readableValue('{"rows":[{"ok":false,"n":0}]}'), { rows: [{ ok: false, n: 0 }] })
@@ -32,6 +32,26 @@ test('an assistant tool call with no text remains visible and invalid snapshot s
   assert.deepEqual(requestSegments({ messages: null }), [])
   assert.deepEqual(requestSegments({ messages: [null, 42] }), [])
   assert.deepEqual(presentedToolCalls([null, {}, { name: 42 }]), [])
+})
+
+test('consecutive tool calls collapse into one boxed group without merging separate turns', () => {
+  const segments = requestSegments({ messages: [
+    { role: 'user', content: '查' },
+    { role: 'assistant', tool_calls: [{ id: 'a', name: 'read', arguments: '{}' }, { id: 'b', name: 'search', arguments: '{}' }] },
+    { role: 'tool', tool_call_id: 'a', content: 'A' },
+    { role: 'tool', tool_call_id: 'b', content: 'B' },
+    { role: 'assistant', content: '中间回答' },
+    { role: 'assistant', tool_calls: [{ id: 'c', name: 'write', arguments: '{}' }] },
+    { role: 'tool', tool_call_id: 'c', content: 'C' },
+  ] })
+  const groups = groupRequestSegments(segments)
+  assert.deepEqual(groups.map(group => group.kind), ['conversation', 'calls', 'conversation', 'calls'])
+  const calls = groups.filter((group): group is Extract<RequestGroup, { kind: 'calls' }> => group.kind === 'calls')
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0]!.calls.length, 2)
+  assert.equal(calls[1]!.calls.length, 1)
+  assert.deepEqual(calls[0]!.calls.map(call => call.call.name), ['read', 'search'])
+  assert.equal(groupRequestSegments([]).length, 0)
 })
 
 test('tool definitions retain nested schemas and metadata independently from messages', () => {

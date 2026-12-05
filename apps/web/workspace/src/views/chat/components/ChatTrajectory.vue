@@ -5,7 +5,7 @@ import type { ConversationMessage, RunTrajectoryRecord } from '@nexus-web/core/a
 import { toolDisplayName } from '@nexus-web/core/utils/toolPresentation'
 import { formatMessageTimestamp } from '@/utils/messageTimestamp'
 import { requestTokens, toolResultDeliveries, toolCallPresentation } from '../trajectoryRelations'
-import { requestSegments, presentedToolCalls, toolDefinitions, readableValue } from '../trajectoryPresentation'
+import { requestSegments, groupRequestSegments, presentedToolCalls, toolDefinitions, readableValue } from '../trajectoryPresentation'
 import { compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from '../trajectoryCompaction'
 import TrajectoryValue from './TrajectoryValue.vue'
 
@@ -190,7 +190,7 @@ const inspectorTabs = computed(() => isModelActivity.value ? [
   { id: 'response' as const, label: t('nexusChat.trajectory.responseInfo') },
   { id: 'definitions' as const, label: t('nexusChat.trajectory.tools') },
 ] : [])
-const inspectorMessages = computed(() => inspectorRecord.value ? requestSegments(inspectorRecord.value.request_snapshot) : [])
+const inspectorGroups = computed(() => inspectorRecord.value ? groupRequestSegments(requestSegments(inspectorRecord.value.request_snapshot)) : [])
 const inspectorCalls = computed(() => presentedToolCalls(inspectorRecord.value?.response_snapshot.tool_calls))
 const inspectorDefinitions = computed(() => inspectorRecord.value ? toolDefinitions(inspectorRecord.value.request_snapshot) : [])
 const inspectorResult = computed(() => {
@@ -412,29 +412,38 @@ function duration(record: RunTrajectoryRecord): string {
                   <div><span>{{ t('nexusChat.trajectory.duration') }}</span><strong>{{ duration(inspectorRecord) }}</strong></div>
                 </div>
                 <div data-testid="trajectory-request" class="trajectory__sections">
-                  <article v-for="(segment, index) in inspectorMessages" :key="index" class="trajectory__segment" :data-segment-kind="segment.kind">
-                    <template v-if="segment.kind === 'conversation'">
-                      <h3>{{ messageRole(segment.role) }}</h3>
-                      <TrajectoryValue :value="segment.content" />
+                  <article v-for="(group, index) in inspectorGroups" :key="index" class="trajectory__segment" :data-segment-kind="group.kind">
+                    <template v-if="group.kind === 'conversation'">
+                      <h3>{{ messageRole(group.role) }}</h3>
+                      <TrajectoryValue :value="group.content" />
                     </template>
-                    <template v-else-if="segment.kind === 'call'">
-                      <h3>{{ t('nexusChat.trajectory.toolCalls') }} · {{ displayTool(segment.call.name) }}</h3>
-                      <section class="trajectory__call" data-testid="trajectory-request-call">
-                        <h4>{{ t('nexusChat.trajectory.toolCallContent') }}</h4>
-                        <TrajectoryValue :value="segment.call.arguments" />
-                      </section>
-                      <section class="trajectory__call" data-testid="trajectory-request-result">
-                        <h4>{{ t('nexusChat.trajectory.toolResult') }}</h4>
-                        <TrajectoryValue v-if="segment.result" :value="segment.result.content" />
-                        <p v-else class="trajectory__pending" role="status">{{ t('nexusChat.trajectory.resultPending') }}</p>
-                      </section>
+                    <template v-else-if="group.kind === 'result'">
+                      <h3>{{ t('nexusChat.trajectory.toolResult') }}<template v-if="group.name"> · {{ displayTool(group.name) }}</template></h3>
+                      <TrajectoryValue :value="group.content" />
                     </template>
                     <template v-else>
-                      <h3>{{ t('nexusChat.trajectory.toolResult') }}<template v-if="segment.name"> · {{ displayTool(segment.name) }}</template></h3>
-                      <TrajectoryValue :value="segment.content" />
+                      <h3>{{ t('nexusChat.trajectory.toolCalls') }}</h3>
+                      <ol class="trajectory__calls">
+                        <li v-for="(call, callIndex) in group.calls" :key="`${callIndex}:${call.call.id || callIndex}`"
+                          class="trajectory__calls-item" data-testid="trajectory-request-call">
+                          <div class="trajectory__calls-head">
+                            <span class="trajectory__calls-index">{{ callIndex + 1 }}</span>
+                            <strong class="trajectory__calls-name">{{ displayTool(call.call.name) }}</strong>
+                          </div>
+                          <div class="trajectory__calls-field">
+                            <span class="trajectory__calls-label">{{ t('nexusChat.trajectory.toolArguments') }}</span>
+                            <TrajectoryValue :value="call.call.arguments" />
+                          </div>
+                          <div class="trajectory__calls-field" data-testid="trajectory-request-result">
+                            <span class="trajectory__calls-label">{{ t('nexusChat.trajectory.toolResult') }}</span>
+                            <TrajectoryValue v-if="call.result" :value="call.result.content" />
+                            <p v-else class="trajectory__pending" role="status">{{ t('nexusChat.trajectory.resultPending') }}</p>
+                          </div>
+                        </li>
+                      </ol>
                     </template>
                   </article>
-                  <p v-if="inspectorMessages.length === 0" class="trajectory__empty">{{ t('nexusChat.trajectory.emptyMessages') }}</p>
+                  <p v-if="inspectorGroups.length === 0" class="trajectory__empty">{{ t('nexusChat.trajectory.emptyMessages') }}</p>
                 </div>
               </template>
               <p v-else class="trajectory__empty">{{ t('nexusChat.trajectory.requestUnavailable') }}</p>
@@ -519,6 +528,15 @@ function duration(record: RunTrajectoryRecord): string {
 .trajectory__segment h4 { margin-top: 10px; color: var(--td-text-color-secondary); }
 .trajectory__segment p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .trajectory__call + .trajectory__call { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--td-component-stroke); }
+.trajectory__calls { display: grid; margin: 0; padding: 0; list-style: none; }
+.trajectory__calls-item { min-width: 0; padding: 10px 0; }
+.trajectory__calls-item + .trajectory__calls-item { border-top: 1px solid var(--td-component-stroke); }
+.trajectory__calls-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.trajectory__calls-index { flex: 0 0 auto; min-width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; border-radius: 999px; color: var(--td-brand-color); background: var(--td-brand-color-light); font-size: var(--app-text-xs); font-variant-numeric: tabular-nums; }
+.trajectory__calls-name { min-width: 0; overflow-wrap: anywhere; font-size: var(--app-text-sm); font-weight: 600; }
+.trajectory__calls-field { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; }
+.trajectory__calls-field + .trajectory__calls-field { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--td-component-stroke); }
+.trajectory__calls-label { flex: 0 0 auto; color: var(--td-text-color-secondary); font-size: var(--app-text-xs); }
 .trajectory__inspector header h2 { margin: 0 0 3px; font-size: var(--app-text-md); }
 .trajectory__metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 12px 0; }
 .trajectory__metrics div { display: grid; gap: 3px; min-width: 0; padding: 8px; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-sm); }
