@@ -420,3 +420,55 @@ def test_summary_character_storage_limit_does_not_become_a_token_cap(characters)
     request = model.requests[0]
     assert request.max_output_tokens == 10000 - 64 - estimate_message_tokens(request.messages)
     assert request.max_output_tokens > characters // 3
+
+
+@pytest.mark.parametrize('recover', [True, False])
+@pytest.mark.parametrize('output_size', [2400, 4000])
+def test_complete_oversized_summary_has_one_bounded_rewrite(recover, output_size):
+    """Rejected complete outputs are billed but never replace the source checkpoint."""
+    from nexus_runtimes.native.context.compaction import compact
+
+    class Rewrite(Summary):
+        async def stream(self, request):
+            self.requests.append(request)
+            yield ModelChunk('usage', total_tokens=50)
+            text = 'z' * output_size
+            if recover and len(self.requests) == 2:
+                text = 'Goal: compare. FACT-0: 10; FACT-1: 11.'
+            yield ModelChunk('text', text=text)
+            yield ModelChunk('done', finish_reason='stop')
+
+    model, store, history = Rewrite(), Store(), source_history()
+    original, progress = list(history), RuntimeProgress(turns=1)
+    operation = compact(model, history, 800, CancellationToken(),
+        ExecutionBudget(max_context_tokens=6000, max_output_tokens=3000), progress, store,
+        high=100, low=400, strict=True)
+    if recover:
+        result, removed = asyncio.run(operation)
+        assert removed and 'FACT-0: 10' in result[1].content
+        assert len(store.summaries) == 1
+    else:
+        with pytest.raises(RuntimeFault, match='summary_(above_budget|not_smaller)'):
+            asyncio.run(operation)
+        assert store.summaries == []
+    assert len(model.requests) == 2 and progress.tokens == 100
+    assert history == original
+    assert model.requests[0].messages[-1].content == model.requests[1].messages[-1].content
+    assert 'previous complete checkpoint' in model.requests[1].messages[0].content.lower()
+    assert model.requests[1].max_output_tokens == 3000
+
+
+def test_summary_reserves_host_recovery_notes_before_request():
+    """A host-added recovery footer consumes acceptance space, not generation quota."""
+    plain, recovery = Summary(), Summary()
+    store = Store()
+    instance = assembler(recovery, store)
+    store.history_reader_enabled = True
+    prepare(assembler(plain), source_history())
+    prepare(instance, source_history())
+    def room(model):
+        return int(re.search(r'characters and (\d+) estimated tokens',
+                             model.requests[0].messages[0].content).group(1))
+    assert room(recovery) < room(plain)
+    assert recovery.requests[0].max_output_tokens == plain.requests[0].max_output_tokens == 600
+    assert 'read_conversation' in store.summaries[0][0]

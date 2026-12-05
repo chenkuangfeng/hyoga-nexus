@@ -63,3 +63,7 @@
 `uv run --locked pytest -q tests/test_summary_first_context.py tests/test_summary_handoff.py tests/test_compaction_policy.py tests/test_compaction_recovery.py tests/test_compaction_trajectory.py tests/test_context_budgeting.py tests/test_native_engine_components.py tests/test_native_engine_golden.py tests/test_native_runtime.py tests/test_tool_output_spill.py tests/test_tool_call_hardening.py tests/test_native_parity.py tests/test_native_behaviour.py tests/test_native_hardening.py tests/test_tool_pipeline.py tests/test_run_failure_details.py`。
 
 新轨迹无summary_target_tokens/summary_output_floor_tokens，辅助请求不再包含数值化Token目标。实际输入输出、投影覆盖、窗口、字符容量、结束原因仍保留；旧轨迹可继续展示。未修改Web组件，检查现有字段列表对缺失可选数字自动隐藏，因此未运行前端构建/浏览器测试。本次未运行远端真实模型验收，不宣称消除全部供应商截断或证明摘要事实完整。
+
+## 完整摘要超限恢复验证
+
+摘要/预算/恢复六组专项测试 102 passed；随后扩充两种输出大小验证超预算与无收益，4 passed（其中2条与前次重叠）；宿主恢复提示预算验证1 passed。运行时、工具链与失败详情十组回归197 passed。合计覆盖302个不同用例。新增验证确认：完整输出最多重生成一次、成功只保存一次、再次失败不保存、两次用量均计入、来源不变、宿主提示占用预先扣除，正文空间不限制生成额度。未进行真实远程模型质量评估。无新配置、数据表或迁移。
