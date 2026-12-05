@@ -22,7 +22,7 @@ Vue 3、TypeScript、TDesign、Pinia、vue-router（history 模式）、vue-i18n
 
 - 侧栏会话列表（`components/menu.vue`）只读取平台会话 `listSessions`，展示「我的会话」一个分组；IM、嵌入渠道与 API 文件夹尚未迁移，不生成对应分组。本人拥有的会话提供删除菜单，调用 Native 平台接口；服务端拒绝删除活动 Run 或待解决准入记录，会话删除审计保留，关联 Run 与会话数据按外键级联清除。
 - 复用的 WeKnora 组件：`usermsg.vue`、`botmsg.vue`（含 `AgentStreamDisplay` 时间线与回答工具栏）、`MessageTimestamp`、`ChatQuestionMinimap`、`PendingPromptDock`、`ToolApprovalCard`、`AskUserCard`、`Input-field.vue`（`nexusMode`）。调用 WeKnora 接口的 `ChatHeader.vue` 按原模板复制为 `components/NexusChatHeader.vue`。
-- 数据适配：`utils/nexusChatTranscript.ts` 把平台消息按 Run 分组为 WeKnora 行（一条用户消息 + 一条助手回答），历史回答的时间线由该 Run 的事件重建（打开会话时以最多 4 个并发读取 `GET .../runs/{id}/events`；读取失败时回退为正文）。`utils/nexusAgentEvents.ts` 把 Run 事件映射为 `agentEventStream`：文本、工具调用、`approval.*` → `tool_approval_required`、`input.*` → `agent_prompt_required`（ask_user）。审批参数只经 `GET .../approvals` 取得。
+- 数据适配：`utils/nexusChatTranscript.ts` 把平台消息按 Run 分组为 WeKnora 行（保留原始用户消息和运行中补充指令，每个 Run 一条助手回答），历史回答的时间线由该 Run 的事件重建（打开会话时以最多 4 个并发读取 `GET .../runs/{id}/events`；读取失败时回退为正文）。`utils/nexusAgentEvents.ts` 把 Run 事件映射为 `agentEventStream`：文本、工具调用、`approval.*` → `tool_approval_required`、`input.*` → `agent_prompt_required`（ask_user）。审批参数只经 `GET .../approvals` 取得。
 - 运行操作：`composables/nexusChatActions.ts` 由对话页提供；`ToolApprovalCard` 与 `AskUserCard` 检测到它时改调平台审批与回答接口（审批后 `useNativeRun.resume()` 继续跟随），否则保持 WeKnora 原行为。
 - 消息操作：复制在前端完成；分叉与回滚调用平台会话消息操作 API，保留授权历史，回滚遇到工具或产物副作用时拒绝；加入知识库打开现有知识编辑器；产物入口切换到会话产物标签；请求信息显示 Run、消息与会话标识。顶栏改名、查看授权、删除会话、沙箱面板、问助手仍为占位。Nexus 输入栏只显示 Native Run 当前支持的文本发送、停止和智能体选择；已绑定会话中的智能体选择器为只读。联网、上传、提及、模型和推理选项暂不显示，待 Run 请求与授权契约接通后再呈现。数据驱动区域在没有数据时与 WeKnora 一样不出现。
 - 智能体选择与 WeKnora 一致：输入框左侧的 `agent-mode-btn` 打开 `components/NexusAgentSelector.vue`（按 WeKnora `AgentSelector.vue` 的模板、定位与样式复制，只列平台已发布的智能体，归入「自定义智能体」；不读取 WeKnora 的 store 与接口）。会话已绑定智能体，按钮只读展示当前智能体。
@@ -380,3 +380,9 @@ IM 新建平台按个人（微信、QQ、Telegram）与企业（企业微信、�
 `NexusArtifactPanel.vue` 在产物列表上方固定显示“本会话 / 全部”，默认本会话，空列表和加载失败时仍可切换。布局与样式参考本地 WeKnora `frontend/src/views/chat/components/ChatArtifactsPanel.vue` 的 `artifact-filters` 和 `components/css/artifact-filter-tabs.less`。与参考实现按消息筛选不同，这里按会话与当前空间授权可见产物筛选；全部调用现有产物库接口，每页 30 条、每个文件取最新版本，沿用卡片预览与下载。会话、企业或用户变化重置范围，卸载与新查询使旧响应失效。
 
 阶段信息由 durable context.compaction.phase 与开始事件共同回放，迟到的阶段事件不会重新激活已完成操作。工具整理详情明确本地规则、不调用模型；model_called=true 或有关联摘要请求时说明实际消耗见请求，否则只有新记录明确为 false 时才能宣称未调用，旧未知记录不猜测。弃用摘要显示「已改用本地历史摘录」、具体原因、合并后估算/接受上限/保护量；已返回但未采用的独立摘要请求显示未采用说明，避免把工具失败、摘要失败和本地整理混淆。
+
+## 执行中追加消息
+
+运行中发送的文字通过既有 steer 接口进入当前 Run，原子消费为独立用户消息，在完整工具批次后的轮边界交给模型继续执行。参考本地 Hermes `agent/agent_runtime_helpers.py::apply_pending_steer_to_tool_results`、`agent/turn_iteration_prep.py::_inject_steer_after_newest_tool_result` 与 `agent/prompt_builder.py::steer_user_row` 的 steer 机制；Hermes 另有 interrupt / queue 模式，本页延续当前 steer 交互。Nexus 使用既有 `user_steer` 来源和授权/幂等契约，无需改写工具结果或新增执行。
+
+`nexusChatTranscript.ts` 保留各条用户消息，但同 Run 的消息只聚合为一个助手回答，放在最后一条补充输入之后，只绑定一份完整事件流。尚未持久化的补充消息同样位于当前 Run 回答之前；重新加载历史也遵循该规则。无事件时聚合正文和引用；不同 Run 的回答不会按文本合并。

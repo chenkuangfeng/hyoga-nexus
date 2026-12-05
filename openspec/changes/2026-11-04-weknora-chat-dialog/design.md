@@ -40,3 +40,9 @@
 - 组件：输入区的发送/停止/排队、告警条的三个操作、会话页的加载/空/错误状态。
 - 样式守卫与 i18n 审计沿用现有测试。
 - `pnpm build` 与浏览器用例需要在内存充足的环境执行（本机因内存不足无法完成完整构建）。
+
+## Hermes steer 与回答归属
+
+源码对比：本地 Hermes `agent/agent_runtime_helpers.py::apply_pending_steer_to_tool_results` 和 `agent/turn_iteration_prep.py::_inject_steer_after_newest_tool_result` 把 steer 作为独立 user 消息放到工具结果之后，继续当前执行；`agent/prompt_builder.py::steer_user_row` 标识其来源。Hermes 还提供 interrupt / queue 模式，本次对齐执行中补充指令的 steer 路径，不扩展忙时模式。Nexus `directives.consume` 已按顺序原子落库和消费，orchestrator 在完整工具批次后的轮边界接收，保留现有授权、幂等与完成前补消费机制。
+
+前端以 run_id 作为回答归属，不因同一 Run 内的 user_steer 分割回答。中间工具、文本、引用聚合成一个回答，事件流只投影一次；不同 Run 即使文本相同也保留各自回答。pendingUsers 在当前 Run 回答前展示；纯投影处理不修改消息、事件或创建执行。

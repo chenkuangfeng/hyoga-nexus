@@ -3,7 +3,7 @@
  *
  * WeKnora renders one assistant row per answer, with the whole agent timeline (`agentEventStream`).
  * Nexus persists one message per model or tool step, all tagged with the Run that produced them.
- * Rows are therefore grouped by Run: each user message is followed by one assistant row for its Run,
+ * Rows are therefore grouped by Run: each Run has one assistant row after its last user input,
  * whose timeline comes from that Run's events (`GET .../runs/{id}/events`). Without events (still
  * loading, or the read failed) the row falls back to the persisted answer text, rendered as Markdown.
  *
@@ -91,7 +91,7 @@ function assistantRow(runId: string | null, key: string, content: string, create
  *
  * - `user` messages become user rows; runtime-injected notes (role `system`) and `tool` rows are not
  *   shown on their own: tool exchanges are part of the timeline.
- * - Consecutive non-user messages of the same Run form one assistant row; its text is the Run's
+ * - All messages of the same Run, including mid-run steering, share one assistant row; its text is the Run's
  *   assistant messages joined, used when no timeline is available.
  * - The live Run, when not yet persisted, is appended after `pendingUsers`.
  */
@@ -124,7 +124,9 @@ export function buildChatRows(messages: readonly ConversationMessage[],
 
   for (const [index, message] of messages.entries()) {
     if (message.role === 'user') {
-      flush()
+      // Hermes-style steer continues the current execution. Flushing here would
+      // render the same complete Run event stream both before and after the steer.
+      if (!message.run_id || group?.runId !== message.run_id) flush()
       rows.push({ role: 'user', id: message.id, content: message.content, created_at: message.created_at })
       if (message.run_id && !replyRuns.has(message.run_id) && lastUserMessageByRun.get(message.run_id) === index) {
         const current = live?.id === message.run_id ? live : null
@@ -153,9 +155,18 @@ export function buildChatRows(messages: readonly ConversationMessage[],
   }
   flush()
 
+  // Pending steers belong before the current Run's single evolving answer, just
+  // like persisted user_steer rows. Do not move answers from earlier Runs.
+  const activeAnswerIndex = live && pendingUsers.length
+    ? rows.findIndex(row => row.role === 'assistant' && row.run_id === live.id)
+    : -1
+  const activeAnswer = activeAnswerIndex >= 0 ? rows.splice(activeAnswerIndex, 1)[0] : undefined
+
   pendingUsers.forEach((text, index) => {
     rows.push({ role: 'user', id: `pending-${index}`, content: text, created_at: '' })
   })
+
+  if (activeAnswer) rows.push(activeAnswer)
 
   const persisted = live !== null && rows.some(row => row.role === 'assistant' && row.run_id === live.id)
   if (live && !persisted && (live.events.length > 0 || !TERMINAL_RUN_STATUSES.has(live.status)

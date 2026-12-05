@@ -118,3 +118,54 @@ test('an earlier Run that failed before any assistant message still gets exactly
   assert.equal(failed.run_id, 'early')
   assert.equal(failed.agentEventStream.at(-1)?.content, 'Failure: model_authentication_failed')
 })
+
+test('mid-run steers share one final answer and one event timeline after all user inputs', () => {
+  const messages = [msg('user', '调查问题', 'r1'), msg('assistant', '正在检查', 'r1'),
+    msg('tool', '第一次结果', 'r1'), msg('user', '补充检查日志', 'r1'),
+    msg('assistant', '继续检查', 'r1'), msg('tool', '第二次结果', 'r1'),
+    msg('user', '也检查配置', 'r1'), msg('assistant', '最终结论', 'r1')]
+  const events = [ev('r1', 'message.delta', { text: '最终结论', turn: 2 }), ev('r1', 'run.completed', {}, 2)]
+  const rows = buildChatRows(messages, new Map([['r1', events]]))
+  assert.deepEqual(rows.map(row => row.role), ['user', 'user', 'user', 'assistant'])
+  const answers = rows.filter(row => row.role === 'assistant')
+  assert.equal(answers.length, 1)
+  assert.equal(new Set(rows.map(row => row.id)).size, rows.length)
+  assert.equal(answers[0].content, '正在检查\n\n继续检查\n\n最终结论')
+  assert.equal(answers[0].assistant_message_id, messages.at(-1)?.id)
+  assert.equal(answers[0].agentEventStream.filter(event => event.type === 'answer').length, 1)
+  assert.equal(transcriptMarkdown('调查', rows, { user: '用户', assistant: '助手' }).match(/最终结论/g)?.length, 1)
+})
+
+test('steered history without loaded events merges texts and citations once', () => {
+  const messages = [msg('user', '问题', 'r1'),
+    { ...msg('assistant', '线索', 'r1'), citations: [{ handle: 1, chunk_id: 'c1', filename: 'a.md' }] },
+    msg('user', '补充', 'r1'),
+    { ...msg('assistant', '结论', 'r1'), citations: [{ handle: 2, chunk_id: 'c2', filename: 'b.md' }] }]
+  const rows = buildChatRows(messages, new Map())
+  assert.deepEqual(rows.map(row => row.role), ['user', 'user', 'assistant'])
+  const answer = rows[2]
+  assert.ok(answer.role === 'assistant')
+  assert.equal(answer.isAgentMode, false)
+  assert.equal(answer.content, '线索\n\n结论')
+  assert.deepEqual(answer.citations.map(citation => citation.handle), [1, 2])
+})
+
+test('pending steers precede the live answer and do not move earlier Run answers', () => {
+  const messages = [msg('user', '旧问题', 'old'), msg('assistant', '旧回答', 'old'),
+    msg('user', '当前问题', 'live'), msg('assistant', '正在检查', 'live'), msg('tool', '结果', 'live')]
+  const live = { id: 'live', status: 'running', events: [ev('live', 'message.delta', { text: '正在检查', turn: 0 })] }
+  const rows = buildChatRows(messages, new Map(), ['补充一', '补充二'], live)
+  assert.deepEqual(rows.map(row => row.role), ['user', 'assistant', 'user', 'user', 'user', 'assistant'])
+  assert.deepEqual(rows.filter(row => row.role === 'assistant').map(row => row.run_id), ['old', 'live'])
+  assert.equal(rows.at(-1)?.role === 'assistant' && rows.at(-1)?.id, 'live')
+  const settled = buildChatRows([...messages, msg('user', '补充一', 'live'), msg('user', '补充二', 'live'),
+    msg('assistant', '完成', 'live')], new Map(), [], { ...live, status: 'completed' })
+  assert.deepEqual(settled.map(row => row.role), rows.map(row => row.role))
+})
+
+test('identical answers from separate Runs remain distinct after steering', () => {
+  const rows = buildChatRows([msg('user', '问题一', 'r1'), msg('assistant', '', 'r1'),
+    msg('user', '补充', 'r1'), msg('assistant', '相同回答', 'r1'),
+    msg('user', '问题二', 'r2'), msg('assistant', '相同回答', 'r2')], new Map())
+  assert.deepEqual(rows.filter(row => row.role === 'assistant').map(row => row.content), ['相同回答', '相同回答'])
+})

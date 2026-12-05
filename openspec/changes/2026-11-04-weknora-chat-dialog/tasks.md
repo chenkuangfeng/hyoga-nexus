@@ -56,3 +56,11 @@
 - [x] 7.9 更新 `apps/web/docs/design.md`，记录占位清单与仍存在的偏离。
 - [x] 7.11 智能体选择改为 WeKnora 的模式按钮加选择器（`components/NexusAgentSelector.vue`）；按用户要求（2026-11-05）去掉 Nexus 自加的运行状态标签、停滞告警条与失败/排队提示行，失败改为 WeKnora 的回答内错误加提示。
 - [ ] 7.10 浏览器逐区比对与交互验证（未完成：需要可用的后端、模型与浏览器环境）。
+
+## Hermes steer 回答去重
+
+- [x] 对比 Hermes steer 和 Nexus 消费边界，确认同 Run 继续执行。
+- [x] 修复持久化补充消息和实时 pending 消息的单 Run 回答归属，保留跨 Run 回答。
+- [x] 覆盖补充、多次补充、刷新、直播、无事件回退及引用，验证并同步规格与模块文档。
+
+验证：`tsx --test src/utils/nexusChatTranscript.test.ts` 14 项通过；`uv run --locked pytest tests/test_native_parity.py -q` 9 项通过；Git 差异检查通过。本次未运行完整类型检查、构建和浏览器测试。补充规格同步至 `openspec/specs/chat-steer/spec.md`；原变更其他未完成验收保留，不整体归档。
