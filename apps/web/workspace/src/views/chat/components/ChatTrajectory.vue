@@ -524,7 +524,7 @@ function duration(record: RunTrajectoryRecord): string {
 .trajectory__tokens { color: var(--td-text-color-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
 .trajectory__inspector { flex: 0 0 auto; width: min(42%, 560px); min-width: 320px; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .trajectory__inspector > header { flex: 0 0 auto; padding: 14px 14px 10px; }
-.trajectory__inspector-body { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 14px; }
+.trajectory__inspector-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; padding: 0 14px 14px; }
 .trajectory__inspector-tabs { min-height: 0; }
 .trajectory__inspector-nav { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--td-component-stroke); background: var(--td-bg-color-container); }
 .trajectory__inspector-nav [aria-selected="true"] { box-shadow: inset 0 -2px var(--td-brand-color); }
@@ -556,7 +556,7 @@ function duration(record: RunTrajectoryRecord): string {
 .trajectory__tool-item p strong { font-size: var(--app-text-xs); }
 .trajectory__pending, .trajectory__empty { color: var(--td-text-color-secondary); }
 .trajectory__message { margin: 7px 0; padding: 8px; border-radius: var(--app-radius-sm); background: var(--td-bg-color-secondarycontainer); }
-.trajectory pre { overflow: auto; max-height: 36vh; margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.55 var(--app-font-mono); }
+.trajectory pre { flex: 1; min-height: 0; height: auto; overflow: auto; margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.55 var(--app-font-mono); }
 .trajectory__error { color: var(--td-error-color); }
 @media (max-width: 900px) { .trajectory { overflow: auto; } .trajectory__overview { grid-template-columns: repeat(3, minmax(92px, 1fr)); } .trajectory__split--inspector { flex-direction: column; } .trajectory__inspector { width: 100%; min-width: 0; flex: 1 1 auto; border-top: 1px solid var(--td-component-stroke); } .trajectory__table-scroll { flex: 1 1 auto; border-right: 0; border-bottom: 1px solid var(--td-component-stroke); } }
 </style>
