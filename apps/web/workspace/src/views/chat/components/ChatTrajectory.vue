@@ -321,7 +321,7 @@ function duration(record: RunTrajectoryRecord): string {
     <t-alert v-if="error" theme="error" :message="t('nexusChat.trajectory.loadFailed')">
       <template #operation><t-button variant="text" @click="emit('retry')">{{ t('common.retry') }}</t-button></template>
     </t-alert>
-    <t-loading :loading="loading && records.length === 0 && messages.length === 0">
+    <t-loading class="trajectory__loading" :loading="loading && records.length === 0 && messages.length === 0">
       <t-empty v-if="!loading && activities.length === 0" :description="t('nexusChat.trajectory.empty')" />
       <div v-else class="trajectory__split" :class="{ 'trajectory__split--inspector': !!selected }">
         <div class="trajectory__table-scroll">
@@ -490,12 +490,12 @@ function duration(record: RunTrajectoryRecord): string {
 <style scoped>
 .trajectory { color: var(--td-text-color-primary); flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 14px 18px; box-sizing: border-box; }
 .trajectory__overview { display: grid; flex: 0 0 auto; grid-template-columns: repeat(3, minmax(120px, 168px)); gap: 10px; }
-.trajectory__stat { display: flex; min-height: 76px; flex-direction: column; justify-content: center; gap: 3px; padding: 9px 12px; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-md); background: var(--td-bg-color-container); box-shadow: var(--app-shadow-sm); }
+.trajectory__stat { display: flex; min-height: 56px; flex-direction: column; justify-content: center; gap: 2px; padding: 6px 12px; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-md); background: var(--td-bg-color-container); box-shadow: var(--app-shadow-sm); }
+.trajectory__loading { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .trajectory__stat span, .trajectory__stat small, .trajectory__table small, .trajectory__inspector header small { color: var(--td-text-color-secondary); font-size: var(--app-text-xs); }
 .trajectory__stat strong { font-size: var(--app-text-lg); line-height: 1.2; font-variant-numeric: tabular-nums; }
-.trajectory__split { display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr); overflow: hidden; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-md); background: var(--td-bg-color-container); }
-.trajectory__split--inspector { grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr); }
-.trajectory__table-scroll { height: 100%; min-width: 0; min-height: 0; overflow: auto; border-right: 1px solid var(--td-component-stroke); }
+.trajectory__split { display: flex; flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-md); background: var(--td-bg-color-container); }
+.trajectory__table-scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; border-right: 1px solid var(--td-component-stroke); }
 .trajectory__table { min-width: 640px; width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; font-size: var(--app-text-sm); }
 .trajectory__kind-column { width: 104px; }
 .trajectory__time-column { width: 136px; }
@@ -522,7 +522,7 @@ function duration(record: RunTrajectoryRecord): string {
 .trajectory__summary span { font-size: 12px; }
 .trajectory__activity-row:focus-visible, .trajectory__input-row:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: -2px; }
 .trajectory__tokens { color: var(--td-text-color-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
-.trajectory__inspector { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.trajectory__inspector { flex: 0 0 auto; width: min(42%, 560px); min-width: 320px; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .trajectory__inspector > header { flex: 0 0 auto; padding: 14px 14px 10px; }
 .trajectory__inspector-body { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 14px; }
 .trajectory__inspector-tabs { min-height: 0; }
@@ -558,5 +558,5 @@ function duration(record: RunTrajectoryRecord): string {
 .trajectory__message { margin: 7px 0; padding: 8px; border-radius: var(--app-radius-sm); background: var(--td-bg-color-secondarycontainer); }
 .trajectory pre { overflow: auto; max-height: 36vh; margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.55 var(--app-font-mono); }
 .trajectory__error { color: var(--td-error-color); }
-@media (max-width: 900px) { .trajectory { overflow: auto; } .trajectory__overview { grid-template-columns: repeat(3, minmax(92px, 1fr)); } .trajectory__split--inspector { min-height: 560px; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(240px, 0.8fr) minmax(280px, 1fr); } .trajectory__table-scroll { border-right: 0; border-bottom: 1px solid var(--td-component-stroke); } }
+@media (max-width: 900px) { .trajectory { overflow: auto; } .trajectory__overview { grid-template-columns: repeat(3, minmax(92px, 1fr)); } .trajectory__split--inspector { flex-direction: column; } .trajectory__inspector { width: 100%; min-width: 0; flex: 1 1 auto; border-top: 1px solid var(--td-component-stroke); } .trajectory__table-scroll { flex: 1 1 auto; border-right: 0; border-bottom: 1px solid var(--td-component-stroke); } }
 </style>
