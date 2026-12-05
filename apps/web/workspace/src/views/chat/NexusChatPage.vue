@@ -32,7 +32,7 @@
           @keydown.right.prevent="moveChatTab(1)" @keydown.left.prevent="moveChatTab(-1)">{{ t(tab.label) }}<span v-if="tab.id === 'artifacts' && sessionArtifacts.length">{{ sessionArtifacts.length }}</span></button>
       </nav>
     </div>
-    <div v-if="compact || activeTab === 'conversation'" :id="compact ? undefined : 'chat-panel-conversation'" class="chat_thread" :role="compact ? undefined : 'tabpanel'" :aria-labelledby="compact ? undefined : 'chat-tab-conversation'" :style="{ '--chat-composer-height': `${composerHeight}px`, '--chat-scrollbar-gutter': `${scrollbarGutter}px` }">
+    <div v-show="compact || activeTab === 'conversation'" :id="compact ? undefined : 'chat-panel-conversation'" class="chat_thread" :role="compact ? undefined : 'tabpanel'" :aria-labelledby="compact ? undefined : 'chat-tab-conversation'" :style="{ '--chat-composer-height': `${composerHeight}px`, '--chat-scrollbar-gutter': `${scrollbarGutter}px` }">
       <div ref="scrollContainer" class="chat_scroll_box" @scroll="handleScroll">
         <div class="chat_scroll_content">
           <div class="msg_list" :class="{ 'is-embedded': compact }" data-testid="chat-transcript" aria-live="polite">
@@ -109,10 +109,10 @@
         <ChatQuestionMinimap :scroll-container="scrollContainer" :messages="rows" @jump="jumpToQuestion" />
       </div>
     </div>
-    <section v-else-if="activeTab === 'trajectory'" id="chat-panel-trajectory" class="chat-tab-panel" role="tabpanel" aria-labelledby="chat-tab-trajectory">
+    <section v-if="!compact && activeTab === 'trajectory'" id="chat-panel-trajectory" class="chat-tab-panel" role="tabpanel" aria-labelledby="chat-tab-trajectory">
       <ChatTrajectory :records="trajectoryRecords" :messages="messages" :loading="trajectoryLoading" :error="trajectoryError" @retry="loadSessionTrajectory(activeSessionId)" />
     </section>
-    <section v-else id="chat-panel-artifacts" class="chat-tab-panel chat-artifacts-panel" role="tabpanel" aria-labelledby="chat-tab-artifacts">
+    <section v-else-if="!compact && activeTab === 'artifacts'" id="chat-panel-artifacts" class="chat-tab-panel chat-artifacts-panel" role="tabpanel" aria-labelledby="chat-tab-artifacts">
       <NexusArtifactPanel :key="`${tenantId}:${authStore.user?.id}:${activeSessionId}`"
         :items="sessionArtifacts" :loading="artifactsLoading" :error="artifactsError"
         @retry="loadArtifacts(activeSessionId)" />
@@ -620,6 +620,7 @@ provideNexusChatActions({
 // ---- scrolling (WeKnora index.vue) ------------------------------------------------------------
 
 function scrollToBottom(smooth = false) {
+  if (!props.compact && activeTab.value !== 'conversation') return
   const el = scrollContainer.value
   if (!el) return
   el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
@@ -627,6 +628,7 @@ function scrollToBottom(smooth = false) {
 }
 
 function handleScroll() {
+  if (!props.compact && activeTab.value !== 'conversation') return
   const el = scrollContainer.value
   if (!el) return
   userHasScrolledUp.value = el.scrollHeight - el.scrollTop - el.clientHeight > SCROLL_BOTTOM_THRESHOLD
@@ -645,6 +647,7 @@ function jumpToQuestion(id: string) {
 /** The composer floats over the thread (WeKnora); its height pads the scroll content. */
 let composerObserver: ResizeObserver | null = null
 function measureLayout() {
+  if (!props.compact && activeTab.value !== 'conversation') return
   composerHeight.value = composerElement.value?.offsetHeight ?? 0
   const el = scrollContainer.value
   scrollbarGutter.value = el ? el.offsetWidth - el.clientWidth : 0
@@ -655,6 +658,17 @@ watch(composerElement, (el, previous) => {
   composerObserver ??= new ResizeObserver(measureLayout)
   composerObserver.observe(el)
   measureLayout()
+})
+
+// v-show keeps the same scroller. Hidden layout reports zeros, so never use it to update the
+// read position. On return, recompute follow mode before any newly streamed content can follow.
+watch(activeTab, async (tab) => {
+  if (props.compact || tab !== 'conversation' || loading.value) return
+  userHasScrolledUp.value = true
+  await nextTick()
+  if (activeTab.value !== 'conversation') return
+  measureLayout()
+  handleScroll()
 })
 
 // Follow new content unless the user scrolled up to read (WeKnora).

@@ -121,3 +121,10 @@
 - 前端 Native 状态、trajectoryCompaction 与 trajectoryLocales：16 passed。两个真实 Vue 浏览器专项：2 passed，验证工具/模型/历史聊天阶段切换、回放/取消、轨迹阶段与无额外模型消耗说明、弃用摘要的接受预算、父子请求和统计、窄屏/键盘/减少动画。
 - 专项 vue-tsc（ChatTrajectory.vue、ContextCompactionStatus.vue 与 nativeRunState.ts 依赖闭包）通过；临时配置已删除。`git diff --check` 通过。未重复完整生产构建和无关回归，原变更的未完成整页验收项保留，不提前归档。
 - 旧 model_context_exceeded 无法追溯具体拒绝分支，文案标为旧原因未细分；新记录区分未缩小/超过接受预算/输出过长/保护区已满，模型调用由 model_called 和独立摘要请求共同证明。
+
+## 2026-12-05 页签返回时保留聊天位置
+
+- 局部缺陷修复：原 v-if 卸载聊天线程导致 scrollTop 丢失；改用 v-show，轨迹/产物改为独立条件挂载。隐藏时屏蔽 scrollToBottom/handleScroll/measureLayout，返回已加载聊天时先暂停跟随、DOM 更新后重算，避免后台新内容把用户拉到最新消息；loading 时不干预新会话加载。
+- 参考 WeKnora chat/index.vue 的 v-show 子页签与原滚动跟随逻辑，沿用当前布局与控件，无新增设计系统。
+- 定向 Chromium 验证：SFC 完整模板编译无错误；提取生产文件的三个滚动函数和 activeTab watcher，在真实 Vue v-show 容器上运行。验证中段720px离开/返回、产物切换480px、隐藏期间布局/自动滚动回调、原底部2400px在后台增长后仍保持位置、同一DOM节点和无 pageerror，通过。该检查是滚动行为专项，不等同于完整聊天页/真实后端 E2E。
+- 未运行全量测试、完整构建或新增镜像单元测试：影响限于本地页面生命周期与滚动，按仓库低风险修复规则选择专项浏览器检查；`git diff --check` 通过。临时浏览器脚本已移出工作区。

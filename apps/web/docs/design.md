@@ -386,3 +386,5 @@ IM 新建平台按个人（微信、QQ、Telegram）与企业（企业微信、�
 运行中发送的文字通过既有 steer 接口进入当前 Run，原子消费为独立用户消息，在完整工具批次后的轮边界交给模型继续执行。参考本地 Hermes `agent/agent_runtime_helpers.py::apply_pending_steer_to_tool_results`、`agent/turn_iteration_prep.py::_inject_steer_after_newest_tool_result` 与 `agent/prompt_builder.py::steer_user_row` 的 steer 机制；Hermes 另有 interrupt / queue 模式，本页延续当前 steer 交互。Nexus 使用既有 `user_steer` 来源和授权/幂等契约，无需改写工具结果或新增执行。
 
 `nexusChatTranscript.ts` 保留各条用户消息，但同 Run 的消息只聚合为一个助手回答，放在最后一条补充输入之后，只绑定一份完整事件流。尚未持久化的补充消息同样位于当前 Run 回答之前；重新加载历史也遵循该规则。无事件时聚合正文和引用；不同 Run 的回答不会按文本合并。
+
+对话页签使用 v-show 保留聊天滚动容器和消息子组件；轨迹、产物面板独立按当前页签挂载。离开对话后禁止自动滚动、读取隐藏布局或改写阅读跟随状态；返回已加载的对话后重新测量布局和距底部距离，让后台新增内容不会把原阅读位置跳到最新消息。新会话加载时不套用该返回逻辑，沿用原会话加载/滚动流程。此布局保留方式参考 WeKnora chat/index.vue 的 v-show 子页签。
