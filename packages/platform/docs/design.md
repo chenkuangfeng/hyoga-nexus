@@ -195,3 +195,5 @@ IM 五平台个人绑定与统一会话见 [IM 渠道说明](im-channels.md)。
 `context.compaction.started` 与 `context.compaction.finished` 作为普通持久 RunEvent 使用已有授权、sequence 和 SSE 续读机制；operation_id 对应压缩轨迹 id（没有轨迹端口的独立 runtime 使用 UUID）。事件不携带历史正文，不改变 Run 状态或摘要用量。
 
 上下文整理的 JSON 快照/事件新增 phase、model_called 与摘要接受诊断；phase 变更通过同一 Run 的持久事件回放。数据仍使用现有 JSON 与 purpose，不增加表或迁移，不改变调用记录原文和读权限；有效返回但未被采用的摘要请求保存 accepted=false 和 discard_reason，实际用量保持独立累计。
+
+IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链路中处理。RunInputService 的 respond_in_work 与 SqlAlchemyRunInputWork 支持显式调用方事务，渠道可将输入消费、Inbox 去重与回复上下文原子提交，Web 原有自持事务接口保持不变。以 channel.input_prompted 事件区分连续问题，不新增迁移；细节与边界见 [IM 渠道说明](im-channels.md#im-内回答-ask_user)。

@@ -12,7 +12,7 @@ from .configuration import (
     AuthorizedMember, BoundResource, PublishedAgent, PublishedModel, SubmissionSession,
 )
 from .domain import Delivery, PendingInput, Run
-from .ports import OutboxRepository, RunRepository, RunUnitOfWork, TenantAccess
+from .ports import OutboxRepository, RunRepository, RunUnitOfWork, TenantAccess, RunEventRepository
 
 
 class RunWriteRepository(RunRepository, Protocol):
@@ -81,6 +81,17 @@ class RunAdmissionRepository(Protocol):
 
     def enqueue(self, session_id: UUID, run_id: UUID, at: datetime) -> int: ...
     def blocked(self, session_id: UUID) -> bool: ...
+
+
+class RunInputWork(Protocol):
+    """Adapters bound to one already-owned transaction; no commit/begin capability is required."""
+    runs: RunWriteRepository
+    access: SubmissionAccess
+    outbox: RunQueueRepository
+    messages: RunMessageRepository
+    inputs: RunInputRepository
+    events: RunEventRepository
+    audit: RunAuditRepository
 
 
 class RunCommandUnitOfWork(RunUnitOfWork, Protocol):

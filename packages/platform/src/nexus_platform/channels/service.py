@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update, or_
+from sqlalchemy import select, update, or_, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -377,7 +377,8 @@ NEW_SESSION_COMMANDS = frozenset({'/new', '/clear', '新建会话'})
 SESSION_DAY_ZONE = ZoneInfo('Asia/Shanghai')
 SESSION_HELP = ('发送 /new、/clear 或“新建会话”可新建并切换会话，历史记录保留。'
                 '每天北京时间跨日后，下一条消息自动进入新会话；'
-                '有任务未完成或回复未送达时延后。发送 /help 查看此说明。')
+                '有任务未完成或回复未送达时延后。收到问题时可回复选项编号、选项文字或其他答案；'
+                '也可使用 /answer 问题码 答案。执行审批仍请到工作台处理。发送 /help 查看此说明。')
 
 
 def _daily_session_due(db: Session, binding: ChannelSessionBindingRecord) -> bool:
@@ -475,6 +476,18 @@ def process_inbound(db: Session, channel_id: UUID, *, sender: str, conversation:
         previous = db.scalar(select(RunRecord).where(
             RunRecord.tenant_id == tenant_id, RunRecord.principal_id == user_id,
             RunRecord.idempotency_key == key)) if not reset else None
+        if not reset and previous is None:
+            from .questions import answer_pending
+            result = answer_pending(db, channel=row, binding=binding, user_id=user_id,
+                sender=sender, principal=principal, text=text, key=key, reply_context=reply_context)
+            if result is not None:
+                resumed, hint = result
+                inbox.processed, inbox.payload_ciphertext, inbox.processing_until = True, None, None
+                return Inbound('input_received' if resumed else 'input_invalid', run_id=resumed,
+                    reply='已收到你的回答，正在继续处理…' if resumed else hint)
+            if text.casefold().startswith('/answer'):
+                inbox.processed, inbox.payload_ciphertext, inbox.processing_until = True, None, None
+                return Inbound('input_invalid', reply='当前会话没有可回答的问题，问题码可能已失效。')
         if previous is not None:
             session_id = previous.session_id
         else:
@@ -522,9 +535,15 @@ class Reply:
     message_sequence: int = 1
     status: str = 'completed'
     remote_message_id: str | None = None
+    stream_key: str = ''
 
 
 def reply_text(db: Session, run: RunRecord, workspace_url: str = '') -> str:
+    if run.status == 'waiting_input':
+        from .questions import current_request, prompt_text
+        request = current_request(db, run.id)
+        if request is not None:
+            return prompt_text(request, run.session_id, workspace_url, limit=REPLY_LIMIT)[0]
     if run.status in ('waiting_approval', 'waiting_input'):
         return f'这一步需要你确认，请到工作台处理：{workspace_url}/platform/chat/{run.session_id}'.strip()
     if run.status != 'completed':
@@ -560,18 +579,20 @@ def delivery_authorized(db: Session, run: RunRecord, channel: AgentChannelRecord
 def pending_replies(db: Session, *, limit: int = 20, workspace_url: str = '',
                     kinds: tuple[str, ...] = tuple(kind for kind in KINDS if kind != 'wecom_bot'),
                     channel_id: UUID | None = None) -> list[Reply]:
-    """Replies owed for Runs that have stopped (finished, or waiting for the member in the workspace)."""
+    """Replies owed for completed Runs, IM questions, workspace approvals or supported streams."""
+    from .questions import unnotified_input, current_request, prompt_text, record_prompt
     rows = db.execute(select(ChannelDeliveryRecord, RunRecord, AgentChannelRecord)
                       .join(RunRecord, RunRecord.id == ChannelDeliveryRecord.run_id)
                       .join(AgentChannelRecord, AgentChannelRecord.id == ChannelDeliveryRecord.channel_id)
                       .where(or_(ChannelDeliveryRecord.status == 'pending',
                                  (ChannelDeliveryRecord.status == 'sent') &
                                  (ChannelDeliveryRecord.last_notified_status.in_(('waiting_input', 'waiting_approval', 'running'))) &
-                                 or_(ChannelDeliveryRecord.last_notified_status != RunRecord.status, RunRecord.status == 'running')),
+                                 or_(ChannelDeliveryRecord.last_notified_status != RunRecord.status, RunRecord.status == 'running',
+                                     (RunRecord.status == 'waiting_input') & unnotified_input())),
                              or_(RunRecord.status.in_(STOPPED), (RunRecord.status == 'running') & (AgentChannelRecord.output_mode == 'stream')),
                              AgentChannelRecord.kind.in_(kinds),
                              *([AgentChannelRecord.id == channel_id] if channel_id else []))
-                      .order_by(ChannelDeliveryRecord.created_at).limit(limit)).all()
+                      .order_by(ChannelDeliveryRecord.created_at).limit(limit).with_for_update(of=RunRecord, skip_locked=True)).all()
     replies = []
     for delivery, run, channel in rows:
         if not delivery_authorized(db, run, channel, delivery.recipient):
@@ -594,15 +615,29 @@ def pending_replies(db: Session, *, limit: int = 20, workspace_url: str = '',
                 continue
             text = text.encode()[:REPLY_LIMIT].decode('utf-8', 'ignore')
             streamed_sequence = events[-1].sequence
-        message_sequence = (delivery.message_sequence or 0) + (delivery.last_notified_status != run.status or streamed_sequence != (delivery.streamed_sequence or 0))
+        remote_message_id = delivery.remote_message_id
+        if delivery.last_notified_status == 'waiting_input' and run.status not in ('waiting_input', 'waiting_approval'):
+            # The question ended the previous stream/card. A Web or IM answer opens a new segment.
+            remote_message_id = None
+        request = current_request(db, run.id) if run.status == 'waiting_input' else None
+        message_sequence = (delivery.message_sequence or 0) + (delivery.last_notified_status != run.status
+            or streamed_sequence != (delivery.streamed_sequence or 0) or request is not None)
         claimed = db.execute(update(ChannelDeliveryRecord).where(
             ChannelDeliveryRecord.run_id == run.id, ChannelDeliveryRecord.status == delivery.status,
             *([ChannelDeliveryRecord.last_notified_status == delivery.last_notified_status] if delivery.status == 'sent' else [])).values(
-                status='sending', streamed_sequence=streamed_sequence, message_sequence=message_sequence, last_notified_status=run.status, lease_until=utc_now() + timedelta(seconds=60)))
+                status='sending', remote_message_id=remote_message_id, streamed_sequence=streamed_sequence, message_sequence=message_sequence, last_notified_status=run.status, lease_until=utc_now() + timedelta(seconds=60)))
         if claimed.rowcount:
+            if request is not None:
+                record_prompt(db, run, channel.id,
+                    answerable=prompt_text(request, run.session_id, workspace_url, limit=REPLY_LIMIT)[1])
+            from uuid import uuid5
+            from nexus_platform.persistence.models import InputRequestRecord
+            answered = db.scalar(select(func.count()).select_from(InputRequestRecord).where(
+                InputRequestRecord.run_id == run.id, InputRequestRecord.responded_at.is_not(None)))
+            stream_key = str(uuid5(run.id, f'input-segment:{answered}')) if answered else str(run.id)
             replies.append(Reply(delivery.run_id, channel.id, channel.kind, delivery.recipient,
                                  (_open(channel.id, delivery.reply_context[7:]) if delivery.reply_context and delivery.reply_context.startswith('sealed:')
-                                  else delivery.reply_context), text, message_sequence, run.status, delivery.remote_message_id))
+                                  else delivery.reply_context), text, message_sequence, run.status, remote_message_id, stream_key))
     return replies
 
 

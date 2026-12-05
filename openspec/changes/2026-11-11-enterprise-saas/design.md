@@ -661,3 +661,11 @@ E4 共享入口补充：企微智能机器人、钉钉、飞书和 QQ 可由企�
 ## 账号绑定呈现
 
 沿用固定版 WeKnora `frontend/src/components/IMChannelPanel.vue` 的平台图标、渠道卡片与 TDesign 控件；Nexus 特有的本人账号认领以独立 IMAccountBindingDialog 展示，父组件继续组织 API。卡片信息和绑定操作分行，弹窗按机器人身份、绑定码、有效期、两步操作排列；说明使用普通文字。复制复用 clipboard 工具，反馈在弹窗内显示；到期时间按用户语言格式化。请求期间显示加载状态并防止重复领取，账号/租户切换后丢弃旧响应。新增文案覆盖六语言，窄屏不溢出，不更改服务端绑定语义。
+
+## IM ask_user 文本交互（2026-12-05）
+
+参照 Hermes tools/clarify_gateway.py 的编号/选项文本解析与开放式回复、WeKnora internal/im 的统一渠道收发；Nexus 使用已有持久 InputRequest 和 queued/waiting_input 恢复，而不是进程内 waiter。公共 channels/questions.py 负责文本提示、答案归一、已投递问题绑定；所有适配器仍调用统一 process_inbound/pending_replies。提示包含短问题码，可用 /answer <问题码> <答案> 拒绝过期回答；普通文本只回答当前已投递的未消费问题。数值越界不消费；自由文本为自定义答案。完整问题/选项超出渠道1800字节上限时回退工作台，不截断选项再猜测。
+
+使用既有 channel.input_prompted 持久 RunEvent 保存已准备投递的 InputRequest id 和 channel id/是否可文本回答；发送状态仍由原 channel_deliveries 账本管理，不新增迁移。SQL 以未通知的当前 InputRequest 判断连续问题，即使 Run 又回到相同 waiting_input 状态也再次投递。入站在渠道锁和同一事务内复核成员/智能体/会话映射/收件人、锁原 Run，调用 RunInputService 共享的事务内消费策略，原子写入答案、事件、执行 Outbox、Inbox 已消费以及最新回复上下文。Web 与 IM 并发只消费一次；取消、换会话或其他成员不可回答。身份和 channel 撤权仍沿用既有拒绝规则，审批不接受文本代办。
+
+流式渠道在 waiting_input 时结束当前消息，不保持生成中；用户或 Web 回答后清除旧远端卡片 id，让后续回复新建消息。企微原生流的 stream_key 由已消费 InputRequest 数量派生：同一回复阶段稳定，跨问题回答后变化，避免将新回复追加到已终结流；钉钉等待问题的卡片发送 isFinalize=true。普通 IM 收到有效答案后立即回「已收到你的回答，正在继续处理…」，最终结果仍走持久投递账本。

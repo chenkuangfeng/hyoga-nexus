@@ -23,3 +23,21 @@ class SqlAlchemyRunInputRepository:
     def consume(self, request_id: UUID, response: str, key: str, at: datetime) -> None:
         row = self._requests[request_id]
         row.response, row.response_key, row.responded_at = response, key, at
+
+
+class SqlAlchemyRunInputWork:
+    """Bind the input command's adapters to an explicit, already active caller transaction."""
+    def __init__(self, session: Session):
+        if not session.in_transaction():
+            raise RuntimeError('Input response requires an active transaction')
+        from .repository import SqlAlchemyRunRepository, SqlAlchemyRunEventRepository, SqlAlchemyOutboxRepository
+        from .submission_access import SqlAlchemySubmissionAccess
+        from .message_repository import SqlAlchemyRunMessageRepository
+        from .audit_repository import SqlAlchemyRunAuditRepository
+        self.runs = SqlAlchemyRunRepository(session)
+        self.events = SqlAlchemyRunEventRepository(session)
+        self.outbox = SqlAlchemyOutboxRepository(session)
+        self.access = SqlAlchemySubmissionAccess(session)
+        self.messages = SqlAlchemyRunMessageRepository(session)
+        self.inputs = SqlAlchemyRunInputRepository(session)
+        self.audit = SqlAlchemyRunAuditRepository(session)

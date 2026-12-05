@@ -15,3 +15,5 @@
 - `wecom/client.py`：企业微信自建应用 API。
 
 文档：[需求](docs/requirements.md)、[设计](docs/design.md)、[平台配置与使用](docs/setup.md)。
+
+询问用户（ask_user）在所有已接入文字私聊渠道使用编号文本回退，可直接回复编号、选项文字或自定义答案；连续问题与执行恢复由平台持久化处理，执行审批仍在工作台完成。操作示例见 [接入说明](docs/setup.md#在-im-内回答智能体问题)。

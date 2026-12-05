@@ -39,7 +39,7 @@ def _wecom_api():
     return _WECOM
 
 
-def _send(factory, reply, *, wecom=None, ilink=None) -> None:
+def _send(factory, reply, *, wecom=None, ilink=None) -> str | None:
     from nexus_platform.channels import service
     from nexus_platform.persistence.models import AgentChannelRecord, RunRecord
     with factory() as db, db.begin():
@@ -60,7 +60,7 @@ def _send(factory, reply, *, wecom=None, ilink=None) -> None:
         from uuid import uuid5
         if reply.status == 'running' or reply.remote_message_id:
             return asyncio.run(Bot(reply.kind, credentials).send_update(reply.recipient, reply.text, reply.reply_context or '',
-                remote_id=reply.remote_message_id, delivery_id=uuid5(reply.run_id, str(reply.message_sequence)).hex, finish=reply.status in ('completed', 'failed', 'cancelled', 'interrupted')))
+                remote_id=reply.remote_message_id, delivery_id=uuid5(reply.run_id, str(reply.message_sequence)).hex, finish=reply.status not in ('running', 'waiting_approval')))
         asyncio.run(Bot(reply.kind, credentials).send_text(reply.recipient, reply.text, reply.reply_context or '',
                                                         delivery_id=uuid5(reply.run_id, str(reply.message_sequence)).hex,
                                                         message_sequence=reply.message_sequence))
@@ -257,7 +257,7 @@ async def _bot_channel(factory, channel_id, owner: str, stopped: threading.Event
                 for reply in replies:
                     try:
                         await bot.send_text(reply.recipient, reply.text, reply.reply_context or '',
-                                            delivery_id=str(reply.run_id), finish=reply.status not in ('running', 'waiting_input', 'waiting_approval'))
+                                            delivery_id=reply.stream_key or str(reply.run_id), finish=reply.status not in ('running', 'waiting_approval'))
                     except Exception:
                         await asyncio.to_thread(_sync, factory, service.mark_delivery, reply.run_id,
                                                 sent=False, error='platform_result_unknown')

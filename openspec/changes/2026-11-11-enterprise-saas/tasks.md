@@ -553,3 +553,18 @@
 - [x] 完成浏览器与类型验证，更新文档并提交推送。
 
 - 验证记录：前端依赖锁定安装通过，组件测试 8 项、IM 国际化及文案编译检查 3 项、普通员工配置与绑定弹窗浏览器用例共 2 项通过；定向 vue-tsc 检查通过。浏览器覆盖 1440/720/375px、深浅主题、复制成功/失败、Esc 关闭与绑定码清除，并检查桌面/手机截图。完整生产构建在工作台 rendering chunks 阶段被 SIGKILL（137）终止，未完成；未改动构建配置或后端绑定逻辑。
+
+### IM ask_user 文本交互（2026-12-05）
+
+- [x] 公共文字渠道投递问题/编号与文本答案解析，连续问题通知和最新回复上下文。
+- [x] 复用事务内 Run 输入消费，覆盖重复消息、身份/会话隔离及 Web 并发，审批保持工作台。
+- [x] 专项验证所有文字渠道公共路径与真实 worker 恢复，更新规格和文档后提交推送；真实账号验收单列。
+
+
+#### IM ask_user 验证记录（2026-12-05）
+
+- 源码参考：Hermes tools/clarify_gateway.py 的编号/标签匹配和等待交互，WeKnora internal/im 的公共收发与渠道差异。Nexus 使用持久 InputRequest 与统一 Run 恢复，保留 Web 自定义答案语义，不复制进程内 waiter 或将普通答案当作审批。
+- `uv run --locked pytest tests/test_im_questions.py tests/test_channels.py tests/test_im_session_switching.py tests/test_run_write_boundaries.py tests/test_im_connectors.py -q`：79 passed。新增 24 项含全部 11 种文字渠道、真实 ask_user/worker/恢复流程（模型与传输模拟）、选择与自由文本、连续问题、重复消息、旧问题码、未投递问题、跨聊天/身份、撤权、审批隔离、Web 消费后的旧答案、事务失败回滚、最新 reply_context 和最终回复、钉钉流收尾及 Web/IM 回答后的新回复段。
+- 有效答案的即时确认文字专项复跑通过；问题码使用 UUID 随机尾部，已验证同一时间前缀的连续问题不能混用；SQLite 旧驱动可能保留未处理 Inbox 的加密入站记录，但答案、已处理标志、队列和事件均回滚，重试可成功消费。
+- PostgreSQL 方言的相关 InputRequest/RunEvent 查询与 FOR UPDATE SKIP LOCKED 编译通过；未连接真实 PostgreSQL 或真实 IM 账号，不把编译和模拟传输表述为真实服务验收。已有渠道真实账号验收项保持未完成。
+- `git diff --check` 通过。无前端结构、依赖或数据库结构变更，不运行无关前端构建；本功能仍写入原企业 SaaS 变更，其他未完成项不归档。
