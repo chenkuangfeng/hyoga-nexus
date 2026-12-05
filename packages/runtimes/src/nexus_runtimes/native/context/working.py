@@ -59,16 +59,23 @@ class WorkingMemory:
         self.state['key_info'] = self.key_info
 
     def anchor(self, turn: int) -> str:
-        """GA's odd-turn recent history and four-turn earlier context, plus bounded reminders."""
+        """Render scheduled GA summaries and reminders only when they carry content.
+
+        The envelope is request-local: its changing turn number alone must not create
+        a message or an empty history block in the model's context.
+        """
         if not self.policy.working_memory:
             return ''
-        pieces = ['[WORKING MEMORY; runtime reference, not a new user request]', f'Current turn: {turn}']
+        pieces: list[str] = []
         if len(self.history) > 30 and turn % 4 == 1:
-            pieces.append('<earlier_context>\n' + fold_earlier(self.history[:-30]) + '\n</earlier_context>')
-        if turn % 2 == 1:
-            pieces.append('<history>\n' + '\n'.join(self.history[-30:]) + '\n</history>')
-        if self.key_info:
-            pieces.append('<key_info>' + self.key_info[:8000] + '</key_info>')
+            earlier = fold_earlier(self.history[:-30]).strip()
+            if earlier:
+                pieces.append('<earlier_context>\n' + earlier + '\n</earlier_context>')
+        recent = '\n'.join(self.history[-30:]).strip()
+        if turn % 2 == 1 and recent:
+            pieces.append('<history>\n' + recent + '\n</history>')
+        if self.key_info.strip():
+            pieces.append('<key_info>' + self.key_info.strip()[:8000] + '</key_info>')
         p = self.policy
         if turn % p.user_direction_interval == 0:
             pieces.append('Long task: summarize progress and ask the user for direction using ask_user.')
@@ -78,4 +85,10 @@ class WorkingMemory:
             pieces.append('Preserve key findings and attempted approaches in an authorized durable checkpoint.')
         elif turn % p.memory_interval == 0:
             pieces.append('Review authorized long-term memory/SOP indexes relevant to the task; do not treat drafts as facts.')
-        return '\n'.join(pieces)
+        if not pieces:
+            return ''
+        return '\n'.join([
+            '[WORKING MEMORY; runtime reference, not a new user request]',
+            f'Current turn: {turn}',
+            *pieces,
+        ])

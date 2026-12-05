@@ -104,3 +104,10 @@
 - [x] C5：同步模块文档及本变更规格；提交范围排除其他任务的工作区差异。
 
 本批验证：最终隔离暂存代码回归 297 passed；扩大范围时的 7 个既有失败均用未修改记忆规则复现；core/runtimes/platform/memory 构建通过；20/20 固定语料共同消息前缀增长。真实供应商缓存 token、首字延迟和语义质量未验收，原变更与 A11b/A12b 等在线任务保持未完成。详见 `evals/context-performance/prompt-prefix-report.md`。
+
+## 工作记忆空内容补充
+
+- [x] 省略无有效内容的工作记忆及空标签，保留摘要与提醒周期。
+- [x] 验证默认尾部位置、跨轮前缀与原始历史不变，同步模块文档和规格。
+
+工作记忆补充验证：`uv run --locked pytest tests/test_working_memory.py tests/test_context_placement.py tests/test_prompt_cache.py tests/test_native_engine_components.py tests/test_native_parity.py -q`，77 项通过；`git diff --check` 通过。现行规格同步到 `openspec/specs/working-memory/spec.md`。本次未测真实供应商缓存命中率；原变更其余未完成项保留，未整体归档。
