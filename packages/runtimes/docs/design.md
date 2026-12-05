@@ -48,7 +48,11 @@ Chat Completions 将已有模型版本的空字符串思考强度视为使用服
 
 模型调用前按消息、工具参数、工具定义估算输入 token：文本约每三个 UTF-8 字节计一个 token，另计消息/调用 framing；供应商返回 usage 后以实际计数累计。`ExecutionBudget.max_tokens=0`（默认）表示不限制 Run 累计 Token；正值仍可作为显式成本上限。模型档案的 `context_window_k` 和智能体可选的 `context_window_k` 均以 K tokens 表示；运行准备时按较小值解析为 `max_context_tokens`（模型缺省 200K），Native 压缩和请求拟合共用该 token 上限。每次模型调用继续受 `max_output_tokens` 和最大回合、活跃时长、错误数及模型请求次数限制。
 
-上下文摘要保存在平台的追加式 `context_summaries` 链中，包含来源 Run 和覆盖到的会话消息序号。新 Run 重新校验历史授权后复用最新有效摘要，并追加覆盖边界之后可见的非工具消息；原始 Session 消息和 Run 工具追踪不删除。模型调用 `update_working_checkpoint` 时，工作检查点同时作为会话摘要写入该链，切点推进到当前 Run 最新已保存消息；同一 Run 下一次模型请求立即使用检查点摘要并保留当前完整工具交换，新 Run 继续复用检查点并跳过其覆盖的旧消息。摘要链通过 Session 行锁串行推进，拒绝不前移的检查点。上下文视图超出单次输入预算时压缩较早轮次，保留系统指令、当前用户请求和最近完整工具交换。供应商仍报告上下文溢出时，额外强制压缩到更低目标，按 Token 预算裁剪旧工具结果，再拟合并重试一次；第二次溢出或无安全压缩空间则返回 `model_context_exceeded`。工具结果只在模型视图里裁剪，持久化执行记录保持完整并可通过受限句柄读取长输出。显式 Run 累计预算耗尽仍返回 `budget_exhausted`。字符预算是估算边界，不等价于任意供应商的真实 Context Window。
+上下文摘要保存在平台的追加式 `context_summaries` 链中，包含来源 Run 和覆盖到的会话消息序号。按本地 Hermes `agent/context_compressor.py::_scan_window_handoffs/_generate_summary/_assemble_compressed` 与 `agent/conversation_compression.py` 的持久 handoff 流程续接：新 Run 重新校验历史授权后加载最新有效摘要及切点后的完整消息，保留近期成对的工具调用与结果；历史工具仅作为模型上下文，不重新执行。再次摘要显式传入 PREVIOUS SUMMARY 和 NEW TURNS，以 Hermes 的任务快照、目标、约束、完成动作、活动状态、阻塞、关键决定、错误修复、已解答问题、相关文件、关键上下文章节累积更新仍相关信息。摘要输出命中 length/max_tokens/max_output_tokens/incomplete 或超过含信封的 summary_max_chars 时不推进摘要链，避免把半截文本作为历史唯一来源。摘要链通过 Session 行锁串行推进，拒绝不前移的摘要；原始 Session 消息和工具追踪不删除。
+
+`update_working_checkpoint` 只保存局部任务笔记，下一请求以 `session:checkpoint` 尾部参考资料替换旧检查点，保留已有会话、摘要与完整工具交换，不推进摘要切点。读取旧版 `[Session checkpoint;` 摘要时忽略其切点，从仍留库的原始授权消息重建。Nexus 的租户、来源权限与追加式存储边界保持不变，使用摘要链表达 Hermes 活动续接上下文，不复制 Hermes 的单用户会话轮转实现。
+
+上下文视图超出单次输入预算时压缩较早轮次，保留系统指令、当前用户请求和最近完整工具交换。供应商仍报告上下文溢出时，额外强制压缩到更低目标，按 Token 预算裁剪旧工具结果，再拟合并重试一次；第二次溢出或无安全压缩空间则返回 `model_context_exceeded`。工具结果只在模型视图里裁剪，持久化执行记录保持完整并可通过受限句柄读取长输出。显式 Run 累计预算耗尽仍返回 `budget_exhausted`。字符预算是估算边界，不等价于任意供应商的真实 Context Window。
 
 ## 请求装配与提供方
 
@@ -90,7 +94,7 @@ Native 的预算抛出点携带受控诊断：`max_seconds` 为总活跃时间�
 
 Native 适配边界：文本 Token 估算仍用 Nexus 保守 UTF-8 估算，实际计费用量取供应商 usage；当前 ModelMessage 没有图片/思考 sidecar，不复制无对应数据的清理通道；也没有 Hermes display_kind，故仅在未读检测中越过紧邻工具批次后的用户纠正/参考块（它们并非助手响应），不改其用户边界或角色。Native 歧义/孤立 call id 不猜配，原始参数、调用消息、source_id、持久原文不变。渐进 tool_call 只为 formatter 解包，load_skill 映射 Hermes skill_view 的元数据/重载保护；外置结果保留最多三个合法 artifact UUID 与真实 read_tool_output 提示，不杜撰 session_search。未加载的特有工具使用 Hermes 通用摘要，失败/拒绝操作保留原结果状态，不会被描述成成功。
 
-旧 tool_result_window_rounds 仅作为 NativePolicy 的兼容构造输入接收，不参与运行行为或序列化，设置读取时过滤。新 Run 继续使用授权摘要和既有非工具历史装配，不额外回放旧知识库工具记录。轨迹快照反映实际发送视图，工具执行及授权仍每次经过原网关，不使用整理作为执行缓存。
+旧 tool_result_window_rounds 仅作为 NativePolicy 的兼容构造输入接收，不参与运行行为或序列化，设置读取时过滤。新 Run 使用授权摘要和切点后的完整消息，保留尚未被摘要覆盖的近期知识库工具交换；旧记录只作上下文、不重新执行。轨迹快照反映实际发送视图，工具执行及授权仍每次经过原网关，不使用整理作为执行缓存。
 
 SenseNova 官方 token.sensenova.cn 的 Chat Completions 请求按官方 API_CN.md 使用 max_tokens 传递输出预算；其他 Chat 端点继续使用 max_completion_tokens。仅精确匹配端点主机，不根据模型名选择协议，不同时发送两个字段；模型连接测试与正式请求共用此适配逻辑。该兼容映射不等同于真实连接验收，模型选项与上游拒绝原因仍需实际响应确认。
 

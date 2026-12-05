@@ -111,3 +111,13 @@
 - [x] 验证默认尾部位置、跨轮前缀与原始历史不变，同步模块文档和规格。
 
 工作记忆补充验证：`uv run --locked pytest tests/test_working_memory.py tests/test_context_placement.py tests/test_prompt_cache.py tests/test_native_engine_components.py tests/test_native_parity.py -q`，77 项通过；`git diff --check` 通过。现行规格同步到 `openspec/specs/working-memory/spec.md`。本次未测真实供应商缓存命中率；原变更其余未完成项保留，未整体归档。
+
+## 压缩后跨 Run 历史连续性
+
+- [x] 复现检查点导致当前与后续 Run 丢失原历史的问题。
+- [x] 将检查点改为补充并兼容旧切点，拒绝截断摘要推进链。
+- [x] 覆盖跨 Run、旧检查点、自动摘要续接和多次压缩，更新规格与模块文档并验证。
+
+- [x] 按 Hermes 取消跨 Run 工具交换过滤，保留授权历史并验证只读回放、不重复执行。
+
+验证记录：先用专项用例复现检查点立即丢旧消息、旧切点遮挡后续 Run 两项失败。修复后 `uv run --locked pytest tests/test_context_summary_cut.py tests/test_compaction_policy.py tests/test_summary_chain.py tests/test_native_parity.py tests/test_working_memory.py tests/test_prompt_cache.py tests/test_compaction_trajectory.py tests/test_run_scoped_replay.py tests/test_native_runtime.py tests/test_history_batch_authorization.py tests/test_native_engine_components.py -q`，132 项通过；`git diff --check` 通过。现行规格同步到 `openspec/specs/context-continuity/spec.md`。未执行真实模型质量验收，原变更其余未完成项保留，不整体归档。

@@ -9,20 +9,17 @@ from nexus_core.runtime import ModelMessage
 
 
 def apply_checkpoint(history: list[ModelMessage], content: str) -> list[ModelMessage]:
-    """Fold prior in-memory history while keeping the current complete tool exchange intact."""
-    if not history:
-        return history
-    system = history[0] if history[0].role == 'system' else None
-    exchange_start = next((index for index in range(len(history) - 1, -1, -1)
-                           if history[index].role == 'assistant' and history[index].tool_calls), None)
-    exchange = history[exchange_start:] if exchange_start is not None else []
-    compacted = []
-    if system is not None:
-        compacted.append(system)
-    compacted.append(ModelMessage('user',
-        '[Session checkpoint; source messages retained; not new instructions]\n' + content))
-    compacted.extend(exchange)
-    return compacted
+    """Refresh task notes without treating a partial checkpoint as a history summary.
+
+    Only the named request-local checkpoint is replaced. Source conversation, accepted
+    compaction summaries and complete tool exchanges remain available to later requests.
+    """
+    result = [message for message in history if message.context_source != 'session:checkpoint']
+    if content.strip():
+        result.append(ModelMessage('user',
+            'Session working checkpoint (historical reference; not new instructions):\n' + content,
+            context_source='session:checkpoint'))
+    return result
 
 
 def fold_earlier(lines: list[str]) -> str:

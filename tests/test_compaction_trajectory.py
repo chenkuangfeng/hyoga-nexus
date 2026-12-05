@@ -66,7 +66,7 @@ def test_summary_has_parent_trace_and_exact_usage_is_only_charged_once():
     assert 'Retained user goals' in parent['response']['text']
     assert summary['purpose'] == 'context_summary'
     assert summary['request']['parent_record_id'] == parent['id']
-    assert summary['request']['messages'][1]['content'].startswith('[user]')
+    assert summary['request']['messages'][1]['content'].startswith('TURNS TO SUMMARIZE:\n[user]')
     assert summary['response']['total_tokens'] == 66
     assert summary['usage'] == {'input': 60, 'output': 6, 'cache_read': 20}
     assert parent['total'] == summary['total'] == progress.tokens == 166

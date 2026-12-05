@@ -255,3 +255,13 @@
 ## 工作记忆有效内容判断
 
 对照 GenericAgent `ga.py` 的 `_get_anchor_prompt` 与 `turn_end_callback`，保留最近 30 条、四轮一次早期折叠、检查点和提醒优先级。差异：先构造本轮有效正文，非空时才添加运行参考标题与轮次；历史与检查点按去除首尾空白后判断，空正文返回空字符串。沿用 `ContextAssembler.view` 的临时尾部装配及 `working_memory_tail=False` 兼容路径，不改变持久状态与权限。测试覆盖空轮、提醒、摘要周期、检查点及跨轮前缀与源列表不变。
+
+## 历史连续性与检查点边界
+
+参考 GenericAgent `ga.py::_get_anchor_prompt` 的补充工作资料和 WeKnora `internal/agent/compaction/compactor.go::summarizeHistory/validateSummary`：工作笔记不等于完整历史摘要，摘要更新需覆盖之前摘要，截断结果不可作为历史唯一来源。Nexus 修复：checkpoint 仅更新 session_checkpoints；apply_checkpoint 只替换具名 session:checkpoint 临时资料，不删除历史和工具交换。prepare 对旧 `[Session checkpoint;` 摘要不采用切点，走完整授权历史重建，恢复仍留库的原文。自动摘要的完整输出与头部一起须不超过 summary_max_chars，供应商 length/max_tokens/max_output_tokens/incomplete 结果不落摘要链，降级为原有摘录。摘要依旧追加式、授权后读、事务锁定；不迁移或删除旧消息。
+
+### Hermes 续接对齐（覆盖旧 12.2、12.4 和 P10 的过滤决定）
+
+本地 Hermes 源码版本 `eb1b4c5b61`。依据：`agent/context_compressor.py::_scan_window_handoffs/_generate_summary/_assemble_compressed` 恢复上一摘要、以 PREVIOUS SUMMARY + NEW TURNS 累积更新、保留近期完整工具交换；`agent/conversation_compression.py` 通过 `archive_and_compact` 原子发布续接上下文；`agent/runtime_session_compression.py` 加载活动消息。Nexus 保持已有多租户授权与追加式存储：summary + through_sequence 等价表达持久 handoff，读取切点后的所有授权行，取消旧 Run 工具过滤（历史行不执行）。新旧摘要使用具名 runtime:compaction_summary 来源；检查点单独补充。截断摘要拒绝，结构化更新保留仍相关旧信息。此节覆盖旧 P10 回放约束，专项测试改为校验历史完整成对、工具未重复执行、第三个 Run 连续性。
+
+摘要失败的确定性后备按 Hermes `_build_static_fallback_summary` 单独携带最多 3000 字符的 Previous Summary Snapshot，而非只保留新近摘录。部分摘录不推进持久摘要切点，下一 Run 可从授权原消息重建。

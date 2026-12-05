@@ -73,3 +73,18 @@ def test_default_view_omits_empty_reference_then_appends_without_accumulating():
     assert first[-1].context_source == second[-1].context_source == 'runtime:working_memory'
     assert first[-1].content != second[-1].content
     assert state == saved
+
+
+def test_checkpoint_refresh_keeps_history_summary_and_complete_tool_exchange():
+    from nexus_runtimes.native.context.working import apply_checkpoint
+    history = [ModelMessage('system', 'rules'), ModelMessage('user', 'Historical summary: early constraint'),
+               ModelMessage('user', 'current question'),
+               ModelMessage('assistant', '', (ToolCall('c1', 'read', '{}'),)),
+               ModelMessage('tool', 'verified result', tool_call_id='c1')]
+    first = apply_checkpoint(history, 'progress one')
+    second = apply_checkpoint(first, 'progress two')
+    assert first[:-1] == second[:-1] == history
+    assert second[-1].context_source == 'session:checkpoint'
+    assert 'progress two' in second[-1].content
+    assert 'progress one' not in '\n'.join(m.content for m in second)
+    assert len(history) == 5

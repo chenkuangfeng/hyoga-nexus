@@ -132,8 +132,8 @@ def test_multitool_bad_arguments_hooks_and_session_history(database):
     next_model = FakeModel([[ModelChunk('text', text='Again')]])
     run_once(database, 'worker', model_factory=lambda _: next_model, registry_factory=lambda _: registry(echo))
     assert any(message.content == 'Finished' for message in next_model.requests[0].messages)
-    # Run-scoped replay (P10): earlier Runs' tool exchanges are stored but not replayed to the model.
-    assert not any(message.role == 'tool' for message in next_model.requests[0].messages)
+    # Hermes continuation keeps prior complete exchanges as context, without executing them.
+    assert any(message.role == 'tool' for message in next_model.requests[0].messages)
     assert run_row(database, second_id).status == 'completed'
 
 
@@ -160,7 +160,9 @@ def test_waiting_input_checkpoint_and_memory_draft_are_durable(database):
     run_once(database, 'worker', model_factory=lambda _: resumed)
     assert run_row(database, run.id).status == 'completed'
     assert not run_once(database, 'worker')
-    assert 'remember this task' in resumed.requests[0].messages[0].content
+    assert any('remember this task' in message.content and message.context_source == 'session:checkpoint'
+               for message in resumed.requests[0].messages)
+    assert resumed.requests[0].messages[0].content == 'Use only authorized tools.'
     assert 'proposed only' not in resumed.requests[0].messages[0].content
     assert sum(message.content == 'A shares' for message in resumed.requests[0].messages) == 1
     with database() as db:

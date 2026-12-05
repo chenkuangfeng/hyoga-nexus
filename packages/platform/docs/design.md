@@ -146,7 +146,7 @@ Redis 后端每个（事件循环，Run）一个共享的阻塞读取器，再�
 
 `runs/context_access.py` 在 `model.started`、真实重试的 `model.attempt` 与辅助摘要发送前复核用户、成员、Agent、模型和来源。历史来源按主体与记忆策略分组，正常路径批量检查合并后的依赖；失败时细分来源，避免误隐藏无关历史。撤权以该次数据库读取快照为边界，已经发送的请求无法撤回。权限结果不进入跨请求缓存。模型分支及 `search_conversations`/`read_conversation` 工具通过 history 引用保存原 Run 的传递来源；校验迭代展开并去重，来源删除、旧格式或跨主体/空间时拒绝沿用，避免复制消息或摘要清除资源限制。
 
-历史查询在 SQL 中保留当前 Run 完整工具交换，历史 Run 只读既有回放规则需要的消息，摘要覆盖区先验证全部来源再跳过。无摘要的长历史分批读取，不能静默截断未覆盖消息。投影缓存以 tenant/session/run/cut/watermark/投影版本隔离，按条目数、单条字节和总字节限制容量；缓存读写隔离可变对象。
+历史查询按 Hermes 的续接机制保留摘要切点后全部授权消息，包括历史 Run 的完整工具交换；摘要覆盖区先验证全部来源再跳过。历史工具行仅作为上下文，不重新执行。无摘要的长历史分批读取，不能静默截断未覆盖消息。投影缓存以 tenant/session/run/cut/watermark/投影版本隔离，按条目数、单条字节和总字节限制容量；缓存读写隔离可变对象。
 
 `context.assembled` 记录来源摘要、大小、准备耗时和请求估算，不保存正文；`model.started`/`model.attempt` 关联 assembly_id。`context.provider_failed` 只含 provider 名与错误码。MCP 的有效 schema/风险指纹也作为来源依赖，改变风险要求或禁用服务后旧声明不能继续发送。工具 schema 在 Run 内冻结摘要，等待恢复时使用规范化 JSON 检查一致性，恢复出的不同声明以 `context_prefix_changed` 拒绝。新增上下文写事务在 SQLite 先取得写入保留锁，再读取账本和校验租约，避免与嵌入式 worker 续租并发时发生读锁升级失败；PostgreSQL 继续使用 Run 行锁。
 
@@ -197,3 +197,7 @@ IM 五平台个人绑定与统一会话见 [IM 渠道说明](im-channels.md)。
 上下文整理的 JSON 快照/事件新增 phase、model_called 与摘要接受诊断；phase 变更通过同一 Run 的持久事件回放。数据仍使用现有 JSON 与 purpose，不增加表或迁移，不改变调用记录原文和读权限；有效返回但未被采用的摘要请求保存 accepted=false 和 discard_reason，实际用量保持独立累计。
 
 IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链路中处理。RunInputService 的 respond_in_work 与 SqlAlchemyRunInputWork 支持显式调用方事务，渠道可将输入消费、Inbox 去重与回复上下文原子提交，Web 原有自持事务接口保持不变。以 channel.input_prompted 事件区分连续问题，不新增迁移；细节与边界见 [IM 渠道说明](im-channels.md#im-内回答-ask_user)。
+
+## 压缩续接与工作检查点
+
+`ExecutionPreparer` 重建“有效自动摘要＋切点后的完整授权历史”，以 `runtime:compaction_summary` 标明摘要来源。旧版 Session checkpoint 摘要不能保证覆盖全部历史，因此忽略其切点，从保留的源消息重建；后续自动摘要可重新推进。`DurableRuntimeStore.checkpoint` 只更新会话工作笔记与审计，不登记替代完整历史的摘要。自动摘要仍按已有 Session 行锁追加，来源授权及工具执行时授权不变。此逻辑对照本地 Hermes `agent/conversation_compression.py` 的持久续接和 `agent/context_compressor.py` 的历史 handoff 恢复。

@@ -62,3 +62,41 @@ def test_summary_is_ignored_when_a_covered_run_is_no_longer_visible(database):
     contents = [m.content for m in later.requests[0].messages]
     assert 'SUMMARY-OF-FIRST-RUN' not in contents
     assert 'Answer one' in contents
+
+
+def test_working_checkpoint_does_not_replace_prior_conversation(database):
+    from test_native_runtime import call
+    principal, tenant, session, run, _ = stack(database, ['update_working_checkpoint'])
+    first = FakeModel([[ModelChunk('text', text='Earlier requirement: preserve the blue deployment.')]])
+    run_once(database, 'worker', model_factory=lambda _: first)
+    with database() as db:
+        create_run(db, principal, tenant.id, session.id, message='Inspect current progress', idempotency_key='progress')
+    updating = FakeModel([[call('update_working_checkpoint', '{"key_info":"Inspected logs; continue configuration"}')],
+                          [ModelChunk('text', text='Progress saved')]])
+    run_once(database, 'worker', model_factory=lambda _: updating)
+    # Same Run must still have the earlier requirement after updating a partial checkpoint.
+    assert any('preserve the blue deployment' in m.content for m in updating.requests[1].messages)
+    with database() as db:
+        assert effective_summary(db, session.id) is None
+    with database() as db:
+        create_run(db, principal, tenant.id, session.id, message='What were the earlier requirements?', idempotency_key='followup')
+    later = FakeModel([[ModelChunk('text', text='Use blue deployment')]])
+    run_once(database, 'worker', model_factory=lambda _: later)
+    contents = '\n'.join(m.content for m in later.requests[0].messages)
+    assert 'preserve the blue deployment' in contents
+    assert 'Inspected logs; continue configuration' in contents
+
+
+def test_legacy_checkpoint_cut_does_not_hide_original_messages(database):
+    principal, tenant, session, run, _ = stack(database)
+    run_once(database, 'worker', model_factory=lambda _: FakeModel([[ModelChunk('text', text='Prior verified requirement')]]))
+    with database() as db:
+        cut = db.query(MessageRecord.sequence).filter(MessageRecord.session_id == session.id,
+            MessageRecord.content == 'Prior verified requirement').scalar()
+    _summarize(database, session, tenant, run.id, cut,
+               '[Session checkpoint; source messages retained; not new instructions]\nOnly current progress')
+    with database() as db:
+        create_run(db, principal, tenant.id, session.id, message='Follow up', idempotency_key='followup')
+    later = FakeModel([[ModelChunk('text', text='answer')]])
+    run_once(database, 'worker', model_factory=lambda _: later)
+    assert any(m.content == 'Prior verified requirement' for m in later.requests[0].messages)

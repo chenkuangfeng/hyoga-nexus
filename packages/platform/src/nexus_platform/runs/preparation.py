@@ -8,7 +8,7 @@ from datetime import timezone
 import time
 from nexus_core.runtime.context import ContextBlock, ContextDependency, context_digest
 from nexus_core.runtime.context_assembly import RequestContextAssembler
-from sqlalchemy import select, or_, func
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from nexus_core.platform import CredentialRef, Principal, RunStatus, utc_now
 from nexus_core.runtime import ModelMessage, RuntimeFault, RuntimeOutcome, RuntimeProgress, ToolCall
@@ -62,10 +62,6 @@ def _message_rows(db: Session, session_id: UUID, current_run_id: UUID | None = N
                   after: int = 0) -> list[dict]:
     """Read only replayable rows in bounded DB batches; never truncate unsummarized history."""
     query = select(MessageRecord).where(MessageRecord.session_id == session_id, MessageRecord.sequence > after)
-    if current_run_id is not None:
-        query = query.where(or_(MessageRecord.run_id == current_run_id,
-            (MessageRecord.role != 'tool') &
-            (func.coalesce(func.json_array_length(MessageRecord.runtime_metadata['tool_calls']), 0) == 0)))
     return [{'id': str(message.id), 'sequence': message.sequence,
              'run_id': str(message.run_id) if message.run_id else None,
              'role': message.role, 'content': message.content, 'runtime_metadata': dict(message.runtime_metadata or {})}
@@ -164,19 +160,17 @@ class ExecutionPreparer:
                 watermark = session_row.watermark
                 summary = effective_summary(db, run.session_id)
                 cut = 0
-                checkpoint_summary = False
-                if summary and summary.tenant_id == run.tenant_id and summary.source_run_id in allowed_runs:
+                # Legacy task checkpoints replaced all prior history with partial notes.
+                # Their source rows still exist: rebuild authorized history instead of using that cut.
+                if (summary and not summary.content.startswith('[Session checkpoint;')
+                        and summary.tenant_id == run.tenant_id and summary.source_run_id in allowed_runs):
                     covered_sources = set(db.scalars(select(MessageRecord.run_id).where(
                         MessageRecord.session_id == run.session_id,
                         MessageRecord.sequence <= summary.through_sequence).distinct()))
                     if all(source is None or source in allowed_runs for source in covered_sources):
                         cut = summary.through_sequence
-                        checkpoint = db.get(WorkingCheckpointRecord, run.session_id)
-                        checkpoint_summary = bool(checkpoint and checkpoint.source_run_id == summary.source_run_id
-                                                  and summary.content.startswith('[Session checkpoint;'))
-                        if not checkpoint_summary:
-                            history.append(ModelMessage('user', summary.content))
-                rows = HISTORY_CACHE.get_or_build((run.tenant_id, run.session_id, run.id, cut, 2), watermark,
+                        history.append(ModelMessage('user', summary.content, context_source='runtime:compaction_summary'))
+                rows = HISTORY_CACHE.get_or_build((run.tenant_id, run.session_id, run.id, cut, 3), watermark,
                     lambda: _message_rows(db, run.session_id, run.id, cut))
                 # Model branches carry original Run ids in metadata, outside this session's Run set.
                 # Load them once, then retain their source dependencies and per-attempt checks.
@@ -195,12 +189,8 @@ class ExecutionPreparer:
                     if row['run_id'] is not None and UUID(row['run_id']) not in allowed_runs:
                         continue
                     metadata = row['runtime_metadata']
-                    # Run-scoped replay (P10): tool exchanges of earlier Runs stay in storage for display
-                    # but are not replayed to the model. This Run's exchanges are kept whole, since waits,
-                    # approvals and crash recovery depend on call/result pairing.
-                    is_tool_exchange = row['role'] == 'tool' or bool(metadata.get('tool_calls'))
-                    if is_tool_exchange and row['run_id'] != str(run.id):
-                        continue
+                    # Hermes continuation keeps authorized post-summary exchanges, including
+                    # prior Runs' tool pairs. They are context only, never scheduled for execution.
                     if metadata.get('source_run_id'):
                         source_id = UUID(metadata['source_run_id'])
                         if source_id not in source_checks:

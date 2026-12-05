@@ -1,4 +1,4 @@
-"""Run-scoped replay (P10): earlier Runs contribute their answers, not their tool exchanges."""
+"""Hermes continuation: recent authorized tool exchanges survive across Runs without re-execution."""
 from nexus_core.runtime import ModelChunk, ToolResult
 from nexus_platform.runs.service import create_run
 from nexus_worker.__main__ import run_once
@@ -7,10 +7,13 @@ from test_platform import database  # noqa: F401 (pytest fixture)
 from test_native_runtime import FakeModel, call, registry, stack
 
 
-def test_tool_output_stays_whole_within_its_run_and_is_not_replayed_later(database):
+def test_tool_output_survives_across_runs_without_reexecuting_history(database):
     principal, tenant, session, run, _ = stack(database, ['echo'])
 
+    invoked = []
+
     async def echo(args, context):
+        invoked.append(args)
         return ToolResult('secret-tool-output')
 
     first = FakeModel([[call('echo', '{"text":"go"}')], [ModelChunk('text', text='done-A')]])
@@ -25,6 +28,7 @@ def test_tool_output_stays_whole_within_its_run_and_is_not_replayed_later(databa
     messages = later.requests[0].messages
     contents = [m.content for m in messages]
     assert 'done-A' in contents  # the earlier final answer is kept
-    assert 'secret-tool-output' not in contents  # the earlier tool result is not replayed
-    assert not any(m.role == 'tool' for m in messages)
-    assert not any(m.tool_calls for m in messages)  # neither is the earlier call envelope
+    assert 'secret-tool-output' in contents
+    tool = next(m for m in messages if m.role == 'tool')
+    assert any(call.id == tool.tool_call_id for m in messages for call in m.tool_calls)
+    assert len(invoked) == 1  # reading history does not invoke the tool again
