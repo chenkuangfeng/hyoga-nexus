@@ -13,6 +13,7 @@ import {
   failureCode,
   isTerminal,
   isCompacting,
+  compactionPhase,
   needsInput,
   showWatchdogBanner,
   toolCalls,
@@ -167,4 +168,18 @@ test('context compaction hides after failure, terminal status or the next model 
   assert.equal(isCompacting(appendEvent(state,event(2,'context.compaction.finished',{operation_id:'c1',status:'failed'}))), false)
   assert.equal(isCompacting({...state,events:[{...start,run_id:'another-run'}]}), false)
   assert.equal(isCompacting(emptyRunState(run())), false)
+})
+
+
+test('compaction stages distinguish tools, model summary and local fallback on replay', () => {
+  let state = appendEvent(emptyRunState(run()), event(1,'context.compaction.started',{operation_id:'a',phase:'tool'}))
+  assert.equal(compactionPhase(state),'tool')
+  state = appendEvent(state,event(2,'context.compaction.phase',{operation_id:'a',phase:'model'}))
+  assert.equal(compactionPhase(state),'model')
+  state = appendEvent(state,event(3,'context.compaction.phase',{operation_id:'a',phase:'history'}))
+  assert.equal(compactionPhase(dropEphemeral(state)),'history')
+  state = appendEvent(state,event(4,'context.compaction.finished',{operation_id:'a'}))
+  state = appendEvent(state,event(5,'context.compaction.phase',{operation_id:'a',phase:'tool'}))
+  assert.equal(compactionPhase(state),null)
+  assert.equal(compactionPhase(appendEvent(emptyRunState(run()),event(1,'context.compaction.started',{operation_id:'old'}))),'unknown')
 })

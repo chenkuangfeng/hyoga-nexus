@@ -123,19 +123,28 @@ export function isActive(run: RunView | null): boolean {
  * Matching operation ids prevent an old completion from hiding a newer operation. A new model
  * request/worker attempt or terminal event also clears stale starts after interrupted recovery.
  */
-export function isCompacting(state: RunState): boolean {
-  if (!isActive(state.run)) return false
-  const pending = new Set<string>()
+export type CompactionPhase = 'tool' | 'model' | 'history' | 'unknown'
+
+/** Current stage, recovered from the same durable operation lifecycle as the trajectory. */
+export function compactionPhase(state: RunState): CompactionPhase | null {
+  if (!isActive(state.run)) return null
+  const pending = new Map<string, CompactionPhase>()
+  const phaseOf = (value: unknown): CompactionPhase => value === 'tool' || value === 'model' || value === 'history' ? value : 'unknown'
   for (const event of state.events) {
     if (event.run_id !== state.run?.id) continue
     const id = event.payload.operation_id
-    if (event.event_type === 'context.compaction.started' && typeof id === 'string' && id) pending.add(id)
+    if (event.event_type === 'context.compaction.started' && typeof id === 'string' && id) pending.set(id, phaseOf(event.payload.phase))
+    else if (event.event_type === 'context.compaction.phase' && typeof id === 'string' && pending.has(id)) pending.set(id, phaseOf(event.payload.phase))
     else if (event.event_type === 'context.compaction.finished' && typeof id === 'string') pending.delete(id)
     else if (event.event_type === 'model.started' || event.event_type === 'run.started'
       || event.event_type === 'run.completed' || event.event_type === 'run.failed'
       || event.event_type === 'run.cancelled' || event.event_type === 'run.interrupted') pending.clear()
   }
-  return pending.size > 0
+  return [...pending.values()].at(-1) ?? null
+}
+
+export function isCompacting(state: RunState): boolean {
+  return compactionPhase(state) !== null
 }
 
 /** The watchdog banner: only while the server reports attention and the Run has not ended. */
