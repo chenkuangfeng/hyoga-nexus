@@ -8,6 +8,7 @@ import { requestTokens, toolResultDeliveries, toolCallPresentation } from '../tr
 import { requestSegments, groupRequestSegments, presentedToolCalls, toolDefinitions, readableValue } from '../trajectoryPresentation'
 import { compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from '../trajectoryCompaction'
 import TrajectoryValue from './TrajectoryValue.vue'
+import { renderDocumentPreviewMarkdown } from '@/utils/documentPreviewMarkdown'
 
 interface ToolCallSnapshot {
   id: string
@@ -182,6 +183,9 @@ watch(activities, items => {
   if (!items.some(item => item.id === selectedId.value)) selectedId.value = ''
 }, { immediate: true })
 const selected = computed(() => activities.value.find(item => item.id === selectedId.value) ?? null)
+const assistantMarkdown = computed(() => selected.value?.kind === 'assistant'
+  ? renderDocumentPreviewMarkdown(String(selected.value.content ?? ''))
+  : '')
 const isModelActivity = computed(() => selected.value?.kind === 'request')
 // Only an actual request row owns the request/response/definition inspector.
 const inspectorRecord = computed(() => selected.value?.records[0] ?? null)
@@ -363,7 +367,8 @@ function duration(record: RunTrajectoryRecord): string {
             <small v-if="isModelActivity && inspectorRecord">#{{ inspectorRecord.sequence }} · {{ inspectorRecord.status }}</small>
           </header>
           <div class="trajectory__inspector-body">
-          <pre v-if="selected.kind === 'user' || selected.kind === 'memory' || selected.kind === 'assistant'" class="trajectory__body" data-testid="trajectory-content">{{ selected.content }}</pre>
+          <pre v-if="selected.kind === 'user' || selected.kind === 'memory'" class="trajectory__body" data-testid="trajectory-content">{{ selected.content }}</pre>
+          <div v-else-if="selected.kind === 'assistant'" class="trajectory__body trajectory__markdown" data-testid="trajectory-content" v-html="assistantMarkdown"></div>
           <section v-else-if="selected.kind === 'compaction'" data-testid="trajectory-compaction">
             <p role="status">{{ stateLabel(selected.status) }}</p>
             <div class="trajectory__metrics">
@@ -557,6 +562,27 @@ function duration(record: RunTrajectoryRecord): string {
 .trajectory__pending, .trajectory__empty { color: var(--td-text-color-secondary); }
 .trajectory__message { margin: 7px 0; padding: 8px; border-radius: var(--app-radius-sm); background: var(--td-bg-color-secondarycontainer); }
 .trajectory pre { flex: 1; min-height: 0; height: auto; overflow: auto; margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.55 var(--app-font-mono); }
+.trajectory__markdown { flex: 1; min-height: 0; height: auto; overflow: auto; margin: 6px 0 0; overflow-wrap: anywhere; line-height: 1.6; font-size: var(--app-text-sm); }
+.trajectory__markdown :deep(p) { margin: 0 0 8px; }
+.trajectory__markdown :deep(h1), .trajectory__markdown :deep(h2), .trajectory__markdown :deep(h3), .trajectory__markdown :deep(h4), .trajectory__markdown :deep(h5), .trajectory__markdown :deep(h6) { margin: 12px 0 6px; font-weight: 600; line-height: 1.3; }
+.trajectory__markdown :deep(h1) { font-size: 1.4em; }
+.trajectory__markdown :deep(h2) { font-size: 1.3em; }
+.trajectory__markdown :deep(h3) { font-size: 1.2em; }
+.trajectory__markdown :deep(h4) { font-size: 1.1em; }
+.trajectory__markdown :deep(h5), .trajectory__markdown :deep(h6) { font-size: 1em; }
+.trajectory__markdown :deep(ul), .trajectory__markdown :deep(ol) { margin: 0 0 8px; padding-left: 20px; }
+.trajectory__markdown :deep(li) { margin: 2px 0; }
+.trajectory__markdown :deep(blockquote) { margin: 0 0 8px; padding: 4px 12px; border-left: 3px solid var(--td-component-stroke); color: var(--td-text-color-secondary); }
+.trajectory__markdown :deep(code) { padding: 2px 4px; background: var(--td-bg-color-secondarycontainer); border-radius: 3px; font-family: var(--app-font-mono); font-size: 0.9em; }
+.trajectory__markdown :deep(pre) { margin: 0 0 8px; padding: 10px; background: var(--td-bg-color-secondarycontainer); border-radius: var(--app-radius-sm); overflow: auto; }
+.trajectory__markdown :deep(pre code) { padding: 0; background: transparent; }
+.trajectory__markdown :deep(a) { color: var(--td-brand-color); }
+.trajectory__markdown :deep(img) { max-width: 100%; }
+.trajectory__markdown :deep(table) { border-collapse: collapse; margin: 0 0 8px; }
+.trajectory__markdown :deep(th), .trajectory__markdown :deep(td) { padding: 4px 8px; border: 1px solid var(--td-component-stroke); }
+.trajectory__markdown :deep(hr) { border: 0; border-top: 1px solid var(--td-component-stroke); margin: 12px 0; }
+.trajectory__markdown :deep(.task-checkbox) { display: inline-block; width: 12px; height: 12px; margin-right: 6px; border: 1px solid var(--td-component-stroke); border-radius: 3px; vertical-align: -1px; }
+.trajectory__markdown :deep(.task-checkbox.checked) { background: var(--td-brand-color); border-color: var(--td-brand-color); }
 .trajectory__error { color: var(--td-error-color); }
 @media (max-width: 900px) { .trajectory { overflow: auto; } .trajectory__overview { grid-template-columns: repeat(3, minmax(92px, 1fr)); } .trajectory__split--inspector { flex-direction: column; } .trajectory__inspector { width: 100%; min-width: 0; flex: 1 1 auto; border-top: 1px solid var(--td-component-stroke); } .trajectory__table-scroll { flex: 1 1 auto; border-right: 0; border-bottom: 1px solid var(--td-component-stroke); } }
 </style>
