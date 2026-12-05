@@ -5079,6 +5079,7 @@ export default {
         tabDesktop: 'Desktop',
         artifactsEmpty: 'No generated files in this conversation yet.',
         artifactScope: 'File scope',
+        artifactsSession: 'This session',
         artifactsCurrent: 'This turn',
         artifactsAll: 'All files',
         artifactsSearch: 'Search filenames',

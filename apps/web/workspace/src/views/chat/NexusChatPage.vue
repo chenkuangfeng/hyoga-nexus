@@ -79,7 +79,7 @@
               </div>
             </div>
 
-            <ContextCompactionStatus :active="isCompacting(native.state.value)" />
+            <ContextCompactionStatus :active="isCompacting(native.state.value)" :phase="compactionPhase(native.state.value)" />
             <div v-if="showGlobalWait" class="chat-global-wait" role="status" :aria-label="$t('chat.thinkingAlt')"
               data-testid="chat-global-wait">
               <span class="chat-global-wait__spinner" aria-hidden="true"></span>
@@ -113,18 +113,16 @@
       <ChatTrajectory :records="trajectoryRecords" :messages="messages" :loading="trajectoryLoading" :error="trajectoryError" @retry="loadSessionTrajectory(activeSessionId)" />
     </section>
     <section v-else id="chat-panel-artifacts" class="chat-tab-panel chat-artifacts-panel" role="tabpanel" aria-labelledby="chat-tab-artifacts">
-      <t-loading :loading="artifactsLoading">
-        <t-alert v-if="artifactsError" theme="error" :message="t('consoleLayout.artifactFailed')"><template #operation><t-button variant="text" @click="loadArtifacts(activeSessionId)">{{ t('common.retry') }}</t-button></template></t-alert>
-        <RunArtifactCards v-if="sessionArtifacts.length" :key="`${tenantId}:${authStore.user?.id}:${activeSessionId}`" :items="sessionArtifacts" />
-        <t-empty v-else-if="!artifactsLoading && !artifactsError" :description="t('consoleLayout.artifactEmpty')" />
-      </t-loading>
+      <NexusArtifactPanel :key="`${tenantId}:${authStore.user?.id}:${activeSessionId}`"
+        :items="sessionArtifacts" :loading="artifactsLoading" :error="artifactsError"
+        @retry="loadArtifacts(activeSessionId)" />
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
 import KnowledgeCitations from '@/components/knowledge/KnowledgeCitations.vue'
-import RunArtifactCards from '@/views/chat/components/RunArtifactCards.vue'
+import NexusArtifactPanel from '@/views/chat/components/NexusArtifactPanel.vue'
 import ContextCompactionStatus from '@/views/chat/components/ContextCompactionStatus.vue'
 import ChatTrajectory from '@/views/chat/components/ChatTrajectory.vue'
 /**
@@ -161,7 +159,7 @@ import { provideNexusChatActions } from '@/composables/nexusChatActions'
 import { archiveMemoryEntry, listPendingDraftIds, reviewMemoryDraft } from '@nexus-web/core/api/nexus-memory'
 import { providePromptDock } from '@/composables/usePromptDock'
 import { describeRunFailure } from '@nexus-web/core/utils/runFailure'
-import { canSteer, failureCode, isActive, isCompacting, isTerminal } from '@/views/native/nativeRunState'
+import { canSteer, failureCode, isActive, compactionPhase, isCompacting, isTerminal } from '@/views/native/nativeRunState'
 import InputField from '@/components/Input-field.vue'
 import MessageTimestamp from '@/components/chat/MessageTimestamp.vue'
 import ChatQuestionMinimap from '@/components/chat/ChatQuestionMinimap.vue'

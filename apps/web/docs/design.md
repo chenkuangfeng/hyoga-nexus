@@ -374,3 +374,7 @@ IM 新建平台按个人（微信、QQ、Telegram）与企业（企业微信、�
 参考 WeKnora e1f9a6166 的 frontend/src/views/chat/components/AgentStreamDisplay.vue（context_compacted 与 compactionSummaryText）的前后 Token、降级说明与可展开摘要；Nexus 复用现有轨迹表格、键盘选中与详情面板。context_compaction 展示为「上下文压缩」，内容列为前后估算及状态，详情用指标卡、可读原因/策略与纯正文展示整理结果；context_summary 展示为「摘要模型请求」，沿用分段请求/响应页签，提供父子跳转。运行中或旧快照缺失值用破折号，不将未知记为零。请求次数与缓存统计排除压缩操作，摘要请求正常参与统计；父操作 Token 消耗列留空，详情明确前后数值为估算。六种语言均有本轮文案。
 
 聊天框通过 `nativeRunState.isCompacting` 从当前 Run 的已去重事件派生整理状态，按 operation_id 配对开始/结束。事件回放恢复等待提示；后续模型调用、新 worker 尝试或运行终态清理残留阶段。`ContextCompactionStatus.vue` 在消息末尾显示「正在整理上下文…」，使用文本与装饰性 spinner、role=status 和 aria-atomic，遵循 reduced-motion。不新增消息，不显示百分比，结束后恢复既有回复流程；滚动沿用事件更新时的现有自动滚动规则。交互参考 WeKnora AgentStreamDisplay.vue 的压缩阶段与 PendingPrompt/运行状态卡片，但本提示只表达当前阶段，完成详情仍由轨迹承载。
+
+## 对话页产物范围
+
+`NexusArtifactPanel.vue` 在产物列表上方固定显示“本会话 / 全部”，默认本会话，空列表和加载失败时仍可切换。布局与样式参考本地 WeKnora `frontend/src/views/chat/components/ChatArtifactsPanel.vue` 的 `artifact-filters` 和 `components/css/artifact-filter-tabs.less`。与参考实现按消息筛选不同，这里按会话与当前空间授权可见产物筛选；全部调用现有产物库接口，每页 30 条、每个文件取最新版本，沿用卡片预览与下载。会话、企业或用户变化重置范围，卸载与新查询使旧响应失效。

@@ -4543,6 +4543,7 @@ export default {
         tabDesktop: 'Рабочий стол',
         artifactsEmpty: 'В этом диалоге пока нет созданных файлов',
         artifactScope: 'Область файлов',
+        artifactsSession: 'Текущая сессия',
         artifactsCurrent: 'Этот ответ',
         artifactsAll: 'Все файлы',
         artifactsSearch: 'Поиск по имени файла',

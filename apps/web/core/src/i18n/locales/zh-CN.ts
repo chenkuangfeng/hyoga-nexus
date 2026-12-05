@@ -4651,6 +4651,7 @@ export default {
         tabDesktop: '桌面',
         artifactsEmpty: '本会话尚未生成可下载的文件',
         artifactScope: '产物范围',
+        artifactsSession: '本会话',
         artifactsCurrent: '本轮',
         artifactsAll: '全部',
         artifactsSearch: '搜索文件名',

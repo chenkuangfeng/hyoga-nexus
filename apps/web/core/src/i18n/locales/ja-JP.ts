@@ -5004,6 +5004,7 @@ export default {
         tabDesktop: 'デスクトップ',
         artifactsEmpty: 'この会話で生成されたファイルはまだありません',
         artifactScope: 'ファイルの範囲',
+        artifactsSession: 'この会話',
         artifactsCurrent: 'このターン',
         artifactsAll: 'すべて',
         artifactsSearch: 'ファイル名を検索',

@@ -4546,6 +4546,7 @@ export default {
         tabDesktop: '桌面',
         artifactsEmpty: '本會話尚未生成可下載的檔案',
         artifactScope: '產物範圍',
+        artifactsSession: '本會話',
         artifactsCurrent: '本輪',
         artifactsAll: '全部',
         artifactsSearch: '搜尋檔名',

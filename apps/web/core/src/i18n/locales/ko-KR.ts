@@ -4543,6 +4543,7 @@ export default {
         tabDesktop: '데스크톱',
         artifactsEmpty: '이 대화에서 생성된 파일이 없습니다',
         artifactScope: '파일 범위',
+        artifactsSession: '현재 대화',
         artifactsCurrent: '이번 응답',
         artifactsAll: '전체',
         artifactsSearch: '파일 이름 검색',
