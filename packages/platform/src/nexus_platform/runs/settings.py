@@ -85,8 +85,8 @@ def view(db, user_id, tenant_id) -> dict:
     """Read current preference in the caller's transaction, including typed form metadata."""
     row = db.get(NativePreferenceRecord, (tenant_id, user_id))
     settings = _with_defaults(row.settings) if row else defaults()
-    from .global_settings import read_policy
-    global_defaults = read_policy(db)['defaults']
+    from .space_settings import read_policy
+    global_defaults = read_policy(db, tenant_id)['defaults']
     # Personal settings remain creation-time preferences, never a running Run override.
     for group in ('budgets', 'behavior'):
         settings[group].update(global_defaults[group] | dict((row.settings if row else {}).get(group, {})))

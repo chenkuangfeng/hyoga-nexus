@@ -210,3 +210,10 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 `context_summaries.summary_metadata` 保存生成方式、输入覆盖、来源和策略版本。降级检查点不 supersede 成功摘要；`effective_summary` 保留最后有效模型链，`effective_handoff` 选最远的检查点。准备历史时记录基版本到 `ExecutionContext.handoff_id`，读时复核全部覆盖来源；保存锁定 Session，校验水位、基版本、来源归属和授权，拒绝截断。降级还要求投影完整、真实用户依据、全部来源持久且哈希与原文一致；经过工具内容裁剪的投影不能伪装完整原文检查点。后续模型摘要可在相同降级切点生成成功版本。
 
 读取工具复用 `read_conversation`，支持 `session_id=current`，当前会话可读取工具结果但不执行。其他会话仍限本人的用户/助手消息；每次按当前 Run 来源权限过滤，并把返回来源加入依赖清单。单消息按 `offset` 分页，显式返回 `next_offset`，防止长消息尾部无法回查。新迁移为 `a7d3e5f80912`，升级旧数据的元数据默认为空；不重写原消息和已有成功摘要。
+
+
+### 空间运行默认
+
+`runs/space_settings.py` 将 `tenant_runtime_settings` 的部分 `budgets/behavior` 覆写合并到平台默认。空间 owner/admin 可通过 `/api/v1/tenants/{id}/runtime-settings` 读取、CAS 保存和清除覆写；平台管理员身份不替代空间成员身份。响应给出完整默认、平台继承值、空间覆写、只读平台硬上限和版本，服务端拒绝未知字段、非法数值及超上限默认。
+
+新 Run 在当前执行空间中按「智能体显式值 > 空间默认 > 平台默认」解析，最后应用平台硬上限；快照增加 `runtime_space_policy_version`，全局版本继续使用 `runtime_policy_version`。新空间无记录时动态继承平台默认，旧 Run 不重新解析，幂等重放保持原快照。个人创建偏好也显示当前空间的合并默认。迁移 `b8e4f601923a` 只新建空间配置表，不批量复制全局参数或修改已有 Run。

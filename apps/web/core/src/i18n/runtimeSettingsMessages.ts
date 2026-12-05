@@ -1,5 +1,9 @@
 /** Shared keys keep the six locale schemas aligned; untranslated locales use English. */
 export const runtimeSettingsZh = {
+  spaceTitle: '运行配置', spaceDescription: '仅用于当前空间的新 Native 运行，不影响其他空间。未自定义的字段继承平台默认值。',
+  spacePriority: '智能体显式配置优先于空间默认，空间默认优先于平台默认；平台硬上限始终生效。已有 Run 保持原配置。',
+  spaceDenied: '仅当前空间的 owner 或管理员可管理运行配置。', spaceFailed: '无法加载当前空间运行配置，请重试。',
+  spaceDefaultValue: '空间默认值', spaceSaved: '空间运行配置已保存', spaceOverride: '自定义', spaceReset: '全部恢复继承', spaceCeiling: '平台硬上限（只读）',
   title: '全局运行配置', description: '适用于所有企业的 Native 智能体。新 Run 使用提交时的配置，已提交的 Run 不受修改影响。',
   budgets: '运行预算', behavior: '重试、工具与上下文策略', defaultValue: '全局默认值', hardLimit: '全局硬上限',
   noLimit: '不设置硬上限', hardLimitHint: '留空表示不设置硬上限；智能体显式值也受此限制。保存时全局默认值（含自动推导的请求次数）不能大于硬上限。',
@@ -29,6 +33,10 @@ export const runtimeSettingsZh = {
   },
 }
 export const runtimeSettingsEn = {
+  spaceTitle: 'Runtime settings', spaceDescription: 'Applies only to new Native Runs in this space. Fields without overrides inherit platform defaults.',
+  spacePriority: 'Explicit agent values override space defaults, then platform defaults. Platform ceilings always apply. Existing Runs retain their snapshots.',
+  spaceDenied: 'Only the current space owner or administrator can manage runtime settings.', spaceFailed: 'Unable to load runtime settings for this space. Retry.',
+  spaceDefaultValue: 'Space default', spaceSaved: 'Space runtime settings saved', spaceOverride: 'Override', spaceReset: 'Inherit all defaults', spaceCeiling: 'Platform ceiling (read-only)',
   title: 'Global runtime settings', description: 'Applies to Native agents in all enterprises. Policy is frozen when a Run is submitted; existing Runs are unaffected.',
   budgets: 'Execution budgets', behavior: 'Retries, tools and context', defaultValue: 'Global default', hardLimit: 'Global ceiling',
   noLimit: 'No ceiling', hardLimitHint: 'An empty ceiling imposes no cap. Explicit agent values also obey ceilings. Global defaults, including derived request counts, must fit within ceilings when saved.',

@@ -392,3 +392,8 @@ IM 新建平台按个人（微信、QQ、Telegram）与企业（企业微信、�
 
 
 压缩恢复配置沿用现有 `NexusAgentEditorModal` 显式运行字段、全局 `RuntimeSettingsPage` 及个人设置的服务端 schema；新增预算版本与摘要超时，保存时维持继承语义，说明实际输出仍动态下调。布局继续使用既有 WeKnora 编辑器适配结构；无新增页面。轨迹详情仅在有值时显示覆盖记录数、尝试次数、摘要目标/输出/模型窗口和检查点保存状态，未知旧记录不猜测。
+
+
+「空间信息」的 `EnterpriseSpacePage` 追加「运行配置」tab，owner/admin 可见，懒加载 `RuntimeSettingsPage(scope=space)`。保留原空间信息与记忆 tab；全局配置仍为平台专属入口。空间模式复用数值行与字段级校验，每项可切换自定义/继承、可全部恢复继承后保存，平台硬上限只读。旧空间异步加载和保存通过 epoch 作废，切换空间立即清空表单，不把旧响应写回新空间。
+
+布局参考本地 WeKnora `frontend/src/views/settings/TenantInfo.vue` 的信息行、`AgentEditorModal.vue` 的运行数字字段，沿用既有 Nexus TDesign tabs/表单与窄屏换行。没有跨应用导入；API 类型位于 core，六语言共享 runtimeSettings 消息补齐空间文案。

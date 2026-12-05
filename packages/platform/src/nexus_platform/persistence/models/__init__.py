@@ -128,6 +128,7 @@ __all__ = [
     'MessageRecord',
     'RuntimeSessionBindingRecord',
     'GlobalRuntimeSettingsRecord',
+    'TenantRuntimeSettingsRecord',
     'RunRecord',
     'NativeRunStateRecord',
     'RunDirectiveRecord',
@@ -196,6 +197,6 @@ __all__ = [
     'WikiRevisionRecord',
 ]
 
-from .runtime_settings import GlobalRuntimeSettingsRecord
+from .runtime_settings import GlobalRuntimeSettingsRecord, TenantRuntimeSettingsRecord
 
 from .memory import ContextCompactionStateRecord

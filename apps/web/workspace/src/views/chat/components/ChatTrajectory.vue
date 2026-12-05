@@ -362,6 +362,7 @@ function duration(record: RunTrajectoryRecord): string {
             <h2>{{ rowLabel(selected) }}<template v-if="selected.toolName"> · {{ displayTool(selected.toolName) }}</template></h2>
             <small v-if="isModelActivity && inspectorRecord">#{{ inspectorRecord.sequence }} · {{ inspectorRecord.status }}</small>
           </header>
+          <div class="trajectory__inspector-body">
           <pre v-if="selected.kind === 'user' || selected.kind === 'memory' || selected.kind === 'assistant'" class="trajectory__body" data-testid="trajectory-content">{{ selected.content }}</pre>
           <section v-else-if="selected.kind === 'compaction'" data-testid="trajectory-compaction">
             <p role="status">{{ stateLabel(selected.status) }}</p>
@@ -479,6 +480,7 @@ function duration(record: RunTrajectoryRecord): string {
               </div>
             </section>
           </div>
+          </div>
         </aside>
       </div>
     </t-loading>
@@ -502,10 +504,10 @@ function duration(record: RunTrajectoryRecord): string {
 .trajectory__table td { height: 30px; max-width: 0; box-sizing: border-box; padding: 0 8px; border-top: 1px solid var(--td-component-stroke); vertical-align: middle; line-height: 28px; }
 .trajectory__table tbody tr { cursor: pointer; }
 .trajectory__table tbody tr:hover { background: var(--td-bg-color-container-hover); }
-.trajectory__table tbody tr[aria-selected="true"] { background: var(--td-brand-color-light); }
+.trajectory__table tbody tr[aria-selected="true"] { background: var(--td-brand-color-light-active); }
 .trajectory__table tbody tr:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: -2px; }
-.trajectory__table .trajectory__input-row td { background: var(--td-bg-color-secondarycontainer); font-weight: 600; }
-.trajectory__table .trajectory__input-row[aria-selected="true"] td { background: var(--td-brand-color-light); }
+.trajectory__table .trajectory__input-row td { background: var(--td-brand-color-light); font-weight: 600; }
+.trajectory__table .trajectory__input-row[aria-selected="true"] td { background: var(--td-brand-color-light-active); }
 .trajectory__table .trajectory__input-row td:first-child { border-left: 1px solid var(--td-component-stroke); }
 .trajectory__table .trajectory__input-row--run-start td { box-shadow: inset 0 1px 0 var(--td-component-stroke); }
 .trajectory__table .trajectory__activity-row td:first-child { border-left: 1px solid var(--td-component-stroke); padding-left: 19px; }
@@ -520,9 +522,11 @@ function duration(record: RunTrajectoryRecord): string {
 .trajectory__summary span { font-size: 12px; }
 .trajectory__activity-row:focus-visible, .trajectory__input-row:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: -2px; }
 .trajectory__tokens { color: var(--td-text-color-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
-.trajectory__inspector { min-width: 0; overflow: auto; padding: 14px; }
+.trajectory__inspector { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.trajectory__inspector > header { flex: 0 0 auto; padding: 14px 14px 10px; }
+.trajectory__inspector-body { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 14px; }
 .trajectory__inspector-tabs { min-height: 0; }
-.trajectory__inspector-nav { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--td-component-stroke); }
+.trajectory__inspector-nav { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--td-component-stroke); background: var(--td-bg-color-container); }
 .trajectory__inspector-nav [aria-selected="true"] { box-shadow: inset 0 -2px var(--td-brand-color); }
 .trajectory__sections { display: grid; gap: 10px; margin-top: 12px; }
 .trajectory__segment { min-width: 0; padding: 10px; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-sm); }

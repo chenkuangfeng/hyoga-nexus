@@ -77,3 +77,6 @@ IM 渠道接口新增 `personal_binding` 与受约束的 `config` 输入，普�
 RunView 追加 `error_details`（受控原因及计数）；终态事件携带同一详情和平台生成的可读 `error_message`。稳定错误码保持兼容，原始供应商错误体不通过接口返回。部署时运行新的 Alembic 迁移升级 `runs.error_details`，已有记录默认 `{}`。
 
 POST /api/v1/tenants/{tenant_id}/admin/model-settings/discover-models 提供企业草稿模型发现，需要 models:manage。输入 base_url、protocol 和可选 api_key/provider_id；只允许本企业共享 Provider，未替换 Key 时地址必须与已存值一致。授权、解密和审计在短事务内完成，网络查询在事务外执行。返回 ok、models（模型 ID 数组）、truncated，失败附稳定 code/message，不返回供应商原始内容，不保存草稿或创建模型。
+
+
+空间运行配置使用 `GET/PUT /api/v1/tenants/{tenant_id}/runtime-settings`，独立于平台专属路由。逐请求验证当前空间 owner/admin；PUT 仅接受 `overrides: {budgets, behavior}` 与严格整数 `expected_version`，拒绝 `hard_limits` 等额外字段。GET 返回空间版本、全局版本、完整默认、继承默认、部分覆写、只读上限与字段 schema。角色不足返回 403，外空间按现有成员规则拒绝，版本冲突 409，非法结构/数值使用现有参数错误响应。

@@ -33,8 +33,8 @@ class RunWriteRepository(RunRepository, Protocol):
 
 
 class SubmissionCatalog(Protocol):
-    def runtime_policy(self) -> dict[str, Any]:
-        """Read the global policy in the same transaction as Run submission."""
+    def runtime_policy(self, tenant_id: UUID) -> dict[str, Any]:
+        """Read platform policy plus executing-space defaults in the submission transaction."""
         ...
     def owned_session(self, tenant_id: UUID, user_id: UUID, session_id: UUID) -> SubmissionSession | None: ...
     def agent_version(self, version_id: UUID) -> PublishedAgent | None: ...

@@ -30,10 +30,10 @@ class SqlAlchemySubmissionCatalog:
         self._sessions[row.id] = row
         return SubmissionSession(row.id, row.agent_version_id, row.status)
 
-    def runtime_policy(self) -> dict:
-        """Return a fresh platform policy for freezing into a newly submitted Run."""
-        from .global_settings import read_policy
-        return read_policy(self.session)
+    def runtime_policy(self, tenant_id: UUID) -> dict:
+        """Return a fresh platform/space policy for freezing into a newly submitted Run."""
+        from .space_settings import read_policy
+        return read_policy(self.session, tenant_id)
 
     def agent_version(self, version_id: UUID) -> PublishedAgent | None:
         row = self.session.get(AgentVersionRecord, version_id)
