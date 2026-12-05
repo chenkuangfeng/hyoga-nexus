@@ -40,3 +40,12 @@
 专项检查：`uv run --locked pytest -q tests/test_summary_first_context.py tests/test_compaction_recovery.py tests/test_compaction_policy.py tests/test_compaction_trajectory.py`，72 passed。新增4种长度终态和配置上限用例；验证10K窗口、15K请求输出/摘要字符容量下二次生成增加额度且每次输入输出不超窗；受限额度两次未完成仍拒绝发布。没有调用远端真实模型，不能保证所有截断均由此修复。
 
 轨迹补充实际摘要输入、配置输出上限、模型输出上限、实际生成额度、窗口、目标及协议结束标记。摘要字符容量仍不等于生成Token额度，最多两次生成和严格完整性校验保持。
+
+
+## 首次短目标生成额度修正
+
+用户补充摘要目标591、实际用量输入3364/输出1182，以及另一记录的295/590。591×2=1182，295是591减半向下取整，与旧的生成额度绑定目标/缩减重试逻辑一致；未取得远端finish_reason，不能仅凭用量相等证明长度截断。
+
+修正首次余量为min(2048,window/4)，与两倍目标/长度恢复余量取大，再受配置和路由输出上限、window/2、剩余累计额度/2约束。目标仍要求简洁，不强迫生成更多正文。采用summary-first-v4算法指纹，避免沿用旧额度策略的失败冷却。新增summary_source_tokens、summary_text_room_tokens、summary_output_floor_tokens，帮助定位目标来源。
+
+专项检查：`uv run --locked pytest -q tests/test_summary_first_context.py tests/test_compaction_policy.py tests/test_compaction_recovery.py tests/test_compaction_trajectory.py tests/test_context_budgeting.py`，87 passed。真实序列化材料分别构造1475和2955估算Token，得到295与591目标，首次实际预留均2048；10K/15K配置下长度重试2048→4096，配置较小的输出上限仍严格生效。未运行远端真实供应商验收，不保证所有摘要都不截断。

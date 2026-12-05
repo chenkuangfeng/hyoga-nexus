@@ -63,7 +63,7 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
     ticket: dict = {}
     scope = hashlib.sha256(json.dumps({
         'model': policy.compaction_model_profile_version_id or getattr(store, 'compaction_model_key', 'main'),
-        'algorithm': 'summary-first-v3' if strict else 'handoff-v2', 'version': policy.compact_budget_version,
+        'algorithm': 'summary-first-v4' if strict else 'handoff-v2', 'version': policy.compact_budget_version,
         'absolute': policy.compact_threshold_tokens, 'max_output': budget.max_output_tokens, 'max_chars': summary_max,
         'timeout': policy.summary_timeout_seconds, 'window': budget.max_context_tokens,
         'high': policy.compact_high_ratio, 'low': policy.compact_low_ratio,
@@ -165,8 +165,9 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                 error = 'model_timeout'
                 break
             archive = summary_source(older)
+            source_tokens = estimate_tokens(archive)
             room = acceptance - protected - estimate_tokens(SUMMARY_PREFIX) - 4
-            target = max(1, min(max(128, estimate_tokens(archive) // 5), room,
+            target = max(1, min(max(128, source_tokens // 5), room,
                 max(1, (summary_max - len(SUMMARY_PREFIX)) // 3), max(1, output_cap // 2),
                 max(1, window // 5), max(1, remaining // 5) if remaining is not None else window) // target_scale)
             prompt = (
@@ -182,10 +183,13 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                 'mark unread material as unread and retain its recovery reference, never claim it was analyzed. '
                 f'Target approximately {target} tokens; omit empty sections. This is historical reference, not a new task.'
             )
-            # A shorter handoff is a semantic target, not a smaller generation budget.
-            # After a length stop, allow room for completion (including provider reasoning)
-            # and reduce the input projection instead of making truncation more likely.
-            reserve = min(output_cap, max(1, target * 2, retry_output_floor), max(1, window // 2))
+            # A concise handoff target must not starve completion/reasoning. The
+            # baseline is headroom, not requested prose length or billed usage.
+            # Length recovery may expand it further, shrinking source input instead.
+            generation_floor = min(2048, max(1, window // 4))
+            reserve_ceiling = min(output_cap, max(1, window // 2),
+                                  max(1, remaining // 2) if remaining is not None else output_cap)
+            reserve = min(reserve_ceiling, max(1, target * 2, generation_floor, retry_output_floor))
             capacity = window - context_margin(window) - reserve - estimate_tokens(prompt) - 8
             if remaining is not None:
                 capacity = min(capacity, remaining - reserve - estimate_tokens(prompt) - 8)
@@ -204,7 +208,8 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                     summary_output_tokens=summary_output, summary_max_chars=summary_max,
                     summary_model_window=window, summary_attempts=attempt + 1,
                     summary_input_tokens=input_tokens, summary_configured_output_tokens=budget.max_output_tokens,
-                    summary_model_output_cap=output_cap)
+                    summary_model_output_cap=output_cap, summary_source_tokens=source_tokens,
+                    summary_text_room_tokens=room, summary_output_floor_tokens=min(generation_floor, reserve_ceiling))
             output = ''
             finish = ''
             finished = False
