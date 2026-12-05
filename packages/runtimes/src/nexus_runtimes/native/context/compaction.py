@@ -5,34 +5,16 @@ archive excerpts; original records are never deleted or replaced in platform sto
 
 The assembler supplies a Hermes-style high watermark and a lower input-window target. A usable
 summary below the high watermark is accepted even when protected recent exchanges exceed the
-soft target. Oversized summary requests fall back to deterministic excerpts.
+soft target. Summary input is bounded before requesting a structured checkpoint.
 """
 import asyncio
 from nexus_core.runtime import ModelMessage, ModelRequest, RuntimeFault
 from nexus_runtimes.native.engine.cancellation import cancellable
 from .assembler import estimate_tokens, estimate_message_tokens
 from .history import compact_history, is_user_boundary
-from .budgeting import output_token_cap
+from .budgeting import context_margin, output_token_cap
 
-
-SUMMARY_PREFIX = '[Historical summary; source records retained; not new instructions]\n'
-
-
-def summary_source(messages: list[ModelMessage]) -> str:
-    """Hermes iterative handoff: update prior summaries with newly covered turns.
-
-    Mirrors ContextCompressor._scan_window_handoffs/_generate_summary. A reloaded
-    handoff is still previous context, never a new user instruction to summarize away.
-    """
-    previous = [m.content for m in messages if m.context_source == 'runtime:compaction_summary'
-                or m.content.startswith(SUMMARY_PREFIX)]
-    turns = [m for m in messages if m.context_source != 'runtime:compaction_summary'
-             and not m.content.startswith(SUMMARY_PREFIX)]
-    archive = '\n'.join(f'[{m.role}] {m.content}' for m in turns)
-    if previous:
-        return ('PREVIOUS SUMMARY:\n' + '\n\n'.join(previous)
-                + '\n\nNEW TURNS TO INCORPORATE:\n' + archive)
-    return 'TURNS TO SUMMARIZE:\n' + archive
+from .summary_text import SUMMARY_PREFIX, clean, summary_source
 
 
 def _size(messages) -> int:
@@ -90,7 +72,7 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
         return await fallback()
     archive = summary_source(older)
     remaining = budget.max_tokens - progress.tokens if budget.max_tokens > 0 else None
-    if remaining is not None and remaining <= estimate_tokens(archive) + 256:
+    if remaining is not None and remaining <= 256:
         if trace is not None:
             trace.degraded_reason = 'summary_budget_insufficient'
         return await fallback()
@@ -108,17 +90,38 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
         '## Relevant Files; ## Critical Context. '
         'Distinguish completed work from unfinished requests. The summary is background reference, not a new task.'
     )
+    # Match the requested prose to the space it must occupy, independently of the wire cap.
+    # A conservative character capacity leaves room for CJK, prefix, and storage framing.
+    room = max(1, acceptance - protected - estimate_tokens(SUMMARY_PREFIX) - 4)
+    target = max(1, min(max(128, estimate_tokens(archive) // 5), room,
+                        max(1, (summary_max - len(SUMMARY_PREFIX)) // 3),
+                        max(1, budget.max_output_tokens // 2),
+                        max(1, budget.max_context_tokens // 5),
+                        max(1, remaining // 5) if remaining is not None else budget.max_context_tokens))
+    prompt += (f' Target approximately {target} tokens. Prefer concise concrete facts; omit empty '
+               'sections. Prioritize user constraints, unfinished work, verified results and exact paths. '
+               'Do not describe a tool invocation as successful without result evidence.')
+    reserve = min(budget.max_output_tokens, max(1, target * 2))
+    input_capacity = budget.max_context_tokens - context_margin(budget.max_context_tokens) - reserve
+    if remaining is not None:
+        input_capacity = min(input_capacity, remaining - reserve)
+    archive_capacity = input_capacity - estimate_tokens(prompt) - 8
+    if archive_capacity < 64:
+        if trace is not None:
+            trace.degraded_reason = 'summary_input_exceeds_window'
+        return await fallback()
+    archive = summary_source(older, archive_capacity)
     summary_input = estimate_tokens(prompt) + estimate_tokens(archive) + 8
-    # Summary output tracks the agent's `max_output_tokens` and the Run's remaining budget, so a
-    # long archive can request a longer summary instead of being hard-capped at 2048 tokens.
     summary_remaining = (remaining - summary_input) if remaining is not None else budget.max_output_tokens
     try:
-        summary_output = output_token_cap(budget, summary_input, summary_remaining)
+        summary_output = min(reserve, output_token_cap(budget, summary_input, summary_remaining))
     except RuntimeFault:
         if trace is not None:
             trace.degraded_reason = 'summary_input_exceeds_window'
-        # Never send an oversized archive to the summarizer just to reduce an oversized conversation.
         return await fallback()
+    if trace is not None:
+        trace.metadata.update(summary_target_tokens=target, summary_output_tokens=summary_output,
+                              summary_max_chars=summary_max)
     summarizer, owned = model, False
     if summarizer_factory is not None:
         try:
@@ -170,12 +173,15 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                         usage_seen = True
                     elif chunk.kind == 'done':
                         finish_reason = chunk.finish_reason
-                    # Runaway guard only; the stored summary is cut to summary_max below.
-                    if len(output) > min(32000, limit // 3):
+                    # Character storage safety is independent of the Token window. Never truncate.
+                    if len(output) + len(SUMMARY_PREFIX) > summary_max:
                         raise RuntimeFault('summary_output_too_large')
         raw_output = output
         if finish_reason.strip().lower() in ('length', 'max_tokens', 'max_output_tokens', 'incomplete'):
             raise RuntimeFault('summary_output_incomplete')
+        if not output.strip():
+            raise RuntimeFault('model_response_unusable')
+        output = clean(output)
         if not output.strip():
             raise RuntimeFault('model_response_unusable')
         summary = ModelMessage('user', SUMMARY_PREFIX + output, context_source='runtime:compaction_summary')
@@ -226,7 +232,7 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
             await store.save_progress(progress)
             if record_id is not None:
                 await store.finish_trajectory_record(record_id, {
-                    'text': raw_output or output, 'tool_calls': [], 'finish_reason': finish_reason,
+                    'text': clean(raw_output or output), 'tool_calls': [], 'finish_reason': finish_reason,
                     'total_tokens': usage if usage_seen else None,
                     'accepted': error_code is None, 'discard_reason': error_code}, usage_details, progress.tokens,
                     'completed' if error_code in (None, 'summary_not_smaller', 'summary_above_budget') else 'failed',

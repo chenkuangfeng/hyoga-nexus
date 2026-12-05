@@ -106,7 +106,7 @@ def test_failed_and_cancelled_summary_keeps_its_usage_and_trace(failure):
 
 
 @pytest.mark.parametrize('old_size,summarize,reason', [
-    (100000, True, 'summary_input_exceeds_window'), (39000, False, None),
+    (39000, False, None),
 ])
 def test_excerpt_only_operation_never_invents_model_usage(old_size, summarize, reason):
     store, result, progress = run_compaction(old_size=old_size, summarize=summarize)
@@ -199,7 +199,7 @@ def test_summary_rejection_has_specific_diagnostics_and_does_not_look_like_tool_
     messages = [ModelMessage('system','rules'),ModelMessage('user',old),
                 ModelMessage('assistant','old answer'),ModelMessage('user',recent)]
     high = 100 if case == 'growing' else 12749
-    text = 's' * (1000 if case == 'growing' else 6000 if case == 'oversized_output' else 3000)
+    text = 's' * (1000 if case == 'growing' else 9000 if case == 'oversized_output' else 3000)
     trace = CompactionTrace(store,progress,1,estimate_message_tokens(messages),reason='threshold',phase='model')
     class Model:
         async def stream(self, request):
@@ -226,3 +226,11 @@ def test_summary_rejection_has_specific_diagnostics_and_does_not_look_like_tool_
         if case != 'oversized_output':
             assert child['status'] == 'completed' and child['error'] is None
             assert isinstance(info['summary_result_tokens'],int)
+
+
+def test_oversized_history_is_bounded_before_summary_request():
+    store, result, progress = run_compaction(old_size=100000)
+    assert len(store.records) == 2
+    assert store.records[1]['response']['accepted'] is True
+    assert progress.tokens == 166
+    assert result[-1].content == 'current question'

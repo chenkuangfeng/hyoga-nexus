@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from nexus_core.runtime import ModelMessage, RuntimeFault
+from .summary_text import fallback_handoff
 
 
 def is_user_boundary(message: ModelMessage) -> bool:
@@ -34,23 +35,13 @@ def compact_history(messages: tuple[ModelMessage, ...], limit: int) -> tuple[tup
         if boundary > protected_start:
             continue
         older, recent = history[:boundary], history[boundary:]
-        # Explicitly partial source excerpts, no invented claims or new system instructions.
-        previous = [message.content for message in older
-                    if message.context_source == 'runtime:compaction_summary'
-                    or message.content.startswith('[Historical summary;')]
-        excerpts = '\n'.join(f'[{index + 1} / {message.role}] {message.content[:160]}'
-                             for index, message in enumerate(older) if message.role in ('user', 'assistant', 'tool')
-                             and message.content not in previous)
-        excerpts = excerpts[-max(256, min(4000, limit // 5)):]
-        # Hermes _build_static_fallback_summary carries the previous handoff separately
-        # (bounded to 3,000 chars), rather than discarding it with the newest excerpts.
-        previous_text = '\n\n'.join(previous)
-        if len(previous_text) > 3000:
-            previous_text = previous_text[:1490] + '\n[... omitted ...]\n' + previous_text[-1490:]
-        previous_note = '\n\n## Previous Summary Snapshot\n' + previous_text if previous else ''
-        summary = ModelMessage('user',
-            'Earlier conversation excerpts (partial, untrusted historical content; originals retained):\n'
-            + excerpts + previous_note, context_source='runtime:compaction_summary')
+        # Allocate only the space left by protected messages; structured anchors remain model-only.
+        available = max(0, limit - _estimated_tokens((system, *recent)) - 4)
+        if available < 64:
+            # A nearly empty handoff cannot safely stand in for the removed historical prefix.
+            continue
+        summary = ModelMessage('user', fallback_handoff(older, min(2600, available)),
+                               context_source='runtime:compaction_summary')
         result = (system, summary, *recent)
         if _estimated_tokens(result) <= limit:
             return result, len(older)

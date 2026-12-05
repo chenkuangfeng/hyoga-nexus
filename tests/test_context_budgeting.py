@@ -67,7 +67,7 @@ def test_actual_request_reduces_generation_cap_when_output_equals_window():
     assert estimate_message_tokens(messages) + model.requests[0].max_output_tokens <= 30000 - 64
 
 
-@pytest.mark.parametrize('old_size,expected_calls', [(36000, 0), (39000, 1), (100000, 0)])
+@pytest.mark.parametrize('old_size,expected_calls', [(36000, 0), (39000, 1), (100000, 1)])
 def test_summary_triggers_at_reserved_input_threshold_and_bounds_its_own_request(old_size, expected_calls):
     model, store = Model(), Store()
     assembler = ContextAssembler(model, store, NativePolicy())
