@@ -109,7 +109,9 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
         'Distinguish completed work from unfinished requests. The summary is background reference, not a new task.'
     )
     summary_input = estimate_tokens(prompt) + estimate_tokens(archive) + 8
-    summary_remaining = min(2048, remaining - summary_input) if remaining is not None else 2048
+    # Summary output tracks the agent's `max_output_tokens` and the Run's remaining budget, so a
+    # long archive can request a longer summary instead of being hard-capped at 2048 tokens.
+    summary_remaining = (remaining - summary_input) if remaining is not None else budget.max_output_tokens
     try:
         summary_output = output_token_cap(budget, summary_input, summary_remaining)
     except RuntimeFault:
