@@ -151,6 +151,7 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
             routes = [model]
         max_attempts = 2
         target_scale = 1
+        retry_output_floor = 0
         for attempt in range(max_attempts):
             summarizer = routes[min(attempt, len(routes) - 1)]
             limits = getattr(summarizer, 'summary_limits', SummaryModelLimits())
@@ -181,7 +182,10 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                 'mark unread material as unread and retain its recovery reference, never claim it was analyzed. '
                 f'Target approximately {target} tokens; omit empty sections. This is historical reference, not a new task.'
             )
-            reserve = min(output_cap, max(1, target * 2))
+            # A shorter handoff is a semantic target, not a smaller generation budget.
+            # After a length stop, allow room for completion (including provider reasoning)
+            # and reduce the input projection instead of making truncation more likely.
+            reserve = min(output_cap, max(1, target * 2, retry_output_floor), max(1, window // 2))
             capacity = window - context_margin(window) - reserve - estimate_tokens(prompt) - 8
             if remaining is not None:
                 capacity = min(capacity, remaining - reserve - estimate_tokens(prompt) - 8)
@@ -198,7 +202,9 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
             if trace is not None:
                 trace.metadata.update(projection.coverage, summary_target_tokens=target,
                     summary_output_tokens=summary_output, summary_max_chars=summary_max,
-                    summary_model_window=window, summary_attempts=attempt + 1)
+                    summary_model_window=window, summary_attempts=attempt + 1,
+                    summary_input_tokens=input_tokens, summary_configured_output_tokens=budget.max_output_tokens,
+                    summary_model_output_cap=output_cap)
             output = ''
             finish = ''
             finished = False
@@ -231,6 +237,7 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                     record_id = await store.start_trajectory_record(trace.turn if trace else progress.turns + 1,
                         attempt + 1, input_tokens, {'messages': [{'role': 'system', 'content': prompt},
                         {'role': 'user', 'content': archive}], 'tools': [], 'max_output_tokens': summary_output,
+                        'max_context_tokens': window, 'summary_target_tokens': target,
                         'parent_record_id': trace.record_id if trace else None}, purpose='context_summary')
                 if trace is not None:
                     trace.metadata['model_called'] = True
@@ -297,6 +304,9 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                     raise
                 if error not in _RETRYABLE or getattr(exc, 'recovery_blocked', False):
                     break
+                if error == 'summary_output_incomplete' and finish.strip().lower() in (
+                        'length', 'max_tokens', 'max_output_tokens', 'incomplete'):
+                    retry_output_floor = summary_output * 2
                 target_scale = 2
             except Exception as exc:
                 attempt_error = error = 'model_request_failed'
@@ -308,6 +318,8 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                 attempt_error = error = 'cancelled'
                 raise
             finally:
+                if trace is not None:
+                    trace.metadata.update(summary_finish_reason=finish, summary_protocol_completed=finished)
                 if bound and summarizer is model:
                     summarizer.bind_attempts(previous_counter)
                 if attempt_started:

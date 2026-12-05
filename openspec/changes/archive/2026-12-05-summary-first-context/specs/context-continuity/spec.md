@@ -29,6 +29,13 @@ Runtime SHALL 在完整请求达到阈值时先摘要源历史闭合交换，成
 - WHEN 三次在两回合内重新达到阈值且没有新的用户方向
 - THEN 停止自动压缩，返回 context_compaction_thrashing 并保留全部已存历史。
 
+### Requirement: 截断恢复的输出预留
+摘要目标篇幅 SHALL 与生成额度分开。明确长度截断后的第二次尝试 SHALL 在配置和窗口允许时增加生成预留并缩小输入，仍要求更简洁的摘要；缺少协议终态不得假定是长度不足，未完成摘要不得发布。
+
+#### Scenario: 长度恢复仍适配模型窗口
+- WHEN 首次摘要以length/max_tokens/max_output_tokens/incomplete结束
+- THEN 二次生成预留尝试扩大至上次两倍，受配置/模型上限与窗口一半约束，重新投影输入；不增加生成次数
+
 ## MODIFIED Requirements
 
 ### Requirement: 有界摘要交接

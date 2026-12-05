@@ -275,3 +275,56 @@ def test_read_conversation_message_id_schema_requires_a_valid_locator():
     assert validator.is_valid({'session_id': 'current', 'message_id': '0' * 36})
     assert validator.is_valid({'session_id': 'current', 'sequence': 1})
     assert not validator.is_valid({'session_id': 'current'})
+
+
+@pytest.mark.parametrize('finish', ['length', 'max_tokens', 'max_output_tokens', 'incomplete'])
+def test_length_recovery_shrinks_target_but_increases_output_reserve_within_10k(finish):
+    from nexus_runtimes.native.context.compaction import compact
+    from nexus_runtimes.native.context.assembler import estimate_message_tokens
+    from nexus_runtimes.native.context.trajectory import CompactionTrace
+    history = [ModelMessage('system', 'rules'), ModelMessage('user', 'Compare the verified numbers')]
+    for i in range(8):
+        history.extend([ModelMessage('assistant', '', (ToolCall(f'c{i}', 'lookup', '{}'),)),
+                        ModelMessage('tool', '中' * 2100 + f' FACT-{i}: {i}', tool_call_id=f'c{i}')])
+    history.append(ModelMessage('user', 'Continue with the combined answer'))
+    store, progress = Store(), RuntimeProgress()
+    requests = []
+    class LengthThenComplete:
+        async def stream(self, request):
+            requests.append(request)
+            assert estimate_message_tokens(request.messages) + request.max_output_tokens <= 10000
+            if len(requests) == 1:
+                yield ModelChunk('text', text='partial')
+                yield ModelChunk('done', finish_reason=finish)
+            else:
+                yield ModelChunk('text', text='Goal retained. Earlier results compared; continue with latest request.')
+                yield ModelChunk('done', finish_reason='stop')
+    trace = CompactionTrace(store, progress, 1, estimate_message_tokens(history), reason='threshold', phase='model')
+    result, removed = asyncio.run(compact(LengthThenComplete(), history, 8000, CancellationToken(),
+        ExecutionBudget(max_context_tokens=10000, max_output_tokens=15000), progress, store,
+        high=6800, low=1600, summary_max=15000, strict=True, trace=trace))
+    assert removed > 0 and result[-1] == history[-1]
+    assert len(requests) == 2
+    assert requests[1].max_output_tokens > requests[0].max_output_tokens
+    assert requests[1].max_output_tokens <= 5000
+    assert trace.metadata['summary_configured_output_tokens'] == 15000
+    assert trace.metadata['summary_protocol_completed'] is True
+    assert trace.metadata['summary_finish_reason'] == 'stop'
+    assert trace.metadata['summary_target_tokens'] < 2000
+
+
+def test_length_recovery_never_exceeds_configured_output_cap():
+    from nexus_runtimes.native.context.compaction import compact
+    requests = []
+    class Limited:
+        async def stream(self, request):
+            requests.append(request)
+            yield ModelChunk('text', text='partial')
+            yield ModelChunk('done', finish_reason='length')
+    store = Store()
+    with pytest.raises(RuntimeFault, match='summary_output_incomplete'):
+        asyncio.run(compact(Limited(), source_history(), 8000, CancellationToken(),
+            ExecutionBudget(max_context_tokens=10000, max_output_tokens=256), RuntimeProgress(), store,
+            high=1000, low=500, summary_max=15000, strict=True))
+    assert len(requests) == 2 and all(r.max_output_tokens <= 256 for r in requests)
+    assert store.summaries == []
