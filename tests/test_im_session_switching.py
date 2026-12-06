@@ -50,18 +50,31 @@ def test_manual_switch_preserves_history_and_deduplicates_command(chat, command)
     result = receive(chat, command, 'new')
     new = current(chat)
     assert result.status == 'session_reset' and result.run_id is None
+    with factory() as db:
+        assert db.get(SessionRecord, new).title == '企业微信'
     assert '已新建并切换' in result.reply and old != new
     assert receive(chat, command, 'new').status == 'duplicate'
     assert current(chat) == new
     follow = receive(chat, '第二条问题', 'second')
     with factory() as db:
         assert db.get(RunRecord, follow.run_id).session_id == new
-        assert db.get(SessionRecord, old) is not None
+        assert db.get(SessionRecord, old).title == '企业微信 · 第一条问题'
+        assert db.get(SessionRecord, new).title == '企业微信 · 第二条问题'
         assert db.scalar(select(MessageRecord.content).where(MessageRecord.run_id == first.run_id)) == '第一条问题'
         assert db.scalar(select(func.count()).select_from(RunRecord)) == 2
         # 旧任务继续留在 Web，不能把旧上下文的回复投到已切换的聊天。
         assert not service.delivery_authorized(db, db.get(RunRecord, first.run_id),
                                               db.get(service.AgentChannelRecord, chat[3]), 'li')
+
+
+def test_session_title_normalizes_and_truncates_first_message(chat):
+    factory, _, _, _ = chat
+    first = '检查  上海\n' + '环境' * 25
+    assert receive(chat, first, 'first').status == 'submitted'
+    session_id = current(chat)
+    assert receive(chat, '换一个标题', 'follow').status == 'submitted'
+    with factory() as db:
+        assert db.get(SessionRecord, session_id).title == '企业微信 · 检查 上海 ' + '环境' * 16 + '环…'
 
 
 def test_new_before_first_question_and_help_do_not_call_model(chat):
@@ -114,7 +127,8 @@ def test_daily_switch_uses_beijing_midnight_and_reuses_session_within_day(chat, 
     assert current(chat) == new
     with factory() as db:
         assert db.get(RunRecord, result.run_id).session_id == new
-        assert db.get(SessionRecord, old) is not None
+        assert db.get(SessionRecord, old).title == '企业微信 · 旧日问题'
+        assert db.get(SessionRecord, new).title == '企业微信 · 新日问题'
 
 
 @pytest.mark.parametrize('state', ['queued', 'running', 'waiting_input', 'waiting_approval',
@@ -160,6 +174,8 @@ def test_retry_after_run_commit_and_manual_switch_reuses_original_run(chat):
     assert current(chat) == new and new != old
     with factory() as db:
         assert db.scalar(select(func.count()).select_from(RunRecord)) == 1
+        assert db.get(SessionRecord, old).title == '企业微信 · 原始问题'
+        assert db.get(SessionRecord, new).title == '企业微信'
 
 
 def test_new_session_and_mapping_roll_back_together(chat, monkeypatch):

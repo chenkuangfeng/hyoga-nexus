@@ -30,7 +30,7 @@ from nexus_platform.identity.service import require_membership, require_tenant, 
 from nexus_platform.orgs.access import membership_is_active
 from nexus_platform.persistence.models import (AgentChannelRecord, AgentRecord, ChannelDeliveryRecord,
                                                ChannelMessageRecord, ChannelMemberBindingRecord, ChannelSessionBindingRecord, MembershipRecord,
-                                               MessageRecord, RunRecord, UserIdentityRecord, WeComAppRecord,
+                                               MessageRecord, RunRecord, SessionRecord, UserIdentityRecord, WeComAppRecord,
                                                WeComCorpRecord)
 from nexus_platform.tenants.policies import get_policy
 from nexus_platform.wecom.service import _open, _seal
@@ -374,6 +374,11 @@ def _member_for(db: Session, row: AgentChannelRecord, sender: str, text: str) ->
 
 # 命令只匹配完整消息，不把自然语言中提到“新建会话”的问题误当作操作。
 NEW_SESSION_COMMANDS = frozenset({'/new', '/clear', '新建会话'})
+CHANNEL_NAMES = {
+    'wechat': '微信', 'wecom_app': '企业微信', 'wecom_bot': '企业微信', 'dingtalk': '钉钉',
+    'feishu': '飞书', 'qq': 'QQ', 'lark': 'Lark', 'slack': 'Slack', 'telegram': 'Telegram',
+    'mattermost': 'Mattermost', 'yunzhijia': '云之家',
+}
 SESSION_DAY_ZONE = ZoneInfo('Asia/Shanghai')
 SESSION_HELP = ('发送 /new、/clear 或“新建会话”可新建并切换会话，历史记录保留。'
                 '每天北京时间跨日后，下一条消息自动进入新会话；'
@@ -393,6 +398,14 @@ def _daily_session_due(db: Session, binding: ChannelSessionBindingRecord) -> boo
         RunRecord.session_id == binding.session_id,
         ChannelDeliveryRecord.status.in_(('pending', 'sending', 'unknown'))).limit(1))
     return unfinished is None and pending is None
+
+
+def _session_title(channel_name: str, message: str) -> str:
+    """用首条普通消息生成单行标题，摘要最多 40 字符。"""
+    excerpt = ' '.join(message.split())
+    if len(excerpt) > 40:
+        excerpt = excerpt[:39].rstrip() + '…'
+    return f'{channel_name} · {excerpt}'
 
 
 def process_inbound(db: Session, channel_id: UUID, *, sender: str, conversation: str, text: str,
@@ -491,12 +504,11 @@ def process_inbound(db: Session, channel_id: UUID, *, sender: str, conversation:
         if previous is not None:
             session_id = previous.session_id
         else:
+            channel_name = CHANNEL_NAMES[row.kind]
             if binding is None or reset or _daily_session_due(db, binding):
-                platform_name = {'wechat': '微信', 'wecom_app': '企业微信', 'wecom_bot': '企业微信',
-                                 'dingtalk': '钉钉', 'feishu': '飞书', 'qq': 'QQ', 'lark': 'Lark', 'slack': 'Slack',
-                                 'telegram': 'Telegram', 'mattermost': 'Mattermost', 'yunzhijia': '云之家'}[row.kind]
                 session = create_session_in_transaction(db, principal, tenant_id,
-                    agent_version_id=agent.published_version_id, title=f'{platform_name}对话')
+                    agent_version_id=agent.published_version_id,
+                    title=channel_name if reset else _session_title(channel_name, text))
                 if binding is None:
                     binding = ChannelSessionBindingRecord(id=new_id(), channel_id=channel_id,
                         conversation=conversation[:255], user_id=user_id, session_id=session.id, created_at=utc_now())
@@ -504,6 +516,14 @@ def process_inbound(db: Session, channel_id: UUID, *, sender: str, conversation:
                 else:
                     binding.session_id, binding.created_at = session.id, utc_now()
                 # Session 与映射在渠道行锁的同一个事务中提交，避免两个首条消息各建一个会话。
+            else:
+                # 渠道名是手动新建后的临时标题。条件更新使后续消息和重试不覆盖已写入的标题。
+                db.execute(update(SessionRecord).where(
+                    SessionRecord.id == binding.session_id,
+                    SessionRecord.tenant_id == tenant_id,
+                    SessionRecord.owner_user_id == user_id,
+                    SessionRecord.title == channel_name,
+                ).values(title=_session_title(channel_name, text)))
             session_id = binding.session_id
         if reset:
             inbox.processed, inbox.payload_ciphertext = True, None
