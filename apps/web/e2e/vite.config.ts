@@ -19,7 +19,10 @@ export default mergeConfig(createWebConfig(app), {
       ...['en_US', 'zh_CN', 'ko_KR', 'ja_JP', 'ru_RU', 'zh_TW'].map(locale => `tdesign-vue-next/esm/locale/${locale}`),
       ...(app === 'workspace' ? [
         'vue-virtual-scroller', 'vue-demi', 'highlight.js', 'dompurify',
-        'katex', 'papaparse', 'jszip', '@xterm/xterm', '@xterm/addon-fit',
+        'katex', 'papaparse', 'jszip',
+        // Mermaid core 的 CommonJS 依赖需显式预打包；不扫描全部图表页面。
+        'mermaid > dayjs', 'mermaid > @braintree/sanitize-url',
+        'mermaid > fastdom', 'mermaid > fastdom/extensions/fastdom-promised.js', '@xterm/xterm', '@xterm/addon-fit',
       ] : []),
     ],
   },

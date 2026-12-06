@@ -399,3 +399,10 @@ IM 新建平台按个人（微信、QQ、Telegram）与企业（企业微信、�
 布局参考本地 WeKnora `frontend/src/views/settings/TenantInfo.vue` 的信息行、`AgentEditorModal.vue` 的运行数字字段，沿用既有 Nexus TDesign tabs/表单与窄屏换行。没有跨应用导入；API 类型位于 core，六语言共享 runtimeSettings 消息补齐空间文案。
 
 企业ModelEditorDialog在接入区直接显示聊天/视觉模型上下文窗口(K)，复用现有数值控件、可见标签与说明，默认200、范围1–2000整数。当前版本值回填，保存和连接测试都发送context_window_k；只在模型管理维护容量，不需要员工工作台入口。权限和追加版本API不变，其他类型不发送窗口。布局来源仍为WeKnora ModelEditorDialog接入区，窗口为Nexus已有契约的入口补齐。
+
+
+### 对话显示偏好
+
+个人设置→常规设置→对话显示提供简洁（默认）、完整、调试、隐藏，以及友好工具名称和完成后自动折叠（默认开启）。复用 `users.preferences.chat_display` 和认证偏好接口，账号维度持久化；对话执行过程旁的选择器仅覆盖当前 SPA 中的当前会话，可恢复个人默认。账号切换清空覆盖并丢弃在途保存结果。
+
+界面继续沿用本地 WeKnora `frontend/src/views/settings/GeneralSettings.vue` 的设置行与 `frontend/src/views/chat/components/AgentStreamDisplay.vue` 的时间线缩进和步距。显示策略参考本地 Hermes `gateway/display_config.py`、`gateway/run_turn_progress.py`、`agent/display.py`、`hermes_cli/focus_view.py` 的 off/new/all/verbose、friendly_tool_labels；简洁模式聚合连续同名调用并标次数，失败和交互独立，隐藏模式仍保留失败、审批、提问、记忆审核和协作任务。调试详情只使用已授权的时间线字段，缺失参数不补查；完整请求与结果继续由轨迹提供。工具名复用 `toolUi.tools` 的翻译，原名保留在悬浮提示与调试详情。控制事件与无内容事件不生成空节点，无结果不展开空容器。原始事件与执行语义保持不变。

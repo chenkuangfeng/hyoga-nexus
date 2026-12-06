@@ -80,3 +80,8 @@ POST /api/v1/tenants/{tenant_id}/admin/model-settings/discover-models 提供企�
 
 
 空间运行配置使用 `GET/PUT /api/v1/tenants/{tenant_id}/runtime-settings`，独立于平台专属路由。逐请求验证当前空间 owner/admin；PUT 仅接受 `overrides: {budgets, behavior}` 与严格整数 `expected_version`，拒绝 `hard_limits` 等额外字段。GET 返回空间版本、全局版本、完整默认、继承默认、部分覆写、只读上限与字段 schema。角色不足返回 403，外空间按现有成员规则拒绝，版本冲突 409，非法结构/数值使用现有参数错误响应。
+
+
+### 对话显示偏好接口
+
+`PUT /api/v1/auth/me/preferences` 接受可选 `chat_display` 对象，字段为 `mode: new|all|verbose|off`、`friendly_tool_labels: boolean`、`auto_collapse: boolean`。对象允许局部更新，未知字段拒绝，布尔值严格校验；null 清除该块。返回 `success/data/preferences`，身份与 CSRF 沿用现有偏好接口。更新只影响当前账号的展示，不授予工具或数据访问权限。

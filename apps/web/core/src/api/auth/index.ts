@@ -99,7 +99,15 @@ export interface RegisterResponse {
 // 用户偏好（与后端 types.UserPreferences 对齐，字段可选 = 没显式设置过）。
 // 新加 key 时记得：后端 service.UpdateUserPreferences 也要在 merge 分支里
 // 处理；前端调用方按需读 / 默认值降级。
+/** 账号级工具过程显示偏好；未设置的字段采用默认值。 */
+export interface ChatDisplayPreferences {
+  mode: 'new' | 'all' | 'verbose' | 'off'
+  friendly_tool_labels: boolean
+  auto_collapse: boolean
+}
+
 export interface UserPreferences {
+  chat_display?: Partial<ChatDisplayPreferences> | null
   browser_search_instructions?: string | null
   // last_active_tenant_id 持久化「刷新 / 换设备 / 重新登录后回到上次的空间」
   // 偏好；后端在 Login / RefreshToken 时校验 membership 有效后才会沿用，

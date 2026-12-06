@@ -135,11 +135,31 @@
       </div>
 
     </div>
+    <div class="section-header chat-display-heading"><h2>{{ t('chatDisplay.title') }}</h2></div>
+    <div class="settings-group">
+      <div class="setting-row">
+        <div class="setting-info"><label for="chat-tool-mode">{{ t('chatDisplay.process') }}</label><p class="desc">{{ t('chatDisplay.description') }}</p></div>
+        <div class="setting-control">
+          <t-select input-id="chat-tool-mode" :aria-label="t('chatDisplay.process')" :value="chatDisplay.preferences.mode" :disabled="chatDisplay.saving" style="width: 280px" @change="saveDisplay({ mode: $event })">
+            <t-option v-for="mode in TOOL_PROGRESS_MODES" :key="mode" :value="mode" :label="t(`chatDisplay.modes.${mode}`)" />
+          </t-select>
+        </div>
+      </div>
+      <div v-for="key in ['friendly_tool_labels', 'auto_collapse'] as const" :key="key" class="setting-row">
+        <div class="setting-info"><label>{{ t(`chatDisplay.${key}`) }}</label><p class="desc">{{ t(`chatDisplay.${key}Hint`) }}</p></div>
+        <div class="setting-control"><t-switch role="switch" :tabindex="chatDisplay.saving ? -1 : 0" :aria-checked="chatDisplay.preferences[key]"
+          @keydown.enter.prevent="saveDisplay({ [key]: !chatDisplay.preferences[key] })" @keydown.space.prevent="saveDisplay({ [key]: !chatDisplay.preferences[key] })"
+          :aria-label="t(`chatDisplay.${key}`)" :value="chatDisplay.preferences[key]" :disabled="chatDisplay.saving" @change="saveDisplay({ [key]: $event })" /></div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted, computed, watch } from 'vue'
+import { TOOL_PROGRESS_MODES } from '@nexus-web/core/api/chat-display'
+import type { ChatDisplayPreferences } from '@nexus-web/core/api/auth/index'
+import { useChatDisplayStore } from '@/stores/chatDisplay'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import { useSettingsStore } from '@/stores/settings'
@@ -157,6 +177,12 @@ import {
 } from '@nexus-web/core/composables/useFont'
 
 const { t, locale } = useI18n()
+const chatDisplay = useChatDisplayStore()
+async function saveDisplay(patch: Partial<ChatDisplayPreferences>) {
+  try {
+    if (await chatDisplay.save(patch)) MessagePlugin.success(t('chatDisplay.saved'))
+  } catch { MessagePlugin.error(t('chatDisplay.saveFailed')) }
+}
 const settingsStore = useSettingsStore()
 const { currentTheme, setTheme } = useTheme()
 const {
@@ -267,6 +293,8 @@ const handleFontSizeChange = (val: FontSizeKey) => {
   .settings-section-header();
 }
 
+.chat-display-heading { margin-top: 32px; }
+
 .settings-group {
   display: flex;
   flex-direction: column;
@@ -312,5 +340,12 @@ const handleFontSizeChange = (val: FontSizeKey) => {
     overflow: hidden;
     text-overflow: ellipsis;
   }
+}
+@media (max-width: 640px) {
+  .setting-row { flex-direction: column; gap: 12px; }
+  .setting-info { max-width: 100%; }
+  .setting-control { min-width: 0; width: 100%; justify-content: flex-start; }
+  .setting-control :deep(.t-select__wrap), .font-preview { max-width: 100%; }
+  .setting-control--stacked { align-items: flex-start; }
 }
 </style>

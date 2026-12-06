@@ -9,12 +9,12 @@ Cookies are Secure unless ``[auth].cookie_secure = false`` (local HTTP developme
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -53,6 +53,15 @@ class SwitchTenant(BaseModel):
     tenant_id: UUID
 
 
+class ChatDisplayUpdate(BaseModel):
+    """个人对话显示偏好；仅合并提交的字段，不影响工具执行。"""
+
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["new", "all", "verbose", "off"] = "new"
+    friendly_tool_labels: StrictBool = True
+    auto_collapse: StrictBool = True
+
+
 class PreferencesUpdate(BaseModel):
     """Partial update: only the fields sent are changed. `last_active_tenant_id: null` clears it.
     Unknown keys are rejected (422) so typos do not silently do nothing."""
@@ -62,6 +71,7 @@ class PreferencesUpdate(BaseModel):
     last_active_tenant_id: str | None = Field(default=None, max_length=64)
     browser_search_instructions: str | None = Field(default=None, max_length=4000)
     gallery: dict[str, Any] | None = None
+    chat_display: ChatDisplayUpdate | None = None
 
 
 class PasswordChange(BaseModel):
@@ -246,7 +256,7 @@ def current_user(
 def update_my_preferences(body: PreferencesUpdate, request: Request, response: Response,
                           principal: Principal = Depends(get_principal),
                           db: Session = Depends(get_database_session)):
-    """Save the user's preferences (currently the space to open at sign-in). Returns the stored preferences."""
+    """Save authenticated personal preferences and return the stored values."""
     if request.cookies.get(SESSION_COOKIE) and bearer_token(request) is None:
         _require_csrf(request)
     patch = body.model_dump(exclude_unset=True)

@@ -2,6 +2,7 @@
 
 - `last_active_tenant_id`: the space to open at sign-in. It is honoured only while the user is still an
   active member of that space; an empty value clears it.
+- `chat_display`: validated personal tool timeline display preferences (partial merge).
 - `browser_search_instructions`, `gallery`: UI preferences stored as given (the server does not interpret them).
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ from nexus_platform.identity.service import resolve_user
 from nexus_platform.orgs.access import membership_is_active
 from nexus_platform.persistence.models import MembershipRecord
 
-KNOWN_KEYS = frozenset({"last_active_tenant_id", "browser_search_instructions", "gallery"})
+KNOWN_KEYS = frozenset({"last_active_tenant_id", "browser_search_instructions", "gallery", "chat_display"})
 OPAQUE_KEYS = frozenset({"browser_search_instructions", "gallery"})
 
 
@@ -32,6 +33,15 @@ def update_preferences(session: Session, principal: Principal, patch: dict[str, 
     unknown = set(patch) - KNOWN_KEYS
     if unknown:
         raise ValueError(f"Unknown preference: {', '.join(sorted(unknown))}")
+    if "chat_display" in patch and patch["chat_display"] is not None:
+        display = patch["chat_display"]
+        if not isinstance(display, dict) or set(display) - {"mode", "friendly_tool_labels", "auto_collapse"}:
+            raise ValueError("Invalid chat_display fields")
+        if "mode" in display and display["mode"] not in ("new", "all", "verbose", "off"):
+            raise ValueError("Invalid chat_display mode")
+        for key in ("friendly_tool_labels", "auto_collapse"):
+            if key in display and type(display[key]) is not bool:
+                raise ValueError(f"chat_display.{key} must be a boolean")
     with session.begin():
         user = resolve_user(session, principal)
         current = dict(user.preferences or {})
@@ -53,6 +63,11 @@ def update_preferences(session: Session, principal: Principal, patch: dict[str, 
                 current.pop(key, None)
             else:
                 current[key] = patch[key]
+        if "chat_display" in patch:
+            if patch["chat_display"] is None:
+                current.pop("chat_display", None)
+            else:
+                current["chat_display"] = {**current.get("chat_display", {}), **patch["chat_display"]}
         user.preferences = current
         return current
 

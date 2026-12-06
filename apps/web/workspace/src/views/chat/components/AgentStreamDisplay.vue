@@ -5,10 +5,13 @@
       <ChildAgentStream :key="selectedChild.id + ':' + selectedChild.runId" :task="selectedChild" />
     </t-drawer>
 
+    <ChatDisplayModeSelect v-if="!ragMode && eventStream.some((event: { type: string }) => event.type === 'tool_call')" :session-id="displaySessionId" />
+
     <!-- Collapsed intermediate steps (tree root) -->
     <div v-if="shouldShowCollapsedSteps" class="tree-container">
       <div class="tool-event">
-        <div class="action-card tree-root" @click="toggleIntermediateSteps">
+        <div class="action-card tree-root" role="button" tabindex="0" :aria-expanded="showIntermediateSteps"
+          @click="toggleIntermediateSteps" @keydown.enter="toggleIntermediateSteps" @keydown.space.prevent="toggleIntermediateSteps">
           <div class="action-header">
             <div class="action-title">
               <ChatTimelineIcon class="action-title-icon" name="agent" />
@@ -170,16 +173,19 @@
                   @keydown.space.prevent="handleActionCardClick(event)"
                 >
                   <div class="action-header" @click.stop="handleActionHeaderClick(event)"
+                    :role="hasActionResult(event) ? 'button' : undefined" :tabindex="hasActionResult(event) ? 0 : undefined"
+                    :aria-expanded="hasExpandableResults(event) ? isEventExpanded(event.tool_call_id) : undefined"
+                    @keydown.enter.stop="handleActionHeaderClick(event)" @keydown.space.stop.prevent="handleActionHeaderClick(event)"
                     :class="{ 'no-results': !hasActionResult(event) }">
                     <div class="action-title">
                       <ChatTimelineIcon v-if="event.tool_name" class="action-title-icon"
                         :name="getToolIconName(event.tool_name)" :active="!isSegmentDone && event.pending" />
-                      <t-tooltip v-if="event.tool_name === 'todo_write' && event.tool_data?.steps"
+                      <t-tooltip v-if="chatDisplay.preferences.friendly_tool_labels && event.tool_name === 'todo_write' && event.tool_data?.steps"
                         :content="t('agent.updatePlan')" placement="top">
                         <span class="action-name">{{ $t('agent.updatePlan') }}</span>
                       </t-tooltip>
-                      <t-tooltip v-else :content="getToolTitle(event)" placement="top">
-                        <span class="action-name">{{ getToolTitle(event) }}</span>
+                      <t-tooltip v-else :content="`${getToolTitle(event)} · ${event.tool_name}`" placement="top">
+                        <span class="action-name">{{ getToolTitle(event) }}<span v-if="event.display_count > 1" class="tool-call-count"> · {{ t('chatDisplay.calls', { count: event.display_count }) }}</span></span>
                       </t-tooltip>
                       <span v-if="getSandboxDiffStat(event)" class="sandbox-diff-stat">
                         <span v-if="getSandboxDiffStat(event)?.added" class="diff-add">+{{ getSandboxDiffStat(event)?.added }}</span>
@@ -194,6 +200,11 @@
                       </button>
                     </div>
                   </div>
+
+                  <details v-if="toolDisplayMode === 'verbose'" class="tool-diagnostics" @click.stop>
+                    <summary>{{ event.tool_name }}</summary>
+                    <pre>{{ JSON.stringify({ invocation_id: event.tool_call_id, arguments: event.arguments, result: event.output || event.tool_data, pending: event.pending, success: event.success }, null, 2) }}</pre>
+                  </details>
 
                   <div v-if="event.reasoning && isEventExpanded(event.reasoning.id)"
                     class="action-reasoning thinking-detail-content markdown-content" @click.stop>
@@ -219,24 +230,24 @@
                   </div>
 
                   <div
-                    v-if="!event.pending && (event.tool_name === 'search_knowledge' || event.tool_name === 'knowledge_search') && event.tool_data"
+                    v-if="!event.pending && (event.tool_name === 'search_knowledge' || event.tool_name === 'knowledge_search') && event.tool_data && !isSummaryOnlyResult(event)"
                     class="search-results-summary-fixed">
                     <div class="results-summary-text" v-html="getSearchResultsSummary(event)"></div>
                   </div>
 
-                  <div v-if="!event.pending && event.tool_name === 'web_search' && event.tool_data"
+                  <div v-if="!event.pending && event.tool_name === 'web_search' && event.tool_data && !isSummaryOnlyResult(event)"
                     class="search-results-summary-fixed">
                     <div class="results-summary-text"
                       v-html="t('agent.webSearchFound', { count: getResultsCount(event.tool_data) })">
                     </div>
                   </div>
 
-                  <div v-if="!event.pending && event.tool_name === 'grep_chunks' && event.tool_data"
+                  <div v-if="!event.pending && event.tool_name === 'grep_chunks' && event.tool_data && !isSummaryOnlyResult(event)"
                     class="search-results-summary-fixed grep-summary">
                     <div class="results-summary-text" v-html="getGrepResultsSummary(event.tool_data)"></div>
                   </div>
 
-                  <div v-if="!event.pending && (event.tool_name === 'read_document' || event.tool_name === 'list_knowledge_chunks') && event.tool_data"
+                  <div v-if="!event.pending && (event.tool_name === 'read_document' || event.tool_name === 'list_knowledge_chunks') && event.tool_data && !isSummaryOnlyResult(event)"
                     class="search-results-summary-fixed knowledge-chunks-summary">
                     <div class="results-summary-text" v-html="getKnowledgeChunksSummary(event.tool_data)"></div>
                   </div>
@@ -264,12 +275,12 @@
                       <ToolResultRenderer :display-type="resolveToolDisplayType(event)" :tool-data="event.tool_data"
                         :output="toolResultOutput(event)" :arguments="event.arguments" :success="event.success" />
                     </div>
-                    <div v-else-if="event.output" class="tool-output-wrapper">
+                    <div v-else-if="event.output || event.tool_data?.summary || event.tool_data?.error_code" class="tool-output-wrapper">
                       <div class="fallback-header">
                         <span class="fallback-label">{{ $t('chat.rawOutputLabel') }}</span>
                       </div>
                       <div class="detail-output-wrapper">
-                        <div class="detail-output">{{ event.output }}</div>
+                        <div class="detail-output">{{ event.output || event.tool_data?.summary || event.tool_data?.error_code }}</div>
                       </div>
                     </div>
                     <!-- Raw arguments hidden for user-friendly display -->
@@ -560,17 +571,20 @@
                 @keydown.space.prevent="handleActionCardClick(event)"
               >
                 <div class="action-header" @click.stop="handleActionHeaderClick(event)"
+                    :role="hasActionResult(event) ? 'button' : undefined" :tabindex="hasActionResult(event) ? 0 : undefined"
+                    :aria-expanded="hasExpandableResults(event) ? isEventExpanded(event.tool_call_id) : undefined"
+                    @keydown.enter.stop="handleActionHeaderClick(event)" @keydown.space.stop.prevent="handleActionHeaderClick(event)"
                   :class="{ 'no-results': !hasActionResult(event) }">
                   <div class="action-title">
                     <ChatTimelineIcon v-if="event.tool_name" class="action-title-icon" :name="getToolIconName(event.tool_name)" :active="!isSegmentDone && event.pending" />
-                    <t-tooltip v-if="event.tool_name === 'todo_write' && event.tool_data?.steps"
+                    <t-tooltip v-if="chatDisplay.preferences.friendly_tool_labels && event.tool_name === 'todo_write' && event.tool_data?.steps"
                       :content="t('agent.updatePlan')" placement="top">
                       <span class="action-name">
                         {{ $t('agent.updatePlan') }}
                       </span>
                     </t-tooltip>
-                    <t-tooltip v-else :content="getToolTitle(event)" placement="top">
-                      <span class="action-name">{{ getToolTitle(event) }}</span>
+                    <t-tooltip v-else :content="`${getToolTitle(event)} · ${event.tool_name}`" placement="top">
+                      <span class="action-name">{{ getToolTitle(event) }}<span v-if="event.display_count > 1" class="tool-call-count"> · {{ t('chatDisplay.calls', { count: event.display_count }) }}</span></span>
                     </t-tooltip>
                     <span v-if="getSandboxDiffStat(event)" class="sandbox-diff-stat">
                       <span v-if="getSandboxDiffStat(event)?.added" class="diff-add">+{{ getSandboxDiffStat(event)?.added }}</span>
@@ -586,7 +600,12 @@
                   </div>
                 </div>
 
-                <div v-if="event.reasoning && isEventExpanded(event.reasoning.id)"
+                <details v-if="toolDisplayMode === 'verbose'" class="tool-diagnostics" @click.stop>
+                    <summary>{{ event.tool_name }}</summary>
+                    <pre>{{ JSON.stringify({ invocation_id: event.tool_call_id, arguments: event.arguments, result: event.output || event.tool_data, pending: event.pending, success: event.success }, null, 2) }}</pre>
+                  </details>
+
+                  <div v-if="event.reasoning && isEventExpanded(event.reasoning.id)"
                   class="action-reasoning thinking-detail-content markdown-content" @click.stop>
                   <div v-html="renderMarkdownContent(event.reasoning.content)"></div>
                 </div>
@@ -610,24 +629,24 @@
                 </div>
 
                 <div
-                  v-if="!event.pending && (event.tool_name === 'search_knowledge' || event.tool_name === 'knowledge_search') && event.tool_data"
+                  v-if="!event.pending && (event.tool_name === 'search_knowledge' || event.tool_name === 'knowledge_search') && event.tool_data && !isSummaryOnlyResult(event)"
                   class="search-results-summary-fixed">
                   <div class="results-summary-text" v-html="getSearchResultsSummary(event)"></div>
                 </div>
 
-                <div v-if="!event.pending && event.tool_name === 'web_search' && event.tool_data"
+                <div v-if="!event.pending && event.tool_name === 'web_search' && event.tool_data && !isSummaryOnlyResult(event)"
                   class="search-results-summary-fixed">
                   <div class="results-summary-text"
                     v-html="t('agent.webSearchFound', { count: getResultsCount(event.tool_data) })">
                   </div>
                 </div>
 
-                <div v-if="!event.pending && event.tool_name === 'grep_chunks' && event.tool_data"
+                <div v-if="!event.pending && event.tool_name === 'grep_chunks' && event.tool_data && !isSummaryOnlyResult(event)"
                   class="search-results-summary-fixed grep-summary">
                   <div class="results-summary-text" v-html="getGrepResultsSummary(event.tool_data)"></div>
                 </div>
 
-                <div v-if="!event.pending && (event.tool_name === 'read_document' || event.tool_name === 'list_knowledge_chunks') && event.tool_data"
+                <div v-if="!event.pending && (event.tool_name === 'read_document' || event.tool_name === 'list_knowledge_chunks') && event.tool_data && !isSummaryOnlyResult(event)"
                   class="search-results-summary-fixed knowledge-chunks-summary">
                   <div class="results-summary-text" v-html="getKnowledgeChunksSummary(event.tool_data)"></div>
                 </div>
@@ -656,12 +675,12 @@
                       :output="toolResultOutput(event)" :arguments="event.arguments" :success="event.success" />
                   </div>
 
-                  <div v-else-if="event.output" class="tool-output-wrapper">
+                  <div v-else-if="event.output || event.tool_data?.summary || event.tool_data?.error_code" class="tool-output-wrapper">
                     <div class="fallback-header">
                       <span class="fallback-label">{{ $t('chat.rawOutputLabel') }}</span>
                     </div>
                     <div class="detail-output-wrapper">
-                      <div class="detail-output">{{ event.output }}</div>
+                      <div class="detail-output">{{ event.output || event.tool_data?.summary || event.tool_data?.error_code }}</div>
                     </div>
                   </div>
 
@@ -849,6 +868,9 @@ import {
 } from '@/utils/mermaidShared';
 import { attachMarkdownEnhancementListeners, refreshMarkdownEnhancements } from '@/utils/markdownEnhancements';
 import { useTypewriter } from '@/composables/useTypewriter';
+import ChatDisplayModeSelect from './ChatDisplayModeSelect.vue';
+import { useChatDisplayStore } from '@/stores/chatDisplay';
+import { projectDisplayEvents, isImportantDisplayEvent } from '@/utils/chatDisplay';
 import { vStableHtml } from '@/directives/stableHtml';
 
 import BrowserToolDetails from './BrowserToolDetails.vue';
@@ -861,7 +883,11 @@ const route = useRoute();
 const uiStore = useUIStore();
 const settingsStore = useSettingsStore();
 const authStore = useAuthStore();
-const { t } = useI18n();
+const { t, te } = useI18n();
+const chatDisplay = useChatDisplayStore();
+const displaySessionId = computed(() => props.sessionId || (typeof route.params.chatid === 'string' ? route.params.chatid : ''));
+const toolDisplayMode = computed(() => chatDisplay.mode(displaySessionId.value));
+const hasImportantSteps = computed(() => eventStream.value.some(isImportantDisplayEvent));
 
 ensureMermaidInitialized();
 
@@ -930,6 +956,9 @@ const TOOL_NAME_KEYS: Record<string, string> = {
 
 const getLocalizedToolName = (toolName?: string | null): string => {
   if (!toolName) return t('agent.toolFallback');
+  if (!chatDisplay.preferences.friendly_tool_labels) return toolName;
+  const personalKey = `toolUi.tools.${toolName}.label`;
+  if (te(personalKey)) return t(personalKey);
   const key = TOOL_NAME_KEYS[toolName];
   if (key) return t(key);
 
@@ -938,7 +967,7 @@ const getLocalizedToolName = (toolName?: string | null): string => {
     return formatMCPToolName(toolName);
   }
 
-  return toolName;
+  return t('agent.toolFallback');
 };
 
 /**
@@ -1752,7 +1781,8 @@ watch([eventStream, readingHistory], ([stream]) => {
 }, { immediate: true, deep: true });
 
 // State for intermediate steps collapse
-const showIntermediateSteps = ref(false);
+const showIntermediateSteps = ref(!chatDisplay.preferences.auto_collapse);
+watch(() => chatDisplay.preferences.auto_collapse, (collapse) => { showIntermediateSteps.value = !collapse; });
 
 // Track whether a non-superseded answer is streaming. Plain content streams
 // optimistically as an `answer` event (rendered answer-style in the answer
@@ -2056,7 +2086,7 @@ const intermediateStepsSummaryHtml = computed(() => {
 const shouldShowCollapsedSteps = computed(() => {
   if (props.ragMode) return false
   const hasSteps = intermediateStepsCount.value > 0;
-  return hasSteps && timelineCompleted.value;
+  return hasSteps && timelineCompleted.value && !hasImportantSteps.value;
 });
 
 // Once the steps collapse, the memory row travels with them into the tree —
@@ -2254,7 +2284,7 @@ const hiddenThinkingEventIds = computed<Set<string>>(() => {
 const intermediateEvents = computed(() => {
   const stream = eventStream.value;
   if (!stream || !Array.isArray(stream)) return [];
-  const result = buildFullEventList(stream);
+  const result = projectDisplayEvents(buildFullEventList(stream), toolDisplayMode.value);
   const hidden = hiddenThinkingEventIds.value;
   return result.filter((e: any) => {
     if (e.type === 'answer' || e.type === 'agent_complete') return false;
@@ -2283,7 +2313,7 @@ const displayEvents = computed(() => {
     return [];
   }
 
-  const result = buildFullEventList(stream).filter(
+  const result = projectDisplayEvents(buildFullEventList(stream), toolDisplayMode.value).filter(
     // Injected user messages render as normal user bubbles in the message
     // list — never inside the agent timeline (the template has no branch for
     // the type and would render an empty card).
@@ -2304,6 +2334,7 @@ const displayEvents = computed(() => {
 
   // All completed steps, including child task entry points, belong to the
   // collapsible timeline. Only the final answer remains outside it.
+  if (hasImportantSteps.value) return result;
   const foregroundEvents = result.filter((e: any) => e.type === 'answer');
   if (foregroundEvents.length > 0) {
     return foregroundEvents;
@@ -2505,8 +2536,14 @@ const hasExpandableResults = (event: any): boolean => {
 const hasActionResult = (event: any): boolean => canOpenToolReferences(event) || hasExpandableResults(event);
 
 // Check if search/grep tools have results
+// Platform events contain only an authorized summary/error, not WeKnora's result list.
+const isSummaryOnlyResult = (event: any): boolean => Boolean(event?.tool_data) &&
+  Object.keys(event.tool_data).every(key => key === 'summary' || key === 'error_code');
+
 const hasResults = (event: any): boolean => {
-  if (!event || !event.tool_data) return true; // Default to true for other tools
+  if (event?.tool_data?.summary || event?.tool_data?.error_code) return true;
+  if (!event) return false;
+  if (!event.tool_data) return Boolean(event.output || resolveToolDisplayType(event) || event.tool_name === 'local_browser');
 
   const toolName = event.tool_name;
 
@@ -2540,8 +2577,8 @@ const hasResults = (event: any): boolean => {
     return false;
   }
 
-  // For other tools, always allow expansion
-  return true;
+  // Expand only when a body renderer has actual content.
+  return Boolean(resolveToolDisplayType(event) || event.output || event.tool_name === 'local_browser');
 };
 
 // Delegated handlers for span-based citation clicks/keyboard
@@ -3150,7 +3187,14 @@ const getSandboxToolDetail = (event: any): string => {
 
 // Get tool title - prefer summary over description, add query for search tools
 const getToolTitle = (event: any): string => {
+  if (!chatDisplay.preferences.friendly_tool_labels) {
+    const name = event.tool_name || t('agent.toolFallback');
+    if (event.pending) return t('agentStream.toolStatus.calling', { name });
+    return event.success === false ? t('agentStream.toolStatus.calledFailed', { name }) : name;
+  }
   if (event.tool_name === 'local_browser') return browserToolTitle(t, event);
+  const nativeLabelKey = `toolUi.tools.${event.tool_name}.label`;
+  if (te(nativeLabelKey)) return getToolDescription(event);
   const mcpTitle = getMcpToolTitle(t, event)
   if (mcpTitle) return mcpTitle
   const catalogTitle = getCatalogToolTitle(t, event)
@@ -4341,4 +4385,13 @@ const handleAddToKnowledge = (answerEvent: any) => {
      descriptor during the build and crash with "reading 'scoped'". -->
 <style lang="less">
 @import "@/components/css/wiki-graph-drawer.less";
+</style>
+
+<style scoped lang="less">
+.tool-call-count { color: var(--td-text-color-secondary); font-weight: normal; }
+.tool-diagnostics {
+  margin-top: 6px; color: var(--td-text-color-secondary); font-size: var(--app-text-sm);
+  summary { cursor: pointer; overflow-wrap: anywhere; }
+  pre { max-height: 240px; max-width: 100%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px; background: var(--td-bg-color-secondarycontainer); border-radius: var(--td-radius-default); }
+}
 </style>

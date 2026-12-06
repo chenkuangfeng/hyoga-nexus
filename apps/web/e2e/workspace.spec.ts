@@ -484,3 +484,96 @@ for (const item of [
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   })
 }
+
+
+test('对话显示偏好服务端保存，刷新后保留并可回退失败', async ({ page, api }) => {
+  test.setTimeout(120_000)
+  await api.signIn(); bootWorkspace(api)
+  let display = { mode: 'new', friendly_tool_labels: true, auto_collapse: true }, fail = false
+  api.handle(request => {
+    const path = new URL(request.url()).pathname
+    if (path === '/api/v1/auth/me') return { body: { success: true, data: {
+      user: { id: 'u', username: 'Owner', email: 'owner@example.test', tenant_id: 'a', preferences: { chat_display: display } },
+      tenant: { id: 'a', name: 'Acme' }, memberships: [{ tenant_id: 'a', tenant_name: 'Acme', role: 'owner', entries: ['workspace', 'enterprise'] }],
+    } } }
+    if (path === '/api/v1/auth/me/preferences' && request.method() === 'PUT') {
+      if (fail) return { status: 503, body: { error: 'unavailable' } }
+      display = request.postDataJSON().chat_display
+      return { body: { success: true, data: { preferences: { chat_display: display } } } }
+    }
+  })
+  async function openSettings() {
+    await page.goto('/platform/knowledge-bases')
+    await page.locator('.user-button').click()
+    await page.locator('.user-dropdown .menu-item').filter({ hasText: '设置' }).click()
+    await page.locator('.settings-nav .nav-item').filter({ hasText: '常规' }).click()
+  }
+  await openSettings()
+  const group = page.locator('.general-settings')
+  const select = group.locator('.t-select').last()
+  await expect(group).toContainText('对话显示')
+  await select.click()
+  await page.locator('.t-select-option').filter({ hasText: /^完整$/ }).click()
+  await expect.poll(() => display.mode).toBe('all')
+  await group.getByRole('switch', { name: '完成后自动折叠' }).click()
+  await expect.poll(() => display.auto_collapse).toBe(false)
+  await page.reload()
+  await page.locator('.user-button').click()
+  await page.locator('.user-dropdown .menu-item').filter({ hasText: '设置' }).click()
+  await page.locator('.settings-nav .nav-item').filter({ hasText: '常规' }).click()
+  await expect(page.locator('.general-settings .t-select').last().locator('input').first()).toHaveValue('完整')
+  fail = true
+  await page.locator('.general-settings').getByRole('switch', { name: '友好工具名称' }).click()
+  await expect(page.getByText('显示偏好保存失败，请重试')).toBeVisible()
+  await expect(page.locator('.general-settings').getByRole('switch', { name: '友好工具名称' })).toHaveAttribute('aria-checked', 'true')
+  await expectResponsive(page)
+})
+
+test('工具过程合并重复调用，会话切换保留隔离且隐藏模式显示失败', async ({ page, api }) => {
+  test.setTimeout(120_000)
+  await api.signIn(); bootWorkspace(api)
+  const payloads = [
+    ['tool.started', { invocation_id: 'c1', name: 'sandbox_read_file' }],
+    ['tool.completed', { invocation_id: 'c1', summary: '已读取第一份文档' }],
+    ['tool.started', { invocation_id: 'c2', name: 'sandbox_read_file' }],
+    ['tool.completed', { invocation_id: 'c2', summary: '已读取第二份文档' }],
+    ['tool.started', { invocation_id: 'c3', name: 'sandbox_exec' }],
+    ['tool.failed', { invocation_id: 'c3', error_code: 'command_failed' }],
+    ['message.completed', { turn: 1, text: '检查完成' }],
+    ['run.completed', {}],
+  ]
+  api.handle(request => {
+    const path = new URL(request.url()).pathname
+    if (path === '/api/v1/tenants/a/agents') return { body: [{ id: 'agent', name: 'Agent', status: 'published', published_version_id: 'av1', resource_bindings: [] }] }
+    if (path === '/api/v1/tenants/a/sessions') return { body: ['s1', 's2'].map(id => ({ id, agent_version_id: 'av1', title: id })) }
+    if (/\/sessions\/s[12]\/messages$/.test(path)) return { body: { messages: [
+      { id: 'm1', run_id: 'r1', sequence: 1, role: 'user', content: '检查文件', created_at: '2026-12-06T00:00:00Z' },
+      { id: 'm2', run_id: 'r1', sequence: 2, role: 'assistant', content: '检查完成', created_at: '2026-12-06T00:00:01Z' },
+    ], latest_run: null, blocked: null } }
+    if (/\/native\/sessions\/s[12]\/tool-grants$/.test(path)) return { body: [] }
+    if (path === '/api/v1/tenants/a/runs/r1/events') return { body: payloads.map(([event_type, payload], i) => ({
+      event_id: `e${i}`, run_id: 'r1', sequence: i + 1, event_type, payload, occurred_at: '2026-12-06T00:00:01Z',
+    })) }
+    if (path === '/api/v1/tenants/a/runs/r1/trajectory') return { body: [] }
+    if (path === '/api/v1/tenants/a/artifacts') return { body: { items: [] } }
+  })
+  await page.goto('/platform/chat/s1')
+  await expect(page.locator('.tool-call-count')).toHaveText(' · 调用 2 次', { timeout: 60_000 })
+  const mode = page.locator('.chat-display-mode select')
+  await mode.selectOption('all')
+  await expect(page.locator('.tool-call-count')).toHaveCount(0)
+  await mode.selectOption('verbose')
+  await expect(page.locator('.tool-diagnostics')).toHaveCount(3)
+  await mode.selectOption('off')
+  await expect(page.locator('.action-error')).toHaveCount(1)
+  await expect(page.locator('.tool-event .action-card').filter({ hasText: '读取' })).toHaveCount(0)
+  await page.locator('.session-chat-row[data-session-id="s2"] .submenu_item').click()
+  await expect(page).toHaveURL(/chat\/s2$/)
+  await expect(page.locator('.chat-display-mode select')).toHaveValue('default')
+  await expect(page.locator('.tool-call-count')).toHaveCount(1)
+  await page.locator('.session-chat-row[data-session-id="s1"] .submenu_item').click()
+  await expect(page.locator('.chat-display-mode select')).toHaveValue('off')
+  await page.locator('.chat-display-mode select').selectOption('default')
+  await expect(page.locator('.tool-call-count')).toHaveCount(1)
+  await expectResponsive(page)
+})

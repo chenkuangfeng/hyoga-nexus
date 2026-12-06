@@ -215,3 +215,8 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 `read_conversation` 接受 sequence 或 message_id，当前会话中选定的工具消息可回读对应外置正文，offset 作用于正文，返回 next_offset；不会展开邻近结果。先验证消息所属会话/空间/所有者和历史来源权限，再验证 output 与来源 Run、tenant、调用 operation_id 匹配。旧正文标记仅兼容定位，不能授权；错误引用不返回外部正文。`read_tool_output` 仍仅访问当前 Run。其他会话和 stateless MCP 阅读范围不扩大。每次原文回读记录审计和来源依赖。
 
 摘要继续使用 context_summaries 追加链、through_sequence、watermark 与 CAS 单探测；原生自动摘要发布失败不采用候选，也不生成替代性的降级检查点。已有降级记录兼容读取。native_run_states.progress 保存压缩后大小与快速填满计数，无新事实表或索引服务。轨迹校验失败标明 budget_validation，辅助用量仍独立留账。
+
+
+### 个人对话显示偏好
+
+`auth/preferences.py` 在既有 `users.preferences` JSON 内保存 `chat_display`，包含 `mode`（new/all/verbose/off）、`friendly_tool_labels`、`auto_collapse`。已认证用户只能更新自身偏好；局部字段合并，null 清除整块，未知字段和非法枚举或布尔值拒绝。不涉及表结构或 Runtime 行为。API 沿用 `PUT /api/v1/auth/me/preferences` 及 Cookie 写入的 CSRF 约束；缺省显示值由客户端采用 new/true/true。
