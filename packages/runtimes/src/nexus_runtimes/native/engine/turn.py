@@ -24,10 +24,11 @@ class TurnResponse:
     tokens: int = 0
     usage: dict[str, int] = field(default_factory=dict)
     input_tokens_total: int | None = None
+    reasoning: str = ''
 
 
 class DeltaBuffer:
-    """Batch streamed text into `message.delta` events (P6).
+    """Batch assistant text and displayable reasoning into separate delta events.
 
     A batch is flushed when it reaches `flush_chars`, when `flush_ms` has passed since its first
     chunk, or when the stream ends. `flush_ms == 0` keeps one event per chunk. Batching changes only
@@ -41,6 +42,7 @@ class DeltaBuffer:
         self.parts: list[str] = []
         self.size = 0
         self.started = 0.0
+        self.event_kind = 'message.delta'
 
     def remaining(self) -> float | None:
         """Seconds until the open batch must flush; None when nothing is buffered."""
@@ -48,7 +50,10 @@ class DeltaBuffer:
             return None
         return max(0.0, self.window - (time.monotonic() - self.started))
 
-    async def add(self, text: str) -> None:
+    async def add(self, text: str, event_kind: str = 'message.delta') -> None:
+        if self.event_kind != event_kind:
+            await self.flush()
+            self.event_kind = event_kind
         if not self.parts:
             self.started = time.monotonic()
         self.parts.append(text)
@@ -60,7 +65,7 @@ class DeltaBuffer:
         if self.parts:
             text = ''.join(self.parts)
             self.parts, self.size = [], 0
-            await self.store.emit('message.delta', {'text': text, 'turn': self.turn})
+            await self.store.emit(self.event_kind, {'text': text, 'turn': self.turn})
 
 
 class _ChunkReader:
@@ -132,6 +137,10 @@ async def collect_response(model, request: ModelRequest, token, store, turn: int
                             finished = True; response.finish_reason = chunk.finish_reason
                         elif finished:
                             raise RuntimeFault('model_stream_invalid')
+                        elif chunk.kind == 'reasoning':
+                            response.reasoning += chunk.text
+                            output_chars += len(chunk.text)
+                            await buffer.add(chunk.text, 'reasoning.delta')
                         elif chunk.kind == 'text':
                             response.text += chunk.text; output_chars += len(chunk.text)
                             await buffer.add(chunk.text)

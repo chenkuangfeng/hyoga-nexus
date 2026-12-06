@@ -72,6 +72,10 @@
                   @fork="handleFork" @rewind="handleRewind" />
               </div>
               <div v-else class="message-row" :data-message-id="row.id">
+                <div v-if="!compact" class="chat-assistant-heading">
+                  <ChatTimelineIcon name="agent" width="18" height="18" aria-hidden="true" />
+                  <span>{{ assistantName }}</span>
+                </div>
                 <botmsg :content="row.content" :session="row" :trajectory-memory="!compact"
                   :run-elapsed="row.run_id && row.run_id === run?.id ? runElapsed : undefined"
                   :pause-run-activity="row.run_id === run?.id && (!isReplying || !!activeCompaction)" :session-id="activeSessionId" :user-query="userQueryBefore(index)"
@@ -84,6 +88,7 @@
 
             <ContextCompactionStatus :active="!!activeCompaction" :phase="activeCompaction" :elapsed="runElapsed" />
             <div v-if="waitingLabel" class="chat-global-wait" role="status" data-testid="chat-global-wait">
+              <ChatTimelineIcon v-if="!compact" name="agent" width="18" height="18" aria-hidden="true" />
               <span class="chat-global-wait__spinner" aria-hidden="true"></span>
               <span>{{ waitingLabel }}</span>
               <span v-if="runElapsed !== undefined && runElapsed >= 2" class="chat-global-wait__elapsed" aria-hidden="true">
@@ -130,6 +135,7 @@
 import KnowledgeCitations from '@/components/knowledge/KnowledgeCitations.vue'
 import NexusArtifactPanel from '@/views/chat/components/NexusArtifactPanel.vue'
 import ContextCompactionStatus from '@/views/chat/components/ContextCompactionStatus.vue'
+import ChatTimelineIcon from '@/components/ChatTimelineIcon.vue'
 import ChatTrajectory from '@/views/chat/components/ChatTrajectory.vue'
 /**
  * Conversation core. The session comes from the parent as `sessionId`; empty means the welcome state.
@@ -320,6 +326,9 @@ const agentOptions = computed(() => agents.value.map(agent => ({
   description: agent.description,
 })))
 
+const assistantName = computed(() => agents.value.find(agent => agent.published_version_id ===
+  (sessionAgentVersion.value || selectedAgent.value))?.name ?? 'Nexus')
+
 const isReplying = computed(() => isActive(run.value))
 /** WeKnora shows a run-level error as the answer text; the code identifies the cause. */
 function failureMessage(code: string, details?: unknown): string {
@@ -333,7 +342,7 @@ const waitingLabel = computed(() => {
   if (!current || !isActive(current)) return ''
   if (rows.value.some(row => row.role === 'assistant' && row.run_id === current.id && (row.isAgentMode || row.content.trim()))) return ''
   return t(native.state.value.events.some(event => event.event_type === 'model.started')
-    ? 'nexusChat.waitingForModel' : 'nexusChat.preparingReply')
+    ? 'chat.thinkingAlt' : 'nexusChat.preparingReply')
 })
 
 watch([tenantId, activeSessionId, selectedAgent, () => authStore.user?.id],
@@ -1178,6 +1187,15 @@ defineExpose({ sendText })
         width: 24px;
         height: 18px;
         margin-left: 16px;
+    }
+
+    .chat-assistant-heading {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 6px;
+        color: var(--td-text-color-secondary);
+        font-size: var(--app-text-sm);
     }
 
     .chat-global-wait {

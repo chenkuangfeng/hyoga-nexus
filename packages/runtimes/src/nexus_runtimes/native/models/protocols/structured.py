@@ -111,6 +111,10 @@ class StructuredModel:
                     visible = state.decode_json(json.loads(body))
                     reason, calls = state.complete()
                     usage = usage_chunk(state.usage, self.protocol) if state.usage else None
+                    for part in state.reasoning if reason != 'content_filter' else ():
+                        if part:
+                            started = True
+                            yield ModelChunk('reasoning', text=part)
                     for part in visible:
                         if part:
                             started = True
@@ -125,7 +129,13 @@ class StructuredModel:
                         value = line[5:].strip()
                         if value == '[DONE]':
                             break
-                        for part in state.consume(json.loads(value)):
+                        visible = state.consume(json.loads(value))
+                        for part in state.reasoning:
+                            if part:
+                                started = True
+                                yield ModelChunk('reasoning', text=part)
+                        state.reasoning.clear()
+                        for part in visible:
                             if part:
                                 started = True
                                 yield ModelChunk('text', text=part)

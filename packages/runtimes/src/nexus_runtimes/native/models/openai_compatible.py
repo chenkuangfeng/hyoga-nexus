@@ -81,11 +81,18 @@ class OpenAICompatibleModel:
                     reason = 'content_filter'
                 calls = validate_calls(raw_calls, reason)
                 usage = usage_chunk(reply.usage.model_dump(), 'openai_chat_completions') if reply.usage else None
-                if choice.message.content:
-                    if len(choice.message.content) > output_chars:
-                        raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': len(choice.message.content), 'limit': output_chars})
+                reasoning = getattr(choice.message, 'reasoning_content', None)
+                reasoning = reasoning if isinstance(reasoning, str) else ''
+                content = choice.message.content or ''
+                total_chars = len(reasoning) + len(content)
+                if total_chars > output_chars:
+                    raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': total_chars, 'limit': output_chars})
+                if reasoning and reason != 'content_filter':
                     started = True
-                    yield ModelChunk('text', text=choice.message.content)
+                    yield ModelChunk('reasoning', text=reasoning)
+                if content:
+                    started = True
+                    yield ModelChunk('text', text=content)
                 for call in calls:
                     started = True
                     yield ModelChunk('tool_call', tool_call=call)
@@ -106,6 +113,13 @@ class OpenAICompatibleModel:
                 choice = chunk.choices[0]
                 if choice.delta.refusal:
                     refused = True
+                reasoning = getattr(choice.delta, 'reasoning_content', None)
+                if isinstance(reasoning, str) and reasoning:
+                    total_chars += len(reasoning)
+                    if total_chars > output_chars:
+                        raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': total_chars, 'limit': output_chars})
+                    started = True
+                    yield ModelChunk('reasoning', text=reasoning)
                 if choice.delta.content:
                     total_chars += len(choice.delta.content)
                     if total_chars > output_chars:

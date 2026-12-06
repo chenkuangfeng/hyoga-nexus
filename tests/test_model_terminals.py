@@ -632,3 +632,37 @@ def test_provider_default_keeps_an_independent_response_buffer_bound(protocol):
         finally:
             await model.close()
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('protocol', PROTOCOLS)
+@pytest.mark.parametrize('streaming', [True, False])
+def test_provider_display_reasoning_is_separate_from_answer(protocol, streaming):
+    data, events = fixtures(protocol)
+    if protocol == 'openai_chat_completions':
+        data['choices'][0]['message']['reasoning_content'] = 'Inspect dates'
+        events.insert(0, chat({'reasoning_content': 'Inspect dates'}))
+    elif protocol == 'openai_responses':
+        data['output'].insert(0, {'type': 'reasoning', 'summary': [
+            {'type': 'summary_text', 'text': 'Inspect dates'},
+        ]})
+        events.insert(0, {'type': 'response.reasoning_summary_text.delta', 'delta': 'Inspect dates'})
+    else:
+        data['content'].insert(0, {'type': 'thinking', 'thinking': 'Inspect dates'})
+        events[:0] = [
+            {'type': 'content_block_start', 'index': 2, 'content_block': {'type': 'thinking', 'thinking': ''}},
+            {'type': 'content_block_delta', 'index': 2, 'delta': {'type': 'thinking_delta', 'thinking': 'Inspect dates'}},
+            {'type': 'content_block_stop', 'index': 2},
+        ]
+
+    async def scenario():
+        model = model_for(protocol, lambda _: httpx.Response(200, text=wire(events)) if streaming
+                          else httpx.Response(200, json=data), streaming=streaming)
+        try:
+            chunks = [chunk async for chunk in model.stream(REQUEST)]
+            assert [(chunk.kind, chunk.text) for chunk in chunks if chunk.text] == [
+                ('reasoning', 'Inspect dates'), ('text', 'OK'),
+            ]
+        finally:
+            await model.close()
+
+    asyncio.run(scenario())

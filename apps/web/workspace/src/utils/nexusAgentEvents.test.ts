@@ -199,3 +199,29 @@ test('failed and interrupted history preserve structured diagnostics in their vi
     assert.match((stream.at(-1) as { content: string }).content, /Explained:/)
   }
 })
+
+test('阶段性正文和思考各自就地定稿，重放与实时结果一致', () => {
+  const events = [
+    ev('reasoning.delta', { text: '先核对', turn: 1 }),
+    ev('reasoning.delta', { text: '日期', turn: 1 }),
+    ev('message.delta', { text: '我先核对日期。', turn: 1 }),
+    ev('reasoning.completed', { text: '先核对日期', turn: 1 }),
+    ev('message.completed', { text: '我先核对日期。', turn: 1, interim: true }),
+    ev('tool.started', { invocation_id: 'c1', name: 'search' }),
+    ev('tool.completed', { invocation_id: 'c1' }),
+    ev('message.completed', { text: '检查完成。', turn: 2 }),
+  ]
+  const live = toAgentEventStream(events, 'completed')
+  const reloaded = toAgentEventStream(events.filter(event => !event.event_type.endsWith('.delta')), 'completed')
+  const content = (stream: typeof live) => stream.flatMap(event => {
+    if (event.type === 'thinking') return [{ content: event.content, done: event.done, interim: undefined }]
+    if (event.type === 'answer') return [{ content: event.content, done: event.done, interim: event.intermediate_answer }]
+    return []
+  })
+  assert.deepEqual(content(live), [
+    { content: '先核对日期', done: true, interim: undefined },
+    { content: '我先核对日期。', done: true, interim: true },
+    { content: '检查完成。', done: true, interim: undefined },
+  ])
+  assert.deepEqual(content(reloaded), content(live))
+})

@@ -304,7 +304,7 @@
     </div>
 
     <!-- Event Stream (non-tree mode: before answer starts, or answer events) -->
-    <div v-if="displayEvents.length > 0 || showMemoryRow || showActivityTail"
+    <div v-if="displayEvents.length > 0 || showMemoryRow || showActivityTail || liveNativeThought"
       class="streaming-steps-container" :class="{
         'is-streaming-timeline': showStreamingTimeline
       }">
@@ -603,30 +603,6 @@
       <div v-if="showRequestInfo && isConversationDone && !hasDoneAnswerContent" class="answer-toolbar">
         <ChatRequestInfoButton :session="session" :session-id="sessionId" />
       </div>
-      <!-- Live feedback follows the tool steps so new calls always appear above it. -->
-      <div v-if="showActivityTail" class="tree-child tree-child-last streaming-loading-node" role="status" aria-live="polite">
-        <div class="tree-branch"></div>
-        <div class="tree-child-content">
-          <div class="action-card" :class="{ 'action-pending': runElapsed === undefined }">
-            <div class="action-header no-results">
-              <div class="action-title">
-                <span v-if="runElapsed !== undefined" class="activity-tail-spinner" aria-hidden="true"></span>
-                <ChatTimelineIcon v-else class="action-title-icon" name="lightbulb" :active="!isSegmentDone" />
-                <ul v-if="activeToolUpdates.length" class="activity-tail-updates">
-                  <li v-for="tool in activeToolUpdates" :key="tool.tool_call_id">
-                    <span>{{ t('nativeRuns.toolRunning', { name: getLocalizedToolName(tool.tool_name) }) }}</span>
-                    <div v-if="tool.progressText">{{ tool.progressText }}</div>
-                  </li>
-                </ul>
-                <span v-else class="action-name">{{ t(childActivity === 'approval' ? 'agentStream.collaboration.status.waiting' : childActivity ? 'agentStream.collaboration.waiting' : runElapsed !== undefined ? 'nexusChat.waitingForModel' : 'chat.thinkingAlt') }}</span>
-                <span v-if="runElapsed !== undefined && runElapsed >= 2" class="activity-tail-elapsed" aria-hidden="true">
-                  {{ t('localBrowser.elapsedSeconds', { seconds: runElapsed }) }}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
       <div v-for="(event, index) in answerEvents" :key="getEventKey(event, index)" class="event-item event-answer">
         <!-- Answer Event -->
         <div class="answer-event">
@@ -640,7 +616,7 @@
             <PageEditCard v-for="edit in pinnedPageEdits" :key="edit.tool_call_id" :fill="edit.tool_data"
               :tool-call-id="edit.tool_call_id" />
           </div>
-          <div v-if="answerFullyRendered && event.done && event.content && event.content.trim()"
+          <div v-if="answerFullyRendered && event.done && !event.intermediate_answer && event.content && event.content.trim()"
             class="answer-toolbar" :class="{ 'answer-toolbar--persistent': hasArtifacts || artifactsCollecting }">
             <t-tooltip v-if="canFork" :content="forkTooltip">
               <t-button size="small" variant="outline" shape="round" @click.stop="emitFork">
@@ -712,6 +688,37 @@
           </div>
         </div>
       </div>
+      <!-- The Run status follows live assistant text and tool steps. -->
+      <div v-if="showActivityTail" class="tree-child tree-child-last streaming-loading-node" role="status" aria-live="polite">
+        <div class="tree-branch"></div>
+        <div class="tree-child-content">
+          <div class="action-card" :class="{ 'action-pending': runElapsed === undefined }">
+            <div class="action-header no-results">
+              <div class="action-title">
+                <span v-if="runElapsed !== undefined" class="activity-tail-spinner" aria-hidden="true"></span>
+                <ChatTimelineIcon v-else class="action-title-icon" name="lightbulb" :active="!isSegmentDone" />
+                <ul v-if="activeToolUpdates.length" class="activity-tail-updates">
+                  <li v-for="tool in activeToolUpdates" :key="tool.tool_call_id">
+                    <span>{{ t('nativeRuns.toolRunning', { name: getLocalizedToolName(tool.tool_name) }) }}</span>
+                    <div v-if="tool.progressText">{{ tool.progressText }}</div>
+                  </li>
+                </ul>
+                <span v-else class="action-name">{{ t(childActivity === 'approval' ? 'agentStream.collaboration.status.waiting' : childActivity ? 'agentStream.collaboration.waiting' : 'chat.thinkingAlt') }}</span>
+                <span v-if="runElapsed !== undefined && runElapsed >= 2" class="activity-tail-elapsed" aria-hidden="true">
+                  {{ t('localBrowser.elapsedSeconds', { seconds: runElapsed }) }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <details v-if="liveNativeThought" :key="liveNativeThought.event_id" open class="native-live-thinking">
+        <summary class="action-title">
+          <ChatTimelineIcon name="lightbulb" width="16" height="16" :active="liveNativeThought.thinking" />
+          <span class="action-name">{{ t('agent.think') }}</span>
+        </summary>
+        <div class="thinking-detail-content markdown-content" v-stable-html="renderMarkdownContent(liveNativeThought.content)"></div>
+      </details>
     </div>
 
   </div>
@@ -1933,7 +1940,7 @@ const hasPendingStreamingActivity = computed(() => {
 // shimmer, and once answer text starts the stream itself is enough feedback.
 const showAgentActivityIndicator = computed(() => {
   if (isSegmentDone.value) return false;
-  if (props.ragMode || hasAnswerStarted.value) return false;
+  if (props.ragMode || (props.runElapsed === undefined && hasAnswerStarted.value)) return false;
   if (collaborationWait.value === 'waiting') return false;
   if (props.runElapsed !== undefined) {
     return !eventStream.value.some(isUnresolvedCollaborationPrompt);
@@ -1976,7 +1983,7 @@ const hasDoneAnswerContent = computed(() => {
   const stream = eventStream.value;
   if (!stream || stream.length === 0) return false;
   return stream.some(
-    (e: any) => e.type === 'answer' && e.done && e.content && e.content.trim()
+    (e: any) => e.type === 'answer' && e.done && !e.intermediate_answer && e.content && e.content.trim()
   );
 });
 
@@ -2363,7 +2370,7 @@ const displayEvents = computed(() => {
     return result;
   }
 
-  if (final.type === 'thinking') {
+  if (final.type === 'thinking' && !final.native_reasoning) {
     // The agent loop ended via natural-stop (the model wrote its answer as
     // free text). Synthesize a virtual
     // `answer` event from the trailing thinking content so it renders with
@@ -2452,8 +2459,16 @@ const getEventKey = (event: any, index: number): string => {
 
 // Attach narration before splitting so an answer still acts as a boundary
 // between thoughts and tools. Each reply keeps its key when a new tool arrives.
-const timelineEvents = computed(() => attachReasoningToTools(displayEvents.value, canAttachReasoning)
-  .filter(event => event.type !== 'answer'));
+const liveNativeThought = computed(() => {
+  if (props.runElapsed === undefined || props.pauseRunActivity || isSegmentDone.value) return null;
+  const latest = [...eventStream.value].reverse().find(event =>
+    event.type === 'thinking' || event.type === 'tool_call');
+  return latest?.native_reasoning && latest.content.trim() ? latest : null;
+});
+const timelineEvents = computed(() => attachReasoningToTools(
+  displayEvents.value.filter(event => !liveNativeThought.value || event.event_id !== liveNativeThought.value.event_id),
+  canAttachReasoning,
+).filter(event => event.type !== 'answer'));
 const answerEvents = computed(() => displayEvents.value.filter(event => event.type === 'answer'));
 
 // Long runs keep only their latest steps in view; anything still waiting on
@@ -3900,6 +3915,21 @@ const handleAddToKnowledge = (answerEvent: any) => {
   }
 }
 
+
+.native-live-thinking {
+  min-width: 0;
+  margin-top: 6px;
+  color: var(--agent-step-color);
+
+  summary {
+    width: fit-content;
+    cursor: pointer;
+  }
+
+  .thinking-detail-content {
+    overflow-wrap: anywhere;
+  }
+}
 
 .activity-tail-spinner {
   flex: 0 0 12px;

@@ -7,7 +7,8 @@
  * 映射规则：
  * - `message.delta`：同一轮（turn）的文本合并为一个 `answer` 事件；遇到工具事件、轮次变化或运行结束时该 answer 标记为 done。
  *   该事件可能只存在于实时通道（`ephemeral`），不一定写库。
- * - `message.completed`：该轮助手文本的持久事件；替换同一轮已流出的文本并标记 done，已完成 Run 的历史只靠它重建回答。
+ * - `message.completed`：该轮助手文本的持久事件；替换同一轮已流出的文本并标记 done，已完成 Run 的历史只靠它重建回答。工具轮的正文标记为阶段性回复。
+ * - `reasoning.delta` / `reasoning.completed`：按轮次累计与定稿独立的思考块。
  * - `tool.started` / `tool.completed` / `tool.failed`：按 invocation_id 对应为一个 `tool_call`，pending / success 随之更新。
  * - `approval.requested` / `approval.resolved`：映射为 WeKnora 的 `tool_approval_required`，由 `ToolApprovalCard` 渲染。
  *   事件不携带工具参数（只对 Run 所有者通过审批接口开放），参数由调用方经 `approvalArgs` 传入。
@@ -31,6 +32,17 @@ export interface AgentStreamAnswer {
   turn: number
   content: string
   done: boolean
+  intermediate_answer?: boolean
+}
+
+/** Model-provided reasoning is an independently replayable timeline item. */
+export interface AgentStreamThinking {
+  type: 'thinking'
+  event_id: string
+  content: string
+  thinking: boolean
+  done: boolean
+  native_reasoning: true
 }
 
 export interface AgentStreamToolCall {
@@ -91,7 +103,7 @@ export interface AgentStreamMemoryDraft {
 }
 
 export type AgentStreamEvent = AgentStreamAnswer | AgentStreamToolCall | AgentStreamStop | AgentStreamApproval
-  | AgentStreamPrompt | AgentStreamMemoryDraft
+  | AgentStreamPrompt | AgentStreamMemoryDraft | AgentStreamThinking
 
 /** One memory the turn used, in the shape of WeKnora's `used_memories` (content shows the entry title). */
 export interface UsedMemoryRef {
@@ -133,6 +145,8 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
   const promptById = new Map<string, AgentStreamPrompt>()
   let openAnswer: AgentStreamAnswer | null = null
   const answerByTurn = new Map<number, AgentStreamAnswer>()
+  const thinkingByTurn = new Map<number, AgentStreamThinking>()
+  let lastAnswer: AgentStreamAnswer | undefined
 
   const closeAnswer = () => {
     if (openAnswer) openAnswer.done = true
@@ -142,6 +156,27 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
   for (const event of events) {
     const payload = event.payload
     switch (event.event_type) {
+      case 'reasoning.delta':
+      case 'reasoning.completed': {
+        const text = typeof payload.text === 'string' ? payload.text : ''
+        if (!text) break
+        const turn = typeof payload.turn === 'number' ? payload.turn : 0
+        const done = event.event_type === 'reasoning.completed'
+        const previous = thinkingByTurn.get(turn)
+        if (previous) {
+          previous.content = done ? text : previous.content + text
+          previous.thinking = !done
+          previous.done = done
+        } else {
+          const thought: AgentStreamThinking = {
+            type: 'thinking', event_id: `reasoning-${event.run_id}-${turn}`,
+            content: text, thinking: !done, done, native_reasoning: true,
+          }
+          thinkingByTurn.set(turn, thought)
+          stream.push(thought)
+        }
+        break
+      }
       case 'message.delta': {
         const text = typeof payload.text === 'string' ? payload.text : ''
         const turn = typeof payload.turn === 'number' ? payload.turn : 0
@@ -150,6 +185,7 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
         } else {
           closeAnswer()
           openAnswer = { type: 'answer', id: `answer-${event.run_id}-${turn}-${event.sequence}`, turn, content: text, done: false }
+          lastAnswer = openAnswer
           answerByTurn.set(turn, openAnswer)
           stream.push(openAnswer)
         }
@@ -165,10 +201,13 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
         if (existing) {
           existing.content = text
           existing.done = true
+          if (payload.interim === true) existing.intermediate_answer = true
           if (openAnswer === existing) openAnswer = null
         } else {
           closeAnswer()
           const answer: AgentStreamAnswer = { type: 'answer', id: `answer-${event.run_id}-${turn}-${event.sequence}`, turn, content: text, done: true }
+          if (payload.interim === true) answer.intermediate_answer = true
+          lastAnswer = answer
           answerByTurn.set(turn, answer)
           stream.push(answer)
         }
@@ -185,6 +224,9 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
           pending: true,
           tool_data: {},
         }
+        // Historical runs lacked the interim flag. A subsequent tool marks the
+        // latest assistant text as narration for that tool round.
+        if (lastAnswer) lastAnswer.intermediate_answer = true
         toolById.set(id, call)
         stream.push(call)
         break

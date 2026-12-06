@@ -327,7 +327,7 @@ class RunOrchestrator:
                         progress.tokens += response.tokens
                     else:
                         from nexus_runtimes.native.context.assembler import estimate_tokens
-                        progress.tokens += request_input_estimate + estimate_tokens(response.text)
+                        progress.tokens += request_input_estimate + estimate_tokens(response.text + response.reasoning)
                         progress.tokens += sum(estimate_tokens(call.arguments) for call in response.calls)
                     if trajectory_record_id is not None:
                         await self.store.finish_trajectory_record(trajectory_record_id,
@@ -349,7 +349,12 @@ class RunOrchestrator:
                     # `message.completed` carries the turn's whole text as a stored event: streamed `message.delta`
                     # text may live only on the live event bus, and the timeline of a finished Run is rebuilt
                     # from stored events (openspec 2026-11-07-run-event-streaming).
-                    group = [completed] + ([('message.completed', {'turn': turn, 'text': response.text})] if response.text else [])
+                    group = [completed]
+                    if response.reasoning.strip():
+                        group.append(('reasoning.completed', {'turn': turn, 'text': response.reasoning}))
+                    if response.text:
+                        group.append(('message.completed', {'turn': turn, 'text': response.text,
+                                                           **({'interim': True} if response.calls else {})}))
                     await commit_group(events=group, message=ModelMessage('assistant', response.text, tuple(response.calls)))
                     terminal = False
                     judgement = judge.judge(response.text, response.finish_reason, response.calls)

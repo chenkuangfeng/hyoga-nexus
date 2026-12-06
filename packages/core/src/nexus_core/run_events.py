@@ -16,7 +16,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 from uuid import UUID
 
 #: Event kinds that are published but never written to the database.
-EPHEMERAL_KINDS = frozenset({"message.delta"})
+EPHEMERAL_KINDS = frozenset({"message.delta", "reasoning.delta"})
 
 #: Control signals a Run's worker waits for besides its periodic database check.
 ControlKind = Literal["cancel"]

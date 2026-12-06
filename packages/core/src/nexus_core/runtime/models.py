@@ -41,10 +41,10 @@ class ModelRequest:
 
 @dataclass(frozen=True)
 class ModelChunk:
-    """One normalized stream item; kind selects text, tool_call, usage or done fields.
+    """One normalized stream item; kind selects text, displayable reasoning, tool_call, usage or done fields.
 
     A done item describes protocol completion, not the final Run status."""
-    kind: Literal['text', 'tool_call', 'usage', 'done']
+    kind: Literal['text', 'reasoning', 'tool_call', 'usage', 'done']
     text: str = ''
     tool_call: ToolCall | None = None
     total_tokens: int = 0

@@ -26,6 +26,7 @@ Vue 3、TypeScript、TDesign、Pinia、vue-router（history 模式）、vue-i18n
 - 运行操作：`composables/nexusChatActions.ts` 由对话页提供；`ToolApprovalCard` 与 `AskUserCard` 检测到它时改调平台审批与回答接口（审批后 `useNativeRun.resume()` 继续跟随），否则保持 WeKnora 原行为。
 - 消息操作：复制在前端完成；分叉与回滚调用平台会话消息操作 API，保留授权历史，回滚遇到工具或产物副作用时拒绝；加入知识库打开现有知识编辑器；产物入口切换到会话产物标签；请求信息显示 Run、消息与会话标识。顶栏改名、查看授权、删除会话、沙箱面板、问助手仍为占位。Nexus 输入栏只显示 Native Run 当前支持的文本发送、停止和智能体选择；已绑定会话中的智能体选择器为只读。联网、上传、提及、模型和推理选项暂不显示，待 Run 请求与授权契约接通后再呈现。数据驱动区域在没有数据时与 WeKnora 一样不出现。
 - 智能体选择与 WeKnora 一致：输入框左侧的 `agent-mode-btn` 打开 `components/NexusAgentSelector.vue`（按 WeKnora `AgentSelector.vue` 的模板、定位与样式复制，只列平台已发布的智能体，归入「自定义智能体」；不读取 WeKnora 的 store 与接口）。会话已绑定智能体，按钮只读展示当前智能体。
+- 阶段性回复：使用 WeKnora 的 Agent 工具步骤和思考块样式，按 Hermes 的方式把运行状态放在实时正文下方。工具轮正文在持久化时带有 `interim` 标记，助手正文和模型可展示的思考使用各自独立的事件；历史可从完成事件重建。等待审批或用户输入时进入对应交互状态。
 - 运行状态：沿用 WeKnora `AgentStreamDisplay.vue` 的工具链尾部节点，参考 Hermes `agent/display.py` 加入加载图标与累计秒数。普通等待满一秒出现，满两秒显示用时。实际工具进度到达时直接更新，正文开始后收起普通等待。主工作台的自动记忆详情位于轨迹，读取请求快照或已有记忆事件。轨迹组标题使用排队至终态的时间，工具详情通过 `tool.started` 的调用 ID 和同一 invocation 的完成事件计算耗时，缺少事件时省略。
 - 上下文用量：输入栏底部控制区（智能体按钮右侧）显示 `components/chat/ContextUsageIndicator.vue` 的圆环与百分比，点击或聚焦打开已用/总量/剩余明细。数值由 `utils/contextUsage.ts` 从实时 Run 事件的 `input_estimate_tokens` + `max_context_tokens` 推导；重新打开已完成会话时改用已持久化的模型请求轨迹快照。`run_total_tokens` 是累计计费量，不作为上下文占用；缺少窗口字段的旧记录不显示指示器。
 - 已去掉 Nexus 自加的元素：运行状态标签、运行停滞告警条（`NativeWatchdogBanner.vue` 保留但不再挂载）、失败与排队提示行。运行失败时与 WeKnora 处理运行级错误相同：错误说明作为回答写入时间线，并弹出错误提示。因此对话页目前没有「继续等待 / 发送提示」与排队位置的入口；取消用输入框的停止按钮，追加指令用运行中的发送。

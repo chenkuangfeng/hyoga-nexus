@@ -176,3 +176,21 @@ def test_model_events_record_request_estimate_and_run_total(database):
     assert records[0].request_snapshot['max_context_tokens'] == started.payload['max_context_tokens']
     assert records[0].response_snapshot['text'] == 'Done'
     assert records[0].run_total_tokens == completed.payload['tokens']
+
+
+def test_tool_round_commits_interim_text_and_separate_reasoning(database):
+    principal, tenant, _, run, _ = stack(database, ['echo'])
+    model = FakeModel([[ModelChunk('reasoning', text='Check the date'),
+                        ModelChunk('text', text='I will check the date.'),
+                        call('echo', '{"text":"ok"}')],
+                       [ModelChunk('text', text='Checked.')]])
+    run_once(database, 'worker', model_factory=lambda _: model, registry_factory=lambda _: echo_tool())
+    with database() as db:
+        events = list_events(db, principal, tenant.id, run.id, 0)
+    reasoning = next(event for event in events if event.event_type == 'reasoning.completed')
+    interim, final = [event for event in events if event.event_type == 'message.completed']
+    assert reasoning.payload['text'] == 'Check the date'
+    assert interim.payload['text'] == 'I will check the date.'
+    assert interim.payload['interim'] is True
+    assert final.payload['text'] == 'Checked.'
+    assert 'interim' not in final.payload

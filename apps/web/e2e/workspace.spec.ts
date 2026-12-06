@@ -176,9 +176,11 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
     if (toolFinished) events.push(
       { event_type: 'tool.completed', payload: { invocation_id: 'c1', summary: '已检查' } },
       { event_type: 'message.delta', payload: { turn: 2, text: '收到，我只检查上海环境。' } },
+      { event_type: 'reasoning.delta', payload: { turn: 2, text: '先确认上海工作区的部署范围。' } },
     )
     if (secondToolStarted) events.push(
-      { event_type: 'message.completed', payload: { turn: 2, text: '收到，我只检查上海环境。' } },
+      { event_type: 'reasoning.completed', payload: { turn: 2, text: '先确认上海工作区的部署范围。' } },
+      { event_type: 'message.completed', payload: { turn: 2, text: '收到，我只检查上海环境。', interim: true } },
       { event_type: 'tool.started', payload: { invocation_id: 'c2', name: 'search_knowledge' } },
     )
     if (settled) events.push(
@@ -214,7 +216,8 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   toolFinished = true
   await expect(transcript.getByText('收到，我只检查上海环境。', { exact: true })).toBeVisible()
   await expect(transcript.getByText('正在核对上海环境的服务状态。', { exact: false })).toHaveCount(0)
-  await expect(tail).toHaveCount(0)
+  await expect(tail).toContainText('正在思考')
+  await expect(tail.locator('xpath=following-sibling::*[1]')).toContainText('先确认上海工作区的部署范围。')
   const reply = transcript.locator('.event-answer').filter({ hasText: '收到，我只检查上海环境。' })
   await expect(reply.locator('.stream-fade-tail')).toHaveCount(0)
   await reply.evaluate(node => node.setAttribute('data-observed-reply', 'true'))
@@ -223,7 +226,7 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   await expect(tail).toContainText('正在调用 检索知识库')
   await expect(reply).toHaveAttribute('data-observed-reply', 'true')
   await expect(reply).toHaveText('收到，我只检查上海环境。')
-  await expect(tail.locator('xpath=following-sibling::*[1]')).toHaveClass(/event-answer/)
+  await expect(tail.locator('xpath=preceding-sibling::*[1]')).toHaveClass(/event-answer/)
 
   const reload = page.waitForResponse(response => response.url().endsWith('/sessions/s1/messages'))
   settled = true

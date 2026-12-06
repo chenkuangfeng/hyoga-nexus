@@ -71,6 +71,7 @@ class ProtocolState:
         self.usage, self.reason = {}, ''
         self.terminal = False
         self.open_blocks = set()
+        self.reasoning = []
 
     def index(self, data):
         value = data.get('index', data.get('output_index'))
@@ -147,6 +148,8 @@ class ProtocolState:
                 object_value(block)
                 if block.get('type') == 'text':
                     visible.append(text(block.get('text')))
+                elif block.get('type') == 'thinking':
+                    self.reasoning.append(text(block.get('thinking', '')))
                 elif block.get('type') == 'tool_use':
                     value = block.get('input', {})
                     if not isinstance(value, dict):
@@ -164,6 +167,10 @@ class ProtocolState:
                         object_value(block)
                         if block.get('type') in ('output_text', 'text'):
                             visible.append(text(block.get('text')))
+                elif item.get('type') == 'reasoning':
+                    for block in item.get('summary', []):
+                        if object_value(block).get('type') == 'summary_text':
+                            self.reasoning.append(text(block.get('text', '')))
                 elif item.get('type') == 'function_call':
                     self.add_response_call({'output_index': i}, item)
         self.usage = object_value(data.get('usage') or {})
@@ -176,6 +183,8 @@ class ProtocolState:
         if self.terminal:
             invalid()
         kind = data.get('type')
+        if kind == 'response.reasoning_summary_text.delta' and not self.anthropic:
+            self.reasoning.append(text(data.get('delta')))
         if kind == 'error':
             raise failure(data)
         if kind == 'response.failed':
@@ -237,10 +246,14 @@ class ProtocolState:
                     'arguments': json.dumps(value), 'delta': False, 'closed': False}
             elif block.get('type') == 'text':
                 return [text(block.get('text', ''))]
+            elif block.get('type') == 'thinking':
+                self.reasoning.append(text(block.get('thinking', '')))
         elif kind == 'content_block_delta':
             delta = object_value(data.get('delta'))
             if delta.get('type') == 'text_delta':
                 return [text(delta.get('text'))]
+            if delta.get('type') == 'thinking_delta':
+                self.reasoning.append(text(delta.get('thinking')))
             if delta.get('type') == 'input_json_delta':
                 index = self.index(data)
                 if index not in self.calls or self.calls[index]['closed']:
