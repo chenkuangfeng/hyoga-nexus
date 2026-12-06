@@ -54,3 +54,6 @@ ModelMessage/ToolResult 追加 tool_output_id/output_complete；字段仅由网�
 
 ## 已发布配置到当前执行契约的投影
 Windows部署报告创建Run在NativePolicy(empty_retries=...)抛TypeError，原因是不可变发布JSON仍含已删除字段而提交解析原样转发。新Run只投影当前四项智能体预算、memory/generation及NativePolicy当前dataclass字段（排除空间拥有的model_retries）；随后覆盖空间六项，验证并冻结；执行准备中的技能/工具策略也必须读取该冻结快照，不能再从发布JSON构造NativePolicy。使用当前schema白名单，不枚举旧字段或恢复历史算法，不修改发布JSON、哈希及既有Run快照。合法功能字段值不变，非法现行字段/错误对象结构在提交事务中返回InvalidConfiguration(422)，不泄漏原异常值、不留下Run/消息/Outbox。草稿写入仍拒绝未知或退休字段。
+
+## 企业管理员的模型窗口入口
+企业ModelEditorDialog缺少context_window_k回填和保存，而员工编辑器并非企业管理入口。复用企业现有模型保存/测试API和models:manage权限，为chat/vision在接入区显示模型上下文窗口(K)，缺省200、1–2000整数，保存和连接测试均提交当前值；编辑回填现行模型选项，不依赖员工设置。其他模型类型不提交此字段。窗口仍唯一属于模型版本，不新增空间/智能体覆盖或数据库字段。

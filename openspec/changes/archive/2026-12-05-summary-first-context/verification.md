@@ -93,3 +93,7 @@
 用户Windows ASGI报告NativePolicy拒绝empty_retries。空间策略、Run事务、智能体编辑与Native worker四组专项61 passed；新增回归从含退休字段的发布版本经真实FastAPI提交再由worker执行完成，校验当前字段保留、空间超时/重试所有权、原版本/哈希不变。三类非法现行配置返回invalid_configuration 422，不泄漏输入值，Run/消息/Outbox/事件计数不变。执行准备改用冻结快照，杜绝第二次从发布JSON构造。git diff --check通过，无新迁移或前端改动。
 
 更正此前部署约束：含已删除键的不可变发布记录会按当前schema投影，不再要求仅因退休字段重新发布或新建会话；退休值不生效，不恢复旧算法。既有Run快照不修改。
+
+## 企业模型窗口入口补齐
+
+企业模型编辑表单专项5 passed，覆盖新模型200K默认、10K保存与连接测试、编辑回填、更新128K、非法值阻止调用及embedding/vision类型切换。管理员API专项1 passed（其余25条未运行），确认10K→128K生成新版本、旧版本不变、非整数拒绝、普通成员403。真实Vue/TDesign浏览器专项1 passed，验证输入框实际可见、10K请求值、重新编辑128K回填、原模型发现流程与375px布局；API为显式模拟。ModelEditorDialog修改范围vue-tsc检查与git diff --check通过，未运行完整构建、未调用真实模型。没有新增接口权限、后端字段或迁移。

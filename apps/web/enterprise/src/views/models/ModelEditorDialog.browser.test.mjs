@@ -27,9 +27,9 @@ test('enterprise model discovery keeps custom input, handles stale/failed/empty 
         load(id) {
           if (id === '\0@nexus-web/core/api/enterprise-models') return `
             export const enterpriseModelProtocol = value => value || 'openai_chat_completions';
-            export const createEnterpriseModelWithProvider = async () => {};
-            export const saveEnterpriseModel = async () => {};
-            export const testEnterpriseModelDraft = async () => ({ok:true,message:'verified'});
+            export const createEnterpriseModelWithProvider = async (...args) => {window.modelWindowWrites.push(args)};
+            export const saveEnterpriseModel = async (...args) => {window.modelWindowWrites.push(args)};
+            export const testEnterpriseModelDraft = async (...args) => {window.modelWindowChecks.push(args);return {ok:true,message:'verified'}};
             export const discoverEnterpriseModels = async (...args) => {
               window.discoveryCalls.push(args);
               if (window.discoveryDeferred) return new Promise(resolve => { window.releaseDiscovery = resolve });
@@ -44,7 +44,7 @@ test('enterprise model discovery keeps custom input, handles stale/failed/empty 
             import '@nexus-web/core/styles/theme.css';
             import ModelEditorDialog from '/src/views/models/ModelEditorDialog.vue';
             import zh from '@nexus-web/core/i18n/locales/zh-CN.ts';
-            window.discoveryCalls=[];
+            window.discoveryCalls=[];window.modelWindowWrites=[];window.modelWindowChecks=[];
             window.discoveryReply={ok:true,models:['remote-a','remote-b'],truncated:false};
             window.editorFixture=reactive({revision:0,editing:undefined});
             createApp({render:()=>h(ModelEditorDialog,{key:window.editorFixture.revision,tenant:'tenant-a',initialType:'chat',editing:window.editorFixture.editing})})
@@ -76,21 +76,31 @@ test('enterprise model discovery keeps custom input, handles stale/failed/empty 
       await address.fill('https://models.example/v1')
       await key.fill('fixture-key')
       await fetch.click()
-      await expect(editor.getByRole('status')).toContainText('已获取 2 个模型')
+      await expect(editor.locator('section .form-desc[role="status"]')).toContainText('已获取 2 个模型')
       await expect(name).toHaveValue('')
       await page.evaluate(() => { window.discoveryReply={ok:true,models:[],truncated:false} })
       await fetch.click()
-      await expect(editor.getByRole('status')).toContainText('模型列表为空')
+      await expect(editor.locator('section .form-desc[role="status"]')).toContainText('模型列表为空')
       // Custom input still works with an empty remote catalog and does not create duplicate rows.
       await name.fill('manual-model')
       await page.locator('.t-select-option:visible').getByText('manual-model', { exact: true }).click()
       await page.evaluate(() => { window.discoveryReply={ok:true,models:['remote-a','remote-b'],truncated:false} })
       await fetch.click()
-      await expect(editor.getByRole('status')).toContainText('已获取 2 个模型')
+      await expect(editor.locator('section .form-desc[role="status"]')).toContainText('已获取 2 个模型')
       await expect(name).toHaveValue('manual-model')
       await select.click()
       await page.locator('.t-select-option:visible').getByText('remote-b', { exact: true }).click()
       await expect(name).toHaveValue('remote-b')
+      const capacity = editor.locator('#model-context-window-k')
+      await expect(capacity).toBeVisible()
+      await expect(capacity).toHaveValue('200')
+      await capacity.fill('10'); await capacity.blur()
+      await editor.getByRole('button', {name:'测试连接',exact:true}).click()
+      await expect.poll(() => page.evaluate(() => window.modelWindowChecks.length)).toBe(1)
+      assert.equal(await page.evaluate(() => window.modelWindowChecks[0][2].options.context_window_k), 10)
+      await editor.getByRole('button', {name:'保存并关闭',exact:true}).click()
+      await expect.poll(() => page.evaluate(() => window.modelWindowWrites.length)).toBe(1)
+      assert.equal(await page.evaluate(() => window.modelWindowWrites[0][2].options.context_window_k), 10)
       assert.equal(await page.evaluate(() => window.discoveryCalls[0][1].api_key), 'fixture-key')
 
       await page.evaluate(() => { window.discoveryReply={ok:false,models:[],truncated:false,code:'model_discovery_unsupported'} })
@@ -99,13 +109,13 @@ test('enterprise model discovery keeps custom input, handles stale/failed/empty 
       await expect(name).toHaveValue('remote-b')
       await page.evaluate(() => { window.discoveryReply={ok:true,models:[],truncated:false} })
       await fetch.click()
-      await expect(editor.getByRole('status')).toContainText('模型列表为空')
+      await expect(editor.locator('section .form-desc[role="status"]')).toContainText('模型列表为空')
 
       await page.evaluate(() => { window.discoveryDeferred=true })
       await fetch.click()
       await address.fill('https://other.example/v1')
       await page.evaluate(() => { window.releaseDiscovery({ok:true,models:['stale-model'],truncated:false});window.discoveryDeferred=false })
-      await expect(editor.getByRole('status')).toHaveCount(0)
+      await expect(editor.locator('section .form-desc[role="status"]')).toHaveCount(0)
       await select.click()
       await expect(page.locator('.t-select-option:visible').getByText('stale-model', {exact:true})).toHaveCount(0)
       await name.press('Escape')
@@ -116,13 +126,14 @@ test('enterprise model discovery keeps custom input, handles stale/failed/empty 
 
       await page.evaluate(() => {
         window.editorFixture.editing={provider:{id:'saved',name:'Custom',base_url:'https://saved.example/v1',key_configured:true,key_mask:'****',models:[]},
-          model:{id:'model',name:'saved-model',display_name:'saved-model',model_type:'chat',options:{}}};
+          model:{id:'model',name:'saved-model',display_name:'saved-model',model_type:'chat',options:{context_window_k:128}}};
         window.editorFixture.revision++;
         window.discoveryReply={ok:true,models:['saved-model'],truncated:false};
       })
+      await expect(editor.locator('#model-context-window-k')).toHaveValue('128')
       await expect(editor.getByLabel('API Key')).toHaveValue('')
       await editor.getByRole('button',{name:'获取模型',exact:true}).click()
-      await expect(editor.getByRole('status')).toContainText('已获取 1 个模型')
+      await expect(editor.locator('section .form-desc[role="status"]')).toContainText('已获取 1 个模型')
       const saved = await page.evaluate(() => window.discoveryCalls.at(-1))
       assert.equal(saved[3], 'saved')
       assert.equal(saved[1].api_key, undefined)

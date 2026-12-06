@@ -397,3 +397,5 @@ IM 新建平台按个人（微信、QQ、Telegram）与企业（企业微信、�
 「空间信息」的EnterpriseSpacePage运行配置tab由owner/admin维护本空间六项默认，直接编辑完整值，无平台层、硬上限或恢复继承按钮；切换空间立即清空并作废旧请求。智能体编辑器只保留四项预算覆盖与可选摘要模型。
 
 布局参考本地 WeKnora `frontend/src/views/settings/TenantInfo.vue` 的信息行、`AgentEditorModal.vue` 的运行数字字段，沿用既有 Nexus TDesign tabs/表单与窄屏换行。没有跨应用导入；API 类型位于 core，六语言共享 runtimeSettings 消息补齐空间文案。
+
+企业ModelEditorDialog在接入区直接显示聊天/视觉模型上下文窗口(K)，复用现有数值控件、可见标签与说明，默认200、范围1–2000整数。当前版本值回填，保存和连接测试都发送context_window_k；只在模型管理维护容量，不需要员工工作台入口。权限和追加版本API不变，其他类型不发送窗口。布局来源仍为WeKnora ModelEditorDialog接入区，窗口为Nexus已有契约的入口补齐。

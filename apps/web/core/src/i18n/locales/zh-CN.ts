@@ -253,6 +253,7 @@ export default {
     "open": "管理知识库"
   },
   adminModels: {
+    contextWindowInvalid: "请输入 1–2000 之间的整数（K Token）。",
     fetchModels: "获取模型",
     fetchModelsSuccess: "已获取 {count} 个模型，可在下拉框中选择。",
     fetchModelsEmpty: "供应商返回的模型列表为空，仍可手动填写。",

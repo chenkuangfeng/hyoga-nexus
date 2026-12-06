@@ -253,6 +253,7 @@ export default {
     "open": "Manage knowledge bases"
   },
   adminModels: {
+    contextWindowInvalid: "Enter a whole number from 1 to 2000 (K tokens).",
     fetchModels: "モデルを取得",
     fetchModelsSuccess: "{count} 件のモデルを取得しました。一覧から選択できます。",
     fetchModelsEmpty: "モデル一覧は空です。モデル ID を手入力できます。",

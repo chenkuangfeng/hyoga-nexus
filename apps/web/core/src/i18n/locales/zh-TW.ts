@@ -254,6 +254,7 @@ export default {
     "open": "Manage knowledge bases"
   },
   adminModels: {
+    contextWindowInvalid: "请输入 1–2000 之间的整数（K Token）。",
     fetchModels: "取得模型",
     fetchModelsSuccess: "已取得 {count} 個模型，可在下拉選單中選取。",
     fetchModelsEmpty: "供應商回傳的模型清單為空，仍可手動填寫。",

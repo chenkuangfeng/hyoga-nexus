@@ -596,3 +596,26 @@ def test_enterprise_media_debug_uses_saved_model_without_storing_upload(
     assert response.status_code == 200, response.text
     assert response.json() == {'ok': True, 'result': {'type': model_type, 'text': 'media response'}}
     assert adapter.closed
+
+
+def test_enterprise_admin_context_window_is_versioned_and_not_member_editable(settings_client, database):
+    client, path, identity, owner, member, tenant_id = settings_client
+    provider = add_provider(client, path, scope='tenant')
+    created = client.post(path + '/providers/' + provider['id'] + '/models', json={
+        'name': 'enterprise-chat', 'options': {'protocol': 'openai_chat_completions', 'context_window_k': 10}})
+    assert created.status_code == 201, created.text
+    original = created.json()
+    configuration = path.removesuffix('/model-settings') + '/admin/model-settings/providers/' + provider['id'] + '/models/' + original['id'] + '/configuration'
+    body = {'name': 'enterprise-chat', 'model_type': 'chat', 'display_name': 'Enterprise chat',
+            'options': {'protocol': 'openai_chat_completions', 'context_window_k': 128},
+            'provider': {'name': provider['name'], 'base_url': provider['base_url'], 'scope': 'tenant'}}
+    changed = client.put(configuration, json=body)
+    assert changed.status_code == 200, changed.text
+    assert changed.json()['version_id'] != original['version_id']
+    with database() as db:
+        assert db.get(ModelProfileVersionRecord, UUID(original['version_id'])).options['context_window_k'] == 10
+        assert db.get(ModelProfileVersionRecord, UUID(changed.json()['version_id'])).options['context_window_k'] == 128
+    invalid = client.put(configuration, json={**body, 'options': {'context_window_k': 1.5}})
+    assert invalid.status_code == 422
+    identity[0] = member
+    assert client.put(configuration, json=body).status_code == 403
