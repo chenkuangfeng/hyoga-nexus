@@ -1,29 +1,33 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { renderDocumentPreviewMarkdown } from '@/utils/documentPreviewMarkdown'
 import { readableValue } from '../trajectoryPresentation'
 
-/** Read-only data tree: fields and ordered items replace JSON punctuation, while text stays escaped. */
-const props = withDefaults(defineProps<{ value: unknown; parseText?: boolean }>(), { parseText: false })
+/** 只读数据树；正文可选安全 Markdown，参数默认按原文展示；不改写传入值。 */
+const props = withDefaults(defineProps<{ value: unknown; parseText?: boolean; markdown?: boolean }>(), { parseText: false, markdown: false })
 const { t } = useI18n()
 const value = computed(() => props.parseText ? readableValue(props.value) : props.value)
+const markdownHtml = computed(() => props.markdown && typeof value.value === 'string'
+  ? renderDocumentPreviewMarkdown(value.value) : '')
 const fields = computed<Array<[string, unknown]> | null>(() => value.value !== null && typeof value.value === 'object' && !Array.isArray(value.value)
   ? Object.entries(value.value) : null)
 </script>
 
 <template>
-  <div class="trajectory-value">
+  <div class="trajectory-value" :class="{ 'trajectory__markdown': markdown }">
     <dl v-if="fields && fields.length" class="trajectory-value__fields">
       <div v-for="[name, entry] in fields" :key="name" class="trajectory-value__field">
-        <dt>{{ name }}</dt><dd><TrajectoryValue :value="entry" /></dd>
+        <dt>{{ name }}</dt><dd><TrajectoryValue :value="entry" :markdown="markdown" /></dd>
       </div>
     </dl>
     <ol v-else-if="Array.isArray(value) && value.length" class="trajectory-value__list">
-      <li v-for="(entry, index) in value" :key="index"><TrajectoryValue :value="entry" /></li>
+      <li v-for="(entry, index) in value" :key="index"><TrajectoryValue :value="entry" :markdown="markdown" /></li>
     </ol>
     <span v-else-if="fields || Array.isArray(value)" class="trajectory-value__empty">{{ t('common.noData') }}</span>
     <span v-else-if="value === null || value === undefined" class="trajectory-value__empty">—</span>
     <span v-else-if="typeof value === 'boolean'">{{ t(value ? 'common.yes' : 'common.no') }}</span>
+    <div v-else-if="markdown && typeof value === 'string'" v-html="markdownHtml"></div>
     <pre v-else class="trajectory-value__text">{{ String(value) }}</pre>
   </div>
 </template>

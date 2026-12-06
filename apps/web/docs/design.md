@@ -406,3 +406,6 @@ IM 新建平台按个人（微信、QQ、Telegram）与企业（企业微信、�
 个人设置→常规设置→对话显示提供简洁（默认）、完整、调试、隐藏，以及友好工具名称和完成后自动折叠（默认开启）。复用 `users.preferences.chat_display` 和认证偏好接口，账号维度持久化；对话执行过程旁的选择器仅覆盖当前 SPA 中的当前会话，可恢复个人默认。账号切换清空覆盖并丢弃在途保存结果。
 
 界面继续沿用本地 WeKnora `frontend/src/views/settings/GeneralSettings.vue` 的设置行与 `frontend/src/views/chat/components/AgentStreamDisplay.vue` 的时间线缩进和步距。显示策略参考本地 Hermes `gateway/display_config.py`、`gateway/run_turn_progress.py`、`agent/display.py`、`hermes_cli/focus_view.py` 的 off/new/all/verbose、friendly_tool_labels；简洁模式聚合连续同名调用并标次数，失败和交互独立，隐藏模式仍保留失败、审批、提问、记忆审核和协作任务。调试详情只使用已授权的时间线字段，缺失参数不补查；完整请求与结果继续由轨迹提供。工具名复用 `toolUi.tools` 的翻译，原名保留在悬浮提示与调试详情。控制事件与无内容事件不生成空节点，无结果不展开空容器。原始事件与执行语义保持不变。
+
+
+轨迹详情的对话正文（含用户、系统和开发者角色）、记忆、压缩摘要及工具结果文本沿用 `documentPreviewMarkdown` 的安全 Markdown 渲染，和模型响应正文一致。`TrajectoryValue.markdown` 默认关闭，仅正文区域开启并递归应用到结构化结果中的文本；工具参数、工具定义的名称与参数结构保留字段原值，工具说明支持 Markdown，对象与数组保留层级。参考 WeKnora 聊天正文的 Markdown 层级，保留轨迹现有布局、净化和窄屏滚动约束。

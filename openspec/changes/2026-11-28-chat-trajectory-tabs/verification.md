@@ -128,3 +128,12 @@
 - 参考 WeKnora chat/index.vue 的 v-show 子页签与原滚动跟随逻辑，沿用当前布局与控件，无新增设计系统。
 - 定向 Chromium 验证：SFC 完整模板编译无错误；提取生产文件的三个滚动函数和 activeTab watcher，在真实 Vue v-show 容器上运行。验证中段720px离开/返回、产物切换480px、隐藏期间布局/自动滚动回调、原底部2400px在后台增长后仍保持位置、同一DOM节点和无 pageerror，通过。该检查是滚动行为专项，不等同于完整聊天页/真实后端 E2E。
 - 未运行全量测试、完整构建或新增镜像单元测试：影响限于本地页面生命周期与滚动，按仓库低风险修复规则选择专项浏览器检查；`git diff --check` 通过。临时浏览器脚本已移出工作区。
+
+
+## 2026-12-06 轨迹 Markdown 正文
+
+- 用户/系统/开发者对话、用户活动、记忆、压缩摘要和工具结果文本接入已有安全 Markdown；模型文本响应和摘要请求响应统一走支持结构化值的正文组件，JSON 对象/数组保留层级。工具说明支持 Markdown，调用参数不解释 Markdown。
+- `ChatTrajectory.browser.test.mjs` 的真实 Vue/TDesign 浏览器用例通过，覆盖原有轨迹流程、请求/响应、工具结果、模型摘要与整理摘要的标题，以及列表、表格、代码块、参数原文、危险脚本和链接过滤、375px 布局。命令：在 apps/web 以 `GOMEMLIMIT=128MiB GOMAXPROCS=2 NEXUS_TRAJECTORY_BROWSER=1 NEXUS_E2E_CHROMIUM_PATH=/tmp/nexus-chat-display-chromium NODE_OPTIONS='--max-old-space-size=384 --max-semi-space-size=4' node node_modules/tsx/dist/cli.mjs --test workspace/src/views/chat/components/ChatTrajectory.browser.test.mjs` 运行；浏览器路径是本机单进程 Chromium 包装器，使用真实组件与既有 fixture。
+- 补齐该独立 fixture 的 highlight.js、DOMPurify 与 KaTeX 预打包；Go 内存与并发限制避免本机优化器被 OOM 终止。
+- 对本次两个 Vue 组件执行 `vue-tsc --noEmit` 专项检查通过，临时配置为被忽略的 `apps/web/node_modules/.cache/trajectory-markdown-check.json`，依赖优先复用已生成声明并回退实际源码。`git diff --check` 通过。未运行完整生产构建与全量测试。
+- 仅完成本次 Markdown 子任务；原变更的完整构建/整页回归待办仍保留，不提前归档原变更。

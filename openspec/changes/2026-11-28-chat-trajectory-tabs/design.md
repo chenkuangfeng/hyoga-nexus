@@ -90,3 +90,8 @@ CompactionTrace 在持久化操作开始/结束后分别发出可回放的 conte
 每次达到压力阈值先真正应用文本工具整理并单独记录，再重算；足够回收即不发付费摘要。摘要应接收整理后的历史，避免原文再次膨胀。工具整理只更新 Run 的模型历史副本，跨 Run 持久原文不改；最终请求拟合共用同一工具规则。轨迹 phase 字段标记 tool/model/history，开始与阶段切换事件传递 phase，聊天显示对应阶段；模型失败后的摘录切换到 history 并记录 fallback_reason。新摘要弃用原因区分 summary_not_smaller、summary_above_budget、summary_output_too_large 等，快照含生成后 Token、接受上限、保护近期量；旧 model_context_exceeded 文案明确原因不详，不能断言工具失败。
 
 Native 的渐进 tool_call 仅为 formatter 解析真实名称/参数，canonical 调用不变；load_skill 采用 Hermes skill_view 的近期保护与重载标记，重载指令映射回真实 load_skill。原文外置指针只保留合法 UUID，通过实际 read_tool_output 恢复，不引入不存在的 session_search。Nexus 缺少 display_kind，未读检测越过紧邻工具批次的用户纠正/参考块，它们不代表助手已读取结果；不改变用户边界。摘要预算预检发现固定/近期量已达到接受上限时，直接本地摘录并标明未调用模型。
+
+
+## 轨迹正文 Markdown
+
+请求中的全部对话角色、独立用户消息、记忆和压缩摘要，以及工具结果的文本采用现有 documentPreviewMarkdown 安全渲染，延续模型响应正文和助手正文的呈现。TrajectoryValue 增加默认关闭的 markdown 展示属性，开启时递归渲染自然语言字符串；对象和数组保留结构，调用参数不启用该属性；工具定义的名称和参数结构保留原样，说明文本支持 Markdown。复用 WeKnora 聊天 Markdown 的富文本层级，继续通过现有净化器处理不可信 HTML；不修改快照、原文或 API。

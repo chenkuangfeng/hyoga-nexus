@@ -62,7 +62,7 @@ test('readable request segments, separate definitions, response sections and pla
         },
       }],
       resolve: { alias: { '@nexus-web/core': core, '@': root + '/src' }, dedupe: ['vue', 'vue-i18n'] },
-      optimizeDeps: { noDiscovery: true, entries: [], include: ['vue', 'vue-i18n', ...['alert', 'loading', 'empty', 'button'].map(name => `tdesign-vue-next/es/${name}/index.mjs`)] },
+      optimizeDeps: { noDiscovery: true, entries: [], include: ['vue', 'vue-i18n', 'highlight.js', 'dompurify', 'katex', ...['alert', 'loading', 'empty', 'button'].map(name => `tdesign-vue-next/es/${name}/index.mjs`)] },
       server: { host: '127.0.0.1', port: 0, fs: { allow: [fileURLToPath(new URL('../../../../../', import.meta.url))] } },
     })
     const { chromium, expect } = await import('@playwright/test')
@@ -75,7 +75,7 @@ test('readable request segments, separate definitions, response sections and pla
       })
       const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
       const errors = []
-      page.on('pageerror', error => errors.push(error.message))
+      page.on('pageerror', error => { errors.push(error.message); console.error(error.message) })
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/fixture`)
       const tool = page.locator('[data-kind="tool"]').filter({ hasText: 'read_a' })
       const inspector = page.getByTestId('trajectory-inspector')
@@ -253,6 +253,45 @@ test('readable request segments, separate definitions, response sections and pla
       await page.screenshot({ path: '/tmp/nexus-trajectory-desktop.png', fullPage: true })
       const foreground = await page.locator('.trajectory').evaluate(element => getComputedStyle(element).color)
       assert.notEqual(foreground, 'rgb(0, 0, 0)', 'dark mode inherits a readable theme color')
+      // Natural-language bodies share Markdown; parameter strings remain literal.
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await page.evaluate(() => {
+        const md = '## 格式检查\n\n- **重点**\n\n| 项目 | 状态 |\n| --- | --- |\n| 文件 | 正常 |\n\n```text\n原文代码\n```\n\n<script>window.trajectoryUnsafe = true</script>\n[危险链接](javascript:alert(1))'
+        window.trajectoryFixture.records[0].request_snapshot.messages.find(message => message.role === 'user').content = md
+        window.trajectoryFixture.records[2].response_snapshot.text = md
+        window.trajectoryFixture.messages.find(message => message.id === 'a').content = md
+        window.trajectoryFixture.records[0].response_snapshot.tool_calls[0] = {id:'a',name:'read_a',arguments:JSON.stringify({query:'**保持参数原文**'})}
+      })
+      await page.locator('[data-kind="request"]').filter({hasText:'模型请求 #1'}).click()
+      await inspector.getByRole('tab', {name:'请求信息'}).click()
+      await expect(inspector.getByTestId('trajectory-request').getByRole('heading', {name:'格式检查'})).toBeVisible()
+      await expect(inspector.getByTestId('trajectory-request').locator('strong').filter({hasText:'重点'})).toHaveCount(1)
+      await expect(inspector.getByTestId('trajectory-request').locator('table')).toHaveCount(1)
+      await expect(inspector.getByTestId('trajectory-request').locator('pre code')).toContainText('原文代码')
+      await page.locator('[data-kind="request"]').filter({hasText:'模型请求 #3'}).click()
+      await inspector.getByRole('tab', {name:'响应信息'}).click()
+      await expect(inspector.getByTestId('trajectory-returned-result').getByRole('heading', {name:'格式检查'})).toBeVisible()
+      await tool.click()
+      await expect(inspector.getByTestId('trajectory-tool-result').getByRole('heading', {name:'格式检查'})).toBeVisible()
+      await expect(inspector.getByTestId('trajectory-tool-call')).toContainText('**保持参数原文**')
+      await expect(inspector.getByTestId('trajectory-tool-call').locator('strong').filter({hasText:'保持参数原文'})).toHaveCount(0)
+      await expect(inspector.locator('script, a[href^="javascript:"]')).toHaveCount(0)
+      assert.equal(await page.evaluate(() => window.trajectoryUnsafe), undefined)
+      await page.setViewportSize({width:375,height:812})
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Markdown has no mobile page overflow')
+      await page.locator('[data-kind="compaction"]').click()
+      await page.evaluate(() => {
+        window.trajectoryFixture.records.find(record => record.id === 'compaction-4').response_snapshot.text = '## 摘要结论\n\n- **保留任务目标**'
+        const child = structuredClone(window.trajectoryData.completed)
+        Object.assign(child, {id:'summary-5',sequence:5,purpose:'context_summary',
+          request_snapshot:{parent_record_id:'compaction-4',messages:[],tools:[]},
+          response_snapshot:{text:'## 模型摘要\n\n- 已确认结论',tool_calls:[]}})
+        window.trajectoryFixture.records.push(child)
+      })
+      await expect(inspector.getByTestId('trajectory-compaction').getByRole('heading', { name: '摘要结论' })).toBeVisible()
+      await inspector.getByRole('button', { name: '摘要模型请求 #5' }).click()
+      await inspector.getByRole('tab', { name: '响应信息' }).click()
+      await expect(inspector.getByTestId('trajectory-returned-result').getByRole('heading', { name: '模型摘要' })).toBeVisible()
       assert.deepEqual(errors, [])
     } finally {
       await browser?.close()

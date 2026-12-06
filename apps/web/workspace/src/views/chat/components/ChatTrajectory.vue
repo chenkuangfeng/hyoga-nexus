@@ -372,7 +372,7 @@ function duration(record: RunTrajectoryRecord): string {
             <small v-if="isModelActivity && inspectorRecord">#{{ inspectorRecord.sequence }} · {{ inspectorRecord.status }}</small>
           </header>
           <div class="trajectory__inspector-body">
-          <pre v-if="selected.kind === 'user' || selected.kind === 'memory'" class="trajectory__body" data-testid="trajectory-content">{{ selected.content }}</pre>
+          <div v-if="selected.kind === 'user' || selected.kind === 'memory'" class="trajectory__body trajectory__markdown" data-testid="trajectory-content" v-html="markdownOf(selected.content)"></div>
           <div v-else-if="selected.kind === 'assistant'" class="trajectory__body trajectory__markdown" data-testid="trajectory-content" v-html="assistantMarkdown"></div>
           <section v-else-if="selected.kind === 'compaction'" data-testid="trajectory-compaction">
             <p role="status">{{ stateLabel(selected.status) }}</p>
@@ -388,7 +388,7 @@ function duration(record: RunTrajectoryRecord): string {
             <p v-if="selectedCompaction.changed === false">{{ t('nexusChat.trajectory.compactionUnchanged') }}</p>
             <p v-if="inspectorRecord?.error_code" class="trajectory__error" role="alert">{{ inspectorRecord.error_code }}</p>
             <h3>{{ t('nexusChat.trajectory.compactionResult') }}</h3>
-            <TrajectoryValue v-if="selected.content" :value="selected.content" />
+            <TrajectoryValue v-if="selected.content" :value="selected.content" markdown />
             <p v-else class="trajectory__empty">—</p>
             <t-button v-for="child in summaryChildren" :key="child.id" variant="text" @click="selectActivity(child)">{{ t('nexusChat.trajectory.summaryRequest') }} #{{ child.records[0]?.sequence }}</t-button>
           </section>
@@ -403,7 +403,7 @@ function duration(record: RunTrajectoryRecord): string {
             </section>
             <section class="trajectory__detail-section">
               <h3>{{ t('nexusChat.trajectory.toolResult') }}</h3>
-              <TrajectoryValue v-if="selected.toolResult !== undefined" :value="selected.toolResult" parse-text data-testid="trajectory-tool-result" />
+              <TrajectoryValue v-if="selected.toolResult !== undefined" :value="selected.toolResult" parse-text markdown data-testid="trajectory-tool-result" />
               <p v-else class="trajectory__pending" role="status">{{ t('nexusChat.trajectory.resultPending') }}</p>
             </section>
           </section>
@@ -428,12 +428,11 @@ function duration(record: RunTrajectoryRecord): string {
                   <article v-for="(group, index) in inspectorGroups" :key="index" class="trajectory__segment" :data-segment-kind="group.kind">
                     <template v-if="group.kind === 'conversation'">
                       <h3>{{ messageRole(group.role) }}</h3>
-                      <div v-if="group.role === 'assistant'" class="trajectory__markdown" v-html="markdownOf(group.content)"></div>
-                      <TrajectoryValue v-else :value="group.content" />
+                      <TrajectoryValue :value="group.content" markdown />
                     </template>
                     <template v-else-if="group.kind === 'result'">
                       <h3>{{ t('nexusChat.trajectory.toolResult') }}<template v-if="group.name"> · {{ displayTool(group.name) }}</template></h3>
-                      <TrajectoryValue :value="group.content" />
+                      <TrajectoryValue :value="group.content" markdown />
                     </template>
                     <template v-else>
                       <h3>{{ t('nexusChat.trajectory.toolCalls') }}</h3>
@@ -450,7 +449,7 @@ function duration(record: RunTrajectoryRecord): string {
                           </div>
                           <div class="trajectory__calls-field" data-testid="trajectory-request-result">
                             <span class="trajectory__calls-label">{{ t('nexusChat.trajectory.toolResult') }}</span>
-                            <TrajectoryValue v-if="call.result" :value="call.result.content" />
+                            <TrajectoryValue v-if="call.result" :value="call.result.content" markdown />
                             <p v-else class="trajectory__pending" role="status">{{ t('nexusChat.trajectory.resultPending') }}</p>
                           </div>
                         </li>
@@ -466,7 +465,7 @@ function duration(record: RunTrajectoryRecord): string {
               <div data-testid="trajectory-response" class="trajectory__sections">
                 <section class="trajectory__segment" data-testid="trajectory-returned-result">
                   <h3>{{ t('nexusChat.trajectory.returnedResult') }}</h3>
-                  <div v-if="inspectorResult" class="trajectory__markdown" v-html="markdownOf(inspectorResult)"></div>
+                  <TrajectoryValue v-if="inspectorResult" :value="inspectorResult" parse-text markdown />
                   <p v-else class="trajectory__empty">{{ t('nexusChat.trajectory.noResponse') }}</p>
                 </section>
                 <section class="trajectory__segment" data-testid="trajectory-response-calls">
@@ -485,7 +484,7 @@ function duration(record: RunTrajectoryRecord): string {
               <div data-testid="trajectory-definitions" class="trajectory__sections">
                 <article v-for="(definition, index) in inspectorDefinitions" :key="`${index}:${definition.name}`" class="trajectory__segment">
                   <h3>{{ displayTool(definition.name) }}</h3>
-                  <p v-if="definition.description">{{ definition.description }}</p>
+                  <div v-if="definition.description" class="trajectory__markdown" v-html="markdownOf(definition.description)"></div>
                 </article>
                 <p v-if="inspectorDefinitions.length === 0" class="trajectory__empty">{{ t('nexusChat.trajectory.emptyDefinitions') }}</p>
               </div>
