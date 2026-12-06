@@ -51,7 +51,7 @@ Chat Completions 将已有模型版本的空字符串思考强度视为使用服
 
 上下文摘要保存在平台的追加式 `context_summaries` 链中，包含来源 Run 和覆盖到的会话消息序号。按本地 Hermes `agent/context_compressor.py::_scan_window_handoffs/_generate_summary/_assemble_compressed` 与 `agent/conversation_compression.py` 的持久 handoff 流程续接：新 Run 重新校验历史授权后加载最新有效摘要及切点后的完整消息，保留近期成对的工具调用与结果；历史工具仅作为模型上下文，不重新执行。再次摘要显式传入 PREVIOUS SUMMARY 和 NEW TURNS，以 Hermes 的任务快照、目标、约束、完成动作、活动状态、阻塞、关键决定、错误修复、已解答问题、相关文件、关键上下文章节累积更新仍相关信息。摘要输出命中 length/max_tokens/max_output_tokens/incomplete 或超过含信封的 summary_max_chars 时不推进摘要链，避免把半截文本作为历史唯一来源。摘要链通过 Session 行锁串行推进，拒绝不前移的摘要；原始 Session 消息和工具追踪不删除。
 
-`update_working_checkpoint` 只保存局部任务笔记，下一请求以 `session:checkpoint` 尾部参考资料替换旧检查点，保留已有会话、摘要与完整工具交换，不推进摘要切点。读取旧版 `[Session checkpoint;` 摘要时忽略其切点，从仍留库的原始授权消息重建。Nexus 的租户、来源权限与追加式存储边界保持不变，使用摘要链表达 Hermes 活动续接上下文，不复制 Hermes 的单用户会话轮转实现。
+`save_checkpoint` 只保存局部任务笔记，下一请求以 `session:checkpoint` 尾部参考资料替换旧检查点，保留已有会话、摘要与完整工具交换，不推进摘要切点。读取旧版 `[Session checkpoint;` 摘要时忽略其切点，从仍留库的原始授权消息重建。Nexus 的租户、来源权限与追加式存储边界保持不变，使用摘要链表达 Hermes 活动续接上下文，不复制 Hermes 的单用户会话轮转实现。
 
 上下文视图超出单次输入预算时压缩较早轮次，保留系统指令、当前用户请求和最近完整工具交换。供应商仍报告上下文溢出时，额外强制压缩到更低目标，按 Token 预算裁剪旧工具结果，再拟合并重试一次；第二次溢出或无安全压缩空间则返回 `model_context_exceeded`。工具结果只在模型视图里裁剪，持久化执行记录保持完整并可通过受限句柄读取长输出。显式 Run 累计预算耗尽仍返回 `budget_exhausted`。字符预算是估算边界，不等价于任意供应商的真实 Context Window。
 

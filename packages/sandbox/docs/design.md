@@ -37,7 +37,7 @@
 
 ## 技能与标准输入
 
-技能脚本由 `exec_skill` 运行（见 `packages/skills`）。沙箱将授权技能按 `<技能>@<内容哈希前 12 位>` 写到用户 `skills/`（无用户上下文时放在会话目录）；Worker 从数据库读取版本，目录是可重建缓存且由隔离环境只读挂载为 `/skills`。用户持久数据挂载为 `/data`，在其技能之间共享；`/data/tmp` 暴露为 `TMPDIR`，`NEXUS_DATA_DIR=/data` 是脚本写业务数据的稳定入口，`/outputs` 仍是当前 Run 交付目录。`local` 在 Worker 环境直接运行，目录按用户组织但不构成进程访问隔离；bwrap/Docker 通过挂载约束可见范围。所有环境变量由调用方设置，不采纳模型提供的宿主路径。技能的超时有单独上限：`exec_skill` 用档位的 `skill_timeout_seconds`（默认 120）与 `skill_timeout_max_seconds`（600），不受 `exec_timeout_max_seconds` 限制。共享 workspace 卷上的同一用户执行按锁串行化。
+技能脚本由 `run_skill` 运行（见 `packages/skills`）。沙箱将授权技能按 `<技能>@<内容哈希前 12 位>` 写到用户 `skills/`（无用户上下文时放在会话目录）；Worker 从数据库读取版本，目录是可重建缓存且由隔离环境只读挂载为 `/skills`。用户持久数据挂载为 `/data`，在其技能之间共享；`/data/tmp` 暴露为 `TMPDIR`，`NEXUS_DATA_DIR=/data` 是脚本写业务数据的稳定入口，`/outputs` 仍是当前 Run 交付目录。`local` 在 Worker 环境直接运行，目录按用户组织但不构成进程访问隔离；bwrap/Docker 通过挂载约束可见范围。所有环境变量由调用方设置，不采纳模型提供的宿主路径。技能的超时有单独上限：`run_skill` 用档位的 `skill_timeout_seconds`（默认 120）与 `skill_timeout_max_seconds`（600），不受 `exec_timeout_max_seconds` 限制。共享 workspace 卷上的同一用户执行按锁串行化。
 
 ## 验收项
 
@@ -61,7 +61,7 @@ connectivity、user、network、time_limit、output_limit、memory_limit、proce
 
 产物是 `env/venv` 与 `env/node/node_modules`，另有构建结束时 `pip list` 的 `installed.json`（供验证关核对清单包，核对后删除）。构建有墙钟上限（`build_timeout_seconds`，默认 600）、日志只留末尾 60 行、目录大小上限（`env_max_mb`，默认 512）。环境放在 `<workspace_root>/_skill_envs/<档位>/<内容哈希前 16 位>-<环境指纹>/`，环境指纹是 docker 的镜像标识或宿主 Python 版本的摘要，所以同一版本在不同档位各有一份。
 
-运行时 docker 与 bwrap 把 `_skill_envs/<档位>` 只读挂载为 `/skill_envs`（容器创建时挂载，旧容器空闲回收后重建即带上），`local` 用宿主路径；`exec_skill` 在命令前加 `PATH=<环境>/venv/bin:…:"$PATH"`，并设 `NODE_PATH`，`python3` 因而解析到环境里的解释器（`pyvenv.cfg` 在解释器旁边，目录改名后仍可用；入口脚本的 shebang 不可靠，所以不依赖它们）。本档位没有对应环境时脚本不运行，返回 `skill_env_missing` 并提示管理员对该档位重建。同一档位的所有会话能看到该档位全部环境目录（名字是哈希，内容是公开软件包）。
+运行时 docker 与 bwrap 把 `_skill_envs/<档位>` 只读挂载为 `/skill_envs`（容器创建时挂载，旧容器空闲回收后重建即带上），`local` 用宿主路径；`run_skill` 在命令前加 `PATH=<环境>/venv/bin:…:"$PATH"`，并设 `NODE_PATH`，`python3` 因而解析到环境里的解释器（`pyvenv.cfg` 在解释器旁边，目录改名后仍可用；入口脚本的 shebang 不可靠，所以不依赖它们）。本档位没有对应环境时脚本不运行，返回 `skill_env_missing` 并提示管理员对该档位重建。同一档位的所有会话能看到该档位全部环境目录（名字是哈希，内容是公开软件包）。
 
 命令行由纯函数生成并有单元测试；docker 与 bwrap 上的真实构建**尚未验证**，本机只验证了 `local` 档位（真实 venv + 本地 wheel，含目录改名后的可用性）。
 

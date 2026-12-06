@@ -36,14 +36,14 @@
 | `standard`（默认） | allow | allow | ask |
 | `strict` | allow | ask | ask |
 
-声明 `requires_approval` 的工具把 `allow` 提升为 `ask`。内置工具中 `exec_skill` 与 `sandbox_exec` 在沙箱档位全部断网时为 `write`、任一 docker / bwrap 档位开放网络时为 `destructive`（每次审批），`propose_memory_draft` 为 `write`，其余为 `read`。`run_skill_script` 已由 `exec_skill` 取代，保存的设置与已发布版本里的旧名字被接受并在准备 Run 时忽略。
+声明 `requires_approval` 的工具把 `allow` 提升为 `ask`。内置工具中 `run_skill` 与 `bash` 在沙箱档位全部断网时为 `write`、任一 docker / bwrap 档位开放网络时为 `destructive`（每次审批），`propose_memory_draft` 为 `write`，其余为 `read`。`run_skill_script` 已由 `run_skill` 取代（历经 `exec_skill`），其旧名字仍被接受并在准备 Run 时忽略。
 
 ## 参数守卫规则
 
 规则文件在 `guard/rules/`，字段沿用 octop-harness 的 YAML（`id`、`tools`、`params`、`severity`、`patterns`、`exclude_patterns`、`description`、`remediation`），以 JSON 存放以免引入 YAML 依赖。`params` 为顶层参数名，`*` 表示任意深度的全部字符串值。匹配前生成去掉拆词引号与反斜杠的变体。规则加载失败抛 `GuardRuleError`，网关不能启动。
 
 - `dangerous_shell_commands.json`：octop-harness 危险 shell 命令规则，作用于将来的 `shell` / `execute` / `bash` 工具。
-- `skill_scripts.json`：作用于 `exec_skill` 的参数（参数列表与标准输入），`CRITICAL` 包括格式化磁盘、写裸设备、删除根目录、下载后管道执行、反向 shell。
+- `skill_scripts.json`：作用于 `run_skill` 的参数（参数列表与标准输入），`CRITICAL` 包括格式化磁盘、写裸设备、删除根目录、下载后管道执行、反向 shell。
 
 ## 端口
 
@@ -59,7 +59,7 @@
 
 - **分组**：`ToolDefinition.group` 在注册处声明（`builtins/registration.py`），分组本身（标签、默认开关、是否锁定）定义在 `nexus_core.native.tool_groups`。`base` 锁定；`web`、`collab`、`schedule`、`media` 默认关闭。`sandbox` 保留为内部执行可用性门控，旧智能体组开关值不再影响终端/工作区文件工具。门控仍先校验部署档位和隔离验收，再经网关 `hidden_groups` 同时过滤模型目录与直接调用。授权、访问级别、守卫、审批照常。记忆、知识库、技能脚本三处仍在 `preparation.py` 按名过滤。
 - **调度**：工具可声明 `concurrency(arguments)`，返回 `parallel` / `exclusive` / `serial(key)`。未声明时沿用「只读、幂等、无副作用、无审批才并行」。可能进入审批的调用（`gateway.may_suspend`：访问级别为 `ask`，或参数命中 `HIGH` 守卫规则）一律独占，因为挂起后从第一个待处理调用恢复，并行出去的兄弟调用会被重复执行。
-- **终端与工作区文件工具**（`builtins/sandbox.py`，内部 `sandbox` 组）：`sandbox_list_files`、`sandbox_read_file`、`sandbox_search_files`、`sandbox_write_file`、`sandbox_edit_file`、`sandbox_exec`、`sandbox_exec_async`、`sandbox_job_wait`、`sandbox_job_cancel`。智能体编辑器与企业目录把它们放在「基础工具」展示组；模型调用 ID 保持不变。模型只看到 `/workspace` 与 `/outputs`。读写同一文件按路径串行，列目录和搜索独占。`sandbox_exec` 的风险：网络关闭时为 `write`，开放时为 `destructive`；`dangerous_shell_commands.json` 的规则同样作用于它。没有可用执行档位时仍返回拒绝结果，而不是访问宿主机。执行后端见 `packages/sandbox`。
+- **终端与工作区文件工具**（`builtins/sandbox.py`，内部 `sandbox` 组）：`list_files`、`read_file`、`search_files`、`write_file`、`edit_file`、`bash`、`job_start`、`job_wait`、`job_cancel`。智能体编辑器与企业目录把它们放在「基础工具」展示组；模型调用 ID 保持不变。模型只看到 `/workspace` 与 `/outputs`。读写同一文件按路径串行，列目录和搜索独占。`bash` 的风险：网络关闭时为 `write`，开放时为 `destructive`；`dangerous_shell_commands.json` 的规则同样作用于它。没有可用执行档位时仍返回拒绝结果，而不是访问宿主机。执行后端见 `packages/sandbox`。
 
 ## 渐进加载、schema 清洗与 Web 工具
 

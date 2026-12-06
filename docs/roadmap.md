@@ -89,7 +89,7 @@
   - [ ] 3.24 异步工具与推测执行（待评估）：耗时工具以后台任务启动，结果作为新事件回到会话；推测性工作只允许准备草稿、不交付副作用，受额度与授权约束。进入实施前须复核与 3.8（副作用工具不并发）和 3.9（网关复核）的一致性，并单独提案。
   - [ ] 3.25 智能体与模型设置界面（`openspec/changes/2026-11-05-weknora-agent-tool-model-settings`）：智能体列表与编辑器（基本信息、提示词、模型与生成参数、工具配置）、内置工具目录、智能体级温度与思考强度（运行时覆盖模型档案选项）、归档与复制、设置 → 模型管理接入平台接口。后端与单元测试已完成；完整前端类型检查与双应用构建已通过，该功能专项浏览器验证待完成。
   - [x] 3.26 工具调用加固（`openspec/changes/archive/2026-11-06-tool-call-hardening`，已实施）：参数容错（JSON 修复、类型转换、字段级校验错误）；工具定义按名排序；头尾截断与每轮工具输出总预算；工具输出注入扫描；工具循环检测（`tool_loop_detected`）；风险四级与智能体访问级别；审批「本会话允许」（`action_grants`）；执行前参数守卫（`CRITICAL` 硬拒绝、`HIGH` 必须审批）。
-  - [ ] 3.27 工具扩展（`openspec/changes/2026-11-07-tool-expansion`，实施中）：工具分组与两层门控（部署可用性 × 智能体开关，`sandbox`、`web`、`collab`、`schedule`、`media` 默认关闭）；按调用调度（并行 / 独占 / 按 key 串行）；`sandbox` 组六个工具与沙箱后端（真实 Docker 验收待运行）；`tool_search` 渐进加载与 schema 清洗；`web_search` / `web_fetch`；`delegate_task`；`cronjob_*`；`vision_analyze`。Wiki 组的门控已就绪，工具随知识库 K6.1。编辑器已有工具分组开关（不可用原因、待实现标记）与沙箱档位选择；定时任务有 REST（`/schedules`）与 WeKnora 自动化页适配的界面（管理员可看全部并暂停他人任务，不支持的调度类型与策略标「待实现」）；前端均未在浏览器验证。产物登记与下载接口、产物库页面已完成（`/outputs` 在 Run 结束时复制登记，授权下载与审计；页面复用 WeKnora 产物库，未在浏览器验证）。未完成：真实 Docker 验收、`pnpm build` 与浏览器测试（技能脚本已由技能演进改走 `exec_skill`）。
+  - [ ] 3.27 工具扩展（`openspec/changes/2026-11-07-tool-expansion`，实施中）：工具分组与两层门控（部署可用性 × 智能体开关，`sandbox`、`web`、`collab`、`schedule`、`media` 默认关闭）；按调用调度（并行 / 独占 / 按 key 串行）；`sandbox` 组六个工具与沙箱后端（真实 Docker 验收待运行）；`tool_search` 渐进加载与 schema 清洗；`web_search` / `web_fetch`；`delegate_task`；`schedule_*`；`analyze_image`。Wiki 组的门控已就绪，工具随知识库 K6.1。编辑器已有工具分组开关（不可用原因、待实现标记）与沙箱档位选择；定时任务有 REST（`/schedules`）与 WeKnora 自动化页适配的界面（管理员可看全部并暂停他人任务，不支持的调度类型与策略标「待实现」）；前端均未在浏览器验证。产物登记与下载接口、产物库页面已完成（`/outputs` 在 Run 结束时复制登记，授权下载与审计；页面复用 WeKnora 产物库，未在浏览器验证）。未完成：真实 Docker 验收、`pnpm build` 与浏览器测试（技能脚本已由技能演进改走 `run_skill`）。
   - [ ] 3.28 Run 事件通道与部署模式（`openspec/changes/2026-11-07-run-event-streaming`，实施中）：`database` / `redis` / `memory` 三个事件通道后端；持久事件提交后发布，`message.delta` 在 redis / memory 下不入库，回合结束写持久事件 `message.completed`；订阅管线（重放、去重、补读、`stream.resync`）与异步 SSE；取消唤醒、生产者围栏、会话活动 Run 标记与 `live-run` 接口；`embedded` 部署模式；每租户 / 用户活动会话上限与后台模型调用按模型限流。未完成：压测对比数据、故障注入验收（Redis / worker / 客户端）、前端 `vue-tsc` 与浏览器测试。
   - [ ] 3.29 Worker 并发执行与 unknown 会话恢复入口（`openspec/changes/2026-11-07-worker-concurrency`，实施中）：一个 worker 在一个事件循环里以协程并发执行最多 `[worker].max_concurrent_runs` 个 Run，同步数据库调用走专用线程池，API 与 worker 的线程池和连接池可配置，SQLite 并发写入排队；嵌入模式改为单线程单循环；`unknown` 会话的列表与解除接口、命令行，定时任务会话启动恢复时自动解除，可选的无副作用自动解除，前端提示条。未完成：知识库工具与凭据解析里残留的循环内数据库读取、PostgreSQL 上的压测、`pnpm build` 与浏览器测试。
 - **验收**：3.2 真实供应商验收通过；契约测试全部通过；既有 Native 测试保持通过；没有隔离后端时执行类工具不可见；记忆草稿不进入提示。
@@ -149,15 +149,15 @@
   - [ ] 7.1 技能：版本、`SKILL.md` 与资源、依赖声明、发布前依赖校验、来源检疫、草稿与审核发布。
     - 已完成（提案 2026-11-04-skill-scripts）：解析与版本、内联加载、绑定与发布前依赖校验、脚本执行（子进程，仅开发门禁）、审批与审计、管理员发布与列表接口、内置技能导入（`import_builtin`，以 `builtin` 来源发布 `skills/` 目录下的技能，重复导入报告 `unchanged`，同名已安装技能不能替换；仅服务层函数，尚无 API 或命令行入口）。
     - 已完成（提案 2026-11-07-skill-evolution，S1 后端）：系统租户与内置技能和工具（所有空间可见可分配、空间可停用、平台管理员接口与命令行导入、启动同步）；规则扫描器与放行矩阵（确认放行、审计、重扫）；YAML 前置块、名字规则、`model_invocable` / `user_invocable` / `execution`。
-    - 已完成（S2，同提案）：沙箱档位（`local` / `docker` / `bwrap`，默认优先 `docker`，预置 `docker` / `local`，智能体按名选择，可用性与验收按档位）；技能只读投射进沙箱；结构化的 `exec_skill`（取代 `run_skill_script`，脚本无需声明）；`sandbox_exec` 增加 `stdin`；`execution` 策略。`local` 在 Worker 当前 Linux、Windows 或 Docker 环境直接执行，可配置用于生产；不要求 bubblewrap、开发认证或隔离报告，保留部署许可与授权。
+    - 已完成（S2，同提案）：沙箱档位（`local` / `docker` / `bwrap`，默认优先 `docker`，预置 `docker` / `local`，智能体按名选择，可用性与验收按档位）；技能只读投射进沙箱；结构化的 `run_skill`（取代 `run_skill_script`，脚本无需声明）；`bash` 增加 `stdin`；`execution` 策略。`local` 在 Worker 当前 Linux、Windows 或 Docker 环境直接执行，可配置用于生产；不要求 bubblewrap、开发认证或隔离报告，保留部署许可与授权。
     - 已完成（前端）：智能体编辑器里内置工具与技能标「内置」、本空间停用 / 恢复、技能分区（绑定、缺工具提示、新版本提示）、沙箱档位选择。
     - 已完成（S3，同提案）：技能 zip（安全解包、规范打包、导出）、语法验证关、上传与远程来源安装（五类来源、受保护下载）、依赖环境构建与安装状态机（docker / bwrap / local 构建器、worker 认领与周期清理、重试与停止）、编辑器的安装对话框。
-    - 已完成（S4，同提案）：私有技能与草稿、`skill_manage` / `skill_save` / `skill_rollback`、回退与归档、「我的技能」对话框。
+    - 已完成（S4，同提案）：私有技能与草稿、`manage_skill` / `save_skill` / `rollback_skill`、回退与归档、「我的技能」对话框。
     - 已完成（S5，同提案）：`skills:submit`、提交与审核、管理员直接共享、编辑器的共享按钮与审核对话框。
     - 已实现企业管理端工具箱（企业化原变更 E2.9）：工具管理、技能库/安装/版本/投稿审核、MCP服务注册。员工不提供工具箱；MCP服务发布位于发布集成，后端及真实服务验收继续按相关任务跟踪。
     - 已完成（提案 2026-11-27-skill-learning-entry）：工作台从当前会话显式整理私有技能草稿；须具备技能搜索、草稿管理和保存工具；先展示草稿正文，用户明确要求后沿用保存审批与现有技能流水线。回合结束后台自动复盘仍未实现。
     - 已完成（同提案扩展）：授权技能按用户/租户投射为内容哈希只读缓存；用户技能共享 `data/` 和 `data/tmp/`；local 在 bubblewrap 中只挂载当前用户数据与运行所需只读系统目录；共享 workspace 卷上的用户执行串行化。私有草稿仍由数据库写入并镜像到 workspace，workspace 镜像可重建；workspace 优先编辑与保存时回写数据库尚未实现。
-    - 已完成（提案 S6 的 6.4 与 6.2）：`skill_search`；使用记录（次数与最近使用，只记录展示）。
+    - 已完成（提案 S6 的 6.4 与 6.2）：`search_skills`；使用记录（次数与最近使用，只记录展示）。
     - 未完成：前端新对话框的浏览器实测（完整类型检查与双应用构建已通过）；S2、S3 在真实 Docker 与 bwrap 上的验证（构建器与挂载只有命令行单元测试）；ClawHub 地址与 GitHub / GitLab 真实压缩包格式的联网验证；会话中追加差异说明消息；技能包、使用记录的自动归档、凭据、LLM 安装智能体等（提案 S6 的其余项，各自开始前补设计并确认）；按用户 PostgreSQL 验证。
   - [ ] 7.2 MCP 客户端：发现工具、按工具启用、凭据引用、高风险工具审批。
     - 接入约束（提案 2026-11-06-tool-call-hardening 决定 3，见 `docs/architecture.md` 2.7）：注册名哈希防撞名、风险只升不降、执行时复核目录、按用户缓存工具并用指纹失效、`McpError` 与输出 schema 错误分类、外部数据前缀、按供应商清洗 schema、`tool_search` 渐进加载。

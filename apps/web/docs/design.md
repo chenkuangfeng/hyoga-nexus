@@ -328,7 +328,7 @@ useEditorPresentation 在 core 提供管理端注入的 modal/route/drawer 偏�
 
 ### 从当前会话整理私有技能
 
-工作台聊天页沿用 WeKnora `views/chat/index.vue` / `components/ChatHeader.vue` 的会话标题栏布局，增加“整理为技能”操作。仅当当前会话智能体版本的工具绑定包含 `skill_search`、`skill_manage`、`skill_save`，会话已有用户消息、Run 空闲且未阻塞并且不是嵌入模式时显示。点击后以本地化指令调用原有 `sendText` 提交普通用户消息；模型被要求只从已验证的对话内容生成新私有草稿、读取并展示完整 `SKILL.md`，并等待用户明确要求保存。保存仍经 `skill_save` 的工具审批、私有技能扫描和版本/构建流水线；本功能不自动修改已发布技能或启动后台复盘。
+工作台聊天页沿用 WeKnora `views/chat/index.vue` / `components/ChatHeader.vue` 的会话标题栏布局，增加“整理为技能”操作。仅当当前会话智能体版本的工具绑定包含 `search_skills`、`manage_skill`、`save_skill`，会话已有用户消息、Run 空闲且未阻塞并且不是嵌入模式时显示。点击后以本地化指令调用原有 `sendText` 提交普通用户消息；模型被要求只从已验证的对话内容生成新私有草稿、读取并展示完整 `SKILL.md`，并等待用户明确要求保存。保存仍经 `save_skill` 的工具审批、私有技能扫描和版本/构建流水线；本功能不自动修改已发布技能或启动后台复盘。
 
 ### Workspace 我的记忆分区
 
