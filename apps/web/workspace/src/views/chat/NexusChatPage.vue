@@ -546,10 +546,20 @@ async function handleRewind(messageId: string) {
   }
 }
 
-/** A message sent while running is a steer for the current Run, shown as a pending user message. */
-const onSteerMsg = (text: string) => {
-  pendingUsers.value = [...pendingUsers.value, text]
-  void sendHint(text)
+/** Show accepted steer messages in the conversation. The existing Run streams the reply. */
+async function onSteerMsg(text: string) {
+  const current = run.value
+  if (!current || !canSteer(current)) return
+  const sessionId = activeSessionId.value
+  const tenant = tenantId.value
+  const isCurrent = () => activeSessionId.value === sessionId && tenantId.value === tenant && run.value?.id === current.id
+
+  try {
+    await native.steer(text)
+    if (isCurrent() && !isTerminal(run.value)) pendingUsers.value = [...pendingUsers.value, text]
+  } catch (error) {
+    if (isCurrent()) MessagePlugin.error(messageOf(error, t('nativeRuns.sendError')))
+  }
 }
 
 async function act(action: () => Promise<void>, fallback: string) {
@@ -561,10 +571,6 @@ async function act(action: () => Promise<void>, fallback: string) {
 }
 
 const cancelRun = () => act(() => native.cancel(), t('nativeRuns.loadError'))
-const sendHint = (content: string) => act(async () => {
-  await native.steer(content)
-  MessagePlugin.success(t('nativeRuns.hintSent'))
-}, t('nativeRuns.sendError'))
 
 function promptRequest(pendingId: string): AskUserQuestion {
   for (const row of rows.value) {

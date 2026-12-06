@@ -96,6 +96,52 @@ def test_generator_tools_project_only_public_progress(database):
         assert 'private intermediate' not in str([e.payload for e in events])
 
 
+def test_native_steer_acknowledges_after_tool_and_continues(settings_client, database):
+    client, _, identity, *_ = settings_client
+    principal, tenant, _, run, _ = stack(database, ['lookup'])
+    identity[0] = principal
+    path = f'/api/v1/tenants/{tenant.id}/native/runs/{run.id}/steer'
+    invoked = []
+
+    async def lookup(arguments, context):
+        invoked.append(arguments['scope'])
+        if arguments['scope'] == 'all':
+            result = client.post(path, json={'content': 'Only check Shanghai.'},
+                                 headers={'Idempotency-Key': 'lookup-steer'})
+            assert result.status_code == 202
+        return ToolResult(arguments['scope'])
+
+    def registry(store):
+        tools = ToolRegistry()
+        tools.register(RegisteredTool(ToolDefinition('lookup', 'Lookup', {
+            'type': 'object', 'properties': {'scope': {'type': 'string'}}, 'required': ['scope'],
+        }), lookup, lambda result: result.data))
+        return tools
+
+    acknowledgement = 'Got it. I’ll check Shanghai only.'
+    model = FakeModel([
+        [call('lookup', '{"scope":"all"}')],
+        [ModelChunk('text', text=acknowledgement), call('lookup', '{"scope":"Shanghai"}')],
+        [ModelChunk('text', text='Shanghai results.')],
+    ])
+    run_once(database, 'worker', model_factory=lambda _: model, registry_factory=registry)
+    assert run_row(database, run.id).status == 'completed'
+    assert invoked == ['all', 'Shanghai']
+    messages = model.requests[1].messages
+    tool_index = next(i for i, msg in enumerate(messages) if msg.role == 'tool')
+    steer_index = next(i for i, msg in enumerate(messages) if msg.content == 'Only check Shanghai.')
+    hint_index = next(i for i, msg in enumerate(messages) if 'Start your visible reply' in msg.content)
+    assert tool_index < steer_index < hint_index
+    assert all('Start your visible reply' not in msg.content for msg in model.requests[2].messages)
+
+    from nexus_platform.runs.service import list_events
+    with database() as db:
+        events = list_events(db, principal, tenant.id, run.id, 0)
+        assert [e.payload['text'] for e in events if e.event_type == 'message.completed'] == [
+            acknowledgement, 'Shanghai results.',
+        ]
+
+
 def test_approval_resume_does_not_replay_completed_tool(settings_client, database):
     client, _, identity, *_ = settings_client
     principal, tenant, session, run, _ = stack(database, ['echo', 'write'])

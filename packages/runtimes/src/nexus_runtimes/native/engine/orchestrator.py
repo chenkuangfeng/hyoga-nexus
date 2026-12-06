@@ -65,6 +65,12 @@ def _trajectory_response_snapshot(response: TurnResponse) -> dict[str, object]:
 #: Sent on the last allowed turn, where tools are withdrawn so the model must answer (3.7).
 FINAL_ANSWER_HINT = ('This is the last allowed turn and tools are disabled. '
                      'Give the final answer from the information already gathered.')
+STEER_ACK_HINT = (
+    'The user sent supplemental instructions while this task was running. '
+    'Start your visible reply with one short sentence in the user\'s language confirming the key update. '
+    'Then continue processing the task in this same response: make any tool calls still needed, '
+    'or give the result if the task is ready. Do not stop after the acknowledgment alone.'
+)
 
 
 class AttemptCounter:
@@ -205,6 +211,7 @@ class RunOrchestrator:
                     await self.store.save_progress(progress)
                     if resumed:
                         return resumed
+                corrections: list[ModelMessage] = []
                 while progress.turns < budget.max_rounds:
                     token.check()
                     if budget.max_tokens > 0 and progress.tokens >= budget.max_tokens:
@@ -213,11 +220,12 @@ class RunOrchestrator:
                         raise budget_fault('max_errors', progress.errors, budget.max_errors)
                     # Steer is optional for standalone stores; production persists before returning it.
                     if hasattr(self.store, 'drain_steer'):
-                        for message in await self.store.drain_steer():
-                            history.append(message)
-                            # New user direction clears tool-loop counts (tool-call-hardening C).
-                            state.pop('tool_guard', None)
-                            state.pop('context_compaction', None)
+                        corrections.extend(await self.store.drain_steer())
+                    if corrections:
+                        history.extend(corrections)
+                        # New user direction clears tool-loop counts (tool-call-hardening C).
+                        state.pop('tool_guard', None)
+                        state.pop('context_compaction', None)
                     progress.turns += 1
                     turn = active_turn = progress.turns
                     await self._hook(run_id, 'turn.before', turn)
@@ -241,7 +249,10 @@ class RunOrchestrator:
                             step_messages = extra.messages[1:]
                     if last_turn:
                         await self.store.emit('turn.tools_disabled', {'turn': turn})
-                    extra_messages = (*step_messages, *((ModelMessage('user', FINAL_ANSWER_HINT),) if last_turn else ()))
+                    extra_messages = (*step_messages,
+                        *((ModelMessage('user', STEER_ACK_HINT),) if corrections else ()),
+                        *((ModelMessage('user', FINAL_ANSWER_HINT),) if last_turn else ()))
+                    corrections.clear()
                     history, model_history, input_estimate, remaining_total, _ = await self.context.prepare(
                         history, working=working, turn=turn, definitions=turn_definitions,
                         token=token, budget=budget, progress=progress, extra_messages=extra_messages)
@@ -389,7 +400,7 @@ class RunOrchestrator:
                     if terminal and outcome.status == 'completed' and hasattr(self.store, 'drain_steer'):
                         corrections = await self.store.drain_steer()
                         if corrections:
-                            history.extend(corrections); terminal = False
+                            terminal = False
                     if terminal:
                         return outcome
                 raise budget_fault('max_rounds', progress.turns, budget.max_rounds)

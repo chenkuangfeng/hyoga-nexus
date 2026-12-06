@@ -79,6 +79,57 @@ test('对话输入框正常初始化，打开命令面板可加载知识库', as
   expect(vueErrors).toEqual([])
 })
 
+test('运行中补充消息进入对话并显示原 Run 的模型确认', async ({ page, api }) => {
+  await api.signIn()
+  bootWorkspace(api)
+  const root = '/api/v1/tenants/a'
+  const timestamp = '2026-12-06T00:00:00Z'
+  const run = { id: 'r1', tenant_id: 'a', session_id: 's1', principal_id: 'u', status: 'running',
+    attempt: 1, error_code: null, error_message: null, created_at: timestamp, started_at: timestamp,
+    ended_at: null, queue_position: null, attention_required: false }
+  let accepted = false
+  let toolFinished = false
+  api.handle(request => {
+    const path = new URL(request.url()).pathname
+    if (path === `${root}/sessions`) return { body: [{ id: 's1', agent_version_id: 'av1', title: '检查部署' }] }
+    if (path === `${root}/sessions/s1/messages`) return { body: {
+      messages: [{ id: 'm1', run_id: run.id, sequence: 1, role: 'user', content: '检查部署', created_at: timestamp }],
+      latest_run: run, blocked: null,
+    } }
+    if (path === `${root}/runs/r1`) return { body: run }
+    if (path === `${root}/runs/r1/trajectory` || path === `${root}/native/sessions/s1/tool-grants`) return { body: [] }
+    if (path === `${root}/artifacts`) return { body: { items: [] } }
+    if (path === `${root}/native/runs/r1/steer` && request.method() === 'POST') {
+      accepted = request.postDataJSON().content === '只检查上海环境'
+      return { status: 202, body: { id: 'steer1', status: 'queued' } }
+    }
+  })
+  await page.route(`**${root}/runs/r1/events`, async route => {
+    const events: { event_type: string; payload: Record<string, unknown> }[] = [
+      { event_type: 'tool.started', payload: { invocation_id: 'c1', name: 'lookup' } },
+    ]
+    if (toolFinished) events.push(
+      { event_type: 'tool.completed', payload: { invocation_id: 'c1', summary: '已检查' } },
+      { event_type: 'message.completed', payload: { turn: 2, text: '收到，我只检查上海环境。' } },
+    )
+    const after = Number(route.request().headers()['last-event-id'] || 0)
+    const body = events.map((event, i) => ({
+      ...event, sequence: i + 1, event_id: `e${i}`, run_id: run.id, occurred_at: timestamp,
+    })).slice(after).map(event => `event: run.event\ndata: ${JSON.stringify(event)}\n\n`).join('')
+    await route.fulfill({ contentType: 'text/event-stream', body })
+  })
+  await page.goto('/platform/chat/s1')
+  const composer = page.getByTestId('chat-composer').locator('textarea')
+  const transcript = page.getByTestId('chat-transcript')
+  await composer.fill('只检查上海环境')
+  await composer.press('Enter')
+  await expect(transcript.getByText('只检查上海环境', { exact: true })).toBeVisible()
+  expect(accepted).toBe(true)
+  await expect(page.getByText('提示已发送，将在下一轮生效')).toHaveCount(0)
+  toolFinished = true
+  await expect(transcript.getByText('收到，我只检查上海环境。', { exact: true })).toBeVisible()
+})
+
 test('打开知识库详情只加载一次文档列表并保留当前页面实例', async ({ page, api }) => {
   await api.signIn()
   bootWorkspace(api)
