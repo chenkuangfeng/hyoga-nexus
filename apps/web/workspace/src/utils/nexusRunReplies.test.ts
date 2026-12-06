@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RunEvent } from '@nexus-web/core/api/native-run-types'
 import { toAgentEventStream } from './nexusAgentEvents'
-import { partitionRunReplies, runPreview } from './nexusRunReplies'
+import { finalAnswerSealed, partitionRunReplies, runPreview } from './nexusRunReplies'
 
 function events(rows: [string, Record<string, unknown>][]): RunEvent[] {
   return rows.map(([event_type, payload], index) => ({
@@ -66,4 +66,33 @@ test('tools are identifiable before reporting and after completion while the mod
   assert.deepEqual(preview.toolNames, [])
   assert.equal(preview.completed?.tool_name, 'search')
   assert.equal(preview.completed?.tool_data.summary, 'found 12')
+})
+
+test('final answer is sealed only once the last reply is finalized with nothing pending', () => {
+  const interim = partitionRunReplies(toAgentEventStream(events([
+    ['message.completed', { turn: 1, text: 'interim', interim: true }],
+    ['tool.started', { invocation_id: 'c', name: 'search' }],
+  ]), 'running'), false)
+  assert.equal(finalAnswerSealed(interim), false)
+
+  const streaming = partitionRunReplies(toAgentEventStream(events([
+    ['message.completed', { turn: 1, text: 'interim', interim: true }],
+    ['tool.started', { invocation_id: 'c', name: 'search' }],
+    ['tool.completed', { invocation_id: 'c', summary: 'found' }],
+    ['message.delta', { turn: 2, text: 'final' }],
+  ]), 'running'), false)
+  assert.equal(finalAnswerSealed(streaming), false)
+
+  const empty = partitionRunReplies(toAgentEventStream(events([
+    ['reasoning.delta', { turn: 1, text: 'thinking' }],
+  ]), 'running'), false)
+  assert.equal(finalAnswerSealed(empty), false)
+
+  const done = partitionRunReplies(toAgentEventStream(events([
+    ['message.completed', { turn: 1, text: 'interim', interim: true }],
+    ['tool.started', { invocation_id: 'c', name: 'search' }],
+    ['tool.completed', { invocation_id: 'c', summary: 'found' }],
+    ['message.completed', { turn: 2, text: 'final' }],
+  ]), 'completed'), true)
+  assert.equal(finalAnswerSealed(done), true)
 })

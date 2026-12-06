@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ChatTimelineIcon from '@/components/ChatTimelineIcon.vue'
 
-const props = defineProps<{ label: string; preview: string; startedAt: number; toolLines?: string[]; toolsCompleted?: boolean }>()
+const props = defineProps<{ label: string; preview: string; startedAt: number; toolLines?: string[] }>()
 const { t } = useI18n()
 const now = ref(Date.now())
 const previewElement = ref<HTMLElement>()
@@ -35,7 +35,7 @@ watch([() => props.preview, () => props.toolLines?.length], async () => {
     </div>
     <div class="run-activity__body" aria-live="off">
       <div v-for="(tool, index) in toolLines" :key="index" class="run-activity__tool">
-        <ChatTimelineIcon :name="toolsCompleted ? 'check-circle' : 'play-circle'" />
+        <ChatTimelineIcon name="play-circle" />
         <span>{{ tool }}</span>
       </div>
       <div ref="previewElement" class="run-activity__preview">{{ preview }}</div>

@@ -8,6 +8,13 @@ interface ReplySection {
   alerts: ProcessStep[]
 }
 
+export interface RunReplies {
+  replies: ReplySection[]
+  steps: ProcessStep[]
+  alerts: ProcessStep[]
+  draft: AgentStreamAnswer | undefined
+}
+
 /** Keep interactive cards outside disclosures so Run execution can be resumed. */
 function isInlineStep(event: ProcessStep): boolean {
   switch (event.type) {
@@ -26,7 +33,7 @@ function isInlineStep(event: ProcessStep): boolean {
 /** Each durable reply owns only the steps that occurred since the previous
  * reply. A live draft stays visible but does not consume those steps yet.
  */
-export function partitionRunReplies(events: readonly AgentStreamEvent[], settled: boolean) {
+export function partitionRunReplies(events: readonly AgentStreamEvent[], settled: boolean): RunReplies {
   const replies: ReplySection[] = []
   let steps: ProcessStep[] = []
   let alerts: ProcessStep[] = []
@@ -49,6 +56,15 @@ export function partitionRunReplies(events: readonly AgentStreamEvent[], settled
     draft = undefined
   }
   return { replies, steps, alerts, draft }
+}
+
+/** True once the last durable reply is a finalized (non-interim) answer and no
+ * live draft or un-filed steps remain. The live activity card can then hide
+ * instead of flashing "waiting for model" before `run.completed` is observed.
+ */
+export function finalAnswerSealed(process: RunReplies): boolean {
+  const last = process.replies[process.replies.length - 1]
+  return !process.draft && process.steps.length === 0 && !!last && !last.answer.intermediate_answer
 }
 
 /** Pick the most recent meaningful progress among in-flight invocations. */

@@ -85,7 +85,7 @@
             </div>
 
             <NexusRunActivity v-if="liveActivity" :label="liveActivity.label" :preview="liveActivity.preview"
-              :tool-lines="liveActivity.toolLines" :tools-completed="liveActivity.toolsCompleted"
+              :tool-lines="liveActivity.toolLines"
               :started-at="liveActivity.startedAt" />
           </div>
         </div>
@@ -128,7 +128,7 @@ import KnowledgeCitations from '@/components/knowledge/KnowledgeCitations.vue'
 import NexusArtifactPanel from '@/views/chat/components/NexusArtifactPanel.vue'
 import NexusRunActivity from '@/views/chat/components/NexusRunActivity.vue'
 import NexusRunReplies from '@/views/chat/components/NexusRunReplies.vue'
-import { partitionRunReplies, runPreview } from '@/utils/nexusRunReplies'
+import { finalAnswerSealed, partitionRunReplies, runPreview } from '@/utils/nexusRunReplies'
 import { useChatDisplayStore } from '@/stores/chatDisplay'
 import { toolDisplayName } from '@nexus-web/core/utils/toolPresentation'
 import ChatTrajectory from '@/views/chat/components/ChatTrajectory.vue'
@@ -314,6 +314,10 @@ const liveActivity = computed(() => {
   const row = rows.value.find(row => row.role === 'assistant' && row.run_id === current?.id)
   const process = row?.role === 'assistant' ? partitionRunReplies(row.agentEventStream, false) : null
   if (process?.alerts.some(step => step.type === 'agent_prompt_required' || step.type === 'tool_approval_required')) return null
+  // Once the final answer is sealed, its steps have been folded into the reply
+  // segment and there is nothing left to preview. Hide now instead of flashing
+  // "正在思考 / 等待模型" until the Run view catches up with `run.completed`.
+  if (process && finalAnswerSealed(process)) return null
   const prefs = chatDisplay.preferences
   const activity = runPreview(process?.steps ?? [], prefs.mode !== 'off')
   const displayName = (name: string) => prefs.friendly_tool_labels ? toolDisplayName(name, key => t(key), te) : name
@@ -335,12 +339,13 @@ const liveActivity = computed(() => {
     : sending.value || current?.status === 'queued' ? t('nexusChat.preparingReply')
     : t('nexusChat.waitingForModel')
   const completed = activity.toolCount === 0 ? activity.completed : undefined
-  const toolLines = activity.toolCount > 0 ? activity.toolNames.slice(0, 2).map(displayName)
-    : completed ? [displayName(completed.tool_name)] : []
+  // Only in-flight invocations list their names; a completed tool folds into the
+  // preview text, so "正在思考" does not keep a stale tool row beneath it.
+  const toolLines = activity.toolCount > 0 ? activity.toolNames.slice(0, 2).map(displayName) : []
   const progress = activity.toolCount ? activity.text || t('nexusChat.waitingForTool')
     : activity.text || completed?.tool_data.summary || fallback
   return { label, preview: phase ? t('nexusChat.preparingReply') : progress, startedAt,
-    toolLines: phase ? [] : toolLines, toolsCompleted: Boolean(completed) }
+    toolLines: phase ? [] : toolLines }
 })
 
 watch([tenantId, activeSessionId, selectedAgent, () => authStore.user?.id],
