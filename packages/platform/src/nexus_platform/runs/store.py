@@ -631,6 +631,64 @@ class DurableRuntimeStore:
             return str(row.id)
 
     @offloaded
+    def project_tool_output(self, message: ModelMessage, *, ephemeral: bool = False) -> ModelMessage | None:
+        """Offload one already-returned public result only when request planning needs space.
+
+        Durable messages must match the current Run and their invocation. Ephemeral child
+        messages use the parent's completed invocation and its public prefix as provenance.
+        Originals are never rewritten; retries reuse the same output under the Run lock.
+        """
+        from dataclasses import replace
+        if message.role != 'tool' or not message.tool_call_id:
+            return None
+        names = {name for name, *_ in self.context.bindings}
+        if 'read_tool_output' not in names:
+            return None
+        with SqlAlchemyUnitOfWork(self.factory) as work:
+            db = work.session
+            run = self._context_write_run(db)
+            require_tenant(db, run.tenant_id)
+            require_membership(db, run.tenant_id, run.principal_id)
+            source = None
+            if not ephemeral:
+                try:
+                    source = db.get(MessageRecord, UUID(message.source_id or ''))
+                except (ValueError, TypeError):
+                    return None
+                if (not source or source.run_id != run.id or source.session_id != run.session_id
+                        or source.role != 'tool' or source.content != message.content
+                        or (source.runtime_metadata or {}).get('tool_call_id') != message.tool_call_id):
+                    return None
+            invocation = db.scalar(select(ToolInvocationRecord).where(
+                ToolInvocationRecord.run_id == run.id, ToolInvocationRecord.operation_id == message.tool_call_id))
+            if (not invocation or invocation.status not in ('completed', 'failed')
+                    or invocation.input_summary.get('tool_name') in ('read_tool_output', 'read_conversation')):
+                return None
+            if ephemeral and not message.content.startswith((invocation.output_summary or {}).get('text') or '\0'):
+                return None
+            row = db.scalar(select(ToolOutputRecord).where(ToolOutputRecord.invocation_id == invocation.id,
+                                                          ToolOutputRecord.run_id == run.id))
+            if row is None:
+                row = ToolOutputRecord(id=new_id(), run_id=run.id, tenant_id=run.tenant_id,
+                    invocation_id=invocation.id, content=message.content[:TOOL_OUTPUT_STORE_LIMIT],
+                    size_chars=len(message.content), created_at=utc_now())
+                db.add(row)
+            elif row.content != message.content[:TOOL_OUTPUT_STORE_LIMIT] or row.size_chars != len(message.content):
+                return None
+            complete = message.output_complete and len(message.content) <= TOOL_OUTPUT_STORE_LIMIT
+            if source is not None:
+                source.runtime_metadata = dict(source.runtime_metadata or {}, tool_output_id=str(row.id),
+                                               output_complete=complete)
+            note = '' if complete else '；源结果不完整，未保存部分无法读取'
+            marker = (f'[工具结果因当前请求超预算而外置，预览不是完整结果。artifact:{row.id}，'
+                      f'共{row.size_chars}字符{note}。需要正文时调用read_tool_output，handle="{row.id}"，offset=0。]')
+            audit(db, run.tenant_id, run.principal_id, 'tool_output.projected', 'tool_output', str(row.id),
+                  {'run_id': str(run.id), 'message_id': message.source_id, 'size_chars': row.size_chars})
+            preview = message.content if len(message.content) <= 500 else message.content[:250] + '\n[预览中间省略]\n' + message.content[-250:]
+            return replace(message, content=preview + '\n' + marker,
+                           tool_output_id=str(row.id), output_complete=complete)
+
+    @offloaded
     def read_tool_output(self, handle: str, offset: int) -> tuple[str, int, int | None] | None:
         """Return one page of an output of this Run: (text, total_chars, next_offset or None).
 

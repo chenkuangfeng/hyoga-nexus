@@ -22,7 +22,7 @@
 3. 参数守卫（`guard.scan`）：`CRITICAL` 返回 `tool_guard_denied`，任何放行都不能绕过；`HIGH` 以 `reason='guard'` 进入审批，会话放行不适用；所有命中写事件 `tool.guard_finding`。
 4. 审批：访问级别为 `ask`（含工具声明的 `requires_approval`）或守卫要求时进入。策略触发且非 `destructive` 的审批先查会话放行（`ToolAccessPort.grant`）。审批人修改的参数重新预处理。
 5. 执行（超时、取消、副作用工具的 `interrupted` 语义不变）。
-6. 输出：公开投影 → 注入扫描（命中时加告警标记并写事件 `tool.injection_suspected`，不拦截；`ask_user` 与 `read_tool_output` 不扫描）→ 外置（单条超过阈值，或本轮累计超过 `tool_turn_budget_chars`，且绑定了 `read_tool_output`）→ 头尾截断（70% 头、30% 尾，带原长度标记）。
+6. 输出：公开投影 → 注入扫描（命中时加告警标记并写事件 `tool.injection_suspected`，不拦截；`ask_user` 与 `read_tool_output` 不扫描）→ Native 延迟外置（仅保留 200000 字符宿主安全容量并标明缺失，先保存公开原文，由请求装配器按整请求预算决定外置）；独立网关适配器仍可显式采用既有即时外置与头尾截断契约。
 
 `definitions()` 过滤掉访问级别为 `deny` 的工具，并按工具名排序，使绑定顺序不同的智能体版本得到字节相同的工具块。引擎每轮调用 `begin_turn()` 清零每轮输出计数。
 
@@ -82,4 +82,4 @@
 
 `read_conversation` 可用 `session_id=current` 回查当前会话的授权原文和工具结果，来源仍加入当前 Run 的上下文授权依赖，不能重放工具。其他会话继续遵守本人、同空间和来源授权约束。`offset` 仅作用于指定消息序号，工具文本明确提供 `next_offset`，单页和单条长度限制保持。
 
-外置返回的 `ToolResult` 由网关设置 tool_output_id/output_complete，不信任工具处理器自报的引用；执行器普通和审批恢复都将宿主字段写入消息元数据。未绑定读取器或超过保存上限造成缺失时明确不完整。`read_conversation` 可用 message_id（摘要中的 source_id）替代 sequence；当前会话选中工具消息时，通过平台验证其关联调用后读取外置保存正文，offset/next_offset 分页。其他 Run 的直接 read_tool_output 仍拒绝；其他会话不扩展工具正文范围。
+Native 普通和审批恢复先保存完整公开结果；请求装配需要外置时，平台验证活跃 Run/worker 租约、成员、消息归属、内容和工具调用来源，幂等写入 tool_outputs，并仅更新 messages 的 tool_output_id/output_complete 元数据，不改写正文。tool_invocations 仍保存调用状态与至多4000字符的执行摘录，不是完整结果仓库。子任务通过父 Run 的完成调用和公开输出前缀验证来源，不将子任务消息混入父会话。不信任处理器自报引用；读取工具结果不再次外置。超过宿主保存上限明确不完整，未绑定读取器的超预算正文明确失败。`read_conversation` 可用 message_id（摘要中的 source_id）替代 sequence；当前会话选中工具消息时，通过平台验证其关联调用后读取外置保存正文，offset/next_offset 分页。其他 Run 的直接 read_tool_output 仍拒绝；其他会话不扩展工具正文范围。

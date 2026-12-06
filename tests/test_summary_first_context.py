@@ -160,8 +160,18 @@ def seed_spill(database, *, two=False):
     with database() as db:
         messages = list(db.scalars(select(MessageRecord).where(MessageRecord.run_id == run.id,
             MessageRecord.role == 'tool').order_by(MessageRecord.sequence)))
-        assert all(m.runtime_metadata.get('tool_output_id') for m in messages)
-        assert all(m.runtime_metadata.get('output_complete') for m in messages)
+        # Recovery fixture: explicitly seed historical spill references. Small results now
+        # remain inline in Native and must not rely on the former eager spill threshold.
+        from nexus_core.platform import new_id, utc_now
+        from nexus_platform.persistence.models import ToolInvocationRecord
+        for message in messages:
+            invocation = db.query(ToolInvocationRecord).filter_by(run_id=run.id,
+                operation_id=message.runtime_metadata['tool_call_id']).one()
+            output = ToolOutputRecord(id=new_id(), run_id=run.id, tenant_id=tenant.id,
+                invocation_id=invocation.id, content=message.content, size_chars=len(message.content), created_at=utc_now())
+            db.add(output)
+            message.runtime_metadata = dict(message.runtime_metadata, tool_output_id=str(output.id), output_complete=True)
+        db.commit()
     with database() as db:
         create_run(db, principal, tenant.id, session.id, message='Continue', idempotency_key='continue')
     return durable_store(database), messages, (principal, tenant, session, run, grants)

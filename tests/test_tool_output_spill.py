@@ -112,8 +112,8 @@ def test_budget_trim_reduces_old_large_results_and_keeps_latest_results():
 
 
 def test_end_to_end_spill_then_page_within_the_same_run(database):
-    principal, tenant, session, run, _ = stack(database, ['echo', 'read_tool_output'], {'max_tokens': 100000, 'context_window_k': 4})
-    body = 'A' * 3500 + 'SECRET-TAIL'
+    principal, tenant, session, run, _ = stack(database, ['echo', 'read_tool_output'], {'max_tokens': 100000, 'context_window_k': 10})
+    body = 'A' * 40000 + 'SECRET-TAIL'
     async def echo(arguments, context):
         return ToolResult(body)
     tools = registry(echo)
@@ -130,18 +130,25 @@ def test_end_to_end_spill_then_page_within_the_same_run(database):
 
     spilled = next(m.content for m in model.requests[1].messages if m.role == 'tool')
     assert len(spilled) < len(body) and HANDLE.search(spilled)
+    assert len(model.requests) == 3
     page = next(m.content for m in model.requests[2].messages if m.role == 'tool' and m.tool_call_id == 'read-1')
     assert page.startswith('A' * 1000) and 'SECRET-TAIL' not in page
-    assert 'offset=2000' in page
+    assert 'offset=4000' in page
     with database() as db:
         row = db.query(ToolOutputRecord).one()
         assert row.content == body and row.size_chars == len(body) and row.run_id == run.id
+        from nexus_platform.persistence.models import MessageRecord, RunRecord, ToolInvocationRecord
+        source = db.query(MessageRecord).filter_by(run_id=run.id, role='tool').order_by(MessageRecord.sequence).first()
+        assert source.content == body and source.runtime_metadata['tool_output_id'] == str(row.id)
+        assert db.get(RunRecord, run.id).status == 'completed'
+        assert db.query(ToolInvocationRecord).filter_by(run_id=run.id).count() == 2
+        assert sum(bool(HANDLE.search(m.content)) for m in model.requests[2].messages if m.role == 'tool') == 1
 
 
 def test_handle_from_another_run_is_not_found(database):
     principal, tenant, session, run, _ = stack(database, ['echo', 'read_tool_output'], {'max_tokens': 100000, 'context_window_k': 4})
     async def echo(arguments, context):
-        return ToolResult('E' * 1000)
+        return ToolResult('E' * 20000)
     tools = registry(echo)
     for tool in tool_output_tools():
         tools.register(tool)
@@ -156,19 +163,20 @@ def test_handle_from_another_run_is_not_found(database):
         yield ModelChunk('tool_call', tool_call=ToolCall('read-x', 'read_tool_output', json.dumps({'handle': handle, 'offset': 0})))
         yield ModelChunk('done', finish_reason='tool_calls')
     later = FakeModel([reader_turn, [ModelChunk('text', text='nope')]])
-    run_once(database, 'worker', model_factory=lambda _: later, registry_factory=lambda _: tools)
+    run_once(database, 'worker', model_factory=lambda _: later, registry_factory=lambda _: tools,
+             compaction_model_factory=lambda: FakeModel([[ModelChunk('text', text='Prior answer retained; continue the task.')]]))
     result = next(m.content for m in later.requests[1].messages if m.role == 'tool' and m.tool_call_id == 'read-x')
     assert result == 'tool_output_not_found'
 
 
-def test_without_reader_bound_large_result_is_truncated_end_to_end(database):
+def test_without_reader_bound_fitting_result_is_kept_whole_end_to_end(database):
     principal, tenant, session, run, _ = stack(database, ['echo'])
     async def echo(arguments, context):
         return ToolResult('F' * 5000)
     model = FakeModel([[call('echo', '{"text":"go"}')], [ModelChunk('text', text='ok')]])
     run_once(database, 'worker', model_factory=lambda _: model, registry_factory=lambda _: registry(echo))
     content = next(m.content for m in model.requests[1].messages if m.role == 'tool')
-    assert len(content) == 4000 and 'artifact:' not in content
+    assert content == 'F' * 5000 and 'artifact:' not in content
     with database() as db:
         assert db.query(ToolOutputRecord).count() == 0
 

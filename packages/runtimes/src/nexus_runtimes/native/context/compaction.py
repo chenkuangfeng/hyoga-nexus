@@ -39,14 +39,15 @@ def compact_within(messages, high: int, low: int, limit: int):
 
 
 async def compact(model, messages, limit, token, budget, progress, store, *, high=None, low=None,
-                  summary_max=128000, summarizer_factory=None, trace=None, policy=None, strict=False):
+                  summary_max=128000, summarizer_factory=None, trace=None, policy=None, strict=False, source_restore=None):
     """Summarize a closed source prefix and publish only against the same authorized snapshot.
 
     Distinct auxiliary models may fall back once to the already authorized main model. Truncation
     recovery may reduce source input, never derive output from a prose target. Summaries
     omit optional wire limits; required protocols receive an independent fallback. Every attempt
     is accounted separately. Cancellation/revocation
-    propagate. ``strict`` is the automatic Runtime path: failures leave the source view intact;
+    propagate. ``source_restore`` recovers original evidence after planning on wire projections.
+    ``strict`` is the automatic Runtime path: failures leave the source view intact;
     the legacy direct helper retains its explicitly requested bounded-excerpt behavior.
     """
     from nexus_core.native import NativePolicy
@@ -58,6 +59,8 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
         return messages, 0
     plan = plan_exchanges(messages, max(64, low // 2 if strict else low))
     older, recent = plan.older, plan.recent
+    if source_restore is not None:
+        older = tuple(source_restore(message) for message in older)
     # The trigger is a soft scheduling threshold, not an acceptance ceiling. A
     # protected fresh batch may exceed it while the complete request still fits.
     acceptance = limit if strict else min(limit, max(low, high))

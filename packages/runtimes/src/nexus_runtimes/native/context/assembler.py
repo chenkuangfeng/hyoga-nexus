@@ -55,6 +55,8 @@ class ContextAssembler:
     def __init__(self, model, store, policy, *, compaction_model_factory=None):
         self.model, self.store, self.policy = model, store, policy
         self.compaction_model_factory = compaction_model_factory
+        from .tool_projection import ToolProjection
+        self._tool_projection = ToolProjection(store)
         self._digest: str | None = None
         self._definitions_tokens = 0
 
@@ -70,7 +72,7 @@ class ContextAssembler:
             raise RuntimeFault('context_prefix_changed')
 
     async def compact(self, history, *, token, budget, progress, force=False, turn=None,
-                      overhead_tokens=0, definitions=None, input_limit=None):
+                      overhead_tokens=0, definitions=None, input_limit=None, source_restore=None):
         """Publish one summary-first source projection, preserving originals on failure.
 
         ``overhead_tokens`` prices immutable working/step contributions without putting them
@@ -114,7 +116,7 @@ class ContextAssembler:
         try:
             compacted, removed = await compact(self.model, tuple(history), limit, token, budget, progress, self.store,
                 high=high, low=low, summarizer_factory=self.compaction_model_factory,
-                trace=trace, policy=self.policy, strict=True)
+                trace=trace, policy=self.policy, strict=True, source_restore=source_restore)
         except BaseException as exc:
             await trace.finish(before, 0, error='cancelled' if isinstance(exc, asyncio.CancelledError) else getattr(exc, 'code', 'context_compaction_failed'))
             raise
@@ -135,16 +137,49 @@ class ContextAssembler:
         """Return the canonical source history and checked wire view for a single attempt.
 
         The summary consumes Run tokens, so the input allowance is recomputed afterwards.
-        A later allowance failure does not silently replace evidence with another excerpt.
+        Results that still exceed the complete input budget get recoverable wire projections;
+        canonical evidence stays complete and reader results are never recursively externalized.
         """
+        from .planning import plan_exchanges
+        projection = self._tool_projection
+        projection.begin(history)
         view = self.view(history, working=working, turn=turn, definitions=definitions)
         messages = [*view.messages, *extra_messages]
         overhead = max(0, estimate_message_tokens(messages) - estimate_message_tokens(history))
+        fixed = estimate_tokens(str(definitions)) + overhead
         allowance, _ = request_input_allowance(budget, progress.tokens)
-        history, removed = await self.compact(history, token=token, budget=budget, progress=progress,
-            force=force, turn=turn, overhead_tokens=overhead, definitions=definitions, input_limit=allowance)
-        messages = [*self.view(history, working=working, turn=turn, definitions=definitions).messages, *extra_messages]
+        # If even the minimal protected batch cannot fit, summarizing older exchanges
+        # cannot help. Project that batch before paying to summarize the older prefix.
+        plan = plan_exchanges(history, 64)
+        protected = [history[0], *plan.recent] if history else []
+        if estimate_message_tokens(projection.apply(protected)) + fixed > allowance:
+            target = min(allowance, compression_threshold(budget.max_context_tokens, budget.max_output_tokens)) - fixed
+            await projection.fit(protected, max(1, target), reason='protected_batch_exceeds_input', token=token)
+
+        async def summarize():
+            return await self.compact(projection.apply(history), token=token, budget=budget, progress=progress,
+                force=force, turn=turn, overhead_tokens=overhead, definitions=definitions,
+                input_limit=allowance, source_restore=projection.restore)
+
+        try:
+            history, removed = await summarize()
+        except RuntimeFault as exc:
+            # This rejection happens before a summary request: the protected batch leaves
+            # no room for the checkpoint envelope. Make room once, then retry planning.
+            if exc.code != 'protected_context_above_budget':
+                raise
+            before = len(projection.replacements)
+            target = min(allowance, compression_threshold(budget.max_context_tokens, budget.max_output_tokens)) - fixed
+            await projection.fit(protected, max(1, target), reason='protected_summary_envelope', token=token)
+            if len(projection.replacements) == before:
+                raise
+            history, removed = await summarize()
+        history = [projection.restore(m) for m in history]
+        messages = projection.apply([*self.view(history, working=working, turn=turn, definitions=definitions).messages,
+                                     *extra_messages])
         allowance, remaining = request_input_allowance(budget, progress.tokens)
+        messages = await projection.fit(messages, allowance - estimate_tokens(str(definitions)),
+            reason='request_still_exceeds_input', token=token)
         failure = 'budget_exhausted' if remaining is not None else 'model_context_exceeded'
         messages, estimate, _ = await self.fit_request(messages, definitions=definitions,
             token_budget=allowance, failure_code=failure, progress=progress, turn=turn)

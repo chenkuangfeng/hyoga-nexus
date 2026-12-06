@@ -57,7 +57,7 @@ def record(message: ModelMessage) -> str:
     if message.source_id:
         label += f'; source_id={message.source_id}'
     if message.tool_output_id:
-        label += f'; offloaded_output={message.tool_output_id}; body_is_preview'
+        label += f'; offloaded_output={message.tool_output_id}; body_may_be_preview; recover_full_output_if_needed'
     if not message.output_complete:
         label += '; output_incomplete: unavailable text must not be inferred'
     body = bounded(clean(message.content, thinking=message.role == 'assistant'), 2000)

@@ -34,8 +34,15 @@ PREAMBLE = ('You are a sub-agent working on one delegated task. Use only the too
 class ChildStore:
     """In-memory `RuntimeStorePort` for the nested run. Nothing here reaches the parent's history."""
 
-    def __init__(self):
+    def __init__(self, output_store=None, readable=False):
+        self.output_store, self.readable = output_store, readable
         self.messages: list[ModelMessage] = []
+
+    async def project_tool_output(self, message: ModelMessage) -> ModelMessage | None:
+        """Use the parent's fenced invocation ledger without adding child messages to history."""
+        if self.readable and hasattr(self.output_store, 'project_tool_output'):
+            return await self.output_store.project_tool_output(message, ephemeral=True)
+        return None
 
     async def emit(self, kind: str, payload: dict) -> None:
         return None
@@ -109,10 +116,10 @@ class SubagentRunner:
         gateway = AuthorizedToolGateway(
             self.registry, NoApprovalAccess(self.access), bindings, run_id=self.run_id, session_id=self.session_id,
             tenant_id=self.tenant_id, services=RunServices(self.services_store, {}, self.sandbox), spill=spill,
-            turn_budget=output_budget.turn, injection_scan=policy.tool_injection_scan,
+            defer_output_projection=True, turn_budget=output_budget.turn, injection_scan=policy.tool_injection_scan,
             tool_access=policy.tool_access, hidden_groups=frozenset(self.hidden_groups) | {'collab'},
             defer_min_tokens=policy.tool_search_min_tokens)
-        store, progress = ChildStore(), RuntimeProgress()
+        store, progress = ChildStore(self.services_store, 'read_tool_output' in bindings), RuntimeProgress()
         text = task if not context.strip() else f'{task}\n\nContext:\n{context}'
         await self.emit('subagent.started', {'task': task[:200], 'tools': sorted(bindings), 'max_rounds': budget.max_rounds})
         model = self.build_model()

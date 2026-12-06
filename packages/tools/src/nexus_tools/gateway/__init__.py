@@ -104,10 +104,12 @@ class AuthorizedToolGateway:
                  services: object | None = None, spill: OutputSpill | None = None,
                  turn_budget: int = 0, injection_scan: bool = True, tool_access: str = 'standard',
                  guard_rules: tuple | None = None, hidden_groups: frozenset[str] = frozenset(),
-                 defer_min_tokens: int = 0):
+                 defer_min_tokens: int = 0, defer_output_projection: bool = False):
         self.registry, self.access, self.bindings = registry, access, bindings
         self.run_id, self.session_id, self.tenant_id = run_id, session_id, tenant_id
         self.services = services
+        # Native prepare knows the whole request; the gateway only enforces a host safety bound.
+        self.defer_output_projection = defer_output_projection
         self.spill = spill if spill is not None and TOOL_OUTPUT_READER in bindings else None
         #: Total public output allowed per model turn before later results are externalized (B6); 0 is off.
         #: Only meaningful with the page reader bound, because externalized output must stay readable.
@@ -270,7 +272,7 @@ class AuthorizedToolGateway:
             try:
                 result = await pipeline.execute(self, call, arguments, cancellation)
                 public, output_id, complete = await self._externalize(invocation_id, definition.name, result.data)
-                cap = DEFAULT_PUBLIC_LIMIT if self.spill is None else max(self.spill.inline_limit, self.spill.page_chars) + MARKER_ALLOWANCE
+                cap = self._public_limit()
                 complete = complete and (output_id is not None or len(public) <= cap)
                 public = tool_output.truncate(public, cap)
                 # Internal results have already contributed to the turn budget. The final
@@ -295,12 +297,18 @@ class AuthorizedToolGateway:
             text = tool_bridge.describe(catalog, names)
         # Schema discovery also shares the public output budget and recoverable spill path.
         text, output_id, complete = await self._externalize(invocation_id, definition.name, text)
-        cap = DEFAULT_PUBLIC_LIMIT if self.spill is None else max(self.spill.inline_limit, self.spill.page_chars) + MARKER_ALLOWANCE
+        cap = self._public_limit()
         complete = complete and (output_id is not None or len(text) <= cap)
         text = tool_output.truncate(text, cap)
         self.turn_used += len(text)
         await self.access.finish(invocation_id, 'completed', text, None)
         return ToolResult(text, tool_output_id=output_id, output_complete=complete)
+
+    def _public_limit(self) -> int:
+        """Bound host buffering independently of Native request-capacity decisions."""
+        if self.defer_output_projection:
+            return TOOL_OUTPUT_STORE_LIMIT + MARKER_ALLOWANCE
+        return DEFAULT_PUBLIC_LIMIT if self.spill is None else max(self.spill.inline_limit, self.spill.page_chars) + MARKER_ALLOWANCE
 
     async def _externalize(self, invocation_id: str, tool_name: str, public: str) -> tuple[str, str | None, bool]:
         """Return public text, a host-created reference and storage completeness.
@@ -311,6 +319,12 @@ class AuthorizedToolGateway:
         store output, the public text is returned unchanged and the caller applies the cap.
         """
         spill = self.spill
+        if self.defer_output_projection:
+            if len(public) <= TOOL_OUTPUT_STORE_LIMIT:
+                return public, None, True
+            # This is a host storage limit, not the ordinary/large-result classifier.
+            note = '\n[工具公开结果超过安全容量，仅保留前200000字符，后续内容未保存。]'
+            return public[:TOOL_OUTPUT_STORE_LIMIT] + note, None, False
         over_turn = bool(self.turn_budget) and self.turn_used + len(public) > self.turn_budget
         if spill is None or tool_name == TOOL_OUTPUT_READER or (len(public) <= spill.inline_limit and not over_turn):
             return public, None, True
@@ -414,10 +428,9 @@ class AuthorizedToolGateway:
                                                   {'tool': tool.definition.name, 'patterns': findings[:10]})
             public, output_id, complete = (await self._externalize(invocation_id, tool.definition.name, public)
                                            if not error else (public, None, True))
-            # Without the page reader the public cap stays as before. With it, anything up to the inline
-            # limit (or one page) is kept whole, and the markers have room to survive the cap. A cut keeps
-            # the head and the tail (B5).
-            cap = DEFAULT_PUBLIC_LIMIT if self.spill is None else max(self.spill.inline_limit, self.spill.page_chars) + MARKER_ALLOWANCE
+            # Native retains the public body up to the host safety cap; other adapters retain
+            # their eager inline/spill contract. Leave enough room for host completeness markers.
+            cap = self._public_limit()
             complete = complete and (output_id is not None or len(public) <= cap)
             public = tool_output.truncate(public, cap)
             self.turn_used += len(public)

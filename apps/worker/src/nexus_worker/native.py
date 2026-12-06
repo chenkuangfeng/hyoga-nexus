@@ -250,7 +250,7 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
         gateway = AuthorizedToolGateway(registry, tool_access, bound, run_id=str(context.run_id),
             session_id=str(context.session_id), tenant_id=str(context.tenant_id),
             services=services, spill=spill,
-            turn_budget=output_budget.turn, injection_scan=policy.tool_injection_scan,
+            defer_output_projection=True, turn_budget=output_budget.turn, injection_scan=policy.tool_injection_scan,
             tool_access=policy.tool_access,
             hidden_groups=hidden, defer_min_tokens=policy.tool_search_min_tokens)
         if context.mcp_service_ids:
