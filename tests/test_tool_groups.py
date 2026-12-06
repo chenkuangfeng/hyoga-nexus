@@ -82,15 +82,17 @@ def test_switch_cannot_open_an_unavailable_group_and_availability_cannot_open_a_
 
 
 def test_pi_aligned_non_deferrable_tools():
-    """Verify that the 4 core workspace tools (bash, read, edit, write) and ask_user are non-deferrable (pi alignment).
+    """Verify the ambient (non-deferrable) set: the 4 core workspace tools, ask_user, and the skill use tools.
 
-    Combined with the 3 progressive tool bridge definitions, this yields exactly 8 tools exposed to the model.
+    The skill readers and runner stay directly callable instead of hiding behind tool_search / tool_call.
+    Combined with the 3 progressive tool bridge definitions this keeps the base tool block bounded.
     """
     from nexus_tools.builtins.registration import builtins, _DEFERRABLE_BUILTINS
     definitions = builtins().definitions()
     non_deferrable = {t.name for t in definitions if t.name not in _DEFERRABLE_BUILTINS}
-    assert non_deferrable == {'ask_user', 'sandbox_exec', 'sandbox_read_file', 'sandbox_write_file', 'sandbox_edit_file'}
-    assert len(non_deferrable) == 5
+    assert non_deferrable == {'ask_user', 'sandbox_exec', 'sandbox_read_file', 'sandbox_write_file', 'sandbox_edit_file',
+                              'load_skill', 'read_skill_file', 'skill_search', 'exec_skill'}
+    assert len(non_deferrable) == 9
 
 
 # ------------------------------------------------------------ gateway

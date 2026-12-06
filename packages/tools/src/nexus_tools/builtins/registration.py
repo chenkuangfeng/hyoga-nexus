@@ -17,17 +17,21 @@ from .tool_output import tool_output_tools
 from .todo import todo_tool
 from .web import web_tools
 
-# Keep a minimalist ambient set (ask_user + pi-style 4 workspace primitives).
-# Everything else remains bound and authorized, but its schema is offered through the
-# existing bridge when the combined estimate crosses the agent's threshold (yielding exactly 8 tools).
+# Keep a minimalist ambient set: ask_user, the pi-style 4 workspace primitives, and the skill
+# *use* tools (load_skill / read_skill_file / skill_search / exec_skill). The skill readers and
+# runner must stay directly callable: a model that has to reach them through tool_search / tool_call
+# gets stuck on the bridge after the search step (observed as a blank response loop). Draft-managing
+# tools (skill_manage / skill_save / skill_rollback) stay deferrable. Everything else remains bound
+# and authorized, but its schema is offered through the existing bridge when the combined estimate
+# crosses the agent's threshold.
 _DEFERRABLE_BUILTINS = frozenset({
-    'cronjob_list', 'cronjob_manage', 'delegate_task', 'document_outline', 'exec_skill',
-    'grep_chunks', 'list_documents', 'load_skill', 'propose_memory_draft',
+    'cronjob_list', 'cronjob_manage', 'delegate_task', 'document_outline',
+    'grep_chunks', 'list_documents', 'propose_memory_draft',
     'query_knowledge_graph', 'read_conversation', 'read_document', 'read_memory',
-    'read_skill_file', 'read_tool_output', 'sandbox_exec_async', 'sandbox_job_cancel',
+    'read_tool_output', 'sandbox_exec_async', 'sandbox_job_cancel',
     'sandbox_job_wait', 'sandbox_list_files', 'sandbox_search_files', 'search_conversations',
     'search_knowledge', 'search_memory', 'skill_manage', 'skill_rollback', 'skill_save',
-    'skill_search', 'start_long_term_update', 'todo', 'update_working_checkpoint',
+    'start_long_term_update', 'todo', 'update_working_checkpoint',
     'vision_analyze', 'web_fetch', 'web_search',
 })
 
