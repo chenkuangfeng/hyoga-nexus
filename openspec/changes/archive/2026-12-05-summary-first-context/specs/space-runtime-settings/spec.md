@@ -43,3 +43,14 @@
 #### Scenario: 在生成任何助手消息前失败
 - WHEN 最新或历史 Run 只有用户消息，没有助手输出便已失败
 - THEN 会话仍显示一次失败原因，位于该 Run 最后一条用户消息之后，不借用其他 Run 的诊断
+
+### Requirement: 发布JSON的当前执行投影
+新Run SHALL只投影四项可覆盖预算、memory/generation和NativePolicy当前声明的可编辑字段，然后应用空间六项默认；不得将整份发布JSON作为构造参数转发。已删除字段SHALL不进入快照、不选择旧算法；原发布记录与哈希保持不可变。草稿写入仍拒绝退休字段。现行字段值非法或配置对象结构错误SHALL返回受控invalid_configuration(422)，不回显异常值，不产生部分Run/消息/Outbox/事件。
+
+#### Scenario: 已发布版本含empty_retries
+- WHEN 原会话固定的发布版本包含empty_retries等已删除字段
+- THEN 新请求按当前契约投影后成功提交和执行，保留有效功能设置及空间所有权，不要求仅因已删除字段重新发布
+
+#### Scenario: 已发布现行字段损坏
+- WHEN enabled_tools类型非法或max_rounds不是有效数值
+- THEN API返回受控422并回滚提交，不抛未处理TypeError或泄漏原始值

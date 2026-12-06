@@ -87,3 +87,9 @@
 - 部署需执行alembic upgrade head并重启API/worker和更新Web。删除平台配置表及退休参数，没有旧运行/旧配置兼容路径；含退休参数的已发布智能体需重新保存发布并用于新会话。
 
 工作台菜单补充清理：settingsRoute导航专项10 passed；完整管理应用Playwright用例“空间运行配置只提交六项默认值”1 passed（18.0s），确认完整defaults/expected_version请求、无平台API访问及窄屏布局。API为显式模拟，不代表真实服务部署验收。
+
+## 发布配置投影缺陷修复
+
+用户Windows ASGI报告NativePolicy拒绝empty_retries。空间策略、Run事务、智能体编辑与Native worker四组专项61 passed；新增回归从含退休字段的发布版本经真实FastAPI提交再由worker执行完成，校验当前字段保留、空间超时/重试所有权、原版本/哈希不变。三类非法现行配置返回invalid_configuration 422，不泄漏输入值，Run/消息/Outbox/事件计数不变。执行准备改用冻结快照，杜绝第二次从发布JSON构造。git diff --check通过，无新迁移或前端改动。
+
+更正此前部署约束：含已删除键的不可变发布记录会按当前schema投影，不再要求仅因退休字段重新发布或新建会话；退休值不生效，不恢复旧算法。既有Run快照不修改。

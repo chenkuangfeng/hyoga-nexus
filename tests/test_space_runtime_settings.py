@@ -123,3 +123,78 @@ def test_platform_admin_role_does_not_grant_space_settings_access(database):
 def test_agent_rejects_removed_and_space_owned_settings(value):
     from nexus_platform.agents.generation import validate_runtime_overrides
     with pytest.raises(ValueError): validate_runtime_overrides(value)
+
+
+def test_published_retired_fields_are_projected_before_real_api_submission_and_execution(database):
+    """Reproduce empty_retries in immutable published JSON without restoring its old semantics."""
+    from copy import deepcopy
+    from uuid import UUID
+    from nexus_platform.persistence.models import AgentVersionRecord
+    from nexus_core.native import NativePolicy
+    owner, tenant, session, first, _ = stack(database)
+    run_once(database, 'worker', model_factory=lambda _: FakeModel([[ModelChunk('text', text='initial')]]))
+    with database() as db, db.begin():
+        version = db.get(AgentVersionRecord, session.agent_version_id)
+        version.budgets = {**version.budgets, 'context_window_k': 1, 'model_timeout_seconds': 9999,
+            'max_errors': 99, 'max_context_chars': 1000,
+            'behavior': {'empty_retries': 4, 'summary_timeout_seconds': 1, 'summarize_context': False,
+                         'compact_budget_version': 1, 'tool_output_inline_limit': 500, 'model_retries': 5,
+                         'working_memory': False, 'tool_access': 'strict'}}
+        original, original_hash = deepcopy(version.budgets), version.content_hash
+    def sessions():
+        with database() as db: yield db
+    app.dependency_overrides[get_database_session] = sessions
+    app.dependency_overrides[get_principal] = lambda: owner
+    client = TestClient(app)
+    try:
+        response = client.post(f'/api/v1/tenants/{tenant.id}/sessions/{session.id}/runs',
+            json={'message': 'continue'}, headers={'Idempotency-Key': 'published-projection'})
+        assert response.status_code == 202, response.text
+        run_id = UUID(response.json()['id'])
+    finally:
+        client.close(); app.dependency_overrides.clear()
+    with database() as db:
+        row = db.get(RunRecord, run_id)
+        frozen = row.config_snapshot['budgets']
+        assert frozen['behavior'] == {'working_memory': False, 'tool_access': 'strict', 'model_retries': 2}
+        assert frozen['model_timeout_seconds'] == 60 and 'context_window_k' not in frozen
+        assert not {'max_errors', 'max_context_chars'} & frozen.keys()
+        assert NativePolicy(**frozen['behavior']).working_memory is False
+        published = db.get(AgentVersionRecord, session.agent_version_id)
+        assert published.budgets == original and published.content_hash == original_hash
+    seen = []
+    def model(context):
+        seen.append(context.budgets)
+        return FakeModel([[ModelChunk('text', text='continued')]])
+    run_once(database, 'worker', model_factory=model)
+    with database() as db:
+        assert db.get(RunRecord, run_id).status == 'completed'
+    assert seen[0]['max_context_tokens'] == 200000  # model capacity, not the removed agent override
+
+
+@pytest.mark.parametrize('invalid', [ {'behavior': ['private-invalid-marker']},
+    {'behavior': {'enabled_tools': 'private-invalid-marker'}}, {'max_rounds': 'private-invalid-marker'} ])
+def test_invalid_current_published_settings_return_api_422_without_partial_submission(database, invalid):
+    from sqlalchemy import func
+    from nexus_platform.persistence.models import AgentVersionRecord, MessageRecord, OutboxRecord, RunEventRecord
+    owner, tenant, session, _, _ = stack(database)
+    tables = (RunRecord, MessageRecord, OutboxRecord, RunEventRecord)
+    with database() as db, db.begin():
+        published = db.get(AgentVersionRecord, session.agent_version_id)
+        published.budgets = {**published.budgets, **invalid}
+        before = [db.scalar(select(func.count()).select_from(table)) for table in tables]
+    def sessions():
+        with database() as db: yield db
+    app.dependency_overrides[get_database_session] = sessions
+    app.dependency_overrides[get_principal] = lambda: owner
+    client = TestClient(app)
+    try:
+        response = client.post(f'/api/v1/tenants/{tenant.id}/sessions/{session.id}/runs',
+            json={'message': 'continue'}, headers={'Idempotency-Key': 'invalid-published'})
+        assert response.status_code == 422, response.text
+        assert response.json()['error']['code'] == 'invalid_configuration'
+        assert 'private-invalid-marker' not in response.text
+    finally:
+        client.close(); app.dependency_overrides.clear()
+    with database() as db:
+        assert [db.scalar(select(func.count()).select_from(table)) for table in tables] == before

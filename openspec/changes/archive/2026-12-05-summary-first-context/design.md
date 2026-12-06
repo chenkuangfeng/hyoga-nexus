@@ -51,3 +51,6 @@ ModelMessage/ToolResult 追加 tool_output_id/output_complete；字段仅由网�
 
 ## 空间独立配置与自动上下文策略
 删除全局表/接口/路由/菜单，不新增企业层。tenant_runtime_settings改为完整defaults文档，空间创建初始化六项系统默认，CAS保存并校验owner/admin，Run只冻结空间版本及生效值，恢复不重新读默认。智能体和个人偏好均不得覆盖空间超时/重试；个人偏好不再复制受管运行参数。统一按模型窗口减输出余量的80%触发，近期保留内部固定比例及原子工具边界，取消Hermes小窗口叠加和版本分支。工具长度由同一有效窗口预算派生，分页/预览使用内部容量，不暴露设置。退休策略从可序列化dataclass字段删除，必要运行保护为内部常量；摘要存储只留较大安全容量，接受条件仍为Token。数据库迁移删除全局表，将空间文档替换为六项默认值，清除草稿和个人偏好中的退休JSON配置；不复制或兼容全局历史设置。
+
+## 已发布配置到当前执行契约的投影
+Windows部署报告创建Run在NativePolicy(empty_retries=...)抛TypeError，原因是不可变发布JSON仍含已删除字段而提交解析原样转发。新Run只投影当前四项智能体预算、memory/generation及NativePolicy当前dataclass字段（排除空间拥有的model_retries）；随后覆盖空间六项，验证并冻结；执行准备中的技能/工具策略也必须读取该冻结快照，不能再从发布JSON构造NativePolicy。使用当前schema白名单，不枚举旧字段或恢复历史算法，不修改发布JSON、哈希及既有Run快照。合法功能字段值不变，非法现行字段/错误对象结构在提交事务中返回InvalidConfiguration(422)，不泄漏原异常值、不留下Run/消息/Outbox。草稿写入仍拒绝未知或退休字段。
