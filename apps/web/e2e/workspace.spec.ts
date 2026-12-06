@@ -216,7 +216,7 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   await expect(transcript.getByText('收到，我只检查上海环境。', { exact: true })).toBeVisible()
   await expect(transcript.getByText('正在核对上海环境的服务状态。', { exact: false })).toHaveCount(0)
   await expect(activity).toContainText('正在思考')
-  await expect(activity).toContainText('正在生成回复')
+  await expect(activity).toContainText('先确认上海工作区的部署范围。')
   expect((await activity.boundingBox())?.height).toBe(height)
 
   secondToolStarted = true

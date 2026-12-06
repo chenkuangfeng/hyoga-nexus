@@ -4,6 +4,7 @@ import ChatTimelineIcon from '@/components/ChatTimelineIcon.vue'
 import type { ChatAssistantRow } from '@/utils/nexusChatTranscript'
 import type { AgentStreamAnswer, AgentStreamEvent } from '@/utils/nexusAgentEvents'
 import { partitionRunReplies } from '@/utils/nexusRunReplies'
+import { renderDocumentPreviewMarkdown } from '@/utils/documentPreviewMarkdown'
 import { useChatDisplayStore } from '@/stores/chatDisplay'
 import AgentStreamDisplay from './AgentStreamDisplay.vue'
 import BotMessage from './botmsg.vue'
@@ -55,10 +56,8 @@ function showSteps(events: AgentStreamEvent[]): boolean {
         :can-fork="row.is_completed && !compact" :can-rewind="row.is_completed && !compact"
         trajectory-memory pause-run-activity
         @fork="emit('fork', $event)" @rewind="emit('rewind', $event)" @scroll-bottom="emit('scrollBottom')" />
-      <BotMessage v-else :content="section.answer.content" :session="finalSession(section.answer)" :session-id="sessionId"
-        :user-query="userQuery" :is-first-enter="firstEnter" :embedded-mode="compact"
-        :can-fork="false" :can-rewind="false"
-        trajectory-memory pause-run-activity @scroll-bottom="emit('scrollBottom')" />
+      <div v-else class="run-reply__text markdown-content"
+        v-html="renderDocumentPreviewMarkdown(section.answer.content)"></div>
     </article>
     <AgentStreamDisplay v-if="sections.alerts.length" :session="processSession(sections.alerts)"
       :session-id="sessionId" :embedded-mode="compact" trajectory-memory process-only pause-run-activity />
@@ -77,10 +76,8 @@ function showSteps(events: AgentStreamEvent[]): boolean {
         <span class="run-reply__avatar"><ChatTimelineIcon name="agent" /></span>
         <span>{{ assistantName }}</span>
       </div>
-      <BotMessage :content="sections.draft.content" :session="finalSession(sections.draft)" :session-id="sessionId"
-        :user-query="userQuery" :is-first-enter="firstEnter" :embedded-mode="compact"
-        :can-fork="false" :can-rewind="false"
-        trajectory-memory pause-run-activity @scroll-bottom="emit('scrollBottom')" />
+      <div class="run-reply__text markdown-content"
+        v-html="renderDocumentPreviewMarkdown(sections.draft.content)"></div>
     </article>
   </div>
 </template>
@@ -117,5 +114,9 @@ function showSteps(events: AgentStreamEvent[]): boolean {
 .run-reply__avatar :deep(svg) {
   width: 20px;
   height: 20px;
+}
+
+.run-reply__text {
+  overflow-wrap: anywhere;
 }
 </style>
