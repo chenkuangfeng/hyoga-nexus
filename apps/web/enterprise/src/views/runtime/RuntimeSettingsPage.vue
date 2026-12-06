@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Six space defaults; async results are fenced when switching space or losing permission. */
+/** Space defaults; async results are fenced when switching space or losing permission. */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'

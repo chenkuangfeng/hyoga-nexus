@@ -1,4 +1,4 @@
-"""Six space-owned settings and four agent overrides; no platform inheritance."""
+"""Space-owned settings and agent overrides; no platform inheritance."""
 from copy import deepcopy
 from dataclasses import asdict, fields
 import math
@@ -8,9 +8,10 @@ from nexus_platform.errors import InvalidConfiguration
 
 BUDGET_FIELDS = {'max_rounds': (1, 1000), 'max_tokens': (0, 10000000),
                  'max_output_tokens': (1, 128000), 'max_seconds': (1, 86400),
+                 'compaction_threshold_percent': (1, 100),
                  'model_timeout_seconds': (1, 86400)}
 BEHAVIOR_FIELDS = {'model_retries': (0, 5)}
-AGENT_FIELDS = frozenset({'max_rounds', 'max_tokens', 'max_output_tokens', 'max_seconds'})
+AGENT_FIELDS = frozenset({'max_rounds', 'max_tokens', 'max_output_tokens', 'max_seconds', 'compaction_threshold_percent'})
 FLOAT_FIELDS = frozenset({'max_seconds', 'model_timeout_seconds'})
 
 
@@ -21,8 +22,17 @@ def baseline() -> dict:
             'behavior': {k: behavior[k] for k in BEHAVIOR_FIELDS}}
 
 
+def with_legacy_defaults(defaults: dict) -> dict:
+    """Fill the newly added percentage in older space settings documents."""
+    budgets = defaults.get('budgets') if isinstance(defaults, dict) else None
+    if isinstance(budgets, dict) and 'compaction_threshold_percent' not in budgets:
+        return {**defaults, 'budgets': {
+            **budgets, 'compaction_threshold_percent': ExecutionBudget.compaction_threshold_percent}}
+    return defaults
+
+
 def validate(defaults: dict) -> dict:
-    """Validate all six fields atomically; reject unknown or incomplete documents."""
+    """Validate the complete settings document atomically."""
     if not isinstance(defaults, dict) or set(defaults) != {'budgets', 'behavior'}:
         raise ValueError('Expected space runtime defaults')
     for group, fields in (('budgets', BUDGET_FIELDS), ('behavior', BEHAVIOR_FIELDS)):
@@ -44,7 +54,7 @@ def resolve(agent_budgets: dict, policy: dict) -> dict:
     fields may reach NativePolicy; no retired values select historical algorithms. Malformed
     current values raise a controlled 422 before the submission transaction writes anything.
     """
-    defaults = validate(policy['defaults'])
+    defaults = validate(with_legacy_defaults(policy['defaults']))
     if not isinstance(agent_budgets, dict) or not isinstance(agent_budgets.get('behavior', {}), dict):
         raise InvalidConfiguration('Agent runtime configuration must contain valid objects')
     supported = {field.name for field in fields(NativePolicy)} - {'model_retries'}

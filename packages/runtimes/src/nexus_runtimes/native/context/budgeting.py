@@ -12,9 +12,10 @@ def effective_input_window(window: int, max_output: int) -> int:
     return max(1, window - min(max_output, max(1, window // 5)))
 
 
-def compression_threshold(window: int, max_output: int) -> int:
-    """Compact at eighty percent of usable input, without window-specific floors."""
-    return max(1, int(effective_input_window(window, max_output) * .8))
+def compression_threshold(window: int, max_output: int,
+                          percent: int = ExecutionBudget.compaction_threshold_percent) -> int:
+    """Return the configured percentage of usable input, in whole tokens."""
+    return max(1, effective_input_window(window, max_output) * percent // 100)
 
 
 def context_margin(window: int) -> int:

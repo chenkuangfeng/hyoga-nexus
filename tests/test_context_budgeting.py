@@ -60,22 +60,26 @@ def test_actual_request_reduces_generation_cap_when_output_equals_window():
     assert estimate_message_tokens(messages) + model.requests[0].max_output_tokens <= 30000 - 64
 
 
-@pytest.mark.parametrize('old_size,expected_calls', [(36000, 0), (59000, 1), (100000, 1)])
-def test_summary_triggers_at_reserved_input_threshold_and_bounds_its_own_request(old_size, expected_calls):
+@pytest.mark.parametrize('old_size,percent,expected_calls', [
+    (36000, 80, 0), (36000, 50, 1), (59000, 80, 1), (100000, 80, 1),
+])
+def test_summary_triggers_at_reserved_input_threshold_and_bounds_its_own_request(old_size, percent, expected_calls):
     model, store = Model(), Store()
     assembler = ContextAssembler(model, store, NativePolicy())
     assembler.freeze(())
     history = [ModelMessage('system', 'instructions'), ModelMessage('user', 'x' * old_size),
                ModelMessage('assistant', 'old answer'), ModelMessage('user', 'current question')]
     result, removed = asyncio.run(assembler.compact(history, token=CancellationToken(),
-        budget=ExecutionBudget(max_context_tokens=30000, max_output_tokens=15000), progress=RuntimeProgress()))
+        budget=ExecutionBudget(max_context_tokens=30000, max_output_tokens=15000,
+                               compaction_threshold_percent=percent), progress=RuntimeProgress()))
     assert len(model.requests) == expected_calls
     assert history[1].content == 'x' * old_size
     assert result[-1].content == 'current question'
-    if old_size >= 59000:
+    if expected_calls:
+        trigger = 24000 * percent // 100
         assert removed > 0
-        assert estimate_message_tokens(result) < 19200
-        assert any(name == 'context.compacted' and payload['trigger_tokens'] == 19200
+        assert estimate_message_tokens(result) < trigger
+        assert any(name == 'context.compacted' and payload['trigger_tokens'] == trigger
                    for name, payload in store.events)
 
 

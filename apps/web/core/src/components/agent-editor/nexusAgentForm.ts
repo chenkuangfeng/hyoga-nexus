@@ -41,6 +41,8 @@ export interface AgentEditorForm {
   /** 0 follows the model profile; positive values cap this agent's context in thousands of tokens. */
   /** Inheritance removes managed runtime overrides on save, without changing bindings or permissions. */
   follow_space_runtime: boolean
+  /** Null inherits the percentage from the space. */
+  compaction_threshold_percent: number | null
   max_run_seconds: number | null
   max_iterations: number
   /** Seconds; null means "follow the default". */
@@ -163,6 +165,8 @@ export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, un
     max_run_tokens: numberOr(budgets.max_tokens, 0),
 
     follow_space_runtime: !RUNTIME_BUDGET_KEYS.some(key => key in budgets),
+    compaction_threshold_percent: typeof budgets.compaction_threshold_percent === 'number'
+      ? budgets.compaction_threshold_percent : null,
     max_run_seconds: typeof budgets.max_seconds === 'number' ? budgets.max_seconds : null,
 
     max_iterations: numberOr(budgets.max_rounds, DEFAULT_MAX_ROUNDS),
@@ -205,6 +209,7 @@ export function formForNewAgent(defaults: NativeDefaults | null, modelId: string
     max_run_tokens: numberOr(budgets.max_tokens, 0),
 
     follow_space_runtime: true,
+    compaction_threshold_percent: null,
     max_run_seconds: numberOr(budgets.max_seconds, 600),
 
     max_iterations: numberOr(budgets.max_rounds, DEFAULT_MAX_ROUNDS),
@@ -232,6 +237,10 @@ export function validateForm(form: AgentEditorForm): Partial<Record<keyof AgentE
   if (!form.name.trim()) errors.name = 'agent.editor.nameRequired'
   if (!form.model_id) errors.model_id = 'agent.editor.modelRequired'
   if (!form.system_prompt.trim()) errors.system_prompt = 'agent.editor.systemPromptRequired'
+  const percent = form.compaction_threshold_percent
+  if (!form.follow_space_runtime && percent !== null && (!Number.isInteger(percent) || percent < 1 || percent > 100)) {
+    errors.compaction_threshold_percent = 'runtimeSettings.invalidCompactionPercent'
+  }
   return errors
 }
 
@@ -295,7 +304,8 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   } else {
     if (form.max_run_seconds !== null) budgets.max_seconds = form.max_run_seconds
     else delete budgets.max_seconds
-
+    if (form.compaction_threshold_percent === null) delete budgets.compaction_threshold_percent
+    else budgets.compaction_threshold_percent = form.compaction_threshold_percent
   }
   if (Object.keys(behavior).length) budgets.behavior = behavior
   else delete budgets.behavior

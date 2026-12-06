@@ -18,7 +18,7 @@ def read_policy(db: Session, tenant_id: UUID) -> dict:
     """Read independent defaults within the authorized caller transaction."""
     row = db.get(TenantRuntimeSettingsRecord, tenant_id)
     return {'version': row.version if row else 0,
-            'defaults': deepcopy(row.defaults) if row else runtime_policy.baseline()}
+            'defaults': runtime_policy.with_legacy_defaults(deepcopy(row.defaults)) if row else runtime_policy.baseline()}
 
 
 
@@ -42,7 +42,7 @@ def _view(db: Session, tenant_id: UUID) -> dict:
 
 
 def load(db: Session, principal: Principal, tenant_id: UUID) -> dict:
-    """Return the six independent settings to a current space administrator."""
+    """Return the independent settings to a current space administrator."""
     with db.begin():
         _admin(db, principal, tenant_id)
         return _view(db, tenant_id)

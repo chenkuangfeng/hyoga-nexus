@@ -12,7 +12,7 @@ space_router = APIRouter(prefix='/api/v1/tenants/{tenant_id}/runtime-settings', 
 
 
 class SpaceRuntimeSettingsInput(BaseModel):
-    """Complete six-field space settings with optimistic concurrency."""
+    """Space runtime defaults with optimistic concurrency."""
     model_config = ConfigDict(extra='forbid')
     defaults: dict[str, dict[str, Any]]
     expected_version: int = Field(strict=True, ge=0)

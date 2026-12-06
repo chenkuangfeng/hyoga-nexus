@@ -83,7 +83,8 @@ class ContextAssembler:
         definition_tokens = self._definitions_tokens if definitions is None else estimate_tokens(str(definitions))
         input_window = effective_input_window(budget.max_context_tokens, budget.max_output_tokens)
         allowance = min(input_window, input_limit if input_limit is not None else input_window)
-        trigger = min(allowance, compression_threshold(budget.max_context_tokens, budget.max_output_tokens))
+        trigger = min(allowance, compression_threshold(
+            budget.max_context_tokens, budget.max_output_tokens, budget.compaction_threshold_percent))
         fixed = definition_tokens + overhead_tokens
         before = estimate_message_tokens(history) + fixed
         if not force and before < trigger:
@@ -153,7 +154,8 @@ class ContextAssembler:
         plan = plan_exchanges(history, 64)
         protected = [history[0], *plan.recent] if history else []
         if estimate_message_tokens(projection.apply(protected)) + fixed > allowance:
-            target = min(allowance, compression_threshold(budget.max_context_tokens, budget.max_output_tokens)) - fixed
+            target = min(allowance, compression_threshold(
+                budget.max_context_tokens, budget.max_output_tokens, budget.compaction_threshold_percent)) - fixed
             await projection.fit(protected, max(1, target), reason='protected_batch_exceeds_input', token=token)
 
         async def summarize():
@@ -169,7 +171,8 @@ class ContextAssembler:
             if exc.code != 'protected_context_above_budget':
                 raise
             before = len(projection.replacements)
-            target = min(allowance, compression_threshold(budget.max_context_tokens, budget.max_output_tokens)) - fixed
+            target = min(allowance, compression_threshold(
+                budget.max_context_tokens, budget.max_output_tokens, budget.compaction_threshold_percent)) - fixed
             await projection.fit(protected, max(1, target), reason='protected_summary_envelope', token=token)
             if len(projection.replacements) == before:
                 raise

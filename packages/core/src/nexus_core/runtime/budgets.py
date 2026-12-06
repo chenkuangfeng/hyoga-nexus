@@ -20,6 +20,8 @@ class ExecutionBudget:
     max_errors: ClassVar[int] = 4
     # Shared model input/output context window in tokens resolved from the model profile.
     max_context_tokens: int = 200000
+    # Percentage of the planned input window that triggers Native compaction.
+    compaction_threshold_percent: int = 80
     # Model requests including transport retries. 0 derives max_rounds * (model_retries + 1) at run time.
     max_model_attempts: ClassVar[int] = 0
 
@@ -27,6 +29,8 @@ class ExecutionBudget:
         if any(not math.isfinite(value) or value <= 0 for name, value in vars(self).items()
                if name not in ('max_model_attempts', 'max_tokens')):
             raise ValueError('Execution budgets must be positive')
+        if type(self.compaction_threshold_percent) is not int or not 1 <= self.compaction_threshold_percent <= 100:
+            raise ValueError('compaction_threshold_percent must be an integer between 1 and 100')
         if type(self.max_tokens) is not int or self.max_tokens < 0:
             raise ValueError('max_tokens must be a non-negative integer (0 disables the cumulative cap)')
         if type(self.max_model_attempts) is not int or self.max_model_attempts < 0:

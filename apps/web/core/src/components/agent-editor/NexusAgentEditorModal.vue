@@ -199,9 +199,10 @@
 
           <template v-if="!form.follow_space_runtime">
             <div v-for="field in explicitRuntimeFields" :key="field.key" class="setting-row">
-              <div class="setting-info"><label :for="`agent-${field.key}`">{{ $t(`runtimeSettings.fields.${field.label}`) }}</label><p class="desc">{{ $t(`runtimeSettings.help.${field.label}`) }}</p></div>
+              <div class="setting-info"><label :for="`agent-${field.key}`">{{ $t(`runtimeSettings.fields.${field.label}`) }}</label><p :id="`agent-hint-${field.key}`" class="desc">{{ $t(`runtimeSettings.help.${field.label}`) }}</p></div>
               <div class="setting-control"><t-input-number :value="runtimeDisplayValue(field.label, form[field.key])" @change="setExplicitRuntime(field.key, $event)" :min="runtimeDisplayValue(field.label, field.min)" :max="runtimeDisplayValue(field.label, field.max)" :decimal-places="field.label === 'max_seconds' ? 2 : 0" clearable :placeholder="$t('runtimeSettings.inheritValue')"
-                v-number-input-label="{ id: `agent-${field.key}`, label: $t(`runtimeSettings.fields.${field.label}`) }" /></div>
+                :status="errors[field.key] ? 'error' : 'default'"
+                v-number-input-label="{ id: `agent-${field.key}`, describedBy: `agent-hint-${field.key}`, label: $t(`runtimeSettings.fields.${field.label}`), invalid: !!errors[field.key] }" /></div>
             </div>
           </template>
         </div>
@@ -619,9 +620,11 @@ const catalog = ref<AgentToolCatalog | null>(null)
 const modelSettings = ref<ModelSettingsView | null>(null)
 const nativeDefaults = ref<NativeDefaults | null>(null)
 const explicitRuntimeFields = [
+  { key: 'compaction_threshold_percent', label: 'compaction_threshold_percent', min: 1, max: 100 },
   { key: 'max_run_seconds', label: 'max_seconds', min: 1, max: 86400 },
 ] as const
 function setExplicitRuntime(key: (typeof explicitRuntimeFields)[number]['key'], value: unknown): void {
+  delete errors[key]
   form[key] = runtimeStoredValue(key === 'max_run_seconds' ? 'max_seconds' : key, value) ?? null
 }
 const form = reactive<AgentEditorForm>(formForNewAgent(null, '', []))
@@ -1013,7 +1016,8 @@ async function save() {
   Object.assign(errors, validateForm(form))
   const firstError = Object.keys(errors)[0] as keyof AgentEditorForm | undefined
   if (firstError) {
-    currentSection.value = firstError === 'model_id' ? 'model' : firstError === 'system_prompt' ? 'prompts' : 'basic'
+    const modelError = firstError === 'model_id' || firstError === 'compaction_threshold_percent'
+    currentSection.value = modelError ? 'model' : firstError === 'system_prompt' ? 'prompts' : 'basic'
     MessagePlugin.warning(t(errors[firstError] as string))
     return
   }

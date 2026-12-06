@@ -25,10 +25,13 @@ def test_owner_admin_membership_cas_and_isolation(database):
         add_member(db, owner, a.id, admin, TenantRole.ADMIN)
         add_member(db, owner, a.id, viewer, TenantRole.VIEWER)
         current = space_settings.load(db, admin, a.id)
-        assert sum(len(g) for g in current['defaults'].values()) == 6
+        assert sum(len(g) for g in current['defaults'].values()) == 7
+        assert current['defaults']['budgets']['compaction_threshold_percent'] == 80
+        current['defaults']['budgets']['compaction_threshold_percent'] = 70
         current['defaults']['budgets']['max_seconds'] = 900
         result = space_settings.save(db, admin, a.id, current['defaults'], current['version'])
         assert result['version'] == current['version'] + 1
+        assert result['defaults']['budgets']['compaction_threshold_percent'] == 70
         assert space_settings.load(db, owner, b.id)['defaults']['budgets']['max_seconds'] == 600
         assert not {'hard_limits', 'global_version', 'inherited_defaults', 'overrides'} & result.keys()
         a_id, b_id = a.id, b.id
@@ -55,6 +58,7 @@ def test_new_runs_freeze_space_settings_and_replays_keep_snapshot(database):
     with database() as db:
         initial = space_settings.load(db, owner, tenant.id)
         initial['defaults']['behavior']['model_retries'] = 0
+        initial['defaults']['budgets']['compaction_threshold_percent'] = 70
         space_settings.save(db, owner, tenant.id, initial['defaults'], initial['version'])
     seen = []
     def model(context):
@@ -62,9 +66,11 @@ def test_new_runs_freeze_space_settings_and_replays_keep_snapshot(database):
         return FakeModel([[ModelChunk('text', text='done')]])
     run_once(database, 'worker', model_factory=model)
     assert seen[0]['behavior']['model_retries'] == 2
+    assert seen[0]['compaction_threshold_percent'] == 80
     with database() as db:
         second, _ = create_run(db, owner, tenant.id, session.id, message='next', idempotency_key='second')
         assert second.config_snapshot['budgets']['behavior']['model_retries'] == 0
+        assert second.config_snapshot['budgets']['compaction_threshold_percent'] == 70
         assert 'runtime_policy_version' not in second.config_snapshot
         initial = space_settings.load(db, owner, tenant.id)
         initial['defaults']['behavior']['model_retries'] = 3
@@ -77,9 +83,12 @@ def test_new_runs_freeze_space_settings_and_replays_keep_snapshot(database):
         assert personal['runtime_defaults']['behavior']['model_retries'] == 3
 
 
-def test_agent_four_overrides_and_space_owned_timeout_retry():
+def test_agent_overrides_and_space_owned_timeout_retry():
     policy = {'defaults': runtime_policy.baseline()}
     policy['defaults']['budgets']['max_rounds'] = 18
+    assert runtime_policy.resolve({'compaction_threshold_percent': 70}, policy)['compaction_threshold_percent'] == 70
+    del policy['defaults']['budgets']['compaction_threshold_percent']
+    assert runtime_policy.resolve({}, policy)['compaction_threshold_percent'] == 80
     assert runtime_policy.resolve({}, policy)['max_rounds'] == 18
     assert runtime_policy.resolve({'max_rounds': 30}, policy)['max_rounds'] == 30
     result = runtime_policy.resolve({'model_timeout_seconds': 900, 'behavior': {'model_retries': 5}}, policy)
