@@ -6,6 +6,7 @@ import ts from 'typescript'
 import { computed, ref } from 'vue'
 import { useDeferredTimelineCompletion } from '../../../composables/useChatScrollFollow'
 import { foldProgressIntoThinking } from '../../../utils/agentTimelinePresentation'
+import { projectDisplayEvents, isImportantDisplayEvent } from '../../../utils/chatDisplay'
 
 const source = readFileSync(new URL('./AgentStreamDisplay.vue', import.meta.url), 'utf8')
 
@@ -28,6 +29,8 @@ test('delegated work keeps progress and approvals in one chronological stream an
     computed, props: { ragMode: false }, hasCollaborationTasks: delegated, showIntermediateSteps: expanded,
     eventStream: stream, isConversationDone: done, intermediateStepsCount: ref(2), readingHistory, timelineCompleted: useDeferredTimelineCompletion(done, readingHistory),
     buildFullEventList: foldProgressIntoThinking, finalContent: ref(null),
+    projectDisplayEvents, toolDisplayMode: ref('new'),
+    hasImportantSteps: computed(() => stream.value.some(isImportantDisplayEvent)),
   })
   for (const hasChildren of [false, true]) {
     delegated.value = hasChildren
@@ -45,6 +48,8 @@ test('delegated work keeps progress and approvals in one chronological stream an
   assert.equal(state.shouldShowCollapsedSteps.value, false, 'completion must not fold history under the reader')
   assert.ok(state.displayEvents.value.some((event: any) => event.type === 'thinking'))
   readingHistory.value = false
+  assert.equal(state.shouldShowCollapsedSteps.value, false, 'approval remains visible after the Run finishes')
+  stream.value = stream.value.filter(event => event.type !== 'tool_approval_required')
   assert.equal(state.shouldShowCollapsedSteps.value, true)
   assert.deepEqual(Array.from(state.displayEvents.value, (e: any) => e.type), ['answer'])
   readingHistory.value = true
@@ -71,13 +76,14 @@ test('the template has no second latest-progress outlet above the timeline', () 
 test('live child waiting uses the timeline tail icon and existing pending shimmer', () => {
   const template = source.slice(0, source.indexOf('</template>\n\n<script'))
   const tail = template.slice(template.indexOf('<!-- One live tail node'), template.indexOf('<!-- 引用 hover'))
-  assert.match(tail, /v-if="showAgentActivityIndicator \|\| childActivity"/)
+  assert.match(tail, /v-if="showActivityTail"/)
   assert.match(tail, /class="tree-child tree-child-last streaming-loading-node"/)
   assert.match(tail, /role="status" aria-live="polite"/)
   assert.match(tail, /class="action-card action-pending"/)
   assert.match(tail, /<ChatTimelineIcon class="action-title-icon" name="lightbulb"/)
   assert.match(tail, /class="action-name"/)
-  assert.match(template, /!showAgentActivityIndicator && !childActivity && index === lastStreamingTimelineEventIndex/)
+  assert.match(tail, /v-for="tool in activeToolUpdates"/)
+  assert.match(template, /!showActivityTail && index === lastStreamingTimelineEventIndex/)
   assert.doesNotMatch(template, /agent-child-activity|child-wait-spinner|child_wait/)
 })
 

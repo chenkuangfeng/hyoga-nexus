@@ -3,7 +3,7 @@
     <details v-if="earlier.length" class="progress-disclosure" @toggle="open = ($event.target as HTMLDetailsElement).open">
       <summary>
         <ChatTimelineIcon class="progress-icon" name="lightbulb" />
-        <span class="progress-text" :class="{ 'is-clamped': !open }">{{ open ? earlier[0] : content }}</span>
+        <span class="progress-text">{{ open ? earlier[0] : content }}</span>
         <span class="progress-count">{{ t('agentStream.collaboration.updates', { count: earlier.length + 1 }) }}</span>
         <ChatTimelineIcon width="14" height="14" class="progress-chevron" name="chevron-right" />
       </summary>
@@ -52,11 +52,7 @@ const later = computed(() => [...earlier.value.slice(1), props.content])
 .progress-text {
   flex: 1;
   min-width: 0;
-  &.is-clamped {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
+  white-space: pre-wrap;
 }
 summary {
   cursor: pointer;

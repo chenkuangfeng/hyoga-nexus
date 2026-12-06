@@ -289,7 +289,7 @@ UsagePage 是 Nexus 自身用量契约的管理页，沿用现有页面和公共
 
 useEditorPresentation 在 core 提供管理端注入的 modal/route/drawer 偏好。EditorDialog、SettingDrawer 与 SettingsModalShell 消费该偏好；没有注入的员工或嵌入页面保留自身行为。路由模式通过 editor 查询参数增加历史，浏览器返回发出关闭；关闭删除该参数。仅编辑位置查询变化不重新加载管理权限，账号/企业变化仍使上下文失效。编辑位置使用组件独立标识，关闭、卸载及迟到导航只清理自身位置，不能影响随后打开的其他编辑器。界面偏好属于当前用户当前浏览器，不作为服务端权限事实。
 
-会话页 NexusChatPage 顶部显示左对齐的“对话 / 轨迹 / 产物”标签。轨迹按 Run 最近活动倒序分组，每个 Run 有独立的折叠按钮和最新已记录模型轮次。组内按时间正序排列，首条输入与追加消息均可单独查看。模型请求独立成行并列账，工具通过 call id 配对单次结果；记忆从请求快照的 user_memory 块提取并按 Run 去重。表格固定活动、内容、时间、Token 四列和 30px 行高；未选中时铺满区域，选中后显示五类聚焦详情，长内容在面板内部滚动。产物标签复用受认证预览与下载；嵌入式聊天保留紧凑对话。
+会话页 NexusChatPage 顶部显示左对齐的“对话 / 轨迹 / 产物”标签。轨迹按 Run 最近活动倒序分组，每个 Run 有独立的折叠按钮，标题分别显示会话内的 Run 编号与主模型轮数。模型请求行分别显示请求序号与 Runtime 轮次，同轮重试及辅助请求不重复计轮。组内按时间正序排列，首条输入与追加消息均可单独查看。模型请求独立成行并列账，工具通过 call id 配对单次结果；记忆从请求快照的 user_memory 块提取并按 Run 去重。表格固定活动、内容、时间、Token 四列和 30px 行高；未选中时铺满区域，选中后显示五类聚焦详情，长内容在面板内部滚动。产物标签复用受认证预览与下载；嵌入式聊天保留紧凑对话。
 
 | 页面/组件 | WeKnora e1f9a6166 来源 | Nexus 必要适配 |
 | --- | --- | --- |
@@ -403,9 +403,9 @@ IM 新建平台按个人（微信、QQ、Telegram）与企业（企业微信、�
 
 ### 对话显示偏好
 
-个人设置→常规设置→对话显示提供简洁（默认）、完整、调试、隐藏，以及友好工具名称和完成后自动折叠（默认开启）。复用 `users.preferences.chat_display` 和认证偏好接口，账号维度持久化；对话执行过程旁的选择器仅覆盖当前 SPA 中的当前会话，可恢复个人默认。账号切换清空覆盖并丢弃在途保存结果。
+个人设置→常规设置→对话显示提供简洁（默认）、完整、调试、隐藏，以及友好工具名称和完成后自动折叠（默认开启）。复用 `users.preferences.chat_display` 和认证偏好接口，账号维度持久化；账号切换丢弃在途保存结果。
 
-界面继续沿用本地 WeKnora `frontend/src/views/settings/GeneralSettings.vue` 的设置行与 `frontend/src/views/chat/components/AgentStreamDisplay.vue` 的时间线缩进和步距。显示策略参考本地 Hermes `gateway/display_config.py`、`gateway/run_turn_progress.py`、`agent/display.py`、`hermes_cli/focus_view.py` 的 off/new/all/verbose、friendly_tool_labels；简洁模式聚合连续同名调用并标次数，失败和交互独立，隐藏模式仍保留失败、审批、提问、记忆审核和协作任务。调试详情只使用已授权的时间线字段，缺失参数不补查；完整请求与结果继续由轨迹提供。工具名复用 `toolUi.tools` 的翻译，原名保留在悬浮提示与调试详情。控制事件与无内容事件不生成空节点，无结果不展开空容器。原始事件与执行语义保持不变。
+界面继续沿用本地 WeKnora `frontend/src/views/settings/GeneralSettings.vue` 的设置行与 `frontend/src/views/chat/components/AgentStreamDisplay.vue` 的时间线缩进和步距。显示策略参考本地 Hermes `gateway/display_config.py`、`gateway/run_turn_progress.py`、`agent/display.py`、`hermes_cli/focus_view.py` 的 off/new/all/verbose、friendly_tool_labels；简洁模式聚合连续同名调用并标次数，失败和交互独立，隐藏模式仍保留失败、审批、提问、记忆审核和协作任务。调试详情只使用已授权的时间线字段，缺失参数不补查；完整请求与结果继续由轨迹提供。工具名复用 `toolUi.tools` 的翻译，原名保留在悬浮提示与调试详情。控制事件与无内容事件不生成空节点，无结果不展开空容器。工具链尾部展示正在调用的工具及它们通过 tool.progress 发布的最新进展。展开的思考、用户提问与审批内容由对话区域统一滚动。
 
 
 轨迹详情的对话正文（含用户、系统和开发者角色）、记忆、压缩摘要及工具结果文本沿用 `documentPreviewMarkdown` 的安全 Markdown 渲染，和模型响应正文一致。`TrajectoryValue.markdown` 默认关闭，仅正文区域开启并递归应用到结构化结果中的文本；工具参数、工具定义的名称与参数结构保留字段原值，工具说明支持 Markdown，对象与数组保留层级。参考 WeKnora 聊天正文的 Markdown 层级，保留轨迹现有布局、净化和窄屏滚动约束。

@@ -522,16 +522,12 @@ button.approval-heading {
 
 .approval-args-summary {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .approval-args-content {
   margin: 0;
   padding: 0 12px 12px;
-  max-height: 280px;
-  overflow: auto;
   color: var(--td-text-color-primary);
   font-size: var(--app-text-xs, 12px);
   line-height: 1.6;
@@ -543,7 +539,7 @@ button.approval-heading {
 .prompt-argument-summary { margin: 8px 0; overflow-wrap: anywhere; font-family: monospace; font-size: var(--app-text-sm); }
 .prompt-tool-description { margin-top: 8px; color: var(--td-text-color-secondary); font-size: var(--app-text-sm);
   summary { cursor: pointer; }
-  .prompt-desc { max-height: 180px; overflow-y: auto; white-space: pre-wrap; }
+  .prompt-desc { white-space: pre-wrap; overflow-wrap: anywhere; }
 }
 
 </style>

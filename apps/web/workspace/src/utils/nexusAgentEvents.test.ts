@@ -68,6 +68,22 @@ test('progress events and malformed prompts are not part of the timeline', () =>
   assert.deepEqual(stream, [])
 })
 
+test('public progress stays with its pending tool and clears at completion', () => {
+  const events = [
+    ev('tool.started', { invocation_id: 'c1', name: 'search' }),
+    ev('tool.started', { invocation_id: 'c2', name: 'search' }),
+    ev('tool.progress', { invocation_id: 'c1', text: '正在检索' }),
+    ev('tool.progress', { invocation_id: 'c1', text: '正在核对\n第二行' }),
+    ev('tool.progress', { invocation_id: 'c1', text: '  ' }),
+    ev('tool.progress', { invocation_id: 'unknown', text: '无对应调用' }),
+  ]
+  const tools = toAgentEventStream(events, 'running').filter(event => event.type === 'tool_call')
+  assert.deepEqual(tools.map(event => event.progressText), ['正在核对\n第二行', undefined])
+  const finished = toAgentEventStream([...events, ev('tool.completed', { invocation_id: 'c1' }),
+    ev('tool.progress', { invocation_id: 'c1', text: '迟到的状态' })], 'running')
+  assert.equal(finished[0].type === 'tool_call' && finished[0].progressText, undefined)
+})
+
 test('an input request becomes an ask_user card resolved by input.received', () => {
   const open = toAgentEventStream([ev('input.requested', { input_request_id: 'q1', question: 'Which?', candidates: ['A', 'B'] })], 'waiting_input')
   assert.deepEqual(open, [{ type: 'agent_prompt_required', kind: 'ask_user', pending_id: 'q1',

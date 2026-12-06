@@ -253,13 +253,14 @@ export const renderMermaidInContainer = async (
 ) => {
   if (!rootElement) return
 
-  const mermaid = await getMermaid()
-  ensureMermaidInitialized()
-  await initPromise
-
   const mermaidElements = rootElement.querySelectorAll<HTMLElement>(
     'pre[data-mermaid="false"], .chat-mermaid-block__canvas[data-mermaid="false"]',
   )
+  if (!mermaidElements.length) return
+
+  ensureMermaidInitialized()
+  await initPromise
+  const mermaid = await getMermaid()
   for (const el of mermaidElements) {
     try {
       if (el.querySelector('svg')) {

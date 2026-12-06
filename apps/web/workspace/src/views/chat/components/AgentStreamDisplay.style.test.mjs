@@ -22,7 +22,7 @@ test('steer seals animation while keeping the preceding timeline open without co
   const collapseBlock = source.slice(source.indexOf('const shouldShowCollapsedSteps ='), source.indexOf('// Once the steps collapse'))
   const props = reactive({ ragMode: false, session: { steerForked: true, is_completed: true } })
   const state = vm.runInNewContext(`${stateBlock}\n${collapseBlock}\n({ isConversationDone, isSegmentDone, shouldShowCollapsedSteps })`, {
-    props, computed, isAssistantTurnComplete, intermediateStepsCount: { value: 2 },
+    props, computed, isAssistantTurnComplete, intermediateStepsCount: { value: 2 }, hasImportantSteps: ref(false),
     useDeferredTimelineCompletion, readingHistory: ref(false), eventStream: ref([]),
     collaborationWaitState, collaborationActivity,
     isAwaitingInput: (m) => m?.run_state === 'awaiting_input',
@@ -105,7 +105,7 @@ test('tool rows use line icon names instead of legacy asset masks', () => {
 
 test('rag mode delegates pre-answer loading to pipeline and adds no row after answer starts', () => {
   assert.match(source, /if \(props\.ragMode \|\| hasAnswerStarted\.value\) return false/)
-  assert.match(source, /v-if="displayEvents\.length > 0 \|\| showMemoryRow \|\| showAgentActivityIndicator \|\| childActivity"/)
+  assert.match(source, /v-if="displayEvents\.length > 0 \|\| showMemoryRow \|\| showActivityTail"/)
   assert.doesNotMatch(source, /ChatActivityIndicator/)
 })
 

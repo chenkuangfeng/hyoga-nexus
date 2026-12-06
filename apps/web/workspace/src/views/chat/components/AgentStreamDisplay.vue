@@ -5,7 +5,6 @@
       <ChildAgentStream :key="selectedChild.id + ':' + selectedChild.runId" :task="selectedChild" />
     </t-drawer>
 
-    <ChatDisplayModeSelect v-if="!ragMode && eventStream.some((event: { type: string }) => event.type === 'tool_call')" :session-id="displaySessionId" />
 
     <!-- Collapsed intermediate steps (tree root) -->
     <div v-if="shouldShowCollapsedSteps" class="tree-container">
@@ -83,8 +82,7 @@
                       <ChatTimelineIcon class="action-title-icon" name="lightbulb" :active="!isSegmentDone && isThinkingActive(event.event_id)" />
                       <span v-if="event.title" class="action-name action-preamble-title">{{ event.title }}</span>
                       <div v-else-if="event.content && isEventExpanded(event.event_id)"
-                        class="thinking-inline-content markdown-content"
-                        :class="{ 'thinking-live-window': isLiveThinking(event.event_id) }">
+                        class="thinking-inline-content markdown-content">
                         <div class="thinking-inline-markdown" v-html="renderMarkdownContent(event.content)"></div>
                       </div>
                       <span v-else-if="getThinkingSummary(event)" class="action-summary">{{ getThinkingSummary(event)
@@ -92,8 +90,7 @@
                     </div>
                   </div>
                   <div v-if="event.title && event.content && isEventExpanded(event.event_id)" class="action-details">
-                    <div class="thinking-detail-content markdown-content"
-                      :class="{ 'thinking-live-window': isLiveThinking(event.event_id) }">
+                    <div class="thinking-detail-content markdown-content">
                       <div v-html="renderMarkdownContent(event.content)"></div>
                     </div>
                   </div>
@@ -307,7 +304,7 @@
     </div>
 
     <!-- Event Stream (non-tree mode: before answer starts, or answer events) -->
-    <div v-if="displayEvents.length > 0 || showMemoryRow || showAgentActivityIndicator || childActivity"
+    <div v-if="displayEvents.length > 0 || showMemoryRow || showActivityTail"
       class="streaming-steps-container" :class="{
         'is-streaming-timeline': showStreamingTimeline
       }">
@@ -348,7 +345,7 @@
           'event-answer': event.type === 'answer',
           'tree-child': isStreamingTimelineEvent(event),
           'tree-child-progress': event.type === 'child_task',
-          'tree-child-last': isStreamingTimelineEvent(event) && !showAgentActivityIndicator && !childActivity && index === lastStreamingTimelineEventIndex
+          'tree-child-last': isStreamingTimelineEvent(event) && !showActivityTail && index === lastStreamingTimelineEventIndex
         }">
           <div v-if="isStreamingTimelineEvent(event)" class="tree-branch"></div>
           <div :class="{ 'tree-child-content': isStreamingTimelineEvent(event) }">
@@ -398,8 +395,7 @@
                     <ChatTimelineIcon class="action-title-icon" name="lightbulb" :active="!isSegmentDone && isThinkingActive(event.event_id)" />
                     <span v-if="event.title" class="action-name action-preamble-title">{{ event.title }}</span>
                     <div v-else-if="event.content && isEventExpanded(event.event_id)"
-                      class="thinking-inline-content markdown-content"
-                      :class="{ 'thinking-live-window': isLiveThinking(event.event_id) }">
+                      class="thinking-inline-content markdown-content">
                       <div class="thinking-inline-markdown" v-html="renderMarkdownContent(event.content)"></div>
                     </div>
                     <span v-else-if="getThinkingSummary(event) && !isEventExpanded(event.event_id)"
@@ -407,8 +403,7 @@
                   </div>
                 </div>
                 <div v-if="event.title && event.content && isEventExpanded(event.event_id)" class="action-details">
-                  <div class="thinking-detail-content markdown-content"
-                    :class="{ 'thinking-live-window': isLiveThinking(event.event_id) }">
+                  <div class="thinking-detail-content markdown-content">
                     <div v-html="renderMarkdownContent(event.content)"></div>
                   </div>
                 </div>
@@ -695,14 +690,20 @@
         <ChatRequestInfoButton :session="session" :session-id="sessionId" />
       </div>
       <!-- One live tail node shares the timeline trunk, icon alignment and shimmer. -->
-      <div v-if="showAgentActivityIndicator || childActivity" class="tree-child tree-child-last streaming-loading-node" role="status" aria-live="polite">
+      <div v-if="showActivityTail" class="tree-child tree-child-last streaming-loading-node" role="status" aria-live="polite">
         <div class="tree-branch"></div>
         <div class="tree-child-content">
           <div class="action-card action-pending">
             <div class="action-header no-results">
               <div class="action-title">
                 <ChatTimelineIcon class="action-title-icon" name="lightbulb" :active="!isSegmentDone" />
-                <span class="action-name">{{ t(childActivity === 'approval' ? 'agentStream.collaboration.status.waiting' : childActivity ? 'agentStream.collaboration.waiting' : 'chat.thinkingAlt') }}</span>
+                <ul v-if="activeToolUpdates.length" class="activity-tail-updates">
+                  <li v-for="tool in activeToolUpdates" :key="tool.tool_call_id">
+                    <span>{{ t('nativeRuns.toolRunning', { name: getLocalizedToolName(tool.tool_name) }) }}</span>
+                    <div v-if="tool.progressText">{{ tool.progressText }}</div>
+                  </li>
+                </ul>
+                <span v-else class="action-name">{{ t(childActivity === 'approval' ? 'agentStream.collaboration.status.waiting' : childActivity ? 'agentStream.collaboration.waiting' : 'chat.thinkingAlt') }}</span>
               </div>
             </div>
           </div>
@@ -863,12 +864,10 @@ import { NEXUS_ENTITY_LINK_CLASS, type NexusEntityKind } from '@/utils/nexusEnti
 import {
   appendMermaidSvgCache,
   createMermaidCodeRenderer,
-  ensureMermaidInitialized,
   enhanceMarkdownContainer,
 } from '@/utils/mermaidShared';
 import { attachMarkdownEnhancementListeners, refreshMarkdownEnhancements } from '@/utils/markdownEnhancements';
 import { useTypewriter } from '@/composables/useTypewriter';
-import ChatDisplayModeSelect from './ChatDisplayModeSelect.vue';
 import { useChatDisplayStore } from '@/stores/chatDisplay';
 import { projectDisplayEvents, isImportantDisplayEvent } from '@/utils/chatDisplay';
 import { vStableHtml } from '@/directives/stableHtml';
@@ -885,11 +884,9 @@ const settingsStore = useSettingsStore();
 const authStore = useAuthStore();
 const { t, te } = useI18n();
 const chatDisplay = useChatDisplayStore();
-const displaySessionId = computed(() => props.sessionId || (typeof route.params.chatid === 'string' ? route.params.chatid : ''));
-const toolDisplayMode = computed(() => chatDisplay.mode(displaySessionId.value));
+const toolDisplayMode = computed(() => chatDisplay.preferences.mode);
 const hasImportantSteps = computed(() => eventStream.value.some(isImportantDisplayEvent));
 
-ensureMermaidInitialized();
 
 const TOOL_NAME_KEYS: Record<string, string> = {
   discover_mcp_tools: 'agentStream.mcp.discoverTools',
@@ -1714,11 +1711,8 @@ const isThinkingActive = (eventId: string): boolean => {
 
 const deferredThinkingFolds = new Set<string>();
 
-// Auto-expanded reasoning streams inside a short window: letting it grow to
-// full length and then folding it to one line makes the followed viewport
-// jump. Reasoning the user opened is shown in full and is not auto-folded.
+// Reasoning explicitly opened by the user stays expanded after the next step.
 const userExpandedThinking = ref<Set<string>>(new Set());
-const isLiveThinking = (eventId: string): boolean => !userExpandedThinking.value.has(eventId);
 const toggleThinking = (eventId: string) => {
   if (expandedEvents.value.has(eventId) && !userExpandedThinking.value.has(eventId)) {
     userExpandedThinking.value.add(eventId);
@@ -1728,12 +1722,6 @@ const toggleThinking = (eventId: string) => {
   if (expandedEvents.value.has(eventId)) userExpandedThinking.value.add(eventId);
   else userExpandedThinking.value.delete(eventId);
 };
-const markOverflowingLiveThinking = () => {
-  rootElement.value?.querySelectorAll<HTMLElement>('.thinking-live-window').forEach((el) => {
-    el.classList.toggle('is-overflowing', el.scrollHeight > el.clientHeight + 1);
-  });
-};
-
 // Watch event stream to auto-expand thinking events and auto-collapse when non-thinking follows
 watch([eventStream, readingHistory], ([stream]) => {
   if (!stream || !Array.isArray(stream)) return;
@@ -1774,7 +1762,6 @@ watch([eventStream, readingHistory], ([stream]) => {
   activeThinkingVersion.value++;
 
   nextTick(async () => {
-    markOverflowingLiveThinking();
     await hydrateProtectedFileImages(rootElement.value, protectedFileAccess.value);
     await enhanceMarkdownContainer(rootElement.value);
   });
@@ -1945,12 +1932,22 @@ const showAgentActivityIndicator = computed(() => {
   return !hasPendingStreamingActivity.value;
 });
 
+/** Use ungrouped calls so parallel invocations retain their own public progress. */
+const activeToolUpdates = computed(() => {
+  if (props.ragMode || isSegmentDone.value || toolDisplayMode.value === 'off'
+    || collaborationWait.value === 'waiting' || eventStream.value.some(isUnresolvedCollaborationPrompt)) return [];
+  return eventStream.value.filter((event: any) =>
+    event?.type === 'tool_call' && event.pending && !event.canceled && event.tool_name !== 'thinking');
+});
+const showActivityTail = computed(() =>
+  showAgentActivityIndicator.value || Boolean(childActivity.value) || activeToolUpdates.value.length > 0);
+
 const isStreamingTimelineEvent = (event: any): boolean => {
   return !isConversationDone.value && event?.type && event.type !== 'answer';
 };
 
 const showStreamingTimeline = computed(() => {
-  return displayEvents.value.some((event: any) => isStreamingTimelineEvent(event)) || showAgentActivityIndicator.value || Boolean(childActivity.value);
+  return displayEvents.value.some((event: any) => isStreamingTimelineEvent(event)) || showActivityTail.value;
 });
 
 const lastStreamingTimelineEventIndex = computed(() => {
@@ -2099,7 +2096,7 @@ const showMemoryRow = computed(
 // Memory leads the timeline, so it is only the last node while nothing has
 // followed it yet — and a lone node has no trunk line to draw below it.
 const memoryIsLast = computed(
-  () => lastStreamingTimelineEventIndex.value === -1 && !showAgentActivityIndicator.value && !childActivity.value,
+  () => lastStreamingTimelineEventIndex.value === -1 && !showActivityTail.value,
 );
 
 // Check if event is a "deep thinking" type (either streaming thinking or thinking tool call)
@@ -3855,7 +3852,8 @@ const handleAddToKnowledge = (answerEvent: any) => {
   // text (it carries meaning) and use primary text color, while the reasoning
   // body stays in the collapsible details.
   .action-preamble-title {
-    white-space: normal;
+    overflow: visible;
+    white-space: pre-wrap;
     word-break: break-word;
     font-size: var(--agent-step-text-size);
     line-height: 1.55;
@@ -3886,6 +3884,20 @@ const handleAddToKnowledge = (answerEvent: any) => {
   }
 }
 
+
+.activity-tail-updates {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--agent-step-color);
+  font-size: var(--agent-step-text-size);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.activity-tail-updates li + li { margin-top: 6px; }
 
 @keyframes fadeInUp {
   from {
@@ -4282,21 +4294,6 @@ const handleAddToKnowledge = (answerEvent: any) => {
 
     :deep(.thinking-inline-markdown > :last-child) {
       margin-bottom: 0;
-    }
-  }
-
-  // Bottom-aligned so the newest reasoning stays visible as older lines clip.
-  .thinking-inline-content.thinking-live-window,
-  .thinking-detail-content.thinking-live-window {
-    display: flex;
-    flex-direction: column;
-    justify-content: flex-end;
-    max-height: calc(1.6em * 5);
-    overflow: hidden;
-
-    &.is-overflowing {
-      mask-image: linear-gradient(to bottom, transparent, #000 1.6em);
-      -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.6em);
     }
   }
 

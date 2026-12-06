@@ -311,9 +311,6 @@ defineExpose({ handleKey })
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: 6px;
-  max-height: 200px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   padding: 2px;
 }
 

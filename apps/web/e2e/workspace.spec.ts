@@ -89,6 +89,7 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
     ended_at: null, queue_position: null, attention_required: false }
   let accepted = false
   let toolFinished = false
+  const progress = '已获取部署清单。'.repeat(24) + '\n正在核对上海环境的服务状态。'
   api.handle(request => {
     const path = new URL(request.url()).pathname
     if (path === `${root}/sessions`) return { body: [{ id: 's1', agent_version_id: 'av1', title: '检查部署' }] }
@@ -106,7 +107,8 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   })
   await page.route(`**${root}/runs/r1/events`, async route => {
     const events: { event_type: string; payload: Record<string, unknown> }[] = [
-      { event_type: 'tool.started', payload: { invocation_id: 'c1', name: 'lookup' } },
+      { event_type: 'tool.started', payload: { invocation_id: 'c1', name: 'sandbox_read_file' } },
+      { event_type: 'tool.progress', payload: { invocation_id: 'c1', text: progress } },
     ]
     if (toolFinished) events.push(
       { event_type: 'tool.completed', payload: { invocation_id: 'c1', summary: '已检查' } },
@@ -121,6 +123,11 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   await page.goto('/platform/chat/s1')
   const composer = page.getByTestId('chat-composer').locator('textarea')
   const transcript = page.getByTestId('chat-transcript')
+  const tail = transcript.locator('.streaming-loading-node')
+  await expect(tail).toContainText('正在调用 读取工作区文件')
+  const progressText = tail.getByText('正在核对上海环境的服务状态。', { exact: false })
+  await expect(progressText).toBeVisible()
+  expect(await progressText.evaluate(element => element.clientHeight >= element.scrollHeight)).toBe(true)
   await composer.fill('只检查上海环境')
   await composer.press('Enter')
   await expect(transcript.getByText('只检查上海环境', { exact: true })).toBeVisible()
@@ -128,6 +135,7 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   await expect(page.getByText('提示已发送，将在下一轮生效')).toHaveCount(0)
   toolFinished = true
   await expect(transcript.getByText('收到，我只检查上海环境。', { exact: true })).toBeVisible()
+  await expect(transcript.getByText('正在核对上海环境的服务状态。', { exact: false })).toHaveCount(0)
 })
 
 test('打开知识库详情只加载一次文档列表并保留当前页面实例', async ({ page, api }) => {
@@ -580,7 +588,7 @@ test('对话显示偏好服务端保存，刷新后保留并可回退失败', as
   await expectResponsive(page)
 })
 
-test('工具过程合并重复调用，会话切换保留隔离且隐藏模式显示失败', async ({ page, api }) => {
+for (const mode of ['new', 'off']) test(`工具过程遵循个人设置（${mode}）且对话内没有模式选项`, async ({ page, api }) => {
   test.setTimeout(120_000)
   await api.signIn(); bootWorkspace(api)
   const payloads = [
@@ -595,6 +603,12 @@ test('工具过程合并重复调用，会话切换保留隔离且隐藏模式�
   ]
   api.handle(request => {
     const path = new URL(request.url()).pathname
+    if (path === '/api/v1/auth/me') return { body: { success: true, data: {
+      user: { id: 'u', username: 'Owner', email: 'owner@example.test', tenant_id: 'a',
+        preferences: { chat_display: { mode, friendly_tool_labels: true, auto_collapse: true } } },
+      tenant: { id: 'a', name: 'Acme' },
+      memberships: [{ tenant_id: 'a', tenant_name: 'Acme', role: 'owner', entries: ['workspace', 'enterprise'] }],
+    } } }
     if (path === '/api/v1/tenants/a/agents') return { body: [{ id: 'agent', name: 'Agent', status: 'published', published_version_id: 'av1', resource_bindings: [] }] }
     if (path === '/api/v1/tenants/a/sessions') return { body: ['s1', 's2'].map(id => ({ id, agent_version_id: 'av1', title: id })) }
     if (/\/sessions\/s[12]\/messages$/.test(path)) return { body: { messages: [
@@ -609,22 +623,16 @@ test('工具过程合并重复调用，会话切换保留隔离且隐藏模式�
     if (path === '/api/v1/tenants/a/artifacts') return { body: { items: [] } }
   })
   await page.goto('/platform/chat/s1')
-  await expect(page.locator('.tool-call-count')).toHaveText(' · 调用 2 次', { timeout: 60_000 })
-  const mode = page.locator('.chat-display-mode select')
-  await mode.selectOption('all')
-  await expect(page.locator('.tool-call-count')).toHaveCount(0)
-  await mode.selectOption('verbose')
-  await expect(page.locator('.tool-diagnostics')).toHaveCount(3)
-  await mode.selectOption('off')
-  await expect(page.locator('.action-error')).toHaveCount(1)
-  await expect(page.locator('.tool-event .action-card').filter({ hasText: '读取' })).toHaveCount(0)
+  await expect(page.locator('.action-error')).toHaveCount(1, { timeout: 60_000 })
+  const repeatCount = page.locator('.tool-call-count')
+  if (mode === 'new') await expect(repeatCount).toHaveText(' · 调用 2 次')
+  else await expect(repeatCount).toHaveCount(0)
+  await expect(page.locator('.chat-display-mode')).toHaveCount(0)
   await page.locator('.session-chat-row[data-session-id="s2"] .submenu_item').click()
   await expect(page).toHaveURL(/chat\/s2$/)
-  await expect(page.locator('.chat-display-mode select')).toHaveValue('default')
-  await expect(page.locator('.tool-call-count')).toHaveCount(1)
-  await page.locator('.session-chat-row[data-session-id="s1"] .submenu_item').click()
-  await expect(page.locator('.chat-display-mode select')).toHaveValue('off')
-  await page.locator('.chat-display-mode select').selectOption('default')
-  await expect(page.locator('.tool-call-count')).toHaveCount(1)
+  await expect(page.locator('.action-error')).toHaveCount(1)
+  if (mode === 'new') await expect(repeatCount).toHaveText(' · 调用 2 次')
+  else await expect(repeatCount).toHaveCount(0)
+  await expect(page.locator('.chat-display-mode')).toHaveCount(0)
   await expectResponsive(page)
 })

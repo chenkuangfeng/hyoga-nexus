@@ -38,6 +38,8 @@ export interface AgentStreamToolCall {
   tool_call_id: string
   tool_name: string
   pending: boolean
+  /** Latest public progress for this invocation, shown while it runs. */
+  progressText?: string
   success?: boolean
   tool_data: { summary?: string; error_code?: string }
 }
@@ -187,6 +189,13 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
         stream.push(call)
         break
       }
+      case 'tool.progress': {
+        const call = toolById.get(typeof payload.invocation_id === 'string' ? payload.invocation_id : '')
+        if (call?.pending && typeof payload.text === 'string' && payload.text.trim()) {
+          call.progressText = payload.text
+        }
+        break
+      }
       case 'tool.completed':
       case 'tool.failed': {
         closeAnswer()
@@ -194,6 +203,7 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
         const call = toolById.get(id)
         if (!call) break
         call.pending = false
+        delete call.progressText
         call.success = event.event_type === 'tool.completed'
         call.tool_data = {
           summary: typeof payload.summary === 'string' ? payload.summary : undefined,

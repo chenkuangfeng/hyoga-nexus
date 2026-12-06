@@ -148,11 +148,13 @@ const activities = computed<Activity[]>(() => {
       const compaction = record.purpose === 'context_compaction'
       const info = compactionInfo(record)
       const label = record.purpose === 'context_summary' ? t('nexusChat.trajectory.summaryRequest') : t('nexusChat.trajectory.modelRequest')
+      const requestTurn = record.purpose !== 'context_summary' && record.turn > 0
+        ? ` · ${t('nexusChat.trajectory.turn', { turn: record.turn })}` : ''
       all.push({ id: `${compaction ? 'compaction' : 'request'}:${record.id}`, runId, sequence: record.sequence - 0.25,
         turn: record.turn, kind: compaction ? 'compaction' : 'request',
         summary: compaction
           ? `${formatTokens(compactionNumber(info, 'tokens_before'))} → ${formatTokens(compactionNumber(info, 'tokens_after'))} · ${stateLabel(record.status)}${info.degraded_reason ? ` · ${t('nexusChat.trajectory.compactionDegraded')}` : ''}`
-          : `${label} #${record.sequence} · ${record.status}${record.error_code ? ` · ${record.error_code}` : ''}`,
+          : `${label} #${record.sequence}${requestTurn} · ${record.status}${record.error_code ? ` · ${record.error_code}` : ''}`,
         content: responseText, createdAt: record.started_at, status: record.status, records: [record] })
     }
   }
@@ -162,16 +164,15 @@ const activityGroups = computed(() => {
   const byRun = new Map<string, Activity[]>()
   for (const activity of activities.value) byRun.set(activity.runId, [...(byRun.get(activity.runId) ?? []), activity])
   return [...byRun.entries()]
-    .sort(([, left], [, right]) => (right[0]?.createdAt ?? '').localeCompare(left[0]?.createdAt ?? ''))
-    .map(([runId, items]) => {
-      const turn = items.reduce((latest, activity) => {
-        const record = activity.records[0]
-        return activity.kind === 'request' && record?.purpose !== 'context_summary'
-          ? Math.max(latest, activity.turn ?? 0)
-          : latest
-      }, 0)
-      return { runId, turn, latestAt: items[0].createdAt, activities: items.slice().reverse() }
+    .sort(([leftId, left], [rightId, right]) =>
+      left.at(-1)!.createdAt.localeCompare(right.at(-1)!.createdAt) || leftId.localeCompare(rightId))
+    .map(([runId, items], index) => {
+      const turns = new Set(items.filter(activity =>
+        activity.kind === 'request' && activity.records[0]?.purpose !== 'context_summary' && (activity.turn ?? 0) > 0)
+        .map(activity => activity.turn))
+      return { runId, number: index + 1, turnCount: turns.size, latestAt: items[0].createdAt, activities: items.slice().reverse() }
     })
+    .sort((left, right) => right.latestAt.localeCompare(left.latestAt) || right.number - left.number)
 })
 
 watch(activities, items => {
@@ -338,7 +339,7 @@ function duration(record: RunTrajectoryRecord): string {
                   <button type="button" class="trajectory__run-toggle" :title="group.runId"
                     :aria-expanded="!collapsedGroups.has(group.runId)" @click="toggleGroup(group.runId)">
                     <span class="trajectory__chevron" :class="{ 'trajectory__chevron--collapsed': collapsedGroups.has(group.runId) }" aria-hidden="true"></span>
-                    Run · {{ group.turn ? t('nexusChat.trajectory.turn', { turn: group.turn }) : '—' }}
+                    Run {{ group.number }}<template v-if="group.turnCount"> · {{ t('nexusChat.trajectory.turnCount', { count: group.turnCount }) }}</template>
                   </button>
                 </td>
                 <td class="trajectory__time" :title="group.latestAt">{{ formatMessageTimestamp(group.latestAt) || '—' }}</td>

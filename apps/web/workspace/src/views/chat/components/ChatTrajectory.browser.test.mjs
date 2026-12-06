@@ -51,6 +51,7 @@ test('readable request segments, separate definitions, response sections and pla
             origin.response_snapshot.tool_calls[0].arguments = JSON.stringify({query:'alpha',options:{enabled:true,ids:[1,2]}});
             const failed = record(2, [result('a'),result('b')], 'failed');
             const completed = record(3, [result('a'),result('b')]);
+            completed.turn = 6;
             completed.response_snapshot.text = '检查完成';
             failed.error_code = 'model_request_failed';
             const messages = [{id:'u',run_id:'r',sequence:1,role:'user',content:'检查两项',created_at:'2026-12-01T00:00:00Z'},
@@ -81,7 +82,7 @@ test('readable request segments, separate definitions, response sections and pla
       const tool = page.locator('[data-kind="tool"]').filter({ hasText: 'read_a' })
       const inspector = page.getByTestId('trajectory-inspector')
       const run = page.locator('tbody[data-run-id="r"]')
-      const runToggle = run.getByRole('button', { name: 'Run · 第 3 轮' })
+      const runToggle = run.getByRole('button', { name: 'Run 1 · 共 3 轮' })
       const inputs = run.locator('[data-kind="user"]')
       await expect(inputs.locator('.trajectory__summary')).toHaveText(['检查两项', '只检查上海环境'])
       await inputs.nth(1).click()
@@ -198,7 +199,8 @@ test('readable request segments, separate definitions, response sections and pla
           response_snapshot:{text:'压缩摘要：保留任务目标',tool_calls:[],total_tokens:66}})
         window.trajectoryFixture.records.push(parent, child)
       })
-      await expect(runToggle).toHaveText('Run · 第 3 轮')
+      await expect(runToggle).toHaveText('Run 1 · 共 3 轮')
+      await expect(run.locator('.trajectory__summary').filter({ hasText: '模型请求 #3' })).toContainText('第 6 轮')
       const compression = page.locator('[data-kind="compaction"]')
       await expect(compression).toContainText('9,000 → 1,800')
       await expect(compression.locator('.trajectory__tokens')).toBeEmpty()
