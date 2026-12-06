@@ -227,6 +227,7 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   await expect(reply).toHaveAttribute('data-observed-reply', 'true')
   await expect(reply).toHaveText('收到，我只检查上海环境。')
   await expect(tail.locator('xpath=preceding-sibling::*[1]')).toHaveClass(/event-answer/)
+  await expect(tail.locator('xpath=following-sibling::*[1]')).toContainText('先确认上海工作区的部署范围。')
 
   const reload = page.waitForResponse(response => response.url().endsWith('/sessions/s1/messages'))
   settled = true

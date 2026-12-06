@@ -634,13 +634,18 @@ def test_provider_default_keeps_an_independent_response_buffer_bound(protocol):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('protocol', PROTOCOLS)
+@pytest.mark.parametrize(('protocol', 'field'), [
+    ('openai_chat_completions', 'reasoning_content'),
+    ('openai_chat_completions', 'reasoning'),
+    ('openai_responses', None),
+    ('anthropic_messages', None),
+])
 @pytest.mark.parametrize('streaming', [True, False])
-def test_provider_display_reasoning_is_separate_from_answer(protocol, streaming):
+def test_provider_display_reasoning_is_separate_from_answer(protocol, field, streaming):
     data, events = fixtures(protocol)
     if protocol == 'openai_chat_completions':
-        data['choices'][0]['message']['reasoning_content'] = 'Inspect dates'
-        events.insert(0, chat({'reasoning_content': 'Inspect dates'}))
+        data['choices'][0]['message'][field] = 'Inspect dates'
+        events.insert(0, chat({field: 'Inspect dates'}))
     elif protocol == 'openai_responses':
         data['output'].insert(0, {'type': 'reasoning', 'summary': [
             {'type': 'summary_text', 'text': 'Inspect dates'},

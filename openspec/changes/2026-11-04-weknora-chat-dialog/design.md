@@ -56,3 +56,5 @@
 遵循 WeKnora `useChatStreamHandler.ts` 以消息 ID 复用即时气泡的方式。Native 在消费追加指令时使用指令 ID 写入对应的用户消息，前端保留提交响应中的 ID，并优先展示同 ID 的持久消息。Run 内的回答聚合以 Run ID 为作用域，按最后一条相关消息定位。输入框先消费当前草稿，再发送事件，忽略重复到达的旧输入事件。
 
 阶段性回复沿用持久化的 `message.completed`，工具轮附加 `interim` 标记。模型明确提供的可展示思考内容通过 `reasoning.delta` 和 `reasoning.completed` 独立传递。参考 WeKnora `internal/agent/think.go`、`useChatStreamHandler.ts` 和 `AgentStreamDisplay.vue`，沿用紧凑工具步骤、灯泡图标和思考折叠。参考 Hermes Desktop `assistant-message.tsx` 与 `use-message-stream/index.ts`，阶段性回复稳定就地更新，整轮状态独立于回复片段完成。
+
+SenseNova 的 Chat Completions 使用 `reasoning` 作为可展示思考字段。兼容适配器优先读取 `reasoning_content`，缺少该字段时读取 `reasoning`。工作台在共同的正文区下方依次显示状态、最近的思考块和工具执行。

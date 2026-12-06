@@ -13,6 +13,15 @@ from .prompt_cache import canonical_schema, ordered_tools
 from .protocols.state import finish, validate_calls
 
 
+
+def _display_reasoning(message) -> str:
+    """Normalize the two text fields used by OpenAI-compatible providers."""
+    for field in ('reasoning_content', 'reasoning'):
+        value = getattr(message, field, None)
+        if isinstance(value, str) and value:
+            return value
+    return ''
+
 class OpenAICompatibleModel:
     """SDK transport with strict terminal validation and SDK retries disabled."""
     def __init__(self, *, model: str, api_key: str, base_url: str = 'https://api.openai.com/v1',
@@ -81,8 +90,7 @@ class OpenAICompatibleModel:
                     reason = 'content_filter'
                 calls = validate_calls(raw_calls, reason)
                 usage = usage_chunk(reply.usage.model_dump(), 'openai_chat_completions') if reply.usage else None
-                reasoning = getattr(choice.message, 'reasoning_content', None)
-                reasoning = reasoning if isinstance(reasoning, str) else ''
+                reasoning = _display_reasoning(choice.message)
                 content = choice.message.content or ''
                 total_chars = len(reasoning) + len(content)
                 if total_chars > output_chars:
@@ -113,8 +121,8 @@ class OpenAICompatibleModel:
                 choice = chunk.choices[0]
                 if choice.delta.refusal:
                     refused = True
-                reasoning = getattr(choice.delta, 'reasoning_content', None)
-                if isinstance(reasoning, str) and reasoning:
+                reasoning = _display_reasoning(choice.delta)
+                if reasoning:
                     total_chars += len(reasoning)
                     if total_chars > output_chars:
                         raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars', 'used': total_chars, 'limit': output_chars})
