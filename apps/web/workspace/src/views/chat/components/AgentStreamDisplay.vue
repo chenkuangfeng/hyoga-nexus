@@ -1202,6 +1202,7 @@ interface SessionData {
 const props = defineProps<{
   session: SessionData;
   trajectoryMemory?: boolean;
+  processOnly?: boolean;
   pauseRunActivity?: boolean;
   sessionId?: string;
   userQuery?: string;
@@ -1246,7 +1247,7 @@ const embedAuthProps = computed(() => ({
 }));
 
 const showRequestInfo = computed(
-  () => !props.embeddedMode && !!(props.session?.request_id || props.session?.id),
+  () => !props.processOnly && !props.embeddedMode && !!(props.session?.request_id || props.session?.id),
 );
 
 const {
@@ -1704,14 +1705,14 @@ const activeThinkingVersion = ref(0);
 const isThinkingActive = (eventId: string): boolean => {
   // Reference version to create reactive dependency
   void activeThinkingVersion.value;
-  return activeThinkingIds.value.has(eventId);
+  return !props.processOnly && activeThinkingIds.value.has(eventId);
 };
 
 const deferredThinkingFolds = new Set<string>();
 
 // Reasoning explicitly opened by the user stays expanded after the next step.
 const userExpandedThinking = ref<Set<string>>(new Set());
-const isLiveThinking = (eventId: string): boolean => !userExpandedThinking.value.has(eventId);
+const isLiveThinking = (eventId: string): boolean => !props.processOnly && !userExpandedThinking.value.has(eventId);
 const toggleThinking = (eventId: string) => {
   if (expandedEvents.value.has(eventId) && !userExpandedThinking.value.has(eventId)) {
     userExpandedThinking.value.add(eventId);
@@ -1744,10 +1745,10 @@ watch([eventStream, readingHistory], ([stream]) => {
       (event.type === 'tool_call' && event.tool_name === 'thinking');
     const id = event.type === 'thinking' ? event.event_id : event.tool_call_id;
 
-    if (inTrailingThinking && isThinking && id) {
+    if ((inTrailingThinking || props.processOnly) && isThinking && id) {
       newActiveIds.add(id);
       // Auto-expand if not yet known
-      expandedEvents.value.add(id);
+      if (!props.processOnly || !activeThinkingIds.value.has(id)) expandedEvents.value.add(id);
     } else if (!isThinking) {
       inTrailingThinking = false;
     }
@@ -2077,7 +2078,7 @@ const intermediateStepsSummaryHtml = computed(() => {
 // intermediate progress is handled by RagPipelineProgress and disappears once
 // references or the answer arrive.
 const shouldShowCollapsedSteps = computed(() => {
-  if (props.ragMode) return false
+  if (props.ragMode || props.processOnly) return false
   const hasSteps = intermediateStepsCount.value > 0;
   return hasSteps && timelineCompleted.value && !hasImportantSteps.value;
 });
@@ -2321,7 +2322,7 @@ const displayEvents = computed(() => {
 
   // Keep the active reasoning event inline with tool activity. It uses the same
   // compact timeline card and is auto-collapsed when a tool or answer follows.
-  if (!timelineCompleted.value) {
+  if (props.processOnly || !timelineCompleted.value) {
     return result;
   }
 
@@ -2436,7 +2437,8 @@ const getEventKey = (event: any, index: number): string => {
 
 // Attach narration before splitting so an answer still acts as a boundary
 // between thoughts and tools. Each reply keeps its key when a new tool arrives.
-const timelineEvents = computed(() => attachReasoningToTools(displayEvents.value, canAttachReasoning));
+const timelineEvents = computed(() => props.processOnly
+  ? displayEvents.value : attachReasoningToTools(displayEvents.value, canAttachReasoning));
 
 // Long runs keep only their latest steps in view; anything still waiting on
 // the agent or the user stays out of the fold.

@@ -32,6 +32,8 @@ export interface AgentStreamAnswer {
   turn: number
   content: string
   done: boolean
+  /** The authoritative message.completed snapshot was received. */
+  sealed?: boolean
   intermediate_answer?: boolean
   superseded?: boolean
 }
@@ -54,6 +56,7 @@ export interface AgentStreamToolCall {
   pending: boolean
   /** Latest public progress for this invocation, shown while it runs. */
   progressText?: string
+  progressSequence?: number
   success?: boolean
   tool_data: { summary?: string; error_code?: string }
 }
@@ -186,7 +189,7 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
           openAnswer.content += text
         } else {
           closeAnswer()
-          openAnswer = { type: 'answer', id: `answer-${event.run_id}-${turn}-${event.sequence}`, turn, content: text, done: false }
+          openAnswer = { type: 'answer', id: `answer-${event.run_id}-${turn}`, turn, content: text, done: false }
           lastAnswer = openAnswer
           answerByTurn.set(turn, openAnswer)
           stream.push(openAnswer)
@@ -203,14 +206,22 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
         if (existing) {
           existing.content = text
           existing.done = true
+          existing.sealed = true
           if (payload.interim === true) {
             existing.intermediate_answer = true
             existing.superseded = true
           }
           if (openAnswer === existing) openAnswer = null
+          // A provider can interleave reasoning with public text. Archive at the
+          // authoritative completion boundary, while keeping the draft's key.
+          const draftIndex = stream.indexOf(existing)
+          if (draftIndex >= 0 && draftIndex !== stream.length - 1) {
+            stream.splice(draftIndex, 1)
+            stream.push(existing)
+          }
         } else {
           closeAnswer()
-          const answer: AgentStreamAnswer = { type: 'answer', id: `answer-${event.run_id}-${turn}-${event.sequence}`, turn, content: text, done: true }
+          const answer: AgentStreamAnswer = { type: 'answer', id: `answer-${event.run_id}-${turn}`, turn, content: text, done: true, sealed: true }
           if (payload.interim === true) {
             answer.intermediate_answer = true
             answer.superseded = true
@@ -246,6 +257,7 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
         const call = toolById.get(typeof payload.invocation_id === 'string' ? payload.invocation_id : '')
         if (call?.pending && typeof payload.text === 'string' && payload.text.trim()) {
           call.progressText = payload.text
+          call.progressSequence = event.sequence
         }
         break
       }
@@ -257,6 +269,7 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
         if (!call) break
         call.pending = false
         delete call.progressText
+        delete call.progressSequence
         call.success = event.event_type === 'tool.completed'
         call.tool_data = {
           summary: typeof payload.summary === 'string' ? payload.summary : undefined,
@@ -371,7 +384,7 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
     const terminal = [...events].reverse().find(e => e.event_type === `run.${runStatus}`)
     const code = typeof terminal?.payload.error_code === 'string' ? terminal.payload.error_code : options.failureCode ?? (runStatus === 'interrupted' ? 'interrupted' : '')
     const runId = terminal?.run_id ?? events[events.length - 1]?.run_id ?? 'run'
-    stream.push({ type: 'answer', id: `answer-${runId}-failure`, turn: -1, content: options.failureMessage(code, terminal?.payload.error_details ?? options.failureDetails), done: true })
+    stream.push({ type: 'answer', id: `answer-${runId}-failure`, turn: -1, content: options.failureMessage(code, terminal?.payload.error_details ?? options.failureDetails), done: true, sealed: true })
   }
   return stream
 }

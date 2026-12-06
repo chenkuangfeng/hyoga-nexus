@@ -8728,6 +8728,8 @@ export default {
     }
   },
   nexusChat: {
+    runningTools: "Running {count} tools",
+    moreRunningTools: "{count} more running",
     sendingMessage: "Sending…",
     preparingReply: "Preparing reply…",
     waitingForModel: "Waiting for the model…",

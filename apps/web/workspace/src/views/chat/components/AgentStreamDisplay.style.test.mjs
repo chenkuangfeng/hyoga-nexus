@@ -60,7 +60,7 @@ test('expanded agent step log keeps model thinking in the tool timeline', () => 
 })
 
 test('streaming log renders reasoning alongside tool calls', () => {
-  assert.match(source, /if \(!timelineCompleted\.value\)\s*\{\s*return result;\s*\}/)
+  assert.match(source, /if \(props\.processOnly \|\| !timelineCompleted\.value\)\s*\{\s*return result;\s*\}/)
 })
 
 test('expanded model reasoning stays inline without a separate thinking title', () => {

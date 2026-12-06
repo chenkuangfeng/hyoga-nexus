@@ -72,7 +72,10 @@
                   @fork="handleFork" @rewind="handleRewind" />
               </div>
               <div v-else class="message-row" :data-message-id="row.id">
-                <botmsg :content="row.content" :session="row" :trajectory-memory="!compact"
+                <NexusRunReplies v-if="row.isAgentMode" :row="row" :assistant-name="assistantName"
+                  :session-id="activeSessionId" :user-query="userQueryBefore(index)" :first-enter="isFirstEnter"
+                  :compact="compact" @scroll-bottom="scrollToBottom()" @fork="handleFork" @rewind="handleRewind" />
+                <botmsg v-else :content="row.content" :session="row" :trajectory-memory="!compact"
                   :pause-run-activity="row.run_id === run?.id && (!isReplying || !!activeCompaction)" :session-id="activeSessionId" :user-query="userQueryBefore(index)"
                   :is-first-enter="isFirstEnter" :embedded-mode="compact" :can-fork="!compact" :can-rewind="!compact"
                   @scroll-bottom="scrollToBottom()" @fork="handleFork"
@@ -81,11 +84,8 @@
               </div>
             </div>
 
-            <ContextCompactionStatus :active="!!activeCompaction" :phase="activeCompaction" />
-            <div v-if="showWaitingPlaceholder" class="chat-global-wait" role="status" data-testid="chat-global-wait">
-              <ChatTimelineIcon name="lightbulb" :active="true" />
-              <span>{{ t('chat.thinkingAlt') }}</span>
-            </div>
+            <NexusRunActivity v-if="liveActivity" :label="liveActivity.label" :preview="liveActivity.preview"
+              :started-at="liveActivity.startedAt" />
           </div>
         </div>
       </div>
@@ -125,8 +125,11 @@
 <script setup lang="ts">
 import KnowledgeCitations from '@/components/knowledge/KnowledgeCitations.vue'
 import NexusArtifactPanel from '@/views/chat/components/NexusArtifactPanel.vue'
-import ContextCompactionStatus from '@/views/chat/components/ContextCompactionStatus.vue'
-import ChatTimelineIcon from '@/components/ChatTimelineIcon.vue'
+import NexusRunActivity from '@/views/chat/components/NexusRunActivity.vue'
+import NexusRunReplies from '@/views/chat/components/NexusRunReplies.vue'
+import { partitionRunReplies, runPreview } from '@/utils/nexusRunReplies'
+import { useChatDisplayStore } from '@/stores/chatDisplay'
+import { toolDisplayName } from '@nexus-web/core/utils/toolPresentation'
 import ChatTrajectory from '@/views/chat/components/ChatTrajectory.vue'
 /**
  * Conversation core. The session comes from the parent as `sessionId`; empty means the welcome state.
@@ -177,7 +180,7 @@ import { summarizeAskUserAnswer, type AskUserQuestion } from '@/utils/askUser'
 import { buildChatRows, runsNeedingEvents, type ChatRow, type PendingSteer } from '@/utils/nexusChatTranscript'
 import { usageFromEvents, usageFromTrajectory } from '@/utils/contextUsage'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const authStore = useAuthStore()
 const route = useRoute()
 
@@ -230,6 +233,9 @@ const agents = ref<AgentView[]>([])
 const selectedAgent = ref<string | undefined>(undefined)
 const pendingUsers = ref<(string | PendingSteer)[]>([])
 const sending = ref(false)
+const sentAt = ref(0)
+const localRunOrigin = ref<{ runId: string; startedAt: number }>()
+const chatDisplay = useChatDisplayStore()
 let sendGeneration = 0
 const showWelcome = computed(() => isWelcome.value && !props.compact && !sending.value && !pendingUsers.value.length)
 const inputFieldRef = ref<{ prefill?: (text: string) => void } | null>(null)
@@ -297,14 +303,36 @@ const isReplying = computed(() => isActive(run.value))
 function failureMessage(code: string, details?: unknown): string {
   return describeRunFailure(code, details, t)
 }
-/** Keep meaningful feedback until the current Run has visible text, a tool or an interaction. */
-const showWaitingPlaceholder = computed(() => {
-  if (activeCompaction.value) return false
-  if (sending.value) return true
+const assistantName = computed(() => agents.value.find(agent => agent.published_version_id ===
+  (sessionAgentVersion.value || selectedAgent.value))?.name ?? 'Nexus')
+
+/** One preview at the transcript tail, including the round trip before Run admission. */
+const liveActivity = computed(() => {
   const current = run.value
-  if (!isActive(current) || !current) return false
-  return !rows.value.some(row => row.role === 'assistant' && row.run_id === current.id
-    && (row.isAgentMode || row.content.trim()))
+  if (!sending.value && (!current || !isActive(current))) return null
+  const row = rows.value.find(row => row.role === 'assistant' && row.run_id === current?.id)
+  const process = row?.role === 'assistant' ? partitionRunReplies(row.agentEventStream, false) : null
+  if (process?.alerts.some(step => step.type === 'agent_prompt_required' || step.type === 'tool_approval_required')) return null
+  const prefs = chatDisplay.preferences
+  const activity = runPreview(process?.steps ?? [], prefs.mode !== 'off')
+  const name = activity.toolName && prefs.friendly_tool_labels ? toolDisplayName(activity.toolName, key => t(key), te) : activity.toolName
+  const phase = activeCompaction.value
+  const compactionLabels = {
+    tool: 'nexusChat.compactingTools', model: 'nexusChat.compactingModel',
+    history: 'nexusChat.compactingHistory', unknown: 'nexusChat.compactingContext',
+  } as const
+  const label = phase ? t(compactionLabels[phase])
+    : activity.toolCount > 1 ? t('nexusChat.runningTools', { count: activity.toolCount })
+    : name ? t('nativeRuns.toolRunning', { name }) : t('chat.thinkingAlt')
+  const serverStart = current ? Date.parse(current.created_at) : NaN
+  const origin = localRunOrigin.value
+  const startedAt = sending.value ? sentAt.value
+    : origin && origin.runId === current?.id ? origin.startedAt
+    : Number.isFinite(serverStart) ? serverStart : Date.now()
+  const progress = activity.toolCount > 1
+    ? [activity.text || name, t('nexusChat.moreRunningTools', { count: activity.toolCount - 1 })].filter(Boolean).join('\n')
+    : activity.text
+  return { label, preview: phase ? '' : progress, startedAt }
 })
 
 watch([tenantId, activeSessionId, selectedAgent, () => authStore.user?.id],
@@ -528,6 +556,8 @@ async function sendText(text: string) {
   }
 
   const generation = ++sendGeneration
+  const previousRunId = run.value?.id
+  sentAt.value = Date.now()
   sending.value = true
   errorText.value = ''
   isFirstEnter.value = false
@@ -542,6 +572,9 @@ async function sendText(text: string) {
       sessionAgentVersion.value = session.agent_version_id
       await native.send(session.id, text)
       if (generation === sendGeneration) emit('session-created', session.id)
+    }
+    if (generation === sendGeneration && run.value && run.value.id !== previousRunId) {
+      localRunOrigin.value = { runId: run.value.id, startedAt: sentAt.value }
     }
   } catch (error) {
     if (generation !== sendGeneration) return
@@ -733,7 +766,7 @@ watch(activeTab, async (tab) => {
 })
 
 // Follow new content unless the user scrolled up to read (WeKnora).
-watch(() => [rows.value.length, native.state.value.events.length, showWaitingPlaceholder.value], async () => {
+watch(() => [rows.value.length, native.state.value.events.length, Boolean(liveActivity.value)], async () => {
   if (userHasScrolledUp.value) return
   await nextTick()
   scrollToBottom()
@@ -765,6 +798,7 @@ watch(activeSessionId, (id) => {
   native.dispose()
   sendGeneration++
   sending.value = false
+  localRunOrigin.value = undefined
   pendingUsers.value = []
   sessionAgentVersion.value = ''
   if (!id) {
@@ -788,6 +822,7 @@ watch([tenantId, () => authStore.user?.id], () => {
   artifactRequest++; sessionArtifacts.value = []; artifactsError.value = false; artifactsLoading.value = false
   sendGeneration++
   sending.value = false
+  localRunOrigin.value = undefined
   pendingUsers.value = []
   if (isWelcome.value) void loadAgents()
   else void openSession()
@@ -1143,15 +1178,6 @@ defineExpose({ sendText })
         margin-left: 16px;
     }
 
-    .chat-global-wait {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        min-height: 28px;
-        padding-left: 4px;
-        color: var(--td-text-color-secondary);
-        font-size: var(--app-text-sm);
-    }
 
 }
 
