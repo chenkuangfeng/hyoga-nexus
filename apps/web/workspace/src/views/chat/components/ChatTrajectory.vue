@@ -190,6 +190,13 @@ const assistantMarkdown = computed(() => selected.value?.kind === 'assistant'
 const isModelActivity = computed(() => selected.value?.kind === 'request')
 // Only an actual request row owns the request/response/definition inspector.
 const inspectorRecord = computed(() => selected.value?.records[0] ?? null)
+const preparation = computed(() => object(inspectorRecord.value?.request_snapshot.context_preparation))
+const preparationHits = computed(() => {
+  const hits = preparation.value?.hits
+  if (!Array.isArray(hits)) return ''
+  return hits.map(hit => hit === 'memory' ? t('nexusChat.trajectory.preparationMemory')
+    : hit === 'skills' ? t('nexusChat.trajectory.preparationSkills') : '').filter(Boolean).join(' · ')
+})
 const inspectorTabs = computed(() => isModelActivity.value ? [
   { id: 'request' as const, label: t('nexusChat.trajectory.requestInfo') },
   { id: 'response' as const, label: t('nexusChat.trajectory.responseInfo') },
@@ -416,6 +423,8 @@ function duration(record: RunTrajectoryRecord): string {
                   <div><span>{{ t('nexusChat.trajectory.actualTotal') }}</span><strong>{{ formatTokens(requestTokens(inspectorRecord)) }}</strong></div>
                   <div><span>{{ t('nexusChat.trajectory.cacheHits') }}</span><strong>{{ formatTokens(inspectorRecord.usage.cache_read) }}</strong></div>
                   <div><span>{{ t('nexusChat.trajectory.duration') }}</span><strong>{{ duration(inspectorRecord) }}</strong></div>
+                  <div v-if="preparation"><span>{{ t('nexusChat.trajectory.preparationDuration') }}</span><strong>{{ formatTokens(typeof preparation.milliseconds === 'number' ? preparation.milliseconds : null) }} {{ t('nexusChat.trajectory.milliseconds') }}</strong></div>
+                  <div v-if="preparation"><span>{{ t('nexusChat.trajectory.preparationCache') }}</span><strong>{{ preparationHits || t('nexusChat.trajectory.preparationMiss') }}</strong></div>
                 </div>
                 <div data-testid="trajectory-request" class="trajectory__sections">
                   <article v-for="(group, index) in inspectorGroups" :key="index" class="trajectory__segment" :data-segment-kind="group.kind">

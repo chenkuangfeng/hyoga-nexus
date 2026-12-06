@@ -8728,6 +8728,9 @@ export default {
     }
   },
   nexusChat: {
+    sendingMessage: "Sending…",
+    preparingReply: "Preparing reply…",
+    waitingForModel: "Waiting for the model…",
     compactingTools: "Pruning tool results…",
     compactingModel: "Generating context summary…",
     compactingHistory: "Extracting local history…",
@@ -8840,6 +8843,11 @@ export default {
       totalSession: 'Session cumulative tokens (sum of Runs)', actualTotal: 'Provider actual usage total', callsWithUsage: 'Usage returned by {count} calls',
       inputEstimate: 'Request input estimate', inputEstimateShort: 'Input estimate', actualUsage: 'Actual usage (input / output)', usageUnavailable: 'Usage not returned by provider',
       requestEstimate: 'Estimated input for this request', runTotal: 'Run cumulative tokens', details: 'Details',
+      preparationDuration: "Startup preparation",
+      preparationCache: "Preparation cache hits",
+      preparationMemory: "Resident memory",
+      preparationSkills: "Skill catalog",
+      preparationMiss: "No hits",
       turnCount: "{count} round | {count} rounds",
       modelRequest: 'Model request',
       turnAttempt: 'Turn {turn} · Attempt {attempt}',

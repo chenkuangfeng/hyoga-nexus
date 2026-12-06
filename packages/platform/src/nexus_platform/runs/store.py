@@ -80,6 +80,7 @@ def _behavior(context: ExecutionContext) -> NativePolicy:
 class DurableRuntimeStore:
     def __init__(self, factory: sessionmaker[Session], context: ExecutionContext, worker_id: str, task_id: UUID):
         self.factory, self.context, self.worker_id, self.task_id = factory, context, worker_id, task_id
+        self._startup_turn = context.progress.turns + 1
         self.mcp_catalog: dict[str, tuple[str, str]] = {}
         from nexus_core.native.tool_context import tool_context_budget
         self.page_chars, self.summary_chars = tool_context_budget(context.budgets.get("max_context_tokens", 200000)).page, 128000
@@ -221,6 +222,10 @@ class DurableRuntimeStore:
                     'dependency_count': len(manifest['dependencies'])})
             latest = db.scalar(select(func.max(RunTrajectoryRecord.sequence)).where(
                 RunTrajectoryRecord.run_id == run.id)) or 0
+            if purpose == 'assistant' and turn == self._startup_turn and attempt == 1 and self.context.preparation_ms is not None:
+                request_snapshot = {**request_snapshot, 'context_preparation': {
+                    'milliseconds': self.context.preparation_ms, 'hits': list(self.context.preparation_hits),
+                }}
             row = RunTrajectoryRecord(id=new_id(), run_id=run.id, sequence=latest + 1,
                 turn=turn, attempt=attempt, purpose=purpose, status='running',
                 input_estimate_tokens=input_estimate_tokens, run_total_tokens=None,

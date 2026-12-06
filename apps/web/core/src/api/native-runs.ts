@@ -55,6 +55,11 @@ export async function listSessions(tenantId: string): Promise<SessionView[]> {
   return data as SessionView[]
 }
 
+/** Refresh the shared warm-data generation without affecting message submission. */
+export async function warmConversation(tenantId: string, scope: 'sessions' | 'agent-versions', id: string): Promise<void> {
+  await post(`${tenantPath(tenantId)}/${scope}/${encodeURIComponent(id)}/prepare`, {})
+}
+
 /** Stop work and delete all conversation artifacts; false means durable cleanup is still pending. */
 export async function deleteSession(tenantId: string, sessionId: string): Promise<boolean> {
   const response: unknown = await del(`${tenantPath(tenantId)}/sessions/${encodeURIComponent(sessionId)}?force=true`)

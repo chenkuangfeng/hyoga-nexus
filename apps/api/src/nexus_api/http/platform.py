@@ -538,6 +538,24 @@ def get_memory_snapshot(tenant_id: UUID, session_id: UUID, principal: Principal 
     return MemorySnapshotView(**snapshots.snapshot_status(db, principal, tenant_id, session_id))
 
 
+@router.post("/tenants/{tenant_id}/sessions/{session_id}/prepare", status_code=204)
+def prepare_session(tenant_id: UUID, session_id: UUID, principal: Principal = Depends(get_principal),
+                    db: Session = Depends(get_database_session)):
+    """Refresh a session owner's static preparation outside the Run lifecycle."""
+    from nexus_platform.sessions.preparation import refresh
+    refresh(db, principal, tenant_id, session_id=session_id)
+    return Response(status_code=204)
+
+
+@router.post("/tenants/{tenant_id}/agent-versions/{agent_version_id}/prepare", status_code=204)
+def prepare_agent_version(tenant_id: UUID, agent_version_id: UUID, principal: Principal = Depends(get_principal),
+                          db: Session = Depends(get_database_session)):
+    """Prepare a selected agent for the first message without creating an empty session."""
+    from nexus_platform.sessions.preparation import refresh
+    refresh(db, principal, tenant_id, agent_version_id=agent_version_id)
+    return Response(status_code=204)
+
+
 @router.post("/tenants/{tenant_id}/sessions/{session_id}/memory-snapshot/refresh", status_code=204)
 def refresh_memory_snapshot(tenant_id: UUID, session_id: UUID, principal: Principal = Depends(get_principal),
                             db: Session = Depends(get_database_session)):

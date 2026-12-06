@@ -22,6 +22,9 @@ export const test = base.extend<{ api: ApiMock }>({
         const reply = await handler(request)
         if (reply) { await route.fulfill({ status: reply.status ?? 200, json: reply.body }); return }
       }
+      if (request.method() === 'POST' && /^\/api\/v1\/tenants\/[^/]+\/(sessions|agent-versions)\/[^/]+\/prepare$/.test(path)) {
+        await route.fulfill({ status: 204 }); return
+      }
       if (request.method() === 'GET' && path === '/api/v1/auth/oidc/config') {
         await route.fulfill({ json: { success: true, enabled: false } }); return
       }

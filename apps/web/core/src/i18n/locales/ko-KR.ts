@@ -8736,6 +8736,9 @@ export default {
     }
   },
   nexusChat: {
+    sendingMessage: "전송 중…",
+    preparingReply: "답변 준비 중…",
+    waitingForModel: "모델 응답 대기 중…",
     compactingTools: "도구 결과 정리 중…",
     compactingModel: "컨텍스트 요약 생성 중…",
     compactingHistory: "기록 발췌 중…",
@@ -8848,6 +8851,11 @@ export default {
       totalSession: '세션 누적 토큰(Run 합계)', actualTotal: '공급자 실제 사용량 합계', callsWithUsage: '사용량을 반환한 호출 {count}회',
       inputEstimate: '요청 입력 추정', inputEstimateShort: '입력 추정', actualUsage: '실제 사용량(입력 / 출력)', usageUnavailable: '공급자 사용량 없음',
       requestEstimate: '이번 요청 입력 추정', runTotal: 'Run 누적 토큰', details: '세부 정보',
+      preparationDuration: "시작 준비 시간",
+      preparationCache: "준비 캐시 적중",
+      preparationMemory: "상주 메모리",
+      preparationSkills: "스킬 목록",
+      preparationMiss: "적중 없음",
       turnCount: "총 {count} 라운드",
       modelRequest: '모델 요청',
       turnAttempt: '턴 {turn} · 시도 {attempt}',

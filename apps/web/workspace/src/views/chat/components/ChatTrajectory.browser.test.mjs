@@ -42,6 +42,7 @@ test('readable request segments, separate definitions, response sections and pla
               usage:{input:100,output:20,cache_read:40},error_code:null,
               started_at:'2026-12-01T00:00:0'+sequence+'Z',completed_at:'2026-12-01T00:00:0'+sequence+'Z' });
             const origin = record(1, [{role:'system',content:'<user_memory kind="resident">用户偏好简洁说明</user_memory>'}]);
+            origin.request_snapshot.context_preparation = { milliseconds: 27, hits: ['memory', 'skills'] };
             origin.request_snapshot.messages.push(
               {role:'user',content:'检查两项'},
               {role:'assistant',content:'先读取存档',tool_calls:[{id:'history',name:'archive_lookup',arguments:JSON.stringify({query:'archive',filters:{enabled:true,tags:['a','b']}})}]},
@@ -118,6 +119,8 @@ test('readable request segments, separate definitions, response sections and pla
       await expect(inspector.getByRole('tab').nth(1)).toHaveText('响应信息')
       await expect(inspector.getByRole('tab').nth(2)).toHaveText('工具定义')
       await expect(inspector.getByRole('tab', {name:'请求信息'})).toHaveAttribute('aria-selected','true')
+      await expect(inspector.locator('.trajectory__metrics')).toContainText('启动准备耗时')
+      await expect(inspector.locator('.trajectory__metrics')).toContainText('常驻记忆 · 技能目录')
       await expect(inspector.getByTestId('trajectory-request')).toContainText('先前资料')
       await expect(inspector.getByTestId('trajectory-request').locator('[data-segment-kind]')).toHaveCount(4)
       assert.deepEqual(await inspector.getByTestId('trajectory-request').locator('[data-segment-kind]').evaluateAll(elements => elements.map(element => element.getAttribute('data-segment-kind'))), ['conversation','conversation','conversation','calls'])

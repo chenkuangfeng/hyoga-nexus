@@ -220,3 +220,8 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 ### 个人对话显示偏好
 
 `auth/preferences.py` 在既有 `users.preferences` JSON 内保存 `chat_display`，包含 `mode`（new/all/verbose/off）、`friendly_tool_labels`、`auto_collapse`。已认证用户只能更新自身偏好；局部字段合并，null 清除整块，未知字段和非法枚举或布尔值拒绝。不涉及表结构或 Runtime 行为。API 沿用 `PUT /api/v1/auth/me/preferences` 及 Cookie 写入的 CSRF 约束；缺省显示值由客户端采用 new/true/true。
+
+
+### 会话准备预热
+
+`POST /tenants/{tenant_id}/sessions/{session_id}/prepare` 刷新本人已有会话的准备缓存，`POST /tenants/{tenant_id}/agent-versions/{agent_version_id}/prepare` 预热欢迎页选择的最新发布版本。缓存有效期 10 分钟，数据库按空间、成员、智能体版本及可选会话隔离；刷新事务原子替换缓存代次。欢迎页条目可用于首个 Run，后续优先使用会话条目。缓存仅保存静态技能目录和常驻记忆及来源依赖，读时重新校验权限；按输入搜索、外部提供方调用和执行恢复使用既有流程。准备命中与耗时记录在 `context.assembled` 和首个主模型请求轨迹。部署前执行平台 Alembic 迁移 `82f61bd1c870`。

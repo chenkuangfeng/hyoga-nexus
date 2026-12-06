@@ -8,7 +8,7 @@
   -->
 
   <!-- Welcome page keeps the title and composer together without recommendation placeholders. -->
-  <div v-if="isWelcome && !compact" class="dialogue-wrap" data-testid="chat-welcome">
+  <div v-if="showWelcome" class="dialogue-wrap" data-testid="chat-welcome">
     <div class="dialogue-answers">
       <div class="dialogue-title">
         <span data-testid="chat-welcome-title">{{ $t('createChat.title') }}</span>
@@ -81,9 +81,9 @@
             </div>
 
             <ContextCompactionStatus :active="isCompacting(native.state.value)" :phase="compactionPhase(native.state.value)" />
-            <div v-if="showGlobalWait" class="chat-global-wait" role="status" :aria-label="$t('chat.thinkingAlt')"
-              data-testid="chat-global-wait">
+            <div v-if="waitingLabel" class="chat-global-wait" role="status" data-testid="chat-global-wait">
               <span class="chat-global-wait__spinner" aria-hidden="true"></span>
+              {{ waitingLabel }}
             </div>
           </div>
         </div>
@@ -99,7 +99,7 @@
           </transition>
           <PendingPromptDock :embedded-mode="compact" />
           <InputField ref="inputFieldRef" nexus-mode compact data-testid="chat-composer" :auto-focus="isWelcome" :is-replying="isReplying"
-            :can-steer="canSteer(run)" :embedded-mode="compact"
+            :can-steer="canSteer(run)" :composer-locked="sending" :embedded-mode="compact"
             :nexus-agents="agentOptions" :nexus-agent-id="isWelcome ? (selectedAgent ?? '') : sessionAgentVersion"
             :nexus-agent-locked="!isWelcome || !allowAgentSelect" :context-usage="contextUsage"
             @update:nexus-agent-id="(id: string) => { selectedAgent = id }"
@@ -143,6 +143,7 @@ import {
   createSession as createSessionApi,
   forkSessionAtMessage,
   getConversation,
+  warmConversation,
   listAgents,
   listPendingApprovals,
   listRunEvents,
@@ -226,6 +227,9 @@ const errorText = ref('')
 const agents = ref<AgentView[]>([])
 const selectedAgent = ref<string | undefined>(undefined)
 const pendingUsers = ref<(string | PendingSteer)[]>([])
+const sending = ref(false)
+let sendGeneration = 0
+const showWelcome = computed(() => isWelcome.value && !props.compact && !sending.value && !pendingUsers.value.length)
 const inputFieldRef = ref<{ prefill?: (text: string) => void } | null>(null)
 /** Agent version the open session is bound to; shown on the composer's agent button. */
 const sessionAgentVersion = ref('')
@@ -287,8 +291,28 @@ const isReplying = computed(() => isActive(run.value))
 function failureMessage(code: string, details?: unknown): string {
   return describeRunFailure(code, details, t)
 }
-/** WeKnora showGlobalTypingIndicator: submitted, nothing streamed yet. */
-const showGlobalWait = computed(() => isActive(run.value) && native.state.value.events.length === 0)
+/** Keep meaningful feedback until the current Run has visible text, a tool or an interaction. */
+const waitingLabel = computed(() => {
+  if (sending.value) return t('nexusChat.sendingMessage')
+  const current = run.value
+  if (!current || !isActive(current)) return ''
+  if (rows.value.some(row => row.role === 'assistant' && row.run_id === current.id && row.agentEventStream.length)) return ''
+  return t(native.state.value.events.some(event => event.event_type === 'model.started')
+    ? 'nexusChat.waitingForModel' : 'nexusChat.preparingReply')
+})
+
+watch([tenantId, activeSessionId, selectedAgent, () => authStore.user?.id],
+  ([tenant, session, agent], [previousTenant, previousSession, previousAgent, previousUser]) => {
+    if (!tenant) return
+    const sameAccount = tenant === previousTenant && authStore.user?.id === previousUser
+    if (session) {
+      if (!sameAccount || session !== previousSession) {
+        void warmConversation(tenant, 'sessions', session).catch(() => {})
+      }
+    } else if (agent && (!sameAccount || previousSession || agent !== previousAgent)) {
+      void warmConversation(tenant, 'agent-versions', agent).catch(() => {})
+    }
+  }, { immediate: true })
 
 function messageOf(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) return error.message
@@ -458,10 +482,14 @@ async function settleRun() {
   eventsByRun.value = new Map(eventsByRun.value).set(current.id, [...native.state.value.events])
   const sessionId = activeSessionId.value
   const tenant = tenantId.value
+  const userId = authStore.user?.id
+  const pendingCount = pendingUsers.value.length
   const page = await getConversation(tenant, sessionId)
-  if (tenantId.value !== tenant || activeSessionId.value !== sessionId || run.value?.id !== current.id) return
+  if (tenantId.value !== tenant || activeSessionId.value !== sessionId || authStore.user?.id !== userId
+    || run.value?.id !== current.id) return
   messages.value = page.messages
-  pendingUsers.value = []
+  // A new send may have presented its bubble while the previous Run's history loaded.
+  pendingUsers.value = pendingUsers.value.slice(pendingCount)
   void loadRunTrajectory(current.id, activeSessionId.value)
   // The worker registers a Run's outputs before it finishes, so they exist by now.
   void loadArtifacts(activeSessionId.value)
@@ -484,27 +512,39 @@ async function loadApprovals() {
 // ---- sending and run actions ------------------------------------------------------------------
 
 async function sendText(text: string) {
-  if (!tenantId.value) return
+  const tenant = tenantId.value
+  if (!tenant || sending.value) return
+  const sessionId = activeSessionId.value
+  const agentId = selectedAgent.value
+  if (!sessionId && !agentId) {
+    MessagePlugin.warning(t('nexusChat.needAgent'))
+    return
+  }
+
+  const generation = ++sendGeneration
+  sending.value = true
   errorText.value = ''
   isFirstEnter.value = false
+  pendingUsers.value = [...pendingUsers.value, text]
   try {
-    if (isWelcome.value) {
-      if (!selectedAgent.value) {
-        MessagePlugin.warning(t('nexusChat.needAgent'))
-        return
-      }
-      const session = await createSessionApi(tenantId.value, selectedAgent.value, deriveSessionTitle(text))
+    if (sessionId) {
+      await native.send(sessionId, text)
+    } else if (agentId) {
+      const session = await createSessionApi(tenant, agentId, deriveSessionTitle(text))
+      if (generation !== sendGeneration) return
       createdSessionId = session.id
       sessionAgentVersion.value = session.agent_version_id
-      pendingUsers.value = [text]
       await native.send(session.id, text)
-      emit('session-created', session.id)
-    } else {
-      pendingUsers.value = [...pendingUsers.value, text]
-      await native.send(activeSessionId.value, text)
+      if (generation === sendGeneration) emit('session-created', session.id)
     }
   } catch (error) {
-    MessagePlugin.error(messageOf(error, t('nativeRuns.sendError')))
+    if (generation !== sendGeneration) return
+    const index = pendingUsers.value.lastIndexOf(text)
+    pendingUsers.value = pendingUsers.value.filter((_, position) => position !== index)
+    errorText.value = messageOf(error, t('nativeRuns.sendError'))
+    if (sessionId) MessagePlugin.error(errorText.value)
+  } finally {
+    if (generation === sendGeneration) sending.value = false
   }
 }
 
@@ -717,6 +757,8 @@ watch(activeSessionId, (id) => {
   // A session just created from the welcome state already has its Run streaming.
   if (id && String(id) === createdSessionId) return
   native.dispose()
+  sendGeneration++
+  sending.value = false
   pendingUsers.value = []
   sessionAgentVersion.value = ''
   if (!id) {
@@ -738,6 +780,8 @@ watch(activeSessionId, (id) => {
 
 watch([tenantId, () => authStore.user?.id], () => {
   artifactRequest++; sessionArtifacts.value = []; artifactsError.value = false; artifactsLoading.value = false
+  sendGeneration++
+  sending.value = false
   pendingUsers.value = []
   if (isWelcome.value) void loadAgents()
   else void openSession()
@@ -748,6 +792,7 @@ onMounted(() => {
   else void openSession()
 })
 onBeforeUnmount(() => {
+  sendGeneration++
   if (trajectoryTimer) clearInterval(trajectoryTimer)
   artifactRequest++
   native.dispose()
@@ -1095,8 +1140,11 @@ defineExpose({ sendText })
     .chat-global-wait {
         display: flex;
         align-items: center;
+        gap: 8px;
         min-height: 28px;
         padding-left: 4px;
+        color: var(--td-text-color-secondary);
+        font-size: var(--app-text-sm);
     }
 
     .chat-global-wait__spinner {

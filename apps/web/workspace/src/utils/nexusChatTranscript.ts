@@ -169,7 +169,7 @@ export function buildChatRows(messages: readonly ConversationMessage[],
     || live.status === 'failed' || live.status === 'interrupted')) {
     const row = assistantRow(live.id, live.id, '', '', live.events, live.status,
       !TERMINAL_RUN_STATUSES.has(live.status), { ...baseOptions, ...live.options })
-    if (row.agentEventStream.length > 0) rows.push(row)
+    if (row.agentEventStream.length > 0 || row.used_memories.length > 0) rows.push(row)
   }
   return rows
 }

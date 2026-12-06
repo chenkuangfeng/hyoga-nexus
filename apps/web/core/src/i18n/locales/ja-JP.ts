@@ -8736,6 +8736,9 @@ export default {
     }
   },
   nexusChat: {
+    sendingMessage: "送信中…",
+    preparingReply: "返信を準備中…",
+    waitingForModel: "モデルの応答を待っています…",
     compactingTools: "ツール結果を整理しています…",
     compactingModel: "コンテキストの要約を生成しています…",
     compactingHistory: "履歴を抜粋しています…",
@@ -8848,6 +8851,11 @@ export default {
       totalSession: 'セッション累計トークン（Run 合計）', actualTotal: 'プロバイダー実使用量の合計', callsWithUsage: '使用量が返された呼び出し：{count} 件',
       inputEstimate: 'リクエスト入力推定', inputEstimateShort: '入力推定', actualUsage: '実使用量（入力 / 出力）', usageUnavailable: 'プロバイダー使用量なし',
       requestEstimate: '今回の入力推定', runTotal: 'Run 累計トークン', details: '詳細',
+      preparationDuration: "起動準備時間",
+      preparationCache: "準備キャッシュのヒット",
+      preparationMemory: "常駐メモリ",
+      preparationSkills: "スキル一覧",
+      preparationMiss: "ヒットなし",
       turnCount: "全 {count} ラウンド",
       modelRequest: 'モデルリクエスト',
       turnAttempt: 'ターン {turn} · 試行 {attempt}',

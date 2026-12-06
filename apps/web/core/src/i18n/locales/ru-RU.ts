@@ -8736,6 +8736,9 @@ export default {
     }
   },
   nexusChat: {
+    sendingMessage: "Отправка…",
+    preparingReply: "Подготовка ответа…",
+    waitingForModel: "Ожидание ответа модели…",
     compactingTools: "Обработка результатов инструментов…",
     compactingModel: "Создание сводки контекста…",
     compactingHistory: "Извлечение выдержек истории…",
@@ -8848,6 +8851,11 @@ export default {
       totalSession: 'Накопление токенов по сеансу (сумма Run)', actualTotal: 'Фактический расход провайдера', callsWithUsage: 'Расход возвращён в вызовах: {count}',
       inputEstimate: 'Оценка входа запроса', inputEstimateShort: 'Оценка входа', actualUsage: 'Фактический расход (вход / выход)', usageUnavailable: 'Провайдер не вернул расход',
       requestEstimate: 'Оценка входа этого запроса', runTotal: 'Накопление токенов Run', details: 'Подробности',
+      preparationDuration: "Подготовка запуска",
+      preparationCache: "Данные из кэша подготовки",
+      preparationMemory: "Постоянная память",
+      preparationSkills: "Каталог навыков",
+      preparationMiss: "Кэш не использован",
       turnCount: "{count} раундов",
       modelRequest: 'Запрос модели',
       turnAttempt: 'Ход {turn} · попытка {attempt}',

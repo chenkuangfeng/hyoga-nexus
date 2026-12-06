@@ -33,3 +33,6 @@ class ExecutionContext:
     #: Summary version observed while preparing the source history; used for optimistic publication.
     handoff_id: str | None = None
     model_version_id: str = ''
+    #: Diagnostics only. Never added to model messages or an authorization decision.
+    preparation_ms: float | None = None
+    preparation_hits: tuple[str, ...] = ()

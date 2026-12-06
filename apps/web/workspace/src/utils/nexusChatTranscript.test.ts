@@ -195,3 +195,11 @@ test('即时追加按 ID 与持久消息接续，相同正文的独立追加各�
     assert.deepEqual(users.map(row => row.id), [original.id, first.id, second.id])
   }
 })
+
+test('首段正文到达前展示已确认使用的常驻记忆', () => {
+  const events = [ev('r1', 'memory.used', { entries: [{ id: 'memory1', title: '回复偏好', kind: 'preference' }] })]
+  const rows = buildChatRows([], new Map(), ['你好'], { id: 'r1', status: 'running', events })
+  const answer = rows.find(row => row.role === 'assistant')
+  assert.deepEqual(answer?.used_memories, [{ id: 'memory1', kind: 'preference', content: '回复偏好' }])
+  assert.equal(answer?.agentEventStream.length, 0)
+})

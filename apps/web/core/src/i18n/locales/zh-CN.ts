@@ -8728,6 +8728,9 @@ export default {
     }
   },
   nexusChat: {
+    sendingMessage: "正在发送…",
+    preparingReply: "正在准备回复…",
+    waitingForModel: "正在等待模型回复…",
     compactingTools: "正在整理工具结果…",
     compactingModel: "正在生成上下文摘要…",
     compactingHistory: "正在提取历史摘录…",
@@ -8840,6 +8843,11 @@ export default {
       totalSession: '会话累计 token（按 Run 累加）', actualTotal: '供应商实际用量合计', callsWithUsage: '{count} 次调用返回了用量',
       inputEstimate: '请求输入估算', inputEstimateShort: '输入估算', actualUsage: '单次实际用量（输入 / 输出）', usageUnavailable: '供应商未返回用量',
       requestEstimate: '本次请求估算输入', runTotal: 'Run 累计 token', details: '详情',
+      preparationDuration: "启动准备耗时",
+      preparationCache: "准备缓存命中",
+      preparationMemory: "常驻记忆",
+      preparationSkills: "技能目录",
+      preparationMiss: "未命中",
       turnCount: "共 {count} 轮",
       modelRequest: '模型请求',
       turnAttempt: '轮次 {turn} · 尝试 {attempt}',

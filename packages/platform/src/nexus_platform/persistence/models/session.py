@@ -46,6 +46,22 @@ class SessionRecord(Base):
     snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
 
+class ConversationPreparationRecord(Base):
+    """Short-lived static Run preparation shared by API and Worker processes."""
+
+    __tablename__ = "conversation_preparation"
+    __table_args__ = (Index("ix_conversation_preparation_expires", "expires_at"),)
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    agent_version_id: Mapped[UUID] = mapped_column(ForeignKey("agent_versions.id", ondelete="CASCADE"), nullable=False)
+    session_id: Mapped[UUID | None] = mapped_column(ForeignKey("sessions.id", ondelete="CASCADE"))
+    prepared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+
+
 class MessageRecord(Base):
     __tablename__ = "messages"
     __table_args__ = (UniqueConstraint("session_id", "sequence", name="uq_messages_session_sequence"),)

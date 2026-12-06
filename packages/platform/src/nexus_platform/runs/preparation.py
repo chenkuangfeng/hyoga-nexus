@@ -223,10 +223,14 @@ class ExecutionPreparer:
                 query = real_users[-1]['content'] if real_users else ''
                 from nexus_memory.switches import MEMORY_TOOL_NAMES
                 from .context_catalogs import MemoryContextProvider, SkillCatalogProvider, KnowledgeCatalogProvider
-                memory = MemoryContextProvider().build(db, run, version, query)
+                from nexus_platform.sessions.preparation import load as load_preparation
+                warmed = load_preparation(db, run, version.id, first_run=len(session_runs) == 1) if not run.attempt else {}
+                memory = MemoryContextProvider().build(db, run, version, query, warmed.get('memory'))
                 memory_on = memory.enabled
+                if not memory_on:
+                    warmed.pop('memory', None)
                 blocks.extend(memory.blocks)
-                blocks.extend(SkillCatalogProvider().build(db, run, version))
+                blocks.extend(SkillCatalogProvider().build(db, run, version, warmed.get('skills')))
                 knowledge_bound, knowledge_blocks = KnowledgeCatalogProvider().build(db, run, version)
                 blocks.extend(knowledge_blocks)
                 if checkpoint and checkpoint.tenant_id == run.tenant_id and checkpoint.source_run_id in allowed_runs:
@@ -280,7 +284,8 @@ class ExecutionPreparer:
                     merged_model_options(model.options, version.budgets), credential, assembled.messages, bindings,
                     runtime_budgets, RuntimeProgress(**state.progress), tuple(allowed_runs),
                     mcp_service_ids=tuple(run.config_snapshot.get("mcp_service_ids") or []),
-                    context_blocks=tuple(blocks), source_watermark=watermark, handoff_id=str(summary.id) if summary else None, model_version_id=str(model.id))
+                    context_blocks=tuple(blocks), source_watermark=watermark, handoff_id=str(summary.id) if summary else None,
+                    model_version_id=str(model.id), preparation_hits=tuple(sorted(warmed)))
                 prepared = PreparedContext(context, tuple(events), tuple(history), memory.provider_name,
                     memory.provider_generation, memory.need_snapshot,
                     context_digest(run.config_snapshot), query, str(version.id), started_at)
@@ -431,13 +436,15 @@ class ContextPreparationService:
                 append_event(db, run.id, 'run.started', {'status': 'running', 'attempt': run.attempt})
                 for kind, payload in prepared.events:
                     append_event(db, run.id, kind, payload)
+                preparation_ms = round((time.perf_counter() - prepared.started_at) * 1000, 3)
                 append_event(db, run.id, 'context.assembled', {
                     'assembly_id': assembled.manifest.assembly_id, 'layout_version': 'v1',
                     'source_watermark': c.source_watermark, 'block_count': len(blocks),
                     'dependency_count': len(assembled.manifest.dependencies),
-                    'prepare_ms': round((time.perf_counter() - prepared.started_at) * 1000, 3),
+                    'prepare_ms': preparation_ms, 'preparation_cache_hits': list(c.preparation_hits),
                     'blocks': [{'source': b.source, 'chars': len(b.text), 'digest': b.digest} for b in blocks]})
-                return replace(c, messages=assembled.messages, context_blocks=tuple(blocks)), False
+                return replace(c, messages=assembled.messages, context_blocks=tuple(blocks),
+                               preparation_ms=preparation_ms), False
             except (PlatformError, RuntimeFault) as exc:
                 code = exc.code if isinstance(exc, RuntimeFault) else 'run_authorization_denied'
                 _finish(db, run, RuntimeOutcome('failed', code))

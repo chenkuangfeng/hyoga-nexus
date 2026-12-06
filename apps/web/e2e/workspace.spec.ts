@@ -79,6 +79,56 @@ test('对话输入框正常初始化，打开命令面板可加载知识库', as
   expect(vueErrors).toEqual([])
 })
 
+test('欢迎页后台预热时仍会即时回显首条消息', async ({ page, api }) => {
+  test.setTimeout(120_000)
+  await api.signIn()
+  bootWorkspace(api)
+  const root = '/api/v1/tenants/a'
+  const session = { id: 's1', agent_version_id: 'av1', title: '你好' }
+  const timestamp = '2026-12-06T00:00:00Z'
+  const run = { id: 'r1', tenant_id: 'a', session_id: 's1', principal_id: 'u', status: 'queued',
+    attempt: 0, error_code: null, error_message: null, created_at: timestamp, started_at: null,
+    ended_at: null, queue_position: null, attention_required: false }
+  let releaseWarm!: () => void
+  let releaseCreate!: () => void
+  const warming = new Promise<void>(resolve => { releaseWarm = resolve })
+  const creating = new Promise<void>(resolve => { releaseCreate = resolve })
+  api.handle(async request => {
+    const path = new URL(request.url()).pathname
+    const method = request.method()
+    if (path === `${root}/agents`) return { body: [{ id: 'agent', name: 'Agent', status: 'published', published_version_id: 'av1' }] }
+    if (method === 'POST' && path === `${root}/agent-versions/av1/prepare`) {
+      await warming
+      return { status: 204, body: null }
+    }
+    if (path === `${root}/sessions`) {
+      if (method === 'GET') return { body: [session] }
+      await creating
+      return { status: 201, body: session }
+    }
+    if (path === `${root}/sessions/s1/runs`) return { status: 202, body: run }
+    if (path === `${root}/runs/r1`) return { body: run }
+  })
+  await page.route(`**${root}/runs/r1/events`, route => route.fulfill({ contentType: 'text/event-stream', body: '' }))
+  try {
+    await page.goto('/platform/creatChat')
+    await expect.poll(() => api.requests.includes(`POST ${root}/agent-versions/av1/prepare`), { timeout: 60_000 }).toBe(true)
+    const composer = page.getByTestId('chat-composer').locator('textarea')
+    await composer.fill('你好')
+    await composer.press('Enter')
+    const transcript = page.getByTestId('chat-transcript')
+    await expect(transcript.getByText('你好', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('chat-global-wait')).toHaveText('正在发送…')
+    releaseCreate()
+    await expect(page).toHaveURL(/chat\/s1$/)
+    await expect(page.getByTestId('chat-global-wait')).toHaveText('正在准备回复…')
+    await expect.poll(() => api.requests.includes(`POST ${root}/sessions/s1/prepare`)).toBe(true)
+  } finally {
+    releaseWarm()
+    releaseCreate()
+  }
+})
+
 test('运行中补充消息进入对话并显示原 Run 的模型确认', async ({ page, api }) => {
   await api.signIn()
   bootWorkspace(api)

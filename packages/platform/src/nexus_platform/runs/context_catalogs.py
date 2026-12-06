@@ -7,6 +7,10 @@ existing prompt bytes; these objects do not register tools or make authorization
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
+from uuid import UUID
+
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from nexus_platform.persistence.models import AgentVersionRecord, RunRecord
 
@@ -26,12 +30,29 @@ class MemoryContribution:
     need_snapshot: bool = False
 
 
+def build_resident_memory(db: Session, tenant_id: UUID, owner_id: UUID, version: AgentVersionRecord,
+                          *, record_usage: bool = True) -> tuple[str, tuple[dict, ...], tuple[ContextDependency, ...]]:
+    """Materialize the resident block independently of the query and the session index."""
+    from nexus_memory import service as rules
+    from nexus_memory.switches import resident_kinds
+    from nexus_platform.memory.repository import SqlMemoryRepository
+
+    snapshot = rules.snapshot(SqlMemoryRepository(db), tenant_id, owner_id,
+        version.budgets.get('behavior', {}).get('project_name', ''), now=utc_now(), include_profile=False,
+        resident_kinds=resident_kinds(version.budgets), record_usage=record_usage)
+    match = re.search(r'<user_memory kind="resident">[\s\S]*?</user_memory>', snapshot.text)
+    resident_ids = {item['id'] for item in snapshot.resident}
+    dependencies = tuple(ContextDependency(**item) for item in snapshot.dependencies if item['resource_id'] in resident_ids)
+    return match[0] if match else '', tuple(snapshot.resident), dependencies
+
+
 class MemoryContextProvider:
     """Keep only configured stable categories resident; retrieve all other entries on demand."""
 
-    def build(self, db: Session, run: RunRecord, version: AgentVersionRecord, query: str) -> MemoryContribution:
+    def build(self, db: Session, run: RunRecord, version: AgentVersionRecord, query: str,
+              prepared: dict | None = None) -> MemoryContribution:
         from nexus_memory import service as rules
-        from nexus_memory.switches import recall_enabled, resident_kinds
+        from nexus_memory.switches import recall_enabled
         from nexus_platform.memory.snapshots import session_snapshot
         from nexus_platform.memory.switches import memory_state
         from nexus_platform.memory.repository import SqlMemoryRepository
@@ -43,22 +64,19 @@ class MemoryContextProvider:
             session_id=run.session_id, project=version.budgets.get('behavior', {}).get('project_name', ''),
             include_profile=False)
         snapshot_dependencies = tuple(ContextDependency(**item) for item in (snapshot.context_dependencies or []))
-        import re
         blocks = []
-        resident_entries = ()
-        configured_kinds = resident_kinds(version.budgets)
-        resident_snapshot = rules.snapshot(SqlMemoryRepository(db), run.tenant_id, run.principal_id,
-            version.budgets.get('behavior', {}).get('project_name', ''), now=utc_now(),
-            include_profile=False, resident_kinds=configured_kinds)
-        resident_entries = tuple(resident_snapshot.resident)
-        if resident_entries:
-            match = re.search(r'<user_memory kind="resident">[\s\S]*?</user_memory>', resident_snapshot.text)
-            resident_ids = {item['id'] for item in resident_entries}
-            resident_dependencies = tuple(ContextDependency(**d) for d in resident_snapshot.dependencies
-                                          if d.get('resource_id') in resident_ids)
-            if match:
-                blocks.append(ContextBlock('memory:resident', 'memory', 'system', 'system_catalog', 35,
-                    match.group(0), dependencies=resident_dependencies))
+        if prepared is None:
+            resident_text, resident_entries, resident_dependencies = build_resident_memory(
+                db, run.tenant_id, run.principal_id, version)
+        else:
+            resident_text = prepared['text']
+            resident_entries = tuple(prepared['entries'])
+            resident_dependencies = tuple(ContextDependency(**item) for item in prepared['dependencies'])
+            if resident_entries:
+                SqlMemoryRepository(db).touch([UUID(item['id']) for item in resident_entries], utc_now())
+        if resident_text:
+            blocks.append(ContextBlock('memory:resident', 'memory', 'system', 'system_catalog', 35,
+                resident_text, dependencies=resident_dependencies))
         recall_entries = ()
         if query and recall_enabled(version.budgets):
             resident = frozenset(item['id'] for item in resident_entries)
@@ -75,19 +93,25 @@ class MemoryContextProvider:
             bool(provider and not any(d.kind == 'provider' for d in snapshot_dependencies)))
 
 
-class SkillCatalogProvider:
-    """Bounded frozen metadata; skill bodies and resource files remain lazily authorized tools."""
+def has_skill_catalog(db: Session, version_id: UUID) -> bool:
+    """Check whether this version exposes a skill catalog."""
+    from nexus_platform.persistence.models import ResourceBindingRecord
+    return bool(db.scalar(select(ResourceBindingRecord.id).where(
+        ResourceBindingRecord.agent_version_id == version_id,
+        ((ResourceBindingRecord.kind == 'skill') | ((ResourceBindingRecord.kind == 'tool') &
+            (ResourceBindingRecord.resource_id == 'load_skill')))).limit(1)))
 
-    def build(self, db: Session, run: RunRecord, version: AgentVersionRecord) -> tuple[ContextBlock, ...]:
-        from sqlalchemy import select
-        from nexus_platform.persistence.models import ResourceBindingRecord, SessionSkillSnapshotRecord
+
+class SkillCatalogProvider:
+    """Bounded metadata; skill bodies and resource files remain lazily authorized tools."""
+
+    def build(self, db: Session, run: RunRecord, version: AgentVersionRecord,
+              prepared: dict | None = None) -> tuple[ContextBlock, ...]:
+        from nexus_platform.persistence.models import SessionSkillSnapshotRecord
         from nexus_platform.skills.service import session_index
-        if not db.scalar(select(ResourceBindingRecord.id).where(
-                ResourceBindingRecord.agent_version_id == version.id,
-                ((ResourceBindingRecord.kind == 'skill') | ((ResourceBindingRecord.kind == 'tool') &
-                    (ResourceBindingRecord.resource_id == 'load_skill')))).limit(1)):
+        if not has_skill_catalog(db, version.id):
             return ()
-        text = session_index(db, run.tenant_id, run.session_id, version.id, run.principal_id)
+        text = session_index(db, run.tenant_id, run.session_id, version.id, run.principal_id, prepared=prepared)
         if not text:
             return ()
         snapshot = db.get(SessionSkillSnapshotRecord, run.session_id)
