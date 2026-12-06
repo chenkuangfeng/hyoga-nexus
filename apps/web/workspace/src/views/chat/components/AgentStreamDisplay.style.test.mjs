@@ -103,9 +103,9 @@ test('tool rows use line icon names instead of legacy asset masks', () => {
   assert.doesNotMatch(source, /getToolIcon\(event\.tool_name\)/)
 })
 
-test('RAG delegates loading to its pipeline while the current Native Run retains its status', () => {
-  assert.match(source, /if \(props\.ragMode \|\| \(props\.runElapsed === undefined && hasAnswerStarted\.value\)\) return false/)
-  assert.match(source, /v-if="displayEvents\.length > 0 \|\| showMemoryRow \|\| showActivityTail \|\| liveNativeThought"/)
+test('RAG delegates loading to its own pipeline', () => {
+  assert.match(source, /if \(props\.pauseRunActivity \|\| props\.ragMode \|\| hasAnswerStarted\.value\) return false/)
+  assert.match(source, /v-if="displayEvents\.length > 0 \|\| showMemoryRow \|\| showAgentActivityIndicator \|\| childActivity"/)
   assert.doesNotMatch(source, /ChatActivityIndicator/)
 })
 
@@ -161,7 +161,7 @@ test('agent mode shows a native placeholder before answer whenever nothing is pe
     source,
     /return isUnresolvedCollaborationPrompt\(event\)/,
   )
-  assert.match(source, /:class="\{ 'action-pending': runElapsed === undefined \}"/)
+  assert.match(source, /class="action-card action-pending"/)
   assert.match(source, /childActivity \? 'agentStream\.collaboration\.waiting' : 'chat\.thinkingAlt'/)
   assert.match(source, /chat-timeline-loading\.less/)
 })

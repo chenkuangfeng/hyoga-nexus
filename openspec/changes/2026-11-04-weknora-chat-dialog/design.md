@@ -49,12 +49,14 @@
 
 ### 流式回复位置与可读性
 
-沿用 WeKnora 的工具时间线与答复正文组件。事件投影先完成原有工具与思考关联，再分为时间线活动与答复正文；实时活动节点排在正文前，答案用稳定事件 ID 承接后续增量。共享 Markdown 渲染保留流式语法稳定处理，移除尾部遮罩。
+沿用 WeKnora 的工具时间线与答复正文组件。事件投影先完成工具与思考关联，再用同一有序时间线渲染，稳定事件 ID 承接增量。共享 Markdown 渲染保留流式语法稳定处理，移除尾部遮罩。
 
 ### 追加消息气泡去重
 
 遵循 WeKnora `useChatStreamHandler.ts` 以消息 ID 复用即时气泡的方式。Native 在消费追加指令时使用指令 ID 写入对应的用户消息，前端保留提交响应中的 ID，并优先展示同 ID 的持久消息。Run 内的回答聚合以 Run ID 为作用域，按最后一条相关消息定位。输入框先消费当前草稿，再发送事件，忽略重复到达的旧输入事件。
 
-阶段性回复沿用持久化的 `message.completed`，工具轮附加 `interim` 标记。模型明确提供的可展示思考内容通过 `reasoning.delta` 和 `reasoning.completed` 独立传递。参考 WeKnora `internal/agent/think.go`、`useChatStreamHandler.ts` 和 `AgentStreamDisplay.vue`，沿用紧凑工具步骤、灯泡图标和思考折叠。参考 Hermes Desktop `assistant-message.tsx` 与 `use-message-stream/index.ts`，阶段性回复稳定就地更新，整轮状态独立于回复片段完成。
+阶段性回复沿用持久化的 `message.completed`，工具轮附加 `interim` 标记。模型明确提供的可展示思考内容通过 `reasoning.delta` 和 `reasoning.completed` 独立传递。参考 WeKnora `internal/agent/think.go`、`useChatStreamHandler.ts` 和 `AgentStreamDisplay.vue`，沿用紧凑工具步骤、灯泡图标和思考折叠。
 
-SenseNova 的 Chat Completions 使用 `reasoning` 作为可展示思考字段。兼容适配器优先读取 `reasoning_content`，缺少该字段时读取 `reasoning`。工作台在共同的正文区下方依次显示状态、最近的思考块和工具执行。
+SenseNova 的 Chat Completions 使用 `reasoning` 作为可展示思考字段。兼容适配器优先读取 `reasoning_content`，缺少该字段时读取 `reasoning`。
+
+Web 对话统一采用 WeKnora e1f9a6166 的顺序。思考与工具在同一时间线渲染，工具开始时把预告正文归入过程，工具进展挂在其步骤上，移除独立助手抬头、整轮计时条与浮动思考块。SenseNova 字段兼容和轨迹耗时沿用现有契约。

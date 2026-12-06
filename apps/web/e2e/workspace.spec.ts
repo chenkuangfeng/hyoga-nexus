@@ -119,13 +119,11 @@ test('欢迎页后台预热时仍会即时回显首条消息', async ({ page, ap
     const transcript = page.getByTestId('chat-transcript')
     await expect(transcript.getByText('你好', { exact: true })).toBeVisible()
     const waiting = page.getByTestId('chat-global-wait')
-    await expect(waiting).toContainText('正在发送…')
-    await expect(waiting.locator('.chat-global-wait__spinner')).toBeVisible()
-    await expect(waiting).toContainText(/\d+ 秒/)
+    await expect(waiting).toContainText('正在思考')
+    await expect(waiting.locator('[data-icon=lightbulb]')).toBeVisible()
     releaseCreate()
     await expect(page).toHaveURL(/chat\/s1$/)
-    await expect(waiting).toContainText('正在准备回复…')
-    await expect(waiting).toContainText(/\d+ 秒/)
+    await expect(waiting).toContainText('正在思考')
     await expect.poll(() => api.requests.includes(`POST ${root}/sessions/s1/prepare`)).toBe(true)
   } finally {
     releaseWarm()
@@ -175,8 +173,8 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
     ]
     if (toolFinished) events.push(
       { event_type: 'tool.completed', payload: { invocation_id: 'c1', summary: '已检查' } },
-      { event_type: 'message.delta', payload: { turn: 2, text: '收到，我只检查上海环境。' } },
       { event_type: 'reasoning.delta', payload: { turn: 2, text: '先确认上海工作区的部署范围。' } },
+      { event_type: 'message.delta', payload: { turn: 2, text: '收到，我只检查上海环境。' } },
     )
     if (secondToolStarted) events.push(
       { event_type: 'reasoning.completed', payload: { turn: 2, text: '先确认上海工作区的部署范围。' } },
@@ -198,12 +196,12 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   const composer = page.getByTestId('chat-composer').locator('textarea')
   const transcript = page.getByTestId('chat-transcript')
   const tail = transcript.locator('.streaming-loading-node')
-  await expect(tail).toContainText('正在调用 读取工作区文件', { timeout: 60_000 })
-  await expect(tail.locator('.activity-tail-spinner')).toBeVisible()
-  await expect(tail.locator('.activity-tail-elapsed')).toHaveText(/\d+ 秒/)
+  const tool = transcript.locator('.tool-event').filter({ hasText: '读取工作区文件' })
+  await expect(tool).toBeVisible({ timeout: 60_000 })
+  await expect(tail).toHaveCount(0)
   await expect(transcript.getByText(/使用了.*记忆|回复偏好/)).toHaveCount(0)
-  const progressText = tail.getByText('正在核对上海环境的服务状态。', { exact: false })
-  await expect(progressText).toBeVisible()
+  const progressText = tool.locator('.tool-live-progress')
+  await expect(progressText).toContainText('正在核对上海环境的服务状态。')
   expect(await progressText.evaluate(element => element.clientHeight >= element.scrollHeight)).toBe(true)
   await composer.fill('只检查上海环境')
   await composer.press('Enter')
@@ -216,18 +214,17 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   toolFinished = true
   await expect(transcript.getByText('收到，我只检查上海环境。', { exact: true })).toBeVisible()
   await expect(transcript.getByText('正在核对上海环境的服务状态。', { exact: false })).toHaveCount(0)
-  await expect(tail).toContainText('正在思考')
-  await expect(tail.locator('xpath=following-sibling::*[1]')).toContainText('先确认上海工作区的部署范围。')
+  await expect(tail).toHaveCount(0)
   const reply = transcript.locator('.event-answer').filter({ hasText: '收到，我只检查上海环境。' })
   await expect(reply.locator('.stream-fade-tail')).toHaveCount(0)
-  await reply.evaluate(node => node.setAttribute('data-observed-reply', 'true'))
 
   secondToolStarted = true
-  await expect(tail).toContainText('正在调用 检索知识库')
-  await expect(reply).toHaveAttribute('data-observed-reply', 'true')
-  await expect(reply).toHaveText('收到，我只检查上海环境。')
-  await expect(tail.locator('xpath=preceding-sibling::*[1]')).toHaveClass(/event-answer/)
-  await expect(tail.locator('xpath=following-sibling::*[1]')).toContainText('先确认上海工作区的部署范围。')
+  await expect(transcript.locator('.tool-event').filter({ hasText: '检索知识库' })).toBeVisible()
+  await expect(reply).toHaveCount(0)
+  const thought = transcript.locator('.thinking-event-card').filter({ hasText: '收到，我只检查上海环境。' })
+  await expect(thought).toBeVisible()
+  await thought.locator('.action-header').click()
+  await expect(thought).toContainText('先确认上海工作区的部署范围。')
 
   const reload = page.waitForResponse(response => response.url().endsWith('/sessions/s1/messages'))
   settled = true

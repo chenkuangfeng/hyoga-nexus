@@ -35,7 +35,7 @@
                 <docInfo v-if="session.knowledge_references?.length" :session="session"></docInfo>
                 <AgentStreamDisplay :session="session" :session-id="sessionId" :user-query="userQuery"
                     v-if="session.isAgentMode" :follow-up-loading="followUpLoading"
-                    :trajectory-memory="trajectoryMemory" :run-elapsed="runElapsed" :pause-run-activity="pauseRunActivity"
+                    :trajectory-memory="trajectoryMemory" :pause-run-activity="pauseRunActivity"
                     :embedded-mode="embeddedMode"
                     :can-fork="canFork"
                     :can-rewind="canRewind"
@@ -215,7 +215,6 @@ let reviewImg = ref(false)
 let isImgLoading = ref(false);
 const props = defineProps({
     trajectoryMemory: Boolean,
-    runElapsed: Number,
     pauseRunActivity: Boolean,
     // 必填项
     content: {

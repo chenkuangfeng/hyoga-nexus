@@ -82,7 +82,8 @@
                       <ChatTimelineIcon class="action-title-icon" name="lightbulb" :active="!isSegmentDone && isThinkingActive(event.event_id)" />
                       <span v-if="event.title" class="action-name action-preamble-title">{{ event.title }}</span>
                       <div v-else-if="event.content && isEventExpanded(event.event_id)"
-                        class="thinking-inline-content markdown-content">
+                        class="thinking-inline-content markdown-content"
+                        :class="{ 'thinking-live-window': isLiveThinking(event.event_id) }">
                         <div class="thinking-inline-markdown" v-html="renderMarkdownContent(event.content)"></div>
                       </div>
                       <span v-else-if="getThinkingSummary(event)" class="action-summary">{{ getThinkingSummary(event)
@@ -90,7 +91,7 @@
                     </div>
                   </div>
                   <div v-if="event.title && event.content && isEventExpanded(event.event_id)" class="action-details">
-                    <div class="thinking-detail-content markdown-content">
+                    <div class="thinking-detail-content markdown-content" :class="{ 'thinking-live-window': isLiveThinking(event.event_id) }">
                       <div v-html="renderMarkdownContent(event.content)"></div>
                     </div>
                   </div>
@@ -304,7 +305,7 @@
     </div>
 
     <!-- Event Stream (non-tree mode: before answer starts, or answer events) -->
-    <div v-if="displayEvents.length > 0 || showMemoryRow || showActivityTail || liveNativeThought"
+    <div v-if="displayEvents.length > 0 || showMemoryRow || showAgentActivityIndicator || childActivity"
       class="streaming-steps-container" :class="{
         'is-streaming-timeline': showStreamingTimeline
       }">
@@ -321,122 +322,6 @@
         @toggle="toggleMemory"
         @forget="forgetMemory"
       />
-      <div v-for="(event, index) in answerEvents" :key="getEventKey(event, index)" class="event-item event-answer">
-        <!-- Answer Event -->
-        <div class="answer-event">
-          <div v-if="event.content && event.content.trim()" class="answer-content markdown-content">
-            <div v-stable-html="renderAnswerContent(event === activeAnswerEventRef ? typedAnswer : event.content)">
-            </div>
-          </div>
-          <div v-if="event === pinnedAnswerEvent && (pinnedPageLinks.length > 0 || pinnedPageEdits.length > 0)"
-            class="answer-page-links">
-            <OpenPageCard v-for="link in pinnedPageLinks" :key="link.tool_call_id" :link="link.tool_data" />
-            <PageEditCard v-for="edit in pinnedPageEdits" :key="edit.tool_call_id" :fill="edit.tool_data"
-              :tool-call-id="edit.tool_call_id" />
-          </div>
-          <div v-if="answerFullyRendered && event.done && !event.intermediate_answer && event.content && event.content.trim()"
-            class="answer-toolbar" :class="{ 'answer-toolbar--persistent': hasArtifacts || artifactsCollecting }">
-            <t-tooltip v-if="canFork" :content="forkTooltip">
-              <t-button size="small" variant="outline" shape="round" @click.stop="emitFork">
-                <ChatActionIcon name="git-branch" />
-              </t-button>
-            </t-tooltip>
-            <t-popconfirm
-              v-if="canRewind"
-              :confirm-btn="{ content: t('chat.rewind.confirmButton'), theme: 'danger', size: 'small' }"
-              :cancel-btn="{ content: t('chat.rewind.cancelButton'), size: 'small' }"
-              theme="warning"
-              placement="top"
-              :show-arrow="false"
-              overlay-class-name="wk-popover chat-rewind-popconfirm"
-              @confirm="emitRewind"
-            >
-              <template #content>
-                <div class="chat-rewind-confirm__title">{{ t('chat.rewind.confirmTitle') }}</div>
-                <div class="chat-rewind-confirm__body">{{ t('chat.rewind.confirmBody') }}</div>
-              </template>
-              <t-tooltip :content="rewindTooltip">
-                <t-button size="small" variant="outline" shape="round" @click.stop>
-                  <ChatActionIcon name="rollback" />
-                </t-button>
-              </t-tooltip>
-            </t-popconfirm>
-            <t-button size="small" variant="outline" shape="round" @click.stop="handleCopyAnswer(event)"
-              :title="$t('agent.copy')" :aria-label="$t('agent.copy')">
-              <ChatActionIcon name="copy" />
-            </t-button>
-            <t-button v-if="!embeddedMode" size="small" variant="outline" shape="round" @click.stop="handleAddToKnowledge(event)"
-              :title="$t('agent.addToKnowledgeBase')">
-              <ChatActionIcon name="bookmark-add" />
-            </t-button>
-            <!-- Includes files delivered by child agents. Embedded assistants
-                 use the same entry and open the artifact drawer. -->
-            <span v-if="hasArtifacts || artifactsCollecting" class="answer-toolbar__artifact"
-              :class="{ 'is-collecting': artifactButtonCollecting, 'is-arrived': artifactArrived }"
-              @animationend="onArtifactArriveEnd">
-              <t-button size="small" variant="outline" shape="round"
-                :disabled="artifactButtonCollecting"
-                :title="hasArtifacts ? $t('agent.artifactDrawer.buttonTitle') : $t('agent.artifactDrawer.collecting')"
-                :aria-label="hasArtifacts ? $t('agent.artifactDrawer.buttonTitle') : $t('agent.artifactDrawer.collecting')"
-                @click.stop="openArtifacts()">
-                <t-icon v-if="artifactButtonCollecting" name="loading" class="answer-toolbar__artifact-spinner" />
-                <ChatActionIcon v-else name="folder" />
-              </t-button>
-              <span v-if="hasArtifacts" class="answer-toolbar__artifact-count" aria-hidden="true">{{ artifactCount }}</span>
-            </span>
-            <t-tooltip v-if="!embeddedMode && event.is_fallback" :content="$t('chat.fallbackHint')" placement="top">
-              <t-button size="small" variant="outline" shape="round" class="fallback-icon-btn">
-                <ChatActionIcon name="info-circle" />
-              </t-button>
-            </t-tooltip>
-            <t-tooltip v-if="!embeddedMode && event.truncated" :content="$t('chat.truncatedHint')" placement="top">
-              <t-button size="small" variant="outline" shape="round" class="fallback-icon-btn">
-                <ChatActionIcon name="info-circle" />
-              </t-button>
-            </t-tooltip>
-            <ChatRequestInfoButton v-if="showRequestInfo && isConversationDone" :session="session"
-              :session-id="sessionId" />
-            <transition name="follow-up-toolbar-loading">
-              <span v-if="!embeddedMode && followUpLoading" class="answer-toolbar__follow-up-loading" role="status"
-                aria-live="polite">
-                <t-icon name="lightbulb" />
-                <span class="answer-toolbar__follow-up-label">{{ t('chat.followUpQuestionsLoading') }}</span>
-              </span>
-            </transition>
-          </div>
-        </div>
-      </div>
-      <!-- The Run status follows live assistant text and tool steps. -->
-      <div v-if="showActivityTail" class="tree-child tree-child-last streaming-loading-node" role="status" aria-live="polite">
-        <div class="tree-branch"></div>
-        <div class="tree-child-content">
-          <div class="action-card" :class="{ 'action-pending': runElapsed === undefined }">
-            <div class="action-header no-results">
-              <div class="action-title">
-                <span v-if="runElapsed !== undefined" class="activity-tail-spinner" aria-hidden="true"></span>
-                <ChatTimelineIcon v-else class="action-title-icon" name="lightbulb" :active="!isSegmentDone" />
-                <ul v-if="activeToolUpdates.length" class="activity-tail-updates">
-                  <li v-for="tool in activeToolUpdates" :key="tool.tool_call_id">
-                    <span>{{ t('nativeRuns.toolRunning', { name: getLocalizedToolName(tool.tool_name) }) }}</span>
-                    <div v-if="tool.progressText">{{ tool.progressText }}</div>
-                  </li>
-                </ul>
-                <span v-else class="action-name">{{ t(childActivity === 'approval' ? 'agentStream.collaboration.status.waiting' : childActivity ? 'agentStream.collaboration.waiting' : 'chat.thinkingAlt') }}</span>
-                <span v-if="runElapsed !== undefined && runElapsed >= 2" class="activity-tail-elapsed" aria-hidden="true">
-                  {{ t('localBrowser.elapsedSeconds', { seconds: runElapsed }) }}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <details v-if="liveNativeThought" :key="liveNativeThought.event_id" open class="native-live-thinking">
-        <summary class="action-title">
-          <ChatTimelineIcon name="lightbulb" width="16" height="16" :active="liveNativeThought.thinking" />
-          <span class="action-name">{{ t('agent.think') }}</span>
-        </summary>
-        <div class="thinking-detail-content markdown-content" v-stable-html="renderMarkdownContent(liveNativeThought.content)"></div>
-      </details>
       <div v-if="earlierStepsCount > 0" class="event-item tree-child earlier-steps-node">
         <div class="tree-branch"></div>
         <div class="tree-child-content">
@@ -458,12 +343,96 @@
       </div>
       <template v-for="(event, index) in timelineEvents" :key="getEventKey(event, index)">
         <div v-if="event && event.type && !foldedStepKeys.has(getEventKey(event, index))" class="event-item" :class="{
+          'event-answer': event.type === 'answer',
           'tree-child': isStreamingTimelineEvent(event),
           'tree-child-progress': event.type === 'child_task',
-          'tree-child-last': isStreamingTimelineEvent(event) && index === lastStreamingTimelineEventIndex
+          'tree-child-last': isStreamingTimelineEvent(event) && !showAgentActivityIndicator && !childActivity && index === lastStreamingTimelineEventIndex
         }">
           <div v-if="isStreamingTimelineEvent(event)" class="tree-branch"></div>
           <div :class="{ 'tree-child-content': isStreamingTimelineEvent(event) }">
+            <!-- Answer Event -->
+            <div v-if="event.type === 'answer' && (event.done || event.content?.trim())" class="answer-event">
+              <div v-if="event.content && event.content.trim()" class="answer-content markdown-content">
+                <div v-stable-html="renderAnswerContent(event === activeAnswerEventRef ? typedAnswer : event.content)">
+                </div>
+              </div>
+              <div v-if="event === pinnedAnswerEvent && (pinnedPageLinks.length > 0 || pinnedPageEdits.length > 0)"
+                class="answer-page-links">
+                <OpenPageCard v-for="link in pinnedPageLinks" :key="link.tool_call_id" :link="link.tool_data" />
+                <PageEditCard v-for="edit in pinnedPageEdits" :key="edit.tool_call_id" :fill="edit.tool_data"
+                  :tool-call-id="edit.tool_call_id" />
+              </div>
+              <div v-if="answerFullyRendered && event.done && !event.intermediate_answer && event.content && event.content.trim()"
+                class="answer-toolbar" :class="{ 'answer-toolbar--persistent': hasArtifacts || artifactsCollecting }">
+                <t-tooltip v-if="canFork" :content="forkTooltip">
+                  <t-button size="small" variant="outline" shape="round" @click.stop="emitFork">
+                    <ChatActionIcon name="git-branch" />
+                  </t-button>
+                </t-tooltip>
+                <t-popconfirm
+                  v-if="canRewind"
+                  :confirm-btn="{ content: t('chat.rewind.confirmButton'), theme: 'danger', size: 'small' }"
+                  :cancel-btn="{ content: t('chat.rewind.cancelButton'), size: 'small' }"
+                  theme="warning"
+                  placement="top"
+                  :show-arrow="false"
+                  overlay-class-name="wk-popover chat-rewind-popconfirm"
+                  @confirm="emitRewind"
+                >
+                  <template #content>
+                    <div class="chat-rewind-confirm__title">{{ t('chat.rewind.confirmTitle') }}</div>
+                    <div class="chat-rewind-confirm__body">{{ t('chat.rewind.confirmBody') }}</div>
+                  </template>
+                  <t-tooltip :content="rewindTooltip">
+                    <t-button size="small" variant="outline" shape="round" @click.stop>
+                      <ChatActionIcon name="rollback" />
+                    </t-button>
+                  </t-tooltip>
+                </t-popconfirm>
+                <t-button size="small" variant="outline" shape="round" @click.stop="handleCopyAnswer(event)"
+                  :title="$t('agent.copy')" :aria-label="$t('agent.copy')">
+                  <ChatActionIcon name="copy" />
+                </t-button>
+                <t-button v-if="!embeddedMode" size="small" variant="outline" shape="round" @click.stop="handleAddToKnowledge(event)"
+                  :title="$t('agent.addToKnowledgeBase')">
+                  <ChatActionIcon name="bookmark-add" />
+                </t-button>
+                <!-- Includes files delivered by child agents. Embedded assistants
+                     use the same entry and open the artifact drawer. -->
+                <span v-if="hasArtifacts || artifactsCollecting" class="answer-toolbar__artifact"
+                  :class="{ 'is-collecting': artifactButtonCollecting, 'is-arrived': artifactArrived }"
+                  @animationend="onArtifactArriveEnd">
+                  <t-button size="small" variant="outline" shape="round"
+                    :disabled="artifactButtonCollecting"
+                    :title="hasArtifacts ? $t('agent.artifactDrawer.buttonTitle') : $t('agent.artifactDrawer.collecting')"
+                    :aria-label="hasArtifacts ? $t('agent.artifactDrawer.buttonTitle') : $t('agent.artifactDrawer.collecting')"
+                    @click.stop="openArtifacts()">
+                    <t-icon v-if="artifactButtonCollecting" name="loading" class="answer-toolbar__artifact-spinner" />
+                    <ChatActionIcon v-else name="folder" />
+                  </t-button>
+                  <span v-if="hasArtifacts" class="answer-toolbar__artifact-count" aria-hidden="true">{{ artifactCount }}</span>
+                </span>
+                <t-tooltip v-if="!embeddedMode && event.is_fallback" :content="$t('chat.fallbackHint')" placement="top">
+                  <t-button size="small" variant="outline" shape="round" class="fallback-icon-btn">
+                    <ChatActionIcon name="info-circle" />
+                  </t-button>
+                </t-tooltip>
+                <t-tooltip v-if="!embeddedMode && event.truncated" :content="$t('chat.truncatedHint')" placement="top">
+                  <t-button size="small" variant="outline" shape="round" class="fallback-icon-btn">
+                    <ChatActionIcon name="info-circle" />
+                  </t-button>
+                </t-tooltip>
+                <ChatRequestInfoButton v-if="showRequestInfo && isConversationDone" :session="session"
+                  :session-id="sessionId" />
+                <transition name="follow-up-toolbar-loading">
+                  <span v-if="!embeddedMode && followUpLoading" class="answer-toolbar__follow-up-loading" role="status"
+                    aria-live="polite">
+                    <t-icon name="lightbulb" />
+                    <span class="answer-toolbar__follow-up-label">{{ t('chat.followUpQuestionsLoading') }}</span>
+                  </span>
+                </transition>
+              </div>
+            </div>
 
             <CollaborationTasks v-if="event.type === 'child_task'" :task="event.task" :motion-paused="isSegmentDone" :disabled="!!embedToken" :tool-label="getLocalizedToolName" @open="openChildTask" />
 
@@ -510,7 +479,8 @@
                     <ChatTimelineIcon class="action-title-icon" name="lightbulb" :active="!isSegmentDone && isThinkingActive(event.event_id)" />
                     <span v-if="event.title" class="action-name action-preamble-title">{{ event.title }}</span>
                     <div v-else-if="event.content && isEventExpanded(event.event_id)"
-                      class="thinking-inline-content markdown-content">
+                      class="thinking-inline-content markdown-content"
+                        :class="{ 'thinking-live-window': isLiveThinking(event.event_id) }">
                       <div class="thinking-inline-markdown" v-html="renderMarkdownContent(event.content)"></div>
                     </div>
                     <span v-else-if="getThinkingSummary(event) && !isEventExpanded(event.event_id)"
@@ -518,7 +488,7 @@
                   </div>
                 </div>
                 <div v-if="event.title && event.content && isEventExpanded(event.event_id)" class="action-details">
-                  <div class="thinking-detail-content markdown-content">
+                  <div class="thinking-detail-content markdown-content" :class="{ 'thinking-live-window': isLiveThinking(event.event_id) }">
                     <div v-html="renderMarkdownContent(event.content)"></div>
                   </div>
                 </div>
@@ -630,6 +600,8 @@
                     <pre>{{ JSON.stringify({ invocation_id: event.tool_call_id, arguments: event.arguments, result: event.output || event.tool_data, pending: event.pending, success: event.success }, null, 2) }}</pre>
                   </details>
 
+                  <div v-if="event.pending && event.progressText" class="tool-live-progress">{{ event.progressText }}</div>
+
                   <div v-if="event.reasoning && isEventExpanded(event.reasoning.id)"
                   class="action-reasoning thinking-detail-content markdown-content" @click.stop>
                   <div v-html="renderMarkdownContent(event.reasoning.content)"></div>
@@ -718,6 +690,20 @@
       </template>
       <div v-if="showRequestInfo && isConversationDone && !hasDoneAnswerContent" class="answer-toolbar">
         <ChatRequestInfoButton :session="session" :session-id="sessionId" />
+      </div>
+      <!-- One live tail node shares the timeline trunk, icon alignment and shimmer. -->
+      <div v-if="showAgentActivityIndicator || childActivity" class="tree-child tree-child-last streaming-loading-node" role="status" aria-live="polite">
+        <div class="tree-branch"></div>
+        <div class="tree-child-content">
+          <div class="action-card action-pending">
+            <div class="action-header no-results">
+              <div class="action-title">
+                <ChatTimelineIcon class="action-title-icon" name="lightbulb" :active="!isSegmentDone" />
+                <span class="action-name">{{ t(childActivity === 'approval' ? 'agentStream.collaboration.status.waiting' : childActivity ? 'agentStream.collaboration.waiting' : 'chat.thinkingAlt') }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -1216,7 +1202,6 @@ interface SessionData {
 const props = defineProps<{
   session: SessionData;
   trajectoryMemory?: boolean;
-  runElapsed?: number;
   pauseRunActivity?: boolean;
   sessionId?: string;
   userQuery?: string;
@@ -1726,6 +1711,7 @@ const deferredThinkingFolds = new Set<string>();
 
 // Reasoning explicitly opened by the user stays expanded after the next step.
 const userExpandedThinking = ref<Set<string>>(new Set());
+const isLiveThinking = (eventId: string): boolean => !userExpandedThinking.value.has(eventId);
 const toggleThinking = (eventId: string) => {
   if (expandedEvents.value.has(eventId) && !userExpandedThinking.value.has(eventId)) {
     userExpandedThinking.value.add(eventId);
@@ -1735,6 +1721,12 @@ const toggleThinking = (eventId: string) => {
   if (expandedEvents.value.has(eventId)) userExpandedThinking.value.add(eventId);
   else userExpandedThinking.value.delete(eventId);
 };
+const markOverflowingLiveThinking = () => {
+  rootElement.value?.querySelectorAll<HTMLElement>('.thinking-live-window').forEach((el) => {
+    el.classList.toggle('is-overflowing', el.scrollHeight > el.clientHeight + 1);
+  });
+};
+
 // Watch event stream to auto-expand thinking events and auto-collapse when non-thinking follows
 watch([eventStream, readingHistory], ([stream]) => {
   if (!stream || !Array.isArray(stream)) return;
@@ -1775,6 +1767,7 @@ watch([eventStream, readingHistory], ([stream]) => {
   activeThinkingVersion.value++;
 
   nextTick(async () => {
+    markOverflowingLiveThinking();
     await hydrateProtectedFileImages(rootElement.value, protectedFileAccess.value);
     await enhanceMarkdownContainer(rootElement.value);
   });
@@ -1940,25 +1933,9 @@ const hasPendingStreamingActivity = computed(() => {
 // shimmer, and once answer text starts the stream itself is enough feedback.
 const showAgentActivityIndicator = computed(() => {
   if (isSegmentDone.value) return false;
-  if (props.ragMode || (props.runElapsed === undefined && hasAnswerStarted.value)) return false;
+  if (props.pauseRunActivity || props.ragMode || hasAnswerStarted.value) return false;
   if (collaborationWait.value === 'waiting') return false;
-  if (props.runElapsed !== undefined) {
-    return !eventStream.value.some(isUnresolvedCollaborationPrompt);
-  }
   return !hasPendingStreamingActivity.value;
-});
-
-/** Use ungrouped calls so parallel invocations retain their own public progress. */
-const activeToolUpdates = computed(() => {
-  if (props.ragMode || isSegmentDone.value || toolDisplayMode.value === 'off'
-    || collaborationWait.value === 'waiting' || eventStream.value.some(isUnresolvedCollaborationPrompt)) return [];
-  return eventStream.value.filter((event: any) =>
-    event?.type === 'tool_call' && event.pending && !event.canceled && event.tool_name !== 'thinking');
-});
-const showActivityTail = computed(() => {
-  if (props.pauseRunActivity) return false;
-  return Boolean(childActivity.value) || activeToolUpdates.value.length > 0
-    || (showAgentActivityIndicator.value && (props.runElapsed === undefined || props.runElapsed >= 1));
 });
 
 const isStreamingTimelineEvent = (event: any): boolean => {
@@ -1966,7 +1943,7 @@ const isStreamingTimelineEvent = (event: any): boolean => {
 };
 
 const showStreamingTimeline = computed(() => {
-  return displayEvents.value.some((event: any) => isStreamingTimelineEvent(event)) || showActivityTail.value;
+  return displayEvents.value.some((event: any) => isStreamingTimelineEvent(event)) || showAgentActivityIndicator.value || Boolean(childActivity.value);
 });
 
 const lastStreamingTimelineEventIndex = computed(() => {
@@ -2115,7 +2092,7 @@ const showMemoryRow = computed(
 // Memory leads the timeline, so it is only the last node while nothing has
 // followed it yet — and a lone node has no trunk line to draw below it.
 const memoryIsLast = computed(
-  () => lastStreamingTimelineEventIndex.value === -1 && !showActivityTail.value,
+  () => lastStreamingTimelineEventIndex.value === -1 && !showAgentActivityIndicator.value && !childActivity.value,
 );
 
 // Check if event is a "deep thinking" type (either streaming thinking or thinking tool call)
@@ -2257,7 +2234,7 @@ const hiddenThinkingEventIds = computed<Set<string>>(() => {
 
   // Case 1: trailing thinking promoted to answer (no answer events present).
   const final = finalContent.value;
-  if (final && final.type === 'thinking') {
+  if (final && final.type === 'thinking' && !final.native_reasoning) {
     const hasRealAnswer = stream.some(
       (e: any) => e.type === 'answer' && !e.superseded && e.content && e.content.trim()
     );
@@ -2278,7 +2255,7 @@ const hiddenThinkingEventIds = computed<Set<string>>(() => {
   if (answerContent.trim()) {
     const merged = buildFullEventList(stream);
     for (const e of merged) {
-      if (e.type !== 'thinking' || !e.event_id) continue;
+      if (e.type !== 'thinking' || !e.event_id || e.native_reasoning) continue;
       if (hidden.has(e.event_id)) continue;
       // Hide a step card that duplicates the final answer. Match the body, or a
       // title-only card (a relocated preamble) whose title equals the answer —
@@ -2459,16 +2436,7 @@ const getEventKey = (event: any, index: number): string => {
 
 // Attach narration before splitting so an answer still acts as a boundary
 // between thoughts and tools. Each reply keeps its key when a new tool arrives.
-const liveNativeThought = computed(() => {
-  if (props.runElapsed === undefined || props.pauseRunActivity || isSegmentDone.value) return null;
-  return [...eventStream.value].reverse().find(event =>
-    event.type === 'thinking' && event.native_reasoning && event.content.trim()) ?? null;
-});
-const timelineEvents = computed(() => attachReasoningToTools(
-  displayEvents.value.filter(event => !liveNativeThought.value || event.event_id !== liveNativeThought.value.event_id),
-  canAttachReasoning,
-).filter(event => event.type !== 'answer'));
-const answerEvents = computed(() => displayEvents.value.filter(event => event.type === 'answer'));
+const timelineEvents = computed(() => attachReasoningToTools(displayEvents.value, canAttachReasoning));
 
 // Long runs keep only their latest steps in view; anything still waiting on
 // the agent or the user stays out of the fold.
@@ -3915,61 +3883,12 @@ const handleAddToKnowledge = (answerEvent: any) => {
 }
 
 
-.native-live-thinking {
-  min-width: 0;
-  margin-top: 6px;
-  color: var(--agent-step-color);
-
-  summary {
-    width: fit-content;
-    cursor: pointer;
-  }
-
-  .thinking-detail-content {
-    overflow-wrap: anywhere;
-  }
-}
-
-.activity-tail-spinner {
-  flex: 0 0 12px;
-  height: 12px;
-  box-sizing: border-box;
-  border: 1.5px solid var(--td-component-stroke);
-  border-top-color: var(--td-text-color-secondary);
-  border-radius: 50%;
-  animation: wk-spin 0.8s linear infinite;
-}
-
-.tree-child .activity-tail-spinner {
-  position: absolute;
-  left: -39px;
-  top: 6px;
-}
-
-.activity-tail-elapsed {
-  flex: none;
-  font-size: var(--agent-step-text-size);
-  color: var(--td-text-color-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .activity-tail-spinner { animation: none; }
-}
-
-.activity-tail-updates {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.tool-live-progress {
   color: var(--agent-step-color);
   font-size: var(--agent-step-text-size);
-  line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-
-.activity-tail-updates li + li { margin-top: 6px; }
 
 @keyframes fadeInUp {
   from {
@@ -4366,6 +4285,21 @@ const handleAddToKnowledge = (answerEvent: any) => {
 
     :deep(.thinking-inline-markdown > :last-child) {
       margin-bottom: 0;
+    }
+  }
+
+  // Bottom-aligned so the newest reasoning stays visible as older lines clip.
+  .thinking-inline-content.thinking-live-window,
+  .thinking-detail-content.thinking-live-window {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    max-height: calc(1.6em * 5);
+    overflow: hidden;
+
+    &.is-overflowing {
+      mask-image: linear-gradient(to bottom, transparent, #000 1.6em);
+      -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.6em);
     }
   }
 

@@ -33,6 +33,7 @@ export interface AgentStreamAnswer {
   content: string
   done: boolean
   intermediate_answer?: boolean
+  superseded?: boolean
 }
 
 /** Model-provided reasoning is an independently replayable timeline item. */
@@ -43,6 +44,7 @@ export interface AgentStreamThinking {
   thinking: boolean
   done: boolean
   native_reasoning: true
+  iteration: number
 }
 
 export interface AgentStreamToolCall {
@@ -170,7 +172,7 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
         } else {
           const thought: AgentStreamThinking = {
             type: 'thinking', event_id: `reasoning-${event.run_id}-${turn}`,
-            content: text, thinking: !done, done, native_reasoning: true,
+            content: text, thinking: !done, done, native_reasoning: true, iteration: turn,
           }
           thinkingByTurn.set(turn, thought)
           stream.push(thought)
@@ -201,12 +203,18 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
         if (existing) {
           existing.content = text
           existing.done = true
-          if (payload.interim === true) existing.intermediate_answer = true
+          if (payload.interim === true) {
+            existing.intermediate_answer = true
+            existing.superseded = true
+          }
           if (openAnswer === existing) openAnswer = null
         } else {
           closeAnswer()
           const answer: AgentStreamAnswer = { type: 'answer', id: `answer-${event.run_id}-${turn}-${event.sequence}`, turn, content: text, done: true }
-          if (payload.interim === true) answer.intermediate_answer = true
+          if (payload.interim === true) {
+            answer.intermediate_answer = true
+            answer.superseded = true
+          }
           lastAnswer = answer
           answerByTurn.set(turn, answer)
           stream.push(answer)
@@ -226,7 +234,10 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
         }
         // Historical runs lacked the interim flag. A subsequent tool marks the
         // latest assistant text as narration for that tool round.
-        if (lastAnswer) lastAnswer.intermediate_answer = true
+        if (lastAnswer) {
+          lastAnswer.intermediate_answer = true
+          lastAnswer.superseded = true
+        }
         toolById.set(id, call)
         stream.push(call)
         break

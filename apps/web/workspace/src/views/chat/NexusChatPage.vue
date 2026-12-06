@@ -72,12 +72,7 @@
                   @fork="handleFork" @rewind="handleRewind" />
               </div>
               <div v-else class="message-row" :data-message-id="row.id">
-                <div v-if="!compact" class="chat-assistant-heading">
-                  <ChatTimelineIcon name="agent" width="18" height="18" aria-hidden="true" />
-                  <span>{{ assistantName }}</span>
-                </div>
                 <botmsg :content="row.content" :session="row" :trajectory-memory="!compact"
-                  :run-elapsed="row.run_id && row.run_id === run?.id ? runElapsed : undefined"
                   :pause-run-activity="row.run_id === run?.id && (!isReplying || !!activeCompaction)" :session-id="activeSessionId" :user-query="userQueryBefore(index)"
                   :is-first-enter="isFirstEnter" :embedded-mode="compact" :can-fork="!compact" :can-rewind="!compact"
                   @scroll-bottom="scrollToBottom()" @fork="handleFork"
@@ -86,14 +81,10 @@
               </div>
             </div>
 
-            <ContextCompactionStatus :active="!!activeCompaction" :phase="activeCompaction" :elapsed="runElapsed" />
-            <div v-if="waitingLabel" class="chat-global-wait" role="status" data-testid="chat-global-wait">
-              <ChatTimelineIcon v-if="!compact" name="agent" width="18" height="18" aria-hidden="true" />
-              <span class="chat-global-wait__spinner" aria-hidden="true"></span>
-              <span>{{ waitingLabel }}</span>
-              <span v-if="runElapsed !== undefined && runElapsed >= 2" class="chat-global-wait__elapsed" aria-hidden="true">
-                {{ t('localBrowser.elapsedSeconds', { seconds: runElapsed }) }}
-              </span>
+            <ContextCompactionStatus :active="!!activeCompaction" :phase="activeCompaction" />
+            <div v-if="showWaitingPlaceholder" class="chat-global-wait" role="status" data-testid="chat-global-wait">
+              <ChatTimelineIcon name="lightbulb" :active="true" />
+              <span>{{ t('chat.thinkingAlt') }}</span>
             </div>
           </div>
         </div>
@@ -259,31 +250,6 @@ const trajectoryEvents = computed(() => run.value && native.state.value.events.l
   ? new Map(eventsByRun.value).set(run.value.id, native.state.value.events)
   : eventsByRun.value)
 const activeCompaction = computed(() => compactionPhase(native.state.value))
-const sendStartedAt = ref<number>()
-const localRunStart = ref<{ id: string; time: number }>()
-const activityClock = ref(Date.now())
-const activityStart = computed(() => {
-  if (sending.value) return sendStartedAt.value
-  const current = run.value
-  if (!current || !isActive(current)) return undefined
-  return localRunStart.value?.id === current.id ? localRunStart.value.time : Date.parse(current.created_at)
-})
-const runElapsed = computed(() => {
-  const start = activityStart.value
-  return start !== undefined && Number.isFinite(start)
-    ? Math.max(0, Math.floor((activityClock.value - start) / 1000)) : undefined
-})
-// Align ticks with the start time so the one- and two-second thresholds stay stable.
-watch(activityStart, (start, _, onCleanup) => {
-  if (start === undefined || !Number.isFinite(start)) return
-  let timer: ReturnType<typeof setTimeout>
-  const tick = () => {
-    activityClock.value = Date.now()
-    timer = setTimeout(tick, 1000 - Math.max(0, activityClock.value - start) % 1000)
-  }
-  tick()
-  onCleanup(() => clearTimeout(timer))
-}, { flush: 'sync' })
 /** Live events win; a reloaded session falls back to its persisted model-request records. */
 const contextUsage = computed(() => usageFromEvents(native.state.value.events)
   ?? usageFromTrajectory(trajectoryRecords.value))
@@ -326,23 +292,19 @@ const agentOptions = computed(() => agents.value.map(agent => ({
   description: agent.description,
 })))
 
-const assistantName = computed(() => agents.value.find(agent => agent.published_version_id ===
-  (sessionAgentVersion.value || selectedAgent.value))?.name ?? 'Nexus')
-
 const isReplying = computed(() => isActive(run.value))
 /** WeKnora shows a run-level error as the answer text; the code identifies the cause. */
 function failureMessage(code: string, details?: unknown): string {
   return describeRunFailure(code, details, t)
 }
 /** Keep meaningful feedback until the current Run has visible text, a tool or an interaction. */
-const waitingLabel = computed(() => {
-  if (activeCompaction.value || (runElapsed.value ?? 0) < 1) return ''
-  if (sending.value) return t('nexusChat.sendingMessage')
+const showWaitingPlaceholder = computed(() => {
+  if (activeCompaction.value) return false
+  if (sending.value) return true
   const current = run.value
-  if (!current || !isActive(current)) return ''
-  if (rows.value.some(row => row.role === 'assistant' && row.run_id === current.id && (row.isAgentMode || row.content.trim()))) return ''
-  return t(native.state.value.events.some(event => event.event_type === 'model.started')
-    ? 'chat.thinkingAlt' : 'nexusChat.preparingReply')
+  if (!isActive(current) || !current) return false
+  return !rows.value.some(row => row.role === 'assistant' && row.run_id === current.id
+    && (row.isAgentMode || row.content.trim()))
 })
 
 watch([tenantId, activeSessionId, selectedAgent, () => authStore.user?.id],
@@ -566,9 +528,6 @@ async function sendText(text: string) {
   }
 
   const generation = ++sendGeneration
-  const startedAt = Date.now()
-  sendStartedAt.value = startedAt
-  const previousRunId = run.value?.id
   sending.value = true
   errorText.value = ''
   isFirstEnter.value = false
@@ -583,9 +542,6 @@ async function sendText(text: string) {
       sessionAgentVersion.value = session.agent_version_id
       await native.send(session.id, text)
       if (generation === sendGeneration) emit('session-created', session.id)
-    }
-    if (generation === sendGeneration && run.value && run.value.id !== previousRunId) {
-      localRunStart.value = { id: run.value.id, time: startedAt }
     }
   } catch (error) {
     if (generation !== sendGeneration) return
@@ -777,7 +733,7 @@ watch(activeTab, async (tab) => {
 })
 
 // Follow new content unless the user scrolled up to read (WeKnora).
-watch(() => [rows.value.length, native.state.value.events.length, Boolean(waitingLabel.value)], async () => {
+watch(() => [rows.value.length, native.state.value.events.length, showWaitingPlaceholder.value], async () => {
   if (userHasScrolledUp.value) return
   await nextTick()
   scrollToBottom()
@@ -809,7 +765,6 @@ watch(activeSessionId, (id) => {
   native.dispose()
   sendGeneration++
   sending.value = false
-  localRunStart.value = undefined
   pendingUsers.value = []
   sessionAgentVersion.value = ''
   if (!id) {
@@ -833,7 +788,6 @@ watch([tenantId, () => authStore.user?.id], () => {
   artifactRequest++; sessionArtifacts.value = []; artifactsError.value = false; artifactsLoading.value = false
   sendGeneration++
   sending.value = false
-  localRunStart.value = undefined
   pendingUsers.value = []
   if (isWelcome.value) void loadAgents()
   else void openSession()
@@ -1189,15 +1143,6 @@ defineExpose({ sendText })
         margin-left: 16px;
     }
 
-    .chat-assistant-heading {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-bottom: 6px;
-        color: var(--td-text-color-secondary);
-        font-size: var(--app-text-sm);
-    }
-
     .chat-global-wait {
         display: flex;
         align-items: center;
@@ -1208,27 +1153,6 @@ defineExpose({ sendText })
         font-size: var(--app-text-sm);
     }
 
-    .chat-global-wait__elapsed {
-        flex: none;
-        font-variant-numeric: tabular-nums;
-    }
-
-    .chat-global-wait__spinner {
-        flex: 0 0 12px;
-        width: 12px;
-        height: 12px;
-        box-sizing: border-box;
-        border: 1.5px solid var(--td-component-stroke);
-        border-top-color: var(--td-text-color-secondary);
-        border-radius: 50%;
-        animation: wk-spin 0.8s linear infinite;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .chat-global-wait__spinner {
-        animation: none;
-    }
 }
 
 </style>

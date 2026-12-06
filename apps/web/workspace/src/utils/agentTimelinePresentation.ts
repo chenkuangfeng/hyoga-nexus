@@ -10,12 +10,12 @@ export function foldProgressIntoThinking(events: any[]): any[] {
     const previous = result[result.length - 1]
     // Only adjacent events belong together. Tools, approvals and user input
     // remain boundaries, even when a later presentation filter hides them.
-    const sameRound = previous?.iteration == null || event.iteration == null
-      || previous.iteration === event.iteration
+    const round = event.iteration ?? event.turn
+    const sameRound = previous?.iteration == null || round == null || previous.iteration === round
     if (previous?.type === 'thinking' && !previous.title && sameRound) {
       result[result.length - 1] = { ...previous, title: event.content }
     } else {
-      result.push(event.type === 'progress' ? event : { ...event, type: 'progress', done: true })
+      result.push(event.type === 'progress' ? event : { ...event, type: 'progress', event_id: event.event_id ?? event.id, done: true })
     }
   }
   return result

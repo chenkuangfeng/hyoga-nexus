@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { RunEvent } from '@nexus-web/core/api/native-run-types'
+import { foldProgressIntoThinking } from './agentTimelinePresentation.ts'
 import { toAgentEventStream, usedMemoriesFromEvents } from './nexusAgentEvents.ts'
 
 let seq = 0
@@ -224,4 +225,10 @@ test('阶段性正文和思考各自就地定稿，重放与实时结果一致',
     { content: '检查完成。', done: true, interim: undefined },
   ])
   assert.deepEqual(content(reloaded), content(live))
+  for (const stream of [live, reloaded]) {
+    const displayed = foldProgressIntoThinking(stream)
+    assert.equal(displayed[0].title, '我先核对日期。')
+    assert.equal(displayed[0].content, '先核对日期')
+    assert.equal(displayed[1].type, 'tool_call')
+  }
 })
