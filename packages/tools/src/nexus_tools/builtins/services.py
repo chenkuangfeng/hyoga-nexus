@@ -18,9 +18,9 @@ class RunServices:
         self.sandbox = sandbox
         #: The Run's sub-agent runner (`delegate_task`), supplied only while the `collab` group is offered.
         self.delegate = delegate
-        #: Image analyzer for `vision_analyze` (`async analyze(image, mime, question) -> str`), when a vision model is set.
+        #: Image analyzer for `analyze_image` (`async analyze(image, mime, question) -> str`), when a vision model is set.
         self.vision = vision
-        #: Scheduled-task service for `cronjob_*` (`async list/create/change`), while the `schedule` group is offered.
+        #: Scheduled-task service for `schedule_*` (`async list/create/change`), while the `schedule` group is offered.
         self.schedule = schedule
 
     def __getattr__(self, name):

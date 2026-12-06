@@ -1,6 +1,6 @@
 """Scheduling tools (openspec 2026-11-07-tool-expansion, section 8.2), group `schedule`.
 
-`cronjob_list` only reads. `cronjob_manage` creates, pauses, resumes and deletes the caller's own scheduled tasks;
+`schedule_list` only reads. `schedule_manage` creates, pauses, resumes and deletes the caller's own scheduled tasks;
 it always asks for approval, because a scheduled task keeps acting after the conversation is over. The service
 behind it (`services.schedule`) enforces ownership, limits and prompt screening; these definitions only carry
 requests. A scheduled run is unattended: it cannot ask the user or get approvals, so it only uses what needs neither.

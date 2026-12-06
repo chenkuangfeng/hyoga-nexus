@@ -57,7 +57,7 @@ def skills_tools():
             code = error.code + (f': {error.detail}' if error.detail else '')
             return ToolResult(code, error_code=error.code)
         if run.refused:
-            note = (' The skill\'s dependencies are not installed for this sandbox profile; an administrator must rebuild them.'
+            note = (' The skill\'s dependencies are not installed for this execution profile; an administrator must rebuild them.'
                     if run.refused == 'skill_env_missing' else '')
             return ToolResult(f'Script not run: {run.refused}.{note}' if note else f'Script not run: {run.refused}',
                               error_code=run.refused)
@@ -103,7 +103,7 @@ def skills_tools():
         if action == 'delete_draft':
             return ToolResult(f"Draft {result['name']} deleted.")
         return ToolResult(f"Draft {result['name']} updated. Files: {', '.join(result['files']) or '(none)'}.{_lint(result)}\n"
-                          'Nothing is live until skill_save succeeds.')
+                          'Nothing is live until save_skill succeeds.')
     yield RegisteredTool(ToolDefinition('manage_skill',
         'Write or change a skill draft that the user can later save as one of their private skills. First action for an '
         'existing skill is `view`; every other edit needs the draft to have been viewed in this conversation. Actions: '
@@ -113,8 +113,8 @@ def skills_tools():
         'SKILL.md is YAML frontmatter then Markdown. Frontmatter: name (lowercase letters, digits, hyphens; it cannot '
         'change later) and description (one sentence under 160 bytes saying WHEN to use the skill; it is shown for '
         'every skill on every turn). Body: the steps, imperative and specific, under 250 lines; put long reference '
-        'material in refs/ files and say when to read each. Scripts go in scripts/ and are run with exec_skill; they '
-        'need a working sandbox. A skill grants no permissions: list the tools it needs in `tools:`. Do not write '
+        'material in refs/ files and say when to read each. Scripts go in scripts/ and are run with run_skill; they '
+        'need a working execution environment. A skill grants no permissions: list the tools it needs in `tools:`. Do not write '
         'secrets into a skill. The draft is invisible to load_skill until saved.',
         {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': ['create', 'view', 'patch', 'edit', 'write_file', 'remove_file', 'delete_draft']},
@@ -143,7 +143,7 @@ def skills_tools():
                           f"{_lint(result)}")
     yield RegisteredTool(ToolDefinition('save_skill',
         'Save a draft as the next version of the user\'s private skill. The user is asked to confirm every time. Only the '
-        'user sees a private skill; earlier versions are kept and can be restored with skill_rollback. Refused when the '
+        'user sees a private skill; earlier versions are kept and can be restored with rollback_skill. Refused when the '
         'scan finds something dangerous or when the draft\'s base changed since it was started.',
         {'type': 'object', 'properties': {'name': _NAME}, 'required': ['name'], 'additionalProperties': False},
         side_effects=True, risk='destructive', requires_approval=True), save, lambda r: r.data)

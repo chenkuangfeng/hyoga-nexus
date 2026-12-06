@@ -18,10 +18,10 @@ from .todo import todo_tool
 from .web import web_tools
 
 # Keep a minimalist ambient set: ask_user, the pi-style 4 workspace primitives, and the skill
-# *use* tools (load_skill / read_skill_file / skill_search / exec_skill). The skill readers and
+# *use* tools (load_skill / read_skill_file / search_skills / run_skill). The skill readers and
 # runner must stay directly callable: a model that has to reach them through tool_search / tool_call
 # gets stuck on the bridge after the search step (observed as a blank response loop). Draft-managing
-# tools (skill_manage / skill_save / skill_rollback) stay deferrable. Everything else remains bound
+# tools (manage_skill / save_skill / rollback_skill) stay deferrable. Everything else remains bound
 # and authorized, but its schema is offered through the existing bridge when the combined estimate
 # crosses the agent's threshold.
 _DEFERRABLE_BUILTINS = frozenset({

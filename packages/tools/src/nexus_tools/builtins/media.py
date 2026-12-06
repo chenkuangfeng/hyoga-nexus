@@ -1,9 +1,9 @@
-"""Image understanding (openspec 2026-11-07-tool-expansion, section 8.3): `vision_analyze`, group `media`.
+"""Image understanding (openspec 2026-11-07-tool-expansion, section 8.3): `analyze_image`, group `media`.
 
-The model names an image file in its sandbox workspace and a question; a vision model answers. The vision model is
+The model names an image file in its workspace and a question; a vision model answers. The vision model is
 the agent's own setting (`vision_model_profile_version_id`), authorized and keyed like any other model call, and
-the answer is external data: the gateway's injection scan runs over it. The group needs the sandbox because that
-is where the model's files live.
+the answer is external data: the gateway's injection scan runs over it. The group needs the execution environment
+because that is where the model's files live.
 """
 from __future__ import annotations
 

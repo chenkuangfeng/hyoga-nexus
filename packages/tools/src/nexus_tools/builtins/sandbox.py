@@ -38,7 +38,7 @@ def sandbox_of(context):
     try:
         return _session_of(context)
     except RuntimeFault:
-        raise SandboxError('sandbox_unavailable', 'the sandbox is not available for this Run') from None
+        raise SandboxError('sandbox_unavailable', 'the execution environment is not available for this Run') from None
 
 
 def _failed(error: SandboxError) -> ToolResult:
@@ -57,7 +57,7 @@ def _guarded(handler):
 
 
 def _exec_settings() -> tuple[float, bool]:
-    """(gateway timeout for sandbox_exec, whether any isolating sandbox profile opens the network).
+    """(gateway timeout for bash, whether any isolating profile opens the network).
 
     The tool definitions are shared by the whole process while an agent picks its own profile, so the answer has to
     hold for every profile: the risk is `destructive` as soon as one docker or bwrap profile has a network, and the
@@ -84,10 +84,10 @@ def _exec_settings() -> tuple[float, bool]:
 
 
 def skill_exec_settings() -> tuple[float, bool]:
-    """(gateway timeout for exec_skill, whether any isolating profile opens the network).
+    """(gateway timeout for run_skill, whether any isolating profile opens the network).
 
     The gateway timeout covers the largest `skill_timeout_max_seconds` of any profile; the network answer is the one
-    `sandbox_exec` uses, so the two tools carry the same risk.
+    `bash` uses, so the two tools carry the same risk.
     """
     _, network_open = _exec_settings()
     try:
@@ -152,7 +152,7 @@ def sandbox_tools():
     async def exec_async(arguments, context):
         job_id = await sandbox_of(context).exec_async(arguments['command'], cwd=arguments.get('cwd', '/workspace'),
                                                        timeout_seconds=arguments.get('timeout_seconds', 0))
-        return ToolResult(f'started background command {job_id}. Use sandbox_job_wait to read its output.')
+        return ToolResult(f'started background command {job_id}. Use job_wait to read its output.')
 
     def render_job(status):
         head = {'running': f'{status.job_id}: running for {status.elapsed_seconds:.0f}s',
