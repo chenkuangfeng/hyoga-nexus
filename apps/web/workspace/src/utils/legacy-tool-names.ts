@@ -17,27 +17,6 @@ export const LEGACY_TOOL_NAME_MAP: Readonly<Record<string, string>> = Object.fre
   list_knowledge_chunks: 'read_document',
   get_document_info: 'read_document',
   wiki_read_source_doc: 'read_document',
-  // 2026-12-06 tool renaming (openspec 2026-12-06-tool-renaming)
-  sandbox_exec: 'bash',
-  sandbox_exec_async: 'job_start',
-  sandbox_job_wait: 'job_wait',
-  sandbox_job_cancel: 'job_cancel',
-  sandbox_list_files: 'list_files',
-  sandbox_read_file: 'read_file',
-  sandbox_write_file: 'write_file',
-  sandbox_edit_file: 'edit_file',
-  sandbox_search_files: 'search_files',
-  exec_skill: 'run_skill',
-  skill_search: 'search_skills',
-  skill_manage: 'manage_skill',
-  skill_save: 'save_skill',
-  skill_rollback: 'rollback_skill',
-  update_working_checkpoint: 'save_checkpoint',
-  start_long_term_update: 'consolidate_memory',
-  vision_analyze: 'analyze_image',
-  grep_chunks: 'find_chunks',
-  cronjob_list: 'schedule_list',
-  cronjob_manage: 'schedule_manage',
 })
 
 /** Map a single tool name to its current name (identity for non-legacy names). */

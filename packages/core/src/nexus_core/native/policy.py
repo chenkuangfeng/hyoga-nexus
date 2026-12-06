@@ -11,13 +11,8 @@ BUILTIN_TOOL_NAMES = ('ask_user', 'save_checkpoint', 'propose_memory_draft', 'co
                       'write_file', 'edit_file', 'bash', 'job_start', 'job_wait',
                       'job_cancel', 'web_search', 'web_fetch', 'delegate_task', 'analyze_image', 'schedule_list', 'schedule_manage')
 #: Tools that no longer exist. Saved settings and published agent versions may still name them: they are accepted,
-#: and ignored when a Run is prepared. The retired names below were renamed (openspec 2026-12-06-tool-renaming):
-#: `run_skill_script` was replaced by `exec_skill` earlier; the rest map to the current ``BUILTIN_TOOL_NAMES``.
-RETIRED_TOOL_NAMES = frozenset({'run_skill_script', 'sandbox_exec', 'sandbox_exec_async', 'sandbox_job_wait',
-                                'sandbox_job_cancel', 'sandbox_list_files', 'sandbox_read_file', 'sandbox_write_file',
-                                'sandbox_edit_file', 'sandbox_search_files', 'exec_skill', 'skill_search',
-                                'update_working_checkpoint', 'start_long_term_update', 'vision_analyze', 'grep_chunks',
-                                'skill_manage', 'skill_save', 'skill_rollback', 'cronjob_list', 'cronjob_manage'})
+#: and ignored when a Run is prepared. `run_skill_script` was replaced by `exec_skill` (openspec 2026-11-07-skill-evolution).
+RETIRED_TOOL_NAMES = frozenset({'run_skill_script'})
 #: Tools of the `sandbox` group (openspec 2026-11-07-tool-expansion, section 4). Renamed without the sandbox_ prefix
 #: (openspec 2026-12-06-tool-renaming); the group id stays ``sandbox``.
 SANDBOX_TOOL_NAMES = frozenset({'list_files', 'read_file', 'search_files',
