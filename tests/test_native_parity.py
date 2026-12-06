@@ -102,13 +102,19 @@ def test_native_steer_acknowledges_after_tool_and_continues(settings_client, dat
     identity[0] = principal
     path = f'/api/v1/tenants/{tenant.id}/native/runs/{run.id}/steer'
     invoked = []
+    receipt_id = None
 
     async def lookup(arguments, context):
+        nonlocal receipt_id
         invoked.append(arguments['scope'])
         if arguments['scope'] == 'all':
             result = client.post(path, json={'content': 'Only check Shanghai.'},
                                  headers={'Idempotency-Key': 'lookup-steer'})
             assert result.status_code == 202
+            receipt_id = UUID(result.json()['id'])
+            repeated = client.post(path, json={'content': 'Only check Shanghai.'},
+                                   headers={'Idempotency-Key': 'lookup-steer'})
+            assert repeated.status_code == 202 and UUID(repeated.json()['id']) == receipt_id
         return ToolResult(arguments['scope'])
 
     def registry(store):
@@ -135,6 +141,9 @@ def test_native_steer_acknowledges_after_tool_and_continues(settings_client, dat
     assert all('Start your visible reply' not in msg.content for msg in model.requests[2].messages)
 
     from nexus_platform.runs.service import list_events
+    with database() as db, db.begin():
+        steer = db.get(MessageRecord, receipt_id)
+        assert steer.run_id == run.id and steer.content == 'Only check Shanghai.'
     with database() as db:
         events = list_events(db, principal, tenant.id, run.id, 0)
         assert [e.payload['text'] for e in events if e.event_type == 'message.completed'] == [

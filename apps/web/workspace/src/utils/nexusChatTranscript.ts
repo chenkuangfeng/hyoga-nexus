@@ -20,6 +20,13 @@ export interface ChatUserRow {
   created_at: string
 }
 
+/** An accepted correction keeps its receipt ID until the durable message is loaded. */
+export interface PendingSteer {
+  id: string
+  runId: string
+  content: string
+}
+
 /** Fields read by WeKnora `botmsg`, `AgentStreamDisplay` and the prompt dock. */
 export interface ChatAssistantRow {
   role: 'assistant'
@@ -96,75 +103,64 @@ function assistantRow(runId: string | null, key: string, content: string, create
  * - The live Run, when not yet persisted, is appended after `pendingUsers`.
  */
 export function buildChatRows(messages: readonly ConversationMessage[],
-  eventsByRun: ReadonlyMap<string, readonly RunEvent[]>, pendingUsers: readonly string[] = [],
+  eventsByRun: ReadonlyMap<string, readonly RunEvent[]>, pendingUsers: readonly (string | PendingSteer)[] = [],
   live: LiveRun | null = null, baseOptions: AgentEventStreamOptions = {}): ChatRow[] {
   const rows: ChatRow[] = []
-  // A Run may fail before creating any assistant/tool message. Preserve that terminal explanation,
-  // placing it after its last user message rather than hiding it or borrowing a newer Run's cause.
-  const replyRuns = new Set(messages.filter(message => message.role === 'assistant' || message.role === 'tool')
-    .map(message => message.run_id).filter(Boolean))
-  const lastUserMessageByRun = new Map<string, number>()
-  messages.forEach((message, index) => { if (message.role === 'user' && message.run_id) lastUserMessageByRun.set(message.run_id, index) })
-  let group: { runId: string | null; key: string; texts: string[]; createdAt: string;
-    citations: KnowledgeCitation[]; lastAssistantMessageId: string } | null = null
-
-  const flush = () => {
-    if (!group) return
-    const isLive = live !== null && group.runId === live.id
-    const events = isLive ? live!.events : group.runId ? eventsByRun.get(group.runId) : undefined
-    const status = isLive ? live!.status : events ? statusFromEvents(events) : 'completed'
-    const content = group.texts.join('\n\n')
-    if (content || (events && events.length > 0)) {
-      rows.push(assistantRow(group.runId, group.key, content, group.createdAt, events, status,
-        isLive && !TERMINAL_RUN_STATUSES.has(status), { ...baseOptions, ...(isLive ? live!.options : {}) },
-        mergeCitations(group.citations), group.lastAssistantMessageId))
-    }
-    group = null
-  }
+  const lastByKey = new Map<string, number>()
+  const groups = new Map<string, { texts: string[]; createdAt: string;
+    citations: KnowledgeCitation[]; lastAssistantMessageId: string }>()
 
   for (const [index, message] of messages.entries()) {
-    if (message.role === 'user') {
-      // Hermes-style steer continues the current execution. Flushing here would
-      // render the same complete Run event stream both before and after the steer.
-      if (!message.run_id || group?.runId !== message.run_id) flush()
-      rows.push({ role: 'user', id: message.id, content: message.content, created_at: message.created_at })
-      if (message.run_id && !replyRuns.has(message.run_id) && lastUserMessageByRun.get(message.run_id) === index) {
-        const current = live?.id === message.run_id ? live : null
-        const events = current?.events ?? eventsByRun.get(message.run_id)
-        const status = current?.status ?? (events ? statusFromEvents(events) : 'completed')
-        if (status === 'failed' || status === 'interrupted') {
-          const row = assistantRow(message.run_id, message.run_id, '', message.created_at, events ?? [], status,
-            false, { ...baseOptions, ...current?.options })
-          if (row.agentEventStream.length > 0) rows.push(row)
-        }
-      }
-      continue
-    }
-    if (message.role !== 'assistant' && message.role !== 'tool') continue
+    if (message.role !== 'user' && message.role !== 'assistant' && message.role !== 'tool') continue
     const key = message.run_id ?? message.id
-    if (!group || group.key !== key) {
-      flush()
-      group = { runId: message.run_id, key, texts: [], createdAt: message.created_at,
-        citations: [], lastAssistantMessageId: '' }
+    lastByKey.set(key, index)
+    if (message.role === 'user') continue
+    let group = groups.get(key)
+    if (!group) {
+      group = { texts: [], createdAt: message.created_at, citations: [], lastAssistantMessageId: '' }
+      groups.set(key, group)
     }
     if (message.role === 'assistant') {
       group.lastAssistantMessageId = message.id
       if (message.content.trim()) group.texts.push(message.content)
+      if (message.citations?.length) group.citations.push(...message.citations)
     }
-    if (message.role === 'assistant' && message.citations?.length) group.citations.push(...message.citations)
   }
-  flush()
 
-  // Pending steers belong before the current Run's single evolving answer, just
-  // like persisted user_steer rows. Do not move answers from earlier Runs.
-  const activeAnswerIndex = live && pendingUsers.length
+  // An adjacent input from a queued Run may arrive before the active Run ends.
+  // Emit each Run's answer once, after its last relevant persisted message.
+  for (const [index, message] of messages.entries()) {
+    if (message.role === 'user') {
+      rows.push({ role: 'user', id: message.id, content: message.content, created_at: message.created_at })
+    }
+    const key = message.run_id ?? message.id
+    if (lastByKey.get(key) !== index) continue
+    const group = groups.get(key)
+    const current = live?.id === message.run_id ? live : null
+    const events = current?.events ?? (message.run_id ? eventsByRun.get(message.run_id) : undefined)
+    const status = current?.status ?? (events ? statusFromEvents(events) : 'completed')
+    const content = group?.texts.join('\n\n') ?? ''
+    if (group ? !content && !events?.length : status !== 'failed' && status !== 'interrupted') continue
+    const row = assistantRow(message.run_id, key, content, group?.createdAt ?? message.created_at,
+      events, status, !!current && !TERMINAL_RUN_STATUSES.has(status), { ...baseOptions, ...current?.options },
+      mergeCitations(group?.citations ?? []), group?.lastAssistantMessageId)
+    if (group || row.agentEventStream.length) rows.push(row)
+  }
+
+  const persistedIds = new Set(messages.map(message => message.id))
+  const previews = pendingUsers.flatMap((input, index): ChatUserRow[] => {
+    if (typeof input === 'string') return [{ role: 'user', id: `pending-${index}`, content: input, created_at: '' }]
+    if (input.runId !== live?.id || persistedIds.has(input.id)) return []
+    persistedIds.add(input.id)
+    return [{ role: 'user', id: input.id, content: input.content, created_at: '' }]
+  })
+
+  // Accepted corrections belong before the current Run's single evolving answer.
+  const activeAnswerIndex = live && previews.length
     ? rows.findIndex(row => row.role === 'assistant' && row.run_id === live.id)
     : -1
   const activeAnswer = activeAnswerIndex >= 0 ? rows.splice(activeAnswerIndex, 1)[0] : undefined
-
-  pendingUsers.forEach((text, index) => {
-    rows.push({ role: 'user', id: `pending-${index}`, content: text, created_at: '' })
-  })
+  rows.push(...previews)
 
   if (activeAnswer) rows.push(activeAnswer)
 

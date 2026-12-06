@@ -171,7 +171,7 @@ import { shouldShowConversationTimestamp } from '@/utils/messageTimestamp'
 import { listSessionArtifacts, type ArtifactLibraryItem } from '@nexus-web/core/api/artifacts'
 import { deriveSessionTitle } from '@/utils/nexusChatTitle'
 import { summarizeAskUserAnswer, type AskUserQuestion } from '@/utils/askUser'
-import { buildChatRows, runsNeedingEvents, type ChatRow } from '@/utils/nexusChatTranscript'
+import { buildChatRows, runsNeedingEvents, type ChatRow, type PendingSteer } from '@/utils/nexusChatTranscript'
 import { usageFromEvents, usageFromTrajectory } from '@/utils/contextUsage'
 
 const { t } = useI18n()
@@ -225,7 +225,7 @@ const loading = ref(false)
 const errorText = ref('')
 const agents = ref<AgentView[]>([])
 const selectedAgent = ref<string | undefined>(undefined)
-const pendingUsers = ref<string[]>([])
+const pendingUsers = ref<(string | PendingSteer)[]>([])
 const inputFieldRef = ref<{ prefill?: (text: string) => void } | null>(null)
 /** Agent version the open session is bound to; shown on the composer's agent button. */
 const sessionAgentVersion = ref('')
@@ -552,11 +552,15 @@ async function onSteerMsg(text: string) {
   if (!current || !canSteer(current)) return
   const sessionId = activeSessionId.value
   const tenant = tenantId.value
-  const isCurrent = () => activeSessionId.value === sessionId && tenantId.value === tenant && run.value?.id === current.id
+  const userId = authStore.user?.id
+  const isCurrent = () => activeSessionId.value === sessionId && tenantId.value === tenant
+    && authStore.user?.id === userId && run.value?.id === current.id
 
   try {
-    await native.steer(text)
-    if (isCurrent() && !isTerminal(run.value)) pendingUsers.value = [...pendingUsers.value, text]
+    const id = await native.steer(text)
+    if (id && isCurrent() && !isTerminal(run.value)) {
+      pendingUsers.value = [...pendingUsers.value, { id, runId: current.id, content: text }]
+    }
   } catch (error) {
     if (isCurrent()) MessagePlugin.error(messageOf(error, t('nativeRuns.sendError')))
   }
@@ -734,6 +738,7 @@ watch(activeSessionId, (id) => {
 
 watch([tenantId, () => authStore.user?.id], () => {
   artifactRequest++; sessionArtifacts.value = []; artifactsError.value = false; artifactsLoading.value = false
+  pendingUsers.value = []
   if (isWelcome.value) void loadAgents()
   else void openSession()
 }, { flush: 'sync' })

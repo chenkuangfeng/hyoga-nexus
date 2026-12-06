@@ -2118,13 +2118,15 @@ const createSession = async (
     return;
   }
   if (props.nexusMode) {
+    const content = query.value.trim();
+    if (content !== val.trim()) return;
+    clearvalue();
     // 运行中且可追加指令时作为 steer 发送；其余情况作为新的一轮提交，排队由服务端 FIFO 处理。
     if (props.isReplying && props.canSteer) {
-      emit('steer-msg', val.trim(), [], delivery);
+      emit('steer-msg', content, [], delivery);
     } else {
-      emit('send-msg', val.trim(), '', [], [], [], options);
+      emit('send-msg', content, '', [], [], [], options);
     }
-    clearvalue();
     void focusInput();
     return;
   }

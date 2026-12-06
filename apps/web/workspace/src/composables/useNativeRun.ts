@@ -219,10 +219,10 @@ export function useNativeRun(getTenantId: () => string | null) {
   }
 
   /** Queue a correction for a running Run. The text is delivered at the next round boundary. */
-  async function steer(content: string): Promise<void> {
+  async function steer(content: string): Promise<string | undefined> {
     const run = state.value.run
     if (!run) return
-    await steerRun(requireTenant(), run.id, content, newIdempotencyKey())
+    return steerRun(requireTenant(), run.id, content, newIdempotencyKey())
   }
 
   /** Answer the question the Run is waiting for, then follow it again. */

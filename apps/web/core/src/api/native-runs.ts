@@ -214,10 +214,11 @@ export async function acknowledgeWatchdog(tenantId: string, runId: string): Prom
   return requireValid(data, isRunView, 'run')
 }
 
-/** Queue a correction for a running Run; it is injected at the next round boundary and never starts a new Run. */
-export async function steerRun(tenantId: string, runId: string, content: string, idempotencyKey: string): Promise<void> {
-  await post(`/api/v1/tenants/${encodeURIComponent(tenantId)}/native/runs/${encodeURIComponent(runId)}/steer`,
+/** Queue a correction and return the receipt ID for the conversation bubble. */
+export async function steerRun(tenantId: string, runId: string, content: string, idempotencyKey: string): Promise<string> {
+  const receipt = await post<{ id: string }>(`/api/v1/tenants/${encodeURIComponent(tenantId)}/native/runs/${encodeURIComponent(runId)}/steer`,
     { content }, { headers: { 'Idempotency-Key': idempotencyKey } })
+  return receipt.id
 }
 
 /** Headers the axios interceptor adds, repeated for the SSE request which bypasses axios. */

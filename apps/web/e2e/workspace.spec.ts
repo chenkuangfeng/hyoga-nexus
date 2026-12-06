@@ -90,15 +90,22 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   let accepted = false
   let toolFinished = false
   let secondToolStarted = false
+  let settled = false
   const progress = '已获取部署清单。'.repeat(24) + '\n正在核对上海环境的服务状态。'
   api.handle(request => {
     const path = new URL(request.url()).pathname
     if (path === `${root}/sessions`) return { body: [{ id: 's1', agent_version_id: 'av1', title: '检查部署' }] }
     if (path === `${root}/sessions/s1/messages`) return { body: {
-      messages: [{ id: 'm1', run_id: run.id, sequence: 1, role: 'user', content: '检查部署', created_at: timestamp }],
-      latest_run: run, blocked: null,
+      messages: [
+        { id: 'm1', run_id: run.id, sequence: 1, role: 'user', content: '检查部署', created_at: timestamp },
+        ...(settled ? [
+          { id: 'steer1', run_id: run.id, sequence: 2, role: 'user', content: '只检查上海环境', created_at: timestamp },
+          { id: 'm3', run_id: run.id, sequence: 3, role: 'assistant', content: '检查完成。', created_at: timestamp },
+        ] : []),
+      ],
+      latest_run: settled ? { ...run, status: 'completed', ended_at: timestamp } : run, blocked: null,
     } }
-    if (path === `${root}/runs/r1`) return { body: run }
+    if (path === `${root}/runs/r1`) return { body: settled ? { ...run, status: 'completed', ended_at: timestamp } : run }
     if (path === `${root}/runs/r1/trajectory` || path === `${root}/native/sessions/s1/tool-grants`) return { body: [] }
     if (path === `${root}/artifacts`) return { body: { items: [] } }
     if (path === `${root}/native/runs/r1/steer` && request.method() === 'POST') {
@@ -119,6 +126,11 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
       { event_type: 'message.completed', payload: { turn: 2, text: '收到，我只检查上海环境。' } },
       { event_type: 'tool.started', payload: { invocation_id: 'c2', name: 'search_knowledge' } },
     )
+    if (settled) events.push(
+      { event_type: 'tool.completed', payload: { invocation_id: 'c2', summary: '已检索' } },
+      { event_type: 'message.completed', payload: { turn: 3, text: '检查完成。' } },
+      { event_type: 'run.completed', payload: {} },
+    )
     const after = Number(route.request().headers()['last-event-id'] || 0)
     const body = events.map((event, i) => ({
       ...event, sequence: i + 1, event_id: `e${i}`, run_id: run.id, occurred_at: timestamp,
@@ -137,6 +149,9 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   await composer.press('Enter')
   await expect(transcript.getByText('只检查上海环境', { exact: true })).toBeVisible()
   expect(accepted).toBe(true)
+  const steer = transcript.locator('[data-message-id="steer1"]')
+  await expect(steer).toHaveCount(1)
+  await steer.evaluate(node => node.setAttribute('data-observed-steer', 'true'))
   await expect(page.getByText('提示已发送，将在下一轮生效')).toHaveCount(0)
   toolFinished = true
   await expect(transcript.getByText('收到，我只检查上海环境。', { exact: true })).toBeVisible()
@@ -150,6 +165,13 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   await expect(reply).toHaveAttribute('data-observed-reply', 'true')
   await expect(reply).toHaveText('收到，我只检查上海环境。')
   await expect(tail.locator('xpath=following-sibling::*[1]')).toHaveClass(/event-answer/)
+
+  const reload = page.waitForResponse(response => response.url().endsWith('/sessions/s1/messages'))
+  settled = true
+  await reload
+  await expect(transcript.getByText('检查完成。', { exact: true })).toBeVisible()
+  await expect(transcript.getByText('只检查上海环境', { exact: true })).toHaveCount(1)
+  await expect(steer).toHaveAttribute('data-observed-steer', 'true')
 
 })
 

@@ -169,3 +169,29 @@ test('identical answers from separate Runs remain distinct after steering', () =
     msg('user', '问题二', 'r2'), msg('assistant', '相同回答', 'r2')], new Map())
   assert.deepEqual(rows.filter(row => row.role === 'assistant').map(row => row.content), ['相同回答', '相同回答'])
 })
+
+test('交错到达的 Run 消息只渲染一次对应的回答', () => {
+  const rows = buildChatRows([
+    msg('user', '原问题', 'r1'),
+    msg('assistant', '处理中', 'r1'),
+    msg('user', '下一轮问题', 'r2'),
+    msg('user', '补充要求', 'r1'),
+    msg('assistant', '最终结果', 'r1'),
+  ], new Map())
+  assert.deepEqual(rows.filter(row => row.role === 'assistant').map(row => [row.id, row.content]), [
+    ['r1', '处理中\n\n最终结果'],
+  ])
+})
+
+test('即时追加按 ID 与持久消息接续，相同正文的独立追加各占一行', () => {
+  const original = msg('user', '原问题', 'r1')
+  const first = { id: 'steer1', runId: 'r1', content: '补充要求' }
+  const second = { ...first, id: 'steer2' }
+  const live = { id: 'r1', status: 'running', events: [] }
+  const persisted = { ...msg('user', first.content, 'r1'), id: first.id }
+  const previews = [first, first, second, { ...first, id: 'old', runId: 'old-run' }]
+  for (const messages of [[original], [original, persisted]]) {
+    const users = buildChatRows(messages, new Map(), previews, live).filter(row => row.role === 'user')
+    assert.deepEqual(users.map(row => row.id), [original.id, first.id, second.id])
+  }
+})
