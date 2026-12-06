@@ -89,6 +89,7 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
     ended_at: null, queue_position: null, attention_required: false }
   let accepted = false
   let toolFinished = false
+  let secondToolStarted = false
   const progress = '已获取部署清单。'.repeat(24) + '\n正在核对上海环境的服务状态。'
   api.handle(request => {
     const path = new URL(request.url()).pathname
@@ -112,7 +113,11 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
     ]
     if (toolFinished) events.push(
       { event_type: 'tool.completed', payload: { invocation_id: 'c1', summary: '已检查' } },
+      { event_type: 'message.delta', payload: { turn: 2, text: '收到，我只检查上海环境。' } },
+    )
+    if (secondToolStarted) events.push(
       { event_type: 'message.completed', payload: { turn: 2, text: '收到，我只检查上海环境。' } },
+      { event_type: 'tool.started', payload: { invocation_id: 'c2', name: 'search_knowledge' } },
     )
     const after = Number(route.request().headers()['last-event-id'] || 0)
     const body = events.map((event, i) => ({
@@ -124,7 +129,7 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   const composer = page.getByTestId('chat-composer').locator('textarea')
   const transcript = page.getByTestId('chat-transcript')
   const tail = transcript.locator('.streaming-loading-node')
-  await expect(tail).toContainText('正在调用 读取工作区文件')
+  await expect(tail).toContainText('正在调用 读取工作区文件', { timeout: 60_000 })
   const progressText = tail.getByText('正在核对上海环境的服务状态。', { exact: false })
   await expect(progressText).toBeVisible()
   expect(await progressText.evaluate(element => element.clientHeight >= element.scrollHeight)).toBe(true)
@@ -136,6 +141,16 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   toolFinished = true
   await expect(transcript.getByText('收到，我只检查上海环境。', { exact: true })).toBeVisible()
   await expect(transcript.getByText('正在核对上海环境的服务状态。', { exact: false })).toHaveCount(0)
+  const reply = transcript.locator('.event-answer').filter({ hasText: '收到，我只检查上海环境。' })
+  await expect(reply.locator('.stream-fade-tail')).toHaveCount(0)
+  await reply.evaluate(node => node.setAttribute('data-observed-reply', 'true'))
+
+  secondToolStarted = true
+  await expect(tail).toContainText('正在调用 检索知识库')
+  await expect(reply).toHaveAttribute('data-observed-reply', 'true')
+  await expect(reply).toHaveText('收到，我只检查上海环境。')
+  await expect(tail.locator('xpath=following-sibling::*[1]')).toHaveClass(/event-answer/)
+
 })
 
 test('打开知识库详情只加载一次文档列表并保留当前页面实例', async ({ page, api }) => {

@@ -342,7 +342,6 @@
       </div>
       <template v-for="(event, index) in timelineEvents" :key="getEventKey(event, index)">
         <div v-if="event && event.type && !foldedStepKeys.has(getEventKey(event, index))" class="event-item" :class="{
-          'event-answer': event.type === 'answer',
           'tree-child': isStreamingTimelineEvent(event),
           'tree-child-progress': event.type === 'child_task',
           'tree-child-last': isStreamingTimelineEvent(event) && !showActivityTail && index === lastStreamingTimelineEventIndex
@@ -464,91 +463,6 @@
                     <div v-html="renderMarkdownContent(event.tool_data.thought)"></div>
                   </div>
                 </div>
-              </div>
-            </div>
-
-            <!-- Answer Event -->
-            <div v-else-if="event.type === 'answer' && (event.done || (event.content && event.content.trim()))"
-              class="answer-event">
-              <div v-if="event.content && event.content.trim()" class="answer-content markdown-content">
-                <div v-stable-html="renderAnswerContent(event === activeAnswerEventRef ? typedAnswer : event.content)">
-                </div>
-              </div>
-              <div v-if="event === pinnedAnswerEvent && (pinnedPageLinks.length > 0 || pinnedPageEdits.length > 0)"
-                class="answer-page-links">
-                <OpenPageCard v-for="link in pinnedPageLinks" :key="link.tool_call_id" :link="link.tool_data" />
-                <PageEditCard v-for="edit in pinnedPageEdits" :key="edit.tool_call_id" :fill="edit.tool_data"
-                  :tool-call-id="edit.tool_call_id" />
-              </div>
-              <div v-if="answerFullyRendered && event.done && event.content && event.content.trim()"
-                class="answer-toolbar" :class="{ 'answer-toolbar--persistent': hasArtifacts || artifactsCollecting }">
-                <t-tooltip v-if="canFork" :content="forkTooltip">
-                  <t-button size="small" variant="outline" shape="round" @click.stop="emitFork">
-                    <ChatActionIcon name="git-branch" />
-                  </t-button>
-                </t-tooltip>
-                <t-popconfirm
-                  v-if="canRewind"
-                  :confirm-btn="{ content: t('chat.rewind.confirmButton'), theme: 'danger', size: 'small' }"
-                  :cancel-btn="{ content: t('chat.rewind.cancelButton'), size: 'small' }"
-                  theme="warning"
-                  placement="top"
-                  :show-arrow="false"
-                  overlay-class-name="wk-popover chat-rewind-popconfirm"
-                  @confirm="emitRewind"
-                >
-                  <template #content>
-                    <div class="chat-rewind-confirm__title">{{ t('chat.rewind.confirmTitle') }}</div>
-                    <div class="chat-rewind-confirm__body">{{ t('chat.rewind.confirmBody') }}</div>
-                  </template>
-                  <t-tooltip :content="rewindTooltip">
-                    <t-button size="small" variant="outline" shape="round" @click.stop>
-                      <ChatActionIcon name="rollback" />
-                    </t-button>
-                  </t-tooltip>
-                </t-popconfirm>
-                <t-button size="small" variant="outline" shape="round" @click.stop="handleCopyAnswer(event)"
-                  :title="$t('agent.copy')" :aria-label="$t('agent.copy')">
-                  <ChatActionIcon name="copy" />
-                </t-button>
-                <t-button v-if="!embeddedMode" size="small" variant="outline" shape="round" @click.stop="handleAddToKnowledge(event)"
-                  :title="$t('agent.addToKnowledgeBase')">
-                  <ChatActionIcon name="bookmark-add" />
-                </t-button>
-                <!-- Includes files delivered by child agents. Embedded assistants
-                     use the same entry and open the artifact drawer. -->
-                <span v-if="hasArtifacts || artifactsCollecting" class="answer-toolbar__artifact"
-                  :class="{ 'is-collecting': artifactButtonCollecting, 'is-arrived': artifactArrived }"
-                  @animationend="onArtifactArriveEnd">
-                  <t-button size="small" variant="outline" shape="round"
-                    :disabled="artifactButtonCollecting"
-                    :title="hasArtifacts ? $t('agent.artifactDrawer.buttonTitle') : $t('agent.artifactDrawer.collecting')"
-                    :aria-label="hasArtifacts ? $t('agent.artifactDrawer.buttonTitle') : $t('agent.artifactDrawer.collecting')"
-                    @click.stop="openArtifacts()">
-                    <t-icon v-if="artifactButtonCollecting" name="loading" class="answer-toolbar__artifact-spinner" />
-                    <ChatActionIcon v-else name="folder" />
-                  </t-button>
-                  <span v-if="hasArtifacts" class="answer-toolbar__artifact-count" aria-hidden="true">{{ artifactCount }}</span>
-                </span>
-                <t-tooltip v-if="!embeddedMode && event.is_fallback" :content="$t('chat.fallbackHint')" placement="top">
-                  <t-button size="small" variant="outline" shape="round" class="fallback-icon-btn">
-                    <ChatActionIcon name="info-circle" />
-                  </t-button>
-                </t-tooltip>
-                <t-tooltip v-if="!embeddedMode && event.truncated" :content="$t('chat.truncatedHint')" placement="top">
-                  <t-button size="small" variant="outline" shape="round" class="fallback-icon-btn">
-                    <ChatActionIcon name="info-circle" />
-                  </t-button>
-                </t-tooltip>
-                <ChatRequestInfoButton v-if="showRequestInfo && isConversationDone" :session="session"
-                  :session-id="sessionId" />
-                <transition name="follow-up-toolbar-loading">
-                  <span v-if="!embeddedMode && followUpLoading" class="answer-toolbar__follow-up-loading" role="status"
-                    aria-live="polite">
-                    <t-icon name="lightbulb" />
-                    <span class="answer-toolbar__follow-up-label">{{ t('chat.followUpQuestionsLoading') }}</span>
-                  </span>
-                </transition>
               </div>
             </div>
 
@@ -706,6 +620,91 @@
                 <span v-else class="action-name">{{ t(childActivity === 'approval' ? 'agentStream.collaboration.status.waiting' : childActivity ? 'agentStream.collaboration.waiting' : 'chat.thinkingAlt') }}</span>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
+      <div v-for="(event, index) in answerEvents" :key="getEventKey(event, index)" class="event-item event-answer">
+        <!-- Answer Event -->
+        <div class="answer-event">
+          <div v-if="event.content && event.content.trim()" class="answer-content markdown-content">
+            <div v-stable-html="renderAnswerContent(event === activeAnswerEventRef ? typedAnswer : event.content)">
+            </div>
+          </div>
+          <div v-if="event === pinnedAnswerEvent && (pinnedPageLinks.length > 0 || pinnedPageEdits.length > 0)"
+            class="answer-page-links">
+            <OpenPageCard v-for="link in pinnedPageLinks" :key="link.tool_call_id" :link="link.tool_data" />
+            <PageEditCard v-for="edit in pinnedPageEdits" :key="edit.tool_call_id" :fill="edit.tool_data"
+              :tool-call-id="edit.tool_call_id" />
+          </div>
+          <div v-if="answerFullyRendered && event.done && event.content && event.content.trim()"
+            class="answer-toolbar" :class="{ 'answer-toolbar--persistent': hasArtifacts || artifactsCollecting }">
+            <t-tooltip v-if="canFork" :content="forkTooltip">
+              <t-button size="small" variant="outline" shape="round" @click.stop="emitFork">
+                <ChatActionIcon name="git-branch" />
+              </t-button>
+            </t-tooltip>
+            <t-popconfirm
+              v-if="canRewind"
+              :confirm-btn="{ content: t('chat.rewind.confirmButton'), theme: 'danger', size: 'small' }"
+              :cancel-btn="{ content: t('chat.rewind.cancelButton'), size: 'small' }"
+              theme="warning"
+              placement="top"
+              :show-arrow="false"
+              overlay-class-name="wk-popover chat-rewind-popconfirm"
+              @confirm="emitRewind"
+            >
+              <template #content>
+                <div class="chat-rewind-confirm__title">{{ t('chat.rewind.confirmTitle') }}</div>
+                <div class="chat-rewind-confirm__body">{{ t('chat.rewind.confirmBody') }}</div>
+              </template>
+              <t-tooltip :content="rewindTooltip">
+                <t-button size="small" variant="outline" shape="round" @click.stop>
+                  <ChatActionIcon name="rollback" />
+                </t-button>
+              </t-tooltip>
+            </t-popconfirm>
+            <t-button size="small" variant="outline" shape="round" @click.stop="handleCopyAnswer(event)"
+              :title="$t('agent.copy')" :aria-label="$t('agent.copy')">
+              <ChatActionIcon name="copy" />
+            </t-button>
+            <t-button v-if="!embeddedMode" size="small" variant="outline" shape="round" @click.stop="handleAddToKnowledge(event)"
+              :title="$t('agent.addToKnowledgeBase')">
+              <ChatActionIcon name="bookmark-add" />
+            </t-button>
+            <!-- Includes files delivered by child agents. Embedded assistants
+                 use the same entry and open the artifact drawer. -->
+            <span v-if="hasArtifacts || artifactsCollecting" class="answer-toolbar__artifact"
+              :class="{ 'is-collecting': artifactButtonCollecting, 'is-arrived': artifactArrived }"
+              @animationend="onArtifactArriveEnd">
+              <t-button size="small" variant="outline" shape="round"
+                :disabled="artifactButtonCollecting"
+                :title="hasArtifacts ? $t('agent.artifactDrawer.buttonTitle') : $t('agent.artifactDrawer.collecting')"
+                :aria-label="hasArtifacts ? $t('agent.artifactDrawer.buttonTitle') : $t('agent.artifactDrawer.collecting')"
+                @click.stop="openArtifacts()">
+                <t-icon v-if="artifactButtonCollecting" name="loading" class="answer-toolbar__artifact-spinner" />
+                <ChatActionIcon v-else name="folder" />
+              </t-button>
+              <span v-if="hasArtifacts" class="answer-toolbar__artifact-count" aria-hidden="true">{{ artifactCount }}</span>
+            </span>
+            <t-tooltip v-if="!embeddedMode && event.is_fallback" :content="$t('chat.fallbackHint')" placement="top">
+              <t-button size="small" variant="outline" shape="round" class="fallback-icon-btn">
+                <ChatActionIcon name="info-circle" />
+              </t-button>
+            </t-tooltip>
+            <t-tooltip v-if="!embeddedMode && event.truncated" :content="$t('chat.truncatedHint')" placement="top">
+              <t-button size="small" variant="outline" shape="round" class="fallback-icon-btn">
+                <ChatActionIcon name="info-circle" />
+              </t-button>
+            </t-tooltip>
+            <ChatRequestInfoButton v-if="showRequestInfo && isConversationDone" :session="session"
+              :session-id="sessionId" />
+            <transition name="follow-up-toolbar-loading">
+              <span v-if="!embeddedMode && followUpLoading" class="answer-toolbar__follow-up-loading" role="status"
+                aria-live="polite">
+                <t-icon name="lightbulb" />
+                <span class="answer-toolbar__follow-up-label">{{ t('chat.followUpQuestionsLoading') }}</span>
+              </span>
+            </transition>
           </div>
         </div>
       </div>
@@ -2419,6 +2418,7 @@ const isPageReadEvent = (event: any): boolean =>
 const getEventKey = (event: any, index: number): string => {
   if (!event) return `event-${index}`;
   if (event.event_id) return `event-${event.event_id}`;
+  if (event.type === 'answer' && event.id) return `event-${event.id}`;
   // Prompt cards carry the tool_call_id of the call they block, so they are
   // keyed by their own id to stay distinct from that call's row.
   if (event.type === 'tool_approval_required' && event.pending_id) {
@@ -2437,7 +2437,11 @@ const getEventKey = (event: any, index: number): string => {
   return `event-${index}-${event.type || 'unknown'}`;
 };
 
-const timelineEvents = computed(() => attachReasoningToTools(displayEvents.value, canAttachReasoning));
+// Attach narration before splitting so an answer still acts as a boundary
+// between thoughts and tools. Each reply keeps its key when a new tool arrives.
+const timelineEvents = computed(() => attachReasoningToTools(displayEvents.value, canAttachReasoning)
+  .filter(event => event.type !== 'answer'));
+const answerEvents = computed(() => displayEvents.value.filter(event => event.type === 'answer'));
 
 // Long runs keep only their latest steps in view; anything still waiting on
 // the agent or the user stays out of the fold.
@@ -3569,7 +3573,7 @@ const handleAddToKnowledge = (answerEvent: any) => {
 // While streaming, the last timeline step is `tree-child-last` (margin-bottom: 0)
 // and the answer streams in directly beneath it. Give the answer breathing room
 // so it does not collide with the final tool row.
-.event-item.tree-child + .event-item.event-answer {
+.tree-child + .event-item.event-answer {
   margin-top: 16px;
 }
 
@@ -3661,7 +3665,6 @@ const handleAddToKnowledge = (answerEvent: any) => {
 
 // Answer Event - 无边框，直接显示内容
 .answer-event {
-  animation: fadeInUp 0.25s ease-out;
   min-height: 20px;
 
   .fallback-icon-btn {

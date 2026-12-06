@@ -64,3 +64,5 @@
 - [x] 覆盖补充、多次补充、刷新、直播、无事件回退及引用，验证并同步规格与模块文档。
 
 验证：`tsx --test src/utils/nexusChatTranscript.test.ts` 14 项通过；`uv run --locked pytest tests/test_native_parity.py -q` 9 项通过；Git 差异检查通过。本次未运行完整类型检查、构建和浏览器测试。补充规格同步至 `openspec/specs/chat-steer/spec.md`；原变更其他未完成验收保留，不整体归档。
+
+- [x] 渲染同一 Run 的工具链后再显示回复，移除流式文字渐隐并回归验证。67 项专项测试、SFC 编译及新增工具晚于回复到达的工作台浏览器用例通过。

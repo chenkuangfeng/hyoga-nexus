@@ -46,3 +46,7 @@
 源码对比：本地 Hermes `agent/agent_runtime_helpers.py::apply_pending_steer_to_tool_results` 和 `agent/turn_iteration_prep.py::_inject_steer_after_newest_tool_result` 把 steer 作为独立 user 消息放到工具结果之后，继续当前执行；`agent/prompt_builder.py::steer_user_row` 标识其来源。Hermes 还提供 interrupt / queue 模式，本次对齐执行中补充指令的 steer 路径，不扩展忙时模式。Nexus `directives.consume` 已按顺序原子落库和消费，orchestrator 在完整工具批次后的轮边界接收，保留现有授权、幂等与完成前补消费机制。
 
 前端以 run_id 作为回答归属，不因同一 Run 内的 user_steer 分割回答。中间工具、文本、引用聚合成一个回答，事件流只投影一次；不同 Run 即使文本相同也保留各自回答。pendingUsers 在当前 Run 回答前展示；纯投影处理不修改消息、事件或创建执行。
+
+### 流式回复位置与可读性
+
+沿用 WeKnora 的工具时间线与答复正文组件。事件投影先完成原有工具与思考关联，再分为时间线活动与答复正文；实时活动节点排在正文前，答案用稳定事件 ID 承接后续增量。共享 Markdown 渲染保留流式语法稳定处理，移除尾部遮罩。
