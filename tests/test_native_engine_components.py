@@ -342,12 +342,16 @@ def test_automatic_summary_does_not_publish_local_excerpts_when_budget_is_nearly
 
 @pytest.mark.parametrize(('failures', 'expected_status'), [(1, 'completed'), (2, 'failed')])
 def test_provider_context_overflow_forces_compaction_and_retries_once(failures, expected_status):
+    from nexus_runtimes.native.context.assembler import PUBLIC_PROGRESS_HINT
+
     class _Model:
         def __init__(self):
             self.requests = []
+            self.summary_requests = []
 
         async def stream(self, request):
             if request.use_provider_output_default:
+                self.summary_requests.append(request)
                 yield ModelChunk('text', text='Original goals and earlier tool findings retained.')
                 yield ModelChunk('done', finish_reason='stop')
                 return
@@ -374,7 +378,7 @@ def test_provider_context_overflow_forces_compaction_and_retries_once(failures, 
     )
     model, store = _Model(), _Store()
     policy = NativePolicy(working_memory=False)
-    context = ContextAssembler(model, store, policy)
+    context = ContextAssembler(model, store, policy, public_progress=True)
     orchestrator = RunOrchestrator(model, _Tools(), store, policy=policy)
     from nexus_core.runtime.context import ContextBlock
     class StepProvider:
@@ -398,6 +402,9 @@ def test_provider_context_overflow_forces_compaction_and_retries_once(failures, 
     assert step_provider.calls == 1
     assert all(any(m.content == 'step reference' for m in r.messages) for r in model.requests)
     assert len(model.requests) == 2
+    assert all(sum(m.content.count(PUBLIC_PROGRESS_HINT) for m in r.messages) == 1 for r in model.requests)
+    assert model.summary_requests
+    assert all(PUBLIC_PROGRESS_HINT not in m.content for r in model.summary_requests for m in r.messages)
     assert any(message.content == old_tool_result for message in model.requests[0].messages)
     assert not any(message.content == old_tool_result for message in model.requests[1].messages)
     assert any(message.content == latest_tool_result for message in model.requests[1].messages)

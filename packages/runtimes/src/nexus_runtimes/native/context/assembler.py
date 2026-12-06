@@ -8,14 +8,23 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from nexus_core.runtime import RuntimeFault
+from nexus_core.runtime import ModelMessage, RuntimeFault
 
 from .assembly import append_context
 from .budgeting import compression_threshold, effective_input_window, request_input_allowance
 from .tokens import estimate_tokens as estimate_tokens
 from .trajectory import CompactionTrace, changed_context_text
+
+
+PUBLIC_PROGRESS_HINT = (
+    'For a multi-step task, briefly tell the user in visible assistant text what you will do '
+    'before substantial work, or what you have confirmed when a result changes the next action. '
+    'Use one short sentence in the user’s language. When tools are still needed, include the tool '
+    'calls in the same response and keep working. Answer simple requests directly. '
+    'Do not repeat previous updates, narrate routine calls, or claim results you have not verified.'
+)
 
 
 def message_bytes(messages) -> int:
@@ -52,9 +61,10 @@ class ModelView:
 class ContextAssembler:
     """Own the frozen tool prefix and use durable progress for compaction recovery state."""
 
-    def __init__(self, model, store, policy, *, compaction_model_factory=None):
+    def __init__(self, model, store, policy, *, compaction_model_factory=None, public_progress: bool = False):
         self.model, self.store, self.policy = model, store, policy
         self.compaction_model_factory = compaction_model_factory
+        self.public_progress = public_progress
         from .tool_projection import ToolProjection
         self._tool_projection = ToolProjection(store)
         self._digest: str | None = None
@@ -193,8 +203,16 @@ class ContextAssembler:
 
         Pass the actual turn definitions when tools are withdrawn so the estimate matches the request.
         """
-        messages = append_context(list(history),
-                                  working.anchor(turn), tail=self.policy.working_memory_tail)
+        messages = list(history)
+        if self.public_progress:
+            # Project on the wire copy before budgeting. Canonical history, which
+            # the compactor summarizes, never acquires this instruction.
+            if messages and messages[0].role == 'system':
+                system = messages[0]
+                messages[0] = replace(system, content=f'{system.content}\n\n{PUBLIC_PROGRESS_HINT}')
+            else:
+                messages.insert(0, ModelMessage('system', PUBLIC_PROGRESS_HINT))
+        messages = append_context(messages, working.anchor(turn), tail=self.policy.working_memory_tail)
         definition_tokens = self._definitions_tokens if definitions is None else estimate_tokens(str(definitions))
         return ModelView(messages, estimate_message_tokens(messages) + definition_tokens)
 

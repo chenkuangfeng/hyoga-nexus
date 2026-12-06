@@ -20,7 +20,8 @@ class RunSubmissionService:
         return existing, True
 
     def submit(self, principal: Principal, tenant_id: UUID, session_id: UUID, *,
-               message: str, idempotency_key: str, channel_locale: str = '') -> tuple[Run, bool]:
+               message: str, idempotency_key: str, channel_locale: str = '',
+               public_progress: bool = False) -> tuple[Run, bool]:
         """Submit or replay after current authorization, preserving the Session's fixed version.
 
         Invalid keys raise ValueError; invisible resources raise NotFound/Forbidden and
@@ -90,6 +91,7 @@ class RunSubmissionService:
                 "principal_id": str(member.user_id),
                 "membership_role": member.role,
                 **({"channel_locale": channel_locale} if channel_locale else {}),
+                **({"public_progress": True} if public_progress and agent.runtime_type == 'native' else {}),
                 "authorized_at": now.isoformat(),
             }
             candidate = Run(

@@ -285,7 +285,8 @@ class ExecutionPreparer:
                     runtime_budgets, RuntimeProgress(**state.progress), tuple(allowed_runs),
                     mcp_service_ids=tuple(run.config_snapshot.get("mcp_service_ids") or []),
                     context_blocks=tuple(blocks), source_watermark=watermark, handoff_id=str(summary.id) if summary else None,
-                    model_version_id=str(model.id), preparation_hits=tuple(sorted(warmed)))
+                    model_version_id=str(model.id), preparation_hits=tuple(sorted(warmed)),
+                    public_progress=run.config_snapshot.get("public_progress") is True)
                 prepared = PreparedContext(context, tuple(events), tuple(history), memory.provider_name,
                     memory.provider_generation, memory.need_snapshot,
                     context_digest(run.config_snapshot), query, str(version.id), started_at)

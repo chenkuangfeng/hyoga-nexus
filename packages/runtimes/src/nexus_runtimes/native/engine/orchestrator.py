@@ -103,7 +103,8 @@ class RunOrchestrator:
     Progress state survives waiting_input resumes, including working memory and guards.
     """
     def __init__(self, model, tools, store, *, hooks=(), policy: NativePolicy | None = None,
-                 transforms: HookRegistry | None = None, compaction_model_factory=None, context_providers=None):
+                 transforms: HookRegistry | None = None, compaction_model_factory=None, context_providers=None,
+                 public_progress: bool = False):
         self.model, self.tools, self.store = model, tools, store
         self.hooks, self.policy = list(hooks), policy or NativePolicy()
         self.transforms = transforms or HookRegistry()
@@ -115,7 +116,9 @@ class RunOrchestrator:
                                          repeat_stop_at=self.policy.tool_repeat_stop_at,
                                          failure_stop_at=self.policy.tool_failure_stop_at)
         self.turn_executor = TurnExecutor(self.model, self.store, self.policy)
-        self.context = ContextAssembler(self.model, self.store, self.policy, compaction_model_factory=compaction_model_factory)
+        self.context = ContextAssembler(self.model, self.store, self.policy,
+                                        compaction_model_factory=compaction_model_factory,
+                                        public_progress=public_progress)
 
     async def _hook(self, run_id, phase, turn=0, tool_name=None):
         for hook in tuple(self.hooks):

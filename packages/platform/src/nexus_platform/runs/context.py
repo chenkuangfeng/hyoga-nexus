@@ -36,3 +36,5 @@ class ExecutionContext:
     #: Diagnostics only. Never added to model messages or an authorization decision.
     preparation_ms: float | None = None
     preparation_hits: tuple[str, ...] = ()
+    #: Main-request policy set by the interactive submission entry point.
+    public_progress: bool = False

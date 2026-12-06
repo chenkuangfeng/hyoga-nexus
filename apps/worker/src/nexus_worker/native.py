@@ -290,7 +290,8 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             compaction_resolver = resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver())
             compaction_model_factory = lambda: compaction_model(context, factory, compaction_resolver, version_id)
         runtime = RunOrchestrator(model, gateway, store, hooks=hooks, policy=policy,
-                                  compaction_model_factory=compaction_model_factory, context_providers=provider_registry)
+                                  compaction_model_factory=compaction_model_factory, context_providers=provider_registry,
+                                  public_progress=context.public_progress)
         outcome = await runtime.run(
             RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget),
             RunContext(token=token, progress=context.progress))

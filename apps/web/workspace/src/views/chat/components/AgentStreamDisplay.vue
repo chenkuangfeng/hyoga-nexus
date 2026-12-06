@@ -3608,22 +3608,6 @@ const handleAddToKnowledge = (answerEvent: any) => {
 }
 
 
-.process-tree-root {
-  .action-title {
-    flex-wrap: wrap;
-    gap: 6px 8px;
-  }
-  .action-name.process-heading-name {
-    color: var(--td-text-color-primary);
-    font-size: var(--app-text-base);
-    font-weight: 600;
-    overflow-wrap: anywhere;
-  }
-  .action-name.tree-root-summary {
-    font-size: var(--app-text-sm);
-  }
-}
-
 .tree-root-summary {
   :deep(strong) {
     font-weight: 600;
@@ -4404,6 +4388,33 @@ const handleAddToKnowledge = (answerEvent: any) => {
   .tree-root .action-name {
     font-size: var(--app-text-base);
     color: var(--agent-step-color);
+  }
+
+  .process-tree-root {
+    .action-title {
+      flex: 1 1 auto;
+      flex-wrap: nowrap;
+      gap: 8px;
+    }
+
+    .action-name.process-heading-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--td-text-color-primary);
+      font-weight: 600;
+    }
+
+    .action-name.tree-root-summary {
+      flex-shrink: 0;
+      white-space: nowrap;
+      font-size: var(--app-text-sm);
+    }
+
+    .action-show-icon {
+      flex-shrink: 0;
+    }
   }
 
   .action-summary {

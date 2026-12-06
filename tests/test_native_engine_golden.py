@@ -194,3 +194,40 @@ def test_tool_round_commits_interim_text_and_separate_reasoning(database):
     assert interim.payload['interim'] is True
     assert final.payload['text'] == 'Checked.'
     assert 'interim' not in final.payload
+
+
+def test_interactive_run_gets_public_progress_prompt_without_storing_it_as_history(database):
+    from uuid import UUID
+
+    from starlette.requests import Request
+
+    from nexus_api.http.platform import create_run as submit_http_run
+    from nexus_api.schemas.platform import RunCreate
+    from nexus_platform.persistence.models import MessageRecord
+    from nexus_runtimes.native.context.assembler import PUBLIC_PROGRESS_HINT
+
+    principal, tenant, session, background, _ = stack(database, ['echo'])
+    original = FakeModel([[ModelChunk('text', text='Previous answer.')]])
+    assert run_once(database, 'worker', model_factory=lambda _: original)
+    assert all(PUBLIC_PROGRESS_HINT not in message.content for message in original.requests[0].messages)
+    assert 'public_progress' not in background.config_snapshot
+    with database() as db:
+        reply = submit_http_run(tenant.id, session.id, RunCreate(message='Check the date.'),
+                                Request({'type': 'http'}), 'workbench-run', principal, db)
+        run_id = UUID(str(reply.id))
+
+    model = FakeModel([
+        [ModelChunk('text', text='I will check the date.'), call('echo', '{"text":"ok"}')],
+        [ModelChunk('text', text='Checked.')],
+    ])
+    assert run_once(database, 'worker', model_factory=lambda _: model, registry_factory=lambda _: echo_tool())
+    assert len(model.requests) == 2
+    for request in model.requests:
+        assert request.messages[0].role == 'system'
+        assert 'Use only authorized tools.' in request.messages[0].content
+        assert sum(message.content.count(PUBLIC_PROGRESS_HINT) for message in request.messages) == 1
+    with database() as db:
+        events = list_events(db, principal, tenant.id, run_id, 0)
+        history = db.scalars(select(MessageRecord).where(MessageRecord.session_id == session.id)).all()
+    assert all(PUBLIC_PROGRESS_HINT not in message.content for message in history)
+    assert any(event.event_type == 'message.completed' and event.payload.get('interim') is True for event in events)

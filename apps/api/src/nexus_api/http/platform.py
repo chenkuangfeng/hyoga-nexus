@@ -576,7 +576,7 @@ def create_run(
 ):
     key = (idempotency_key or str(request.state.request_id)).strip()
     row, replayed = runs.create_run(
-        db, principal, tenant_id, session_id, message=body.message, idempotency_key=key
+        db, principal, tenant_id, session_id, message=body.message, idempotency_key=key, public_progress=True
     )
     request.state.idempotent_replay = replayed
     view = RunView.model_validate(row, from_attributes=True)
