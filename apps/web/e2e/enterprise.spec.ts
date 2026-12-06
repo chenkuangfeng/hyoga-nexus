@@ -995,76 +995,29 @@ test('智能体工具配置中文父子开关并保存组状态和工具绑定',
   expect(writes[0]).toMatchObject({budgets:{behavior:{tool_groups_enabled:{sandbox:true}}},resource_bindings:[{kind:'tool',resource_id:'sandbox_exec'}]})
 })
 
-test('全局运行配置支持保存、冲突提示和窄屏访问', async ({ page, api }) => {
+test('空间运行配置只提交六项默认值', async ({ page, api }) => {
   await api.signIn()
-  let version = 1, conflict = false
+  const defaults = { budgets: { max_seconds: 600, max_rounds: 12, max_tokens: 0, max_output_tokens: 2048,
+    model_timeout_seconds: 60 }, behavior: { model_retries: 2 } }
   const writes: Record<string, unknown>[] = []
-  const policy = {
-    defaults: { budgets: { max_seconds: 120, max_rounds: 12, max_tokens: 0, max_model_attempts: 0 },
-      behavior: { model_retries: 2, compact_high_ratio: 1, compact_low_ratio: 0.6, tool_preview_chars: 500,
-        tool_output_inline_limit: 2000, tool_repeat_warn_at: 3, tool_repeat_stop_at: 8, tool_turn_budget_chars: 20000 } },
-    hard_limits: {}, fields: { budgets: [{ name: 'max_seconds', min: 1, max: 86400, integer: false }], behavior: [] },
-  }
   api.handle(request => {
     const path = new URL(request.url()).pathname
-    if (path === '/api/v1/auth/me') return { body: { success: true, data: {
-      user: { id: 'u', username: 'Owner', email: 'owner@example.test', tenant_id: 'a', is_platform_admin: true },
-      tenant: { id: 'a', name: 'Acme' }, memberships: [{ tenant_id: 'a', tenant_name: 'Acme', role: 'owner', entries: ['workspace', 'enterprise'] }],
-    } } }
-    if (path === '/api/v1/platform/runtime-settings') {
-      if (request.method() === 'PUT') {
-        writes.push(request.postDataJSON() as Record<string, unknown>)
-        if (conflict) return { status: 409, body: { error: { code: 'conflict' } } }
-        version++
-      }
-      return { body: { ...policy, version } }
+    if (path === '/api/v1/tenants/a/admin') return { body: { id: 'a', code: 'ACME', name: 'Acme', description: '', role: 'owner', status: 'active', created_at: '2026-12-06T00:00:00Z' } }
+    if (/\/tenants\/[^/]+\/runtime-settings$/.test(path)) {
+      if (request.method() === 'PUT') writes.push(request.postDataJSON())
+      return { body: { version: writes.length + 1, defaults,
+        fields: { budgets: [{ name: 'max_seconds', min: 1, max: 86400, integer: false }],
+          behavior: [{ name: 'model_retries', min: 0, max: 5, integer: true }] } } }
     }
   })
-  await page.goto('runtime-settings')
-  await expect(page.locator('#enterprise-navigation').getByRole('link', { name: '全局运行配置' })).toBeVisible()
-  await expect(page.locator('#default-max_seconds')).toHaveValue(/^2(?:\.00)?$/)
-  await page.locator('#default-max_seconds').focus()
-  await page.locator('#default-max_seconds').press('ControlOrMeta+A')
-  await page.locator('#default-max_seconds').pressSequentially('10')
-  await page.locator('#default-max_seconds').blur()
-  await expect(page.getByText('Run 实际执行的总时间', { exact: false })).toBeVisible()
-  await page.locator('#cap-max_seconds').pressSequentially('15')
-  await page.locator('#cap-max_seconds').blur()
+  await page.goto('enterprise')
+  await page.locator('.t-tabs__nav-item').filter({ hasText: '运行配置' }).click()
+  await expect(page.locator('#default-model_retries')).toBeEnabled()
+  await expect(page.locator('#cap-max_seconds')).toHaveCount(0)
   await page.getByRole('button', { name: '保存配置', exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
-  expect((writes[0]?.defaults as typeof policy.defaults).budgets.max_seconds).toBe(600)
-  expect(writes[0]?.expected_version).toBe(1)
-  expect((writes[0]?.hard_limits as Record<string, number>).max_seconds).toBe(900)
-  conflict = true
-  await page.getByRole('button', { name: '保存配置', exact: true }).click()
-  await expect(page.getByText('配置已被其他管理员修改。请重新加载后再编辑。')).toBeVisible()
+  expect(writes[0]?.defaults).toEqual(defaults)
+  expect(Object.keys(writes[0]!).sort()).toEqual(['defaults', 'expected_version'])
+  expect(api.requests.some(path => path.includes('/api/v1/platform/runtime-settings'))).toBe(false)
   await expectResponsive(page)
-  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
-  await expect(page.getByRole('button', { name: '重新加载', exact: true })).toBeVisible()
-})
-
-test('企业管理员不能访问平台全局运行配置', async ({ page, api }) => {
-  await api.signIn()
-  await page.goto('runtime-settings')
-  await expect(page.getByText('仅平台管理员可管理全局运行配置。')).toBeVisible()
-  await expect(page.locator('#enterprise-navigation').getByRole('link', { name: '全局运行配置' })).toHaveCount(0)
-  expect(api.requests.some(request => request.includes('/api/v1/platform/runtime-settings'))).toBe(false)
-})
-
-test('平台管理员无企业管理角色仍能访问全局运行配置', async ({ page, api }) => {
-  await api.signIn(['workspace'])
-  api.handle(request => {
-    const path = new URL(request.url()).pathname
-    if (path === '/api/v1/auth/me') return { body: { success: true, data: {
-      user: { id: 'u', username: 'Platform admin', tenant_id: 'a', is_platform_admin: true },
-      tenant: { id: 'a', name: 'Acme' }, memberships: [{ tenant_id: 'a', tenant_name: 'Acme', role: 'contributor', entries: ['workspace'] }],
-    } } }
-    if (path === '/api/v1/platform/runtime-settings') return { body: { version: 0,
-      defaults: { budgets: {}, behavior: {} }, hard_limits: {}, fields: { budgets: [], behavior: [] } } }
-  })
-  await page.goto('runtime-settings')
-  await expect(page.getByRole('button', { name: '保存配置', exact: true })).toBeVisible()
-  await expect(page.locator('#enterprise-navigation').getByRole('link', { name: '全局运行配置' })).toBeVisible()
-  await page.locator('#enterprise-navigation').getByRole('link', { name: '系统设置', exact: true }).click()
-  await expect(page.locator('.role-denied')).toBeVisible()
 })

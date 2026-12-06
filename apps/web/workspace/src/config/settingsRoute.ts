@@ -48,6 +48,6 @@ export function isMigratedEnterpriseSection(section: string): section is Migrate
   return Object.prototype.hasOwnProperty.call(MIGRATED_ENTERPRISE_SECTIONS, section)
 }
 /** 企业应用始终使用工作台同源路径，目标来自固定设置项。 */
-export function enterpriseSettingsLocation(base: string, target: '' | 'organization' | 'members' | 'audit' | 'storage' | 'vector-stores' | 'parsers' | 'runtime-settings' = ''): string {
+export function enterpriseSettingsLocation(base: string, target: '' | 'organization' | 'members' | 'audit' | 'storage' | 'vector-stores' | 'parsers' = ''): string {
   return `${base.replace(/\/+$/, '')}/enterprise/${target}`
 }

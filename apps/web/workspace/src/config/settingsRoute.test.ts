@@ -87,7 +87,7 @@ test('存储与向量库旧书签保留迁移说明，目标仅来自固定枚�
  for (const invalid of ['__proto__', 'constructor', 'https://evil.test/', 'vectorstore/../../']) assert.equal(isMigratedEnterpriseSection(invalid), false)
 })
 
-test('平台管理员入口可直接定位全局运行配置', async () => {
+test('企业管理入口不再跳转已移除的平台配置', async () => {
   const { enterpriseSettingsLocation } = await import('./settingsRoute')
-  assert.equal(enterpriseSettingsLocation('/nexus/', 'runtime-settings'), '/nexus/enterprise/runtime-settings')
+  assert.equal(enterpriseSettingsLocation('/nexus/'), '/nexus/enterprise/')
 })

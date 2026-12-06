@@ -85,3 +85,5 @@
 - 扩展工作台表单测试24 passed、1 failed：既有memory switches用例假设默认memory_recall=true，而HEAD原实现与本次均为false，且该用例的记忆结构断言已过时。本次不修改记忆行为或掩盖失败。
 - 全项目core vue-tsc尝试因进程内存不足SIGKILL，未完成完整类型检查/构建。对修改的智能体表单/组件、空间配置页、管理布局执行独立vue-tsc检查通过，git diff --check通过。未调用真实远程模型，未对工作区共享nexus.db执行迁移。
 - 部署需执行alembic upgrade head并重启API/worker和更新Web。删除平台配置表及退休参数，没有旧运行/旧配置兼容路径；含退休参数的已发布智能体需重新保存发布并用于新会话。
+
+工作台菜单补充清理：settingsRoute导航专项10 passed；完整管理应用Playwright用例“空间运行配置只提交六项默认值”1 passed（18.0s），确认完整defaults/expected_version请求、无平台API访问及窄屏布局。API为显式模拟，不代表真实服务部署验收。
