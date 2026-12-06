@@ -55,6 +55,7 @@ test('readable request segments, separate definitions, response sections and pla
             failed.error_code = 'model_request_failed';
             const messages = [{id:'u',run_id:'r',sequence:1,role:'user',content:'检查两项',created_at:'2026-12-01T00:00:00Z'},
               ...['a','b'].map((id,index)=>({id,run_id:'r',sequence:index+2,...result(id),created_at:'2026-12-01T00:00:01Z'})),
+              {id:'steer',run_id:'r',sequence:4,role:'user',content:'只检查上海环境',created_at:'2026-12-01T00:00:02.5Z'},
               {id:'answer',run_id:'r',sequence:5,role:'assistant',content:'检查完成',created_at:'2026-12-01T00:00:04Z'}];
             window.trajectoryFixture = reactive({records:[origin,failed,completed],messages,loading:false,error:false});
             window.trajectoryData = {origin,failed,completed,messages};
@@ -79,11 +80,20 @@ test('readable request segments, separate definitions, response sections and pla
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/fixture`)
       const tool = page.locator('[data-kind="tool"]').filter({ hasText: 'read_a' })
       const inspector = page.getByTestId('trajectory-inspector')
-      const inputRow = page.locator('.trajectory__input-row')
-      await inputRow.click()
+      const run = page.locator('tbody[data-run-id="r"]')
+      const runToggle = run.getByRole('button', { name: 'Run · 第 3 轮' })
+      const inputs = run.locator('[data-kind="user"]')
+      await expect(inputs.locator('.trajectory__summary')).toHaveText(['检查两项', '只检查上海环境'])
+      await inputs.nth(1).click()
       await expect(inspector.getByRole('tab')).toHaveCount(0)
-      await expect(inspector.getByTestId('trajectory-content')).toHaveText('检查两项')
-      await inputRow.click()
+      await expect(inspector.getByTestId('trajectory-content')).toHaveText('只检查上海环境')
+      await expect(runToggle).toHaveAttribute('aria-expanded', 'true')
+      await runToggle.press('Enter')
+      await expect(runToggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(inputs.first()).toBeHidden()
+      await expect(tool).toBeHidden()
+      await runToggle.press('Space')
+      await expect(inputs.nth(1)).toBeVisible()
       await page.locator('[data-kind="memory"]').click()
       await expect(inspector.getByRole('tab')).toHaveCount(0)
       await expect(inspector.getByTestId('trajectory-content')).toHaveText('用户偏好简洁说明')
@@ -179,15 +189,16 @@ test('readable request segments, separate definitions, response sections and pla
       await expect(inspector.getByTestId('trajectory-tool-result')).toHaveText('结果a')
       await page.evaluate(() => {
         const parent = structuredClone(window.trajectoryData.completed)
-        Object.assign(parent, {id:'compaction-4',sequence:4,purpose:'context_compaction',input_estimate_tokens:9000,
+        Object.assign(parent, {id:'compaction-4',sequence:4,turn:6,purpose:'context_compaction',input_estimate_tokens:9000,
           usage:{},run_total_tokens:426,request_snapshot:{compaction:{reason:'threshold',tokens_before:9000,trigger_tokens:8500,target_tokens:2000}},
           response_snapshot:{text:'压缩摘要：保留任务目标',compaction:{tokens_after:1800,omitted_messages:8,strategy:'model_summary',changed:true}}})
         const child = structuredClone(window.trajectoryData.completed)
-        Object.assign(child, {id:'summary-5',sequence:5,purpose:'context_summary',usage:{input:60,output:6},run_total_tokens:426,
+        Object.assign(child, {id:'summary-5',sequence:5,turn:7,purpose:'context_summary',usage:{input:60,output:6},run_total_tokens:426,
           request_snapshot:{parent_record_id:parent.id,messages:[{role:'system',content:'Summarize history'},{role:'user',content:'旧历史正文'}],tools:[]},
           response_snapshot:{text:'压缩摘要：保留任务目标',tool_calls:[],total_tokens:66}})
         window.trajectoryFixture.records.push(parent, child)
       })
+      await expect(runToggle).toHaveText('Run · 第 3 轮')
       const compression = page.locator('[data-kind="compaction"]')
       await expect(compression).toContainText('9,000 → 1,800')
       await expect(compression.locator('.trajectory__tokens')).toBeEmpty()
@@ -283,7 +294,7 @@ test('readable request segments, separate definitions, response sections and pla
       await page.evaluate(() => {
         window.trajectoryFixture.records.find(record => record.id === 'compaction-4').response_snapshot.text = '## 摘要结论\n\n- **保留任务目标**'
         const child = structuredClone(window.trajectoryData.completed)
-        Object.assign(child, {id:'summary-5',sequence:5,purpose:'context_summary',
+        Object.assign(child, {id:'summary-5',sequence:5,turn:7,purpose:'context_summary',
           request_snapshot:{parent_record_id:'compaction-4',messages:[],tools:[]},
           response_snapshot:{text:'## 模型摘要\n\n- 已确认结论',tool_calls:[]}})
         window.trajectoryFixture.records.push(child)

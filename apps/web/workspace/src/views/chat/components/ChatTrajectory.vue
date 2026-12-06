@@ -163,19 +163,14 @@ const activityGroups = computed(() => {
   for (const activity of activities.value) byRun.set(activity.runId, [...(byRun.get(activity.runId) ?? []), activity])
   return [...byRun.entries()]
     .sort(([, left], [, right]) => (right[0]?.createdAt ?? '').localeCompare(left[0]?.createdAt ?? ''))
-    .map(([runId, unsortedItems]) => {
-      const items = unsortedItems.slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.sequence - b.sequence)
-      const groups = items.reduce<Array<{ id: string; user: Activity | null; activities: Activity[] }>>((result, activity) => {
-        if (activity.kind === 'user') {
-          result.push({ id: activity.id, user: activity, activities: [] })
-        } else {
-          if (result.length === 0) result.push({ id: `run:${runId}:leading`, user: null, activities: [] })
-          result[result.length - 1]?.activities.push(activity)
-        }
-        return result
-      }, [])
-      // Keep the newest user-input group first, while preserving chronological steps within each group.
-      return { runId, groups: groups.reverse() }
+    .map(([runId, items]) => {
+      const turn = items.reduce((latest, activity) => {
+        const record = activity.records[0]
+        return activity.kind === 'request' && record?.purpose !== 'context_summary'
+          ? Math.max(latest, activity.turn ?? 0)
+          : latest
+      }, 0)
+      return { runId, turn, latestAt: items[0].createdAt, activities: items.slice().reverse() }
     })
 })
 
@@ -338,30 +333,27 @@ function duration(record: RunTrajectoryRecord): string {
             <colgroup><col class="trajectory__kind-column"><col><col class="trajectory__time-column"><col class="trajectory__token-column"></colgroup>
             <thead><tr><th>{{ t('nexusChat.trajectory.record') }}</th><th>{{ t('nexusChat.trajectory.content') }}</th><th>{{ t('nexusChat.trajectory.timeHeader') }}</th><th>{{ t('nexusChat.trajectory.tokensHeader') }}</th></tr></thead>
             <tbody v-for="group in activityGroups" :key="group.runId" :data-run-id="group.runId">
-              <template v-for="inputGroup in group.groups" :key="inputGroup.id">
-                <tr v-if="inputGroup.user" class="trajectory__input-row"
-                  :class="{ 'trajectory__input-row--run-start': inputGroup === group.groups[0] }"
-                  :aria-selected="inputGroup.user.id === selectedId"
-                  :aria-expanded="!collapsedGroups.has(inputGroup.id)" tabindex="0"
-                  @click="selectActivity(inputGroup.user); toggleGroup(inputGroup.id)"
-                  @keydown.enter.prevent="selectActivity(inputGroup.user); toggleGroup(inputGroup.id)"
-                  @keydown.space.prevent="selectActivity(inputGroup.user); toggleGroup(inputGroup.id)">
-                  <td class="trajectory__kind" :title="inputGroup.user.createdAt"><strong><span class="trajectory__chevron" :class="{ 'trajectory__chevron--collapsed': collapsedGroups.has(inputGroup.id) }" aria-hidden="true"></span>{{ activityLabel('user') }}</strong></td>
-                  <td class="trajectory__summary" :title="inputGroup.user.summary"><span>{{ inputGroup.user.summary }}</span></td>
-                  <td class="trajectory__time" :title="inputGroup.user.createdAt">{{ formatMessageTimestamp(inputGroup.user.createdAt) || '—' }}</td>
-                  <td class="trajectory__tokens"></td>
-                </tr>
-                <tr v-for="activity in inputGroup.activities" v-show="!collapsedGroups.has(inputGroup.id)"
-                  :key="activity.id" class="trajectory__activity-row" :aria-selected="activity.id === selectedId"
-                  :data-kind="activity.kind" :data-status="activity.status" tabindex="0"
-                  @click="selectActivity(activity)" @keydown.enter.prevent="selectActivity(activity)"
-                  @keydown.space.prevent="selectActivity(activity)">
-                  <td class="trajectory__kind" :title="activity.turn ? t('nexusChat.trajectory.turn', { turn: activity.turn }) : activity.createdAt"><strong>{{ rowLabel(activity) }}</strong></td>
-                  <td class="trajectory__summary" :title="activity.summary"><span>{{ activity.kind === 'tool' && activity.toolName ? displayTool(activity.toolName) : activity.summary }}</span></td>
-                  <td class="trajectory__time" :title="activity.createdAt">{{ formatMessageTimestamp(activity.createdAt) || '—' }}</td>
-                  <td class="trajectory__tokens" :title="activityTokens(activity) ?? ''"><span v-if="activityTokens(activity)">{{ activityTokens(activity) }}</span></td>
-                </tr>
-              </template>
+              <tr class="trajectory__run-row">
+                <td colspan="2">
+                  <button type="button" class="trajectory__run-toggle" :title="group.runId"
+                    :aria-expanded="!collapsedGroups.has(group.runId)" @click="toggleGroup(group.runId)">
+                    <span class="trajectory__chevron" :class="{ 'trajectory__chevron--collapsed': collapsedGroups.has(group.runId) }" aria-hidden="true"></span>
+                    Run · {{ group.turn ? t('nexusChat.trajectory.turn', { turn: group.turn }) : '—' }}
+                  </button>
+                </td>
+                <td class="trajectory__time" :title="group.latestAt">{{ formatMessageTimestamp(group.latestAt) || '—' }}</td>
+                <td></td>
+              </tr>
+              <tr v-for="activity in group.activities" v-show="!collapsedGroups.has(group.runId)"
+                :key="activity.id" class="trajectory__activity-row" :aria-selected="activity.id === selectedId"
+                :data-kind="activity.kind" :data-status="activity.status" tabindex="0"
+                @click="selectActivity(activity)" @keydown.enter.prevent="selectActivity(activity)"
+                @keydown.space.prevent="selectActivity(activity)">
+                <td class="trajectory__kind" :title="activity.turn ? t('nexusChat.trajectory.turn', { turn: activity.turn }) : activity.createdAt"><strong>{{ rowLabel(activity) }}</strong></td>
+                <td class="trajectory__summary" :title="activity.summary"><span>{{ activity.kind === 'tool' && activity.toolName ? displayTool(activity.toolName) : activity.summary }}</span></td>
+                <td class="trajectory__time" :title="activity.createdAt">{{ formatMessageTimestamp(activity.createdAt) || '—' }}</td>
+                <td class="trajectory__tokens" :title="activityTokens(activity) ?? ''"><span v-if="activityTokens(activity)">{{ activityTokens(activity) }}</span></td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -516,21 +508,20 @@ function duration(record: RunTrajectoryRecord): string {
 .trajectory__table tbody tr:hover { background: var(--td-bg-color-container-hover); }
 .trajectory__table tbody tr[aria-selected="true"] { background: var(--td-brand-color-light-active); }
 .trajectory__table tbody tr:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: -2px; }
-.trajectory__table .trajectory__input-row td { background: var(--td-brand-color-light); font-weight: 600; }
-.trajectory__table .trajectory__input-row[aria-selected="true"] td { background: var(--td-brand-color-light-active); }
-.trajectory__table .trajectory__input-row td:first-child { border-left: 1px solid var(--td-component-stroke); }
-.trajectory__table .trajectory__input-row--run-start td { box-shadow: inset 0 1px 0 var(--td-component-stroke); }
+.trajectory__table .trajectory__run-row td { background: var(--td-brand-color-light); }
+.trajectory__table .trajectory__run-row td:first-child { padding: 0; }
+.trajectory__run-toggle { display: block; width: 100%; min-height: 30px; padding: 0 8px; border: 0; background: transparent; color: var(--td-text-color-primary); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.trajectory__run-toggle:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: -2px; }
 .trajectory__table .trajectory__activity-row td:first-child { border-left: 1px solid var(--td-component-stroke); padding-left: 19px; }
 .trajectory__table .trajectory__activity-row .trajectory__summary { padding-left: 18px; }
 .trajectory__table .trajectory__kind strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; }
-.trajectory__table .trajectory__input-row .trajectory__kind strong { font-weight: 650; }
 .trajectory__chevron { display: inline-block; width: 7px; height: 7px; margin: 0 9px 2px 2px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; color: var(--td-brand-color); transform: rotate(45deg); transition: transform 120ms ease; }
 .trajectory__chevron--collapsed { transform: rotate(-45deg); }
 .trajectory__summary, .trajectory__tokens { overflow: hidden; }
 .trajectory__time { overflow: hidden; color: var(--td-text-color-secondary); font-size: 11px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .trajectory__summary span, .trajectory__tokens span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 14px; }
 .trajectory__summary span { font-size: 12px; }
-.trajectory__activity-row:focus-visible, .trajectory__input-row:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: -2px; }
+.trajectory__activity-row:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: -2px; }
 .trajectory__tokens { color: var(--td-text-color-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
 .trajectory__inspector { flex: 0 0 auto; width: min(42%, 560px); min-width: 320px; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .trajectory__inspector > header { flex: 0 0 auto; padding: 14px 14px 10px; }

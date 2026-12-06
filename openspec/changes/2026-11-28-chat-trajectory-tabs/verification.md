@@ -137,3 +137,7 @@
 - 补齐该独立 fixture 的 highlight.js、DOMPurify 与 KaTeX 预打包；Go 内存与并发限制避免本机优化器被 OOM 终止。
 - 对本次两个 Vue 组件执行 `vue-tsc --noEmit` 专项检查通过，临时配置为被忽略的 `apps/web/node_modules/.cache/trajectory-markdown-check.json`，依赖优先复用已生成声明并回退实际源码。`git diff --check` 通过。未运行完整生产构建与全量测试。
 - 仅完成本次 Markdown 子任务；原变更的完整构建/整页回归待办仍保留，不提前归档原变更。
+
+## 2026-12-06 按 Run 折叠轨迹
+
+- 真实 Vue/TDesign 组件的 Chromium 专项用例通过。覆盖同一 Run 内首条输入和追加消息独立成行、单条正文检查、键盘折叠、主请求轮次及摘要排除、窄屏。未执行完整构建和整页回归。
