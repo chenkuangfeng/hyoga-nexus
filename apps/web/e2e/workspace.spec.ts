@@ -115,7 +115,7 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   })
   await page.route(`**${root}/runs/r1/events`, async route => {
     const events: { event_type: string; payload: Record<string, unknown> }[] = [
-      { event_type: 'tool.started', payload: { invocation_id: 'c1', name: 'sandbox_read_file' } },
+      { event_type: 'tool.started', payload: { invocation_id: 'c1', name: 'read_file' } },
       { event_type: 'tool.progress', payload: { invocation_id: 'c1', text: progress } },
     ]
     if (toolFinished) events.push(
@@ -629,11 +629,11 @@ for (const mode of ['new', 'off']) test(`工具过程遵循个人设置（${mode
   test.setTimeout(120_000)
   await api.signIn(); bootWorkspace(api)
   const payloads = [
-    ['tool.started', { invocation_id: 'c1', name: 'sandbox_read_file' }],
+    ['tool.started', { invocation_id: 'c1', name: 'read_file' }],
     ['tool.completed', { invocation_id: 'c1', summary: '已读取第一份文档' }],
-    ['tool.started', { invocation_id: 'c2', name: 'sandbox_read_file' }],
+    ['tool.started', { invocation_id: 'c2', name: 'read_file' }],
     ['tool.completed', { invocation_id: 'c2', summary: '已读取第二份文档' }],
-    ['tool.started', { invocation_id: 'c3', name: 'sandbox_exec' }],
+    ['tool.started', { invocation_id: 'c3', name: 'bash' }],
     ['tool.failed', { invocation_id: 'c3', error_code: 'command_failed' }],
     ['message.completed', { turn: 1, text: '检查完成' }],
     ['run.completed', {}],

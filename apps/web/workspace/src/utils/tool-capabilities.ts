@@ -68,7 +68,7 @@ export const TOOL_CAPABILITY_REQUIREMENTS: Record<string, ToolRequirement> = {
   // The editor normalizes them to the new names on load (see
   // `@/utils/legacy-tool-names`).
   knowledge_search:      { anyOf: ['vector', 'keyword'], consumesFiles: true },
-  grep_chunks:           { anyOf: ['vector', 'keyword'], consumesFiles: true },
+  find_chunks:           { anyOf: ['vector', 'keyword'], consumesFiles: true },
   list_knowledge_chunks: { anyOf: ['vector', 'keyword'], consumesFiles: true },
   get_document_info:     { anyOf: ['vector', 'keyword'], consumesFiles: true },
   wiki_read_source_doc:  { anyOf: ['vector', 'keyword', 'wiki'], consumesFiles: true, auxiliary: true },

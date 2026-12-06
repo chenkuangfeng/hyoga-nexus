@@ -239,7 +239,7 @@
                     </div>
                   </div>
 
-                  <div v-if="!event.pending && event.tool_name === 'grep_chunks' && event.tool_data && !isSummaryOnlyResult(event)"
+                  <div v-if="!event.pending && event.tool_name === 'find_chunks' && event.tool_data && !isSummaryOnlyResult(event)"
                     class="search-results-summary-fixed grep-summary">
                     <div class="results-summary-text" v-html="getGrepResultsSummary(event.tool_data)"></div>
                   </div>
@@ -550,7 +550,7 @@
                   </div>
                 </div>
 
-                <div v-if="!event.pending && event.tool_name === 'grep_chunks' && event.tool_data && !isSummaryOnlyResult(event)"
+                <div v-if="!event.pending && event.tool_name === 'find_chunks' && event.tool_data && !isSummaryOnlyResult(event)"
                   class="search-results-summary-fixed grep-summary">
                   <div class="results-summary-text" v-html="getGrepResultsSummary(event.tool_data)"></div>
                 </div>
@@ -895,7 +895,7 @@ const TOOL_NAME_KEYS: Record<string, string> = {
   list_documents: 'agentStream.tools.listDocuments',
   // Retired names still present in stored chat history
   knowledge_search: 'agentStream.tools.searchKnowledge',
-  grep_chunks: 'agentStream.tools.grepChunks',
+  find_chunks: 'agentStream.tools.grepChunks',
   web_search: 'agentStream.tools.webSearch',
   web_fetch: 'agentStream.tools.webFetch',
   get_document_info: 'agentStream.tools.getDocumentInfo',
@@ -1627,7 +1627,7 @@ function getToolReferenceItems(event: any): KnowledgeReferenceLike[] {
       })));
   }
 
-  if (toolName === 'grep_chunks') {
+  if (toolName === 'find_chunks') {
     const chunkResults = Array.isArray(toolData.chunk_results) ? toolData.chunk_results : [];
     if (chunkResults.length) {
       return groupGrepChunkResults(chunkResults)
@@ -2517,7 +2517,7 @@ const isReferenceDrawerTool = (toolName?: string | null): boolean =>
   toolName === 'knowledge_search' ||
   toolName === 'web_search' ||
   toolName === 'web_fetch' ||
-  toolName === 'grep_chunks' ||
+  toolName === 'find_chunks' ||
   toolName === 'read_document' ||
   toolName === 'list_knowledge_chunks' ||
   toolName === 'wiki_search' ||
@@ -2561,7 +2561,7 @@ const hasResults = (event: any): boolean => {
   }
 
   // For grep tools
-  if (toolName === 'grep_chunks') {
+  if (toolName === 'find_chunks') {
     const totalMatches = event.tool_data.total_matches || 0;
     const resultCount = event.tool_data.result_count || 0;
     return totalMatches > 0 || resultCount > 0;
@@ -3232,7 +3232,7 @@ const getToolTitle = (event: any): string => {
   const toolName = event.tool_name;
   const isSearchTool = toolName === 'search_knowledge' || toolName === 'knowledge_search' || toolName === 'wiki_search';
   const isWebSearchTool = toolName === 'web_search';
-  const isGrepTool = toolName === 'grep_chunks';
+  const isGrepTool = toolName === 'find_chunks';
 
   // For search tools, use description with query text
   if (isSearchTool) {
@@ -3401,7 +3401,7 @@ const getToolDescription = (event: any): string => {
     return success ? localizedName : t('agentStream.toolStatus.calledFailed', { name: localizedName });
   } else if (toolName === 'web_search') {
     return success ? t('agentStream.toolStatus.webSearch') : t('agentStream.toolStatus.webSearchFailed');
-  } else if (toolName === 'grep_chunks') {
+  } else if (toolName === 'find_chunks') {
     return success ? t('agentStream.toolStatus.grepSearch') : t('agentStream.toolStatus.grepSearchFailed');
   } else if (toolName === 'get_document_info' || toolName === 'list_documents') {
     return success ? t('agentStream.toolStatus.getDocInfo') : t('agentStream.toolStatus.getDocInfoFailed');

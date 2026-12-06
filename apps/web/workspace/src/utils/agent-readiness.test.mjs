@@ -44,7 +44,7 @@ test('still requires rerank for configs saved with the retired knowledge_search 
   }), true)
   assert.equal(agentRequiresRerankModel({
     kb_selection_mode: 'selected',
-    allowed_tools: ['thinking', 'grep_chunks'],
+    allowed_tools: ['thinking', 'knowledge_search'],
   }), true)
 })
 

@@ -23,7 +23,7 @@ export function getAgentToolIconName(
   if (toolName === 'wiki_search') {
     return 'search'
   }
-  if (toolName === 'grep_chunks') {
+  if (toolName === 'find_chunks') {
     return 'search'
   }
   if (toolName === 'web_search' || toolName === 'web_fetch') {

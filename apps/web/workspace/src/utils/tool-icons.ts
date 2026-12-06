@@ -19,7 +19,7 @@ export const toolIcons: Record<string, string> = {
     todo_write: '📋',
     // Retired names (still present in stored chat history)
     knowledge_search: '📚',
-    grep_chunks: '🔎',
+    find_chunks: '🔎',
     list_knowledge_chunks: '🧩',
     get_document_info: 'ℹ️',
 };
@@ -69,7 +69,7 @@ const toolDisplayNameKeys: Record<string, string> = {
     todo_write: 'tools.todoWrite',
     // Retired names (still present in stored chat history)
     knowledge_search: 'tools.knowledgeSearch',
-    grep_chunks: 'tools.grepChunks',
+    find_chunks: 'tools.grepChunks',
     list_knowledge_chunks: 'tools.listKnowledgeChunks',
     get_document_info: 'tools.getDocumentInfo',
 };

@@ -136,7 +136,7 @@ export async function listEndpointKnowledge(tenantId: string, admin = false): Pr
   })
 }
 /** 与平台 MCP 无状态只读工具面一致；服务端仍逐次校验白名单与知识库范围。 */
-export const ENDPOINT_TOOLS = ['grep_chunks', 'document_outline', 'query_knowledge_graph', 'search_knowledge', 'read_document', 'list_documents', 'web_search', 'web_fetch', 'load_skill', 'read_skill_file', 'skill_search', 'read_memory', 'search_memory', 'search_conversations', 'read_conversation'] as const
+export const ENDPOINT_TOOLS = ['find_chunks', 'document_outline', 'query_knowledge_graph', 'search_knowledge', 'read_document', 'list_documents', 'web_search', 'web_fetch', 'load_skill', 'read_skill_file', 'search_skills', 'read_memory', 'search_memory', 'search_conversations', 'read_conversation'] as const
 
 /** 为本人刷新一次性认领码；个人连接限所有者，共享入口按成员隔离。关闭弹窗时清空。 */
 export async function issueChannelClaim(tenantId: string, id: string): Promise<{ code: string; expires_at: string }> {

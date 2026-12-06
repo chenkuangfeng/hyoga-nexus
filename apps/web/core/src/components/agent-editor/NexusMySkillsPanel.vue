@@ -1,7 +1,7 @@
 <template>
   <!--
     The caller's private skills (openspec 2026-11-07-skill-evolution, S4). Private skills are created in conversation
-    (skill_manage, then skill_save after the user confirms), belong to one user, and need no binding. This dialog lists
+    (manage_skill, then save_skill after the user confirms), belong to one user, and need no binding. This dialog lists
     them with their versions, lets the owner return to another version, delete (archive, restorable) and discard drafts.
   -->
   <div class="my-root">

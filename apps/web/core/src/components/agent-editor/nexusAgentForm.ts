@@ -95,7 +95,7 @@ export interface KnowledgeBinding { id: string, source_tenant_id: string }
 
 /** Knowledge tools bound together with the first knowledge base (publishing requires `search_knowledge`). */
 export const KNOWLEDGE_TOOLS = ['search_knowledge', 'read_document', 'list_documents', 'query_knowledge_graph',
-  'grep_chunks', 'document_outline'] as const
+  'find_chunks', 'document_outline'] as const
 
 /** The one knowledge tool a published agent with knowledge bases must bind; the rest are optional extras. */
 export const REQUIRED_KNOWLEDGE_TOOL = 'search_knowledge'

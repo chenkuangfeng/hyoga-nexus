@@ -3638,7 +3638,7 @@ watch(() => props.visible, async (val) => {
       };
       // 确保数组字段存在
       if (!agentData.config.knowledge_bases) agentData.config.knowledge_bases = [];
-      // 旧配置里可能还带着已合并的工具名（knowledge_search / grep_chunks /
+      // 旧配置里可能还带着已合并的工具名（knowledge_search / find_chunks /
       // list_knowledge_chunks / get_document_info / wiki_read_source_doc），
       // 映射到新名字并去重，否则复选框对不上工具目录。
       const storedAllowedTools = agentData.config.allowed_tools;

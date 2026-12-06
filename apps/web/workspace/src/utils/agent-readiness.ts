@@ -30,8 +30,8 @@ export function agentHasConfiguredChatModel(
  * disabling the knowledge-base scope makes KB tools ineffective, even if an
  * older agent configuration still contains the tool in allowed_tools.
  *
- * Stored configs may still carry the retired `knowledge_search` name (and
- * `grep_chunks`, which was folded into search_knowledge); those count too.
+ * Stored configs may still carry the retired `knowledge_search` name (folded
+ * into search_knowledge); it counts too.
  */
 export function agentRequiresRerankModel(
   config: Pick<CustomAgentConfig, 'kb_selection_mode' | 'allowed_tools'> | undefined,

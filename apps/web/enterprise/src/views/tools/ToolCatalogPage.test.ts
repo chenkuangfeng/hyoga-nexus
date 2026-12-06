@@ -10,7 +10,7 @@ function setup(t: Parameters<typeof fixture>[0]) {
   const context=reactive({revision:0,allowed:true,can:()=>context.allowed})
   const dialogs:Array<{onConfirm:()=>void;hide:()=>void}>=[]
   const writes:string[]=[], disabled=new Set<string>()
-  const tools=['sandbox_exec','sandbox_read_file'].map(name=>({name,group:'sandbox',description:'Original',builtin:true,
+  const tools=['bash','read_file'].map(name=>({name,group:'sandbox',description:'Original',builtin:true,
     read_only:true,requires_approval:false,side_effects:false,risk_level:'low',enabled_in_tenant:true,disabled:false}))
   let fail='', deferred=false, finish:()=>void=()=>{}
   async function write(name:string,off:boolean) {
@@ -40,13 +40,13 @@ test('组开关停用前确认，批量保存后所有子项同步，再次开�
   const s=setup(t);await flush()
   s.vm.toggleTools(s.vm.sections[0].manageable,false,'group:sandbox','沙箱')
   assert.equal(s.writes.length,0);s.dialogs[0].onConfirm();await flush()
-  assert.deepEqual(s.writes,['sandbox_exec','sandbox_read_file'])
+  assert.deepEqual(s.writes,['bash','read_file'])
   assert.equal(s.vm.sections[0].selected,0)
   s.vm.toggleTools(s.vm.sections[0].manageable,true,'group:sandbox','沙箱');await flush()
   assert.equal(s.vm.sections[0].selected,2)
 })
 test('批量部分失败后刷新真实状态并显示部分启用，不冒充整组已关闭',async t=>{
-  const s=setup(t);await flush();s.fail('sandbox_read_file')
+  const s=setup(t);await flush();s.fail('read_file')
   s.vm.toggleTools(s.vm.sections[0].manageable,false,'group:sandbox','沙箱')
   s.dialogs[0].onConfirm();await flush()
   assert.equal(s.vm.sections[0].selected,1);assert.equal(s.vm.sections[0].partial,true)

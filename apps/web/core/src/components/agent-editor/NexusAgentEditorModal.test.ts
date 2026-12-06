@@ -64,30 +64,30 @@ function tool(name:string, group='sandbox', enabled=true):AgentToolEntry {
  requires_approval:false,side_effects:false,builtin:true,disabled:!enabled}
 }
 test('分组开关同步可绑定工具并保留其他组，保存协议同时携带组门控和绑定',async t=>{
- const tools=[tool('sandbox_exec'),tool('sandbox_read_file'),tool('sandbox_write_file','sandbox',false),tool('todo','base')]
+ const tools=[tool('bash'),tool('read_file'),tool('write_file','sandbox',false),tool('todo','base')]
  const s=setup(t,{tools,groupInfo:[sandboxInfo]});await flush();s.vm.form.allowed_tools=['todo']
  s.vm.onGroupSwitch('sandbox',true)
- assert.deepEqual(Array.from(s.vm.form.allowed_tools),['todo','sandbox_exec','sandbox_read_file'])
+ assert.deepEqual(Array.from(s.vm.form.allowed_tools),['todo','bash','read_file'])
  assert.equal(s.vm.form.tool_groups_enabled.sandbox,true)
  const draft=form.draftFromForm(s.vm.form,null,null,'t')
  const behavior=draft.budgets.behavior as {tool_groups_enabled:Record<string,boolean>}
  assert.equal(behavior.tool_groups_enabled.sandbox,true)
- assert.ok(draft.resource_bindings.some(binding=>binding.resource_id==='sandbox_exec'))
+ assert.ok(draft.resource_bindings.some(binding=>binding.resource_id==='bash'))
  s.vm.onGroupSwitch('sandbox',false)
  assert.deepEqual(Array.from(s.vm.form.allowed_tools),['todo'])
  assert.equal(groups.groupEnabled(sandboxInfo,s.vm.form.tool_groups_enabled),false)
 })
 test('关闭分组中的旧绑定不会因单个子项开启而全部恢复，最后一个子项关闭会关组',async t=>{
- const tools=[tool('sandbox_exec'),tool('sandbox_read_file')]
+ const tools=[tool('bash'),tool('read_file')]
  const s=setup(t,{tools,groupInfo:[sandboxInfo]});await flush()
- s.vm.form.allowed_tools=['sandbox_exec','sandbox_read_file'];s.vm.form.tool_groups_enabled={sandbox:false}
+ s.vm.form.allowed_tools=['bash','read_file'];s.vm.form.tool_groups_enabled={sandbox:false}
  assert.equal(s.vm.toolSelected(tools[0]),false)
  s.vm.onToolSwitch(tools[1],true)
- assert.deepEqual(Array.from(s.vm.form.allowed_tools),['sandbox_read_file'])
+ assert.deepEqual(Array.from(s.vm.form.allowed_tools),['read_file'])
  assert.equal(s.vm.toolGroups.find((item:{key:string})=>item.key==='sandbox').partial,true)
  s.vm.onToolSwitch(tools[1],false)
  assert.equal(groups.groupEnabled(sandboxInfo,s.vm.form.tool_groups_enabled),false)
- s.vm.onToolSwitch(tool('sandbox_exec','sandbox',false),true)
+ s.vm.onToolSwitch(tool('bash','sandbox',false),true)
  assert.equal(s.vm.form.allowed_tools.length,0)
 })
 test('基础组批量选择不修改始终开启的执行门控',async t=>{

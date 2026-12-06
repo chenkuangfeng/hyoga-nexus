@@ -912,7 +912,7 @@ test('企业管理员可新增编辑删除沙箱引擎配置', async ({ page, ap
 test('工具管理中文展示与分组子开关联动', async ({ page, api }, testInfo) => {
   await api.signIn()
   const root='/api/v1/tenants/a', disabled=new Set<string>()
-  const tools=['sandbox_exec','sandbox_read_file'].map(name=>({name,description:'English tool description',group:'sandbox',
+  const tools=['bash','read_file'].map(name=>({name,description:'English tool description',group:'sandbox',
     builtin:true,read_only:false,requires_approval:false,side_effects:true,risk_level:'medium',enabled_in_tenant:true,disabled:false}))
   api.handle(request=>{
     const path=new URL(request.url()).pathname
@@ -953,7 +953,7 @@ test('智能体工具配置中文父子开关并保存组状态和工具绑定',
   const row:Record<string,unknown>={id:'agent-tools',tenant_id:'a',ownership:'enterprise',can_maintain:true,name:'工具联动测试',description:'',
     status:'draft',runtime_type:'native',instructions:'测试工具配置',model_profile_version_id:'model-v1',published_version_id:null,
     version_counter:0,budgets:{},resource_bindings:[],created_at:'',updated_at:''}
-  const tools=['sandbox_exec','sandbox_read_file'].map(name=>({name,description:'English tool description',group:'sandbox',
+  const tools=['bash','read_file'].map(name=>({name,description:'English tool description',group:'sandbox',
     builtin:true,read_only:false,requires_approval:false,side_effects:true,risk_level:'medium',enabled_in_tenant:true,disabled:false}))
   api.handle(request=>{
     const path=new URL(request.url()).pathname
@@ -992,7 +992,7 @@ test('智能体工具配置中文父子开关并保存组状态和工具绑定',
   await editor.getByRole('button',{name:'保存并关闭',exact:true}).click()
   await expect(editor).toHaveCount(0)
   expect(writes).toHaveLength(1)
-  expect(writes[0]).toMatchObject({budgets:{behavior:{tool_groups_enabled:{sandbox:true}}},resource_bindings:[{kind:'tool',resource_id:'sandbox_exec'}]})
+  expect(writes[0]).toMatchObject({budgets:{behavior:{tool_groups_enabled:{sandbox:true}}},resource_bindings:[{kind:'tool',resource_id:'bash'}]})
 })
 
 test('空间运行配置只提交六项默认值', async ({ page, api }) => {
