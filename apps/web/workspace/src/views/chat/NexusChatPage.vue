@@ -342,7 +342,10 @@ const liveActivity = computed(() => {
   // Only in-flight invocations list their names; a completed tool folds into the
   // preview text, so "正在思考" does not keep a stale tool row beneath it.
   const toolLines = activity.toolCount > 0 ? activity.toolNames.slice(0, 2).map(displayName) : []
-  const progress = activity.toolCount ? activity.text || t('nexusChat.waitingForTool')
+  // Once the model starts streaming its answer, the reasoning tail is stale; the
+  // card switches to the generating-reply status instead of holding it.
+  const progress = process?.draft ? fallback
+    : activity.toolCount ? activity.text || t('nexusChat.waitingForTool')
     : activity.text || completed?.tool_data.summary || fallback
   return { label, preview: phase ? t('nexusChat.preparingReply') : progress, startedAt,
     toolLines: phase ? [] : toolLines }
