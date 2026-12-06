@@ -34,6 +34,7 @@
 - **构建根应用包**：`uv build`
 - **构建指定包**：`uv build --package hyoga-nexus-core`（按需替换包名）
 - **升级平台数据库**：`uv run alembic -c alembic.ini upgrade head`
+- **导入内置技能**：`uv run python -m nexus_api.cli import-builtin-skills`（读取 `[skills].builtin_dir`，缺省 `skills`；把仓库 `skills/` 下的技能发布为系统租户下的内置技能，所有空间可见可分配；重复执行安全，未变化的目录报告 `unchanged`）
 - **启动 API**：`uv run uvicorn nexus_api.main:app --reload --reload-dir apps/api --reload-dir packages`
 - **启动 worker**：`uv run python -m nexus_worker`
 - **运行全部测试**：`uv run --locked pytest`
