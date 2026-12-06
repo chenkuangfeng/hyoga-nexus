@@ -134,11 +134,11 @@ test('memory-only hosts get the memory row and nothing else', () => {
 // The standalone row is for answers with no timeline at all. Agent turns keep
 // their memory row inside the agent timeline, so rendering it here too would
 // show the same recall twice, in two different visual languages.
-test('only timeline-less answers get the standalone memory row', () => {
+test('only timeline-less answers get the standalone memory row outside the trajectory view', () => {
   const botmsg = readFileSync(join(here, 'botmsg.vue'), 'utf8')
   assert.match(
     botmsg,
-    /<RagPipelineProgress v-if="!session\.isAgentMode && session\.used_memories\?\.length"[\s\S]*?memory-only/,
+    /<RagPipelineProgress v-if="!session\.isAgentMode && session\.used_memories\?\.length && !trajectoryMemory"[\s\S]*?memory-only/,
   )
 })
 

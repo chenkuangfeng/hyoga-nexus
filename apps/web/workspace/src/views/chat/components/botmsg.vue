@@ -30,11 +30,12 @@
                      it gets the standalone row. Agent turns render theirs inside
                      the agent timeline instead, next to the steps it belongs
                      with. -->
-                <RagPipelineProgress v-if="!session.isAgentMode && session.used_memories?.length"
+                <RagPipelineProgress v-if="!session.isAgentMode && session.used_memories?.length && !trajectoryMemory"
                     :session="session" :embedded-mode="embeddedMode" memory-only />
                 <docInfo v-if="session.knowledge_references?.length" :session="session"></docInfo>
                 <AgentStreamDisplay :session="session" :session-id="sessionId" :user-query="userQuery"
                     v-if="session.isAgentMode" :follow-up-loading="followUpLoading"
+                    :trajectory-memory="trajectoryMemory" :run-elapsed="runElapsed" :pause-run-activity="pauseRunActivity"
                     :embedded-mode="embeddedMode"
                     :can-fork="canFork"
                     :can-rewind="canRewind"
@@ -213,6 +214,9 @@ let reviewUrl = ref('')
 let reviewImg = ref(false)
 let isImgLoading = ref(false);
 const props = defineProps({
+    trajectoryMemory: Boolean,
+    runElapsed: Number,
+    pauseRunActivity: Boolean,
     // 必填项
     content: {
         type: String,

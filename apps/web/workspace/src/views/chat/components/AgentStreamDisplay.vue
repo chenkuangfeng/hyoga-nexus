@@ -25,7 +25,7 @@
       <!-- Tree children (intermediate steps) -->
       <div v-if="showIntermediateSteps" class="tree-children">
         <ChatMemoryStep
-          v-if="hasMemory"
+          v-if="hasMemory && !trajectoryMemory"
           :memories="memoryItems"
           :expanded="memoryExpanded"
           :forgetting-id="memoryForgettingId"
@@ -603,21 +603,25 @@
       <div v-if="showRequestInfo && isConversationDone && !hasDoneAnswerContent" class="answer-toolbar">
         <ChatRequestInfoButton :session="session" :session-id="sessionId" />
       </div>
-      <!-- One live tail node shares the timeline trunk, icon alignment and shimmer. -->
+      <!-- Live feedback follows the tool steps so new calls always appear above it. -->
       <div v-if="showActivityTail" class="tree-child tree-child-last streaming-loading-node" role="status" aria-live="polite">
         <div class="tree-branch"></div>
         <div class="tree-child-content">
-          <div class="action-card action-pending">
+          <div class="action-card" :class="{ 'action-pending': runElapsed === undefined }">
             <div class="action-header no-results">
               <div class="action-title">
-                <ChatTimelineIcon class="action-title-icon" name="lightbulb" :active="!isSegmentDone" />
+                <span v-if="runElapsed !== undefined" class="activity-tail-spinner" aria-hidden="true"></span>
+                <ChatTimelineIcon v-else class="action-title-icon" name="lightbulb" :active="!isSegmentDone" />
                 <ul v-if="activeToolUpdates.length" class="activity-tail-updates">
                   <li v-for="tool in activeToolUpdates" :key="tool.tool_call_id">
                     <span>{{ t('nativeRuns.toolRunning', { name: getLocalizedToolName(tool.tool_name) }) }}</span>
                     <div v-if="tool.progressText">{{ tool.progressText }}</div>
                   </li>
                 </ul>
-                <span v-else class="action-name">{{ t(childActivity === 'approval' ? 'agentStream.collaboration.status.waiting' : childActivity ? 'agentStream.collaboration.waiting' : 'chat.thinkingAlt') }}</span>
+                <span v-else class="action-name">{{ t(childActivity === 'approval' ? 'agentStream.collaboration.status.waiting' : childActivity ? 'agentStream.collaboration.waiting' : runElapsed !== undefined ? 'nexusChat.waitingForModel' : 'chat.thinkingAlt') }}</span>
+                <span v-if="runElapsed !== undefined && runElapsed >= 2" class="activity-tail-elapsed" aria-hidden="true">
+                  {{ t('localBrowser.elapsedSeconds', { seconds: runElapsed }) }}
+                </span>
               </div>
             </div>
           </div>
@@ -1204,6 +1208,9 @@ interface SessionData {
 
 const props = defineProps<{
   session: SessionData;
+  trajectoryMemory?: boolean;
+  runElapsed?: number;
+  pauseRunActivity?: boolean;
   sessionId?: string;
   userQuery?: string;
   embeddedMode?: boolean;
@@ -1928,6 +1935,9 @@ const showAgentActivityIndicator = computed(() => {
   if (isSegmentDone.value) return false;
   if (props.ragMode || hasAnswerStarted.value) return false;
   if (collaborationWait.value === 'waiting') return false;
+  if (props.runElapsed !== undefined) {
+    return !eventStream.value.some(isUnresolvedCollaborationPrompt);
+  }
   return !hasPendingStreamingActivity.value;
 });
 
@@ -1938,8 +1948,11 @@ const activeToolUpdates = computed(() => {
   return eventStream.value.filter((event: any) =>
     event?.type === 'tool_call' && event.pending && !event.canceled && event.tool_name !== 'thinking');
 });
-const showActivityTail = computed(() =>
-  showAgentActivityIndicator.value || Boolean(childActivity.value) || activeToolUpdates.value.length > 0);
+const showActivityTail = computed(() => {
+  if (props.pauseRunActivity) return false;
+  return Boolean(childActivity.value) || activeToolUpdates.value.length > 0
+    || (showAgentActivityIndicator.value && (props.runElapsed === undefined || props.runElapsed >= 1));
+});
 
 const isStreamingTimelineEvent = (event: any): boolean => {
   return !isConversationDone.value && event?.type && event.type !== 'answer';
@@ -2089,7 +2102,7 @@ const shouldShowCollapsedSteps = computed(() => {
 // showing it here as well would leave two rows saying the same thing. In
 // quick-answer mode the pipeline component owns the timeline and its memory row.
 const showMemoryRow = computed(
-  () => !props.ragMode && hasMemory.value && !shouldShowCollapsedSteps.value,
+  () => !props.trajectoryMemory && !props.ragMode && hasMemory.value && !shouldShowCollapsedSteps.value,
 );
 
 // Memory leads the timeline, so it is only the last node while nothing has
@@ -3887,6 +3900,33 @@ const handleAddToKnowledge = (answerEvent: any) => {
   }
 }
 
+
+.activity-tail-spinner {
+  flex: 0 0 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--td-component-stroke);
+  border-top-color: var(--td-text-color-secondary);
+  border-radius: 50%;
+  animation: wk-spin 0.8s linear infinite;
+}
+
+.tree-child .activity-tail-spinner {
+  position: absolute;
+  left: -39px;
+  top: 6px;
+}
+
+.activity-tail-elapsed {
+  flex: none;
+  font-size: var(--agent-step-text-size);
+  color: var(--td-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-tail-spinner { animation: none; }
+}
 
 .activity-tail-updates {
   min-width: 0;

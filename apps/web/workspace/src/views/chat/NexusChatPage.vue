@@ -72,7 +72,9 @@
                   @fork="handleFork" @rewind="handleRewind" />
               </div>
               <div v-else class="message-row" :data-message-id="row.id">
-                <botmsg :content="row.content" :session="row" :session-id="activeSessionId" :user-query="userQueryBefore(index)"
+                <botmsg :content="row.content" :session="row" :trajectory-memory="!compact"
+                  :run-elapsed="row.run_id && row.run_id === run?.id ? runElapsed : undefined"
+                  :pause-run-activity="row.run_id === run?.id && (!isReplying || !!activeCompaction)" :session-id="activeSessionId" :user-query="userQueryBefore(index)"
                   :is-first-enter="isFirstEnter" :embedded-mode="compact" :can-fork="!compact" :can-rewind="!compact"
                   @scroll-bottom="scrollToBottom()" @fork="handleFork"
                   @rewind="handleRewind" />
@@ -80,10 +82,13 @@
               </div>
             </div>
 
-            <ContextCompactionStatus :active="isCompacting(native.state.value)" :phase="compactionPhase(native.state.value)" />
+            <ContextCompactionStatus :active="!!activeCompaction" :phase="activeCompaction" :elapsed="runElapsed" />
             <div v-if="waitingLabel" class="chat-global-wait" role="status" data-testid="chat-global-wait">
               <span class="chat-global-wait__spinner" aria-hidden="true"></span>
-              {{ waitingLabel }}
+              <span>{{ waitingLabel }}</span>
+              <span v-if="runElapsed !== undefined && runElapsed >= 2" class="chat-global-wait__elapsed" aria-hidden="true">
+                {{ t('localBrowser.elapsedSeconds', { seconds: runElapsed }) }}
+              </span>
             </div>
           </div>
         </div>
@@ -111,7 +116,7 @@
       </div>
     </div>
     <section v-if="!compact && activeTab === 'trajectory'" id="chat-panel-trajectory" class="chat-tab-panel chat-trajectory-panel" role="tabpanel" aria-labelledby="chat-tab-trajectory">
-      <ChatTrajectory :records="trajectoryRecords" :messages="messages" :loading="trajectoryLoading" :error="trajectoryError" @retry="loadSessionTrajectory(activeSessionId)" />
+      <ChatTrajectory :records="trajectoryRecords" :messages="messages" :events-by-run="trajectoryEvents" :loading="trajectoryLoading" :error="trajectoryError" @retry="loadSessionTrajectory(activeSessionId)" />
     </section>
     <section v-else-if="!compact && activeTab === 'artifacts'" id="chat-panel-artifacts" class="chat-tab-panel chat-artifacts-panel" role="tabpanel" aria-labelledby="chat-tab-artifacts">
       <NexusArtifactPanel :key="`${tenantId}:${authStore.user?.id}:${activeSessionId}`"
@@ -161,7 +166,7 @@ import { provideNexusChatActions } from '@/composables/nexusChatActions'
 import { archiveMemoryEntry, listPendingDraftIds, reviewMemoryDraft } from '@nexus-web/core/api/nexus-memory'
 import { providePromptDock } from '@/composables/usePromptDock'
 import { describeRunFailure } from '@nexus-web/core/utils/runFailure'
-import { canSteer, failureCode, isActive, compactionPhase, isCompacting, isTerminal } from '@/views/native/nativeRunState'
+import { canSteer, failureCode, isActive, compactionPhase, isTerminal } from '@/views/native/nativeRunState'
 import InputField from '@/components/Input-field.vue'
 import MessageTimestamp from '@/components/chat/MessageTimestamp.vue'
 import ChatQuestionMinimap from '@/components/chat/ChatQuestionMinimap.vue'
@@ -244,6 +249,35 @@ const scrollbarGutter = ref(0)
 let createdSessionId = ''
 
 const run = computed(() => native.state.value.run)
+const trajectoryEvents = computed(() => run.value && native.state.value.events.length
+  ? new Map(eventsByRun.value).set(run.value.id, native.state.value.events)
+  : eventsByRun.value)
+const activeCompaction = computed(() => compactionPhase(native.state.value))
+const sendStartedAt = ref<number>()
+const localRunStart = ref<{ id: string; time: number }>()
+const activityClock = ref(Date.now())
+const activityStart = computed(() => {
+  if (sending.value) return sendStartedAt.value
+  const current = run.value
+  if (!current || !isActive(current)) return undefined
+  return localRunStart.value?.id === current.id ? localRunStart.value.time : Date.parse(current.created_at)
+})
+const runElapsed = computed(() => {
+  const start = activityStart.value
+  return start !== undefined && Number.isFinite(start)
+    ? Math.max(0, Math.floor((activityClock.value - start) / 1000)) : undefined
+})
+// Align ticks with the start time so the one- and two-second thresholds stay stable.
+watch(activityStart, (start, _, onCleanup) => {
+  if (start === undefined || !Number.isFinite(start)) return
+  let timer: ReturnType<typeof setTimeout>
+  const tick = () => {
+    activityClock.value = Date.now()
+    timer = setTimeout(tick, 1000 - Math.max(0, activityClock.value - start) % 1000)
+  }
+  tick()
+  onCleanup(() => clearTimeout(timer))
+}, { flush: 'sync' })
 /** Live events win; a reloaded session falls back to its persisted model-request records. */
 const contextUsage = computed(() => usageFromEvents(native.state.value.events)
   ?? usageFromTrajectory(trajectoryRecords.value))
@@ -269,7 +303,7 @@ const rows = computed<ChatRow[]>(() => {
   const live = current ? {
     id: current.id,
     status: current.status,
-    events: native.state.value.events,
+    events: trajectoryEvents.value.get(current.id) ?? [],
     options: { approvalArgs: approvalArgs.value, failureCode: current.error_code ?? current.status, failureDetails: current.error_details },
   } : null
   return buildChatRows(messages.value, eventsByRun.value, pendingUsers.value, live, { failureMessage })
@@ -293,10 +327,11 @@ function failureMessage(code: string, details?: unknown): string {
 }
 /** Keep meaningful feedback until the current Run has visible text, a tool or an interaction. */
 const waitingLabel = computed(() => {
+  if (activeCompaction.value || (runElapsed.value ?? 0) < 1) return ''
   if (sending.value) return t('nexusChat.sendingMessage')
   const current = run.value
   if (!current || !isActive(current)) return ''
-  if (rows.value.some(row => row.role === 'assistant' && row.run_id === current.id && row.agentEventStream.length)) return ''
+  if (rows.value.some(row => row.role === 'assistant' && row.run_id === current.id && (row.isAgentMode || row.content.trim()))) return ''
   return t(native.state.value.events.some(event => event.event_type === 'model.started')
     ? 'nexusChat.waitingForModel' : 'nexusChat.preparingReply')
 })
@@ -368,7 +403,7 @@ async function loadSessionAgentVersion(id: string) {
 async function loadRunEvents(sessionId: string) {
   const tenant = tenantId.value
   if (!tenant) return
-  const queue = runsNeedingEvents(messages.value, new Set(eventsByRun.value.keys()), run.value?.id ?? null)
+  const queue = runsNeedingEvents(messages.value, new Set(eventsByRun.value.keys()), isActive(run.value) ? run.value?.id ?? null : null)
   const worker = async () => {
     for (let id = queue.shift(); id; id = queue.shift()) {
       try {
@@ -522,6 +557,9 @@ async function sendText(text: string) {
   }
 
   const generation = ++sendGeneration
+  const startedAt = Date.now()
+  sendStartedAt.value = startedAt
+  const previousRunId = run.value?.id
   sending.value = true
   errorText.value = ''
   isFirstEnter.value = false
@@ -536,6 +574,9 @@ async function sendText(text: string) {
       sessionAgentVersion.value = session.agent_version_id
       await native.send(session.id, text)
       if (generation === sendGeneration) emit('session-created', session.id)
+    }
+    if (generation === sendGeneration && run.value && run.value.id !== previousRunId) {
+      localRunStart.value = { id: run.value.id, time: startedAt }
     }
   } catch (error) {
     if (generation !== sendGeneration) return
@@ -727,7 +768,7 @@ watch(activeTab, async (tab) => {
 })
 
 // Follow new content unless the user scrolled up to read (WeKnora).
-watch(() => [rows.value.length, native.state.value.events.length], async () => {
+watch(() => [rows.value.length, native.state.value.events.length, Boolean(waitingLabel.value)], async () => {
   if (userHasScrolledUp.value) return
   await nextTick()
   scrollToBottom()
@@ -759,6 +800,7 @@ watch(activeSessionId, (id) => {
   native.dispose()
   sendGeneration++
   sending.value = false
+  localRunStart.value = undefined
   pendingUsers.value = []
   sessionAgentVersion.value = ''
   if (!id) {
@@ -782,6 +824,7 @@ watch([tenantId, () => authStore.user?.id], () => {
   artifactRequest++; sessionArtifacts.value = []; artifactsError.value = false; artifactsLoading.value = false
   sendGeneration++
   sending.value = false
+  localRunStart.value = undefined
   pendingUsers.value = []
   if (isWelcome.value) void loadAgents()
   else void openSession()
@@ -1147,7 +1190,13 @@ defineExpose({ sendText })
         font-size: var(--app-text-sm);
     }
 
+    .chat-global-wait__elapsed {
+        flex: none;
+        font-variant-numeric: tabular-nums;
+    }
+
     .chat-global-wait__spinner {
+        flex: 0 0 12px;
         width: 12px;
         height: 12px;
         box-sizing: border-box;

@@ -574,7 +574,7 @@ class DurableRuntimeStore:
                 operation_id=call.id, status='running', input_summary={'tool_name': call.name},
                 output_summary={}, started_at=utc_now()))
             append_event(db, run.id, 'tool.started', {'invocation_id': str(invocation_id), 'name': call.name,
-                'signature': tool_signature(call.name, call.arguments)})
+                'signature': tool_signature(call.name, call.arguments), 'tool_call_id': call.id})
             return str(invocation_id)
 
     @offloaded

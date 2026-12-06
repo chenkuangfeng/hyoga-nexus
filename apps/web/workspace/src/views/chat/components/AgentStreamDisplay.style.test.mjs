@@ -161,7 +161,7 @@ test('agent mode shows a native placeholder before answer whenever nothing is pe
     source,
     /return isUnresolvedCollaborationPrompt\(event\)/,
   )
-  assert.match(source, /class="action-card action-pending"/)
-  assert.match(source, /childActivity \? 'agentStream\.collaboration\.waiting' : 'chat\.thinkingAlt'/)
+  assert.match(source, /:class="\{ 'action-pending': runElapsed === undefined \}"/)
+  assert.match(source, /childActivity \? 'agentStream\.collaboration\.waiting' : runElapsed !== undefined \? 'nexusChat\.waitingForModel' : 'chat\.thinkingAlt'/)
   assert.match(source, /chat-timeline-loading\.less/)
 })

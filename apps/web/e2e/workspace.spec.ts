@@ -118,10 +118,14 @@ test('欢迎页后台预热时仍会即时回显首条消息', async ({ page, ap
     await composer.press('Enter')
     const transcript = page.getByTestId('chat-transcript')
     await expect(transcript.getByText('你好', { exact: true })).toBeVisible()
-    await expect(page.getByTestId('chat-global-wait')).toHaveText('正在发送…')
+    const waiting = page.getByTestId('chat-global-wait')
+    await expect(waiting).toContainText('正在发送…')
+    await expect(waiting.locator('.chat-global-wait__spinner')).toBeVisible()
+    await expect(waiting).toContainText(/\d+ 秒/)
     releaseCreate()
     await expect(page).toHaveURL(/chat\/s1$/)
-    await expect(page.getByTestId('chat-global-wait')).toHaveText('正在准备回复…')
+    await expect(waiting).toContainText('正在准备回复…')
+    await expect(waiting).toContainText(/\d+ 秒/)
     await expect.poll(() => api.requests.includes(`POST ${root}/sessions/s1/prepare`)).toBe(true)
   } finally {
     releaseWarm()
@@ -165,6 +169,7 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   })
   await page.route(`**${root}/runs/r1/events`, async route => {
     const events: { event_type: string; payload: Record<string, unknown> }[] = [
+      { event_type: 'memory.used', payload: { entries: [{ id: 'm', title: '回复偏好' }] } },
       { event_type: 'tool.started', payload: { invocation_id: 'c1', name: 'read_file' } },
       { event_type: 'tool.progress', payload: { invocation_id: 'c1', text: progress } },
     ]
@@ -192,6 +197,9 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   const transcript = page.getByTestId('chat-transcript')
   const tail = transcript.locator('.streaming-loading-node')
   await expect(tail).toContainText('正在调用 读取工作区文件', { timeout: 60_000 })
+  await expect(tail.locator('.activity-tail-spinner')).toBeVisible()
+  await expect(tail.locator('.activity-tail-elapsed')).toHaveText(/\d+ 秒/)
+  await expect(transcript.getByText(/使用了.*记忆|回复偏好/)).toHaveCount(0)
   const progressText = tail.getByText('正在核对上海环境的服务状态。', { exact: false })
   await expect(progressText).toBeVisible()
   expect(await progressText.evaluate(element => element.clientHeight >= element.scrollHeight)).toBe(true)
@@ -206,6 +214,7 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   toolFinished = true
   await expect(transcript.getByText('收到，我只检查上海环境。', { exact: true })).toBeVisible()
   await expect(transcript.getByText('正在核对上海环境的服务状态。', { exact: false })).toHaveCount(0)
+  await expect(tail).toHaveCount(0)
   const reply = transcript.locator('.event-answer').filter({ hasText: '收到，我只检查上海环境。' })
   await expect(reply.locator('.stream-fade-tail')).toHaveCount(0)
   await reply.evaluate(node => node.setAttribute('data-observed-reply', 'true'))

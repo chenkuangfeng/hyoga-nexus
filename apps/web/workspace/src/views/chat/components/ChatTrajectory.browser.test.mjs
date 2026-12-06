@@ -59,7 +59,16 @@ test('readable request segments, separate definitions, response sections and pla
               ...['a','b'].map((id,index)=>({id,run_id:'r',sequence:index+2,...result(id),created_at:'2026-12-01T00:00:01Z'})),
               {id:'steer',run_id:'r',sequence:4,role:'user',content:'只检查上海环境',created_at:'2026-12-01T00:00:02.5Z'},
               {id:'answer',run_id:'r',sequence:5,role:'assistant',content:'检查完成',created_at:'2026-12-01T00:00:04Z'}];
-            window.trajectoryFixture = reactive({records:[origin,failed,completed],messages,loading:false,error:false});
+            const event = (event_type, time, payload = {}) => ({event_type, occurred_at:'2026-12-01T00:00:'+time+'Z',payload});
+            const eventsByRun = new Map([['r', [
+              event('run.queued', '00'),
+              event('tool.started', '01.200', {invocation_id:'ia',tool_call_id:'a'}),
+              event('tool.started', '01.300', {invocation_id:'ib',tool_call_id:'b'}),
+              event('tool.completed', '01.500', {invocation_id:'ib'}),
+              event('tool.completed', '02.000', {invocation_id:'ia'}),
+              event('run.completed', '04'),
+            ]]]);
+            window.trajectoryFixture = reactive({records:[origin,failed,completed],messages,eventsByRun,loading:false,error:false});
             window.trajectoryData = {origin,failed,completed,messages};
             createApp({render:()=>h(ChatTrajectory,window.trajectoryFixture)}).use(Alert).use(Loading).use(Empty).use(Button).use(createI18n({legacy:false,locale:'zh-CN',messages:{'zh-CN':zh}})).mount('#app');`
         },
@@ -83,7 +92,7 @@ test('readable request segments, separate definitions, response sections and pla
       const tool = page.locator('[data-kind="tool"]').filter({ hasText: 'read_a' })
       const inspector = page.getByTestId('trajectory-inspector')
       const run = page.locator('tbody[data-run-id="r"]')
-      const runToggle = run.getByRole('button', { name: 'Run 1 · 共 3 轮' })
+      const runToggle = run.getByRole('button', { name: 'Run 1 · 共 3 轮 · 4 秒' })
       const inputs = run.locator('[data-kind="user"]')
       await expect(inputs.locator('.trajectory__summary')).toHaveText(['检查两项', '只检查上海环境'])
       await inputs.nth(1).click()
@@ -110,6 +119,7 @@ test('readable request segments, separate definitions, response sections and pla
       await expect(inspector.getByTestId('trajectory-tool-result')).toHaveCount(1)
       await expect(inspector.getByTestId('trajectory-tool-result')).toHaveText('结果a')
       await expect(inspector.getByTestId('trajectory-tool-call')).toContainText('read_a')
+      await expect(inspector.getByTestId('trajectory-tool-elapsed')).toContainText('800')
       await expect(inspector).not.toContainText('结果b')
       await expect(inspector.getByTestId('trajectory-request')).toHaveCount(0)
 
@@ -202,7 +212,7 @@ test('readable request segments, separate definitions, response sections and pla
           response_snapshot:{text:'压缩摘要：保留任务目标',tool_calls:[],total_tokens:66}})
         window.trajectoryFixture.records.push(parent, child)
       })
-      await expect(runToggle).toHaveText('Run 1 · 共 3 轮')
+      await expect(runToggle).toHaveText('Run 1 · 共 3 轮 · 4 秒')
       await expect(run.locator('.trajectory__summary').filter({ hasText: '模型请求 #3' })).toContainText('第 6 轮')
       const compression = page.locator('[data-kind="compaction"]')
       await expect(compression).toContainText('9,000 → 1,800')

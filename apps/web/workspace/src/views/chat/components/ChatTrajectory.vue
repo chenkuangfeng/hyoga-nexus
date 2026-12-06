@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { ConversationMessage, RunTrajectoryRecord } from '@nexus-web/core/api/native-runs'
+import { TERMINAL_RUN_STATUSES, type ConversationMessage, type RunEvent, type RunTrajectoryRecord } from '@nexus-web/core/api/native-runs'
 import { toolDisplayName } from '@nexus-web/core/utils/toolPresentation'
+import ChatMemoryStep from './ChatMemoryStep.vue'
+import { useChatMemoryRow } from '@/composables/useChatMemoryRow'
+import { usedMemoriesFromEvents } from '@/utils/nexusAgentEvents'
 import { formatMessageTimestamp } from '@/utils/messageTimestamp'
 import { requestTokens, toolResultDeliveries, toolCallPresentation } from '../trajectoryRelations'
 import { requestSegments, groupRequestSegments, presentedToolCalls, toolDefinitions, readableValue } from '../trajectoryPresentation'
@@ -31,12 +34,14 @@ interface Activity {
   toolName?: string
   toolArguments?: string
   toolResult?: string
+  toolElapsedMs?: number
   resultEstimateTokens?: number
 }
 
 const props = defineProps<{
   records: readonly RunTrajectoryRecord[]
   messages: readonly ConversationMessage[]
+  eventsByRun?: ReadonlyMap<string, readonly RunEvent[]>
   loading: boolean
   error: boolean
 }>()
@@ -59,6 +64,41 @@ function calls(record: RunTrajectoryRecord): ToolCallSnapshot[] {
     if (!row || typeof row.id !== 'string' || typeof row.name !== 'string') return []
     return [{ id: row.id, name: row.name, arguments: typeof row.arguments === 'string' ? row.arguments : '' }]
   })
+}
+
+/** Pair persisted event timestamps by invocation, including parallel calls. */
+const timings = computed(() => {
+  const runs = new Map<string, number>()
+  const tools = new Map<string, Map<string, number>>()
+  for (const [runId, events] of props.eventsByRun ?? []) {
+    const queued = events.find(event => event.event_type === 'run.queued')
+    const ended = events.find(event => event.event_type.startsWith('run.')
+      && TERMINAL_RUN_STATUSES.has(event.event_type.slice(4)))
+    if (queued && ended) {
+      const elapsed = elapsedMs(queued.occurred_at, ended.occurred_at)
+      if (elapsed !== undefined) runs.set(runId, elapsed)
+    }
+    const starts = new Map<string, RunEvent>()
+    const toolTimes = new Map<string, number>()
+    for (const event of events) {
+      const { invocation_id } = event.payload
+      if (typeof invocation_id !== 'string') continue
+      if (event.event_type === 'tool.started') starts.set(invocation_id, event)
+      if (event.event_type !== 'tool.completed' && event.event_type !== 'tool.failed') continue
+      const start = starts.get(invocation_id)
+      const callId = start?.payload.tool_call_id
+      if (!start || typeof callId !== 'string') continue
+      const elapsed = elapsedMs(start.occurred_at, event.occurred_at)
+      if (elapsed !== undefined) toolTimes.set(callId, elapsed)
+    }
+    if (toolTimes.size) tools.set(runId, toolTimes)
+  }
+  return { runs, tools }
+})
+
+function elapsedMs(start: string, end: string): number | undefined {
+  const elapsed = Date.parse(end) - Date.parse(start)
+  return Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : undefined
 }
 
 const activities = computed<Activity[]>(() => {
@@ -103,6 +143,7 @@ const activities = computed<Activity[]>(() => {
           kind: 'tool', summary: presentation.name, content: '', createdAt: result?.created_at ?? record.started_at,
           status: result ? 'completed' : record.status === 'completed' ? 'running' : record.status,
           records: [], resultEstimateTokens: deliveries[0]?.estimatedTokens,
+          toolElapsedMs: timings.value.tools.get(runId)?.get(call.id),
           toolName: presentation.name, toolArguments: presentation.arguments, toolResult: result?.content ?? deliveries[0]?.content })
       }
       const requestMessages: unknown = record.request_snapshot.messages
@@ -117,6 +158,19 @@ const activities = computed<Activity[]>(() => {
           if (current) current.blocks.push(block)
           else memorySources.set(source, { blocks: [block], record })
         }
+      }
+    }
+    // Older records or provider snapshots may omit the prompt. Keep the recall
+    // titles available in the trajectory when memory.used is the only evidence.
+    if (!memorySources.size) {
+      const events = props.eventsByRun?.get(runId) ?? []
+      const memories = usedMemoriesFromEvents(events)
+      const recalled = events.find(event => event.event_type === 'memory.used')
+      if (memories.length && recalled) {
+        all.push({ id: `memory:events:${runId}`, runId, sequence: recalled.sequence, turn: null,
+          kind: 'memory', summary: t('nexusChat.trajectory.memoryUsedCount', { count: memories.length }),
+          content: memories.map(memory => memory.content || memory.kind).join('\n\n'),
+          createdAt: recalled.occurred_at, status: 'completed', records: [] })
       }
     }
     for (const [source, memory] of memorySources) {
@@ -170,7 +224,7 @@ const activityGroups = computed(() => {
       const turns = new Set(items.filter(activity =>
         activity.kind === 'request' && activity.records[0]?.purpose !== 'context_summary' && (activity.turn ?? 0) > 0)
         .map(activity => activity.turn))
-      return { runId, number: index + 1, turnCount: turns.size, latestAt: items[0].createdAt, activities: items.slice().reverse() }
+      return { runId, number: index + 1, turnCount: turns.size, elapsedMs: timings.value.runs.get(runId), latestAt: items[0].createdAt, activities: items.slice().reverse() }
     })
     .sort((left, right) => right.latestAt.localeCompare(left.latestAt) || right.number - left.number)
 })
@@ -179,6 +233,9 @@ watch(activities, items => {
   if (!items.some(item => item.id === selectedId.value)) selectedId.value = ''
 }, { immediate: true })
 const selected = computed(() => activities.value.find(item => item.id === selectedId.value) ?? null)
+const { memoryItems, forgettingId, forget: forgetMemory, expanded: memoryExpanded, toggle: toggleMemory } =
+  useChatMemoryRow(() => selected.value?.kind === 'memory'
+    ? usedMemoriesFromEvents(props.eventsByRun?.get(selected.value.runId) ?? []) : undefined)
 function markdownOf(value: unknown): string {
   return typeof value === 'string' && value.trim()
     ? renderDocumentPreviewMarkdown(value)
@@ -347,6 +404,7 @@ function duration(record: RunTrajectoryRecord): string {
                     :aria-expanded="!collapsedGroups.has(group.runId)" @click="toggleGroup(group.runId)">
                     <span class="trajectory__chevron" :class="{ 'trajectory__chevron--collapsed': collapsedGroups.has(group.runId) }" aria-hidden="true"></span>
                     Run {{ group.number }}<template v-if="group.turnCount"> · {{ t('nexusChat.trajectory.turnCount', { count: group.turnCount }) }}</template>
+                    <span v-if="group.elapsedMs !== undefined"> · {{ t('localBrowser.elapsedSeconds', { seconds: Math.round(group.elapsedMs / 1000) }) }}</span>
                   </button>
                 </td>
                 <td class="trajectory__time" :title="group.latestAt">{{ formatMessageTimestamp(group.latestAt) || '—' }}</td>
@@ -372,7 +430,12 @@ function duration(record: RunTrajectoryRecord): string {
             <small v-if="isModelActivity && inspectorRecord">#{{ inspectorRecord.sequence }} · {{ inspectorRecord.status }}</small>
           </header>
           <div class="trajectory__inspector-body">
-          <div v-if="selected.kind === 'user' || selected.kind === 'memory'" class="trajectory__body trajectory__markdown" data-testid="trajectory-content" v-html="markdownOf(selected.content)"></div>
+          <template v-if="selected.kind === 'user' || selected.kind === 'memory'">
+            <div class="trajectory__body trajectory__markdown" data-testid="trajectory-content" v-html="markdownOf(selected.content)"></div>
+            <ChatMemoryStep v-if="selected.kind === 'memory' && memoryItems.length"
+              variant="root" :memories="memoryItems" :expanded="memoryExpanded" :forgetting-id="forgettingId"
+              @toggle="toggleMemory" @forget="forgetMemory" />
+          </template>
           <div v-else-if="selected.kind === 'assistant'" class="trajectory__body trajectory__markdown" data-testid="trajectory-content" v-html="assistantMarkdown"></div>
           <section v-else-if="selected.kind === 'compaction'" data-testid="trajectory-compaction">
             <p role="status">{{ stateLabel(selected.status) }}</p>
@@ -393,6 +456,9 @@ function duration(record: RunTrajectoryRecord): string {
             <t-button v-for="child in summaryChildren" :key="child.id" variant="text" @click="selectActivity(child)">{{ t('nexusChat.trajectory.summaryRequest') }} #{{ child.records[0]?.sequence }}</t-button>
           </section>
           <section v-else-if="selected.kind === 'tool'" class="trajectory__tool-item">
+            <p v-if="selected.toolElapsedMs !== undefined" data-testid="trajectory-tool-elapsed">
+              {{ t('nexusChat.trajectory.duration') }} · {{ new Intl.NumberFormat().format(selected.toolElapsedMs) }} {{ t('nexusChat.trajectory.milliseconds') }}
+            </p>
             <section class="trajectory__detail-section">
               <h3>{{ t('nexusChat.trajectory.toolCallContent') }}</h3>
               <div v-if="selected.toolArguments !== undefined" data-testid="trajectory-tool-call">
