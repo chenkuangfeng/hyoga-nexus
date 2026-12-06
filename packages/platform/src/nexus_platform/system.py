@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from nexus_core.native import BUILTIN_TOOL_NAMES
@@ -25,7 +25,8 @@ from nexus_platform.authz.resources import register_resource
 from nexus_platform.errors import InvalidConfiguration, NotFound
 from nexus_platform.identity.service import require_membership, require_tenant, resolve_user
 from nexus_platform.persistence.models import (
-    PlatformResourceRecord, TenantBuiltinDisabledRecord, TenantRecord, UserRecord,
+    AgentDraftBindingRecord, PlatformResourceRecord, ResourceBindingRecord,
+    TenantBuiltinDisabledRecord, TenantRecord, UserRecord,
 )
 
 #: Version label of builtin tools; the tool registry has one version per tool.
@@ -52,7 +53,14 @@ def ensure_system_tenant(session: Session) -> TenantRecord:
 
 
 def sync_builtin_tools(session: Session) -> int:
-    """Register every builtin tool under the system space. Returns how many were newly registered."""
+    """Register missing builtin tools and remove renamed-out ones. Returns how many were newly registered.
+
+    Builtin tools are keyed by name under the system space (version ``v1``). A tool renamed out of
+    ``BUILTIN_TOOL_NAMES`` leaves a stale row behind, so this also deletes tool rows whose name is no
+    longer builtin — clearing the bindings and disable flags that would otherwise keep them via a
+    ``RESTRICT`` foreign key. Agents still binding a removed tool lose that binding (they must be
+    recreated with the new name).
+    """
     existing = set(session.scalars(select(PlatformResourceRecord.resource_id).where(
         PlatformResourceRecord.tenant_id == SYSTEM_TENANT_ID, PlatformResourceRecord.kind == "tool",
         PlatformResourceRecord.version_id == BUILTIN_TOOL_VERSION)))
@@ -62,6 +70,24 @@ def sync_builtin_tools(session: Session) -> int:
             register_resource(session, tenant_id=SYSTEM_TENANT_ID, kind="tool", resource_id=name,
                               version_id=BUILTIN_TOOL_VERSION)
             created += 1
+    stale = existing - set(BUILTIN_TOOL_NAMES)
+    if stale:
+        session.execute(delete(ResourceBindingRecord).where(
+            ResourceBindingRecord.source_tenant_id == SYSTEM_TENANT_ID,
+            ResourceBindingRecord.kind == "tool",
+            ResourceBindingRecord.resource_id.in_(stale)))
+        session.execute(delete(AgentDraftBindingRecord).where(
+            AgentDraftBindingRecord.source_tenant_id == SYSTEM_TENANT_ID,
+            AgentDraftBindingRecord.kind == "tool",
+            AgentDraftBindingRecord.resource_id.in_(stale)))
+        session.execute(delete(TenantBuiltinDisabledRecord).where(
+            TenantBuiltinDisabledRecord.kind == "tool",
+            TenantBuiltinDisabledRecord.resource_id.in_(stale)))
+        session.execute(delete(PlatformResourceRecord).where(
+            PlatformResourceRecord.tenant_id == SYSTEM_TENANT_ID,
+            PlatformResourceRecord.kind == "tool",
+            PlatformResourceRecord.version_id == BUILTIN_TOOL_VERSION,
+            PlatformResourceRecord.resource_id.in_(stale)))
     return created
 
 
