@@ -43,7 +43,7 @@ FILES = {
     'scripts/perl.pl': '#!/usr/bin/perl\nprint 1;\n',
     'refs/notes.md': 'notes',
 }
-TOOLS = ('load_skill', 'read_skill_file', 'exec_skill')
+TOOLS = ('load_skill', 'read_skill_file', 'run_skill')
 
 
 @pytest.fixture
@@ -89,7 +89,7 @@ def _exec(database, gate, script, args=None, stdin=None, timeout=0, **context_op
 
 def test_the_tool_is_offered_and_the_script_runs_with_input_events_and_an_audit_record(database, gate):
     tenant_id, run_id, context, task = _run_context(database)
-    assert context is not None and 'exec_skill' in [name for name, _, _ in context.bindings]
+    assert context is not None and 'run_skill' in [name for name, _, _ in context.bindings]
     store = DurableRuntimeStore(database, context, 'script-worker', task)
     session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id), user_id=str(context.principal_id))
     run = asyncio.run(store.exec_skill('greeter', 'scripts/go.py', [], '{"text": "world"}', 0, session))
@@ -258,7 +258,7 @@ def test_a_builtin_skill_that_wants_the_host_runs_once_the_deployment_allows_it(
 def test_without_a_usable_sandbox_the_tool_is_not_offered_and_the_call_is_refused(database, tmp_path, monkeypatch):
     monkeypatch.setattr('nexus_core.deployment.config_path', lambda: tmp_path / 'absent.toml')  # sandbox off
     tenant_id, run_id, context, task = _run_context(database)
-    assert 'exec_skill' not in [name for name, _, _ in context.bindings]
+    assert 'run_skill' not in [name for name, _, _ in context.bindings]
     store = DurableRuntimeStore(database, context, 'script-worker', task)
     with pytest.raises(NotFound):
         asyncio.run(store.exec_skill('greeter', 'scripts/go.py', [], None, 0, None))
@@ -267,12 +267,12 @@ def test_without_a_usable_sandbox_the_tool_is_not_offered_and_the_call_is_refuse
 def test_local_profile_is_available_in_production_without_isolation_acceptance(database, gate, monkeypatch):
     monkeypatch.setattr('nexus_platform.configuration.auth_settings', lambda *a, **k: SimpleNamespace(mode='production'))
     _, _, context, _ = _run_context(database)
-    assert 'exec_skill' in [name for name, _, _ in context.bindings]
+    assert 'run_skill' in [name for name, _, _ in context.bindings]
 
 
 def test_the_agent_setting_off_hides_the_tool(database, gate):
     _, _, context, _ = _run_context(database, budgets={'behavior': {'skill_scripts': False}})
-    assert 'exec_skill' not in [name for name, _, _ in context.bindings]
+    assert 'run_skill' not in [name for name, _, _ in context.bindings]
 
 
 def test_a_retired_tool_name_in_a_saved_version_is_ignored(database, gate):
@@ -308,7 +308,7 @@ def _text(text):
 
 def test_in_the_standard_access_level_the_script_runs_without_asking(database, gate):
     tenant_id, run_id = _worker_run(database, 'std-1')
-    model = FakeModel([[call('exec_skill', CALL)], [_text('done')]])
+    model = FakeModel([[call('run_skill', CALL)], [_text('done')]])
     run_once(database, 'worker', model_factory=lambda _: model)
     assert run_row(database, run_id).status == 'completed'
     assert _kinds(database, run_id).count('skill.script.started') == 1
@@ -318,7 +318,7 @@ def test_in_the_standard_access_level_the_script_runs_without_asking(database, g
 
 def test_in_the_strict_access_level_approval_waits_and_an_approved_script_runs_once(database, gate):
     tenant_id, run_id = _worker_run(database, 'strict-1', budgets={'behavior': {'tool_access': 'strict'}})
-    run_once(database, 'worker', model_factory=lambda _: FakeModel([[call('exec_skill', CALL)]]))
+    run_once(database, 'worker', model_factory=lambda _: FakeModel([[call('run_skill', CALL)]]))
     assert run_row(database, run_id).status == 'waiting_approval'
     assert 'skill.script.started' not in _kinds(database, run_id)
     with database() as db:
@@ -338,7 +338,7 @@ def test_in_the_strict_access_level_approval_waits_and_an_approved_script_runs_o
 
 def test_a_rejected_script_never_starts(database, gate):
     tenant_id, run_id = _worker_run(database, 'reject-1', budgets={'behavior': {'tool_access': 'strict'}})
-    run_once(database, 'worker', model_factory=lambda _: FakeModel([[call('exec_skill', CALL)]]))
+    run_once(database, 'worker', model_factory=lambda _: FakeModel([[call('run_skill', CALL)]]))
     with database() as db:
         approval_id = list_pending(db, PRINCIPAL, tenant_id, run_id)[0]['id']
     with database() as db:

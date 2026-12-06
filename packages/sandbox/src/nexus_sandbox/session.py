@@ -61,7 +61,7 @@ class SandboxSession:
                    env: dict[str, str] | None = None, stdin: str | None = None,
                    max_timeout: float | None = None) -> ExecResult:
         """Run `command`. `stdin` (at most 65536 bytes) becomes its standard input; `env` adds variables and is for
-        trusted callers such as `exec_skill`, never taken from a model argument. `max_timeout` replaces the session's
+        trusted callers such as `run_skill`, never taken from a model argument. `max_timeout` replaces the session's
         ceiling for this call (skill scripts have their own, higher one)."""
         if not command.strip() or len(command) > 20_000:
             raise SandboxError('sandbox_command_invalid')

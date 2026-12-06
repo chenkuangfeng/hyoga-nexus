@@ -23,8 +23,8 @@ from nexus_tools.builtins.services import RunServices
 from nexus_tools.gateway import AuthorizedToolGateway, OutputSpill
 
 #: Never available to a sub-agent: they need a user, or they change what the parent run owns.
-EXCLUDED_TOOLS = frozenset({'delegate_task', 'ask_user', 'update_working_checkpoint', 'propose_memory_draft',
-                            'start_long_term_update'})
+EXCLUDED_TOOLS = frozenset({'delegate_task', 'ask_user', 'save_checkpoint', 'propose_memory_draft',
+                            'consolidate_memory'})
 MAX_SUB_ROUNDS = 20
 DEFAULT_SUB_ROUNDS = 8
 PREAMBLE = ('You are a sub-agent working on one delegated task. Use only the tools you have, stay within the task, '

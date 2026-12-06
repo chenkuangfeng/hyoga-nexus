@@ -1,5 +1,5 @@
 {
-  "_source": "octop-harness db8f47b security/tool_guard/rules/dangerous_shell_commands.yaml (same fields; JSON to avoid a YAML dependency). Applies to shell-style tools: shell, execute, bash and sandbox_exec.",
+  "_source": "octop-harness db8f47b security/tool_guard/rules/dangerous_shell_commands.yaml (same fields; JSON to avoid a YAML dependency). Applies to shell-style tools: shell, execute, bash and job_start.",
   "rules": [
     {
       "id": "TOOL_CMD_DANGEROUS_RM",
@@ -7,8 +7,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -32,8 +32,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -52,8 +52,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -75,8 +75,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -96,8 +96,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -116,8 +116,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -139,8 +139,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -162,8 +162,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -183,8 +183,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -203,8 +203,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -227,8 +227,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -251,8 +251,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -277,8 +277,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -304,8 +304,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -328,8 +328,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -348,8 +348,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -368,8 +368,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -391,8 +391,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -414,8 +414,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"
@@ -437,8 +437,8 @@
         "shell",
         "execute",
         "bash",
-        "sandbox_exec",
-        "sandbox_exec_async"
+        "bash",
+        "job_start"
       ],
       "params": [
         "command"

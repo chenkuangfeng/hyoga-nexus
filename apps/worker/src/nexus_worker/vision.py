@@ -1,4 +1,4 @@
-"""Vision model access for `vision_analyze` (openspec 2026-11-07-tool-expansion 8.3).
+"""Vision model access for `analyze_image` (openspec 2026-11-07-tool-expansion 8.3).
 
 The model profile is authorized and its key leased for each call through `owner_model_call`, the same path the
 knowledge base uses for image descriptions, so a revoked grant stops the tool at the next call.

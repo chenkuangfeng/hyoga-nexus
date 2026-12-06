@@ -66,8 +66,8 @@ def test_empty_never_succeeds_and_candidate_checkpoint_compatibility(database):
     principal, tenant, session, run, _ = stack(database)
     run_once(database, 'worker', model_factory=lambda _: FakeModel([[], [], []]))
     assert run_row(database, run.id).error_code == 'model_response_unusable'
-    principal, tenant, session, run, _ = stack(database, ['ask_user', 'update_working_checkpoint'])
-    model = FakeModel([[call('update_working_checkpoint', '{"key_info":"verified key context"}'),
+    principal, tenant, session, run, _ = stack(database, ['ask_user', 'save_checkpoint'])
+    model = FakeModel([[call('save_checkpoint', '{"key_info":"verified key context"}'),
                        call('ask_user', '{"question":"Market?","candidates":["A","B"]}')]])
     run_once(database, 'worker', model_factory=lambda _: model)
     with database() as db:
@@ -307,7 +307,7 @@ def test_resumed_tools_preserve_checkpoint_and_error_budget():
     from nexus_runtimes.native.engine.recovery import resume_tools
 
     async def scenario():
-        checkpoint = call('update_working_checkpoint', '{"key_info":"resumed evidence"}').tool_call
+        checkpoint = call('save_checkpoint', '{"key_info":"resumed evidence"}').tool_call
         failure = call('broken').tool_call
         state = {'pending_calls': [asdict(checkpoint), asdict(failure)]}
         progress = RuntimeProgress(state=state)
@@ -331,7 +331,7 @@ def test_resumed_tools_preserve_checkpoint_and_error_budget():
         assert working.key_info == state['key_info'] == 'resumed evidence'
         assert progress.errors == 1
         assert state['pending_calls'] == []
-        assert invoked == ['update_working_checkpoint', 'broken']
+        assert invoked == ['save_checkpoint', 'broken']
         assert len(messages) == 2
 
     asyncio.run(scenario())

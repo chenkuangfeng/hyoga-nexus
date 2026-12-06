@@ -56,10 +56,10 @@ def schedule_tools():
         return ToolResult(json.dumps(job, ensure_ascii=False, indent=1))
 
     read = lambda r: r.data  # noqa: E731
-    yield RegisteredTool(ToolDefinition('cronjob_list', 'List your scheduled tasks with their schedule, state and next run.',
+    yield RegisteredTool(ToolDefinition('schedule_list', 'List your scheduled tasks with their schedule, state and next run.',
         {'type': 'object', 'properties': {}, 'additionalProperties': False},
         read_only=True, idempotent=True, risk='read'), listing, read)
-    yield RegisteredTool(ToolDefinition('cronjob_manage',
+    yield RegisteredTool(ToolDefinition('schedule_manage',
         'Create, pause, resume or delete a scheduled task. A task runs the prompt as you, unattended, on this agent '
         'version, in its own conversation; it cannot ask questions or get approvals. Schedules: '
         '{"kind":"interval","every_minutes":N>=15}, {"kind":"daily","at":"09:30"}, {"kind":"weekly","weekday":0-6,"at":"09:30"}.',

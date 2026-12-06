@@ -8,12 +8,12 @@ RESOURCE_KIND = "mcp_service"
 #: Full definitions live in :mod:`nexus_platform.mcp.stateless`; this set is the whitelist boundary.
 READ_ONLY_TOOL_NAMES = frozenset({
     # knowledge
-    "grep_chunks", "document_outline", "query_knowledge_graph", "search_knowledge",
+    "find_chunks", "document_outline", "query_knowledge_graph", "search_knowledge",
     "read_document", "list_documents",
     # web
     "web_search", "web_fetch",
     # skills
-    "load_skill", "read_skill_file", "skill_search",
+    "load_skill", "read_skill_file", "search_skills",
     # memory
     "read_memory", "search_memory",
     # conversations

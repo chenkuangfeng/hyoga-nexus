@@ -60,7 +60,7 @@ def memory_tools():
         'Use fact, interest, or task for information that should be retrieved only when relevant. '
         'memory for environment facts and conventions, sop for verified procedures.',
         draft_schema), draft, lambda r: r.data)
-    yield RegisteredTool(ToolDefinition('start_long_term_update', 'Read the memory index and consolidate reusable findings.',
+    yield RegisteredTool(ToolDefinition('consolidate_memory', 'Read the memory index and consolidate reusable findings.',
         {'type': 'object', 'properties': {}, 'additionalProperties': False}, risk='read'), start, lambda r: r.data)
     yield RegisteredTool(ToolDefinition('read_memory', 'Read a published authorized memory/SOP version.',
         {'type': 'object', 'properties': {'entry_id': {'type': 'string', 'maxLength': 36}}, 'required': ['entry_id'], 'additionalProperties': False},

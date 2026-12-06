@@ -238,7 +238,7 @@ def _exec_tool(monkeypatch, tmp_path, body):
     from nexus_tools.builtins.sandbox import sandbox_tools
     path = _config(tmp_path, body)
     monkeypatch.setattr('nexus_core.deployment.config_path', lambda: path)
-    return next(tool.definition for tool in sandbox_tools() if tool.definition.name == 'sandbox_exec')
+    return next(tool.definition for tool in sandbox_tools() if tool.definition.name == 'bash')
 
 
 @pytest.mark.parametrize('body, risk, timeout', [

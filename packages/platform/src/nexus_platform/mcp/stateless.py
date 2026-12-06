@@ -65,8 +65,8 @@ def _def(name: str, description: str, schema: dict[str, Any], *, probe: bool = F
 
 TOOL_DEFINITIONS: dict[str, ToolDefinition] = {
     # --- knowledge ----------------------------------------------------------
-    "grep_chunks": _def(
-        "grep_chunks",
+    "find_chunks": _def(
+        "find_chunks",
         "Find chunks that contain an exact piece of text (a name, number, code, clause) in the readable knowledge "
         "bases. Use it when search_knowledge is too fuzzy. Matches show a snippet around the text and are labelled [ID:n].",
         {"type": "object", "properties": {
@@ -152,8 +152,8 @@ TOOL_DEFINITIONS: dict[str, ToolDefinition] = {
             "name": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": r"^[\w-]+$"},
             "path": {"type": "string", "minLength": 1, "maxLength": 200}},
          "required": ["name", "path"], "additionalProperties": False}),
-    "skill_search": _def(
-        "skill_search",
+    "search_skills": _def(
+        "search_skills",
         "Search the skills the endpoint's creator can use (their own private skills) by what they do. Returns names and "
         "descriptions; it does not load anything.",
         {"type": "object", "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 200},
@@ -250,7 +250,7 @@ async def _dispatch(factory: sessionmaker[Session], scope: EndpointScope, name: 
                                                   args.get("keyword", ""), args.get("offset", 0),
                                                   args.get("limit", 30))
         return ToolResult(text)
-    if name == "grep_chunks":
+    if name == "find_chunks":
         from nexus_platform.knowledge import stateless as knowledge
         with factory() as db:
             text = await knowledge.grep_chunks(factory, db, tenant_id, owner_id, bound, args["pattern"],
@@ -286,7 +286,7 @@ async def _dispatch(factory: sessionmaker[Session], scope: EndpointScope, name: 
             text = read_skill(db, tenant_id, UUID(int=0), args["name"], args["path"], user_id=owner_id)
             db.commit()
         return ToolResult(text)
-    if name == "skill_search":
+    if name == "search_skills":
         from nexus_platform.skills.service import search_usable
         with factory() as db:
             found = search_usable(db, tenant_id, UUID(int=0), owner_id, args["query"], args.get("limit", 10))

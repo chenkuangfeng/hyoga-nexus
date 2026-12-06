@@ -76,7 +76,7 @@ def test_without_a_sandbox_session_the_tool_reports_the_sandbox_is_missing():
 
 
 def test_definition_group_and_policy_validation():
-    definition = builtins().get('vision_analyze', 'v1').definition
+    definition = builtins().get('analyze_image', 'v1').definition
     assert (definition.group, definition.risk) == ('media', 'probe')
     assert NativePolicy().vision_model_profile_version_id == ''
     NativePolicy(vision_model_profile_version_id=str(uuid4()))

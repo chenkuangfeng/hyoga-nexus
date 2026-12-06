@@ -63,7 +63,7 @@ class ExecResult:
 
 @dataclass(frozen=True)
 class SkillRun:
-    """Outcome of `exec_skill`: either a refusal (`refused` is a stable code) or the command's result.
+    """Outcome of `run_skill`: either a refusal (`refused` is a stable code) or the command's result.
 
     `hint` is a short recovery direction for a failed run (a missing module or interpreter); it is empty otherwise.
     """

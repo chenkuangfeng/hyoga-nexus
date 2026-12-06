@@ -35,7 +35,7 @@ def test_existing_groups_keep_their_tools():
     groups = {entry.name: entry.group for entry in builtin_catalog()}
     assert groups['todo'] == 'base' and groups['read_tool_output'] == 'base'
     assert groups['search_memory'] == 'memory' and groups['read_conversation'] == 'memory'
-    assert groups['search_knowledge'] == 'knowledge' and groups['exec_skill'] == 'skills'
+    assert groups['search_knowledge'] == 'knowledge' and groups['run_skill'] == 'skills'
 
 
 def test_group_catalog_marks_groups_without_tools_as_planned():
@@ -90,8 +90,8 @@ def test_pi_aligned_non_deferrable_tools():
     from nexus_tools.builtins.registration import builtins, _DEFERRABLE_BUILTINS
     definitions = builtins().definitions()
     non_deferrable = {t.name for t in definitions if t.name not in _DEFERRABLE_BUILTINS}
-    assert non_deferrable == {'ask_user', 'sandbox_exec', 'sandbox_read_file', 'sandbox_write_file', 'sandbox_edit_file',
-                              'load_skill', 'read_skill_file', 'skill_search', 'exec_skill'}
+    assert non_deferrable == {'ask_user', 'bash', 'read_file', 'write_file', 'edit_file',
+                              'load_skill', 'read_skill_file', 'search_skills', 'run_skill'}
     assert len(non_deferrable) == 9
 
 

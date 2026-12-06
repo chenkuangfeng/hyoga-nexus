@@ -148,14 +148,14 @@ def test_automatic_summary_survives_next_run_and_checkpoint_update(database):
     from nexus_platform.runs.service import create_run
     from nexus_platform.runs.summaries import effective_summary
     from test_native_runtime import call
-    principal, tenant, session, run, _ = stack(database, ['update_working_checkpoint'],
+    principal, tenant, session, run, _ = stack(database, ['save_checkpoint'],
         budgets={'max_tokens': 100000, 'context_window_k': 4, 'behavior': {}})
     first = FakeModel([[ModelChunk('text', text='EARLY-FACT ' + 'A' * 11000)]])
     run_once(database, 'worker', model_factory=lambda _: first)
     with database() as db:
         create_run(db, principal, tenant.id, session.id, message='Continue', idempotency_key='second')
     summarizer = FakeModel([[ModelChunk('text', text='EARLY-FACT: preserve original requirements.')]])
-    second = FakeModel([[call('update_working_checkpoint', '{"key_info":"Current step: inspect settings"}')],
+    second = FakeModel([[call('save_checkpoint', '{"key_info":"Current step: inspect settings"}')],
                         [ModelChunk('text', text='Recent result')]])
     run_once(database, 'worker', model_factory=lambda _: second, compaction_model_factory=lambda: summarizer)
     assert any('EARLY-FACT' in m.content for m in second.requests[1].messages)

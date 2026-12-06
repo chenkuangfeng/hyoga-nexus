@@ -2,7 +2,7 @@
 
 A private skill belongs to one user inside one space. Only that user's Runs see it; it is not a platform resource, so it
 cannot be bound to an agent or granted to anyone. It is created through a *draft*: a mutable copy (SKILL.md plus text
-files) that the model edits with ``skill_manage`` and the user then saves. Saving packs the draft into a zip and runs
+files) that the model edits with ``manage_skill`` and the user then saves. Saving packs the draft into a zip and runs
 it through the same checks, scan and build pipeline as an upload; the new version is live as soon as it is ready, and
 every earlier version stays and can be returned to.
 

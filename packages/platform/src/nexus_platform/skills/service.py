@@ -407,14 +407,14 @@ def search_usable(db: Session, tenant_id: UUID, agent_version_id: UUID, user_id:
 
 
 def session_index(db: Session, tenant_id: UUID, session_id: UUID, agent_version_id: UUID,
-                  user_id: UUID | None = None) -> str:
+                  user_id: UUID | None = None, *, prepared: dict | None = None) -> str:
     """Name and description lines for the bound skills, frozen per session and agent version.
 
     The first Run stores the text; later Runs reuse it so the system prompt prefix does not change
     when skills are published. A different agent version recomputes and replaces the snapshot.
     """
     snapshot = db.get(SessionSkillSnapshotRecord, session_id)
-    if snapshot is not None and snapshot.tenant_id == tenant_id and snapshot.agent_version_id == agent_version_id:
+    if prepared is None and snapshot is not None and snapshot.tenant_id == tenant_id and snapshot.agent_version_id == agent_version_id:
         from types import SimpleNamespace
         from nexus_core.runtime.context import ContextDependency
         from nexus_platform.runs.context_access import sources_allowed
@@ -422,6 +422,23 @@ def session_index(db: Session, tenant_id: UUID, session_id: UUID, agent_version_
         if snapshot.context_schema_version == 1 and snapshot.context_dependencies is not None and sources_allowed(
                 db, scope, [ContextDependency(**d) for d in snapshot.context_dependencies]):
             return snapshot.index_text
+    text, deps = (build_skill_index(db, tenant_id, agent_version_id, user_id) if prepared is None
+                  else (prepared['text'], prepared['dependencies']))
+    if snapshot is None:
+        db.add(SessionSkillSnapshotRecord(session_id=session_id, tenant_id=tenant_id, agent_version_id=agent_version_id,
+                                          index_text=text, created_at=utc_now(), context_dependencies=deps, context_schema_version=1))
+    else:
+        snapshot.agent_version_id = agent_version_id
+        snapshot.index_text = text
+        snapshot.context_dependencies = deps
+        snapshot.context_schema_version = 1
+    db.flush()  # the context contributor immediately reads this row with autoflush disabled
+    return text
+
+
+def build_skill_index(db: Session, tenant_id: UUID, agent_version_id: UUID,
+                      user_id: UUID | None) -> tuple[str, list[dict]]:
+    """Build authorized skill metadata and source references without modifying a session."""
     available = dict(bound_versions(db, agent_version_id))
     if user_id is not None:  # the owner's private skills join the index without being bound
         from nexus_platform.skills import private
@@ -449,19 +466,10 @@ def session_index(db: Session, tenant_id: UUID, session_id: UUID, agent_version_
     lines = [f'{name} | {version.description}' for name, version in admitted.items()]
     text = '\n'.join(lines)
     if len(text) > INDEX_LIMIT:
-        text = text[:INDEX_LIMIT].rsplit('\n', 1)[0] + '\n(more skills exist; find them with skill_search)'
+        text = text[:INDEX_LIMIT].rsplit('\n', 1)[0] + '\n(more skills exist; find them with search_skills)'
     deps = [{'kind': 'skill', 'resource_id': str(v.skill_id), 'version': str(v.id)}
             for name, v in admitted.items() if f'{name} | ' in text]
-    if snapshot is None:
-        db.add(SessionSkillSnapshotRecord(session_id=session_id, tenant_id=tenant_id, agent_version_id=agent_version_id,
-                                          index_text=text, created_at=utc_now(), context_dependencies=deps, context_schema_version=1))
-    else:
-        snapshot.agent_version_id = agent_version_id
-        snapshot.index_text = text
-        snapshot.context_dependencies = deps
-        snapshot.context_schema_version = 1
-    db.flush()  # the context contributor immediately reads this row with autoflush disabled
-    return text
+    return text, deps
 
 
 def read_for_run(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str, path: str | None = None,
@@ -500,7 +508,7 @@ def read_for_run(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str
 
 @dataclass(frozen=True)
 class PreparedExec:
-    """Everything `exec_skill` needs, read inside the caller's transaction and then used outside it."""
+    """Everything `run_skill` needs, read inside the caller's transaction and then used outside it."""
     skill: str
     version: int
     version_id: str
@@ -556,7 +564,7 @@ def skill_files(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str,
 
 
 def exec_skill_available(db: Session, policy_flag: bool, profile: str | None) -> bool:
-    """Whether `exec_skill` may be offered to an agent: its setting is on and its sandbox profile is usable.
+    """Whether `run_skill` may be offered to an agent: its setting is on and its sandbox profile is usable.
 
     The tool is not an arbitrary shell (a script of a bound skill, arguments not interpreted), so it does not wait for
     the agent to switch the whole `sandbox` group on; it does need a sandbox that passed acceptance, or a `local`
@@ -598,7 +606,7 @@ def list_skills(db: Session, principal: Principal, tenant_id: UUID,
 
     With ``sandbox_profile`` (an empty string means the deployment's default profile) every skill that ships scripts
     also carries ``run``: ``{ok, reason}``, whether its scripts can run on that profile. The answer comes from the
-    same rules ``exec_skill`` applies, so the editor can say so before a Run finds out.
+    same rules ``run_skill`` applies, so the editor can say so before a Run finds out.
     """
     context(db, principal, tenant_id)
     from nexus_platform.system import disabled_builtins

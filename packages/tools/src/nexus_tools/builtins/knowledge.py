@@ -41,7 +41,7 @@ def knowledge_tools():
             arguments['entities'], arguments.get('kb_id'), arguments.get('hops', 2), run_state_of(context)))
 
     yield RegisteredTool(ToolDefinition(
-        'grep_chunks',
+        'find_chunks',
         'Find chunks that contain an exact piece of text (a name, number, code, clause) in the bound knowledge bases. '
         'Use it when search_knowledge is too fuzzy. Matches show a snippet around the text and are labelled [ID:n].',
         {'type': 'object', 'properties': {

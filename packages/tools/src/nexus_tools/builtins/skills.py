@@ -74,12 +74,12 @@ def skills_tools():
          'required': ['name', 'path'], 'additionalProperties': False},
         read_only=True, idempotent=True), read_file, lambda r: r.data)
     exec_timeout, network_open = skill_exec_settings()
-    yield RegisteredTool(ToolDefinition('exec_skill',
-        'Run one script that ships with a skill bound to this agent, in the sandbox. `script` is a path inside the skill '
+    yield RegisteredTool(ToolDefinition('run_skill',
+        'Run one script that ships with a skill bound to this agent, in the workspace. `script` is a path inside the skill '
         '(for example scripts/extract.py). `args` is a list of arguments, passed as they are and not interpreted by a shell; '
         '`stdin` is optional text for the script\'s standard input. The script finds its own directory in $NEXUS_SKILL_DIR '
         'and writes deliverables to $NEXUS_SKILL_OUTPUT_DIR. Steps share data through files in /workspace. For pipes or '
-        'several commands in one call, use sandbox_exec instead.',
+        'several commands in one call, use bash instead.',
         {'type': 'object', 'properties': {
             'name': _NAME,
             'script': {'type': 'string', 'minLength': 1, 'maxLength': 200},
@@ -104,7 +104,7 @@ def skills_tools():
             return ToolResult(f"Draft {result['name']} deleted.")
         return ToolResult(f"Draft {result['name']} updated. Files: {', '.join(result['files']) or '(none)'}.{_lint(result)}\n"
                           'Nothing is live until skill_save succeeds.')
-    yield RegisteredTool(ToolDefinition('skill_manage',
+    yield RegisteredTool(ToolDefinition('manage_skill',
         'Write or change a skill draft that the user can later save as one of their private skills. First action for an '
         'existing skill is `view`; every other edit needs the draft to have been viewed in this conversation. Actions: '
         'create (skill_md, optional files {path: text}), view (name, optional path), patch (name, old_string, new_string, '
@@ -141,7 +141,7 @@ def skills_tools():
                  'Its dependencies are being installed; it becomes available when that finishes.')
         return ToolResult(f"Saved {result['skill']} as version {result['version']} (scan: {result['verdict']}). {state}"
                           f"{_lint(result)}")
-    yield RegisteredTool(ToolDefinition('skill_save',
+    yield RegisteredTool(ToolDefinition('save_skill',
         'Save a draft as the next version of the user\'s private skill. The user is asked to confirm every time. Only the '
         'user sees a private skill; earlier versions are kept and can be restored with skill_rollback. Refused when the '
         'scan finds something dangerous or when the draft\'s base changed since it was started.',
@@ -155,7 +155,7 @@ def skills_tools():
         except Exception as error:
             return _failure(error)
         return ToolResult(f"{result['skill']} now uses version {result['version']}.")
-    yield RegisteredTool(ToolDefinition('skill_rollback',
+    yield RegisteredTool(ToolDefinition('rollback_skill',
         'Make one of the user\'s private skills use a different saved version (older or newer). Nothing is deleted.',
         {'type': 'object', 'properties': {'name': _NAME, 'version': {'type': 'integer', 'minimum': 1}},
          'required': ['name', 'version'], 'additionalProperties': False},
@@ -168,7 +168,7 @@ def skills_tools():
             return ToolResult('No skill you can use matches that. Try other words, or work without a skill.')
         return ToolResult('\n'.join(f'{name} | {description}' for name, description in found)
                           + '\nLoad one with load_skill.')
-    yield RegisteredTool(ToolDefinition('skill_search',
+    yield RegisteredTool(ToolDefinition('search_skills',
         'Search the skills you can use (bound to this agent, or the user\'s own private skills) by what they do. Use it '
         'when the skills list does not show one that fits, or says more exist. Returns names and descriptions; it does not '
         'load anything.',

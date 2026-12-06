@@ -59,7 +59,7 @@ class ToolDispatcher:
             progress.errors += bool(result.error_code)
             await append(ModelMessage('tool', result.data, tool_call_id=call.id,
                                       tool_output_id=result.tool_output_id, output_complete=result.output_complete))
-            if call.name == 'update_working_checkpoint' and not result.error_code:
+            if call.name == 'save_checkpoint' and not result.error_code:
                 arguments = json.loads(call.arguments)
                 working.key_info = str(arguments.get('key_info', arguments.get('content', '')))
                 state['key_info'] = working.key_info

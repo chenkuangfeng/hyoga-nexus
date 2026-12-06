@@ -29,7 +29,7 @@ MAX_ERRORS = 5
 MAX_ERROR_CHARS = 1000
 LEGACY_ARGUMENT_ALIASES = {
     # GenericAgent's checkpoint contract uses `key_info`; older Nexus calls used `content`.
-    'update_working_checkpoint': {'content': 'key_info'},
+    'save_checkpoint': {'content': 'key_info'},
 }
 
 

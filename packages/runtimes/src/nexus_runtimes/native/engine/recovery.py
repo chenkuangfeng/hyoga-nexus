@@ -19,7 +19,7 @@ async def resume_tools(state, gateway, token, definitions, hook, turn, append, *
                                   tool_output_id=result.tool_output_id, output_complete=result.output_complete))
         state['pending_calls'] = [asdict(call) for call in pending[index + 1:]]
         progress.errors += bool(result.error_code)
-        if pending[index].name == 'update_working_checkpoint' and not result.error_code:
+        if pending[index].name == 'save_checkpoint' and not result.error_code:
             arguments = json.loads(pending[index].arguments)
             working.key_info = str(arguments.get('key_info', arguments.get('content', '')))
             state['key_info'] = working.key_info

@@ -3,23 +3,29 @@ import re
 from dataclasses import dataclass, field
 from typing import ClassVar
 
-BUILTIN_TOOL_NAMES = ('ask_user', 'update_working_checkpoint', 'propose_memory_draft', 'start_long_term_update', 'read_memory', 'search_memory',
-                      'search_conversations', 'read_conversation', 'read_tool_output', 'todo', 'load_skill', 'read_skill_file', 'exec_skill',
-                      'skill_search', 'skill_manage', 'skill_save', 'skill_rollback',
-                      'search_knowledge', 'read_document', 'list_documents', 'query_knowledge_graph', 'grep_chunks',
-                      'document_outline', 'sandbox_list_files', 'sandbox_read_file', 'sandbox_search_files',
-                      'sandbox_write_file', 'sandbox_edit_file', 'sandbox_exec', 'sandbox_exec_async', 'sandbox_job_wait',
-                      'sandbox_job_cancel', 'web_search', 'web_fetch', 'delegate_task', 'vision_analyze', 'cronjob_list', 'cronjob_manage')
+BUILTIN_TOOL_NAMES = ('ask_user', 'save_checkpoint', 'propose_memory_draft', 'consolidate_memory', 'read_memory', 'search_memory',
+                      'search_conversations', 'read_conversation', 'read_tool_output', 'todo', 'load_skill', 'read_skill_file', 'run_skill',
+                      'search_skills', 'manage_skill', 'save_skill', 'rollback_skill',
+                      'search_knowledge', 'read_document', 'list_documents', 'query_knowledge_graph', 'find_chunks',
+                      'document_outline', 'list_files', 'read_file', 'search_files',
+                      'write_file', 'edit_file', 'bash', 'job_start', 'job_wait',
+                      'job_cancel', 'web_search', 'web_fetch', 'delegate_task', 'analyze_image', 'schedule_list', 'schedule_manage')
 #: Tools that no longer exist. Saved settings and published agent versions may still name them: they are accepted,
-#: and ignored when a Run is prepared. `run_skill_script` was replaced by `exec_skill` (openspec 2026-11-07-skill-evolution).
-RETIRED_TOOL_NAMES = frozenset({'run_skill_script'})
-#: Tools of the `sandbox` group (openspec 2026-11-07-tool-expansion, section 4).
-SANDBOX_TOOL_NAMES = frozenset({'sandbox_list_files', 'sandbox_read_file', 'sandbox_search_files',
-                                'sandbox_write_file', 'sandbox_edit_file', 'sandbox_exec', 'sandbox_exec_async',
-                                'sandbox_job_wait', 'sandbox_job_cancel'})
+#: and ignored when a Run is prepared. The retired names below were renamed (openspec 2026-12-06-tool-renaming):
+#: `run_skill_script` was replaced by `exec_skill` earlier; the rest map to the current ``BUILTIN_TOOL_NAMES``.
+RETIRED_TOOL_NAMES = frozenset({'run_skill_script', 'sandbox_exec', 'sandbox_exec_async', 'sandbox_job_wait',
+                                'sandbox_job_cancel', 'sandbox_list_files', 'sandbox_read_file', 'sandbox_write_file',
+                                'sandbox_edit_file', 'sandbox_search_files', 'exec_skill', 'skill_search',
+                                'update_working_checkpoint', 'start_long_term_update', 'vision_analyze', 'grep_chunks',
+                                'skill_manage', 'skill_save', 'skill_rollback', 'cronjob_list', 'cronjob_manage'})
+#: Tools of the `sandbox` group (openspec 2026-11-07-tool-expansion, section 4). Renamed without the sandbox_ prefix
+#: (openspec 2026-12-06-tool-renaming); the group id stays ``sandbox``.
+SANDBOX_TOOL_NAMES = frozenset({'list_files', 'read_file', 'search_files',
+                                'write_file', 'edit_file', 'bash', 'job_start',
+                                'job_wait', 'job_cancel'})
 #: Knowledge tools (openspec 2026-11-06-knowledge-base K1.8); offered only when the agent binds a knowledge base.
 KNOWLEDGE_TOOL_NAMES = frozenset({'search_knowledge', 'read_document', 'list_documents', 'query_knowledge_graph',
-                                  'grep_chunks', 'document_outline'})
+                                  'find_chunks', 'document_outline'})
 #: Agent tool access levels (tool-call-hardening D11).
 TOOL_ACCESS_LEVELS = ('read_only', 'standard', 'strict')
 #: Builtin that pages through externalized tool output (P2). Its presence in a Run's bindings enables spilling.

@@ -251,7 +251,7 @@ class ExecutionPreparer:
                     for binding in db.scalars(select(ResourceBindingRecord).where(
                         ResourceBindingRecord.agent_version_id == version.id, ResourceBindingRecord.kind == 'tool'))
                     if binding.resource_id not in RETIRED_TOOL_NAMES
-                    and (binding.resource_id != 'exec_skill' or script_tool_on)
+                    and (binding.resource_id != 'run_skill' or script_tool_on)
                     and (memory_on or binding.resource_id not in MEMORY_TOOL_NAMES)
                     and (knowledge_bound or binding.resource_id not in KNOWLEDGE_TOOL_NAMES))
                 if len({name for name, _, _ in bindings}) != len(bindings):

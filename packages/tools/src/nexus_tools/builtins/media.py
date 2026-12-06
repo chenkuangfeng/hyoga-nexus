@@ -36,8 +36,8 @@ def media_tools():
             return ToolResult('vision_failed: the vision model could not answer', error_code='vision_failed')
         return ToolResult(PREFIX + answer.strip() if answer.strip() else 'The vision model returned no text.')
 
-    yield RegisteredTool(ToolDefinition('vision_analyze',
-        'Look at an image file in the sandbox (png, jpg, webp, gif) and answer a question about it, or describe it.',
+    yield RegisteredTool(ToolDefinition('analyze_image',
+        'Look at an image file in the workspace (png, jpg, webp, gif) and answer a question about it, or describe it.',
         {'type': 'object', 'properties': {
             'path': {'type': 'string', 'minLength': 1, 'maxLength': 1024, 'description': 'Absolute virtual path, e.g. /workspace/chart.png'},
             'question': {'type': 'string', 'maxLength': 2000}},

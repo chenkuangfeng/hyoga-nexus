@@ -17,6 +17,6 @@ def checkpoint_tool():
     schema = {'type': 'object',
         'properties': {'key_info': {'type': 'string', 'minLength': 1, 'maxLength': 8000}},
         'required': ['key_info'], 'additionalProperties': False}
-    return RegisteredTool(ToolDefinition('update_working_checkpoint',
+    return RegisteredTool(ToolDefinition('save_checkpoint',
         'Save a concise session checkpoint and compact prior messages from the next model request onward.',
         schema, risk='read'), checkpoint, lambda r: r.data)

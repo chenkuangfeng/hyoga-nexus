@@ -194,7 +194,7 @@ def test_history_api_returns_citations(kb_env):
 def test_structure_tools_grep_outline_and_section_reading(kb_env):
     factory, tenant, user_id, bound, other = kb_env
     version = _agent(factory, tenant, [bound], tools=['search_knowledge', 'read_document', 'list_documents',
-                                                       'grep_chunks', 'document_outline'])
+                                                       'find_chunks', 'document_outline'])
     _, context, store = _run(factory, tenant, version)
     state = context.progress.state
     found = asyncio.run(store.grep_chunks('控制面板', None, None, True, 10, state))

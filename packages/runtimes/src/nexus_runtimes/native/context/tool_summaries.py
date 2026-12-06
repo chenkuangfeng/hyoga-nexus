@@ -268,13 +268,13 @@ def _sum_skill_manage(name, args, content, content_len, line_count):
             action = _str_arg(op, "action", "?")
             op_name = _str_arg(op, "name", "?")
             rendered.append(f"{action} {op_name}")
-        summary = f"[skill_manage] {'; '.join(rendered[:3])}"
+        summary = f"[manage_skill] {'; '.join(rendered[:3])}"
         if len(ops) > 3:
             summary += f" (+{len(ops) - 3} more)"
     else:
         action = _str_arg(args, "action", "?")
         op_name = _str_arg(args, "name", "?")
-        summary = f"[skill_manage] {action} {op_name}"
+        summary = f"[manage_skill] {action} {op_name}"
     return f"{summary}{_result_failure_suffix(content)} ({content_len:,} chars)"
 
 def _sum_skills_list(name, args, content, content_len, line_count):
@@ -379,16 +379,16 @@ _TOOL_RESULT_SUMMARIZERS = {
     "execute_code": _sum_execute_code,
     "skill_view": _sum_skill_view,
     "skills_list": _sum_skills_list,
-    "skill_manage": _sum_skill_manage,
-    "vision_analyze": lambda name, args, content, content_len, line_count: (
-        f"[vision_analyze] '{_str_arg(args, 'question')[:50]}' ({content_len:,} chars)"
+    "manage_skill": _sum_skill_manage,
+    "analyze_image": lambda name, args, content, content_len, line_count: (
+        f"[analyze_image] '{_str_arg(args, 'question')[:50]}' ({content_len:,} chars)"
         + _result_failure_suffix(content)
     ),
     "memory": _sum_template("[memory] {action} on {target}", action="?", target="?"),
     "todo_list": lambda *a: "[todo] updated task list",
     "clarify": _sum_clarify,
     "text_to_speech": _sum_template("[text_to_speech] generated audio ({content_len:,} chars)"),
-    "cronjob_manage": _sum_cronjob_manage,
+    "schedule_manage": _sum_cronjob_manage,
     "process_manage": _sum_process_manage,
 }
 

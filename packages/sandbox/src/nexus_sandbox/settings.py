@@ -101,7 +101,7 @@ class SandboxSettings:
     idle_seconds: int = 900
     workspace_quota_mb: int = 512
     exec_timeout_max_seconds: int = 120
-    #: Timeouts of `exec_skill`: skill scripts are often slower than interactive commands.
+    #: Timeouts of `run_skill`: skill scripts are often slower than interactive commands.
     skill_timeout_seconds: int = 120
     skill_timeout_max_seconds: int = 600
     workspace_root: str = field(default_factory=default_workspace_root)

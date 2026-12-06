@@ -17,7 +17,7 @@ from test_skills_platform import PRINCIPAL, _agent, _tenant, _version_for
 from types import SimpleNamespace
 
 MD = '---\nname: my-notes\ndescription: Keeps my notes tidy\ntools: []\n---\n# Steps\nWrite short notes.\nSame line\nSame line\n'
-TOOLS = ('load_skill', 'read_skill_file', 'skill_manage', 'skill_save', 'skill_rollback')
+TOOLS = ('load_skill', 'read_skill_file', 'manage_skill', 'save_skill', 'rollback_skill')
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def run(database):
     from nexus_platform.authz.resources import register_resource
     tenant, model_version = _tenant(database)
     with database() as db:
-        for name in ('skill_manage', 'skill_save', 'skill_rollback'):
+        for name in ('manage_skill', 'save_skill', 'rollback_skill'):
             register_resource(db, tenant_id=tenant.id, kind='tool', resource_id=name, version_id='v1')
         db.commit()
     agent_id = _agent(database, tenant, model_version, [], tools=TOOLS)
@@ -49,11 +49,11 @@ def _call(run, tool_name, **arguments):
 
 
 def test_write_save_and_load_in_one_conversation(database, run):
-    created = _call(run, 'skill_manage', action='create', skill_md=MD, files={'refs/a.md': 'one'})
+    created = _call(run, 'manage_skill', action='create', skill_md=MD, files={'refs/a.md': 'one'})
     assert 'Draft my-notes updated' in created.data and 'Nothing is live' in created.data
     with pytest.raises(Exception):  # not live until saved: a draft cannot be loaded as a skill
         asyncio.run(run.store.load_skill('my-notes'))
-    saved = _call(run, 'skill_save', name='my-notes')
+    saved = _call(run, 'save_skill', name='my-notes')
     assert 'Saved my-notes as version 1' in saved.data and 'live now' in saved.data and saved.error_code is None
     body = asyncio.run(run.store.load_skill('my-notes'))
     assert 'Write short notes' in body  # usable in the same conversation, no new agent version
@@ -66,48 +66,48 @@ def test_write_save_and_load_in_one_conversation(database, run):
 
 
 def test_guard_errors_come_back_as_codes_the_model_can_act_on(database, run):
-    _call(run, 'skill_manage', action='create', skill_md=MD)
-    blind = _call(run, 'skill_manage', action='patch', name='nope', old_string='x', new_string='y')
+    _call(run, 'manage_skill', action='create', skill_md=MD)
+    blind = _call(run, 'manage_skill', action='patch', name='nope', old_string='x', new_string='y')
     assert blind.error_code == 'skill_draft_unread'
-    _call(run, 'skill_manage', action='view', name='my-notes')
-    ambiguous = _call(run, 'skill_manage', action='patch', name='my-notes', old_string='Same line', new_string='x')
+    _call(run, 'manage_skill', action='view', name='my-notes')
+    ambiguous = _call(run, 'manage_skill', action='patch', name='my-notes', old_string='Same line', new_string='x')
     assert ambiguous.error_code == 'skill_patch_ambiguous'
-    fixed = _call(run, 'skill_manage', action='patch', name='my-notes', old_string='Same line', new_string='x', replace_all=True)
+    fixed = _call(run, 'manage_skill', action='patch', name='my-notes', old_string='Same line', new_string='x', replace_all=True)
     assert fixed.error_code is None
-    outside = _call(run, 'skill_manage', action='write_file', name='my-notes', path='etc/passwd', content='x')
+    outside = _call(run, 'manage_skill', action='write_file', name='my-notes', path='etc/passwd', content='x')
     assert outside.error_code == 'skill_draft_path_not_allowed'
-    unknown = _call(run, 'skill_manage', action='view', name='missing')
+    unknown = _call(run, 'manage_skill', action='view', name='missing')
     assert unknown.error_code == 'skill_draft_not_found'
 
 
 def test_a_dangerous_skill_is_refused_with_the_finding(database, run, monkeypatch):
     monkeypatch.setattr('nexus_platform.skills.service.sandbox_can_build', lambda db, profile: True)
-    _call(run, 'skill_manage', action='create', skill_md=MD, files={'scripts/clean.sh': 'rm -rf ~\n'})
-    refused = _call(run, 'skill_save', name='my-notes')
+    _call(run, 'manage_skill', action='create', skill_md=MD, files={'scripts/clean.sh': 'rm -rf ~\n'})
+    refused = _call(run, 'save_skill', name='my-notes')
     assert refused.error_code == 'skill_scan_refused' and 'scripts/clean.sh' in refused.data
     with database() as db:
         assert db.scalar(select(SkillRecord)) is None
 
 
 def test_rollback_and_a_second_version(database, run):
-    _call(run, 'skill_manage', action='create', skill_md=MD)
-    _call(run, 'skill_save', name='my-notes')
-    _call(run, 'skill_manage', action='view', name='my-notes')
-    _call(run, 'skill_manage', action='patch', name='my-notes', old_string='Write short notes', new_string='Write brief notes')
-    assert 'version 2' in _call(run, 'skill_save', name='my-notes').data
+    _call(run, 'manage_skill', action='create', skill_md=MD)
+    _call(run, 'save_skill', name='my-notes')
+    _call(run, 'manage_skill', action='view', name='my-notes')
+    _call(run, 'manage_skill', action='patch', name='my-notes', old_string='Write short notes', new_string='Write brief notes')
+    assert 'version 2' in _call(run, 'save_skill', name='my-notes').data
     assert 'brief notes' in asyncio.run(run.store.load_skill('my-notes'))
-    assert 'now uses version 1' in _call(run, 'skill_rollback', name='my-notes', version=1).data
+    assert 'now uses version 1' in _call(run, 'rollback_skill', name='my-notes', version=1).data
     assert 'short notes' in asyncio.run(run.store.load_skill('my-notes'))
-    assert _call(run, 'skill_rollback', name='my-notes', version=9).error_code == 'skill_version_not_found'
+    assert _call(run, 'rollback_skill', name='my-notes', version=9).error_code == 'skill_version_not_found'
 
 
 def test_saving_asks_for_confirmation_every_time_and_cannot_be_remembered():
-    definitions = {name: builtins().get(name, 'v1').definition for name in ('skill_manage', 'skill_save', 'skill_rollback')}
-    save = definitions['skill_save']
+    definitions = {name: builtins().get(name, 'v1').definition for name in ('manage_skill', 'save_skill', 'rollback_skill')}
+    save = definitions['save_skill']
     assert save.risk == 'destructive' and save.requires_approval and save.group == 'skills'
     assert policy.decide(save.risk, 'standard', save.requires_approval) == 'ask'
     assert policy.decide(save.risk, 'read_only', save.requires_approval) == 'deny'
     from nexus_platform.runs.approvals import rememberable
     assert rememberable(SimpleNamespace(reason='policy', risk='destructive')) is False  # no "allow for this session"
-    assert policy.decide(definitions['skill_manage'].risk, 'standard', False) == 'allow'
-    assert 'name' in definitions['skill_manage'].description and 'under 160 bytes' in definitions['skill_manage'].description
+    assert policy.decide(definitions['manage_skill'].risk, 'standard', False) == 'allow'
+    assert 'name' in definitions['manage_skill'].description and 'under 160 bytes' in definitions['manage_skill'].description

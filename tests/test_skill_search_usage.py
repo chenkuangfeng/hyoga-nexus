@@ -26,13 +26,13 @@ def _md(name, description, body='Steps.'):
 def run(database):
     tenant, model_version = _tenant(database)
     with database() as db:
-        register_resource(db, tenant_id=tenant.id, kind='tool', resource_id='skill_search', version_id='v1')
+        register_resource(db, tenant_id=tenant.id, kind='tool', resource_id='search_skills', version_id='v1')
         db.commit()
     with database() as db:
         a = publish(db, PRINCIPAL, tenant.id, _md('report-writer', 'Writes weekly reports', 'Collect the numbers, then summarize.'), {})
         b = publish(db, PRINCIPAL, tenant.id, _md('data-cleaner', 'Cleans csv files'), {})
         c = publish(db, PRINCIPAL, tenant.id, _md('zhoubao', '整理每周工作周报，帮助写周报'), {})
-    agent_id = _agent(database, tenant, model_version, [a, b, c], tools=('load_skill', 'read_skill_file', 'skill_search'))
+    agent_id = _agent(database, tenant, model_version, [a, b, c], tools=('load_skill', 'read_skill_file', 'search_skills'))
     agent_version_id = _version_for(database, tenant, agent_id)
     with database() as db:
         session = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='S')
@@ -49,7 +49,7 @@ def run(database):
 
 def _search(run, query, limit=None):
     arguments = {'query': query, **({'limit': limit} if limit else {})}
-    return asyncio.run(builtins().get('skill_search', 'v1').handler(arguments, SimpleNamespace(services=run.store)))
+    return asyncio.run(builtins().get('search_skills', 'v1').handler(arguments, SimpleNamespace(services=run.store)))
 
 
 def test_search_ranks_name_over_description_over_body(database, run):
@@ -80,7 +80,7 @@ def test_the_tool_reports_hits_and_misses_and_is_read_only(database, run):
     assert 'report-writer | Writes weekly reports' in _search(run, 'report').data
     assert 'Load one with load_skill' in _search(run, 'report').data
     assert 'No skill you can use matches' in _search(run, 'astronomy').data
-    definition = builtins().get('skill_search', 'v1').definition
+    definition = builtins().get('search_skills', 'v1').definition
     assert definition.read_only and definition.group == 'skills' and definition.risk == 'read'
 
 
@@ -90,7 +90,7 @@ def test_a_truncated_index_points_to_the_search_tool(database, run, monkeypatch)
         from nexus_platform.sessions.service import create_session
         sid = create_session(db, PRINCIPAL, run.tenant.id, agent_version_id=run.agent_version_id, title='T').id
         text = session_index(db, run.tenant.id, sid, run.agent_version_id, run.user)
-        assert text.endswith('(more skills exist; find them with skill_search)')
+        assert text.endswith('(more skills exist; find them with search_skills)')
         assert all(len(line) <= 90 for line in text.splitlines())
 
 

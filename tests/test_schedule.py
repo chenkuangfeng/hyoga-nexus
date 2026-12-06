@@ -185,7 +185,7 @@ def test_runs_of_a_job_session_are_recognised_as_unattended(stack):
 
 def test_tool_definitions_and_approval_requirement():
     registry = builtins()
-    listing, manage = (registry.get(name, 'v1').definition for name in ('cronjob_list', 'cronjob_manage'))
+    listing, manage = (registry.get(name, 'v1').definition for name in ('schedule_list', 'schedule_manage'))
     assert (listing.group, listing.risk, listing.read_only) == ('schedule', 'read', True)
     assert (manage.group, manage.risk, manage.requires_approval) == ('schedule', 'write', True)
 
@@ -201,19 +201,19 @@ def test_the_tools_drive_the_bridge_as_the_run_owner(stack):
 
     def call(tool, **arguments):
         return run(tools[tool].handler(arguments, context))
-    created = call('cronjob_manage', action='create', name='Report', prompt='Write the report.',
+    created = call('schedule_manage', action='create', name='Report', prompt='Write the report.',
                    schedule={'kind': 'interval', 'every_minutes': 60}, timezone='UTC')
     assert created.error_code is None
     job = json.loads(created.data)
-    assert json.loads(call('cronjob_list').data)[0]['id'] == job['id']
-    assert json.loads(call('cronjob_manage', action='pause', id=job['id']).data)['state'] == 'paused'
-    bad = call('cronjob_manage', action='create', name='x', prompt='y', schedule={'kind': 'interval', 'every_minutes': 2})
+    assert json.loads(call('schedule_list').data)[0]['id'] == job['id']
+    assert json.loads(call('schedule_manage', action='pause', id=job['id']).data)['state'] == 'paused'
+    bad = call('schedule_manage', action='create', name='x', prompt='y', schedule={'kind': 'interval', 'every_minutes': 2})
     assert bad.error_code == 'schedule_interval_invalid'
-    assert call('cronjob_manage', action='create').error_code == 'schedule_invalid'
-    assert call('cronjob_manage', action='delete').error_code == 'schedule_invalid'
-    assert call('cronjob_manage', action='delete', id=str(uuid4())).error_code == 'schedule_not_found'
+    assert call('schedule_manage', action='create').error_code == 'schedule_invalid'
+    assert call('schedule_manage', action='delete').error_code == 'schedule_invalid'
+    assert call('schedule_manage', action='delete', id=str(uuid4())).error_code == 'schedule_not_found'
     no_service = type('C', (), {'services': RunServices(object(), {})})()
-    assert run(tools['cronjob_list'].handler({}, no_service)).error_code == 'schedule_unavailable'
+    assert run(tools['schedule_list'].handler({}, no_service)).error_code == 'schedule_unavailable'
 
 
 # ------------------------------------------------------------------ unattended runs end to end

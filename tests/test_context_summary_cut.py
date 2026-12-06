@@ -66,12 +66,12 @@ def test_summary_is_ignored_when_a_covered_run_is_no_longer_visible(database):
 
 def test_working_checkpoint_does_not_replace_prior_conversation(database):
     from test_native_runtime import call
-    principal, tenant, session, run, _ = stack(database, ['update_working_checkpoint'])
+    principal, tenant, session, run, _ = stack(database, ['save_checkpoint'])
     first = FakeModel([[ModelChunk('text', text='Earlier requirement: preserve the blue deployment.')]])
     run_once(database, 'worker', model_factory=lambda _: first)
     with database() as db:
         create_run(db, principal, tenant.id, session.id, message='Inspect current progress', idempotency_key='progress')
-    updating = FakeModel([[call('update_working_checkpoint', '{"key_info":"Inspected logs; continue configuration"}')],
+    updating = FakeModel([[call('save_checkpoint', '{"key_info":"Inspected logs; continue configuration"}')],
                           [ModelChunk('text', text='Progress saved')]])
     run_once(database, 'worker', model_factory=lambda _: updating)
     # Same Run must still have the earlier requirement after updating a partial checkpoint.

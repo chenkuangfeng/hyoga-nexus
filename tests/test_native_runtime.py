@@ -147,8 +147,8 @@ def test_multitool_bad_arguments_hooks_and_session_history(database):
 
 
 def test_waiting_input_checkpoint_and_memory_draft_are_durable(database):
-    principal, tenant, session, run, _ = stack(database, ['ask_user', 'update_working_checkpoint', 'propose_memory_draft'])
-    model = FakeModel([[call('update_working_checkpoint', '{"content":"remember this task"}'),
+    principal, tenant, session, run, _ = stack(database, ['ask_user', 'save_checkpoint', 'propose_memory_draft'])
+    model = FakeModel([[call('save_checkpoint', '{"content":"remember this task"}'),
                        call('propose_memory_draft', '{"kind":"sop","diff":"proposed only"}'),
                        call('ask_user', '{"question":"Which market?"}')]])
     run_once(database, 'worker', model_factory=lambda _: model)

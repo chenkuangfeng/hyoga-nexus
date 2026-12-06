@@ -346,7 +346,7 @@ def runtime_capabilities():
             "model_protocols": ["openai_chat_completions"], "streaming": True,
             "sequential_tools": True, "waiting_input": True, "cancellation": True,
             "working_checkpoint": True, "memory_drafts": True,
-            "tools": ["ask_user", "update_working_checkpoint", "propose_memory_draft"]},
+            "tools": ["ask_user", "save_checkpoint", "propose_memory_draft"]},
             "sandbox": {"status": "unavailable", "reason": "isolated_backend_not_configured",
                         "code_execution": False, "shell": False, "host_files": False,
                         "arbitrary_network": False, "file_artifacts": False}}

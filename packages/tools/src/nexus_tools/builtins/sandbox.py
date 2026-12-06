@@ -174,51 +174,51 @@ def sandbox_tools():
 
     show = lambda r: r.data  # noqa: E731 - every sandbox result is already model-safe text without host paths
     common = dict(timeout_seconds=30)
-    yield RegisteredTool(ToolDefinition('sandbox_list_files',
-        'List a directory of the sandbox (use / to see the available roots).',
+    yield RegisteredTool(ToolDefinition('list_files',
+        'List a directory of the workspace (use / to see the available roots).',
         schema({'path': _PATH, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 500}}),
         read_only=True, idempotent=True, concurrency=lambda a: _EXCLUSIVE, **common), _guarded(list_files), show)
-    yield RegisteredTool(ToolDefinition('sandbox_read_file',
-        'Read a text file of the sandbox by line range. Large files are read in pages.',
+    yield RegisteredTool(ToolDefinition('read_file',
+        'Read a text file of the workspace by line range. Large files are read in pages.',
         schema({'path': _PATH, 'start_line': {'type': 'integer', 'minimum': 1},
                 'max_lines': {'type': 'integer', 'minimum': 1, 'maximum': 1000}}, ['path']),
         read_only=True, idempotent=True, concurrency=_per_path, **common), _guarded(read_file), show)
-    yield RegisteredTool(ToolDefinition('sandbox_search_files',
-        'Search the text of files under a sandbox directory (plain text, or a regular expression with regex=true).',
+    yield RegisteredTool(ToolDefinition('search_files',
+        'Search the text of files under a workspace directory (plain text, or a regular expression with regex=true).',
         schema({'query': {'type': 'string', 'minLength': 1, 'maxLength': 500}, 'path': _PATH,
                 'glob': {'type': 'string', 'maxLength': 100}, 'regex': {'type': 'boolean'},
                 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}}, ['query']),
         read_only=True, idempotent=True, concurrency=lambda a: _EXCLUSIVE, **common), _guarded(search_files), show)
-    yield RegisteredTool(ToolDefinition('sandbox_write_file',
-        'Create or replace a file in the sandbox (append=true adds to the end). Put deliverables under /outputs.',
+    yield RegisteredTool(ToolDefinition('write_file',
+        'Create or replace a file in the workspace (append=true adds to the end). Put deliverables under /outputs.',
         schema({'path': _PATH, 'content': {'type': 'string', 'maxLength': 2_000_000}, 'append': {'type': 'boolean'}},
                ['path', 'content']),
         side_effects=True, risk='write', concurrency=_per_path, **common), _guarded(write_file), show)
-    yield RegisteredTool(ToolDefinition('sandbox_edit_file',
-        'Replace one exact piece of text in a sandbox file. `old` must occur exactly once; add surrounding lines to make it unique.',
+    yield RegisteredTool(ToolDefinition('edit_file',
+        'Replace one exact piece of text in a workspace file. `old` must occur exactly once; add surrounding lines to make it unique.',
         schema({'path': _PATH, 'old': {'type': 'string', 'minLength': 1, 'maxLength': 200_000},
                 'new': {'type': 'string', 'maxLength': 200_000}}, ['path', 'old', 'new']),
         side_effects=True, risk='write', concurrency=_per_path, **common), _guarded(edit_file), show)
     # Inside an isolated container without network the effect of a command stays in the workspace, so it is a
     # `write`; with the network open it can reach other systems and becomes `destructive` (every call asks).
-    yield RegisteredTool(ToolDefinition('sandbox_exec',
-        'Run a shell command in the sandbox (default directory /workspace). Output is limited; long output keeps its start and end. '
+    yield RegisteredTool(ToolDefinition('bash',
+        'Run a shell command in the workspace (default directory /workspace). Output is limited; long output keeps its start and end. '
         '`stdin` is optional text for the command\'s standard input (up to 65536 bytes, kept exactly).',
         schema({'command': {'type': 'string', 'minLength': 1, 'maxLength': 20000}, 'cwd': _PATH,
                 'stdin': {'type': 'string', 'maxLength': 65536},
                 'timeout_seconds': {'type': 'integer', 'minimum': 1, 'maximum': 3600}}, ['command']),
         side_effects=True, risk='destructive' if network_open else 'write', timeout_seconds=exec_timeout), _guarded(execute), show)
-    yield RegisteredTool(ToolDefinition('sandbox_exec_async',
+    yield RegisteredTool(ToolDefinition('job_start',
         'Start a long-running shell command in the background (under /workspace) and return a job id at once. '
-        'Read progress and output with sandbox_job_wait; stop it with sandbox_job_cancel. At most four run at a time.',
+        'Read progress and output with job_wait; stop it with job_cancel. At most four run at a time.',
         schema({'command': {'type': 'string', 'minLength': 1, 'maxLength': 20000}, 'cwd': _PATH,
                 'timeout_seconds': {'type': 'integer', 'minimum': 1, 'maximum': 3600}}, ['command']),
         side_effects=True, risk='destructive' if network_open else 'write', timeout_seconds=60), _guarded(exec_async), show)
-    yield RegisteredTool(ToolDefinition('sandbox_job_wait',
+    yield RegisteredTool(ToolDefinition('job_wait',
         'Wait up to wait_seconds (default 20, at most 60) for a background command to finish, then return its state and the end of its output.',
         schema({'job_id': {'type': 'string', 'minLength': 2, 'maxLength': 16}, 'wait_seconds': {'type': 'integer', 'minimum': 0, 'maximum': 60},
                 'tail_chars': {'type': 'integer', 'minimum': 200, 'maximum': 20000}}, ['job_id']),
         read_only=True, idempotent=True, concurrency=lambda a: _EXCLUSIVE, timeout_seconds=90), _guarded(job_wait), show)
-    yield RegisteredTool(ToolDefinition('sandbox_job_cancel', 'Kill a background command and everything it started.',
+    yield RegisteredTool(ToolDefinition('job_cancel', 'Kill a background command and everything it started.',
         schema({'job_id': {'type': 'string', 'minLength': 2, 'maxLength': 16}}, ['job_id']),
         side_effects=True, risk='write', timeout_seconds=30), _guarded(job_cancel), show)
