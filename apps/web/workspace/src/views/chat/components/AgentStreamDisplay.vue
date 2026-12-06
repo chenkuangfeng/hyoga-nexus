@@ -13,9 +13,9 @@
           @click="toggleIntermediateSteps" @keydown.enter="toggleIntermediateSteps" @keydown.space.prevent="toggleIntermediateSteps">
           <div class="action-header">
             <div class="action-title">
-              <span v-if="processHeading" class="process-heading-avatar"><ChatTimelineIcon name="agent" /></span>
-              <ChatTimelineIcon v-else class="action-title-icon" name="agent" />
-              <span v-if="processHeading" class="action-name process-heading-name">{{ processHeading }}</span>
+              <!-- The reply renders its own avatar + name heading above; this row is only the
+                   collapsible summary (thinking rounds · tool calls) plus the expand chevron. -->
+              <ChatTimelineIcon v-if="!processHeading" class="action-title-icon" name="agent" />
               <span class="action-name tree-root-summary" v-html="intermediateStepsSummaryHtml"></span>
               <div class="action-show-icon">
                 <ChatTimelineIcon width="14" height="14" :name="showIntermediateSteps ? 'chevron-down' : 'chevron-right'" />
@@ -3594,20 +3594,6 @@ const handleAddToKnowledge = (answerEvent: any) => {
   margin-bottom: 0;
 }
 
-.process-heading-avatar {
-  display: grid;
-  place-items: center;
-  flex: 0 0 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: var(--td-bg-color-secondarycontainer);
-}
-.process-heading-avatar :deep(svg) {
-  width: 20px;
-  height: 20px;
-}
-
-
 .tree-root-summary {
   :deep(strong) {
     font-weight: 600;
@@ -4395,15 +4381,6 @@ const handleAddToKnowledge = (answerEvent: any) => {
       flex: 1 1 auto;
       flex-wrap: nowrap;
       gap: 8px;
-    }
-
-    .action-name.process-heading-name {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      color: var(--td-text-color-primary);
-      font-weight: 600;
     }
 
     .action-name.tree-root-summary {

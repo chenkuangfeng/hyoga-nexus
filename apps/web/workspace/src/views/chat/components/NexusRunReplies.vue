@@ -40,15 +40,15 @@ function showSteps(events: AgentStreamEvent[]): boolean {
 <template>
   <div class="run-replies">
     <article v-for="(section, index) in sections.replies" :key="section.answer.id" class="run-reply" data-testid="chat-run-reply">
+      <div class="run-reply__heading">
+        <span class="run-reply__avatar"><ChatTimelineIcon name="agent" /></span>
+        <span>{{ assistantName }}</span>
+      </div>
       <AgentStreamDisplay v-if="section.alerts.length" :session="processSession(section.alerts)"
         :session-id="sessionId" :embedded-mode="compact" trajectory-memory process-only pause-run-activity />
       <AgentStreamDisplay v-if="showSteps(section.steps)" :session="processSession(section.steps)"
         :session-id="sessionId" :embedded-mode="compact" :process-heading="assistantName"
         trajectory-memory process-only pause-run-activity />
-      <div v-else class="run-reply__heading">
-        <span class="run-reply__avatar"><ChatTimelineIcon name="agent" /></span>
-        <span>{{ assistantName }}</span>
-      </div>
 
       <BotMessage v-if="index === sections.replies.length - 1 && !section.answer.intermediate_answer"
         :content="section.answer.content" :session="finalSession(section.answer)" :session-id="sessionId"
@@ -61,12 +61,24 @@ function showSteps(events: AgentStreamEvent[]): boolean {
     </article>
     <AgentStreamDisplay v-if="sections.alerts.length" :session="processSession(sections.alerts)"
       :session-id="sessionId" :embedded-mode="compact" trajectory-memory process-only pause-run-activity />
-    <AgentStreamDisplay v-if="row.is_completed && showSteps(sections.steps)" :session="processSession(sections.steps)"
-      :session-id="sessionId" :embedded-mode="compact" :process-heading="assistantName"
-      trajectory-memory process-only pause-run-activity />
+    <template v-if="row.is_completed && showSteps(sections.steps)">
+      <div class="run-reply__heading">
+        <span class="run-reply__avatar"><ChatTimelineIcon name="agent" /></span>
+        <span>{{ assistantName }}</span>
+      </div>
+      <AgentStreamDisplay :session="processSession(sections.steps)" :session-id="sessionId"
+        :embedded-mode="compact" :process-heading="assistantName"
+        trajectory-memory process-only pause-run-activity />
+    </template>
     <div v-if="row.run_status === 'cancelled'" class="run-reply__heading">{{ $t('input.messages.stopSuccess') }}</div>
-    <div v-if="sections.draft" class="run-reply__text markdown-content" data-testid="chat-run-draft"
-      v-html="renderDocumentPreviewMarkdown(sections.draft.content)"></div>
+    <article v-if="sections.draft" class="run-reply" data-testid="chat-run-draft">
+      <div class="run-reply__heading">
+        <span class="run-reply__avatar"><ChatTimelineIcon name="agent" /></span>
+        <span>{{ assistantName }}</span>
+      </div>
+      <div class="run-reply__text markdown-content"
+        v-html="renderDocumentPreviewMarkdown(sections.draft.content)"></div>
+    </article>
   </div>
 </template>
 

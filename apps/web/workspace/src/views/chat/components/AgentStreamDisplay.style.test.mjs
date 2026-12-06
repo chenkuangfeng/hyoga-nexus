@@ -132,6 +132,15 @@ test('only the collapsed root summary shows an expand chevron', () => {
   assert.doesNotMatch(source, /isEventExpanded\(event\.event_id\) \? 'chevron/)
 })
 
+// A per-reply disclosure renders the assistant avatar + name as its own heading;
+// the collapsible row only carries the thinking/tool summary and the chevron.
+test('per-reply process tree keeps avatar and name out of the summary row', () => {
+  assert.doesNotMatch(source, /process-heading-avatar/)
+  assert.doesNotMatch(source, /process-heading-name/)
+  assert.match(source, /v-if="!processHeading" class="action-title-icon" name="agent"/)
+  assert.match(source, /class="action-name tree-root-summary" v-html="intermediateStepsSummaryHtml"/)
+})
+
 // Recalled memory is one more thing the turn did before answering, so it rides
 // the same timeline as the steps instead of sitting in a card above them. It has
 // to travel into the collapsed tree with them, and appear exactly once.
