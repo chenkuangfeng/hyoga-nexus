@@ -6,6 +6,7 @@
 
 | 技能 | 形式 | 说明 |
 | --- | --- | --- |
+| `demo-ping` | 内联 | 演示内置技能三级加载链路（索引 → `load_skill` → `read_skill_file`），不依赖沙箱 |
 | `weekly-report` | 内联 | 按结构整理周报草稿，依赖 `read_memory`、`search_memory` |
 | `text-stats` | 内联 + 脚本 | 统计文本字符、词、行数；脚本用 `exec_skill` 在所选沙箱档位运行 |
 
