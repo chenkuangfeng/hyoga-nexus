@@ -5,7 +5,7 @@
  * Pure functions with no Vue or network dependency, so they are unit tested directly.
  * Type-only imports keep this module loadable by `tsx --test` without the HTTP client.
  */
-import { RUNTIME_BUDGET_KEYS, RUNTIME_BEHAVIOR_KEYS } from './runtimeSettingFields'
+import { RUNTIME_BUDGET_KEYS } from './runtimeSettingFields'
 import { switchesOf, type GroupSwitches } from './nexusToolGroups'
 import type { AgentDraftInput, AgentResourceBinding, NativeDefaults, NexusAgent } from '@nexus-web/core/api/nexus-agents'
 
@@ -31,6 +31,7 @@ export interface AgentEditorForm {
   system_prompt: string
   /** Model profile version id; empty until the user selects one. */
   model_id: string
+  summary_model_id: string
   temperature: number
   reasoning_effort: ReasoningEffort
   /** 0 means "follow the default" (no `max_output_tokens` in budgets). */
@@ -38,18 +39,11 @@ export interface AgentEditorForm {
   /** 0 disables the optional cumulative Run token cap. */
   max_run_tokens: number
   /** 0 follows the model profile; positive values cap this agent's context in thousands of tokens. */
-  context_window_k: number
   /** Inheritance removes managed runtime overrides on save, without changing bindings or permissions. */
-  follow_global_runtime: boolean
+  follow_space_runtime: boolean
   max_run_seconds: number | null
-  max_tool_errors: number | null
-  max_model_attempts: number | null
-  compact_budget_version: number | null
-  summary_timeout_seconds: number | null
-  model_retries: number | null
   max_iterations: number
   /** Seconds; null means "follow the default". */
-  llm_call_timeout: number | null
   allowed_tools: string[]
   /** Bound knowledge bases (openspec 2026-11-06-knowledge-base K1.9); `source_tenant_id` is the base's space. */
   knowledge_bases: KnowledgeBinding[]
@@ -162,22 +156,17 @@ export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, un
     description: agent.description || '',
     system_prompt: agent.instructions || '',
     model_id: agent.model_profile_version_id || '',
+    summary_model_id: String((budgets.behavior as Record<string, unknown> | undefined)?.compaction_model_profile_version_id || ''),
     temperature: numberOr(generation.temperature, numberOr(modelOptions.temperature, DEFAULT_TEMPERATURE)),
     reasoning_effort: asEffort(generation.reasoning_effort),
     max_completion_tokens: typeof budgets.max_output_tokens === 'number' ? budgets.max_output_tokens : 0,
     max_run_tokens: numberOr(budgets.max_tokens, 0),
-    context_window_k: numberOr(budgets.context_window_k, 0),
-    follow_global_runtime: !RUNTIME_BUDGET_KEYS.some(key => key in budgets)
-      && !RUNTIME_BEHAVIOR_KEYS.some(key => key in ((budgets.behavior as Record<string, unknown>) || {})),
+
+    follow_space_runtime: !RUNTIME_BUDGET_KEYS.some(key => key in budgets),
     max_run_seconds: typeof budgets.max_seconds === 'number' ? budgets.max_seconds : null,
-    max_tool_errors: typeof budgets.max_errors === 'number' ? budgets.max_errors : null,
-    max_model_attempts: typeof budgets.max_model_attempts === 'number' ? budgets.max_model_attempts : null,
-    compact_budget_version: typeof (budgets.behavior as Record<string, unknown> | undefined)?.compact_budget_version === 'number' ? (budgets.behavior as Record<string, number>).compact_budget_version! : null,
-    summary_timeout_seconds: typeof (budgets.behavior as Record<string, unknown> | undefined)?.summary_timeout_seconds === 'number' ? (budgets.behavior as Record<string, number>).summary_timeout_seconds! : null,
-    model_retries: typeof (budgets.behavior as Record<string, unknown> | undefined)?.model_retries === 'number'
-      ? (budgets.behavior as Record<string, number>).model_retries! : null,
+
     max_iterations: numberOr(budgets.max_rounds, DEFAULT_MAX_ROUNDS),
-    llm_call_timeout: typeof budgets.model_timeout_seconds === 'number' ? budgets.model_timeout_seconds : null,
+
     allowed_tools: (agent.resource_bindings || []).filter(b => b.kind === 'tool').map(b => b.resource_id),
     knowledge_bases: (agent.resource_bindings || []).filter(b => b.kind === 'knowledge_base')
       .map(b => ({ id: b.resource_id, source_tenant_id: b.source_tenant_id })),
@@ -203,26 +192,23 @@ export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, un
 
 /** Initial form of a new agent: the caller's Native defaults and the preselected model. */
 export function formForNewAgent(defaults: NativeDefaults | null, modelId: string, defaultTools: string[]): AgentEditorForm {
-  const budgets = defaults?.settings.budgets || {}
+  const budgets = defaults?.runtime_defaults?.budgets || {}
   return {
     name: '',
     description: '',
     system_prompt: '',
     model_id: modelId,
+    summary_model_id: '',
     temperature: DEFAULT_TEMPERATURE,
     reasoning_effort: 'auto',
     max_completion_tokens: 0,
     max_run_tokens: numberOr(budgets.max_tokens, 0),
-    context_window_k: 0,
-    follow_global_runtime: true,
+
+    follow_space_runtime: true,
     max_run_seconds: numberOr(budgets.max_seconds, 600),
-    max_tool_errors: numberOr(budgets.max_errors, 4),
-    max_model_attempts: numberOr(budgets.max_model_attempts, 0),
-    compact_budget_version: numberOr(defaults?.settings.behavior.compact_budget_version, 2),
-    summary_timeout_seconds: numberOr(defaults?.settings.behavior.summary_timeout_seconds, 30),
-    model_retries: numberOr(defaults?.settings.behavior.model_retries, 2),
+
     max_iterations: numberOr(budgets.max_rounds, DEFAULT_MAX_ROUNDS),
-    llm_call_timeout: null,
+
     allowed_tools: [...defaultTools],
     knowledge_bases: [],
     memory_enabled: true,
@@ -267,13 +253,8 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   else delete budgets.max_output_tokens
 
   budgets.max_tokens = Math.min(Math.max(0, Math.round(form.max_run_tokens)), MAX_RUN_TOKENS_LIMIT)
-  if (form.context_window_k > 0) budgets.context_window_k = Math.min(2000, Math.round(form.context_window_k))
-  else delete budgets.context_window_k
 
   budgets.max_rounds = Math.min(Math.max(1, Math.round(form.max_iterations)), MAX_ROUNDS_LIMIT)
-
-  if (form.llm_call_timeout !== null && form.llm_call_timeout > 0) budgets.model_timeout_seconds = form.llm_call_timeout
-  else delete budgets.model_timeout_seconds
 
   const generation: Record<string, unknown> = { temperature: Math.min(Math.max(form.temperature, 0), 2) }
   if (form.reasoning_effort !== 'auto') generation.reasoning_effort = form.reasoning_effort
@@ -294,6 +275,8 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   else delete budgets.memory
 
   const behavior = budgets.behavior && typeof budgets.behavior === 'object' ? { ...(budgets.behavior as Record<string, unknown>) } : {}
+  if (form.summary_model_id) behavior.compaction_model_profile_version_id = form.summary_model_id
+  else delete behavior.compaction_model_profile_version_id
   if (form.tool_access !== 'standard' || 'tool_access' in behavior) behavior.tool_access = form.tool_access
   const toolThreshold = Math.min(Math.max(0, Math.round(form.tool_search_min_tokens)), 200000)
   if (toolThreshold !== DEFAULT_TOOL_SEARCH_MIN_TOKENS || 'tool_search_min_tokens' in behavior) {
@@ -307,22 +290,12 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   // Only explicit choices are stored; an agent with none inherits every group's default.
   if (Object.keys(form.tool_groups_enabled).length) behavior.tool_groups_enabled = { ...form.tool_groups_enabled }
   else delete behavior.tool_groups_enabled
-  if (form.follow_global_runtime) {
+  if (form.follow_space_runtime) {
     for (const key of RUNTIME_BUDGET_KEYS) delete budgets[key]
-    for (const key of RUNTIME_BEHAVIOR_KEYS) delete behavior[key]
   } else {
     if (form.max_run_seconds !== null) budgets.max_seconds = form.max_run_seconds
     else delete budgets.max_seconds
-    if (form.max_tool_errors !== null) budgets.max_errors = form.max_tool_errors
-    else delete budgets.max_errors
-    if (form.max_model_attempts !== null) budgets.max_model_attempts = form.max_model_attempts
-    else delete budgets.max_model_attempts
-    for (const key of ['compact_budget_version', 'summary_timeout_seconds'] as const) {
-      if (form[key] !== null) behavior[key] = form[key]
-      else delete behavior[key]
-    }
-    if (form.model_retries !== null) behavior.model_retries = form.model_retries
-    else delete behavior.model_retries
+
   }
   if (Object.keys(behavior).length) budgets.behavior = behavior
   else delete budgets.behavior

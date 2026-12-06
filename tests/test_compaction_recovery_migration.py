@@ -11,10 +11,11 @@ def test_populated_summary_upgrade_repeat_and_downgrade(tmp_path):
     url = 'sqlite:///' + str(tmp_path / 'compaction.db')
     config = Config('alembic.ini')
     config.attributes['database_url'] = url
-    command.upgrade(config, '96ea04c3fb52')
+    command.upgrade(config, 'head')
     engine = create_engine(url)
     factory = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
     _, tenant, session, run, _ = stack(factory)
+    command.downgrade(config, '96ea04c3fb52')
     with engine.begin() as db:
         db.execute(text('INSERT INTO context_summaries '
             '(id,session_id,tenant_id,source_run_id,through_sequence,content,created_at) '

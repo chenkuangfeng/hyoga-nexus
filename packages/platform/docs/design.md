@@ -170,17 +170,13 @@ local 档位的执行可用性由全局启用、部署 allow_local 与暂停状�
 
 IM 五平台个人绑定与统一会话见 [IM 渠道说明](im-channels.md)。
 
-## 全局运行策略
+## 空间运行配置
 
-工具历史保留不再按轮数裁剪。个人和全局设置不再返回 tool_result_window_rounds，旧已发布配置由 NativePolicy 的兼容构造输入接收并忽略；旧设置读取时过滤该项，不原地修改历史版本或数据库记录。
+空间信息的运行配置tab是唯一的运行默认值入口。`runs/space_settings.py` 管理 `tenant_runtime_settings.defaults` 完整文档及版本，`runtime_policy.py` 校验六项值：最大回合、累计Token、回答输出、运行时长、模型超时、传输重试。新空间初始化独立系统默认；owner/admin可CAS修改并写空间审计，平台身份不能绕过成员权限。API只接受defaults与expected_version，不提供平台接口、硬上限、稀疏覆写或平台继承。
 
-`runs/global_settings.py` 管理 `global_runtime_settings` 单例。`defaults.budgets` 提供七个 ExecutionBudget 字段，`defaults.behavior` 提供重试、工具循环和上下文整理的十七个数字策略；模型上下文窗口仍由模型及智能体的 K 配置派生。`hard_limits` 按预算字段提供可选正值上限，不用于扩大部署权限。
+智能体仅可覆盖前四项预算，超时与重试由空间决定；可选摘要模型在智能体维护。个人偏好不保存受管运行参数，读取时另提供只读runtime_defaults用于新建表单。Run提交在事务内冻结生效budgets和runtime_space_policy_version，worker及幂等重放只消费快照。上下文窗口唯一来自模型配置；不保留智能体覆盖或旧策略版本。
 
-`POST` Run 的事务通过 `SubmissionCatalog.runtime_policy()` 读取全局策略，以“代码兜底 → 全局默认 → 智能体显式值 → 硬上限”解析，结果保存至 `config_snapshot.budgets`，并登记 `runtime_policy_version` 与 `runtime_hard_limits`。Worker 对有策略版本标记的 Run 消费快照；无标记的旧 Run 仍使用原版本路径。累计 Token 的 0 表示无限，遇硬上限收敛到该上限；模型请求次数的 0 在存在对应硬上限时按有效回合数和重试次数解析后取较小值。没有硬上限时保留 0，由执行器按既有规则推导。
-
-全局写操作比较 `expected_version`，并在同事务写入系统空间审计；首次并发创建通过主键唯一约束转成冲突，后续更新使用带版本条件的 UPDATE。未知字段、布尔/字符串冒充数字、非有限数值、非法上下文比例和预览/重复调用关系均拒绝。默认值不得超过已设置的硬上限（无限 Token 由上限约束）。个人 Native 默认仍是创建偏好，不在运行时覆盖策略。
-
-参考实现：Octop `infra/agents/settings/runtime_limits.py` 的显式覆盖与删除继承；GenericAgent `agent_loop.py` 的模型回合语义。保留 Nexus 的独立 Run、发布版本、授权和恢复契约，未引入参考项目的单机状态。
+迁移c9f508172b4d删除global_runtime_settings，空间overrides列改为完整defaults，保留原空间明确设置的六项值，其余使用系统默认，绝不复制平台值。清理智能体草稿/个人JSON退休字段；已发布版本与Run快照不修改。退休值不提供恢复兼容。服务端保留固定输入范围、有限恢复和自动工具/上下文预算，均不是可编辑平台配置。
 
 运行终态的 `error_details` 使用独立 JSON 列保存白名单 `reason`、有限非负 `used`/`limit`；由 `nexus_core.runtime.failures` 过滤，`error_message` 只由平台控制的文本模板生成。`_finish` 在同事务更新 Run、终态事件及审计；租约回收路径也保存明确原因。RunView 追加诊断字段；旧记录迁移后为 `{}`，不改写历史原因或快照。界面依错误码和受控详情本地化，忽略历史自由文本。API 与存储的时长仍为秒，代码缺省 600 秒，UI 在读写边界转换分钟；已有显式值不重写。
 
@@ -188,7 +184,7 @@ IM 五平台个人绑定与统一会话见 [IM 渠道说明](im-channels.md)。
 
 企业模型发现复用 provider_settings.context/provider_access 的模型管理授权和加密凭据。地址未变可读取当前企业共享供应商的已存 Key，修改地址必须提供替换 Key；不允许企业发现接口读取个人或其他企业供应商。审计 provider.models_discovered 只记录目标，不记录 Key、地址或返回目录；发现本身不保存模型及供应商草稿。
 
-上下文整理增加 `compact_threshold_tokens`（0–2000000，0 表示仅按比例），纳入全局默认、硬上限及 Native 个人设置。新默认基础触发比例为 0.5、目标比例为 0.2；运行时应用 Hermes 有效输入窗口与保护规则，详情见 Runtime 设计。读取旧配置补齐缺失字段，不改写已发布版本中的显式比例。
+
 
 轨迹存储复用 `RunTrajectoryRecord` 的 purpose 与 JSON 快照，支持 assistant、context_summary、context_compaction；结构无变化，无迁移。`start_trajectory_record` 仅允许这三类写入，辅助操作不改变主请求的 context_manifest。摘要请求通过 parent_record_id 关联父操作，读写权限、Run 归属和 worker 租约沿用现有接口。已有 `/runs/{run_id}/trajectory` 返回三类记录，父操作 usage 为空、run_total_tokens 是同一累计账本快照，客户端必须区分操作数和模型请求数。
 
@@ -211,12 +207,6 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 
 读取工具复用 `read_conversation`，支持 `session_id=current`，当前会话可读取工具结果但不执行。其他会话仍限本人的用户/助手消息；每次按当前 Run 来源权限过滤，并把返回来源加入依赖清单。单消息按 `offset` 分页，显式返回 `next_offset`，防止长消息尾部无法回查。新迁移为 `a7d3e5f80912`，升级旧数据的元数据默认为空；不重写原消息和已有成功摘要。
 
-
-### 空间运行默认
-
-`runs/space_settings.py` 将 `tenant_runtime_settings` 的部分 `budgets/behavior` 覆写合并到平台默认。空间 owner/admin 可通过 `/api/v1/tenants/{id}/runtime-settings` 读取、CAS 保存和清除覆写；平台管理员身份不替代空间成员身份。响应给出完整默认、平台继承值、空间覆写、只读平台硬上限和版本，服务端拒绝未知字段、非法数值及超上限默认。
-
-新 Run 在当前执行空间中按「智能体显式值 > 空间默认 > 平台默认」解析，最后应用平台硬上限；快照增加 `runtime_space_policy_version`，全局版本继续使用 `runtime_policy_version`。新空间无记录时动态继承平台默认，旧 Run 不重新解析，幂等重放保持原快照。个人创建偏好也显示当前空间的合并默认。迁移 `b8e4f601923a` 只新建空间配置表，不批量复制全局参数或修改已有 Run。
 
 ### 摘要优先请求与外置来源恢复
 

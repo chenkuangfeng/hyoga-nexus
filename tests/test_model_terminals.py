@@ -12,7 +12,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from nexus_core.native import NativePolicy
+from runtime_test_policy import policy as NativePolicy
 from nexus_core.runtime import ModelChunk, ModelMessage, ModelRequest, RuntimeFault, ToolCall
 from nexus_runtimes.native.models.errors import ModelFault, retry_after, ERROR_BODY_LIMIT
 from nexus_runtimes.native.models.openai_compatible import OpenAICompatibleModel

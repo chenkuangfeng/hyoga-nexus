@@ -58,10 +58,10 @@ def test_active_task_splits_only_completed_groups_and_keeps_goal_and_unread_resu
             assert any(c.id == m.tool_call_id for owner in plan.recent for c in owner.tool_calls)
 
 
-def test_v2_reservation_has_no_output_window_discontinuity_and_v1_is_preserved():
-    values = [compression_threshold(10000, o, .5, version=2) for o in (9000, 9999, 10000, 15000)]
+def test_single_reservation_has_no_output_window_discontinuity():
+    values = [compression_threshold(10000, o) for o in (9000, 9999, 10000, 15000)]
     assert len(set(values)) == 1
-    assert compression_threshold(10000, 9999, .5, version=1) == 1
+    assert compression_threshold(10000, 9999) == 6400
 
 
 def test_auxiliary_window_and_retry_charge_each_actual_request():
@@ -112,7 +112,7 @@ def test_storage_rejects_truncation_and_keeps_last_good_beside_degraded(database
     args = dict(session_id=session.id, tenant_id=tenant.id, source_run_id=run.id)
     with database() as db, db.begin():
         with pytest.raises(ValueError):
-            append_summary(db, **args, through_sequence=1, content='x' * 8010)
+            append_summary(db, **args, through_sequence=1, content='x' * 128001)
         good = append_summary(db, **args, through_sequence=1, content='good')
         db.flush()
         degraded = append_summary(db, **args, through_sequence=2, content='source excerpts',

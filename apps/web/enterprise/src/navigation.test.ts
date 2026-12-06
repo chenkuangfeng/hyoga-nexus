@@ -27,5 +27,5 @@ test('权限或角色变化后过滤入口和空组，不向自定义角色开�
 test('全局运行配置仅平台管理员可见，企业 owner 不自动获得权限', () => {
   const paths = (platformAdmin: boolean) => visibleAdminNavigation('owner', () => true, platformAdmin).flatMap(group => group.items).map(item => item.path)
   assert.equal(paths(false).includes('/runtime-settings'), false)
-  assert.equal(paths(true).includes('/runtime-settings'), true)
+  assert.equal(paths(true).includes('/runtime-settings'), false)
 })

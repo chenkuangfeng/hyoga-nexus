@@ -57,6 +57,9 @@ def call(name, arguments='{}', id=None):
 
 def stack(factory, names=(), budgets=None, shared=False):
     principal = Principal('native-owner', 'test')
+    budgets = dict(budgets or {'max_tokens': 100000})
+    window = budgets.pop('context_window_k', 200)
+    timeout = budgets.pop('model_timeout_seconds', None)
     with factory() as db:
         tenant = create_tenant(db, principal, 'Native')
         source = create_tenant(db, principal, 'Tools') if shared else tenant
@@ -68,7 +71,13 @@ def stack(factory, names=(), budgets=None, shared=False):
             for name in names:
                 grants.append(grant_resource(db, principal, source_tenant_id=source.id,
                     target_tenant_id=tenant.id, kind='tool', resource_id=name, permissions=['use']))
-        _, model = create_model_profile(db, principal, tenant.id, name='model', provider='test', model_name='fake', options={})
+        if timeout is not None:
+            from nexus_platform.runs import space_settings
+            values = space_settings.load(db, principal, tenant.id)
+            values['defaults']['budgets']['model_timeout_seconds'] = max(1, timeout)
+            values['defaults']['behavior']['model_retries'] = 0
+            space_settings.save(db, principal, tenant.id, values['defaults'], values['version'])
+        _, model = create_model_profile(db, principal, tenant.id, name='model', provider='test', model_name='fake', options={'context_window_k': window})
         agent = create_agent(db, principal, tenant.id, name='Native', description='', runtime_type='native',
             instructions='Use only authorized tools.', model_profile_version_id=model.id,
             budgets=budgets or {'max_tokens': 100000}, bindings=[{'kind': 'tool', 'resource_id': name,
@@ -424,7 +433,7 @@ def test_waiting_cancel_and_unbound_tools_cannot_execute(database):
 
 
 def test_duration_budget_and_incomplete_provider_stream(database):
-    _, _, _, run, _ = stack(database, ['echo'], budgets={'max_seconds': 0.03})
+    _, _, _, run, _ = stack(database, ['echo'], budgets={'max_seconds': 1})
     async def slow(args, context):
         await asyncio.sleep(20)
         return ToolResult('late')

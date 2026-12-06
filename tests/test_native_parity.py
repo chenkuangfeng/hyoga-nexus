@@ -1,4 +1,5 @@
 """Behavior tests for GA/WeKnora translation boundaries; mocks do not imply online acceptance."""
+from runtime_test_policy import budget as internal_budget
 import asyncio
 import json
 from dataclasses import asdict
@@ -11,7 +12,8 @@ from sqlalchemy import select
 from test_platform import database
 from test_model_settings import settings_client, add_provider, add_model
 from test_native_runtime import stack, FakeModel, call, run_row
-from nexus_core.native import NativePolicy, HookTransform
+from nexus_core.native import HookTransform
+from runtime_test_policy import policy as NativePolicy
 from nexus_core.runtime import ModelChunk, ModelMessage, RuntimeFault, ToolDefinition, ToolResult, RuntimeProgress
 from nexus_runtimes.native.engine import RunOrchestrator, CancellationToken
 from nexus_runtimes.native.hooks import HookRegistry
@@ -128,12 +130,12 @@ def test_preferences_memory_publication_restore_and_steer(settings_client, datab
     client, path, identity, owner, member, tenant_id = settings_client
     root = path.removesuffix('/model-settings') + '/native'
     preferences = client.get(root + '/settings').json()
-    preferences['settings']['budgets']['max_rounds'] = 33
+    preferences['settings']['behavior']['working_memory'] = False
     response = client.put(root + '/settings', json={'settings': preferences['settings'], 'expected_version': 0})
     assert response.status_code == 200, response.text
     assert client.put(root + '/settings', json={'settings': preferences['settings'], 'expected_version': 0}).status_code == 409
     identity[0] = member
-    assert client.get(root + '/settings').json()['settings']['budgets']['max_rounds'] == 12
+    assert client.get(root + '/settings').json()['settings']['behavior']['working_memory'] is True
     principal, tenant, session, run, _ = stack(database, ['propose_memory_draft'])
     identity[0] = principal
     root = f'/api/v1/tenants/{tenant.id}/native'
@@ -270,7 +272,7 @@ def test_resumed_tools_preserve_checkpoint_and_error_budget():
 
         with pytest.raises(RuntimeFault, match='budget_exhausted'):
             await resume_tools(state, Gateway(), CancellationToken(), (), hook, 1, append,
-                               progress=progress, budget=ExecutionBudget(max_errors=1), working=working)
+                               progress=progress, budget=internal_budget(max_errors=1), working=working)
         assert working.key_info == state['key_info'] == 'resumed evidence'
         assert progress.errors == 1
         assert state['pending_calls'] == []

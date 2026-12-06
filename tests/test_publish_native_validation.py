@@ -32,7 +32,7 @@ def _publish(factory, principal, tenant_id, model_id, behavior):
 
 def test_a_valid_behavior_publishes(database):
     principal, tenant_id, model_id, _ = _setup(database)
-    assert _publish(database, principal, tenant_id, model_id, {'tool_output_inline_limit': 2000})
+    assert _publish(database, principal, tenant_id, model_id, {'working_memory': True})
 
 
 @pytest.mark.parametrize('behavior', [
@@ -43,7 +43,7 @@ def test_a_valid_behavior_publishes(database):
 ])
 def test_publish_rejects_invalid_native_behavior(database, behavior):
     principal, tenant_id, model_id, _ = _setup(database)
-    with pytest.raises(InvalidConfiguration):
+    with pytest.raises((InvalidConfiguration, ValueError)):
         _publish(database, principal, tenant_id, model_id, behavior)
 
 

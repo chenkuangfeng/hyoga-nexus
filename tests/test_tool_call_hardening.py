@@ -393,11 +393,11 @@ def test_builtin_risks_and_catalog_fields():
 
 def test_policy_settings_are_validated():
     assert NativePolicy(tool_access='strict').tool_access == 'strict'
-    for bad in ({'tool_access': 'admin'}, {'tool_turn_budget_chars': 100}, {'tool_repeat_warn_at': 8, 'tool_repeat_stop_at': 8},
-                {'tool_failure_stop_at': 99}, {'tool_injection_scan': 'yes'}):
-        with pytest.raises(ValueError):
-            NativePolicy(**bad)
-    assert NativePolicy(tool_turn_budget_chars=0, tool_repeat_warn_at=0, tool_repeat_stop_at=0).tool_turn_budget_chars == 0
+    for bad in ({'tool_access': 'admin'}, {'tool_injection_scan': 'yes'}):
+        with pytest.raises(ValueError): NativePolicy(**bad)
+    for retired in ('tool_turn_budget_chars', 'tool_repeat_warn_at', 'tool_failure_stop_at'):
+        with pytest.raises(TypeError): NativePolicy(**{retired: 0})
+
 
 
 # ---------------------------------------------------------------- section 6: argument guard

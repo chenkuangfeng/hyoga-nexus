@@ -48,3 +48,6 @@ ModelMessage/ToolResult 追加 tool_output_id/output_complete；字段仅由网�
 
 ## 摘要生成上限的协议适配
 参考 Hermes `agent/context_compressor.py::_call_summary_llm` 明确省略 max_tokens，以及 auxiliary_client 仅在非空时透传的逻辑；Pi 底层会补默认上限，因此不能仅删除上层数字。Core ModelRequest 追加默认 False 的 use_provider_output_default，原整数 max_output_tokens 保留为必需协议的兼容回退值，原位置参数与主请求语义兼容。所有模型摘要设置该标志；Chat（含SenseNova）和Responses在最终请求体省略输出参数；Anthropic按现有2023-06-01协议继续发送基于配置/模型/窗口/余额计算的回退值。传输与文本工具缓冲在默认模式使用独立128000字符界限，不由回退值乘8产生隐性短摘要限制；摘要自身仍由字符容量和接受预算校验。轨迹记录 provider_default_or_required、空生成上限与单独的兼容回退值，避免将其误认作已发送上限。累计预算仍按请求前余额检查和请求后实际usage入账，省略参数不提供单请求生成成本的硬保证。无模型供应商参数错误的盲目重试。
+
+## 空间独立配置与自动上下文策略
+删除全局表/接口/路由/菜单，不新增企业层。tenant_runtime_settings改为完整defaults文档，空间创建初始化六项系统默认，CAS保存并校验owner/admin，Run只冻结空间版本及生效值，恢复不重新读默认。智能体和个人偏好均不得覆盖空间超时/重试；个人偏好不再复制受管运行参数。统一按模型窗口减输出余量的80%触发，近期保留内部固定比例及原子工具边界，取消Hermes小窗口叠加和版本分支。工具长度由同一有效窗口预算派生，分页/预览使用内部容量，不暴露设置。退休策略从可序列化dataclass字段删除，必要运行保护为内部常量；摘要存储只留较大安全容量，接受条件仍为Token。数据库迁移删除全局表，将空间文档替换为六项默认值，清除草稿和个人偏好中的退休JSON配置；不复制或兼容全局历史设置。

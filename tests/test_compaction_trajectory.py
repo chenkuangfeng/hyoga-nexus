@@ -42,10 +42,10 @@ class SummaryModel:
         yield ModelChunk('done', finish_reason='stop')
 
 
-def run_compaction(*, old_size=39000, summarize=True, failure=None, absolute=0, usage=66, store=None, progress=None):
+def run_compaction(*, old_size=59000, summarize=True, failure=None, absolute=0, usage=66, store=None, progress=None):
     store = store or RecordingStore()
     assembler = ContextAssembler(SummaryModel(store, failure, usage), store,
-        NativePolicy(summarize_context=summarize, compact_threshold_tokens=absolute))
+        NativePolicy())
     assembler.freeze(())
     progress = progress or RuntimeProgress(tokens=100)
     history = [ModelMessage('system', 'instructions'), ModelMessage('user', 'x' * old_size),
@@ -60,7 +60,7 @@ def test_summary_has_parent_trace_and_exact_usage_is_only_charged_once():
     parent, summary = store.records
     assert parent['purpose'] == 'context_compaction' and parent['usage'] == {}
     info = parent['response']['compaction']
-    assert info['reason'] == 'threshold' and info['trigger_tokens'] == 12750
+    assert info['reason'] == 'threshold' and info['trigger_tokens'] == 19200
     assert info['tokens_before'] > info['tokens_after']
     assert info['omitted_messages'] == 2 and info['strategy'] == 'model_summary'
     assert 'Retained user goals' in parent['response']['text']
@@ -103,17 +103,6 @@ def test_failed_and_cancelled_summary_keeps_its_usage_and_trace(failure):
     assert parent['response']['compaction']['strategy'] == 'model_summary'
 
 
-@pytest.mark.parametrize('old_size,summarize,reason', [
-    (39000, False, None),
-])
-def test_excerpt_only_operation_never_invents_model_usage(old_size, summarize, reason):
-    store, result, progress = run_compaction(old_size=old_size, summarize=summarize)
-    assert len(store.records) == 1
-    parent = store.records[0]
-    assert parent['response']['compaction']['degraded_reason'] == reason
-    assert parent['usage'] == {} and progress.tokens == 100
-
-
 def test_under_threshold_produces_no_phantom_operation():
     store, _, progress = run_compaction(old_size=3000)
     assert store.records == [] and progress.tokens == 100
@@ -148,8 +137,8 @@ def test_durable_records_use_existing_authorized_api_shape(database):
     from nexus_platform.runs.service import create_run
     from nexus_platform.runs.trajectory import list_trajectory_records
     principal, tenant, session, _, _ = stack(database,
-        budgets={'context_window_k': 4, 'behavior': {'summarize_context': True, 'compact_budget_version': 1}})
-    run_once(database, 'worker', model_factory=lambda _: FakeModel([[ModelChunk('text', text='A' * 7000)]]))
+        budgets={'context_window_k': 4, 'behavior': {}})
+    run_once(database, 'worker', model_factory=lambda _: FakeModel([[ModelChunk('text', text='A' * 11000)]]))
     with database() as db:
         run, _ = create_run(db, principal, tenant.id, session.id, message='Second', idempotency_key='second')
     summary = FakeModel([[ModelChunk('text', text='short summary'),
@@ -210,7 +199,7 @@ def test_summary_rejection_has_specific_diagnostics_and_does_not_look_like_tool_
         await trace.start()
         result, removed = await compact(Model(),messages,15000,CancellationToken(),
             ExecutionBudget(max_context_tokens=30000,max_output_tokens=15000),progress,store,
-            high=high,low=80 if case == 'growing' else 3000,trace=trace)
+            summary_max=8000,high=high,low=80 if case == 'growing' else 3000,trace=trace)
         await trace.finish(estimate_message_tokens(result),removed)
     asyncio.run(execute())
     info = store.records[0]['response']['compaction']

@@ -1,4 +1,4 @@
-"""Space-only runtime defaults: permission, inheritance, CAS and frozen submission behavior."""
+"""Independent space defaults: membership, CAS, isolation and immutable Run submission."""
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -8,118 +8,85 @@ from nexus_core.platform import Principal, TenantRole
 from nexus_core.runtime import ModelChunk
 from nexus_platform.errors import Conflict, Forbidden, NotFound
 from nexus_platform.persistence.models import RunRecord, AuditRecord
-from nexus_platform.runs import space_settings, global_settings
+from nexus_platform.runs import space_settings, runtime_policy
 from nexus_platform.runs.service import create_run
 from nexus_platform.runs.settings import load as personal_defaults
 from nexus_platform.tenants.service import add_member, create_tenant
-from test_global_runtime_settings import admin
 from test_native_runtime import stack, FakeModel
 from test_platform import database  # noqa: F401
 from nexus_worker.__main__ import run_once
 
 
-def overrides(**values):
-    return {'budgets': {}, 'behavior': values}
-
-
-def test_owner_and_admin_can_manage_only_their_space_and_audit(database):
-    owner, tenant, _, _, _ = stack(database)
-    space_admin = Principal('space-admin', 'test')
-    viewer = Principal('space-viewer', 'test')
-    with database() as db:
-        add_member(db, owner, tenant.id, space_admin, TenantRole.ADMIN)
-        add_member(db, owner, tenant.id, viewer, TenantRole.VIEWER)
-        assert space_settings.load(db, space_admin, tenant.id)['version'] == 0
-        saved = space_settings.save(db, space_admin, tenant.id, overrides(summary_timeout_seconds=45), 0)
-        assert saved['version'] == 1 and saved['defaults']['behavior']['summary_timeout_seconds'] == 45
-        with pytest.raises(Conflict):
-            space_settings.save(db, owner, tenant.id, overrides(), 0)
-        with pytest.raises(Forbidden):
-            space_settings.load(db, viewer, tenant.id)
-        with pytest.raises((Forbidden, NotFound)):
-            space_settings.load(db, Principal('outsider', 'test'), tenant.id)
-        platform_admin = admin(database)
-        with pytest.raises((Forbidden, NotFound)):
-            space_settings.load(db, platform_admin, tenant.id)
-        with db.begin():
-            records = list(db.scalars(select(AuditRecord).where(AuditRecord.action == 'space.runtime_settings_updated')))
-            assert len(records) == 1 and records[0].tenant_id == tenant.id
-
-
-def test_sparse_inheritance_global_changes_reset_and_space_isolation(database):
+def test_owner_admin_membership_cas_and_isolation(database):
     owner, a, _, _, _ = stack(database)
+    admin, viewer = Principal('space-admin', 'test'), Principal('viewer', 'test')
     with database() as db:
         b = create_tenant(db, owner, 'another space')
-        saved = space_settings.save(db, owner, a.id, overrides(summary_timeout_seconds=45), 0)
-        assert saved['overrides'] == overrides(summary_timeout_seconds=45)
-        assert space_settings.load(db, owner, b.id)['defaults']['behavior']['summary_timeout_seconds'] == 30
-    platform_admin = admin(database)
-    values = global_settings.baseline()
-    values['behavior']['summary_timeout_seconds'] = 60
-    values['behavior']['compact_threshold_tokens'] = 6000
-    with database() as db:
-        global_settings.save(db, platform_admin, values, {}, 0)
-        effective = space_settings.load(db, owner, a.id)
-        assert effective['defaults']['behavior']['summary_timeout_seconds'] == 45
-        assert effective['defaults']['behavior']['compact_threshold_tokens'] == 6000
-        assert effective['inherited_defaults']['behavior']['summary_timeout_seconds'] == 60
-        assert space_settings.load(db, owner, b.id)['defaults']['behavior']['summary_timeout_seconds'] == 60
-        reset = space_settings.save(db, owner, a.id, overrides(), 1)
-        assert reset['defaults']['behavior']['summary_timeout_seconds'] == 60
-        assert reset['overrides'] == overrides()
-        assert global_settings.load(db, platform_admin)['defaults'] == values
+        add_member(db, owner, a.id, admin, TenantRole.ADMIN)
+        add_member(db, owner, a.id, viewer, TenantRole.VIEWER)
+        current = space_settings.load(db, admin, a.id)
+        assert sum(len(g) for g in current['defaults'].values()) == 6
+        current['defaults']['budgets']['max_seconds'] = 900
+        result = space_settings.save(db, admin, a.id, current['defaults'], current['version'])
+        assert result['version'] == current['version'] + 1
+        assert space_settings.load(db, owner, b.id)['defaults']['budgets']['max_seconds'] == 600
+        assert not {'hard_limits', 'global_version', 'inherited_defaults', 'overrides'} & result.keys()
+        a_id, b_id = a.id, b.id
+        with pytest.raises(Conflict):
+            space_settings.save(db, owner, a.id, current['defaults'], current['version'])
+        with pytest.raises(Forbidden): space_settings.load(db, viewer, a_id)
+        with pytest.raises((Forbidden, NotFound)): space_settings.load(db, admin, b_id)
+        with db.begin():
+            assert len(list(db.scalars(select(AuditRecord).where(AuditRecord.action == 'space.runtime_settings_updated')))) == 1
 
 
-@pytest.mark.parametrize('value', [True, -1, 3601, '45'])
-def test_invalid_overrides_do_not_write(database, value):
+@pytest.mark.parametrize('value', [True, -1, 86401, '45'])
+def test_invalid_complete_settings_leave_version_unchanged(database, value):
     owner, tenant, _, _, _ = stack(database)
     with database() as db:
-        with pytest.raises(ValueError):
-            space_settings.save(db, owner, tenant.id, overrides(summary_timeout_seconds=value), 0)
-        assert space_settings.load(db, owner, tenant.id)['version'] == 0
+        initial = space_settings.load(db, owner, tenant.id)
+        initial['defaults']['budgets']['model_timeout_seconds'] = value
+        with pytest.raises(ValueError): space_settings.save(db, owner, tenant.id, initial['defaults'], initial['version'])
+        assert space_settings.load(db, owner, tenant.id)['version'] == initial['version']
 
 
-def test_space_cannot_raise_global_caps_or_add_unknown_keys(database):
-    owner, tenant, _, _, _ = stack(database)
-    platform_admin = admin(database)
-    with database() as db:
-        global_settings.save(db, platform_admin, global_settings.baseline(), {'max_rounds': 20}, 0)
-        with pytest.raises(ValueError):
-            space_settings.save(db, owner, tenant.id, {'budgets': {'max_rounds': 21}, 'behavior': {}}, 0)
-        with pytest.raises(ValueError):
-            space_settings.save(db, owner, tenant.id, overrides(unknown=1), 0)
-        assert space_settings.load(db, owner, tenant.id)['hard_limits'] == {'max_rounds': 20}
-
-
-def test_new_runs_freeze_space_version_and_replays_keep_existing_values(database):
+def test_new_runs_freeze_space_settings_and_replays_keep_snapshot(database):
     owner, tenant, session, first, _ = stack(database)
     with database() as db:
-        space_settings.save(db, owner, tenant.id, overrides(summary_timeout_seconds=45), 0)
-        old = db.get(RunRecord, first.id)
-        assert old.config_snapshot['runtime_space_policy_version'] == 0
-        assert old.config_snapshot['budgets']['behavior']['summary_timeout_seconds'] == 30
-        db.rollback()
-    run_once(database, 'worker', model_factory=lambda _: FakeModel([[ModelChunk('text', text='done')]]))
+        initial = space_settings.load(db, owner, tenant.id)
+        initial['defaults']['behavior']['model_retries'] = 0
+        space_settings.save(db, owner, tenant.id, initial['defaults'], initial['version'])
+    seen = []
+    def model(context):
+        seen.append(context.budgets)
+        return FakeModel([[ModelChunk('text', text='done')]])
+    run_once(database, 'worker', model_factory=model)
+    assert seen[0]['behavior']['model_retries'] == 2
     with database() as db:
         second, _ = create_run(db, owner, tenant.id, session.id, message='next', idempotency_key='second')
-        assert second.config_snapshot['runtime_space_policy_version'] == 1
-        assert second.config_snapshot['budgets']['behavior']['summary_timeout_seconds'] == 45
-        space_settings.save(db, owner, tenant.id, overrides(summary_timeout_seconds=60), 1)
+        assert second.config_snapshot['budgets']['behavior']['model_retries'] == 0
+        assert 'runtime_policy_version' not in second.config_snapshot
+        initial = space_settings.load(db, owner, tenant.id)
+        initial['defaults']['behavior']['model_retries'] = 3
+        space_settings.save(db, owner, tenant.id, initial['defaults'], initial['version'])
         replay, replayed = create_run(db, owner, tenant.id, session.id, message='next', idempotency_key='second')
         assert replayed and replay.id == second.id
-        assert replay.config_snapshot['budgets']['behavior']['summary_timeout_seconds'] == 45
-        assert personal_defaults(db, owner, tenant.id)['settings']['behavior']['summary_timeout_seconds'] == 60
+        assert replay.config_snapshot['budgets']['behavior']['model_retries'] == 0
+        personal = personal_defaults(db, owner, tenant.id)
+        assert personal['settings']['budgets'] == {} and 'model_retries' not in personal['settings']['behavior']
+        assert personal['runtime_defaults']['behavior']['model_retries'] == 3
 
 
-def test_agent_explicit_values_win_but_space_defaults_still_obey_global_ceiling():
-    policy = {'defaults': global_settings.baseline(), 'hard_limits': {'max_rounds': 20}}
+def test_agent_four_overrides_and_space_owned_timeout_retry():
+    policy = {'defaults': runtime_policy.baseline()}
     policy['defaults']['budgets']['max_rounds'] = 18
-    assert global_settings.resolve({}, policy)['max_rounds'] == 18
-    assert global_settings.resolve({'max_rounds': 10}, policy)['max_rounds'] == 10
-    assert global_settings.resolve({'max_rounds': 30}, policy)['max_rounds'] == 20
+    assert runtime_policy.resolve({}, policy)['max_rounds'] == 18
+    assert runtime_policy.resolve({'max_rounds': 30}, policy)['max_rounds'] == 30
+    result = runtime_policy.resolve({'model_timeout_seconds': 900, 'behavior': {'model_retries': 5}}, policy)
+    assert result['model_timeout_seconds'] == 60 and result['behavior']['model_retries'] == 2
 
 
-def test_api_owner_without_platform_role_can_save_and_cannot_write_caps(database):
+def test_space_api_complete_document_and_platform_endpoint_removed(database):
     owner, tenant, _, _, _ = stack(database)
     def sessions():
         with database() as db: yield db
@@ -128,13 +95,31 @@ def test_api_owner_without_platform_role_can_save_and_cannot_write_caps(database
     client = TestClient(app)
     path = f'/api/v1/tenants/{tenant.id}/runtime-settings'
     try:
-        assert client.get('/api/v1/platform/runtime-settings').status_code == 403
-        assert client.get(path).status_code == 200
-        body = {'overrides': overrides(summary_timeout_seconds=45), 'expected_version': 0}
+        assert client.get('/api/v1/platform/runtime-settings').status_code == 404
+        current = client.get(path).json()
+        body = {'defaults': current['defaults'], 'expected_version': current['version']}
         assert client.put(path, json=dict(body, hard_limits={})).status_code == 422
+        assert client.put(path, json={'overrides': {}, 'expected_version': 1}).status_code == 422
         assert client.put(path, json=body).status_code == 200
         assert client.put(path, json=body).status_code == 409
         assert client.put(path, json={**body, 'expected_version': True}).status_code == 422
     finally:
-        client.close()
-        app.dependency_overrides.clear()
+        client.close(); app.dependency_overrides.clear()
+
+
+def test_platform_admin_role_does_not_grant_space_settings_access(database):
+    from nexus_platform.identity.service import resolve_user
+    owner, tenant, _, _, _ = stack(database)
+    outsider = Principal('platform-only', 'test')
+    with database() as db, db.begin():
+        resolve_user(db, outsider).is_platform_admin = True
+    with database() as db, pytest.raises((Forbidden, NotFound)):
+        space_settings.load(db, outsider, tenant.id)
+
+
+@pytest.mark.parametrize('value', [ {'context_window_k': 10}, {'model_timeout_seconds': 30},
+    {'max_errors': 3}, {'max_model_attempts': 10}, {'behavior': {'model_retries': 0}},
+    {'behavior': {'summary_timeout_seconds': 30}} ])
+def test_agent_rejects_removed_and_space_owned_settings(value):
+    from nexus_platform.agents.generation import validate_runtime_overrides
+    with pytest.raises(ValueError): validate_runtime_overrides(value)

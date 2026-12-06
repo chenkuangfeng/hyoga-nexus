@@ -8753,7 +8753,6 @@ export default {
       compaction_partial_records: "部分投影记录数",
       compaction_omitted_records: "省略记录数",
       compaction_summary_attempts: "摘要尝试次数",
-      compaction_summary_target_tokens: "摘要目标 Token",
       compaction_summary_output_tokens: "摘要输出上限",
       compaction_summary_model_window: "摘要模型窗口",
       compaction_summary_max_chars: "摘要字符容量",

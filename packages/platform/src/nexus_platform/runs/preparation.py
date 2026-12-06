@@ -265,19 +265,13 @@ class ExecutionPreparer:
                 blocks.append(ContextBlock('history:sources', 'history', 'user', 'history_prefix', 0, '',
                                            dependencies=tuple(dependencies)))
                 assembled = RequestContextAssembler().assemble(tuple(blocks), tuple(history), watermark=watermark)
-                # Resolve the model window and the optional agent ceiling for this immutable Run.
+                # Resolve the immutable model version’s context window for this Run.
                 # Both are expressed in thousands of tokens in configuration; Runtime receives tokens.
                 model_window_k = model.options.get('context_window_k', 200) if isinstance(model.options, dict) else 200
                 if type(model_window_k) is not int or not 1 <= model_window_k <= 2000:
                     model_window_k = 200
-                agent_window_k = version.budgets.get('context_window_k', 0)
-                if type(agent_window_k) is not int or agent_window_k < 0:
-                    raise RuntimeFault('runtime_budget_invalid')
-                effective_window_tokens = min(agent_window_k or model_window_k, model_window_k) * 1000
-                # New Runs freeze global policy at submission. Legacy Runs retain their original path.
-                runtime_budgets = dict(run.config_snapshot['budgets'] if 'runtime_policy_version' in run.config_snapshot
-                                       else version.budgets)
-                runtime_budgets.pop('context_window_k', None)
+                effective_window_tokens = model_window_k * 1000
+                runtime_budgets = dict(run.config_snapshot['budgets'])
                 runtime_budgets['max_context_tokens'] = effective_window_tokens
                 context = ExecutionContext(run.id, run.session_id, run.tenant_id, run.principal_id,
                     principal_for_user(db, user.id), version.runtime_type, profile.provider, model.model_name,

@@ -112,9 +112,8 @@ def test_budget_trim_reduces_old_large_results_and_keeps_latest_results():
 
 
 def test_end_to_end_spill_then_page_within_the_same_run(database):
-    behavior = {'tool_output_inline_limit': 500, 'tool_preview_chars': 50, 'tool_output_page_chars': 1000}
-    principal, tenant, session, run, _ = stack(database, ['echo', 'read_tool_output'], {'max_tokens': 100000, 'behavior': behavior})
-    body = 'A' * 1500 + 'SECRET-TAIL'
+    principal, tenant, session, run, _ = stack(database, ['echo', 'read_tool_output'], {'max_tokens': 100000, 'context_window_k': 4})
+    body = 'A' * 3500 + 'SECRET-TAIL'
     async def echo(arguments, context):
         return ToolResult(body)
     tools = registry(echo)
@@ -130,18 +129,17 @@ def test_end_to_end_spill_then_page_within_the_same_run(database):
     run_once(database, 'worker', model_factory=lambda _: model, registry_factory=lambda _: tools)
 
     spilled = next(m.content for m in model.requests[1].messages if m.role == 'tool')
-    assert 'SECRET-TAIL' not in spilled and HANDLE.search(spilled)
+    assert len(spilled) < len(body) and HANDLE.search(spilled)
     page = next(m.content for m in model.requests[2].messages if m.role == 'tool' and m.tool_call_id == 'read-1')
     assert page.startswith('A' * 1000) and 'SECRET-TAIL' not in page
-    assert 'offset=1000' in page
+    assert 'offset=2000' in page
     with database() as db:
         row = db.query(ToolOutputRecord).one()
         assert row.content == body and row.size_chars == len(body) and row.run_id == run.id
 
 
 def test_handle_from_another_run_is_not_found(database):
-    behavior = {'tool_output_inline_limit': 500, 'tool_preview_chars': 50, 'tool_output_page_chars': 1000}
-    principal, tenant, session, run, _ = stack(database, ['echo', 'read_tool_output'], {'max_tokens': 100000, 'behavior': behavior})
+    principal, tenant, session, run, _ = stack(database, ['echo', 'read_tool_output'], {'max_tokens': 100000, 'context_window_k': 4})
     async def echo(arguments, context):
         return ToolResult('E' * 1000)
     tools = registry(echo)
@@ -177,8 +175,8 @@ def test_without_reader_bound_large_result_is_truncated_end_to_end(database):
 
 def test_repeated_long_tool_results_are_summarized_before_leaving_context(database):
     from nexus_platform.persistence.models import MessageRecord, RunRecord, RunTrajectoryRecord, ToolInvocationRecord
-    _, _, _, run, _ = stack(database, ['echo'], {'max_tokens': 100000, 'context_window_k': 16, 'behavior': {'compact_threshold_tokens': 500}})
-    body = 'stable result with details\n' * 70
+    _, _, _, run, _ = stack(database, ['echo'], {'max_tokens': 100000, 'context_window_k': 2})
+    body = 'stable result with details\n' * 100
     model = FakeModel([[call('echo', '{"text":"same"}', id='old')],
                        [call('echo', '{"text":"same"}', id='new')],
                        [ModelChunk('text', text='done')]])

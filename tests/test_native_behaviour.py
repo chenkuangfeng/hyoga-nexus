@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from test_native_runtime import FakeModel, call, registry, run_row, stack
 from test_platform import database  # noqa: F401  (pytest fixture)
-from nexus_core.native import NativePolicy
+from runtime_test_policy import policy as NativePolicy
 from nexus_core.runtime import ExecutionBudget, ModelChunk, RuntimeFault, RuntimeProgress, ToolDefinition, ToolResult
 from nexus_platform.persistence.models import NativeRunStateRecord, ToolInvocationRecord
 from nexus_runtimes.native.engine.orchestrator import AttemptCounter
@@ -138,7 +138,7 @@ def test_attempt_counter_persists_on_progress_and_older_rows_read_as_zero():
 def test_attempt_cap_is_derived_when_not_set_and_rejects_negative_values():
     assert ExecutionBudget().max_model_attempts == 0
     assert ExecutionBudget().max_tokens == 0
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         ExecutionBudget(max_model_attempts=-1)
     with pytest.raises(ValueError):
         ExecutionBudget(max_tokens=-1)

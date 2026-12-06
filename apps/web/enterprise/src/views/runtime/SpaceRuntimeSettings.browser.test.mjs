@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
-test('space info runtime tab scopes requests, inherits fields, saves, resets and fits mobile',
+test('space info runtime tab scopes six defaults, saves and fits mobile',
   { skip: process.env.NEXUS_SPACE_RUNTIME_BROWSER !== '1', timeout: 120000 }, async () => {
     const root = fileURLToPath(new URL('../../../', import.meta.url))
     const core = fileURLToPath(new URL('../../../../core/src', import.meta.url))
@@ -61,15 +61,14 @@ test('space info runtime tab scopes requests, inherits fields, saves, resets and
         const request = route.request(), path = new URL(request.url()).pathname
         reads.push(path)
         assert.match(path, /^\/api\/v1\/tenants\/[ab]\/runtime-settings$/)
-        const inherited = { budgets: { max_seconds: 600, max_rounds: 12, max_model_attempts: 0 },
-          behavior: { summary_timeout_seconds: 30, compact_high_ratio: .5, compact_low_ratio: .2, model_retries: 2 } }
-        let overrides = { budgets: {}, behavior: {} }
-        if (request.method() === 'PUT') { writes.push({ path, ...request.postDataJSON() }); overrides = request.postDataJSON().overrides }
-        return route.fulfill({ json: { version: writes.length, global_version: 1,
-          defaults: { budgets: { ...inherited.budgets, ...overrides.budgets }, behavior: { ...inherited.behavior, ...overrides.behavior } },
-          inherited_defaults: inherited, overrides, hard_limits: { max_seconds: 900 },
+        const defaults = { budgets: { max_seconds: 600, max_rounds: 12, max_tokens: 0, max_output_tokens: 2048, model_timeout_seconds: 60 }, behavior: { model_retries: 2 } }
+        if (request.method() === 'PUT') {
+          writes.push({ path, ...request.postDataJSON() })
+          Object.assign(defaults, request.postDataJSON().defaults)
+        }
+        return route.fulfill({ json: { version: writes.length + 1, defaults,
           fields: { budgets: [{ name:'max_seconds',min:1,max:86400,integer:false }],
-            behavior: [{ name:'summary_timeout_seconds',min:1,max:3600,integer:true }] } } })
+            behavior: [{ name:'model_retries',min:0,max:5,integer:true }] } } })
       })
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/fixture`)
       await expect.poll(() => page.locator('body').innerText()).not.toBe('')
@@ -77,21 +76,17 @@ test('space info runtime tab scopes requests, inherits fields, saves, resets and
       const body = await page.locator('body').innerText()
       assert.ok(body.includes('运行配置'), body)
       await page.locator('.t-tabs__nav-item').filter({ hasText: '运行配置' }).click()
-      await expect(page.getByText('仅用于当前空间的新 Native 运行', { exact: false })).toBeVisible()
-      await expect(page.locator('#default-summary_timeout_seconds')).toBeDisabled()
+      await expect(page.getByText('本空间独立维护运行默认值', { exact: false })).toBeVisible()
+      await expect(page.locator('#default-model_retries')).toBeEnabled()
       await expect(page.locator('#cap-max_seconds')).toHaveCount(0)
-      await page.locator('#override-summary_timeout_seconds').focus()
-      await page.keyboard.press('Space')
-      await page.locator('#default-summary_timeout_seconds').fill('45')
-      await page.locator('#default-summary_timeout_seconds').blur()
+      await expect(page.locator('[id^="override-"]')).toHaveCount(0)
+      await page.locator('#default-model_retries').fill('4')
+      await page.locator('#default-model_retries').blur()
       await page.getByRole('button', { name:'保存配置',exact:true }).click()
       await expect.poll(() => writes.length).toBe(1)
-      assert.deepEqual(writes[0].overrides, { budgets: {}, behavior: { summary_timeout_seconds: 45 } })
-      await page.getByRole('button', { name:'全部恢复继承',exact:true }).click()
-      await expect(page.locator('#default-summary_timeout_seconds')).toBeDisabled()
-      await page.getByRole('button', { name:'保存配置',exact:true }).click()
-      await expect.poll(() => writes.length).toBe(2)
-      assert.deepEqual(writes[1].overrides, { budgets: {}, behavior: {} })
+      assert.equal(writes[0].defaults.behavior.model_retries, 4)
+      assert.equal(Object.keys(writes[0].defaults.budgets).length, 5)
+      assert.equal('overrides' in writes[0], false)
       await page.evaluate(() => { window.auth.effectiveTenantId='b';window.auth.currentTenantRole='admin' })
       await expect.poll(() => reads.some(path => path.includes('/b/'))).toBe(true)
       await page.setViewportSize({ width:390,height:844 })

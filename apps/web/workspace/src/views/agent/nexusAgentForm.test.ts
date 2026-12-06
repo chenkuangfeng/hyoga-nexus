@@ -27,7 +27,6 @@ test('form reads generation, budgets and tool bindings from the agent', () => {
   assert.equal(form.max_iterations, 8)
   assert.equal(form.max_completion_tokens, 0)
   assert.equal(form.max_run_tokens, 9000)
-  assert.equal(form.llm_call_timeout, null)
   assert.deepEqual(form.allowed_tools, ['todo'])
 })
 
@@ -39,41 +38,37 @@ test('without agent temperature the form starts from the model profile option', 
 
 test('draft keeps other budgets and non-tool bindings, and replaces tools', () => {
   const form = { ...formFromAgent(agent()), allowed_tools: ['ask_user', 'ask_user'], reasoning_effort: 'auto' as const,
-    max_completion_tokens: 4096, llm_call_timeout: 30 }
+    max_completion_tokens: 4096 }
   const draft = draftFromForm(form, agent(), null, TENANT)
   assert.equal(draft.budgets.max_tokens, 9000)
   assert.deepEqual(draft.budgets.behavior, { project_name: 'x' })
   assert.equal(draft.budgets.max_output_tokens, 4096)
-  assert.equal(draft.budgets.model_timeout_seconds, 30)
   assert.deepEqual(draft.budgets.generation, { temperature: 0.3 })
   assert.deepEqual(draft.resource_bindings.map(b => `${b.kind}:${b.resource_id}`), ['skill:report', 'tool:ask_user'])
 })
 
 test('default token and timeout remove the budget keys', () => {
-  const base = agent({ budgets: { max_output_tokens: 1000, model_timeout_seconds: 10 } })
-  const draft = draftFromForm({ ...formFromAgent(base), max_completion_tokens: 0, llm_call_timeout: null }, base, null, TENANT)
+  const base = agent({ budgets: { max_output_tokens: 1000 } })
+  const draft = draftFromForm({ ...formFromAgent(base), max_completion_tokens: 0 }, base, null, TENANT)
   assert.equal('max_output_tokens' in draft.budgets, false)
   assert.equal('model_timeout_seconds' in draft.budgets, false)
 })
 
 test('Run token cap is optional and zero means unlimited', () => {
-  const form = { ...formFromAgent(agent({ budgets: {} })), follow_global_runtime: false, name: 'Agent', system_prompt: 'Help' }
+  const form = { ...formFromAgent(agent({ budgets: {} })), follow_space_runtime: false, name: 'Agent', system_prompt: 'Help' }
   const draft = draftFromForm(form, null, null, TENANT)
   assert.equal(draft.budgets.max_tokens, 0)
   const capped = draftFromForm({ ...form, max_run_tokens: 24000 }, null, null, TENANT)
   assert.equal(capped.budgets.max_tokens, 24000)
 })
 
-test('context window can follow the model or persist an agent ceiling in K tokens', () => {
-  const base = agent({ budgets: {} })
-  const inherited = draftFromForm({ ...formFromAgent(base), context_window_k: 0 }, base, null, TENANT)
-  assert.equal('context_window_k' in inherited.budgets, false)
-  const limited = draftFromForm({ ...formFromAgent(base), context_window_k: 128 }, base, null, TENANT)
-  assert.equal(limited.budgets.context_window_k, 128)
+test('the editor exposes no agent context-window override', () => {
+  const form = formForNewAgent(null, 'model', [])
+  assert.equal('context_window_k' in form, false)
 })
 
 test('new agent starts from native defaults and default tools', () => {
-  const defaults = { version: 1, settings: { budgets: { max_rounds: 20, max_tokens: 16000 }, behavior: { enabled_tools: ['todo'] } } }
+  const defaults = { version: 1, runtime_defaults: { budgets: { max_rounds: 20, max_tokens: 16000 }, behavior: { model_retries: 2 } }, settings: { budgets: {}, behavior: { enabled_tools: ['todo'] } } }
   const form = formForNewAgent(defaults, 'm-9', ['todo'])
   assert.equal(form.max_iterations, 20)
   assert.deepEqual(form.allowed_tools, ['todo'])
@@ -81,7 +76,7 @@ test('new agent starts from native defaults and default tools', () => {
   assert.equal(draft.name, 'New')
   assert.equal(draft.budgets.max_tokens, undefined)
   assert.equal(draft.budgets.max_rounds, undefined)
-  assert.equal(form.follow_global_runtime, true)
+  assert.equal(form.follow_space_runtime, true)
   assert.deepEqual(draft.budgets.behavior, { enabled_tools: ['todo'] })
   assert.equal(draft.model_profile_version_id, 'm-9')
 })

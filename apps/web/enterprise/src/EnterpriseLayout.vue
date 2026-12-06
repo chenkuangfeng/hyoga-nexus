@@ -54,7 +54,6 @@ const auth = useAuthStore(), context = useEnterpriseContext(), router = useRoute
 const { t } = useI18n()
 const switching = ref(false), error = ref('')
 // Platform policy is independent of enterprise management grants. Other pages retain their entry checks.
-const platformRuntime = computed(() => auth.user?.is_platform_admin === true && router.currentRoute.value.path === '/runtime-settings')
 const navGroups = computed(() => auth.currentEntries.includes('enterprise') || auth.user?.is_platform_admin === true
   ? visibleAdminNavigation(auth.currentTenantRole || '', context.hasNavigationPermission, auth.user?.is_platform_admin === true) : [])
 const choices = computed(() => auth.memberships.map(row => ({ label: row.tenant_name || t('adminConsole.unnamedEnterprise'), value: String(row.tenant_id) })))
@@ -128,9 +127,9 @@ async function signOut() {
       'admin-content-wrapper--directory': ['/agents', '/knowledge', '/skills', '/mcp-services', '/tools'].includes($route.path) || $route.path.startsWith('/knowledge/'),
     }">
       <t-alert v-if="error" theme="error" :message="error" />
-      <section v-if="!auth.currentEntries.includes('enterprise') && !platformRuntime" class="role-denied"><t-icon name="lock-on" size="48px" /><h2>{{ t('adminConsole.denied') }}</h2><p>{{ t('adminConsole.deniedHint') }}</p></section>
-      <t-alert v-else-if="context.failed && !platformRuntime" theme="error" :message="t('adminConsole.permissionFailed')"><template #operation><t-button variant="text" @click="refresh">{{ t('connectionUi.refresh') }}</t-button></template></t-alert>
-      <t-loading v-else :loading="(!platformRuntime && context.loading) || switching"><RouterView v-if="(platformRuntime || context.ready) && !switching" /></t-loading>
+      <section v-if="!auth.currentEntries.includes('enterprise')" class="role-denied"><t-icon name="lock-on" size="48px" /><h2>{{ t('adminConsole.denied') }}</h2><p>{{ t('adminConsole.deniedHint') }}</p></section>
+      <t-alert v-else-if="context.failed" theme="error" :message="t('adminConsole.permissionFailed')"><template #operation><t-button variant="text" @click="refresh">{{ t('connectionUi.refresh') }}</t-button></template></t-alert>
+      <t-loading v-else :loading="context.loading || switching"><RouterView v-if="context.ready && !switching" /></t-loading>
     </main>
     </div>
   </div>

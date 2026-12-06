@@ -1,6 +1,7 @@
 """Immutable user-configured Native policy and validation; never grants authority."""
 import re
-from dataclasses import InitVar, dataclass, field
+from dataclasses import dataclass, field
+from typing import ClassVar
 
 BUILTIN_TOOL_NAMES = ('ask_user', 'update_working_checkpoint', 'propose_memory_draft', 'start_long_term_update', 'read_memory', 'search_memory',
                       'search_conversations', 'read_conversation', 'read_tool_output', 'todo', 'load_skill', 'read_skill_file', 'exec_skill',
@@ -40,7 +41,7 @@ class NativePolicy:
     Retry counts are bounded and charged to the existing Run budgets. Hooks and parallel
     reads are opt-in; an enabled policy never registers an unavailable execution backend.
     """
-    empty_retries: int = 2
+    empty_retries: ClassVar[int] = 2
     repeated_limit: int = 3
     clarify_code: bool = True
     working_memory: bool = True
@@ -49,11 +50,10 @@ class NativePolicy:
     skill_scripts: bool = True
     model_retries: int = 2
     # Continuation prompts sent after a length-truncated final answer (3.7). 0 accepts the truncated answer.
-    max_continuations: int = 2
-    retry_delay_seconds: float = 1
-    max_retry_delay_seconds: float = 60
+    max_continuations: ClassVar[int] = 2
+    retry_delay_seconds: ClassVar[float] = 1
+    max_retry_delay_seconds: ClassVar[float] = 60
     parallel_reads: bool = True
-    summarize_context: bool = True
     reminder_interval: int = 17
     memory_interval: int = 15
     durable_checkpoint_interval: int = 41
@@ -66,19 +66,6 @@ class NativePolicy:
     # Context and tool-output governance (openspec 2026-11-01-context-token-performance, design §14).
     # Keep changing working notes after the reusable history prefix; explicit False preserves legacy placement.
     working_memory_tail: bool = True
-    tool_output_inline_limit: int = 2000
-    tool_preview_chars: int = 500
-    tool_output_page_chars: int = 4000
-    # Retired constructor input: old published snapshots still pass it, but it has no effect or serialized field.
-    tool_result_window_rounds: InitVar[int | None] = None
-    compact_high_ratio: float = 0.5
-    compact_low_ratio: float = 0.2
-    # Optional absolute trigger cap; 0 leaves the Hermes-derived ratio threshold in control.
-    compact_threshold_tokens: int = 0
-    # Version 1 is the interpretation of legacy frozen Run snapshots; new defaults select 2.
-    compact_budget_version: int = 1
-    summary_timeout_seconds: int = 30
-    summary_max_chars: int = 8000
     # Empty string means the agent's own model profile performs summarization.
     compaction_model_profile_version_id: str = ''
     # Streaming text is persisted as deltas in batches (P6). 0 ms restores one event per chunk.
@@ -87,13 +74,11 @@ class NativePolicy:
     # Tool-call hardening (openspec 2026-11-06-tool-call-hardening, G18).
     #: `read_only` hides write/destructive tools; `standard` asks for destructive ones; `strict` asks for writes too.
     tool_access: str = 'standard'
-    #: Public tool output allowed per model turn before later results are externalized; 0 turns it off.
-    tool_turn_budget_chars: int = 20000
     #: Repeated identical tool calls: remind at this count, end the Run at the stop count; 0 turns each off.
-    tool_repeat_warn_at: int = 3
-    tool_repeat_stop_at: int = 8
+    tool_repeat_warn_at: ClassVar[int] = 3
+    tool_repeat_stop_at: ClassVar[int] = 8
     #: Consecutive failures of one tool that end the Run; 0 turns it off.
-    tool_failure_stop_at: int = 5
+    tool_failure_stop_at: ClassVar[int] = 5
     #: Warn (never block) when tool output looks like an injected instruction.
     tool_injection_scan: bool = True
     # Tool groups (openspec 2026-11-07-tool-expansion, R1). Missing groups take their `default_enabled`, so
@@ -112,7 +97,7 @@ class NativePolicy:
     #: Only profiles the operator defined can be chosen (openspec 2026-11-07-skill-evolution, S2).
     sandbox_profile: str = ''
 
-    def __post_init__(self, tool_result_window_rounds=None):
+    def __post_init__(self):
         if not isinstance(self.enabled_tools, list) or any(name not in BUILTIN_TOOL_NAMES and name not in RETIRED_TOOL_NAMES for name in self.enabled_tools) or len(set(self.enabled_tools)) != len(self.enabled_tools):
             raise ValueError('Invalid or duplicate builtin tool selection')
         from uuid import UUID
@@ -135,22 +120,13 @@ class NativePolicy:
                      'durable_checkpoint_interval', 'user_direction_interval'):
             if type(getattr(self, name)) is not int or not 1 <= getattr(self, name) <= 1000:
                 raise ValueError('Native intervals must be integers between 1 and 1000')
-        for name in ('clarify_code', 'working_memory', 'skill_scripts', 'parallel_reads', 'summarize_context', 'working_memory_tail'):
+        for name in ('clarify_code', 'working_memory', 'skill_scripts', 'parallel_reads', 'working_memory_tail'):
             if type(getattr(self, name)) is not bool:
                 raise ValueError('Native switches must be boolean')
-        _check_int(self.tool_output_inline_limit, 200, 100000, 'tool_output_inline_limit')
-        _check_int(self.tool_preview_chars, 0, self.tool_output_inline_limit, 'tool_preview_chars')
-        _check_int(self.tool_output_page_chars, 500, 20000, 'tool_output_page_chars')
-        _check_int(self.compact_threshold_tokens, 0, 2000000, 'compact_threshold_tokens')
-        _check_int(self.compact_budget_version, 1, 2, 'compact_budget_version')
-        _check_int(self.summary_timeout_seconds, 1, 3600, 'summary_timeout_seconds')
-        _check_int(self.summary_max_chars, 500, 32000, 'summary_max_chars')
         _check_int(self.delta_flush_ms, 0, 5000, 'delta_flush_ms')
         _check_int(self.delta_flush_chars, 1, 10000, 'delta_flush_chars')
         if self.tool_access not in TOOL_ACCESS_LEVELS:
             raise ValueError('tool_access must be read_only, standard or strict')
-        if self.tool_turn_budget_chars != 0:
-            _check_int(self.tool_turn_budget_chars, 2000, 500000, 'tool_turn_budget_chars')
         for name in ('tool_repeat_warn_at', 'tool_repeat_stop_at', 'tool_failure_stop_at'):
             _check_int(getattr(self, name), 0, 50, name)
         if self.tool_repeat_warn_at and self.tool_repeat_stop_at and self.tool_repeat_warn_at >= self.tool_repeat_stop_at:
@@ -168,14 +144,6 @@ class NativePolicy:
                 or any(key not in GROUP_IDS or group_of(key).locked or type(value) is not bool
                        for key, value in self.tool_groups_enabled.items())):
             raise ValueError('tool_groups_enabled must map switchable tool group ids to booleans')
-        for name in ('compact_high_ratio', 'compact_low_ratio'):
-            value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.1 <= value <= 1.0:
-                raise ValueError(f'{name} must be a number between 0.1 and 1.0')
-        # The base trigger can be raised by the small-window floor. Clamp the actual target
-        # below that effective trigger at planning time; old explicit 0.6 targets remain valid.
-        if self.compact_low_ratio >= 1.0 or self.compact_high_ratio < 0.5:
-            raise ValueError('Compaction target must be below 1.0, and base trigger at least 0.5')
         if self.vision_model_profile_version_id:
             from uuid import UUID
             try:

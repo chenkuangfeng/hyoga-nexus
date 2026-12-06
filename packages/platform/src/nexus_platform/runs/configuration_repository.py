@@ -31,7 +31,7 @@ class SqlAlchemySubmissionCatalog:
         return SubmissionSession(row.id, row.agent_version_id, row.status)
 
     def runtime_policy(self, tenant_id: UUID) -> dict:
-        """Return a fresh platform/space policy for freezing into a newly submitted Run."""
+        """Return a fresh space policy for freezing into a newly submitted Run."""
         from .space_settings import read_policy
         return read_policy(self.session, tenant_id)
 

@@ -221,7 +221,9 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             policy = NativePolicy(**context.budgets.get('behavior', {}))
         except (ValueError, TypeError):
             raise RuntimeFault('runtime_budget_invalid') from None
-        spill = OutputSpill(policy.tool_output_inline_limit, policy.tool_preview_chars, policy.tool_output_page_chars)
+        from nexus_core.native.tool_context import tool_context_budget
+        output_budget = tool_context_budget(context.budgets.get("max_context_tokens", 200000))
+        spill = OutputSpill(output_budget.inline, output_budget.preview, output_budget.page)
         def read_gate_facts():
             with factory() as db:
                 return deployment_gate_facts(db, policy.sandbox_profile)
@@ -248,7 +250,7 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
         gateway = AuthorizedToolGateway(registry, tool_access, bound, run_id=str(context.run_id),
             session_id=str(context.session_id), tenant_id=str(context.tenant_id),
             services=services, spill=spill,
-            turn_budget=policy.tool_turn_budget_chars, injection_scan=policy.tool_injection_scan,
+            turn_budget=output_budget.turn, injection_scan=policy.tool_injection_scan,
             tool_access=policy.tool_access,
             hidden_groups=hidden, defer_min_tokens=policy.tool_search_min_tokens)
         if context.mcp_service_ids:
@@ -263,7 +265,7 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
         if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in options.values()):
             raise RuntimeFault('runtime_budget_invalid')
         if any(not isinstance(options.get(key, 1), int) for key in
-               ('max_rounds', 'max_tokens', 'max_output_tokens', 'max_errors', 'max_context_tokens', 'max_context_chars')):
+               ('max_rounds', 'max_tokens', 'max_output_tokens', 'max_errors', 'max_context_tokens')):
             raise RuntimeFault('runtime_budget_invalid')
         try:
             budget = ExecutionBudget(**options)

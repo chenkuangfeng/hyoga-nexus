@@ -95,8 +95,7 @@ class SubagentRunner:
         return ExecutionBudget(max_rounds=min(max_rounds or DEFAULT_SUB_ROUNDS, MAX_SUB_ROUNDS, parent.max_rounds),
                                max_tokens=tokens, max_output_tokens=parent.max_output_tokens,
                                max_seconds=max(10, parent.max_seconds / 2), model_timeout_seconds=parent.model_timeout_seconds,
-                               max_errors=parent.max_errors, max_context_tokens=parent.max_context_tokens,
-                               max_context_chars=parent.max_context_chars)
+                               max_context_tokens=parent.max_context_tokens)
 
     async def run(self, task: str, context: str = '', tools: list[str] | None = None,
                   max_rounds: int | None = None) -> tuple[str, str | None]:
@@ -104,11 +103,13 @@ class SubagentRunner:
         bindings = self.tools_for(tools)
         budget = self.budget_for(max_rounds)
         policy = replace(self.parent_policy, project_name='', project_context='')
-        spill = OutputSpill(policy.tool_output_inline_limit, policy.tool_preview_chars, policy.tool_output_page_chars)
+        from nexus_core.native.tool_context import tool_context_budget
+        output_budget = tool_context_budget(budget.max_context_tokens)
+        spill = OutputSpill(output_budget.inline, output_budget.preview, output_budget.page)
         gateway = AuthorizedToolGateway(
             self.registry, NoApprovalAccess(self.access), bindings, run_id=self.run_id, session_id=self.session_id,
             tenant_id=self.tenant_id, services=RunServices(self.services_store, {}, self.sandbox), spill=spill,
-            turn_budget=policy.tool_turn_budget_chars, injection_scan=policy.tool_injection_scan,
+            turn_budget=output_budget.turn, injection_scan=policy.tool_injection_scan,
             tool_access=policy.tool_access, hidden_groups=frozenset(self.hidden_groups) | {'collab'},
             defer_min_tokens=policy.tool_search_min_tokens)
         store, progress = ChildStore(), RuntimeProgress()

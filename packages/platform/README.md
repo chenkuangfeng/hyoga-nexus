@@ -12,4 +12,4 @@ Run 写入规则位于 `runs/submission.py`、`cancellation.py`、`inputs.py`；
 
 IM 五平台个人绑定与统一会话见 [IM 渠道说明](docs/im-channels.md)。
 
-全局 Native 运行策略见 [需求](docs/requirements.md#全局-native-运行配置) 与 [设计](docs/design.md#全局运行策略)。平台管理员统一维护默认预算和硬上限，Run 提交时冻结生效配置。
+空间 Native 运行默认值在「空间信息 → 运行配置」维护，仅影响本空间后续Run；详见[空间运行配置](docs/design.md#空间运行配置)。

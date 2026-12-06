@@ -76,19 +76,17 @@ class ContextAssembler:
         ``overhead_tokens`` prices immutable working/step contributions without putting them
         into the historical summary. All thresholds and traces include the complete request.
         """
-        from .compaction import compact, compact_within
+        from .compaction import compact
         from .planning import plan_exchanges
         definition_tokens = self._definitions_tokens if definitions is None else estimate_tokens(str(definitions))
-        input_window = effective_input_window(budget.max_context_tokens, budget.max_output_tokens,
-                                             self.policy.compact_budget_version)
+        input_window = effective_input_window(budget.max_context_tokens, budget.max_output_tokens)
         allowance = min(input_window, input_limit if input_limit is not None else input_window)
-        trigger = min(allowance, compression_threshold(budget.max_context_tokens, budget.max_output_tokens,
-            self.policy.compact_high_ratio, self.policy.compact_threshold_tokens, self.policy.compact_budget_version))
+        trigger = min(allowance, compression_threshold(budget.max_context_tokens, budget.max_output_tokens))
         fixed = definition_tokens + overhead_tokens
         before = estimate_message_tokens(history) + fixed
         if not force and before < trigger:
             return history, 0
-        target = max(1, min(int(input_window * self.policy.compact_low_ratio), int(trigger * .8)))
+        target = max(1, min(int(input_window * .2), int(trigger * .8)))
         if force:
             target = min(target, max(1, before // 2))
         limit = allowance - fixed
@@ -109,17 +107,14 @@ class ContextAssembler:
                 'input_tokens': before, 'last_after_tokens': guard.get('after', 0)})
         trace = CompactionTrace(self.store, progress, turn if turn is not None else progress.turns + 1,
             before, reason='provider_overflow' if force else 'threshold', trigger=trigger, target=target,
-            phase='model' if self.policy.summarize_context else 'history')
+            phase='model')
         trace.metadata.update(definition_tokens=definition_tokens, request_overhead_tokens=overhead_tokens,
                               fixed_tokens=fixed)
         await trace.start()
         try:
-            if self.policy.summarize_context:
-                compacted, removed = await compact(self.model, tuple(history), limit, token, budget, progress, self.store,
-                    high=high, low=low, summary_max=self.policy.summary_max_chars,
-                    summarizer_factory=self.compaction_model_factory, trace=trace, policy=self.policy, strict=True)
-            else:
-                compacted, removed = compact_within(tuple(history), high, low, limit)
+            compacted, removed = await compact(self.model, tuple(history), limit, token, budget, progress, self.store,
+                high=high, low=low, summarizer_factory=self.compaction_model_factory,
+                trace=trace, policy=self.policy, strict=True)
         except BaseException as exc:
             await trace.finish(before, 0, error='cancelled' if isinstance(exc, asyncio.CancelledError) else getattr(exc, 'code', 'context_compaction_failed'))
             raise
@@ -131,7 +126,7 @@ class ContextAssembler:
                                                     'rapid_refills': rapid}
             await self.store.save_progress(progress)
             await self.store.emit('context.compacted', {'omitted_messages': removed,
-                'strategy': 'model_summary' if self.policy.summarize_context else 'bounded_excerpts',
+                'strategy': 'model_summary',
                 'trigger_tokens': trigger, 'input_window_tokens': input_window, 'target_tokens': target})
         return history, removed
 
@@ -145,11 +140,11 @@ class ContextAssembler:
         view = self.view(history, working=working, turn=turn, definitions=definitions)
         messages = [*view.messages, *extra_messages]
         overhead = max(0, estimate_message_tokens(messages) - estimate_message_tokens(history))
-        allowance, _ = request_input_allowance(budget, progress.tokens, self.policy.compact_budget_version)
+        allowance, _ = request_input_allowance(budget, progress.tokens)
         history, removed = await self.compact(history, token=token, budget=budget, progress=progress,
             force=force, turn=turn, overhead_tokens=overhead, definitions=definitions, input_limit=allowance)
         messages = [*self.view(history, working=working, turn=turn, definitions=definitions).messages, *extra_messages]
-        allowance, remaining = request_input_allowance(budget, progress.tokens, self.policy.compact_budget_version)
+        allowance, remaining = request_input_allowance(budget, progress.tokens)
         failure = 'budget_exhausted' if remaining is not None else 'model_context_exceeded'
         messages, estimate, _ = await self.fit_request(messages, definitions=definitions,
             token_budget=allowance, failure_code=failure, progress=progress, turn=turn)

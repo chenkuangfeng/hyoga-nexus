@@ -29,10 +29,12 @@ ModelRequest.parallel_tool_calls 为默认 True 的附加布尔字段，由执�
 `runtime/failures.py` 定义失败原因白名单、诊断过滤和服务端可读说明，`RuntimeFault.details` 与 `RuntimeOutcome.error_details` 携带 `reason`、`used`、`limit`，不改变异常字符串和既有错误码。模型重试包装须保留受控诊断。`ExecutionBudget.max_seconds` 缺省为 600，契约单位继续是秒。
 
 
-摘要能力契约 `runtime/compaction.py::SummaryModelLimits` 只携带授权应用解析的模型窗口、输出容量和身份键，未知容量为 0，不包含 ORM 或凭据。`ModelChunk.input_tokens_total` 为可选的、已包含缓存的实际输入计数，供路由之后统一判断压缩效果；旧生产者不填时保持兼容。Native 的预算版本与摘要超时由平台冻结配置，不授予模型或工具权限。
+摘要能力契约 `runtime/compaction.py::SummaryModelLimits` 只携带授权应用解析的模型窗口、输出容量和身份键，未知容量为 0，不包含 ORM 或凭据。`ModelChunk.input_tokens_total` 为可选的、已包含缓存的实际输入计数，供路由之后统一判断压缩效果；旧生产者不填时保持兼容。Native 的空间预算及调用超时在Run提交时冻结，不授予模型或工具权限。
 
 ## 工具输出来源契约
 
 `ModelMessage` 与 `ToolResult` 追加可选 tool_output_id 和 output_complete，前者为宿主创建的外置公开输出引用，后者标记公开输出是否完整保存。字段属于来源元数据，不赋予读取权限，不作为供应商协议消息的额外指令；旧构造和快照缺失时使用默认值。平台将其保存在 messages.runtime_metadata，恢复与审批路径均保留，原文读取仍由平台实时授权。
 
 ModelRequest.use_provider_output_default 默认False，普通调用保持显式生成上限。摘要设置True时，适配器省略可选wire生成上限；max_output_tokens整数仅为必须指定上限的协议提供兼容回退，不代表已发送参数。默认模式本地缓冲容量独立于该回退值，正文接受预算由Runtime校验。该字段不参与消息持久化或权限授予。
+
+NativePolicy只序列化当前可编辑功能字段；恢复次数、退避与工具循环阈值为ClassVar内部常量。ExecutionBudget的累计错误/模型请求护栏不接受用户构造参数。core.native.tool_context按唯一模型窗口派生工具内联、整批、预览与分页边界；与工具授权及来源元数据独立。

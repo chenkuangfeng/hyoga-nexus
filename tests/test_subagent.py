@@ -134,7 +134,7 @@ def test_tokens_are_charged_to_the_parent_and_the_budget_is_a_share_of_it():
     progress = RuntimeProgress()
     sub, _, _ = runner(Model([[text('done')]]), progress=progress, budget=ExecutionBudget(max_tokens=30000, max_rounds=12))
     budget = sub.budget_for(99)
-    assert budget.max_rounds == 12 and budget.max_tokens == 10000 and budget.max_seconds == 60
+    assert budget.max_rounds == 12 and budget.max_tokens == 10000 and budget.max_seconds == 300
     progress.tokens = 29500
     with pytest.raises(Exception) as error:
         sub.budget_for(None)

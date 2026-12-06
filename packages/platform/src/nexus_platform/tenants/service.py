@@ -30,6 +30,9 @@ def create_tenant(session: Session, principal: Principal, name: str) -> TenantRe
         )
         session.add(tenant)
         session.flush()
+        from nexus_platform.persistence.models import TenantRuntimeSettingsRecord
+        from nexus_platform.runs.runtime_policy import baseline
+        session.add(TenantRuntimeSettingsRecord(tenant_id=tenant.id, version=1, defaults=baseline()))
         ensure_builtin_roles(session, tenant.id)
         session.add(
             MembershipRecord(

@@ -113,6 +113,12 @@
           </div>
 
           <div class="setting-row">
+            <div class="setting-info"><label>{{ $t('runtimeSettings.summaryModel') }}</label><p class="desc">{{ $t('runtimeSettings.summaryModelHint') }}</p></div>
+            <div class="setting-control"><t-select v-model="form.summary_model_id" clearable filterable :placeholder="$t('runtimeSettings.followMainModel')">
+              <t-option v-for="option in chatModels" :key="option.value" :value="option.value" :label="option.label" />
+            </t-select></div>
+          </div>
+          <div class="setting-row">
             <div class="setting-info">
               <label>{{ $t('agent.editor.temperature') }}</label>
               <p class="desc">{{ $t('nexusAgent.temperatureDesc') }}</p>
@@ -126,13 +132,13 @@
           </div>
 
           <div class="setting-row">
-            <div class="setting-info"><label for="follow-global-runtime">{{ $t('runtimeSettings.follow') }}</label>
+            <div class="setting-info"><label for="follow-space-runtime">{{ $t('runtimeSettings.follow') }}</label>
               <p class="desc">{{ $t('runtimeSettings.followHint') }}</p>
-              <p v-if="!form.follow_global_runtime" class="desc">{{ $t('runtimeSettings.explicitHint') }}</p>
+              <p v-if="!form.follow_space_runtime" class="desc">{{ $t('runtimeSettings.explicitHint') }}</p>
             </div>
-            <div class="setting-control"><t-switch id="follow-global-runtime" v-model="form.follow_global_runtime" :aria-label="$t('runtimeSettings.follow')" /></div>
+            <div class="setting-control"><t-switch id="follow-space-runtime" v-model="form.follow_space_runtime" :aria-label="$t('runtimeSettings.follow')" /></div>
           </div>
-          <div v-if="!form.follow_global_runtime" class="setting-row">
+          <div v-if="!form.follow_space_runtime" class="setting-row">
             <div class="setting-info">
               <label>{{ $t('agent.editor.maxCompletionTokens') }}</label>
               <p class="desc">{{ $t('nexusAgent.maxTokensDesc', { count: DEFAULT_MAX_OUTPUT_TOKENS }) }}</p>
@@ -166,7 +172,7 @@
             </div>
           </div>
 
-          <div v-if="!form.follow_global_runtime" class="setting-row">
+          <div v-if="!form.follow_space_runtime" class="setting-row">
             <div class="setting-info">
               <label>{{ $t('agent.editor.maxIterations') }}</label>
               <p class="desc">{{ $t('nexusAgent.maxIterationsDesc', { max: MAX_ROUNDS_LIMIT }) }}</p>
@@ -176,7 +182,7 @@
             </div>
           </div>
 
-          <div v-if="!form.follow_global_runtime" class="setting-row">
+          <div v-if="!form.follow_space_runtime" class="setting-row">
             <div class="setting-info">
               <label>{{ $t('nexusAgent.runTokenLimit') }}</label>
               <p class="desc">{{ $t('nexusAgent.runTokenLimitDesc') }}</p>
@@ -191,34 +197,7 @@
             </div>
           </div>
 
-          <div class="setting-row">
-            <div class="setting-info">
-              <label>{{ $t('nexusAgent.contextWindowLabel') }}</label>
-              <p class="desc">{{ $t('nexusAgent.contextWindowDesc') }}</p>
-            </div>
-            <div class="setting-control max-tokens-control">
-              <t-radio-group v-model="contextWindowMode">
-                <t-radio-button value="model">{{ $t('nexusAgent.contextWindowModel') }}</t-radio-button>
-                <t-radio-button value="custom">{{ $t('nexusAgent.contextWindowCustom') }}</t-radio-button>
-              </t-radio-group>
-              <t-input-number v-if="contextWindowMode === 'custom'" v-model="form.context_window_k" :min="1"
-                :max="2000" :step="1" theme="column">
-                <template #suffix> K</template>
-              </t-input-number>
-            </div>
-          </div>
-
-          <div v-if="!form.follow_global_runtime" class="setting-row">
-            <div class="setting-info">
-              <label>{{ $t('agentEditor.llmCallTimeout.label') }}</label>
-              <p class="desc">{{ $t('runtimeSettings.inheritTimeout') }}</p>
-            </div>
-            <div class="setting-control">
-              <t-input-number v-model="timeoutInput" :min="1" :max="3600" theme="column"
-                :placeholder="$t('runtimeSettings.inheritValue')" clearable />
-            </div>
-          </div>
-          <template v-if="!form.follow_global_runtime">
+          <template v-if="!form.follow_space_runtime">
             <div v-for="field in explicitRuntimeFields" :key="field.key" class="setting-row">
               <div class="setting-info"><label :for="`agent-${field.key}`">{{ $t(`runtimeSettings.fields.${field.label}`) }}</label><p class="desc">{{ $t(`runtimeSettings.help.${field.label}`) }}</p></div>
               <div class="setting-control"><t-input-number :value="runtimeDisplayValue(field.label, form[field.key])" @change="setExplicitRuntime(field.key, $event)" :min="runtimeDisplayValue(field.label, field.min)" :max="runtimeDisplayValue(field.label, field.max)" :decimal-places="field.label === 'max_seconds' ? 2 : 0" clearable :placeholder="$t('runtimeSettings.inheritValue')"
@@ -641,11 +620,6 @@ const modelSettings = ref<ModelSettingsView | null>(null)
 const nativeDefaults = ref<NativeDefaults | null>(null)
 const explicitRuntimeFields = [
   { key: 'max_run_seconds', label: 'max_seconds', min: 1, max: 86400 },
-  { key: 'max_tool_errors', label: 'max_errors', min: 1, max: 10000 },
-  { key: 'max_model_attempts', label: 'max_model_attempts', min: 0, max: 100000 },
-  { key: 'compact_budget_version', label: 'compact_budget_version', min: 1, max: 2 },
-  { key: 'summary_timeout_seconds', label: 'summary_timeout_seconds', min: 1, max: 3600 },
-  { key: 'model_retries', label: 'model_retries', min: 0, max: 5 },
 ] as const
 function setExplicitRuntime(key: (typeof explicitRuntimeFields)[number]['key'], value: unknown): void {
   form[key] = runtimeStoredValue(key === 'max_run_seconds' ? 'max_seconds' : key, value) ?? null
@@ -876,16 +850,6 @@ const maxTokensMode = computed<'default' | 'custom'>({
 const runTokenCapMode = computed<'unlimited' | 'custom'>({
   get: () => (form.max_run_tokens > 0 ? 'custom' : 'unlimited'),
   set: mode => { form.max_run_tokens = mode === 'custom' ? (form.max_run_tokens || 100000) : 0 },
-})
-
-const contextWindowMode = computed<'model' | 'custom'>({
-  get: () => form.context_window_k > 0 ? 'custom' : 'model',
-  set: mode => { form.context_window_k = mode === 'custom' ? (form.context_window_k || 128) : 0 },
-})
-
-const timeoutInput = computed<number | undefined>({
-  get: () => form.llm_call_timeout ?? undefined,
-  set: value => { form.llm_call_timeout = typeof value === 'number' && value > 0 ? value : null },
 })
 
 const toolGroups = computed(() => {

@@ -111,6 +111,7 @@ export interface AgentToolCatalog {
 
 /** Native personal defaults (`GET /native/settings`), used as initial values of a new agent. */
 export interface NativeDefaults {
+  runtime_defaults?: { budgets: Record<string, number>; behavior: Record<string, number> }
   version: number
   settings: { budgets: Record<string, number>; behavior: Record<string, unknown> }
 }

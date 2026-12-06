@@ -10,11 +10,12 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from nexus_core.native import NativePolicy
+from runtime_test_policy import policy as NativePolicy
 from nexus_core.runtime import (
     AgentRuntime, ExecutionBudget, ModelChunk, ModelMessage, RunContext, RunRequest, RuntimeCapabilities,
     RuntimeFault, RuntimeProgress, ToolCall, ToolDefinition, ToolDisposition, ToolResult,
 )
+from runtime_test_policy import budget as internal_budget
 from nexus_runtimes.native.context.assembler import ContextAssembler, estimate_message_tokens, message_bytes
 from nexus_runtimes.native.context.working import WorkingMemory
 from nexus_runtimes.native.engine.cancellation import CancellationToken
@@ -176,7 +177,7 @@ def _dispatch(calls, results, *, definitions=None, max_errors=4, parallel=False)
     result = asyncio.run(dispatcher.dispatch(
         calls, definitions or _defs(*{c.name for c in calls}), CancellationToken(), _noop_hook, 1,
         append=append, state=state, progress=progress,
-        budget=ExecutionBudget(max_errors=max_errors), working=_Working()))
+        budget=internal_budget(max_errors=max_errors), working=_Working()))
     return result, messages, state, progress, gateway
 
 
@@ -306,7 +307,7 @@ def test_model_view_budget_check_does_not_implicitly_compact_old_exchanges():
     assert messages[-1].content == 'latest tool result'
 
 
-def test_explicit_local_mode_compacts_history_when_total_token_budget_is_nearly_spent():
+def test_automatic_summary_does_not_publish_local_excerpts_when_budget_is_nearly_spent():
     class _Model:
         def __init__(self):
             self.requests = []
@@ -332,12 +333,11 @@ def test_explicit_local_mode_compacts_history_when_total_token_budget_is_nearly_
     ), budget)
     context = RunContext(CancellationToken(), progress=RuntimeProgress())
     outcome = asyncio.run(RunOrchestrator(model, _Tools(), store,
-        policy=NativePolicy(summarize_context=False)).run(request, context))
-    assert outcome.status == 'completed'
-    sent = model.requests[0].messages
-    assert any('Earlier conversation excerpts' in message.content for message in sent)
-    assert not any(old_text in message.content for message in sent)
-    assert any(message.content == 'create a skill from this' for message in sent)
+        policy=NativePolicy()).run(request, context))
+    assert outcome.status == 'failed'
+    assert not any('Earlier conversation excerpts' in m.content for r in model.requests for m in r.messages)
+    assert request.messages[1].content == old_text
+
 
 
 @pytest.mark.parametrize(('failures', 'expected_status'), [(1, 'completed'), (2, 'failed')])
@@ -347,6 +347,10 @@ def test_provider_context_overflow_forces_compaction_and_retries_once(failures, 
             self.requests = []
 
         async def stream(self, request):
+            if request.use_provider_output_default:
+                yield ModelChunk('text', text='Original goals and earlier tool findings retained.')
+                yield ModelChunk('done', finish_reason='stop')
+                return
             self.requests.append(request)
             if len(self.requests) <= failures:
                 raise RuntimeFault('model_context_exceeded')
@@ -369,7 +373,7 @@ def test_provider_context_overflow_forces_compaction_and_retries_once(failures, 
         ModelMessage('tool', latest_tool_result, tool_call_id='latest'),
     )
     model, store = _Model(), _Store()
-    policy = NativePolicy(summarize_context=False, working_memory=False)
+    policy = NativePolicy(working_memory=False)
     context = ContextAssembler(model, store, policy)
     orchestrator = RunOrchestrator(model, _Tools(), store, policy=policy)
     from nexus_core.runtime.context import ContextBlock
@@ -387,7 +391,7 @@ def test_provider_context_overflow_forces_compaction_and_retries_once(failures, 
     step_provider = StepProvider()
     orchestrator.context_providers = step_provider
     orchestrator.context = context
-    request = RunRequest('run', messages, ExecutionBudget(max_tokens=0, max_context_chars=12000,
+    request = RunRequest('run', messages, ExecutionBudget(max_tokens=0, max_context_tokens=12000,
                                                           max_output_tokens=512, max_rounds=3))
     outcome = asyncio.run(orchestrator.run(request, RunContext(CancellationToken(), progress=RuntimeProgress())))
     assert outcome.status == expected_status

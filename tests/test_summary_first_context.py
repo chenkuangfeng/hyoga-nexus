@@ -52,7 +52,7 @@ def source_history():
 
 
 def assembler(model=None, store=None):
-    policy = NativePolicy(working_memory=False, compact_budget_version=2, compact_threshold_tokens=1000)
+    policy = NativePolicy(working_memory=False)
     instance = ContextAssembler(model or Summary(), store or Store(), policy)
     instance.freeze(())
     return instance
@@ -63,7 +63,7 @@ def prepare(instance, history, progress=None, **kwargs):
     return asyncio.run(instance.prepare(history, working=WorkingMemory(progress.state, instance.policy),
         turn=progress.turns, definitions=(), token=CancellationToken(),
         budget=kwargs.pop('budget', ExecutionBudget(max_context_tokens=6000, max_output_tokens=600)),
-        progress=progress, **kwargs))
+        progress=progress, force=kwargs.pop('force', True), **kwargs))
 
 
 def test_summary_reads_tool_facts_before_replacing_old_results():
@@ -143,14 +143,14 @@ def test_single_unread_batch_under_hard_limit_is_not_pruned_for_soft_threshold()
     model = Summary()
     history = source_history()[:4]
     instance = assembler(model)
-    instance.policy = replace(instance.policy, compact_threshold_tokens=100)
-    assert prepare(instance, history)[1] == history
+    instance.policy = instance.policy
+    assert prepare(instance, history, force=False)[1] == history
     assert model.requests == []
 
 
 def seed_spill(database, *, two=False):
     principal, tenant, session, run, grants = stack(database, ['echo', 'read_tool_output', 'read_conversation'],
-        {'max_tokens': 100000, 'behavior': {'tool_output_inline_limit': 500, 'tool_preview_chars': 50}}, shared=True)
+        {'max_tokens': 100000, 'context_window_k': 2}, shared=True)
     tools = registry(lambda args, context: ToolResult('x' * 1500 + 'TAIL-FACT-' + args['text']))
     for item in tool_output_tools(): tools.register(item)
     calls = [call('echo', '{"text":"one"}', id='c1')]
@@ -219,8 +219,8 @@ def test_message_id_cannot_cross_session_boundary(database):
 
 
 def test_durable_multitool_answer_combines_three_sources_after_compaction(database):
-    _, _, _, run, _ = stack(database, ['echo'], {'max_tokens': 100000, 'context_window_k': 10,
-        'behavior': {'compact_threshold_tokens': 1000, 'working_memory': False}})
+    _, _, _, run, _ = stack(database, ['echo'], {'max_tokens': 100000, 'context_window_k': 2,
+        'behavior': {'working_memory': False}})
     summary = Summary()
     async def answer():
         view = '\n'.join(m.content for m in main.requests[-1].messages)

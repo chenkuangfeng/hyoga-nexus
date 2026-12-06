@@ -14,7 +14,7 @@ from nexus_core.platform import new_id, utc_now
 from nexus_platform.persistence.models import ContextSummaryRecord
 
 #: Storage rejects oversized summaries; source history must never be replaced with silently cut text.
-MAX_SUMMARY_CHARS = 8000
+MAX_SUMMARY_CHARS = 128000
 
 
 def _superseded(session_id: UUID):

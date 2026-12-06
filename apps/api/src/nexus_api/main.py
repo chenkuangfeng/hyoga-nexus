@@ -144,8 +144,6 @@ from nexus_api.http.knowledge_wiki import router as knowledge_wiki_router
 app.include_router(knowledge_wiki_router)
 from nexus_api.http.admin_resources import router as admin_resources_router
 app.include_router(admin_resources_router)
-from nexus_api.http.runtime_settings import router as runtime_settings_router
-app.include_router(runtime_settings_router)
 from nexus_api.http.runtime_settings import space_router as space_runtime_settings_router
 app.include_router(space_runtime_settings_router)
 

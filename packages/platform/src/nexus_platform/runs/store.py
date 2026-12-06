@@ -81,8 +81,8 @@ class DurableRuntimeStore:
     def __init__(self, factory: sessionmaker[Session], context: ExecutionContext, worker_id: str, task_id: UUID):
         self.factory, self.context, self.worker_id, self.task_id = factory, context, worker_id, task_id
         self.mcp_catalog: dict[str, tuple[str, str]] = {}
-        behavior = _behavior(context)
-        self.page_chars, self.summary_chars = behavior.tool_output_page_chars, behavior.summary_max_chars
+        from nexus_core.native.tool_context import tool_context_budget
+        self.page_chars, self.summary_chars = tool_context_budget(context.budgets.get("max_context_tokens", 200000)).page, 128000
         self.usage_protocol = context.options.get('protocol', 'anthropic_messages' if context.provider == 'anthropic' else '')
         self.handoff_id = context.handoff_id
         from nexus_core.runtime.context import context_digest

@@ -51,4 +51,4 @@ corepack pnpm dev:enterprise     # 5174/enterprise/
 
 企业解析引擎治理由企业管理应用 `/parsers` 提供，面向当前企业 owner/admin。工作台旧 parser 书签显示管理应用迁移说明；知识库内选择解析规则继续保留。目录状态表示配置是否齐全，服务连通测试仍待后端契约。
 
-全局 Native 运行策略由平台管理员通过企业管理应用「系统 → 全局运行配置」维护；入口、预算语义与继承方式见 [管理应用说明](enterprise/README.md#全局运行配置)。
+空间 Native 运行默认值在「空间信息 → 运行配置」维护，仅影响本空间后续Run；详见[空间运行配置](enterprise/README.md#空间运行配置)。

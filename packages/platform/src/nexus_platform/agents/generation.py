@@ -43,11 +43,23 @@ def validate_generation(budgets: Mapping[str, Any]) -> None:
         raise ValueError('reasoning_effort is not supported')
 
 
-def validate_context_window_budget(budgets: Mapping[str, Any]) -> None:
-    """Validate the optional agent context ceiling, expressed in thousands of tokens."""
-    value = budgets.get('context_window_k', 0)
-    if type(value) is not int or not 0 <= value <= 2000:
-        raise ValueError('context_window_k must be an integer between 0 and 2000')
+def validate_runtime_overrides(budgets: Mapping[str, Any]) -> None:
+    """Validate the four runtime overrides; window, timeout and retries are not agent settings."""
+    from nexus_platform.runs.runtime_policy import AGENT_FIELDS, BUDGET_FIELDS
+    from dataclasses import asdict
+    from nexus_core.native import NativePolicy
+    if set(budgets) - (AGENT_FIELDS | {'behavior', 'memory', 'generation'}):
+        raise ValueError('Unknown agent runtime setting')
+    behavior = budgets.get('behavior', {})
+    if not isinstance(behavior, dict) or 'model_retries' in behavior:
+        raise ValueError('Model retries are owned by the space')
+    if set(behavior) - (set(asdict(NativePolicy())) - {'model_retries'}):
+        raise ValueError('Unknown agent behavior setting')
+    for name in AGENT_FIELDS & budgets.keys():
+        value = budgets[name]
+        low, high = BUDGET_FIELDS[name]
+        if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high or name != 'max_seconds' and type(value) is not int:
+            raise ValueError('Invalid agent runtime setting')
 
 
 def merged_model_options(options: Mapping[str, Any], budgets: Mapping[str, Any] | None) -> dict[str, Any]:

@@ -95,6 +95,9 @@ def ensure_default_enterprise(session: Session) -> BootstrapResult:
             )
             session.add(space)
             session.flush()
+            from nexus_platform.persistence.models import TenantRuntimeSettingsRecord
+            from nexus_platform.runs.runtime_policy import baseline
+            session.add(TenantRuntimeSettingsRecord(tenant_id=space.id, version=1, defaults=baseline()))
             ensure_builtin_roles(session, space.id)
             audit(session, space.id, user.id, "tenant.created", "tenant", str(space.id), {"kind": "enterprise"})
             created_space = True

@@ -7,7 +7,7 @@ from test_native_runtime import stack, FakeModel, call, registry, run_row
 from nexus_core.runtime import ExecutionBudget, ModelChunk, RuntimeFault, RuntimeOutcome, RuntimeProgress, ToolResult
 from nexus_core.runtime.failures import failure_message, safe_failure_details
 from nexus_platform.persistence.models import RunEventRecord, RunRecord
-from nexus_platform.runs.global_settings import baseline, resolve
+from nexus_platform.runs.runtime_policy import baseline, resolve
 from nexus_platform.runs.completion import _finish
 from nexus_runtimes.native.engine.orchestrator import AttemptCounter
 from nexus_api.schemas.platform import RunView
@@ -50,19 +50,19 @@ def test_round_failure_is_persisted_in_api_and_terminal_event(database):
 
 
 def test_cumulative_tool_errors_explain_actual_limit(database):
-    _, _, _, run, _ = stack(database, ['echo'], budgets={'max_errors': 1, 'max_tokens': 0})
+    _, _, _, run, _ = stack(database, ['echo'], budgets={'max_tokens': 0})
     async def bad(args, context):
         return ToolResult('private provider body', error_code='tool_timeout')
-    run_once(database, 'worker', model_factory=lambda _: FakeModel([[call('echo', '{"text":"x"}')]]),
+    run_once(database, 'worker', model_factory=lambda _: FakeModel([[call('echo', '{"text":"x"}') ] for _ in range(4)]),
              registry_factory=lambda _: registry(bad))
     row = run_row(database, run.id)
-    assert row.error_details == {'reason': 'max_errors', 'used': 1, 'limit': 1}
+    assert row.error_details == {'reason': 'max_errors', 'used': 4, 'limit': 4}
     assert '累计工具错误数' in row.error_message
     assert 'private provider body' not in row.error_message
 
 
 def test_active_time_exhaustion_is_not_reported_as_model_timeout(database):
-    _, _, _, run, _ = stack(database, budgets={'max_seconds': 0.03, 'max_tokens': 0})
+    _, _, _, run, _ = stack(database, budgets={'max_seconds': 1, 'max_tokens': 0})
     async def hanging():
         await asyncio.sleep(5)
         yield ModelChunk('text', text='late')
@@ -70,20 +70,20 @@ def test_active_time_exhaustion_is_not_reported_as_model_timeout(database):
     row = run_row(database, run.id)
     assert row.error_code == 'budget_exhausted'
     assert row.error_details['reason'] == 'max_seconds'
-    assert row.error_details['used'] >= row.error_details['limit'] == 0.03
+    assert row.error_details['used'] >= row.error_details['limit'] == 1
     assert '活跃执行时长' in row.error_message and '分钟' in row.error_message
 
 
 def test_model_timeout_preserves_its_independent_seconds_limit(database):
-    _, _, _, run, _ = stack(database, budgets={'model_timeout_seconds': 0.03, 'max_tokens': 0})
+    _, _, _, run, _ = stack(database, budgets={'model_timeout_seconds': 1, 'max_tokens': 0})
     async def hanging():
         await asyncio.sleep(5)
         yield ModelChunk('text', text='late')
     run_once(database, 'worker', model_factory=lambda _: FakeModel([hanging]))
     row = run_row(database, run.id)
     assert row.error_code == 'model_timeout'
-    assert row.error_details == {'reason': 'model_timeout', 'limit': 0.03}
-    assert '0.03 秒' in row.error_message
+    assert row.error_details == {'reason': 'model_timeout', 'limit': 1}
+    assert '1 秒' in row.error_message
 
 
 def test_total_token_overshoot_is_recorded_as_tokens(database):

@@ -30,7 +30,6 @@ const groups: AdminNavigationGroup[] = [
   ] },
   { key: 'system', label: 'consoleLayout.system', items: [
     { path: '/settings', label: 'consoleLayout.settings', icon: 'setting' },
-    { path: '/runtime-settings', label: 'runtimeSettings.title', icon: 'control-platform', platformAdmin: true },
     { path: '/runtime', label: 'adminRuntime.title', icon: 'queue', roles: ['owner', 'admin'] },
     { path: '/audit', label: 'adminAudit.title', icon: 'history', permission: 'audit:read' },
   ] },

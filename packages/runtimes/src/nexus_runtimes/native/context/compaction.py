@@ -39,7 +39,7 @@ def compact_within(messages, high: int, low: int, limit: int):
 
 
 async def compact(model, messages, limit, token, budget, progress, store, *, high=None, low=None,
-                  summary_max=8000, summarizer_factory=None, trace=None, policy=None, strict=False):
+                  summary_max=128000, summarizer_factory=None, trace=None, policy=None, strict=False):
     """Summarize a closed source prefix and publish only against the same authorized snapshot.
 
     Distinct auxiliary models may fall back once to the already authorized main model. Truncation
@@ -77,10 +77,10 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
     ticket: dict = {}
     scope = hashlib.sha256(json.dumps({
         'model': policy.compaction_model_profile_version_id or getattr(store, 'compaction_model_key', 'main'),
-        'algorithm': 'summary-provider-default-v1' if strict else 'handoff-provider-default-v1', 'version': policy.compact_budget_version,
-        'absolute': policy.compact_threshold_tokens, 'max_output': budget.max_output_tokens, 'max_chars': summary_max,
-        'timeout': policy.summary_timeout_seconds, 'window': budget.max_context_tokens,
-        'high': policy.compact_high_ratio, 'low': policy.compact_low_ratio,
+        'algorithm': 'summary-provider-default-v1' if strict else 'handoff-provider-default-v1', 'version': 1,
+        'max_output': budget.max_output_tokens, 'max_chars': summary_max,
+        'timeout': budget.model_timeout_seconds, 'window': budget.max_context_tokens,
+        'high': high, 'low': low,
     }, sort_keys=True).encode()).hexdigest()
     if trace is not None:
         definitions = trace.metadata.get('fixed_tokens', trace.metadata.get('definition_tokens', 0))
@@ -139,7 +139,7 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
         return await fallback('no_older_exchange')
     if text_room <= 0 or character_room <= 0:
         return await fallback('protected_context_above_budget')
-    timeout = min(policy.summary_timeout_seconds, budget.model_timeout_seconds,
+    timeout = min(budget.model_timeout_seconds,
                   max(0.01, budget.max_seconds - progress.active_seconds))
     if hasattr(store, 'claim_compaction'):
         ticket = await store.claim_compaction(scope, int(timeout) + 1)

@@ -23,7 +23,7 @@ from nexus_platform.runs.service import claim_next, create_run
 from nexus_platform.sessions.projection_cache import ProjectionCache
 from nexus_runtimes.native.context.providers import ContextProviderRegistry, ProviderRegistration
 from nexus_runtimes.native.models.retry import RetryModel
-from nexus_core.native import NativePolicy
+from runtime_test_policy import policy as NativePolicy
 from nexus_tools.gateway import AuthorizedToolGateway
 from nexus_tools.registry import RegisteredTool, ToolRegistry
 from nexus_worker.__main__ import run_once

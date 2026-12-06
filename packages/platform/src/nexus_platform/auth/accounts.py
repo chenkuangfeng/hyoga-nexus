@@ -120,6 +120,9 @@ def register(
                              created_by=user.id, created_at=now, updated_at=now)
         session.add(space)
         session.flush()
+        from nexus_platform.persistence.models import TenantRuntimeSettingsRecord
+        from nexus_platform.runs.runtime_policy import baseline
+        session.add(TenantRuntimeSettingsRecord(tenant_id=space.id, version=1, defaults=baseline()))
         ensure_builtin_roles(session, space.id)
         session.add(MembershipRecord(
             tenant_id=space.id, user_id=user.id, role=TenantRole.OWNER.value, status="active", joined_at=now,

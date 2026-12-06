@@ -2,6 +2,7 @@
 from __future__ import annotations
 import math
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 
 @dataclass
@@ -16,13 +17,11 @@ class ExecutionBudget:
     max_output_tokens: int = 2048
     max_seconds: float = 600
     model_timeout_seconds: float = 60
-    max_errors: int = 4
-    # Shared model input/output context window in tokens after resolving model and agent K settings.
+    max_errors: ClassVar[int] = 4
+    # Shared model input/output context window in tokens resolved from the model profile.
     max_context_tokens: int = 200000
-    # Kept for older saved settings; Native execution uses max_context_tokens.
-    max_context_chars: int = 100000
     # Model requests including transport retries. 0 derives max_rounds * (model_retries + 1) at run time.
-    max_model_attempts: int = 0
+    max_model_attempts: ClassVar[int] = 0
 
     def __post_init__(self) -> None:
         if any(not math.isfinite(value) or value <= 0 for name, value in vars(self).items()
