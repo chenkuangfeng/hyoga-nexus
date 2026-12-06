@@ -31,11 +31,11 @@ test('a tool event closes the answer and adds a pending tool call', () => {
 })
 
 test('tool completion and failure update the same call', () => {
+  const completed = ev('tool.completed', { invocation_id: 'c1', summary: '3 条结果' })
   const ok = toAgentEventStream([
-    ev('tool.started', { invocation_id: 'c1', name: 'search' }),
-    ev('tool.completed', { invocation_id: 'c1', summary: '3 条结果' }),
+    ev('tool.started', { invocation_id: 'c1', name: 'search' }), completed,
   ], 'running')
-  assert.deepEqual(ok, [{ type: 'tool_call', tool_call_id: 'c1', tool_name: 'search', pending: false, success: true, tool_data: { summary: '3 条结果', error_code: undefined } }])
+  assert.deepEqual(ok, [{ type: 'tool_call', tool_call_id: 'c1', tool_name: 'search', pending: false, success: true, completedSequence: completed.sequence, tool_data: { summary: '3 条结果', error_code: undefined } }])
 
   const failed = toAgentEventStream([
     ev('tool.started', { invocation_id: 'c2', name: 'fetch' }),

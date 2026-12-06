@@ -8729,7 +8729,8 @@ export default {
   },
   nexusChat: {
     runningTools: "正在执行 {count} 个工具",
-    moreRunningTools: "另有 {count} 项运行中",
+    generatingReply: "正在生成回复…",
+    waitingForTool: "等待工具返回结果…",
     sendingMessage: "正在发送…",
     preparingReply: "正在准备回复…",
     waitingForModel: "正在等待模型回复…",

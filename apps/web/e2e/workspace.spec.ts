@@ -121,6 +121,7 @@ test('欢迎页后台预热时仍会即时回显首条消息', async ({ page, ap
     const waiting = page.getByTestId('chat-run-activity')
     await expect(waiting).toContainText('正在思考')
     await expect(waiting.locator('[data-icon=agent]')).toBeVisible()
+    await expect(waiting).toContainText('正在准备回复')
     releaseCreate()
     await expect(page).toHaveURL(/chat\/s1$/)
     await expect(waiting).toContainText('正在思考')
@@ -200,7 +201,8 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   await expect(activity).toContainText('正在核对上海环境的服务状态。')
   await expect(activity.locator('.run-activity__elapsed')).toContainText('秒')
   const height = (await activity.boundingBox())?.height
-  expect(height).toBeLessThan(90)
+  expect(height).toBeGreaterThan(100)
+  expect(height).toBeLessThan(128)
   await expect(transcript.getByText(/使用了.*记忆|回复偏好/)).toHaveCount(0)
   await composer.fill('只检查上海环境')
   await composer.press('Enter')
@@ -219,9 +221,12 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
 
   secondToolStarted = true
   await expect(activity).toContainText('正在调用 检索知识库')
+  await expect(activity).toContainText('等待工具返回结果')
   const reply = transcript.getByTestId('chat-run-reply').filter({ hasText: '收到，我只检查上海环境。' })
   await expect(reply).toBeVisible()
-  await reply.locator('summary').click()
+  await expect(reply.locator('.tree-root-summary')).toContainText('思考')
+  await expect(reply.locator('.tree-root-summary')).toContainText('工具')
+  await reply.locator('.tree-root').click()
   await expect(reply).toContainText('先确认上海工作区的部署范围。')
   await expect(reply).not.toContainText('检索知识库')
 
@@ -231,7 +236,7 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   await expect(transcript.getByText('检查完成。', { exact: true })).toBeVisible()
   await expect(activity).toHaveCount(0)
   const finalReply = transcript.getByTestId('chat-run-reply').filter({ hasText: '检查完成。' })
-  await finalReply.locator('summary').click()
+  await finalReply.locator('.tree-root').click()
   await expect(finalReply).toContainText('检索知识库')
   await expect(transcript.getByText('只检查上海环境', { exact: true })).toHaveCount(1)
   await expect(steer).toHaveAttribute('data-observed-steer', 'true')

@@ -57,6 +57,7 @@ export interface AgentStreamToolCall {
   /** Latest public progress for this invocation, shown while it runs. */
   progressText?: string
   progressSequence?: number
+  completedSequence?: number
   success?: boolean
   tool_data: { summary?: string; error_code?: string }
 }
@@ -271,6 +272,7 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
         delete call.progressText
         delete call.progressSequence
         call.success = event.event_type === 'tool.completed'
+        call.completedSequence = event.sequence
         call.tool_data = {
           summary: typeof payload.summary === 'string' ? payload.summary : undefined,
           error_code: typeof payload.error_code === 'string' ? payload.error_code : undefined,

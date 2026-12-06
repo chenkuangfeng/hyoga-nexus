@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ChatTimelineIcon from '@/components/ChatTimelineIcon.vue'
 
-const props = defineProps<{ label: string; preview: string; startedAt: number }>()
+const props = defineProps<{ label: string; preview: string; startedAt: number; toolLines?: string[]; toolsCompleted?: boolean }>()
 const { t } = useI18n()
 const now = ref(Date.now())
 const previewElement = ref<HTMLElement>()
@@ -19,7 +19,7 @@ watch(() => props.startedAt, (start, _, onCleanup) => {
   onCleanup(() => clearTimeout(timer))
 }, { immediate: true })
 
-watch(() => props.preview, async () => {
+watch([() => props.preview, () => props.toolLines?.length], async () => {
   await nextTick()
   const element = previewElement.value
   if (element) element.scrollTop = element.scrollHeight
@@ -33,14 +33,20 @@ watch(() => props.preview, async () => {
       <span class="run-activity__label" role="status">{{ label }}</span>
       <span class="run-activity__elapsed" aria-live="off">{{ t('localBrowser.elapsedSeconds', { seconds: elapsed }) }}</span>
     </div>
-    <div ref="previewElement" class="run-activity__preview" aria-live="off">{{ preview }}</div>
+    <div class="run-activity__body" aria-live="off">
+      <div v-for="(tool, index) in toolLines" :key="index" class="run-activity__tool">
+        <ChatTimelineIcon :name="toolsCompleted ? 'check-circle' : 'play-circle'" />
+        <span>{{ tool }}</span>
+      </div>
+      <div ref="previewElement" class="run-activity__preview">{{ preview }}</div>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .run-activity {
   display: grid;
-  grid-template-rows: 24px 40px;
+  grid-template-rows: 30px 72px;
   gap: 2px;
   padding: 6px 0;
   min-width: 0;
@@ -56,11 +62,16 @@ watch(() => props.preview, async () => {
 .run-activity__avatar {
   display: grid;
   place-items: center;
-  flex: 0 0 24px;
-  height: 24px;
+  flex: 0 0 30px;
+  height: 30px;
   border-radius: 50%;
   background: var(--td-bg-color-secondarycontainer);
 }
+.run-activity__avatar :deep(svg) {
+  width: 20px;
+  height: 20px;
+}
+
 .run-activity__label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -70,11 +81,37 @@ watch(() => props.preview, async () => {
   flex: none;
   font-variant-numeric: tabular-nums;
 }
-.run-activity__preview {
+.run-activity__body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   min-width: 0;
-  margin-inline-start: 32px;
+  margin-inline-start: 38px;
+}
+.run-activity__tool {
+  display: flex;
+  flex: 0 0 24px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--app-text-sm);
+  color: var(--td-text-color-primary);
+}
+.run-activity__tool :deep(svg) {
+  flex: 0 0 15px;
+  height: 15px;
+}
+.run-activity__tool span {
   overflow: hidden;
-  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-activity__preview {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 24px;
   font-size: var(--app-text-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

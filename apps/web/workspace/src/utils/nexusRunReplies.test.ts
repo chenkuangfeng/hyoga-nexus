@@ -47,6 +47,23 @@ test('parallel calls use latest progress and pending interactions are separate',
   ])
   const live = partitionRunReplies(toAgentEventStream(input, 'waiting_input'), false)
   assert.equal(live.alerts[0]?.type, 'agent_prompt_required')
-  assert.deepEqual(runPreview(live.steps, true), { toolCount: 2, toolName: 'search', text: 'found 12' })
-  assert.deepEqual(runPreview(live.steps, false), { toolCount: 0, toolName: undefined, text: '' })
+  assert.deepEqual(runPreview(live.steps, true), { toolCount: 2, toolName: 'search', toolNames: ['search', 'read_file'], completed: undefined, text: 'found 12' })
+  assert.deepEqual(runPreview(live.steps, false), { toolCount: 0, toolName: undefined, toolNames: [], completed: undefined, text: '' })
+})
+
+test('tools are identifiable before reporting and after completion while the model waits', () => {
+  const input = events([['tool.started', { invocation_id: 'tool', name: 'search' }]])
+  const running = partitionRunReplies(toAgentEventStream(input, 'running'), false)
+  assert.deepEqual(runPreview(running.steps, true).toolNames, ['search'])
+  const snapshot = events([
+    ['tool.started', { invocation_id: 'tool', name: 'search' }],
+    ['tool.started', { invocation_id: 'later-call', name: 'read_file' }],
+    ['tool.completed', { invocation_id: 'later-call', summary: 'read first' }],
+    ['tool.completed', { invocation_id: 'tool', summary: 'found 12' }],
+  ])
+  const received = partitionRunReplies(toAgentEventStream(snapshot, 'running'), false)
+  const preview = runPreview(received.steps, true)
+  assert.deepEqual(preview.toolNames, [])
+  assert.equal(preview.completed?.tool_name, 'search')
+  assert.equal(preview.completed?.tool_data.summary, 'found 12')
 })

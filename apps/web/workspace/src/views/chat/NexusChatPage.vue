@@ -85,6 +85,7 @@
             </div>
 
             <NexusRunActivity v-if="liveActivity" :label="liveActivity.label" :preview="liveActivity.preview"
+              :tool-lines="liveActivity.toolLines" :tools-completed="liveActivity.toolsCompleted"
               :started-at="liveActivity.startedAt" />
           </div>
         </div>
@@ -315,7 +316,8 @@ const liveActivity = computed(() => {
   if (process?.alerts.some(step => step.type === 'agent_prompt_required' || step.type === 'tool_approval_required')) return null
   const prefs = chatDisplay.preferences
   const activity = runPreview(process?.steps ?? [], prefs.mode !== 'off')
-  const name = activity.toolName && prefs.friendly_tool_labels ? toolDisplayName(activity.toolName, key => t(key), te) : activity.toolName
+  const displayName = (name: string) => prefs.friendly_tool_labels ? toolDisplayName(name, key => t(key), te) : name
+  const name = activity.toolName ? displayName(activity.toolName) : undefined
   const phase = activeCompaction.value
   const compactionLabels = {
     tool: 'nexusChat.compactingTools', model: 'nexusChat.compactingModel',
@@ -329,10 +331,16 @@ const liveActivity = computed(() => {
   const startedAt = sending.value ? sentAt.value
     : origin && origin.runId === current?.id ? origin.startedAt
     : Number.isFinite(serverStart) ? serverStart : Date.now()
-  const progress = activity.toolCount > 1
-    ? [activity.text || name, t('nexusChat.moreRunningTools', { count: activity.toolCount - 1 })].filter(Boolean).join('\n')
-    : activity.text
-  return { label, preview: phase ? '' : progress, startedAt }
+  const fallback = process?.draft ? t('nexusChat.generatingReply')
+    : sending.value || current?.status === 'queued' ? t('nexusChat.preparingReply')
+    : t('nexusChat.waitingForModel')
+  const completed = activity.toolCount === 0 ? activity.completed : undefined
+  const toolLines = activity.toolCount > 0 ? activity.toolNames.slice(0, 2).map(displayName)
+    : completed ? [displayName(completed.tool_name)] : []
+  const progress = activity.toolCount ? activity.text || t('nexusChat.waitingForTool')
+    : activity.text || completed?.tool_data.summary || fallback
+  return { label, preview: phase ? t('nexusChat.preparingReply') : progress, startedAt,
+    toolLines: phase ? [] : toolLines, toolsCompleted: Boolean(completed) }
 })
 
 watch([tenantId, activeSessionId, selectedAgent, () => authStore.user?.id],

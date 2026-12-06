@@ -53,15 +53,17 @@ export function partitionRunReplies(events: readonly AgentStreamEvent[], settled
 
 /** Pick the most recent meaningful progress among in-flight invocations. */
 export function runPreview(steps: readonly ProcessStep[], showTools: boolean) {
-  const tools = showTools
-    ? steps.filter((step): step is AgentStreamToolCall => step.type === 'tool_call' && step.pending)
-    : []
+  const calls = showTools ? steps.filter((step): step is AgentStreamToolCall => step.type === 'tool_call') : []
+  const tools = calls.filter(call => call.pending)
   const latest = tools.reduce<AgentStreamToolCall | undefined>((selected, tool) =>
     !selected || (tool.progressSequence ?? 0) >= (selected.progressSequence ?? 0) ? tool : selected, undefined)
   const frontier = [...steps].reverse().find(step => step.type === 'thinking' || step.type === 'tool_call')
   return {
     toolCount: tools.length,
     toolName: latest?.tool_name,
+    toolNames: latest ? [latest.tool_name, ...tools.filter(tool => tool !== latest).map(tool => tool.tool_name)] : [],
+    completed: calls.filter(call => call.success === true).reduce<AgentStreamToolCall | undefined>((selected, call) =>
+      !selected || (call.completedSequence ?? 0) >= (selected.completedSequence ?? 0) ? call : selected, undefined),
     text: latest ? (latest.progressText ?? '') : frontier?.type === 'thinking' ? frontier.content : '',
   }
 }

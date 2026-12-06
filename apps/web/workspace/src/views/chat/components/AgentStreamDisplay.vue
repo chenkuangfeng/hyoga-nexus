@@ -9,11 +9,13 @@
     <!-- Collapsed intermediate steps (tree root) -->
     <div v-if="shouldShowCollapsedSteps" class="tree-container">
       <div class="tool-event">
-        <div class="action-card tree-root" role="button" tabindex="0" :aria-expanded="showIntermediateSteps"
+        <div class="action-card tree-root" :class="{ 'process-tree-root': processHeading }" role="button" tabindex="0" :aria-expanded="showIntermediateSteps"
           @click="toggleIntermediateSteps" @keydown.enter="toggleIntermediateSteps" @keydown.space.prevent="toggleIntermediateSteps">
           <div class="action-header">
             <div class="action-title">
-              <ChatTimelineIcon class="action-title-icon" name="agent" />
+              <span v-if="processHeading" class="process-heading-avatar"><ChatTimelineIcon name="agent" /></span>
+              <ChatTimelineIcon v-else class="action-title-icon" name="agent" />
+              <span v-if="processHeading" class="action-name process-heading-name">{{ processHeading }}</span>
               <span class="action-name tree-root-summary" v-html="intermediateStepsSummaryHtml"></span>
               <div class="action-show-icon">
                 <ChatTimelineIcon width="14" height="14" :name="showIntermediateSteps ? 'chevron-down' : 'chevron-right'" />
@@ -1203,6 +1205,7 @@ const props = defineProps<{
   session: SessionData;
   trajectoryMemory?: boolean;
   processOnly?: boolean;
+  processHeading?: string;
   pauseRunActivity?: boolean;
   sessionId?: string;
   userQuery?: string;
@@ -2031,7 +2034,8 @@ const intermediateStepsCount = computed(() => {
 // thinking card plus its tool calls).
 const reasoningRoundsCount = computed(() => {
   if (!hasAnswerStarted.value && !isSegmentDone.value && !hasCollaborationTasks.value) return 0;
-  return intermediateEvents.value.filter((e: any) => e.type === 'thinking').length;
+  const steps = props.processHeading ? eventStream.value : intermediateEvents.value;
+  return steps.filter((e: any) => e.type === 'thinking').length;
 });
 
 const toolCallsCount = computed(() => {
@@ -2058,7 +2062,7 @@ const intermediateStepsSummary = computed(() => {
   // Fallback to a generic step count if neither bucket has anything (shouldn't
   // normally happen once the tree is shown).
   if (parts.length === 0) {
-    parts.push(t('agent.stepsCompleted', { steps: intermediateStepsCount.value }));
+    parts.push(t('agent.stepsCompleted', { steps: props.processHeading ? intermediateEvents.value.length : intermediateStepsCount.value }));
   }
 
   if (elapsed > 0) {
@@ -2078,6 +2082,7 @@ const intermediateStepsSummaryHtml = computed(() => {
 // intermediate progress is handled by RagPipelineProgress and disappears once
 // references or the answer arrive.
 const shouldShowCollapsedSteps = computed(() => {
+  if (props.processHeading) return intermediateEvents.value.length > 0;
   if (props.ragMode || props.processOnly) return false
   const hasSteps = intermediateStepsCount.value > 0;
   return hasSteps && timelineCompleted.value && !hasImportantSteps.value;
@@ -2319,6 +2324,9 @@ const displayEvents = computed(() => {
   if (props.ragMode) {
     return result.filter((e: any) => e.type === 'answer');
   }
+
+  // A per-reply disclosure renders its steps with the WeKnora process tree.
+  if (props.processHeading) return [];
 
   // Keep the active reasoning event inline with tool activity. It uses the same
   // compact timeline card and is auto-collapsed when a tool or answer follows.
@@ -3584,6 +3592,36 @@ const handleAddToKnowledge = (answerEvent: any) => {
   cursor: pointer;
   color: var(--td-text-color-secondary);
   margin-bottom: 0;
+}
+
+.process-heading-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--td-bg-color-secondarycontainer);
+}
+.process-heading-avatar :deep(svg) {
+  width: 20px;
+  height: 20px;
+}
+
+
+.process-tree-root {
+  .action-title {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+  .action-name.process-heading-name {
+    color: var(--td-text-color-primary);
+    font-size: var(--app-text-base);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .action-name.tree-root-summary {
+    font-size: var(--app-text-sm);
+  }
 }
 
 .tree-root-summary {

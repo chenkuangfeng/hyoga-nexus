@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed } from 'vue'
 import ChatTimelineIcon from '@/components/ChatTimelineIcon.vue'
 import type { ChatAssistantRow } from '@/utils/nexusChatTranscript'
 import type { AgentStreamAnswer, AgentStreamEvent } from '@/utils/nexusAgentEvents'
@@ -20,16 +20,6 @@ const props = defineProps<{
 const emit = defineEmits<{ fork: [id: string]; rewind: [id: string]; scrollBottom: [] }>()
 const display = useChatDisplayStore()
 const sections = computed(() => partitionRunReplies(props.row.agentEventStream, props.row.is_completed))
-const expanded = reactive(new Map<string, boolean>())
-
-function isOpen(key: string): boolean {
-  return expanded.get(key) ?? !display.preferences.auto_collapse
-}
-
-function recordToggle(key: string, event: Event): void {
-  if (event.currentTarget instanceof HTMLDetailsElement) expanded.set(key, event.currentTarget.open)
-}
-
 function processSession(events: AgentStreamEvent[]) {
   return { ...props.row, content: '', agentEventStream: events, is_completed: true }
 }
@@ -52,15 +42,9 @@ function showSteps(events: AgentStreamEvent[]): boolean {
     <article v-for="(section, index) in sections.replies" :key="section.answer.id" class="run-reply" data-testid="chat-run-reply">
       <AgentStreamDisplay v-if="section.alerts.length" :session="processSession(section.alerts)"
         :session-id="sessionId" :embedded-mode="compact" trajectory-memory process-only pause-run-activity />
-      <details v-if="showSteps(section.steps)" class="run-reply__process" :open="isOpen(section.answer.id)" @toggle="recordToggle(section.answer.id, $event)">
-        <summary class="run-reply__heading">
-          <span class="run-reply__avatar"><ChatTimelineIcon name="agent" /></span>
-          <span>{{ assistantName }}</span>
-          <ChatTimelineIcon class="run-reply__chevron" name="chevron-right" />
-        </summary>
-        <AgentStreamDisplay v-if="isOpen(section.answer.id)" :session="processSession(section.steps)" :session-id="sessionId"
-          :embedded-mode="compact" trajectory-memory process-only pause-run-activity />
-      </details>
+      <AgentStreamDisplay v-if="showSteps(section.steps)" :session="processSession(section.steps)"
+        :session-id="sessionId" :embedded-mode="compact" :process-heading="assistantName"
+        trajectory-memory process-only pause-run-activity />
       <div v-else class="run-reply__heading">
         <span class="run-reply__avatar"><ChatTimelineIcon name="agent" /></span>
         <span>{{ assistantName }}</span>
@@ -77,15 +61,9 @@ function showSteps(events: AgentStreamEvent[]): boolean {
     </article>
     <AgentStreamDisplay v-if="sections.alerts.length" :session="processSession(sections.alerts)"
       :session-id="sessionId" :embedded-mode="compact" trajectory-memory process-only pause-run-activity />
-    <details v-if="row.is_completed && showSteps(sections.steps)" class="run-reply__process" :open="isOpen('tail')" @toggle="recordToggle('tail', $event)">
-      <summary class="run-reply__heading">
-        <span class="run-reply__avatar"><ChatTimelineIcon name="agent" /></span>
-        <span>{{ assistantName }}</span>
-        <ChatTimelineIcon class="run-reply__chevron" name="chevron-right" />
-      </summary>
-      <AgentStreamDisplay v-if="isOpen('tail')" :session="processSession(sections.steps)" :session-id="sessionId"
-        :embedded-mode="compact" trajectory-memory process-only pause-run-activity />
-    </details>
+    <AgentStreamDisplay v-if="row.is_completed && showSteps(sections.steps)" :session="processSession(sections.steps)"
+      :session-id="sessionId" :embedded-mode="compact" :process-heading="assistantName"
+      trajectory-memory process-only pause-run-activity />
     <div v-if="row.run_status === 'cancelled'" class="run-reply__heading">{{ $t('input.messages.stopSuccess') }}</div>
     <div v-if="sections.draft" class="run-reply__text markdown-content" data-testid="chat-run-draft"
       v-html="renderDocumentPreviewMarkdown(sections.draft.content)"></div>
@@ -106,30 +84,26 @@ function showSteps(events: AgentStreamEvent[]): boolean {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 28px;
+  min-height: 30px;
   margin-bottom: 4px;
   width: fit-content;
-  color: var(--td-text-color-secondary);
-  font-size: var(--app-text-sm);
-}
-summary.run-reply__heading {
-  cursor: pointer;
-  list-style: none;
-}
-summary.run-reply__heading::-webkit-details-marker {
-  display: none;
+  color: var(--td-text-color-primary);
+  font-size: var(--app-text-base);
+  font-weight: 600;
 }
 .run-reply__avatar {
   display: grid;
   place-items: center;
-  flex: 0 0 24px;
-  height: 24px;
+  flex: 0 0 30px;
+  height: 30px;
   border-radius: 50%;
   background: var(--td-bg-color-secondarycontainer);
 }
-.run-reply__process[open] .run-reply__chevron {
-  transform: rotate(90deg);
+.run-reply__avatar :deep(svg) {
+  width: 20px;
+  height: 20px;
 }
+
 .run-reply__text {
   overflow-wrap: anywhere;
 }
