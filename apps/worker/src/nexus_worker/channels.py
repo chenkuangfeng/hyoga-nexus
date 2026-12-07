@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 import logging
 import threading
+import time
 from functools import partial
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -21,6 +22,72 @@ logger = logging.getLogger(__name__)
 LEASE_SECONDS = 90
 CLAIM_INTERVAL = 10.0
 MAX_WECHAT_CHANNELS = 50
+TYPING_REFRESH_SECONDS = 4.0
+WECHAT_TICKET_TTL_SECONDS = 600.0
+#: Best-effort per-run typing throttle and per-(channel, recipient) iLink ticket cache.
+_TYPING_SENT: dict = {}
+_WECHAT_TICKETS: dict = {}
+
+
+def _cached_ticket(channel_id, recipient: str, now: float) -> str:
+    entry = _WECHAT_TICKETS.get((channel_id, recipient))
+    if entry and entry[1] > now:
+        return entry[0]
+    return ''
+
+
+def _store_ticket(channel_id, recipient: str, ticket: str | None, now: float) -> None:
+    if ticket:
+        _WECHAT_TICKETS[(channel_id, recipient)] = (ticket, now + WECHAT_TICKET_TTL_SECONDS)
+
+
+async def _send_wechat_typing(client, channel_id, recipient: str, context_token: str, *, typing: bool = True) -> None:
+    sender = getattr(client, 'send_typing', None)
+    if sender is None:
+        return
+    now = time.monotonic()
+    ticket = _cached_ticket(channel_id, recipient, now)
+    try:
+        resolved = await sender(recipient, context_token, typing=typing, typing_ticket=ticket)
+        _store_ticket(channel_id, recipient, resolved, now)
+    except Exception:
+        # Stale tickets or transient typing failures must never block or fail chat delivery.
+        if ticket:
+            _WECHAT_TICKETS.pop((channel_id, recipient), None)
+        logger.debug('WeChat typing update skipped', extra={'channel_id': str(channel_id)})
+
+
+def _refresh_typing(factory: sessionmaker[Session], *, ilink=None, now: float | None = None) -> None:
+    """Refresh native typing indicators for active Runs on supported transports (best-effort)."""
+    from nexus_platform.channels import service
+    from nexus_platform.persistence.models import AgentChannelRecord
+    current = time.monotonic() if now is None else now
+    with factory() as db:
+        targets = service.active_typing_targets(db)
+    active_ids = {target.run_id for target in targets}
+    for run_id in list(_TYPING_SENT):
+        if run_id not in active_ids:
+            _TYPING_SENT.pop(run_id, None)
+    for target in targets:
+        last = _TYPING_SENT.get(target.run_id)
+        if last is not None and current - last < TYPING_REFRESH_SECONDS:
+            continue
+        _TYPING_SENT[target.run_id] = current
+        try:
+            with factory() as db:
+                channel = db.get(AgentChannelRecord, target.channel_id)
+                if channel is None:
+                    continue
+                credentials = service.channel_config(channel)
+            if target.kind == 'wechat':
+                client = (ilink or _ilink_client)(credentials)
+                asyncio.run(_send_wechat_typing(client, target.channel_id, target.recipient,
+                                                target.reply_context or '', typing=True))
+            else:
+                from nexus_connectors.common.extended import Bot
+                asyncio.run(Bot(target.kind, credentials).send_typing(target.recipient, target.reply_context or ''))
+        except Exception:
+            logger.debug('IM typing refresh skipped', extra={'run_id': str(target.run_id), 'kind': target.kind})
 
 
 def _ilink_client(credentials: dict):
@@ -58,15 +125,23 @@ def _send(factory, reply, *, wecom=None, ilink=None) -> str | None:
     elif reply.kind != 'wechat':
         from nexus_connectors.common.extended import Bot
         from uuid import uuid5
-        if reply.status == 'running' or reply.remote_message_id:
+        if reply.remote_message_id or not reply.finish:
             return asyncio.run(Bot(reply.kind, credentials).send_update(reply.recipient, reply.text, reply.reply_context or '',
-                remote_id=reply.remote_message_id, delivery_id=uuid5(reply.run_id, str(reply.message_sequence)).hex, finish=reply.status not in ('running', 'waiting_approval')))
+                remote_id=reply.remote_message_id, delivery_id=uuid5(reply.run_id, str(reply.message_sequence)).hex, finish=reply.finish))
         asyncio.run(Bot(reply.kind, credentials).send_text(reply.recipient, reply.text, reply.reply_context or '',
                                                         delivery_id=uuid5(reply.run_id, str(reply.message_sequence)).hex,
                                                         message_sequence=reply.message_sequence))
     else:
         client = (ilink or _ilink_client)(credentials)
         asyncio.run(client.send_text(reply.recipient, reply.text, reply.reply_context or ''))
+        if reply.interim:
+            # Sending a message clears WeChat's typing banner; allow immediate re-arm while the Run continues.
+            _TYPING_SENT.pop(reply.run_id, None)
+        elif reply.status != 'running':
+            _TYPING_SENT.pop(reply.run_id, None)
+            if _cached_ticket(reply.channel_id, reply.recipient, time.monotonic()):
+                asyncio.run(_send_wechat_typing(client, reply.channel_id, reply.recipient,
+                                                reply.reply_context or '', typing=False))
 
 
 def delivery_tick(factory: sessionmaker[Session], *, wecom=None, ilink=None) -> bool:
@@ -109,7 +184,9 @@ def delivery_tick(factory: sessionmaker[Session], *, wecom=None, ilink=None) -> 
             error = type(exc).__name__
             logger.warning('Channel reply failed', extra={'run_id': str(reply.run_id)})
         with factory() as db, db.begin():
-            service.mark_delivery(db, reply.run_id, sent=sent, error=error, retry=retry, remote_message_id=remote)
+            service.mark_delivery(db, reply.run_id, sent=sent, error=error, retry=retry, remote_message_id=remote,
+                                  interim=reply.interim, clear_remote=reply.interim and reply.finish)
+    _refresh_typing(factory, ilink=ilink)
     return bool(replies)
 
 
@@ -172,6 +249,9 @@ async def _poll_wechat(factory, channel_id, owner: str, stopped: threading.Event
                     await client.send_text(message['from'], result.reply, message['context_token'])
                 except ILinkError:
                     logger.warning('WeChat refusal not delivered', extra={'channel_id': str(channel_id)})
+            if result.run_id and result.status in ('submitted', 'input_received'):
+                _TYPING_SENT[result.run_id] = time.monotonic()
+                await _send_wechat_typing(client, channel_id, message['from'], message['context_token'], typing=True)
 
         def save(db, value=cursor):
             row = db.get(AgentChannelRecord, channel_id)
@@ -240,8 +320,13 @@ async def _bot_channel(factory, channel_id, owner: str, stopped: threading.Event
         with_factory = partial(_submit_text, factory, channel_id, message, config_version)
         result = await asyncio.to_thread(with_factory)
         if result.reply or (kind == 'wecom_bot' and result.run_id):
-            task = asyncio.create_task(bot.send_text(message.sender, result.reply or '已收到，正在处理…', message.context,
+            task = asyncio.create_task(bot.send_text(message.sender, result.reply or '正在思考…', message.context,
                 delivery_id=str(result.run_id) if result.run_id else '', finish=not bool(result.run_id)))
+            immediate.add(task)
+            task.add_done_callback(lambda done: (immediate.discard(done), done.exception() if not done.cancelled() else None))
+        elif result.run_id and kind in ('telegram', 'mattermost'):
+            _TYPING_SENT[result.run_id] = time.monotonic()
+            task = asyncio.create_task(bot.send_typing(message.sender, message.context))
             immediate.add(task)
             task.add_done_callback(lambda done: (immediate.discard(done), done.exception() if not done.cancelled() else None))
 
@@ -257,12 +342,14 @@ async def _bot_channel(factory, channel_id, owner: str, stopped: threading.Event
                 for reply in replies:
                     try:
                         await bot.send_text(reply.recipient, reply.text, reply.reply_context or '',
-                                            delivery_id=reply.stream_key or str(reply.run_id), finish=reply.status not in ('running', 'waiting_approval'))
+                                            delivery_id=reply.stream_key or str(reply.run_id), finish=reply.finish)
                     except Exception:
                         await asyncio.to_thread(_sync, factory, service.mark_delivery, reply.run_id,
-                                                sent=False, error='platform_result_unknown')
+                                                sent=False, error='platform_result_unknown',
+                                                interim=reply.interim, clear_remote=reply.interim and reply.finish)
                     else:
-                        await asyncio.to_thread(_sync, factory, service.mark_delivery, reply.run_id, sent=True)
+                        await asyncio.to_thread(_sync, factory, service.mark_delivery, reply.run_id, sent=True,
+                                                interim=reply.interim, clear_remote=reply.interim and reply.finish)
             await asyncio.sleep(2)
 
     delay = 1

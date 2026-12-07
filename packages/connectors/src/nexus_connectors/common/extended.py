@@ -159,6 +159,23 @@ class Bot(LegacyBot):
             else:
                 raise DeliveryError('unsupported_channel')
 
+    async def send_typing(self, recipient: str, context: str = '') -> None:
+        """Send a native typing indicator when the platform supports one (best-effort)."""
+        if self.kind not in ('telegram', 'mattermost'):
+            return
+        try:
+            target = json.loads(context) if context.startswith('{') else {}
+        except ValueError:
+            return
+        chat, thread = target.get('chat') or recipient, target.get('thread')
+        async with httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False) as client:
+            if self.kind == 'telegram':
+                await safe_request(client, 'POST', f"https://api.telegram.org/bot{self.config['bot_token']}/sendChatAction",
+                    json={'chat_id': chat, 'action': 'typing', **({'message_thread_id': thread} if thread else {})})
+            elif self.kind == 'mattermost':
+                await safe_request(client, 'POST', self.config['site_url'].rstrip('/') + '/api/v4/users/me/typing',
+                    headers=await self.headers(client), json={'channel_id': chat, **({'parent_id': thread} if thread else {})})
+
     async def run(self, inbound, ready=None) -> None:
         if self.kind in ('wecom_bot', 'dingtalk', 'qq'):
             return await super().run(inbound, ready)

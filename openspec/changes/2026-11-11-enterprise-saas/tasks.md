@@ -568,3 +568,9 @@
 - 有效答案的即时确认文字专项复跑通过；问题码使用 UUID 随机尾部，已验证同一时间前缀的连续问题不能混用；SQLite 旧驱动可能保留未处理 Inbox 的加密入站记录，但答案、已处理标志、队列和事件均回滚，重试可成功消费。
 - PostgreSQL 方言的相关 InputRequest/RunEvent 查询与 FOR UPDATE SKIP LOCKED 编译通过；未连接真实 PostgreSQL 或真实 IM 账号，不把编译和模拟传输表述为真实服务验收。已有渠道真实账号验收项保持未完成。
 - `git diff --check` 通过。无前端结构、依赖或数据库结构变更，不运行无关前端构建；本功能仍写入原企业 SaaS 变更，其他未完成项不归档。
+
+### IM 中间助手回复转发与等待思考状态（2026-12-07）
+
+- [x] 所有文字私聊 IM 渠道支持在 Run 运行期间按事件序号转发持久化 `message.completed`（`interim: true`）：非编辑平台与 `full` 模式发独立消息；`stream` 可编辑平台原地封口并清空远端消息 ID / 轮换 `stream_key`，保留中间回复不覆盖，且中间段异常不阻塞终稿。
+- [x] 等待处理阶段支持思考状态：微信 iLink 接入 `ilink/bot/getconfig` + `ilink/bot/sendtyping`（缓存 `typing_ticket`、定时续发与终态取消），Telegram/Mattermost 接入原生 typing，企微机器人及 `stream` 可编辑渠道展示「正在思考…」占位并在正文到达后原地替换。
+- [x] 补齐 `tests/test_im_interim_replies.py`（含真实 Native orchestrator 工具执行期实时回投验证）并回归全部 IM 渠道测试。

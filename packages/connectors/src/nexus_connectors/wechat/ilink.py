@@ -136,3 +136,30 @@ class ILinkClient:
                     'message_type': 2, 'message_state': 2, 'context_token': context_token or None,
                     'item_list': [{'type': 1, 'text_item': {'text': text}}]},
             'base_info': {'channel_version': CHANNEL_VERSION}}, timeout=20.0)
+
+    async def get_config(self, user_id: str, context_token: str = '') -> dict[str, Any]:
+        """Fetch user-scoped iLink config including ``typing_ticket``."""
+        payload: dict[str, Any] = {'ilink_user_id': user_id, 'base_info': {'channel_version': CHANNEL_VERSION}}
+        if context_token:
+            payload['context_token'] = context_token
+        return await self._post('ilink/bot/getconfig', payload, timeout=10.0)
+
+    async def send_typing(self, user_id: str, context_token: str = '', *, typing: bool = True,
+                          typing_ticket: str = '') -> str | None:
+        """Toggle native WeChat typing status (``status=1`` typing, ``status=2`` cancel).
+
+        Returns the resolved ``typing_ticket`` so callers may cache it across refreshes.
+        """
+        ticket = typing_ticket
+        if not ticket:
+            data = await self.get_config(user_id, context_token)
+            ticket = str(data.get('typing_ticket') or '')
+        if not ticket:
+            return None
+        await self._post('ilink/bot/sendtyping', {
+            'ilink_user_id': user_id,
+            'typing_ticket': ticket,
+            'status': 1 if typing else 2,
+            'base_info': {'channel_version': CHANNEL_VERSION},
+        }, timeout=10.0)
+        return ticket

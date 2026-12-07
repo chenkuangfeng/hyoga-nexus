@@ -39,6 +39,9 @@ from .configuration import KINDS, MODES, THREADS, normalize, public_config, iden
 #: 保留旧接口字段：协议已实现的平台可配置，真实账号验收另见模块文档。
 UNVERIFIED = frozenset()
 STOPPED = frozenset({'completed', 'failed', 'cancelled', 'interrupted', 'waiting_input', 'waiting_approval'})
+STREAM_EDIT_KINDS = frozenset({'wecom_bot', 'feishu', 'lark', 'slack', 'telegram', 'mattermost'})
+TYPING_KINDS = frozenset({'wechat', 'telegram', 'mattermost'})
+THINKING_TEXT = '正在思考…'
 REPLY_LIMIT = 1800
 NO_ACCESS = '你没有使用这个智能体的权限，请联系企业管理员。'
 NOT_MEMBER = '你还不是这个企业的成员，或者账号尚未开通。'
@@ -556,6 +559,76 @@ class Reply:
     status: str = 'completed'
     remote_message_id: str | None = None
     stream_key: str = ''
+    interim: bool = False
+    finish: bool = True
+
+
+@dataclass(frozen=True)
+class TypingTarget:
+    """Active IM Run whose transport supports a native typing indicator."""
+    run_id: UUID
+    channel_id: UUID
+    kind: str
+    recipient: str
+    reply_context: str | None
+
+
+def _bound_text(text: str, run: RunRecord, workspace_url: str = '') -> str:
+    if len(text.encode('utf-8')) > REPLY_LIMIT:
+        suffix = f'…\n完整内容请到工作台查看：{workspace_url}/platform/chat/{run.session_id}'.rstrip()
+        budget = max(0, REPLY_LIMIT - len(suffix.encode('utf-8')))
+        return text.encode('utf-8')[:budget].decode('utf-8', 'ignore') + suffix
+    return text
+
+
+def _supports_stream_edit(channel: AgentChannelRecord) -> bool:
+    if channel.output_mode != 'stream':
+        return False
+    return channel.kind in STREAM_EDIT_KINDS or (
+        channel.kind == 'dingtalk' and bool(channel_config(channel).get('card_template_id'))
+    )
+
+
+def _open_reply_context(channel_id: UUID, value: str | None) -> str | None:
+    if value and value.startswith('sealed:'):
+        return _open(channel_id, value[7:])
+    return value
+
+
+def _is_interim_event(event) -> bool:
+    payload = event.payload if isinstance(event.payload, dict) else {}
+    return payload.get('interim') is True and bool(str(payload.get('text') or '').strip())
+
+
+def _next_interim_event(db: Session, run_id: UUID, after_sequence: int):
+    from nexus_platform.persistence.models import RunEventRecord
+    events = db.scalars(select(RunEventRecord).where(
+        RunEventRecord.run_id == run_id,
+        RunEventRecord.event_type == 'message.completed',
+        RunEventRecord.sequence > after_sequence,
+    ).order_by(RunEventRecord.sequence)).all()
+    return next((event for event in events if _is_interim_event(event)), None)
+
+
+def _sent_interim_count(db: Session, run_id: UUID, up_to_sequence: int) -> int:
+    if up_to_sequence <= 0:
+        return 0
+    from nexus_platform.persistence.models import RunEventRecord
+    events = db.scalars(select(RunEventRecord).where(
+        RunEventRecord.run_id == run_id,
+        RunEventRecord.event_type == 'message.completed',
+        RunEventRecord.sequence <= up_to_sequence,
+    ).order_by(RunEventRecord.sequence)).all()
+    return sum(1 for event in events if _is_interim_event(event))
+
+
+def _latest_activity_event(db: Session, run_id: UUID, after_sequence: int):
+    from nexus_platform.persistence.models import RunEventRecord
+    return db.scalar(select(RunEventRecord).where(
+        RunEventRecord.run_id == run_id,
+        RunEventRecord.event_type.in_(('reasoning.delta', 'reasoning.completed', 'tool.started')),
+        RunEventRecord.sequence > after_sequence,
+    ).order_by(RunEventRecord.sequence.desc()).limit(1))
 
 
 def reply_text(db: Session, run: RunRecord, workspace_url: str = '') -> str:
@@ -571,11 +644,7 @@ def reply_text(db: Session, run: RunRecord, workspace_url: str = '') -> str:
     message = db.scalar(select(MessageRecord).where(MessageRecord.run_id == run.id, MessageRecord.role == 'assistant')
                         .order_by(MessageRecord.sequence.desc()).limit(1))
     text = (message.content if message else '').strip() or '（没有回复内容）'
-    if len(text.encode('utf-8')) > REPLY_LIMIT:
-        suffix = f'…\n完整内容请到工作台查看：{workspace_url}/platform/chat/{run.session_id}'.rstrip()
-        budget = max(0, REPLY_LIMIT - len(suffix.encode('utf-8')))
-        text = text.encode('utf-8')[:budget].decode('utf-8', 'ignore') + suffix
-    return text
+    return _bound_text(text, run, workspace_url)
 
 
 def delivery_authorized(db: Session, run: RunRecord, channel: AgentChannelRecord, recipient: str | None = None) -> bool:
@@ -599,7 +668,7 @@ def delivery_authorized(db: Session, run: RunRecord, channel: AgentChannelRecord
 def pending_replies(db: Session, *, limit: int = 20, workspace_url: str = '',
                     kinds: tuple[str, ...] = tuple(kind for kind in KINDS if kind != 'wecom_bot'),
                     channel_id: UUID | None = None) -> list[Reply]:
-    """Replies owed for completed Runs, IM questions, workspace approvals or supported streams."""
+    """Replies owed for completed Runs, interim assistant replies, IM questions, approvals or supported streams."""
     from .questions import unnotified_input, current_request, prompt_text, record_prompt
     rows = db.execute(select(ChannelDeliveryRecord, RunRecord, AgentChannelRecord)
                       .join(RunRecord, RunRecord.id == ChannelDeliveryRecord.run_id)
@@ -609,7 +678,7 @@ def pending_replies(db: Session, *, limit: int = 20, workspace_url: str = '',
                                  (ChannelDeliveryRecord.last_notified_status.in_(('waiting_input', 'waiting_approval', 'running'))) &
                                  or_(ChannelDeliveryRecord.last_notified_status != RunRecord.status, RunRecord.status == 'running',
                                      (RunRecord.status == 'waiting_input') & unnotified_input())),
-                             or_(RunRecord.status.in_(STOPPED), (RunRecord.status == 'running') & (AgentChannelRecord.output_mode == 'stream')),
+                             or_(RunRecord.status.in_(STOPPED), RunRecord.status == 'running'),
                              AgentChannelRecord.kind.in_(kinds),
                              *([AgentChannelRecord.id == channel_id] if channel_id else []))
                       .order_by(ChannelDeliveryRecord.created_at).limit(limit).with_for_update(of=RunRecord, skip_locked=True)).all()
@@ -618,30 +687,62 @@ def pending_replies(db: Session, *, limit: int = 20, workspace_url: str = '',
         if not delivery_authorized(db, run, channel, delivery.recipient):
             delivery.status, delivery.last_error = 'failed', 'permission_revoked'
             continue
-        streamed_sequence = delivery.streamed_sequence or 0
-        text = reply_text(db, run, workspace_url)
-        if run.status == 'running':
-            # Platforms without a remote edit API fall back to one complete reply, as in WeKnora.
-            if channel.kind not in ('wecom_bot', 'feishu', 'lark', 'slack', 'telegram', 'mattermost') and not (channel.kind == 'dingtalk' and channel_config(channel).get('card_template_id')):
-                continue
-            from nexus_platform.persistence.models import RunEventRecord
-            events = db.scalars(select(RunEventRecord).where(RunEventRecord.run_id == run.id,
-                RunEventRecord.event_type == 'message.delta').order_by(RunEventRecord.sequence)).all()
-            if not events or events[-1].sequence <= streamed_sequence:
-                continue
-            turn = events[-1].payload.get('turn')
-            text = ''.join(str(event.payload.get('text') or '') for event in events if event.payload.get('turn') == turn)
-            if not text:
-                continue
-            text = text.encode()[:REPLY_LIMIT].decode('utf-8', 'ignore')
-            streamed_sequence = events[-1].sequence
+        previous_streamed = delivery.streamed_sequence or 0
+        streamed_sequence = previous_streamed
         remote_message_id = delivery.remote_message_id
-        if delivery.last_notified_status == 'waiting_input' and run.status not in ('waiting_input', 'waiting_approval'):
-            # The question ended the previous stream/card. A Web or IM answer opens a new segment.
-            remote_message_id = None
+        interim = False
+        finish = run.status not in ('running', 'waiting_approval')
+        text = ''
+        if run.status == 'running':
+            interim_event = _next_interim_event(db, run.id, previous_streamed)
+            if interim_event is not None:
+                text = _bound_text(str(interim_event.payload.get('text') or '').strip(), run, workspace_url)
+                streamed_sequence = interim_event.sequence
+                interim = True
+                finish = True
+            else:
+                if not _supports_stream_edit(channel):
+                    continue
+                from nexus_platform.persistence.models import RunEventRecord
+                new_deltas = db.scalars(select(RunEventRecord).where(
+                    RunEventRecord.run_id == run.id,
+                    RunEventRecord.event_type == 'message.delta',
+                    RunEventRecord.sequence > previous_streamed,
+                ).order_by(RunEventRecord.sequence)).all()
+                if new_deltas:
+                    all_deltas = db.scalars(select(RunEventRecord).where(
+                        RunEventRecord.run_id == run.id,
+                        RunEventRecord.event_type == 'message.delta',
+                    ).order_by(RunEventRecord.sequence)).all()
+                    turn = new_deltas[-1].payload.get('turn')
+                    text = ''.join(str(event.payload.get('text') or '') for event in all_deltas
+                                   if event.payload.get('turn') == turn)
+                    if not text.strip():
+                        continue
+                    text = text.encode()[:REPLY_LIMIT].decode('utf-8', 'ignore')
+                    streamed_sequence = new_deltas[-1].sequence
+                    finish = False
+                elif channel.kind != 'wecom_bot' and remote_message_id is None:
+                    if delivery.last_notified_status != 'running':
+                        text = THINKING_TEXT
+                        finish = False
+                    else:
+                        activity = _latest_activity_event(db, run.id, previous_streamed)
+                        if activity is None:
+                            continue
+                        text = THINKING_TEXT
+                        streamed_sequence = activity.sequence
+                        finish = False
+                else:
+                    continue
+        else:
+            text = reply_text(db, run, workspace_url)
+            if delivery.last_notified_status == 'waiting_input' and run.status not in ('waiting_input', 'waiting_approval'):
+                # The question ended the previous stream/card. A Web or IM answer opens a new segment.
+                remote_message_id = None
         request = current_request(db, run.id) if run.status == 'waiting_input' else None
         message_sequence = (delivery.message_sequence or 0) + (delivery.last_notified_status != run.status
-            or streamed_sequence != (delivery.streamed_sequence or 0) or request is not None)
+            or streamed_sequence != previous_streamed or request is not None or interim)
         claimed = db.execute(update(ChannelDeliveryRecord).where(
             ChannelDeliveryRecord.run_id == run.id, ChannelDeliveryRecord.status == delivery.status,
             *([ChannelDeliveryRecord.last_notified_status == delivery.last_notified_status] if delivery.status == 'sent' else [])).values(
@@ -654,27 +755,63 @@ def pending_replies(db: Session, *, limit: int = 20, workspace_url: str = '',
             from nexus_platform.persistence.models import InputRequestRecord
             answered = db.scalar(select(func.count()).select_from(InputRequestRecord).where(
                 InputRequestRecord.run_id == run.id, InputRequestRecord.responded_at.is_not(None)))
-            stream_key = str(uuid5(run.id, f'input-segment:{answered}')) if answered else str(run.id)
+            prior_interims = _sent_interim_count(db, run.id, previous_streamed)
+            if prior_interims:
+                stream_key = str(uuid5(run.id, f'input-segment:{answered}:interim:{prior_interims}'))
+            elif answered:
+                stream_key = str(uuid5(run.id, f'input-segment:{answered}'))
+            else:
+                stream_key = str(run.id)
             replies.append(Reply(delivery.run_id, channel.id, channel.kind, delivery.recipient,
-                                 (_open(channel.id, delivery.reply_context[7:]) if delivery.reply_context and delivery.reply_context.startswith('sealed:')
-                                  else delivery.reply_context), text, message_sequence, run.status, remote_message_id, stream_key))
+                                 _open_reply_context(channel.id, delivery.reply_context), text, message_sequence,
+                                 run.status, remote_message_id, stream_key, interim, finish))
     return replies
 
 
+def active_typing_targets(db: Session, *, limit: int = 20) -> list[TypingTarget]:
+    """Return authorized in-flight IM deliveries whose transport supports native typing indicators."""
+    rows = db.execute(select(ChannelDeliveryRecord, RunRecord, AgentChannelRecord)
+                      .join(RunRecord, RunRecord.id == ChannelDeliveryRecord.run_id)
+                      .join(AgentChannelRecord, AgentChannelRecord.id == ChannelDeliveryRecord.channel_id)
+                      .where(RunRecord.status.in_(('queued', 'running')),
+                             ChannelDeliveryRecord.status.in_(('pending', 'sent')),
+                             AgentChannelRecord.kind.in_(TYPING_KINDS))
+                      .order_by(ChannelDeliveryRecord.updated_at).limit(limit)).all()
+    targets: list[TypingTarget] = []
+    for delivery, run, channel in rows:
+        if not delivery_authorized(db, run, channel, delivery.recipient):
+            continue
+        targets.append(TypingTarget(delivery.run_id, channel.id, channel.kind, delivery.recipient,
+                                    _open_reply_context(channel.id, delivery.reply_context)))
+    return targets
+
+
 def mark_delivery(db: Session, run_id: UUID, *, sent: bool, error: str = '', retry: bool = False,
-                  max_attempts: int = 3, remote_message_id: str | None = None) -> None:
-    """Record a send. Only an explicit retryable failure (``retry``) is tried again, up to ``max_attempts``."""
+                  max_attempts: int = 3, remote_message_id: str | None = None,
+                  interim: bool = False, clear_remote: bool = False) -> None:
+    """Record a send. Only an explicit retryable failure (``retry``) is tried again, up to ``max_attempts``.
+
+    Interim / running progress updates never poison the delivery row on failure so the final reply is still sent.
+    """
     row = db.get(ChannelDeliveryRecord, run_id)
     if row is None:
         return
-    row.attempts += 1
     row.updated_at = utc_now()
     row.lease_until = None
     if sent:
-        row.status, row.last_error = 'sent', None
-        if remote_message_id:
+        row.status, row.last_error, row.attempts = 'sent', None, 0
+        if clear_remote:
+            row.remote_message_id = None
+        elif remote_message_id:
             row.remote_message_id = remote_message_id
-    elif error in ('platform_result_unknown', 'TimeoutError', 'ConnectionError'):
+        return
+    if interim or row.last_notified_status == 'running':
+        row.status, row.last_error, row.attempts = 'sent', error[:300] or None, 0
+        if clear_remote:
+            row.remote_message_id = None
+        return
+    row.attempts += 1
+    if error in ('platform_result_unknown', 'TimeoutError', 'ConnectionError'):
         row.status, row.last_error = 'unknown', 'platform_result_unknown'
     elif retry and row.attempts < max_attempts:
         row.status, row.last_error = 'pending', error[:300]
