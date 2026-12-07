@@ -152,7 +152,9 @@ def skills_tools():
         'assigned automatically; do not pass `version`). The user is asked to confirm every time. Only the user sees a '
         'private skill; earlier versions are kept and can be restored with rollback_skill. Refused when the scan finds '
         'something dangerous or when the draft\'s base changed since it was started.',
-        {'type': 'object', 'properties': {'name': _NAME}, 'required': ['name'], 'additionalProperties': False},
+        {'type': 'object',
+         'properties': {'name': {**_NAME, 'description': 'Exact name of the skill draft to save (e.g. "my-skill")'}},
+         'required': ['name'], 'additionalProperties': False},
         side_effects=True, risk='destructive', requires_approval=True), save, lambda r: r.data)
 
     async def rollback(arguments, context):

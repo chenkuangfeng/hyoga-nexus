@@ -144,7 +144,19 @@ def test_unexpected_manage_skill_exception_is_logged(caplog, run, monkeypatch):
 
 def test_save_skill_rejects_extra_version_field_with_allowed_fields_hint():
     from nexus_tools.arguments import describe_errors
-    definition = builtins().get('save_skill', 'v1').definition
+    from nexus_tools.gateway import prepare_arguments
+    tool = builtins().get('save_skill', 'v1')
+    definition = tool.definition
     assert 'do not pass `version`' in definition.description
     problem = describe_errors(definition.parameters, {'name': 'my-notes', 'version': 1})
     assert '不允许的字段 version' in problem and '仅允许：name' in problem
+
+    # Common aliases for the skill identifier normalize cleanly before validation and approval.
+    for alias in ('skill_name', 'draft_name', 'skill'):
+        parsed, invalid = prepare_arguments(tool, f'{{"{alias}": "my-notes"}}')
+        assert invalid is None and parsed == {'name': 'my-notes'}
+
+    # Empty arguments still fail safely, now including the field description so the model can recover.
+    parsed, invalid = prepare_arguments(tool, '{}')
+    assert parsed is None and invalid is not None and invalid.error_code == 'tool_arguments_invalid'
+    assert '缺少必填字段 name（Exact name of the skill draft to save' in invalid.data

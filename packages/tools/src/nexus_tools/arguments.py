@@ -27,9 +27,18 @@ from jsonschema import Draft202012Validator
 #: Bounds of the error text returned to the model.
 MAX_ERRORS = 5
 MAX_ERROR_CHARS = 1000
+_SKILL_NAME_ALIASES = {'skill_name': 'name', 'draft_name': 'name', 'skill': 'name'}
 LEGACY_ARGUMENT_ALIASES = {
     # GenericAgent's checkpoint contract uses `key_info`; older Nexus calls used `content`.
     'save_checkpoint': {'content': 'key_info'},
+    # Models invoking skill tools (often via `tool_call(name=..., arguments=...)`) frequently
+    # spell the inner skill identifier as `skill_name`, `draft_name`, or `skill`.
+    'save_skill': _SKILL_NAME_ALIASES,
+    'manage_skill': _SKILL_NAME_ALIASES,
+    'rollback_skill': _SKILL_NAME_ALIASES,
+    'load_skill': _SKILL_NAME_ALIASES,
+    'read_skill_file': _SKILL_NAME_ALIASES,
+    'run_skill': _SKILL_NAME_ALIASES,
 }
 
 
@@ -347,7 +356,13 @@ def _reason(error) -> str:
     validator, expected = error.validator, error.validator_value
     if validator == 'required':
         missing = [name for name in expected if isinstance(error.instance, dict) and name not in error.instance]
-        return '缺少必填字段 ' + '、'.join(missing)
+        props = error.schema.get('properties', {}) if isinstance(error.schema, dict) else {}
+        parts = []
+        for name in missing:
+            prop = props.get(name) if isinstance(props, dict) else None
+            desc = prop.get('description', '') if isinstance(prop, dict) else ''
+            parts.append(f'{name}（{desc[:120]}）' if isinstance(desc, str) and desc else name)
+        return '缺少必填字段 ' + '、'.join(parts)
     if validator == 'type':
         return f'类型应为 {expected}'
     if validator == 'enum':
