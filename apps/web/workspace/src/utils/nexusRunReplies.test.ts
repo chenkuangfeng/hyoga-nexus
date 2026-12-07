@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { RunEvent } from '@nexus-web/core/api/native-run-types'
 import { foldProgressIntoThinking } from './agentTimelinePresentation'
 import { toAgentEventStream } from './nexusAgentEvents'
-import { collectRunProcess, finalAnswerSealed, partitionRunReplies, presentReplyAnswer, runPreview, shouldHideLiveActivity } from './nexusRunReplies'
+import { collectRunProcess, finalAnswerSealed, formatRunDuration, partitionRunReplies, presentReplyAnswer, runPreview, shouldHideLiveActivity } from './nexusRunReplies'
 
 function events(rows: [string, Record<string, unknown>][]): RunEvent[] {
   return rows.map(([event_type, payload], index) => ({
@@ -189,4 +189,13 @@ test('failed tool calls stay inside steps timeline instead of surfacing in alert
   assert.equal(overview.toolCalls, 2)
   assert.equal(overview.steps.filter(step => step.type === 'tool_call').length, 2)
   assert.equal(overview.steps.some(step => step.type === 'tool_call' && step.success === false), true)
+})
+
+test('formatRunDuration formats seconds and minute-second pairs per locale', () => {
+  assert.equal(formatRunDuration(300, 'zh-CN'), '1 秒')
+  assert.equal(formatRunDuration(12_400, 'zh-CN'), '12 秒')
+  assert.equal(formatRunDuration(60_000, 'zh-CN'), '1 分')
+  assert.equal(formatRunDuration(125_000, 'zh-CN'), '2 分 5 秒')
+  assert.equal(formatRunDuration(12_400, 'en-US'), '12s')
+  assert.equal(formatRunDuration(125_000, 'en-US'), '2m 5s')
 })

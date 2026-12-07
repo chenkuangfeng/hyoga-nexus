@@ -140,3 +140,18 @@ export function runPreview(steps: readonly ProcessStep[], showTools: boolean) {
     text: latest ? (latest.progressText ?? '') : frontier?.type === 'thinking' ? frontier.content : '',
   }
 }
+
+/** Format Run elapsed duration for the summary row (e.g. `12 秒` / `1 分 5 秒` or `12s` / `1m 5s`). */
+export function formatRunDuration(ms: number, locale = 'zh-CN'): string {
+  const totalSeconds = Math.max(1, Math.round(ms / 1000))
+  const isZh = locale.toLowerCase().startsWith('zh')
+  if (totalSeconds < 60) {
+    return isZh ? `${totalSeconds} 秒` : `${totalSeconds}s`
+  }
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  if (isZh) {
+    return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分`
+  }
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
+}

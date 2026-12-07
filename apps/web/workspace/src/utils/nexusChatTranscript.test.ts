@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import type { ConversationMessage, RunEvent } from '@nexus-web/core/api/native-run-types'
-import { buildChatRows, runsNeedingEvents, statusFromEvents, transcriptMarkdown } from './nexusChatTranscript.ts'
+import { buildChatRows, runsNeedingEvents, runTimingFromEvents, statusFromEvents, transcriptMarkdown } from './nexusChatTranscript.ts'
 
 let seq = 0
 function msg(role: string, content: string, runId: string | null): ConversationMessage {
@@ -200,4 +200,24 @@ test('只有常驻记忆事件时不生成助手占位', () => {
   const events = [ev('r1', 'memory.used', { entries: [{ id: 'memory1', title: '回复偏好', kind: 'preference' }] })]
   const rows = buildChatRows([], new Map(), ['你好'], { id: 'r1', status: 'running', events })
   assert.deepEqual(rows.map(row => row.role), ['user'])
+})
+
+test('runTimingFromEvents derives start timestamp and elapsed duration onto assistant row', () => {
+  const timed = [
+    { ...ev('r1', 'run.queued', {}, 1), occurred_at: '2026-12-07T10:00:00Z' },
+    { ...ev('r1', 'run.started', {}, 2), occurred_at: '2026-12-07T10:00:01Z' },
+    { ...ev('r1', 'message.completed', { turn: 1, text: 'done' }, 3), occurred_at: '2026-12-07T10:00:13Z' },
+    { ...ev('r1', 'run.completed', {}, 4), occurred_at: '2026-12-07T10:00:14Z' },
+  ]
+  assert.deepEqual(runTimingFromEvents(timed), {
+    startedAtMs: Date.parse('2026-12-07T10:00:01Z'),
+    durationMs: 13_000,
+  })
+  const rows = buildChatRows([msg('user', 'hi', 'r1'), msg('assistant', 'done', 'r1')], new Map([['r1', timed]]))
+  const assistant = rows[1]
+  assert.equal(assistant.role, 'assistant')
+  if (assistant.role === 'assistant') {
+    assert.equal(assistant.started_at_ms, Date.parse('2026-12-07T10:00:01Z'))
+    assert.equal(assistant.duration_ms, 13_000)
+  }
 })

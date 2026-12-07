@@ -48,6 +48,10 @@ export interface ChatAssistantRow {
   used_memories: UsedMemoryRef[]
   /** Knowledge sources cited by the answer (openspec 2026-11-06-knowledge-base K1.8). */
   citations: KnowledgeCitation[]
+  /** Run start timestamp (ms) derived from Run events, used for live elapsed display. */
+  started_at_ms?: number
+  /** Run elapsed duration (ms) derived from Run events. */
+  duration_ms?: number
 }
 
 export type ChatRow = ChatUserRow | ChatAssistantRow
@@ -71,10 +75,40 @@ export function statusFromEvents(events: readonly RunEvent[]): string {
   return 'completed'
 }
 
+/** Derive Run start timestamp and elapsed duration (ms) from persisted or live Run events. */
+export function runTimingFromEvents(events: readonly RunEvent[]): { startedAtMs?: number; durationMs?: number } {
+  let startedAtMs: number | undefined
+  let queuedAtMs: number | undefined
+  let firstTimedMs: number | undefined
+  let terminalAtMs: number | undefined
+  let lastTimedMs: number | undefined
+
+  for (const event of events) {
+    const ms = Date.parse(event.occurred_at)
+    if (!Number.isFinite(ms)) continue
+    if (firstTimedMs === undefined) firstTimedMs = ms
+    lastTimedMs = ms
+    if (event.event_type === 'run.started' && startedAtMs === undefined) {
+      startedAtMs = ms
+    } else if (event.event_type === 'run.queued' && queuedAtMs === undefined) {
+      queuedAtMs = ms
+    } else if (event.event_type.startsWith('run.') && TERMINAL_RUN_STATUSES.has(event.event_type.slice(4))) {
+      terminalAtMs = ms
+    }
+  }
+
+  const start = startedAtMs ?? queuedAtMs ?? firstTimedMs
+  if (start === undefined) return {}
+  const end = terminalAtMs ?? lastTimedMs
+  const durationMs = end !== undefined && end >= start ? end - start : undefined
+  return { startedAtMs: start, durationMs }
+}
+
 function assistantRow(runId: string | null, key: string, content: string, createdAt: string,
   events: readonly RunEvent[] | undefined, status: string, live: boolean, options?: AgentEventStreamOptions,
   citations: KnowledgeCitation[] = [], persistedMessageId = ''): ChatAssistantRow {
   const stream = events ? toAgentEventStream(events, status, options) : []
+  const timing = events ? runTimingFromEvents(events) : {}
   return {
     role: 'assistant',
     id: key,
@@ -90,6 +124,8 @@ function assistantRow(runId: string | null, key: string, content: string, create
     run_status: status,
     used_memories: events ? usedMemoriesFromEvents(events) : [],
     citations,
+    ...(timing.startedAtMs !== undefined ? { started_at_ms: timing.startedAtMs } : {}),
+    ...(timing.durationMs !== undefined ? { duration_ms: timing.durationMs } : {}),
   }
 }
 

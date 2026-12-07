@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ChatTimelineIcon from '@/components/ChatTimelineIcon.vue'
 import type { ChatAssistantRow } from '@/utils/nexusChatTranscript'
 import type { AgentStreamAnswer, AgentStreamEvent } from '@/utils/nexusAgentEvents'
-import { collectRunProcess, partitionRunReplies, presentReplyAnswer } from '@/utils/nexusRunReplies'
+import { collectRunProcess, formatRunDuration, partitionRunReplies, presentReplyAnswer } from '@/utils/nexusRunReplies'
 import { useChatDisplayStore } from '@/stores/chatDisplay'
 import AgentStreamDisplay from './AgentStreamDisplay.vue'
 import BotMessage from './botmsg.vue'
@@ -18,11 +18,46 @@ const props = defineProps<{
   compact: boolean
 }>()
 const emit = defineEmits<{ fork: [id: string]; rewind: [id: string]; scrollBottom: [] }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const display = useChatDisplayStore()
 
 /** Entire Run's aggregated process steps stay collapsed under the heading by default. */
 const stepsExpanded = ref(false)
+const nowMs = ref(Date.now())
+let elapsedTimer: ReturnType<typeof setInterval> | null = null
+
+const isActivelyRunning = computed(() => (
+  !props.row.is_completed
+  && props.row.started_at_ms !== undefined
+  && props.row.run_status !== 'waiting_input'
+  && props.row.run_status !== 'waiting_approval'
+))
+
+function stopElapsedTimer() {
+  if (elapsedTimer !== null) {
+    clearInterval(elapsedTimer)
+    elapsedTimer = null
+  }
+}
+
+watch(isActivelyRunning, active => {
+  stopElapsedTimer()
+  if (!active) return
+  nowMs.value = Date.now()
+  elapsedTimer = setInterval(() => {
+    nowMs.value = Date.now()
+  }, 1000)
+}, { immediate: true })
+
+onBeforeUnmount(stopElapsedTimer)
+
+const elapsedMs = computed<number | undefined>(() => {
+  if (isActivelyRunning.value && props.row.started_at_ms !== undefined) {
+    const liveElapsed = Math.max(0, nowMs.value - props.row.started_at_ms)
+    return Math.max(props.row.duration_ms ?? 0, liveElapsed)
+  }
+  return props.row.duration_ms
+})
 const sections = computed(() => partitionRunReplies(props.row.agentEventStream, props.row.is_completed))
 const overview = computed(() => collectRunProcess(sections.value))
 const canExpandSteps = computed(() => overview.value.steps.length > 0 && display.preferences.mode !== 'off')
@@ -58,6 +93,9 @@ const stepsSummaryTokens = computed(() => {
   if (toolCalls > 0) parts.push(t('agent.toolCalls', { tools: toolCalls }))
   if (parts.length === 0 && steps.length > 0) {
     parts.push(t('agent.stepsCompleted', { steps: steps.length }))
+  }
+  if (elapsedMs.value !== undefined && (props.row.is_completed || elapsedMs.value >= 1000)) {
+    parts.push(t('agent.durationSuffix', { duration: formatRunDuration(elapsedMs.value, locale.value) }))
   }
   return parseStrongTokens(parts.join(t('agent.stepSummarySeparator')))
 })

@@ -7417,7 +7417,7 @@ export default {
     earlierSteps: '已完成 {count} 个步骤',
     viewReasoning: '查看思路',
     toolCalls: '调用 <strong>{tools}</strong> 次工具',
-    durationSuffix: '耗时 <strong>{duration}</strong>',
+    durationSuffix: '用时 <strong>{duration}</strong>',
     stepSummarySeparator: ' · ',
     contextCompacted: '压缩上下文',
     contextCompactedSummary: '{before} → {after} tokens',
