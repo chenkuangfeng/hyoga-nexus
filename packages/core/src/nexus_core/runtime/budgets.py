@@ -17,7 +17,7 @@ class ExecutionBudget:
     max_output_tokens: int = 2048
     max_seconds: float = 600
     model_timeout_seconds: float = 60
-    max_errors: ClassVar[int] = 4
+    max_errors: ClassVar[int] = 10
     # Shared model input/output context window in tokens resolved from the model profile.
     max_context_tokens: int = 200000
     # Percentage of the planned input window that triggers Native compaction.

@@ -51,12 +51,19 @@ def test_round_failure_is_persisted_in_api_and_terminal_event(database):
 
 def test_cumulative_tool_errors_explain_actual_limit(database):
     _, _, _, run, _ = stack(database, ['echo'], budgets={'max_tokens': 0})
-    async def bad(args, context):
+    async def flaky(args, context):
+        if args['text'].startswith('ok-'):
+            return ToolResult('ok')
         return ToolResult('private provider body', error_code='tool_timeout')
-    run_once(database, 'worker', model_factory=lambda _: FakeModel([[call('echo', '{"text":"x"}') ] for _ in range(4)]),
-             registry_factory=lambda _: registry(bad))
+    # Intersperse successes so per-tool consecutive failure guard (5) does not fire before cumulative max_errors (10).
+    turns = [
+        [call('echo', f'{{"text":"fail-{i}"}}') for i in range(4)] + [call('echo', '{"text":"ok-1"}')],
+        [call('echo', f'{{"text":"fail-{i}"}}') for i in range(4, 8)] + [call('echo', '{"text":"ok-2"}')],
+        [call('echo', f'{{"text":"fail-{i}"}}') for i in range(8, 10)],
+    ]
+    run_once(database, 'worker', model_factory=lambda _: FakeModel(turns), registry_factory=lambda _: registry(flaky))
     row = run_row(database, run.id)
-    assert row.error_details == {'reason': 'max_errors', 'used': 4, 'limit': 4}
+    assert row.error_details == {'reason': 'max_errors', 'used': 10, 'limit': 10}
     assert '累计工具错误数' in row.error_message
     assert 'private provider body' not in row.error_message
 
