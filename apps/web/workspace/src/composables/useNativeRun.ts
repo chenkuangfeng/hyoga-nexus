@@ -25,10 +25,12 @@ import {
 } from '@nexus-web/core/api/native-runs'
 import {
   appendEvent,
+  applyTerminalEvent,
   dropEphemeral,
   changesRunView,
   emptyRunState,
   isActive,
+  isTerminal,
   needsInput,
   withRun,
   type RunState,
@@ -87,6 +89,8 @@ export function useNativeRun(getTenantId: () => string | null) {
     const request = ++runRefresh
     const run = await getRun(tenantId, runId)
     if (isCurrent(tenantId, runId, expected) && request === runRefresh) {
+      // Never let a stale in-flight GET regress a Run that already received its terminal event.
+      if (isTerminal(state.value.run) && !isTerminal(run)) return
       applyRun(run)
       streamError.value = null
     }
@@ -101,7 +105,7 @@ export function useNativeRun(getTenantId: () => string | null) {
   function handleEvent(tenantId: string, runId: string, expected: number, event: Parameters<typeof appendEvent>[1]) {
     if (!isCurrent(tenantId, runId, expected) || event.run_id !== runId) return
     streamError.value = null
-    state.value = appendEvent(state.value, event)
+    state.value = applyTerminalEvent(appendEvent(state.value, event), event)
     if (event.event_type === 'input.requested') {
       refreshPendingInput(tenantId, runId, expected).catch(() => { /* retain the current question */ })
     }

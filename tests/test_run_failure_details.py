@@ -68,6 +68,48 @@ def test_cumulative_tool_errors_explain_actual_limit(database):
     assert 'private provider body' not in row.error_message
 
 
+def test_followup_message_continues_cleanly_after_max_errors_stop(database):
+    from nexus_platform.persistence.models import SessionAdmissionRecord
+    from nexus_platform.runs.service import create_run
+
+    principal, tenant, session, run1, _ = stack(database, ['echo'], budgets={'max_tokens': 0})
+
+    async def flaky(args, context):
+        if args['text'].startswith('ok-'):
+            return ToolResult('ok')
+        return ToolResult('err', error_code='tool_timeout')
+
+    turns1 = [
+        [call('echo', f'{{"text":"fail-{i}"}}') for i in range(4)] + [call('echo', '{"text":"ok-1"}')],
+        [call('echo', f'{{"text":"fail-{i}"}}') for i in range(4, 8)] + [call('echo', '{"text":"ok-2"}')],
+        [call('echo', '{"text":"fail-8"}'), call('echo', '{"text":"fail-9"}'), call('echo', '{"text":"unrun"}')],
+    ]
+    run_once(database, 'worker', model_factory=lambda _: FakeModel(turns1), registry_factory=lambda _: registry(flaky))
+    first = run_row(database, run1.id)
+    assert first.status == 'failed' and first.error_details == {'reason': 'max_errors', 'used': 10, 'limit': 10}
+    with database() as db:
+        admission = db.scalar(select(SessionAdmissionRecord).where(SessionAdmissionRecord.run_id == run1.id))
+        assert admission is None or admission.status == 'terminal'
+    with database() as db:
+        run2, _ = create_run(db, principal, tenant.id, session.id, message='继续处理', idempotency_key='after-max-errors')
+
+    seen = []
+
+    class RecordingModel(FakeModel):
+        async def stream(self, request):
+            seen.append(request)
+            async for chunk in super().stream(request):
+                yield chunk
+
+    run_once(database, 'worker',
+             model_factory=lambda _: RecordingModel([[ModelChunk('text', text='好的，已继续处理。')]]),
+             registry_factory=lambda _: registry(flaky))
+    second = run_row(database, run2.id)
+    assert second.status == 'completed' and second.error_code is None
+    assert seen and any(m.role == 'tool' and m.content.startswith('Not executed:') for m in seen[0].messages)
+    assert not any('interrupted: outcome unknown' in m.content for m in seen[0].messages)
+
+
 def test_active_time_exhaustion_is_not_reported_as_model_timeout(database):
     _, _, _, run, _ = stack(database, budgets={'max_seconds': 1, 'max_tokens': 0})
     async def hanging():

@@ -34,5 +34,8 @@ async def resume_tools(state, gateway, token, definitions, hook, turn, append, *
         if result.continuation:
             await append(ModelMessage('user', result.continuation))
         if progress.errors >= budget.max_errors:
+            for call in pending[index + 1:]:
+                await append(ModelMessage('tool', 'Not executed: run stopped after reaching the tool error limit.', tool_call_id=call.id))
+            state['pending_calls'] = []
             raise budget_fault('max_errors', progress.errors, budget.max_errors)
     return None

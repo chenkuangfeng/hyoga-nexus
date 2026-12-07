@@ -84,9 +84,13 @@ class ToolDispatcher:
                 decision = guard.observe(call.name, call.arguments, result.data, failed=bool(result.error_code),
                                          side_effects=side_effects.get(call.name, True))
                 if decision.stop:
+                    for deferred in calls[index + 1:]:
+                        await append(ModelMessage('tool', 'Not executed: run stopped after repeated or failing tool calls.', tool_call_id=deferred.id))
                     raise RuntimeFault(decision.stop, details=decision.details)
                 if decision.notice:
                     continuations.append(decision.notice)
             if progress.errors >= budget.max_errors:
+                for deferred in calls[index + 1:]:
+                    await append(ModelMessage('tool', 'Not executed: run stopped after reaching the tool error limit.', tool_call_id=deferred.id))
                 raise budget_fault('max_errors', progress.errors, budget.max_errors)
         return DispatchResult(terminal=False, continuations=continuations)

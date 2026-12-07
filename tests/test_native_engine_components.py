@@ -223,8 +223,19 @@ def test_complete_disposition_maps_by_error_code_regardless_of_exit_status():
 def test_error_budget_exhaustion_stops_the_run_explicitly():
     calls = (ToolCall('a', 'echo', '{}'), ToolCall('b', 'echo', '{}'))
     results = {'a': ToolResult('bad', error_code='tool_failed'), 'b': ToolResult('ok')}
+    gateway = _Gateway(results)
+    dispatcher = ToolDispatcher(gateway, parallel=False)
+    messages: list[ModelMessage] = []
+    async def append(message):
+        messages.append(message)
     with pytest.raises(RuntimeFault, match='budget_exhausted'):
-        _dispatch(calls, results, max_errors=1)
+        asyncio.run(dispatcher.dispatch(
+            calls, _defs('echo'), CancellationToken(), _noop_hook, 1,
+            append=append, state={}, progress=RuntimeProgress(),
+            budget=internal_budget(max_errors=1), working=_Working()))
+    assert [m.tool_call_id for m in messages] == ['a', 'b']
+    assert messages[1].content.startswith('Not executed:')
+    assert gateway.seen == ['echo']
 
 
 # ---------- 3.6 context assembler ----------

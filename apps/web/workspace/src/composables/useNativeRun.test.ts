@@ -143,3 +143,54 @@ test('answerInput throws instead of silently returning when no input request is 
   await assert.rejects(() => composable.answerInput('A shares'), /Input request is no longer pending/)
   composable.dispose()
 })
+
+test('terminal run.failed event unlocks immediately and allows starting a follow-up Run', async () => {
+  let activeStreamResolve: (() => void) | null = null
+  const submitted: string[] = []
+  let runCounter = 0
+
+  const useNativeRun = loadComposable({
+    submitRun: async (_t: string, _s: string, message: string) => {
+      submitted.push(message)
+      runCounter += 1
+      return makeRun({ id: `run-${runCounter}`, status: 'running' })
+    },
+    getRun: async (_t: string, runId: string) => {
+      if (runId === 'run-1') throw new Error('temporary refresh failure')
+      return makeRun({ id: runId, status: 'completed' })
+    },
+    streamRunEvents: async (_t: string, runId: string, opts: { onEvent: (event: RunEvent) => void }) => {
+      if (runId === 'run-1') {
+        opts.onEvent({
+          ...makeEvent(2, 'run.failed', {
+            status: 'failed',
+            error_code: 'budget_exhausted',
+            error_details: { reason: 'max_errors', used: 10, limit: 10 },
+          }),
+          run_id: 'run-1',
+        })
+        await new Promise<void>(resolve => { activeStreamResolve = resolve })
+        return
+      }
+      opts.onEvent({ ...makeEvent(1, 'run.completed', { status: 'completed' }), run_id: runId })
+    },
+  })
+
+  const composable = useNativeRun(() => 'tenant-1')
+  await composable.send('session-1', 'first try')
+  // Even before the SSE response closes or GET /runs succeeds, the failed event marks the Run terminal.
+  assert.equal(composable.state.value.run?.status, 'failed')
+  assert.equal(composable.state.value.run?.error_code, 'budget_exhausted')
+  assert.equal(nativeRunState.isActive(composable.state.value.run), false)
+
+  await composable.send('session-1', 'continue')
+  activeStreamResolve?.()
+  const deadline = Date.now() + 2000
+  while (Date.now() < deadline && composable.state.value.run?.status !== 'completed') {
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  assert.deepEqual(submitted, ['first try', 'continue'])
+  assert.equal(composable.state.value.run?.id, 'run-2')
+  assert.equal(composable.state.value.run?.status, 'completed')
+  composable.dispose()
+})

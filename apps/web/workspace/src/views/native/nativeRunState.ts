@@ -5,7 +5,7 @@
  * The server is the source of truth. Events are an append-only log, the Run view carries the status
  * and `attention_required`, and this module only derives what to display from them.
  */
-import { TERMINAL_RUN_STATUSES, type RunEvent, type RunView } from '@nexus-web/core/api/native-run-types'
+import { isRunFailureDetails, TERMINAL_RUN_STATUSES, type RunEvent, type RunStatus, type RunView } from '@nexus-web/core/api/native-run-types'
 
 export interface RunState {
   run: RunView | null
@@ -54,6 +54,32 @@ export function dropEphemeral(state: RunState): RunState {
 
 export function withRun(state: RunState, run: RunView): RunState {
   return { ...state, run }
+}
+
+/**
+ * Project a terminal `run.<status>` event onto the current Run view immediately so the composer
+ * unlocks as soon as the Run stops, even before the follow-up `GET /runs/{id}` reconciliation returns.
+ */
+export function applyTerminalEvent(state: RunState, event: RunEvent): RunState {
+  const current = state.run
+  if (!current || event.run_id !== current.id || !event.event_type.startsWith('run.')) return state
+  const status = event.event_type.slice(4)
+  if (!TERMINAL_RUN_STATUSES.has(status)) return state
+  const payload = event.payload
+  const errorCode = typeof payload.error_code === 'string' ? payload.error_code : current.error_code
+  const errorMessage = typeof payload.error_message === 'string' ? payload.error_message : current.error_message
+  const errorDetails = isRunFailureDetails(payload.error_details) ? payload.error_details : current.error_details
+  return {
+    ...state,
+    run: {
+      ...current,
+      status: status as RunStatus,
+      error_code: errorCode,
+      error_message: errorMessage,
+      error_details: errorDetails,
+      attention_required: false,
+    },
+  }
 }
 
 /** Streamed model text grouped by turn. Each turn's deltas are joined in sequence order. */
