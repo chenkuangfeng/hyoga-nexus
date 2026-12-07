@@ -808,6 +808,12 @@ watch(() => run.value?.status, (status, previous) => {
   }
 })
 
+// Fetch pending approval arguments as soon as `approval.requested` arrives over SSE,
+// without waiting for the follow-up Run status refresh to reach `waiting_approval`.
+watch(() => native.state.value.events.at(-1)?.event_type, (eventType) => {
+  if (eventType === 'approval.requested') void loadApprovals()
+})
+
 watch(activeSessionId, (id) => {
   // A session just created from the welcome state already has its Run streaming.
   if (id && String(id) === createdSessionId) return

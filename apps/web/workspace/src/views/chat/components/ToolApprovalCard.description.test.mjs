@@ -101,3 +101,60 @@ test('delegated approval keeps task separate from description and shows actual a
   assert.match(result.argumentSummary.value, /period=2.*limit=3/)
   assert.doesNotMatch(result.descriptionParts.value.head, /^hotlist:/)
 })
+
+test('async approval args sync into editor and unedited approvals never overwrite server arguments with {}', async () => {
+  const { reactive, ref, computed, watch, nextTick } = await import('vue')
+  const { default: ts } = await import('typescript')
+  const formatStart = source.indexOf('function formatJson(')
+  const formatEnd = source.indexOf('const allowInSession =')
+  const submitStart = source.indexOf('const submit = async')
+  const submitEnd = source.indexOf('const { resumed } = await')
+  const snippet = [
+    source.slice(formatStart, formatEnd),
+    'const open = computed(() => true)',
+    'const submitting = ref(false)',
+    'const allowForSession = () => undefined',
+    'const argsDirty = computed(() => argsText.value.trim() !== initialArgs.value.trim())',
+    source.slice(source.indexOf('watch(\n  () => [props.pendingId'), source.indexOf('// Without a dock')),
+    source.slice(submitStart, submitEnd) + '} finally { submitting.value = false }\n}',
+    'Object.assign(exports, { initialArgs, argsText, argsDirty, submit })',
+  ].join('\n')
+  const js = ts.transpileModule(snippet, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const props = reactive({ pendingId: 'appr-1', argsJson: '' })
+  const calls = []
+  const exports = {}
+  runInNewContext(js, {
+    exports,
+    props,
+    ref,
+    computed,
+    watch,
+    nexusActions: {
+      resolveApproval: async (...args) => { calls.push(args) },
+    },
+    markPromptSubmitted: () => {},
+    MessagePlugin: { success: () => {}, error: () => {} },
+    t: k => k,
+  })
+
+  // 1) Approving before async args arrive must send `undefined`, not `{}`.
+  await exports.submit('approve')
+  assert.deepEqual(calls.at(-1), ['appr-1', 'approve', undefined, false])
+
+  // 2) Once async args arrive, editor refreshes cleanly while staying non-dirty.
+  props.argsJson = '{"name":"my-skill"}'
+  await nextTick()
+  assert.equal(JSON.parse(exports.argsText.value).name, 'my-skill')
+  assert.equal(exports.argsDirty.value, false)
+  await exports.submit('approve')
+  assert.deepEqual(calls.at(-1), ['appr-1', 'approve', undefined, false])
+
+  // 3) Only when the user actually edits the JSON should modified args be sent.
+  exports.argsText.value = '{"name":"renamed-skill"}'
+  await nextTick()
+  assert.equal(exports.argsDirty.value, true)
+  await exports.submit('approve')
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), ['appr-1', 'approve', { name: 'renamed-skill' }, false])
+})

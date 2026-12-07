@@ -160,8 +160,8 @@ function formatJson(raw: string): string {
   }
 }
 
-const initialArgs = formatJson(props.argsJson || '{}')
-const argsText = ref(initialArgs)
+const initialArgs = ref(formatJson(props.argsJson || '{}'))
+const argsText = ref(initialArgs.value)
 const argsExpanded = ref(false)
 const allowInSession = ref(false)
 const GRANT_LAPSE_REASONS = ['changed', 'expired', 'idle']
@@ -179,6 +179,19 @@ const submission = computed(() => promptSubmission(props.pendingId))
 const open = computed(() => !props.resolved && !submission.value)
 // A handled approval returns to a compact timeline row, including local submits.
 watch([open, () => props.pendingId], () => { argsExpanded.value = false })
+// Approval arguments arrive asynchronously after `approval.requested`; sync them into the editor
+// until the user actually edits the JSON, and reset cleanly when switching to a different prompt.
+watch(
+  () => [props.pendingId, props.argsJson] as const,
+  ([id, raw], previous) => {
+    const next = formatJson(raw || '{}')
+    const switched = !previous || id !== previous[0]
+    if (switched || !argsDirty.value) {
+      initialArgs.value = next
+      argsText.value = next
+    }
+  },
+)
 // Without a dock (a view that does not provide one) the row stays answerable.
 const interactive = computed(() => open.value && (props.variant === 'dock' || !dock))
 const awaitingInDock = computed(() => open.value && props.variant !== 'dock' && Boolean(dock?.isDocked(props.pendingId)))
@@ -337,7 +350,7 @@ function approvalFieldValue(label: string, value: string) {
   return value
 }
 
-const argsDirty = computed(() => argsText.value.trim() !== initialArgs.trim())
+const argsDirty = computed(() => argsText.value.trim() !== initialArgs.value.trim())
 
 const headerIcon = computed(() => {
   if (!props.resolved) return 'secured'
@@ -383,7 +396,7 @@ const submit = async (decision: 'approve' | 'reject') => {
   submitting.value = true
   try {
     let modified: Record<string, unknown> | undefined
-    if (decision === 'approve') {
+    if (decision === 'approve' && argsDirty.value) {
       try {
         modified = JSON.parse(argsText.value || '{}') as Record<string, unknown>
       } catch {
