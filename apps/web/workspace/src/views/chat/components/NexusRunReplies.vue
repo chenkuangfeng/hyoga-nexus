@@ -115,11 +115,14 @@ function replySession(answer: AgentStreamAnswer, isFinal: boolean): ChatAssistan
 
     <div v-if="overview.interimReplies.length" class="run-interim-list" data-testid="chat-run-interim">
       <div v-for="section in overview.interimReplies" :key="section.answer.id" class="run-interim-item">
-        <BotMessage
-          :content="section.answer.content" :session="replySession(section.answer, false)"
-          :session-id="sessionId" :user-query="userQuery" :is-first-enter="firstEnter" :embedded-mode="compact"
-          :can-fork="false" :can-rewind="false"
-          trajectory-memory pause-run-activity @scroll-bottom="emit('scrollBottom')" />
+        <span class="run-interim-marker" aria-hidden="true">›</span>
+        <div class="run-interim-body">
+          <BotMessage
+            :content="section.answer.content" :session="replySession(section.answer, false)"
+            :session-id="sessionId" :user-query="userQuery" :is-first-enter="firstEnter" :embedded-mode="compact"
+            :can-fork="false" :can-rewind="false"
+            trajectory-memory pause-run-activity @scroll-bottom="emit('scrollBottom')" />
+        </div>
       </div>
     </div>
 
@@ -234,26 +237,34 @@ function replySession(answer: AgentStreamAnswer, isFinal: boolean): ChatAssistan
   min-width: 0;
 }
 
-/* Interim replies share the exact markdown typography and left alignment of the
-   final answer, distinguished gently by a soft surface and secondary foreground. */
+/* Interim replies stay frameless with the exact typography of the final answer,
+   distinguished only by a muted leading › marker and secondary text color. */
 .run-interim-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 14px;
-  border: 1px solid color-mix(in srgb, var(--td-component-stroke) 65%, transparent);
-  border-radius: var(--app-radius-md);
-  background: color-mix(in srgb, var(--td-bg-color-secondarycontainer) 55%, transparent);
+  gap: 6px;
   min-width: 0;
 }
 
 .run-interim-list .run-interim-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   min-width: 0;
+}
 
-  & + .run-interim-item {
-    padding-top: 8px;
-    border-top: 1px solid color-mix(in srgb, var(--td-component-stroke) 45%, transparent);
-  }
+.run-interim-marker {
+  flex: 0 0 auto;
+  font-size: var(--app-text-xl);
+  line-height: 1.625;
+  color: var(--td-text-color-placeholder);
+  user-select: none;
+  transform: translateY(-1px);
+}
+
+.run-interim-list .run-interim-body {
+  flex: 1;
+  min-width: 0;
 
   :deep(.answer-event) {
     min-height: 0;
