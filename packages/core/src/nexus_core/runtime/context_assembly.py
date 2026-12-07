@@ -9,6 +9,43 @@ from nexus_core.runtime import ModelMessage, RuntimeFault
 from nexus_core.runtime.context import (AssemblyManifest, ContextBlock, RunContextSnapshot, context_digest)
 
 _PLACEMENTS = {'system_static': 0, 'system_catalog': 1, 'history_prefix': 2, 'turn_tail': 3}
+INTERRUPTED_TOOL_RESULT = 'interrupted: outcome unknown; operation was not replayed'
+
+
+def resolve_incomplete_exchanges(
+    messages: tuple[ModelMessage, ...],
+    *,
+    exclude_call_ids: frozenset[str] = frozenset(),
+) -> tuple[ModelMessage, ...]:
+    """Explain missing tool results after interruption without re-executing an invocation.
+
+    Call ids listed in ``exclude_call_ids`` belong to an in-flight resume batch (for example
+    ``waiting_approval`` pending calls) that the runtime is about to execute, so they are
+    preserved untouched instead of being closed as interrupted.
+    """
+    output: list[ModelMessage] = []
+    pending: dict[str, object] = {}
+    for message in messages:
+        if message.role != 'tool' and pending:
+            output.extend(
+                ModelMessage('tool', INTERRUPTED_TOOL_RESULT, tool_call_id=call_id)
+                for call_id in pending
+                if call_id not in exclude_call_ids
+            )
+            pending.clear()
+        if message.role == 'tool':
+            if message.tool_call_id not in pending:
+                continue
+            pending.pop(message.tool_call_id)
+        output.append(message)
+        if message.tool_calls:
+            pending = {call.id: call for call in message.tool_calls}
+    output.extend(
+        ModelMessage('tool', INTERRUPTED_TOOL_RESULT, tool_call_id=call_id)
+        for call_id in pending
+        if call_id not in exclude_call_ids
+    )
+    return tuple(output)
 
 
 class RequestContextAssembler:

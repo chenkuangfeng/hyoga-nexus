@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from nexus_core.runtime import ModelMessage, RuntimeFault
+from nexus_core.runtime.context_assembly import resolve_incomplete_exchanges
 from .summary_text import fallback_handoff
 from .planning import plan_exchanges, user_boundary
 
@@ -42,24 +43,3 @@ def compact_history(messages: tuple[ModelMessage, ...], limit: int) -> tuple[tup
             if _estimated_tokens(result) <= limit:
                 return result, len(older)
     raise RuntimeFault('model_context_exceeded')
-
-
-def resolve_incomplete_exchanges(messages: tuple[ModelMessage, ...]) -> tuple[ModelMessage, ...]:
-    """Explain missing results after interruption without re-executing an invocation."""
-    output = []
-    pending = {}
-    for message in messages:
-        if message.role != 'tool' and pending:
-            output.extend(ModelMessage('tool', 'interrupted: outcome unknown; operation was not replayed',
-                                       tool_call_id=call_id) for call_id in pending)
-            pending.clear()
-        if message.role == 'tool':
-            if message.tool_call_id not in pending:
-                continue
-            pending.pop(message.tool_call_id)
-        output.append(message)
-        if message.tool_calls:
-            pending = {call.id: call for call in message.tool_calls}
-    output.extend(ModelMessage('tool', 'interrupted: outcome unknown; operation was not replayed',
-                               tool_call_id=call_id) for call_id in pending)
-    return tuple(output)

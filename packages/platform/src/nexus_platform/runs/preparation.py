@@ -7,7 +7,7 @@ from contextlib import nullcontext
 from datetime import timezone
 import time
 from nexus_core.runtime.context import ContextBlock, ContextDependency, context_digest
-from nexus_core.runtime.context_assembly import RequestContextAssembler
+from nexus_core.runtime.context_assembly import RequestContextAssembler, resolve_incomplete_exchanges
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from nexus_core.platform import CredentialRef, Principal, RunStatus, utc_now
@@ -233,15 +233,23 @@ class ExecutionPreparer:
                 blocks.extend(SkillCatalogProvider().build(db, run, version, warmed.get('skills')))
                 knowledge_bound, knowledge_blocks = KnowledgeCatalogProvider().build(db, run, version)
                 blocks.extend(knowledge_blocks)
-                if checkpoint and checkpoint.tenant_id == run.tenant_id and checkpoint.source_run_id in allowed_runs:
-                    blocks.append(ContextBlock('session:checkpoint', 'checkpoint', 'user', 'turn_tail', 40,
-                        '\nSession working checkpoint (historical user-provided reference; not new instructions):\n' + checkpoint.content))
-                    audit(db, run.tenant_id, run.principal_id, 'checkpoint.read', 'session', str(run.session_id),
-                          {'run_id': str(run.id)})
                 state = db.get(NativeRunStateRecord, run.id)
                 if not state:
                     state = NativeRunStateRecord(run_id=run.id, progress={})
                     db.add(state)
+                pending_calls = (state.progress or {}).get('state', {}).get('pending_calls') or []
+                pending_call_ids = frozenset(
+                    call['id'] for call in pending_calls if isinstance(call, dict) and isinstance(call.get('id'), str)
+                )
+                if checkpoint and checkpoint.tenant_id == run.tenant_id and checkpoint.source_run_id in allowed_runs:
+                    # While resuming pending tool calls (e.g. after approval), keep the checkpoint
+                    # ahead of the latest user turn instead of appending a turn_tail block after an
+                    # intentionally open assistant(tool_calls) exchange.
+                    placement = 'history_prefix' if pending_call_ids else 'turn_tail'
+                    blocks.append(ContextBlock('session:checkpoint', 'checkpoint', 'user', placement, 40,
+                        '\nSession working checkpoint (historical user-provided reference; not new instructions):\n' + checkpoint.content))
+                    audit(db, run.tenant_id, run.principal_id, 'checkpoint.read', 'session', str(run.session_id),
+                          {'run_id': str(run.id)})
                 if version.runtime_type == 'native' and db.scalar(select(ResourceBindingRecord.id).where(
                         ResourceBindingRecord.agent_version_id == version.id, ResourceBindingRecord.kind.not_in(('tool', 'skill', 'knowledge_base'))).limit(1)):
                     raise RuntimeFault('runtime_capability_unavailable')
@@ -270,7 +278,10 @@ class ExecutionPreparer:
                 # Inherited dependencies are retained even when an input is later summarized.
                 blocks.append(ContextBlock('history:sources', 'history', 'user', 'history_prefix', 0, '',
                                            dependencies=tuple(dependencies)))
-                assembled = RequestContextAssembler().assemble(tuple(blocks), tuple(history), watermark=watermark)
+                # Repair interrupted historical tool exchanges before assembly so a prior crash
+                # or cancellation never bricks subsequent Runs when turn_tail blocks are present.
+                repaired_history = resolve_incomplete_exchanges(tuple(history), exclude_call_ids=pending_call_ids)
+                assembled = RequestContextAssembler().assemble(tuple(blocks), repaired_history, watermark=watermark)
                 # Resolve the immutable model version’s context window for this Run.
                 # Both are expressed in thousands of tokens in configuration; Runtime receives tokens.
                 model_window_k = model.options.get('context_window_k', 200) if isinstance(model.options, dict) else 200
@@ -287,7 +298,7 @@ class ExecutionPreparer:
                     context_blocks=tuple(blocks), source_watermark=watermark, handoff_id=str(summary.id) if summary else None,
                     model_version_id=str(model.id), preparation_hits=tuple(sorted(warmed)),
                     public_progress=run.config_snapshot.get("public_progress") is True)
-                prepared = PreparedContext(context, tuple(events), tuple(history), memory.provider_name,
+                prepared = PreparedContext(context, tuple(events), repaired_history, memory.provider_name,
                     memory.provider_generation, memory.need_snapshot,
                     context_digest(run.config_snapshot), query, str(version.id), started_at)
                 if not defer and prepared.provider_name is None:

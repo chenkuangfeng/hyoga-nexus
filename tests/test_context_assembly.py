@@ -566,3 +566,75 @@ def test_history_sources_obey_the_current_agents_memory_policy(database):
         viewer = SimpleNamespace(tenant_id=source.tenant_id, principal_id=source.principal_id,
                                  config_snapshot={'budgets': {'memory': {'enabled': False}}})
         assert not histories_allowed(db, [source], viewer=viewer)[source.id]
+
+
+def test_new_run_recovers_session_with_interrupted_tool_call_and_checkpoint(database):
+    from sqlalchemy import func
+    from nexus_platform.persistence.models import MessageRecord, WorkingCheckpointRecord
+    principal, tenant, session, first_run, _ = stack(database)
+    run_once(database, 'w', model_factory=lambda _: FakeModel([[ModelChunk('text', text='done first')]]))
+    # Simulate a prior Run that left an unclosed assistant tool_call plus a session working checkpoint.
+    with database() as db, db.begin():
+        seq = (db.scalar(select(func.max(MessageRecord.sequence)).where(
+            MessageRecord.session_id == session.id)) or 0) + 1
+        db.add(MessageRecord(
+            id=uuid4(), session_id=session.id, run_id=first_run.id, sequence=seq,
+            role='assistant', content='',
+            runtime_metadata={'tool_calls': [{'id': 'orphan-call', 'name': 'echo', 'arguments': '{}'}]},
+            created_at=utc_now(),
+        ))
+        db.add(WorkingCheckpointRecord(
+            session_id=session.id, tenant_id=tenant.id, source_run_id=first_run.id,
+            content='Saved progress note.', updated_at=utc_now(),
+        ))
+    with database() as db:
+        next_run, _ = create_run(db, principal, tenant.id, session.id, message='继续', idempotency_key='recover-1')
+    model = FakeModel([[ModelChunk('text', text='已恢复并继续处理')]])
+    run_once(database, 'w', model_factory=lambda _: model)
+    assert run_row(database, next_run.id).status == 'completed'
+    sent = model.requests[0].messages
+    assert any(m.role == 'tool' and m.tool_call_id == 'orphan-call' and 'interrupted' in m.content for m in sent)
+    assert any('Saved progress note.' in m.content for m in sent)
+
+
+def test_approval_resume_with_checkpoint_does_not_fail_with_context_exchange_incomplete(database):
+    from nexus_platform.persistence.models import WorkingCheckpointRecord
+    from test_native_runtime import call
+    principal, tenant, session, run, _ = stack(database, ['dangerous'])
+    executed = []
+
+    async def dangerous(args, ctx):
+        executed.append(args)
+        return ToolResult('ran-after-approval')
+
+    registry = ToolRegistry()
+    registry.register(RegisteredTool(
+        ToolDefinition('dangerous', 'Needs approval', {'type': 'object', 'properties': {}},
+                       side_effects='write', requires_approval=True),
+        dangerous,
+        lambda result: str(result.data),
+    ))
+    with database() as db, db.begin():
+        db.add(WorkingCheckpointRecord(
+            session_id=session.id, tenant_id=tenant.id, source_run_id=run.id,
+            content='Checkpoint before approval.', updated_at=utc_now(),
+        ))
+    first = FakeModel([[call('dangerous', '{}')]])
+    run_once(database, 'w', model_factory=lambda _: first, registry_factory=lambda _: registry)
+    assert run_row(database, run.id).status == 'waiting_approval'
+
+    # Approve the pending tool and resume while the session checkpoint is present.
+    from nexus_platform.persistence.models import ActionApprovalRecord
+    from nexus_platform.runs import approvals
+    with database() as db:
+        approval = db.scalar(select(ActionApprovalRecord).where(ActionApprovalRecord.run_id == run.id))
+        assert approval is not None
+        approval_id = approval.id
+    with database() as db:
+        approvals.resolve(db, principal, tenant.id, run.id, approval_id, True)
+
+    second = FakeModel([[ModelChunk('text', text='审批执行完成')]])
+    run_once(database, 'w', model_factory=lambda _: second, registry_factory=lambda _: registry)
+    assert run_row(database, run.id).status == 'completed'
+    assert executed == [{}]
+    assert not any(m.role == 'tool' and 'interrupted' in m.content for m in second.requests[0].messages)
