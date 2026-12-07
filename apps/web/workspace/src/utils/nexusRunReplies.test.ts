@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RunEvent } from '@nexus-web/core/api/native-run-types'
+import { foldProgressIntoThinking } from './agentTimelinePresentation'
 import { toAgentEventStream } from './nexusAgentEvents'
-import { finalAnswerSealed, partitionRunReplies, runPreview } from './nexusRunReplies'
+import { finalAnswerSealed, partitionRunReplies, presentReplyAnswer, runPreview, shouldHideLiveActivity } from './nexusRunReplies'
 
 function events(rows: [string, Record<string, unknown>][]): RunEvent[] {
   return rows.map(([event_type, payload], index) => ({
@@ -95,4 +96,49 @@ test('final answer is sealed only once the last reply is finalized with nothing 
     ['message.completed', { turn: 2, text: 'final' }],
   ]), 'completed'), true)
   assert.equal(finalAnswerSealed(done), true)
+})
+
+test('live activity hides once answer text streams, while staying visible during reasoning or tool execution', () => {
+  const reasoningOnly = partitionRunReplies(toAgentEventStream(events([
+    ['reasoning.delta', { turn: 1, text: 'analyzing' }],
+  ]), 'running'), false)
+  assert.equal(shouldHideLiveActivity(reasoningOnly), false)
+
+  const streamingDraft = partitionRunReplies(toAgentEventStream(events([
+    ['reasoning.delta', { turn: 1, text: 'analyzing' }],
+    ['message.delta', { turn: 1, text: 'Here is the answer.' }],
+  ]), 'running'), false)
+  assert.equal(shouldHideLiveActivity(streamingDraft), true)
+
+  const resumedTool = partitionRunReplies(toAgentEventStream(events([
+    ['reasoning.completed', { turn: 1, text: 'analyzing' }],
+    ['message.completed', { turn: 1, text: 'Let me check.', interim: true }],
+    ['tool.started', { invocation_id: 'c', name: 'search' }],
+  ]), 'running'), false)
+  assert.equal(shouldHideLiveActivity(resumedTool), false)
+
+  const waitingInput = partitionRunReplies(toAgentEventStream(events([
+    ['input.requested', { input_request_id: 'q1', question: 'Which env?' }],
+  ]), 'waiting_input'), false)
+  assert.equal(shouldHideLiveActivity(waitingInput), true)
+})
+
+test('interim reply presentation stays an answer event instead of folding into a progress step', () => {
+  const parsed = partitionRunReplies(toAgentEventStream(events([
+    ['message.completed', { turn: 1, text: 'First I will inspect logs.', interim: true }],
+    ['tool.started', { invocation_id: 'c', name: 'read_file' }],
+    ['tool.completed', { invocation_id: 'c', summary: 'ok' }],
+    ['message.completed', { turn: 2, text: 'All clear.' }],
+  ]), 'completed'), true)
+
+  const interim = presentReplyAnswer(parsed.replies[0]!.answer, false)
+  assert.equal(interim.superseded, false)
+  assert.equal(interim.intermediate_answer, true)
+  const folded = foldProgressIntoThinking([interim])
+  assert.equal(folded.length, 1)
+  assert.equal(folded[0]?.type, 'answer')
+
+  const final = presentReplyAnswer(parsed.replies[1]!.answer, true)
+  assert.equal(final.superseded, false)
+  assert.equal(final.intermediate_answer, undefined)
 })

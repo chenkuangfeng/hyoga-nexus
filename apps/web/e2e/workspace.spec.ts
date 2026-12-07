@@ -142,6 +142,7 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
     ended_at: null, queue_position: null, attention_required: false }
   let accepted = false
   let toolFinished = false
+  let draftStarted = false
   let secondToolStarted = false
   let settled = false
   const progress = '已获取部署清单。'.repeat(24) + '\n正在核对上海环境的服务状态。'
@@ -175,6 +176,8 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
     if (toolFinished) events.push(
       { event_type: 'tool.completed', payload: { invocation_id: 'c1', summary: '已检查' } },
       { event_type: 'reasoning.delta', payload: { turn: 2, text: '先确认上海工作区的部署范围。' } },
+    )
+    if (draftStarted) events.push(
       { event_type: 'message.delta', payload: { turn: 2, text: '收到，我只检查上海环境。' } },
     )
     if (secondToolStarted) events.push(
@@ -213,11 +216,14 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   await steer.evaluate(node => node.setAttribute('data-observed-steer', 'true'))
   await expect(page.getByText('提示已发送，将在下一轮生效')).toHaveCount(0)
   toolFinished = true
-  await expect(transcript.getByText('收到，我只检查上海环境。', { exact: true })).toBeVisible()
   await expect(transcript.getByText('正在核对上海环境的服务状态。', { exact: false })).toHaveCount(0)
   await expect(activity).toContainText('正在思考')
   await expect(activity).toContainText('先确认上海工作区的部署范围。')
   expect((await activity.boundingBox())?.height).toBe(height)
+
+  draftStarted = true
+  await expect(transcript.getByText('收到，我只检查上海环境。', { exact: true })).toBeVisible()
+  await expect(activity).toHaveCount(0)
 
   secondToolStarted = true
   await expect(activity).toContainText('正在调用 检索知识库')

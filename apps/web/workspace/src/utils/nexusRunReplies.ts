@@ -67,6 +67,34 @@ export function finalAnswerSealed(process: RunReplies): boolean {
   return !process.draft && process.steps.length === 0 && !!last && !last.answer.intermediate_answer
 }
 
+/** Hide the tail activity card while awaiting user interaction, while the model
+ * is actively streaming reply text (unless a tool call is still running), or
+ * once the final answer has been sealed.
+ */
+export function shouldHideLiveActivity(process: RunReplies): boolean {
+  if (process.alerts.some(step => step.type === 'agent_prompt_required' || step.type === 'tool_approval_required')) {
+    return true
+  }
+  if (finalAnswerSealed(process)) return true
+  const hasPendingTool = process.steps.some(step => step.type === 'tool_call' && step.pending)
+  return Boolean(process.draft) && !hasPendingTool
+}
+
+/** Normalize an answer segment for BotMessage / AgentStreamDisplay rendering.
+ *
+ * AgentStreamDisplay folds `superseded` answers into progress steps in the
+ * process tree. Clearing `superseded` keeps every segmented reply rendered
+ * with the same chat markdown presentation as the final answer, while setting
+ * `intermediate_answer` on non-final segments suppresses the action toolbar.
+ */
+export function presentReplyAnswer(answer: AgentStreamAnswer, isFinal: boolean): AgentStreamAnswer {
+  return {
+    ...answer,
+    superseded: false,
+    ...(isFinal ? {} : { intermediate_answer: true }),
+  }
+}
+
 /** Pick the most recent meaningful progress among in-flight invocations. */
 export function runPreview(steps: readonly ProcessStep[], showTools: boolean) {
   const calls = showTools ? steps.filter((step): step is AgentStreamToolCall => step.type === 'tool_call') : []

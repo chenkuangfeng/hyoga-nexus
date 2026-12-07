@@ -128,7 +128,7 @@ import KnowledgeCitations from '@/components/knowledge/KnowledgeCitations.vue'
 import NexusArtifactPanel from '@/views/chat/components/NexusArtifactPanel.vue'
 import NexusRunActivity from '@/views/chat/components/NexusRunActivity.vue'
 import NexusRunReplies from '@/views/chat/components/NexusRunReplies.vue'
-import { finalAnswerSealed, partitionRunReplies, runPreview } from '@/utils/nexusRunReplies'
+import { partitionRunReplies, runPreview, shouldHideLiveActivity } from '@/utils/nexusRunReplies'
 import { useChatDisplayStore } from '@/stores/chatDisplay'
 import { toolDisplayName } from '@nexus-web/core/utils/toolPresentation'
 import ChatTrajectory from '@/views/chat/components/ChatTrajectory.vue'
@@ -313,11 +313,10 @@ const liveActivity = computed(() => {
   if (!sending.value && (!current || !isActive(current))) return null
   const row = rows.value.find(row => row.role === 'assistant' && row.run_id === current?.id)
   const process = row?.role === 'assistant' ? partitionRunReplies(row.agentEventStream, false) : null
-  if (process?.alerts.some(step => step.type === 'agent_prompt_required' || step.type === 'tool_approval_required')) return null
-  // Once the final answer is sealed, its steps have been folded into the reply
-  // segment and there is nothing left to preview. Hide now instead of flashing
-  // "正在思考 / 等待模型" until the Run view catches up with `run.completed`.
-  if (process && finalAnswerSealed(process)) return null
+  // Hide the activity card when waiting on user interaction, once the model
+  // starts streaming reply text (avoiding stale reasoning beneath the draft),
+  // or once the final answer is sealed.
+  if (process && shouldHideLiveActivity(process)) return null
   const prefs = chatDisplay.preferences
   const activity = runPreview(process?.steps ?? [], prefs.mode !== 'off')
   const displayName = (name: string) => prefs.friendly_tool_labels ? toolDisplayName(name, key => t(key), te) : name
@@ -335,8 +334,7 @@ const liveActivity = computed(() => {
   const startedAt = sending.value ? sentAt.value
     : origin && origin.runId === current?.id ? origin.startedAt
     : Number.isFinite(serverStart) ? serverStart : Date.now()
-  const fallback = process?.draft ? t('nexusChat.generatingReply')
-    : sending.value || current?.status === 'queued' ? t('nexusChat.preparingReply')
+  const fallback = sending.value || current?.status === 'queued' ? t('nexusChat.preparingReply')
     : t('nexusChat.waitingForModel')
   const completed = activity.toolCount === 0 ? activity.completed : undefined
   // Only in-flight invocations list their names; a completed tool folds into the
