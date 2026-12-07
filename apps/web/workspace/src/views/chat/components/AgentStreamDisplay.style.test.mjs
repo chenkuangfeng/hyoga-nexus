@@ -175,11 +175,9 @@ test('agent mode shows a native placeholder before answer whenever nothing is pe
   assert.match(source, /chat-timeline-loading\.less/)
 })
 
-test('failed tool calls render visible inline failure details with error styling and status icon', () => {
+test('failed tool calls stay tinted inside the tool timeline without rendering raw error panels inline', () => {
   const template = source.split('<script')[0]
-  assert.equal((template.match(/data-testid="tool-failure-detail"/g) || []).length, 2)
   assert.equal((template.match(/class="action-error-icon" name="close-circle"/g) || []).length, 2)
+  assert.doesNotMatch(template, /tool-error-inline/)
   assert.match(source, /&\.action-error\s*\{[\s\S]*\.action-name\s*\{[\s\S]*color:\s*var\(--td-error-color\)/)
-  assert.match(source, /if \(event\?\.success === false && !event\?\.pending\)\s*\{/)
-  assert.doesNotMatch(template, /v-html="[^"]*getToolFailureView/)
 })

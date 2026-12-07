@@ -173,3 +173,20 @@ test('collectRunProcess aggregates reasoning rounds and tool calls across replie
   assert.equal(liveOverview.interimReplies.length, 1)
   assert.equal(liveOverview.finalReply, undefined)
 })
+
+test('failed tool calls stay inside steps timeline instead of surfacing in alerts', () => {
+  const parsed = partitionRunReplies(toAgentEventStream(events([
+    ['reasoning.completed', { turn: 1, text: 'try editing skill' }],
+    ['tool.started', { invocation_id: 't1', name: 'manage_skill' }],
+    ['tool.failed', { invocation_id: 't1', summary: 'skill_draft_unread', error_code: 'skill_draft_unread' }],
+    ['tool.started', { invocation_id: 't2', name: 'manage_skill' }],
+    ['tool.completed', { invocation_id: 't2', summary: 'draft updated' }],
+    ['message.completed', { turn: 2, text: '已更新技能草稿。' }],
+  ]), 'completed'), true)
+
+  const overview = collectRunProcess(parsed)
+  assert.equal(overview.alerts.length, 0)
+  assert.equal(overview.toolCalls, 2)
+  assert.equal(overview.steps.filter(step => step.type === 'tool_call').length, 2)
+  assert.equal(overview.steps.some(step => step.type === 'tool_call' && step.success === false), true)
+})

@@ -30,8 +30,6 @@ function isInlineStep(event: ProcessStep): boolean {
     case 'tool_approval_required':
     case 'agent_prompt_required':
       return !event.resolved
-    case 'tool_call':
-      return event.success === false
     case 'memory_draft':
       return true
     default:
