@@ -187,6 +187,7 @@
                       <t-tooltip v-else :content="`${getToolTitle(event)} · ${event.tool_name}`" placement="top">
                         <span class="action-name">{{ getToolTitle(event) }}<span v-if="event.display_count > 1" class="tool-call-count"> · {{ t('chatDisplay.calls', { count: event.display_count }) }}</span></span>
                       </t-tooltip>
+                      <ChatTimelineIcon v-if="!event.pending && event.success === false" class="action-error-icon" name="close-circle" width="14" height="14" />
                       <span v-if="getSandboxDiffStat(event)" class="sandbox-diff-stat">
                         <span v-if="getSandboxDiffStat(event)?.added" class="diff-add">+{{ getSandboxDiffStat(event)?.added }}</span>
                         <span v-if="getSandboxDiffStat(event)?.removed" class="diff-del">-{{ getSandboxDiffStat(event)?.removed }}</span>
@@ -209,6 +210,28 @@
                   <div v-if="event.reasoning && isEventExpanded(event.reasoning.id)"
                     class="action-reasoning thinking-detail-content markdown-content" @click.stop>
                     <div v-html="renderMarkdownContent(event.reasoning.content)"></div>
+                  </div>
+
+                  <div v-if="getToolFailureView(event)" class="tool-error-inline" data-testid="tool-failure-detail" role="alert" @click.stop>
+                    <div v-if="getToolFailureView(event)?.headline" class="tool-error-inline__headline">
+                      <span>{{ getToolFailureView(event)?.headline }}</span>
+                      <code v-if="getToolFailureView(event)?.code && !getToolFailureView(event)?.detail" class="tool-error-inline__code">{{ getToolFailureView(event)?.code }}</code>
+                    </div>
+                    <div
+                      v-if="getToolFailureView(event)?.detail"
+                      class="tool-error-inline__detail"
+                      :class="{ 'is-clamped': getToolFailureView(event)?.expandable && !isEventExpanded(event.tool_call_id) }"
+                    >{{ getToolFailureView(event)?.detail }}</div>
+                    <div v-if="(getToolFailureView(event)?.code && getToolFailureView(event)?.detail) || getToolFailureView(event)?.expandable" class="tool-error-inline__footer">
+                      <code v-if="getToolFailureView(event)?.code && getToolFailureView(event)?.detail" class="tool-error-inline__code">{{ getToolFailureView(event)?.code }}</code>
+                      <button
+                        v-if="getToolFailureView(event)?.expandable"
+                        type="button"
+                        class="tool-error-inline__toggle"
+                        :aria-expanded="isEventExpanded(event.tool_call_id)"
+                        @click.stop="toggleEvent(event.tool_call_id)"
+                      >{{ isEventExpanded(event.tool_call_id) ? $t('toolFailures.collapse') : $t('toolFailures.expand') }}</button>
+                    </div>
                   </div>
 
                   <div v-if="event.pending && getSandboxFilePreview(event)" class="sandbox-file-preview">
@@ -268,7 +291,7 @@
                     <div class="results-summary-text" v-html="getAttachmentParsingSummary(event)"></div>
                   </div>
 
-                    <div v-if="isEventExpanded(event.tool_call_id) && !event.pending && hasExpandableResults(event)"
+                    <div v-if="isEventExpanded(event.tool_call_id) && !event.pending && hasExpandableResults(event) && (event.success !== false || hasDedicatedResultRenderer(event))"
                     class="action-details">
                     <BrowserToolDetails v-if="event.tool_name === 'local_browser'" :event="event" />
                     <div v-else-if="resolveToolDisplayType(event)" class="tool-result-wrapper">
@@ -583,6 +606,7 @@
                     <t-tooltip v-else :content="`${getToolTitle(event)} · ${event.tool_name}`" placement="top">
                       <span class="action-name">{{ getToolTitle(event) }}<span v-if="event.display_count > 1" class="tool-call-count"> · {{ t('chatDisplay.calls', { count: event.display_count }) }}</span></span>
                     </t-tooltip>
+                    <ChatTimelineIcon v-if="!event.pending && event.success === false" class="action-error-icon" name="close-circle" width="14" height="14" />
                     <span v-if="getSandboxDiffStat(event)" class="sandbox-diff-stat">
                       <span v-if="getSandboxDiffStat(event)?.added" class="diff-add">+{{ getSandboxDiffStat(event)?.added }}</span>
                       <span v-if="getSandboxDiffStat(event)?.removed" class="diff-del">-{{ getSandboxDiffStat(event)?.removed }}</span>
@@ -607,6 +631,28 @@
                   <div v-if="event.reasoning && isEventExpanded(event.reasoning.id)"
                   class="action-reasoning thinking-detail-content markdown-content" @click.stop>
                   <div v-html="renderMarkdownContent(event.reasoning.content)"></div>
+                </div>
+
+                <div v-if="getToolFailureView(event)" class="tool-error-inline" data-testid="tool-failure-detail" role="alert" @click.stop>
+                  <div v-if="getToolFailureView(event)?.headline" class="tool-error-inline__headline">
+                    <span>{{ getToolFailureView(event)?.headline }}</span>
+                    <code v-if="getToolFailureView(event)?.code && !getToolFailureView(event)?.detail" class="tool-error-inline__code">{{ getToolFailureView(event)?.code }}</code>
+                  </div>
+                  <div
+                    v-if="getToolFailureView(event)?.detail"
+                    class="tool-error-inline__detail"
+                    :class="{ 'is-clamped': getToolFailureView(event)?.expandable && !isEventExpanded(event.tool_call_id) }"
+                  >{{ getToolFailureView(event)?.detail }}</div>
+                  <div v-if="(getToolFailureView(event)?.code && getToolFailureView(event)?.detail) || getToolFailureView(event)?.expandable" class="tool-error-inline__footer">
+                    <code v-if="getToolFailureView(event)?.code && getToolFailureView(event)?.detail" class="tool-error-inline__code">{{ getToolFailureView(event)?.code }}</code>
+                    <button
+                      v-if="getToolFailureView(event)?.expandable"
+                      type="button"
+                      class="tool-error-inline__toggle"
+                      :aria-expanded="isEventExpanded(event.tool_call_id)"
+                      @click.stop="toggleEvent(event.tool_call_id)"
+                    >{{ isEventExpanded(event.tool_call_id) ? $t('toolFailures.collapse') : $t('toolFailures.expand') }}</button>
+                  </div>
                 </div>
 
                 <div v-if="event.pending && getSandboxFilePreview(event)" class="sandbox-file-preview">
@@ -666,7 +712,7 @@
                   <div class="results-summary-text" v-html="getAttachmentParsingSummary(event)"></div>
                 </div>
 
-                <div v-if="isEventExpanded(event.tool_call_id) && !event.pending && hasExpandableResults(event)"
+                <div v-if="isEventExpanded(event.tool_call_id) && !event.pending && hasExpandableResults(event) && (event.success !== false || hasDedicatedResultRenderer(event))"
                   class="action-details">
                   <BrowserToolDetails v-if="event.tool_name === 'local_browser'" :event="event" />
                     <div v-else-if="resolveToolDisplayType(event)" class="tool-result-wrapper">
@@ -872,6 +918,7 @@ import { vStableHtml } from '@/directives/stableHtml';
 
 import BrowserToolDetails from './BrowserToolDetails.vue';
 import { browserToolTitle } from '@/utils/browserToolDisplay';
+import { buildToolFailureView } from '@/utils/toolFailureDisplay';
 const getToolIconName = getAgentToolIconName;
 
 const readingHistory = inject(chatReadingHistoryKey, ref(false));
@@ -2529,7 +2576,16 @@ const isReferenceDrawerTool = (toolName?: string | null): boolean =>
   toolName === 'wiki_read_page' ||
   toolName === 'wiki_read_source_doc';
 
+const getToolFailureView = (event: any) => buildToolFailureView(event, t, te);
+
+const hasDedicatedResultRenderer = (event: any): boolean =>
+  event?.tool_name === 'local_browser' || Boolean(resolveToolDisplayType(event));
+
 const hasExpandableResults = (event: any): boolean => {
+  if (event?.success === false && !event?.pending) {
+    if (hasDedicatedResultRenderer(event)) return true;
+    return Boolean(getToolFailureView(event)?.expandable);
+  }
   if (isReferenceDrawerTool(event?.tool_name)) return false;
   // Its card is the result.
   if ((event?.tool_name === 'open_page' || event?.tool_name === 'view_page') && event.success !== false) return false;
@@ -4241,6 +4297,20 @@ const handleAddToKnowledge = (answerEvent: any) => {
 
       &.action-error {
         color: var(--td-error-color);
+
+        .action-header {
+          color: var(--td-error-color);
+        }
+
+        .action-title-icon,
+        .action-error-icon {
+          color: var(--td-error-color);
+        }
+
+        .action-name {
+          color: var(--td-error-color);
+          font-weight: 500;
+        }
       }
 
       &.action-pending {
@@ -4420,6 +4490,91 @@ const handleAddToKnowledge = (answerEvent: any) => {
 
 <style scoped lang="less">
 .tool-call-count { color: var(--td-text-color-secondary); font-weight: normal; }
+.action-error-icon {
+  flex-shrink: 0;
+  margin-left: -4px;
+  color: var(--td-error-color);
+}
+.tool-error-inline {
+  margin-top: 6px;
+  padding: 7px 10px;
+  border-left: 2px solid color-mix(in srgb, var(--td-error-color) 55%, transparent);
+  border-radius: 0 var(--app-radius-sm) var(--app-radius-sm) 0;
+  background: color-mix(in srgb, var(--td-error-color) 6%, transparent);
+  color: var(--td-text-color-primary);
+  font-size: var(--app-text-sm);
+  line-height: 1.55;
+  user-select: text;
+}
+.tool-error-inline__headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  color: color-mix(in srgb, var(--td-error-color) 85%, var(--td-text-color-primary));
+  font-weight: 500;
+}
+.tool-error-inline__detail {
+  margin-top: 2px;
+  color: var(--td-text-color-primary);
+  font-size: var(--agent-step-summary-size);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow-y: auto;
+
+  &:first-child {
+    margin-top: 0;
+  }
+
+  &.is-clamped {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    max-height: none;
+  }
+}
+.tool-error-inline__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.tool-error-inline__code {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--td-error-color) 10%, transparent);
+  color: var(--td-error-color);
+  font-family: var(--app-font-family-mono);
+  font-size: var(--app-text-xs);
+  font-weight: 500;
+  line-height: 1.4;
+}
+.tool-error-inline__toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--td-error-color);
+  font-family: inherit;
+  font-size: var(--app-text-xs);
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--td-error-color);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+}
 .tool-diagnostics {
   margin-top: 6px; color: var(--td-text-color-secondary); font-size: var(--app-text-sm);
   summary { cursor: pointer; overflow-wrap: anywhere; }
