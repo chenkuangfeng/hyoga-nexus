@@ -67,17 +67,15 @@ export function finalAnswerSealed(process: RunReplies): boolean {
   return !process.draft && process.steps.length === 0 && !!last && !last.answer.intermediate_answer
 }
 
-/** Hide the tail activity card while awaiting user interaction, while the model
- * is actively streaming reply text (unless a tool call is still running), or
- * once the final answer has been sealed.
+/** Hide the tail activity card while awaiting user interaction or once the final
+ * answer has been sealed. While a live draft streams, the card stays visible
+ * under the thinking heading with stale reasoning cleared.
  */
 export function shouldHideLiveActivity(process: RunReplies): boolean {
   if (process.alerts.some(step => step.type === 'agent_prompt_required' || step.type === 'tool_approval_required')) {
     return true
   }
-  if (finalAnswerSealed(process)) return true
-  const hasPendingTool = process.steps.some(step => step.type === 'tool_call' && step.pending)
-  return Boolean(process.draft) && !hasPendingTool
+  return finalAnswerSealed(process)
 }
 
 /** Normalize an answer segment for BotMessage / AgentStreamDisplay rendering.

@@ -98,7 +98,7 @@ test('final answer is sealed only once the last reply is finalized with nothing 
   assert.equal(finalAnswerSealed(done), true)
 })
 
-test('live activity hides once answer text streams, while staying visible during reasoning or tool execution', () => {
+test('live activity stays visible while streaming draft and hides on user prompts or sealed final answer', () => {
   const reasoningOnly = partitionRunReplies(toAgentEventStream(events([
     ['reasoning.delta', { turn: 1, text: 'analyzing' }],
   ]), 'running'), false)
@@ -108,14 +108,13 @@ test('live activity hides once answer text streams, while staying visible during
     ['reasoning.delta', { turn: 1, text: 'analyzing' }],
     ['message.delta', { turn: 1, text: 'Here is the answer.' }],
   ]), 'running'), false)
-  assert.equal(shouldHideLiveActivity(streamingDraft), true)
+  assert.equal(shouldHideLiveActivity(streamingDraft), false)
 
-  const resumedTool = partitionRunReplies(toAgentEventStream(events([
+  const sealedFinal = partitionRunReplies(toAgentEventStream(events([
     ['reasoning.completed', { turn: 1, text: 'analyzing' }],
-    ['message.completed', { turn: 1, text: 'Let me check.', interim: true }],
-    ['tool.started', { invocation_id: 'c', name: 'search' }],
+    ['message.completed', { turn: 1, text: 'Here is the answer.' }],
   ]), 'running'), false)
-  assert.equal(shouldHideLiveActivity(resumedTool), false)
+  assert.equal(shouldHideLiveActivity(sealedFinal), true)
 
   const waitingInput = partitionRunReplies(toAgentEventStream(events([
     ['input.requested', { input_request_id: 'q1', question: 'Which env?' }],

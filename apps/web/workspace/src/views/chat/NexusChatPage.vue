@@ -313,9 +313,9 @@ const liveActivity = computed(() => {
   if (!sending.value && (!current || !isActive(current))) return null
   const row = rows.value.find(row => row.role === 'assistant' && row.run_id === current?.id)
   const process = row?.role === 'assistant' ? partitionRunReplies(row.agentEventStream, false) : null
-  // Hide the activity card when waiting on user interaction, once the model
-  // starts streaming reply text (avoiding stale reasoning beneath the draft),
-  // or once the final answer is sealed.
+  // Hide the activity card when waiting on user interaction or once the final
+  // answer is sealed. While reply text is streaming, keep the card visible
+  // under "正在思考" with stale reasoning cleared.
   if (process && shouldHideLiveActivity(process)) return null
   const prefs = chatDisplay.preferences
   const activity = runPreview(process?.steps ?? [], prefs.mode !== 'off')
@@ -334,13 +334,17 @@ const liveActivity = computed(() => {
   const startedAt = sending.value ? sentAt.value
     : origin && origin.runId === current?.id ? origin.startedAt
     : Number.isFinite(serverStart) ? serverStart : Date.now()
-  const fallback = sending.value || current?.status === 'queued' ? t('nexusChat.preparingReply')
+  const fallback = process?.draft ? t('nexusChat.generatingReply')
+    : sending.value || current?.status === 'queued' ? t('nexusChat.preparingReply')
     : t('nexusChat.waitingForModel')
   const completed = activity.toolCount === 0 ? activity.completed : undefined
   // Only in-flight invocations list their names; a completed tool folds into the
   // preview text, so "正在思考" does not keep a stale tool row beneath it.
   const toolLines = activity.toolCount > 0 ? activity.toolNames.slice(0, 2).map(displayName) : []
+  // Once the model starts streaming reply text, clear the previous reasoning
+  // tail so "正在思考" switches to the generating-reply status instead.
   const progress = activity.toolCount ? activity.text || t('nexusChat.waitingForTool')
+    : process?.draft ? fallback
     : activity.text || completed?.tool_data.summary || fallback
   return { label, preview: phase ? t('nexusChat.preparingReply') : progress, startedAt,
     toolLines: phase ? [] : toolLines }
