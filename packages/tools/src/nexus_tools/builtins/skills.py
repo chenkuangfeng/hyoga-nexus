@@ -4,22 +4,28 @@ Both are read-only. They return only skills the Run's agent version binds, and t
 re-checks the binding and the resource grant on every call. Skill text is task guidance; it grants no
 permission, so a skill cannot make a tool available that the agent does not bind.
 """
+import logging
+
 from nexus_core.runtime import ToolDefinition, ToolResult
 from nexus_core.sandbox import SandboxError
 from nexus_tools.registry import RegisteredTool
 from .sandbox import render_exec, skill_exec_settings
 from .services import sandbox_of, store_of as _store
 
+logger = logging.getLogger(__name__)
+
 #: Skill names follow the same rule as the loader: one path segment of word characters and hyphens.
 _NAME = {'type': 'string', 'minLength': 1, 'maxLength': 64, 'pattern': r'^[\w-]+$'}
 
 
-def _failure(error: Exception) -> ToolResult:
+def _failure(error: Exception, *, tool: str = '', action: str = '') -> ToolResult:
     """A refusal the model can act on: the stable code, and for a scan stop the findings that caused it.
 
-    The platform's errors carry stable codes in their message (``skill_patch_ambiguous``); anything else is generic.
+    The platform's errors carry stable codes in their message (``skill_patch_ambiguous``); anything else is generic
+    and logged with its traceback (never logging user content) so unexpected faults stay diagnosable.
     """
     if not hasattr(error, 'code'):
+        logger.exception('Skill tool %s failed unexpectedly (action=%s)', tool or 'unknown', action)
         return ToolResult('tool_failed', error_code='tool_failed')
     text = str(error) or getattr(error, 'code', 'tool_failed')
     details = getattr(error, 'details', None) or {}
@@ -92,11 +98,11 @@ def skills_tools():
 
     async def manage(arguments, context):
         services = _store(context)
-        action = arguments['action']
+        action = arguments.get('action', '')
         try:
             result = await services.skill_manage(action, arguments)
         except Exception as error:
-            return _failure(error)
+            return _failure(error, tool='manage_skill', action=str(action))
         if action == 'view':
             return ToolResult(f"<draft name=\"{result['name']}\" path=\"{result['path']}\">\n{result['content']}\n</draft>\n"
                               f"Files: {', '.join(result['files']) or '(none)'}")
@@ -134,7 +140,7 @@ def skills_tools():
         try:
             result = await services.skill_save(arguments['name'])
         except Exception as error:
-            return _failure(error)
+            return _failure(error, tool='save_skill')
         if result.get('unchanged'):
             return ToolResult(f"{result['skill']} is unchanged; no new version was made.")
         state = ('It is live now; load it with load_skill.' if result.get('build_state') == 'ready' else
@@ -153,7 +159,7 @@ def skills_tools():
         try:
             result = await services.skill_rollback(arguments['name'], arguments['version'])
         except Exception as error:
-            return _failure(error)
+            return _failure(error, tool='rollback_skill')
         return ToolResult(f"{result['skill']} now uses version {result['version']}.")
     yield RegisteredTool(ToolDefinition('rollback_skill',
         'Make one of the user\'s private skills use a different saved version (older or newer). Nothing is deleted.',

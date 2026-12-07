@@ -1013,8 +1013,30 @@ class DurableRuntimeStore:
         from nexus_platform.errors import InvalidConfiguration
         from nexus_platform.skills import private
         viewed = self.__dict__.setdefault('_viewed_drafts', set())
+        required_by_action: dict[str, tuple[str, ...]] = {
+            'create': ('skill_md',),
+            'view': ('name',),
+            'patch': ('name', 'old_string', 'new_string'),
+            'edit': ('name', 'skill_md'),
+            'write_file': ('name', 'path', 'content'),
+            'remove_file': ('name', 'path'),
+            'delete_draft': ('name',),
+        }
+        allow_empty = frozenset({'new_string', 'content'})
+
+        def _require(field: str) -> str:
+            value = arguments.get(field)
+            if not isinstance(value, str) or (field not in allow_empty and not value):
+                hint = (' (pass the full SKILL.md text in `skill_md`, not `content`)'
+                        if field == 'skill_md' and isinstance(arguments.get('content'), str) else '')
+                raise InvalidConfiguration(f'skill_manage_missing_argument: action "{action}" requires "{field}"{hint}')
+            return value
 
         def edit() -> dict:
+            if action not in required_by_action:
+                raise InvalidConfiguration('skill_manage_action_unknown')
+            for field in required_by_action[action]:
+                _require(field)
             with SqlAlchemyUnitOfWork(self.factory) as work:
                 db = work.session
                 run = self._run(db)
@@ -1037,8 +1059,6 @@ class DurableRuntimeStore:
                 elif action == 'delete_draft':
                     out = private.delete_draft(db, tenant, user, name)
                     viewed.discard(name)
-                else:
-                    raise InvalidConfiguration('skill_manage_action_unknown')
                 if action != 'delete_draft':
                     from nexus_platform.persistence.models import SkillDraftRecord
                     draft = db.get(SkillDraftRecord, (tenant, user, name))

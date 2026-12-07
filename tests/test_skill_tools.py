@@ -111,3 +111,32 @@ def test_saving_asks_for_confirmation_every_time_and_cannot_be_remembered():
     assert rememberable(SimpleNamespace(reason='policy', risk='destructive')) is False  # no "allow for this session"
     assert policy.decide(definitions['manage_skill'].risk, 'standard', False) == 'allow'
     assert 'name' in definitions['manage_skill'].description and 'under 160 bytes' in definitions['manage_skill'].description
+
+
+def test_manage_skill_missing_required_arguments_return_actionable_error(database, run):
+    wrong_field = _call(run, 'manage_skill', action='create', content=MD)
+    assert wrong_field.error_code == 'skill_manage_missing_argument'
+    assert 'skill_md' in wrong_field.data and 'not `content`' in wrong_field.data
+
+    assert _call(run, 'manage_skill', action='view').error_code == 'skill_manage_missing_argument'
+    assert _call(run, 'manage_skill', action='delete_draft').error_code == 'skill_manage_missing_argument'
+    assert _call(run, 'manage_skill', action='edit', name='my-notes').error_code == 'skill_manage_missing_argument'
+    assert _call(run, 'manage_skill', action='patch', name='my-notes', old_string='a').error_code == 'skill_manage_missing_argument'
+    assert _call(run, 'manage_skill', action='write_file', name='my-notes', path='refs/a.md').error_code == 'skill_manage_missing_argument'
+    assert _call(run, 'manage_skill', action='remove_file', name='my-notes').error_code == 'skill_manage_missing_argument'
+
+    # Empty new_string (deletion via patch) and empty attachment content remain valid.
+    assert _call(run, 'manage_skill', action='create', skill_md=MD).error_code is None
+    assert _call(run, 'manage_skill', action='patch', name='my-notes', old_string='Write short notes.\n', new_string='').error_code is None
+    assert _call(run, 'manage_skill', action='write_file', name='my-notes', path='refs/empty.md', content='').error_code is None
+
+
+def test_unexpected_manage_skill_exception_is_logged(caplog, run, monkeypatch):
+    async def boom(*_args, **_kwargs):
+        raise RuntimeError('db exploded')
+
+    monkeypatch.setattr(run.store, 'skill_manage', boom)
+    with caplog.at_level('ERROR', logger='nexus_tools.builtins.skills'):
+        result = _call(run, 'manage_skill', action='create', skill_md=MD)
+    assert result.error_code == 'tool_failed' and result.data == 'tool_failed'
+    assert any('manage_skill' in record.getMessage() and 'action=create' in record.getMessage() for record in caplog.records)
