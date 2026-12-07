@@ -255,9 +255,10 @@ function replySession(answer: AgentStreamAnswer, isFinal: boolean): ChatAssistan
 
 .run-interim-marker {
   flex: 0 0 auto;
-  font-size: var(--app-text-xl);
-  line-height: 1.625;
-  color: var(--td-text-color-placeholder);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 26px;
+  color: var(--td-text-color-secondary);
   user-select: none;
   transform: translateY(-1px);
 }
@@ -271,7 +272,7 @@ function replySession(answer: AgentStreamAnswer, isFinal: boolean): ChatAssistan
   }
 
   :deep(.answer-event .answer-content.markdown-content) {
-    color: var(--td-text-color-secondary);
+    color: color-mix(in srgb, var(--td-text-color-primary) 82%, var(--td-text-color-secondary));
   }
 }
 
