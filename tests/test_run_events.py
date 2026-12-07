@@ -671,3 +671,86 @@ def test_pipeline_over_redis_streams_matches_the_memory_behaviour(redis_bus):
     items = drain(ch, run, 0, page, status, publish)
     assert [(i.event.kind, i.event.sequence) for i in items if i.kind == "event"] == [
         ("run.started", 1), ("message.delta", None), ("message.completed", 2)]
+
+
+def test_resume_after_waiting_input_clears_old_end_marker_and_streams_next_turn():
+    from nexus_platform.runs.bus.hook import publish_event
+    ch = install_channels(lambda: None, RunEventSettings(backend="memory", heartbeat_seconds=1.0))
+    run = uuid4()
+    # Turn 1 streams text/reasoning, asks the user for input, and emits run.waiting_input (which appends END).
+    ch.bus.publish(event(run, "reasoning.delta", turn=1, text="先确认选项"))
+    ch.bus.publish(event(run, "message.delta", turn=1, text="请选择一个方案"))
+    stored = [
+        event(run, "reasoning.completed", 1, turn=1, text="先确认选项"),
+        event(run, "message.completed", 2, turn=1, text="请选择一个方案", interim=True),
+        event(run, "input.requested", 3, input_request_id="req-1", question="选哪个？", candidates=["A", "B"]),
+        event(run, "run.waiting_input", 4, status="waiting_input"),
+    ]
+    for item in stored:
+        publish_event(item)
+
+    # User answers ask_user: input.received clears the old END marker and stale ephemeral entries.
+    received = event(run, "input.received", 5, input_request_id="req-1")
+    stored.append(received)
+    publish_event(received)
+
+    page, state, status = make_page(stored)
+
+    def publish_turn2():
+        time.sleep(0.1)
+        ch.bus.publish(event(run, "reasoning.delta", turn=2, text="按方案A执行"))
+        ch.bus.publish(event(run, "message.delta", turn=2, text="已按方案A完成"))
+        stored.append(event(run, "reasoning.completed", 6, turn=2, text="按方案A执行"))
+        publish_event(stored[-1])
+        stored.append(event(run, "message.completed", 7, turn=2, text="已按方案A完成"))
+        publish_event(stored[-1])
+        state["status"] = "completed"
+        stored.append(event(run, "run.completed", 8, status="completed"))
+        publish_event(stored[-1])
+
+    items = drain(ch, run, 4, page, status, publish_turn2)
+    emitted = [(i.event.kind, i.event.sequence, i.event.payload.get("turn")) for i in items if i.kind == "event"]
+    assert emitted == [
+        ("input.received", 5, None),
+        ("reasoning.delta", None, 2),
+        ("message.delta", None, 2),
+        ("reasoning.completed", 6, 2),
+        ("message.completed", 7, 2),
+        ("run.completed", 8, None),
+    ]
+
+
+def test_pipeline_reconnect_skips_ephemeral_of_turns_completed_before_cursor():
+    ch, run = build_channels(lambda: None, RunEventSettings(backend="memory", heartbeat_seconds=1.0)), uuid4()
+    # Bus still retains Turn 1's ephemeral deltas from before a network reconnect at cursor=2.
+    ch.bus.publish(event(run, "reasoning.delta", turn=1, text="old thought"))
+    ch.bus.publish(event(run, "message.delta", turn=1, text="old draft"))
+    stored = [
+        event(run, "reasoning.completed", 1, turn=1, text="old thought"),
+        event(run, "message.completed", 2, turn=1, text="old draft", interim=True),
+    ]
+    page, state, status = make_page(stored)
+
+    async def scenario():
+        out = []
+
+        def publish_turn2():
+            time.sleep(0.1)
+            ch.bus.publish(event(run, "message.delta", turn=2, text="fresh"))
+            stored.append(event(run, "message.completed", 3, turn=2, text="fresh"))
+            ch.bus.publish(stored[-1])
+            state["status"] = "completed"
+            ch.bus.publish_end(run)
+
+        task_publish = asyncio.get_running_loop().run_in_executor(None, publish_turn2)
+        async for item in stream_run_events(ch, run, 2, page, status, prior_completed=lambda: ({1}, {1})):
+            out.append(item)
+        await task_publish
+        return out
+
+    items = asyncio.run(asyncio.wait_for(scenario(), 10))
+    emitted = [(i.event.kind, i.event.sequence, i.event.payload.get("turn")) for i in items if i.kind == "event"]
+    assert emitted == [
+        ("message.delta", None, 2),
+        ("message.completed", 3, 2),
+    ]

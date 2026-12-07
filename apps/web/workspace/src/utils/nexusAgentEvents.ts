@@ -170,6 +170,8 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
         const done = event.event_type === 'reasoning.completed'
         const previous = thinkingByTurn.get(turn)
         if (previous) {
+          // Ignore stale reasoning deltas replayed after the turn's reasoning completed.
+          if (!done && previous.done) break
           previous.content = done ? text : previous.content + text
           previous.thinking = !done
           previous.done = done
@@ -186,6 +188,9 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
       case 'message.delta': {
         const text = typeof payload.text === 'string' ? payload.text : ''
         const turn = typeof payload.turn === 'number' ? payload.turn : 0
+        // Ignore stale deltas replayed for a turn whose answer was already sealed or closed.
+        const existing = answerByTurn.get(turn)
+        if (existing && (existing.sealed || existing.done)) break
         if (openAnswer && openAnswer.turn === turn) {
           openAnswer.content += text
         } else {

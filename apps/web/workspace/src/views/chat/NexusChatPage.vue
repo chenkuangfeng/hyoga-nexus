@@ -424,6 +424,7 @@ async function loadRunEvents(sessionId: string) {
         const events = await listRunEvents(tenant, id)
         if (activeSessionId.value !== sessionId) return
         eventsByRun.value = new Map(eventsByRun.value).set(id, events)
+        if (run.value?.id === id) native.seedEvents(id, events)
       } catch {
         /* the row keeps its persisted text */
       }

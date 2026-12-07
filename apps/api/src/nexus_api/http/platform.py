@@ -675,9 +675,31 @@ def list_run_events(
             with factory() as session:
                 return runs.get_run(session, principal, tenant_id, run_id).status
 
+        def prior_completed() -> tuple[set[int], set[int]]:
+            from nexus_platform.persistence.models import RunEventRecord
+            with factory() as session:
+                runs.get_run(session, principal, tenant_id, run_id)
+                rows = session.execute(select(RunEventRecord.event_type, RunEventRecord.payload).where(
+                    RunEventRecord.run_id == run_id,
+                    RunEventRecord.sequence <= cursor,
+                    RunEventRecord.event_type.in_(("message.completed", "reasoning.completed")),
+                )).all()
+            done_messages: set[int] = set()
+            done_reasoning: set[int] = set()
+            for kind, payload in rows:
+                turn = payload.get("turn") if isinstance(payload, dict) else None
+                if not isinstance(turn, int):
+                    continue
+                if kind == "message.completed":
+                    done_messages.add(turn)
+                elif kind == "reasoning.completed":
+                    done_reasoning.add(turn)
+            return done_messages, done_reasoning
+
         async def stream():
             heartbeat = ': heartbeat\n\n'
-            async for item in stream_run_events(channels, run_id, cursor, page, current_status):
+            async for item in stream_run_events(channels, run_id, cursor, page, current_status,
+                                                prior_completed=prior_completed):
                 if item.kind == 'heartbeat':
                     yield heartbeat
                 elif item.kind == 'resync':

@@ -20,6 +20,8 @@ _PENDING = "run_events_pending"
 #: Events after which a Run's stream is finished: it ended, or it stopped to wait for the user.
 STREAM_END_KINDS = frozenset({"run.completed", "run.failed", "run.cancelled", "run.interrupted",
                               "run.waiting_input", "run.waiting_approval"})
+#: Events that resume a previously paused Run: drop the old bus segment (its END marker and stale ephemeral text).
+STREAM_RESUME_KINDS = frozenset({"input.received", "approval.resolved"})
 #: A cancel request wakes the worker that is running the Run.
 CANCEL_KIND = "run.cancel_requested"
 
@@ -35,6 +37,8 @@ def publish_event(bus_event: BusEvent) -> None:
     if current is None:
         return
     try:
+        if bus_event.kind in STREAM_RESUME_KINDS:
+            current.bus.cleanup(bus_event.run_id)
         current.bus.publish(bus_event)
         if bus_event.kind in STREAM_END_KINDS:
             current.bus.publish_end(bus_event.run_id)

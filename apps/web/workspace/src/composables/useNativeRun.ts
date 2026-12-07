@@ -20,6 +20,7 @@ import {
   type BlockedSession,
   type ConversationMessage,
   type PendingInput,
+  type RunEvent,
   type RunView,
 } from '@nexus-web/core/api/native-runs'
 import {
@@ -271,6 +272,16 @@ export function useNativeRun(getTenantId: () => string | null) {
     if (generation === expected && getTenantId() === tenantId && blocked.value === current) blocked.value = null
   }
 
+  /** Seed durable history for a paused Run loaded from REST so resuming continues from its cursor without flashing empty. */
+  function seedEvents(runId: string, events: readonly RunEvent[]) {
+    if (state.value.run?.id !== runId || state.value.lastSequence > 0 || !events.length) return
+    let next = state.value
+    for (const event of events) {
+      if (event.run_id === runId) next = appendEvent(next, event)
+    }
+    state.value = next
+  }
+
   return {
     state,
     blocked,
@@ -279,6 +290,7 @@ export function useNativeRun(getTenantId: () => string | null) {
     streamError,
     submitting,
     loadSession,
+    seedEvents,
     send,
     acknowledge,
     cancel,

@@ -232,3 +232,28 @@ test('阶段性正文和思考各自就地定稿，重放与实时结果一致',
     assert.equal(displayed[1].type, 'tool_call')
   }
 })
+
+test('已定稿轮次忽略迟到或重放的 delta，避免思考重开或顺序错乱', () => {
+  const stream = toAgentEventStream([
+    ev('reasoning.completed', { text: '第一轮思考', turn: 1 }),
+    ev('message.completed', { text: '请先选择方案。', turn: 1, interim: true }),
+    ev('input.requested', { input_request_id: 'req-1', question: '选择方案', candidates: ['A', 'B'] }),
+    ev('input.received', { input_request_id: 'req-1' }),
+    // 模拟断线重连后迟到重放的 Turn 1 delta
+    ev('reasoning.delta', { text: '第一轮思考', turn: 1 }),
+    ev('message.delta', { text: '请先选择方案。', turn: 1 }),
+    ev('message.delta', { text: '正在执行方案 A。', turn: 2 }),
+  ], 'running')
+
+  const thinking = stream.filter(item => item.type === 'thinking')
+  assert.equal(thinking.length, 1)
+  assert.equal(thinking[0]?.content, '第一轮思考')
+  assert.equal(thinking[0]?.done, true)
+
+  const answers = stream.filter(item => item.type === 'answer')
+  assert.equal(answers.length, 2)
+  assert.equal(answers[0]?.content, '请先选择方案。')
+  assert.equal(answers[0]?.intermediate_answer, true)
+  assert.equal(answers[1]?.content, '正在执行方案 A。')
+  assert.equal(answers[1]?.done, false)
+})

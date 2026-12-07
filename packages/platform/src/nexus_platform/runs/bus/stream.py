@@ -50,16 +50,28 @@ class StreamItem:
 
 
 async def stream_run_events(ch: Channels, run_id: UUID, after_sequence: int, page: Page,
-                            status: Callable[[], str]) -> AsyncIterator[StreamItem]:
+                            status: Callable[[], str], *,
+                            prior_completed: Callable[[], tuple[set[int], set[int]]] | None = None
+                            ) -> AsyncIterator[StreamItem]:
     """Yield ``StreamItem`` until the Run ends or waits; raises nothing for an unreachable bus (falls back to the database)."""
     bus = ch.bus
     heartbeat = ch.settings.heartbeat_seconds
     last = after_sequence
-    completed_turns: set[int] = set()
+    completed_message_turns: set[int] = set()
+    completed_reasoning_turns: set[int] = set()
+    if after_sequence > 0 and prior_completed is not None:
+        done_messages, done_reasoning = await asyncio.to_thread(prior_completed)
+        completed_message_turns.update(done_messages)
+        completed_reasoning_turns.update(done_reasoning)
 
     def note(event: BusEvent) -> None:
-        if event.kind == "message.completed" and isinstance(event.payload.get("turn"), int):
-            completed_turns.add(event.payload["turn"])
+        turn = event.payload.get("turn")
+        if not isinstance(turn, int):
+            return
+        if event.kind == "message.completed":
+            completed_message_turns.add(turn)
+        elif event.kind == "reasoning.completed":
+            completed_reasoning_turns.add(turn)
 
     async def catch_up() -> AsyncIterator[BusEvent]:
         """Durable events after ``last`` straight from the database."""
@@ -116,8 +128,13 @@ async def stream_run_events(ch: Channels, run_id: UUID, after_sequence: int, pag
                     return
                 elif item.sequence is None:
                     turn = item.payload.get("turn")
-                    if turn not in completed_turns:
-                        yield StreamItem("event", item, last)
+                    if item.kind == "message.delta" and turn in completed_message_turns:
+                        continue
+                    if item.kind == "reasoning.delta" and turn in completed_reasoning_turns:
+                        continue
+                    yield StreamItem("event", item, last)
+                elif item.sequence <= last:
+                    note(item)
                 elif item.sequence > last:
                     if item.sequence == last + 1:
                         last = item.sequence
