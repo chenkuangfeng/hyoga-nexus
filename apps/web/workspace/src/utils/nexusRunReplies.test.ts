@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { RunEvent } from '@nexus-web/core/api/native-run-types'
 import { foldProgressIntoThinking } from './agentTimelinePresentation'
 import { toAgentEventStream } from './nexusAgentEvents'
-import { finalAnswerSealed, partitionRunReplies, presentReplyAnswer, runPreview, shouldHideLiveActivity } from './nexusRunReplies'
+import { collectRunProcess, finalAnswerSealed, partitionRunReplies, presentReplyAnswer, runPreview, shouldHideLiveActivity } from './nexusRunReplies'
 
 function events(rows: [string, Record<string, unknown>][]): RunEvent[] {
   return rows.map(([event_type, payload], index) => ({
@@ -140,4 +140,36 @@ test('interim reply presentation stays an answer event instead of folding into a
   const final = presentReplyAnswer(parsed.replies[1]!.answer, true)
   assert.equal(final.superseded, false)
   assert.equal(final.intermediate_answer, undefined)
+})
+
+test('collectRunProcess aggregates reasoning rounds and tool calls across replies and splits interim vs final', () => {
+  const parsed = partitionRunReplies(toAgentEventStream(events([
+    ['reasoning.completed', { turn: 1, text: 'check logs' }],
+    ['message.completed', { turn: 1, text: 'I will check logs.', interim: true }],
+    ['tool.started', { invocation_id: 't1', name: 'read_file' }],
+    ['tool.completed', { invocation_id: 't1', summary: 'ok' }],
+    ['reasoning.completed', { turn: 2, text: 'check config' }],
+    ['message.completed', { turn: 2, text: 'Now checking config.', interim: true }],
+    ['tool.started', { invocation_id: 't2', name: 'search_knowledge' }],
+    ['tool.completed', { invocation_id: 't2', summary: 'found' }],
+    ['message.completed', { turn: 3, text: 'Root cause identified.' }],
+  ]), 'completed'), true)
+
+  const overview = collectRunProcess(parsed)
+  assert.equal(overview.reasoningRounds, 2)
+  assert.equal(overview.toolCalls, 2)
+  assert.deepEqual(overview.interimReplies.map(s => s.answer.content), ['I will check logs.', 'Now checking config.'])
+  assert.equal(overview.finalReply?.answer.content, 'Root cause identified.')
+
+  // While still running with only interim narration and a pending tool, there is no finalReply yet.
+  const running = partitionRunReplies(toAgentEventStream(events([
+    ['reasoning.completed', { turn: 1, text: 'check logs' }],
+    ['message.completed', { turn: 1, text: 'I will check logs.', interim: true }],
+    ['tool.started', { invocation_id: 't1', name: 'read_file' }],
+  ]), 'running'), false)
+  const liveOverview = collectRunProcess(running)
+  assert.equal(liveOverview.reasoningRounds, 1)
+  assert.equal(liveOverview.toolCalls, 1)
+  assert.equal(liveOverview.interimReplies.length, 1)
+  assert.equal(liveOverview.finalReply, undefined)
 })

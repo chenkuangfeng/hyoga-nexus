@@ -15,6 +15,15 @@ export interface RunReplies {
   draft: AgentStreamAnswer | undefined
 }
 
+export interface RunProcessOverview {
+  steps: ProcessStep[]
+  alerts: ProcessStep[]
+  interimReplies: ReplySection[]
+  finalReply: ReplySection | undefined
+  reasoningRounds: number
+  toolCalls: number
+}
+
 /** Keep interactive cards outside disclosures so Run execution can be resumed. */
 function isInlineStep(event: ProcessStep): boolean {
   switch (event.type) {
@@ -91,6 +100,30 @@ export function presentReplyAnswer(answer: AgentStreamAnswer, isFinal: boolean):
     superseded: false,
     ...(isFinal ? {} : { intermediate_answer: true }),
   }
+}
+
+/** Aggregate one Run's steps, alerts and reply roles for the unified single-heading layout. */
+export function collectRunProcess(sections: RunReplies): RunProcessOverview {
+  const steps: ProcessStep[] = []
+  const alerts: ProcessStep[] = []
+  for (const section of sections.replies) {
+    steps.push(...section.steps)
+    alerts.push(...section.alerts)
+  }
+  steps.push(...sections.steps)
+  alerts.push(...sections.alerts)
+
+  const last = sections.replies[sections.replies.length - 1]
+  const finalReply = last && !last.answer.intermediate_answer ? last : undefined
+  const interimReplies = finalReply ? sections.replies.slice(0, -1) : sections.replies
+
+  let reasoningRounds = 0
+  let toolCalls = 0
+  for (const step of steps) {
+    if (step.type === 'thinking' && step.content.trim()) reasoningRounds += 1
+    else if (step.type === 'tool_call' && step.tool_name !== 'thinking') toolCalls += 1
+  }
+  return { steps, alerts, interimReplies, finalReply, reasoningRounds, toolCalls }
 }
 
 /** Pick the most recent meaningful progress among in-flight invocations. */
