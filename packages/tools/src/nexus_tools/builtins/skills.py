@@ -109,7 +109,7 @@ def skills_tools():
         if action == 'delete_draft':
             return ToolResult(f"Draft {result['name']} deleted.")
         return ToolResult(f"Draft {result['name']} updated. Files: {', '.join(result['files']) or '(none)'}.{_lint(result)}\n"
-                          'Nothing is live until save_skill succeeds.')
+                          f'Nothing is live until save_skill(name="{result["name"]}") succeeds.')
     yield RegisteredTool(ToolDefinition('manage_skill',
         'Write or change a skill draft that the user can later save as one of their private skills. First action for an '
         'existing skill is `view`; every other edit needs the draft to have been viewed in this conversation. Actions: '
@@ -148,9 +148,10 @@ def skills_tools():
         return ToolResult(f"Saved {result['skill']} as version {result['version']} (scan: {result['verdict']}). {state}"
                           f"{_lint(result)}")
     yield RegisteredTool(ToolDefinition('save_skill',
-        'Save a draft as the next version of the user\'s private skill. The user is asked to confirm every time. Only the '
-        'user sees a private skill; earlier versions are kept and can be restored with rollback_skill. Refused when the '
-        'scan finds something dangerous or when the draft\'s base changed since it was started.',
+        'Save a draft as the next version of the user\'s private skill. Only accepts `name` (the version number is '
+        'assigned automatically; do not pass `version`). The user is asked to confirm every time. Only the user sees a '
+        'private skill; earlier versions are kept and can be restored with rollback_skill. Refused when the scan finds '
+        'something dangerous or when the draft\'s base changed since it was started.',
         {'type': 'object', 'properties': {'name': _NAME}, 'required': ['name'], 'additionalProperties': False},
         side_effects=True, risk='destructive', requires_approval=True), save, lambda r: r.data)
 

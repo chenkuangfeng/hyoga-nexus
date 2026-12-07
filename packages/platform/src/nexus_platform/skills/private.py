@@ -271,6 +271,8 @@ def save(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, profile: str
     try:
         result = service._publish_version(db, tenant_id, user_id, draft.skill_md, dict(draft.files), PRIVATE_SOURCE,
                                           binary=binary, profile=profile, owner_user_id=user_id)
+    except (SkillFormatError, SkillFileError) as exc:
+        raise InvalidConfiguration(str(exc)) from None
     except Conflict as exc:
         if str(exc) == 'skill_version_unchanged':
             db.delete(draft)

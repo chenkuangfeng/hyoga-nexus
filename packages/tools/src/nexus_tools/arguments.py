@@ -353,8 +353,11 @@ def _reason(error) -> str:
     if validator == 'enum':
         return '取值应为 ' + ' / '.join(json.dumps(item, ensure_ascii=False) for item in expected)[:200]
     if validator == 'additionalProperties':
-        extra = sorted(set(error.instance) - set(error.schema.get('properties', {}))) if isinstance(error.instance, dict) else []
-        return '不允许的字段 ' + '、'.join(extra)[:200]
+        properties = error.schema.get('properties', {}) if isinstance(error.schema, dict) else {}
+        allowed = sorted(properties) if isinstance(properties, dict) else []
+        extra = sorted(set(error.instance) - set(allowed)) if isinstance(error.instance, dict) else []
+        message = '不允许的字段 ' + '、'.join(extra)[:200]
+        return f"{message}（仅允许：{'、'.join(allowed)[:200]}）" if allowed else message
     bounds = {'minimum': '不能小于', 'maximum': '不能大于', 'exclusiveMinimum': '必须大于', 'exclusiveMaximum': '必须小于',
               'minLength': '长度不能少于', 'maxLength': '长度不能超过', 'minItems': '元素数不能少于',
               'maxItems': '元素数不能超过', 'pattern': '格式应匹配', 'const': '取值应为', 'format': '格式应为'}

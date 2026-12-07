@@ -50,7 +50,7 @@ def _call(run, tool_name, **arguments):
 
 def test_write_save_and_load_in_one_conversation(database, run):
     created = _call(run, 'manage_skill', action='create', skill_md=MD, files={'refs/a.md': 'one'})
-    assert 'Draft my-notes updated' in created.data and 'Nothing is live' in created.data
+    assert 'Draft my-notes updated' in created.data and 'save_skill(name="my-notes")' in created.data
     with pytest.raises(Exception):  # not live until saved: a draft cannot be loaded as a skill
         asyncio.run(run.store.load_skill('my-notes'))
     saved = _call(run, 'save_skill', name='my-notes')
@@ -140,3 +140,11 @@ def test_unexpected_manage_skill_exception_is_logged(caplog, run, monkeypatch):
         result = _call(run, 'manage_skill', action='create', skill_md=MD)
     assert result.error_code == 'tool_failed' and result.data == 'tool_failed'
     assert any('manage_skill' in record.getMessage() and 'action=create' in record.getMessage() for record in caplog.records)
+
+
+def test_save_skill_rejects_extra_version_field_with_allowed_fields_hint():
+    from nexus_tools.arguments import describe_errors
+    definition = builtins().get('save_skill', 'v1').definition
+    assert 'do not pass `version`' in definition.description
+    problem = describe_errors(definition.parameters, {'name': 'my-notes', 'version': 1})
+    assert '不允许的字段 version' in problem and '仅允许：name' in problem
