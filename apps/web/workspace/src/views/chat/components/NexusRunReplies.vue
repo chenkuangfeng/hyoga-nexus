@@ -21,7 +21,7 @@ const emit = defineEmits<{ fork: [id: string]; rewind: [id: string]; scrollBotto
 const { t } = useI18n()
 const display = useChatDisplayStore()
 
-/** Entire Run's aggregated process steps stay collapsed under the single heading by default. */
+/** Entire Run's aggregated process steps stay collapsed under the heading by default. */
 const stepsExpanded = ref(false)
 const sections = computed(() => partitionRunReplies(props.row.agentEventStream, props.row.is_completed))
 const overview = computed(() => collectRunProcess(sections.value))
@@ -36,7 +36,22 @@ const showHeading = computed(() => (
   || props.row.run_status === 'cancelled'
 ))
 
-const stepsSummary = computed(() => {
+/** Safely render `<strong>` numeric highlights from locale templates without `v-html`. */
+function parseStrongTokens(text: string): { text: string; strong: boolean }[] {
+  const tokens: { text: string; strong: boolean }[] = []
+  const re = /<strong>(.*?)<\/strong>/g
+  let last = 0
+  for (const match of text.matchAll(re)) {
+    const start = match.index ?? 0
+    if (start > last) tokens.push({ text: text.slice(last, start), strong: false })
+    if (match[1]) tokens.push({ text: match[1], strong: true })
+    last = start + match[0].length
+  }
+  if (last < text.length) tokens.push({ text: text.slice(last), strong: false })
+  return tokens
+}
+
+const stepsSummaryTokens = computed(() => {
   const { reasoningRounds, toolCalls, steps } = overview.value
   const parts: string[] = []
   if (reasoningRounds > 0) parts.push(t('agent.reasoningRounds', { rounds: reasoningRounds }))
@@ -44,7 +59,7 @@ const stepsSummary = computed(() => {
   if (parts.length === 0 && steps.length > 0) {
     parts.push(t('agent.stepsCompleted', { steps: steps.length }))
   }
-  return parts.join(t('agent.stepSummarySeparator'))
+  return parseStrongTokens(parts.join(t('agent.stepSummarySeparator')))
 })
 
 function toggleSteps() {
@@ -70,24 +85,28 @@ function replySession(answer: AgentStreamAnswer, isFinal: boolean): ChatAssistan
 
 <template>
   <article class="run-replies" data-testid="chat-run-reply">
-    <button
-      v-if="showHeading && canExpandSteps"
-      type="button"
-      class="run-reply__heading is-expandable"
-      data-testid="chat-run-heading"
-      :aria-expanded="stepsExpanded"
-      @click="toggleSteps"
-    >
-      <span class="run-reply__avatar"><ChatTimelineIcon name="agent" /></span>
-      <span class="run-reply__name">{{ assistantName }}</span>
-      <span class="run-reply__summary" data-testid="chat-run-steps-summary">{{ stepsSummary }}</span>
-      <ChatTimelineIcon class="run-reply__chevron" width="14" height="14"
-        :name="stepsExpanded ? 'chevron-down' : 'chevron-right'" />
-    </button>
-    <div v-else-if="showHeading" class="run-reply__heading" data-testid="chat-run-heading">
+    <div v-if="showHeading" class="run-reply__heading" data-testid="chat-run-heading">
       <span class="run-reply__avatar"><ChatTimelineIcon name="agent" /></span>
       <span class="run-reply__name">{{ assistantName }}</span>
     </div>
+
+    <button
+      v-if="showHeading && canExpandSteps"
+      type="button"
+      class="run-reply__steps-toggle"
+      data-testid="chat-run-steps-toggle"
+      :aria-expanded="stepsExpanded"
+      @click="toggleSteps"
+    >
+      <span class="run-reply__summary" data-testid="chat-run-steps-summary">
+        <template v-for="(token, idx) in stepsSummaryTokens" :key="idx">
+          <strong v-if="token.strong">{{ token.text }}</strong>
+          <template v-else>{{ token.text }}</template>
+        </template>
+      </span>
+      <ChatTimelineIcon class="run-reply__chevron" width="14" height="14"
+        :name="stepsExpanded ? 'chevron-down' : 'chevron-right'" />
+    </button>
 
     <div v-if="showHeading && canExpandSteps && stepsExpanded" class="run-reply__steps" data-testid="chat-run-steps">
       <AgentStreamDisplay :session="processSession(overview.steps)" :session-id="sessionId"
@@ -137,36 +156,13 @@ function replySession(answer: AgentStreamAnswer, isFinal: boolean): ChatAssistan
 }
 
 .run-reply__heading {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
   min-height: 30px;
   width: fit-content;
-  max-width: 100%;
-  padding: 2px 4px 2px 0;
-  border: 0;
-  border-radius: var(--app-radius-md);
-  background: transparent;
   color: var(--td-text-color-primary);
-  font-family: inherit;
   font-size: var(--app-text-base);
-  text-align: left;
-
-  &.is-expandable {
-    padding: 2px 8px 2px 2px;
-    margin-left: -2px;
-    cursor: pointer;
-    transition: background var(--app-motion-fast) ease;
-
-    &:hover {
-      background: var(--td-bg-color-container-hover);
-    }
-
-    &:focus-visible {
-      outline: 2px solid var(--td-brand-color);
-      outline-offset: 2px;
-    }
-  }
 }
 
 .run-reply__avatar {
@@ -188,14 +184,45 @@ function replySession(answer: AgentStreamAnswer, isFinal: boolean): ChatAssistan
   white-space: nowrap;
 }
 
-.run-reply__summary {
+.run-reply__steps-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin: -2px 0 0 -6px;
+  padding: 3px 8px 3px 6px;
+  border: 0;
+  border-radius: var(--app-radius-sm);
+  background: transparent;
   color: var(--td-text-color-secondary);
+  font-family: inherit;
   font-size: var(--app-text-sm);
-  font-weight: 400;
   line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--app-motion-fast) ease, color var(--app-motion-fast) ease;
+
+  &:hover {
+    background: var(--td-bg-color-container-hover);
+    color: var(--td-text-color-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--td-brand-color);
+    outline-offset: 2px;
+  }
+}
+
+.run-reply__summary {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+
+  strong {
+    font-weight: 600;
+    color: var(--td-text-color-primary);
+  }
 }
 
 .run-reply__chevron {
@@ -204,61 +231,36 @@ function replySession(answer: AgentStreamAnswer, isFinal: boolean): ChatAssistan
 }
 
 .run-reply__steps {
-  margin-left: 4px;
   min-width: 0;
 }
 
-/* Compact vertical timeline for interim assistant narration: aligns with the 30px avatar centerline. */
+/* Interim replies share the exact markdown typography and left alignment of the
+   final answer, distinguished gently by a soft surface and secondary foreground. */
 .run-interim-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-left: 14px;
-  padding: 2px 0 2px 14px;
-  border-left: 2px solid var(--td-component-stroke);
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--td-component-stroke) 65%, transparent);
+  border-radius: var(--app-radius-md);
+  background: color-mix(in srgb, var(--td-bg-color-secondarycontainer) 55%, transparent);
   min-width: 0;
 }
 
 .run-interim-list .run-interim-item {
   min-width: 0;
 
+  & + .run-interim-item {
+    padding-top: 8px;
+    border-top: 1px solid color-mix(in srgb, var(--td-component-stroke) 45%, transparent);
+  }
+
   :deep(.answer-event) {
     min-height: 0;
   }
 
   :deep(.answer-event .answer-content.markdown-content) {
-    font-size: var(--app-text-base);
-    line-height: 1.55;
     color: var(--td-text-color-secondary);
-  }
-
-  :deep(.answer-event .answer-content.markdown-content p) {
-    margin: 0 0 0.2em;
-    line-height: 1.55;
-  }
-
-  :deep(.answer-event .answer-content.markdown-content p + p) {
-    margin-top: 0.45em;
-  }
-
-  :deep(.answer-event .answer-content.markdown-content p:last-child) {
-    margin-bottom: 0;
-  }
-
-  :deep(.answer-event .answer-content.markdown-content ul),
-  :deep(.answer-event .answer-content.markdown-content ol) {
-    margin: 0.25em 0 0.45em;
-  }
-
-  :deep(.answer-event .answer-content.markdown-content h1),
-  :deep(.answer-event .answer-content.markdown-content h2),
-  :deep(.answer-event .answer-content.markdown-content h3),
-  :deep(.answer-event .answer-content.markdown-content h4),
-  :deep(.answer-event .answer-content.markdown-content h5),
-  :deep(.answer-event .answer-content.markdown-content h6) {
-    margin-top: 0.55em;
-    margin-bottom: 0.2em;
-    color: var(--td-text-color-primary);
   }
 }
 
