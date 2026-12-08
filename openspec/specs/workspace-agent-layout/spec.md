@@ -37,3 +37,8 @@
 - Docker、bwrap 与 Local 执行后端 MUST 支持在 `/drafts/<name>/` 中读写与调试技能脚本，并通过环境变量 `NEXUS_SKILL_DRAFTS_DIR` 暴露草稿根目录；会话结束的空目录回收 MUST NOT 删除 `skills/drafts/`。
 - 新建技能草稿 MUST 直接在 `/drafts/<name>/` 编写，修改已有私有技能 MUST 从已保存技能复制到 `/drafts/<name>/` 进行（`manage_skill(action="view", name=...)` 自动拷贝并输出草稿目录路径，亦支持在 `/drafts/<name>/` 直接编辑）。
 - `manage_skill` 与 `save_skill` MUST 在执行前自动读取并校验 `/drafts/<name>/` 的磁盘改动并同步至数据库草稿，忽略运行期缓存（`__pycache__`、`*.pyc`、隐藏临时文件），保存仍完整执行安全扫描、审批与版本发布流程。
+
+### Requirement: 技能工作区独立于执行环境与终端工具组
+- 技能草稿同步（`skills/drafts/<name>/`）与已保存版本落盘（`skills/<name>@<hash前12位>/`）MUST 通过轻量的 `SkillWorkspace` 直接操作 `<workspace_root>/tenants/<tenant>/agents/<agent>/users/<user>/skills/`，不依赖通用终端/文件工具组开关，也不依赖容器沙箱或 `[sandbox].enabled`。
+- 只有执行命令、文件工具、运行技能脚本（`run_skill`）或构建依赖环境时才依赖智能体选定的执行环境档位（可以是 `local`、`docker`、`bwrap`、`ssh` 或 `managed`）。
+- 无执行环境会话时，`load_skill` 与 `save_skill` 仍 MUST 将带附属文件的技能版本落盘至 `SkillWorkspace`，同时不向模型泄露宿主机路径。

@@ -1,0 +1,11 @@
+- [x] 1. 抽出轻量 `SkillWorkspace` 并解耦 Worker 装配
+  - [x] 1.1 在 `packages/sandbox/src/nexus_sandbox/skills.py` 新增 `SkillWorkspace` 与 `skill_workspace_for`
+  - [x] 1.2 在 `apps/worker/src/nexus_worker/sandbox_runtime.py` 新增不依赖 `[sandbox].enabled` 的 `skill_workspace_for`
+  - [x] 1.3 更新 `apps/worker/src/nexus_worker/native.py` 与 `subagent.py` 无条件装配并透传 `skill_workspace`
+- [x] 2. 解耦 `RunServices`、`store` 并统一执行环境表述
+  - [x] 2.1 更新 `packages/tools/src/nexus_tools/builtins/services.py` 使 `skill_manage`/`skill_save` 支持独立的 `skill_workspace`
+  - [x] 2.2 更新 `packages/platform/src/nexus_platform/runs/store.py` 使 `load_skill`/`read_skill_file` 在无执行环境时也能通过 `skill_workspace` 落盘
+  - [x] 2.3 更新 `packages/tools/src/nexus_tools/builtins/skills.py` 透传 `skill_workspace` 并统一“执行环境（local/docker/bwrap）”表述
+- [x] 3. 回归测试、文档与归档
+  - [x] 3.1 在 `tests/test_sandbox_skills.py` 与 `tests/test_skill_tools.py` 补充无执行环境（`sandbox=None`）下的技能工作区同步与落盘测试
+  - [x] 3.2 运行验证测试，同步活规格与文档，归档并提交推送

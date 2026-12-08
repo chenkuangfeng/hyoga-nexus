@@ -9,10 +9,12 @@ import asyncio
 import logging
 import time
 from functools import lru_cache
+from pathlib import Path
 
 from nexus_core.deployment import DeploymentConfigError
 from nexus_sandbox.manager import SandboxManager
-from nexus_sandbox.settings import apply_profile_policy, configuration_revision, load_config
+from nexus_sandbox.settings import apply_profile_policy, configuration_revision, default_workspace_root, load_config
+from nexus_sandbox.skills import SkillWorkspace, skill_workspace_for as _build_skill_workspace
 
 logger = logging.getLogger("nexus_worker.sandbox")
 
@@ -58,6 +60,26 @@ def manager(profile: str | None = None) -> SandboxManager | None:
 def managers() -> list[SandboxManager]:
     """Every manager created so far (for reclamation)."""
     return list(_managers.values())
+
+
+def workspace_root() -> Path:
+    """Shared workspace root path, resolved even when execution profiles are disabled."""
+    try:
+        return Path(load_config(include_policies=False).workspace_root)
+    except DeploymentConfigError:
+        return Path(default_workspace_root())
+
+
+def skill_workspace_for(tenant_id: str, *, user_id: str | None = None, agent_id: str | None = None,
+                        tenant_dir: str | None = None, agent_dir: str | None = None,
+                        user_dir: str | None = None) -> SkillWorkspace:
+    """Lightweight skill & draft directory handle for one (tenant, agent, user), independent of sandbox tools."""
+    return _build_skill_workspace(
+        workspace_root(),
+        tenant_dir=tenant_dir or str(tenant_id),
+        agent_dir=agent_dir or (str(agent_id) if agent_id is not None else 'default'),
+        user_dir=user_dir or (str(user_id) if user_id is not None else 'default'),
+    )
 
 
 def session_for(tenant_id: str, session_id: str, *, default_timeout: float, output_limit: int,

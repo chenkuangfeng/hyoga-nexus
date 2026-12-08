@@ -79,7 +79,8 @@ class SubagentRunner:
 
     def __init__(self, *, build_model, registry, parent_bindings: dict[str, str], parent_policy: NativePolicy,
                  hidden_groups: frozenset[str], access, services_store, sandbox, token, parent_progress,
-                 parent_budget: ExecutionBudget, emit, run_id: str, session_id: str, tenant_id: str):
+                 parent_budget: ExecutionBudget, emit, run_id: str, session_id: str, tenant_id: str,
+                 skill_workspace=None):
         self.__dict__.update(locals())
         del self.__dict__['self']
 
@@ -116,7 +117,9 @@ class SubagentRunner:
         spill = OutputSpill(output_budget.inline, output_budget.preview, output_budget.page)
         gateway = AuthorizedToolGateway(
             self.registry, NoApprovalAccess(self.access), bindings, run_id=self.run_id, session_id=self.session_id,
-            tenant_id=self.tenant_id, services=RunServices(self.services_store, {}, self.sandbox), spill=spill,
+            tenant_id=self.tenant_id,
+            services=RunServices(self.services_store, {}, self.sandbox, skill_workspace=self.skill_workspace),
+            spill=spill,
             defer_output_projection=True, turn_budget=output_budget.turn, injection_scan=policy.tool_injection_scan,
             tool_access=policy.tool_access, hidden_groups=frozenset(self.hidden_groups) | {'collab'},
             defer_min_tokens=policy.tool_search_min_tokens)

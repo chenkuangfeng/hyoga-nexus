@@ -221,3 +221,58 @@ def test_drafts_root_is_writable_isolated_and_mounted_across_backends(tmp_path):
     at_drafts = bwrap_args.index(str(drafts.resolve()))
     assert bwrap_args[at_drafts - 1:at_drafts + 2] == ['--bind', str(drafts.resolve()), '/drafts']
     assert bwrap_args[bwrap_args.index('NEXUS_SKILL_DRAFTS_DIR') + 1] == '/drafts'
+
+
+def test_skill_workspace_works_independently_of_execution_environment(tmp_path):
+    from types import SimpleNamespace
+    from nexus_tools.builtins.registration import builtins
+    from nexus_tools.builtins.services import RunServices
+
+    ws = projection.skill_workspace_for(tmp_path / 'ws', tenant_dir='研发空间', agent_dir='助手', user_dir='张三')
+    assert not ws.skills_dir.exists()  # lazy: never creates dirs on construction
+    with pytest.raises(SandboxError, match='sandbox_session_invalid'):
+        projection.skill_workspace_for(tmp_path / 'ws', tenant_dir='../escape', agent_dir='a', user_dir='u')
+
+    body = '---\nname: doc-skill\ndescription: Docs only\n---\n# Steps\nFollow refs/guide.md.\n'
+    captured = {}
+
+    class StubStore:
+        async def skill_manage(self, action, arguments, *, workspace_files=None):
+            captured['manage'] = (action, workspace_files)
+            return {'name': 'doc-skill', 'files': ['refs/guide.md'],
+                    '_workspace_files': {'SKILL.md': body, 'refs/guide.md': 'v1'}}
+
+        async def skill_save(self, name, *, workspace_files=None):
+            captured['save'] = (name, workspace_files)
+            return {'skill': name, 'version': 1, 'verdict': 'safe', 'build_state': 'ready',
+                    '_workspace_projection': (HASH, workspace_files)}
+
+    # No sandbox / execution environment wired at all (sandbox=None).
+    services = RunServices(StubStore(), {}, sandbox=None, skill_workspace=ws)
+    reg = builtins()
+
+    def call(tool_name, **args):
+        return run(reg.get(tool_name, 'v1').handler(args, SimpleNamespace(services=services)))
+
+    assert call('manage_skill', action='create', skill_md=body).error_code is None
+    assert (ws.drafts_dir / 'doc-skill' / 'refs' / 'guide.md').read_text(encoding='utf-8') == 'v1'
+
+    # Direct edit in skills/drafts/ is picked up on save_skill, draft is cleaned, and ready version is projected.
+    (ws.drafts_dir / 'doc-skill' / 'refs' / 'guide.md').write_text('v2', encoding='utf-8')
+    saved = call('save_skill', name='doc-skill')
+    assert saved.error_code is None and 'live now' in saved.data
+    assert captured['save'][1]['refs/guide.md'] == 'v2'
+    assert not (ws.drafts_dir / 'doc-skill').exists()
+    assert (ws.skills_dir / ('doc-skill@' + HASH[:12]) / 'refs' / 'guide.md').read_text(encoding='utf-8') == 'v2'
+
+    # skill_sandbox_required keeps its stable error_code while explaining that any execution profile works.
+    class FailingStore:
+        async def skill_save(self, name, *, workspace_files=None):
+            err = ValueError('skill_sandbox_required')
+            err.code = 'skill_sandbox_required'
+            raise err
+
+    failing = RunServices(FailingStore(), {}, sandbox=None, skill_workspace=ws)
+    refused = run(reg.get('save_skill', 'v1').handler({'name': 'x'}, SimpleNamespace(services=failing)))
+    assert refused.error_code == 'skill_sandbox_required'
+    assert 'execution environment profile' in refused.data and 'local' in refused.data

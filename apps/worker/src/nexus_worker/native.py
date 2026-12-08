@@ -25,7 +25,7 @@ from nexus_platform.runs.dbexec import run_db
 from .artifacts import register_outputs
 from nexus_platform.runs.execution import DurableRuntimeStore, prepare_execution
 from nexus_platform.runs.tool_gates import deployment_gate_facts, hidden_groups
-from .sandbox_runtime import session_for
+from .sandbox_runtime import session_for, skill_workspace_for
 from .subagent import SubagentRunner
 import nexus_platform.persistence.models.schedule  # noqa: F401  (registers cron_jobs with the metadata)
 from nexus_runtimes.native.engine import CancellationToken, RunOrchestrator
@@ -232,6 +232,14 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
         # agent's profile is usable even if the whole sandbox group is switched off.
         needs_sandbox = 'sandbox' not in hidden or any(name == 'run_skill' for name, _, _ in context.bindings)
         dirs = context.workspace_dirs
+        skill_workspace = skill_workspace_for(
+            str(context.tenant_id),
+            user_id=str(context.principal_id),
+            agent_id=str(context.agent_id) if context.agent_id is not None else None,
+            tenant_dir=dirs[0] if dirs else None,
+            agent_dir=dirs[1] if dirs else None,
+            user_dir=dirs[2] if dirs else None,
+        )
         sandbox = None if not needs_sandbox else session_for(
             str(context.tenant_id), str(context.session_id), default_timeout=policy.sandbox_exec_timeout_seconds,
             output_limit=policy.sandbox_output_limit, profile=policy.sandbox_profile,
@@ -241,7 +249,7 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             agent_dir=dirs[1] if dirs else None,
             user_dir=dirs[2] if dirs else None,
             session_dir=dirs[3] if dirs else None)
-        services = RunServices(store, context.progress.state, sandbox)
+        services = RunServices(store, context.progress.state, sandbox, skill_workspace=skill_workspace)
         tool_access = ToolAccess(store)
         bound = {name: version for name, version, _ in context.bindings}
         from nexus_platform.schedule.service import is_scheduled_session
@@ -287,7 +295,8 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
                 build_model=(lambda: model_factory(context)) if model_factory else
                 (lambda: configured_routing(context, factory, resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver()))),
                 registry=registry, parent_bindings=bound, parent_policy=policy, hidden_groups=hidden, access=tool_access,
-                services_store=store, sandbox=sandbox, token=token, parent_progress=context.progress, parent_budget=budget,
+                services_store=store, sandbox=sandbox, skill_workspace=skill_workspace, token=token,
+                parent_progress=context.progress, parent_budget=budget,
                 emit=store.emit, run_id=str(context.run_id), session_id=str(context.session_id), tenant_id=str(context.tenant_id))
         if compaction_model_factory is None and policy.compaction_model_profile_version_id:
             # The summarizer is authorized per summary call; a revoked grant degrades compaction only.

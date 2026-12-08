@@ -31,6 +31,9 @@ def _failure(error: Exception, *, tool: str = '', action: str = '') -> ToolResul
     detail = getattr(error, 'detail', '')
     if detail and detail not in text:
         text = f'{text}: {detail}'
+    elif text == 'skill_sandbox_required':
+        text = ('skill_sandbox_required: a usable execution environment profile '
+                '(e.g. local with allow_local, docker, or bwrap) is required for skills with scripts or dependencies')
     details = getattr(error, 'details', None) or {}
     findings = details.get('findings') or []
     if findings:
@@ -48,14 +51,18 @@ def skills_tools():
     async def load(arguments, context):
         services = _store(context)
         try:
-            return ToolResult(await services.load_skill(arguments['name'], getattr(services, 'sandbox', None)))
+            workspace = getattr(services, 'skill_workspace', None)
+            kwargs = {'skill_workspace': workspace} if workspace is not None else {}
+            return ToolResult(await services.load_skill(arguments['name'], getattr(services, 'sandbox', None), **kwargs))
         except Exception as error:
             return _failure(error, tool='load_skill')
     async def read_file(arguments, context):
         services = _store(context)
         try:
+            workspace = getattr(services, 'skill_workspace', None)
+            kwargs = {'skill_workspace': workspace} if workspace is not None else {}
             return ToolResult(await services.read_skill_file(arguments['name'], arguments['path'],
-                                                              getattr(services, 'sandbox', None)))
+                                                              getattr(services, 'sandbox', None), **kwargs))
         except Exception as error:
             return _failure(error, tool='read_skill_file')
     yield RegisteredTool(ToolDefinition('load_skill',
@@ -93,7 +100,8 @@ def skills_tools():
         read_only=True, idempotent=True), read_file, lambda r: r.data)
     exec_timeout, network_open = skill_exec_settings()
     yield RegisteredTool(ToolDefinition('run_skill',
-        'Run one script that ships with a skill bound to this agent, in the workspace. `script` is a path inside the skill '
+        'Run one script that ships with a skill bound to this agent, in the agent\'s configured execution environment '
+        '(e.g. local, docker, bwrap). `script` is a path inside the skill '
         '(for example scripts/extract.py). `args` is a list of arguments, passed as they are and not interpreted by a shell; '
         '`stdin` is optional text for the script\'s standard input. The script finds its own directory in $NEXUS_SKILL_DIR '
         'and writes deliverables to $NEXUS_SKILL_OUTPUT_DIR. Steps share data through files in /workspace. For pipes or '

@@ -833,7 +833,7 @@ class DurableRuntimeStore:
             audit(db, run.tenant_id, run.principal_id, 'memory.index_read', 'run', str(run.id))
             return result
 
-    async def load_skill(self, name: str, sandbox=None) -> str:
+    async def load_skill(self, name: str, sandbox=None, skill_workspace=None) -> str:
         """Return the body of a skill this Run's agent version binds (Level 2, inline mode)."""
         from nexus_platform.skills.service import read_for_run as read_skill, record_use, usable_version
 
@@ -854,15 +854,16 @@ class DurableRuntimeStore:
                 return text
         result = await run_db(read)
         await self.emit('skill.loaded', {'skill': name[:64]})
-        return await self._with_skill_dir(name, result, sandbox, include_manifest=True)
+        return await self._with_skill_dir(name, result, sandbox, skill_workspace=skill_workspace, include_manifest=True)
 
     @offloaded
-    def _with_skill_dir(self, name: str, text: str, sandbox, *, include_manifest: bool = False) -> str:
-        """Project skill files into the sandbox when needed, replace ``${NEXUS_SKILL_DIR}``, and expose file metadata.
+    def _with_skill_dir(self, name: str, text: str, sandbox, *, skill_workspace=None, include_manifest: bool = False) -> str:
+        """Project skill files into the workspace/execution environment, replace ``${NEXUS_SKILL_DIR}``, and expose metadata.
 
         Skills that ship attachments (such as ``scripts/``) or reference ``${NEXUS_SKILL_DIR}`` are projected
-        read-only into the sandbox on ``load_skill`` so commands and models see the real directory immediately.
-        Without a sandbox, or when projecting fails, reading the skill still succeeds and lists its relative files.
+        read-only on ``load_skill``: through ``sandbox`` when an execution environment is active (yielding the
+        command-visible path), or through ``skill_workspace`` alone (materializing the host cache without leaking
+        host paths to the model). Reading a skill never fails because of projection errors.
         """
         placeholder = '${NEXUS_SKILL_DIR}'
         need_lookup = include_manifest or (sandbox is not None and placeholder in text)
@@ -884,6 +885,11 @@ class DurableRuntimeStore:
                 skill_dir = sandbox.project_skill(name, content_hash, files)
             except SandboxError:
                 skill_dir = None
+        elif skill_workspace is not None and attachments:
+            try:
+                skill_workspace.project(name, content_hash, files)
+            except SandboxError:
+                pass
         if skill_dir is not None and placeholder in text:
             text = text.replace(placeholder, skill_dir)
         if include_manifest and (attachments or skill_dir is not None):
@@ -994,7 +1000,7 @@ class DurableRuntimeStore:
         with SqlAlchemyUnitOfWork(self.factory) as work:
             audit(work.session, tenant_id, principal_id, 'skill.script', 'run', str(run_id), detail)
 
-    async def read_skill_file(self, name: str, path: str, sandbox=None) -> str:
+    async def read_skill_file(self, name: str, path: str, sandbox=None, skill_workspace=None) -> str:
         """Return one resource file of a bound skill version (Level 3); the path is checked inside the version."""
         from nexus_platform.skills.service import read_for_run as read_skill
 
@@ -1015,7 +1021,7 @@ class DurableRuntimeStore:
                       {'skill': name[:64], 'path': path[:200]})
                 return text
         result = await run_db(read)
-        return await self._with_skill_dir(name, result, sandbox)
+        return await self._with_skill_dir(name, result, sandbox, skill_workspace=skill_workspace)
 
     async def skill_search(self, query: str, limit: int = 10) -> list[tuple[str, str]]:
         """Skills this Run could load whose name, description or body match `query` (openspec skill-evolution 6.4)."""

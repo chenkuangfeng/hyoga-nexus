@@ -179,3 +179,45 @@ def read_draft(skills_dir: Path, name: str) -> dict[str, str] | None:
     if 'SKILL.md' not in files:
         raise SandboxError('skill_md_missing', f'SKILL.md is required under /drafts/{name}')
     return files
+
+
+def _valid_workspace_segment(value: str) -> bool:
+    if not isinstance(value, str) or not value or len(value) > 120:
+        return False
+    if value in ('.', '..') or value.startswith('.'):
+        return False
+    if any(ch in value for ch in ('/', '\\', '\x00')) or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return False
+    return True
+
+
+class SkillWorkspace:
+    """Lightweight host directory handle for one (tenant, agent, user)'s skills & drafts tree.
+
+    Independent of any command execution backend (local, docker, bwrap, ssh, managed) and of the
+    general terminal/file tool group switch. Instantiating it never creates directories on disk.
+    """
+
+    def __init__(self, skills_dir: Path):
+        self.skills_dir = skills_dir
+
+    @property
+    def drafts_dir(self) -> Path:
+        return self.skills_dir / 'drafts'
+
+    def sync_draft(self, name: str, files: dict[str, str] | None) -> None:
+        sync_draft(self.skills_dir, name, files)
+
+    def read_draft(self, name: str) -> dict[str, str] | None:
+        return read_draft(self.skills_dir, name)
+
+    def project(self, name: str, content_hash: str, files: dict[str, str | bytes]) -> Path:
+        return project(self.skills_dir, name, content_hash, files)
+
+
+def skill_workspace_for(workspace_root: Path, *, tenant_dir: str, agent_dir: str, user_dir: str) -> SkillWorkspace:
+    """Build a :class:`SkillWorkspace` under ``<workspace_root>/tenants/<t>/agents/<a>/users/<u>/skills``."""
+    for segment in (tenant_dir, agent_dir, user_dir):
+        if not _valid_workspace_segment(segment):
+            raise SandboxError('sandbox_session_invalid')
+    return SkillWorkspace(workspace_root.resolve() / 'tenants' / tenant_dir / 'agents' / agent_dir / 'users' / user_dir / 'skills')

@@ -11,11 +11,15 @@ class RunServices:
     is released when the Run ends.
     """
 
-    def __init__(self, store, run_state: dict, sandbox=None, delegate=None, vision=None, schedule=None):
+    def __init__(self, store, run_state: dict, sandbox=None, delegate=None, vision=None, schedule=None,
+                 skill_workspace=None):
         self._store = store
         self.run_state = run_state
-        #: The Run's `SandboxSessionPort`, supplied only while the `sandbox` tool group is offered.
+        #: The Run's execution-environment session (`local`/`docker`/`bwrap`/...), supplied when commands or
+        #: `run_skill` are available.
         self.sandbox = sandbox
+        #: Lightweight host directory handle for `skills/` & `skills/drafts/`, independent of the sandbox tool group.
+        self.skill_workspace = skill_workspace
         #: The Run's sub-agent runner (`delegate_task`), supplied only while the `collab` group is offered.
         self.delegate = delegate
         #: Image analyzer for `analyze_image` (`async analyze(image, mime, question) -> str`), when a vision model is set.
@@ -26,16 +30,28 @@ class RunServices:
     def __getattr__(self, name):
         return getattr(self._store, name)
 
+    def _draft_reader(self):
+        return (getattr(self.skill_workspace, 'read_draft', None)
+                or getattr(self.sandbox, 'read_skill_draft', None))
+
+    def _draft_syncer(self):
+        return (getattr(self.skill_workspace, 'sync_draft', None)
+                or getattr(self.sandbox, 'sync_skill_draft', None))
+
+    def _skill_projector(self):
+        return (getattr(self.sandbox, 'project_skill', None)
+                or getattr(self.skill_workspace, 'project', None))
+
     async def skill_manage(self, action: str, arguments: dict):
         """Sync any direct `/drafts/<name>` edits into the DB draft, apply the action, and refresh the mirror."""
         workspace_files = None
-        read_draft = getattr(self.sandbox, 'read_skill_draft', None)
+        read_draft = self._draft_reader()
         draft_name = arguments.get('name', '') if isinstance(arguments, dict) else ''
         if read_draft is not None and draft_name and action in ('view', 'patch', 'edit', 'write_file', 'remove_file'):
             workspace_files = await asyncio.to_thread(read_draft, draft_name)
         kwargs = {'workspace_files': workspace_files} if workspace_files is not None else {}
         result = await self._store.skill_manage(action, arguments, **kwargs)
-        sync = getattr(self.sandbox, 'sync_skill_draft', None)
+        sync = self._draft_syncer()
         if sync is not None:
             files = result.pop('_workspace_files', None)
             name = result.get('name', draft_name)
@@ -49,19 +65,19 @@ class RunServices:
     async def skill_save(self, name: str):
         """Sync direct `/drafts/<name>` edits, save through approval, clear the draft mirror, and project ready versions."""
         workspace_files = None
-        read_draft = getattr(self.sandbox, 'read_skill_draft', None)
+        read_draft = self._draft_reader()
         if read_draft is not None and name:
             workspace_files = await asyncio.to_thread(read_draft, name)
         kwargs = {'workspace_files': workspace_files} if workspace_files is not None else {}
         result = await self._store.skill_save(name, **kwargs)
         projection = result.pop('_workspace_projection', None)
-        sync = getattr(self.sandbox, 'sync_skill_draft', None)
+        sync = self._draft_syncer()
         if sync is not None:
             try:
                 await asyncio.to_thread(sync, name, None)
             except Exception:
                 pass
-        project = getattr(self.sandbox, 'project_skill', None)
+        project = self._skill_projector()
         if projection is not None and project is not None:
             content_hash, files = projection
             try:
