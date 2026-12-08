@@ -1,0 +1,8 @@
+- [x] 1. 会话目录命名调整
+  - [x] 1.1 更新 `packages/platform/src/nexus_platform/workspace_names.py` 中 `ensure_session_dir`、`resolve_workspace_dirs` 及模块注释
+- [x] 2. 测试与文档更新
+  - [x] 2.1 更新 `tests/test_workspace_agent_layout.py` 覆盖会话标题+ID 命名、空/保留名/超长标题、同名会话与改名稳定性
+  - [x] 2.2 更新 `docs/architecture.md` 与 `packages/sandbox/docs/design.md` 中的工作区目录命名说明
+- [x] 3. 验证与规格归档
+  - [x] 3.1 运行受影响的 pytest 专项测试验证
+  - [x] 3.2 同步 `openspec/specs/workspace-agent-layout/spec.md` 并归档变更

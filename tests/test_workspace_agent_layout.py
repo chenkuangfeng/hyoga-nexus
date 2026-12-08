@@ -68,6 +68,41 @@ def test_workspace_dir_names_deduplicate_and_stay_stable_after_rename(database):
         assert ensure_agent_dir(db, a2) == '股票助手-2'
 
 
+def test_session_dir_uses_title_plus_id_and_stays_stable_after_rename(database):
+    tenant, model_version = _tenant(database)
+    agent_id = _agent(database, tenant, model_version, [])
+    agent_version_id = _version_for(database, tenant, agent_id)
+    with database() as db:
+        s1 = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='周报整理')
+        s2 = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='周报整理')
+        s_blank = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='   ')
+        s_reserved = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='CON')
+        s_long = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='a' * 100)
+    with database() as db, db.begin():
+        r1 = db.get(SessionRecord, s1.id)
+        r2 = db.get(SessionRecord, s2.id)
+        r_blank = db.get(SessionRecord, s_blank.id)
+        r_reserved = db.get(SessionRecord, s_reserved.id)
+        r_long = db.get(SessionRecord, s_long.id)
+        assert ensure_session_dir(db, r1) == f'周报整理-{s1.id}'
+        assert ensure_session_dir(db, r2) == f'周报整理-{s2.id}'
+        assert ensure_session_dir(db, r_blank) == f'session-{s_blank.id}'
+        assert ensure_session_dir(db, r_reserved) == f'session-{s_reserved.id}'
+        long_dir = ensure_session_dir(db, r_long)
+        assert long_dir == f'{"a" * 64}-{s_long.id}'
+        assert len(long_dir) <= 120
+        # Renaming a session title never mutates the persisted workspace_dir_name.
+        r1.title = '已改名会话'
+        db.flush()
+        assert ensure_session_dir(db, r1) == f'周报整理-{s1.id}'
+        missing_session_id = new_id()
+        dirs = resolve_workspace_dirs(
+            db, tenant_id=tenant.id, agent_id=agent_id,
+            user_id=r1.owner_user_id, session_id=missing_session_id,
+        )
+        assert dirs.session == f'session-{missing_session_id}'
+
+
 def test_lazy_session_dirs_isolated_home_and_empty_cleanup(tmp_path):
     root = tmp_path / 'workspaces'
     settings = SandboxSettings(enabled=True, backend='local', workspace_root=str(root), allow_local=True)
@@ -120,10 +155,11 @@ def test_prepare_execution_resolves_agent_id_and_named_workspace_dirs(database):
     assert context.agent_id == agent_id
     assert context.workspace_dirs is not None
     tenant_dir, agent_dir, user_dir, session_dir = context.workspace_dirs
-    assert session_dir == '周报整理'
+    expected_session_dir = f'周报整理-{session.id}'
+    assert session_dir == expected_session_dir
     assert all(part and '/' not in part for part in context.workspace_dirs)
     with database() as db:
-        assert db.get(SessionRecord, session.id).workspace_dir_name == '周报整理'
+        assert db.get(SessionRecord, session.id).workspace_dir_name == expected_session_dir
 
 
 def test_alembic_workspace_agent_layout_upgrade_and_downgrade(tmp_path):

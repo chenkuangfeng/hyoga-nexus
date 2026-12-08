@@ -1,8 +1,10 @@
-"""Stable name-based directory names for workspace trees (openspec 2026-12-08-workspace-agent-layout).
+"""Stable directory names for workspace trees (openspec 2026-12-08-workspace-agent-layout).
 
-Directory names are derived from display names without embedding UUIDs, disambiguated with ``-2``, ``-3``, ...
-within their owning scope, and persisted in the database so later renames never orphan on-disk workspaces or
-break active container mounts.
+Tenant, agent, and user directory names are derived from display names without embedding UUIDs,
+disambiguated with ``-2``, ``-3``, ... within their owning scope. Session directory names combine the
+sanitized title with the session UUID (``<title>-<session_id>``) so directories remain human-readable
+while mapping directly to ``sessions.id``. All names are persisted in the database so later renames
+never orphan on-disk workspaces or break active container mounts.
 """
 from __future__ import annotations
 
@@ -101,10 +103,11 @@ def ensure_user_dir(db: Session, user: UserRecord) -> str:
 
 
 def ensure_session_dir(db: Session, session: SessionRecord) -> str:
-    """Ensure ``session.workspace_dir_name`` is populated and unique for its owner in the tenant."""
+    """Ensure ``session.workspace_dir_name`` is populated as ``<title>-<session_id>``."""
     if session.workspace_dir_name:
         return session.workspace_dir_name
-    base = sanitize_dir_name(session.title, 'session')
+    title = sanitize_dir_name(session.title, 'session')
+    base = f'{title}-{session.id}'
     return _allocate(db, session, base, select(SessionRecord.workspace_dir_name).where(
         SessionRecord.tenant_id == session.tenant_id,
         SessionRecord.owner_user_id == session.owner_user_id,
@@ -122,5 +125,5 @@ def resolve_workspace_dirs(db: Session, *, tenant_id: UUID, agent_id: UUID, user
         tenant=ensure_tenant_dir(db, tenant) if tenant is not None else 'tenant',
         agent=ensure_agent_dir(db, agent) if agent is not None else 'agent',
         user=ensure_user_dir(db, user) if user is not None else 'user',
-        session=ensure_session_dir(db, session) if session is not None else 'session',
+        session=ensure_session_dir(db, session) if session is not None else f'session-{session_id}',
     )
