@@ -301,10 +301,10 @@ def _live(db: Session, tenant_id: UUID, name: str, version: SkillVersionRecord) 
         PlatformResourceRecord.active.is_(True)).limit(1)) is not None
 
 
-def bound_versions(db: Session, agent_version_id: UUID) -> dict[str, SkillVersionRecord]:
-    """Return ``name -> version`` for the skills this agent version binds and that are still live."""
+def bound_versions(db: Session, agent_id: UUID) -> dict[str, SkillVersionRecord]:
+    """Return ``name -> version`` for the skills this agent binds and that are still live."""
     rows = db.scalars(select(ResourceBindingRecord).where(
-        ResourceBindingRecord.agent_version_id == agent_version_id,
+        ResourceBindingRecord.agent_id == agent_id,
         ResourceBindingRecord.kind == RESOURCE_KIND)).all()
     parsed = {}
     for row in rows:
@@ -325,27 +325,19 @@ def bound_versions(db: Session, agent_version_id: UUID) -> dict[str, SkillVersio
             and (row.source_tenant_id, row.resource_id, str(parsed[row.id])) in live}
 
 
-def _agent_id_for_version(db: Session, agent_version_id: UUID) -> UUID | None:
-    from nexus_platform.persistence.models import AgentVersionRecord
-    row = db.get(AgentVersionRecord, agent_version_id)
-    return row.agent_id if row is not None else None
-
-
-def usable_version(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str,
+def usable_version(db: Session, tenant_id: UUID, agent_id: UUID, name: str,
                    user_id: UUID | None) -> tuple[SkillVersionRecord | None, bool]:
-    """(version, is_private) of a skill a Run may use: one the agent version binds, else one of the user's own private
+    """(version, is_private) of a skill a Run may use: one the agent binds, else one of the user's own private
     skills under the same agent. Private skills need no binding and no grant: being the owner on that agent is the
     authorization."""
-    bound = bound_versions(db, agent_version_id).get(name)
+    bound = bound_versions(db, agent_id).get(name)
     if bound is not None:
         return bound, False
     if user_id is not None:
-        agent_id = _agent_id_for_version(db, agent_version_id)
-        if agent_id is not None:
-            from nexus_platform.skills import private
-            mine = private.visible_versions(db, tenant_id, user_id, agent_id=agent_id).get(name)
-            if mine is not None:
-                return mine, True
+        from nexus_platform.skills import private
+        mine = private.visible_versions(db, tenant_id, user_id, agent_id=agent_id).get(name)
+        if mine is not None:
+            return mine, True
     return None, False
 
 
@@ -396,24 +388,22 @@ def _terms(text: str) -> set[str]:
     return terms
 
 
-def search_usable(db: Session, tenant_id: UUID, agent_version_id: UUID, user_id: UUID | None, query: str,
+def search_usable(db: Session, tenant_id: UUID, agent_id: UUID, user_id: UUID | None, query: str,
                   limit: int = SEARCH_LIMIT, *,
                   dependencies: list[ContextDependency] | None = None) -> list[tuple[str, str]]:
     """(name, description) of the skills this Run may use that match `query`, best first.
 
-    Searches only skills the Run could load: the agent version's bound skills and the user's own private skills that are
+    Searches only skills the Run could load: the agent's bound skills and the user's own private skills that are
     visible to the model. A name hit counts 3, a description hit 2, a body hit 1.
     """
     wanted = _terms(query)
     if not wanted:
         return []
-    available = dict(bound_versions(db, agent_version_id))
+    available = dict(bound_versions(db, agent_id))
     if user_id is not None:
-        agent_id = _agent_id_for_version(db, agent_version_id)
-        if agent_id is not None:
-            from nexus_platform.skills import private
-            available.update({n: v for n, v in private.visible_versions(db, tenant_id, user_id, agent_id=agent_id).items()
-                              if n not in available})
+        from nexus_platform.skills import private
+        available.update({n: v for n, v in private.visible_versions(db, tenant_id, user_id, agent_id=agent_id).items()
+                          if n not in available})
     scored: list[tuple[int, str, str]] = []
     for name, version in available.items():
         if not version.model_invocable:
@@ -432,31 +422,30 @@ def search_usable(db: Session, tenant_id: UUID, agent_version_id: UUID, user_id:
     return [(name, description) for _, name, description in selected]
 
 
-def session_index(db: Session, tenant_id: UUID, session_id: UUID, agent_version_id: UUID,
+def session_index(db: Session, tenant_id: UUID, session_id: UUID, agent_id: UUID,
                   user_id: UUID | None = None, *, prepared: dict | None = None) -> str:
-    """Name and description lines for the bound skills, frozen per session and agent version.
+    """Name and description lines for the bound skills, frozen per session and agent.
 
     The first Run stores the text; later Runs reuse it so the system prompt prefix does not change
-    when skills are published. A different agent version recomputes and replaces the snapshot.
+    when skills are published. A different agent recomputes and replaces the snapshot.
     """
     snapshot = db.get(SessionSkillSnapshotRecord, session_id)
-    if prepared is None and snapshot is not None and snapshot.tenant_id == tenant_id and snapshot.agent_version_id == agent_version_id:
+    if prepared is None and snapshot is not None and snapshot.tenant_id == tenant_id and snapshot.agent_id == agent_id:
         from types import SimpleNamespace
         from nexus_core.runtime.context import ContextDependency
         from nexus_platform.runs.context_access import sources_allowed
-        agent_id = _agent_id_for_version(db, agent_version_id)
         scope = SimpleNamespace(tenant_id=tenant_id, principal_id=user_id,
-                                config_snapshot={'agent_id': str(agent_id)} if agent_id is not None else {})
+                                config_snapshot={'agent_id': str(agent_id)})
         if snapshot.context_schema_version == 1 and snapshot.context_dependencies is not None and sources_allowed(
                 db, scope, [ContextDependency(**d) for d in snapshot.context_dependencies]):
             return snapshot.index_text
-    text, deps = (build_skill_index(db, tenant_id, agent_version_id, user_id) if prepared is None
+    text, deps = (build_skill_index(db, tenant_id, agent_id, user_id) if prepared is None
                   else (prepared['text'], prepared['dependencies']))
     if snapshot is None:
-        db.add(SessionSkillSnapshotRecord(session_id=session_id, tenant_id=tenant_id, agent_version_id=agent_version_id,
+        db.add(SessionSkillSnapshotRecord(session_id=session_id, tenant_id=tenant_id, agent_id=agent_id,
                                           index_text=text, created_at=utc_now(), context_dependencies=deps, context_schema_version=1))
     else:
-        snapshot.agent_version_id = agent_version_id
+        snapshot.agent_id = agent_id
         snapshot.index_text = text
         snapshot.context_dependencies = deps
         snapshot.context_schema_version = 1
@@ -464,16 +453,14 @@ def session_index(db: Session, tenant_id: UUID, session_id: UUID, agent_version_
     return text
 
 
-def build_skill_index(db: Session, tenant_id: UUID, agent_version_id: UUID,
+def build_skill_index(db: Session, tenant_id: UUID, agent_id: UUID,
                       user_id: UUID | None) -> tuple[str, list[dict]]:
     """Build authorized skill metadata and source references without modifying a session."""
-    available = dict(bound_versions(db, agent_version_id))
+    available = dict(bound_versions(db, agent_id))
     if user_id is not None:  # the owner's agent-scoped private skills join the index without being bound
-        agent_id = _agent_id_for_version(db, agent_version_id)
-        if agent_id is not None:
-            from nexus_platform.skills import private
-            available.update({name: v for name, v in private.visible_versions(db, tenant_id, user_id, agent_id=agent_id).items()
-                              if name not in available})
+        from nexus_platform.skills import private
+        available.update({name: v for name, v in private.visible_versions(db, tenant_id, user_id, agent_id=agent_id).items()
+                          if name not in available})
     # Visibility is checked before metadata enters even a frozen catalog.
     from nexus_platform.authz.resource_batch import ResourceAuthorizationBatch
     skill_rows = {r.id: r for r in db.scalars(select(SkillRecord).where(
@@ -502,34 +489,32 @@ def build_skill_index(db: Session, tenant_id: UUID, agent_version_id: UUID,
     return text, deps
 
 
-def _raise_unavailable(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str,
+def _raise_unavailable(db: Session, tenant_id: UUID, agent_id: UUID, name: str,
                        user_id: UUID | None) -> None:
     """Distinguish the caller's own installing/failed private skill without revealing anything else."""
     if user_id is not None:
-        agent_id = _agent_id_for_version(db, agent_version_id)
-        if agent_id is not None:
-            from nexus_platform.skills import private
-            mine = private.private_skill(db, tenant_id, user_id, name, agent_id=agent_id)
-            if mine is not None and mine.archived_at is None:
-                latest = db.scalar(select(SkillVersionRecord).where(SkillVersionRecord.skill_id == mine.id)
-                                   .order_by(SkillVersionRecord.version.desc()).limit(1))
-                if latest is not None and latest.build_state == 'installing':
-                    raise Conflict('skill_installing')
-                if latest is not None and latest.build_state == 'failed':
-                    raise Conflict(f'skill_build_failed:{latest.build_error or "unknown"}')
+        from nexus_platform.skills import private
+        mine = private.private_skill(db, tenant_id, user_id, name, agent_id=agent_id)
+        if mine is not None and mine.archived_at is None:
+            latest = db.scalar(select(SkillVersionRecord).where(SkillVersionRecord.skill_id == mine.id)
+                               .order_by(SkillVersionRecord.version.desc()).limit(1))
+            if latest is not None and latest.build_state == 'installing':
+                raise Conflict('skill_installing')
+            if latest is not None and latest.build_state == 'failed':
+                raise Conflict(f'skill_build_failed:{latest.build_error or "unknown"}')
     raise NotFound('skill_unavailable')
 
 
-def read_for_run(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str, path: str | None = None,
+def read_for_run(db: Session, tenant_id: UUID, agent_id: UUID, name: str, path: str | None = None,
                  user_id: UUID | None = None) -> str:
     """Serve SKILL.md body (``path`` is None) or one resource file, for a model call inside a Run.
 
-    The skill must be bound to the Run's agent version, and the version's resource grant is checked
+    The skill must be bound to the Run's agent, and the version's resource grant is checked
     again here. Output is fenced as data so the body cannot close the wrapper or pose as a new message.
     """
-    version, mine = usable_version(db, tenant_id, agent_version_id, name, user_id)
+    version, mine = usable_version(db, tenant_id, agent_id, name, user_id)
     if version is None or not version.model_invocable:
-        _raise_unavailable(db, tenant_id, agent_version_id, name, user_id)
+        _raise_unavailable(db, tenant_id, agent_id, name, user_id)
     if not mine:
         try:
             authorize_resource(db, tenant_id, RESOURCE_KIND, name, source_tenant_id=version.tenant_id,
@@ -571,15 +556,15 @@ class PreparedExec:
     needs_env: bool = False
 
 
-def prepare_exec(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str, script: str,
+def prepare_exec(db: Session, tenant_id: UUID, agent_id: UUID, name: str, script: str,
                  user_id: UUID | None = None) -> PreparedExec:
     """Resolve a script of a bound skill version. Unbound, hidden or unknown skills and scripts are NotFound.
 
     Only the version's own files are returned, so what runs is what was published and scanned.
     """
-    version, mine = usable_version(db, tenant_id, agent_version_id, name, user_id)
+    version, mine = usable_version(db, tenant_id, agent_id, name, user_id)
     if version is None or not version.model_invocable:
-        _raise_unavailable(db, tenant_id, agent_version_id, name, user_id)
+        _raise_unavailable(db, tenant_id, agent_id, name, user_id)
     if not mine:
         try:
             authorize_resource(db, tenant_id, RESOURCE_KIND, name, source_tenant_id=version.tenant_id,
@@ -599,10 +584,10 @@ def prepare_exec(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str
                         needs_env=has_manifest(files))
 
 
-def skill_files(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str,
+def skill_files(db: Session, tenant_id: UUID, agent_id: UUID, name: str,
                 user_id: UUID | None = None) -> tuple[str, dict[str, str | bytes]] | None:
     """(content hash, every file incl. SKILL.md) of a bound skill the model may use, or None when there is none."""
-    version, _ = usable_version(db, tenant_id, agent_version_id, name, user_id)
+    version, _ = usable_version(db, tenant_id, agent_id, name, user_id)
     if version is None or not version.model_invocable:
         return None
     files = {row.path: row.content for row in db.scalars(select(SkillVersionFileRecord).where(

@@ -16,8 +16,8 @@ def test_im_upgrade_preserves_channel_and_repeats(tmp_path):
         db.execute(text("INSERT INTO agents(id,tenant_id,name,description,status,ownership,draft_runtime_type,draft_instructions,draft_budgets,version_counter,created_by,created_at,updated_at) VALUES (:id,:id,'IM agent','','draft','personal','native','','{}',0,:id,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"), {'id': 'a'*32})
         db.execute(text("INSERT INTO agent_channels(id,tenant_id,agent_id,kind,name,owner_user_id,status,created_at,updated_at) VALUES (:id,:id,:id,'wechat','legacy',:id,'binding',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"), {'id': 'a'*32})
         db.execute(text("INSERT INTO channel_messages(channel_id,message_id,received_at) VALUES (:id,'old-message',CURRENT_TIMESTAMP)"), {'id': 'a'*32})
-    command.upgrade(config, 'head')
-    command.upgrade(config, 'head')
+    command.upgrade(config, '74ce82a1d930')
+    command.upgrade(config, '74ce82a1d930')
     with engine.connect() as db:
         assert db.execute(text('SELECT count(*) FROM users')).scalar() == 1
         assert db.execute(text('SELECT personal_binding FROM agent_channels')).scalar() == 1
@@ -28,4 +28,11 @@ def test_im_upgrade_preserves_channel_and_repeats(tmp_path):
         assert 'processing_until' in {r[1] for r in db.execute(text('PRAGMA table_info(channel_messages)'))}
     command.downgrade(config, 'ca119e237b45')
     command.upgrade(config, 'head')
+    command.upgrade(config, 'head')
+    with engine.connect() as db:
+        assert db.execute(text('SELECT count(*) FROM users')).scalar() == 1
+        assert db.execute(text('SELECT status FROM agents')).scalar() == 'active'
+        assert db.execute(text('SELECT personal_binding FROM agent_channels')).scalar() == 1
+        assert db.execute(text('SELECT processed FROM channel_messages')).scalar() == 1
+        assert db.execute(text('PRAGMA foreign_key_check')).all() == []
     engine.dispose()

@@ -49,7 +49,7 @@ class RunResourceAccessService:
             binding = session.scalar(
                 select(ResourceBindingRecord).where(
                     ResourceBindingRecord.id == binding_id,
-                    ResourceBindingRecord.agent_version_id == UUID(run.config_snapshot["agent_version_id"]),
+                    ResourceBindingRecord.agent_id == UUID(run.config_snapshot["agent_id"]),
                 )
             )
             if binding is None or binding.binding_config.get("enabled") is False:

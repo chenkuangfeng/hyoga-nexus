@@ -87,7 +87,7 @@ class DurableRuntimeStore:
         self.usage_protocol = context.options.get('protocol', 'anthropic_messages' if context.provider == 'anthropic' else '')
         self.handoff_id = context.handoff_id
         from nexus_core.runtime.context import context_digest
-        self.compaction_model_key = context_digest({'provider': context.provider, 'model': context.model_name, 'version': context.model_version_id,
+        self.compaction_model_key = context_digest({'provider': context.provider, 'model': context.model_name, 'model_profile_id': context.model_profile_id,
             'credential': str(context.credential.id) if context.credential else None, 'options': context.options})
         self._producer = None  # fencing lease on the live event bus; None while no bus keeps ephemeral text
         self.lease_check_seconds = 1.0
@@ -289,7 +289,7 @@ class DurableRuntimeStore:
             rows = db.scalars(select(RunContextBlockRecord).join(RunRecord).where(
                 RunRecord.session_id == run.session_id, RunRecord.tenant_id == run.tenant_id,
                 RunRecord.principal_id == run.principal_id,
-                RunRecord.config_snapshot['agent_version_id'].as_string() == run.config_snapshot['agent_version_id'])
+                RunRecord.config_snapshot['agent_id'].as_string() == run.config_snapshot['agent_id'])
                 .order_by(RunRecord.created_at.desc()))
             found = {}
             for row in rows:
@@ -357,7 +357,7 @@ class DurableRuntimeStore:
                 MessageRecord.role == 'user').order_by(MessageRecord.sequence.desc()))
             message = next((m for m in rows if (m.runtime_metadata or {}).get('origin') != 'runtime'), None)
             return ContextBuildInput(str(run.tenant_id), str(run.principal_id), str(run.session_id), str(run.id),
-                run.config_snapshot['agent_version_id'], step, str(message.id) if message else None,
+                run.config_snapshot['agent_id'], step, str(message.id) if message else None,
                 message.content if message else '', run.started_at, dependencies_from(run.context_manifest))
 
     @offloaded
@@ -482,7 +482,7 @@ class DurableRuntimeStore:
             require_tenant(db, run.tenant_id)
             require_membership(db, run.tenant_id, run.principal_id)
             bindings = list(db.scalars(select(ResourceBindingRecord).where(
-                ResourceBindingRecord.agent_version_id == UUID(run.config_snapshot['agent_version_id']),
+                ResourceBindingRecord.agent_id == UUID(run.config_snapshot['agent_id']),
                 ResourceBindingRecord.kind == 'tool')))
             batch = ResourceAuthorizationBatch(db, run.tenant_id,
                 [(b.kind, b.resource_id, b.source_tenant_id, b.resource_version_id) for b in bindings])
@@ -842,10 +842,10 @@ class DurableRuntimeStore:
                 db = work.session
                 run = self._run(db)
                 require_membership(db, run.tenant_id, run.principal_id)
-                agent_version_id = UUID(run.config_snapshot['agent_version_id'])
-                text = read_skill(db, run.tenant_id, agent_version_id, name, user_id=run.principal_id)
+                agent_id = UUID(run.config_snapshot['agent_id'])
+                text = read_skill(db, run.tenant_id, agent_id, name, user_id=run.principal_id)
                 audit(db, run.tenant_id, run.principal_id, 'skill.loaded', 'run', str(run.id), {'skill': name[:64]})
-                used, _ = usable_version(db, run.tenant_id, agent_version_id, name, run.principal_id)
+                used, _ = usable_version(db, run.tenant_id, agent_id, name, run.principal_id)
                 if used is not None:
                     from .context_access import merge_dependencies
                     from nexus_core.runtime.context import ContextDependency
@@ -873,7 +873,7 @@ class DurableRuntimeStore:
         from nexus_platform.skills.service import skill_files
         with SqlAlchemyUnitOfWork(self.factory) as work:
             run = self._run(work.session)
-            found = skill_files(work.session, run.tenant_id, UUID(run.config_snapshot['agent_version_id']), name,
+            found = skill_files(work.session, run.tenant_id, UUID(run.config_snapshot['agent_id']), name,
                                 user_id=run.principal_id)
         if found is None:
             return text
@@ -937,7 +937,7 @@ class DurableRuntimeStore:
                 require_membership(db, run.tenant_id, run.principal_id)
                 if not exec_skill_available(db, behavior.skill_scripts, behavior.sandbox_profile):
                     raise NotFound('skill_script_unavailable')
-                prepared = prepare_exec(db, run.tenant_id, UUID(run.config_snapshot['agent_version_id']), name, script,
+                prepared = prepare_exec(db, run.tenant_id, UUID(run.config_snapshot['agent_id']), name, script,
                                         user_id=run.principal_id)
                 from nexus_platform.persistence.models import SkillVersionRecord
                 from nexus_platform.skills.service import record_use
@@ -1009,12 +1009,12 @@ class DurableRuntimeStore:
                 db = work.session
                 run = self._run(db)
                 require_membership(db, run.tenant_id, run.principal_id)
-                text = read_skill(db, run.tenant_id, UUID(run.config_snapshot['agent_version_id']), name, path,
+                text = read_skill(db, run.tenant_id, UUID(run.config_snapshot['agent_id']), name, path,
                                   user_id=run.principal_id)
                 from nexus_platform.skills.service import usable_version
                 from .context_access import merge_dependencies
                 from nexus_core.runtime.context import ContextDependency
-                used, _ = usable_version(db, run.tenant_id, UUID(run.config_snapshot['agent_version_id']), name, run.principal_id)
+                used, _ = usable_version(db, run.tenant_id, UUID(run.config_snapshot['agent_id']), name, run.principal_id)
                 if used is not None:
                     merge_dependencies(run, (ContextDependency('skill', str(used.skill_id), str(used.id)),))
                 audit(db, run.tenant_id, run.principal_id, 'skill.file_read', 'run', str(run.id),
@@ -1033,7 +1033,7 @@ class DurableRuntimeStore:
                 run = self._run(db)
                 require_membership(db, run.tenant_id, run.principal_id)
                 dependencies = []
-                hits = search_usable(db, run.tenant_id, UUID(run.config_snapshot['agent_version_id']), run.principal_id,
+                hits = search_usable(db, run.tenant_id, UUID(run.config_snapshot['agent_id']), run.principal_id,
                                      query, limit, dependencies=dependencies)
                 from .context_access import merge_dependencies
                 merge_dependencies(run, dependencies)
@@ -1115,11 +1115,7 @@ class DurableRuntimeStore:
         raw = (run.config_snapshot or {}).get('agent_id')
         if raw:
             return UUID(str(raw))
-        from nexus_platform.persistence.models import AgentVersionRecord
-        version = db.get(AgentVersionRecord, UUID(str(run.config_snapshot['agent_version_id'])))
-        if version is None:
-            raise RuntimeFault('agent_not_found')
-        return version.agent_id
+        raise RuntimeFault('agent_not_found')
 
     def _invalidate_skill_caches(self, db, run) -> None:
         """Drop frozen skill-index caches so subsequent Runs immediately see saved or rolled-back private skills."""

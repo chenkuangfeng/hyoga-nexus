@@ -46,13 +46,13 @@ class ActionGrantRecord(Base):
     """ActionGrant (architecture 2.11): an owner's standing approval of one tool (tool-call-hardening E).
 
     Only `scope='session'` is used: `scope_id` is the session, and the grant applies to calls of
-    `tool_name` by Runs of `agent_version_id` in that session (a new agent version asks again). Grants are
+    `tool_name` by Runs of `agent_id` in that session. Grants are
     looked up on every call, so revocation (`revoked_at`) takes effect immediately.
     """
     __tablename__ = 'action_grants'
     __table_args__ = (
         CheckConstraint("scope IN ('session','automation')", name='ck_action_grants_scope'),
-        Index('uq_action_grants_active', 'scope', 'scope_id', 'agent_version_id', 'tool_name', unique=True,
+        Index('uq_action_grants_active', 'scope', 'scope_id', 'agent_id', 'tool_name', unique=True,
               sqlite_where=text('revoked_at IS NULL'), postgresql_where=text('revoked_at IS NULL')),
     )
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
@@ -60,7 +60,7 @@ class ActionGrantRecord(Base):
     principal_id: Mapped[UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
     scope: Mapped[str] = mapped_column(String(16), nullable=False)
     scope_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
-    agent_version_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    agent_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     tool_name: Mapped[str] = mapped_column(String(64), nullable=False)
     risk: Mapped[str] = mapped_column(String(16), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

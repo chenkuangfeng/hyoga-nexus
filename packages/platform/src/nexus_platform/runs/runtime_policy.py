@@ -70,5 +70,5 @@ def resolve(agent_budgets: dict, policy: dict) -> dict:
         ExecutionBudget(**{k: merged[k] for k in BUDGET_FIELDS})
         NativePolicy(**merged['behavior'])
     except (TypeError, ValueError):
-        raise InvalidConfiguration('Agent runtime configuration is invalid; update and publish the agent') from None
+        raise InvalidConfiguration('Agent runtime configuration is invalid; update the agent') from None
     return merged

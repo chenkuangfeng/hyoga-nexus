@@ -4,7 +4,7 @@ import { del, get, post, postUpload, put } from '../utils/request'
 export type EnterpriseModelType = 'chat' | 'embedding' | 'rerank' | 'vision' | 'speech'
 export type EnterpriseModelProtocol = 'openai_chat_completions' | 'openai_responses' | 'anthropic_messages'
 export interface EnterpriseModelProfile {
-  id: string; name: string; model_type: EnterpriseModelType; version_id: string; version: number
+  id: string; name: string; model_type: EnterpriseModelType
   display_name?: string
   options: Record<string, unknown>
 }
@@ -49,15 +49,14 @@ function modelType(value: unknown): EnterpriseModelType { if (typeof value !== '
 function modelFromResponse(value: unknown): EnterpriseModelProfile {
   const row = object(value)
   return { id: string(row.id), name: string(row.name), display_name: row.display_name === undefined ? undefined : string(row.display_name),
-    model_type: modelType(row.model_type), version_id: string(row.version_id),
-    version: positiveInt(row.version), options: object(row.options) }
+    model_type: modelType(row.model_type), options: object(row.options) }
 }
 function providerFromResponse(value: unknown): ModelProviderResponse {
   const row = object(value)
   if (row.scope !== 'tenant' && row.scope !== 'personal') throw invalid()
   if (typeof row.key_configured !== 'boolean' || (row.scope === 'tenant' && row.key_configured !== true)) throw invalid()
   const models = array(row.models).map(modelFromResponse)
-  if (new Set(models.map(model => model.id)).size !== models.length || new Set(models.map(model => model.version_id)).size !== models.length) throw invalid()
+  if (new Set(models.map(model => model.id)).size !== models.length) throw invalid()
   return { id: string(row.id), name: string(row.name), base_url: string(row.base_url), scope: row.scope,
     key_configured: row.key_configured, key_mask: string(row.key_mask), models }
 }
@@ -95,25 +94,25 @@ export async function listEnterpriseModelSettings(tenant: string): Promise<Enter
   return { providers: tenantProviders, defaults, can_manage_tenant: row.can_manage_tenant }
 }
 
-/** Append a version while editing the selected model's connection. */
+/** Update the selected model and its connection in place. */
 export async function saveEnterpriseModel(tenant: string, providerId: string, profileId: string,
   input: EnterpriseModelInput, provider: EnterpriseProviderInput): Promise<void> {
   const url = `${root(tenant)}/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(profileId)}/configuration`
   const result = object(await put(url, { ...input, provider }))
-  if (string(result.id) !== profileId || !string(result.version_id)) throw invalid()
+  if (string(result.id) !== profileId) throw invalid()
 }
 
 /** Save the model and a new shared provider together. */
 export async function createEnterpriseModelWithProvider(tenant: string, provider: NewEnterpriseProvider, input: EnterpriseModelInput): Promise<void> {
   const row = object(await post(`${root(tenant)}/models`, { ...input, provider }))
-  if (!string(row.id) || !string(row.version_id)) throw invalid()
+  if (!string(row.id)) throw invalid()
 }
 
 /** Clone a shared configuration server-side, retaining its upstream model identifier. */
 export async function copyEnterpriseModel(tenant: string, providerId: string, profileId: string, suffix: string): Promise<void> {
   const result = object(await post(`${root(tenant)}/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(profileId)}/copy`, { suffix }))
   const copyId = string(result.id)
-  if (!copyId || copyId === profileId || !string(result.version_id)) throw invalid()
+  if (!copyId || copyId === profileId) throw invalid()
 }
 
 /** Disable a model profile and clear defaults without deleting historical versions. */
@@ -133,9 +132,9 @@ export async function deleteEnterpriseModel(tenant: string, providerId: string, 
   }
 }
 
-/** Set or clear one enterprise default; the backend checks type and current-version ownership. */
-export async function setEnterpriseModelDefault(tenant: string, modelTypeValue: EnterpriseModelType, versionId: string | null): Promise<void> {
-  const result = object(await put(`${root(tenant)}/default`, { scope: 'tenant', model_type: modelTypeValue, version_id: versionId }))
+/** Set or clear one enterprise default; the backend checks type and profile ownership. */
+export async function setEnterpriseModelDefault(tenant: string, modelTypeValue: EnterpriseModelType, modelProfileId: string | null): Promise<void> {
+  const result = object(await put(`${root(tenant)}/default`, { scope: 'tenant', model_type: modelTypeValue, model_profile_id: modelProfileId }))
   if (string(result.status) !== 'saved') throw invalid()
 }
 

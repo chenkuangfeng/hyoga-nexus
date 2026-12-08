@@ -12,7 +12,6 @@ MENUS: frozenset[str] = frozenset({"chat", "agents", "models", "audit", "members
 API_PERMISSIONS: frozenset[str] = frozenset({
     "agents:read",
     "agents:write",
-    "agents:publish",
     "sessions:write",
     "runs:write",
     "models:read",
@@ -33,10 +32,10 @@ API_PERMISSIONS: frozenset[str] = frozenset({
 })
 
 
-# Agent-level permissions. ``edit``, ``publish`` and ``manage`` come only from ownership (the creator of a personal
+# Agent-level permissions. ``edit`` and ``manage`` come only from ownership (the creator of a personal
 # agent, or a holder of ``enterprise_agents:manage`` for an enterprise agent); see ``agents.access``. Roles may grant
 # only the use permissions in ``GRANTABLE_AGENT_PERMISSIONS`` (openspec 2026-11-11-enterprise-saas decision 2).
-AGENT_PERMISSIONS: frozenset[str] = frozenset({"view", "run", "edit", "publish", "manage"})
+AGENT_PERMISSIONS: frozenset[str] = frozenset({"view", "run", "edit", "manage"})
 GRANTABLE_AGENT_PERMISSIONS: frozenset[str] = frozenset({"view", "run"})
 AGENT_IMPLIED: dict[str, frozenset[str]] = {
     "view": frozenset({"view"}),

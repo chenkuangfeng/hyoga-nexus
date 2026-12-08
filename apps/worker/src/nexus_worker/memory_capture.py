@@ -148,7 +148,7 @@ async def _collect_with_usage(model: ChatModelPort, request: ModelRequest) -> tu
 
 def make_extractor(model: ChatModelPort) -> Callable[..., Any]:
     """Extractor around an already-authorized model client (used by tests and by callers that own the client)."""
-    def extractor(*, messages: list[rules.Message], related: list[dict[str, Any]], model_version_id: UUID,
+    def extractor(*, messages: list[rules.Message], related: list[dict[str, Any]], model_profile_id: UUID,
                   tenant_id: UUID, owner_id: UUID, context: list[rules.Message] = (),
                   rejected_topics: list[str] = (), instructions: str = '') -> Any:
         request = build_request(messages, related, context=context, rejected_topics=rejected_topics,
@@ -164,10 +164,10 @@ def owner_extractor(factory: sessionmaker[Session]) -> Callable[..., Any]:
     each use. A model that cannot be used (or an unsupported protocol) raises a platform NotFound, which
     the runner records as a skip, not a failed attempt. The model client is closed after the call.
     """
-    def extractor(*, messages: list[rules.Message], related: list[dict[str, Any]], model_version_id: UUID,
+    def extractor(*, messages: list[rules.Message], related: list[dict[str, Any]], model_profile_id: UUID,
                   tenant_id: UUID, owner_id: UUID, context: list[rules.Message] = (),
                   rejected_topics: list[str] = (), instructions: str = '') -> Any:
-        call = capture_model_call(factory, tenant_id=tenant_id, owner_id=owner_id, version_id=model_version_id)
+        call = capture_model_call(factory, tenant_id=tenant_id, owner_id=owner_id, model_profile_id=model_profile_id)
         if call.options.get('protocol') not in SUPPORTED_PROTOCOLS:
             raise NotFound('Model unavailable')
         model = create_model(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
@@ -209,8 +209,8 @@ def build_merge_request(entries: list[dict[str, Any]]) -> ModelRequest:
 
 def owner_merger(factory: sessionmaker[Session]) -> Callable[..., Any]:
     """Production merger: the owner's capture model and own key, resolved per call and audited."""
-    def merger(*, entries: list[dict[str, Any]], model_version_id: UUID, tenant_id: UUID, owner_id: UUID) -> Any:
-        call = capture_model_call(factory, tenant_id=tenant_id, owner_id=owner_id, version_id=model_version_id,
+    def merger(*, entries: list[dict[str, Any]], model_profile_id: UUID, tenant_id: UUID, owner_id: UUID) -> Any:
+        call = capture_model_call(factory, tenant_id=tenant_id, owner_id=owner_id, model_profile_id=model_profile_id,
                                   purpose='memory.consolidation', require_enabled=False)
         if call.options.get('protocol') not in SUPPORTED_PROTOCOLS:
             raise NotFound('Model unavailable')
@@ -244,11 +244,11 @@ def retention_tick(factory: sessionmaker[Session], *, interval_seconds: float = 
 
 # ---------------------------------------------------------------- embeddings (stage 5, D2)
 
-def owner_embedder(factory, tenant_id: UUID, owner_id: UUID, model_version_id: UUID):
+def owner_embedder(factory, tenant_id: UUID, owner_id: UUID, model_profile_id: UUID):
     """Embedding client for one owner and the space's embedding model, with the owner's own key."""
     from nexus_platform.models.provider_settings import owner_model_call
     from nexus_runtimes.native.models.embeddings import create_embedder
-    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=owner_id, version_id=model_version_id,
+    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=owner_id, model_profile_id=model_profile_id,
                             purpose='memory.embedding', model_type='embedding')
     return create_embedder(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
                            share_connections=True)

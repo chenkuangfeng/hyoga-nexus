@@ -9,10 +9,10 @@ function array(value: unknown): unknown[] { if (!Array.isArray(value)) throw inv
 /** 校验完整 DTO，未列出的资源绑定原样保留；服务端 can_maintain 是编辑入口依据。 */
 export function enterpriseAgentFromResponse(value: unknown, tenant: string): NexusAgent {
   const row = object(value)
-  if (row.tenant_id !== tenant || row.ownership !== 'enterprise' || typeof row.can_maintain !== 'boolean' || !['draft', 'published', 'archived'].includes(string(row.status)) || !Number.isInteger(row.version_counter) || Number(row.version_counter) < 0) throw invalid()
+  if (row.tenant_id !== tenant || row.ownership !== 'enterprise' || typeof row.can_maintain !== 'boolean' || !['active', 'archived'].includes(string(row.status))) throw invalid()
   return { id: string(row.id), tenant_id: tenant, ownership: 'enterprise', can_maintain: row.can_maintain,
     name: string(row.name), description: string(row.description), status: string(row.status), runtime_type: string(row.runtime_type), instructions: string(row.instructions),
-    published_version_id: nullable(row.published_version_id), model_profile_version_id: nullable(row.model_profile_version_id), version_counter: Number(row.version_counter), budgets: object(row.budgets),
+    model_profile_id: nullable(row.model_profile_id), budgets: object(row.budgets),
     resource_bindings: array(row.resource_bindings).map(value => { const binding = object(value); return { kind: string(binding.kind), resource_id: string(binding.resource_id), resource_version_id: nullable(binding.resource_version_id), source_tenant_id: string(binding.source_tenant_id), config: object(binding.config) } }),
     created_at: string(row.created_at), updated_at: string(row.updated_at) }
 }
@@ -35,11 +35,6 @@ export async function updateEnterpriseAgent(tenant: string, id: string, body: Ag
   const row = enterpriseAgentFromResponse(await put(`${base(tenant)}/admin/agents/${encodeURIComponent(id)}`, body), tenant)
   if (row.id !== id) throw invalid()
   return row
-}
-/** 发布返回 AgentVersionView，id 是版本 ID，agent_id 指向发布目标。 */
-export async function publishEnterpriseAgent(tenant: string, id: string): Promise<void> {
-  const row = object(await post(`${base(tenant)}/admin/agents/${encodeURIComponent(id)}/publish`, {}))
-  if (row.agent_id !== id || !string(row.id) || !Number.isInteger(row.version) || Number(row.version) < 1) throw invalid()
 }
 export async function archiveEnterpriseAgent(tenant: string, id: string): Promise<void> { await del(`${base(tenant)}/admin/agents/${encodeURIComponent(id)}`) }
 

@@ -1,6 +1,6 @@
 """Token usage and monthly limits (openspec 2026-11-11-enterprise-saas E6).
 
-- ``usage_ledger``: daily sums per (enterprise, member, agent, model version), added when a Run ends, from the
+- ``usage_ledger``: daily sums per (enterprise, member, agent, model profile), added when a Run ends, from the
   normalized ``usage`` of its ``model.completed`` events.
 - ``usage_recorded_runs``: Runs already added, so recording is idempotent.
 - ``usage_limits``: monthly token limits for the whole enterprise, one department (with everything below it) or
@@ -30,7 +30,7 @@ class UsageLedgerRecord(Base):
     day: Mapped[date] = mapped_column(Date, nullable=False)
     user_id: Mapped[UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
     agent_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
-    model_version_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    model_profile_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     runs: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)

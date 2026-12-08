@@ -10,7 +10,7 @@ function setup(t: Parameters<typeof fixture>[0]) {
   const route = reactive({ query: {} as Record<string, string> })
   const drafts = reactive({ pageDraft: null as any, takePageDraft(kind: string) { if (this.pageDraft?.kind !== kind) return null; const draft = this.pageDraft.draft; this.pageDraft = null; return draft } })
   const helpers = f.evaluate(readFileSync(new URL('../../../../core/src/utils/nexusModelCards.ts', import.meta.url), 'utf8'), {})
-  const view = { providers: [{ id: 'provider', scope: 'personal', name: 'Provider', base_url: 'https://example.test/v1', models: [{ id: 'profile', name: 'Model', model_type: 'chat', version_id: 'v1', options: {} }] }], defaults: {}, can_manage_tenant: false }
+  const view = { providers: [{ id: 'provider', scope: 'personal', name: 'Provider', base_url: 'https://example.test/v1', models: [{ id: 'profile', name: 'Model', model_type: 'chat', options: {} }] }], defaults: {}, can_manage_tenant: false }
   const reads: Array<(value: unknown) => void> = []
   let slow = false, slowCreate = false, finishCreate: (value: unknown) => void = () => {}, failAdd = false
   const api = {

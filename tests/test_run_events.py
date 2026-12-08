@@ -471,7 +471,7 @@ def test_per_user_limit_refuses_a_new_session_slot_but_not_a_second_run_in_a_hel
     principal, tenant, session, _, _ = stack(database)  # leaves one session holding work
     monkeypatch.setattr(admission_repository, "session_quotas", lambda: SessionQuotas(per_user=1))
     with database() as db:
-        second = create_session(db, principal, tenant.id, agent_version_id=session.agent_version_id)
+        second = create_session(db, principal, tenant.id, agent_id=session.agent_id)
         create_run(db, principal, tenant.id, session.id, message="again", idempotency_key="k2")  # same session: allowed
         with pytest.raises(TooManyActiveSessions):
             create_run(db, principal, tenant.id, second.id, message="new session", idempotency_key="k3")

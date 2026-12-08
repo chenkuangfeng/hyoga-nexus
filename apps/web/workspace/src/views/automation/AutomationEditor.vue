@@ -391,11 +391,11 @@ const saving = ref(false)
 
 const zones = computed(() => timezoneOptions(timezone.value))
 
-// Published agents of the space; a task is pinned to the agent's current published version (design 8.2a, C2).
+// Active agents of the space; each run uses the agent's current configuration.
 const agents = ref<NexusAgent[]>([])
 const agentsLoading = ref(false)
 const agentOptions = computed(() => {
-  const list = agents.value.filter(agent => agent.published_version_id).map(agent => ({ value: agent.id, label: agent.name }))
+  const list = agents.value.filter(agent => agent.status === 'active').map(agent => ({ value: agent.id, label: agent.name }))
   const current = props.automation?.agent_id
   // An existing task keeps showing its agent even if the agent was archived since.
   if (current && !list.some(item => item.value === current)) list.push({ value: current, label: props.automation?.agent_name || current })

@@ -11,11 +11,16 @@
 
 ### R2 按类型的默认模型
 - 默认模型按作用域（个人、空间）和类型各保存一个，互不影响。
-- 版本的类型必须与槽位类型一致，否则返回 409。
+- 模型档案的类型必须与槽位类型一致，否则返回 409。
 - 空间默认只能指向空间共享的模型；个人模型不能作为空间默认。
-- 设置读取结果为 `defaults[scope][type] = version_id`，未设置的槽位不出现。
+- 设置读取结果为 `defaults[scope][type] = model_profile_id`，未设置的槽位不出现。
 - 新建智能体只使用 `chat` 类型的默认模型（个人优先，其次空间）。
-- 更改默认模型不改变已发布的智能体版本和已有会话。
+- 更改默认模型不改变已创建的智能体绑定和已有 Run 快照。
+
+### R2a 无版本模型档案（原地更新）
+- 模型配置（`model_name`、`options`、`credential_reference_id`、`updated_at`）直接保存在 `model_profiles`，不再维护 `model_profile_versions` 表与不可变版本历史。
+- 创建和编辑模型档案原地持久化并返回档案 `id`（不返回 `version_id` 或 `version`）。
+- 平台接口通过 `PUT /tenants/{tenant_id}/model-profiles/{profile_id}` 原地更新模型配置；默认模型、智能体、知识库、记忆与用量统一引用 `model_profile_id`。
 
 ### R3 未保存配置的连接测试
 - `POST /api/v1/tenants/{tenant_id}/model-settings/test` 测试表单中的配置，不写入数据库。
@@ -49,7 +54,7 @@
 
 ### R7 未指定思考强度
 - Chat Completions 遇到空字符串思考强度时省略 `reasoning_effort`，使用服务商默认行为。
-- 保存模型时，显式提交空字符串会清除新版本的思考强度选项。请求省略字段时沿用旧版本的有效设置。
+- 保存模型时，显式提交空字符串会清除模型档案的思考强度选项。请求省略字段时沿用模型档案的有效设置。
 
 ## 不在本规格内
 - Ollama 来源与本地模型下载。

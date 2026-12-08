@@ -23,12 +23,12 @@ class ScheduleBridge:
     def __init__(self, factory, principal, tenant_id: UUID, session_id: UUID):
         self.factory, self.principal, self.tenant_id, self.session_id = factory, principal, tenant_id, session_id
 
-    def _agent_version(self) -> UUID:
+    def _agent_id(self) -> UUID:
         with self.factory() as db:
             row = db.get(SessionRecord, self.session_id)
             if row is None:
                 raise ScheduleError('schedule_unavailable', 'the conversation could not be found')
-            return row.agent_version_id
+            return row.agent_id
 
     async def list(self) -> list[dict]:
         def work():
@@ -39,7 +39,7 @@ class ScheduleBridge:
     async def create(self, name: str, prompt: str, rule: dict, timezone_name: str) -> dict:
         def work():
             with self.factory() as db:
-                return service.create_job(db, self.principal, self.tenant_id, agent_version_id=self._agent_version(),
+                return service.create_job(db, self.principal, self.tenant_id, agent_id=self._agent_id(),
                                           name=name, prompt=prompt, rule=rule, timezone_name=timezone_name)
         return await asyncio.to_thread(work)
 

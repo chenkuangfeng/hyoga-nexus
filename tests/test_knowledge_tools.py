@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from nexus_core.platform import Principal, utc_now
 from nexus_core.runtime import ModelMessage, RuntimeOutcome
-from nexus_platform.agents.service import create_agent, publish_agent
+from nexus_platform.agents.service import create_agent
 from nexus_platform.authz.resources import register_resource
 from nexus_platform.errors import InvalidConfiguration
 from nexus_platform.knowledge import service
@@ -32,15 +32,14 @@ def _agent(factory, tenant, kb_ids, tools=TOOLS):
         with db.begin():
             for name in tools:
                 register_resource(db, tenant_id=tenant.id, kind='tool', resource_id=name, version_id='v1')
-        _, model = create_model_profile(db, OWNER, tenant.id, name=f'm-{uuid4()}', provider='test', model_name='fake', options={})
+        model = create_model_profile(db, OWNER, tenant.id, name=f'm-{uuid4()}', provider='test', model_name='fake', options={})
         bindings = [{'kind': 'tool', 'resource_id': n, 'resource_version_id': 'v1', 'source_tenant_id': str(tenant.id),
                      'config': {}} for n in tools]
         bindings += [{'kind': 'knowledge_base', 'resource_id': str(kb), 'resource_version_id': '',
                       'source_tenant_id': str(tenant.id), 'config': {}} for kb in kb_ids]
-        agent = create_agent(db, OWNER, tenant.id, name=f'KB agent {uuid4()}', description='', runtime_type='native',
-                             instructions='Answer from the knowledge base.', model_profile_version_id=model.id,
-                             budgets={'max_tokens': 100000}, bindings=bindings)
-        return publish_agent(db, OWNER, tenant.id, agent.id)
+        return create_agent(db, OWNER, tenant.id, name=f'KB agent {uuid4()}', description='', runtime_type='native',
+                            instructions='Answer from the knowledge base.', model_profile_id=model.id,
+                            budgets={'max_tokens': 100000}, bindings=bindings)
 
 
 @pytest.fixture
@@ -64,9 +63,9 @@ def kb_env(database, deployment_config, tmp_path):
     return database, tenant, user_id, bound, other
 
 
-def _run(factory, tenant, version):
+def _run(factory, tenant, agent):
     with factory() as db:
-        session = create_session(db, OWNER, tenant.id, agent_version_id=version.id)
+        session = create_session(db, OWNER, tenant.id, agent_id=agent.id)
         run, _ = create_run(db, OWNER, tenant.id, session.id, message='怎么安装', idempotency_key=str(uuid4()))
     with factory() as db:
         task = claim_next(db, 'kb-worker')
@@ -143,17 +142,15 @@ def test_shared_base_can_be_bound_by_another_space_and_loses_access_on_revoke(kb
         with db.begin():
             for name in TOOLS:
                 register_resource(db, tenant_id=target.id, kind='tool', resource_id=name, version_id='v1')
-        _, model = create_model_profile(db, OWNER, target.id, name=f'm-{uuid4()}', provider='test', model_name='fake', options={})
+        model = create_model_profile(db, OWNER, target.id, name=f'm-{uuid4()}', provider='test', model_name='fake', options={})
         bindings = [{'kind': 'tool', 'resource_id': n, 'resource_version_id': 'v1', 'source_tenant_id': str(target.id),
                      'config': {}} for n in TOOLS]
         bindings.append({'kind': 'knowledge_base', 'resource_id': str(bound), 'resource_version_id': '',
                          'source_tenant_id': str(tenant.id), 'config': {}})
         agent = create_agent(db, OWNER, target.id, name=f'Shared {uuid4()}', description='', runtime_type='native',
-                             instructions='x', model_profile_version_id=model.id, budgets={'max_tokens': 1000},
+                             instructions='x', model_profile_id=model.id, budgets={'max_tokens': 1000},
                              bindings=bindings)
-    with factory() as db:
-        version = publish_agent(db, OWNER, target.id, agent.id)
-    _, context, store = _run(factory, target, version)
+    _, context, store = _run(factory, target, agent)
     assert '[ID:1]' in asyncio.run(store.search_knowledge('安装', [], 5, context.progress.state))
     with factory() as db:
         revoke_resource_grant(db, OWNER, grant.id)

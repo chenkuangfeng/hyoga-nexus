@@ -3,15 +3,17 @@
 ## Requirements
 
 ### Requirement: 企业智能体管理复用完整编辑器
-管理应用 SHALL 按当前企业服务端 `enterprise_agents:manage` 提供企业智能体列表、创建、编辑发布和归档入口。列表 SHALL 说明既有可见性过滤，不混入个人资源。两应用 SHALL 复用 core 完整编辑器，缺省个人创建保持原行为，企业创建 SHALL 使用既有管理接口。
+管理应用 SHALL 按当前企业服务端 `enterprise_agents:manage` 提供企业智能体列表、创建、编辑和归档入口。列表 SHALL 说明既有可见性过滤，不混入个人资源。两应用 SHALL 复用 core 完整编辑器，缺省个人创建保持原行为，企业创建 SHALL 使用既有管理接口。
 
-#### Scenario: 企业草稿发布失败后重试
-- **WHEN** 企业创建已成功而发布失败
-- **THEN** 编辑器保留同一草稿，重试更新该草稿并重新发布，不创建重复资源
+智能体不再区分草稿与发布版本（已移除 `agent_versions`、`agent_draft_bindings`、`/publish` 端点与 `agents:publish` 权限）。智能体配置（`runtime_type`、`instructions`、`model_profile_id`、`budgets`）直接保存在 `agents` 表，资源绑定直接保存在 `agent_resource_bindings(agent_id, ...)`，状态仅限 `active` 与 `archived`。创建与编辑在同一事务内完成全部运行时策略、模型授权、凭据、绑定与范围校验并立即生效；会话、预热（`POST /tenants/{tenant_id}/agents/{agent_id}/prepare`）、工具审批与定时任务均直接引用 `agent_id`。
+
+#### Scenario: 企业创建后再次保存走原地更新
+- **WHEN** 管理员保存新创建的企业智能体后再次修改保存
+- **THEN** 编辑器保留同一智能体记录并调用更新接口，不创建重复资源
 
 #### Scenario: 切换企业时旧写入返回
-- **WHEN** 企业或身份变化、权限失效或卸载后旧草稿请求返回
-- **THEN** 旧结果不得覆盖当前表单或继续发起发布
+- **WHEN** 企业或身份变化、权限失效或卸载后旧保存请求返回
+- **THEN** 旧结果不得覆盖当前表单或触发成功提示
 
 #### Scenario: 企业知识库绑定与归档
 - **WHEN** 维护企业智能体

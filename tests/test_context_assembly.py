@@ -478,7 +478,7 @@ def test_tool_schema_property_order_is_canonical_across_registration_instances()
 
 
 def test_model_branch_keeps_source_messages_and_inherits_tool_read_dependencies(database):
-    from nexus_platform.persistence.models import AgentVersionRecord, SessionRecord
+    from nexus_platform.persistence.models import AgentRecord, SessionRecord
     from nexus_platform.sessions.fork import fork
     from test_native_runtime import call
     principal, tenant, session, run, _ = stack(database, ['read_memory'])
@@ -492,8 +492,8 @@ def test_model_branch_keeps_source_messages_and_inherits_tool_read_dependencies(
     run_once(database, 'w', model_factory=lambda _: first)
     assert run_row(database, run.id).status == 'completed'
     with database() as db:
-        version = db.get(AgentVersionRecord, session.agent_version_id)
-        target_model_id = version.model_profile_version_id
+        agent = db.get(AgentRecord, session.agent_id)
+        target_model_id = agent.model_profile_id
     with database() as db:
         branch = fork(db, principal, tenant.id, session.id, target_model_id)
     with database() as db:
@@ -517,25 +517,24 @@ def test_model_branch_keeps_source_messages_and_inherits_tool_read_dependencies(
 
 
 def test_history_tool_result_retains_the_original_runs_resource_permissions(database):
-    from nexus_platform.agents.service import create_agent, publish_agent
+    from nexus_platform.agents.service import create_agent
     from nexus_platform.sessions.service import create_session
     from nexus_platform.authz.resources import register_resource, revoke_resource_grant
-    from nexus_platform.persistence.models import AgentVersionRecord
+    from nexus_platform.persistence.models import AgentRecord
     from test_native_runtime import call
     principal, tenant, source_session, source_run, grants = stack(database, ['echo'], shared=True)
     run_once(database, 'w', model_factory=lambda _: FakeModel([[ModelChunk('text', text='ORIGINAL SHARED ANSWER')]]))
     with database() as db:
-        version = db.get(AgentVersionRecord, source_session.agent_version_id)
-        model_id = version.model_profile_version_id
+        source_agent = db.get(AgentRecord, source_session.agent_id)
+        model_id = source_agent.model_profile_id
     with database() as db, db.begin():
         register_resource(db, tenant_id=tenant.id, kind='tool', resource_id='read_conversation', version_id='v1')
     with database() as db:
         agent = create_agent(db, principal, tenant.id, name='Reader', description='', runtime_type='native',
-            instructions='Read authorized history.', model_profile_version_id=model_id, budgets={},
+            instructions='Read authorized history.', model_profile_id=model_id, budgets={},
             bindings=[{'kind': 'tool', 'resource_id': 'read_conversation', 'resource_version_id': 'v1',
                        'source_tenant_id': str(tenant.id), 'config': {}}])
-        version = publish_agent(db, principal, tenant.id, agent.id)
-        session = create_session(db, principal, tenant.id, agent_version_id=version.id)
+        session = create_session(db, principal, tenant.id, agent_id=agent.id)
         reader, _ = create_run(db, principal, tenant.id, session.id, message='read earlier', idempotency_key='reader')
     arguments = '{"session_id":"' + str(source_session.id) + '","sequence":2,"before":0,"after":0}'
     model = FakeModel([[call('read_conversation', arguments)], [ModelChunk('text', text='DERIVED ANSWER')]])

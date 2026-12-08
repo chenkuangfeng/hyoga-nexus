@@ -228,14 +228,14 @@ def test_model_branch_preserves_source_and_history(settings_client, database):
     identity[0] = principal
     run_once(database, 'worker', model_factory=lambda _: FakeModel([[ModelChunk('text', text='original answer')]]))
     with database() as db:
-        from nexus_platform.persistence.models import AgentVersionRecord
-        target = db.get(AgentVersionRecord, session.agent_version_id).model_profile_version_id
-    response = client.post(f'/api/v1/tenants/{tenant.id}/native/sessions/{session.id}/model-branch', json={'model_profile_version_id': str(target)})
+        from nexus_platform.persistence.models import AgentRecord
+        target = db.get(AgentRecord, session.agent_id).model_profile_id
+    response = client.post(f'/api/v1/tenants/{tenant.id}/native/sessions/{session.id}/model-branch', json={'model_profile_id': str(target)})
     assert response.status_code == 201, response.text
     with database() as db:
         branch = db.get(SessionRecord, UUID(response.json()['id']))
-        assert branch.agent_version_id != session.agent_version_id
-        assert db.get(SessionRecord, session.id).agent_version_id == session.agent_version_id
+        assert branch.agent_id != session.agent_id
+        assert db.get(SessionRecord, session.id).agent_id == session.agent_id
         copied = list(db.scalars(select(MessageRecord).where(MessageRecord.session_id == branch.id)))
         assert any(message.content == 'original answer' for message in copied)
         assert all(message.runtime_metadata['source_session_id'] == str(session.id) for message in copied)

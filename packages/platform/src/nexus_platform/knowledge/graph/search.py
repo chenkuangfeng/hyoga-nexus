@@ -76,7 +76,7 @@ async def search_graph(factory: sessionmaker[Session], db: Session, kb: Knowledg
     try:
         if index.supports_keyword and tokens:
             keyword_lists.append(await index.search_keyword(collection, tokens, scope, CANDIDATES))
-        if kb.indexing.get('vector') and kb.embedding_model_version_id is not None:
+        if kb.indexing.get('vector') and kb.embedding_model_id is not None:
             vector = await _query_vector(factory, kb.tenant_id, user_id, kb, query,
                                          query_cache if query_cache is not None else {})
             if not isinstance(vector, Exception) and (not kb.embedding_dimension or len(vector) == kb.embedding_dimension):

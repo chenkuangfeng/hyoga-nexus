@@ -58,7 +58,7 @@ def fork_at_message(db: Session, principal: Principal, tenant_id: UUID, session_
         branch_id = new_id()
         title = ((source.title or '对话')[:184] + '（分支）')[:255]
         branch = SessionRecord(id=branch_id, tenant_id=tenant_id, owner_user_id=user.id,
-            agent_version_id=source.agent_version_id, runtime_type=source.runtime_type,
+            agent_id=source.agent_id, runtime_type=source.runtime_type,
             title=title, status='active', created_at=now, updated_at=now)
         db.add(branch)
         db.flush()

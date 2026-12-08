@@ -13,8 +13,8 @@ def test_native_migration_preserves_existing_p1_data(tmp_path):
     with engine.begin() as db:
         db.execute(text("INSERT INTO users (id,issuer,subject,status,created_at) VALUES (:id,'test','existing','active',CURRENT_TIMESTAMP)"),
                    {'id': '00000000000000000000000000000001'})
-    command.upgrade(config, 'head')
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
+    command.upgrade(config, '9a3b5c7d9e1f')
     with engine.connect() as db:
         # The identity split keeps the P1 subject as an identity with empty scope and as the display name.
         assert db.execute(text("SELECT provider, scope, external_id FROM user_identities")).one() == ('test', '', 'existing')

@@ -257,7 +257,7 @@ def usable(db: Session, row: AgentChannelRecord) -> bool:
     if row.status != 'active' and not (row.personal_binding and row.status == 'binding' and row.kind != 'wechat'):
         return False
     agent = db.get(AgentRecord, row.agent_id)
-    if agent is None or agent.status == 'archived' or agent.published_version_id is None:
+    if agent is None or agent.status == 'archived':
         return False
     if not membership_is_active(db, db.get(MembershipRecord, (row.tenant_id, row.owner_user_id))):
         return False
@@ -510,7 +510,7 @@ def process_inbound(db: Session, channel_id: UUID, *, sender: str, conversation:
             channel_name = CHANNEL_NAMES[row.kind]
             if binding is None or reset or _daily_session_due(db, binding):
                 session = create_session_in_transaction(db, principal, tenant_id,
-                    agent_version_id=agent.published_version_id,
+                    agent_id=agent.id,
                     title=channel_name if reset else _session_title(channel_name, text))
                 if binding is None:
                     binding = ChannelSessionBindingRecord(id=new_id(), channel_id=channel_id,

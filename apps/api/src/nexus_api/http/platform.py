@@ -22,12 +22,9 @@ from nexus_platform.identity.service import require_membership, require_tenant, 
 from nexus_platform.models import service as models
 from nexus_platform.models.credentials import create_credential_reference
 from nexus_platform.persistence.models import (
-    AgentDraftBindingRecord,
-    AgentVersionRecord,
     AuditRecord,
     MembershipRecord,
     ModelProfileRecord,
-    ModelProfileVersionRecord,
     ResourceGrantRecord,
     ResourceBindingRecord,
     UserIdentityRecord,
@@ -49,9 +46,8 @@ from nexus_api.http.admin_routes import tenant_admin_route
 from nexus_api.schemas.platform import (
     InputResponse,
     SessionDeletionPending,
-    AgentDraftInput,
+    AgentInput,
     AgentView,
-    AgentVersionView,
     CredentialReferenceInput,
     CredentialReferenceView,
     MemberCreate,
@@ -60,7 +56,6 @@ from nexus_api.schemas.platform import (
     MemberView,
     ModelProfileCreate,
     ModelProfileUpdate,
-    ModelProfileVersionView,
     ModelProfileView,
     ResourceGrantCreate,
     ResourceGrantView,
@@ -282,11 +277,11 @@ def create_model_profile(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_database_session),
 ):
-    profile, version = models.create_model_profile(
+    profile = models.create_model_profile(
         db, principal, tenant_id, name=body.name, provider=body.provider, model_name=body.model_name,
         options=body.options, credential_reference_id=body.credential_reference_id,
     )
-    return model_profile_view(profile, version)
+    return model_profile_view(profile)
 
 
 @router.post(
@@ -325,48 +320,45 @@ def list_model_profiles(
         )
         items = []
         for profile in profiles:
-            version = db.get(ModelProfileVersionRecord, profile.current_version_id) if profile.current_version_id else None
             from nexus_platform.models.provider_settings import authorize_model
             from nexus_platform.errors import NotFound
             try:
-                if version:
-                    authorize_model(db, tenant_id, user.id, version.id)
+                authorize_model(db, tenant_id, user.id, profile.id)
             except NotFound:
                 continue
-            items.append(model_profile_view(profile, version))
+            items.append(model_profile_view(profile))
     return items
 
 
 @router.put(
-    "/tenants/{tenant_id}/model-profiles/{profile_id}/versions",
-    response_model=ModelProfileVersionView,
-    status_code=status.HTTP_201_CREATED,
+    "/tenants/{tenant_id}/model-profiles/{profile_id}",
+    response_model=ModelProfileView,
 )
-def create_model_profile_version(
+def update_model_profile(
     tenant_id: UUID,
     profile_id: UUID,
     body: ModelProfileUpdate,
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_database_session),
 ):
-    version = models.update_model_profile(
+    profile = models.update_model_profile(
         db, principal, tenant_id, profile_id, model_name=body.model_name, options=body.options,
         credential_reference_id=body.credential_reference_id,
     )
-    return model_version_view(version)
+    return model_profile_view(profile)
 
 
 @router.post("/tenants/{tenant_id}/agents", response_model=AgentView, status_code=status.HTTP_201_CREATED)
 def create_agent(
     tenant_id: UUID,
-    body: AgentDraftInput,
+    body: AgentInput,
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_database_session),
 ):
     row = agents.create_agent(
         db, principal, tenant_id, name=body.name, description=body.description,
         runtime_type=body.runtime_type, instructions=body.instructions,
-        model_profile_version_id=body.model_profile_version_id, budgets=body.budgets,
+        model_profile_id=body.model_profile_id, budgets=body.budgets,
         bindings=bindings_data(body.resource_bindings, tenant_id),
     )
     _, binding_rows = agents.get_agent(db, tenant_id, row.id)
@@ -382,38 +374,25 @@ def list_agents(
     with db.begin():
         user = resolve_user(db, principal)
         require_tenant(db, tenant_id)
-        membership = require_membership(db, tenant_id, user.id)
+        require_membership(db, tenant_id, user.id)
         visible = visible_agent_ids(db, tenant_id, user.id)
         rows = [row for row in agents.list_agents(db, tenant_id) if visible is None or row.id in visible]
         output = []
         for row in rows:
             from nexus_platform.models.provider_settings import authorize_model
             from nexus_platform.errors import NotFound
-            version = db.get(AgentVersionRecord, row.published_version_id) if row.published_version_id else None
             maintains = can_maintain_agent(db, tenant_id, user.id, row)
-            # Drafts are shown to maintainers and, for governance, to owners and admins; others see the published
-            # version only.
-            sees_draft = maintains or membership.role in ADMIN_ROLES
-            model_id = row.draft_model_profile_version_id if sees_draft else (version.model_profile_version_id if version else None)
-            if model_id:
+            if row.model_profile_id:
                 try:
-                    authorize_model(db, tenant_id, user.id, model_id)
+                    authorize_model(db, tenant_id, user.id, row.model_profile_id)
                 except NotFound:
                     continue
-            if sees_draft:
-                bindings = list(db.scalars(
-                    select(AgentDraftBindingRecord).where(AgentDraftBindingRecord.agent_id == row.id)
-                ))
-                output.append((row, bindings, None, maintains))
-            elif row.published_version_id is not None:
-                version = db.get(AgentVersionRecord, row.published_version_id)
-                bindings = list(db.scalars(
-                    select(ResourceBindingRecord).where(ResourceBindingRecord.agent_version_id == version.id)
-                )) if version else []
-                if version is not None:
-                    output.append((row, bindings, version, maintains))
-    return [agent_view(row, bindings, public_version, user_id=user.id, can_maintain=maintains)
-            for row, bindings, public_version, maintains in output]
+            bindings = list(db.scalars(
+                select(ResourceBindingRecord).where(ResourceBindingRecord.agent_id == row.id)
+            ))
+            output.append((row, bindings, maintains))
+    return [agent_view(row, bindings, user_id=user.id, can_maintain=maintains)
+            for row, bindings, maintains in output]
 
 
 @router.get("/tenants/{tenant_id}/agents/{agent_id}", response_model=AgentView)
@@ -426,57 +405,32 @@ def get_agent(
     with db.begin():
         user = resolve_user(db, principal)
         require_tenant(db, tenant_id)
-        membership = require_membership(db, tenant_id, user.id)
+        require_membership(db, tenant_id, user.id)
         row, bindings = agents.get_agent(db, tenant_id, agent_id)
         require_agent_permission(db, tenant_id, user.id, row, "view")
-        public_version = None
         maintains = can_maintain_agent(db, tenant_id, user.id, row)
-        sees_draft = maintains or membership.role in ADMIN_ROLES
         from nexus_platform.models.provider_settings import authorize_model
-        if sees_draft and row.draft_model_profile_version_id:
-            authorize_model(db, tenant_id, user.id, row.draft_model_profile_version_id)
-        if not sees_draft:
-            public_version = db.get(AgentVersionRecord, row.published_version_id) if row.published_version_id else None
-            if public_version is None:
-                from nexus_platform.errors import NotFound
-                raise NotFound("Agent not found")
-            authorize_model(db, tenant_id, user.id, public_version.model_profile_version_id)
-            bindings = list(db.scalars(
-                select(ResourceBindingRecord).where(ResourceBindingRecord.agent_version_id == public_version.id)
-            ))
-    return agent_view(row, bindings, public_version, user_id=user.id, can_maintain=maintains)
+        if row.model_profile_id:
+            authorize_model(db, tenant_id, user.id, row.model_profile_id)
+    return agent_view(row, bindings, user_id=user.id, can_maintain=maintains)
 
 
 @router.put("/tenants/{tenant_id}/agents/{agent_id}", response_model=AgentView)
 def update_agent(
     tenant_id: UUID,
     agent_id: UUID,
-    body: AgentDraftInput,
+    body: AgentInput,
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_database_session),
 ):
-    row = agents.update_agent_draft(
+    row = agents.update_agent(
         db, principal, tenant_id, agent_id, name=body.name, description=body.description,
         runtime_type=body.runtime_type, instructions=body.instructions,
-        model_profile_version_id=body.model_profile_version_id, budgets=body.budgets,
+        model_profile_id=body.model_profile_id, budgets=body.budgets,
         bindings=bindings_data(body.resource_bindings, tenant_id),
     )
     _, bindings = agents.get_agent(db, tenant_id, agent_id)
     return agent_view(row, bindings, can_maintain=True)
-
-
-@router.post(
-    "/tenants/{tenant_id}/agents/{agent_id}/publish", response_model=AgentVersionView,
-    status_code=status.HTTP_201_CREATED,
-)
-def publish_agent(
-    tenant_id: UUID,
-    agent_id: UUID,
-    principal: Principal = Depends(get_principal),
-    db: Session = Depends(get_database_session),
-):
-    row = agents.publish_agent(db, principal, tenant_id, agent_id)
-    return AgentVersionView.model_validate(row, from_attributes=True)
 
 
 @router.post("/tenants/{tenant_id}/sessions", response_model=SessionView, status_code=201)
@@ -487,7 +441,7 @@ def create_session(
     db: Session = Depends(get_database_session),
 ):
     row = sessions.create_session(
-        db, principal, tenant_id, agent_version_id=body.agent_version_id, title=body.title
+        db, principal, tenant_id, agent_id=body.agent_id, title=body.title
     )
     return SessionView.model_validate(row, from_attributes=True)
 
@@ -547,12 +501,12 @@ def prepare_session(tenant_id: UUID, session_id: UUID, principal: Principal = De
     return Response(status_code=204)
 
 
-@router.post("/tenants/{tenant_id}/agent-versions/{agent_version_id}/prepare", status_code=204)
-def prepare_agent_version(tenant_id: UUID, agent_version_id: UUID, principal: Principal = Depends(get_principal),
-                          db: Session = Depends(get_database_session)):
+@router.post("/tenants/{tenant_id}/agents/{agent_id}/prepare", status_code=204)
+def prepare_agent(tenant_id: UUID, agent_id: UUID, principal: Principal = Depends(get_principal),
+                  db: Session = Depends(get_database_session)):
     """Prepare a selected agent for the first message without creating an empty session."""
     from nexus_platform.sessions.preparation import refresh
-    refresh(db, principal, tenant_id, agent_version_id=agent_version_id)
+    refresh(db, principal, tenant_id, agent_id=agent_id)
     return Response(status_code=204)
 
 
@@ -803,31 +757,21 @@ def tenant_view(row, role: str) -> TenantView:
                       status=row.status, created_at=row.created_at)
 
 
-def model_profile_view(profile, version) -> ModelProfileView:
-    return ModelProfileView(
-        id=profile.id, tenant_id=profile.tenant_id, name=profile.name, provider=profile.provider,
-        current_version=model_version_view(version) if version else None, created_at=profile.created_at,
-    )
+def model_profile_view(profile) -> ModelProfileView:
+    return ModelProfileView.model_validate(profile, from_attributes=True)
 
 
-def model_version_view(row) -> ModelProfileVersionView:
-    return ModelProfileVersionView.model_validate(row, from_attributes=True)
-
-
-def agent_view(row, bindings, public_version=None, *, user_id: UUID | None = None, can_maintain: bool = False
+def agent_view(row, bindings, *, user_id: UUID | None = None, can_maintain: bool = False
                ) -> AgentView:
-    """Serialize an agent: the published version when ``public_version`` is given, otherwise the draft."""
-    version = public_version
+    """Serialize an active agent and its resource bindings."""
     return AgentView(
-        id=row.id, tenant_id=row.tenant_id, name=version.name if version else row.name,
-        description=version.description if version else row.description,
-        status="published" if version else row.status,
-        published_version_id=row.published_version_id, version_counter=row.version_counter,
-        current_version=AgentVersionView.model_validate(version, from_attributes=True) if version else None,
-        runtime_type=version.runtime_type if version else row.draft_runtime_type,
-        instructions=version.instructions if version else row.draft_instructions,
-        model_profile_version_id=version.model_profile_version_id if version else row.draft_model_profile_version_id,
-        budgets=version.budgets if version else row.draft_budgets,
+        id=row.id, tenant_id=row.tenant_id, name=row.name,
+        description=row.description,
+        status=row.status,
+        runtime_type=row.runtime_type,
+        instructions=row.instructions,
+        model_profile_id=row.model_profile_id,
+        budgets=row.budgets,
         resource_bindings=[{
             "kind": binding.kind, "resource_id": binding.resource_id,
             "resource_version_id": binding.resource_version_id or None,

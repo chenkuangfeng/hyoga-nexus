@@ -60,9 +60,9 @@
           <p class="desc">{{ t('nexusMemory.embeddingModelDesc') }}</p>
         </div>
         <div class="setting-control" style="min-width: 280px">
-          <t-select v-model="config.embedding_model_version_id" :disabled="!canEdit" clearable
+          <t-select v-model="config.embedding_model_id" :disabled="!canEdit" clearable
             :placeholder="t('nexusMemory.embeddingNone')" >
-            <t-option v-for="model in embeddingModels" :key="model.version_id" :value="model.version_id" :label="model.name" />
+            <t-option v-for="model in embeddingModels" :key="model.id" :value="model.id" :label="model.name" />
           </t-select>
         </div>
       </div>
@@ -117,7 +117,7 @@ const authStore = useAuthStore()
 const plannedRows = ['extractDelay', 'extractMinInterval', 'conditioning', 'maxItems'] as const
 
 const config = reactive<SpaceMemorySettingsInput>({
-  enabled: true, write_mode: 'auto', extract_instructions: '', embedding_model_version_id: null, interest_threshold: 3,
+  enabled: true, write_mode: 'auto', extract_instructions: '', embedding_model_id: null, interest_threshold: 3,
 })
 const canEdit = ref(false)
 const loaded = ref(false)
@@ -140,7 +140,7 @@ async function load() {
 async function save() {
   const tenantId = authStore.effectiveTenantId, current = epoch
   if (!tenantId || !canEdit.value || saving.value) return
-  const body = { enabled: config.enabled, write_mode: config.write_mode, extract_instructions: config.extract_instructions, embedding_model_version_id: config.embedding_model_version_id || null, interest_threshold: config.interest_threshold }
+  const body = { enabled: config.enabled, write_mode: config.write_mode, extract_instructions: config.extract_instructions, embedding_model_id: config.embedding_model_id || null, interest_threshold: config.interest_threshold }
   saving.value = true
   try { await updateSpaceMemorySettings(tenantId, body); if (current === epoch) MessagePlugin.success(t('memoryWorkspaceSettings.toasts.saveSuccess')) }
   catch { if (current === epoch) loadError.value = t('nexusMemory.loadFailed') }

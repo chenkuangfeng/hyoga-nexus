@@ -35,7 +35,7 @@ assert 'sqlalchemy' not in sys.modules
 
 def submitted(factory):
     principal = Principal(id='write-boundary', issuer='test')
-    tenant, _, _, _, _, session = create_agent_stack(factory, principal)
+    tenant, _, _, session = create_agent_stack(factory, principal)
     with factory() as db:
         run, _ = create_run(db, principal, tenant.id, session.id,
                             message='initial', idempotency_key='initial')
@@ -121,11 +121,11 @@ def test_legacy_results_reuse_mapped_identity_without_post_commit_transaction(da
 
 
 def waiting_new_session(factory, principal, tenant, previous_session):
-    """Use a separate fixed-version Session after an earlier Run has completed."""
+    """Use a separate Session after an earlier Run has completed."""
     from nexus_platform.sessions.service import create_session
     with factory() as db:
         session = create_session(db, principal, tenant.id,
-                                 agent_version_id=previous_session.agent_version_id, title='second')
+                                 agent_id=previous_session.agent_id, title='second')
     with factory() as db:
         run, _ = create_run(db, principal, tenant.id, session.id,
                             message='resume', idempotency_key='second')

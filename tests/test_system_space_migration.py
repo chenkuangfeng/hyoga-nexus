@@ -18,7 +18,7 @@ def test_system_space_migration_round_trip_on_sqlite(tmp_path):
     command.upgrade(config, PREVIOUS)
     engine = create_engine(url)
     assert 'tenant_builtin_disabled' not in inspect(engine).get_table_names()
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     inspector = inspect(engine)
     assert 'tenant_builtin_disabled' in inspector.get_table_names()
     assert {'trust', 'scan_version', 'scan', 'extra', 'model_invocable', 'user_invocable', 'execution'} <= {
@@ -43,7 +43,7 @@ def test_skill_bundle_migration_adds_install_state_and_one_install_per_skill(tmp
     config = _config(url)
     command.upgrade(config, 'd2e3f4a5b6c7')
     engine = create_engine(url)
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     inspector = inspect(engine)
     assert {'bundle', 'bundle_sha256', 'build_state', 'build_error', 'build_log', 'build_heartbeat_at',
             'env_ref'} <= {c['name'] for c in inspector.get_columns('skill_versions')}
@@ -59,7 +59,7 @@ def test_private_skill_migration_splits_name_uniqueness_and_adds_drafts(tmp_path
     config = _config(url)
     command.upgrade(config, 'e3f4a5b6c7d8')
     engine = create_engine(url)
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     inspector = inspect(engine)
     assert {'owner_user_id', 'archived_at'} <= {c['name'] for c in inspector.get_columns('skills')}
     names = {i['name'] for i in inspector.get_indexes('skills')}
@@ -78,7 +78,7 @@ def test_skill_submission_migration_round_trip(tmp_path):
     command.upgrade(config, 'f4a5b6c7d8e9')
     engine = create_engine(url)
     assert 'skill_submissions' not in inspect(engine).get_table_names()
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     assert 'skill_submissions' in inspect(engine).get_table_names()
     command.downgrade(config, 'f4a5b6c7d8e9')
     assert 'skill_submissions' not in inspect(engine).get_table_names()
@@ -90,7 +90,7 @@ def test_skill_usage_migration_round_trip(tmp_path):
     config = _config(url)
     command.upgrade(config, 'a5b6c7d8e9f0')
     engine = create_engine(url)
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     assert 'skill_usage' in inspect(engine).get_table_names()
     command.downgrade(config, 'a5b6c7d8e9f0')
     assert 'skill_usage' not in inspect(engine).get_table_names()

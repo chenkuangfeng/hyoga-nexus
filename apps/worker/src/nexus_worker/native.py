@@ -285,9 +285,9 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             budget = ExecutionBudget(**options)
         except ValueError:
             raise RuntimeFault('runtime_budget_invalid') from None
-        if 'media' not in hidden and policy.vision_model_profile_version_id:
+        if 'media' not in hidden and policy.vision_model_profile_id:
             from .vision import VisionAnalyzer
-            services.vision = VisionAnalyzer(factory, context.tenant_id, context.principal_id, policy.vision_model_profile_version_id)
+            services.vision = VisionAnalyzer(factory, context.tenant_id, context.principal_id, policy.vision_model_profile_id)
         if 'collab' not in hidden:
             # Delegated tasks (openspec 2026-11-07-tool-expansion 8.1): a nested run with a subset of these tools.
             from .models import configured_routing
@@ -298,12 +298,12 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
                 services_store=store, sandbox=sandbox, skill_workspace=skill_workspace, token=token,
                 parent_progress=context.progress, parent_budget=budget,
                 emit=store.emit, run_id=str(context.run_id), session_id=str(context.session_id), tenant_id=str(context.tenant_id))
-        if compaction_model_factory is None and policy.compaction_model_profile_version_id:
+        if compaction_model_factory is None and policy.compaction_model_profile_id:
             # The summarizer is authorized per summary call; a revoked grant degrades compaction only.
             from .models import compaction_model
-            version_id = policy.compaction_model_profile_version_id
+            profile_id = policy.compaction_model_profile_id
             compaction_resolver = resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver())
-            compaction_model_factory = lambda: compaction_model(context, factory, compaction_resolver, version_id)
+            compaction_model_factory = lambda: compaction_model(context, factory, compaction_resolver, profile_id)
         runtime = RunOrchestrator(model, gateway, store, hooks=hooks, policy=policy,
                                   compaction_model_factory=compaction_model_factory, context_providers=provider_registry,
                                   public_progress=context.public_progress)

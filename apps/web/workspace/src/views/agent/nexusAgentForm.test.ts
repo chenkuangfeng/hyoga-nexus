@@ -8,9 +8,9 @@ const TENANT = 't-1'
 
 function agent(overrides: Partial<NexusAgent> = {}): NexusAgent {
   return {
-    id: 'a-1', tenant_id: TENANT, name: 'Helper', description: 'd', status: 'published',
-    published_version_id: 'v-1', version_counter: 1, runtime_type: 'native', instructions: 'Be precise',
-    model_profile_version_id: 'm-1',
+    id: 'a-1', tenant_id: TENANT, name: 'Helper', description: 'd', status: 'active',
+    runtime_type: 'native', instructions: 'Be precise',
+    model_profile_id: 'm-1',
     budgets: { max_rounds: 8, max_tokens: 9000, behavior: { project_name: 'x' }, generation: { temperature: 0.3, reasoning_effort: 'high' } },
     resource_bindings: [
       { kind: 'tool', resource_id: 'todo', resource_version_id: 'v1', source_tenant_id: TENANT, config: {} },
@@ -78,7 +78,7 @@ test('new agent starts from native defaults and default tools', () => {
   assert.equal(draft.budgets.max_rounds, undefined)
   assert.equal(form.follow_space_runtime, true)
   assert.deepEqual(draft.budgets.behavior, { enabled_tools: ['todo'] })
-  assert.equal(draft.model_profile_version_id, 'm-9')
+  assert.equal(draft.model_profile_id, 'm-9')
 })
 
 test('validation requires name, model and system prompt', () => {

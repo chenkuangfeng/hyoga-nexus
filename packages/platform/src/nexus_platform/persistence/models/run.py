@@ -84,7 +84,7 @@ class RunDirectiveRecord(Base):
 
 
 class NativePreferenceRecord(Base):
-    """Versioned personal Native defaults; published AgentVersions keep their snapshots."""
+    """Versioned personal Native defaults used when creating new agents."""
     __tablename__ = 'native_preferences'
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey('tenants.id'), primary_key=True)
     user_id: Mapped[UUID] = mapped_column(ForeignKey('users.id'), primary_key=True)

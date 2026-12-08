@@ -68,7 +68,7 @@ class NativePolicy:
     # Keep changing working notes after the reusable history prefix; explicit False preserves legacy placement.
     working_memory_tail: bool = True
     # Empty string means the agent's own model profile performs summarization.
-    compaction_model_profile_version_id: str = ''
+    compaction_model_profile_id: str = ''
     # Streaming text is persisted as deltas in batches (P6). 0 ms restores one event per chunk.
     delta_flush_ms: int = 150
     delta_flush_chars: int = 256
@@ -90,8 +90,8 @@ class NativePolicy:
     #: Progressive tool loading (R4): deferrable tools (MCP and tools that declare it) whose schemas together reach
     #: this many tokens are reached through tool_search / tool_describe / tool_call. 0 turns it off.
     tool_search_min_tokens: int = 2500
-    #: Model profile version used by `vision_analyze` (type vision). Empty: the tool reports that none is configured.
-    vision_model_profile_version_id: str = ''
+    #: Model profile used by `analyze_image` (type vision). Empty: the tool reports that none is configured.
+    vision_model_profile_id: str = ''
     sandbox_exec_timeout_seconds: int = 30
     sandbox_output_limit: int = 20000
     #: Name of the deployment's sandbox profile this agent runs on; empty takes the deployment's default profile.
@@ -145,16 +145,16 @@ class NativePolicy:
                 or any(key not in GROUP_IDS or group_of(key).locked or type(value) is not bool
                        for key, value in self.tool_groups_enabled.items())):
             raise ValueError('tool_groups_enabled must map switchable tool group ids to booleans')
-        if self.vision_model_profile_version_id:
+        if self.vision_model_profile_id:
             from uuid import UUID
             try:
-                UUID(self.vision_model_profile_version_id)
+                UUID(self.vision_model_profile_id)
             except (ValueError, TypeError, AttributeError):
                 raise ValueError('Vision model identifier must be a UUID or empty') from None
-        if self.compaction_model_profile_version_id:
+        if self.compaction_model_profile_id:
             from uuid import UUID
             try:
-                UUID(self.compaction_model_profile_version_id)
+                UUID(self.compaction_model_profile_id)
             except (ValueError, TypeError, AttributeError):
                 raise ValueError('Compaction model identifier must be a UUID or empty') from None
         import math

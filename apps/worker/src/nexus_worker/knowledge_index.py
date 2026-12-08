@@ -13,16 +13,16 @@ from uuid import UUID
 from sqlalchemy.orm import Session, sessionmaker
 
 
-def knowledge_embedder(factory, tenant_id: UUID, user_id: UUID, model_version_id: UUID, purpose: str):
+def knowledge_embedder(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
     from nexus_platform.models.provider_settings import owner_model_call
     from nexus_runtimes.native.models.embeddings import create_embedder
-    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, version_id=model_version_id,
+    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, model_profile_id=model_profile_id,
                             purpose=purpose, model_type='embedding')
     return create_embedder(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
                            share_connections=True)
 
 
-async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_version_id: UUID, purpose: str,
+async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str,
                                system: str, user_text: str, max_tokens: int) -> str:
     """One chat completion with the caller's own key; used for graph extraction and community reports."""
     from nexus_core.runtime import ModelMessage, ModelRequest
@@ -30,7 +30,7 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_ver
     from nexus_platform.models.provider_settings import owner_model_call
     from nexus_runtimes.native.models.factory import create_model  # noqa: F401  (same factory memory capture uses)
     from nexus_worker.memory_capture import SUPPORTED_PROTOCOLS, _collect
-    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, version_id=model_version_id,
+    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, model_profile_id=model_profile_id,
                             purpose=purpose, model_type='chat')
     if call.options.get('protocol') not in SUPPORTED_PROTOCOLS:
         raise NotFound('Model unavailable')
@@ -44,28 +44,28 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_ver
         return await _collect(model, request)
 
 
-def knowledge_vision(factory, tenant_id: UUID, user_id: UUID, model_version_id: UUID, purpose: str):
+def knowledge_vision(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
     from nexus_platform.models.provider_settings import owner_model_call
     from nexus_runtimes.native.models.media import create_vision
-    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, version_id=model_version_id,
+    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, model_profile_id=model_profile_id,
                             purpose=purpose, model_type='vision')
     return create_vision(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
                          share_connections=True)
 
 
-def knowledge_speech(factory, tenant_id: UUID, user_id: UUID, model_version_id: UUID, purpose: str):
+def knowledge_speech(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
     from nexus_platform.models.provider_settings import owner_model_call
     from nexus_runtimes.native.models.media import create_transcriber
-    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, version_id=model_version_id,
+    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, model_profile_id=model_profile_id,
                             purpose=purpose, model_type='speech')
     return create_transcriber(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
                               share_connections=True)
 
 
-def knowledge_reranker(factory, tenant_id: UUID, user_id: UUID, model_version_id: UUID, purpose: str):
+def knowledge_reranker(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
     from nexus_platform.models.provider_settings import owner_model_call
     from nexus_runtimes.native.models.rerank import create_reranker
-    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, version_id=model_version_id,
+    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, model_profile_id=model_profile_id,
                             purpose=purpose, model_type='rerank')
     return create_reranker(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
                            share_connections=True)

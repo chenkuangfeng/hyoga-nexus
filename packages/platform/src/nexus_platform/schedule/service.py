@@ -23,7 +23,7 @@ from nexus_core.platform import Principal, new_id, utc_now
 from nexus_platform.authz.audit import audit
 from nexus_platform.errors import PlatformError
 from nexus_platform.orgs.access import is_space_manager
-from nexus_platform.persistence.models import AgentRecord, AgentVersionRecord, RunRecord, UserRecord
+from nexus_platform.persistence.models import AgentRecord, RunRecord, UserRecord
 from nexus_platform.identity.service import principal_for_user, require_membership, require_tenant, resolve_user
 from nexus_platform.persistence.models.schedule import CronJobRecord
 from .rules import Rule, ScheduleError, next_after, parse, zone
@@ -55,7 +55,7 @@ def _scan(prompt: str) -> None:
         raise ScheduleError('schedule_prompt_suspicious', 'the prompt contains phrasing that looks like an injected instruction')
 
 
-def create_job(db: Session, principal: Principal, tenant_id: UUID, *, agent_version_id: UUID, name: str, prompt: str,
+def create_job(db: Session, principal: Principal, tenant_id: UUID, *, agent_id: UUID, name: str, prompt: str,
                rule: dict, timezone_name: str) -> dict:
     """Create a job and its session. Raises ScheduleError or PlatformError."""
     from nexus_platform.sessions.service import create_session
@@ -75,10 +75,10 @@ def create_job(db: Session, principal: Principal, tenant_id: UUID, *, agent_vers
             CronJobRecord.tenant_id == tenant_id, CronJobRecord.owner_user_id == user.id, CronJobRecord.state == 'active')).all())
     if active >= MAX_ACTIVE_JOBS:
         raise ScheduleError('schedule_limit_reached', f'at most {MAX_ACTIVE_JOBS} active scheduled tasks per person')
-    session = create_session(db, principal, tenant_id, agent_version_id=agent_version_id, title=f'[定时] {name}')
+    session = create_session(db, principal, tenant_id, agent_id=agent_id, title=f'[定时] {name}')
     now = utc_now()
     with db.begin():
-        job = CronJobRecord(id=new_id(), tenant_id=tenant_id, owner_user_id=user.id, agent_version_id=agent_version_id,
+        job = CronJobRecord(id=new_id(), tenant_id=tenant_id, owner_user_id=user.id, agent_id=agent_id,
                             session_id=session.id, name=name, prompt=prompt, rule=parsed.as_dict(), timezone=timezone_name,
                             state='active', next_run_at=next_after(parsed, tz, now), created_at=now)
         db.add(job)
@@ -195,15 +195,13 @@ def fire_due(factory: sessionmaker, now: datetime | None = None) -> int:
 # ---------------------------------------------------------------- REST support (design 8.2a)
 
 def _detail(db: Session, job: CronJobRecord) -> dict:
-    """The list view plus what the page needs: the prompt, the rule, the pinned agent version and the owner."""
-    version = db.get(AgentVersionRecord, job.agent_version_id)
-    agent = db.get(AgentRecord, version.agent_id) if version else None
+    """The list view plus what the page needs: the prompt, the rule, the agent and the owner."""
+    agent = db.get(AgentRecord, job.agent_id)
     owner = db.get(UserRecord, job.owner_user_id)
     return _view(job) | {
         'prompt': job.prompt, 'rule': job.rule, 'session_id': str(job.session_id), 'created_at': job.created_at.isoformat(),
         'last_run_id': str(job.last_run_id) if job.last_run_id else None,
         'agent_id': str(agent.id) if agent else None, 'agent_name': agent.name if agent else '',
-        'agent_version': version.version if version else None,
         'owner_user_id': str(job.owner_user_id), 'owner_name': getattr(owner, 'display_name', None) or '',
     }
 
@@ -238,16 +236,13 @@ def get_job(db: Session, principal: Principal, tenant_id: UUID, job_id: str) -> 
 
 def create_job_for_agent(db: Session, principal: Principal, tenant_id: UUID, *, agent_id: UUID, name: str, prompt: str,
                          rule: dict, timezone_name: str) -> dict:
-    """Create a job on the agent's current published version (the REST entry; the tools pass a version directly)."""
+    """Create a job on the specified agent."""
     with db.begin():
         _member(db, principal, tenant_id)
         agent = db.scalar(select(AgentRecord).where(AgentRecord.id == agent_id, AgentRecord.tenant_id == tenant_id))
         if agent is None or agent.status == 'archived':
             raise ScheduleError('schedule_agent_not_found', 'no such agent in this space')
-        if agent.published_version_id is None:
-            raise ScheduleError('schedule_agent_unpublished', 'the agent has no published version yet')
-        version_id = agent.published_version_id
-    created = create_job(db, principal, tenant_id, agent_version_id=version_id, name=name, prompt=prompt, rule=rule,
+    created = create_job(db, principal, tenant_id, agent_id=agent_id, name=name, prompt=prompt, rule=rule,
                          timezone_name=timezone_name)
     with db.begin():
         return _detail(db, db.get(CronJobRecord, UUID(created['id'])))

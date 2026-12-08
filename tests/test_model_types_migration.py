@@ -13,8 +13,8 @@ def test_model_type_migration_keeps_defaults_as_chat_and_downgrades(tmp_path):
     with engine.begin() as db:
         db.execute(text("INSERT INTO model_defaults (tenant_id, scope_key, version_id) VALUES ('t1', 'tenant', 'v1')"))
         db.execute(text("INSERT INTO model_defaults (tenant_id, scope_key, version_id) VALUES ('t1', 'u1', 'v2')"))
-    command.upgrade(config, 'head')
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
+    command.upgrade(config, '9a3b5c7d9e1f')
     with engine.begin() as db:
         rows = db.execute(text("SELECT tenant_id, scope_key, model_type, version_id FROM model_defaults ORDER BY scope_key")).all()
         assert [tuple(row) for row in rows] == [('t1', 'tenant', 'chat', 'v1'), ('t1', 'u1', 'chat', 'v2')]

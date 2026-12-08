@@ -267,16 +267,12 @@ def list_profiles(db: Session, principal: Principal, tenant_id: UUID) -> dict:
 
 def _referenced(db: Session, name: str) -> bool:
     from sqlalchemy import select
-    from nexus_platform.persistence.models import AgentRecord, AgentVersionRecord
+    from nexus_platform.persistence.models import AgentRecord
 
     def chosen(budgets):
         behavior = (budgets or {}).get('behavior') or {}
         return behavior.get('sandbox_profile') if isinstance(behavior, dict) else None
-    drafts = db.scalars(select(AgentRecord.draft_budgets))
-    if any(chosen(budgets) == name for budgets in drafts):
-        return True
-    versions = db.scalars(select(AgentVersionRecord.budgets))
-    return any(chosen(budgets) == name for budgets in versions)
+    return any(chosen(budgets) == name for budgets in db.scalars(select(AgentRecord.budgets)))
 
 
 def save_configuration(db: Session, principal: Principal, tenant_id: UUID, name: str | None,

@@ -11,7 +11,7 @@ def test_knowledge_tables_round_trip_on_sqlite(tmp_path):
     url = 'sqlite:///' + str(tmp_path / 'knowledge.db')
     config = Config('alembic.ini')
     config.attributes['database_url'] = url
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     engine = create_engine(url)
     assert TABLES <= set(inspect(engine).get_table_names())
     unique_names = next(index for index in inspect(engine).get_indexes('knowledge_documents')
@@ -27,7 +27,7 @@ def test_graph_tables_round_trip_on_sqlite(tmp_path):
     url = 'sqlite:///' + str(tmp_path / 'graph.db')
     config = Config('alembic.ini')
     config.attributes['database_url'] = url
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     engine = create_engine(url)
     graph = {'graph_stores', 'knowledge_graph_builds', 'knowledge_graph_entities', 'knowledge_graph_relations',
              'knowledge_graph_communities', 'knowledge_graph_extractions'}
@@ -42,7 +42,7 @@ def test_faq_table_round_trip_on_sqlite(tmp_path):
     url = 'sqlite:///' + str(tmp_path / 'faq.db')
     config = Config('alembic.ini')
     config.attributes['database_url'] = url
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     engine = create_engine(url)
     assert 'knowledge_faq_entries' in set(inspect(engine).get_table_names())
     command.downgrade(config, 'd1e2f3a4b5c6')
@@ -54,7 +54,7 @@ def test_chunk_parent_columns_round_trip_on_sqlite(tmp_path):
     url = 'sqlite:///' + str(tmp_path / 'chunks.db')
     config = Config('alembic.ini')
     config.attributes['database_url'] = url
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     engine = create_engine(url)
     assert {'parent_id', 'indexed'} <= {c['name'] for c in inspect(engine).get_columns('knowledge_chunks')}
     command.downgrade(config, 'e2f3a4b5c6d7')
@@ -66,7 +66,7 @@ def test_organization_columns_round_trip_on_sqlite(tmp_path):
     url = 'sqlite:///' + str(tmp_path / 'org.db')
     config = Config('alembic.ini')
     config.attributes['database_url'] = url
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     engine = create_engine(url)
     columns = {c['name'] for c in inspect(engine).get_columns('knowledge_documents')}
     assert {'tag_ids', 'folder_path', 'custom_metadata'} <= columns and 'knowledge_tags' in inspect(engine).get_table_names()
@@ -81,7 +81,7 @@ def test_enrichment_columns_and_job_kind_round_trip_on_sqlite(tmp_path):
     url = 'sqlite:///' + str(tmp_path / 'enrich.db')
     config = Config('alembic.ini')
     config.attributes['database_url'] = url
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     engine = create_engine(url)
     assert 'summary' in {c['name'] for c in inspect(engine).get_columns('knowledge_document_versions')}
     assert 'questions' in {c['name'] for c in inspect(engine).get_columns('knowledge_chunks')}
@@ -96,32 +96,41 @@ def test_enrichment_columns_and_job_kind_round_trip_on_sqlite(tmp_path):
 
 
 def test_folder_migration_preserves_existing_document_paths(tmp_path):
-    from sqlalchemy.orm import Session
+    from sqlalchemy import text
 
-    from nexus_core.platform import Principal, new_id, utc_now
-    from nexus_platform.identity.service import resolve_user
-    from nexus_platform.persistence.models import KnowledgeBaseRecord, KnowledgeDocumentRecord
-    from nexus_platform.tenants.service import create_tenant
+    from nexus_core.platform import new_id, utc_now
 
     config = Config('alembic.ini')
     url = 'sqlite:///' + str(tmp_path / 'existing-folders.db')
     config.attributes['database_url'] = url
     command.upgrade(config, 'a03b51d982ef')
     engine = create_engine(url)
-    principal = Principal('migration-owner', 'test')
-    kb_id, doc_id, now = new_id(), new_id(), utc_now()
-    with Session(engine, expire_on_commit=False) as db:
-        tenant_id = create_tenant(db, principal, 'Existing folder data').id
-        with db.begin():
-            user_id = resolve_user(db, principal).id
-            db.add(KnowledgeBaseRecord(id=kb_id, tenant_id=tenant_id, name='Existing KB', created_by=user_id,
-                                       created_at=now, updated_at=now))
-            db.flush()
-            db.add(KnowledgeDocumentRecord(id=doc_id, tenant_id=tenant_id, kb_id=kb_id, filename='existing.txt',
-                                           folder_path='资料/既有目录', created_by=user_id, created_at=now, updated_at=now))
-    command.upgrade(config, 'head')
-    with Session(engine) as db:
-        assert db.get(KnowledgeDocumentRecord, doc_id).folder_path == '资料/既有目录'
+    user_id, tenant_id, kb_id, doc_id, now = new_id().hex, new_id().hex, new_id().hex, new_id().hex, utc_now()
+    with engine.begin() as db:
+        db.execute(text(
+            "INSERT INTO users (id, display_name, status, must_change_password, preferences, is_platform_admin, created_at) "
+            "VALUES (:u, 'Owner', 'active', 0, '{}', 0, :now)"
+        ), {'u': user_id, 'now': now})
+        db.execute(text(
+            "INSERT INTO tenants (id, name, kind, status, created_by, created_at, updated_at) "
+            "VALUES (:t, 'Existing folder data', 'enterprise', 'active', :u, :now, :now)"
+        ), {'t': tenant_id, 'u': user_id, 'now': now})
+        db.execute(text(
+            "INSERT INTO knowledge_bases (id, tenant_id, name, description, kb_type, ownership, visibility, "
+            "indexing, chunk_size, chunk_overlap, settings, status, pinned, created_by, created_at, updated_at) "
+            "VALUES (:kb, :t, 'Existing KB', '', 'document', 'personal', 'private', '{}', 800, 120, '{}', 'active', 0, :u, :now, :now)"
+        ), {'kb': kb_id, 't': tenant_id, 'u': user_id, 'now': now})
+        db.execute(text(
+            "INSERT INTO knowledge_documents (id, tenant_id, kb_id, filename, status, tag_ids, folder_path, "
+            "custom_metadata, created_by, created_at, updated_at) "
+            "VALUES (:d, :t, :kb, 'existing.txt', 'active', '[]', '资料/既有目录', '{}', :u, :now, :now)"
+        ), {'d': doc_id, 't': tenant_id, 'kb': kb_id, 'u': user_id, 'now': now})
+    command.upgrade(config, '9a3b5c7d9e1f')
+    with engine.connect() as db:
+        assert db.execute(text('SELECT folder_path FROM knowledge_documents WHERE id = :d'), {'d': doc_id}).scalar_one() == '资料/既有目录'
     command.downgrade(config, 'a03b51d982ef')
-    with Session(engine) as db:
-        assert db.get(KnowledgeDocumentRecord, doc_id).folder_path == '资料/既有目录'
+    with engine.connect() as db:
+        assert db.execute(text('SELECT folder_path FROM knowledge_documents WHERE id = :d'), {'d': doc_id}).scalar_one() == '资料/既有目录'
+    command.upgrade(config, 'head')
+    with engine.connect() as db:
+        assert db.execute(text('SELECT folder_path FROM knowledge_documents WHERE id = :d'), {'d': doc_id}).scalar_one() == '资料/既有目录'

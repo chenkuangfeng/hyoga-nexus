@@ -25,8 +25,8 @@ watch(() => `${auth.effectiveTenantId}:${auth.user?.id}:${auth.currentTenantRole
 onBeforeUnmount(() => generation++)
 useAssistantDataChange(() => { void load() }, { areas: ['agent'] })
 function useAgent(agent: NexusAgent) {
-  if (!agent.published_version_id || agent.status !== 'published') { MessagePlugin.warning(t('nexusAgent.notPublished')); return }
-  void router.push({ path: '/platform/creatChat', query: { agent: agent.published_version_id } })
+  if (agent.status !== 'active') { MessagePlugin.warning(t('nexusAgent.notPublished')); return }
+  void router.push({ path: '/platform/creatChat', query: { agent: agent.id } })
 }
 </script>
 <template>
@@ -35,10 +35,10 @@ function useAgent(agent: NexusAgent) {
     <t-alert v-if="error" theme="error" :message="error"><template #operation><t-button variant="text" @click="load">{{ t('common.retry') }}</t-button></template></t-alert>
     <t-loading :loading="loading"><div class="resource-grid">
       <ResourceDirectoryCard v-for="agent in filtered" :key="agent.id" :title="agent.name" :description="agent.description" icon="app" interactive @open="selected = agent">
-        <t-button variant="text" @click="selected = agent">{{ t('consoleLayout.viewAgent') }}</t-button><t-button theme="primary" variant="text" :disabled="!agent.published_version_id || agent.status !== 'published'" @click="useAgent(agent)">{{ t('consoleLayout.useAgent') }}</t-button>
+        <t-button variant="text" @click="selected = agent">{{ t('consoleLayout.viewAgent') }}</t-button><t-button theme="primary" variant="text" :disabled="agent.status !== 'active'" @click="useAgent(agent)">{{ t('consoleLayout.useAgent') }}</t-button>
       </ResourceDirectoryCard>
     </div><t-empty v-if="!loading && !error && !filtered.length" :description="t('nexusAgent.empty')" /></t-loading>
-    <t-dialog :visible="!!selected" :header="selected?.name" :footer="false" @close="selected = null"><p class="agent-description">{{ selected?.description || t('agent.noDescription') }}</p><t-button v-if="selected" :disabled="!selected.published_version_id || selected.status !== 'published'" @click="useAgent(selected)">{{ t('consoleLayout.useAgent') }}</t-button></t-dialog>
+    <t-dialog :visible="!!selected" :header="selected?.name" :footer="false" @close="selected = null"><p class="agent-description">{{ selected?.description || t('agent.noDescription') }}</p><t-button v-if="selected" :disabled="selected.status !== 'active'" @click="useAgent(selected)">{{ t('consoleLayout.useAgent') }}</t-button></t-dialog>
   </section>
 </template>
 <style scoped>

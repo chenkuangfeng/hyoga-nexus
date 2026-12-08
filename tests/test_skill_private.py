@@ -16,7 +16,7 @@ from nexus_platform.skills.service import (
     SkillScanBlocked, publish, read_for_run, session_index, skill_files,
 )
 from test_platform import database  # noqa: F401  (pytest fixture)
-from test_skills_platform import PRINCIPAL, _agent, _tenant, _version_for
+from test_skills_platform import PRINCIPAL, _agent, _tenant
 from test_skills_api import _client, teardown_function  # noqa: F401  (module level: pytest only runs teardown_function found here)
 
 MD = '---\nname: my-notes\ndescription: Keeps my notes tidy\ntools: []\n---\n# Steps\nWrite short notes.\n'
@@ -24,12 +24,12 @@ MD = '---\nname: my-notes\ndescription: Keeps my notes tidy\ntools: []\n---\n# S
 
 @pytest.fixture
 def ids(database):
-    tenant, model_version = _tenant(database)
+    tenant, model_profile = _tenant(database)
     with database() as db:
         with db.begin():
             alice = context(db, PRINCIPAL, tenant.id)[0].id
-    agent_id = _agent(database, tenant, model_version, [])
-    return tenant, model_version, alice, agent_id
+    agent_id = _agent(database, tenant, model_profile, [])
+    return tenant, model_profile, alice, agent_id
 
 
 def _do(database, fn, *args, **kwargs):
@@ -59,46 +59,43 @@ def test_a_draft_becomes_a_live_private_skill_that_is_not_a_platform_resource(da
 
 
 def test_the_owner_sees_the_skill_in_the_index_and_can_read_it_and_nobody_else_can(database, ids):
-    tenant, model_version, alice, agent_id = ids
+    tenant, model_profile, alice, agent_id = ids
     _save(database, tenant, alice, agent_id, files={'refs/a.md': 'one'})
-    agent_version_id = _version_for(database, tenant, agent_id)
     with database() as db:
-        session_id = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='S').id
+        session_id = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='S').id
         bob = resolve_user(db, Principal(id='bob', issuer='test')).id
     with database() as db:
-        assert 'my-notes | Keeps my notes tidy' in session_index(db, tenant.id, session_id, agent_version_id, alice)
+        assert 'my-notes | Keeps my notes tidy' in session_index(db, tenant.id, session_id, agent_id, alice)
         db.rollback()
     with database() as db:
-        assert 'Write short notes' in read_for_run(db, tenant.id, agent_version_id, 'my-notes', user_id=alice)
-        assert 'one' in read_for_run(db, tenant.id, agent_version_id, 'my-notes', 'refs/a.md', user_id=alice)
-        assert skill_files(db, tenant.id, agent_version_id, 'my-notes', user_id=alice) is not None
+        assert 'Write short notes' in read_for_run(db, tenant.id, agent_id, 'my-notes', user_id=alice)
+        assert 'one' in read_for_run(db, tenant.id, agent_id, 'my-notes', 'refs/a.md', user_id=alice)
+        assert skill_files(db, tenant.id, agent_id, 'my-notes', user_id=alice) is not None
         for stranger in (bob, None):
             with pytest.raises(NotFound):
-                read_for_run(db, tenant.id, agent_version_id, 'my-notes', user_id=stranger)
-            assert skill_files(db, tenant.id, agent_version_id, 'my-notes', user_id=stranger) is None
+                read_for_run(db, tenant.id, agent_id, 'my-notes', user_id=stranger)
+            assert skill_files(db, tenant.id, agent_id, 'my-notes', user_id=stranger) is None
     with database() as db:
         assert private.visible_versions(db, tenant.id, bob, agent_id=agent_id) == {}
 
 
 def test_private_skills_are_isolated_per_agent_for_the_same_user(database, ids):
-    tenant, model_version, alice, agent_a = ids
-    agent_b = _agent(database, tenant, model_version, [], name='Reviewer')
-    version_a = _version_for(database, tenant, agent_a)
-    version_b = _version_for(database, tenant, agent_b)
+    tenant, model_profile, alice, agent_a = ids
+    agent_b = _agent(database, tenant, model_profile, [], name='Reviewer')
     _save(database, tenant, alice, agent_a, md=MD.replace('Write short notes.', 'Agent A notes.'))
     with database() as db:
-        session_b = create_session(db, PRINCIPAL, tenant.id, agent_version_id=version_b, title='SB').id
+        session_b = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_b, title='SB').id
     with database() as db:
-        assert 'my-notes' not in session_index(db, tenant.id, session_b, version_b, alice)
+        assert 'my-notes' not in session_index(db, tenant.id, session_b, agent_b, alice)
         assert private.visible_versions(db, tenant.id, alice, agent_id=agent_b) == {}
         with pytest.raises(NotFound):
-            read_for_run(db, tenant.id, version_b, 'my-notes', user_id=alice)
+            read_for_run(db, tenant.id, agent_b, 'my-notes', user_id=alice)
         db.rollback()
     # The same user can independently create a same-named private skill on Agent B.
     _save(database, tenant, alice, agent_b, md=MD.replace('Write short notes.', 'Agent B notes.'))
     with database() as db:
-        assert 'Agent A notes.' in read_for_run(db, tenant.id, version_a, 'my-notes', user_id=alice)
-        assert 'Agent B notes.' in read_for_run(db, tenant.id, version_b, 'my-notes', user_id=alice)
+        assert 'Agent A notes.' in read_for_run(db, tenant.id, agent_a, 'my-notes', user_id=alice)
+        assert 'Agent B notes.' in read_for_run(db, tenant.id, agent_b, 'my-notes', user_id=alice)
         listed_all = private.listing(db, tenant.id, alice)['skills']
         assert len(listed_all) == 2 and {s['agent_id'] for s in listed_all} == {str(agent_a), str(agent_b)}
         listed_b = private.listing(db, tenant.id, alice, agent_id=agent_b)['skills']

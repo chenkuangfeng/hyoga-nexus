@@ -25,7 +25,7 @@ def _agent(client, headers, space, name="Helper"):
     assert profile.status_code == 201, profile.text
     created = client.post(f"/api/v1/tenants/{space}/agents", headers=headers, json={
         "name": name, "runtime_type": "native", "instructions": "Be precise",
-        "model_profile_version_id": profile.json()["current_version"]["id"],
+        "model_profile_id": profile.json()["id"],
     })
     assert created.status_code == 201, created.text
     return created.json()["id"]
@@ -70,7 +70,7 @@ def test_share_level_is_capped_by_the_recipient_space_role(client):
     assert shared.status_code == 201, shared.text
     listed = client.get(f"/api/v1/tenants/{w['beta']}/shared-agents", headers=_as(w["bea"], w["beta"])).json()
     assert [(a["name"], a["level"]) for a in listed] == [("Helper", "editor")]
-    assert "edit" in listed[0]["permissions"] and "publish" not in listed[0]["permissions"]
+    assert "edit" in listed[0]["permissions"] and "manage" not in listed[0]["permissions"]
     assert listed[0]["owner_tenant_name"] == "Acme"
 
 

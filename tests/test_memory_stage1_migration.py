@@ -23,7 +23,7 @@ def test_upgrade_backfills_existing_versions_into_the_keyword_index(tmp_path):
         db.execute(text("INSERT INTO memory_versions (entry_id, version, content, source_run_id, source_draft_id,"
                         " reviewed_by, created_at) VALUES (:e, 1, '用户偏好简洁的代码风格', :r, :d, :u, CURRENT_TIMESTAMP)"),
                    {'e': entry, 'r': run, 'd': draft, 'u': 'f' * 32})
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     with engine.connect() as db:
         row = db.execute(text('SELECT tokens, fingerprint, search_id FROM memory_versions WHERE entry_id = :e'),
                          {'e': entry}).one()

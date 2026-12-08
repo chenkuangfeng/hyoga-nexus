@@ -11,7 +11,7 @@ def test_run_trajectory_records_migration_round_trip_on_sqlite(tmp_path):
     command.upgrade(config, 'b72e6c39ad10')
 
     engine = create_engine(url)
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     assert {'run_trajectory_records'} <= set(inspect(engine).get_table_names())
     assert {'run_id', 'sequence', 'turn', 'attempt', 'request_snapshot', 'response_snapshot',
             'usage', 'run_total_tokens', 'started_at', 'completed_at'} <= {
@@ -19,3 +19,5 @@ def test_run_trajectory_records_migration_round_trip_on_sqlite(tmp_path):
 
     command.downgrade(config, 'b72e6c39ad10')
     assert 'run_trajectory_records' not in inspect(engine).get_table_names()
+    command.upgrade(config, 'head')
+    assert {'run_trajectory_records'} <= set(inspect(engine).get_table_names())

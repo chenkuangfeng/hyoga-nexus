@@ -23,7 +23,7 @@ MD = '---\nname: my-notes\ndescription: Keeps my notes tidy\ntools: []\n---\n# S
 @pytest.fixture
 def world(database):
     """Owner alice, contributor bob who may submit, contributor cara who may not."""
-    tenant, model_version = _tenant(database)
+    tenant, model_profile = _tenant(database)
     with database() as db:
         add_member(db, PRINCIPAL, tenant.id, BOB, TenantRole.CONTRIBUTOR)
         add_member(db, PRINCIPAL, tenant.id, CARA, TenantRole.CONTRIBUTOR)
@@ -33,7 +33,7 @@ def world(database):
         db.commit()
     with database() as db:
         assign_role(db, PRINCIPAL, tenant.id, bob_id, role.id)
-    tenant._default_agent_id = _agent(database, tenant, model_version, [])
+    tenant._default_agent_id = _agent(database, tenant, model_profile, [])
     return tenant
 
 

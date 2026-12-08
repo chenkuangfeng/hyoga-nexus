@@ -681,7 +681,7 @@ function stopWeChatPolling() { qrEpoch++; if (timer) clearTimeout(timer); timer 
 function resetForm() { claimEpoch++; claimLoading.value = null; formEpoch++; stopWeChatPolling(); showCreateDialog.value = false; editingChannel.value = null; wechatChannel.value = null; claim.value = null; formData.value = defaultForm(); wizardStep.value = 0 }
 async function loadAgentChoices(): Promise<Array<{id: string; name: string}>> {
   if (props.scope === 'enterprise') return (await listChannelAgentNames(props.tenantId)).filter(agent => agent.ownership === 'enterprise' && agent.canMaintainPublished)
-  return (await listNexusAgents(props.tenantId)).filter(agent => agent.status === 'published' && agent.published_version_id)
+  return (await listNexusAgents(props.tenantId)).filter(agent => agent.status === 'active')
 }
 async function loadChannels() {
   const current = ++epoch

@@ -34,12 +34,12 @@ def _owner_model(database, principal, tenant_id, deployment_config, protocol='op
     with database() as db:
         model = save_model(db, principal, tenant_id, UUID(str(provider['id'])), 'capture-model',
                            model_options={'protocol': protocol})
-    return UUID(str(model['version_id']))
+    return UUID(str(model['id']))
 
 
-def _enable(database, principal, tenant_id, version_id):
+def _enable(database, principal, tenant_id, model_profile_id):
     with database() as db:
-        capture.set_capture(db, principal, tenant_id, enabled=True, model_profile_version_id=version_id,
+        capture.set_capture(db, principal, tenant_id, enabled=True, model_profile_id=model_profile_id,
                             capacity_policy='reject')
 
 

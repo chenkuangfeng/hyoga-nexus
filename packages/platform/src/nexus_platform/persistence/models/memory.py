@@ -199,7 +199,7 @@ class MemoryCaptureSettingsRecord(Base):
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey('tenants.id', ondelete='CASCADE'), primary_key=True)
     owner_user_id: Mapped[UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('0'))
-    model_profile_version_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    model_profile_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     capacity_policy: Mapped[str] = mapped_column(String(16), nullable=False, default='reject', server_default='reject')
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     #: The member's own long-term memory switch (openspec 2026-11-05-memory-switches). Independent of
@@ -223,7 +223,7 @@ class MemorySpaceSettingsRecord(Base):
     #: Space rules added to every extraction prompt as fenced data (stage 2, B6); at most 1000 characters.
     extract_instructions: Mapped[str] = mapped_column(Text, nullable=False, default='', server_default='')
     #: Embedding model for semantic memory recall (stage 5, D2); NULL means keyword search only.
-    embedding_model_version_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    embedding_model_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     #: Conversations a subject must come up in before it is proposed as an interest (stage 6, D4; 2-10).
     interest_threshold: Mapped[int] = mapped_column(Integer, nullable=False, default=3, server_default='3')
     #: Registered external memory provider used in this space (stage 6, D6); NULL means built-in only.
@@ -237,10 +237,10 @@ class MemoryEmbeddingRecord(Base):
     model are ignored at query time. Compared in process against the owner's own vectors (decision 5).
     """
     __tablename__ = 'memory_embeddings'
-    __table_args__ = (Index('ix_memory_embeddings_owner_model', 'tenant_id', 'owner_user_id', 'model_version_id'),)
+    __table_args__ = (Index('ix_memory_embeddings_owner_model', 'tenant_id', 'owner_user_id', 'model_profile_id'),)
     entry_id: Mapped[UUID] = mapped_column(ForeignKey('memory_entries.id', ondelete='CASCADE'), primary_key=True)
     version: Mapped[int] = mapped_column(Integer, primary_key=True)
-    model_version_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    model_profile_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey('tenants.id', ondelete='CASCADE'), nullable=False)
     owner_user_id: Mapped[UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
     dims: Mapped[int] = mapped_column(Integer, nullable=False)

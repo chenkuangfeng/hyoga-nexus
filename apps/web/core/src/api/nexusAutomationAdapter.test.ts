@@ -36,7 +36,7 @@ test('a Nexus task reads as a WeKnora automation with its Nexus-only fields', ()
   const view = toWeKnoraAutomation({
     id: 'j1', name: '晨报', prompt: '总结新闻', rule: { kind: 'daily', at: '09:00' }, timezone: 'Asia/Shanghai',
     state: 'suspended', last_error: 'Forbidden', next_run_at: 'n', last_run_at: 'l', session_id: 's1', agent_id: 'a1',
-    agent_name: '助手', agent_version: 2, run_count: 4, owner_user_id: 'u1', owner_name: '小王', created_at: 'c',
+    agent_name: '助手', run_count: 4, owner_user_id: 'u1', owner_name: '小王', created_at: 'c',
   })
   assert.equal(view.instruction, '总结新闻')
   assert.equal(view.enabled, false)

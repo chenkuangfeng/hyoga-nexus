@@ -30,13 +30,13 @@ from nexus_platform.authz.audit import audit
 from nexus_platform.errors import PlatformError
 from nexus_platform.models.provider_settings import authorize_model, context
 from nexus_platform.persistence.models import (
+    AgentRecord,
     MemoryCaptureCursorRecord,
     MemoryCaptureJobRecord,
     MemoryCaptureSettingsRecord,
     MemoryDraftRecord,
     MemoryEntryRecord,
     MemoryVersionRecord,
-    AgentVersionRecord,
     MessageRecord,
     RunRecord,
 )
@@ -64,7 +64,7 @@ class Extractor(Protocol):
     with a stable code; the raw output is not stored when it fails.
     """
 
-    def __call__(self, *, messages: list[rules.Message], related: list[dict[str, Any]], model_version_id: UUID,
+    def __call__(self, *, messages: list[rules.Message], related: list[dict[str, Any]], model_profile_id: UUID,
                  tenant_id: UUID, owner_id: UUID, context: list[rules.Message],
                  rejected_topics: list[str], instructions: str) -> Any: ...
 
@@ -80,13 +80,13 @@ def _message(row: MessageRecord) -> rules.Message:
 # ---------------------------------------------------------------- settings
 
 def set_capture(db: Session, principal: Principal, tenant_id: UUID, *, enabled: bool,
-                model_profile_version_id: UUID | None, capacity_policy: str = 'reject') -> dict[str, Any]:
+                model_profile_id: UUID | None, capacity_policy: str = 'reject') -> dict[str, Any]:
     """Turn capture on or off for the caller in this space. Enabling requires a capture model.
 
     `capacity_policy` decides what happens when the memory budget is full: `reject` (default) refuses
     the draft; `evict_auto` archives the caller's oldest capture-origin entries to make room.
     """
-    if enabled and model_profile_version_id is None:
+    if enabled and model_profile_id is None:
         raise ValueError('A capture model is required to enable automatic capture')
     if capacity_policy not in CAPACITY_POLICIES:
         raise ValueError('Capacity policy is invalid')
@@ -97,7 +97,7 @@ def set_capture(db: Session, principal: Principal, tenant_id: UUID, *, enabled: 
             row = MemoryCaptureSettingsRecord(tenant_id=tenant_id, owner_user_id=user.id)
             db.add(row)
         row.enabled = enabled
-        row.model_profile_version_id = model_profile_version_id
+        row.model_profile_id = model_profile_id
         row.capacity_policy = capacity_policy
         row.updated_at = utc_now()
         audit(db, tenant_id, user.id, 'memory.capture_settings', 'memory_capture', str(user.id),
@@ -111,7 +111,7 @@ def capture_settings(db: Session, principal: Principal, tenant_id: UUID) -> dict
         user, _ = context(db, principal, tenant_id)
         row = db.get(MemoryCaptureSettingsRecord, (tenant_id, user.id))
         if row is None:
-            return {'enabled': False, 'model_profile_version_id': None, 'capacity_policy': 'reject'}
+            return {'enabled': False, 'model_profile_id': None, 'capacity_policy': 'reject'}
         return _view(row)
 
 
@@ -141,7 +141,7 @@ def capture_usage(db: Session, principal: Principal, tenant_id: UUID) -> dict[st
 
 def _view(row: MemoryCaptureSettingsRecord) -> dict[str, Any]:
     return {'enabled': row.enabled,
-            'model_profile_version_id': str(row.model_profile_version_id) if row.model_profile_version_id else None,
+            'model_profile_id': str(row.model_profile_id) if row.model_profile_id else None,
             'capacity_policy': row.capacity_policy}
 
 
@@ -160,10 +160,10 @@ def enqueue_for_run(db: Session, run: RunRecord, *, now: datetime | None = None)
     memory = (budgets or {}).get('memory') if isinstance(budgets, dict) else None
     if isinstance(memory, dict) and isinstance(memory.get('capture_enabled'), bool):
         capture_enabled = memory['capture_enabled']
-        capture_model_id = memory.get('capture_model_version_id') or (run.config_snapshot or {}).get('model_profile_version_id')
-    else:  # Existing Agent versions inherit the member's pre-migration preferences.
+        capture_model_id = memory.get('capture_model_id') or (run.config_snapshot or {}).get('model_profile_id')
+    else:
         capture_enabled = bool(settings and settings.enabled)
-        capture_model_id = str(settings.model_profile_version_id) if settings and settings.model_profile_version_id else None
+        capture_model_id = str(settings.model_profile_id) if settings and settings.model_profile_id else None
     if not capture_enabled or not capture_model_id:
         return None
     # Memory switches (openspec 2026-11-05-memory-switches): nothing is queued, and the cursor stays where
@@ -322,11 +322,11 @@ def _plan(db: Session, job: MemoryCaptureJobRecord) -> _Plan:
     memory = (budgets or {}).get('memory') if isinstance(budgets, dict) else None
     if isinstance(memory, dict) and isinstance(memory.get('capture_enabled'), bool):
         capture_enabled = memory['capture_enabled']
-        selected_model_id = memory.get('capture_model_version_id') or (
-            (source_run.config_snapshot or {}).get('model_profile_version_id') if source_run else None)
+        selected_model_id = memory.get('capture_model_id') or (
+            (source_run.config_snapshot or {}).get('model_profile_id') if source_run else None)
     else:
         capture_enabled = bool(settings and settings.enabled)
-        selected_model_id = settings.model_profile_version_id if settings else None
+        selected_model_id = settings.model_profile_id if settings else None
     if not capture_enabled or not selected_model_id:
         return replace(empty, skip='capture_disabled')
     # A job queued before a switch was turned off completes without a model call.
@@ -334,11 +334,11 @@ def _plan(db: Session, job: MemoryCaptureJobRecord) -> _Plan:
                         agent_budgets=budgets).capture_allowed:
         return replace(empty, skip='memory_disabled')
     try:
-        version_id = UUID(str(selected_model_id))
+        model_id = UUID(str(selected_model_id))
     except (TypeError, ValueError):
         return replace(empty, skip='model_unavailable')
     try:
-        authorize_model(db, job.tenant_id, job.owner_user_id, version_id)
+        authorize_model(db, job.tenant_id, job.owner_user_id, model_id)
     except PlatformError:
         return replace(empty, skip='model_unavailable')
     rows = db.scalars(select(MessageRecord).where(
@@ -356,7 +356,7 @@ def _plan(db: Session, job: MemoryCaptureJobRecord) -> _Plan:
     rejected = repo.rejected_topics(job.tenant_id, job.owner_user_id, utc_now() - rules.REJECTED_TOPIC_WINDOW,
                                     rules.REJECTED_TOPIC_LIMIT)
     from .switches import extract_instructions
-    return _Plan(None, sources, related, version_id, job.tenant_id, job.owner_user_id, read_only, rejected,
+    return _Plan(None, sources, related, model_id, job.tenant_id, job.owner_user_id, read_only, rejected,
                  extract_instructions(db, job.tenant_id))
 
 
@@ -370,7 +370,7 @@ def _extraction_step(factory: Callable[[], Session], job_id: UUID, extractor: Ex
     if plan.skip:
         return _complete_skipped(factory, job_id, plan.skip, now)
     try:
-        raw = extractor(messages=plan.messages, related=plan.related, model_version_id=plan.version_id,
+        raw = extractor(messages=plan.messages, related=plan.related, model_profile_id=plan.version_id,
                         tenant_id=plan.tenant_id, owner_id=plan.owner_id, context=plan.context,
                         rejected_topics=plan.rejected_topics, instructions=plan.instructions)
     except PlatformError:
@@ -566,9 +566,9 @@ def _uuid_or_none(value: Any) -> UUID | None:
 
 
 def _run_budgets(db: Session, run: RunRecord) -> dict[str, Any] | None:
-    """Budgets of the agent version the Run used, for the agent's memory switch; None when unknown."""
-    version_id = (run.config_snapshot or {}).get('agent_version_id')
-    if not version_id:
+    """Budgets of the agent the Run used, for the agent's memory switch; None when unknown."""
+    agent_id = (run.config_snapshot or {}).get('agent_id')
+    if not agent_id:
         return None
-    version = db.get(AgentVersionRecord, UUID(str(version_id)))
-    return version.budgets if version else None
+    agent = db.get(AgentRecord, UUID(str(agent_id)))
+    return agent.budgets if agent else None

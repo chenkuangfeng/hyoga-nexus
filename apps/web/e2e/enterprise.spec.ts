@@ -199,7 +199,7 @@ test('知识库、智能体与技能使用参考资源卡片，MCP注册独立�
     if (path === '/api/v1/tenants/a/admin/knowledge/bases/kb1/folders') return { body: { folders: [], root_document_count: 0, total_document_count: 0 } }
     if (path === '/api/v1/tenants/a/admin/knowledge/bases/kb1/documents') return { body: { items: [], total: 0 } }
     if (path === '/api/v1/tenants/a/admin/knowledge/bases/kb2/faq/entries') return { body: { items: [], total: 0 } }
-    if (path === '/api/v1/tenants/a/admin/agents') return { body: [{ id: 'agent1', tenant_id: 'a', ownership: 'enterprise', can_maintain: true, name: 'Agent reference', description: 'Agent content', status: 'draft', runtime_type: 'native', instructions: '', published_version_id: null, model_profile_version_id: null, version_counter: 0, budgets: {}, resource_bindings: [], created_at: '2026-11-18', updated_at: '2026-11-18' }] }
+    if (path === '/api/v1/tenants/a/admin/agents') return { body: [{ id: 'agent1', tenant_id: 'a', ownership: 'enterprise', can_maintain: true, name: 'Agent reference', description: 'Agent content', status: 'active', runtime_type: 'native', instructions: '', model_profile_id: null, budgets: {}, resource_bindings: [], created_at: '2026-11-18', updated_at: '2026-11-18' }] }
     if (path === '/api/v1/tenants/a/admin/agent-tools') return { body: { tools: [], groups: [], default_tools: [], can_enable_tools: true } }
     if (path === '/api/v1/tenants/a/skills') return { body: [{ name: 'Skill reference', source: 'builtin', scope: 'builtin', source_tenant_id: 'a', version: 1, version_id: 'v1', tools: [], execution: 'sandbox', model_invocable: true, description: 'Skill content', disabled: false }] }
     if (path === '/api/v1/tenants/a/my-skills') return { body: { skills: [], drafts: [] } }
@@ -336,9 +336,9 @@ test('企业模型目录按 WeKnora 布局筛选、编辑、复制、删除和�
   await api.signIn()
   await page.setViewportSize({ width: 1440, height: 900 })
   const root = '/api/v1/tenants/a/admin/model-settings'
-  const chat = { id: 'chat', name: 'Example Chat', model_type: 'chat', version_id: 'chat-v1', version: 1, options: {} }
-  const embedding = { id: 'embedding', name: 'Example Embed', model_type: 'embedding', version_id: 'embed-v1', version: 1, options: {} }
-  const vision = { id: 'vision', name: 'Example Vision', model_type: 'vision', version_id: 'vision-v1', version: 1, options: {} }
+  const chat = { id: 'chat', name: 'Example Chat', model_type: 'chat', options: {} }
+  const embedding = { id: 'embedding', name: 'Example Embed', model_type: 'embedding', options: {} }
+  const vision = { id: 'vision', name: 'Example Vision', model_type: 'vision', options: {} }
   const providers = [
     { id: 'north', name: 'North API', scope: 'tenant', base_url: 'https://north.example.test', key_configured: true, key_mask: '****', models: [chat, vision] },
     { id: 'south', name: 'South API', scope: 'tenant', base_url: 'https://south.example.test', key_configured: true, key_mask: '****', models: [embedding] },
@@ -346,7 +346,7 @@ test('企业模型目录按 WeKnora 布局筛选、编辑、复制、删除和�
   api.handle(request => {
     const path = new URL(request.url()).pathname
     if (path === '/api/v1/tenants/a/me/permissions') return { body: { apis: ['models:manage'] } }
-    if (path === root) return { body: { providers, defaults: { tenant: { chat: 'chat-v1' } }, can_manage_tenant: true } }
+    if (path === root) return { body: { providers, defaults: { tenant: { chat: 'chat' } }, can_manage_tenant: true } }
     if (path === root + '/providers/north/models/chat/debug') {
       expect(request.postDataJSON()).toMatchObject({ text: 'Reply OK', max_output_tokens: 512 })
       return { body: { ok: true, result: { type: 'chat', text: 'Debug response' } } }
@@ -357,9 +357,9 @@ test('企业模型目录按 WeKnora 布局筛选、编辑、复制、删除和�
     }
     if (path === root + '/providers/north/models/chat/copy') {
       const { suffix } = request.postDataJSON()
-      const row = { ...chat, id: 'copied-chat', version_id: 'copied-chat-v1', display_name: `Example Chat ${suffix}` }
+      const row = { ...chat, id: 'copied-chat', display_name: `Example Chat ${suffix}` }
       providers[0].models.push(row)
-      return { body: { id: row.id, version_id: row.version_id } }
+      return { body: { id: row.id } }
     }
     if (path === root + '/providers/north/models/chat/configuration' && request.method() === 'DELETE') {
       return { status: 409, body: { error: { code: 'model_in_use', details: { agents: 1, knowledge_bases: 0, memory: 0 } } } }
@@ -480,16 +480,16 @@ test('企业模型用同一抽屉新增与修改接入，测试当前草稿并�
       writes.push(input)
       if (writes.length === 1) return { status: 422, body: { error: 'Model rejected' } }
       const { provider: connection, ...model } = input
-      const row = { ...model, id: 'model', version_id: 'model-v1', version: 1 }
+      const row = { ...model, id: 'model' }
       provider = { id: 'new', name: connection.name, base_url: connection.base_url, scope: 'tenant', key_configured: true, key_mask: '****', models: [row] }
-      return { body: { id: row.id, version_id: row.version_id } }
+      return { body: { id: row.id } }
     }
     if (path === root + '/providers/new/models/model/configuration' && request.method() === 'PUT' && provider) {
       const input = request.postDataJSON()
       writes.push(input)
       const { provider: connection, ...model } = input
-      provider = { ...provider, base_url: connection.base_url, models: [{ ...model, id: 'model', version_id: 'model-v2', version: 2 }] }
-      return { body: { id: 'model', version_id: 'model-v2' } }
+      provider = { ...provider, base_url: connection.base_url, models: [{ ...model, id: 'model' }] }
+      return { body: { id: 'model' } }
     }
   })
 
@@ -955,8 +955,8 @@ test('智能体工具配置中文父子开关并保存组状态和工具绑定',
   const root='/api/v1/tenants/a'
   const writes:Record<string,unknown>[]=[]
   const row:Record<string,unknown>={id:'agent-tools',tenant_id:'a',ownership:'enterprise',can_maintain:true,name:'工具联动测试',description:'',
-    status:'draft',runtime_type:'native',instructions:'测试工具配置',model_profile_version_id:'model-v1',published_version_id:null,
-    version_counter:0,budgets:{},resource_bindings:[],created_at:'',updated_at:''}
+    status:'active',runtime_type:'native',instructions:'测试工具配置',model_profile_id:'model-1',
+    budgets:{},resource_bindings:[],created_at:'',updated_at:''}
   const tools=['bash','read_file'].map(name=>({name,description:'English tool description',group:'sandbox',
     builtin:true,read_only:false,requires_approval:false,side_effects:true,risk_level:'medium',enabled_in_tenant:true,disabled:false}))
   api.handle(request=>{
@@ -967,7 +967,6 @@ test('智能体工具配置中文父子开关并保存组状态和工具绑定',
       if(request.method()==='PUT') {const body=request.postDataJSON();writes.push(body);Object.assign(row,body)}
       return {body:row}
     }
-    if(path===root+'/admin/agents/agent-tools/publish') return {body:{id:'version2',agent_id:'agent-tools',version:2}}
     if(path===root+'/admin/model-settings') return {body:{providers:[],defaults:{},can_manage_tenant:true}}
     if(path===root+'/admin/agent-tools') return {body:{tools,groups:['sandbox'],default_tools:[],can_enable_tools:true,
       group_info:[{id:'sandbox',label:'Sandbox',default_enabled:false,locked:false,tool_count:2,planned:'',available:true,reason:''}]}}

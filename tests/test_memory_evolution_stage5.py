@@ -109,11 +109,11 @@ def _publish_db(factory, run, text, *, title, kind='memory'):
 
 def _embedding_model(factory, principal, tenant_id):
     with factory() as db:
-        profile, version = create_model_profile(db, principal, tenant_id, name='embed', provider='test',
-                                                model_name='fake-embedding', options={})
+        profile = create_model_profile(db, principal, tenant_id, name='embed', provider='test',
+                                       model_name='fake-embedding', options={})
     with factory() as db, db.begin():
         db.get(ModelProfileRecord, profile.id).model_type = 'embedding'
-    return version.id
+    return profile.id
 
 
 class FakeEmbedder:
@@ -142,16 +142,16 @@ def test_space_embedding_model_must_be_an_embedding_model(database):  # noqa: F8
     model_id = _embedding_model(database, principal, tenant.id)
     with database() as db:
         view = switches.set_space_settings(db, principal, tenant.id, enabled=True, write_mode='auto',
-                                           embedding_model_version_id=model_id)
-    assert view['embedding_model_version_id'] == str(model_id)
+                                           embedding_model_id=model_id)
+    assert view['embedding_model_id'] == str(model_id)
     with database() as db:
-        _, chat = create_model_profile(db, principal, tenant.id, name='chat', provider='test', model_name='c', options={})
+        chat = create_model_profile(db, principal, tenant.id, name='chat', provider='test', model_name='c', options={})
     with database() as db, pytest.raises(ValueError):
         switches.set_space_settings(db, principal, tenant.id, enabled=True, write_mode='auto',
-                                    embedding_model_version_id=chat.id)
+                                    embedding_model_id=chat.id)
     with database() as db:
         switches.set_space_settings(db, principal, tenant.id, enabled=True, write_mode='auto')
-        assert switches.space_settings(db, principal, tenant.id)['embedding_model_version_id'] == str(model_id)
+        assert switches.space_settings(db, principal, tenant.id)['embedding_model_id'] == str(model_id)
 
 
 def test_worker_tick_embeds_current_versions_and_search_uses_them(database, embedder):  # noqa: F811
@@ -159,7 +159,7 @@ def test_worker_tick_embeds_current_versions_and_search_uses_them(database, embe
     model_id = _embedding_model(database, principal, tenant.id)
     with database() as db:
         switches.set_space_settings(db, principal, tenant.id, enabled=True, write_mode='auto',
-                                    embedding_model_version_id=model_id)
+                                    embedding_model_id=model_id)
     target = _publish_db(database, run, '上线前要逐项核对', title='上线核对')
     _publish_db(database, run, '周报周五发', title='周报')
     assert asyncio.run(vectors.embedding_tick(database)) == 2
@@ -170,7 +170,7 @@ def test_worker_tick_embeds_current_versions_and_search_uses_them(database, embe
     assert found.startswith(f'[{target}]')                            # no keyword overlap: the vector found it
     with database() as db:
         row = db.scalar(select(MemoryEmbeddingRecord).where(MemoryEmbeddingRecord.entry_id == UUID(target)))
-        assert row.model_version_id == model_id and row.dims == 2
+        assert row.model_profile_id == model_id and row.dims == 2
 
 
 def test_search_degrades_to_keywords_when_embedding_fails(database):  # noqa: F811
@@ -178,7 +178,7 @@ def test_search_degrades_to_keywords_when_embedding_fails(database):  # noqa: F8
     model_id = _embedding_model(database, principal, tenant.id)
     with database() as db:
         switches.set_space_settings(db, principal, tenant.id, enabled=True, write_mode='auto',
-                                    embedding_model_version_id=model_id)
+                                    embedding_model_id=model_id)
     entry = _publish_db(database, run, 'deploy with the release checklist', title='Deploy')
     vectors.set_embedder_factory(lambda factory, tenant, owner, model: FakeEmbedder())
     try:

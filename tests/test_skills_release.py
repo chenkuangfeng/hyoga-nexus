@@ -13,7 +13,7 @@ from nexus_platform.skills.service import (
 from nexus_skills.guard.scan import SCANNER_VERSION
 from test_platform import database  # noqa: F401  (pytest fixture)
 from test_skills_api import _client, teardown_function  # noqa: F401
-from test_skills_platform import PRINCIPAL, SKILL, _agent, _publish, _tenant, _version_for
+from test_skills_platform import PRINCIPAL, SKILL, _agent, _publish, _tenant
 
 DANGEROUS = {'scripts/clean.sh': 'rm -rf ~\n'}
 CAUTIOUS = {'scripts/fetch.py': 'import requests\n'}
@@ -85,21 +85,21 @@ def test_local_execution_is_for_builtin_skills_only(database, tmp_path):
 
 
 def test_a_skill_hidden_from_the_model_is_neither_indexed_nor_readable(database):
-    tenant, model_version = _tenant(database)
+    tenant, model_profile = _tenant(database)
     shown = _publish(database, tenant)
     hidden = _publish(database, tenant, text=SKILL.replace('report-writer', 'hidden-skill') .replace(
         'tools: ["read_memory"]\n', 'tools: ["read_memory"]\nmodel_invocable: false\n'))
-    agent_version_id = _version_for(database, tenant, _agent(database, tenant, model_version, [shown, hidden]))
+    agent_id = _agent(database, tenant, model_profile, [shown, hidden])
     with database() as db:
-        session_id = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='S').id
+        session_id = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='S').id
     with database() as db:
-        text = session_index(db, tenant.id, session_id, agent_version_id)
+        text = session_index(db, tenant.id, session_id, agent_id)
         db.commit()
     assert 'report-writer' in text and 'hidden-skill' not in text
     with database() as db:
-        assert 'report-writer' in read_for_run(db, tenant.id, agent_version_id, 'report-writer')
+        assert 'report-writer' in read_for_run(db, tenant.id, agent_id, 'report-writer')
         with pytest.raises(NotFound):
-            read_for_run(db, tenant.id, agent_version_id, 'hidden-skill')
+            read_for_run(db, tenant.id, agent_id, 'hidden-skill')
 
 
 def test_unknown_frontmatter_keys_are_kept_and_reported(database):

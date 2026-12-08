@@ -71,7 +71,7 @@ def base_view(db: Session, kb: KnowledgeBaseRecord, tenant_id: UUID, user_id: UU
         'vector_store_id': str(kb.vector_store_id) if kb.vector_store_id else stores.BUILTIN,
         'vector_engine': stores.engine_of(db, kb),
         'storage_backend_id': str(kb.storage_backend_id) if kb.storage_backend_id else stores.BUILTIN,
-        'embedding_model_id': str(kb.embedding_model_version_id) if kb.embedding_model_version_id else None,
+        'embedding_model_id': str(kb.embedding_model_id) if kb.embedding_model_id else None,
         'embedding_dimension': kb.embedding_dimension,
         'chunking_config': {'chunk_size': kb.chunk_size, 'chunk_overlap': kb.chunk_overlap},
         'settings': dict(kb.settings), 'shared': kb.tenant_id != tenant_id,
@@ -215,7 +215,7 @@ def create_base(db: Session, tenant_id: UUID, user_id: UUID, *, name: str, descr
     kb = KnowledgeBaseRecord(
         id=new_id(), tenant_id=tenant_id, name=name, description=(description or '')[:2000], kb_type=kb_type,
         ownership=ownership, visibility=visibility, indexing=normalized, vector_store_id=store.id if store else None,
-        storage_backend_id=backend.id if backend else None, embedding_model_version_id=embedding_model_id,
+        storage_backend_id=backend.id if backend else None, embedding_model_id=embedding_model_id,
         chunk_size=chunk_size, chunk_overlap=chunk_overlap, settings=dict(settings or {}), status='active',
         created_by=user_id, created_at=now, updated_at=now)
     db.add(kb)
@@ -264,28 +264,24 @@ def _check_enrichment(db: Session, tenant_id: UUID, user_id: UUID | None, settin
                 raise ValueError(f'invalid model for knowledge enrichment: {exc}') from None
 
 
-def _authorize_model_of_type(db: Session, tenant_id: UUID, user_id: UUID, version_id: UUID, model_type: str) -> None:
+def _authorize_model_of_type(db: Session, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, model_type: str) -> None:
     from nexus_platform.models.provider_settings import authorize_model
-    from nexus_platform.persistence.models import ModelProfileRecord
 
-    version = authorize_model(db, tenant_id, user_id, version_id)
-    profile = db.get(ModelProfileRecord, version.profile_id)
-    if profile is None or profile.model_type != model_type:
+    profile = authorize_model(db, tenant_id, user_id, model_profile_id)
+    if profile.model_type != model_type:
         raise ValueError(f'the model must be a {model_type} model')
 
 
-def _authorize_chat_model(db: Session, tenant_id: UUID, user_id: UUID, version_id: UUID) -> None:
-    _authorize_model_of_type(db, tenant_id, user_id, version_id, 'chat')
+def _authorize_chat_model(db: Session, tenant_id: UUID, user_id: UUID, model_profile_id: UUID) -> None:
+    _authorize_model_of_type(db, tenant_id, user_id, model_profile_id, 'chat')
 
 
-def _authorize_embedding(db: Session, tenant_id: UUID, user_id: UUID, version_id: UUID) -> None:
+def _authorize_embedding(db: Session, tenant_id: UUID, user_id: UUID, model_profile_id: UUID) -> None:
     """The creator must be able to use the embedding model: indexing runs with the creator's key (decision 6)."""
     from nexus_platform.models.provider_settings import authorize_model
-    from nexus_platform.persistence.models import ModelProfileRecord
 
-    version = authorize_model(db, tenant_id, user_id, version_id)
-    profile = db.get(ModelProfileRecord, version.profile_id)
-    if profile is None or profile.model_type != 'embedding':
+    profile = authorize_model(db, tenant_id, user_id, model_profile_id)
+    if profile.model_type != 'embedding':
         raise ValueError('embedding_model_id must be an embedding model')
 
 
@@ -326,9 +322,9 @@ def update_base(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, change
         raise Conflict('The storage backend of a knowledge base cannot change')
     if 'type' in changes and changes['type'] != kb.kb_type:
         raise Conflict('The type of a knowledge base cannot change')
-    embedding = changes.get('embedding_model_id', kb.embedding_model_version_id)
+    embedding = changes.get('embedding_model_id', kb.embedding_model_id)
     embedding = UUID(str(embedding)) if embedding else None
-    if embedding != kb.embedding_model_version_id and embedding is not None:
+    if embedding != kb.embedding_model_id and embedding is not None:
         _authorize_embedding(db, tenant_id, user_id, embedding)
     indexing = changes.get('indexing_strategy', kb.indexing)
     chunk = changes.get('chunking_config') or {}
@@ -344,7 +340,7 @@ def update_base(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, change
     wiki_changed = normalized.get('wiki') and (not kb.indexing.get('wiki') or (
         isinstance(changes.get('settings'), dict)
         and changes['settings'].get('wiki_config') != (kb.settings or {}).get('wiki_config')))
-    kb.indexing, kb.embedding_model_version_id = normalized, embedding
+    kb.indexing, kb.embedding_model_id = normalized, embedding
     kb.chunk_size = int(chunk.get('chunk_size', kb.chunk_size))
     kb.chunk_overlap = int(chunk.get('chunk_overlap', kb.chunk_overlap))
     if isinstance(changes.get('settings'), dict):

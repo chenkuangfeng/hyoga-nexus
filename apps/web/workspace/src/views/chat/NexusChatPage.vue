@@ -102,7 +102,7 @@
           <PendingPromptDock :embedded-mode="compact" />
           <InputField ref="inputFieldRef" nexus-mode compact data-testid="chat-composer" :auto-focus="isWelcome" :is-replying="isReplying"
             :can-steer="canSteer(run)" :composer-locked="sending" :embedded-mode="compact"
-            :nexus-agents="agentOptions" :nexus-agent-id="isWelcome ? (selectedAgent ?? '') : sessionAgentVersion"
+            :nexus-agents="agentOptions" :nexus-agent-id="isWelcome ? (selectedAgent ?? '') : sessionAgentId"
             :nexus-agent-locked="!isWelcome || !allowAgentSelect" :context-usage="contextUsage"
             @update:nexus-agent-id="(id: string) => { selectedAgent = id }"
             @send-msg="onSendMsg" @steer-msg="onSteerMsg" @stop-generation="cancelRun" />
@@ -240,8 +240,8 @@ const chatDisplay = useChatDisplayStore()
 let sendGeneration = 0
 const showWelcome = computed(() => isWelcome.value && !props.compact && !sending.value && !pendingUsers.value.length)
 const inputFieldRef = ref<{ prefill?: (text: string) => void } | null>(null)
-/** Agent version the open session is bound to; shown on the composer's agent button. */
-const sessionAgentVersion = ref('')
+/** Agent the open session is bound to; shown on the composer's agent button. */
+const sessionAgentId = ref('')
 /** WeKnora: true on entering a session (history renders without the typewriter), false after sending. */
 const isFirstEnter = ref(true)
 const userHasScrolledUp = ref(false)
@@ -294,7 +294,7 @@ watchEffect(() => { dockRows.splice(0, dockRows.length, ...rows.value) })
 providePromptDock(dockRows as unknown as Record<string, unknown>[])
 
 const agentOptions = computed(() => agents.value.map(agent => ({
-  id: agent.published_version_id as string,
+  id: agent.id,
   name: agent.name,
   description: agent.description,
 })))
@@ -304,8 +304,8 @@ const isReplying = computed(() => isActive(run.value))
 function failureMessage(code: string, details?: unknown): string {
   return describeRunFailure(code, details, t)
 }
-const assistantName = computed(() => agents.value.find(agent => agent.published_version_id ===
-  (sessionAgentVersion.value || selectedAgent.value))?.name ?? 'Nexus')
+const assistantName = computed(() => agents.value.find(agent => agent.id ===
+  (sessionAgentId.value || selectedAgent.value))?.name ?? 'Nexus')
 
 /** One preview at the transcript tail, including the round trip before Run admission. */
 const liveActivity = computed(() => {
@@ -359,7 +359,7 @@ watch([tenantId, activeSessionId, selectedAgent, () => authStore.user?.id],
         void warmConversation(tenant, 'sessions', session).catch(() => {})
       }
     } else if (agent && (!sameAccount || previousSession || agent !== previousAgent)) {
-      void warmConversation(tenant, 'agent-versions', agent).catch(() => {})
+      void warmConversation(tenant, 'agents', agent).catch(() => {})
     }
   }, { immediate: true })
 
@@ -391,25 +391,25 @@ async function loadAgents() {
   const tenant = tenantId.value
   if (!tenant) return
   try {
-    agents.value = (await listAgents(tenant)).filter(agent => agent.published_version_id !== null)
-    // From the agent list's "start chat": `?agent=<version id>` preselects that agent (standalone page only).
+    agents.value = (await listAgents(tenant)).filter(agent => agent.status === 'active')
+    // From the agent list's "start chat": `?agent=<agent id>` preselects that agent (standalone page only).
     const requested = props.allowAgentSelect && typeof route.query.agent === 'string' ? route.query.agent : ''
-    if (requested && agents.value.some(agent => agent.published_version_id === requested)) {
+    if (requested && agents.value.some(agent => agent.id === requested)) {
       selectedAgent.value = requested
-    } else if (!selectedAgent.value || !agents.value.some(agent => agent.published_version_id === selectedAgent.value)) {
-      selectedAgent.value = agents.value[0]?.published_version_id ?? undefined
+    } else if (!selectedAgent.value || !agents.value.some(agent => agent.id === selectedAgent.value)) {
+      selectedAgent.value = agents.value[0]?.id ?? undefined
     }
   } catch (error) {
     errorText.value = messageOf(error, t('nativeRuns.loadError'))
   }
 }
 
-async function loadSessionAgentVersion(id: string) {
+async function loadSessionAgent(id: string) {
   const tenant = tenantId.value
   if (!tenant || !id) return
   try {
     const session = (await listSessions(tenant)).find(item => item.id === id)
-    if (activeSessionId.value === id) sessionAgentVersion.value = session?.agent_version_id ?? ''
+    if (activeSessionId.value === id) sessionAgentId.value = session?.agent_id ?? ''
   } catch { /* keep the locked selector until session data can be read */ }
 }
 
@@ -510,7 +510,7 @@ async function openSession() {
   sessionArtifacts.value = []
   void loadArtifacts(id)
   void loadAgents()
-  void loadSessionAgentVersion(id)
+  void loadSessionAgent(id)
   try {
     const loaded = await native.loadSession(id)
     if (activeSessionId.value !== id) return
@@ -585,7 +585,7 @@ async function sendText(text: string) {
       const session = await createSessionApi(tenant, agentId, deriveSessionTitle(text))
       if (generation !== sendGeneration) return
       createdSessionId = session.id
-      sessionAgentVersion.value = session.agent_version_id
+      sessionAgentId.value = session.agent_id
       await native.send(session.id, text)
       if (generation === sendGeneration) emit('session-created', session.id)
     }
@@ -822,7 +822,7 @@ watch(activeSessionId, (id) => {
   sending.value = false
   localRunOrigin.value = undefined
   pendingUsers.value = []
-  sessionAgentVersion.value = ''
+  sessionAgentId.value = ''
   if (!id) {
     messages.value = []
     eventsByRun.value = new Map()

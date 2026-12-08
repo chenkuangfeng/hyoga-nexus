@@ -19,7 +19,7 @@ def test_welcome_preparation_is_consumed_and_reported(settings_client, database)
     principal, tenant, session, run, _ = stack(database, ['load_skill'])
     identity[0] = principal
     root = f'/api/v1/tenants/{tenant.id}'
-    route = f'{root}/agent-versions/{session.agent_version_id}/prepare'
+    route = f'{root}/agents/{session.agent_id}/prepare'
     assert client.post(route).status_code == 204
     with database() as db:
         entries = list(db.scalars(select(ConversationPreparationRecord)))
@@ -48,17 +48,17 @@ def test_session_refresh_is_scoped_replaces_generation_and_expires(settings_clie
     with database() as db, db.begin():
         row = db.scalar(select(ConversationPreparationRecord))
         assert row.prepared_at > before and row.session_id == session.id
-        warmed = load(db, db.get(RunRecord, run.id), session.agent_version_id, first_run=False)
+        warmed = load(db, db.get(RunRecord, run.id), session.agent_id, first_run=False)
         assert '使用简洁的中文' in warmed['memory']['text']
         memory = db.scalar(select(MemoryEntryRecord))
         assert memory.last_used_at is None
         memory.enabled = False
     with database() as db, db.begin():
-        assert not load(db, db.get(RunRecord, run.id), session.agent_version_id, first_run=False)
+        assert not load(db, db.get(RunRecord, run.id), session.agent_id, first_run=False)
         db.scalar(select(MemoryEntryRecord)).enabled = True
         row = db.scalar(select(ConversationPreparationRecord))
         row.expires_at = utc_now() - timedelta(seconds=1)
     with database() as db:
-        assert not load(db, db.get(RunRecord, run.id), session.agent_version_id, first_run=False)
+        assert not load(db, db.get(RunRecord, run.id), session.agent_id, first_run=False)
     identity[0] = member
     assert client.post(route).status_code == 404

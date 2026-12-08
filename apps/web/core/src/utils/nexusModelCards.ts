@@ -28,7 +28,7 @@ export function flattenModelCards(view: ModelSettingsView): ModelCard[] {
   for (const provider of view.providers) {
     for (const model of provider.models) {
       const defaultScopes = (['personal', 'tenant'] as ModelScope[])
-        .filter(scope => view.defaults[scope]?.[model.model_type] === model.version_id)
+        .filter(scope => view.defaults[scope]?.[model.model_type] === model.id)
       cards.push({
         key: `${provider.id}:${model.id}`, provider, model, type: model.model_type, defaultScopes,
         canManage: provider.scope === 'personal' || view.can_manage_tenant,
@@ -53,17 +53,17 @@ export function filterCards(cards: ModelCard[], type: NexusModelType | 'all', qu
 /** Chat models usable by agents (only `chat` type; R5 "智能体的模型下拉只列出对话模型"). */
 export function chatModelOptions(view: ModelSettingsView): Array<{ value: string; label: string; provider: string }> {
   return flattenModelCards(view).filter(card => card.type === 'chat')
-    .map(card => ({ value: card.model.version_id, label: card.model.display_name || card.model.name, provider: card.provider.name }))
+    .map(card => ({ value: card.model.id, label: card.model.display_name || card.model.name, provider: card.provider.name }))
 }
 
 /** Personal default first, then space default (same order as `create_native_agent`). */
-export function defaultChatVersion(view: ModelSettingsView): string {
+export function defaultChatModelId(view: ModelSettingsView): string {
   return view.defaults.personal?.chat || view.defaults.tenant?.chat || ''
 }
 
-export function findModelByVersion(view: ModelSettingsView, versionId: string): NexusModel | undefined {
+export function findModelById(view: ModelSettingsView, profileId: string): NexusModel | undefined {
   for (const provider of view.providers) {
-    const model = provider.models.find(item => item.version_id === versionId)
+    const model = provider.models.find(item => item.id === profileId)
     if (model) return model
   }
   return undefined

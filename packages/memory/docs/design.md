@@ -41,7 +41,7 @@
 
 ### Agent 提炼配置
 
-自动提炼开关、可选的提炼模型版本和容量策略保存在 `AgentVersionRecord.budgets.memory` 中。Run 完成时，抓取队列依据来源 Run 的 Agent 版本快照决定是否排队、使用 Agent 主模型还是覆盖模型；写入阶段也按同一版本的容量策略执行。旧 Agent 未保存这些字段时暂时回退到 `memory_capture_settings`，个人 Agent 编辑器会将旧成员配置作为首次迁移默认值写入 Agent 新版本。空间管理员的长期记忆开关与写入模式仍可阻止自动抓取。
+自动提炼开关、可选的提炼模型（`capture_model_id`）和容量策略保存在 `AgentRecord.budgets.memory` 中。Run 完成时，抓取队列依据来源 Run 的 `config_snapshot` 决定是否排队、使用 Agent 主模型还是覆盖模型；写入阶段也按同一快照的容量策略执行。旧 Agent 未保存这些字段时暂时回退到 `memory_capture_settings`，个人 Agent 编辑器会将旧成员配置作为首次迁移默认值写入 Agent 配置。空间管理员的长期记忆开关与写入模式仍可阻止自动抓取。
 
 ## 依赖方向
 

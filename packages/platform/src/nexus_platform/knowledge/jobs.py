@@ -222,9 +222,9 @@ async def _embed(factory, job_id: UUID) -> None:
                 .order_by(KnowledgeChunkRecord.ordinal).offset(version.indexed_count).limit(BATCH)).all()
             batch = [(str(c.id), c.content, c.ordinal) for c in rows]
             index = stores.vector_index_for(db, kb)
-            use_vectors = bool(kb.indexing.get('vector')) and kb.embedding_model_version_id is not None
+            use_vectors = bool(kb.indexing.get('vector')) and kb.embedding_model_id is not None
             keyword = bool(kb.indexing.get('keyword'))
-            ids = (kb.tenant_id, kb.created_by, kb.embedding_model_version_id, kb.id, kb.embedding_dimension)
+            ids = (kb.tenant_id, kb.created_by, kb.embedding_model_id, kb.id, kb.embedding_dimension)
             version_id = version.id
         if not batch:
             with factory() as db, db.begin():

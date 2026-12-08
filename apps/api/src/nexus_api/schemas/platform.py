@@ -89,24 +89,17 @@ class ModelProfileUpdate(BaseModel):
     credential_reference_id: UUID | None = None
 
 
-class ModelProfileVersionView(BaseModel):
-    id: UUID
-    profile_id: UUID
-    version: int
-    model_name: str
-    options: dict[str, Any]
-    credential_reference_id: UUID | None
-    content_hash: str
-    created_at: datetime
-
-
 class ModelProfileView(BaseModel):
     id: UUID
     tenant_id: UUID
     name: str
     provider: str
-    current_version: ModelProfileVersionView | None
+    model_type: str = "chat"
+    model_name: str
+    options: dict[str, Any]
+    credential_reference_id: UUID | None
     created_at: datetime
+    updated_at: datetime
 
 
 class ResourceBindingInput(BaseModel):
@@ -117,27 +110,14 @@ class ResourceBindingInput(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
 
 
-class AgentDraftInput(BaseModel):
+class AgentInput(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     description: str = Field(default="", max_length=2000)
     runtime_type: Literal["native", "codex", "claude_code", "deepseek_harness"] = "native"
     instructions: str = Field(default="", max_length=100000)
-    model_profile_version_id: UUID
+    model_profile_id: UUID
     budgets: dict[str, Any] = Field(default_factory=dict)
     resource_bindings: list[ResourceBindingInput] = Field(default_factory=list)
-
-
-class AgentVersionView(BaseModel):
-    id: UUID
-    agent_id: UUID
-    version: int
-    name: str
-    description: str
-    runtime_type: str
-    model_profile_version_id: UUID
-    budgets: dict[str, Any]
-    content_hash: str
-    published_at: datetime
 
 
 class AgentView(BaseModel):
@@ -146,19 +126,16 @@ class AgentView(BaseModel):
     name: str
     description: str
     status: str
-    published_version_id: UUID | None
-    version_counter: int
-    current_version: AgentVersionView | None = None
     runtime_type: str
     instructions: str
-    model_profile_version_id: UUID | None
+    model_profile_id: UUID | None
     budgets: dict[str, Any]
     resource_bindings: list[dict[str, Any]]
     #: ``personal`` or ``enterprise`` (openspec 2026-11-11-enterprise-saas decision 2).
     ownership: str = "enterprise"
     #: The caller created the agent.
     owned_by_me: bool = False
-    #: The caller may edit, publish and manage the agent (its creator, or an enterprise agent manager).
+    #: The caller may edit and manage the agent (its creator, or an enterprise agent manager).
     can_maintain: bool = False
     created_at: datetime
     updated_at: datetime
@@ -172,7 +149,7 @@ class MemorySnapshotView(BaseModel):
 
 
 class SessionCreate(BaseModel):
-    agent_version_id: UUID
+    agent_id: UUID
     title: str = Field(default="", max_length=255)
 
 
@@ -190,7 +167,7 @@ class SessionView(BaseModel):
     id: UUID
     tenant_id: UUID
     owner_user_id: UUID
-    agent_version_id: UUID
+    agent_id: UUID
     runtime_type: str
     title: str
     status: str

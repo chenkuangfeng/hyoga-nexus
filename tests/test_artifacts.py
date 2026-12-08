@@ -18,9 +18,9 @@ from nexus_platform.sessions.service import create_session
 @pytest.fixture
 def run_of(world, tmp_path):
     """A Run of a session owned by MEMBER, plus a workspace `outputs` directory and an artifact root."""
-    factory, tenant_id, agent_id, version_id = world
+    factory, tenant_id, agent_id = world
     with factory() as db:
-        session = create_session(db, MEMBER, tenant_id, agent_version_id=version_id, title='Work')
+        session = create_session(db, MEMBER, tenant_id, agent_id=agent_id, title='Work')
     with factory() as db:
         run, _ = create_run(db, MEMBER, tenant_id, session.id, message='make a report', idempotency_key='k1')
     with factory() as db, db.begin():

@@ -61,7 +61,7 @@ export async function getSpaceMemorySettings(tenantId: string): Promise<SpaceMem
   return {
     enabled: data.enabled, write_mode: data.write_mode === 'explicit' ? 'explicit' : 'auto',
     extract_instructions: asString(data.extract_instructions),
-    embedding_model_version_id: typeof data.embedding_model_version_id === 'string' ? data.embedding_model_version_id : null,
+    embedding_model_id: typeof data.embedding_model_id === 'string' ? data.embedding_model_id : null,
     interest_threshold: asNumber(data.interest_threshold, 3),
     memory_provider: typeof data.memory_provider === 'string' ? data.memory_provider : null,
     can_edit: data.can_edit === true,
@@ -72,7 +72,7 @@ export interface SpaceMemorySettingsInput {
   enabled: boolean
   write_mode: WriteMode
   extract_instructions: string
-  embedding_model_version_id: string | null
+  embedding_model_id: string | null
   interest_threshold: number
 }
 
@@ -99,7 +99,7 @@ export async function getCaptureSettings(tenantId: string): Promise<CaptureSetti
   if (!isRecord(data) || typeof data.enabled !== 'boolean') throw new Error('Unexpected capture settings response')
   return {
     enabled: data.enabled,
-    model_profile_version_id: typeof data.model_profile_version_id === 'string' ? data.model_profile_version_id : null,
+    model_profile_id: typeof data.model_profile_id === 'string' ? data.model_profile_id : null,
     capacity_policy: data.capacity_policy === 'evict_auto' ? 'evict_auto' : 'reject',
   }
 }

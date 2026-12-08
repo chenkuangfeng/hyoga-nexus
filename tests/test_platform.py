@@ -10,11 +10,11 @@ from sqlalchemy.pool import StaticPool
 from nexus_api.dependencies.platform import get_database_session, get_principal
 from nexus_api.main import app
 from nexus_core.platform import Principal, RunStatus, TenantRole, new_id
-from nexus_platform.agents.service import publish_agent, update_agent_draft
+from nexus_platform.agents.service import create_agent, update_agent
 from nexus_platform.errors import Conflict, Forbidden, NotFound
 from nexus_platform.identity.service import resolve_user
 from nexus_platform.models.service import create_model_profile
-from nexus_platform.persistence.models import AgentVersionRecord, Base, ResourceBindingRecord, RunRecord
+from nexus_platform.persistence.models import AgentRecord, Base, ResourceBindingRecord, RunRecord
 from nexus_platform.runs.service import (
     authorize_run_resource,
     create_run,
@@ -26,7 +26,6 @@ from nexus_platform.runs.service import (
 )
 from nexus_platform.tenants.service import create_tenant
 from nexus_platform.authz.resources import grant_resource, register_resource, revoke_resource_grant
-from nexus_platform.agents.service import create_agent
 from nexus_platform.sessions.service import create_session
 
 
@@ -48,36 +47,35 @@ def database() -> Iterator[sessionmaker]:
 def create_agent_stack(factory, principal: Principal, *, name: str = "Research Agent", bindings=None):
     with factory() as db:
         tenant = create_tenant(db, principal, "Research")
-        profile, model_version = create_model_profile(
+        profile = create_model_profile(
             db, principal, tenant.id, name="Research Model", provider="openai",
             model_name="test-model", options={"base_url": "https://model.example/v1"},
         )
         agent = create_agent(
             db, principal, tenant.id, name=name, description="test", runtime_type="native",
-            instructions="Use authorized resources only", model_profile_version_id=model_version.id,
+            instructions="Use authorized resources only", model_profile_id=profile.id,
             budgets={"max_rounds": 5}, bindings=bindings or [],
         )
-        version = publish_agent(db, principal, tenant.id, agent.id)
-        session = create_session(db, principal, tenant.id, agent_version_id=version.id, title="First")
-    return tenant, profile, model_version, agent, version, session
+        session = create_session(db, principal, tenant.id, agent_id=agent.id, title="First")
+    return tenant, profile, agent, session
 
 
-def test_versioned_agent_session_run_idempotency_and_event_replay(database):
+def test_agent_session_run_idempotency_and_event_replay(database):
     principal = Principal(id="alice", issuer="test")
-    tenant, profile, model_version, agent, first_version, session = create_agent_stack(database, principal)
+    tenant, profile, agent, session = create_agent_stack(database, principal)
     with database() as db:
-        update_agent_draft(
+        updated = update_agent(
             db, principal, tenant.id, agent.id, name="Research Agent", description="test",
             runtime_type="native", instructions="Revised instructions",
-            model_profile_version_id=model_version.id, budgets={"max_rounds": 8}, bindings=[],
+            model_profile_id=profile.id, budgets={"max_rounds": 8}, bindings=[],
         )
+        assert updated.id == agent.id
+        assert updated.status == "active"
     with database() as db:
-        second_version = publish_agent(db, principal, tenant.id, agent.id)
-        assert second_version.id != first_version.id
-        assert second_version.version == first_version.version + 1
-    with database() as db:
-        assert db.get(AgentVersionRecord, first_version.id).instructions == "Use authorized resources only"
-        assert db.get(type(session), session.id).agent_version_id == first_version.id
+        stored_agent = db.get(AgentRecord, agent.id)
+        assert stored_agent.instructions == "Revised instructions"
+        assert stored_agent.budgets == {"max_rounds": 8}
+        assert db.get(type(session), session.id).agent_id == agent.id
     with database() as db:
         first_run, replayed = create_run(
             db, principal, tenant.id, session.id, message="Analyze AAPL", idempotency_key="request-1"
@@ -155,12 +153,12 @@ def test_resource_grant_is_rechecked_for_each_run_operation(database):
             db, principal, source_tenant_id=source.id, target_tenant_id=target.id,
             kind="knowledge_base", resource_id="kb-1", permissions=["use"],
         )
-        _, model_version = create_model_profile(
+        model_profile = create_model_profile(
             db, principal, target.id, name="Target model", provider="test", model_name="test", options={}
         )
         agent = create_agent(
             db, principal, target.id, name="Bound Agent", description="", runtime_type="native",
-            instructions="", model_profile_version_id=model_version.id, budgets={},
+            instructions="", model_profile_id=model_profile.id, budgets={},
             bindings=[{
                 "kind": "knowledge_base", "resource_id": "kb-1", "resource_version_id": "v1",
                 "source_tenant_id": str(source.id), "config": {},
@@ -169,8 +167,7 @@ def test_resource_grant_is_rechecked_for_each_run_operation(database):
                 "source_tenant_id": str(target.id), "config": {},
             }],
         )
-        version = publish_agent(db, principal, target.id, agent.id)
-        session = create_session(db, principal, target.id, agent_version_id=version.id)
+        session = create_session(db, principal, target.id, agent_id=agent.id)
         run, _ = create_run(
             db, principal, target.id, session.id, message="Search", idempotency_key="resource-run"
         )
@@ -179,7 +176,10 @@ def test_resource_grant_is_rechecked_for_each_run_operation(database):
             row.status = "running"
         with db.begin():
             binding = db.scalar(
-                select(ResourceBindingRecord).where(ResourceBindingRecord.agent_version_id == version.id)
+                select(ResourceBindingRecord).where(
+                    ResourceBindingRecord.agent_id == agent.id,
+                    ResourceBindingRecord.kind == "knowledge_base",
+                )
             )
             binding_id = binding.id
         resource = authorize_run_resource(db, principal, target.id, run.id, binding_id)
@@ -218,7 +218,7 @@ def test_platform_api_creates_tenant_and_rejects_secret_model_options(database):
         app.state.session_factory = None
 
 
-def test_platform_api_publishes_agent_and_exposes_run_events(database):
+def test_platform_api_creates_active_agent_and_exposes_run_events(database):
     principal = Principal(id="workflow-user", issuer="test")
     current_principal = {"value": principal}
     app.state.session_factory = database
@@ -238,26 +238,25 @@ def test_platform_api_publishes_agent_and_exposes_run_events(database):
                 json={"name": "Model", "provider": "demo", "model_name": "demo-model", "options": {}},
             )
             assert profile_response.status_code == 201, profile_response.text
-            model_version_id = profile_response.json()["current_version"]["id"]
+            assert "current_version" not in profile_response.json()
+            model_profile_id = profile_response.json()["id"]
             agent_response = client.post(
                 f"/api/v1/tenants/{tenant_id}/agents",
                 json={
                     "name": "Agent", "runtime_type": "native", "instructions": "Be precise",
-                    "model_profile_version_id": model_version_id,
+                    "model_profile_id": model_profile_id,
                 },
             )
             assert agent_response.status_code == 201, agent_response.text
             agent_id = agent_response.json()["id"]
-            version_response = client.post(
-                f"/api/v1/tenants/{tenant_id}/agents/{agent_id}/publish"
-            )
-            assert version_response.status_code == 201, version_response.text
-            published_version_id = version_response.json()["id"]
+            assert agent_response.json()["status"] == "active"
+            assert client.post(f"/api/v1/tenants/{tenant_id}/agents/{agent_id}/publish").status_code == 404
             session_response = client.post(
                 f"/api/v1/tenants/{tenant_id}/sessions",
-                json={"agent_version_id": version_response.json()["id"], "title": "Demo"},
+                json={"agent_id": agent_id, "title": "Demo"},
             )
             assert session_response.status_code == 201, session_response.text
+            assert session_response.json()["agent_id"] == agent_id
             run_response = client.post(
                 f"/api/v1/tenants/{tenant_id}/sessions/{session_response.json()['id']}/runs",
                 headers={"Idempotency-Key": "workflow-run"}, json={"message": "Hello"},
@@ -279,14 +278,14 @@ def test_platform_api_publishes_agent_and_exposes_run_events(database):
             assert [event["sequence"] for event in after.json()] == [2, 3, 4]
             assert [event['event_type'] for event in after.json()] == ['run.started', 'context.assembled', 'run.failed']
 
-            draft_response = client.post(
+            other_agent_response = client.post(
                 f"/api/v1/tenants/{tenant_id}/agents",
                 json={
-                    "name": "Private draft", "runtime_type": "native", "instructions": "draft only",
-                    "model_profile_version_id": model_version_id,
+                    "name": "Private agent", "runtime_type": "native", "instructions": "owner only",
+                    "model_profile_id": model_profile_id,
                 },
             )
-            assert draft_response.status_code == 201, draft_response.text
+            assert other_agent_response.status_code == 201, other_agent_response.text
             member_response = client.post(
                 f"/api/v1/tenants/{tenant_id}/members",
                 json={"issuer": "test", "subject": "workflow-member", "role": "contributor"},
@@ -308,7 +307,8 @@ def test_platform_api_publishes_agent_and_exposes_run_events(database):
             visible_agents = client.get(f"/api/v1/tenants/{tenant_id}/agents")
             assert visible_agents.status_code == 200, visible_agents.text
             assert [row["name"] for row in visible_agents.json()] == ["Agent"]
-            assert visible_agents.json()[0]["current_version"]["id"] == published_version_id
+            assert visible_agents.json()[0]["id"] == agent_id
+            assert visible_agents.json()[0]["model_profile_id"] == model_profile_id
             profiles_for_member = client.get(f"/api/v1/tenants/{tenant_id}/model-profiles")
             assert profiles_for_member.status_code == 403
             owner_run_for_member = client.get(f"/api/v1/tenants/{tenant_id}/runs/{run_id}")
@@ -341,7 +341,7 @@ def test_platform_api_does_not_default_to_a_development_identity(database, monke
 def test_cancelled_queued_run_is_not_claimed_and_uuid_ids_are_v7(database):
     assert new_id().version == 7
     principal = Principal(id="cancel-user", issuer="test")
-    tenant, _, _, _, _, platform_session = create_agent_stack(database, principal)
+    tenant, _, _, platform_session = create_agent_stack(database, principal)
     with database() as db:
         run, _ = create_run(
             db, principal, tenant.id, platform_session.id, message="Cancel me", idempotency_key="cancel-run"

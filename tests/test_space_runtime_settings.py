@@ -134,22 +134,22 @@ def test_agent_rejects_removed_and_space_owned_settings(value):
     with pytest.raises(ValueError): validate_runtime_overrides(value)
 
 
-def test_published_retired_fields_are_projected_before_real_api_submission_and_execution(database):
-    """Reproduce empty_retries in immutable published JSON without restoring its old semantics."""
+def test_retired_fields_are_projected_before_real_api_submission_and_execution(database):
+    """Reproduce empty_retries in stored agent JSON without restoring its old semantics."""
     from copy import deepcopy
     from uuid import UUID
-    from nexus_platform.persistence.models import AgentVersionRecord
+    from nexus_platform.persistence.models import AgentRecord
     from nexus_core.native import NativePolicy
     owner, tenant, session, first, _ = stack(database)
     run_once(database, 'worker', model_factory=lambda _: FakeModel([[ModelChunk('text', text='initial')]]))
     with database() as db, db.begin():
-        version = db.get(AgentVersionRecord, session.agent_version_id)
-        version.budgets = {**version.budgets, 'context_window_k': 1, 'model_timeout_seconds': 9999,
+        agent = db.get(AgentRecord, session.agent_id)
+        agent.budgets = {**agent.budgets, 'context_window_k': 1, 'model_timeout_seconds': 9999,
             'max_errors': 99, 'max_context_chars': 1000,
             'behavior': {'empty_retries': 4, 'summary_timeout_seconds': 1, 'summarize_context': False,
                          'compact_budget_version': 1, 'tool_output_inline_limit': 500, 'model_retries': 5,
                          'working_memory': False, 'tool_access': 'strict'}}
-        original, original_hash = deepcopy(version.budgets), version.content_hash
+        original = deepcopy(agent.budgets)
     def sessions():
         with database() as db: yield db
     app.dependency_overrides[get_database_session] = sessions
@@ -169,8 +169,8 @@ def test_published_retired_fields_are_projected_before_real_api_submission_and_e
         assert frozen['model_timeout_seconds'] == 60 and 'context_window_k' not in frozen
         assert not {'max_errors', 'max_context_chars'} & frozen.keys()
         assert NativePolicy(**frozen['behavior']).working_memory is False
-        published = db.get(AgentVersionRecord, session.agent_version_id)
-        assert published.budgets == original and published.content_hash == original_hash
+        stored = db.get(AgentRecord, session.agent_id)
+        assert stored.budgets == original
     seen = []
     def model(context):
         seen.append(context.budgets)
@@ -183,14 +183,14 @@ def test_published_retired_fields_are_projected_before_real_api_submission_and_e
 
 @pytest.mark.parametrize('invalid', [ {'behavior': ['private-invalid-marker']},
     {'behavior': {'enabled_tools': 'private-invalid-marker'}}, {'max_rounds': 'private-invalid-marker'} ])
-def test_invalid_current_published_settings_return_api_422_without_partial_submission(database, invalid):
+def test_invalid_current_agent_settings_return_api_422_without_partial_submission(database, invalid):
     from sqlalchemy import func
-    from nexus_platform.persistence.models import AgentVersionRecord, MessageRecord, OutboxRecord, RunEventRecord
+    from nexus_platform.persistence.models import AgentRecord, MessageRecord, OutboxRecord, RunEventRecord
     owner, tenant, session, _, _ = stack(database)
     tables = (RunRecord, MessageRecord, OutboxRecord, RunEventRecord)
     with database() as db, db.begin():
-        published = db.get(AgentVersionRecord, session.agent_version_id)
-        published.budgets = {**published.budgets, **invalid}
+        agent = db.get(AgentRecord, session.agent_id)
+        agent.budgets = {**agent.budgets, **invalid}
         before = [db.scalar(select(func.count()).select_from(table)) for table in tables]
     def sessions():
         with database() as db: yield db

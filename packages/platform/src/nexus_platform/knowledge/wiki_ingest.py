@@ -467,9 +467,9 @@ async def _index_base(factory, kb_id: UUID, rows: list[tuple[UUID, str]]) -> int
         texts = {pid: index_texts(p) for pid, p in pages.items() if p.status != 'deleting' and p.page_type not in wiki.SYSTEM_TYPES}
         removed = [pid for pid, p in pages.items() if p.status == 'deleting']
         versions = {pid: p.version for pid, p in pages.items()}
-        use_vectors = bool(kb.indexing.get('vector')) and kb.embedding_model_version_id is not None
+        use_vectors = bool(kb.indexing.get('vector')) and kb.embedding_model_id is not None
         keyword = bool(kb.indexing.get('keyword'))
-        ctx = (kb.tenant_id, kb.created_by, kb.embedding_model_version_id, kb.embedding_dimension)
+        ctx = (kb.tenant_id, kb.created_by, kb.embedding_model_id, kb.embedding_dimension)
         index = stores.vector_index_for(db, kb)
     tenant_id, owner_id, model_id, dimension = ctx
     collection = collection_name(str(kb_id))

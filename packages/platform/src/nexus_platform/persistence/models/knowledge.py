@@ -85,7 +85,7 @@ class KnowledgeBaseRecord(Base):
     vector_store_id: Mapped[UUID | None] = mapped_column(ForeignKey('vector_stores.id', ondelete='RESTRICT'))
     #: NULL selects the builtin local directory.
     storage_backend_id: Mapped[UUID | None] = mapped_column(ForeignKey('storage_backends.id', ondelete='RESTRICT'))
-    embedding_model_version_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    embedding_model_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     #: Vector size of the indexed chunks; fixed by the first embedded batch, reset by a full rebuild.
     embedding_dimension: Mapped[int | None] = mapped_column(Integer)
     chunk_size: Mapped[int] = mapped_column(Integer, nullable=False, default=800)

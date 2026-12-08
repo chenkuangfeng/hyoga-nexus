@@ -24,7 +24,7 @@ class ExecutionContext:
     budgets: dict
     progress: RuntimeProgress
     history_run_ids: tuple[UUID, ...]
-    #: MCP service ids bound to the agent version (from the frozen config snapshot). Resolved live at execution.
+    #: MCP service ids bound to the agent (from the frozen config snapshot). Resolved live at execution.
     mcp_service_ids: tuple[str, ...] = ()
 
     #: Authorized, named contributions; worker renders these with the pure request assembler.
@@ -32,7 +32,7 @@ class ExecutionContext:
     source_watermark: int = 0
     #: Summary version observed while preparing the source history; used for optimistic publication.
     handoff_id: str | None = None
-    model_version_id: str = ''
+    model_profile_id: str = ''
     #: Diagnostics only. Never added to model messages or an authorization decision.
     preparation_ms: float | None = None
     preparation_hits: tuple[str, ...] = ()

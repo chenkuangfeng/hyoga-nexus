@@ -21,7 +21,7 @@ from nexus_platform.workspace_names import (
 from nexus_sandbox.manager import SandboxManager
 from nexus_sandbox.settings import SandboxSettings
 from test_platform import database  # noqa: F401
-from test_skills_platform import PRINCIPAL, _agent, _tenant, _version_for
+from test_skills_platform import PRINCIPAL, _agent, _tenant
 
 
 def _run(coro):
@@ -58,9 +58,9 @@ def test_workspace_dir_names_deduplicate_and_stay_stable_after_rename(database):
         db.flush()
         assert ensure_tenant_dir(db, t1) == '研发空间'
 
-        a1 = AgentRecord(id=new_id(), tenant_id=t1.id, name='股票助手', status='published',
+        a1 = AgentRecord(id=new_id(), tenant_id=t1.id, name='股票助手', status='active',
                          created_by=u1.id, created_at=now, updated_at=now)
-        a2 = AgentRecord(id=new_id(), tenant_id=t1.id, name='股票助手/', status='published',
+        a2 = AgentRecord(id=new_id(), tenant_id=t1.id, name='股票助手/', status='active',
                          created_by=u1.id, created_at=now, updated_at=now)
         db.add_all([a1, a2])
         db.flush()
@@ -69,15 +69,14 @@ def test_workspace_dir_names_deduplicate_and_stay_stable_after_rename(database):
 
 
 def test_session_dir_uses_title_plus_id_and_stays_stable_after_rename(database):
-    tenant, model_version = _tenant(database)
-    agent_id = _agent(database, tenant, model_version, [])
-    agent_version_id = _version_for(database, tenant, agent_id)
+    tenant, model_profile = _tenant(database)
+    agent_id = _agent(database, tenant, model_profile, [])
     with database() as db:
-        s1 = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='周报整理')
-        s2 = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='周报整理')
-        s_blank = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='   ')
-        s_reserved = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='CON')
-        s_long = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='a' * 100)
+        s1 = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='周报整理')
+        s2 = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='周报整理')
+        s_blank = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='   ')
+        s_reserved = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='CON')
+        s_long = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='a' * 100)
     with database() as db, db.begin():
         r1 = db.get(SessionRecord, s1.id)
         r2 = db.get(SessionRecord, s2.id)
@@ -142,11 +141,10 @@ def test_lazy_session_dirs_isolated_home_and_empty_cleanup(tmp_path):
 
 
 def test_prepare_execution_resolves_agent_id_and_named_workspace_dirs(database):
-    tenant, model_version = _tenant(database)
-    agent_id = _agent(database, tenant, model_version, [])
-    agent_version_id = _version_for(database, tenant, agent_id)
+    tenant, model_profile = _tenant(database)
+    agent_id = _agent(database, tenant, model_profile, [])
     with database() as db:
-        session = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='周报整理')
+        session = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='周报整理')
         create_run(db, PRINCIPAL, tenant.id, session.id, message='你好', idempotency_key='layout-1')
     with database() as db:
         task = claim_next(db, 'layout-worker')
@@ -198,8 +196,9 @@ def test_alembic_workspace_agent_layout_upgrade_and_downgrade(tmp_path):
             "VALUES (:tid, :uid, 'old-draft', 'md', '{}', '', :now)"
         ), {'tid': tenant_id, 'uid': user_id, 'now': now})
 
-    # Upgrade to head: legacy private skills & drafts are cleared, library skill survives, new columns exist.
-    command.upgrade(cfg, 'head')
+    # Upgrade to workspace_agent_layout (9a3b5c7d9e1f): legacy private skills & drafts are cleared,
+    # library skill survives, and new columns exist.
+    command.upgrade(cfg, '9a3b5c7d9e1f')
     inspector = inspect(engine)
     for table in ('tenants', 'agents', 'users', 'sessions'):
         assert 'workspace_dir_name' in {col['name'] for col in inspector.get_columns(table)}
@@ -215,4 +214,12 @@ def test_alembic_workspace_agent_layout_upgrade_and_downgrade(tmp_path):
     inspector = inspect(engine)
     assert 'agent_id' not in {col['name'] for col in inspector.get_columns('skills')}
     assert 'workspace_dir_name' not in {col['name'] for col in inspector.get_columns('tenants')}
+
+    # Forward upgrade all the way to head keeps workspace layout columns intact.
+    command.upgrade(cfg, 'head')
+    inspector = inspect(engine)
+    for table in ('tenants', 'agents', 'users', 'sessions'):
+        assert 'workspace_dir_name' in {col['name'] for col in inspector.get_columns(table)}
+    assert 'agent_id' in {col['name'] for col in inspector.get_columns('skills')}
+    assert 'agent_id' in {col['name'] for col in inspector.get_columns('skill_drafts')}
     engine.dispose()

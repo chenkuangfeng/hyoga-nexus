@@ -20,7 +20,7 @@ OWNER = Principal('gov-owner', 'test')
 
 
 def test_retention_purges_old_idle_sessions_only(database, tmp_path):
-    tenant, _, _, _, _, session = create_agent_stack(database, OWNER)
+    tenant, _, _, session = create_agent_stack(database, OWNER)
     with database() as db:
         run, _ = create_run(db, OWNER, tenant.id, session.id, message='old question', idempotency_key='r1')
     stored = tmp_path / 'a' / 'file.txt'
@@ -48,7 +48,7 @@ def test_retention_purges_old_idle_sessions_only(database, tmp_path):
 
 
 def test_busy_or_recent_sessions_are_kept(database, tmp_path):
-    tenant, _, _, _, _, session = create_agent_stack(database, OWNER)
+    tenant, _, _, session = create_agent_stack(database, OWNER)
     with database() as db:
         create_run(db, OWNER, tenant.id, session.id, message='still queued', idempotency_key='q1')
     with database() as db, db.begin():

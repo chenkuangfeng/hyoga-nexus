@@ -17,7 +17,7 @@ const settings = ref<EnterpriseModelSettings | null>(null), loading = ref(false)
 let epoch = 0
 const defaultOptions = computed(() => Object.fromEntries(modelTypes.map(type => [type,
   settings.value?.providers.flatMap(provider => provider.models.filter(model => model.model_type === type)
-    .map(model => ({ value: model.version_id, label: `${provider.name} · ${modelLabel(model)}` }))) ?? [],
+    .map(model => ({ value: model.id, label: `${provider.name} · ${modelLabel(model)}` }))) ?? [],
 ])))
 function reset() {
   epoch++

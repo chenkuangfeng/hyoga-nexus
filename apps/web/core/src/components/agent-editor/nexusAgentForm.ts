@@ -157,8 +157,8 @@ export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, un
     name: agent.name,
     description: agent.description || '',
     system_prompt: agent.instructions || '',
-    model_id: agent.model_profile_version_id || '',
-    summary_model_id: String((budgets.behavior as Record<string, unknown> | undefined)?.compaction_model_profile_version_id || ''),
+    model_id: agent.model_profile_id || '',
+    summary_model_id: String((budgets.behavior as Record<string, unknown> | undefined)?.compaction_model_profile_id || ''),
     temperature: numberOr(generation.temperature, numberOr(modelOptions.temperature, DEFAULT_TEMPERATURE)),
     reasoning_effort: asEffort(generation.reasoning_effort),
     max_completion_tokens: typeof budgets.max_output_tokens === 'number' ? budgets.max_output_tokens : 0,
@@ -182,8 +182,8 @@ export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, un
         kind === 'preference' || kind === 'personal_info')
       : ['preference', 'personal_info'],
     memory_capture_enabled: memoryOf(budgets).capture_enabled === true,
-    memory_capture_model_id: typeof memoryOf(budgets).capture_model_version_id === 'string'
-      ? memoryOf(budgets).capture_model_version_id as string : '',
+    memory_capture_model_id: typeof memoryOf(budgets).capture_model_id === 'string'
+      ? memoryOf(budgets).capture_model_id as string : '',
     memory_capacity_policy: memoryOf(budgets).capacity_policy === 'evict_auto' ? 'evict_auto' : 'reject',
     tool_access: accessOf(budgets),
     tool_search_min_tokens: toolSearchThresholdOf(budgets),
@@ -278,14 +278,14 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   // Keep legacy readers from injecting all profile entries after this agent is saved.
   memory.profile = false
   memory.capture_enabled = form.memory_capture_enabled
-  memory.capture_model_version_id = form.memory_capture_model_id || null
+  memory.capture_model_id = form.memory_capture_model_id || null
   memory.capacity_policy = form.memory_capacity_policy
   if (Object.keys(memory).length) budgets.memory = memory
   else delete budgets.memory
 
   const behavior = budgets.behavior && typeof budgets.behavior === 'object' ? { ...(budgets.behavior as Record<string, unknown>) } : {}
-  if (form.summary_model_id) behavior.compaction_model_profile_version_id = form.summary_model_id
-  else delete behavior.compaction_model_profile_version_id
+  if (form.summary_model_id) behavior.compaction_model_profile_id = form.summary_model_id
+  else delete behavior.compaction_model_profile_id
   if (form.tool_access !== 'standard' || 'tool_access' in behavior) behavior.tool_access = form.tool_access
   const toolThreshold = Math.min(Math.max(0, Math.round(form.tool_search_min_tokens)), 200000)
   if (toolThreshold !== DEFAULT_TOOL_SEARCH_MIN_TOKENS || 'tool_search_min_tokens' in behavior) {
@@ -331,7 +331,7 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
     description: form.description.trim(),
     runtime_type: 'native',
     instructions: form.system_prompt,
-    model_profile_version_id: form.model_id,
+    model_profile_id: form.model_id,
     budgets,
     resource_bindings: [...kept.map((b: AgentResourceBinding) => ({ ...b })), ...skills, ...tools, ...bases],
   }

@@ -68,19 +68,19 @@ def rememberable(row: ActionApprovalRecord) -> bool:
     return row.reason == 'policy' and row.risk != 'destructive'
 
 
-def _agent_version(run) -> UUID | None:
-    value = (run.config_snapshot or {}).get('agent_version_id')
+def _agent_id(run) -> UUID | None:
+    value = (run.config_snapshot or {}).get('agent_id')
     return UUID(str(value)) if value else None
 
 
 def grant_for_call(db, run, call) -> bool:
     """True when an active session grant covers this call; records `approval.grant_used`."""
-    version = _agent_version(run)
-    if version is None:
+    agent_id = _agent_id(run)
+    if agent_id is None:
         return False
     row = db.scalar(select(ActionGrantRecord).where(
         ActionGrantRecord.scope == 'session', ActionGrantRecord.scope_id == run.session_id,
-        ActionGrantRecord.agent_version_id == version, ActionGrantRecord.tool_name == call.name,
+        ActionGrantRecord.agent_id == agent_id, ActionGrantRecord.tool_name == call.name,
         ActionGrantRecord.revoked_at.is_(None)))
     if row is None or row.risk == 'destructive':
         return False
@@ -105,7 +105,7 @@ def list_grants(db, principal, tenant_id, session_id):
             ActionGrantRecord.scope == 'session', ActionGrantRecord.scope_id == session.id,
             ActionGrantRecord.revoked_at.is_(None)).order_by(ActionGrantRecord.created_at))
         return [{'id': str(row.id), 'tool_name': row.tool_name, 'risk': row.risk,
-                 'agent_version_id': str(row.agent_version_id), 'created_at': row.created_at.isoformat()} for row in rows]
+                 'agent_id': str(row.agent_id), 'created_at': row.created_at.isoformat()} for row in rows]
 
 
 def revoke_grant(db, principal, tenant_id, session_id, grant_id):
@@ -152,14 +152,14 @@ def resolve(db, principal, tenant_id, run_id, approval_id, approve, arguments=No
         if approve and remember == 'session':
             if not rememberable(row):
                 raise ValueError('This approval cannot be remembered for the session')
-            version = _agent_version(run)
+            agent_id = _agent_id(run)
             existing = db.scalar(select(ActionGrantRecord).where(
                 ActionGrantRecord.scope == 'session', ActionGrantRecord.scope_id == run.session_id,
-                ActionGrantRecord.agent_version_id == version, ActionGrantRecord.tool_name == row.tool_name,
+                ActionGrantRecord.agent_id == agent_id, ActionGrantRecord.tool_name == row.tool_name,
                 ActionGrantRecord.revoked_at.is_(None)))
-            if version is not None and existing is None:
+            if agent_id is not None and existing is None:
                 grant = ActionGrantRecord(id=new_id(), tenant_id=tenant_id, principal_id=user.id, scope='session',
-                                          scope_id=run.session_id, agent_version_id=version, tool_name=row.tool_name,
+                                          scope_id=run.session_id, agent_id=agent_id, tool_name=row.tool_name,
                                           risk=row.risk or 'write', created_at=utc_now())
                 db.add(grant)
                 audit(db, tenant_id, user.id, 'approval.grant_created', 'action_grant', str(grant.id),

@@ -107,7 +107,7 @@ def validate_agent_budget(budgets: Mapping[str, Any]) -> None:
     if not isinstance(group, dict):
         raise ValueError('Agent memory settings must be an object')
     if set(group) - {'enabled', 'recall', 'profile', 'context_kinds', 'capture_enabled',
-                     'capture_model_version_id', 'capacity_policy'}:
+                     'capture_model_id', 'capacity_policy'}:
         raise ValueError('Unknown agent memory setting')
     if 'enabled' in group and not isinstance(group['enabled'], bool):
         raise ValueError('Agent memory enabled must be a boolean')
@@ -121,12 +121,12 @@ def validate_agent_budget(budgets: Mapping[str, Any]) -> None:
         raise ValueError('Agent memory context categories are invalid')
     if 'capture_enabled' in group and not isinstance(group['capture_enabled'], bool):
         raise ValueError('Agent memory capture enabled must be a boolean')
-    model_id = group.get('capture_model_version_id')
+    model_id = group.get('capture_model_id')
     if model_id is not None and model_id != '':
         from uuid import UUID
         try:
             UUID(str(model_id))
         except (TypeError, ValueError):
-            raise ValueError('Agent memory capture model version is invalid') from None
+            raise ValueError('Agent memory capture model is invalid') from None
     if group.get('capacity_policy', 'reject') not in ('reject', 'evict_auto'):
         raise ValueError('Agent memory capacity policy is invalid')

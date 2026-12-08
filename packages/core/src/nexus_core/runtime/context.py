@@ -79,7 +79,7 @@ class ContextBuildInput:
     principal_id: str
     session_id: str
     run_id: str
-    agent_version_id: str
+    agent_id: str
     step: int
     user_message_id: str | None
     query: str

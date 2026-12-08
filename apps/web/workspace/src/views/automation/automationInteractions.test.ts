@@ -27,7 +27,7 @@ function setup(t: TestContext, file: string, api: Record<string, unknown>, props
     '@nexus-web/core/api/assistant': { ASSISTANT_ACCESS_LEVELS: ['read_only', 'confirm', 'auto_write'] },
     '@/stores/ui': { useUIStore: () => ({ openSettings() {} }) },
     '@nexus-web/core/stores/auth': { useAuthStore: () => ({ hasRole: () => false, currentUserId: 'me', effectiveTenantId: 'tenant-1' }) },
-    '@nexus-web/core/api/nexus-agents': { listNexusAgents: async () => [{ id: 'agent-1', name: 'Helper', published_version_id: 'v1' }, { id: 'agent-2', name: 'Draft only', published_version_id: null }] },
+    '@nexus-web/core/api/nexus-agents': { listNexusAgents: async () => [{ id: 'agent-1', name: 'Helper', status: 'active' }, { id: 'agent-2', name: 'Archived only', status: 'archived' }] },
     '@/utils/automationSchedule': schedule,
     '@nexus-web/core/composables/useModalShell': { useModalShell: () => ({ markClean() {}, requestClose() {} }) },
     ...extra,
@@ -429,8 +429,8 @@ for (const file of ['./AutomationList.vue', './AutomationDetail.vue']) {
 
 test('a space admin sees everyone\'s tasks but can only pause the ones that are not theirs', async t => {
   const scopes: string[] = []
-  const mine = { ...automation, id: 'mine', owner_user_id: 'me', owner_name: 'Me', agent_name: 'Helper', agent_version: 1 }
-  const theirs = { ...automation, id: 'theirs', owner_user_id: 'other', owner_name: 'Dave', agent_name: 'Helper', agent_version: 1 }
+  const mine = { ...automation, id: 'mine', owner_user_id: 'me', owner_name: 'Me', agent_name: 'Helper' }
+  const theirs = { ...automation, id: 'theirs', owner_user_id: 'other', owner_name: 'Dave', agent_name: 'Helper' }
   const { vm, render } = setup(t, './AutomationList.vue', {
     listAutomations: async (scope: string) => { scopes.push(scope); return { data: scope === 'all' ? [mine, theirs] : [mine] } },
   }, {}, { '@nexus-web/core/stores/auth': { useAuthStore: () => ({ hasRole: () => true, currentUserId: 'me', effectiveTenantId: 'tenant-1' }) } })

@@ -41,18 +41,18 @@ def api(database):
 
 
 def _stack(database):
-    tenant, _, model_version, agent, version, session = create_agent_stack(database, OWNER)
+    tenant, profile, agent, session = create_agent_stack(database, OWNER)
     with database() as db:  # builtin tools live in the system space, which the API registers at startup
         from nexus_platform.system import ensure_system_resources
         ensure_system_resources(db)
     with database() as db:
         add_member(db, OWNER, tenant.id, MEMBER, TenantRole.CONTRIBUTOR)
-    return tenant.id, model_version, agent, version, session
+    return tenant.id, profile, agent, session
 
 
-def _draft(model_version, **extra):
+def _draft(model_profile, **extra):
     return {"name": "Editor agent", "runtime_type": "native", "instructions": "Be precise",
-            "model_profile_version_id": str(model_version.id), **extra}
+            "model_profile_id": str(model_profile.id), **extra}
 
 
 # ---- generation settings -----------------------------------------------------------------------
@@ -83,29 +83,27 @@ def test_agent_context_window_is_owned_only_by_the_model():
 
 
 def test_agent_api_rejects_invalid_generation_with_422(api, database):
-    tid, model_version, *_ = _stack(database)
+    tid, model_profile, *_ = _stack(database)
     bad = api.post(f"/api/v1/tenants/{tid}/agents",
-                   json=_draft(model_version, budgets={"generation": {"temperature": 9}}))
+                   json=_draft(model_profile, budgets={"generation": {"temperature": 9}}))
     assert bad.status_code == 422, bad.text
     good = api.post(f"/api/v1/tenants/{tid}/agents",
-                    json=_draft(model_version, budgets={"generation": {"temperature": 0.5}}))
+                    json=_draft(model_profile, budgets={"generation": {"temperature": 0.5}}))
     assert good.status_code == 201, good.text
     assert good.json()["budgets"]["generation"] == {"temperature": 0.5}
 
 
 def test_preparation_passes_agent_generation_to_model(database):
-    """The worker context carries profile options merged with the published agent's generation."""
-    from nexus_platform.agents.service import publish_agent, update_agent_draft
+    """The worker context carries profile options merged with the agent's generation."""
+    from nexus_platform.agents.service import update_agent
     from nexus_platform.runs.preparation import prepare_execution
-    tid, model_version, agent, _, _ = _stack(database)
+    tid, model_profile, agent, _ = _stack(database)
     with database() as db:
-        update_agent_draft(db, OWNER, tid, agent.id, name=agent.name, description="", runtime_type="native",
-                           instructions="x", model_profile_version_id=model_version.id,
-                           budgets={"generation": {"temperature": 1.3}}, bindings=[])
+        update_agent(db, OWNER, tid, agent.id, name=agent.name, description="", runtime_type="native",
+                     instructions="x", model_profile_id=model_profile.id,
+                     budgets={"generation": {"temperature": 1.3}}, bindings=[])
     with database() as db:
-        version = publish_agent(db, OWNER, tid, agent.id)
-    with database() as db:
-        session = create_session(db, OWNER, tid, agent_version_id=version.id)
+        session = create_session(db, OWNER, tid, agent_id=agent.id)
     with database() as db:
         create_run(db, OWNER, tid, session.id, message="hi", idempotency_key="gen-1")
     with database() as db:
@@ -147,7 +145,7 @@ def test_tool_catalog_lists_builtins_with_enablement(api, database):
 # ---- archive and copy --------------------------------------------------------------------------
 
 def test_archive_hides_agent_and_blocks_new_sessions_and_runs(api, database):
-    tid, _, agent, version, session = _stack(database)
+    tid, _, agent, session = _stack(database)
     api.as_(MEMBER)
     assert api.delete(f"/api/v1/tenants/{tid}/agents/{agent.id}").status_code in (403, 404)
     api.as_(OWNER)
@@ -158,7 +156,7 @@ def test_archive_hides_agent_and_blocks_new_sessions_and_runs(api, database):
     assert api.delete(f"/api/v1/tenants/{tid}/agents/{agent.id}").status_code == 404
     with database() as db:
         with pytest.raises(Conflict):
-            create_session(db, OWNER, tid, agent_version_id=version.id)
+            create_session(db, OWNER, tid, agent_id=agent.id)
     with database() as db:
         with pytest.raises(Conflict):
             create_run(db, OWNER, tid, session.id, message="after", idempotency_key="archived-1")
@@ -169,19 +167,19 @@ def test_archive_hides_agent_and_blocks_new_sessions_and_runs(api, database):
     assert "agent.archived" in actions
 
 
-def test_copy_creates_unpublished_draft_with_bindings(api, database):
-    tid, model_version, agent, *_ = _stack(database)
+def test_copy_creates_active_agent_with_bindings(api, database):
+    tid, model_profile, agent, *_ = _stack(database)
     assert api.post(f"/api/v1/tenants/{tid}/tools/todo/enable").status_code == 201
     binding = {"kind": "tool", "resource_id": "todo", "resource_version_id": "v1"}
     updated = api.put(f"/api/v1/tenants/{tid}/agents/{agent.id}",
-                      json=_draft(model_version, budgets={"generation": {"temperature": 0.4}},
+                      json=_draft(model_profile, budgets={"generation": {"temperature": 0.4}},
                                   resource_bindings=[binding]))
     assert updated.status_code == 200, updated.text
     copied = api.post(f"/api/v1/tenants/{tid}/agents/{agent.id}/copy", json={})
     assert copied.status_code == 201, copied.text
     body = copied.json()
     assert body["id"] != str(agent.id) and body["name"].endswith("(copy)")
-    assert body["published_version_id"] is None and body["status"] == "draft"
+    assert body["status"] == "active" and "published_version_id" not in body
     assert body["budgets"]["generation"] == {"temperature": 0.4}
     assert [row["resource_id"] for row in body["resource_bindings"]] == ["todo"]
     named = api.post(f"/api/v1/tenants/{tid}/agents/{agent.id}/copy", json={"name": "Second"})
@@ -191,7 +189,7 @@ def test_copy_creates_unpublished_draft_with_bindings(api, database):
 
 
 def test_sandbox_policy_allows_enterprise_owner_and_denies_members(api, database, tmp_path, monkeypatch):
-    tenant_id, _, _, _, _ = _stack(database)
+    tenant_id, *_ = _stack(database)
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'configs').mkdir()
     (tmp_path / 'configs' / 'nexus.toml').write_text(f'''
@@ -235,7 +233,7 @@ def test_gateway_connection_and_provider_changes_invalidate_old_acceptance(api, 
     import httpx
     from nexus_sandbox.settings import load_config
 
-    tenant_id, _, _, _, _ = _stack(database)
+    tenant_id, *_ = _stack(database)
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'configs').mkdir()
     key = tmp_path / 'gateway-key'
@@ -286,7 +284,7 @@ remote_profile = "node"
 def test_sandbox_configuration_crud_permissions_revision_and_live_catalog(api, database, tmp_path, monkeypatch, role):
     from nexus_sandbox.settings import load_config
 
-    tenant_id, _, _, _, _ = _stack(database)
+    tenant_id, *_ = _stack(database)
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'configs').mkdir()
     (tmp_path / 'configs' / 'nexus.toml').write_text(f'''
@@ -331,14 +329,14 @@ type = "local"
     assert api.delete(f'{root}/local?revision=3').status_code == 409
 
 
-def test_sandbox_configuration_preserves_published_references_and_invalidates_runtime_policy(api, database, tmp_path, monkeypatch):
+def test_sandbox_configuration_preserves_agent_references_and_invalidates_runtime_policy(api, database, tmp_path, monkeypatch):
     from nexus_platform.identity.service import resolve_user
-    from nexus_platform.persistence.models import AgentRecord, AgentVersionRecord
+    from nexus_platform.persistence.models import AgentRecord
     from nexus_sandbox.settings import load_config, save_profile_policy
-    tenant_id, _, agent, version, _ = _stack(database)
+    tenant_id, _, agent, _ = _stack(database)
     with database() as db, db.begin():
         resolve_user(db, OWNER).is_platform_admin = True
-        db.get(AgentRecord, agent.id).draft_budgets = {'behavior': {'sandbox_profile': 'docker'}}
+        db.get(AgentRecord, agent.id).budgets = {'behavior': {'sandbox_profile': 'docker'}}
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'configs').mkdir()
     (tmp_path / 'configs' / 'nexus.toml').write_text(f'''
@@ -363,11 +361,6 @@ type = "docker"
     assert changed.status_code == 200, changed.text
     settings = load_config().get('docker')
     assert settings.exec_timeout_max_seconds == 60 and settings.paused
-    assert api.delete(f'{root}/docker?revision=1').status_code == 409
-
-    with database() as db, db.begin():
-        db.get(AgentRecord, agent.id).draft_budgets = {}
-        db.get(AgentVersionRecord, version.id).budgets = {'behavior': {'sandbox_profile': 'docker'}}
     assert api.delete(f'{root}/docker?revision=1').status_code == 409
     assert api.put(f'{root}/docker/configuration', json={
         'revision': 1, 'values': {'type': 'local', 'display_name': 'Changed backend'},

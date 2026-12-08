@@ -56,10 +56,8 @@ def test_deletes_all_artifact_versions_and_workspace(database, storage):
         db.add(ActionApprovalRecord(id=new_id(), run_id=run.id, tool_call_id='call', tool_name='exec',
             arguments='{}', binding_hash='a', status='pending', created_at=utc_now()))
     with database() as db, db.begin():
-        from nexus_platform.persistence.models import AgentVersionRecord
         from nexus_platform.workspace_names import resolve_workspace_dirs
-        agent_id = db.get(AgentVersionRecord, session.agent_version_id).agent_id
-        dirs = resolve_workspace_dirs(db, tenant_id=tenant.id, agent_id=agent_id,
+        dirs = resolve_workspace_dirs(db, tenant_id=tenant.id, agent_id=session.agent_id,
                                       user_id=run.principal_id, session_id=session.id)
     user_root = storage / 'tenants' / dirs.tenant / 'agents' / dirs.agent / 'users' / dirs.user
     work = user_root / 'sessions' / dirs.session
@@ -106,13 +104,12 @@ def test_deletion_is_durable_when_file_is_in_use(database, storage, monkeypatch)
 
 
 def test_waits_for_live_execution_and_fences_expired_execution(database, storage):
-    from nexus_platform.persistence.models import AgentVersionRecord
     from nexus_platform.persistence.models.channel import AgentChannelRecord, ChannelDeliveryRecord
     principal, tenant, session, run, _ = stack(database)
     with database() as db, db.begin():
         channel_id = new_id()
         db.add(AgentChannelRecord(id=channel_id, tenant_id=tenant.id,
-            agent_id=db.get(AgentVersionRecord, session.agent_version_id).agent_id,
+            agent_id=session.agent_id,
             owner_user_id=run.principal_id, kind='wecom_bot', name='Test', status='active',
             created_at=utc_now(), updated_at=utc_now()))
         db.flush()

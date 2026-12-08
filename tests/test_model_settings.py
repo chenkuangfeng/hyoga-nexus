@@ -19,8 +19,8 @@ from nexus_core.runtime import RuntimeFault
 from nexus_platform.tenants.service import create_tenant
 from nexus_platform.identity.service import resolve_user
 from nexus_platform.persistence.models import (
-    MembershipRecord, ModelProfileVersionRecord, ModelProviderRecord, ProviderCredentialRecord,
-    AuditRecord, RunRecord, SessionRecord, AgentVersionRecord,
+    MembershipRecord, ModelProfileRecord, ModelProviderRecord, ProviderCredentialRecord,
+    AuditRecord, RunRecord, SessionRecord, AgentRecord,
 )
 from nexus_platform.models.provider_settings import StoredCredentialResolver, decrypt
 from nexus_platform.sessions.service import create_session
@@ -80,21 +80,23 @@ def add_model(client, path, provider, name='test-model'):
     return response.json()
 
 
-def test_settings_defaults_versions_and_secret_lifecycle(settings_client, database):
+def test_settings_defaults_and_secret_lifecycle(settings_client, database):
     client, path, identity, owner, member, tenant_id = settings_client
     provider = add_provider(client, path)
     model = add_model(client, path, provider)
+    assert set(model) == {'id'}
     second = add_model(client, path, provider, 'second-model')
     other = add_provider(client, path)
     assert len(client.get(path).json()['providers']) == 2
-    assert client.put(path + '/default', json={'version_id': model['version_id']}).status_code == 200
+    assert client.put(path + '/default', json={'model_profile_id': model['id']}).status_code == 200
     agent = client.post(path + '/agents', json={'name': 'My agent'}).json()
+    assert set(agent) == {'id', 'name'}
     with database() as db:
-        session = create_session(db, owner, tenant_id, agent_version_id=UUID(agent['published_version_id']))
+        session = create_session(db, owner, tenant_id, agent_id=UUID(agent['id']))
         run, _ = create_run(db, owner, tenant_id, session.id, message='Hi', idempotency_key='test')
     with database() as db:
-        version = db.get(ModelProfileVersionRecord, UUID(model['version_id']))
-        reference = CredentialRef(version.credential_reference_id, 'encrypted', 'encrypted://' + str(version.credential_reference_id), str(tenant_id))
+        profile = db.get(ModelProfileRecord, UUID(model['id']))
+        reference = CredentialRef(profile.credential_reference_id, 'encrypted', 'encrypted://' + str(profile.credential_reference_id), str(tenant_id))
         run_id, principal_id = run.id, run.principal_id
         db.get(RunRecord, run_id).status = 'running'
         db.commit()
@@ -104,49 +106,60 @@ def test_settings_defaults_versions_and_secret_lifecycle(settings_client, databa
     resolver = StoredCredentialResolver(database, None)
     assert resolver.resolve(reference, principal_id=principal_id, run_id=run_id).reveal_for_call() == 'test-private-key'
     assert 'test-private-key' not in client.get(path).text
-    assert client.put(path + '/default', json={'version_id': second['version_id']}).status_code == 200
+    assert client.put(path + '/default', json={'model_profile_id': second['id']}).status_code == 200
     updated = client.put(path + '/providers/' + provider['id'] + '/models/' + model['id'], json={'name': 'updated-model'})
     assert updated.status_code == 200
+    assert updated.json() == {'id': model['id']}
     with database() as db:
-        assert db.get(AgentVersionRecord, UUID(agent['published_version_id'])).model_profile_version_id == UUID(model['version_id'])
-        assert db.get(SessionRecord, session.id).agent_version_id == UUID(agent['published_version_id'])
+        assert db.get(AgentRecord, UUID(agent['id'])).model_profile_id == UUID(model['id'])
+        assert db.get(ModelProfileRecord, UUID(model['id'])).model_name == 'updated-model'
+        assert db.get(SessionRecord, session.id).agent_id == UUID(agent['id'])
     rotation = client.put(path + '/providers/' + provider['id'], json={'name': 'Renamed', 'base_url': 'https://model.example/v1', 'api_key': 'rotated-key'})
     assert rotation.status_code == 200, rotation.text
     assert resolver.resolve(reference, principal_id=principal_id, run_id=run_id).reveal_for_call() == 'rotated-key'
     changed = client.put(path + '/providers/' + provider['id'], json={'name': 'Renamed', 'base_url': 'https://other.example/v1', 'api_key': 'destination-key'})
     assert changed.status_code == 200, changed.text
-    assert resolver.resolve(reference, principal_id=principal_id, run_id=run_id).reveal_for_call() == 'rotated-key'
+    with pytest.raises(Exception, match='unavailable'):
+        resolver.resolve(reference, principal_id=principal_id, run_id=run_id)
+    with database() as db:
+        assert decrypt(db.get(ProviderCredentialRecord, reference.id)) == 'rotated-key'
+        updated_profile = db.get(ModelProfileRecord, UUID(model['id']))
+        new_reference = CredentialRef(
+            updated_profile.credential_reference_id, 'encrypted',
+            'encrypted://' + str(updated_profile.credential_reference_id), str(tenant_id),
+        )
+    assert resolver.resolve(new_reference, principal_id=principal_id, run_id=run_id).reveal_for_call() == 'destination-key'
     assert client.delete(path + '/providers/' + provider['id']).status_code == 200
     assert client.get(path).json()['defaults'] == {}
     with pytest.raises(Exception, match='unavailable'):
-        resolver.resolve(reference, principal_id=principal_id, run_id=run_id)
+        resolver.resolve(new_reference, principal_id=principal_id, run_id=run_id)
 
 
 def test_personal_isolation_and_tenant_admin(settings_client):
     client, path, identity, owner, member, _ = settings_client
     private = add_provider(client, path)
     model = add_model(client, path, private)
-    agent_response = client.post(path + '/agents', json={'name': 'Private', 'model_profile_version_id': model['version_id']})
+    agent_response = client.post(path + '/agents', json={'name': 'Private', 'model_profile_id': model['id']})
     assert agent_response.status_code == 201
     agent = agent_response.json()
-    assert client.put(path + '/default', json={'scope': 'tenant', 'version_id': model['version_id']}).status_code == 403
+    assert client.put(path + '/default', json={'scope': 'tenant', 'model_profile_id': model['id']}).status_code == 403
     shared = add_provider(client, path, 'tenant')
     shared_model = add_model(client, path, shared)
-    assert client.put(path + '/default', json={'scope': 'tenant', 'version_id': shared_model['version_id']}).status_code == 200
+    assert client.put(path + '/default', json={'scope': 'tenant', 'model_profile_id': shared_model['id']}).status_code == 200
     identity[0] = member
     data = client.get(path).json()
     assert [row['id'] for row in data['providers']] == [shared['id']]
     assert not data['can_manage_tenant']
     assert client.delete(path + '/providers/' + private['id']).status_code == 404
     assert client.delete(path + '/providers/' + shared['id']).status_code == 403
-    assert client.post(path + '/agents', json={'name': 'Stolen', 'model_profile_version_id': model['version_id']}).status_code == 404
+    assert client.post(path + '/agents', json={'name': 'Stolen', 'model_profile_id': model['id']}).status_code == 404
     tenant_path = path.removesuffix('/model-settings')
     assert all(item['id'] != agent['id'] for item in client.get(tenant_path + '/agents').json())
     assert client.get(tenant_path + '/agents/' + agent['id']).status_code == 404
-    assert client.post(tenant_path + '/sessions', json={'agent_version_id': agent['published_version_id']}).status_code == 404
+    assert client.post(tenant_path + '/sessions', json={'agent_id': agent['id']}).status_code == 404
     personal = add_provider(client, path)
     member_model = add_model(client, path, personal)
-    assert client.put(path + '/default', json={'version_id': member_model['version_id']}).status_code == 200
+    assert client.put(path + '/default', json={'model_profile_id': member_model['id']}).status_code == 200
     add_member_role(client, tenant_path, identity, owner)
     identity[0] = member
     created = client.post(path + '/agents', json={'name': 'Member agent'})
@@ -234,22 +247,23 @@ def test_credential_integrity_and_legacy_api_cannot_bypass_scope(settings_client
     tenant_path = path.removesuffix('/model-settings')
     body = {'name': 'bypass', 'provider': 'other', 'model_name': 'test', 'options': {}, 'credential_reference_id': credential_id}
     assert client.post(tenant_path + '/model-profiles', json=body).status_code == 422
-    assert client.put(tenant_path + '/model-profiles/' + model['id'] + '/versions', json={
+    assert client.put(tenant_path + '/model-profiles/' + model['id'], json={
         'model_name': 'bypass', 'options': {}, 'credential_reference_id': None}).status_code == 422
 
 
-def test_defaults_fallback_and_model_edit_advances_only_defaults(settings_client):
+def test_defaults_fallback_and_model_edit_keeps_default_profile(settings_client):
     client, path, identity, owner, member, _ = settings_client
     provider = add_provider(client, path, 'tenant')
     model = add_model(client, path, provider)
-    assert client.put(path + '/default', json={'scope': 'tenant', 'version_id': model['version_id']}).status_code == 200
+    assert client.put(path + '/default', json={'scope': 'tenant', 'model_profile_id': model['id']}).status_code == 200
     updated = client.put(path + '/providers/' + provider['id'] + '/models/' + model['id'], json={'name': 'next-model'}).json()
-    assert client.get(path).json()['defaults']['tenant']['chat'] == updated['version_id']
+    assert updated == {'id': model['id']}
+    assert client.get(path).json()['defaults']['tenant']['chat'] == updated['id']
     add_member_role(client, path.removesuffix('/model-settings'), identity, owner)
     identity[0] = member
     assert client.post(path + '/agents', json={'name': 'Use space default'}).status_code == 201
-    assert client.put(path + '/default', json={'version_id': updated['version_id']}).status_code == 200
-    assert client.put(path + '/default', json={'version_id': None}).status_code == 200
+    assert client.put(path + '/default', json={'model_profile_id': updated['id']}).status_code == 200
+    assert client.put(path + '/default', json={'model_profile_id': None}).status_code == 200
     assert 'personal' not in client.get(path).json()['defaults']
 
 
@@ -260,18 +274,18 @@ def test_model_update_clears_reasoning_effort_only_when_requested(settings_clien
     created = client.post(models, json={'name': 'chat-model', 'options': {'reasoning_effort': 'high'}})
     assert created.status_code == 201
     original = created.json()
+    profile_id = UUID(original['id'])
+    with database() as db:
+        assert db.get(ModelProfileRecord, profile_id).options['reasoning_effort'] == 'high'
     model = f'{models}/{original["id"]}'
     renamed = client.put(model, json={'name': 'renamed-chat'})
     assert renamed.status_code == 200
+    with database() as db:
+        assert db.get(ModelProfileRecord, profile_id).options['reasoning_effort'] == 'high'
     cleared = client.put(model, json={'name': 'renamed-chat', 'options': {'reasoning_effort': ''}})
     assert cleared.status_code == 200
     with database() as db:
-        def options(result):
-            return db.get(ModelProfileVersionRecord, UUID(result['version_id'])).options
-
-        assert options(original)['reasoning_effort'] == 'high'
-        assert options(renamed.json())['reasoning_effort'] == 'high'
-        assert 'reasoning_effort' not in options(cleared.json())
+        assert 'reasoning_effort' not in db.get(ModelProfileRecord, profile_id).options
 
 
 def test_model_type_is_validated_fixed_and_limits_defaults(settings_client):
@@ -289,13 +303,13 @@ def test_model_type_is_validated_fixed_and_limits_defaults(settings_client):
     changed = client.put(path + '/providers/' + provider['id'] + '/models/' + embed['id'], json={'name': 'embed-model', 'model_type': 'chat'})
     assert changed.status_code == 409
     # A default slot only accepts a model of its own type.
-    assert client.put(path + '/default', json={'scope': 'tenant', 'model_type': 'chat', 'version_id': embed['version_id']}).status_code == 409
-    assert client.put(path + '/default', json={'scope': 'tenant', 'model_type': 'embedding', 'version_id': embed['version_id']}).status_code == 200
-    assert client.put(path + '/default', json={'scope': 'tenant', 'model_type': 'chat', 'version_id': chat['version_id']}).status_code == 200
+    assert client.put(path + '/default', json={'scope': 'tenant', 'model_type': 'chat', 'model_profile_id': embed['id']}).status_code == 409
+    assert client.put(path + '/default', json={'scope': 'tenant', 'model_type': 'embedding', 'model_profile_id': embed['id']}).status_code == 200
+    assert client.put(path + '/default', json={'scope': 'tenant', 'model_type': 'chat', 'model_profile_id': chat['id']}).status_code == 200
     defaults = client.get(path).json()['defaults']
-    assert defaults == {'tenant': {'chat': chat['version_id'], 'embedding': embed['version_id']}}
-    assert client.put(path + '/default', json={'scope': 'tenant', 'model_type': 'embedding', 'version_id': None}).status_code == 200
-    assert client.get(path).json()['defaults'] == {'tenant': {'chat': chat['version_id']}}
+    assert defaults == {'tenant': {'chat': chat['id'], 'embedding': embed['id']}}
+    assert client.put(path + '/default', json={'scope': 'tenant', 'model_type': 'embedding', 'model_profile_id': None}).status_code == 200
+    assert client.get(path).json()['defaults'] == {'tenant': {'chat': chat['id']}}
 
 
 def test_draft_connection_test_persists_nothing_and_reports_unsupported_types(settings_client, monkeypatch):
@@ -328,7 +342,7 @@ def test_draft_connection_test_persists_nothing_and_reports_unsupported_types(se
     assert len(calls) == before_calls
 
 
-def test_enterprise_model_copy_keeps_model_id_and_provider_but_creates_a_distinct_version(settings_client, database):
+def test_enterprise_model_copy_keeps_model_id_and_provider_as_a_distinct_profile(settings_client, database):
     client, path, identity, owner, member, _ = settings_client
     admin_path = path.replace('/model-settings', '/admin/model-settings')
     shared = add_provider(client, path, scope='tenant')
@@ -340,7 +354,7 @@ def test_enterprise_model_copy_keeps_model_id_and_provider_but_creates_a_distinc
     }).json()
     personal_model = add_model(client, path, personal)
     assert client.put(path + '/default', json={
-        'scope': 'tenant', 'model_type': 'rerank', 'version_id': model['version_id'],
+        'scope': 'tenant', 'model_type': 'rerank', 'model_profile_id': model['id'],
     }).status_code == 200
     route = admin_path + source_route + '/' + model['id'] + '/copy'
     identity[0] = member
@@ -348,16 +362,20 @@ def test_enterprise_model_copy_keeps_model_id_and_provider_but_creates_a_distinc
     identity[0] = owner
     assert client.post(f'{admin_path}/providers/{personal["id"]}/models/{personal_model["id"]}/copy', json={}).status_code == 404
     results = [client.post(route, json={'suffix': '副本'}) for _ in range(2)]
-    assert all(result.status_code == 201 for result in results)
+    assert all(result.status_code == 201 and set(result.json()) == {'id'} for result in results)
     listed = client.get(admin_path).json()
-    assert listed['defaults']['tenant'] == {'rerank': model['version_id']}
+    assert listed['defaults']['tenant'] == {'rerank': model['id']}
     rows = next(provider['models'] for provider in listed['providers'] if provider['id'] == shared['id'])
     assert {row['display_name'] for row in rows} == {'Readable label', 'Readable label 副本', 'Readable label 副本 2'}
-    assert all(row['name'] == 'upstream-id' and row['version'] == 1 and row['options']['rerank_api'] == 'tei' for row in rows)
+    assert all(
+        row['name'] == 'upstream-id' and row['options']['rerank_api'] == 'tei'
+        and 'version' not in row and 'version_id' not in row
+        for row in rows
+    )
     assert len({row['id'] for row in rows}) == 3
     with database() as db:
-        versions = [db.get(ModelProfileVersionRecord, UUID(row['version_id'])) for row in rows]
-        assert len({version.credential_reference_id for version in versions}) == 1
+        profiles = [db.get(ModelProfileRecord, UUID(row['id'])) for row in rows]
+        assert len({profile.credential_reference_id for profile in profiles}) == 1
 
 
 def test_enterprise_model_and_provider_are_created_in_one_transaction(settings_client, database, monkeypatch):
@@ -373,11 +391,11 @@ def test_enterprise_model_and_provider_are_created_in_one_transaction(settings_c
     assert client.post(route, json=body).status_code == 403
     identity[0] = owner
 
-    def fail_version(*args, **kwargs):
-        raise ValueError('Model version rejected')
+    def fail_profile(*args, **kwargs):
+        raise ValueError('Model profile rejected')
 
     with monkeypatch.context() as patch:
-        patch.setattr(provider_settings, 'new_version', fail_version)
+        patch.setattr(provider_settings, '_new_profile', fail_profile)
         assert client.post(route, json=body).status_code == 422
     assert client.get(path).json()['providers'] == []
     with database() as db:
@@ -385,13 +403,15 @@ def test_enterprise_model_and_provider_are_created_in_one_transaction(settings_c
 
     created = client.post(route, json=body)
     assert created.status_code == 201
+    assert set(created.json()) == {'id'}
     assert 'first-model-secret' not in created.text
     catalog = client.get(path)
     assert 'first-model-secret' not in catalog.text
     provider, = catalog.json()['providers']
     model, = provider['models']
     assert (provider['name'], provider['scope']) == ('Gateway', 'tenant')
-    assert (model['id'], model['version_id']) == (created.json()['id'], created.json()['version_id'])
+    assert model['id'] == created.json()['id']
+    assert 'version_id' not in model and 'version' not in model
     assert (model['name'], model['display_name']) == ('model-id', 'My model')
 
 
@@ -479,22 +499,21 @@ def test_enterprise_model_connection_edit_changes_only_selected_profile(settings
     payload['provider']['api_key'] = 'replacement-key'
     response = client.put(route, json=payload)
     assert response.status_code == 200, response.text
-    assert response.json()['id'] == model['id']
+    assert response.json() == {'id': model['id']}
     assert 'replacement-key' not in response.text
     groups = client.get(admin).json()['providers']
     by_name = {group['name']: group for group in groups}
     assert [row['id'] for row in by_name['Provider']['models']] == [sibling['id']]
     assert [row['id'] for row in by_name['Replacement']['models']] == [model['id']]
     with database() as db:
-        old = db.get(ModelProfileVersionRecord, UUID(model['version_id']))
-        other = db.get(ModelProfileVersionRecord, UUID(sibling['version_id']))
-        new = db.get(ModelProfileVersionRecord, UUID(response.json()['version_id']))
-        assert old.tenant_id == new.tenant_id == tenant_id
-        assert old.options['base_url'] == 'https://model.example/v1'
-        assert new.options['base_url'] == 'https://new.example/v1'
-        assert old.credential_reference_id == other.credential_reference_id != new.credential_reference_id
-        assert decrypt(db.get(ProviderCredentialRecord, old.credential_reference_id)) == 'test-private-key'
-        assert decrypt(db.get(ProviderCredentialRecord, new.credential_reference_id)) == 'replacement-key'
+        other = db.get(ModelProfileRecord, UUID(sibling['id']))
+        updated = db.get(ModelProfileRecord, UUID(response.json()['id']))
+        assert other.tenant_id == updated.tenant_id == tenant_id
+        assert other.options['base_url'] == 'https://model.example/v1'
+        assert updated.options['base_url'] == 'https://new.example/v1'
+        assert other.credential_reference_id != updated.credential_reference_id
+        assert decrypt(db.get(ProviderCredentialRecord, other.credential_reference_id)) == 'test-private-key'
+        assert decrypt(db.get(ProviderCredentialRecord, updated.credential_reference_id)) == 'replacement-key'
 
 
 def test_enterprise_model_delete_reports_active_references(settings_client, database):
@@ -503,14 +522,14 @@ def test_enterprise_model_delete_reports_active_references(settings_client, data
     client, path, _, owner, _, tenant_id = settings_client
     provider = add_provider(client, path, scope='tenant')
     model = add_model(client, path, provider)
-    assert client.put(path + '/default', json={'scope': 'tenant', 'version_id': model['version_id']}).status_code == 200
+    assert client.put(path + '/default', json={'scope': 'tenant', 'model_profile_id': model['id']}).status_code == 200
     agent = client.post(path + '/agents', json={'name': 'Private agent'})
     assert agent.status_code == 201, agent.text
     with database() as db, db.begin():
         user = resolve_user(db, owner)
         now = utc_now()
         db.add(KnowledgeBaseRecord(id=new_id(), tenant_id=tenant_id, name='Private knowledge base', created_by=user.id,
-                                   settings={'summary_model_id': model['version_id']}, created_at=now, updated_at=now))
+                                   settings={'summary_model_id': model['id']}, created_at=now, updated_at=now))
     admin = path.replace('/model-settings', '/admin/model-settings')
     route = f'{admin}/providers/{provider["id"]}/models/{model["id"]}/configuration'
     response = client.delete(route)
@@ -598,23 +617,25 @@ def test_enterprise_media_debug_uses_saved_model_without_storing_upload(
     assert adapter.closed
 
 
-def test_enterprise_admin_context_window_is_versioned_and_not_member_editable(settings_client, database):
+def test_enterprise_admin_context_window_is_updated_in_place_and_not_member_editable(settings_client, database):
     client, path, identity, owner, member, tenant_id = settings_client
     provider = add_provider(client, path, scope='tenant')
     created = client.post(path + '/providers/' + provider['id'] + '/models', json={
         'name': 'enterprise-chat', 'options': {'protocol': 'openai_chat_completions', 'context_window_k': 10}})
     assert created.status_code == 201, created.text
     original = created.json()
+    profile_id = UUID(original['id'])
+    with database() as db:
+        assert db.get(ModelProfileRecord, profile_id).options['context_window_k'] == 10
     configuration = path.removesuffix('/model-settings') + '/admin/model-settings/providers/' + provider['id'] + '/models/' + original['id'] + '/configuration'
     body = {'name': 'enterprise-chat', 'model_type': 'chat', 'display_name': 'Enterprise chat',
             'options': {'protocol': 'openai_chat_completions', 'context_window_k': 128},
             'provider': {'name': provider['name'], 'base_url': provider['base_url'], 'scope': 'tenant'}}
     changed = client.put(configuration, json=body)
     assert changed.status_code == 200, changed.text
-    assert changed.json()['version_id'] != original['version_id']
+    assert changed.json() == {'id': original['id']}
     with database() as db:
-        assert db.get(ModelProfileVersionRecord, UUID(original['version_id'])).options['context_window_k'] == 10
-        assert db.get(ModelProfileVersionRecord, UUID(changed.json()['version_id'])).options['context_window_k'] == 128
+        assert db.get(ModelProfileRecord, profile_id).options['context_window_k'] == 128
     invalid = client.put(configuration, json={**body, 'options': {'context_window_k': 1.5}})
     assert invalid.status_code == 422
     identity[0] = member

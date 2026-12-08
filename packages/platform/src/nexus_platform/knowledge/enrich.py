@@ -166,8 +166,8 @@ async def _questions(factory, version_id: UUID, model: UUID) -> None:
         count = max(1, min(int(config.get('question_count') or 3), prompts.MAX_QUESTIONS))
         instructions = str(config.get('custom_instructions') or '')
         rows = [(c.id, c.content) for c in _chunks(db, version_id, indexed=True)][:MAX_QUESTION_CHUNKS]
-        ctx = (kb.tenant_id, kb.created_by, kb.embedding_model_version_id, kb.id,
-               bool(kb.indexing.get('vector')) and kb.embedding_model_version_id is not None,
+        ctx = (kb.tenant_id, kb.created_by, kb.embedding_model_id, kb.id,
+               bool(kb.indexing.get('vector')) and kb.embedding_model_id is not None,
                bool(kb.indexing.get('keyword')), kb.embedding_dimension)
         index = stores.vector_index_for(db, kb)
     tenant_id, owner_id, embed_model, kb_id, use_vectors, keyword, dimension = ctx

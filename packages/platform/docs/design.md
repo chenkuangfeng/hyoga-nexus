@@ -174,7 +174,7 @@ IM 五平台个人绑定与统一会话见 [IM 渠道说明](im-channels.md)。
 
 空间信息的运行配置tab是唯一的运行默认值入口。`runs/space_settings.py` 管理 `tenant_runtime_settings.defaults` 完整文档及版本，`runtime_policy.py` 校验七项值：最大回合、累计Token、回答输出、运行时长、压缩触发比例、模型超时、传输重试。旧空间配置和旧 Run 快照缺少比例时使用 80%。新空间初始化独立系统默认；owner/admin可CAS修改并写空间审计，平台身份不能绕过成员权限。API只接受defaults与expected_version，不提供平台接口、硬上限、稀疏覆写或平台继承。
 
-提交时将不可变发布JSON投影到当前配置schema，仅保留五项预算、memory/generation及当前NativePolicy字段，再注入空间超时与重试；执行准备的技能/工具策略同样读取该冻结配置，不重新构造发布JSON。已删除键不会传入构造器，不恢复旧算法。非法现行值或对象结构返回受控422，不写入部分Run。原版本、哈希和已有Run快照不修改。智能体可覆盖前五项预算，超时与重试由空间决定；可选摘要模型在智能体维护。个人偏好不保存受管运行参数，读取时另提供只读runtime_defaults用于新建表单。Run提交在事务内冻结生效budgets和runtime_space_policy_version，worker及幂等重放只消费快照。上下文窗口唯一来自模型配置；不保留智能体覆盖或旧策略版本。
+提交时将智能体当前配置投影到当前配置schema，仅保留五项预算、memory/generation及当前NativePolicy字段，再注入空间超时与重试；执行准备的技能/工具策略同样读取该冻结配置。已删除键不会传入构造器，不恢复旧算法。非法现行值或对象结构返回受控422，不写入部分Run。已有Run快照不修改。智能体可覆盖前五项预算，超时与重试由空间决定；可选摘要模型在智能体维护。个人偏好不保存受管运行参数，读取时另提供只读runtime_defaults用于新建表单。Run提交在事务内冻结生效budgets和runtime_space_policy_version，worker及幂等重放只消费快照。上下文窗口唯一来自模型配置；不保留智能体覆盖或旧策略版本。
 
 迁移c9f508172b4d删除global_runtime_settings，空间overrides列改为完整defaults，保留原空间明确设置的六项值，其余使用系统默认，绝不复制平台值。清理智能体草稿/个人JSON退休字段；已发布版本与Run快照不修改。退休值不提供恢复兼容。服务端保留固定输入范围、有限恢复和自动工具/上下文预算，均不是可编辑平台配置。
 
@@ -224,4 +224,4 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 
 ### 会话准备预热
 
-`POST /tenants/{tenant_id}/sessions/{session_id}/prepare` 刷新本人已有会话的准备缓存，`POST /tenants/{tenant_id}/agent-versions/{agent_version_id}/prepare` 预热欢迎页选择的最新发布版本。缓存有效期 10 分钟，数据库按空间、成员、智能体版本及可选会话隔离；刷新事务原子替换缓存代次。欢迎页条目可用于首个 Run，后续优先使用会话条目。缓存仅保存静态技能目录和常驻记忆及来源依赖，读时重新校验权限；按输入搜索、外部提供方调用和执行恢复使用既有流程。准备命中与耗时记录在 `context.assembled` 和首个主模型请求轨迹。部署前执行平台 Alembic 迁移 `82f61bd1c870`。
+`POST /tenants/{tenant_id}/sessions/{session_id}/prepare` 刷新本人已有会话的准备缓存，`POST /tenants/{tenant_id}/agents/{agent_id}/prepare` 预热欢迎页选择的智能体。缓存有效期 10 分钟，数据库按空间、成员、智能体及可选会话隔离；刷新事务原子替换缓存代次。欢迎页条目可用于首个 Run，后续优先使用会话条目。缓存仅保存静态技能目录和常驻记忆及来源依赖，读时重新校验权限；按输入搜索、外部提供方调用和执行恢复使用既有流程。准备命中与耗时记录在 `context.assembled` 和首个主模型请求轨迹。部署前执行平台 Alembic 迁移 `a1b2c3d4e5f7`。

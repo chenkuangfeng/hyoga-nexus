@@ -32,7 +32,7 @@ from nexus_platform.authz.audit import audit
 from nexus_platform.errors import Conflict, PlatformError
 from nexus_platform.models.provider_settings import authorize_model, context
 from nexus_platform.persistence.models import (
-    AgentVersionRecord, MemoryCaptureSettingsRecord, MemoryConsolidationStateRecord, RunRecord,
+    AgentRecord, MemoryCaptureSettingsRecord, MemoryConsolidationStateRecord, RunRecord,
 )
 
 from .repository import SqlMemoryRepository
@@ -48,7 +48,7 @@ class Merger(Protocol):
     """Model-backed merge check. Receives the cluster as `[{index, kind, title, content}]` and returns the
     raw answer (`{"merged": str, "keep": int}`, or an empty `merged` when the notes differ). No tools."""
 
-    def __call__(self, *, entries: list[dict[str, Any]], model_version_id: UUID, tenant_id: UUID,
+    def __call__(self, *, entries: list[dict[str, Any]], model_profile_id: UUID, tenant_id: UUID,
                  owner_id: UUID) -> Any: ...
 
 
@@ -60,11 +60,11 @@ def request_consolidation(db: Session, principal: Principal, tenant_id: UUID) ->
         now = utc_now()
         if not memory_state(db, tenant_id=tenant_id, owner_id=user.id).available:
             raise Conflict('memory_disabled')
-        model_version_id = _capture_model_for_owner(db, tenant_id, user.id)
-        if model_version_id is None:
+        model_profile_id = _capture_model_for_owner(db, tenant_id, user.id)
+        if model_profile_id is None:
             raise Conflict('capture_model_required')
         try:
-            authorize_model(db, tenant_id, user.id, model_version_id)
+            authorize_model(db, tenant_id, user.id, model_profile_id)
         except PlatformError:
             raise Conflict('capture_model_required') from None
         state = _state(db, tenant_id, user.id, lock=True)
@@ -97,7 +97,7 @@ def claim_due(db: Session, *, worker_id: str, now: datetime | None = None) -> _D
                        (MemoryConsolidationStateRecord.tenant_id == MemoryCaptureSettingsRecord.tenant_id)
                        & (MemoryConsolidationStateRecord.owner_user_id == MemoryCaptureSettingsRecord.owner_user_id))
             .where(MemoryCaptureSettingsRecord.enabled.is_(True),
-                   MemoryCaptureSettingsRecord.model_profile_version_id.is_not(None),
+                   MemoryCaptureSettingsRecord.model_profile_id.is_not(None),
                    or_(MemoryConsolidationStateRecord.tenant_id.is_(None),
                        (or_(MemoryConsolidationStateRecord.last_run_at.is_(None),
                             MemoryConsolidationStateRecord.last_run_at < stale)) & free))
@@ -146,13 +146,13 @@ def run_pass(factory: Callable[[], Session], due: _Due, merger: Merger, *, now: 
             plan = _plan(db, due)
         if plan is None:
             return stats
-        clusters, version_id = plan
+        clusters, model_profile_id = plan
         stats['clusters'] = len(clusters)
         for cluster in clusters:
             members = [{'index': index, 'kind': item.entry.kind, 'title': item.entry.title, 'content': item.content}
                        for index, item in enumerate(cluster.entries)]
             try:
-                raw = merger(entries=members, model_version_id=version_id, tenant_id=due.tenant_id,
+                raw = merger(entries=members, model_profile_id=model_profile_id, tenant_id=due.tenant_id,
                              owner_id=due.owner_id)
             except PlatformError:
                 break  # the model or key stopped being usable: end the pass, try again next time
@@ -234,31 +234,31 @@ def _capture_policy_for_owner(db: Session, tenant_id: UUID, owner_id: UUID, *,
     runs = db.scalars(select(RunRecord).where(
         RunRecord.tenant_id == tenant_id, RunRecord.principal_id == owner_id,
         RunRecord.status == 'completed').order_by(RunRecord.ended_at.desc()).limit(100)).all()
-    version_ids: set[UUID] = set()
+    agent_ids: set[UUID] = set()
     for run in runs:
-        raw = (run.config_snapshot or {}).get('agent_version_id')
+        raw = (run.config_snapshot or {}).get('agent_id')
         try:
             if raw:
-                version_ids.add(UUID(str(raw)))
+                agent_ids.add(UUID(str(raw)))
         except ValueError:
             continue
-    versions = (db.scalars(select(AgentVersionRecord).where(AgentVersionRecord.id.in_(version_ids))).all()
-                if version_ids else [])
-    by_id = {version.id: version for version in versions}
+    agents = (db.scalars(select(AgentRecord).where(AgentRecord.id.in_(agent_ids))).all()
+              if agent_ids else [])
+    by_id = {agent.id: agent for agent in agents}
     has_agent_policy = False
     for run in runs:
         snapshot = run.config_snapshot or {}
         try:
-            version_id = UUID(str(snapshot['agent_version_id']))
+            agent_id = UUID(str(snapshot['agent_id']))
         except (KeyError, TypeError, ValueError):
             continue
-        version = by_id.get(version_id)
-        budgets = version.budgets if version else {}
+        agent = by_id.get(agent_id)
+        budgets = agent.budgets if agent else {}
         memory = budgets.get('memory') if isinstance(budgets, dict) else None
         if not isinstance(memory, dict) or not isinstance(memory.get('capture_enabled'), bool):
             continue
         has_agent_policy = True
-        selected = memory.get('capture_model_version_id') or snapshot.get('model_profile_version_id')
+        selected = memory.get('capture_model_id') or snapshot.get('model_profile_id')
         if not memory['capture_enabled']:
             if allow_disabled and selected:
                 try:
@@ -274,7 +274,7 @@ def _capture_policy_for_owner(db: Session, tenant_id: UUID, owner_id: UUID, *,
     if has_agent_policy:
         return False, None
     settings = db.get(MemoryCaptureSettingsRecord, (tenant_id, owner_id))
-    return (bool(settings and settings.enabled), settings.model_profile_version_id if settings else None)
+    return (bool(settings and settings.enabled), settings.model_profile_id if settings else None)
 
 
 def _state(db: Session, tenant_id: UUID, owner_id: UUID, *, lock: bool = False) -> MemoryConsolidationStateRecord:

@@ -10,19 +10,19 @@ def test_capture_settings_are_off_by_default_and_enabling_needs_a_capture_model(
     client, path, identity, owner, member, tenant_id = settings_client
     root = path.removesuffix('/model-settings') + '/native'
     assert client.get(root + '/memory-capture').json() == {
-        'enabled': False, 'model_profile_version_id': None, 'capacity_policy': 'reject'}
+        'enabled': False, 'model_profile_id': None, 'capacity_policy': 'reject'}
 
     # Enabling without a model is refused.
     assert client.put(root + '/memory-capture', json={'enabled': True}).status_code == 422
 
     with database() as db:
-        _, version = create_model_profile(db, owner, tenant_id, name='capture', provider='test',
-                                          model_name='fake', options={})
-        version_id = str(version.id)
+        profile = create_model_profile(db, owner, tenant_id, name='capture', provider='test',
+                                       model_name='fake', options={})
+        model_profile_id = str(profile.id)
     response = client.put(root + '/memory-capture', json={
-        'enabled': True, 'model_profile_version_id': version_id, 'capacity_policy': 'evict_auto'})
+        'enabled': True, 'model_profile_id': model_profile_id, 'capacity_policy': 'evict_auto'})
     assert response.status_code == 200
-    assert response.json() == {'enabled': True, 'model_profile_version_id': version_id,
+    assert response.json() == {'enabled': True, 'model_profile_id': model_profile_id,
                                'capacity_policy': 'evict_auto'}
     assert client.get(root + '/memory-capture').json()['enabled'] is True
 

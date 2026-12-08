@@ -13,27 +13,26 @@ class AuthorizedMember:
 
 @dataclass(frozen=True)
 class SubmissionSession:
-    """Owner-scoped Session version and state read while holding its row lock."""
+    """Owner-scoped Session agent and state read while holding its row lock."""
     id: UUID
-    agent_version_id: UUID
+    agent_id: UUID
     status: str
 
 
 @dataclass(frozen=True)
-class PublishedAgent:
-    """Immutable AgentVersion values needed to freeze a Run's execution configuration."""
+class ActiveAgent:
+    """Agent values needed to freeze a Run's execution configuration."""
     id: UUID
-    agent_id: UUID
-    version: int
-    content_hash: str
+    tenant_id: UUID
     runtime_type: str
-    model_profile_version_id: UUID
+    model_profile_id: UUID
     budgets: dict[str, Any]
+    status: str
 
 
 @dataclass(frozen=True)
 class BoundResource:
-    """A published binding describes requested access; current grants still need checking."""
+    """A resource binding describes requested access; current grants still need checking."""
     id: UUID
     kind: str
     resource_id: str
@@ -52,9 +51,8 @@ class BoundResource:
 
 
 @dataclass(frozen=True)
-class PublishedModel:
-    """Immutable profile version identifiers; only a credential reference is retained."""
+class ActiveModel:
+    """Model profile identifiers; only a credential reference is retained."""
     id: UUID
-    profile_id: UUID
-    content_hash: str
+    tenant_id: UUID
     credential_reference_id: UUID | None

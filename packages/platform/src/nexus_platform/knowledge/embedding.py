@@ -16,7 +16,7 @@ class Embedder(Protocol):
     async def close(self) -> None: ...
 
 
-#: ``(session_factory, tenant_id, user_id, model_version_id, purpose) -> Embedder``; raises when not allowed.
+#: ``(session_factory, tenant_id, user_id, model_profile_id, purpose) -> Embedder``; raises when not allowed.
 EmbedderFactory = Callable[[Any, UUID, UUID, UUID, str], Embedder]
 _FACTORY: list[EmbedderFactory] = []
 
@@ -25,8 +25,8 @@ def set_embedder_factory(factory: EmbedderFactory | None) -> None:
     _FACTORY[:] = [factory] if factory else []
 
 
-def embedder(session_factory: Any, tenant_id: UUID, user_id: UUID, model_version_id: UUID, purpose: str) -> Embedder:
+def embedder(session_factory: Any, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str) -> Embedder:
     """An embedding client, or ``LookupError`` when no factory is installed."""
     if not _FACTORY:
         raise LookupError('no embedding client is configured')
-    return _FACTORY[0](session_factory, tenant_id, user_id, model_version_id, purpose)
+    return _FACTORY[0](session_factory, tenant_id, user_id, model_profile_id, purpose)

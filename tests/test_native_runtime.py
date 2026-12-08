@@ -14,7 +14,7 @@ from nexus_api.main import app
 from nexus_api.dependencies.platform import get_database_session, get_principal
 from nexus_core.platform import Principal, new_id, utc_now
 from nexus_core.runtime import ModelChunk, ModelMessage, ModelRequest, RuntimeFault, ToolCall, ToolDefinition, ToolDisposition, ToolResult
-from nexus_platform.agents.service import create_agent, publish_agent
+from nexus_platform.agents.service import create_agent
 from nexus_platform.errors import Conflict
 from nexus_platform.models.service import create_model_profile
 from nexus_platform.persistence.models import (AuditRecord, InputRequestRecord, MemoryDraftRecord, MessageRecord,
@@ -77,13 +77,12 @@ def stack(factory, names=(), budgets=None, shared=False):
             values['defaults']['budgets']['model_timeout_seconds'] = max(1, timeout)
             values['defaults']['behavior']['model_retries'] = 0
             space_settings.save(db, principal, tenant.id, values['defaults'], values['version'])
-        _, model = create_model_profile(db, principal, tenant.id, name='model', provider='test', model_name='fake', options={'context_window_k': window})
+        model = create_model_profile(db, principal, tenant.id, name='model', provider='test', model_name='fake', options={'context_window_k': window})
         agent = create_agent(db, principal, tenant.id, name='Native', description='', runtime_type='native',
-            instructions='Use only authorized tools.', model_profile_version_id=model.id,
+            instructions='Use only authorized tools.', model_profile_id=model.id,
             budgets=budgets or {'max_tokens': 100000}, bindings=[{'kind': 'tool', 'resource_id': name,
                 'resource_version_id': 'v1', 'source_tenant_id': str(source.id), 'config': {}} for name in names])
-        version = publish_agent(db, principal, tenant.id, agent.id)
-        session = create_session(db, principal, tenant.id, agent_version_id=version.id)
+        session = create_session(db, principal, tenant.id, agent_id=agent.id)
         run, _ = create_run(db, principal, tenant.id, session.id, message='Hello', idempotency_key='first')
     return principal, tenant, session, run, grants
 
@@ -253,7 +252,7 @@ def test_model_timeout_and_lost_worker_do_not_replay(database):
     run_once(database, 'worker', model_factory=lambda _: FakeModel([hanging]))
     assert run_row(database, run.id).error_code == 'model_timeout'
     principal = Principal('other-owner', 'test')
-    tenant, _, _, _, _, session = create_agent_stack(database, principal)
+    tenant, _, _, session = create_agent_stack(database, principal)
     with database() as db:
         recover_run, _ = create_run(db, principal, tenant.id, session.id, message='Recover', idempotency_key='recover')
         task = claim_next(db, 'lost-worker')
@@ -370,7 +369,7 @@ def test_context_compaction_preserves_tool_exchanges_and_original_messages(datab
     principal, tenant, session, run, _ = stack(database)
     other_session = None
     with database() as db:
-        other_session = create_session(db, principal, tenant.id, agent_version_id=session.agent_version_id)
+        other_session = create_session(db, principal, tenant.id, agent_id=session.agent_id)
         from nexus_platform.runs.execution import add_message
         with db.begin():
             db.add(MessageRecord(id=new_id(), session_id=other_session.id, sequence=1, role='user',

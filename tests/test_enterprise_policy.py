@@ -3,7 +3,6 @@ import pytest
 
 from nexus_core.platform import Principal
 from nexus_platform.agents import access as agent_access
-from nexus_platform.agents.service import publish_agent
 from nexus_platform.errors import Conflict, Forbidden, InvalidConfiguration, NotFound
 from nexus_platform.knowledge import access as kb_access, ownership, service
 from nexus_platform.models.provider_settings import save_provider
@@ -127,13 +126,9 @@ def test_agents_used_by_others_cannot_bind_private_bases(env):
     private = _kb(factory, OWNER, tid, 'secret', ownership='enterprise')
     with factory() as db, db.begin():
         service.update_base(db, tid, _uid_in(db, OWNER), private, {'visibility': 'private'})
-    tool = {'kind': 'tool', 'resource_id': 'search_knowledge', 'resource_version_id': 'v1', 'source_tenant_id': tid,
-            'config': {}}
-    agent_id = _agent(factory, OWNER, tid, model_id, 'Company', ownership='enterprise',
-                      bindings=[_kb_binding(tid, private)])
-    with factory() as db:
-        with pytest.raises(InvalidConfiguration, match='binding_scope_narrower|knowledge_dependency'):
-            publish_agent(db, OWNER, tid, agent_id)
+    with pytest.raises(InvalidConfiguration, match='binding_scope_narrower'):
+        _agent(factory, OWNER, tid, model_id, 'Company', ownership='enterprise',
+               bindings=[_kb_binding(tid, private)])
     # A personal agent may bind its creator's private base until someone else is given use of it.
     mine = _kb(factory, MEMBER, tid, 'notes')
     personal_agent = _agent(factory, MEMBER, tid, model_id, 'Mine', bindings=[_kb_binding(tid, mine)])
@@ -149,7 +144,6 @@ def test_agents_used_by_others_cannot_bind_private_bases(env):
         with pytest.raises(Conflict, match='kb_in_use'):
             with db.begin():
                 service.update_base(db, tid, _uid_in(db, OWNER), shared, {'visibility': 'private'})
-    assert tool['kind'] == 'tool'
 
 
 def test_external_sharing_policy_and_private_bases_block_shares(env):

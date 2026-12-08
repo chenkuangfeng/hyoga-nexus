@@ -16,7 +16,7 @@ export interface AgentResourceBinding {
   config: Record<string, unknown>
 }
 
-/** `AgentView` returned by the platform API. Admins see the draft; members see the published version. */
+/** `AgentView` returned by the platform API. */
 export interface NexusAgent {
   ownership?: 'personal' | 'enterprise'
   can_maintain?: boolean
@@ -25,25 +25,23 @@ export interface NexusAgent {
   tenant_id: string
   name: string
   description: string
-  status: 'draft' | 'published' | 'archived' | string
-  published_version_id: string | null
-  version_counter: number
+  status: 'active' | 'archived' | string
   runtime_type: string
   instructions: string
-  model_profile_version_id: string | null
+  model_profile_id: string | null
   budgets: Record<string, unknown>
   resource_bindings: AgentResourceBinding[]
   created_at: string
   updated_at: string
 }
 
-/** Body of `POST /agents` and `PUT /agents/{id}` (`AgentDraftInput`). */
+/** Body of `POST /agents` and `PUT /agents/{id}` (`AgentInput`). */
 export interface AgentDraftInput {
   name: string
   description: string
   runtime_type: 'native'
   instructions: string
-  model_profile_version_id: string
+  model_profile_id: string
   budgets: Record<string, unknown>
   resource_bindings: Array<Omit<AgentResourceBinding, 'source_tenant_id'> & { source_tenant_id?: string }>
 }
@@ -142,17 +140,12 @@ export async function updateNexusAgent(tenantId: string, agentId: string, body: 
   return put<NexusAgent>(agentPath(tenantId, agentId), body)
 }
 
-/** Publish the current draft as a new immutable version; existing sessions keep their version. */
-export async function publishNexusAgent(tenantId: string, agentId: string): Promise<{ id: string; version: number }> {
-  return post<{ id: string; version: number }>(`${agentPath(tenantId, agentId)}/publish`, {})
-}
-
 /** Archive (soft delete). Existing sessions stay readable but accept no new Runs. */
 export async function archiveNexusAgent(tenantId: string, agentId: string): Promise<void> {
   await del(agentPath(tenantId, agentId))
 }
 
-/** Copy the draft into a new unpublished agent. Shares and versions are not copied. */
+/** Copy an agent into a new active agent. Shares and grants are not copied. */
 export async function copyNexusAgent(tenantId: string, agentId: string, name?: string): Promise<NexusAgent> {
   return post<NexusAgent>(`${agentPath(tenantId, agentId)}/copy`, name ? { name } : {})
 }

@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from nexus_api.dependencies.platform import get_database_session, get_principal
 from nexus_api.http.knowledge import BaseInput, _user
 from nexus_api.http.platform import agent_view, bindings_data
-from nexus_api.schemas.platform import AgentDraftInput, AgentView
+from nexus_api.schemas.platform import AgentInput, AgentView
 from nexus_core.platform import Principal
 from nexus_platform.agents import service as agents
 from nexus_platform.agents.access import ENTERPRISE
@@ -65,13 +65,13 @@ def update_policy(tenant_id: UUID, body: PolicyInput, principal: Principal = Dep
 
 
 @router.post('/agents', response_model=AgentView, status_code=status.HTTP_201_CREATED)
-def create_enterprise_agent(tenant_id: UUID, body: AgentDraftInput, principal: Principal = Depends(get_principal),
+def create_enterprise_agent(tenant_id: UUID, body: AgentInput, principal: Principal = Depends(get_principal),
                             db: Session = Depends(get_database_session)):
     """Create an enterprise agent: maintained only by enterprise agent managers, assigned to members for use."""
     row = agents.create_agent(
         db, principal, tenant_id, name=body.name, description=body.description,
         runtime_type=body.runtime_type, instructions=body.instructions,
-        model_profile_version_id=body.model_profile_version_id, budgets=body.budgets,
+        model_profile_id=body.model_profile_id, budgets=body.budgets,
         bindings=bindings_data(body.resource_bindings, tenant_id), ownership=ENTERPRISE,
     )
     _, binding_rows = agents.get_agent(db, tenant_id, row.id)

@@ -74,7 +74,7 @@ export interface SessionView {
   id: string
   tenant_id: string
   owner_user_id: string
-  agent_version_id: string
+  agent_id: string
   runtime_type: string
   title: string
   status: string
@@ -87,9 +87,7 @@ export interface AgentView {
   name: string
   description: string
   status: string
-  /** Version id to create Sessions against; null while the agent has never been published. */
-  published_version_id: string | null
-  /** Tool bindings of the published version (or visible draft for a maintainer). */
+  /** Tool bindings of the agent. */
   resource_bindings?: Array<{ kind: string; resource_id: string }>
 }
 

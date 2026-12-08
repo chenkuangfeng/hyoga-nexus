@@ -14,7 +14,7 @@ from nexus_api.dependencies.platform import get_database_session, get_principal
 from nexus_api.main import app
 from nexus_core.platform import Principal, TenantRole, new_id, utc_now
 from nexus_platform.agents import access as agent_access
-from nexus_platform.agents.service import create_agent, publish_agent
+from nexus_platform.agents.service import create_agent
 from nexus_platform.channels import service
 from nexus_platform.errors import Forbidden, InvalidConfiguration
 from nexus_platform.models.service import create_model_profile
@@ -54,16 +54,14 @@ def env(database, deployment_config):
         with database() as db:
             add_member(db, OWNER, tid, principal, TenantRole.CONTRIBUTOR)
     with database() as db:
-        _, model = create_model_profile(db, OWNER, tid, name='M', provider='openai', model_name='m',
-                                        options={'base_url': 'https://model.example/v1'})
+        model = create_model_profile(db, OWNER, tid, name='M', provider='openai', model_name='m',
+                                     options={'base_url': 'https://model.example/v1'})
 
     def agent(principal, name, ownership):
         with database() as db:
             row = create_agent(db, principal, tid, name=name, description='', runtime_type='native', instructions='x',
-                               model_profile_version_id=model.id, budgets={'max_rounds': 2}, bindings=[],
+                               model_profile_id=model.id, budgets={'max_rounds': 2}, bindings=[],
                                ownership=ownership)
-        with database() as db:
-            publish_agent(db, principal, tid, row.id)
         return row.id
 
     company = agent(OWNER, 'Helpdesk', 'enterprise')

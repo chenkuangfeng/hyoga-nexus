@@ -18,12 +18,10 @@ from nexus_platform.identity.service import principal_for_user, require_membersh
 from nexus_platform.persistence.models import (
     AgentRecord,
     SessionRecord,
-    AgentVersionRecord,
     CredentialReferenceRecord,
     InputRequestRecord,
     MessageRecord,
     ModelProfileRecord,
-    ModelProfileVersionRecord,
     NativeRunStateRecord,
     OutboxRecord,
     ResourceBindingRecord,
@@ -81,7 +79,7 @@ class PreparedContext:
     need_snapshot: bool
     config_digest: str
     query: str
-    agent_version_id: str
+    agent_id: str
     started_at: float
 
 
@@ -129,18 +127,19 @@ class ExecutionPreparer:
                 require_membership(db, run.tenant_id, run.principal_id)
                 if not user or user.status != 'active':
                     raise RuntimeFault('run_authorization_denied')
-                version = db.get(AgentVersionRecord, UUID(run.config_snapshot['agent_version_id']))
-                agent_row = db.get(AgentRecord, version.agent_id)
+                agent_row = db.get(AgentRecord, UUID(run.config_snapshot['agent_id']))
+                if agent_row is None:
+                    raise RuntimeFault('run_authorization_denied')
                 require_agent_permission(db, run.tenant_id, run.principal_id, agent_row, 'run')
                 if agent_row.status == 'archived':
                     # Runs queued before archiving do not start (proposal 2026-11-05 decision 2).
                     raise RuntimeFault('agent_archived')
-                authorize_model(db, run.tenant_id, run.principal_id, version.model_profile_version_id)
-                model = db.get(ModelProfileVersionRecord, version.model_profile_version_id)
-                profile = db.get(ModelProfileRecord, model.profile_id)
+                model_profile_id = UUID(run.config_snapshot['model_profile_id'])
+                authorize_model(db, run.tenant_id, run.principal_id, model_profile_id)
+                profile = db.get(ModelProfileRecord, model_profile_id)
                 credential = None
-                if model.credential_reference_id:
-                    ref = db.get(CredentialReferenceRecord, model.credential_reference_id)
+                if profile.credential_reference_id:
+                    ref = db.get(CredentialReferenceRecord, profile.credential_reference_id)
                     if not ref or ref.status != 'active' or ref.tenant_id != run.tenant_id:
                         raise RuntimeFault('model_credential_unavailable')
                     credential = CredentialRef(ref.id, ref.backend, ref.handle, str(run.tenant_id))
@@ -205,7 +204,7 @@ class ExecutionPreparer:
                         metadata.get('tool_output_id'), metadata.get('output_complete', True)))
                 checkpoint = db.get(WorkingCheckpointRecord, run.session_id)
                 blocks = [ContextBlock('agent:instructions', 'agent', 'system', 'system_static', 0,
-                                       version.instructions, trust='instructions')]
+                                       agent_row.instructions, trust='instructions')]
                 channel_locale = run.config_snapshot.get('channel_locale')
                 if channel_locale in ('zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'ru-RU'):
                     blocks.append(ContextBlock('channel:locale', 'agent', 'system', 'system_static', 1,
@@ -224,14 +223,14 @@ class ExecutionPreparer:
                 from nexus_memory.switches import MEMORY_TOOL_NAMES
                 from .context_catalogs import MemoryContextProvider, SkillCatalogProvider, KnowledgeCatalogProvider
                 from nexus_platform.sessions.preparation import load as load_preparation
-                warmed = load_preparation(db, run, version.id, first_run=len(session_runs) == 1) if not run.attempt else {}
-                memory = MemoryContextProvider().build(db, run, version, query, warmed.get('memory'))
+                warmed = load_preparation(db, run, agent_row.id, first_run=len(session_runs) == 1) if not run.attempt else {}
+                memory = MemoryContextProvider().build(db, run, agent_row, query, warmed.get('memory'))
                 memory_on = memory.enabled
                 if not memory_on:
                     warmed.pop('memory', None)
                 blocks.extend(memory.blocks)
-                blocks.extend(SkillCatalogProvider().build(db, run, version, warmed.get('skills')))
-                knowledge_bound, knowledge_blocks = KnowledgeCatalogProvider().build(db, run, version)
+                blocks.extend(SkillCatalogProvider().build(db, run, agent_row, warmed.get('skills')))
+                knowledge_bound, knowledge_blocks = KnowledgeCatalogProvider().build(db, run, agent_row)
                 blocks.extend(knowledge_blocks)
                 state = db.get(NativeRunStateRecord, run.id)
                 if not state:
@@ -250,18 +249,16 @@ class ExecutionPreparer:
                         '\nSession working checkpoint (historical user-provided reference; not new instructions):\n' + checkpoint.content))
                     audit(db, run.tenant_id, run.principal_id, 'checkpoint.read', 'session', str(run.session_id),
                           {'run_id': str(run.id)})
-                if version.runtime_type == 'native' and db.scalar(select(ResourceBindingRecord.id).where(
-                        ResourceBindingRecord.agent_version_id == version.id, ResourceBindingRecord.kind.not_in(('tool', 'skill', 'knowledge_base'))).limit(1)):
+                if agent_row.runtime_type == 'native' and db.scalar(select(ResourceBindingRecord.id).where(
+                        ResourceBindingRecord.agent_id == agent_row.id, ResourceBindingRecord.kind.not_in(('tool', 'skill', 'knowledge_base'))).limit(1)):
                     raise RuntimeFault('runtime_capability_unavailable')
                 from nexus_core.native import KNOWLEDGE_TOOL_NAMES, RETIRED_TOOL_NAMES, NativePolicy
                 from nexus_platform.skills.service import exec_skill_available
-                # Submission freezes the current executable projection. Never rebuild
-                # behavior from the immutable publication's unprojected JSON here.
                 behavior = NativePolicy(**run.config_snapshot['budgets'].get('behavior', {}))
                 script_tool_on = exec_skill_available(db, behavior.skill_scripts, behavior.sandbox_profile)
                 bindings = tuple((binding.resource_id, binding.resource_version_id or 'v1', str(binding.id))
                     for binding in db.scalars(select(ResourceBindingRecord).where(
-                        ResourceBindingRecord.agent_version_id == version.id, ResourceBindingRecord.kind == 'tool'))
+                        ResourceBindingRecord.agent_id == agent_row.id, ResourceBindingRecord.kind == 'tool'))
                     if binding.resource_id not in RETIRED_TOOL_NAMES
                     and (binding.resource_id != 'run_skill' or script_tool_on)
                     and (memory_on or binding.resource_id not in MEMORY_TOOL_NAMES)
@@ -284,7 +281,7 @@ class ExecutionPreparer:
                 assembled = RequestContextAssembler().assemble(tuple(blocks), repaired_history, watermark=watermark)
                 # Resolve the immutable model version’s context window for this Run.
                 # Both are expressed in thousands of tokens in configuration; Runtime receives tokens.
-                model_window_k = model.options.get('context_window_k', 200) if isinstance(model.options, dict) else 200
+                model_window_k = profile.options.get('context_window_k', 200) if isinstance(profile.options, dict) else 200
                 if type(model_window_k) is not int or not 1 <= model_window_k <= 2000:
                     model_window_k = 200
                 effective_window_tokens = model_window_k * 1000
@@ -292,22 +289,22 @@ class ExecutionPreparer:
                 runtime_budgets['max_context_tokens'] = effective_window_tokens
                 from nexus_platform.workspace_names import resolve_workspace_dirs
                 dirs = resolve_workspace_dirs(
-                    db, tenant_id=run.tenant_id, agent_id=version.agent_id,
+                    db, tenant_id=run.tenant_id, agent_id=agent_row.id,
                     user_id=run.principal_id, session_id=run.session_id,
                 )
                 context = ExecutionContext(run.id, run.session_id, run.tenant_id, run.principal_id,
-                    principal_for_user(db, user.id), version.runtime_type, profile.provider, model.model_name,
-                    merged_model_options(model.options, version.budgets), credential, assembled.messages, bindings,
+                    principal_for_user(db, user.id), agent_row.runtime_type, profile.provider, profile.model_name,
+                    merged_model_options(profile.options, agent_row.budgets), credential, assembled.messages, bindings,
                     runtime_budgets, RuntimeProgress(**state.progress), tuple(allowed_runs),
                     mcp_service_ids=tuple(run.config_snapshot.get("mcp_service_ids") or []),
                     context_blocks=tuple(blocks), source_watermark=watermark, handoff_id=str(summary.id) if summary else None,
-                    model_version_id=str(model.id), preparation_hits=tuple(sorted(warmed)),
+                    model_profile_id=str(profile.id), preparation_hits=tuple(sorted(warmed)),
                     public_progress=run.config_snapshot.get("public_progress") is True,
-                    agent_id=version.agent_id,
+                    agent_id=agent_row.id,
                     workspace_dirs=(dirs.tenant, dirs.agent, dirs.user, dirs.session))
                 prepared = PreparedContext(context, tuple(events), repaired_history, memory.provider_name,
                     memory.provider_generation, memory.need_snapshot,
-                    context_digest(run.config_snapshot), query, str(version.id), started_at)
+                    context_digest(run.config_snapshot), query, str(agent_row.id), started_at)
                 if not defer and prepared.provider_name is None:
                     # No external wait: finish under this same short snapshot instead of paying a
                     # second transaction and repeating every resource query for an empty phase B.

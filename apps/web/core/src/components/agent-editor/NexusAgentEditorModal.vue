@@ -634,15 +634,15 @@ import { toolDisplayName, toolDisplayDescription } from '@nexus-web/core/utils/t
 import NexusSkillReviewDialog from './NexusSkillReviewDialog.vue'
 import {
   createNexusAgent, disableBuiltinResource, enableTenantTool, getAgentToolCatalog, getNativeDefaults, getNexusAgent,
-  listTenantSkills, publishNexusAgent, restoreBuiltinResource, updateNexusAgent, type AgentSandboxProfile,
+  listTenantSkills, restoreBuiltinResource, updateNexusAgent, type AgentSandboxProfile,
   type AgentToolCatalog, type AgentToolEntry, type NativeDefaults, type NexusAgent, type TenantSkill,
 } from '@nexus-web/core/api/nexus-agents'
 import { getModelSettings, type ModelSettingsView } from '@nexus-web/core/api/nexus-models'
 import { runtimeDisplayValue, runtimeStoredValue } from '@nexus-web/core/utils/runtimeBudgetUnits'
 import { vNumberInputLabel } from '@nexus-web/core/directives/numberInputLabel'
 import { getCaptureSettings, type CaptureSettings } from '@nexus-web/core/api/nexus-memory'
-import { createEnterpriseAgent, updateEnterpriseAgent, publishEnterpriseAgent, getEnterpriseAgent, listAgentKnowledgeChoices, type AgentKnowledgeChoice } from '@nexus-web/core/api/enterprise-agents'
-import { chatModelOptions, defaultChatVersion, findModelByVersion } from '@nexus-web/core/utils/nexusModelCards'
+import { createEnterpriseAgent, updateEnterpriseAgent, getEnterpriseAgent, listAgentKnowledgeChoices, type AgentKnowledgeChoice } from '@nexus-web/core/api/enterprise-agents'
+import { chatModelOptions, defaultChatModelId, findModelById } from '@nexus-web/core/utils/nexusModelCards'
 import {
   DEFAULT_MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS_LIMIT, MAX_ROUNDS_LIMIT, MAX_RUN_TOKENS_LIMIT, REASONING_EFFORTS,
   KNOWLEDGE_TOOLS, draftFromForm, formForNewAgent, formFromAgent, skillHasNewerVersion, skillToolNeeds, validateForm,
@@ -1010,7 +1010,7 @@ async function load() {
       const loaded = await (enterprise.value ? getEnterpriseAgent(tenant, id) : getNexusAgent(tenant, id))
       if (!active(current)) return
       agent.value = loaded
-      const model = loaded.model_profile_version_id ? findModelByVersion(settings, loaded.model_profile_version_id) : undefined
+      const model = loaded.model_profile_id ? findModelById(settings, loaded.model_profile_id) : undefined
       Object.assign(form, formFromAgent(loaded, model?.options || {}))
       inheritLegacyCapture(loaded, legacyCapture)
     } else {
@@ -1019,11 +1019,11 @@ async function load() {
       if (!active(current)) return
       nativeDefaults.value = defaults
       const enabled = new Set(tools.tools.filter(tool => tool.enabled_in_tenant).map(tool => tool.name))
-      Object.assign(form, formForNewAgent(nativeDefaults.value, defaultChatVersion(settings),
+      Object.assign(form, formForNewAgent(nativeDefaults.value, defaultChatModelId(settings),
         tools.default_tools.filter(name => enabled.has(name))))
       if (legacyCapture) {
         form.memory_capture_enabled = legacyCapture.enabled
-        form.memory_capture_model_id = legacyCapture.model_profile_version_id || ''
+        form.memory_capture_model_id = legacyCapture.model_profile_id || ''
         form.memory_capacity_policy = legacyCapture.capacity_policy
       }
     }
@@ -1044,7 +1044,7 @@ function inheritLegacyCapture(currentAgent: NexusAgent, legacy: CaptureSettings 
     ? budgets.memory as Record<string, unknown> : {}
   if ('capture_enabled' in memory) return
   form.memory_capture_enabled = legacy.enabled
-  form.memory_capture_model_id = legacy.model_profile_version_id || ''
+  form.memory_capture_model_id = legacy.model_profile_id || ''
   form.memory_capacity_policy = legacy.capacity_policy
 }
 
@@ -1109,15 +1109,6 @@ async function save() {
       : await (enterprise.value ? createEnterpriseAgent(tenant, body) : createNexusAgent(tenant, body))
     if (!active(current)) return
     agent.value = saved
-    try {
-      await (enterprise.value ? publishEnterpriseAgent(tenant, saved.id) : publishNexusAgent(tenant, saved.id))
-    } catch (error) {
-      if (!active(current)) return
-      MessagePlugin.error(t('nexusAgent.publishFailed', { reason: errorMessage(error) || t('nexusAgent.saveFailed') }))
-      emit('saved', saved)
-      return
-    }
-    if (!active(current)) return
     MessagePlugin.success(t('nexusAgent.saved'))
     emit('saved', saved)
     emit('close')

@@ -170,7 +170,7 @@ def test_failure_after_consumption_rolls_back_answer_inbox_and_queue(chat,monkey
 def test_real_ask_user_worker_resumes_from_wechat_and_delivers_final_reply(database,deployment_config):
     from cryptography.fernet import Fernet
     from nexus_core.runtime import ModelChunk
-    from nexus_platform.persistence.models import AgentVersionRecord, ChannelSessionBindingRecord
+    from nexus_platform.persistence.models import ChannelSessionBindingRecord
     from nexus_tools.builtins.ask_user import ask_user_tool
     from nexus_tools.registry import ToolRegistry
     from nexus_worker.__main__ import run_once
@@ -178,8 +178,7 @@ def test_real_ask_user_worker_resumes_from_wechat_and_delivers_final_reply(datab
     from test_native_runtime import stack, FakeModel, call
     deployment_config(f'[security]\ncredential_encryption_key = "{Fernet.generate_key().decode()}"\n')
     principal, tenant, session, run, _ = stack(database,['ask_user'])
-    with database() as db:
-        agent_id = db.get(AgentVersionRecord,session.agent_version_id).agent_id
+    agent_id = session.agent_id
     with database() as db:
         channel_id = UUID(service.create_channel(db,principal,tenant.id,agent_id,kind='wechat')['id'])
     with database() as db, db.begin():

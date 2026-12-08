@@ -5,7 +5,7 @@ Proposal 2026-11-04-skill-scripts, tasks 3.2, 4.2–4.4, 6.1–6.5. Uses the SQL
 import pytest
 
 from nexus_core.platform import Principal
-from nexus_platform.agents.service import create_agent, publish_agent
+from nexus_platform.agents.service import create_agent
 from nexus_platform.authz.resources import register_resource
 from nexus_platform.errors import Conflict, InvalidConfiguration, NotFound
 from nexus_platform.models.service import create_model_profile
@@ -24,12 +24,12 @@ PRINCIPAL = Principal(id='alice', issuer='test')
 def _tenant(factory):
     with factory() as db:
         tenant = create_tenant(db, PRINCIPAL, 'Skills')
-        _, model_version = create_model_profile(db, PRINCIPAL, tenant.id, name='M', provider='openai',
-                                                model_name='test', options={'base_url': 'https://model.example/v1'})
+        model_profile = create_model_profile(db, PRINCIPAL, tenant.id, name='M', provider='openai',
+                                             model_name='test', options={'base_url': 'https://model.example/v1'})
         for name in ('load_skill', 'read_skill_file', 'read_memory', 'run_skill'):
             register_resource(db, tenant_id=tenant.id, kind='tool', resource_id=name, version_id='v1')
         db.commit()
-    return tenant, model_version
+    return tenant, model_profile
 
 
 def _publish(factory, tenant, text=SKILL, files=None):
@@ -37,7 +37,7 @@ def _publish(factory, tenant, text=SKILL, files=None):
         return publish(db, PRINCIPAL, tenant.id, text, files or {})
 
 
-def _agent(factory, tenant, model_version, skills, tools=('load_skill', 'read_skill_file', 'read_memory'), budgets=None,
+def _agent(factory, tenant, model_profile, skills, tools=('load_skill', 'read_skill_file', 'read_memory'), budgets=None,
            name='Writer'):
     bindings = [{'kind': 'skill', 'resource_id': s['skill'], 'resource_version_id': s['version_id'],
                  'source_tenant_id': str(tenant.id), 'config': {}} for s in skills]
@@ -45,7 +45,7 @@ def _agent(factory, tenant, model_version, skills, tools=('load_skill', 'read_sk
                   'source_tenant_id': str(tenant.id), 'config': {}} for t in tools]
     with factory() as db:
         agent = create_agent(db, PRINCIPAL, tenant.id, name=name, description='', runtime_type='native',
-                             instructions='', model_profile_version_id=model_version.id, budgets=budgets or {},
+                             instructions='', model_profile_id=model_profile.id, budgets=budgets or {},
                              bindings=bindings)
         return agent.id
 
@@ -86,71 +86,60 @@ def test_publish_reports_static_hints_without_blocking(database):
     assert result['scan_hints'] == [{'category': 'network', 'path': 'scripts/go.py', 'line': 1}]
 
 
-def test_agent_publish_requires_skill_readers_and_declared_tools(database):
-    tenant, model_version = _tenant(database)
+def test_agent_creation_requires_skill_readers_and_declared_tools(database):
+    tenant, model_profile = _tenant(database)
     published = _publish(database, tenant)
     with database() as db:
-        agent = create_agent(db, PRINCIPAL, tenant.id, name='No readers', description='', runtime_type='native',
-                             instructions='', model_profile_version_id=model_version.id, budgets={},
-                             bindings=[{'kind': 'skill', 'resource_id': 'report-writer',
-                                        'resource_version_id': published['version_id'],
-                                        'source_tenant_id': str(tenant.id), 'config': {}}])
         with pytest.raises(InvalidConfiguration, match='skill_dependency_missing:load_skill'):
-            publish_agent(db, PRINCIPAL, tenant.id, agent.id)
-    agent_id = _agent(database, tenant, model_version, [published], tools=('load_skill', 'read_skill_file'))
-    with database() as db:
-        with pytest.raises(InvalidConfiguration, match='skill_dependency_missing:read_memory'):
-            publish_agent(db, PRINCIPAL, tenant.id, agent_id)
-
-
-def _version_for(factory, tenant, agent_id):
-    from nexus_platform.persistence.models import AgentVersionRecord
-    with factory() as db:
-        agent_version = publish_agent(db, PRINCIPAL, tenant.id, agent_id)
-        return agent_version.id
+            create_agent(db, PRINCIPAL, tenant.id, name='No readers', description='', runtime_type='native',
+                         instructions='', model_profile_id=model_profile.id, budgets={},
+                         bindings=[{'kind': 'skill', 'resource_id': 'report-writer',
+                                    'resource_version_id': published['version_id'],
+                                    'source_tenant_id': str(tenant.id), 'config': {}}])
+    with pytest.raises(InvalidConfiguration, match='skill_dependency_missing:read_memory'):
+        _agent(database, tenant, model_profile, [published], tools=('load_skill', 'read_skill_file'))
 
 
 def test_reads_are_limited_to_bound_skills_and_their_files(database):
-    tenant, model_version = _tenant(database)
+    tenant, model_profile = _tenant(database)
     published = _publish(database, tenant, files={'refs/style.md': 'Short.'})
     other = _publish(database, tenant, text=SKILL.replace('report-writer', 'unbound-skill'))
-    agent_id = _agent(database, tenant, model_version, [published])
-    agent_version_id = _version_for(database, tenant, agent_id)
+    agent_id = _agent(database, tenant, model_profile, [published])
     with database() as db:
-        body = read_for_run(db, tenant.id, agent_version_id, 'report-writer')
+        body = read_for_run(db, tenant.id, agent_id, 'report-writer')
         assert '&lt;b&gt;the report&lt;/b&gt;' in body and '<b>' not in body
         assert 'grants no permissions' in body
-        assert 'Short.' in read_for_run(db, tenant.id, agent_version_id, 'report-writer', 'refs/style.md')
+        assert 'Short.' in read_for_run(db, tenant.id, agent_id, 'report-writer', 'refs/style.md')
         with pytest.raises(NotFound):
-            read_for_run(db, tenant.id, agent_version_id, 'unbound-skill')
+            read_for_run(db, tenant.id, agent_id, 'unbound-skill')
         for escaping in ('../report-writer', 'refs/missing.md', '/etc/passwd'):
             with pytest.raises(NotFound):
-                read_for_run(db, tenant.id, agent_version_id, 'report-writer', escaping)
+                read_for_run(db, tenant.id, agent_id, 'report-writer', escaping)
 
 
 def test_revoked_skill_is_refused_at_read_time(database):
-    tenant, model_version = _tenant(database)
+    tenant, model_profile = _tenant(database)
     published = _publish(database, tenant)
-    agent_version_id = _version_for(database, tenant, _agent(database, tenant, model_version, [published]))
+    agent_id = _agent(database, tenant, model_profile, [published])
     with database() as db:
         row = db.scalar(select(PlatformResourceRecord).where(PlatformResourceRecord.kind == 'skill'))
         row.active = False
         db.commit()
     with database() as db:
         with pytest.raises(NotFound):
-            read_for_run(db, tenant.id, agent_version_id, 'report-writer')
+            read_for_run(db, tenant.id, agent_id, 'report-writer')
 
 
 def test_session_index_is_frozen_for_the_session(database):
-    tenant, model_version = _tenant(database)
+    tenant, model_profile = _tenant(database)
     first = _publish(database, tenant)
-    agent_version_id = _version_for(database, tenant, _agent(database, tenant, model_version, [first]))
+    agent_id = _agent(database, tenant, model_profile, [first])
     from nexus_platform.sessions.service import create_session
     with database() as db:
-        session = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='S')
+        session = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='S')
         session_id = session.id
     with database() as db:
-        text = session_index(db, tenant.id, session_id, agent_version_id)
+        text = session_index(db, tenant.id, session_id, agent_id)
         db.commit()
         assert text == 'report-writer | Writes weekly reports'
     with database() as db:
@@ -159,4 +148,4 @@ def test_session_index_is_frozen_for_the_session(database):
         db.get(SessionSkillSnapshotRecord, session_id).index_text = 'frozen-by-test'
         db.commit()
     with database() as db:
-        assert session_index(db, tenant.id, session_id, agent_version_id) == 'frozen-by-test'
+        assert session_index(db, tenant.id, session_id, agent_id) == 'frozen-by-test'

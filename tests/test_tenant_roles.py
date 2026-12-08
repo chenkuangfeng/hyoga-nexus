@@ -148,12 +148,11 @@ def test_roles_api_enforces_manage_permission(database):
 # ---- agent-level grants ----------------------------------------------------------------------
 
 from nexus_platform.agents import access as agent_access  # noqa: E402
-from nexus_platform.agents.service import update_agent_draft  # noqa: E402
+from nexus_platform.agents.service import update_agent  # noqa: E402
 from nexus_platform.authz.catalog import expand_agent_permissions  # noqa: E402
 from nexus_platform.errors import InvalidConfiguration as _InvalidConfiguration  # noqa: E402
 from nexus_platform.persistence.models import AgentRecord  # noqa: E402
 from nexus_platform.sessions.service import create_session  # noqa: E402
-from nexus_platform.agents.service import publish_agent  # noqa: E402
 from test_platform import create_agent_stack  # noqa: E402
 
 
@@ -172,7 +171,7 @@ def _grant_agent(factory, owner, tid, agent_id, perms, *, menus=("agents",), api
 def test_role_grants_give_use_only_and_visibility(database):
     """Roles assign use (view, run) only; maintenance comes from ownership (openspec 2026-11-11 decision 2)."""
     owner_principal = Principal(id="agent-owner", issuer="test")
-    tenant, _, _, agent, _, _ = create_agent_stack(database, owner_principal)
+    tenant, _, agent, _ = create_agent_stack(database, owner_principal)
     tid = tenant.id
     with database() as db:
         add_member(db, owner_principal, tid, MEMBER, TenantRole.CONTRIBUTOR)
@@ -198,7 +197,7 @@ def test_role_grants_give_use_only_and_visibility(database):
 
 def test_agent_without_grant_is_hidden_and_run_requires_run_permission(database):
     owner_principal = Principal(id="agent-owner-2", issuer="test")
-    tenant, _, _, agent, version, session = create_agent_stack(database, owner_principal)
+    tenant, _, agent, session = create_agent_stack(database, owner_principal)
     tid = tenant.id
     with database() as db:
         add_member(db, owner_principal, tid, MEMBER, TenantRole.CONTRIBUTOR)
@@ -210,28 +209,26 @@ def test_agent_without_grant_is_hidden_and_run_requires_run_permission(database)
     _grant_agent(database, owner_principal, tid, agent.id, ["view"])
     with database() as db:
         with pytest.raises(Forbidden):
-            create_session(db, MEMBER, tid, agent_version_id=version.id, title="blocked")
+            create_session(db, MEMBER, tid, agent_id=agent.id, title="blocked")
     _grant_agent(database, owner_principal, tid, agent.id, ["run"])
     with database() as db:
-        created = create_session(db, MEMBER, tid, agent_version_id=version.id, title="allowed")
-        assert created.agent_version_id == version.id
+        created = create_session(db, MEMBER, tid, agent_id=agent.id, title="allowed")
+        assert created.agent_id == agent.id
 
 
-def test_edit_and_publish_need_agent_permission_and_manager_cannot_over_grant(database):
+def test_edit_needs_agent_permission_and_manager_cannot_over_grant(database):
     owner_principal = Principal(id="agent-owner-3", issuer="test")
-    tenant, profile, model_version, agent, _, _ = create_agent_stack(database, owner_principal)
+    tenant, profile, agent, _ = create_agent_stack(database, owner_principal)
     tid = tenant.id
     with database() as db:
         add_member(db, owner_principal, tid, MEMBER, TenantRole.CONTRIBUTOR)
     _grant_agent(database, owner_principal, tid, agent.id, ["view"])
     with database() as db:
         with pytest.raises(Forbidden):
-            update_agent_draft(db, MEMBER, tid, agent.id, name="Hacked", description="x",
-                               runtime_type="native", instructions="x",
-                               model_profile_version_id=model_version.id, budgets={"max_rounds": 1}, bindings=[])
-    with database() as db:
-        with pytest.raises(Forbidden):
-            publish_agent(db, MEMBER, tid, agent.id)
+            update_agent(db, MEMBER, tid, agent.id, name="Hacked", description="x",
+                         runtime_type="native", instructions="x",
+                         model_profile_id=profile.id, budgets={"max_rounds": 1}, bindings=[])
+    assert "agents:publish" not in roles.FULL_ACCESS.apis
     # A member whose role may only view cannot grant run on the agent to another role.
     member = _uid(database, MEMBER)
     with database() as db:
@@ -251,13 +248,13 @@ def test_edit_and_publish_need_agent_permission_and_manager_cannot_over_grant(da
 def test_revoking_run_grant_blocks_new_runs_in_existing_session(database):
     from nexus_platform.runs.service import create_run
     owner_principal = Principal(id="run-owner", issuer="test")
-    tenant, _, _, agent, version, _ = create_agent_stack(database, owner_principal)
+    tenant, _, agent, _ = create_agent_stack(database, owner_principal)
     tid = tenant.id
     with database() as db:
         add_member(db, owner_principal, tid, MEMBER, TenantRole.CONTRIBUTOR)
     role_id = _grant_agent(database, owner_principal, tid, agent.id, ["view", "run"])
     with database() as db:
-        session = create_session(db, MEMBER, tid, agent_version_id=version.id, title="ongoing")
+        session = create_session(db, MEMBER, tid, agent_id=agent.id, title="ongoing")
         session_id = session.id
     with database() as db:
         create_run(db, MEMBER, tid, session_id, message="first", idempotency_key="before-revoke")
@@ -284,7 +281,7 @@ def test_role_assignments_listed_for_managers_only(database):
 
 def test_agent_grants_listed_for_managers(database):
     owner_principal = Principal(id="grant-list-owner", issuer="test")
-    tenant, _, _, agent, _, _ = create_agent_stack(database, owner_principal)
+    tenant, _, agent, _ = create_agent_stack(database, owner_principal)
     with database() as db:
         add_member(db, owner_principal, tenant.id, MEMBER, TenantRole.CONTRIBUTOR)
     role_id = _grant_agent(database, owner_principal, tenant.id, agent.id, ["view"])

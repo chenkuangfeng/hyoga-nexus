@@ -12,9 +12,9 @@ import type { AgentToolEntry, AgentToolGroupInfo, TenantSkill } from '../../api/
 function setup(t: Parameters<typeof fixture>[0], options: {personal?:boolean; deferred?:boolean; tools?:AgentToolEntry[]; groupInfo?:AgentToolGroupInfo[]; skills?:TenantSkill[]} = {}) {
  const f=fixture(t), calls:string[]=[], messages:string[]=[]
  const catalog={tools:options.tools||[],groups:['base','sandbox'],group_info:options.groupInfo||[],default_tools:[],can_enable_tools:true}
- let failPublish=true, finish:(value:unknown)=>void=()=>{}
- const agent={id:'a',tenant_id:'t',name:'Helper',description:'',status:'draft',runtime_type:'native',instructions:'prompt',model_profile_version_id:'m',budgets:{},resource_bindings:[],published_version_id:null,version_counter:0,created_at:'',updated_at:''}
- const settings={providers:[{id:'provider',scope:'tenant',name:'Models',models:[{id:'model',version_id:'m',name:'Chat',model_type:'chat',options:{}}]}],defaults:{tenant:{chat:'m'}},can_manage_tenant:true}
+ let finish:(value:unknown)=>void=()=>{}
+ const agent={id:'a',tenant_id:'t',name:'Helper',description:'',status:'active',runtime_type:'native',instructions:'prompt',model_profile_id:'m',budgets:{},resource_bindings:[],created_at:'',updated_at:''}
+ const settings={providers:[{id:'provider',scope:'tenant',name:'Models',models:[{id:'m',name:'Chat',model_type:'chat',options:{}}]}],defaults:{tenant:{chat:'m'}},can_manage_tenant:true}
  const write=async(kind:string)=>{calls.push(kind);if(options.deferred)return new Promise(resolve=>{finish=resolve});return {...agent}}
  const deps={
   '@nexus-web/core/utils/runtimeBudgetUnits': runtimeUnits,
@@ -25,18 +25,18 @@ function setup(t: Parameters<typeof fixture>[0], options: {personal?:boolean; de
   '@nexus-web/core/utils/clipboard':{copyWithToast:()=>{}},'@nexus-web/core/utils/reasoningEffort':reasoning,
   '@nexus-web/core/utils/toolPresentation':presentation,'@nexus-web/core/utils/nexusModelCards':models,'./nexusAgentForm':form,'./nexusToolGroups':groups,'./mySkills':skills,
   '@nexus-web/core/api/nexus-models':{getModelSettings:async()=>settings},
-  '@nexus-web/core/api/nexus-agents':{getAgentToolCatalog:async()=>catalog,getNativeDefaults:async()=>null,listTenantSkills:async()=>options.skills||[],createNexusAgent:()=>write('personal-create'),updateNexusAgent:()=>write('personal-update'),publishNexusAgent:async(tenant:string)=>{calls.push('publish:'+tenant);if(failPublish)throw new Error('publish failed')}},
-  '@nexus-web/core/api/enterprise-agents':{publishEnterpriseAgent:async(tenant:string)=>{calls.push('publish:'+tenant);if(failPublish)throw new Error('publish failed')},createEnterpriseAgent:()=>write('enterprise-create'),updateEnterpriseAgent:()=>write('enterprise-update'),listAgentKnowledgeChoices:async()=>[]},
+  '@nexus-web/core/api/nexus-agents':{getAgentToolCatalog:async()=>catalog,getNativeDefaults:async()=>null,listTenantSkills:async()=>options.skills||[],createNexusAgent:()=>write('personal-create'),updateNexusAgent:()=>write('personal-update')},
+  '@nexus-web/core/api/enterprise-agents':{createEnterpriseAgent:()=>write('enterprise-create'),updateEnterpriseAgent:()=>write('enterprise-update'),listAgentKnowledgeChoices:async()=>[]},
  }
  const mounted=f.component(new URL('./NexusAgentEditorModal.vue',import.meta.url),deps,{visible:true,tenantId:'t',agentId:null,...(options.personal?{}:{creationScope:'enterprise'})})
- return {...mounted,calls,messages,agent,finish:()=>finish(agent),publishWorks:()=>{failPublish=false}}
+ return {...mounted,calls,messages,agent,finish:()=>finish(agent)}
 }
-test('企业创建发布失败保留同一草稿；重试更新而非重复创建',async t=>{
+test('企业创建后再次保存走更新而非重复创建',async t=>{
  const s=setup(t);await flush();s.vm.form.name='Helper';s.vm.form.system_prompt='prompt'
- await s.vm.save();assert.deepEqual(s.calls,['enterprise-create','publish:t']);assert.equal(s.vm.agent.id,'a');assert.equal(s.vm.saving,false)
- s.publishWorks();await s.vm.save();assert.deepEqual(s.calls,['enterprise-create','publish:t','enterprise-update','publish:t'])
+ await s.vm.save();assert.deepEqual(s.calls,['enterprise-create']);assert.equal(s.vm.agent.id,'a');assert.equal(s.vm.saving,false)
+ await s.vm.save();assert.deepEqual(s.calls,['enterprise-create','enterprise-update'])
 })
-test('卸载后迟到的创建结果不能触发发布和成功提示',async t=>{
+test('卸载后迟到的创建结果不能触发成功提示',async t=>{
  const s=setup(t,{deferred:true});await flush();s.vm.form.name='Helper';s.vm.form.system_prompt='prompt'
  const pending=s.vm.save();assert.deepEqual(s.calls,['enterprise-create']);s.close();s.finish();await pending
  assert.deepEqual(s.calls,['enterprise-create']);assert.equal(s.messages.length,0)
@@ -44,7 +44,7 @@ test('卸载后迟到的创建结果不能触发发布和成功提示',async t=>
 test('默认个人流程继续使用个人创建接口，重复提交被拦截',async t=>{
  const s=setup(t,{personal:true,deferred:true});await flush();s.vm.form.name='Helper';s.vm.form.system_prompt='prompt'
  const pending=s.vm.save();await s.vm.save();assert.deepEqual(s.calls,['personal-create'])
- s.finish();await pending;assert.equal(s.calls[1],'publish:t')
+ s.finish();await pending;assert.deepEqual(s.calls,['personal-create'])
 })
 test('知识库候选不包含已有绑定时，修改选择仍保留不可见绑定',async t=>{
  const s=setup(t);await flush();s.vm.form.knowledge_bases=[{id:'hidden',source_tenant_id:'other'}]

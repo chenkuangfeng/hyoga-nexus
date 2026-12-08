@@ -360,7 +360,7 @@ def test_revoked_channel_stops_interim_delivery_and_typing(env):
 def test_wechat_receives_interim_and_final_from_real_native_orchestrator_events(database, deployment_config):
     from cryptography.fernet import Fernet
     from nexus_core.runtime import ModelChunk, ToolDefinition, ToolResult
-    from nexus_platform.persistence.models import AgentVersionRecord, ChannelSessionBindingRecord
+    from nexus_platform.persistence.models import ChannelSessionBindingRecord
     from nexus_tools.registry import RegisteredTool, ToolRegistry
     from nexus_worker.__main__ import run_once
     from test_native_runtime import FakeModel, call, stack
@@ -370,8 +370,7 @@ def test_wechat_receives_interim_and_final_from_real_native_orchestrator_events(
     deployment_config(f'[security]\ncredential_encryption_key = "{Fernet.generate_key().decode()}"\n')
     principal, tenant, session, run, _ = stack(database, ['echo'])
 
-    with database() as db:
-        agent_id = db.get(AgentVersionRecord, session.agent_version_id).agent_id
+    agent_id = session.agent_id
     with database() as db:
         cid = UUID(service.create_channel(db, principal, tenant.id, agent_id, kind='wechat')['id'])
     _activate_wechat(database, cid, 'wx-owner')

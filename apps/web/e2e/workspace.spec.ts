@@ -84,7 +84,7 @@ test('欢迎页后台预热时仍会即时回显首条消息', async ({ page, ap
   await api.signIn()
   bootWorkspace(api)
   const root = '/api/v1/tenants/a'
-  const session = { id: 's1', agent_version_id: 'av1', title: '你好' }
+  const session = { id: 's1', agent_id: 'agent', title: '你好' }
   const timestamp = '2026-12-06T00:00:00Z'
   const run = { id: 'r1', tenant_id: 'a', session_id: 's1', principal_id: 'u', status: 'queued',
     attempt: 0, error_code: null, error_message: null, created_at: timestamp, started_at: null,
@@ -96,8 +96,8 @@ test('欢迎页后台预热时仍会即时回显首条消息', async ({ page, ap
   api.handle(async request => {
     const path = new URL(request.url()).pathname
     const method = request.method()
-    if (path === `${root}/agents`) return { body: [{ id: 'agent', name: 'Agent', status: 'published', published_version_id: 'av1' }] }
-    if (method === 'POST' && path === `${root}/agent-versions/av1/prepare`) {
+    if (path === `${root}/agents`) return { body: [{ id: 'agent', name: 'Agent', status: 'active' }] }
+    if (method === 'POST' && path === `${root}/agents/agent/prepare`) {
       await warming
       return { status: 204, body: null }
     }
@@ -112,7 +112,7 @@ test('欢迎页后台预热时仍会即时回显首条消息', async ({ page, ap
   await page.route(`**${root}/runs/r1/events`, route => route.fulfill({ contentType: 'text/event-stream', body: '' }))
   try {
     await page.goto('/platform/creatChat')
-    await expect.poll(() => api.requests.includes(`POST ${root}/agent-versions/av1/prepare`), { timeout: 60_000 }).toBe(true)
+    await expect.poll(() => api.requests.includes(`POST ${root}/agents/agent/prepare`), { timeout: 60_000 }).toBe(true)
     const composer = page.getByTestId('chat-composer').locator('textarea')
     await composer.fill('你好')
     await composer.press('Enter')
@@ -148,7 +148,7 @@ test('运行中补充消息进入对话并显示原 Run 的模型确认', async 
   const progress = '已获取部署清单。'.repeat(24) + '\n正在核对上海环境的服务状态。'
   api.handle(request => {
     const path = new URL(request.url()).pathname
-    if (path === `${root}/sessions`) return { body: [{ id: 's1', agent_version_id: 'av1', title: '检查部署' }] }
+    if (path === `${root}/sessions`) return { body: [{ id: 's1', agent_id: 'agent', title: '检查部署' }] }
     if (path === `${root}/sessions/s1/messages`) return { body: {
       messages: [
         { id: 'm1', run_id: run.id, sequence: 1, role: 'user', content: '检查部署', created_at: timestamp },
@@ -415,9 +415,9 @@ test('会话通过顶部标签查看对话、轨迹和产物，产物加载失�
   let fail = true
   api.handle(request => {
     const url = new URL(request.url()), path = url.pathname
-    if (path === '/api/v1/tenants/a/agents') return { body: [{ id: 'agent', name: 'Agent', description: '', status: 'published',
-      published_version_id: 'av1', resource_bindings: [] }] }
-    if (path === '/api/v1/tenants/a/sessions') return { body: ['s1', 's2'].map(id => ({ id, agent_version_id: 'av1', title: id })) }
+    if (path === '/api/v1/tenants/a/agents') return { body: [{ id: 'agent', name: 'Agent', description: '', status: 'active',
+      resource_bindings: [] }] }
+    if (path === '/api/v1/tenants/a/sessions') return { body: ['s1', 's2'].map(id => ({ id, agent_id: 'agent', title: id })) }
     if (/\/sessions\/s[12]\/messages$/.test(path)) return { body: { messages: [], latest_run: null, blocked: null } }
     if (/\/native\/sessions\/s[12]\/tool-grants$/.test(path)) return { body: [] }
     if (path === '/api/v1/tenants/a/artifacts') {
@@ -458,12 +458,12 @@ test('会话页顶部只显示左对齐的对话、轨迹和产物标签', async
     started_at: '2026-11-27T00:00:00Z', ended_at: '2026-11-27T00:00:01Z', queue_position: null, attention_required: false }
   api.handle(request => {
     const url = new URL(request.url()), path = url.pathname
-    if (path === '/api/v1/tenants/a/agents') return { body: [{ id: 'agent', name: 'Agent', description: '', status: 'published',
-      published_version_id: 'av1', resource_bindings: [] }] }
-    if (path === '/api/v1/tenants/a/sessions') return { body: [{ id: 's1', agent_version_id: 'av1', title: '部署流程' }] }
+    if (path === '/api/v1/tenants/a/agents') return { body: [{ id: 'agent', name: 'Agent', description: '', status: 'active',
+      resource_bindings: [] }] }
+    if (path === '/api/v1/tenants/a/sessions') return { body: [{ id: 's1', agent_id: 'agent', title: '部署流程' }] }
     if (path === '/api/v1/tenants/a/sessions/s1/messages') return { body: { messages, latest_run: completedRun, blocked: null } }
     if (path === '/api/v1/tenants/a/native/sessions/s1/tool-grants') return { body: [] }
-    if (path === '/api/v1/tenants/a/sessions') return { body: [{ id: 's1', agent_version_id: 'av1', title: '部署流程' }] }
+    if (path === '/api/v1/tenants/a/sessions') return { body: [{ id: 's1', agent_id: 'agent', title: '部署流程' }] }
     if (path === '/api/v1/tenants/a/runs/r1/trajectory') return { body: [
       { id: 'tr1', run_id: 'r1', sequence: 1, turn: 1, attempt: 1, purpose: 'assistant', status: 'completed',
         input_estimate_tokens: 128, run_total_tokens: 160, request_snapshot: { messages: [
@@ -642,8 +642,8 @@ for (const item of [
     api.handle(request => {
       const path = new URL(request.url()).pathname
       if (path === '/api/v1/tenants/a/agents') return { body: [{ id: 'agent', name: 'Agent', description: '',
-        status: 'published', published_version_id: 'av1', resource_bindings: [] }] }
-      if (path === '/api/v1/tenants/a/sessions') return { body: [{ id: 's1', agent_version_id: 'av1', title: '失败原因测试' }] }
+        status: 'active', resource_bindings: [] }] }
+      if (path === '/api/v1/tenants/a/sessions') return { body: [{ id: 's1', agent_id: 'agent', title: '失败原因测试' }] }
       if (path === '/api/v1/tenants/a/sessions/s1/messages') return { body: { messages: [
         { id: 'm1', run_id: 'r1', sequence: 1, role: 'user', content: '检查运行结果', created_at: failure.created_at },
         { id: 'm2', run_id: 'r1', sequence: 2, role: 'assistant', content: '正在处理', created_at: failure.created_at },
@@ -726,8 +726,8 @@ for (const mode of ['new', 'off']) test(`工具过程遵循个人设置（${mode
       tenant: { id: 'a', name: 'Acme' },
       memberships: [{ tenant_id: 'a', tenant_name: 'Acme', role: 'owner', entries: ['workspace', 'enterprise'] }],
     } } }
-    if (path === '/api/v1/tenants/a/agents') return { body: [{ id: 'agent', name: 'Agent', status: 'published', published_version_id: 'av1', resource_bindings: [] }] }
-    if (path === '/api/v1/tenants/a/sessions') return { body: ['s1', 's2'].map(id => ({ id, agent_version_id: 'av1', title: id })) }
+    if (path === '/api/v1/tenants/a/agents') return { body: [{ id: 'agent', name: 'Agent', status: 'active', resource_bindings: [] }] }
+    if (path === '/api/v1/tenants/a/sessions') return { body: ['s1', 's2'].map(id => ({ id, agent_id: 'agent', title: id })) }
     if (/\/sessions\/s[12]\/messages$/.test(path)) return { body: { messages: [
       { id: 'm1', run_id: 'r1', sequence: 1, role: 'user', content: '检查文件', created_at: '2026-12-06T00:00:00Z' },
       { id: 'm2', run_id: 'r1', sequence: 2, role: 'assistant', content: '检查完成', created_at: '2026-12-06T00:00:01Z' },

@@ -114,7 +114,7 @@ class SessionSkillSnapshotRecord(Base):
 
     session_id: Mapped[UUID] = mapped_column(ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
-    agent_version_id: Mapped[UUID] = mapped_column(ForeignKey("agent_versions.id", ondelete="CASCADE"), nullable=False)
+    agent_id: Mapped[UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), nullable=False)
     index_text: Mapped[str] = mapped_column(Text, nullable=False)
     context_schema_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default='0')
     #: NULL identifies legacy snapshots that must be rebuilt before model injection.

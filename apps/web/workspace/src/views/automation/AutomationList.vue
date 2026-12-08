@@ -67,7 +67,7 @@
           </div>
           <p class="automation-card__schedule">{{ describeTrigger(item.trigger, t, locale) }}</p>
           <p v-if="item.agent_name" class="automation-card__meta-line">
-            {{ t('automation.nexus.agentLine', { name: item.agent_name, version: item.agent_version ?? '-' }) }}
+            {{ t('automation.nexus.agentLine', { name: item.agent_name }) }}
             <template v-if="!isMine(item) && item.owner_name"> · {{ t('automation.nexus.ownerBy', { name: item.owner_name }) }}</template>
           </p>
           <p v-if="!item.enabled && item.paused_reason" class="automation-card__paused" :title="item.paused_reason">

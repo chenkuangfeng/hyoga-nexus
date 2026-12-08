@@ -25,7 +25,7 @@ from nexus_platform.authz.audit import audit
 from nexus_platform.authz.permissions import require_api_permission
 from nexus_platform.errors import InvalidConfiguration, NotFound, PlatformError
 from nexus_platform.identity.service import require_membership, require_tenant, resolve_user
-from nexus_platform.persistence.models import (AgentVersionRecord, OrgUnitRecord, RunEventRecord, RunRecord,
+from nexus_platform.persistence.models import (AgentRecord, OrgUnitRecord, RunEventRecord, RunRecord,
                                                SessionRecord, UsageLedgerRecord, UsageLimitRecord,
                                                UsageRecordedRunRecord, UserOrgUnitRecord)
 
@@ -64,18 +64,20 @@ def record_run_usage(db: Session, run_id: UUID) -> bool:
         return False
     totals = run_usage(db, run_id)
     session = db.get(SessionRecord, run.session_id)
-    version = db.get(AgentVersionRecord, session.agent_version_id) if session else None
-    agent_id = version.agent_id if version else None
-    model_id = version.model_profile_version_id if version else None
+    snapshot = run.config_snapshot or {}
+    agent_id = UUID(snapshot['agent_id']) if snapshot.get('agent_id') else (session.agent_id if session else None)
+    agent = db.get(AgentRecord, agent_id) if agent_id else None
+    model_id = (UUID(snapshot['model_profile_id']) if snapshot.get('model_profile_id')
+                else (agent.model_profile_id if agent else None))
     day = (run.created_at.date() if isinstance(run.created_at, datetime) else utc_now().date())
     row = db.scalar(select(UsageLedgerRecord).where(
         UsageLedgerRecord.tenant_id == run.tenant_id, UsageLedgerRecord.day == day,
         UsageLedgerRecord.user_id == run.principal_id,
         UsageLedgerRecord.agent_id.is_(None) if agent_id is None else UsageLedgerRecord.agent_id == agent_id,
-        UsageLedgerRecord.model_version_id.is_(None) if model_id is None else UsageLedgerRecord.model_version_id == model_id))
+        UsageLedgerRecord.model_profile_id.is_(None) if model_id is None else UsageLedgerRecord.model_profile_id == model_id))
     if row is None:
         row = UsageLedgerRecord(id=new_id(), tenant_id=run.tenant_id, day=day, user_id=run.principal_id,
-                                agent_id=agent_id, model_version_id=model_id, runs=0, input_tokens=0,
+                                agent_id=agent_id, model_profile_id=model_id, runs=0, input_tokens=0,
                                 output_tokens=0, cache_read_tokens=0, cache_creation_tokens=0)
         db.add(row)
     row.runs += 1
@@ -202,7 +204,7 @@ def set_limit(db: Session, principal: Principal, tenant_id: UUID, *, scope_kind:
 # ---------------------------------------------------------------------------------------------- reports
 
 GROUPS = {'user': UsageLedgerRecord.user_id, 'agent': UsageLedgerRecord.agent_id,
-          'model': UsageLedgerRecord.model_version_id, 'day': UsageLedgerRecord.day}
+          'model': UsageLedgerRecord.model_profile_id, 'day': UsageLedgerRecord.day}
 
 
 def report(db: Session, principal: Principal, tenant_id: UUID, *, group_by: str, start: date | None = None,

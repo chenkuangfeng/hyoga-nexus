@@ -10,7 +10,7 @@ export interface SpaceMemorySettings {
   enabled: boolean
   write_mode: WriteMode
   extract_instructions: string
-  embedding_model_version_id: string | null
+  embedding_model_id: string | null
   interest_threshold: number
   memory_provider: string | null
   can_edit: boolean
@@ -25,7 +25,7 @@ export interface MemoryPreferences {
 
 export interface CaptureSettings {
   enabled: boolean
-  model_profile_version_id: string | null
+  model_profile_id: string | null
   capacity_policy: 'reject' | 'evict_auto'
 }
 

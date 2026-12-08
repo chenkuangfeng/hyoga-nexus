@@ -45,7 +45,7 @@
             <h3>{{ t('automation.detail.task') }}</h3>
             <div class="automation-detail__execution">
               <span v-if="automation.agent_name">
-                {{ t('automation.nexus.agentLine', { name: automation.agent_name, version: automation.agent_version ?? '-' }) }}
+                {{ t('automation.nexus.agentLine', { name: automation.agent_name }) }}
               </span>
               <span v-if="automation.owner_name">{{ t('automation.nexus.ownerBy', { name: automation.owner_name }) }}</span>
             </div>

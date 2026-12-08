@@ -15,17 +15,17 @@ from nexus_platform.agents.access import require_agent_permission
 from nexus_platform.errors import NotFound
 from nexus_platform.identity.service import require_membership, require_tenant, resolve_user
 from nexus_platform.models.provider_settings import authorize_model
-from nexus_platform.persistence.models import AgentRecord, AgentVersionRecord, ConversationPreparationRecord, RunRecord, SessionRecord
+from nexus_platform.persistence.models import AgentRecord, ConversationPreparationRecord, RunRecord, SessionRecord
 
 TTL = timedelta(minutes=10)
 
 
-def _key(tenant: UUID, user: UUID, version: UUID, session: UUID | None) -> str:
-    return sha256(f'{tenant}:{user}:{version}:{session}'.encode()).hexdigest()
+def _key(tenant: UUID, user: UUID, agent_id: UUID, session: UUID | None) -> str:
+    return sha256(f'{tenant}:{user}:{agent_id}:{session}'.encode()).hexdigest()
 
 
 def refresh(db: Session, principal: Principal, tenant_id: UUID, *, session_id: UUID | None = None,
-            agent_version_id: UUID | None = None) -> None:
+            agent_id: UUID | None = None) -> None:
     """Build and publish the latest authorized static preparation in one transaction.
 
     Existing runs and their snapshots are untouched. The old warm data remains readable until
@@ -44,24 +44,23 @@ def refresh(db: Session, principal: Principal, tenant_id: UUID, *, session_id: U
             session = db.get(SessionRecord, session_id)
             if not session or session.tenant_id != tenant_id or session.owner_user_id != user.id or session.status != 'active':
                 raise NotFound('Session not found')
-            agent_version_id = session.agent_version_id
-        version = db.get(AgentVersionRecord, agent_version_id)
-        if not version or version.tenant_id != tenant_id:
-            raise NotFound('Agent version not found')
-        agent = db.get(AgentRecord, version.agent_id)
+            agent_id = session.agent_id
+        agent = db.get(AgentRecord, agent_id) if agent_id is not None else None
+        if not agent or agent.tenant_id != tenant_id or agent.status == 'archived':
+            raise NotFound('Agent not found')
         require_agent_permission(db, tenant_id, user.id, agent, 'run')
-        if agent.status == 'archived' or (session_id is None and agent.published_version_id != version.id):
-            raise NotFound('Agent version not found')
-        if version.runtime_type != 'native':
+        if agent.runtime_type != 'native':
             return
-        authorize_model(db, tenant_id, user.id, version.model_profile_version_id)
+        if agent.model_profile_id is None:
+            raise NotFound('Model unavailable')
+        authorize_model(db, tenant_id, user.id, agent.model_profile_id)
 
         payload = {}
-        if memory_state(db, tenant_id=tenant_id, owner_id=user.id, agent_budgets=version.budgets).available:
-            text, entries, dependencies = build_resident_memory(db, tenant_id, user.id, version, record_usage=False)
+        if memory_state(db, tenant_id=tenant_id, owner_id=user.id, agent_budgets=agent.budgets).available:
+            text, entries, dependencies = build_resident_memory(db, tenant_id, user.id, agent, record_usage=False)
             payload['memory'] = {'text': text, 'entries': entries, 'dependencies': [asdict(d) for d in dependencies]}
-        if has_skill_catalog(db, version.id):
-            text, dependencies = build_skill_index(db, tenant_id, version.id, user.id)
+        if has_skill_catalog(db, agent.id):
+            text, dependencies = build_skill_index(db, tenant_id, agent.id, user.id)
             payload['skills'] = {'text': text, 'dependencies': dependencies}
 
         table = ConversationPreparationRecord.__table__
@@ -72,21 +71,21 @@ def refresh(db: Session, principal: Principal, tenant_id: UUID, *, session_id: U
             from sqlalchemy.dialects.sqlite import insert
         db.execute(delete(table).where(table.c.expires_at <= started))
         values = dict(prepared_at=started, expires_at=started + TTL, payload=payload)
-        query = insert(table).values(key=_key(tenant_id, user.id, version.id, session_id),
-                                     tenant_id=tenant_id, user_id=user.id, agent_version_id=version.id,
+        query = insert(table).values(key=_key(tenant_id, user.id, agent.id, session_id),
+                                     tenant_id=tenant_id, user_id=user.id, agent_id=agent.id,
                                      session_id=session_id, **values)
         db.execute(query.on_conflict_do_update(index_elements=[table.c.key], set_=values,
                                                where=table.c.prepared_at <= started))
 
 
-def load(db: Session, run: RunRecord, agent_version_id: UUID, *, first_run: bool) -> dict:
+def load(db: Session, run: RunRecord, agent_id: UUID, *, first_run: bool) -> dict:
     """Return only fresh components whose current sources still authorize the real Run."""
     from sqlalchemy import select
     from nexus_platform.runs.context_access import sources_allowed
 
-    keys = [_key(run.tenant_id, run.principal_id, agent_version_id, run.session_id)]
+    keys = [_key(run.tenant_id, run.principal_id, agent_id, run.session_id)]
     if first_run:
-        keys.append(_key(run.tenant_id, run.principal_id, agent_version_id, None))
+        keys.append(_key(run.tenant_id, run.principal_id, agent_id, None))
     records = {row.key: row for row in db.scalars(select(ConversationPreparationRecord).where(
         ConversationPreparationRecord.key.in_(keys), ConversationPreparationRecord.expires_at > utc_now()))}
     for key in keys:

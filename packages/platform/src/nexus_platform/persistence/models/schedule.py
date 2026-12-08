@@ -1,6 +1,6 @@
 """Scheduled agent runs (openspec 2026-11-07-tool-expansion, section 8.2).
 
-One job pins one agent version and owns one session; every fire adds a message and a Run to that session, so the
+One job pins one agent and owns one session; every fire adds a message and a Run to that session, so the
 conversation history of a job reads as one thread and a Run can be recognised as unattended by its session.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ class CronJobRecord(Base):
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey('tenants.id', ondelete='CASCADE'), nullable=False)
     owner_user_id: Mapped[UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
-    agent_version_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    agent_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     session_id: Mapped[UUID] = mapped_column(ForeignKey('sessions.id', ondelete='CASCADE'), nullable=False)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     prompt: Mapped[str] = mapped_column(Text, nullable=False)

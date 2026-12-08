@@ -172,11 +172,11 @@ def test_admin_and_agent_apps_land_on_their_pages(env):
     from nexus_platform.models.service import create_model_profile
     client, factory, tid, fake, _ = env
     with factory() as db:
-        _, model = create_model_profile(db, OWNER, tid, name='M', provider='openai', model_name='m',
-                                        options={'base_url': 'https://model.example/v1'})
+        model = create_model_profile(db, OWNER, tid, name='M', provider='openai', model_name='m',
+                                     options={'base_url': 'https://model.example/v1'})
     with factory() as db:
         agent = create_agent(db, OWNER, tid, name='Helpdesk', description='', runtime_type='native', instructions='x',
-                             model_profile_version_id=model.id, budgets={'max_rounds': 2}, bindings=[],
+                             model_profile_id=model.id, budgets={'max_rounds': 2}, bindings=[],
                              ownership='enterprise')
     _configure(client, tid, purpose='admin', agentid='2000001', qr=False)
     created = client.post(f'/api/v1/tenants/{tid}/admin/wecom/apps', json={

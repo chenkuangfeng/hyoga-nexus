@@ -15,15 +15,15 @@ SYSTEM = 'You describe and answer questions about images accurately. Say so when
 class VisionAnalyzer:
     """One analysis per call; the client is created and closed around it."""
 
-    def __init__(self, factory, tenant_id: UUID, user_id: UUID, version_id: str, *, client_factory=None):
-        self.factory, self.tenant_id, self.user_id, self.version_id = factory, tenant_id, user_id, UUID(version_id)
+    def __init__(self, factory, tenant_id: UUID, user_id: UUID, model_profile_id: str, *, client_factory=None):
+        self.factory, self.tenant_id, self.user_id, self.model_profile_id = factory, tenant_id, user_id, UUID(model_profile_id)
         self._client_factory = client_factory
 
     def _client(self):
         if self._client_factory is not None:
-            return self._client_factory(self.factory, self.tenant_id, self.user_id, self.version_id, 'chat.vision')
+            return self._client_factory(self.factory, self.tenant_id, self.user_id, self.model_profile_id, 'chat.vision')
         from .knowledge_index import knowledge_vision
-        return knowledge_vision(self.factory, self.tenant_id, self.user_id, self.version_id, 'chat.vision')
+        return knowledge_vision(self.factory, self.tenant_id, self.user_id, self.model_profile_id, 'chat.vision')
 
     async def analyze(self, image: bytes, mime: str, question: str) -> str:
         try:

@@ -13,8 +13,8 @@ from nexus_api.dependencies.platform import get_database_session, get_principal
 from nexus_api.main import app
 from nexus_core.platform import Principal, TenantRole
 from nexus_platform.agents import access as agent_access
-from nexus_platform.agents.service import (archive_agent, convert_agent_to_enterprise, create_agent, publish_agent,
-                                           update_agent_draft)
+from nexus_platform.agents.service import (archive_agent, convert_agent_to_enterprise, create_agent, update_agent)
+from nexus_platform.authz.resources import register_resource
 from nexus_platform.errors import Conflict, Forbidden, InvalidConfiguration, NotFound
 from nexus_platform.knowledge import ownership, service
 from nexus_platform.models.service import create_model_profile
@@ -50,24 +50,36 @@ def env(database, deployment_config, tmp_path):
         with database() as db:
             roles.assign_role(db, OWNER, tid, _uid(database, principal), writer.id)
     with database() as db:
-        _, model_version = create_model_profile(
+        model_profile = create_model_profile(
             db, OWNER, tid, name='Model', provider='openai', model_name='test-model',
             options={'base_url': 'https://model.example/v1'})
-    return database, tid, model_version.id
+        with db.begin():
+            register_resource(db, tenant_id=tid, kind='tool', resource_id='search_knowledge', version_id='v1')
+    return database, tid, model_profile.id
+
+
+def _with_search_tool(tid, bindings):
+    items = list(bindings)
+    has_kb = any(b.get('kind') == 'knowledge_base' for b in items)
+    has_tool = any(b.get('kind') == 'tool' and b.get('resource_id') == 'search_knowledge' for b in items)
+    if has_kb and not has_tool:
+        items.append({'kind': 'tool', 'resource_id': 'search_knowledge', 'resource_version_id': 'v1',
+                      'source_tenant_id': tid, 'config': {}})
+    return items
 
 
 def _agent(factory, principal, tid, model_id, name, *, ownership='personal', bindings=()):
     with factory() as db:
         return create_agent(db, principal, tid, name=name, description='', runtime_type='native',
-                            instructions='Help', model_profile_version_id=model_id, budgets={'max_rounds': 3},
-                            bindings=list(bindings), ownership=ownership).id
+                            instructions='Help', model_profile_id=model_id, budgets={'max_rounds': 3},
+                            bindings=_with_search_tool(tid, bindings), ownership=ownership).id
 
 
 def _edit(factory, principal, tid, agent_id, model_id, *, bindings=()):
     with factory() as db:
-        update_agent_draft(db, principal, tid, agent_id, name='Renamed', description='', runtime_type='native',
-                           instructions='Help more', model_profile_version_id=model_id, budgets={'max_rounds': 3},
-                           bindings=list(bindings))
+        update_agent(db, principal, tid, agent_id, name='Renamed', description='', runtime_type='native',
+                     instructions='Help more', model_profile_id=model_id, budgets={'max_rounds': 3},
+                     bindings=_with_search_tool(tid, bindings))
 
 
 def _kb(factory, principal, tid, name, *, ownership='personal'):
@@ -92,8 +104,6 @@ def test_personal_agent_is_maintained_only_by_its_creator(env):
     factory, tid, model_id = env
     agent_id = _agent(factory, MEMBER, tid, model_id, 'Mine')
     _edit(factory, MEMBER, tid, agent_id, model_id)
-    with factory() as db:
-        publish_agent(db, MEMBER, tid, agent_id)
     for principal in (OWNER, ADMIN):
         with pytest.raises(Forbidden):
             _edit(factory, principal, tid, agent_id, model_id)
@@ -130,7 +140,7 @@ def test_role_grants_assign_use_only(env):
     factory, tid, model_id = env
     agent_id = _agent(factory, OWNER, tid, model_id, 'Assigned', ownership='enterprise')
     with factory() as db:
-        version = publish_agent(db, OWNER, tid, agent_id)
+        assert db.get(AgentRecord, agent_id).status == 'active'
     with factory() as db:
         users = roles.create_role(db, OWNER, tid, 'users', ['agents'], ['agents:read'])
     with factory() as db:
@@ -149,7 +159,6 @@ def test_role_grants_assign_use_only(env):
     with factory() as db:
         with pytest.raises(Forbidden):
             agent_access.set_agent_grants(db, OWNER, tid, users.id, personal, ['run'])
-    assert version.agent_id == agent_id
 
 
 def test_agents_cannot_depend_on_someone_elses_personal_knowledge_base(env):
@@ -266,7 +275,7 @@ def test_admin_api_creates_enterprise_resources_and_manages_maintainers(env):
             base = f'/api/v1/tenants/{tid}'
             agent = client.post(f'{base}/admin/agents', json={
                 'name': 'Company bot', 'runtime_type': 'native', 'instructions': 'Help',
-                'model_profile_version_id': str(model_id)})
+                'model_profile_id': str(model_id)})
             assert agent.status_code == 201, agent.text
             assert (agent.json()['ownership'], agent.json()['can_maintain']) == ('enterprise', True)
             kb = client.post(f'{base}/admin/knowledge/bases', json={
@@ -283,14 +292,14 @@ def test_admin_api_creates_enterprise_resources_and_manages_maintainers(env):
             current['principal'] = MEMBER
             personal = client.post(f'{base}/agents', json={
                 'name': 'Mine', 'runtime_type': 'native', 'instructions': 'Help',
-                'model_profile_version_id': str(model_id)})
+                'model_profile_id': str(model_id)})
             assert personal.status_code == 201, personal.text
             assert (personal.json()['ownership'], personal.json()['owned_by_me']) == ('personal', True)
             listed = client.get(f'{base}/agents').json()
-            assert [(row['name'], row['status'], row['can_maintain']) for row in listed] == [('Mine', 'draft', True)]
+            assert [(row['name'], row['status'], row['can_maintain']) for row in listed] == [('Mine', 'active', True)]
             denied = client.post(f'{base}/admin/agents', json={
                 'name': 'Sneaky', 'runtime_type': 'native', 'instructions': 'Help',
-                'model_profile_version_id': str(model_id)})
+                'model_profile_id': str(model_id)})
             assert denied.status_code == 403
             current['principal'] = ADMIN
             converted = client.post(f'{base}/admin/agents/{personal.json()["id"]}/convert-to-enterprise')

@@ -11,14 +11,12 @@ import { del, get, post, put } from '@nexus-web/core/utils/request'
 export type NexusModelType = 'chat' | 'embedding' | 'rerank' | 'vision' | 'speech'
 export type ModelScope = 'personal' | 'tenant'
 
-/** One model profile under a provider; `version_id` is what agents and defaults reference. */
+/** One model profile under a provider; `id` is what agents and defaults reference. */
 export interface NexusModel {
   id: string
   name: string
   display_name?: string
   model_type: NexusModelType
-  version_id: string
-  version: number
   options: Record<string, unknown>
 }
 
@@ -34,7 +32,7 @@ export interface NexusProvider {
 
 export interface ModelSettingsView {
   providers: NexusProvider[]
-  /** `defaults[scope][type] = version_id`; unset slots are absent. */
+  /** `defaults[scope][type] = model_profile_id`; unset slots are absent. */
   defaults: Partial<Record<ModelScope, Partial<Record<NexusModelType, string>>>>
   can_manage_tenant: boolean
 }
@@ -97,7 +95,7 @@ export async function addModel(tenantId: string, providerId: string, body: Model
   return post(`${root(tenantId)}/providers/${encodeURIComponent(providerId)}/models`, body)
 }
 
-/** Append a new version; published agents keep the version they reference. */
+/** Update a model profile in place. */
 export async function editModel(tenantId: string, providerId: string, profileId: string, body: ModelInput): Promise<unknown> {
   return put(`${root(tenantId)}/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(profileId)}`, body)
 }
@@ -108,8 +106,8 @@ export async function deleteModel(tenantId: string, providerId: string, profileI
 }
 
 export async function setDefaultModel(tenantId: string, scope: ModelScope, modelType: NexusModelType,
-  versionId: string | null): Promise<void> {
-  await put(`${root(tenantId)}/default`, { scope, model_type: modelType, version_id: versionId })
+  modelProfileId: string | null): Promise<void> {
+  await put(`${root(tenantId)}/default`, { scope, model_type: modelType, model_profile_id: modelProfileId })
 }
 
 export async function testDraftConnection(tenantId: string, body: DraftTestInput): Promise<ConnectionResult> {

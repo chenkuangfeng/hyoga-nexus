@@ -13,7 +13,7 @@ test('new agents inherit space defaults without copying runtime values', () => {
 
 test('explicit agent overrides and summary model survive saving and inheritance changes', () => {
   const base = { name: 'A', instructions: '', budgets: { max_rounds: 7, max_tokens: 0, max_seconds: 800,
-    max_output_tokens: 4000, compaction_threshold_percent: 70, behavior: { tool_access: 'strict', compaction_model_profile_version_id: 'summary' } },
+    max_output_tokens: 4000, compaction_threshold_percent: 70, behavior: { tool_access: 'strict', compaction_model_profile_id: 'summary' } },
     resource_bindings: [] } as unknown as NexusAgent
   const form = formFromAgent(base)
   assert.equal(form.follow_space_runtime, false)
@@ -27,5 +27,5 @@ test('explicit agent overrides and summary model survive saving and inheritance 
   const inherited = draftFromForm({ ...form, follow_space_runtime: true }, base, null, 'space')
   for (const key of ['max_rounds', 'max_tokens', 'max_seconds', 'max_output_tokens', 'compaction_threshold_percent']) assert.equal(key in inherited.budgets, false)
   assert.equal((inherited.budgets.behavior as Record<string, unknown>).tool_access, 'strict')
-  assert.equal((inherited.budgets.behavior as Record<string, unknown>).compaction_model_profile_version_id, 'summary')
+  assert.equal((inherited.budgets.behavior as Record<string, unknown>).compaction_model_profile_id, 'summary')
 })

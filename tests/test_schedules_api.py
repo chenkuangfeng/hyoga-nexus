@@ -10,7 +10,7 @@ from test_schedule_rest_service import MEMBER, OTHER_MEMBER, OWNER, STRANGER, wo
 
 @pytest.fixture
 def api(world):
-    factory, tenant_id, agent_id, _ = world
+    factory, tenant_id, agent_id = world
 
     def session():
         with factory() as db:
@@ -38,7 +38,7 @@ def test_create_list_get_update_pause_resume_run_delete(api):
     created = api.post(api.base, json=body(api))
     assert created.status_code == 201, created.text
     job = created.json()
-    assert job['state'] == 'active' and job['agent_version'] == 1 and job['schedule'] == 'every day at 09:00'
+    assert job['state'] == 'active' and job['schedule'] == 'every day at 09:00'
 
     assert [i['id'] for i in api.get(api.base).json()['items']] == [job['id']]
     assert api.get(f"{api.base}/{job['id']}").json()['prompt'] == 'Summarize the news.'

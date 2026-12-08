@@ -60,13 +60,13 @@ def test_descriptions_round_trip():
 @pytest.fixture
 def stack(database):
     principal = Principal(id='alice', issuer='test')
-    tenant, _, _, _, version, session = create_agent_stack(database, principal)
-    return database, principal, tenant, version
+    tenant, _, agent, session = create_agent_stack(database, principal)
+    return database, principal, tenant, agent
 
 
 def create(stack, **overrides):
-    factory, principal, tenant, version = stack
-    arguments = dict(agent_version_id=version.id, name='Morning brief', prompt='Summarize the news.',
+    factory, principal, tenant, agent = stack
+    arguments = dict(agent_id=agent.id, name='Morning brief', prompt='Summarize the news.',
                      rule={'kind': 'daily', 'at': '09:00'}, timezone_name='Asia/Shanghai') | overrides
     with factory() as db:
         return service.create_job(db, principal, tenant.id, **arguments)
@@ -191,7 +191,7 @@ def test_tool_definitions_and_approval_requirement():
 
 
 def test_the_tools_drive_the_bridge_as_the_run_owner(stack):
-    factory, principal, tenant, version = stack
+    factory, principal, tenant, agent = stack
     from nexus_platform.persistence.models import SessionRecord
     with factory() as db:
         session_id = db.scalars(select(SessionRecord.id)).first()
@@ -239,11 +239,10 @@ def test_runs_of_a_scheduled_session_get_no_questions_and_no_approvals(database)
         principal, tenant, session, run, _ = stack(database, ['echo', 'ask_user', 'risky'])
         if scheduled:
             with database() as db, db.begin():
-                from nexus_platform.persistence.models import AgentVersionRecord
-                version_id = db.get(SessionRecordType, session.id).agent_version_id
+                session_row = db.get(SessionRecordType, session.id)
                 now = utc_now()
-                db.add(CronJobRecord(id=uuid4(), tenant_id=tenant.id, owner_user_id=db.get(SessionRecordType, session.id).owner_user_id,
-                                     agent_version_id=version_id, session_id=session.id, name='n', prompt='p',
+                db.add(CronJobRecord(id=uuid4(), tenant_id=tenant.id, owner_user_id=session_row.owner_user_id,
+                                     agent_id=session_row.agent_id, session_id=session.id, name='n', prompt='p',
                                      rule={'kind': 'daily', 'at': '09:00'}, timezone='UTC', state='active',
                                      next_run_at=now + timedelta(days=1), created_at=now))
         registry_, ran = tools()

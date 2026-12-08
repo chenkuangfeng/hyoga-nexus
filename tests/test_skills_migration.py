@@ -16,7 +16,7 @@ def test_skill_tables_round_trip_on_sqlite(tmp_path):
     command.upgrade(config, 'b8e2f1c4d7a9')
     engine = create_engine(url)
     assert 'skills' not in inspect(engine).get_table_names()
-    command.upgrade(config, 'head')
+    command.upgrade(config, '9a3b5c7d9e1f')
     names = set(inspect(engine).get_table_names())
     assert {'skills', 'skill_versions', 'skill_version_files', 'session_skill_snapshots'} <= names
     command.downgrade(config, 'b8e2f1c4d7a9')

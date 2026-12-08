@@ -8,12 +8,12 @@ from sqlalchemy import select
 
 from nexus_core.native import BUILTIN_TOOL_NAMES
 from nexus_core.platform import SYSTEM_TENANT_ID, Principal
-from nexus_platform.agents.service import create_agent, publish_agent
+from nexus_platform.agents.service import create_agent
 from nexus_platform.authz.resources import authorize_resource, register_resource
 from nexus_platform.errors import Forbidden
 from nexus_platform.models.service import create_model_profile
 from nexus_platform.persistence.models import (
-    AgentDraftBindingRecord, PlatformResourceRecord, ResourceBindingRecord, TenantRecord,
+    PlatformResourceRecord, ResourceBindingRecord, TenantRecord,
 )
 from nexus_platform.system import (
     disable_builtin, enable_builtin_resource, ensure_system_resources, list_disabled,
@@ -26,23 +26,23 @@ BOB = Principal(id='bob', issuer='test')
 
 
 def _space(factory, principal=ALICE, kind='enterprise', name='Space'):
-    """A space with a model profile; no tool is enabled in it. Returns (tenant, model_version)."""
+    """A space with a model profile; no tool is enabled in it. Returns (tenant, model_profile)."""
     with factory() as db:
         tenant = create_tenant(db, principal, name)
-        _, model_version = create_model_profile(db, principal, tenant.id, name='M', provider='openai',
-                                                model_name='test', options={'base_url': 'https://model.example/v1'})
+        model_profile = create_model_profile(db, principal, tenant.id, name='M', provider='openai',
+                                             model_name='test', options={'base_url': 'https://model.example/v1'})
     if kind != 'enterprise':
         with factory() as db, db.begin():
             db.get(TenantRecord, tenant.id).kind = kind
-    return tenant, model_version
+    return tenant, model_profile
 
 
-def _agent(factory, principal, tenant, model_version, tools):
+def _agent(factory, principal, tenant, model_profile, tools):
     bindings = [{'kind': 'tool', 'resource_id': t, 'resource_version_id': 'v1',
                  'source_tenant_id': str(tenant.id), 'config': {}} for t in tools]
     with factory() as db:
         return create_agent(db, principal, tenant.id, name='A', description='', runtime_type='native',
-                            instructions='', model_profile_version_id=model_version.id, budgets={},
+                            instructions='', model_profile_id=model_profile.id, budgets={},
                             bindings=bindings).id
 
 
@@ -60,18 +60,13 @@ def test_system_space_is_created_once_and_registers_every_builtin_tool(database)
 
 
 @pytest.mark.parametrize('kind', ['enterprise'])
-def test_any_space_binds_and_publishes_builtin_tools_without_enabling_them(database, kind):
+def test_any_space_binds_builtin_tools_without_enabling_them(database, kind):
     with database() as db:
         ensure_system_resources(db)
-    tenant, model_version = _space(database, kind=kind)
-    agent_id = _agent(database, ALICE, tenant, model_version, ['load_skill', 'read_memory'])
+    tenant, model_profile = _space(database, kind=kind)
+    agent_id = _agent(database, ALICE, tenant, model_profile, ['load_skill', 'read_memory'])
     with database() as db:
-        drafts = db.scalars(select(AgentDraftBindingRecord).where(AgentDraftBindingRecord.agent_id == agent_id)).all()
-        assert {d.source_tenant_id for d in drafts} == {SYSTEM_TENANT_ID}
-    with database() as db:
-        version = publish_agent(db, ALICE, tenant.id, agent_id)
-    with database() as db:
-        bound = db.scalars(select(ResourceBindingRecord).where(ResourceBindingRecord.agent_version_id == version.id)).all()
+        bound = db.scalars(select(ResourceBindingRecord).where(ResourceBindingRecord.agent_id == agent_id)).all()
         assert {b.resource_id for b in bound} == {'load_skill', 'read_memory'}
         assert {b.source_tenant_id for b in bound} == {SYSTEM_TENANT_ID}
         # No registration was made in the space itself.
@@ -82,14 +77,14 @@ def test_any_space_binds_and_publishes_builtin_tools_without_enabling_them(datab
 def test_a_registration_the_space_made_itself_keeps_its_source(database):
     with database() as db:
         ensure_system_resources(db)
-    tenant, model_version = _space(database)
+    tenant, model_profile = _space(database)
     with database() as db:
         register_resource(db, tenant_id=tenant.id, kind='tool', resource_id='read_memory', version_id='v1')
         db.commit()
-    agent_id = _agent(database, ALICE, tenant, model_version, ['read_memory'])
+    agent_id = _agent(database, ALICE, tenant, model_profile, ['read_memory'])
     with database() as db:
-        draft = db.scalar(select(AgentDraftBindingRecord).where(AgentDraftBindingRecord.agent_id == agent_id))
-        assert draft.source_tenant_id == tenant.id
+        binding = db.scalar(select(ResourceBindingRecord).where(ResourceBindingRecord.agent_id == agent_id))
+        assert binding.source_tenant_id == tenant.id
 
 
 def test_only_skills_and_tools_are_global(database):
@@ -116,21 +111,17 @@ def test_a_space_can_switch_a_builtin_off_for_itself_only(database):
         assert list_disabled(db, ALICE, mine.id) == [{'kind': 'tool', 'resource_id': 'read_memory'}]
     with database() as db:
         assert list_disabled(db, BOB, other.id) == []
-    # The disabled tool is refused at call time and when an agent version is published ...
+    # The disabled tool is refused at call time and when saving an agent ...
     with database() as db, pytest.raises(Forbidden, match='disabled'):
         authorize_resource(db, mine.id, 'tool', 'read_memory', source_tenant_id=SYSTEM_TENANT_ID,
                            resource_version_id='v1')
-    agent_id = _agent(database, ALICE, mine, mine_model, ['read_memory'])
-    with database() as db, pytest.raises(Forbidden):
-        publish_agent(db, ALICE, mine.id, agent_id)
+    with pytest.raises(Forbidden):
+        _agent(database, ALICE, mine, mine_model, ['read_memory'])
     # ... but another space is not affected, and switching it back on restores it.
-    other_agent = _agent(database, BOB, other, other_model, ['read_memory'])
-    with database() as db:
-        publish_agent(db, BOB, other.id, other_agent)
+    _agent(database, BOB, other, other_model, ['read_memory'])
     with database() as db:
         enable_builtin_resource(db, ALICE, mine.id, 'tool', 'read_memory')
-    with database() as db:
-        publish_agent(db, ALICE, mine.id, agent_id)
+    _agent(database, ALICE, mine, mine_model, ['read_memory'])
 
 
 def test_the_system_space_is_never_listed(database):

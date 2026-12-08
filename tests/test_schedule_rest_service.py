@@ -23,7 +23,7 @@ STRANGER = Principal(id='mallory', issuer='test')
 
 @pytest.fixture
 def world(database):
-    tenant, _, _, agent, version, _ = create_agent_stack(database, OWNER)
+    tenant, _, agent, _ = create_agent_stack(database, OWNER)
     for principal in (MEMBER, OTHER_MEMBER):
         with database() as db, db.begin():
             user = resolve_user(db, principal)
@@ -37,41 +37,42 @@ def world(database):
             agent_access.set_agent_grants(db, OWNER, tenant.id, role_id, agent.id, ['run'])
         with database() as db:
             roles.assign_role(db, OWNER, tenant.id, user_id, role_id)
-    return database, tenant.id, agent.id, version.id
+    return database, tenant.id, agent.id
 
 
 def make(world, who=MEMBER, **overrides):
-    factory, tenant_id, agent_id, _ = world
+    factory, tenant_id, agent_id = world
     arguments = dict(agent_id=agent_id, name='Brief', prompt='Summarize the news.', rule={'kind': 'daily', 'at': '09:00'},
                      timezone_name='Asia/Shanghai') | overrides
     with factory() as db:
         return service.create_job_for_agent(db, who, tenant_id, **arguments)
 
 
-def test_create_for_an_agent_pins_its_published_version_and_reports_details(world):
-    _, _, agent_id, version_id = world
+def test_create_for_an_agent_binds_agent_and_reports_details(world):
+    _, _, agent_id = world
     job = make(world)
-    assert job['agent_id'] == str(agent_id) and job['agent_name'] == 'Research Agent' and job['agent_version'] == 1
+    assert job['agent_id'] == str(agent_id) and job['agent_name'] == 'Research Agent'
+    assert 'agent_version' not in job
     assert job['prompt'] == 'Summarize the news.' and job['rule'] == {'kind': 'daily', 'at': '09:00'}
     assert job['owner_name'] is not None and job['session_id']
 
 
-def test_unknown_or_unpublished_agents_are_refused(world):
-    factory, tenant_id, agent_id, _ = world
+def test_unknown_or_archived_agents_are_refused(world):
+    factory, tenant_id, agent_id = world
     from uuid import uuid4
     with pytest.raises(ScheduleError) as error:
         make(world, agent_id=uuid4())
     assert error.value.code == 'schedule_agent_not_found'
     from nexus_platform.persistence.models import AgentRecord
     with factory() as db, db.begin():
-        db.get(AgentRecord, agent_id).published_version_id = None
+        db.get(AgentRecord, agent_id).status = 'archived'
     with pytest.raises(ScheduleError) as error:
         make(world)
-    assert error.value.code == 'schedule_agent_unpublished'
+    assert error.value.code == 'schedule_agent_not_found'
 
 
 def test_listing_scopes_and_the_manager_view(world):
-    factory, tenant_id, _, _ = world
+    factory, tenant_id, _ = world
     mine, theirs = make(world, MEMBER, name='bob job'), make(world, OTHER_MEMBER, name='dave job')
     with factory() as db:
         assert [j['name'] for j in service.list_jobs_detailed(db, MEMBER, tenant_id)] == ['bob job']
@@ -88,7 +89,7 @@ def test_listing_scopes_and_the_manager_view(world):
 
 
 def test_other_members_cannot_read_a_job_but_a_manager_can_read_and_only_pause_it(world):
-    factory, tenant_id, _, _ = world
+    factory, tenant_id, _ = world
     job = make(world, MEMBER)
     with factory() as db:
         with pytest.raises(ScheduleError) as error:
@@ -112,7 +113,7 @@ def test_other_members_cannot_read_a_job_but_a_manager_can_read_and_only_pause_i
 
 
 def test_update_recomputes_next_run_rescans_and_keeps_suspension(world):
-    factory, tenant_id, _, _ = world
+    factory, tenant_id, _ = world
     job = make(world)
     with factory() as db:
         changed = service.update_job(db, MEMBER, tenant_id, job['id'], rule={'kind': 'interval', 'every_minutes': 30},
@@ -149,7 +150,7 @@ def UTC_parse(text):
 
 
 def test_run_now_starts_a_run_without_moving_the_schedule_and_is_throttled(world):
-    factory, tenant_id, _, _ = world
+    factory, tenant_id, _ = world
     job = make(world)
     with factory() as db:
         before = db.get(CronJobRecord, UUID(job['id'])).next_run_at
@@ -173,7 +174,7 @@ def test_run_now_starts_a_run_without_moving_the_schedule_and_is_throttled(world
 
 
 def test_runs_listing_is_limited_to_the_task_session(world):
-    factory, tenant_id, _, _ = world
+    factory, tenant_id, _ = world
     job, other = make(world), make(world, name='Other')
     with factory() as db:
         service.run_now(db, MEMBER, tenant_id, job['id'])

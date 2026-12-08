@@ -24,8 +24,8 @@ class SessionRecord(Base):
     __table_args__ = (
         UniqueConstraint("id", "tenant_id", name="uq_sessions_id_tenant"),
         ForeignKeyConstraint(
-            ["agent_version_id", "tenant_id"], ["agent_versions.id", "agent_versions.tenant_id"],
-            ondelete="RESTRICT", name="fk_sessions_agent_version_tenant",
+            ["agent_id", "tenant_id"], ["agents.id", "agents.tenant_id"],
+            ondelete="RESTRICT", name="fk_sessions_agent_tenant",
         ),
         Index("ix_sessions_tenant_updated", "tenant_id", "updated_at"),
         Index("uq_sessions_owner_workspace_dir", "tenant_id", "owner_user_id", "workspace_dir_name", unique=True),
@@ -34,7 +34,7 @@ class SessionRecord(Base):
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     owner_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
-    agent_version_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    agent_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     runtime_type: Mapped[str] = mapped_column(String(48), nullable=False)
     title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     #: Stable filesystem directory name under ``.../sessions/`` (openspec 2026-12-08-workspace-agent-layout).
@@ -58,7 +58,7 @@ class ConversationPreparationRecord(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    agent_version_id: Mapped[UUID] = mapped_column(ForeignKey("agent_versions.id", ondelete="CASCADE"), nullable=False)
+    agent_id: Mapped[UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), nullable=False)
     session_id: Mapped[UUID | None] = mapped_column(ForeignKey("sessions.id", ondelete="CASCADE"))
     prepared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

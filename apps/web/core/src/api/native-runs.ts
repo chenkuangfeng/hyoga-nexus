@@ -56,7 +56,7 @@ export async function listSessions(tenantId: string): Promise<SessionView[]> {
 }
 
 /** Refresh the shared warm-data generation without affecting message submission. */
-export async function warmConversation(tenantId: string, scope: 'sessions' | 'agent-versions', id: string): Promise<void> {
+export async function warmConversation(tenantId: string, scope: 'sessions' | 'agents', id: string): Promise<void> {
   await post(`${tenantPath(tenantId)}/${scope}/${encodeURIComponent(id)}/prepare`, {})
 }
 
@@ -82,8 +82,8 @@ export async function listUnknownAdmissions(tenantId: string): Promise<UnknownAd
   })
 }
 
-export async function createSession(tenantId: string, agentVersionId: string, title: string): Promise<SessionView> {
-  return post<SessionView>(`${tenantPath(tenantId)}/sessions`, { agent_version_id: agentVersionId, title })
+export async function createSession(tenantId: string, agentId: string, title: string): Promise<SessionView> {
+  return post<SessionView>(`${tenantPath(tenantId)}/sessions`, { agent_id: agentId, title })
 }
 
 export interface SessionMessageActionResult {

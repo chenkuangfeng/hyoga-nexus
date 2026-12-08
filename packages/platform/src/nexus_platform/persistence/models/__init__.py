@@ -6,12 +6,11 @@ from .role import TenantRoleRecord, TenantRoleMenuGrantRecord, TenantRoleApiGran
 from .credential import CredentialReferenceRecord, ProviderCredentialRecord
 from .model import (
     ModelProfileRecord,
-    ModelProfileVersionRecord,
     ModelProviderRecord,
     ProviderModelRecord,
     ModelDefaultRecord,
 )
-from .agent import AgentRecord, AgentVersionRecord, ResourceBindingRecord, AgentDraftBindingRecord
+from .agent import AgentRecord, ResourceBindingRecord
 from .resource import PlatformResourceRecord, ResourceGrantRecord, TenantBuiltinDisabledRecord
 from .session import SessionRecord, MessageRecord, RuntimeSessionBindingRecord, ConversationPreparationRecord
 from .run import RunContextBlockRecord, RunRecord, NativeRunStateRecord, RunDirectiveRecord, NativePreferenceRecord
@@ -112,14 +111,11 @@ __all__ = [
     'CredentialReferenceRecord',
     'ProviderCredentialRecord',
     'ModelProfileRecord',
-    'ModelProfileVersionRecord',
     'ModelProviderRecord',
     'ProviderModelRecord',
     'ModelDefaultRecord',
     'AgentRecord',
-    'AgentVersionRecord',
     'ResourceBindingRecord',
-    'AgentDraftBindingRecord',
     'PlatformResourceRecord',
     'ResourceGrantRecord',
     'CronJobRecord',

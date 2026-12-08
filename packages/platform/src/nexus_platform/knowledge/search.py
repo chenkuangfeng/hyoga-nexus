@@ -196,7 +196,7 @@ def _reason(exc: Exception) -> str:
 async def _query_vector(factory, tenant_id: UUID, user_id: UUID, kb: KnowledgeBaseRecord, query: str,
                         cache: dict[UUID, list[float] | Exception]) -> list[float] | Exception:
     """The query embedded with the caller's own key (decision 6), once per embedding model."""
-    model = kb.embedding_model_version_id
+    model = kb.embedding_model_id
     if model is None:
         return LookupError('no embedding model')
     if model not in cache:

@@ -299,8 +299,8 @@ async def _index(factory, build_id: UUID, written: WrittenGraph) -> None:
         build = db.get(GraphBuildRecord, build_id)
         kb = db.get(KnowledgeBaseRecord, build.kb_id)
         index = stores.vector_index_for(db, kb)
-        use_vectors = bool(kb.indexing.get('vector')) and kb.embedding_model_version_id is not None
-        ids = (kb.id, kb.tenant_id, kb.created_by, kb.embedding_model_version_id)
+        use_vectors = bool(kb.indexing.get('vector')) and kb.embedding_model_id is not None
+        ids = (kb.id, kb.tenant_id, kb.created_by, kb.embedding_model_id)
     kb_id, tenant_id, owner_id, model_id = ids
     docs = list(_rows(written, str(kb_id), str(build_id)))
     collection = graph_collection(str(kb_id))

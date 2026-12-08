@@ -124,18 +124,18 @@ def _messages(factory, session_id, count, *, created=None):
 
 
 def _model(factory, principal, tenant_id):
-    """A real capture model version the caller may use (the same helper agents use)."""
+    """A real capture model profile the caller may use (the same helper agents use)."""
     with factory() as db:
-        _, version = create_model_profile(db, principal, tenant_id, name='capture', provider='test',
-                                          model_name='fake', options={})
-        return version.id
+        profile = create_model_profile(db, principal, tenant_id, name='capture', provider='test',
+                                       model_name='fake', options={})
+        return profile.id
 
 
 def _enable(factory, principal, tenant_id, enabled=True, capacity_policy='reject'):
     model_id = _model(factory, principal, tenant_id) if enabled else None
     with factory() as db:
         return capture.set_capture(db, principal, tenant_id, enabled=enabled,
-                                   model_profile_version_id=model_id, capacity_policy=capacity_policy)
+                                   model_profile_id=model_id, capacity_policy=capacity_policy)
 
 
 def _enqueue(factory, run_id, now):
@@ -170,7 +170,7 @@ def _scripted(outputs):
     """Extractor that returns the scripted outputs in order and records each call."""
     calls = []
 
-    def extractor(*, messages, related, model_version_id, tenant_id, owner_id, context, rejected_topics, instructions):
+    def extractor(*, messages, related, model_profile_id, tenant_id, owner_id, context, rejected_topics, instructions):
         calls.append(len(messages))
         item = outputs[len(calls) - 1] if len(calls) <= len(outputs) else outputs[-1]
         if isinstance(item, Exception):
@@ -194,9 +194,9 @@ def test_enabling_requires_a_capture_model(database):  # noqa: F811
     principal, tenant, _, _, _ = stack(database)
     with database() as db:
         with pytest.raises(ValueError):
-            capture.set_capture(db, principal, tenant.id, enabled=True, model_profile_version_id=None)
+            capture.set_capture(db, principal, tenant.id, enabled=True, model_profile_id=None)
         assert capture.capture_settings(db, principal, tenant.id) == {'enabled': False,
-                                                                     'model_profile_version_id': None,
+                                                                     'model_profile_id': None,
                                                                      'capacity_policy': 'reject'}
 
 
@@ -242,7 +242,7 @@ def test_capture_model_is_called_without_tools_and_gets_the_window(database):  #
         seen['keys'] = sorted(kwargs)
         return []
     capture.run_due(database, extractor, worker_id='w1', now=utc_now() + timedelta(hours=1))
-    assert seen['keys'] == ['context', 'instructions', 'messages', 'model_version_id', 'owner_id', 'rejected_topics',
+    assert seen['keys'] == ['context', 'instructions', 'messages', 'model_profile_id', 'owner_id', 'rejected_topics',
                             'related', 'tenant_id']
 
 
@@ -352,7 +352,7 @@ def test_model_that_is_no_longer_authorized_skips_the_job_without_drafts(databas
     # The capture model stops being usable after the job was queued.
     with database() as db:
         with db.begin():
-            db.get(MemoryCaptureSettingsRecord, (tenant.id, run.principal_id)).model_profile_version_id = uuid4()
+            db.get(MemoryCaptureSettingsRecord, (tenant.id, run.principal_id)).model_profile_id = uuid4()
     extractor = _scripted([[{'op': 'add', 'kind': 'memory', 'diff': 'should not be stored'}]])
     assert capture.run_due(database, extractor, worker_id='w1', now=utc_now() + timedelta(hours=1)) == 'completed'
     assert extractor.calls == []

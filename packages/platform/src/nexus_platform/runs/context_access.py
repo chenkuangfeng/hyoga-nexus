@@ -16,7 +16,7 @@ from nexus_core.platform import utc_now
 from nexus_core.runtime import RuntimeFault
 from nexus_core.runtime.context import ContextDependency
 from nexus_platform.errors import PlatformError
-from nexus_platform.persistence.models import (AgentRecord, AgentVersionRecord, MemoryEntryRecord,
+from nexus_platform.persistence.models import (AgentRecord, MemoryEntryRecord,
     RunRecord, SkillRecord, SkillVersionRecord, UserRecord, MemoryVersionRecord)
 
 
@@ -146,9 +146,6 @@ def sources_allowed(db: Session, run: RunRecord, dependencies) -> bool:
                             run_agent_id = UUID(str(run_agent_raw))
                         except (ValueError, TypeError):
                             run_agent_id = None
-                    elif (run.config_snapshot or {}).get('agent_version_id'):
-                        ver = db.get(AgentVersionRecord, UUID(str(run.config_snapshot['agent_version_id'])))
-                        run_agent_id = ver.agent_id if ver is not None else None
                     if (skill.tenant_id != run.tenant_id or skill.owner_user_id != run.principal_id
                             or (skill.agent_id is not None and skill.agent_id != run_agent_id)):
                         return False
@@ -212,12 +209,11 @@ def require_context_access(db: Session, run: RunRecord, history_ids=()) -> None:
         require_tenant(db, run.tenant_id)
         require_membership(db, run.tenant_id, run.principal_id)
         user = db.get(UserRecord, run.principal_id)
-        version = db.get(AgentVersionRecord, UUID(run.config_snapshot['agent_version_id']))
-        agent = db.get(AgentRecord, version.agent_id) if version else None
+        agent = db.get(AgentRecord, UUID(run.config_snapshot['agent_id']))
         if user is None or user.status != 'active' or agent is None or agent.status == 'archived':
             raise RuntimeFault('run_authorization_denied')
         require_agent_permission(db, run.tenant_id, run.principal_id, agent, 'run')
-        authorize_model(db, run.tenant_id, run.principal_id, UUID(run.config_snapshot['model_profile_version_id']))
+        authorize_model(db, run.tenant_id, run.principal_id, UUID(run.config_snapshot['model_profile_id']))
         ids = set(history_ids) | {run.id}
         sources = []
         ordered = list(ids)

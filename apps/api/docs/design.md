@@ -10,19 +10,19 @@
 | `/providers` | POST | 创建供应商与加密 Key |
 | `/providers/{id}` | PUT / DELETE | 修改/轮换或停用 |
 | `/providers/{id}/models` | POST | 添加模型 |
-| `/providers/{id}/models/{profile_id}` | PUT / DELETE | 生成模型版本或停用 |
+| `/providers/{id}/models/{profile_id}` | PUT / DELETE | 原地更新模型配置或停用 |
 | `/default` | PUT | 设置/清除 personal 或 tenant 默认 |
-| `/agents` | POST | 显式模型或默认模型创建并发布 Native 智能体 |
+| `/agents` | POST | 显式模型或默认模型创建 Native 智能体（立即启用） |
 | `/providers/{id}/models/{profile_id}/test` | POST | 测试已保存的配置 |
 | `/test` | POST | 测试未保存的模型配置 |
 
-管理端 `POST /api/v1/tenants/{tenant_id}/admin/model-settings/models` 接收模型字段与嵌套的 `provider` 接入配置。在一个事务内创建企业共享服务商、加密凭据及首个模型版本，成功响应返回档案和版本 ID。
+管理端 `POST /api/v1/tenants/{tenant_id}/admin/model-settings/models` 接收模型字段与嵌套的 `provider` 接入配置。在一个事务内创建企业共享服务商、加密凭据及模型档案，成功响应返回档案 ID。
 
-管理端 `POST /api/v1/tenants/{tenant_id}/admin/model-settings/providers/{id}/models/{profile_id}/copy` 复制当前企业共享模型并返回新档案和版本 ID。模型创建、编辑及目录响应使用 `name` 表示上游模型 ID，`display_name` 表示展示名。
+管理端 `POST /api/v1/tenants/{tenant_id}/admin/model-settings/providers/{id}/models/{profile_id}/copy` 复制当前企业共享模型并返回新档案 ID。模型创建、编辑及目录响应使用 `name` 表示上游模型 ID，`display_name` 表示展示名。
 
-管理端 `PUT /api/v1/tenants/{tenant_id}/admin/model-settings/providers/{id}/models/{profile_id}/configuration` 提交模型字段和 `provider` 接入草稿，只为当前模型追加版本。修改地址要求新 Key。同一路径的 `DELETE` 检查当前引用，返回 `model_in_use` 和分类计数，未被引用的模型从目录移除。
+管理端 `PUT /api/v1/tenants/{tenant_id}/admin/model-settings/providers/{id}/models/{profile_id}/configuration` 提交模型字段和 `provider` 接入配置，原地更新当前模型档案。修改地址要求新 Key。同一路径的 `DELETE` 检查当前引用，返回 `model_in_use` 和分类计数，未被引用的模型从目录移除。
 
-管理端对同一模型的 `POST .../debug` 使用当前保存版本运行对话、向量化或重排请求，与连接测试共享限流和出站策略。响应返回对话文本、向量维度和样例或重排分数。同一模型的 `POST .../debug-media` 接收 10 MiB 以内的图像或音频样例并返回描述或转写。审计仅记录元数据。
+管理端对同一模型的 `POST .../debug` 使用当前保存的模型配置运行对话、向量化或重排请求，与连接测试共享限流和出站策略。响应返回对话文本、向量维度和样例或重排分数。同一模型的 `POST .../debug-media` 接收 10 MiB 以内的图像或音频样例并返回描述或转写。审计仅记录元数据。
 
 Key 字段使用 SecretStr，仅写入加密服务；请求校验不回传原始输入。测试间隔每供应商至少 10 秒（事务锁），总超时 15 秒，无自动重试。对话测试限制输出 32 Token，向量化测试发送一条文本，重排测试发送单条候选。测试返回状态和安全文案；视觉和语音返回不支持。网络策略由 Runtime 共用 transport 执行。
 
@@ -36,9 +36,9 @@ Key 字段使用 SecretStr，仅写入加密服务；请求校验不回传原始
 | --- | --- | --- |
 | `/agent-tools` | GET | 内置工具目录（分组、风险等级、只读、需审批、空间是否启用）、调用者的默认工具与是否可启用工具；成员可读，非成员 404 |
 | `/agents/{agent_id}` | DELETE | 归档智能体（需 `agents:write` 与该智能体的 `manage`），审计 `agent.archived`；已归档智能体不出现在列表，新建会话与提交 Run 返回 409，已有会话消息仍可读取 |
-| `/agents/{agent_id}/copy` | POST | 把草稿复制为新的未发布智能体，不复制版本与共享，绑定与模型按调用者重新授权 |
+| `/agents/{agent_id}/copy` | POST | 把智能体配置复制为新的活跃智能体，不复制共享，绑定与模型按调用者重新授权 |
 
-智能体草稿的 `budgets.generation` 只接受 `temperature`（0–2）与 `reasoning_effort`（`off/auto/minimal/low/medium/high/xhigh/max`），其他键或越界值返回 422。Native 运行准备阶段与故障转移模型以智能体值覆盖模型档案的同名选项（`auto` 沿用模型档案，`off` 不发送思考参数）；上下文压缩使用的摘要模型不受影响。
+智能体配置的 `budgets.generation` 只接受 `temperature`（0–2）与 `reasoning_effort`（`off/auto/minimal/low/medium/high/xhigh/max`），其他键或越界值返回 422。Native 运行准备阶段与故障转移模型以智能体值覆盖模型档案的同名选项（`auto` 沿用模型档案，`off` 不发送思考参数）；上下文压缩使用的摘要模型不受影响。
 
 ## 企业成员状态管理
 

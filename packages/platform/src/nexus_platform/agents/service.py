@@ -3,25 +3,22 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from nexus_core.platform import GLOBAL_BUILTIN_KINDS, SYSTEM_TENANT_ID, Principal, new_id, utc_now
 from nexus_platform.errors import Conflict, Forbidden, InvalidConfiguration, NotFound
 from nexus_platform.identity.service import require_membership, require_tenant, resolve_user
-from nexus_platform.models.service import clean_public_options, content_hash
+from nexus_platform.models.service import clean_public_options
 from nexus_platform.models.provider_settings import authorize_model
 from nexus_platform.persistence.models import (
-    SkillVersionRecord,
-    AgentDraftBindingRecord,
     AgentRecord,
-    AgentVersionRecord,
     CredentialReferenceRecord,
     KnowledgeBaseRecord,
     ModelProfileRecord,
-    ModelProfileVersionRecord,
     PlatformResourceRecord,
     ResourceBindingRecord,
+    SkillVersionRecord,
 )
 from nexus_platform.agents.access import (
     ENTERPRISE, FULL_ROLES, MANAGE_ENTERPRISE_AGENTS, OWNERSHIPS, PERSONAL, require_agent_permission,
@@ -38,6 +35,50 @@ from nexus_memory.switches import validate_agent_budget as validate_memory_budge
 ARCHIVED = "archived"
 
 
+def _validate_agent_configuration(
+    session: Session,
+    tenant_id: UUID,
+    user_id: UUID,
+    agent: AgentRecord,
+    model_profile: ModelProfileRecord,
+    binding_rows: list[ResourceBindingRecord],
+) -> None:
+    """Validate runtime policy, model/credential grants, resource grants and dependencies."""
+    if agent.runtime_type != "native":
+        raise InvalidConfiguration("Only native configuration is supported in P1")
+    behavior = (agent.budgets or {}).get("behavior")
+    if isinstance(behavior, dict):
+        from nexus_core.native import NativePolicy
+        try:
+            policy = NativePolicy(**behavior)
+        except (TypeError, ValueError) as exc:
+            raise InvalidConfiguration(f"Native behavior settings are invalid: {exc}") from None
+        if policy.compaction_model_profile_id:
+            authorize_model(session, tenant_id, user_id, UUID(policy.compaction_model_profile_id))
+        if policy.vision_model_profile_id:
+            authorize_model(session, tenant_id, user_id, UUID(policy.vision_model_profile_id))
+    memory = (agent.budgets or {}).get('memory')
+    if isinstance(memory, dict) and memory.get('capture_enabled') and memory.get('capture_model_id'):
+        capture_profile = verify_model_profile(session, tenant_id, UUID(str(memory['capture_model_id'])))
+        if capture_profile.model_type != 'chat':
+            raise InvalidConfiguration('Memory capture requires a chat model')
+        authorize_model(session, tenant_id, user_id, capture_profile.id)
+    if model_profile.credential_reference_id:
+        credential = session.get(CredentialReferenceRecord, model_profile.credential_reference_id)
+        if credential is None or credential.tenant_id != tenant_id or credential.status != "active":
+            raise InvalidConfiguration("Credential reference is unavailable")
+    for binding in binding_rows:
+        authorize_resource(
+            session, tenant_id, binding.kind, binding.resource_id,
+            source_tenant_id=binding.source_tenant_id,
+            resource_version_id=binding.resource_version_id, permission="use",
+        )
+    check_skill_dependencies(session, tenant_id, binding_rows)
+    check_knowledge_dependencies(binding_rows)
+    check_knowledge_ownership(session, agent, [binding_snapshot(row) for row in binding_rows])
+    check_binding_scope(session, agent)
+
+
 def create_agent(
     session: Session,
     principal: Principal,
@@ -47,12 +88,12 @@ def create_agent(
     description: str,
     runtime_type: str,
     instructions: str,
-    model_profile_version_id: UUID,
+    model_profile_id: UUID,
     budgets: dict[str, Any],
     bindings: list[dict[str, Any]],
     ownership: str = PERSONAL,
 ) -> AgentRecord:
-    """Create a draft agent.
+    """Create an active agent directly usable for sessions and runs.
 
     ``ownership`` is decided by the entry point, never by the request body: the workspace creates ``personal``
     agents (allowed by the enterprise policy ``self_build_agents``), the enterprise admin API creates ``enterprise``
@@ -76,25 +117,26 @@ def create_agent(
         require_membership(session, tenant_id, user.id)
         if ownership == ENTERPRISE:
             require_api_permission(session, tenant_id, user.id, MANAGE_ENTERPRISE_AGENTS)
-        else:  # self-built agents follow the enterprise policy (decision 4), open to every contributor by default
+        else:
             require_self_build(session, tenant_id, user.id)
-        verify_model_version(session, tenant_id, model_profile_version_id)
-        authorize_model(session, tenant_id, user.id, model_profile_version_id)
+        model_profile = verify_model_profile(session, tenant_id, model_profile_id)
+        authorize_model(session, tenant_id, user.id, model_profile.id)
         agent = AgentRecord(
-            id=new_id(), tenant_id=tenant_id, name=name.strip(), description=description.strip(),
-            status="draft", ownership=ownership, draft_runtime_type=runtime_type, draft_instructions=instructions,
-            draft_model_profile_version_id=model_profile_version_id, draft_budgets=budgets,
-            published_version_id=None, version_counter=0, created_by=user.id, created_at=now, updated_at=now,
+            id=new_id(), tenant_id=tenant_id, name=name, description=description.strip(),
+            status="active", ownership=ownership, runtime_type=runtime_type, instructions=instructions,
+            model_profile_id=model_profile.id, budgets=budgets,
+            created_by=user.id, created_at=now, updated_at=now,
         )
         session.add(agent)
         session.flush()
-        replace_draft_bindings(session, agent, bindings)
-        check_knowledge_ownership(session, agent, bindings)
+        binding_rows = replace_bindings(session, agent, bindings)
+        session.flush()
+        _validate_agent_configuration(session, tenant_id, user.id, agent, model_profile, binding_rows)
         audit(session, tenant_id, user.id, "agent.created", "agent", str(agent.id), {"ownership": ownership})
     return agent
 
 
-def update_agent_draft(
+def update_agent(
     session: Session,
     principal: Principal,
     tenant_id: UUID,
@@ -104,10 +146,11 @@ def update_agent_draft(
     description: str,
     runtime_type: str,
     instructions: str,
-    model_profile_version_id: UUID,
+    model_profile_id: UUID,
     budgets: dict[str, Any],
     bindings: list[dict[str, Any]],
 ) -> AgentRecord:
+    """Update an active agent in place; new configuration takes effect immediately on subsequent Runs."""
     now = utc_now()
     clean_public_options(budgets, "budgets")
     validate_generation(budgets)
@@ -130,128 +173,34 @@ def update_agent_draft(
         if agent is None or agent.status == ARCHIVED:
             raise NotFound("Agent not found")
         require_agent_permission(session, tenant_id, user.id, agent, "edit")
-        verify_model_version(session, tenant_id, model_profile_version_id)
-        authorize_model(session, tenant_id, user.id, model_profile_version_id)
-        agent.name = name.strip()
+        model_profile = verify_model_profile(session, tenant_id, model_profile_id)
+        authorize_model(session, tenant_id, user.id, model_profile.id)
+        agent.name = name
         agent.description = description.strip()
-        agent.draft_runtime_type = runtime_type
-        agent.draft_instructions = instructions
-        agent.draft_model_profile_version_id = model_profile_version_id
-        agent.draft_budgets = budgets
-        agent.status = "draft"
+        agent.runtime_type = runtime_type
+        agent.instructions = instructions
+        agent.model_profile_id = model_profile.id
+        agent.budgets = budgets
+        agent.status = "active"
         agent.updated_at = now
-        replace_draft_bindings(session, agent, bindings)
-        check_knowledge_ownership(session, agent, bindings)
-        audit(session, tenant_id, user.id, "agent.draft_updated", "agent", str(agent.id))
+        binding_rows = replace_bindings(session, agent, bindings)
+        session.flush()
+        _validate_agent_configuration(session, tenant_id, user.id, agent, model_profile, binding_rows)
+        audit(session, tenant_id, user.id, "agent.updated", "agent", str(agent.id))
     return agent
 
 
-def publish_agent(session: Session, principal: Principal, tenant_id: UUID, agent_id: UUID) -> AgentVersionRecord:
-    now = utc_now()
-    with session.begin():
-        user = resolve_user(session, principal)
-        require_tenant(session, tenant_id)
-        require_membership(session, tenant_id, user.id)
-        agent = session.scalar(
-            select(AgentRecord).where(
-                AgentRecord.id == agent_id, AgentRecord.tenant_id == tenant_id
-            ).with_for_update()
-        )
-        if agent is None or agent.status == ARCHIVED:
-            raise NotFound("Agent not found")
-        require_agent_permission(session, tenant_id, user.id, agent, "publish")
-        if agent.draft_runtime_type != "native":
-            raise InvalidConfiguration("Only native configuration is supported in P1")
-        if not agent.draft_model_profile_version_id:
-            raise InvalidConfiguration("Agent must reference a model profile version")
-        model_profile, model_version = verify_model_version(
-            session, tenant_id, agent.draft_model_profile_version_id
-        )
-        authorize_model(session, tenant_id, user.id, model_version.id)
-        # Native behavior is snapshotted at publish: validate it here, and recheck the
-        # compaction model's grant, so an invalid or unauthorized setting cannot be published.
-        behavior = (agent.draft_budgets or {}).get("behavior")
-        if isinstance(behavior, dict):
-            from nexus_core.native import NativePolicy
-            try:
-                policy = NativePolicy(**behavior)
-            except (TypeError, ValueError) as exc:
-                raise InvalidConfiguration(f"Native behavior settings are invalid: {exc}") from None
-            if policy.compaction_model_profile_version_id:
-                authorize_model(session, tenant_id, user.id, UUID(policy.compaction_model_profile_version_id))
-        memory = (agent.draft_budgets or {}).get('memory')
-        if isinstance(memory, dict) and memory.get('capture_enabled') and memory.get('capture_model_version_id'):
-            capture_profile, capture_version = verify_model_version(
-                session, tenant_id, UUID(str(memory['capture_model_version_id'])))
-            if capture_profile.model_type != 'chat':
-                raise InvalidConfiguration('Memory capture requires a chat model')
-            authorize_model(session, tenant_id, user.id, capture_version.id)
-        if model_version.credential_reference_id:
-            credential = session.get(CredentialReferenceRecord, model_version.credential_reference_id)
-            if credential is None or credential.tenant_id != tenant_id or credential.status != "active":
-                raise InvalidConfiguration("Credential reference is unavailable")
-        draft_bindings = list(
-            session.scalars(
-                select(AgentDraftBindingRecord).where(AgentDraftBindingRecord.agent_id == agent.id)
-            )
-        )
-        for binding in draft_bindings:
-            authorize_resource(
-                session, tenant_id, binding.kind, binding.resource_id,
-                source_tenant_id=binding.source_tenant_id,
-                resource_version_id=binding.resource_version_id, permission="use"
-            )
-        check_skill_dependencies(session, tenant_id, draft_bindings)
-        check_knowledge_dependencies(draft_bindings)
-        check_knowledge_ownership(session, agent, [binding_snapshot(row) for row in draft_bindings])
-        check_binding_scope(session, agent)
-        version_number = agent.version_counter + 1
-        snapshot = {
-            "agent_id": str(agent.id), "version": version_number, "name": agent.name,
-            "description": agent.description, "runtime_type": agent.draft_runtime_type,
-            "instructions": agent.draft_instructions, "model_profile_id": str(model_profile.id),
-            "model_profile_version_id": str(model_version.id), "budgets": agent.draft_budgets,
-            "bindings": [binding_snapshot(row) for row in draft_bindings],
-        }
-        version = AgentVersionRecord(
-            id=new_id(), agent_id=agent.id, tenant_id=tenant_id,
-            version=version_number, name=agent.name, description=agent.description,
-            runtime_type=agent.draft_runtime_type,
-            instructions=agent.draft_instructions, model_profile_version_id=model_version.id,
-            budgets=agent.draft_budgets, content_hash=content_hash(snapshot), created_by=user.id,
-            published_at=now,
-        )
-        session.add(version)
-        session.flush()
-        for binding in draft_bindings:
-            session.add(
-                ResourceBindingRecord(
-                    id=new_id(), agent_version_id=version.id, kind=binding.kind,
-                    resource_id=binding.resource_id, resource_version_id=binding.resource_version_id,
-                    source_tenant_id=binding.source_tenant_id,
-                    binding_config=clean_public_options(binding.binding_config, "binding_config"),
-                )
-            )
-        agent.version_counter = version_number
-        agent.published_version_id = version.id
-        agent.status = "published"
-        agent.updated_at = now
-        audit(session, tenant_id, user.id, "agent.published", "agent_version", str(version.id),
-              {"agent_id": str(agent.id), "version": version_number, "content_hash": version.content_hash})
-    return version
-
-
 def get_agent(session: Session, tenant_id: UUID, agent_id: UUID):
-    """Return a non-archived agent and its draft bindings; archived agents report NotFound."""
+    """Return a non-archived agent and its bindings; archived agents report NotFound."""
     agent = session.scalar(
         select(AgentRecord).where(AgentRecord.id == agent_id, AgentRecord.tenant_id == tenant_id)
     )
     if agent is None or agent.status == ARCHIVED:
         raise NotFound("Agent not found")
-    draft_bindings = list(
-        session.scalars(select(AgentDraftBindingRecord).where(AgentDraftBindingRecord.agent_id == agent.id))
+    bindings = list(
+        session.scalars(select(ResourceBindingRecord).where(ResourceBindingRecord.agent_id == agent.id))
     )
-    return agent, draft_bindings
+    return agent, bindings
 
 
 def list_agents(session: Session, tenant_id: UUID) -> list[AgentRecord]:
@@ -269,8 +218,7 @@ def archive_agent(session: Session, principal: Principal, tenant_id: UUID, agent
     """Soft-delete an agent (reference: WeKnora agent deletion; Nexus keeps history).
 
     Requires ``agents:write`` and the agent's ``manage`` permission. The agent disappears from lists
-    and new sessions; existing sessions keep their messages but cannot submit new Runs. Published
-    versions and bindings are retained so past Runs stay auditable.
+    and new sessions; existing sessions keep their messages but cannot submit new Runs.
     """
     with session.begin():
         user = resolve_user(session, principal)
@@ -291,12 +239,10 @@ def archive_agent(session: Session, principal: Principal, tenant_id: UUID, agent
 
 
 def copy_agent(session: Session, principal: Principal, tenant_id: UUID, agent_id: UUID, *, name: str) -> AgentRecord:
-    """Copy an agent's draft into a new, unpublished agent created by the caller.
+    """Copy an agent into a new active agent created by the caller.
 
-    The copy keeps the source's ownership: copying needs ``edit``, which only the source's maintainers hold, and
-    they are exactly the people allowed to create an agent of that ownership. Shares, grants and published versions
-    are not copied. Every binding and the model are
-    re-authorized for the caller, so a copy never widens access.
+    The copy keeps the source's ownership. Shares and grants are not copied. Every binding and the
+    model are re-authorized for the caller, so a copy never widens access.
     """
     with session.begin():
         user = resolve_user(session, principal)
@@ -309,42 +255,45 @@ def copy_agent(session: Session, principal: Principal, tenant_id: UUID, agent_id
             raise NotFound("Agent not found")
         require_agent_permission(session, tenant_id, user.id, source, "edit")
         bindings = [binding_snapshot(row) for row in session.scalars(
-            select(AgentDraftBindingRecord).where(AgentDraftBindingRecord.agent_id == source.id)
+            select(ResourceBindingRecord).where(ResourceBindingRecord.agent_id == source.id)
         )]
-        model_id = source.draft_model_profile_version_id
+        model_id = source.model_profile_id
         ownership = source.ownership
-        runtime_type, instructions = source.draft_runtime_type, source.draft_instructions
-        description, budgets = source.description, dict(source.draft_budgets or {})
+        runtime_type, instructions = source.runtime_type, source.instructions
+        description, budgets = source.description, dict(source.budgets or {})
     for binding in bindings:
         binding["source_tenant_id"] = UUID(binding["source_tenant_id"])
     if model_id is None:
-        raise InvalidConfiguration("Agent must reference a model profile version")
+        raise InvalidConfiguration("Agent must reference a model profile")
     return create_agent(
         session, principal, tenant_id, name=name[:160], description=description, runtime_type=runtime_type,
-        instructions=instructions, model_profile_version_id=model_id, budgets=budgets, bindings=bindings,
+        instructions=instructions, model_profile_id=model_id, budgets=budgets, bindings=bindings,
         ownership=ownership,
     )
 
 
-def verify_model_version(session: Session, tenant_id: UUID, version_id: UUID):
-    row = session.execute(
-        select(ModelProfileRecord, ModelProfileVersionRecord)
-        .join(ModelProfileVersionRecord, ModelProfileVersionRecord.profile_id == ModelProfileRecord.id)
-        .where(
+def verify_model_profile(session: Session, tenant_id: UUID, profile_id: UUID) -> ModelProfileRecord:
+    row = session.scalar(
+        select(ModelProfileRecord).where(
             ModelProfileRecord.tenant_id == tenant_id,
-            ModelProfileVersionRecord.id == version_id,
+            ModelProfileRecord.id == profile_id,
         )
-    ).first()
-    if row is None:
-        raise NotFound("Model profile version not found")
-    return row[0], row[1]
-
-
-def replace_draft_bindings(session: Session, agent: AgentRecord, bindings: list[dict[str, Any]]) -> None:
-    session.query(AgentDraftBindingRecord).filter(AgentDraftBindingRecord.agent_id == agent.id).delete(
-        synchronize_session=False
     )
+    if row is None:
+        raise NotFound("Model profile not found")
+    return row
+
+
+def replace_bindings(session: Session, agent: AgentRecord, bindings: list[dict[str, Any]]) -> list[ResourceBindingRecord]:
+    existing_rows = list(session.scalars(
+        select(ResourceBindingRecord).where(ResourceBindingRecord.agent_id == agent.id)
+    ))
+    existing_by_key: dict[tuple[str, str, str, str], ResourceBindingRecord] = {
+        (row.kind, row.resource_id, row.resource_version_id, str(row.source_tenant_id)): row
+        for row in existing_rows
+    }
     seen: set[tuple[str, str, str, str]] = set()
+    kept: list[ResourceBindingRecord] = []
     for raw in bindings:
         kind = str(raw["kind"]).strip()
         resource_id = str(raw["resource_id"]).strip()
@@ -355,23 +304,27 @@ def replace_draft_bindings(session: Session, agent: AgentRecord, bindings: list[
         if key in seen:
             raise Conflict("Duplicate agent resource binding")
         seen.add(key)
-        session.add(
-            AgentDraftBindingRecord(
+        config = clean_public_options(raw.get("config", {}), "binding_config")
+        current = existing_by_key.get(key)
+        if current is not None:
+            current.binding_config = config
+            kept.append(current)
+        else:
+            row = ResourceBindingRecord(
                 id=new_id(), agent_id=agent.id, kind=kind, resource_id=resource_id,
                 resource_version_id=version_id, source_tenant_id=source_tenant_id,
-                binding_config=clean_public_options(raw.get("config", {}), "binding_config"),
+                binding_config=config,
             )
-        )
+            session.add(row)
+            kept.append(row)
+    for key, row in existing_by_key.items():
+        if key not in seen:
+            session.delete(row)
+    return kept
 
 
 def builtin_source(session: Session, kind: str, resource_id: str, version_id: str, source_tenant_id: UUID) -> UUID:
-    """Point a binding of a builtin skill or tool at the system space.
-
-    Clients bind a resource with the current space as its source. A builtin resource is registered only under the
-    system space, and the binding's foreign key needs a registered resource, so a space that has no registration of
-    its own gets the system space as the source. A registration the space made itself (a tool enabled before the
-    system space existed) is left alone.
-    """
+    """Point a binding of a builtin skill or tool at the system space."""
     if kind not in GLOBAL_BUILTIN_KINDS or source_tenant_id == SYSTEM_TENANT_ID:
         return source_tenant_id
     own = session.scalar(select(PlatformResourceRecord.id).where(
@@ -387,12 +340,8 @@ def builtin_source(session: Session, kind: str, resource_id: str, version_id: st
     return SYSTEM_TENANT_ID if builtin is not None else source_tenant_id
 
 
-def check_skill_dependencies(session: Session, tenant_id: UUID, bindings: list[AgentDraftBindingRecord]) -> None:
-    """Refuse to publish when a bound skill needs a tool this agent does not bind (proposal 4.3).
-
-    Skills that load and read skill files need ``load_skill`` and ``read_skill_file``; each skill's
-    declared ``tools`` must also be bound. Missing dependencies are reported by name.
-    """
+def check_skill_dependencies(session: Session, tenant_id: UUID, bindings: list[ResourceBindingRecord]) -> None:
+    """Refuse to save when a bound skill needs a tool this agent does not bind."""
     skill_rows = [binding for binding in bindings if binding.kind == "skill"]
     if not skill_rows:
         return
@@ -413,11 +362,7 @@ def check_skill_dependencies(session: Session, tenant_id: UUID, bindings: list[A
 
 
 def check_knowledge_ownership(session: Session, agent: AgentRecord, bindings: list[dict[str, Any]]) -> None:
-    """Keep agents from depending on someone else's personal knowledge base (openspec 2026-11-11 decision 2).
-
-    An enterprise agent may bind only enterprise bases; a personal agent may bind enterprise bases and its own
-    creator's personal bases. Bases that do not exist are left to the other binding checks.
-    """
+    """Keep agents from depending on someone else's personal knowledge base."""
     for raw in bindings:
         if str(raw.get("kind")) != "knowledge_base":
             continue
@@ -445,25 +390,13 @@ def agent_has_other_users(session: Session, agent: AgentRecord) -> bool:
 
 
 def _bound_base_ids(session: Session, agent: AgentRecord) -> set[str]:
-    rows = [row.resource_id for row in session.scalars(select(AgentDraftBindingRecord).where(
-        AgentDraftBindingRecord.agent_id == agent.id, AgentDraftBindingRecord.kind == "knowledge_base"))]
-    if agent.published_version_id:
-        rows += [row.resource_id for row in session.scalars(select(ResourceBindingRecord).where(
-            ResourceBindingRecord.agent_version_id == agent.published_version_id,
-            ResourceBindingRecord.kind == "knowledge_base"))]
-    return set(rows)
+    return {row.resource_id for row in session.scalars(select(ResourceBindingRecord).where(
+        ResourceBindingRecord.agent_id == agent.id, ResourceBindingRecord.kind == "knowledge_base"))}
 
 
 def check_binding_scope(session: Session, agent: AgentRecord, *, other_users: bool | None = None,
                         broad_users: bool = False) -> None:
-    """An agent others may use must not bind a base they could not read themselves (decisions 3 and 5), so sharing
-    never widens what a base exposes.
-
-    A ``tenant`` base is always fine. A ``scoped`` base is fine only while the agent's users are exactly its
-    department and member audience, and that audience is covered by the base's audience; role grants and shared
-    spaces (``broad_users``, or rows already present) reach people the check cannot enumerate, so they need a
-    ``tenant`` base. A ``private`` base is never fine. ``other_users`` overrides the detection when the caller is
-    about to add a user."""
+    """An agent others may use must not bind a base they could not read themselves."""
     from nexus_platform.authz.audiences import covered_by
     from nexus_platform.persistence.models import (AgentAudienceRecord, AgentShareRecord, KnowledgeBaseAudienceRecord,
                                                    TenantAgentGrantRecord)
@@ -499,11 +432,7 @@ def agents_exposing_base(session: Session, kb: KnowledgeBaseRecord) -> list[str]
 
 
 def convert_agent_to_enterprise(session: Session, principal: Principal, tenant_id: UUID, agent_id: UUID) -> AgentRecord:
-    """Turn a member's personal agent into an enterprise agent (owner or admin only; decision 2).
-
-    The creator loses maintenance; enterprise managers gain it. Refused while the agent still binds personal
-    knowledge bases, because an enterprise agent may not depend on them: convert those bases first.
-    """
+    """Turn a member's personal agent into an enterprise agent (owner or admin only)."""
     with session.begin():
         user = resolve_user(session, principal)
         require_tenant(session, tenant_id)
@@ -516,14 +445,11 @@ def convert_agent_to_enterprise(session: Session, principal: Principal, tenant_i
             raise NotFound("Agent not found")
         if agent.ownership == ENTERPRISE:
             raise Conflict("The agent is already an enterprise agent")
-        draft = [binding_snapshot(row) for row in session.scalars(
-            select(AgentDraftBindingRecord).where(AgentDraftBindingRecord.agent_id == agent.id))]
-        published = [binding_snapshot(row) for row in session.scalars(
-            select(ResourceBindingRecord).where(ResourceBindingRecord.agent_version_id == agent.published_version_id)
-        )] if agent.published_version_id else []
+        bound = [binding_snapshot(row) for row in session.scalars(
+            select(ResourceBindingRecord).where(ResourceBindingRecord.agent_id == agent.id))]
         agent.ownership = ENTERPRISE
         try:
-            check_knowledge_ownership(session, agent, draft + published)
+            check_knowledge_ownership(session, agent, bound)
         except InvalidConfiguration as exc:
             raise Conflict(f"Convert the bound personal knowledge base first ({exc})") from None
         try:
@@ -536,18 +462,14 @@ def convert_agent_to_enterprise(session: Session, principal: Principal, tenant_i
     return agent
 
 
-def check_knowledge_dependencies(bindings: list[AgentDraftBindingRecord]) -> None:
-    """An agent that binds knowledge bases must bind ``search_knowledge`` (openspec 2026-11-06-knowledge-base).
-
-    The editor selects the knowledge tools together with the first knowledge base; this keeps a published
-    version from binding bases it can never search.
-    """
+def check_knowledge_dependencies(bindings: list[ResourceBindingRecord]) -> None:
+    """An agent that binds knowledge bases must bind ``search_knowledge``."""
     if any(binding.kind == "knowledge_base" for binding in bindings) and not any(
             binding.kind == "tool" and binding.resource_id == "search_knowledge" for binding in bindings):
         raise InvalidConfiguration("knowledge_dependency_missing:search_knowledge")
 
 
-def binding_snapshot(binding: AgentDraftBindingRecord | ResourceBindingRecord) -> dict[str, Any]:
+def binding_snapshot(binding: ResourceBindingRecord) -> dict[str, Any]:
     return {
         "kind": binding.kind,
         "resource_id": binding.resource_id,

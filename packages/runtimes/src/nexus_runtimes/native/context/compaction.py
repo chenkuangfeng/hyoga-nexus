@@ -79,7 +79,7 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
     character_room = summary_max - len(envelope)
     ticket: dict = {}
     scope = hashlib.sha256(json.dumps({
-        'model': policy.compaction_model_profile_version_id or getattr(store, 'compaction_model_key', 'main'),
+        'model': policy.compaction_model_profile_id or getattr(store, 'compaction_model_key', 'main'),
         'algorithm': 'summary-provider-default-v1' if strict else 'handoff-provider-default-v1', 'version': 1,
         'max_output': budget.max_output_tokens, 'max_chars': summary_max,
         'timeout': budget.model_timeout_seconds, 'window': budget.max_context_tokens,

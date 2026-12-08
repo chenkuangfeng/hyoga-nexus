@@ -54,8 +54,7 @@ function onCardAction(action: string, row: (typeof rows.value)[number]) {
           <ResourceDirectoryActions v-if="row.can_maintain" :actions="cardActions" :disabled="busy || editor || audienceOpen" @select="onCardAction($event, row)" />
         </template>
         <div class="agent-card-status">
-          <t-tag size="small" :theme="row.status === 'published' ? 'success' : 'default'" variant="light">{{ t(`adminAgents.${row.status}`, row.status) }}</t-tag>
-          <span>{{ t('adminAgents.version', { version: row.version_counter }) }}</span>
+          <t-tag size="small" :theme="row.status === 'active' ? 'success' : 'default'" variant="light">{{ t(`adminAgents.${row.status}`, row.status) }}</t-tag>
         </div>
       </ResourceDirectoryCard>
     </template>

@@ -19,7 +19,7 @@ from nexus_knowledge.retrieval import rerank as policy
 
 logger = logging.getLogger(__name__)
 
-#: ``(session_factory, tenant_id, user_id, model_version_id, purpose) -> reranker``; raises if not allowed.
+#: ``(session_factory, tenant_id, user_id, model_profile_id, purpose) -> reranker``; raises if not allowed.
 RerankerFactory = Callable[[Any, UUID, UUID, UUID, str], Any]
 _FACTORY: list[RerankerFactory] = []
 

@@ -236,7 +236,7 @@ async function handleMenu(value: string, card: ModelCard) {
   const match = value.match(/^(set|clear)-default-(personal|tenant)$/)
   if (!match) return
   try {
-    await setDefaultModel(tenantId.value, match[2] as ModelScope, card.type, match[1] === 'set' ? card.model.version_id : null)
+    await setDefaultModel(tenantId.value, match[2] as ModelScope, card.type, match[1] === 'set' ? card.model.id : null)
     MessagePlugin.success(t('nexusModels.defaultSaved'))
     await reload()
   } catch (error) {

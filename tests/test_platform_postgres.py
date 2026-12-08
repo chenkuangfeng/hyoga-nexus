@@ -14,7 +14,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from nexus_core.platform import Principal
-from nexus_platform.agents.service import create_agent, publish_agent
+from nexus_platform.agents.service import create_agent
 from nexus_platform.models.service import create_model_profile
 from nexus_platform.runs.service import claim_next, create_run
 from nexus_platform.sessions.service import create_session
@@ -48,15 +48,14 @@ def test_postgres_migrations_concurrent_claim_and_lease_recovery(monkeypatch):
         principal = Principal(id="postgres-test-owner", issuer="integration-test")
         with factory() as session:
             tenant = create_tenant(session, principal, "PostgreSQL integration")
-            _, model_version = create_model_profile(
+            model_profile = create_model_profile(
                 session, principal, tenant.id, name="model", provider="test", model_name="test", options={}
             )
             agent = create_agent(
                 session, principal, tenant.id, name="agent", description="", runtime_type="native",
-                instructions="", model_profile_version_id=model_version.id, budgets={}, bindings=[],
+                instructions="", model_profile_id=model_profile.id, budgets={}, bindings=[],
             )
-            version = publish_agent(session, principal, tenant.id, agent.id)
-            platform_session = create_session(session, principal, tenant.id, agent_version_id=version.id)
+            platform_session = create_session(session, principal, tenant.id, agent_id=agent.id)
             run, _ = create_run(
                 session, principal, tenant.id, platform_session.id, message="first",
                 idempotency_key="concurrent-claim",
@@ -77,7 +76,7 @@ def test_postgres_migrations_concurrent_claim_and_lease_recovery(monkeypatch):
         assert reclaimed_id == claimed_id
 
         with factory() as session:
-            second_session = create_session(session, principal, tenant.id, agent_version_id=version.id)
+            second_session = create_session(session, principal, tenant.id, agent_id=agent.id)
             second_run, _ = create_run(
                 session, principal, tenant.id, second_session.id, message="second",
                 idempotency_key="lease-recovery",

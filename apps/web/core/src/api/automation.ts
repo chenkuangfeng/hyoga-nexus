@@ -68,7 +68,6 @@ export interface Automation {
   // Nexus-only fields (openspec 2026-11-07-tool-expansion 8.2a): the pinned agent, task state and owner.
   agent_id?: string | null
   agent_name?: string
-  agent_version?: number | null
   /** `active`, `paused` (by the owner or a space admin) or `suspended` (by the scheduler; `paused_reason` says why). */
   state?: 'active' | 'paused' | 'suspended' | string
   run_count?: number

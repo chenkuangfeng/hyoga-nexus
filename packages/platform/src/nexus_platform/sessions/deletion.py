@@ -21,7 +21,7 @@ from nexus_platform.authz.audit import audit
 from nexus_platform.errors import Conflict, NotFound
 from nexus_platform.identity.service import require_membership, require_tenant, resolve_user
 from nexus_platform.persistence.models import (
-    Base, ActionApprovalRecord, AgentRecord, AgentVersionRecord, ArtifactRecord, ContextSummaryRecord,
+    Base, ActionApprovalRecord, AgentRecord, ArtifactRecord, ContextSummaryRecord,
     MemoryDraftRecord, MemoryVersionRecord, OutboxRecord, RunDirectiveRecord, RunRecord,
     SessionAdmissionRecord, SessionRecord, TenantRecord, UserRecord,
 )
@@ -193,8 +193,7 @@ def _complete_deletion_locked(db: Session, session_id: UUID) -> bool:
             for run in runs:
                 record_run_usage(db, run.id)
             tenant = db.get(TenantRecord, source.tenant_id)
-            version = db.get(AgentVersionRecord, source.agent_version_id)
-            agent = db.get(AgentRecord, version.agent_id) if version is not None else None
+            agent = db.get(AgentRecord, source.agent_id)
             owner = db.get(UserRecord, source.owner_user_id)
             session_dirs = (
                 (tenant.workspace_dir_name, agent.workspace_dir_name, owner.workspace_dir_name, source.workspace_dir_name)

@@ -2,29 +2,29 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from nexus_core.platform import Principal, new_id, utc_now
-from nexus_platform.errors import Conflict, Forbidden, NotFound
+from nexus_platform.errors import Conflict, NotFound
 from nexus_platform.models.provider_settings import authorize_model
 from nexus_platform.agents.access import require_agent_permission
 from nexus_platform.identity.service import require_membership, require_tenant, resolve_user
 from nexus_platform.orgs.access import is_space_manager
-from nexus_platform.persistence.models import AgentRecord, AgentVersionRecord, SessionRecord
+from nexus_platform.persistence.models import AgentRecord, SessionRecord
 
 
 def create_session(
-    session: Session, principal: Principal, tenant_id: UUID, *, agent_version_id: UUID, title: str = ""
+    session: Session, principal: Principal, tenant_id: UUID, *, agent_id: UUID, title: str = ""
 ) -> SessionRecord:
     """创建已授权会话并提交；事务内组合请使用 create_session_in_transaction。"""
     with session.begin():
         return create_session_in_transaction(session, principal, tenant_id,
-                                             agent_version_id=agent_version_id, title=title)
+                                             agent_id=agent_id, title=title)
 
 
 def create_session_in_transaction(
-    session: Session, principal: Principal, tenant_id: UUID, *, agent_version_id: UUID, title: str = ""
+    session: Session, principal: Principal, tenant_id: UUID, *, agent_id: UUID, title: str = ""
 ) -> SessionRecord:
     """在调用方事务内创建会话，复用成员、智能体和模型授权，不提交事务。
 
@@ -37,29 +37,26 @@ def create_session_in_transaction(
     user = resolve_user(session, principal)
     require_tenant(session, tenant_id)
     require_membership(session, tenant_id, user.id)
-    row = session.execute(
-        select(AgentRecord, AgentVersionRecord)
-        .join(AgentVersionRecord, AgentVersionRecord.agent_id == AgentRecord.id)
-        .where(
+    agent = session.scalar(
+        select(AgentRecord).where(
             AgentRecord.tenant_id == tenant_id,
-            AgentVersionRecord.id == agent_version_id,
-            AgentRecord.published_version_id == agent_version_id,
+            AgentRecord.id == agent_id,
         )
-    ).first()
-    if row is None:
-        raise NotFound("Published agent version not found")
-    agent_version = row[1]
-    require_agent_permission(session, tenant_id, user.id, row[0], "run")
-    if row[0].status == "archived":
+    )
+    if agent is None:
+        raise NotFound("Agent not found")
+    require_agent_permission(session, tenant_id, user.id, agent, "run")
+    if agent.status == "archived":
         raise Conflict("Agent is archived")
-    authorize_model(session, tenant_id, user.id, agent_version.model_profile_version_id)
+    if agent.model_profile_id is None:
+        raise Conflict("Agent model profile is unavailable")
+    authorize_model(session, tenant_id, user.id, agent.model_profile_id)
     created = SessionRecord(
         id=new_id(), tenant_id=tenant_id, owner_user_id=user.id,
-        agent_version_id=agent_version.id, runtime_type=agent_version.runtime_type,
+        agent_id=agent.id, runtime_type=agent.runtime_type,
         title=title.strip(), status="active", created_at=now, updated_at=now,
     )
     session.add(created)
-    # 显式落入当前事务，调用方随后可以安全写入引用该会话的外键。
     session.flush()
     return created
 
@@ -70,7 +67,6 @@ def list_sessions(session: Session, principal: Principal, tenant_id: UUID) -> li
         require_tenant(session, tenant_id)
         require_membership(session, tenant_id, user.id)
         query = select(SessionRecord).where(SessionRecord.tenant_id == tenant_id)
-        # Owners and admins see every session in their space; everyone else sees only their own.
         if not is_space_manager(session, tenant_id, user.id):
             query = query.where(SessionRecord.owner_user_id == user.id)
         return list(session.scalars(query.order_by(SessionRecord.updated_at.desc())))

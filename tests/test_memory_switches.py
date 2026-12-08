@@ -73,7 +73,7 @@ def test_space_settings_default_on_and_only_admins_change_them(settings_client, 
     client, path, identity, owner, member, tenant_id = settings_client
     root = path.removesuffix('/model-settings') + '/native'
     assert client.get(root + '/memory-settings').json() == {
-        'enabled': True, 'write_mode': 'auto', 'extract_instructions': '', 'embedding_model_version_id': None, 'interest_threshold': 3, 'memory_provider': None, 'can_edit': True, 'updated_at': None}
+        'enabled': True, 'write_mode': 'auto', 'extract_instructions': '', 'embedding_model_id': None, 'interest_threshold': 3, 'memory_provider': None, 'can_edit': True, 'updated_at': None}
 
     identity[0] = member
     assert client.get(root + '/memory-settings').json()['can_edit'] is False
@@ -251,14 +251,14 @@ def test_queued_job_completes_without_a_model_call_after_memory_is_turned_off(da
 
 
 def test_agent_draft_rejects_invalid_memory_budget(database):  # noqa: F811
-    from nexus_platform.agents.service import update_agent_draft
+    from nexus_platform.agents.service import update_agent
     principal, tenant, session, run, _ = stack(database)
     snapshot = run.config_snapshot
     with database() as db, pytest.raises(ValueError):
-        update_agent_draft(db, principal, tenant.id, UUID(snapshot['agent_id']), name='Native', description='',
-                           runtime_type='native', instructions='x',
-                           model_profile_version_id=UUID(snapshot['model_profile_version_id']),
-                           budgets={'memory': {'enabled': 'no'}}, bindings=[])
+        update_agent(db, principal, tenant.id, UUID(snapshot['agent_id']), name='Native', description='',
+                     runtime_type='native', instructions='x',
+                     model_profile_id=UUID(snapshot['model_profile_id']),
+                     budgets={'memory': {'enabled': 'no'}}, bindings=[])
 
 
 # ---------------------------------------------------------------- migration

@@ -3,21 +3,21 @@ import { test } from 'node:test'
 
 import type { ModelSettingsView } from '@nexus-web/core/api/nexus-models'
 import {
-  chatModelOptions, countByType, defaultChatVersion, filterCards, flattenModelCards, manageableProviders,
+  chatModelOptions, countByType, defaultChatModelId, filterCards, flattenModelCards, manageableProviders,
   modelOptionsFor, planSave, type ModelEditorForm,
 } from './nexusModelCards.ts'
 
 const view: ModelSettingsView = {
   providers: [
     { id: 'p1', name: 'DeepSeek', base_url: 'https://api.deepseek.com/v1', scope: 'tenant', key_configured: true, key_mask: '•', models: [
-      { id: 'm1', name: 'deepseek-chat', model_type: 'chat', version_id: 'v1', version: 1, options: { temperature: 0.5 } },
-      { id: 'm2', name: 'bge-m3', model_type: 'embedding', version_id: 'v2', version: 1, options: {} },
+      { id: 'm1', name: 'deepseek-chat', model_type: 'chat', options: { temperature: 0.5 } },
+      { id: 'm2', name: 'bge-m3', model_type: 'embedding', options: {} },
     ] },
     { id: 'p2', name: 'Mine', base_url: 'https://example.com/v1', scope: 'personal', key_configured: true, key_mask: '•', models: [
-      { id: 'm3', name: 'gpt-x', model_type: 'chat', version_id: 'v3', version: 2, options: {} },
+      { id: 'm3', name: 'gpt-x', model_type: 'chat', options: {} },
     ] },
   ],
-  defaults: { personal: { chat: 'v3' }, tenant: { chat: 'v1' } },
+  defaults: { personal: { chat: 'm3' }, tenant: { chat: 'm1' } },
   can_manage_tenant: false,
 }
 
@@ -39,9 +39,9 @@ test('cards flatten providers, mark defaults and management rights', () => {
 })
 
 test('agent model options list chat models only; personal default wins', () => {
-  assert.deepEqual(chatModelOptions(view).map(o => o.value), ['v1', 'v3'])
-  assert.equal(defaultChatVersion(view), 'v3')
-  assert.equal(defaultChatVersion({ ...view, defaults: { tenant: { chat: 'v1' } } }), 'v1')
+  assert.deepEqual(chatModelOptions(view).map(o => o.value), ['m1', 'm3'])
+  assert.equal(defaultChatModelId(view), 'm3')
+  assert.equal(defaultChatModelId({ ...view, defaults: { tenant: { chat: 'm1' } } }), 'm1')
 })
 
 test('save plan creates a provider once and reuses it on retry', () => {

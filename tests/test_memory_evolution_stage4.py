@@ -32,7 +32,7 @@ def _old_session(factory, run, rows, *, owner=None, tenant=None, title='旧会�
     with factory() as db, db.begin():
         current = db.get(SessionRecord, run.session_id)
         session = SessionRecord(id=uuid4(), tenant_id=tenant or run.tenant_id, owner_user_id=owner or run.principal_id,
-                                agent_version_id=current.agent_version_id, runtime_type=current.runtime_type,
+                                agent_id=current.agent_id, runtime_type=current.runtime_type,
                                 title=title, status='active', created_at=utc_now(), updated_at=utc_now())
         db.add(session)
         db.flush()

@@ -18,7 +18,7 @@ from test_platform import create_agent_stack, database
 
 def test_submission_failure_rolls_back_snapshot_message_event_audit_and_queue(database):
     principal = Principal(id="atomic", issuer="test")
-    tenant, _, _, _, _, session = create_agent_stack(database, principal)
+    tenant, _, _, session = create_agent_stack(database, principal)
     tables = (RunRecord, MessageRecord, RunEventRecord, AuditRecord, OutboxRecord)
     with database() as db:
         baseline = [db.scalar(select(func.count()).select_from(table)) for table in tables]
@@ -44,7 +44,7 @@ def test_submission_failure_rolls_back_snapshot_message_event_audit_and_queue(da
 
 def test_claim_rollback_does_not_consume_lease_or_attempt(database):
     principal = Principal(id="lease-atomic", issuer="test")
-    tenant, _, _, _, _, session = create_agent_stack(database, principal)
+    tenant, _, _, session = create_agent_stack(database, principal)
     with database() as db:
         create_run(db, principal, tenant.id, session.id, message="hello", idempotency_key="lease")
     with database() as db:

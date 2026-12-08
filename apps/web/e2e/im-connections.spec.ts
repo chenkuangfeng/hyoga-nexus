@@ -6,7 +6,7 @@ test('普通员工可选择共享智能体并配置自己的 IM 连接', async (
     const path = new URL(request.url()).pathname
     const boot: Record<string, unknown> = {
       '/api/v1/tenants/a/knowledge/bases': { items: [] }, '/api/v1/tenants/a/knowledge/shared-bases': { items: [] },
-      '/api/v1/tenants/a/agents': [{ id: 'shared', tenant_id: 'a', name: '共享助手', ownership: 'enterprise', status: 'published', published_version_id: 'v1', can_maintain: false }],
+      '/api/v1/tenants/a/agents': [{ id: 'shared', tenant_id: 'a', name: '共享助手', ownership: 'enterprise', status: 'active', can_maintain: false }],
       '/api/v1/tenants/a/me/channels': {enterprise: [], personal: []},
       '/api/v1/tenants/a/admin/policy': { personal_external_channels: true },
       '/api/v1/tenants/a/me/permissions': { apis: [] },
@@ -53,7 +53,7 @@ test('个人 IM 绑定弹窗展示机器人、可读有效期和复制步骤，�
     const path = new URL(request.url()).pathname
     const boot: Record<string, unknown> = {
       '/api/v1/tenants/a/knowledge/bases': {items: []}, '/api/v1/tenants/a/knowledge/shared-bases': {items: []},
-      '/api/v1/tenants/a/agents': [{id: 'shared', tenant_id: 'a', name: '共享助手', ownership: 'enterprise', status: 'published', published_version_id: 'v1', can_maintain: false}],
+      '/api/v1/tenants/a/agents': [{id: 'shared', tenant_id: 'a', name: '共享助手', ownership: 'enterprise', status: 'active', can_maintain: false}],
       '/api/v1/tenants/a/me/channels': {enterprise: [{id: 'bot', agent_id: 'shared', name: '企业服务助手', kind: 'wecom_bot', status: 'active', owner_user_id: 'admin', bound: false, member_bound: false}], personal: []},
       '/api/v1/tenants/a/admin/policy': {personal_external_channels: true},
       '/api/v1/tenants/a/me/permissions': {apis: []},

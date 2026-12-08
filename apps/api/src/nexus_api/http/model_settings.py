@@ -18,7 +18,7 @@ from nexus_api.http.admin_routes import tenant_admin_route
 from nexus_core.platform import Principal, utc_now
 from nexus_core.runtime import ModelRequest, ModelMessage, RuntimeFault
 from nexus_platform.models import provider_settings as settings
-from nexus_platform.persistence.models import ModelProfileRecord, ModelProfileVersionRecord
+from nexus_platform.persistence.models import ModelProfileRecord
 from nexus_platform.errors import Conflict, NotFound
 from nexus_platform.authz.audit import audit
 from nexus_platform.authz.permissions import require_api_permission
@@ -119,11 +119,11 @@ class EnterpriseModelEditInput(ModelInput):
 
 
 class DefaultInput(BaseModel):
-    """Scoped default preference for one model type; a null version clears that preference."""
+    """Scoped default preference for one model type; a null model clears that preference."""
 
     scope: Literal['personal', 'tenant'] = 'personal'
     model_type: ModelType = 'chat'
-    version_id: UUID | None = None
+    model_profile_id: UUID | None = None
 
 
 class DraftTestInput(BaseModel):
@@ -162,7 +162,7 @@ class AgentInput(BaseModel):
 
     name: str = Field(min_length=1, max_length=160)
     instructions: str = Field(default='You are a helpful assistant.', max_length=20000)
-    model_profile_version_id: UUID | None = None
+    model_profile_id: UUID | None = None
 
 
 def provider_values(body: ProviderInput) -> dict[str, object]:
@@ -280,26 +280,26 @@ def set_default(tenant_id: UUID, body: DefaultInput, principal: Principal = Depe
     """Set or clear an authorized personal/space preference for one model type.
 
     Only chat defaults feed Agent creation in this stage."""
-    settings.set_default(db, principal, tenant_id, body.scope, body.version_id, body.model_type)
+    settings.set_default(db, principal, tenant_id, body.scope, body.model_profile_id, body.model_type)
     return {'status': 'saved'}
 
 
 @tenant_admin_route(router, '/model-settings/agents', methods=['POST'], status_code=201)
 def create_native_agent(tenant_id: UUID, body: AgentInput, principal: Principal = Depends(get_principal), db: Session = Depends(get_database_session)):
-    """Create and publish a Native Agent using explicit, personal or space-default selection.
+    """Create an active Native Agent using explicit, personal or space-default selection.
 
     Selection never mutates existing Agents or sessions. No tools are implicitly granted."""
-    from nexus_platform.agents.service import create_agent, publish_agent
+    from nexus_platform.agents.service import create_agent
     with db.begin():
         user, _ = settings.context(db, principal, tenant_id)
-        selected = body.model_profile_version_id
+        selected = body.model_profile_id
         if selected is None:
             for scope in (str(user.id), 'tenant'):
                 row = db.get(settings.Default, (tenant_id, scope, 'chat'))
                 if row:
                     try:
-                        settings.authorize_model(db, tenant_id, user.id, row.version_id)
-                        selected = row.version_id
+                        settings.authorize_model(db, tenant_id, user.id, row.model_profile_id)
+                        selected = row.model_profile_id
                         break
                     except NotFound:
                         continue
@@ -312,9 +312,8 @@ def create_native_agent(tenant_id: UUID, body: AgentInput, principal: Principal 
         bindings = [{'kind': 'tool', 'resource_id': name, 'resource_version_id': 'v1',
             'source_tenant_id': tenant_id, 'config': {}} for name in preferences['behavior']['enabled_tools']]
     agent = create_agent(db, principal, tenant_id, name=body.name, description='', runtime_type='native',
-        instructions=body.instructions, model_profile_version_id=selected, budgets=budgets, bindings=bindings)
-    version = publish_agent(db, principal, tenant_id, agent.id)
-    return {'id': str(agent.id), 'published_version_id': str(version.id), 'name': agent.name}
+        instructions=body.instructions, model_profile_id=selected, budgets=budgets, bindings=bindings)
+    return {'id': str(agent.id), 'name': agent.name}
 
 
 UNSUPPORTED_TYPE_MESSAGE = '该模型类型暂不支持连接测试'
@@ -404,11 +403,10 @@ def saved_probe(db: Session, principal: Principal, tenant_id: UUID, provider_id:
         if provider.last_test_at and provider.last_test_at.replace(tzinfo=timezone.utc) > utc_now() - DRAFT_TEST_COOLDOWN:
             raise Conflict('Please wait 10 seconds before testing again')
         provider.last_test_at = utc_now()
-        version = db.get(ModelProfileVersionRecord, profile.current_version_id)
-        key = settings.decrypt(db.get(settings.StoredKey, version.credential_reference_id))
+        key = settings.decrypt(db.get(settings.StoredKey, profile.credential_reference_id))
         audit(db, tenant_id, user.id, 'provider.model_debug' if debug_types else 'provider.connection_test',
               'model_provider', str(provider.id))
-        return key, version.model_name, dict(version.options), profile.model_type
+        return key, profile.model_name, dict(profile.options), profile.model_type
 
 
 @tenant_admin_route(router, '/model-settings/providers/{provider_id}/models/{profile_id}/test', methods=['POST'])

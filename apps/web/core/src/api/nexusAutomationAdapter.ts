@@ -84,7 +84,6 @@ export function toWeKnoraAutomation(job: Json): Automation & Json {
     // Nexus-only fields.
     agent_id: job.agent_id ?? null,
     agent_name: String(job.agent_name || ''),
-    agent_version: job.agent_version ?? null,
     state,
     run_count: Number(job.run_count || 0),
     owner_user_id: String(job.owner_user_id || ''),

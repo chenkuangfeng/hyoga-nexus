@@ -101,7 +101,7 @@ def test_scheduled_sessions_are_released_at_start_up_and_others_are_not(database
     now = utc_now()
     with database() as db:
         db.add(CronJobRecord(id=new_id(), tenant_id=tenant.id, owner_user_id=scheduled.principal_id,
-                             agent_version_id=session.agent_version_id, session_id=session.id, name="job", prompt="x",
+                             agent_id=session.agent_id, session_id=session.id, name="job", prompt="x",
                              rule={"kind": "interval", "minutes": 5}, timezone="UTC", state="active",
                              next_run_at=now + timedelta(minutes=5), created_at=now))
         db.commit()

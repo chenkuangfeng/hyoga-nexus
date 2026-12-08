@@ -46,7 +46,7 @@ def test_summary_is_ignored_when_a_covered_run_is_no_longer_visible(database):
     # The summary's source Run must belong to this session's allowed set. A Run from another session is
     # not in that set, so the cut must be ignored and the covered rows must come back.
     with database() as db:
-        other_session = create_session(db, principal, tenant.id, agent_version_id=session.agent_version_id)
+        other_session = create_session(db, principal, tenant.id, agent_id=session.agent_id)
         other, _ = create_run(db, principal, tenant.id, other_session.id, message='Elsewhere', idempotency_key='other')
         other_session_run = other.id
     # Drain the other session's run first so the next worker pass serves this session.

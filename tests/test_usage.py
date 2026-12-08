@@ -23,7 +23,7 @@ MEMBER = Principal('usage-member', 'test')
 
 @pytest.fixture
 def stack(database):
-    tenant, _, _, agent, version, session = create_agent_stack(database, OWNER)
+    tenant, _, agent, session = create_agent_stack(database, OWNER)
     with database() as db:
         add_member(db, OWNER, tenant.id, MEMBER, TenantRole.CONTRIBUTOR)
     with database() as db:
@@ -33,7 +33,7 @@ def stack(database):
     with database() as db:
         roles.assign_role(db, OWNER, tenant.id, _uid(database, MEMBER), role.id)
     with database() as db:
-        member_session = create_session(db, MEMBER, tenant.id, agent_version_id=version.id, title='m')
+        member_session = create_session(db, MEMBER, tenant.id, agent_id=agent.id, title='m')
     return database, tenant.id, session.id, member_session.id
 
 
@@ -61,6 +61,7 @@ def test_ended_runs_join_the_daily_ledger_once(stack):
         rows = db.scalars(select(UsageLedgerRecord)).all()
         assert [(row.runs, row.input_tokens, row.output_tokens, row.cache_read_tokens) for row in rows] == [
             (2, 120, 60, 6)]
+        assert rows[0].model_profile_id is not None
         assert service.unrecorded_runs(db) == []
 
 

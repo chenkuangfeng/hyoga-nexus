@@ -91,7 +91,7 @@ def test_destructive_tools_cannot_be_remembered(settings_client, database):  # n
     assert client.post(f'{path}/{pending[0]["id"]}', json={'approve': True}).status_code == 200
 
 
-def test_grants_are_bound_to_the_agent_version(database):  # noqa: F811
+def test_grants_are_bound_to_the_agent(database):  # noqa: F811
     from nexus_platform.runs.approvals import grant_for_call
     from nexus_platform.persistence.models import ActionGrantRecord
     from nexus_core.platform import new_id, utc_now
@@ -99,12 +99,12 @@ def test_grants_are_bound_to_the_agent_version(database):  # noqa: F811
     with database() as db, db.begin():
         row = db.get(RunRecord, run.id)
         db.add(ActionGrantRecord(id=new_id(), tenant_id=tenant.id, principal_id=row.principal_id, scope='session',
-                                 scope_id=session.id, agent_version_id=UUID(row.config_snapshot['agent_version_id']),
+                                 scope_id=session.id, agent_id=UUID(row.config_snapshot['agent_id']),
                                  tool_name='write', risk='write', created_at=utc_now()))
     with database() as db, db.begin():
         row = db.get(RunRecord, run.id)
         assert grant_for_call(db, row, ToolCall('c', 'write', '{}')) is True
-        row.config_snapshot = {**row.config_snapshot, 'agent_version_id': str(new_id())}
+        row.config_snapshot = {**row.config_snapshot, 'agent_id': str(new_id())}
         assert grant_for_call(db, row, ToolCall('c', 'write', '{}')) is False
 
 

@@ -27,7 +27,7 @@ from nexus_sandbox.settings import load_settings
 from nexus_worker.__main__ import run_once
 from test_native_runtime import FakeModel, call, run_row
 from test_platform import database  # noqa: F401  (pytest fixture)
-from test_skills_platform import PRINCIPAL, _agent, _publish, _tenant, _version_for
+from test_skills_platform import PRINCIPAL, _agent, _publish, _tenant
 
 SKILL = '---\nname: greeter\ndescription: Greets\ntools: []\n---\n# Run the scripts under $NEXUS_SKILL_DIR/scripts\n'
 FILES = {
@@ -65,12 +65,11 @@ def gate(monkeypatch, tmp_path):
 
 
 def _run_context(database, budgets=None, tools=TOOLS, skill=SKILL, files=FILES):
-    tenant, model_version = _tenant(database)
+    tenant, model_profile = _tenant(database)
     published = _publish(database, tenant, text=skill, files=files)
-    agent_id = _agent(database, tenant, model_version, [published], tools=tools, budgets=budgets)
-    agent_version_id = _version_for(database, tenant, agent_id)
+    agent_id = _agent(database, tenant, model_profile, [published], tools=tools, budgets=budgets)
     with database() as db:
-        session = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='S')
+        session = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='S')
         run, _ = create_run(db, PRINCIPAL, tenant.id, session.id, message='Greet', idempotency_key='g-1')
         run_id = run.id
     with database() as db:
@@ -227,11 +226,11 @@ def _builtin_host_skill(database, tmp_path):
 
 
 def _host_run(database, gate, tmp_path):
-    tenant, model_version = _tenant(database)
+    tenant, model_profile = _tenant(database)
     published = _builtin_host_skill(database, tmp_path)
-    agent_version_id = _version_for(database, tenant, _agent(database, tenant, model_version, [published], tools=TOOLS))
+    agent_id = _agent(database, tenant, model_profile, [published], tools=TOOLS)
     with database() as db:
-        session = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='S')
+        session = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='S')
         create_run(db, PRINCIPAL, tenant.id, session.id, message='Run', idempotency_key='host-1')
     with database() as db:
         task = claim_next(db, 'script-worker')
@@ -287,11 +286,11 @@ CALL = json.dumps({'name': 'greeter', 'script': 'scripts/go.py', 'stdin': '{"tex
 
 
 def _worker_run(database, key, budgets=None):
-    tenant, model_version = _tenant(database)
+    tenant, model_profile = _tenant(database)
     published = _publish(database, tenant, text=SKILL, files=FILES)
-    agent_version_id = _version_for(database, tenant, _agent(database, tenant, model_version, [published], tools=TOOLS, budgets=budgets))
+    agent_id = _agent(database, tenant, model_profile, [published], tools=TOOLS, budgets=budgets)
     with database() as db:
-        session = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='Approve')
+        session = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='Approve')
         run, _ = create_run(db, PRINCIPAL, tenant.id, session.id, message='Greet', idempotency_key=key)
         return tenant.id, run.id
 
@@ -362,7 +361,7 @@ def test_a_script_uses_the_dependencies_built_at_install_time(database, gate, mo
         wheel.writestr('nexusdemo-1.0.dist-info/RECORD', '')
     monkeypatch.setenv('PIP_NO_INDEX', '1')
     monkeypatch.setenv('PIP_FIND_LINKS', str(wheels))
-    tenant, model_version = _tenant(database)
+    tenant, model_profile = _tenant(database)
     from nexus_platform.skills.service import install_bundle
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w') as archive:
@@ -376,10 +375,9 @@ def test_a_script_uses_the_dependencies_built_at_install_time(database, gate, mo
         row = db.scalar(select(SkillVersionRecord))
         assert row.build_state == 'ready', row.build_error
         published = {'skill': 'greeter', 'version_id': str(row.id)}
-    agent_id = _agent(database, tenant, model_version, [published], tools=TOOLS)
-    agent_version_id = _version_for(database, tenant, agent_id)
+    agent_id = _agent(database, tenant, model_profile, [published], tools=TOOLS)
     with database() as db:
-        session = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='S')
+        session = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='S')
         run, _ = create_run(db, PRINCIPAL, tenant.id, session.id, message='Go', idempotency_key='dep-1')
     with database() as db:
         task = claim_next(db, 'script-worker')

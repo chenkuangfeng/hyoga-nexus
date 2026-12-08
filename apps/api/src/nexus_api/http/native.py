@@ -79,7 +79,7 @@ def steer(tenant_id: UUID, run_id: UUID, body: SteerInput,
 class MemoryCaptureUpdate(BaseModel):
     """Enabling requires a capture model; the model is authorized again on every extraction."""
     enabled: bool
-    model_profile_version_id: UUID | None = None
+    model_profile_id: UUID | None = None
     capacity_policy: Literal['reject', 'evict_auto'] = 'reject'
 
 
@@ -102,7 +102,7 @@ def update_memory_capture(tenant_id: UUID, body: MemoryCaptureUpdate, principal:
     """Turn automatic capture on or off for the caller in this space."""
     try:
         return memory_capture.set_capture(db, principal, tenant_id, enabled=body.enabled,
-                                          model_profile_version_id=body.model_profile_version_id,
+                                          model_profile_id=body.model_profile_id,
                                           capacity_policy=body.capacity_policy)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -115,7 +115,7 @@ class MemorySpaceSettingsUpdate(BaseModel):
     #: Custom extraction rules (at most 1000 characters); omitted keeps the current rules, '' clears them.
     extract_instructions: str | None = Field(default=None, max_length=1000)
     #: Embedding model for semantic memory recall; null turns it off, omitted keeps the current choice.
-    embedding_model_version_id: UUID | None = None
+    embedding_model_id: UUID | None = None
     #: Conversations a subject must come up in before it is proposed as an interest (2-10); omitted keeps it.
     interest_threshold: int | None = Field(default=None, ge=2, le=10)
     #: Registered external memory provider; null for built-in only, omitted keeps the current choice.
@@ -139,10 +139,10 @@ def update_memory_settings(tenant_id: UUID, body: MemorySpaceSettingsUpdate, pri
                            db: Session = Depends(get_database_session)):
     """Turn long-term memory on or off for the whole space and choose the write mode (owners and admins)."""
     from nexus_memory.ports import UNSET
-    embedding = body.embedding_model_version_id if 'embedding_model_version_id' in body.model_fields_set else UNSET
+    embedding = body.embedding_model_id if 'embedding_model_id' in body.model_fields_set else UNSET
     return memory_switches.set_space_settings(db, principal, tenant_id, enabled=body.enabled, write_mode=body.write_mode,
                                              extract_instructions=body.extract_instructions,
-                                             embedding_model_version_id=embedding,
+                                             embedding_model_id=embedding,
                                              interest_threshold=body.interest_threshold,
                                              memory_provider=body.memory_provider if 'memory_provider' in body.model_fields_set else UNSET)
 
@@ -310,7 +310,7 @@ def delete_tool_grant(tenant_id: UUID, session_id: UUID, grant_id: UUID, princip
 
 class ModelBranch(BaseModel):
     """An explicit authorized target model; no hidden mutation of an existing Session."""
-    model_profile_version_id: UUID
+    model_profile_id: UUID
 
 
 @router.post('/sessions/{session_id}/model-branch', status_code=201)
@@ -318,4 +318,4 @@ def model_branch(tenant_id: UUID, session_id: UUID, body: ModelBranch,
                  principal: Principal = Depends(get_principal), db: Session = Depends(get_database_session)):
     """Preserve authorized history in an idle model branch, leaving the source intact."""
     from nexus_platform.sessions.fork import fork
-    return fork(db, principal, tenant_id, session_id, body.model_profile_version_id)
+    return fork(db, principal, tenant_id, session_id, body.model_profile_id)

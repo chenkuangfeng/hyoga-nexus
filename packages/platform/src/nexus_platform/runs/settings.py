@@ -17,13 +17,13 @@ LABELS = {
     'memory_interval': '长期记忆提醒间隔', 'durable_checkpoint_interval': '持久检查点提醒间隔',
     'user_direction_interval': '询问用户方向间隔', 'project_name': '项目名称', 'project_context': '项目规则与记忆指针',
     'working_memory_tail': '工作记忆放在历史尾部（提高提示缓存复用）',
-    'compaction_model_profile_version_id': '压缩摘要使用的模型（空为智能体模型）',
+    'compaction_model_profile_id': '压缩摘要使用的模型（空为智能体模型）',
     'delta_flush_ms': '流式文本合并时间窗口（毫秒，0 为逐块写入）', 'delta_flush_chars': '流式文本合并字符数',
     'tool_access': '工具访问级别（read_only / standard / strict）',
     'tool_injection_scan': '扫描工具输出中的疑似指令注入',
     'tool_groups_enabled': '工具组开关（沙箱、Web 等高影响组默认关闭）',
     'tool_search_min_tokens': '渐进加载工具的 schema 估算阈值（Token，0 为关闭）',
-    'vision_model_profile_version_id': '图像理解使用的视觉模型（空为未配置）',
+    'vision_model_profile_id': '图像理解使用的视觉模型（空为未配置）',
     'sandbox_exec_timeout_seconds': '沙箱命令默认超时（秒）', 'sandbox_output_limit': '沙箱命令每路输出保留上限（字符）', 'sandbox_profile': '沙箱档位（留空用部署默认档位）',
 }
 
@@ -113,7 +113,7 @@ def save(db, principal, tenant_id, settings: dict, expected_version: int) -> dic
             authorize_resource(db, tenant_id, 'tool', name, resource_version_id='v1')
         for model_id in settings['behavior']['fallback_models']:
             authorize_model(db, tenant_id, user.id, UUID(model_id))
-        compaction_model = settings['behavior']['compaction_model_profile_version_id']
+        compaction_model = settings['behavior']['compaction_model_profile_id']
         if compaction_model:
             authorize_model(db, tenant_id, user.id, UUID(compaction_model))
         if row:

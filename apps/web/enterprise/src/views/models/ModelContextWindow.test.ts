@@ -24,7 +24,7 @@ function editor(t: Parameters<typeof fixture>[0], editing?: ModelCard) {
 }
 
 function card(type: 'chat' | 'embedding' = 'chat'): ModelCard {
-  const model = { id: 'm', name: 'model', display_name: 'Model', model_type: type, version_id: 'v1', version: 1,
+  const model = { id: 'm', name: 'model', display_name: 'Model', model_type: type,
     options: { protocol: 'openai_chat_completions', context_window_k: 10 } }
   return { model, provider: { id: 'p', name: 'Custom', base_url: 'https://models.example/v1', scope: 'tenant',
     key_configured: true, key_mask: 'configured', models: [model] } }

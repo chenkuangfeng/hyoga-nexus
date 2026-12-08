@@ -1,4 +1,4 @@
-"""SQLAlchemy reads for submission configuration; published values leave as independent copies."""
+"""SQLAlchemy reads for submission configuration; values leave as independent copies."""
 from copy import deepcopy
 from datetime import datetime
 from uuid import UUID
@@ -7,10 +7,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from nexus_platform.persistence.models import (
-    AgentRecord, AgentVersionRecord, ModelProfileRecord, ModelProfileVersionRecord,
-    ResourceBindingRecord, SessionRecord,
+    AgentRecord, ModelProfileRecord, ResourceBindingRecord, SessionRecord,
 )
-from .configuration import BoundResource, PublishedAgent, PublishedModel, SubmissionSession
+from .configuration import ActiveAgent, ActiveModel, BoundResource, SubmissionSession
 
 
 class SqlAlchemySubmissionCatalog:
@@ -28,39 +27,31 @@ class SqlAlchemySubmissionCatalog:
         if row is None:
             return None
         self._sessions[row.id] = row
-        return SubmissionSession(row.id, row.agent_version_id, row.status)
+        return SubmissionSession(row.id, row.agent_id, row.status)
 
     def runtime_policy(self, tenant_id: UUID) -> dict:
         """Return a fresh space policy for freezing into a newly submitted Run."""
         from .space_settings import read_policy
         return read_policy(self.session, tenant_id)
 
-    def agent_version(self, version_id: UUID) -> PublishedAgent | None:
-        row = self.session.get(AgentVersionRecord, version_id)
-        if row is None:
-            return None
-        return PublishedAgent(row.id, row.agent_id, row.version, row.content_hash, row.runtime_type,
-                              row.model_profile_version_id, deepcopy(row.budgets))
-
-    def agent_tenant(self, agent_id: UUID) -> UUID | None:
+    def agent(self, agent_id: UUID) -> ActiveAgent | None:
         row = self.session.get(AgentRecord, agent_id)
-        return row.tenant_id if row is not None else None
+        if row is None or row.model_profile_id is None:
+            return None
+        return ActiveAgent(row.id, row.tenant_id, row.runtime_type,
+                           row.model_profile_id, deepcopy(row.budgets), row.status)
 
-    def bindings(self, version_id: UUID) -> list[BoundResource]:
+    def bindings(self, agent_id: UUID) -> list[BoundResource]:
         return [BoundResource(row.id, row.kind, row.resource_id, row.resource_version_id,
                               row.source_tenant_id, deepcopy(row.binding_config))
                 for row in self.session.scalars(select(ResourceBindingRecord).where(
-                    ResourceBindingRecord.agent_version_id == version_id))]
+                    ResourceBindingRecord.agent_id == agent_id))]
 
-    def model_version(self, version_id: UUID) -> PublishedModel | None:
-        row = self.session.get(ModelProfileVersionRecord, version_id)
+    def model(self, profile_id: UUID) -> ActiveModel | None:
+        row = self.session.get(ModelProfileRecord, profile_id)
         if row is None:
             return None
-        return PublishedModel(row.id, row.profile_id, row.content_hash, row.credential_reference_id)
-
-    def model_tenant(self, profile_id: UUID) -> UUID | None:
-        row = self.session.get(ModelProfileRecord, profile_id)
-        return row.tenant_id if row is not None else None
+        return ActiveModel(row.id, row.tenant_id, row.credential_reference_id)
 
     def touch_session(self, session_id: UUID, at: datetime) -> None:
         """Update only a Session already locked through this catalog; never acquire an unscoped row."""

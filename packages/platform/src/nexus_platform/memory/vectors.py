@@ -1,6 +1,6 @@
 """Semantic memory recall: vectors for published versions (openspec 2026-11-06-memory-evolution stage 5, D2).
 
-- The space chooses an embedding model (`memory_space_settings.embedding_model_version_id`). Without one,
+- The space chooses an embedding model (`memory_space_settings.embedding_model_id`). Without one,
   memory search stays keyword only.
 - The worker fills `memory_embeddings` for current versions of active entries (`embedding_tick`), with each
   owner's own key (`owner_model_call`, purpose `memory.embedding`). Publishing never waits for it.
@@ -42,7 +42,7 @@ class Embedder(Protocol):
     async def close(self) -> None: ...
 
 
-#: `(factory, tenant_id, owner_id, model_version_id) -> Embedder`; raises when the owner cannot use the model.
+#: `(factory, tenant_id, owner_id, model_profile_id) -> Embedder`; raises when the owner cannot use the model.
 EmbedderFactory = Callable[[Any, UUID, UUID, UUID], Embedder]
 _FACTORY: list[EmbedderFactory] = []
 _FAILED: dict[tuple[UUID, UUID], float] = {}
@@ -55,7 +55,7 @@ def set_embedder_factory(factory: EmbedderFactory | None) -> None:
 
 def embedding_model(db: Session, tenant_id: UUID) -> UUID | None:
     row = db.get(MemorySpaceSettingsRecord, tenant_id)
-    return row.embedding_model_version_id if row else None
+    return row.embedding_model_id if row else None
 
 
 def owner_vectors(db: Session, tenant_id: UUID, owner_id: UUID, model_id: UUID) -> list[tuple[UUID, list[float]]]:
@@ -65,7 +65,7 @@ def owner_vectors(db: Session, tenant_id: UUID, owner_id: UUID, model_id: UUID) 
         .join(MemoryEntryRecord, (MemoryEntryRecord.id == MemoryEmbeddingRecord.entry_id)
               & (MemoryEntryRecord.current_version == MemoryEmbeddingRecord.version))
         .where(MemoryEmbeddingRecord.tenant_id == tenant_id, MemoryEmbeddingRecord.owner_user_id == owner_id,
-               MemoryEmbeddingRecord.model_version_id == model_id, MemoryEntryRecord.active.is_(True))).all()
+               MemoryEmbeddingRecord.model_profile_id == model_id, MemoryEntryRecord.active.is_(True))).all()
     return [(entry_id, list(vector)) for entry_id, vector in rows]
 
 
@@ -99,15 +99,15 @@ def _missing(db: Session, limit: int) -> list[tuple[UUID, UUID, UUID, int, UUID,
     """(tenant, owner, entry, version, model, text) of current versions without a vector for their space's model."""
     rows = db.execute(
         select(MemoryEntryRecord.tenant_id, MemoryEntryRecord.owner_user_id, MemoryEntryRecord.id,
-               MemoryEntryRecord.current_version, MemorySpaceSettingsRecord.embedding_model_version_id,
+               MemoryEntryRecord.current_version, MemorySpaceSettingsRecord.embedding_model_id,
                MemoryEntryRecord.topic, MemoryEntryRecord.fact_identity, MemoryVersionRecord.content)
         .join(MemorySpaceSettingsRecord, MemorySpaceSettingsRecord.tenant_id == MemoryEntryRecord.tenant_id)
         .join(MemoryVersionRecord, (MemoryVersionRecord.entry_id == MemoryEntryRecord.id)
               & (MemoryVersionRecord.version == MemoryEntryRecord.current_version))
         .outerjoin(MemoryEmbeddingRecord, (MemoryEmbeddingRecord.entry_id == MemoryEntryRecord.id)
                    & (MemoryEmbeddingRecord.version == MemoryEntryRecord.current_version)
-                   & (MemoryEmbeddingRecord.model_version_id == MemorySpaceSettingsRecord.embedding_model_version_id))
-        .where(MemorySpaceSettingsRecord.embedding_model_version_id.is_not(None),
+                   & (MemoryEmbeddingRecord.model_profile_id == MemorySpaceSettingsRecord.embedding_model_id))
+        .where(MemorySpaceSettingsRecord.embedding_model_id.is_not(None),
                MemorySpaceSettingsRecord.enabled.is_(True), MemoryEntryRecord.active.is_(True),
                MemoryEmbeddingRecord.entry_id.is_(None))
         .limit(limit * 4)).all()
@@ -149,7 +149,7 @@ async def embedding_tick(factory: Callable[[], Session]) -> int:
         with factory() as db, db.begin():
             for (entry, version, _), vector in zip(items, vectors):
                 if db.get(MemoryEmbeddingRecord, (entry, version, model)) is None:
-                    db.add(MemoryEmbeddingRecord(entry_id=entry, version=version, model_version_id=model,
+                    db.add(MemoryEmbeddingRecord(entry_id=entry, version=version, model_profile_id=model,
                                                  tenant_id=tenant, owner_user_id=owner, dims=len(vector),
                                                  vector=[float(x) for x in vector], created_at=utc_now()))
                     stored += 1

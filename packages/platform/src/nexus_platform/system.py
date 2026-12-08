@@ -25,7 +25,7 @@ from nexus_platform.authz.resources import register_resource
 from nexus_platform.errors import InvalidConfiguration, NotFound
 from nexus_platform.identity.service import require_membership, require_tenant, resolve_user
 from nexus_platform.persistence.models import (
-    AgentDraftBindingRecord, PlatformResourceRecord, ResourceBindingRecord,
+    PlatformResourceRecord, ResourceBindingRecord,
     TenantBuiltinDisabledRecord, TenantRecord, UserRecord,
 )
 
@@ -76,10 +76,6 @@ def sync_builtin_tools(session: Session) -> int:
             ResourceBindingRecord.source_tenant_id == SYSTEM_TENANT_ID,
             ResourceBindingRecord.kind == "tool",
             ResourceBindingRecord.resource_id.in_(stale)))
-        session.execute(delete(AgentDraftBindingRecord).where(
-            AgentDraftBindingRecord.source_tenant_id == SYSTEM_TENANT_ID,
-            AgentDraftBindingRecord.kind == "tool",
-            AgentDraftBindingRecord.resource_id.in_(stale)))
         session.execute(delete(TenantBuiltinDisabledRecord).where(
             TenantBuiltinDisabledRecord.kind == "tool",
             TenantBuiltinDisabledRecord.resource_id.in_(stale)))

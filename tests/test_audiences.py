@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 from nexus_api.dependencies.platform import get_database_session, get_principal
 from nexus_api.main import app
 from nexus_platform.agents import access as agent_access
-from nexus_platform.agents.service import publish_agent
 from nexus_platform.errors import InvalidConfiguration
 from nexus_platform.knowledge import access as kb_access
 from nexus_platform.orgs import service as orgs
@@ -105,15 +104,24 @@ def test_scoped_bases_are_read_by_their_audience(org, client):
 
 
 def test_bindings_never_reach_people_who_cannot_read_the_base(org, client):
+    from nexus_platform.system import ensure_system_resources
     factory, tid, model_id, units = org
     http, _ = client
+    with factory() as db:
+        ensure_system_resources(db)
     kb_id = _kb(factory, OWNER, tid, 'east notes', ownership='enterprise')
     base_path = f'/api/v1/tenants/{tid}/knowledge/bases/{kb_id}/audience'
     http.put(base_path, json={'items': [{'kind': 'org_unit', 'id': str(units['sales'])}]})
     tool = {'kind': 'tool', 'resource_id': 'search_knowledge', 'resource_version_id': 'v1', 'source_tenant_id': tid,
             'config': {}}
+    from nexus_platform.agents.service import create_agent
+    with factory() as db:
+        with pytest.raises(InvalidConfiguration, match='knowledge_dependency_missing:search_knowledge'):
+            create_agent(db, OWNER, tid, name='Missing tool', description='', runtime_type='native',
+                         instructions='', model_profile_id=model_id, budgets={},
+                         bindings=[_kb_binding(tid, kb_id)], ownership='enterprise')
     agent_id = _agent(factory, OWNER, tid, model_id, 'East bot', ownership='enterprise',
-                      bindings=[_kb_binding(tid, kb_id)])
+                      bindings=[_kb_binding(tid, kb_id), tool])
     agent_path = f'/api/v1/tenants/{tid}/agents/{agent_id}/audience'
     assert http.put(agent_path, json={'items': [{'kind': 'org_unit', 'id': str(units['east'])}]}).status_code == 200
     wider = http.put(agent_path, json={'items': [{'kind': 'org_unit', 'id': str(units['root'])}]})
@@ -126,7 +134,3 @@ def test_bindings_never_reach_people_who_cannot_read_the_base(org, client):
     with factory() as db:
         with pytest.raises(InvalidConfiguration, match='binding_scope_narrower'):
             agent_access.set_agent_grants(db, OWNER, tid, role.id, agent_id, ['run'])
-    with factory() as db:
-        with pytest.raises(InvalidConfiguration):  # the knowledge tool is missing; scope itself is fine
-            publish_agent(db, OWNER, tid, agent_id)
-    assert tool['kind'] == 'tool'

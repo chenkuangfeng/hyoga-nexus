@@ -13,7 +13,7 @@ from nexus_tools.builtins.registration import builtins
 from nexus_tools import policy
 from test_native_runtime import FakeModel  # noqa: F401
 from test_platform import database  # noqa: F401  (pytest fixture)
-from test_skills_platform import PRINCIPAL, _agent, _tenant, _version_for
+from test_skills_platform import PRINCIPAL, _agent, _tenant
 from types import SimpleNamespace
 
 MD = '---\nname: my-notes\ndescription: Keeps my notes tidy\ntools: []\n---\n# Steps\nWrite short notes.\nSame line\nSame line\n'
@@ -25,15 +25,14 @@ def run(database):
     """A prepared Run of an agent that can write skills but binds none."""
     import test_skills_platform as base
     from nexus_platform.authz.resources import register_resource
-    tenant, model_version = _tenant(database)
+    tenant, model_profile = _tenant(database)
     with database() as db:
         for name in ('manage_skill', 'save_skill', 'rollback_skill'):
             register_resource(db, tenant_id=tenant.id, kind='tool', resource_id=name, version_id='v1')
         db.commit()
-    agent_id = _agent(database, tenant, model_version, [], tools=TOOLS)
-    agent_version_id = _version_for(database, tenant, agent_id)
+    agent_id = _agent(database, tenant, model_profile, [], tools=TOOLS)
     with database() as db:
-        session = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='S')
+        session = create_session(db, PRINCIPAL, tenant.id, agent_id=agent_id, title='S')
         created, _ = create_run(db, PRINCIPAL, tenant.id, session.id, message='Write a skill', idempotency_key='sk-1')
     with database() as db:
         task = claim_next(db, 'skill-worker')
@@ -207,7 +206,7 @@ def test_save_skill_projects_ready_version_clears_draft_invalidates_snapshot_and
         assert db.get(SessionSkillSnapshotRecord, run.context.session_id) is None
         sess = db.get(SessionRecord, run.context.session_id)
         index_text = session_index(db, run.context.tenant_id, run.context.session_id,
-                                   sess.agent_version_id, run.context.principal_id)
+                                   sess.agent_id, run.context.principal_id)
         assert 'ak-helper | Run akshare analysis script' in index_text
 
     # Remove the projected directory to simulate a cold worker, then load_skill (without ${NEXUS_SKILL_DIR})

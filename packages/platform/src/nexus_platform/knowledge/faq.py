@@ -294,9 +294,9 @@ async def _index_base(factory, kb_id: UUID, ids: list[UUID]) -> int:
                    for r in db.scalars(select(FaqEntryRecord).where(FaqEntryRecord.id.in_(ids),
                                                                     FaqEntryRecord.status == 'active'))]
         config = faq_config(kb)
-        use_vectors = bool(kb.indexing.get('vector')) and kb.embedding_model_version_id is not None
+        use_vectors = bool(kb.indexing.get('vector')) and kb.embedding_model_id is not None
         keyword = bool(kb.indexing.get('keyword'))
-        ctx = (kb.tenant_id, kb.created_by, kb.embedding_model_version_id, kb.embedding_dimension)
+        ctx = (kb.tenant_id, kb.created_by, kb.embedding_model_id, kb.embedding_dimension)
         index = stores.vector_index_for(db, kb)
     tenant_id, owner_id, model_id, dimension = ctx
     collection = collection_name(str(kb_id))

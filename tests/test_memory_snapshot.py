@@ -84,7 +84,7 @@ def test_snapshots_are_per_session(database):  # noqa: F811
     _index(database, run, session.id)
     _publish(database, run, 'Beta Rule', 'beta body')
     with database() as db:
-        other = create_session(db, principal, tenant.id, agent_version_id=session.agent_version_id)
+        other = create_session(db, principal, tenant.id, agent_id=session.agent_id)
         other_id = other.id
     second = _index(database, run, other_id)
     assert 'Beta Rule' in second and 'Alpha Rule' in second
