@@ -126,13 +126,15 @@ class SandboxManager:
         s_dir = session_dir or str(session_id)
         user_root, workspace, outputs = self._directories(t_dir, a_dir, u_dir, s_dir)
         skills = user_root / 'skills'
+        drafts = skills / 'drafts'
         home = user_root / 'home'
         has_user_scope = user_id is not None or user_dir is not None
         data = user_root / 'data' if has_user_scope else None
         envs = self.settings.envs_root
 
         def prepare_mounts() -> None:
-            for directory in (workspace, outputs, skills, home, envs):
+            mount_dirs = (skills, home, envs) if self.settings.backend == 'local' else (workspace, outputs, skills, home, envs, drafts)
+            for directory in mount_dirs:
                 directory.mkdir(parents=True, exist_ok=True)
             if data is not None:
                 data.mkdir(parents=True, exist_ok=True)
@@ -140,7 +142,10 @@ class SandboxManager:
                 temporary.mkdir(exist_ok=True)
                 # Never follow a workspace symlink while preparing/chowning a mount. These directories are
                 # user writable at runtime, so a replaced mount root must fail closed before a new command.
-                for directory in (user_root, data, temporary, home):
+                checked = [user_root, data, temporary, home]
+                if self.settings.backend != 'local':
+                    checked.append(drafts)
+                for directory in checked:
                     try:
                         mode = directory.lstat().st_mode
                     except OSError:
@@ -148,7 +153,7 @@ class SandboxManager:
                     if not stat.S_ISDIR(mode):
                         raise SandboxError('sandbox_workspace_invalid')
                 if self.settings.backend != 'local' and sys.platform.startswith('linux') and os.getuid() == 0:
-                    for directory in (data, temporary, home):
+                    for directory in (data, temporary, home, drafts):
                         descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                         try:
                             os.fchown(descriptor, 65534, 65534)
@@ -157,19 +162,21 @@ class SandboxManager:
                             os.close(descriptor)
 
         files = HostFileStore(workspace, outputs, quota_bytes=self.settings.workspace_quota_mb * 1024 * 1024,
-                              mutation_lock=(self.settings.root, leases.session_name(tenant_id, session_id)))
+                              mutation_lock=(self.settings.root, leases.session_name(tenant_id, session_id)),
+                              drafts=drafts)
         key = f'{tenant_id}/{session_id}'
         if self.settings.backend == 'docker':
             container_session = str(session_id) if execution_id is None else f'{session_id}-{execution_id}'
             config_id = self.settings.configuration_id + ('-user-data' if data is not None else '')
-            executor = DockerExecutor(self.docker, container_name(str(tenant_id), container_session, self.settings.profile, config_id), workspace, outputs, skills, envs, data, home)
+            executor = DockerExecutor(self.docker, container_name(str(tenant_id), container_session, self.settings.profile, config_id),
+                                      workspace, outputs, skills, envs, data, home, drafts=drafts)
         elif self.settings.backend == 'bwrap':
-            executor = BwrapExecutor(self.bwrap, workspace, outputs, skills, envs, data, home)
+            executor = BwrapExecutor(self.bwrap, workspace, outputs, skills, envs, data, home, drafts=drafts)
         elif self.settings.backend == 'local':
             from .settings import sandbox_local_allowed
             if not sandbox_local_allowed(self.settings):
                 raise SandboxError('sandbox_local_not_allowed')
-            executor = LocalExecutor(files.roots, self.settings.env_passthrough, skills, envs, data, home)
+            executor = LocalExecutor(files.roots, self.settings.env_passthrough, skills, envs, data, home, drafts=drafts)
         else:
             executor = RemoteExecutor(self.settings, str(tenant_id), str(session_id))
         self._last_used[key] = time.monotonic()

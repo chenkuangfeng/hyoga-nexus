@@ -14,7 +14,8 @@ from nexus_tools.registry import RegisteredTool
 from .services import sandbox_of as _session_of
 
 _PATH = {'type': 'string', 'minLength': 1, 'maxLength': 1024,
-         'description': 'Absolute virtual path under /workspace or /outputs.'}
+         'description': 'Absolute virtual path under /workspace, /outputs, or /drafts '
+                        '(use /drafts/<skill-name>/ for authoring/editing skill drafts, never /workspace).'}
 _EXCLUSIVE = ConcurrencyHint('exclusive')
 
 
@@ -190,7 +191,8 @@ def sandbox_tools():
                 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}}, ['query']),
         read_only=True, idempotent=True, concurrency=lambda a: _EXCLUSIVE, **common), _guarded(search_files), show)
     yield RegisteredTool(ToolDefinition('write_file',
-        'Create or replace a file in the workspace (append=true adds to the end). Put deliverables under /outputs.',
+        'Create or replace a file in the workspace (append=true adds to the end). Put deliverables under /outputs, '
+        'and write or edit skill draft files directly under /drafts/<skill-name>/ (never under /workspace).',
         schema({'path': _PATH, 'content': {'type': 'string', 'maxLength': 2_000_000}, 'append': {'type': 'boolean'}},
                ['path', 'content']),
         side_effects=True, risk='write', concurrency=_per_path, **common), _guarded(write_file), show)
@@ -202,7 +204,8 @@ def sandbox_tools():
     # Inside an isolated container without network the effect of a command stays in the workspace, so it is a
     # `write`; with the network open it can reach other systems and becomes `destructive` (every call asks).
     yield RegisteredTool(ToolDefinition('bash',
-        'Run a shell command in the workspace (default directory /workspace). Output is limited; long output keeps its start and end. '
+        'Run a shell command in the workspace (default directory /workspace; use cwd="/drafts/<skill-name>" when '
+        'testing skill draft scripts). Output is limited; long output keeps its start and end. '
         '`stdin` is optional text for the command\'s standard input (up to 65536 bytes, kept exactly).',
         schema({'command': {'type': 'string', 'minLength': 1, 'maxLength': 20000}, 'cwd': _PATH,
                 'stdin': {'type': 'string', 'maxLength': 65536},

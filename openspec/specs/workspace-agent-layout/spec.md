@@ -31,3 +31,9 @@
 - `save_skill`（非未变更）与 `rollback_skill` 成功后，MUST 失效当前会话的技能快照与当前用户的会话预热缓存，使后续 Run 立即感知最新技能版本。
 - `load_skill` 加载带附属文件（或引用 `${NEXUS_SKILL_DIR}`）的技能时，若沙箱可用 MUST 自动只读投射该技能版本到 `skills/` 目录，并在返回结果中列出附属文件与只读目录路径。
 - 当调用者本人在当前智能体下的私有技能处于 `installing` 或 `failed` 状态时，`load_skill` / `read_skill_file` / `run_skill` MUST 返回明确状态错误码（`skill_installing` / `skill_build_failed`）而非吞为通用 `tool_failed`。
+
+### Requirement: 技能草稿区 `/drafts` 独立挂载与双向同步
+- 沙箱与文件工具 MUST 暴露 `/drafts` 可写虚拟根目录，映射到 `tenants/<tenant>/agents/<agent>/users/<user>/skills/drafts/`；`/skills` 保持只读挂载。
+- Docker、bwrap 与 Local 执行后端 MUST 支持在 `/drafts/<name>/` 中读写与调试技能脚本，并通过环境变量 `NEXUS_SKILL_DRAFTS_DIR` 暴露草稿根目录；会话结束的空目录回收 MUST NOT 删除 `skills/drafts/`。
+- 新建技能草稿 MUST 直接在 `/drafts/<name>/` 编写，修改已有私有技能 MUST 从已保存技能复制到 `/drafts/<name>/` 进行（`manage_skill(action="view", name=...)` 自动拷贝并输出草稿目录路径，亦支持在 `/drafts/<name>/` 直接编辑）。
+- `manage_skill` 与 `save_skill` MUST 在执行前自动读取并校验 `/drafts/<name>/` 的磁盘改动并同步至数据库草稿，忽略运行期缓存（`__pycache__`、`*.pyc`、隐藏临时文件），保存仍完整执行安全扫描、审批与版本发布流程。

@@ -261,3 +261,54 @@ def test_load_skill_surfaces_installing_and_unavailable_error_codes(database, ru
 
     failed = call('load_skill', name='pkg-skill')
     assert failed.error_code == 'skill_build_failed' and 'pip_failed' in failed.data
+
+
+def test_author_in_drafts_and_copy_saved_skill_to_drafts_for_edits(database, run, tmp_path, monkeypatch):
+    from nexus_sandbox.manager import SandboxManager
+    from nexus_sandbox.settings import SandboxSettings
+    from nexus_tools.builtins.services import RunServices
+
+    monkeypatch.setattr('nexus_platform.skills.service.sandbox_can_build', lambda db, profile: True)
+    settings = SandboxSettings(enabled=True, backend='local', workspace_root=str(tmp_path / 'ws'), allow_local=True)
+    sandbox = SandboxManager(settings).session(
+        str(run.context.tenant_id), str(run.context.session_id),
+        user_id=str(run.context.principal_id), agent_id=str(run.context.agent_id),
+    )
+    services = RunServices(run.store, {}, sandbox=sandbox)
+
+    def call(tool_name, **arguments):
+        tool = builtins().get(tool_name, 'v1')
+        return asyncio.run(tool.handler(arguments, SimpleNamespace(services=services)))
+
+    # 1. Author a new skill directly under /drafts/direct-skill/ without touching /workspace.
+    md = '---\nname: direct-skill\ndescription: Authored directly in drafts\ntools: []\n---\n# Steps\nRun scripts/calc.py.\n'
+    assert call('write_file', path='/drafts/direct-skill/SKILL.md', content=md).error_code is None
+    assert call('write_file', path='/drafts/direct-skill/scripts/calc.py', content='print("v1")\n').error_code is None
+    ran = call('bash', command='python3 scripts/calc.py', cwd='/drafts/direct-skill')
+    assert ran.error_code is None and 'v1' in ran.data
+    # Simulate Python bytecode cache inside scripts/ that must be ignored on save.
+    pycache = sandbox.skills_dir / 'drafts' / 'direct-skill' / 'scripts' / '__pycache__'
+    pycache.mkdir(parents=True, exist_ok=True)
+    (pycache / 'calc.cpython-311.pyc').write_bytes(b'\x00\x01')
+    assert not sandbox.files.roots['/workspace'].exists()
+
+    # Save directly from /drafts/direct-skill/ without needing manage_skill(create).
+    saved_v1 = call('save_skill', name='direct-skill')
+    assert saved_v1.error_code is None and 'version 1' in saved_v1.data
+    assert not (sandbox.skills_dir / 'drafts' / 'direct-skill').exists()
+    assert 'print("v1")' in call('read_skill_file', name='direct-skill', path='scripts/calc.py').data
+
+    # 2. Modify the saved skill: manage_skill(view) copies it from the saved version into /drafts/direct-skill/.
+    viewed = call('manage_skill', action='view', name='direct-skill')
+    assert viewed.error_code is None
+    assert 'Draft directory: /drafts/direct-skill (copied from saved skill)' in viewed.data
+    assert (sandbox.skills_dir / 'drafts' / 'direct-skill' / 'scripts' / 'calc.py').is_file()
+
+    # Edit directly under /drafts/direct-skill/, test with bash, then save as version 2.
+    assert call('edit_file', path='/drafts/direct-skill/scripts/calc.py',
+                old='print("v1")', new='print("v2")').error_code is None
+    ran_v2 = call('bash', command='python3 scripts/calc.py', cwd='/drafts/direct-skill')
+    assert ran_v2.error_code is None and 'v2' in ran_v2.data
+    saved_v2 = call('save_skill', name='direct-skill')
+    assert saved_v2.error_code is None and 'version 2' in saved_v2.data
+    assert 'print("v2")' in call('read_skill_file', name='direct-skill', path='scripts/calc.py').data

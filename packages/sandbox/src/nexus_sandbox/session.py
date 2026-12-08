@@ -105,6 +105,12 @@ class SandboxSession:
             raise SandboxError('sandbox_skills_unavailable')
         projection.sync_draft(self.skills_dir, name, files)
 
+    def read_skill_draft(self, name: str) -> dict[str, str] | None:
+        """Read a draft authored or edited directly under ``/drafts/<name>``, or ``None`` when absent."""
+        if self.skills_dir is None:
+            return None
+        return projection.read_draft(self.skills_dir, name)
+
     def skill_environment(self, skill_dir: str, env_name: str | None = None) -> dict[str, str]:
         """Variables a skill script finds: its own directory and the directory for deliverables, and, when it has a
         built dependency environment (`env_name`), where that environment's packages are (``NODE_PATH``)."""

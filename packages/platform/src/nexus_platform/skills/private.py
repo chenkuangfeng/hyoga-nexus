@@ -150,6 +150,7 @@ def view(db: Session, tenant_id: UUID, user_id: UUID, name: str, path: str | Non
     """Return a draft's SKILL.md (or one attachment). With no draft but a private skill of this name under the same
     agent, a draft is started from its current version, so editing an existing skill needs no separate step."""
     row = db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, name))
+    copied = False
     if row is None:
         skill = private_skill(db, tenant_id, user_id, name, agent_id=agent_id)
         version = None if skill is None or skill.archived_at else db.get(SkillVersionRecord, skill.current_version_id)
@@ -163,14 +164,74 @@ def view(db: Session, tenant_id: UUID, user_id: UUID, name: str, path: str | Non
                                updated_at=utc_now())
         db.add(row)
         db.flush()
+        copied = True
     if viewed is not None:
         viewed.add(name)
     if path is None or path == 'SKILL.md':
-        return {'name': name, 'path': 'SKILL.md', 'content': row.skill_md, 'files': sorted(row.files)}
+        return {'name': name, 'path': 'SKILL.md', 'content': row.skill_md, 'files': sorted(row.files),
+                'copied_from_skill': copied}
     clean = _attachment(path)
     if clean not in row.files:
         raise NotFound('skill_draft_file_not_found')
-    return {'name': name, 'path': clean, 'content': row.files[clean], 'files': sorted(row.files)}
+    return {'name': name, 'path': clean, 'content': row.files[clean], 'files': sorted(row.files),
+            'copied_from_skill': copied}
+
+
+def sync_from_workspace(db: Session, tenant_id: UUID, user_id: UUID, name: str, files: dict[str, str],
+                        viewed: set[str] | None = None, *, agent_id: UUID) -> SkillDraftRecord:
+    """Ingest a draft edited directly under ``/drafts/<name>`` into the authoritative ``skill_drafts`` row.
+
+    Creates a new draft when none exists (anchoring ``base_hash`` to the existing private skill's current version
+    when editing an existing skill copied into ``/drafts/<name>``), or updates the existing draft in place while
+    preserving its original ``base_hash`` and enforcing every draft validation rule.
+    """
+    skill_md = files.get('SKILL.md')
+    if not isinstance(skill_md, str) or not skill_md.strip():
+        raise InvalidConfiguration('skill_md_missing')
+    parsed = _parse(skill_md)
+    if parsed.name != name:
+        raise InvalidConfiguration('skill_name_immutable')
+    attachments: dict[str, str] = {}
+    for path, content in files.items():
+        if path == 'SKILL.md':
+            continue
+        clean = _attachment(path)
+        if len(content) > MAX_FILE_CHARS:
+            raise InvalidConfiguration('skill_file_too_large')
+        attachments[clean] = content
+    try:
+        check_files(attachments)
+    except SkillFileError as exc:
+        raise InvalidConfiguration(str(exc)) from None
+    row = db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, name))
+    if row is None:
+        if _taken_elsewhere(db, tenant_id, name):
+            raise InvalidConfiguration('skill_name_taken')
+        existing = private_skill(db, tenant_id, user_id, name, agent_id=agent_id)
+        if existing is not None and existing.archived_at is not None:
+            raise Conflict('skill_archived')
+        current = db.get(SkillVersionRecord, existing.current_version_id) if (
+            existing is not None and existing.current_version_id
+        ) else None
+        _check_count(db, tenant_id, user_id)
+        _check_total(db, tenant_id, agent_id, user_id, name, skill_md, attachments)
+        row = SkillDraftRecord(
+            tenant_id=tenant_id, agent_id=agent_id, owner_user_id=user_id, name=name,
+            skill_md=skill_md, files=attachments,
+            base_hash=current.content_hash if current is not None else '',
+            updated_at=utc_now(),
+        )
+        db.add(row)
+        db.flush()
+    else:
+        _check_total(db, tenant_id, agent_id, user_id, name, skill_md, attachments)
+        row.skill_md = skill_md
+        row.files = attachments
+        row.updated_at = utc_now()
+        db.flush()
+    if viewed is not None:
+        viewed.add(name)
+    return row
 
 
 def _check_count(db: Session, tenant_id: UUID, user_id: UUID) -> None:

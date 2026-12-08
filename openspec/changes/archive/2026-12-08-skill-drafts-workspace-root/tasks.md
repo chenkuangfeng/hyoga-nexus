@@ -1,0 +1,12 @@
+- [x] 1. 为沙箱与文件工具增加 `/drafts` 根目录
+  - [x] 1.1 更新 `packages/core/src/nexus_core/sandbox.py` 扩展 `VIRTUAL_ROOTS`
+  - [x] 1.2 更新 `packages/sandbox/src/nexus_sandbox/paths.py` 与 `files.py` 支持可选 `/drafts` 根及独立配额校验
+  - [x] 1.3 更新 `packages/sandbox/src/nexus_sandbox/manager.py` 及 `docker`/`bwrap`/`local` 后端挂载 `/drafts` 并暴露 `NEXUS_SKILL_DRAFTS_DIR`
+- [x] 2. 打通 `/drafts` 与数据库草稿双向同步
+  - [x] 2.1 在 `packages/sandbox/src/nexus_sandbox/skills.py` 与 `session.py` 新增 `read_draft` / `read_skill_draft`
+  - [x] 2.2 在 `packages/platform/src/nexus_platform/skills/private.py` 新增 `sync_from_workspace` 并让 `view` 标明 `copied_from_skill`
+  - [x] 2.3 更新 `packages/platform/src/nexus_platform/runs/store.py` 与 `packages/tools/src/nexus_tools/builtins/services.py` 在 `manage_skill`/`save_skill` 中同步 `/drafts` 磁盘改动
+- [x] 3. 更新工具指引、文档与回归测试
+  - [x] 3.1 更新 `packages/tools/src/nexus_tools/builtins/sandbox.py`、`skills.py` 与 `store.py` 指引模型直接在 `/drafts/<name>/` 编写与复制修改
+  - [x] 3.2 在 `tests/test_skill_tools.py`、`tests/test_sandbox_skills.py` 等补充端到端回归测试
+  - [x] 3.3 运行相关 pytest 套件验证，同步文档与活规格并归档提交

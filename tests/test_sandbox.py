@@ -288,10 +288,11 @@ def test_container_is_started_with_every_isolation_flag(tmp_path, fake_docker):
     assert started[started.index('--name') + 1] == container_name('t1', 's1')
     assert all(not value.startswith(('/home', '/etc', '/root')) for value in started if ':' in value and value.startswith('/'))
     mounts = [started[i + 1] for i, value in enumerate(started) if value == '-v']
-    assert len(mounts) == 5 and mounts[0].endswith(':/workspace') and mounts[1].endswith(':/outputs')
-    assert mounts[2].endswith(':/home/sandbox')  # isolated per-(agent, user) home directory
-    assert mounts[3].endswith(':/skills:ro')  # projected skills can be read but not changed
-    assert mounts[4].endswith(':/skill_envs:ro')  # built dependency environments likewise
+    assert len(mounts) == 6 and mounts[0].endswith(':/workspace') and mounts[1].endswith(':/outputs')
+    assert mounts[2].endswith(':/drafts')  # writable per-(agent, user) skill drafts workspace
+    assert mounts[3].endswith(':/home/sandbox')  # isolated per-(agent, user) home directory
+    assert mounts[4].endswith(':/skills:ro')  # projected skills can be read but not changed
+    assert mounts[5].endswith(':/skill_envs:ro')  # built dependency environments likewise
 
 
 def test_container_starts_once_for_concurrent_commands(tmp_path, fake_docker):

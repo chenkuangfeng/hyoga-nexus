@@ -900,6 +900,10 @@ class DurableRuntimeStore:
                     f'Run skill scripts via run_skill(name="{name}", script="<path>") '
                     'or inspect files with read_skill_file.'
                 )
+            lines.append(
+                f'To edit a private skill, copy it into /drafts/{name} via '
+                f'manage_skill(action="view", name="{name}") instead of editing under /workspace.'
+            )
             if lines:
                 text = text + '\n' + '\n'.join(lines)
         return text
@@ -1030,7 +1034,8 @@ class DurableRuntimeStore:
                 return hits
         return await run_db(find)
 
-    async def skill_manage(self, action: str, arguments: dict) -> dict:
+    async def skill_manage(self, action: str, arguments: dict, *,
+                           workspace_files: dict[str, str] | None = None) -> dict:
         """Edit one of the user's skill drafts (openspec 2026-11-07-skill-evolution, S4). Drafts are the user's own and
         are never read as skills; the edit guards (view first, unique patch, allowed paths, limits) live in
         `nexus_platform.skills.private`. Only the action and the skill name reach the audit log."""
@@ -1067,6 +1072,8 @@ class DurableRuntimeStore:
                 require_membership(db, run.tenant_id, run.principal_id)
                 agent_id = self._run_agent_id(db, run)
                 tenant, user, name = run.tenant_id, run.principal_id, arguments.get('name', '')
+                if workspace_files and name and action in ('view', 'patch', 'edit', 'write_file', 'remove_file'):
+                    private.sync_from_workspace(db, tenant, user, name, workspace_files, viewed, agent_id=agent_id)
                 if action == 'create':
                     out = private.create(db, tenant, user, arguments['skill_md'], arguments.get('files'), viewed,
                                          agent_id=agent_id)
@@ -1118,10 +1125,11 @@ class DurableRuntimeStore:
             ConversationPreparationRecord.user_id == run.principal_id,
         ))
 
-    async def skill_save(self, name: str) -> dict:
+    async def skill_save(self, name: str, *, workspace_files: dict[str, str] | None = None) -> dict:
         """Save a draft as the next version of an agent-scoped private skill; live at once unless it needs a build."""
         from nexus_platform.skills import private, service as skill_service
         behavior = _behavior(self.context)
+        viewed = self.__dict__.setdefault('_viewed_drafts', set())
 
         def save() -> dict:
             with SqlAlchemyUnitOfWork(self.factory) as work:
@@ -1129,6 +1137,9 @@ class DurableRuntimeStore:
                 run = self._run(db)
                 require_membership(db, run.tenant_id, run.principal_id)
                 agent_id = self._run_agent_id(db, run)
+                if workspace_files:
+                    private.sync_from_workspace(db, run.tenant_id, run.principal_id, name, workspace_files,
+                                                viewed, agent_id=agent_id)
                 out = private.save(db, run.tenant_id, run.principal_id, name, agent_id=agent_id,
                                    profile=behavior.sandbox_profile)
                 if not out.get('unchanged'):

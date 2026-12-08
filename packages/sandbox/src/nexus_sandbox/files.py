@@ -47,8 +47,11 @@ def _mutation(method):
 class HostFileStore:
     """`FileStorePort` over two host directories."""
 
-    def __init__(self, workspace: Path, outputs: Path, *, quota_bytes: int, mutation_lock: tuple[Path, str] | None = None):
+    def __init__(self, workspace: Path, outputs: Path, *, quota_bytes: int,
+                 mutation_lock: tuple[Path, str] | None = None, drafts: Path | None = None):
         self.roots = {'/workspace': workspace, '/outputs': outputs}
+        if drafts is not None:
+            self.roots['/drafts'] = drafts
         self.quota_bytes = quota_bytes
         self.mutation_lock = mutation_lock
         #: Bumped by every completed mutation, so a reader that cached content can tell it went stale.
@@ -56,9 +59,13 @@ class HostFileStore:
 
     # ------------------------------------------------------------------ helpers
 
-    def _used_bytes(self) -> int:
+    def _used_bytes(self, scope_root: str | None = None) -> int:
+        if scope_root == '/drafts':
+            targets = [self.roots['/drafts']] if '/drafts' in self.roots else []
+        else:
+            targets = [path for name, path in self.roots.items() if name != '/drafts']
         total = 0
-        for root in self.roots.values():
+        for root in targets:
             if not root.exists():
                 continue
             for directory, _, names in os.walk(root, followlinks=False):
@@ -128,6 +135,8 @@ class HostFileStore:
         if path.rstrip('/') in ('', '/'):
             return [FileEntry(root, 'dir') for root in self.roots]
         root, parts = paths.split(path)
+        if root not in self.roots:
+            raise SandboxError('sandbox_path_invalid', f'only {" and ".join(self.roots)} are available')
         if not parts and not self.roots[root].exists():
             return []
         host = paths.resolve(path, self.roots, must_exist=True)
@@ -174,10 +183,11 @@ class HostFileStore:
         payload = content.encode('utf-8')
         if len(payload) > MAX_WRITE_BYTES:
             raise SandboxError('sandbox_write_too_large', 'split the content over several calls with append=true')
+        root, _ = paths.split(path)
         host = paths.resolve(path, self.roots)
         if host in self.roots.values() or host.is_dir():
             raise SandboxError('sandbox_is_a_directory')
-        if self._used_bytes() + len(payload) > self.quota_bytes:
+        if self._used_bytes(root) + len(payload) > self.quota_bytes:
             raise SandboxError('sandbox_quota_exceeded')
         host.parent.mkdir(parents=True, exist_ok=True)
         previous = self._bytes(host, self.quota_bytes) if append and host.exists() else b''
@@ -191,6 +201,7 @@ class HostFileStore:
     def _edit(self, path: str, old: str, new: str) -> int:
         if not old:
             raise SandboxError('sandbox_edit_empty_match')
+        root, _ = paths.split(path)
         host = paths.resolve(path, self.roots, must_exist=True)
         if host.is_dir() or host.stat().st_size > MAX_READ_BYTES:
             raise SandboxError('sandbox_file_too_large' if not host.is_dir() else 'sandbox_is_a_directory')
@@ -200,7 +211,7 @@ class HostFileStore:
             # Zero or several matches: the model must add context or fix the text; report how many there were.
             raise SandboxError('sandbox_edit_not_found' if count == 0 else 'sandbox_edit_ambiguous', f'{count} matches')
         updated = text.replace(old, new, 1).encode('utf-8')
-        if self._used_bytes() - len(text.encode('utf-8')) + len(updated) > self.quota_bytes:
+        if self._used_bytes(root) - len(text.encode('utf-8')) + len(updated) > self.quota_bytes:
             raise SandboxError('sandbox_quota_exceeded')
         self._replace(host, updated)
         return 1
@@ -214,6 +225,8 @@ class HostFileStore:
         except re.error:
             raise SandboxError('sandbox_pattern_invalid') from None
         root, parts = paths.split(path)
+        if root not in self.roots:
+            raise SandboxError('sandbox_path_invalid', f'only {" and ".join(self.roots)} are available')
         if not parts and not self.roots[root].exists():
             return []
         start = paths.resolve(path, self.roots, must_exist=True)

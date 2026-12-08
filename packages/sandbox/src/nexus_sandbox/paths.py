@@ -35,6 +35,8 @@ def split(virtual: str) -> tuple[str, list[str]]:
 def resolve(virtual: str, roots: dict[str, Path], *, must_exist: bool = False) -> Path:
     """Host path for `virtual`, guaranteed to lie inside its root's real path."""
     root, parts = split(virtual)
+    if root not in roots:
+        raise SandboxError('sandbox_path_invalid', f'only {" and ".join(roots)} are available')
     base = roots[root].resolve()
     target = base.joinpath(*parts)
     # Resolve through existing links; for a path that does not exist yet, check its nearest existing parent.

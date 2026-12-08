@@ -125,3 +125,57 @@ def sync_draft(skills_dir: Path, name: str, files: dict[str, str] | None) -> Non
             os.replace(temporary, destination)
         finally:
             temporary.unlink(missing_ok=True)
+
+
+_DRAFT_IGNORED_DIRS = frozenset({'__pycache__'})
+_DRAFT_IGNORED_SUFFIXES = ('.pyc', '.pyo')
+
+
+def read_draft(skills_dir: Path, name: str) -> dict[str, str] | None:
+    """Read a skill draft directly edited under ``skills_dir / 'drafts' / name``.
+
+    Returns ``None`` when no draft directory (or no non-cache files) exists on disk. Ignores symlinks,
+    hidden files/directories, ``__pycache__`` and ``*.pyc``/``*.pyo`` artifacts produced while testing
+    scripts, and enforces the same strict allowlist and size bounds as ``sync_draft``.
+    """
+    if not _NAME.fullmatch(name):
+        raise SandboxError('sandbox_skill_invalid')
+    base = skills_dir / 'drafts'
+    if base.is_symlink() or not base.is_dir():
+        return None
+    target = base / name
+    if target.is_symlink():
+        raise SandboxError('sandbox_skill_invalid')
+    if not target.exists():
+        return None
+    if not target.is_dir():
+        raise SandboxError('sandbox_skill_invalid')
+    files: dict[str, str] = {}
+    total = 0
+    for root, dirs, names in os.walk(target, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not d.startswith('.') and d not in _DRAFT_IGNORED_DIRS)
+        root_path = Path(root)
+        for fname in sorted(names):
+            if fname.startswith('.') or fname.endswith(_DRAFT_IGNORED_SUFFIXES):
+                continue
+            full = root_path / fname
+            if full.is_symlink() or not full.is_file():
+                continue
+            rel = _safe_relative(full.relative_to(target).as_posix())
+            if rel != 'SKILL.md' and not rel.startswith(('refs/', 'scripts/', 'assets/', 'templates/')):
+                raise SandboxError('skill_draft_path_not_allowed', f'{rel} must live under refs/, scripts/, assets/ or templates/')
+            if len(files) >= MAX_FILES:
+                raise SandboxError('sandbox_skill_too_large')
+            raw = full.read_bytes()
+            total += len(raw)
+            if total > MAX_BYTES:
+                raise SandboxError('sandbox_skill_too_large')
+            try:
+                files[rel] = raw.decode('utf-8')
+            except UnicodeDecodeError:
+                raise SandboxError('sandbox_skill_invalid', f'{rel} must be UTF-8 text') from None
+    if not files:
+        return None
+    if 'SKILL.md' not in files:
+        raise SandboxError('skill_md_missing', f'SKILL.md is required under /drafts/{name}')
+    return files

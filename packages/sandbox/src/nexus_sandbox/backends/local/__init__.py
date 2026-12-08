@@ -54,11 +54,13 @@ class LocalExecutor:
     """
 
     def __init__(self, roots: dict[str, Path], forward: tuple[str, ...] = (), skills: Path | None = None,
-                 envs: Path | None = None, data: Path | None = None, home: Path | None = None):
+                 envs: Path | None = None, data: Path | None = None, home: Path | None = None,
+                 drafts: Path | None = None):
         self.roots, self.skills, self.forward = roots, skills, forward
         self.skills_mount = str(skills.resolve()) if skills is not None else None
         self.envs_mount = str(envs.resolve()) if envs is not None else None
         self.data_mount = str(data.resolve()) if data is not None else None
+        self.drafts_mount = str(drafts.resolve()) if drafts is not None else None
         self.home_dir = home.resolve() if home is not None else None
         self.outputs_path = str(roots['/outputs'].resolve())
         # POSIX jobs use setsid and kill; do not silently run that protocol in cmd.exe.
@@ -74,6 +76,8 @@ class LocalExecutor:
         if WINDOWS:
             base.update({key: os.environ[key] for key in ('SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP')
                          if key in os.environ})
+        if self.drafts_mount:
+            base['NEXUS_SKILL_DRAFTS_DIR'] = self.drafts_mount
         if self.data_mount:
             base.update(NEXUS_DATA_DIR=self.data_mount, TMPDIR=str(Path(self.data_mount) / 'tmp'))
         base.update({key: os.environ[key] for key in self.forward if key in os.environ})
@@ -107,8 +111,14 @@ class LocalExecutor:
                        env: dict[str, str] | None = None, stdin: str | None = None) -> ExecResult:
         """Run trusted argv without a shell, with timeout and cancellation cleanup."""
         from ... import paths
-        for root in self.roots.values():
-            root.mkdir(parents=True, exist_ok=True)
+        cwd_root, _ = paths.split(cwd)
+        if cwd_root == '/drafts':
+            if '/drafts' in self.roots:
+                self.roots['/drafts'].mkdir(parents=True, exist_ok=True)
+        else:
+            for root_name, root in self.roots.items():
+                if root_name != '/drafts':
+                    root.mkdir(parents=True, exist_ok=True)
         if self.home_dir is not None:
             self.home_dir.mkdir(parents=True, exist_ok=True)
         directory = paths.resolve(cwd, self.roots, must_exist=True)

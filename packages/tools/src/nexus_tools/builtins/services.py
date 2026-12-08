@@ -27,12 +27,18 @@ class RunServices:
         return getattr(self._store, name)
 
     async def skill_manage(self, action: str, arguments: dict):
-        """Apply a private draft edit to the database, then refresh its user-workspace mirror."""
-        result = await self._store.skill_manage(action, arguments)
+        """Sync any direct `/drafts/<name>` edits into the DB draft, apply the action, and refresh the mirror."""
+        workspace_files = None
+        read_draft = getattr(self.sandbox, 'read_skill_draft', None)
+        draft_name = arguments.get('name', '') if isinstance(arguments, dict) else ''
+        if read_draft is not None and draft_name and action in ('view', 'patch', 'edit', 'write_file', 'remove_file'):
+            workspace_files = await asyncio.to_thread(read_draft, draft_name)
+        kwargs = {'workspace_files': workspace_files} if workspace_files is not None else {}
+        result = await self._store.skill_manage(action, arguments, **kwargs)
         sync = getattr(self.sandbox, 'sync_skill_draft', None)
         if sync is not None:
             files = result.pop('_workspace_files', None)
-            name = result.get('name', arguments.get('name', ''))
+            name = result.get('name', draft_name)
             try:
                 await asyncio.to_thread(sync, name, None if action == 'delete_draft' else files)
             except Exception:
@@ -41,8 +47,13 @@ class RunServices:
         return result
 
     async def skill_save(self, name: str):
-        """Save through the database approval flow, remove the consumed draft mirror, and project ready versions."""
-        result = await self._store.skill_save(name)
+        """Sync direct `/drafts/<name>` edits, save through approval, clear the draft mirror, and project ready versions."""
+        workspace_files = None
+        read_draft = getattr(self.sandbox, 'read_skill_draft', None)
+        if read_draft is not None and name:
+            workspace_files = await asyncio.to_thread(read_draft, name)
+        kwargs = {'workspace_files': workspace_files} if workspace_files is not None else {}
+        result = await self._store.skill_save(name, **kwargs)
         projection = result.pop('_workspace_projection', None)
         sync = getattr(self.sandbox, 'sync_skill_draft', None)
         if sync is not None:

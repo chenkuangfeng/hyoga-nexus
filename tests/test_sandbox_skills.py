@@ -177,3 +177,47 @@ def test_bwrap_binds_skills_read_only_and_sets_the_environment(tmp_path):
     assert args[args.index('NEXUS_SKILL_DIR') - 1] == '--setenv' and args[args.index('NEXUS_SKILL_DIR') + 1] == '/skills/x'
     without = backend.jail_arguments(tmp_path / 'w', tmp_path / 'o', '/workspace', 'true')
     assert '/skills' not in without
+
+
+def test_drafts_root_is_writable_isolated_and_mounted_across_backends(tmp_path):
+    session = local_session(tmp_path)
+    roots = [entry.path for entry in run(session.list_files('/', limit=10))]
+    assert roots == ['/workspace', '/outputs', '/drafts']
+
+    body = '---\nname: demo\ndescription: Demo draft\n---\n# Demo\n'
+    run(session.write_file('/drafts/demo/SKILL.md', body, append=False))
+    run(session.write_file('/drafts/demo/scripts/hi.py', 'print("hi")\n', append=False))
+    res = run(session.exec('printf "%s" "$NEXUS_SKILL_DRAFTS_DIR"', cwd='/drafts/demo', timeout_seconds=5))
+    assert res.exit_code == 0 and res.stdout == str((session.skills_dir / 'drafts').resolve())
+
+    # Empty session cleanup removes session dirs but never deletes persistent skill drafts.
+    session.cleanup_empty()
+    assert (session.skills_dir / 'drafts' / 'demo' / 'SKILL.md').is_file()
+
+    # read_draft ignores __pycache__ / dotfiles and rejects disallowed top-level files.
+    cache_dir = session.skills_dir / 'drafts' / 'demo' / 'scripts' / '__pycache__'
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / 'hi.cpython-311.pyc').write_bytes(b'\x00')
+    (session.skills_dir / 'drafts' / 'demo' / '.DS_Store').write_text('x', encoding='utf-8')
+    assert session.read_skill_draft('demo') == {'SKILL.md': body, 'scripts/hi.py': 'print("hi")\n'}
+
+    (session.skills_dir / 'drafts' / 'demo' / 'stray.txt').write_text('bad', encoding='utf-8')
+    with pytest.raises(SandboxError, match='skill_draft_path_not_allowed'):
+        session.read_skill_draft('demo')
+
+    # Docker and bwrap mount /drafts read-write while keeping /skills read-only.
+    skills = tmp_path / 's'
+    drafts = skills / 'drafts'
+    docker_args = DockerBackend(SandboxSettings(enabled=True, backend='docker')).run_arguments(
+        'n', tmp_path / 'w', tmp_path / 'o', skills, drafts=drafts
+    )
+    assert f'{skills.resolve()}:/skills:ro' in docker_args
+    assert f'{drafts.resolve()}:/drafts' in docker_args
+    assert 'NEXUS_SKILL_DRAFTS_DIR=/drafts' in docker_args
+
+    bwrap_args = BwrapBackend(SandboxSettings(enabled=True, backend='bwrap')).jail_arguments(
+        tmp_path / 'w', tmp_path / 'o', '/drafts', 'true', skills=skills, drafts=drafts
+    )
+    at_drafts = bwrap_args.index(str(drafts.resolve()))
+    assert bwrap_args[at_drafts - 1:at_drafts + 2] == ['--bind', str(drafts.resolve()), '/drafts']
+    assert bwrap_args[bwrap_args.index('NEXUS_SKILL_DRAFTS_DIR') + 1] == '/drafts'

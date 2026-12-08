@@ -10,9 +10,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-#: The only virtual roots a model can name. `/workspace` is read-write scratch space; files under `/outputs`
-#: are collected as artifacts when the Run ends.
-VIRTUAL_ROOTS = ('/workspace', '/outputs')
+#: The virtual roots a model can name. `/workspace` is per-session scratch space; files under `/outputs`
+#: are collected as artifacts when the Run ends; `/drafts` is the agent- and user-scoped skill draft workspace.
+VIRTUAL_ROOTS = ('/workspace', '/outputs', '/drafts')
 
 
 class SandboxError(Exception):
