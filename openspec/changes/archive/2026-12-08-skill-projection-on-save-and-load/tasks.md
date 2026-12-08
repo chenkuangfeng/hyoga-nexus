@@ -1,0 +1,11 @@
+- [x] 1. `save_skill` / `rollback_skill` 投射与缓存失效
+  - [x] 1.1 更新 `packages/platform/src/nexus_platform/runs/store.py` 清理技能快照/预热缓存并返回 ready 版本投射数据
+  - [x] 1.2 更新 `packages/tools/src/nexus_tools/builtins/services.py` 在 `skill_save` 后立即投射 ready 版本到 `skills/`
+- [x] 2. `load_skill` 自动投射与错误透出
+  - [x] 2.1 更新 `packages/platform/src/nexus_platform/runs/store.py` 在 `load_skill` 加载带附件技能时自动投射并附带文件清单与只读路径
+  - [x] 2.2 更新 `packages/platform/src/nexus_platform/skills/service.py` 区分本人私有技能 `installing` / `failed` 状态
+  - [x] 2.3 更新 `packages/tools/src/nexus_tools/builtins/skills.py` 为 `load_skill` / `read_skill_file` / `run_skill` 接入 `_failure()`
+- [x] 3. 测试、文档与归档
+  - [x] 3.1 补充回归测试覆盖保存后即时投射、缓存刷新、带脚本技能 `load_skill` 自动投射与构建状态报错
+  - [x] 3.2 运行受影响的 pytest 套件验证
+  - [x] 3.3 同步 `openspec/specs/workspace-agent-layout/spec.md` 与文档并归档变更

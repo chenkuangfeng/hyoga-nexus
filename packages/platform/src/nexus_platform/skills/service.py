@@ -502,6 +502,24 @@ def build_skill_index(db: Session, tenant_id: UUID, agent_version_id: UUID,
     return text, deps
 
 
+def _raise_unavailable(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str,
+                       user_id: UUID | None) -> None:
+    """Distinguish the caller's own installing/failed private skill without revealing anything else."""
+    if user_id is not None:
+        agent_id = _agent_id_for_version(db, agent_version_id)
+        if agent_id is not None:
+            from nexus_platform.skills import private
+            mine = private.private_skill(db, tenant_id, user_id, name, agent_id=agent_id)
+            if mine is not None and mine.archived_at is None:
+                latest = db.scalar(select(SkillVersionRecord).where(SkillVersionRecord.skill_id == mine.id)
+                                   .order_by(SkillVersionRecord.version.desc()).limit(1))
+                if latest is not None and latest.build_state == 'installing':
+                    raise Conflict('skill_installing')
+                if latest is not None and latest.build_state == 'failed':
+                    raise Conflict(f'skill_build_failed:{latest.build_error or "unknown"}')
+    raise NotFound('skill_unavailable')
+
+
 def read_for_run(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str, path: str | None = None,
                  user_id: UUID | None = None) -> str:
     """Serve SKILL.md body (``path`` is None) or one resource file, for a model call inside a Run.
@@ -511,7 +529,7 @@ def read_for_run(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str
     """
     version, mine = usable_version(db, tenant_id, agent_version_id, name, user_id)
     if version is None or not version.model_invocable:
-        raise NotFound('skill_unavailable')
+        _raise_unavailable(db, tenant_id, agent_version_id, name, user_id)
     if not mine:
         try:
             authorize_resource(db, tenant_id, RESOURCE_KIND, name, source_tenant_id=version.tenant_id,
@@ -561,7 +579,7 @@ def prepare_exec(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str
     """
     version, mine = usable_version(db, tenant_id, agent_version_id, name, user_id)
     if version is None or not version.model_invocable:
-        raise NotFound('skill_unavailable')
+        _raise_unavailable(db, tenant_id, agent_version_id, name, user_id)
     if not mine:
         try:
             authorize_resource(db, tenant_id, RESOURCE_KIND, name, source_tenant_id=version.tenant_id,

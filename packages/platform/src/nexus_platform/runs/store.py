@@ -854,18 +854,19 @@ class DurableRuntimeStore:
                 return text
         result = await run_db(read)
         await self.emit('skill.loaded', {'skill': name[:64]})
-        return await self._with_skill_dir(name, result, sandbox)
+        return await self._with_skill_dir(name, result, sandbox, include_manifest=True)
 
     @offloaded
-    def _with_skill_dir(self, name: str, text: str, sandbox) -> str:
-        """Replace ``${NEXUS_SKILL_DIR}`` in skill text with the skill's directory as a command sees it.
+    def _with_skill_dir(self, name: str, text: str, sandbox, *, include_manifest: bool = False) -> str:
+        """Project skill files into the sandbox when needed, replace ``${NEXUS_SKILL_DIR}``, and expose file metadata.
 
-        Skills written for other platforms name their directory with such a placeholder. The skill is projected
-        into the sandbox first so the path is real. Without a sandbox, or when projecting fails, the text is returned
-        unchanged: reading a skill never fails because of the sandbox.
+        Skills that ship attachments (such as ``scripts/``) or reference ``${NEXUS_SKILL_DIR}`` are projected
+        read-only into the sandbox on ``load_skill`` so commands and models see the real directory immediately.
+        Without a sandbox, or when projecting fails, reading the skill still succeeds and lists its relative files.
         """
         placeholder = '${NEXUS_SKILL_DIR}'
-        if sandbox is None or placeholder not in text:
+        need_lookup = include_manifest or (sandbox is not None and placeholder in text)
+        if not need_lookup:
             return text
         from nexus_core.sandbox import SandboxError
         from nexus_platform.skills.service import skill_files
@@ -875,10 +876,33 @@ class DurableRuntimeStore:
                                 user_id=run.principal_id)
         if found is None:
             return text
-        try:
-            return text.replace(placeholder, sandbox.project_skill(name, *found))
-        except SandboxError:
-            return text
+        content_hash, files = found
+        attachments = sorted(path for path in files if path != 'SKILL.md')
+        skill_dir: str | None = None
+        if sandbox is not None and (placeholder in text or attachments):
+            try:
+                skill_dir = sandbox.project_skill(name, content_hash, files)
+            except SandboxError:
+                skill_dir = None
+        if skill_dir is not None and placeholder in text:
+            text = text.replace(placeholder, skill_dir)
+        if include_manifest and (attachments or skill_dir is not None):
+            lines: list[str] = []
+            if attachments:
+                shown = ', '.join(attachments[:30])
+                if len(attachments) > 30:
+                    shown += f' (+{len(attachments) - 30} more)'
+                lines.append(f'Skill files: {shown}')
+            if skill_dir is not None:
+                lines.append(f'Skill directory (read-only): {skill_dir}')
+            if any(path.startswith('scripts/') for path in attachments):
+                lines.append(
+                    f'Run skill scripts via run_skill(name="{name}", script="<path>") '
+                    'or inspect files with read_skill_file.'
+                )
+            if lines:
+                text = text + '\n' + '\n'.join(lines)
+        return text
 
     async def exec_skill(self, name: str, script: str, args: object, stdin: str | None, timeout_seconds: float,
                          sandbox) -> SkillRun:
@@ -1084,9 +1108,19 @@ class DurableRuntimeStore:
             raise RuntimeFault('agent_not_found')
         return version.agent_id
 
+    def _invalidate_skill_caches(self, db, run) -> None:
+        """Drop frozen skill-index caches so subsequent Runs immediately see saved or rolled-back private skills."""
+        from sqlalchemy import delete
+        from nexus_platform.persistence.models import ConversationPreparationRecord, SessionSkillSnapshotRecord
+        db.execute(delete(SessionSkillSnapshotRecord).where(SessionSkillSnapshotRecord.session_id == run.session_id))
+        db.execute(delete(ConversationPreparationRecord).where(
+            ConversationPreparationRecord.tenant_id == run.tenant_id,
+            ConversationPreparationRecord.user_id == run.principal_id,
+        ))
+
     async def skill_save(self, name: str) -> dict:
         """Save a draft as the next version of an agent-scoped private skill; live at once unless it needs a build."""
-        from nexus_platform.skills import private
+        from nexus_platform.skills import private, service as skill_service
         behavior = _behavior(self.context)
 
         def save() -> dict:
@@ -1097,6 +1131,20 @@ class DurableRuntimeStore:
                 agent_id = self._run_agent_id(db, run)
                 out = private.save(db, run.tenant_id, run.principal_id, name, agent_id=agent_id,
                                    profile=behavior.sandbox_profile)
+                if not out.get('unchanged'):
+                    self._invalidate_skill_caches(db, run)
+                if out.get('build_state') == 'ready' and out.get('version_id'):
+                    from nexus_platform.persistence.models import SkillVersionFileRecord, SkillVersionRecord
+                    version = db.get(SkillVersionRecord, UUID(str(out['version_id'])))
+                    if version is not None:
+                        files: dict[str, str | bytes] = {
+                            row.path: row.content for row in db.scalars(
+                                select(SkillVersionFileRecord).where(SkillVersionFileRecord.version_id == version.id)
+                            )
+                        }
+                        files['SKILL.md'] = version.skill_md
+                        files.update(skill_service._binary_files(db, version, set(files)))
+                        out['_workspace_projection'] = (version.content_hash, files)
                 audit(db, run.tenant_id, run.principal_id, 'skill.saved', 'run', str(run.id),
                       {'skill': name[:64], 'agent_id': str(agent_id), 'version': out.get('version'),
                        'verdict': out.get('verdict')})
@@ -1116,7 +1164,9 @@ class DurableRuntimeStore:
                 run = self._run(db)
                 require_membership(db, run.tenant_id, run.principal_id)
                 agent_id = self._run_agent_id(db, run)
-                return private.rollback(db, run.tenant_id, run.principal_id, name, version, agent_id=agent_id)
+                out = private.rollback(db, run.tenant_id, run.principal_id, name, version, agent_id=agent_id)
+                self._invalidate_skill_caches(db, run)
+                return out
         return await run_db(back)
 
     @offloaded

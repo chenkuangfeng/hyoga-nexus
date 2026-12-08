@@ -44,13 +44,20 @@ def skills_tools():
     """Expose the two skill readers; both fail with the platform's generic not-found error when unbound."""
     async def load(arguments, context):
         services = _store(context)
-        return ToolResult(await services.load_skill(arguments['name'], getattr(services, 'sandbox', None)))
+        try:
+            return ToolResult(await services.load_skill(arguments['name'], getattr(services, 'sandbox', None)))
+        except Exception as error:
+            return _failure(error, tool='load_skill')
     async def read_file(arguments, context):
         services = _store(context)
-        return ToolResult(await services.read_skill_file(arguments['name'], arguments['path'],
-                                                          getattr(services, 'sandbox', None)))
+        try:
+            return ToolResult(await services.read_skill_file(arguments['name'], arguments['path'],
+                                                              getattr(services, 'sandbox', None)))
+        except Exception as error:
+            return _failure(error, tool='read_skill_file')
     yield RegisteredTool(ToolDefinition('load_skill',
-        'Load the full instructions of a skill bound to this agent. Use a name from the skills list.',
+        'Load the full instructions of a skill bound to this agent or one of the user\'s private skills. '
+        'Use a name from the skills list.',
         {'type': 'object', 'properties': {'name': _NAME}, 'required': ['name'], 'additionalProperties': False},
         read_only=True, idempotent=True), load, lambda r: r.data)
     async def exec_skill(arguments, context):
@@ -62,6 +69,8 @@ def skills_tools():
         except SandboxError as error:
             code = error.code + (f': {error.detail}' if error.detail else '')
             return ToolResult(code, error_code=error.code)
+        except Exception as error:
+            return _failure(error, tool='run_skill')
         if run.refused:
             note = (' The skill\'s dependencies are not installed for this execution profile; an administrator must rebuild them.'
                     if run.refused == 'skill_env_missing' else '')

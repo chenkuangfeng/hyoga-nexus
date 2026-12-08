@@ -161,3 +161,103 @@ def test_save_skill_rejects_extra_version_field_with_allowed_fields_hint():
     parsed, invalid = prepare_arguments(tool, '{}')
     assert parsed is None and invalid is not None and invalid.error_code == 'tool_arguments_invalid'
     assert '缺少必填字段 name（Exact name of the skill draft to save' in invalid.data
+
+
+def test_save_skill_projects_ready_version_clears_draft_invalidates_snapshot_and_load_skill_projects(
+    database, run, tmp_path, monkeypatch
+):
+    import shutil
+    from nexus_platform.persistence.models import SessionRecord, SessionSkillSnapshotRecord
+    from nexus_platform.skills.service import session_index
+    from nexus_sandbox.manager import SandboxManager
+    from nexus_sandbox.settings import SandboxSettings
+    from nexus_tools.builtins.services import RunServices
+
+    monkeypatch.setattr('nexus_platform.skills.service.sandbox_can_build', lambda db, profile: True)
+    settings = SandboxSettings(enabled=True, backend='local', workspace_root=str(tmp_path / 'ws'), allow_local=True)
+    sandbox = SandboxManager(settings).session(
+        str(run.context.tenant_id), str(run.context.session_id),
+        user_id=str(run.context.principal_id), agent_id=str(run.context.agent_id),
+    )
+    services = RunServices(run.store, {}, sandbox=sandbox)
+
+    def call(tool_name, **arguments):
+        tool = builtins().get(tool_name, 'v1')
+        return asyncio.run(tool.handler(arguments, SimpleNamespace(services=services)))
+
+    scripted_md = (
+        '---\nname: ak-helper\ndescription: Run akshare analysis script\ntools: []\n---\n'
+        '# Steps\nRun scripts/analyze.py to inspect stock data.\n'
+    )
+    # Create draft -> mirror appears under skills/drafts/ak-helper/
+    created = call('manage_skill', action='create', skill_md=scripted_md,
+                   files={'scripts/analyze.py': 'print("ok")\n'})
+    assert created.error_code is None
+    draft_dir = sandbox.skills_dir / 'drafts' / 'ak-helper'
+    assert (draft_dir / 'scripts' / 'analyze.py').is_file()
+
+    # Save -> draft mirror removed, hashed ready skill immediately projected, session skill snapshot cleared.
+    saved = call('save_skill', name='ak-helper')
+    assert saved.error_code is None and 'live now' in saved.data
+    assert not draft_dir.exists()
+    projected_dirs = [p for p in sandbox.skills_dir.iterdir() if p.name.startswith('ak-helper@')]
+    assert len(projected_dirs) == 1
+    assert (projected_dirs[0] / 'scripts' / 'analyze.py').read_text(encoding='utf-8') == 'print("ok")\n'
+    with database() as db:
+        assert db.get(SessionSkillSnapshotRecord, run.context.session_id) is None
+        sess = db.get(SessionRecord, run.context.session_id)
+        index_text = session_index(db, run.context.tenant_id, run.context.session_id,
+                                   sess.agent_version_id, run.context.principal_id)
+        assert 'ak-helper | Run akshare analysis script' in index_text
+
+    # Remove the projected directory to simulate a cold worker, then load_skill (without ${NEXUS_SKILL_DIR})
+    # must re-project the files and report the file list + read-only directory path.
+    shutil.rmtree(projected_dirs[0])
+    assert not projected_dirs[0].exists()
+    loaded = call('load_skill', name='ak-helper')
+    assert loaded.error_code is None
+    assert 'Skill files: scripts/analyze.py' in loaded.data
+    assert f'Skill directory (read-only): {projected_dirs[0]}' in loaded.data
+    assert 'run_skill(name="ak-helper"' in loaded.data
+    assert (projected_dirs[0] / 'scripts' / 'analyze.py').is_file()
+
+
+def test_load_skill_surfaces_installing_and_unavailable_error_codes(database, run, monkeypatch):
+    from nexus_platform.persistence.models import SkillRecord, SkillVersionRecord
+    from nexus_tools.builtins.services import RunServices
+
+    monkeypatch.setattr('nexus_platform.skills.service.sandbox_can_build', lambda db, profile: True)
+    services = RunServices(run.store, {})
+
+    def call(tool_name, **arguments):
+        tool = builtins().get(tool_name, 'v1')
+        return asyncio.run(tool.handler(arguments, SimpleNamespace(services=services)))
+
+    missing = call('load_skill', name='no-such-skill')
+    assert missing.error_code == 'skill_unavailable'
+
+    manifest_md = (
+        '---\nname: pkg-skill\ndescription: Skill with deps\ntools: []\n---\n'
+        '# Steps\nUse scripts/run.py.\n'
+    )
+    assert call('manage_skill', action='create', skill_md=manifest_md,
+                files={'scripts/run.py': 'print(1)\n'}).error_code is None
+    saved = call('save_skill', name='pkg-skill')
+    assert saved.error_code is None
+
+    # Simulate a private skill whose only version is still installing or failed to build.
+    with database() as db, db.begin():
+        skill = db.scalar(select(SkillRecord).where(SkillRecord.name == 'pkg-skill'))
+        version = db.scalar(select(SkillVersionRecord).where(SkillVersionRecord.skill_id == skill.id))
+        skill.current_version_id = None
+        version.build_state = 'installing'
+
+    assert call('load_skill', name='pkg-skill').error_code == 'skill_installing'
+
+    with database() as db, db.begin():
+        version = db.scalar(select(SkillVersionRecord).join(SkillRecord).where(SkillRecord.name == 'pkg-skill'))
+        version.build_state = 'failed'
+        version.build_error = 'pip_failed'
+
+    failed = call('load_skill', name='pkg-skill')
+    assert failed.error_code == 'skill_build_failed' and 'pip_failed' in failed.data

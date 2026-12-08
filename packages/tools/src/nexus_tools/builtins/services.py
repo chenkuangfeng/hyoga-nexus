@@ -41,13 +41,22 @@ class RunServices:
         return result
 
     async def skill_save(self, name: str):
-        """Save through the existing database approval flow and remove the now-consumed draft mirror."""
+        """Save through the database approval flow, remove the consumed draft mirror, and project ready versions."""
         result = await self._store.skill_save(name)
+        projection = result.pop('_workspace_projection', None)
         sync = getattr(self.sandbox, 'sync_skill_draft', None)
         if sync is not None:
             try:
                 await asyncio.to_thread(sync, name, None)
             except Exception:
+                pass
+        project = getattr(self.sandbox, 'project_skill', None)
+        if projection is not None and project is not None:
+            content_hash, files = projection
+            try:
+                await asyncio.to_thread(project, name, content_hash, files)
+            except Exception:
+                # Database remains authoritative; projection can always be rebuilt on load_skill / run_skill.
                 pass
         return result
 
