@@ -42,3 +42,7 @@
 - 技能草稿同步（`skills/drafts/<name>/`）与已保存版本落盘（`skills/<name>@<hash前12位>/`）MUST 通过轻量的 `SkillWorkspace` 直接操作 `<workspace_root>/tenants/<tenant>/agents/<agent>/users/<user>/skills/`，不依赖通用终端/文件工具组开关，也不依赖容器沙箱或 `[sandbox].enabled`。
 - 只有执行命令、文件工具、运行技能脚本（`run_skill`）或构建依赖环境时才依赖智能体选定的执行环境档位（可以是 `local`、`docker`、`bwrap`、`ssh` 或 `managed`）。
 - 无执行环境会话时，`load_skill` 与 `save_skill` 仍 MUST 将带附属文件的技能版本落盘至 `SkillWorkspace`，同时不向模型泄露宿主机路径。
+
+### Requirement: 自定义技能草稿支持依赖清单并构建独立环境
+- 私有技能草稿（`manage_skill` 与 `/drafts/<name>/` 双向同步）MUST 允许根目录依赖清单 `requirements.txt`、`package.json` 与 `package-lock.json`，同时继续拒绝其他非白名单根目录文件。
+- 发布含 `requirements.txt` / `package.json` 的自定义技能时，MUST 执行清单预检（`requirements.txt` 禁止 `-e`/`-r`/`--index-url`/URL，`package.json` 须为合法 JSON 对象），并通过既有后台构建流水线在 `runtime/skill_envs/<profile>/` 中构建该技能版本独立的虚拟环境。

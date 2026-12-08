@@ -37,6 +37,7 @@ DRAFT_LIMIT = 20
 PRIVATE_LIMIT = 50
 TOTAL_BYTES = 4 * 1024 * 1024
 ATTACHMENT_DIRS = ('refs/', 'scripts/', 'assets/', 'templates/')
+MANIFEST_FILES = frozenset({'requirements.txt', 'package.json', 'package-lock.json'})
 PRIVATE_SOURCE = 'private'
 
 
@@ -52,7 +53,9 @@ def _attachment(path: str) -> str:
         clean = normalize_path(path)
     except SkillFileError as exc:
         raise InvalidConfiguration(str(exc)) from None
-    if not clean.startswith(ATTACHMENT_DIRS) or posixpath.basename(clean).startswith('.'):
+    if posixpath.basename(clean).startswith('.'):
+        raise InvalidConfiguration('skill_draft_path_not_allowed')
+    if clean not in MANIFEST_FILES and not clean.startswith(ATTACHMENT_DIRS):
         raise InvalidConfiguration('skill_draft_path_not_allowed')
     return clean
 

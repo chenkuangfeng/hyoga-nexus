@@ -140,13 +140,16 @@ def skills_tools():
         '/drafts/<name>/, then edit with manage_skill or write_file/edit_file under /drafts/<name>/ and test with bash(cwd="/drafts/<name>"). '
         'Actions: create (skill_md, optional files {path: text}), view (name, optional path), patch (name, old_string, new_string, '
         'optional path or replace_all; old_string must match exactly once), edit (name, skill_md: replace SKILL.md), '
-        'write_file / remove_file (name, path; paths live under refs/, scripts/, assets/ or templates/), delete_draft (name). '
+        'write_file / remove_file (name, path; paths live under refs/, scripts/, assets/, templates/, or root dependency '
+        'manifests requirements.txt, package.json, package-lock.json), delete_draft (name). '
         'SKILL.md is YAML frontmatter then Markdown. Frontmatter: name (lowercase letters, digits, hyphens; it cannot '
         'change later) and description (one sentence under 160 bytes saying WHEN to use the skill; it is shown for '
         'every skill on every turn). Body: the steps, imperative and specific, under 250 lines; put long reference '
-        'material in refs/ files and say when to read each. Scripts go in scripts/ and are run with run_skill; they '
-        'need a working execution environment. A skill grants no permissions: list the tools it needs in `tools:`. Do not write '
-        'secrets into a skill. The draft is invisible to load_skill until saved.',
+        'material in refs/ files and say when to read each. Scripts go in scripts/ and are run with run_skill; when a '
+        'script needs third-party Python or Node packages, prefer declaring them in root requirements.txt or package.json '
+        'so the platform builds an isolated per-skill environment automatically rather than running pip/npm install inside '
+        'the script. Scripts need a working execution environment. A skill grants no permissions: list the tools it needs '
+        'in `tools:`. Do not write secrets into a skill. The draft is invisible to load_skill until saved.',
         {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': ['create', 'view', 'patch', 'edit', 'write_file', 'remove_file', 'delete_draft']},
             'name': _NAME,

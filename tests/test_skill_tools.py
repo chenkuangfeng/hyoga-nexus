@@ -312,3 +312,37 @@ def test_author_in_drafts_and_copy_saved_skill_to_drafts_for_edits(database, run
     saved_v2 = call('save_skill', name='direct-skill')
     assert saved_v2.error_code is None and 'version 2' in saved_v2.data
     assert 'print("v2")' in call('read_skill_file', name='direct-skill', path='scripts/calc.py').data
+
+
+def test_private_skill_supports_requirements_txt_and_package_json_manifests(database, run, tmp_path, monkeypatch):
+    from nexus_sandbox.skills import skill_workspace_for
+    from nexus_tools.builtins.services import RunServices
+
+    monkeypatch.setattr('nexus_platform.skills.service.sandbox_can_build', lambda db, profile: True)
+    ws = skill_workspace_for(tmp_path / 'ws', tenant_dir='t', agent_dir='a', user_dir='u')
+    services = RunServices(run.store, {}, sandbox=None, skill_workspace=ws)
+
+    def call(tool_name, **arguments):
+        tool = builtins().get(tool_name, 'v1')
+        return asyncio.run(tool.handler(arguments, SimpleNamespace(services=services)))
+
+    md = '---\nname: ak-dep-skill\ndescription: Skill with python deps\ntools: []\n---\n# Steps\nRun scripts/fetch.py.\n'
+    created = call('manage_skill', action='create', skill_md=md,
+                   files={'requirements.txt': 'akshare>=1.14\n', 'scripts/fetch.py': 'import akshare\n'})
+    assert created.error_code is None
+    assert (ws.drafts_dir / 'ak-dep-skill' / 'requirements.txt').read_text(encoding='utf-8') == 'akshare>=1.14\n'
+
+    saved = call('save_skill', name='ak-dep-skill')
+    assert saved.error_code is None and 'dependencies are being installed' in saved.data
+    assert call('load_skill', name='ak-dep-skill').error_code == 'skill_installing'
+
+    # Unsafe pip options and malformed package.json are refused before installation.
+    bad_md = '---\nname: bad-dep\ndescription: Bad deps\ntools: []\n---\n# Steps\nTest.\n'
+    assert call('manage_skill', action='create', skill_md=bad_md,
+                files={'requirements.txt': '-e .\n'}).error_code is None
+    assert call('save_skill', name='bad-dep').error_code == 'skill_verify_failed'
+    assert call('manage_skill', action='write_file', name='bad-dep',
+                path='requirements.txt', content='requests>=2\n').error_code is None
+    assert call('manage_skill', action='write_file', name='bad-dep',
+                path='package.json', content='{invalid').error_code is None
+    assert call('save_skill', name='bad-dep').error_code == 'skill_verify_failed'

@@ -14,6 +14,7 @@ is kept for the author. Nothing here runs skill code. Syntax checks only:
 from __future__ import annotations
 
 import ast
+import json
 import re
 import shutil
 import subprocess
@@ -98,6 +99,14 @@ def verify_files(files: dict[str, str]) -> list[Finding]:
         if path == 'requirements.txt':
             _, bad = parse_requirements(content)
             findings.extend(Finding('problem', path, f'requirement_unsupported:{line}') for line in bad)
+        elif path == 'package.json':
+            try:
+                parsed_pkg = json.loads(content)
+            except ValueError:
+                findings.append(Finding('problem', path, 'package_json_invalid'))
+            else:
+                if not isinstance(parsed_pkg, dict):
+                    findings.append(Finding('problem', path, 'package_json_invalid'))
     skipped: set[str] = set()
     if pending:
         with tempfile.TemporaryDirectory(prefix='nexus-verify-') as scratch:

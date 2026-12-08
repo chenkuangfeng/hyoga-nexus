@@ -50,3 +50,9 @@ def test_requirements_parse_and_reject_indirection():
 
 def test_missing_distributions_compare_normalized_names():
     assert verify.missing_distributions(['my-pkg', 'other'], {'My_Pkg'}) == ['other']
+
+
+def test_package_json_must_be_a_valid_json_object():
+    assert verify.verify_files({'package.json': '{"dependencies": {"lodash": "^4.17.21"}}\n'}) == []
+    assert _levels(verify.verify_files({'package.json': '{not json'})) == [('problem', 'package.json')]
+    assert _levels(verify.verify_files({'package.json': '["array"]'})) == [('problem', 'package.json')]

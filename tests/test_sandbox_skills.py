@@ -265,6 +265,21 @@ def test_skill_workspace_works_independently_of_execution_environment(tmp_path):
     assert not (ws.drafts_dir / 'doc-skill').exists()
     assert (ws.skills_dir / ('doc-skill@' + HASH[:12]) / 'refs' / 'guide.md').read_text(encoding='utf-8') == 'v2'
 
+    # Root dependency manifests are allowed in both sync_draft and read_draft, while other root files remain blocked.
+    manifest_files = {
+        'SKILL.md': body,
+        'requirements.txt': 'akshare>=1.14\n',
+        'package.json': '{"dependencies": {"dayjs": "^1.11.0"}}\n',
+        'package-lock.json': '{"lockfileVersion": 3}\n',
+        'scripts/run.py': 'print(1)\n',
+    }
+    ws.sync_draft('doc-skill', manifest_files)
+    assert ws.read_draft('doc-skill') == manifest_files
+    (ws.drafts_dir / 'doc-skill' / 'random.txt').write_text('nope', encoding='utf-8')
+    with pytest.raises(SandboxError, match='skill_draft_path_not_allowed'):
+        ws.read_draft('doc-skill')
+    ws.sync_draft('doc-skill', None)
+
     # skill_sandbox_required keeps its stable error_code while explaining that any execution profile works.
     class FailingStore:
         async def skill_save(self, name, *, workspace_files=None):

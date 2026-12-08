@@ -1,0 +1,10 @@
+- [x] 1. 放开草稿依赖清单白名单与预检
+  - [x] 1.1 更新 `packages/platform/src/nexus_platform/skills/private.py` 放行 `requirements.txt`、`package.json`、`package-lock.json`
+  - [x] 1.2 更新 `packages/sandbox/src/nexus_sandbox/skills.py` 中 `sync_draft` / `read_draft` 同步放行根级依赖清单
+  - [x] 1.3 更新 `packages/skills/src/nexus_skills/verify.py` 增加 `package.json` 基础 JSON 对象校验
+- [x] 2. 更新工具指引与回归测试
+  - [x] 2.1 更新 `packages/tools/src/nexus_tools/builtins/skills.py` 引导自定义技能优先通过 `requirements.txt` / `package.json` 声明第三方依赖
+  - [x] 2.2 在 `tests/test_sandbox_skills.py`、`tests/test_skill_verify.py`、`tests/test_skill_tools.py` 补充回归测试
+- [x] 3. 运行验证、同步文档与归档提交
+  - [x] 3.1 运行受影响的 pytest 用例与编译检查
+  - [x] 3.2 同步活规格与文档，归档并提交推送
