@@ -91,9 +91,9 @@ def test_a_version_with_a_manifest_waits_unserved_until_the_worker_builds_it(dat
     assert _pointer(database) is not None
     with database() as db:
         row = db.scalar(select(SkillVersionRecord))
-        assert row.env_ref and (sandbox / '_skill_envs' / 'local' / row.env_ref / 'marker').read_text() == 'built'
-        assert not (sandbox / '_skill_envs' / 'local' / row.env_ref / 'installed.json').exists()
-        assert not (sandbox / '_staging' / str(row.id)).exists()
+        assert row.env_ref and (sandbox / 'runtime' / 'skill_envs' / 'local' / row.env_ref / 'marker').read_text() == 'built'
+        assert not (sandbox / 'runtime' / 'skill_envs' / 'local' / row.env_ref / 'installed.json').exists()
+        assert not (sandbox / 'runtime' / 'staging' / str(row.id)).exists()
         actions = [a.action for a in db.scalars(select(AuditRecord))]
     assert 'skill.install_started' in actions and 'skill.published' in actions
     assert install.tick(database) is False  # nothing left to do
@@ -112,7 +112,7 @@ def test_a_failed_build_keeps_the_previous_version_serving(database, sandbox, mo
         info = install.status(db, PRINCIPAL, tenant.id, 'needs-deps', 2)
         assert info['build_error'] == 'build_failed' and 'no matching distribution' in info['build_log']
         assert [v['build_state'] for v in skill_versions(db, PRINCIPAL, tenant.id, 'needs-deps')] == ['ready', 'failed']
-    assert not list((sandbox / '_staging').glob('*'))  # staging is gone on the failure path too
+    assert not list((sandbox / 'runtime' / 'staging').glob('*'))  # staging is gone on the failure path too
 
 
 def test_a_package_the_build_did_not_report_fails_verification(database, sandbox, monkeypatch):
@@ -184,11 +184,11 @@ def test_a_build_that_lost_its_worker_is_failed_and_leftovers_are_removed(databa
     tenant, _ = _tenant(database)
     _upload(database, tenant)
     version_id = install.claim(database)
-    orphan = sandbox / '_staging' / 'leftover'
+    orphan = sandbox / 'runtime' / 'staging' / 'leftover'
     orphan.mkdir(parents=True)
-    live = sandbox / '_staging' / str(version_id)
+    live = sandbox / 'runtime' / 'staging' / str(version_id)
     live.mkdir()
-    old_env = sandbox / '_skill_envs' / 'local' / 'old-env'
+    old_env = sandbox / 'runtime' / 'skill_envs' / 'local' / 'old-env'
     old_env.mkdir(parents=True)
     import os
     os.utime(old_env, (1, 1))
@@ -207,7 +207,7 @@ def test_environments_of_ready_versions_are_never_removed(database, sandbox, mon
     _fake_build(monkeypatch)
     install.tick(database)
     with database() as db:
-        env = sandbox / '_skill_envs' / 'local' / db.scalar(select(SkillVersionRecord.env_ref))
+        env = sandbox / 'runtime' / 'skill_envs' / 'local' / db.scalar(select(SkillVersionRecord.env_ref))
     import os
     os.utime(env, (1, 1))
     install.reap(database)
@@ -290,7 +290,7 @@ def test_a_real_local_build_installs_a_package_and_survives_the_move(database, s
     state = _state(database)
     assert state == ('ready', None), state
     with database() as db:
-        env = sandbox / '_skill_envs' / 'local' / db.scalar(select(SkillVersionRecord.env_ref))
+        env = sandbox / 'runtime' / 'skill_envs' / 'local' / db.scalar(select(SkillVersionRecord.env_ref))
     python = env / 'venv' / 'bin' / 'python'
     done = subprocess.run([str(python), '-c', 'import nexusdemo; print(nexusdemo.VALUE)'], capture_output=True, text=True)
     assert done.stdout.strip() == '42', done.stderr  # the environment still works after the rename into place

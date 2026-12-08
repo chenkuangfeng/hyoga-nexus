@@ -1,0 +1,21 @@
+# 实施任务清单
+
+- [x] 1. 数据模型、迁移与纯名称目录分配
+  - [x] 1.1 在 `tenants`、`agents`、`users`、`sessions` ORM 模型增加 `workspace_dir_name` 列与唯一索引
+  - [x] 1.2 在 `skills` 与 `skill_drafts` ORM 模型增加 `agent_id` 字段并调整主键与唯一索引
+  - [x] 1.3 编写 Alembic 迁移（支持 SQLite 与 PostgreSQL，可升可降）
+  - [x] 1.4 实现 `nexus_platform.workspace_names` 规范化与作用域唯一目录名分配器
+- [x] 2. 沙箱与工作区路径重构及懒创建
+  - [x] 2.1 将 `settings.py`、`leases.py`、`registry.py`、`acceptance.py`、`disk_quota.py`、`artifacts/service.py` 迁移至 `runtime/` 与 `artifacts/`
+  - [x] 2.2 更新 `manager.py`、`files.py`、`session.py` 及 `local`/`docker`/`bwrap` 后端：支持 `tenants/<tenant>/agents/<agent>/users/<user>/{home,data,skills,sessions/<session>/{workspace,outputs}}`
+  - [x] 2.3 实现目录懒创建与 `cleanup_empty()` 空会话目录自动回收
+  - [x] 2.4 同步 `ExecutionContext`、`preparation.py`、`worker/native.py`、`worker/sandbox_runtime.py` 与 `sessions/deletion.py`
+- [x] 3. 按智能体隔离私有技能与草稿
+  - [x] 3.1 更新 `nexus_platform.skills.private` 按 `(tenant_id, agent_id, owner_user_id, name)` 读写与列表
+  - [x] 3.2 更新 `nexus_platform.skills.service`、`submissions` 与 `runs/store.py` 传入 `agent_id`
+  - [x] 3.3 更新 `apps/api/src/nexus_api/http/skills.py` 支持 `agent_id` 参数
+  - [x] 3.4 更新前端 `apps/web/core/src/api/nexus-agents.ts` 与 `NexusMySkillsPanel.vue` 展示并透传 `agent_id`
+- [x] 4. 测试验证、文档同步与归档
+  - [x] 4.1 补充并更新目录布局、纯名称冲突、懒创建空目录、按智能体隔离私有技能及迁移测试
+  - [x] 4.2 运行后端专项 pytest 与数据库迁移升降级验证
+  - [x] 4.3 同步相关模块文档、归档 OpenSpec 变更并提交推送 `origin/main`

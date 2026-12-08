@@ -148,52 +148,60 @@ class RollbackRequest(BaseModel):
 
 
 @router.get("/tenants/{tenant_id}/my-skills")
-def my_skills(tenant_id: UUID, principal: Principal = Depends(get_principal),
+def my_skills(tenant_id: UUID, agent_id: UUID | None = Query(default=None),
+              principal: Principal = Depends(get_principal),
               db: Session = Depends(get_database_session)) -> dict[str, Any]:
-    """The caller's private skills and drafts in this space. Nobody else's are ever returned."""
+    """The caller's private skills and drafts in this space (optionally filtered to one agent)."""
     from nexus_platform.skills import private
-    return private.run_as_member(db, principal, tenant_id, private.listing)
+    return private.run_as_member(db, principal, tenant_id, private.listing, agent_id=agent_id)
 
 
 @router.get("/tenants/{tenant_id}/my-skills/{name}/versions")
-def my_skill_versions(tenant_id: UUID, name: str, principal: Principal = Depends(get_principal),
+def my_skill_versions(tenant_id: UUID, name: str, agent_id: UUID | None = Query(default=None),
+                      principal: Principal = Depends(get_principal),
                       db: Session = Depends(get_database_session)) -> list[dict[str, Any]]:
     from nexus_platform.skills import private
-    return private.run_as_member(db, principal, tenant_id, private.versions, name)
+    return private.run_as_member(db, principal, tenant_id, private.versions, name, agent_id=agent_id)
 
 
 @router.post("/tenants/{tenant_id}/my-skills/{name}/rollback")
-def rollback_my_skill(tenant_id: UUID, name: str, body: RollbackRequest, principal: Principal = Depends(get_principal),
+def rollback_my_skill(tenant_id: UUID, name: str, body: RollbackRequest,
+                      agent_id: UUID | None = Query(default=None),
+                      principal: Principal = Depends(get_principal),
                       db: Session = Depends(get_database_session)) -> dict[str, Any]:
     """Make the skill use another saved version. Nothing is deleted."""
     from nexus_platform.skills import private
-    return private.run_as_member(db, principal, tenant_id, private.rollback, name, body.version)
+    return private.run_as_member(db, principal, tenant_id, private.rollback, name, body.version, agent_id=agent_id)
 
 
 @router.post("/tenants/{tenant_id}/my-skills/{name}/archive")
-def archive_my_skill(tenant_id: UUID, name: str, principal: Principal = Depends(get_principal),
+def archive_my_skill(tenant_id: UUID, name: str, agent_id: UUID | None = Query(default=None),
+                     principal: Principal = Depends(get_principal),
                      db: Session = Depends(get_database_session)) -> dict[str, Any]:
     """Delete a private skill: it disappears from every Run but can be restored."""
     from nexus_platform.skills import private
-    return private.run_as_member(db, principal, tenant_id, private.archive, name)
+    return private.run_as_member(db, principal, tenant_id, private.archive, name, agent_id=agent_id)
 
 
 @router.post("/tenants/{tenant_id}/my-skills/{name}/restore")
-def restore_my_skill(tenant_id: UUID, name: str, principal: Principal = Depends(get_principal),
+def restore_my_skill(tenant_id: UUID, name: str, agent_id: UUID | None = Query(default=None),
+                     principal: Principal = Depends(get_principal),
                      db: Session = Depends(get_database_session)) -> dict[str, Any]:
     from nexus_platform.skills import private
-    return private.run_as_member(db, principal, tenant_id, private.restore, name)
+    return private.run_as_member(db, principal, tenant_id, private.restore, name, agent_id=agent_id)
 
 
 @router.delete("/tenants/{tenant_id}/my-skill-drafts/{name}")
-def delete_my_skill_draft(tenant_id: UUID, name: str, principal: Principal = Depends(get_principal),
+def delete_my_skill_draft(tenant_id: UUID, name: str, agent_id: UUID | None = Query(default=None),
+                          principal: Principal = Depends(get_principal),
                           db: Session = Depends(get_database_session)) -> dict[str, Any]:
     from nexus_platform.skills import private
-    return private.run_as_member(db, principal, tenant_id, private.delete_draft, name)
+    return private.run_as_member(db, principal, tenant_id, private.delete_draft, name, agent_id=agent_id)
 
 
 class SubmitRequest(BaseModel):
     from_private: str = Field(min_length=1, max_length=64)
+    agent_id: UUID | None = None
 
 
 class RejectRequest(BaseModel):
@@ -205,7 +213,7 @@ def submit_skill(tenant_id: UUID, body: SubmitRequest, principal: Principal = De
                  db: Session = Depends(get_database_session)) -> dict[str, Any]:
     """Offer one of the caller's private skills to the space library (needs ``skills:submit``)."""
     from nexus_platform.skills import submissions
-    return submissions.submit(db, principal, tenant_id, body.from_private)
+    return submissions.submit(db, principal, tenant_id, body.from_private, agent_id=body.agent_id)
 
 
 @tenant_admin_route(router, "/tenants/{tenant_id}/skill-submissions", methods=["GET"], deprecated_legacy=False)
@@ -262,11 +270,12 @@ def reject_skill_submission(tenant_id: UUID, submission_id: UUID, body: RejectRe
 
 @router.post("/tenants/{tenant_id}/my-skills/{name}/share", status_code=201)
 def share_my_skill(tenant_id: UUID, name: str, sandbox_profile: str | None = Query(default=None, max_length=32),
+                   agent_id: UUID | None = Query(default=None),
                    principal: Principal = Depends(get_principal),
                    db: Session = Depends(get_database_session)) -> dict[str, Any]:
     """An administrator copies one of their own private skills into the library directly."""
     from nexus_platform.skills import submissions
-    return submissions.share(db, principal, tenant_id, name, sandbox_profile)
+    return submissions.share(db, principal, tenant_id, name, sandbox_profile, agent_id=agent_id)
 
 
 @router.post("/platform/skills/import-builtin")

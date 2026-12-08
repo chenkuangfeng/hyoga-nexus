@@ -1,15 +1,15 @@
-"""Private skills and their drafts (openspec 2026-11-07-skill-evolution, S4).
+"""Private skills and their drafts (openspec 2026-11-07-skill-evolution, S4; 2026-12-08-workspace-agent-layout).
 
-A private skill belongs to one user inside one space. Only that user's Runs see it; it is not a platform resource, so it
-cannot be bound to an agent or granted to anyone. It is created through a *draft*: a mutable copy (SKILL.md plus text
-files) that the model edits with ``manage_skill`` and the user then saves. Saving packs the draft into a zip and runs
-it through the same checks, scan and build pipeline as an upload; the new version is live as soon as it is ready, and
-every earlier version stays and can be returned to.
+A private skill belongs to one user under one agent inside one space. Only that user's Runs on that agent see it;
+it is not a platform resource, so it cannot be bound to an agent or granted to anyone. It is created through a
+*draft*: a mutable copy (SKILL.md plus text files) that the model edits with ``manage_skill`` and the user then saves.
+Saving packs the draft into a zip and runs it through the same checks, scan and build pipeline as an upload; the new
+version is live as soon as it is ready, and every earlier version stays and can be returned to.
 
 Functions here run inside the caller's transaction (the Run store's unit of work, or the API wrappers at the bottom)
-and take already-authorized ``(tenant_id, user_id)``. Guards follow Hermes' skill manager: an edit needs the draft to
-have been viewed in the same Run (``viewed`` is that set), a ``patch`` must match exactly once, attachments live only
-under a few directories, and counts and sizes are capped.
+and take already-authorized ``(tenant_id, user_id)`` plus ``agent_id``. Guards follow Hermes' skill manager: an edit
+needs the draft to have been viewed in the same Run (``viewed`` is that set), a ``patch`` must match exactly once,
+attachments live only under a few directories, and counts and sizes are capped.
 """
 from __future__ import annotations
 
@@ -24,7 +24,9 @@ from nexus_core.platform import SYSTEM_TENANT_ID, Principal, utc_now
 from nexus_platform.authz.audit import audit
 from nexus_platform.errors import Conflict, InvalidConfiguration, NotFound
 from nexus_platform.models.provider_settings import context
-from nexus_platform.persistence.models import SkillDraftRecord, SkillRecord, SkillVersionFileRecord, SkillVersionRecord
+from nexus_platform.persistence.models import (
+    AgentRecord, SkillDraftRecord, SkillRecord, SkillVersionFileRecord, SkillVersionRecord,
+)
 from nexus_platform.skills import service
 from nexus_skills.lint import lint
 from nexus_skills.loader import parse_skill
@@ -55,9 +57,33 @@ def _attachment(path: str) -> str:
     return clean
 
 
-def private_skill(db: Session, tenant_id: UUID, user_id: UUID, name: str) -> SkillRecord | None:
-    return db.scalar(select(SkillRecord).where(SkillRecord.tenant_id == tenant_id, SkillRecord.owner_user_id == user_id,
-                                               SkillRecord.name == name))
+def private_skill(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, agent_id: UUID) -> SkillRecord | None:
+    return db.scalar(select(SkillRecord).where(
+        SkillRecord.tenant_id == tenant_id,
+        SkillRecord.agent_id == agent_id,
+        SkillRecord.owner_user_id == user_id,
+        SkillRecord.name == name,
+    ))
+
+
+def resolve_private_skill(db: Session, tenant_id: UUID, user_id: UUID, name: str, *,
+                          agent_id: UUID | None = None) -> SkillRecord:
+    """Resolve one owned private skill; raises ``skill_agent_required`` if ambiguous across agents."""
+    if agent_id is not None:
+        skill = private_skill(db, tenant_id, user_id, name, agent_id=agent_id)
+        if skill is None:
+            raise NotFound('skill_not_found')
+        return skill
+    matches = list(db.scalars(select(SkillRecord).where(
+        SkillRecord.tenant_id == tenant_id,
+        SkillRecord.owner_user_id == user_id,
+        SkillRecord.name == name,
+    )))
+    if not matches:
+        raise NotFound('skill_not_found')
+    if len(matches) > 1:
+        raise InvalidConfiguration('skill_agent_required')
+    return matches[0]
 
 
 def _taken_elsewhere(db: Session, tenant_id: UUID, name: str) -> bool:
@@ -67,21 +93,41 @@ def _taken_elsewhere(db: Session, tenant_id: UUID, name: str) -> bool:
         SkillRecord.owner_user_id.is_(None)).limit(1)) is not None
 
 
-def _draft(db: Session, tenant_id: UUID, user_id: UUID, name: str) -> SkillDraftRecord:
-    row = db.get(SkillDraftRecord, (tenant_id, user_id, name))
+def _draft(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, agent_id: UUID) -> SkillDraftRecord:
+    row = db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, name))
     if row is None:
         raise NotFound('skill_draft_not_found')
     return row
+
+
+def _resolve_draft(db: Session, tenant_id: UUID, user_id: UUID, name: str, *,
+                   agent_id: UUID | None = None) -> SkillDraftRecord:
+    if agent_id is not None:
+        return _draft(db, tenant_id, user_id, name, agent_id=agent_id)
+    matches = list(db.scalars(select(SkillDraftRecord).where(
+        SkillDraftRecord.tenant_id == tenant_id,
+        SkillDraftRecord.owner_user_id == user_id,
+        SkillDraftRecord.name == name,
+    )))
+    if not matches:
+        raise NotFound('skill_draft_not_found')
+    if len(matches) > 1:
+        raise InvalidConfiguration('skill_agent_required')
+    return matches[0]
 
 
 def _size(skill_md: str, files: dict[str, str]) -> int:
     return len(skill_md.encode('utf-8')) + sum(len(v.encode('utf-8')) for v in files.values())
 
 
-def _check_total(db: Session, tenant_id: UUID, user_id: UUID, name: str, skill_md: str, files: dict[str, str]) -> None:
-    others = sum(_size(d.skill_md, d.files) for d in db.scalars(select(SkillDraftRecord).where(
-        SkillDraftRecord.tenant_id == tenant_id, SkillDraftRecord.owner_user_id == user_id,
-        SkillDraftRecord.name != name)))
+def _check_total(db: Session, tenant_id: UUID, agent_id: UUID, user_id: UUID, name: str,
+                 skill_md: str, files: dict[str, str]) -> None:
+    others = sum(
+        _size(d.skill_md, d.files)
+        for d in db.scalars(select(SkillDraftRecord).where(
+            SkillDraftRecord.tenant_id == tenant_id, SkillDraftRecord.owner_user_id == user_id))
+        if not (d.agent_id == agent_id and d.name == name)
+    )
     if others + _size(skill_md, files) > TOTAL_BYTES:
         raise InvalidConfiguration('skill_draft_too_large')
 
@@ -100,20 +146,21 @@ def _report(row: SkillDraftRecord, extra: dict[str, Any] | None = None) -> dict[
 # ---------------------------------------------------------------------------------------------------- draft operations
 
 def view(db: Session, tenant_id: UUID, user_id: UUID, name: str, path: str | None = None,
-         viewed: set[str] | None = None) -> dict[str, Any]:
-    """Return a draft's SKILL.md (or one attachment). With no draft but a private skill of this name, a draft is
-    started from its current version, so editing an existing skill needs no separate step."""
-    row = db.get(SkillDraftRecord, (tenant_id, user_id, name))
+         viewed: set[str] | None = None, *, agent_id: UUID) -> dict[str, Any]:
+    """Return a draft's SKILL.md (or one attachment). With no draft but a private skill of this name under the same
+    agent, a draft is started from its current version, so editing an existing skill needs no separate step."""
+    row = db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, name))
     if row is None:
-        skill = private_skill(db, tenant_id, user_id, name)
+        skill = private_skill(db, tenant_id, user_id, name, agent_id=agent_id)
         version = None if skill is None or skill.archived_at else db.get(SkillVersionRecord, skill.current_version_id)
         if version is None:
             raise NotFound('skill_draft_not_found')
         _check_count(db, tenant_id, user_id)
         files = {r.path: r.content for r in db.scalars(select(SkillVersionFileRecord).where(
             SkillVersionFileRecord.version_id == version.id))}
-        row = SkillDraftRecord(tenant_id=tenant_id, owner_user_id=user_id, name=name, skill_md=version.skill_md,
-                               files=files, base_hash=version.content_hash, updated_at=utc_now())
+        row = SkillDraftRecord(tenant_id=tenant_id, agent_id=agent_id, owner_user_id=user_id, name=name,
+                               skill_md=version.skill_md, files=files, base_hash=version.content_hash,
+                               updated_at=utc_now())
         db.add(row)
         db.flush()
     if viewed is not None:
@@ -134,9 +181,9 @@ def _check_count(db: Session, tenant_id: UUID, user_id: UUID) -> None:
 
 
 def create(db: Session, tenant_id: UUID, user_id: UUID, skill_md: str, files: dict[str, str] | None = None,
-           viewed: set[str] | None = None) -> dict[str, Any]:
-    """Start a new draft. The name comes from SKILL.md and must be free in the library, the builtin set and among the
-    user's own skills and drafts."""
+           viewed: set[str] | None = None, *, agent_id: UUID) -> dict[str, Any]:
+    """Start a new draft under ``agent_id``. The name comes from SKILL.md and must be free in the library, the
+    builtin set and among the user's own skills and drafts for this agent."""
     parsed = _parse(skill_md)
     attachments = {_attachment(path): content for path, content in (files or {}).items()}
     try:
@@ -145,13 +192,13 @@ def create(db: Session, tenant_id: UUID, user_id: UUID, skill_md: str, files: di
         raise InvalidConfiguration(str(exc)) from None
     if _taken_elsewhere(db, tenant_id, parsed.name):
         raise InvalidConfiguration('skill_name_taken')
-    if private_skill(db, tenant_id, user_id, parsed.name) is not None or db.get(
-            SkillDraftRecord, (tenant_id, user_id, parsed.name)) is not None:
+    if private_skill(db, tenant_id, user_id, parsed.name, agent_id=agent_id) is not None or db.get(
+            SkillDraftRecord, (tenant_id, agent_id, user_id, parsed.name)) is not None:
         raise Conflict('skill_draft_exists')
     _check_count(db, tenant_id, user_id)
-    _check_total(db, tenant_id, user_id, parsed.name, skill_md, attachments)
-    row = SkillDraftRecord(tenant_id=tenant_id, owner_user_id=user_id, name=parsed.name, skill_md=skill_md,
-                           files=attachments, base_hash='', updated_at=utc_now())
+    _check_total(db, tenant_id, agent_id, user_id, parsed.name, skill_md, attachments)
+    row = SkillDraftRecord(tenant_id=tenant_id, agent_id=agent_id, owner_user_id=user_id, name=parsed.name,
+                           skill_md=skill_md, files=attachments, base_hash='', updated_at=utc_now())
     db.add(row)
     db.flush()
     if viewed is not None:
@@ -171,39 +218,40 @@ def _replace_once(text: str, old: str, new: str, replace_all: bool) -> str:
 
 
 def patch(db: Session, tenant_id: UUID, user_id: UUID, name: str, old: str, new: str, path: str | None = None,
-          replace_all: bool = False, viewed: set[str] | None = None) -> dict[str, Any]:
+          replace_all: bool = False, viewed: set[str] | None = None, *, agent_id: UUID) -> dict[str, Any]:
     """Replace `old` with `new` in SKILL.md or one attachment. `old` must match exactly once unless `replace_all`."""
     _require_read(name, viewed)
-    row = _draft(db, tenant_id, user_id, name)
+    row = _draft(db, tenant_id, user_id, name, agent_id=agent_id)
     if path is None or path == 'SKILL.md':
         updated = _replace_once(row.skill_md, old, new, replace_all)
         if _parse(updated).name != name:
             raise InvalidConfiguration('skill_name_immutable')
-        _check_total(db, tenant_id, user_id, name, updated, row.files)
+        _check_total(db, tenant_id, agent_id, user_id, name, updated, row.files)
         row.skill_md = updated
     else:
         clean = _attachment(path)
         if clean not in row.files:
             raise NotFound('skill_draft_file_not_found')
         updated = _replace_once(row.files[clean], old, new, replace_all)
-        _put_file(db, tenant_id, user_id, row, clean, updated)
+        _put_file(db, tenant_id, agent_id, user_id, row, clean, updated)
     row.updated_at = utc_now()
     return _report(row)
 
 
 def edit(db: Session, tenant_id: UUID, user_id: UUID, name: str, skill_md: str,
-         viewed: set[str] | None = None) -> dict[str, Any]:
+         viewed: set[str] | None = None, *, agent_id: UUID) -> dict[str, Any]:
     """Replace the whole SKILL.md. The name cannot change (it is the skill's identity)."""
     _require_read(name, viewed)
-    row = _draft(db, tenant_id, user_id, name)
+    row = _draft(db, tenant_id, user_id, name, agent_id=agent_id)
     if _parse(skill_md).name != name:
         raise InvalidConfiguration('skill_name_immutable')
-    _check_total(db, tenant_id, user_id, name, skill_md, row.files)
+    _check_total(db, tenant_id, agent_id, user_id, name, skill_md, row.files)
     row.skill_md, row.updated_at = skill_md, utc_now()
     return _report(row)
 
 
-def _put_file(db: Session, tenant_id: UUID, user_id: UUID, row: SkillDraftRecord, path: str, content: str) -> None:
+def _put_file(db: Session, tenant_id: UUID, agent_id: UUID, user_id: UUID, row: SkillDraftRecord,
+              path: str, content: str) -> None:
     files = {**row.files, path: content}
     if len(content) > MAX_FILE_CHARS:
         raise InvalidConfiguration('skill_file_too_large')
@@ -211,24 +259,24 @@ def _put_file(db: Session, tenant_id: UUID, user_id: UUID, row: SkillDraftRecord
         check_files(files)
     except SkillFileError as exc:
         raise InvalidConfiguration(str(exc)) from None
-    _check_total(db, tenant_id, user_id, row.name, row.skill_md, files)
+    _check_total(db, tenant_id, agent_id, user_id, row.name, row.skill_md, files)
     row.files = files  # a new dict, so the JSON column is seen as changed
 
 
 def write_file(db: Session, tenant_id: UUID, user_id: UUID, name: str, path: str, content: str,
-               viewed: set[str] | None = None) -> dict[str, Any]:
+               viewed: set[str] | None = None, *, agent_id: UUID) -> dict[str, Any]:
     """Create or replace one attachment under refs/, scripts/, assets/ or templates/."""
     _require_read(name, viewed)
-    row = _draft(db, tenant_id, user_id, name)
-    _put_file(db, tenant_id, user_id, row, _attachment(path), content)
+    row = _draft(db, tenant_id, user_id, name, agent_id=agent_id)
+    _put_file(db, tenant_id, agent_id, user_id, row, _attachment(path), content)
     row.updated_at = utc_now()
     return _report(row)
 
 
 def remove_file(db: Session, tenant_id: UUID, user_id: UUID, name: str, path: str,
-                viewed: set[str] | None = None) -> dict[str, Any]:
+                viewed: set[str] | None = None, *, agent_id: UUID) -> dict[str, Any]:
     _require_read(name, viewed)
-    row = _draft(db, tenant_id, user_id, name)
+    row = _draft(db, tenant_id, user_id, name, agent_id=agent_id)
     clean = _attachment(path)
     if clean not in row.files:
         raise NotFound('skill_draft_file_not_found')
@@ -237,22 +285,24 @@ def remove_file(db: Session, tenant_id: UUID, user_id: UUID, name: str, path: st
     return _report(row)
 
 
-def delete_draft(db: Session, tenant_id: UUID, user_id: UUID, name: str) -> dict[str, Any]:
-    db.delete(_draft(db, tenant_id, user_id, name))
+def delete_draft(db: Session, tenant_id: UUID, user_id: UUID, name: str, *,
+                 agent_id: UUID | None = None) -> dict[str, Any]:
+    db.delete(_resolve_draft(db, tenant_id, user_id, name, agent_id=agent_id))
     return {'name': name, 'deleted': True}
 
 
 # ---------------------------------------------------------------------------------------------------- saving
 
-def save(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, profile: str | None = None) -> dict[str, Any]:
-    """Turn a draft into a new version of the private skill and make it live (after the build, if it has one).
+def save(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, agent_id: UUID,
+         profile: str | None = None) -> dict[str, Any]:
+    """Turn a draft into a new version of the agent-scoped private skill and make it live (after the build, if any).
 
     Refused: a dangerous scan, a base that moved since the draft started (``skill_base_changed``), and scripts or a
     dependency manifest when the chosen sandbox profile cannot run them. Bytes of binary files the draft never
     touched come over from the previous version unchanged.
     """
-    draft = _draft(db, tenant_id, user_id, name)
-    skill = private_skill(db, tenant_id, user_id, name)
+    draft = _draft(db, tenant_id, user_id, name, agent_id=agent_id)
+    skill = private_skill(db, tenant_id, user_id, name, agent_id=agent_id)
     current = db.get(SkillVersionRecord, skill.current_version_id) if skill and skill.current_version_id else None
     if skill is not None and skill.archived_at is not None:
         raise Conflict('skill_archived')
@@ -270,7 +320,7 @@ def save(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, profile: str
     binary = service._binary_files(db, current, set(draft.files)) if current is not None else {}
     try:
         result = service._publish_version(db, tenant_id, user_id, draft.skill_md, dict(draft.files), PRIVATE_SOURCE,
-                                          binary=binary, profile=profile, owner_user_id=user_id)
+                                          binary=binary, profile=profile, owner_user_id=user_id, agent_id=agent_id)
     except (SkillFormatError, SkillFileError) as exc:
         raise InvalidConfiguration(str(exc)) from None
     except Conflict as exc:
@@ -285,15 +335,13 @@ def save(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, profile: str
 
 # ---------------------------------------------------------------------------------------------------- versions
 
-def _owned(db: Session, tenant_id: UUID, user_id: UUID, name: str) -> SkillRecord:
-    skill = private_skill(db, tenant_id, user_id, name)
-    if skill is None:
-        raise NotFound('skill_not_found')
-    return skill
+def _owned(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, agent_id: UUID | None = None) -> SkillRecord:
+    return resolve_private_skill(db, tenant_id, user_id, name, agent_id=agent_id)
 
 
-def versions(db: Session, tenant_id: UUID, user_id: UUID, name: str) -> list[dict[str, Any]]:
-    skill = _owned(db, tenant_id, user_id, name)
+def versions(db: Session, tenant_id: UUID, user_id: UUID, name: str, *,
+             agent_id: UUID | None = None) -> list[dict[str, Any]]:
+    skill = _owned(db, tenant_id, user_id, name, agent_id=agent_id)
     rows = db.scalars(select(SkillVersionRecord).where(SkillVersionRecord.skill_id == skill.id)
                       .order_by(SkillVersionRecord.version)).all()
     return [{'version': v.version, 'version_id': str(v.id), 'content_hash': v.content_hash, 'build_state': v.build_state,
@@ -301,9 +349,10 @@ def versions(db: Session, tenant_id: UUID, user_id: UUID, name: str) -> list[dic
              'current': v.id == skill.current_version_id, 'created_at': v.created_at.isoformat()} for v in rows]
 
 
-def rollback(db: Session, tenant_id: UUID, user_id: UUID, name: str, version: int) -> dict[str, Any]:
+def rollback(db: Session, tenant_id: UUID, user_id: UUID, name: str, version: int, *,
+             agent_id: UUID | None = None) -> dict[str, Any]:
     """Point the skill back at an earlier (or later) ready version. Nothing is deleted."""
-    skill = _owned(db, tenant_id, user_id, name)
+    skill = _owned(db, tenant_id, user_id, name, agent_id=agent_id)
     row = db.scalar(select(SkillVersionRecord).where(SkillVersionRecord.skill_id == skill.id,
                                                      SkillVersionRecord.version == version))
     if row is None:
@@ -311,38 +360,59 @@ def rollback(db: Session, tenant_id: UUID, user_id: UUID, name: str, version: in
     if row.build_state != 'ready':
         raise Conflict('skill_version_not_ready')
     skill.current_version_id = row.id
-    audit(db, tenant_id, user_id, 'skill.rolled_back', 'skill', str(skill.id), {'name': name, 'version': version})
+    audit(db, tenant_id, user_id, 'skill.rolled_back', 'skill', str(skill.id),
+          {'name': name, 'version': version, 'agent_id': str(skill.agent_id)})
     return {'skill': name, 'version': version}
 
 
-def archive(db: Session, tenant_id: UUID, user_id: UUID, name: str) -> dict[str, Any]:
-    skill = _owned(db, tenant_id, user_id, name)
+def archive(db: Session, tenant_id: UUID, user_id: UUID, name: str, *,
+            agent_id: UUID | None = None) -> dict[str, Any]:
+    skill = _owned(db, tenant_id, user_id, name, agent_id=agent_id)
     skill.archived_at = utc_now()
-    audit(db, tenant_id, user_id, 'skill.archived', 'skill', str(skill.id), {'name': name})
+    audit(db, tenant_id, user_id, 'skill.archived', 'skill', str(skill.id),
+          {'name': name, 'agent_id': str(skill.agent_id)})
     return {'skill': name, 'archived': True}
 
 
-def restore(db: Session, tenant_id: UUID, user_id: UUID, name: str) -> dict[str, Any]:
-    skill = _owned(db, tenant_id, user_id, name)
+def restore(db: Session, tenant_id: UUID, user_id: UUID, name: str, *,
+            agent_id: UUID | None = None) -> dict[str, Any]:
+    skill = _owned(db, tenant_id, user_id, name, agent_id=agent_id)
     skill.archived_at = None
-    audit(db, tenant_id, user_id, 'skill.restored', 'skill', str(skill.id), {'name': name})
+    audit(db, tenant_id, user_id, 'skill.restored', 'skill', str(skill.id),
+          {'name': name, 'agent_id': str(skill.agent_id)})
     return {'skill': name, 'archived': False}
 
 
-def listing(db: Session, tenant_id: UUID, user_id: UUID) -> dict[str, Any]:
-    """The user's private skills and drafts. A skill whose name the library or builtin set now uses is
-    ``superseded``: the library skill answers to that name and the private one is no longer offered."""
+def listing(db: Session, tenant_id: UUID, user_id: UUID, *, agent_id: UUID | None = None) -> dict[str, Any]:
+    """The user's private skills and drafts (optionally filtered to one agent). A skill whose name the library or
+    builtin set now uses is ``superseded``: the library skill answers to that name and the private one is no longer
+    offered."""
     taken = {name for name in db.scalars(select(SkillRecord.name).where(
         SkillRecord.tenant_id.in_((tenant_id, SYSTEM_TENANT_ID)), SkillRecord.owner_user_id.is_(None)))}
-    skills = []
-    owned = list(db.scalars(select(SkillRecord).where(SkillRecord.tenant_id == tenant_id,
-                                                      SkillRecord.owner_user_id == user_id).order_by(SkillRecord.name)))
+    owned_query = select(SkillRecord).where(
+        SkillRecord.tenant_id == tenant_id, SkillRecord.owner_user_id == user_id)
+    draft_query = select(SkillDraftRecord).where(
+        SkillDraftRecord.tenant_id == tenant_id, SkillDraftRecord.owner_user_id == user_id)
+    if agent_id is not None:
+        owned_query = owned_query.where(SkillRecord.agent_id == agent_id)
+        draft_query = draft_query.where(SkillDraftRecord.agent_id == agent_id)
+    owned = list(db.scalars(owned_query.order_by(SkillRecord.name, SkillRecord.agent_id)))
+    draft_rows = list(db.scalars(draft_query.order_by(SkillDraftRecord.name, SkillDraftRecord.agent_id)))
+    agent_ids = {s.agent_id for s in owned if s.agent_id is not None} | {d.agent_id for d in draft_rows}
+    agent_names = (
+        {row.id: row.name for row in db.scalars(select(AgentRecord).where(AgentRecord.id.in_(agent_ids)))}
+        if agent_ids else {}
+    )
     usage = service.usage_totals(db, [skill.id for skill in owned], user_id)
+    skills = []
     for skill in owned:
         version = db.get(SkillVersionRecord, skill.current_version_id) if skill.current_version_id else None
         latest = db.scalar(select(SkillVersionRecord).where(SkillVersionRecord.skill_id == skill.id)
                            .order_by(SkillVersionRecord.version.desc()).limit(1))
-        skills.append({'name': skill.name, 'version': version.version if version else None,
+        skills.append({'name': skill.name,
+                       'agent_id': str(skill.agent_id) if skill.agent_id else '',
+                       'agent_name': agent_names.get(skill.agent_id, '') if skill.agent_id else '',
+                       'version': version.version if version else None,
                        'description': version.description if version else '',
                        'verdict': (version.scan or {}).get('verdict') if version else None,
                        'model_invocable': version.model_invocable if version else True,
@@ -353,22 +423,25 @@ def listing(db: Session, tenant_id: UUID, user_id: UUID) -> dict[str, Any]:
                        'use_count': usage.get(skill.id, {}).get('use_count', 0),
                        'last_used_at': usage.get(skill.id, {}).get('last_used_at'),
                        'created_at': skill.created_at.isoformat()})
-    drafts = [{'name': d.name, 'files': sorted(d.files), 'updated_at': d.updated_at.isoformat(),
+    drafts = [{'name': d.name,
+               'agent_id': str(d.agent_id),
+               'agent_name': agent_names.get(d.agent_id, ''),
+               'files': sorted(d.files), 'updated_at': d.updated_at.isoformat(),
                'editing': bool(d.base_hash)}
-              for d in db.scalars(select(SkillDraftRecord).where(
-                  SkillDraftRecord.tenant_id == tenant_id, SkillDraftRecord.owner_user_id == user_id)
-                  .order_by(SkillDraftRecord.name))]
+              for d in draft_rows]
     return {'skills': skills, 'drafts': drafts}
 
 
-def visible_versions(db: Session, tenant_id: UUID, user_id: UUID) -> dict[str, SkillVersionRecord]:
-    """name -> current version of the private skills a Run of this user may use: not archived, ready, not superseded."""
+def visible_versions(db: Session, tenant_id: UUID, user_id: UUID, *, agent_id: UUID) -> dict[str, SkillVersionRecord]:
+    """name -> current version of the private skills a Run of this user on ``agent_id`` may use: not archived, ready,
+    not superseded."""
     taken = {name for name in db.scalars(select(SkillRecord.name).where(
         SkillRecord.tenant_id.in_((tenant_id, SYSTEM_TENANT_ID)), SkillRecord.owner_user_id.is_(None)))}
     return {name: version for name, version in db.execute(select(SkillRecord.name, SkillVersionRecord)
         .join(SkillVersionRecord, SkillVersionRecord.id == SkillRecord.current_version_id)
-        .where(SkillRecord.tenant_id == tenant_id, SkillRecord.owner_user_id == user_id,
-               SkillRecord.archived_at.is_(None), SkillVersionRecord.build_state == 'ready')) if name not in taken}
+        .where(SkillRecord.tenant_id == tenant_id, SkillRecord.agent_id == agent_id,
+               SkillRecord.owner_user_id == user_id, SkillRecord.archived_at.is_(None),
+               SkillVersionRecord.build_state == 'ready')) if name not in taken}
 
 
 

@@ -90,7 +90,8 @@ def test_windows_registry_closes_temporary_before_replace_and_cleans_failures(tm
         registry.write(config, 'custom', values | {'display_name': '修改'}, 1)
     assert registry.read(tmp_path)['revision'] == 1
     assert registry.read(tmp_path)['profiles']['custom']['display_name'] == '中文沙箱'
-    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([registry.FILE, '_execution_locks'])
+    assert sorted(path.name for path in tmp_path.iterdir()) == ['runtime']
+    assert sorted(path.name for path in (tmp_path / 'runtime').iterdir()) == ['locks', 'profiles.json']
     assert len(events) == 6 and events[-1][1] == backend.LK_UNLCK
 
 

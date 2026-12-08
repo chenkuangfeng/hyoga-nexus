@@ -32,11 +32,14 @@ class AgentRecord(Base):
         ),
         CheckConstraint("status IN ('draft', 'published', 'archived')", name="ck_agents_status"),
         CheckConstraint("ownership IN ('personal', 'enterprise')", name="ck_agents_ownership"),
+        Index("uq_agents_tenant_workspace_dir", "tenant_id", "workspace_dir_name", unique=True),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
+    #: Stable filesystem directory name under ``.../agents/`` (openspec 2026-12-08-workspace-agent-layout).
+    workspace_dir_name: Mapped[str | None] = mapped_column(String(120))
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
     #: ``personal``: created in the employee workspace and maintained only by its creator; ``enterprise``: created by

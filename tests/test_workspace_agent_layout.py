@@ -1,0 +1,182 @@
+"""Name-based Space->Agent->User->Session workspace layout, lazy session dirs, and migration."""
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, inspect, text
+
+from nexus_core.platform import Principal, new_id, utc_now
+from nexus_platform.persistence.models import AgentRecord, SessionRecord, TenantRecord, UserRecord
+from nexus_platform.runs.preparation import prepare_execution
+from nexus_platform.runs.service import claim_next, create_run
+from nexus_platform.sessions.service import create_session
+from nexus_platform.workspace_names import (
+    ensure_agent_dir, ensure_session_dir, ensure_tenant_dir, ensure_user_dir,
+    resolve_workspace_dirs, sanitize_dir_name,
+)
+from nexus_sandbox.manager import SandboxManager
+from nexus_sandbox.settings import SandboxSettings
+from test_platform import database  # noqa: F401
+from test_skills_platform import PRINCIPAL, _agent, _tenant, _version_for
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def test_sanitize_dir_name_handles_unicode_reserved_and_length():
+    assert sanitize_dir_name('研发空间', 'tenant') == '研发空间'
+    assert sanitize_dir_name('  My Agent / v1?  ', 'agent') == 'My-Agent-v1'
+    assert sanitize_dir_name('CON', 'agent') == 'agent'
+    assert sanitize_dir_name('runtime', 'tenant') == 'tenant'
+    assert sanitize_dir_name('tenants', 'tenant') == 'tenant'
+    assert sanitize_dir_name('   ...---  ', 'session') == 'session'
+    assert len(sanitize_dir_name('a' * 100, 'session')) == 64
+
+
+def test_workspace_dir_names_deduplicate_and_stay_stable_after_rename(database):
+    now = utc_now()
+    with database() as db, db.begin():
+        u1 = UserRecord(id=new_id(), display_name='张三', email='zs1@example.com', status='active', created_at=now)
+        u2 = UserRecord(id=new_id(), display_name='张三', email='zs2@example.com', status='active', created_at=now)
+        db.add_all([u1, u2])
+        db.flush()
+        t1 = TenantRecord(id=new_id(), name='研发空间', status='active', created_by=u1.id, created_at=now, updated_at=now)
+        t2 = TenantRecord(id=new_id(), name='研发空间', status='active', created_by=u1.id, created_at=now, updated_at=now)
+        db.add_all([t1, t2])
+        db.flush()
+        assert ensure_tenant_dir(db, t1) == '研发空间'
+        assert ensure_tenant_dir(db, t2) == '研发空间-2'
+        assert ensure_user_dir(db, u1) == '张三'
+        assert ensure_user_dir(db, u2) == '张三-2'
+        # Renaming display name never mutates the persisted workspace_dir_name.
+        t1.name = '已改名空间'
+        db.flush()
+        assert ensure_tenant_dir(db, t1) == '研发空间'
+
+        a1 = AgentRecord(id=new_id(), tenant_id=t1.id, name='股票助手', status='published',
+                         created_by=u1.id, created_at=now, updated_at=now)
+        a2 = AgentRecord(id=new_id(), tenant_id=t1.id, name='股票助手/', status='published',
+                         created_by=u1.id, created_at=now, updated_at=now)
+        db.add_all([a1, a2])
+        db.flush()
+        assert ensure_agent_dir(db, a1) == '股票助手'
+        assert ensure_agent_dir(db, a2) == '股票助手-2'
+
+
+def test_lazy_session_dirs_isolated_home_and_empty_cleanup(tmp_path):
+    root = tmp_path / 'workspaces'
+    settings = SandboxSettings(enabled=True, backend='local', workspace_root=str(root), allow_local=True)
+    manager = SandboxManager(settings)
+
+    s_empty = manager.session(
+        't1', 's1', user_id='u1', agent_id='a1',
+        tenant_dir='研发空间', agent_dir='股票助手', user_dir='张三', session_dir='纯文本对话',
+    )
+    user_root = root / 'tenants' / '研发空间' / 'agents' / '股票助手' / 'users' / '张三'
+    sessions_root = user_root / 'sessions'
+
+    # Instantiating or listing a session never creates any directories on disk.
+    assert not root.exists()
+    assert _run(s_empty.list_files('/workspace', limit=10)) == []
+    assert s_empty.output_files() == []
+    assert not sessions_root.exists()
+
+    # Running a command that leaves no files in workspace/outputs cleans up empty session dirs.
+    res = _run(s_empty.exec('printf "%s" "$HOME"', cwd='/workspace', timeout_seconds=5))
+    assert res.exit_code == 0
+    assert Path(res.stdout).resolve() == (user_root / 'home').resolve()
+    s_empty.cleanup_empty()
+    assert not (sessions_root / '纯文本对话').exists()
+    assert not sessions_root.exists()
+    assert (user_root / 'home').is_dir()
+
+    # Writing a file materializes only the needed session directory and survives cleanup_empty().
+    s_file = manager.session(
+        't1', 's2', user_id='u1', agent_id='a1',
+        tenant_dir='研发空间', agent_dir='股票助手', user_dir='张三', session_dir='有文件的对话',
+    )
+    _run(s_file.write_file('/workspace/note.txt', 'hello', append=False))
+    s_file.cleanup_empty()
+    assert (sessions_root / '有文件的对话' / 'workspace' / 'note.txt').read_text() == 'hello'
+    assert not (sessions_root / '有文件的对话' / 'outputs').exists()
+
+
+def test_prepare_execution_resolves_agent_id_and_named_workspace_dirs(database):
+    tenant, model_version = _tenant(database)
+    agent_id = _agent(database, tenant, model_version, [])
+    agent_version_id = _version_for(database, tenant, agent_id)
+    with database() as db:
+        session = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='周报整理')
+        create_run(db, PRINCIPAL, tenant.id, session.id, message='你好', idempotency_key='layout-1')
+    with database() as db:
+        task = claim_next(db, 'layout-worker')
+    context = prepare_execution(database, task, 'layout-worker')
+    assert context is not None
+    assert context.agent_id == agent_id
+    assert context.workspace_dirs is not None
+    tenant_dir, agent_dir, user_dir, session_dir = context.workspace_dirs
+    assert session_dir == '周报整理'
+    assert all(part and '/' not in part for part in context.workspace_dirs)
+    with database() as db:
+        assert db.get(SessionRecord, session.id).workspace_dir_name == '周报整理'
+
+
+def test_alembic_workspace_agent_layout_upgrade_and_downgrade(tmp_path):
+    db_path = tmp_path / 'migration.db'
+    url = f'sqlite:///{db_path}'
+    cfg = Config(str(Path(__file__).resolve().parents[1] / 'alembic.ini'))
+    cfg.attributes['database_url'] = url
+
+    # Upgrade to the revision immediately before workspace_agent_layout.
+    command.upgrade(cfg, '82f61bd1c870')
+    engine = create_engine(url)
+    now = utc_now().isoformat()
+    tenant_id = str(new_id())
+    user_id = str(new_id())
+    lib_skill_id = str(new_id())
+    priv_skill_id = str(new_id())
+    with engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO users (id, display_name, email, status, created_at) "
+            "VALUES (:id, 'U', 'u@t.test', 'active', :now)"
+        ), {'id': user_id, 'now': now})
+        conn.execute(text(
+            "INSERT INTO tenants (id, name, status, created_by, created_at, updated_at) "
+            "VALUES (:id, 'T', 'active', :uid, :now, :now)"
+        ), {'id': tenant_id, 'uid': user_id, 'now': now})
+        conn.execute(text(
+            "INSERT INTO skills (id, tenant_id, name, source, owner_user_id, created_by, created_at) "
+            "VALUES (:id, :tid, 'lib-skill', 'admin', NULL, :uid, :now)"
+        ), {'id': lib_skill_id, 'tid': tenant_id, 'uid': user_id, 'now': now})
+        conn.execute(text(
+            "INSERT INTO skills (id, tenant_id, name, source, owner_user_id, created_by, created_at) "
+            "VALUES (:id, :tid, 'old-private', 'private', :uid, :uid, :now)"
+        ), {'id': priv_skill_id, 'tid': tenant_id, 'uid': user_id, 'now': now})
+        conn.execute(text(
+            "INSERT INTO skill_drafts (tenant_id, owner_user_id, name, skill_md, files, base_hash, updated_at) "
+            "VALUES (:tid, :uid, 'old-draft', 'md', '{}', '', :now)"
+        ), {'tid': tenant_id, 'uid': user_id, 'now': now})
+
+    # Upgrade to head: legacy private skills & drafts are cleared, library skill survives, new columns exist.
+    command.upgrade(cfg, 'head')
+    inspector = inspect(engine)
+    for table in ('tenants', 'agents', 'users', 'sessions'):
+        assert 'workspace_dir_name' in {col['name'] for col in inspector.get_columns(table)}
+    assert 'agent_id' in {col['name'] for col in inspector.get_columns('skills')}
+    assert 'agent_id' in {col['name'] for col in inspector.get_columns('skill_drafts')}
+    with engine.connect() as conn:
+        remaining = list(conn.execute(text("SELECT name FROM skills")).scalars())
+        assert remaining == ['lib-skill']
+        assert list(conn.execute(text("SELECT name FROM skill_drafts")).scalars()) == []
+
+    # Downgrade cleanly back to 82f61bd1c870.
+    command.downgrade(cfg, '82f61bd1c870')
+    inspector = inspect(engine)
+    assert 'agent_id' not in {col['name'] for col in inspector.get_columns('skills')}
+    assert 'workspace_dir_name' not in {col['name'] for col in inspector.get_columns('tenants')}
+    engine.dispose()

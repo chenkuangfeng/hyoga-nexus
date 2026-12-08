@@ -10,27 +10,28 @@
     <t-loading :loading="loading" size="small">
       <h4 class="my-heading">{{ $t('nexusAgent.mySkills.skills') }}</h4>
       <p v-if="!loading && !skills.length" class="my-empty">{{ $t('nexusAgent.mySkills.empty') }}</p>
-      <div v-for="skill in skills" :key="skill.name" :class="['my-row', { 'my-row--off': !isOffered(skill) }]">
+      <div v-for="skill in skills" :key="skillKey(skill)" :class="['my-row', { 'my-row--off': !isOffered(skill) }]">
         <div class="my-line">
           <span class="my-name">{{ skill.name }}</span>
+          <span v-if="skill.agent_name" class="my-tag my-tag--muted">{{ skill.agent_name }}</span>
           <span v-if="skill.version" class="my-tag my-tag--muted">{{ $t('nexusAgent.skillBinding.version', { version: skill.version }) }}</span>
           <span v-for="badge in skillBadges(skill)" :key="badge" class="my-tag">{{ $t(`nexusAgent.mySkills.badge.${badge}`) }}</span>
           <span class="my-spacer" />
-          <t-link theme="primary" size="small" @click="toggleVersions(skill.name)">
-            {{ $t(open === skill.name ? 'nexusAgent.mySkills.hideVersions' : 'nexusAgent.mySkills.versions') }}
+          <t-link theme="primary" size="small" @click="toggleVersions(skill)">
+            {{ $t(open === skillKey(skill) ? 'nexusAgent.mySkills.hideVersions' : 'nexusAgent.mySkills.versions') }}
           </t-link>
           <t-popconfirm v-if="shareMode && isOffered(skill)"
             :content="$t(shareMode === 'share' ? 'nexusAgent.share.shareConfirm' : 'nexusAgent.share.submitConfirm')"
-            @confirm="share(skill.name)">
+            @confirm="share(skill)">
             <t-link theme="primary" size="small">
               {{ $t(shareMode === 'share' ? 'nexusAgent.share.share' : 'nexusAgent.share.submit') }}
             </t-link>
           </t-popconfirm>
-          <t-link v-if="skill.archived" theme="primary" size="small" @click="act(() => restoreMySkill(tenantId, skill.name))">
+          <t-link v-if="skill.archived" theme="primary" size="small" @click="act(() => restoreMySkill(tenantId, skill.name, skill.agent_id))">
             {{ $t('nexusAgent.restore') }}
           </t-link>
           <t-popconfirm v-else :content="$t('nexusAgent.mySkills.deleteConfirm')"
-            @confirm="act(() => archiveMySkill(tenantId, skill.name))">
+            @confirm="act(() => archiveMySkill(tenantId, skill.name, skill.agent_id))">
             <t-link theme="danger" size="small">{{ $t('nexusAgent.mySkills.delete') }}</t-link>
           </t-popconfirm>
         </div>
@@ -40,7 +41,7 @@
           <t-icon name="error-circle" /> {{ $t('nexusAgent.mySkills.buildFailed', { reason: skill.latest_error }) }}
         </p>
         <p v-if="skill.superseded" class="my-note">{{ $t('nexusAgent.mySkills.supersededNote') }}</p>
-        <ul v-if="open === skill.name" class="my-versions">
+        <ul v-if="open === skillKey(skill)" class="my-versions">
           <li v-for="item in versions" :key="item.version">
             <span>{{ $t('nexusAgent.skillBinding.version', { version: item.version }) }}</span>
             <span class="my-tag my-tag--muted">{{ item.verdict }}</span>
@@ -48,7 +49,7 @@
             <span class="my-time">{{ item.created_at.slice(0, 16).replace('T', ' ') }}</span>
             <span v-if="item.current" class="my-tag">{{ $t('nexusAgent.mySkills.current') }}</span>
             <t-link v-else-if="item.build_state === 'ready'" theme="primary" size="small"
-              @click="act(() => rollbackMySkill(tenantId, skill.name, item.version), skill.name)">
+              @click="act(() => rollbackMySkill(tenantId, skill.name, item.version, skill.agent_id), skill)">
               {{ $t('nexusAgent.mySkills.useThis') }}
             </t-link>
           </li>
@@ -56,14 +57,15 @@
       </div>
 
       <h4 v-if="drafts.length" class="my-heading">{{ $t('nexusAgent.mySkills.drafts') }}</h4>
-      <div v-for="draft in drafts" :key="draft.name" class="my-row">
+      <div v-for="draft in drafts" :key="skillKey(draft)" class="my-row">
         <div class="my-line">
           <span class="my-name">{{ draft.name }}</span>
+          <span v-if="draft.agent_name" class="my-tag my-tag--muted">{{ draft.agent_name }}</span>
           <span v-if="draft.editing" class="my-tag my-tag--muted">{{ $t('nexusAgent.mySkills.editing') }}</span>
           <span class="my-tag my-tag--muted">{{ $t('nexusAgent.mySkills.fileCount', { count: draft.files.length }) }}</span>
           <span class="my-spacer" />
           <t-popconfirm :content="$t('nexusAgent.mySkills.discardConfirm')"
-            @confirm="act(() => deleteMySkillDraft(tenantId, draft.name))">
+            @confirm="act(() => deleteMySkillDraft(tenantId, draft.name, draft.agent_id))">
             <t-link theme="danger" size="small">{{ $t('nexusAgent.mySkills.discard') }}</t-link>
           </t-popconfirm>
         </div>
@@ -99,7 +101,7 @@ import {
 import { isOffered, shareAction, skillBadges, submissionErrorKey, usageText } from './mySkills'
 import { parseInstallFailure } from './skillInstall'
 
-const props = defineProps<{ tenantId: string }>()
+const props = defineProps<{ tenantId: string, agentId?: string }>()
 const emit = defineEmits<{ (event: 'changed'): void }>()
 const { t } = useI18n()
 
@@ -111,6 +113,10 @@ const versions = ref<MySkillVersion[]>([])
 const open = ref('')
 const submissions = ref<SkillSubmission[]>([])
 const shareMode = ref<'share' | 'submit' | null>(null)
+
+function skillKey(item: { name: string, agent_id?: string }): string {
+  return `${item.agent_id || ''}:${item.name}`
+}
 
 function usageLine(count: number, last: string | null): string {
   const usage = usageText(count, last)
@@ -128,12 +134,12 @@ function message(failure: unknown): string {
 }
 
 /** Administrators publish a private skill straight into the library; members with `skills:submit` file a submission. */
-async function share(name: string) {
+async function share(skill: MySkill) {
   const mode = shareMode.value
   if (!mode) return
   await act(async () => {
-    if (mode === 'share') await shareMySkill(props.tenantId, name)
-    else await submitMySkill(props.tenantId, name)
+    if (mode === 'share') await shareMySkill(props.tenantId, skill.name, undefined, skill.agent_id)
+    else await submitMySkill(props.tenantId, skill.name, skill.agent_id)
     MessagePlugin.success(t(mode === 'share' ? 'nexusAgent.share.shared' : 'nexusAgent.share.submitted'))
   })
 }
@@ -142,7 +148,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const listed = await listMySkills(props.tenantId)
+    const listed = await listMySkills(props.tenantId, props.agentId)
     skills.value = listed.skills
     drafts.value = listed.drafts
     submissions.value = await listMySubmissions(props.tenantId).catch(() => [])
@@ -154,19 +160,20 @@ async function load() {
   }
 }
 
-async function toggleVersions(name: string) {
-  if (open.value === name) { open.value = ''; return }
-  open.value = name
+async function toggleVersions(skill: MySkill) {
+  const key = skillKey(skill)
+  if (open.value === key) { open.value = ''; return }
+  open.value = key
   versions.value = []
   try {
-    versions.value = await listMySkillVersions(props.tenantId, name)
+    versions.value = await listMySkillVersions(props.tenantId, skill.name, skill.agent_id)
   } catch (failure) {
     error.value = message(failure)
   }
 }
 
 /** Run one change, then refresh the list (and the open version list), telling the editor something changed. */
-async function act(change: () => Promise<void>, refreshVersionsOf = '') {
+async function act(change: () => Promise<void>, refreshVersionsOf?: MySkill) {
   error.value = ''
   try {
     await change()
@@ -175,12 +182,12 @@ async function act(change: () => Promise<void>, refreshVersionsOf = '') {
     error.value = message(failure)
   }
   await load()
-  if (refreshVersionsOf && open.value === refreshVersionsOf) {
-    try { versions.value = await listMySkillVersions(props.tenantId, refreshVersionsOf) } catch { /* shown by load */ }
+  if (refreshVersionsOf && open.value === skillKey(refreshVersionsOf)) {
+    try { versions.value = await listMySkillVersions(props.tenantId, refreshVersionsOf.name, refreshVersionsOf.agent_id) } catch { /* shown by load */ }
   }
 }
 
-watch(() => props.tenantId, () => { open.value = ''; void load() }, { immediate: true })
+watch(() => [props.tenantId, props.agentId], () => { open.value = ''; void load() }, { immediate: true })
 </script>
 
 <style scoped>

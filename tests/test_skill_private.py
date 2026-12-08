@@ -28,7 +28,8 @@ def ids(database):
     with database() as db:
         with db.begin():
             alice = context(db, PRINCIPAL, tenant.id)[0].id
-    return tenant, model_version, alice
+    agent_id = _agent(database, tenant, model_version, [])
+    return tenant, model_version, alice, agent_id
 
 
 def _do(database, fn, *args, **kwargs):
@@ -36,28 +37,31 @@ def _do(database, fn, *args, **kwargs):
         return fn(db, *args, **kwargs)
 
 
-def _save(database, tenant, user, md=MD, files=None, name='my-notes', profile=None):
-    _do(database, private.create, tenant.id, user, md, files or {})
-    return _do(database, private.save, tenant.id, user, name, profile=profile)
+def _save(database, tenant, user, agent_id, md=MD, files=None, name='my-notes', profile=None):
+    _do(database, private.create, tenant.id, user, md, files or {}, agent_id=agent_id)
+    return _do(database, private.save, tenant.id, user, name, agent_id=agent_id, profile=profile)
 
 
 def test_a_draft_becomes_a_live_private_skill_that_is_not_a_platform_resource(database, ids):
-    tenant, _, alice = ids
-    created = _do(database, private.create, tenant.id, alice, MD, {'refs/a.md': 'one'})
+    tenant, _, alice, agent_id = ids
+    created = _do(database, private.create, tenant.id, alice, MD, {'refs/a.md': 'one'}, agent_id=agent_id)
     assert created['created'] and created['files'] == ['refs/a.md']
-    saved = _do(database, private.save, tenant.id, alice, 'my-notes')
+    saved = _do(database, private.save, tenant.id, alice, 'my-notes', agent_id=agent_id)
     assert saved['version'] == 1 and saved['build_state'] == 'ready'
     with database() as db:
         skill = db.scalar(select(SkillRecord).where(SkillRecord.name == 'my-notes'))
-        assert skill.owner_user_id == alice and skill.current_version_id is not None and skill.source == 'private'
+        assert (skill.owner_user_id == alice and skill.agent_id == agent_id
+                and skill.current_version_id is not None and skill.source == 'private')
         assert db.scalar(select(PlatformResourceRecord).where(PlatformResourceRecord.resource_id == 'my-notes')) is None
-        assert private.listing(db, tenant.id, alice)['drafts'] == []  # saving consumes the draft
+        listed = private.listing(db, tenant.id, alice)
+        assert listed['drafts'] == []  # saving consumes the draft
+        assert listed['skills'][0]['agent_id'] == str(agent_id)
 
 
 def test_the_owner_sees_the_skill_in_the_index_and_can_read_it_and_nobody_else_can(database, ids):
-    tenant, model_version, alice = ids
-    _save(database, tenant, alice, files={'refs/a.md': 'one'})
-    agent_version_id = _version_for(database, tenant, _agent(database, tenant, model_version, []))
+    tenant, model_version, alice, agent_id = ids
+    _save(database, tenant, alice, agent_id, files={'refs/a.md': 'one'})
+    agent_version_id = _version_for(database, tenant, agent_id)
     with database() as db:
         session_id = create_session(db, PRINCIPAL, tenant.id, agent_version_id=agent_version_id, title='S').id
         bob = resolve_user(db, Principal(id='bob', issuer='test')).id
@@ -73,103 +77,142 @@ def test_the_owner_sees_the_skill_in_the_index_and_can_read_it_and_nobody_else_c
                 read_for_run(db, tenant.id, agent_version_id, 'my-notes', user_id=stranger)
             assert skill_files(db, tenant.id, agent_version_id, 'my-notes', user_id=stranger) is None
     with database() as db:
-        assert private.visible_versions(db, tenant.id, bob) == {}
+        assert private.visible_versions(db, tenant.id, bob, agent_id=agent_id) == {}
+
+
+def test_private_skills_are_isolated_per_agent_for_the_same_user(database, ids):
+    tenant, model_version, alice, agent_a = ids
+    agent_b = _agent(database, tenant, model_version, [], name='Reviewer')
+    version_a = _version_for(database, tenant, agent_a)
+    version_b = _version_for(database, tenant, agent_b)
+    _save(database, tenant, alice, agent_a, md=MD.replace('Write short notes.', 'Agent A notes.'))
+    with database() as db:
+        session_b = create_session(db, PRINCIPAL, tenant.id, agent_version_id=version_b, title='SB').id
+    with database() as db:
+        assert 'my-notes' not in session_index(db, tenant.id, session_b, version_b, alice)
+        assert private.visible_versions(db, tenant.id, alice, agent_id=agent_b) == {}
+        with pytest.raises(NotFound):
+            read_for_run(db, tenant.id, version_b, 'my-notes', user_id=alice)
+        db.rollback()
+    # The same user can independently create a same-named private skill on Agent B.
+    _save(database, tenant, alice, agent_b, md=MD.replace('Write short notes.', 'Agent B notes.'))
+    with database() as db:
+        assert 'Agent A notes.' in read_for_run(db, tenant.id, version_a, 'my-notes', user_id=alice)
+        assert 'Agent B notes.' in read_for_run(db, tenant.id, version_b, 'my-notes', user_id=alice)
+        listed_all = private.listing(db, tenant.id, alice)['skills']
+        assert len(listed_all) == 2 and {s['agent_id'] for s in listed_all} == {str(agent_a), str(agent_b)}
+        listed_b = private.listing(db, tenant.id, alice, agent_id=agent_b)['skills']
+        assert [s['agent_id'] for s in listed_b] == [str(agent_b)]
+    # Ambiguous lookup without agent_id fails closed; explicit agent_id targets the exact agent.
+    base = f'/api/v1/tenants/{tenant.id}'
+    http = _client(database, PRINCIPAL)
+    assert http.post(base + '/my-skills/my-notes/archive').status_code == 422
+    assert http.post(f'{base}/my-skills/my-notes/archive?agent_id={agent_b}').json()['archived'] is True
+    with database() as db:
+        assert 'my-notes' in private.visible_versions(db, tenant.id, alice, agent_id=agent_a)
+        assert private.visible_versions(db, tenant.id, alice, agent_id=agent_b) == {}
 
 
 def test_guards_follow_the_hermes_rules(database, ids):
-    tenant, _, alice = ids
-    _do(database, private.create, tenant.id, alice, MD + '\nsame line\nsame line\n')
+    tenant, _, alice, agent_id = ids
+    _do(database, private.create, tenant.id, alice, MD + '\nsame line\nsame line\n', agent_id=agent_id)
     viewed: set[str] = set()
     with pytest.raises(InvalidConfiguration, match='skill_draft_unread'):  # edits need a view in this Run first
-        _do(database, private.patch, tenant.id, alice, 'my-notes', 'short', 'long', viewed=viewed)
-    _do(database, private.view, tenant.id, alice, 'my-notes', viewed=viewed)
+        _do(database, private.patch, tenant.id, alice, 'my-notes', 'short', 'long', viewed=viewed, agent_id=agent_id)
+    _do(database, private.view, tenant.id, alice, 'my-notes', viewed=viewed, agent_id=agent_id)
     with pytest.raises(InvalidConfiguration, match='skill_patch_ambiguous'):
-        _do(database, private.patch, tenant.id, alice, 'my-notes', 'same line', 'x', viewed=viewed)
+        _do(database, private.patch, tenant.id, alice, 'my-notes', 'same line', 'x', viewed=viewed, agent_id=agent_id)
     with pytest.raises(InvalidConfiguration, match='skill_patch_not_found'):
-        _do(database, private.patch, tenant.id, alice, 'my-notes', 'absent', 'x', viewed=viewed)
-    done = _do(database, private.patch, tenant.id, alice, 'my-notes', 'same line', 'x', replace_all=True, viewed=viewed)
+        _do(database, private.patch, tenant.id, alice, 'my-notes', 'absent', 'x', viewed=viewed, agent_id=agent_id)
+    done = _do(database, private.patch, tenant.id, alice, 'my-notes', 'same line', 'x', replace_all=True,
+               viewed=viewed, agent_id=agent_id)
     assert done['name'] == 'my-notes'
     with pytest.raises(InvalidConfiguration, match='skill_name_immutable'):
-        _do(database, private.patch, tenant.id, alice, 'my-notes', 'name: my-notes', 'name: other', viewed=viewed)
+        _do(database, private.patch, tenant.id, alice, 'my-notes', 'name: my-notes', 'name: other',
+            viewed=viewed, agent_id=agent_id)
     for bad in ('notes.md', '../x.md', 'scripts/.hidden', '/abs.md', 'SKILL.md.bak'):
         with pytest.raises(InvalidConfiguration):
-            _do(database, private.write_file, tenant.id, alice, 'my-notes', bad, 'x', viewed=viewed)
-    _do(database, private.write_file, tenant.id, alice, 'my-notes', 'templates/t.md', 'hello', viewed=viewed)
-    _do(database, private.remove_file, tenant.id, alice, 'my-notes', 'templates/t.md', viewed=viewed)
+            _do(database, private.write_file, tenant.id, alice, 'my-notes', bad, 'x', viewed=viewed, agent_id=agent_id)
+    _do(database, private.write_file, tenant.id, alice, 'my-notes', 'templates/t.md', 'hello',
+        viewed=viewed, agent_id=agent_id)
+    _do(database, private.remove_file, tenant.id, alice, 'my-notes', 'templates/t.md',
+        viewed=viewed, agent_id=agent_id)
     with pytest.raises(NotFound):
-        _do(database, private.remove_file, tenant.id, alice, 'my-notes', 'templates/t.md', viewed=viewed)
+        _do(database, private.remove_file, tenant.id, alice, 'my-notes', 'templates/t.md',
+            viewed=viewed, agent_id=agent_id)
 
 
 def test_names_are_unique_across_private_library_and_builtin(database, ids):
-    tenant, _, alice = ids
+    tenant, _, alice, agent_id = ids
     with database() as db:
         publish(db, PRINCIPAL, tenant.id, MD.replace('my-notes', 'shared-one'), {})
     with pytest.raises(InvalidConfiguration, match='skill_name_taken'):
-        _do(database, private.create, tenant.id, alice, MD.replace('my-notes', 'shared-one'))
-    _do(database, private.create, tenant.id, alice, MD)
+        _do(database, private.create, tenant.id, alice, MD.replace('my-notes', 'shared-one'), agent_id=agent_id)
+    _do(database, private.create, tenant.id, alice, MD, agent_id=agent_id)
     with pytest.raises(Conflict, match='skill_draft_exists'):
-        _do(database, private.create, tenant.id, alice, MD)
+        _do(database, private.create, tenant.id, alice, MD, agent_id=agent_id)
 
 
 def test_limits_on_drafts_and_size(database, ids, monkeypatch):
-    tenant, _, alice = ids
+    tenant, _, alice, agent_id = ids
     monkeypatch.setattr(private, 'DRAFT_LIMIT', 2)
-    _do(database, private.create, tenant.id, alice, MD.replace('my-notes', 'one'))
-    _do(database, private.create, tenant.id, alice, MD.replace('my-notes', 'two'))
+    _do(database, private.create, tenant.id, alice, MD.replace('my-notes', 'one'), agent_id=agent_id)
+    _do(database, private.create, tenant.id, alice, MD.replace('my-notes', 'two'), agent_id=agent_id)
     with pytest.raises(InvalidConfiguration, match='skill_draft_limit'):
-        _do(database, private.create, tenant.id, alice, MD.replace('my-notes', 'three'))
+        _do(database, private.create, tenant.id, alice, MD.replace('my-notes', 'three'), agent_id=agent_id)
     monkeypatch.setattr(private, 'TOTAL_BYTES', 400)
     with pytest.raises(InvalidConfiguration, match='skill_draft_too_large'):
-        _do(database, private.write_file, tenant.id, alice, 'one', 'refs/big.md', 'x' * 500, viewed={'one'})
+        _do(database, private.write_file, tenant.id, alice, 'one', 'refs/big.md', 'x' * 500,
+            viewed={'one'}, agent_id=agent_id)
 
 
 def test_a_dangerous_skill_is_refused_and_a_clean_one_goes_live(database, ids, monkeypatch):
     monkeypatch.setattr('nexus_platform.skills.service.sandbox_can_build', lambda db, profile: True)
-    tenant, _, alice = ids
-    _do(database, private.create, tenant.id, alice, MD, {'refs/x.md': 'r'})
-    _do(database, private.write_file, tenant.id, alice, 'my-notes', 'scripts/clean.sh', 'rm -rf ~\n')
+    tenant, _, alice, agent_id = ids
+    _do(database, private.create, tenant.id, alice, MD, {'refs/x.md': 'r'}, agent_id=agent_id)
+    _do(database, private.write_file, tenant.id, alice, 'my-notes', 'scripts/clean.sh', 'rm -rf ~\n', agent_id=agent_id)
     with database() as db, pytest.raises(SkillScanBlocked) as stopped:
         with db.begin():
-            private.save(db, tenant.id, alice, 'my-notes')
+            private.save(db, tenant.id, alice, 'my-notes', agent_id=agent_id)
     assert stopped.value.code == 'skill_scan_refused'
     with database() as db:
         assert db.scalar(select(SkillVersionRecord)) is None
-    _do(database, private.remove_file, tenant.id, alice, 'my-notes', 'scripts/clean.sh')
-    assert _do(database, private.save, tenant.id, alice, 'my-notes')['build_state'] == 'ready'
+    _do(database, private.remove_file, tenant.id, alice, 'my-notes', 'scripts/clean.sh', agent_id=agent_id)
+    assert _do(database, private.save, tenant.id, alice, 'my-notes', agent_id=agent_id)['build_state'] == 'ready'
 
 
 def test_editing_a_saved_skill_starts_from_its_current_version_and_a_moved_base_is_refused(database, ids):
-    tenant, _, alice = ids
-    _save(database, tenant, alice, files={'refs/a.md': 'one'})
+    tenant, _, alice, agent_id = ids
+    _save(database, tenant, alice, agent_id, files={'refs/a.md': 'one'})
     viewed: set[str] = set()
-    seeded = _do(database, private.view, tenant.id, alice, 'my-notes', viewed=viewed)
+    seeded = _do(database, private.view, tenant.id, alice, 'my-notes', viewed=viewed, agent_id=agent_id)
     assert seeded['files'] == ['refs/a.md']
-    _do(database, private.patch, tenant.id, alice, 'my-notes', 'short notes', 'brief notes', viewed=viewed)
+    _do(database, private.patch, tenant.id, alice, 'my-notes', 'short notes', 'brief notes',
+        viewed=viewed, agent_id=agent_id)
     # Another session saves first, so this draft's base is stale.
     with database() as db, db.begin():
-        skill = private.private_skill(db, tenant.id, alice, 'my-notes')
+        skill = private.private_skill(db, tenant.id, alice, 'my-notes', agent_id=agent_id)
         skill.current_version_id = skill.current_version_id  # unchanged pointer, changed content below
-        draft = db.get(private.SkillDraftRecord, (tenant.id, alice, 'my-notes'))
+        draft = db.get(private.SkillDraftRecord, (tenant.id, agent_id, alice, 'my-notes'))
         draft.base_hash = 'f' * 64
     with pytest.raises(Conflict, match='skill_base_changed'):
-        _do(database, private.save, tenant.id, alice, 'my-notes')
+        _do(database, private.save, tenant.id, alice, 'my-notes', agent_id=agent_id)
     with database() as db, db.begin():
-        db.get(private.SkillDraftRecord, (tenant.id, alice, 'my-notes')).base_hash = db.scalar(
+        db.get(private.SkillDraftRecord, (tenant.id, agent_id, alice, 'my-notes')).base_hash = db.scalar(
             select(SkillVersionRecord.content_hash))
-    assert _do(database, private.save, tenant.id, alice, 'my-notes')['version'] == 2
+    assert _do(database, private.save, tenant.id, alice, 'my-notes', agent_id=agent_id)['version'] == 2
 
 
 def test_saving_unchanged_content_creates_no_new_version(database, ids):
-    tenant, _, alice = ids
-    _save(database, tenant, alice)
-    _do(database, private.view, tenant.id, alice, 'my-notes')
-    assert _do(database, private.save, tenant.id, alice, 'my-notes') == {'skill': 'my-notes', 'unchanged': True}
+    tenant, _, alice, agent_id = ids
+    _save(database, tenant, alice, agent_id)
+    _do(database, private.view, tenant.id, alice, 'my-notes', agent_id=agent_id)
+    assert _do(database, private.save, tenant.id, alice, 'my-notes', agent_id=agent_id) == {'skill': 'my-notes', 'unchanged': True}
 
 
 def test_binary_files_the_draft_never_touched_keep_their_bytes(database, ids):
     import io, zipfile
-    from nexus_platform.skills.service import install_bundle
-    tenant, _, alice = ids
+    tenant, _, alice, agent_id = ids
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w') as archive:
         archive.writestr('SKILL.md', MD)
@@ -180,11 +223,12 @@ def test_binary_files_the_draft_never_touched_keep_their_bytes(database, ids):
         from nexus_skills import bundle
         unpacked = bundle.unpack(buffer.getvalue())
         _publish_version(db, tenant.id, alice, unpacked.skill_md, unpacked.text, 'private', binary=unpacked.binary,
-                         owner_user_id=alice)
+                         owner_user_id=alice, agent_id=agent_id)
     viewed: set[str] = set()
-    _do(database, private.view, tenant.id, alice, 'my-notes', viewed=viewed)
-    _do(database, private.patch, tenant.id, alice, 'my-notes', 'short notes', 'brief notes', viewed=viewed)
-    assert _do(database, private.save, tenant.id, alice, 'my-notes')['binary_files'] == ['assets/logo.png']
+    _do(database, private.view, tenant.id, alice, 'my-notes', viewed=viewed, agent_id=agent_id)
+    _do(database, private.patch, tenant.id, alice, 'my-notes', 'short notes', 'brief notes',
+        viewed=viewed, agent_id=agent_id)
+    assert _do(database, private.save, tenant.id, alice, 'my-notes', agent_id=agent_id)['binary_files'] == ['assets/logo.png']
     with database() as db:
         newest = db.scalar(select(SkillVersionRecord).order_by(SkillVersionRecord.version.desc()))
         from nexus_skills import bundle
@@ -192,41 +236,42 @@ def test_binary_files_the_draft_never_touched_keep_their_bytes(database, ids):
 
 
 def test_rollback_archive_restore_and_supersede(database, ids):
-    tenant, model_version, alice = ids
-    _save(database, tenant, alice)
+    tenant, _, alice, agent_id = ids
+    _save(database, tenant, alice, agent_id)
     viewed: set[str] = set()
-    _do(database, private.view, tenant.id, alice, 'my-notes', viewed=viewed)
-    _do(database, private.patch, tenant.id, alice, 'my-notes', 'short notes', 'brief notes', viewed=viewed)
-    _do(database, private.save, tenant.id, alice, 'my-notes')
+    _do(database, private.view, tenant.id, alice, 'my-notes', viewed=viewed, agent_id=agent_id)
+    _do(database, private.patch, tenant.id, alice, 'my-notes', 'short notes', 'brief notes',
+        viewed=viewed, agent_id=agent_id)
+    _do(database, private.save, tenant.id, alice, 'my-notes', agent_id=agent_id)
     with database() as db:
-        assert [v['current'] for v in private.versions(db, tenant.id, alice, 'my-notes')] == [False, True]
-    _do(database, private.rollback, tenant.id, alice, 'my-notes', 1)
+        assert [v['current'] for v in private.versions(db, tenant.id, alice, 'my-notes', agent_id=agent_id)] == [False, True]
+    _do(database, private.rollback, tenant.id, alice, 'my-notes', 1, agent_id=agent_id)
     with database() as db:
-        assert [v['current'] for v in private.versions(db, tenant.id, alice, 'my-notes')] == [True, False]
-        assert 'Write short notes' in next(iter(private.visible_versions(db, tenant.id, alice).values())).body
+        assert [v['current'] for v in private.versions(db, tenant.id, alice, 'my-notes', agent_id=agent_id)] == [True, False]
+        assert 'Write short notes' in next(iter(private.visible_versions(db, tenant.id, alice, agent_id=agent_id).values())).body
     with pytest.raises(NotFound):
-        _do(database, private.rollback, tenant.id, alice, 'my-notes', 9)
-    _do(database, private.archive, tenant.id, alice, 'my-notes')
+        _do(database, private.rollback, tenant.id, alice, 'my-notes', 9, agent_id=agent_id)
+    _do(database, private.archive, tenant.id, alice, 'my-notes', agent_id=agent_id)
     with database() as db:
-        assert private.visible_versions(db, tenant.id, alice) == {}
+        assert private.visible_versions(db, tenant.id, alice, agent_id=agent_id) == {}
         assert private.listing(db, tenant.id, alice)['skills'][0]['archived'] is True
-    _do(database, private.restore, tenant.id, alice, 'my-notes')
+    _do(database, private.restore, tenant.id, alice, 'my-notes', agent_id=agent_id)
     with database() as db:
-        assert 'my-notes' in private.visible_versions(db, tenant.id, alice)
+        assert 'my-notes' in private.visible_versions(db, tenant.id, alice, agent_id=agent_id)
     with database() as db:  # the library later publishes the same name: the library skill answers to it
         publish(db, PRINCIPAL, tenant.id, MD, {})
     with database() as db:
-        assert private.visible_versions(db, tenant.id, alice) == {}
+        assert private.visible_versions(db, tenant.id, alice, agent_id=agent_id) == {}
         assert private.listing(db, tenant.id, alice)['skills'][0]['superseded'] is True
     with database() as db:
         assert {a.action for a in db.scalars(select(AuditRecord))} >= {'skill.rolled_back', 'skill.archived', 'skill.restored'}
 
 
 def test_scripts_need_a_sandbox_that_can_run_them(database, ids, tmp_path, monkeypatch):
-    tenant, _, alice = ids
-    _do(database, private.create, tenant.id, alice, MD, {'scripts/go.py': 'print(1)\n'})
+    tenant, _, alice, agent_id = ids
+    _do(database, private.create, tenant.id, alice, MD, {'scripts/go.py': 'print(1)\n'}, agent_id=agent_id)
     with pytest.raises(InvalidConfiguration, match='skill_sandbox_required'):
-        _do(database, private.save, tenant.id, alice, 'my-notes')
+        _do(database, private.save, tenant.id, alice, 'my-notes', agent_id=agent_id)
     path = tmp_path / 'nexus.toml'
     path.write_text(f'[sandbox]\nenabled = true\nallow_local = true\nworkspace_root = {json.dumps(str(tmp_path / "sbx"))}\n'
                     '[sandbox.profiles.local]\ntype = "local"\n', encoding='utf-8')
@@ -234,34 +279,35 @@ def test_scripts_need_a_sandbox_that_can_run_them(database, ids, tmp_path, monke
     monkeypatch.setattr('nexus_platform.configuration.auth_settings', lambda *a, **k: SimpleNamespace(mode='development'))
     monkeypatch.setattr('nexus_platform.runs.tool_gates.deployment_gate_facts',
                         lambda *a, **k: SimpleNamespace(sandbox_enabled=True, sandbox_accepted=True))
-    assert _do(database, private.save, tenant.id, alice, 'my-notes', profile='local')['build_state'] == 'ready'
+    assert _do(database, private.save, tenant.id, alice, 'my-notes', agent_id=agent_id, profile='local')['build_state'] == 'ready'
 
 
 def test_the_same_private_name_may_belong_to_two_users(database, ids):
-    tenant, _, alice = ids
+    tenant, _, alice, agent_id = ids
     with database() as db:
         bob = resolve_user(db, Principal(id='bob', issuer='test')).id
         db.commit()
-    _save(database, tenant, alice)
-    _do(database, private.create, tenant.id, bob, MD)
-    assert _do(database, private.save, tenant.id, bob, 'my-notes')['version'] == 1
+    _save(database, tenant, alice, agent_id)
+    _do(database, private.create, tenant.id, bob, MD, agent_id=agent_id)
+    assert _do(database, private.save, tenant.id, bob, 'my-notes', agent_id=agent_id)['version'] == 1
     with database() as db:
         assert len(db.scalars(select(SkillRecord).where(SkillRecord.name == 'my-notes')).all()) == 2
 
 
 def test_my_skills_over_http_are_only_the_callers(database, ids):
-    tenant, _, alice = ids
-    _save(database, tenant, alice)
+    tenant, _, alice, agent_id = ids
+    _save(database, tenant, alice, agent_id)
     base = f'/api/v1/tenants/{tenant.id}'
     http = _client(database, PRINCIPAL)
     mine = http.get(base + '/my-skills').json()
     assert [s['name'] for s in mine['skills']] == ['my-notes'] and mine['drafts'] == []
+    assert mine['skills'][0]['agent_id'] == str(agent_id)
     assert http.get(base + '/skills').json() == []  # the library list never shows private skills
-    assert http.get(base + '/my-skills/my-notes/versions').json()[0]['current'] is True
-    assert http.post(base + '/my-skills/my-notes/rollback', json={'version': 5}).status_code == 404
-    assert http.post(base + '/my-skills/my-notes/archive').json()['archived'] is True
-    assert http.post(base + '/my-skills/my-notes/restore').json()['archived'] is False
-    _do(database, private.create, tenant.id, alice, MD.replace('my-notes', 'scratch'))
-    assert http.delete(base + '/my-skill-drafts/scratch').json()['deleted'] is True
+    assert http.get(f'{base}/my-skills/my-notes/versions?agent_id={agent_id}').json()[0]['current'] is True
+    assert http.post(f'{base}/my-skills/my-notes/rollback?agent_id={agent_id}', json={'version': 5}).status_code == 404
+    assert http.post(f'{base}/my-skills/my-notes/archive?agent_id={agent_id}').json()['archived'] is True
+    assert http.post(f'{base}/my-skills/my-notes/restore?agent_id={agent_id}').json()['archived'] is False
+    _do(database, private.create, tenant.id, alice, MD.replace('my-notes', 'scratch'), agent_id=agent_id)
+    assert http.delete(f'{base}/my-skill-drafts/scratch?agent_id={agent_id}').json()['deleted'] is True
     stranger = _client(database, Principal(id='mallory', issuer='test'))
     assert stranger.get(base + '/my-skills').status_code in (403, 404)

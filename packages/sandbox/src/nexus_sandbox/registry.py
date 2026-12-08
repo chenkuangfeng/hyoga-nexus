@@ -22,7 +22,7 @@ from .leases import mutation
 if TYPE_CHECKING:
     from .settings import SandboxConfig, SandboxSettings
 
-FILE = '_sandbox_profiles.json'
+FILE = 'runtime/profiles.json'
 _WINDOWS = os.name == 'nt'
 
 
@@ -38,7 +38,7 @@ def _registry_lock(root: Path):
             yield
         return
     import msvcrt
-    directory = root / '_execution_locks'
+    directory = root / 'runtime' / 'locks'
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     target = directory / 'profile-registry'
     if target.is_symlink():
@@ -134,7 +134,8 @@ def validate(config: SandboxConfig, name: str, values: dict) -> SandboxSettings:
 def write(config: SandboxConfig, name: str, values: dict | None, revision: int) -> None:
     """Atomically create/update an override or record a deletion, comparing the submitted revision."""
     root = Path(config.workspace_root)
-    root.mkdir(parents=True, exist_ok=True)
+    target = root / FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
     with _registry_lock(root):
         data = read(root)
         if data['revision'] != revision:
@@ -154,14 +155,14 @@ def write(config: SandboxConfig, name: str, values: dict | None, revision: int) 
             raise DeploymentConfigError('Sandbox profile registry capacity exceeded')
         temporary = None
         try:
-            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=root, delete=False) as stream:
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=target.parent, delete=False) as stream:
                 temporary = Path(stream.name)
                 stream.write(serialized)
                 stream.flush()
                 os.fsync(stream.fileno())
             # Windows refuses rename/delete while the temporary file is still open.
             temporary.chmod(0o640)
-            os.replace(temporary, root / FILE)
+            os.replace(temporary, target)
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)

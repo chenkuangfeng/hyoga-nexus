@@ -154,7 +154,7 @@ def test_real_provider_runner_bounds_output_and_keeps_partial_timeout_artifact(t
     session.executor._inner.envs = Path(sys.executable).resolve().parent.parent
     workspace = session.files.roots['/workspace']
     control = workspace / 'control'
-    control.mkdir()
+    control.mkdir(parents=True)
     package = Path(transfer.__file__).parent
     for target, source in [('runner.py', package / 'provider_runner.py'),
                            ('nexus_transfer.py', package / 'transfer.py'),
@@ -250,6 +250,7 @@ def test_provider_create_cancellation_is_reconciled_and_reclaimed(tmp_path, monk
 def test_file_reader_rejects_fifo_without_waiting(tmp_path):
     from nexus_sandbox.files import HostFileStore
     store = HostFileStore(tmp_path / 'w', tmp_path / 'o', quota_bytes=1000)
+    (tmp_path / 'w').mkdir(parents=True)
     os.mkfifo(tmp_path / 'w' / 'pipe')
     with pytest.raises(SandboxError):
         asyncio.run(store.read_file('/workspace/pipe', start_line=1, max_lines=5))
@@ -278,7 +279,7 @@ def test_xfs_quota_reserves_project_id_before_setting_kernel_limits(tmp_path, mo
     def execute(argv, **kwargs):
         calls.append(argv)
         assert 'shell' not in kwargs
-        records = json.loads((base / '_quota_projects.json').read_text())
+        records = json.loads((base / 'runtime' / 'quota_projects.json').read_text())
         assert records[str(session)]['id'] == 500000
         return subprocess.CompletedProcess(argv, 0, b'', b'')
     monkeypatch.setattr(subprocess, 'run', execute)

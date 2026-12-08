@@ -298,9 +298,13 @@ export async function stopSkillInstall(tenantId: string, name: string, version: 
 
 // ---- Private skills (openspec 2026-11-07-skill-evolution, S4) ------------------------------------------------
 
-/** One of the caller's private skills. Only the owner ever receives these. */
+/** One of the caller's private skills (scoped to one agent). Only the owner ever receives these. */
 export interface MySkill {
   name: string
+  /** Owning agent id (empty only in legacy fixtures). */
+  agent_id?: string
+  /** Display name of the owning agent. */
+  agent_name?: string
   version: number | null
   description: string
   verdict: string | null
@@ -318,7 +322,14 @@ export interface MySkill {
   created_at: string
 }
 
-export interface MySkillDraft { name: string, files: string[], updated_at: string, editing: boolean }
+export interface MySkillDraft {
+  name: string
+  agent_id?: string
+  agent_name?: string
+  files: string[]
+  updated_at: string
+  editing: boolean
+}
 export interface MySkillVersion {
   version: number, version_id: string, content_hash: string, build_state: string, build_error: string | null,
   verdict: string, current: boolean, created_at: string
@@ -328,30 +339,34 @@ function mySkillPath(tenantId: string, name: string): string {
   return `${tenantPath(tenantId)}/my-skills/${encodeURIComponent(name)}`
 }
 
-export async function listMySkills(tenantId: string): Promise<{ skills: MySkill[], drafts: MySkillDraft[] }> {
-  const data: unknown = await get(`${tenantPath(tenantId)}/my-skills`)
+function agentQuery(agentId?: string): string {
+  return agentId ? `?agent_id=${encodeURIComponent(agentId)}` : ''
+}
+
+export async function listMySkills(tenantId: string, agentId?: string): Promise<{ skills: MySkill[], drafts: MySkillDraft[] }> {
+  const data: unknown = await get(`${tenantPath(tenantId)}/my-skills${agentQuery(agentId)}`)
   return data as { skills: MySkill[], drafts: MySkillDraft[] }
 }
 
-export async function listMySkillVersions(tenantId: string, name: string): Promise<MySkillVersion[]> {
-  const data: unknown = await get(`${mySkillPath(tenantId, name)}/versions`)
+export async function listMySkillVersions(tenantId: string, name: string, agentId?: string): Promise<MySkillVersion[]> {
+  const data: unknown = await get(`${mySkillPath(tenantId, name)}/versions${agentQuery(agentId)}`)
   return Array.isArray(data) ? data as MySkillVersion[] : []
 }
 
-export async function rollbackMySkill(tenantId: string, name: string, version: number): Promise<void> {
-  await post(`${mySkillPath(tenantId, name)}/rollback`, { version })
+export async function rollbackMySkill(tenantId: string, name: string, version: number, agentId?: string): Promise<void> {
+  await post(`${mySkillPath(tenantId, name)}/rollback${agentQuery(agentId)}`, { version })
 }
 
-export async function archiveMySkill(tenantId: string, name: string): Promise<void> {
-  await post(`${mySkillPath(tenantId, name)}/archive`, {})
+export async function archiveMySkill(tenantId: string, name: string, agentId?: string): Promise<void> {
+  await post(`${mySkillPath(tenantId, name)}/archive${agentQuery(agentId)}`, {})
 }
 
-export async function restoreMySkill(tenantId: string, name: string): Promise<void> {
-  await post(`${mySkillPath(tenantId, name)}/restore`, {})
+export async function restoreMySkill(tenantId: string, name: string, agentId?: string): Promise<void> {
+  await post(`${mySkillPath(tenantId, name)}/restore${agentQuery(agentId)}`, {})
 }
 
-export async function deleteMySkillDraft(tenantId: string, name: string): Promise<void> {
-  await del(`${tenantPath(tenantId)}/my-skill-drafts/${encodeURIComponent(name)}`)
+export async function deleteMySkillDraft(tenantId: string, name: string, agentId?: string): Promise<void> {
+  await del(`${tenantPath(tenantId)}/my-skill-drafts/${encodeURIComponent(name)}${agentQuery(agentId)}`)
 }
 
 // ---- Sharing skills into the space library (openspec 2026-11-07-skill-evolution, S5) -----------------------------
@@ -393,12 +408,18 @@ export async function getMyApiPermissions(tenantId: string): Promise<string[]> {
   return Array.isArray(data?.apis) ? data.apis : []
 }
 
-export async function submitMySkill(tenantId: string, fromPrivate: string): Promise<SkillSubmission> {
-  return await post(submissionPath(tenantId), { from_private: fromPrivate }) as unknown as SkillSubmission
+export async function submitMySkill(tenantId: string, fromPrivate: string, agentId?: string): Promise<SkillSubmission> {
+  return await post(
+    submissionPath(tenantId),
+    agentId ? { from_private: fromPrivate, agent_id: agentId } : { from_private: fromPrivate },
+  ) as unknown as SkillSubmission
 }
 
-export async function shareMySkill(tenantId: string, name: string, sandboxProfile?: string): Promise<void> {
-  const query = sandboxProfile ? `?sandbox_profile=${encodeURIComponent(sandboxProfile)}` : ''
+export async function shareMySkill(tenantId: string, name: string, sandboxProfile?: string, agentId?: string): Promise<void> {
+  const params = new URLSearchParams()
+  if (sandboxProfile) params.set('sandbox_profile', sandboxProfile)
+  if (agentId) params.set('agent_id', agentId)
+  const query = params.toString() ? `?${params.toString()}` : ''
   await post(`${tenantPath(tenantId)}/my-skills/${encodeURIComponent(name)}/share${query}`, {})
 }
 

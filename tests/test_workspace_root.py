@@ -25,7 +25,7 @@ def test_implicit_root_is_consistent_and_preserves_legacy_registry(tmp_path, mon
     config = load_config()
     assert config.workspace_root == SandboxConfig().workspace_root == SandboxSettings().workspace_root == expected
     assert all(p.workspace_root == expected for p in config.profiles.values())
-    assert configuration_revision()[2] == str(tmp_path / expected / '_sandbox_profiles.json')
+    assert configuration_revision()[2] == str(tmp_path / expected / 'runtime/profiles.json')
     assert {p.relative_to(tmp_path) for p in tmp_path.rglob('*')} == before  # selection does not create/move data
     # A console change must be read from the same root and invalidate Worker caches.
     previous = configuration_revision()
@@ -45,4 +45,4 @@ def test_explicit_workspace_overrides_both_default_directories(tmp_path, monkeyp
     config = load_config()
     assert config.workspace_root == 'custom-workspace'
     assert all(p.workspace_root == 'custom-workspace' for p in config.profiles.values())
-    assert configuration_revision()[2] == str(tmp_path / 'custom-workspace/_sandbox_profiles.json')
+    assert configuration_revision()[2] == str(tmp_path / 'custom-workspace/runtime/profiles.json')

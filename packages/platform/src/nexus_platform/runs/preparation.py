@@ -290,6 +290,11 @@ class ExecutionPreparer:
                 effective_window_tokens = model_window_k * 1000
                 runtime_budgets = dict(run.config_snapshot['budgets'])
                 runtime_budgets['max_context_tokens'] = effective_window_tokens
+                from nexus_platform.workspace_names import resolve_workspace_dirs
+                dirs = resolve_workspace_dirs(
+                    db, tenant_id=run.tenant_id, agent_id=version.agent_id,
+                    user_id=run.principal_id, session_id=run.session_id,
+                )
                 context = ExecutionContext(run.id, run.session_id, run.tenant_id, run.principal_id,
                     principal_for_user(db, user.id), version.runtime_type, profile.provider, model.model_name,
                     merged_model_options(model.options, version.budgets), credential, assembled.messages, bindings,
@@ -297,7 +302,9 @@ class ExecutionPreparer:
                     mcp_service_ids=tuple(run.config_snapshot.get("mcp_service_ids") or []),
                     context_blocks=tuple(blocks), source_watermark=watermark, handoff_id=str(summary.id) if summary else None,
                     model_version_id=str(model.id), preparation_hits=tuple(sorted(warmed)),
-                    public_progress=run.config_snapshot.get("public_progress") is True)
+                    public_progress=run.config_snapshot.get("public_progress") is True,
+                    agent_id=version.agent_id,
+                    workspace_dirs=(dirs.tenant, dirs.agent, dirs.user, dirs.session))
                 prepared = PreparedContext(context, tuple(events), repaired_history, memory.provider_name,
                     memory.provider_generation, memory.need_snapshot,
                     context_digest(run.config_snapshot), query, str(version.id), started_at)

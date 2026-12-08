@@ -139,7 +139,18 @@ def sources_allowed(db: Session, run: RunRecord, dependencies) -> bool:
                         or str(skill.id) != d.resource_id):
                     return False
                 if skill.owner_user_id:
-                    if skill.tenant_id != run.tenant_id or skill.owner_user_id != run.principal_id:
+                    run_agent_raw = (run.config_snapshot or {}).get('agent_id')
+                    run_agent_id = None
+                    if run_agent_raw:
+                        try:
+                            run_agent_id = UUID(str(run_agent_raw))
+                        except (ValueError, TypeError):
+                            run_agent_id = None
+                    elif (run.config_snapshot or {}).get('agent_version_id'):
+                        ver = db.get(AgentVersionRecord, UUID(str(run.config_snapshot['agent_version_id'])))
+                        run_agent_id = ver.agent_id if ver is not None else None
+                    if (skill.tenant_id != run.tenant_id or skill.owner_user_id != run.principal_id
+                            or (skill.agent_id is not None and skill.agent_id != run_agent_id)):
                         return False
                 else:
                     grants.authorize('skill', skill.name, v.tenant_id, str(v.id))

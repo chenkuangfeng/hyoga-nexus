@@ -132,6 +132,7 @@ def test_quota_binary_and_directory_errors(store):
     with pytest.raises(SandboxError) as quota:
         run(store.write_file('/workspace/big.txt', 'a' * 20_000, append=False))
     assert quota.value.code == 'sandbox_quota_exceeded'
+    store.roots['/workspace'].mkdir(parents=True, exist_ok=True)
     (store.roots['/workspace'] / 'blob.bin').write_bytes(b'\x00\x01\x02')
     with pytest.raises(SandboxError) as binary:
         run(store.read_file('/workspace/blob.bin', start_line=1, max_lines=5))
@@ -287,9 +288,10 @@ def test_container_is_started_with_every_isolation_flag(tmp_path, fake_docker):
     assert started[started.index('--name') + 1] == container_name('t1', 's1')
     assert all(not value.startswith(('/home', '/etc', '/root')) for value in started if ':' in value and value.startswith('/'))
     mounts = [started[i + 1] for i, value in enumerate(started) if value == '-v']
-    assert len(mounts) == 4 and mounts[0].endswith(':/workspace') and mounts[1].endswith(':/outputs')
-    assert mounts[2].endswith(':/skills:ro')  # projected skills can be read but not changed
-    assert mounts[3].endswith(':/skill_envs:ro')  # built dependency environments likewise
+    assert len(mounts) == 5 and mounts[0].endswith(':/workspace') and mounts[1].endswith(':/outputs')
+    assert mounts[2].endswith(':/home/sandbox')  # isolated per-(agent, user) home directory
+    assert mounts[3].endswith(':/skills:ro')  # projected skills can be read but not changed
+    assert mounts[4].endswith(':/skill_envs:ro')  # built dependency environments likewise
 
 
 def test_container_starts_once_for_concurrent_commands(tmp_path, fake_docker):
@@ -326,7 +328,7 @@ def test_reap_removes_idle_and_unknown_containers_only(tmp_path, fake_docker):
     run(manager.session('t1', 's1').exec('true', cwd='/workspace', timeout_seconds=5))
     run(manager.session('t2', 's2').exec('true', cwd='/workspace', timeout_seconds=5))
     manager._last_used['t2/s2'] -= 100  # idle
-    lease_file = settings.root / '_execution_locks' / container_name('t2', 's2')
+    lease_file = settings.root / 'runtime' / 'locks' / container_name('t2', 's2')
     os.utime(lease_file, (time.time() - 100, time.time() - 100))
     orphan = container_name('ghost', 'x')
     run(manager.docker.ensure(orphan, tmp_path / 'g1', tmp_path / 'g2'))  # a container no lease knows
@@ -362,7 +364,7 @@ def test_acceptance_refuses_local_when_operator_opt_in_is_disabled(tmp_path):
 def test_a_report_is_valid_only_for_its_fingerprint(tmp_path):
     settings = docker_settings(tmp_path)
     assert acceptance.passed(settings) is False
-    settings.root.mkdir(parents=True)
+    acceptance.report_path(settings).parent.mkdir(parents=True, exist_ok=True)
     report = {'passed': True, 'fingerprint': acceptance.fingerprint(settings), 'items': []}
     acceptance.report_path(settings).write_text(json.dumps(report))
     assert acceptance.passed(settings) is True

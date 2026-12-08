@@ -12,7 +12,7 @@ from nexus_platform.skills.service import SkillScanBlocked, publish
 from nexus_platform.tenants.roles import assign_role, create_role
 from nexus_platform.tenants.service import add_member
 from test_platform import database  # noqa: F401  (pytest fixture)
-from test_skills_platform import PRINCIPAL, _tenant
+from test_skills_platform import PRINCIPAL, _agent, _tenant
 from test_skills_api import _client, teardown_function  # noqa: F401  (module level: pytest only runs teardown_function found here)
 
 BOB = Principal(id='bob', issuer='test')
@@ -23,7 +23,7 @@ MD = '---\nname: my-notes\ndescription: Keeps my notes tidy\ntools: []\n---\n# S
 @pytest.fixture
 def world(database):
     """Owner alice, contributor bob who may submit, contributor cara who may not."""
-    tenant, _ = _tenant(database)
+    tenant, model_version = _tenant(database)
     with database() as db:
         add_member(db, PRINCIPAL, tenant.id, BOB, TenantRole.CONTRIBUTOR)
         add_member(db, PRINCIPAL, tenant.id, CARA, TenantRole.CONTRIBUTOR)
@@ -33,6 +33,7 @@ def world(database):
         db.commit()
     with database() as db:
         assign_role(db, PRINCIPAL, tenant.id, bob_id, role.id)
+    tenant._default_agent_id = _agent(database, tenant, model_version, [])
     return tenant
 
 
@@ -41,11 +42,12 @@ def _uid(database, tenant, principal):
         return context(db, principal, tenant.id)[0].id
 
 
-def _private(database, tenant, principal, md=MD, files=None):
+def _private(database, tenant, principal, md=MD, files=None, agent_id=None):
     uid = _uid(database, tenant, principal)
+    aid = agent_id or tenant._default_agent_id
     with database() as db, db.begin():
-        private.create(db, tenant.id, uid, md, files or {})
-        private.save(db, tenant.id, uid, parse_name(md))
+        private.create(db, tenant.id, uid, md, files or {}, agent_id=aid)
+        private.save(db, tenant.id, uid, parse_name(md), agent_id=aid)
     return uid
 
 

@@ -44,7 +44,7 @@ def run(database):
     with database() as db:
         with db.begin():
             user = context(db, PRINCIPAL, tenant.id)[0].id
-    return SimpleNamespace(tenant=tenant, store=store, agent_version_id=agent_version_id, user=user)
+    return SimpleNamespace(tenant=tenant, store=store, agent_id=agent_id, agent_version_id=agent_version_id, user=user)
 
 
 def _search(run, query, limit=None):
@@ -69,8 +69,8 @@ def test_search_understands_chinese_without_spaces(database, run):
 
 def test_search_finds_the_users_private_skills_and_nobody_elses(database, run):
     with database() as db, db.begin():
-        private.create(db, run.tenant.id, run.user, _md('trip-planner', 'Plans business trips'))
-        private.save(db, run.tenant.id, run.user, 'trip-planner')
+        private.create(db, run.tenant.id, run.user, _md('trip-planner', 'Plans business trips'), agent_id=run.agent_id)
+        private.save(db, run.tenant.id, run.user, 'trip-planner', agent_id=run.agent_id)
     with database() as db:
         assert [n for n, _ in search_usable(db, run.tenant.id, run.agent_version_id, run.user, 'trips')] == ['trip-planner']
         assert search_usable(db, run.tenant.id, run.agent_version_id, None, 'trips') == []
@@ -110,8 +110,8 @@ def test_loading_counts_and_running_a_script_only_refreshes_the_time(database, r
 
 def test_private_skills_show_the_owners_own_numbers_and_loading_works_after_a_failed_note(database, run, monkeypatch):
     with database() as db, db.begin():
-        private.create(db, run.tenant.id, run.user, _md('trip-planner', 'Plans business trips'))
-        private.save(db, run.tenant.id, run.user, 'trip-planner')
+        private.create(db, run.tenant.id, run.user, _md('trip-planner', 'Plans business trips'), agent_id=run.agent_id)
+        private.save(db, run.tenant.id, run.user, 'trip-planner', agent_id=run.agent_id)
     asyncio.run(run.store.load_skill('trip-planner'))
     with database() as db, db.begin():
         mine = private.listing(db, run.tenant.id, run.user)['skills'][0]

@@ -1041,36 +1041,51 @@ class DurableRuntimeStore:
                 db = work.session
                 run = self._run(db)
                 require_membership(db, run.tenant_id, run.principal_id)
+                agent_id = self._run_agent_id(db, run)
                 tenant, user, name = run.tenant_id, run.principal_id, arguments.get('name', '')
                 if action == 'create':
-                    out = private.create(db, tenant, user, arguments['skill_md'], arguments.get('files'), viewed)
+                    out = private.create(db, tenant, user, arguments['skill_md'], arguments.get('files'), viewed,
+                                         agent_id=agent_id)
                     name = out['name']
                 elif action == 'view':
-                    out = private.view(db, tenant, user, name, arguments.get('path'), viewed)
+                    out = private.view(db, tenant, user, name, arguments.get('path'), viewed, agent_id=agent_id)
                 elif action == 'patch':
                     out = private.patch(db, tenant, user, name, arguments['old_string'], arguments['new_string'],
-                                        arguments.get('path'), bool(arguments.get('replace_all')), viewed)
+                                        arguments.get('path'), bool(arguments.get('replace_all')), viewed,
+                                        agent_id=agent_id)
                 elif action == 'edit':
-                    out = private.edit(db, tenant, user, name, arguments['skill_md'], viewed)
+                    out = private.edit(db, tenant, user, name, arguments['skill_md'], viewed, agent_id=agent_id)
                 elif action == 'write_file':
-                    out = private.write_file(db, tenant, user, name, arguments['path'], arguments['content'], viewed)
+                    out = private.write_file(db, tenant, user, name, arguments['path'], arguments['content'], viewed,
+                                             agent_id=agent_id)
                 elif action == 'remove_file':
-                    out = private.remove_file(db, tenant, user, name, arguments['path'], viewed)
+                    out = private.remove_file(db, tenant, user, name, arguments['path'], viewed, agent_id=agent_id)
                 elif action == 'delete_draft':
-                    out = private.delete_draft(db, tenant, user, name)
+                    out = private.delete_draft(db, tenant, user, name, agent_id=agent_id)
                     viewed.discard(name)
                 if action != 'delete_draft':
                     from nexus_platform.persistence.models import SkillDraftRecord
-                    draft = db.get(SkillDraftRecord, (tenant, user, name))
+                    draft = db.get(SkillDraftRecord, (tenant, agent_id, user, name))
                     if draft is not None:
                         out['_workspace_files'] = {'SKILL.md': draft.skill_md, **draft.files}
                 if action != 'view':
-                    audit(db, tenant, user, 'skill.draft', 'run', str(run.id), {'action': action, 'skill': name[:64]})
+                    audit(db, tenant, user, 'skill.draft', 'run', str(run.id),
+                          {'action': action, 'skill': name[:64], 'agent_id': str(agent_id)})
                 return out
         return await run_db(edit)
 
+    def _run_agent_id(self, db, run) -> UUID:
+        raw = (run.config_snapshot or {}).get('agent_id')
+        if raw:
+            return UUID(str(raw))
+        from nexus_platform.persistence.models import AgentVersionRecord
+        version = db.get(AgentVersionRecord, UUID(str(run.config_snapshot['agent_version_id'])))
+        if version is None:
+            raise RuntimeFault('agent_not_found')
+        return version.agent_id
+
     async def skill_save(self, name: str) -> dict:
-        """Save a draft as the next version of a private skill; live at once unless it needs a dependency build."""
+        """Save a draft as the next version of an agent-scoped private skill; live at once unless it needs a build."""
         from nexus_platform.skills import private
         behavior = _behavior(self.context)
 
@@ -1079,9 +1094,12 @@ class DurableRuntimeStore:
                 db = work.session
                 run = self._run(db)
                 require_membership(db, run.tenant_id, run.principal_id)
-                out = private.save(db, run.tenant_id, run.principal_id, name, profile=behavior.sandbox_profile)
+                agent_id = self._run_agent_id(db, run)
+                out = private.save(db, run.tenant_id, run.principal_id, name, agent_id=agent_id,
+                                   profile=behavior.sandbox_profile)
                 audit(db, run.tenant_id, run.principal_id, 'skill.saved', 'run', str(run.id),
-                      {'skill': name[:64], 'version': out.get('version'), 'verdict': out.get('verdict')})
+                      {'skill': name[:64], 'agent_id': str(agent_id), 'version': out.get('version'),
+                       'verdict': out.get('verdict')})
                 return out
         result = await run_db(save)
         self.__dict__.setdefault('_viewed_drafts', set()).discard(name)
@@ -1089,7 +1107,7 @@ class DurableRuntimeStore:
         return result
 
     async def skill_rollback(self, name: str, version: int) -> dict:
-        """Point one of the user's private skills back at another of its versions."""
+        """Point one of the user's private skills on this agent back at another of its versions."""
         from nexus_platform.skills import private
 
         def back() -> dict:
@@ -1097,7 +1115,8 @@ class DurableRuntimeStore:
                 db = work.session
                 run = self._run(db)
                 require_membership(db, run.tenant_id, run.principal_id)
-                return private.rollback(db, run.tenant_id, run.principal_id, name, version)
+                agent_id = self._run_agent_id(db, run)
+                return private.rollback(db, run.tenant_id, run.principal_id, name, version, agent_id=agent_id)
         return await run_db(back)
 
     @offloaded

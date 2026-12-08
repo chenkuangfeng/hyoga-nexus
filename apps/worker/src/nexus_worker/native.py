@@ -231,10 +231,16 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
         # The session serves the sandbox tools and `run_skill`, which is offered (see preparation) only when the
         # agent's profile is usable even if the whole sandbox group is switched off.
         needs_sandbox = 'sandbox' not in hidden or any(name == 'run_skill' for name, _, _ in context.bindings)
+        dirs = context.workspace_dirs
         sandbox = None if not needs_sandbox else session_for(
             str(context.tenant_id), str(context.session_id), default_timeout=policy.sandbox_exec_timeout_seconds,
             output_limit=policy.sandbox_output_limit, profile=policy.sandbox_profile,
-            user_id=str(context.principal_id))
+            user_id=str(context.principal_id),
+            agent_id=str(context.agent_id) if context.agent_id is not None else None,
+            tenant_dir=dirs[0] if dirs else None,
+            agent_dir=dirs[1] if dirs else None,
+            user_dir=dirs[2] if dirs else None,
+            session_dir=dirs[3] if dirs else None)
         services = RunServices(store, context.progress.state, sandbox)
         tool_access = ToolAccess(store)
         bound = {name: version for name, version, _ in context.bindings}
@@ -312,6 +318,9 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
                 await sandbox.close_jobs()
             # Files under /outputs become downloadable artifacts, also when the Run failed or was cancelled.
             await run_db(register_outputs, factory, context, sandbox)
+            # Prune empty per-session folders so sessions without files never leave empty directories behind.
+            with suppress(Exception):
+                sandbox.cleanup_empty()
         monitor_task.cancel()
         with suppress(asyncio.CancelledError):
             await monitor_task

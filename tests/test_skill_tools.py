@@ -62,7 +62,8 @@ def test_write_save_and_load_in_one_conversation(database, run):
         actions = [a.action for a in db.scalars(select(AuditRecord))]
         assert 'skill.draft' in actions and 'skill.saved' in actions
         detail = next(a for a in db.scalars(select(AuditRecord)) if a.action == 'skill.draft').metadata_json
-        assert detail == {'action': 'create', 'skill': 'my-notes'}  # no content in the audit log
+        assert detail['action'] == 'create' and detail['skill'] == 'my-notes' and detail.get('agent_id')  # no content in the audit log
+        assert set(detail) == {'action', 'skill', 'agent_id'}
 
 
 def test_guard_errors_come_back_as_codes_the_model_can_act_on(database, run):

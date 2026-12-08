@@ -137,14 +137,19 @@ class SandboxSettings:
         return Path(self.workspace_root)
 
     @property
+    def runtime_root(self) -> Path:
+        """Deployment-scoped runtime control files and build assets under ``<workspace_root>/runtime``."""
+        return self.root.resolve() / 'runtime'
+
+    @property
     def envs_root(self) -> Path:
         """Built dependency environments of this profile (one directory per skill version and environment)."""
-        return self.root.resolve() / '_skill_envs' / self.profile
+        return self.runtime_root / 'skill_envs' / self.profile
 
     @property
     def staging_root(self) -> Path:
         """Where an install works before anything is swapped in; emptied by the cleanup task."""
-        return self.root.resolve() / '_staging'
+        return self.runtime_root / 'staging'
 
 
 @dataclass(frozen=True)
@@ -266,7 +271,7 @@ def _https_endpoint(value: str) -> bool:
 
 
 def _policy_path(settings: SandboxSettings) -> Path:
-    return settings.root / '_profile_policies' / f'{settings.profile}.json'
+    return settings.root / 'runtime' / 'policies' / f'{settings.profile}.json'
 
 
 def _policy_values(settings: SandboxSettings, values: dict) -> dict:
@@ -385,7 +390,7 @@ def configuration_revision() -> tuple:
     target = config_path()
     values = section('sandbox')
     root = _pick(values, 'sandbox', 'workspace_root', str, default_workspace_root(), lambda value: bool(value.strip()))
-    registry = Path(root) / '_sandbox_profiles.json'
+    registry = Path(root) / 'runtime' / 'profiles.json'
     def stamp(path):
         try:
             info = path.stat()

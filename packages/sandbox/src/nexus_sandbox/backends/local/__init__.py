@@ -54,18 +54,20 @@ class LocalExecutor:
     """
 
     def __init__(self, roots: dict[str, Path], forward: tuple[str, ...] = (), skills: Path | None = None,
-                 envs: Path | None = None, data: Path | None = None):
+                 envs: Path | None = None, data: Path | None = None, home: Path | None = None):
         self.roots, self.skills, self.forward = roots, skills, forward
         self.skills_mount = str(skills.resolve()) if skills is not None else None
         self.envs_mount = str(envs.resolve()) if envs is not None else None
         self.data_mount = str(data.resolve()) if data is not None else None
+        self.home_dir = home.resolve() if home is not None else None
         self.outputs_path = str(roots['/outputs'].resolve())
         # POSIX jobs use setsid and kill; do not silently run that protocol in cmd.exe.
         self.supports_background = not WINDOWS
 
     def environment(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         """Build the command environment without implicitly forwarding service secrets."""
-        base = {'PATH': os.environ.get('PATH', os.defpath), 'HOME': str(self.roots['/workspace'].resolve()),
+        home_path = str(self.home_dir) if self.home_dir is not None else str(self.roots['/workspace'].resolve())
+        base = {'PATH': os.environ.get('PATH', os.defpath), 'HOME': home_path,
                 'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8', 'PYTHONIOENCODING': 'utf-8',
                 'NEXUS_WORKSPACE_DIR': str(self.roots['/workspace'].resolve()),
                 'NEXUS_OUTPUT_DIR': self.outputs_path}
@@ -105,6 +107,10 @@ class LocalExecutor:
                        env: dict[str, str] | None = None, stdin: str | None = None) -> ExecResult:
         """Run trusted argv without a shell, with timeout and cancellation cleanup."""
         from ... import paths
+        for root in self.roots.values():
+            root.mkdir(parents=True, exist_ok=True)
+        if self.home_dir is not None:
+            self.home_dir.mkdir(parents=True, exist_ok=True)
         directory = paths.resolve(cwd, self.roots, must_exist=True)
         started = time.monotonic()
         try:

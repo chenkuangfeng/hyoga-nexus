@@ -23,7 +23,7 @@ def ensure(settings, session: Path) -> None:
     mount = Path(settings.quota_mount).resolve()
     if mount not in session.parents or any(char.isspace() or char in "'\";" for char in str(session)):
         raise SandboxError('sandbox_disk_quota_invalid')
-    registry = settings.root / '_quota_projects.json'
+    registry = settings.root / 'runtime' / 'quota_projects.json'
     try:
         with mutation(settings.root, 'quota-registry'):
             records = json.loads(registry.read_text()) if registry.exists() else {}
@@ -55,6 +55,7 @@ def ensure(settings, session: Path) -> None:
 
 
 def _save(target: Path, records: dict) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', dir=target.parent, delete=False) as stream:
         temporary = Path(stream.name)
         try:

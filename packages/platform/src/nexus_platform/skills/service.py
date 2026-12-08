@@ -99,7 +99,8 @@ def _publish_version(db: Session, tenant_id: UUID, user_id: UUID, skill_md: str,
                      source: str, *, acknowledged: bool = False,
                      binary: dict[str, bytes] | None = None,
                      origin: dict[str, str] | None = None, profile: str | None = None,
-                     owner_user_id: UUID | None = None, reviewed: bool = False) -> dict[str, Any]:
+                     owner_user_id: UUID | None = None, agent_id: UUID | None = None,
+                     reviewed: bool = False) -> dict[str, Any]:
     """Publish inside the caller's transaction; the caller has already authorized the actor.
 
     ``binary`` holds the non-text files of a bundle; they live only in the version's zip and are projected into the
@@ -138,12 +139,25 @@ def _publish_version(db: Session, tenant_id: UUID, user_id: UUID, skill_md: str,
     digest = content_hash(skill_md, clean, binary)
     packed = skill_bundle.pack(skill_md, clean, binary)
     now = utc_now()
-    skill = db.scalar(select(SkillRecord).where(SkillRecord.tenant_id == tenant_id, SkillRecord.name == parsed.name,
-                                                SkillRecord.owner_user_id.is_(owner_user_id) if owner_user_id is None
-                                                else SkillRecord.owner_user_id == owner_user_id))
+    if owner_user_id is not None:
+        if agent_id is None:
+            raise InvalidConfiguration('skill_agent_required')
+        skill = db.scalar(select(SkillRecord).where(
+            SkillRecord.tenant_id == tenant_id,
+            SkillRecord.agent_id == agent_id,
+            SkillRecord.owner_user_id == owner_user_id,
+            SkillRecord.name == parsed.name,
+        ))
+    else:
+        skill = db.scalar(select(SkillRecord).where(
+            SkillRecord.tenant_id == tenant_id,
+            SkillRecord.name == parsed.name,
+            SkillRecord.owner_user_id.is_(None),
+        ))
     if skill is None:
         skill = SkillRecord(id=new_id(), tenant_id=tenant_id, name=parsed.name, source=source,
-                            owner_user_id=owner_user_id, created_by=user_id, created_at=now)
+                            owner_user_id=owner_user_id, agent_id=agent_id if owner_user_id is not None else None,
+                            created_by=user_id, created_at=now)
         db.add(skill)
         db.flush()
         number = 1
@@ -311,18 +325,27 @@ def bound_versions(db: Session, agent_version_id: UUID) -> dict[str, SkillVersio
             and (row.source_tenant_id, row.resource_id, str(parsed[row.id])) in live}
 
 
+def _agent_id_for_version(db: Session, agent_version_id: UUID) -> UUID | None:
+    from nexus_platform.persistence.models import AgentVersionRecord
+    row = db.get(AgentVersionRecord, agent_version_id)
+    return row.agent_id if row is not None else None
+
+
 def usable_version(db: Session, tenant_id: UUID, agent_version_id: UUID, name: str,
                    user_id: UUID | None) -> tuple[SkillVersionRecord | None, bool]:
     """(version, is_private) of a skill a Run may use: one the agent version binds, else one of the user's own private
-    skills. Private skills need no binding and no grant: being the owner is the authorization."""
+    skills under the same agent. Private skills need no binding and no grant: being the owner on that agent is the
+    authorization."""
     bound = bound_versions(db, agent_version_id).get(name)
     if bound is not None:
         return bound, False
     if user_id is not None:
-        from nexus_platform.skills import private
-        mine = private.visible_versions(db, tenant_id, user_id).get(name)
-        if mine is not None:
-            return mine, True
+        agent_id = _agent_id_for_version(db, agent_version_id)
+        if agent_id is not None:
+            from nexus_platform.skills import private
+            mine = private.visible_versions(db, tenant_id, user_id, agent_id=agent_id).get(name)
+            if mine is not None:
+                return mine, True
     return None, False
 
 
@@ -386,8 +409,11 @@ def search_usable(db: Session, tenant_id: UUID, agent_version_id: UUID, user_id:
         return []
     available = dict(bound_versions(db, agent_version_id))
     if user_id is not None:
-        from nexus_platform.skills import private
-        available.update({n: v for n, v in private.visible_versions(db, tenant_id, user_id).items() if n not in available})
+        agent_id = _agent_id_for_version(db, agent_version_id)
+        if agent_id is not None:
+            from nexus_platform.skills import private
+            available.update({n: v for n, v in private.visible_versions(db, tenant_id, user_id, agent_id=agent_id).items()
+                              if n not in available})
     scored: list[tuple[int, str, str]] = []
     for name, version in available.items():
         if not version.model_invocable:
@@ -418,7 +444,9 @@ def session_index(db: Session, tenant_id: UUID, session_id: UUID, agent_version_
         from types import SimpleNamespace
         from nexus_core.runtime.context import ContextDependency
         from nexus_platform.runs.context_access import sources_allowed
-        scope = SimpleNamespace(tenant_id=tenant_id, principal_id=user_id, config_snapshot={})
+        agent_id = _agent_id_for_version(db, agent_version_id)
+        scope = SimpleNamespace(tenant_id=tenant_id, principal_id=user_id,
+                                config_snapshot={'agent_id': str(agent_id)} if agent_id is not None else {})
         if snapshot.context_schema_version == 1 and snapshot.context_dependencies is not None and sources_allowed(
                 db, scope, [ContextDependency(**d) for d in snapshot.context_dependencies]):
             return snapshot.index_text
@@ -440,10 +468,12 @@ def build_skill_index(db: Session, tenant_id: UUID, agent_version_id: UUID,
                       user_id: UUID | None) -> tuple[str, list[dict]]:
     """Build authorized skill metadata and source references without modifying a session."""
     available = dict(bound_versions(db, agent_version_id))
-    if user_id is not None:  # the owner's private skills join the index without being bound
-        from nexus_platform.skills import private
-        available.update({name: v for name, v in private.visible_versions(db, tenant_id, user_id).items()
-                          if name not in available})
+    if user_id is not None:  # the owner's agent-scoped private skills join the index without being bound
+        agent_id = _agent_id_for_version(db, agent_version_id)
+        if agent_id is not None:
+            from nexus_platform.skills import private
+            available.update({name: v for name, v in private.visible_versions(db, tenant_id, user_id, agent_id=agent_id).items()
+                              if name not in available})
     # Visibility is checked before metadata enters even a frozen catalog.
     from nexus_platform.authz.resource_batch import ResourceAuthorizationBatch
     skill_rows = {r.id: r for r in db.scalars(select(SkillRecord).where(

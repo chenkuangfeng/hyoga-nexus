@@ -1,0 +1,26 @@
+# Delta 规格：工作区目录与按智能体隔离私有技能
+
+## MODIFIED Requirements
+
+### Requirement: 工作区顶层与业务目录布局
+`<workspace_root>`（默认 `data/workspaces`）MUST 按以下三层顶层目录组织：
+- `runtime/`：部署级基础设施（`skill_envs/<profile>/`、`staging/<version_id>/`、`locks/`、`policies/<profile>.json`、`profiles.json`、`quota_projects.json`、`acceptance[-<profile>].json`）。
+- `artifacts/`：已登记的可下载交付物归档。
+- `tenants/<tenant_dir>/agents/<agent_dir>/users/<user_dir>/`：按空间 → 智能体 → 成员逐级隔离的业务工作区，包含按需创建的 `home/`、`data/`（含 `tmp/`）、`skills/`（含 `drafts/`）与 `sessions/<session_dir>/{workspace,outputs}`。
+
+### Requirement: 纯名称持久化目录映射
+- `tenants`、`agents`、`users`、`sessions` MUST 各自持久化稳定的 `workspace_dir_name`（不含 UUID 后缀）。
+- 生成规则 MUST 清理非法路径字符、路径穿越段与跨平台保留名；同一作用域下重名时自动追加 `-2`、`-3` 序号并受数据库唯一约束保护。
+- 对象创建后目录名保持稳定，后续修改显示名称不重命名既有目录，确保运行中的挂载与持久数据不中断。
+
+### Requirement: 会话目录懒创建与空目录清理
+- 纯对话或未执行文件写入、终端命令、产物输出、技能投影的 Run MUST NOT 在 `sessions/` 下创建目录。
+- `HostFileStore`、`SandboxManager` 与各执行后端 MUST 在首次实际写入、命令执行或技能投影时才按需创建对应子目录；读取不存在的 `/workspace` 或 `/outputs` 返回空列表或文件不存在。
+- Run 结束并完成产物登记后，MUST 清理空的 `outputs/`、`workspace/`、`<session_dir>/` 以及空的 `sessions/` 目录。
+
+### Requirement: 私有技能与草稿按空间、智能体与用户隔离
+- 私有技能（`skills.owner_user_id IS NOT NULL`）与草稿（`skill_drafts`）MUST 绑定 `agent_id`。
+- 唯一性约束：私有技能在 `(tenant_id, agent_id, owner_user_id, name)` 内唯一；私有草稿以 `(tenant_id, agent_id, owner_user_id, name)` 为主键。
+- 对话中的 `manage_skill`、`save_skill`、`rollback_skill`、`load_skill`、`read_skill_file`、`run_skill`、`search_skills` 与会话技能索引 MUST 仅操作和暴露当前会话所属 `agent_id` 下的本人私有技能。
+- 不同智能体之间同一用户的私有技能互不可见、互不冲突；私有技能仍不可与内置技能或本空间技能库同名。
+- `/tenants/{tenant_id}/my-skills*`、`/my-skill-drafts/{name}` 与共享投稿接口 MUST 支持按 `agent_id` 定位和展示所属智能体。

@@ -48,7 +48,7 @@ connectivity、user、network、time_limit、output_limit、memory_limit、proce
 ## 已知限制
 
 - Linux 文件内容读取和写入通过目录描述符锚定路径，拒绝链接竞态与特殊文件。
-- 验收报告按档位保存在平台数据库表 `sandbox_acceptance`（每档位一行，重新验收时覆盖），API 与各 worker 共读，所以分机部署也一致；有效条件是行的 `fingerprint`（后端、镜像、限制的哈希）等于当前配置。`nexus_sandbox` 只依赖存储端口 `ReportStore`，数据库实现在平台包（`nexus_platform/runs/sandbox_acceptance.py`）。每次验收仍在 `workspace_root` 下写一份 `acceptance[-<档位>].json` 副本供运维查看；表里没有该档位的行时（升级前做过的验收）退回读这份文件，有行则以行为准。数据库读取失败按未验收处理。
+- 验收报告按档位保存在平台数据库表 `sandbox_acceptance`（每档位一行，重新验收时覆盖），API 与各 worker 共读，所以分机部署也一致；有效条件是行的 `fingerprint`（后端、镜像、限制的哈希）等于当前配置。`nexus_sandbox` 只依赖存储端口 `ReportStore`，数据库实现在平台包（`nexus_platform/runs/sandbox_acceptance.py`）。每次验收仍在 `<workspace_root>/runtime/` 下写一份 `acceptance[-<档位>].json` 副本供运维查看；表里没有该档位的行时（升级前做过的验收）退回读这份文件，有行则以行为准。数据库读取失败按未验收处理。
 - 配额以目录总大小估算，每次写入遍历一次工作区。
 
 ## 依赖环境构建（技能安装）
@@ -59,9 +59,9 @@ connectivity、user、network、time_limit、output_limit、memory_limit、proce
 - `bwrap`：与运行时相同的 jail，开放网络，`env` 可写；
 - `local`：Worker 当前环境的直接子进程；部署允许后采用 argv 构建独立 venv/Node 依赖目录，不使用 bubblewrap。
 
-产物是 `env/venv` 与 `env/node/node_modules`，另有构建结束时 `pip list` 的 `installed.json`（供验证关核对清单包，核对后删除）。构建有墙钟上限（`build_timeout_seconds`，默认 600）、日志只留末尾 60 行、目录大小上限（`env_max_mb`，默认 512）。环境放在 `<workspace_root>/_skill_envs/<档位>/<内容哈希前 16 位>-<环境指纹>/`，环境指纹是 docker 的镜像标识或宿主 Python 版本的摘要，所以同一版本在不同档位各有一份。
+产物是 `env/venv` 与 `env/node/node_modules`，另有构建结束时 `pip list` 的 `installed.json`（供验证关核对清单包，核对后删除）。构建有墙钟上限（`build_timeout_seconds`，默认 600）、日志只留末尾 60 行、目录大小上限（`env_max_mb`，默认 512）。环境放在 `<workspace_root>/runtime/skill_envs/<档位>/<内容哈希前 16 位>-<环境指纹>/`，环境指纹是 docker 的镜像标识或宿主 Python 版本的摘要，所以同一版本在不同档位各有一份。
 
-运行时 docker 与 bwrap 把 `_skill_envs/<档位>` 只读挂载为 `/skill_envs`（容器创建时挂载，旧容器空闲回收后重建即带上），`local` 用宿主路径；`run_skill` 在命令前加 `PATH=<环境>/venv/bin:…:"$PATH"`，并设 `NODE_PATH`，`python3` 因而解析到环境里的解释器（`pyvenv.cfg` 在解释器旁边，目录改名后仍可用；入口脚本的 shebang 不可靠，所以不依赖它们）。本档位没有对应环境时脚本不运行，返回 `skill_env_missing` 并提示管理员对该档位重建。同一档位的所有会话能看到该档位全部环境目录（名字是哈希，内容是公开软件包）。
+运行时 docker 与 bwrap 把 `runtime/skill_envs/<档位>` 只读挂载为 `/skill_envs`（容器创建时挂载，旧容器空闲回收后重建即带上），`local` 用宿主路径；`run_skill` 在命令前加 `PATH=<环境>/venv/bin:…:"$PATH"`，并设 `NODE_PATH`，`python3` 因而解析到环境里的解释器（`pyvenv.cfg` 在解释器旁边，目录改名后仍可用；入口脚本的 shebang 不可靠，所以不依赖它们）。本档位没有对应环境时脚本不运行，返回 `skill_env_missing` 并提示管理员对该档位重建。同一档位的所有会话能看到该档位全部环境目录（名字是哈希，内容是公开软件包）。
 
 命令行由纯函数生成并有单元测试；docker 与 bwrap 上的真实构建**尚未验证**，本机只验证了 `local` 档位（真实 venv + 本地 wheel，含目录改名后的可用性）。
 
@@ -95,7 +95,7 @@ SSH 和 HTTPS 档位复用文件工具、技能投射与产物登记。SSH 节�
 
 企业管理端的“沙箱引擎”沿用 WeKnora 的类型筛选、搜索卡片和分区编辑器，支持新增、编辑、删除 Local、SSH、Bubblewrap、Docker 和 HTTPS 托管档位。稳定标识与展示名称分离，智能体仍绑定稳定标识。当前企业 owner/admin 均可修改共享档位，无须额外的平台管理员身份。部署总开关、本地执行许可仍由 `nexus.toml` 管理。
 
-API 在共享 `workspace_root/_sandbox_profiles.json` 保存配置覆盖和删除标记，使用跨进程文件锁、原子替换和全局修订号拒绝过期提交。部署档位可以编辑，默认档位和被任意企业草稿或已发布版本引用的档位禁止删除。API 与 worker 必须共享控制卷。配置统一复用部署参数验证器，不接受任意配置键。SSH 私钥、known_hosts 和网关令牌只保存节点文件引用，供应商 API Key 仍经现有网关接口加密保存。
+API 在共享 `workspace_root/runtime/profiles.json` 保存配置覆盖和删除标记，使用跨进程文件锁、原子替换和全局修订号拒绝过期提交。部署档位可以编辑，默认档位和被任意企业草稿或已发布版本引用的档位禁止删除。API 与 worker 必须共享控制卷。配置统一复用部署参数验证器，不接受任意配置键。SSH 私钥、known_hosts 和网关令牌只保存节点文件引用，供应商 API Key 仍经现有网关接口加密保存。
 
 部署的 `default_profile` 可引用控制台创建的稳定档位标识；默认档位在合并共享配置后校验。不存在或已删除的默认档位会使配置加载失败，不自动改选其他执行环境。
 
@@ -111,6 +111,8 @@ worker 以部署文件和注册文件的修改标识刷新配置。运行参数�
 
 local 以 Worker 账号直接运行，可以用于生产；Docker 内 Worker 的 local 即在该容器内执行。Linux 使用 /bin/sh，Windows 使用 cmd.exe；Python 技能直接 argv 调用 Worker Python 或技能 venv，避免 shell 参数转义。继承 PATH 和平台必需变量，其他环境变量显式转发。local 不声明网络/CPU/内存/PID 隔离，对应配置字段不适用。超时、取消、有界输出、用户数据锁和文件工具配额保留。Windows 锁使用 msvcrt，文件读写采用路径校验与原子替换，不声明 Linux 描述符竞态防护。后台任务仅 POSIX local 支持。详见 README 的配置和部署边界。
 
-## 公共工作区默认位置
+## 公共工作区默认位置与目录布局
 
 `workspace_root` 是所有执行后端共用的数据根，新部署默认 `data/workspaces`。默认 DTO、配置加载与修订检测统一调用 `default_workspace_root()`：显式路径优先；未配置且已有 `data/sandbox` 目录时沿用旧目录，否则采用新默认。即使两个目录并存，也不会自动放弃旧数据。选择过程不创建或移动目录；内部注册、验收、技能缓存与产物均跟随所选根。路径相对于进程工作目录解析。
+
+根目录按 `runtime/`（`skill_envs/`、`staging/`、`locks/`、`policies/`、`profiles.json`、`quota_projects.json`、`acceptance[-<档位>].json`）、`artifacts/` 与 `tenants/<tenant>/agents/<agent>/users/<user>/{home,data,skills,sessions/<session>/{workspace,outputs}}` 三层顶层目录组织。业务目录使用数据库持久化的稳定纯名称 `workspace_dir_name`（重名自动追加 `-2`/`-3`，改名不移动目录）；容器名与锁标识仍基于 UUID 哈希生成。`HostFileStore`、`SandboxManager` 与各后端均按需懒创建目录，Run 结束后调用 `cleanup_empty()` 自动回收空会话目录与空的 `sessions/` 目录。

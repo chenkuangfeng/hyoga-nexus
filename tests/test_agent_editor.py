@@ -396,7 +396,7 @@ def test_sandbox_editor_defaults_save_and_reload_through_real_api(api, database,
     assert created.status_code == 201, created.text
     name = created.json()['name']
     assert load_config().get(name).display_name == f'新增 {kind}'
-    assert (root / '_sandbox_profiles.json').is_file()
+    assert (root / 'runtime' / 'profiles.json').is_file()
     fresh = api.get(url).json()
     record = next(item for item in fresh['items'] if item['name'] == name)
     assert record['configuration'] == created.json()['configuration']
@@ -405,4 +405,4 @@ def test_sandbox_editor_defaults_save_and_reload_through_real_api(api, database,
     })
     assert changed.status_code == 200, changed.text
     assert load_config().get(name).display_name == '再次保存'
-    assert '再次保存' in (root / '_sandbox_profiles.json').read_text()
+    assert '再次保存' in (root / 'runtime' / 'profiles.json').read_text()

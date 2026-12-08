@@ -34,9 +34,9 @@ class SandboxSession:
 
     def __init__(self, files: FileStorePort, executor: CommandExecutorPort, *, default_timeout: float,
                  max_timeout: float, output_limit: int, skills_dir: Path | None = None, envs_dir: Path | None = None,
-                 data_dir: Path | None = None):
+                 data_dir: Path | None = None, home_dir: Path | None = None):
         self.files, self.executor, self.skills_dir = files, executor, skills_dir
-        self.envs_dir, self.data_dir = envs_dir, data_dir
+        self.envs_dir, self.data_dir, self.home_dir = envs_dir, data_dir, home_dir
         self.default_timeout, self.max_timeout, self.output_limit = default_timeout, max_timeout, output_limit
 
     async def list_files(self, path: str, *, limit: int) -> list[FileEntry]:
@@ -135,6 +135,29 @@ class SandboxSession:
         """(virtual path, host path, size) of the files under `/outputs`, for artifact registration."""
         collect = getattr(self.files, 'output_files', None)
         return collect() if collect else []
+
+    def cleanup_empty(self) -> None:
+        """Remove empty per-session directories (`outputs/`, `workspace/`, `<session>/`, and empty `sessions/`)."""
+        roots = getattr(self.files, 'roots', None)
+        if not isinstance(roots, dict):
+            return
+        workspace = roots.get('/workspace')
+        outputs = roots.get('/outputs')
+        candidates: list[Path] = []
+        if isinstance(outputs, Path):
+            candidates.append(outputs)
+        if isinstance(workspace, Path):
+            candidates.append(workspace)
+            session_dir = workspace.parent
+            candidates.append(session_dir)
+            if session_dir.parent.name == 'sessions':
+                candidates.append(session_dir.parent)
+        for directory in candidates:
+            try:
+                if directory.is_dir() and not directory.is_symlink():
+                    directory.rmdir()
+            except OSError:
+                pass
 
     # ------------------------------------------------------------------ background jobs
 

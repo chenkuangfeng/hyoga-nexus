@@ -18,10 +18,15 @@ from ..base import Base
 
 class UserRecord(Base):
     __tablename__ = "users"
-    __table_args__ = (Index("uq_users_email", "email", unique=True),)
+    __table_args__ = (
+        Index("uq_users_email", "email", unique=True),
+        Index("uq_users_workspace_dir_name", "workspace_dir_name", unique=True),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     display_name: Mapped[str | None] = mapped_column(String(160))
+    #: Stable filesystem directory name under ``.../users/`` (openspec 2026-12-08-workspace-agent-layout).
+    workspace_dir_name: Mapped[str | None] = mapped_column(String(120))
     # Login identifier of the email login (openspec 2026-11-03). Nullable until the email login lands.
     email: Mapped[str | None] = mapped_column(String(255))
     # Set for accounts created with an initial password; cleared when the owner changes it.

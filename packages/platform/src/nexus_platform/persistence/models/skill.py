@@ -23,20 +23,22 @@ class SkillRecord(Base):
 
     __tablename__ = "skills"
     __table_args__ = (
-        # Library skills (no owner) are unique per space; private skills are unique per owner within the space.
+        # Library skills (no owner) are unique per space; private skills are unique per (agent, owner) within the space.
         Index("uq_skills_library_name", "tenant_id", "name", unique=True,
               sqlite_where=text("owner_user_id IS NULL"), postgresql_where=text("owner_user_id IS NULL")),
-        Index("uq_skills_private_name", "tenant_id", "owner_user_id", "name", unique=True,
+        Index("uq_skills_private_name", "tenant_id", "agent_id", "owner_user_id", "name", unique=True,
               sqlite_where=text("owner_user_id IS NOT NULL"), postgresql_where=text("owner_user_id IS NOT NULL")),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     name: Mapped[str] = mapped_column(String(64), nullable=False)
-    #: ``builtin`` / ``admin`` / ``import`` / ``agent`` / ``user`` (openspec 2026-11-07-skill-evolution).
+    #: ``builtin`` / ``admin`` / ``import`` / ``agent`` / ``user`` / ``private`` (openspec 2026-11-07-skill-evolution).
     source: Mapped[str] = mapped_column(String(16), nullable=False, default="admin")
     current_version_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
-    #: Set for a private skill: only this user's Runs see it. Null for the space library and builtin skills.
+    #: Owning agent for a private skill (openspec 2026-12-08-workspace-agent-layout). Null for library/builtin skills.
+    agent_id: Mapped[UUID | None] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
+    #: Set for a private skill: only this user's Runs on ``agent_id`` see it. Null for the space library and builtin skills.
     owner_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     #: A private skill the owner deleted: hidden everywhere, restorable.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -130,6 +132,7 @@ class SkillDraftRecord(Base):
     __tablename__ = "skill_drafts"
 
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    agent_id: Mapped[UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
     owner_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     name: Mapped[str] = mapped_column(String(64), primary_key=True)
     skill_md: Mapped[str] = mapped_column(Text, nullable=False)

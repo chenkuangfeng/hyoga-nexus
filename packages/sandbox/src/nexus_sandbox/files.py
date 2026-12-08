@@ -49,8 +49,6 @@ class HostFileStore:
 
     def __init__(self, workspace: Path, outputs: Path, *, quota_bytes: int, mutation_lock: tuple[Path, str] | None = None):
         self.roots = {'/workspace': workspace, '/outputs': outputs}
-        for root in self.roots.values():
-            root.mkdir(parents=True, exist_ok=True)
         self.quota_bytes = quota_bytes
         self.mutation_lock = mutation_lock
         #: Bumped by every completed mutation, so a reader that cached content can tell it went stale.
@@ -61,6 +59,8 @@ class HostFileStore:
     def _used_bytes(self) -> int:
         total = 0
         for root in self.roots.values():
+            if not root.exists():
+                continue
             for directory, _, names in os.walk(root, followlinks=False):
                 for name in names:
                     try:
@@ -127,6 +127,9 @@ class HostFileStore:
     def _list(self, path: str, limit: int) -> list[FileEntry]:
         if path.rstrip('/') in ('', '/'):
             return [FileEntry(root, 'dir') for root in self.roots]
+        root, parts = paths.split(path)
+        if not parts and not self.roots[root].exists():
+            return []
         host = paths.resolve(path, self.roots, must_exist=True)
         if not host.is_dir():
             raise SandboxError('sandbox_not_a_directory')
@@ -210,6 +213,9 @@ class HostFileStore:
             pattern = re.compile(query if regex else re.escape(query))
         except re.error:
             raise SandboxError('sandbox_pattern_invalid') from None
+        root, parts = paths.split(path)
+        if not parts and not self.roots[root].exists():
+            return []
         start = paths.resolve(path, self.roots, must_exist=True)
         hits: list[SearchHit] = []
         visited = 0
@@ -240,6 +246,8 @@ class HostFileStore:
         """(virtual path, size) of every regular file under `/outputs`, for artifact registration."""
         found = []
         base = self.roots['/outputs']
+        if not base.exists():
+            return found
         for directory, _, names in os.walk(base, followlinks=False):
             for name in sorted(names):
                 host = Path(directory, name)
@@ -255,6 +263,8 @@ class HostFileStore:
         """
         found = []
         base = self.roots['/outputs']
+        if not base.exists():
+            return found
         for directory, _, names in os.walk(base, followlinks=False):
             for name in sorted(names):
                 host = Path(directory, name)

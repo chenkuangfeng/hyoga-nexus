@@ -38,3 +38,7 @@ class ExecutionContext:
     preparation_hits: tuple[str, ...] = ()
     #: Main-request policy set by the interactive submission entry point.
     public_progress: bool = False
+    #: Owning agent id for this Run (used for agent-scoped workspace isolation and private skills).
+    agent_id: UUID | None = None
+    #: Stable persisted workspace directory names: (tenant_dir, agent_dir, user_dir, session_dir).
+    workspace_dirs: tuple[str, str, str, str] | None = None

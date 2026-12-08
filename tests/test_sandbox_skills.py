@@ -92,6 +92,8 @@ def test_user_data_is_persistent_and_exposed_only_at_the_data_mount(tmp_path):
     first = manager.session('t1', 's1', user_id='u1')
     second = manager.session('t1', 's2', user_id='u1')
     assert first.data_dir == second.data_dir
+    assert not first.data_dir.exists()  # materialized lazily on first command, never eagerly
+    run(first.exec('true', cwd='/workspace', timeout_seconds=5))
     assert (first.data_dir / 'tmp').is_dir()
     env = first.skill_environment('/skills/hello@hash')
     assert env['NEXUS_DATA_DIR'] == str(first.data_dir.resolve())

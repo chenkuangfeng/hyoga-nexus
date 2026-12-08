@@ -75,7 +75,8 @@ def _check_name(db: Session, tenant_id: UUID, name: str) -> None:
 
 # ---------------------------------------------------------------------------------------------------- members
 
-def submit(db: Session, principal: Principal, tenant_id: UUID, from_private: str) -> dict[str, Any]:
+def submit(db: Session, principal: Principal, tenant_id: UUID, from_private: str, *,
+           agent_id: UUID | None = None) -> dict[str, Any]:
     """File a submission from one of the caller's private skills (its current version).
 
     Refused at once when the scan finds something dangerous. A submission that passes goes to the queue; an older
@@ -84,9 +85,9 @@ def submit(db: Session, principal: Principal, tenant_id: UUID, from_private: str
     with db.begin():
         user, _ = context(db, principal, tenant_id)
         require_api_permission(db, tenant_id, user.id, SUBMIT_PERMISSION)
-        skill = private.private_skill(db, tenant_id, user.id, from_private)
+        skill = private.resolve_private_skill(db, tenant_id, user.id, from_private, agent_id=agent_id)
         version = db.get(SkillVersionRecord, skill.current_version_id) if skill and skill.current_version_id else None
-        if skill is None or skill.archived_at is not None or version is None or version.build_state != 'ready':
+        if skill.archived_at is not None or version is None or version.build_state != 'ready':
             raise NotFound('skill_not_found')
         data = service.version_bundle(db, version)
         text_md, text, binary = _contents(data)
@@ -271,16 +272,16 @@ def reject(db: Session, principal: Principal, tenant_id: UUID, submission_id: UU
 
 
 def share(db: Session, principal: Principal, tenant_id: UUID, from_private: str,
-          profile: str | None = None) -> dict[str, Any]:
+          profile: str | None = None, *, agent_id: UUID | None = None) -> dict[str, Any]:
     """An administrator puts one of their own private skills straight into the library (source ``admin``).
 
     The private skill stays as it is; the library skill is an independent copy.
     """
     with db.begin():
         admin_id = _admin(db, principal, tenant_id)
-        skill = private.private_skill(db, tenant_id, admin_id, from_private)
+        skill = private.resolve_private_skill(db, tenant_id, admin_id, from_private, agent_id=agent_id)
         version = db.get(SkillVersionRecord, skill.current_version_id) if skill and skill.current_version_id else None
-        if skill is None or skill.archived_at is not None or version is None or version.build_state != 'ready':
+        if skill.archived_at is not None or version is None or version.build_state != 'ready':
             raise NotFound('skill_not_found')
         skill_md, text, binary = _contents(service.version_bundle(db, version))
         origin = {'kind': 'private_share', 'from_private': from_private}

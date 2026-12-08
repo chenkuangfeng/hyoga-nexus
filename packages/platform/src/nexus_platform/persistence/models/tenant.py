@@ -12,10 +12,13 @@ class TenantRecord(Base):
     __table_args__ = (
         CheckConstraint("status IN ('active', 'archived')", name="ck_tenants_status"),
         CheckConstraint("kind IN ('enterprise', 'system')", name="ck_tenants_kind"),
+        Index("uq_tenants_workspace_dir_name", "workspace_dir_name", unique=True),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
+    #: Stable filesystem directory name under ``<workspace_root>/tenants/`` (openspec 2026-12-08-workspace-agent-layout).
+    workspace_dir_name: Mapped[str | None] = mapped_column(String(120))
     # Every tenant is an enterprise (openspec 2026-11-11-enterprise-saas): a one-member enterprise is an ordinary
     # enterprise. ``system`` is the reserved tenant that owns builtin skills and tools.
     kind: Mapped[str] = mapped_column(String(16), nullable=False, default="enterprise", server_default="enterprise")

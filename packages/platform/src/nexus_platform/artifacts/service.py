@@ -28,7 +28,7 @@ from nexus_platform.orgs.access import is_space_manager
 from nexus_platform.persistence.models import ArtifactRecord, SessionRecord
 from nexus_platform.runs.events import append_event
 
-ARTIFACT_DIR = '_artifacts'
+ARTIFACT_DIR = 'artifacts'
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_FILES_PER_RUN = 50
 MAX_RUN_BYTES = 200 * 1024 * 1024
@@ -40,7 +40,7 @@ _MIME = {'.md': 'text/markdown', '.csv': 'text/csv', '.json': 'application/json'
 
 
 def artifacts_root() -> Path:
-    """`<[sandbox].workspace_root>/_artifacts`. The sandbox section is read even when the sandbox is switched off, so
+    """`<[sandbox].workspace_root>/artifacts`. The sandbox section is read even when the sandbox is switched off, so
     artifacts made earlier stay downloadable. Raises DeploymentConfigError when the section is invalid."""
     from nexus_sandbox.settings import load_config
     return Path(load_config().workspace_root).resolve() / ARTIFACT_DIR

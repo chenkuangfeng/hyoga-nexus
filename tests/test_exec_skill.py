@@ -389,7 +389,7 @@ def test_a_script_uses_the_dependencies_built_at_install_time(database, gate, mo
     done = asyncio.run(store.exec_skill('greeter', 'scripts/use.py', [], None, 0, session))
     assert done.refused == '' and done.result.exit_code == 0, done
     value, executable = done.result.stdout.split()
-    assert value == '42' and '/_skill_envs/local/' in executable  # the environment's interpreter, not the host's
+    assert value == '42' and '/runtime/skill_envs/local/' in executable  # the environment's interpreter, not the host's
     # Another profile without a built copy is refused with a hint rather than failing at import time.
     other = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id))
     other.envs_dir = tmp_path / 'nowhere'

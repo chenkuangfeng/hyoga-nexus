@@ -17,7 +17,7 @@ _WINDOWS = os.name == 'nt'
 
 
 def open_lock(root: Path, name: str):
-    directory = root / '_execution_locks'
+    directory = root / 'runtime' / 'locks'
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     if (directory / name).is_symlink():
         raise OSError('Execution lock must not be a symbolic link')
@@ -56,7 +56,7 @@ async def hold(root: Path, name: str):
         yield
     finally:
         try:
-            target = root / '_execution_locks' / name if _WINDOWS else stream.fileno()
+            target = root / 'runtime' / 'locks' / name if _WINDOWS else stream.fileno()
             os.utime(target, None)
         finally:
             stream.close()

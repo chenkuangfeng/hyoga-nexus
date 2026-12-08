@@ -27,14 +27,14 @@ def storage(tmp_path, monkeypatch):
     root.mkdir()
     config = replace(settings.load_config(), workspace_root=str(root))
     monkeypatch.setattr(settings, 'load_config', lambda: config)
-    monkeypatch.setattr(service, 'artifacts_root', lambda: root / '_artifacts')
+    monkeypatch.setattr(service, 'artifacts_root', lambda: root / 'artifacts')
     return root
 
 
 def artifact(db, root, tenant, session, run, *, deleted=False):
     aid = new_id()
     key = f'{tenant.id}/{aid}'
-    path = root / '_artifacts' / key
+    path = root / 'artifacts' / key
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('private output')
     db.add(ArtifactRecord(id=aid, tenant_id=tenant.id, session_id=session.id, run_id=run.id,
@@ -55,10 +55,17 @@ def test_deletes_all_artifact_versions_and_workspace(database, storage):
             content='private correction', idempotency_key='correction', created_at=utc_now()))
         db.add(ActionApprovalRecord(id=new_id(), run_id=run.id, tool_call_id='call', tool_name='exec',
             arguments='{}', binding_hash='a', status='pending', created_at=utc_now()))
-    work = storage / str(tenant.id) / str(session.id)
+    with database() as db, db.begin():
+        from nexus_platform.persistence.models import AgentVersionRecord
+        from nexus_platform.workspace_names import resolve_workspace_dirs
+        agent_id = db.get(AgentVersionRecord, session.agent_version_id).agent_id
+        dirs = resolve_workspace_dirs(db, tenant_id=tenant.id, agent_id=agent_id,
+                                      user_id=run.principal_id, session_id=session.id)
+    user_root = storage / 'tenants' / dirs.tenant / 'agents' / dirs.agent / 'users' / dirs.user
+    work = user_root / 'sessions' / dirs.session
     (work / 'outputs').mkdir(parents=True)
     (work / 'outputs/report.md').write_text('original output')
-    shared = storage / str(tenant.id) / 'users' / str(run.principal_id) / 'data'
+    shared = user_root / 'data'
     shared.mkdir(parents=True)
     (shared / 'keep.txt').write_text('shared')
     with database() as db:
@@ -166,7 +173,7 @@ def test_deleting_session_rejects_late_artifact_registration(database, storage):
     with database() as db:
         assert register_run_outputs(db, tenant_id=tenant.id, session_id=session.id, run_id=run.id,
             owner_user_id=run.principal_id, files=[('/outputs/late.md', output, 4)])['registered'] == []
-    assert not (storage / '_artifacts').exists()
+    assert not (storage / 'artifacts').exists()
 
 
 def test_api_returns_pending_until_execution_stops(database, storage):
@@ -235,8 +242,8 @@ def test_cleanup_lock_and_symlink_boundary_are_safe(database, storage):
     outside.mkdir()
     secret = outside / 'keep.txt'
     secret.write_text('not an artifact')
-    (storage / '_artifacts').mkdir()
-    (storage / '_artifacts' / str(tenant.id)).symlink_to(outside, target_is_directory=True)
+    (storage / 'artifacts').mkdir()
+    (storage / 'artifacts' / str(tenant.id)).symlink_to(outside, target_is_directory=True)
     with database() as db, db.begin():
         db.add(ArtifactRecord(id=new_id(), tenant_id=tenant.id, session_id=session.id, run_id=run.id,
             owner_user_id=run.principal_id, name='keep.txt', path='/outputs/keep.txt', size=15,

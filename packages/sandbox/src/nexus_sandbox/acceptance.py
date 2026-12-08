@@ -55,11 +55,11 @@ def fingerprint(settings: SandboxSettings) -> str:
 
 
 def report_path(settings: SandboxSettings) -> Path:
-    """Where the report of this profile is stored: `acceptance.json` for the legacy `default` profile (so reports
-    made before profiles still count), `acceptance-<profile>.json` for the others."""
+    """Where the report of this profile is stored under ``<workspace_root>/runtime/``."""
+    base = settings.root / 'runtime'
     if settings.profile == 'default':
-        return settings.root / REPORT_FILE
-    return settings.root / f'acceptance-{settings.profile}.json'
+        return base / REPORT_FILE
+    return base / f'acceptance-{settings.profile}.json'
 
 
 class ReportStore(Protocol):
@@ -81,8 +81,9 @@ class FileReportStore:
         return report if isinstance(report, dict) else None
 
     def save(self, settings: SandboxSettings, report: dict) -> None:
-        settings.root.mkdir(parents=True, exist_ok=True)
-        report_path(settings).write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
+        target = report_path(settings)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
 
 
 def valid(settings: SandboxSettings, report: dict | None) -> bool:

@@ -190,7 +190,8 @@ def test_the_worker_registers_outputs_and_never_raises(run_of, monkeypatch):
 def test_the_host_file_store_lists_regular_output_files_only(tmp_path):
     from nexus_sandbox.files import HostFileStore
     store = HostFileStore(tmp_path / 'workspace', tmp_path / 'outputs', quota_bytes=10 ** 6)
-    (tmp_path / 'outputs' / 'sub').mkdir()
+    (tmp_path / 'outputs' / 'sub').mkdir(parents=True)
+    (tmp_path / 'workspace').mkdir(parents=True)
     (tmp_path / 'outputs' / 'sub' / 'a.txt').write_text('aa', encoding='utf-8')
     (tmp_path / 'outputs' / 'link.txt').symlink_to(tmp_path / 'outputs' / 'sub' / 'a.txt')
     (tmp_path / 'workspace' / 'scratch.txt').write_text('not an output', encoding='utf-8')
