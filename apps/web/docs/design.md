@@ -299,8 +299,8 @@ useEditorPresentation 在 core 提供管理端注入的 modal/route/drawer 偏�
 | ModelsPage | views/settings/ModelSettings.vue | 同行标题操作、类型标签、搜索与紧凑卡片。卡片可编辑、复制和删除，连接测试位于编辑抽屉。 |
 | ModelEditorDialog | components/ModelEditorDialog.vue、components/settings/SettingDrawer.vue | 以模型为单位编辑接入，复用企业模型版本、加密凭据和草稿测试契约。 |
 | ModelDebugDrawer | components/ModelDebugDrawer.vue | 使用已保存版本执行文本、图像或音频调试。 |
-| SkillsPage | views/settings/SkillSettings.vue | 保留技能卡片、版本和安装入口；采用 Nexus 版本扫描/安装及企业投稿审核，不提供员工私有技能管理 |
-| NexusToolboxMcp | views/settings/McpSettings.vue | 保留服务卡片、搜索及编辑入口；现有逐工具授权、风险、审批与发现规则保持不变 |
+| SkillsPage | ToolCatalogPage.vue、views/settings/SkillSettings.vue | 采用与工具管理一致的分组标题、开关与卡片网格样式，按「系统技能 / 我的技能 / 待审核技能」三组展示；保留内置技能批量/单项启停、安装、版本扫描/导出、个人私有技能管理与抽屉内纯文本投稿审核 |
+| NexusToolboxMcp | ToolCatalogPage.vue、views/settings/McpSettings.vue | 采用与工具管理一致的分组标题、整组/单项开关与卡片网格样式，保留搜索、新增、编辑、删除、发现及逐工具授权、风险与审批规则 |
 | EndpointsPage | views/integrations/McpServerIntegrationSettings.vue、components/css/channel-panel-list.less | 保留发布卡片及操作菜单；签发、轮换、撤销及一次性令牌使用 Nexus 契约 |
 | GraphStoresPage | components/css/provider-card.less、views/knowledge/settings/GraphSettings.vue | 原版图谱设置属于单知识库，没有企业图存储登记页；企业页沿用提供方卡片和配置容器，不伪造图抽取功能 |
 | SpaceMemorySettings | views/settings/MemoryWorkspaceSettings.vue | 使用既有空间记忆契约、企业模型目录与显式保存；身份变化丢弃旧请求，无定时延迟写入 |
@@ -323,7 +323,7 @@ useEditorPresentation 在 core 提供管理端注入的 modal/route/drawer 偏�
 
 ### 工具中文展示与分组联动
 
-企业工具目录与共享智能体编辑器复用 `core/src/utils/toolPresentation.ts`，用当前语言的工具名称和简短说明展示内置工具，内部工具标识及模型 schema 不变。按 WeKnora `views/agent/AgentEditorModal.vue` 的分组标题、工具卡片和风险标签组织，每组总开关位于子项列表上方，子项改用具备名称、状态和键盘操作的 TDesign Switch，部分开启显示数量与标签。智能体组开关批量更新组配置和可绑定工具；单个子项开启可启用组，最后一个关闭可关闭组。基础组执行门控保留，总开关只批量调整绑定。企业工具维护使用原有空间停用/恢复接口，批量停用前确认；失败刷新服务端状态，作用域切换停止后续请求。
+企业工具目录与共享智能体编辑器复用 `core/src/utils/toolPresentation.ts`，用当前语言的工具名称和简短说明展示内置工具，内部工具标识及模型 schema 不变。按 WeKnora `views/agent/AgentEditorModal.vue` 的分组标题、工具卡片和风险标签组织，每组总开关位于子项列表上方，子项改用具备名称、状态和键盘操作的 TDesign Switch，部分开启显示数量与标签。智能体组开关批量更新组配置和可绑定工具；单个子项开启可启用组，最后一个关闭可关闭组。基础组执行门控保留，总开关只批量调整绑定。企业工具维护使用原有空间停用/恢复接口，批量停用前确认；失败刷新服务端状态，作用域切换停止后续请求。智能体编辑器的技能分配界面对齐工具分配格式，按分组总开关、两列技能卡片（独立开关与标签）及底部已分配技能预览呈现，切换技能同步补齐当前空间已启用的所需工具并保留不可见历史绑定。
 
 工具箱的工具管理与 MCP 服务注册页不展示页首说明，工具管理不提供手动刷新按钮。MCP 注册隐藏说明提示并保留搜索、新增、发现及管理操作；权限提示和操作错误继续展示。共享 MCP 目录的其他入口沿用原有说明展示。
 

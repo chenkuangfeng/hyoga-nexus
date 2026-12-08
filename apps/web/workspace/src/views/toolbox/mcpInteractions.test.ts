@@ -38,11 +38,20 @@ const tool = (over: Partial<McpServiceTool> = {}): McpServiceTool => ({
 })
 
 /** Mount the toolbox MCP panel with the given API mock; `perms` selects the `tools:manage` grant. */
-function panel(t: TestContext, api: Record<string, unknown>, perms: string[] = ['tools:manage']) {
+function panel(t: TestContext, api: Record<string, unknown>, perms: string[] = ['tools:manage'], dialogs?: Array<{ onConfirm: () => void; hide: () => void }>) {
   const f = fixture(t)
   const { vm } = f.component(new URL('../../../../core/src/components/mcp-admin/NexusToolboxMcp.vue', import.meta.url), {
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key, te: () => false }) },
-    'tdesign-vue-next': { MessagePlugin: { success() {}, error() {} } },
+    'tdesign-vue-next': {
+      MessagePlugin: { success() {}, error() {} },
+      DialogPlugin: {
+        confirm(options: Record<string, unknown>) {
+          const dialog = { ...options, hide() {} } as { onConfirm: () => void; hide: () => void }
+          dialogs?.push(dialog)
+          return dialog
+        },
+      },
+    },
     '@nexus-web/core/api/nexus-mcp': api,
     '@nexus-web/core/api/nexus-agents': { getMyApiPermissions: async () => perms },
     './toolboxMcp': { enabledToolNames, serviceTarget },
@@ -171,4 +180,28 @@ test('editing an existing service carries the stored OAuth client secret', async
   await vue.nextTick()
   await vm.save()
   assert.equal(updated.config.oauth.client_secret, 'stored-secret')
+})
+
+test('MCP group switch confirms before batch disabling and restores all services', async t => {
+  const dialogs: Array<{ onConfirm: () => void; hide: () => void }> = []
+  const state = new Map<string, boolean>([['s1', true], ['s2', true]])
+  const rows = () => [service({ id: 's1', name: 'A', enabled: state.get('s1') }), service({ id: 's2', name: 'B', enabled: state.get('s2') })]
+  const vm = panel(t, {
+    listMcpServices: async () => rows(),
+    updateMcpService: async (_tid: string, sid: string, body: { enabled: boolean }) => {
+      state.set(sid, body.enabled)
+      return rows().find(item => item.id === sid)
+    },
+  }, ['tools:manage'], dialogs)
+  await flush()
+  assert.equal(vm.enabledCount, 2)
+  vm.toggleGroup(false)
+  assert.equal(dialogs.length, 1)
+  assert.equal(vm.enabledCount, 2)
+  dialogs[0].onConfirm()
+  await flush()
+  assert.equal(vm.enabledCount, 0)
+  vm.toggleGroup(true)
+  await flush()
+  assert.equal(vm.enabledCount, 2)
 })

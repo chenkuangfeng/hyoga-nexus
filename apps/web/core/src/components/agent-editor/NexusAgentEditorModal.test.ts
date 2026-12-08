@@ -8,8 +8,8 @@ import * as models from '../../utils/nexusModelCards'
 import * as reasoning from '../../utils/reasoningEffort'
 import * as skills from './mySkills'
 import * as presentation from '../../utils/toolPresentation'
-import type { AgentToolEntry, AgentToolGroupInfo } from '../../api/nexus-agents'
-function setup(t: Parameters<typeof fixture>[0], options: {personal?:boolean; deferred?:boolean; tools?:AgentToolEntry[]; groupInfo?:AgentToolGroupInfo[]} = {}) {
+import type { AgentToolEntry, AgentToolGroupInfo, TenantSkill } from '../../api/nexus-agents'
+function setup(t: Parameters<typeof fixture>[0], options: {personal?:boolean; deferred?:boolean; tools?:AgentToolEntry[]; groupInfo?:AgentToolGroupInfo[]; skills?:TenantSkill[]} = {}) {
  const f=fixture(t), calls:string[]=[], messages:string[]=[]
  const catalog={tools:options.tools||[],groups:['base','sandbox'],group_info:options.groupInfo||[],default_tools:[],can_enable_tools:true}
  let failPublish=true, finish:(value:unknown)=>void=()=>{}
@@ -25,7 +25,7 @@ function setup(t: Parameters<typeof fixture>[0], options: {personal?:boolean; de
   '@nexus-web/core/utils/clipboard':{copyWithToast:()=>{}},'@nexus-web/core/utils/reasoningEffort':reasoning,
   '@nexus-web/core/utils/toolPresentation':presentation,'@nexus-web/core/utils/nexusModelCards':models,'./nexusAgentForm':form,'./nexusToolGroups':groups,'./mySkills':skills,
   '@nexus-web/core/api/nexus-models':{getModelSettings:async()=>settings},
-  '@nexus-web/core/api/nexus-agents':{getAgentToolCatalog:async()=>catalog,getNativeDefaults:async()=>null,listTenantSkills:async()=>[],createNexusAgent:()=>write('personal-create'),updateNexusAgent:()=>write('personal-update'),publishNexusAgent:async(tenant:string)=>{calls.push('publish:'+tenant);if(failPublish)throw new Error('publish failed')}},
+  '@nexus-web/core/api/nexus-agents':{getAgentToolCatalog:async()=>catalog,getNativeDefaults:async()=>null,listTenantSkills:async()=>options.skills||[],createNexusAgent:()=>write('personal-create'),updateNexusAgent:()=>write('personal-update'),publishNexusAgent:async(tenant:string)=>{calls.push('publish:'+tenant);if(failPublish)throw new Error('publish failed')}},
   '@nexus-web/core/api/enterprise-agents':{publishEnterpriseAgent:async(tenant:string)=>{calls.push('publish:'+tenant);if(failPublish)throw new Error('publish failed')},createEnterpriseAgent:()=>write('enterprise-create'),updateEnterpriseAgent:()=>write('enterprise-update'),listAgentKnowledgeChoices:async()=>[]},
  }
  const mounted=f.component(new URL('./NexusAgentEditorModal.vue',import.meta.url),deps,{visible:true,tenantId:'t',agentId:null,...(options.personal?{}:{creationScope:'enterprise'})})
@@ -96,4 +96,22 @@ test('基础组批量选择不修改始终开启的执行门控',async t=>{
  s.vm.onGroupSwitch('base',true);assert.equal(s.vm.form.allowed_tools[0],'todo')
  s.vm.onGroupSwitch('base',false);assert.equal(s.vm.form.allowed_tools.length,0)
  assert.equal(groups.groupEnabled(base,s.vm.form.tool_groups_enabled),true)
+})
+
+function skillEntry(name:string, scope:'builtin'|'space'='builtin', over:Partial<TenantSkill>={}):TenantSkill {
+ return {name,source:scope,scope,source_tenant_id:scope==='builtin'?'sys':'t',version:1,version_id:`v-${name}`,
+  tools:['load_skill'],execution:'sandbox',model_invocable:true,description:`Skill ${name}`,disabled:false,...over}
+}
+test('技能分组总开关与子项开关同步绑定并自动补齐所需工具，保留其他分组与历史绑定',async t=>{
+ const listed=[skillEntry('s-builtin-1','builtin'),skillEntry('s-builtin-2','builtin',{disabled:true}),skillEntry('s-space-1','space')]
+ const s=setup(t,{personal:true,tools:[tool('load_skill','base')],skills:listed});await flush()
+ s.vm.form.skills=[{name:'legacy-hidden',version_id:'v-old',source_tenant_id:'t'}]
+ s.vm.onSkillGroupSwitch('builtin',true)
+ assert.deepEqual(Array.from(s.vm.form.skills,(item:{name:string})=>item.name),['s-builtin-1','legacy-hidden'])
+ assert.ok(s.vm.form.allowed_tools.includes('load_skill'))
+ assert.equal(s.vm.skillGroups.find((g:{key:string})=>g.key==='builtin').partial,true)
+ s.vm.onSkillSwitch(listed[2],true)
+ assert.deepEqual(Array.from(s.vm.form.skills,(item:{name:string})=>item.name),['s-builtin-1','s-space-1','legacy-hidden'])
+ s.vm.onSkillGroupSwitch('builtin',false)
+ assert.deepEqual(Array.from(s.vm.form.skills,(item:{name:string})=>item.name),['s-space-1','legacy-hidden'])
 })

@@ -303,67 +303,112 @@
           </template>
         </t-alert>
         <t-loading :loading="skillsLoading" size="small">
-          <t-checkbox-group :value="form.skills.map(skill => skill.name)" class="skill-groups" @change="onSkillsChange">
-            <section v-for="group in skillGroups" v-show="group.items.length" :key="group.key" class="skill-group">
-              <header class="tool-group-header">
-                <span class="tool-group-bar" />
-                <span class="tool-group-title">{{ group.label }}</span>
-                <span class="tool-group-count">{{ group.items.length }}</span>
-              </header>
-              <div class="skill-list">
-                <div v-for="skill in group.items" :key="skill.name"
-                  :class="['skill-row', { 'skill-row--off': skill.disabled }]">
-                  <t-checkbox :value="skill.name" :disabled="!skillSelectable(skill)">
-                    <span class="skill-name">{{ skill.name }}</span>
-                    <span v-if="skill.version" class="skill-tag skill-tag--muted">
-                      {{ $t('nexusAgent.skillBinding.version', { version: skill.version }) }}
-                    </span>
-                    <span v-if="skill.scope === 'builtin'" class="skill-tag skill-tag--muted">{{ $t('nexusAgent.builtin') }}</span>
-                    <span v-if="skill.disabled" class="skill-tag">{{ $t('nexusAgent.disabledHere') }}</span>
-                    <span v-if="skillIsOutdated(skill)" class="skill-tag">{{ $t('nexusAgent.skillBinding.newVersion') }}</span>
-                    <span v-if="!skill.model_invocable" class="skill-tag skill-tag--muted">
-                      {{ $t('nexusAgent.skillBinding.hiddenFromModel') }}
-                    </span>
-                    <span v-if="skill.execution === 'local'" class="skill-tag skill-tag--muted">
-                      {{ $t('nexusAgent.skillBinding.runsOnHost') }}
-                    </span>
-                  </t-checkbox>
-                  <p v-if="skill.description" class="skill-desc">{{ skill.description }}</p>
-                  <p v-if="usageOf(skill)" class="skill-note">{{ usageOf(skill) }}</p>
-                  <p v-if="skill.run" :class="['skill-note', { 'skill-note--warn': !skill.run.ok }]">
-                    <t-icon :name="skill.run.ok ? 'check-circle' : 'error-circle'" />
-                    {{ skill.run.ok ? $t('nexusAgent.skillBinding.runOk')
-                      : $t('nexusAgent.skillBinding.runBlocked', { reason: sandboxReasonLabel(skill.run.reason) }) }}
-                  </p>
-                  <p v-if="skill.disabled && !boundSkill(skill.name)" class="skill-note">
-                    {{ $t('nexusAgent.skillBinding.notOffered') }}
-                  </p>
-                  <p v-if="boundSkill(skill.name) && skillMissingTools(skill).length" class="skill-note skill-note--warn">
-                    <t-icon name="error-circle" />
-                    {{ $t('nexusAgent.skillBinding.missingTools', { tools: skillMissingTools(skill).map(toolLabel).join('、') }) }}
-                  </p>
-                  <div v-if="skillIsOutdated(skill) || (skill.scope === 'builtin' && canManageSpace)" class="skill-actions">
-                    <t-link v-if="skillIsOutdated(skill)" theme="primary" size="small" @click="updateSkill(skill)">
-                      {{ $t('nexusAgent.skillBinding.update') }}
-                    </t-link>
-                    <template v-if="skill.scope === 'builtin' && canManageSpace">
-                      <t-link v-if="skill.disabled" theme="primary" size="small" :disabled="switching === `skill:${skill.name}`"
-                        @click="switchBuiltin('skill', skill.name, false)">{{ $t('nexusAgent.restore') }}</t-link>
-                      <t-popconfirm v-else :content="$t('nexusAgent.disableHint')"
-                        @confirm="switchBuiltin('skill', skill.name, true)">
-                        <t-link theme="default" size="small" :disabled="switching === `skill:${skill.name}`">
-                          {{ $t('nexusAgent.disableHere') }}
-                        </t-link>
-                      </t-popconfirm>
-                    </template>
-                  </div>
+          <div class="settings-group">
+            <div class="setting-row setting-row-vertical">
+              <div class="setting-control setting-control-full">
+                <div v-if="skills.length" class="tool-groups">
+                  <section v-for="group in skillGroups" v-show="group.items.length" :key="group.key"
+                    :class="['tool-group', `tool-group--skill-${group.key}`]">
+                    <header class="tool-group-header">
+                      <span class="tool-group-bar" />
+                      <span class="tool-group-title">{{ group.label }}</span>
+                      <span class="tool-group-count">{{ $t('toolUi.selected', { selected: group.selectedCount, count: group.items.length }) }}</span>
+                      <t-tag v-if="group.partial" size="small" theme="warning">{{ $t('toolUi.partial') }}</t-tag>
+                      <t-switch :value="group.selectedCount > 0" :disabled="saving || !group.toggleableCount"
+                        role="switch" :aria-checked="group.selectedCount > 0" :tabindex="saving || !group.toggleableCount ? -1 : 0"
+                        :aria-label="`${group.label} · ${$t('toolUi.master')}`" class="tool-master-switch"
+                        @keydown.space.prevent="onSkillGroupSwitch(group.key, group.selectedCount === 0)"
+                        @keydown.enter.prevent="onSkillGroupSwitch(group.key, group.selectedCount === 0)"
+                        @change="(value: boolean) => onSkillGroupSwitch(group.key, value)" />
+                    </header>
+                    <div class="tool-grid">
+                      <article v-for="skill in group.items" :key="skill.name"
+                        :class="['tool-card', { 'tool-card--disabled': !skillSelectable(skill), 't-is-checked': skillSelected(skill) }]">
+                        <div class="tool-card-body">
+                          <div class="tool-card-head">
+                            <span class="tool-card-name" :title="skill.name">{{ skill.name }}</span>
+                            <t-switch :value="skillSelected(skill)" :disabled="saving || !skillSelectable(skill)"
+                              role="switch" :aria-checked="skillSelected(skill)" :tabindex="saving || !skillSelectable(skill) ? -1 : 0"
+                              :aria-label="skill.name"
+                              @keydown.space.prevent="onSkillSwitch(skill, !skillSelected(skill))"
+                              @keydown.enter.prevent="onSkillSwitch(skill, !skillSelected(skill))"
+                              @change="(value: boolean) => onSkillSwitch(skill, value)" />
+                            <span v-if="skill.version" class="tool-card-badge tool-card-badge--muted">
+                              {{ $t('nexusAgent.skillBinding.version', { version: skill.version }) }}
+                            </span>
+                            <span v-if="skill.scope === 'builtin'" class="tool-card-badge tool-card-badge--muted">
+                              {{ $t('nexusAgent.builtin') }}
+                            </span>
+                            <span v-if="skill.disabled" class="tool-card-badge">{{ $t('nexusAgent.disabledHere') }}</span>
+                            <span v-if="skillIsOutdated(skill)" class="tool-card-badge">{{ $t('nexusAgent.skillBinding.newVersion') }}</span>
+                            <span v-if="!skill.model_invocable" class="tool-card-badge tool-card-badge--muted">
+                              {{ $t('nexusAgent.skillBinding.hiddenFromModel') }}
+                            </span>
+                            <span v-if="skill.execution === 'local'" class="tool-card-badge tool-card-badge--muted">
+                              {{ $t('nexusAgent.skillBinding.runsOnHost') }}
+                            </span>
+                          </div>
+                          <span v-if="skill.description" class="tool-card-desc">{{ skill.description }}</span>
+                          <span v-if="usageOf(skill)" class="skill-card-meta">{{ usageOf(skill) }}</span>
+                          <span v-if="skill.run" :class="['skill-card-meta', { 'tool-card-hint': !skill.run.ok }]">
+                            <t-icon :name="skill.run.ok ? 'check-circle' : 'error-circle'" />
+                            {{ skill.run.ok ? $t('nexusAgent.skillBinding.runOk')
+                              : $t('nexusAgent.skillBinding.runBlocked', { reason: sandboxReasonLabel(skill.run.reason) }) }}
+                          </span>
+                          <span v-if="skill.disabled && !boundSkill(skill.name)" class="tool-card-hint">
+                            {{ $t('nexusAgent.skillBinding.notOffered') }}
+                          </span>
+                          <span v-if="boundSkill(skill.name) && skillMissingTools(skill).length" class="tool-card-hint">
+                            <t-icon name="error-circle" />
+                            {{ $t('nexusAgent.skillBinding.missingTools', { tools: skillMissingTools(skill).map(toolLabel).join('、') }) }}
+                          </span>
+                          <div v-if="skillIsOutdated(skill) || (skill.scope === 'builtin' && canManageSpace)" class="skill-card-actions">
+                            <t-link v-if="skillIsOutdated(skill)" theme="primary" size="small" @click="updateSkill(skill)">
+                              {{ $t('nexusAgent.skillBinding.update') }}
+                            </t-link>
+                            <template v-if="skill.scope === 'builtin' && canManageSpace">
+                              <t-link v-if="skill.disabled" theme="primary" size="small" :disabled="switching === `skill:${skill.name}`"
+                                @click="switchBuiltin('skill', skill.name, false)">{{ $t('nexusAgent.restore') }}</t-link>
+                              <t-popconfirm v-else :content="$t('nexusAgent.disableHint')"
+                                @confirm="switchBuiltin('skill', skill.name, true)">
+                                <t-link theme="default" size="small" :disabled="switching === `skill:${skill.name}`">
+                                  {{ $t('nexusAgent.disableHere') }}
+                                </t-link>
+                              </t-popconfirm>
+                            </template>
+                          </div>
+                        </div>
+                      </article>
+                    </div>
+                  </section>
+                </div>
+                <div v-if="!skillsLoading && !skillsError && !skills.length" class="skill-empty">
+                  <p>{{ $t('nexusAgent.skillBinding.empty') }}</p>
+                  <p class="skill-empty-hint">{{ $t('nexusAgent.skillBinding.emptyHint') }}</p>
                 </div>
               </div>
-            </section>
-          </t-checkbox-group>
-          <div v-if="!skillsLoading && !skillsError && !skills.length" class="skill-empty">
-            <p>{{ $t('nexusAgent.skillBinding.empty') }}</p>
-            <p class="skill-empty-hint">{{ $t('nexusAgent.skillBinding.emptyHint') }}</p>
+            </div>
+
+            <div class="setting-row setting-row-vertical">
+              <div class="setting-info">
+                <label>{{ $t('skillCatalog.effectiveLabel') }}</label>
+                <p class="desc">{{ $t('skillCatalog.effectiveDesc') }}</p>
+              </div>
+              <div class="setting-control setting-control-full">
+                <div class="effective-tools">
+                  <div v-if="form.skills.length === 0" class="effective-tools-empty">
+                    {{ $t('skillCatalog.effectiveEmpty') }}
+                  </div>
+                  <template v-else>
+                    <span v-for="bound in form.skills" :key="bound.name"
+                      :class="['effective-chip', { 'effective-chip--inactive': boundSkillDisabled(bound.name) }]">
+                      <span class="effective-chip-label">{{ bound.name }}</span>
+                      <span v-if="boundSkillDisabled(bound.name)" class="effective-chip-reason">{{ $t('nexusAgent.disabledHere') }}</span>
+                    </span>
+                  </template>
+                </div>
+              </div>
+            </div>
           </div>
         </t-loading>
       </div>
@@ -687,20 +732,55 @@ const canManageSpace = computed(() => !!catalog.value?.can_enable_tools)
 const offeredTools = computed(() => new Set((catalog.value?.tools || []).filter(tool => tool.enabled_in_tenant).map(tool => tool.name)))
 const builtinSkills = computed(() => skills.value.filter(skill => skill.scope === 'builtin'))
 const spaceSkills = computed(() => skills.value.filter(skill => skill.scope !== 'builtin'))
+const boundSkill = (name: string) => form.skills.find(skill => skill.name === name)
+const skillSelected = (skill: TenantSkill) => Boolean(boundSkill(skill.name))
+const boundSkillDisabled = (name: string) => Boolean(skills.value.find(skill => skill.name === name)?.disabled)
+const skillSelectable = (skill: TenantSkill) => !!skill.version_id && (!skill.disabled || !!boundSkill(skill.name))
 const skillGroups = computed(() => [
   { key: 'builtin', label: t('nexusAgent.skillBinding.builtinGroup'), items: builtinSkills.value },
   { key: 'space', label: t('nexusAgent.skillBinding.spaceGroup'), items: spaceSkills.value },
-])
-const boundSkill = (name: string) => form.skills.find(skill => skill.name === name)
+].map(group => {
+  const selectedCount = group.items.filter(skillSelected).length
+  const toggleableCount = group.items.filter(skillSelectable).length
+  return {
+    ...group,
+    selectedCount,
+    toggleableCount,
+    partial: selectedCount > 0 && selectedCount < group.items.length,
+  }
+}))
 /** Space skills show how often they were used and when last; builtin skills carry no numbers (they are used everywhere). */
 function usageOf(skill: TenantSkill): string {
   const usage = usageText(skill.use_count, skill.last_used_at)
   if (!usage) return ''
   return usage.kind === 'never' ? t('nexusAgent.usage.never') : t('nexusAgent.usage.line', { count: usage.count, when: usage.when })
 }
-const skillSelectable = (skill: TenantSkill) => !!skill.version_id && (!skill.disabled || !!boundSkill(skill.name))
 const skillMissingTools = (skill: TenantSkill) => skillToolNeeds(skill.tools, offeredTools.value).missing
 const skillIsOutdated = (skill: TenantSkill) => skillHasNewerVersion(boundSkill(skill.name), skill.version_id)
+
+function onSkillSwitch(skill: TenantSkill, enabled: boolean) {
+  if (saving.value) return
+  if (enabled && !skillSelectable(skill)) return
+  const chosen = new Set(form.skills.map(item => item.name))
+  if (enabled) chosen.add(skill.name)
+  else chosen.delete(skill.name)
+  onSkillsChange([...chosen])
+}
+
+function onSkillGroupSwitch(groupKey: string, enabled: boolean) {
+  if (saving.value) return
+  const items = skillGroups.value.find(group => group.key === groupKey)?.items || []
+  if (!items.length) return
+  const chosen = new Set(form.skills.map(item => item.name))
+  for (const skill of items) {
+    if (enabled) {
+      if (skillSelectable(skill)) chosen.add(skill.name)
+    } else {
+      chosen.delete(skill.name)
+    }
+  }
+  onSkillsChange([...chosen])
+}
 
 function onSkillsChange(names: Array<string | number | boolean>) {
   const chosen = new Set(names.map(String))
@@ -1432,42 +1512,14 @@ async function save() {
   color: var(--td-brand-color); background: var(--td-brand-color-1); }
 .kb-bind-desc { margin-left: 8px; color: var(--td-text-color-secondary); font-size: var(--app-text-xs); }
 
-/* Skills (openspec 2026-11-07-skill-evolution). Status is always written out, never colour alone. */
+/* Skills (openspec 2026-11-07-skill-evolution). Shares `.tool-groups` / `.tool-grid` / `.tool-card` layout with tools. */
 .skill-alert { margin-bottom: 12px; }
 .skill-install-button { margin-top: 8px; margin-right: 8px; }
-.skill-groups { display: flex; flex-direction: column; gap: 20px; width: 100%; }
-.skill-list { display: flex; flex-direction: column; gap: 8px; }
-.skill-row {
-  padding: 10px 14px;
-  background: var(--td-bg-color-container);
-  border: 1px solid var(--td-component-stroke);
-  border-radius: var(--app-radius-md);
-
-  &--off { background: var(--td-bg-color-secondarycontainer); }
-}
-.skill-name { font-weight: 500; }
-.skill-tag {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 2px 6px;
-  font-size: var(--app-text-2xs);
-  line-height: 1;
-  white-space: nowrap;
-  color: var(--td-warning-color);
-  border: 1px solid var(--td-warning-color-light);
-  border-radius: var(--app-radius-xs);
-
-  &--muted {
-    color: var(--td-text-color-secondary);
-    background: var(--td-bg-color-container-hover);
-    border-color: transparent;
-  }
-}
-.skill-desc { margin: 4px 0 0 24px; font-size: var(--app-text-xs); color: var(--td-text-color-secondary); line-height: 1.5; }
-.skill-note { margin: 4px 0 0 24px; font-size: var(--app-text-xs); color: var(--td-text-color-secondary); line-height: 1.5; }
-.skill-note--warn { color: var(--td-warning-color); }
-.skill-actions { display: flex; gap: 14px; margin: 6px 0 0 24px; }
-.skill-empty { padding: 24px 0; text-align: center; color: var(--td-text-color-secondary); }
+.tool-group--skill-builtin .tool-group-bar { background: var(--td-brand-color); }
+.tool-group--skill-space .tool-group-bar { background: var(--td-success-color); }
+.skill-card-meta { font-size: var(--app-text-xs); color: var(--td-text-color-secondary); line-height: 1.4; }
+.skill-card-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 2px; }
+.skill-empty { width: 100%; padding: 24px 0; text-align: center; color: var(--td-text-color-secondary); }
 .skill-empty-hint { margin-top: 4px; font-size: var(--app-text-xs); }
 .sandbox-control { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .sandbox-note { margin: 0; font-size: var(--app-text-xs); line-height: 1.5; color: var(--td-warning-color); }

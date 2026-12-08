@@ -202,6 +202,8 @@ test('知识库、智能体与技能使用参考资源卡片，MCP注册独立�
     if (path === '/api/v1/tenants/a/admin/agents') return { body: [{ id: 'agent1', tenant_id: 'a', ownership: 'enterprise', can_maintain: true, name: 'Agent reference', description: 'Agent content', status: 'draft', runtime_type: 'native', instructions: '', published_version_id: null, model_profile_version_id: null, version_counter: 0, budgets: {}, resource_bindings: [], created_at: '2026-11-18', updated_at: '2026-11-18' }] }
     if (path === '/api/v1/tenants/a/admin/agent-tools') return { body: { tools: [], groups: [], default_tools: [], can_enable_tools: true } }
     if (path === '/api/v1/tenants/a/skills') return { body: [{ name: 'Skill reference', source: 'builtin', scope: 'builtin', source_tenant_id: 'a', version: 1, version_id: 'v1', tools: [], execution: 'sandbox', model_invocable: true, description: 'Skill content', disabled: false }] }
+    if (path === '/api/v1/tenants/a/my-skills') return { body: { skills: [], drafts: [] } }
+    if (path === '/api/v1/tenants/a/admin/skill-submissions') return { body: [] }
     if (path === '/api/v1/tenants/a/mcp-services') return { body: [{ id: 'm1', tenant_id: 'a', name: 'MCP reference', description: 'MCP content', transport: 'streamable_http', config: { url: 'https://mcp.example.test' }, enabled: true, config_epoch: 'e1', created_by: 'u', created_at: '2026-11-18', updated_at: '2026-11-18' }] }
   })
   await page.goto('knowledge')
@@ -250,9 +252,11 @@ test('知识库、智能体与技能使用参考资源卡片，MCP注册独立�
   await page.locator('.header h2').click()
   await navigation.getByRole('link', { name: '工具', exact: true }).click()
   await page.locator('.toolbox-tabs').getByRole('link', { name: '技能管理' }).click()
-  await expect(page.locator('.skill-card')).toContainText('Skill reference')
+  await expect(page.locator('[data-skill-group="system"] .skill-card')).toContainText('Skill reference')
+  await expect(page.locator('[data-skill-group="mine"]')).toContainText('我的技能')
+  await expect(page.locator('[data-skill-group="pending"]')).toContainText('待审核技能')
   await page.locator('.toolbox-tabs').getByRole('link', { name: 'MCP服务注册' }).click()
-  await expect(page.locator('.service-card')).toContainText('MCP reference')
+  await expect(page.locator('.tool-row.service-card')).toContainText('MCP reference')
   await expect(navigation.getByRole('link', { name: 'MCP服务', exact: true })).toHaveAttribute('href', /mcp-endpoints$/)
   await page.screenshot({ path: testInfo.outputPath('mcp-reference-cards.png') })
   await expectResponsive(page)
