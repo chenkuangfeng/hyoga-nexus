@@ -12,6 +12,7 @@
 import { TERMINAL_RUN_STATUSES, type ConversationMessage, type KnowledgeCitation, type RunEvent } from '@nexus-web/core/api/native-run-types'
 import { toAgentEventStream, usedMemoriesFromEvents, type AgentEventStreamOptions, type AgentStreamEvent,
   type UsedMemoryRef } from './nexusAgentEvents'
+import { parseUtcTimestamp } from './nexusRunReplies'
 
 export interface ChatUserRow {
   role: 'user'
@@ -84,7 +85,7 @@ export function runTimingFromEvents(events: readonly RunEvent[]): { startedAtMs?
   let lastTimedMs: number | undefined
 
   for (const event of events) {
-    const ms = Date.parse(event.occurred_at)
+    const ms = parseUtcTimestamp(event.occurred_at)
     if (!Number.isFinite(ms)) continue
     if (firstTimedMs === undefined) firstTimedMs = ms
     lastTimedMs = ms

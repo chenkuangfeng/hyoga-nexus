@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { RunEvent } from '@nexus-web/core/api/native-run-types'
 import { foldProgressIntoThinking } from './agentTimelinePresentation'
 import { toAgentEventStream } from './nexusAgentEvents'
-import { collectRunProcess, finalAnswerSealed, formatRunDuration, partitionRunReplies, presentReplyAnswer, runPreview, shouldHideLiveActivity } from './nexusRunReplies'
+import { collectRunProcess, finalAnswerSealed, formatLiveElapsed, formatRunDuration, parseUtcTimestamp, partitionRunReplies, presentReplyAnswer, runPreview, shouldHideLiveActivity } from './nexusRunReplies'
 
 function events(rows: [string, Record<string, unknown>][]): RunEvent[] {
   return rows.map(([event_type, payload], index) => ({
@@ -198,4 +198,22 @@ test('formatRunDuration formats seconds and minute-second pairs per locale', () 
   assert.equal(formatRunDuration(125_000, 'zh-CN'), '2 分 5 秒')
   assert.equal(formatRunDuration(12_400, 'en-US'), '12s')
   assert.equal(formatRunDuration(125_000, 'en-US'), '2m 5s')
+})
+
+test('formatLiveElapsed returns minute-second pairs once elapsed reaches 60s', () => {
+  assert.equal(formatLiveElapsed(0, 'zh-CN'), null)
+  assert.equal(formatLiveElapsed(59, 'zh-CN'), null)
+  assert.equal(formatLiveElapsed(60, 'zh-CN'), '1 分 0 秒')
+  assert.equal(formatLiveElapsed(83, 'zh-CN'), '1 分 23 秒')
+  assert.equal(formatLiveElapsed(125, 'zh-CN'), '2 分 5 秒')
+  assert.equal(formatLiveElapsed(60, 'en-US'), '1m 0s')
+  assert.equal(formatLiveElapsed(125, 'en-US'), '2m 5s')
+})
+
+test('parseUtcTimestamp treats naive ISO timestamps as UTC without altering zoned timestamps', () => {
+  assert.equal(parseUtcTimestamp('2026-12-09T13:40:00'), Date.parse('2026-12-09T13:40:00Z'))
+  assert.equal(parseUtcTimestamp('2026-12-09 13:40:00'), Date.parse('2026-12-09T13:40:00Z'))
+  assert.equal(parseUtcTimestamp('2026-12-09T13:40:00+00:00'), Date.parse('2026-12-09T13:40:00Z'))
+  assert.equal(parseUtcTimestamp('2026-12-09T21:40:00+08:00'), Date.parse('2026-12-09T13:40:00Z'))
+  assert.equal(Number.isNaN(parseUtcTimestamp('')), true)
 })

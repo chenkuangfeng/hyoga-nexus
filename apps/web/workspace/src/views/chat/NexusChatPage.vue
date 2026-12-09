@@ -149,7 +149,7 @@ import KnowledgeCitations from '@/components/knowledge/KnowledgeCitations.vue'
 import NexusArtifactPanel from '@/views/chat/components/NexusArtifactPanel.vue'
 import NexusRunActivity from '@/views/chat/components/NexusRunActivity.vue'
 import NexusRunReplies from '@/views/chat/components/NexusRunReplies.vue'
-import { partitionRunReplies, runPreview, shouldHideLiveActivity } from '@/utils/nexusRunReplies'
+import { partitionRunReplies, parseUtcTimestamp, runPreview, shouldHideLiveActivity } from '@/utils/nexusRunReplies'
 import { useChatDisplayStore } from '@/stores/chatDisplay'
 import { toolDisplayName } from '@nexus-web/core/utils/toolPresentation'
 import ChatTrajectory from '@/views/chat/components/ChatTrajectory.vue'
@@ -361,7 +361,7 @@ const liveActivity = computed(() => {
   const label = phase ? t(compactionLabels[phase])
     : activity.toolCount > 1 ? t('nexusChat.runningTools', { count: activity.toolCount })
     : name ? t('nativeRuns.toolRunning', { name }) : t('chat.thinkingAlt')
-  const serverStart = current ? Date.parse(current.created_at) : NaN
+  const serverStart = current ? parseUtcTimestamp(current.created_at) : NaN
   const origin = localRunOrigin.value
   const startedAt = sending.value ? sentAt.value
     : origin && origin.runId === current?.id ? origin.startedAt

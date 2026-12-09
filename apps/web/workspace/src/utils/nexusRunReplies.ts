@@ -141,6 +141,18 @@ export function runPreview(steps: readonly ProcessStep[], showTools: boolean) {
   }
 }
 
+/** Parse ISO timestamps as UTC when the server omits an explicit timezone suffix (e.g. SQLite naive UTC). */
+export function parseUtcTimestamp(value?: string | null): number {
+  if (!value) return NaN
+  const text = value.trim()
+  if (!text) return NaN
+  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)
+  const normalized = !hasZone && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/.test(text)
+    ? `${text.replace(' ', 'T')}Z`
+    : text
+  return Date.parse(normalized)
+}
+
 /** Format Run elapsed duration for the summary row (e.g. `12 秒` / `1 分 5 秒` or `12s` / `1m 5s`). */
 export function formatRunDuration(ms: number, locale = 'zh-CN'): string {
   const totalSeconds = Math.max(1, Math.round(ms / 1000))
@@ -154,4 +166,15 @@ export function formatRunDuration(ms: number, locale = 'zh-CN'): string {
     return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分`
   }
   return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
+}
+
+/** Format live ticking elapsed seconds once it reaches 1 minute (always showing both minutes and seconds). */
+export function formatLiveElapsed(seconds: number, locale = 'zh-CN'): string | null {
+  const total = Math.max(0, Math.floor(seconds))
+  if (total < 60) return null
+  const minutes = Math.floor(total / 60)
+  const remaining = total % 60
+  return locale.toLowerCase().startsWith('zh')
+    ? `${minutes} 分 ${remaining} 秒`
+    : `${minutes}m ${remaining}s`
 }
