@@ -30,12 +30,32 @@ class ExchangePlan:
     split_task: bool = False
 
 
+def _attached_prefix_start(history: Sequence[ModelMessage], index: int) -> int:
+    """Keep host-injected context blocks attached to the current user turn (e.g. memory:recall) with that turn."""
+    while index > 0:
+        prev = history[index - 1]
+        if prev.context_source is not None and prev.context_source != 'runtime:compaction_summary':
+            index -= 1
+            continue
+        break
+    return index
+
+
+def _build_plan(history: Sequence[ModelMessage], older: tuple[ModelMessage, ...],
+                recent: tuple[ModelMessage, ...], split_task: bool = False) -> ExchangePlan:
+    """A prefix containing only synthetic host blocks has no real conversation exchange to summarize."""
+    if not older or all(m.context_source is not None for m in older):
+        return ExchangePlan((), tuple(history))
+    return ExchangePlan(older, recent, split_task)
+
+
 def plan_exchanges(messages: Sequence[ModelMessage], tail_tokens: int) -> ExchangePlan:
     """Choose an atomic boundary; malformed/unfinished tool groups are retained conservatively."""
     history = list(messages[1:])
     if not history:
         return ExchangePlan((), ())
     latest = max((i for i, m in enumerate(history) if user_boundary(m)), default=0)
+    latest_cut = _attached_prefix_start(history, latest)
     # Start only at normal messages or at the owning assistant of a tool batch.
     starts = []
     pending: set[str] = set()
@@ -61,12 +81,12 @@ def plan_exchanges(messages: Sequence[ModelMessage], tail_tokens: int) -> Exchan
             unread_start -= 1
     # Normal user-turn boundaries stay preferred when they fit.
     if sum(message_tokens(m) for m in history[latest:]) <= tail_tokens:
-        cut = min(latest, unread_start)
+        cut = min(latest_cut, unread_start)
         # Avoid splitting a prior unread call from a trailing user correction.
         if pending:
-            owner = max((i for i, m in enumerate(history) if m.tool_calls), default=latest)
+            owner = max((i for i, m in enumerate(history) if m.tool_calls), default=latest_cut)
             cut = min(cut, owner)
-        return ExchangePlan(tuple(history[:cut]), tuple(history[cut:]))
+        return _build_plan(history, tuple(history[:cut]), tuple(history[cut:]))
     used, cut = 0, len(history)
     for start, end in reversed(list(zip(starts, starts[1:] + [len(history)]))):
         cost = sum(message_tokens(m) for m in history[start:end])
@@ -78,14 +98,14 @@ def plan_exchanges(messages: Sequence[ModelMessage], tail_tokens: int) -> Exchan
     if cut >= len(history) or cut <= latest + 1:
         # Moving only the task anchor into a summary duplicates it in ``recent``
         # and cannot reclaim evidence. Wait for a completed older exchange instead.
-        return ExchangePlan(tuple(history[:latest]), tuple(history[latest:]))
+        return _build_plan(history, tuple(history[:latest_cut]), tuple(history[latest_cut:]))
     # Never move the newest user message itself, or an unresolved owning call, into a prose-only tail.
     if pending:
         owner = max((i for i, m in enumerate(history) if m.tool_calls), default=cut)
         cut = min(cut, owner)
     if cut <= latest + 1:
-        return ExchangePlan(tuple(history[:latest]), tuple(history[latest:]))
-    return ExchangePlan(tuple(history[:cut]), (history[latest], *history[cut:]), True)
+        return _build_plan(history, tuple(history[:latest_cut]), tuple(history[latest_cut:]))
+    return _build_plan(history, tuple(history[:cut]), (history[latest], *history[cut:]), True)
 
 
 def align_tool_boundary(messages: Sequence[ModelMessage], cut: int) -> int:

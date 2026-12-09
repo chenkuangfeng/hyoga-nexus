@@ -65,6 +65,9 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
     # protected fresh batch may exceed it while the complete request still fits.
     acceptance = limit if strict else min(limit, max(low, high))
     protected = _size((messages[0], *recent))
+    # Use the furthest persisted message in ``older`` as the durable summary cutpoint so trailing
+    # host-injected blocks (checkpoints, synthetic interrupted tool markers) never invalidate persistence.
+    cutpoint_source = next((m.source_id for m in reversed(older) if m.source_id), None)
     references = list(dict.fromkeys(m.source_id for m in older if m.source_id))
     history_note = ('\n[Original history retained; use read_conversation(session_id="current", '
                     'message_id="<source_id>") for authorized evidence. Source IDs: '
@@ -129,8 +132,8 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                     user_evidence=any(user_boundary(m) for m in older),
                     persistent_sources=all(m.source_id or is_summary(m) for m in older),
                     source_hashes={m.source_id: hashlib.sha256(m.content.encode()).hexdigest() for m in older if m.source_id})
-                if metadata['persistent_sources']:
-                    saved = await persist(projection.text, older[-1].source_id, metadata)
+                if metadata['persistent_sources'] and cutpoint_source:
+                    saved = await persist(projection.text, cutpoint_source, metadata)
                     if trace is not None:
                         trace.metadata['checkpoint_saved'] = saved
                 if trace is not None:
@@ -140,6 +143,8 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
 
     if not older:
         return await fallback('no_older_exchange')
+    if strict and hasattr(store, 'save_handoff') and not cutpoint_source:
+        raise RuntimeFault('context_source_invalid')
     if text_room <= 0 or character_room <= 0:
         return await fallback('protected_context_above_budget')
     timeout = min(budget.model_timeout_seconds,
@@ -317,7 +322,7 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                     raise RuntimeFault('summary_not_smaller')
                 if _size(result) > acceptance:
                     raise RuntimeFault('summary_above_budget')
-                saved = await persist(summary.content, older[-1].source_id,
+                saved = await persist(summary.content, cutpoint_source,
                     dict(projection.coverage, kind='model', user_evidence=any(user_boundary(m) for m in older)))
                 if trace is not None:
                     trace.strategy = 'model_summary'

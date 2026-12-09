@@ -44,7 +44,7 @@ def consume(db, run, add_message):
     for row in rows:
         if row.principal_id != run.principal_id:
             raise Conflict('Correction principal mismatch')
-        message = ModelMessage('user', row.content)
+        message = ModelMessage('user', row.content, source_id=str(row.id))
         # The submission receipt and durable bubble share an ID across refresh and replay.
         add_message(db, run, message, origin='user_steer', message_id=row.id)
         row.consumed_at = utc_now()

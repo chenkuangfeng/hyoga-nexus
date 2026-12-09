@@ -241,3 +241,85 @@ def test_provider_input_normalization_survives_cross_protocol_routing():
 def test_summary_model_limits_reject_invalid_capabilities(value):
     with pytest.raises(ValueError):
         SummaryModelLimits(context_tokens=value)
+
+
+def test_plan_exchanges_keeps_recalled_memory_attached_to_current_turn():
+    # Turn 1 with memory:recall before the first user message has no older exchange to summarize.
+    recall = ModelMessage('user', '<user_memory kind="recall">note</user_memory>', context_source='memory:recall')
+    first_turn = [
+        ModelMessage('system', 'rules'),
+        recall,
+        ModelMessage('user', 'Start task', source_id='u1'),
+        ModelMessage('assistant', '', tool_calls=(ToolCall('c1', 'lookup', '{}'),), source_id='a1'),
+        ModelMessage('tool', 'x' * 600, tool_call_id='c1', source_id='t1'),
+    ]
+    plan1 = plan_exchanges(first_turn, 500)
+    assert plan1.older == () and plan1.recent == tuple(first_turn[1:])
+
+    # Turn 2 with memory:recall keeps recall attached to turn 2 and leaves turn 1 in older.
+    second_turn = [
+        ModelMessage('system', 'rules'),
+        ModelMessage('user', 'First request', source_id='u1'),
+        ModelMessage('assistant', 'First answer ' + 'y' * 600, source_id='a1'),
+        recall,
+        ModelMessage('user', 'Second request', source_id='u2'),
+    ]
+    plan2 = plan_exchanges(second_turn, 500)
+    assert [m.source_id for m in plan2.older] == ['u1', 'a1']
+    assert plan2.recent[0] == recall and plan2.recent[1].source_id == 'u2'
+
+
+def test_strict_compaction_uses_last_durable_source_when_older_ends_with_synthetic_message():
+    saved_calls = []
+
+    class HandoffStore(Store):
+        async def claim_compaction(self, scope, timeout):
+            return {'allowed': True, 'watermark': 1, 'base_id': None}
+
+        async def save_handoff(self, content, source_id, ticket, metadata):
+            saved_calls.append((source_id, metadata.get('source_ids')))
+            return True
+
+        async def settle_compaction(self, ticket, error):
+            pass
+
+    class Main:
+        async def stream(self, request):
+            yield ModelChunk('usage', total_tokens=40)
+            yield ModelChunk('text', text='Goal: keep API. Earlier tool call was interrupted.')
+            yield ModelChunk('done', finish_reason='stop')
+
+    store, progress = HandoffStore(), RuntimeProgress(turns=1)
+    history = [
+        ModelMessage('system', 'rules'),
+        ModelMessage('user', 'First goal ' + 'a' * 1200, source_id='u1'),
+        ModelMessage('assistant', 'Running check', tool_calls=(ToolCall('c1', 'lookup', '{}'),), source_id='a1'),
+        # Synthetic interrupted tool result (source_id=None) trailing the older exchange before the next turn.
+        ModelMessage('tool', 'interrupted: outcome unknown; operation was not replayed', tool_call_id='c1'),
+        ModelMessage('user', 'Continue now ' + 'b' * 300, source_id='u2'),
+        ModelMessage('assistant', 'Working on it.', source_id='a2'),
+    ]
+    result, removed = asyncio.run(compact(
+        Main(), history, 4000, _Token(), ExecutionBudget(max_context_tokens=6000, max_output_tokens=600),
+        progress, store, high=100, low=300, strict=True,
+    ))
+    assert removed == 3
+    assert saved_calls == [('a1', ['u1', 'a1'])]
+    assert result[-2].source_id == 'u2' and result[-1].source_id == 'a2'
+
+
+def test_steer_directive_message_carries_durable_source_id(database):
+    from nexus_platform.runs import directives
+    from nexus_platform.runs.messages import add_message
+
+    principal, tenant, session, run, _ = stack(database)
+    with database() as db, db.begin():
+        run_row = db.get(RunRecord, run.id)
+        run_row.status = 'running'
+    with database() as db:
+        row = directives.submit(db, principal, tenant.id, run.id, 'Please adjust scope', 'steer-key-1')
+    with database() as db, db.begin():
+        run_row = db.get(RunRecord, run.id)
+        consumed = directives.consume(db, run_row, add_message)
+    assert len(consumed) == 1
+    assert consumed[0].source_id == str(row.id)

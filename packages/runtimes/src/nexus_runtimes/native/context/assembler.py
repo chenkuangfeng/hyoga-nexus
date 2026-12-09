@@ -109,7 +109,9 @@ class ContextAssembler:
         low = max(1, target - fixed)
         # An indivisible fresh batch below the hard limit need not be summarized. Never
         # turn unread evidence into generic metadata merely to satisfy a soft target.
-        if not force and before <= allowance and not plan_exchanges(history, max(64, low // 2)).older:
+        plan = plan_exchanges(history, max(64, low // 2))
+        summarizable = bool(plan.older) and (not hasattr(self.store, 'save_handoff') or any(m.source_id for m in plan.older))
+        if not force and before <= allowance and not summarizable:
             return history, 0
         guard = progress.state.setdefault('context_compaction', {})
         rapid = (guard.get('rapid_refills', 0) + 1
