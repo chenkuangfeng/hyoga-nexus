@@ -176,16 +176,20 @@
               <div v-if="channelsLoading" class="automation-editor__im-empty">
                 <t-loading size="small" /> <span>正在加载已配置的 IM 渠道…</span>
               </div>
+              <div v-else-if="channelsError" class="automation-editor__im-empty">
+                <span>{{ channelsError }}</span>
+                <t-button size="small" variant="text" theme="primary" @click="loadOptions">重试</t-button>
+              </div>
               <div v-else-if="!imChannelRows.length" class="automation-editor__im-empty">
-                <span>暂无可用的已配置 IM 渠道。可先在「设置 → IM 连接」中配置企业微信、微信、QQ、飞书或钉钉。</span>
+                <span>暂无已配置的 IM 渠道。可先在「设置 → IM 连接」中配置企业微信、微信、QQ、飞书或钉钉。</span>
               </div>
               <ul v-else class="automation-editor__im-list">
                 <li v-for="item in imChannelRows" :key="item.id" class="automation-editor__im-item"
-                  :class="{ 'is-selected': isImSelected(item.id), 'is-disabled': !item.proactiveSupported }">
+                  :class="{ 'is-selected': isImSelected(item.id), 'is-disabled': !item.selectable }">
                   <div class="automation-editor__im-main">
                     <t-checkbox
                       :checked="isImSelected(item.id)"
-                      :disabled="!item.proactiveSupported"
+                      :disabled="!item.selectable && !isImSelected(item.id)"
                       @change="(checked: boolean) => toggleImChannel(item, checked)"
                     >
                       <span class="automation-editor__im-name">{{ item.name }}</span>
@@ -461,7 +465,7 @@ import {
 import { useAuthStore } from '@nexus-web/core/stores/auth'
 import { listNexusAgents, type NexusAgent } from '@nexus-web/core/api/nexus-agents'
 import { listMyIMConnections } from '@nexus-web/core/api/im-connections'
-import type { AgentChannel, ChannelKind } from '@nexus-web/core/api/enterprise-connections'
+import type { AgentChannel, ChannelKind, ChannelStatus } from '@nexus-web/core/api/enterprise-connections'
 
 const props = defineProps<{
   visible: boolean
@@ -484,10 +488,12 @@ interface ImChannelRow {
   id: string
   name: string
   kind: ChannelKind | string
+  status: ChannelStatus | string
   personal_binding: boolean
   proactiveSupported: boolean
   attachmentSupported: boolean
   accountBound: boolean
+  selectable: boolean
   missing?: boolean
 }
 
@@ -565,6 +571,7 @@ const agentsLoading = ref(false)
 const ownJobs = ref<Automation[]>([])
 const imChannels = ref<AgentChannel[]>([])
 const channelsLoading = ref(false)
+const channelsError = ref('')
 
 const agentOptions = computed(() => {
   const list = agents.value.filter(agent => agent.status === 'active').map(agent => ({ value: agent.id, label: agent.name }))
@@ -580,16 +587,21 @@ const upstreamOptions = computed(() =>
 )
 
 const imChannelRows = computed<ImChannelRow[]>(() => {
-  const activeChannels = imChannels.value.filter(ch => ch.status === 'active')
-  const rows: ImChannelRow[] = activeChannels.map(ch => ({
-    id: ch.id,
-    name: ch.name || channelKindLabel(ch.kind),
-    kind: ch.kind,
-    personal_binding: Boolean(ch.personal_binding),
-    proactiveSupported: PROACTIVE_IM_KINDS.has(ch.kind),
-    attachmentSupported: ATTACHMENT_IM_KINDS.has(ch.kind),
-    accountBound: ch.personal_binding ? Boolean(ch.bound) : Boolean(ch.member_bound),
-  }))
+  const visibleChannels = imChannels.value.filter(ch => ch.status !== 'rejected')
+  const rows: ImChannelRow[] = visibleChannels.map(ch => {
+    const proactiveSupported = PROACTIVE_IM_KINDS.has(ch.kind)
+    return {
+      id: ch.id,
+      name: ch.name || channelKindLabel(ch.kind),
+      kind: ch.kind,
+      status: ch.status,
+      personal_binding: Boolean(ch.personal_binding),
+      proactiveSupported,
+      attachmentSupported: ATTACHMENT_IM_KINDS.has(ch.kind),
+      accountBound: ch.personal_binding ? Boolean(ch.bound) : Boolean(ch.member_bound),
+      selectable: ch.status === 'active' && proactiveSupported,
+    }
+  })
   const knownIds = new Set(rows.map(r => r.id))
   for (const selected of selectedImTargets.value) {
     if (!knownIds.has(selected.channel_id)) {
@@ -597,10 +609,12 @@ const imChannelRows = computed<ImChannelRow[]>(() => {
         id: selected.channel_id,
         name: `已选渠道 (${selected.channel_id.slice(0, 8)})`,
         kind: '',
+        status: 'missing',
         personal_binding: false,
-        proactiveSupported: true,
+        proactiveSupported: false,
         attachmentSupported: false,
         accountBound: false,
+        selectable: false,
         missing: true,
       })
     }
@@ -620,9 +634,13 @@ function channelKindLabel(kind: string): string {
 }
 
 function channelStatusTag(row: ImChannelRow): { theme: 'warning' | 'danger'; label: string } | null {
-  if (!row.proactiveSupported) return { theme: 'warning', label: '仅支持对话回复' }
-  if (!row.accountBound) return { theme: 'warning', label: '账号未绑定' }
   if (row.missing) return { theme: 'danger', label: '渠道已失效' }
+  if (!row.proactiveSupported) return { theme: 'warning', label: '仅支持对话回复' }
+  if (row.status === 'expired') return { theme: 'danger', label: row.kind === 'wechat' ? '登录已过期，需重新扫码' : '授权已过期' }
+  if (row.status === 'binding') return { theme: 'warning', label: row.kind === 'wechat' ? '待扫码绑定' : '待绑定' }
+  if (row.status === 'pending_review') return { theme: 'warning', label: '待审核' }
+  if (row.status === 'disabled') return { theme: 'warning', label: '已停用' }
+  if (!row.accountBound) return { theme: 'warning', label: '账号未绑定' }
   return null
 }
 
@@ -679,34 +697,48 @@ function setImEventPreset(channelId: string, preset: string) {
 }
 
 async function loadOptions() {
-  const tenantId = authStore.effectiveTenantId || ''
+  const tenantId = String(authStore.effectiveTenantId || '')
   agentsLoading.value = true
-  try {
-    agents.value = await listNexusAgents(tenantId)
-  } catch {
-    agents.value = []
-  } finally {
-    agentsLoading.value = false
-  }
-  try {
-    const jobRes = await listAutomations('mine')
-    ownJobs.value = jobRes?.data ?? []
-  } catch {
-    ownJobs.value = []
-  }
-  if (!tenantId) {
-    imChannels.value = []
-    return
-  }
-  channelsLoading.value = true
-  try {
-    const { enterprise, personal } = await listMyIMConnections(tenantId)
-    imChannels.value = [...personal, ...enterprise]
-  } catch {
-    imChannels.value = []
-  } finally {
-    channelsLoading.value = false
-  }
+  channelsLoading.value = Boolean(tenantId)
+  channelsError.value = ''
+
+  const loadAgentsTask = (async () => {
+    try {
+      agents.value = await listNexusAgents(tenantId)
+    } catch {
+      agents.value = []
+    } finally {
+      agentsLoading.value = false
+    }
+  })()
+
+  const loadJobsTask = (async () => {
+    try {
+      const jobRes = await listAutomations('mine')
+      ownJobs.value = jobRes?.data ?? []
+    } catch {
+      ownJobs.value = []
+    }
+  })()
+
+  const loadChannelsTask = (async () => {
+    if (!tenantId) {
+      imChannels.value = []
+      channelsLoading.value = false
+      return
+    }
+    try {
+      const { enterprise, personal } = await listMyIMConnections(tenantId)
+      imChannels.value = [...personal, ...enterprise]
+    } catch {
+      imChannels.value = []
+      channelsError.value = '加载已配置 IM 渠道失败，请稍后重试。'
+    } finally {
+      channelsLoading.value = false
+    }
+  })()
+
+  await Promise.all([loadAgentsTask, loadJobsTask, loadChannelsTask])
 }
 
 const clock = computed({
@@ -797,6 +829,10 @@ watch(() => props.visible, (open) => {
   if (open) void loadOptions()
   modalShell.markClean()
 }, { immediate: true })
+
+watch(() => authStore.effectiveTenantId, (next, prev) => {
+  if (props.visible && next && next !== prev) void loadOptions()
+})
 
 const previewRuns = ref<string[]>([])
 const previewError = ref('')

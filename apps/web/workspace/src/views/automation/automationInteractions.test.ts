@@ -318,6 +318,39 @@ test('editor streamlines to 3 sections, drops pre-script config, and supports co
   ])
 })
 
+test('editor displays non-active personal WeChat bots with explicit status tags instead of hiding them', async t => {
+  const { vm } = setup(t, './AutomationEditor.vue', {
+    listAutomations: async () => ({ data: [] }),
+    validateAutomationTrigger: async () => ({ data: { next_runs: [] } }),
+  }, { visible: false, automation: null }, {
+    '@nexus-web/core/api/im-connections': {
+      listMyIMConnections: async () => ({
+        enterprise: [],
+        personal: [
+          { id: 'wx-active', agent_id: 'agent-1', kind: 'wechat', status: 'active', name: '个人微信-正常', owner_user_id: 'me', bound: true, member_bound: false, personal_binding: true, review_note: null },
+          { id: 'wx-binding', agent_id: 'agent-1', kind: 'wechat', status: 'binding', name: '个人微信-待扫码', owner_user_id: 'me', bound: false, member_bound: false, personal_binding: true, review_note: null },
+          { id: 'wx-expired', agent_id: 'agent-1', kind: 'wechat', status: 'expired', name: '个人微信-已过期', owner_user_id: 'me', bound: true, member_bound: false, personal_binding: true, review_note: null },
+          { id: 'wx-disabled', agent_id: 'agent-1', kind: 'wechat', status: 'disabled', name: '个人微信-已停用', owner_user_id: 'me', bound: true, member_bound: false, personal_binding: true, review_note: null },
+        ],
+      }),
+    },
+  })
+  vm.$.props.visible = true
+  await vue.nextTick()
+  await flush()
+
+  const rows = vm.imChannelRows
+  assert.deepEqual(Array.from(rows, (r: any) => r.id), ['wx-active', 'wx-binding', 'wx-expired', 'wx-disabled'])
+  assert.equal(rows[0].selectable, true)
+  assert.equal(vm.channelStatusTag(rows[0]), null)
+  assert.equal(rows[1].selectable, false)
+  assert.equal(vm.channelStatusTag(rows[1])?.label, '待扫码绑定')
+  assert.equal(rows[2].selectable, false)
+  assert.equal(vm.channelStatusTag(rows[2])?.label, '登录已过期，需重新扫码')
+  assert.equal(rows[3].selectable, false)
+  assert.equal(vm.channelStatusTag(rows[3])?.label, '已停用')
+})
+
 test('the editor keeps the pinned agent of a task, offers only published agents, and sends the agent on create', async t => {
   const saved: any[] = []
   const created: any[] = []
