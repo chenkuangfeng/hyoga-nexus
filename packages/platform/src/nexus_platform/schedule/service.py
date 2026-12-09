@@ -206,10 +206,13 @@ def _view(job: CronJobRecord) -> dict[str, Any]:
 def _detail(db: Session, job: CronJobRecord) -> dict[str, Any]:
     agent = db.get(AgentRecord, job.agent_id)
     owner = db.get(UserRecord, job.owner_user_id)
-    active_status = db.scalar(select(CronJobRunRecord.status).where(
+    active_rows = db.scalars(select(CronJobRunRecord).where(
         CronJobRunRecord.job_id == job.id,
         CronJobRunRecord.status.in_(ACTIVE_RUN_STATUSES),
-    ).order_by(CronJobRunRecord.created_at.desc()).limit(1)) or ''
+    ).order_by(CronJobRunRecord.created_at.desc()).limit(5)).all()
+    for active_row in active_rows:
+        _reconcile_job_run(db, active_row)
+    active_status = next((r.status for r in active_rows if r.status in ACTIVE_RUN_STATUSES), '')
     return _view(job) | {
         'prompt': job.prompt,
         'rule': job.rule,
@@ -676,33 +679,35 @@ def _launch_job_run(
     from nexus_platform.runs.compatibility import create_run
     from nexus_platform.sessions.service import create_session
 
+    job_id = job.id
+    job_run_id = job_run.id
     pre_output: str | None = None
     if job.execution_mode in ('script_only', 'script_then_agent'):
         if script_runner is None or not job.pre_script:
             with db.begin():
-                job_row = db.get(CronJobRecord, job.id)
-                jr_row = db.get(CronJobRunRecord, job_run.id)
+                job_row = db.get(CronJobRecord, job_id)
+                jr_row = db.get(CronJobRunRecord, job_run_id)
                 _complete_script_only_run(db, job_row, jr_row, ok=False, output='script runner unavailable',
                                           error_code='script_runner_unavailable', now=now)
             return
         ok, stdout, err_code = script_runner(job, job_run, job.pre_script)
         if not ok or job.execution_mode == 'script_only':
             with db.begin():
-                job_row = db.get(CronJobRecord, job.id)
-                jr_row = db.get(CronJobRunRecord, job_run.id)
+                job_row = db.get(CronJobRecord, job_id)
+                jr_row = db.get(CronJobRunRecord, job_run_id)
                 _complete_script_only_run(db, job_row, jr_row, ok=ok, output=stdout, error_code=err_code, now=now)
             return
         if job.pre_script.get('skip_agent_on_empty') and not stdout.strip():
             with db.begin():
-                job_row = db.get(CronJobRecord, job.id)
-                jr_row = db.get(CronJobRunRecord, job_run.id)
+                job_row = db.get(CronJobRecord, job_id)
+                jr_row = db.get(CronJobRunRecord, job_run_id)
                 _complete_script_only_run(db, job_row, jr_row, ok=True, output='', error_code='', now=now)
             return
         pre_output = stdout
 
     try:
         with db.begin():
-            job_row = db.get(CronJobRecord, job.id)
+            job_row = db.get(CronJobRecord, job_id)
             principal = principal_for_user(db, job_row.owner_user_id)
             session_id = job_row.session_id
             session_mode = job_row.session_mode
@@ -720,11 +725,11 @@ def _launch_job_run(
             session_id = created_session.id
             if session_mode == 'persistent':
                 with db.begin():
-                    db.get(CronJobRecord, job.id).session_id = session_id
+                    db.get(CronJobRecord, job_id).session_id = session_id
 
         with db.begin():
-            job_row = db.get(CronJobRecord, job.id)
-            jr_row = db.get(CronJobRunRecord, job_run.id)
+            job_row = db.get(CronJobRecord, job_id)
+            jr_row = db.get(CronJobRunRecord, job_run_id)
             message = _compose_run_message(db, job_row, jr_row, now=now, event_payload=event_payload,
                                            pre_script_output=pre_output)
             max_minutes = (job_row.limits or {}).get('max_duration_minutes', DEFAULT_MAX_DURATION_MINUTES)
@@ -742,33 +747,50 @@ def _launch_job_run(
             tenant_id,
             session_id,
             message=message,
-            idempotency_key=f'cron:{job.id}:{job_run.id}',
+            idempotency_key=f'cron:{job_id}:{job_run_id}',
             automation_context=auto_ctx,
             model_profile_id_override=model_override,
         )
+        run_id = run.id
+        model_profile_snapshot = run.config_snapshot.get('model_profile_id')
+        # Drop cached identity-map state before linking: a worker may already have started or finished this Run.
+        db.expire_all()
         with db.begin():
-            job_row = db.get(CronJobRecord, job.id)
-            jr_row = db.get(CronJobRunRecord, job_run.id)
+            job_row = db.get(CronJobRecord, job_id)
+            jr_row = db.get(CronJobRunRecord, job_run_id)
+            run_row = db.get(RunRecord, run_id)
             jr_row.session_id = session_id
-            jr_row.run_id = run.id
+            jr_row.run_id = run_id
             jr_row.effective_config = {
                 'agent_id': str(agent_id),
-                'model_profile_id': str(model_override) if model_override else run.config_snapshot.get('model_profile_id'),
+                'model_profile_id': str(model_override) if model_override else model_profile_snapshot,
                 'session_mode': session_mode,
                 'access_level': job_row.access_level,
                 'max_duration_minutes': max_minutes,
             }
-            job_row.last_run_id = run.id
+            job_row.last_run_id = run_id
             job_row.last_run_at = now
-            job_row.last_run_status = 'queued'
             job_row.run_count += 1
-            job_row.last_error = ''
             job_row.updated_at = now
+            # Do not clobber status if the worker already claimed or finished this Run before linking committed.
+            if jr_row.status == 'queued':
+                job_row.last_run_status = 'queued'
+                job_row.last_error = ''
+            _reconcile_job_run(db, jr_row, run_row, now=now)
+            if (
+                jr_row.status == 'succeeded'
+                and job_row.state == 'active'
+                and job_row.max_runs is not None
+                and job_row.run_count >= job_row.max_runs
+            ):
+                job_row.state = 'completed'
+                job_row.next_run_at = None
     except PlatformError as error:
         reason = type(error).__name__
+        db.expire_all()
         with db.begin():
-            job_row = db.get(CronJobRecord, job.id)
-            jr_row = db.get(CronJobRunRecord, job_run.id)
+            job_row = db.get(CronJobRecord, job_id)
+            jr_row = db.get(CronJobRunRecord, job_run_id)
             jr_row.status = 'failed'
             jr_row.error_code = reason[:80]
             jr_row.error_detail = str(error)[:500]
@@ -832,10 +854,59 @@ def _apply_terminal_bookkeeping(db: Session, job: CronJobRecord, job_run: CronJo
             _suspend_job(db, job, reason=reason, now=now, job_run=job_run)
 
 
+def _find_job_run_for_run(
+    db: Session,
+    run_id: UUID,
+    run: RunRecord | None = None,
+) -> CronJobRunRecord | None:
+    """Resolve the ``cron_job_runs`` row for a platform Run, tolerating the launch-link window."""
+    jr = db.scalar(select(CronJobRunRecord).where(CronJobRunRecord.run_id == run_id).limit(1))
+    if jr is not None:
+        return jr
+    run_row = run if run is not None else db.get(RunRecord, run_id)
+    if run_row is None:
+        return None
+    auto_meta = (run_row.config_snapshot or {}).get('automation')
+    raw_job_run_id = auto_meta.get('job_run_id') if isinstance(auto_meta, dict) else None
+    if not raw_job_run_id:
+        return None
+    try:
+        jr = db.get(CronJobRunRecord, UUID(str(raw_job_run_id)))
+    except ValueError:
+        return None
+    if jr is None or (jr.run_id is not None and jr.run_id != run_id):
+        return None
+    if jr.run_id is None:
+        jr.run_id = run_id
+    if jr.session_id is None:
+        jr.session_id = run_row.session_id
+    return jr
+
+
+def _reconcile_job_run(
+    db: Session,
+    jr: CronJobRunRecord | None,
+    run: RunRecord | None = None,
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Advance a lagging active ledger row to match its linked platform Run."""
+    if jr is None or jr.status not in ACTIVE_RUN_STATUSES or jr.run_id is None:
+        return
+    run_row = run if run is not None else db.get(RunRecord, jr.run_id)
+    if run_row is None:
+        return
+    moment = now or utc_now()
+    if run_row.status == 'running' and jr.status == 'queued':
+        sync_run_started(db, run_row.id, now=run_row.started_at or moment)
+    elif run_row.status in ('completed', 'failed', 'cancelled', 'interrupted'):
+        sync_run_outcome(db, run_row, now=run_row.ended_at or moment)
+
+
 def sync_run_started(db: Session, run_id: UUID, *, now: datetime | None = None) -> None:
     """Mark the linked ``cron_job_runs`` entry as ``running`` when the worker starts executing a Run."""
     now = now or utc_now()
-    jr = db.scalar(select(CronJobRunRecord).where(CronJobRunRecord.run_id == run_id).limit(1))
+    jr = _find_job_run_for_run(db, run_id)
     if jr is None or jr.status != 'queued':
         return
     jr.status = 'running'
@@ -848,8 +919,8 @@ def sync_run_started(db: Session, run_id: UUID, *, now: datetime | None = None) 
 def sync_run_outcome(db: Session, run: RunRecord, *, now: datetime | None = None) -> None:
     """Sync a terminal or unknown platform Run back to ``cron_job_runs``, ``cron_jobs``, notifications and deliveries."""
     now = now or utc_now()
-    jr = db.scalar(select(CronJobRunRecord).where(CronJobRunRecord.run_id == run.id).limit(1))
-    if jr is None:
+    jr = _find_job_run_for_run(db, run.id, run=run)
+    if jr is None or jr.status not in ACTIVE_RUN_STATUSES:
         return
     mapping = {
         'completed': 'succeeded',
@@ -881,7 +952,7 @@ def sync_run_outcome(db: Session, run: RunRecord, *, now: datetime | None = None
 def mark_unknown_job_run(db: Session, run_id: UUID, *, now: datetime | None = None) -> None:
     """Mark an interrupted Run's ledger entry ``needs_attention`` during startup recovery."""
     now = now or utc_now()
-    jr = db.scalar(select(CronJobRunRecord).where(CronJobRunRecord.run_id == run_id).limit(1))
+    jr = _find_job_run_for_run(db, run_id)
     if jr is None or jr.status not in ACTIVE_RUN_STATUSES:
         return
     jr.status = 'needs_attention'
@@ -1123,10 +1194,12 @@ def trigger_event_job(
         db.add(jr)
         db.flush()
         job_copy, jr_copy = job, jr
+        jr_id = jr.id
     if should_launch:
         _launch_job_run(db, job_copy, jr_copy, now=now, event_payload=event_payload, script_runner=script_runner)
+    db.expire_all()
     with db.begin():
-        refreshed = db.get(CronJobRunRecord, jr_copy.id)
+        refreshed = db.get(CronJobRunRecord, jr_id)
         return _serialize_job_run(refreshed) if refreshed else None
 
 
@@ -1425,11 +1498,13 @@ def run_now(
         db.add(jr)
         db.flush()
         job_copy, jr_copy = job, jr
+        jr_id = jr.id
 
     _launch_job_run(db, job_copy, jr_copy, now=now, script_runner=script_runner)
+    db.expire_all()
     with db.begin():
         job = db.get(CronJobRecord, UUID(job_id))
-        jr = db.get(CronJobRunRecord, jr_copy.id)
+        jr = db.get(CronJobRunRecord, jr_id)
         audit(db, tenant_id, user_id, 'schedule.run_now', 'cron_job', job_id,
               {'job_run_id': str(jr.id), 'run_id': str(jr.run_id) if jr.run_id else None})
         return _detail(db, job) | {'triggered_run': _serialize_job_run(jr)}
@@ -1457,15 +1532,17 @@ def list_runs_paged(
                 CronJobRunRecord.job_id == job.id, CronJobRunRecord.tenant_id == tenant_id
             ).order_by(CronJobRunRecord.created_at.desc()).offset(offset).limit(limit)).all()
             run_ids = [r.run_id for r in rows if r.run_id is not None]
-            cancel_map: dict[UUID, bool] = {}
+            run_map: dict[UUID, RunRecord] = {}
             if run_ids:
                 for run_row in db.scalars(select(RunRecord).where(RunRecord.id.in_(run_ids))):
-                    cancel_map[run_row.id] = run_row.cancel_requested_at is not None
+                    run_map[run_row.id] = run_row
             items = []
             for row in rows:
+                linked = run_map.get(row.run_id) if row.run_id is not None else None
+                _reconcile_job_run(db, row, linked)
                 item = _serialize_job_run(row)
-                if row.run_id and row.run_id in cancel_map:
-                    item['cancel_requested'] = cancel_map[row.run_id]
+                if linked is not None:
+                    item['cancel_requested'] = linked.cancel_requested_at is not None
                 items.append(item)
             return items, total
         # Legacy fallback for pre-migration persistent sessions with no ledger rows.
@@ -1520,6 +1597,7 @@ def get_job_run(db: Session, principal: Principal, tenant_id: UUID, job_id: str,
         row = db.get(CronJobRunRecord, parsed_id)
         if row is None or row.job_id != job.id:
             raise ScheduleError('schedule_run_not_found', 'no such scheduled run')
+        _reconcile_job_run(db, row)
         return _serialize_job_run(row)
 
 
@@ -1537,7 +1615,8 @@ def cancel_job_run(db: Session, principal: Principal, tenant_id: UUID, job_run_i
         row = db.get(CronJobRunRecord, parsed_id)
         if row is None or row.tenant_id != tenant_id:
             raise ScheduleError('schedule_run_not_found', 'no such scheduled run')
-        _owned(db, user_id, tenant_id, str(row.job_id), manager_may_see=True)
+        job = _owned(db, user_id, tenant_id, str(row.job_id), manager_may_see=True)
+        cancel_principal = principal if job.owner_user_id == user_id else principal_for_user(db, job.owner_user_id)
         if row.run_id is not None:
             linked_run_id = row.run_id
         elif row.status == 'queued':
@@ -1547,9 +1626,11 @@ def cancel_job_run(db: Session, principal: Principal, tenant_id: UUID, job_run_i
         else:
             return _serialize_job_run(row)
     if linked_run_id is not None:
-        request_cancel(db, principal, tenant_id, linked_run_id)
+        request_cancel(db, cancel_principal, tenant_id, linked_run_id)
+    db.expire_all()
     with db.begin():
         refreshed = db.get(CronJobRunRecord, parsed_id)
+        _reconcile_job_run(db, refreshed)
         return _serialize_job_run(refreshed) | {'cancel_requested': True}
 
 

@@ -38,14 +38,14 @@ def start_process_epoch(factory, instance_id: str) -> int:
         db.commit()
     if repaired:
         logger.warning("Closed %d released Runs left unfinished by earlier recovery", len(repaired))
-    if recovered:
+    with factory() as db:
+        cleared = unknown.settle_unattended(db)
+        if recovered and unknown.auto_resolve_safe_unknown():
+            cleared += unknown.settle_safe(db, side_effects_by_name())
+        db.commit()
+    if recovered or cleared:
         # Scheduled tasks have nobody to ask whether to resend, and an operator may allow clearing the Runs that
         # provably left nothing half-done; every other block waits for a person (openspec 2026-11-07-worker-concurrency).
-        with factory() as db:
-            cleared = unknown.settle_unattended(db)
-            if unknown.auto_resolve_safe_unknown():
-                cleared += unknown.settle_safe(db, side_effects_by_name())
-            db.commit()
         waiting = [run_id for run_id in recovered if run_id not in set(cleared)]
         logger.error("Unknown Run outcomes after restart; %d sessions cleared automatically, %d blocked until resolved",
                      len(cleared), len(waiting), extra={"run_ids": [str(run_id) for run_id in waiting], "epoch": epoch})

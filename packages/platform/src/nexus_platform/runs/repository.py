@@ -90,6 +90,9 @@ class SqlAlchemyRunRepository:
         row = self._records[run.id]
         for field in fields(Run):
             setattr(row, field.name, deepcopy(getattr(run, field.name)))
+        if row.status in ('completed', 'failed', 'cancelled', 'interrupted') and (row.config_snapshot or {}).get('automation'):
+            from nexus_platform.schedule.service import sync_run_outcome
+            sync_run_outcome(self.session, row)
 
     def legacy_record(self, run_id: UUID) -> RunRecord:
         """Return the already tracked mapped identity after commit, with no new query/transaction.

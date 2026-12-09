@@ -358,9 +358,12 @@ const liveActivity = computed(() => {
     tool: 'nexusChat.compactingTools', model: 'nexusChat.compactingModel',
     history: 'nexusChat.compactingHistory', unknown: 'nexusChat.compactingContext',
   } as const
+  const isQueued = !sending.value && current?.status === 'queued' && !process?.draft && activity.toolCount === 0 && !name
   const label = phase ? t(compactionLabels[phase])
     : activity.toolCount > 1 ? t('nexusChat.runningTools', { count: activity.toolCount })
-    : name ? t('nativeRuns.toolRunning', { name }) : t('chat.thinkingAlt')
+    : name ? t('nativeRuns.toolRunning', { name })
+    : isQueued ? t('nativeRuns.status.queued')
+    : t('chat.thinkingAlt')
   const serverStart = current ? parseUtcTimestamp(current.created_at) : NaN
   const origin = localRunOrigin.value
   const startedAt = sending.value ? sentAt.value

@@ -820,3 +820,122 @@ def test_automation_delivery_im_with_artifacts_and_wechat(stack, tmp_path):
         assert statuses == ['sent', 'sent']
 
 
+# ------------------------------------------------------------------ Run status sync race & reconciliation
+
+def test_run_now_syncs_when_worker_starts_or_finishes_before_link_commits(stack, monkeypatch):
+    """Worker claiming/starting or finishing a Run before _launch_job_run links run_id must not leave it queued."""
+    factory, principal, tenant, agent = stack
+    import nexus_platform.runs.compatibility as compat
+
+    with factory() as db:
+        job_start = service.create_job(
+            db, principal, tenant.id,
+            agent_id=agent.id, name='Race Start', prompt='Check status',
+            rule={'kind': 'interval', 'every_minutes': 15}, timezone_name='UTC',
+        )
+        job_finish = service.create_job(
+            db, principal, tenant.id,
+            agent_id=agent.id, name='Race Fast Finish', prompt='Check fast finish',
+            rule={'kind': 'interval', 'every_minutes': 15}, timezone_name='UTC',
+            max_runs=1, notify_on_success=True,
+        )
+
+    orig_create_run = compat.create_run
+
+    # Case 1: worker transitions Run to running & calls sync_run_started BEFORE _launch_job_run links jr.run_id.
+    def create_then_worker_starts(*args, **kwargs):
+        run, replayed = orig_create_run(*args, **kwargs)
+        with factory() as worker_db, worker_db.begin():
+            run_row = worker_db.get(RunRecord, run.id)
+            run_row.status = 'running'
+            run_row.started_at = utc_now()
+            service.sync_run_started(worker_db, run_row.id, now=run_row.started_at)
+        return run, replayed
+
+    monkeypatch.setattr(compat, 'create_run', create_then_worker_starts)
+    with factory() as db:
+        detail = service.run_now(db, principal, tenant.id, job_start['id'])
+    assert detail['triggered_run']['status'] == 'running'
+    assert detail['last_run_status'] == 'running'
+    assert detail['active_run_status'] == 'running'
+
+    # Case 2: worker finishes Run completely BEFORE _launch_job_run links jr.run_id (and max_runs=1 still completes).
+    def create_then_worker_completes(*args, **kwargs):
+        run, replayed = orig_create_run(*args, **kwargs)
+        with factory() as worker_db, worker_db.begin():
+            run_row = worker_db.get(RunRecord, run.id)
+            run_row.status = 'running'
+            run_row.started_at = utc_now()
+            service.sync_run_started(worker_db, run_row.id, now=run_row.started_at)
+            worker_db.add(MessageRecord(
+                id=UUID('00000000-0000-0000-0000-000000000202'),
+                session_id=run_row.session_id, run_id=run_row.id, sequence=2, role='assistant',
+                content='快速完成结论', runtime_metadata={}, created_at=utc_now(),
+            ))
+            _finish(worker_db, run_row, RuntimeOutcome('completed'))
+        return run, replayed
+
+    monkeypatch.setattr(compat, 'create_run', create_then_worker_completes)
+    with factory() as db:
+        detail = service.run_now(db, principal, tenant.id, job_finish['id'])
+    assert detail['triggered_run']['status'] == 'succeeded'
+    assert detail['triggered_run']['answer'] == '快速完成结论'
+    assert detail['last_run_status'] == 'succeeded'
+    assert detail['active_run_status'] == ''
+    assert detail['state'] == 'completed'
+    # Idempotency: reading list/detail must not emit duplicate notifications.
+    with factory() as db:
+        items, total = service.list_runs_paged(db, principal, tenant.id, job_finish['id'])
+        assert total == 1 and items[0]['status'] == 'succeeded'
+        notifs = db.scalars(select(NotificationRecord).where(
+            NotificationRecord.source_id == detail['triggered_run']['id']
+        )).all()
+        assert len(notifs) == 1
+
+
+def test_read_reconciles_lagging_queued_ledger_and_cancel_syncs_queued_run(stack):
+    """Reading job/runs heals lagging queued rows, and cancelling a queued run marks cron_job_runs cancelled."""
+    factory, principal, tenant, agent = stack
+    with factory() as db:
+        job = service.create_job(
+            db, principal, tenant.id,
+            agent_id=agent.id, name='Reconcile & Cancel', prompt='Ping',
+            rule={'kind': 'interval', 'every_minutes': 15}, timezone_name='UTC',
+        )
+    with factory() as db:
+        res = service.run_now(db, principal, tenant.id, job['id'])
+    jr_id = UUID(res['triggered_run']['id'])
+    run_id = UUID(res['triggered_run']['run_id'])
+
+    # Simulate a lagging row where RunRecord already moved to running while CronJobRunRecord stayed queued.
+    with factory() as db, db.begin():
+        run_row = db.get(RunRecord, run_id)
+        run_row.status = 'running'
+        run_row.started_at = utc_now()
+
+    with factory() as db:
+        detail = service.get_job(db, principal, tenant.id, job['id'])
+        assert detail['active_run_status'] == 'running'
+        assert detail['last_run_status'] == 'running'
+        items, _ = service.list_runs_paged(db, principal, tenant.id, job['id'])
+        assert items[0]['status'] == 'running'
+
+    # Complete it so we can launch a second queued run and test cancelling a queued automation run.
+    with factory() as db, db.begin():
+        run_row = db.get(RunRecord, run_id)
+        _finish(db, run_row, RuntimeOutcome('completed'))
+    with factory() as db:
+        res2 = service.run_now(db, principal, tenant.id, job['id'], now=utc_now() + timedelta(seconds=65))
+    jr2_id = res2['triggered_run']['id']
+    assert res2['triggered_run']['status'] == 'queued'
+
+    with factory() as db:
+        cancelled = service.cancel_job_run(db, principal, tenant.id, jr2_id)
+    assert cancelled['status'] == 'cancelled'
+    with factory() as db:
+        detail2 = service.get_job(db, principal, tenant.id, job['id'])
+        assert detail2['active_run_status'] == ''
+        assert detail2['last_run_status'] == 'cancelled'
+
+
+
