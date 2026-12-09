@@ -54,7 +54,9 @@ def test_create_for_an_agent_binds_agent_and_reports_details(world):
     assert job['agent_id'] == str(agent_id) and job['agent_name'] == 'Research Agent'
     assert 'agent_version' not in job
     assert job['prompt'] == 'Summarize the news.' and job['rule'] == {'kind': 'daily', 'at': '09:00'}
-    assert job['owner_name'] is not None and job['session_id']
+    assert job['owner_name'] is not None and job['session_mode'] == 'per_run'
+    persistent = make(world, name='Persistent Brief', session_mode='persistent')
+    assert persistent['session_id']
 
 
 def test_unknown_or_archived_agents_are_refused(world):
@@ -161,7 +163,7 @@ def test_run_now_starts_a_run_without_moving_the_schedule_and_is_throttled(world
         row = db.get(CronJobRecord, UUID(job['id']))
         assert row.next_run_at == before and row.last_run_at is not None
         run = db.get(RunRecord, row.last_run_id)
-        assert run.session_id == row.session_id and run.principal_id == row.owner_user_id
+        assert run is not None and run.principal_id == row.owner_user_id
     with factory() as db, pytest.raises(ScheduleError) as error:
         service.run_now(db, MEMBER, tenant_id, job['id'])
     assert error.value.code == 'schedule_run_too_soon'
@@ -181,7 +183,7 @@ def test_runs_listing_is_limited_to_the_task_session(world):
         service.run_now(db, MEMBER, tenant_id, other['id'])
     with factory() as db:
         runs = service.list_runs(db, MEMBER, tenant_id, job['id'])
-    assert len(runs) == 1 and runs[0]['session_id'] == job['session_id'] and runs[0]['status'] == 'queued'
+    assert len(runs) == 1 and runs[0]['session_id'] and runs[0]['status'] == 'queued'
     with factory() as db:
         assert len(service.list_runs(db, OWNER, tenant_id, job['id'])) == 1  # a manager may read
     with factory() as db, pytest.raises(ScheduleError):

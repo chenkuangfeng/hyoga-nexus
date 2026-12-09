@@ -41,7 +41,14 @@ from .memory import (
     ContextSummaryRecord,
 )
 from .skill import SkillRecord, SkillVersionRecord, SkillVersionFileRecord, SessionSkillSnapshotRecord, SkillDraftRecord, SkillSubmissionRecord, SkillUsageRecord
-from .schedule import CronJobRecord
+from .schedule import (
+    AutomationDeliveryRecord,
+    AutomationEventInboxRecord,
+    AutomationEventRuleRecord,
+    CronJobRecord,
+    CronJobRunRecord,
+    NotificationRecord,
+)
 from .approval import InputRequestRecord, ActionApprovalRecord, ActionGrantRecord
 from .mcp import (McpServiceRecord, McpServiceToolRecord, McpToolApprovalRecord, McpOAuthClientRecord,
                   McpOAuthTokenRecord, McpEndpointRecord)
@@ -119,6 +126,11 @@ __all__ = [
     'PlatformResourceRecord',
     'ResourceGrantRecord',
     'CronJobRecord',
+    'CronJobRunRecord',
+    'NotificationRecord',
+    'AutomationDeliveryRecord',
+    'AutomationEventRuleRecord',
+    'AutomationEventInboxRecord',
     'TenantBuiltinDisabledRecord',
     'SessionRecord',
     'MessageRecord',

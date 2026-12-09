@@ -301,7 +301,8 @@ class ExecutionPreparer:
                     model_profile_id=str(profile.id), preparation_hits=tuple(sorted(warmed)),
                     public_progress=run.config_snapshot.get("public_progress") is True,
                     agent_id=agent_row.id,
-                    workspace_dirs=(dirs.tenant, dirs.agent, dirs.user, dirs.session))
+                    workspace_dirs=(dirs.tenant, dirs.agent, dirs.user, dirs.session),
+                    automation=run.config_snapshot.get("automation"))
                 prepared = PreparedContext(context, tuple(events), repaired_history, memory.provider_name,
                     memory.provider_generation, memory.need_snapshot,
                     context_digest(run.config_snapshot), query, str(agent_row.id), started_at)
@@ -449,6 +450,8 @@ class ContextPreparationService:
                 run.attempt += 1
                 run.started_at = run.started_at or utc_now()
                 run.lease_owner, run.lease_until = worker_id, task.lease_until
+                from nexus_platform.schedule.service import sync_run_started
+                sync_run_started(db, run.id, now=run.started_at)
                 append_event(db, run.id, 'run.started', {'status': 'running', 'attempt': run.attempt})
                 for kind, payload in prepared.events:
                     append_event(db, run.id, kind, payload)

@@ -42,6 +42,9 @@ def _finish(db: Session, run: RunRecord, outcome: RuntimeOutcome) -> None:
         attach_citations(db, run)
         # Automatic capture queues a job only for owners who opted in; off by default (stage 3).
         capture.enqueue_for_run(db, run)
+    if outcome.status in TERMINAL_OUTCOMES:
+        from nexus_platform.schedule.service import sync_run_outcome
+        sync_run_outcome(db, run)
 
 
 def _classify_unfinished_calls(db: Session, run: RunRecord) -> None:

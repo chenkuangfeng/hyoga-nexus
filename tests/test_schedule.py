@@ -27,7 +27,7 @@ def run(coro):
 
 # ------------------------------------------------------------------ rules
 
-@pytest.mark.parametrize('data', [None, [], {}, {'kind': 'cron'}, {'kind': 'interval', 'every_minutes': 5},
+@pytest.mark.parametrize('data', [None, [], {}, {'kind': 'cron'}, {'kind': 'interval', 'every_minutes': 4},
                                   {'kind': 'interval', 'every_minutes': True}, {'kind': 'interval', 'every_minutes': 10 ** 6},
                                   {'kind': 'daily', 'at': '25:00'}, {'kind': 'daily', 'at': '9:30'}, {'kind': 'daily'},
                                   {'kind': 'weekly', 'weekday': 7, 'at': '09:00'}, {'kind': 'weekly', 'at': '09:00'}])
@@ -125,7 +125,7 @@ def due(factory, job_id, minutes=-1):
 
 def test_a_due_job_starts_one_run_in_its_session_and_is_rescheduled(stack):
     factory, _, _, _ = stack
-    job = create(stack)
+    job = create(stack, session_mode='persistent')
     from uuid import UUID
     assert service.fire_due(factory) == 0  # not due yet
     due(factory, job['id'])
@@ -173,7 +173,7 @@ def test_the_worker_tick_never_raises(stack, monkeypatch):
 
 def test_runs_of_a_job_session_are_recognised_as_unattended(stack):
     factory, _, _, _ = stack
-    job = create(stack)
+    job = create(stack, session_mode='persistent')
     from uuid import UUID
     with factory() as db:
         session_id = db.get(CronJobRecord, UUID(job['id'])).session_id

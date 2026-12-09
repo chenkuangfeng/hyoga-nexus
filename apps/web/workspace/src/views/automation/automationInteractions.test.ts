@@ -260,32 +260,27 @@ test('a stale poll cannot restore a deleted card and polling recovers from error
   assert.equal(vm.automations.length, 0)
 })
 
-test('approval hours stay clamped and saved as minutes; the control itself is a disabled planned feature', async t => {
+test('editor exposes autonomous access_level and full phase 1-3 options without planned badges', async t => {
   let saved: any
-  const props = { visible: false, automation }
+  const props = { visible: false, automation: { ...automation, access_level: 'auto_write', notify_on_success: true } }
   const { vm, render } = setup(t, './AutomationEditor.vue', {
+    listAutomations: async () => ({ data: [automation] }),
     updateAutomation: async (_id: string, input: unknown) => { saved = input; return { data: automation } },
     validateAutomationTrigger: async () => ({ data: { next_runs: [] } }),
   }, props)
   vm.$.props.visible = true
   await vue.nextTick()
-  assert.equal(vm.approvalHours, 24)
-  const input = nodes(render()).find(node => node.type === 't-input-number' && node.props.max === 168)
-  assert.ok(input)
-  assert.equal(input.props.theme, 'row', 'both controls stay visible with full-sized click targets')
-  assert.equal(input.props.suffix, undefined, 'the unit cannot crowd the numeric input or controls')
-  // Nexus has no approval prompts for unattended runs, so the control is shown as planned and cannot be edited.
-  assert.ok(input.props.disabled === '' || input.props.disabled === true, 'a bare disabled attribute compiles to an empty string')
-  const update = input.props['onUpdate:modelValue']
-  update(undefined)
-  assert.equal(vm.approvalHours, 24)
-  update(0)
-  assert.equal(vm.approvalHours, 1)
-  update(169)
-  assert.equal(vm.approvalHours, 168)
-  update(4)
+  await flush()
+  assert.equal(vm.form.access_level, 'auto_write')
+  assert.equal(vm.form.notify_on_success, true)
+  const durationInput = nodes(render()).find(node => node.type === 't-input-number' && node.props.max === 240)
+  assert.ok(durationInput)
+  assert.ok(!durationInput.props.disabled, 'max duration control is enabled')
+  vm.stopCondition = '目标达成后自动停止'
   await vm.save()
-  assert.equal(saved.approval_timeout_minutes, 240)
+  assert.equal(saved.access_level, 'auto_write')
+  assert.equal(saved.stop_condition, '目标达成后自动停止')
+  assert.equal(saved.notify_on_success, true)
 })
 
 test('the editor keeps the pinned agent of a task, offers only published agents, and sends the agent on create', async t => {
@@ -374,30 +369,16 @@ test('run history groups by the automation timezone and drawer run requires conf
   assert.equal(runCalls, 1)
 })
 
-test('grant popup preserves history and dismisses when starting a run or reopening the drawer', async t => {
+test('detail drawer shows execution tags without legacy grant popup and appends manual run', async t => {
   const { vm, render } = setup(t, './AutomationDetail.vue', {
-    listAutomationGrants: async () => ({ data: [] }),
-    listAutomationGrantCandidates: async () => ({ data: [{ prompt_id: 'approval-1', label: 'Update document', risk: 'write' }] }),
     listAutomationRuns: async () => ({ data: [], total: 0 }),
-    runAutomationNow: async () => ({ data: { id: 'new-run' } }),
-  }, { visible: false, automation })
-  assert.equal(vm.grantsVisible, false)
-  const popup = nodes(render()).find(node => node.type?.name === 't-popup')
-  popup.props['onUpdate:visible'](true)
-  assert.equal(vm.grantsVisible, true)
-  await vm.loadGrants()
-  assert.equal(vm.grantsVisible, true, 'loading grants must not dismiss their popup')
-  const trigger = nodes(render()).find(node => node.type === 'button' && node.props?.class?.includes('automation-detail__grants-trigger'))
-  assert.ok(trigger.props.class.includes('is-attention'), 'candidates remain visible from the trigger')
-  assert.equal(trigger.props['aria-expanded'], true)
+    runAutomationNow: async () => ({ data: { id: 'new-run', status: 'queued', scheduled_at: new Date().toISOString(), trigger_kind: 'manual' } }),
+  }, { visible: false, automation: { ...automation, access_level: 'auto_write', session_mode: 'per_run' } })
+  const grantTrigger = nodes(render()).find(node => node.type === 'button' && node.props?.class?.includes('automation-detail__grants-trigger'))
+  assert.equal(grantTrigger, undefined, 'Option A removes legacy grant popup')
   assert.ok(nodes(render()).some(node => node.props?.class === 'automation-detail__history'))
   await vm.runNow()
-  assert.equal(vm.grantsVisible, false, 'a manual run dismisses the popup to reveal progress')
   assert.equal(vm.runs[0].id, 'new-run')
-  popup.props['onUpdate:visible'](true)
-  vm.$.props.visible = true
-  await flush()
-  assert.equal(vm.grantsVisible, false, 'reopening the drawer does not restore a stale popup')
 })
 
 for (const file of ['./AutomationList.vue', './AutomationDetail.vue']) {

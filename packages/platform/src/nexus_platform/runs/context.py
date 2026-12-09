@@ -42,3 +42,5 @@ class ExecutionContext:
     agent_id: UUID | None = None
     #: Stable persisted workspace directory names: (tenant_dir, agent_dir, user_dir, session_dir).
     workspace_dirs: tuple[str, str, str, str] | None = None
+    #: Automation run metadata frozen in ``config_snapshot["automation"]`` (if triggered by a schedule/event).
+    automation: dict | None = None

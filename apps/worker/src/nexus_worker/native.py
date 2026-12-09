@@ -253,11 +253,29 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
         tool_access = ToolAccess(store)
         bound = {name: version for name, version, _ in context.bindings}
         from nexus_platform.schedule.service import is_scheduled_session
-        if await run_db(is_scheduled_session, factory, context.session_id):
-            # A scheduled run has nobody to ask: no questions, no approvals (whatever needs one is refused), no new schedules.
-            from .subagent import NoApprovalAccess
-            tool_access = NoApprovalAccess(tool_access)
+        automation_meta = context.automation or None
+        is_auto = automation_meta is not None or await run_db(is_scheduled_session, factory, context.session_id)
+        effective_tool_access = policy.tool_access
+        if is_auto:
+            # Option A autonomous execution: never ask user or create nested schedules.
+            # ``auto_write`` auto-grants policy-asked non-destructive write calls while keeping guards & destructive blocked.
+            from .schedule import AutomationToolAccess, StopCurrentBridge
+            access_level = (automation_meta or {}).get('access_level')
+            has_stop = bool(automation_meta and automation_meta.get('stop_condition') and automation_meta.get('job_id'))
+            tool_access = AutomationToolAccess(
+                tool_access, auto_write=(access_level == 'auto_write'), allow_stop_current=has_stop
+            )
+            if access_level == 'read_only':
+                effective_tool_access = 'read_only'
             bound = {name: version for name, version in bound.items() if name not in ('ask_user', 'schedule_manage')}
+            if has_stop:
+                from nexus_tools.builtins.schedule import schedule_stop_current_tool
+                stop_tool = schedule_stop_current_tool()
+                registry.register(stop_tool)
+                bound[stop_tool.definition.name] = stop_tool.definition.version
+                services.schedule_stop = StopCurrentBridge(
+                    factory, context.principal, context.tenant_id, str(automation_meta['job_id'])
+                )
         elif 'schedule' not in hidden:
             from .schedule import ScheduleBridge
             services.schedule = ScheduleBridge(factory, context.principal, context.tenant_id, context.session_id)
@@ -265,7 +283,7 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             session_id=str(context.session_id), tenant_id=str(context.tenant_id),
             services=services, spill=spill,
             defer_output_projection=True, turn_budget=output_budget.turn, injection_scan=policy.tool_injection_scan,
-            tool_access=policy.tool_access,
+            tool_access=effective_tool_access,
             hidden_groups=hidden, defer_min_tokens=policy.tool_search_min_tokens)
         if context.mcp_service_ids:
             # MCP tools bound to the agent (openspec 2026-11-08-mcp, 1.6): projected from live service/tool/policy

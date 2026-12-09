@@ -48,58 +48,14 @@
                 {{ t('automation.nexus.agentLine', { name: automation.agent_name }) }}
               </span>
               <span v-if="automation.owner_name">{{ t('automation.nexus.ownerBy', { name: automation.owner_name }) }}</span>
+              <t-tag size="small" variant="light" :theme="automation.access_level === 'auto_write' ? 'warning' : 'default'">
+                {{ automation.access_level === 'auto_write' ? '自动执行写操作' : '仅只读' }}
+              </t-tag>
+              <t-tag size="small" variant="light">
+                {{ automation.session_mode === 'persistent' ? t('automation.sessionMode.persistent') : t('automation.sessionMode.per_run') }}
+              </t-tag>
             </div>
           </div>
-          <t-popup v-model:visible="grantsVisible" trigger="click" placement="bottom-right" :z-index="2600">
-            <button type="button" class="automation-detail__grants-trigger" :class="{ 'is-attention': candidates.length }"
-              :aria-expanded="grantsVisible">
-              <t-icon name="secured" size="14px" />
-              {{ t('automation.detail.grants') }}
-              <t-tag size="small" variant="light">{{ t('planned.badge') }}</t-tag>
-              <span v-if="candidates.length || grants.length" class="automation-detail__count"
-                :title="candidates.length ? t('automation.grants.candidates') : t('automation.grants.active')">
-                {{ candidates.length || grants.length }}
-              </span>
-              <t-icon name="chevron-down" size="12px" />
-            </button>
-            <template #content>
-              <div class="automation-detail__grants-panel" role="region" :aria-label="t('automation.detail.grants')">
-                <h3>{{ t('automation.detail.grants') }}</h3>
-                <p class="automation-detail__muted">{{ t('automation.grants.intro') }}</p>
-                <div v-if="grantsLoading" class="automation-detail__loading"><t-loading size="small" /></div>
-                <template v-else>
-                  <ul v-if="grants.length" class="automation-detail__list">
-                    <li v-for="grant in grants" :key="grant.id" class="automation-grant">
-                      <span class="automation-grant__label">{{ grant.label || grant.grant_key }}</span>
-                      <t-tag size="small" variant="light" :theme="grant.risk === 'destructive' ? 'danger' : 'warning'">
-                        {{ t(`automation.risk.${grant.risk}`, grant.risk) }}
-                      </t-tag>
-                      <span v-if="grant.lapse" class="automation-grant__lapse">{{ t('automation.grants.lapsed') }}</span>
-                      <t-link theme="danger" hover="color" class="automation-grant__action" @click="revoke(grant)">
-                        {{ t('automation.grants.revoke') }}
-                      </t-link>
-                    </li>
-                  </ul>
-                  <template v-if="candidates.length">
-                    <div class="automation-detail__subhead">{{ t('automation.grants.candidates') }}</div>
-                    <ul class="automation-detail__list">
-                      <li v-for="candidate in candidates" :key="candidate.prompt_id" class="automation-grant">
-                        <span class="automation-grant__label">{{ candidate.label || candidate.tool }}</span>
-                        <t-tag size="small" variant="light" :theme="candidate.risk === 'destructive' ? 'danger' : 'warning'">
-                          {{ t(`automation.risk.${candidate.risk}`, candidate.risk) }}
-                        </t-tag>
-                        <span v-if="candidate.service_name" class="automation-grant__meta">{{ candidate.service_name }}</span>
-                        <t-link theme="primary" hover="color" class="automation-grant__action" @click="allow(candidate)">
-                          {{ t('automation.grants.allow') }}
-                        </t-link>
-                      </li>
-                    </ul>
-                  </template>
-                  <p v-if="!grants.length && !candidates.length" class="automation-detail__muted">{{ t('automation.grants.none') }}</p>
-                </template>
-              </div>
-            </template>
-          </t-popup>
         </div>
         <div
           ref="instructionScroller"
@@ -184,20 +140,14 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
+import { MessagePlugin } from 'tdesign-vue-next'
 import {
-  addAutomationGrant,
   cancelAutomationRun,
-  listAutomationGrantCandidates,
-  listAutomationGrants,
   listAutomationRuns,
   pauseAutomation,
   resumeAutomation,
-  revokeAutomationGrant,
   runAutomationNow,
   type Automation,
-  type AutomationGrant,
-  type AutomationGrantCandidate,
   type AutomationRun,
 } from '@nexus-web/core/api/automation'
 import { describeTrigger, formatInZone, hasEndedOnceSchedule } from '@/utils/automationSchedule'
@@ -224,14 +174,10 @@ const router = useRouter()
 
 const PAGE = 20
 const busy = ref<'' | 'run' | 'toggle'>('')
-const grantsVisible = ref(false)
 const runs = ref<AutomationRun[]>([])
 const runsTotal = ref(0)
 const runsPage = ref(0)
 const runsLoading = ref(false)
-const grants = ref<AutomationGrant[]>([])
-const candidates = ref<AutomationGrantCandidate[]>([])
-const grantsLoading = ref(false)
 const instructionScroller = ref<HTMLElement | null>(null)
 const instructionContent = ref<HTMLElement | null>(null)
 const instructionHasMore = ref(false)
@@ -357,34 +303,15 @@ useAssistantDataChange(changes => {
   if (changes.some(change => change.operation === 'automation.run_now')) void refreshActive(true)
 }, { areas: ['automation'] })
 
-async function loadGrants() {
-  const a = props.automation
-  if (!a) return
-  grantsLoading.value = true
-  try {
-    const [g, c] = await Promise.all([listAutomationGrants(a.id), listAutomationGrantCandidates(a.id)])
-    grants.value = g.data ?? []
-    candidates.value = c.data ?? []
-  } catch (e: any) {
-    MessagePlugin.error(e?.message || t('common.operationFailed'))
-  } finally {
-    grantsLoading.value = false
-  }
-}
-
 watch([() => props.visible, () => props.automation?.id], ([open, id]) => {
   ++detailVersion
   refreshRunsAfterLoad = false
   instructionExpanded.value = false
   clearInterval(poll)
   if (!open || !id) return
-  grantsVisible.value = false
   runs.value = []
   runsTotal.value = 0
-  grants.value = []
-  candidates.value = []
   void loadRuns(true)
-  void loadGrants()
   poll = setInterval(refreshActive, 5000)
 }, { immediate: true })
 
@@ -402,7 +329,6 @@ async function runNow() {
     const res = await runAutomationNow(a.id)
     MessagePlugin.success(t('automation.messages.queued'))
     if (res.data) {
-      grantsVisible.value = false
       runs.value = [res.data, ...runs.value]
       runsTotal.value += 1
     }
@@ -440,39 +366,6 @@ async function cancel(run: AutomationRun) {
   try {
     const res = await cancelAutomationRun(run.id)
     runs.value = runs.value.map((r) => (r.id === run.id ? res.data : r))
-  } catch (e: any) {
-    MessagePlugin.error(e?.message || t('common.operationFailed'))
-  }
-}
-
-function allow(candidate: AutomationGrantCandidate) {
-  const a = props.automation
-  if (!a) return
-  grantsVisible.value = false
-  const destructive = candidate.risk === 'destructive'
-  const dialog = DialogPlugin.confirm({
-    header: t('automation.grants.allowTitle'),
-    body: t(destructive ? 'automation.grants.allowDestructiveBody' : 'automation.grants.allowBody', {
-      label: candidate.label || candidate.tool,
-    }),
-    theme: destructive ? 'danger' : 'warning',
-    confirmBtn: { content: t('automation.grants.allow'), theme: destructive ? 'danger' : 'primary' },
-    onConfirm: async () => {
-      dialog.hide()
-      try {
-        await addAutomationGrant(a.id, candidate.prompt_id)
-        await loadGrants()
-      } catch (e: any) {
-        MessagePlugin.error(e?.message || t('common.operationFailed'))
-      }
-    },
-  })
-}
-
-async function revoke(grant: AutomationGrant) {
-  try {
-    await revokeAutomationGrant(grant.id)
-    await loadGrants()
   } catch (e: any) {
     MessagePlugin.error(e?.message || t('common.operationFailed'))
   }

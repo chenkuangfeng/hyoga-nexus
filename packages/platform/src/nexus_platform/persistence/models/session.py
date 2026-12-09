@@ -28,6 +28,7 @@ class SessionRecord(Base):
             ondelete="RESTRICT", name="fk_sessions_agent_tenant",
         ),
         Index("ix_sessions_tenant_updated", "tenant_id", "updated_at"),
+        Index("ix_sessions_tenant_kind_updated", "tenant_id", "kind", "updated_at"),
         Index("uq_sessions_owner_workspace_dir", "tenant_id", "owner_user_id", "workspace_dir_name", unique=True),
     )
 
@@ -36,6 +37,8 @@ class SessionRecord(Base):
     owner_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     agent_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     runtime_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    #: ``chat`` (ordinary conversation) or ``automation`` (hidden from normal session lists).
+    kind: Mapped[str] = mapped_column(String(24), nullable=False, default="chat", server_default="chat")
     title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     #: Stable filesystem directory name under ``.../sessions/`` (openspec 2026-12-08-workspace-agent-layout).
     workspace_dir_name: Mapped[str | None] = mapped_column(String(120))

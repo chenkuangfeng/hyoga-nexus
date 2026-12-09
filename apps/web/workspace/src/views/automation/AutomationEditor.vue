@@ -16,7 +16,7 @@
               <p class="desc">{{ t('automation.editor.nameDesc') }}</p>
             </div>
             <div class="setting-control">
-              <t-input v-model="form.name" :maxlength="100" :placeholder="t('automation.editor.namePlaceholder')" />
+              <t-input v-model="form.name" :maxlength="120" :placeholder="t('automation.editor.namePlaceholder')" />
             </div>
           </div>
           <div class="setting-row">
@@ -29,9 +29,18 @@
                 :placeholder="t('automation.nexus.agentPlaceholder')" :options="agentOptions" />
             </div>
           </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <label>任务说明</label>
+              <p class="desc">可选，用于在列表中说明该自动任务的业务用途。</p>
+            </div>
+            <div class="setting-control">
+              <t-input v-model="form.description" :maxlength="500" placeholder="例如：每日盘后汇总重点标的公告并推送" />
+            </div>
+          </div>
           <div class="setting-row setting-row-vertical">
             <div class="setting-info">
-              <label>{{ t('automation.fields.instruction') }}<span class="required">*</span></label>
+              <label>{{ t('automation.fields.instruction') }}<span v-if="form.execution_mode !== 'script_only'" class="required">*</span></label>
               <p class="desc">{{ t('automation.editor.unattendedHint') }}</p>
             </div>
             <div class="setting-control setting-control-full automation-editor__stack">
@@ -59,12 +68,9 @@
             </div>
             <div class="setting-control setting-control-full">
               <div class="automation-editor__frequency" role="group" :aria-label="t('automation.editor.frequency')">
-                <label v-for="kind in KINDS" :key="kind" class="automation-editor__frequency-option"
-                  :class="{ 'is-disabled': !isSupportedKind(kind) }">
-                  <input v-model="schedule.kind" type="radio" name="automation-frequency" :value="kind"
-                    :disabled="!isSupportedKind(kind)" />
+                <label v-for="kind in KINDS" :key="kind" class="automation-editor__frequency-option">
+                  <input v-model="schedule.kind" type="radio" name="automation-frequency" :value="kind" />
                   <span>{{ t(`automation.schedule.kinds.${kind}`) }}</span>
-                  <t-tag v-if="!isSupportedKind(kind)" size="small" variant="light">{{ t('planned.badge') }}</t-tag>
                 </label>
               </div>
             </div>
@@ -78,7 +84,6 @@
               <t-checkbox-group v-model="schedule.days" class="automation-editor__days">
                 <t-checkbox v-for="day in WEEK" :key="day" :value="day">{{ weekdayName(day, locale) }}</t-checkbox>
               </t-checkbox-group>
-              <p class="automation-editor__hint">{{ t('automation.nexus.weeklyOneDay') }}</p>
             </div>
           </div>
 
@@ -98,7 +103,7 @@
               <p class="desc">{{ t('automation.nexus.intervalHint', { min: MIN_INTERVAL_MINUTES }) }}</p>
             </div>
             <div class="setting-control">
-              <t-input-number v-model="schedule.every" :min="MIN_INTERVAL_MINUTES" :max="10080" :step="5" :decimal-places="0"
+              <t-input-number v-model="schedule.every" :min="MIN_INTERVAL_MINUTES" :max="43200" :step="5" :decimal-places="0"
                 theme="row" :allow-input-over-limit="false" :aria-label="t('automation.nexus.intervalLabel')" />
             </div>
           </div>
@@ -184,23 +189,27 @@
         <div class="settings-group">
           <div class="setting-row">
             <div class="setting-info">
-              <label>{{ t('automation.fields.accessLevel') }}<t-tag size="small" variant="light" class="automation-editor__planned">{{ t('planned.badge') }}</t-tag></label>
-              <p class="desc">{{ t(`automation.editor.access.${form.access_level}`) }}</p>
+              <label>执行权限模式</label>
+              <p class="desc">
+                {{ form.access_level === 'auto_write'
+                  ? '全自动放行常规写类工具（无需人工审批）；高危参数守卫与破坏性工具仍会被拦截。'
+                  : '只读模式：仅允许检索、查询与分析类工具，拒绝所有写类与破坏性操作。' }}
+              </p>
             </div>
             <div class="setting-control">
-              <t-select v-model="form.access_level" disabled>
-                <t-option v-for="level in ASSISTANT_ACCESS_LEVELS" :key="level" :value="level"
-                  :label="t(`assistant.access.levels.${level}.label`)" />
+              <t-select v-model="form.access_level">
+                <t-option value="read_only" label="仅只读（默认安全）" />
+                <t-option value="auto_write" label="自动执行写操作（免审批）" />
               </t-select>
             </div>
           </div>
           <div class="setting-row">
             <div class="setting-info">
-              <label>{{ t('automation.fields.sessionMode') }}<t-tag size="small" variant="light" class="automation-editor__planned">{{ t('planned.badge') }}</t-tag></label>
+              <label>{{ t('automation.fields.sessionMode') }}</label>
               <p class="desc">{{ t(`automation.editor.sessionModeDesc.${form.session_mode}`) }}</p>
             </div>
             <div class="setting-control">
-              <t-select v-model="form.session_mode" disabled>
+              <t-select v-model="form.session_mode">
                 <t-option value="per_run" :label="t('automation.sessionMode.per_run')" />
                 <t-option value="persistent" :label="t('automation.sessionMode.persistent')" />
               </t-select>
@@ -208,19 +217,19 @@
           </div>
           <div v-if="form.session_mode === 'per_run'" class="setting-row">
             <div class="setting-info">
-              <label>{{ t('automation.fields.carryLastResult') }}<t-tag size="small" variant="light" class="automation-editor__planned">{{ t('planned.badge') }}</t-tag></label>
+              <label>{{ t('automation.fields.carryLastResult') }}</label>
               <p class="desc">{{ t('automation.editor.carryDesc') }}</p>
             </div>
             <div class="setting-control">
-              <t-switch v-model="form.carry_last_result" disabled />
+              <t-switch v-model="form.carry_last_result" />
             </div>
           </div>
           <div class="setting-row">
             <div class="setting-info">
-              <label>{{ t('automation.fields.overlapPolicy') }}<t-tag size="small" variant="light" class="automation-editor__planned">{{ t('planned.badge') }}</t-tag></label>
+              <label>{{ t('automation.fields.overlapPolicy') }}</label>
             </div>
             <div class="setting-control">
-              <t-select v-model="form.overlap_policy" disabled>
+              <t-select v-model="form.overlap_policy">
                 <t-option value="skip" :label="t('automation.overlap.skip')" />
                 <t-option value="queue" :label="t('automation.overlap.queue')" />
               </t-select>
@@ -228,11 +237,11 @@
           </div>
           <div class="setting-row">
             <div class="setting-info">
-              <label>{{ t('automation.fields.misfirePolicy') }}<t-tag size="small" variant="light" class="automation-editor__planned">{{ t('planned.badge') }}</t-tag></label>
+              <label>{{ t('automation.fields.misfirePolicy') }}</label>
               <p class="desc">{{ t('automation.editor.misfireDesc') }}</p>
             </div>
             <div class="setting-control">
-              <t-select v-model="form.misfire_policy" disabled>
+              <t-select v-model="form.misfire_policy">
                 <t-option value="skip" :label="t('automation.misfire.skip')" />
                 <t-option value="run_once" :label="t('automation.misfire.run_once')" />
               </t-select>
@@ -240,47 +249,164 @@
           </div>
           <div class="setting-row">
             <div class="setting-info">
-              <label>{{ t('automation.fields.maxDuration') }}<t-tag size="small" variant="light" class="automation-editor__planned">{{ t('planned.badge') }}</t-tag></label>
+              <label>{{ t('automation.fields.maxDuration') }}</label>
               <p class="desc">{{ t('automation.editor.maxDurationDesc') }}</p>
             </div>
             <div class="setting-control">
               <div class="automation-editor__number">
-                <t-input-number v-model="maxMinutes" disabled :min="1" :max="240" :step="1" :decimal-places="0"
+                <t-input-number v-model="maxMinutes" :min="1" :max="240" :step="1" :decimal-places="0"
                   theme="row" :allow-input-over-limit="false" :aria-label="t('automation.fields.maxDuration')" />
                 <span>{{ t('automation.units.minutes') }}</span>
               </div>
             </div>
           </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <label>连续失败熔断阈值</label>
+              <p class="desc">连续失败达到该次数后自动暂停任务并通知（设为 0 则关闭自动暂停）。</p>
+            </div>
+            <div class="setting-control">
+              <t-input-number v-model="form.max_consecutive_failures" :min="0" :max="20" :step="1" :decimal-places="0" theme="row" />
+            </div>
+          </div>
         </div>
       </div>
 
-      <!-- 审批与通知 -->
+      <!-- 通知与投递（阶段 2） -->
       <div v-show="section === 'notify'" class="section">
         <div class="section-header">
-          <h2>{{ t('automation.editor.sections.notify.title') }}</h2>
-          <p class="section-description">{{ t('automation.editor.sections.notify.desc') }}</p>
+          <h2>通知与主动投递</h2>
+          <p class="section-description">配置站内通知、免打扰活跃时段以及向 IM / Webhook 的主动推送。</p>
         </div>
         <div class="settings-group">
           <div class="setting-row">
             <div class="setting-info">
-              <label>{{ t('automation.fields.approvalTimeout') }}<t-tag size="small" variant="light" class="automation-editor__planned">{{ t('planned.badge') }}</t-tag></label>
-              <p class="desc">{{ t('automation.editor.approvalTimeoutHelp') }}</p>
+              <label>{{ t('automation.fields.notifyOnSuccess') }}</label>
+              <p class="desc">{{ t('automation.editor.notifyHint') }}</p>
             </div>
             <div class="setting-control">
-              <div class="automation-editor__number">
-                <t-input-number v-model="approvalHours" disabled :min="1" :max="168" :step="1" :decimal-places="0"
-                  theme="row" :allow-input-over-limit="false" :aria-label="t('automation.fields.approvalTimeout')" />
-                <span>{{ t('automation.units.hours') }}</span>
+              <t-switch v-model="form.notify_on_success" />
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <label>启用活跃时段（免打扰）</label>
+              <p class="desc">限制任务在指定时段运行或延后外部推送，避免夜间打扰。</p>
+            </div>
+            <div class="setting-control">
+              <t-switch v-model="activeHoursEnabled" />
+            </div>
+          </div>
+          <div v-show="activeHoursEnabled">
+            <div class="setting-row">
+              <div class="setting-info">
+                <label>活跃时段窗口</label>
+                <p class="desc">按任务时区计算，支持跨午夜窗口。</p>
+              </div>
+              <div class="setting-control automation-editor__range">
+                <t-time-picker v-model="activeHoursStart" format="HH:mm" :clearable="false" />
+                <span>至</span>
+                <t-time-picker v-model="activeHoursEnd" format="HH:mm" :clearable="false" />
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <label>非活跃时段策略</label>
+              </div>
+              <div class="setting-control">
+                <t-select v-model="activeHoursPolicy">
+                  <t-option value="defer_notify" label="照常运行，外部通知延后至活跃时段发出" />
+                  <t-option value="skip_run" label="跳过该次触发，不运行任务" />
+                </t-select>
               </div>
             </div>
           </div>
           <div class="setting-row">
             <div class="setting-info">
-              <label>{{ t('automation.fields.notifyOnSuccess') }}<t-tag size="small" variant="light" class="automation-editor__planned">{{ t('planned.badge') }}</t-tag></label>
-              <p class="desc">{{ t('automation.editor.notifyHint') }}</p>
+              <label>结果推送 Webhook URL</label>
+              <p class="desc">可选。任务完成或失败时经安全出站通道 POST JSON 摘要至该地址。</p>
             </div>
             <div class="setting-control">
-              <t-switch v-model="form.notify_on_success" disabled />
+              <t-input v-model="webhookUrl" placeholder="https://example.com/hooks/nexus" clearable />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 高阶自动化（阶段 3） -->
+      <div v-show="section === 'advanced'" class="section">
+        <div class="section-header">
+          <h2>高阶自动化</h2>
+          <p class="section-description">配置自然语言停止条件、技能预采集脚本、前置任务串联与执行次数上限。</p>
+        </div>
+        <div class="settings-group">
+          <div class="setting-row setting-row-vertical">
+            <div class="setting-info">
+              <label>自然语言停止条件</label>
+              <p class="desc">满足该条件时，智能体会自动汇报并停止后续定时调度（例如“当价格突破目标位并完成汇报后停止”）。</p>
+            </div>
+            <div class="setting-control setting-control-full">
+              <t-input v-model="stopCondition" :maxlength="500" placeholder="留空表示持续按计划运行" clearable />
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <label>执行模式</label>
+              <p class="desc">可仅调用智能体、先运行技能脚本采集数据再交由智能体分析，或纯脚本执行（零 Token）。</p>
+            </div>
+            <div class="setting-control">
+              <t-select v-model="form.execution_mode">
+                <t-option value="agent" label="智能体对话执行（默认）" />
+                <t-option value="script_then_agent" label="技能脚本预采集 + 智能体分析" />
+                <t-option value="script_only" label="纯技能脚本执行（无模型）" />
+              </t-select>
+            </div>
+          </div>
+          <div v-show="form.execution_mode !== 'agent'">
+            <div class="setting-row">
+              <div class="setting-info">
+                <label>技能名称<span class="required">*</span></label>
+                <p class="desc">必须为当前智能体已绑定的已发布/内置技能名。</p>
+              </div>
+              <div class="setting-control">
+                <t-input v-model="scriptSkillName" placeholder="例如：market-fetch" />
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <label>脚本相对路径<span class="required">*</span></label>
+                <p class="desc">技能目录内的相对脚本路径，如 scripts/collect.py。</p>
+              </div>
+              <div class="setting-control">
+                <t-input v-model="scriptPath" placeholder="scripts/collect.py" />
+              </div>
+            </div>
+            <div v-show="form.execution_mode === 'script_then_agent'" class="setting-row">
+              <div class="setting-info">
+                <label>脚本无输出时跳过智能体</label>
+                <p class="desc">脚本标准输出为空时直接结束本次运行，节省模型调用。</p>
+              </div>
+              <div class="setting-control">
+                <t-switch v-model="scriptSkipOnEmpty" />
+              </div>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <label>串联上游任务</label>
+              <p class="desc">可选。运行时自动注入所选任务最近一次成功结果作为参考上下文。</p>
+            </div>
+            <div class="setting-control">
+              <t-select v-model="contextFromJobId" clearable placeholder="不串联上游任务" :options="upstreamOptions" />
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <label>最大运行总次数</label>
+              <p class="desc">可选。达到该次数后任务自动完成并停止调度。</p>
+            </div>
+            <div class="setting-control">
+              <t-input-number v-model="maxRuns" :min="1" :max="100000" :step="1" :decimal-places="0" theme="row" placeholder="不限" />
             </div>
           </div>
         </div>
@@ -311,19 +437,20 @@ import SettingsModalShell from '@nexus-web/core/components/SettingsModalShell.vu
 import { useModalShell } from '@nexus-web/core/composables/useModalShell'
 import {
   createAutomation,
+  listAutomations,
   updateAutomation,
   validateAutomationTrigger,
   type Automation,
+  type AutomationAccessLevel,
+  type AutomationExecutionMode,
   type AutomationInput,
 } from '@nexus-web/core/api/automation'
-import { ASSISTANT_ACCESS_LEVELS } from '@nexus-web/core/api/assistant'
 import {
   browserTimezone,
   defaultScheduleForm,
   formatInZone,
-  scheduleFormFromTrigger,
-  isSupportedKind,
   MIN_INTERVAL_MINUTES,
+  scheduleFormFromTrigger,
   timezoneOptions,
   triggerFromScheduleForm,
   weekdayName,
@@ -341,11 +468,10 @@ const emit = defineEmits<{ 'update:visible': [value: boolean]; saved: [value: Au
 const { t, locale } = useI18n()
 const authStore = useAuthStore()
 
-type Section = 'basic' | 'schedule' | 'execution' | 'notify'
+type Section = 'basic' | 'schedule' | 'execution' | 'notify' | 'advanced'
 
 const VARIABLE_TAGS = ['now', 'last_run_at', 'last_success_at', 'run_id', 'automation_name']
   .map((name) => `{{${name}}}`)
-// The kinds Nexus can schedule come first; the rest stay visible as "待实现" (see isSupportedKind).
 const KINDS: ScheduleKind[] = ['interval', 'daily', 'weekly', 'weekdays', 'monthly', 'hourly', 'once', 'custom']
 const WEEK = [1, 2, 3, 4, 5, 6, 0]
 
@@ -364,45 +490,65 @@ const navGroups = computed(() => [
     label: t('automation.editor.navGroups.run'),
     items: [
       { key: 'execution', label: t('automation.editor.sections.execution.title'), icon: 'secured' },
-      { key: 'notify', label: t('automation.editor.sections.notify.title'), icon: 'notification' },
+      { key: 'notify', label: '通知与投递', icon: 'notification' },
+      { key: 'advanced', label: '高阶自动化', icon: 'setting' },
     ],
   },
 ])
 
-const blank = (): Required<Omit<AutomationInput, 'trigger' | 'limits' | 'description'>> => ({
+const blank = () => ({
   name: '',
+  description: '',
   agent_id: '',
   model_id: '',
   instruction: '',
-  session_mode: 'per_run',
+  session_mode: 'per_run' as 'per_run' | 'persistent',
   carry_last_result: false,
-  misfire_policy: 'skip',
-  overlap_policy: 'skip',
-  access_level: 'confirm',
-  approval_timeout_minutes: 1440,
+  misfire_policy: 'skip' as 'skip' | 'run_once',
+  overlap_policy: 'skip' as 'skip' | 'queue',
+  access_level: 'read_only' as AutomationAccessLevel,
+  max_consecutive_failures: 3,
   notify_on_success: false,
+  execution_mode: 'agent' as AutomationExecutionMode,
 })
 
 const form = reactive(blank())
 const schedule = reactive(defaultScheduleForm())
 const timezone = ref(browserTimezone())
 const maxMinutes = ref(30)
+const maxRuns = ref<number | undefined>(undefined)
+const activeHoursEnabled = ref(false)
+const activeHoursStart = ref('08:30')
+const activeHoursEnd = ref('22:00')
+const activeHoursPolicy = ref<'defer_notify' | 'skip_run'>('defer_notify')
+const webhookUrl = ref('')
+const stopCondition = ref('')
+const scriptSkillName = ref('')
+const scriptPath = ref('')
+const scriptSkipOnEmpty = ref(false)
+const contextFromJobId = ref<string>('')
 const saving = ref(false)
 
 const zones = computed(() => timezoneOptions(timezone.value))
 
-// Active agents of the space; each run uses the agent's current configuration.
 const agents = ref<NexusAgent[]>([])
 const agentsLoading = ref(false)
+const ownJobs = ref<Automation[]>([])
+
 const agentOptions = computed(() => {
   const list = agents.value.filter(agent => agent.status === 'active').map(agent => ({ value: agent.id, label: agent.name }))
   const current = props.automation?.agent_id
-  // An existing task keeps showing its agent even if the agent was archived since.
   if (current && !list.some(item => item.value === current)) list.push({ value: current, label: props.automation?.agent_name || current })
   return list
 })
 
-async function loadAgents() {
+const upstreamOptions = computed(() =>
+  ownJobs.value
+    .filter(item => item.id !== props.automation?.id)
+    .map(item => ({ value: item.id, label: item.name })),
+)
+
+async function loadOptions() {
   agentsLoading.value = true
   try {
     agents.value = await listNexusAgents(authStore.effectiveTenantId || '')
@@ -411,21 +557,13 @@ async function loadAgents() {
   } finally {
     agentsLoading.value = false
   }
+  try {
+    const jobRes = await listAutomations('mine')
+    ownJobs.value = jobRes?.data ?? []
+  } catch {
+    ownJobs.value = []
+  }
 }
-
-// Weekly tasks run on one day (the Nexus rule); picking another day replaces the first.
-watch(() => [...schedule.days], (now, before) => {
-  if (schedule.kind !== 'weekly' || now.length <= 1) return
-  schedule.days = [now.find(day => !before.includes(day)) ?? now[now.length - 1]]
-})
-
-const approvalHours = computed({
-  get: () => Math.max(1, Math.round(form.approval_timeout_minutes / 60)),
-  set: (v: number | undefined) => {
-    if (v === undefined || !Number.isFinite(v)) return
-    form.approval_timeout_minutes = Math.min(168, Math.max(1, Math.round(v))) * 60
-  },
-})
 
 const clock = computed({
   get: () => `${String(schedule.hour).padStart(2, '0')}:${String(schedule.minute).padStart(2, '0')}`,
@@ -445,7 +583,15 @@ function close() {
 const modalShell = useModalShell({
   visible: () => props.visible,
   close,
-  snapshot: () => ({ form, schedule, timezone: timezone.value, maxMinutes: maxMinutes.value }),
+  snapshot: () => ({
+    form, schedule, timezone: timezone.value, maxMinutes: maxMinutes.value,
+    maxRuns: maxRuns.value, activeHoursEnabled: activeHoursEnabled.value,
+    activeHoursStart: activeHoursStart.value, activeHoursEnd: activeHoursEnd.value,
+    activeHoursPolicy: activeHoursPolicy.value, webhookUrl: webhookUrl.value,
+    stopCondition: stopCondition.value, scriptSkillName: scriptSkillName.value,
+    scriptPath: scriptPath.value, scriptSkipOnEmpty: scriptSkipOnEmpty.value,
+    contextFromJobId: contextFromJobId.value,
+  }),
 })
 
 watch(() => props.visible, (open) => {
@@ -456,27 +602,56 @@ watch(() => props.visible, (open) => {
   Object.assign(schedule, defaultScheduleForm())
   timezone.value = browserTimezone()
   maxMinutes.value = 30
+  maxRuns.value = undefined
+  activeHoursEnabled.value = false
+  activeHoursStart.value = '08:30'
+  activeHoursEnd.value = '22:00'
+  activeHoursPolicy.value = 'defer_notify'
+  webhookUrl.value = ''
+  stopCondition.value = ''
+  scriptSkillName.value = ''
+  scriptPath.value = ''
+  scriptSkipOnEmpty.value = false
+  contextFromJobId.value = ''
   if (a) {
     Object.assign(form, {
       name: a.name,
+      description: a.description || '',
       agent_id: a.agent_id || '',
-      model_id: '',
+      model_id: a.model_id || '',
       instruction: a.instruction,
       session_mode: a.session_mode,
       carry_last_result: a.carry_last_result,
       misfire_policy: a.misfire_policy,
       overlap_policy: a.overlap_policy,
-      access_level: a.access_level,
-      approval_timeout_minutes: a.approval_timeout_minutes,
+      access_level: a.access_level === 'auto_write' ? 'auto_write' : 'read_only',
+      max_consecutive_failures: a.max_consecutive_failures ?? 3,
       notify_on_success: a.notify_on_success,
+      execution_mode: a.execution_mode || 'agent',
     })
     Object.assign(schedule, scheduleFormFromTrigger(a.trigger))
     timezone.value = a.trigger.timezone || 'UTC'
     maxMinutes.value = a.limits?.max_duration_minutes || 30
+    maxRuns.value = typeof a.max_runs === 'number' ? a.max_runs : undefined
+    if (a.active_hours?.start && a.active_hours?.end) {
+      activeHoursEnabled.value = true
+      activeHoursStart.value = a.active_hours.start
+      activeHoursEnd.value = a.active_hours.end
+      activeHoursPolicy.value = a.active_hours.policy || 'defer_notify'
+    }
+    const existingWebhook = (a.delivery_config?.targets || []).find(item => item.kind === 'webhook')
+    webhookUrl.value = existingWebhook?.url || ''
+    stopCondition.value = a.stop_condition || ''
+    if (a.pre_script) {
+      scriptSkillName.value = a.pre_script.skill_name || ''
+      scriptPath.value = a.pre_script.script || ''
+      scriptSkipOnEmpty.value = Boolean(a.pre_script.skip_agent_on_empty)
+    }
+    contextFromJobId.value = a.context_from_job_id || ''
   }
   previewRuns.value = []
   previewError.value = ''
-  if (open) void loadAgents()
+  if (open) void loadOptions()
   modalShell.markClean()
 }, { immediate: true })
 
@@ -506,12 +681,14 @@ watch([trigger, () => props.visible], () => {
   }, 400)
 }, { deep: true })
 
-// The first section with a problem, with what to tell the user.
 function firstProblem(): [Section, string] | null {
   if (!form.name.trim()) return ['basic', t('automation.editor.errors.name')]
   if (!props.automation && !form.agent_id) return ['basic', t('automation.nexus.agentRequired')]
-  if (!form.instruction.trim()) return ['basic', t('automation.editor.errors.instruction')]
+  if (form.execution_mode !== 'script_only' && !form.instruction.trim()) return ['basic', t('automation.editor.errors.instruction')]
   if (!trigger.value || previewError.value) return ['schedule', previewError.value || t('automation.editor.errors.schedule')]
+  if (form.execution_mode !== 'agent' && (!scriptSkillName.value.trim() || !scriptPath.value.trim())) {
+    return ['advanced', '请填写预采集技能名称与脚本相对路径']
+  }
   return null
 }
 
@@ -523,12 +700,36 @@ async function save() {
     return
   }
   saving.value = true
+  const nonWebhookTargets = (props.automation?.delivery_config?.targets || []).filter(item => item.kind !== 'webhook')
+  const trimmedWebhook = webhookUrl.value.trim()
+  const targets = trimmedWebhook
+    ? [...nonWebhookTargets, { key: 'webhook-primary', kind: 'webhook' as const, url: trimmedWebhook, on_events: ['completed' as const, 'failed' as const] }]
+    : nonWebhookTargets
   const input: AutomationInput = {
     ...form,
     agent_id: form.agent_id || undefined,
     name: form.name.trim(),
+    description: form.description.trim(),
     trigger: trigger.value!,
     limits: { max_duration_minutes: maxMinutes.value },
+    max_runs: maxRuns.value ?? null,
+    active_hours: activeHoursEnabled.value
+      ? { start: activeHoursStart.value, end: activeHoursEnd.value, policy: activeHoursPolicy.value }
+      : null,
+    delivery_config: targets.length || props.automation?.delivery_config?.failure_destination
+      ? { ...(props.automation?.delivery_config || {}), targets }
+      : {},
+    stop_condition: stopCondition.value.trim() || null,
+    pre_script: form.execution_mode !== 'agent'
+      ? {
+          skill_name: scriptSkillName.value.trim(),
+          script: scriptPath.value.trim(),
+          args: [],
+          timeout_seconds: 300,
+          skip_agent_on_empty: scriptSkipOnEmpty.value,
+        }
+      : null,
+    context_from_job_id: contextFromJobId.value || null,
   }
   try {
     const res = props.automation
@@ -572,9 +773,7 @@ async function save() {
   box-sizing: border-box;
 }
 
-.section {
-  width: 100%;
-}
+.section { width: 100%; }
 
 .section-header {
   margin-bottom: 20px;
@@ -594,10 +793,7 @@ async function save() {
   }
 }
 
-.settings-group {
-  display: flex;
-  flex-direction: column;
-}
+.settings-group { display: flex; flex-direction: column; }
 
 .setting-row {
   display: flex;
@@ -608,18 +804,12 @@ async function save() {
   padding: 16px 0;
   border-bottom: 1px solid var(--td-component-stroke);
 
-  &:last-child {
-    border-bottom: none;
-  }
+  &:last-child { border-bottom: none; }
 
   &.setting-row-vertical {
     flex-direction: column;
     gap: 12px;
-
-    .setting-info {
-      flex: none;
-      max-width: 100%;
-    }
+    .setting-info { flex: none; max-width: 100%; }
   }
 }
 
@@ -634,11 +824,7 @@ async function save() {
     color: var(--td-text-color-primary);
     font-size: var(--app-text-lg);
     font-weight: 500;
-
-    .required {
-      margin-left: 2px;
-      color: var(--td-error-color);
-    }
+    .required { margin-left: 2px; color: var(--td-error-color); }
   }
 
   .desc {
@@ -671,6 +857,11 @@ async function save() {
   }
 }
 
+.automation-editor__range {
+  align-items: center;
+  gap: 8px;
+}
+
 .automation-editor__stack {
   flex-direction: column;
   gap: 8px;
@@ -692,8 +883,6 @@ async function save() {
   }
 }
 
-.automation-editor__planned { margin-left: 8px; }
-
 .automation-editor__frequency {
   display: flex;
   flex-wrap: wrap;
@@ -706,14 +895,6 @@ async function save() {
   align-items: center;
   gap: 6px;
   cursor: pointer;
-
-  // Kinds Nexus cannot schedule yet stay visible with a "待实现" tag and cannot be picked.
-  &.is-disabled {
-    cursor: not-allowed;
-    opacity: 0.6;
-
-    input { cursor: not-allowed; }
-  }
 
   input {
     position: absolute;
@@ -803,12 +984,8 @@ async function save() {
     gap: 8px;
   }
 
-  :deep(.t-icon) {
-    color: var(--td-brand-color);
-  }
+  :deep(.t-icon) { color: var(--td-brand-color); }
 }
 
-.automation-editor__muted {
-  color: var(--td-text-color-placeholder);
-}
+.automation-editor__muted { color: var(--td-text-color-placeholder); }
 </style>

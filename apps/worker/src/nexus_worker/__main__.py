@@ -193,9 +193,9 @@ def run_loop(factory, worker_id: str, stopped: threading.Event, *, epoch: int, w
             deletion_tick(factory)
             processed = run_once(factory, worker_id, stopped=stopped, ledger_epoch=epoch, watchdog=watchdog)
             if background and not processed:
-                # Scheduled tasks that are due start their Runs here (openspec 2026-11-07-tool-expansion 8.2).
-                from .schedule import schedule_tick
-                processed = schedule_tick(factory)
+                # Scheduled tasks that are due start their Runs here (openspec 2026-12-09-automation-platform).
+                from .schedule import automation_delivery_tick, schedule_tick
+                processed = schedule_tick(factory) or automation_delivery_tick(factory)
             if background and not processed:
                 # Dependency builds of skills being installed, and cleanup of interrupted ones (skill-evolution S3).
                 from .skill_install import skill_install_tick
@@ -272,8 +272,10 @@ def _background_pass(factory, worker_id: str, knowledge_concurrency: int) -> boo
     from nexus_platform.sessions.deletion import deletion_tick
     if deletion_tick(factory):
         return True
-    from .schedule import schedule_tick
+    from .schedule import automation_delivery_tick, schedule_tick
     if schedule_tick(factory):
+        return True
+    if automation_delivery_tick(factory):
         return True
     from .wecom_sync import wecom_tick
     if wecom_tick(factory):

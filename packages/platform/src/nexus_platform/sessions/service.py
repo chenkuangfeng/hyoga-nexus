@@ -15,16 +15,16 @@ from nexus_platform.persistence.models import AgentRecord, SessionRecord
 
 
 def create_session(
-    session: Session, principal: Principal, tenant_id: UUID, *, agent_id: UUID, title: str = ""
+    session: Session, principal: Principal, tenant_id: UUID, *, agent_id: UUID, title: str = "", kind: str = "chat"
 ) -> SessionRecord:
     """创建已授权会话并提交；事务内组合请使用 create_session_in_transaction。"""
     with session.begin():
         return create_session_in_transaction(session, principal, tenant_id,
-                                             agent_id=agent_id, title=title)
+                                             agent_id=agent_id, title=title, kind=kind)
 
 
 def create_session_in_transaction(
-    session: Session, principal: Principal, tenant_id: UUID, *, agent_id: UUID, title: str = ""
+    session: Session, principal: Principal, tenant_id: UUID, *, agent_id: UUID, title: str = "", kind: str = "chat"
 ) -> SessionRecord:
     """在调用方事务内创建会话，复用成员、智能体和模型授权，不提交事务。
 
@@ -53,7 +53,7 @@ def create_session_in_transaction(
     authorize_model(session, tenant_id, user.id, agent.model_profile_id)
     created = SessionRecord(
         id=new_id(), tenant_id=tenant_id, owner_user_id=user.id,
-        agent_id=agent.id, runtime_type=agent.runtime_type,
+        agent_id=agent.id, runtime_type=agent.runtime_type, kind=kind,
         title=title.strip(), status="active", created_at=now, updated_at=now,
     )
     session.add(created)
@@ -61,12 +61,16 @@ def create_session_in_transaction(
     return created
 
 
-def list_sessions(session: Session, principal: Principal, tenant_id: UUID) -> list[SessionRecord]:
+def list_sessions(
+    session: Session, principal: Principal, tenant_id: UUID, *, include_automation: bool = False
+) -> list[SessionRecord]:
     with session.begin():
         user = resolve_user(session, principal)
         require_tenant(session, tenant_id)
         require_membership(session, tenant_id, user.id)
         query = select(SessionRecord).where(SessionRecord.tenant_id == tenant_id)
+        if not include_automation:
+            query = query.where(SessionRecord.kind == "chat")
         if not is_space_manager(session, tenant_id, user.id):
             query = query.where(SessionRecord.owner_user_id == user.id)
         return list(session.scalars(query.order_by(SessionRecord.updated_at.desc())))

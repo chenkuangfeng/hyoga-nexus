@@ -20,7 +20,7 @@ from nexus_core.deployment import CONFIG_RELATIVE_PATH, DeploymentConfigError, s
 from nexus_core.platform import Principal, TenantRole, utc_now
 from nexus_platform.errors import Conflict, NotFound
 from nexus_platform.identity.service import require_membership, resolve_user
-from nexus_platform.persistence.models import RunRecord, ToolInvocationRecord
+from nexus_platform.persistence.models import RunRecord, SessionRecord, ToolInvocationRecord
 from nexus_platform.persistence.models.ledger import SessionAdmissionRecord
 from nexus_platform.persistence.models.schedule import CronJobRecord
 from nexus_platform.persistence.unit_of_work import SqlAlchemyUnitOfWork
@@ -119,17 +119,25 @@ def resolve_unknown_run(db: Session, principal: Principal, tenant_id: UUID, run_
 def settle_unattended(db: Session, now: datetime | None = None) -> list[UUID]:
     """Clear blocks held by scheduled tasks' sessions: nobody is waiting on them, and nobody could say to resend.
 
-    Called at start-up recovery right after the lost Runs were marked ``unknown``. Returns the cleared run ids.
+    Covers both persistent (``CronJobRecord.session_id``) and per-run (``SessionRecord.kind == 'automation'``)
+    sessions, and marks their linked ``cron_job_runs`` ledger entry ``needs_attention``.
     """
+    from nexus_platform.schedule.service import mark_unknown_job_run
+    from sqlalchemy import or_
     now = now or utc_now()
     rows = db.execute(select(SessionAdmissionRecord, RunRecord)
                       .join(RunRecord, RunRecord.id == SessionAdmissionRecord.run_id)
-                      .join(CronJobRecord, CronJobRecord.session_id == SessionAdmissionRecord.session_id)
-                      .where(SessionAdmissionRecord.status == "unknown")).all()
+                      .join(SessionRecord, SessionRecord.id == SessionAdmissionRecord.session_id)
+                      .outerjoin(CronJobRecord, CronJobRecord.session_id == SessionAdmissionRecord.session_id)
+                      .where(
+                          SessionAdmissionRecord.status == "unknown",
+                          or_(CronJobRecord.id.is_not(None), SessionRecord.kind == "automation"),
+                      )).all()
     cleared = []
     for admission, run in rows:
         if ledger.resolve_unknown_admin(db, admission_id=admission.admission_id, tenant_id=run.tenant_id,
                                         actor_id=run.principal_id, now=now, by="system"):
+            mark_unknown_job_run(db, run.id, now=now)
             cleared.append(run.id)
     return cleared
 

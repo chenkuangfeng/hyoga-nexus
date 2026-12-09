@@ -13,13 +13,14 @@ export function hasEndedOnceSchedule(automation: Pick<Automation, 'enabled' | 't
 export type ScheduleKind = 'interval' | 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'once' | 'custom'
 
 /**
- * Kinds the Nexus scheduler can run (design 8.2a): every N minutes, daily, and weekly on one day. The editor shows the
- * others as "待实现" and does not let them be chosen.
+ * All schedule kinds are supported by Nexus (openspec 2026-12-09-automation-platform).
  */
-export const SUPPORTED_KINDS: readonly ScheduleKind[] = ['interval', 'daily', 'weekly']
+export const SUPPORTED_KINDS: readonly ScheduleKind[] = [
+  'interval', 'daily', 'weekly', 'weekdays', 'monthly', 'hourly', 'once', 'custom',
+]
 
-/** Shortest interval the scheduler accepts, in minutes (`MIN_INTERVAL_MINUTES` of the backend). */
-export const MIN_INTERVAL_MINUTES = 15
+/** Shortest interval the scheduler accepts by default, in minutes. */
+export const MIN_INTERVAL_MINUTES = 5
 
 export function isSupportedKind(kind: ScheduleKind): boolean {
   return SUPPORTED_KINDS.includes(kind)

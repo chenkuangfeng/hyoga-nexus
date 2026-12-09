@@ -160,8 +160,11 @@ from nexus_api.http.governance import router as governance_router
 app.include_router(governance_router)
 from nexus_api.http.mcp import router as mcp_router
 app.include_router(mcp_router)
-from nexus_api.http.schedules import router as schedules_router
+from nexus_api.http.schedules import router as schedules_router, webhooks_router as automation_webhooks_router
 app.include_router(schedules_router)
+app.include_router(automation_webhooks_router)
+from nexus_api.http.notifications import router as notifications_router
+app.include_router(notifications_router)
 from nexus_api.http.artifacts import router as artifacts_router
 app.include_router(artifacts_router)
 add_tenant_admin_aliases(

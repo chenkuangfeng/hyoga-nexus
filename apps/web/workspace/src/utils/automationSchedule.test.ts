@@ -130,7 +130,8 @@ test('an every-N-minutes trigger is its own kind and round-trips', () => {
   assert.equal(said, 'automation.schedule.describe.everyMinutes:30')
 })
 
-test('only the kinds Nexus can schedule are selectable', () => {
-  assert.deepEqual((['interval', 'daily', 'weekly'] as const).map(isSupportedKind), [true, true, true])
-  for (const kind of ['hourly', 'weekdays', 'monthly', 'once', 'custom'] as const) assert.equal(isSupportedKind(kind), false, kind)
+test('all 8 schedule kinds are selectable in Nexus', () => {
+  for (const kind of ['interval', 'daily', 'weekly', 'hourly', 'weekdays', 'monthly', 'once', 'custom'] as const) {
+    assert.equal(isSupportedKind(kind), true, kind)
+  }
 })

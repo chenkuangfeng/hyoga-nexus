@@ -21,7 +21,8 @@ class RunSubmissionService:
 
     def submit(self, principal: Principal, tenant_id: UUID, session_id: UUID, *,
                message: str, idempotency_key: str, channel_locale: str = '',
-               public_progress: bool = False) -> tuple[Run, bool]:
+               public_progress: bool = False, automation_context: dict | None = None,
+               model_profile_id_override: UUID | None = None) -> tuple[Run, bool]:
         """Submit or replay after current authorization, freezing the current agent and model config.
 
         Invalid keys raise ValueError; invisible resources raise NotFound/Forbidden and
@@ -49,12 +50,13 @@ class RunSubmissionService:
             bindings = work.catalog.bindings(agent.id)
             for binding in bindings:
                 work.access.require_resource(tenant_id, binding)
+            target_model_id = model_profile_id_override or agent.model_profile_id
             work.access.require_agent_run(tenant_id, member.user_id, agent.id)
-            work.access.require_model(tenant_id, member.user_id, agent.model_profile_id)
+            work.access.require_model(tenant_id, member.user_id, target_model_id)
             require_quota = getattr(work.access, 'require_usage_quota', None)
             if require_quota is not None:
                 require_quota(tenant_id, member.user_id)
-            model = work.catalog.model(agent.model_profile_id)
+            model = work.catalog.model(target_model_id)
             if model is None:
                 raise Conflict("Agent model profile is unavailable")
             if model.tenant_id != tenant_id:
@@ -68,7 +70,11 @@ class RunSubmissionService:
                 raise Conflict("Session is blocked by an unresolved run")
             from .runtime_policy import resolve
             policy = work.catalog.runtime_policy(tenant_id) if agent.runtime_type == 'native' else None
-            effective_budgets = resolve(agent.budgets, policy) if policy is not None else agent.budgets
+            effective_budgets = dict(resolve(agent.budgets, policy) if policy is not None else agent.budgets)
+            if automation_context and isinstance(automation_context.get("max_duration_minutes"), int):
+                cap_seconds = max(60, automation_context["max_duration_minutes"] * 60)
+                existing_seconds = effective_budgets.get("max_seconds")
+                effective_budgets["max_seconds"] = min(existing_seconds, cap_seconds) if isinstance(existing_seconds, (int, float)) and existing_seconds > 0 else cap_seconds
             config_snapshot = {
                 "agent_id": str(agent.id),
                 "runtime_type": agent.runtime_type,
@@ -84,6 +90,7 @@ class RunSubmissionService:
                 "membership_role": member.role,
                 **({"channel_locale": channel_locale} if channel_locale else {}),
                 **({"public_progress": True} if public_progress and agent.runtime_type == 'native' else {}),
+                **({"automation": dict(automation_context)} if automation_context else {}),
                 "authorized_at": now.isoformat(),
             }
             candidate = Run(
