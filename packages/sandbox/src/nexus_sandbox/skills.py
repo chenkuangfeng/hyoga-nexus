@@ -39,6 +39,19 @@ def _safe_relative(path: str) -> str:
     return path
 
 
+def _rmtree_readonly(path: Path) -> None:
+    """Remove a directory tree even when files inside were marked read-only (Windows chmod 0o444)."""
+    def _on_error(func, target_path, _exc_info):
+        try:
+            os.chmod(target_path, 0o700)
+            func(target_path)
+        except OSError:
+            pass
+
+    if path.exists():
+        shutil.rmtree(path, onerror=_on_error)
+
+
 def project(skills_dir: Path, name: str, content_hash: str, files: dict[str, str | bytes]) -> Path:
     """Write the skill's files under `skills_dir` and return the directory; reuse it when it already exists.
 
@@ -76,7 +89,7 @@ def project(skills_dir: Path, name: str, content_hash: str, files: dict[str, str
             if not target.is_dir():  # not a lost race: the rename really failed
                 raise SandboxError('sandbox_skill_projection_failed') from None
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        _rmtree_readonly(staging)
     return target
 
 

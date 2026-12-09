@@ -127,6 +127,7 @@ def run_build(factory: sessionmaker, version_id: UUID) -> str:
             if not target.exists():  # another build of the same content and environment already produced it
                 (staging / 'env').rename(target)
                 (target / 'installed.json').unlink(missing_ok=True)
+        private_projection: tuple[str, str, str, str, str] | None = None
         with factory() as db, db.begin():
             row = db.get(SkillVersionRecord, version_id)
             if row is None or row.build_state != 'installing':  # stopped while building
@@ -135,6 +136,29 @@ def run_build(factory: sessionmaker, version_id: UUID) -> str:
             row.env_ref, row.build_log, row.build_error = name, result.log[-8000:], None
             service.activate(db, skill, row, row.created_by)
             _invalidate_caches_after_activate(db, skill)
+            if skill.owner_user_id is not None and skill.agent_id is not None:
+                from nexus_platform.persistence.models import AgentRecord, TenantRecord, UserRecord
+                from nexus_platform.workspace_names import ensure_agent_dir, ensure_tenant_dir, ensure_user_dir
+                tenant = db.get(TenantRecord, skill.tenant_id)
+                agent = db.get(AgentRecord, skill.agent_id)
+                user = db.get(UserRecord, skill.owner_user_id)
+                private_projection = (
+                    ensure_tenant_dir(db, tenant) if tenant is not None else str(skill.tenant_id),
+                    ensure_agent_dir(db, agent) if agent is not None else str(skill.agent_id),
+                    ensure_user_dir(db, user) if user is not None else str(skill.owner_user_id),
+                    skill.name,
+                    row.content_hash,
+                )
+        if private_projection is not None:
+            tenant_dir, agent_dir, user_dir, skill_name, content_hash = private_projection
+            try:
+                from nexus_sandbox.skills import skill_workspace_for
+                workspace = skill_workspace_for(
+                    settings.root, tenant_dir=tenant_dir, agent_dir=agent_dir, user_dir=user_dir,
+                )
+                workspace.project(skill_name, content_hash, {**files, **binary})
+            except Exception:
+                logger.warning('Failed to project activated private skill %s into workspace', skill_name, exc_info=True)
         return 'ready'
     except Exception:
         logger.exception('Skill install failed')

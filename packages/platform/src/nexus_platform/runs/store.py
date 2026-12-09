@@ -1158,10 +1158,15 @@ class DurableRuntimeStore:
                                    profile=behavior.sandbox_profile)
                 if not out.get('unchanged'):
                     self._invalidate_skill_caches(db, run)
-                if out.get('build_state') == 'ready' and out.get('version_id'):
+                version_id = out.get('version_id')
+                if out.get('unchanged') and not version_id:
+                    skill_row = private.private_skill(db, run.tenant_id, run.principal_id, name, agent_id=agent_id)
+                    if skill_row is not None and skill_row.current_version_id is not None:
+                        version_id = str(skill_row.current_version_id)
+                if (out.get('build_state') == 'ready' or out.get('unchanged')) and version_id:
                     from nexus_platform.persistence.models import SkillVersionFileRecord, SkillVersionRecord
-                    version = db.get(SkillVersionRecord, UUID(str(out['version_id'])))
-                    if version is not None:
+                    version = db.get(SkillVersionRecord, UUID(str(version_id)))
+                    if version is not None and version.build_state == 'ready':
                         files: dict[str, str | bytes] = {
                             row.path: row.content for row in db.scalars(
                                 select(SkillVersionFileRecord).where(SkillVersionFileRecord.version_id == version.id)

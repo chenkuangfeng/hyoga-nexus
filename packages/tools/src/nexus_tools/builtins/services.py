@@ -1,6 +1,9 @@
 """Access to the Run-scoped services that shared builtin tools need."""
 import asyncio
+import logging
 from nexus_core.runtime import RuntimeFault
+
+logger = logging.getLogger('nexus_tools.services')
 
 
 class RunServices:
@@ -39,8 +42,8 @@ class RunServices:
                 or getattr(self.sandbox, 'sync_skill_draft', None))
 
     def _skill_projector(self):
-        return (getattr(self.sandbox, 'project_skill', None)
-                or getattr(self.skill_workspace, 'project', None))
+        return (getattr(self.skill_workspace, 'project', None)
+                or getattr(self.sandbox, 'project_skill', None))
 
     async def skill_manage(self, action: str, arguments: dict):
         """Sync any direct `/drafts/<name>` edits into the DB draft, apply the action, and refresh the mirror."""
@@ -84,7 +87,7 @@ class RunServices:
                 await asyncio.to_thread(project, name, content_hash, files)
             except Exception:
                 # Database remains authoritative; projection can always be rebuilt on load_skill / run_skill.
-                pass
+                logger.warning('Failed to project saved skill %s into workspace', name, exc_info=True)
         return result
 
 

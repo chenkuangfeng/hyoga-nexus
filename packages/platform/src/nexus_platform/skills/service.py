@@ -188,6 +188,7 @@ def _publish_version(db: Session, tenant_id: UUID, user_id: UUID, skill_md: str,
     db.flush()
     for path, content in clean.items():
         db.add(SkillVersionFileRecord(version_id=version.id, path=path, content=content))
+    db.flush()  # same-transaction callers (e.g. save_skill projection under autoflush=False) read these rows immediately
     installing = has_manifest(clean)
     if installing:
         # A dependency manifest means an environment must be built first; the version is not served until the
