@@ -69,3 +69,30 @@ test('领取绑定码期间阻止重复请求，重置后不展示迟到的绑�
   assert.equal(s.vm.claim, null)
   assert.equal(s.vm.claimLoading, null)
 })
+
+test('已绑定或已过期微信渠道点击重新绑定切换展示二维码，确认后恢复已绑定并更新列表', async t => {
+  const s = setup(t, 'personal'); await flush()
+  const activeRow = {...s.row, status: 'active', bound: true, platform: 'wechat', enabled: true}
+  const expiredRow = {...s.row, status: 'expired', bound: true, platform: 'wechat', enabled: true}
+
+  // 过期渠道即使保留了 bound_external_id 也不应误报为已绑定
+  s.vm.openDrawer(expiredRow)
+  assert.equal(s.vm.wechatBound, false)
+
+  // 已激活微信渠道初始显示已绑定，点击重新绑定后必须切到二维码视图
+  s.vm.openDrawer(activeRow)
+  assert.equal(s.vm.wechatBound, true)
+  let resolvePoll: (value: unknown) => void = () => {}
+  s.api.pollWechatBinding = () => new Promise(done => { resolvePoll = done })
+  await s.vm.startWeChatBinding()
+  assert.equal(s.vm.wechatQRContent, 'private-qr-content')
+  assert.equal(s.vm.wechatBound, false, 'QR code must replace the bound-status banner during rebind')
+
+  // 扫码确认后清空二维码、恢复已绑定状态并刷新列表行
+  t.mock.timers.tick(1500)
+  resolvePoll({status: 'confirmed', channel: {...s.row, status: 'active', bound: true}})
+  await flush()
+  assert.equal(s.vm.wechatQRContent, '')
+  assert.equal(s.vm.wechatBound, true)
+  assert.equal(s.vm.rows[0].status, 'active')
+})

@@ -552,7 +552,7 @@
               <div v-if="wechatBound" class="wechat-bound-status">
                 <t-icon name="check-circle-filled" class="bound-icon" />
                 <span>{{ $t('agentEditor.im.wechatBindSuccess') }}</span>
-                <t-button size="small" variant="outline" theme="default" @click="startWeChatBinding">
+                <t-button size="small" variant="outline" theme="default" :loading="wechatLoading" @click="startWeChatBinding">
                   {{ $t('agentEditor.im.wechatRebind') }}
                 </t-button>
               </div>
@@ -668,7 +668,8 @@ const claim = ref<{code: string; expires_at: string; channel: PanelChannel} | nu
 const claimLoading = ref<string | null>(null)
 let claimEpoch = 0
 const wechatLoading = ref(false), wechatQRContent = ref(''), wechatQRStatus = ref(''), wechatChannel = ref<PanelChannel | null>(null)
-const wechatBound = computed(() => !!wechatChannel.value?.bound || !!(editingChannel.value?.platform === 'wechat' && editingChannel.value.bound))
+const activeWechat = computed(() => wechatChannel.value || (editingChannel.value?.platform === 'wechat' ? editingChannel.value : null))
+const wechatBound = computed(() => !wechatQRContent.value && !!activeWechat.value?.bound && activeWechat.value.status === 'active')
 const accountChannel = ref<PanelChannel | null>(null), accounts = ref<AccountBinding[]>([]), accountChoices = ref<AccountChoice[]>([]), accountUser = ref(''), externalAccount = ref('')
 let epoch = 0, formEpoch = 0, qrEpoch = 0, timer: ReturnType<typeof setTimeout> | undefined
 const fail = (reason: unknown) => reason instanceof Error ? reason.message : t('common.operationFailed')
@@ -763,7 +764,7 @@ async function copyUrl(row: PanelChannel) { try { await navigator.clipboard.writ
 async function startWeChatBinding() {
   if (wechatLoading.value || saving.value || !editable.value) return
   stopWeChatPolling(); const current = epoch, form = formEpoch, attempt = qrEpoch
-  wechatLoading.value = true
+  wechatLoading.value = true; error.value = ''
   const live = () => current === epoch && form === formEpoch && attempt === qrEpoch
   try {
     const row = wechatChannel.value || editingChannel.value || await persist()
@@ -772,7 +773,27 @@ async function startWeChatBinding() {
     const qr = await beginWechatBinding(props.tenantId, row.id)
     if (!live()) return
     wechatQRContent.value = qr
-    const poll = async () => { if (!live()) return; try { const result = await pollWechatBinding(props.tenantId, row.id); if (!live()) return; wechatQRStatus.value = result.status; if (result.channel) wechatChannel.value = panel(result.channel); if (!['confirmed', 'expired'].includes(result.status)) timer = setTimeout(() => void poll(), 1500) } catch (reason) { if (live()) error.value = fail(reason) } }
+    const poll = async () => {
+      if (!live()) return
+      try {
+        const result = await pollWechatBinding(props.tenantId, row.id)
+        if (!live()) return
+        wechatQRStatus.value = result.status
+        if (result.channel) {
+          const updated = panel(result.channel)
+          wechatChannel.value = updated
+          if (editingChannel.value?.id === updated.id) editingChannel.value = updated
+          rows.value = rows.value.map(item => item.id === updated.id ? updated : item)
+        }
+        if (result.status === 'confirmed') {
+          wechatQRContent.value = ''
+        } else if (result.status !== 'expired') {
+          timer = setTimeout(() => void poll(), 1500)
+        }
+      } catch (reason) {
+        if (live()) error.value = fail(reason)
+      }
+    }
     timer = setTimeout(() => void poll(), 1500)
   } catch (reason) { if (live()) error.value = fail(reason) }
   finally { if (live()) wechatLoading.value = false }
