@@ -1,0 +1,25 @@
+# 任务清单：模型限流弹性恢复、并发治理与持久化延迟续跑
+
+- [x] 1. 策略与共享冷却表（第 1 & 2 层基础）
+  - [x] 1.1 在 `packages/core/src/nexus_core/native/policy.py` 新增限流退避 `ClassVar` 常数及边界校验
+  - [x] 1.2 在 `packages/runtimes/src/nexus_runtimes/native/models/cooldown.py` 实现线程安全、有界容量的 `CooldownRegistry`
+- [x] 2. `RoutedModel` 切流优先与节点隔离冷却（第 1 层）
+  - [x] 2.1 在 `packages/runtimes/src/nexus_runtimes/native/models/routing.py` 接入 `CooldownRegistry`、切流优先、粘性回归避让冷却节点
+  - [x] 2.2 支持 `bind_attempts`、`bind_observer`（`model.routed`）与每节点独立 `stream_with_timeout`
+- [x] 3. `RetryModel` 限流退避、Jitter、超时解耦与尝试预算保护（第 1 层）
+  - [x] 3.1 在 `packages/runtimes/src/nexus_runtimes/native/models/retry.py` 实现限流专属退避上限、本地退避 Jitter、`stream_with_timeout`、`model.retrying` 事件与 `AttemptCounter` 按需限流补偿触发
+  - [x] 3.2 在 `packages/runtimes/src/nexus_runtimes/native/engine/turn.py` 与 `orchestrator.py` 接入单次请求超时下沉、观察者绑定与 `AttemptCounter` 有界限流补偿
+- [x] 4. Worker 装配与共享冷却注入（第 2 层基础）
+  - [x] 4.1 在 `apps/worker/src/nexus_worker/models.py` 为主模型、备用模型和压缩摘要模型生成稳定冷却键并注入 `CooldownRegistry` 与限流重试
+  - [x] 4.2 在 `apps/worker/src/nexus_worker/native.py` 与 `__main__.py` 传递进程级 `CooldownRegistry` 实例至主 Run、子代理与压缩摘要
+- [x] 5. 路由级自适应并发与节奏门控（第 2 层补齐）
+  - [x] 5.1 在 `cooldown.py` 增加 `acquire`（静态并发上限 + 最小请求间隔 + AIMD 自适应收敛）与 `is_saturated`
+  - [x] 5.2 在 `routing.py` 与 `apps/worker/src/nexus_worker/models.py` 接入饱和切流、请求门控与 Profile `options` 中的并发/间隔提示
+- [x] 6. Run 级持久化暂停与延迟续跑（第 3 层）
+  - [x] 6.1 在 `packages/core/src/nexus_core/runtime/outcomes.py` 与 `policy.py` 增加 `'queued'` 结果状态、`defer_seconds` 与持久化延迟护栏常数
+  - [x] 6.2 在 `packages/platform/src/nexus_platform/runs/{state.py,completion.py,store.py,session_ledger.py}` 支持 `RUNNING -> QUEUED`、`OutboxRecord` 延迟重排与 `SessionAdmissionRecord` 归还为 `queued`
+  - [x] 6.3 在 `packages/runtimes/src/nexus_runtimes/native/engine/orchestrator.py` 实现未输出长限流的回合回退、进度保存、发出 `run.rate_limit_deferred` 与续跑尝试配额衔接
+- [x] 7. 测试、文档与规格同步
+  - [x] 7.1 更新 `tests/test_model_terminals.py` 并新增全面测试覆盖第 1、2、3 层全部核心与边界场景
+  - [x] 7.2 运行受影响测试套件验证全部通过
+  - [x] 7.3 更新 `packages/runtimes/docs/design.md`、`packages/platform/docs/design.md` 与 `apps/worker/docs/design.md`，同步 OpenSpec 规格，提交并推送

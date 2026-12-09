@@ -36,3 +36,5 @@ IM 等待输入由公共平台服务渲染问题/编号选项；worker 沿用纯
 等待输入提示应结束当前流式消息。企微使用随已消费输入数量变化、在同一阶段保持稳定的 stream_key；钉钉卡片在问题阶段 finalize，恢复后使用新卡片；其他可编辑渠道也在回答后新建回复段，避免编辑已经完成的问题。
 
 Native 主任务和子任务网关均延迟工具结果外置：先保存公开原文，由运行时请求装配根据整请求预算判断；子任务 ChildStore 将必要外置委托给父 Run 的持久调用账本，子任务消息仍只在内存。现有分页工具和授权边界保持，普通结果不额外生成读取调用。
+
+`__main__.py` 维护进程级 `CooldownRegistry` 并经 `native.py` / `models.py` 注入主模型、备用模型、子代理与上下文压缩摘要模型；路由键优先使用 `profile:{model_profile_id}`，读取模型 Profile `options` 中的可选 `max_concurrency` 与 `min_request_interval_ms` 作为并发和请求节奏上限，在多并发 Run 间共享限流冷却与 AIMD 恢复状态。

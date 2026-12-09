@@ -116,51 +116,60 @@ async def collect_response(model, request: ModelRequest, token, store, turn: int
     response = TurnResponse()
     finished, output_chars = False, 0
     buffer = DeltaBuffer(store, turn, flush_ms, flush_chars)
-    model_deadline = asyncio.timeout(timeout)
-    try:
-        async with model_deadline:
-            async with aclosing(model.stream(request)) as stream:
-                reader = _ChunkReader(stream, token, buffer)
-                try:
-                    while True:
-                        chunk = await reader.next()
-                        if chunk is _END:
-                            break
-                        if chunk.kind == 'usage':
-                            response.tokens = max(response.tokens, chunk.total_tokens)
-                            response.usage.update(chunk.usage)
-                            if chunk.input_tokens_total is not None:
-                                response.input_tokens_total = chunk.input_tokens_total
-                        elif chunk.kind == 'done':
-                            if finished or chunk.finish_reason not in ('stop', 'tool_calls', 'length', 'max_tokens', 'content_filter'):
-                                raise RuntimeFault('model_stream_invalid')
-                            finished = True; response.finish_reason = chunk.finish_reason
-                        elif finished:
-                            raise RuntimeFault('model_stream_invalid')
-                        elif chunk.kind == 'reasoning':
-                            response.reasoning += chunk.text
-                            output_chars += len(chunk.text)
-                            await buffer.add(chunk.text, 'reasoning.delta')
-                        elif chunk.kind == 'text':
-                            response.text += chunk.text; output_chars += len(chunk.text)
-                            await buffer.add(chunk.text)
-                        elif chunk.kind == 'tool_call' and chunk.tool_call:
-                            call = chunk.tool_call
-                            if not call.id or len(call.id) > 255 or not call.name or len(call.name) > 64 or len(call.arguments) > 128000:
-                                raise RuntimeFault('model_stream_invalid')
-                            response.calls.append(call); output_chars += len(call.arguments)
-                        else:
-                            raise RuntimeFault('model_stream_invalid')
-                        if output_chars > request.max_output_tokens * 8:
-                            raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars',
-                                'used': output_chars, 'limit': request.max_output_tokens * 8})
-                        if len(response.calls) > 32:
-                            raise RuntimeFault('budget_exhausted', details={'reason': 'model_tool_calls', 'used': len(response.calls), 'limit': 32})
-                    await buffer.flush()
-                finally:
-                    await reader.close()
-    except TimeoutError:
-        raise RuntimeFault('model_timeout', details={'reason': 'model_timeout', 'limit': timeout} if model_deadline.expired() else None) from None
+    async def _drain(stream) -> None:
+        nonlocal finished, output_chars
+        reader = _ChunkReader(stream, token, buffer)
+        try:
+            while True:
+                chunk = await reader.next()
+                if chunk is _END:
+                    break
+                if chunk.kind == 'usage':
+                    response.tokens = max(response.tokens, chunk.total_tokens)
+                    response.usage.update(chunk.usage)
+                    if chunk.input_tokens_total is not None:
+                        response.input_tokens_total = chunk.input_tokens_total
+                elif chunk.kind == 'done':
+                    if finished or chunk.finish_reason not in ('stop', 'tool_calls', 'length', 'max_tokens', 'content_filter'):
+                        raise RuntimeFault('model_stream_invalid')
+                    finished = True; response.finish_reason = chunk.finish_reason
+                elif finished:
+                    raise RuntimeFault('model_stream_invalid')
+                elif chunk.kind == 'reasoning':
+                    response.reasoning += chunk.text
+                    output_chars += len(chunk.text)
+                    await buffer.add(chunk.text, 'reasoning.delta')
+                elif chunk.kind == 'text':
+                    response.text += chunk.text; output_chars += len(chunk.text)
+                    await buffer.add(chunk.text)
+                elif chunk.kind == 'tool_call' and chunk.tool_call:
+                    call = chunk.tool_call
+                    if not call.id or len(call.id) > 255 or not call.name or len(call.name) > 64 or len(call.arguments) > 128000:
+                        raise RuntimeFault('model_stream_invalid')
+                    response.calls.append(call); output_chars += len(call.arguments)
+                else:
+                    raise RuntimeFault('model_stream_invalid')
+                if output_chars > request.max_output_tokens * 8:
+                    raise RuntimeFault('budget_exhausted', details={'reason': 'model_output_chars',
+                        'used': output_chars, 'limit': request.max_output_tokens * 8})
+                if len(response.calls) > 32:
+                    raise RuntimeFault('budget_exhausted', details={'reason': 'model_tool_calls', 'used': len(response.calls), 'limit': 32})
+            await buffer.flush()
+        finally:
+            await reader.close()
+
+    if getattr(model, 'supports_attempt_timeout', False):
+        # Retry/routing wrappers enforce per-attempt timeouts so backoff waits do not starve inference.
+        async with aclosing(model.stream_with_timeout(request, timeout)) as stream:
+            await _drain(stream)
+    else:
+        model_deadline = asyncio.timeout(timeout)
+        try:
+            async with model_deadline:
+                async with aclosing(model.stream(request)) as stream:
+                    await _drain(stream)
+        except TimeoutError:
+            raise RuntimeFault('model_timeout', details={'reason': 'model_timeout', 'limit': timeout} if model_deadline.expired() else None) from None
     if not finished or len({call.id for call in response.calls}) != len(response.calls):
         raise RuntimeFault('model_stream_invalid')
     if response.finish_reason in ('stop', 'tool_calls') and bool(response.calls) != (response.finish_reason == 'tool_calls'):

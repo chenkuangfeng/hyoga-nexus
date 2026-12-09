@@ -54,6 +54,15 @@ class NativePolicy:
     max_continuations: ClassVar[int] = 2
     retry_delay_seconds: ClassVar[float] = 1
     max_retry_delay_seconds: ClassVar[float] = 60
+    # Rate-limit specific backoff guards; active when model_retries > 0.
+    rate_limit_retries: ClassVar[int] = 6
+    rate_limit_retry_delay_seconds: ClassVar[float] = 2.0
+    rate_limit_max_retry_delay_seconds: ClassVar[float] = 120.0
+    rate_limit_jitter_ratio: ClassVar[float] = 0.25
+    # Run-level durable deferral guards after in-memory rate-limit retries are exhausted.
+    rate_limit_max_deferrals: ClassVar[int] = 6
+    rate_limit_defer_base_seconds: ClassVar[float] = 30.0
+    rate_limit_max_defer_seconds: ClassVar[float] = 300.0
     parallel_reads: bool = True
     reminder_interval: int = 17
     memory_interval: int = 15
@@ -161,5 +170,32 @@ class NativePolicy:
         for value in (self.retry_delay_seconds, self.max_retry_delay_seconds):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 60:
                 raise ValueError('Retry delay must be finite and between 0 and 60 seconds')
+        _check_int(self.rate_limit_retries, 0, 20, 'rate_limit_retries')
+        if (isinstance(self.rate_limit_retry_delay_seconds, bool)
+                or not isinstance(self.rate_limit_retry_delay_seconds, (int, float))
+                or not math.isfinite(self.rate_limit_retry_delay_seconds)
+                or not 0 <= self.rate_limit_retry_delay_seconds <= 60):
+            raise ValueError('rate_limit_retry_delay_seconds must be finite and between 0 and 60 seconds')
+        if (isinstance(self.rate_limit_max_retry_delay_seconds, bool)
+                or not isinstance(self.rate_limit_max_retry_delay_seconds, (int, float))
+                or not math.isfinite(self.rate_limit_max_retry_delay_seconds)
+                or not 0 <= self.rate_limit_max_retry_delay_seconds <= 600):
+            raise ValueError('rate_limit_max_retry_delay_seconds must be finite and between 0 and 600 seconds')
+        if (isinstance(self.rate_limit_jitter_ratio, bool)
+                or not isinstance(self.rate_limit_jitter_ratio, (int, float))
+                or not math.isfinite(self.rate_limit_jitter_ratio)
+                or not 0 <= self.rate_limit_jitter_ratio <= 1):
+            raise ValueError('rate_limit_jitter_ratio must be finite and between 0 and 1')
+        _check_int(self.rate_limit_max_deferrals, 0, 20, 'rate_limit_max_deferrals')
+        if (isinstance(self.rate_limit_defer_base_seconds, bool)
+                or not isinstance(self.rate_limit_defer_base_seconds, (int, float))
+                or not math.isfinite(self.rate_limit_defer_base_seconds)
+                or not 0 <= self.rate_limit_defer_base_seconds <= 600):
+            raise ValueError('rate_limit_defer_base_seconds must be finite and between 0 and 600 seconds')
+        if (isinstance(self.rate_limit_max_defer_seconds, bool)
+                or not isinstance(self.rate_limit_max_defer_seconds, (int, float))
+                or not math.isfinite(self.rate_limit_max_defer_seconds)
+                or not 0 <= self.rate_limit_max_defer_seconds <= 3600):
+            raise ValueError('rate_limit_max_defer_seconds must be finite and between 0 and 3600 seconds')
         if not isinstance(self.project_name, str) or len(self.project_name) > 160 or not isinstance(self.project_context, str) or len(self.project_context) > 8000:
             raise ValueError('Project context is too large')

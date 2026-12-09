@@ -146,7 +146,8 @@ def test_http_error_classification_and_attempts(protocol, streaming, status, cod
             with pytest.raises(RuntimeFault) as fault: _ = [c async for c in model.stream(REQUEST)]
             assert fault.value.code == code and str(fault.value) == code
             assert 'secret-marker' not in str(fault.value)
-            assert count == (2 if status in (408,429,500,502,503,504) else 1)
+            expected = 7 if status == 429 else 2 if status in (408,500,502,503,504) else 1
+            assert count == expected
         finally: await model.close()
     asyncio.run(scenario())
 
@@ -280,7 +281,13 @@ def test_retry_after_formats_bounds_and_cancellation():
                 counts[1]+=1
                 yield ModelChunk('done',finish_reason='stop')
             async def close(self):pass
+        # Primary with oversized Retry-After cools down only itself; healthy fallback runs immediately.
         model=RetryModel(RoutedModel([Bad,Good],max_retry_delay_seconds=1),NativePolicy(max_retry_delay_seconds=1))
+        chunks=[c async for c in model.stream(REQUEST)]
+        assert chunks[-1].finish_reason=='stop' and counts==[1,1]
+        # When every candidate (including a single route) exceeds max_retry_delay_seconds, recovery stays blocked.
+        counts[:]=[0,0]
+        model=RetryModel(RoutedModel([Bad],max_retry_delay_seconds=1),NativePolicy(max_retry_delay_seconds=1))
         with pytest.raises(RuntimeFault) as fault:_=[c async for c in model.stream(REQUEST)]
         assert fault.value.recovery_blocked and counts==[1,0]
         counts[:]=[0,0]

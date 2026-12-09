@@ -341,8 +341,10 @@ async def run_async(factory, worker_id: str, stopped: threading.Event, *, epoch:
     (they finish as interrupted); any still running after ``stop_timeout`` are left to lease recovery.
     """
     from concurrent.futures import ThreadPoolExecutor
+    from nexus_runtimes.native.models.cooldown import CooldownRegistry
     from nexus_worker.native import execute_native
-    options = execution_options or {}
+    options = dict(execution_options or {})
+    options.setdefault('cooldowns', CooldownRegistry())
     slots = asyncio.Semaphore(max_runs)
     active: set[asyncio.Task] = set()
     background_tasks: set[asyncio.Task] = set()

@@ -18,11 +18,23 @@ TERMINAL_OUTCOMES = frozenset({'completed', 'failed', 'cancelled', 'interrupted'
 
 def _finish(db: Session, run: RunRecord, outcome: RuntimeOutcome) -> None:
     transition_run(run, RunStatus(outcome.status))
+    run.lease_owner = None
+    run.lease_until = None
+    if outcome.status == 'queued':
+        # Cleanly deferred back to the queue (e.g. durable rate-limit backoff): non-terminal, no failure fields.
+        run.error_code = None
+        run.error_details = {}
+        run.error_message = None
+        details = safe_failure_details(outcome.error_details)
+        payload = {'status': run.status, 'reason': details.get('reason', 'deferred'),
+                   'defer_seconds': outcome.defer_seconds, 'error_details': details}
+        append_event(db, run.id, 'run.queued', payload)
+        audit(db, run.tenant_id, run.principal_id, 'run.queued', 'run', str(run.id),
+              {'defer_seconds': outcome.defer_seconds, 'error_details': details})
+        return
     run.error_code = outcome.error_code
     run.error_details = safe_failure_details(outcome.error_details)
     run.error_message = failure_message(outcome.error_code, run.error_details)
-    run.lease_owner = None
-    run.lease_until = None
     if outcome.status == 'waiting_input':
         request = InputRequestRecord(id=new_id(), run_id=run.id, question=(outcome.question or '')[:4000], candidates=list(outcome.candidates), created_at=utc_now())
         db.add(request)

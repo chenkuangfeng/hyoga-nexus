@@ -128,7 +128,7 @@ def admit_or_defer(factory, epoch: int, task_id, worker_id: str) -> bool:
 
 async def execute_native(factory, task_id, worker_id, *, model_factory=None, registry_factory=None,
                          resolver=None, hooks=(), stopped=None, ledger_epoch=None, compaction_model_factory=None,
-                         watchdog=None, context_providers=()):
+                         watchdog=None, context_providers=(), cooldowns=None):
     # Trusted registration happens before preparation so restored history can validate generations.
     if context_providers:
         from nexus_platform.runs.context_plugins import register_plugin_generation
@@ -212,7 +212,10 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             model = model_factory(context)
         else:
             from .models import configured_routing
-            model = configured_routing(context, factory, resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver()))
+            model = configured_routing(
+                context, factory, resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver()),
+                cooldowns=cooldowns,
+            )
         if context.runtime_type != 'native':
             raise RuntimeFault('runtime_not_configured')
         # Builtin definitions are shared for the process; the Run's store reaches handlers via services.
@@ -311,7 +314,10 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             from .models import configured_routing
             services.delegate = SubagentRunner(
                 build_model=(lambda: model_factory(context)) if model_factory else
-                (lambda: configured_routing(context, factory, resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver()))),
+                (lambda: configured_routing(
+                    context, factory, resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver()),
+                    cooldowns=cooldowns,
+                )),
                 registry=registry, parent_bindings=bound, parent_policy=policy, hidden_groups=hidden, access=tool_access,
                 services_store=store, sandbox=sandbox, skill_workspace=skill_workspace, token=token,
                 parent_progress=context.progress, parent_budget=budget,
@@ -321,7 +327,9 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             from .models import compaction_model
             profile_id = policy.compaction_model_profile_id
             compaction_resolver = resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver())
-            compaction_model_factory = lambda: compaction_model(context, factory, compaction_resolver, profile_id)
+            compaction_model_factory = lambda: compaction_model(
+                context, factory, compaction_resolver, profile_id, cooldowns=cooldowns,
+            )
         runtime = RunOrchestrator(model, gateway, store, hooks=hooks, policy=policy,
                                   compaction_model_factory=compaction_model_factory, context_providers=provider_registry,
                                   public_progress=context.public_progress)

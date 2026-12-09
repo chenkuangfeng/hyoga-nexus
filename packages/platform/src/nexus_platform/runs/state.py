@@ -13,7 +13,7 @@ class RunState(Protocol):
 ALLOWED_TRANSITIONS = {
     RunStatus.QUEUED: {RunStatus.RUNNING, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED},
     RunStatus.RUNNING: {
-        RunStatus.WAITING_INPUT, RunStatus.WAITING_APPROVAL, RunStatus.COMPLETED,
+        RunStatus.QUEUED, RunStatus.WAITING_INPUT, RunStatus.WAITING_APPROVAL, RunStatus.COMPLETED,
         RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED,
     },
     RunStatus.WAITING_INPUT: {RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.INTERRUPTED},

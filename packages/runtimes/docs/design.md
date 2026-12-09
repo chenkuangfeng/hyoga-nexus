@@ -154,3 +154,11 @@ Native 工具结果先完整保存公开正文到 messages（独立宿主安全�
 新摘要记录不再保存 `summary_target_tokens` 与 `summary_output_floor_tokens`，也不在请求中携带 `Target approximately N tokens`；旧轨迹字段继续兼容展示。近期保留由自动策略决定，不提供比例设置。无新配置、表或迁移。
 
 摘要省略生成上限时，Chat/Responses和文本工具包装使用独立128000字符缓冲边界；结构化响应另保留128000协议信封空间，摘要存储字符容量继续独立验证。取消、超时与请求次数护栏保持。累计Token预算在调用前检查余额并在调用后按实际usage计费；供应商默认模式不保证单请求实际生成用量不超过剩余额度。轨迹 `summary_output_tokens` 与摘要子请求 `max_output_tokens` 为null，`summary_output_policy=provider_default_or_required`，兼容回退另存 `summary_required_output_fallback_tokens` / `required_output_token_fallback`，不可误读为Chat/Responses已发送上限。
+
+## 模型限流弹性、跨 Run 冷却与延迟续跑
+
+模型调用采用三层限流治理，保持 `core -> runtimes -> worker` 单向依赖、不引入模块级可变全局状态：
+
+- **节点冷却与自适应并发（`models/cooldown.py`）**：进程内通过依赖注入共享 `CooldownRegistry`（容量上限 1024）。收到 `model_rate_limited` 时记录单调不缩短的冷却截止时间，并将该路由键的 AIMD 并发上限收敛至 1（串行试探防惊群）；成功响应后清除冷却并按 `1 -> 2 -> 4 -> 解除` 逐步放开。支持可选静态并发上限与最小请求间隔平滑，等待均可取消且不泄漏槽位。
+- **切流优先与退避解耦（`models/routing.py`、`models/retry.py`、`engine/turn.py`）**：`RoutedModel` 在未产生输出前遇 429 或其他带 `Retry-After` 的可重试故障时，仅冷却受影响节点并立即切换未冷却、未饱和的备用节点，粘性回归主节点前同样避让冷却中主节点。`RetryModel` 在 `model_retries > 0` 时对 `model_rate_limited` 启用更宽的重试次数/等待上限与对称 Jitter（有供应商 `Retry-After` 时严格不缩短），单次 `model_timeout_seconds` 下沉到每次真实上游请求，不计入退避等待时长（退避仍受 Run `max_seconds` 与取消令牌约束）；发出脱敏的 `model.routed` / `model.retrying` 事件。未显式配置 `max_model_attempts` 时，`AttemptCounter` 为限流重试提供有界按需补偿，每次真实请求仍先执行 `begin_attempt`。
+- **Run 级持久化延迟续跑（`engine/orchestrator.py`）**：持久化存储（`supports_rate_limit_deferral = True`）上内存重试耗尽且本回合未产生输出时，若未超 `rate_limit_max_deferrals` 且 `Retry-After` 不超 `rate_limit_max_defer_seconds`，编排器回退本回合计数、持久化进度、发出 `run.rate_limit_deferred` 并返回 `RuntimeOutcome('queued', defer_seconds=...)`；取消信号优先中止，不再延迟。

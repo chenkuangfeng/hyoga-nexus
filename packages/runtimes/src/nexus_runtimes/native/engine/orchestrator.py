@@ -77,11 +77,21 @@ class AttemptCounter:
     """Run-scoped count of real model requests (3.15). Stored in progress.model_attempts.
 
     `begin_attempt` runs before each request, so a refused request is never sent. Retries count
-    as separate attempts because each one is a billable provider call.
+    as separate attempts because each one is a billable provider call. When the Run uses a derived
+    cap (``max_model_attempts == 0``), bounded rate-limit retries may grant limited extra attempts
+    via ``allow_rate_limit_retry`` so transient 429s do not prematurely exhaust a healthy Run.
     """
 
-    def __init__(self, progress: RuntimeProgress, store, limit: int):
+    def __init__(self, progress: RuntimeProgress, store, limit: int, *, rate_limit_extra: int = 0):
         self.progress, self.store, self.limit = progress, store, limit
+        self._rate_limit_extra = max(0, rate_limit_extra)
+        self._rate_limit_granted = 0
+
+    def allow_rate_limit_retry(self) -> None:
+        """Grant one bounded extra attempt for a confirmed rate-limit retry or failover."""
+        if self._rate_limit_granted < self._rate_limit_extra:
+            self._rate_limit_granted += 1
+            self.limit += 1
 
     async def begin_attempt(self) -> None:
         if self.progress.model_attempts >= self.limit:
@@ -148,12 +158,25 @@ class RunOrchestrator:
         """
         run_id, messages, budget = request.run_id, request.messages, request.budget
         token, progress = context.token, context.progress or RuntimeProgress()
-        attempt_limit = budget.max_model_attempts or budget.max_rounds * (self.policy.model_retries + 1)
+        state = progress.state
+        base_attempt_limit = budget.max_model_attempts or budget.max_rounds * (self.policy.model_retries + 1)
+        rate_limit_extra = 0
+        if budget.max_model_attempts == 0 and self.policy.model_retries > 0:
+            rate_limit_extra = min(max(self.policy.rate_limit_retries, 1) * budget.max_rounds, 60)
+            if int(state.get('rate_limit_deferrals', 0)) > 0:
+                remaining_rounds = max(1, budget.max_rounds - progress.turns)
+                resumed_floor = progress.model_attempts + remaining_rounds * (self.policy.model_retries + 1)
+                base_attempt_limit = min(base_attempt_limit + 60, max(base_attempt_limit, resumed_floor))
+        attempt_limit = base_attempt_limit
         bind_attempts = getattr(self.model, 'bind_attempts', None)
         if callable(bind_attempts):
-            bind_attempts(AttemptCounter(progress, self.store, attempt_limit))
+            bind_attempts(AttemptCounter(progress, self.store, attempt_limit, rate_limit_extra=rate_limit_extra))
+        bind_observer = getattr(self.model, 'bind_observer', None)
+        if callable(bind_observer):
+            async def _observe_model(kind: str, payload: dict) -> None:
+                await self.store.emit(kind, {'turn': progress.turns, **payload})
+            bind_observer(_observe_model)
         started, previous_seconds = time.monotonic(), progress.active_seconds
-        state = progress.state
         history = list(messages) if state.get('pending_calls') else list(resolve_incomplete_exchanges(messages))
         if history and history[-1].role == 'user':
             state.pop('context_compaction', None)
@@ -273,6 +296,49 @@ class RunOrchestrator:
                         'input_estimate_tokens': input_estimate,
                         'max_context_tokens': budget.max_context_tokens})
                     model_hook_active = True
+                    deferred_outcome: RuntimeOutcome | None = None
+
+                    async def _maybe_defer_rate_limit(exc: Exception) -> RuntimeOutcome | None:
+                        """Suspend cleanly back to ``queued`` when durable deferral can outlast a long 429."""
+                        if (not isinstance(exc, RuntimeFault) or exc.code != 'model_rate_limited'
+                                or getattr(exc, 'output_started', False)):
+                            return None
+                        token.check()
+                        if (not getattr(self.store, 'supports_rate_limit_deferral', False)
+                                or self.policy.model_retries <= 0
+                                or self.policy.rate_limit_max_deferrals <= 0):
+                            return None
+                        deferrals = int(state.get('rate_limit_deferrals', 0))
+                        if deferrals >= self.policy.rate_limit_max_deferrals:
+                            return None
+                        vendor_wait = getattr(exc, 'retry_after', None)
+                        if vendor_wait is not None:
+                            if vendor_wait > self.policy.rate_limit_max_defer_seconds:
+                                return None
+                            defer_seconds = float(vendor_wait)
+                        else:
+                            defer_seconds = min(
+                                float(self.policy.rate_limit_max_defer_seconds),
+                                float(self.policy.rate_limit_defer_base_seconds) * (2 ** deferrals),
+                            )
+                        progress.turns = max(0, progress.turns - 1)
+                        state['rate_limit_deferrals'] = deferrals + 1
+                        await self.store.emit('run.rate_limit_deferred', {
+                            'turn': turn,
+                            'deferral': deferrals + 1,
+                            'max_deferrals': self.policy.rate_limit_max_deferrals,
+                            'delay_seconds': round(defer_seconds, 2),
+                        })
+                        return RuntimeOutcome(
+                            'queued',
+                            error_details={
+                                'reason': 'model_rate_limited',
+                                'used': deferrals + 1,
+                                'limit': self.policy.rate_limit_max_deferrals,
+                            },
+                            defer_seconds=round(defer_seconds, 2),
+                        )
+
                     try:
                         try:
                             response = await self.turn_executor.execute(model_history, turn_definitions, remaining, token, turn, budget)
@@ -280,6 +346,9 @@ class RunOrchestrator:
                             if trajectory_record_id is not None:
                                 await self.store.finish_trajectory_record(trajectory_record_id, {}, {},
                                     progress.tokens, 'failed', getattr(exc, 'code', 'model_request_failed'))
+                            deferred_outcome = await _maybe_defer_rate_limit(exc)
+                            if deferred_outcome is not None:
+                                return deferred_outcome
                             if not isinstance(exc, RuntimeFault) or exc.code != 'model_context_exceeded' or getattr(exc, 'output_started', False):
                                 raise
                             # Provider context windows can be smaller than our configured estimate.
@@ -321,6 +390,9 @@ class RunOrchestrator:
                                 if retry_record_id is not None:
                                     await self.store.finish_trajectory_record(retry_record_id, {}, {}, progress.tokens,
                                         'failed', getattr(retry_error, 'code', 'model_request_failed'))
+                                deferred_outcome = await _maybe_defer_rate_limit(retry_error)
+                                if deferred_outcome is not None:
+                                    return deferred_outcome
                                 raise
                             trajectory_record_id = retry_record_id
                     finally:

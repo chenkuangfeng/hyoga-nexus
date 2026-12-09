@@ -225,3 +225,7 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 ### 会话准备预热
 
 `POST /tenants/{tenant_id}/sessions/{session_id}/prepare` 刷新本人已有会话的准备缓存，`POST /tenants/{tenant_id}/agents/{agent_id}/prepare` 预热欢迎页选择的智能体。缓存有效期 10 分钟，数据库按空间、成员、智能体及可选会话隔离；刷新事务原子替换缓存代次。欢迎页条目可用于首个 Run，后续优先使用会话条目。缓存仅保存静态技能目录和常驻记忆及来源依赖，读时重新校验权限；按输入搜索、外部提供方调用和执行恢复使用既有流程。准备命中与耗时记录在 `context.assembled` 和首个主模型请求轨迹。部署前执行平台 Alembic 迁移 `a1b2c3d4e5f7`。
+
+## 模型限流持久化延迟续跑
+
+`ALLOWED_TRANSITIONS` 允许 `RUNNING -> QUEUED` 安全转换；`DurableRuntimeStore` 声明 `supports_rate_limit_deferral = True`。当 Native 编排器在未产生输出前返回 `RuntimeOutcome('queued', defer_seconds=...)` 时，`completion._finish` 保持 Run 为非终态（清空失败字段、不写 `ended_at`、记录 `run.queued` 事件与审计），`DurableRuntimeStore.finish` 将 `OutboxRecord` 重新排期至 `available_at = now + defer_seconds` 并调用 `session_ledger.requeue_run` 将 `started` 准入归还为 `queued`（保留原 FIFO 队头且跨 Worker 重启不产生 `unknown`）。延迟等待期间仍支持随时取消。

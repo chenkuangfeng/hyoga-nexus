@@ -78,6 +78,8 @@ def _behavior(context: ExecutionContext) -> NativePolicy:
 
 
 class DurableRuntimeStore:
+    supports_rate_limit_deferral = True
+
     def __init__(self, factory: sessionmaker[Session], context: ExecutionContext, worker_id: str, task_id: UUID):
         self.factory, self.context, self.worker_id, self.task_id = factory, context, worker_id, task_id
         self._startup_turn = context.progress.turns + 1
@@ -464,7 +466,17 @@ class DurableRuntimeStore:
             run = self._run(db)
             _finish(db, run, outcome)
             task = db.get(OutboxRecord, self.task_id)
-            task.completed_at, task.lease_owner, task.lease_until = utc_now(), None, None
+            now = utc_now()
+            if outcome.status == 'queued':
+                delay = max(0.0, float(outcome.defer_seconds or 0.0))
+                task.completed_at = None
+                task.lease_owner = None
+                task.lease_until = None
+                task.available_at = now + timedelta(seconds=delay)
+                from . import session_ledger as ledger
+                ledger.requeue_run(db, run_id=run.id, now=now)
+            else:
+                task.completed_at, task.lease_owner, task.lease_until = now, None, None
 
     @offloaded
     def authorize_many(self, requested) -> set[tuple[str, str]]:

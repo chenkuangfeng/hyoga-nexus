@@ -6,7 +6,7 @@ FAILURE_REASONS = frozenset({
     'max_seconds', 'max_rounds', 'max_tokens', 'max_errors', 'max_model_attempts',
     'input_tokens', 'request_tokens', 'tool_repeats', 'tool_failures', 'model_output_chars', 'model_response_bytes', 'model_tool_calls',
     'rapid_refill', 'fixed_context', 'context_summary_failed',
-    'model_timeout', 'worker_shutdown', 'worker_lease_lost', 'worker_monitor_failed',
+    'model_timeout', 'model_rate_limited', 'worker_shutdown', 'worker_lease_lost', 'worker_monitor_failed',
 })
 
 

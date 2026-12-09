@@ -308,6 +308,19 @@ def claim_run(db: Session, *, epoch: int, run_id: UUID, session_id: UUID, now: d
     return True
 
 
+def requeue_run(db: Session, *, run_id: UUID, now: datetime) -> None:
+    """Return a cleanly suspended ``started`` admission back to ``queued`` at its original FIFO slot.
+
+    Used only when a Run yields cleanly before any side-effecting turn work (such as durable
+    rate-limit deferral), keeping its ``seq`` at the head of the session queue while remaining
+    safe to resume across worker restarts or another worker epoch.
+    """
+    db.execute(update(SessionAdmissionRecord).where(
+        SessionAdmissionRecord.run_id == run_id,
+        SessionAdmissionRecord.status == "started",
+    ).values(status="queued", owner_epoch=None, updated_at=now))
+
+
 def finish_run(db: Session, *, run_id: UUID, now: datetime) -> None:
     """Mark the run's ``queued`` or ``started`` admission ``terminal``.
 
