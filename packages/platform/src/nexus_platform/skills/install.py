@@ -134,6 +134,7 @@ def run_build(factory: sessionmaker, version_id: UUID) -> str:
             skill = db.get(SkillRecord, row.skill_id)
             row.env_ref, row.build_log, row.build_error = name, result.log[-8000:], None
             service.activate(db, skill, row, row.created_by)
+            _invalidate_caches_after_activate(db, skill)
         return 'ready'
     except Exception:
         logger.exception('Skill install failed')
@@ -142,6 +143,31 @@ def run_build(factory: sessionmaker, version_id: UUID) -> str:
     finally:
         if staging is not None:
             shutil.rmtree(staging, ignore_errors=True)
+
+
+def _invalidate_caches_after_activate(db: Session, skill: SkillRecord) -> None:
+    """Drop stale session/prep caches once a background skill dependency build activates."""
+    from sqlalchemy import delete
+    from nexus_platform.persistence.models import (
+        ConversationPreparationRecord, SessionRecord, SessionSkillSnapshotRecord,
+    )
+    if skill.owner_user_id is not None:
+        db.execute(delete(ConversationPreparationRecord).where(
+            ConversationPreparationRecord.tenant_id == skill.tenant_id,
+            ConversationPreparationRecord.user_id == skill.owner_user_id,
+        ))
+        if skill.agent_id is not None:
+            session_ids = select(SessionRecord.id).where(
+                SessionRecord.tenant_id == skill.tenant_id,
+                SessionRecord.agent_id == skill.agent_id,
+            )
+            db.execute(delete(SessionSkillSnapshotRecord).where(
+                SessionSkillSnapshotRecord.session_id.in_(session_ids),
+            ))
+    else:
+        db.execute(delete(ConversationPreparationRecord).where(
+            ConversationPreparationRecord.tenant_id == skill.tenant_id,
+        ))
 
 
 def _verify_environment(staging: Path, files: dict) -> str:

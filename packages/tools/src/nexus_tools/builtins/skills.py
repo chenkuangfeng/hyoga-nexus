@@ -125,9 +125,16 @@ def skills_tools():
             return _failure(error, tool='manage_skill', action=str(action))
         if action == 'view':
             copied = ' (copied from saved skill)' if result.get('copied_from_skill') else ''
+            pending_note = ''
+            if result.get('latest_build_state') == 'installing':
+                pending_note = (f"\nNote: version {result['latest_version']} is currently installing dependencies "
+                                "(build_state=installing); saving again will be rejected until it finishes.")
+            elif result.get('latest_build_state') == 'failed':
+                pending_note = (f"\nNote: version {result['latest_version']} failed to build dependencies "
+                                f"(build_state=failed, error={result.get('latest_build_error') or 'unknown'}).")
             return ToolResult(f"<draft name=\"{result['name']}\" path=\"{result['path']}\">\n{result['content']}\n</draft>\n"
                               f"Files: {', '.join(result['files']) or '(none)'}\n"
-                              f"Draft directory: /drafts/{result['name']}{copied}")
+                              f"Draft directory: /drafts/{result['name']}{copied}{pending_note}")
         if action == 'delete_draft':
             return ToolResult(f"Draft {result['name']} deleted.")
         return ToolResult(f"Draft {result['name']} updated. Files: {', '.join(result['files']) or '(none)'}.{_lint(result)}\n"

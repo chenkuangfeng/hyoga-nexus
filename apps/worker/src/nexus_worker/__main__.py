@@ -277,6 +277,9 @@ def _background_pass(factory, worker_id: str, knowledge_concurrency: int) -> boo
         return True
     if automation_delivery_tick(factory):
         return True
+    from .skill_install import skill_install_tick
+    if skill_install_tick(factory):
+        return True
     from .wecom_sync import wecom_tick
     if wecom_tick(factory):
         return True

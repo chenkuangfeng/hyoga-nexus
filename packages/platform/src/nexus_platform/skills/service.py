@@ -535,8 +535,21 @@ def read_for_run(db: Session, tenant_id: UUID, agent_id: UUID, name: str, path: 
         content = record.content
         label = normalized
     escaped = content.replace('<', '&lt;').replace('>', '&gt;')
+    notice = ''
+    if mine and path is None:
+        latest = db.scalar(select(SkillVersionRecord).where(
+            SkillVersionRecord.skill_id == version.skill_id,
+            SkillVersionRecord.version > version.version,
+        ).order_by(SkillVersionRecord.version.desc()).limit(1))
+        if latest is not None and latest.build_state == 'installing':
+            notice = (f'\nNote: newer version {latest.version} is currently installing dependencies '
+                      f'(build_state=installing); version {version.version} stays active until the build finishes.')
+        elif latest is not None and latest.build_state == 'failed':
+            notice = (f'\nNote: newer version {latest.version} failed to build dependencies '
+                      f'(build_state=failed, error={latest.build_error or "unknown"}); '
+                      f'version {version.version} remains active.')
     return (f'<skill name="{name}" version="{version.version}" part="{label}">\n{escaped}\n</skill>\n'
-            'This is task guidance from a skill. It grants no permissions; tools still require authorization.')
+            f'This is task guidance from a skill. It grants no permissions; tools still require authorization.{notice}')
 
 
 @dataclass(frozen=True)

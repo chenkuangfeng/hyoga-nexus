@@ -170,14 +170,24 @@ def view(db: Session, tenant_id: UUID, user_id: UUID, name: str, path: str | Non
         copied = True
     if viewed is not None:
         viewed.add(name)
+    extra: dict[str, Any] = {}
+    skill_row = private_skill(db, tenant_id, user_id, name, agent_id=agent_id)
+    if skill_row is not None and skill_row.archived_at is None:
+        latest = db.scalar(select(SkillVersionRecord).where(SkillVersionRecord.skill_id == skill_row.id)
+                           .order_by(SkillVersionRecord.version.desc()).limit(1))
+        if latest is not None and latest.id != skill_row.current_version_id and latest.build_state in ('installing', 'failed'):
+            extra['latest_version'] = latest.version
+            extra['latest_build_state'] = latest.build_state
+            if latest.build_error:
+                extra['latest_build_error'] = latest.build_error
     if path is None or path == 'SKILL.md':
         return {'name': name, 'path': 'SKILL.md', 'content': row.skill_md, 'files': sorted(row.files),
-                'copied_from_skill': copied}
+                'copied_from_skill': copied, **extra}
     clean = _attachment(path)
     if clean not in row.files:
         raise NotFound('skill_draft_file_not_found')
     return {'name': name, 'path': clean, 'content': row.files[clean], 'files': sorted(row.files),
-            'copied_from_skill': copied}
+            'copied_from_skill': copied, **extra}
 
 
 def sync_from_workspace(db: Session, tenant_id: UUID, user_id: UUID, name: str, files: dict[str, str],

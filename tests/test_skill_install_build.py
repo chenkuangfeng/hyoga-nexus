@@ -306,3 +306,82 @@ def test_a_real_local_build_failure_is_reported_with_the_pip_output(database, sa
     assert _state(database) == ('failed', 'build_failed')
     with database() as db:
         assert 'no-such-package-xyz' in install.status(db, PRINCIPAL, tenant.id, 'needs-deps', 1)['build_log']
+
+
+def test_async_worker_background_pass_builds_private_v2_and_load_skill_reports_pending_status(database, sandbox, monkeypatch):
+    from nexus_platform.agents.service import create_agent
+    from nexus_platform.identity.service import resolve_user
+    from nexus_platform.persistence.models import SessionSkillSnapshotRecord
+    from nexus_platform.sessions.service import create_session
+    from nexus_platform.skills import private, service as skill_service
+    from nexus_worker.__main__ import _background_pass
+
+    tenant, model_profile = _tenant(database)
+    with database() as db:
+        agent = create_agent(db, PRINCIPAL, tenant.id, name='SkillAgent', description='',
+                             runtime_type='native', instructions='Help.',
+                             model_profile_id=model_profile.id, budgets={}, bindings=[])
+    with database() as db:
+        session = create_session(db, PRINCIPAL, tenant.id, agent_id=agent.id)
+    with database() as db:
+        user = resolve_user(db, PRINCIPAL)
+
+    v1_md = '---\nname: dep-skill\ndescription: Private skill v1\ntools: []\n---\nV1 body\n'
+    v2_md = '---\nname: dep-skill\ndescription: Private skill v2\ntools: []\n---\nV2 body\n'
+    with database() as db, db.begin():
+        viewed: set[str] = set()
+        private.create(db, tenant.id, user.id, v1_md, {}, viewed, agent_id=agent.id)
+        out1 = private.save(db, tenant.id, user.id, 'dep-skill', agent_id=agent.id, profile='local')
+        assert out1['version'] == 1 and out1['build_state'] == 'ready'
+        # Seed a session skill snapshot so we verify background activation clears it.
+        skill_service.session_index(db, tenant.id, session.id, agent.id, user_id=user.id)
+        assert db.get(SessionSkillSnapshotRecord, session.id) is not None
+
+        # Copy v1 to draft, add requirements.txt and edit SKILL.md, then save v2 -> installing.
+        private.view(db, tenant.id, user.id, 'dep-skill', None, viewed, agent_id=agent.id)
+        private.write_file(db, tenant.id, user.id, 'dep-skill', 'requirements.txt', 'requests\n', viewed, agent_id=agent.id)
+        private.edit(db, tenant.id, user.id, 'dep-skill', v2_md, viewed, agent_id=agent.id)
+        out2 = private.save(db, tenant.id, user.id, 'dep-skill', agent_id=agent.id, profile='local')
+        assert out2['version'] == 2 and out2['build_state'] == 'installing'
+
+        # While v2 is installing, load_skill still serves v1 AND explicitly warns about v2 installing.
+        loaded_during = skill_service.read_for_run(db, tenant.id, agent.id, 'dep-skill', user_id=user.id)
+        assert 'version="1"' in loaded_during
+        assert 'newer version 2 is currently installing dependencies' in loaded_during
+
+    # Viewing draft again in a new tool call also reports v2 installing rather than looking like v2 disappeared.
+    with database() as db, db.begin():
+        viewed_during = private.view(db, tenant.id, user.id, 'dep-skill', None, viewed, agent_id=agent.id)
+        assert viewed_during['latest_version'] == 2 and viewed_during['latest_build_state'] == 'installing'
+
+    # The async worker's _background_pass must pick up and complete v2's dependency build.
+    _fake_build(monkeypatch)
+    assert _background_pass(database, 'worker-async', 1) is True
+
+    with database() as db:
+        # Session skill snapshot invalidated so subsequent Runs see v2 metadata.
+        assert db.get(SessionSkillSnapshotRecord, session.id) is None
+        loaded_after = skill_service.read_for_run(db, tenant.id, agent.id, 'dep-skill', user_id=user.id)
+        assert 'version="2"' in loaded_after and 'V2 body' in loaded_after
+        assert 'installing dependencies' not in loaded_after
+        found = skill_service.skill_files(db, tenant.id, agent.id, 'dep-skill', user_id=user.id)
+        assert found is not None and 'requirements.txt' in found[1]
+
+        # If a later v3 build fails, load_skill explicitly reports v3's failure reason.
+        viewed2: set[str] = set()
+        private.delete_draft(db, tenant.id, user.id, 'dep-skill', agent_id=agent.id)
+        db.flush()
+        private.view(db, tenant.id, user.id, 'dep-skill', None, viewed2, agent_id=agent.id)
+        private.write_file(db, tenant.id, user.id, 'dep-skill', 'requirements.txt', 'broken-pkg==9.9\n', viewed2, agent_id=agent.id)
+        out3 = private.save(db, tenant.id, user.id, 'dep-skill', agent_id=agent.id, profile='local')
+        assert out3['version'] == 3 and out3['build_state'] == 'installing'
+        db.commit()
+
+    _fake_build(monkeypatch, result=BuildResult(False, 'build_failed', 'pip failed'), create_env=False)
+    assert _background_pass(database, 'worker-async', 1) is True
+
+    with database() as db:
+        loaded_failed = skill_service.read_for_run(db, tenant.id, agent.id, 'dep-skill', user_id=user.id)
+        assert 'version="2"' in loaded_failed
+        assert 'newer version 3 failed to build dependencies' in loaded_failed
+        assert 'build_failed' in loaded_failed
