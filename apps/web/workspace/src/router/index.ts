@@ -114,7 +114,12 @@ const router = createRouter({
         },
         { path: "artifacts", redirect: "/platform/creatChat" },
         { path: "toolbox/:section?", redirect: "/platform/creatChat" },
-        { path: "automations/:automationId?", redirect: "/platform/creatChat" },
+        {
+          path: "automations/:automationId?",
+          name: "automationList",
+          component: () => import("../views/automation/AutomationList.vue"),
+          meta: { requiresInit: true, requiresAuth: true }
+        },
         {
           // 旧的 Native 运行页已并入主对话页（views/chat/NexusChatPage.vue）；旧地址保留为重定向。
           path: "native",
