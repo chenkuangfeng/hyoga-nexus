@@ -5,6 +5,7 @@ invalid (errcode 40014 / 42001) is dropped and the call is retried once. Secrets
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 
@@ -12,7 +13,12 @@ import httpx
 
 API_BASE = 'https://qyapi.weixin.qq.com'
 TIMEOUT = 10.0
+UPLOAD_TIMEOUT = 30.0
 TOKEN_ERRORS = {40014, 42001}
+_IMAGE_EXTS = frozenset({'.jpg', '.jpeg', '.png'})
+_IMAGE_MIMES = frozenset({'image/jpeg', 'image/jpg', 'image/png'})
+WECOM_IMAGE_MAX_BYTES = 10 * 1024 * 1024
+WECOM_FILE_MAX_BYTES = 20 * 1024 * 1024
 
 
 class WeComError(Exception):
@@ -95,4 +101,68 @@ class HttpWeComApi:
                 continue
             if data.get('errcode') != 0:
                 raise self._error('rejected', f"WeCom refused the message (errcode {data.get('errcode')})")
+            return
+
+    def upload_media(
+        self,
+        corp_id: str,
+        secret: str,
+        media_type: str,
+        filename: str,
+        content: bytes,
+        mime: str = 'application/octet-stream',
+    ) -> str:
+        """Upload temporary media (``image`` or ``file``) and return its ``media_id``."""
+        for attempt in range(2):
+            token = self._token(corp_id, secret, fresh=attempt == 1)
+            try:
+                data = self._client.post(
+                    '/cgi-bin/media/upload',
+                    params={'access_token': token, 'type': media_type},
+                    files={'media': (filename, content, mime)},
+                    timeout=UPLOAD_TIMEOUT,
+                ).json()
+            except (httpx.HTTPError, ValueError) as exc:
+                raise self._error('unavailable', 'WeCom media upload failed') from exc
+            if data.get('errcode') in TOKEN_ERRORS and attempt == 0:
+                continue
+            if data.get('errcode') != 0 or not data.get('media_id'):
+                raise self._error('rejected', f"WeCom refused media upload (errcode {data.get('errcode')})")
+            return str(data['media_id'])
+        raise self._error('rejected', 'WeCom refused media upload')
+
+    def send_file(
+        self,
+        corp_id: str,
+        secret: str,
+        agentid: str,
+        userid: str,
+        filename: str,
+        content: bytes,
+        mime: str = 'application/octet-stream',
+    ) -> None:
+        """Upload an image/file attachment and send it to a WeCom member."""
+        ext = os.path.splitext(filename)[1].lower()
+        is_image = (ext in _IMAGE_EXTS or mime.lower() in _IMAGE_MIMES) and len(content) <= WECOM_IMAGE_MAX_BYTES
+        media_type = 'image' if is_image else 'file'
+        media_id = self.upload_media(corp_id, secret, media_type, filename, content, mime)
+        for attempt in range(2):
+            token = self._token(corp_id, secret, fresh=attempt == 1)
+            try:
+                data = self._client.post(
+                    '/cgi-bin/message/send',
+                    params={'access_token': token},
+                    json={
+                        'touser': userid,
+                        'msgtype': media_type,
+                        'agentid': int(agentid),
+                        media_type: {'media_id': media_id},
+                    },
+                ).json()
+            except (httpx.HTTPError, ValueError) as exc:
+                raise self._error('unknown', 'WeCom file send result is unknown') from exc
+            if data.get('errcode') in TOKEN_ERRORS and attempt == 0:
+                continue
+            if data.get('errcode') != 0:
+                raise self._error('rejected', f"WeCom refused the file message (errcode {data.get('errcode')})")
             return

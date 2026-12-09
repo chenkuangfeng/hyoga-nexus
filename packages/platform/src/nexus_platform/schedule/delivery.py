@@ -26,7 +26,11 @@ MAX_ATTEMPTS = 3
 LEASE_SECONDS = 90
 RETRY_BACKOFF_SECONDS = (30, 120, 300)
 VALID_EVENTS = frozenset({'completed', 'failed', 'paused'})
-PROACTIVE_IM_KINDS = frozenset({'wecom_app', 'feishu', 'lark', 'dingtalk', 'slack', 'telegram', 'mattermost', 'yunzhijia'})
+PROACTIVE_IM_KINDS = frozenset({
+    'wecom_app', 'wechat', 'qq', 'feishu', 'lark', 'dingtalk',
+    'slack', 'telegram', 'mattermost', 'yunzhijia',
+})
+ATTACHMENT_IM_KINDS = frozenset({'wecom_app', 'wechat', 'qq', 'feishu', 'lark', 'dingtalk'})
 
 
 def validate_delivery_config(data: object) -> dict[str, Any]:
@@ -77,6 +81,8 @@ def _validate_target(item: object, *, default_key: str, allow_events: bool = Tru
             raise ScheduleError('schedule_delivery_invalid', 'recipient_mode must be owner or explicit')
         out['channel_id'] = raw_cid
         out['recipient_mode'] = recipient_mode
+        if item.get('send_attachments'):
+            out['send_attachments'] = True
         if recipient_mode == 'explicit':
             recipient = str(item.get('recipient') or '').strip()[:128]
             if not recipient:
@@ -137,6 +143,22 @@ def enqueue_deliveries(
         if not is_within_active_hours(active_hours, now, job.timezone):
             deliver_at = next_active_window_start(active_hours, now, job.timezone)
 
+    artifact_meta: list[dict[str, Any]] = []
+    if event_kind == 'completed' and job_run.run_id is not None and any(
+        t.get('kind') == 'im_channel' and t.get('send_attachments') for t in matched
+    ):
+        from nexus_platform.persistence.models import ArtifactRecord
+        art_rows = db.scalars(select(ArtifactRecord).where(
+            ArtifactRecord.tenant_id == job.tenant_id,
+            ArtifactRecord.run_id == job_run.run_id,
+            ArtifactRecord.owner_user_id == job.owner_user_id,
+            ArtifactRecord.deleted_at.is_(None),
+        ).order_by(ArtifactRecord.created_at.asc(), ArtifactRecord.name.asc()).limit(20)).all()
+        artifact_meta = [
+            {'id': str(a.id), 'name': a.name, 'size': a.size, 'mime': a.mime}
+            for a in art_rows
+        ]
+
     payload = {
         'job_id': str(job.id),
         'job_name': job.name,
@@ -149,6 +171,7 @@ def enqueue_deliveries(
         'summary': summary_text[:4000],
         'error_code': job_run.error_code or '',
         'paused_reason': job.paused_reason or '',
+        'artifacts': artifact_meta,
         'occurred_at': now.isoformat(),
     }
     created: list[AutomationDeliveryRecord] = []

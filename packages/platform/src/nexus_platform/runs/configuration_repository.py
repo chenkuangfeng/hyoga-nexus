@@ -27,7 +27,7 @@ class SqlAlchemySubmissionCatalog:
         if row is None:
             return None
         self._sessions[row.id] = row
-        return SubmissionSession(row.id, row.agent_id, row.status)
+        return SubmissionSession(row.id, row.agent_id, row.status, getattr(row, "kind", "chat") or "chat")
 
     def runtime_policy(self, tenant_id: UUID) -> dict:
         """Return a fresh space policy for freezing into a newly submitted Run."""

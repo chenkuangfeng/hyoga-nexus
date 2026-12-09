@@ -42,6 +42,8 @@ def fork_at_message(db: Session, principal: Principal, tenant_id: UUID, session_
             SessionRecord.owner_user_id == user.id).with_for_update())
         if source is None:
             raise NotFound('Session unavailable')
+        if getattr(source, 'kind', 'chat') == 'automation':
+            raise Conflict('Automation sessions are read-only')
         if db.scalar(select(RunRecord.id).where(
                 RunRecord.session_id == session_id, RunRecord.status.in_(_ACTIVE_RUNS)).limit(1)):
             raise Conflict('Finish or cancel the active Run before branching')
@@ -96,6 +98,8 @@ def rewind_to_message(db: Session, principal: Principal, tenant_id: UUID, sessio
             SessionRecord.owner_user_id == user.id).with_for_update())
         if source is None:
             raise NotFound('Session unavailable')
+        if getattr(source, 'kind', 'chat') == 'automation':
+            raise Conflict('Automation sessions are read-only')
         if db.scalar(select(RunRecord.id).where(
                 RunRecord.session_id == session_id, RunRecord.status.in_(_ACTIVE_RUNS)).limit(1)):
             raise Conflict('Finish or cancel the active Run before rewinding')

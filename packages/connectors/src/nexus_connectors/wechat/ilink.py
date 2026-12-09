@@ -15,19 +15,24 @@ Requests use ``AuthorizationType: ilink_bot_token``, ``Authorization: Bearer <to
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import os
 import random
 import struct
 import uuid
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
 BASE_URL = 'https://ilinkai.weixin.qq.com'
+CDN_UPLOAD_URL = 'https://novac2c.cdn.weixin.qq.com/c2c/upload'
 ALLOWED_HOSTS = frozenset({'ilinkai.weixin.qq.com'})
 CHANNEL_VERSION = '2.2.0'
 CLIENT_VERSION = str((2 << 16) | (2 << 8) | 0)
 POLL_TIMEOUT_MS = 35000
+_IMAGE_EXTS = frozenset({'.jpg', '.jpeg', '.png', '.gif', '.webp'})
 
 
 class ILinkError(Exception):
@@ -136,6 +141,92 @@ class ILinkClient:
                     'message_type': 2, 'message_state': 2, 'context_token': context_token or None,
                     'item_list': [{'type': 1, 'text_item': {'text': text}}]},
             'base_info': {'channel_version': CHANNEL_VERSION}}, timeout=20.0)
+
+    async def send_file(
+        self,
+        to_user_id: str,
+        filename: str,
+        data: bytes,
+        mime: str = 'application/octet-stream',
+        context_token: str = '',
+    ) -> None:
+        """Encrypt and upload an image/file attachment to WeChat iLink CDN and send it."""
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from cryptography.hazmat.primitives.padding import PKCS7
+
+        ext = os.path.splitext(filename)[1].lower()
+        is_image = ext in _IMAGE_EXTS or mime.lower().startswith('image/')
+        media_type = 1 if is_image else 3
+
+        raw_key = os.urandom(16)
+        aes_hex = raw_key.hex()
+        aes_b64 = base64.b64encode(aes_hex.encode('ascii')).decode('ascii')
+        padder = PKCS7(128).padder()
+        padded = padder.update(data) + padder.finalize()
+        encryptor = Cipher(algorithms.AES(raw_key), modes.ECB()).encryptor()
+        ciphertext = encryptor.update(padded) + encryptor.finalize()
+
+        filekey = uuid.uuid4().hex
+        raw_md5 = hashlib.md5(data).hexdigest()
+        upload_meta = await self._post('ilink/bot/getuploadurl', {
+            'filekey': filekey,
+            'media_type': media_type,
+            'to_user_id': to_user_id,
+            'rawsize': len(data),
+            'rawfilemd5': raw_md5,
+            'filesize': len(ciphertext),
+            'no_need_thumb': True,
+            'aeskey': aes_hex,
+            'base_info': {'channel_version': CHANNEL_VERSION},
+        }, timeout=20.0)
+        upload_param = str(upload_meta.get('upload_param') or '')
+        if not upload_param:
+            raise ILinkError('iLink getuploadurl returned no upload_param', retry=False)
+
+        cdn_url = (
+            f"{CDN_UPLOAD_URL}?encrypted_query_param={quote(upload_param, safe='')}"
+            f"&filekey={quote(filekey, safe='')}"
+        )
+        async with httpx.AsyncClient(timeout=45.0, follow_redirects=False, trust_env=False,
+                                     transport=self._transport) as client:
+            try:
+                resp = await client.post(
+                    cdn_url,
+                    headers={'Content-Type': 'application/octet-stream'},
+                    content=ciphertext,
+                )
+            except httpx.HTTPError as exc:
+                raise ILinkError('iLink CDN upload failed', retry=True) from exc
+            if resp.status_code >= 400:
+                raise ILinkError(f'iLink CDN upload rejected ({resp.status_code})', retry=resp.status_code >= 500)
+            download_param = resp.headers.get('x-encrypted-param') or ''
+        if not download_param:
+            raise ILinkError('iLink CDN upload returned no x-encrypted-param', retry=False)
+
+        media = {
+            'encrypt_query_param': download_param,
+            'aes_key': aes_b64,
+            'encrypt_type': 1,
+        }
+        if is_image:
+            item: dict[str, Any] = {'type': 2, 'image_item': {'media': media, 'mid_size': len(ciphertext)}}
+        else:
+            item = {
+                'type': 4,
+                'file_item': {'media': media, 'file_name': filename, 'md5': raw_md5, 'len': str(len(data))},
+            }
+        await self._post('ilink/bot/sendmessage', {
+            'msg': {
+                'from_user_id': '',
+                'to_user_id': to_user_id,
+                'client_id': f'nexus-{uuid.uuid4().hex}',
+                'message_type': 2,
+                'message_state': 2,
+                'context_token': context_token or None,
+                'item_list': [item],
+            },
+            'base_info': {'channel_version': CHANNEL_VERSION},
+        }, timeout=20.0)
 
     async def get_config(self, user_id: str, context_token: str = '') -> dict[str, Any]:
         """Fetch user-scoped iLink config including ``typing_ticket``."""

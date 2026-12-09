@@ -504,3 +504,319 @@ def test_http_notifications_and_webhook_hmac_and_alembic_roundtrip(stack, tmp_pa
     command.downgrade(cfg, 'a1b2c3d4e5f7')
     command.upgrade(cfg, 'head')
 
+
+def test_automation_session_readonly_and_conversation_metadata(stack):
+    from nexus_api.dependencies.platform import get_database_session, get_principal
+    from nexus_api.main import app
+    from nexus_platform.errors import Conflict
+    from nexus_platform.sessions import actions as session_actions
+
+    factory, principal, tenant, agent = stack
+    with factory() as db:
+        job = service.create_job(
+            db, principal, tenant.id, agent_id=agent.id,
+            name='Readonly Check', prompt='Hello', rule={'kind': 'interval', 'every_minutes': 15},
+            timezone_name='UTC', session_mode='persistent',
+        )
+        run_res = service.run_now(db, principal, tenant.id, job['id'])
+        session_id = UUID(run_res['session_id'])
+
+    def _db():
+        with factory() as db:
+            yield db
+
+    app.dependency_overrides[get_database_session] = _db
+    app.dependency_overrides[get_principal] = lambda: principal
+    try:
+        client = TestClient(app)
+        # Normal session listing omits automation sessions.
+        listed = client.get(f'/api/v1/tenants/{tenant.id}/sessions')
+        assert listed.status_code == 200
+        assert all(item['id'] != str(session_id) for item in listed.json())
+
+        # Conversation history directly returns session metadata including agent_id and kind.
+        conv = client.get(f'/api/v1/tenants/{tenant.id}/sessions/{session_id}/messages')
+        assert conv.status_code == 200, conv.text
+        body = conv.json()
+        assert body['session']['id'] == str(session_id)
+        assert body['session']['agent_id'] == str(agent.id)
+        assert body['session']['kind'] == 'automation'
+
+        # Interactive Run submission to an automation session is rejected as read-only.
+        post_run = client.post(
+            f'/api/v1/tenants/{tenant.id}/sessions/{session_id}/runs',
+            json={'message': 'Try to reply'},
+            headers={'Idempotency-Key': 'interactive-on-automation'},
+        )
+        assert post_run.status_code == 409, post_run.text
+    finally:
+        app.dependency_overrides.clear()
+
+    # Fork and rewind are also rejected on automation sessions.
+    with factory() as db:
+        msg_id = db.scalar(select(MessageRecord.id).where(MessageRecord.session_id == session_id).limit(1))
+        assert msg_id is not None
+    with factory() as db:
+        with pytest.raises(Conflict):
+            session_actions.fork_at_message(db, principal, tenant.id, session_id, msg_id)
+    with factory() as db:
+        with pytest.raises(Conflict):
+            session_actions.rewind_to_message(db, principal, tenant.id, session_id, msg_id)
+
+
+def test_im_connectors_send_file_all_five_platforms(monkeypatch):
+    import asyncio
+    import httpx
+    from nexus_connectors.common.extended import Bot
+    from nexus_connectors.wechat.ilink import ILinkClient
+    from nexus_connectors.wecom.client import HttpWeComApi
+
+    # 1. WeCom self-built app (wecom_app): upload_media + message/send
+    wecom_calls: list[tuple[str, str, dict | None]] = []
+
+    def wecom_handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == '/cgi-bin/gettoken':
+            return httpx.Response(200, json={'errcode': 0, 'access_token': 'tok-1', 'expires_in': 7200})
+        if path == '/cgi-bin/media/upload':
+            wecom_calls.append(('upload', request.url.params.get('type', ''), None))
+            return httpx.Response(200, json={'errcode': 0, 'media_id': 'MEDIA-123'})
+        if path == '/cgi-bin/message/send':
+            wecom_calls.append(('send', '', json.loads(request.content.decode('utf-8'))))
+            return httpx.Response(200, json={'errcode': 0})
+        return httpx.Response(404)
+
+    api = HttpWeComApi(transport=httpx.MockTransport(wecom_handler))
+    api.send_file('corp', 'sec', '10001', 'alice', 'chart.png', b'\x89PNG\r\n', 'image/png')
+    api.send_file('corp', 'sec', '10001', 'alice', 'report.pdf', b'%PDF-1.4', 'application/pdf')
+    assert wecom_calls[0] == ('upload', 'image', None)
+    assert wecom_calls[1][2]['msgtype'] == 'image' and wecom_calls[1][2]['image']['media_id'] == 'MEDIA-123'
+    assert wecom_calls[2] == ('upload', 'file', None)
+    assert wecom_calls[3][2]['msgtype'] == 'file' and wecom_calls[3][2]['file']['media_id'] == 'MEDIA-123'
+
+    # 2. WeChat iLink (wechat): getuploadurl + CDN AES upload + sendmessage
+    ilink_calls: list[tuple[str, dict | None]] = []
+
+    async def ilink_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith('/ilink/bot/getuploadurl'):
+            payload = json.loads(request.content.decode('utf-8'))
+            ilink_calls.append(('getuploadurl', payload))
+            return httpx.Response(200, json={'ret': 0, 'upload_param': 'UP-PARAM'})
+        if 'novac2c.cdn.weixin.qq.com/c2c/upload' in url:
+            ilink_calls.append(('cdn_upload', {'len': len(request.content)}))
+            return httpx.Response(200, headers={'x-encrypted-param': 'DL-PARAM'})
+        if url.endswith('/ilink/bot/sendmessage'):
+            payload = json.loads(request.content.decode('utf-8'))
+            ilink_calls.append(('sendmessage', payload))
+            return httpx.Response(200, json={'ret': 0})
+        return httpx.Response(404)
+
+    ilink = ILinkClient('bot-tok', transport=httpx.MockTransport(ilink_handler))
+    asyncio.run(ilink.send_file('wx-u1', 'summary.pdf', b'hello-pdf', 'application/pdf', 'ctx-tok'))
+    asyncio.run(ilink.send_file('wx-u1', 'pic.png', b'png-bytes', 'image/png', ''))
+    assert ilink_calls[0][0] == 'getuploadurl' and ilink_calls[0][1]['media_type'] == 3
+    assert ilink_calls[2][1]['msg']['item_list'][0]['type'] == 4
+    assert ilink_calls[2][1]['msg']['item_list'][0]['file_item']['file_name'] == 'summary.pdf'
+    assert ilink_calls[3][1]['media_type'] == 1
+    assert ilink_calls[5][1]['msg']['item_list'][0]['type'] == 2
+
+    # 3-5. QQ, Feishu, DingTalk via Bot.send_file (mock safe_request)
+    bot_calls: list[tuple[str, str, dict]] = []
+
+    async def fake_safe_request(_client, method, url, **kwargs):
+        bot_calls.append((method, url, kwargs))
+        if url.endswith('/app/getAppAccessToken'):
+            return {'access_token': 'qq-tok'}
+        if url.endswith('/files') and 'api.bot.qq.com' in url:
+            return {'file_info': 'qq-file-info'}
+        if url.endswith('/oauth2/accessToken'):
+            return {'accessToken': 'dt-tok'}
+        if 'oapi.dingtalk.com/media/upload' in url:
+            return {'media_id': 'dt-media-1'}
+        if url.endswith('/tenant_access_token/internal'):
+            return {'tenant_access_token': 'fs-tok'}
+        if url.endswith('/open-apis/im/v1/images'):
+            return {'data': {'image_key': 'fs-img-1'}}
+        if url.endswith('/open-apis/im/v1/files'):
+            return {'data': {'file_key': 'fs-file-1'}}
+        return {'code': 0}
+
+    monkeypatch.setattr('nexus_connectors.common.extended.safe_request', fake_safe_request)
+    monkeypatch.setattr('nexus_connectors.common.bots.request', fake_safe_request)
+
+    # QQ proactive text omits msg_id when context is empty, and send_file sends msg_type=7
+    qq_bot = Bot('qq', {'app_id': 'qq-app', 'app_secret': 'qq-sec'})
+    asyncio.run(qq_bot.send_text('openid-1', 'hello', ''))
+    qq_text_call = [c for c in bot_calls if '/v2/users/openid-1/messages' in c[1]][-1]
+    assert 'msg_id' not in qq_text_call[2]['json']
+    asyncio.run(qq_bot.send_file('openid-1', 'chart.png', b'png', 'image/png'))
+    qq_upload = [c for c in bot_calls if '/v2/users/openid-1/files' in c[1]][-1]
+    qq_media_msg = [c for c in bot_calls if '/v2/users/openid-1/messages' in c[1]][-1]
+    assert qq_upload[2]['json']['file_type'] == 1
+    assert qq_media_msg[2]['json']['msg_type'] == 7 and qq_media_msg[2]['json']['media']['file_info'] == 'qq-file-info'
+
+    # Feishu image + pdf file
+    fs_bot = Bot('feishu', {'app_id': 'fs-app', 'app_secret': 'fs-sec'})
+    asyncio.run(fs_bot.send_file('ou_1', 'chart.png', b'png', 'image/png'))
+    asyncio.run(fs_bot.send_file('ou_1', 'brief.pdf', b'%PDF', 'application/pdf'))
+    fs_msgs = [c for c in bot_calls if '/open-apis/im/v1/messages' in c[1]]
+    assert fs_msgs[-2][2]['json']['msg_type'] == 'image'
+    assert fs_msgs[-1][2]['json']['msg_type'] == 'file'
+
+    # DingTalk file + image
+    dt_bot = Bot('dingtalk', {'app_id': 'dt-app', 'app_secret': 'dt-sec'})
+    asyncio.run(dt_bot.send_file('staff-1', 'data.xlsx', b'xlsx-bytes', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'))
+    dt_msg = [c for c in bot_calls if 'oToMessages/batchSend' in c[1]][-1]
+    assert dt_msg[2]['json']['msgKey'] == 'sampleFile'
+    assert json.loads(dt_msg[2]['json']['msgParam'])['mediaId'] == 'dt-media-1'
+
+
+def test_automation_delivery_im_with_artifacts_and_wechat(stack, tmp_path):
+    from nexus_core.platform import new_id, utc_now
+    from nexus_worker import schedule as worker_schedule
+    from nexus_platform.persistence.models import (
+        AgentChannelRecord, ArtifactRecord, RunRecord, SessionRecord, UserIdentityRecord,
+    )
+    from nexus_platform.persistence.models.channel import ChannelDeliveryRecord
+    from nexus_platform.persistence.models.wecom import WeComCorpRecord
+    from nexus_platform.schedule import delivery
+
+    factory, principal, tenant, agent = stack
+    art_root = tmp_path / 'artifacts'
+    art_root.mkdir()
+    small_file = art_root / 'report.csv'
+    small_file.write_bytes(b'col1,col2\n1,2\n')
+    big_file = art_root / 'huge.bin'
+    big_file.write_bytes(b'x' * (25 * 1024 * 1024))
+
+    with factory() as db, db.begin():
+        user_id = db.scalar(select(SessionRecord.owner_user_id).limit(1))
+        if user_id is None:
+            from nexus_platform.identity.service import resolve_user
+            user_id = resolve_user(db, principal).id
+
+        # Configure WeCom corp + identity + wecom_app channel, and personal WeChat channel
+        from nexus_platform.channels import service as channel_svc
+        db.add(WeComCorpRecord(tenant_id=tenant.id, corp_id='ww-corp-1', updated_at=utc_now()))
+        db.add(UserIdentityRecord(
+            id=new_id(), user_id=user_id, provider='wecom', scope='ww-corp-1',
+            external_id='wecom-u1', created_at=utc_now(),
+        ))
+        ch_wecom = AgentChannelRecord(
+            id=new_id(), tenant_id=tenant.id, agent_id=agent.id, kind='wecom_app',
+            name='企业微信', owner_user_id=user_id,
+            status='active', personal_binding=False, created_at=utc_now(), updated_at=utc_now(),
+        )
+        channel_svc.store_config(ch_wecom, {'corp_id': 'ww-corp-1', 'agent_secret': 'sec', 'corp_agent_id': '100001'})
+        ch_wechat = AgentChannelRecord(
+            id=new_id(), tenant_id=tenant.id, agent_id=agent.id, kind='wechat',
+            name='我的微信', owner_user_id=user_id, bound_external_id='wx-owner-1',
+            status='active', personal_binding=True, created_at=utc_now(), updated_at=utc_now(),
+        )
+        channel_svc.store_config(ch_wechat, {'bot_token': 'wx-tok'})
+        db.add_all([ch_wecom, ch_wechat])
+        db.flush()
+
+        # Seed a prior WeChat ChannelDeliveryRecord so reply_context is resolved
+        prev_sess = SessionRecord(
+            id=new_id(), tenant_id=tenant.id, owner_user_id=user_id, agent_id=agent.id,
+            runtime_type='native', kind='chat', title='prev', status='active',
+            created_at=utc_now(), updated_at=utc_now(),
+        )
+        prev_run = RunRecord(
+            id=new_id(), tenant_id=tenant.id, session_id=prev_sess.id, principal_id=user_id,
+            status='completed', idempotency_key='prev-wx', request_hash='h1', config_snapshot={},
+            created_at=utc_now(),
+        )
+        db.add(prev_sess)
+        db.flush()
+        db.add(prev_run)
+        db.flush()
+        db.add(ChannelDeliveryRecord(
+            run_id=prev_run.id, channel_id=ch_wechat.id, conversation='wx-owner-1',
+            recipient='wx-owner-1', reply_context='wx-ctx-99', status='sent',
+            created_at=utc_now(), updated_at=utc_now(),
+        ))
+
+        # Create job + run + artifacts
+        job = CronJobRecord(
+            id=new_id(), tenant_id=tenant.id, owner_user_id=user_id, agent_id=agent.id,
+            name='Daily Report', prompt='make report', rule={'kind': 'interval', 'every_minutes': 30},
+            timezone='UTC', state='active', session_mode='per_run',
+            delivery_config=delivery.validate_delivery_config({
+                'targets': [
+                    {'key': 'im-wecom', 'kind': 'im_channel', 'channel_id': str(ch_wecom.id),
+                     'recipient_mode': 'owner', 'send_attachments': True, 'on_events': ['completed']},
+                    {'key': 'im-wechat', 'kind': 'im_channel', 'channel_id': str(ch_wechat.id),
+                     'recipient_mode': 'owner', 'send_attachments': True, 'on_events': ['completed']},
+                ]
+            }),
+            created_at=utc_now(), updated_at=utc_now(),
+        )
+        run = RunRecord(
+            id=new_id(), tenant_id=tenant.id, session_id=prev_sess.id, principal_id=user_id,
+            status='completed', idempotency_key='auto-art-run', request_hash='h2', config_snapshot={},
+            created_at=utc_now(),
+        )
+        jr = CronJobRunRecord(
+            id=new_id(), job_id=job.id, tenant_id=tenant.id, owner_user_id=user_id,
+            scheduled_at=utc_now(), trigger_kind='schedule', status='succeeded',
+            session_id=prev_sess.id, run_id=run.id, answer_summary='报表已生成',
+            created_at=utc_now(),
+        )
+        db.add(job)
+        db.add(run)
+        db.flush()
+        db.add(jr)
+        db.flush()
+        db.add_all([
+            ArtifactRecord(
+                id=new_id(), tenant_id=tenant.id, session_id=prev_sess.id, run_id=run.id,
+                owner_user_id=user_id, name='report.csv', path='report.csv', storage_key='report.csv',
+                size=small_file.stat().st_size, sha256='a' * 64, mime='text/csv', created_at=utc_now(),
+            ),
+            ArtifactRecord(
+                id=new_id(), tenant_id=tenant.id, session_id=prev_sess.id, run_id=run.id,
+                owner_user_id=user_id, name='huge.bin', path='huge.bin', storage_key='huge.bin',
+                size=big_file.stat().st_size, sha256='b' * 64, mime='application/octet-stream', created_at=utc_now(),
+            ),
+        ])
+        db.flush()
+        queued = delivery.enqueue_deliveries(db, job, jr, event_kind='completed', summary_text='报表已生成')
+        assert len(queued) == 2
+        assert len(queued[0].payload['artifacts']) == 2
+
+    wecom_sent: list[tuple[str, str, str]] = []
+    wx_sent: list[tuple[str, str, str]] = []
+
+    class FakeWeCom:
+        def send_text(self, _c, _s, _a, userid, text):
+            wecom_sent.append(('text', userid, text))
+
+        def send_file(self, _c, _s, _a, userid, filename, data, _mime):
+            wecom_sent.append(('file', userid, f'{filename}:{len(data)}'))
+
+    class FakeILink:
+        async def send_text(self, to_user_id, text, context_token=''):
+            wx_sent.append(('text', f'{to_user_id}:{context_token}', text))
+
+        async def send_file(self, to_user_id, filename, data, _mime, context_token=''):
+            wx_sent.append(('file', f'{to_user_id}:{context_token}', f'{filename}:{len(data)}'))
+
+    assert worker_schedule.automation_delivery_tick(
+        factory,
+        wecom=FakeWeCom(),
+        ilink=lambda _creds: FakeILink(),
+        artifacts_root=art_root,
+    ) is True
+
+    assert wecom_sent[0][0] == 'text' and wecom_sent[0][1] == 'wecom-u1' and 'huge.bin' in wecom_sent[0][2]
+    assert wecom_sent[1] == ('file', 'wecom-u1', f'report.csv:{small_file.stat().st_size}')
+    assert wx_sent[0][0] == 'text' and wx_sent[0][1] == 'wx-owner-1:wx-ctx-99'
+    assert wx_sent[1] == ('file', 'wx-owner-1:wx-ctx-99', f'report.csv:{small_file.stat().st_size}')
+    with factory() as db:
+        statuses = db.scalars(select(AutomationDeliveryRecord.status)).all()
+        assert statuses == ['sent', 'sent']
+
+

@@ -22,16 +22,24 @@ import httpx
 from sqlalchemy import select
 
 from nexus_core.egress import EgressError, check_url, validate_destination
-from nexus_platform.persistence.models import AgentChannelRecord, SessionRecord
-from nexus_platform.persistence.models.channel import ChannelMemberBindingRecord
+from nexus_platform.persistence.models import AgentChannelRecord, SessionRecord, UserIdentityRecord
+from nexus_platform.persistence.models.channel import ChannelDeliveryRecord, ChannelMemberBindingRecord
 from nexus_platform.persistence.models.schedule import AutomationDeliveryRecord
-from nexus_platform.persistence.models.wecom import WeComMemberRecord
+from nexus_platform.persistence.models.wecom import WeComCorpRecord, WeComMemberRecord
 from nexus_platform.schedule import delivery as delivery_svc
 from nexus_platform.schedule import service
 from nexus_platform.schedule.rules import ScheduleError
 
 logger = logging.getLogger("nexus_worker.schedule")
 MAX_IM_BYTES = 1800
+IM_ATTACHMENT_LIMITS: dict[str, int] = {
+    'wecom_app': 20 * 1024 * 1024,
+    'wechat': 20 * 1024 * 1024,
+    'qq': 10 * 1024 * 1024,
+    'feishu': 30 * 1024 * 1024,
+    'lark': 30 * 1024 * 1024,
+    'dingtalk': 20 * 1024 * 1024,
+}
 
 
 class AutomationToolAccess:
@@ -238,21 +246,61 @@ def _resolve_im_recipient(db, channel: AgentChannelRecord, target_ref: dict[str,
         ).limit(1))
         if member and getattr(member, 'wecom_userid', None):
             return member.wecom_userid
+        corp = db.get(WeComCorpRecord, channel.tenant_id)
+        if corp is not None and corp.corp_id:
+            identity = db.scalar(select(UserIdentityRecord).where(
+                UserIdentityRecord.user_id == owner_user_id,
+                UserIdentityRecord.provider == 'wecom',
+                UserIdentityRecord.scope == corp.corp_id,
+            ).limit(1))
+            if identity and getattr(identity, 'external_id', None):
+                return identity.external_id
     binding = db.scalar(select(ChannelMemberBindingRecord).where(
         ChannelMemberBindingRecord.channel_id == channel.id,
         ChannelMemberBindingRecord.user_id == owner_user_id,
+        ChannelMemberBindingRecord.disabled.is_(False),
     ).limit(1))
     if binding and getattr(binding, 'external_user_id', None):
         return binding.external_user_id
     return None
 
 
-def _deliver_im(factory, row: AutomationDeliveryRecord, *, wecom=None) -> tuple[str, str | None, str, bool]:
+def _latest_channel_reply_context(db, channel_id: UUID, recipient: str) -> str:
+    ctx = db.scalar(select(ChannelDeliveryRecord.reply_context).where(
+        ChannelDeliveryRecord.channel_id == channel_id,
+        ChannelDeliveryRecord.recipient == recipient,
+        ChannelDeliveryRecord.reply_context.is_not(None),
+        ChannelDeliveryRecord.reply_context != '',
+    ).order_by(ChannelDeliveryRecord.updated_at.desc()).limit(1))
+    return str(ctx or '')
+
+
+def _ilink_client(credentials: dict[str, Any]):
+    from nexus_connectors.wechat.ilink import ILinkClient
+    return ILinkClient(str(credentials.get('bot_token') or ''), credentials.get('base_url'))
+
+
+def _deliver_im(
+    factory,
+    row: AutomationDeliveryRecord,
+    *,
+    wecom=None,
+    ilink=None,
+    artifacts_root=None,
+) -> tuple[str, str | None, str, bool]:
+    from nexus_platform.artifacts.service import read_run_artifacts_for_delivery
     from nexus_platform.channels import service as channel_svc
+
     target = row.target_ref or {}
     payload = row.payload or {}
     channel_id = UUID(str(target['channel_id']))
     owner_user_id = UUID(str(payload['owner_user_id']))
+    send_attachments = bool(target.get('send_attachments')) and row.event_kind == 'completed'
+    raw_run_id = payload.get('run_id')
+    reply_context = ''
+    attachments: list[tuple[str, bytes, str]] = []
+    skipped_files: list[str] = []
+
     with factory() as db, db.begin():
         channel = db.get(AgentChannelRecord, channel_id)
         if channel is None or channel.tenant_id != row.tenant_id or channel.status != 'active':
@@ -269,19 +317,65 @@ def _deliver_im(factory, row: AutomationDeliveryRecord, *, wecom=None) -> tuple[
         else:
             wecom_target = None
             credentials = channel_svc.channel_config(channel)
+            if kind == 'wechat':
+                reply_context = _latest_channel_reply_context(db, channel_id, recipient)
+        if send_attachments and raw_run_id and kind in delivery_svc.ATTACHMENT_IM_KINDS:
+            try:
+                max_bytes = IM_ATTACHMENT_LIMITS.get(kind, 20 * 1024 * 1024)
+                attachments, skipped_files = read_run_artifacts_for_delivery(
+                    db,
+                    row.tenant_id,
+                    UUID(str(raw_run_id)),
+                    owner_user_id,
+                    max_files=5,
+                    max_file_bytes=max_bytes,
+                    root=artifacts_root,
+                )
+            except Exception:
+                logger.warning("Failed to load automation run artifacts for IM delivery",
+                               extra={"delivery_id": str(row.id)}, exc_info=True)
 
     text = _format_im_text(payload)
+    if skipped_files:
+        note = f"\n（另有 {len(skipped_files)} 个附件超出平台限制未直发：{', '.join(skipped_files[:3])}，请前往工作台下载）"
+        text = _truncate_utf8(text + note)
+
     try:
         if kind == 'wecom_app':
             from nexus_connectors.wecom.client import HttpWeComApi
             api = wecom or HttpWeComApi()
             api.send_text(*wecom_target, recipient, text)
+            for filename, data, mime in attachments:
+                api.send_file(*wecom_target, recipient, filename, data, mime)
+            return 'sent', None, '', False
+        if kind == 'wechat':
+            client = (ilink or _ilink_client)(credentials)
+            async def _send_wechat() -> None:
+                await client.send_text(recipient, text, reply_context)
+                for filename, data, mime in attachments:
+                    await client.send_file(recipient, filename, data, mime, reply_context)
+            asyncio.run(_send_wechat())
             return 'sent', None, '', False
         from nexus_connectors.common.extended import Bot
-        asyncio.run(Bot(kind, credentials).send_text(recipient, text, '', delivery_id=row.id.hex, message_sequence=1))
+        bot = Bot(kind, credentials)
+        async def _send_bot() -> None:
+            await bot.send_text(recipient, text, '', delivery_id=row.id.hex, message_sequence=1)
+            for idx, (filename, data, mime) in enumerate(attachments, start=2):
+                await bot.send_file(
+                    recipient,
+                    filename,
+                    data,
+                    mime,
+                    '',
+                    delivery_id=f'{row.id.hex}-{idx}',
+                    message_sequence=idx,
+                )
+        asyncio.run(_send_bot())
         return 'sent', None, '', False
     except Exception as exc:
-        retryable = isinstance(exc, (httpx.TransportError, TimeoutError, ConnectionError, OSError))
+        retryable = isinstance(exc, (httpx.TransportError, TimeoutError, ConnectionError, OSError)) or bool(
+            getattr(exc, 'retry', False)
+        )
         return 'failed', None, f'{type(exc).__name__}: {exc}'[:300], retryable
 
 
@@ -332,7 +426,14 @@ def _deliver_webhook(factory, row: AutomationDeliveryRecord, *, http_client=None
         return 'failed', None, f'{type(exc).__name__}: {exc}'[:300], False
 
 
-def automation_delivery_tick(factory, *, wecom=None, http_client=None) -> bool:
+def automation_delivery_tick(
+    factory,
+    *,
+    wecom=None,
+    ilink=None,
+    http_client=None,
+    artifacts_root=None,
+) -> bool:
     """Send due proactive automation deliveries (IM & Webhook). Never raises."""
     try:
         with factory() as db, db.begin():
@@ -347,7 +448,9 @@ def automation_delivery_tick(factory, *, wecom=None, http_client=None) -> bool:
                 target_kind=target_kind, target_ref=target_ref, payload=payload,
             )
             if target_kind == 'im_channel':
-                status, remote_id, err, retryable = _deliver_im(factory, stub, wecom=wecom)
+                status, remote_id, err, retryable = _deliver_im(
+                    factory, stub, wecom=wecom, ilink=ilink, artifacts_root=artifacts_root
+                )
             else:
                 status, remote_id, err, retryable = _deliver_webhook(factory, stub, http_client=http_client)
             with factory() as db, db.begin():

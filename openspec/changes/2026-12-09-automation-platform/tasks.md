@@ -30,3 +30,11 @@
 - [x] 5.1 后端单元测试与集成测试（45 passed：规则/DST/Cron、CAS/misfire/overlap/熔断、双会话/变量、AutoWriteAccess、通知与主动投递、停止条件/脚本/串联/事件过滤、HTTP 与 Alembic 迁移往返）
 - [x] 5.2 前端自动化单元测试（42 passed）与定向 `vue-tsc` 类型检查（0 errors；本机 1.9GB RAM 环境下全量 `pnpm type-check` / `pnpm build` 触发 OOM 137，真实浏览器与全量生产构建留待统一验证）
 - [x] 5.3 更新项目架构文档与 OpenSpec 任务清单，并提交推送到 `origin/main`
+
+## 阶段 4：配置精简、只读自动化对话与五大 IM 渠道附件推送
+- [x] 6.1 后端会话消息接口返回 `session` 元信息（`agent_id`、`kind`、`title`），并在 `RunSubmissionService` 中拦截交互式接口向 `kind='automation'` 会话提交新 Run
+- [x] 6.2 扩展五大 IM 连接器（`wecom_app`、`wechat`、`qq`、`feishu`/`lark`、`dingtalk`）主动推送与出站文件/图片上传发送能力（`send_file`，并修正 QQ 主动文本省略空 `msg_id`）
+- [x] 6.3 扩展平台投递服务（`delivery.py` 支持 `wechat`/`qq` 与 `send_attachments`、入队关联 Run 产物）与 Worker 投递执行器（`schedule.py` 读取安全产物并按平台发送附件、兼容企微 `UserIdentityRecord` 与微信 `context_token`）
+- [x] 6.4 精简前端 `AutomationEditor.vue` 为三分区配置，移除技能脚本预采集入口，接入已配置 IM 渠道选择列表与「附带本次运行生成的附件」开关
+- [x] 6.5 修复 `NexusChatPage.vue` / `useNativeRun.ts`：从会话元信息回显智能体，自动化会话切换为只读视图（隐藏输入框、禁用分叉与回滚、展示执行智能体与来源自动任务跳转入口）
+- [x] 6.6 补充前后端自动化测试、验证并提交推送到 `origin/main`

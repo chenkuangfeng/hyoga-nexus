@@ -40,6 +40,8 @@ class RunSubmissionService:
                 raise NotFound("Session not found")
             if session.status != "active":
                 raise Conflict("Session is not active")
+            if session.kind == "automation" and automation_context is None:
+                raise Conflict("Automation sessions are read-only")
             agent = work.catalog.agent(session.agent_id)
             if agent is None:
                 raise Conflict("Session agent is unavailable")

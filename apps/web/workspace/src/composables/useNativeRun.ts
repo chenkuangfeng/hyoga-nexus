@@ -22,6 +22,7 @@ import {
   type PendingInput,
   type RunEvent,
   type RunView,
+  type SessionView,
 } from '@nexus-web/core/api/native-runs'
 import {
   appendEvent,
@@ -57,6 +58,8 @@ export function useNativeRun(getTenantId: () => string | null) {
   const submitting = ref(false)
   /** Set while a lost worker's Run holds the loaded session; cleared by `releaseBlocked`. */
   const blocked = ref<BlockedSession | null>(null)
+  /** Metadata of the loaded session (including `agent_id` and `kind`), even when omitted from chat-only listings. */
+  const sessionMeta = ref<SessionView | null>(null)
   let controller: AbortController | null = null
   // Aborting SSE does not cancel HTTP refreshes already in flight. Both must lose write access.
   let generation = 0
@@ -175,6 +178,7 @@ export function useNativeRun(getTenantId: () => string | null) {
     const expected = generation
     const page = await getConversation(tenantId, sessionId)
     if (generation !== expected || getTenantId() !== tenantId) return []
+    sessionMeta.value = page.session ?? null
     blocked.value = page.blocked
     const latest = page.latest_run
     state.value = emptyRunState(latest)
@@ -264,6 +268,7 @@ export function useNativeRun(getTenantId: () => string | null) {
 
   function dispose() {
     stopStream()
+    sessionMeta.value = null
   }
 
   /** Release the loaded session from the interrupted Run holding it; the Run itself is not run again. */
@@ -288,6 +293,7 @@ export function useNativeRun(getTenantId: () => string | null) {
 
   return {
     state,
+    sessionMeta,
     blocked,
     releaseBlocked,
     pendingInput,

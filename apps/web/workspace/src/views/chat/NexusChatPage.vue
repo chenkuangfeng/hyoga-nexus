@@ -32,6 +32,18 @@
           :tabindex="activeTab === tab.id ? 0 : -1" @click="activeTab = tab.id"
           @keydown.right.prevent="moveChatTab(1)" @keydown.left.prevent="moveChatTab(-1)">{{ t(tab.label) }}<span v-if="tab.id === 'artifacts' && sessionArtifacts.length">{{ sessionArtifacts.length }}</span></button>
       </nav>
+      <div v-if="isAutomationSession" class="chat-topbar__automation" data-testid="automation-session-badge">
+        <span v-if="displayAgentName" class="chat-topbar__agent">{{ displayAgentName }}</span>
+        <router-link v-if="sessionAutomation" class="chat-topbar__automation-link"
+          :to="`/platform/automations/${encodeURIComponent(sessionAutomation.id)}`">
+          <t-icon name="time" size="13px" />
+          <span>{{ sessionAutomation.name }}</span>
+        </router-link>
+        <span v-else class="chat-topbar__automation-link">
+          <t-icon name="time" size="13px" />
+          <span>{{ t('chatHeader.automationTask') }}</span>
+        </span>
+      </div>
     </div>
     <div v-show="compact || activeTab === 'conversation'" :id="compact ? undefined : 'chat-panel-conversation'" class="chat_thread" :role="compact ? undefined : 'tabpanel'" :aria-labelledby="compact ? undefined : 'chat-tab-conversation'" :style="{ '--chat-composer-height': `${composerHeight}px`, '--chat-scrollbar-gutter': `${scrollbarGutter}px` }">
       <div ref="scrollContainer" class="chat_scroll_box" @scroll="handleScroll">
@@ -68,16 +80,16 @@
               <MessageTimestamp v-if="shouldShowConversationTimestamp(rows, index)" :value="row.created_at" />
               <div v-if="row.role === 'user'" class="message-row" :data-message-id="row.id">
                 <usermsg :content="row.content" :session-id="activeSessionId" :message-id="row.id"
-                  :created-at="row.created_at" :embedded-mode="compact" :can-fork="!compact" :can-rewind="!compact"
+                  :created-at="row.created_at" :embedded-mode="compact" :can-fork="canMutateMessages" :can-rewind="canMutateMessages"
                   @fork="handleFork" @rewind="handleRewind" />
               </div>
               <div v-else class="message-row" :data-message-id="row.id">
                 <NexusRunReplies v-if="row.isAgentMode" :row="row" :assistant-name="assistantName"
                   :session-id="activeSessionId" :user-query="userQueryBefore(index)" :first-enter="isFirstEnter"
-                  :compact="compact" @scroll-bottom="scrollToBottom()" @fork="handleFork" @rewind="handleRewind" />
+                  :compact="compact || isAutomationSession" @scroll-bottom="scrollToBottom()" @fork="handleFork" @rewind="handleRewind" />
                 <botmsg v-else :content="row.content" :session="row" :trajectory-memory="!compact"
                   :pause-run-activity="row.run_id === run?.id && (!isReplying || !!activeCompaction)" :session-id="activeSessionId" :user-query="userQueryBefore(index)"
-                  :is-first-enter="isFirstEnter" :embedded-mode="compact" :can-fork="!compact" :can-rewind="!compact"
+                  :is-first-enter="isFirstEnter" :embedded-mode="compact" :can-fork="canMutateMessages" :can-rewind="canMutateMessages"
                   @scroll-bottom="scrollToBottom()" @fork="handleFork"
                   @rewind="handleRewind" />
                 <KnowledgeCitations v-if="row.citations?.length" :citations="row.citations" />
@@ -100,7 +112,16 @@
             </div>
           </transition>
           <PendingPromptDock :embedded-mode="compact" />
-          <InputField ref="inputFieldRef" nexus-mode compact data-testid="chat-composer" :auto-focus="isWelcome" :is-replying="isReplying"
+          <div v-if="isAutomationSession" class="automation-session-notice" role="note" data-testid="automation-readonly-notice">
+            <t-icon name="time" size="14px" />
+            <span>{{ t('automation.conversationNotice') }}</span>
+            <span v-if="displayAgentName" class="automation-session-notice__agent">执行智能体：{{ displayAgentName }}</span>
+            <router-link v-if="sessionAutomation" class="automation-session-notice__link"
+              :to="`/platform/automations/${encodeURIComponent(sessionAutomation.id)}`">
+              查看任务
+            </router-link>
+          </div>
+          <InputField v-else-if="isWelcome || sessionKindLoaded" ref="inputFieldRef" nexus-mode compact data-testid="chat-composer" :auto-focus="isWelcome" :is-replying="isReplying"
             :can-steer="canSteer(run)" :composer-locked="sending" :embedded-mode="compact"
             :nexus-agents="agentOptions" :nexus-agent-id="isWelcome ? (selectedAgent ?? '') : sessionAgentId"
             :nexus-agent-locked="!isWelcome || !allowAgentSelect" :context-usage="contextUsage"
@@ -176,6 +197,7 @@ import botmsg from '@/views/chat/components/botmsg.vue'
 import PendingPromptDock from '@/views/chat/components/PendingPromptDock.vue'
 import { shouldShowConversationTimestamp } from '@/utils/messageTimestamp'
 import { listSessionArtifacts, type ArtifactLibraryItem } from '@nexus-web/core/api/artifacts'
+import { getAutomationBySession } from '@nexus-web/core/api/automation'
 import { deriveSessionTitle } from '@/utils/nexusChatTitle'
 import { summarizeAskUserAnswer, type AskUserQuestion } from '@/utils/askUser'
 import { buildChatRows, runsNeedingEvents, type ChatRow, type PendingSteer } from '@/utils/nexusChatTranscript'
@@ -240,8 +262,14 @@ const chatDisplay = useChatDisplayStore()
 let sendGeneration = 0
 const showWelcome = computed(() => isWelcome.value && !props.compact && !sending.value && !pendingUsers.value.length)
 const inputFieldRef = ref<{ prefill?: (text: string) => void } | null>(null)
-/** Agent the open session is bound to; shown on the composer's agent button. */
+/** Agent the open session is bound to; shown on the composer's agent button or readonly notice. */
 const sessionAgentId = ref('')
+/** Session kind ('chat' | 'automation') resolved from conversation metadata. */
+const sessionKind = ref<string>('chat')
+const sessionKindLoaded = ref(false)
+const sessionAutomation = ref<{ id: string; name: string; agent_name: string } | null>(null)
+const isAutomationSession = computed(() => sessionKind.value === 'automation')
+const canMutateMessages = computed(() => !props.compact && !isAutomationSession.value)
 /** WeKnora: true on entering a session (history renders without the typewriter), false after sending. */
 const isFirstEnter = ref(true)
 const userHasScrolledUp = ref(false)
@@ -304,8 +332,12 @@ const isReplying = computed(() => isActive(run.value))
 function failureMessage(code: string, details?: unknown): string {
   return describeRunFailure(code, details, t)
 }
-const assistantName = computed(() => agents.value.find(agent => agent.id ===
-  (sessionAgentId.value || selectedAgent.value))?.name ?? 'Nexus')
+const displayAgentName = computed(() => agents.value.find(agent => agent.id === sessionAgentId.value)?.name
+  || sessionAutomation.value?.agent_name
+  || '')
+const assistantName = computed(() => displayAgentName.value
+  || agents.value.find(agent => agent.id === selectedAgent.value)?.name
+  || 'Nexus')
 
 /** One preview at the transcript tail, including the round trip before Run admission. */
 const liveActivity = computed(() => {
@@ -409,8 +441,28 @@ async function loadSessionAgent(id: string) {
   if (!tenant || !id) return
   try {
     const session = (await listSessions(tenant)).find(item => item.id === id)
-    if (activeSessionId.value === id) sessionAgentId.value = session?.agent_id ?? ''
-  } catch { /* keep the locked selector until session data can be read */ }
+    if (activeSessionId.value === id && session?.agent_id && !sessionAgentId.value) {
+      sessionAgentId.value = session.agent_id
+    }
+  } catch { /* session metadata from getConversation is authoritative */ }
+}
+
+async function loadSessionAutomation(id: string) {
+  try {
+    const res = await getAutomationBySession(id)
+    if (activeSessionId.value === id && res.data?.id) {
+      sessionAutomation.value = {
+        id: res.data.id,
+        name: res.data.name,
+        agent_name: res.data.agent_name || '',
+      }
+      if (!sessionAgentId.value && res.data.agent_id) {
+        sessionAgentId.value = res.data.agent_id
+      }
+    }
+  } catch {
+    /* keep generic automation badge when the task was deleted */
+  }
 }
 
 /** Read the events of finished Runs, a few at a time; a failed read leaves that answer as plain text. */
@@ -508,18 +560,34 @@ async function openSession() {
   trajectoryError.value = false
   approvalArgs.value = new Map()
   sessionArtifacts.value = []
+  sessionKind.value = 'chat'
+  sessionKindLoaded.value = false
+  sessionAutomation.value = null
   void loadArtifacts(id)
   void loadAgents()
-  void loadSessionAgent(id)
   try {
     const loaded = await native.loadSession(id)
     if (activeSessionId.value !== id) return
+    const meta = native.sessionMeta.value
+    if (meta) {
+      sessionAgentId.value = meta.agent_id || ''
+      sessionKind.value = meta.kind || 'chat'
+    } else {
+      void loadSessionAgent(id)
+    }
+    sessionKindLoaded.value = true
+    if (sessionKind.value === 'automation') {
+      void loadSessionAutomation(id)
+    }
     messages.value = loaded
     if (run.value?.status === 'waiting_approval') void loadApprovals()
     void loadRunEvents(id)
     void loadSessionTrajectory(id)
   } catch (error) {
-    if (activeSessionId.value === id) errorText.value = messageOf(error, t('nativeRuns.loadError'))
+    if (activeSessionId.value === id) {
+      sessionKindLoaded.value = true
+      errorText.value = messageOf(error, t('nativeRuns.loadError'))
+    }
   } finally {
     if (activeSessionId.value === id) loading.value = false
   }
@@ -562,6 +630,7 @@ async function loadApprovals() {
 // ---- sending and run actions ------------------------------------------------------------------
 
 async function sendText(text: string) {
+  if (isAutomationSession.value) return
   const tenant = tenantId.value
   if (!tenant || sending.value) return
   const sessionId = activeSessionId.value
@@ -607,7 +676,7 @@ const onSendMsg = (text: string) => { void sendText(text) }
 
 /** Branch the current session at a persisted user or assistant message. */
 async function handleFork(messageId: string) {
-  if (!tenantId.value || !activeSessionId.value || !messageId || isReplying.value) return
+  if (isAutomationSession.value || !tenantId.value || !activeSessionId.value || !messageId || isReplying.value) return
   try {
     const branch = await forkSessionAtMessage(tenantId.value, activeSessionId.value, messageId)
     if (!branch.id) throw new Error(t('nexusChat.forkFailed'))
@@ -621,7 +690,7 @@ async function handleFork(messageId: string) {
 /** Rewind only when the server can keep the transcript and execution side effects consistent. */
 async function handleRewind(messageId: string) {
   const sessionId = activeSessionId.value
-  if (!tenantId.value || !sessionId || !messageId || isReplying.value) return
+  if (isAutomationSession.value || !tenantId.value || !sessionId || !messageId || isReplying.value) return
   try {
     const result = await rewindSessionToMessage(tenantId.value, sessionId, messageId)
     eventsByRun.value = new Map()
@@ -643,6 +712,7 @@ async function handleRewind(messageId: string) {
 
 /** Show accepted steer messages in the conversation. The existing Run streams the reply. */
 async function onSteerMsg(text: string) {
+  if (isAutomationSession.value) return
   const current = run.value
   if (!current || !canSteer(current)) return
   const sessionId = activeSessionId.value
@@ -823,6 +893,9 @@ watch(activeSessionId, (id) => {
   localRunOrigin.value = undefined
   pendingUsers.value = []
   sessionAgentId.value = ''
+  sessionKind.value = 'chat'
+  sessionKindLoaded.value = false
+  sessionAutomation.value = null
   if (!id) {
     messages.value = []
     eventsByRun.value = new Map()
@@ -1135,17 +1208,72 @@ defineExpose({ sendText })
     }
 }
 
+.chat-topbar__automation {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    min-width: 0;
+}
+
+.chat-topbar__agent {
+    padding: 2px 8px;
+    border-radius: var(--app-radius-sm);
+    background: var(--td-bg-color-secondarycontainer);
+    color: var(--td-text-color-secondary);
+    font-size: var(--app-text-xs);
+    white-space: nowrap;
+}
+
+.chat-topbar__automation-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: var(--app-radius-sm);
+    background: color-mix(in srgb, var(--td-brand-color) 8%, var(--td-bg-color-container));
+    color: var(--td-brand-color);
+    font-size: var(--app-text-xs);
+    text-decoration: none;
+    white-space: nowrap;
+
+    &:hover {
+        background: color-mix(in srgb, var(--td-brand-color) 14%, var(--td-bg-color-container));
+    }
+}
+
 .automation-session-notice {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    padding: 16px 0;
+    gap: 8px 12px;
+    padding: 14px 18px;
+    border: 1px solid var(--td-component-stroke);
+    border-radius: var(--app-radius-lg);
+    background: var(--td-bg-color-secondarycontainer);
     color: var(--td-text-color-secondary);
     font-size: var(--app-text-sm);
     line-height: 1.6;
 
-    > .t-icon { flex-shrink: 0; }
+    > .t-icon { flex-shrink: 0; color: var(--td-brand-color); }
+}
+
+.automation-session-notice__agent {
+    padding: 1px 8px;
+    border-radius: var(--app-radius-sm);
+    background: var(--td-bg-color-container);
+    color: var(--td-text-color-primary);
+    font-size: var(--app-text-xs);
+    font-weight: 500;
+}
+
+.automation-session-notice__link {
+    color: var(--td-brand-color);
+    font-size: var(--app-text-xs);
+    text-decoration: none;
+
+    &:hover { text-decoration: underline; }
 }
 
 .msg_list {

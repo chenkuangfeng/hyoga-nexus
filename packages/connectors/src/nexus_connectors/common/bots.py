@@ -107,8 +107,11 @@ class Bot:
         async with httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False) as client:
             headers = await self.headers(client)
             if self.kind == 'qq':
+                payload = {'content': text, 'msg_type': 0, 'msg_seq': message_sequence}
+                if context:
+                    payload['msg_id'] = context
                 await self.request(client, 'POST', f'https://api.bot.qq.com/v2/users/{quote(recipient, safe="")}/messages',
-                    headers=headers, json={'content': text, 'msg_type': 0, 'msg_id': context, 'msg_seq': message_sequence})
+                    headers=headers, json=payload)
             elif self.kind == 'dingtalk':
                 await self.request(client, 'POST', 'https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend',
                     headers=headers, json={'robotCode': self.config['app_id'], 'userIds': [recipient],

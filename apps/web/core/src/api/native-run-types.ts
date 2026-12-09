@@ -76,6 +76,7 @@ export interface SessionView {
   owner_user_id: string
   agent_id: string
   runtime_type: string
+  kind?: string
   title: string
   status: string
   created_at: string
@@ -128,6 +129,7 @@ export interface BlockedSession {
 }
 
 export interface ConversationPage {
+  session?: SessionView | null
   messages: ConversationMessage[]
   latest_run: RunView | null
   blocked: BlockedSession | null

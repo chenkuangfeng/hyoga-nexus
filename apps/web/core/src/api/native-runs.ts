@@ -116,7 +116,10 @@ export async function getConversation(tenantId: string, sessionId: string): Prom
   if (!isRecord(data) || !Array.isArray(data.messages)) throw new Error('Unexpected conversation response')
   const latest = data.latest_run === null ? null : requireValid(data.latest_run, isRunView, 'run')
   const blocked = data.blocked && typeof data.blocked === 'object' ? (data.blocked as BlockedSession) : null
-  return { messages: data.messages as ConversationMessage[], latest_run: latest, blocked }
+  const session = isRecord(data.session) && isString(data.session.id) && isString(data.session.agent_id)
+    ? (data.session as unknown as SessionView)
+    : null
+  return { session, messages: data.messages as ConversationMessage[], latest_run: latest, blocked }
 }
 
 /**

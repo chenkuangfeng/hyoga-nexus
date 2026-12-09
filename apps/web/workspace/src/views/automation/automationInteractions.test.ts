@@ -28,6 +28,19 @@ function setup(t: TestContext, file: string, api: Record<string, unknown>, props
     '@/stores/ui': { useUIStore: () => ({ openSettings() {} }) },
     '@nexus-web/core/stores/auth': { useAuthStore: () => ({ hasRole: () => false, currentUserId: 'me', effectiveTenantId: 'tenant-1' }) },
     '@nexus-web/core/api/nexus-agents': { listNexusAgents: async () => [{ id: 'agent-1', name: 'Helper', status: 'active' }, { id: 'agent-2', name: 'Archived only', status: 'archived' }] },
+    '@nexus-web/core/api/im-connections': {
+      listMyIMConnections: async () => ({
+        enterprise: [
+          { id: 'ch-wecom', agent_id: 'agent-1', kind: 'wecom_app', status: 'active', name: '企业微信通知', owner_user_id: 'me', bound: true, member_bound: true, personal_binding: false, review_note: null },
+          { id: 'ch-wecom-bot', agent_id: 'agent-1', kind: 'wecom_bot', status: 'active', name: '企微对话机器人', owner_user_id: 'me', bound: true, member_bound: true, personal_binding: false, review_note: null },
+          { id: 'ch-feishu', agent_id: 'agent-1', kind: 'feishu', status: 'active', name: '飞书推送', owner_user_id: 'me', bound: true, member_bound: true, personal_binding: false, review_note: null },
+        ],
+        personal: [
+          { id: 'ch-wechat', agent_id: 'agent-1', kind: 'wechat', status: 'active', name: '我的微信', owner_user_id: 'me', bound: true, member_bound: false, personal_binding: true, review_note: null },
+          { id: 'ch-qq', agent_id: 'agent-1', kind: 'qq', status: 'active', name: '我的QQ', owner_user_id: 'me', bound: true, member_bound: false, personal_binding: true, review_note: null },
+        ],
+      }),
+    },
     '@/utils/automationSchedule': schedule,
     '@nexus-web/core/composables/useModalShell': { useModalShell: () => ({ markClean() {}, requestClose() {} }) },
     ...extra,
@@ -260,7 +273,7 @@ test('a stale poll cannot restore a deleted card and polling recovers from error
   assert.equal(vm.automations.length, 0)
 })
 
-test('editor exposes autonomous access_level and full phase 1-3 options without planned badges', async t => {
+test('editor streamlines to 3 sections, drops pre-script config, and supports configured IM channels with attachments', async t => {
   let saved: any
   const props = { visible: false, automation: { ...automation, access_level: 'auto_write', notify_on_success: true } }
   const { vm, render } = setup(t, './AutomationEditor.vue', {
@@ -271,16 +284,38 @@ test('editor exposes autonomous access_level and full phase 1-3 options without 
   vm.$.props.visible = true
   await vue.nextTick()
   await flush()
+  assert.deepEqual(Array.from(vm.navGroups.flatMap((g: any) => g.items.map((i: any) => i.key))), ['basic', 'notify', 'advanced'])
+  assert.equal('scriptSkillName' in vm, false, 'skill pre-script fields are removed from the editor')
   assert.equal(vm.form.access_level, 'auto_write')
   assert.equal(vm.form.notify_on_success, true)
   const durationInput = nodes(render()).find(node => node.type === 't-input-number' && node.props.max === 240)
   assert.ok(durationInput)
   assert.ok(!durationInput.props.disabled, 'max duration control is enabled')
+
+  // Configured IM channels are loaded; wecom_bot is marked unsupported for proactive push.
+  const wecomRow = vm.imChannelRows.find((r: any) => r.id === 'ch-wecom')
+  const botRow = vm.imChannelRows.find((r: any) => r.id === 'ch-wecom-bot')
+  const wechatRow = vm.imChannelRows.find((r: any) => r.id === 'ch-wechat')
+  assert.equal(wecomRow.proactiveSupported, true)
+  assert.equal(wecomRow.attachmentSupported, true)
+  assert.equal(botRow.proactiveSupported, false)
+  assert.equal(wechatRow.proactiveSupported, true)
+  assert.equal(wechatRow.attachmentSupported, true)
+
+  vm.toggleImChannel(wecomRow, true)
+  vm.toggleImChannel(wechatRow, true)
+  vm.setImSendAttachments('ch-wechat', false)
   vm.stopCondition = '目标达成后自动停止'
   await vm.save()
   assert.equal(saved.access_level, 'auto_write')
+  assert.equal(saved.execution_mode, 'agent')
+  assert.equal(saved.pre_script, null)
   assert.equal(saved.stop_condition, '目标达成后自动停止')
   assert.equal(saved.notify_on_success, true)
+  assert.deepEqual(JSON.parse(JSON.stringify(saved.delivery_config.targets)), [
+    { key: 'im-ch-wecom', kind: 'im_channel', channel_id: 'ch-wecom', recipient_mode: 'owner', send_attachments: true, on_events: ['completed', 'failed'] },
+    { key: 'im-ch-wechat', kind: 'im_channel', channel_id: 'ch-wechat', recipient_mode: 'owner', send_attachments: false, on_events: ['completed', 'failed'] },
+  ])
 })
 
 test('the editor keeps the pinned agent of a task, offers only published agents, and sends the agent on create', async t => {

@@ -122,3 +122,26 @@
 - `packages/tools/src/nexus_tools/builtins/schedule.py`：升级 `schedule_list`/`schedule_manage`，新增 `schedule_stop_current`。
 - `apps/web/core/src/api/automation.ts` & `nexusAutomationAdapter.ts`：对齐全部新字段、通知接口、事件规则接口，移除「待实现」桩。
 - `apps/web/workspace/src/views/automation/`：点亮频率选择、执行方式、权限档位（`read_only`/`auto_write`）、通知、投递、高阶设置（停止条件/脚本/串联/事件），移除挂起审批与长期授权 UI。
+
+## 5. 阶段 4 补充设计：精简配置、只读会话与五大 IM 附件投递
+
+### 5.1 自动化会话只读与智能体回显
+- `packages/platform/src/nexus_platform/sessions/service.py:conversation` 同步返回会话对象 `owner`；`GET /api/v1/tenants/{tenant_id}/sessions/{session_id}/messages` 响应新增 `session: {id, agent_id, title, kind, status}`，前端 `useNativeRun` 与 `NexusChatPage` 优先消费 `page.session` 获取 `agent_id` 与 `kind`，彻底消除因 `list_sessions` 过滤 `kind='automation'` 导致的智能体定位丢失。
+- `RunSubmissionService.submit` 校验 `session.kind == 'automation' and automation_context is None` 时拒绝交互提交（抛出 `Conflict("Automation sessions are read-only")`）。
+- `NexusChatPage.vue` 在 `isAutomationSession` 为真时：顶部展示来源自动任务跳转徽标，消息列表禁用 `fork`/`rewind`，底部用只读说明栏替换输入区并明确展示当前执行智能体名称。
+
+### 5.2 五大 IM 渠道主动推送与附件发送
+- `PROACTIVE_IM_KINDS` 扩展至包含 `wecom_app`、`wechat`、`qq`、`feishu`、`lark`、`dingtalk`（以及既有 `slack`、`telegram`、`mattermost`、`yunzhijia`）；`ATTACHMENT_IM_KINDS = {'wecom_app', 'wechat', 'qq', 'feishu', 'lark', 'dingtalk'}`。
+- `delivery_config.targets[]` 中 `im_channel` 目标新增可选布尔字段 `send_attachments`（默认 `false`）。
+- 产物关联：Worker 在 `native.py` `finally` 中先执行 `register_outputs` 落盘并登记 `ArtifactRecord`，再执行 `store.finish -> sync_run_outcome -> enqueue_deliveries`。入队时（`event_kind == 'completed'` 且 `send_attachments == True`）查询该 `run_id` 关联产物并写入 `payload['artifacts']`；Worker `automation_delivery_tick` 通过 `artifacts.service.read_run_artifacts_for_delivery` 校验路径与大小上限（默认单次最多 5 个、单文件上限按平台限制：企微图片 10MB/文件 20MB、QQ 10MB、微信 20MB、飞书图片 10MB/文件 30MB、钉钉 20MB），超限/跳过文件在文本摘要中注明。
+- 连接器出站文件协议：
+  - `wecom_app`（`HttpWeComApi.send_file`）：`POST /cgi-bin/media/upload?type=image|file` + `POST /cgi-bin/message/send`（`msgtype='image'|'file'`）；同时 `_resolve_im_recipient` 兼容 `UserIdentityRecord(provider='wecom')`。
+  - `wechat`（`ILinkClient.send_file`）：AES-128-ECB(PKCS7) 加密 -> `POST /ilink/bot/getuploadurl` -> CDN `POST /c2c/upload` 取 `x-encrypted-param` -> `POST /ilink/bot/sendmessage`（`type=2 image_item` 或 `type=4 file_item`）；主动推送时自动回查该 `(channel_id, recipient)` 最近一次 `ChannelDeliveryRecord.reply_context` 作为 `context_token`。
+  - `qq`（`Bot.send_file` & `send_text`）：`send_text` 在 `context` 为空时省略 `msg_id` 以支持主动私聊；`send_file` 先 `POST /v2/users/{openid}/files`（`file_type` 1/2/3/4, `file_data` base64, `srv_send_msg=false`）拿 `file_info`，再 `POST /v2/users/{openid}/messages`（`msg_type=7`）。
+  - `feishu` / `lark`（`Bot.send_file`）：图片 `POST /open-apis/im/v1/images` + `msg_type='image'`；文件 `POST /open-apis/im/v1/files` + `msg_type='file'`。
+  - `dingtalk`（`Bot.send_file`）：`POST https://oapi.dingtalk.com/media/upload?access_token=...&type=image|file` + `POST /v1.0/robot/oToMessages/batchSend`（`sampleImageMsg` / `sampleFile`）。
+
+### 5.3 自动化编辑器精简与 IM 选择器
+- [AutomationEditor.vue](apps/web/workspace/src/views/automation/AutomationEditor.vue) 收敛为 3 个分区：`basic`（任务名称、智能体、提示词/技能说明、触发频率与时间及预览）、`notify`（站内成功通知、已配置 IM 渠道勾选与附件开关、免打扰活跃时段、可选 Webhook URL）、`advanced`（执行权限、会话模式与携带上次结果、停止条件、并发/错过策略、耗时/熔断/次数上限、上游串联、任务说明）。
+- 编辑器完全移除技能脚本预采集/纯脚本配置项（提交固定为 `execution_mode = 'agent'`、`pre_script = null`），并提示用户直接在提示词中描述所需技能。
+- IM 选择器调用 `listMyIMConnections(tenantId)` 展示当前用户有权使用的已配置企业/个人渠道，对不支持主动推送的渠道（如 `wecom_bot`）标灰提示原因，对支持附件发送的五大渠道提供「附带本次运行生成的附件」勾选开关。

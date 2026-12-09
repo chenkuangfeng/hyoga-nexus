@@ -17,6 +17,7 @@ class SubmissionSession:
     id: UUID
     agent_id: UUID
     status: str
+    kind: str = "chat"
 
 
 @dataclass(frozen=True)

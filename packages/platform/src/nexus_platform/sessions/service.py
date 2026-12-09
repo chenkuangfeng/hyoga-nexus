@@ -90,7 +90,8 @@ def get_session_for_user(session: Session, principal: Principal, tenant_id: UUID
         return row
 
 
-def conversation(session, principal, tenant_id, session_id, *, after_sequence=0, limit=200):
+def conversation_with_session(session, principal, tenant_id, session_id, *, after_sequence=0, limit=200):
+    """Return ``(session_record, messages, latest_run)`` for a session the caller may read."""
     from nexus_platform.persistence.models import MessageRecord, RunRecord
     owner = get_session_for_user(session, principal, tenant_id, session_id)
     with session.begin():
@@ -99,4 +100,11 @@ def conversation(session, principal, tenant_id, session_id, *, after_sequence=0,
             .order_by(MessageRecord.sequence).limit(limit)))
         latest = session.scalar(select(RunRecord).where(RunRecord.session_id == owner.id)
                                 .order_by(RunRecord.created_at.desc()).limit(1))
-        return messages, latest
+        return owner, messages, latest
+
+
+def conversation(session, principal, tenant_id, session_id, *, after_sequence=0, limit=200):
+    _, messages, latest = conversation_with_session(
+        session, principal, tenant_id, session_id, after_sequence=after_sequence, limit=limit
+    )
+    return messages, latest

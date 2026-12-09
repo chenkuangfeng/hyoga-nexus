@@ -799,9 +799,14 @@ def bindings_data(bindings, default_tenant_id: UUID) -> list[dict[str, Any]]:
 def conversation_history(tenant_id: UUID, session_id: UUID,
     after_sequence: int = Query(default=0, ge=0), limit: int = Query(default=200, ge=1, le=500),
     principal: Principal = Depends(get_principal), db: Session = Depends(get_database_session)):
-    messages, latest = sessions.conversation(db, principal, tenant_id, session_id,
-                                            after_sequence=after_sequence, limit=limit)
-    return {'messages': [{'id': row.id, 'run_id': row.run_id, 'sequence': row.sequence,
+    owner, messages, latest = sessions.conversation_with_session(
+        db, principal, tenant_id, session_id, after_sequence=after_sequence, limit=limit
+    )
+    return {'session': {'id': owner.id, 'tenant_id': owner.tenant_id, 'owner_user_id': owner.owner_user_id,
+                        'agent_id': owner.agent_id, 'runtime_type': owner.runtime_type, 'kind': owner.kind,
+                        'title': owner.title, 'status': owner.status,
+                        'created_at': owner.created_at, 'updated_at': owner.updated_at},
+            'messages': [{'id': row.id, 'run_id': row.run_id, 'sequence': row.sequence,
                           'role': 'system' if row.role == 'user' and row.runtime_metadata.get('origin') == 'runtime' else row.role,
                           'content': row.content, 'created_at': row.created_at,
                           # Tool-call ids let trajectory pair the persisted result with its model call.

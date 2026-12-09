@@ -44,14 +44,21 @@
 #### Requirement: 站内通知中心与多渠道主动投递
 系统 MUST 提供空间级站内通知中心（`notifications`）与独立的外部投递账本（`automation_deliveries`），支持 `active_hours` 活跃时段策略。
 - 任务失败、自动熔断暂停时默认产生站内通知；成功时仅当 `notify_on_success = true` 产生通知。
-- 外部投递支持已授权且支持主动发送的 IM 渠道（如 `wecom_app`、`feishu`、`lark`、`dingtalk` 等）与经 `nexus_core.egress` SSRF 防护的出站 Webhook，支持独立 `failure_destination`。
+- 外部投递支持已授权且支持主动发送的 IM 渠道（`wecom_app`、`wechat`、`qq`、`feishu`、`lark`、`dingtalk`、`slack`、`telegram`、`mattermost`、`yunzhijia`）与经 `nexus_core.egress` SSRF 防护的出站 Webhook，支持独立 `failure_destination`。
+- `im_channel` 投递目标支持可选 `send_attachments` 开关；对企业微信应用（`wecom_app`）、QQ（`qq`）、微信（`wechat`）、飞书（`feishu`/`lark`）、钉钉（`dingtalk`）五大渠道，开启后在任务完成时自动上传并发送本次运行生成的产物附件，超出数量或大小上限的文件在文本摘要中注明。
 - 外部投递失败与重试 MUST 不影响 `cron_job_runs` 已完成的执行状态。
 - 非活跃时段内触发按 `active_hours.policy` 执行 `skip_run` 或 `defer_notify`（延迟投递至下一活跃窗口开始）。
 
-#### Requirement: 高阶业务自动化（停止条件、技能脚本、串联与事件触发）
-系统 MUST 支持自然语言停止条件、技能脚本预采集/纯脚本执行、前置任务输出串联以及两级过滤的外部事件触发。
+#### Requirement: 自动化会话只读隔离与智能体回显
+自动化会话（`sessions.kind = 'automation'`）MUST 在前后端均保持只读：
+- `GET /api/v1/tenants/{tenant_id}/sessions/{session_id}/messages` MUST 返回会话元信息（含 `agent_id` 与 `kind`），确保打开自动化会话时准确回显执行智能体及来源自动任务链接，不依赖过滤后的普通会话列表。
+- 前端聊天页面对 `kind = 'automation'` 会话 MUST 隐藏输入发送框、禁用消息分叉与回滚，并在底部明确提示“只读查看”及当前执行智能体。
+- 后端交互式 Run 提交接口在无 `automation_context` 时 MUST 拒绝向 `kind = 'automation'` 会话提交新 Run。
+
+#### Requirement: 高阶业务自动化（停止条件、串联与事件触发）
+系统 MUST 支持自然语言停止条件、前置任务输出串联以及两级过滤的外部事件触发。
 - 配置 `stop_condition` 的自动运行注入仅作用于当前任务的 `schedule_stop_current` 工具，命中条件调用后将当前任务置为 `completed`。
-- `execution_mode = 'script_then_agent'` / `'script_only'` 仅允许引用当前空间已发布/内置且已授权的技能脚本，经沙箱执行；配置 `skip_agent_on_empty = true` 且脚本无输出时直接结束且不调用模型。
+- 技能调用默认由智能体根据任务提示词自主完成，前端自动化编辑器不再单独暴露技能脚本预采集/纯脚本配置项（后端保留字段兼容既有数据）。
 - `context_from_job_id` 仅允许引用同空间本人任务并禁止循环依赖，触发时注入上游最近成功摘要。
 - 外部事件规则（Webhook 需 HMAC 验签，或内部同步/告警事件）先经声明式程序规则、去重与冷却过滤（零 Token），通过后再创建 `trigger_kind = 'event'` 的运行账本。
 
@@ -59,4 +66,4 @@
 
 #### Requirement: 对话定时工具与前端自动化工作台
 对话工具 `schedule_manage` MUST 同步支持 `once`、`cron`、`weekly` 多选、`session_mode`、`max_runs`、`end_at`、`stop_condition` 与 `update` 动作，但禁止模型通过对话设置 `access_level = 'auto_write'` 或外部 Webhook 地址。
-前端 `/platform/automations` MUST 移除已实现项的「待实现」标签和通知空桩，移除挂起审批与长期授权管理界面，展示真实的全自动权限选择、完整运行账本、站内通知铃铛、投递配置与高阶自动化设置。
+前端 `/platform/automations` MUST 采用精简的三分区配置（任务内容、通知与推送、高级设置），移除技能脚本预采集配置项，提供已配置 IM 渠道勾选与附件发送开关，并移除挂起审批与长期授权管理界面。

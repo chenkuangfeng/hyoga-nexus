@@ -7,7 +7,9 @@ Slack Socket Mode、Telegram long-poll、飞书/Lark protobuf 长连接在调用
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import os
 from urllib.parse import quote, urlsplit, parse_qs, urlencode
 
 import httpx
@@ -134,8 +136,11 @@ class Bot(LegacyBot):
                         **({'uuid': delivery_id} if delivery_id else {})})
             elif self.kind == 'qq':
                 headers = await self.headers(client)
+                payload = {'content': text, 'msg_type': 0, 'msg_seq': message_sequence}
+                if context:
+                    payload['msg_id'] = context
                 await safe_request(client, 'POST', self.base() + f'/v2/users/{quote(recipient, safe="")}/messages',
-                    headers=headers, json={'content': text, 'msg_type': 0, 'msg_id': context, 'msg_seq': message_sequence})
+                    headers=headers, json=payload)
             elif self.kind == 'slack':
                 data = await safe_request(client, 'POST', self.base() + '/api/chat.postMessage', headers=await self.headers(client),
                     json={'channel': chat, 'text': text, **({'thread_ts': thread} if thread else {})})
@@ -158,6 +163,146 @@ class Bot(LegacyBot):
                     raise DeliveryError('platform_api_rejected')
             else:
                 raise DeliveryError('unsupported_channel')
+
+    async def send_file(
+        self,
+        recipient: str,
+        filename: str,
+        data: bytes,
+        mime: str = 'application/octet-stream',
+        context: str = '',
+        *,
+        delivery_id: str = '',
+        message_sequence: int = 1,
+    ) -> None:
+        """Upload and send one image/file attachment on QQ, Feishu/Lark or DingTalk."""
+        ext = os.path.splitext(filename)[1].lower()
+        is_image = ext in ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp') or mime.lower().startswith('image/')
+        async with httpx.AsyncClient(timeout=45, follow_redirects=False, trust_env=False) as client:
+            headers = await self.headers(client)
+            if self.kind == 'qq':
+                if is_image and ext != '.bmp':
+                    file_type = 1
+                elif ext == '.mp4' or mime.lower().startswith('video/'):
+                    file_type = 2
+                elif ext in ('.silk', '.amr', '.mp3', '.wav') or mime.lower().startswith('audio/'):
+                    file_type = 3
+                else:
+                    file_type = 4
+                uploaded = await safe_request(
+                    client,
+                    'POST',
+                    self.base() + f'/v2/users/{quote(recipient, safe="")}/files',
+                    headers=headers,
+                    json={
+                        'file_type': file_type,
+                        'file_data': base64.b64encode(data).decode('ascii'),
+                        'srv_send_msg': False,
+                    },
+                )
+                file_info = uploaded.get('file_info')
+                if not file_info:
+                    raise DeliveryError('platform_api_rejected')
+                msg_payload: dict[str, object] = {
+                    'msg_type': 7,
+                    'media': {'file_info': file_info},
+                    'msg_seq': message_sequence,
+                }
+                if context:
+                    msg_payload['msg_id'] = context
+                await safe_request(
+                    client,
+                    'POST',
+                    self.base() + f'/v2/users/{quote(recipient, safe="")}/messages',
+                    headers=headers,
+                    json=msg_payload,
+                )
+            elif self.kind in ('feishu', 'lark'):
+                if is_image and len(data) <= 10 * 1024 * 1024:
+                    uploaded = await safe_request(
+                        client,
+                        'POST',
+                        self.base() + '/open-apis/im/v1/images',
+                        headers=headers,
+                        data={'image_type': 'message'},
+                        files={'image': (filename, data, mime)},
+                    )
+                    image_key = (uploaded.get('data') or {}).get('image_key')
+                    if not image_key:
+                        raise DeliveryError('platform_api_rejected')
+                    msg_type, content = 'image', json.dumps({'image_key': image_key})
+                else:
+                    feishu_type = {
+                        '.opus': 'opus',
+                        '.mp4': 'mp4',
+                        '.pdf': 'pdf',
+                        '.doc': 'doc',
+                        '.docx': 'doc',
+                        '.xls': 'xls',
+                        '.xlsx': 'xls',
+                        '.ppt': 'ppt',
+                        '.pptx': 'ppt',
+                    }.get(ext, 'stream')
+                    uploaded = await safe_request(
+                        client,
+                        'POST',
+                        self.base() + '/open-apis/im/v1/files',
+                        headers=headers,
+                        data={'file_type': feishu_type, 'file_name': filename},
+                        files={'file': (filename, data, mime)},
+                    )
+                    file_key = (uploaded.get('data') or {}).get('file_key')
+                    if not file_key:
+                        raise DeliveryError('platform_api_rejected')
+                    msg_type, content = 'file', json.dumps({'file_key': file_key})
+                await safe_request(
+                    client,
+                    'POST',
+                    self.base() + '/open-apis/im/v1/messages?receive_id_type=open_id',
+                    headers=headers,
+                    json={
+                        'receive_id': recipient,
+                        'msg_type': msg_type,
+                        'content': content,
+                        **({'uuid': delivery_id} if delivery_id else {}),
+                    },
+                )
+            elif self.kind == 'dingtalk':
+                access_token = headers.get('x-acs-dingtalk-access-token') or ''
+                upload_image = is_image and len(data) <= 10 * 1024 * 1024
+                upload_type = 'image' if upload_image else 'file'
+                uploaded = await safe_request(
+                    client,
+                    'POST',
+                    'https://oapi.dingtalk.com/media/upload?' + urlencode({'access_token': access_token, 'type': upload_type}),
+                    files={'media': (filename, data, mime)},
+                )
+                media_id = uploaded.get('media_id')
+                if not media_id:
+                    raise DeliveryError('platform_api_rejected')
+                if upload_image:
+                    msg_key, msg_param = 'sampleImageMsg', {'photoURL': media_id}
+                else:
+                    msg_key = 'sampleFile'
+                    msg_param = {
+                        'mediaId': media_id,
+                        'fileName': filename,
+                        'fileType': ext.lstrip('.') or 'file',
+                    }
+                await safe_request(
+                    client,
+                    'POST',
+                    'https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend',
+                    headers=headers,
+                    json={
+                        'robotCode': self.config['app_id'],
+                        'userIds': [recipient],
+                        'msgKey': msg_key,
+                        'msgParam': json.dumps(msg_param, ensure_ascii=False),
+                    },
+                )
+            else:
+                raise DeliveryError('attachment_not_supported')
 
     async def send_typing(self, recipient: str, context: str = '') -> None:
         """Send a native typing indicator when the platform supports one (best-effort)."""

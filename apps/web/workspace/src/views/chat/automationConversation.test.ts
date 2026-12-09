@@ -68,3 +68,14 @@ test('automation history does not offer fork or rewind actions that lead back to
     assert.equal(actions.canRewindMessage('message'), !automation)
   }
 })
+
+test('NexusChatPage renders automation sessions read-only with agent and source task metadata', () => {
+  const nexusPage = readFileSync(new URL('./NexusChatPage.vue', import.meta.url), 'utf8')
+  assert.match(nexusPage, /v-if="isAutomationSession" class="automation-session-notice"/)
+  assert.match(nexusPage, /automation-session-notice__agent/)
+  assert.match(nexusPage, /const isAutomationSession = computed\(\(\) => sessionKind\.value === 'automation'\)/)
+  assert.match(nexusPage, /native\.sessionMeta\.value/)
+  assert.match(nexusPage, /getAutomationBySession/)
+  assert.match(nexusPage, /can-fork="canMutateMessages"/)
+  assert.match(nexusPage, /can-rewind="canMutateMessages"/)
+})

@@ -51,6 +51,7 @@ export interface AutomationDeliveryTarget {
   channel_id?: string
   recipient_mode?: 'owner' | 'explicit'
   recipient?: string
+  send_attachments?: boolean
   url?: string
   secret_ref?: string
   on_events?: Array<'completed' | 'failed' | 'paused'>
