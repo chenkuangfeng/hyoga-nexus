@@ -11,6 +11,7 @@ from nexus_platform.runs.service import append_event, transition_run
 from nexus_platform.authz.audit import audit
 from nexus_platform.memory import capture
 from nexus_platform.sessions import snapshot
+from nexus_platform.runs import snapshots as run_snapshots
 
 #: Outcomes that end a Run for good. Waiting states are resumed later and keep no terminal snapshot.
 TERMINAL_OUTCOMES = frozenset({'completed', 'failed', 'cancelled', 'interrupted'})
@@ -39,7 +40,9 @@ def _finish(db: Session, run: RunRecord, outcome: RuntimeOutcome) -> None:
         request = InputRequestRecord(id=new_id(), run_id=run.id, question=(outcome.question or '')[:4000], candidates=list(outcome.candidates), created_at=utc_now())
         db.add(request)
         append_event(db, run.id, 'input.requested', {'input_request_id': str(request.id), 'question': request.question, 'candidates': request.candidates})
-    elif outcome.status != 'waiting_approval':
+    elif outcome.status == 'waiting_approval':
+        run_snapshots.record_waiting_approval(db, run)
+    else:
         run.ended_at = utc_now()
     append_event(db, run.id, 'run.' + outcome.status, {'status': run.status, 'error_code': outcome.error_code,
         'error_message': run.error_message, 'error_details': run.error_details})

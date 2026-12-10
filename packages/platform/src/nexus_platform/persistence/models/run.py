@@ -103,3 +103,18 @@ class RunContextBlockRecord(Base):
     key: Mapped[str] = mapped_column(String(255), primary_key=True)
     digest: Mapped[str] = mapped_column(String(64), nullable=False)
     data: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+
+
+class RunSnapshotRecord(Base):
+    """Versioned, immutable progress snapshot persisted when a Run suspends for approval."""
+    __tablename__ = 'run_snapshots'
+    __table_args__ = (
+        Index('ix_run_snapshots_run_created', 'run_id', 'created_at'),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey('runs.id', ondelete='CASCADE'), nullable=False)
+    approval_id: Mapped[UUID | None] = mapped_column(ForeignKey('action_approvals.id', ondelete='SET NULL'))
+    snapshot_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    binding_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    progress: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

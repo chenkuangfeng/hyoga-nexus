@@ -69,6 +69,8 @@ ERROR_DESCRIPTIONS = {
     'runtime_budget_invalid': '运行预算配置无效；请检查智能体与全局运行配置的数值和约束。',
     'run_authorization_denied': '执行授权检查未通过，运行已停止；请检查账号、企业及资源权限。',
     'context_changed': '准备期间上下文来源或授权发生变化，无法安全继续；请刷新后重试。',
+    'unknown_run_snapshot_version': '等待审批的运行快照版本不受支持，无法安全恢复；请重新发起任务。',
+    'run_snapshot_config_changed': '审批等待期间运行配置已发生变化，与快照绑定不一致；请重新发起任务。',
 }
 
 

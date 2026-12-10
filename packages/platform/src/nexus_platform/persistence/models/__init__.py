@@ -13,7 +13,7 @@ from .model import (
 from .agent import AgentRecord, ResourceBindingRecord
 from .resource import PlatformResourceRecord, ResourceGrantRecord, TenantBuiltinDisabledRecord
 from .session import SessionRecord, MessageRecord, RuntimeSessionBindingRecord, ConversationPreparationRecord
-from .run import RunContextBlockRecord, RunRecord, NativeRunStateRecord, RunDirectiveRecord, NativePreferenceRecord
+from .run import RunContextBlockRecord, RunRecord, RunSnapshotRecord, NativeRunStateRecord, RunDirectiveRecord, NativePreferenceRecord
 from .event import RunEventRecord
 from .trajectory import RunTrajectoryRecord
 from .invocation import ToolInvocationRecord
@@ -137,6 +137,7 @@ __all__ = [
     'RuntimeSessionBindingRecord',
     'TenantRuntimeSettingsRecord',
     'RunRecord',
+    'RunSnapshotRecord',
     'NativeRunStateRecord',
     'RunDirectiveRecord',
     'NativePreferenceRecord',

@@ -236,7 +236,9 @@ class ExecutionPreparer:
                 if not state:
                     state = NativeRunStateRecord(run_id=run.id, progress={})
                     db.add(state)
-                pending_calls = (state.progress or {}).get('state', {}).get('pending_calls') or []
+                from nexus_platform.runs.snapshots import restore_for_resume
+                progress_data, runtime_progress = restore_for_resume(db, run, state.progress)
+                pending_calls = progress_data.get('state', {}).get('pending_calls') or []
                 pending_call_ids = frozenset(
                     call['id'] for call in pending_calls if isinstance(call, dict) and isinstance(call.get('id'), str)
                 )
@@ -295,7 +297,7 @@ class ExecutionPreparer:
                 context = ExecutionContext(run.id, run.session_id, run.tenant_id, run.principal_id,
                     principal_for_user(db, user.id), agent_row.runtime_type, profile.provider, profile.model_name,
                     merged_model_options(profile.options, agent_row.budgets), credential, assembled.messages, bindings,
-                    runtime_budgets, RuntimeProgress(**state.progress), tuple(allowed_runs),
+                    runtime_budgets, runtime_progress, tuple(allowed_runs),
                     mcp_service_ids=tuple(run.config_snapshot.get("mcp_service_ids") or []),
                     context_blocks=tuple(blocks), source_watermark=watermark, handoff_id=str(summary.id) if summary else None,
                     model_profile_id=str(profile.id), preparation_hits=tuple(sorted(warmed)),
