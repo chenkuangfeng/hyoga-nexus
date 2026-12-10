@@ -67,6 +67,16 @@ def passage(hit) -> str:
     return '\n\n'.join(part for part in (hit.filename, header, hit.content) if part and part.strip())
 
 
+async def _areranker(session_factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
+    """The reranker client; a factory with ``prepare`` / ``build`` reads the database on the database pool."""
+    factory = _FACTORY[0]
+    prepare = getattr(factory, 'prepare', None)
+    if prepare is None:
+        return factory(session_factory, tenant_id, user_id, model_profile_id, purpose)
+    from nexus_platform.runs.dbexec import run_db
+    return factory.build(await run_db(prepare, session_factory, tenant_id, user_id, model_profile_id, purpose))
+
+
 async def rerank_hits(factory, tenant_id: UUID, user_id: UUID, config: RerankConfig, query: str, hits: list,
                       limit: int) -> tuple[list, policy.Diagnostics]:
     """Reorder ``hits`` (best first) and cut them to ``limit``. Always returns usable hits."""
@@ -82,7 +92,7 @@ async def rerank_hits(factory, tenant_id: UUID, user_id: UUID, config: RerankCon
     candidates = hits[:policy.MAX_CANDIDATES]
     texts = [policy.fit_passage(passage(hit), 4000) for hit in candidates]
     try:
-        client = _FACTORY[0](factory, tenant_id, user_id, config.model_id, 'knowledge.rerank')
+        client = await _areranker(factory, tenant_id, user_id, config.model_id, 'knowledge.rerank')
     except Exception as exc:  # the user may not use the model, or it is not configured
         diag.outcome, diag.error = 'model_unavailable', type(exc).__name__
         return ordered, diag

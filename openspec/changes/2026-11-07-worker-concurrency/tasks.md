@@ -10,6 +10,7 @@
   - 进程级共享的是模型连接池（所有 Run 同一循环，现在可全部复用）、嵌入器单例（只读）；`OutputSpill`、沙箱会话按 Run 或会话构造，不共享；`_worker_loop()` 改线程局部，仅后台作业线程使用。未发现 Run 之间串用的全局可变状态；更细的逐模块审计没有做。
 - [x] 0.4 扫描 `async def` 内直接调用同步数据库的位置，列出清单。
   - AST 扫描：`DurableRuntimeStore` 31 处同步数据库块均不含 `await`，已全部搬入线程池；`memory/vectors.vector_ranking` 已搬；`ScheduleBridge` 本就用线程。剩余在循环上直接做的数据库读取：知识库工具（`knowledge/tools.py`，数据库会话与 `await` 交织）与模型客户端创建时的凭据解析（需要运行中的循环）。二者很短，循环滞后看门狗会报告造成的卡顿。
+  - 已清理（2026-12-10）：`knowledge/tools.py` 的数据库步骤经 `run_db` 在线程池执行；`search.search` 与图谱检索按步骤卸载；嵌入与重排工厂拆成 `prepare`（数据库，线程池）与 `build`（创建客户端，留在循环上，因共享连接池绑定循环）；图谱抽取的凭据解析同样卸载。回归测试 `tests/test_knowledge_tools.py::test_knowledge_tools_never_query_the_database_on_the_event_loop`。非内置图存储的 `store_for` 仍在循环上读一次注册表行，未处理。
 - [x] 0.5 先更新文档：`docs/architecture.md` 2.12、`docs/roadmap.md`、`apps/worker`、`apps/api`、`packages/platform` 的 README 与 design，`configs/nexus.example.toml`。
   - `docs/architecture.md` 2.12、`apps/worker`、`apps/api`、`packages/platform` 文档与 `configs/nexus.example.toml`、`docs/roadmap.md` 3.29。
 

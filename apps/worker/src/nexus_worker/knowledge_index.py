@@ -13,13 +13,26 @@ from uuid import UUID
 from sqlalchemy.orm import Session, sessionmaker
 
 
-def knowledge_embedder(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
+def _prepare_embedder(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
+    """Database step: authorize the model and resolve the caller's own key (safe to run on the database pool)."""
     from nexus_platform.models.provider_settings import owner_model_call
-    from nexus_runtimes.native.models.embeddings import create_embedder
-    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, model_profile_id=model_profile_id,
+    return owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, model_profile_id=model_profile_id,
                             purpose=purpose, model_type='embedding')
+
+
+def _build_embedder(call):
+    """Construct the client; must run on the event loop that will use it (shared connection pool)."""
+    from nexus_runtimes.native.models.embeddings import create_embedder
     return create_embedder(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
                            share_connections=True)
+
+
+def knowledge_embedder(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
+    return _build_embedder(_prepare_embedder(factory, tenant_id, user_id, model_profile_id, purpose))
+
+
+# A coroutine on a Run's loop calls `prepare` on the database pool and then `build` on the loop.
+knowledge_embedder.prepare, knowledge_embedder.build = _prepare_embedder, _build_embedder
 
 
 async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str,
@@ -30,8 +43,9 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_pro
     from nexus_platform.models.provider_settings import owner_model_call
     from nexus_runtimes.native.models.factory import create_model  # noqa: F401  (same factory memory capture uses)
     from nexus_worker.memory_capture import SUPPORTED_PROTOCOLS, _collect
-    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, model_profile_id=model_profile_id,
-                            purpose=purpose, model_type='chat')
+    from nexus_platform.runs.dbexec import run_db
+    call = await run_db(owner_model_call, factory, tenant_id=tenant_id, owner_id=user_id,
+                        model_profile_id=model_profile_id, purpose=purpose, model_type='chat')
     if call.options.get('protocol') not in SUPPORTED_PROTOCOLS:
         raise NotFound('Model unavailable')
     model = create_model(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
@@ -62,13 +76,23 @@ def knowledge_speech(factory, tenant_id: UUID, user_id: UUID, model_profile_id: 
                               share_connections=True)
 
 
-def knowledge_reranker(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
+def _prepare_reranker(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
     from nexus_platform.models.provider_settings import owner_model_call
-    from nexus_runtimes.native.models.rerank import create_reranker
-    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, model_profile_id=model_profile_id,
+    return owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, model_profile_id=model_profile_id,
                             purpose=purpose, model_type='rerank')
+
+
+def _build_reranker(call):
+    from nexus_runtimes.native.models.rerank import create_reranker
     return create_reranker(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
                            share_connections=True)
+
+
+def knowledge_reranker(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
+    return _build_reranker(_prepare_reranker(factory, tenant_id, user_id, model_profile_id, purpose))
+
+
+knowledge_reranker.prepare, knowledge_reranker.build = _prepare_reranker, _build_reranker
 
 
 def install_embedder() -> None:

@@ -12,7 +12,8 @@ valid handles become ``runtime_metadata['citations']`` of the assistant message;
 from __future__ import annotations
 
 import html
-from typing import Any, Sequence
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Sequence
 from uuid import UUID
 
 from sqlalchemy import select
@@ -22,6 +23,7 @@ from nexus_knowledge.evidence import EvidenceRegistry, resolve_citations
 from nexus_platform.persistence.models import (KnowledgeBaseRecord, KnowledgeChunkRecord, KnowledgeDocumentRecord,
                                                KnowledgeDocumentVersionRecord, MessageRecord, NativeRunStateRecord,
                                                ResourceBindingRecord, RunRecord, WikiPageRecord)
+from nexus_platform.runs.dbexec import run_db
 from . import access, organize, search
 
 STATE_KEY = 'knowledge_evidence'
@@ -80,6 +82,40 @@ def _run(db: Session, run_id: UUID) -> RunRecord:
     return db.get(RunRecord, run_id)
 
 
+@asynccontextmanager
+async def _session(factory: sessionmaker[Session]) -> AsyncIterator[Session]:
+    """A database session for a coroutine that alternates database steps with awaits.
+
+    Each step runs on the database pool through ``run_db`` (one at a time, so the session is never used
+    concurrently); closing the session also releases its connection off the event loop.
+    """
+    db = factory()
+    try:
+        yield db
+    finally:
+        await run_db(db.close)
+
+
+def _search_prepare(db: Session, run_id: UUID, filters: dict):
+    """Database step of ``search_for_run``: the Run's identity, bound bases and the document filter.
+
+    Returns ``(tenant_id, principal_id, bound, doc_filter)`` or a message for the model.
+    """
+    run = _run(db, run_id)
+    bound = bound_base_ids(db, UUID(run.config_snapshot['agent_id']))
+    if not bound:
+        return 'No knowledge base is bound to this agent.'
+    doc_filter = None
+    if filters.get('tags') or filters.get('folder') is not None or filters.get('metadata'):
+        tag_ids = organize.tag_ids_by_name(db, bound, filters.get('tags') or []) if filters.get('tags') else []
+        if filters.get('tags') and not tag_ids:
+            return 'No tag with these names exists in the bound knowledge bases.'
+        doc_filter = organize.DocumentFilter(
+            tuple(tag_ids), organize.clean_folder(filters['folder']) if filters.get('folder') is not None else None,
+            True, {str(k): str(v) for k, v in (filters.get('metadata') or {}).items()})
+    return run.tenant_id, run.principal_id, bound, doc_filter
+
+
 async def search_for_run(factory: sessionmaker[Session], run_id: UUID, query: str, kb_ids: Sequence[str],
                          limit: int, state: dict, filters: dict | None = None) -> str:
     requested = []
@@ -88,23 +124,14 @@ async def search_for_run(factory: sessionmaker[Session], run_id: UUID, query: st
             requested.append(UUID(str(value)))
         except ValueError:
             continue
-    with factory() as db:
-        run = _run(db, run_id)
-        bound = bound_base_ids(db, UUID(run.config_snapshot['agent_id']))
-        if not bound:
-            return 'No knowledge base is bound to this agent.'
-        doc_filter = None
-        filters = filters or {}
-        if filters.get('tags') or filters.get('folder') is not None or filters.get('metadata'):
-            tag_ids = organize.tag_ids_by_name(db, bound, filters.get('tags') or []) if filters.get('tags') else []
-            if filters.get('tags') and not tag_ids:
-                return 'No tag with these names exists in the bound knowledge bases.'
-            doc_filter = organize.DocumentFilter(
-                tuple(tag_ids), organize.clean_folder(filters['folder']) if filters.get('folder') is not None else None,
-                True, {str(k): str(v) for k, v in (filters.get('metadata') or {}).items()})
-        result = await search.search(factory, db, run.tenant_id, run.principal_id, query, limit=limit,
+    async with _session(factory) as db:
+        prepared = await run_db(_search_prepare, db, run_id, filters or {})
+        if isinstance(prepared, str):
+            return prepared
+        tenant_id, principal_id, bound, doc_filter = prepared
+        result = await search.search(factory, db, tenant_id, principal_id, query, limit=limit,
                                      bound=bound, requested=requested or None, doc_filter=doc_filter)
-        db.commit()
+        await run_db(db.commit)
     if not result.hits:
         registry = _registry(state)
         graph_text = await _graph_text(factory, run_id, query, bound, requested or None, registry)
@@ -131,7 +158,7 @@ def _degraded_note(result: search.SearchResult) -> str:
     return ('\n' + '\n'.join(notes)) if notes else ''
 
 
-async def read_document_for_run(factory: sessionmaker[Session], run_id: UUID, document_id: str, start: int,
+def _read_document(factory: sessionmaker[Session], run_id: UUID, document_id: str, start: int,
                                 count: int, state: dict, section: str | None = None) -> str:
     try:
         doc_uuid = UUID(document_id)
@@ -187,7 +214,7 @@ async def read_document_for_run(factory: sessionmaker[Session], run_id: UUID, do
     return f'<knowledge_document chunks="{total}">\n{_FENCE_NOTE}\n{body}\n</knowledge_document>{more}'
 
 
-async def list_documents_for_run(factory: sessionmaker[Session], run_id: UUID, kb_id: str | None, keyword: str,
+def _list_documents(factory: sessionmaker[Session], run_id: UUID, kb_id: str | None, keyword: str,
                                  offset: int, limit: int) -> str:
     with factory() as db:
         run = _run(db, run_id)
@@ -252,6 +279,21 @@ _capabilities.mark_available('kb_feature', 'citations')
 
 # ---------------------------------------------------------------- graph context (openspec 2026-11-06-knowledge-base K2)
 
+def _graph_scope(db: Session, run_id: UUID, bound: list[UUID], requested: list[UUID] | None):
+    """Database step of the graph section: the Run's identity and bases that have a ready graph build."""
+    from .graph import search as graph_search
+    run = _run(db, run_id)
+    scoped, _ = search.resolve_scope(db, run.tenant_id, run.principal_id, bound=bound, requested=requested)
+    items = []
+    for item in scoped:
+        if not item.kb.indexing.get('graph') or not item.version_ids:
+            continue
+        build = graph_search.ready_build(db, item.kb.id)
+        if build is not None:
+            items.append((item, build))
+    return run.principal_id, items
+
+
 async def _graph_text(factory, run_id: UUID, query: str, bound: list[UUID], requested: list[UUID] | None,
                       registry: EvidenceRegistry) -> str:
     """Graph section for bases with a ready build; '' when there is none. Failures only drop this section."""
@@ -259,21 +301,15 @@ async def _graph_text(factory, run_id: UUID, query: str, bound: list[UUID], requ
     from nexus_knowledge.graph.retrieve import Limits
     results = []
     try:
-        with factory() as db:
-            run = _run(db, run_id)
-            scoped, _ = search.resolve_scope(db, run.tenant_id, run.principal_id, bound=bound, requested=requested)
+        async with _session(factory) as db:
+            principal_id, items = await run_db(_graph_scope, db, run_id, bound, requested)
             cache: dict = {}
-            for item in scoped:
-                if not item.kb.indexing.get('graph') or not item.version_ids:
-                    continue
-                build = graph_search.ready_build(db, item.kb.id)
-                if build is None:
-                    continue
+            for item, build in items:
                 found = await graph_search.search_graph(factory, db, item.kb, build, set(item.version_ids),
-                                                        run.principal_id, query, Limits(), cache)
+                                                        principal_id, query, Limits(), cache)
                 if not found.empty() or found.degraded:
                     results.append((item.kb.name, found))
-            return _render_graph(db, results, registry) if results else ''
+            return await run_db(_render_graph, db, results, registry) if results else ''
     except Exception:  # graph is an enhancement: plain passages still answer
         return ''
 
@@ -341,32 +377,43 @@ def _render_graph(db: Session, results, registry: EvidenceRegistry, *, max_chars
     return '<knowledge_graph>\n' + _FENCE_NOTE + '\n' + '\n'.join([*kept, *notes]) + '\n</knowledge_graph>\n'
 
 
+def _graph_lookup_scope(db: Session, run_id: UUID, kb_id: str | None):
+    """Database step of ``query_knowledge_graph``: bases with a graph build, or a message for the model."""
+    from .graph import search as graph_search
+    run = _run(db, run_id)
+    bound = bound_base_ids(db, UUID(run.config_snapshot['agent_id']))
+    requested = None
+    if kb_id:
+        try:
+            requested = [UUID(kb_id)]
+        except ValueError:
+            return 'Knowledge base not found.'
+    scoped, _ = search.resolve_scope(db, run.tenant_id, run.principal_id, bound=bound, requested=requested)
+    items = []
+    for item in scoped:
+        build = graph_search.ready_build(db, item.kb.id) if item.kb.indexing.get('graph') and item.version_ids else None
+        if build is not None:
+            items.append((item, build))
+    return items
+
+
 async def query_graph_for_run(factory: sessionmaker[Session], run_id: UUID, names: list[str], kb_id: str | None,
                               hops: int, state: dict) -> str:
     """``query_knowledge_graph``: entities by exact name with their neighbourhood, from bases with a graph."""
     from .graph import search as graph_search
     from nexus_knowledge.graph.retrieve import Limits
-    with factory() as db:
-        run = _run(db, run_id)
-        bound = bound_base_ids(db, UUID(run.config_snapshot['agent_id']))
-        requested = None
-        if kb_id:
-            try:
-                requested = [UUID(kb_id)]
-            except ValueError:
-                return 'Knowledge base not found.'
-        scoped, _ = search.resolve_scope(db, run.tenant_id, run.principal_id, bound=bound, requested=requested)
+    async with _session(factory) as db:
+        items = await run_db(_graph_lookup_scope, db, run_id, kb_id)
+        if isinstance(items, str):
+            return items
         registry = _registry(state)
         results = []
-        for item in scoped:
-            build = graph_search.ready_build(db, item.kb.id) if item.kb.indexing.get('graph') and item.version_ids else None
-            if build is None:
-                continue
+        for item, build in items:
             found = await graph_search.lookup_entities(factory, db, item.kb, build, set(item.version_ids), names,
                                                        Limits(hops=max(1, min(hops, 3))))
             if not found.empty():
                 results.append((item.kb.name, found))
-        text = _render_graph(db, results, registry) if results else ''
+        text = await run_db(_render_graph, db, results, registry) if results else ''
         _save(state, registry)
     return text or 'No matching entities in the knowledge graphs of the bound knowledge bases.'
 
@@ -382,7 +429,7 @@ def _snippet(content: str, start: int, length: int, radius: int = 80) -> str:
     return ('…' if a else '') + content[a:b].replace('\n', ' ') + ('…' if b < len(content) else '')
 
 
-async def grep_for_run(factory: sessionmaker[Session], run_id: UUID, pattern: str, kb_id: str | None,
+def _grep(factory: sessionmaker[Session], run_id: UUID, pattern: str, kb_id: str | None,
                        document_id: str | None, ignore_case: bool, limit: int, state: dict) -> str:
     """Exact-text search over the current chunks of readable, bound documents (no ranking; document order)."""
     needle = pattern.strip()
@@ -432,7 +479,7 @@ async def grep_for_run(factory: sessionmaker[Session], run_id: UUID, pattern: st
     return f'<knowledge_matches>\n{_FENCE_NOTE}\n' + '\n\n'.join(lines) + f'\n</knowledge_matches>{more}'
 
 
-async def outline_for_run(factory: sessionmaker[Session], run_id: UUID, document_id: str) -> str:
+def _outline(factory: sessionmaker[Session], run_id: UUID, document_id: str) -> str:
     """Headings (or pages) of a document with chunk ranges, from the stored section paths."""
     try:
         doc_uuid = UUID(document_id)
@@ -471,3 +518,24 @@ async def outline_for_run(factory: sessionmaker[Session], run_id: UUID, document
         lines.append(f'{"  " * max(len(key) - 1, 0)}- {label}: chunks {ordinals[0]}-{ordinals[-1]}{page}')
     lines.append('Read a section with read_document(document_id, section="<heading path>").')
     return '\n'.join(lines)
+
+
+# The four tools below only read the database, so each runs as one step on the database pool.
+
+async def read_document_for_run(factory: sessionmaker[Session], run_id: UUID, document_id: str, start: int,
+                                count: int, state: dict, section: str | None = None) -> str:
+    return await run_db(_read_document, factory, run_id, document_id, start, count, state, section)
+
+
+async def list_documents_for_run(factory: sessionmaker[Session], run_id: UUID, kb_id: str | None, keyword: str,
+                                 offset: int, limit: int) -> str:
+    return await run_db(_list_documents, factory, run_id, kb_id, keyword, offset, limit)
+
+
+async def grep_for_run(factory: sessionmaker[Session], run_id: UUID, pattern: str, kb_id: str | None,
+                       document_id: str | None, ignore_case: bool, limit: int, state: dict) -> str:
+    return await run_db(_grep, factory, run_id, pattern, kb_id, document_id, ignore_case, limit, state)
+
+
+async def outline_for_run(factory: sessionmaker[Session], run_id: UUID, document_id: str) -> str:
+    return await run_db(_outline, factory, run_id, document_id)

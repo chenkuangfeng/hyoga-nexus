@@ -25,6 +25,7 @@ from nexus_knowledge.text import query_tokens
 from nexus_platform.persistence.models import GraphBuildRecord, KnowledgeBaseRecord
 from nexus_platform.knowledge import stores
 from nexus_platform.knowledge.search import _query_vector
+from nexus_platform.runs.dbexec import run_db
 from .build import graph_collection, store_for
 from .store import CommunityOut, EntityOut, RelationOut
 
@@ -67,7 +68,7 @@ async def search_graph(factory: sessionmaker[Session], db: Session, kb: Knowledg
     scope = Scope(str(kb.id), (str(build.id),))
     tokens = query_tokens(query)
     try:
-        index = stores.vector_index_for(db, kb)
+        index = stores.open_index_from_spec(await run_db(stores.vector_index_spec, db, kb))
     except Exception:
         result.degraded = 'store_unavailable'
         await graph_store.close()

@@ -89,13 +89,29 @@ def builtin_blob_store() -> BlobStore:
     return open_blob_store('local', {'root': str(knowledge_settings().files_dir)})
 
 
-def vector_index_for(db: Session, kb: KnowledgeBaseRecord) -> VectorIndex:
+def vector_index_spec(db: Session, kb: KnowledgeBaseRecord) -> tuple[str, dict, dict] | None:
+    """Database part of opening a base's vector index: ``(engine, connection config, index config)``.
+
+    ``None`` means the built-in index. Split from :func:`vector_index_for` so a Run's event loop can read the
+    registry row on the database pool and then open the (possibly loop-bound) client itself.
+    """
     if kb.vector_store_id is None:
-        return builtin_vector_index()
+        return None
     row = db.get(VectorStoreRecord, kb.vector_store_id)
     if row is None:
         raise NotFound('Vector store not found')
-    return open_index(row.engine, reveal_config(row.id, row.connection_config), row.index_config)
+    return row.engine, reveal_config(row.id, row.connection_config), row.index_config
+
+
+def open_index_from_spec(spec: tuple[str, dict, dict] | None) -> VectorIndex:
+    """Open the index described by :func:`vector_index_spec`; no database access."""
+    if spec is None:
+        return builtin_vector_index()
+    return open_index(*spec)
+
+
+def vector_index_for(db: Session, kb: KnowledgeBaseRecord) -> VectorIndex:
+    return open_index_from_spec(vector_index_spec(db, kb))
 
 
 def blob_store_for(db: Session, kb: KnowledgeBaseRecord) -> BlobStore:

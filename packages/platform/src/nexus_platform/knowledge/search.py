@@ -31,6 +31,7 @@ from nexus_platform.authz.audit import audit
 from nexus_platform.persistence.models import (WikiPageRecord, FaqEntryRecord, KnowledgeBaseRecord, KnowledgeChunkRecord, KnowledgeDocumentRecord,
                                                KnowledgeDocumentVersionRecord)
 from nexus_platform.memory import doc_affinity
+from nexus_platform.runs.dbexec import run_db
 from . import access, embedding, stores
 from . import faq as faq_rules
 from . import rerank as rerank_rules
@@ -128,7 +129,9 @@ async def search(factory: sessionmaker[Session], db: Session, tenant_id: UUID, u
     if not query:
         raise ValueError('query must not be empty')
     limit = max(1, min(int(limit), MAX_LIMIT))
-    scoped, ignored = resolve_scope(db, tenant_id, user_id, bound=bound, requested=requested, doc_filter=doc_filter)
+    # Database steps run on the database pool so a Run's event loop is never blocked; `db` is used by one step at a time.
+    scoped, ignored = await run_db(resolve_scope, db, tenant_id, user_id, bound=bound, requested=requested,
+                                   doc_filter=doc_filter)
     result = SearchResult(hits=[], ignored=ignored)
     tokens = query_tokens(query)
     vector_lists: list[list[Candidate]] = []
@@ -148,7 +151,7 @@ async def search(factory: sessionmaker[Session], db: Session, tenant_id: UUID, u
             extra = []
         kb_tokens = query_tokens(query + ' ' + ' '.join(extra)) if extra else tokens
         try:
-            index = stores.vector_index_for(db, kb)
+            index = stores.open_index_from_spec(await run_db(stores.vector_index_spec, db, kb))
         except Exception as exc:  # unusable store configuration: nothing can be searched in this base
             _degrade(db, result, tenant_id, user_id, kb, 'all', 'store_unavailable', exc)
             continue
@@ -175,16 +178,20 @@ async def search(factory: sessionmaker[Session], db: Session, tenant_id: UUID, u
     rerank_config = next((c for c in (rerank_rules.config_of(item.kb.settings) for item in scoped) if c), None) \
         if rerank else None
     if rerank_config is None:
-        result.hits = doc_affinity.apply(db, tenant_id, user_id, _load_hits(db, fused, scoped, limit, query))
+        result.hits = await run_db(_hits_with_affinity, db, tenant_id, user_id, fused, scoped, limit, query)
         return result
     # Rerank a wider pool, then cut to the requested size.
-    pool = _load_hits(db, fused, scoped, min(rerank_rules.policy.MAX_CANDIDATES, max(limit * 3, limit)), query)
+    pool = await run_db(_load_hits, db, fused, scoped, min(rerank_rules.policy.MAX_CANDIDATES, max(limit * 3, limit)), query)
     result.hits, diag = await rerank_rules.rerank_hits(factory, tenant_id, user_id, rerank_config, query, pool, limit)
-    result.hits = doc_affinity.apply(db, tenant_id, user_id, result.hits)
+    result.hits = await run_db(doc_affinity.apply, db, tenant_id, user_id, result.hits)
     result.rerank = {'outcome': diag.outcome, 'model_id': diag.model_id, 'threshold': diag.threshold,
                      'effective_threshold': diag.effective_threshold, 'candidates': diag.candidate_count,
                      'results': diag.result_count, 'top_score': diag.top_score, 'error': diag.error}
     return result
+
+
+def _hits_with_affinity(db: Session, tenant_id: UUID, user_id: UUID, fused, scoped, limit: int, query: str):
+    return doc_affinity.apply(db, tenant_id, user_id, _load_hits(db, fused, scoped, limit, query))
 
 
 def _reason(exc: Exception) -> str:
@@ -201,7 +208,7 @@ async def _query_vector(factory, tenant_id: UUID, user_id: UUID, kb: KnowledgeBa
         return LookupError('no embedding model')
     if model not in cache:
         try:
-            client = embedding.embedder(factory, tenant_id, user_id, model, 'knowledge.query')
+            client = await embedding.aembedder(factory, tenant_id, user_id, model, 'knowledge.query')
             try:
                 (vector,) = await client.embed([query])
             finally:

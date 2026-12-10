@@ -30,3 +30,20 @@ def embedder(session_factory: Any, tenant_id: UUID, user_id: UUID, model_profile
     if not _FACTORY:
         raise LookupError('no embedding client is configured')
     return _FACTORY[0](session_factory, tenant_id, user_id, model_profile_id, purpose)
+
+
+async def aembedder(session_factory: Any, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str) -> Embedder:
+    """Like :func:`embedder` for a coroutine running on a Run's event loop.
+
+    A factory that offers ``prepare`` (database: authorization and key lookup) and ``build`` (client construction,
+    which must happen on the loop that will use it) gets its database step on the database pool. Plain factories
+    are called directly, as before.
+    """
+    if not _FACTORY:
+        raise LookupError('no embedding client is configured')
+    factory = _FACTORY[0]
+    prepare = getattr(factory, 'prepare', None)
+    if prepare is None:
+        return factory(session_factory, tenant_id, user_id, model_profile_id, purpose)
+    from nexus_platform.runs.dbexec import run_db
+    return factory.build(await run_db(prepare, session_factory, tenant_id, user_id, model_profile_id, purpose))

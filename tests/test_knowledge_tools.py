@@ -206,3 +206,39 @@ def test_structure_tools_grep_outline_and_section_reading(kb_env):
     assert '控制面板' in section and '双击' not in section
     assert 'No section' in asyncio.run(store.read_document(doc_id, 0, 4, state, '不存在'))
     assert asyncio.run(store.document_outline(str(uuid4()))) == 'Document not found.'
+
+
+def test_knowledge_tools_never_query_the_database_on_the_event_loop(kb_env):
+    """worker-concurrency 0.4: while Runs share one loop, no knowledge tool may run SQL on the loop thread."""
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+
+    factory, tenant, user_id, bound, other = kb_env
+    version = _agent(factory, tenant, [bound], tools=['search_knowledge', 'read_document', 'list_documents',
+                                                       'find_chunks', 'document_outline'])
+    _, context, store = _run(factory, tenant, version)
+    state = context.progress.state
+    on_loop: list[str] = []
+
+    def watch(conn, cursor, statement, parameters, ctx, executemany):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return  # a pool thread: fine
+        on_loop.append(statement.split(None, 1)[0] + ' ...')
+
+    async def scenario():
+        await store.search_knowledge('安装', [], 5, state)
+        listing = await store.list_documents(None, '', 0, 20)
+        doc_id = listing.split('document_id=')[1].split(' ')[0]
+        await store.read_document(doc_id, 0, 2, state)
+        await store.document_outline(doc_id)
+        await store.grep_chunks('控制面板', None, None, True, 10, state)
+        await store.query_knowledge_graph(['安装'], None, 1, state)
+
+    event.listen(Engine, 'before_cursor_execute', watch)
+    try:
+        asyncio.run(scenario())
+    finally:
+        event.remove(Engine, 'before_cursor_execute', watch)
+    assert on_loop == []
