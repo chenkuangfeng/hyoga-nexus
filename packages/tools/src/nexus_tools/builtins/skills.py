@@ -104,7 +104,8 @@ def skills_tools():
         '(e.g. local, docker, bwrap). `script` is a path inside the skill '
         '(for example scripts/extract.py). `args` is a list of arguments, passed as they are and not interpreted by a shell; '
         '`stdin` is optional text for the script\'s standard input. The script finds its own directory in $NEXUS_SKILL_DIR '
-        'and writes deliverables to $NEXUS_SKILL_OUTPUT_DIR. Steps share data through files in /workspace. For pipes or '
+        '(read-only), stores persistent user/skill data under $NEXUS_DATA_DIR (prefer $NEXUS_DATA_DIR/<skill_name>/), '
+        'and writes deliverables to $NEXUS_SKILL_OUTPUT_DIR. Steps share session scratch files in /workspace. For pipes or '
         'several commands in one call, use bash instead.',
         {'type': 'object', 'properties': {
             'name': _NAME,
@@ -155,7 +156,9 @@ def skills_tools():
         'material in refs/ files and say when to read each. Scripts go in scripts/ and are run with run_skill; when a '
         'script needs third-party Python or Node packages, prefer declaring them in root requirements.txt or package.json '
         'so the platform builds an isolated per-skill environment automatically rather than running pip/npm install inside '
-        'the script. Scripts need a working execution environment. A skill grants no permissions: list the tools it needs '
+        'the script. Scripts need a working execution environment, and should store persistent user data under '
+        '$NEXUS_DATA_DIR (prefer $NEXUS_DATA_DIR/<skill_name>/) rather than inside $NEXUS_SKILL_DIR or /drafts/<name>. '
+        'A skill grants no permissions: list the tools it needs '
         'in `tools:`. Do not write secrets into a skill. The draft is invisible to load_skill until saved.',
         {'type': 'object', 'properties': {
             'action': {'type': 'string', 'enum': ['create', 'view', 'patch', 'edit', 'write_file', 'remove_file', 'delete_draft']},

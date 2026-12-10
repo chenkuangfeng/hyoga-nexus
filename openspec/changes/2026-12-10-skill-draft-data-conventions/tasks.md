@@ -1,0 +1,7 @@
+- [x] 1. 创建 OpenSpec 变更提案与规格
+  - [x] 1.1 编写 `proposal.md`、`specs/skill-workspace.md` 与 `design.md`
+- [x] 2. 补充技能工具契约说明
+  - [x] 2.1 更新 `packages/tools/src/nexus_tools/builtins/skills.py` 中 `run_skill` 与 `manage_skill` 的工具描述，明确 `$NEXUS_DATA_DIR`（`/data/<skill_name>/`）与 `/drafts/<name>` 的分工
+- [x] 3. 验证与收尾
+  - [x] 3.1 运行技能工具相关单元测试
+  - [x] 3.2 更新 `tasks.md` 状态并提交推送
