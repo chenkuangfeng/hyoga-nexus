@@ -10,6 +10,7 @@ import re
 import shlex
 import time
 import uuid
+from collections.abc import Callable
 
 from nexus_core.sandbox import ExecResult, FileChunk, FileEntry, JobStatus, SandboxError, SearchHit
 from pathlib import Path
@@ -228,7 +229,14 @@ class SandboxSession:
         except ValueError:
             return -1
 
-    async def job_status(self, job_id: str, *, wait_seconds: float = 0, tail_chars: int = 4000) -> JobStatus:
+    async def job_status(
+        self,
+        job_id: str,
+        *,
+        wait_seconds: float = 0,
+        tail_chars: int = 4000,
+        check_cancel: Callable[[], None] | None = None,
+    ) -> JobStatus:
         """State and recent output of a job; waits up to `wait_seconds` for it to finish."""
         if not _JOB_ID.fullmatch(job_id or ''):
             raise SandboxError('sandbox_job_not_found')
@@ -236,6 +244,8 @@ class SandboxSession:
             raise SandboxError('sandbox_job_not_found')
         deadline = time.monotonic() + max(0.0, min(wait_seconds, 60.0))
         while True:
+            if check_cancel is not None:
+                check_cancel()
             code = await self._finished(job_id)
             if code is not None or time.monotonic() >= deadline:
                 break

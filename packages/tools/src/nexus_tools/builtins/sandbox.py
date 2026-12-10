@@ -163,8 +163,12 @@ def sandbox_tools():
         return head + body
 
     async def job_wait(arguments, context):
-        status = await sandbox_of(context).job_status(arguments['job_id'], wait_seconds=arguments.get('wait_seconds', 20),
-                                                       tail_chars=arguments.get('tail_chars', 4000))
+        status = await sandbox_of(context).job_status(
+            arguments['job_id'],
+            wait_seconds=arguments.get('wait_seconds', 20),
+            tail_chars=arguments.get('tail_chars', 4000),
+            check_cancel=context.cancellation.check,
+        )
         return ToolResult(render_job(status))
 
     async def job_cancel(arguments, context):

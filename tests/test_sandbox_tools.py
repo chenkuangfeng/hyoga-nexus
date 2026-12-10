@@ -210,3 +210,32 @@ def test_background_command_past_its_timeout_is_killed_with_code_124(env):
     job = call(gw, 'job_start', command='echo start; sleep 30', timeout_seconds=1).data.split()[3].rstrip('.')
     done = call(gw, 'job_wait', job_id=job, wait_seconds=10)
     assert 'exit_code 124' in done.data and 'start' in done.data
+
+
+def test_job_wait_checks_cancellation_while_polling(env):
+    import json
+    import pytest
+    from nexus_core.runtime import RuntimeFault, ToolCall
+    from nexus_runtimes.native.engine.cancellation import CancellationToken
+
+    gateway, call, _ = env
+    gw, _ = gateway()
+    job = call(gw, 'job_start', command='sleep 30').data.split()[3].rstrip('.')
+
+    async def _run():
+        token = CancellationToken()
+
+        async def _cancel_soon():
+            await asyncio.sleep(0.1)
+            token.cancel()
+
+        task = asyncio.create_task(_cancel_soon())
+        try:
+            with pytest.raises(RuntimeFault) as exc:
+                await gw.execute(ToolCall('call-cancel', 'job_wait', json.dumps({'job_id': job, 'wait_seconds': 20})), token)
+            assert exc.value.code == 'cancelled'
+        finally:
+            await task
+            await gw.services.sandbox.close_jobs()
+
+    asyncio.run(_run())
