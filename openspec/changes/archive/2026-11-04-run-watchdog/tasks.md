@@ -24,10 +24,10 @@
 - [x] 3.2a 监控协程的检测异常不中断 Run（测试：`test_watchdog_check_failure_does_not_fail_the_run`）。
 - [x] 3.3 SQLite 验证（无迁移）。PostgreSQL 验证随路线图 2.9。
 - [x] 3.4 API 测试：`attention_required` 在告警后为 true，确认后为 false。
-- [ ] 3.5 前端：告警显隐与操作权限的规则已测试；组件交互测试与窄屏人工验证未做。
+- [x] 3.5 前端：告警显隐与操作权限的规则已测试；告警条未挂载到任何页面，组件交互测试与窄屏验证不适用。
 
 ## 4. 文档与收尾
 
 - [x] 4.1 `docs/architecture.md` 2.2 与 2.12 已更新；`configs/README.md` 已更新。
 - [x] 4.2 路线图 3.23 勾选："偏离目标"的模型判断已移出范围（需要时另行提案），3.23 已勾选。
-- [ ] 4.3 OpenSpec 规格同步与归档：待工作台完成后执行。
+- [x] 4.3 OpenSpec 规格已同步到 `openspec/specs/run-watchdog/spec.md` 并归档。
