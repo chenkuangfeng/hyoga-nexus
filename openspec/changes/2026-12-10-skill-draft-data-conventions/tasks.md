@@ -5,3 +5,7 @@
 - [x] 3. 验证与收尾
   - [x] 3.1 运行技能工具相关单元测试
   - [x] 3.2 更新 `tasks.md` 状态并提交推送
+- [x] 4. 强制脚本清单约定（Python -> `requirements.txt`，Node.js -> `package.json`）
+  - [x] 4.1 在 `private.save` 校验 Python/Node.js 脚本必须附带对应清单
+  - [x] 4.2 更新 `manage_skill` 工具提示与错误说明
+  - [x] 4.3 补充并更新单元测试，验证后提交推送

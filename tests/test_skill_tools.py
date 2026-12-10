@@ -190,7 +190,7 @@ def test_save_skill_projects_ready_version_clears_draft_invalidates_snapshot_and
     )
     # Create draft -> mirror appears under skills/drafts/ak-helper/
     created = call('manage_skill', action='create', skill_md=scripted_md,
-                   files={'scripts/analyze.py': 'print("ok")\n'})
+                   files={'requirements.txt': '', 'scripts/analyze.py': 'print("ok")\n'})
     assert created.error_code is None
     draft_dir = sandbox.skills_dir / 'drafts' / 'ak-helper'
     assert (draft_dir / 'scripts' / 'analyze.py').is_file()
@@ -215,7 +215,7 @@ def test_save_skill_projects_ready_version_clears_draft_invalidates_snapshot_and
     assert not projected_dirs[0].exists()
     loaded = call('load_skill', name='ak-helper')
     assert loaded.error_code is None
-    assert 'Skill files: scripts/analyze.py' in loaded.data
+    assert 'Skill files: requirements.txt, scripts/analyze.py' in loaded.data
     assert f'Skill directory (read-only): {projected_dirs[0]}' in loaded.data
     assert 'run_skill(name="ak-helper"' in loaded.data
     assert (projected_dirs[0] / 'scripts' / 'analyze.py').is_file()
@@ -240,7 +240,7 @@ def test_load_skill_surfaces_installing_and_unavailable_error_codes(database, ru
         '# Steps\nUse scripts/run.py.\n'
     )
     assert call('manage_skill', action='create', skill_md=manifest_md,
-                files={'scripts/run.py': 'print(1)\n'}).error_code is None
+                files={'requirements.txt': '', 'scripts/run.py': 'print(1)\n'}).error_code is None
     saved = call('save_skill', name='pkg-skill')
     assert saved.error_code is None
 
@@ -282,6 +282,7 @@ def test_author_in_drafts_and_copy_saved_skill_to_drafts_for_edits(database, run
     # 1. Author a new skill directly under /drafts/direct-skill/ without touching /workspace.
     md = '---\nname: direct-skill\ndescription: Authored directly in drafts\ntools: []\n---\n# Steps\nRun scripts/calc.py.\n'
     assert call('write_file', path='/drafts/direct-skill/SKILL.md', content=md).error_code is None
+    assert call('write_file', path='/drafts/direct-skill/requirements.txt', content='').error_code is None
     assert call('write_file', path='/drafts/direct-skill/scripts/calc.py', content='print("v1")\n').error_code is None
     ran = call('bash', command='python3 scripts/calc.py', cwd='/drafts/direct-skill')
     assert ran.error_code is None and 'v1' in ran.data
@@ -345,3 +346,33 @@ def test_private_skill_supports_requirements_txt_and_package_json_manifests(data
     assert call('manage_skill', action='write_file', name='bad-dep',
                 path='package.json', content='{invalid').error_code is None
     assert call('save_skill', name='bad-dep').error_code == 'skill_verify_failed'
+
+
+def test_private_skill_requires_manifest_for_python_and_nodejs_scripts(database, run, tmp_path, monkeypatch):
+    from nexus_sandbox.skills import skill_workspace_for
+    from nexus_tools.builtins.services import RunServices
+
+    monkeypatch.setattr('nexus_platform.skills.service.sandbox_can_build', lambda db, profile: True)
+    ws = skill_workspace_for(tmp_path / 'ws', tenant_dir='t', agent_dir='a', user_dir='u')
+    services = RunServices(run.store, {}, sandbox=None, skill_workspace=ws)
+
+    def call(tool_name, **arguments):
+        tool = builtins().get(tool_name, 'v1')
+        return asyncio.run(tool.handler(arguments, SimpleNamespace(services=services)))
+
+    py_md = '---\nname: py-no-req\ndescription: Python script\ntools: []\n---\n# Steps\nRun scripts/app.py.\n'
+    assert call('manage_skill', action='create', skill_md=py_md,
+                files={'scripts/app.py': 'print(1)\n'}).error_code is None
+    missing_req = call('save_skill', name='py-no-req')
+    assert missing_req.error_code == 'skill_python_requirements_required'
+    assert 'requirements.txt' in missing_req.data
+
+    js_md = '---\nname: js-no-pkg\ndescription: Node script\ntools: []\n---\n# Steps\nRun scripts/app.js.\n'
+    assert call('manage_skill', action='create', skill_md=js_md,
+                files={'scripts/app.js': 'console.log(1);\n'}).error_code is None
+    missing_pkg = call('save_skill', name='js-no-pkg')
+    assert missing_pkg.error_code == 'skill_nodejs_package_json_required'
+    assert 'package.json' in missing_pkg.data
+    assert call('manage_skill', action='write_file', name='js-no-pkg',
+                path='package.json', content='{"name":"js-no-pkg","version":"1.0.0"}\n').error_code is None
+    assert call('save_skill', name='js-no-pkg').error_code is None

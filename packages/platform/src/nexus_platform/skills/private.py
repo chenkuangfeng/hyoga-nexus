@@ -367,6 +367,24 @@ def delete_draft(db: Session, tenant_id: UUID, user_id: UUID, name: str, *,
 
 # ---------------------------------------------------------------------------------------------------- saving
 
+def _check_script_manifests(files: dict[str, str]) -> None:
+    """Require requirements.txt for Python scripts and package.json for Node.js scripts under scripts/."""
+    from nexus_skills.exec import ScriptError, resolve_script
+
+    interpreters: set[str] = set()
+    for path in files:
+        if not path.startswith('scripts/'):
+            continue
+        try:
+            interpreters.add(resolve_script(path, files).interpreter)
+        except ScriptError:
+            continue
+    if 'python3' in interpreters and 'requirements.txt' not in files:
+        raise InvalidConfiguration('skill_python_requirements_required')
+    if 'node' in interpreters and 'package.json' not in files:
+        raise InvalidConfiguration('skill_nodejs_package_json_required')
+
+
 def save(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, agent_id: UUID,
          profile: str | None = None) -> dict[str, Any]:
     """Turn a draft into a new version of the agent-scoped private skill and make it live (after the build, if any).
@@ -388,6 +406,7 @@ def save(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, agent_id: UU
         raise InvalidConfiguration('skill_private_limit')
     if _taken_elsewhere(db, tenant_id, name):
         raise InvalidConfiguration('skill_name_taken')
+    _check_script_manifests(draft.files)
     needs_sandbox = service.has_manifest(draft.files) or any(path.startswith('scripts/') for path in draft.files)
     if needs_sandbox and not service.sandbox_can_build(db, profile):
         raise InvalidConfiguration('skill_sandbox_required')

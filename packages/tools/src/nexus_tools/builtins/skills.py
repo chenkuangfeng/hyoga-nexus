@@ -34,6 +34,11 @@ def _failure(error: Exception, *, tool: str = '', action: str = '') -> ToolResul
     elif text == 'skill_sandbox_required':
         text = ('skill_sandbox_required: a usable execution environment profile '
                 '(e.g. local with allow_local, docker, or bwrap) is required for skills with scripts or dependencies')
+    elif text == 'skill_python_requirements_required':
+        text = ('skill_python_requirements_required: Python scripts under scripts/ require a root requirements.txt '
+                '(it may be empty when only the standard library is used)')
+    elif text == 'skill_nodejs_package_json_required':
+        text = 'skill_nodejs_package_json_required: Node.js scripts under scripts/ require a root package.json'
     details = getattr(error, 'details', None) or {}
     findings = details.get('findings') or []
     if findings:
@@ -153,10 +158,10 @@ def skills_tools():
         'SKILL.md is YAML frontmatter then Markdown. Frontmatter: name (lowercase letters, digits, hyphens; it cannot '
         'change later) and description (one sentence under 160 bytes saying WHEN to use the skill; it is shown for '
         'every skill on every turn). Body: the steps, imperative and specific, under 250 lines; put long reference '
-        'material in refs/ files and say when to read each. Scripts go in scripts/ and are run with run_skill; when a '
-        'script needs third-party Python or Node packages, prefer declaring them in root requirements.txt or package.json '
-        'so the platform builds an isolated per-skill environment automatically rather than running pip/npm install inside '
-        'the script. Scripts need a working execution environment, and should store persistent user data under '
+        'material in refs/ files and say when to read each. Scripts go in scripts/ and are run with run_skill: Python '
+        'scripts MUST include a root requirements.txt (may be empty if stdlib-only) and Node.js scripts MUST include '
+        'a root package.json so the platform builds an isolated per-skill environment automatically rather than running '
+        'pip/npm install inside the script. Scripts need a working execution environment, and should store persistent user data under '
         '$NEXUS_DATA_DIR (prefer $NEXUS_DATA_DIR/<skill_name>/) rather than inside $NEXUS_SKILL_DIR or /drafts/<name>. '
         'A skill grants no permissions: list the tools it needs '
         'in `tools:`. Do not write secrets into a skill. The draft is invisible to load_skill until saved.',

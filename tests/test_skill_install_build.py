@@ -429,7 +429,7 @@ def test_save_skill_projects_all_attachment_files_immediately_after_draft_delete
     skill_md = '---\nname: ready-proj\ndescription: Skill with scripts and refs\ntools: []\n---\nRun helper.\n'
     asyncio.run(services.skill_manage('create', {
         'skill_md': skill_md,
-        'files': {'scripts/helper.py': 'print("ok")\n', 'refs/guide.md': '# Guide\n'},
+        'files': {'requirements.txt': '', 'scripts/helper.py': 'print("ok")\n', 'refs/guide.md': '# Guide\n'},
     }))
     assert (ws.drafts_dir / 'ready-proj' / 'scripts' / 'helper.py').is_file()
 

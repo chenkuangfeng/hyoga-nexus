@@ -266,7 +266,7 @@ def test_rollback_archive_restore_and_supersede(database, ids):
 
 def test_scripts_need_a_sandbox_that_can_run_them(database, ids, tmp_path, monkeypatch):
     tenant, _, alice, agent_id = ids
-    _do(database, private.create, tenant.id, alice, MD, {'scripts/go.py': 'print(1)\n'}, agent_id=agent_id)
+    _do(database, private.create, tenant.id, alice, MD, {'requirements.txt': '', 'scripts/go.py': 'print(1)\n'}, agent_id=agent_id)
     with pytest.raises(InvalidConfiguration, match='skill_sandbox_required'):
         _do(database, private.save, tenant.id, alice, 'my-notes', agent_id=agent_id)
     path = tmp_path / 'nexus.toml'
@@ -308,3 +308,17 @@ def test_my_skills_over_http_are_only_the_callers(database, ids):
     assert http.delete(f'{base}/my-skill-drafts/scratch?agent_id={agent_id}').json()['deleted'] is True
     stranger = _client(database, Principal(id='mallory', issuer='test'))
     assert stranger.get(base + '/my-skills').status_code in (403, 404)
+
+
+def test_python_and_nodejs_scripts_require_corresponding_manifests(database, ids, monkeypatch):
+    tenant, _, alice, agent_id = ids
+    monkeypatch.setattr('nexus_platform.skills.service.sandbox_can_build', lambda db, profile: True)
+
+    _do(database, private.create, tenant.id, alice, MD, {'scripts/go.py': 'print(1)\n'}, agent_id=agent_id)
+    with pytest.raises(InvalidConfiguration, match='skill_python_requirements_required'):
+        _do(database, private.save, tenant.id, alice, 'my-notes', agent_id=agent_id)
+
+    _do(database, private.create, tenant.id, alice, MD.replace('my-notes', 'node-notes'),
+        {'scripts/go.mjs': 'console.log(1);\n'}, agent_id=agent_id)
+    with pytest.raises(InvalidConfiguration, match='skill_nodejs_package_json_required'):
+        _do(database, private.save, tenant.id, alice, 'node-notes', agent_id=agent_id)

@@ -19,7 +19,9 @@ bubblewrap accepts them is covered by running the build on such a host.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -43,8 +45,28 @@ _NODE_STEP = ('mkdir -p {env}/node && cp {inputs}/package.json {env}/node/ && '
               '{lock}cd {env}/node && npm install --no-audit --no-fund --loglevel=error')
 
 
+def _has_python_deps(content: str | bytes) -> bool:
+    text = content.decode('utf-8', 'replace') if isinstance(content, bytes) else content
+    return any(line.strip() and not line.strip().startswith('#') for line in text.splitlines())
+
+
+def _has_node_deps(content: str | bytes) -> bool:
+    text = content.decode('utf-8', 'replace') if isinstance(content, bytes) else content
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return True
+    if not isinstance(data, dict):
+        return True
+    return any(bool(data.get(key)) for key in ('dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'))
+
+
 def has_manifest(files) -> bool:
-    """Whether a version's file names include a dependency manifest."""
+    """Whether a version's files declare dependencies that require building an environment."""
+    if isinstance(files, Mapping):
+        has_py = PYTHON_MANIFEST in files and _has_python_deps(files[PYTHON_MANIFEST])
+        has_node = 'package.json' in files and _has_node_deps(files['package.json'])
+        return has_py or has_node
     return PYTHON_MANIFEST in files or 'package.json' in files
 
 
