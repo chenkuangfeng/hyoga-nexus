@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 企业文件存储目录；卡片、抽屉与编辑限制严格对齐 WeKnora `StorageBackendSettings.vue`。 */
+/** 企业文件存储目录；卡片、抽屉与动态配置严格对齐 WeKnora `StorageBackendSettings.vue`。 */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
@@ -16,6 +16,9 @@ import {
   testEnterpriseStorageDraft,
   updateEnterpriseStorageBackend,
   type EnterpriseStorageBackend,
+  type EnterpriseStorageField,
+  type EnterpriseStorageProvider,
+  type StorageFieldCondition,
 } from '@nexus-web/core/api/enterprise-storage'
 
 type StorageAction = { content: string; value: 'test' | 'edit' | 'delete'; theme?: 'error' }
@@ -33,40 +36,89 @@ const badgeStyle = (id: string) => resolveLogo(id)?.mode === 'mono' ? { '--logo-
 const tenant = computed(() => String(auth.effectiveTenantId || ''))
 const canManage = computed(() => context.can('enterprise_kbs:manage'))
 
-const rows = ref<EnterpriseStorageBackend[]>([]), providers = ref<string[]>([])
+const rows = ref<EnterpriseStorageBackend[]>([]), catalog = ref<EnterpriseStorageProvider[]>([])
 const ready = ref(false), loading = ref(false), busy = ref(false), testing = ref(false), error = ref('')
 const editor = ref(false), editing = ref<EnterpriseStorageBackend | null>(null)
-const name = ref(''), provider = ref('local'), root = ref('')
+const name = ref(''), provider = ref('local'), config = ref<Record<string, any>>({})
 const lastTestOk = ref<boolean | null>(null)
 
+const providers = computed(() => catalog.value.map(item => item.type))
 const builtinRows = computed(() => rows.value.filter(row => row.builtin))
 const userRows = computed(() => rows.value.filter(row => !row.builtin))
 const orderedRows = computed(() => [...builtinRows.value, ...userRows.value])
+const activeProvider = computed(() => catalog.value.find(item => item.type === provider.value))
 const currentLogo = computed(() => provider.value ? resolveLogo(provider.value) : undefined)
-const currentLogoStyle = computed<Record<string, string>>(() => {
+const currentLogoStyle = computed((): Record<string, string> => {
   const logo = currentLogo.value
-  return logo?.mode === 'mono' ? { '--logo-url': `url("${logo.url}")` } : {}
+  if (!logo || logo.mode !== 'mono') return {}
+  return { '--logo-url': `url("${logo.url}")` }
 })
 const drawerClass = computed(() => provider.value ? `storage-backend-drawer storage-backend-drawer--${provider.value}` : 'storage-backend-drawer')
-const validForm = computed(() => {
-  if (!name.value.trim()) return false
-  if (editing.value) return true
-  return providers.value.includes(provider.value) && Boolean(root.value.trim())
-})
-const canTestDraft = computed(() => providers.value.includes(provider.value) && Boolean(root.value.trim()))
+const configDisabled = computed(() => Boolean(editing.value) || busy.value || testing.value)
+const fields = computed(() => activeProvider.value?.fields || [])
+const requiredConfigValid = computed(() => fields.value.every(field => !fieldVisible(field) || !fieldIsRequired(field) || hasValue(config.value[field.name])))
+const validForm = computed(() => Boolean(name.value.trim()) && (Boolean(editing.value) || requiredConfigValid.value))
+const canTestDraft = computed(() => requiredConfigValid.value)
 
 let epoch = 0, confirmation: ReturnType<typeof DialogPlugin.confirm> | undefined
 
+function hasValue(value: unknown): boolean {
+  return value !== undefined && value !== null && (typeof value !== 'string' || Boolean(value.trim()))
+}
+function matches(conditions: StorageFieldCondition[]): boolean {
+  return conditions.every(condition => 'equals' in condition
+    ? config.value[condition.field] === condition.equals
+    : config.value[condition.field] !== condition.not_equals)
+}
+function fieldVisible(field: EnterpriseStorageField): boolean {
+  return matches(field.visible_when)
+}
+function fieldIsRequired(field: EnterpriseStorageField): boolean {
+  return field.required && matches(field.required_when)
+}
+function groupFields(group: EnterpriseStorageField['group']): EnterpriseStorageField[] {
+  return fields.value.filter(field => field.group === group && fieldVisible(field))
+}
+function setField(key: string, value: unknown) {
+  config.value = { ...config.value, [key]: value }
+}
+function defaultConfig(type: string): Record<string, any> {
+  const out: Record<string, any> = {}
+  for (const field of catalog.value.find(item => item.type === type)?.fields || []) {
+    if (field.default !== undefined) out[field.name] = field.default
+  }
+  if (type === 'minio' && out.mode === undefined) out.mode = 'remote'
+  return out
+}
+function booleanHint(key: string): string {
+  if (key === 'use_ssl') return t('settings.storageBackend.useSslDesc')
+  if (key === 'force_path_style') return t('settings.storageBackend.forcePathStyleDesc')
+  if (key === 'use_temp_bucket') return t('settings.storageBackend.useTempBucketDesc')
+  return ''
+}
+function fieldPlaceholder(field: EnterpriseStorageField): string {
+  if (field.name === 'endpoint') return provider.value === 'minio' ? 'storage.example.com:9000' : 'https://storage.example.com'
+  if (field.name === 'path_prefix') return 'weknora/'
+  if (field.name === 'access_key_id' || field.name === 'secret_access_key') return '***'
+  if (field.name === 'temp_bucket_name') return t('settings.storageBackend.tempBucketPlaceholder')
+  if (field.name === 'temp_region') return t('settings.storageBackend.tempRegionPlaceholder')
+  return field.required ? '' : t('settings.storageBackend.optionalPlaceholder')
+}
+function optionLabel(field: EnterpriseStorageField, option: string): string {
+  if (field.name === 'mode') return option === 'docker' ? t('settings.storageBackend.modeEnv') : t('settings.storageBackend.modeRemote')
+  return option
+}
+
 function invalid() {
   epoch++; confirmation?.hide(); confirmation = undefined
-  rows.value = []; providers.value = []; ready.value = false; loading.value = false; busy.value = false
+  rows.value = []; catalog.value = []; ready.value = false; loading.value = false; busy.value = false
   editor.value = false; editing.value = null; testing.value = false; lastTestOk.value = null; error.value = ''
-  name.value = ''; provider.value = 'local'; root.value = ''
+  name.value = ''; provider.value = 'local'; config.value = {}
 }
 
 async function load() {
   const current = ++epoch, scope = tenant.value
-  rows.value = []; providers.value = []; ready.value = false; error.value = ''
+  rows.value = []; catalog.value = []; ready.value = false; error.value = ''
   if (!scope || !canManage.value) return
   loading.value = true
   try {
@@ -74,13 +126,13 @@ async function load() {
       listEnterpriseStorageBackends(scope),
       listEnterpriseStorageProviders(scope),
     ])
-    if (current === epoch) { rows.value = backendRows; providers.value = providerRows; ready.value = true }
+    if (current === epoch) { rows.value = backendRows; catalog.value = providerRows; ready.value = true }
   } catch { if (current === epoch) error.value = t('adminStorage.loadFailed') }
   finally { if (current === epoch) loading.value = false }
 }
 
 watch(() => `${tenant.value}:${auth.user?.id || ''}:${context.revision}:${canManage.value}`, () => { invalid(); void load() }, { immediate: true })
-watch([name, provider, root], () => { lastTestOk.value = null })
+watch([name, provider, config], () => { lastTestOk.value = null }, { deep: true })
 onBeforeUnmount(invalid)
 
 function isCardClickable(row: EnterpriseStorageBackend) { return canManage.value && !row.builtin }
@@ -118,10 +170,6 @@ function backendMeta(row: EnterpriseStorageBackend): string {
   }
   return t('settings.storageBackend.localStorage')
 }
-function storageRoot(row: EnterpriseStorageBackend): string {
-  const value = row.config?.root
-  return typeof value === 'string' ? value : ''
-}
 function messageOf(value: unknown) {
   if (value && typeof value === 'object' && 'message' in value && typeof (value as { message?: unknown }).message === 'string') {
     return (value as { message: string }).message
@@ -130,18 +178,19 @@ function messageOf(value: unknown) {
 }
 
 function openCreate() {
-  if (!ready.value || busy.value || !canManage.value) return
-  editing.value = null; name.value = ''; provider.value = providers.value[0] || 'local'; root.value = ''
+  if (!ready.value || busy.value || !canManage.value || !providers.value.length) return
+  editing.value = null; name.value = ''; provider.value = providers.value[0] || 'local'; config.value = defaultConfig(provider.value)
   lastTestOk.value = null; error.value = ''; editor.value = true
 }
 function openEdit(row: EnterpriseStorageBackend) {
   if (!ready.value || busy.value || !canManage.value || row.builtin || !rows.value.includes(row)) return
-  editing.value = row; name.value = row.name; provider.value = row.provider; root.value = storageRoot(row)
+  editing.value = row; name.value = row.name; provider.value = row.provider
+  config.value = { ...defaultConfig(row.provider), ...(row.config || {}) }
   lastTestOk.value = null; error.value = ''; editor.value = true
 }
 function changeProvider(value: unknown) {
   if (editing.value || typeof value !== 'string' || !providers.value.includes(value)) return
-  provider.value = value; root.value = ''; lastTestOk.value = null
+  provider.value = value; config.value = defaultConfig(value); lastTestOk.value = null
 }
 function closeEditor() { if (!busy.value && !testing.value) editor.value = false }
 
@@ -169,7 +218,7 @@ async function testDraft() {
   const current = epoch, scope = tenant.value
   testing.value = true; error.value = ''; lastTestOk.value = null
   try {
-    const result = await testEnterpriseStorageDraft(scope, { provider: provider.value, config: { root: root.value.trim() } })
+    const result = await testEnterpriseStorageDraft(scope, { provider: provider.value, config: { ...config.value } })
     if (current !== epoch) return
     lastTestOk.value = result.ok
     if (result.ok) MessagePlugin.success(t('settings.storageBackend.testSuccess'))
@@ -197,7 +246,7 @@ async function save() {
       const result = await createEnterpriseStorageBackend(scope, {
         name: name.value.trim(),
         provider: provider.value,
-        config: { root: root.value.trim() },
+        config: { ...config.value },
       })
       if (current !== epoch || !canManage.value) return
       rows.value = [...rows.value, result]
@@ -316,13 +365,65 @@ function remove(row: EnterpriseStorageBackend) {
           <label class="form-label required">{{ t('settings.storageBackend.providerLabel') }}</label>
           <t-select :value="provider" :options="providers.map(item => ({ label: item.toUpperCase(), value: item }))" :disabled="Boolean(editing) || busy || testing" @change="changeProvider" />
         </div>
+        <div v-for="field in groupFields('basic')" :key="field.name" class="form-item">
+          <label class="form-label" :class="{ required: fieldIsRequired(field) }">{{ field.description }}</label>
+          <div v-if="field.name === 'mode' && field.type === 'select'" class="source-options" role="radiogroup">
+            <button
+              v-for="option in field.options || []"
+              :key="option"
+              type="button"
+              class="source-option"
+              :class="{ 'is-active': config[field.name] === option }"
+              :disabled="configDisabled"
+              @click="setField(field.name, option)"
+            >
+              <t-icon :name="option === 'docker' ? 'server' : 'cloud'" class="source-option__icon" />
+              <span class="source-option__label">{{ optionLabel(field, option) }}</span>
+            </button>
+          </div>
+          <t-select
+            v-else-if="field.type === 'select'"
+            :value="config[field.name]"
+            :options="(field.options || []).map(option => ({ label: option, value: option }))"
+            :disabled="configDisabled"
+            @change="(value: any) => setField(field.name, value)"
+          />
+        </div>
       </section>
 
       <section class="setting-drawer__section">
         <h4 class="setting-drawer__section-title">{{ t('settings.storageBackend.connectionSection') }}</h4>
-        <div class="form-item">
-          <label class="form-label required">{{ t('adminStorage.root') }}</label>
-          <t-input v-model="root" :placeholder="t('adminStorage.rootPlaceholder')" :disabled="Boolean(editing) || busy || testing" clearable />
+        <div v-for="field in groupFields('connection')" :key="field.name" class="form-item">
+          <label class="form-label" :class="{ required: fieldIsRequired(field) }">{{ field.description }}</label>
+          <t-input
+            :value="config[field.name]"
+            :type="field.sensitive ? 'password' : 'text'"
+            :placeholder="fieldPlaceholder(field)"
+            :disabled="configDisabled"
+            clearable
+            @change="(value: any) => setField(field.name, value)"
+          >
+            <template v-if="field.sensitive" #prefix-icon><t-icon name="lock-on" /></template>
+          </t-input>
+        </div>
+      </section>
+
+      <section class="setting-drawer__section">
+        <h4 class="setting-drawer__section-title">{{ t('settings.storageBackend.advancedSection') }}</h4>
+        <div v-for="field in groupFields('advanced')" :key="field.name" class="form-item">
+          <label v-if="field.type !== 'boolean'" class="form-label" :class="{ required: fieldIsRequired(field) }">{{ field.description }}</label>
+          <div v-if="field.type === 'boolean'" class="vision-toggle">
+            <t-switch :value="Boolean(config[field.name])" :disabled="configDisabled" @change="(value: any) => setField(field.name, Boolean(value))" />
+            <span class="form-desc form-desc--inline">{{ booleanHint(field.name) || field.description }}</span>
+          </div>
+          <t-input
+            v-else
+            :value="config[field.name]"
+            :placeholder="fieldPlaceholder(field)"
+            :disabled="configDisabled"
+            clearable
+            @change="(value: any) => setField(field.name, value)"
+          />
         </div>
       </section>
     </SettingDrawer>

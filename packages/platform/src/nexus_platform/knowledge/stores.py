@@ -23,11 +23,12 @@ from sqlalchemy.orm import Session
 from nexus_core.platform import new_id, utc_now
 from nexus_knowledge import capabilities
 from nexus_knowledge.index import VectorIndex, open_index
-from nexus_knowledge.providers import BlobStore, open_blob_store
+from nexus_knowledge.providers import (BlobStore, BlobStoreError, normalize_provider, open_blob_store,
+                                       validate_storage_config)
 from nexus_platform.authz.audit import audit
 from nexus_platform.configuration import knowledge_settings
 from nexus_platform.knowledge.connections import check_store
-from nexus_platform.errors import Conflict, NotFound, ServiceUnavailable
+from nexus_platform.errors import Conflict, InvalidConfiguration, NotFound, ServiceUnavailable
 from nexus_platform.identity.service import require_membership
 from nexus_platform.models.provider_settings import cipher
 from nexus_platform.persistence.models import (GraphStoreRecord, KnowledgeBaseRecord, StorageBackendRecord,
@@ -36,7 +37,8 @@ from nexus_platform.tenants.service import ADMIN_ROLES
 
 BUILTIN = 'builtin'
 MASK = '******'
-SECRET_FIELDS = frozenset({'password', 'api_key', 'token', 'dsn', 'secret_key', 'secret_id', 'access_key_secret'})
+SECRET_FIELDS = frozenset({'password', 'api_key', 'token', 'dsn', 'secret_key', 'secret_id', 'access_key_secret',
+                           'access_key_id', 'secret_access_key'})
 _PREFIX = 'enc:'
 
 #: One index identity per engine; the value is what makes two stores of the same engine collide.
@@ -91,6 +93,23 @@ def masked_config(stored: dict[str, Any]) -> dict[str, Any]:
     return {key: MASK if key in SECRET_FIELDS and value else value for key, value in stored.items()}
 
 
+def storage_config_for_open(provider: str, config: dict[str, Any]) -> dict[str, Any]:
+    """Return the provider config used for I/O, injecting the deployment files directory for local stores.
+
+    New local stores only submit a relative ``path_prefix``; the server directory comes from
+    ``[knowledge].data_dir/files`` and is never stored in the row or returned by the API.
+    """
+    out = dict(config)
+    if normalize_provider(provider) == 'local' and not str(out.get('root') or '').strip():
+        out['root'] = str(knowledge_settings().files_dir)
+    return out
+
+
+def open_storage_backend(provider: str, config: dict[str, Any]) -> BlobStore:
+    """Open a saved or draft storage configuration with the deployment-local path applied."""
+    return open_blob_store(provider, storage_config_for_open(provider, config))
+
+
 # ---------------------------------------------------------------- builtin stores
 
 def builtin_vector_index() -> VectorIndex:
@@ -132,7 +151,7 @@ def blob_store_for(db: Session, kb: KnowledgeBaseRecord) -> BlobStore:
     row = db.get(StorageBackendRecord, kb.storage_backend_id)
     if row is None:
         raise NotFound('Storage backend not found')
-    return open_blob_store(row.provider, reveal_config(row.id, row.config))
+    return open_storage_backend(row.provider, reveal_config(row.id, row.config))
 
 
 def engine_of(db: Session, kb: KnowledgeBaseRecord) -> str:
@@ -150,8 +169,7 @@ def _builtin_vector_view() -> dict[str, Any]:
 
 
 def _builtin_storage_view() -> dict[str, Any]:
-    return {'id': BUILTIN, 'name': '本地目录', 'provider': 'local', 'builtin': True, 'config': {
-        'root': str(knowledge_settings().files_dir)}}
+    return {'id': BUILTIN, 'name': '本地目录', 'provider': 'local', 'builtin': True, 'config': {}}
 
 
 def vector_store_view(row: VectorStoreRecord) -> dict[str, Any]:
@@ -160,9 +178,17 @@ def vector_store_view(row: VectorStoreRecord) -> dict[str, Any]:
             'created_at': row.created_at.isoformat(), 'updated_at': row.updated_at.isoformat()}
 
 
+def _storage_config_view(row: StorageBackendRecord) -> dict[str, Any]:
+    """Masked configuration for the API; a local server directory is never returned."""
+    config = masked_config(row.config)
+    if row.provider == 'local':
+        config = {key: value for key, value in config.items() if key not in {'root', 'base_dir'}}
+    return config
+
+
 def storage_backend_view(row: StorageBackendRecord) -> dict[str, Any]:
     return {'id': str(row.id), 'name': row.name, 'provider': row.provider, 'builtin': False,
-            'config': masked_config(row.config), 'created_at': row.created_at.isoformat(),
+            'config': _storage_config_view(row), 'created_at': row.created_at.isoformat(),
             'updated_at': row.updated_at.isoformat()}
 
 
@@ -336,16 +362,32 @@ def delete_vector_store(db: Session, tenant_id: UUID, user_id: UUID, store_id: U
     audit(db, tenant_id, user_id, 'vector_store.deleted', 'vector_store', str(store_id), {})
 
 
+def precheck_storage_backend(db: Session, tenant_id: UUID, user_id: UUID, *, name: str, provider: str,
+                             config: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
+    """Authorize, validate and de-duplicate a create request without network I/O or a row."""
+    require_membership(db, tenant_id, user_id, roles=ADMIN_ROLES)
+    try:
+        provider = normalize_provider(provider)
+        capabilities.require_available('storage_provider', provider)
+        normalized = validate_storage_config(provider, config)
+    except BlobStoreError as exc:
+        raise InvalidConfiguration(str(exc)) from None
+    check_store('storage', provider, normalized)
+    normalized_name = _validate_name(name)
+    _validate_unique_storage_name(db, tenant_id, normalized_name)
+    return normalized_name, provider, normalized
+
+
 def create_storage_backend(db: Session, tenant_id: UUID, user_id: UUID, *, name: str, provider: str,
                            config: dict[str, Any]) -> StorageBackendRecord:
-    require_membership(db, tenant_id, user_id, roles=ADMIN_ROLES)
-    capabilities.require_available('storage_provider', provider)
-    check_store('storage', provider, config)
-    name = _validate_name(name)
-    _validate_unique_storage_name(db, tenant_id, name)
+    name, provider, config = precheck_storage_backend(db, tenant_id, user_id, name=name, provider=provider,
+                                                     config=config)
     backend_id, now = new_id(), utc_now()
     sealed = seal_config(backend_id, config)
-    open_blob_store(provider, reveal_config(backend_id, sealed))
+    try:
+        open_storage_backend(provider, reveal_config(backend_id, sealed))
+    except BlobStoreError as exc:
+        raise InvalidConfiguration(str(exc)) from None
     row = StorageBackendRecord(id=backend_id, tenant_id=tenant_id, name=name, provider=provider,
                                config=sealed, created_by=user_id, created_at=now, updated_at=now)
     db.add(row)

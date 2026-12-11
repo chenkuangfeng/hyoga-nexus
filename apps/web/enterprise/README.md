@@ -157,11 +157,13 @@
 
 ## 企业文件存储
 
-`/storage` 按 `enterprise_kbs:manage` 提供当前企业文件存储目录，卡片、三点菜单、添加卡片与抽屉严格沿用 WeKnora `StorageBackendSettings.vue`。标题下只保留一段描述；当前仅展示能力目录中 `available` 的 `local` 提供方，不显示计划中的 MinIO、S3、COS、OSS、TOS 或额外说明。内置项只读且没有编辑/删除动作；企业项可点击或用 Enter/Space 打开，三点菜单提供连接测试、编辑和删除。
+`/storage` 按 `enterprise_kbs:manage` 提供当前企业文件存储目录，卡片、三点菜单、添加卡片与抽屉严格沿用 WeKnora `StorageBackendSettings.vue`。标题下只保留一段描述；提供方按 `local, minio, cos, tos, s3, oss, ks3, obs` 顺序展示，字段由服务端类型目录动态生成，不显示计划项或额外说明。内置项只读且没有编辑/删除动作；企业项可点击或用 Enter/Space 打开，三点菜单提供连接测试、编辑和删除。
 
-新建抽屉分为基本信息与连接配置，选择提供方并填写服务器目录；左下连接测试使用当前草稿且不落库，成功/失败以图标反馈。编辑只允许修改名称，提供方和目录禁用，保存只提交名称。配置路径不会在卡片列表回显。服务端可能依据部署策略拒绝企业配置本地路径；被知识库引用的后端不能删除。
+新建抽屉按类型目录分为基本信息、连接配置与高级选项。MinIO 支持 `remote` / `docker` 模式，`docker` 模式隐藏远程连接字段并从 `MINIO_*` 环境变量读取 Endpoint、Access Key 与 Secret Key；其余提供方显示对应的 Endpoint、Region、Access Key、Secret Key、Bucket、App ID、路径前缀、SSL、Path Style 或临时桶字段。密码字段使用密码输入，条件字段按配置显隐与校验。左下连接测试使用当前草稿且不落库，成功/失败以图标反馈；保存时服务端实际探测连接，失败返回 422 且不落库。编辑只允许修改名称，提供方和连接配置禁用，保存只提交名称。
 
-代码位于 `src/views/storage/StoragePage.vue`，运行时校验客户端位于 `core/src/api/enterprise-storage.ts`。服务端提供可用提供方目录、名称-only 更新与草稿测试接口，创建/更新/删除仍由服务端管理角色、能力目录和部署策略校验。
+本地存储使用相对 `path_prefix`，部署目录来自 `[knowledge].data_dir/files`，卡片只显示前缀而不是服务器目录；既有 `root` 配置继续兼容。Access Key 与 Secret Key 在服务端按记录加密，列表回显脱敏值。被知识库引用的后端不能删除。
+
+代码位于 `src/views/storage/StoragePage.vue`，运行时校验客户端位于 `core/src/api/enterprise-storage.ts`。服务端提供结构化提供方目录、名称-only 更新与草稿测试接口，创建/更新/删除仍由服务端管理角色、能力目录和部署策略校验。
 
 ## 企业向量库
 

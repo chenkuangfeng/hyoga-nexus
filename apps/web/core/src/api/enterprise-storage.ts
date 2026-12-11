@@ -8,6 +8,37 @@ export interface EnterpriseStorageBackend {
   builtin: boolean
   config: Record<string, unknown>
 }
+
+export interface StorageFieldCondition {
+  field: string
+  equals?: unknown
+  not_equals?: unknown
+}
+
+export type StorageFieldGroup = 'basic' | 'connection' | 'advanced'
+
+export interface EnterpriseStorageField {
+  name: string
+  type: 'string' | 'select' | 'boolean'
+  required: boolean
+  sensitive: boolean
+  description: string
+  group: StorageFieldGroup
+  visible_when: StorageFieldCondition[]
+  required_when: StorageFieldCondition[]
+  default?: string | boolean
+  options?: string[]
+}
+
+export interface EnterpriseStorageProvider {
+  type: string
+  display_name: string
+  status: string
+  stage: string | null
+  verified: boolean
+  fields: EnterpriseStorageField[]
+}
+
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('admin_response_invalid')
   return value as Record<string, unknown>
@@ -17,13 +48,44 @@ function backend(value: unknown): EnterpriseStorageBackend {
   if (typeof row.id !== 'string' || typeof row.name !== 'string' || typeof row.provider !== 'string' || typeof row.builtin !== 'boolean') throw new Error('admin_response_invalid')
   return { id: row.id, name: row.name, provider: row.provider, builtin: row.builtin, config }
 }
+function condition(value: unknown): StorageFieldCondition {
+  const row = object(value)
+  if (typeof row.field !== 'string' || (!('equals' in row) && !('not_equals' in row))) throw new Error('admin_response_invalid')
+  return { field: row.field, ...('equals' in row ? { equals: row.equals } : {}), ...('not_equals' in row ? { not_equals: row.not_equals } : {}) }
+}
+function field(value: unknown): EnterpriseStorageField {
+  const row = object(value)
+  const conditions = (key: string): StorageFieldCondition[] => {
+    const items = row[key]
+    if (!Array.isArray(items)) throw new Error('admin_response_invalid')
+    return items.map(condition)
+  }
+  const group = row.group
+  if (typeof row.name !== 'string' || typeof row.description !== 'string' || typeof row.type !== 'string'
+    || typeof row.required !== 'boolean' || typeof row.sensitive !== 'boolean'
+    || (group !== 'basic' && group !== 'connection' && group !== 'advanced')) throw new Error('admin_response_invalid')
+  if (row.default !== undefined && typeof row.default !== 'string' && typeof row.default !== 'boolean') throw new Error('admin_response_invalid')
+  if (row.options !== undefined && (!Array.isArray(row.options) || !row.options.every(item => typeof item === 'string'))) throw new Error('admin_response_invalid')
+  return {
+    name: row.name, type: row.type as EnterpriseStorageField['type'], required: row.required, sensitive: row.sensitive,
+    description: row.description, group, visible_when: conditions('visible_when'), required_when: conditions('required_when'),
+    ...(row.default !== undefined ? { default: row.default } : {}),
+    ...(row.options !== undefined ? { options: row.options as string[] } : {}),
+  }
+}
+function provider(value: unknown): EnterpriseStorageProvider {
+  const row = object(value)
+  if (typeof row.type !== 'string' || typeof row.display_name !== 'string' || typeof row.status !== 'string'
+    || (row.stage !== null && typeof row.stage !== 'string') || typeof row.verified !== 'boolean' || !Array.isArray(row.fields)) throw new Error('admin_response_invalid')
+  return { type: row.type, display_name: row.display_name, status: row.status, stage: row.stage, verified: row.verified, fields: row.fields.map(field) }
+}
 function tenantPath(tenantId: string): string { return `/api/v1/tenants/${encodeURIComponent(tenantId)}/admin/knowledge/storage-backends` }
 function knowledgePath(tenantId: string): string { return `/api/v1/tenants/${encodeURIComponent(tenantId)}/admin/knowledge` }
-/** 能力目录中已实现并可选择的存储提供方；计划提供方不会返回。 */
-export async function listEnterpriseStorageProviders(tenantId: string): Promise<string[]> {
+/** 能力目录中已实现的存储提供方及动态字段；计划提供方不会返回。 */
+export async function listEnterpriseStorageProviders(tenantId: string): Promise<EnterpriseStorageProvider[]> {
   const response = object(await get(`${knowledgePath(tenantId)}/storage-backend-types`))
-  if (!Array.isArray(response.items) || !response.items.every(item => typeof item === 'string')) throw new Error('admin_response_invalid')
-  return response.items as string[]
+  if (!Array.isArray(response.items)) throw new Error('admin_response_invalid')
+  return response.items.map(provider)
 }
 /** 列出当前企业可见的内置与自定义存储后端。 */
 export async function listEnterpriseStorageBackends(tenantId: string): Promise<EnterpriseStorageBackend[]> {
@@ -31,11 +93,11 @@ export async function listEnterpriseStorageBackends(tenantId: string): Promise<E
   if (!Array.isArray(response.items)) throw new Error('admin_response_invalid')
   return response.items.map(backend)
 }
-/** 添加已实现的存储提供方配置；服务端会验证目标和连接。 */
+/** 添加存储提供方配置；服务端会先实际探测连接，失败不落库。 */
 export async function createEnterpriseStorageBackend(tenantId: string, input: { name: string; provider: string; config: Record<string, unknown> }): Promise<EnterpriseStorageBackend> {
   return backend(await post(tenantPath(tenantId), input))
 }
-/** 只允许更新名称；提供方与目录配置创建后不可变。 */
+/** 只允许更新名称；提供方与连接配置创建后不可变。 */
 export async function updateEnterpriseStorageBackend(tenantId: string, id: string, input: { name: string }): Promise<EnterpriseStorageBackend> {
   return backend(await put(`${tenantPath(tenantId)}/${encodeURIComponent(id)}`, input))
 }

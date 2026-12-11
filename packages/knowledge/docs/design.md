@@ -53,7 +53,7 @@
 ## 数据
 
 平台库保存库、文档、不可变版本、块（文本与位置）、块修订、FAQ 条目、Wiki 页面与链接、转移任务、作业、
-向量库与存储后端注册（密钥用部署密钥按记录 ID 绑定加密，列表打码）。向量与关键词索引是派生数据，由所选
+向量库与存储后端注册（密钥用部署密钥按记录 ID 绑定加密，列表打码）。存储提供方顺序与字段沿用 WeKnora `storageallowlist`；本地写入使用 `[knowledge].data_dir/files` 加相对 `path_prefix`，远程 provider 分别使用 boto3、COS、TOS 与 OSS SDK。向量与关键词索引是派生数据，由所选
 向量库保存，可由块重建。
 
 ## 配置
@@ -62,5 +62,5 @@
 
 ## 已知限制
 
-PostgreSQL、Qdrant、Elasticsearch、Milvus 引擎代码未经真实环境验证；图片属性观察尚未接入真实 VLM 观测，
+PostgreSQL、Qdrant、Elasticsearch、Milvus 引擎代码未经真实环境验证；七种远程存储 provider 因缺少真实对象存储环境同样标记为未验证；图片属性观察尚未接入真实 VLM 观测，
 图库的 system 属性当前只提供契约与筛选语义。

@@ -2243,10 +2243,19 @@ async def _ping(index) -> dict[str, Any]:
 @router.get('/storage-backend-types')
 def list_storage_backend_types(tenant_id: UUID, principal: Principal = Depends(get_principal),
                                db: Session = Depends(get_database_session)) -> dict[str, Any]:
-    """Storage providers implemented by this deployment; planned providers are omitted."""
+    """WeKnora provider catalog with dynamic field metadata for the settings page."""
+    from nexus_knowledge.providers import STORAGE_DISPLAY_NAMES, STORAGE_FIELDS, STORAGE_PROVIDERS
     _user(db, principal, tenant_id)
-    return {'items': [row['key'] for row in capabilities.snapshot()
-                      if row['group'] == 'storage_provider' and row['status'] == 'available']}
+    rows = {row['key']: row for row in capabilities.snapshot() if row['group'] == 'storage_provider'}
+    items = []
+    for provider in STORAGE_PROVIDERS:
+        row = rows.get(provider)
+        if row is None or row['status'] != 'available':
+            continue
+        items.append({'type': provider, 'display_name': STORAGE_DISPLAY_NAMES[provider],
+                      'status': row['status'], 'stage': row['stage'], 'verified': row['verified'],
+                      'fields': STORAGE_FIELDS[provider]})
+    return {'items': items}
 
 
 @router.get('/storage-backends')
@@ -2257,12 +2266,19 @@ def list_storage_backends(tenant_id: UUID, principal: Principal = Depends(get_pr
 
 
 @router.post('/storage-backends', status_code=201)
-def create_storage_backend(tenant_id: UUID, body: StorageBackendInput, principal: Principal = Depends(get_principal),
-                           db: Session = Depends(get_database_session)) -> dict[str, Any]:
+async def create_storage_backend(tenant_id: UUID, body: StorageBackendInput, principal: Principal = Depends(get_principal),
+                                 db: Session = Depends(get_database_session)) -> dict[str, Any]:
+    """Create a store only after its provider actually answers a connection probe."""
     with db.begin():
         user = _user(db, principal, tenant_id)
-        row = stores.create_storage_backend(db, tenant_id, user.id, name=body.name, provider=body.provider,
-                                            config=body.config)
+        name, provider, config = stores.precheck_storage_backend(
+            db, tenant_id, user.id, name=body.name, provider=body.provider, config=body.config)
+        user_id = user.id
+    probe = await _storage_probe(provider, config)
+    if not probe.get('ok'):
+        raise InvalidConfiguration(str(probe.get('message') or 'storage connection test failed'))
+    with db.begin():
+        row = stores.create_storage_backend(db, tenant_id, user_id, name=name, provider=provider, config=config)
     return stores.storage_backend_view(row)
 
 
@@ -2294,18 +2310,26 @@ async def _storage_ping(blob) -> dict[str, Any]:
         return {'ok': False, 'code': exc.code, 'message': str(exc)[:300]}
     except OSError as exc:
         return {'ok': False, 'code': 'io_error', 'message': type(exc).__name__}
+    except Exception as exc:
+        return {'ok': False, 'code': 'provider_error', 'message': type(exc).__name__}
 
 
 async def _storage_probe(provider: str, config: dict[str, Any]) -> dict[str, Any]:
-    from nexus_knowledge.providers import BlobStoreError, open_blob_store
+    from nexus_knowledge.providers import BlobStoreError
+    from nexus_platform.knowledge.connections import check_store
     try:
-        blob = open_blob_store(provider, config)
+        check_store('storage', provider, config)
+        blob = stores.open_storage_backend(provider, config)
     except BlobStoreError as exc:
+        return {'ok': False, 'code': exc.code, 'message': str(exc)[:300]}
+    except InvalidConfiguration as exc:
         return {'ok': False, 'code': exc.code, 'message': str(exc)[:300]}
     except (ValueError, TypeError):
         return {'ok': False, 'code': 'invalid_config', 'message': 'Invalid storage configuration'}
     except OSError as exc:
         return {'ok': False, 'code': 'connection_failed', 'message': type(exc).__name__}
+    except Exception as exc:
+        return {'ok': False, 'code': 'provider_error', 'message': type(exc).__name__}
     return await _storage_ping(blob)
 
 
@@ -2313,14 +2337,21 @@ async def _storage_probe(provider: str, config: dict[str, Any]) -> dict[str, Any
 async def test_storage_backend_draft(tenant_id: UUID, body: StorageBackendTestInput,
                                      principal: Principal = Depends(get_principal),
                                      db: Session = Depends(get_database_session)) -> dict[str, Any]:
-    """Probe an unsaved local directory (space admins); nothing is stored."""
-    from nexus_platform.tenants.service import ADMIN_ROLES
+    """Probe an unsaved storage configuration (space admins); nothing is stored."""
+    from nexus_knowledge.providers import BlobStoreError, normalize_provider, validate_storage_config
+    from nexus_platform.knowledge.connections import check_store
     user = resolve_user(db, principal)
     require_membership(db, tenant_id, user.id, roles=ADMIN_ROLES)
-    capabilities.require_available('storage_provider', body.provider)
-    from nexus_platform.knowledge.connections import check_store
-    check_store('storage', body.provider, body.config)
-    return await _storage_probe(body.provider, body.config)
+    try:
+        provider = normalize_provider(body.provider)
+        capabilities.require_available('storage_provider', provider)
+        config = validate_storage_config(provider, body.config)
+        check_store('storage', provider, config)
+    except BlobStoreError as exc:
+        return {'ok': False, 'code': exc.code, 'message': str(exc)[:300]}
+    except InvalidConfiguration as exc:
+        return {'ok': False, 'code': exc.code, 'message': str(exc)[:300]}
+    return await _storage_probe(provider, config)
 
 
 @router.post('/storage-backends/{backend_id}/test')

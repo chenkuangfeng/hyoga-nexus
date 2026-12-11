@@ -38,8 +38,8 @@ export interface StorageBackendListResponse {
 }
 
 // Nexus `/api/v1/tenants/{tenant}/knowledge/storage-backends` (openspec 2026-11-06-knowledge-base K1.6).
-// The builtin local directory is listed read-only (`source: 'env'`); only `local` is implemented, other
-// providers are planned and listed by the capability catalog.
+// The builtin local directory is listed read-only (`source: 'env'`); WeKnora storage providers are
+// registered in the server capability catalog and selected by the enterprise administration page.
 type Json = Record<string, any>
 
 function toBackend(raw: Json): StorageBackend {

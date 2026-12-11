@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from nexus_core.deployment import DeploymentConfigError, section
 from nexus_platform.errors import InvalidConfiguration
 
-FILE_BACKED = frozenset({('vector', 'sqlite'), ('storage', 'local')})
+FILE_BACKED = frozenset({('vector', 'sqlite')})
 
 
 def _flag(name: str) -> bool:
@@ -71,23 +71,36 @@ def check_host(host: str) -> None:
                                    '[model_network].private_host_allowlist to use a private address')
 
 
-def _host_of(value: str) -> str:
-    parsed = urlsplit(value)
+def _host_of(value: str, *, engine: str, config: Mapping[str, Any]) -> str:
+    raw = value.strip()
+    if '://' not in raw:
+        secure = config.get('use_ssl') is not False or engine != 'minio'
+        raw = ('https://' if secure else 'http://') + raw
+    parsed = urlsplit(raw)
     if not parsed.hostname:
         raise InvalidConfiguration('store_address_invalid')
     return parsed.hostname
 
 
 def check_store(kind: str, engine: str, config: Mapping[str, Any]) -> None:
-    """Validate one store configuration. ``kind`` is ``vector``, ``storage`` or ``graph``."""
+    """Validate one store configuration. ``kind`` is ``vector``, ``storage`` or ``graph``.
+
+    Enterprise-created local storage uses a relative ``path_prefix`` under the
+    deployment ``files_dir`` and is safe without the private-network flag. A legacy
+    ``root`` still names a server directory and keeps the stricter deployment flag.
+    """
     if (kind, engine) in FILE_BACKED:
         if not _flag('allow_tenant_local_stores'):
             raise InvalidConfiguration('local_store_not_allowed: file-backed stores are configured by the operator')
         return
+    if kind == 'storage' and engine == 'local':
+        if config.get('root') and not _flag('allow_tenant_local_stores'):
+            raise InvalidConfiguration('local_store_not_allowed: local server directories are configured by the operator')
+        return
     for key in ('url', 'dsn', 'endpoint'):
         value = config.get(key)
         if isinstance(value, str) and value.strip():
-            check_host(_host_of(value.strip()))
+            check_host(_host_of(value.strip(), engine=engine, config=config))
     host = config.get('host')
     if isinstance(host, str) and host.strip():
         check_host(host.strip())

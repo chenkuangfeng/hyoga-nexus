@@ -12,13 +12,14 @@
 | `index/` | `VectorIndex` 端口；引擎 `sqlite`（已测试）、`postgres`、`qdrant`、`elasticsearch`、`milvus`（已实现，未经真实环境验证）；`schemas` 为设置页表单字段，PostgreSQL/Milvus 的用户名与密码分别配置 |
 | `retrieval/fuse.py` | 关键词与向量的加权 RRF 融合 |
 | `evidence/` | 每个 Run 的 `[ID:n]` 证据登记与引用校验 |
-| `providers/blob.py` | 原文件存储后端（`local`） |
+| `providers/blob.py`、`providers/storage_specs.py` | 原文件存储后端（`local`、MinIO、COS、TOS、S3、OSS、KS3、OBS）与提供方字段目录、条件校验 |
 | `text.py` | 关键词通道的 CJK 二元分词 |
 | `graph/` | 占位，GraphRAG 与图谱见 K2 |
 
 ## 使用要点
 
-- 引擎在导入 `nexus_knowledge.index` 时注册并同时标记能力目录；新增引擎只需实现 `VectorIndex` 并 `register_engine`。
+- 引擎在导入 `nexus_knowledge.index` 时注册并同时标记能力目录；存储提供方在导入 `nexus_knowledge.providers` 时标记，远程提供方因缺少真实环境标记为未验证。
+- 存储键始终相对于 `path_prefix`；本地后端拒绝绝对路径与 `..`，远程后端通过 `asyncio.to_thread` 调用同步 SDK。
 - 每个引擎的两个检索方法都必须接收 `Scope`（版本 ID）并在引擎内过滤，空范围直接返回空；这是 Pre-Filter 的一部分。
 - 未实现的功能通过 `capabilities.require_available` 以 `CapabilityPlanned` 拒绝（API 返回 422 `capability_planned`）。
 

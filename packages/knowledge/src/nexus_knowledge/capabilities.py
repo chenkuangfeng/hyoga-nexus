@@ -62,10 +62,9 @@ CATALOG: tuple[CapabilityItem, ...] = tuple(
         ('opensearch', 'OpenSearch'), ('weaviate', 'Weaviate'), ('doris', 'Apache Doris'),
         ('tencent_vectordb', '腾讯云 VectorDB'), ('infinity', 'Infinity'), ('chroma', 'Chroma'),
         ('redis', 'Redis Stack'), ('dashvector', '阿里云 DashVector'), ('pinecone', 'Pinecone')])
-    + _items('storage_provider', 'K1', [('local', '本地目录')])
-    + _items('storage_provider', None, [
-        ('minio', 'MinIO'), ('s3', 'Amazon S3'), ('cos', '腾讯云 COS'), ('oss', '阿里云 OSS'),
-        ('tos', '火山引擎 TOS')])
+    + _items('storage_provider', 'K1', [
+        ('local', '本地目录'), ('minio', 'MinIO'), ('cos', '腾讯云 COS'), ('tos', '火山引擎 TOS'),
+        ('s3', 'Amazon S3'), ('oss', '阿里云 OSS'), ('ks3', '金山云 KS3'), ('obs', '华为云 OBS')])
     + _items('parser_engine', 'K1', [('builtin', '内置解析')])
     + _items('parser_engine', 'K4', [
         ('simple', '纯文本'), ('markitdown', 'MarkItDown'), ('anydoc', 'AnyDoc'), ('mineru', 'MinerU'),

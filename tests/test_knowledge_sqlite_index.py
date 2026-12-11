@@ -5,7 +5,8 @@ import pytest
 
 from nexus_knowledge import capabilities
 from nexus_knowledge.index import IndexRow, Scope, VectorStoreError, collection_name, open_index
-from nexus_knowledge.providers import BlobStoreError, open_blob_store
+from nexus_knowledge.providers import (BlobStoreError, STORAGE_PROVIDERS, open_blob_store,
+                                       validate_storage_config)
 from nexus_knowledge.text import query_tokens, tokenize
 
 
@@ -92,8 +93,30 @@ def test_local_blob_store_round_trip_and_key_safety(tmp_path):
         with pytest.raises(BlobStoreError):
             run(store.put(key, b'x'))
     assert run(store.ping())['provider'] == 'local'
-    with pytest.raises(capabilities.CapabilityPlanned):
+    with pytest.raises(BlobStoreError):
         open_blob_store('s3', {})
+
+
+def test_all_weknora_storage_providers_are_registered():
+    import nexus_knowledge.providers  # noqa: F401  (registers every provider)
+    rows = {r['key']: r for r in capabilities.snapshot() if r['group'] == 'storage_provider'}
+    assert tuple(rows) == STORAGE_PROVIDERS
+    assert rows['local']['verified'] is True
+    for provider in STORAGE_PROVIDERS:
+        assert rows[provider]['status'] == 'available'
+
+
+def test_storage_config_applies_provider_defaults_and_conditions():
+    assert validate_storage_config('minio', {'mode': 'docker', 'bucket_name': 'documents'}) == {
+        'mode': 'docker', 'bucket_name': 'documents', 'use_ssl': True}
+    with pytest.raises(BlobStoreError, match='endpoint is required'):
+        validate_storage_config('s3', {'bucket_name': 'documents'})
+    with pytest.raises(BlobStoreError, match='path_prefix'):
+        validate_storage_config('local', {'path_prefix': '/absolute'})
+    with pytest.raises(BlobStoreError, match='path_prefix'):
+        validate_storage_config('local', {'path_prefix': '../escape'})
+    with pytest.raises(BlobStoreError, match='unknown storage field'):
+        validate_storage_config('local', {'base_dir': '/srv/files'})
 
 
 def test_first_batch_engines_are_registered_but_unverified():
