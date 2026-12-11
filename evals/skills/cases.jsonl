@@ -1,0 +1,21 @@
+{"id": "d01", "category": "direct", "request": "Please write my weekly report from these notes: finished the login refactor, next week start on billing.", "expected": "weekly-report"}
+{"id": "d02", "category": "direct", "request": "帮我把这周做的事情整理成周报，包括下周计划和风险。", "expected": "weekly-report"}
+{"id": "d03", "category": "direct", "request": "How many words and lines are in this paragraph?", "expected": "text-stats"}
+{"id": "d04", "category": "direct", "request": "统计一下这段文字的字数和高频词。", "expected": "text-stats"}
+{"id": "d05", "category": "direct", "request": "Give me a profile of sales.csv: column types and how many values are missing.", "expected": "csv-profile"}
+{"id": "d06", "category": "direct", "request": "把会议记录整理成纪要，列出决议和待办事项。", "expected": "meeting-minutes"}
+{"id": "d07", "category": "direct", "request": "Translate this contract from English to Chinese and keep the headings.", "expected": "translate-doc"}
+{"id": "d08", "category": "direct", "request": "Run a smoke test: reply pong with the current time.", "expected": "demo-ping"}
+{"id": "c01", "category": "confusable", "request": "Make a line chart of revenue by month from revenue.csv.", "expected": "csv-to-chart"}
+{"id": "c02", "category": "confusable", "request": "revenue.csv 里每列是什么类型？有没有缺失值？", "expected": "csv-profile"}
+{"id": "c03", "category": "confusable", "request": "Write a quick standup note: yesterday I fixed bugs, today reviews, no blockers.", "expected": "daily-standup"}
+{"id": "c04", "category": "confusable", "request": "把这周每天的站会更新汇总成一份周报。", "expected": "weekly-report"}
+{"id": "c05", "category": "confusable", "request": "Summarize the transcript of today's meeting with action items.", "expected": "meeting-minutes"}
+{"id": "c06", "category": "confusable", "request": "把 sales.csv 画成柱状图并保存成图片。", "expected": "csv-to-chart"}
+{"id": "a01", "category": "ambiguous", "request": "Can you help me with my notes from Monday?", "expected": null}
+{"id": "a02", "category": "ambiguous", "request": "看看这个文件有什么问题。", "expected": null}
+{"id": "a03", "category": "ambiguous", "request": "Make this document better.", "expected": null}
+{"id": "n01", "category": "none", "request": "What is the capital of France?", "expected": null}
+{"id": "n02", "category": "none", "request": "解释一下什么是 TCP 三次握手。", "expected": null}
+{"id": "n03", "category": "none", "request": "Write a Python function that reverses a linked list.", "expected": null}
+{"id": "n04", "category": "none", "request": "给我推荐三本讲分布式系统的书。", "expected": null}

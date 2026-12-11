@@ -1,0 +1,10 @@
+[
+  {"name": "weekly-report", "description": "Draft a weekly work report from the user's notes: accomplishments, plans for next week, risks."},
+  {"name": "daily-standup", "description": "Turn yesterday/today/blockers notes into a short daily standup update."},
+  {"name": "text-stats", "description": "Count words, characters, lines and frequent terms in a piece of text."},
+  {"name": "csv-profile", "description": "Profile a CSV file: columns, types, missing values, basic distributions."},
+  {"name": "csv-to-chart", "description": "Plot a chart (line, bar, scatter) from a CSV file and save it as an image."},
+  {"name": "meeting-minutes", "description": "Summarize meeting notes or a transcript into minutes with decisions and action items."},
+  {"name": "translate-doc", "description": "Translate a document between Chinese and English while keeping its formatting."},
+  {"name": "demo-ping", "description": "Check connectivity: reply with pong and the current time. For smoke tests only."}
+]

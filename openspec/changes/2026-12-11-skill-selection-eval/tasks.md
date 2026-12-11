@@ -1,0 +1,4 @@
+- [x] 1. 编写提案、规格与设计
+- [x] 2. 实现 `evals/skills/` 目录、样例集与评估器
+- [x] 3. 回归测试 `tests/test_skill_selection_eval.py`
+- [x] 4. 同步 `evals/skills/README.md`、`docs/roadmap.md` 9.2，提交推送
