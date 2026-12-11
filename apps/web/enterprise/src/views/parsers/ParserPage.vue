@@ -270,7 +270,6 @@ onBeforeUnmount(invalidate)
           <h2>{{ t('settings.parser.title') }}</h2>
           <p class="section-description">{{ t('adminParsers.description') }}</p>
         </div>
-        <t-button variant="outline" :disabled="busy" :loading="loading" @click="load">{{ t('connectionUi.refresh') }}</t-button>
       </div>
     </div>
 
