@@ -195,7 +195,9 @@ core 的 KBStorageSettings/KBVectorStoreSettings 继续通过真实目录适配�
 
 ## 企业解析配置
 
-Admin ParserPage 通过 core enterprise-parsers 客户端读取规范管理路径的目录及脱敏配置，owner/admin 角色与服务端写入授权一致。PUT 是全量替换：合并服务端快照，保留兼容字段，已保存密钥使用六星占位保留或明确删除，布尔值以三态处理。DocReader、mineru_tier 和自托管 mineru_enable_ocr 等未被当前执行器消费的字段只保留，不开放编辑。
+Admin ParserPage 通过 core enterprise-parsers 客户端读取规范管理路径的目录及脱敏配置，owner/admin 角色与服务端写入授权一致。页面沿用 WeKnora 的固定顺序引擎卡片、可用状态 tooltip、SettingDrawer、文档入口、文件类型 chips 和分引擎表单。管理端目录读取使用 `check=true` 实际探测外部引擎；抽屉内的连接测试调用 `POST parser-engines/check`，使用当前草稿并复用已保存密钥，不持久化结果。内置解析显示为 API/worker 进程内执行，不伪造 DocReader 或 gRPC 连接。
+
+PUT 仍是全量替换：合并服务端快照，保留兼容字段，已保存密钥使用六星占位保留或明确删除，布尔值以三态处理。`mineru_tier`、自托管 `mineru_enable_ocr` 等服务端已接受的字段按 WeKnora 表单保留或提交。外部探测对齐 WeKnora：MinerU 先查 `/v1/health` 再回退 `/docs` 并验证 V1 API Key，MinerU Cloud 用空批次检查 401/403，PaddleOCR-VL 用 `GET /layout-parsing` 判断 5xx，PaddleOCR-VL Cloud 只验证 Token 是否存在。
 
 保存确认与请求绑定身份代次；切换企业、账号、角色、权限上下文或卸载清空草稿，迟到响应失效。一次性新密钥提交时从表单清除，回执必须脱敏，保存结果与后续目录刷新分别反馈。MIGRATED_ENTERPRISE_SECTIONS 将 parser 旧入口映射到独立 Admin `/parsers`，不自动跳转。
 

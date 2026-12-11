@@ -39,6 +39,7 @@ PADDLE_CLOUD_BASE = 'https://paddleocr.aistudio-app.com/api/v2/ocr/jobs'
 POLL_INTERVAL = 3.0
 CLOUD_TIMEOUT = 600.0
 SELF_HOSTED_TIMEOUT = 600.0
+PROBE_TIMEOUT = 8.0
 MAX_ZIP_BYTES = 128 * 1024 * 1024
 
 _LOCAL_IMAGE = re.compile(r'!\[[^\]]*\]\((?!https?:|data:)[^)]*\)')
@@ -244,6 +245,96 @@ async def paddleocr_vl_cloud(client_for: ClientFor, config: Mapping[str, Any], f
         raise EngineError('PaddleOCR-VL cloud job timed out')
     except httpx.HTTPError as exc:
         raise EngineError(f'PaddleOCR-VL cloud request failed: {type(exc).__name__}') from exc
+
+
+# ---------------------------------------------------------------- availability probes
+
+async def _probe_mineru(client_for: ClientFor, config: Mapping[str, Any]) -> tuple[bool, str]:
+    """MinerU 4.0 先探测 ``/v1/health``；旧版服务回退到 ``/docs``（对齐 WeKnora ``PingMinerU``）。"""
+    endpoint = _text(config, 'mineru_endpoint').rstrip('/')
+    if not endpoint:
+        return False, '未配置 MinerU 端点'
+    try:
+        health = await _request(client_for, 'GET', f'{endpoint}/v1/health', timeout=PROBE_TIMEOUT)
+        if health.status_code == 200:
+            try:
+                ready = (health.json() or {}).get('status') == 'ok'
+            except ValueError:
+                ready = False
+            if not ready:
+                return False, 'MinerU /v1/health 响应异常'
+            key = _text(config, 'mineru_server_api_key')
+            headers = {'Authorization': f'Bearer {key}'} if key else {}
+            auth = await _request(client_for, 'GET', f'{endpoint}/v1/parse/jobs', params={'limit': 1},
+                                  headers=headers, timeout=PROBE_TIMEOUT)
+            if auth.status_code == 401:
+                return False, ('MinerU 服务已启用鉴权，请配置 API Key' if not key else 'MinerU API Key 无效')
+            return True, ''
+        if health.status_code not in (404, 405):
+            return False, f'MinerU 服务返回状态 {health.status_code}'
+        docs = await _request(client_for, 'GET', f'{endpoint}/docs', timeout=PROBE_TIMEOUT)
+        if docs.status_code >= 400:
+            return False, f'MinerU 服务返回状态 {docs.status_code}'
+        return True, ''
+    except (httpx.HTTPError, ValueError) as exc:
+        return False, f'MinerU 服务不可达: {type(exc).__name__}'
+
+
+async def _probe_mineru_cloud(client_for: ClientFor, config: Mapping[str, Any]) -> tuple[bool, str]:
+    """用空文件批次请求验证密钥；401/403 表示密钥无效，其余 HTTP 响应说明服务可达。"""
+    key = _text(config, 'mineru_api_key')
+    if not key:
+        return False, '未配置 MinerU Cloud API Key'
+    try:
+        response = await _request(client_for, 'POST', f'{MINERU_CLOUD_BASE}/file-urls/batch',
+                                  json={'files': [], 'model_version': 'pipeline'},
+                                  headers={'Authorization': f'Bearer {key}', 'Content-Type': 'application/json'},
+                                  timeout=PROBE_TIMEOUT)
+        if response.status_code in (401, 403):
+            return False, 'MinerU Cloud API Key 无效'
+        return True, ''
+    except (httpx.HTTPError, ValueError) as exc:
+        return False, f'MinerU Cloud 不可达: {type(exc).__name__}'
+
+
+async def _probe_paddleocr_vl(client_for: ClientFor, config: Mapping[str, Any]) -> tuple[bool, str]:
+    """服务只暴露 POST；GET 返回 404/405 也说明服务已路由，5xx 才视为不可用。"""
+    endpoint = _text(config, 'paddleocr_vl_endpoint').rstrip('/')
+    if not endpoint:
+        return False, '未配置 PaddleOCR-VL 端点'
+    try:
+        response = await _request(client_for, 'GET', f'{endpoint}/layout-parsing', timeout=PROBE_TIMEOUT)
+        if response.status_code >= 500:
+            return False, f'PaddleOCR-VL 服务返回状态 {response.status_code}'
+        return True, ''
+    except (httpx.HTTPError, ValueError) as exc:
+        return False, f'PaddleOCR-VL 服务不可达: {type(exc).__name__}'
+
+
+async def _probe_paddleocr_vl_cloud(_client_for: ClientFor, config: Mapping[str, Any]) -> tuple[bool, str]:
+    """云 API 没有轻量健康检查，只验证 Token 是否存在（对齐 WeKnora）。"""
+    return (True, '') if _text(config, 'paddleocr_vl_cloud_token') else (False, '未配置 PaddleOCR-VL Cloud Token')
+
+
+_PROBES: dict[str, Callable[[ClientFor, Mapping[str, Any]], Awaitable[tuple[bool, str]]]] = {
+    'mineru': _probe_mineru,
+    'mineru_cloud': _probe_mineru_cloud,
+    'paddleocr_vl': _probe_paddleocr_vl,
+    'paddleocr_vl_cloud': _probe_paddleocr_vl_cloud,
+}
+
+
+async def probe(name: str, client_for: ClientFor, config: Mapping[str, Any]) -> tuple[bool, str]:
+    """探测一个引擎是否可用。返回 ``(available, reason)``，reason 不包含秘密。"""
+    if name in ('builtin', 'simple', 'anydoc'):
+        return True, ''
+    checker = _PROBES.get(name)
+    if checker is None:
+        return False, '待实现'
+    try:
+        return await checker(client_for, config)
+    except Exception as exc:  # noqa: BLE001 - probe failures become a stable user-facing reason
+        return False, f'{name} 探测失败: {type(exc).__name__}'
 
 
 # ---------------------------------------------------------------- registry

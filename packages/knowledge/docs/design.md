@@ -19,6 +19,17 @@
 4. 引用：工具返回的块按首次出现编号，证据登记存入 Run 进度；重复正文只输出编号；Run 完成时解析最终回答的
    `[ID:n]`。
 
+## 解析引擎配置与探测
+
+`nexus_knowledge.ingest.engines` 注册外部引擎的实际调用与可用性探测，`nexus_platform.knowledge.parsers` 负责空间配置、
+权限、脱敏和目录合并。`engine_list()` 只根据必填配置判断“是否已填写”；`checked_engine_list()` 在此之上按需调用
+`probe()`，由受控 HTTP 客户端访问外部服务。管理端草稿测试走 `check_config()`：校验 owner/admin 与未知字段，
+用已保存密钥填充六星占位，合并草稿后探测，但不写入数据库。
+
+探测语义对齐 WeKnora：MinerU 优先 `GET /v1/health` 并检查 `status=ok`，V1 服务再用 `/v1/parse/jobs` 验证鉴权，
+旧版服务回退 `/docs`；MinerU Cloud 以空文件批次请求区分无效密钥与可达性；PaddleOCR-VL 以 `GET /layout-parsing`
+的 5xx 判断不可用；PaddleOCR-VL Cloud 仅验证 Token 是否存在。内置、纯文本和 AnyDoc 直接返回进程内可用。
+
 ## 图库契约
 
 `nexus_knowledge.images` 是图库的唯一声明来源：

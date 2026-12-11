@@ -221,7 +221,9 @@
 
 ## 企业解析引擎
 
-`/parsers` 面向当前企业的 owner/admin，使用已有管理端解析引擎目录及配置 GET/PUT 接口。支持 MinerU、MinerU Cloud、PaddleOCR-VL 和 PaddleOCR-VL Cloud 实际消费的配置；目录中的计划引擎只展示状态。配置完整不等于连接验证成功，当前没有连通测试接口。
+`/parsers` 面向当前企业的 owner/admin，按 WeKnora `ParserEngineSettings.vue` 重构为固定顺序的引擎卡片与配置抽屉。目录返回内置解析的进程内连接元数据，并在管理端请求时实际探测 MinerU、MinerU Cloud、PaddleOCR-VL 和 PaddleOCR-VL Cloud；计划引擎只展示不可用原因。
+
+抽屉展示本地化名称、说明、官方文档、支持文件类型和分引擎表单。左下角“测试连接”使用当前草稿调用 `POST /admin/knowledge/parser-engines/check`，不会保存配置；已保存密钥以六星占位复用。内置、纯文本和 AnyDoc 在进程内运行，不伪造外部 DocReader 连接。
 
 密钥只写：留空保留、明确勾选清除、输入新值轮换。保存前确认，失败清空新密钥并保留普通草稿；保存成功与目录刷新失败分别反馈。布尔字段可回退服务默认值。账号、企业、角色或权限上下文变化后清空状态并作废旧确认和响应。
 

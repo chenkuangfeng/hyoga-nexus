@@ -43,6 +43,7 @@ from nexus_platform.knowledge import (access, chunks as chunk_service, faq as fa
 from nexus_platform.persistence.models import (AuditRecord, KnowledgeBaseRecord, KnowledgeDocumentRecord,
                                                KnowledgeDocumentVersionRecord, KnowledgeChunkRecord, TenantRecord)
 from nexus_platform.shared_spaces import kb_shares
+from nexus_platform.tenants.service import ADMIN_ROLES
 
 router = APIRouter(prefix='/api/v1/tenants/{tenant_id}/knowledge', tags=['Knowledge'])
 # WeKnora mounts the image registry at the API root: neither a schema nor a
@@ -1679,6 +1680,11 @@ async def search_faq(tenant_id: UUID, kb_id: UUID, body: FaqSearchInput, request
 
 # ---------------------------------------------------------------- chunking and parser engines (K4)
 
+def _parser_probe_client(url: str) -> httpx.AsyncClient:
+    """Controlled client for parser availability probes (address checks, no redirects)."""
+    from nexus_runtimes.native.models.network import provider_client
+    return provider_client(url, timeout=12)
+
 class ChunkingPreviewInput(BaseModel):
     text: str = Field(min_length=1, max_length=64 * 1024)
     chunking_config: dict[str, Any] = Field(default_factory=dict)
@@ -1701,14 +1707,32 @@ def preview_chunking(tenant_id: UUID, body: ChunkingPreviewInput, principal: Pri
 
 
 @router.get('/parser-engines')
-def list_parser_engines(tenant_id: UUID, principal: Principal = Depends(get_principal),
-                        db: Session = Depends(get_database_session)) -> dict[str, Any]:
-    """Parser engines with file types and state (configured / planned); settings are those of this space."""
+async def list_parser_engines(tenant_id: UUID, check: bool = Query(False), principal: Principal = Depends(get_principal),
+                              db: Session = Depends(get_database_session)) -> dict[str, Any]:
+    """Parser engines with file types and state; ``check=true`` probes external engines (owner/admin)."""
     from nexus_knowledge.ingest.parse import SUPPORTED_SUFFIXES
     from nexus_platform.knowledge import media, parsers
     user = _user(db, principal, tenant_id)
     builtin_types = sorted(s.lstrip('.') for s in SUPPORTED_SUFFIXES | media.media_suffixes())
-    return {'data': parsers.engine_list(parsers.load_config(db, tenant_id), builtin_types), 'connected': True}
+    config = parsers.load_config(db, tenant_id)
+    if check:
+        require_membership(db, tenant_id, user.id, roles=ADMIN_ROLES)
+        data = await parsers.checked_engine_list(config, builtin_types, _parser_probe_client)
+    else:
+        data = parsers.engine_list(config, builtin_types)
+    return {'data': data, 'docreader_addr': 'in-process', 'docreader_transport': 'process', 'connected': True}
+
+
+@router.post('/parser-engines/check')
+async def check_parser_engines(tenant_id: UUID, body: dict[str, Any], principal: Principal = Depends(get_principal),
+                               db: Session = Depends(get_database_session)) -> dict[str, Any]:
+    """Probe a draft parser configuration without saving it (WeKnora ``parser-engines/check``)."""
+    from nexus_knowledge.ingest.parse import SUPPORTED_SUFFIXES
+    from nexus_platform.knowledge import media, parsers
+    user = _user(db, principal, tenant_id)
+    builtin_types = sorted(s.lstrip('.') for s in SUPPORTED_SUFFIXES | media.media_suffixes())
+    data = await parsers.check_config(db, tenant_id, user.id, body, _parser_probe_client, builtin_types)
+    return {'data': data, 'docreader_addr': 'in-process', 'docreader_transport': 'process', 'connected': True}
 
 
 @router.get('/parser-engine-config')

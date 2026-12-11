@@ -117,6 +117,44 @@ def test_paddleocr_self_hosted_and_cloud():
                                           poll_interval=0.0)) == '云端文字\n\n云端文字'
 
 
+def test_parser_engine_probes_follow_weknora():
+    def mineru_v1(request):
+        if request.url.path == '/v1/health':
+            return httpx.Response(200, json={'status': 'ok'})
+        assert request.url.path == '/v1/parse/jobs'
+        assert request.headers['authorization'] == 'Bearer key'
+        return httpx.Response(200, json={'jobs': []})
+
+    assert run(engines.probe('mineru', factory_for(mineru_v1),
+                             {'mineru_endpoint': 'http://mineru.test', 'mineru_server_api_key': 'key'})) == (True, '')
+
+    def mineru_legacy(request):
+        return httpx.Response(404) if request.url.path == '/v1/health' else httpx.Response(200)
+
+    assert run(engines.probe('mineru', factory_for(mineru_legacy),
+                             {'mineru_endpoint': 'http://mineru.test'})) == (True, '')
+
+    def cloud(request):
+        assert request.url.path == '/api/v4/file-urls/batch'
+        return httpx.Response(401)
+
+    assert run(engines.probe('mineru_cloud', factory_for(cloud),
+                             {'mineru_api_key': 'bad'})) == (False, 'MinerU Cloud API Key 无效')
+
+    def paddle(request):
+        assert request.url.path == '/layout-parsing'
+        return httpx.Response(503)
+
+    assert run(engines.probe('paddleocr_vl', factory_for(paddle),
+                             {'paddleocr_vl_endpoint': 'http://paddle.test'})) == (False, 'PaddleOCR-VL 服务返回状态 503')
+    assert run(engines.probe('paddleocr_vl', factory_for(lambda r: httpx.Response(404)),
+                             {'paddleocr_vl_endpoint': 'http://paddle.test'})) == (True, '')
+    assert run(engines.probe('paddleocr_vl_cloud', factory_for(lambda r: httpx.Response(200)), {})) == (
+        False, '未配置 PaddleOCR-VL Cloud Token')
+    assert run(engines.probe('paddleocr_vl_cloud', factory_for(lambda r: httpx.Response(200)),
+                             {'paddleocr_vl_cloud_token': 'token'})) == (True, '')
+
+
 def test_unconfigured_or_unknown_engines_fail_clearly():
     with pytest.raises(engines.EngineError, match='not configured'):
         run(engines.parse_with('mineru', factory_for(lambda r: httpx.Response(200)), {}, 'a.pdf', b'x'))
@@ -159,7 +197,7 @@ def test_a_base_with_a_rule_parses_through_the_engine(env, monkeypatch):
         parsers.set_http_client_factory(None)
 
 
-def test_parser_config_api_is_admin_only_and_lists_engines(env):
+def test_parser_config_api_is_admin_only_and_lists_engines(env, monkeypatch):
     factory, tenant_id, _, owner, member, _ = env
     from cryptography.fernet import Fernet
     from pathlib import Path
@@ -187,7 +225,30 @@ def test_parser_config_api_is_admin_only_and_lists_engines(env):
                                                                      'mineru_api_key': '******'}).json()['data']
             assert kept['mineru_endpoint'] == 'http://m2.test'
             assert client.put(f'{base}/parser-engine-config', json={'bogus': 1}).status_code == 422
+
+            seen = {}
+
+            async def fake_probe(name, client_for, config):
+                seen[name] = dict(config)
+                return True, ''
+
+            monkeypatch.setattr(engines, 'probe', fake_probe)
+            checked = client.post(f'{base}/parser-engines/check', json={
+                'mineru_endpoint': 'http://draft.test', 'mineru_api_key': '******',
+                'mineru_enable_table': False})
+            assert checked.status_code == 200, checked.text
+            assert seen['mineru'] == {'mineru_endpoint': 'http://draft.test', 'mineru_api_key': 'abc',
+                                      'mineru_enable_table': False}
+            assert {e['Name']: e for e in checked.json()['data']}['mineru']['Available'] is True
+            assert checked.json()['docreader_addr'] == 'in-process'
+            assert checked.json()['docreader_transport'] == 'process'
+            stored = client.get(f'{base}/parser-engine-config').json()['data']
+            assert stored['mineru_endpoint'] == 'http://m2.test' and stored['mineru_api_key'] == '******'
+            assert client.get(f'{base}/parser-engines?check=true').status_code == 200
+            assert client.post(f'{base}/parser-engines/check', json={'bogus': 1}).status_code == 422
             who[0] = type(OWNER)('kb-member', 'test')
             assert client.put(f'{base}/parser-engine-config', json={}).status_code == 403
+            assert client.post(f'{base}/parser-engines/check', json={'mineru_endpoint': 'http://x.test'}).status_code == 403
+            assert client.get(f'{base}/parser-engines?check=true').status_code == 403
     finally:
         app.dependency_overrides.clear()

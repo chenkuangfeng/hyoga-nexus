@@ -9,10 +9,19 @@ test('管理应用登录入口独立且可在手机宽度使用', async ({ page 
   await expectResponsive(page)
 })
 
-test('解析配置确认后保存，保留既有密钥与关闭状态', async ({ page, api }) => {
+test('解析配置按草稿测试连接，确认后保留既有密钥与关闭状态', async ({ page, api }) => {
   await api.signIn()
   let config: Record<string, unknown> = { mineru_api_key: '******', mineru_endpoint: 'https://mineru.example.test', mineru_enable_table: false }
-  const writes: Record<string, unknown>[] = []
+  const writes: Record<string, unknown>[] = [], checks: Record<string, unknown>[] = []
+  const catalog = {
+    data: [
+      { Name: 'builtin', Description: 'builtin', FileTypes: ['pdf'], Available: true, UnavailableReason: '' },
+      { Name: 'simple', Description: 'simple', FileTypes: ['txt'], Available: true, UnavailableReason: '' },
+      { Name: 'anydoc', Description: 'anydoc', FileTypes: ['doc'], Available: true, UnavailableReason: '' },
+      { Name: 'mineru', Description: 'MinerU', FileTypes: ['pdf'], Available: true, UnavailableReason: '' },
+    ],
+    docreader_addr: 'in-process', docreader_transport: 'process', connected: true,
+  }
   api.handle(request => {
     const path = new URL(request.url()).pathname
     if (['GET', 'PUT'].includes(request.method()) && path === '/api/v1/tenants/a/admin/knowledge/parser-engine-config') {
@@ -22,22 +31,32 @@ test('解析配置确认后保存，保留既有密钥与关闭状态', async ({
       }
       return { body: { data: config } }
     }
-    if (request.method() === 'GET' && path === '/api/v1/tenants/a/admin/knowledge/parser-engines') return { body: { data: [{ Name: 'mineru', Description: 'MinerU', FileTypes: ['pdf'], Available: true, UnavailableReason: '' }] } }
+    if (request.method() === 'GET' && path === '/api/v1/tenants/a/admin/knowledge/parser-engines') return { body: catalog }
+    if (request.method() === 'POST' && path === '/api/v1/tenants/a/admin/knowledge/parser-engines/check') {
+      checks.push(request.postDataJSON() as Record<string, unknown>)
+      return { body: catalog }
+    }
   })
   await page.goto('parsers')
   await expect(page.locator('.engine-card')).toHaveCount(4)
   await expect(page.locator('#enterprise-navigation').getByRole('link', { name: '解析引擎' })).toHaveClass(/\bactive\b/)
-  await page.locator('.engine-card').first().click()
+  await page.locator('.engine-card--mineru').click()
   await expect(page.locator('.setting-drawer')).toBeVisible()
-  await expect(page.locator('.parser-group')).toHaveCount(1)
+  await expect(page.locator('.setting-drawer__header-icon')).toHaveText('M')
+  await expect(page.locator('.file-type-chip')).toHaveText(['pdf'])
   for (const input of await page.locator('input[type="password"]').all()) await expect(input).toHaveValue('')
-  const endpoint = page.locator('.parser-group').first().locator('input').first()
+  const endpoint = page.locator('.setting-drawer .form-item input').first()
   await endpoint.fill('https://updated.example.test'); await endpoint.blur()
+  await page.locator('.setting-drawer__footer-left button').first().click()
+  await expect(page.locator('.footer-test-message.success')).toContainText('测试连接成功')
+  expect(checks).toHaveLength(1)
+  expect(checks[0]).toMatchObject({ mineru_api_key: '******', mineru_endpoint: 'https://updated.example.test', mineru_enable_table: false })
   await page.locator('.setting-drawer__footer-right button').last().click()
   await expect(page.locator('.t-dialog:visible').last()).toBeVisible(); expect(writes).toHaveLength(0)
   await page.locator('.t-dialog__footer button').last().click()
-  await expect(page.locator('.setting-drawer .t-alert--success')).toBeVisible()
-  expect(writes).toEqual([{ mineru_api_key: '******', mineru_endpoint: 'https://updated.example.test', mineru_enable_table: false }])
+  await expect(page.locator('.page-alert')).toContainText('解析配置已保存')
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({ mineru_api_key: '******', mineru_endpoint: 'https://updated.example.test', mineru_enable_table: false })
   await expectResponsive(page)
 })
 

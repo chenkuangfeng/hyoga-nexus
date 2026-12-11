@@ -92,6 +92,46 @@ def save_config(db: Session, tenant_id: UUID, user_id: UUID, submitted: Mapping[
     return _mask(sealed)
 
 
+async def checked_engine_list(config: Mapping[str, Any], builtin_types: list[str],
+                              client_for: Callable[[str], httpx.AsyncClient]) -> list[dict[str, Any]]:
+    """Catalog with real availability probes for engines whose required settings are present."""
+    items = engine_list(config, builtin_types)
+    for item in items:
+        if item['Name'] in engines.EXTERNAL and item['Available']:
+            available, reason = await engines.probe(item['Name'], client_for, config)
+            item['Available'], item['UnavailableReason'] = available, reason
+    return items
+
+
+async def check_config(db: Session, tenant_id: UUID, user_id: UUID, submitted: Mapping[str, Any],
+                       client_for: Callable[[str], httpx.AsyncClient], builtin_types: list[str]) -> list[dict[str, Any]]:
+    """Probe a draft configuration without saving it.
+
+    ``MASK`` reuses the stored secret for this probe; a blank value means the
+    caller cleared it. Other values follow the save contract: blank means
+    absent. The caller must be an owner/admin, and unknown keys are rejected
+    before any network request is made.
+    """
+    require_membership(db, tenant_id, user_id, roles=ADMIN_ROLES)
+    allowed = {key for engine in engines.EXTERNAL.values() for key in engine.required} | _OPTIONAL
+    unknown = sorted(set(submitted) - allowed)
+    if unknown:
+        raise ValueError(f'unknown parser setting: {", ".join(unknown)}')
+    row = db.get(ParserEngineConfigRecord, tenant_id)
+    stored = _reveal(tenant_id, row.config) if row else {}
+    config: dict[str, Any] = {}
+    for key, value in submitted.items():
+        if key in engines.SECRET_KEYS:
+            if value == stores.MASK:
+                if key in stored:
+                    config[key] = stored[key]
+            elif isinstance(value, str) and value.strip():
+                config[key] = value.strip()
+        elif value not in (None, ''):
+            config[key] = value
+    return await checked_engine_list(config, builtin_types, client_for)
+
+
 _OPTIONAL = frozenset({
     'mineru_server_api_key', 'mineru_model', 'mineru_vlm_server_url', 'mineru_enable_formula', 'mineru_enable_table',
     'mineru_parse_method', 'mineru_enable_ocr', 'mineru_language', 'mineru_cloud_model', 'mineru_cloud_enable_formula',

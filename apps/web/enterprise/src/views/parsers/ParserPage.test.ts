@@ -7,20 +7,34 @@ function setup(t: Parameters<typeof fixture>[0]) {
   const f = fixture(t), api = f.evaluate(readFileSync(new URL('../../../../core/src/api/enterprise-parsers.ts', import.meta.url), 'utf8'), { '../utils/request': {} })
   const auth = reactive({ effectiveTenantId: 'a', currentTenantRole: 'owner', user: { id: 'u' } }), context = reactive({ ready: true, revision: 0 })
   const dialogs: { onConfirm: () => Promise<void>; hide: () => void }[] = [], writes: { tenant: string; config: Record<string, unknown> }[] = []
+  const checks: Record<string, unknown>[] = []
   let pendingWrite = false, finishWrite: ((value: Record<string, unknown>) => void) | undefined
-  let failSave = false, failCatalog = false, finish: ((value: unknown) => void) | undefined
+  let failSave = false, failCatalog = false, failCheck = false, finish: ((value: unknown) => void) | undefined
+  const row = (name: string, available = false, reason = '') => ({ name, description: name, file_types: ['pdf'], available, reason })
+  const catalog = (rows = [row('builtin', true), row('mineru', false, '未配置：mineru_endpoint')]) => ({
+    engines: rows, docreader_addr: 'in-process', docreader_transport: 'process', connected: true,
+  })
   const mounted = f.component(new URL('./ParserPage.vue', import.meta.url), {
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key }) },
     'tdesign-vue-next': { DialogPlugin: { confirm: (options: object) => { const d = { ...options, hide() {} } as typeof dialogs[number]; dialogs.push(d); return d } } },
     '@nexus-web/core/stores/auth': { useAuthStore: () => auth }, '../../stores/context': { useEnterpriseContext: () => context },
     '@nexus-web/core/api/enterprise-parsers': { ...api,
       getEnterpriseParserConfig: async (tenant: string) => tenant === 'a' ? { mineru_api_key: '******', mineru_endpoint: 'old', mineru_enable_table: false } : new Promise(resolve => { finish = resolve }),
-      listEnterpriseParserEngines: async () => { if (failCatalog) throw Error('offline'); return [] },
+      getEnterpriseParserCatalog: async () => { if (failCatalog) throw Error('offline'); return catalog() },
+      checkEnterpriseParserDraft: async (_tenant: string, config: Record<string, unknown>) => {
+        checks.push({ ...config })
+        if (failCheck) throw { message: 'bad key' }
+        return catalog([row('builtin', true), row('mineru', true)])
+      },
       saveEnterpriseParserConfig: async (tenant: string, config: Record<string, unknown>) => { writes.push({ tenant, config: { ...config } }); if (failSave) throw Error('secret must not be displayed'); if (pendingWrite) return new Promise(resolve => { finishWrite = resolve }); return { ...config, mineru_api_key: '******' } },
     },
   })
-  return { ...mounted, auth, context, writes, dialogs, deferWrite: () => { pendingWrite = true }, finishWrite: (value: Record<string, unknown>) => finishWrite?.(value), failSave: () => { failSave = true }, failCatalog: () => { failCatalog = true }, finish: (v: unknown) => finish?.(v) }
+  return { ...mounted, auth, context, writes, checks, dialogs,
+    deferWrite: () => { pendingWrite = true }, finishWrite: (value: Record<string, unknown>) => finishWrite?.(value),
+    failSave: () => { failSave = true }, failCatalog: () => { failCatalog = true }, failCheck: () => { failCheck = true },
+    finish: (v: unknown) => finish?.(v), catalog }
 }
+
 test('密钥不回显，保存前确认，保留原密钥和 false 并接收脱敏回执', async t => {
   const s = setup(t); await flush(); assert.equal(s.vm.draft.mineru_api_key, '')
   s.vm.draft.mineru_endpoint = 'new'; s.vm.save(); assert.equal(s.writes.length, 0)
@@ -60,4 +74,16 @@ test('三态区分 false 和默认，提交时禁止重复写入，企业切换�
   const pending = s.dialogs[0].onConfirm(); s.vm.save(); assert.equal(s.dialogs.length, 1); assert.equal(s.vm.busy, true)
   s.auth.effectiveTenantId = 'b'; s.finishWrite({ mineru_endpoint: 'stale' }); await pending
   assert.equal(s.vm.snapshot, null); assert.equal(s.vm.success, '')
+})
+
+test('使用当前草稿探测连接，成功和失败分别更新状态且不写配置', async t => {
+  const s = setup(t); await flush()
+  s.vm.openEngine(s.catalog().engines[1]); s.vm.draft.mineru_endpoint = 'http://m.test'
+  await s.vm.testConnection()
+  assert.equal(s.checks[0].mineru_endpoint, 'http://m.test')
+  assert.equal(s.checks[0].mineru_api_key, '******')
+  assert.equal(s.vm.checkOk, true); assert.equal(s.vm.checkMessage, 'settings.parser.checkSuccess')
+  assert.equal(s.writes.length, 0)
+  s.failCheck(); await s.vm.testConnection()
+  assert.equal(s.vm.checkOk, false); assert.equal(s.vm.checkMessage, 'bad key')
 })
