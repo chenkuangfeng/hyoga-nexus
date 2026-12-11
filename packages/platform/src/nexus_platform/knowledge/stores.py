@@ -203,7 +203,7 @@ def _validate_config(label: str, config: dict[str, Any]) -> None:
 
 
 def _endpoint_key(config: dict[str, Any]) -> str:
-    """Comparable endpoint (host, port and path) without credentials or query strings."""
+    """Comparable endpoint (host, port and path/database) without credentials or query strings."""
     raw = ''
     for name in ('addr', 'url', 'dsn', 'host', 'endpoint'):
         value = config.get(name)
@@ -216,15 +216,25 @@ def _endpoint_key(config: dict[str, Any]) -> str:
         raw = '//' + raw
     try:
         parsed = urlsplit(raw)
-        port = parsed.port
+        parsed_port = parsed.port
     except ValueError:
         return ''
     host = (parsed.hostname or '').lower()
     if not host:
         return ''
+    port = parsed_port
     if port is None:
-        port = _DEFAULT_PORTS.get(parsed.scheme.lower(), 0)
-    return f'{host}:{port}{parsed.path.rstrip("/")}'
+        configured_port = config.get('port')
+        try:
+            port = int(configured_port) if configured_port not in (None, '') else _DEFAULT_PORTS.get(parsed.scheme.lower(), 0)
+        except (TypeError, ValueError):
+            return ''
+    path = parsed.path.rstrip('/')
+    if not path:
+        database = config.get('database')
+        if isinstance(database, str) and database.strip():
+            path = '/' + database.strip()
+    return f'{host}:{port}{path}'
 
 
 def _index_key(engine: str, index_config: dict[str, Any]) -> str:

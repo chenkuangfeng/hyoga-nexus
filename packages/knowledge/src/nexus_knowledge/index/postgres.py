@@ -11,12 +11,14 @@ Pre-Filter: both searches carry ``version_id = ANY(%s)`` in the statement. The `
 exist (``CREATE EXTENSION vector`` is an operator step, as in Octop ``pg_index.py``); otherwise ``ping`` and
 every call raise ``pgvector_missing`` with the fix.
 
-``connection_config``: ``{"dsn": "postgresql://user:pass@host:5432/db"}``.
+``connection_config``: ``{"host": "host", "port": 5432, "database": "db", "username": "user",
+"password": "pass"}``. Legacy ``{"dsn": "postgresql://user:pass@host:5432/db"}`` remains accepted.
 """
 from __future__ import annotations
 
 import re
 from typing import Any, Mapping, Sequence
+from urllib.parse import quote
 
 from ..retrieval.fuse import Candidate
 from .base import IndexRow, Scope, VectorIndex, VectorStoreError, register_engine
@@ -34,7 +36,27 @@ class PostgresVectorIndex(VectorIndex):
     def __init__(self, connection: Mapping[str, Any], index: Mapping[str, Any] | None = None) -> None:
         self.dsn = str(connection.get('dsn') or '').strip()
         if not self.dsn:
-            raise VectorStoreError('invalid_config', 'postgres vector store needs a dsn')
+            host = str(connection.get('host') or '').strip()
+            database = str(connection.get('database') or '').strip()
+            if not host or not database:
+                raise VectorStoreError('invalid_config', 'postgres vector store needs host and database')
+            try:
+                port = int(connection.get('port') or 5432)
+            except (TypeError, ValueError):
+                raise VectorStoreError('invalid_config', 'invalid postgres port') from None
+            if not 1 <= port <= 65535:
+                raise VectorStoreError('invalid_config', 'invalid postgres port')
+            username = str(connection.get('username') or '').strip()
+            password = str(connection.get('password') or '')
+            auth = ''
+            if username:
+                auth = quote(username, safe='')
+                if password:
+                    auth += ':' + quote(password, safe='')
+                auth += '@'
+            if ':' in host and not host.startswith('['):
+                host = f'[{host}]'
+            self.dsn = f'postgresql://{auth}{host}:{port}/{quote(database, safe="")}'
         self.schema = str((index or {}).get('schema') or 'public')
         if not _NAME.match(self.schema):
             raise VectorStoreError('invalid_config', 'invalid schema name')

@@ -40,7 +40,6 @@ const editor = ref(false), editing = ref<EnterpriseVectorStore | null>(null), na
 const showAdvanced = ref(false), testing = ref(false), lastTestOk = ref<boolean | null>(null)
 const selectedType = computed(() => types.value.find(row => row.type === engine.value))
 const availableTypes = computed(() => types.value.filter(row => row.status === 'available'))
-const plannedTypes = computed(() => types.value.filter(row => row.status === 'planned'))
 const envRows = computed(() => rows.value.filter(row => row.builtin))
 const userRows = computed(() => rows.value.filter(row => !row.builtin))
 const orderedRows = computed(() => [...envRows.value, ...userRows.value])
@@ -109,10 +108,14 @@ function storeEndpoint(row: EnterpriseVectorStore): string {
   try {
     const parsed = new URL(raw.includes('://') ? raw : `http://${raw}`)
     if (!parsed.hostname) return ''
-    return parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname
+    const configured = config.port
+    const port = parsed.port || (typeof configured === 'number' && Number.isFinite(configured) ? String(configured) : typeof configured === 'string' && configured.trim() ? configured.trim() : '')
+    return port ? `${parsed.hostname}:${port}` : parsed.hostname
   } catch { return '' }
 }
 
+const SENSITIVE_KEY = /(password|secret|token|api_?key|dsn)/i
+function readonlyValue(key: string, value: unknown) { return SENSITIVE_KEY.test(key) ? '********' : asText(value) }
 function hasValue(value: unknown) {
   return value !== undefined && value !== null && value !== '' && !(typeof value === 'string' && !value.trim())
 }
@@ -173,11 +176,16 @@ const readonlyConnectionRows = computed<ReadonlyRow[]>(() => {
   if (!editing.value) return []
   const type = selectedType.value
   if (!type) {
-    return Object.entries(connection.value).filter(([, value]) => hasValue(value)).map(([key, value]) => ({ label: key, value: asText(value) }))
+    return Object.entries(connection.value).filter(([, value]) => hasValue(value)).map(([key, value]) => ({ label: key, value: readonlyValue(key, value) }))
   }
-  return type.connection_fields
+  const known = new Set(type.connection_fields.map(field => field.name))
+  const rows = type.connection_fields
     .filter(field => field.sensitive || Boolean(connection.value[field.name]))
     .map(field => ({ label: fieldLabel(field), value: field.sensitive ? '********' : asText(connection.value[field.name]) }))
+  const legacy = Object.entries(connection.value)
+    .filter(([key, value]) => !known.has(key) && hasValue(value))
+    .map(([key, value]) => ({ label: key, value: readonlyValue(key, value) }))
+  return [...rows, ...legacy]
 })
 const readonlyIndexRows = computed<ReadonlyRow[]>(() => {
   if (!editing.value) return []
@@ -275,12 +283,11 @@ function remove(row: EnterpriseVectorStore) {
 <template>
   <section class="vector-page vectorstore-settings">
     <header class="section-header">
-      <div><h2>{{ t('adminVector.title') }}</h2><p>{{ t('adminVector.description') }}</p></div>
+      <div><h2>{{ t('adminVector.title') }}</h2></div>
       <div class="actions"><t-button variant="outline" :loading="loading" :disabled="busy" @click="load">{{ t('connectionUi.refresh') }}</t-button></div>
     </header>
     <t-alert v-if="!canManage" theme="info" :message="t('adminConsole.denied')" />
     <template v-else>
-      <t-alert theme="info" :message="t('adminVector.scopeHint')" />
       <t-alert v-if="error" theme="error" :message="error" />
       <div v-if="loading && !ready" class="loading-container"><t-loading size="small" /></div>
       <div v-else-if="ready" class="settings-group">
@@ -328,11 +335,6 @@ function remove(row: EnterpriseVectorStore) {
           </button>
         </div>
       </div>
-      <section v-if="ready && plannedTypes.length" class="planned">
-        <h3>{{ t('adminVector.planned') }}</h3>
-        <p>{{ plannedTypes.map(row => row.display_name).join('、') }}</p>
-      </section>
-
       <SettingDrawer
         v-model:visible="editor"
         :title="editing ? t('adminVector.edit') : t('adminVector.add')"
@@ -360,14 +362,9 @@ function remove(row: EnterpriseVectorStore) {
         </template>
 
         <t-alert v-if="error" theme="error" :message="error" />
-        <p v-if="selectedType && !selectedType.verified" class="form-desc form-desc--warn">{{ t('adminVector.unverified') }}</p>
 
         <section v-if="editing" class="setting-drawer__section">
           <h4 class="setting-drawer__section-title">{{ t('adminVector.basicSection') }}</h4>
-          <div class="inline-alert inline-alert--info">
-            <t-icon name="info-circle-filled" class="inline-alert__icon" />
-            <span class="inline-alert__text">{{ t('adminVector.immutableNotice') }}</span>
-          </div>
           <div class="form-item">
             <label class="form-label required">{{ t('adminVector.name') }}</label>
             <t-input v-model="name" :maxlength="160" :disabled="busy" />
@@ -417,7 +414,6 @@ function remove(row: EnterpriseVectorStore) {
               <t-input-number v-else-if="field.type === 'number'" :value="asNumber(connection[field.name])" :min="field.min" :disabled="busy" @change="setNumber(connection, field, $event)" />
               <t-input v-else :value="asText(connection[field.name])" :placeholder="field.default !== undefined ? String(field.default) : ''" :disabled="busy" @update:model-value="setText(connection, field, $event)" />
             </div>
-            <p v-if="!selectedType.connection_fields.length" class="form-desc">{{ t('adminVector.noFields') }}</p>
           </section>
 
           <section v-if="selectedType?.index_fields?.length" class="setting-drawer__section">
@@ -447,8 +443,6 @@ function remove(row: EnterpriseVectorStore) {
 @import './VectorStoresPage.reference.less';
 .vector-page { min-width: 0; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.planned { margin-top: 24px; }
-.planned p { color: var(--td-text-color-secondary); }
 </style>
 
 <style lang="less">

@@ -12,9 +12,9 @@ Pre-Filter: both searches pass ``filter: version_id in [...]`` to ``/v2/vectordb
 validated as UUID-like strings before they enter the expression. Vectors are required
 (``requires_vectors``).
 
-``connection_config``: ``{"url": "http://host:19530", "token": "user:password or API key",
-"database": "default", "verify_tls": true}``; ``index_config``: ``{"collection_prefix": "nexus_",
-"shards_num": 1}``.
+``connection_config``: ``{"url": "http://host:19530", "database": "default", "username": "root",
+"password": "pass", "verify_tls": true}``. Legacy ``{"token": "user:password or API key"}`` remains
+accepted; ``index_config``: ``{"collection_prefix": "nexus_", "shards_num": 1}``.
 """
 from __future__ import annotations
 
@@ -43,8 +43,14 @@ class MilvusVectorIndex(VectorIndex):
     def __init__(self, connection: Mapping[str, Any], index: Mapping[str, Any] | None = None) -> None:
         index = index or {}
         headers = {'Content-Type': 'application/json'}
-        if connection.get('token'):
-            headers['Authorization'] = f'Bearer {connection["token"]}'
+        token = str(connection.get('token') or '').strip()
+        if not token:
+            username = str(connection.get('username') or '').strip()
+            password = str(connection.get('password') or '')
+            if username:
+                token = f'{username}:{password}' if password else username
+        if token:
+            headers['Authorization'] = f'Bearer {token}'
         self.client = RestClient(str(connection.get('url') or ''), headers,
                                  verify_tls=bool(connection.get('verify_tls', True)))
         self.database = str(connection.get('database') or 'default')

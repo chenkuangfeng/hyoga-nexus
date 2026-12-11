@@ -23,16 +23,19 @@ def _field(name: str, kind: str = 'string', *, required: bool = False, sensitive
 CONNECTION_FIELDS: dict[str, list[dict[str, Any]]] = {
     'sqlite': [_field('path', required=True, description='SQLite 文件路径（相对部署目录）',
                       default='data/knowledge/vectors-custom.db')],
-    'postgres': [_field('dsn', required=True, sensitive=True,
-                        description='postgresql://user:password@host:5432/db（需已执行 CREATE EXTENSION vector）')],
+    'postgres': [_field('host', required=True, description='数据库主机'),
+                 _field('port', 'number', required=True, default=5432, minimum=1, description='数据库端口'),
+                 _field('database', required=True, description='数据库名'),
+                 _field('username', required=True, description='用户名'),
+                 _field('password', required=True, sensitive=True, description='密码')],
     'qdrant': [_field('url', required=True, description='http://host:6333'),
                _field('api_key', sensitive=True), _field('verify_tls', 'boolean', default=True)],
     'elasticsearch': [_field('url', required=True, description='https://host:9200（Elasticsearch 8.x）'),
                       _field('username'), _field('password', sensitive=True), _field('api_key', sensitive=True),
                       _field('verify_tls', 'boolean', default=True)],
     'milvus': [_field('url', required=True, description='http://host:19530（Milvus 2.5+）'),
-               _field('token', sensitive=True, description='user:password 或 API Key'),
-               _field('database', default='default'), _field('verify_tls', 'boolean', default=True)],
+               _field('database', default='default'), _field('username', default='root'),
+               _field('password', sensitive=True), _field('verify_tls', 'boolean', default=True)],
 }
 
 INDEX_FIELDS: dict[str, list[dict[str, Any]]] = {

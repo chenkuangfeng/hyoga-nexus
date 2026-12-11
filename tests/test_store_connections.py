@@ -22,6 +22,7 @@ def test_file_backed_stores_need_the_deployment_switch(deployment_config):
 @pytest.mark.parametrize('config', [
     {'url': 'http://127.0.0.1:6333'}, {'url': 'http://10.0.0.5'}, {'url': 'http://[::1]:9200'},
     {'dsn': 'postgresql://u:p@192.168.1.10:5432/db'}, {'url': 'http://169.254.169.254/latest'},
+    {'host': '192.168.1.10', 'port': 5432, 'database': 'db', 'username': 'u', 'password': 'p'},
 ])
 def test_private_addresses_are_refused_unless_allowlisted(deployment_config, config):
     deployment_config('')
@@ -33,6 +34,7 @@ def test_allowlisted_and_public_hosts_pass(deployment_config):
     deployment_config('[model_network]\nprivate_host_allowlist = ["qdrant.internal", "127.0.0.1"]\n')
     check_store('vector', 'qdrant', {'url': 'http://127.0.0.1:6333'})
     check_store('vector', 'qdrant', {'url': 'http://QDRANT.internal:6333'})
+    check_store('vector', 'postgres', {'host': '8.8.8.8', 'port': 5432, 'database': 'db', 'username': 'u'})
     check_store('graph', 'neo4j', {'url': 'https://8.8.8.8:7473'})
 
 

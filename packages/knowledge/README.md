@@ -9,7 +9,7 @@
 | --- | --- |
 | `capabilities.py` | 能力目录：WeKnora 知识库全部功能逐项标注已实现或待实现及阶段，`verified` 标注是否经过真实环境验证 |
 | `ingest/` | `parse`（文本、Markdown、CSV、JSON、文本型 PDF）、`chunk`（段内定长重叠，保留页码与标题路径） |
-| `index/` | `VectorIndex` 端口；引擎 `sqlite`（已测试）、`postgres`、`qdrant`、`elasticsearch`、`milvus`（已实现，未经真实环境验证）；`schemas` 为设置页表单字段 |
+| `index/` | `VectorIndex` 端口；引擎 `sqlite`（已测试）、`postgres`、`qdrant`、`elasticsearch`、`milvus`（已实现，未经真实环境验证）；`schemas` 为设置页表单字段，PostgreSQL/Milvus 的用户名与密码分别配置 |
 | `retrieval/fuse.py` | 关键词与向量的加权 RRF 融合 |
 | `evidence/` | 每个 Run 的 `[ID:n]` 证据登记与引用校验 |
 | `providers/blob.py` | 原文件存储后端（`local`） |

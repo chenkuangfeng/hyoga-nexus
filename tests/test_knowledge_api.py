@@ -298,7 +298,12 @@ def test_vector_store_types_list_every_engine(api):
     items = {item['type']: item for item in client.get(path + '/vector-store-types').json()['items']}
     assert {'sqlite', 'postgres', 'qdrant', 'elasticsearch', 'milvus', 'weaviate'} <= set(items)
     assert items['milvus']['status'] == 'available' and items['milvus']['verified'] is False
-    assert any(field['name'] == 'token' and field['sensitive'] for field in items['milvus']['connection_fields'])
+    milvus_fields = {field['name']: field for field in items['milvus']['connection_fields']}
+    assert {'username', 'password'} <= set(milvus_fields) and 'token' not in milvus_fields
+    assert milvus_fields['password']['sensitive'] is True
+    postgres_fields = {field['name']: field for field in items['postgres']['connection_fields']}
+    assert {'host', 'port', 'database', 'username', 'password'} <= set(postgres_fields) and 'dsn' not in postgres_fields
+    assert postgres_fields['password']['sensitive'] is True
     assert items['weaviate']['status'] == 'planned' and items['weaviate']['connection_fields'] == []
 
 

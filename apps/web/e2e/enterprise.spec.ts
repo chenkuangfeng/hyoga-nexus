@@ -113,6 +113,17 @@ test('存储与向量库使用原版卡片和抽屉，保留创建及键盘编�
   await api.signIn()
   const storage: Record<string, unknown>[] = []
   const vectors = [{ id: 'v1', name: 'Qdrant', engine: 'qdrant', builtin: false, connection_config: {}, index_config: {} }]
+  const vectorTypes = [
+    { type: 'postgres', display_name: 'PostgreSQL', status: 'available', stage: null, verified: false, connection_fields: [
+      { name: 'host', type: 'string', required: true, sensitive: false, description: '数据库主机' },
+      { name: 'port', type: 'number', required: true, sensitive: false, description: '数据库端口', default: 5432 },
+      { name: 'database', type: 'string', required: true, sensitive: false, description: '数据库名' },
+      { name: 'username', type: 'string', required: true, sensitive: false, description: '用户名' },
+      { name: 'password', type: 'string', required: true, sensitive: true, description: '密码' },
+    ], index_fields: [] },
+    { type: 'qdrant', display_name: 'Qdrant', status: 'available', stage: null, verified: false, connection_fields: [], index_fields: [] },
+    { type: 'milvus', display_name: 'Milvus', status: 'planned', stage: 'K2', verified: false, connection_fields: [], index_fields: [] },
+  ]
   const writes: Record<string, unknown>[] = []
   api.handle(request => {
     const path = new URL(request.url()).pathname
@@ -122,7 +133,7 @@ test('存储与向量库使用原版卡片和抽屉，保留创建及键盘编�
       }
       return { body: { items: storage } }
     }
-    if (path === '/api/v1/tenants/a/admin/knowledge/vector-store-types') return { body: { items: [{ type: 'qdrant', display_name: 'Qdrant', status: 'available', stage: null, verified: false, connection_fields: [], index_fields: [] }] } }
+    if (path === '/api/v1/tenants/a/admin/knowledge/vector-store-types') return { body: { items: vectorTypes } }
     if (path === '/api/v1/tenants/a/admin/knowledge/vector-stores') return { body: { items: vectors } }
     if (path === '/api/v1/tenants/a/admin/knowledge/vector-stores/v1' && request.method() === 'PUT') {
       const value = request.postDataJSON() as Record<string, unknown>; writes.push(value); return { body: { ...vectors[0], ...value } }
@@ -141,6 +152,8 @@ test('存储与向量库使用原版卡片和抽屉，保留创建及键盘编�
   await expect(page.locator('.backend-grid')).not.toContainText('/srv/documents')
   await expectResponsive(page)
   await page.goto('vector-stores')
+  await expect(page.locator('.vector-page')).not.toContainText('待实现的引擎')
+  await expect(page.locator('.vector-page')).not.toContainText('只可操作能力目录中已实现的引擎')
   const card = page.locator('.store-card--clickable')
   await expect(card).toContainText('Qdrant')
   await card.focus(); await page.keyboard.press('Enter')
@@ -149,6 +162,10 @@ test('存储与向量库使用原版卡片和抽屉，保留创建及键盘编�
   await drawer.locator('.setting-drawer__footer-right button').last().click()
   await expect(page.locator('.store-card__title')).toHaveText('Renamed Qdrant')
   expect(writes).toEqual([{ name: 'Renamed Qdrant' }])
+  await page.locator('.store-card--add').click()
+  await expect(drawer.locator('.form-label').filter({ hasText: '用户名' })).toBeVisible()
+  await expect(drawer.locator('.form-label').filter({ hasText: '密码' })).toBeVisible()
+  await expect(drawer.locator('input[type="password"]')).toHaveCount(1)
   await expectResponsive(page)
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
   await expectResponsive(page)

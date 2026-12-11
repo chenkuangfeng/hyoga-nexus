@@ -88,3 +88,6 @@ def check_store(kind: str, engine: str, config: Mapping[str, Any]) -> None:
         value = config.get(key)
         if isinstance(value, str) and value.strip():
             check_host(_host_of(value.strip()))
+    host = config.get('host')
+    if isinstance(host, str) and host.strip():
+        check_host(host.strip())
