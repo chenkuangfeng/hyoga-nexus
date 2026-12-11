@@ -176,7 +176,12 @@ def test_planned_features_and_limits_are_refused(api):
     client, path, identity, _ = api
     planned = client.post(path + '/vector-stores', json={'name': 'w', 'engine': 'pinecone'})
     assert planned.status_code == 422 and planned.json()['error']['code'] == 'capability_planned'
-    kb_id = client.post(path.replace('/knowledge', '/admin/knowledge') + '/bases', json={'visibility': 'tenant', 'name': 'x', 'indexing_strategy': {'vector': False}}).json()['id']
+    admin = path.replace('/knowledge', '/admin/knowledge')
+    denied = client.post(admin + '/bases', json={'visibility': 'tenant', 'name': '无索引',
+                                                  'indexing_strategy': {'vector': False, 'keyword': False}})
+    assert denied.status_code == 422 and denied.json()['error']['code'] == 'invalid_request'
+    kb_id = client.post(admin + '/bases', json={'visibility': 'tenant', 'name': 'x',
+                                                 'indexing_strategy': {'vector': False, 'keyword': True}}).json()['id']
     too_big = client.post(f'{path}/bases/{kb_id}/documents', files={'file': ('a.txt', b'x' * (1024 * 1024 + 1))})
     assert too_big.status_code == 422
     unsupported = client.post(f'{path}/bases/{kb_id}/documents', files={'file': ('a.exe', b'x')})

@@ -188,6 +188,24 @@ def test_write_access_and_capability_checks(env):
         service.update_base(db, tenant_id, member, mine, {'description': '说明'})
 
 
+def test_any_single_indexing_strategy_is_enough(env, monkeypatch):
+    """RAG, wiki and graph are independent strategies: any one of them satisfies the index constraint."""
+    factory, tenant_id, _, owner, _, _ = env
+    monkeypatch.setattr(service, '_authorize_chat_model', lambda *args: None)
+    with factory() as db, db.begin():
+        with pytest.raises(ValueError, match='at least one indexing strategy'):
+            service.create_base(db, tenant_id, owner, visibility='tenant', name='无索引',
+                                indexing={'vector': False, 'keyword': False})
+        wiki = service.create_base(db, tenant_id, owner, visibility='tenant', name='仅 Wiki',
+                                   indexing={'vector': False, 'keyword': False, 'wiki': True},
+                                   settings={'wiki_config': {'synthesis_model_id': str(uuid4())}})
+        graph = service.create_base(db, tenant_id, owner, visibility='tenant', name='仅图谱',
+                                    indexing={'vector': False, 'keyword': False, 'graph': True},
+                                    settings={'graph': {'mode': 'entity', 'model_id': str(uuid4())}})
+        assert wiki.indexing == {'vector': False, 'keyword': False, 'graph': False, 'wiki': True}
+        assert graph.indexing == {'vector': False, 'keyword': False, 'graph': True, 'wiki': False}
+
+
 def test_unparseable_document_fails_with_reason_and_can_retry(env):
     factory, tenant_id, _, owner, _, _ = env
     kb_id = create_kb(factory, tenant_id, owner)

@@ -16,7 +16,6 @@ import type { SpotlightGuideStep } from '../types/spotlightGuide'
 
 const props = defineProps<{
   when: boolean
-  isFaq: boolean
   needsEmbedding: boolean
 }>()
 
@@ -25,12 +24,6 @@ const active = ref(false)
 const guideSteps = computed<SpotlightGuideStep[]>(() => {
   const steps: SpotlightGuideStep[] = [
     {
-      key: 'type',
-      target: '[data-guide="kb-create-type"]',
-      placement: 'right',
-      before: () => focusKbEditorSection('basic'),
-    },
-    {
       key: 'name',
       target: '[data-guide="kb-create-name"]',
       placement: 'right',
@@ -38,14 +31,12 @@ const guideSteps = computed<SpotlightGuideStep[]>(() => {
     },
   ]
 
-  if (!props.isFaq) {
-    steps.push({
-      key: 'indexing',
-      target: '[data-guide="kb-create-indexing"]',
-      placement: 'right',
-      before: () => focusKbEditorSection('basic'),
-    })
-  }
+  steps.push({
+    key: 'indexing',
+    target: '[data-guide="kb-create-indexing"]',
+    placement: 'right',
+    before: () => focusKbEditorSection('basic'),
+  })
 
   steps.push(
     {
@@ -72,60 +63,50 @@ const guideSteps = computed<SpotlightGuideStep[]>(() => {
     })
   }
 
-  if (!props.isFaq) {
-    steps.push(
-      {
-        key: 'parser',
-        target: '[data-guide="kb-editor-nav-parser"]',
-        placement: 'right',
-        before: () => focusKbEditorSection('parser'),
-        optional: true,
-      },
-      {
-        key: 'chunking',
-        target: '[data-guide="kb-editor-nav-chunking"]',
-        placement: 'right',
-        before: () => focusKbEditorSection('chunking'),
-        optional: true,
-      },
-      {
-        key: 'storage',
-        target: '[data-guide="kb-editor-nav-storage"]',
-        placement: 'right',
-        before: () => focusKbEditorSection('storage'),
-        optional: true,
-      },
-      {
-        key: 'navMultimodal',
-        target: '[data-guide="kb-editor-nav-multimodal"]',
-        placement: 'right',
-        before: () => focusKbEditorSection('multimodal'),
-        optional: true,
-      },
-      {
-        key: 'multimodalToggle',
-        target: '[data-guide="kb-create-multimodal-toggle"]',
-        placement: 'right',
-        before: () => focusKbEditorSection('multimodal'),
-        optional: true,
-      },
-      {
-        key: 'multimodalVllm',
-        target: '[data-guide="kb-create-multimodal-vllm"]',
-        placement: 'right',
-        before: () => focusKbEditorSection('multimodal'),
-        optional: true,
-      },
-    )
-  } else {
-    steps.push({
-      key: 'faq',
-      target: '[data-guide="kb-editor-nav-faq"]',
+  steps.push(
+    {
+      key: 'parser',
+      target: '[data-guide="kb-editor-nav-parser"]',
       placement: 'right',
-      before: () => focusKbEditorSection('faq'),
+      before: () => focusKbEditorSection('parser'),
       optional: true,
-    })
-  }
+    },
+    {
+      key: 'chunking',
+      target: '[data-guide="kb-editor-nav-chunking"]',
+      placement: 'right',
+      before: () => focusKbEditorSection('chunking'),
+      optional: true,
+    },
+    {
+      key: 'storage',
+      target: '[data-guide="kb-editor-nav-storage"]',
+      placement: 'right',
+      before: () => focusKbEditorSection('storage'),
+      optional: true,
+    },
+    {
+      key: 'navMultimodal',
+      target: '[data-guide="kb-editor-nav-multimodal"]',
+      placement: 'right',
+      before: () => focusKbEditorSection('multimodal'),
+      optional: true,
+    },
+    {
+      key: 'multimodalToggle',
+      target: '[data-guide="kb-create-multimodal-toggle"]',
+      placement: 'right',
+      before: () => focusKbEditorSection('multimodal'),
+      optional: true,
+    },
+    {
+      key: 'multimodalVllm',
+      target: '[data-guide="kb-create-multimodal-vllm"]',
+      placement: 'right',
+      before: () => focusKbEditorSection('multimodal'),
+      optional: true,
+    },
+  )
 
   steps.push({
     key: 'submit',

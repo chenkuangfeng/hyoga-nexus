@@ -150,8 +150,8 @@ def _check_settings(db: Session, tenant_id: UUID, *, kb_type: str, indexing: dic
     for key, enabled in normalized.items():
         if enabled:
             capabilities.require_available('indexing', key)
-    if not (normalized['vector'] or normalized['keyword']):
-        raise ValueError('enable vector or keyword indexing')
+    if not any(normalized.values()):
+        raise ValueError('enable at least one indexing strategy (RAG, wiki or graph)')
     if kb_type == 'faq':
         if normalized['graph'] or normalized['wiki']:
             raise ValueError('FAQ knowledge bases index questions and answers only (no graph or wiki)')

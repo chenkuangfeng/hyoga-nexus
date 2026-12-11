@@ -66,7 +66,7 @@
 
     <!-- 知识库编辑器（创建/编辑统一组件） -->
     <KnowledgeBaseEditorModal :visible="uiStore.showKBEditorModal" :mode="uiStore.kbEditorMode"
-        :kb-id="uiStore.currentKBId || undefined" :initial-type="uiStore.kbEditorType"
+        :kb-id="uiStore.currentKBId || undefined"
         @update:visible="(val) => val ? null : uiStore.closeKBEditor()" @success="handleKBEditorSuccess" />
 </template>
 <script setup lang="ts">

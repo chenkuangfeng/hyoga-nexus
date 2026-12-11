@@ -87,3 +87,13 @@ test('使用当前草稿探测连接，成功和失败分别更新状态且不�
   s.failCheck(); await s.vm.testConnection()
   assert.equal(s.vm.checkOk, false); assert.equal(s.vm.checkMessage, 'bad key')
 })
+
+test('待实现引擎显示规划中，缺少配置或探测失败显示不可用', async t => {
+  const s = setup(t); await flush()
+  const planned = { name: 'simple', description: 'simple', file_types: ['txt'], available: false, reason: '待实现 · K4' }
+  const missing = { ...planned, name: 'mineru', reason: '未配置：mineru_endpoint' }
+  assert.equal(s.vm.plannedEngine(planned), true)
+  assert.equal(s.vm.unavailableLabel(planned), 'settings.parser.planned')
+  assert.equal(s.vm.plannedEngine(missing), false)
+  assert.equal(s.vm.unavailableLabel(missing), 'settings.parser.unavailable')
+})

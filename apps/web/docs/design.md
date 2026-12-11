@@ -161,6 +161,8 @@ Vue 3、TypeScript、TDesign、Pinia、vue-router（history 模式）、vue-i18n
 
 身份代次、查询代次与目标代次阻止旧确认和迟到结果污染当前企业；提交中锁定重复写入与目标切换，身份变化仍立即清理状态。完整知识库编辑器及其真实依赖位于 `core/src/components/knowledge-editor/`，通过宿主注入导航、作用域代理隔离异步请求。工作台保留个人创建与设置导航；管理端使用现有企业创建/更新接口，保存时合并原生 settings 快照和未知配置并单次 PATCH，存储/向量绑定只读。创建后读取失败可重试同一 ID。目录受众面板通过现有接口维护成员及部门范围，分别按 `members:manage`、`org:manage` 读取候选；不可读类别原样保留，智能体绑定冲突由服务端拒绝。管理员操作继续按资源权限控制。卡片/面板沿用后台设计，选择目标后将焦点移到管理员区，窄屏表格仅内部滚动。内容页面复用文档/FAQ/Wiki 原生接口，按类型显示 CRUD、上传下载和重新索引能力；版本冲突提示要求重载后重编辑，系统 Wiki 页面只读。管理外壳进入 600px 以下自动收起侧栏，保留手动展开和独立桌面偏好。知识库删除/共享治理仍未完成。
 
+知识库编辑器的类型与索引分层按“类型只决定数据形态，索引只决定召回结构”收敛。新建固定提交 `type: document`，编辑既有 FAQ/Wiki 时保留后端类型且不发送类型变更；FAQ 导航、索引方式与表单从编辑器移除，既有 FAQ 条目继续走内容页原生接口。RAG 勾选由 `vectorEnabled || keywordEnabled` 推导，切换时同时写入两个字段；Wiki 与图谱独立开关，至少保留一种。只有向量通道校验 Embedding 模型，`_check_settings` 的约束相应放宽为 `vector || keyword || wiki || graph`。图谱继续使用 `mode/store/model_id/entity_types/relation_types/instructions` 协议：`mode` 是构建算法（实体关系图谱、LightRAG、GraphRAG），`store` 是图存储（内置或已登记 Neo4j），不在两者之间做三选一。该分层参考 WeKnora `GraphSettings.vue`，并对照 RAGFlow `parser_config.graphrag` 的 `method`、`entity_types` 与 `use_graphrag`，以及其 Light/General/NER 提取方法和社区报告说明；Nexus 不新增 RAGFlow 的 NER 方法或社区参数契约，避免与现有后端流水线不一致。
+
 
 管理端 `/models` 使用 `core/src/api/enterprise-models.ts` 校验企业路径下的模型设置 DTO，并过滤个人 Provider。页面按 `models:manage` 控制访问；服务端继续负责不可变版本、默认值类型匹配、密钥加密与停用治理。身份/企业/权限变化会作废旧请求。
 
@@ -229,7 +231,7 @@ WeKnora e1f9a6166 `Toolbox.vue` 的技能与 MCP 注册职责拆分保留，MCP 
 
 | 管理页面 | 固定版本来源 | 必要适配 |
 | --- | --- | --- |
-| ParserPage | views/settings/ParserEngineSettings.vue | 保留实际服务端四组参数、密钥三态与全量配置确认；状态仅表示配置完整度，不能当作网络连通 |
+| ParserPage | views/settings/ParserEngineSettings.vue | 保留实际服务端四组参数、密钥三态与全量配置确认；状态区分可用、不可用与规划中，不可用只影响该引擎，卡片同行为等高网格 |
 | StoragePage | views/settings/StorageBackendSettings.vue | 保留卡片、新增卡片、更多操作与配置抽屉；提供方顺序与字段条件读取服务端目录，动态渲染基本、连接和高级字段，编辑只改名 |
 | VectorStoresPage | views/settings/VectorStoreSettings.vue | 保留提供方卡片、键盘打开、三点菜单、添加卡片与 SettingDrawer 三段布局；新建测试不要求名称并显示成功/失败图标，高级索引可折叠；编辑只改名，引擎/连接/索引只读回显。字段读取服务端能力目录，仅展示可用引擎，内置项只读 |
 

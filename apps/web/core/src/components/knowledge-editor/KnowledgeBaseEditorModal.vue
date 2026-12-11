@@ -31,28 +31,9 @@
               <label class="form-label">{{ $t('adminKnowledge.editorVisibility') }}</label>
               <t-select v-model="visibility" :options="[{value:'private',label:$t('adminKnowledge.visibility.private')},{value:'tenant',label:$t('adminKnowledge.visibility.tenant')},...(visibility === 'scoped' ? [{value:'scoped',label:$t('adminKnowledge.visibility.scoped'),disabled:true}] : [])]" />
             </div>
-            <div class="form-item">
-              <label class="form-label required">{{ $t('knowledgeEditor.basic.typeLabel') }}</label>
-              <t-radio-group
-                v-model="formData.type"
-                :disabled="editorMode === 'edit'"
-                data-guide="kb-create-type"
-              >
-                <t-radio-button value="document">{{ $t('knowledgeEditor.basic.typeDocument') }}</t-radio-button>
-                <!-- 待实现的类型可见但不可选（能力目录驱动，openspec 2026-11-06-knowledge-base K0） -->
-                <t-radio-button value="faq" :disabled="!capabilities.available('kb_type', 'faq')">
-                  {{ $t('knowledgeEditor.basic.typeFAQ') }}
-                  <CapabilityBadge group="kb_type" capability="faq" />
-                </t-radio-button>
-                <t-radio-button value="wiki" :disabled="!capabilities.available('kb_type', 'wiki')">
-                  Wiki
-                  <CapabilityBadge group="kb_type" capability="wiki" />
-                </t-radio-button>
-              </t-radio-group>
-              <p class="form-tip">{{ $t('knowledgeEditor.basic.typeDescription') }}</p>
-            </div>
+            <t-alert v-if="isFAQ" theme="info" :message="$t('knowledgeEditor.basic.legacyFaqNotice')" />
 
-            <!-- 索引策略 (紧跟类型选择) -->
+            <!-- 索引与检索策略：RAG、Wiki、图谱可组合，不是知识库类型。 -->
             <div v-if="!isFAQ" class="form-item">
               <label class="form-label required">{{ $t('knowledgeEditor.indexing.title') }}</label>
               <p class="form-tip">{{ $t('knowledgeEditor.indexing.description') }}</p>
@@ -60,37 +41,19 @@
                 data-guide="kb-create-indexing">
                 <div
                   class="indexing-check-item"
-                  :class="{ 'is-checked': formData.indexingStrategy.vectorEnabled, 'is-disabled': isIndexingLocked }"
+                  :class="{ 'is-checked': ragEnabled, 'is-disabled': isIndexingLocked }"
                   @click="toggleVectorIndexing"
                 >
                   <t-checkbox
-                    :checked="formData.indexingStrategy.vectorEnabled"
+                    :checked="ragEnabled"
                     :disabled="isIndexingLocked"
                     class="indexing-check-box"
                   >{{ $t('knowledgeEditor.indexing.searchTitle') }}</t-checkbox>
                   <p class="indexing-check-desc">{{ $t('knowledgeEditor.indexing.searchDesc') }}</p>
                 </div>
-                <!-- 知识图谱 / GraphRAG：K2 实现，现在可见但不可选 -->
                 <div
                   class="indexing-check-item"
-                  :class="{ 'is-checked': formData.indexingStrategy.graphEnabled, 'is-disabled': isIndexingLocked || !capabilities.available('indexing', 'graph') }"
-                  @click="toggleGraphIndexing"
-                >
-                  <t-checkbox
-                    :checked="formData.indexingStrategy.graphEnabled"
-                    :disabled="isIndexingLocked || !capabilities.available('indexing', 'graph')"
-                    class="indexing-check-box"
-                  >
-                    <span class="indexing-check-title">
-                      知识图谱（GraphRAG）
-                      <CapabilityBadge group="indexing" capability="graph" />
-                    </span>
-                  </t-checkbox>
-                  <p class="indexing-check-desc">抽取实体与关系，支持 Neo4j 或内置图存储，以及 GraphRAG 检索。</p>
-                </div>
-                <div
-                  class="indexing-check-item"
-                  :class="{ 'is-checked': formData.indexingStrategy.wikiEnabled, 'is-disabled': isIndexingLocked }"
+                  :class="{ 'is-checked': formData.indexingStrategy.wikiEnabled, 'is-disabled': isIndexingLocked || !capabilities.available('indexing', 'wiki') }"
                   @click="toggleWikiIndexing"
                 >
                   <t-checkbox
@@ -104,6 +67,24 @@
                     </span>
                   </t-checkbox>
                   <p class="indexing-check-desc">{{ $t('knowledgeEditor.indexing.wikiDesc') }}</p>
+                </div>
+                <div
+                  class="indexing-check-item"
+                  :class="{ 'is-checked': formData.indexingStrategy.graphEnabled, 'is-disabled': isIndexingLocked || !capabilities.available('indexing', 'graph') }"
+                  @click="toggleGraphIndexing"
+                >
+                  <t-checkbox
+                    :checked="formData.indexingStrategy.graphEnabled"
+                    :disabled="isIndexingLocked || !capabilities.available('indexing', 'graph')"
+                    class="indexing-check-box"
+                  >
+                    <span class="indexing-check-title">
+                      {{ $t('knowledgeEditor.indexing.graphTitle') }}
+                      <CapabilityBadge group="indexing" capability="graph" />
+                    </span>
+                  </t-checkbox>
+                  <p class="indexing-check-desc">{{ $t('knowledgeEditor.indexing.graphDesc') }}</p>
+                  <p class="indexing-check-meta">{{ $t('knowledgeEditor.indexing.graphCurrent', { mode: graphModeLabel }) }}</p>
                 </div>
               </div>
               <p v-if="isIndexingLocked" class="locked-tip">
@@ -283,41 +264,6 @@
           :bound-status="formData.vectorStoreInfo?.status"
           @update:vector-store-id="handleVectorStoreIdUpdate"
         />
-      </div>
-
-      <!-- FAQ 配置 -->
-      <div v-if="isFAQ && formData" v-show="currentSection === 'faq'" class="section">
-        <div class="section-content">
-          <div class="section-header">
-            <h3 class="section-title">{{ $t('knowledgeEditor.faq.title') }}</h3>
-            <p class="section-desc">{{ $t('knowledgeEditor.faq.description') }}</p>
-          </div>
-          <div class="section-body">
-            <div class="form-item">
-              <label class="form-label required">{{ $t('knowledgeEditor.faq.indexModeLabel') }}</label>
-              <t-radio-group
-                v-model="formData.faqConfig.indexMode"
-              >
-                <t-radio-button value="question_only">{{ $t('knowledgeEditor.faq.modes.questionOnly') }}</t-radio-button>
-                <t-radio-button value="question_answer">{{ $t('knowledgeEditor.faq.modes.questionAnswer') }}</t-radio-button>
-              </t-radio-group>
-              <p class="form-tip">{{ $t('knowledgeEditor.faq.indexModeDescription') }}</p>
-            </div>
-            <div class="form-item">
-              <label class="form-label required">{{ $t('knowledgeEditor.faq.questionIndexModeLabel') }}</label>
-              <t-radio-group
-                v-model="formData.faqConfig.questionIndexMode"
-              >
-                <t-radio-button value="combined">{{ $t('knowledgeEditor.faq.modes.combined') }}</t-radio-button>
-                <t-radio-button value="separate">{{ $t('knowledgeEditor.faq.modes.separate') }}</t-radio-button>
-              </t-radio-group>
-              <p class="form-tip">{{ $t('knowledgeEditor.faq.questionIndexModeDescription') }}</p>
-            </div>
-            <div class="faq-guide">
-              <p>{{ $t('knowledgeEditor.faq.entryGuide') }}</p>
-            </div>
-          </div>
-        </div>
       </div>
 
       <!-- 解析引擎 -->
@@ -637,8 +583,7 @@
     </template>
   </SettingsModalShell>
 
-  <KbCreateContextualGuide :when="visible && editorMode === 'create'" :is-faq="isFAQ"
-    :needs-embedding="kbCreateNeedsEmbedding" />
+  <KbCreateContextualGuide :when="visible && editorMode === 'create'" :needs-embedding="kbCreateNeedsEmbedding" />
 </template>
 
 <script setup lang="ts">
@@ -749,7 +694,6 @@ const props = defineProps<{
   settingsVisible?: boolean
   mode: 'create' | 'edit'
   kbId?: string
-  initialType?: 'document' | 'faq' | 'wiki'
 }>()
 
 // Emits
@@ -875,9 +819,7 @@ const navItems = computed(() => {
     // store read-only with an immutability hint.
     { key: 'vectorStore', icon: 'data-base', label: t('knowledgeEditor.sidebar.vectorStore') }
   ]
-  if (formData.value?.type === 'faq') {
-    items.push({ key: 'faq', icon: 'help-circle', label: t('knowledgeEditor.sidebar.faq') })
-  } else {
+  if (formData.value?.type !== 'faq') {
     items.push(
       { key: 'parser', icon: 'file-search', label: t('settings.parserEngine') },
       { key: 'multimodal', icon: 'image', label: t('knowledgeEditor.sidebar.multimodal') },
@@ -909,7 +851,7 @@ const navGroups = computed(() => {
     {
       key: 'basic',
       label: t('knowledgeEditor.navGroups.basic'),
-      items: pickItems(['basic', 'models', 'vectorStore', 'faq']),
+      items: pickItems(['basic', 'models', 'vectorStore']),
     },
     {
       key: 'processing',
@@ -948,11 +890,21 @@ const embeddingTakesImages = computed(() => {
   return !model || !!model.capabilities?.input?.includes('image')
 })
 const isFAQ = computed(() => formData.value?.type === 'faq')
+const ragEnabled = computed(() => {
+  const s = formData.value?.indexingStrategy
+  return Boolean(s?.vectorEnabled || s?.keywordEnabled)
+})
+const graphModeLabel = computed(() => {
+  const mode = formData.value?.nexusGraph?.mode || 'graphrag_light'
+  if (mode === 'entity') return t('knowledgeEditor.indexing.graphModeEntity')
+  if (mode === 'graphrag_general') return t('knowledgeEditor.indexing.graphModeGraphRag')
+  return t('knowledgeEditor.indexing.graphModeLightRag')
+})
 
 const kbCreateNeedsEmbedding = computed(() => {
   if (!formData.value || formData.value.type === 'faq') return false
   const s = formData.value.indexingStrategy
-  return Boolean(s?.vectorEnabled || s?.keywordEnabled)
+  return Boolean(s?.vectorEnabled)
 })
 
 const applyDefaultModelsIfEmpty = () => {
@@ -967,33 +919,12 @@ const applyDefaultModelsIfEmpty = () => {
   }
 }
 
-watch(
-  () => formData.value?.type,
-  (newType, oldType) => {
-    if (!formData.value) return
-    if (newType === 'faq') {
-      if (!formData.value.faqConfig) {
-        formData.value.faqConfig = { indexMode: 'question_only', questionIndexMode: 'separate' }
-      }
-      if (!['basic', 'models', 'faq'].includes(currentSection.value)) {
-        currentSection.value = 'faq'
-      }
-    } else if (oldType === 'faq' && currentSection.value === 'faq') {
-      currentSection.value = 'basic'
-    }
-  }
-)
-
 // 初始化表单数据
-const initFormData = (type: 'document' | 'faq' | 'wiki' = 'document') => {
+const initFormData = () => {
   return {
-    type,
+    type: 'document' as const,
     name: '',
     description: '',
-    faqConfig: {
-      indexMode: 'question_only',
-      questionIndexMode: 'separate'
-    },
     modelConfig: {
       llmModelId: '',
       embeddingModelId: '',
@@ -1162,15 +1093,11 @@ const loadKBData = async (
     kbTenantId.value = String((kb as any).tenant_id || '')
 
     // 设置表单数据
-    const kbType = (kb.type as 'document' | 'faq') || 'document'
+    const kbType = (kb.type as 'document' | 'faq' | 'wiki') || 'document'
     formData.value = {
       type: kbType,
       name: kb.name || '',
       description: kb.description || '',
-      faqConfig: {
-        indexMode: kb.faq_config?.index_mode || 'question_only',
-        questionIndexMode: kb.faq_config?.question_index_mode || 'separate'
-      },
       modelConfig: {
         llmModelId: kb.summary_model_id || '',
         embeddingModelId: kb.embedding_model_id || '',
@@ -1364,7 +1291,7 @@ const isIndexingLocked = computed(() => editorMode.value === 'edit' && hasFiles.
 const toggleVectorIndexing = () => {
   if (!formData.value) return
   if (isIndexingLocked.value) return
-  const next = !formData.value.indexingStrategy.vectorEnabled
+  const next = !ragEnabled.value
   formData.value.indexingStrategy.vectorEnabled = next
   formData.value.indexingStrategy.keywordEnabled = next
 }
@@ -1575,7 +1502,7 @@ const validateForm = (): boolean => {
   }
 
   // 验证模型配置 - embedding 模型仅在检索索引启用时必须
-  const needsEmbedding = formData.value.indexingStrategy?.vectorEnabled || formData.value.indexingStrategy?.keywordEnabled
+  const needsEmbedding = formData.value.indexingStrategy?.vectorEnabled
   if (needsEmbedding && !formData.value.modelConfig.embeddingModelId) {
     MessagePlugin.warning(t('knowledgeEditor.indexing.embeddingRequired'))
     currentSection.value = 'models'
@@ -1604,12 +1531,6 @@ const validateForm = (): boolean => {
     return false
   }
 
-  if (formData.value.type === 'faq' && !formData.value.faqConfig?.indexMode) {
-    MessagePlugin.warning(t('knowledgeEditor.messages.indexModeRequired'))
-    currentSection.value = 'faq'
-    return false
-  }
-
   return true
 }
 
@@ -1620,7 +1541,7 @@ const buildSubmitData = () => {
   const data: any = {
     name: formData.value.name,
     description: formData.value.description,
-    type: formData.value.type,
+    type: 'document',
     chunking_config: {
       chunk_size: formData.value.chunkingConfig.chunkSize,
       chunk_overlap: formData.value.chunkingConfig.chunkOverlap,
@@ -1731,13 +1652,6 @@ const buildSubmitData = () => {
     enabled: formData.value.profileConfig?.enabled || false,
     model_id: formData.value.profileConfig?.modelId || '',
     custom_instructions: formData.value.profileConfig?.customInstructions || ''
-  }
-
-  if (formData.value.type === 'faq') {
-    data.faq_config = {
-      index_mode: formData.value.faqConfig?.indexMode || 'question_only',
-      question_index_mode: formData.value.faqConfig?.questionIndexMode || 'separate'
-    }
   }
 
   // Wiki enablement is carried solely by indexing_strategy.wiki_enabled.
@@ -1999,7 +1913,7 @@ async function initializeEditor(newVal: boolean) {
       await loadKBData(targetKbId, generation)
     } else {
       // 创建模式：初始化空表单，并预填空间默认存储引擎
-      formData.value = initFormData(props.initialType || 'document')
+      formData.value = initFormData()
       formData.value.storageProvider = tenantDefaultStorageProvider.value
       formData.value.storageBackendId = defaultStorageId.value
       hasFiles.value = false
@@ -2288,11 +2202,13 @@ watch(() => chatResources.allModels, (list) => {
 .indexing-checks {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-auto-rows: 1fr;
   gap: 12px;
   margin-top: 10px;
 }
 
 .indexing-check-item {
+  height: 100%;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -2387,14 +2303,12 @@ watch(() => chatResources.allModels, (list) => {
   color: var(--td-text-color-placeholder);
 }
 
-.faq-guide {
-  margin-top: 20px;
-  padding: 12px 16px;
-  border-radius: var(--app-radius-md);
-  background: var(--td-bg-color-secondarycontainer);
-  color: var(--td-text-color-secondary);
-  font-size: var(--app-text-md);
-  line-height: 20px;
+.indexing-check-meta {
+  margin: auto 0 0;
+  padding-left: 24px;
+  font-size: var(--app-text-xs);
+  line-height: 16px;
+  color: var(--td-brand-color);
 }
 
 // 过渡动画

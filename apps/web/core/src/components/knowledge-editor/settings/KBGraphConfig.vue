@@ -45,15 +45,16 @@ const draftBusy = ref(false)
 let timer: ReturnType<typeof setInterval> | undefined
 
 const MODES = [
-  { key: 'entity', label: '实体关系图谱', desc: '抽取实体与关系，按名称精确查询（query_knowledge_graph）' },
-  { key: 'graphrag_light', label: 'GraphRAG Light', desc: '实体与关系检索，附带邻近实体' },
-  { key: 'graphrag_general', label: 'GraphRAG General', desc: '再加社区划分与社区报告，适合总括性问题' },
+  { key: 'entity', label: '实体关系图谱', desc: '只抽取实体与关系，成本最低；适合按名称查询关联。' },
+  { key: 'graphrag_light', label: 'LightRAG', desc: '实体关系抽取 + 邻近实体扩展，成本与效果平衡，默认推荐。' },
+  { key: 'graphrag_general', label: 'GraphRAG', desc: '在 LightRAG 基础上做社区发现与社区报告，适合跨文档全局总结，成本最高。' },
 ]
 
 const tenant = () => auth.effectiveTenantId || ''
 const patch = (changes: Partial<GraphForm>) => emit('update:modelValue', { ...props.modelValue, ...changes })
 const building = computed(() => ['pending', 'running'].includes(status.value?.latest?.state || ''))
 const disabled = computed(() => !!props.readonly)
+const selectedMode = computed(() => MODES.find(item => item.key === props.modelValue.mode) || MODES[1])
 
 async function refresh() {
   if (!props.kbId || !tenant()) return
@@ -139,15 +140,18 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
       </p>
     </div>
 
+    <t-alert theme="info"
+      message="构建方式决定抽取与检索算法；图存储决定图数据保存在哪里。Neo4j 是图数据库，不是构建算法，可与任意构建方式组合。" />
+
     <div class="setting-row">
-      <label>图谱模式</label>
+      <label>图谱构建方式</label>
       <t-radio-group :value="modelValue.mode" :disabled="disabled" @change="(v: string) => patch({ mode: v })">
         <t-radio v-for="item in MODES" :key="item.key" :value="item.key"
           :disabled="!capabilities.available('graph_mode', item.key)">
           {{ item.label }}<CapabilityBadge group="graph_mode" :capability="item.key" />
-          <span class="mode-desc">{{ item.desc }}</span>
         </t-radio>
       </t-radio-group>
+      <p class="mode-desc">{{ selectedMode.desc }}</p>
     </div>
 
     <div class="setting-row">
@@ -160,7 +164,7 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
           {{ item.name }}<CapabilityBadge group="graph_store" :capability="item.engine" />
         </t-option>
       </t-select>
-      <p class="muted">外部图存储（Neo4j）由空间管理员登记，连接信息加密保存。
+      <p class="muted">内置图存储无需额外服务；Neo4j 是外部图数据库，适合已有 Neo4j 或需要独立运维与可视化的环境。连接信息加密保存。
         <t-link theme="primary" @click="registering = true">登记 Neo4j</t-link></p>
       <t-dialog v-model:visible="registering" header="登记 Neo4j 图存储" :confirm-btn="{ content: '保存', loading: draftBusy }"
         @confirm="saveDraft">
@@ -173,6 +177,11 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
           <t-button variant="outline" size="small" :loading="draftBusy" @click="testDraft">测试连接</t-button>
         </t-form>
       </t-dialog>
+    </div>
+
+    <div class="setting-row setting-row--section">
+      <h3>抽取设置</h3>
+      <p class="muted">构建方式与图存储已确定抽取结果如何生成、保存在哪里；以下参数控制抽取内容和模型。</p>
     </div>
 
     <div class="setting-row">
@@ -230,7 +239,10 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
 .kb-graph-config { display: flex; flex-direction: column; gap: 16px; }
 .setting-row { display: flex; flex-direction: column; gap: 6px; }
 .setting-row > label { font-weight: 500; }
-.mode-desc { margin-left: 8px; color: var(--td-text-color-secondary); font-size: var(--app-text-xs); }
+.mode-desc { margin: 0; color: var(--td-text-color-secondary); font-size: var(--app-text-sm); line-height: 1.5; }
+.setting-row--section { padding-top: 4px; border-top: 1px solid var(--td-component-stroke); }
+.setting-row--section h3 { margin: 0; font-size: var(--app-text-base); }
+.setting-row--section .muted { margin: 0; }
 .muted { color: var(--td-text-color-secondary); }
 .graph-status { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--app-radius-md);
   background: var(--td-bg-color-secondarycontainer); }

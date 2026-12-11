@@ -85,6 +85,12 @@ function engineInitial(name: string) {
   const display = engineDisplayName(name).trim()
   return (display.charAt(0) || name.charAt(0) || '?').toUpperCase()
 }
+function plannedEngine(engine: ParserEngine) {
+  return !engine.available && /^待实现/.test(engine.reason)
+}
+function unavailableLabel(engine: ParserEngine) {
+  return plannedEngine(engine) ? t('settings.parser.planned') : t('settings.parser.unavailable')
+}
 function engineDocLink(name: string) { return ENGINE_DOC_LINKS[name] }
 function transportText() { return docreaderTransport.value === 'process' ? t('adminParsers.inProcess') : docreaderTransport.value.toUpperCase() }
 function textValue(key: string) { return String(draft.value[key] ?? '') }
@@ -269,6 +275,7 @@ onBeforeUnmount(invalidate)
         <div>
           <h2>{{ t('settings.parser.title') }}</h2>
           <p class="section-description">{{ t('adminParsers.description') }}</p>
+          <p class="parser-status-help">{{ t('settings.parser.statusHelp') }}</p>
         </div>
       </div>
     </div>
@@ -291,7 +298,7 @@ onBeforeUnmount(invalidate)
         </div>
         <div v-else class="engine-cards">
           <button v-for="engine in sortedEngines" :key="engine.name" type="button" class="engine-card"
-            :class="[`engine-card--${engine.name}`, { 'engine-card--active': drawerVisible && activeEngine === engine.name }]"
+            :class="[`engine-card--${engine.name}`, { 'engine-card--active': drawerVisible && activeEngine === engine.name, 'engine-card--planned': plannedEngine(engine) }]"
             :disabled="busy" @click="openEngine(engine)">
             <div class="engine-card__badge">{{ engineInitial(engine.name) }}</div>
             <div class="engine-card__body">
@@ -306,8 +313,9 @@ onBeforeUnmount(invalidate)
                   <span class="engine-card__status-dot" />{{ t('settings.parser.available') }}
                 </span>
                 <t-tooltip v-else-if="engine.reason" :content="engine.reason" placement="top">
-                  <span class="engine-card__status engine-card__status--err engine-card__status--help">
-                    <span class="engine-card__status-dot" />{{ t('settings.parser.unavailable') }}
+                  <span class="engine-card__status engine-card__status--help"
+                    :class="plannedEngine(engine) ? 'engine-card__status--planned' : 'engine-card__status--err'">
+                    <span class="engine-card__status-dot" />{{ unavailableLabel(engine) }}
                   </span>
                 </t-tooltip>
                 <span v-else class="engine-card__status engine-card__status--err">
