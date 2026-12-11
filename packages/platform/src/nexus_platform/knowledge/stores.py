@@ -13,6 +13,7 @@ and cannot change engine.
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from cryptography.fernet import InvalidToken
@@ -37,6 +38,17 @@ BUILTIN = 'builtin'
 MASK = '******'
 SECRET_FIELDS = frozenset({'password', 'api_key', 'token', 'dsn', 'secret_key', 'secret_id', 'access_key_secret'})
 _PREFIX = 'enc:'
+
+#: One index identity per engine; the value is what makes two stores of the same engine collide.
+_INDEX_IDENTITY = {
+    'postgres': ('schema', 'public'),
+    'qdrant': ('collection_prefix', 'nexus_'),
+    'elasticsearch': ('index_prefix', 'nexus_'),
+    'milvus': ('collection_prefix', 'nexus_'),
+}
+_DEFAULT_PORTS = {'postgres': 5432, 'postgresql': 5432, 'http': 80, 'https': 443}
+_CONFIG_FIELD_LIMIT = 64
+_CONFIG_VALUE_LIMIT = 4096
 
 
 def _seal(store_id: UUID, value: str) -> str:
@@ -175,16 +187,102 @@ def _validate_name(name: str) -> str:
     return name
 
 
+def _validate_config(label: str, config: dict[str, Any]) -> None:
+    """Bound the free-form JSON blocks submitted by the settings page."""
+    if not isinstance(config, dict):
+        raise ValueError(f'{label} must be an object')
+    if len(config) > _CONFIG_FIELD_LIMIT:
+        raise ValueError(f'{label} accepts at most {_CONFIG_FIELD_LIMIT} fields')
+    for key, value in config.items():
+        if not isinstance(key, str) or not key.strip() or len(key) > 64:
+            raise ValueError(f'{label} field names must be 1-64 characters')
+        if isinstance(value, str) and len(value) > _CONFIG_VALUE_LIMIT:
+            raise ValueError(f'{label}.{key} is too long')
+        if isinstance(value, (dict, list, tuple, set)):
+            raise ValueError(f'{label}.{key} must be a scalar value')
+
+
+def _endpoint_key(config: dict[str, Any]) -> str:
+    """Comparable endpoint (host, port and path) without credentials or query strings."""
+    raw = ''
+    for name in ('addr', 'url', 'dsn', 'host', 'endpoint'):
+        value = config.get(name)
+        if isinstance(value, str) and value.strip():
+            raw = value.strip()
+            break
+    if not raw:
+        return ''
+    if '://' not in raw:
+        raw = '//' + raw
+    try:
+        parsed = urlsplit(raw)
+        port = parsed.port
+    except ValueError:
+        return ''
+    host = (parsed.hostname or '').lower()
+    if not host:
+        return ''
+    if port is None:
+        port = _DEFAULT_PORTS.get(parsed.scheme.lower(), 0)
+    return f'{host}:{port}{parsed.path.rstrip("/")}'
+
+
+def _index_key(engine: str, index_config: dict[str, Any]) -> str:
+    identity = _INDEX_IDENTITY.get(engine)
+    if identity is None:
+        return ''
+    field, default = identity
+    value = index_config.get(field)
+    return str(value).strip() if value not in (None, '') else default
+
+
+def _validate_unique_name(db: Session, tenant_id: UUID, name: str, *, exclude_id: UUID | None = None) -> None:
+    statement = select(VectorStoreRecord.id).where(VectorStoreRecord.tenant_id == tenant_id,
+                                                   VectorStoreRecord.name == name)
+    if exclude_id is not None:
+        statement = statement.where(VectorStoreRecord.id != exclude_id)
+    if db.scalar(statement) is not None:
+        raise Conflict('A vector store with this name already exists')
+
+
+def _reject_duplicate_endpoint(db: Session, tenant_id: UUID, engine: str, connection_config: dict[str, Any],
+                               index_config: dict[str, Any]) -> None:
+    """Reject the same engine/endpoint/index combination (WeKnora ``ExistsByEndpointAndIndex``)."""
+    endpoint = _endpoint_key(connection_config)
+    index_name = _index_key(engine, index_config)
+    if not endpoint:
+        return
+    rows = db.scalars(select(VectorStoreRecord).where(VectorStoreRecord.tenant_id == tenant_id,
+                                                      VectorStoreRecord.engine == engine)).all()
+    for row in rows:
+        stored_endpoint = _endpoint_key(reveal_config(row.id, row.connection_config))
+        if endpoint == stored_endpoint and index_name == _index_key(row.engine, row.index_config):
+            raise Conflict('A vector store with the same endpoint and index already exists')
+
+
+def precheck_vector_store(db: Session, tenant_id: UUID, user_id: UUID, *, name: str, engine: str,
+                          connection_config: dict[str, Any], index_config: dict[str, Any]) -> str:
+    """Authorize, bound and de-duplicate a create request without writing a row."""
+    require_membership(db, tenant_id, user_id, roles=ADMIN_ROLES)
+    capabilities.require_available('vector_engine', engine)
+    normalized = _validate_name(name)
+    _validate_config('connection_config', connection_config)
+    _validate_config('index_config', index_config)
+    check_store('vector', engine, connection_config)
+    _validate_unique_name(db, tenant_id, normalized)
+    _reject_duplicate_endpoint(db, tenant_id, engine, connection_config, index_config)
+    return normalized
+
+
 def create_vector_store(db: Session, tenant_id: UUID, user_id: UUID, *, name: str, engine: str,
                         connection_config: dict[str, Any], index_config: dict[str, Any]) -> VectorStoreRecord:
     """Space admins only. The engine must be implemented; the configuration must open an index."""
-    require_membership(db, tenant_id, user_id, roles=ADMIN_ROLES)
-    capabilities.require_available('vector_engine', engine)
+    name = precheck_vector_store(db, tenant_id, user_id, name=name, engine=engine,
+                                 connection_config=connection_config, index_config=index_config)
     store_id, now = new_id(), utc_now()
-    check_store('vector', engine, connection_config)
     sealed = seal_config(store_id, connection_config)
     open_index(engine, reveal_config(store_id, sealed), index_config)  # rejects unusable configuration early
-    row = VectorStoreRecord(id=store_id, tenant_id=tenant_id, name=_validate_name(name), engine=engine,
+    row = VectorStoreRecord(id=store_id, tenant_id=tenant_id, name=name, engine=engine,
                             connection_config=sealed, index_config=dict(index_config), created_by=user_id,
                             created_at=now, updated_at=now)
     db.add(row)
@@ -193,16 +291,15 @@ def create_vector_store(db: Session, tenant_id: UUID, user_id: UUID, *, name: st
     return row
 
 
-def update_vector_store(db: Session, tenant_id: UUID, user_id: UUID, store_id: UUID, *, name: str,
-                        connection_config: dict[str, Any], index_config: dict[str, Any]) -> VectorStoreRecord:
+def update_vector_store(db: Session, tenant_id: UUID, user_id: UUID, store_id: UUID, *, name: str) -> VectorStoreRecord:
+    """Rename a store; engine, connection and index configuration are immutable after creation."""
     require_membership(db, tenant_id, user_id, roles=ADMIN_ROLES)
     row = db.get(VectorStoreRecord, store_id)
     if row is None or row.tenant_id != tenant_id:
         raise NotFound('Vector store not found')
-    sealed = seal_config(row.id, connection_config, row.connection_config)
-    check_store('vector', row.engine, reveal_config(row.id, sealed))
-    open_index(row.engine, reveal_config(row.id, sealed), index_config)
-    row.name, row.connection_config, row.index_config = _validate_name(name), sealed, dict(index_config)
+    normalized = _validate_name(name)
+    _validate_unique_name(db, tenant_id, normalized, exclude_id=row.id)
+    row.name = normalized
     row.updated_at = utc_now()
     audit(db, tenant_id, user_id, 'vector_store.updated', 'vector_store', str(row.id), {})
     return row

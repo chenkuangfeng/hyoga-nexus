@@ -229,9 +229,11 @@ WeKnora e1f9a6166 `Toolbox.vue` 的技能与 MCP 注册职责拆分保留，MCP 
 | --- | --- | --- |
 | ParserPage | views/settings/ParserEngineSettings.vue | 保留实际服务端四组参数、密钥三态与全量配置确认；状态仅表示配置完整度，不能当作网络连通 |
 | StoragePage | views/settings/StorageBackendSettings.vue | 保留卡片、新增卡片、更多操作与配置抽屉；当前 API 仅支持本地创建、已保存测试与删除，无编辑和默认后端动作 |
-| VectorStoresPage | views/settings/VectorStoreSettings.vue | 保留提供方卡片、键盘打开与 SettingDrawer；字段和计划状态读取服务端能力目录，内置项只读 |
+| VectorStoresPage | views/settings/VectorStoreSettings.vue | 保留提供方卡片、键盘打开、三点菜单、添加卡片与 SettingDrawer 三段布局；新建测试不要求名称并显示成功/失败图标，高级索引可折叠；编辑只改名，引擎/连接/索引只读回显。字段和计划状态读取服务端能力目录，内置项只读 |
 
 三页的 .reference.less 保留对应原版卡片样式；只对 grid 最小宽度作窄屏适配。provider-card.less 与原 SVG/查找工具抽入 core，工作台保留兼容导出入口，两应用不互相引用源码。原版不存在的 Nexus 管理能力保留现有设置组件，不伪造上游页面或服务端操作。后续所有来源于 WeKnora 的页面调整也须先阅读对应原文件，并记录必要差异。
+
+企业向量库的创建由服务端在落库前实际探测连接，失败不创建记录；更新接口只接受名称，连接与索引配置创建后不可变。页面仍保留 Nexus 的能力目录、`planned` 引擎展示与管理员权限校验。
 
 ## 发布集成与工具箱
 

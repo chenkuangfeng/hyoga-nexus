@@ -2076,6 +2076,12 @@ class VectorStoreInput(BaseModel):
 
 class VectorStoreUpdate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
+
+
+class VectorStoreTestInput(BaseModel):
+    """Unsaved connection probe; no name and no persistence (WeKnora ``test/raw``)."""
+
+    engine: str = Field(min_length=1, max_length=32)
     connection_config: dict[str, Any] = Field(default_factory=dict)
     index_config: dict[str, Any] = Field(default_factory=dict)
 
@@ -2112,11 +2118,19 @@ def list_vector_stores(tenant_id: UUID, principal: Principal = Depends(get_princ
 
 
 @router.post('/vector-stores', status_code=201)
-def create_vector_store(tenant_id: UUID, body: VectorStoreInput, principal: Principal = Depends(get_principal),
-                        db: Session = Depends(get_database_session)) -> dict[str, Any]:
+async def create_vector_store(tenant_id: UUID, body: VectorStoreInput, principal: Principal = Depends(get_principal),
+                              db: Session = Depends(get_database_session)) -> dict[str, Any]:
+    """Create a store only after the configuration actually answers a connection probe."""
     with db.begin():
         user = _user(db, principal, tenant_id)
-        row = stores.create_vector_store(db, tenant_id, user.id, name=body.name, engine=body.engine,
+        stores.precheck_vector_store(db, tenant_id, user.id, name=body.name, engine=body.engine,
+                                     connection_config=body.connection_config, index_config=body.index_config)
+        user_id = user.id
+    probe = await _probe(body.engine, body.connection_config, body.index_config)
+    if not probe.get('ok'):
+        raise InvalidConfiguration(str(probe.get('message') or 'vector store connection test failed'))
+    with db.begin():
+        row = stores.create_vector_store(db, tenant_id, user_id, name=body.name, engine=body.engine,
                                          connection_config=body.connection_config, index_config=body.index_config)
     return stores.vector_store_view(row)
 
@@ -2127,8 +2141,7 @@ def update_vector_store(tenant_id: UUID, store_id: UUID, body: VectorStoreUpdate
                         db: Session = Depends(get_database_session)) -> dict[str, Any]:
     with db.begin():
         user = _user(db, principal, tenant_id)
-        row = stores.update_vector_store(db, tenant_id, user.id, store_id, name=body.name,
-                                         connection_config=body.connection_config, index_config=body.index_config)
+        row = stores.update_vector_store(db, tenant_id, user.id, store_id, name=body.name)
     return stores.vector_store_view(row)
 
 
@@ -2147,13 +2160,14 @@ async def test_vector_store(tenant_id: UUID, store_id: str, principal: Principal
     """Connection test of a registered store (``builtin`` for the builtin SQLite store)."""
     user = _user(db, principal, tenant_id)
     row = stores.vector_store_of_tenant(db, tenant_id, store_id)
-    index = stores.builtin_vector_index() if row is None else _engines.open_index(
-        row.engine, stores.reveal_config(row.id, row.connection_config), row.index_config)
-    return await _ping(index)
+    if row is None:
+        return await _ping(stores.builtin_vector_index())
+    return await _probe(row.engine, stores.reveal_config(row.id, row.connection_config), row.index_config)
 
 
 @router.post('/vector-stores/test')
-async def test_vector_store_draft(tenant_id: UUID, body: VectorStoreInput, principal: Principal = Depends(get_principal),
+async def test_vector_store_draft(tenant_id: UUID, body: VectorStoreTestInput,
+                                  principal: Principal = Depends(get_principal),
                                   db: Session = Depends(get_database_session)) -> dict[str, Any]:
     """Connection test of an unsaved configuration (space admins); nothing is stored."""
     from nexus_platform.tenants.service import ADMIN_ROLES
@@ -2162,7 +2176,20 @@ async def test_vector_store_draft(tenant_id: UUID, body: VectorStoreInput, princ
     capabilities.require_available('vector_engine', body.engine)
     from nexus_platform.knowledge.connections import check_store
     check_store('vector', body.engine, body.connection_config)
-    return await _ping(_engines.open_index(body.engine, body.connection_config, body.index_config))
+    return await _probe(body.engine, body.connection_config, body.index_config)
+
+
+async def _probe(engine: str, connection_config: dict[str, Any], index_config: dict[str, Any]) -> dict[str, Any]:
+    """Open and ping an index, mapping configuration failures to a stable, secret-free result."""
+    try:
+        index = _engines.open_index(engine, connection_config, index_config)
+    except _engines.VectorStoreError as exc:
+        return {'ok': False, 'code': exc.code, 'message': str(exc)[:300]}
+    except (ValueError, TypeError):
+        return {'ok': False, 'code': 'invalid_config', 'message': 'Invalid vector store configuration'}
+    except OSError as exc:
+        return {'ok': False, 'code': 'connection_failed', 'message': type(exc).__name__}
+    return await _ping(index)
 
 
 async def _ping(index) -> dict[str, Any]:
@@ -2170,6 +2197,8 @@ async def _ping(index) -> dict[str, Any]:
         return {'ok': True, 'details': await index.ping()}
     except _engines.VectorStoreError as exc:
         return {'ok': False, 'code': exc.code, 'message': str(exc)[:300]}
+    except OSError as exc:
+        return {'ok': False, 'code': 'connection_failed', 'message': type(exc).__name__}
     finally:
         await index.close()
 

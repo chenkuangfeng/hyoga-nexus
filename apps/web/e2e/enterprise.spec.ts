@@ -148,7 +148,7 @@ test('存储与向量库使用原版卡片和抽屉，保留创建及键盘编�
   await drawer.locator('input').first().fill('Renamed Qdrant')
   await drawer.locator('.setting-drawer__footer-right button').last().click()
   await expect(page.locator('.store-card__title')).toHaveText('Renamed Qdrant')
-  expect(writes).toEqual([{ name: 'Renamed Qdrant', connection_config: {}, index_config: {} }])
+  expect(writes).toEqual([{ name: 'Renamed Qdrant' }])
   await expectResponsive(page)
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' })
   await expectResponsive(page)

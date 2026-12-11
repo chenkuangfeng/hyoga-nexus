@@ -110,6 +110,10 @@ Redis 后端每个（事件循环，Run）一个共享的阻塞读取器，再�
 
 知识库按归属区分写权限（提案 2026-11-11-enterprise-saas 决定 2）。`knowledge_bases.ownership` 为 `personal` 或 `enterprise`。`knowledge/access.py` 提供三级判断：管理（设置、置顶、共享、维护人员）`can_manage`——个人库为创建者，企业库为 `enterprise_kbs:manage` 的持有者；内容维护（文档、分块、问答、标签、目录、Wiki、重建）`can_maintain`——管理者加上企业库在 `knowledge_base_maintainers` 中指定的知识库管理员；治理（删除、转为企业库）`can_govern`——管理者加上空间 owner、admin。对应的取库函数为 `manageable_base`、`maintainable_base`、`governable_base`。`base_view` 返回 `ownership`、`owned_by_me`、`can_manage`、`can_maintain`、`can_govern`，`can_edit` 等同 `can_maintain`，供沿用的 WeKnora 页面使用。`knowledge/ownership.py` 管理知识库管理员（只用于企业库，须是有效成员）与个人库转为企业库（只限 owner、admin）。管理入口位于 `apps/api/.../http/admin_resources.py`：`POST /tenants/{id}/admin/knowledge/bases` 创建企业库，`/admin/knowledge/bases/{kb}/maintainers` 增删查知识库管理员，`/admin/knowledge/bases/{kb}/convert-to-enterprise` 与 `/admin/agents/{agent}/convert-to-enterprise` 转换归属。
 
+## 向量库注册（knowledge/stores）
+
+`knowledge/stores.py` 管理空间向量库注册。创建前先校验管理员角色、能力目录、网络出口策略、名称与配置边界，并按 WeKnora `ExistsByEndpointAndIndex` 的规则拒绝同引擎同端点且同索引身份的重复项；端点只比较主机、端口与路径，去掉凭据和查询串，索引身份按引擎取 PostgreSQL `schema`、Qdrant/Milvus `collection_prefix` 或 Elasticsearch `index_prefix`。API 在写入前打开索引并执行 `ping`，失败返回 422 `invalid_configuration` 且不落库。创建后引擎、连接和索引配置不可变，更新接口只修改名称；列表继续按记录 ID 绑定加密密钥并脱敏回传。企业配置仍受 `allow_tenant_local_stores` 与公网地址策略约束，被知识库引用的记录不能删除。
+
 ## 定时任务（schedule）
 
 `schedule/rules.py` 校验三种规则（每 N 分钟、每天、每周一天，IANA 时区），`schedule/service.py` 是唯一的业务入口，`schedule_*` 工具与 REST（`apps/api/.../http/schedules.py`）共用它：创建（工具按会话的智能体版本，REST 按智能体当前已发布版本）、更新（改规则或时区重算下次时间，改提示词重新扫描，挂起的任务仍需恢复）、暂停 / 恢复 / 删除、立即运行（不改 `next_run_at`，60 秒节流）、任务会话的运行列表、触发预览，以及到点触发 `fire_due`。他人的任务对普通成员一律是「不存在」；空间 owner / admin 可列出全部并读取、暂停，其余操作仍只限所有者。`ScheduleError` 由 API 的统一处理转成 `{error: {code, message}}`（404 / 403 / 409 / 429 / 422）。

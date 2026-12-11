@@ -163,9 +163,11 @@
 
 ## 企业向量库
 
-`/vector-stores` 按 `enterprise_kbs:manage` 提供企业向量库目录、动态配置、保存配置编辑、草稿/已保存连接测试和删除。表单只开放能力目录中 `available` 的引擎，计划项只展示为不可操作状态；未验证的已实现引擎会明确标记。密钥由服务端脱敏回传，更新保留其掩码以沿用已有密钥；本地 SQLite 路径和私网地址仍受服务端部署策略限制。知识库正在使用的配置不能删除。
+`/vector-stores` 按 `enterprise_kbs:manage` 提供企业向量库目录、动态配置、创建测试、名称编辑和删除，卡片与抽屉严格沿用 WeKnora `VectorStoreSettings.vue`。内置项只读且没有操作菜单；企业项可点击或用 Enter/Space 打开，三点菜单只提供编辑和删除。新建抽屉分为基本信息、连接配置和可折叠的高级索引，左下连接测试只要求引擎与必填连接字段并通过成功/失败图标反馈；保存时服务端再次实际探测连接，失败返回 422 且不落库。编辑只允许修改名称，引擎、连接和索引配置以只读列表回显，并显示创建后不可变说明。
 
-页面为 `src/views/storage/VectorStoresPage.vue`，类型化客户端为 `core/src/api/enterprise-vector-stores.ts`。服务端最终校验角色、目标地址及配置可用性。
+表单只开放能力目录中 `available` 的引擎，计划项只展示为不可操作状态；未验证的已实现引擎会明确标记。创建会拒绝同企业内同名、同引擎同端点且同索引身份（Postgres `schema`、Qdrant/Milvus `collection_prefix`、Elasticsearch `index_prefix`）的重复配置。密钥由服务端脱敏回传；本地 SQLite 路径和私网地址仍受服务端部署策略限制。知识库正在使用的配置不能删除。
+
+页面为 `src/views/storage/VectorStoresPage.vue`，类型化客户端为 `core/src/api/enterprise-vector-stores.ts`。服务端最终校验角色、目标地址、配置可用性、重复配置和连接探测；更新接口只接受名称。
 
 ## 企业图存储
 

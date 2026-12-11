@@ -6,6 +6,7 @@ import zipfile
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from nexus_api.dependencies.platform import get_database_session, get_principal
 from nexus_api.main import app
@@ -14,6 +15,7 @@ from nexus_platform.identity.service import resolve_user
 from nexus_platform.knowledge import jobs
 from nexus_platform.persistence.models import MembershipRecord, VectorStoreRecord
 from nexus_platform.tenants.service import create_tenant
+from nexus_knowledge.index.qdrant import QdrantVectorIndex
 
 from test_platform import database  # noqa: F401 (pytest fixture)
 
@@ -185,13 +187,19 @@ def test_planned_features_and_limits_are_refused(api):
     assert client.get(path + '/bases').status_code == 404
 
 
-def test_vector_store_registry_hides_secrets(api):
+def test_vector_store_registry_hides_secrets(api, monkeypatch):
     client, path, identity, factory = api
     listed = client.get(path + '/vector-stores').json()['items']
     assert listed[0]['id'] == 'builtin' and listed[0]['engine'] == 'sqlite'
-    created = client.post(path + '/vector-stores', json={
-        'name': 'Qdrant 测试', 'engine': 'qdrant',
-        'connection_config': {'url': 'http://127.0.0.1:1', 'api_key': 'secret-key'}})
+
+    async def reachable(self):
+        return {'engine': 'qdrant'}
+
+    with monkeypatch.context() as patch:
+        patch.setattr(QdrantVectorIndex, 'ping', reachable)
+        created = client.post(path + '/vector-stores', json={
+            'name': 'Qdrant 测试', 'engine': 'qdrant',
+            'connection_config': {'url': 'http://127.0.0.1:1', 'api_key': 'secret-key'}})
     assert created.status_code == 201, created.text
     assert created.json()['connection_config']['api_key'] == '******'
     store_id = created.json()['id']
@@ -199,10 +207,18 @@ def test_vector_store_registry_hides_secrets(api):
         stored = db.get(VectorStoreRecord, __import__('uuid').UUID(store_id)).connection_config['api_key']
         assert stored.startswith('enc:') and 'secret-key' not in stored
     updated = client.put(f'{path}/vector-stores/{store_id}', json={
-        'name': 'Qdrant', 'connection_config': {'url': 'http://127.0.0.1:1', 'api_key': '******'}})
+        'name': 'Qdrant', 'connection_config': {'url': 'http://127.0.0.1:9', 'api_key': 'replaced'},
+        'index_config': {'collection_prefix': 'changed_'}})
     assert updated.status_code == 200
+    assert updated.json()['name'] == 'Qdrant'
+    assert updated.json()['connection_config']['url'] == 'http://127.0.0.1:1'
+    assert updated.json()['connection_config']['api_key'] == '******'
+    assert updated.json()['index_config'] == {}
     with factory() as db:
-        assert db.get(VectorStoreRecord, __import__('uuid').UUID(store_id)).connection_config['api_key'] == stored
+        row = db.get(VectorStoreRecord, __import__('uuid').UUID(store_id))
+        assert row.connection_config['api_key'] == stored
+        assert row.connection_config['url'] == 'http://127.0.0.1:1'
+        assert row.index_config == {}
     test = client.post(f'{path}/vector-stores/{store_id}/test').json()
     assert test['ok'] is False and test['code'] == 'connection_failed'
     assert client.post(f'{path}/vector-stores/builtin/test').json()['ok'] is True
@@ -214,6 +230,58 @@ def test_vector_store_registry_hides_secrets(api):
                                             'indexing_strategy': {'vector': False, 'keyword': True}})
     assert kb.status_code == 422  # Qdrant needs vectors
     assert client.delete(f'{path}/vector-stores/{store_id}').status_code == 204
+
+
+def test_vector_store_create_requires_reachable_connection(api):
+    client, path, _, factory = api
+    failed = client.post(path + '/vector-stores', json={
+        'name': '不可达', 'engine': 'qdrant',
+        'connection_config': {'url': 'http://127.0.0.1:1'}})
+    assert failed.status_code == 422, failed.text
+    assert failed.json()['error']['code'] == 'invalid_configuration'
+    with factory() as db:
+        assert db.scalars(select(VectorStoreRecord)).all() == []
+
+    missing = client.post(path + '/vector-stores', json={
+        'name': '缺地址', 'engine': 'qdrant', 'connection_config': {}})
+    assert missing.status_code == 422, missing.text
+    assert missing.json()['error']['code'] == 'invalid_configuration'
+
+
+def test_vector_store_draft_test_does_not_require_name(api, monkeypatch):
+    client, path, _, _ = api
+
+    async def reachable(self):
+        return {'engine': 'qdrant'}
+
+    monkeypatch.setattr(QdrantVectorIndex, 'ping', reachable)
+    result = client.post(path + '/vector-stores/test', json={
+        'engine': 'qdrant', 'connection_config': {'url': 'http://127.0.0.1:6333'}})
+    assert result.status_code == 200, result.text
+    assert result.json()['ok'] is True
+
+
+def test_vector_store_create_rejects_duplicate_name_endpoint_and_index(api, monkeypatch):
+    client, path, _, _ = api
+
+    async def reachable(self):
+        return {'engine': 'qdrant'}
+
+    monkeypatch.setattr(QdrantVectorIndex, 'ping', reachable)
+
+    def create(name: str, port: int, prefix: str):
+        return client.post(path + '/vector-stores', json={
+            'name': name, 'engine': 'qdrant',
+            'connection_config': {'url': f'http://127.0.0.1:{port}'},
+            'index_config': {'collection_prefix': prefix}})
+
+    assert create('生产', 6333, 'nexus_prod_').status_code == 201
+    duplicate_name = create('生产', 6334, 'nexus_other_')
+    assert duplicate_name.status_code == 409, duplicate_name.text
+    duplicate_config = create('副本', 6333, 'nexus_prod_')
+    assert duplicate_config.status_code == 409, duplicate_config.text
+    assert create('不同索引', 6333, 'nexus_other_').status_code == 201
+    assert create('不同端点', 6335, 'nexus_prod_').status_code == 201
 
 
 def test_capabilities_reflect_implemented_features(api):

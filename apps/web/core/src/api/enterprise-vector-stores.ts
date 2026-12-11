@@ -40,12 +40,12 @@ export async function listEnterpriseVectorStores(tenantId: string): Promise<Ente
 export async function createEnterpriseVectorStore(tenantId: string, input: { name: string; engine: string; connection_config: Record<string, unknown>; index_config: Record<string, unknown> }): Promise<EnterpriseVectorStore> {
   return store(await post(`${path(tenantId)}/vector-stores`, input))
 }
-/** 更新名称和配置；脱敏标记会让服务端保留已有密钥。 */
-export async function updateEnterpriseVectorStore(tenantId: string, id: string, input: { name: string; connection_config: Record<string, unknown>; index_config: Record<string, unknown> }): Promise<EnterpriseVectorStore> {
+/** 只允许更新名称；连接与索引配置创建后不可变。 */
+export async function updateEnterpriseVectorStore(tenantId: string, id: string, input: { name: string }): Promise<EnterpriseVectorStore> {
   return store(await put(`${path(tenantId)}/vector-stores/${encodeURIComponent(id)}`, input))
 }
-/** 测试未保存配置，不持久化；仍由服务端复核角色、引擎及目标地址。 */
-export async function testEnterpriseVectorDraft(tenantId: string, input: { name: string; engine: string; connection_config: Record<string, unknown>; index_config: Record<string, unknown> }): Promise<{ ok: boolean; message?: string }> {
+/** 测试未保存配置，不要求名称也不持久化；仍由服务端复核角色、引擎及目标地址。 */
+export async function testEnterpriseVectorDraft(tenantId: string, input: { engine: string; connection_config: Record<string, unknown>; index_config?: Record<string, unknown> }): Promise<{ ok: boolean; message?: string }> {
   const response = object(await post(`${path(tenantId)}/vector-stores/test`, input))
   if (typeof response.ok !== 'boolean') throw new Error('admin_response_invalid')
   return { ok: response.ok, message: typeof response.message === 'string' ? response.message : undefined }
