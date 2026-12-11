@@ -19,6 +19,7 @@ test('解析配置按草稿测试连接，确认后保留既有密钥与关闭�
       { Name: 'simple', Description: 'simple', FileTypes: ['txt'], Available: true, UnavailableReason: '' },
       { Name: 'anydoc', Description: 'anydoc', FileTypes: ['doc'], Available: true, UnavailableReason: '' },
       { Name: 'mineru', Description: 'MinerU', FileTypes: ['pdf'], Available: true, UnavailableReason: '' },
+      { Name: 'mineru_cloud', Description: 'MinerU Cloud', FileTypes: ['pdf'], Available: false, UnavailableReason: '未配置：mineru_api_key' },
     ],
     docreader_addr: 'in-process', docreader_transport: 'process', connected: true,
   }
@@ -38,7 +39,9 @@ test('解析配置按草稿测试连接，确认后保留既有密钥与关闭�
     }
   })
   await page.goto('parsers')
-  await expect(page.locator('.engine-card')).toHaveCount(4)
+  await expect(page.locator('.engine-card')).toHaveCount(5)
+  const cardHeights = await page.locator('.engine-card').evaluateAll(cards => cards.map(card => Math.round(card.getBoundingClientRect().height)))
+  expect(new Set(cardHeights).size).toBe(1)
   await expect(page.locator('#enterprise-navigation').getByRole('link', { name: '解析引擎' })).toHaveClass(/\bactive\b/)
   await page.locator('.engine-card--mineru').click()
   await expect(page.locator('.setting-drawer')).toBeVisible()
