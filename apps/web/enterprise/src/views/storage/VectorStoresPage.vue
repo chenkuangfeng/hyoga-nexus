@@ -283,7 +283,7 @@ function remove(row: EnterpriseVectorStore) {
 <template>
   <section class="vector-page vectorstore-settings">
     <header class="section-header">
-      <div><h2>{{ t('adminVector.title') }}</h2></div>
+      <div><h2>{{ t('adminVector.title') }}</h2><p>{{ t('adminVector.description') }}</p></div>
       <div class="actions"><t-button variant="outline" :loading="loading" :disabled="busy" @click="load">{{ t('connectionUi.refresh') }}</t-button></div>
     </header>
     <t-alert v-if="!canManage" theme="info" :message="t('adminConsole.denied')" />
