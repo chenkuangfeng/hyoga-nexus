@@ -2092,6 +2092,19 @@ class StorageBackendInput(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
 
 
+class StorageBackendUpdate(BaseModel):
+    """Only the name is mutable; the provider and directory are fixed after creation."""
+
+    name: str = Field(min_length=1, max_length=160)
+
+
+class StorageBackendTestInput(BaseModel):
+    """Unsaved storage probe; the server checks the deployment policy and never persists it."""
+
+    provider: str = Field(min_length=1, max_length=32)
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
 @router.get('/vector-store-types')
 def list_vector_store_types(tenant_id: UUID, principal: Principal = Depends(get_principal),
                             db: Session = Depends(get_database_session)) -> dict[str, Any]:
@@ -2203,6 +2216,15 @@ async def _ping(index) -> dict[str, Any]:
         await index.close()
 
 
+@router.get('/storage-backend-types')
+def list_storage_backend_types(tenant_id: UUID, principal: Principal = Depends(get_principal),
+                               db: Session = Depends(get_database_session)) -> dict[str, Any]:
+    """Storage providers implemented by this deployment; planned providers are omitted."""
+    _user(db, principal, tenant_id)
+    return {'items': [row['key'] for row in capabilities.snapshot()
+                      if row['group'] == 'storage_provider' and row['status'] == 'available']}
+
+
 @router.get('/storage-backends')
 def list_storage_backends(tenant_id: UUID, principal: Principal = Depends(get_principal),
                           db: Session = Depends(get_database_session)) -> dict[str, Any]:
@@ -2220,6 +2242,16 @@ def create_storage_backend(tenant_id: UUID, body: StorageBackendInput, principal
     return stores.storage_backend_view(row)
 
 
+@router.put('/storage-backends/{backend_id}')
+def update_storage_backend(tenant_id: UUID, backend_id: UUID, body: StorageBackendUpdate,
+                           principal: Principal = Depends(get_principal),
+                           db: Session = Depends(get_database_session)) -> dict[str, Any]:
+    with db.begin():
+        user = _user(db, principal, tenant_id)
+        row = stores.update_storage_backend(db, tenant_id, user.id, backend_id, name=body.name)
+    return stores.storage_backend_view(row)
+
+
 @router.delete('/storage-backends/{backend_id}', status_code=204)
 def delete_storage_backend(tenant_id: UUID, backend_id: UUID, principal: Principal = Depends(get_principal),
                            db: Session = Depends(get_database_session)) -> Response:
@@ -2229,15 +2261,49 @@ def delete_storage_backend(tenant_id: UUID, backend_id: UUID, principal: Princip
     return Response(status_code=204)
 
 
+async def _storage_ping(blob) -> dict[str, Any]:
+    """Map an opened storage backend's probe to a stable, secret-free result."""
+    from nexus_knowledge.providers import BlobStoreError
+    try:
+        return {'ok': True, 'details': await blob.ping()}
+    except BlobStoreError as exc:
+        return {'ok': False, 'code': exc.code, 'message': str(exc)[:300]}
+    except OSError as exc:
+        return {'ok': False, 'code': 'io_error', 'message': type(exc).__name__}
+
+
+async def _storage_probe(provider: str, config: dict[str, Any]) -> dict[str, Any]:
+    from nexus_knowledge.providers import BlobStoreError, open_blob_store
+    try:
+        blob = open_blob_store(provider, config)
+    except BlobStoreError as exc:
+        return {'ok': False, 'code': exc.code, 'message': str(exc)[:300]}
+    except (ValueError, TypeError):
+        return {'ok': False, 'code': 'invalid_config', 'message': 'Invalid storage configuration'}
+    except OSError as exc:
+        return {'ok': False, 'code': 'connection_failed', 'message': type(exc).__name__}
+    return await _storage_ping(blob)
+
+
+@router.post('/storage-backends/test')
+async def test_storage_backend_draft(tenant_id: UUID, body: StorageBackendTestInput,
+                                     principal: Principal = Depends(get_principal),
+                                     db: Session = Depends(get_database_session)) -> dict[str, Any]:
+    """Probe an unsaved local directory (space admins); nothing is stored."""
+    from nexus_platform.tenants.service import ADMIN_ROLES
+    user = resolve_user(db, principal)
+    require_membership(db, tenant_id, user.id, roles=ADMIN_ROLES)
+    capabilities.require_available('storage_provider', body.provider)
+    from nexus_platform.knowledge.connections import check_store
+    check_store('storage', body.provider, body.config)
+    return await _storage_probe(body.provider, body.config)
+
+
 @router.post('/storage-backends/{backend_id}/test')
 async def test_storage_backend(tenant_id: UUID, backend_id: str, principal: Principal = Depends(get_principal),
                                db: Session = Depends(get_database_session)) -> dict[str, Any]:
     user = _user(db, principal, tenant_id)
     row = stores.storage_backend_of_tenant(db, tenant_id, backend_id)
-    from nexus_knowledge.providers import BlobStoreError, open_blob_store
-    blob = stores.builtin_blob_store() if row is None else open_blob_store(
-        row.provider, stores.reveal_config(row.id, row.config))
-    try:
-        return {'ok': True, 'details': await blob.ping()}
-    except (BlobStoreError, OSError) as exc:
-        return {'ok': False, 'code': getattr(exc, 'code', 'io_error'), 'message': str(exc)[:300]}
+    if row is None:
+        return await _storage_ping(stores.builtin_blob_store())
+    return await _storage_probe(row.provider, stores.reveal_config(row.id, row.config))

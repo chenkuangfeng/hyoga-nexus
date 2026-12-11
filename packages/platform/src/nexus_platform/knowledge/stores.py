@@ -255,6 +255,16 @@ def _validate_unique_name(db: Session, tenant_id: UUID, name: str, *, exclude_id
         raise Conflict('A vector store with this name already exists')
 
 
+def _validate_unique_storage_name(db: Session, tenant_id: UUID, name: str, *,
+                                  exclude_id: UUID | None = None) -> None:
+    statement = select(StorageBackendRecord.id).where(StorageBackendRecord.tenant_id == tenant_id,
+                                                      StorageBackendRecord.name == name)
+    if exclude_id is not None:
+        statement = statement.where(StorageBackendRecord.id != exclude_id)
+    if db.scalar(statement) is not None:
+        raise Conflict('A storage backend with this name already exists')
+
+
 def _reject_duplicate_endpoint(db: Session, tenant_id: UUID, engine: str, connection_config: dict[str, Any],
                                index_config: dict[str, Any]) -> None:
     """Reject the same engine/endpoint/index combination (WeKnora ``ExistsByEndpointAndIndex``)."""
@@ -331,14 +341,31 @@ def create_storage_backend(db: Session, tenant_id: UUID, user_id: UUID, *, name:
     require_membership(db, tenant_id, user_id, roles=ADMIN_ROLES)
     capabilities.require_available('storage_provider', provider)
     check_store('storage', provider, config)
+    name = _validate_name(name)
+    _validate_unique_storage_name(db, tenant_id, name)
     backend_id, now = new_id(), utc_now()
     sealed = seal_config(backend_id, config)
     open_blob_store(provider, reveal_config(backend_id, sealed))
-    row = StorageBackendRecord(id=backend_id, tenant_id=tenant_id, name=_validate_name(name), provider=provider,
+    row = StorageBackendRecord(id=backend_id, tenant_id=tenant_id, name=name, provider=provider,
                                config=sealed, created_by=user_id, created_at=now, updated_at=now)
     db.add(row)
     db.flush()
     audit(db, tenant_id, user_id, 'storage_backend.created', 'storage_backend', str(row.id), {'provider': provider})
+    return row
+
+
+def update_storage_backend(db: Session, tenant_id: UUID, user_id: UUID, backend_id: UUID, *,
+                           name: str) -> StorageBackendRecord:
+    """Rename a storage backend; provider and configuration are immutable after creation."""
+    require_membership(db, tenant_id, user_id, roles=ADMIN_ROLES)
+    row = db.get(StorageBackendRecord, backend_id)
+    if row is None or row.tenant_id != tenant_id:
+        raise NotFound('Storage backend not found')
+    normalized = _validate_name(name)
+    _validate_unique_storage_name(db, tenant_id, normalized, exclude_id=row.id)
+    row.name = normalized
+    row.updated_at = utc_now()
+    audit(db, tenant_id, user_id, 'storage_backend.updated', 'storage_backend', str(row.id), {})
     return row
 
 

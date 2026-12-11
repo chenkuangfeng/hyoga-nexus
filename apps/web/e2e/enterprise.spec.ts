@@ -111,7 +111,8 @@ test('切换管理菜单时保留侧栏，只在右侧切换路由', async ({ pa
 
 test('存储与向量库使用原版卡片和抽屉，保留创建及键盘编辑流程', async ({ page, api }) => {
   await api.signIn()
-  const storage: Record<string, unknown>[] = []
+  const storage: Record<string, unknown>[] = [{ id: 'builtin', name: '本地目录', provider: 'local', builtin: true, config: { root: '/srv/files' } }]
+  const storageWrites: Record<string, unknown>[] = []
   const vectors = [{ id: 'v1', name: 'Qdrant', engine: 'qdrant', builtin: false, connection_config: {}, index_config: {} }]
   const vectorTypes = [
     { type: 'postgres', display_name: 'PostgreSQL', status: 'available', stage: null, verified: false, connection_fields: [
@@ -127,11 +128,17 @@ test('存储与向量库使用原版卡片和抽屉，保留创建及键盘编�
   const writes: Record<string, unknown>[] = []
   api.handle(request => {
     const path = new URL(request.url()).pathname
+    if (path === '/api/v1/tenants/a/admin/knowledge/storage-backend-types') return { body: { items: ['local'] } }
     if (path === '/api/v1/tenants/a/admin/knowledge/storage-backends') {
       if (request.method() === 'POST') {
         const row = { id: 's1', builtin: false, ...request.postDataJSON() as Record<string, unknown> }; storage.push(row); return { body: row }
       }
       return { body: { items: storage } }
+    }
+    if (path === '/api/v1/tenants/a/admin/knowledge/storage-backends/test' && request.method() === 'POST') return { body: { ok: true, details: {} } }
+    if (path === '/api/v1/tenants/a/admin/knowledge/storage-backends/s1/test' && request.method() === 'POST') return { body: { ok: true, details: {} } }
+    if (path === '/api/v1/tenants/a/admin/knowledge/storage-backends/s1' && request.method() === 'PUT') {
+      const value = request.postDataJSON() as Record<string, unknown>; storageWrites.push(value); Object.assign(storage[1], value); return { body: storage[1] }
     }
     if (path === '/api/v1/tenants/a/admin/knowledge/vector-store-types') return { body: { items: vectorTypes } }
     if (path === '/api/v1/tenants/a/admin/knowledge/vector-stores') return { body: { items: vectors } }
@@ -141,16 +148,29 @@ test('存储与向量库使用原版卡片和抽屉，保留创建及键盘编�
   })
   await page.goto('storage')
   await expect(page.locator('.backend-card--add')).toBeVisible()
+  await expect(page.locator('.backend-card')).toHaveCount(2)
+  await expect(page.locator('.backend-card--clickable')).toHaveCount(0)
   await expect(page.locator('.setting-drawer:visible')).toHaveCount(0)
   await page.locator('.backend-card--add').click()
   const drawer = page.locator('.setting-drawer')
-  await drawer.locator('input').nth(0).fill('Local documents')
-  await drawer.locator('input').nth(1).fill('/srv/documents')
+  const nameInput = drawer.locator('.form-item').filter({ hasText: '名称' }).locator('input')
+  const rootInput = drawer.locator('.form-item').filter({ hasText: '服务器目录路径' }).locator('input')
+  await nameInput.fill('Local documents')
+  await rootInput.fill('/srv/documents')
+  await drawer.locator('.setting-drawer__footer-left button').click()
+  await expect(drawer.locator('.status-icon.available')).toBeVisible()
   await expectResponsive(page)
   await drawer.locator('.setting-drawer__footer-right button').last().click()
-  await expect(page.locator('.backend-card__title')).toHaveText('Local documents')
+  await expect(page.locator('.backend-card__title').filter({ hasText: 'Local documents' })).toBeVisible()
   await expect(page.locator('.backend-grid')).not.toContainText('/srv/documents')
   await expectResponsive(page)
+  await page.locator('.backend-card--clickable').click()
+  await expect(drawer).toBeVisible()
+  await expect(rootInput).toBeDisabled()
+  await nameInput.fill('Renamed storage')
+  await drawer.locator('.setting-drawer__footer-right button').last().click()
+  await expect(page.locator('.backend-card__title').filter({ hasText: 'Renamed storage' })).toBeVisible()
+  expect(storageWrites).toEqual([{ name: 'Renamed storage' }])
   await page.goto('vector-stores')
   await expect(page.locator('.vector-page')).not.toContainText('待实现的引擎')
   await expect(page.locator('.vector-page')).not.toContainText('只可操作能力目录中已实现的引擎')
