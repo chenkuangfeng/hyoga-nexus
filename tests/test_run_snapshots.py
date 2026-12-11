@@ -1,4 +1,4 @@
-"""Versioned run_snapshots for approval suspension and resume (roadmap 2.8, 3.14)."""
+"""Versioned run_snapshots for approval suspension and resume (roadmap 2.8, 3.16)."""
 import pytest
 from sqlalchemy import select
 

@@ -11,7 +11,7 @@ Rules implemented here (see openspec/changes/2026-11-04-run-watchdog):
 * ``repeat``: the newest ``repeat_threshold`` ``tool.started`` events carry the same tool name and
   arguments digest. Arguments are compared by digest, so the raw arguments are not copied into events.
 
-The turn-count rule waits for the budget counters (roadmap 3.15) and is not implemented here.
+The turn-count rule waits for the budget counters (roadmap 3.17) and is not implemented here.
 
 Attention is derived from the event log instead of a stored column: a Run needs attention when its
 newest alert is newer than every non-watchdog event and every acknowledgement. This keeps the
