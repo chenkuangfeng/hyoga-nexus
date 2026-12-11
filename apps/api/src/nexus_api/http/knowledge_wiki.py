@@ -222,3 +222,11 @@ def rebuild_links(tenant_id: UUID, kb_id: UUID, principal: Principal = Depends(g
     with db.begin():
         user = _user(db, principal, tenant_id)
         return service.rebuild_links(db, tenant_id, user.id, kb_id)
+
+
+@router.post('/auto-fix')
+def auto_fix(tenant_id: UUID, kb_id: UUID, principal: Principal = Depends(get_principal),
+             db: Session = Depends(get_database_session)):
+    with db.begin():
+        user = _user(db, principal, tenant_id)
+        return service.auto_fix(db, tenant_id, user.id, kb_id)

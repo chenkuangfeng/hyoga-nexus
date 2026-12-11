@@ -1,4 +1,4 @@
-import { get } from '@nexus-web/core/utils/request';
+import { get, post } from '@nexus-web/core/utils/request';
 import { knowledgePath } from '../knowledge-base/nexusKnowledgeApi';
 
 // ---------------------------------------------------------------------------
@@ -109,17 +109,49 @@ export async function listGalleryImages(
   kbId: string,
   params: ImageListParams = {},
 ): Promise<ImageListResult> {
-  // Nexus lists the image documents of a base with their model-written captions (openspec
-  // 2026-11-06-knowledge-base K4.2). Attribute filters, sort rules and the enabled state are not supported yet.
-  const pageSize = params.pageSize ?? 30;
-  const page = params.page ?? 1;
-  const query = new URLSearchParams({ offset: String((page - 1) * pageSize), limit: String(pageSize) });
-  if (params.keyword) query.set('keyword', params.keyword);
-  if (params.knowledgeIds && params.knowledgeIds.length) query.set('knowledge_ids', params.knowledgeIds.join(','));
-  const res = await get<{ items: ImageAsset[]; total: number }>(
-    `${knowledgePath()}/bases/${encodeURIComponent(kbId)}/images?${query}`,
-  );
-  return { items: res.items ?? [], total: res.total ?? 0, page, pageSize };
+  const pageSize = params.pageSize ?? 20
+  const page = params.page ?? 1
+  const base = `${knowledgePath()}/bases/${encodeURIComponent(kbId)}/images`
+  const body = {
+    keyword: params.keyword ?? '',
+    search_in: params.searchIn ?? [],
+    sort_by: params.sortBy ?? '',
+    sort_order: params.sortOrder ?? 'desc',
+    is_enabled: params.isEnabled,
+    knowledge_ids: params.knowledgeIds ?? [],
+    attr_filters: params.attrFilters ?? null,
+    attr_rules: params.attrRules ?? null,
+    page,
+    page_size: pageSize,
+  }
+  // The POST body lifts the URL-length cap on knowledge_ids, so the source
+  // picker's select-all can name every document of a large KB. GET keeps the
+  // same semantics for ordinary listings and older callers.
+  const res: {
+    data?: ImageAsset[]
+    items?: ImageAsset[]
+    total?: number
+    page?: number
+    page_size?: number
+  } = params.knowledgeIds?.length
+    ? await post(base, body)
+    : await get(base, { params: {
+        keyword: body.keyword || undefined,
+        search_in: body.search_in.length ? body.search_in.join(',') : undefined,
+        sort_by: body.sort_by || undefined,
+        sort_order: body.sort_order,
+        is_enabled: body.is_enabled,
+        attr_filters: body.attr_filters ? JSON.stringify(body.attr_filters) : undefined,
+        attr_rules: body.attr_rules ? JSON.stringify(body.attr_rules) : undefined,
+        page,
+        page_size: pageSize,
+      } })
+  return {
+    items: res.data ?? res.items ?? [],
+    total: res.total ?? 0,
+    page: res.page ?? page,
+    pageSize: res.page_size ?? pageSize,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -182,16 +214,8 @@ export interface GalleryConfig {
 
 /** Fetch the gallery contract for a knowledge base. */
 export async function fetchGalleryConfig(kbId: string): Promise<GalleryConfig> {
-  // One builtin attribute (the caption) is searchable; further attributes come with image attribute observation.
-  void kbId;
-  return {
-    attribute_sources: ['builtin'],
-    attributes: [{
-      id: 'builtin:caption', source: 'builtin', name: 'caption', type: 'text', label: '描述',
-      description: '模型写的图片描述与图中文字',
-      usage: { in_filter: false, in_searchfield: true, in_sortfield: false }, usage_from: 'source',
-    }],
-    mode: 'all',
-    status: {},
-  };
+  const res: { data?: GalleryConfig } = await get(
+    `${knowledgePath()}/bases/${encodeURIComponent(kbId)}/gallery-config`,
+  )
+  return res.data ?? { attribute_sources: [], attributes: [], mode: 'all', status: {} }
 }

@@ -9,8 +9,9 @@ const knowledgeApi = readFileSync(new URL('../../../../../core/src/api/knowledge
 const request = readFileSync(new URL('../../../../../core/src/utils/request.ts', import.meta.url), 'utf8')
 
 test('批量下载使用受认证的 Blob 请求并支持取消', () => {
-  // Nexus has no batch download yet (planned, K5): the API function refuses without a request.
-  assert.match(knowledgeApi, /export function batchDownloadKnowledge[\s\S]*?nexus\.planned\('批量下载', 'K5'\)/)
+  // Batch download posts the ids with the authenticated session and returns the ZIP Blob.
+  assert.match(knowledgeApi, /export function batchDownloadKnowledge[\s\S]*?nexus\.batchDownloadKnowledge\(kbId, ids, signal\)/)
+  assert.match(request, /export async function postDown/)
   assert.match(knowledgeBase, /new AbortController\(\)/)
   assert.match(knowledgeBase, /batchDownloadController\?\.abort\(\)/)
 })

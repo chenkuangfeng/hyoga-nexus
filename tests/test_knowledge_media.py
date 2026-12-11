@@ -133,3 +133,50 @@ def test_gallery_lists_image_documents_with_captions(media_env):
             assert (caps[('kb_feature', 'vlm')]['status'], caps[('kb_feature', 'vlm')]['verified']) == ('available', False)
     finally:
         app.dependency_overrides.clear()
+
+
+def test_gallery_contract_and_filtered_listing(media_env):
+    factory, tenant_id, owner, member, kb_id = media_env
+    upload(factory, tenant_id, owner, kb_id, '销售.png', b'\x89PNG fake')
+    upload(factory, tenant_id, owner, kb_id, '说明.md', '# 说明\n普通文档'.encode())
+    drain(factory)
+
+    def session():
+        with factory() as db:
+            yield db
+    app.dependency_overrides[get_database_session] = session
+    app.dependency_overrides[get_principal] = lambda: OWNER
+    try:
+        with TestClient(app) as client:
+            path = f'/api/v1/tenants/{tenant_id}/knowledge/bases/{kb_id}'
+            contract = client.get(f'{path}/gallery-config').json()['data']
+            assert contract['attribute_sources'] == ['builtin', 'system']
+            attrs = {item['id']: item for item in contract['attributes']}
+            assert attrs['builtin:caption']['usage']['in_searchfield'] is True
+            assert attrs['builtin:is_enabled']['usage']['in_filter'] is True
+            assert attrs['system:contain.text']['usage']['in_filter'] is True
+            assert attrs['system:layout.margin']['usage']['in_filter'] is False
+            assert contract['mode'] == 'all' and contract['status'] == {}
+
+            listing = client.post(f'{path}/images', json={
+                'keyword': '柱状图', 'search_in': ['builtin:caption'],
+                'page': 1, 'page_size': 5,
+                'attr_filters': {'system:contain.text': ['block']},
+            }).json()
+            assert listing['success'] is True and listing['total'] == 1
+            assert listing['page'] == 1 and listing['page_size'] == 5
+            assert listing['data'][0]['source_name'] == '销售.png'
+            # An ineligible field is dropped, not rejected.
+            ineligible = client.post(f'{path}/images', json={'sort_by': 'system:contain.text'}).json()
+            assert ineligible['total'] == 1
+
+            from nexus_platform.persistence.models import UserRecord
+            with factory() as db, db.begin():
+                user = db.get(UserRecord, owner)
+                user.preferences = {**(user.preferences or {}), 'gallery': {
+                    'mode': 'custom', 'status': {'builtin:caption': 'on'}}}
+            custom = client.get(f'{path}/gallery-config').json()['data']
+            assert custom['mode'] == 'custom'
+            assert custom['status'] == {'builtin:caption': 'on'}
+    finally:
+        app.dependency_overrides.clear()

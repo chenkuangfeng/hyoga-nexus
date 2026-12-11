@@ -142,6 +142,21 @@ class SqliteVectorIndex(VectorIndex):
                 self._delete_rowids(db, table, rowids)
         await self._run(work)
 
+    async def delete_ids(self, collection: str, source_ids: Sequence[str]) -> None:
+        if not source_ids:
+            return
+        table = self._table(collection)
+
+        def work():
+            with self._connect() as db:
+                if not self._exists(db, table):
+                    return
+                rowids = [r[0] for r in db.execute(
+                    f'SELECT rowid FROM {table} WHERE chunk_id IN (SELECT value FROM json_each(?))',
+                    (json.dumps(list(source_ids)),))]
+                self._delete_rowids(db, table, rowids)
+        await self._run(work)
+
     async def drop_collection(self, collection: str) -> None:
         table = self._table(collection)
 

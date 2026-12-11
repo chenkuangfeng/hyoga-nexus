@@ -178,29 +178,33 @@ async def _questions(factory, version_id: UUID, model: UUID) -> None:
             reply = await llm.complete(factory, tenant_id, owner_id, model, 'knowledge.enrich', system,
                                        prompts.questions_message([text for _, text in batch]), 1500)
             parsed = prompts.parse_questions(reply, len(batch), count)
-            pairs = [(cid, question) for (cid, _), questions in zip(batch, parsed) for question in questions]
+            question_sets = {
+                cid: [{'id': new_id().hex, 'question': question} for question in questions]
+                for (cid, _), questions in zip(batch, parsed)
+            }
+            pairs = [(cid, item['id'], item['question']) for cid, items in question_sets.items()
+                     for item in items]
             if not pairs:
                 continue
             vectors: list = [None] * len(pairs)
             if use_vectors:
                 client = embedding.embedder(factory, tenant_id, owner_id, embed_model, 'knowledge.embedding')
                 try:
-                    vectors = await client.embed([q for _, q in pairs])
+                    vectors = await client.embed([q for _, _, q in pairs])
                 finally:
                     await client.close()
                 dimension = len(vectors[0]) if vectors and vectors[0] else dimension
-            counters: dict[UUID, int] = {}
             index_rows = []
-            for (cid, question), vector in zip(pairs, vectors):
-                n = counters[cid] = counters.get(cid, -1) + 1
-                index_rows.append(IndexRow(f'q:{cid}:{n}', str(kb_id), str(version_id),
+            for (cid, question_id, question), vector in zip(pairs, vectors):
+                index_rows.append(IndexRow(f'q:{cid}:{question_id}', str(kb_id), str(version_id),
                                            tokenize(question) if keyword else '', vector))
             await index.upsert(collection_name(str(kb_id)), index_rows, dimension=dimension if use_vectors else None)
             with factory() as db, db.begin():
-                for (cid, _), questions in zip(batch, parsed):
+                for cid, items in question_sets.items():
                     chunk = db.get(KnowledgeChunkRecord, cid)
                     if chunk is not None:
-                        chunk.questions = questions
+                        chunk.questions = [{**item, 'content_revision': chunk.content_revision}
+                                           for item in items]
     finally:
         await index.close()
 

@@ -195,20 +195,90 @@ capabilities.mark_available('kb_feature', 'asr', verified=False)
 capabilities.mark_available('kb_feature', 'image_gallery', verified=False)
 
 
-def list_images(db, kb, *, keyword: str = '', document_ids: list[UUID] | None = None, offset: int = 0,
-                limit: int = 30) -> tuple[list[dict[str, Any]], int]:
-    """Image documents of a base for the gallery: the caption is the text the vision model produced.
+_STATUS = {'ready': 2, 'processing': 1, 'failed': 0}
 
-    Only current, searchable versions are listed (same visibility as search); the caller checked read access.
+
+_DEFAULT_SEARCH_FIELDS = ('builtin:caption', 'builtin:ocr_text')
+
+
+def _asset_field(item: dict[str, Any], attr_id: str) -> Any:
+    """Value of one gallery field on a projected asset, ``None`` when unobserved."""
+    source, sep, name = (attr_id or '').partition(':')
+    if not sep:
+        # Legacy bare sort names map onto their builtin ids.
+        source, name = 'builtin', attr_id
+    if source == 'builtin':
+        if name in ('caption', 'ocr_text'):
+            return item.get(name, '')
+        if name == 'is_enabled':
+            return 'true' if item.get('is_enabled') else 'false'
+        if name in ('created_at', 'updated_at'):
+            return item.get(name, '')
+        return None
+    attrs = item.get('attrs') or {}
+    return attrs.get(name) if isinstance(attrs, dict) else None
+
+
+def _filter_matches(item: dict[str, Any], attr_filters: dict[str, list[str]] | None) -> bool:
+    """Values within one attribute are OR-ed; attributes are AND-ed.
+
+    An image never observed for an attribute is not constrained by it:
+    absence is silence, not a mismatch (WeKnora's ``IS NULL OR value IN``).
+    """
+    for attr_id, values in (attr_filters or {}).items():
+        value = _asset_field(item, attr_id)
+        if value is None:
+            continue
+        if str(value) not in {str(v) for v in values}:
+            return False
+    return True
+
+
+def _rules_allow(item: dict[str, Any], attr_rules: dict[str, dict[str, str]] | None) -> bool:
+    """Apply per-value verdicts: ``on`` outranks ``off``; unclaimed images stay visible."""
+    on = off = False
+    for attr_id, verdicts in (attr_rules or {}).items():
+        value = _asset_field(item, attr_id)
+        if value is None:
+            continue
+        verdict = (verdicts or {}).get(str(value))
+        if verdict == 'on':
+            on = True
+        elif verdict == 'off':
+            off = True
+    return on or not off
+
+
+def _sort_value(item: dict[str, Any], sort_by: str) -> str:
+    value = _asset_field(item, sort_by)
+    if value is None:
+        return ''
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    return str(value).casefold()
+
+
+def list_images(db, kb, *, keyword: str = '', document_ids: list[UUID] | None = None, offset: int = 0,
+                limit: int = 20, enabled: bool | None = None, sort_by: str = '',
+                sort_order: str = 'desc', search_in: list[str] | None = None,
+                attr_filters: dict[str, list[str]] | None = None,
+                attr_rules: dict[str, dict[str, str]] | None = None) -> tuple[list[dict[str, Any]], int]:
+    """Image documents of a base projected as WeKnora ``ImageAsset`` rows.
+
+    Only current, searchable versions are listed (same visibility as search);
+    the caller checked read access.  Caption/OCR search, attribute filters,
+    per-value rules and sorting follow the gallery contract: unobserved
+    attributes are neutral, and an ``on`` rule outranks an ``off`` one.
     """
     from sqlalchemy import select
     from nexus_platform.persistence.models import KnowledgeChunkRecord, KnowledgeDocumentRecord
 
     rows = db.scalars(select(KnowledgeDocumentRecord).where(
         KnowledgeDocumentRecord.kb_id == kb.id, KnowledgeDocumentRecord.status == 'active',
-        KnowledgeDocumentRecord.current_version_id.is_not(None)).order_by(KnowledgeDocumentRecord.updated_at.desc())).all()
-    items = []
+        KnowledgeDocumentRecord.current_version_id.is_not(None))).all()
+    search_fields = tuple(search_in or _DEFAULT_SEARCH_FIELDS)
     needle = keyword.strip().casefold()
+    items = []
     for doc in rows:
         if suffix_of(doc.filename) not in IMAGE_MIME or (document_ids and doc.id not in document_ids):
             continue
@@ -216,9 +286,29 @@ def list_images(db, kb, *, keyword: str = '', document_ids: list[UUID] | None = 
             KnowledgeChunkRecord.version_id == doc.current_version_id, KnowledgeChunkRecord.parent_id.is_(None))
             .order_by(KnowledgeChunkRecord.ordinal).limit(1))
         caption = chunk.content if chunk is not None else ''
-        if needle and needle not in caption.casefold() and needle not in doc.filename.casefold():
+        item = {
+            'id': str(doc.id), 'chunk_id': str(chunk.id) if chunk is not None else '',
+            'knowledge_id': str(doc.id), 'source_name': doc.filename, 'chunk_type': '',
+            'url': f'documents/{doc.id}/download', 'original_url': f'documents/{doc.id}/download',
+            'caption': caption, 'ocr_text': '', 'attrs': {},
+            'is_enabled': chunk.is_enabled if chunk is not None else True,
+            'status': _STATUS.get(chunk.index_status if chunk is not None else 'ready', 0),
+            'created_at': doc.created_at.isoformat(), 'updated_at': doc.updated_at.isoformat(),
+        }
+        if needle:
+            if not any(needle in str(_asset_field(item, field) or '').casefold() for field in search_fields):
+                continue
+        if enabled is not None and bool(item['is_enabled']) != enabled:
             continue
-        items.append({'id': str(doc.id), 'chunk_id': str(chunk.id) if chunk is not None else '',
-                      'knowledge_id': str(doc.id), 'source_name': doc.filename, 'url': f'documents/{doc.id}/download',
-                      'caption': caption, 'ocr_text': '', 'attrs': {}, 'is_enabled': True})
-    return items[max(0, offset):max(0, offset) + max(1, min(limit, 100))], len(items)
+        if not _filter_matches(item, attr_filters):
+            continue
+        if not _rules_allow(item, attr_rules):
+            continue
+        items.append(item)
+    # WeKnora defaults to created_at descending; an ineligible id was already
+    # pruned by the handler, so a bare/empty value is the default.
+    key = sort_by or 'builtin:created_at'
+    reverse = (sort_order or 'desc').casefold() != 'asc'
+    items.sort(key=lambda item: (_sort_value(item, key), item['id']), reverse=reverse)
+    size = max(1, min(limit, 1000))
+    return items[max(0, offset):max(0, offset) + size], len(items)

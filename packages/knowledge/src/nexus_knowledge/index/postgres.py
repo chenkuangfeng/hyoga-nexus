@@ -117,6 +117,16 @@ class PostgresVectorIndex(VectorIndex):
                 await conn.execute(f'DELETE FROM {table} WHERE version_id = ANY(%s)', (list(version_ids),))
                 await conn.commit()
 
+    async def delete_ids(self, collection: str, source_ids: Sequence[str]) -> None:
+        if not source_ids:
+            return
+        table = self._table(collection)
+        conn = await self._connect()
+        async with conn:
+            if await self._exists(conn, table):
+                await conn.execute(f'DELETE FROM {table} WHERE chunk_id = ANY(%s)', (list(source_ids),))
+                await conn.commit()
+
     async def drop_collection(self, collection: str) -> None:
         table = self._table(collection)
         conn = await self._connect()

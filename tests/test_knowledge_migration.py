@@ -134,3 +134,24 @@ def test_folder_migration_preserves_existing_document_paths(tmp_path):
     command.upgrade(config, 'head')
     with engine.connect() as db:
         assert db.execute(text('SELECT folder_path FROM knowledge_documents WHERE id = :d'), {'d': doc_id}).scalar_one() == '资料/既有目录'
+
+
+def test_chunk_edit_and_transfer_schema_round_trip_on_sqlite(tmp_path):
+    url = 'sqlite:///' + str(tmp_path / 'chunk-edits.db')
+    config = Config('alembic.ini')
+    config.attributes['database_url'] = url
+    command.upgrade(config, 'f3b5d7e9a1c2')
+    command.upgrade(config, 'head')
+    engine = create_engine(url)
+
+    document_columns = {column['name'] for column in inspect(engine).get_columns('knowledge_documents')}
+    chunk_columns = {column['name'] for column in inspect(engine).get_columns('knowledge_chunks')}
+    assert 'source_type' in document_columns
+    assert {'source_content', 'content_revision', 'index_status', 'last_editor_id', 'is_enabled'} <= chunk_columns
+    assert {'knowledge_chunk_revisions', 'knowledge_transfer_tasks'} <= set(inspect(engine).get_table_names())
+
+    command.downgrade(config, 'f3b5d7e9a1c2')
+    assert 'source_type' not in {column['name'] for column in inspect(engine).get_columns('knowledge_documents')}
+    assert not {'source_content', 'content_revision', 'index_status', 'last_editor_id',
+                'is_enabled'} & {column['name'] for column in inspect(engine).get_columns('knowledge_chunks')}
+    assert not {'knowledge_chunk_revisions', 'knowledge_transfer_tasks'} & set(inspect(engine).get_table_names())

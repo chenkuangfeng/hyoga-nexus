@@ -69,6 +69,10 @@ class VectorIndex(ABC):
         """Remove every row of the given document versions."""
 
     @abstractmethod
+    async def delete_ids(self, collection: str, source_ids: Sequence[str]) -> None:
+        """Remove rows by their index row id (chunk id or a derived question/page id)."""
+
+    @abstractmethod
     async def drop_collection(self, collection: str) -> None:
         """Remove every row of a knowledge base."""
 

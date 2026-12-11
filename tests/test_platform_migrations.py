@@ -76,7 +76,7 @@ def test_platform_migration_upgrade_downgrade_roundtrip(tmp_path):
             "outbox_records",
         } <= tables
         assert {"model_profile_versions", "agent_versions", "agent_draft_bindings"}.isdisjoint(tables)
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "a1b2c3d4e5f7"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "a8c9d0e1f2b3"
         assert _unmapped_differences(connection) == []
     engine.dispose()
 

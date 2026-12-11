@@ -1,5 +1,7 @@
 """Knowledge HTTP API on SQLite (openspec 2026-11-06-knowledge-base K1 API)."""
 import asyncio
+import io
+import zipfile
 
 import pytest
 from cryptography.fernet import Fernet
@@ -69,6 +71,10 @@ def test_base_document_and_search_flow(api):
     assert listed['total'] == 1 and listed['items'][0]['parse_status'] == 'completed'
     chunks = client.get(f'{path}/documents/{doc["id"]}/chunks').json()
     assert chunks['total'] == 1 and chunks['items'][0]['section'] == ['安装']
+    files = client.get(f'{path}/search', params={'keyword': '手册'}).json()
+    assert files['success'] is True and files['total'] == 1
+    assert files['data'][0]['knowledge_base_id'] == kb_id
+    assert files['data'][0]['knowledge_base_name'] == '产品手册'
     identity[0] = MEMBER
     found = client.post(path + '/search', json={'query': '安装程序'})
     assert found.status_code == 200, found.text
@@ -82,6 +88,86 @@ def test_base_document_and_search_flow(api):
     assert {'knowledge_base.created', 'knowledge_document.uploaded'} <= {item['action'] for item in activity}
     assert client.delete(f'{path}/bases/{kb_id}').status_code == 204
     assert client.get(f'{path}/bases/{kb_id}').status_code == 404
+
+
+def test_manual_chunks_transfer_copy_and_batch_download(api):
+    client, path, _, factory = api
+    admin = path.replace('/knowledge', '/admin/knowledge')
+    base_body = {'visibility': 'tenant', 'indexing_strategy': {'vector': False, 'keyword': True},
+                 'name': '编辑与迁移'}
+    source_id = client.post(admin + '/bases', json=base_body).json()['id']
+    target_body = {**base_body, 'name': '迁移目标'}
+    target_id = client.post(admin + '/bases', json=target_body).json()['id']
+
+    uploaded = client.post(f'{path}/bases/{source_id}/documents',
+                           files={'file': ('原文.md', '原文内容。'.encode(), 'text/markdown')})
+    assert uploaded.status_code == 201, uploaded.text
+    document = uploaded.json()['document']
+    drain(factory)
+    original_chunk = client.get(f'{path}/documents/{document["id"]}/chunks').json()['items'][0]
+
+    edited = client.put(f'{path}/documents/{document["id"]}/chunks/{original_chunk["id"]}',
+                        json={'content': '更新后的内容。', 'expected_revision': 0})
+    assert edited.status_code == 200, edited.text
+    assert edited.json()['chunk']['content'] == '更新后的内容。'
+    assert edited.json()['chunk']['content_revision'] == 1
+    revisions = client.get(f'{path}/documents/{document["id"]}/chunks/{original_chunk["id"]}/revisions').json()
+    assert [item['content'] for item in revisions['items']] == [original_chunk['content']]
+    stale = client.put(f'{path}/documents/{document["id"]}/chunks/{original_chunk["id"]}',
+                       json={'content': '并发覆盖。', 'expected_revision': 0})
+    assert stale.status_code == 409
+    reverted = client.post(f'{path}/documents/{document["id"]}/chunks/{original_chunk["id"]}/revert',
+                           json={'revision': 0, 'expected_revision': 1})
+    assert reverted.status_code == 200, reverted.text
+    assert reverted.json()['chunk']['content'] == original_chunk['content']
+    assert reverted.json()['chunk']['content_revision'] == 2
+
+    manual = client.post(f'{path}/bases/{source_id}/manual',
+                         json={'title': '手工笔记', 'content': '手工内容。', 'status': 'publish'})
+    assert manual.status_code == 201, manual.text
+    assert manual.json()['source_type'] == 'manual'
+    manual_id = manual.json()['id']
+    drain(factory)
+    manual_chunks = client.get(f'{path}/documents/{manual_id}/chunks').json()
+    assert '手工内容' in manual_chunks['items'][0]['content']
+    updated_manual = client.put(f'{path}/manual/{manual_id}',
+                                json={'title': '手工笔记', 'content': '更新后的手工内容。', 'status': 'publish'})
+    assert updated_manual.status_code == 200, updated_manual.text
+    drain(factory)
+    assert '更新后的手工内容' in client.get(
+        f'{path}/documents/{manual_id}/chunks').json()['items'][0]['content']
+
+    archive = client.post(f'{path}/bases/{source_id}/documents/batch-download',
+                          json={'ids': [document['id'], manual_id]})
+    assert archive.status_code == 200 and archive.headers['content-type'] == 'application/zip'
+    with zipfile.ZipFile(io.BytesIO(archive.content)) as bundle:
+        assert {'原文.md', '手工笔记.md'} <= set(bundle.namelist())
+
+    moved = client.post(path + '/move', json={'knowledge_ids': [document['id']], 'source_kb_id': source_id,
+                                              'target_kb_id': target_id, 'mode': 'reparse'})
+    assert moved.status_code == 200, moved.text
+    move_progress = client.get(f'{path}/move/progress/{moved.json()["task_id"]}').json()
+    assert move_progress['status'] == 'completed' and move_progress['processed'] == 1
+    drain(factory)
+    assert document['id'] in {item['id'] for item in
+                              client.get(f'{path}/bases/{target_id}/documents').json()['items']}
+    assert document['id'] not in {item['id'] for item in
+                                  client.get(f'{path}/bases/{source_id}/documents').json()['items']}
+
+    copied = client.post(path + '/copy', json={'source_id': source_id})
+    assert copied.status_code == 200, copied.text
+    copy_data = copied.json()['data']
+    copy_progress = client.get(f'{path}/copy/progress/{copy_data["task_id"]}').json()
+    assert copy_progress['success'] is True and copy_progress['data']['status'] == 'completed'
+    drain(factory)
+    copied_documents = client.get(f'{path}/bases/{copy_data["target_id"]}/documents').json()['items']
+    assert len(copied_documents) == 1
+    assert copied_documents[0]['filename'] == '手工笔记.md'
+    assert copied_documents[0]['source_type'] == 'manual'
+
+    duplicated = client.post(f'{path}/bases/{source_id}/duplicate')
+    assert duplicated.status_code == 201, duplicated.text
+    assert duplicated.json()['id'] != source_id and '副本' in duplicated.json()['name']
 
 
 def test_planned_features_and_limits_are_refused(api):

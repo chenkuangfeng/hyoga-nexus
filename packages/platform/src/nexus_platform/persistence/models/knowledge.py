@@ -133,6 +133,7 @@ class KnowledgeDocumentRecord(Base):
     __tablename__ = 'knowledge_documents'
     __table_args__ = (
         CheckConstraint("status IN ('active','deleting')", name='ck_knowledge_documents_status'),
+        CheckConstraint("source_type IN ('upload','manual','url')", name='ck_knowledge_documents_source_type'),
         Index('ix_knowledge_documents_kb', 'kb_id', 'status'),
         Index('uq_knowledge_documents_name', 'kb_id', 'folder_path', 'filename', unique=True,
               sqlite_where=text("status = 'active'"), postgresql_where=text("status = 'active'")),
@@ -151,6 +152,8 @@ class KnowledgeDocumentRecord(Base):
     tag_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     folder_path: Mapped[str] = mapped_column(String(1024), nullable=False, default='', server_default='')
     custom_metadata: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    #: Where the document came from. Manual documents can be edited in place; URL documents keep the fetched body.
+    source_type: Mapped[str] = mapped_column(String(16), nullable=False, default='upload', server_default='upload')
     created_by: Mapped[UUID] = mapped_column(ForeignKey('users.id', ondelete='RESTRICT'), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -163,7 +166,7 @@ class KnowledgeDocumentVersionRecord(Base):
     __table_args__ = (
         UniqueConstraint('document_id', 'version', name='uq_knowledge_versions_number'),
         Index('ix_knowledge_versions_hash', 'kb_id', 'content_hash'),
-        CheckConstraint("state IN ('pending','parsed','embedded','ready','failed','superseded')",
+        CheckConstraint("state IN ('draft','pending','parsed','embedded','ready','failed','cancelled','superseded')",
                         name='ck_knowledge_versions_state'),
     )
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
@@ -192,13 +195,22 @@ class KnowledgeDocumentVersionRecord(Base):
 
 class KnowledgeChunkRecord(Base):
     __tablename__ = 'knowledge_chunks'
-    __table_args__ = (UniqueConstraint('version_id', 'ordinal', name='uq_knowledge_chunks_ordinal'),)
+    __table_args__ = (UniqueConstraint('version_id', 'ordinal', name='uq_knowledge_chunks_ordinal'),
+                      CheckConstraint("index_status IN ('ready','processing','failed')",
+                                      name='ck_knowledge_chunks_index_status'))
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     kb_id: Mapped[UUID] = mapped_column(ForeignKey('knowledge_bases.id', ondelete='CASCADE'), nullable=False)
     version_id: Mapped[UUID] = mapped_column(ForeignKey('knowledge_document_versions.id', ondelete='CASCADE'),
                                              nullable=False)
     ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    #: Immutable parser output. Manual edits replace ``content`` and keep this for parent reconstruction.
+    source_content: Mapped[str] = mapped_column(Text, nullable=False, default='', server_default='')
+    #: Incremented on every user edit or rollback and used for optimistic concurrency.
+    content_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default='0')
+    #: Whether the current text is reflected in the vector store.
+    index_status: Mapped[str] = mapped_column(String(16), nullable=False, default='ready', server_default='ready')
+    last_editor_id: Mapped[str] = mapped_column(String(64), nullable=False, default='', server_default='')
     page: Mapped[int | None] = mapped_column(Integer)
     section: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     char_start: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -208,8 +220,62 @@ class KnowledgeChunkRecord(Base):
     parent_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     #: False for parents of a parent-child split: stored and readable, not embedded and not searched.
     indexed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
-    #: Questions the model wrote for this chunk (K5.2); each is an extra index row that resolves back to the chunk.
-    questions: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    #: False disables the chunk and removes its rows from retrieval until re-enabled.
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    #: Generated questions with stable ids and the content revision they were written for.
+    questions: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+
+
+class KnowledgeChunkRevisionRecord(Base):
+    """An immutable copy of a chunk before a user edit (WeKnora ``ChunkRevision``)."""
+
+    __tablename__ = 'knowledge_chunk_revisions'
+    __table_args__ = (
+        UniqueConstraint('chunk_id', 'revision', name='uq_knowledge_chunk_revisions_revision'),
+        Index('ix_knowledge_chunk_revisions_kb', 'kb_id'),
+        Index('ix_knowledge_chunk_revisions_knowledge', 'knowledge_id'),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey('tenants.id', ondelete='CASCADE'), nullable=False)
+    kb_id: Mapped[UUID] = mapped_column(ForeignKey('knowledge_bases.id', ondelete='CASCADE'), nullable=False)
+    knowledge_id: Mapped[UUID] = mapped_column(ForeignKey('knowledge_documents.id', ondelete='CASCADE'), nullable=False)
+    chunk_id: Mapped[UUID] = mapped_column(ForeignKey('knowledge_chunks.id', ondelete='CASCADE'), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    editor_id: Mapped[str] = mapped_column(String(64), nullable=False, default='')
+    edit_source: Mapped[str] = mapped_column(String(16), nullable=False, default='user')
+    edited_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class KnowledgeTransferTaskRecord(Base):
+    """Progress of a WeKnora-style cross-base document transfer (``move``; ``copy`` is reserved).
+
+    The transfer itself runs synchronously in the request that creates the row. The row keeps the WeKnora
+    ``task_id`` contract: the client polls the progress endpoint after the response even when the work has
+    already finished, so a slow request never loses the final state.
+    """
+
+    __tablename__ = 'knowledge_transfer_tasks'
+    __table_args__ = (
+        CheckConstraint("kind IN ('move','copy')", name='ck_knowledge_transfer_tasks_kind'),
+        CheckConstraint("status IN ('pending','running','completed','failed')",
+                        name='ck_knowledge_transfer_tasks_status'),
+        Index('ix_knowledge_transfer_tasks_tenant', 'tenant_id', 'created_at'),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey('tenants.id', ondelete='CASCADE'), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    source_kb_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    target_kb_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default='pending')
+    total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    processed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    message: Mapped[str] = mapped_column(Text, nullable=False, default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class KnowledgeJobRecord(Base):
@@ -241,7 +307,8 @@ class KnowledgeJobRecord(Base):
 
 
 __all__ = ['VectorStoreRecord', 'StorageBackendRecord', 'KnowledgeBaseRecord', 'KnowledgeDocumentRecord',
-           'KnowledgeDocumentVersionRecord', 'KnowledgeChunkRecord', 'KnowledgeJobRecord', 'GraphStoreRecord',
+           'KnowledgeDocumentVersionRecord', 'KnowledgeChunkRecord', 'KnowledgeChunkRevisionRecord',
+           'KnowledgeTransferTaskRecord', 'KnowledgeJobRecord', 'GraphStoreRecord',
            'GraphBuildRecord', 'GraphEntityRecord', 'GraphRelationRecord', 'GraphCommunityRecord',
            'GraphExtractionCacheRecord', 'FaqEntryRecord', 'KnowledgeTagRecord', 'ParserEngineConfigRecord']
 

@@ -121,6 +121,12 @@ class MilvusVectorIndex(VectorIndex):
             await self._call('/v2/vectordb/entities/delete',
                              {'collectionName': name, 'filter': _in_list('version_id', version_ids)})
 
+    async def delete_ids(self, collection: str, source_ids: Sequence[str]) -> None:
+        name = self._name(collection)
+        if source_ids and await self._exists(name):
+            await self._call('/v2/vectordb/entities/delete',
+                             {'collectionName': name, 'filter': _in_list('chunk_id', source_ids)})
+
     async def drop_collection(self, collection: str) -> None:
         name = self._name(collection)
         if await self._exists(name):

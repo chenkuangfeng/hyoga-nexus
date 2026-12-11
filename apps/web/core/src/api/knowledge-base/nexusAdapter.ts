@@ -115,9 +115,12 @@ export function toNexusBaseInput(data: Json): Json {
 
 /** WeKnora `parse_status` of a Nexus document. */
 export function parseStatus(doc: Json): string {
+  if (typeof doc.parse_status === 'string' && doc.parse_status) return doc.parse_status
   const latest = record(doc.latest_version)
   if (!latest.state) return 'pending'
   if (latest.state === 'failed') return 'failed'
+  if (latest.state === 'cancelled') return 'cancelled'
+  if (latest.state === 'draft') return 'pending'
   if (PROCESSING.has(latest.state)) return latest.state === 'pending' ? 'pending' : 'processing'
   return 'completed'
 }
@@ -128,12 +131,14 @@ export function toWeKnoraKnowledge(raw: unknown, kbName = ''): Json {
   const latest = record(doc.latest_version)
   const current = record(doc.current_version)
   const shown = Object.keys(latest).length ? latest : current
+  const sourceType = String(doc.source_type || 'upload')
+  const metadata = record(doc.custom_metadata)
   return {
     id: doc.id,
     knowledge_base_id: doc.kb_id,
     knowledge_base_name: kbName,
     type: 'file',
-    title: doc.filename ?? '',
+    title: doc.title ?? doc.filename ?? '',
     file_name: doc.filename ?? '',
     file_type: doc.file_type ?? '',
     file_size: shown.size ?? 0,
@@ -141,14 +146,15 @@ export function toWeKnoraKnowledge(raw: unknown, kbName = ''): Json {
     folder_path: doc.folder_path ?? '',
     tags: Array.isArray(doc.tag_ids) ? doc.tag_ids : [],
     tag_ids: Array.isArray(doc.tag_ids) ? doc.tag_ids : [],
-    custom_metadata: doc.custom_metadata ?? {},
-    description: doc.summary ?? '',
-    summary_status: doc.summary ? 'completed' : 'none',
-    source: 'upload',
-    channel: 'web',
+    custom_metadata: metadata,
+    description: doc.summary ?? doc.description ?? '',
+    summary_status: doc.summary_status ?? (doc.summary ? 'completed' : 'none'),
+    source: sourceType === 'manual' ? 'manual' : sourceType === 'url' ? 'url' : 'upload',
+    channel: typeof metadata.channel === 'string' && metadata.channel ? metadata.channel : 'web',
     parse_status: parseStatus(doc),
     enable_status: 'enabled',
-    error_message: latest.state === 'failed' ? (latest.error_message || latest.error_code || '') : '',
+    error_message: latest.state === 'failed' || latest.state === 'cancelled'
+      ? (latest.error_message || latest.error_code || '') : '',
     chunk_count: current.chunk_count ?? 0,
     version: shown.version ?? 0,
     created_at: doc.created_at,
@@ -160,6 +166,12 @@ export function toWeKnoraKnowledge(raw: unknown, kbName = ''): Json {
 /** Nexus chunk → WeKnora `Chunk`. */
 export function toWeKnoraChunk(raw: unknown, knowledgeId: string): Json {
   const chunk = record(raw)
+  const metadata = record(chunk.metadata)
+  const questions = Array.isArray(metadata.generated_questions) ? metadata.generated_questions
+    : Array.isArray(chunk.generated_questions) ? chunk.generated_questions
+      : Array.isArray(chunk.questions) ? chunk.questions.map((question: unknown, index: number) => ({
+        id: `${chunk.id}:${index}`, question: String(question),
+      })) : []
   return {
     id: chunk.id,
     knowledge_id: knowledgeId,
@@ -167,10 +179,16 @@ export function toWeKnoraChunk(raw: unknown, knowledgeId: string): Json {
     chunk_index: chunk.ordinal ?? 0,
     start_at: chunk.char_start ?? 0,
     end_at: chunk.char_end ?? 0,
-    is_enabled: true,
-    chunk_type: 'text',
-    metadata: { page: chunk.page ?? null, section: Array.isArray(chunk.section) ? chunk.section : [] },
-    generated_questions: (Array.isArray(chunk.questions) ? chunk.questions : []).map((question: string, index: number) => ({ id: `${chunk.id}:${index}`, question })),
+    content_revision: chunk.content_revision ?? 0,
+    index_status: chunk.index_status ?? 'ready',
+    is_enabled: chunk.is_enabled !== false,
+    chunk_type: chunk.chunk_type ?? 'text',
+    parent_chunk_id: chunk.parent_chunk_id ?? '',
+    metadata: { ...metadata, page: chunk.page ?? null,
+      section: Array.isArray(chunk.section) ? chunk.section : [],
+      generated_questions: questions,
+      generated_questions_revision: chunk.content_revision ?? 0 },
+    generated_questions: questions,
   }
 }
 

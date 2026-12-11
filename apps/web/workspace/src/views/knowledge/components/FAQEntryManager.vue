@@ -879,6 +879,7 @@ import {
   updateFAQEntryTagBatch,
   getKnowledgeBaseById,
   getFAQImportProgress,
+  getLastFAQImportResult,
   updateFAQImportResultDisplayStatus,
 } from '@nexus-web/core/api/knowledge-base/index'
 import * as XLSX from 'xlsx'
@@ -2199,14 +2200,8 @@ const getLastCompletedTaskId = (): string | null => {
 const loadImportResult = async () => {
   if (!props.kbId) return
 
-  const lastTaskId = getLastCompletedTaskId()
-  if (!lastTaskId) {
-    importResult.value = null
-    return
-  }
-
   try {
-    const res: any = await getFAQImportProgress(lastTaskId)
+    const res: any = await getLastFAQImportResult(props.kbId)
     const data = res?.data
     if (data && data.status === 'completed') {
       // 检查后端返回的 display_status，如果是 close 则不显示

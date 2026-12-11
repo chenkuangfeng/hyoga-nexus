@@ -66,7 +66,8 @@ def test_enrichment_adds_summary_questions_tags_and_profile(enriched):
         assert version.summary == '介绍退货政策与退款时限。'
         assert version.enrichment == {'summary': 'done', 'questions': 'done', 'tags': 'done'}
         chunk = db.scalar(select(KnowledgeChunkRecord).where(KnowledgeChunkRecord.version_id == version.id))
-        assert chunk.questions == ['东西买错了怎么处理？', '多久可以拿回钱？']
+        assert [item['question'] for item in chunk.questions] == ['东西买错了怎么处理？', '多久可以拿回钱？']
+        assert all(item['id'] and item['content_revision'] == 0 for item in chunk.questions)
         assert sorted(t.name for t in db.scalars(select(KnowledgeTagRecord))) == ['制度', '售后']
         assert sorted(doc.tag_ids) == sorted(str(t.id) for t in db.scalars(select(KnowledgeTagRecord)))
         kb = db.get(KnowledgeBaseRecord, kb_id)

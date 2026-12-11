@@ -202,13 +202,15 @@ export function mergeImageActions(
 // backend. The registry drives the attribute panel; the default actions seed
 // the OCR-condition display.
 export async function fetchImageAttrSchema(kbId: string): Promise<ImageAttrSchema> {
-  // The registry is global, not per-KB. The backend exposes it at a top-level
-  // route, the same shape as the other read-only KB-editor helpers
-  // (GET /api/v1/chunker/preview, GET /api/v1/system/parser-engines). kbId is
-  // kept in the signature for callers that pass KB context.
+  // The registry is global, not per-KB. kbId stays in the signature for callers
+  // that pass KB context; the backend serves the same declarations WeKnora does.
   void kbId;
-  // Image processing is planned (K4): the editor shows the builtin defaults.
-  return FALLBACK_IMAGE_ATTR_SCHEMA;
+  try {
+    const result = (await nexus.fetchImageAttrSchema()) as { data: ImageAttrSchema };
+    return result.data;
+  } catch {
+    return FALLBACK_IMAGE_ATTR_SCHEMA;
+  }
 }
 
 // Mirrors backend types.ImageProcessingConfig (snake_case JSON). The UI edits
@@ -293,17 +295,18 @@ export async function validateImagePipelines(
   pipelineId: string,
   params: Record<string, unknown>,
 ): Promise<{ valid: boolean; violations: ImagePipelineViolation[] }> {
-  // Image pipelines are planned (K4); nothing to validate yet.
-  void pipelineId; void params;
-  return { valid: true, violations: [] };
+  const result = (await nexus.validateImagePipelines(pipelineId, params)) as {
+    data: { valid: boolean; violations: ImagePipelineViolation[] };
+  };
+  return result.data;
 }
 
 // Fetch every registered image pipeline. The backend owns the list, so a
 // pipeline added there shows up here as an option with no frontend change. The
 // registry is global, not per-KB, hence the top-level route.
 export async function fetchImagePipelines(): Promise<ImagePipelineSpec[]> {
-  // Image pipelines are planned (K4).
-  return [];
+  const result = (await nexus.fetchImagePipelines()) as { data: ImagePipelineSpec[] };
+  return result.data;
 }
 
 export type VectorStoreSource = 'env' | 'user' | 'shared' | 'unavailable';
@@ -454,19 +457,20 @@ export function deleteKnowledgeBase(id: string) {
 }
 
 export function copyKnowledgeBase(data: { source_id: string; target_id?: string }) {
-  void data;
-  return nexus.planned('复制知识库', 'K5');
+  return nexus.copyKnowledgeBase(data);
+}
+
+export function getKnowledgeCopyProgress(taskId: string) {
+  return nexus.getKnowledgeCopyProgress(taskId);
 }
 
 export function duplicateKnowledgeBase(id: string) {
-  void id;
-  return nexus.planned('复制知识库', 'K5');
+  return nexus.duplicateKnowledgeBase(id);
 }
 
 // 获取可移动目标知识库列表（同类型、同Embedding模型）
 export function listMoveTargets(sourceKbId: string) {
-  void sourceKbId;
-  return nexus.plannedEmpty([]);
+  return nexus.listMoveTargets(sourceKbId);
 }
 
 // 移动知识到其他知识库
@@ -476,14 +480,12 @@ export function moveKnowledge(data: {
   target_kb_id: string;
   mode: 'reuse_vectors' | 'reparse';
 }) {
-  void data;
-  return nexus.planned('移动文档', 'K5');
+  return nexus.moveKnowledge(data);
 }
 
 // 获取知识移动进度
 export function getKnowledgeMoveProgress(taskId: string) {
-  void taskId;
-  return nexus.planned('移动文档', 'K5');
+  return nexus.getKnowledgeMoveProgress(taskId);
 }
 
 export function togglePinKnowledgeBase(id: string) {
@@ -514,8 +516,7 @@ export function createKnowledgeFromURL(
   kbId: string,
   data: { url: string; enable_multimodel?: boolean; tag_ids?: string[]; process_config?: KnowledgeProcessOverrides },
 ) {
-  void kbId; void data;
-  return nexus.planned('从网址导入', 'K7');
+  return nexus.createKnowledgeFromUrl(kbId, data);
 }
 
 // 手工创建知识
@@ -530,8 +531,7 @@ export function createManualKnowledge(
     process_config?: KnowledgeProcessOverrides
   },
 ) {
-  void kbId; void data;
-  return nexus.planned('手动创建文档', 'K4');
+  return nexus.createManualKnowledge(kbId, data);
 }
 
 export type KnowledgeListSortField = 'updated_at' | 'created_at' | 'file_name';
@@ -617,8 +617,7 @@ export function updateManualKnowledge(
   id: string,
   data: { title: string; content: string; status: string; process_config?: KnowledgeProcessOverrides },
 ) {
-  void id; void data;
-  return nexus.planned('编辑手动文档', 'K4');
+  return nexus.updateManualKnowledge(id, data);
 }
 
 export function reparseKnowledge(id: string, data?: { process_config?: KnowledgeProcessOverrides }) {
@@ -627,14 +626,11 @@ export function reparseKnowledge(id: string, data?: { process_config?: Knowledge
 }
 
 export function cancelKnowledgeParse(id: string) {
-  void id;
-  return nexus.planned('取消解析', 'K4');
+  return nexus.cancelKnowledgeParse(id);
 }
 
 export function getKnowledgeSpans(id: string, attempt?: number) {
-  const qs = attempt ? `?attempt=${attempt}` : '';
-  void id; void qs;
-  return nexus.plannedEmpty([]);
+  return nexus.getKnowledgeSpans(id, attempt);
 }
 
 export function delKnowledgeDetails(id: string) {
@@ -643,8 +639,7 @@ export function delKnowledgeDetails(id: string) {
 
 // 批量删除（同一知识库内）。后端会校验所有 id 隶属于 kb_id 且具有编辑权限。
 export function batchDeleteKnowledge(kbId: string, ids: string[]) {
-  void kbId;
-  return Promise.all(ids.map(id => nexus.deleteDocument(id))).then(() => ({ success: true, data: null }));
+  return nexus.batchDeleteKnowledge(kbId, ids);
 }
 
 export function downKnowledgeDetails(id: string) {
@@ -653,11 +648,11 @@ export function downKnowledgeDetails(id: string) {
 
 // 使用已有登录和租户请求头下载 ZIP，不将凭据放入下载链接。
 export function batchDownloadKnowledge(kbId: string, ids: string[], signal?: AbortSignal): Promise<Blob> {
-  return nexus.planned('批量下载', 'K5');
+  return nexus.batchDownloadKnowledge(kbId, ids, signal);
 }
 
 export function previewKnowledgeFile(id: string) {
-  return nexus.downloadDocument(id);
+  return nexus.previewKnowledgeFile(id);
 }
 
 /** @param idsQueryString - query string with ids (e.g. ids=xxx&ids=yyy) */
@@ -685,47 +680,45 @@ export interface ChunkEditPayload {
 }
 
 export function updateDocumentChunk(knowledgeId: string, chunkId: string, data: ChunkEditPayload) {
-  void knowledgeId; void chunkId; void data;
-  return nexus.planned('编辑分块', 'K4');
+  return nexus.updateDocumentChunk(knowledgeId, chunkId, data);
 }
 
 export function listChunkRevisions(knowledgeId: string, chunkId: string) {
-  void knowledgeId; void chunkId;
-  return nexus.plannedEmpty([]);
+  return nexus.listChunkRevisions(knowledgeId, chunkId);
 }
 
 export function revertDocumentChunk(knowledgeId: string, chunkId: string, revision: number, expectedRevision: number) {
-  return nexus.planned('分块版本回退', 'K4');
+  return nexus.revertDocumentChunk(knowledgeId, chunkId, revision, expectedRevision);
 }
 
 export function updateKnowledgeMetadata(knowledgeId: string, customMetadata: Record<string, unknown>) {
-  return nexus.planned('自定义元数据', 'K5');
+  return nexus.updateKnowledgeMetadata(knowledgeId, customMetadata);
 }
 
 export function updateKnowledgeSummary(knowledgeId: string, description: string) {
-  return nexus.planned('文档摘要', 'K5');
+  return nexus.updateKnowledgeSummary(knowledgeId, description);
 }
 
 export function regenerateKnowledgeSummary(knowledgeId: string) {
-  return nexus.planned('文档摘要', 'K5');
+  return nexus.regenerateKnowledgeSummary(knowledgeId);
 }
 
 // Get chunk by chunk_id only (new endpoint - to be added to backend)
 export function getChunkByIdOnly(chunkId: string) {
-  return nexus.planned('按 ID 读取分块', 'K5');
+  return nexus.getChunkByIdOnly(chunkId);
 }
 
 // Delete a single generated question from a chunk by question ID
 export function deleteGeneratedQuestion(chunkId: string, questionId: string) {
-  return nexus.planned('提问生成', 'K5');
+  return nexus.deleteGeneratedQuestion(chunkId, questionId);
 }
 
 export function upsertGeneratedQuestion(chunkId: string, question: string, questionId?: string) {
-  return nexus.planned('提问生成', 'K5');
+  return nexus.upsertGeneratedQuestion(chunkId, question, questionId);
 }
 
 export function regenerateGeneratedQuestions(chunkId: string) {
-  return nexus.planned('提问生成', 'K5');
+  return nexus.regenerateGeneratedQuestions(chunkId);
 }
 
 export function listKnowledgeTags(
@@ -758,15 +751,11 @@ export function updateKnowledgeTagBatch(data: { updates: Record<string, string[]
   return nexus.setDocumentTags(data.updates);
 }
 
-export function updateFAQEntryTagBatch(kbId: string, data: { updates: Record<number, number | null> }) {
-  // {entryId: tagId | null} → one request per tag.
-  const byTag = new Map<string, string[]>();
-  for (const [entryId, tagId] of Object.entries(data.updates)) {
-    const key = tagId === null || tagId === undefined ? '' : String(tagId);
-    byTag.set(key, [...(byTag.get(key) ?? []), entryId]);
-  }
-  return Promise.all([...byTag].map(([tagId, ids]) => nexus.updateFaqFields(kbId, ids, { tag_id: tagId || null })))
-    .then(() => ({ success: true, data: null }));
+export function updateFAQEntryTagBatch(
+  kbId: string,
+  data: { updates: Record<number | string, number | string | null> },
+) {
+  return nexus.updateFaqTagBatch(kbId, data.updates);
 }
 
 const buildQuery = (params?: Record<string, any>) => {
@@ -817,25 +806,13 @@ export interface FAQEntryFieldsUpdate {
 }
 
 export interface FAQEntryFieldsBatchRequest {
-  by_id?: Record<number, FAQEntryFieldsUpdate>
-  by_tag?: Record<number, FAQEntryFieldsUpdate>
-  exclude_ids?: number[]
+  by_id?: Record<number | string, FAQEntryFieldsUpdate>
+  by_tag?: Record<number | string, FAQEntryFieldsUpdate>
+  exclude_ids?: Array<number | string>
 }
 
 export function updateFAQEntryFieldsBatch(kbId: string, data: FAQEntryFieldsBatchRequest) {
-  // Entries are selected by id; selection by tag is planned with tags (K5).
-  const updates = data.by_id ?? {};
-  const groups = new Map<string, { ids: string[], fields: FAQEntryFieldsUpdate }>();
-  for (const [id, fields] of Object.entries(updates)) {
-    const { is_enabled, is_recommended } = fields;
-    const signature = JSON.stringify({ is_enabled, is_recommended });
-    const group = groups.get(signature) ?? { ids: [], fields: { is_enabled, is_recommended } };
-    group.ids.push(id);
-    groups.set(signature, group);
-  }
-  if (!groups.size) return nexus.planned('按标签批量修改', 'K5');
-  return Promise.all([...groups.values()].map(group => nexus.updateFaqFields(kbId, group.ids, group.fields)))
-    .then(() => ({ success: true, data: null }));
+  return nexus.updateFaqFieldsBatch(kbId, data);
 }
 
 export function deleteFAQEntries(kbId: string, ids: number[]) {
@@ -894,8 +871,12 @@ export function getFAQImportProgress(taskId: string) {
   return nexus.faqImportProgress(taskId);
 }
 
+export function getLastFAQImportResult(knowledgeBaseId: string) {
+  return nexus.lastFaqImportResult(knowledgeBaseId);
+}
+
 export function updateFAQImportResultDisplayStatus(knowledgeBaseId: string, displayStatus: 'open' | 'close') {
-  return nexus.planned('FAQ 导入', 'K3');
+  return nexus.updateFaqImportResultDisplay(knowledgeBaseId, displayStatus);
 }
 
 export function searchKnowledge(
@@ -905,19 +886,11 @@ export function searchKnowledge(
   fileTypes?: string[],
   options?: { agent_id?: string; agent_source_tenant_id?: string; recent?: boolean }
 ) {
-  const query = new URLSearchParams();
-  if (keyword) {
-    query.set('keyword', keyword);
-  }
-  query.set('offset', String(offset));
-  query.set('limit', String(limit));
-  if (fileTypes && fileTypes.length > 0) {
-    query.set('file_types', fileTypes.join(','));
-  }
-  if (options?.agent_id) query.set('agent_id', options.agent_id);
-  if (options?.agent_source_tenant_id) query.set('agent_source_tenant_id', options.agent_source_tenant_id);
-  if (options?.recent) query.set('recent', 'true');
-  return nexus.plannedEmpty([], { total: 0 });
+  // Nexus scopes a file search to the caller's readable bases; shared-agent
+  // scoping is handled by the caller's tenant, not by a separate agent id.
+  void options?.agent_id;
+  void options?.agent_source_tenant_id;
+  return nexus.searchKnowledgeFiles(keyword, offset, limit, fileTypes, options?.recent === true);
 }
 
 export function knowledgeSemanticSearch(data: {
@@ -929,6 +902,5 @@ export function knowledgeSemanticSearch(data: {
 }
 
 export function batchReparseKnowledge(kbId: string, ids: string[], processConfig?: KnowledgeProcessOverrides) {
-  void kbId; void processConfig;
-  return Promise.all(ids.map(id => nexus.retryDocument(id))).then(() => ({ success: true, data: null }));
+  return nexus.batchReparseKnowledge(kbId, ids, processConfig as Record<string, unknown> | undefined);
 }

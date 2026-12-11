@@ -261,7 +261,11 @@ def test_parent_child_chunking_matches_children_and_returns_parents(env):
         version = db.get(KnowledgeDocumentVersionRecord, doc.current_version_id)
         assert version.chunk_count == len(parents) and version.indexed_count == len(children)
         listed, total = service.chunks_of(db, tenant_id, member, doc_id)
-        assert total == len(parents)  # readers see parents, not the small children
+        assert total == len(children) and all(row.indexed for row in listed)  # WeKnora default: text chunks
+        from nexus_platform.knowledge import chunks as chunk_service
+        parent_rows, parent_total = chunk_service.list_chunks(
+            db, tenant_id, member, doc_id, chunk_types=('parent_text',), limit=100)
+        assert parent_total == len(parents) and all(not row.indexed for row in parent_rows)
     result = find(factory, tenant_id, member, '独一无二的关键短语')
     assert len(result.hits) == 1
     hit = result.hits[0]

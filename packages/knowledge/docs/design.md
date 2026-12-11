@@ -2,18 +2,48 @@
 
 ## 分层
 
-纯领域（本包）→ 平台（`nexus_platform.knowledge`：`access` 授权、`stores` 向量库与存储注册、`service` 库与文档、`jobs` 可恢复作业、`search` Pre-Filter 与混合检索、`tools` Run 侧工具与引用）→ 接口（`apps/api/.../http/knowledge.py`）与 worker（`knowledge_index.py`）。
+纯领域（本包）→ 平台（`nexus_platform.knowledge`：`access` 授权、`stores` 向量库与存储注册、`service` 库与文档、
+`jobs` 可恢复作业、`faq` FAQ、`wiki` Wiki、`media` 媒体与图库、`chunks` 分块版本、`search` Pre-Filter 与混合检索、
+`tools` Run 侧工具与引用）→ 接口（`apps/api/.../http/knowledge.py`、`knowledge_wiki.py`）与 worker
+（`knowledge_index.py`）。
 
 ## 关键流程
 
 1. 上传：计算 SHA-256；库内已有相同哈希则返回已有文档；否则写原文件再建待处理版本与索引作业。
-2. 索引作业（worker）：`pending → parsed`（解析与分块，替换版本的块）→ `embedded`（按批写入向量库，`indexed_count` 断点续做）→ `ready`（同一事务切换文档的当前版本，旧版本标 `superseded` 并清理其索引行）。解析错误直接失败；其他错误 30 秒、2 分钟、10 分钟退避，第 4 次失败。作业以 10 分钟租约领取。
-3. 检索：`resolve_scope` 在平台库算出可读库与当前版本；每个库在其向量库上以 `Scope` 做服务端过滤；融合后回平台库取文本，再按范围过滤一次。向量通道的查询向量用查询者自己的 Key 计算，失败则关闭该通道并写审计 `knowledge.search_degraded`。
-4. 引用：工具返回的块按首次出现编号，证据登记存入 Run 进度；重复正文只输出编号；Run 完成时解析最终回答的 `[ID:n]`。
+2. 索引作业（worker）：`pending → parsed`（解析与分块，替换版本的块）→ `embedded`（按批写入向量库，
+   `indexed_count` 断点续做）→ `ready`（同一事务切换文档的当前版本，旧版本标 `superseded` 并清理其索引行）。
+   解析错误直接失败；其他错误 30 秒、2 分钟、10 分钟退避，第 4 次失败。作业以 10 分钟租约领取。
+3. 检索：`resolve_scope` 在平台库算出可读库与当前版本；每个库在其向量库上以 `Scope` 做服务端过滤；融合后
+   回平台库取文本，再按范围过滤一次。向量通道的查询向量用查询者自己的 Key 计算，失败则关闭该通道并写审计
+   `knowledge.search_degraded`。
+4. 引用：工具返回的块按首次出现编号，证据登记存入 Run 进度；重复正文只输出编号；Run 完成时解析最终回答的
+   `[ID:n]`。
+
+## 图库契约
+
+`nexus_knowledge.images` 是图库的唯一声明来源：
+
+- `GALLERY_BUILTIN_ATTRIBUTES` 描述资产自身字段（caption、ocr_text、created_at、updated_at、is_enabled）。
+- `IMAGE_ATTR_REGISTRY` 同时生成 `system` 源；extent / presence 默认可筛选，`internal` 属性只供预处理调度，
+  默认不进入筛选面板。
+- `resolve_gallery_config()` 按 source → system → KB → user 合并使用方式，返回 `attribute_sources`、
+  `attributes`、`mode` 与 `status`。Nexus 当前从 `users.preferences.gallery` 读取用户层，system/KB 层已预留。
+- `constrain_gallery_filter()` 在接口层裁剪客户端搜索/排序/筛选字段；不合法字段静默丢弃，与 WeKnora 一致。
+- `media.list_images()` 默认搜索 caption + ocr_text，默认按 created_at 倒序；属性缺失视为未观测，不因筛选
+  或裁决被强制隐藏。
+
+## FAQ 导入结果
+
+`faq.import_entries()` 在同步导入后把最后一次结果写入 `knowledge_bases.settings['faq_last_import_result']`，
+包含成功/失败计数、阻塞条目、导入模式、导入时间与 `display_status`。`last_import_result()` 将其整理成 WeKnora
+进度形状，`set_import_result_display()` 只切换 `open` / `close`。这样前端刷新后仍能通过
+`/faq/import/last-result` 恢复结果卡片，关闭操作也落库。
 
 ## 数据
 
-平台库保存库、文档、不可变版本、块（文本与位置）、作业、向量库与存储后端注册（密钥用部署密钥按记录 ID 绑定加密，列表打码）。向量与关键词索引是派生数据，由所选向量库保存，可由块重建。
+平台库保存库、文档、不可变版本、块（文本与位置）、块修订、FAQ 条目、Wiki 页面与链接、转移任务、作业、
+向量库与存储后端注册（密钥用部署密钥按记录 ID 绑定加密，列表打码）。向量与关键词索引是派生数据，由所选
+向量库保存，可由块重建。
 
 ## 配置
 
@@ -21,4 +51,5 @@
 
 ## 已知限制
 
-PostgreSQL、Qdrant、Elasticsearch、Milvus 引擎代码未经真实环境验证；本机内存不足以运行 `pnpm build`，前端以单元测试和局部类型检查验证。
+PostgreSQL、Qdrant、Elasticsearch、Milvus 引擎代码未经真实环境验证；图片属性观察尚未接入真实 VLM 观测，
+图库的 system 属性当前只提供契约与筛选语义。

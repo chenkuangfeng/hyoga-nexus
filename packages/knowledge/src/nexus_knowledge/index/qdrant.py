@@ -82,6 +82,13 @@ class QdrantVectorIndex(VectorIndex):
         await self.client.request('POST', f'/collections/{name}/points/delete?wait=true', {
             'filter': {'must': [{'key': 'version_id', 'match': {'any': list(version_ids)}}]}}, allow=(404,))
 
+    async def delete_ids(self, collection: str, source_ids: Sequence[str]) -> None:
+        if not source_ids:
+            return
+        name = self._name(collection)
+        await self.client.request('POST', f'/collections/{name}/points/delete?wait=true', {
+            'filter': {'must': [{'key': 'chunk_id', 'match': {'any': list(source_ids)}}]}}, allow=(404,))
+
     async def drop_collection(self, collection: str) -> None:
         name = self._name(collection)
         await self.client.request('DELETE', f'/collections/{name}', allow=(404,))

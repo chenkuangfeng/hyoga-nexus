@@ -112,6 +112,12 @@ class ElasticsearchVectorIndex(VectorIndex):
         await self.client.request('POST', f'/{self._name(collection)}/_delete_by_query?refresh=true', {
             'query': {'terms': {'version_id': list(version_ids)}}}, allow=(404,))
 
+    async def delete_ids(self, collection: str, source_ids: Sequence[str]) -> None:
+        if not source_ids:
+            return
+        await self.client.request('POST', f'/{self._name(collection)}/_delete_by_query?refresh=true', {
+            'query': {'terms': {'chunk_id': list(source_ids)}}}, allow=(404,))
+
     async def drop_collection(self, collection: str) -> None:
         name = self._name(collection)
         await self.client.request('DELETE', f'/{name}', allow=(404,))

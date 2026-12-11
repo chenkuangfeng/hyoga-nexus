@@ -125,8 +125,11 @@ def test_organization_api(env):
             assert client.post(f'{base}/bases/{kb_id}/tags', json={'name': '重要'}).status_code == 409
             assert client.put(f'{base}/document-tags', json={'updates': {str(doc_id): [tag['id']]}}).json()['updated'] == 1
             assert client.patch(f'{base}/bases/{kb_id}/documents', json={'ids': [str(doc_id)], 'folder_path': '手册/第一章'}).json()['updated'] == 1
-            listing = client.get(f'{base}/bases/{kb_id}/documents', params={'tag_ids': tag['id'], 'folder_path': '手册'}).json()
+            listing = client.get(f'{base}/bases/{kb_id}/documents', params={
+                'tag_ids': tag['id'], 'folder_path': '手册', 'folder_recursive': 'true'}).json()
             assert listing['total'] == 1 and listing['items'][0]['folder_path'] == '手册/第一章'
+            exact = client.get(f'{base}/bases/{kb_id}/documents', params={'tag_ids': tag['id'], 'folder_path': '手册'}).json()
+            assert exact['total'] == 0
             assert client.get(f'{base}/bases/{kb_id}/documents', params={'folder_path': '别处'}).json()['total'] == 0
             tree = client.get(f'{base}/bases/{kb_id}/folders').json()
             assert tree['folders'][0]['path'] == '手册'

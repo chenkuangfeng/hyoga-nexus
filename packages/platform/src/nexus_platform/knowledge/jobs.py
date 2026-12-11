@@ -200,10 +200,11 @@ async def _parse(factory, job_id: UUID) -> None:
         db.execute(KnowledgeChunkRecord.__table__.delete().where(KnowledgeChunkRecord.version_id == version.id))
         ids = [new_id() for _ in chunks]  # a child names its parent by ordinal; parents come first
         db.add_all([KnowledgeChunkRecord(id=ids[c.ordinal], kb_id=kb.id, version_id=version.id, ordinal=c.ordinal,
-                                         content=c.content, page=c.page, section=list(c.section),
+                                         content=c.content, source_content=c.content, page=c.page, section=list(c.section),
                                          char_start=c.char_start, char_end=c.char_end,
                                          parent_id=ids[c.parent] if c.parent is not None else None,
-                                         indexed=c.indexed) for c in chunks])
+                                         indexed=c.indexed, is_enabled=True, content_revision=0,
+                                         index_status='ready') for c in chunks])
         # chunk_count counts what readers see: ordinary chunks or parents, not children.
         version.state, version.chunk_count, version.indexed_count = (
             'parsed', sum(1 for c in chunks if c.parent is None), 0)

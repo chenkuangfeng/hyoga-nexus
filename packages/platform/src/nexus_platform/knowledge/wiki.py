@@ -14,7 +14,7 @@ lives in :mod:`wiki_ingest`.
 from __future__ import annotations
 
 from collections import deque
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
@@ -587,6 +587,43 @@ def search_pages(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, q: st
     return {'pages': [page_view(p, content=False) for p in rows], 'total': len(rows)}
 
 
+def search_pages_across(db: Session, tenant_id: UUID, user_id: UUID, kb_ids: Sequence[UUID], q: str,
+                        limit: int = 20) -> list[dict[str, Any]]:
+    """WeKnora ``POST /wiki-search``: the same lexical ranking across several readable wiki bases."""
+    q = (q or '').strip()
+    if not q:
+        raise ValueError('query is required')
+    wanted = list(dict.fromkeys(kb_ids))
+    if not wanted:
+        raise ValueError('at least one knowledge_base_id must be provided')
+    bases = access.readable_bases(db, tenant_id, user_id, wanted)
+    found = {kb.id for kb in bases if kb.indexing.get('wiki')}
+    if any(kb_id not in found for kb_id in wanted):
+        raise NotFound('Wiki knowledge base not found')
+    like = f'%{q}%'
+    rows = db.scalars(select(WikiPageRecord).where(
+        WikiPageRecord.kb_id.in_(wanted), WikiPageRecord.status == 'published',
+        or_(WikiPageRecord.title.ilike(like), WikiPageRecord.slug.ilike(like), WikiPageRecord.summary.ilike(like),
+            WikiPageRecord.content.ilike(like)))).all()
+    low = q.casefold()
+
+    def score(page: WikiPageRecord) -> int:
+        return (4 if page.title.casefold() == low else 3 if low in page.title.casefold()
+                else 2 if any(low in alias.casefold() for alias in page.aliases or []) else 1)
+
+    hits = []
+    for page in sorted(rows, key=lambda p: (-score(p), p.title))[:max(1, min(int(limit or 20), 200))]:
+        snippet = ''
+        index = page.content.casefold().find(low)
+        if index >= 0:
+            start = max(0, index - 60)
+            snippet = page.content[start:start + 160]
+        hits.append({'id': str(page.id), 'knowledge_base_id': str(page.kb_id), 'slug': page.slug,
+                     'title': page.title, 'page_type': page.page_type, 'aliases': list(page.aliases or []),
+                     'summary': page.summary, 'match_snippet': snippet})
+    return hits
+
+
 # ---------------------------------------------------------------- lint and issues
 
 def lint(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID) -> dict[str, Any]:
@@ -616,6 +653,38 @@ def lint(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID) -> dict[str, 
         created += 1
     db.flush()
     return {'checked': len(pages), 'new_issues': created}
+
+
+def auto_fix(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID) -> dict[str, Any]:
+    """WeKnora ``POST /wiki/auto-fix``: unlink broken references and archive near-empty pages."""
+    kb = write_base(db, tenant_id, user_id, kb_id)
+    pages = [p for p in db.scalars(select(WikiPageRecord).where(
+        WikiPageRecord.kb_id == kb.id, WikiPageRecord.status != 'deleting')) if p.page_type not in SYSTEM_TYPES]
+    known = {p.slug for p in db.scalars(select(WikiPageRecord).where(
+        WikiPageRecord.kb_id == kb.id, WikiPageRecord.status != 'deleting'))}
+    fixed = 0
+    for page in pages:
+        if page.status != 'published':
+            continue
+        broken = [target for target in page.out_links or [] if target not in known]
+        if broken:
+            content = page.content
+            for target in broken:
+                content = content.replace(f'[[{target}]]', target)
+            if content != page.content:
+                write_page(db, kb, page, source='system', editor_id=user_id, title=page.title,
+                           page_type=page.page_type, status=page.status, content=content,
+                           summary=page.summary, aliases=page.aliases)
+                fixed += len(broken)
+        if len(page.content.strip()) < 40:
+            write_page(db, kb, page, source='system', editor_id=user_id, title=page.title,
+                       page_type=page.page_type, status='archived', content=page.content,
+                       summary=page.summary, aliases=page.aliases)
+            fixed += 1
+    if fixed:
+        refresh_in_links(db, kb.id)
+    audit(db, tenant_id, user_id, 'knowledge_wiki.auto_fixed', access.KIND, str(kb.id), {'fixed': fixed})
+    return {'fixed': fixed, 'message': f'Auto-fixed {fixed} issues'}
 
 
 def issue_view(issue: WikiIssueRecord) -> dict[str, Any]:

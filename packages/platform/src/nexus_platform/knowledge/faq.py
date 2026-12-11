@@ -8,6 +8,7 @@ Editing an entry takes it out of search until the worker has re-indexed it.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 from typing import Any, Mapping, Sequence
 from uuid import UUID
@@ -30,6 +31,7 @@ MAX_IMPORT = 5000
 INDEX_BATCH = 20
 MAX_ATTEMPTS = 3
 DEFAULT_CONFIG = {'index_mode': 'question_only', 'question_index_mode': 'combined'}
+IMPORT_RESULT_KEY = 'faq_last_import_result'
 
 
 def faq_config(kb: KnowledgeBaseRecord) -> dict[str, str]:
@@ -141,6 +143,77 @@ def _entry(db: Session, kb: KnowledgeBaseRecord, entry_id: UUID) -> FaqEntryReco
     return row
 
 
+def get_entry(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, entry_id: UUID) -> FaqEntryRecord:
+    """Read one active entry of the base (WeKnora ``GET /faq/entries/{entry_id}``)."""
+    kb = _faq_base(db, tenant_id, user_id, kb_id, write=False)
+    return _entry(db, kb, entry_id)
+
+
+def add_similar_questions(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, entry_id: UUID,
+                          questions: Sequence[str]) -> FaqEntryRecord:
+    """Append phrasings to one entry; duplicates in the base or the request are refused."""
+    kb = _faq_base(db, tenant_id, user_id, kb_id, write=True)
+    row = _entry(db, kb, entry_id)
+    _, similar = _taken(db, kb.id, [row.id])
+    known = {rules.key(question) for question in row.similar_questions}
+    wanted: list[str] = []
+    for raw in questions:
+        question = str(raw or '').strip()
+        if not question:
+            raise ValueError('similar_questions cannot contain an empty question')
+        key = rules.key(question)
+        if key in known or key in similar:
+            raise Conflict(f'Question already exists: {question}')
+        known.add(key)
+        wanted.append(question)
+    if not wanted:
+        raise ValueError('similar_questions cannot be empty')
+    row.similar_questions = [*row.similar_questions, *wanted]
+    row.index_state, row.index_attempts, row.index_error = 'pending', 0, None
+    row.updated_at = utc_now()
+    audit(db, tenant_id, user_id, 'faq_entry.similar_questions_added', 'faq_entry', str(row.id),
+          {'kb_id': str(kb.id), 'count': len(wanted)})
+    return row
+
+
+def batch_tag_ids(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID,
+                  updates: Mapping[UUID, UUID | None]) -> int:
+    """WeKnora ``PUT /faq/entries/tags``: ``{entry_id: tag_id or null}``."""
+    kb = _faq_base(db, tenant_id, user_id, kb_id, write=True)
+    count = 0
+    for entry_id, tag_id in updates.items():
+        row = _entry(db, kb, entry_id)
+        row.tag_id = _tag_of(db, kb, tag_id)
+        row.updated_at = utc_now()
+        count += 1
+    audit(db, tenant_id, user_id, 'faq_entry.tags_batch_updated', 'knowledge_base', str(kb.id),
+          {'count': count})
+    return count
+
+
+def batch_fields_by_tag(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID,
+                        by_tag: Mapping[UUID, Mapping[str, Any]], exclude_ids: Sequence[UUID] = ()) -> int:
+    """WeKnora legacy ``PUT /faq/entries/fields`` by-tag branch."""
+    kb = _faq_base(db, tenant_id, user_id, kb_id, write=True)
+    excluded = set(exclude_ids)
+    count = 0
+    for tag_id, changes in by_tag.items():
+        rows = db.scalars(select(FaqEntryRecord).where(
+            FaqEntryRecord.kb_id == kb.id, FaqEntryRecord.status == 'active', FaqEntryRecord.tag_id == tag_id))
+        for row in rows:
+            if row.id in excluded:
+                continue
+            if 'is_enabled' in changes:
+                row.enabled = bool(changes['is_enabled'])
+            if 'is_recommended' in changes:
+                row.recommended = bool(changes['is_recommended'])
+            if 'tag_id' in changes:
+                row.tag_id = _tag_of(db, kb, changes['tag_id'])
+            row.updated_at = utc_now()
+            count += 1
+    return count
+
+
 def update_entry(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, entry_id: UUID,
                  payload: Mapping[str, Any]) -> tuple[FaqEntryRecord, list[str]]:
     kb = _faq_base(db, tenant_id, user_id, kb_id, write=True)
@@ -215,6 +288,7 @@ def import_entries(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, row
         raise ValueError("mode must be 'append' or 'replace'")
     if len(rows) > MAX_IMPORT:
         raise ValueError(f'at most {MAX_IMPORT} entries per import')
+    started = time.monotonic()
     kb = _faq_base(db, tenant_id, user_id, kb_id, write=True)
     if mode == 'replace':
         for row in db.scalars(select(FaqEntryRecord).where(FaqEntryRecord.kb_id == kb.id, FaqEntryRecord.status == 'active')):
@@ -247,7 +321,53 @@ def import_entries(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, row
         notes += [f'第 {index} 行：{note}' for note in resolved.notes]
     audit(db, tenant_id, user_id, 'faq_entry.imported', 'knowledge_base', str(kb.id),
           {'created': created, 'blocked': len(blocked), 'mode': mode})
-    return {'created': created, 'blocked': blocked, 'notes': notes}
+    result = {
+        'task_id': f'faq-import:{kb.id}', 'status': 'completed', 'progress': 100,
+        'total': len(rows), 'processed': len(rows), 'blocked': len(blocked),
+        'success_count': created, 'failed_count': len(blocked), 'skipped_count': 0,
+        'partial_failed_count': 0, 'merged_count': 0, 'added_count': created,
+        'import_mode': mode, 'imported_at': now.isoformat(),
+        'display_status': 'open', 'processing_time': round(time.monotonic() - started, 3),
+        'message': (f'成功导入 {created} 条' if not blocked else f'成功导入 {created} 条，失败 {len(blocked)} 条'),
+        'notes': notes, 'blocked_entries': blocked, 'success_entries': [], 'failed_entries_url': '',
+    }
+    # WeKnora keeps the last FAQ import result in the FAQ knowledge metadata so
+    # the result card survives a refresh; Nexus stores it in the base settings.
+    kb.settings = {**(kb.settings or {}), IMPORT_RESULT_KEY: result}
+    payload = {**result, 'blocked': blocked, 'blocked_count': len(blocked), 'notes': notes}
+    return {'created': created, **payload}
+
+
+def last_import_result(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID) -> dict[str, Any] | None:
+    """The base's last FAQ import result, shaped like WeKnora's progress payload."""
+    kb = _faq_base(db, tenant_id, user_id, kb_id, write=False)
+    stored = (kb.settings or {}).get(IMPORT_RESULT_KEY)
+    if not isinstance(stored, dict):
+        return None
+    result = dict(stored)
+    result.setdefault('task_id', f'faq-import:{kb.id}')
+    result['status'] = 'completed'
+    result['progress'] = 100
+    result.setdefault('total', result.get('success_count', 0) + result.get('failed_count', 0))
+    result.setdefault('processed', result['total'])
+    result.setdefault('blocked', result.get('failed_count', 0))
+    result.setdefault('display_status', 'open')
+    result.setdefault('error', '')
+    return result
+
+
+def set_import_result_display(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID,
+                              display_status: str) -> dict[str, Any]:
+    """Open or close the persisted import-result card (WeKnora ``/import/last-result/display``)."""
+    if display_status not in ('open', 'close'):
+        raise ValueError("display_status must be 'open' or 'close'")
+    kb = _faq_base(db, tenant_id, user_id, kb_id, write=True)
+    stored = (kb.settings or {}).get(IMPORT_RESULT_KEY)
+    if not isinstance(stored, dict):
+        raise NotFound('no FAQ import result found')
+    result = {**stored, 'display_status': display_status}
+    kb.settings = {**(kb.settings or {}), IMPORT_RESULT_KEY: result}
+    return result
 
 
 def export_entries(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID) -> list[dict[str, Any]]:

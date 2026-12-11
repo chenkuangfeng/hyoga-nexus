@@ -194,3 +194,37 @@ def test_faq_api(env):
 def Principal_member(_):
     from nexus_core.platform import Principal
     return Principal('kb-member', 'test')
+
+
+def test_import_result_is_persisted_and_display_status_can_close(env):
+    factory, tenant_id, _, owner, member, _ = env
+    kb_id = make_faq_kb(factory, tenant_id, owner)
+    from nexus_knowledge import faq as rules
+    rows = rules.parse_csv(('分类,问题,相似问题,反例问题,机器人回答,是否全部回复,是否停用\n'
+                            '账号,如何改密码,怎么改密码,,在设置修改,TRUE,FALSE\n').encode('utf-8-sig'))
+    with factory() as db, db.begin():
+        result = faq.import_entries(db, tenant_id, owner, kb_id, rows, 'append')
+    assert result['success_count'] == 1 and result['display_status'] == 'open'
+
+    def session():
+        with factory() as db:
+            yield db
+    app.dependency_overrides[get_database_session] = session
+    app.dependency_overrides[get_principal] = lambda: OWNER
+    try:
+        with TestClient(app) as client:
+            path = f'/api/v1/tenants/{tenant_id}/knowledge/bases/{kb_id}'
+            stored = client.get(f'{path}/faq/import/last-result').json()['data']
+            assert stored['status'] == 'completed' and stored['display_status'] == 'open'
+            assert stored['success_count'] == 1
+            listed = client.get(f'{path}/faq/entries?page=1&page_size=1').json()
+            assert listed['success'] is True and listed['page'] == 1 and listed['page_size'] == 1
+            assert listed['total'] == 1 and listed['data'][0]['standard_question'] == '如何改密码'
+            closed = client.put(f'{path}/faq/import/last-result/display',
+                                json={'display_status': 'close'}).json()['data']
+            assert closed['display_status'] == 'close'
+            assert client.get(f'{path}/faq/import/last-result').json()['data']['display_status'] == 'close'
+            assert client.put(f'{path}/faq/import/last-result/display',
+                              json={'display_status': 'bogus'}).status_code == 422
+    finally:
+        app.dependency_overrides.clear()

@@ -250,6 +250,14 @@ export async function getDown(url: string): Promise<Blob> {
   return res
 }
 
+/** POST returning a binary body (batch ZIP downloads). */
+export async function postDown(url: string, data: any = {}, config: any = {}): Promise<Blob> {
+  return instance.post<Blob>(url, data, {
+    responseType: "blob",
+    ...config,
+  }) as unknown as Promise<Blob>
+}
+
 export function postUpload(
   url: string,
   data = {},
