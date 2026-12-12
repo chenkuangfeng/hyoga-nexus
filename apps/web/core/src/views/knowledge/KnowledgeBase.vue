@@ -109,20 +109,27 @@ const docListLoading = ref(true);
 const isFAQ = computed(() => (kbInfo.value?.type || '') === 'faq');
 const isWiki = computed(() => !!kbInfo.value?.indexing_strategy?.wiki_enabled);
 const hasEntityGraph = computed(() => Boolean(kbInfo.value?.indexing_strategy?.graph_enabled));
-const validTabs = ['documents', 'wiki', 'graph', 'entity-graph', 'gallery'] as const
+const validTabs = ['documents', 'wiki', 'graph', 'gallery'] as const
 type KbTab = typeof validTabs[number]
 // Wiki 状态用于面包屑上的索引中指示。父组件自行拉取，避免依赖 WikiBrowser 挂载状态
 // （用户切到"文档" tab 时 WikiBrowser 会卸载，这里仍需持续反映后台索引进度）。
-const wikiStatus = ref<{ pendingTasks: number; isActive: boolean; pendingIssues: number }>({
+const wikiStatus = ref<{ pendingTasks: number; isActive: boolean; pendingIssues: number;
+  failedTasks: number; pendingIndexPages: number }>({
   pendingTasks: 0,
   isActive: false,
   pendingIssues: 0,
+  failedTasks: 0,
+  pendingIndexPages: 0,
 })
-const wikiIsIndexing = computed(() => wikiStatus.value.isActive || wikiStatus.value.pendingTasks > 0)
+const wikiIsIndexing = computed(() => wikiStatus.value.isActive
+  || wikiStatus.value.pendingTasks > 0 || wikiStatus.value.pendingIndexPages > 0)
 const wikiIndexingTip = computed(() => {
   if (!wikiIsIndexing.value) return ''
-  return t('knowledgeEditor.wikiBrowser.queueStatus', { count: wikiStatus.value.pendingTasks || 0 })
+  return t('knowledgeEditor.wikiBrowser.queueStatus', {
+    count: (wikiStatus.value.pendingTasks || 0) + (wikiStatus.value.pendingIndexPages || 0),
+  })
 })
+const wikiSubview = computed<'browser' | 'graph'>(() => route.query.wiki_view === 'graph' ? 'graph' : 'browser')
 // Match the visible content when the URL contains a tab unavailable to this library.
 const kbViewTabs = computed(() => {
   const w = 'knowledgeEditor.wikiBrowser'
@@ -131,22 +138,25 @@ const kbViewTabs = computed(() => {
   ]
   if (isWiki.value) {
     const indexing = wikiIsIndexing.value
-    tabs.push(
-      { key: 'wiki', icon: 'book-open', label: 'Wiki', tip: indexing ? wikiIndexingTip.value : t(`${w}.tabWikiTip`), indexing },
-      { key: 'graph', icon: 'relation', label: t(`${w}.tabGraph`), tip: indexing ? wikiIndexingTip.value : t(`${w}.tabGraphTip`), indexing },
-    )
+    tabs.push({ key: 'wiki', icon: 'book-open', label: 'Wiki',
+      tip: indexing ? wikiIndexingTip.value : t(`${w}.tabWikiTip`), indexing })
   }
   if (hasEntityGraph.value) {
-    const label = t('knowledgeEditor.sidebar.graph')
-    tabs.push({ key: 'entity-graph', icon: 'chart-bubble', label, tip: label })
+    const label = t(`${w}.tabGraph`)
+    tabs.push({ key: 'graph', icon: 'chart-bubble', label, tip: label })
   }
   tabs.push({ key: 'gallery', icon: 'image', label: t(`${w}.tabGallery`), tip: t(`${w}.tabGalleryTip`) })
   return tabs
 })
-const shownKbTab = computed<KbTab>(() =>
-  kbViewTabs.value.find((tab) => tab.key === route.query.tab)?.key ?? 'documents',
-)
-const onWikiStatusChange = (payload: { pendingTasks: number; isActive: boolean; pendingIssues: number }) => {
+const shownKbTab = computed<KbTab>(() => {
+  const requested = String(route.query.tab || '')
+  // Old links used entity-graph for GraphRAG; Wiki-only links used graph for the Wiki page graph.
+  if (requested === 'entity-graph') return hasEntityGraph.value ? 'graph' : isWiki.value ? 'wiki' : 'documents'
+  if (requested === 'graph' && !hasEntityGraph.value && isWiki.value) return 'wiki'
+  return kbViewTabs.value.find((tab) => tab.key === requested)?.key ?? 'documents'
+})
+const onWikiStatusChange = (payload: { pendingTasks: number; isActive: boolean; pendingIssues: number;
+  failedTasks: number; pendingIndexPages: number }) => {
   wikiStatus.value = payload
 }
 // 页签和 Wiki 图谱的定位目标随同一次导航更新。
@@ -154,11 +164,35 @@ const selectKbTab = (tab: KbTab, slug?: string) => {
   const query = { ...route.query }
   if (tab === 'documents') delete query.tab
   else query.tab = tab
+  if (tab !== 'wiki') delete query.wiki_view
   if (slug) query.slug = slug
   else if (route.query.tab !== tab) delete query.slug
   return router.replace({ query })
 }
-const onViewWikiInGraph = (slug: string) => selectKbTab('graph', slug)
+const selectWikiView = (view: 'browser' | 'graph') => {
+  const query = { ...route.query, tab: 'wiki' }
+  if (view === 'graph') query.wiki_view = 'graph'
+  else delete query.wiki_view
+  return router.replace({ query })
+}
+const onViewWikiInGraph = (slug: string) => {
+  const query = { ...route.query, tab: 'wiki', wiki_view: 'graph', slug }
+  return router.replace({ query })
+}
+watch([() => route.query.tab, isWiki, hasEntityGraph], ([requested, wiki, graph]) => {
+  const query = { ...route.query }
+  if (requested === 'entity-graph') {
+    if (graph) query.tab = 'graph'
+    else if (wiki) { query.tab = 'wiki'; query.wiki_view = 'graph' }
+    else delete query.tab
+  } else if (requested === 'graph' && wiki && !graph) {
+    query.tab = 'wiki'
+    query.wiki_view = 'graph'
+  } else {
+    return
+  }
+  void router.replace({ query })
+}, { immediate: true })
 
 let wikiStatusTimer: ReturnType<typeof setInterval> | null = null
 let wikiStatusProbeTimers: Array<ReturnType<typeof setTimeout>> = []
@@ -186,6 +220,8 @@ const fetchWikiStatusOnce = async () => {
       pendingTasks: data.pending_tasks || 0,
       isActive: !!data.is_active,
       pendingIssues: data.pending_issues || 0,
+      failedTasks: data.failed_tasks || 0,
+      pendingIndexPages: data.pending_index_pages || 0,
     }
     // 活跃时轮询，空闲时停掉定时器，避免无谓请求
     if (wikiIsIndexing.value) {
@@ -214,7 +250,7 @@ watch([kbId, isWiki], ([newKbId, newIsWiki]) => {
   wikiStatusGeneration++
   stopWikiStatusPolling()
   clearWikiStatusProbes()
-  wikiStatus.value = { pendingTasks: 0, isActive: false, pendingIssues: 0 }
+  wikiStatus.value = { pendingTasks: 0, isActive: false, pendingIssues: 0, failedTasks: 0, pendingIndexPages: 0 }
   if (newKbId && newIsWiki) {
     fetchWikiStatusOnce()
   }
@@ -2398,13 +2434,25 @@ watch(cardList, () => {
         </div>
       </div>
 
-      <KnowledgeGraphBrowser class="knowledge-graph-view" v-if="shownKbTab === 'entity-graph' && kbId && authStore.effectiveTenantId"
+      <KnowledgeGraphBrowser class="knowledge-graph-view" v-if="shownKbTab === 'graph' && kbId && authStore.effectiveTenantId"
         :key="`${authStore.effectiveTenantId}:${kbId}:${authStore.user?.id}`"
         :tenant-id="authStore.effectiveTenantId" :kb-id="kbId" :can-rebuild="canEdit" />
 
-      <!-- Wiki Browser / Graph (shown when wiki or graph tab is active) -->
-      <div v-if="isWiki && (shownKbTab === 'wiki' || shownKbTab === 'graph')" class="wiki-main-area">
-        <WikiBrowser v-if="kbId" :key="kbId" :knowledge-base-id="kbId" :view="shownKbTab === 'graph' ? 'graph' : 'browser'"
+      <!-- Wiki browser with page graph as an in-page view, not a second top-level graph tab. -->
+      <div v-if="isWiki && shownKbTab === 'wiki'" class="wiki-main-area">
+        <div class="wiki-view-switch" role="tablist" aria-label="Wiki 视图">
+          <button type="button" role="tab" :aria-selected="wikiSubview === 'browser'"
+            :class="{ active: wikiSubview === 'browser' }" @click="selectWikiView('browser')">
+            <t-icon name="book-open" size="16px" />
+            <span>{{ $t('knowledgeEditor.wikiBrowser.pageView') }}</span>
+          </button>
+          <button type="button" role="tab" :aria-selected="wikiSubview === 'graph'"
+            :class="{ active: wikiSubview === 'graph' }" @click="selectWikiView('graph')">
+            <t-icon name="relation" size="16px" />
+            <span>{{ $t('knowledgeEditor.wikiBrowser.pageGraphView') }}</span>
+          </button>
+        </div>
+        <WikiBrowser v-if="kbId" :key="kbId" :knowledge-base-id="kbId" :view="wikiSubview"
           :can-edit="canEdit" @open-source-doc="openSourceDoc" @status-change="onWikiStatusChange"
           @view-graph="onViewWikiInGraph" />
       </div>
@@ -2761,10 +2809,48 @@ watch(cardList, () => {
 }
 
 .wiki-main-area {
+  display: flex;
+  flex-direction: column;
   flex: 1;
+  gap: 10px;
   min-height: 0;
   overflow: hidden;
 }
+
+.wiki-main-area :deep(.wiki-browser) {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+.wiki-view-switch {
+  align-self: flex-start;
+  background: var(--td-bg-color-secondarycontainer);
+  border-radius: var(--app-radius-lg);
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+}
+
+.wiki-view-switch button {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--app-radius-md);
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--app-text-base);
+  font-weight: 500;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+}
+
+.wiki-view-switch button:hover { color: var(--td-text-color-primary); }
+.wiki-view-switch button.active { background: var(--td-bg-color-container); color: var(--td-brand-color); font-weight: 600; }
+.wiki-view-switch button:focus-visible { outline: 2px solid var(--app-focus-border); outline-offset: 1px; }
 
 // 标签筛选浮层：点击工具栏入口展开，不占文档列表横向空间
 

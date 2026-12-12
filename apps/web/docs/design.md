@@ -321,6 +321,17 @@ useEditorPresentation 在 core 提供管理端注入的 modal/route/drawer 偏�
 
 共享内容页的标题行按 WeKnora `KnowledgeBase.vue` 组合面包屑、分隔符和 `secondarycontainer` 分段页签，描述与 Wiki 来源提示依次置于标题下方；上传进度不再占用页头，而是使用右下角任务面板显示目的地、当前文件、总进度和批次计数。上传确认弹窗统一沿用 WeKnora `UploadConfirmDialog.vue` 的 `92vw / 1160px / 85vh / 750px` 外壳及左侧文件区、设置导航、右侧内容区和页脚，两端都可查看并调整本次解析覆盖；窄屏沿用参考实现的堆叠规则，关闭按钮保留品牌色焦点轮廓。企业作用域下知识库切换只列出企业库，面包屑和 FAQ 导航使用 `/knowledge/:kbId/content`，设置按钮交给企业管理目录处理。
 
+知识库内容页的公开导航收敛为文档、Wiki、图谱和图片库。Wiki 使用 `?tab=wiki`，内部“页面 / 页面关系图”使用
+`wiki_view=graph` 区分；GraphRAG 使用 `?tab=graph`，不再保留第二个 Wiki 图谱或 `entity-graph` 顶层入口，旧地址由
+`KnowledgeBase.vue` 映射到新位置。图谱页内部按实体、关系、分段、社区和构建状态分组，实体页保留关系图画布，其余页签
+使用服务端分页列表和详情抽屉。
+
+Wiki 状态抽屉读取 `/wiki/stats` 与 `/wiki/tasks`，页面和面包屑的 loading 均以 `is_active` 为准；页面打开或收到
+Wiki 数据变更时做短时探测，发现 pending 后转为 5 秒轮询，空闲即停止。GraphRAG 状态页读取 `/graph` 的
+`ready/latest/history`，构建中每 5 秒刷新，停止后不再轮询。两端路由守卫通过
+`core/src/utils/knowledgeNavigation.ts` 识别同一内容页的 `tab/slug/wiki_view/knowledge_id/editor` 变化并直接放行，
+避免页签切换触发整页鉴权或权限重载。
+
 文档列表和卡片复用 Web core 的 `DocumentListView.vue`、`DocumentCardView.vue` 及其文件图标、操作菜单和空状态，源自 WeKnora e1f9a6166 的 `views/knowledge/components/` 同名视图。共用工具栏处理目录面包屑、搜索和视图切换，两端读取同一个浏览器视图偏好。标签编辑、解析轨迹、下载、重试、重新索引和删除均由共享页面根据服务端 `can_edit` 展示，企业端不再维护第二套内容页。
 
 ### 沙箱引擎配置

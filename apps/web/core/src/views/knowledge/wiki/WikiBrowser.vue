@@ -58,6 +58,17 @@
               </template>
             </t-popup>
           </div>
+          <button type="button" class="wiki-status-trigger graph-status-trigger" @click="showStatusDrawer = true">
+            <t-icon name="chart-bubble" size="16px" />
+            <span>{{ $t('knowledgeEditor.wikiBrowser.statusDrawer.trigger') }}</span>
+            <t-tag v-if="stats?.is_active" size="small" theme="primary" variant="light-outline">
+              {{ $t('knowledgeEditor.wikiBrowser.statusDrawer.active') }}
+            </t-tag>
+            <t-tag v-else-if="(stats?.failed_tasks || 0) + (stats?.failed_index_pages || 0) > 0" size="small"
+              theme="danger" variant="light-outline">
+              {{ $t('knowledgeEditor.wikiBrowser.statusDrawer.failed') }}
+            </t-tag>
+          </button>
           <div v-if="stats && stats.pending_issues > 0" class="wiki-global-issues-status graph-issues-badge"
             @click="showGlobalIssuesDrawer = true">
             <t-icon name="error-circle" style="color: var(--td-warning-color);" />
@@ -194,10 +205,21 @@
       <!-- Left Panel: Page List -->
       <aside class="wiki-sidebar">
         <div class="wiki-sidebar-header">
-          <div v-if="stats && (stats.pending_tasks > 0 || stats.is_active)" class="wiki-queue-status">
+          <button type="button" class="wiki-status-trigger" @click="showStatusDrawer = true">
+            <t-icon name="chart-bubble" size="16px" />
+            <span>{{ $t('knowledgeEditor.wikiBrowser.statusDrawer.trigger') }}</span>
+            <t-tag v-if="stats?.is_active" size="small" theme="primary" variant="light-outline">
+              {{ $t('knowledgeEditor.wikiBrowser.statusDrawer.active') }}
+            </t-tag>
+            <t-tag v-else-if="(stats?.failed_tasks || 0) + (stats?.failed_index_pages || 0) > 0" size="small"
+              theme="danger" variant="light-outline">
+              {{ $t('knowledgeEditor.wikiBrowser.statusDrawer.failed') }}
+            </t-tag>
+          </button>
+          <div v-if="stats?.is_active" class="wiki-queue-status">
             <t-loading size="small" />
             <span class="queue-text">{{ $t('knowledgeEditor.wikiBrowser.queueStatus', {
-              count: stats.pending_tasks || 0
+              count: (stats.pending_tasks || 0) + (stats.pending_index_pages || 0)
             }) }}</span>
           </div>
           <!-- Global Issues -->
@@ -800,6 +822,9 @@
         </div>
       </div>
     </teleport>
+
+    <WikiStatusDrawer v-model:visible="showStatusDrawer" :knowledge-base-id="knowledgeBaseId" :stats="stats"
+      @refresh="loadStats" />
   </div>
 </template>
 
@@ -818,6 +843,7 @@ import type { ProtectedFileAccessContext } from '@nexus-web/core/utils/protected
 import picturePreview from '@nexus-web/core/components/picture-preview.vue'
 import WikiFolderActions from './WikiFolderActions.vue'
 import WikiRevisionDrawer from './WikiRevisionDrawer.vue'
+import WikiStatusDrawer from './WikiStatusDrawer.vue'
 import {
   expandedWikiDirectoryPaths,
   expandWikiDirectoryPath,
@@ -870,7 +896,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'open-source-doc', knowledgeId: string): void
-  (e: 'status-change', payload: { pendingTasks: number; isActive: boolean; pendingIssues: number }): void
+  (e: 'status-change', payload: { pendingTasks: number; isActive: boolean; pendingIssues: number;
+    failedTasks: number; pendingIndexPages: number }): void
   (e: 'view-graph', slug: string): void
 }>()
 
@@ -995,6 +1022,7 @@ const showIssuesBox = ref(false)
 const showGlobalIssuesDrawer = ref(false)
 const globalIssues = ref<WikiPageIssue[]>([])
 const stats = ref<WikiStats | null>(null)
+const showStatusDrawer = ref(false)
 const graphData = ref<WikiGraphData | null>(null)
 const searchQuery = ref('')
 const graphSearchValue = ref('')
@@ -2933,7 +2961,27 @@ async function loadPages() {
 }
 
 let statsTimer: ReturnType<typeof setInterval> | null = null
+let statusProbeTimers: Array<ReturnType<typeof setTimeout>> = []
 let wikiDisposed = false
+
+function clearStatusProbes() {
+  statusProbeTimers.forEach(timer => clearTimeout(timer))
+  statusProbeTimers = []
+}
+
+// A newly uploaded document may not have produced its Wiki job yet when the page opens. Probe briefly so the
+// first pending task is noticed, then stop; idle pages must not keep polling forever.
+function scheduleStatusProbes() {
+  clearStatusProbes()
+  if (!props.knowledgeBaseId) return
+  ;[500, 2000, 5000, 10000].forEach(delay => {
+    statusProbeTimers.push(setTimeout(() => { void loadStats() }, delay))
+  })
+}
+
+function probeWikiStatusIfIdle() {
+  if (!stats.value?.is_active) scheduleStatusProbes()
+}
 
 async function loadStats() {
   try {
@@ -2947,11 +2995,13 @@ async function loadStats() {
         pendingTasks: stats.value.pending_tasks || 0,
         isActive: !!stats.value.is_active,
         pendingIssues: stats.value.pending_issues || 0,
+        failedTasks: stats.value.failed_tasks || 0,
+        pendingIndexPages: stats.value.pending_index_pages || 0,
       })
     }
 
     // Poll if there are pending tasks or wiki ingest is active
-    if (stats.value && (stats.value.pending_tasks > 0 || stats.value.is_active)) {
+    if (stats.value?.is_active) {
       if (!statsTimer) {
         statsTimer = setInterval(() => {
           loadStats()
@@ -5080,13 +5130,13 @@ useAssistantDataChange((changes) => {
   if (!changes.some(change => change.ids.knowledgeBaseIds.includes(props.knowledgeBaseId))) return
   void loadPages()
   void refreshSelectedPage()
-  void loadStats()
+  void loadStats().then(probeWikiStatusIfIdle)
   if (showGlobalIssuesDrawer.value) void loadGlobalIssues()
 }, { areas: ['wiki'] })
 
 onMounted(() => {
   loadPages()
-  loadStats()
+  void loadStats().then(probeWikiStatusIfIdle)
   if (props.view === 'graph') loadGraph()
 })
 
@@ -5097,6 +5147,7 @@ onUnmounted(() => {
   if (statsTimer) {
     clearInterval(statsTimer)
   }
+  clearStatusProbes()
   if (graphHoverLeaveTimer) {
     clearTimeout(graphHoverLeaveTimer)
     graphHoverLeaveTimer = null
@@ -5146,6 +5197,28 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.wiki-status-trigger {
+  align-items: center;
+  background: var(--td-bg-color-secondarycontainer);
+  border: 0;
+  border-radius: var(--app-radius-sm);
+  color: var(--td-text-color-primary);
+  cursor: pointer;
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  text-align: left;
+}
+
+.wiki-status-trigger:hover { background: var(--td-bg-color-container-hover); }
+.wiki-status-trigger .t-tag { margin-left: auto; }
+
+.graph-status-trigger {
+  align-self: flex-start;
+  box-shadow: var(--td-shadow-1);
+  background: var(--td-bg-color-container);
 }
 
 .wiki-queue-status {

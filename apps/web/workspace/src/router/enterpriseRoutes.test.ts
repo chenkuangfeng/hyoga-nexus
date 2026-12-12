@@ -8,11 +8,14 @@ import { createMemoryHistory, createRouter, type Router, type RouterOptions } fr
 import { legacyIntegrationLocation } from '../config/settingsRoute.ts'
 import { isToolboxSection, toolboxLocation } from '../config/toolbox.ts'
 
-type Guard = (to: { path: string; fullPath: string; meta: Record<string, boolean>; query: object }, from: object, next: (target?: unknown) => void) => Promise<void>
+type Guard = (to: { path: string; fullPath: string; meta: Record<string, boolean>; query: object },
+  from: { path?: string; query?: object }, next: (target?: unknown) => void) => Promise<void>
 
-function setup(options: { token?: string; authenticated?: boolean; restored?: boolean; mustChangePassword?: boolean } = {}) {
+function setup(options: { token?: string; authenticated?: boolean; restored?: boolean; mustChangePassword?: boolean;
+  browsing?: boolean } = {}) {
   let guard: Guard | undefined
   let refreshes = 0
+  let capabilityLoads = 0
   const auth = {
     token: '', refreshToken: '', isLoggedIn: options.authenticated ?? false, hasValidTenant: true,
     user: { must_change_password: options.mustChangePassword ?? false },
@@ -31,7 +34,10 @@ function setup(options: { token?: string; authenticated?: boolean; restored?: bo
       },
     },
     '@nexus-web/core/stores/auth': { useAuthStore: () => auth },
-    '@/stores/deploymentCapabilities': { useDeploymentCapabilitiesStore: () => ({ ensureLoaded: async () => {}, isSupported: () => true }) },
+    '@nexus-web/core/utils/knowledgeNavigation': { isKnowledgeBrowsingTransition: () => options.browsing ?? false },
+    '@/stores/deploymentCapabilities': { useDeploymentCapabilitiesStore: () => ({
+      ensureLoaded: async () => { capabilityLoads++ }, isSupported: () => true,
+    }) },
     '@/config/settingsRoute': { legacyIntegrationLocation }, '@/config/toolbox': { isToolboxSection, toolboxLocation },
     'tdesign-vue-next': { MessagePlugin: { warning() {} } },
     '@nexus-web/core/i18n/index': { default: { global: { t: (key: string) => key } } },
@@ -48,14 +54,14 @@ function setup(options: { token?: string; authenticated?: boolean; restored?: bo
     require(name: string) { assert.ok(name in dependencies, `Unexpected route dependency: ${name}`); return dependencies[name] },
   })
   assert.ok(exports.default)
-  async function navigate(path: string) {
+  async function navigate(path: string, from: { path?: string; query?: object } = {}) {
     assert.ok(guard)
     const resolved = exports.default!.resolve(path)
     const destinations: unknown[] = []
-    await guard({ ...resolved, meta: resolved.meta as Record<string, boolean> }, {}, target => destinations.push(target))
+    await guard({ ...resolved, meta: resolved.meta as Record<string, boolean> }, from, target => destinations.push(target))
     return destinations
   }
-  return { router: exports.default, navigate, refreshes: () => refreshes }
+  return { router: exports.default, navigate, refreshes: () => refreshes, capabilityLoads: () => capabilityLoads }
 }
 
 test('旧平台管理地址落到公共 404，工作台与企业成员设置路由继续可用', () => {
@@ -84,4 +90,18 @@ test('改密入口要求认证，临时密码账号不能绕过改密进入工�
   const temporary = setup({ authenticated: true, mustChangePassword: true })
   assert.deepEqual(await temporary.navigate('/platform/agents'), ['/auth/change-password'])
   assert.deepEqual(await temporary.navigate('/auth/change-password'), [undefined])
+})
+
+test('知识库浏览查询变化跳过部署能力重载', async () => {
+  const fixture = setup({ authenticated: true, browsing: true })
+  assert.deepEqual(await fixture.navigate('/platform/knowledge-bases/kb?tab=wiki&wiki_view=graph', {
+    path: '/platform/knowledge-bases/kb', query: { tab: 'documents' },
+  }), [undefined])
+  assert.equal(fixture.capabilityLoads(), 0)
+
+  const regular = setup({ authenticated: true })
+  await regular.navigate('/platform/knowledge-bases/kb?tab=wiki', {
+    path: '/platform/knowledge-bases/kb', query: { tab: 'documents' },
+  })
+  assert.equal(regular.capabilityLoads(), 1)
 })

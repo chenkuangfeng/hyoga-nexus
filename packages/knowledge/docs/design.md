@@ -88,3 +88,20 @@ worker 接管并增加尝试次数，同时写入 `stage=recovering` 与 `progre
 
 
 检索测试和单库混合检索接口对微软模式复用智能体的 Local Search，返回排序后的 Text Unit 证据及图谱通道诊断。文件、标签和文件夹过滤须覆盖构建的全部来源才允许查询派生内容。知识库文件列表搜索仍按文件名和标题匹配。
+
+## Wiki 与 GraphRAG 观测
+
+Wiki 任务在文档版本完成解析并成为 `current_version_id` 后投递，删除文档时投递撤回任务；页面向量索引在页面写入后
+由 `wiki_ingest.index_tick` 异步执行。`wiki.get_stats()` 从 `knowledge_jobs` 与 Wiki 页面的 `index_state` 派生
+`pending_tasks`、`failed_tasks`、`pending_index_pages`、`failed_index_pages`、`recent_tasks` 和
+`recent_index_failures`，并且只有存在 pending 任务或待索引页面时 `is_active=true`。管理界面据此显示状态抽屉和
+面包屑忙碌标记；失败历史不驱忙，空闲时停止轮询。
+
+GraphRAG 是整库快照构建，文档索引队列清空后才调度，默认 5 分钟防抖且每库最多一个 pending 构建。图谱状态返回
+`ready`、`latest` 与最近 `history`；构建中按 `extract → merge → communities → reports → write → index → done`
+更新阶段，成功前继续使用上一份 ready 快照。Microsoft 原生管线只能稳定提供抽取分段总数和最终产物计数，界面不得伪造
+内部百分比。
+
+`GET /knowledge/bases/{id}/graph/browse` 分页读取 ready 快照的实体、关系、来源分段和社区。builtin 模式从关系表
+读取并按来源版本过滤；Microsoft 模式读取原生 `entities`、`relationships`、`text_units`、`communities` 与
+`community_reports` Parquet 表，并按社区的多个标识去重。接口限制分页大小，分段正文只在详情中完整展示。

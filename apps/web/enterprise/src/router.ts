@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@nexus-web/core/stores/auth'
+import { isKnowledgeBrowsingTransition } from '@nexus-web/core/utils/knowledgeNavigation'
 import { useEnterpriseContext } from './stores/context'
 
 const toolboxPage = () => import('./views/tools/ToolboxPage.vue')
@@ -65,12 +66,11 @@ let navigationSequence = 0
 router.beforeEach(async (to, from) => {
   const navigation = ++navigationSequence
   const auth = useAuthStore()
-  if (to.meta.public) return true
-  // 只跳过同页编辑历史变化；其他业务导航继续校准身份与权限。
-  if (to.path === from?.path && to.query.editor !== from.query.editor && !auth.user?.must_change_password
-    && [...new Set([...Object.keys(to.query), ...Object.keys(from.query)])].filter(key => key !== 'editor').every(key => JSON.stringify(to.query[key]) === JSON.stringify(from.query[key]))
-    && localStorage.getItem('weknora_token') && useEnterpriseContext().ready) return true
   const context = useEnterpriseContext()
+  if (to.meta.public) return true
+  // 内容页只改 tab/slug/wiki_view 等浏览状态时保留当前会话与权限，避免整页重新校验。
+  if (isKnowledgeBrowsingTransition(to.path, from?.path, to.query, from?.query)
+    && !auth.user?.must_change_password && localStorage.getItem('weknora_token') && context.ready) return true
   if (!localStorage.getItem('weknora_token')) {
     context.invalidate()
     return '/login'

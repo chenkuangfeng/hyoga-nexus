@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { defineComponent } from 'vue'
 import { useAuthStore } from '@nexus-web/core/stores/auth'
+import { isKnowledgeBrowsingTransition } from '@nexus-web/core/utils/knowledgeNavigation'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
 import type { DeploymentCapabilityKey } from '@/config/deploymentCapabilities'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -262,6 +263,12 @@ router.beforeEach(async (to, from, next) => {
 
   if (to.meta.requiresTenant !== false && !authStore.hasValidTenant) {
     next('/onboarding/workspace')
+    return
+  }
+
+  // 知识库内容页内的浏览状态变化沿用已校验的会话与权限，不重复探测部署能力。
+  if (isKnowledgeBrowsingTransition(to.path, from?.path, to.query, from?.query)) {
+    next()
     return
   }
 

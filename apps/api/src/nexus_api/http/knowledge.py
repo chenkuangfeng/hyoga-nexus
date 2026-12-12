@@ -299,6 +299,18 @@ async def graph_overview(tenant_id: UUID, kb_id: UUID, request: Request, names: 
     return await views.overview(factory, db, tenant_id, user.id, kb_id, names=wanted, hops=hops, limit=limit)
 
 
+@router.get('/bases/{kb_id}/graph/browse')
+async def graph_browse(tenant_id: UUID, kb_id: UUID,
+                       resource: Literal['entities', 'relations', 'segments', 'communities'] = 'entities',
+                       q: str = Query('', max_length=200), offset: int = Query(0, ge=0),
+                       limit: int = Query(50, ge=1, le=100), principal: Principal = Depends(get_principal),
+                       db: Session = Depends(get_database_session)) -> dict[str, Any]:
+    """Paginated entities, relations, source segments and communities of the visible ready graph build."""
+    from nexus_platform.knowledge.graph import views
+    user = _user(db, principal, tenant_id)
+    return await views.browse(db, tenant_id, user.id, kb_id, resource=resource, query=q, offset=offset, limit=limit)
+
+
 # ---------------------------------------------------------------- documents
 
 def _filter_time(raw: str | None, field: str) -> datetime | None:

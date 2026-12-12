@@ -277,3 +277,38 @@ test('server KB permissions and enterprise scope control actions and navigation'
   assert.equal(f.vm.canEdit, true)
   assert.equal(f.vm.canManage, true)
 })
+
+test('query-only browsing changes do not reload the knowledge base or its documents', async t => {
+  const f = await setup(t)
+  f.route.query.tab = 'wiki'
+  f.route.query.wiki_view = 'graph'
+  await flush()
+  assert.equal(f.fetchKnowledgeBaseById.mock.callCount(), 0)
+  assert.equal(f.hook.getKnowled.mock.callCount(), 0)
+})
+
+test('Wiki and GraphRAG use separate top-level entries and keep legacy links working', async t => {
+  const f = await setup(t, { kbInfo: { indexing_strategy: { wiki_enabled: true, graph_enabled: true } } })
+  assert.deepEqual(JSON.parse(JSON.stringify(f.vm.kbViewTabs)).map((tab: { key: string }) => tab.key),
+    ['documents', 'wiki', 'graph', 'gallery'])
+
+  f.route.query.tab = 'entity-graph'
+  await flush()
+  assert.equal(f.vm.shownKbTab, 'graph')
+
+  f.route.query.tab = 'wiki'
+  f.route.query.wiki_view = 'graph'
+  await flush()
+  assert.equal(f.vm.shownKbTab, 'wiki')
+  assert.equal(f.vm.wikiSubview, 'graph')
+  assert.equal(f.fetchKnowledgeBaseById.mock.callCount(), 0)
+})
+
+test('a Wiki-only legacy graph link opens the Wiki page graph', async t => {
+  const f = await setup(t, { kbInfo: { indexing_strategy: { wiki_enabled: true, graph_enabled: false } } })
+  f.route.query.tab = 'graph'
+  await flush()
+  assert.equal(f.vm.shownKbTab, 'wiki')
+  assert.deepEqual(JSON.parse(JSON.stringify(f.router.replace.mock.calls.at(-1)?.arguments[0].query)),
+    { tab: 'wiki', wiki_view: 'graph' })
+})

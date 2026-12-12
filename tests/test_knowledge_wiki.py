@@ -109,6 +109,12 @@ def test_ingest_builds_pages_links_folders_and_index(wikis):
     assert hits and hits[0].filename == 'Wiki · 星河科技' and 'entity/xinghe' in hits[0].content
     # A document hit and a page hit can coexist.
     assert any(h.filename == '星河.md' for h in find(factory, tenant_id, member, '旗舰产品').hits)
+    with factory() as db:
+        stats = wiki.get_stats(db, tenant_id, owner, kb_id)
+        assert stats['is_active'] is False  # finished work must not leave the Wiki spinner running
+        assert stats['pending_tasks'] == 0 and stats['pending_index_pages'] == 0
+        assert stats['recent_tasks'][0]['state'] == 'done'
+        assert stats['recent_tasks'][0]['document_name'] == '星河.md'
 
 
 def test_dedup_merges_into_existing_page_and_retraction(wikis):
@@ -260,7 +266,9 @@ def test_wiki_http_api(database, deployment_config, tmp_path, monkeypatch):
             assert client.get(wiki_path + '/revisions/entity/甲').json()['current_version'] == 2
             assert client.get(wiki_path + '/revisions/entity/甲?version=1').json()['content'] == '正文'
             assert client.post(wiki_path + '/revert', json={'slug': 'entity/甲', 'version': 1}).json()['version'] == 3
-            assert client.get(wiki_path + '/stats').json()['total_pages'] == 1
+            stats = client.get(wiki_path + '/stats').json()
+            assert stats['total_pages'] == 1 and stats['pending_index_pages'] == 1 and stats['is_active'] is True
+            assert client.get(wiki_path + '/tasks').json()['items'] == []
             assert client.get(wiki_path + '/search?q=甲').json()['total'] == 1
             assert client.get(wiki_path + '/graph').json()['nodes'][0]['slug'] == 'entity/甲'
             assert client.get(wiki_path + '/index').json()['groups'][0]['type'] == 'summary'

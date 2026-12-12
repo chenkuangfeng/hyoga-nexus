@@ -18,6 +18,7 @@ test('管理入口的邀请和开户转交工作台，并保留原始参数', ()
       if (name === 'vue-router') return { createRouter, createWebHistory: createMemoryHistory }
       if (name === './stores/context') return { useEnterpriseContext: () => ({ load: async () => {} }) }
       if (name === '@nexus-web/core/stores/auth') return { useAuthStore: () => ({}) }
+      if (name === '@nexus-web/core/utils/knowledgeNavigation') return { isKnowledgeBrowsingTransition: () => false }
       assert.fail(`Unexpected enterprise route dependency: ${name}`)
     },
   })
@@ -37,7 +38,8 @@ test('管理入口的邀请和开户转交工作台，并保留原始参数', ()
 
 test('受保护路由先作废旧权限、校准身份，强制改密优先于加载业务权限', async () => {
   const events: string[] = []
-  let guard: (to: { meta: { public?: boolean }; path: string }) => Promise<unknown> = async () => false
+  let guard: (to: { meta: { public?: boolean }; path: string; query?: Record<string, unknown> },
+    from?: { path: string; query?: Record<string, unknown> }) => Promise<unknown> = async () => false
   let token: string | null = 'token'
   const auth = { user: { must_change_password: false }, refreshFromAuthMe: async () => { events.push('auth'); return true } }
   const source = readFileSync(new URL('./router.ts', import.meta.url), 'utf8').replaceAll('import.meta.env.BASE_URL', "'/enterprise/'").replaceAll('import.meta.env.DEV', 'false')
@@ -46,6 +48,7 @@ test('受保护路由先作废旧权限、校准身份，强制改密优先于�
     require(name: string) {
       if (name === 'vue-router') return { createWebHistory: () => null, createRouter: () => ({ beforeEach: (fn: typeof guard) => { guard = fn } }) }
       if (name === '@nexus-web/core/stores/auth') return { useAuthStore: () => auth }
+      if (name === '@nexus-web/core/utils/knowledgeNavigation') return { isKnowledgeBrowsingTransition: () => false }
       if (name === './stores/context') return { useEnterpriseContext: () => ({
         invalidate: (options?: { preserveNavigation: boolean }) => events.push(options?.preserveNavigation ? 'invalidate-business' : 'invalidate'),
         load: async (options?: { preserveNavigation: boolean }) => { events.push(options?.preserveNavigation ? 'permissions-preserving-navigation' : 'permissions') },
@@ -63,6 +66,42 @@ test('受保护路由先作废旧权限、校准身份，强制改密优先于�
   assert.deepEqual(events, ['invalidate'])
 })
 
+test('内容页浏览查询变化跳过身份和权限重载', async () => {
+  const events: string[] = []
+  const checks: unknown[][] = []
+  let browsing = true
+  let guard: (to: { meta: { public?: boolean }; path: string; query?: Record<string, unknown> },
+    from?: { path: string; query?: Record<string, unknown> }) => Promise<unknown> = async () => false
+  const auth = { user: { must_change_password: false }, refreshFromAuthMe: async () => { events.push('auth'); return true } }
+  const source = readFileSync(new URL('./router.ts', import.meta.url), 'utf8')
+    .replaceAll('import.meta.env.BASE_URL', "'/enterprise/'").replaceAll('import.meta.env.DEV', 'false')
+  runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+    exports: {}, localStorage: { getItem: () => 'token' },
+    require(name: string) {
+      if (name === 'vue-router') return { createWebHistory: () => null, createRouter: () => ({ beforeEach: (fn: typeof guard) => { guard = fn } }) }
+      if (name === '@nexus-web/core/stores/auth') return { useAuthStore: () => auth }
+      if (name === '@nexus-web/core/utils/knowledgeNavigation') return {
+        isKnowledgeBrowsingTransition: (...args: unknown[]) => { checks.push(args); return browsing },
+      }
+      if (name === './stores/context') return { useEnterpriseContext: () => ({
+        ready: true,
+        invalidate: () => events.push('invalidate-business'),
+        load: async () => { events.push('permissions-preserving-navigation') },
+      }) }
+      assert.fail(`Unexpected dependency: ${name}`)
+    },
+  })
+  const to = { meta: {}, path: '/knowledge/kb/content', query: { tab: 'wiki', wiki_view: 'graph' } }
+  const from = { path: '/knowledge/kb/content', query: { tab: 'documents' } }
+  assert.equal(await guard(to, from), true)
+  assert.deepEqual(events, [])
+  assert.deepEqual(checks, [[to.path, from.path, to.query, from.query]])
+
+  browsing = false
+  assert.equal(await guard(to, from), true)
+  assert.deepEqual(events, ['invalidate-business', 'auth', 'permissions-preserving-navigation'])
+})
+
 
 test('管理外壳不提供工作台跳转参数，开户入口保留独立转交', () => {
   const redirects: string[] = []
@@ -73,6 +112,7 @@ test('管理外壳不提供工作台跳转参数，开户入口保留独立转�
     require(name: string) {
       if (name === 'vue-router') return { createRouter, createWebHistory: createMemoryHistory }
       if (name === '@nexus-web/core/stores/auth') return { useAuthStore: () => ({}) }
+      if (name === '@nexus-web/core/utils/knowledgeNavigation') return { isKnowledgeBrowsingTransition: () => false }
       if (name === './stores/context') return { useEnterpriseContext: () => ({}) }
       assert.fail(`Unexpected dependency: ${name}`)
     },

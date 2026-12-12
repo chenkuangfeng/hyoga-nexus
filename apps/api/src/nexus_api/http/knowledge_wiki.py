@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -184,6 +184,18 @@ def wiki_stats(tenant_id: UUID, kb_id: UUID, principal: Principal = Depends(get_
                db: Session = Depends(get_database_session)):
     user = _user(db, principal, tenant_id)
     return service.get_stats(db, tenant_id, user.id, kb_id)
+
+
+@router.get('/tasks')
+def wiki_tasks(tenant_id: UUID, kb_id: UUID, state: str = Query('', max_length=16), offset: int = Query(0, ge=0),
+               limit: int = Query(50, ge=1, le=200), principal: Principal = Depends(get_principal),
+               db: Session = Depends(get_database_session)):
+    """Wiki synthesis/retraction jobs for the status drawer, newest first."""
+    user = _user(db, principal, tenant_id)
+    try:
+        return service.list_tasks(db, tenant_id, user.id, kb_id, state=state, offset=offset, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
 @router.get('/search')

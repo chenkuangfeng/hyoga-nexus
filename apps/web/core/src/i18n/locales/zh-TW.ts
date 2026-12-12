@@ -5224,6 +5224,8 @@ export default {
       },
       tabGraph: '圖譜',
       tabGraphTip: '查看 Wiki 頁面之間的連結與引用關係',
+      pageView: '頁面',
+      pageGraphView: '頁面關係圖',
       searchPlaceholder: '搜尋 Wiki 頁面...',
       searchNoResults: '沒有找到比對的頁面',
       viewModeToggle: '切換目錄檢視',
@@ -5317,7 +5319,7 @@ export default {
       neighborsCenterUnreachable: '已顯示鄰居 {visible}/{total}（還有 {hidden} 個無法連通：可能是死鏈、被篩選或已刪除）',
       neighborsOverviewHidden: '已顯示鄰居 {visible}/{total}（{hidden} 個不在概覽範圍，點"展開鄰居"以此為中心查看）',
       backToOverview: '返回概覽',
-      queueStatus: 'Wiki 佇列中 {count} 個待處理任務',
+      queueStatus: 'Wiki 正在處理 {count} 項工作',
       issueTitle: '此頁面存在 {count} 個待處理的知識衝突或錯誤',
       issueFixBtn: 'AI 一鍵修復',
       issueMixed: '資訊混雜',
@@ -5335,7 +5337,17 @@ export default {
       issueFixSuggestions: '內容最佳化建議 ({count})',
       issueFixSingle: '修復',
       issueFixPromptSingle: '修復這個 Wiki 問題：{description}',
-      issueFixPromptAll: '修復目前頁面的 {count} 個待處理問題'
+      issueFixPromptAll: '修復目前頁面的 {count} 個待處理問題',
+      statusDrawer: {
+        trigger: '狀態與任務', active: '處理中', failed: '有失敗', title: 'Wiki 狀態與任務', execution: '執行狀態',
+        activeHint: 'Wiki 正在合成或索引頁面，完成後會自動重新整理。', idleHint: '目前沒有待處理任務或待索引頁面。',
+        refresh: '重新整理', pendingTasks: '待處理任務', failedTasks: '失敗任務', pendingIndexPages: '待索引頁面',
+        failedIndexPages: '索引失敗頁面', pendingIssues: '待處理問題', recentTasks: '最近任務', noTasks: '暫無 Wiki 任務',
+        document: '文件', actionLabel: '任務', stateLabel: '狀態', attempts: '嘗試', updatedAt: '更新時間', error: '錯誤',
+        deletedDocument: '已刪除文件', indexFailures: '頁面索引失敗', loadFailed: '讀取 Wiki 任務失敗', stateRetrying: '等待重試',
+        state: { pending: '排隊中', done: '已完成', failed: '失敗', cancelled: '已取消' },
+        action: { synthesize: '生成', retract: '撤回' }
+      }
     },
     indexing: {
       title: '索引與檢索策略',

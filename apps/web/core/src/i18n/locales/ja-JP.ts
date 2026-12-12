@@ -4528,6 +4528,8 @@ export default {
       },
       tabGraph: 'グラフ',
       tabGraphTip: 'Wiki ページ間のリンクを表示',
+      pageView: 'ページ',
+      pageGraphView: 'ページ関係グラフ',
       searchPlaceholder: 'Wikiページを検索...',
       searchNoResults: '一致するページが見つかりません',
       viewModeToggle: 'ディレクトリ表示を切り替え',
@@ -4621,7 +4623,7 @@ export default {
       neighborsCenterUnreachable: '{total}個の隣接ノードのうち{visible}個を表示中（{hidden}個は到達不可: リンク切れ、フィルタ対象外、または削除済み）',
       neighborsOverviewHidden: '{total}個の隣接ノードのうち{visible}個を表示中（{hidden}個は概要の範囲外です。「展開」をクリックするとここを起点に表示できます）',
       backToOverview: '概要に戻る',
-      queueStatus: 'Wikiキューに{count}件の保留中タスクがあります',
+      queueStatus: 'Wikiは{count}件の処理を実行中です',
       issueTitle: 'このページには{count}件の未処理のナレッジの競合またはエラーがあります',
       issueFixBtn: 'AI自動修正',
       issueMixed: '情報の混在',
@@ -4639,7 +4641,19 @@ export default {
       issueFixSuggestions: 'コンテンツ最適化の提案（{count}）',
       issueFixSingle: '修正',
       issueFixPromptSingle: 'この Wiki の問題を修正して：{description}',
-      issueFixPromptAll: 'このページの未対応の問題 {count} 件を修正して'
+      issueFixPromptAll: 'このページの未対応の問題 {count} 件を修正して',
+      statusDrawer: {
+        trigger: '状態とタスク', active: '処理中', failed: '失敗あり', title: 'Wiki の状態とタスク', execution: '実行状態',
+        activeHint: 'Wiki がページを生成またはインデックス中です。完了後に自動更新されます。',
+        idleHint: '保留中のタスクやインデックス待ちのページはありません。',
+        refresh: '更新', pendingTasks: '保留タスク', failedTasks: '失敗タスク', pendingIndexPages: 'インデックス待ち',
+        failedIndexPages: 'インデックス失敗', pendingIssues: '未処理の問題', recentTasks: '最近のタスク', noTasks: 'Wiki タスクはありません',
+        document: 'ドキュメント', actionLabel: 'タスク', stateLabel: '状態', attempts: '試行', updatedAt: '更新日時', error: 'エラー',
+        deletedDocument: '削除済みドキュメント', indexFailures: 'ページインデックスの失敗',
+        loadFailed: 'Wiki タスクを読み込めませんでした', stateRetrying: '再試行待ち',
+        state: { pending: '待機中', done: '完了', failed: '失敗', cancelled: 'キャンセル' },
+        action: { synthesize: '生成', retract: '撤回' }
+      }
     },
     buttons: {
       create: 'ナレッジベースを作成',

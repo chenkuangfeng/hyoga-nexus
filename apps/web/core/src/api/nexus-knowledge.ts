@@ -31,6 +31,9 @@ export interface GraphBuildView {
   relation_count: number
   community_count: number
   error: string | null
+  attempts: number
+  created_at: string
+  updated_at: string
 }
 
 export interface GraphStatus {
@@ -44,6 +47,8 @@ export interface GraphStatus {
   ready: GraphBuildView | null
   /** The newest build that is not the visible one (running, pending or failed). */
   latest: GraphBuildView | null
+  /** Newest builds, including the ready one, for diagnostics. */
+  history?: GraphBuildView[]
 }
 
 export interface GraphNode { id: string, name: string, type: string, description: string, degree: number }
@@ -54,6 +59,46 @@ export interface GraphOverview {
   communities: Array<{ id: string, level: number, title: string, summary: string, size: number }>
   truncated: boolean
   build: GraphBuildView | null
+}
+
+export type GraphBrowseResource = 'entities' | 'relations' | 'segments' | 'communities'
+
+export interface GraphBrowseItem {
+  id: string
+  name?: string
+  type?: string
+  description?: string
+  degree?: number
+  source?: string
+  target?: string
+  source_id?: string
+  target_id?: string
+  keywords?: string[]
+  weight?: number
+  source_count?: number
+  document_id?: string
+  document_name?: string
+  version_id?: string
+  ordinal?: number
+  page?: number | null
+  section?: string[]
+  content?: string
+  entity_count?: number
+  relationship_count?: number
+  level?: number
+  title?: string
+  summary?: string
+  size?: number
+}
+
+export interface GraphBrowseResponse {
+  resource: GraphBrowseResource
+  items: GraphBrowseItem[]
+  total: number
+  offset: number
+  limit: number
+  build: GraphBuildView | null
+  restricted: boolean
 }
 
 export interface GraphStoreEngine {
@@ -84,6 +129,20 @@ export function fetchGraphOverview(tenantId: string, kbId: string, names: string
   const query = new URLSearchParams({ hops: String(hops) })
   if (names.length) query.set('names', names.join(','))
   return get(`${basesPath(tenantId, kbId)}/graph/overview?${query}`) as unknown as Promise<GraphOverview>
+}
+
+export function fetchGraphBrowse(tenantId: string, kbId: string, resource: GraphBrowseResource, options: {
+  q?: string
+  offset?: number
+  limit?: number
+} = {}): Promise<GraphBrowseResponse> {
+  const query = new URLSearchParams({
+    resource,
+    q: options.q || '',
+    offset: String(options.offset || 0),
+    limit: String(options.limit || 50),
+  })
+  return get(`${basesPath(tenantId, kbId)}/graph/browse?${query}`) as unknown as Promise<GraphBrowseResponse>
 }
 
 export async function listGraphStores(tenantId: string): Promise<{ items: GraphStoreItem[], engines: GraphStoreEngine[] }> {

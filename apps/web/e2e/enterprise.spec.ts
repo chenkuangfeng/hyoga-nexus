@@ -1088,7 +1088,7 @@ test('空间运行配置只提交六项默认值', async ({ page, api }) => {
   await expectResponsive(page)
 })
 
-test('知识图谱与文档并列，打开节点关系后可切回上传', async ({ page, api }) => {
+test('知识库以单一 Wiki 和图谱入口展示数据与执行状态', async ({ page, api }) => {
   await api.signIn()
   const root = '/api/v1/tenants/a/admin/knowledge/bases'
   const base = '/api/v1/tenants/a/knowledge/bases/kb'
@@ -1096,7 +1096,8 @@ test('知识图谱与文档并列，打开节点关系后可切回上传', async
   const wiki = base + '/wiki'
   const build = {
     id: 'build', state: 'ready', mode: 'microsoft_graphrag', stage: 'done', progress: {},
-    entity_count: 2, relation_count: 1, community_count: 0, error: null,
+    entity_count: 2, relation_count: 1, community_count: 1, error: null, attempts: 1,
+    created_at: '2026-12-12T10:00:00Z', updated_at: '2026-12-12T10:05:00Z',
   }
   const bases = [
     { id: 'kb', name: '图谱测试' },
@@ -1122,10 +1123,21 @@ test('知识图谱与文档并列，打开节点关系后可切回上传', async
       }
     }
     if (path.endsWith('/tags')) return { body: { items: [] } }
-    if (path.endsWith('/wiki/stats')) return { body: { pending_tasks: 0, is_active: false, pending_issues: 0 } }
+    if (path.endsWith('/wiki/stats')) return { body: {
+      pending_tasks: 0, failed_tasks: 0, pending_issues: 0, pending_index_pages: 0, failed_index_pages: 0,
+      ready_index_pages: 1, is_active: false, recent_tasks: [], recent_index_failures: [],
+    } }
+    if (path.endsWith('/wiki/tasks')) return { body: { total: 1, items: [{
+      id: 'task', document_id: 'doc', document_name: '星河.md', version_id: 'version', action: 'synthesize',
+      state: 'done', attempts: 1, last_error: null, available_at: '2026-12-12T10:00:00Z',
+      created_at: '2026-12-12T10:00:00Z', updated_at: '2026-12-12T10:01:00Z',
+    }] } }
     if (path === wiki + '/graph') return { body: { nodes: [], edges: [] } }
     if (path.startsWith(wiki + '/')) return { body: { pages: [], folders: [], groups: [], total: 0 } }
-    if (path === graph) return { body: { enabled: true, ready: build, latest: null } }
+    if (path === graph) return { body: {
+      enabled: true, ready: build, latest: null, history: [build], unindexed_documents: 0,
+      config: { mode: 'microsoft_graphrag', store: 'builtin', model_id: null, entity_types: [], relation_types: [], instructions: '' },
+    } }
     if (path === graph + '/overview') return { body: {
       nodes: [
         { id: 'a', name: '订单系统', type: '系统', description: '处理订单。', degree: 1 },
@@ -1134,41 +1146,60 @@ test('知识图谱与文档并列，打开节点关系后可切回上传', async
       edges: [{ id: 'ab', source: 'a', target: 'b', description: '依赖统一认证。', keywords: [], weight: 1 }],
       build, communities: [], truncated: false,
     } }
+    if (path === graph + '/browse') {
+      const resource = new URL(request.url()).searchParams.get('resource') || 'entities'
+      const items = resource === 'entities' ? [
+        { id: 'a', name: '订单系统', type: '系统', description: '处理订单。', degree: 1, source_count: 1 },
+        { id: 'b', name: '统一认证', type: '服务', description: '提供登录。', degree: 1, source_count: 1 },
+      ] : resource === 'relations' ? [
+        { id: 'ab', source: '订单系统', target: '统一认证', description: '依赖统一认证。', keywords: [], weight: 1, source_count: 1 },
+      ] : resource === 'segments' ? [
+        { id: 'segment', document_name: '架构.md', ordinal: 1, section: ['访问控制'], content: '订单系统依赖统一认证。' },
+      ] : [
+        { id: 'community', level: 1, title: '订单与认证', size: 2, summary: '订单系统依赖统一认证。' },
+      ]
+      return { body: { resource, items, total: items.length, offset: 0, limit: 20, build, restricted: false } }
+    }
   })
 
   await page.goto('knowledge/kb/content')
   const input = page.locator('.doc-filter-actions input[type="file"]:not([webkitdirectory])')
   await expect(input).toHaveCount(1)
-  await page.getByRole('tab', { name: '知识图谱' }).click()
+  const graphTab = page.getByRole('tab', { name: '图谱', exact: true })
+  await graphTab.click()
   await expect(input).toHaveCount(0)
+  await expect(page.locator('.kb-view-tab.indexing')).toHaveCount(0)
+  const graphTabs = page.locator('.graph-tabs')
+  await expect(graphTabs.getByRole('tab')).toHaveText(['实体', '关系', '分段', '社区', '构建状态'])
   const canvas = page.getByRole('group', { name: /实体关系图/ })
   await expect(canvas.locator('line')).toHaveCount(1)
   await canvas.getByRole('button', { name: '订单系统' }).press('Enter')
   await expect(page.getByRole('complementary', { name: '实体详情' })).toContainText('依赖统一认证。')
-  const initialBox = await canvas.getAttribute('viewBox')
-  await page.getByRole('button', { name: '放大图谱' }).click()
-  await expect(canvas).not.toHaveAttribute('viewBox', initialBox || '')
-  await page.getByRole('button', { name: '适应窗口' }).click()
-  await expect(canvas).toHaveAttribute('viewBox', initialBox || '')
+  await graphTabs.getByRole('tab', { name: '关系' }).click()
+  await expect(page.getByText('依赖统一认证。').first()).toBeVisible()
+  await graphTabs.getByRole('tab', { name: '分段' }).click()
+  await expect(page.getByText('架构.md')).toBeVisible()
+  await graphTabs.getByRole('tab', { name: '社区' }).click()
+  await expect(page.getByText('订单与认证')).toBeVisible()
+  await graphTabs.getByRole('tab', { name: '构建状态' }).click()
+  await expect(page.getByText('最近构建')).toBeVisible()
+  await expect(page.getByText('Microsoft GraphRAG')).toBeVisible()
   await page.getByRole('tab', { name: '文档' }).click()
   await expect(input).toHaveCount(1)
   await expect(canvas).toHaveCount(0)
 
   const wikiTab = page.getByRole('tab', { name: 'Wiki', exact: true })
-  const wikiGraphTab = page.getByRole('tab', { name: '图谱', exact: true })
-  const documentsTab = page.getByRole('tab', { name: '文档', exact: true })
   await wikiTab.click()
   await expect(wikiTab).toHaveAttribute('aria-selected', 'true')
-  await wikiGraphTab.click()
+  await expect(page).toHaveURL(/tab=wiki$/)
+  await page.getByRole('button', { name: /状态与任务/ }).click()
+  await expect(page.getByText('Wiki 状态与任务')).toBeVisible()
+  await expect(page.getByText('星河.md')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('tab', { name: '页面关系图' }).click()
   await expect(page.locator('.wiki-graph-canvas')).toBeVisible()
-  await expect(page).toHaveURL(/tab=graph$/)
-  await wikiTab.click()
+  await expect(page).toHaveURL(/tab=wiki&wiki_view=graph$/)
+  await page.getByRole('tab', { name: '页面', exact: true }).click()
   await expect(page.locator('.wiki-graph-canvas')).toHaveCount(0)
-  await page.getByRole('button', { name: '图谱测试', exact: true }).click()
-  await page.getByRole('button', { name: '第二个知识库', exact: true }).click()
-  await expect(page).toHaveURL(/knowledge\/kb2\/content$/)
-  await expect(documentsTab).toHaveAttribute('aria-selected', 'true')
-  await page.goBack()
-  await expect(page).toHaveURL(/knowledge\/kb\/content\?tab=wiki$/)
-  await expect(wikiTab).toHaveAttribute('aria-selected', 'true')
+  await expect(page).toHaveURL(/tab=wiki$/)
 })

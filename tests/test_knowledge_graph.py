@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from nexus_core.platform import utc_now
 from nexus_platform.knowledge import jobs, service
-from nexus_platform.knowledge.graph import build, llm, microsoft, search as graph_search
+from nexus_platform.knowledge.graph import build, llm, microsoft, search as graph_search, views
 from nexus_platform.persistence.models import (GraphBuildRecord, GraphEntityRecord, GraphExtractionCacheRecord,
                                                KnowledgeBaseRecord, KnowledgeDocumentRecord)
 
@@ -268,6 +268,10 @@ def test_general_mode_builds_community_reports(graph_env, monkeypatch):
     with factory() as db:
         ready = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.state == 'ready'))
         assert ready.community_count >= 1
+        result = asyncio.run(views.browse(db, tenant_id, owner, kb_id, resource='communities', query='', offset=0,
+                                          limit=10))
+        assert result['total'] >= 1 and result['items'][0]['title'] == '甲公司及产品'
+        assert result['items'][0]['size'] >= 2
     assert any(kind == 'report' for kind, _ in model.calls)
 
 
@@ -412,6 +416,7 @@ def test_graph_api_status_rebuild_and_browse(graph_env):
             status = client.get(f'{path}/bases/{kb_id}/graph').json()
             assert status['enabled'] and status['ready']['entity_count'] == 4
             assert status['config']['mode'] == 'graphrag_light'
+            assert status['history'][0]['id'] == status['ready']['id']
             listing = client.get(f'{path}/graph-stores').json()
             assert [item['id'] for item in listing['items']] == ['builtin']
             engines = {s['engine']: s for s in listing['engines']}
@@ -429,6 +434,21 @@ def test_graph_api_status_rebuild_and_browse(graph_env):
             assert {n['name'] for n in top['nodes']} == {'甲公司', '张三', '乙产品', '丙团队'} and top['edges']
             named = client.get(f'{path}/bases/{kb_id}/graph/overview', params={'names': '张三', 'hops': 1}).json()
             assert {n['name'] for n in named['nodes']} == {'张三', '甲公司'}
+            entities = client.get(f'{path}/bases/{kb_id}/graph/browse', params={
+                'resource': 'entities', 'q': '甲', 'limit': 10}).json()
+            assert entities['total'] == 1 and entities['items'][0]['name'] == '甲公司'
+            relations = client.get(f'{path}/bases/{kb_id}/graph/browse', params={
+                'resource': 'relations', 'limit': 10}).json()
+            assert relations['total'] == 3
+            assert {item['source'] for item in relations['items']} >= {'张三', '丙团队'}
+            segments = client.get(f'{path}/bases/{kb_id}/graph/browse', params={
+                'resource': 'segments', 'limit': 10}).json()
+            assert segments['total'] >= 2
+            assert {item['document_name'] for item in segments['items']} == {'公司.md', '产品.md'}
+            communities = client.get(f'{path}/bases/{kb_id}/graph/browse', params={
+                'resource': 'communities', 'limit': 10}).json()
+            # graphrag_light intentionally has no community reports; the general mode test covers them below.
+            assert communities['total'] == 0
             assert client.post(f'{path}/bases/{kb_id}/graph/rebuild').status_code == 202
     finally:
         app.dependency_overrides.clear()

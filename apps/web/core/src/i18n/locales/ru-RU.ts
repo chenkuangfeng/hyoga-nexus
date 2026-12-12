@@ -5222,6 +5222,8 @@ export default {
       },
       tabGraph: 'Граф',
       tabGraphTip: 'Связи между страницами Wiki',
+      pageView: 'Страницы',
+      pageGraphView: 'Граф страниц',
       searchPlaceholder: 'Поиск Wiki-страниц...',
       searchNoResults: 'Страницы не найдены',
       viewModeToggle: 'Переключить вид каталога',
@@ -5315,7 +5317,7 @@ export default {
       neighborsCenterUnreachable: 'Показано {visible} из {total} соседей ({hidden} недоступны: мёртвые ссылки, отфильтрованы или удалены)',
       neighborsOverviewHidden: 'Показано {visible} из {total} соседей ({hidden} вне обзора — нажмите «Развернуть», чтобы переключиться сюда)',
       backToOverview: 'Вернуться к обзору',
-      queueStatus: '{count} ожидающих задач в очереди Wiki',
+      queueStatus: 'Wiki обрабатывает элементов: {count}',
       issueTitle: 'На этой странице есть {count} неразрешенных конфликтов или ошибок знаний',
       issueFixBtn: 'AI Автоисправление',
       issueMixed: 'Смешанная инфо',
@@ -5333,7 +5335,19 @@ export default {
       issueFixSuggestions: 'Предложения по оптимизации ({count})',
       issueFixSingle: 'Исправить',
       issueFixPromptSingle: 'Исправь эту проблему Wiki: {description}',
-      issueFixPromptAll: 'Исправь {count} открытых проблем на этой странице'
+      issueFixPromptAll: 'Исправь {count} открытых проблем на этой странице',
+      statusDrawer: {
+        trigger: 'Статус и задачи', active: 'Выполняется', failed: 'Есть ошибки', title: 'Статус и задачи Wiki',
+        execution: 'Состояние выполнения', activeHint: 'Wiki создаёт или индексирует страницы. После завершения вид обновится.',
+        idleHint: 'Нет задач в очереди и страниц, ожидающих индексации.', refresh: 'Обновить',
+        pendingTasks: 'Ожидающие задачи', failedTasks: 'Ошибки задач', pendingIndexPages: 'Страницы к индексации',
+        failedIndexPages: 'Ошибки индексации', pendingIssues: 'Открытые проблемы', recentTasks: 'Последние задачи',
+        noTasks: 'Задач Wiki пока нет', document: 'Документ', actionLabel: 'Задача', stateLabel: 'Статус', attempts: 'Попытки',
+        updatedAt: 'Обновлено', error: 'Ошибка', deletedDocument: 'Удалённый документ', indexFailures: 'Ошибки индексации страниц',
+        loadFailed: 'Не удалось загрузить задачи Wiki', stateRetrying: 'Ожидает повтора',
+        state: { pending: 'В очереди', done: 'Готово', failed: 'Ошибка', cancelled: 'Отменено' },
+        action: { synthesize: 'Создать', retract: 'Отозвать' }
+      }
     },
     indexing: {
       title: 'Стратегия индексации и поиска',

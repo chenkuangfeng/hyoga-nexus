@@ -5222,6 +5222,8 @@ export default {
       },
       tabGraph: '그래프',
       tabGraphTip: 'Wiki 페이지 간 링크 보기',
+      pageView: '페이지',
+      pageGraphView: '페이지 관계 그래프',
       searchPlaceholder: 'Wiki 페이지 검색...',
       searchNoResults: '일치하는 페이지가 없습니다',
       viewModeToggle: '디렉터리 보기 전환',
@@ -5315,7 +5317,7 @@ export default {
       neighborsCenterUnreachable: '이웃 {visible}/{total} 표시됨 ({hidden}개 연결 불가: 끊긴 링크, 필터됨 또는 삭제됨)',
       neighborsOverviewHidden: '이웃 {visible}/{total} 표시됨 ({hidden}개는 개요 범위 밖 — 확장을 클릭하여 이곳으로 전환)',
       backToOverview: '개요로 돌아가기',
-      queueStatus: 'Wiki 대기열에 {count}개의 보류 중인 작업',
+      queueStatus: 'Wiki에서 {count}개 작업을 처리 중입니다',
       issueTitle: '이 페이지에는 {count}개의 대기 중인 지식 충돌 또는 오류가 있습니다',
       issueFixBtn: 'AI 자동 수정',
       issueMixed: '혼합된 정보',
@@ -5333,7 +5335,19 @@ export default {
       issueFixSuggestions: '콘텐츠 최적화 제안 ({count})',
       issueFixSingle: '수정',
       issueFixPromptSingle: '이 Wiki 문제를 수정해 줘: {description}',
-      issueFixPromptAll: '이 페이지의 처리할 문제 {count}개를 수정해 줘'
+      issueFixPromptAll: '이 페이지의 처리할 문제 {count}개를 수정해 줘',
+      statusDrawer: {
+        trigger: '상태 및 작업', active: '처리 중', failed: '실패 있음', title: 'Wiki 상태 및 작업', execution: '실행 상태',
+        activeHint: 'Wiki가 페이지를 합성하거나 인덱싱하고 있습니다. 완료되면 자동으로 갱신됩니다.',
+        idleHint: '처리 대기 중인 작업이나 인덱싱 대기 페이지가 없습니다.',
+        refresh: '새로 고침', pendingTasks: '대기 작업', failedTasks: '실패 작업', pendingIndexPages: '인덱싱 대기 페이지',
+        failedIndexPages: '인덱싱 실패 페이지', pendingIssues: '대기 문제', recentTasks: '최근 작업', noTasks: 'Wiki 작업이 없습니다',
+        document: '문서', actionLabel: '작업', stateLabel: '상태', attempts: '시도', updatedAt: '업데이트', error: '오류',
+        deletedDocument: '삭제된 문서', indexFailures: '페이지 인덱싱 실패', loadFailed: 'Wiki 작업을 불러오지 못했습니다',
+        stateRetrying: '재시도 대기',
+        state: { pending: '대기 중', done: '완료', failed: '실패', cancelled: '취소됨' },
+        action: { synthesize: '생성', retract: '철회' }
+      }
     },
     indexing: {
       title: '인덱싱 및 검색 전략',

@@ -24,8 +24,8 @@ from nexus_core.platform import new_id, utc_now
 from nexus_knowledge.wiki import rules
 from nexus_platform.authz.audit import audit
 from nexus_platform.errors import Conflict, NotFound
-from nexus_platform.persistence.models import (KnowledgeBaseRecord, KnowledgeJobRecord, WikiFolderRecord, WikiIssueRecord, WikiPageRecord,
-                                               WikiRevisionRecord)
+from nexus_platform.persistence.models import (KnowledgeBaseRecord, KnowledgeDocumentRecord, KnowledgeJobRecord,
+                                               WikiFolderRecord, WikiIssueRecord, WikiPageRecord, WikiRevisionRecord)
 from . import access
 
 STATUSES = ('published', 'draft', 'archived')
@@ -557,15 +557,69 @@ def get_stats(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID) -> dict[
     by_type: dict[str, int] = {}
     for p in pages:
         by_type[p.page_type] = by_type.get(p.page_type, 0) + 1
-    pending = db.scalar(select(func.count()).select_from(KnowledgeJobRecord).where(
-        KnowledgeJobRecord.kb_id == kb.id, KnowledgeJobRecord.kind == 'wiki', KnowledgeJobRecord.state == 'pending'))
+    pending = int(db.scalar(select(func.count()).select_from(KnowledgeJobRecord).where(
+        KnowledgeJobRecord.kb_id == kb.id, KnowledgeJobRecord.kind == 'wiki',
+        KnowledgeJobRecord.state == 'pending')) or 0)
+    failed_tasks = int(db.scalar(select(func.count()).select_from(KnowledgeJobRecord).where(
+        KnowledgeJobRecord.kb_id == kb.id, KnowledgeJobRecord.kind == 'wiki',
+        KnowledgeJobRecord.state == 'failed')) or 0)
     issues = db.scalar(select(func.count()).select_from(WikiIssueRecord).where(
         WikiIssueRecord.kb_id == kb.id, WikiIssueRecord.status == 'pending'))
+    pending_index = int(db.scalar(select(func.count()).select_from(WikiPageRecord).where(
+        WikiPageRecord.kb_id == kb.id, WikiPageRecord.index_state == 'pending')) or 0)
+    failed_index = int(db.scalar(select(func.count()).select_from(WikiPageRecord).where(
+        WikiPageRecord.kb_id == kb.id, WikiPageRecord.index_state == 'failed')) or 0)
+    ready_index = int(db.scalar(select(func.count()).select_from(WikiPageRecord).where(
+        WikiPageRecord.kb_id == kb.id, WikiPageRecord.index_state == 'ready')) or 0)
     recent = sorted(pages, key=lambda p: p.updated_at, reverse=True)[:10]
+    failed_pages = db.scalars(select(WikiPageRecord).where(
+        WikiPageRecord.kb_id == kb.id, WikiPageRecord.index_state == 'failed')
+        .order_by(WikiPageRecord.updated_at.desc()).limit(10)).all()
     return {'total_pages': len(pages), 'pages_by_type': by_type, 'total_links': sum(len(p.out_links or []) for p in pages),
             'orphan_count': sum(1 for p in content if not p.in_links and not p.out_links),
             'recent_updates': [page_view(p, content=False) for p in recent], 'pending_tasks': pending,
-            'pending_issues': issues, 'is_active': True}
+            'failed_tasks': failed_tasks, 'pending_issues': issues, 'pending_index_pages': pending_index,
+            'failed_index_pages': failed_index, 'ready_index_pages': ready_index,
+            'recent_tasks': _recent_tasks(db, kb.id), 'recent_index_failures': [
+                {'id': str(p.id), 'slug': p.slug, 'title': p.title, 'index_state': p.index_state,
+                 'index_error': p.index_error, 'updated_at': p.updated_at.isoformat()} for p in failed_pages],
+            # A failed historical job is not work in progress. Only queued synthesis/retraction or a pending page
+            # index keeps the Wiki busy; this value drives every frontend spinner and polling loop.
+            'is_active': bool(pending or pending_index)}
+
+
+def _job_view(job: KnowledgeJobRecord, document_name: str | None) -> dict[str, Any]:
+    return {'id': str(job.id), 'document_id': str(job.document_id or ''), 'document_name': document_name or '',
+            'version_id': str(job.version_id or ''), 'action': 'retract' if job.version_id is None else 'synthesize',
+            'state': job.state, 'attempts': job.attempts, 'last_error': job.last_error,
+            'available_at': job.available_at.isoformat(), 'created_at': job.created_at.isoformat(),
+            'updated_at': job.updated_at.isoformat()}
+
+
+def _recent_tasks(db: Session, kb_id: UUID, limit: int = 20) -> list[dict[str, Any]]:
+    rows = db.execute(select(KnowledgeJobRecord, KnowledgeDocumentRecord.filename).outerjoin(
+        KnowledgeDocumentRecord, KnowledgeDocumentRecord.id == KnowledgeJobRecord.document_id).where(
+        KnowledgeJobRecord.kb_id == kb_id, KnowledgeJobRecord.kind == 'wiki')
+        .order_by(KnowledgeJobRecord.updated_at.desc()).limit(limit)).all()
+    return [_job_view(job, filename) for job, filename in rows]
+
+
+def list_tasks(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, *, state: str = '', offset: int = 0,
+               limit: int = 50) -> dict[str, Any]:
+    """Recent Wiki jobs for the status drawer; ``state`` filters one terminal or pending state."""
+    kb = read_base(db, tenant_id, user_id, kb_id)
+    states = ('pending', 'done', 'failed', 'cancelled')
+    if state and state not in states:
+        raise ValueError('invalid wiki task state')
+    filters = [KnowledgeJobRecord.kb_id == kb.id, KnowledgeJobRecord.kind == 'wiki']
+    if state:
+        filters.append(KnowledgeJobRecord.state == state)
+    total = int(db.scalar(select(func.count()).select_from(KnowledgeJobRecord).where(*filters)) or 0)
+    rows = db.execute(select(KnowledgeJobRecord, KnowledgeDocumentRecord.filename).outerjoin(
+        KnowledgeDocumentRecord, KnowledgeDocumentRecord.id == KnowledgeJobRecord.document_id).where(*filters)
+        .order_by(KnowledgeJobRecord.updated_at.desc()).offset(max(0, offset))
+        .limit(max(1, min(limit, 200)))).all()
+    return {'items': [_job_view(job, filename) for job, filename in rows], 'total': total}
 
 
 def search_pages(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, q: str, limit: int = 20) -> dict[str, Any]:

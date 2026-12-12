@@ -9,14 +9,15 @@ import asyncio
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from nexus_core.platform import utc_now
 from nexus_knowledge.graph.retrieve import Limits
 from nexus_platform.errors import Conflict
-from nexus_platform.persistence.models import (GraphBuildRecord, GraphEntityRecord, KnowledgeBaseRecord,
-                                               KnowledgeDocumentRecord)
+from nexus_platform.persistence.models import (GraphBuildRecord, GraphCommunityRecord, GraphEntityRecord,
+                                               GraphRelationRecord, KnowledgeBaseRecord, KnowledgeChunkRecord,
+                                               KnowledgeDocumentRecord, KnowledgeDocumentVersionRecord)
 from nexus_platform.knowledge import access, search as base_search
 from . import config as graph_config
 from . import microsoft
@@ -36,8 +37,9 @@ def _build_view(build: GraphBuildRecord | None) -> dict[str, Any] | None:
 def status(db: Session, kb: KnowledgeBaseRecord) -> dict[str, Any]:
     """Configuration, the visible (ready) build and the newest unfinished or failed build."""
     ready = graph_search.ready_build(db, kb.id)
-    latest = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb.id)
-                       .order_by(GraphBuildRecord.created_at.desc()).limit(1))
+    history = db.scalars(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb.id)
+                         .order_by(GraphBuildRecord.created_at.desc()).limit(8)).all()
+    latest = history[0] if history else None
     raw = dict((kb.settings or {}).get('graph') or {})
     missing = (ready is not None and ready.mode == microsoft.MODE and ready.entity_count > 0
                and not microsoft.has_artifacts(microsoft.directory(kb.tenant_id, kb.id, ready.id)))
@@ -55,6 +57,7 @@ def status(db: Session, kb: KnowledgeBaseRecord) -> dict[str, Any]:
                        **({'cache_type': raw.get('cache_type', 'json')} if raw.get('mode') == microsoft.MODE else {}),
                        'relation_types': raw.get('relation_types', []), 'instructions': raw.get('instructions', '')},
             'ready': _build_view(None if missing else ready), 'latest': _build_view(latest if latest is not ready else None),
+            'history': [_build_view(item) for item in history],
             'unindexed_documents': unindexed,
             **({'artifact_error': microsoft.MISSING_ARTIFACTS} if missing else {})}
 
@@ -72,6 +75,132 @@ def cancel_failed(db: Session, kb: KnowledgeBaseRecord) -> None:
     for build in db.scalars(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb.id,
                                                            GraphBuildRecord.state == 'failed')):
         build.state, build.updated_at = 'cancelled', utc_now()
+
+
+def _document_map(db: Session, version_ids: set[str]) -> tuple[dict[str, dict[str, str]], list[UUID]]:
+    """Readable build versions as ``version id -> document`` plus UUIDs for chunk queries."""
+    parsed: list[UUID] = []
+    for value in version_ids:
+        try:
+            parsed.append(UUID(value))
+        except ValueError:
+            continue
+    if not parsed:
+        return {}, []
+    rows = db.execute(select(KnowledgeDocumentVersionRecord.id, KnowledgeDocumentRecord.id,
+                             KnowledgeDocumentRecord.filename).join(
+        KnowledgeDocumentRecord, KnowledgeDocumentRecord.id == KnowledgeDocumentVersionRecord.document_id).where(
+        KnowledgeDocumentVersionRecord.id.in_(parsed))).all()
+    return ({str(version_id): {'document_id': str(document_id), 'document_name': filename}
+             for version_id, document_id, filename in rows}, parsed)
+
+
+def _matches(query: str, *values: Any) -> bool:
+    wanted = query.strip().casefold()
+    return not wanted or any(wanted in str(value or '').casefold() for value in values)
+
+
+def _visible_sources(row: Any, allowed: set[str]) -> list[dict[str, str]]:
+    return [source for source in (row.sources or []) if str(source.get('version_id') or '') in allowed]
+
+
+def _browse_builtin(db: Session, build: GraphBuildRecord, allowed: set[str], resource: str, query: str,
+                    offset: int, limit: int, documents: dict[str, dict[str, str]]) -> dict[str, Any]:
+    if resource == 'entities':
+        rows = db.scalars(select(GraphEntityRecord).where(GraphEntityRecord.build_id == build.id)
+                          .order_by(GraphEntityRecord.degree.desc(), GraphEntityRecord.name)).all()
+        visible = [(row, _visible_sources(row, allowed)) for row in rows]
+        visible = [(row, sources) for row, sources in visible
+                   if sources and _matches(query, row.name, row.entity_type, row.description)]
+        items = [{'id': str(row.id), 'name': row.name, 'type': row.entity_type, 'description': row.description,
+                  'degree': row.degree, 'source_count': len(sources),
+                  'source_version_ids': sorted({str(source.get('version_id')) for source in sources})}
+                 for row, sources in visible[offset:offset + limit]]
+        return {'items': items, 'total': len(visible)}
+
+    if resource == 'relations':
+        entities = {str(row.id): row for row in db.scalars(select(GraphEntityRecord).where(
+            GraphEntityRecord.build_id == build.id))}
+        rows = db.scalars(select(GraphRelationRecord).where(GraphRelationRecord.build_id == build.id)
+                          .order_by(GraphRelationRecord.weight.desc(), GraphRelationRecord.id)).all()
+        visible = []
+        for row in rows:
+            sources = _visible_sources(row, allowed)
+            source, target = entities.get(str(row.source_id)), entities.get(str(row.target_id))
+            if not sources or source is None or target is None:
+                continue
+            if _matches(query, source.name, target.name, row.description, ' '.join(row.keywords or [])):
+                visible.append((row, sources, source, target))
+        items = [{'id': str(row.id), 'source_id': str(row.source_id), 'source': source.name,
+                  'target_id': str(row.target_id), 'target': target.name, 'description': row.description,
+                  'keywords': list(row.keywords or []), 'weight': row.weight, 'source_count': len(sources)}
+                 for row, sources, source, target in visible[offset:offset + limit]]
+        return {'items': items, 'total': len(visible)}
+
+    if resource == 'segments':
+        version_ids = [UUID(value) for value in build.version_ids if value in allowed]
+        if not version_ids:
+            return {'items': [], 'total': 0}
+        statement = select(KnowledgeChunkRecord, KnowledgeDocumentRecord).join(
+            KnowledgeDocumentVersionRecord, KnowledgeDocumentVersionRecord.id == KnowledgeChunkRecord.version_id).join(
+            KnowledgeDocumentRecord, KnowledgeDocumentRecord.id == KnowledgeDocumentVersionRecord.document_id).where(
+            KnowledgeChunkRecord.version_id.in_(version_ids), KnowledgeChunkRecord.parent_id.is_(None))
+        if query.strip():
+            pattern = f'%{query.strip()}%'
+            statement = statement.where(or_(KnowledgeChunkRecord.content.ilike(pattern),
+                                             KnowledgeDocumentRecord.filename.ilike(pattern)))
+        total = int(db.scalar(select(func.count()).select_from(statement.subquery())) or 0)
+        rows = db.execute(statement.order_by(KnowledgeDocumentRecord.filename, KnowledgeChunkRecord.ordinal)
+                          .offset(offset).limit(limit)).all()
+        items = []
+        for chunk, document in rows:
+            info = documents.get(str(chunk.version_id), {})
+            items.append({'id': str(chunk.id), 'document_id': info.get('document_id', str(document.id)),
+                          'document_name': info.get('document_name', document.filename),
+                          'version_id': str(chunk.version_id), 'ordinal': chunk.ordinal, 'page': chunk.page,
+                          'section': list(chunk.section or []), 'content': chunk.content,
+                          'char_start': chunk.char_start, 'char_end': chunk.char_end})
+        return {'items': items, 'total': total}
+
+    if resource == 'communities':
+        rows = db.scalars(select(GraphCommunityRecord).where(GraphCommunityRecord.build_id == build.id)
+                          .order_by(GraphCommunityRecord.level, GraphCommunityRecord.title)).all()
+        visible = [(row, _visible_sources(row, allowed)) for row in rows]
+        visible = [(row, sources) for row, sources in visible
+                   if sources and _matches(query, row.title, row.summary)]
+        items = [{'id': str(row.id), 'level': row.level, 'title': row.title, 'summary': row.summary,
+                  'size': len(row.entity_ids or []), 'source_count': len(sources)}
+                 for row, sources in visible[offset:offset + limit]]
+        return {'items': items, 'total': len(visible)}
+
+    raise ValueError('unsupported graph resource')
+
+
+async def browse(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, *, resource: str, query: str = '',
+                 offset: int = 0, limit: int = 50) -> dict[str, Any]:
+    """Paginated ready-build elements for the graph browser."""
+    if resource not in ('entities', 'relations', 'segments', 'communities'):
+        raise ValueError('unsupported graph resource')
+    kb = access.readable_base(db, kb_id, tenant_id, user_id)
+    scoped, _ = base_search.resolve_scope(db, tenant_id, user_id, requested=[kb_id])
+    item = next((candidate for candidate in scoped if candidate.kb.id == kb.id), None)
+    build = graph_search.ready_build(db, kb.id)
+    base = {'resource': resource, 'build': _build_view(build), 'offset': offset, 'limit': limit}
+    if item is None or build is None:
+        return {**base, 'items': [], 'total': 0, 'restricted': True}
+    allowed = set(item.version_ids)
+    build_versions = {str(value) for value in build.version_ids}
+    documents, _ = _document_map(db, build_versions & allowed)
+    if build.mode == microsoft.MODE:
+        if not microsoft.authorized(build, allowed, kb):
+            return {**base, 'items': [], 'total': 0, 'restricted': True}
+        if not microsoft.has_artifacts(microsoft.directory(kb.tenant_id, kb.id, build.id)):
+            raise Conflict(microsoft.MISSING_ARTIFACTS)
+        result = await asyncio.to_thread(microsoft.browse_table, microsoft.directory(kb.tenant_id, kb.id, build.id),
+                                         resource, query, offset, limit, documents)
+        return {**base, **result, 'restricted': False}
+    return {**base, **_browse_builtin(db, build, allowed, resource, query, offset, limit, documents),
+            'restricted': False}
 
 
 async def overview(factory: sessionmaker[Session], db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID,

@@ -190,6 +190,180 @@ def _tables(path: Path):
     return {name: read_parquet(path / 'output' / f'{name}.parquet') for name in TABLES}
 
 
+def _table(path: Path, name: str):
+    from pandas import read_parquet
+    return read_parquet(path / 'output' / f'{name}.parquet')
+
+
+def _scalar(value: Any) -> Any:
+    if hasattr(value, 'item') and not isinstance(value, (str, bytes, list, tuple, dict)):
+        try:
+            return value.item()
+        except ValueError:
+            pass
+    return value
+
+
+def _text(value: Any) -> str:
+    value = _scalar(value)
+    if value is None:
+        return ''
+    if isinstance(value, float) and value != value:
+        return ''
+    return str(value)
+
+
+def _identifier(value: Any) -> str:
+    value = _scalar(value)
+    if value is None:
+        return ''
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _integer(value: Any, default: int = 0) -> int:
+    try:
+        return int(_scalar(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _number(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(_scalar(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _items(value: Any) -> list[str]:
+    value = _scalar(value)
+    if value is None:
+        return []
+    if hasattr(value, 'tolist') and not isinstance(value, (str, bytes)):
+        value = value.tolist()
+    if isinstance(value, (list, tuple, set)):
+        return [_identifier(item) for item in value if _identifier(item)]
+    if isinstance(value, float) and value != value:
+        return []
+    text = str(value).strip()
+    return [text] if text else []
+
+
+def _matches(query: str, *values: Any) -> bool:
+    wanted = query.strip().casefold()
+    return not wanted or any(wanted in _text(value).casefold() for value in values)
+
+
+def browse_table(path: Path, resource: str, query: str, offset: int, limit: int,
+                 documents: dict[str, dict[str, str]] | None = None) -> dict[str, Any]:
+    """Paginated native GraphRAG tables for the management UI (entities, relations, text units and communities)."""
+    documents = documents or {}
+    if resource == 'entities':
+        rows = _table(path, 'entities').to_dict('records')
+        found = []
+        for row in rows:
+            name = _text(row.get('title') or row.get('name'))
+            if not _matches(query, name, row.get('type'), row.get('description')):
+                continue
+            units = _items(row.get('text_unit_ids'))
+            found.append({'id': _identifier(row.get('id')), 'name': name, 'type': _text(row.get('type')),
+                          'description': _text(row.get('description')), 'degree': _integer(row.get('degree')),
+                          'source_count': len(units)})
+        found.sort(key=lambda item: (-item['degree'], item['name'].casefold()))
+        return {'items': found[offset:offset + limit], 'total': len(found)}
+
+    if resource == 'relations':
+        entity_rows = _table(path, 'entities').to_dict('records')
+        ids: dict[str, str] = {}
+        names: dict[str, str] = {}
+        for row in entity_rows:
+            entity_id = _identifier(row.get('id'))
+            title = _text(row.get('title') or row.get('name'))
+            if entity_id:
+                ids[entity_id] = entity_id
+                names[entity_id] = title
+            if title:
+                ids[title] = entity_id
+        found = []
+        for row in _table(path, 'relationships').to_dict('records'):
+            source_key, target_key = _text(row.get('source') or row.get('source_id')), _text(
+                row.get('target') or row.get('target_id'))
+            source_id, target_id = ids.get(source_key, source_key), ids.get(target_key, target_key)
+            source, target = names.get(source_id, source_key), names.get(target_id, target_key)
+            if not _matches(query, source, target, row.get('description'), ' '.join(_items(row.get('keywords')))):
+                continue
+            found.append({'id': _identifier(row.get('id')), 'source_id': source_id, 'source': source,
+                          'target_id': target_id, 'target': target, 'description': _text(row.get('description')),
+                          'keywords': _items(row.get('keywords')), 'weight': _number(row.get('weight'), 1.0),
+                          'source_count': len(_items(row.get('text_unit_ids')))})
+        found.sort(key=lambda item: (-item['weight'], item['id']))
+        return {'items': found[offset:offset + limit], 'total': len(found)}
+
+    if resource == 'segments':
+        found = []
+        for row in _table(path, 'text_units').to_dict('records'):
+            version_id = _identifier(row.get('document_id'))
+            document = documents.get(version_id, {})
+            text = _text(row.get('text') or row.get('content'))
+            if not _matches(query, text, document.get('document_name')):
+                continue
+            found.append({'id': _identifier(row.get('id')), 'document_id': document.get('document_id', ''),
+                          'document_name': document.get('document_name', ''), 'version_id': version_id,
+                          'ordinal': _integer(row.get('human_readable_id')), 'page': None, 'section': [],
+                          'content': text, 'entity_count': len(_items(row.get('entity_ids'))),
+                          'relationship_count': len(_items(row.get('relationship_ids')))})
+        found.sort(key=lambda item: (item['document_name'].casefold(), item['ordinal'], item['id']))
+        return {'items': found[offset:offset + limit], 'total': len(found)}
+
+    if resource == 'communities':
+        communities = _table(path, 'communities').to_dict('records')
+
+        def community_keys(row: dict[str, Any]) -> set[str]:
+            return {value for value in (_identifier(row.get(key)) for key in ('id', 'human_readable_id', 'community'))
+                    if value}
+
+        lookup: dict[str, dict[str, Any]] = {}
+        for row in communities:
+            for key in (row.get('id'), row.get('human_readable_id'), row.get('community')):
+                value = _identifier(key)
+                if value:
+                    lookup[value] = row
+        reports = _table(path, 'community_reports').to_dict('records')
+        found, seen = [], set()
+        for row in reports:
+            key = next((_identifier(row.get(name)) for name in ('community', 'community_id')
+                        if row.get(name) is not None), '') or _identifier(row.get('id'))
+            community = lookup.get(key, {})
+            keys = community_keys(community) | ({key} if key else set())
+            if not keys or not keys.isdisjoint(seen):
+                continue
+            title = _text(row.get('title') or community.get('title'))
+            summary = _text(row.get('summary') or row.get('full_content'))
+            if not _matches(query, title, summary):
+                continue
+            seen.update(keys)
+            community_id = _identifier(community.get('id') or key or row.get('id'))
+            found.append({'id': community_id, 'level': _integer(row.get('level') or community.get('level')),
+                          'title': title, 'summary': summary,
+                          'size': len(_items(community.get('entity_ids')))})
+        for row in communities:
+            keys = community_keys(row)
+            if not keys or not keys.isdisjoint(seen):
+                continue
+            community_id = _identifier(row.get('id') or row.get('human_readable_id') or row.get('community'))
+            title, summary = _text(row.get('title')), _text(row.get('summary'))
+            if not _matches(query, title, summary):
+                continue
+            seen.update(keys)
+            found.append({'id': community_id, 'level': _integer(row.get('level')), 'title': title,
+                          'summary': summary, 'size': len(_items(row.get('entity_ids')))})
+        found.sort(key=lambda item: (item['level'], item['title'].casefold(), item['id']))
+        return {'items': found[offset:offset + limit], 'total': len(found)}
+
+    raise ValueError('unsupported graph resource')
+
+
 async def build(path: Path, chunks: list[tuple[str, str, str]], complete, embed, entity_types,
                 cache_type: str = 'json') -> dict[str, int]:
     """Run Microsoft's standard index, keeping its chunking, output tables and vector stores."""

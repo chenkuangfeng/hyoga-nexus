@@ -47,6 +47,15 @@ def test_native_build_local_context_and_browse(tmp_path):
     graph = microsoft.browse(tmp_path / 'index', ['B'], 1, 10)
     assert {entity.name for entity in graph.entities} == {'A', 'B'}
     assert len(graph.relations) == 1
+    documents = {'version': {'document_id': 'doc', 'document_name': 'A.md'}}
+    entities = microsoft.browse_table(tmp_path / 'index', 'entities', '', 0, 10, documents)
+    assert entities['total'] == 2
+    relations = microsoft.browse_table(tmp_path / 'index', 'relations', '', 0, 10, documents)
+    assert relations['total'] == 1 and relations['items'][0]['source_count'] >= 1
+    segments = microsoft.browse_table(tmp_path / 'index', 'segments', '', 0, 10, documents)
+    assert segments['total'] == 1 and segments['items'][0]['document_name'] == 'A.md'
+    communities = microsoft.browse_table(tmp_path / 'index', 'communities', '', 0, 10, documents)
+    assert communities['total'] == 1 and communities['items'][0]['size'] >= 1
 
 
 def test_document_mode_rejects_mixed_strategies(monkeypatch):

@@ -100,8 +100,40 @@ export interface WikiStats {
   orphan_count: number;
   recent_updates: WikiPage[];
   pending_tasks: number;
+  failed_tasks: number;
   pending_issues: number;
+  pending_index_pages: number;
+  failed_index_pages: number;
+  ready_index_pages: number;
+  recent_tasks: WikiTask[];
+  recent_index_failures: Array<{
+    id: string;
+    slug: string;
+    title: string;
+    index_state: string;
+    index_error: string | null;
+    updated_at: string;
+  }>;
   is_active: boolean;
+}
+
+export interface WikiTask {
+  id: string;
+  document_id: string;
+  document_name: string;
+  version_id: string;
+  action: 'synthesize' | 'retract';
+  state: 'pending' | 'done' | 'failed' | 'cancelled';
+  attempts: number;
+  last_error: string | null;
+  available_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WikiTaskList {
+  items: WikiTask[];
+  total: number;
 }
 
 export interface WikiPageIssue {
@@ -345,6 +377,15 @@ export function getWikiGraph(kbId: string, params?: WikiGraphQueryParams) {
 
 export function getWikiStats(kbId: string) {
   return get(`${wikiBase(kbId)}/stats`);
+}
+
+export function listWikiTasks(kbId: string, params: { state?: string; offset?: number; limit?: number } = {}) {
+  const query = new URLSearchParams()
+  if (params.state) query.set('state', params.state)
+  if (params.offset) query.set('offset', String(params.offset))
+  if (params.limit) query.set('limit', String(params.limit))
+  const qs = query.toString()
+  return get(`${wikiBase(kbId)}/tasks${qs ? `?${qs}` : ''}`) as unknown as Promise<WikiTaskList>
 }
 
 export function searchWikiPages(kbId: string, q: string, limit?: number) {
