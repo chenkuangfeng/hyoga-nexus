@@ -1,16 +1,17 @@
 """Graph builds, search and tools on SQLite with a scripted chat model (openspec 2026-11-06-knowledge-base K2)."""
 import asyncio
 import json
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 
 from nexus_core.platform import utc_now
-from nexus_platform.knowledge import service
-from nexus_platform.knowledge.graph import build, llm, search as graph_search
+from nexus_platform.knowledge import jobs, service
+from nexus_platform.knowledge.graph import build, llm, microsoft, search as graph_search
 from nexus_platform.persistence.models import (GraphBuildRecord, GraphEntityRecord, GraphExtractionCacheRecord,
-                                               KnowledgeDocumentRecord)
+                                               KnowledgeBaseRecord, KnowledgeDocumentRecord)
 
 from test_knowledge_service import OWNER, drain, env, find, upload  # noqa: F401 (pytest fixture)
 import test_knowledge_tools as kt
@@ -101,6 +102,131 @@ def test_build_extracts_merges_and_caches(graph_env):
     with factory() as db:
         assert db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.state == 'superseded')) is not None
         assert len(db.scalars(select(GraphEntityRecord)).all()) == 4  # the old build's rows were deleted
+
+
+def test_expired_running_build_is_reclaimed_with_recovery_marker(graph_env):
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    upload(factory, tenant_id, owner, kb_id, '公司.md', TEXTS['公司.md'].encode())
+    drain(factory)
+    with factory() as db, db.begin():
+        record = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id))
+        record.state, record.attempts, record.available_at = 'running', 1, utc_now() - timedelta(seconds=1)
+        build_id = record.id
+
+    assert build.claim(factory) == [build_id]
+
+    with factory() as db:
+        record = db.get(GraphBuildRecord, build_id)
+        assert (record.state, record.stage, record.attempts) == ('running', 'recovering', 2)
+        assert record.progress['recovered'] is True and record.error == build.INTERRUPTED
+        assert record.available_at > utc_now().replace(tzinfo=None)
+
+
+def test_running_build_heartbeat_extends_its_lease(graph_env, monkeypatch):
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    upload(factory, tenant_id, owner, kb_id, '公司.md', TEXTS['公司.md'].encode())
+    drain(factory)
+    with factory() as db, db.begin():
+        record = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id))
+        record.state, record.available_at = 'running', utc_now() - timedelta(minutes=1)
+        build_id = record.id
+    before = (utc_now() - timedelta(minutes=1)).replace(tzinfo=None)
+    monkeypatch.setattr(build, 'HEARTBEAT_SECONDS', 0.01)
+
+    async def scenario():
+        task = asyncio.create_task(build._heartbeat(factory, build_id))
+        await asyncio.sleep(0.05)
+        with factory() as db, db.begin():
+            db.get(GraphBuildRecord, build_id).state = 'ready'
+        await asyncio.wait_for(task, timeout=1)
+
+    asyncio.run(scenario())
+    with factory() as db:
+        record = db.get(GraphBuildRecord, build_id)
+        assert record.available_at > before
+        assert record.available_at > utc_now().replace(tzinfo=None) + build.LEASE / 2
+
+
+def test_repeated_interruptions_fail_and_remove_the_snapshot(graph_env):
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    upload(factory, tenant_id, owner, kb_id, '公司.md', TEXTS['公司.md'].encode())
+    drain(factory)
+    with factory() as db, db.begin():
+        record = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id))
+        record.state, record.attempts, record.available_at = 'running', build.MAX_ATTEMPTS - 1, utc_now()
+        record.mode = microsoft.MODE
+        build_id = record.id
+    snapshot = microsoft.directory(tenant_id, kb_id, build_id)
+    (snapshot / 'cache').mkdir(parents=True)
+    (snapshot / 'cache' / 'partial.json').write_text('{}')
+
+    assert asyncio.run(build.run_due(factory, 1)) == 1
+
+    with factory() as db:
+        record = db.get(GraphBuildRecord, build_id)
+        assert (record.state, record.stage) == ('failed', 'failed')
+        assert record.error == build.INTERRUPTED_TOO_OFTEN
+    assert not snapshot.exists()
+
+
+def test_orphan_cleanup_keeps_active_snapshots_and_removes_terminal_ones(graph_env):
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    upload(factory, tenant_id, owner, kb_id, '公司.md', TEXTS['公司.md'].encode())
+    drain(factory)
+    with factory() as db:
+        active = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id))
+        active_id = active.id
+    active_path = microsoft.directory(tenant_id, kb_id, active_id)
+    orphan_path = microsoft.directory(tenant_id, kb_id, uuid4())
+    active_path.mkdir(parents=True)
+    orphan_path.mkdir(parents=True)
+
+    assert asyncio.run(build.cleanup_orphans(factory)) == 1
+
+    assert active_path.is_dir()
+    assert not orphan_path.exists()
+
+
+def test_graph_build_waits_until_the_upload_batch_is_indexed(graph_env):
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    for name, text in TEXTS.items():
+        upload(factory, tenant_id, owner, kb_id, name, text.encode())
+
+    assert asyncio.run(jobs.run_due(factory, 1)) == 1
+    with factory() as db:
+        assert db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id)) is None
+
+    assert asyncio.run(jobs.run_due(factory, 1)) == 1
+    with factory() as db:
+        builds = db.scalars(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id)).all()
+        assert len(builds) == 1 and builds[0].state == 'pending'
+
+
+def test_graph_status_reports_documents_not_covered_by_the_visible_snapshot(graph_env):
+    from nexus_platform.knowledge.graph import views
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    upload(factory, tenant_id, owner, kb_id, '公司.md', TEXTS['公司.md'].encode())
+    drain(factory)
+    run_builds(factory)
+    upload(factory, tenant_id, owner, kb_id, '产品.md', TEXTS['产品.md'].encode())
+
+    with factory() as db:
+        pending = views.status(db, db.get(KnowledgeBaseRecord, kb_id))
+        assert pending['ready'] is not None and pending['latest'] is None
+        assert pending['unindexed_documents'] == 1  # visible while the new file is still parsing
+
+    drain(factory)
+
+    with factory() as db:
+        result = views.status(db, db.get(KnowledgeBaseRecord, kb_id))
+        assert result['ready'] is not None and result['latest']['state'] == 'pending'
+        assert result['unindexed_documents'] == 1
 
 
 def test_general_mode_builds_community_reports(graph_env, monkeypatch):

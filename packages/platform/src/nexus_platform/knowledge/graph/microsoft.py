@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextvars import ContextVar
 from functools import lru_cache
 from importlib.util import find_spec
 from pathlib import Path
 from shutil import rmtree
 from typing import Any
+from uuid import UUID
 
 from nexus_core.runtime import RuntimeFault
 from nexus_platform.configuration import knowledge_settings
@@ -17,21 +19,90 @@ MODE = 'microsoft_graphrag'
 TABLES = ('entities', 'relationships', 'communities', 'community_reports', 'text_units')
 MISSING_ARTIFACTS = 'GraphRAG 构建产物缺失。请确认 API 与 worker 共用数据目录后重新构建。'
 _models: ContextVar[tuple] = ContextVar('nexus_graphrag_models')
+logger = logging.getLogger(__name__)
 
 
 def available() -> bool:
     return find_spec('graphrag') is not None
 
 
+def root() -> Path:
+    """Directory containing every tenant/knowledge-base/build snapshot."""
+    return knowledge_settings().data_dir.resolve() / 'graphrag'
+
+
 def directory(tenant_id, kb_id, build_id) -> Path:
     """Immutable output namespace, with credentials managed by Nexus model clients."""
-    return knowledge_settings().data_dir.resolve() / 'graphrag' / str(tenant_id) / str(kb_id) / str(build_id)
+    return root() / str(tenant_id) / str(kb_id) / str(build_id)
 
 
 def remove(path: Path) -> None:
     try:
         rmtree(path)
     except FileNotFoundError:
+        pass
+
+
+def prune(root_path: Path, keep: set[str]) -> int:
+    """Delete snapshot directories whose build is no longer pending, running or ready.
+
+    The native cache is scoped by build id, so a terminal build can never become visible again. Only the known
+    UUID directory shape is touched; malformed entries and symlinks are left alone.
+    """
+    if not root_path.is_dir() or root_path.is_symlink():
+        return 0
+    removed = 0
+    try:
+        tenants = list(root_path.iterdir())
+    except OSError:
+        return 0
+    for tenant in tenants:
+        if not _uuid_dir(tenant):
+            continue
+        try:
+            bases = list(tenant.iterdir())
+        except OSError:
+            continue
+        for base in bases:
+            if not _uuid_dir(base):
+                continue
+            try:
+                builds = list(base.iterdir())
+            except OSError:
+                continue
+            for build in builds:
+                if not _uuid_dir(build) or build.name in keep:
+                    continue
+                try:
+                    remove(build)
+                except OSError:
+                    logger.warning('GraphRAG snapshot cleanup failed', extra={'build_id': build.name})
+                else:
+                    removed += 1
+            _remove_empty(base)
+        _remove_empty(tenant)
+    return removed
+
+
+def _uuid_dir(path: Path) -> bool:
+    if not path.is_dir() or path.is_symlink():
+        return False
+    try:
+        UUID(path.name)
+    except ValueError:
+        return False
+    return True
+
+
+def _remove_empty(path: Path) -> None:
+    try:
+        next(path.iterdir())
+    except StopIteration:
+        try:
+            path.rmdir()
+        except OSError:
+            pass
+    except OSError:
         pass
 
 

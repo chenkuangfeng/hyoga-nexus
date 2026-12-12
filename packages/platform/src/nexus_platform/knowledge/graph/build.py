@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import suppress
 from datetime import timedelta
 from uuid import UUID
 
@@ -48,10 +49,13 @@ logger = logging.getLogger(__name__)
 MAX_CHUNKS = 2000
 MAX_REPORTS = 50
 DEBOUNCE = timedelta(seconds=30)
-LEASE = timedelta(minutes=30)
+LEASE = timedelta(minutes=10)
+HEARTBEAT_SECONDS = 60
 MAX_ATTEMPTS = 3
 BACKOFF = (60, 300)
 EMBED_BATCH = 32
+INTERRUPTED = 'GraphRAG build interrupted; retrying'
+INTERRUPTED_TOO_OFTEN = 'GraphRAG build interrupted repeatedly'
 
 
 def graph_collection(kb_id: str) -> str:
@@ -110,6 +114,12 @@ def claim(factory: sessionmaker[Session], limit: int = 1) -> list[UUID]:
             GraphBuildRecord.state.in_(('pending', 'running')), GraphBuildRecord.available_at <= now)
             .order_by(GraphBuildRecord.available_at).limit(limit).with_for_update(skip_locked=True)).all()
         for build in rows:
+            if build.state == 'running':
+                # The lease expired before the previous worker reported a result. Keep the build id so native and
+                # database extraction caches still apply, but count the interrupted attempt against the limit.
+                build.attempts += 1
+                build.stage, build.error = 'recovering', INTERRUPTED
+                build.progress = {**(build.progress or {}), 'recovered': True}
             build.state, build.available_at, build.updated_at = 'running', now + LEASE, now
         return [b.id for b in rows]
 
@@ -130,19 +140,20 @@ def _progress(factory, build_id: UUID, stage: str, **progress) -> None:
 
 
 async def run_build(factory: sessionmaker[Session], build_id: UUID) -> str:
+    heartbeat = None
     try:
+        if _exhausted(factory, build_id):
+            await _cleanup_terminal(factory, build_id)
+            return 'failed'
+        heartbeat = asyncio.create_task(_heartbeat(factory, build_id))
         await _build(factory, build_id)
         return 'ready'
     except _Cancelled:
-        path = None
         with factory() as db, db.begin():
             build = db.get(GraphBuildRecord, build_id)
             if build is not None and build.state in ('running', 'cancelled'):
-                build.state, build.updated_at = 'cancelled', utc_now()
-                if build.mode == microsoft.MODE:
-                    path = microsoft.directory(build.tenant_id, build.kb_id, build.id)
-        if path is not None:
-            await _remove_microsoft(path)
+                build.state, build.stage, build.updated_at = 'cancelled', 'cancelled', utc_now()
+        await _cleanup_terminal(factory, build_id)
         return 'cancelled'
     except _Deferred:
         with factory() as db, db.begin():
@@ -150,23 +161,44 @@ async def run_build(factory: sessionmaker[Session], build_id: UUID) -> str:
             if build is not None and build.state == 'running':
                 build.state, build.available_at, build.updated_at = 'pending', utc_now() + DEBOUNCE, utc_now()
         return 'pending'
+    except asyncio.CancelledError:
+        # A graceful worker shutdown must not leave the build waiting for the full lease. Native build() removes
+        # partial output on its next start while retaining its cache.
+        with factory() as db, db.begin():
+            build = db.get(GraphBuildRecord, build_id)
+            if build is not None and build.state == 'running':
+                build.state, build.stage, build.error = 'pending', 'recovering', INTERRUPTED
+                build.available_at, build.updated_at = utc_now(), utc_now()
+        raise
     except Exception as exc:
         message = f'{type(exc).__name__}: {exc}'[:1000]
         logger.warning('graph build failed', extra={'build_id': str(build_id), 'error': type(exc).__name__})
+        terminal = False
         with factory() as db, db.begin():
             build = db.get(GraphBuildRecord, build_id)
             if build is None:
                 return 'missing'
             if build.state != 'running':
-                return build.state
-            build.attempts += 1
-            build.error, build.updated_at = message, utc_now()
-            if build.attempts >= MAX_ATTEMPTS or isinstance(exc, PERMANENT):
-                build.state = 'failed'
-                return 'failed'
-            build.state = 'pending'
-            build.available_at = utc_now() + timedelta(seconds=BACKOFF[min(build.attempts - 1, len(BACKOFF) - 1)])
-            return 'pending'
+                state, terminal = build.state, build.state in ('failed', 'cancelled')
+            else:
+                build.attempts += 1
+                build.error, build.updated_at = message, utc_now()
+                if build.attempts >= MAX_ATTEMPTS or isinstance(exc, PERMANENT):
+                    build.state, build.stage = 'failed', 'failed'
+                    state, terminal = 'failed', True
+                else:
+                    build.state = 'pending'
+                    build.available_at = utc_now() + timedelta(
+                        seconds=BACKOFF[min(build.attempts - 1, len(BACKOFF) - 1)])
+                    state = 'pending'
+        if terminal:
+            await _cleanup_terminal(factory, build_id)
+        return state
+    finally:
+        if heartbeat is not None:
+            heartbeat.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat
 
 
 # Configuration, authorization and wiring errors do not heal by retrying.
@@ -179,6 +211,33 @@ class _Cancelled(Exception):
 
 class _Deferred(Exception):
     """Documents of the base are still being indexed; build later so the graph sees all their chunks."""
+
+
+def _exhausted(factory, build_id: UUID) -> bool:
+    """Fail a reclaimed build before doing more paid work once its interruption limit is reached."""
+    with factory() as db, db.begin():
+        build = db.get(GraphBuildRecord, build_id)
+        if build is None or build.state != 'running' or build.attempts < MAX_ATTEMPTS:
+            return False
+        build.state, build.stage, build.error = 'failed', 'failed', INTERRUPTED_TOO_OFTEN
+        build.updated_at = utc_now()
+        return True
+
+
+async def _heartbeat(factory, build_id: UUID) -> None:
+    """Renew a running build's lease until it finishes or leaves ``running``."""
+    while True:
+        await asyncio.sleep(HEARTBEAT_SECONDS)
+        try:
+            now = utc_now()
+            with factory() as db, db.begin():
+                build = db.get(GraphBuildRecord, build_id)
+                if build is None or build.state != 'running':
+                    return
+                build.available_at, build.updated_at = now + LEASE, now
+        except Exception:
+            logger.warning('graph build lease renewal failed', extra={'build_id': str(build_id)}, exc_info=True)
+            return
 
 
 def _current(factory, build_id: UUID):
@@ -334,6 +393,30 @@ async def _remove_microsoft(path) -> None:
         await asyncio.to_thread(microsoft.remove, path)
     except OSError:
         logger.warning('Microsoft GraphRAG snapshot cleanup failed', extra={'build_id': path.name})
+
+
+async def _cleanup_terminal(factory, build_id: UUID) -> None:
+    """Remove artifacts of a build that can never become visible."""
+    with factory() as db:
+        build = db.get(GraphBuildRecord, build_id)
+        if build is None:
+            return
+        tenant_id, kb_id, mode, store = build.tenant_id, build.kb_id, build.mode, build.store
+    if mode == microsoft.MODE:
+        await _remove_microsoft(microsoft.directory(tenant_id, kb_id, build_id))
+        return
+    try:
+        await _drop(factory, kb_id, build_id, store, tenant_id)
+    except Exception:
+        logger.warning('graph build artifact cleanup failed', extra={'build_id': str(build_id)}, exc_info=True)
+
+
+async def cleanup_orphans(factory: sessionmaker[Session]) -> int:
+    """Delete Microsoft snapshots that no pending, running or ready build can expose."""
+    with factory() as db:
+        keep = {str(build_id) for build_id in db.scalars(select(GraphBuildRecord.id).where(
+            GraphBuildRecord.state.in_(('pending', 'running', 'ready'))))}
+    return await asyncio.to_thread(microsoft.prune, microsoft.root(), keep)
 
 
 async def _drop(factory, kb_id: UUID, build_id: UUID, store: str, tenant_id: UUID) -> None:

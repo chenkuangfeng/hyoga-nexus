@@ -8,11 +8,19 @@
 """
 from __future__ import annotations
 
+import logging
+import time
 from uuid import UUID
 
 from sqlalchemy.orm import Session, sessionmaker
 
 from nexus_core.native import NativePolicy
+
+logger = logging.getLogger(__name__)
+
+#: Native GraphRAG snapshots are large; scan at most hourly and only while the worker is otherwise idle.
+GRAPH_SNAPSHOT_CLEANUP_SECONDS = 3600.0
+_LAST_GRAPH_SNAPSHOT_CLEANUP: list[float] = []
 
 
 def _background_policy() -> NativePolicy:
@@ -127,6 +135,7 @@ def install_embedder() -> None:
 def knowledge_tick(factory: sessionmaker[Session], loop, concurrency: int) -> bool:
     """Run up to ``concurrency`` due knowledge jobs; True when any ran."""
     import nexus_knowledge.index  # noqa: F401  (registers the vector engines)
+    cleanup_graph_snapshots_if_due(factory, loop)
     from nexus_platform.knowledge.graph.build import run_due as run_graph_due
     from nexus_platform.knowledge.jobs import run_due
     from nexus_platform.knowledge.faq import index_tick as faq_tick
@@ -138,3 +147,21 @@ def knowledge_tick(factory: sessionmaker[Session], loop, concurrency: int) -> bo
     if loop.run_until_complete(wiki_tick(factory)) > 0:
         return True
     return loop.run_until_complete(run_graph_due(factory, 1)) > 0
+
+
+def cleanup_graph_snapshots_if_due(factory: sessionmaker[Session], loop, *, interval_seconds: float =
+                                   GRAPH_SNAPSHOT_CLEANUP_SECONDS) -> int:
+    """Reclaim terminal or database-orphaned GraphRAG snapshots, at most once per interval per worker."""
+    now = time.monotonic()
+    if _LAST_GRAPH_SNAPSHOT_CLEANUP and now - _LAST_GRAPH_SNAPSHOT_CLEANUP[0] < interval_seconds:
+        return 0
+    _LAST_GRAPH_SNAPSHOT_CLEANUP[:] = [now]
+    from nexus_platform.knowledge.graph.build import cleanup_orphans
+    try:
+        removed = loop.run_until_complete(cleanup_orphans(factory))
+    except Exception:
+        logger.warning('GraphRAG snapshot cleanup failed', exc_info=True)
+        return 0
+    if removed:
+        logger.info('Removed orphaned GraphRAG snapshots', extra={'count': removed})
+    return removed

@@ -15,7 +15,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from nexus_core.platform import utc_now
 from nexus_knowledge.graph.retrieve import Limits
 from nexus_platform.errors import Conflict
-from nexus_platform.persistence.models import GraphBuildRecord, GraphEntityRecord, KnowledgeBaseRecord
+from nexus_platform.persistence.models import (GraphBuildRecord, GraphEntityRecord, KnowledgeBaseRecord,
+                                               KnowledgeDocumentRecord)
 from nexus_platform.knowledge import access, search as base_search
 from . import config as graph_config
 from . import microsoft
@@ -40,12 +41,21 @@ def status(db: Session, kb: KnowledgeBaseRecord) -> dict[str, Any]:
     raw = dict((kb.settings or {}).get('graph') or {})
     missing = (ready is not None and ready.mode == microsoft.MODE and ready.entity_count > 0
                and not microsoft.has_artifacts(microsoft.directory(kb.tenant_id, kb.id, ready.id)))
+    covered = set(ready.version_ids if ready is not None else ())
+    current = db.execute(select(KnowledgeDocumentRecord.current_version_id,
+                                KnowledgeDocumentRecord.latest_version_id).where(
+        KnowledgeDocumentRecord.kb_id == kb.id, KnowledgeDocumentRecord.status == 'active'))
+    # A new upload has no current version until parsing finishes; count its latest version so the UI can warn
+    # as soon as the file is queued, instead of only after the old snapshot is already missing a ready document.
+    unindexed = sum(1 for current_id, latest_id in current
+                    if (version_id := current_id or latest_id) is not None and str(version_id) not in covered)
     return {'enabled': bool(kb.indexing.get('graph')),
             'config': {'mode': raw.get('mode', 'graphrag_light'), 'store': raw.get('store', 'builtin'),
                        'model_id': raw.get('model_id'), 'entity_types': raw.get('entity_types', []),
                        **({'cache_type': raw.get('cache_type', 'json')} if raw.get('mode') == microsoft.MODE else {}),
                        'relation_types': raw.get('relation_types', []), 'instructions': raw.get('instructions', '')},
             'ready': _build_view(None if missing else ready), 'latest': _build_view(latest if latest is not ready else None),
+            'unindexed_documents': unindexed,
             **({'artifact_error': microsoft.MISSING_ARTIFACTS} if missing else {})}
 
 

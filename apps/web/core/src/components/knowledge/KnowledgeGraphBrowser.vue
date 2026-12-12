@@ -15,6 +15,17 @@ const data = ref<GraphOverview | null>(null)
 let request = 0
 
 const building = computed(() => ['pending', 'running'].includes(status.value?.latest?.state || ''))
+const catchingUp = computed(() => !building.value && !status.value?.latest
+  && (status.value?.unindexed_documents || 0) > 0)
+const lagMessage = computed(() => {
+  const count = status.value?.unindexed_documents || 0
+  if (!status.value?.ready || count === 0) return ''
+  if (building.value) return `新上传的 ${count} 个文件尚未进入图谱；当前仍使用上一份快照检索，构建完成后自动切换。`
+  if (status.value.latest?.state === 'failed') {
+    return `新上传的 ${count} 个文件尚未进入图谱；当前仍使用上一份快照检索，请重新构建。`
+  }
+  return `新上传的 ${count} 个文件尚未进入图谱；当前仍使用上一份快照检索。`
+})
 const states: Record<string, string> = { pending: '排队中', running: '构建中', failed: '失败', cancelled: '已取消' }
 
 async function load(overview = true) {
@@ -64,7 +75,7 @@ watch(() => [props.tenantId, props.kbId] as const, (_, __, cleanup) => {
   query.value = ''
   void load()
   const timer = setInterval(() => {
-    if (building.value && !loading.value && !rebuilding.value) void load(false)
+    if ((building.value || catchingUp.value) && !loading.value && !rebuilding.value) void load(false)
   }, 5000)
   cleanup(() => {
     request++
@@ -102,6 +113,7 @@ function focus(name: string) {
       </span>
     </div>
     <t-alert v-if="status?.artifact_error" theme="warning" :message="status.artifact_error" />
+    <t-alert v-if="lagMessage" theme="warning" :message="lagMessage" />
     <t-alert v-if="error || status?.latest?.error" theme="error" :message="error || status?.latest?.error || ''" />
     <t-loading v-if="loading && !data" size="small" />
     <template v-if="data">

@@ -106,9 +106,35 @@ async def run_job(factory: sessionmaker[Session], job_id: UUID) -> str:
 async def run_due(factory: sessionmaker[Session], limit: int = 1) -> int:
     """Claim and run due jobs sequentially; returns how many ran."""
     ids = claim(factory, limit)
+    changed: set[UUID] = set()
     for job_id in ids:
-        await run_job(factory, job_id)
+        state = await run_job(factory, job_id)
+        if state == 'done':
+            with factory() as db:
+                job = db.get(KnowledgeJobRecord, job_id)
+                if job is not None and job.kind == 'index':
+                    changed.add(job.kb_id)
+    for kb_id in changed:
+        _schedule_graph_if_idle(factory, kb_id)
     return len(ids)
+
+
+def _schedule_graph_if_idle(factory: sessionmaker[Session], kb_id: UUID) -> None:
+    """Queue one graph build after a whole upload batch has finished parsing and indexing."""
+    with factory() as db, db.begin():
+        kb = db.get(KnowledgeBaseRecord, kb_id, with_for_update=True)
+        if kb is None or kb.status != 'active' or not kb.indexing.get('graph'):
+            return
+        if db.scalar(select(KnowledgeJobRecord.id).where(
+                KnowledgeJobRecord.kb_id == kb_id, KnowledgeJobRecord.kind == 'index',
+                KnowledgeJobRecord.state.in_(('pending', 'running'))).limit(1)) is not None:
+            return
+        if db.scalar(select(KnowledgeDocumentVersionRecord.id).where(
+                KnowledgeDocumentVersionRecord.kb_id == kb_id,
+                KnowledgeDocumentVersionRecord.state.in_(('pending', 'parsed', 'embedded'))).limit(1)) is not None:
+            return
+        from .graph.build import schedule
+        schedule(db, kb, kb.created_by)
 
 
 class _Cancelled(Exception):
@@ -275,8 +301,6 @@ async def _activate(factory, job_id: UUID) -> None:
                 previous = old.id
         doc.current_version_id, doc.updated_at = version.id, utc_now()
         version.state, version.updated_at = 'ready', utc_now()
-        from .graph.build import schedule
-        schedule(db, kb, kb.created_by)  # a base with a graph rebuilds it after a document change
         from .enrich import schedule as schedule_enrichment
         schedule_enrichment(db, kb, version.id, doc.id)
         from .wiki_ingest import schedule as schedule_wiki
