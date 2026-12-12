@@ -77,7 +77,6 @@ function remove(row: EnterpriseGraphStore) {
     <header class="section-header"><div><h2>{{ t('adminGraph.title') }}</h2><p>{{ t('adminGraph.description') }}</p></div><div class="actions"><t-button theme="primary" :disabled="!ready || busy || !available.length" @click="openCreate"><t-icon name="add" />{{ t('adminGraph.add') }}</t-button><t-button variant="outline" :loading="loading" :disabled="busy" @click="load">{{ t('connectionUi.refresh') }}</t-button></div></header>
     <t-alert v-if="!canManage" theme="info" :message="t('adminConsole.denied')" />
     <template v-else>
-      <t-alert theme="info" :message="t('adminGraph.scopeHint')" />
       <t-alert v-if="error" theme="error" :message="error" />
       <t-loading :loading="loading"><div v-if="ready" class="graph-grid"><article v-for="row in rows" :key="row.id" class="graph-provider-card"><header><span class="graph-icon"><t-icon name="chart-bubble" /></span><h3>{{ row.name }}</h3><t-tag>{{ row.engine }}</t-tag></header><p>{{ t(row.builtin ? 'adminGraph.builtin' : 'adminGraph.custom') }}</p><footer><t-button variant="text" :disabled="busy" @click="testSaved(row)">{{ t('adminGraph.test') }}</t-button><t-button v-if="!row.builtin" variant="text" theme="danger" :disabled="busy" @click="remove(row)">{{ t('adminGraph.delete') }}</t-button></footer></article>
         <button v-if="available.length" type="button" class="graph-provider-card graph-provider-card--add" :disabled="busy" @click="openCreate">
