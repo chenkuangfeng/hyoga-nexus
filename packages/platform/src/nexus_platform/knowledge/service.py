@@ -175,9 +175,16 @@ def _check_settings(db: Session, tenant_id: UUID, *, kb_type: str, indexing: dic
             raise ValueError('a wiki needs a synthesis model (wiki_config.synthesis_model_id)')
         if user_id is not None:
             _authorize_chat_model(db, tenant_id, user_id, model)
+    microsoft_graph = False
     if normalized['graph']:
         # Graph building calls a chat model with the creator's key (decision 6) and needs a valid configuration.
         config = graph_config.parse(settings)
+        microsoft_graph = config.mode == graph_config.MODE
+        if microsoft_graph:
+            if kb_type != 'document' or any(normalized[key] for key in ('vector', 'keyword', 'wiki')):
+                raise ValueError('Microsoft GraphRAG requires document type and is exclusive with RAG and Wiki')
+            if embedding_model_id is None:
+                raise ValueError('Microsoft GraphRAG needs an embedding model')
         if config.store != 'builtin':
             from nexus_platform.persistence.models import GraphStoreRecord
             try:
@@ -205,7 +212,7 @@ def _check_settings(db: Session, tenant_id: UUID, *, kb_type: str, indexing: dic
     engine = store.engine if store else 'sqlite'
     from nexus_knowledge.index import FACTORIES
     factory = FACTORIES.get(engine)
-    if getattr(factory, 'requires_vectors', False) and not normalized['vector']:
+    if getattr(factory, 'requires_vectors', False) and not (normalized['vector'] or microsoft_graph):
         raise ValueError(f'{engine} stores need vector indexing with an embedding model')
     return normalized, store, backend
 
@@ -360,7 +367,9 @@ def update_base(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, change
         embedding_model_id=embedding, chunk_size=int(chunk.get('chunk_size', kb.chunk_size)),
         chunk_overlap=int(chunk.get('chunk_overlap', kb.chunk_overlap)),
         settings=changes['settings'] if isinstance(changes.get('settings'), dict) else kb.settings, user_id=user_id)
-    graph_changed = normalized.get('graph') != bool(kb.indexing.get('graph')) or (
+    graph_model_changed = (normalized.get('graph') and embedding != kb.embedding_model_id
+                           and graph_config.parse(changes.get('settings') or kb.settings).mode == graph_config.MODE)
+    graph_changed = graph_model_changed or normalized.get('graph') != bool(kb.indexing.get('graph')) or (
         isinstance(changes.get('settings'), dict) and changes['settings'].get('graph') != kb.settings.get('graph'))
     wiki_changed = normalized.get('wiki') and (not kb.indexing.get('wiki') or (
         isinstance(changes.get('settings'), dict)
@@ -1310,8 +1319,10 @@ capabilities.mark_available('parser_engine', 'builtin')
 for _feature in ('documents', 'upload', 'chunking', 'embedding_model'):
     capabilities.mark_available('kb_feature', _feature)
 capabilities.mark_available('indexing', 'graph')
+from .graph import microsoft as _microsoft  # noqa: E402
 for _mode in graph_config.MODES:
-    capabilities.mark_available('graph_mode', _mode)
+    if _mode != _microsoft.MODE or _microsoft.available():
+        capabilities.mark_available('graph_mode', _mode, verified=_mode != _microsoft.MODE)
 from .graph import neo4j as _neo4j  # noqa: E402,F401  (registers the neo4j graph store in the catalog)
 capabilities.mark_available('graph_store', 'builtin')
 for _feature in ('graph_settings', 'graph_browser'):

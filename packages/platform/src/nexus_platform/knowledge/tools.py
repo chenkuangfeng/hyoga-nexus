@@ -67,7 +67,9 @@ def _position(ref: dict[str, Any]) -> str:
         parts.append(f"第 {ref['page']} 页")
     if ref.get('section'):
         parts.append(' > '.join(ref['section']))
-    parts.append(f"document_id={ref.get('document_id')}, chunk={ref.get('ordinal')}")
+    parts.append(f"document_id={ref.get('document_id')}")
+    if ref.get('ordinal') is not None:
+        parts[-1] += f", chunk={ref['ordinal']}"
     return ' · '.join(parts)
 
 
@@ -134,14 +136,15 @@ async def search_for_run(factory: sessionmaker[Session], run_id: UUID, query: st
         await run_db(db.commit)
     if not result.hits:
         registry = _registry(state)
-        graph_text = await _graph_text(factory, run_id, query, bound, requested or None, registry)
+        graph_text = await _graph_text(factory, run_id, query, bound, requested or None, registry, doc_filter=doc_filter)
         _save(state, registry)
         if graph_text:
-            return graph_text + _degraded_note(result)
+            return (graph_text + 'Cite available source passages using their [ID:n] handles.'
+                    + _degraded_note(result))
         return 'No relevant passages found in the bound knowledge bases.' + _degraded_note(result)
     registry = _registry(state)
     body = '\n\n'.join(_passage(registry, hit.chunk_id, hit.content, hit.ref()) for hit in result.hits)
-    graph_text = await _graph_text(factory, run_id, query, bound, requested or None, registry)
+    graph_text = await _graph_text(factory, run_id, query, bound, requested or None, registry, doc_filter=doc_filter)
     _save(state, registry)
     return (f'<knowledge_results>\n{_FENCE_NOTE}\n{body}\n</knowledge_results>\n' + graph_text +
             'Cite a passage by ending the sentence that uses it with its [ID:n].' + _degraded_note(result))
@@ -279,11 +282,12 @@ _capabilities.mark_available('kb_feature', 'citations')
 
 # ---------------------------------------------------------------- graph context (openspec 2026-11-06-knowledge-base K2)
 
-def _graph_scope(db: Session, run_id: UUID, bound: list[UUID], requested: list[UUID] | None):
+def _graph_scope(db: Session, run_id: UUID, bound: list[UUID], requested: list[UUID] | None,
+                 doc_filter: organize.DocumentFilter | None = None):
     """Database step of the graph section: the Run's identity and bases that have a ready graph build."""
     from .graph import search as graph_search
     run = _run(db, run_id)
-    scoped, _ = search.resolve_scope(db, run.tenant_id, run.principal_id, bound=bound, requested=requested)
+    scoped, _ = search.resolve_scope(db, run.tenant_id, run.principal_id, bound=bound, requested=requested, doc_filter=doc_filter)
     items = []
     for item in scoped:
         if not item.kb.indexing.get('graph') or not item.version_ids:
@@ -294,19 +298,32 @@ def _graph_scope(db: Session, run_id: UUID, bound: list[UUID], requested: list[U
     return run.principal_id, items
 
 
+def _microsoft_scope_current(factory, run_id, bound, requested, doc_filter, build_id) -> bool:
+    from .graph.microsoft import authorized
+    with factory() as db:
+        _, current = _graph_scope(db, run_id, bound, requested, doc_filter)
+        return any(build.id == build_id and authorized(build, set(item.version_ids), item.kb)
+                   for item, build in current)
+
+
 async def _graph_text(factory, run_id: UUID, query: str, bound: list[UUID], requested: list[UUID] | None,
-                      registry: EvidenceRegistry) -> str:
+                      registry: EvidenceRegistry, *, doc_filter: organize.DocumentFilter | None = None) -> str:
     """Graph section for bases with a ready build; '' when there is none. Failures only drop this section."""
     from .graph import search as graph_search
     from nexus_knowledge.graph.retrieve import Limits
     results = []
     try:
         async with _session(factory) as db:
-            principal_id, items = await run_db(_graph_scope, db, run_id, bound, requested)
+            principal_id, items = await run_db(_graph_scope, db, run_id, bound, requested, doc_filter)
             cache: dict = {}
             for item, build in items:
                 found = await graph_search.search_graph(factory, db, item.kb, build, set(item.version_ids),
                                                         principal_id, query, Limits(), cache)
+                if build.mode == 'microsoft_graphrag' and (found.context or found.passages):
+                    # Recheck the corpus after awaiting embedding and disk I/O. Reports contain combined evidence.
+                    if not await run_db(_microsoft_scope_current, factory, run_id, bound, requested,
+                                        doc_filter, build.id):
+                        continue
                 if not found.empty() or found.degraded:
                     results.append((item.kb.name, found))
             return await run_db(_render_graph, db, results, registry) if results else ''
@@ -345,7 +362,21 @@ def _render_graph(db: Session, results, registry: EvidenceRegistry, *, max_chars
     blocks: list[str] = []
     truncated = False
     degraded = []
+    native_budget = max_chars // max(1, sum(bool(found.context) for _, found in results))
     for kb_name, found in results:
+        if found.context:
+            blocks.append(f'## {html.escape(kb_name)} · GraphRAG')
+            max_passages = max(1, min(len(found.passages), native_budget // 1000))
+            passage_chars = min(800, max(100, native_budget // (2 * max_passages) - 200))
+            for passage in found.passages[:max_passages]:
+                version = db.get(KnowledgeDocumentVersionRecord, UUID(passage['document_id']))
+                doc = db.get(KnowledgeDocumentRecord, version.document_id) if version else None
+                if doc is None or doc.status != 'active' or doc.current_version_id != version.id:
+                    continue
+                ref = {'kb_id': str(doc.kb_id), 'document_id': str(doc.id), 'version_id': str(version.id),
+                       'filename': doc.filename}
+                blocks.append(_passage(registry, f"graphrag:{version.id}:{passage['id']}", passage['text'][:passage_chars], ref))
+            blocks.append(html.escape(found.context[:min(1800, native_budget // 3)], quote=False))
         if found.degraded:
             degraded.append(f'{kb_name}:{found.degraded}')
         allowed = {v for entity in (*found.entities, *found.relations, *found.communities) for v in entity.versions}

@@ -19,6 +19,7 @@ Bounds: at most :data:`MAX_CHUNKS` chunks per build (reported in ``progress.trun
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
 from uuid import UUID
@@ -38,6 +39,7 @@ from nexus_platform.persistence.models import (GraphBuildRecord, GraphStoreRecor
                                                KnowledgeChunkRecord, KnowledgeDocumentRecord,
                                                KnowledgeDocumentVersionRecord)
 from . import config as graph_config
+from . import microsoft
 from . import llm
 from .store import CommunityOut, EntityOut, GraphStore, RelationOut, SqlGraphStore, WrittenGraph, assign_ids
 
@@ -132,6 +134,15 @@ async def run_build(factory: sessionmaker[Session], build_id: UUID) -> str:
         await _build(factory, build_id)
         return 'ready'
     except _Cancelled:
+        path = None
+        with factory() as db, db.begin():
+            build = db.get(GraphBuildRecord, build_id)
+            if build is not None and build.state in ('running', 'cancelled'):
+                build.state, build.updated_at = 'cancelled', utc_now()
+                if build.mode == microsoft.MODE:
+                    path = microsoft.directory(build.tenant_id, build.kb_id, build.id)
+        if path is not None:
+            await _remove_microsoft(path)
         return 'cancelled'
     except _Deferred:
         with factory() as db, db.begin():
@@ -146,6 +157,8 @@ async def run_build(factory: sessionmaker[Session], build_id: UUID) -> str:
             build = db.get(GraphBuildRecord, build_id)
             if build is None:
                 return 'missing'
+            if build.state != 'running':
+                return build.state
             build.attempts += 1
             build.error, build.updated_at = message, utc_now()
             if build.attempts >= MAX_ATTEMPTS or isinstance(exc, PERMANENT):
@@ -175,7 +188,11 @@ def _current(factory, build_id: UUID):
         kb = db.get(KnowledgeBaseRecord, build.kb_id) if build else None
         if build is None or kb is None or kb.status != 'active' or build.state not in ('pending', 'running'):
             raise _Cancelled()
+        if not kb.indexing.get('graph'):
+            raise _Cancelled()
         config = graph_config.parse(kb.settings)
+        if build.mode != config.mode:
+            raise _Cancelled()
         if db.scalar(select(KnowledgeDocumentVersionRecord.id).where(
                 KnowledgeDocumentVersionRecord.kb_id == kb.id,
                 KnowledgeDocumentVersionRecord.state.in_(('pending', 'parsed', 'embedded'))).limit(1)) is not None:
@@ -192,6 +209,9 @@ def _current(factory, build_id: UUID):
 async def _build(factory, build_id: UUID) -> None:
     build, kb, config, chunks = _current(factory, build_id)
     tenant_id, owner_id, kb_id, mode = kb.tenant_id, kb.created_by, kb.id, config.mode
+    if mode == microsoft.MODE:
+        await _build_microsoft(factory, build, kb, config, chunks)
+        return
     truncated = len(chunks) > MAX_CHUNKS
     chunks = chunks[:MAX_CHUNKS]
     model_key = str(config.model_id)
@@ -265,6 +285,55 @@ async def _build(factory, build_id: UUID) -> None:
         current.community_count, current.updated_at = len(written.communities), utc_now()
     for old_id in superseded:
         await _drop(factory, kb_id, old_id, config.store, tenant_id)
+
+
+async def _build_microsoft(factory, build, kb, config, chunks) -> None:
+    model_id = kb.embedding_model_id
+    if model_id is None:
+        raise ValueError('Microsoft GraphRAG needs an embedding model')
+    _progress(factory, build.id, 'extract', total=len(chunks))
+    client = await embedding.aembedder(factory, kb.tenant_id, kb.created_by, model_id, 'knowledge.graphrag')
+
+    async def complete(system: str, prompt: str) -> str:
+        return await llm.complete(factory, kb.tenant_id, kb.created_by, config.model_id,
+                                  'knowledge.graphrag', system, prompt, 8192)
+
+    try:
+        async with asyncio.timeout(25 * 60):
+            counts = await microsoft.build(microsoft.directory(kb.tenant_id, kb.id, build.id),
+                                           chunks, complete, client.embed, config.schema.entity_types, config.cache_type)
+    finally:
+        await client.close()
+
+    with factory() as db, db.begin():
+        base = db.get(KnowledgeBaseRecord, kb.id, with_for_update=True)
+        current = db.get(GraphBuildRecord, build.id, with_for_update=True)
+        if current is None or current.state != 'running':
+            raise _Cancelled()
+        if (base is None or base.status != 'active' or not base.indexing.get('graph')
+                or base.settings.get('graph') != kb.settings.get('graph') or base.embedding_model_id != model_id):
+            raise _Cancelled()
+        ready = db.scalars(select(GraphBuildRecord).where(
+            GraphBuildRecord.kb_id == kb.id, GraphBuildRecord.state == 'ready')).all()
+        if any(old.created_at > current.created_at for old in ready):
+            raise _Cancelled()
+        for old in ready:
+            old.state, old.updated_at = 'superseded', utc_now()
+        current.state, current.stage, current.error, current.updated_at = 'ready', 'done', None, utc_now()
+        current.version_ids = sorted({version for _, version, text in chunks if text.strip()})
+        current.progress = {'dimension': counts['dimension'], 'embedding_model_id': str(model_id)}
+        current.entity_count, current.relation_count = counts['entities'], counts['relationships']
+        current.community_count = counts['communities']
+        obsolete = [old.id for old in ready if old.mode == microsoft.MODE]
+    for old_id in obsolete:
+        await _remove_microsoft(microsoft.directory(kb.tenant_id, kb.id, old_id))
+
+
+async def _remove_microsoft(path) -> None:
+    try:
+        await asyncio.to_thread(microsoft.remove, path)
+    except OSError:
+        logger.warning('Microsoft GraphRAG snapshot cleanup failed', extra={'build_id': path.name})
 
 
 async def _drop(factory, kb_id: UUID, build_id: UUID, store: str, tenant_id: UUID) -> None:

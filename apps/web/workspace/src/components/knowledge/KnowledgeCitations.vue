@@ -22,10 +22,14 @@ const rows = computed(() => props.citations.map(item => ({
   where: [item.page ? t('knowledgeCitation.page', { page: item.page }) : '', ...(item.section || [])]
     .filter(Boolean).join(' · '),
   kbId: item.kb_id,
+  documentId: item.chunk_id.startsWith('graphrag:') ? item.document_id : undefined,
 })))
 
-function open(kbId?: string) {
-  if (kbId) void router.push({ name: 'knowledgeBaseDetail', params: { kbId } })
+function open(kbId?: string, documentId?: string) {
+  if (kbId) void router.push({
+    name: 'knowledgeBaseDetail', params: { kbId },
+    query: documentId ? { knowledge_id: documentId } : undefined,
+  })
 }
 </script>
 
@@ -33,7 +37,7 @@ function open(kbId?: string) {
   <div v-if="rows.length" class="knowledge-citations" data-testid="knowledge-citations">
     <span class="knowledge-citations__label">{{ t('knowledgeCitation.title') }}</span>
     <button v-for="row in rows" :key="row.key" type="button" class="knowledge-citations__item"
-      :disabled="!row.kbId" @click="open(row.kbId)">
+      :disabled="!row.kbId" @click="open(row.kbId, row.documentId)">
       <span class="knowledge-citations__handle">[{{ row.handle }}]</span>
       <span class="knowledge-citations__name">{{ row.title }}</span>
       <span v-if="row.where" class="knowledge-citations__where">{{ row.where }}</span>

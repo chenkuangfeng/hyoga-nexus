@@ -21,6 +21,7 @@ a crashed worker's job becomes due again when the lease ends.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
 from typing import Any
@@ -217,6 +218,10 @@ async def _embed(factory, job_id: UUID) -> None:
     while True:
         with factory() as db:
             _, version, _, kb = _load(db, job_id)
+            if (kb.settings or {}).get('graph', {}).get('mode') == 'microsoft_graphrag' and kb.indexing.get('graph'):
+                version.state = 'embedded'
+                db.commit()
+                return
             # ``indexed_count`` counts the indexed rows (children or ordinary chunks) already written.
             rows = db.scalars(select(KnowledgeChunkRecord).where(
                 KnowledgeChunkRecord.version_id == version.id, KnowledgeChunkRecord.indexed.is_(True))
@@ -300,7 +305,7 @@ async def _cleanup(factory, job_id: UUID) -> None:
         versions = [(v.id, v.blob_key) for v in db.scalars(query)]
         index = stores.vector_index_for(db, kb)
         blob = stores.blob_store_for(db, kb)
-        kb_id, document_id = kb.id, job.document_id
+        tenant_id, kb_id, document_id = kb.tenant_id, kb.id, job.document_id
     try:
         if whole_base:
             await index.drop_collection(collection_name(str(kb_id)))
@@ -310,6 +315,9 @@ async def _cleanup(factory, job_id: UUID) -> None:
         await index.close()
     for _, key in versions:
         await blob.delete(key)
+    if whole_base:
+        from .graph import microsoft
+        await asyncio.to_thread(microsoft.remove, microsoft.directory(tenant_id, kb_id, job_id).parent)
     # Child rows are deleted explicitly: SQLite deployments do not enforce ON DELETE CASCADE.
     version_ids = [v for v, _ in versions]
     with factory() as db, db.begin():

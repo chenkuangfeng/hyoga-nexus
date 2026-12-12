@@ -36,8 +36,16 @@
             <!-- 索引与检索策略：RAG、Wiki、图谱可组合，不是知识库类型。 -->
             <div v-if="!isFAQ" class="form-item">
               <label class="form-label required">{{ $t('knowledgeEditor.indexing.title') }}</label>
-              <p class="form-tip">{{ $t('knowledgeEditor.indexing.description') }}</p>
-              <div class="indexing-checks" :class="{ 'is-locked': isIndexingLocked }"
+              <t-radio-group :value="microsoftMode ? 'microsoft_graphrag' : 'standard'"
+                :disabled="isIndexingLocked" @change="selectRetrievalMode">
+                <t-radio value="standard">{{ $t('knowledgeEditor.indexing.searchTitle') }} / Wiki</t-radio>
+                <t-radio value="microsoft_graphrag"
+                  :disabled="formData.type !== 'document' || !capabilities.available('graph_mode', 'microsoft_graphrag')">
+                  Microsoft GraphRAG
+                </t-radio>
+              </t-radio-group>
+              <p v-if="microsoftMode" class="form-tip">在模型配置中选 Embedding 模型，在知识图谱中选抽取模型。</p>
+              <div v-if="!microsoftMode" class="indexing-checks" :class="{ 'is-locked': isIndexingLocked }"
                 data-guide="kb-create-indexing">
                 <div
                   class="indexing-check-item"
@@ -69,6 +77,7 @@
                   <p class="indexing-check-desc">{{ $t('knowledgeEditor.indexing.wikiDesc') }}</p>
                 </div>
                 <div
+                  v-if="editorMode === 'edit' && initialIndexingStrategy?.graphEnabled"
                   class="indexing-check-item"
                   :class="{ 'is-checked': formData.indexingStrategy.graphEnabled, 'is-disabled': isIndexingLocked || !capabilities.available('indexing', 'graph') }"
                   @click="toggleGraphIndexing"
@@ -246,7 +255,7 @@
           :config="formData.modelConfig"
           :has-files="hasFiles"
           :wiki-enabled="formData.indexingStrategy?.wikiEnabled"
-          :rag-enabled="formData.indexingStrategy?.vectorEnabled || formData.indexingStrategy?.keywordEnabled"
+          :rag-enabled="microsoftMode || formData.indexingStrategy?.vectorEnabled || formData.indexingStrategy?.keywordEnabled"
           :all-models="allModels"
           @update:config="handleModelConfigUpdate"
         />
@@ -814,11 +823,10 @@ const navItems = computed(() => {
   const items: { key: string; icon: string; label: string; badge?: number }[] = [
     { key: 'basic', icon: 'info-circle', label: t('knowledgeEditor.sidebar.basic') },
     { key: 'models', icon: 'control-platform', label: t('knowledgeEditor.sidebar.models') },
-    // VectorStore binding section — present in both create and edit
-    // modes. Create mode shows a dropdown; edit mode shows the bound
-    // store read-only with an immutability hint.
-    { key: 'vectorStore', icon: 'data-base', label: t('knowledgeEditor.sidebar.vectorStore') }
   ]
+  if (!microsoftMode.value) {
+    items.push({ key: 'vectorStore', icon: 'data-base', label: t('knowledgeEditor.sidebar.vectorStore') })
+  }
   if (formData.value?.type !== 'faq') {
     items.push(
       { key: 'parser', icon: 'file-search', label: t('settings.parserEngine') },
@@ -894,6 +902,8 @@ const ragEnabled = computed(() => {
   const s = formData.value?.indexingStrategy
   return Boolean(s?.vectorEnabled || s?.keywordEnabled)
 })
+const microsoftMode = computed(() => Boolean(formData.value?.indexingStrategy.graphEnabled
+  && formData.value?.nexusGraph.mode === 'microsoft_graphrag'))
 const graphModeLabel = computed(() => {
   const mode = formData.value?.nexusGraph?.mode || 'graphrag_light'
   if (mode === 'entity') return t('knowledgeEditor.indexing.graphModeEntity')
@@ -904,7 +914,7 @@ const graphModeLabel = computed(() => {
 const kbCreateNeedsEmbedding = computed(() => {
   if (!formData.value || formData.value.type === 'faq') return false
   const s = formData.value.indexingStrategy
-  return Boolean(s?.vectorEnabled)
+  return Boolean(microsoftMode.value || s?.vectorEnabled)
 })
 
 const applyDefaultModelsIfEmpty = () => {
@@ -1161,7 +1171,7 @@ const loadKBData = async (
       nexusGraph: {
         mode: kb.graph?.mode || 'graphrag_light', store: kb.graph?.store || 'builtin', model_id: kb.graph?.model_id || '',
         entity_types: kb.graph?.entity_types || [], relation_types: kb.graph?.relation_types || [],
-        instructions: kb.graph?.instructions || '',
+        instructions: kb.graph?.instructions || '', cache_type: kb.graph?.cache_type || 'json',
       },
       nodeExtractConfig: {
         enabled: kb.extract_config?.enabled || false,
@@ -1287,6 +1297,18 @@ const capabilities = useKnowledgeCapabilitiesStore()
 void capabilities.ensureLoaded()
 
 const isIndexingLocked = computed(() => editorMode.value === 'edit' && hasFiles.value)
+
+const selectRetrievalMode = (value: string | number) => {
+  if (!formData.value || isIndexingLocked.value) return
+  const native = value === 'microsoft_graphrag'
+  if (native && (formData.value.type !== 'document' || !capabilities.available('graph_mode', 'microsoft_graphrag'))) return
+  formData.value.indexingStrategy = {
+    vectorEnabled: !native, keywordEnabled: !native, wikiEnabled: false, graphEnabled: native,
+  }
+  formData.value.nexusGraph = {
+    ...formData.value.nexusGraph, mode: native ? 'microsoft_graphrag' : 'graphrag_light', store: 'builtin', cache_type: 'json',
+  }
+}
 
 const toggleVectorIndexing = () => {
   if (!formData.value) return
@@ -1502,14 +1524,20 @@ const validateForm = (): boolean => {
   }
 
   // 验证模型配置 - embedding 模型仅在检索索引启用时必须
-  const needsEmbedding = formData.value.indexingStrategy?.vectorEnabled
+  const needsEmbedding = microsoftMode.value || formData.value.indexingStrategy?.vectorEnabled
   if (needsEmbedding && !formData.value.modelConfig.embeddingModelId) {
     MessagePlugin.warning(t('knowledgeEditor.indexing.embeddingRequired'))
     currentSection.value = 'models'
     return false
   }
 
-  if (!formData.value.modelConfig.llmModelId) {
+  if (microsoftMode.value && !formData.value.nexusGraph.model_id) {
+    MessagePlugin.warning('请选择图谱抽取模型')
+    currentSection.value = 'graph'
+    return false
+  }
+
+  if (!formData.value.modelConfig.llmModelId && !microsoftMode.value) {
     MessagePlugin.warning(t('knowledgeEditor.messages.summaryRequired'))
     currentSection.value = 'models'
     return false
@@ -1559,7 +1587,7 @@ const buildSubmitData = () => {
       parser_engine_rules: formData.value.chunkingConfig.parserEngineRules || []
     },
     embedding_model_id: formData.value.modelConfig.embeddingModelId,
-    summary_model_id: formData.value.modelConfig.llmModelId
+    summary_model_id: formData.value.modelConfig.llmModelId || undefined
   }
 
   // Vector-store binding. Only attach the field when the user actively
@@ -1567,7 +1595,7 @@ const buildSubmitData = () => {
   // NULL, but keeping the field absent on the wire matches what a
   // client that doesn't know about this binding would send — which
   // makes A/B response diffs easier to read.
-  if (formData.value.vectorStoreId) {
+  if (formData.value.vectorStoreId && !microsoftMode.value) {
     data.vector_store_id = formData.value.vectorStoreId
   }
 

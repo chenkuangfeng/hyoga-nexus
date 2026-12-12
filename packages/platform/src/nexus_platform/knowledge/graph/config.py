@@ -12,8 +12,9 @@ from uuid import UUID
 
 from nexus_knowledge import capabilities
 from nexus_knowledge.graph.extract import Schema
+from .microsoft import MODE
 
-MODES = ('entity', 'graphrag_light', 'graphrag_general')
+MODES = ('entity', 'graphrag_light', 'graphrag_general', MODE)
 MAX_TYPES = 30
 
 
@@ -23,6 +24,7 @@ class GraphConfig:
     store: str
     model_id: UUID
     schema: Schema
+    cache_type: str = 'json'
 
 
 def parse(settings: dict[str, Any] | None, *, require_available: bool = True) -> GraphConfig:
@@ -45,7 +47,13 @@ def parse(settings: dict[str, Any] | None, *, require_available: bool = True) ->
         return tuple(dict.fromkeys(str(item).strip()[:64] for item in value if str(item).strip()))
 
     schema = Schema(types('entity_types'), types('relation_types'), str(raw.get('instructions') or '')[:4000])
+    cache_type = 'json'
+    if mode == MODE:
+        store = 'builtin'
+        cache_type = str(raw.get('cache_type', 'json'))
+        if cache_type not in ('json', 'memory', 'none'):
+            raise ValueError('Microsoft GraphRAG cache must be json, memory or none')
     if require_available:
         capabilities.require_available('graph_mode', mode)
         capabilities.require_available('graph_store', 'builtin' if store == 'builtin' else 'neo4j')
-    return GraphConfig(mode, store, model, schema)
+    return GraphConfig(mode, store, model, schema, cache_type)

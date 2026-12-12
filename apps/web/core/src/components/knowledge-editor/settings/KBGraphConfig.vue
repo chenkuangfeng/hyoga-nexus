@@ -26,6 +26,7 @@ export interface GraphForm {
   entity_types: string[]
   relation_types: string[]
   instructions: string
+  cache_type?: string
 }
 
 const props = defineProps<{ modelValue: GraphForm, kbId?: string, readonly?: boolean }>()
@@ -54,6 +55,7 @@ const tenant = () => auth.effectiveTenantId || ''
 const patch = (changes: Partial<GraphForm>) => emit('update:modelValue', { ...props.modelValue, ...changes })
 const building = computed(() => ['pending', 'running'].includes(status.value?.latest?.state || ''))
 const disabled = computed(() => !!props.readonly)
+const microsoftMode = computed(() => props.modelValue.mode === 'microsoft_graphrag')
 const selectedMode = computed(() => MODES.find(item => item.key === props.modelValue.mode) || MODES[1])
 
 async function refresh() {
@@ -140,10 +142,10 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
       </p>
     </div>
 
-    <t-alert theme="info"
+    <t-alert v-if="!microsoftMode" theme="info"
       message="构建方式决定抽取与检索算法；图存储决定图数据保存在哪里。Neo4j 是图数据库，不是构建算法，可与任意构建方式组合。" />
 
-    <div class="setting-row">
+    <div v-if="!microsoftMode" class="setting-row">
       <label>图谱构建方式</label>
       <t-radio-group :value="modelValue.mode" :disabled="disabled" @change="(v: string) => patch({ mode: v })">
         <t-radio v-for="item in MODES" :key="item.key" :value="item.key"
@@ -154,7 +156,7 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
       <p class="mode-desc">{{ selectedMode.desc }}</p>
     </div>
 
-    <div class="setting-row">
+    <div v-if="!microsoftMode" class="setting-row">
       <label>图存储</label>
       <t-select :value="modelValue.store" :disabled="disabled" style="max-width: 320px" @change="(v: string) => patch({ store: v })">
         <t-option v-for="item in stores" :key="item.id" :value="item.id" :label="item.name">
@@ -179,6 +181,19 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
       </t-dialog>
     </div>
 
+    <div v-if="microsoftMode" class="setting-row">
+      <h3>Microsoft GraphRAG</h3>
+      <p class="muted">索引产物 · Parquet</p>
+      <p class="muted">向量存储 · LanceDB</p>
+      <label>构建缓存</label>
+      <t-select :value="modelValue.cache_type || 'json'" :disabled="disabled" style="max-width: 320px"
+        @change="(value: string) => patch({ cache_type: value })">
+        <t-option value="json" label="本地 JSON" />
+        <t-option value="memory" label="内存" />
+        <t-option value="none" label="关闭" />
+      </t-select>
+    </div>
+
     <div class="setting-row setting-row--section">
       <h3>抽取设置</h3>
       <p class="muted">构建方式与图存储已确定抽取结果如何生成、保存在哪里；以下参数控制抽取内容和模型。</p>
@@ -198,13 +213,13 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
         placeholder="用顿号分隔，如：组织、人物、产品；留空则由模型决定"
         @change="(v: string) => patch({ entity_types: parseTypes(v) })" />
     </div>
-    <div class="setting-row">
+    <div v-if="!microsoftMode" class="setting-row">
       <label>关系类型</label>
       <t-textarea :value="typesText(modelValue.relation_types)" :disabled="disabled" :autosize="{ minRows: 1, maxRows: 3 }"
         placeholder="用顿号分隔，如：任职、持股、供应；留空则由模型决定"
         @change="(v: string) => patch({ relation_types: parseTypes(v) })" />
     </div>
-    <div class="setting-row">
+    <div v-if="!microsoftMode" class="setting-row">
       <label>补充说明</label>
       <t-textarea :value="modelValue.instructions" :disabled="disabled" :maxlength="4000" :autosize="{ minRows: 2, maxRows: 6 }"
         placeholder="对抽取的额外要求，例如只关注公司之间的股权关系"

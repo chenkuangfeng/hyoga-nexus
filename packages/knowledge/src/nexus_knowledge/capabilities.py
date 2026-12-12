@@ -72,7 +72,7 @@ CATALOG: tuple[CapabilityItem, ...] = tuple(
         ('paddleocr_vl_cloud', 'PaddleOCR-VL 云服务')])
     + _items('graph_store', 'K2', [('builtin', '内置图存储'), ('neo4j', 'Neo4j')])
     + _items('graph_mode', 'K2', [
-        ('entity', '实体关系图谱'), ('graphrag_light', 'LightRAG'), ('graphrag_general', 'GraphRAG')])
+        ('entity', '实体关系图谱'), ('graphrag_light', 'LightRAG'), ('graphrag_general', 'GraphRAG'), ('microsoft_graphrag', '微软 GraphRAG')])
     + _items('datasource', 'K7', [
         ('feishu', '飞书'), ('lark', 'Lark'), ('feishu_drive', '飞书云盘'), ('lark_drive', 'Lark Drive'),
         ('notion', 'Notion'), ('confluence', 'Confluence'), ('yuque', '语雀'), ('github', 'GitHub'),

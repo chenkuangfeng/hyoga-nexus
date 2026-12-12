@@ -140,7 +140,7 @@ async def search(factory: sessionmaker[Session], db: Session, tenant_id: UUID, u
     for item in scoped:
         kb = item.kb
         result.searched.append(str(kb.id))
-        if not item.version_ids:
+        if not item.version_ids or not (kb.indexing.get('keyword') or kb.indexing.get('vector')):
             continue
         scope = Scope(str(kb.id), item.version_ids)
         collection = collection_name(str(kb.id))

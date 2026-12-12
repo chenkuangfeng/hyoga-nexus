@@ -1,0 +1,216 @@
+"""Microsoft GraphRAG's native index and local context over a versioned Nexus corpus."""
+from __future__ import annotations
+
+import asyncio
+from contextvars import ContextVar
+from functools import lru_cache
+from importlib.util import find_spec
+from pathlib import Path
+from shutil import rmtree
+from typing import Any
+
+from nexus_platform.configuration import knowledge_settings
+from .store import CommunityOut, EntityOut, RelationOut, WrittenGraph
+
+MODE = 'microsoft_graphrag'
+TABLES = ('entities', 'relationships', 'communities', 'community_reports', 'text_units')
+_models: ContextVar[tuple] = ContextVar('nexus_graphrag_models')
+
+
+def available() -> bool:
+    return find_spec('graphrag') is not None
+
+
+def directory(tenant_id, kb_id, build_id) -> Path:
+    """Immutable output namespace, with credentials managed by Nexus model clients."""
+    return knowledge_settings().data_dir.resolve() / 'graphrag' / str(tenant_id) / str(kb_id) / str(build_id)
+
+
+def remove(path: Path) -> None:
+    try:
+        rmtree(path)
+    except FileNotFoundError:
+        pass
+
+
+class Completion:
+    def __init__(self, *, tokenizer, cache=None, cache_key_creator=None, **kwargs):
+        self.tokenizer = tokenizer
+        self.cache = cache
+        self.cache_key_creator = cache_key_creator
+        self.complete = _models.get()[0]
+        self.errors = _models.get()[3]
+
+    async def completion_async(self, *, messages, response_format=None, **kwargs):
+        from graphrag_llm.utils.create_completion_response import create_completion_response
+        try:
+            prompt = messages if isinstance(messages, str) else '\n\n'.join(
+                f'{item["role"]}: {item["content"]}' for item in messages)
+            system = 'Follow the supplied GraphRAG instructions.'
+            if response_format is not None:
+                import json
+                system += '\nReturn only JSON matching this schema: ' + json.dumps(response_format.model_json_schema())
+            key = self.cache_key_creator({'system': system, 'prompt': prompt}) if self.cache is not None else None
+            response = await self.cache.get(key) if key is not None else None
+            if response is None:
+                response = await self.complete(system, prompt)
+            result = create_completion_response(response)
+            if response_format is not None:
+                from json_repair import loads
+                result.formatted_response = response_format.model_validate(loads(response))
+            if key is not None:
+                await self.cache.set(key, response)
+            return result
+        except Exception:
+            self.errors.append(True)
+            raise
+
+
+class Embedding:
+    def __init__(self, *, tokenizer, **kwargs):
+        self.tokenizer = tokenizer
+        _, self.embed, self.query_vector, self.errors = _models.get()
+
+    async def embedding_async(self, *, input, **kwargs):
+        try:
+            from types import SimpleNamespace
+            return SimpleNamespace(embeddings=await self.embed([input] if isinstance(input, str) else input))
+        except Exception:
+            self.errors.append(True)
+            raise
+
+    def embedding(self, *, input, **kwargs):
+        from types import SimpleNamespace
+        return SimpleNamespace(first_embedding=self.query_vector)
+
+
+def _config(path: Path, dimension: int, entity_types=(), cache_type: str = 'none'):
+    from graphrag.config.models.graph_rag_config import GraphRagConfig
+    from graphrag_llm.completion.completion_factory import register_completion
+    from graphrag_llm.embedding.embedding_factory import register_embedding
+
+    register_completion('nexus', Completion)
+    register_embedding('nexus', Embedding)
+    model = {'type': 'nexus', 'model_provider': 'openai', 'model': 'gpt-4o-mini'}
+    return GraphRagConfig(
+        completion_models={'default_completion_model': model},
+        embedding_models={'default_embedding_model': model},
+        concurrent_requests=4,
+        output_storage={'base_dir': str(path / 'output')},
+        reporting={'base_dir': str(path / 'logs')},
+        cache={'type': cache_type, 'storage': {'base_dir': str(path / 'cache')}},
+        extract_graph={'entity_types': list(entity_types)} if entity_types else {},
+        vector_store={'db_uri': str(path / 'lancedb'), 'index_schema': {
+            name: {'index_name': name, 'vector_size': dimension} for name in
+            ('entity_description', 'community_full_content', 'text_unit_text')}},
+    )
+
+
+@lru_cache(maxsize=2)
+def _tables(path: Path):
+    from pandas import read_parquet
+    return {name: read_parquet(path / 'output' / f'{name}.parquet') for name in TABLES}
+
+
+async def build(path: Path, chunks: list[tuple[str, str, str]], complete, embed, entity_types,
+                cache_type: str = 'json') -> dict[str, int]:
+    """Run Microsoft's standard index, keeping its chunking, output tables and vector stores."""
+    from graphrag.api import build_index
+    from pandas import DataFrame
+
+    by_version: dict[str, list[str]] = {}
+    for _, version, text in chunks:
+        if text.strip():
+            by_version.setdefault(version, []).append(text)
+    if not by_version:
+        return {'entities': 0, 'relationships': 0, 'communities': 0, 'dimension': 0}
+    dimension = len((await embed(['GraphRAG']))[0])
+    for folder in ('output', 'lancedb'):
+        await asyncio.to_thread(remove, path / folder)
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    errors: list[bool] = []
+    token = _models.set((complete, embed, None, errors))
+    try:
+        config = _config(path, dimension, entity_types, cache_type)
+        documents = DataFrame([
+            {'id': version, 'title': version, 'text': '\n\n'.join(parts), 'human_readable_id': index,
+             'creation_date': '', 'raw_data': None}
+            for index, (version, parts) in enumerate(by_version.items())
+        ])
+        results = await build_index(config, input_documents=documents)
+        if errors or any(result.error is not None for result in results):
+            raise RuntimeError('Microsoft GraphRAG indexing failed')
+        counts = await asyncio.to_thread(_counts, path)
+        return {**counts, 'dimension': dimension}
+    finally:
+        _models.reset(token)
+
+
+def _counts(path: Path) -> dict[str, int]:
+    from pyarrow.parquet import ParquetFile
+
+    return {name: ParquetFile(path / 'output' / f'{name}.parquet').metadata.num_rows
+            for name in ('entities', 'relationships', 'communities')}
+
+
+def authorized(build, allowed: set[str], kb) -> bool:
+    """A generated description can contain material from any version in its snapshot."""
+    return (bool(kb.indexing.get('graph')) and (kb.settings or {}).get('graph', {}).get('mode') == MODE
+            and bool(build.version_ids) and set(build.version_ids).issubset(allowed))
+
+
+def context(path: Path, query: str, vector: list[float], dimension: int) -> tuple[str, list[dict[str, Any]]]:
+    """Use native Local Search context with Nexus performing the final completion."""
+    from graphrag.query.factory import get_local_search_engine
+    from graphrag.query import indexer_adapters as adapters
+    from graphrag.utils.api import get_embedding_store
+
+    if len(vector) != dimension:
+        raise ValueError('GraphRAG query embedding dimension differs from the index')
+    tables = _tables(path)
+    config = _config(path, dimension)
+    token = _models.set((None, None, vector, []))
+    try:
+        engine = get_local_search_engine(
+            config=config, reports=adapters.read_indexer_reports(tables['community_reports'], tables['communities'], 2),
+            entities=adapters.read_indexer_entities(tables['entities'], tables['communities'], 2),
+            text_units=adapters.read_indexer_text_units(tables['text_units']),
+            relationships=adapters.read_indexer_relationships(tables['relationships']),
+            covariates={}, response_type='Paragraphs',
+            description_embedding_store=get_embedding_store(config.vector_store, 'entity_description'),
+        )
+        result = engine.context_builder.build_context(query, **engine.context_builder_params)
+        sources = result.context_records.get('sources')
+        ids = set(sources['id'].astype(str)) if sources is not None and 'id' in sources else set()
+        units = tables['text_units']
+        selected = units[units['human_readable_id'].astype(str).isin(ids)]
+        context_text = str(result.context_chunks).split('-----Sources-----', 1)[0].rstrip()
+        return context_text, selected[['id', 'document_id', 'text']].head(4).to_dict('records')
+    finally:
+        _models.reset(token)
+
+
+def browse(path: Path, names: list[str], hops: int, limit: int) -> WrittenGraph:
+    """Read bounded named neighbourhoods or the most connected entities from native tables."""
+    tables = _tables(path)
+    rows = tables['entities'].sort_values(['degree', 'title'], ascending=[False, True]).to_dict('records')
+    edges = tables['relationships'].to_dict('records')
+    normalized = {name.strip().casefold() for name in names}
+    selected = {row['title'] for row in rows if row['title'].casefold() in normalized} if names else {
+        row['title'] for row in rows[:limit]}
+    if names:
+        for _ in range(hops):
+            selected |= {other for edge in edges for title, other in (
+                (edge['source'], edge['target']), (edge['target'], edge['source'])) if title in selected}
+    nodes = [row for row in rows if row['title'] in selected][:limit]
+    ids = {row['title']: str(row['id']) for row in nodes}
+    communities = tables['community_reports'].head(3).to_dict('records') if nodes and not names else []
+    return WrittenGraph(
+        entities=[EntityOut(ids[row['title']], row['title'], row['type'], row['description'], (), int(row['degree']))
+                  for row in nodes],
+        relations=[RelationOut(str(row['id']), ids[row['source']], ids[row['target']], row['description'], (),
+                               float(row['weight']), ()) for row in edges
+                   if row['source'] in ids and row['target'] in ids][:limit * 2],
+        communities=[CommunityOut(str(row['id']), int(row['level']), (), row['title'], row['summary'])
+                     for row in communities],
+    )

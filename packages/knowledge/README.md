@@ -24,3 +24,15 @@
 - 未实现的功能通过 `capabilities.require_available` 以 `CapabilityPlanned` 拒绝（API 返回 422 `capability_planned`）。
 
 提案与进度：`openspec/changes/2026-11-06-knowledge-base`；文档：[requirements](docs/requirements.md)、[design](docs/design.md)；评估：`evals/knowledge`。
+
+## 微软 GraphRAG
+
+使用 Python 3.11–3.13，在 API 和 worker 的运行环境安装可选依赖。
+
+```sh
+uv sync --locked --extra graphrag
+```
+
+新建文档知识库，在「索引与检索策略」选择 Microsoft GraphRAG，配置 Embedding 模型和图谱抽取模型。上传文档后，worker 构建图谱。「知识图谱」显示构建状态和实体关系列表。将库绑定到有知识库检索工具的智能体后，可以与其他可读知识库一起检索。引用打开来源文档。
+
+索引产物使用 Parquet，向量使用 LanceDB，构建缓存可选本地 JSON、内存或关闭。API 和 worker 须共享 `[knowledge].data_dir/graphrag`，使用同一版本的可选依赖。本地部署无需 Cosmos DB。

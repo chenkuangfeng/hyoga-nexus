@@ -9,6 +9,7 @@ caller falls back to plain chunk search; graph failure never widens access and n
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Sequence
@@ -23,10 +24,11 @@ from nexus_knowledge.index import Scope, VectorStoreError
 from nexus_knowledge.retrieval.fuse import Candidate, fuse
 from nexus_knowledge.text import query_tokens
 from nexus_platform.persistence.models import GraphBuildRecord, KnowledgeBaseRecord
-from nexus_platform.knowledge import stores
+from nexus_platform.knowledge import embedding, stores
 from nexus_platform.knowledge.search import _query_vector
 from nexus_platform.runs.dbexec import run_db
 from .build import graph_collection, store_for
+from . import microsoft
 from .store import CommunityOut, EntityOut, RelationOut
 
 logger = logging.getLogger(__name__)
@@ -44,9 +46,11 @@ class GraphResult:
     communities: list[CommunityOut] = field(default_factory=list)
     truncated: bool = False
     degraded: str = ''
+    context: str = ''
+    passages: list[dict] = field(default_factory=list)
 
     def empty(self) -> bool:
-        return not (self.entities or self.relations or self.communities)
+        return not (self.entities or self.relations or self.communities or self.context or self.passages)
 
 
 def ready_build(db: Session, kb_id: UUID) -> GraphBuildRecord | None:
@@ -63,6 +67,27 @@ async def search_graph(factory: sessionmaker[Session], db: Session, kb: Knowledg
                        query_cache: dict | None = None) -> GraphResult:
     """Graph context for ``query`` in one base. ``allowed_versions`` are the base's readable current versions."""
     result = GraphResult(str(kb.id))
+    if build.mode == microsoft.MODE:
+        if not microsoft.authorized(build, allowed_versions, kb):
+            return result
+        dimension = build.progress.get('dimension')
+        if not dimension or not build.entity_count:
+            return result
+        try:
+            model_id = UUID(build.progress['embedding_model_id'])
+            client = await embedding.aembedder(factory, kb.tenant_id, user_id, model_id, 'knowledge.graphrag.query')
+            try:
+                vector = (await client.embed([query]))[0]
+            finally:
+                await client.close()
+            result.context, result.passages = await asyncio.to_thread(
+                microsoft.context, microsoft.directory(kb.tenant_id, kb.id, build.id), query, vector, dimension)
+        except Exception:
+            logger.warning('Microsoft GraphRAG query failed', extra={'build_id': str(build.id)})
+            result.degraded = 'microsoft_graphrag_unavailable'
+        return result
+    if (kb.settings or {}).get('graph', {}).get('mode') == microsoft.MODE:
+        return result
     graph_store = store_for(factory, build.store, kb.tenant_id)
     collection = graph_collection(str(kb.id))
     scope = Scope(str(kb.id), (str(build.id),))
@@ -149,6 +174,15 @@ async def lookup_entities(factory: sessionmaker[Session], db: Session, kb: Knowl
                           limits: retrieve.Limits) -> GraphResult:
     """``query_knowledge_graph``: exact normalized-name lookup, then bounded expansion."""
     result = GraphResult(str(kb.id))
+    if build.mode == microsoft.MODE:
+        if microsoft.authorized(build, allowed_versions, kb) and build.entity_count:
+            graph = await asyncio.to_thread(
+                microsoft.browse, microsoft.directory(kb.tenant_id, kb.id, build.id), list(names),
+                limits.hops, limits.max_entities)
+            result.entities, result.relations, result.communities = graph.entities, graph.relations, graph.communities
+        return result
+    if (kb.settings or {}).get('graph', {}).get('mode') == microsoft.MODE:
+        return result
     graph_store = store_for(factory, build.store, kb.tenant_id)
     try:
         matches = await graph_store.match_names(str(build.id), [norm(n) for n in names if norm(n)], limits.max_entities)

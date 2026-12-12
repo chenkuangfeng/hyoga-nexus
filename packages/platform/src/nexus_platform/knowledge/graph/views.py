@@ -5,6 +5,7 @@ current and readable are not shown.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from uuid import UUID
 
@@ -17,6 +18,7 @@ from nexus_platform.errors import Conflict
 from nexus_platform.persistence.models import GraphBuildRecord, GraphEntityRecord, KnowledgeBaseRecord
 from nexus_platform.knowledge import access, search as base_search
 from . import config as graph_config
+from . import microsoft
 from . import search as graph_search
 from .build import schedule, store_for
 
@@ -39,6 +41,7 @@ def status(db: Session, kb: KnowledgeBaseRecord) -> dict[str, Any]:
     return {'enabled': bool(kb.indexing.get('graph')),
             'config': {'mode': raw.get('mode', 'graphrag_light'), 'store': raw.get('store', 'builtin'),
                        'model_id': raw.get('model_id'), 'entity_types': raw.get('entity_types', []),
+                       **({'cache_type': raw.get('cache_type', 'json')} if raw.get('mode') == microsoft.MODE else {}),
                        'relation_types': raw.get('relation_types', []), 'instructions': raw.get('instructions', '')},
             'ready': _build_view(ready), 'latest': _build_view(latest if latest is not ready else None)}
 
@@ -69,7 +72,13 @@ async def overview(factory: sessionmaker[Session], db: Session, tenant_id: UUID,
         return {'nodes': [], 'edges': [], 'truncated': False, 'build': _build_view(build)}
     allowed = set(item.version_ids)
     limits = Limits(hops=max(1, min(hops, 3)), max_entities=max(5, min(limit, 200)), max_relations=max(5, min(limit * 2, 400)))
-    if names:
+    if build.mode == microsoft.MODE and not names:
+        found = graph_search.GraphResult(str(kb.id))
+        if microsoft.authorized(build, allowed, kb) and build.entity_count:
+            graph = await asyncio.to_thread(microsoft.browse, microsoft.directory(kb.tenant_id, kb.id, build.id),
+                                            [], limits.hops, limits.max_entities)
+            found.entities, found.relations, found.communities = graph.entities, graph.relations, graph.communities
+    elif names:
         found = await graph_search.lookup_entities(factory, db, kb, build, allowed, names, limits)
     else:
         top = db.scalars(select(GraphEntityRecord).where(GraphEntityRecord.build_id == build.id)
