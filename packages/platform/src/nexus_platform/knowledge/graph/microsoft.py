@@ -9,11 +9,13 @@ from pathlib import Path
 from shutil import rmtree
 from typing import Any
 
+from nexus_core.runtime import RuntimeFault
 from nexus_platform.configuration import knowledge_settings
 from .store import CommunityOut, EntityOut, RelationOut, WrittenGraph
 
 MODE = 'microsoft_graphrag'
 TABLES = ('entities', 'relationships', 'communities', 'community_reports', 'text_units')
+MISSING_ARTIFACTS = 'GraphRAG 构建产物缺失。请确认 API 与 worker 共用数据目录后重新构建。'
 _models: ContextVar[tuple] = ContextVar('nexus_graphrag_models')
 
 
@@ -61,8 +63,8 @@ class Completion:
             if key is not None:
                 await self.cache.set(key, response)
             return result
-        except Exception:
-            self.errors.append(True)
+        except Exception as exc:
+            self.errors.append(exc.code if isinstance(exc, RuntimeFault) else 'completion_failed')
             raise
 
 
@@ -75,8 +77,8 @@ class Embedding:
         try:
             from types import SimpleNamespace
             return SimpleNamespace(embeddings=await self.embed([input] if isinstance(input, str) else input))
-        except Exception:
-            self.errors.append(True)
+        except Exception as exc:
+            self.errors.append(exc.code if isinstance(exc, RuntimeFault) else 'embedding_failed')
             raise
 
     def embedding(self, *, input, **kwargs):
@@ -95,7 +97,7 @@ def _config(path: Path, dimension: int, entity_types=(), cache_type: str = 'none
     return GraphRagConfig(
         completion_models={'default_completion_model': model},
         embedding_models={'default_embedding_model': model},
-        concurrent_requests=4,
+        concurrent_requests=1,
         output_storage={'base_dir': str(path / 'output')},
         reporting={'base_dir': str(path / 'logs')},
         cache={'type': cache_type, 'storage': {'base_dir': str(path / 'cache')}},
@@ -104,6 +106,11 @@ def _config(path: Path, dimension: int, entity_types=(), cache_type: str = 'none
             name: {'index_name': name, 'vector_size': dimension} for name in
             ('entity_description', 'community_full_content', 'text_unit_text')}},
     )
+
+
+def has_artifacts(path: Path) -> bool:
+    """Check required native output tables without loading them into memory."""
+    return all((path / 'output' / f'{name}.parquet').is_file() for name in TABLES)
 
 
 @lru_cache(maxsize=2)
@@ -128,7 +135,7 @@ async def build(path: Path, chunks: list[tuple[str, str, str]], complete, embed,
     for folder in ('output', 'lancedb'):
         await asyncio.to_thread(remove, path / folder)
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    errors: list[bool] = []
+    errors: list[str] = []
     token = _models.set((complete, embed, None, errors))
     try:
         config = _config(path, dimension, entity_types, cache_type)
@@ -138,7 +145,10 @@ async def build(path: Path, chunks: list[tuple[str, str, str]], complete, embed,
             for index, (version, parts) in enumerate(by_version.items())
         ])
         results = await build_index(config, input_documents=documents)
-        if errors or any(result.error is not None for result in results):
+        if errors:
+            reason = 'model_rate_limited' if 'model_rate_limited' in errors else errors[0]
+            raise RuntimeError(f'Microsoft GraphRAG indexing failed ({reason})')
+        if any(result.error is not None for result in results):
             raise RuntimeError('Microsoft GraphRAG indexing failed')
         counts = await asyncio.to_thread(_counts, path)
         return {**counts, 'dimension': dimension}
@@ -149,8 +159,8 @@ async def build(path: Path, chunks: list[tuple[str, str, str]], complete, embed,
 def _counts(path: Path) -> dict[str, int]:
     from pyarrow.parquet import ParquetFile
 
-    return {name: ParquetFile(path / 'output' / f'{name}.parquet').metadata.num_rows
-            for name in ('entities', 'relationships', 'communities')}
+    counts = {name: ParquetFile(path / 'output' / f'{name}.parquet').metadata.num_rows for name in TABLES}
+    return {name: counts[name] for name in ('entities', 'relationships', 'communities')}
 
 
 def authorized(build, allowed: set[str], kb) -> bool:

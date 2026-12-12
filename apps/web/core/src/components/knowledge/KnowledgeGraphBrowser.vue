@@ -1,16 +1,11 @@
 <script setup lang="ts">
-/**
- * Read-only browser of a knowledge base's visible graph (openspec 2026-11-06-knowledge-base K2.6).
- *
- * Lists the best-connected entities, or the entities named in the search box with their neighbours, and the
- * relations between the shown entities, plus community reports. A banner says when the server cut the result.
- */
+/** In-page entity graph, build status and maintenance for the selected knowledge base. */
 import { computed, ref, watch } from 'vue'
+import KnowledgeGraphCanvas from './KnowledgeGraphCanvas.vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { fetchGraphOverview, fetchGraphStatus, rebuildGraph, type GraphOverview, type GraphStatus } from '@nexus-web/core/api/nexus-knowledge'
 
 const props = defineProps<{ tenantId: string; kbId: string; canRebuild?: boolean }>()
-const visible = ref(false)
 const query = ref('')
 const loading = ref(false)
 const rebuilding = ref(false)
@@ -19,7 +14,6 @@ const status = ref<GraphStatus | null>(null)
 const data = ref<GraphOverview | null>(null)
 let request = 0
 
-const names = computed(() => new Map((data.value?.nodes || []).map(node => [node.id, node.name])))
 const building = computed(() => ['pending', 'running'].includes(status.value?.latest?.state || ''))
 const states: Record<string, string> = { pending: '排队中', running: '构建中', failed: '失败', cancelled: '已取消' }
 
@@ -53,22 +47,21 @@ async function rebuild() {
   error.value = ''
   try {
     await rebuildGraph(tenantId, kbId)
-    if (!visible.value || tenantId !== props.tenantId || kbId !== props.kbId) return
+    if (tenantId !== props.tenantId || kbId !== props.kbId) return
     MessagePlugin.success('已加入构建队列')
     await load(false)
   } catch {
-    if (visible.value && tenantId === props.tenantId && kbId === props.kbId) error.value = '重新构建失败，请重试。'
+    if (tenantId === props.tenantId && kbId === props.kbId) error.value = '重新构建失败，请重试。'
   } finally {
     rebuilding.value = false
   }
 }
 
-watch(() => [visible.value, props.tenantId, props.kbId] as const, ([open], _, cleanup) => {
+watch(() => [props.tenantId, props.kbId] as const, (_, __, cleanup) => {
   data.value = null
   status.value = null
   error.value = ''
   query.value = ''
-  if (!open) return
   void load()
   const timer = setInterval(() => {
     if (building.value && !loading.value && !rebuilding.value) void load(false)
@@ -77,66 +70,64 @@ watch(() => [visible.value, props.tenantId, props.kbId] as const, ([open], _, cl
     request++
     clearInterval(timer)
   })
-}, { flush: 'sync' })
+}, { immediate: true, flush: 'sync' })
+
+function focus(name: string) {
+  query.value = name
+  void load()
+}
 </script>
 
 <template>
-  <t-button variant="outline" @click="visible = true">知识图谱</t-button>
-  <t-drawer v-model:visible="visible" size="min(640px, 100vw)" header="知识图谱" :footer="false">
-    <div class="graph-browser">
-      <div class="graph-browser__actions">
+  <section class="graph-browser" aria-label="知识图谱">
+    <div class="graph-toolbar">
+      <form v-if="status?.ready" class="graph-search" role="search" @submit.prevent="load()">
+        <t-input v-model="query" clearable aria-label="实体名称" placeholder="搜索实体名称" @clear="load()">
+          <template #prefix-icon><t-icon name="search" /></template>
+        </t-input>
+        <t-button type="submit" variant="outline" :disabled="loading">查找</t-button>
+      </form>
+      <div class="graph-actions">
         <t-button size="small" variant="outline" :loading="loading" @click="load()">刷新</t-button>
         <t-button v-if="canRebuild && status?.enabled" size="small" variant="outline" :loading="rebuilding"
           :disabled="building || loading" @click="rebuild">重新构建</t-button>
       </div>
-      <t-alert v-if="error" theme="error" :message="error" />
-      <p v-if="status?.ready">
-        已就绪 · {{ status.ready.entity_count }} 个实体 · {{ status.ready.relation_count }} 条关系
-      </p>
-      <p v-else-if="status && !status.latest">尚无可用图谱</p>
-      <div v-if="status?.latest" role="status">
-        {{ states[status.latest.state] || status.latest.state }}
-        <span v-if="status.latest.stage && building"> · {{ status.latest.stage }}</span>
-        <t-alert v-if="status.latest.error" theme="error" :message="status.latest.error" />
-      </div>
-      <t-input v-if="status?.ready" v-model="query" clearable
-        placeholder="输入实体名称（逗号分隔），留空显示关联最多的实体" @enter="load()" @clear="load()" />
-      <t-loading v-if="loading" size="small" />
-      <template v-else-if="data">
-        <p v-if="data.truncated" class="graph-browser__note">结果因数量上限被截断；没有出现的关系不代表不存在。</p>
-        <p v-if="!data.nodes.length" class="graph-browser__note">没有匹配的实体。</p>
-        <section v-if="data.communities.length">
-          <h4>社区报告</h4>
-          <div v-for="item in data.communities" :key="item.id" class="graph-browser__card">
-            <strong>{{ item.title }}</strong><span class="muted"> · {{ item.size }} 个实体</span>
-            <p>{{ item.summary }}</p>
-          </div>
-        </section>
-        <section v-if="data.nodes.length">
-          <h4>实体（{{ data.nodes.length }}）</h4>
-          <div v-for="node in data.nodes" :key="node.id" class="graph-browser__card">
-            <strong>{{ node.name }}</strong><span class="muted"> · {{ node.type || '未分类' }} · 关联 {{ node.degree }}</span>
-            <p>{{ node.description }}</p>
-          </div>
-        </section>
-        <section v-if="data.edges.length">
-          <h4>关系（{{ data.edges.length }}）</h4>
-          <div v-for="edge in data.edges" :key="edge.id" class="graph-browser__card">
-            <strong>{{ names.get(edge.source) || '?' }}</strong> — <strong>{{ names.get(edge.target) || '?' }}</strong>
-            <p>{{ edge.description }}</p>
-          </div>
-        </section>
-      </template>
     </div>
-  </t-drawer>
+    <div v-if="status" class="graph-summary" role="status">
+      <span v-if="status.ready">{{ status.ready.entity_count }} 个实体 · {{ status.ready.relation_count }} 条关系</span>
+      <span v-else-if="!status.latest && !status.artifact_error">尚无可用图谱</span>
+      <span v-if="status.latest">
+        {{ states[status.latest.state] || status.latest.state }}
+        <template v-if="status.latest.stage && building"> · {{ status.latest.stage }}</template>
+      </span>
+    </div>
+    <t-alert v-if="status?.artifact_error" theme="warning" :message="status.artifact_error" />
+    <t-alert v-if="error || status?.latest?.error" theme="error" :message="error || status?.latest?.error || ''" />
+    <t-loading v-if="loading && !data" size="small" />
+    <template v-if="data">
+      <p v-if="data.truncated" class="graph-note">当前仅显示部分实体和关系。</p>
+      <t-empty v-if="!data.nodes.length" description="没有匹配的实体" />
+      <KnowledgeGraphCanvas v-else :nodes="data.nodes" :edges="data.edges" @focus="focus" />
+      <t-collapse v-if="data.communities.length">
+        <t-collapse-panel header="社区报告">
+          <article v-for="item in data.communities" :key="item.id" class="graph-report">
+            <strong>{{ item.title }}</strong>
+            <p>{{ item.summary }}</p>
+          </article>
+        </t-collapse-panel>
+      </t-collapse>
+    </template>
+  </section>
 </template>
 
 <style scoped>
-.graph-browser { display: flex; flex-direction: column; gap: 12px; }
-.graph-browser__actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.graph-browser__note { color: var(--td-warning-color); }
-.graph-browser__card { padding: 8px 10px; margin-bottom: 6px; border: 1px solid var(--td-component-border);
-  border-radius: var(--app-radius-md); }
-.graph-browser__card p { margin: 4px 0 0; color: var(--td-text-color-secondary); }
-.muted { color: var(--td-text-color-secondary); }
+.graph-browser { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.graph-toolbar, .graph-actions, .graph-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.graph-actions { margin-inline-start: auto; }
+.graph-search { display: flex; align-items: center; gap: 8px; width: min(100%, 345px); }
+.graph-search :deep(.t-input__wrap) { min-width: 0; }
+.graph-summary { color: var(--td-text-color-secondary); font-size: var(--app-text-sm); }
+.graph-note { color: var(--td-warning-color); margin: 0; }
+.graph-report + .graph-report { border-top: 1px solid var(--td-component-stroke); padding-top: 12px; }
+.graph-report p { color: var(--td-text-color-secondary); margin: 4px 0 12px; }
 </style>

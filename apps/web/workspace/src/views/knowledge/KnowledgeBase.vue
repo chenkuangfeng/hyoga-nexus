@@ -101,7 +101,8 @@ const kbLoading = ref(false);
 const docListLoading = ref(true);
 const isFAQ = computed(() => (kbInfo.value?.type || '') === 'faq');
 const isWiki = computed(() => !!kbInfo.value?.indexing_strategy?.wiki_enabled);
-const validTabs = ['documents', 'wiki', 'graph', 'gallery'] as const
+const hasEntityGraph = computed(() => Boolean(kbInfo.value?.indexing_strategy?.graph_enabled));
+const validTabs = ['documents', 'wiki', 'graph', 'entity-graph', 'gallery'] as const
 type KbTab = typeof validTabs[number]
 const initTab = validTabs.includes(route.query.tab as any) ? (route.query.tab as KbTab) : 'documents'
 const activeKbTab = ref<KbTab>(initTab);
@@ -118,9 +119,7 @@ const wikiIndexingTip = computed(() => {
   if (!wikiIsIndexing.value) return ''
   return t('knowledgeEditor.wikiBrowser.queueStatus', { count: wikiStatus.value.pendingTasks || 0 })
 })
-// The views of this knowledge base, in header order. Wiki and graph only
-// exist on wiki KBs; a stale wiki/graph tab on another KB renders documents,
-// so the header marks documents active then too.
+// Match the visible content when the URL contains a tab unavailable to this library.
 const kbViewTabs = computed(() => {
   const w = 'knowledgeEditor.wikiBrowser'
   const tabs: Array<{ key: KbTab; icon: string; label: string; tip: string; indexing?: boolean }> = [
@@ -132,6 +131,10 @@ const kbViewTabs = computed(() => {
       { key: 'wiki', icon: 'book-open', label: 'Wiki', tip: indexing ? wikiIndexingTip.value : t(`${w}.tabWikiTip`), indexing },
       { key: 'graph', icon: 'relation', label: t(`${w}.tabGraph`), tip: indexing ? wikiIndexingTip.value : t(`${w}.tabGraphTip`), indexing },
     )
+  }
+  if (hasEntityGraph.value) {
+    const label = t('knowledgeEditor.sidebar.graph')
+    tabs.push({ key: 'entity-graph', icon: 'chart-bubble', label, tip: label })
   }
   tabs.push({ key: 'gallery', icon: 'image', label: t(`${w}.tabGallery`), tip: t(`${w}.tabGalleryTip`) })
   return tabs
@@ -2376,9 +2379,6 @@ watch(cardList, () => {
             </h2>
             <!-- 标题行右侧的动作锚点：聚拢"信息"和"设置"两个圆形按钮。 -->
             <div class="kb-title-actions">
-              <KnowledgeGraphBrowser v-if="kbInfo?.indexing_strategy?.graph_enabled && kbId && authStore.effectiveTenantId"
-                :key="`${authStore.effectiveTenantId}:${kbId}:${authStore.user?.id}`"
-                :tenant-id="authStore.effectiveTenantId" :kb-id="kbId" :can-rebuild="canEdit" />
               <KBInfoPopover v-if="kbInfo && !authStore.isLiteMode" :kb-info="kbInfo"
                 :supported-file-types="[...supportedFileTypes]" />
             </div>
@@ -2400,19 +2400,21 @@ watch(cardList, () => {
         </div>
       </div>
 
+      <KnowledgeGraphBrowser class="knowledge-graph-view" v-if="shownKbTab === 'entity-graph' && kbId && authStore.effectiveTenantId"
+        :key="`${authStore.effectiveTenantId}:${kbId}:${authStore.user?.id}`"
+        :tenant-id="authStore.effectiveTenantId" :kb-id="kbId" :can-rebuild="canEdit" />
+
       <!-- Wiki Browser / Graph (shown when wiki or graph tab is active) -->
-      <div v-if="isWiki && (activeKbTab === 'wiki' || activeKbTab === 'graph')" class="wiki-main-area">
-        <WikiBrowser v-if="kbId" :knowledge-base-id="kbId" :view="activeKbTab === 'graph' ? 'graph' : 'browser'"
+      <div v-if="isWiki && (shownKbTab === 'wiki' || shownKbTab === 'graph')" class="wiki-main-area">
+        <WikiBrowser v-if="kbId" :knowledge-base-id="kbId" :view="shownKbTab === 'graph' ? 'graph' : 'browser'"
           :can-edit="canEdit" @open-source-doc="openSourceDoc" @status-change="onWikiStatusChange"
           @view-graph="onViewWikiInGraph" />
       </div>
 
-      <!-- Image Gallery (4th tab) -->
-      <ImageGallery v-if="activeKbTab === 'gallery' && kbId" :knowledge-base-id="kbId" @open-source-doc="openSourceDoc" />
+      <!-- Image Gallery -->
+      <ImageGallery v-if="shownKbTab === 'gallery' && kbId" :knowledge-base-id="kbId" @open-source-doc="openSourceDoc" />
 
-      <!-- wiki/graph tabs only exist on wiki KBs; a stale tab (?tab= or one
-           carried over from a previous KB) falls back to documents. -->
-      <template v-if="activeKbTab === 'documents' || (!isWiki && activeKbTab !== 'gallery')">
+      <template v-if="shownKbTab === 'documents'">
         <KbDocumentLayout>
           <template #folders>
           <KbFolderTree v-if="showFolderTree && !folderTreeCollapsed" :tree="folderTree" :selected-path="selectedFolderPath"
@@ -2702,9 +2704,7 @@ watch(cardList, () => {
   box-sizing: border-box;
 }
 
-// View switch (文档 / Wiki / 图谱 / 画廊): a segmented control after the
-// breadcrumb, drawn like the documents tab's view toggle so the four views
-// read as siblings rather than as another breadcrumb level.
+// Keep content views together after the breadcrumb.
 .kb-view-tabs {
   display: inline-flex;
   align-items: center;
@@ -2753,6 +2753,13 @@ watch(cardList, () => {
     display: inline-flex;
     color: var(--td-brand-color);
   }
+}
+
+.knowledge-graph-view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 16px;
 }
 
 .wiki-main-area {

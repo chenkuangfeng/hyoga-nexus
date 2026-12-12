@@ -3,7 +3,7 @@ import test from 'node:test'
 import {
   selectGraphAnchors, buildGraphLayout, graphNodeRadius, stepGraphLayout, visibleGraphLabels, initialGraphViewport, graphPointBounds, graphClusterOutline,
   type ForceNode, type GraphLink, type LayoutInput,
-} from './wikiGraphLayout.ts'
+} from '@nexus-web/core/utils/graphLayout'
 
 function simulate(inputs: LayoutInput[], edges: GraphLink[], prior = new Map<string, { x: number; y: number }>()) {
   const layout = buildGraphLayout(inputs, edges, 1200, 800, prior)

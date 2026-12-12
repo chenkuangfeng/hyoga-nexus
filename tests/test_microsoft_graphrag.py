@@ -61,3 +61,19 @@ def test_document_mode_rejects_mixed_strategies(monkeypatch):
             vector_store_id=None, storage_backend_id=None, embedding_model_id=uuid4(), chunk_size=512,
             chunk_overlap=64, settings={'graph': {'mode': microsoft.MODE, 'model_id': str(uuid4())}},
         )
+
+
+
+@pytest.mark.skipif(not microsoft.available(), reason='Microsoft GraphRAG is unavailable on this Python version')
+def test_rate_limit_is_retained_as_build_diagnostic(tmp_path):
+    from nexus_core.runtime import RuntimeFault
+
+    async def rejected(*_):
+        raise RuntimeFault('model_rate_limited')
+
+    async def embed(texts):
+        return [[0.1, 0.2, 0.3] for _ in texts]
+
+    with pytest.raises(RuntimeError, match='model_rate_limited'):
+        asyncio.run(microsoft.build(tmp_path / 'rate-limited', [('c', 'v', 'A depends on B.')], rejected, embed,
+                                     [], 'none'))

@@ -5223,7 +5223,7 @@ export default {
         },
       },
       tabGraph: '圖譜',
-      tabGraphTip: 'Wiki 頁面之間的引用關係圖（即頁面連結圖譜），與「知識庫設定 → 知識圖譜」中基於 LLM 抽取的實體-關係圖譜不是同一個概念',
+      tabGraphTip: '查看 Wiki 頁面之間的連結與引用關係',
       searchPlaceholder: '搜尋 Wiki 頁面...',
       searchNoResults: '沒有找到比對的頁面',
       viewModeToggle: '切換目錄檢視',

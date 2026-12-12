@@ -4528,7 +4528,7 @@ export default {
         },
       },
       tabGraph: 'グラフ',
-      tabGraphTip: 'Wikiページ間のリンクを表したグラフ（ページリンクグラフ）です。「ナレッジベース設定 → ナレッジグラフ」で設定する、LLMが抽出するエンティティ・リレーションのナレッジグラフとは異なります。',
+      tabGraphTip: 'Wiki ページ間のリンクを表示',
       searchPlaceholder: 'Wikiページを検索...',
       searchNoResults: '一致するページが見つかりません',
       viewModeToggle: 'ディレクトリ表示を切り替え',

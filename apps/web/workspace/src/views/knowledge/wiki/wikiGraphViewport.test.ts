@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
-import { graphClusterOutline, visibleGraphLabels } from './wikiGraphLayout.ts'
+import { graphClusterOutline, visibleGraphLabels } from '@nexus-web/core/utils/graphLayout'
 
 // Execute the component's real viewport controller with a deterministic frame
 // clock. No Vue template or browser layout is needed to count SVG mutations.

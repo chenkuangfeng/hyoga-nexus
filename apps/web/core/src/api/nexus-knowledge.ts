@@ -35,6 +35,7 @@ export interface GraphBuildView {
 
 export interface GraphStatus {
   enabled: boolean
+  artifact_error?: string
   config: { mode: string, store: string, model_id: string | null, entity_types: string[], relation_types: string[],
     instructions: string }
   /** The build search currently uses. */

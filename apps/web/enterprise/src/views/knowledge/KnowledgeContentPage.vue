@@ -65,6 +65,9 @@ const documentItems = computed(() => documents.value.map(row => ({
   updated_at: row.updated_at,
 })))
 const folderCollapsed = ref(false), wikiTab = ref('pages')
+const graphView = ref(false)
+const contentTab = computed(() => graphView.value ? 'entity-graph'
+  : knowledgeBase.value?.type === 'wiki' ? wikiTab.value : 'documents')
 const documentMode = computed(() => knowledgeBase.value?.type === 'document'
   || (knowledgeBase.value?.type === 'wiki' && wikiTab.value === 'documents'))
 let rowsRequest = 0, foldersRequest = 0
@@ -86,7 +89,7 @@ function reset() {
   epoch++; confirmation?.hide(); confirmation = undefined
   knowledgeBase.value = null; knowledgeBases.value = []; loading.value = false; working.value = false; error.value = ''; ready.value = false
   page.value = 1; total.value = 0; documents.value = []; faqEntries.value = []; wikiPages.value = []
-  folderTree.value = null; folder.value = ''; folderLoading.value = false; folderCollapsed.value = false; wikiTab.value = 'pages'
+  folderTree.value = null; folder.value = ''; folderLoading.value = false; folderCollapsed.value = false; wikiTab.value = 'pages'; graphView.value = false
   documentQuery.value = keyword.value.trim()
   pendingUpload.value = null; uploadLabel.value = ''; uploadPercent.value = 0
   faqDialog.value = false; faqSaving.value = false; faqEditId.value = null
@@ -188,9 +191,17 @@ async function renameFolder({ from, to }: { from: string; to: string }) {
   }
 }
 
-function selectWikiTab(value: unknown) {
-  if (working.value || (value !== 'pages' && value !== 'documents')) return
-  if (value !== wikiTab.value) pendingUpload.value = null
+function selectContentTab(value: unknown) {
+  if (working.value || value === contentTab.value) return
+  if (value === 'entity-graph' && knowledgeBase.value?.graph_enabled) {
+    graphView.value = true
+    pendingUpload.value = null
+    return
+  }
+  if (value !== 'pages' && value !== 'documents') return
+  graphView.value = false
+  if (knowledgeBase.value?.type !== 'wiki' || value === wikiTab.value) return
+  pendingUpload.value = null
   wikiTab.value = value
   keyword.value = ''
   refreshSearch()
@@ -349,7 +360,7 @@ onBeforeUnmount(reset)
 </script>
 
 <template>
-  <section class="knowledge-content-page" :class="{ 'document-mode': documentMode }">
+  <section class="knowledge-content-page" :class="{ 'document-mode': documentMode && !graphView }">
     <header class="document-header">
       <nav :aria-label="t('adminKnowledge.content.title')">
         <h2 class="document-breadcrumb">
@@ -363,18 +374,23 @@ onBeforeUnmount(reset)
           <span v-else>{{ t('adminKnowledge.content.title') }}</span>
         </h2>
       </nav>
-      <KnowledgeGraphBrowser v-if="knowledgeBase?.graph_enabled" :key="`${tenant}:${kbId}:${auth.user?.id}`"
-        :tenant-id="tenant" :kb-id="kbId" :can-rebuild="canManage && knowledgeBase.can_manage" />
       <p v-if="knowledgeBase?.description" class="document-subtitle">{{ knowledgeBase.description }}</p>
     </header>
     <t-alert v-if="error" theme="error" :message="error" />
     <t-alert v-if="uploadLabel" theme="info" :message="t('adminKnowledge.content.uploading', { name: uploadLabel, percent: uploadPercent })" />
     <t-alert v-if="knowledgeBase?.type === 'wiki'" theme="info" :message="t('adminKnowledge.content.wikiSourceHint')" />
-    <t-tabs v-if="ready && knowledgeBase?.type === 'wiki'" :value="wikiTab" @change="selectWikiTab">
-      <t-tab-panel value="pages" :label="t('adminKnowledge.content.titleColumn')" />
-      <t-tab-panel value="documents" :label="t('knowledgeEditor.wikiBrowser.tabDocuments')" />
-    </t-tabs>
-    <KbDocumentLayout v-if="ready && knowledgeBase && documentMode">
+    <div v-if="ready && (knowledgeBase?.type === 'wiki' || knowledgeBase?.graph_enabled)"
+      class="knowledge-view-tabs" role="tablist" :aria-label="t('knowledgeEditor.wikiBrowser.viewTabs')">
+      <button v-if="knowledgeBase?.type === 'wiki'" type="button" role="tab" :aria-selected="contentTab === 'pages'"
+        :disabled="working" @click="selectContentTab('pages')">{{ t('adminKnowledge.content.titleColumn') }}</button>
+      <button type="button" role="tab" :aria-selected="contentTab === 'documents'"
+        :disabled="working" @click="selectContentTab('documents')">{{ t('knowledgeEditor.wikiBrowser.tabDocuments') }}</button>
+      <button v-if="knowledgeBase?.graph_enabled" type="button" role="tab" :aria-selected="contentTab === 'entity-graph'"
+        :disabled="working" @click="selectContentTab('entity-graph')">{{ t('knowledgeEditor.sidebar.graph') }}</button>
+    </div>
+    <KnowledgeGraphBrowser v-if="graphView && knowledgeBase?.graph_enabled" :key="`${tenant}:${kbId}:${auth.user?.id}`"
+      :tenant-id="tenant" :kb-id="kbId" :can-rebuild="canManage && knowledgeBase.can_manage" />
+    <KbDocumentLayout v-else-if="ready && knowledgeBase && documentMode">
       <template #folders>
         <KbFolderTree v-if="ready && documentMode && !folderCollapsed" :tree="folderTree"
           :root-label="knowledgeBase?.name" :selected-path="folder" :loading="folderLoading"
@@ -476,6 +492,11 @@ onBeforeUnmount(reset)
 .knowledge-content-page.document-mode { display: flex; flex-direction: column; gap: 16px; overflow: hidden; padding-bottom: 0; }
 .document-mode .document-header { margin-bottom: 0; }
 .document-header { margin-bottom: 16px; }
+.knowledge-view-tabs { display: inline-flex; align-self: flex-start; gap: 2px; margin-bottom: 12px; padding: 3px; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-md); }
+.knowledge-view-tabs button { border: 0; border-radius: var(--app-radius-sm); padding: 7px 13px; background: transparent; color: var(--td-text-color-secondary); cursor: pointer; }
+.knowledge-view-tabs button[aria-selected="true"] { background: var(--td-brand-color-light); color: var(--td-brand-color); font-weight: 600; }
+.knowledge-view-tabs button:focus-visible { outline: 2px solid var(--td-brand-color); }
+.knowledge-view-tabs button:disabled { cursor: default; opacity: .6; }
 .document-loading { display: flex; justify-content: center; padding: 28px; }
 .document-pagination { margin: 0; padding: 12px 0; flex-shrink: 0; border-top: 1px solid var(--td-component-stroke); }
 .document-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin: 0; font-size: var(--app-text-4xl); font-weight: 600; line-height: 32px; }

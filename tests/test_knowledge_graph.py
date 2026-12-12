@@ -332,6 +332,12 @@ def test_microsoft_graphrag_retrieval_endpoints_share_native_sources(graph_env, 
     try:
         client = TestClient(app)
         path = f'/api/v1/tenants/{tenant_id}/knowledge'
+        status = client.get(f'{path}/bases/{kb_id}/graph')
+        assert status.status_code == 200, status.text
+        assert status.json()['ready'] is None and '产物缺失' in status.json()['artifact_error']
+        for params in ({}, {'names': 'A'}):
+            overview = client.get(f'{path}/bases/{kb_id}/graph/overview', params=params)
+            assert overview.status_code == 409, overview.text
         result = client.post(f'{path}/search', json={'query': 'dependencies', 'kb_ids': [str(kb_id)]})
         assert result.status_code == 200, result.text
         assert result.json()['items'][0]['channels'] == {'graph': 1}

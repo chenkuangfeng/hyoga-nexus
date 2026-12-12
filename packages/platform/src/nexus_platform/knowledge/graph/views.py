@@ -38,12 +38,15 @@ def status(db: Session, kb: KnowledgeBaseRecord) -> dict[str, Any]:
     latest = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb.id)
                        .order_by(GraphBuildRecord.created_at.desc()).limit(1))
     raw = dict((kb.settings or {}).get('graph') or {})
+    missing = (ready is not None and ready.mode == microsoft.MODE and ready.entity_count > 0
+               and not microsoft.has_artifacts(microsoft.directory(kb.tenant_id, kb.id, ready.id)))
     return {'enabled': bool(kb.indexing.get('graph')),
             'config': {'mode': raw.get('mode', 'graphrag_light'), 'store': raw.get('store', 'builtin'),
                        'model_id': raw.get('model_id'), 'entity_types': raw.get('entity_types', []),
                        **({'cache_type': raw.get('cache_type', 'json')} if raw.get('mode') == microsoft.MODE else {}),
                        'relation_types': raw.get('relation_types', []), 'instructions': raw.get('instructions', '')},
-            'ready': _build_view(ready), 'latest': _build_view(latest if latest is not ready else None)}
+            'ready': _build_view(None if missing else ready), 'latest': _build_view(latest if latest is not ready else None),
+            **({'artifact_error': microsoft.MISSING_ARTIFACTS} if missing else {})}
 
 
 def request_rebuild(db: Session, kb: KnowledgeBaseRecord, user_id: UUID) -> dict[str, Any]:
@@ -72,12 +75,17 @@ async def overview(factory: sessionmaker[Session], db: Session, tenant_id: UUID,
         return {'nodes': [], 'edges': [], 'truncated': False, 'build': _build_view(build)}
     allowed = set(item.version_ids)
     limits = Limits(hops=max(1, min(hops, 3)), max_entities=max(5, min(limit, 200)), max_relations=max(5, min(limit * 2, 400)))
-    if build.mode == microsoft.MODE and not names:
+    if build.mode == microsoft.MODE:
         found = graph_search.GraphResult(str(kb.id))
         if microsoft.authorized(build, allowed, kb) and build.entity_count:
-            graph = await asyncio.to_thread(microsoft.browse, microsoft.directory(kb.tenant_id, kb.id, build.id),
-                                            [], limits.hops, limits.max_entities)
+            try:
+                graph = await asyncio.to_thread(microsoft.browse, microsoft.directory(kb.tenant_id, kb.id, build.id),
+                                                names, limits.hops, limits.max_entities)
+            except FileNotFoundError:
+                raise Conflict(microsoft.MISSING_ARTIFACTS) from None
             found.entities, found.relations, found.communities = graph.entities, graph.relations, graph.communities
+            if not names:
+                found.truncated = build.entity_count > len(graph.entities) or build.relation_count > len(graph.relations)
     elif names:
         found = await graph_search.lookup_entities(factory, db, kb, build, allowed, names, limits)
     else:

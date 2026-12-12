@@ -1087,3 +1087,52 @@ test('空间运行配置只提交六项默认值', async ({ page, api }) => {
   expect(api.requests.some(path => path.includes('/api/v1/platform/runtime-settings'))).toBe(false)
   await expectResponsive(page)
 })
+
+test('知识图谱与文档并列，打开节点关系后可切回上传', async ({ page, api }) => {
+  await api.signIn()
+  const root = '/api/v1/tenants/a/admin/knowledge/bases'
+  const graph = '/api/v1/tenants/a/knowledge/bases/kb/graph'
+  const build = {
+    id: 'build', state: 'ready', mode: 'microsoft_graphrag', stage: 'done', progress: {},
+    entity_count: 2, relation_count: 1, community_count: 0, error: null,
+  }
+  api.handle(request => {
+    const path = new URL(request.url()).pathname
+    if (path === root) {
+      return { body: { items: [{
+        id: 'kb', tenant_id: 'a', ownership: 'enterprise', shared: false, name: '图谱测试',
+        description: '', type: 'document', visibility: 'tenant', knowledge_count: 0, can_manage: true,
+        indexing_strategy: { graph: true },
+      }] } }
+    }
+    if (path === root + '/kb/folders') return { body: { root_document_count: 0, total_document_count: 0, folders: [] } }
+    if (path === root + '/kb/documents') return { body: { items: [], total: 0 } }
+    if (path === graph) return { body: { enabled: true, ready: build, latest: null } }
+    if (path === graph + '/overview') return { body: {
+      nodes: [
+        { id: 'a', name: '订单系统', type: '系统', description: '处理订单。', degree: 1 },
+        { id: 'b', name: '统一认证', type: '服务', description: '提供登录。', degree: 1 },
+      ],
+      edges: [{ id: 'ab', source: 'a', target: 'b', description: '依赖统一认证。', keywords: [], weight: 1 }],
+      build, communities: [], truncated: false,
+    } }
+  })
+
+  await page.goto('knowledge/kb/content')
+  const input = page.locator('.doc-filter-actions input[type="file"]:not([webkitdirectory])')
+  await expect(input).toHaveCount(1)
+  await page.getByRole('tab', { name: '知识图谱' }).click()
+  await expect(input).toHaveCount(0)
+  const canvas = page.getByRole('group', { name: /实体关系图/ })
+  await expect(canvas.locator('line')).toHaveCount(1)
+  await canvas.getByRole('button', { name: '订单系统' }).press('Enter')
+  await expect(page.getByRole('complementary', { name: '实体详情' })).toContainText('依赖统一认证。')
+  const initialBox = await canvas.getAttribute('viewBox')
+  await page.getByRole('button', { name: '放大图谱' }).click()
+  await expect(canvas).not.toHaveAttribute('viewBox', initialBox || '')
+  await page.getByRole('button', { name: '适应窗口' }).click()
+  await expect(canvas).toHaveAttribute('viewBox', initialBox || '')
+  await page.getByRole('tab', { name: '文档' }).click()
+  await expect(input).toHaveCount(1)
+  await expect(canvas).toHaveCount(0)
+})

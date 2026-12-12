@@ -92,6 +92,8 @@ async def search_graph(factory: sessionmaker[Session], db: Session, kb: Knowledg
         try:
             result.context, result.passages = await asyncio.to_thread(
                 microsoft.context, microsoft.directory(kb.tenant_id, kb.id, build.id), query, vector, dimension)
+        except FileNotFoundError:
+            result.degraded = 'graph_artifacts_missing'
         except Exception as exc:
             logger.warning('Microsoft GraphRAG query failed',
                            extra={'build_id': str(build.id), 'error': type(exc).__name__})
