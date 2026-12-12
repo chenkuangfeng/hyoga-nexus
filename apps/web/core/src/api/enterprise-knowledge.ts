@@ -4,6 +4,7 @@ export type EnterpriseKnowledgeType = 'document' | 'faq' | 'wiki'
 export type KnowledgeVisibility = 'private' | 'tenant' | 'scoped'
 export interface EnterpriseKnowledgeBase {
   id: string; tenant_id: string; name: string; description: string; type: EnterpriseKnowledgeType
+  graph_enabled?: boolean
   visibility: KnowledgeVisibility; knowledge_count: number; can_manage: boolean; created_at?: string; updated_at?: string
 }
 export interface KnowledgeMaintainer { user_id: string; display_name: string | null; email: string | null; granted_by: string; granted_at: string }
@@ -12,13 +13,16 @@ export interface KnowledgeBaseAudience { visibility: KnowledgeVisibility; items:
 const invalid = () => new Error('enterprise_knowledge_response_invalid')
 function object(value: unknown): Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid(); return value as Record<string, unknown> }
 function string(value: unknown): string { if (typeof value !== 'string') throw invalid(); return value }
+function bool(value: unknown): boolean { if (typeof value !== 'boolean') throw invalid(); return value }
 function nullable(value: unknown): string | null { return value === null ? null : string(value) }
 function array(value: unknown): unknown[] { if (!Array.isArray(value)) throw invalid(); return value }
 /** 目录只接收本企业资源；共享与个人资源在集合解析时过滤。 */
 export function enterpriseBaseFromResponse(value: unknown, tenant: string): EnterpriseKnowledgeBase {
   const row = object(value)
   if (row.tenant_id !== tenant || row.ownership !== 'enterprise' || row.shared !== false || typeof row.can_manage !== 'boolean' || !['document', 'faq', 'wiki'].includes(string(row.type)) || !['private', 'tenant', 'scoped'].includes(string(row.visibility)) || !Number.isSafeInteger(row.knowledge_count) || Number(row.knowledge_count) < 0) throw invalid()
+  const strategy = row.indexing_strategy === undefined ? undefined : object(row.indexing_strategy)
   return { id: string(row.id), tenant_id: tenant, name: string(row.name), description: string(row.description), type: row.type as EnterpriseKnowledgeType, visibility: row.visibility as KnowledgeVisibility, knowledge_count: Number(row.knowledge_count), can_manage: row.can_manage,
+    ...(strategy?.graph === undefined ? {} : { graph_enabled: bool(strategy.graph) }),
     ...(row.created_at === undefined ? {} : { created_at: string(row.created_at) }),
     ...(row.updated_at === undefined ? {} : { updated_at: string(row.updated_at) }) }
 }

@@ -71,3 +71,22 @@ test('仅开启 Wiki 也是合法索引策略，且不要求 Embedding 模型',a
  const second=s.bodies[0].indexing_strategy
  assert.equal(second.vector_enabled,false);assert.equal(second.keyword_enabled,false);assert.equal(second.wiki_enabled,true);assert.equal(second.graph_enabled,false)
 })
+
+test('新建 GraphRAG 库在基础设置保存抽取模型和缓存', async t => {
+  const s = setup(t)
+  await flush()
+  s.vm.formData.name = 'Graph library'
+  s.vm.selectRetrievalMode('microsoft_graphrag')
+  assert.equal(s.vm.microsoftMode, true)
+  assert.equal(s.vm.navItems.some((item: { key: string }) => item.key === 'graph'), false)
+  s.vm.formData.nexusGraph.model_id = 'chat'
+  s.vm.formData.nexusGraph.cache_type = 'memory'
+  await s.vm.doSubmit()
+  assert.deepEqual({ ...s.bodies[0].indexing_strategy }, {
+    vector_enabled: false, keyword_enabled: false, wiki_enabled: false, graph_enabled: true,
+  })
+  assert.equal(s.bodies[0].embedding_model_id, 'embed')
+  assert.equal(s.bodies[0].graph.mode, 'microsoft_graphrag')
+  assert.equal(s.bodies[0].graph.model_id, 'chat')
+  assert.equal(s.bodies[0].graph.cache_type, 'memory')
+})

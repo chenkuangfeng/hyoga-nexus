@@ -44,7 +44,14 @@
                   Microsoft GraphRAG
                 </t-radio>
               </t-radio-group>
-              <p v-if="microsoftMode" class="form-tip">在模型配置中选 Embedding 模型，在知识图谱中选抽取模型。</p>
+              <p v-if="capabilities.loadError" class="form-tip">
+                读取检索能力失败。
+                <t-link theme="primary" @click="capabilities.ensureLoaded(true)">重试</t-link>
+              </p>
+              <p v-else-if="formData.type === 'document' && !capabilities.available('graph_mode', 'microsoft_graphrag')" class="form-tip">
+                当前服务环境未启用 Microsoft GraphRAG。请用 Python 3.11–3.13 同步依赖后重启 API 和 worker。
+              </p>
+              <p v-else-if="microsoftMode" class="form-tip">在模型配置中选择 Embedding 模型。</p>
               <div v-if="!microsoftMode" class="indexing-checks" :class="{ 'is-locked': isIndexingLocked }"
                 data-guide="kb-create-indexing">
                 <div
@@ -100,6 +107,12 @@
                 <t-icon name="lock-on" class="locked-tip-icon" />
                 <span>{{ $t('knowledgeEditor.indexing.lockedTip') }}</span>
               </p>
+              <KBGraphConfig
+                v-if="formData.indexingStrategy.graphEnabled"
+                :key="microsoftMode ? 'microsoft' : 'legacy'"
+                v-model="formData.nexusGraph"
+                :all-models="allModels"
+              />
             </div>
 
             <!-- Wiki 提取粒度 (仅当 Wiki 启用时显示) -->
@@ -497,17 +510,6 @@
         </div>
       </div>
 
-      <!-- 知识图谱 -->
-      <div v-if="!isFAQ && currentSection === 'graph'" class="section">
-        <!-- Nexus 图谱配置（模式、图存储、模型、类型；构建状态与浏览） -->
-        <KBGraphConfig
-          v-if="formData"
-          v-model="formData.nexusGraph"
-          :kb-id="savedKbId || props.kbId"
-          :readonly="false"
-        />
-      </div>
-
       <!-- 高级设置 -->
       <div v-if="!isFAQ" v-show="currentSection === 'advanced'" class="section">
         <KBAdvancedSettings
@@ -834,7 +836,6 @@ const navItems = computed(() => {
       { key: 'asr', icon: 'sound', label: t('knowledgeEditor.sidebar.asr') },
       { key: 'storage', icon: 'cloud', label: t('knowledgeEditor.sidebar.storage') },
       { key: 'chunking', icon: 'file-copy', label: t('knowledgeEditor.sidebar.chunking') },
-      { key: 'graph', icon: 'chart-bubble', label: t('knowledgeEditor.sidebar.graph') },
       { key: 'advanced', icon: 'setting', label: t('knowledgeEditor.sidebar.advanced') }
     )
     if (editorMode.value === 'edit' && activeKbId.value) {
@@ -1294,7 +1295,6 @@ const handleGranularityChange = (value: string | number | boolean) => {
 }
 
 const capabilities = useKnowledgeCapabilitiesStore()
-void capabilities.ensureLoaded()
 
 const isIndexingLocked = computed(() => editorMode.value === 'edit' && hasFiles.value)
 
@@ -1533,7 +1533,7 @@ const validateForm = (): boolean => {
 
   if (microsoftMode.value && !formData.value.nexusGraph.model_id) {
     MessagePlugin.warning('请选择图谱抽取模型')
-    currentSection.value = 'graph'
+    currentSection.value = 'basic'
     return false
   }
 
@@ -1927,11 +1927,11 @@ async function initializeEditor(newVal: boolean) {
 
     // 检查是否有初始 section，如果有则跳转
     if (uiStore.kbEditorInitialSection) {
-      currentSection.value = uiStore.kbEditorInitialSection
+      currentSection.value = uiStore.kbEditorInitialSection === 'graph' ? 'basic' : uiStore.kbEditorInitialSection
     }
 
     // 加载模型列表与空间默认存储引擎（创建 KB 时即使用，不依赖是否打开「存储引擎」Tab）
-    await Promise.all([loadAllModels(), loadTenantDefaultStorageProvider()])
+    await Promise.all([loadAllModels(), loadTenantDefaultStorageProvider(), capabilities.ensureLoaded(true)])
 
     if (!isCurrentGeneration(generation)) return
     if (loadError.value) { loading.value = false; return }

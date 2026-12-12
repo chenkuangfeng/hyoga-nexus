@@ -1,21 +1,12 @@
 <script setup lang="ts">
 import { useScopedApi } from '../scopedApi'
-/**
- * Graph settings of a knowledge base on the Nexus API (openspec 2026-11-06-knowledge-base K2.6).
- *
- * Replaces WeKnora's manual extraction playground: mode (entity / GraphRAG light / GraphRAG general), graph
- * store (builtin or Neo4j, the latter marked planned), the chat model used for extraction and reports, entity
- * and relation types and extra instructions. For a saved base it also shows the build state, lets the owner
- * rebuild, and opens a read-only browser of the visible graph.
- */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import CapabilityBadge from '../../knowledge/CapabilityBadge.vue'
-import KnowledgeGraphBrowser from '../../knowledge/KnowledgeGraphBrowser.vue'
-import { listModels } from '@nexus-web/core/api/model/index'
+import type { ModelConfig } from '@nexus-web/core/api/model/index'
 import * as scopedApi1 from '@nexus-web/core/api/nexus-knowledge'
-import type { GraphStatus, GraphStoreItem } from '@nexus-web/core/api/nexus-knowledge'
-const { createGraphStore, fetchGraphStatus, listGraphStores, rebuildGraph, testGraphStore } = useScopedApi(scopedApi1)
+import type { GraphStoreItem } from '@nexus-web/core/api/nexus-knowledge'
+const { createGraphStore, listGraphStores, testGraphStore } = useScopedApi(scopedApi1)
 import { useAuthStore } from '@nexus-web/core/stores/auth'
 import { useKnowledgeCapabilitiesStore } from '../../../stores/knowledgeCapabilities'
 
@@ -29,21 +20,18 @@ export interface GraphForm {
   cache_type?: string
 }
 
-const props = defineProps<{ modelValue: GraphForm, kbId?: string, readonly?: boolean }>()
+const props = defineProps<{ modelValue: GraphForm, allModels: ModelConfig[], readonly?: boolean }>()
 const emit = defineEmits<{ (e: 'update:modelValue', value: GraphForm): void }>()
 
 const auth = useAuthStore()
 const capabilities = useKnowledgeCapabilitiesStore()
-const models = ref<Array<{ id: string, name: string }>>([])
+const models = computed(() => props.allModels.filter(model => model.type === 'KnowledgeQA' && model.id)
+  .map(model => ({ id: model.id, name: model.display_name || model.name })))
 const stores = ref<GraphStoreItem[]>([])
 const plannedEngines = ref<Array<{ engine: string, name: string, status: string }>>([])
-const status = ref<GraphStatus | null>(null)
-const showBrowser = ref(false)
-const rebuilding = ref(false)
 const registering = ref(false)
 const draft = ref({ name: '', url: '', username: 'neo4j', password: '', database: 'neo4j' })
 const draftBusy = ref(false)
-let timer: ReturnType<typeof setInterval> | undefined
 
 const MODES = [
   { key: 'entity', label: '实体关系图谱', desc: '只抽取实体与关系，成本最低；适合按名称查询关联。' },
@@ -53,17 +41,9 @@ const MODES = [
 
 const tenant = () => auth.effectiveTenantId || ''
 const patch = (changes: Partial<GraphForm>) => emit('update:modelValue', { ...props.modelValue, ...changes })
-const building = computed(() => ['pending', 'running'].includes(status.value?.latest?.state || ''))
 const disabled = computed(() => !!props.readonly)
 const microsoftMode = computed(() => props.modelValue.mode === 'microsoft_graphrag')
 const selectedMode = computed(() => MODES.find(item => item.key === props.modelValue.mode) || MODES[1])
-
-async function refresh() {
-  if (!props.kbId || !tenant()) return
-  try {
-    status.value = await fetchGraphStatus(tenant(), props.kbId)
-  } catch { status.value = null }
-}
 
 async function loadStores() {
   const listed = await listGraphStores(tenant())
@@ -99,35 +79,11 @@ async function saveDraft() {
   } catch (error) { MessagePlugin.error((error as Error)?.message || '登记失败') } finally { draftBusy.value = false }
 }
 
-async function rebuild() {
-  if (!props.kbId) return
-  rebuilding.value = true
-  try {
-    await rebuildGraph(tenant(), props.kbId)
-    MessagePlugin.success('已加入构建队列')
-    await refresh()
-  } catch (error) {
-    MessagePlugin.error((error as Error)?.message || '重建失败')
-  } finally { rebuilding.value = false }
-}
-
-function stateText(build: GraphStatus['latest']): string {
-  if (!build) return ''
-  const done = build.progress?.done, total = build.progress?.total
-  const labels: Record<string, string> = { pending: '排队中', running: '构建中', failed: '失败', cancelled: '已取消' }
-  const where = build.stage ? `（${build.stage}${total ? ` ${done}/${total}` : ''}）` : ''
-  return `${labels[build.state] || build.state}${build.state === 'running' ? where : ''}`
-}
-
 onMounted(async () => {
-  void capabilities.ensureLoaded()
-  try { models.value = (await listModels('KnowledgeQA')).map(m => ({ id: m.id || '', name: m.display_name || m.name })) } catch { models.value = [] }
-  try { await loadStores() } catch { stores.value = [] }
-  await refresh()
-  timer = setInterval(() => { if (building.value) void refresh() }, 5000)
+  if (!microsoftMode.value) {
+    try { await loadStores() } catch { stores.value = [] }
+  }
 })
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
-watch(() => props.kbId, () => { void refresh() })
 
 const typesText = (value: string[]) => value.join('、')
 const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.trim()).filter(Boolean)
@@ -135,7 +91,7 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
 
 <template>
   <div class="kb-graph-config">
-    <div class="section-header">
+    <div v-if="!microsoftMode" class="section-header">
       <h2>知识图谱 <CapabilityBadge group="indexing" capability="graph" /></h2>
       <p class="section-description">
         从文档抽取实体与关系，检索时补充关联信息。构建使用创建者的对话模型，文档变化后自动重建（只对新增文本调用模型）。
@@ -182,7 +138,6 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
     </div>
 
     <div v-if="microsoftMode" class="setting-row">
-      <h3>Microsoft GraphRAG</h3>
       <p class="muted">索引产物 · Parquet</p>
       <p class="muted">向量存储 · LanceDB</p>
       <label>构建缓存</label>
@@ -194,7 +149,7 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
       </t-select>
     </div>
 
-    <div class="setting-row setting-row--section">
+    <div v-if="!microsoftMode" class="setting-row setting-row--section">
       <h3>抽取设置</h3>
       <p class="muted">构建方式与图存储已确定抽取结果如何生成、保存在哪里；以下参数控制抽取内容和模型。</p>
     </div>
@@ -226,27 +181,6 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
         @change="(v: string) => patch({ instructions: v })" />
     </div>
 
-    <div v-if="kbId" class="graph-status">
-      <div class="graph-status__row">
-        <span class="graph-status__title">构建状态</span>
-        <span v-if="status?.ready">已就绪：{{ status.ready.entity_count }} 个实体 · {{ status.ready.relation_count }} 条关系
-          <template v-if="status.ready.community_count"> · {{ status.ready.community_count }} 个社区</template></span>
-        <span v-else class="muted">尚无可用图谱</span>
-      </div>
-      <div v-if="status?.latest" class="graph-status__row">
-        <span class="graph-status__title">最近一次</span>
-        <span :class="{ 'graph-status__fail': status.latest.state === 'failed' }">
-          {{ stateText(status.latest) }}<template v-if="status.latest.error">：{{ status.latest.error }}</template>
-        </span>
-      </div>
-      <div class="graph-status__actions">
-        <t-button size="small" variant="outline" :loading="rebuilding" :disabled="disabled || building" @click="rebuild">重新构建</t-button>
-        <t-button size="small" variant="outline" :disabled="!status?.ready" @click="showBrowser = true">查看图谱</t-button>
-      </div>
-    </div>
-    <p v-else class="muted">保存知识库并上传文档后开始构建。</p>
-
-    <KnowledgeGraphBrowser v-if="kbId" v-model:visible="showBrowser" :kb-id="kbId" />
   </div>
 </template>
 
@@ -259,10 +193,4 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
 .setting-row--section h3 { margin: 0; font-size: var(--app-text-base); }
 .setting-row--section .muted { margin: 0; }
 .muted { color: var(--td-text-color-secondary); }
-.graph-status { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: var(--app-radius-md);
-  background: var(--td-bg-color-secondarycontainer); }
-.graph-status__row { display: flex; gap: 12px; }
-.graph-status__title { min-width: 72px; color: var(--td-text-color-secondary); }
-.graph-status__fail { color: var(--td-error-color); }
-.graph-status__actions { display: flex; gap: 8px; }
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KnowledgeGraphBrowser from '@nexus-web/core/components/knowledge/KnowledgeGraphBrowser.vue'
 import { useAssistantDataChange } from '@nexus-web/core/utils/assistantDataChange';
 import { ref, onMounted, onUnmounted, watch, reactive, computed, nextTick } from "vue";
 import { MessagePlugin } from "tdesign-vue-next";
@@ -2375,6 +2376,9 @@ watch(cardList, () => {
             </h2>
             <!-- 标题行右侧的动作锚点：聚拢"信息"和"设置"两个圆形按钮。 -->
             <div class="kb-title-actions">
+              <KnowledgeGraphBrowser v-if="kbInfo?.indexing_strategy?.graph_enabled && kbId && authStore.effectiveTenantId"
+                :key="`${authStore.effectiveTenantId}:${kbId}:${authStore.user?.id}`"
+                :tenant-id="authStore.effectiveTenantId" :kb-id="kbId" :can-rebuild="canEdit" />
               <KBInfoPopover v-if="kbInfo && !authStore.isLiteMode" :kb-info="kbInfo"
                 :supported-file-types="[...supportedFileTypes]" />
             </div>

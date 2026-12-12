@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KnowledgeGraphBrowser from '@nexus-web/core/components/knowledge/KnowledgeGraphBrowser.vue'
 /** 企业知识库内容维护页：按库类型管理文档、FAQ 条目或 Wiki 页面。 */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -362,6 +363,8 @@ onBeforeUnmount(reset)
           <span v-else>{{ t('adminKnowledge.content.title') }}</span>
         </h2>
       </nav>
+      <KnowledgeGraphBrowser v-if="knowledgeBase?.graph_enabled" :key="`${tenant}:${kbId}:${auth.user?.id}`"
+        :tenant-id="tenant" :kb-id="kbId" :can-rebuild="canManage && knowledgeBase.can_manage" />
       <p v-if="knowledgeBase?.description" class="document-subtitle">{{ knowledgeBase.description }}</p>
     </header>
     <t-alert v-if="error" theme="error" :message="error" />
