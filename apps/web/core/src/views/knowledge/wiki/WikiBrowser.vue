@@ -806,7 +806,7 @@
 <script setup lang="ts">
 import { useAssistantDataChange } from '@nexus-web/core/utils/assistantDataChange'
 import { ref, computed, reactive, onMounted, onUnmounted, watch, nextTick } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { useSettingsStore } from '@nexus-web/core/stores/settings'
 import { useI18n } from 'vue-i18n'
 import { marked } from 'marked'
@@ -851,7 +851,6 @@ import {
   type WikiIndexEntryDTO,
 } from '@nexus-web/core/api/wiki/index'
 
-const router = useRouter()
 const route = useRoute()
 const settingsStore = useSettingsStore()
 
@@ -1612,9 +1611,12 @@ function renderMarkdown(content: string): string {
   return sanitizeMarkdownHTML(html)
 }
 
+let graphDrawerRequest = 0
 async function openGraphDrawer(slug: string) {
+  const request = ++graphDrawerRequest
   try {
     const res = await getWikiPage(props.knowledgeBaseId, slug)
+    if (request !== graphDrawerRequest || wikiDisposed || props.view !== 'graph') return
     graphDrawerPage.value = (res as any).data || res as any
     graphDrawerVisible.value = true
   } catch (e) {
@@ -2919,7 +2921,7 @@ async function loadPages() {
     // overview. The index is the natural landing view — it shows
     // intro + a paginated directory of every page type.
     if (!selectedPage.value && activeSystemView.value === '') {
-      if (route.query.slug && typeof route.query.slug === 'string') {
+      if (props.view === 'browser' && typeof route.query.slug === 'string' && route.query.slug) {
         navigateToSlug(route.query.slug)
       } else if (indexAvailable.value) {
         openIndexView()
@@ -2931,10 +2933,12 @@ async function loadPages() {
 }
 
 let statsTimer: ReturnType<typeof setInterval> | null = null
+let wikiDisposed = false
 
 async function loadStats() {
   try {
     const res = await getWikiStats(props.knowledgeBaseId)
+    if (wikiDisposed) return
     stats.value = (res as any).data || res as any
 
     // Notify parent so it can reflect wiki status (e.g. indexing badge in the breadcrumb)
@@ -3229,7 +3233,10 @@ function graphFilterSelectsNothing(): boolean {
   return graphFilterTypes.value.size === 0
 }
 
+// 快速离开并重新进入图谱时，只允许最近一次加载更新画布。
+let graphRequest = 0
 async function loadGraph() {
+  const request = ++graphRequest
   graphLoading.value = true
   graphReady.value = false
   graphMode.value = 'overview'
@@ -3239,6 +3246,7 @@ async function loadGraph() {
     // hitting the backend.
     graphData.value = { nodes: [], edges: [], meta: { mode: 'overview', total: 0, returned: 0, truncated: false } }
     await nextTick()
+    if (request !== graphRequest) return
     renderGraph()
     graphLoading.value = false
     return
@@ -3249,6 +3257,7 @@ async function loadGraph() {
       limit: GRAPH_OVERVIEW_LIMIT,
       types: graphFilterTypesToArray(),
     })
+    if (request !== graphRequest) return
     graphData.value = (res as any).data || res as any
     // Seed the search dropdown's empty-state with this overview snapshot
     // so opening the select without typing shows the top-500 by link_count
@@ -3261,18 +3270,16 @@ async function loadGraph() {
     // dive should start fresh rather than inherit an orphan generation map.
     resetBloomGenerations(graphData.value?.nodes)
     await nextTick()
+    if (request !== graphRequest) return
     renderGraph()
-    if (route.query.slug && typeof route.query.slug === 'string') {
-      graphSelectedSlug.value = null // reset first to ensure watch triggers
-      setTimeout(() => {
-        handleGraphSearchSelect(route.query.slug as string)
-      }, 300)
-    }
   } catch (e) {
     console.error('Failed to load graph:', e)
+    return
   } finally {
-    graphLoading.value = false
+    if (request === graphRequest) graphLoading.value = false
   }
+  const slug = route.query.slug
+  if (typeof slug === 'string' && slug) void handleGraphSearchSelect(slug)
 }
 
 // loadEgoGraph fetches the neighborhood around a center slug and re-renders
@@ -3282,6 +3289,7 @@ async function loadGraph() {
 // loadGraph() again.
 async function loadEgoGraph(slug: string, depth = GRAPH_EGO_DEFAULT_DEPTH) {
   if (!slug) return
+  const request = ++graphRequest
   showUnlinkedNodes.value = true
   graphLoading.value = true
   graphReady.value = false
@@ -3291,6 +3299,7 @@ async function loadEgoGraph(slug: string, depth = GRAPH_EGO_DEFAULT_DEPTH) {
     graphCenter.value = slug
     resetBloomGenerations(graphData.value.nodes)
     await nextTick()
+    if (request !== graphRequest) return
     renderGraph()
     graphLoading.value = false
     return
@@ -3303,6 +3312,7 @@ async function loadEgoGraph(slug: string, depth = GRAPH_EGO_DEFAULT_DEPTH) {
       limit: GRAPH_EGO_LIMIT,
       types: graphFilterTypesToArray(),
     })
+    if (request !== graphRequest) return
     graphData.value = (res as any).data || res as any
     graphMode.value = 'ego'
     graphCenter.value = slug
@@ -3314,14 +3324,17 @@ async function loadEgoGraph(slug: string, depth = GRAPH_EGO_DEFAULT_DEPTH) {
     graphSelectedSlug.value = slug
     graphHighlightSlug.value = null
     await nextTick()
+    if (request !== graphRequest) return
     renderGraph()
   } catch (e) {
+    if (request !== graphRequest) return
     console.error(`Failed to load ego graph for ${slug}:`, e)
     // Keep showing the previous graph; the caller still opens the page.
     await nextTick()
+    if (request !== graphRequest) return
     renderGraph()
   } finally {
-    graphLoading.value = false
+    if (request === graphRequest) graphLoading.value = false
   }
 }
 
@@ -4938,7 +4951,10 @@ async function handleGraphSearchSelect(value: string) {
   if (!node) {
     // Target is outside the current subgraph — pivot to an ego view.
     // loadEgoGraph repopulates graphNodes as a side effect.
-    await loadEgoGraph(value)
+    const pending = loadEgoGraph(value)
+    const request = graphRequest
+    await pending
+    if (wikiDisposed || props.view !== 'graph' || request !== graphRequest) return
     node = graphNodes.find(n => n.slug === value)
     if (!node) {
       // The slug truly does not exist in the KB (e.g. stale URL, deleted
@@ -5029,28 +5045,35 @@ watch(searchQuery, (val) => {
   }, 300)
 })
 
-watch(() => props.view, (v) => {
-  if (v === 'graph') {
-    loadGraph()
-  } else if (v === 'browser') {
-    nextTick(async () => {
-      if (readerBodyRef.value && renderedContent.value) {
-        await hydrateProtectedFileImages(readerBodyRef.value, kbFileAccess.value)
-      }
-    })
+watch([() => props.view, () => route.query.slug], ([view, slug], [previousView, previousSlug]) => {
+  if (view === previousView && slug === previousSlug) return
+  if (view === 'graph') {
+    if (view !== previousView) void loadGraph()
+    else if (typeof slug === 'string' && slug) {
+      if (graphReady.value) void handleGraphSearchSelect(slug)
+      else void loadGraph()
+    }
+    return
   }
-})
-
-watch(() => route.query.slug, (newSlug) => {
-  if (newSlug && typeof newSlug === 'string') {
-    if (!selectedPage.value || selectedPage.value.slug !== newSlug) {
-      if (props.view === 'graph') {
-        handleGraphSearchSelect(newSlug)
-      } else {
-        navigateToSlug(newSlug)
-      }
+  if (previousView === 'graph') {
+    graphRequest++
+    graphDrawerRequest++
+    graphDrawerVisible.value = false
+    disposeGraphPanZoom()
+    if (graphAnimFrame) {
+      cancelAnimationFrame(graphAnimFrame)
+      graphAnimFrame = 0
     }
   }
+  if (typeof slug === 'string' && slug && selectedPage.value?.slug !== slug) {
+    void navigateToSlug(slug)
+  }
+  if (view === previousView) return
+  nextTick(async () => {
+    if (readerBodyRef.value && renderedContent.value) {
+      await hydrateProtectedFileImages(readerBodyRef.value, kbFileAccess.value)
+    }
+  })
 })
 
 useAssistantDataChange((changes) => {
@@ -5068,6 +5091,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  wikiDisposed = true
+  graphRequest++
   disposeGraphPanZoom()
   if (statsTimer) {
     clearInterval(statsTimer)

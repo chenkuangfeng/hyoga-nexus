@@ -6,8 +6,7 @@ import 'katex/dist/katex.min.css';
 
 import hljs from "highlight.js";
 import "highlight.js/styles/github.css";
-import mermaid from "mermaid";
-import { onMounted, ref, nextTick, onUnmounted, watch, computed } from "vue";
+import { onMounted, ref, nextTick, onUnmounted, watch, computed, defineAsyncComponent } from "vue";
 import {
   downKnowledgeDetails, deleteGeneratedQuestion, getChunkByIdOnly, previewKnowledgeFile,
   updateDocumentChunk, listChunkRevisions, revertDocumentChunk, updateKnowledgeMetadata,
@@ -22,7 +21,7 @@ import { openMermaidFullscreen } from '@nexus-web/core/utils/mermaidViewer';
 import { diffWikiLines, type WikiDiffLine } from '@nexus-web/core/utils/wikiLineDiff';
 import { useI18n } from 'vue-i18n';
 import { useAuthStore } from '@nexus-web/core/stores/auth';
-import DocumentPreview from '@nexus-web/core/components/document-preview.vue';
+const DocumentPreview = defineAsyncComponent(() => import('@nexus-web/core/components/document-preview.vue'));
 import DocumentFileIcon from '@nexus-web/core/components/knowledge/documents/DocumentFileIcon.vue';
 import KnowledgeProcessingTimeline from '@nexus-web/core/components/knowledge-processing-timeline.vue';
 import { resolveKnowledgeDownloadFileName } from '@nexus-web/core/views/knowledge/knowledgeDownloadFileName';
@@ -211,34 +210,46 @@ const showSummarySection = computed(() =>
 // Mermaid 初始化计数器，用于生成唯一ID
 let mermaidRenderCount = 0;
 
-// 初始化 Mermaid
-mermaid.initialize({
-  startOnLoad: false,
-  theme: 'default',
-  securityLevel: 'strict',
-  fontFamily: 'PingFang SC, Microsoft YaHei, sans-serif',
-  flowchart: {
-    useMaxWidth: true,
-    htmlLabels: true,
-    curve: 'basis'
-  },
-  sequence: {
-    useMaxWidth: true,
-    diagramMarginX: 8,
-    diagramMarginY: 8,
-    actorMargin: 50,
-    width: 150,
-    height: 65
-  },
-  gantt: {
-    useMaxWidth: true,
-    leftPadding: 75,
-    gridLineStartPadding: 35,
-    barHeight: 20,
-    barGap: 4,
-    topPadding: 50
+// Mermaid 及其图表依赖体积较大，仅在实际渲染图表时加载。
+let mermaidModule: typeof import('mermaid').default | null = null;
+let mermaidLoading: Promise<typeof import('mermaid').default> | null = null;
+const loadMermaid = () => {
+  if (mermaidModule) return Promise.resolve(mermaidModule);
+  if (!mermaidLoading) {
+    mermaidLoading = import('mermaid').then(({ default: mermaid }) => {
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: 'default',
+        securityLevel: 'strict',
+        fontFamily: 'PingFang SC, Microsoft YaHei, sans-serif',
+        flowchart: {
+          useMaxWidth: true,
+          htmlLabels: true,
+          curve: 'basis'
+        },
+        sequence: {
+          useMaxWidth: true,
+          diagramMarginX: 8,
+          diagramMarginY: 8,
+          actorMargin: 50,
+          width: 150,
+          height: 65
+        },
+        gantt: {
+          useMaxWidth: true,
+          leftPadding: 75,
+          gridLineStartPadding: 35,
+          barHeight: 20,
+          barGap: 4,
+          topPadding: 50
+        }
+      });
+      mermaidModule = mermaid;
+      return mermaid;
+    });
   }
-});
+  return mermaidLoading;
+};
 const props = defineProps(["visible", "details", "knowledgeType", "sourceInfo", "canEditKB", "canDownloadKB", "parse_status", "kbId"]);
 const emit = defineEmits(["closeDoc", "getDoc", "questionDeleted", "summaryStateChange"]);
 
@@ -850,6 +861,7 @@ const renderMermaidDiagrams = async () => {
     const mermaidElements = getMarkdownRenderRoot()?.querySelectorAll('.mermaid');
     console.log('[Mermaid] Found mermaid elements:', mermaidElements?.length);
     if (mermaidElements && mermaidElements.length > 0) {
+      const mermaid = await loadMermaid();
       await mermaid.run({
         nodes: mermaidElements
       });

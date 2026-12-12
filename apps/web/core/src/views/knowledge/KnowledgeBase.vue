@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import KnowledgeGraphBrowser from '@nexus-web/core/components/knowledge/KnowledgeGraphBrowser.vue'
 import { useAssistantDataChange } from '@nexus-web/core/utils/assistantDataChange';
-import { ref, onMounted, onUnmounted, watch, reactive, computed, nextTick } from "vue";
+import { ref, onMounted, onUnmounted, watch, reactive, computed, nextTick, defineAsyncComponent } from "vue";
 import { MessagePlugin } from "tdesign-vue-next";
 import DocContent from "@nexus-web/core/components/doc-content.vue";
 import useKnowledgeBase from '@nexus-web/core/hooks/useKnowledgeBase';
@@ -45,12 +44,13 @@ import {
 import { isBatchDownloadableKnowledge } from './knowledgeDownloadFileName';
 import { waitForKnowledgeDeletion } from '@nexus-web/core/utils/knowledgeDeletion';
 import { knowledgeSpansPayloadHasTrace } from '@nexus-web/core/utils/knowledgeTrace';
-import FAQEntryManager from './components/FAQEntryManager.vue';
+const KnowledgeGraphBrowser = defineAsyncComponent(() => import('@nexus-web/core/components/knowledge/KnowledgeGraphBrowser.vue'))
+const FAQEntryManager = defineAsyncComponent(() => import('./components/FAQEntryManager.vue'))
 import DocumentListView from '@nexus-web/core/components/knowledge/documents/DocumentListView.vue';
 import KnowledgeTagPopover from './components/KnowledgeTagPopover.vue';
 import DocumentCardView from '@nexus-web/core/components/knowledge/documents/DocumentCardView.vue';
-import KnowledgeProcessingTimeline from '@nexus-web/core/components/knowledge-processing-timeline.vue';
-import DocumentBatchBar from './components/DocumentBatchBar.vue';
+const KnowledgeProcessingTimeline = defineAsyncComponent(() => import('@nexus-web/core/components/knowledge-processing-timeline.vue'))
+const DocumentBatchBar = defineAsyncComponent(() => import('./components/DocumentBatchBar.vue'))
 import { useDocumentViewMode } from '@nexus-web/core/components/knowledge/documents/useDocumentViewMode';
 import KbDocumentToolbar from '@nexus-web/core/components/knowledge/documents/KbDocumentToolbar.vue';
 import KbUploadSourceDropdown from '@nexus-web/core/components/knowledge/documents/KbUploadSourceDropdown.vue';
@@ -60,8 +60,8 @@ import BatchTagDialog from './components/BatchTagDialog.vue';
 import type { KnowledgeProcessOverrides } from '@nexus-web/core/types/knowledgeProcess';
 import { useUploadConfirmStore, type UploadConfirmResult } from '@nexus-web/core/stores/uploadConfirm';
 import { useUploadTasksStore } from '@nexus-web/core/stores/uploadTasks';
-import WikiBrowser from './wiki/WikiBrowser.vue';
-import ImageGallery from './gallery/ImageGallery.vue';
+const WikiBrowser = defineAsyncComponent(() => import('./wiki/WikiBrowser.vue'))
+const ImageGallery = defineAsyncComponent(() => import('./gallery/ImageGallery.vue'))
 import { getWikiStats } from '@nexus-web/core/api/wiki/index';
 import {
   isKnowledgeParseInFlight,
@@ -111,9 +111,6 @@ const isWiki = computed(() => !!kbInfo.value?.indexing_strategy?.wiki_enabled);
 const hasEntityGraph = computed(() => Boolean(kbInfo.value?.indexing_strategy?.graph_enabled));
 const validTabs = ['documents', 'wiki', 'graph', 'entity-graph', 'gallery'] as const
 type KbTab = typeof validTabs[number]
-const initTab = validTabs.includes(route.query.tab as any) ? (route.query.tab as KbTab) : 'documents'
-const activeKbTab = ref<KbTab>(initTab);
-
 // Wiki 状态用于面包屑上的索引中指示。父组件自行拉取，避免依赖 WikiBrowser 挂载状态
 // （用户切到"文档" tab 时 WikiBrowser 会卸载，这里仍需持续反映后台索引进度）。
 const wikiStatus = ref<{ pendingTasks: number; isActive: boolean; pendingIssues: number }>({
@@ -147,17 +144,21 @@ const kbViewTabs = computed(() => {
   return tabs
 })
 const shownKbTab = computed<KbTab>(() =>
-  kbViewTabs.value.some((tab) => tab.key === activeKbTab.value) ? activeKbTab.value : 'documents',
+  kbViewTabs.value.find((tab) => tab.key === route.query.tab)?.key ?? 'documents',
 )
 const onWikiStatusChange = (payload: { pendingTasks: number; isActive: boolean; pendingIssues: number }) => {
   wikiStatus.value = payload
 }
-const onViewWikiInGraph = async (slug: string) => {
-  // Write tab+slug first so the activeKbTab watcher's later replace
-  // (which spreads route.query) preserves slug instead of clobbering it.
-  await router.replace({ query: { ...route.query, tab: 'graph', slug } })
-  activeKbTab.value = 'graph'
+// 页签和 Wiki 图谱的定位目标随同一次导航更新。
+const selectKbTab = (tab: KbTab, slug?: string) => {
+  const query = { ...route.query }
+  if (tab === 'documents') delete query.tab
+  else query.tab = tab
+  if (slug) query.slug = slug
+  else if (route.query.tab !== tab) delete query.slug
+  return router.replace({ query })
 }
+const onViewWikiInGraph = (slug: string) => selectKbTab('graph', slug)
 
 let wikiStatusTimer: ReturnType<typeof setInterval> | null = null
 let wikiStatusProbeTimers: Array<ReturnType<typeof setTimeout>> = []
@@ -171,10 +172,14 @@ const clearWikiStatusProbes = () => {
   wikiStatusProbeTimers.forEach(t => clearTimeout(t))
   wikiStatusProbeTimers = []
 }
+let wikiStatusGeneration = 0
 const fetchWikiStatusOnce = async () => {
-  if (!kbId.value || !isWiki.value) return
+  const targetKbId = kbId.value
+  const generation = wikiStatusGeneration
+  if (!targetKbId || !isWiki.value) return
   try {
-    const res: any = await getWikiStats(kbId.value)
+    const res: any = await getWikiStats(targetKbId)
+    if (generation !== wikiStatusGeneration || targetKbId !== kbId.value || !isWiki.value) return
     const data = res?.data || res
     if (!data) return
     wikiStatus.value = {
@@ -206,6 +211,7 @@ const scheduleWikiStatusProbes = () => {
   })
 }
 watch([kbId, isWiki], ([newKbId, newIsWiki]) => {
+  wikiStatusGeneration++
   stopWikiStatusPolling()
   clearWikiStatusProbes()
   wikiStatus.value = { pendingTasks: 0, isActive: false, pendingIssues: 0 }
@@ -214,6 +220,7 @@ watch([kbId, isWiki], ([newKbId, newIsWiki]) => {
   }
 }, { immediate: true })
 onUnmounted(() => {
+  wikiStatusGeneration++
   stopWikiStatusPolling()
   clearWikiStatusProbes()
 })
@@ -1147,17 +1154,6 @@ const loadKnowledgeList = async () => {
 };
 
 // 监听路由参数变化，重新获取知识库内容
-// Sync activeKbTab to URL query so it survives page refresh
-watch(activeKbTab, (tab) => {
-  const query = { ...route.query }
-  if (tab === 'documents') {
-    delete query.tab
-  } else {
-    query.tab = tab
-  }
-  router.replace({ query })
-})
-
 watch(() => kbId.value, (newKbId, oldKbId) => {
   if (!newKbId) {
     kbInfo.value = null;
@@ -1169,6 +1165,7 @@ watch(() => kbId.value, (newKbId, oldKbId) => {
 
   if (newKbId !== oldKbId) {
     clearTraceAvailabilityCache();
+    kbInfo.value = null;
     cardList.value = [];
     total.value = 0;
     docListLoading.value = true;
@@ -2378,7 +2375,7 @@ watch(cardList, () => {
                 <t-tooltip v-for="tab in kbViewTabs" :key="tab.key" :content="tab.tip" placement="bottom">
                   <button type="button" role="tab" class="kb-view-tab"
                     :class="{ active: shownKbTab === tab.key, indexing: tab.indexing }"
-                    :aria-selected="shownKbTab === tab.key" @click="activeKbTab = tab.key">
+                    :aria-selected="shownKbTab === tab.key" @click="selectKbTab(tab.key)">
                     <t-loading v-if="tab.indexing" size="small" class="kb-view-tab__indicator" />
                     <t-icon v-else :name="tab.icon" size="16px" />
                     <span>{{ tab.label }}</span>
@@ -2407,13 +2404,13 @@ watch(cardList, () => {
 
       <!-- Wiki Browser / Graph (shown when wiki or graph tab is active) -->
       <div v-if="isWiki && (shownKbTab === 'wiki' || shownKbTab === 'graph')" class="wiki-main-area">
-        <WikiBrowser v-if="kbId" :knowledge-base-id="kbId" :view="shownKbTab === 'graph' ? 'graph' : 'browser'"
+        <WikiBrowser v-if="kbId" :key="kbId" :knowledge-base-id="kbId" :view="shownKbTab === 'graph' ? 'graph' : 'browser'"
           :can-edit="canEdit" @open-source-doc="openSourceDoc" @status-change="onWikiStatusChange"
           @view-graph="onViewWikiInGraph" />
       </div>
 
       <!-- Image Gallery -->
-      <ImageGallery v-if="shownKbTab === 'gallery' && kbId" :knowledge-base-id="kbId" @open-source-doc="openSourceDoc" />
+      <ImageGallery v-if="shownKbTab === 'gallery' && kbId" :key="kbId" :knowledge-base-id="kbId" @open-source-doc="openSourceDoc" />
 
       <template v-if="shownKbTab === 'documents'">
         <KbDocumentLayout>

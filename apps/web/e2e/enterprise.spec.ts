@@ -1091,22 +1091,40 @@ test('空间运行配置只提交六项默认值', async ({ page, api }) => {
 test('知识图谱与文档并列，打开节点关系后可切回上传', async ({ page, api }) => {
   await api.signIn()
   const root = '/api/v1/tenants/a/admin/knowledge/bases'
-  const graph = '/api/v1/tenants/a/knowledge/bases/kb/graph'
+  const base = '/api/v1/tenants/a/knowledge/bases/kb'
+  const graph = base + '/graph'
+  const wiki = base + '/wiki'
   const build = {
     id: 'build', state: 'ready', mode: 'microsoft_graphrag', stage: 'done', progress: {},
     entity_count: 2, relation_count: 1, community_count: 0, error: null,
   }
+  const bases = [
+    { id: 'kb', name: '图谱测试' },
+    { id: 'kb2', name: '第二个知识库' },
+  ].map(item => ({
+    ...item, tenant_id: 'a', ownership: 'enterprise', shared: false, description: '',
+    type: 'document', visibility: 'tenant', knowledge_count: 0, can_manage: true, can_edit: true,
+    indexing_strategy: { graph: true, wiki: true },
+  }))
+  const sharedRoot = '/api/v1/tenants/a/knowledge/bases'
   api.handle(request => {
     const path = new URL(request.url()).pathname
-    if (path === root) {
-      return { body: { items: [{
-        id: 'kb', tenant_id: 'a', ownership: 'enterprise', shared: false, name: '图谱测试',
-        description: '', type: 'document', visibility: 'tenant', knowledge_count: 0, can_manage: true,
-        indexing_strategy: { graph: true },
-      }] } }
+    if (path === root || path === sharedRoot) return { body: { items: bases } }
+    if (path === '/api/v1/tenants/a/knowledge/shared-bases') return { body: { items: [] } }
+    if (path === '/api/v1/tenants/a/knowledge/parser-engines') return { body: { data: [] } }
+    for (const item of bases) {
+      if (path === sharedRoot + '/' + item.id) return { body: item }
+      if ([root, sharedRoot].some(base => path === base + '/' + item.id + '/folders')) {
+        return { body: { root_document_count: 0, total_document_count: 0, folders: [] } }
+      }
+      if ([root, sharedRoot].some(base => path === base + '/' + item.id + '/documents')) {
+        return { body: { items: [], total: 0 } }
+      }
     }
-    if (path === root + '/kb/folders') return { body: { root_document_count: 0, total_document_count: 0, folders: [] } }
-    if (path === root + '/kb/documents') return { body: { items: [], total: 0 } }
+    if (path.endsWith('/tags')) return { body: { items: [] } }
+    if (path.endsWith('/wiki/stats')) return { body: { pending_tasks: 0, is_active: false, pending_issues: 0 } }
+    if (path === wiki + '/graph') return { body: { nodes: [], edges: [] } }
+    if (path.startsWith(wiki + '/')) return { body: { pages: [], folders: [], groups: [], total: 0 } }
     if (path === graph) return { body: { enabled: true, ready: build, latest: null } }
     if (path === graph + '/overview') return { body: {
       nodes: [
@@ -1135,4 +1153,22 @@ test('知识图谱与文档并列，打开节点关系后可切回上传', async
   await page.getByRole('tab', { name: '文档' }).click()
   await expect(input).toHaveCount(1)
   await expect(canvas).toHaveCount(0)
+
+  const wikiTab = page.getByRole('tab', { name: 'Wiki', exact: true })
+  const wikiGraphTab = page.getByRole('tab', { name: '图谱', exact: true })
+  const documentsTab = page.getByRole('tab', { name: '文档', exact: true })
+  await wikiTab.click()
+  await expect(wikiTab).toHaveAttribute('aria-selected', 'true')
+  await wikiGraphTab.click()
+  await expect(page.locator('.wiki-graph-canvas')).toBeVisible()
+  await expect(page).toHaveURL(/tab=graph$/)
+  await wikiTab.click()
+  await expect(page.locator('.wiki-graph-canvas')).toHaveCount(0)
+  await page.getByRole('button', { name: '图谱测试', exact: true }).click()
+  await page.getByRole('button', { name: '第二个知识库', exact: true }).click()
+  await expect(page).toHaveURL(/knowledge\/kb2\/content$/)
+  await expect(documentsTab).toHaveAttribute('aria-selected', 'true')
+  await page.goBack()
+  await expect(page).toHaveURL(/knowledge\/kb\/content\?tab=wiki$/)
+  await expect(wikiTab).toHaveAttribute('aria-selected', 'true')
 })
