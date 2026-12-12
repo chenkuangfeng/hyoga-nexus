@@ -48,7 +48,7 @@ logger = logging.getLogger(__name__)
 
 MAX_CHUNKS = 2000
 MAX_REPORTS = 50
-DEBOUNCE = timedelta(seconds=30)
+DEBOUNCE = timedelta(minutes=5)
 LEASE = timedelta(minutes=10)
 HEARTBEAT_SECONDS = 60
 MAX_ATTEMPTS = 3

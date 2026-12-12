@@ -205,6 +205,33 @@ def test_graph_build_waits_until_the_upload_batch_is_indexed(graph_env):
     with factory() as db:
         builds = db.scalars(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id)).all()
         assert len(builds) == 1 and builds[0].state == 'pending'
+        assert builds[0].available_at > utc_now().replace(tzinfo=None) + timedelta(minutes=4)
+
+
+def test_manual_rebuild_advances_the_pending_build_without_scheduling_another(graph_env):
+    from nexus_platform.knowledge.graph import views
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    for name, text in TEXTS.items():
+        upload(factory, tenant_id, owner, kb_id, name, text.encode())
+    drain(factory)
+
+    with factory() as db:
+        pending = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id))
+        pending_id = pending.id
+        assert pending.state == 'pending'
+    with factory() as db, db.begin():
+        result = views.request_rebuild(db, db.get(KnowledgeBaseRecord, kb_id), owner)
+        assert result['id'] == str(pending_id)
+    with factory() as db:
+        builds = db.scalars(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id)).all()
+        assert len(builds) == 1
+        assert builds[0].available_at <= utc_now().replace(tzinfo=None)
+
+    assert asyncio.run(build.run_due(factory, 5)) == 1
+    with factory() as db:
+        builds = db.scalars(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id)).all()
+        assert len(builds) == 1 and builds[0].state == 'ready'
 
 
 def test_graph_status_reports_documents_not_covered_by_the_visible_snapshot(graph_env):

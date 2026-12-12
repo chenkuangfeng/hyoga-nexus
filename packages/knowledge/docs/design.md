@@ -70,7 +70,7 @@ PostgreSQL、Qdrant、Elasticsearch、Milvus 引擎代码未经真实环境验�
 `nexus_platform.knowledge.graph.microsoft` 使用微软 GraphRAG 3.3 的标准索引流程和 Local Search 上下文构建器。平台按文档版本组装解析文本，由 GraphRAG 重新切分，以原生 Parquet 和 LanceDB 保存每个租户、库、构建的快照。对话和 Embedding 调用经 Nexus 的已授权模型客户端；worker 的 GraphRAG 对话入口额外使用 `RetryModel`，在未产生输出时按 Native 限流策略退避重试，重试耗尽后才将稳定原因交给构建任务。发布就绪版本后，查询由用户侧授权 Embedding 召回，智能体统一生成答案。最近读取的构建表保留在有界进程缓存中。
 
 上传完成后不在每个文件结束时单独触发图谱构建。索引作业按库汇总，只有该库没有待处理或运行中的索引作业，且没有
-`pending`、`parsed`、`embedded` 文档版本时，才调度一次 GraphRAG；同一库最多保留一个 `pending` 构建并沿用 30 秒
+`pending`、`parsed`、`embedded` 文档版本时，才调度一次 GraphRAG；同一库最多保留一个 `pending` 构建并沿用 5 分钟
 防抖。多文件并行上传因此只在最后一批解析完成后进入图谱队列。
 
 构建任务以 `available_at` 作为租约，运行期间每 60 秒续租 10 分钟。进程异常退出后，租约过期的 `running` 构建由
