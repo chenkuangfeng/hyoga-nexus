@@ -21,7 +21,7 @@ const groups: AdminNavigationGroup[] = [
     { path: '/parsers', label: 'settings.parserEngine', icon: 'file-search', roles: ['owner', 'admin'] },
     { path: '/storage', label: 'settings.storageEngine', icon: 'cloud', permission: 'enterprise_kbs:manage' },
     { path: '/sandbox', label: 'enterpriseNav.sandbox', icon: 'code', roles: ['owner', 'admin'] },
-    { path: '/graph-stores', label: 'consoleLayout.graph', icon: 'chart-bubble', permission: 'enterprise_kbs:manage' },
+    { path: '/graph-stores', label: 'adminGraph.title', icon: 'chart-bubble', permission: 'enterprise_kbs:manage' },
   ] },
   { key: 'permissions', label: 'consoleLayout.permissions', items: [
     { path: '/organization', label: 'enterpriseLayout.enterpriseOrganization', icon: 'view-organization', permission: 'org:manage' },

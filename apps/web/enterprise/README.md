@@ -175,9 +175,9 @@
 
 页面为 `src/views/storage/VectorStoresPage.vue`，类型化客户端为 `core/src/api/enterprise-vector-stores.ts`。服务端最终校验角色、目标地址、配置可用性、重复配置和连接探测；更新接口只接受名称。
 
-## 企业图存储
+## 图谱引擎
 
-`/graph-stores` 按 `enterprise_kbs:manage` 展示内置图存储和当前企业已登记项；现有可配置引擎 Neo4j 标为未验证，计划引擎不可操作。支持 Neo4j 登记、保存前连接测试、已保存连接测试及确认删除。密码只在当前表单内存中保存，列表不回显；服务端继续执行公网上游地址检查，知识库正在使用的图存储不能删除。
+`/graph-stores` 按 `enterprise_kbs:manage` 展示内置图存储和当前企业已登记项；添加抽屉沿用文件存储页的 TDesign 表单，外部引擎选择默认 Neo4j。Microsoft GraphRAG 直接使用本地索引产物和 LanceDB。支持 Neo4j 登记、保存前连接测试、已保存连接测试及确认删除。密码只在当前表单内存中保存，列表不回显；服务端继续执行公网上游地址检查，知识库正在使用的图存储不能删除。
 
 页面为 `src/views/storage/GraphStoresPage.vue`，运行时响应校验客户端为 `core/src/api/enterprise-graph-stores.ts`。服务端当前无编辑接口，因此本页不提供编辑操作。
 

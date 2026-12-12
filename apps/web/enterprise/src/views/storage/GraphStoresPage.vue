@@ -12,7 +12,9 @@ const { t } = useI18n(), auth = useAuthStore(), context = useEnterpriseContext()
 const tenant = computed(() => String(auth.effectiveTenantId || '')), canManage = computed(() => context.can('enterprise_kbs:manage'))
 const rows = ref<EnterpriseGraphStore[]>([]), engines = ref<GraphStoreEngine[]>([]), ready = ref(false), loading = ref(false), busy = ref(false), testing = ref(false), error = ref('')
 const editor = ref(false), name = ref(''), url = ref(''), username = ref('neo4j'), password = ref(''), database = ref('neo4j')
-const available = computed(() => engines.value.filter(row => row.status === 'available' && !row.builtin)), planned = computed(() => engines.value.filter(row => row.status === 'planned'))
+const engine = ref('neo4j')
+const available = computed(() => engines.value.filter(row => row.engine === 'neo4j' && row.status === 'available' && !row.builtin))
+const engineOptions = computed(() => available.value.map(row => ({ label: row.name, value: row.engine })))
 let epoch = 0, confirmation: ReturnType<typeof DialogPlugin.confirm> | undefined
 function clearDraft() { editor.value = false; name.value = ''; url.value = ''; username.value = 'neo4j'; password.value = ''; database.value = 'neo4j' }
 function invalidate() { epoch++; confirmation?.hide(); confirmation = undefined; rows.value = []; engines.value = []; ready.value = false; loading.value = false; busy.value = false; testing.value = false; clearDraft(); error.value = '' }
@@ -27,9 +29,9 @@ async function load() {
 watch(() => `${tenant.value}:${auth.user?.id || ''}:${context.revision}:${canManage.value}`, () => { invalidate(); void load() }, { immediate: true })
 onBeforeUnmount(invalidate)
 function openCreate() { if (!ready.value || busy.value || !canManage.value || !available.value.length) return
-  name.value = ''; url.value = ''; username.value = 'neo4j'; password.value = ''; database.value = 'neo4j'; error.value = ''; editor.value = true }
-function payload() { return { name: name.value.trim(), engine: available.value[0]?.engine || 'neo4j', connection_config: { url: url.value.trim(), username: username.value.trim(), password: password.value, database: database.value.trim() || 'neo4j' } } }
-function valid() { return !!name.value.trim() && !!url.value.trim() && !!username.value.trim() && !!password.value }
+  name.value = ''; engine.value = available.value[0].engine; url.value = ''; username.value = 'neo4j'; password.value = ''; database.value = 'neo4j'; error.value = ''; editor.value = true }
+function payload() { return { name: name.value.trim(), engine: engine.value, connection_config: { url: url.value.trim(), username: username.value.trim(), password: password.value, database: database.value.trim() || 'neo4j' } } }
+function valid() { return available.value.some(row => row.engine === engine.value) && !!name.value.trim() && !!url.value.trim() && !!username.value.trim() && !!password.value }
 async function save() {
   if (!canManage.value || !ready.value || busy.value || testing.value || !valid()) return
   const current = epoch, scope = tenant.value; busy.value = true; error.value = ''
@@ -82,12 +84,40 @@ function remove(row: EnterpriseGraphStore) {
           <span class="graph-add-icon" aria-hidden="true"><t-icon name="add" /></span>{{ t('adminGraph.add') }}
         </button>
       </div><t-empty v-if="ready && !rows.length && !available.length" :description="t('adminGraph.empty')" /></t-loading>
-      <section v-if="available.length" class="supported"><h3>{{ t('adminGraph.supported') }}</h3><p v-for="item in available" :key="item.engine">{{ item.name }}<t-tag theme="warning" variant="light">{{ t('adminGraph.unverified') }}</t-tag></p></section>
-      <section v-if="planned.length" class="planned"><h3>{{ t('adminGraph.planned') }}</h3><p>{{ planned.map(item => item.name).join('、') }}</p></section>
-      <SettingDrawer :visible="editor" :title="t('adminGraph.register')" hide-footer @update:visible="(value: boolean) => { if (!value && !busy && !testing) clearDraft() }"><div class="editor"><header class="section-header"><div><h3>{{ t('adminGraph.register') }}</h3><p>{{ t('adminGraph.formHint') }}</p></div><t-button variant="text" :disabled="busy || testing" @click="clearDraft">{{ t('common.close') }}</t-button></header>
-        <div class="fields"><label>{{ t('adminGraph.name') }}<t-input v-model="name" :maxlength="160" :disabled="busy || testing" /></label><label>{{ t('adminGraph.url') }}<t-input v-model="url" placeholder="neo4j+s://host:7687" :disabled="busy || testing" /></label><label>{{ t('adminGraph.username') }}<t-input v-model="username" :disabled="busy || testing" /></label><label>{{ t('adminGraph.password') }}<t-input v-model="password" type="password" :disabled="busy || testing" /></label><label>{{ t('adminGraph.database') }}<t-input v-model="database" :disabled="busy || testing" /></label></div>
-        <div class="actions editor-actions"><t-button variant="outline" :loading="testing" :disabled="busy || testing || !valid()" @click="testDraft">{{ t('adminGraph.testDraft') }}</t-button><span class="spacer" /><t-button variant="outline" :disabled="busy || testing" @click="clearDraft">{{ t('common.cancel') }}</t-button><t-button theme="primary" :loading="busy" :disabled="busy || testing || !valid()" @click="save">{{ t('adminGraph.save') }}</t-button></div>
-      </div></SettingDrawer>
+      <SettingDrawer
+        :visible="editor"
+        :title="t('adminGraph.register')"
+        :confirm-loading="busy"
+        :confirm-disabled="busy || testing || !valid()"
+        :cancel-disabled="busy || testing"
+        @update:visible="(value: boolean) => { if (!value && !busy && !testing) clearDraft() }"
+        @confirm="save"
+        @cancel="clearDraft"
+      >
+        <template #footer-left>
+          <t-button variant="outline" :loading="testing" :disabled="busy || testing || !valid()" @click="testDraft">
+            {{ t('adminGraph.testDraft') }}
+          </t-button>
+        </template>
+        <t-alert v-if="error" theme="error" :message="error" />
+        <section class="setting-drawer__section">
+          <h4 class="setting-drawer__section-title">{{ t('adminVector.basicSection') }}</h4>
+          <div class="fields">
+            <label>{{ t('adminGraph.name') }}<t-input v-model="name" :maxlength="160" :disabled="busy || testing" /></label>
+            <label>{{ t('adminGraph.engine') }}<t-select v-model="engine" :options="engineOptions" :disabled="busy || testing" /></label>
+          </div>
+        </section>
+        <section class="setting-drawer__section">
+          <h4 class="setting-drawer__section-title">{{ t('adminVector.connection') }}</h4>
+          <div class="fields">
+            <label>{{ t('adminGraph.url') }}<t-input v-model="url" placeholder="http://host:7474" :disabled="busy || testing" /></label>
+            <label>{{ t('adminGraph.username') }}<t-input v-model="username" :disabled="busy || testing" /></label>
+            <label>{{ t('adminGraph.password') }}<t-input v-model="password" type="password" :disabled="busy || testing" /></label>
+            <label>{{ t('adminGraph.database') }}<t-input v-model="database" :disabled="busy || testing" /></label>
+          </div>
+          <p class="connection-hint">{{ t('adminGraph.formHint') }}</p>
+        </section>
+      </SettingDrawer>
     </template>
   </section>
 </template>
@@ -103,17 +133,7 @@ function remove(row: EnterpriseGraphStore) {
 .graph-provider-card p { padding: 0 16px; color: var(--td-text-color-secondary); }
 .graph-page { min-width: 0; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.table-shell { max-width: 100%; overflow-x: auto; margin-top: 20px; }
-table { width: 100%; min-width: 600px; border-collapse: collapse; text-align: left; }
-th, td { padding: 12px; border-bottom: 1px solid var(--td-component-stroke); }
-th { background: var(--td-bg-color-secondarycontainer); font-weight: 500; }
-.supported, .planned, .editor { margin-top: 24px; padding: 20px; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-lg); background: var(--td-bg-color-container); }
-.supported p { display: flex; align-items: center; gap: 12px; }
-.planned p, .editor p { color: var(--td-text-color-secondary); }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px; }
 .fields label { display: grid; gap: 8px; min-width: 0; }
-.fields :deep(.t-input) { width: 100%; }
-.editor-actions { margin-top: 24px; }
-.spacer { flex: 1; }
-@media (max-width: 600px) { .editor, .planned, .supported { padding: 16px; } }
+.connection-hint { color: var(--td-text-color-secondary); }
 </style>
