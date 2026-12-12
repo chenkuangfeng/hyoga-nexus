@@ -287,28 +287,49 @@ test('query-only browsing changes do not reload the knowledge base or its docume
   assert.equal(f.hook.getKnowled.mock.callCount(), 0)
 })
 
-test('Wiki and GraphRAG use separate top-level entries and keep legacy links working', async t => {
-  const f = await setup(t, { kbInfo: { indexing_strategy: { wiki_enabled: true, graph_enabled: true } } })
+test('Wiki uses top-level Wiki and graph tabs, and opens the page graph directly', async t => {
+  const f = await setup(t, { kbInfo: { indexing_strategy: { wiki_enabled: true, graph_enabled: false } } })
   assert.deepEqual(JSON.parse(JSON.stringify(f.vm.kbViewTabs)).map((tab: { key: string }) => tab.key),
     ['documents', 'wiki', 'graph', 'gallery'])
 
-  f.route.query.tab = 'entity-graph'
+  f.route.query.tab = 'graph'
   await flush()
   assert.equal(f.vm.shownKbTab, 'graph')
+  assert.equal(f.vm.wikiDisplayView, 'graph')
+  assert.equal(f.fetchKnowledgeBaseById.mock.callCount(), 0)
+})
+
+test('old Wiki in-page graph links redirect to the Wiki-only top-level graph tab', async t => {
+  const f = await setup(t, { kbInfo: { indexing_strategy: { wiki_enabled: true, graph_enabled: false } } })
+  f.route.query.tab = 'wiki'
+  f.route.query.wiki_view = 'graph'
+  await flush()
+  assert.deepEqual(JSON.parse(JSON.stringify(f.router.replace.mock.calls.at(-1)?.arguments[0].query)),
+    { tab: 'graph' })
+})
+
+test('GraphRAG uses top-level entity and graph tabs and maps legacy entity-graph links', async t => {
+  const f = await setup(t, { kbInfo: { indexing_strategy: { wiki_enabled: false, graph_enabled: true } } })
+  assert.deepEqual(JSON.parse(JSON.stringify(f.vm.kbViewTabs)).map((tab: { key: string }) => tab.key),
+    ['documents', 'entities', 'graph', 'gallery'])
+
+  f.route.query.tab = 'entity-graph'
+  await flush()
+  assert.equal(f.vm.shownKbTab, 'entities')
+  assert.deepEqual(JSON.parse(JSON.stringify(f.router.replace.mock.calls.at(-1)?.arguments[0].query)),
+    { tab: 'entities' })
+})
+
+test('a library with Wiki and graph keeps all three content entries', async t => {
+  const f = await setup(t, { kbInfo: { indexing_strategy: { wiki_enabled: true, graph_enabled: true } } })
+  assert.deepEqual(JSON.parse(JSON.stringify(f.vm.kbViewTabs)).map((tab: { key: string }) => tab.key),
+    ['documents', 'wiki', 'entities', 'graph', 'gallery'])
 
   f.route.query.tab = 'wiki'
   f.route.query.wiki_view = 'graph'
   await flush()
   assert.equal(f.vm.shownKbTab, 'wiki')
   assert.equal(f.vm.wikiSubview, 'graph')
+  assert.equal(f.vm.showWikiViewSwitch, true)
   assert.equal(f.fetchKnowledgeBaseById.mock.callCount(), 0)
-})
-
-test('a Wiki-only legacy graph link opens the Wiki page graph', async t => {
-  const f = await setup(t, { kbInfo: { indexing_strategy: { wiki_enabled: true, graph_enabled: false } } })
-  f.route.query.tab = 'graph'
-  await flush()
-  assert.equal(f.vm.shownKbTab, 'wiki')
-  assert.deepEqual(JSON.parse(JSON.stringify(f.router.replace.mock.calls.at(-1)?.arguments[0].query)),
-    { tab: 'wiki', wiki_view: 'graph' })
 })

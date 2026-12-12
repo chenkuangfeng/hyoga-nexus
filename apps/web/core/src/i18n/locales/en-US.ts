@@ -4603,6 +4603,7 @@ export default {
       },
       tabGraph: 'Graph',
       tabGraphTip: 'Explore links between Wiki pages',
+      tabEntities: 'Entities',
       pageView: 'Pages',
       pageGraphView: 'Page graph',
       searchPlaceholder: 'Search wiki pages...',

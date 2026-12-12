@@ -5222,6 +5222,7 @@ export default {
       },
       tabGraph: 'Граф',
       tabGraphTip: 'Связи между страницами Wiki',
+      tabEntities: 'Сущности',
       pageView: 'Страницы',
       pageGraphView: 'Граф страниц',
       searchPlaceholder: 'Поиск Wiki-страниц...',

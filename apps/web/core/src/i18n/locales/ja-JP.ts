@@ -4528,6 +4528,7 @@ export default {
       },
       tabGraph: 'グラフ',
       tabGraphTip: 'Wiki ページ間のリンクを表示',
+      tabEntities: 'エンティティ',
       pageView: 'ページ',
       pageGraphView: 'ページ関係グラフ',
       searchPlaceholder: 'Wikiページを検索...',

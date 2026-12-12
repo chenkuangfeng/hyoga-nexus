@@ -5224,6 +5224,7 @@ export default {
       },
       tabGraph: '圖譜',
       tabGraphTip: '查看 Wiki 頁面之間的連結與引用關係',
+      tabEntities: '實體',
       pageView: '頁面',
       pageGraphView: '頁面關係圖',
       searchPlaceholder: '搜尋 Wiki 頁面...',

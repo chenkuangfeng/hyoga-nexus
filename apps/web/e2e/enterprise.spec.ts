@@ -1088,24 +1088,23 @@ test('空间运行配置只提交六项默认值', async ({ page, api }) => {
   await expectResponsive(page)
 })
 
-test('知识库以单一 Wiki 和图谱入口展示数据与执行状态', async ({ page, api }) => {
+test('Wiki 与 GraphRAG 分别使用 Wiki/图谱和实体/图谱双页签', async ({ page, api }) => {
   await api.signIn()
   const root = '/api/v1/tenants/a/admin/knowledge/bases'
   const base = '/api/v1/tenants/a/knowledge/bases/kb'
   const graph = base + '/graph'
-  const wiki = base + '/wiki'
   const build = {
     id: 'build', state: 'ready', mode: 'microsoft_graphrag', stage: 'done', progress: {},
     entity_count: 2, relation_count: 1, community_count: 1, error: null, attempts: 1,
     created_at: '2026-12-12T10:00:00Z', updated_at: '2026-12-12T10:05:00Z',
   }
   const bases = [
-    { id: 'kb', name: '图谱测试' },
-    { id: 'kb2', name: '第二个知识库' },
+    { id: 'kb', name: '图谱测试', strategy: { graph: true, wiki: false } },
+    { id: 'kb2', name: 'Wiki 测试', strategy: { graph: false, wiki: true } },
   ].map(item => ({
     ...item, tenant_id: 'a', ownership: 'enterprise', shared: false, description: '',
     type: 'document', visibility: 'tenant', knowledge_count: 0, can_manage: true, can_edit: true,
-    indexing_strategy: { graph: true, wiki: true },
+    indexing_strategy: item.strategy,
   }))
   const sharedRoot = '/api/v1/tenants/a/knowledge/bases'
   api.handle(request => {
@@ -1132,10 +1131,10 @@ test('知识库以单一 Wiki 和图谱入口展示数据与执行状态', async
       state: 'done', attempts: 1, last_error: null, available_at: '2026-12-12T10:00:00Z',
       created_at: '2026-12-12T10:00:00Z', updated_at: '2026-12-12T10:01:00Z',
     }] } }
-    if (path === wiki + '/graph') return { body: { nodes: [], edges: [] } }
-    if (path.startsWith(wiki + '/')) return { body: { pages: [], folders: [], groups: [], total: 0 } }
+    if (path.endsWith('/wiki/graph')) return { body: { nodes: [], edges: [] } }
+    if (path.includes('/wiki/')) return { body: { pages: [], folders: [], groups: [], total: 0 } }
     if (path === graph) return { body: {
-      enabled: true, ready: build, latest: null, history: [build], unindexed_documents: 0,
+      enabled: true, ready: build, latest: null, history: [build], unindexed_documents: 2,
       config: { mode: 'microsoft_graphrag', store: 'builtin', model_id: null, entity_types: [], relation_types: [], instructions: '' },
     } }
     if (path === graph + '/overview') return { body: {
@@ -1165,10 +1164,10 @@ test('知识库以单一 Wiki 和图谱入口展示数据与执行状态', async
   await page.goto('knowledge/kb/content')
   const input = page.locator('.doc-filter-actions input[type="file"]:not([webkitdirectory])')
   await expect(input).toHaveCount(1)
-  const graphTab = page.getByRole('tab', { name: '图谱', exact: true })
-  await graphTab.click()
+  await page.getByRole('tab', { name: '实体', exact: true }).click()
   await expect(input).toHaveCount(0)
   await expect(page.locator('.kb-view-tab.indexing')).toHaveCount(0)
+  await expect(page.getByText(/尚未进入图谱/)).toHaveCount(0)
   const graphTabs = page.locator('.graph-tabs')
   await expect(graphTabs.getByRole('tab')).toHaveText(['实体', '关系', '分段', '社区', '构建状态'])
   const canvas = page.getByRole('group', { name: /实体关系图/ })
@@ -1184,10 +1183,14 @@ test('知识库以单一 Wiki 和图谱入口展示数据与执行状态', async
   await graphTabs.getByRole('tab', { name: '构建状态' }).click()
   await expect(page.getByText('最近构建')).toBeVisible()
   await expect(page.getByText('Microsoft GraphRAG')).toBeVisible()
+  await page.getByRole('tab', { name: '图谱', exact: true }).click()
+  await expect(page.locator('.graph-visualization .entity-graph')).toBeVisible()
+  await expect(page.getByText(/关系图仅展示部分/)).toHaveCount(0)
   await page.getByRole('tab', { name: '文档' }).click()
   await expect(input).toHaveCount(1)
   await expect(canvas).toHaveCount(0)
 
+  await page.goto('knowledge/kb2/content')
   const wikiTab = page.getByRole('tab', { name: 'Wiki', exact: true })
   await wikiTab.click()
   await expect(wikiTab).toHaveAttribute('aria-selected', 'true')
@@ -1196,10 +1199,10 @@ test('知识库以单一 Wiki 和图谱入口展示数据与执行状态', async
   await expect(page.getByText('Wiki 状态与任务')).toBeVisible()
   await expect(page.getByText('星河.md')).toBeVisible()
   await page.keyboard.press('Escape')
-  await page.getByRole('tab', { name: '页面关系图' }).click()
+  await page.getByRole('tab', { name: '图谱', exact: true }).click()
   await expect(page.locator('.wiki-graph-canvas')).toBeVisible()
-  await expect(page).toHaveURL(/tab=wiki&wiki_view=graph$/)
-  await page.getByRole('tab', { name: '页面', exact: true }).click()
+  await expect(page).toHaveURL(/tab=graph$/)
+  await page.getByRole('tab', { name: 'Wiki', exact: true }).click()
   await expect(page.locator('.wiki-graph-canvas')).toHaveCount(0)
   await expect(page).toHaveURL(/tab=wiki$/)
 })

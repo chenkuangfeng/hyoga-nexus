@@ -5329,6 +5329,7 @@ export default {
       },
       tabGraph: '图谱',
       tabGraphTip: '查看 Wiki 页面之间的链接和引用关系',
+      tabEntities: '实体',
       pageView: '页面',
       pageGraphView: '页面关系图',
       searchPlaceholder: '搜索 Wiki 页面...',

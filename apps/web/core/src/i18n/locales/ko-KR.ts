@@ -5222,6 +5222,7 @@ export default {
       },
       tabGraph: '그래프',
       tabGraphTip: 'Wiki 페이지 간 링크 보기',
+      tabEntities: '엔티티',
       pageView: '페이지',
       pageGraphView: '페이지 관계 그래프',
       searchPlaceholder: 'Wiki 페이지 검색...',

@@ -61,15 +61,6 @@ const currentBuild = computed(() => status.value?.latest || status.value?.ready 
 const history = computed(() => status.value?.history || [])
 const isDataTab = computed(() => activeTab.value !== 'build')
 const activeResourceLabel = computed(() => activeTab.value === 'build' ? '' : resourceLabels[activeTab.value])
-const lagMessage = computed(() => {
-  const count = status.value?.unindexed_documents || 0
-  if (!status.value?.ready || count === 0) return ''
-  if (building.value) return `新上传的 ${count} 个文件尚未进入图谱；当前仍使用上一份快照检索，构建完成后自动切换。`
-  if (status.value.latest?.state === 'failed') {
-    return `新上传的 ${count} 个文件尚未进入图谱；当前仍使用上一份快照检索，请重新构建。`
-  }
-  return `新上传的 ${count} 个文件尚未进入图谱；当前仍使用上一份快照检索。`
-})
 const progress = computed<{ done: number; total: number; calls: number; hasDone: boolean; percent: number | null }>(() => {
   const raw = currentBuild.value?.progress || {}
   const done = Number(raw.done)
@@ -300,7 +291,6 @@ watch(() => [props.tenantId, props.kbId] as const, (_, __, cleanup) => {
     </div>
 
     <t-alert v-if="status?.artifact_error" theme="warning" :message="status.artifact_error" />
-    <t-alert v-if="lagMessage" theme="warning" :message="lagMessage" />
     <t-alert v-if="error || status?.latest?.error" theme="error" :message="error || status?.latest?.error || ''" />
 
     <div class="graph-tabs" role="tablist" aria-label="图谱查看">
@@ -379,7 +369,6 @@ watch(() => [props.tenantId, props.kbId] as const, (_, __, cleanup) => {
       </template>
       <template v-else>
         <template v-if="activeTab === 'entities' && overview?.nodes.length">
-          <p v-if="overview.truncated" class="graph-note">关系图仅展示部分实体和关系，完整数据请使用下方列表。</p>
           <KnowledgeGraphCanvas :nodes="overview.nodes" :edges="overview.edges" @focus="focus" />
         </template>
         <t-empty v-if="!loading && !items.length" :description="`没有匹配的${activeResourceLabel}`" />

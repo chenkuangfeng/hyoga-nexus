@@ -45,6 +45,7 @@ import { isBatchDownloadableKnowledge } from './knowledgeDownloadFileName';
 import { waitForKnowledgeDeletion } from '@nexus-web/core/utils/knowledgeDeletion';
 import { knowledgeSpansPayloadHasTrace } from '@nexus-web/core/utils/knowledgeTrace';
 const KnowledgeGraphBrowser = defineAsyncComponent(() => import('@nexus-web/core/components/knowledge/KnowledgeGraphBrowser.vue'))
+const KnowledgeGraphView = defineAsyncComponent(() => import('@nexus-web/core/components/knowledge/KnowledgeGraphView.vue'))
 const FAQEntryManager = defineAsyncComponent(() => import('./components/FAQEntryManager.vue'))
 import DocumentListView from '@nexus-web/core/components/knowledge/documents/DocumentListView.vue';
 import KnowledgeTagPopover from './components/KnowledgeTagPopover.vue';
@@ -109,7 +110,7 @@ const docListLoading = ref(true);
 const isFAQ = computed(() => (kbInfo.value?.type || '') === 'faq');
 const isWiki = computed(() => !!kbInfo.value?.indexing_strategy?.wiki_enabled);
 const hasEntityGraph = computed(() => Boolean(kbInfo.value?.indexing_strategy?.graph_enabled));
-const validTabs = ['documents', 'wiki', 'graph', 'gallery'] as const
+const validTabs = ['documents', 'wiki', 'entities', 'graph', 'gallery'] as const
 type KbTab = typeof validTabs[number]
 // Wiki 状态用于面包屑上的索引中指示。父组件自行拉取，避免依赖 WikiBrowser 挂载状态
 // （用户切到"文档" tab 时 WikiBrowser 会卸载，这里仍需持续反映后台索引进度）。
@@ -142,8 +143,13 @@ const kbViewTabs = computed(() => {
       tip: indexing ? wikiIndexingTip.value : t(`${w}.tabWikiTip`), indexing })
   }
   if (hasEntityGraph.value) {
+    const label = t(`${w}.tabEntities`)
+    tabs.push({ key: 'entities', icon: 'chart-bubble', label, tip: label })
+  }
+  if (isWiki.value || hasEntityGraph.value) {
     const label = t(`${w}.tabGraph`)
-    tabs.push({ key: 'graph', icon: 'chart-bubble', label, tip: label })
+    const tip = hasEntityGraph.value ? label : t(`${w}.tabGraphTip`)
+    tabs.push({ key: 'graph', icon: 'relation', label, tip })
   }
   tabs.push({ key: 'gallery', icon: 'image', label: t(`${w}.tabGallery`), tip: t(`${w}.tabGalleryTip`) })
   return tabs
@@ -151,10 +157,13 @@ const kbViewTabs = computed(() => {
 const shownKbTab = computed<KbTab>(() => {
   const requested = String(route.query.tab || '')
   // Old links used entity-graph for GraphRAG; Wiki-only links used graph for the Wiki page graph.
-  if (requested === 'entity-graph') return hasEntityGraph.value ? 'graph' : isWiki.value ? 'wiki' : 'documents'
-  if (requested === 'graph' && !hasEntityGraph.value && isWiki.value) return 'wiki'
+  if (requested === 'entity-graph') return hasEntityGraph.value ? 'entities' : isWiki.value ? 'wiki' : 'documents'
   return kbViewTabs.value.find((tab) => tab.key === requested)?.key ?? 'documents'
 })
+const wikiDisplayView = computed<'browser' | 'graph'>(() =>
+  shownKbTab.value === 'graph' ? 'graph' : wikiSubview.value)
+const showWikiViewSwitch = computed(() =>
+  isWiki.value && hasEntityGraph.value && shownKbTab.value === 'wiki')
 const onWikiStatusChange = (payload: { pendingTasks: number; isActive: boolean; pendingIssues: number;
   failedTasks: number; pendingIndexPages: number }) => {
   wikiStatus.value = payload
@@ -176,18 +185,22 @@ const selectWikiView = (view: 'browser' | 'graph') => {
   return router.replace({ query })
 }
 const onViewWikiInGraph = (slug: string) => {
-  const query = { ...route.query, tab: 'wiki', wiki_view: 'graph', slug }
+  const query = { ...route.query, tab: hasEntityGraph.value ? 'wiki' : 'graph', slug }
+  if (hasEntityGraph.value) query.wiki_view = 'graph'
+  else delete query.wiki_view
   return router.replace({ query })
 }
-watch([() => route.query.tab, isWiki, hasEntityGraph], ([requested, wiki, graph]) => {
+watch([() => route.query.tab, () => route.query.wiki_view, isWiki, hasEntityGraph], ([requested, wikiView, wiki, graph]) => {
   const query = { ...route.query }
   if (requested === 'entity-graph') {
-    if (graph) query.tab = 'graph'
-    else if (wiki) { query.tab = 'wiki'; query.wiki_view = 'graph' }
+    if (graph) query.tab = 'entities'
+    else if (wiki) query.tab = 'wiki'
     else delete query.tab
-  } else if (requested === 'graph' && wiki && !graph) {
-    query.tab = 'wiki'
-    query.wiki_view = 'graph'
+    delete query.wiki_view
+  } else if (requested === 'wiki' && wikiView === 'graph' && wiki && !graph) {
+    // Wiki-only libraries now expose the page graph as a top-level tab. Keep old in-page links working.
+    query.tab = 'graph'
+    delete query.wiki_view
   } else {
     return
   }
@@ -2434,13 +2447,17 @@ watch(cardList, () => {
         </div>
       </div>
 
-      <KnowledgeGraphBrowser class="knowledge-graph-view" v-if="shownKbTab === 'graph' && kbId && authStore.effectiveTenantId"
+      <KnowledgeGraphBrowser class="knowledge-graph-view" v-if="shownKbTab === 'entities' && kbId && authStore.effectiveTenantId"
         :key="`${authStore.effectiveTenantId}:${kbId}:${authStore.user?.id}`"
         :tenant-id="authStore.effectiveTenantId" :kb-id="kbId" :can-rebuild="canEdit" />
 
-      <!-- Wiki browser with page graph as an in-page view, not a second top-level graph tab. -->
-      <div v-if="isWiki && shownKbTab === 'wiki'" class="wiki-main-area">
-        <div class="wiki-view-switch" role="tablist" aria-label="Wiki 视图">
+      <KnowledgeGraphView class="knowledge-graph-view" v-if="shownKbTab === 'graph' && hasEntityGraph && kbId && authStore.effectiveTenantId"
+        :key="`graph:${authStore.effectiveTenantId}:${kbId}`"
+        :tenant-id="authStore.effectiveTenantId" :kb-id="kbId" />
+
+      <!-- Wiki-only libraries use a top-level graph tab; combined libraries keep the page graph inside Wiki. -->
+      <div v-if="isWiki && (shownKbTab === 'wiki' || (shownKbTab === 'graph' && !hasEntityGraph))" class="wiki-main-area">
+        <div v-if="showWikiViewSwitch" class="wiki-view-switch" role="tablist" aria-label="Wiki 视图">
           <button type="button" role="tab" :aria-selected="wikiSubview === 'browser'"
             :class="{ active: wikiSubview === 'browser' }" @click="selectWikiView('browser')">
             <t-icon name="book-open" size="16px" />
@@ -2452,7 +2469,7 @@ watch(cardList, () => {
             <span>{{ $t('knowledgeEditor.wikiBrowser.pageGraphView') }}</span>
           </button>
         </div>
-        <WikiBrowser v-if="kbId" :key="kbId" :knowledge-base-id="kbId" :view="wikiSubview"
+        <WikiBrowser v-if="kbId" :key="kbId" :knowledge-base-id="kbId" :view="wikiDisplayView"
           :can-edit="canEdit" @open-source-doc="openSourceDoc" @status-change="onWikiStatusChange"
           @view-graph="onViewWikiInGraph" />
       </div>
