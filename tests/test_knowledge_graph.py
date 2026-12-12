@@ -276,3 +276,73 @@ def test_neo4j_store_speaks_the_http_transaction_api():
     asyncio.run(scenario())
     assert seen[0][0] == '/db/kg/tx/commit' and seen[0][2] == {'build': 'b1', 'ids': ['e1']}
     assert 'DETACH DELETE' in seen[1][1] and seen[1][2] == {'build': 'b1'}
+
+
+def test_microsoft_graphrag_retrieval_endpoints_share_native_sources(graph_env, monkeypatch):
+    from fastapi.testclient import TestClient
+    from nexus_api.dependencies.platform import get_database_session, get_principal
+    from nexus_api.main import app
+    from nexus_platform.knowledge.graph import microsoft
+
+    factory, tenant_id, owner, _, _ = graph_env
+    monkeypatch.setattr(service, '_authorize_embedding', lambda *args: None)
+    monkeypatch.setattr(service.graph_config.capabilities, 'require_available', lambda *_: None)
+    with factory() as db, db.begin():
+        kb_id = service.create_base(
+            db, tenant_id, owner, name='Microsoft GraphRAG', visibility='tenant',
+            indexing={'vector': False, 'keyword': False, 'wiki': False, 'graph': True},
+            embedding_model_id=uuid4(), settings={'graph': {'mode': microsoft.MODE, 'model_id': str(uuid4())}},
+        ).id
+
+    first_id, _ = upload(factory, tenant_id, owner, kb_id, 'A.md', b'A depends on B.')
+    second_id, _ = upload(factory, tenant_id, owner, kb_id, 'B.md', b'B provides authentication.')
+    drain(factory)
+    with factory() as db, db.begin():
+        first = db.get(KnowledgeDocumentRecord, first_id)
+        second = db.get(KnowledgeDocumentRecord, second_id)
+        version_id = str(first.current_version_id)
+        record = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id))
+        record.state = 'ready'
+        record.version_ids = [version_id, str(second.current_version_id)]
+        record.progress = {'dimension': 3, 'embedding_model_id': str(uuid4())}
+        record.entity_count = 2
+
+    class Embedder:
+        async def embed(self, texts):
+            assert texts == ['dependencies']
+            return [[0.1, 0.2, 0.3]]
+
+        async def close(self):
+            pass
+
+    async def embedder(*args):
+        return Embedder()
+
+    monkeypatch.setattr(graph_search.embedding, 'aembedder', embedder)
+    monkeypatch.setattr(microsoft, 'context', lambda *_: (
+        'A depends on B.', [{'id': 'unit', 'document_id': version_id, 'text': 'A depends on B.'}],
+    ))
+
+    def session():
+        with factory() as db:
+            yield db
+
+    app.dependency_overrides[get_database_session] = session
+    app.dependency_overrides[get_principal] = lambda: OWNER
+    try:
+        client = TestClient(app)
+        path = f'/api/v1/tenants/{tenant_id}/knowledge'
+        result = client.post(f'{path}/search', json={'query': 'dependencies', 'kb_ids': [str(kb_id)]})
+        assert result.status_code == 200, result.text
+        assert result.json()['items'][0]['channels'] == {'graph': 1}
+        result = client.post(f'{path}/bases/{kb_id}/hybrid-search', json={'query_text': 'dependencies'})
+        assert result.status_code == 200, result.text
+        assert result.json()['data'][0]['knowledge_id'] == str(first_id)
+        restricted = client.post(f'{path}/bases/{kb_id}/hybrid-search', json={
+            'query_text': 'dependencies', 'knowledge_ids': [str(first_id)],
+        })
+        assert restricted.status_code == 200, restricted.text
+        assert restricted.json()['data'] == []
+        assert restricted.json()['degraded'][0]['reason'] == 'graph_scope_unavailable'
+    finally:
+        app.dependency_overrides.clear()

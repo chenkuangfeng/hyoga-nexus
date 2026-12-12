@@ -25,7 +25,7 @@ from nexus_knowledge.retrieval.fuse import Candidate, fuse
 from nexus_knowledge.text import query_tokens
 from nexus_platform.persistence.models import GraphBuildRecord, KnowledgeBaseRecord
 from nexus_platform.knowledge import embedding, stores
-from nexus_platform.knowledge.search import _query_vector
+from nexus_platform.knowledge.search import _query_vector, _reason
 from nexus_platform.runs.dbexec import run_db
 from .build import graph_collection, store_for
 from . import microsoft
@@ -69,6 +69,7 @@ async def search_graph(factory: sessionmaker[Session], db: Session, kb: Knowledg
     result = GraphResult(str(kb.id))
     if build.mode == microsoft.MODE:
         if not microsoft.authorized(build, allowed_versions, kb):
+            result.degraded = 'graph_scope_unavailable'
             return result
         dimension = build.progress.get('dimension')
         if not dimension or not build.entity_count:
@@ -80,10 +81,20 @@ async def search_graph(factory: sessionmaker[Session], db: Session, kb: Knowledg
                 vector = (await client.embed([query]))[0]
             finally:
                 await client.close()
+        except Exception as exc:
+            result.degraded = _reason(exc)
+            logger.warning('Microsoft GraphRAG embedding failed',
+                           extra={'build_id': str(build.id), 'reason': result.degraded})
+            return result
+        if len(vector) != dimension:
+            result.degraded = 'dimension_mismatch'
+            return result
+        try:
             result.context, result.passages = await asyncio.to_thread(
                 microsoft.context, microsoft.directory(kb.tenant_id, kb.id, build.id), query, vector, dimension)
-        except Exception:
-            logger.warning('Microsoft GraphRAG query failed', extra={'build_id': str(build.id)})
+        except Exception as exc:
+            logger.warning('Microsoft GraphRAG query failed',
+                           extra={'build_id': str(build.id), 'error': type(exc).__name__})
             result.degraded = 'microsoft_graphrag_unavailable'
         return result
     if (kb.settings or {}).get('graph', {}).get('mode') == microsoft.MODE:

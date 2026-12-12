@@ -294,11 +294,14 @@ class DocumentFilter:
     folder: str | None = None
     recursive: bool = True
     metadata: Mapping[str, str] = field(default_factory=dict)
+    document_ids: tuple[str, ...] = ()
 
     def empty(self) -> bool:
-        return not (self.tag_ids or self.folder is not None or self.metadata)
+        return not (self.tag_ids or self.folder is not None or self.metadata or self.document_ids)
 
     def matches(self, doc: KnowledgeDocumentRecord) -> bool:
+        if self.document_ids and str(doc.id) not in self.document_ids:
+            return False
         if self.tag_ids and not set(self.tag_ids) & set(doc.tag_ids or []):
             return False
         if self.folder is not None:

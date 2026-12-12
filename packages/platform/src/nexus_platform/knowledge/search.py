@@ -123,7 +123,8 @@ def resolve_scope(db: Session, tenant_id: UUID, user_id: UUID, *, bound: Sequenc
 async def search(factory: sessionmaker[Session], db: Session, tenant_id: UUID, user_id: UUID, query: str, *,
                  limit: int = 8, bound: Sequence[UUID] | None = None, requested: Sequence[UUID] | None = None,
                  vector_weight: float = 1.0, keyword_weight: float = 1.0,
-                 doc_filter: DocumentFilter | None = None, rerank: bool = True) -> SearchResult:
+                 doc_filter: DocumentFilter | None = None, rerank: bool = True,
+                 include_microsoft_graph: bool = False) -> SearchResult:
     """Search the caller's readable scope. ``db`` is used for reads only; audits are written in it too."""
     query = (query or '').strip()
     if not query:
@@ -133,6 +134,7 @@ async def search(factory: sessionmaker[Session], db: Session, tenant_id: UUID, u
     scoped, ignored = await run_db(resolve_scope, db, tenant_id, user_id, bound=bound, requested=requested,
                                    doc_filter=doc_filter)
     result = SearchResult(hits=[], ignored=ignored)
+    graph_hits: list[SearchHit] = []
     tokens = query_tokens(query)
     vector_lists: list[list[Candidate]] = []
     keyword_lists: list[list[Candidate]] = []
@@ -140,6 +142,10 @@ async def search(factory: sessionmaker[Session], db: Session, tenant_id: UUID, u
     for item in scoped:
         kb = item.kb
         result.searched.append(str(kb.id))
+        if (include_microsoft_graph and kb.indexing.get('graph')
+                and (kb.settings or {}).get('graph', {}).get('mode') == 'microsoft_graphrag'):
+            graph_hits.extend(await _microsoft_graph_hits(
+                factory, db, tenant_id, user_id, item, query, result, doc_filter, limit))
         if not item.version_ids or not (kb.indexing.get('keyword') or kb.indexing.get('vector')):
             continue
         scope = Scope(str(kb.id), item.version_ids)
@@ -179,6 +185,7 @@ async def search(factory: sessionmaker[Session], db: Session, tenant_id: UUID, u
         if rerank else None
     if rerank_config is None:
         result.hits = await run_db(_hits_with_affinity, db, tenant_id, user_id, fused, scoped, limit, query)
+        result.hits = (result.hits + graph_hits)[:limit]
         return result
     # Rerank a wider pool, then cut to the requested size.
     pool = await run_db(_load_hits, db, fused, scoped, min(rerank_rules.policy.MAX_CANDIDATES, max(limit * 3, limit)), query)
@@ -187,7 +194,59 @@ async def search(factory: sessionmaker[Session], db: Session, tenant_id: UUID, u
     result.rerank = {'outcome': diag.outcome, 'model_id': diag.model_id, 'threshold': diag.threshold,
                      'effective_threshold': diag.effective_threshold, 'candidates': diag.candidate_count,
                      'results': diag.result_count, 'top_score': diag.top_score, 'error': diag.error}
+    result.hits = (result.hits + graph_hits)[:limit]
     return result
+
+
+async def _microsoft_graph_hits(factory, db, tenant_id: UUID, user_id: UUID, item: ScopedBase, query: str,
+                                result: SearchResult, doc_filter: DocumentFilter | None, limit: int) -> list[SearchHit]:
+    """Preview the agent's native Local Search evidence using the current authorized corpus."""
+    from nexus_knowledge.graph.retrieve import Limits
+    from .graph import microsoft, search as graph_search
+
+    kb = item.kb
+    build = await run_db(graph_search.ready_build, db, kb.id)
+    if build is None or build.mode != microsoft.MODE:
+        result.degraded.append({'kb_id': str(kb.id), 'channel': 'graph', 'reason': 'graph_not_ready'})
+        return []
+    if not microsoft.authorized(build, set(item.version_ids), kb):
+        result.degraded.append({'kb_id': str(kb.id), 'channel': 'graph', 'reason': 'graph_scope_unavailable'})
+        return []
+    found = await graph_search.search_graph(factory, db, kb, build, set(item.version_ids), user_id, query, Limits())
+    if found.degraded:
+        result.degraded.append({'kb_id': str(kb.id), 'channel': 'graph', 'reason': found.degraded})
+    if not found.passages:
+        return []
+    return await run_db(_load_microsoft_passages, factory, tenant_id, user_id, kb.id, build.id,
+                        found.passages[:limit], doc_filter)
+
+
+def _load_microsoft_passages(factory, tenant_id: UUID, user_id: UUID, kb_id: UUID, build_id: UUID,
+                             passages: list[dict], doc_filter: DocumentFilter | None) -> list[SearchHit]:
+    from .graph import microsoft, search as graph_search
+
+    with factory() as fresh:
+        scopes, _ = resolve_scope(fresh, tenant_id, user_id, requested=[kb_id], doc_filter=doc_filter)
+        visible = graph_search.ready_build(fresh, kb_id)
+        if not scopes or visible is None or visible.id != build_id:
+            return []
+        item = scopes[0]
+        allowed = set(item.version_ids)
+        if not microsoft.authorized(visible, allowed, item.kb):
+            return []
+        versions = {str(row.current_version_id): row for row in fresh.scalars(select(KnowledgeDocumentRecord).where(
+            KnowledgeDocumentRecord.kb_id == kb_id, KnowledgeDocumentRecord.status == 'active',
+            KnowledgeDocumentRecord.current_version_id.in_([
+                UUID(passage['document_id']) for passage in passages if passage['document_id'] in allowed]))).all()}
+        hits = []
+        for rank, passage in enumerate(passages, 1):
+            version_id = passage['document_id']
+            doc = versions.get(version_id)
+            if doc is not None:
+                hits.append(SearchHit(f"graphrag:{version_id}:{passage['id']}", 0.0, {'graph': rank},
+                                      passage['text'], str(kb_id), item.kb.name, str(doc.id), doc.filename,
+                                      version_id, 0, None, []))
+        return hits
 
 
 def _hits_with_affinity(db: Session, tenant_id: UUID, user_id: UUID, fused, scoped, limit: int, query: str):

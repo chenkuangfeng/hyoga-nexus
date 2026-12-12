@@ -70,3 +70,6 @@ PostgreSQL、Qdrant、Elasticsearch、Milvus 引擎代码未经真实环境验�
 `nexus_platform.knowledge.graph.microsoft` 使用微软 GraphRAG 3.3 的标准索引流程和 Local Search 上下文构建器。平台按文档版本组装解析文本，由 GraphRAG 重新切分，以原生 Parquet 和 LanceDB 保存每个租户、库、构建的快照。对话和 Embedding 调用经 Nexus 的已授权模型客户端。发布就绪版本后，查询由用户侧授权 Embedding 召回，智能体统一生成答案。最近读取的构建表保留在有界进程缓存中。
 
 多库查询逐库执行。读取派生结果前，调用者可读的有效文档版本必须覆盖整个图谱快照。文档过滤、文档替换、删除和撤权因此可能使一个旧构建暂时无法参与查询。Text Unit 的来源映射到 Nexus 文档版本，引用定位到文档。微软模式与该库的普通 RAG 和 Wiki 互斥。旧模式的构建与查询继续沿用原有后端。
+
+
+检索测试和单库混合检索接口对微软模式复用智能体的 Local Search，返回排序后的 Text Unit 证据及图谱通道诊断。文件、标签和文件夹过滤须覆盖构建的全部来源才允许查询派生内容。知识库文件列表搜索仍按文件名和标题匹配。

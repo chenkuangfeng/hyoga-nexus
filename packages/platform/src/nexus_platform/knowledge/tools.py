@@ -402,7 +402,7 @@ def _render_graph(db: Session, results, registry: EvidenceRegistry, *, max_chars
     if truncated or cut:
         notes.append('注意：图谱结果因数量或长度上限被截断；没有出现的关系不代表不存在。')
     if degraded:
-        notes.append('图谱不可用，已使用普通检索：' + ', '.join(degraded))
+        notes.append('图谱检索不可用（' + ', '.join(degraded) + '）')
     if not kept and not notes:
         return ''
     return '<knowledge_graph>\n' + _FENCE_NOTE + '\n' + '\n'.join([*kept, *notes]) + '\n</knowledge_graph>\n'

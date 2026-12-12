@@ -181,9 +181,10 @@ def context(path: Path, query: str, vector: list[float], dimension: int) -> tupl
         )
         result = engine.context_builder.build_context(query, **engine.context_builder_params)
         sources = result.context_records.get('sources')
-        ids = set(sources['id'].astype(str)) if sources is not None and 'id' in sources else set()
+        ids = sources['id'].astype(str).tolist() if sources is not None and 'id' in sources else []
         units = tables['text_units']
-        selected = units[units['human_readable_id'].astype(str).isin(ids)]
+        by_source = units.set_index(units['human_readable_id'].astype(str))
+        selected = by_source.loc[[source for source in ids if source in by_source.index]]
         context_text = str(result.context_chunks).split('-----Sources-----', 1)[0].rstrip()
         return context_text, selected[['id', 'document_id', 'text']].head(4).to_dict('records')
     finally:

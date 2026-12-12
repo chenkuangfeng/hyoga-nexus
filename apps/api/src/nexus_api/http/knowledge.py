@@ -1804,7 +1804,7 @@ async def search(tenant_id: UUID, body: SearchInput, request: Request, principal
     result = await knowledge_search.search(factory, db, tenant_id, user.id, body.query, limit=body.limit,
                                            requested=body.kb_ids, vector_weight=body.vector_weight,
                                            keyword_weight=body.keyword_weight, rerank=body.rerank,
-                                           doc_filter=organize.DocumentFilter(
+                                           include_microsoft_graph=True, doc_filter=organize.DocumentFilter(
                                                tuple(str(t) for t in body.tag_ids),
                                                organize.clean_folder(body.folder_path) if body.folder_path is not None else None,
                                                True, body.metadata))
@@ -1849,8 +1849,8 @@ def _hybrid_view(hit: knowledge_search.SearchHit) -> dict[str, Any]:
     return {
         'id': hit.chunk_id, 'content': hit.content, 'knowledge_id': hit.document_id,
         'chunk_index': hit.ordinal, 'knowledge_title': hit.filename, 'start_at': 0, 'end_at': 0,
-        'seq': hit.ordinal, 'score': hit.score, 'match_type': 0 if hit.ranks.get('vector') else 1,
-        'sub_chunk_id': [], 'metadata': {}, 'chunk_type': 'text', 'parent_chunk_id': '',
+        'seq': hit.ordinal, 'score': hit.score, 'match_type': 0 if hit.ranks.get('vector') or hit.ranks.get('graph') else 1,
+        'sub_chunk_id': [], 'metadata': {'channel': 'graph'} if 'graph' in hit.ranks else {}, 'chunk_type': 'text', 'parent_chunk_id': '',
         'image_info': '', 'knowledge_filename': hit.filename, 'knowledge_source': '',
         'knowledge_channel': '', 'knowledge_base_id': hit.kb_id, 'knowledge_description': '',
         'matched_content': hit.content,
@@ -1866,15 +1866,17 @@ async def _hybrid_search(tenant_id: UUID, kb_id: UUID, body: HybridSearchInput, 
     if not body.query_text.strip():
         raise ValueError('query_text is required; precomputed query embeddings are not supported yet')
     user = _user(db, principal, tenant_id)
-    access.readable_base(db, kb_id, tenant_id, user.id)
+    base = access.readable_base(db, kb_id, tenant_id, user.id)
+    graph_mode = base.indexing.get('graph') and (base.settings or {}).get('graph', {}).get('mode') == 'microsoft_graphrag'
+    graph_documents = tuple(map(str, body.knowledge_ids)) if graph_mode else ()
     factory = getattr(request.app.state, 'session_factory', None) or sessionmaker(
         bind=db.get_bind(), expire_on_commit=False, autoflush=False)
     result = await knowledge_search.search(
         factory, db, tenant_id, user.id, body.query_text, limit=body.match_count, requested=[kb_id],
         vector_weight=0.0 if body.disable_vector_match else 1.0,
         keyword_weight=0.0 if body.disable_keywords_match else 1.0,
-        rerank=_hybrid_rerank(body.rerank),
-        doc_filter=organize.DocumentFilter(tuple(str(t) for t in body.tag_ids), None, True, {}))
+        rerank=_hybrid_rerank(body.rerank), include_microsoft_graph=not body.disable_vector_match,
+        doc_filter=organize.DocumentFilter(tag_ids=tuple(str(t) for t in body.tag_ids), document_ids=graph_documents))
     db.commit()
     hits = result.hits
     if body.knowledge_ids:
