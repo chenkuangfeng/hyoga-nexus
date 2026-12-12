@@ -1802,7 +1802,6 @@ export default {
     tagPlaceholder: 'Select tags',
     noTags: 'No tags',
     videosFilteredNoVLM: 'Skipped {count} video file(s) (video upload is not supported)',
-    unsupportedTypesHint: 'Some document types ({types}) have no available parser engine and cannot be processed',
     goToParserSettings: 'Configure',
     importURL: 'Import from URL',
     addDocument: 'Add Document',

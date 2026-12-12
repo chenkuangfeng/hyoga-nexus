@@ -1727,7 +1727,6 @@ export default {
     tagPlaceholder: 'タグを選択',
     noTags: 'タグなし',
     videosFilteredNoVLM: '{count}件の動画ファイルをスキップしました（動画のアップロードには対応していません）',
-    unsupportedTypesHint: '一部のドキュメント形式（{types}）は利用できる解析エンジンがないため、アップロードしても解析できません',
     goToParserSettings: '設定を開く',
     importURL: 'URLからインポート',
     addDocument: 'ドキュメントを追加',

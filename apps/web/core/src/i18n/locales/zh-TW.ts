@@ -7851,7 +7851,6 @@ export default {
     tagPlaceholder: '請選擇標籤',
     noTags: '暫無標籤',
     videosFilteredNoVLM: '已跳過 {count} 個影片檔案（暫不支持影片上傳）',
-    unsupportedTypesHint: '部分文件類型（{types}）暫無可用解析引擎，上傳後將無法解析',
     goToParserSettings: '前往設定',
     importURL: '匯入網頁',
     addDocument: '新增文件',

@@ -7956,7 +7956,6 @@ export default {
     tagPlaceholder: '请选择标签',
     noTags: '暂无标签',
     videosFilteredNoVLM: '已跳过 {count} 个视频文件（暂不支持视频上传）',
-    unsupportedTypesHint: '部分文档类型（{types}）暂无可用解析引擎，上传后将无法解析',
     goToParserSettings: '前往配置',
     importURL: '导入网页',
     addDocument: '添加文档',

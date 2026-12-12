@@ -7849,7 +7849,6 @@ export default {
     tagPlaceholder: 'Выберите теги',
     noTags: 'Нет тегов',
     videosFilteredNoVLM: 'Пропущено {count} видеофайлов (загрузка видео не поддерживается)',
-    unsupportedTypesHint: 'Некоторые типы документов ({types}) не имеют доступного парсера и не могут быть обработаны',
     goToParserSettings: 'Настроить',
     importURL: 'Импорт из URL',
     addDocument: 'Добавить документ',

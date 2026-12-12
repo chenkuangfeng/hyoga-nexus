@@ -264,20 +264,6 @@ const acceptFileTypes = computed(() =>
   [...supportedFileTypes.value].map(t => '.' + t).join(',')
 )
 
-const unsupportedFileTypes = computed<string[]>(() => {
-  const engines = parserEngines.value
-  if (!engines.length) return []
-
-  const allTypes = new Set<string>()
-  for (const engine of engines) {
-    for (const ft of engine.FileTypes || []) allTypes.add(ft)
-  }
-
-  const supported = supportedFileTypes.value
-  return [...allTypes].filter(ft => !supported.has(ft)).sort()
-})
-
-
 // Permission control: check if current user owns this KB or has edit/manage permission
 //
 // "Owner" here is "the original creator of this KB" (PR 5 introduced
@@ -2407,14 +2393,6 @@ watch(cardList, () => {
             </div>
           </div>
           <p v-if="kbInfo?.description" class="document-subtitle">{{ kbInfo.description }}</p>
-          <p v-if="canEdit && unsupportedFileTypes.length" class="parser-hint">
-            <t-icon name="info-circle" class="parser-hint-icon" />
-            <span>{{$t('knowledgeBase.unsupportedTypesHint', {
-              types: unsupportedFileTypes.map(t => '.' + t).join('、')
-            })
-              }}</span>
-            <span>{{ $t('consoleLayout.contactAdmin') }}</span>
-          </p>
           <p v-if="missingStorageEngine" class="storage-engine-warning">
             <t-icon name="info-circle" class="warning-icon" />
             <span>{{ $t('knowledgeBase.missingStorageEngine') }}</span>
@@ -3112,37 +3090,6 @@ watch(cardList, () => {
     line-height: 20px;
   }
 
-  .parser-hint {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin: 2px 0 0;
-    color: var(--td-warning-color);
-    font-size: var(--app-text-sm);
-    line-height: 1.4;
-    cursor: pointer;
-    transition: color var(--app-motion-fast) ease;
-
-    &:hover {
-      color: var(--td-warning-color-active);
-
-      .parser-hint-link {
-        text-decoration: underline;
-      }
-    }
-
-    .parser-hint-icon {
-      font-size: var(--app-text-sm);
-      flex-shrink: 0;
-    }
-
-    .parser-hint-link {
-      color: var(--td-brand-color);
-      margin-left: 2px;
-      white-space: nowrap;
-    }
-  }
-
   .storage-engine-warning {
     display: flex;
     align-items: center;
@@ -3323,5 +3270,5 @@ watch(cardList, () => {
 </style>
 
 <style scoped>
-.parser-hint, .storage-engine-warning { cursor: default; }
+.storage-engine-warning { cursor: default; }
 </style>

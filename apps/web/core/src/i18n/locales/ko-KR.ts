@@ -7849,7 +7849,6 @@ export default {
     tagPlaceholder: '태그를 선택하세요',
     noTags: '태그 없음',
     videosFilteredNoVLM: '{count}개의 동영상 파일을 건너됨 (동영상 업로드 미지원)',
-    unsupportedTypesHint: '일부 문서 유형({types})에 사용 가능한 파서 엔진이 없어 처리할 수 없습니다',
     goToParserSettings: '설정으로 이동',
     importURL: '웹페이지 가져오기',
     addDocument: '문서 추가',
