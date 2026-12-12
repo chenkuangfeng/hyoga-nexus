@@ -12,6 +12,13 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session, sessionmaker
 
+from nexus_core.native import NativePolicy
+
+
+def _background_policy() -> NativePolicy:
+    """Native retry policy for background knowledge model calls."""
+    return NativePolicy()
+
 
 def _prepare_embedder(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
     """Database step: authorize the model and resolve the caller's own key (safe to run on the database pool)."""
@@ -37,19 +44,27 @@ knowledge_embedder.prepare, knowledge_embedder.build = _prepare_embedder, _build
 
 async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str,
                                system: str, user_text: str, max_tokens: int) -> str:
-    """One chat completion with the caller's own key; used for graph extraction and community reports."""
+    """One chat completion with the caller's own key; used for graph extraction and community reports.
+
+    GraphRAG issues many independent completion calls. A transient rate limit must retry this call instead of
+    failing the whole build, so the adapter is wrapped in the same pre-output retry policy as a Native Run.
+    """
     from nexus_core.runtime import ModelMessage, ModelRequest
     from nexus_platform.errors import NotFound
     from nexus_platform.models.provider_settings import owner_model_call
     from nexus_runtimes.native.models.factory import create_model  # noqa: F401  (same factory memory capture uses)
+    from nexus_runtimes.native.models.retry import RetryModel
     from nexus_worker.memory_capture import SUPPORTED_PROTOCOLS, _collect
     from nexus_platform.runs.dbexec import run_db
     call = await run_db(owner_model_call, factory, tenant_id=tenant_id, owner_id=user_id,
                         model_profile_id=model_profile_id, purpose=purpose, model_type='chat')
     if call.options.get('protocol') not in SUPPORTED_PROTOCOLS:
         raise NotFound('Model unavailable')
-    model = create_model(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
-                         share_connections=True)
+    model = RetryModel(
+        create_model(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
+                     share_connections=True),
+        _background_policy(),
+    )
     request = ModelRequest(messages=(ModelMessage(role='system', content=system),
                                      ModelMessage(role='user', content=user_text)),
                            tools=(), max_output_tokens=max_tokens)

@@ -38,4 +38,4 @@ uv sync --locked
 索引产物使用 Parquet，向量使用 LanceDB，构建缓存可选本地 JSON、内存或关闭。API 和 worker 须共享 `[knowledge].data_dir/graphrag`，使用同一版本的依赖。本地部署无需 Cosmos DB。
 
 
-若图谱页提示构建产物缺失，先核对 API 与 worker 指向同一个物理目录，再重新构建。跨工作目录启动可在 `[knowledge].data_dir` 配置同一绝对路径。若构建状态为 `model_rate_limited`，请确认抽取模型的调用额度和频率限制，后台会按任务退避策略重试。
+若图谱页提示构建产物缺失，先核对 API 与 worker 指向同一个物理目录，再重新构建。跨工作目录启动可在 `[knowledge].data_dir` 配置同一绝对路径。若构建状态为 `model_rate_limited`，先确认抽取模型的调用额度和频率限制；单次抽取或社区报告调用会在后台按 Native 限流策略退避重试，重试耗尽后再按任务退避重新调度。

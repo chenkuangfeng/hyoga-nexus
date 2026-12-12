@@ -192,6 +192,44 @@ def test_failed_model_marks_the_build_failed_without_touching_the_visible_graph(
         assert db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.state == 'ready')) is not None
 
 
+def test_knowledge_completer_retries_model_rate_limit(monkeypatch):
+    from types import SimpleNamespace
+
+    from nexus_core.runtime import ModelChunk
+    from nexus_runtimes.native.models.errors import ModelFault
+    from nexus_worker import knowledge_index
+    from runtime_test_policy import policy
+
+    calls = []
+
+    class LimitedModel:
+        async def stream(self, request):
+            calls.append(request)
+            if len(calls) == 1:
+                raise ModelFault('model_rate_limited')
+            yield ModelChunk('text', text='ok')
+            yield ModelChunk('done', finish_reason='stop')
+
+        async def close(self):
+            pass
+
+    class Lease:
+        def reveal_for_call(self):
+            return 'test-key'
+
+    call = SimpleNamespace(model_name='test-model', options={'protocol': 'openai_chat_completions'}, lease=Lease())
+    monkeypatch.setattr('nexus_platform.models.provider_settings.owner_model_call', lambda *args, **kwargs: call)
+    monkeypatch.setattr('nexus_runtimes.native.models.factory.create_model', lambda **kwargs: LimitedModel())
+    monkeypatch.setattr(knowledge_index, '_background_policy',
+                        lambda: policy(model_retries=2, retry_delay_seconds=0))
+
+    result = asyncio.run(knowledge_index.knowledge_completer(
+        None, uuid4(), uuid4(), uuid4(), 'knowledge.graphrag', 'system', 'user', 64))
+
+    assert result == 'ok'
+    assert len(calls) == 2
+
+
 def test_graph_api_status_rebuild_and_browse(graph_env):
     from cryptography.fernet import Fernet
     from fastapi.testclient import TestClient
