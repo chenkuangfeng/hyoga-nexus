@@ -162,7 +162,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { useUIStore } from '@/stores/ui'
+import { useUIStore } from '@nexus-web/core/stores/ui'
 import { useAuthStore } from '@nexus-web/core/stores/auth'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { logout as logoutApi } from '@nexus-web/core/api/auth/index'
@@ -176,7 +176,7 @@ import {
 } from '@/utils/tenantSwitch'
 import type { TenantInfo } from '@nexus-web/core/api/tenant/index'
 import { useRoleLabel, useHomeTenant } from '@nexus-web/core/composables/useRoleLabel'
-import { getRootZoom, rectToCssPx, cssViewportSize } from '@/utils/zoom'
+import { getRootZoom, rectToCssPx, cssViewportSize } from '@nexus-web/core/utils/zoom'
 import { openNewUserGuide } from '@nexus-web/core/config/contextualGuides'
 import { enterpriseSettingsLocation } from '@/config/settingsRoute'
 const { t } = useI18n()

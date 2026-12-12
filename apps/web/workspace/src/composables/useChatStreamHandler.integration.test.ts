@@ -10,8 +10,8 @@ import * as timestamps from '../utils/messageTimestamp.ts'
 import * as steering from '../utils/steerStreamFork.ts'
 import * as dataChange from '@nexus-web/core/utils/assistantDataChange'
 import { useProtectedImageRecovery } from './useProtectedImageRecovery.ts'
-import { clearProtectedFileFailureCache, hydrateProtectedFileImages } from '../utils/security.ts'
-import { setDefaultProtectedFileAccess } from '../utils/protectedFileAccess.ts'
+import { clearProtectedFileFailureCache, hydrateProtectedFileImages } from '@nexus-web/core/utils/security'
+import { setDefaultProtectedFileAccess } from '@nexus-web/core/utils/protectedFileAccess'
 import type { useChatStreamHandler as StreamHandler } from './useChatStreamHandler.ts'
 
 // Load the entire production SSE handler, not a sliced switch branch. Only

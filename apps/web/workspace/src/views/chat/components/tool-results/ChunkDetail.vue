@@ -37,7 +37,7 @@
 <script setup lang="ts">
 import type { ChunkDetailData } from '@/types/tool-results';
 import { useI18n } from 'vue-i18n';
-import { copyToClipboard as copyTextToClipboard } from '@/utils/clipboard';
+import { copyToClipboard as copyTextToClipboard } from '@nexus-web/core/utils/clipboard';
 
 const props = defineProps<{
   data: ChunkDetailData;

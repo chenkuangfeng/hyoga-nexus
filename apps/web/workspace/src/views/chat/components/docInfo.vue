@@ -63,7 +63,7 @@
 import { computed, ref, reactive } from "vue";
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { sanitizeHTML } from '@/utils/security';
+import { sanitizeHTML } from '@nexus-web/core/utils/security';
 import ContentPopup from './tool-results/ContentPopup.vue';
 import { useChatReferencesDrawer } from '@/composables/useChatReferencesDrawer';
 

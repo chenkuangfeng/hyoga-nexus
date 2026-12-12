@@ -56,7 +56,7 @@ import {
   type ToolboxSection,
 } from '@/config/toolbox'
 import ResourceIcon from '@/components/icons/ResourceIcon.vue'
-import EmptyState from '@/components/EmptyState.vue'
+import EmptyState from '@nexus-web/core/components/EmptyState.vue'
 import NexusToolboxMcp from './NexusToolboxMcp.vue'
 import NexusToolboxSkills from './NexusToolboxSkills.vue'
 import NexusToolboxTools from './NexusToolboxTools.vue'

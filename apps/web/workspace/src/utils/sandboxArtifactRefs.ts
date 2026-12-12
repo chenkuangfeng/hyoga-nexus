@@ -24,7 +24,7 @@
 
 import type { Renderer } from 'marked';
 
-import { escapeHTML } from './security.ts';
+import { escapeHTML } from '@nexus-web/core/utils/security.ts';
 import { renderArtifactFileIcon } from './artifactFileIcon';
 
 /** 与后端 artifactListItem / SSE publicArtifactViews 对齐的最小字段集。 */

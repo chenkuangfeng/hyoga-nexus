@@ -1,6 +1,6 @@
 import { useRouter } from 'vue-router'
 import { useMenuStore } from '@/stores/menu'
-import { useSettingsStore } from '@/stores/settings'
+import { useSettingsStore } from '@nexus-web/core/stores/settings'
 
 /**
  * Shared "start a new chat with query + KB/file preselected" helper.

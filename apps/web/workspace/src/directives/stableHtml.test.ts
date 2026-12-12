@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DOMParser } from '@xmldom/xmldom'
 import { vStableHtml } from './stableHtml.ts'
-import { clearProtectedFileFailureCache, hydrateProtectedFileImages } from '../utils/security.ts'
+import { clearProtectedFileFailureCache, hydrateProtectedFileImages } from '@nexus-web/core/utils/security'
 
 // Use real parsed trees and the complete directive. Adapt the small browser
 // surface absent from xmldom rather than extracting the morph implementation.

@@ -140,7 +140,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { copyToClipboard } from '@/utils/clipboard'
+import { copyToClipboard } from '@nexus-web/core/utils/clipboard'
 import { getMessageList } from '@nexus-web/core/api/chat/index'
 import { getAutomationBySession } from '@nexus-web/core/api/automation'
 import { listAgentGrants, revokeAgentGrant, type AgentGrant } from '@nexus-web/core/api/mcp-service'

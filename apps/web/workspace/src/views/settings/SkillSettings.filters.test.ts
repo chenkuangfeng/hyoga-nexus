@@ -39,14 +39,14 @@ async function fixture(initial: SkillCatalogItem[], host = false) {
     'vue': require('vue'),
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key, te: () => false }) },
     'tdesign-vue-next': { MessagePlugin: { error: assert.fail } },
-    '@/stores/ui': { useUIStore: () => ({}) },
+    '@nexus-web/core/stores/ui': { useUIStore: () => ({}) },
     '@/stores/deploymentCapabilities': {
       useDeploymentCapabilitiesStore: () => ({
         ensureLoaded: async () => {},
         isSupported: (key: string) => key.endsWith('.host') ? host : !host,
       }),
     },
-    '@/components/settings/useConfirmDelete': { useConfirmDelete: () => () => {} },
+    '@nexus-web/core/components/settings/useConfirmDelete': { useConfirmDelete: () => () => {} },
     '@/composables/useSkillInstallerModel': {
       useSkillInstallerModel: () => ({ installerModelId: ref(''), savingInstallerModel: ref(false) }),
     },

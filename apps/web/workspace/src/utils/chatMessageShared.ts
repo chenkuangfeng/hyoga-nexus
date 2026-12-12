@@ -1,5 +1,5 @@
 import i18n from '@nexus-web/core/i18n/index';
-import { buildMermaidBlockHtml, buildMermaidLoadingHtml } from '@/utils/markdownEnhancements';
+import { buildMermaidBlockHtml, buildMermaidLoadingHtml } from '@nexus-web/core/utils/markdownEnhancements';
 import { buildManualDraft, deriveManualTitle } from './manualKnowledgeDraft';
 import {
   injectCachedMermaidSvg as injectCachedMermaidSvgHtml,

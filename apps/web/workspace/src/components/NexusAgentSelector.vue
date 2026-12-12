@@ -60,7 +60,7 @@
 import { nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AgentAvatar from '@nexus-web/core/components/AgentAvatar.vue'
-import { cssViewportSize, getRootZoom, rectToCssPx } from '@/utils/zoom'
+import { cssViewportSize, getRootZoom, rectToCssPx } from '@nexus-web/core/utils/zoom'
 import type { NexusAgentOption } from '@/composables/nexusChatActions'
 
 const props = defineProps<{

@@ -41,10 +41,12 @@ async function fixture(options: { details?: Record<string, unknown>; chunk?: Rec
         return { data: { knowledge_id: props.target.knowledgeId, chunk_type: 'text', content_revision: 0, content: id === 'chunk-2' ? 'The second cited paragraph.' : citedMarkdown, source_locators: null, ...options.chunk } }
       },
     }
-    if (name === '@/components/document-preview.vue') return Preview
+    if (name === '@nexus-web/core/components/document-preview.vue') return Preview
     if (name.endsWith('.vue')) return { render: () => null }
     if (name.startsWith('@/utils/')) return require(`../utils/${name.slice('@/utils/'.length)}.ts`)
-    if (name === '@nexus-web/core/utils/index') return require('@nexus-web/core/utils/index.ts')
+    if (name.startsWith('@nexus-web/core/utils/')) {
+      return require(`../../../core/src/utils/${name.slice('@nexus-web/core/utils/'.length)}.ts`)
+    }
     throw new Error(`Unexpected import: ${name}`)
   } })
   type Host = { parent?: Host; children: Host[] }

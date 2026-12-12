@@ -155,13 +155,13 @@ import RagPipelineProgress from './RagPipelineProgress.vue';
 import ChatActionIcon from '@/components/ChatActionIcon.vue';
 import ChatRequestInfoButton from '@/components/ChatRequestInfoButton.vue';
 import ChatCitationFloat from '@/components/ChatCitationFloat.vue';
-import picturePreview from '@/components/picture-preview.vue';
+import picturePreview from '@nexus-web/core/components/picture-preview.vue';
 import ChatArtifactsDrawer from './ChatArtifactsDrawer.vue';
 import { isCollectingSkillArtifacts } from '@/utils/skillArtifacts';
 import { useArtifactArriveMotion } from '@/composables/useArtifactArriveMotion';
 import { useChatSandboxPanel } from '@/composables/useChatSandboxPanel';
 import { persistedAssistantId } from '@/utils/steerStreamFork';
-import { sanitizeMarkdownHTML, safeMarkdownToHTML, createSafeImage, isValidImageURL, hydrateProtectedFileImages } from '@/utils/security';
+import { sanitizeMarkdownHTML, safeMarkdownToHTML, createSafeImage, isValidImageURL, hydrateProtectedFileImages } from '@nexus-web/core/utils/security';
 import { useProtectedImageRecovery } from '@/composables/useProtectedImageRecovery';
 import {
     artifactIndexFromEventTarget,
@@ -173,12 +173,12 @@ import {
 import { useI18n } from 'vue-i18n';
 import { useNexusChatActions } from '@/composables/nexusChatActions';
 import { MessagePlugin } from 'tdesign-vue-next';
-import { useUIStore } from '@/stores/ui';
+import { useUIStore } from '@nexus-web/core/stores/ui';
 import {
     buildManualMarkdown,
     formatManualTitle,
 } from '@/utils/chatMessageShared';
-import { copyWithToast } from '@/utils/clipboard';
+import { copyWithToast } from '@nexus-web/core/utils/clipboard';
 import {
     createChatMarkdownRenderer,
     renderChatMarkdown,
@@ -187,8 +187,8 @@ import {
     createMermaidCodeRenderer,
     renderMermaidInContainer,
     enhanceMarkdownContainer,
-} from '@/utils/mermaidShared';
-import { refreshMarkdownEnhancements } from '@/utils/markdownEnhancements';
+} from '@nexus-web/core/utils/mermaidShared';
+import { refreshMarkdownEnhancements } from '@nexus-web/core/utils/markdownEnhancements';
 import { useChatCitationPopover } from '@/composables/useChatCitationPopover';
 import { useTypewriter } from '@/composables/useTypewriter';
 import { vStableHtml } from '@/directives/stableHtml';

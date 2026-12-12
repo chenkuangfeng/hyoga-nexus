@@ -58,15 +58,15 @@
 </template>
 
 <script setup lang="ts">
-import { sourceImageDigest } from '@/utils/sourceImage'
-import { buildProtectedFileRequest, resolveProtectedFileAccess } from '@/utils/protectedFileAccess'
+import { sourceImageDigest } from '@nexus-web/core/utils/sourceImage'
+import { buildProtectedFileRequest, resolveProtectedFileAccess } from '@nexus-web/core/utils/protectedFileAccess'
 import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import DocumentPreview from '@/components/document-preview.vue'
+import DocumentPreview from '@nexus-web/core/components/document-preview.vue'
 import ArtifactFileIcon from '@/views/chat/components/ArtifactFileIcon.vue'
 import { getChunkByIdOnly, getKnowledgeDetails } from '@nexus-web/core/api/knowledge-base/index'
-import { isKnownPreviewableFile } from '@/utils/filePreview'
+import { isKnownPreviewableFile } from '@nexus-web/core/utils/filePreview'
 import type { ReferenceSourceTarget } from '@/utils/referenceSources'
 import {
   locatorPages,
@@ -79,7 +79,7 @@ import {
   textFragmentUrl,
   type SourceLocateRequest,
   type SourceLocator,
-} from '@/utils/sourceLocator'
+} from '@nexus-web/core/utils/sourceLocator'
 
 const props = defineProps<{
   target: ReferenceSourceTarget

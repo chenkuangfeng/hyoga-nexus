@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { renderDocumentPreviewMarkdown } from '@/utils/documentPreviewMarkdown'
+import { renderDocumentPreviewMarkdown } from '@nexus-web/core/utils/documentPreviewMarkdown'
 import { readableValue } from '../trajectoryPresentation'
 
 /** 只读数据树；正文可选安全 Markdown，参数默认按原文展示；不改写传入值。 */

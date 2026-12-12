@@ -71,7 +71,7 @@
 </template>
 <script setup lang="ts">
 import { ref, watch, onMounted, nextTick, computed } from 'vue';
-import ContextualGuide from '@/components/ContextualGuide.vue';
+import ContextualGuide from '@nexus-web/core/components/ContextualGuide.vue';
 import InputField from '@/components/Input-field.vue';
 import { createSessions } from "@nexus-web/core/api/chat/index";
 import { pickHostProjectDir } from '@/utils/desktopProjectDir';
@@ -80,13 +80,13 @@ import { getSuggestedQuestions } from "@nexus-web/core/api/agent/index";
 import type { SuggestedQuestion } from "@nexus-web/core/api/agent/index";
 import { questionOriginFromSuggestion, type SendMessageOptions } from '@/utils/questionOrigin';
 import { useMenuStore } from '@/stores/menu';
-import { useSettingsStore } from '@/stores/settings';
-import { useUIStore } from '@/stores/ui';
+import { useSettingsStore } from '@nexus-web/core/stores/settings';
+import { useUIStore } from '@nexus-web/core/stores/ui';
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities';
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router';
 import { MessagePlugin } from 'tdesign-vue-next';
 import { useI18n } from 'vue-i18n';
-import KnowledgeBaseEditorModal from '@/views/knowledge/KnowledgeBaseEditorModal.vue';
+import KnowledgeBaseEditorModal from '@nexus-web/core/views/knowledge/KnowledgeBaseEditorModal.vue';
 import { useKnowledgeBaseCreationNavigation } from '@/hooks/useKnowledgeBaseCreationNavigation';
 
 const router = useRouter();

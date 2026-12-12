@@ -74,6 +74,11 @@ export function toWeKnoraBase(raw: unknown): Json {
     share_count: 0,
     is_shared: kb.shared === true,
     can_edit: kb.can_edit === true,
+    can_manage: kb.can_manage === true,
+    can_maintain: kb.can_maintain === true,
+    can_govern: kb.can_govern === true,
+    ownership: kb.ownership ?? '',
+    visibility: kb.visibility ?? '',
     created_at: kb.created_at,
     updated_at: kb.updated_at,
   }

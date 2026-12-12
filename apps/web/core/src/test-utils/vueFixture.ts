@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm'
 import { compileScript, parse } from '@vue/compiler-sfc'
 import * as vue from 'vue'
 import ts from 'typescript'
+import * as graphLayout from '../utils/graphLayout'
 
 export function change(operation: string, ids: Record<string, string[]> = {}) {
   return { operation, area: operation.split('.')[0], ids }
@@ -62,7 +63,8 @@ export function fixture(t: TestContext) {
       .replace('return __returned__', '__expose(__returned__); return __returned__')
     const require = createRequire(file)
     const compiled = evaluate(script, {
-      vue, '@nexus-web/core/utils/assistantDataChange': dataChange, ...dependencies,
+      vue, '@nexus-web/core/utils/assistantDataChange': dataChange,
+      '@nexus-web/core/utils/graphLayout': graphLayout, ...dependencies,
     }, name => {
       if (name.endsWith('.vue')) return { default: {} }
       if (name.startsWith('.')) return require(name)

@@ -58,7 +58,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import EmbedChatView from '@/views/embed/EmbedChatView.vue'
 import { useEmbedBridge } from '@/composables/useEmbedBridge'
-import { setDefaultProtectedFileAccess } from '@/utils/protectedFileAccess'
+import { setDefaultProtectedFileAccess } from '@nexus-web/core/utils/protectedFileAccess'
 
 const { t } = useI18n()
 const route = useRoute()

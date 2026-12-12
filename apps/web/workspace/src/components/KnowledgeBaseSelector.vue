@@ -64,10 +64,10 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue'
-import { useSettingsStore } from '@/stores/settings'
+import { useSettingsStore } from '@nexus-web/core/stores/settings'
 import { useChatResourcesStore } from '@nexus-web/core/stores/chatResources'
 import { useI18n } from 'vue-i18n'
-import { getRootZoom, rectToCssPx, cssViewportSize } from '@/utils/zoom'
+import { getRootZoom, rectToCssPx, cssViewportSize } from '@nexus-web/core/utils/zoom'
 
 interface KnowledgeBase {
   id: string

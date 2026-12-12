@@ -16,7 +16,7 @@ test('assistant provider changes refresh settings and the shared picker snapshot
     'tdesign-icons-vue-next/esm/components/add.js': {}, 'tdesign-icons-vue-next/esm/components/delete.js': {}, 'tdesign-icons-vue-next/esm/components/folder.js': {},
     '@nexus-web/core/stores/auth': { useAuthStore: () => ({ hasRole: () => true }) },
     '@nexus-web/core/stores/chatResources': { useChatResourcesStore: () => resources },
-    '@/components/settings/useConfirmDelete': { useConfirmDelete: () => ({}) },
+    '@nexus-web/core/components/settings/useConfirmDelete': { useConfirmDelete: () => ({}) },
     './providerLogos': { providerLogo: () => '' },
     '@nexus-web/core/api/web-search-provider': { listWebSearchProviderTypes: async () => [] },
   })

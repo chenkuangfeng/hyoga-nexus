@@ -6,7 +6,7 @@ import { DialogPlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@nexus-web/core/stores/auth'
 import { createEndpoint, deleteEndpoint, ENDPOINT_TOOLS, fetchConnectionPermissions, listEndpointKnowledge, listEndpoints, revokeEndpointToken, rotateEndpointToken, updateEndpoint, type Endpoint, type EndpointInput, type KnowledgeChoice } from '@nexus-web/core/api/enterprise-connections'
 import { useApiBaseUrlDisplay } from '@/composables/useApiBaseUrlDisplay'
-import { copyWithToast } from '@/utils/clipboard'
+import { copyWithToast } from '@nexus-web/core/utils/clipboard'
 import { buildHttpClientSnippet, buildMcpEndpointUrl } from '@/utils/mcpEndpointSnippets'
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })

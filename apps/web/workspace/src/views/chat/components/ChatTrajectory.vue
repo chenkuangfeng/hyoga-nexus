@@ -11,7 +11,7 @@ import { requestTokens, toolResultDeliveries, toolCallPresentation } from '../tr
 import { requestSegments, groupRequestSegments, presentedToolCalls, toolDefinitions, readableValue } from '../trajectoryPresentation'
 import { compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from '../trajectoryCompaction'
 import TrajectoryValue from './TrajectoryValue.vue'
-import { renderDocumentPreviewMarkdown } from '@/utils/documentPreviewMarkdown'
+import { renderDocumentPreviewMarkdown } from '@nexus-web/core/utils/documentPreviewMarkdown'
 
 interface ToolCallSnapshot {
   id: string

@@ -29,7 +29,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { sanitizeHTML } from '@/utils/security';
+import { sanitizeHTML } from '@nexus-web/core/utils/security';
 import { highlightText, highlightRegex } from '@/components/GlobalCommandPalette/useHighlight';
 import { cleanContent } from './contentClean';
 

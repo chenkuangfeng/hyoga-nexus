@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import * as vue from 'vue'
 import { fixture, flush } from '@nexus-web/core/test-utils/vueFixture'
-import * as filePreview from '../../../utils/filePreview.ts'
+import * as filePreview from '../../../../../core/src/utils/filePreview.ts'
 import * as runArtifacts from '../../../utils/runArtifacts.ts'
 
 const file = (id: string, name: string) => ({
@@ -18,7 +18,7 @@ function setup(t: TestContext, items: unknown[], api: Record<string, unknown> = 
     'vue-router': { useRouter: () => ({ push: (to: string) => { pushed.push(to) } }) },
     'tdesign-vue-next': { MessagePlugin: { success() {}, error() {}, warning() {} } },
     '@nexus-web/core/api/artifacts': api,
-    '@/utils/filePreview': filePreview,
+    '@nexus-web/core/utils/filePreview': filePreview,
     '@/utils/runArtifacts': runArtifacts,
     '@/utils/sessionArtifacts': { formatArtifactSize: (n: number) => `${n}B` },
   }, { items })

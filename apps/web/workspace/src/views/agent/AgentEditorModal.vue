@@ -1874,7 +1874,7 @@ import {
 import { useI18n } from 'vue-i18n';
 import { selectInitialModelId } from '@nexus-web/core/utils/modelDefaults';
 import { hydrateAgentPromptRefs, serializeAgentPrompts } from '@/utils/agentPromptTemplates';
-import { copyWithToast } from '@/utils/clipboard';
+import { copyWithToast } from '@nexus-web/core/utils/clipboard';
 import { MessagePlugin } from 'tdesign-vue-next';
 import { useModalShell } from '@nexus-web/core/composables/useModalShell'
 import SettingsModalShell from '@nexus-web/core/components/SettingsModalShell.vue'
@@ -1904,7 +1904,7 @@ import {
   type PromptTemplate,
   type PromptTemplatesConfig,
 } from '@nexus-web/core/api/system/index';
-import { useUIStore } from '@/stores/ui';
+import { useUIStore } from '@nexus-web/core/stores/ui';
 import { useAuthStore } from '@nexus-web/core/stores/auth';
 import { useOrganizationStore } from '@nexus-web/core/stores/organization';
 import { useChatResourcesStore } from '@nexus-web/core/stores/chatResources';
@@ -1921,7 +1921,7 @@ import AgentShareSettings from '@/components/AgentShareSettings.vue';
 import { SKILL_ICON } from '@/types/mention';
 import { listEmbedChannels } from '@nexus-web/core/api/embed/index';
 import { ASSISTANT_ACCESS_LEVELS, type AssistantAccessLevel } from '@nexus-web/core/api/assistant';
-import { getRootZoom, rectToCssPx } from '@/utils/zoom';
+import { getRootZoom, rectToCssPx } from '@nexus-web/core/utils/zoom';
 import { agentChannelsPath } from '@/config/settingsRoute';
 import { toolboxLocation } from '@/config/toolbox';
 import {
@@ -1947,7 +1947,7 @@ import {
   modelCannotDisableThinking,
   optionsFor,
   type ReasoningLevel,
-} from '@/utils/reasoningEffort';
+} from '@nexus-web/core/utils/reasoningEffort';
 
 // File extensions offered in the agent-level chat attachment parsing policy.
 const CHAT_PARSER_EXTENSIONS = [

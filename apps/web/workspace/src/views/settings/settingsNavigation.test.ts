@@ -13,7 +13,7 @@ function setup(t: TestContext, path = '/platform/settings', back: unknown = null
   const mounted = fixtures.get(t)!.component(new URL('./Settings.vue', import.meta.url), {
     'vue-router': { useRoute: () => route, useRouter: () => ({ options: { history: { state: { back } } }, back: () => actions.push('back'), replace: (value: unknown) => actions.push(`replace:${typeof value === 'string' ? value : JSON.stringify(value)}`) }) },
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key }) },
-    '@/stores/ui': { useUIStore: () => ui },
+    '@nexus-web/core/stores/ui': { useUIStore: () => ui },
     '@nexus-web/core/composables/useModalShell': { useModalShell: () => ({ requestClose() {} }) },
     '@/config/settingsRoute': { isMigratedEnterpriseSection },
   })

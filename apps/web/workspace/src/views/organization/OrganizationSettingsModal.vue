@@ -758,7 +758,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { useModalShell } from '@nexus-web/core/composables/useModalShell'
 import SettingsModalShell from '@nexus-web/core/components/SettingsModalShell.vue'
 import { useI18n } from 'vue-i18n'
-import { copyWithToast } from '@/utils/clipboard'
+import { copyWithToast } from '@nexus-web/core/utils/clipboard'
 import {
   getOrganization,
   listOrgShares,

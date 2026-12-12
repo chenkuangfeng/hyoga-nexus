@@ -162,7 +162,7 @@ import type { ChatDisplayPreferences } from '@nexus-web/core/api/auth/index'
 import { useChatDisplayStore } from '@/stores/chatDisplay'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
-import { useSettingsStore } from '@/stores/settings'
+import { useSettingsStore } from '@nexus-web/core/stores/settings'
 import BrandColorPicker from '@nexus-web/core/components/BrandColorPicker.vue'
 import { useTheme, type ThemeMode } from '@nexus-web/core/composables/useTheme'
 import {

@@ -261,7 +261,7 @@ import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { getKnowledgeBaseById } from '@nexus-web/core/api/knowledge-base/index';
 import { getKnowledgeDetails } from '@nexus-web/core/api/knowledge-base/index';
-import { useSettingsStore } from '@/stores/settings';
+import { useSettingsStore } from '@nexus-web/core/stores/settings';
 import { SKILL_ICON, type MentionItem, type MentionItemType } from '@/types/mention';
 
 type DetailState = { loading: boolean; error?: string; data?: any };

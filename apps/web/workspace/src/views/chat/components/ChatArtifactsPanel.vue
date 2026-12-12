@@ -162,15 +162,15 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { deleteMessageArtifact, downloadArtifact } from '@nexus-web/core/api/chat/index'
-import { resolveFilePreviewExt } from '@/utils/filePreview'
+import { resolveFilePreviewExt } from '@nexus-web/core/utils/filePreview'
 import {
   formatArtifactDateTime,
   formatArtifactSize,
   type SessionArtifactItem,
 } from '@/utils/sessionArtifacts'
 import { useChatSandboxPanel, type ArtifactPanelFocusState } from '@/composables/useChatSandboxPanel'
-import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
-import DocumentPreview from '@/components/document-preview.vue'
+import { useConfirmDelete } from '@nexus-web/core/components/settings/useConfirmDelete'
+import DocumentPreview from '@nexus-web/core/components/document-preview.vue'
 import ArtifactFileIcon from './ArtifactFileIcon.vue'
 
 const props = withDefaults(

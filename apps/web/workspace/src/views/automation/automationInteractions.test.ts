@@ -25,7 +25,7 @@ function setup(t: TestContext, file: string, api: Record<string, unknown>, props
     'tdesign-vue-next': { MessagePlugin: { success() {}, error() {}, warning() {} } },
     '@nexus-web/core/api/automation': api,
     '@nexus-web/core/api/assistant': { ASSISTANT_ACCESS_LEVELS: ['read_only', 'confirm', 'auto_write'] },
-    '@/stores/ui': { useUIStore: () => ({ openSettings() {} }) },
+    '@nexus-web/core/stores/ui': { useUIStore: () => ({ openSettings() {} }) },
     '@nexus-web/core/stores/auth': { useAuthStore: () => ({ hasRole: () => false, currentUserId: 'me', effectiveTenantId: 'tenant-1' }) },
     '@nexus-web/core/api/nexus-agents': { listNexusAgents: async () => [{ id: 'agent-1', name: 'Helper', status: 'active' }, { id: 'agent-2', name: 'Archived only', status: 'archived' }] },
     '@nexus-web/core/api/im-connections': {

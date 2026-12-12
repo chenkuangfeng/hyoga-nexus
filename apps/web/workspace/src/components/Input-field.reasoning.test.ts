@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm'
 import test from 'node:test'
 import ts from 'typescript'
 import { computed, effectScope, reactive, ref, watch } from 'vue'
-import { supportedLevels, levelLabelKey, levelFromLegacy, clampLevel } from '../utils/reasoningEffort'
+import { supportedLevels, levelLabelKey, levelFromLegacy, clampLevel } from '@nexus-web/core/utils/reasoningEffort'
 
 const source = readFileSync(new URL('./Input-field.vue', import.meta.url), 'utf8')
 const start = source.indexOf('const selectedModel = computed(')

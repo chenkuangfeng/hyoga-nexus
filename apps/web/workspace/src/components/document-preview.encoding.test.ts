@@ -8,10 +8,10 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import { DOMParser } from '@xmldom/xmldom'
 import ts from 'typescript'
 import { createRenderer, h, ref } from 'vue'
-import * as filePreview from '../utils/filePreview'
+import * as filePreview from '../../../core/src/utils/filePreview.ts'
 
 const require = createRequire(import.meta.url)
-const filename = fileURLToPath(new URL('./document-preview.vue', import.meta.url))
+const filename = fileURLToPath(new URL('../../../core/src/components/document-preview.vue', import.meta.url))
 const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename })
 const script = compileScript(descriptor, { id: 'preview-encoding-test' }).content
   .replace('__expose();', '')
@@ -26,11 +26,11 @@ function fixture(bytes: Uint8Array, fileType: string) {
     exports,
     require(name: string) {
       if (name === 'vue' || name === 'xlsx') return require(name)
-      if (name === '@/utils/filePreview') return filePreview
+      if (name === '@nexus-web/core/utils/filePreview') return filePreview
       if (name === 'vue-i18n') return { useI18n: () => ({ t: (key: string) => key }) }
       // Encoding and SheetJS rendering stay real. DOM sanitization and the
       // unused preview formats/network adapters are outside this test's scope.
-      if (name === '@/utils/security') return { sanitizeHTML: (html: string) => html }
+      if (name === '@nexus-web/core/utils/security') return { sanitizeHTML: (html: string) => html }
       return {}
     },
     Blob, TextDecoder, URL, console,

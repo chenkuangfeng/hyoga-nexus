@@ -10,10 +10,10 @@ import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { downloadArtifactFile, type ArtifactLibraryItem } from '@nexus-web/core/api/artifacts'
-import { resolveFilePreviewExt, resolvePreviewKind } from '@/utils/filePreview'
+import { resolveFilePreviewExt, resolvePreviewKind } from '@nexus-web/core/utils/filePreview'
 import { formatArtifactSize } from '@/utils/sessionArtifacts'
 import { COLLAPSED_LIMIT, visibleArtifacts } from '@/utils/runArtifacts'
-import DocumentPreview from '@/components/document-preview.vue'
+import DocumentPreview from '@nexus-web/core/components/document-preview.vue'
 import ArtifactFileIcon from './ArtifactFileIcon.vue'
 
 const props = defineProps<{ items: ArtifactLibraryItem[] }>()

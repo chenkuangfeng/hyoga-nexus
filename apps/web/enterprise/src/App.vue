@@ -1,4 +1,17 @@
-<template><t-config-provider><router-view /></t-config-provider></template>
+<script setup lang="ts">
+import ManualKnowledgeEditor from '@nexus-web/core/components/manual-knowledge-editor.vue'
+import UploadConfirmHost from '@nexus-web/core/components/UploadConfirmHost.vue'
+import UploadTasksPanel from '@nexus-web/core/components/upload-tasks/UploadTasksPanel.vue'
+</script>
+
+<template>
+  <t-config-provider>
+    <router-view />
+    <ManualKnowledgeEditor />
+    <UploadConfirmHost scope="enterprise" />
+    <UploadTasksPanel scope="enterprise" />
+  </t-config-provider>
+</template>
 <style>
 html { color-scheme: light dark; }
 body, html, #app {

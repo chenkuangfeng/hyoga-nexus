@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createPinia, setActivePinia } from 'pinia'
-import { useUIStore } from './ui.ts'
-import { SIDEBAR_COLLAPSED_WIDTH } from '../utils/sidebarWidth.ts'
+import { useUIStore } from '@nexus-web/core/stores/ui'
+import { SIDEBAR_COLLAPSED_WIDTH } from '@nexus-web/core/utils/sidebarWidth'
 
 test('sidebar drag bounds, collapse, button restore, and saved width stay consistent', () => {
   const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')

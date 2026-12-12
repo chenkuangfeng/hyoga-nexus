@@ -1,6 +1,6 @@
 import { nextTick, watch } from 'vue'
-import { clearProtectedFileFailureCache, hydrateProtectedFileImages } from '../utils/security.ts'
-import type { ProtectedFileAccessContext } from '../utils/protectedFileAccess.ts'
+import { clearProtectedFileFailureCache, hydrateProtectedFileImages } from '@nexus-web/core/utils/security'
+import type { ProtectedFileAccessContext } from '@nexus-web/core/utils/protectedFileAccess'
 
 /** Retry after persisted completion/full reveal or a corrected authorization scope. */
 export function useProtectedImageRecovery(

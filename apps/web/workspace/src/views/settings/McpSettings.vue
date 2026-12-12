@@ -134,7 +134,7 @@ import {
   type MCPService
 } from '@nexus-web/core/api/mcp-service'
 import McpServiceDialog from './components/McpServiceDialog.vue'
-import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
+import { useConfirmDelete } from '@nexus-web/core/components/settings/useConfirmDelete'
 import { useAuthStore } from '@nexus-web/core/stores/auth'
 import { matchesResourceQuery } from '@/utils/resourceListSearch'
 import { usePageDraftStore, type McpServiceFormDraft } from '@/stores/pageDrafts'

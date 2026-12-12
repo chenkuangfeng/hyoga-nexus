@@ -1,4 +1,4 @@
-import { resolveFilePreviewExt, isKnownPreviewableFile } from './filePreview'
+import { resolveFilePreviewExt, isKnownPreviewableFile } from '@nexus-web/core/utils/filePreview'
 
 export type ChatAttachmentLike = {
   id?: string

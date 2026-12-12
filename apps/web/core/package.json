@@ -9,7 +9,24 @@
   },
   "dependencies": {
     "@microsoft/fetch-event-source": "catalog:",
-    "axios": "catalog:"
+    "@vue-office/pptx": "catalog:",
+    "axios": "catalog:",
+    "docx-preview": "catalog:",
+    "dompurify": "catalog:",
+    "highlight.js": "catalog:",
+    "jszip": "catalog:",
+    "katex": "catalog:",
+    "marked": "catalog:",
+    "marked-katex-extension": "catalog:",
+    "mermaid": "catalog:",
+    "papaparse": "catalog:",
+    "pdfjs-dist": "catalog:",
+    "vue-virtual-scroller": "catalog:",
+    "xlsx": "catalog:"
+  },
+  "devDependencies": {
+    "@types/dompurify": "catalog:",
+    "@types/papaparse": "catalog:"
   },
   "exports": {
     "./*.vue": "./src/*.vue",

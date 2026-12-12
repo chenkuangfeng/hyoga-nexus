@@ -791,7 +791,7 @@ import ChatActionIcon from '@/components/ChatActionIcon.vue';
 import ChatTimelineIcon from '@/components/ChatTimelineIcon.vue';
 import ChatRequestInfoButton from '@/components/ChatRequestInfoButton.vue';
 import ChatCitationFloat from '@/components/ChatCitationFloat.vue';
-import picturePreview from '@/components/picture-preview.vue';
+import picturePreview from '@nexus-web/core/components/picture-preview.vue';
 import ChatArtifactsDrawer from './ChatArtifactsDrawer.vue';
 import { isCollectingSkillArtifacts } from '@/utils/skillArtifacts';
 import { useArtifactArriveMotion } from '@/composables/useArtifactArriveMotion';
@@ -809,13 +809,13 @@ import { resolveCitationChunkId } from '@/utils/citationMarkdown';
 import { citationAnchorText } from '@/utils/citationAnchor';
 import { getWikiPage, type WikiPage } from '@nexus-web/core/api/wiki/index';
 import { MessagePlugin } from 'tdesign-vue-next';
-import { useUIStore } from '@/stores/ui';
-import { useSettingsStore } from '@/stores/settings';
+import { useUIStore } from '@nexus-web/core/stores/ui';
+import { useSettingsStore } from '@nexus-web/core/stores/settings';
 import { useAuthStore } from '@nexus-web/core/stores/auth';
 import { useI18n } from 'vue-i18n';
 import { useNexusChatActions } from '@/composables/nexusChatActions';
 import i18n from '@nexus-web/core/i18n/index';
-import { hydrateProtectedFileImages, sanitizeMarkdownHTML } from '@/utils/security';
+import { hydrateProtectedFileImages, sanitizeMarkdownHTML } from '@nexus-web/core/utils/security';
 import { useProtectedImageRecovery } from '@/composables/useProtectedImageRecovery';
 import {
   artifactIndexFromEventTarget,
@@ -823,7 +823,7 @@ import {
   renderArtifactReference,
   installArtifactLinkRenderer,
 } from '@/utils/sandboxArtifactRefs';
-import type { ProtectedFileAccessContext } from '@/utils/protectedFileAccess';
+import type { ProtectedFileAccessContext } from '@nexus-web/core/utils/protectedFileAccess';
 import { unwrapFinalAnswerWrappers, thinkingEqualsAnswer } from '@/utils/finalAnswer';
 import { getAgentToolIconName } from '@/utils/agent-tool-icons';
 import { getMcpToolDisplayType, getMcpToolTitle, mcpToolResultOutput } from '@/utils/mcpToolDisplay';
@@ -853,7 +853,7 @@ import {
   injectCachedMermaidSvg,
   type CachedMermaidSvgHtml,
 } from '@/utils/chatMessageShared';
-import { copyWithToast } from '@/utils/clipboard';
+import { copyWithToast } from '@nexus-web/core/utils/clipboard';
 import {
   configureMarkedForChatMarkdown,
   renderChatMarkdown,
@@ -865,8 +865,8 @@ import {
   appendMermaidSvgCache,
   createMermaidCodeRenderer,
   enhanceMarkdownContainer,
-} from '@/utils/mermaidShared';
-import { attachMarkdownEnhancementListeners, refreshMarkdownEnhancements } from '@/utils/markdownEnhancements';
+} from '@nexus-web/core/utils/mermaidShared';
+import { attachMarkdownEnhancementListeners, refreshMarkdownEnhancements } from '@nexus-web/core/utils/markdownEnhancements';
 import { useTypewriter } from '@/composables/useTypewriter';
 import { useChatDisplayStore } from '@/stores/chatDisplay';
 import { projectDisplayEvents, isImportantDisplayEvent } from '@/utils/chatDisplay';

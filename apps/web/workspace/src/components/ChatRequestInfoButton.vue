@@ -53,7 +53,7 @@ import {
   buildChatRequestDebugPayload,
   type ChatRequestDebugInfo,
 } from '@nexus-web/core/utils/chatRequestDebug';
-import { copyWithToast } from '@/utils/clipboard';
+import { copyWithToast } from '@nexus-web/core/utils/clipboard';
 
 const props = defineProps<{
   session: Record<string, unknown>;

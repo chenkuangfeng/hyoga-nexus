@@ -13,7 +13,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { formatFileSize } from '@/utils/files'
+import { formatFileSize } from '@nexus-web/core/utils/files'
 import type { WriteSandboxFileData } from '@/types/tool-results'
 import ResultRow from './ResultRow.vue'
 

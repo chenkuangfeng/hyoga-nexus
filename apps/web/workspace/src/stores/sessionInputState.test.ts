@@ -3,10 +3,10 @@ import { after, before, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createServer, type ViteDevServer } from 'vite'
 import { createPinia } from 'pinia'
-import type { SessionLastRequestStatePayload } from './settings'
+import type { SessionLastRequestStatePayload } from '@nexus-web/core/stores/settings'
 
 let server: ViteDevServer
-let useSettingsStore: typeof import('./settings').useSettingsStore
+let useSettingsStore: typeof import('@nexus-web/core/stores/settings').useSettingsStore
 const savedStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
 const items = new Map<string, string>()
 
@@ -23,10 +23,13 @@ before(async () => {
       load(id) { if (id === '\0offline-request') return 'const request = () => { throw new Error("Unexpected network request") }; export { request as get, request as post, request as put, request as del };' },
     }],
     optimizeDeps: { noDiscovery: true, entries: [] },
-    resolve: { alias: { '@': fileURLToPath(new URL('../', import.meta.url)) } },
+    resolve: { alias: {
+      '@': fileURLToPath(new URL('../', import.meta.url)),
+      '@nexus-web/core': fileURLToPath(new URL('../../../core/src', import.meta.url)),
+    } },
     server: { middlewareMode: true, hmr: false }, appType: 'custom',
   })
-  ;({ useSettingsStore } = await server.ssrLoadModule('/src/stores/settings.ts'))
+  ;({ useSettingsStore } = await server.ssrLoadModule(fileURLToPath(new URL('../../../core/src/stores/settings.ts', import.meta.url))))
 })
 
 beforeEach(() => items.clear())

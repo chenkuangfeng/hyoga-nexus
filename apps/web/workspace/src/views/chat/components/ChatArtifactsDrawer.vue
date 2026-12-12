@@ -180,9 +180,9 @@ import { computed, onMounted, onUnmounted, ref, watch, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { downloadArtifact, listMessageArtifacts, type ArtifactMeta } from '@nexus-web/core/api/chat/index'
-import { getFileIcon } from '@/utils/files'
-import { resolveFilePreviewExt } from '@/utils/filePreview'
-import DocumentPreview from '@/components/document-preview.vue'
+import { getFileIcon } from '@nexus-web/core/utils/files'
+import { resolveFilePreviewExt } from '@nexus-web/core/utils/filePreview'
+import DocumentPreview from '@nexus-web/core/components/document-preview.vue'
 
 const LIST_WIDTH = 440
 const PREVIEW_WIDTH_KEY = 'weknora-chat-artifact-preview-width'

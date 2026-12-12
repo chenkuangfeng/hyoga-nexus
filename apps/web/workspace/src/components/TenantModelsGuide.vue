@@ -11,7 +11,7 @@ import {
   isGlobalUserGuideDone,
   markContextualGuideDone,
 } from '@nexus-web/core/config/contextualGuides'
-import { useUIStore } from '@/stores/ui'
+import { useUIStore } from '@nexus-web/core/stores/ui'
 import type { SpotlightGuideStep } from '@nexus-web/core/types/spotlightGuide'
 
 const props = withDefaults(

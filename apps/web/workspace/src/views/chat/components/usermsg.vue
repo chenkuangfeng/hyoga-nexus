@@ -81,15 +81,15 @@
 </template>
 <script setup>
 import { computed, ref, watch, onMounted, nextTick } from "vue";
-import { hydrateProtectedFileImages } from '@/utils/security';
-import picturePreview from '@/components/picture-preview.vue';
+import { hydrateProtectedFileImages } from '@nexus-web/core/utils/security';
+import picturePreview from '@nexus-web/core/components/picture-preview.vue';
 import ArtifactFileIcon from './ArtifactFileIcon.vue';
 import ChatActionIcon from '@/components/ChatActionIcon.vue';
 import { useI18n } from 'vue-i18n';
 import { useChatAttachmentPreviewDrawer } from '@/composables/useChatAttachmentPreviewDrawer';
 import { isPreviewableAttachment, resolveAttachmentFileType } from '@/utils/attachmentPreview';
 import { SKILL_ICON } from '@/types/mention';
-import { copyWithToast } from '@/utils/clipboard';
+import { copyWithToast } from '@nexus-web/core/utils/clipboard';
 import { formatMessageTimestamp, getConversationTimestampModel } from '@/utils/messageTimestamp';
 const emit = defineEmits(['retry-steer', 'remove-steer', 'fork', 'rewind']);
 

@@ -19,8 +19,8 @@ function setup(t: TestContext, api: Record<string, unknown>, confirm: (options: 
     '@nexus-web/core/api/artifacts': api,
     '@/utils/artifactLibrary': library,
     '@/utils/sessionArtifacts': { formatArtifactDateTime: (v: string) => v, formatArtifactSize: (v: number) => `${v}B` },
-    '@/utils/filePreview': { resolveFilePreviewExt: (name: string, type: string) => type || name.split('.').pop() },
-    '@/components/settings/useConfirmDelete': { useConfirmDelete: () => confirm },
+    '@nexus-web/core/utils/filePreview': { resolveFilePreviewExt: (name: string, type: string) => type || name.split('.').pop() },
+    '@nexus-web/core/components/settings/useConfirmDelete': { useConfirmDelete: () => confirm },
   }, {})
   return { ...page, pushed }
 }

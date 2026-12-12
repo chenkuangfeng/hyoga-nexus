@@ -238,11 +238,11 @@ import {
   type ArtifactCategory,
 } from '@/utils/artifactLibrary'
 import { formatArtifactDateTime, formatArtifactSize } from '@/utils/sessionArtifacts'
-import { resolveFilePreviewExt } from '@/utils/filePreview'
-import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
-import EmptyState from '@/components/EmptyState.vue'
+import { resolveFilePreviewExt } from '@nexus-web/core/utils/filePreview'
+import { useConfirmDelete } from '@nexus-web/core/components/settings/useConfirmDelete'
+import EmptyState from '@nexus-web/core/components/EmptyState.vue'
 import ResourceIcon from '@/components/icons/ResourceIcon.vue'
-import DocumentPreview from '@/components/document-preview.vue'
+import DocumentPreview from '@nexus-web/core/components/document-preview.vue'
 import ArtifactFileIcon from '@/views/chat/components/ArtifactFileIcon.vue'
 
 const PAGE_SIZE = 30

@@ -203,7 +203,7 @@ import { useChatResourcesStore } from '@nexus-web/core/stores/chatResources';
 import SessionSidebarRow from './SessionSidebarRow.vue';
 import { removeNativeSession } from './sessionMutations'
 import PanelResizeHandle from './PanelResizeHandle.vue';
-import { SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from '@/utils/sidebarWidth';
+import { SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from '@nexus-web/core/utils/sidebarWidth';
 import {
     SESSION_MUTATION_EVENT,
     notifySessionMutation,
@@ -239,7 +239,7 @@ import { useAuthStore } from '@nexus-web/core/stores/auth';
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities';
 import { TOOLBOX_ITEMS, canAccessToolboxSection } from '@/config/toolbox';
 import { useOrganizationStore } from '@nexus-web/core/stores/organization';
-import { useUIStore } from '@/stores/ui';
+import { useUIStore } from '@nexus-web/core/stores/ui';
 import { useCommandPaletteStore } from '@/stores/commandPalette';
 import { MessagePlugin } from "tdesign-vue-next";
 import UserMenu from '@/components/UserMenu.vue';

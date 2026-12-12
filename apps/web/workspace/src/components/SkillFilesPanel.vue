@@ -118,9 +118,9 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import hljs from 'highlight.js'
 import 'katex/dist/katex.min.css'
-import { copyWithToast } from '@/utils/clipboard'
-import { getFileIcon } from '@/utils/files'
-import { sanitizeMarkdownHTML, safeMarkdownToHTML } from '@/utils/security'
+import { copyWithToast } from '@nexus-web/core/utils/clipboard'
+import { getFileIcon } from '@nexus-web/core/utils/files'
+import { sanitizeMarkdownHTML, safeMarkdownToHTML } from '@nexus-web/core/utils/security'
 import {
   createChatMarkdownRenderer,
   renderChatMarkdown,
@@ -128,7 +128,7 @@ import {
 import {
   createMermaidCodeRenderer,
   enhanceMarkdownContainer,
-} from '@/utils/mermaidShared'
+} from '@nexus-web/core/utils/mermaidShared'
 import {
   getCatalogSkillFile,
   listCatalogSkillFiles,

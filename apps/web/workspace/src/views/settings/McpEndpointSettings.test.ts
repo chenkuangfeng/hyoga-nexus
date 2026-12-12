@@ -20,7 +20,7 @@ function setup(t: Parameters<typeof fixture>[0], list?: (tenant: string) => Prom
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key }) },
     'tdesign-vue-next': { DialogPlugin: { confirm: (options: typeof confirmation) => { confirmation = options; return { hide() {} } } } },
     '@/composables/useApiBaseUrlDisplay': { useApiBaseUrlDisplay: () => ({ apiBaseUrlDisplay: ref('http://localhost') }) },
-    '@/utils/clipboard': { copyWithToast() {} },
+    '@nexus-web/core/utils/clipboard': { copyWithToast() {} },
     '@/utils/mcpEndpointSnippets': { buildMcpEndpointUrl: () => '/mcp/endpoint', buildHttpClientSnippet: () => '' },
   })
   return { ...mounted, auth, row, finish: () => resolveCreate({ endpoint: row, token: 'secret-once' }), confirm: () => confirmation!.onConfirm(), mutations: () => mutations }

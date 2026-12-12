@@ -47,8 +47,8 @@ import {
   createSafeImage,
   isValidImageURL,
   hydrateProtectedFileImages,
-} from '@/utils/security'
-import type { ProtectedFileAccessContext } from '@/utils/protectedFileAccess'
+} from '@nexus-web/core/utils/security'
+import type { ProtectedFileAccessContext } from '@nexus-web/core/utils/protectedFileAccess'
 import {
   createChatMarkdownRenderer,
   renderChatMarkdown,
@@ -57,7 +57,7 @@ import {
   createMermaidCodeRenderer,
   ensureMermaidInitialized,
   enhanceMarkdownContainer,
-} from '@/utils/mermaidShared'
+} from '@nexus-web/core/utils/mermaidShared'
 import { useEmbedCitationPopover } from '@/composables/useEmbedCitationPopover'
 import { useTypewriter } from '@/composables/useTypewriter'
 import { vStableHtml } from '@/directives/stableHtml'

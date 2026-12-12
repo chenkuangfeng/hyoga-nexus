@@ -45,7 +45,7 @@ function fixture() {
       MessagePlugin: { success() {}, error() {}, warning(message: string) { warnings.push(message) } },
     },
     '../host': { useKnowledgeEditorHost: () => ui },
-    '@/stores/ui': { useUIStore: () => ui },
+    '@nexus-web/core/stores/ui': { useUIStore: () => ui },
     '@nexus-web/core/stores/auth': { useAuthStore: () => ({ hasRole: () => true }) },
     '@nexus-web/core/stores/organization': { useOrganizationStore: () => ({ sharedKnowledgeBases: [] }) },
     '@nexus-web/core/stores/chatResources': { useChatResourcesStore: () => chat },
@@ -58,7 +58,7 @@ function fixture() {
     '@nexus-web/core/api/embed/index': { listEmbedChannels: async () => ({ data: [] }) },
     '@nexus-web/core/api/skill/index': {},
     '@nexus-web/core/api/system/index': { isNamedSandboxBackend: () => true },
-    '@/utils/clipboard': { copyWithToast() {} },
+    '@nexus-web/core/utils/clipboard': { copyWithToast() {} },
   }
   function evaluate(code: string) {
     const exports: any = {}

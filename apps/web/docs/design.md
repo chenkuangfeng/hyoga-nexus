@@ -292,7 +292,7 @@ UsagePage 是 Nexus 自身用量契约的管理页，沿用现有页面和公共
 
 ## 双应用资源入口及编辑容器
 
-工作台 Settings 只导入 GeneralSettings、UserProfile、NexusMemorySettings 与旧书签迁移说明，所有角色都不提供空间、模型、工具等设置导航。UserMenu 使用 UI store 弹出设置，保留底层路由；SettingsModalShell 提供焦点循环和关闭后焦点恢复。工作台目录直接读取可见知识库和智能体，使用请求代次隔离身份切换；资源变更通知合并后刷新。KnowledgeBase 内容页不挂载资源设置编辑器，内容操作仍由现有 canEdit 和服务端维护授权控制。普通 POST knowledge/bases 校验成员身份后返回 Forbidden；admin 创建接口保留 enterprise_kbs:manage 授权，无数据库迁移、不改变已有库归属。
+工作台 Settings 只导入 GeneralSettings、UserProfile、NexusMemorySettings 与旧书签迁移说明，所有角色都不提供空间、模型、工具等设置导航。UserMenu 使用 UI store 弹出设置，保留底层路由；SettingsModalShell 提供焦点循环和关闭后焦点恢复。工作台目录直接读取可见知识库和智能体，使用请求代次隔离身份切换；资源变更通知合并后刷新。知识库内容页位于 `core/src/views/knowledge/KnowledgeBase.vue`，员工工作台与企业内容路由共同加载；页面通过 `scope` 生成列表、详情和 FAQ 导航，并以服务端 `can_edit`、`can_manage` 控制内容维护与治理按钮，旧的共享授权和角色判断只作为字段缺失时的兼容回退。普通 POST knowledge/bases 校验成员身份后返回 Forbidden；admin 创建接口保留 enterprise_kbs:manage 授权，无数据库迁移、不改变已有库归属。
 
 useEditorPresentation 在 core 提供管理端注入的 modal/route/drawer 偏好。EditorDialog、SettingDrawer 与 SettingsModalShell 消费该偏好；没有注入的员工或嵌入页面保留自身行为。路由模式通过 editor 查询参数增加历史，浏览器返回发出关闭；关闭删除该参数。仅编辑位置查询变化不重新加载管理权限，账号/企业变化仍使上下文失效。编辑位置使用组件独立标识，关闭、卸载及迟到导航只清理自身位置，不能影响随后打开的其他编辑器。界面偏好属于当前用户当前浏览器，不作为服务端权限事实。
 
@@ -301,7 +301,7 @@ useEditorPresentation 在 core 提供管理端注入的 modal/route/drawer 偏�
 | 页面/组件 | WeKnora e1f9a6166 来源 | Nexus 必要适配 |
 | --- | --- | --- |
 | 企业智能体与知识库目录 | views/agent/AgentList.vue、views/knowledge/KnowledgeBaseList.vue、components/ResourceListToolbar.vue、components/css/resource-card.less | `ResourceManagementDirectory` 沿用标题同行操作、左侧目录范围与右侧搜索、20px/28px 内容留白、260px 最小卡宽及 10px 间距。名称排序在当前已加载目录执行，范围及数量来自企业接口。`ResourceDirectoryCard` 保留类型图标、右上更多操作与底部指标，企业管理动作沿用现有授权 |
-| 企业知识库内容 | views/knowledge/KnowledgeBase.vue | 使用面包屑、可管理知识库切换、标题行分段页签及内容工具栏；Wiki 来源说明使用标题下轻量提示。文档、问答和 Wiki 继续使用 Nexus 的内容表格、分页及编辑交互 |
+| 企业知识库内容 | views/knowledge/KnowledgeBase.vue | 员工工作台与企业端共用 `core` 页面，企业宿主只传入 `scope="enterprise"`。使用面包屑、知识库切换、标题行分段页签及内容工具栏；Wiki 来源说明使用标题下轻量提示。文档、问答、Wiki、图谱和图片库继续使用同一套 Nexus 交互，按钮由服务端 `can_edit`、`can_manage` 控制 |
 | ModelsPage | views/settings/ModelSettings.vue | 同行标题操作、类型标签、搜索与紧凑卡片。卡片可编辑、复制和删除，连接测试位于编辑抽屉。 |
 | ModelEditorDialog | components/ModelEditorDialog.vue、components/settings/SettingDrawer.vue | 以模型为单位编辑接入，复用企业模型版本、加密凭据和草稿测试契约。 |
 | ModelDebugDrawer | components/ModelDebugDrawer.vue | 使用已保存版本执行文本、图像或音频调试。 |
@@ -317,11 +317,11 @@ useEditorPresentation 在 core 提供管理端注入的 modal/route/drawer 偏�
 
 ## 知识库文档目录和上传
 
-员工工作台和企业管理端复用 `core/src/components/knowledge/documents/` 中的目录布局、树、新建目录弹窗、文件选择器和上传确认弹窗。目录树及选择器沿用 WeKnora e1f9a6166 的同名组件，上传确认沿用其 `views/knowledge/components/UploadConfirmDialog.vue` 和 `FolderPickerMenu.vue`。确认前可增删文件及调整目标目录，传输保留本地文件夹名称和相对路径。工作台继续使用上传与解析任务队列，企业端使用知识库默认解析配置并展示当前批次进度，企业或知识库等作用域变化时丢弃待确认批次。企业 Wiki 从「文档」标签进入源文件管理。手动创建目录可保存没有文件的目录，浏览器文件夹选择传入包含文件的路径。
+员工工作台和企业管理端复用 `core/src/views/knowledge/KnowledgeBase.vue`，并共用 `core/src/components/knowledge/documents/` 中的目录布局、树、新建目录弹窗、文件选择器和上传确认弹窗。目录树及选择器沿用 WeKnora e1f9a6166 的同名组件，上传确认沿用其 `views/knowledge/components/UploadConfirmDialog.vue` 和 `FolderPickerMenu.vue`。确认前可增删文件及调整目标目录，传输保留本地文件夹名称和相对路径。两端使用同一套上传与解析任务队列；`scope` 只决定任务面板返回路径和模型设置跳转，企业或知识库等作用域变化时丢弃待确认批次。企业 Wiki 从「文档」标签进入源文件管理。手动创建目录可保存没有文件的目录，浏览器文件夹选择传入包含文件的路径。
 
-企业知识库内容页的标题行按 WeKnora `KnowledgeBase.vue` 组合面包屑、分隔符和 `secondarycontainer` 分段页签，描述与 Wiki 来源提示依次置于标题下方；上传进度不再占用页头，而是使用右下角任务面板显示目的地、当前文件、总进度和批次计数。企业上传确认弹窗不再使用窄尺寸特例，统一沿用 WeKnora `UploadConfirmDialog.vue` 的 `92vw / 1160px / 85vh / 750px` 外壳及左侧文件区、设置导航、右侧内容区和页脚。`useLibraryDefaults` 只把右侧改为“使用知识库默认配置”说明与只读分块摘要，不开放覆盖编辑；知识库 DTO 的可选 `chunking_config.chunk_size`、`chunk_overlap` 仅用于展示，缺失时显示破折号，提交仍保持空 `processConfig`。窄屏沿用参考实现的堆叠规则，关闭按钮保留品牌色焦点轮廓。
+共享内容页的标题行按 WeKnora `KnowledgeBase.vue` 组合面包屑、分隔符和 `secondarycontainer` 分段页签，描述与 Wiki 来源提示依次置于标题下方；上传进度不再占用页头，而是使用右下角任务面板显示目的地、当前文件、总进度和批次计数。上传确认弹窗统一沿用 WeKnora `UploadConfirmDialog.vue` 的 `92vw / 1160px / 85vh / 750px` 外壳及左侧文件区、设置导航、右侧内容区和页脚，两端都可查看并调整本次解析覆盖；窄屏沿用参考实现的堆叠规则，关闭按钮保留品牌色焦点轮廓。企业作用域下知识库切换只列出企业库，面包屑和 FAQ 导航使用 `/knowledge/:kbId/content`，设置按钮交给企业管理目录处理。
 
-文档列表和卡片复用 Web core 的 `DocumentListView.vue`、`DocumentCardView.vue` 及其文件图标、操作菜单和空状态，源自 WeKnora e1f9a6166 的 `views/knowledge/components/` 同名视图。共用工具栏处理目录面包屑、搜索和视图切换，同源应用读取同一个浏览器视图偏好。Workspace 注入标签编辑器和解析轨迹，企业端通过原生 DTO 提供文档状态、大小、更新时间及错误原因，通过操作菜单执行下载、重试、重新索引和删除。
+文档列表和卡片复用 Web core 的 `DocumentListView.vue`、`DocumentCardView.vue` 及其文件图标、操作菜单和空状态，源自 WeKnora e1f9a6166 的 `views/knowledge/components/` 同名视图。共用工具栏处理目录面包屑、搜索和视图切换，两端读取同一个浏览器视图偏好。标签编辑、解析轨迹、下载、重试、重新索引和删除均由共享页面根据服务端 `can_edit` 展示，企业端不再维护第二套内容页。
 
 ### 沙箱引擎配置
 

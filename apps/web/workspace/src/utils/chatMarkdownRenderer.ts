@@ -3,7 +3,7 @@ import markedKatex from 'marked-katex-extension'
 import type { Tokens } from 'marked'
 
 import type { CachedMermaidSvgHtml } from './mermaidStreaming.ts'
-import { ensureLiteralSingleTildeOnGlobalMarked } from './markedLiteralTilde.ts'
+import { ensureLiteralSingleTildeOnGlobalMarked } from '@nexus-web/core/utils/markedLiteralTilde.ts'
 import { normalizeSandboxArtifactRefs } from './sandboxArtifactRefs.ts'
 import {
   collapseStandaloneCitationParagraphs,

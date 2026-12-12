@@ -204,7 +204,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import ModelSelector from '@nexus-web/core/components/ModelSelector.vue'
 import { useAuthStore } from '@nexus-web/core/stores/auth'
-import { useUIStore } from '@/stores/ui'
+import { useUIStore } from '@nexus-web/core/stores/ui'
 import { getTenantMemoryConfig, updateTenantMemoryConfig, type MemoryConfig } from '@nexus-web/core/api/memory'
 
 const { t } = useI18n()

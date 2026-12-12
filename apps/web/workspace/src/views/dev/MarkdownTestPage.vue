@@ -124,7 +124,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick, watch } from 'vue';
 import 'katex/dist/katex.min.css';
-import { sanitizeMarkdownHTML } from '@/utils/security';
+import { sanitizeMarkdownHTML } from '@nexus-web/core/utils/security';
 import {
   createChatMarkdownRenderer,
   renderChatMarkdown,
@@ -134,7 +134,7 @@ import {
   ensureMermaidInitialized,
   enhanceMarkdownContainer,
   createMermaidCodeRenderer,
-} from '@/utils/mermaidShared';
+} from '@nexus-web/core/utils/mermaidShared';
 import {
   replaceIncompleteMermaidWithPlaceholder,
   prepareStreamingMermaidMarkdown,

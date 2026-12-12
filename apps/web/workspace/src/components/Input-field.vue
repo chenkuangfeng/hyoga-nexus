@@ -6,8 +6,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { onBeforeRouteUpdate } from 'vue-router';
 import { MessagePlugin } from "tdesign-vue-next";
 import type { SendMessageOptions } from '@/utils/questionOrigin';
-import { useSettingsStore } from '@/stores/settings';
-import { useUIStore } from '@/stores/ui';
+import { useSettingsStore } from '@nexus-web/core/stores/settings';
+import { useUIStore } from '@nexus-web/core/stores/ui';
 import { useMenuStore } from '@/stores/menu';
 import { listKnowledgeBases, searchKnowledge, batchQueryKnowledge, listKnowledgeTags } from '@nexus-web/core/api/knowledge-base/index';
 import { listMCPServices, type MCPService } from '@nexus-web/core/api/mcp-service';
@@ -19,7 +19,7 @@ import KnowledgeBaseSelector from './KnowledgeBaseSelector.vue';
 import MentionSelector from './MentionSelector.vue';
 import AgentSelector from './AgentSelector.vue';
 import { getCaretCoordinates } from '@/utils/caret';
-import { getRootZoom, rectToCssPx, cssViewportSize } from '@/utils/zoom';
+import { getRootZoom, rectToCssPx, cssViewportSize } from '@nexus-web/core/utils/zoom';
 import { type ModelConfig } from '@nexus-web/core/api/model/index';
 import {
   formatContextWindow,
@@ -57,7 +57,7 @@ import {
 } from '@/utils/agent-readiness';
 import { formatLocalizedList } from '@/utils/format-list';
 import { SKILL_ICON, type MentionItem, type MentionItemType, type MentionRequestItem } from '@/types/mention';
-import { supportedLevels, levelLabelKey, levelFromLegacy, clampLevel, type ReasoningLevel } from '@/utils/reasoningEffort';
+import { supportedLevels, levelLabelKey, levelFromLegacy, clampLevel, type ReasoningLevel } from '@nexus-web/core/utils/reasoningEffort';
 
 const route = useRoute();
 const router = useRouter();

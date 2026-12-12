@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
-import DocumentPreview from './document-preview.vue'
-import { RESOURCE_PREVIEW_EVENT, type LoadedProtectedFile } from '@/utils/protectedResource'
+import DocumentPreview from '@nexus-web/core/components/document-preview.vue'
+import { RESOURCE_PREVIEW_EVENT, type LoadedProtectedFile } from '@nexus-web/core/utils/protectedResource'
 
 const file = shallowRef<LoadedProtectedFile | null>(null)
 const visible = ref(false)

@@ -329,7 +329,7 @@ import CredentialResource, {
   type CredentialFieldDef,
   type CredentialResourceApi,
 } from '@/components/credentials/CredentialResource.vue'
-import { useConfirmDelete } from '@/components/settings/useConfirmDelete'
+import { useConfirmDelete } from '@nexus-web/core/components/settings/useConfirmDelete'
 import { useAuthStore } from '@nexus-web/core/stores/auth'
 import { useChatResourcesStore } from '@nexus-web/core/stores/chatResources'
 import { providerLogo } from './providerLogos'
