@@ -587,11 +587,14 @@ const handleAction = (action: DocumentAction, item: KnowledgeItem) => {
   &:focus-within .row-more-btn,
   &:hover .row-more-btn,
   &.menu-open .row-more-btn,
-  &.selected .row-file-error { color: var(--td-error-color); overflow-wrap: anywhere; }
-
-.row-more-btn {
+  &.selected .row-more-btn {
     opacity: 1;
   }
+}
+
+.row-file-error {
+  color: var(--td-error-color);
+  overflow-wrap: anywhere;
 }
 
 /* A folder is an entry in the same grid as a document, so every column stays

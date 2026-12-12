@@ -2,9 +2,11 @@
 import { get, post, del, put } from '../utils/request'
 export type EnterpriseKnowledgeType = 'document' | 'faq' | 'wiki'
 export type KnowledgeVisibility = 'private' | 'tenant' | 'scoped'
+export interface EnterpriseKnowledgeChunkingDefaults { chunk_size?: number; chunk_overlap?: number }
 export interface EnterpriseKnowledgeBase {
   id: string; tenant_id: string; name: string; description: string; type: EnterpriseKnowledgeType
   graph_enabled?: boolean
+  chunking_config?: EnterpriseKnowledgeChunkingDefaults
   visibility: KnowledgeVisibility; knowledge_count: number; can_manage: boolean; created_at?: string; updated_at?: string
 }
 export interface KnowledgeMaintainer { user_id: string; display_name: string | null; email: string | null; granted_by: string; granted_at: string }
@@ -21,8 +23,16 @@ export function enterpriseBaseFromResponse(value: unknown, tenant: string): Ente
   const row = object(value)
   if (row.tenant_id !== tenant || row.ownership !== 'enterprise' || row.shared !== false || typeof row.can_manage !== 'boolean' || !['document', 'faq', 'wiki'].includes(string(row.type)) || !['private', 'tenant', 'scoped'].includes(string(row.visibility)) || !Number.isSafeInteger(row.knowledge_count) || Number(row.knowledge_count) < 0) throw invalid()
   const strategy = row.indexing_strategy === undefined ? undefined : object(row.indexing_strategy)
+  const chunking = row.chunking_config === undefined ? undefined : object(row.chunking_config)
+  const chunkSize = chunking?.chunk_size, chunkOverlap = chunking?.chunk_overlap
+  if (chunkSize !== undefined && (!Number.isSafeInteger(chunkSize) || Number(chunkSize) < 1)) throw invalid()
+  if (chunkOverlap !== undefined && (!Number.isSafeInteger(chunkOverlap) || Number(chunkOverlap) < 0)) throw invalid()
   return { id: string(row.id), tenant_id: tenant, name: string(row.name), description: string(row.description), type: row.type as EnterpriseKnowledgeType, visibility: row.visibility as KnowledgeVisibility, knowledge_count: Number(row.knowledge_count), can_manage: row.can_manage,
     ...(strategy?.graph === undefined ? {} : { graph_enabled: bool(strategy.graph) }),
+    ...(chunking === undefined ? {} : { chunking_config: {
+      ...(chunkSize === undefined ? {} : { chunk_size: Number(chunkSize) }),
+      ...(chunkOverlap === undefined ? {} : { chunk_overlap: Number(chunkOverlap) }),
+    } }),
     ...(row.created_at === undefined ? {} : { created_at: string(row.created_at) }),
     ...(row.updated_at === undefined ? {} : { updated_at: string(row.updated_at) }) }
 }

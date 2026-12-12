@@ -41,7 +41,7 @@ const knowledgeOptions = computed(() => knowledgeBases.value.map(row => ({
 const loading = ref(false), working = ref(false), error = ref(''), ready = ref(false)
 const keyword = ref(''), page = ref(1), pageSize = 20, total = ref(0)
 const documents = ref<EnterpriseKnowledgeDocument[]>([]), faqEntries = ref<EnterpriseFaqEntry[]>([]), wikiPages = ref<EnterpriseWikiPage[]>([])
-const uploadLabel = ref(''), uploadPercent = ref(0)
+const uploadLabel = ref(''), uploadPercent = ref(0), uploadIndex = ref(0), uploadTotal = ref(0)
 const pendingUpload = ref<File[] | null>(null)
 const folderTree = ref<KnowledgeFolderTree | null>(null), folder = ref(''), folderLoading = ref(false)
 const folderOptions = computed(() => buildFolderOptions(folderTree.value?.folders ?? []))
@@ -68,6 +68,8 @@ const folderCollapsed = ref(false), wikiTab = ref('pages')
 const graphView = ref(false)
 const contentTab = computed(() => graphView.value ? 'entity-graph'
   : knowledgeBase.value?.type === 'wiki' ? wikiTab.value : 'documents')
+const showContentTabs = computed(() => ready.value && !!knowledgeBase.value
+  && (knowledgeBase.value.type === 'wiki' || !!knowledgeBase.value.graph_enabled))
 const documentMode = computed(() => knowledgeBase.value?.type === 'document'
   || (knowledgeBase.value?.type === 'wiki' && wikiTab.value === 'documents'))
 let rowsRequest = 0, foldersRequest = 0
@@ -91,7 +93,7 @@ function reset() {
   page.value = 1; total.value = 0; documents.value = []; faqEntries.value = []; wikiPages.value = []
   folderTree.value = null; folder.value = ''; folderLoading.value = false; folderCollapsed.value = false; wikiTab.value = 'pages'; graphView.value = false
   documentQuery.value = keyword.value.trim()
-  pendingUpload.value = null; uploadLabel.value = ''; uploadPercent.value = 0
+  pendingUpload.value = null; uploadLabel.value = ''; uploadPercent.value = 0; uploadIndex.value = 0; uploadTotal.value = 0
   faqDialog.value = false; faqSaving.value = false; faqEditId.value = null
   wikiDialog.value = false; wikiLoading.value = false; wikiSaving.value = false; wikiEditSlug.value = null
 }
@@ -221,9 +223,10 @@ async function uploadFiles(result: UploadConfirmResult) {
   const current = epoch, scope = tenant.value, user = String(auth.user?.id || ''), id = knowledgeBase.value.id
   const failed: string[] = []
   working.value = true; let uploaded = 0, deduplicated = 0
-  for (const file of files) {
+  uploadTotal.value = files.length; uploadIndex.value = 0
+  for (const [index, file] of files.entries()) {
     if (!currentScope(current, scope, user, id)) break
-    uploadLabel.value = file.name; uploadPercent.value = 0
+    uploadIndex.value = index; uploadLabel.value = file.name; uploadPercent.value = 0
     try {
       const result = await uploadEnterpriseKnowledgeDocument(scope, id, file, (loaded, totalBytes) => {
         if (currentScope(current, scope, user, id)) uploadPercent.value = Math.min(100, Math.floor(loaded / totalBytes * 100))
@@ -231,9 +234,10 @@ async function uploadFiles(result: UploadConfirmResult) {
       if (!currentScope(current, scope, user, id)) return
       uploaded++; if (result.deduplicated) deduplicated++
     } catch { failed.push(file.name) }
+    uploadIndex.value = index + 1
   }
   if (!currentScope(current, scope, user, id)) return
-  working.value = false; uploadLabel.value = ''; page.value = 1
+  working.value = false; uploadLabel.value = ''; uploadPercent.value = 0; uploadIndex.value = 0; uploadTotal.value = 0; page.value = 1
   if (uploaded) void MessagePlugin.success(t('adminKnowledge.content.uploaded', { count: uploaded, deduplicated }))
   await Promise.all([loadRows(current, scope, user, id), refreshFolders()])
   if (failed.length && currentScope(current, scope, user, id)) {
@@ -362,32 +366,52 @@ onBeforeUnmount(reset)
 <template>
   <section class="knowledge-content-page" :class="{ 'document-mode': documentMode && !graphView }">
     <header class="document-header">
-      <nav :aria-label="t('adminKnowledge.content.title')">
-        <h2 class="document-breadcrumb">
-          <RouterLink class="breadcrumb-link" to="/knowledge">{{ t('consoleLayout.knowledgeManagement') }}</RouterLink>
-          <t-icon name="chevron-right" class="breadcrumb-separator" aria-hidden="true" />
-          <t-dropdown v-if="knowledgeBase" :options="knowledgeOptions" trigger="click" placement="bottom-left" @click="switchKnowledgeBase">
-            <button type="button" class="breadcrumb-link breadcrumb-current" aria-haspopup="true">
-              <span>{{ knowledgeBase.name }}</span><t-icon name="chevron-down" size="16px" aria-hidden="true" />
-            </button>
-          </t-dropdown>
-          <span v-else>{{ t('adminKnowledge.content.title') }}</span>
-        </h2>
-      </nav>
-      <p v-if="knowledgeBase?.description" class="document-subtitle">{{ knowledgeBase.description }}</p>
+      <div class="document-header-title">
+        <div class="document-title-row">
+          <nav :aria-label="t('adminKnowledge.content.title')">
+            <h2 class="document-breadcrumb">
+              <RouterLink class="breadcrumb-link" to="/knowledge">{{ t('consoleLayout.knowledgeManagement') }}</RouterLink>
+              <t-icon name="chevron-right" class="breadcrumb-separator" aria-hidden="true" />
+              <t-dropdown v-if="knowledgeBase" :options="knowledgeOptions" trigger="click" placement="bottom-left" @click="switchKnowledgeBase">
+                <button type="button" class="breadcrumb-link breadcrumb-current" aria-haspopup="true">
+                  <span>{{ knowledgeBase.name }}</span><t-icon name="chevron-down" size="16px" aria-hidden="true" />
+                </button>
+              </t-dropdown>
+              <span v-else>{{ t('adminKnowledge.content.title') }}</span>
+            </h2>
+          </nav>
+          <template v-if="showContentTabs">
+            <t-icon name="chevron-right" class="breadcrumb-separator" aria-hidden="true" />
+            <div class="kb-view-tabs" role="tablist" :aria-label="t('knowledgeEditor.wikiBrowser.viewTabs')">
+              <button v-if="knowledgeBase?.type === 'wiki'" type="button" role="tab" class="kb-view-tab"
+                :class="{ active: contentTab === 'pages' }" :aria-selected="contentTab === 'pages'"
+                :disabled="working" @click="selectContentTab('pages')">
+                <t-icon name="book-open" size="16px" aria-hidden="true" />
+                <span>{{ t('adminKnowledge.content.titleColumn') }}</span>
+              </button>
+              <button type="button" role="tab" class="kb-view-tab"
+                :class="{ active: contentTab === 'documents' }" :aria-selected="contentTab === 'documents'"
+                :disabled="working" @click="selectContentTab('documents')">
+                <t-icon name="file" size="16px" aria-hidden="true" />
+                <span>{{ t('knowledgeEditor.wikiBrowser.tabDocuments') }}</span>
+              </button>
+              <button v-if="knowledgeBase?.graph_enabled" type="button" role="tab" class="kb-view-tab"
+                :class="{ active: contentTab === 'entity-graph' }" :aria-selected="contentTab === 'entity-graph'"
+                :disabled="working" @click="selectContentTab('entity-graph')">
+                <t-icon name="chart-bubble" size="16px" aria-hidden="true" />
+                <span>{{ t('knowledgeEditor.sidebar.graph') }}</span>
+              </button>
+            </div>
+          </template>
+        </div>
+        <p v-if="knowledgeBase?.description" class="document-subtitle">{{ knowledgeBase.description }}</p>
+        <p v-if="knowledgeBase?.type === 'wiki'" class="document-hint">
+          <t-icon name="info-circle" class="document-hint__icon" aria-hidden="true" />
+          <span>{{ t('adminKnowledge.content.wikiSourceHint') }}</span>
+        </p>
+      </div>
     </header>
     <t-alert v-if="error" theme="error" :message="error" />
-    <t-alert v-if="uploadLabel" theme="info" :message="t('adminKnowledge.content.uploading', { name: uploadLabel, percent: uploadPercent })" />
-    <t-alert v-if="knowledgeBase?.type === 'wiki'" theme="info" :message="t('adminKnowledge.content.wikiSourceHint')" />
-    <div v-if="ready && (knowledgeBase?.type === 'wiki' || knowledgeBase?.graph_enabled)"
-      class="knowledge-view-tabs" role="tablist" :aria-label="t('knowledgeEditor.wikiBrowser.viewTabs')">
-      <button v-if="knowledgeBase?.type === 'wiki'" type="button" role="tab" :aria-selected="contentTab === 'pages'"
-        :disabled="working" @click="selectContentTab('pages')">{{ t('adminKnowledge.content.titleColumn') }}</button>
-      <button type="button" role="tab" :aria-selected="contentTab === 'documents'"
-        :disabled="working" @click="selectContentTab('documents')">{{ t('knowledgeEditor.wikiBrowser.tabDocuments') }}</button>
-      <button v-if="knowledgeBase?.graph_enabled" type="button" role="tab" :aria-selected="contentTab === 'entity-graph'"
-        :disabled="working" @click="selectContentTab('entity-graph')">{{ t('knowledgeEditor.sidebar.graph') }}</button>
-    </div>
     <KnowledgeGraphBrowser v-if="graphView && knowledgeBase?.graph_enabled" :key="`${tenant}:${kbId}:${auth.user?.id}`"
       :tenant-id="tenant" :kb-id="kbId" :can-rebuild="canManage && knowledgeBase.can_manage" />
     <KbDocumentLayout v-else-if="ready && knowledgeBase && documentMode">
@@ -473,7 +497,7 @@ onBeforeUnmount(reset)
     </t-loading>
     <footer v-if="ready && total" class="pagination"><span>{{ t('adminKnowledge.content.total', { count: total }) }}</span><t-button variant="outline" :disabled="page <= 1 || loading || working" @click="goToPage(page - 1)">{{ t('adminKnowledge.content.previous') }}</t-button><span>{{ page }} / {{ pageCount }}</span><t-button variant="outline" :disabled="page >= pageCount || loading || working" @click="goToPage(page + 1)">{{ t('adminKnowledge.content.next') }}</t-button></footer>
     </template>
-    <UploadConfirmDialog v-if="documentMode" :visible="!!pendingUpload" use-library-defaults
+    <UploadConfirmDialog v-if="documentMode" :visible="!!pendingUpload" use-library-defaults :kb-info="knowledgeBase ?? undefined"
       :files="pendingUpload ?? undefined" :target-folder="folder" :folder-options="folderOptions"
       @confirm="uploadFiles" @update:visible="pendingUpload = null" />
     <t-dialog :visible="faqDialog" :header="t(faqEditId ? 'adminKnowledge.content.editFaq' : 'adminKnowledge.content.addFaq')" width="min(680px, calc(100vw - 24px))" :confirm-btn="{ content: t('adminKnowledge.content.save'), loading: faqSaving, disabled: faqSaving }" :cancel-btn="{ content: t('common.cancel'), disabled: faqSaving }" :close-btn="!faqSaving" :close-on-overlay-click="!faqSaving" @confirm="saveFaq" @close="!faqSaving && (faqDialog = false)">
@@ -482,6 +506,34 @@ onBeforeUnmount(reset)
     <t-dialog :visible="wikiDialog" :header="t(wikiEditSlug ? 'adminKnowledge.content.editWiki' : 'adminKnowledge.content.addWiki')" width="min(760px, calc(100vw - 24px))" :confirm-btn="{ content: t('adminKnowledge.content.save'), loading: wikiSaving, disabled: wikiSaving }" :cancel-btn="{ content: t('common.cancel'), disabled: wikiSaving }" :close-btn="!wikiSaving" :close-on-overlay-click="!wikiSaving" @confirm="saveWiki" @close="!wikiSaving && (wikiDialog = false)">
       <div class="editor-form"><label>{{ t('adminKnowledge.content.slug') }}<t-input v-model="wikiForm.slug" :disabled="!!wikiEditSlug" maxlength="200" /></label><label>{{ t('adminKnowledge.content.titleColumn') }}<t-input v-model="wikiForm.title" maxlength="300" /></label><div class="two-columns"><label>{{ t('adminKnowledge.content.wikiType') }}<t-select v-model="wikiForm.pageType" :options="['concept','summary','entity','synthesis','comparison'].map(value => ({ label: value, value }))" /></label><label>{{ t('adminKnowledge.content.status') }}<t-select v-model="wikiForm.status" :options="[{label:t('adminKnowledge.content.published'),value:'published'},{label:t('adminKnowledge.content.draft'),value:'draft'}]" /></label></div><label>{{ t('adminKnowledge.content.summary') }}<t-textarea v-model="wikiForm.summary" :autosize="{ minRows: 2, maxRows: 4 }" maxlength="2000" /></label><label>{{ t('adminKnowledge.content.wikiBody') }}<t-textarea v-model="wikiForm.content" :autosize="{ minRows: 8, maxRows: 18 }" /></label><p v-if="wikiEditSlug" class="form-hint">{{ t('adminKnowledge.content.wikiVersion', { version: wikiForm.version }) }}</p></div>
     </t-dialog>
+    <Transition name="upload-panel">
+      <section v-if="uploadLabel" class="upload-tasks-panel" role="status" aria-live="polite" :aria-label="t('uploadTasks.panelLabel')">
+        <header class="panel-header">
+          <span class="panel-badge is-brand" aria-hidden="true"><t-loading size="small" /></span>
+          <div class="panel-heading">
+            <div class="panel-title">{{ t('uploadTasks.titleUploading', { done: uploadIndex, total: uploadTotal }) }}</div>
+            <div class="panel-subtitle" :title="knowledgeBase?.name">{{ t('uploadTasks.destination', { name: knowledgeBase?.name || '' }) }}</div>
+          </div>
+        </header>
+        <div class="panel-progress">
+          <div class="panel-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="uploadPercent">
+            <span class="bar-segment is-active" :style="{ width: `${uploadPercent}%` }" />
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="panel-list">
+            <div class="upload-task-row">
+              <span class="row-file-icon" aria-hidden="true"><t-icon name="file" /></span>
+              <span class="row-main">
+                <span class="row-name" :title="uploadLabel">{{ uploadLabel }}</span>
+                <span class="row-meta">{{ uploadPercent }}%</span>
+              </span>
+              <span class="row-status" aria-hidden="true"><t-icon name="loading" class="row-spin" /></span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </Transition>
   </section>
 </template>
 
@@ -491,21 +543,27 @@ onBeforeUnmount(reset)
 .knowledge-content-page { min-width: 0; min-height: 0; flex: 1; overflow-y: auto; padding: 20px 28px 24px; }
 .knowledge-content-page.document-mode { display: flex; flex-direction: column; gap: 16px; overflow: hidden; padding-bottom: 0; }
 .document-mode .document-header { margin-bottom: 0; }
-.document-header { margin-bottom: 16px; }
-.knowledge-view-tabs { display: inline-flex; align-self: flex-start; gap: 2px; margin-bottom: 12px; padding: 3px; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-md); }
-.knowledge-view-tabs button { border: 0; border-radius: var(--app-radius-sm); padding: 7px 13px; background: transparent; color: var(--td-text-color-secondary); cursor: pointer; }
-.knowledge-view-tabs button[aria-selected="true"] { background: var(--td-brand-color-light); color: var(--td-brand-color); font-weight: 600; }
-.knowledge-view-tabs button:focus-visible { outline: 2px solid var(--td-brand-color); }
-.knowledge-view-tabs button:disabled { cursor: default; opacity: .6; }
+.document-header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px; flex-shrink: 0; margin-bottom: 16px; }
+.document-header-title { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.document-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.kb-view-tabs { display: inline-flex; align-items: center; gap: 2px; margin-left: 2px; padding: 3px; border-radius: var(--app-radius-lg); background: var(--td-bg-color-secondarycontainer); }
+.kb-view-tab { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 0; border-radius: var(--app-radius-md); background: transparent; color: var(--td-text-color-secondary); font-family: var(--app-font-family); font-size: var(--app-text-base); font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; transition: color var(--app-motion-fast) ease, background-color var(--app-motion-fast) ease; }
+.kb-view-tab:hover { color: var(--td-text-color-primary); }
+.kb-view-tab.active { background: var(--td-bg-color-container); color: var(--td-brand-color); font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / 8%); }
+.kb-view-tab:focus-visible { outline: 2px solid var(--app-focus-border); outline-offset: 1px; }
+.kb-view-tab:disabled { cursor: default; opacity: .6; }
 .document-loading { display: flex; justify-content: center; padding: 28px; }
 .document-pagination { margin: 0; padding: 12px 0; flex-shrink: 0; border-top: 1px solid var(--td-component-stroke); }
-.document-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin: 0; font-size: var(--app-text-4xl); font-weight: 600; line-height: 32px; }
-.breadcrumb-link { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 0; color: inherit; background: none; border: 0; font: inherit; text-decoration: none; cursor: pointer; }
-.breadcrumb-link:hover { color: var(--td-brand-color); }
-.breadcrumb-link:focus-visible { outline: 2px solid var(--td-brand-color); outline-offset: 2px; }
+.document-breadcrumb { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; row-gap: 8px; min-width: 0; margin: 0; color: var(--td-text-color-primary); font-family: var(--app-font-family); font-size: var(--app-text-4xl); font-weight: 600; line-height: 32px; }
+.breadcrumb-link { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; margin: -4px -8px; padding: 4px 8px; border: 0; border-radius: var(--app-radius-sm); background: transparent; color: var(--td-text-color-secondary); font: inherit; text-decoration: none; white-space: nowrap; cursor: pointer; transition: all var(--app-motion-instant) ease; }
+.breadcrumb-link:hover { color: var(--td-success-color); background: var(--td-bg-color-container); }
+.breadcrumb-link:focus-visible { outline: 2px solid var(--app-focus-border); outline-offset: 2px; }
 .breadcrumb-current span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.breadcrumb-current :deep(.t-icon), .breadcrumb-separator { flex-shrink: 0; color: var(--td-text-color-placeholder); }
-.document-subtitle { margin: 4px 0 0; color: var(--td-text-color-secondary); overflow-wrap: anywhere; }
+.breadcrumb-current { color: var(--td-text-color-primary); font-weight: 600; }
+.breadcrumb-current :deep(.t-icon), .breadcrumb-separator { flex-shrink: 0; color: var(--td-text-color-placeholder); font-size: var(--app-text-base); }
+.document-subtitle { margin: 0; color: var(--td-text-color-placeholder); font-family: var(--app-font-family); font-size: var(--app-text-base); font-weight: 400; line-height: 20px; overflow-wrap: anywhere; }
+.document-hint { display: flex; align-items: center; gap: 4px; margin: 2px 0 0; color: var(--td-text-color-placeholder); font-size: var(--app-text-sm); line-height: 1.4; }
+.document-hint__icon { flex-shrink: 0; font-size: var(--app-text-sm); }
 .content-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--td-component-stroke); }
 .content-search { width: 260px; max-width: 100%; }
 .content-actions { margin-inline-start: auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -523,9 +581,38 @@ tr:last-child td { border-bottom: 0; }
 .editor-form label { display: grid; gap: 8px; color: var(--td-text-color-primary); }
 .checks, .two-columns { display: flex; flex-wrap: wrap; gap: 16px; }
 .two-columns > label { flex: 1; min-width: 180px; }
+.upload-tasks-panel { position: fixed; right: var(--app-space-6); bottom: var(--app-space-6); z-index: var(--z-dropdown); display: flex; flex-direction: column; width: 380px; max-width: calc(100vw - var(--app-space-8)); overflow: hidden; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-xl); background: var(--td-bg-color-container); box-shadow: var(--td-shadow-2); font-family: var(--app-font-family); }
+.panel-header { display: flex; align-items: center; gap: var(--app-space-3); padding: var(--app-space-4) var(--app-space-4) 0; }
+.panel-badge { display: grid; flex-shrink: 0; place-items: center; width: 36px; height: 36px; border-radius: 50%; font-size: var(--app-text-xl); }
+.panel-badge.is-brand { background: color-mix(in srgb, var(--td-brand-color) 10%, transparent); color: var(--td-brand-color); }
+.panel-heading { flex: 1; min-width: 0; }
+.panel-title { color: var(--td-text-color-primary); font-size: var(--app-text-base); font-variant-numeric: tabular-nums; font-weight: 600; line-height: 22px; }
+.panel-subtitle { overflow: hidden; color: var(--td-text-color-secondary); font-size: var(--app-text-sm); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.panel-progress { padding: var(--app-space-3) var(--app-space-4); }
+.panel-bar { display: flex; height: 6px; overflow: hidden; border-radius: var(--app-radius-pill); background: var(--td-bg-color-component); }
+.bar-segment { height: 100%; transition: width var(--app-motion-slow) ease; }
+.bar-segment.is-active { background-color: color-mix(in srgb, var(--td-brand-color) 32%, transparent); background-image: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--td-brand-color) 38%, transparent) 50%, transparent 100%); background-size: 200% 100%; animation: upload-bar-sheen 1.6s linear infinite; }
+.panel-body { min-height: 0; border-top: 1px solid var(--td-component-stroke); }
+.panel-list { padding: var(--app-space-2); }
+.upload-task-row { display: flex; align-items: center; gap: var(--app-space-3); padding: var(--app-space-2); border-radius: var(--app-radius-md); background: var(--td-bg-color-container-hover); }
+.row-file-icon { display: grid; flex-shrink: 0; place-items: center; width: 32px; height: 32px; border-radius: var(--app-radius-sm); background: var(--td-bg-color-secondarycontainer); color: var(--td-text-color-secondary); font-size: var(--app-text-2xl); }
+.row-main { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.row-name { overflow: hidden; color: var(--td-text-color-primary); font-size: var(--app-text-md); line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.row-meta { color: var(--td-text-color-placeholder); font-size: var(--app-text-sm); font-variant-numeric: tabular-nums; line-height: 18px; }
+.row-status { display: grid; flex-shrink: 0; place-items: center; width: 28px; height: 28px; color: var(--td-brand-color); }
+.row-spin { animation: upload-row-spin 1s linear infinite; }
+.upload-panel-enter-active, .upload-panel-leave-active { transition: opacity var(--app-motion-slow) ease, transform var(--app-motion-slow) ease; }
+.upload-panel-enter-from, .upload-panel-leave-to { opacity: 0; transform: translateY(12px); }
+@keyframes upload-bar-sheen { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@keyframes upload-row-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .bar-segment.is-active, .row-spin { animation: none; }
+  .upload-panel-enter-active, .upload-panel-leave-active, .bar-segment { transition: none; }
+}
 @media (max-width: 720px) {
   .knowledge-content-page { padding: 16px; }
   .content-actions { margin-inline-start: 0; }
   .pagination { flex-wrap: wrap; justify-content: center; }
+  .upload-tasks-panel { right: var(--app-space-4); bottom: var(--app-space-4); }
 }
 </style>

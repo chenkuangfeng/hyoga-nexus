@@ -2,8 +2,7 @@
   <Teleport to="body">
     <Transition name="modal">
       <div v-if="dialogVisible" class="upload-confirm-overlay">
-        <div class="upload-confirm-modal" :class="{ 'upload-confirm-modal--defaults': useLibraryDefaults }"
-          role="dialog" :aria-label="dialogTitle" @keydown.esc.stop="handleCancel">
+        <div class="upload-confirm-modal" role="dialog" :aria-label="dialogTitle" @keydown.esc.stop="handleCancel">
           <button ref="closeButton" class="close-btn" type="button" :aria-label="t('common.close')" @click="handleCancel">
             <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
               <path d="M15 5L5 15M5 5L15 15" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
@@ -125,11 +124,20 @@
               </div>
             </aside>
 
-            <aside v-if="!useLibraryDefaults" class="settings-sidebar">
+            <aside class="settings-sidebar">
               <div class="settings-sidebar-header">
                 <h2 class="settings-sidebar-title">{{ t('uploadConfirm.parseConfig') }}</h2>
               </div>
-              <nav class="settings-nav" :aria-label="t('uploadConfirm.configNav')">
+              <nav v-if="useLibraryDefaults" class="settings-nav" :aria-label="t('uploadConfirm.configNav')">
+                <div class="nav-item active nav-item--static" aria-current="page">
+                  <t-icon name="setting" class="nav-icon" />
+                  <span class="nav-label-wrap">
+                    <span class="nav-label">{{ t('uploadConfirm.parseConfig') }}</span>
+                    <span class="nav-status">{{ t('uploadConfirm.navParserDefault') }}</span>
+                  </span>
+                </div>
+              </nav>
+              <nav v-else class="settings-nav" :aria-label="t('uploadConfirm.configNav')">
                 <button
                   v-for="item in navItems"
                   :key="item.key"
@@ -160,10 +168,47 @@
             </aside>
 
             <div class="config-panel">
-              <div v-if="useLibraryDefaults" class="content-wrapper">
-                <div class="section-header">
-                  <h2 class="section-title">{{ t('uploadConfirm.parseConfig') }}</h2>
-                  <p class="section-desc">{{ t('knowledgeStages.processConfig.kbDefault') }}</p>
+              <div v-if="useLibraryDefaults" class="content-wrapper upload-confirm-content upload-confirm-defaults">
+                <div class="section">
+                  <div class="section-content">
+                    <div class="section-header">
+                      <h2 class="section-title">{{ t('uploadConfirm.parseConfig') }}</h2>
+                      <p class="section-desc">{{ t('knowledgeStages.processConfig.kbDefault') }}</p>
+                    </div>
+                    <div class="section-notice">
+                      <t-icon name="info-circle-filled" />
+                      <span>{{ t('knowledgeEditor.chunking.description') }}</span>
+                    </div>
+                    <div class="settings-group">
+                      <div class="setting-row">
+                        <div class="setting-info">
+                          <label>{{ t('knowledgeEditor.chunking.sizeLabel') }}</label>
+                          <p class="desc">{{ t('knowledgeEditor.chunking.sizeDescription') }}</p>
+                        </div>
+                        <div class="setting-control">
+                          <span class="default-config-value">{{ libraryChunkSize ?? '—' }}</span>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <div class="setting-info">
+                          <label>{{ t('knowledgeEditor.chunking.overlapLabel') }}</label>
+                          <p class="desc">{{ t('knowledgeEditor.chunking.overlapDescription') }}</p>
+                        </div>
+                        <div class="setting-control">
+                          <span class="default-config-value">{{ libraryChunkOverlap ?? '—' }}</span>
+                        </div>
+                      </div>
+                      <div class="setting-row">
+                        <div class="setting-info">
+                          <label>{{ t('uploadConfirm.tabTags') }}</label>
+                          <p class="desc">{{ t('uploadConfirm.tagsDescription') }}</p>
+                        </div>
+                        <div class="setting-control">
+                          <span class="default-config-value">{{ selectedTagIds.length ? selectedTagIds.length : t('uploadConfirm.notSet') }}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
               <div v-else class="content-wrapper upload-confirm-content">
@@ -834,6 +879,14 @@ const localFiles = ref<File[]>([])
 const localUrls = ref<string[]>([])
 const availableTags = ref<Array<{ id: string; name: string }>>([])
 const selectedTagIds = ref<string[]>([])
+const libraryChunkSize = computed<number | null>(() => {
+  const value = props.kbInfo?.chunking_config?.chunk_size
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+})
+const libraryChunkOverlap = computed<number | null>(() => {
+  const value = props.kbInfo?.chunking_config?.chunk_overlap
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+})
 const tagsLoading = ref(false)
 const tagsLoadFailed = ref(false)
 const chunkingMoreOpen = ref(false)
@@ -1862,15 +1915,6 @@ const handleConfirm = () => {
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.12);
 }
 
-.upload-confirm-modal--defaults {
-  max-width: 680px;
-  height: min(440px, 85vh);
-
-  .files-panel {
-    width: 55%;
-  }
-}
-
 .close-btn {
   position: absolute;
   top: 20px;
@@ -1889,6 +1933,11 @@ const handleConfirm = () => {
 
   &:hover {
     color: var(--td-text-color-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--app-focus-border);
+    outline-offset: 2px;
   }
 }
 
@@ -2262,6 +2311,10 @@ const handleConfirm = () => {
   &--issue .nav-label {
     color: var(--td-error-color);
   }
+
+  &--static {
+    cursor: default;
+  }
 }
 
 .nav-icon {
@@ -2329,6 +2382,24 @@ const handleConfirm = () => {
   padding: 22px 32px 28px;
   overflow-y: auto;
   background: var(--td-bg-color-container);
+}
+
+.upload-confirm-defaults .section {
+  max-width: 720px;
+}
+
+.default-config-value {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--app-radius-md);
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--td-text-color-primary);
+  font-size: var(--app-text-md);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  line-height: 20px;
 }
 
 .upload-confirm-content {
@@ -2567,15 +2638,6 @@ const handleConfirm = () => {
     max-height: 140px;
     border-right: none;
     border-bottom: 1px solid var(--td-component-stroke);
-  }
-
-  .upload-confirm-modal--defaults .files-panel {
-    width: auto;
-    max-height: 56%;
-
-    .sidebar-header-row {
-      padding-inline-end: 44px;
-    }
   }
 
   .settings-sidebar {
