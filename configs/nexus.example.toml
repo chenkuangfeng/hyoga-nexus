@@ -132,6 +132,9 @@ index_concurrency = 1
 # 单个 Microsoft GraphRAG 构建内部同时向模型发起的请求数（1-32）。
 # 修改后需重启 worker；已有构建需重新构建才会使用新值。
 graph_concurrent_requests = 1
+# GraphRAG 产物语言：实体描述、关系描述、描述摘要和社区报告使用该语言。
+# 支持 Chinese（简体中文）与 English。
+graph_language = "Chinese"
 # 每个 GraphRAG 抽取批次包含的原始分段数（1-1000）。批次是原子重试和缓存单位。
 graph_batch_size = 100
 # 单次 GraphRAG 实体/关系抽取调用的输出上限（256-65536）。

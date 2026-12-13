@@ -57,7 +57,7 @@ def status(db: Session, kb: KnowledgeBaseRecord) -> dict[str, Any]:
             'config': {'mode': raw.get('mode', 'graphrag_light'), 'store': raw.get('store', 'builtin'),
                        'model_id': raw.get('model_id'), 'entity_types': raw.get('entity_types', []),
                        **({'cache_type': raw.get('cache_type') or 'json',
-                           'language': raw.get('language') or 'Chinese',
+                           'language': deployment.graph_language,
                            'concurrent_requests': deployment.graph_concurrent_requests,
                            'batch_size': deployment.graph_batch_size,
                            'max_tokens': deployment.graph_max_tokens,

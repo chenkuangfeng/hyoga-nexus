@@ -18,7 +18,6 @@ export interface GraphForm {
   relation_types: string[]
   instructions: string
   cache_type?: string
-  language?: string
 }
 
 const props = defineProps<{ modelValue: GraphForm, allModels: ModelConfig[], readonly?: boolean }>()
@@ -150,16 +149,7 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
       </t-select>
     </div>
     <div v-if="microsoftMode" class="setting-row">
-      <label>产物语言</label>
-      <t-select :value="modelValue.language || 'Chinese'" :disabled="disabled" style="max-width: 320px"
-        @change="(value: string) => patch({ language: value })">
-        <t-option value="Chinese" label="简体中文" />
-        <t-option value="English" label="English" />
-      </t-select>
-      <p class="muted">实体描述、关系描述和社区报告使用该语言；修改后需重新构建。</p>
-    </div>
-    <div v-if="microsoftMode" class="setting-row">
-      <p class="muted">构建并发、抽取批次大小、单次输出上限和 GraphRAG 思考强度由部署配置
+      <p class="muted">产物语言、构建并发、抽取批次大小、单次输出上限和 GraphRAG 思考强度由部署配置
         <code>[knowledge]</code> 统一管理，修改后需重启 worker 并重新构建。</p>
     </div>
 

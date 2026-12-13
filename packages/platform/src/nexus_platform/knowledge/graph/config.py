@@ -2,9 +2,9 @@
 
 ``{"mode": "graphrag_light" | "graphrag_general" | "entity" | "microsoft_graphrag",
 "store": "builtin" | <graph store id>, "model_id": <chat model version id>, "entity_types": [...],
-"relation_types": [...], "instructions": "...", "language": "Chinese" | "English",
+"relation_types": [...], "instructions": "...",
 "cache_type": "json" | "memory" | "none"}``.
-GraphRAG build concurrency, extraction batch size, output limit and reasoning effort are deployment-wide
+GraphRAG output language, build concurrency, extraction batch size, output limit and reasoning effort are deployment-wide
 ``[knowledge]`` settings, not per-base settings.
 Validated when a base is created or updated; the capability catalog decides which modes and stores exist.
 """
@@ -20,7 +20,6 @@ from nexus_platform.configuration import knowledge_settings
 from .microsoft import MODE
 
 MODES = ('entity', 'graphrag_light', 'graphrag_general', MODE)
-LANGUAGES = ('Chinese', 'English')
 MAX_TYPES = 30
 
 
@@ -59,8 +58,8 @@ def parse(settings: dict[str, Any] | None, *, require_available: bool = True) ->
 
     schema = Schema(types('entity_types'), types('relation_types'), str(raw.get('instructions') or '')[:4000])
     cache_type = 'json'
-    language = 'Chinese'
     deployment = knowledge_settings()
+    language = deployment.graph_language
     concurrent_requests = deployment.graph_concurrent_requests
     batch_size = deployment.graph_batch_size
     max_tokens = deployment.graph_max_tokens
@@ -70,9 +69,6 @@ def parse(settings: dict[str, Any] | None, *, require_available: bool = True) ->
         cache_type = str(raw.get('cache_type', 'json'))
         if cache_type not in ('json', 'memory', 'none'):
             raise ValueError('Microsoft GraphRAG cache must be json, memory or none')
-        language = str(raw.get('language') or 'Chinese')
-        if language not in LANGUAGES:
-            raise ValueError('Microsoft GraphRAG language must be Chinese or English')
     if require_available:
         capabilities.require_available('graph_mode', mode)
         capabilities.require_available('graph_store', 'builtin' if store == 'builtin' else 'neo4j')

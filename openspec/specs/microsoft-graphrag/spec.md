@@ -29,24 +29,24 @@
 ### Requirement: GraphRAG 产物语言
 
 Microsoft GraphRAG SHALL 支持为实体描述、关系描述、描述摘要和社区报告指定产物语言。配置项
-`graph.language` SHALL 支持 `Chinese` 与 `English`，缺省为 `Chinese`。实体名称 SHALL 保留来源文本中的写法，
-结构化 JSON 字段、引用标记和检索所需元数据 SHALL 保持原有格式。
+`[knowledge].graph_language` SHALL 支持 `Chinese` 与 `English`，缺省为 `Chinese`；知识库表单和
+`settings['graph']` SHALL NOT 覆盖该值。实体名称 SHALL 保留来源文本中的写法，结构化 JSON 字段、引用标记和
+检索所需元数据 SHALL 保持原有格式。
 
 #### Scenario: 默认中文产物
 
-- **WHEN** 用户启用 Microsoft GraphRAG 且未显式指定产物语言
+- **WHEN** `[knowledge].graph_language` 未设置
 - **THEN** 构建使用中文提示词生成实体描述、关系描述、描述摘要和社区报告
 
 #### Scenario: 选择英文产物
 
-- **WHEN** 用户将 Microsoft GraphRAG 产物语言设为 `English`
+- **WHEN** 运维将 `[knowledge].graph_language` 设为 `English`、重启 worker 并重新构建
 - **THEN** 构建使用 GraphRAG 原生英文提示词生成产物
 
 #### Scenario: 切换语言后重建
 
-- **WHEN** 用户修改产物语言并保存
-- **THEN** 系统按图谱配置变更触发重建
-- **AND** 新构建使用所选语言，旧构建在替换前仍是可见快照
+- **WHEN** 运维修改 `[knowledge].graph_language`、重启 worker 并重新构建
+- **THEN** 新构建使用新语言，旧构建在替换前仍是可见快照
 
 ### Requirement: GraphRAG 检索测试召回
 
@@ -276,12 +276,13 @@ Microsoft GraphRAG SHALL 把当前文档版本的原始分段按 `[knowledge].gr
 
 #### Scenario: 非法 GraphRAG 通用配置
 
-- **WHEN** `[knowledge].graph_batch_size`、`[knowledge].graph_max_tokens` 或 `[knowledge].graph_reasoning_effort` 非法
+- **WHEN** `[knowledge].graph_language`、`[knowledge].graph_batch_size`、`[knowledge].graph_max_tokens` 或
+  `[knowledge].graph_reasoning_effort` 非法
 - **THEN** worker 启动时读取配置失败并报告明确的配置错误
 
 ### Requirement: GraphRAG 通用参数与专属思考强度
 
-Microsoft GraphRAG SHALL 从 `[knowledge]` 读取 `graph_concurrent_requests`、`graph_batch_size`、
+Microsoft GraphRAG SHALL 从 `[knowledge]` 读取 `graph_language`、`graph_concurrent_requests`、`graph_batch_size`、
 `graph_max_tokens` 和 `graph_reasoning_effort`，不得从知识库表单或 `knowledge_bases.settings['graph']` 读取这些参数。
 `graph_max_tokens` 缺省 `8192`，有效范围 `256` 到 `65536`。`graph_reasoning_effort` 缺省 `auto`，有效值为
 `auto`、`off`、`none`、`minimal`、`low`、`medium`、`high`、`xhigh` 和 `max`；该覆盖 SHALL 只作用于 GraphRAG

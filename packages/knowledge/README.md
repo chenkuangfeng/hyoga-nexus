@@ -33,7 +33,7 @@
 uv sync --locked
 ```
 
-新建文档知识库，在「索引与检索策略」选择 Microsoft GraphRAG 并配置抽取模型、产物语言和构建缓存，在「模型配置」选择 Embedding 模型。产物语言默认简体中文，实体描述、关系描述、描述摘要和社区报告使用该语言；实体名称保留原文。构建并发、抽取批次大小、单次输出上限和 GraphRAG 思考强度统一在 `configs/nexus.toml` 的 `[knowledge]` 中配置，知识库表单不再保存这些参数。`graph_reasoning_effort = "none"` 或 `"minimal"` 可只降低 GraphRAG 推理强度，不影响普通对话和智能体；`"auto"` 跟随模型 Profile。大型语料可通过 `[knowledge].graph_build_timeout_seconds` 调整整体构建超时（缺省 `7200` 秒，`0` 关闭），并通过 `graph_model_timeout_seconds` 调整单次模型/Embedding 请求超时（缺省 `300` 秒）。上传文档后，worker 构建图谱。知识库详情的「实体」页签显示节点关系图，左侧「状态」页展示任务、刷新与重新构建；点击任务可查看最近阶段进展。将库绑定到有知识库检索工具的智能体后，可以与其他可读知识库一起检索。引用打开来源文档。
+新建文档知识库，在「索引与检索策略」选择 Microsoft GraphRAG 并配置抽取模型和构建缓存，在「模型配置」选择 Embedding 模型。产物语言、构建并发、抽取批次大小、单次输出上限和 GraphRAG 思考强度统一在 `configs/nexus.toml` 的 `[knowledge]` 中配置，知识库表单不再保存这些参数。`graph_language` 默认简体中文，实体描述、关系描述、描述摘要和社区报告使用该语言；实体名称保留原文。`graph_reasoning_effort = "none"` 或 `"minimal"` 可只降低 GraphRAG 推理强度，不影响普通对话和智能体；`"auto"` 跟随模型 Profile。大型语料可通过 `[knowledge].graph_build_timeout_seconds` 调整整体构建超时（缺省 `7200` 秒，`0` 关闭），并通过 `graph_model_timeout_seconds` 调整单次模型/Embedding 请求超时（缺省 `300` 秒）。上传文档后，worker 构建图谱。知识库详情的「实体」页签显示节点关系图，左侧「状态」页展示任务、刷新与重新构建；点击任务可查看最近阶段进展。将库绑定到有知识库检索工具的智能体后，可以与其他可读知识库一起检索。引用打开来源文档。
 
 索引产物使用 Parquet，向量使用 LanceDB，构建缓存可选本地 JSON、内存或关闭。API 和 worker 须共享 `[knowledge].data_dir/graphrag`，使用同一版本的依赖。本地部署无需 Cosmos DB。
 

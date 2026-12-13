@@ -298,13 +298,14 @@ class KnowledgeSettings:
     the number of index jobs a worker runs at a time (1 by default: parsing and embedding use memory).
     ``graph_build_timeout_seconds`` bounds one Microsoft GraphRAG build (0 disables the overall limit);
     ``graph_model_timeout_seconds`` bounds one GraphRAG chat or embedding request. ``graph_batch_size``,
-    ``graph_max_tokens`` and ``graph_reasoning_effort`` are deployment-wide GraphRAG extraction controls:
+    ``graph_language``, ``graph_max_tokens`` and ``graph_reasoning_effort`` are deployment-wide GraphRAG controls:
     the reasoning effort override applies only to GraphRAG background calls, not to chat or agents.
     """
 
     data_dir: Path = Path('data/knowledge')
     max_upload_mb: int = 50
     index_concurrency: int = 1
+    graph_language: str = 'Chinese'
     graph_concurrent_requests: int = 1
     graph_batch_size: int = 100
     graph_max_tokens: int = 8192
@@ -339,8 +340,12 @@ def knowledge_settings(path: Path | None = None) -> KnowledgeSettings:
         raise DatabaseConfigurationError(
             f"{_FILE} [knowledge].graph_reasoning_effort must be one of: auto, off, none, minimal, low, "
             "medium, high, xhigh, max")
+    graph_language = values.get('graph_language', 'Chinese')
+    if graph_language not in ('Chinese', 'English'):
+        raise DatabaseConfigurationError(f"{_FILE} [knowledge].graph_language must be Chinese or English")
     return KnowledgeSettings(Path(data_dir), integer("max_upload_mb", 50, 1, 1024),
                              integer("index_concurrency", 1, 1, 8),
+                             graph_language,
                              integer("graph_concurrent_requests", 1, 1, 32),
                              integer("graph_batch_size", 100, 1, 1000),
                              integer("graph_max_tokens", 8192, 256, 65536),

@@ -31,17 +31,18 @@
 - **WHEN** 新受众会让已分配智能体的使用者失去读取权
 - **THEN** 服务端拒绝变更，页面保留当前目录与可重试状态，不显示保存成功
 
-### Requirement: Microsoft GraphRAG 产物语言设置
+### Requirement: Microsoft GraphRAG 通用参数展示
 
-知识库编辑器的 Microsoft GraphRAG 设置 SHALL 展示产物语言选择，默认简体中文，并支持 English。
-该选择 SHALL 与抽取模型、实体类型和构建缓存一起通过现有 settings 保存。
+知识库编辑器的 Microsoft GraphRAG 设置 SHALL 保留模式、抽取模型、实体/关系类型、指令和构建缓存等知识库差异项。
+产物语言、构建并发、抽取批次大小、单次输出上限和 GraphRAG 思考强度 SHALL 由部署配置 `[knowledge]` 管理，
+编辑器 SHALL NOT 在表单中展示或保存这些通用参数。
 
 #### Scenario: 查看 GraphRAG 设置
 
 - **WHEN** 用户选择 Microsoft GraphRAG 模式
-- **THEN** 抽取设置展示产物语言，当前值来自已保存配置，没有配置时显示简体中文
+- **THEN** 抽取设置展示抽取模型和构建缓存，并提示通用参数由部署配置管理
 
-#### Scenario: 保存产物语言
+#### Scenario: 保存 GraphRAG 设置
 
-- **WHEN** 用户选择 English 并保存知识库
-- **THEN** 提交的 `graph.language` 为 `English`
+- **WHEN** 用户保存知识库
+- **THEN** 提交的 `graph` 不包含产物语言、构建并发、抽取批次大小、单次输出上限或 GraphRAG 思考强度

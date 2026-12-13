@@ -50,16 +50,15 @@ def test_overview_reads_only_required_native_tables(tmp_path, monkeypatch):
     assert set(reads) == {'entities', 'relationships'}
 
 
-def test_graphrag_language_defaults_to_chinese_and_rejects_unknown_values():
+def test_graphrag_language_comes_from_deployment_config(deployment_config):
     from uuid import uuid4
 
     settings = {'graph': {'mode': microsoft.MODE, 'model_id': str(uuid4())}}
     assert graph_config.parse(settings, require_available=False).language == 'Chinese'
-    settings['graph']['language'] = 'English'
+
+    deployment_config("[knowledge]\ngraph_language = 'English'\n")
+    settings['graph']['language'] = 'Chinese'
     assert graph_config.parse(settings, require_available=False).language == 'English'
-    settings['graph']['language'] = 'French'
-    with pytest.raises(ValueError, match='language must be Chinese or English'):
-        graph_config.parse(settings, require_available=False)
 
 
 def test_completion_failure_keeps_sanitized_reason():
@@ -393,7 +392,7 @@ def test_graphrag_extraction_controls_come_from_deployment_config(deployment_con
     assert (parsed.batch_size, parsed.max_tokens, parsed.reasoning_effort) == (25, 16384, 'minimal')
 
 
-def test_extraction_fingerprint_includes_max_tokens_and_reasoning_effort(deployment_config):
+def test_extraction_fingerprint_includes_language_max_tokens_and_reasoning_effort(deployment_config):
     from uuid import uuid4
 
     from nexus_platform.knowledge.graph import batches
@@ -409,3 +408,8 @@ def test_extraction_fingerprint_includes_max_tokens_and_reasoning_effort(deploym
     deployment_config("[knowledge]\ngraph_max_tokens = 16384\ngraph_reasoning_effort = 'none'\n")
     third = graph_config.parse(settings, require_available=False)
     assert batches.extraction_fingerprint(second) != batches.extraction_fingerprint(third)
+
+    deployment_config("[knowledge]\ngraph_language = 'English'\ngraph_max_tokens = 16384\n"
+                      "graph_reasoning_effort = 'none'\n")
+    fourth = graph_config.parse(settings, require_available=False)
+    assert batches.extraction_fingerprint(third) != batches.extraction_fingerprint(fourth)

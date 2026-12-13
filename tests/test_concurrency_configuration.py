@@ -31,6 +31,21 @@ def test_graphrag_concurrency_uses_deployment_default(deployment_config):
     assert knowledge_settings().graph_concurrent_requests == 2
 
 
+def test_graphrag_language_uses_deployment_default(deployment_config):
+    deployment_config()
+    assert knowledge_settings().graph_language == "Chinese"
+
+    deployment_config("[knowledge]\ngraph_language = 'English'\n")
+    assert knowledge_settings().graph_language == "English"
+
+
+@pytest.mark.parametrize("value", ["'Korean'", "'Chinese '", "''", "1", "true"])
+def test_graphrag_language_rejects_invalid_values(deployment_config, value):
+    deployment_config(f"[knowledge]\ngraph_language = {value}\n")
+    with pytest.raises(DatabaseConfigurationError, match=r"\[knowledge\]\.graph_language"):
+        knowledge_settings()
+
+
 @pytest.mark.parametrize("value", ["0", "33", "true", '"2"'])
 def test_graphrag_concurrency_rejects_invalid_defaults(deployment_config, value):
     deployment_config(f"[knowledge]\ngraph_concurrent_requests = {value}\n")
@@ -103,18 +118,19 @@ def test_graph_build_timeout_zero_leaves_the_build_unbounded():
 
 
 def test_graphrag_build_uses_deployment_controls_and_ignores_legacy_kb_values(deployment_config):
-    deployment_config("[knowledge]\ngraph_concurrent_requests = 2\ngraph_batch_size = 50\n"
+    deployment_config("[knowledge]\ngraph_language = 'English'\ngraph_concurrent_requests = 2\ngraph_batch_size = 50\n"
                       "graph_max_tokens = 16384\ngraph_reasoning_effort = 'none'\n")
-    settings = {"graph": {"mode": microsoft.MODE, "model_id": str(uuid4())}}
+    settings = {"graph": {"mode": microsoft.MODE, "model_id": str(uuid4()), "language": "Chinese"}}
 
     parsed = graph_config.parse(settings, require_available=False)
-    assert (parsed.concurrent_requests, parsed.batch_size, parsed.max_tokens, parsed.reasoning_effort) == (
-        2, 50, 16384, 'none')
+    assert (parsed.language, parsed.concurrent_requests, parsed.batch_size, parsed.max_tokens,
+            parsed.reasoning_effort) == ('English', 2, 50, 16384, 'none')
 
-    settings["graph"].update(concurrent_requests=4, batch_size=10, max_tokens=4096, reasoning_effort='high')
+    settings["graph"].update(language="French", concurrent_requests=4, batch_size=10, max_tokens=4096,
+                             reasoning_effort='high')
     parsed = graph_config.parse(settings, require_available=False)
-    assert (parsed.concurrent_requests, parsed.batch_size, parsed.max_tokens, parsed.reasoning_effort) == (
-        2, 50, 16384, 'none')
+    assert (parsed.language, parsed.concurrent_requests, parsed.batch_size, parsed.max_tokens,
+            parsed.reasoning_effort) == ('English', 2, 50, 16384, 'none')
 
 
 def test_graphrag_reasoning_effort_override_only_changes_graph_options():
@@ -128,6 +144,8 @@ def test_graphrag_reasoning_effort_override_only_changes_graph_options():
 
 def test_graphrag_ignores_invalid_legacy_kb_override(deployment_config):
     deployment_config()
-    settings = {"graph": {"mode": microsoft.MODE, "model_id": str(uuid4()), "concurrent_requests": -1,
+    settings = {"graph": {"mode": microsoft.MODE, "model_id": str(uuid4()), "language": 'French',
+                          "concurrent_requests": -1,
                           "batch_size": 0, "max_tokens": 1, "reasoning_effort": 'unsupported'}}
-    assert graph_config.parse(settings, require_available=False).concurrent_requests == 1
+    parsed = graph_config.parse(settings, require_available=False)
+    assert (parsed.language, parsed.concurrent_requests) == ('Chinese', 1)
