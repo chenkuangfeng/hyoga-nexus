@@ -129,9 +129,16 @@ max_upload_mb = 50
 # 一个 worker 同时执行的知识索引作业数（1-8）。解析和嵌入会占用内存；小主机保持 1。
 # 仅在未设置 [background].knowledge_concurrency 时作为回退。
 index_concurrency = 1
-# 单个 Microsoft GraphRAG 构建内部同时向模型发起的请求数（1-32）。知识库中的
-# graph.concurrent_requests 非零时覆盖此值。修改后需重启 worker；已有构建需重新构建才会使用新值。
+# 单个 Microsoft GraphRAG 构建内部同时向模型发起的请求数（1-32）。
+# 修改后需重启 worker；已有构建需重新构建才会使用新值。
 graph_concurrent_requests = 1
+# 每个 GraphRAG 抽取批次包含的原始分段数（1-1000）。批次是原子重试和缓存单位。
+graph_batch_size = 100
+# 单次 GraphRAG 实体/关系抽取调用的输出上限（256-65536）。
+graph_max_tokens = 8192
+# GraphRAG 专属思考强度：auto 跟随模型 Profile；off 不发送该字段；
+# 也可设为 none、minimal、low、medium、high、xhigh 或 max。该覆盖不影响普通对话和智能体。
+graph_reasoning_effort = "auto"
 # Microsoft GraphRAG 单个构建的整体超时，单位秒（0-86400）；0 表示不设整体超时。
 # 大型语料或单并发抽取可提高到数小时；超时后构建会记录明确原因并按任务退避重试。
 graph_build_timeout_seconds = 7200

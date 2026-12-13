@@ -19,9 +19,6 @@ export interface GraphForm {
   instructions: string
   cache_type?: string
   language?: string
-  concurrent_requests?: number
-  batch_size?: number
-  max_tokens?: number
 }
 
 const props = defineProps<{ modelValue: GraphForm, allModels: ModelConfig[], readonly?: boolean }>()
@@ -162,31 +159,8 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
       <p class="muted">实体描述、关系描述和社区报告使用该语言；修改后需重新构建。</p>
     </div>
     <div v-if="microsoftMode" class="setting-row">
-      <label>构建内部并发</label>
-      <t-input-number :value="modelValue.concurrent_requests || 0" :min="0" :max="32" :step="1" :decimal-places="0"
-        :disabled="disabled" style="max-width: 320px"
-        @change="(value: number | undefined) => patch({ concurrent_requests: value ?? 0 })">
-        <template #suffix>请求</template>
-      </t-input-number>
-      <p class="muted">单个 GraphRAG 构建内部同时调用模型的上限；0 使用部署默认值 [knowledge].graph_concurrent_requests。</p>
-    </div>
-    <div v-if="microsoftMode" class="setting-row">
-      <label>抽取批次大小</label>
-      <t-input-number :value="modelValue.batch_size ?? 100" :min="1" :max="1000" :step="10" :decimal-places="0"
-        :disabled="disabled" style="max-width: 320px"
-        @change="(value: number | undefined) => patch({ batch_size: value ?? 100 })">
-        <template #suffix>分段</template>
-      </t-input-number>
-      <p class="muted">每个批次包含的原始分段数。批次全部成功才写入缓存；失败后下次从该批重试，未变化的批次直接复用。</p>
-    </div>
-    <div v-if="microsoftMode" class="setting-row">
-      <label>单次输出上限</label>
-      <t-input-number :value="modelValue.max_tokens ?? 8192" :min="256" :max="65536" :step="1024" :decimal-places="0"
-        :disabled="disabled" style="max-width: 320px"
-        @change="(value: number | undefined) => patch({ max_tokens: value ?? 8192 })">
-        <template #suffix>tokens</template>
-      </t-input-number>
-      <p class="muted">单次实体/关系抽取调用的最大输出 token，默认 8192。推理模型请先关闭或降低思考强度；仅在关闭推理后仍被截断时再提高。</p>
+      <p class="muted">构建并发、抽取批次大小、单次输出上限和 GraphRAG 思考强度由部署配置
+        <code>[knowledge]</code> 统一管理，修改后需重启 worker 并重新构建。</p>
     </div>
 
     <div v-if="!microsoftMode" class="setting-row setting-row--section">

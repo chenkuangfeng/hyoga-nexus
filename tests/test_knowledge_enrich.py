@@ -20,7 +20,7 @@ class Scripted:
         self.calls = []
         self.fail = False
 
-    async def __call__(self, factory, tenant, user, model, purpose, system, text, max_tokens):
+    async def __call__(self, factory, tenant, user, model, purpose, system, text, max_tokens, reasoning_effort='auto'):
         if self.fail:
             raise RuntimeError('provider down')
         if '文档摘要' in system:

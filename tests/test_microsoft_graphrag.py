@@ -377,26 +377,35 @@ def test_cached_batch_items_match_by_content_hash_when_order_changes():
     assert microsoft.BatchExtractor()._cached_items(payload, plan) is None
 
 
-def test_graphrag_max_tokens_defaults_and_validates():
+def test_graphrag_extraction_controls_come_from_deployment_config(deployment_config):
     from uuid import uuid4
 
+    deployment_config("[knowledge]\ngraph_batch_size = 25\ngraph_max_tokens = 16384\n"
+                      "graph_reasoning_effort = 'minimal'\n")
     settings = {'graph': {'mode': microsoft.MODE, 'model_id': str(uuid4())}}
-    assert graph_config.parse(settings, require_available=False).max_tokens == 8192
-    settings['graph']['max_tokens'] = 16384
-    assert graph_config.parse(settings, require_available=False).max_tokens == 16384
-    for bad in (255, 65537, True, '8192'):
-        settings['graph']['max_tokens'] = bad
-        with pytest.raises(ValueError, match='max_tokens must be an integer in \\[256, 65536\\]'):
-            graph_config.parse(settings, require_available=False)
+    parsed = graph_config.parse(settings, require_available=False)
+    assert parsed.batch_size == 25
+    assert parsed.max_tokens == 16384
+    assert parsed.reasoning_effort == 'minimal'
+
+    settings['graph'].update(batch_size=1, max_tokens=256, reasoning_effort='max')
+    parsed = graph_config.parse(settings, require_available=False)
+    assert (parsed.batch_size, parsed.max_tokens, parsed.reasoning_effort) == (25, 16384, 'minimal')
 
 
-def test_extraction_fingerprint_includes_max_tokens():
+def test_extraction_fingerprint_includes_max_tokens_and_reasoning_effort(deployment_config):
     from uuid import uuid4
 
     from nexus_platform.knowledge.graph import batches
 
-    settings = {'graph': {'mode': microsoft.MODE, 'model_id': str(uuid4()), 'max_tokens': 8192}}
+    deployment_config("[knowledge]\ngraph_max_tokens = 8192\ngraph_reasoning_effort = 'auto'\n")
+    settings = {'graph': {'mode': microsoft.MODE, 'model_id': str(uuid4())}}
     first = graph_config.parse(settings, require_available=False)
-    settings['graph']['max_tokens'] = 16384
+
+    deployment_config("[knowledge]\ngraph_max_tokens = 16384\ngraph_reasoning_effort = 'auto'\n")
     second = graph_config.parse(settings, require_available=False)
     assert batches.extraction_fingerprint(first) != batches.extraction_fingerprint(second)
+
+    deployment_config("[knowledge]\ngraph_max_tokens = 16384\ngraph_reasoning_effort = 'none'\n")
+    third = graph_config.parse(settings, require_available=False)
+    assert batches.extraction_fingerprint(second) != batches.extraction_fingerprint(third)

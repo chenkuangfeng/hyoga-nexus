@@ -988,8 +988,7 @@ const initFormData = () => {
     synonymsText: '',
     rerankConfig: { enabled: false, model_id: '', threshold: 0.2 },
     nexusGraph: { mode: 'graphrag_light', store: 'builtin', model_id: '', entity_types: [] as string[],
-      relation_types: [] as string[], instructions: '', language: 'Chinese', concurrent_requests: 0,
-      batch_size: 100, max_tokens: 8192 },
+      relation_types: [] as string[], instructions: '', language: 'Chinese' },
     nodeExtractConfig: {
       enabled: false,
       text: '',
@@ -1174,8 +1173,7 @@ const loadKBData = async (
         mode: kb.graph?.mode || 'graphrag_light', store: kb.graph?.store || 'builtin', model_id: kb.graph?.model_id || '',
         entity_types: kb.graph?.entity_types || [], relation_types: kb.graph?.relation_types || [],
         instructions: kb.graph?.instructions || '', cache_type: kb.graph?.cache_type || 'json',
-        language: kb.graph?.language || 'Chinese', concurrent_requests: kb.graph?.concurrent_requests ?? 0,
-        batch_size: kb.graph?.batch_size ?? 100, max_tokens: kb.graph?.max_tokens ?? 8192,
+        language: kb.graph?.language || 'Chinese',
       },
       nodeExtractConfig: {
         enabled: kb.extract_config?.enabled || false,
@@ -1311,9 +1309,6 @@ const selectRetrievalMode = (value: string | number) => {
   formData.value.nexusGraph = {
     ...formData.value.nexusGraph, mode: native ? 'microsoft_graphrag' : 'graphrag_light', store: 'builtin',
     cache_type: 'json', language: formData.value.nexusGraph.language || 'Chinese',
-    concurrent_requests: formData.value.nexusGraph.concurrent_requests ?? 0,
-    batch_size: formData.value.nexusGraph.batch_size ?? 100,
-    max_tokens: formData.value.nexusGraph.max_tokens ?? 8192,
   }
 }
 
@@ -1542,27 +1537,6 @@ const validateForm = (): boolean => {
     MessagePlugin.warning('请选择图谱抽取模型')
     currentSection.value = 'basic'
     return false
-  }
-
-  if (microsoftMode.value) {
-    const concurrent = formData.value.nexusGraph.concurrent_requests ?? 0
-    if (!Number.isInteger(concurrent) || concurrent < 0 || concurrent > 32) {
-      MessagePlugin.warning('GraphRAG 构建内部并发请输入 0–32 之间的整数')
-      currentSection.value = 'basic'
-      return false
-    }
-    const size = formData.value.nexusGraph.batch_size ?? 100
-    if (!Number.isInteger(size) || size < 1 || size > 1000) {
-      MessagePlugin.warning('GraphRAG 抽取批次大小请输入 1–1000 之间的整数')
-      currentSection.value = 'basic'
-      return false
-    }
-    const maxTokens = formData.value.nexusGraph.max_tokens ?? 8192
-    if (!Number.isInteger(maxTokens) || maxTokens < 256 || maxTokens > 65536) {
-      MessagePlugin.warning('GraphRAG 单次输出上限请输入 256–65536 之间的整数')
-      currentSection.value = 'basic'
-      return false
-    }
   }
 
   if (!formData.value.modelConfig.llmModelId && !microsoftMode.value) {

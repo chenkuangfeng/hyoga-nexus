@@ -28,7 +28,7 @@ class Scripted:
                           'details': '把检索与大模型结合。'}]
         self.merge: dict[str, str] = {}
 
-    async def __call__(self, factory, tenant, user, model, purpose, system, text, max_tokens):
+    async def __call__(self, factory, tenant, user, model, purpose, system, text, max_tokens, reasoning_effort='auto'):
         if 'extract knowledge' in system:
             self.calls.append('extract')
             return json.dumps({'entities': self.entities, 'concepts': self.concepts}, ensure_ascii=False)

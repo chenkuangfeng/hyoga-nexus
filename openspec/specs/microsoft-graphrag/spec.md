@@ -203,25 +203,19 @@ GraphRAG 构建及其知识库索引使用的 Embedding 调用 SHALL 对未产�
 
 ### Requirement: GraphRAG 构建内部并发配置
 
-Microsoft GraphRAG 知识库 SHALL 支持 `graph.concurrent_requests`，值为 `0` 时使用
-`[knowledge].graph_concurrent_requests` 部署默认值。有效值 SHALL 限制单个 GraphRAG 构建内部同时向模型发起的请求数。
+Microsoft GraphRAG SHALL 从 `[knowledge].graph_concurrent_requests` 读取单个构建内部同时向模型发起的请求数，
+有效范围 `1` 到 `32`。知识库表单和 `settings['graph']` SHALL NOT 覆盖该值。
 
-#### Scenario: 知识库覆盖内部并发
+#### Scenario: 使用部署并发
 
-- **WHEN** 用户把 GraphRAG 知识库的内部并发设为 `4` 并重新构建
+- **WHEN** 运维把 `[knowledge].graph_concurrent_requests` 设为 `4`、重启 worker 并重新构建
 - **THEN** 构建使用 `concurrent_requests=4`
 - **AND** 抽取、摘要、社区报告和 Embedding 阶段最多同时发起 4 个模型请求
 
-#### Scenario: 使用部署默认值
+#### Scenario: 非法部署值
 
-- **WHEN** 知识库的内部并发为 `0`，且配置为 `[knowledge].graph_concurrent_requests = 2`
-- **THEN** 构建使用 `concurrent_requests=2`
-
-#### Scenario: 非法值或非 GraphRAG 模式
-
-- **WHEN** 提交负数、布尔值或超过 `32` 的 GraphRAG 内部并发
-- **THEN** 知识库设置接口返回校验错误，不保存配置
-- **AND** 非 Microsoft GraphRAG 模式忽略该字段
+- **WHEN** `[knowledge].graph_concurrent_requests` 为 `0`、布尔值或超过 `32`
+- **THEN** worker 启动时读取配置失败并报告明确的配置错误
 
 ### Requirement: GraphRAG 构建超时配置
 
@@ -253,13 +247,13 @@ Microsoft GraphRAG 构建 SHALL 支持 `[knowledge].graph_build_timeout_seconds`
 
 ### Requirement: GraphRAG 内容批次抽取与缓存
 
-Microsoft GraphRAG SHALL 把当前文档版本的原始分段按 `graph.batch_size` 切分为抽取批次，缺省 `100`，有效范围
-`1` 到 `1000`。批次 SHALL 按文档版本分组，并在版本内按分段 `ordinal` 排序。一个批次 SHALL 是原子重试和缓存单位：
+Microsoft GraphRAG SHALL 把当前文档版本的原始分段按 `[knowledge].graph_batch_size` 切分为抽取批次，缺省 `100`，
+有效范围 `1` 到 `1000`。批次 SHALL 按文档版本分组，并在版本内按分段 `ordinal` 排序。一个批次 SHALL 是原子重试和缓存单位：
 批内全部 Text Unit 成功后才可写入缓存并标记完成；任意一个失败 SHALL 使整批不写缓存，并在下一次构建尝试时重试。
 
 批次缓存键 SHALL 只由批内分段内容 SHA-256、抽取模型、实体/关系类型、指令、语言、提示词版本、GraphRAG 版本
-和单次输出上限组成，不得包含 `version_id`、`chunk_id` 或 `build_id`。文档重新上传导致版本和分段 ID 变化但
-内容不变时，缓存 SHALL 继续命中。缓存文件缺失、读取失败或 SHA-256 校验失败时 SHALL 按未命中处理并重新抽取。
+、单次输出上限和 GraphRAG 思考强度组成，不得包含 `version_id`、`chunk_id` 或 `build_id`。文档重新上传导致版本和
+分段 ID 变化但内容不变时，缓存 SHALL 继续命中。缓存文件缺失、读取失败或 SHA-256 校验失败时 SHALL 按未命中处理并重新抽取。
 
 实体/关系摘要、社区发现、社区报告和向量生成 SHALL 在全部批次成功后作为全局阶段执行，不拆分为独立后台任务。
 构建进度 SHALL 报告批次总数、完成批次数、失败批次数、缓存命中批次数和实际模型调用次数。
@@ -277,27 +271,30 @@ Microsoft GraphRAG SHALL 把当前文档版本的原始分段按 `graph.batch_si
 
 #### Scenario: 内容或抽取配置变化
 
-- **WHEN** 分段文本、实体类型、关系类型、指令、语言或抽取模型发生变化
+- **WHEN** 分段文本、实体类型、关系类型、指令、语言、抽取模型、单次输出上限或 GraphRAG 思考强度发生变化
 - **THEN** 批次缓存键变化，相关批次重新抽取。
 
-#### Scenario: 非法批次大小
+#### Scenario: 非法 GraphRAG 通用配置
 
-- **WHEN** 提交非整数、小于 `1` 或大于 `1000` 的 `graph.batch_size`
-- **THEN** 知识库设置接口返回校验错误，不保存配置
-- **AND** 非 Microsoft GraphRAG 模式忽略该字段
+- **WHEN** `[knowledge].graph_batch_size`、`[knowledge].graph_max_tokens` 或 `[knowledge].graph_reasoning_effort` 非法
+- **THEN** worker 启动时读取配置失败并报告明确的配置错误
 
-### Requirement: GraphRAG 抽取输出上限
+### Requirement: GraphRAG 通用参数与专属思考强度
 
-Microsoft GraphRAG SHALL 支持知识库级 `graph.max_tokens` 控制单次实体/关系抽取调用的输出上限，缺省 `8192`，
-有效范围 `256` 到 `65536`。该值 SHALL 用于抽取调用并纳入内容批次缓存指纹；修改后相关批次 SHALL 重新抽取。
+Microsoft GraphRAG SHALL 从 `[knowledge]` 读取 `graph_concurrent_requests`、`graph_batch_size`、
+`graph_max_tokens` 和 `graph_reasoning_effort`，不得从知识库表单或 `knowledge_bases.settings['graph']` 读取这些参数。
+`graph_max_tokens` 缺省 `8192`，有效范围 `256` 到 `65536`。`graph_reasoning_effort` 缺省 `auto`，有效值为
+`auto`、`off`、`none`、`minimal`、`low`、`medium`、`high`、`xhigh` 和 `max`；该覆盖 SHALL 只作用于 GraphRAG
+后台模型调用，不修改模型 Profile，因此普通对话和智能体不受影响。
 
 #### Scenario: 提高输出上限
 
-- **WHEN** 用户把 `graph.max_tokens` 从 `8192` 改为 `16384` 并重新构建
+- **WHEN** 运维把 `[knowledge].graph_max_tokens` 从 `8192` 改为 `16384`、重启 worker 并重新构建
 - **THEN** 抽取调用使用 `16384` 作为输出上限
 - **AND** 旧批次缓存因指纹变化不再命中，按新配置重新抽取。
 
-#### Scenario: 非法输出上限
+#### Scenario: 只关闭 GraphRAG 思考
 
-- **WHEN** 提交非整数、小于 `256` 或大于 `65536` 的 `graph.max_tokens`
-- **THEN** 知识库设置接口返回校验错误，不保存配置。
+- **WHEN** 运维把 `[knowledge].graph_reasoning_effort` 设为 `none`
+- **THEN** GraphRAG 模型请求使用 `reasoning_effort = none`
+- **AND** 普通对话和智能体继续使用模型 Profile 的思考强度。

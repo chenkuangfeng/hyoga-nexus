@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from nexus_core.platform import utc_now
 from nexus_knowledge.graph.retrieve import Limits
+from nexus_platform.configuration import knowledge_settings
 from nexus_platform.errors import Conflict
 from nexus_platform.persistence.models import (GraphBuildRecord, GraphCommunityRecord, GraphEntityRecord,
                                                GraphRelationRecord, KnowledgeBaseRecord, KnowledgeChunkRecord,
@@ -41,6 +42,7 @@ def status(db: Session, kb: KnowledgeBaseRecord) -> dict[str, Any]:
                          .order_by(GraphBuildRecord.created_at.desc()).limit(8)).all()
     latest = history[0] if history else None
     raw = dict((kb.settings or {}).get('graph') or {})
+    deployment = knowledge_settings()
     missing = (ready is not None and ready.mode == microsoft.MODE and ready.entity_count > 0
                and not microsoft.has_artifacts(microsoft.directory(kb.tenant_id, kb.id, ready.id)))
     covered = set(ready.version_ids if ready is not None else ())
@@ -56,9 +58,10 @@ def status(db: Session, kb: KnowledgeBaseRecord) -> dict[str, Any]:
                        'model_id': raw.get('model_id'), 'entity_types': raw.get('entity_types', []),
                        **({'cache_type': raw.get('cache_type') or 'json',
                            'language': raw.get('language') or 'Chinese',
-                           'concurrent_requests': raw.get('concurrent_requests', 0),
-                           'batch_size': raw.get('batch_size', 100),
-                           'max_tokens': raw.get('max_tokens', 8192)}
+                           'concurrent_requests': deployment.graph_concurrent_requests,
+                           'batch_size': deployment.graph_batch_size,
+                           'max_tokens': deployment.graph_max_tokens,
+                           'reasoning_effort': deployment.graph_reasoning_effort}
                           if raw.get('mode') == microsoft.MODE else {}),
                        'relation_types': raw.get('relation_types', []), 'instructions': raw.get('instructions', '')},
             'ready': _build_view(None if missing else ready), 'latest': _build_view(latest if latest is not ready else None),

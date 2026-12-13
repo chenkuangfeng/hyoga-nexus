@@ -70,6 +70,7 @@ def extraction_fingerprint(config: Any) -> str:
         'schema': config.schema.fingerprint(),
         'language': config.language,
         'max_tokens': config.max_tokens,
+        'reasoning_effort': config.reasoning_effort,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 

@@ -297,13 +297,18 @@ class KnowledgeSettings:
     builtin SQLite vector store ``vectors.db``. ``max_upload_mb`` caps one upload. ``index_concurrency`` is
     the number of index jobs a worker runs at a time (1 by default: parsing and embedding use memory).
     ``graph_build_timeout_seconds`` bounds one Microsoft GraphRAG build (0 disables the overall limit);
-    ``graph_model_timeout_seconds`` bounds one GraphRAG chat or embedding request.
+    ``graph_model_timeout_seconds`` bounds one GraphRAG chat or embedding request. ``graph_batch_size``,
+    ``graph_max_tokens`` and ``graph_reasoning_effort`` are deployment-wide GraphRAG extraction controls:
+    the reasoning effort override applies only to GraphRAG background calls, not to chat or agents.
     """
 
     data_dir: Path = Path('data/knowledge')
     max_upload_mb: int = 50
     index_concurrency: int = 1
     graph_concurrent_requests: int = 1
+    graph_batch_size: int = 100
+    graph_max_tokens: int = 8192
+    graph_reasoning_effort: str = 'auto'
     graph_build_timeout_seconds: int = 7200
     graph_model_timeout_seconds: int = 300
 
@@ -329,8 +334,16 @@ def knowledge_settings(path: Path | None = None) -> KnowledgeSettings:
             raise DatabaseConfigurationError(f"{_FILE} [knowledge].{key} must be an integer in [{minimum}, {maximum}]")
         return value
 
+    reasoning_effort = values.get('graph_reasoning_effort', 'auto')
+    if reasoning_effort not in ('auto', 'off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'):
+        raise DatabaseConfigurationError(
+            f"{_FILE} [knowledge].graph_reasoning_effort must be one of: auto, off, none, minimal, low, "
+            "medium, high, xhigh, max")
     return KnowledgeSettings(Path(data_dir), integer("max_upload_mb", 50, 1, 1024),
                              integer("index_concurrency", 1, 1, 8),
                              integer("graph_concurrent_requests", 1, 1, 32),
+                             integer("graph_batch_size", 100, 1, 1000),
+                             integer("graph_max_tokens", 8192, 256, 65536),
+                             reasoning_effort,
                              integer("graph_build_timeout_seconds", 7200, 0, 86400),
                              integer("graph_model_timeout_seconds", 300, 1, 3600))

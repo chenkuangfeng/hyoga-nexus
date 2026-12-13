@@ -68,8 +68,18 @@ def knowledge_embedder(factory, tenant_id: UUID, user_id: UUID, model_profile_id
 knowledge_embedder.prepare, knowledge_embedder.build = _prepare_embedder, _build_embedder
 
 
+def _graph_model_options(options: dict, reasoning_effort: str) -> dict:
+    """Merge the GraphRAG-only reasoning override without changing the model profile."""
+    merged = dict(options)
+    if reasoning_effort == 'off':
+        merged.pop('reasoning_effort', None)
+    elif reasoning_effort and reasoning_effort != 'auto':
+        merged['reasoning_effort'] = reasoning_effort
+    return merged
+
+
 async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str,
-                               system: str, user_text: str, max_tokens: int) -> str:
+                               system: str, user_text: str, max_tokens: int, reasoning_effort: str = 'auto') -> str:
     """One chat completion with the caller's own key; used for graph extraction and community reports.
 
     GraphRAG issues many independent completion calls. A transient rate limit must retry this call instead of
@@ -84,27 +94,28 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_pro
     from nexus_platform.runs.dbexec import run_db
     call = await run_db(owner_model_call, factory, tenant_id=tenant_id, owner_id=user_id,
                         model_profile_id=model_profile_id, purpose=purpose, model_type='chat')
-    if call.options.get('protocol') not in SUPPORTED_PROTOCOLS:
+    options = _graph_model_options(call.options, reasoning_effort)
+    if options.get('protocol') not in SUPPORTED_PROTOCOLS:
         raise NotFound('Model unavailable')
     from nexus_runtimes.native.models.routing import RoutedModel
     policy = _background_policy()
     timeout = knowledge_settings().graph_model_timeout_seconds
     routed = RoutedModel(
-        [lambda: create_model(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
+        [lambda: create_model(model=call.model_name, api_key=call.lease.reveal_for_call(), options=options,
                               timeout=timeout, share_connections=True)],
         spring_back_seconds=policy.routing_spring_seconds,
         max_retry_delay_seconds=max(policy.max_retry_delay_seconds, policy.rate_limit_max_retry_delay_seconds),
         keys=(profile_route_key(model_profile_id),),
         cooldowns=process_cooldowns(),
         default_rate_limit_cooldown=1.0 if policy.retry_delay_seconds > 0 else 0.0,
-        route_limits=(route_limit(call.options),),
+        route_limits=(route_limit(options),),
     )
     model = RetryModel(routed, policy)
     request_id = uuid4().hex[:12]
     model_name = call.model_name
     profile_id = str(model_profile_id)
-    protocol = call.options.get('protocol')
-    reasoning_effort = call.options.get('reasoning_effort')
+    protocol = options.get('protocol')
+    effective_effort = options.get('reasoning_effort')
     retries = 0
 
     async def observe(kind: str, payload: dict) -> None:
@@ -139,7 +150,7 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_pro
         logger.info(
             'GraphRAG model request started request_id=%s model=%s profile_id=%s protocol=%s purpose=%s '
             'max_tokens=%s reasoning_effort=%s',
-            request_id, model_name, profile_id, protocol, purpose, max_tokens, reasoning_effort,
+            request_id, model_name, profile_id, protocol, purpose, max_tokens, effective_effort,
             extra={
                 'request_id': request_id,
                 'model': model_name,
@@ -147,7 +158,7 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_pro
                 'protocol': protocol,
                 'purpose': purpose,
                 'max_tokens': max_tokens,
-                'reasoning_effort': reasoning_effort,
+                'reasoning_effort': effective_effort,
             },
         )
         try:
@@ -192,11 +203,11 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_pro
             logger.warning('GraphRAG model returned empty text', extra={
                 'request_id': request_id,
                 'model': call.model_name,
-                'protocol': call.options.get('protocol'),
+                'protocol': options.get('protocol'),
                 'purpose': purpose,
                 'finish_reason': finish_reason,
                 'reasoning_chars': reasoning_chars,
-                'reasoning_effort': call.options.get('reasoning_effort'),
+                'reasoning_effort': effective_effort,
                 'max_tokens': max_tokens,
                 'diagnosis': 'output_budget_exhausted' if exhausted else 'empty_response',
             })

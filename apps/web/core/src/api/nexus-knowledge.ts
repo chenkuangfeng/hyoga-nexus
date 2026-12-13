@@ -43,7 +43,7 @@ export interface GraphStatus {
   unindexed_documents: number
   config: { mode: string, store: string, model_id: string | null, entity_types: string[], relation_types: string[],
     instructions: string, cache_type?: string, language?: string, concurrent_requests?: number,
-    batch_size?: number, max_tokens?: number }
+    batch_size?: number, max_tokens?: number, reasoning_effort?: string }
   /** The build search currently uses. */
   ready: GraphBuildView | null
   /** The newest build that is not the visible one (running, pending or failed). */

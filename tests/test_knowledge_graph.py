@@ -30,7 +30,7 @@ class ScriptedModel:
     def __init__(self):
         self.calls = []
 
-    async def __call__(self, factory, tenant, user, model, purpose, system, text, max_tokens):
+    async def __call__(self, factory, tenant, user, model, purpose, system, text, max_tokens, reasoning_effort='auto'):
         self.calls.append(('report' if '社区' in system else 'extract', text))
         if '社区' in system:
             return json.dumps({'title': '甲公司及产品', 'summary': '甲公司生产乙产品，由丙团队维护。'}, ensure_ascii=False)

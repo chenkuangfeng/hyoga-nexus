@@ -45,6 +45,34 @@ def test_graphrag_timeouts_use_deployment_defaults(deployment_config):
     assert settings.graph_model_timeout_seconds == 120
 
 
+def test_graphrag_extraction_controls_use_deployment_defaults(deployment_config):
+    deployment_config("[knowledge]\ngraph_batch_size = 50\ngraph_max_tokens = 16384\n"
+                      "graph_reasoning_effort = 'none'\n")
+    settings = knowledge_settings()
+    assert settings.graph_batch_size == 50
+    assert settings.graph_max_tokens == 16384
+    assert settings.graph_reasoning_effort == 'none'
+
+
+@pytest.mark.parametrize("key,value", [
+    ("graph_batch_size", "0"),
+    ("graph_batch_size", "1001"),
+    ("graph_max_tokens", "255"),
+    ("graph_max_tokens", "65537"),
+])
+def test_graphrag_extraction_controls_reject_invalid_values(deployment_config, key, value):
+    deployment_config(f"[knowledge]\n{key} = {value}\n")
+    with pytest.raises(DatabaseConfigurationError, match=rf"\[knowledge\]\.{key}"):
+        knowledge_settings()
+
+
+@pytest.mark.parametrize("value", ["'default'", "'off '", "1", "true"])
+def test_graphrag_reasoning_effort_rejects_invalid_values(deployment_config, value):
+    deployment_config(f"[knowledge]\ngraph_reasoning_effort = {value}\n")
+    with pytest.raises(DatabaseConfigurationError, match=r"\[knowledge\]\.graph_reasoning_effort"):
+        knowledge_settings()
+
+
 @pytest.mark.parametrize("value", ["-1", "86401", "true", '"1"'])
 def test_graphrag_build_timeout_rejects_invalid_values(deployment_config, value):
     deployment_config(f"[knowledge]\ngraph_build_timeout_seconds = {value}\n")
@@ -74,22 +102,32 @@ def test_graph_build_timeout_zero_leaves_the_build_unbounded():
     assert asyncio.run(graph_build._run_with_build_timeout(0, result())) == "ready"
 
 
-def test_graphrag_build_uses_kb_override_or_deployment_default(deployment_config):
-    deployment_config("[knowledge]\ngraph_concurrent_requests = 2\n")
+def test_graphrag_build_uses_deployment_controls_and_ignores_legacy_kb_values(deployment_config):
+    deployment_config("[knowledge]\ngraph_concurrent_requests = 2\ngraph_batch_size = 50\n"
+                      "graph_max_tokens = 16384\ngraph_reasoning_effort = 'none'\n")
     settings = {"graph": {"mode": microsoft.MODE, "model_id": str(uuid4())}}
 
-    assert graph_config.parse(settings, require_available=False).concurrent_requests == 2
+    parsed = graph_config.parse(settings, require_available=False)
+    assert (parsed.concurrent_requests, parsed.batch_size, parsed.max_tokens, parsed.reasoning_effort) == (
+        2, 50, 16384, 'none')
 
-    settings["graph"]["concurrent_requests"] = 4
-    assert graph_config.parse(settings, require_available=False).concurrent_requests == 4
+    settings["graph"].update(concurrent_requests=4, batch_size=10, max_tokens=4096, reasoning_effort='high')
+    parsed = graph_config.parse(settings, require_available=False)
+    assert (parsed.concurrent_requests, parsed.batch_size, parsed.max_tokens, parsed.reasoning_effort) == (
+        2, 50, 16384, 'none')
 
-    settings["graph"]["concurrent_requests"] = 0
-    assert graph_config.parse(settings, require_available=False).concurrent_requests == 2
+
+def test_graphrag_reasoning_effort_override_only_changes_graph_options():
+    from nexus_worker.knowledge_index import _graph_model_options
+
+    base = {'protocol': 'openai_chat_completions', 'reasoning_effort': 'high'}
+    assert _graph_model_options(base, 'auto') == base
+    assert _graph_model_options(base, 'off') == {'protocol': 'openai_chat_completions'}
+    assert _graph_model_options(base, 'none') == {'protocol': 'openai_chat_completions', 'reasoning_effort': 'none'}
 
 
-@pytest.mark.parametrize("value", [-1, 33, True, "4"])
-def test_graphrag_build_rejects_invalid_kb_override(deployment_config, value):
+def test_graphrag_ignores_invalid_legacy_kb_override(deployment_config):
     deployment_config()
-    settings = {"graph": {"mode": microsoft.MODE, "model_id": str(uuid4()), "concurrent_requests": value}}
-    with pytest.raises(ValueError, match="concurrent_requests"):
-        graph_config.parse(settings, require_available=False)
+    settings = {"graph": {"mode": microsoft.MODE, "model_id": str(uuid4()), "concurrent_requests": -1,
+                          "batch_size": 0, "max_tokens": 1, "reasoning_effort": 'unsupported'}}
+    assert graph_config.parse(settings, require_available=False).concurrent_requests == 1
