@@ -41,4 +41,4 @@ IM 等待输入由公共平台服务渲染问题/编号选项；worker 沿用纯
 
 Native 主任务和子任务网关均延迟工具结果外置：先保存公开原文，由运行时请求装配根据整请求预算判断；子任务 ChildStore 将必要外置委托给父 Run 的持久调用账本，子任务消息仍只在内存。现有分页工具和授权边界保持，普通结果不额外生成读取调用。
 
-`model_routing.py` 维护进程级 `CooldownRegistry`，由 `run_async` 注入主模型、备用模型、子代理与上下文压缩摘要模型，并由 GraphRAG 对话和 Embedding 客户端取得同一实例；路由键优先使用 `profile:{model_profile_id}`，读取模型 Profile `options` 中的可选 `max_concurrency` 与 `min_request_interval_ms` 作为并发和请求节奏上限。因此前台 Run 与后台 GraphRAG 构建共享限流冷却、静态并发限制与 AIMD 恢复状态；后台作业线程与 worker 事件循环共同访问线程安全的注册表。该状态不跨 worker 进程。
+`model_routing.py` 维护进程级 `CooldownRegistry`，由 `run_async` 注入主模型、备用模型、子代理与上下文压缩摘要模型，并由 GraphRAG 对话和 Embedding 客户端取得同一实例；路由键优先使用 `profile:{model_profile_id}`，读取模型 Profile `options` 中的可选 `max_concurrency` 与 `min_request_interval_ms` 作为并发和请求节奏上限。Profile 未设置并发上限时使用 `[model].max_concurrency` 部署默认值（`0` 表示不设静态上限，缺省值）。因此前台 Run 与后台 GraphRAG 构建共享限流冷却、静态并发限制与 AIMD 恢复状态；后台作业线程与 worker 事件循环共同访问线程安全的注册表。该状态不跨 worker 进程。

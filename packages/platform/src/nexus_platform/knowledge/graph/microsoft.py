@@ -223,7 +223,8 @@ def _language_prompts(path: Path, language: str) -> dict[str, str]:
     return paths
 
 
-def _config(path: Path, dimension: int, entity_types=(), cache_type: str = 'none', language: str | None = None):
+def _config(path: Path, dimension: int, entity_types=(), cache_type: str = 'none', language: str | None = None,
+            concurrent_requests: int = 1):
     from graphrag.config.models.graph_rag_config import GraphRagConfig
     from graphrag_llm.completion.completion_factory import register_completion
     from graphrag_llm.embedding.embedding_factory import register_embedding
@@ -238,7 +239,7 @@ def _config(path: Path, dimension: int, entity_types=(), cache_type: str = 'none
     return GraphRagConfig(
         completion_models={'default_completion_model': model},
         embedding_models={'default_embedding_model': model},
-        concurrent_requests=1,
+        concurrent_requests=concurrent_requests,
         output_storage={'base_dir': str(path / 'output')},
         reporting={'base_dir': str(path / 'logs')},
         cache={'type': cache_type, 'storage': {'base_dir': str(path / 'cache')}},
@@ -437,7 +438,7 @@ def browse_table(path: Path, resource: str, query: str, offset: int, limit: int,
 
 
 async def build(path: Path, chunks: list[tuple[str, str, str]], complete, embed, entity_types,
-                cache_type: str = 'json', language: str = 'Chinese') -> dict[str, int]:
+                cache_type: str = 'json', language: str = 'Chinese', concurrent_requests: int = 1) -> dict[str, int]:
     """Run Microsoft's standard index, keeping its chunking, output tables and vector stores."""
     from graphrag.api import build_index
     from pandas import DataFrame
@@ -455,7 +456,7 @@ async def build(path: Path, chunks: list[tuple[str, str, str]], complete, embed,
     errors: list[str] = []
     token = _models.set((complete, embed, None, errors))
     try:
-        config = _config(path, dimension, entity_types, cache_type, language)
+        config = _config(path, dimension, entity_types, cache_type, language, concurrent_requests)
         documents = DataFrame([
             {'id': version, 'title': version, 'text': '\n\n'.join(parts), 'human_readable_id': index,
              'creation_date': '', 'raw_data': None}

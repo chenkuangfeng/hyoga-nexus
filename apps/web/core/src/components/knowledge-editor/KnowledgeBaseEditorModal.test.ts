@@ -83,6 +83,8 @@ test('新建 GraphRAG 库在基础设置保存抽取模型和缓存', async t =>
   s.vm.formData.nexusGraph.cache_type = 'memory'
   assert.equal(s.vm.formData.nexusGraph.language, 'Chinese')
   s.vm.formData.nexusGraph.language = 'English'
+  assert.equal(s.vm.formData.nexusGraph.concurrent_requests, 0)
+  s.vm.formData.nexusGraph.concurrent_requests = 3
   await s.vm.doSubmit()
   assert.deepEqual({ ...s.bodies[0].indexing_strategy }, {
     vector_enabled: false, keyword_enabled: false, wiki_enabled: false, graph_enabled: true,
@@ -92,4 +94,5 @@ test('新建 GraphRAG 库在基础设置保存抽取模型和缓存', async t =>
   assert.equal(s.bodies[0].graph.model_id, 'chat')
   assert.equal(s.bodies[0].graph.cache_type, 'memory')
   assert.equal(s.bodies[0].graph.language, 'English')
+  assert.equal(s.bodies[0].graph.concurrent_requests, 3)
 })

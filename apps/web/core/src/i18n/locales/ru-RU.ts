@@ -256,6 +256,7 @@ export default {
   },
   adminModels: {
     contextWindowInvalid: "Enter a whole number from 1 to 2000 (K tokens).",
+    maxConcurrencyInvalid: "Enter a whole number from 0 to 1024.",
     fetchModels: "Получить модели",
     fetchModelsSuccess: "Получено моделей: {count}. Выберите из списка.",
     fetchModelsEmpty: "Список моделей пуст. Можно ввести ID вручную.",
@@ -9399,6 +9400,10 @@ export default {
     protocol: "Протокол API",
     contextWindowLabel: 'Контекстное окно модели (K)',
     contextWindowDesc: 'Укажите ёмкость одного запроса по документации провайдера. Единица — K токенов; значение по умолчанию — 200K.',
+    maxConcurrencySection: 'Ограничение параллельности',
+    maxConcurrencyLabel: 'Лимит параллельных запросов модели',
+    maxConcurrencyUnit: 'запросов',
+    maxConcurrencyDesc: 'Максимум одновременно выполняемых запросов к этой модели в одном процессе worker. 0 — использовать значение [model].max_concurrency; каждый worker считает отдельно.',
     typeLocked: "Тип модели нельзя изменить после создания",
     existingProviderHint: "Используются сохранённые адрес и Key",
     saved: "Сохранено",

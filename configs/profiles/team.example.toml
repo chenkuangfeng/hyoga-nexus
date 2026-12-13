@@ -1,27 +1,27 @@
-# Profile 2 - a team of a few dozen on one machine. PostgreSQL is required (SQLite is a single writer).
-# Copy to configs/nexus.toml.
+# 档位 2：一台机器上几十人的团队。必须使用 PostgreSQL（SQLite 只有一个写者）。
+# 复制为 configs/nexus.toml。
 #
-# Embedded (below): one process to run. An API restart interrupts the Runs in progress.
-#   uv run uvicorn nexus_api.main:app --host 0.0.0.0 --port 8000        (a single API process: no --workers)
-# To keep Runs alive across API restarts, set mode = "split" and run the worker separately:
+# 下面是 embedded 模式：只需运行一个进程。重启 API 会中断正在执行的 Run。
+#   uv run uvicorn nexus_api.main:app --host 0.0.0.0 --port 8000        （只启动一个 API 进程：不要加 --workers）
+# 如需在 API 重启后继续运行 Run，请设置 mode = "split" 并单独运行 worker：
 #   uv run uvicorn nexus_api.main:app --host 0.0.0.0 --port 8000
 #   uv run python -m nexus_worker
-# (split with a single API and a single worker may keep backend = "database"; no Redis needed.)
+# （单个 API 加单个 worker 的 split 模式可以使用 backend = "database"，无需 Redis。）
 
 [database]
 url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 
 [auth]
 mode = "session"
-cookie_secure = true            # serve over HTTPS (a reverse proxy in front)
+cookie_secure = true            # 通过 HTTPS 提供服务（前置反向代理）
 
 [security]
-# Generate: uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# 生成命令：uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 credential_encryption_key = "CHANGE_ME"
 
 [platform]
-max_concurrent_sessions = 32            # sessions holding queued or running work, across the whole deployment
-max_concurrent_sessions_per_user = 4    # keeps one person from using up every slot
+max_concurrent_sessions = 32            # 整个部署中同时持有排队或运行中工作的会话数
+max_concurrent_sessions_per_user = 4    # 防止一个人占满所有名额
 
 [deployment]
 mode = "embedded"
@@ -31,12 +31,12 @@ backend = "memory"
 
 [worker]
 max_concurrent_runs = 16
-db_threads = 12                 # the worker's database pool holds db_threads + 4 connections
+db_threads = 12                 # worker 的数据库连接池为 db_threads + 4 个连接
 
 [api]
-threads = 40                    # threads for synchronous endpoints; the API's pool holds threads + 4 connections
+threads = 40                    # 处理同步端点的线程数；API 连接池为 threads + 4 个连接
 
 [model_connection_pool]
-max_connections = 64            # per model provider address
+max_connections = 64            # 按模型供应商地址计算
 max_keepalive_connections = 32
 keepalive_expiry_seconds = 5.0

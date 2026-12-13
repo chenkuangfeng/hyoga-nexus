@@ -256,6 +256,7 @@ export default {
   },
   adminModels: {
     contextWindowInvalid: "Enter a whole number from 1 to 2000 (K tokens).",
+    maxConcurrencyInvalid: "Enter a whole number from 0 to 1024.",
     fetchModels: "Fetch models",
     fetchModelsSuccess: "Fetched {count} models. Choose one from the list.",
     fetchModelsEmpty: "The provider returned no models. You can still enter a model ID.",
@@ -9408,6 +9409,10 @@ export default {
     protocol: "API protocol",
     contextWindowLabel: 'Model context window (K)',
     contextWindowDesc: "Set the model's single-request context capacity from provider documentation. Unit: K tokens; 128 means 128K. Default is 200K.",
+    maxConcurrencySection: 'Concurrency',
+    maxConcurrencyLabel: 'Model concurrency cap',
+    maxConcurrencyUnit: 'requests',
+    maxConcurrencyDesc: 'Maximum in-flight requests for this model within one worker process. 0 uses the [model].max_concurrency deployment default; each worker counts separately.',
     typeLocked: "The model type cannot be changed after creation",
     existingProviderHint: "Uses the saved address and Key",
     saved: "Saved",

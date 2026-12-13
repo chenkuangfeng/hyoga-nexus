@@ -1,17 +1,17 @@
-# Profile 3 - production on one 32-core / 128 GB server (starting point; load-test before relying on it).
-# Copy to configs/nexus.toml. Needs PostgreSQL and Redis.
+# 档位 3：单台 32 核 / 128 GB 服务器的生产配置（起步值；正式依赖前请先压测）。
+# 复制为 configs/nexus.toml。需要 PostgreSQL 和 Redis。
 #
-# Layout: PostgreSQL ~8 cores/32 GB (a separate machine is better), Redis ~1 core/4 GB,
-# 4 API processes, 8 worker processes, the rest for sandboxes and the system.
+# 布局：PostgreSQL 约 8 核/32 GB（独立机器更好），Redis 约 1 核/4 GB，
+# 4 个 API 进程、8 个 worker 进程，其余资源留给沙箱和系统。
 #
 #   uv run uvicorn nexus_api.main:app --workers 4 --host 0.0.0.0 --port 8000 --proxy-headers
 #   for i in $(seq 1 8); do uv run python -m nexus_worker & done
 #
-# Put a reverse proxy (Nginx, Caddy) in front for TLS; turn proxy buffering off and raise the read timeout so
-# server-sent events stream (see apps/api/README.md). No sticky sessions are needed.
+# 前置反向代理（Nginx、Caddy）提供 TLS；关闭代理缓冲并提高读取超时，以便
+# 服务端事件流正常传输（见 apps/api/README.md）。不需要粘性会话。
 #
-# PostgreSQL max_connections must exceed every process's pool: 8 workers x 16 + 4 API x 44 + a few for tools
-# is about 310; set it to 400, or put PgBouncer (transaction mode) in front.
+# PostgreSQL 的 max_connections 必须大于所有进程连接池之和：8 个 worker x 16 + 4 个 API x 44 + 少量工具连接
+# 约为 310；请设为 400，或在前方部署 PgBouncer（事务模式）。
 
 [database]
 url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
@@ -24,35 +24,35 @@ cookie_secure = true
 credential_encryption_key = "CHANGE_ME"
 
 [platform]
-max_concurrent_sessions = 128            # at least workers x max_concurrent_runs, or this limit is reached first
-max_concurrent_sessions_per_tenant = 32  # fairness: one tenant cannot use every slot
+max_concurrent_sessions = 128            # 至少为 worker 数 x max_concurrent_runs，否则会先触达此上限
+max_concurrent_sessions_per_tenant = 32  # 公平限制：单个租户不能占满所有名额
 max_concurrent_sessions_per_user = 4
 
 [deployment]
 mode = "split"
 
 [run_events]
-backend = "redis"                        # needed with several API processes: the memory bus is per process
+backend = "redis"                        # 多个 API 进程时必须使用：memory 通道仅在进程内有效
 redis_url = "redis://127.0.0.1:6379/0"
 maxlen = 4096
 retention_seconds = 300
-lease_check_seconds = 5.0                # a cancel wakes the worker through Redis; this check is the safety net
+lease_check_seconds = 5.0                # 取消操作会通过 Redis 唤醒 worker；此检查是兜底
 
-[worker]                                 # per worker process
-max_concurrent_runs = 16                 # 8 processes x 16 = 128 Runs; a crash loses this many, so do not raise it casually
+[worker]                                 # 每个 worker 进程
+max_concurrent_runs = 16                 # 8 个进程 x 16 = 128 个 Run；崩溃会丢失这么多，不要随意提高
 db_threads = 12
 stop_timeout_seconds = 30
 
-[api]                                    # per API process
+[api]                                    # 每个 API 进程
 threads = 40
 
-[model_connection_pool]                  # per worker process and provider address
+[model_connection_pool]                  # 每个 worker 进程和供应商地址
 max_connections = 64
 max_keepalive_connections = 32
 keepalive_expiry_seconds = 5.0
 
 [model_limits]
-max_background_per_model = 4             # memory capture / knowledge enrichment, so they leave room for chats
+max_background_per_model = 4             # 记忆捕获 / 知识增强，为对话留出额度
 
 [watchdog]
-# defaults
+# 默认值

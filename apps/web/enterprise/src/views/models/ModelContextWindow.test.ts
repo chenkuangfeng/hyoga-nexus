@@ -25,7 +25,7 @@ function editor(t: Parameters<typeof fixture>[0], editing?: ModelCard) {
 
 function card(type: 'chat' | 'embedding' = 'chat'): ModelCard {
   const model = { id: 'm', name: 'model', display_name: 'Model', model_type: type,
-    options: { protocol: 'openai_chat_completions', context_window_k: 10 } }
+    options: { protocol: 'openai_chat_completions', context_window_k: 10, max_concurrency: 2 } }
   return { model, provider: { id: 'p', name: 'Custom', base_url: 'https://models.example/v1', scope: 'tenant',
     key_configured: true, key_mask: 'configured', models: [model] } }
 }
@@ -75,4 +75,18 @@ test('new model type changes omit capacity for embedding and restore it for visi
   assert.equal('context_window_k' in (writes[0]![2] as { options: Record<string, unknown> }).options, false)
   vm.selectType('vision'); await vm.save()
   assert.equal((writes[1]![2] as { options: Record<string, unknown> }).options.context_window_k, 10)
+})
+
+test('model concurrency is editable and rejects values outside 0..1024', async t => {
+  const { vm, writes } = editor(t, card('embedding'))
+  assert.equal(vm.form.maxConcurrency, 2)
+  vm.form.maxConcurrency = 4
+  await vm.save()
+  assert.equal((writes[0]![3] as { options: Record<string, unknown> }).options.max_concurrency, 4)
+  for (const value of [-1, 1025, 1.5, undefined]) {
+    vm.form.maxConcurrency = value
+    await vm.save()
+    assert.equal(vm.error, 'adminModels.maxConcurrencyInvalid')
+  }
+  assert.equal(writes.length, 1)
 })

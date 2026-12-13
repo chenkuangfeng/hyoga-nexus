@@ -256,6 +256,7 @@ export default {
   },
   adminModels: {
     contextWindowInvalid: "Enter a whole number from 1 to 2000 (K tokens).",
+    maxConcurrencyInvalid: "Enter a whole number from 0 to 1024.",
     fetchModels: "모델 가져오기",
     fetchModelsSuccess: "모델 {count}개를 가져왔습니다. 목록에서 선택하세요.",
     fetchModelsEmpty: "모델 목록이 비어 있습니다. 모델 ID를 직접 입력할 수 있습니다.",
@@ -9399,6 +9400,10 @@ export default {
     protocol: "API 프로토콜",
     contextWindowLabel: '모델 컨텍스트 창 (K)',
     contextWindowDesc: '공급자 문서에 따라 모델의 요청당 컨텍스트 용량을 입력하세요. 단위는 K tokens이며 기본값은 200K입니다.',
+    maxConcurrencySection: '동시 실행 제한',
+    maxConcurrencyLabel: '모델 동시 실행 상한',
+    maxConcurrencyUnit: '요청',
+    maxConcurrencyDesc: '하나의 worker 프로세스에서 이 모델이 동시에 처리할 수 있는 최대 요청 수입니다. 0이면 [model].max_concurrency 배포 기본값을 사용하며, worker마다 별도로 계산합니다.',
     typeLocked: "모델 유형은 생성 후 변경할 수 없습니다",
     existingProviderHint: "저장된 주소와 Key를 사용합니다",
     saved: "저장했습니다",

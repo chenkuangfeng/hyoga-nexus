@@ -256,6 +256,7 @@ export default {
   },
   adminModels: {
     contextWindowInvalid: "Enter a whole number from 1 to 2000 (K tokens).",
+    maxConcurrencyInvalid: "Enter a whole number from 0 to 1024.",
     fetchModels: "モデルを取得",
     fetchModelsSuccess: "{count} 件のモデルを取得しました。一覧から選択できます。",
     fetchModelsEmpty: "モデル一覧は空です。モデル ID を手入力できます。",
@@ -9399,6 +9400,10 @@ export default {
     protocol: "API プロトコル",
     contextWindowLabel: 'モデルコンテキストウィンドウ（K）',
     contextWindowDesc: 'プロバイダーの仕様に従ってモデルの1リクエストあたりの容量を入力します。単位は K tokens、既定値は 200K です。',
+    maxConcurrencySection: '同時実行の制限',
+    maxConcurrencyLabel: 'モデルの同時実行上限',
+    maxConcurrencyUnit: 'リクエスト',
+    maxConcurrencyDesc: '1 つの worker プロセス内でこのモデルが同時に処理できるリクエスト数の上限です。0 の場合は [model].max_concurrency のデフォルトを使用します。worker ごとに個別にカウントされます。',
     typeLocked: "モデルの種類は作成後に変更できません",
     existingProviderHint: "保存済みのアドレスと Key を使用します",
     saved: "保存しました",

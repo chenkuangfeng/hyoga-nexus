@@ -23,7 +23,7 @@ const view: ModelSettingsView = {
 
 const form: ModelEditorForm = {
   model_type: 'chat', model_name: 'x', provider_id: '', provider_name: 'New', base_url: 'https://n.example/v1',
-  api_key: 'sk', scope: 'personal', protocol: 'openai_chat_completions', context_window_k: 128,
+  api_key: 'sk', scope: 'personal', protocol: 'openai_chat_completions', context_window_k: 128, max_concurrency: 0,
 }
 
 test('cards flatten providers, mark defaults and management rights', () => {
@@ -57,9 +57,16 @@ test('editing updates the provider only when its fields change', () => {
   assert.equal((planSave({ ...same, api_key: 'new' }, card) as { updateProvider: boolean }).updateProvider, true)
 })
 
-test('non-chat models send no options; chat keeps known options', () => {
+test('non-chat models send a configured concurrency cap; chat keeps known options', () => {
   assert.deepEqual(modelOptionsFor({ ...form, model_type: 'embedding' }, { temperature: 1 }), {})
+  assert.deepEqual(modelOptionsFor({ ...form, model_type: 'embedding', max_concurrency: 3 }, {}), { max_concurrency: 3 })
   assert.deepEqual(modelOptionsFor(form, { temperature: 0.5, base_url: 'x' }), { temperature: 0.5, protocol: 'openai_chat_completions', context_window_k: 128 })
+})
+
+test('clearing a saved concurrency cap persists zero', () => {
+  assert.deepEqual(modelOptionsFor(form, { max_concurrency: 3 }), {
+    protocol: 'openai_chat_completions', context_window_k: 128, max_concurrency: 0,
+  })
 })
 
 test('chat model context window is persisted as K tokens', () => {

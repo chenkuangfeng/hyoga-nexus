@@ -108,6 +108,17 @@
           <p class="form-desc">{{ $t('nexusModels.contextWindowDesc') }}</p>
         </div>
       </section>
+
+      <section class="setting-drawer__section">
+        <h4 class="setting-drawer__section-title">{{ $t('nexusModels.maxConcurrencySection') }}</h4>
+        <div class="form-item">
+          <label class="form-label">{{ $t('nexusModels.maxConcurrencyLabel') }}</label>
+          <t-input-number v-model="form.max_concurrency" :min="0" :max="1024" :step="1" theme="column">
+            <template #suffix>{{ $t('nexusModels.maxConcurrencyUnit') }}</template>
+          </t-input-number>
+          <p class="form-desc">{{ $t('nexusModels.maxConcurrencyDesc') }}</p>
+        </div>
+      </section>
     </t-form>
   </SettingDrawer>
 </template>
@@ -166,7 +177,7 @@ function typeLabel(type: NexusModelType): string {
 
 function emptyForm(): ModelEditorForm {
   return { model_type: 'chat', model_name: '', provider_id: '', provider_name: '', base_url: '', api_key: '',
-    scope: 'personal', protocol: 'openai_chat_completions', context_window_k: 200 }
+    scope: 'personal', protocol: 'openai_chat_completions', context_window_k: 200, max_concurrency: 0 }
 }
 
 watch(() => [props.visible, props.tenantId, props.draft, props.editing] as const, ([visible]) => {
@@ -181,6 +192,7 @@ watch(() => [props.visible, props.tenantId, props.draft, props.editing] as const
     provider_name: card.provider.name, base_url: card.provider.base_url, scope: card.provider.scope,
     protocol: String(card.model.options.protocol || 'openai_chat_completions'),
     context_window_k: typeof card.model.options.context_window_k === 'number' ? card.model.options.context_window_k : 200,
+    max_concurrency: typeof card.model.options.max_concurrency === 'number' ? card.model.options.max_concurrency : 0,
   } : {
     model_type: props.draft ? (props.draft.type === 'vllm' ? 'vision' : props.draft.type === 'asr' ? 'speech' : props.draft.type) : props.initialType,
     model_name: props.draft?.model_name || '', provider_name: props.draft?.provider || '', base_url: props.draft?.base_url || '',

@@ -81,6 +81,8 @@ export interface ModelEditorForm {
   protocol: string
   /** Model context capacity in thousands of tokens (for example 128 means 128K). */
   context_window_k: number
+  /** Process-local in-flight request cap for this model Profile; 0 uses `[model].max_concurrency`. */
+  max_concurrency: number
 }
 
 export type SavePlan =
@@ -107,15 +109,19 @@ export function planSave(form: ModelEditorForm, editing: ModelCard | null, creat
   return { kind: 'create-provider-then-add' }
 }
 
-/** Model options sent on save: non-chat types only send the default protocol (R5). */
+/** Model options sent on save: chat keeps known generation options; every type may set a concurrency cap. */
 export function modelOptionsFor(form: ModelEditorForm, previous: Record<string, unknown> = {}): Record<string, unknown> {
-  if (form.model_type !== 'chat') return {}
   const options: Record<string, unknown> = {}
-  for (const key of ['stream', 'temperature', 'reasoning_effort', 'text_tools']) {
-    if (key in previous) options[key] = previous[key]
+  if (form.model_type === 'chat') {
+    for (const key of ['stream', 'temperature', 'reasoning_effort', 'text_tools']) {
+      if (key in previous) options[key] = previous[key]
+    }
+    options.protocol = form.protocol || 'openai_chat_completions'
+    options.context_window_k = Math.min(2000, Math.max(1, Math.round(form.context_window_k || 200)))
   }
-  options.protocol = form.protocol || 'openai_chat_completions'
-  options.context_window_k = Math.min(2000, Math.max(1, Math.round(form.context_window_k || 200)))
+  const concurrency = Number.isSafeInteger(form.max_concurrency)
+    ? Math.min(1024, Math.max(0, form.max_concurrency)) : 0
+  if (concurrency > 0 || 'max_concurrency' in previous) options.max_concurrency = concurrency
   return options
 }
 

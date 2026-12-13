@@ -1,212 +1,220 @@
-# Copy to configs/nexus.toml and fill in local values. This file is the only source of deployment
-# configuration: environment variables and .env files are not read. configs/nexus.toml is git-ignored.
+# 复制为 configs/nexus.toml 后填写本地配置。本文件是唯一的部署配置来源：
+# 不读取环境变量和 .env 文件。configs/nexus.toml 已被 Git 忽略。
 
 [database]
-# Local SQLite file, relative to the working directory (repository root).
+# 本地 SQLite 文件，路径相对于工作目录（仓库根目录）。
 url = "sqlite:///./nexus.db"
-# PostgreSQL for shared or production-like deployments; replace the SQLite line above with this when needed.
+# 共享或类生产部署使用 PostgreSQL；需要时用下面这行替换上面的 SQLite 配置。
 # url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 
 [auth]
-# Sign-in model for the API: "development", "session" or "external". Leave unset for production-like runs.
-# "development" skips the sign-in form: the web app signs in as the local account named by dev_user_id
-# (default owner 9600543 created at API start). Requests are bound to 127.0.0.1 only and no account is created.
-# "session" shows the password sign-in form (accounts created with the create-owner command or the default owner).
+# API 登录模式："development"、"session" 或 "external"。类生产运行请留空。
+# "development" 跳过登录表单：Web 应用以 dev_user_id 指定的本地账号登录
+#（API 启动时默认创建 owner 9600543）。请求仅绑定 127.0.0.1，且不会创建账号。
+# "session" 显示密码登录表单（账号可通过 create-owner 命令或默认 owner 创建）。
 mode = "development"
 dev_user_id = "9600543"
-# Session cookies are Secure by default. This example turns that off for local HTTP; set it to true
-# (or remove the line) for any deployment served over HTTPS.
+# 会话 Cookie 默认启用 Secure。本示例为本地 HTTP 关闭该选项；通过 HTTPS 提供的
+# 任何部署请设为 true（或删除该行）。
 cookie_secure = false
 
 [logging]
-# Worker log level: DEBUG, INFO, WARNING or ERROR.
+# Worker 日志级别：DEBUG、INFO、WARNING 或 ERROR。
 level = "INFO"
 
 [security]
-# Fernet key shared by API and worker for encrypting saved model keys. Required before saving keys.
-# Generate with: uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-# Do not replace a key that already encrypted stored data.
-# The value below is a public development-only key: it is in the repository, so anyone can decrypt keys
-# stored with it. Generate your own for any shared or production deployment.
+# API 与 worker 共用的 Fernet 主密钥，用于加密已保存的模型密钥。保存密钥前必须配置。
+# 生成命令：uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# 不要替换已经加密过数据的密钥。
+# 下面的值是公开的开发专用密钥：它就在仓库里，任何人都能解密用它保存的密钥。
+# 共享或生产部署请自行生成。
 credential_encryption_key = "HmvXsdL-PwdU0c6IqTPB3giNH_mdxuTqd1c_LjnnxGE="
 
 [model_credentials]
-# Named provider secrets used by Native Runs. Names must be upper-case identifiers and match the
-# env://NAME handle stored with a provider credential. Only listed names can be resolved.
+# Native Run 使用的命名供应商密钥。名称必须是大写标识符，并与供应商凭据中保存的
+# env://NAME 句柄一致。只有列出的名称才能被解析。
 # MODEL_PROVIDER_KEY = ""
 
 [model_network]
-# Hostnames allowed to use http:// or private addresses for model providers (for example a local gateway).
+# 允许对模型供应商使用 http:// 或私有地址的主机名（例如本地网关）。
 # private_host_allowlist = ["127.0.0.1"]
 
 [wecom]
-# Enterprise WeChat internal-app QR login. Leave empty to keep it disabled.
+# 企业微信内部应用扫码登录。留空表示关闭。
 # corp_id = ""
 # agent_id = ""
 # secret = ""
 # redirect_uri = ""
 
 [platform]
-# Sessions allowed to hold queued, started or unknown work at once; new sessions beyond this get 503.
+# 同时持有排队、已开始或未知状态工作的会话上限；超出后新会话返回 503。
 max_concurrent_sessions = 8
-# Fairness limits on top of the cap above (distinct sessions holding work). Off unless set; beyond them a
-# new session gets 429 session_limit_reached while Runs in sessions already holding a slot are still accepted.
+# 在上限之外对持有工作的不同会话做公平限制。未设置时不启用；超出后
+# 新会话收到 429 session_limit_reached，已持有名额的会话中的 Run 仍会被接受。
 # max_concurrent_sessions_per_tenant = 4
 # max_concurrent_sessions_per_user = 2
 
 [deployment]
-# split (default): the API and one or more worker processes (`python -m nexus_worker`) run separately.
-# embedded: the API process also runs the worker (one thread with one event loop, Runs as coroutines) with the
-# in-process memory event channel and no Redis. Use a single API process with it.
+# split（默认）：API 与一个或多个 worker 进程（`python -m nexus_worker`）分开运行。
+# embedded：API 进程同时运行 worker（单线程、单事件循环，Run 以协程执行），使用
+# 进程内 memory 事件通道且不需要 Redis。此模式只能运行一个 API 进程。
 mode = "split"
-# Deprecated compatibility field; it no longer controls background concurrency. Use [background] below.
+# 已废弃的兼容字段；不再控制后台并发。请使用下面的 [background]。
 # background_concurrency = 1
 
 [worker]
-# One worker process executes up to max_concurrent_runs Runs at once as coroutines on one event loop, so the
-# model connection pool is shared by all of them. The count is also bounded by [platform].max_concurrent_sessions
-# (a session runs one Run at a time). A crash loses every Run the process was executing, so size it for what you can
-# tolerate; a SQLite database has a single writer and is held to 4.
+# 一个 worker 进程在单事件循环上以协程同时执行最多 max_concurrent_runs 个 Run，
+# 因此模型连接池由这些 Run 共享。该数量还受 [platform].max_concurrent_sessions 限制
+#（一个会话同一时间只运行一个 Run）。进程崩溃会丢失它正在执行的所有 Run，请按可承受范围设置；
+# SQLite 数据库只有一个写者，上限固定为 4。
 max_concurrent_runs = 32
-# Threads for synchronous database calls (a Run mostly waits on the model, so far fewer than the Runs); the worker's
-# connection pool holds db_threads + 4. Keep the database's connection limit above the pools of all processes.
+# 同步数据库调用的线程数（Run 大部分时间在等待模型，因此远少于 Run 数量）；
+# worker 连接池为 db_threads + 4。请确保数据库连接上限高于所有进程的连接池之和。
 db_threads = 16
-# Seconds to let Runs wind down when the worker stops.
+# worker 停止时等待 Run 收尾的秒数。
 stop_timeout_seconds = 30
 
 [api]
-# Threads serving the synchronous endpoints (each holds a database connection while it works); the API's pool
-# holds threads + 4 connections.
+# 处理同步端点的线程数（每个线程工作期间占用一个数据库连接）；API 连接池为
+# threads + 4 个连接。
 threads = 40
 
 [run_events]
-# How a Run's live events travel from the worker to viewers. Stored events always stay in the database; this
-# only decides how fast viewers see them and whether streamed text (message.delta) is kept off the database.
-#   database (default): no extra service; one shared poller per Run in each API process, text is stored.
-#   redis: Redis Streams (install the extra: uv sync --extra redis); text is not stored, cancel wakes the worker.
-#   memory: embedded mode only (API and worker in one process).
+# Run 的实时事件如何从 worker 传给查看者。已存储的事件始终保存在数据库中；
+# 这里只决定查看者多快看到事件，以及流式文本（message.delta）是否落库。
+#   database（默认）：无需额外服务；每个 API 进程内每个 Run 共用一个轮询器，文本会落库。
+#   redis：Redis Streams（安装扩展：uv sync --extra redis）；文本不落库，取消操作会唤醒 worker。
+#   memory：仅 embedded 模式（API 与 worker 在同一进程）。
 backend = "database"
 # redis_url = "redis://localhost:6379/0"
 # prefix = "nexus"
-# maxlen = 4096                  # events kept per Run on the channel
-# retention_seconds = 300        # how long a finished Run's stream stays readable
+# maxlen = 4096                  # 通道中每个 Run 保留的事件数
+# retention_seconds = 300        # 已结束 Run 的流可读取的时长
 # heartbeat_seconds = 15
-# poll_min_ms = 250              # database backend: poll interval bounds
+# poll_min_ms = 250              # database 后端：轮询间隔下限
 # poll_max_ms = 1000
-# lease_check_seconds = 1.0      # worker's database lease and cancel check; 5.0 when the channel wakes the worker
+# lease_check_seconds = 1.0      # worker 的数据库租约与取消检查；通道能唤醒 worker 时为 5.0
+
+[model]
+# 同一 worker 进程内，模型 Profile 未单独设置 options.max_concurrency 时使用的默认并发上限。
+# 0 表示不设静态上限；429 冷却和 AIMD 自适应并发仍然生效。修改后需重启 worker。
+max_concurrency = 0
 
 [model_limits]
-# Cap on concurrent background model calls (memory capture, consolidation, knowledge enrichment) per model, so
-# they cannot use up a provider's rate limit that interactive Runs need. Interactive Runs are never held back.
+# 每个模型允许的后台模型调用并发上限（记忆捕获、整合、知识增强），避免占用
+# 交互式 Run 所需的供应商速率额度。交互式 Run 永远不会被此限制挡住。
 # max_background_per_model = 4
 
 [model_connection_pool]
-# Per provider origin, shared by worker Native Runs. Applied when the worker starts.
+# 按供应商地址共享，供 worker 的 Native Run 使用。worker 启动时生效。
 max_connections = 100
 max_keepalive_connections = 20
 keepalive_expiry_seconds = 5.0
 
 [watchdog]
-# Run watchdog: reports stalled running Runs as run.watchdog_alert events; it never cancels them.
-# A Run idle this many seconds (no new events) is reported. Minimum 30.
+# Run 看门狗：把停滞的运行中 Run 报告为 run.watchdog_alert 事件；不会取消它们。
+# Run 空闲达到该秒数（没有新事件）时报告。最小 30。
 idle_seconds = 300
-# A Run whose newest tool calls repeat the same name and arguments this many times is reported. Minimum 2.
+# Run 最新的工具调用以相同名称和参数重复达到该次数时报告。最小 2。
 repeat_threshold = 3
-# How often the worker checks each running Run, in seconds. Minimum 5. Read when the worker starts.
+# worker 检查每个运行中 Run 的间隔秒数。最小 5。worker 启动时读取。
 interval_seconds = 30
 
 [knowledge]
-# Knowledge bases (openspec 2026-11-06-knowledge-base). Builtin stores live under data_dir:
-# original files in files/ (local storage backend) and the builtin SQLite vector store vectors.db.
+# 知识库（openspec 2026-11-06-knowledge-base）。内置存储位于 data_dir：
+# 原始文件在 files/（本地存储后端），内置 SQLite 向量库为 vectors.db。
 data_dir = "data/knowledge"
-# Largest accepted upload, in MB (1-1024).
+# 单次上传允许的最大大小，单位 MB（1-1024）。
 max_upload_mb = 50
-# Index jobs a worker runs at the same time (1-8). Parsing and embedding use memory; keep 1 on small hosts.
-# This is only a fallback when [background].knowledge_concurrency is absent.
+# 一个 worker 同时执行的知识索引作业数（1-8）。解析和嵌入会占用内存；小主机保持 1。
+# 仅在未设置 [background].knowledge_concurrency 时作为回退。
 index_concurrency = 1
+# 单个 Microsoft GraphRAG 构建内部同时向模型发起的请求数（1-32）。知识库中的
+# graph.concurrent_requests 非零时覆盖此值。修改后需重启 worker；已有构建需重新构建才会使用新值。
+graph_concurrent_requests = 1
 
 [background]
-# Unified background jobs outside Run execution. Each lane has its own concurrency, so a slow knowledge index
-# does not block memory capture or delivery. Jobs use leases and heartbeats; a crashed worker's job is reclaimed.
-# Each value is the maximum in-flight jobs for one lane in one worker process. The default total below is the sum
-# of all lanes; there is no separate global cap. Additional background/all workers multiply this total. Changes
-# are read at worker start-up, so restart every background/all worker after editing. Keep knowledge and graph low
-# on small hosts; on SQLite, application concurrency does not remove the database's single-writer limit.
+# Run 之外的统一后台作业。每个 lane 有自己的并发，因此较慢的知识索引
+# 不会阻塞记忆捕获或投递。作业使用租约和心跳；崩溃 worker 的作业会被回收。
+# 每个值是单个 worker 进程内一个 lane 的最大在途作业数。下面的默认总数是所有 lane 之和；
+# 没有单独的全局上限。增加 background/all worker 会成倍增加该总数。修改后
+# 在 worker 启动时读取，因此编辑后请重启所有 background/all worker。小主机上保持 knowledge 和 graph 较低；
+# 在 SQLite 上，应用层并发无法消除数据库的单写者限制。
 knowledge_concurrency = 1
-# Knowledge indexing, cleanup and enrichment.
+# 知识索引、清理与增强。
 wiki_concurrency = 1
-# Wiki synthesis plus Wiki and FAQ page indexing.
+# Wiki 合成以及 Wiki 与 FAQ 页面索引。
 graph_concurrency = 1
-# GraphRAG builds. These are usually the most memory- and model-intensive lane; keep 1 unless the host is sized for it.
+# GraphRAG 构建。通常是内存和模型开销最大的 lane；除非主机规格允许，否则保持 1。
 memory_concurrency = 1
-# Memory capture and requested memory consolidation.
+# 记忆捕获和请求的记忆整合。
 maintenance_concurrency = 1
-# Skill installs, session deletion, usage records, scheduled cleanup, retention and WeCom sync.
+# 技能安装、会话删除、用量记录、定时清理、保留策略和企业微信同步。
 delivery_concurrency = 2
-# Automation and channel delivery. This lane is mostly I/O-bound and can usually be raised first.
+# 自动化和渠道投递。该 lane 主要是 I/O 密集，通常可以优先提高。
 automation_concurrency = 1
-# Cron scheduling and due scheduled-task admission.
-# Lease and heartbeat for one claimed job. heartbeat_seconds must be less than lease_seconds.
+# Cron 调度与到期计划任务的准入。
+# 单个已领取作业的租约和心跳。heartbeat_seconds 必须小于 lease_seconds。
 lease_seconds = 60
 heartbeat_seconds = 20
 poll_interval_seconds = 1.0
-# How often the worker reconciles domain rows and delivers new jobs to the queue.
+# worker 多久协调一次领域记录并向队列投递新作业。
 producer_interval_seconds = 2.0
-# Graceful stop wait before unfinished job leases are left to recovery.
+# 未完成作业租约留给恢复前的优雅停止等待时间。
 stop_timeout_seconds = 30.0
 
 [sandbox]
-# Sandbox for the file and command tools and for skill scripts (openspec 2026-11-07-tool-expansion, 2026-11-07-skill-evolution).
-# Enabled by default, with Docker and Local profiles. Enterprise administrators maintain named profiles; an agent picks one by name (its `sandbox_profile` setting) and can
-# never create or change one. Enabling is not enough: run `uv run python -m nexus_worker --sandbox-check` (every
-# docker, bwrap, ssh and managed profile, or --profile NAME) and have it pass, then switch the "sandbox" tool group on per agent.
-# A report is stored per profile under workspace_root and is valid only for the profile's type, image and limits.
+# 文件和命令工具以及技能脚本使用的沙箱（openspec 2026-11-07-tool-expansion、2026-11-07-skill-evolution）。
+# 默认启用，并预置 Docker 与 Local 档位。企业管理员维护命名档位；智能体按名称选择
+#（其 `sandbox_profile` 设置），且永远不能创建或修改档位。仅启用还不够：请运行
+# `uv run python -m nexus_worker --sandbox-check`（检查所有 docker、bwrap、ssh 和 managed 档位，或使用 --profile 名称）
+# 并通过验收，然后在各智能体上打开 "sandbox" 工具组。
+# 验收报告按档位保存在 workspace_root 下，仅对该档位的类型、镜像和限制有效。
 enabled = true
-# Profile used by agents that name none. local runs directly as the Worker account on Linux,
-# Windows or inside its deployment container, including production. No bubblewrap or acceptance
-# report is required for local; permissions and networking come from the Worker deployment.
+# 未指定档位的智能体使用的档位。local 直接以 Worker 账号在 Linux、Windows 或部署容器内运行，
+# 包括生产环境。local 不需要 bubblewrap 或验收报告；权限和网络由 Worker 部署决定。
 default_profile = "docker"
-# Shared workspace for local and isolated profiles. Existing explicit paths remain valid.
+# local 与隔离档位共用的工作区。已有显式路径继续有效。
 workspace_root = "data/workspaces"
 allow_local = true
-# Lets builtin skills that declare `execution = "local"` run on a `local` profile, including production.
+# 允许声明 `execution = "local"` 的内置技能在 `local` 档位运行，包括生产环境。
 allow_local_scripts = false
 
 [sandbox.profiles.local]
 type = "local"
 
 [sandbox.profiles.docker]
-type = "docker"                  # one container per session, hardened: non-root, read-only root, no capabilities
-image = "python:3.12-slim"       # must already be present (never pulled); needs sh, timeout and python3
+type = "docker"                  # 每个会话一个容器，已加固：非 root、只读根文件系统、无 capabilities
+image = "python:3.12-slim"       # 必须已存在（不会自动拉取）；需要 sh、timeout 和 python3
 # cpus = 1.0
 # memory_mb = 512
 # pids = 128
-# network = "none"                 # none | bridge. "bridge" opens it, and then every command asks for approval
-# install_network = "bridge"       # network of the temporary environment that builds a skill's dependencies
+# network = "none"                 # none | bridge。"bridge" 会开放网络，之后每条命令都需要审批
+# install_network = "bridge"       # 构建技能依赖的临时环境使用的网络
 # tmpfs_mb = 64
 # idle_seconds = 900
 # workspace_quota_mb = 512
-# exec_timeout_max_seconds = 120   # ceiling of one sandbox_exec call
-# build_timeout_seconds = 600      # wall-clock limit of building one skill's dependency environment
-# env_max_mb = 512                 # size limit of a built environment
-# skill_timeout_seconds = 120      # default and ceiling of one exec_skill call
+# exec_timeout_max_seconds = 120   # 单次 sandbox_exec 调用的上限
+# build_timeout_seconds = 600      # 构建单个技能依赖环境的挂钟时间上限
+# env_max_mb = 512                 # 构建出的环境大小上限
+# skill_timeout_seconds = 120      # 单次 exec_skill 调用的默认值和上限
 # skill_timeout_max_seconds = 600
-# env_passthrough = []             # host variable names to forward; names that look like credentials are refused
-# quota_mount = "/srv/nexus"       # optional XFS mount with project quota enabled
-# quota_project_start = 100000    # operator-reserved range of 100000 project IDs
-# quota_inodes = 10000            # hard session inode quota; bytes follow workspace_quota_mb
+# env_passthrough = []             # 要转发的宿主变量名；看起来像凭据的名称会被拒绝
+# quota_mount = "/srv/nexus"       # 可选：启用项目配额的 XFS 挂载点
+# quota_project_start = 100000    # 运维预留的 100000 个项目 ID 范围
+# quota_inodes = 10000            # 每个会话的硬 inode 配额；字节数由 workspace_quota_mb 决定
 
 # [sandbox.profiles.bwrap]
-# type = "bwrap"                   # bubblewrap (Linux): a namespace jail per command, the host's /usr mounted read-only
-# memory_mb = 512                  # address-space limit; cgroup_root additionally enables tree-wide limits
-# cgroup_root = "/sys/fs/cgroup/nexus" # operator-delegated cgroup v2 parent with cpu,memory,pids enabled
-# cpus = 1.0                      # requires cgroup_root
-# pids = 128                      # requires cgroup_root
+# type = "bwrap"                   # bubblewrap（Linux）：每条命令一个命名空间隔离环境，宿主 /usr 只读挂载
+# memory_mb = 512                  # 地址空间上限；配置 cgroup_root 后还会启用整棵进程树的限制
+# cgroup_root = "/sys/fs/cgroup/nexus" # 运维委派的 cgroup v2 父节点，需启用 cpu、memory、pids
+# cpus = 1.0                      # 需要 cgroup_root
+# pids = 128                      # 需要 cgroup_root
 # network = "none"                 # none | bridge
 # install_network = "bridge"
 # workspace_quota_mb = 512
 # exec_timeout_max_seconds = 120
-#                                  # no background commands (sandbox_exec_async is refused)
+#                                  # 不支持后台命令（sandbox_exec_async 会被拒绝）
 #
 # [sandbox.profiles.ssh]
 # type = "ssh"
@@ -215,40 +223,40 @@ image = "python:3.12-slim"       # must already be present (never pulled); needs
 # ssh_port = 22
 # ssh_identity_file = "/run/secrets/sandbox_ssh_key"
 # ssh_known_hosts = "/etc/nexus/sandbox_known_hosts"
-# remote_profile = "bwrap"        # name of the enabled, network-isolated bwrap profile on the remote node
-# trusted_ssh = true               # opt in only on deployments with trusted users and scripts
+# remote_profile = "bwrap"        # 远端节点上已启用且网络隔离的 bwrap 档位名称
+# trusted_ssh = true               # 仅在部署信任用户和脚本时启用
 
 # [sandbox.profiles.managed]
 # type = "managed"
 # endpoint = "https://sandbox.example.org"
 # token_file = "/run/secrets/sandbox_token"
-# remote_profile = "node-docker"  # gateway's Docker profile; CPU, memory and PID settings must match
+# remote_profile = "node-docker"  # 网关的 Docker 档位；CPU、内存和 PID 设置必须一致
 # cpus = 1.0
 # memory_mb = 512
 # pids = 128
 
-# The older flat layout (backend, image, cpus ... directly under [sandbox]) still works: it defines one profile named "default".
+# 旧的扁平布局（backend、image、cpus 等直接写在 [sandbox] 下）仍然有效：它定义名为 "default" 的档位。
 
-# For the standalone gateway instance only. Use the same shared workspace volume, plus a Docker profile above.
+# 仅用于独立网关实例。使用同一个共享工作区卷，并配合上面的 Docker 档位。
 # [sandbox_gateway]
 # token_file = "/run/secrets/sandbox_token"
 # profiles = ["node-docker"]
-# state_root = "/srv/nexus/gateway-state" # persistent, private, single-process ownership
+# state_root = "/srv/nexus/gateway-state" # 持久、私有、单进程独占
 
 [skills]
-# Folder whose skill sub-folders become builtin skills (assignable in every space). Imported by a platform administrator
-# with `uv run python -m nexus_api.cli import-builtin-skills` or POST /api/v1/platform/skills/import-builtin.
+# 其子目录会成为内置技能的文件夹（可在所有空间分配）。由平台管理员通过
+# `uv run python -m nexus_api.cli import-builtin-skills` 或 POST /api/v1/platform/skills/import-builtin 导入。
 builtin_dir = "skills"
 
 [web]
-# Outbound web access for the "web" tool group (web_search, web_fetch). Off by default. Enabling it only makes the
-# group available: each agent still has to switch it on. web_fetch refuses non-public addresses on every hop.
+# "web" 工具组（web_search、web_fetch）的出站 Web 访问。默认关闭。启用只是让
+# 工具组可用：每个智能体仍需自行打开。web_fetch 在每一跳都会拒绝非公网地址。
 enabled = false
-# Search provider for web_search: "tavily", "brave" or "searxng" (empty = web_search reports no backend).
-# The request shapes follow each provider's public API and have not been exercised against the live services.
+# web_search 的搜索供应商："tavily"、"brave" 或 "searxng"（空值表示 web_search 没有后端）。
+# 请求结构遵循各供应商的公开 API，尚未针对线上服务实际验证。
 search_backend = ""
 search_api_key = ""
-# Base URL of your SearXNG instance (JSON output must be enabled there). It is set by you, so it may be internal.
+# SearXNG 实例的基础 URL（需在该实例启用 JSON 输出）。由你自行设置，因此可以是内网地址。
 search_url = ""
 timeout_seconds = 15
 fetch_max_bytes = 2000000

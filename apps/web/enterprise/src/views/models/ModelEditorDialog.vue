@@ -31,10 +31,13 @@ const form = reactive({
   reasoningEffort: typeof savedOptions.reasoning_effort === 'string' ? savedOptions.reasoning_effort : '',
   rerankApi: typeof savedOptions.rerank_api === 'string' ? savedOptions.rerank_api : 'cohere',
   contextWindowK: typeof savedOptions.context_window_k === 'number' ? savedOptions.context_window_k : 200,
+  maxConcurrency: typeof savedOptions.max_concurrency === 'number' ? savedOptions.max_concurrency : 0,
 })
 const hasContextWindow = computed(() => form.type === 'chat' || form.type === 'vision')
 const validContextWindow = computed(() => Number.isSafeInteger(form.contextWindowK)
   && form.contextWindowK >= 1 && form.contextWindowK <= 2000)
+const validMaxConcurrency = computed(() => Number.isSafeInteger(form.maxConcurrency)
+  && form.maxConcurrency >= 0 && form.maxConcurrency <= 1024)
 const preset = computed(() => providerPresets.find(item => item.value === supplier.value))
 const supplierOptions = computed(() => [
   ...(existing && !savedPreset ? [{ value: 'existing', label: existing.name, icon: '', baseUrl: '' }] : []),
@@ -70,6 +73,7 @@ const modelInput = computed<EnterpriseModelInput>(() => {
   }
   if (form.type === 'rerank') options.rerank_api = form.rerankApi
   if (hasContextWindow.value) options.context_window_k = form.contextWindowK
+  options.max_concurrency = form.maxConcurrency
   return { name: form.name.trim(), display_name: form.displayName.trim(), model_type: form.type, options }
 })
 const testable = computed(() => ['chat', 'embedding', 'rerank'].includes(form.type))
@@ -104,6 +108,7 @@ function validateProvider() {
 function validate() {
   if (!modelInput.value.name) return t('adminModels.modelRequired')
   if (hasContextWindow.value && !validContextWindow.value) return t('adminModels.contextWindowInvalid')
+  if (!validMaxConcurrency.value) return t('adminModels.maxConcurrencyInvalid')
   return validateProvider()
 }
 watch([supplier, () => form.baseUrl, () => form.apiKey, () => form.protocol, () => form.type, () => props.tenant], () => {
@@ -311,6 +316,16 @@ async function save() {
             </label>
           </template>
         </template>
+      </section>
+
+      <section class="setting-drawer__section editor-fields">
+        <label>{{ t('nexusModels.maxConcurrencyLabel') }}
+          <t-input-number v-model="form.maxConcurrency" :min="0" :max="1024" :step="1" :decimal-places="0"
+            :status="validMaxConcurrency ? 'default' : 'error'">
+            <template #suffix>{{ t('nexusModels.maxConcurrencyUnit') }}</template>
+          </t-input-number>
+          <span class="form-desc">{{ t('nexusModels.maxConcurrencyDesc') }}</span>
+        </label>
       </section>
     </t-form>
   </SettingDrawer>

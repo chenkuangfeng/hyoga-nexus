@@ -1,10 +1,10 @@
-# Profile 1 - development or one person: one process, nothing to install beyond Python.
-# Copy to configs/nexus.toml. The API process also runs the worker; events travel in memory.
+# 档位 1：开发或个人使用。一个进程，除 Python 外无需安装其他组件。
+# 复制为 configs/nexus.toml。API 进程同时运行 worker；事件通过内存传递。
 #
-#   uv run uvicorn nexus_api.main:app --reload --host 127.0.0.1     (a single API process: no --workers)
+#   uv run uvicorn nexus_api.main:app --reload --host 127.0.0.1     （只启动一个 API 进程：不要加 --workers）
 
 [database]
-# SQLite has a single writer, so it is held to 4 Runs at once. It is for trying things out, not for load.
+# SQLite 只有一个写者，因此同时最多运行 4 个 Run。它适合试用，不适合承载负载。
 url = "sqlite:///./nexus.db"
 
 [auth]
@@ -13,15 +13,15 @@ dev_user_id = "9600543"
 cookie_secure = false
 
 [security]
-# Public development-only key (it is in the repository). Generate your own before saving real model keys.
+# 公开的开发专用密钥（就在仓库中）。保存真实模型密钥前请自行生成。
 credential_encryption_key = "6Tw_7VZ6wYazj8Hafud6R5DpWSj7hID8Rk5z6jHtS9I="
 
 [deployment]
-# The worker runs inside the API process: one thread, one event loop, Runs as coroutines.
+# worker 运行在 API 进程内：单线程、单事件循环，Run 以协程执行。
 mode = "embedded"
 
 [run_events]
-# memory is the default for embedded mode; stated here to make the choice visible.
+# memory 是 embedded 模式的默认值；这里显式写出以便看清选择。
 backend = "memory"
 
 [worker]

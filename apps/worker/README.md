@@ -6,7 +6,7 @@ worker 领取平台 Outbox，装配 Native Engine，并通过短事务保存消�
 uv run python -m nexus_worker
 ```
 
-**并发**：一个 worker 进程在一个事件循环里以协程并发执行最多 `[worker].max_concurrent_runs`（默认 32）个 Run，同一会话仍按先进先出一次一个，实际并发还受 `[platform].max_concurrent_sessions` 限制。同步的数据库调用走 `db_threads` 个线程的专用线程池，不阻塞循环；SQLite 单写者，有效并发固定为 4。要用多核就多开 worker 进程。
+**并发**：一个 worker 进程在一个事件循环里以协程并发执行最多 `[worker].max_concurrent_runs`（默认 32）个 Run，同一会话仍按先进先出一次一个，实际并发还受 `[platform].max_concurrent_sessions` 限制。模型 Profile 可用 `options.max_concurrency` 限制同一进程内的在途请求；未设置时使用 `[model].max_concurrency` 部署默认值（默认 `0`，表示不设静态上限）。同步的数据库调用走 `db_threads` 个线程的专用线程池，不阻塞循环；SQLite 单写者，有效并发固定为 4。要用多核就多开 worker 进程。
 
 **角色与后台作业**：`uv run python -m nexus_worker --role all` 同时执行 Run 与后台作业；`--role run` 只执行 Run，`--role background` 只领取 `background_jobs`（以及渠道轮询、沙箱回收等必要 supervisor）。后台作业按 `[background]` 的 `knowledge`、`wiki`、`graph`、`memory`、`maintenance`、`delivery`、`automation` lane 独立限流，使用租约、心跳、重试和协作取消。生产建议把两类角色分开部署；Run 任务量很大时后台工作仍能按自己的并发继续执行。
 

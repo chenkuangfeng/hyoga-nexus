@@ -11,7 +11,13 @@ from typing import Any
 
 from nexus_runtimes.native.models.cooldown import CooldownRegistry
 
-_PROCESS_COOLDOWNS = CooldownRegistry()
+def _new_registry() -> CooldownRegistry:
+    """Build a process registry with the deployment's optional static concurrency default."""
+    from nexus_platform.configuration import model_concurrency_settings
+    return CooldownRegistry(default_max_concurrency=model_concurrency_settings().max_concurrency)
+
+
+_PROCESS_COOLDOWNS = _new_registry()
 
 
 def process_cooldowns() -> CooldownRegistry:
@@ -22,7 +28,7 @@ def process_cooldowns() -> CooldownRegistry:
 def reset_process_cooldowns() -> None:
     """Replace the process registry (tests and explicit worker lifecycle resets)."""
     global _PROCESS_COOLDOWNS
-    _PROCESS_COOLDOWNS = CooldownRegistry()
+    _PROCESS_COOLDOWNS = _new_registry()
 
 
 def profile_route_key(model_profile_id: Any) -> str:

@@ -430,7 +430,7 @@ async def _build_microsoft(factory, build, kb, config, chunks) -> None:
         async with asyncio.timeout(25 * 60):
             counts = await microsoft.build(microsoft.directory(kb.tenant_id, kb.id, build.id),
                                            chunks, complete, client.embed, config.schema.entity_types,
-                                           config.cache_type, config.language)
+                                           config.cache_type, config.language, config.concurrent_requests)
     finally:
         await client.close()
 

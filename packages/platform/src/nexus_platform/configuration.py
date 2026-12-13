@@ -271,6 +271,25 @@ def builtin_skills_dir(path: Path | None = None) -> Path:
 
 
 @dataclass(frozen=True)
+class ModelConcurrencySettings:
+    """``[model]``: deployment defaults for model route concurrency.
+
+    ``max_concurrency`` is the process-local cap used when a model Profile does not set its own
+    ``options.max_concurrency``. ``0`` means no static cap; existing 429 cooldowns and AIMD still apply.
+    """
+
+    max_concurrency: int = 0
+
+
+def model_concurrency_settings(path: Path | None = None) -> ModelConcurrencySettings:
+    """Read ``[model].max_concurrency``; absent means no static cap. Invalid values raise a config error."""
+    value = section("model", path).get("max_concurrency", 0)
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 1024:
+        raise DatabaseConfigurationError(f"{_FILE} [model].max_concurrency must be an integer in [0, 1024]")
+    return ModelConcurrencySettings(value)
+
+
+@dataclass(frozen=True)
 class KnowledgeSettings:
     """``[knowledge]`` (openspec 2026-11-06-knowledge-base K1).
 
@@ -282,6 +301,7 @@ class KnowledgeSettings:
     data_dir: Path = Path('data/knowledge')
     max_upload_mb: int = 50
     index_concurrency: int = 1
+    graph_concurrent_requests: int = 1
 
     @property
     def files_dir(self) -> Path:
@@ -306,4 +326,5 @@ def knowledge_settings(path: Path | None = None) -> KnowledgeSettings:
         return value
 
     return KnowledgeSettings(Path(data_dir), integer("max_upload_mb", 50, 1, 1024),
-                             integer("index_concurrency", 1, 1, 8))
+                             integer("index_concurrency", 1, 1, 8),
+                             integer("graph_concurrent_requests", 1, 1, 32))

@@ -2,7 +2,8 @@
 
 ``{"mode": "graphrag_light" | "graphrag_general" | "entity" | "microsoft_graphrag",
 "store": "builtin" | <graph store id>, "model_id": <chat model version id>, "entity_types": [...],
-"relation_types": [...], "instructions": "...", "language": "Chinese" | "English"}``.
+"relation_types": [...], "instructions": "...", "language": "Chinese" | "English",
+"concurrent_requests": 0 | 1..32}``.
 Validated when a base is created or updated; the capability catalog decides which modes and stores exist.
 """
 from __future__ import annotations
@@ -13,6 +14,7 @@ from uuid import UUID
 
 from nexus_knowledge import capabilities
 from nexus_knowledge.graph.extract import Schema
+from nexus_platform.configuration import knowledge_settings
 from .microsoft import MODE
 
 MODES = ('entity', 'graphrag_light', 'graphrag_general', MODE)
@@ -28,6 +30,7 @@ class GraphConfig:
     schema: Schema
     cache_type: str = 'json'
     language: str = 'Chinese'
+    concurrent_requests: int = 1
 
 
 def parse(settings: dict[str, Any] | None, *, require_available: bool = True) -> GraphConfig:
@@ -52,6 +55,7 @@ def parse(settings: dict[str, Any] | None, *, require_available: bool = True) ->
     schema = Schema(types('entity_types'), types('relation_types'), str(raw.get('instructions') or '')[:4000])
     cache_type = 'json'
     language = 'Chinese'
+    concurrent_requests = 1
     if mode == MODE:
         store = 'builtin'
         cache_type = str(raw.get('cache_type', 'json'))
@@ -60,7 +64,11 @@ def parse(settings: dict[str, Any] | None, *, require_available: bool = True) ->
         language = str(raw.get('language') or 'Chinese')
         if language not in LANGUAGES:
             raise ValueError('Microsoft GraphRAG language must be Chinese or English')
+        value = raw.get('concurrent_requests', 0)
+        if type(value) is not int or not 0 <= value <= 32:
+            raise ValueError('Microsoft GraphRAG concurrent_requests must be an integer in [0, 32]')
+        concurrent_requests = value or knowledge_settings().graph_concurrent_requests
     if require_available:
         capabilities.require_available('graph_mode', mode)
         capabilities.require_available('graph_store', 'builtin' if store == 'builtin' else 'neo4j')
-    return GraphConfig(mode, store, model, schema, cache_type, language)
+    return GraphConfig(mode, store, model, schema, cache_type, language, concurrent_requests)

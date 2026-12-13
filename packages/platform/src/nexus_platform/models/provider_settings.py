@@ -583,7 +583,8 @@ def validate_model_type(value: str) -> str:
 
 def validate_model_options(options: dict) -> dict:
     """Whitelist user-visible protocol settings; addresses and secrets stay provider-owned."""
-    allowed = {'protocol', 'stream', 'temperature', 'reasoning_effort', 'text_tools', 'rerank_api', 'context_window_k'}
+    allowed = {'protocol', 'stream', 'temperature', 'reasoning_effort', 'text_tools', 'rerank_api',
+               'context_window_k', 'max_concurrency'}
     if set(options) - allowed:
         raise ValueError('Unsupported model option')
     if options.get('protocol', 'openai_chat_completions') not in ('openai_chat_completions', 'openai_responses', 'anthropic_messages'):
@@ -599,6 +600,9 @@ def validate_model_options(options: dict) -> dict:
     if 'context_window_k' in options and (type(options['context_window_k']) is not int
                                            or not 1 <= options['context_window_k'] <= 2000):
         raise ValueError('Context window must be an integer between 1K and 2000K')
+    if 'max_concurrency' in options and (type(options['max_concurrency']) is not int
+                                          or not 0 <= options['max_concurrency'] <= 1024):
+        raise ValueError('Model max concurrency must be an integer in [0, 1024]')
     if options.get('reasoning_effort', '') not in ('', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'):
         raise ValueError('Unsupported reasoning effort')
     if options.get('rerank_api', 'cohere') not in ('cohere', 'tei', 'dashscope'):

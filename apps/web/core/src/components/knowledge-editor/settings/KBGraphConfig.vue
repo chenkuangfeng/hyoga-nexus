@@ -19,6 +19,7 @@ export interface GraphForm {
   instructions: string
   cache_type?: string
   language?: string
+  concurrent_requests?: number
 }
 
 const props = defineProps<{ modelValue: GraphForm, allModels: ModelConfig[], readonly?: boolean }>()
@@ -157,6 +158,15 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
         <t-option value="English" label="English" />
       </t-select>
       <p class="muted">实体描述、关系描述和社区报告使用该语言；修改后需重新构建。</p>
+    </div>
+    <div v-if="microsoftMode" class="setting-row">
+      <label>构建内部并发</label>
+      <t-input-number :value="modelValue.concurrent_requests || 0" :min="0" :max="32" :step="1" :decimal-places="0"
+        :disabled="disabled" style="max-width: 320px"
+        @change="(value: number | undefined) => patch({ concurrent_requests: value ?? 0 })">
+        <template #suffix>请求</template>
+      </t-input-number>
+      <p class="muted">单个 GraphRAG 构建内部同时调用模型的上限；0 使用部署默认值 [knowledge].graph_concurrent_requests。</p>
     </div>
 
     <div v-if="!microsoftMode" class="setting-row setting-row--section">

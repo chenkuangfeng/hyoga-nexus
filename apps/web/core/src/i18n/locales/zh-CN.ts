@@ -256,6 +256,7 @@ export default {
   },
   adminModels: {
     contextWindowInvalid: "请输入 1–2000 之间的整数（K Token）。",
+    maxConcurrencyInvalid: "请输入 0–1024 之间的整数。",
     fetchModels: "获取模型",
     fetchModelsSuccess: "已获取 {count} 个模型，可在下拉框中选择。",
     fetchModelsEmpty: "供应商返回的模型列表为空，仍可手动填写。",
@@ -9410,6 +9411,10 @@ export default {
     protocol: "接口协议",
     contextWindowLabel: '模型上下文窗口（K）',
     contextWindowDesc: '按供应商文档填写模型单次请求的上下文容量，单位 K tokens；例如 128 表示 128K。默认值为 200K。',
+    maxConcurrencySection: '并发限制',
+    maxConcurrencyLabel: '模型并发上限',
+    maxConcurrencyUnit: '请求',
+    maxConcurrencyDesc: '同一 worker 进程内，该模型最多同时处理多少个在途请求。0 使用 [model].max_concurrency 部署默认值；多个 worker 分别计数。',
     typeLocked: "模型类型创建后不可修改",
     existingProviderHint: "使用已保存的地址与 Key",
     saved: "已保存",
