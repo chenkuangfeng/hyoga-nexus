@@ -500,6 +500,33 @@ def test_model_limiter_caps_background_calls_per_model():
         pass
 
 
+def test_model_limiter_async_slot_releases_when_executor_shuts_down(monkeypatch):
+    """A cancelled GraphRAG cleanup must not leak its background slot during loop shutdown."""
+    from nexus_platform.runs.model_limits import ModelLimiter
+
+    limiter = ModelLimiter(1)
+    real_to_thread = asyncio.to_thread
+    calls = 0
+
+    async def shutdown_after_enter(func, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("cannot schedule new futures after shutdown")
+        return await real_to_thread(func, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", shutdown_after_enter)
+
+    async def use_slot():
+        async with limiter.aslot("m"):
+            pass
+
+    asyncio.run(use_slot())
+    assert calls == 2
+    assert limiter._semaphore("m").acquire(blocking=False)
+    limiter._semaphore("m").release()
+
+
 def test_model_limit_setting_is_validated(deployment_config):
     from nexus_platform.runs.model_limits import max_background_per_model
     deployment_config("")

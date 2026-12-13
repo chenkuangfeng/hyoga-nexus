@@ -90,7 +90,14 @@ class ModelLimiter:
         try:
             yield
         finally:
-            await asyncio.to_thread(cm.__exit__, None, None, None)
+            try:
+                await asyncio.to_thread(cm.__exit__, None, None, None)
+            except RuntimeError as exc:
+                # ``asyncio.run`` shuts the default executor down while GraphRAG child tasks may still unwind.
+                # Releasing synchronously keeps the local/Redis slot accounted for without scheduling a future.
+                if str(exc) != "cannot schedule new futures after shutdown":
+                    raise
+                cm.__exit__(None, None, None)
 
     def _take_remote(self, model_key: str, holder: str, deadline: float) -> None:
         if self._script is None:
