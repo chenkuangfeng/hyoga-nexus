@@ -988,7 +988,7 @@ const initFormData = () => {
     synonymsText: '',
     rerankConfig: { enabled: false, model_id: '', threshold: 0.2 },
     nexusGraph: { mode: 'graphrag_light', store: 'builtin', model_id: '', entity_types: [] as string[],
-      relation_types: [] as string[], instructions: '' },
+      relation_types: [] as string[], instructions: '', language: 'Chinese' },
     nodeExtractConfig: {
       enabled: false,
       text: '',
@@ -1173,6 +1173,7 @@ const loadKBData = async (
         mode: kb.graph?.mode || 'graphrag_light', store: kb.graph?.store || 'builtin', model_id: kb.graph?.model_id || '',
         entity_types: kb.graph?.entity_types || [], relation_types: kb.graph?.relation_types || [],
         instructions: kb.graph?.instructions || '', cache_type: kb.graph?.cache_type || 'json',
+        language: kb.graph?.language || 'Chinese',
       },
       nodeExtractConfig: {
         enabled: kb.extract_config?.enabled || false,
@@ -1306,7 +1307,8 @@ const selectRetrievalMode = (value: string | number) => {
     vectorEnabled: !native, keywordEnabled: !native, wikiEnabled: false, graphEnabled: native,
   }
   formData.value.nexusGraph = {
-    ...formData.value.nexusGraph, mode: native ? 'microsoft_graphrag' : 'graphrag_light', store: 'builtin', cache_type: 'json',
+    ...formData.value.nexusGraph, mode: native ? 'microsoft_graphrag' : 'graphrag_light', store: 'builtin',
+    cache_type: 'json', language: formData.value.nexusGraph.language || 'Chinese',
   }
 }
 

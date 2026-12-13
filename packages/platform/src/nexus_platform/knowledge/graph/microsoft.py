@@ -157,7 +157,52 @@ class Embedding:
         return SimpleNamespace(first_embedding=self.query_vector)
 
 
-def _config(path: Path, dimension: int, entity_types=(), cache_type: str = 'none'):
+def _language_prompts(path: Path, language: str) -> dict[str, str]:
+    """Write prompt overrides for the GraphRAG stages that produce human-readable text."""
+    if language == 'English':
+        return {}
+    from graphrag.prompts.index.community_report import COMMUNITY_REPORT_PROMPT
+    from graphrag.prompts.index.community_report_text_units import COMMUNITY_REPORT_TEXT_PROMPT
+    from graphrag.prompts.index.extract_graph import GRAPH_EXTRACTION_PROMPT
+    from graphrag.prompts.index.summarize_descriptions import SUMMARIZE_PROMPT
+
+    target = 'Simplified Chinese'
+    prompts = path / 'prompts'
+    prompts.mkdir(parents=True, exist_ok=True, mode=0o700)
+    extraction = GRAPH_EXTRACTION_PROMPT.replace('Return output in English', f'Return output in {target}')
+    extraction += (
+        f'\n\n-Language requirement-\nReturn output in {target}. The examples above are format-only; '
+        'do not copy their language. Write every entity_description and relationship_description in '
+        f'{target}. Preserve entity names exactly as they appear in the source text; do not translate names. '
+        'Keep the "entity"/"relationship" tags, delimiters, numeric scores and <|COMPLETE|> marker unchanged.\n'
+    )
+    summarize = SUMMARIZE_PROMPT + (
+        f'\n\n-Language requirement-\nWrite the final description in {target}. '
+        'Preserve entity names exactly as they appear in the source text. Return only the description.\n'
+    )
+    report_rules = (
+        f'\n\n-Language requirement-\nWrite every human-readable field in {target}: title, summary, '
+        'rating_explanation, and the summary and explanation of every finding. Keep JSON object keys and '
+        'the [Data: ...] citation syntax unchanged. The English examples above are format-only; '
+        'do not copy their language. Preserve entity names exactly as they appear in the source text.\n'
+    )
+    community = COMMUNITY_REPORT_PROMPT + report_rules
+    community_text = COMMUNITY_REPORT_TEXT_PROMPT + report_rules
+    files = {
+        'extract_graph': extraction,
+        'summarize_descriptions': summarize,
+        'community_report': community,
+        'community_report_text': community_text,
+    }
+    paths = {}
+    for name, content in files.items():
+        target_path = prompts / f'{name}.txt'
+        target_path.write_text(content, encoding='utf-8')
+        paths[name] = str(target_path)
+    return paths
+
+
+def _config(path: Path, dimension: int, entity_types=(), cache_type: str = 'none', language: str | None = None):
     from graphrag.config.models.graph_rag_config import GraphRagConfig
     from graphrag_llm.completion.completion_factory import register_completion
     from graphrag_llm.embedding.embedding_factory import register_embedding
@@ -165,6 +210,10 @@ def _config(path: Path, dimension: int, entity_types=(), cache_type: str = 'none
     register_completion('nexus', Completion)
     register_embedding('nexus', Embedding)
     model = {'type': 'nexus', 'model_provider': 'openai', 'model': 'gpt-4o-mini'}
+    prompts = _language_prompts(path, language) if language else {}
+    extraction = {'entity_types': list(entity_types)} if entity_types else {}
+    if prompts:
+        extraction['prompt'] = prompts['extract_graph']
     return GraphRagConfig(
         completion_models={'default_completion_model': model},
         embedding_models={'default_embedding_model': model},
@@ -172,7 +221,10 @@ def _config(path: Path, dimension: int, entity_types=(), cache_type: str = 'none
         output_storage={'base_dir': str(path / 'output')},
         reporting={'base_dir': str(path / 'logs')},
         cache={'type': cache_type, 'storage': {'base_dir': str(path / 'cache')}},
-        extract_graph={'entity_types': list(entity_types)} if entity_types else {},
+        extract_graph=extraction,
+        summarize_descriptions={'prompt': prompts['summarize_descriptions']} if prompts else {},
+        community_reports={'graph_prompt': prompts['community_report'],
+                           'text_prompt': prompts['community_report_text']} if prompts else {},
         vector_store={'db_uri': str(path / 'lancedb'), 'index_schema': {
             name: {'index_name': name, 'vector_size': dimension} for name in
             ('entity_description', 'community_full_content', 'text_unit_text')}},
@@ -365,7 +417,7 @@ def browse_table(path: Path, resource: str, query: str, offset: int, limit: int,
 
 
 async def build(path: Path, chunks: list[tuple[str, str, str]], complete, embed, entity_types,
-                cache_type: str = 'json') -> dict[str, int]:
+                cache_type: str = 'json', language: str = 'Chinese') -> dict[str, int]:
     """Run Microsoft's standard index, keeping its chunking, output tables and vector stores."""
     from graphrag.api import build_index
     from pandas import DataFrame
@@ -383,7 +435,7 @@ async def build(path: Path, chunks: list[tuple[str, str, str]], complete, embed,
     errors: list[str] = []
     token = _models.set((complete, embed, None, errors))
     try:
-        config = _config(path, dimension, entity_types, cache_type)
+        config = _config(path, dimension, entity_types, cache_type, language)
         documents = DataFrame([
             {'id': version, 'title': version, 'text': '\n\n'.join(parts), 'human_readable_id': index,
              'creation_date': '', 'raw_data': None}

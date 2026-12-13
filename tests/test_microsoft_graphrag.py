@@ -1,10 +1,12 @@
 """Exercise the actual Microsoft index, LanceDB lookup and source table mappings."""
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from nexus_platform.knowledge.graph import config as graph_config
 from nexus_platform.knowledge.graph import microsoft
 
 
@@ -15,6 +17,37 @@ def test_snapshot_requires_full_source_authorization():
     assert not microsoft.authorized(build, {'a'}, kb)
     kb.indexing.clear()
     assert not microsoft.authorized(build, {'a', 'b'}, kb)
+
+
+def test_graphrag_language_defaults_to_chinese_and_rejects_unknown_values():
+    from uuid import uuid4
+
+    settings = {'graph': {'mode': microsoft.MODE, 'model_id': str(uuid4())}}
+    assert graph_config.parse(settings, require_available=False).language == 'Chinese'
+    settings['graph']['language'] = 'English'
+    assert graph_config.parse(settings, require_available=False).language == 'English'
+    settings['graph']['language'] = 'French'
+    with pytest.raises(ValueError, match='language must be Chinese or English'):
+        graph_config.parse(settings, require_available=False)
+
+
+@pytest.mark.skipif(not microsoft.available(), reason='install the graphrag extra to inspect native prompts')
+def test_chinese_prompts_override_native_english_output(tmp_path):
+    config = microsoft._config(tmp_path, 3, ['organization'], 'json', 'Chinese')
+    extraction = Path(config.extract_graph.prompt).read_text(encoding='utf-8')
+    summary = Path(config.summarize_descriptions.prompt).read_text(encoding='utf-8')
+    graph_report = Path(config.community_reports.graph_prompt).read_text(encoding='utf-8')
+    text_report = Path(config.community_reports.text_prompt).read_text(encoding='utf-8')
+    assert 'Return output in Simplified Chinese' in extraction
+    assert 'Write every entity_description and relationship_description' in extraction
+    assert 'Write the final description in Simplified Chinese' in summary
+    assert 'Write every human-readable field in Simplified Chinese' in graph_report
+    assert 'Write every human-readable field in Simplified Chinese' in text_report
+
+    english = microsoft._config(tmp_path / 'english', 3, ['organization'], 'json', 'English')
+    assert english.extract_graph.prompt is None
+    assert english.summarize_descriptions.prompt is None
+    assert english.community_reports.graph_prompt is None
 
 
 @pytest.mark.skipif(not microsoft.available(), reason='install the graphrag extra to run the native pipeline')

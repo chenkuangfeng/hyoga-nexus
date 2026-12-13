@@ -18,6 +18,7 @@ export interface GraphForm {
   relation_types: string[]
   instructions: string
   cache_type?: string
+  language?: string
 }
 
 const props = defineProps<{ modelValue: GraphForm, allModels: ModelConfig[], readonly?: boolean }>()
@@ -147,6 +148,15 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
         <t-option value="memory" label="内存" />
         <t-option value="none" label="关闭" />
       </t-select>
+    </div>
+    <div v-if="microsoftMode" class="setting-row">
+      <label>产物语言</label>
+      <t-select :value="modelValue.language || 'Chinese'" :disabled="disabled" style="max-width: 320px"
+        @change="(value: string) => patch({ language: value })">
+        <t-option value="Chinese" label="简体中文" />
+        <t-option value="English" label="English" />
+      </t-select>
+      <p class="muted">实体描述、关系描述和社区报告使用该语言；修改后需重新构建。</p>
     </div>
 
     <div v-if="!microsoftMode" class="setting-row setting-row--section">

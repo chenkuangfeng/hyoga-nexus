@@ -1,7 +1,8 @@
 """Graph configuration of a knowledge base (``knowledge_bases.settings['graph']``).
 
-``{"mode": "graphrag_light" | "graphrag_general" | "entity", "store": "builtin" | <graph store id>,
-"model_id": <chat model version id>, "entity_types": [...], "relation_types": [...], "instructions": "..."}``.
+``{"mode": "graphrag_light" | "graphrag_general" | "entity" | "microsoft_graphrag",
+"store": "builtin" | <graph store id>, "model_id": <chat model version id>, "entity_types": [...],
+"relation_types": [...], "instructions": "...", "language": "Chinese" | "English"}``.
 Validated when a base is created or updated; the capability catalog decides which modes and stores exist.
 """
 from __future__ import annotations
@@ -15,6 +16,7 @@ from nexus_knowledge.graph.extract import Schema
 from .microsoft import MODE
 
 MODES = ('entity', 'graphrag_light', 'graphrag_general', MODE)
+LANGUAGES = ('Chinese', 'English')
 MAX_TYPES = 30
 
 
@@ -25,6 +27,7 @@ class GraphConfig:
     model_id: UUID
     schema: Schema
     cache_type: str = 'json'
+    language: str = 'Chinese'
 
 
 def parse(settings: dict[str, Any] | None, *, require_available: bool = True) -> GraphConfig:
@@ -48,12 +51,16 @@ def parse(settings: dict[str, Any] | None, *, require_available: bool = True) ->
 
     schema = Schema(types('entity_types'), types('relation_types'), str(raw.get('instructions') or '')[:4000])
     cache_type = 'json'
+    language = 'Chinese'
     if mode == MODE:
         store = 'builtin'
         cache_type = str(raw.get('cache_type', 'json'))
         if cache_type not in ('json', 'memory', 'none'):
             raise ValueError('Microsoft GraphRAG cache must be json, memory or none')
+        language = str(raw.get('language') or 'Chinese')
+        if language not in LANGUAGES:
+            raise ValueError('Microsoft GraphRAG language must be Chinese or English')
     if require_available:
         capabilities.require_available('graph_mode', mode)
         capabilities.require_available('graph_store', 'builtin' if store == 'builtin' else 'neo4j')
-    return GraphConfig(mode, store, model, schema, cache_type)
+    return GraphConfig(mode, store, model, schema, cache_type, language)

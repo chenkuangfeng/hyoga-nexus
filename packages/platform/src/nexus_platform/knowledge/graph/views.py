@@ -54,7 +54,9 @@ def status(db: Session, kb: KnowledgeBaseRecord) -> dict[str, Any]:
     return {'enabled': bool(kb.indexing.get('graph')),
             'config': {'mode': raw.get('mode', 'graphrag_light'), 'store': raw.get('store', 'builtin'),
                        'model_id': raw.get('model_id'), 'entity_types': raw.get('entity_types', []),
-                       **({'cache_type': raw.get('cache_type', 'json')} if raw.get('mode') == microsoft.MODE else {}),
+                       **({'cache_type': raw.get('cache_type') or 'json',
+                           'language': raw.get('language') or 'Chinese'}
+                          if raw.get('mode') == microsoft.MODE else {}),
                        'relation_types': raw.get('relation_types', []), 'instructions': raw.get('instructions', '')},
             'ready': _build_view(None if missing else ready), 'latest': _build_view(latest if latest is not ready else None),
             'history': [_build_view(item) for item in history],
