@@ -458,6 +458,41 @@ def test_knowledge_completer_retries_model_rate_limit(monkeypatch):
     assert len(calls) == 2
 
 
+def test_knowledge_completer_logs_empty_response_diagnostics(monkeypatch, caplog):
+    from types import SimpleNamespace
+
+    from nexus_core.runtime import ModelChunk, RuntimeFault
+    from nexus_worker import knowledge_index
+
+    class EmptyModel:
+        async def stream(self, request):
+            yield ModelChunk('reasoning', text='thinking without an answer')
+            yield ModelChunk('done', finish_reason='length')
+
+        async def close(self):
+            pass
+
+    class Lease:
+        def reveal_for_call(self):
+            return 'test-key'
+
+    call = SimpleNamespace(model_name='reasoning-model', options={'protocol': 'openai_chat_completions'},
+                           lease=Lease())
+    monkeypatch.setattr('nexus_platform.models.provider_settings.owner_model_call', lambda *args, **kwargs: call)
+    monkeypatch.setattr('nexus_runtimes.native.models.factory.create_model', lambda **kwargs: EmptyModel())
+
+    with caplog.at_level('WARNING', logger='nexus_worker.knowledge_index'):
+        with pytest.raises(RuntimeFault, match='model_empty_response'):
+            asyncio.run(knowledge_index.knowledge_completer(
+                None, uuid4(), uuid4(), uuid4(), 'knowledge.graphrag', 'system', 'user', 64))
+
+    record = next(item for item in caplog.records if item.message == 'GraphRAG model returned empty text')
+    assert record.model == 'reasoning-model'
+    assert record.protocol == 'openai_chat_completions'
+    assert record.finish_reason == 'length'
+    assert record.reasoning_chars == len('thinking without an answer')
+
+
 def test_graph_api_status_rebuild_and_browse(graph_env):
     from cryptography.fernet import Fernet
     from fastapi.testclient import TestClient

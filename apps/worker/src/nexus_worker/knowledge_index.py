@@ -15,6 +15,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session, sessionmaker
 
 from nexus_core.native import NativePolicy
+from nexus_core.runtime import ModelChunk, RuntimeFault
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,7 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_pro
     from nexus_platform.models.provider_settings import owner_model_call
     from nexus_runtimes.native.models.factory import create_model  # noqa: F401  (same factory memory capture uses)
     from nexus_runtimes.native.models.retry import RetryModel
-    from nexus_worker.memory_capture import SUPPORTED_PROTOCOLS, _collect
+    from nexus_worker.memory_capture import SUPPORTED_PROTOCOLS
     from nexus_platform.runs.dbexec import run_db
     call = await run_db(owner_model_call, factory, tenant_id=tenant_id, owner_id=user_id,
                         model_profile_id=model_profile_id, purpose=purpose, model_type='chat')
@@ -78,7 +79,39 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_pro
                            tools=(), max_output_tokens=max_tokens)
     from nexus_platform.runs.model_limits import background_limiter
     async with background_limiter().aslot(call.model_name):  # model_limits: background calls share a provider's limit
-        return await _collect(model, request)
+        text, finish_reason, reasoning_chars = await _collect_graph(model, request)
+        if not text.strip():
+            logger.warning('GraphRAG model returned empty text', extra={
+                'model': call.model_name,
+                'protocol': call.options.get('protocol'),
+                'purpose': purpose,
+                'finish_reason': finish_reason,
+                'reasoning_chars': reasoning_chars,
+                'reasoning_effort': call.options.get('reasoning_effort'),
+                'max_tokens': max_tokens,
+            })
+            raise RuntimeFault('model_empty_response')
+        return text
+
+
+async def _collect_graph(model, request) -> tuple[str, str, int]:
+    """Collect visible text plus completion metadata for empty-response diagnostics."""
+    parts: list[str] = []
+    finish_reason = ''
+    reasoning_chars = 0
+    try:
+        async for chunk in model.stream(request):
+            if not isinstance(chunk, ModelChunk):
+                continue
+            if chunk.kind == 'text':
+                parts.append(chunk.text or '')
+            elif chunk.kind == 'reasoning':
+                reasoning_chars += len(chunk.text or '')
+            elif chunk.kind == 'done':
+                finish_reason = chunk.finish_reason or ''
+    finally:
+        await model.close()
+    return ''.join(parts), finish_reason, reasoning_chars
 
 
 def knowledge_vision(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
