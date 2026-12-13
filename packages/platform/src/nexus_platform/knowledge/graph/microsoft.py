@@ -378,15 +378,22 @@ class BatchExtractor:
 
         counter = [0]
         token = _completion_calls.set(counter)
+        tasks = [asyncio.create_task(one(slot, chunk_id)) for slot, chunk_id in enumerate(plan.chunk_ids)]
         try:
-            tasks = [asyncio.create_task(one(slot, chunk_id)) for slot, chunk_id in enumerate(plan.chunk_ids)]
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            for result in results:
-                if isinstance(result, BaseException):
-                    raise result
+            _, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+            if pending:
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+            for task in tasks:
+                if task.cancelled():
+                    continue
+                error = task.exception()
+                if error is not None:
+                    raise error
         finally:
             _completion_calls.reset(token)
-        return list(results), counter[0]
+        return [task.result() for task in tasks], counter[0]
 
 def _without_source(record: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in record.items() if key != 'source_id'}
