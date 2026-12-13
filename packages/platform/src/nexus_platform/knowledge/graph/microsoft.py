@@ -13,6 +13,7 @@ from uuid import UUID
 
 from nexus_core.runtime import RuntimeFault
 from nexus_platform.configuration import knowledge_settings
+from nexus_platform.errors import PlatformError
 from .store import CommunityOut, EntityOut, RelationOut, WrittenGraph
 
 MODE = 'microsoft_graphrag'
@@ -20,6 +21,16 @@ TABLES = ('entities', 'relationships', 'communities', 'community_reports', 'text
 MISSING_ARTIFACTS = 'GraphRAG 构建产物缺失。请确认 API 与 worker 共用数据目录后重新构建。'
 _models: ContextVar[tuple] = ContextVar('nexus_graphrag_models')
 logger = logging.getLogger(__name__)
+
+
+def _failure_reason(exc: BaseException) -> str:
+    """Keep a stable, sanitized reason when GraphRAG swallows a completion failure."""
+    if isinstance(exc, RuntimeFault):
+        return exc.code
+    if isinstance(exc, PlatformError):
+        message = ' '.join(str(exc).split())[:200]
+        return f'{exc.code}: {message}' if message else exc.code
+    return type(exc).__name__
 
 
 def available() -> bool:
@@ -128,15 +139,22 @@ class Completion:
             response = await self.cache.get(key) if key is not None else None
             if response is None:
                 response = await self.complete(system, prompt)
+            if not isinstance(response, str) or not response.strip():
+                raise RuntimeFault('model_empty_response')
             result = create_completion_response(response)
             if response_format is not None:
                 from json_repair import loads
-                result.formatted_response = response_format.model_validate(loads(response))
+                try:
+                    result.formatted_response = response_format.model_validate(loads(response))
+                except Exception as exc:
+                    raise RuntimeFault('model_response_invalid') from exc
             if key is not None:
                 await self.cache.set(key, response)
             return result
         except Exception as exc:
-            self.errors.append(exc.code if isinstance(exc, RuntimeFault) else 'completion_failed')
+            reason = _failure_reason(exc)
+            self.errors.append(reason)
+            logger.warning('GraphRAG completion failed (%s)', reason, exc_info=True)
             raise
 
 
@@ -150,7 +168,9 @@ class Embedding:
             from types import SimpleNamespace
             return SimpleNamespace(embeddings=await self.embed([input] if isinstance(input, str) else input))
         except Exception as exc:
-            self.errors.append(exc.code if isinstance(exc, RuntimeFault) else 'embedding_failed')
+            reason = _failure_reason(exc)
+            self.errors.append(reason)
+            logger.warning('GraphRAG embedding failed (%s)', reason, exc_info=True)
             raise
 
     def embedding(self, *, input, **kwargs):

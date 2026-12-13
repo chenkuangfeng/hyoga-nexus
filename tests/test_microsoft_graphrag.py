@@ -62,6 +62,42 @@ def test_graphrag_language_defaults_to_chinese_and_rejects_unknown_values():
         graph_config.parse(settings, require_available=False)
 
 
+def test_completion_failure_keeps_sanitized_reason():
+    from nexus_core.runtime import RuntimeFault
+    from nexus_platform.errors import NotFound
+
+    assert microsoft._failure_reason(RuntimeFault('model_rate_limited')) == 'model_rate_limited'
+    assert microsoft._failure_reason(NotFound('Model credential unavailable')) == (
+        'not_found: Model credential unavailable'
+    )
+    assert microsoft._failure_reason(ValueError('bad output')) == 'ValueError'
+
+
+def test_completion_records_empty_structured_response():
+    from pydantic import BaseModel
+
+    from nexus_core.runtime import RuntimeFault
+
+    class Report(BaseModel):
+        title: str
+
+    async def empty(*_):
+        return ''
+
+    async def run():
+        errors: list[str] = []
+        token = microsoft._models.set((empty, None, None, errors))
+        try:
+            completion = microsoft.Completion(tokenizer=None, cache=None, cache_key_creator=None)
+            with pytest.raises(RuntimeFault, match='model_empty_response'):
+                await completion.completion_async(messages='prompt', response_format=Report)
+            assert errors == ['model_empty_response']
+        finally:
+            microsoft._models.reset(token)
+
+    asyncio.run(run())
+
+
 @pytest.mark.skipif(not microsoft.available(), reason='install the graphrag extra to inspect native prompts')
 def test_chinese_prompts_override_native_english_output(tmp_path):
     config = microsoft._config(tmp_path, 3, ['organization'], 'json', 'Chinese')
