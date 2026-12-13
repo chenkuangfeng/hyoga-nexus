@@ -3,7 +3,10 @@ import test from 'node:test'
 import { fixture, flush } from '../../test-utils/vueFixture'
 
 const ready = {
-  id: 'build-1', state: 'ready', stage: 'done', progress: {}, mode: 'microsoft_graphrag',
+  id: 'build-1', state: 'ready', stage: 'done', progress: { events: [
+    { at: '2026-12-13T00:00:01Z', stage: 'extract', message: '已处理 1/2 个分段', done: 1, total: 2 },
+    { at: '2026-12-13T00:00:02Z', stage: 'done', message: 'GraphRAG 构建完成' },
+  ] }, mode: 'microsoft_graphrag',
   entity_count: 2, relation_count: 1, community_count: 1, error: null, attempts: 0,
   created_at: '2026-12-13T00:00:00Z', updated_at: '2026-12-13T00:00:00Z',
 }
@@ -41,6 +44,16 @@ test('图谱浏览只在实体页加载概览，并显示概览失败状态', as
   s.vm.activeTab = 'relations'
   await flush()
   assert.equal(overviewCalls, 1)
+  s.vm.activeTab = 'build'
+  await flush()
+  assert.equal(overviewCalls, 1)
+
+  s.vm.onTaskRowClick({ row: ready })
+  await flush()
+  assert.equal(s.vm.selectedTask.id, 'build-1')
+  assert.equal(s.vm.selectedTaskEvents.length, 2)
+  assert.equal(s.vm.selectedTaskEvents[0].stage, 'done')
+  assert.equal(s.vm.statusCards.find((card: { key: string }) => card.key === 'entities').value, 2)
 
   failOverview = true
   await s.vm.loadOverview()

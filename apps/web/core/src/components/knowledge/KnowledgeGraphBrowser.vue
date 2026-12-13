@@ -17,6 +17,17 @@ import {
 
 const props = defineProps<{ tenantId: string; kbId: string; canRebuild?: boolean }>()
 type GraphTab = GraphBrowseResource | 'build'
+interface GraphProgressEvent {
+  at: string
+  stage: string
+  message: string
+  done?: number
+  total?: number
+  model_calls?: number
+  entity_count?: number
+  relation_count?: number
+  community_count?: number
+}
 
 const activeTab = ref<GraphTab>('entities')
 const query = ref('')
@@ -34,6 +45,8 @@ const page = ref(1)
 const pageSize = 20
 const detail = ref<GraphBrowseItem | null>(null)
 const detailVisible = ref(false)
+const selectedTaskId = ref('')
+const taskDetailVisible = ref(false)
 let statusRequest = 0
 let browseRequest = 0
 let overviewRequest = 0
@@ -43,14 +56,15 @@ const tabs: Array<{ key: GraphTab; label: string }> = [
   { key: 'relations', label: '关系' },
   { key: 'segments', label: '分段' },
   { key: 'communities', label: '社区' },
-  { key: 'build', label: '构建状态' },
+  { key: 'build', label: '状态' },
 ]
 const states: Record<string, string> = {
   pending: '排队中', running: '构建中', ready: '已就绪', failed: '失败', cancelled: '已取消', superseded: '已替代',
 }
 const stages: Record<string, string> = {
   '': '等待开始', recovering: '恢复中', extract: '抽取实体与关系', merge: '合并实体', communities: '发现社区',
-  reports: '生成社区报告', write: '写入图谱', index: '建立索引', done: '已完成',
+  reports: '生成社区报告', write: '写入图谱', index: '建立索引', done: '已完成', failed: '构建失败',
+  cancelled: '构建已取消',
 }
 const resourceLabels: Record<GraphBrowseResource, string> = {
   entities: '实体', relations: '关系', segments: '分段', communities: '社区',
@@ -62,35 +76,31 @@ const catchingUp = computed(() => !building.value && !status.value?.latest
 const ready = computed(() => status.value?.ready || null)
 const currentBuild = computed(() => status.value?.latest || status.value?.ready || null)
 const history = computed(() => status.value?.history || [])
+const activeTasks = computed(() => history.value.filter(item => ['pending', 'running'].includes(item.state)))
+const failedTasks = computed(() => history.value.filter(item => item.state === 'failed'))
+const selectedTask = computed(() => history.value.find(item => item.id === selectedTaskId.value) || null)
+const selectedTaskEvents = computed(() => buildEvents(selectedTask.value))
+const statusCards = computed(() => [
+  { key: 'active', label: '进行中任务', value: activeTasks.value.length },
+  { key: 'failed', label: '失败任务', value: failedTasks.value.length },
+  { key: 'entities', label: '可用实体', value: ready.value?.entity_count || 0 },
+  { key: 'relations', label: '可用关系', value: ready.value?.relation_count || 0 },
+  { key: 'communities', label: '可用社区', value: ready.value?.community_count || 0 },
+  { key: 'unindexed', label: '未进入图谱文档', value: status.value?.unindexed_documents || 0 },
+])
 const isDataTab = computed(() => activeTab.value !== 'build')
 const activeResourceLabel = computed(() => activeTab.value === 'build' ? '' : resourceLabels[activeTab.value])
-const progress = computed<{ done: number; total: number; calls: number; hasDone: boolean; percent: number | null }>(() => {
-  const raw = currentBuild.value?.progress || {}
-  const done = Number(raw.done)
-  const total = Number(raw.total)
-  const calls = Number(raw.model_calls)
-  return {
-    done: Number.isFinite(done) ? done : 0,
-    total: Number.isFinite(total) ? total : 0,
-    calls: Number.isFinite(calls) ? calls : 0,
-    hasDone: Number.isFinite(done) && Number.isFinite(total) && total > 0,
-    percent: Number.isFinite(done) && Number.isFinite(total) && total > 0
-      ? Math.max(0, Math.min(100, Math.round((done / total) * 100))) : null,
-  }
-})
-const progressText = computed(() => {
-  if (progress.value.hasDone) return `${progress.value.done} / ${progress.value.total}`
-  // Microsoft GraphRAG reports the submitted segment total but not per-model completion; show that fact rather
-  // than rendering an artificial "0 / N" that looks like measured progress.
-  if (progress.value.total > 0) return `已提交 ${progress.value.total} 个分段`
-  return ''
-})
 const detailTitle = computed(() => {
   if (!detail.value) return ''
   if (activeTab.value === 'entities') return detail.value.name || '实体详情'
   if (activeTab.value === 'relations') return `${detail.value.source || ''} → ${detail.value.target || ''}`
   if (activeTab.value === 'segments') return detail.value.document_name || '分段详情'
   return detail.value.title || '社区详情'
+})
+const taskStatusHint = computed(() => {
+  if (activeTasks.value.length) return `正在执行 ${activeTasks.value.length} 个构建任务，进展会随状态轮询自动更新。`
+  if (failedTasks.value.length) return `最近有 ${failedTasks.value.length} 个构建任务失败，可打开任务详情查看原因。`
+  return '当前没有运行中的图谱构建任务。'
 })
 const columns = computed(() => {
   if (activeTab.value === 'entities') return [
@@ -120,13 +130,33 @@ const columns = computed(() => {
     { colKey: 'summary', title: '摘要', ellipsis: true },
   ]
 })
+const statusColumns = [
+  { colKey: 'state', title: '状态', width: 96 },
+  { colKey: 'stage', title: '阶段', width: 118 },
+  { colKey: 'attempts', title: '尝试', width: 64 },
+  { colKey: 'created_at', title: '创建时间', width: 168 },
+  { colKey: 'updated_at', title: '更新时间', width: 168 },
+  { colKey: 'error', title: '错误', ellipsis: true },
+  { colKey: 'operation', title: '', width: 72 },
+]
 
 function stateLabel(build: GraphBuildView | null) {
   return build ? states[build.state] || build.state : '无构建'
 }
 
+function stateTheme(build: GraphBuildView | null) {
+  if (build?.state === 'failed') return 'danger'
+  if (build?.state === 'ready') return 'success'
+  if (build?.state === 'cancelled' || build?.state === 'superseded') return 'default'
+  return 'primary'
+}
+
 function stageLabel(build: GraphBuildView | null) {
-  return build ? stages[build.stage] || build.stage || '等待开始' : '-'
+  return build ? stageText(build.stage) : '-'
+}
+
+function stageText(stage: string) {
+  return stages[stage] || stage || '等待开始'
 }
 
 function formatDate(value?: string | null) {
@@ -139,10 +169,52 @@ function formatCounts(item: GraphBrowseItem) {
   return item.source_count ?? item.entity_count ?? '-'
 }
 
-async function loadStatus(reloadData = false) {
+function buildEvents(build: GraphBuildView | null): GraphProgressEvent[] {
+  const raw = build?.progress?.events
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap(value => {
+    if (!value || typeof value !== 'object') return []
+    const event = value as Record<string, unknown>
+    const at = typeof event.at === 'string' ? event.at : ''
+    if (!at && !event.stage && !event.message) return []
+    return [{
+      at,
+      stage: typeof event.stage === 'string' ? event.stage : '',
+      message: typeof event.message === 'string' ? event.message : '',
+      done: typeof event.done === 'number' ? event.done : undefined,
+      total: typeof event.total === 'number' ? event.total : undefined,
+      model_calls: typeof event.model_calls === 'number' ? event.model_calls : undefined,
+      entity_count: typeof event.entity_count === 'number' ? event.entity_count : undefined,
+      relation_count: typeof event.relation_count === 'number' ? event.relation_count : undefined,
+      community_count: typeof event.community_count === 'number' ? event.community_count : undefined,
+    }]
+  }).reverse()
+}
+
+function eventProgress(event: GraphProgressEvent) {
+  const parts: string[] = []
+  if (event.done !== undefined && event.total !== undefined) parts.push(`${event.done}/${event.total}`)
+  else if (event.total !== undefined) parts.push(`共 ${event.total} 项`)
+  if (event.model_calls !== undefined) parts.push(`模型调用 ${event.model_calls} 次`)
+  if (event.entity_count !== undefined) parts.push(`实体 ${event.entity_count}`)
+  if (event.relation_count !== undefined) parts.push(`关系 ${event.relation_count}`)
+  if (event.community_count !== undefined) parts.push(`社区 ${event.community_count}`)
+  return parts.join(' · ')
+}
+
+function openTask(task: GraphBuildView) {
+  selectedTaskId.value = task.id
+  taskDetailVisible.value = true
+}
+
+function onTaskRowClick({ row }: { row: GraphBuildView }) {
+  openTask(row)
+}
+
+async function loadStatus(reloadData = false, background = false) {
   const current = ++statusRequest
   const { tenantId, kbId } = props
-  statusLoading.value = true
+  if (!background) statusLoading.value = true
   error.value = ''
   try {
     const next = await fetchGraphStatus(tenantId, kbId)
@@ -156,7 +228,7 @@ async function loadStatus(reloadData = false) {
   } catch {
     if (current === statusRequest) error.value = '读取图谱失败，请重试。'
   } finally {
-    if (current === statusRequest) statusLoading.value = false
+    if (current === statusRequest && !background) statusLoading.value = false
   }
 }
 
@@ -262,6 +334,8 @@ watch(activeTab, (tab, previous) => {
     overviewError.value = ''
     return
   }
+  selectedTaskId.value = ''
+  taskDetailVisible.value = false
   overview.value = null
   overviewError.value = ''
   if (tab === 'entities') void loadOverview()
@@ -277,11 +351,13 @@ watch(() => [props.tenantId, props.kbId] as const, (_, __, cleanup) => {
   total.value = 0
   error.value = ''
   activeTab.value = 'entities'
+  selectedTaskId.value = ''
+  taskDetailVisible.value = false
   page.value = 1
   query.value = ''
   void loadStatus(true)
   const timer = setInterval(() => {
-    if ((building.value || catchingUp.value) && !statusLoading.value && !rebuilding.value) void loadStatus(false)
+    if ((building.value || catchingUp.value) && !statusLoading.value && !rebuilding.value) void loadStatus(false, true)
   }, 5000)
   cleanup(() => {
     statusRequest++
@@ -294,87 +370,57 @@ watch(() => [props.tenantId, props.kbId] as const, (_, __, cleanup) => {
 
 <template>
   <section class="graph-browser" aria-label="知识图谱">
-    <div class="graph-header">
-      <div class="graph-summary" role="status">
-        <template v-if="ready">
-          <span>{{ ready.entity_count }} 个实体 · {{ ready.relation_count }} 条关系 · {{ ready.community_count }} 个社区</span>
-        </template>
-        <span v-else-if="!status?.latest && !status?.artifact_error">尚无可用图谱</span>
-        <span v-if="currentBuild">
-          {{ stateLabel(currentBuild) }}
-          <template v-if="building || currentBuild.state === 'failed'"> · {{ stageLabel(currentBuild) }}</template>
-        </span>
-      </div>
-      <div class="graph-actions">
-        <t-button size="small" variant="outline" :loading="statusLoading" @click="loadStatus(true)">刷新</t-button>
-        <t-button v-if="canRebuild && status?.enabled" size="small" variant="outline" :loading="rebuilding"
-          :disabled="building || statusLoading" @click="rebuild">重新构建</t-button>
-      </div>
-    </div>
-
-    <t-alert v-if="status?.artifact_error" theme="warning" :message="status.artifact_error" />
-    <t-alert v-if="error || status?.latest?.error" theme="error" :message="error || status?.latest?.error || ''" />
-
-    <div class="graph-tabs" role="tablist" aria-label="图谱查看">
+    <nav class="graph-tabs" role="tablist" aria-label="图谱查看" aria-orientation="vertical">
       <button v-for="tab in tabs" :key="tab.key" type="button" role="tab" :aria-selected="activeTab === tab.key"
         :class="{ active: activeTab === tab.key }" @click="activeTab = tab.key">{{ tab.label }}</button>
-    </div>
+    </nav>
 
-    <section v-if="activeTab === 'build'" class="graph-build" aria-label="图谱构建状态">
-      <div class="graph-stat-cards">
-        <article><span>可用实体</span><strong>{{ ready?.entity_count || 0 }}</strong></article>
-        <article><span>可用关系</span><strong>{{ ready?.relation_count || 0 }}</strong></article>
-        <article><span>可用社区</span><strong>{{ ready?.community_count || 0 }}</strong></article>
-        <article><span>未进入图谱文档</span><strong>{{ status?.unindexed_documents || 0 }}</strong></article>
+    <section v-if="activeTab === 'build'" class="graph-status" aria-label="图谱状态与任务">
+      <header class="status-heading">
+        <div>
+          <h3>状态与任务</h3>
+          <p>{{ taskStatusHint }}</p>
+        </div>
+        <div class="status-actions">
+          <t-button size="small" variant="outline" :loading="statusLoading" @click="loadStatus(true)">刷新</t-button>
+          <t-button v-if="canRebuild && status?.enabled" size="small" variant="outline" :loading="rebuilding"
+            :disabled="building || statusLoading" @click="rebuild">重新构建</t-button>
+        </div>
+      </header>
+
+      <div class="status-cards">
+        <article v-for="card in statusCards" :key="card.key"
+          :class="{ 'status-card-warning': card.key === 'failed' && card.value > 0 }">
+          <span>{{ card.label }}</span>
+          <strong>{{ card.value }}</strong>
+        </article>
       </div>
 
-      <section v-if="currentBuild" class="build-current">
-        <div class="build-current-head">
-          <div>
-            <h3>当前构建</h3>
-            <p>{{ stateLabel(currentBuild) }} · {{ stageLabel(currentBuild) }}</p>
-          </div>
-          <t-tag :theme="currentBuild.state === 'failed' ? 'danger' : building ? 'primary' : 'success'" variant="light-outline">
-            {{ stateLabel(currentBuild) }}
-          </t-tag>
-        </div>
-        <t-progress v-if="progress.percent !== null" :percentage="progress.percent" :label="progressText" />
-        <dl class="build-meta">
-          <div><dt>构建模式</dt><dd>{{ currentBuild.mode === 'microsoft_graphrag' ? 'Microsoft GraphRAG' : 'Nexus GraphRAG' }}</dd></div>
-          <div><dt>抽取进度</dt><dd>{{ progressText || '按阶段执行' }}</dd></div>
-          <div v-if="progress.calls"><dt>模型调用</dt><dd>{{ progress.calls }}</dd></div>
-          <div><dt>尝试次数</dt><dd>{{ currentBuild.attempts }}</dd></div>
-          <div><dt>创建时间</dt><dd>{{ formatDate(currentBuild.created_at) }}</dd></div>
-          <div><dt>更新时间</dt><dd>{{ formatDate(currentBuild.updated_at) }}</dd></div>
-        </dl>
-        <p v-if="currentBuild.mode === 'microsoft_graphrag' && building" class="graph-note">
-          Microsoft GraphRAG 由原生管线执行，当前只能报告抽取分段总数和最终产物计数，内部模型调用不提供细粒度百分比。
-        </p>
-        <t-alert v-if="currentBuild.error" theme="error" :message="currentBuild.error" />
-      </section>
-      <t-empty v-else description="尚无构建记录" />
+      <t-alert v-if="status?.artifact_error" theme="warning" :message="status.artifact_error" />
+      <t-alert v-if="error || status?.latest?.error" theme="error" :message="error || status?.latest?.error || ''" />
+      <p v-if="currentBuild?.mode === 'microsoft_graphrag' && building" class="graph-note">
+        Microsoft GraphRAG 由原生管线执行，只展示实际报告的阶段和抽取分段数，不伪造内部模型百分比。
+      </p>
 
-      <section class="build-history">
-        <header><strong>最近构建</strong><span>{{ history.length }} 条</span></header>
-        <t-table row-key="id" :data="history" :columns="[
-          { colKey: 'state', title: '状态', width: 100 },
-          { colKey: 'stage', title: '阶段', width: 120 },
-          { colKey: 'entity_count', title: '实体', width: 80 },
-          { colKey: 'relation_count', title: '关系', width: 80 },
-          { colKey: 'community_count', title: '社区', width: 80 },
-          { colKey: 'attempts', title: '尝试', width: 70 },
-          { colKey: 'updated_at', title: '更新时间', width: 180 },
-          { colKey: 'error', title: '错误', ellipsis: true },
-        ]" size="small" :empty="'暂无构建历史'">
-          <template #state="{ row }"><t-tag size="small" :theme="row.state === 'failed' ? 'danger' : row.state === 'ready' ? 'success' : 'primary'">{{ stateLabel(row) }}</t-tag></template>
+      <section class="task-section">
+        <header><strong>最近任务</strong><span>{{ history.length }} 条</span></header>
+        <t-table row-key="id" :data="history" :columns="statusColumns" :loading="statusLoading" size="small"
+          hover :empty="'暂无构建任务'" @row-click="onTaskRowClick">
+          <template #state="{ row }">
+            <t-tag size="small" :theme="stateTheme(row)" variant="light-outline">{{ stateLabel(row) }}</t-tag>
+          </template>
           <template #stage="{ row }">{{ stageLabel(row) }}</template>
+          <template #created_at="{ row }">{{ formatDate(row.created_at) }}</template>
           <template #updated_at="{ row }">{{ formatDate(row.updated_at) }}</template>
-          <template #error="{ row }"><span :class="{ 'task-error': row.error }">{{ row.error || '-' }}</span></template>
+          <template #error="{ row }"><span :class="{ 'task-error': row.error }" :title="row.error || ''">{{ row.error || '-' }}</span></template>
+          <template #operation="{ row }">
+            <t-button size="small" variant="text" @click.stop="openTask(row)">详情</t-button>
+          </template>
         </t-table>
       </section>
     </section>
 
-    <template v-else>
+    <section v-else class="graph-data" :aria-label="`图谱${activeResourceLabel}`">
       <div class="graph-toolbar">
         <form class="graph-search" role="search" @submit.prevent="search">
           <t-input v-model="query" clearable :placeholder="`搜索${activeResourceLabel}`" @clear="search">
@@ -384,6 +430,8 @@ watch(() => [props.tenantId, props.kbId] as const, (_, __, cleanup) => {
         </form>
         <span class="graph-count">共 {{ total }} 项</span>
       </div>
+
+      <t-alert v-if="error" theme="error" :message="error" />
 
       <t-loading v-if="loading && !items.length" size="small" />
       <template v-if="!ready && !statusLoading">
@@ -410,7 +458,7 @@ watch(() => [props.tenantId, props.kbId] as const, (_, __, cleanup) => {
         <t-pagination v-if="total > pageSize" v-model="page" :page-size="pageSize" :total="total"
           :show-page-size="false" size="small" @change="onPageChange" />
       </template>
-    </template>
+    </section>
 
     <t-drawer v-model:visible="detailVisible" size="560px" :header="detailTitle" :footer="false">
       <template v-if="detail">
@@ -451,39 +499,106 @@ watch(() => [props.tenantId, props.kbId] as const, (_, __, cleanup) => {
         </template>
       </template>
     </t-drawer>
+
+    <t-drawer v-model:visible="taskDetailVisible" size="560px" header="任务详情" :footer="false">
+      <section v-if="selectedTask" class="task-detail" aria-label="构建任务详情">
+        <header class="task-detail-head">
+          <div>
+            <h3>{{ selectedTask.mode === 'microsoft_graphrag' ? 'Microsoft GraphRAG' : 'Nexus GraphRAG' }}</h3>
+            <p>{{ selectedTask.id }}</p>
+          </div>
+          <t-tag :theme="stateTheme(selectedTask)" variant="light-outline">{{ stateLabel(selectedTask) }}</t-tag>
+        </header>
+
+        <div class="task-detail-metrics">
+          <article><span>实体</span><strong>{{ selectedTask.entity_count }}</strong></article>
+          <article><span>关系</span><strong>{{ selectedTask.relation_count }}</strong></article>
+          <article><span>社区</span><strong>{{ selectedTask.community_count }}</strong></article>
+          <article><span>尝试</span><strong>{{ selectedTask.attempts }}</strong></article>
+        </div>
+
+        <dl class="build-meta">
+          <div><dt>状态</dt><dd>{{ stateLabel(selectedTask) }} · {{ stageLabel(selectedTask) }}</dd></div>
+          <div><dt>最近心跳</dt><dd>{{ formatDate(selectedTask.updated_at) }}</dd></div>
+          <div><dt>创建时间</dt><dd>{{ formatDate(selectedTask.created_at) }}</dd></div>
+          <div><dt>更新时间</dt><dd>{{ formatDate(selectedTask.updated_at) }}</dd></div>
+        </dl>
+
+        <t-alert v-if="selectedTask.error" theme="error" :message="selectedTask.error" />
+
+        <section class="task-events">
+          <header>
+            <strong>最近进展</strong>
+            <span>{{ selectedTaskEvents.length }} 条</span>
+          </header>
+          <ol v-if="selectedTaskEvents.length" class="task-timeline">
+            <li v-for="(event, index) in selectedTaskEvents" :key="`${event.at}-${index}`">
+              <div class="task-event-head">
+                <time>{{ formatDate(event.at) }}</time>
+                <t-tag size="small" variant="light-outline">{{ stageText(event.stage) }}</t-tag>
+              </div>
+              <p>{{ event.message || '阶段更新' }}</p>
+              <span v-if="eventProgress(event)">{{ eventProgress(event) }}</span>
+            </li>
+          </ol>
+          <t-empty v-else description="该任务暂无进展记录" />
+        </section>
+      </section>
+      <t-empty v-else description="任务记录已不可用" />
+    </t-drawer>
   </section>
 </template>
 
 <style scoped>
-.graph-browser { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.graph-header, .graph-actions, .graph-toolbar, .graph-summary { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }
-.graph-actions { margin-inline-start: auto; }
-.graph-summary { color: var(--td-text-color-secondary); font-size: var(--app-text-sm); }
+.graph-browser { align-items: start; display: grid; gap: 18px; grid-template-columns: 150px minmax(0, 1fr); min-width: 0; }
+.graph-tabs { background: var(--td-bg-color-secondarycontainer); border-radius: var(--app-radius-lg); display: flex; flex-direction: column; gap: 2px; padding: 4px; position: sticky; top: 12px; }
+.graph-tabs button { background: transparent; border: 0; border-radius: var(--app-radius-md); color: var(--td-text-color-secondary); cursor: pointer; font: inherit; font-size: var(--app-text-base); font-weight: 500; min-height: 44px; padding: 0 12px; position: relative; text-align: start; }
+.graph-tabs button:hover { background: var(--td-bg-color-container-hover); color: var(--td-text-color-primary); }
+.graph-tabs button.active { background: var(--td-bg-color-container); color: var(--td-brand-color); font-weight: 600; }
+.graph-tabs button.active::before { background: var(--td-brand-color); border-radius: 2px; content: ''; height: 18px; inset-inline-start: 0; position: absolute; top: 13px; width: 3px; }
+.graph-tabs button:focus-visible { outline: 2px solid var(--app-focus-border); outline-offset: 1px; }
+.graph-data, .graph-status { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.graph-toolbar { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }
 .graph-search { align-items: center; display: flex; gap: 8px; width: min(100%, 345px); }
 .graph-search :deep(.t-input__wrap) { min-width: 0; }
 .graph-count { color: var(--td-text-color-secondary); font-size: var(--app-text-sm); margin-inline-start: auto; }
 .graph-note { color: var(--td-warning-color); margin: 0; }
-.graph-tabs { align-self: flex-start; background: var(--td-bg-color-secondarycontainer); border-radius: var(--app-radius-lg); display: inline-flex; gap: 2px; padding: 3px; }
-.graph-tabs button { background: transparent; border: 0; border-radius: var(--app-radius-md); color: var(--td-text-color-secondary); cursor: pointer; font: inherit; font-size: var(--app-text-base); font-weight: 500; height: 28px; padding: 0 12px; }
-.graph-tabs button:hover { color: var(--td-text-color-primary); }
-.graph-tabs button.active { background: var(--td-bg-color-container); color: var(--td-brand-color); font-weight: 600; }
-.graph-tabs button:focus-visible { outline: 2px solid var(--app-focus-border); outline-offset: 1px; }
-.graph-build { display: flex; flex-direction: column; gap: 16px; }
-.graph-stat-cards { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.graph-stat-cards article { background: var(--td-bg-color-container-hover); border-radius: var(--td-radius-medium); display: flex; flex-direction: column; gap: 6px; padding: 12px; }
-.graph-stat-cards span, .build-meta dt { color: var(--td-text-color-secondary); font-size: var(--app-text-sm); }
-.graph-stat-cards strong { font-size: 24px; font-variant-numeric: tabular-nums; }
-.build-current, .build-history { border: 1px solid var(--td-component-stroke); border-radius: var(--td-radius-medium); padding: 14px; }
-.build-current-head, .build-history > header { align-items: flex-start; display: flex; gap: 12px; justify-content: space-between; }
-.build-current-head h3 { font-size: var(--app-text-lg); margin: 0; }
-.build-current-head p, .build-history > header span { color: var(--td-text-color-secondary); font-size: var(--app-text-sm); margin: 4px 0 0; }
+.status-heading { align-items: flex-start; display: flex; gap: 16px; justify-content: space-between; }
+.status-heading h3, .task-detail h3 { font-size: var(--app-text-lg); margin: 0; }
+.status-heading p { color: var(--td-text-color-secondary); margin: 4px 0 0; }
+.status-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.status-cards { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+.status-cards article, .task-detail-metrics article { background: var(--td-bg-color-container-hover); border-radius: var(--td-radius-medium); display: flex; flex-direction: column; gap: 6px; padding: 12px; }
+.status-cards article.status-card-warning { background: var(--td-error-color-1); }
+.status-cards span, .task-detail-metrics span, .build-meta dt { color: var(--td-text-color-secondary); font-size: var(--app-text-sm); }
+.status-cards strong, .task-detail-metrics strong { font-size: 24px; font-variant-numeric: tabular-nums; }
+.task-section, .task-events { border: 1px solid var(--td-component-stroke); border-radius: var(--td-radius-medium); padding: 14px; }
+.task-section { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.task-section > header, .task-events > header { align-items: center; display: flex; justify-content: space-between; }
+.task-section > header span, .task-events > header span { color: var(--td-text-color-secondary); font-size: var(--app-text-sm); }
 .build-meta, .detail-list { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 12px 0; }
 .build-meta div, .detail-list div { display: flex; flex-direction: column; gap: 2px; }
 .build-meta dd, .detail-list dd { margin: 0; overflow-wrap: anywhere; }
 .task-error { color: var(--td-error-color); }
+.task-detail { display: flex; flex-direction: column; gap: 12px; }
+.task-detail-head { align-items: flex-start; display: flex; gap: 12px; justify-content: space-between; }
+.task-detail-head p { color: var(--td-text-color-secondary); font-size: var(--app-text-sm); margin: 4px 0 0; overflow-wrap: anywhere; }
+.task-detail-metrics { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.task-events { display: flex; flex-direction: column; gap: 12px; }
+.task-timeline { list-style: none; margin: 0; padding: 0; }
+.task-timeline li { border-inline-start: 1px solid var(--td-component-stroke); padding: 0 0 16px 20px; position: relative; }
+.task-timeline li:last-child { border-inline-start-color: transparent; padding-bottom: 0; }
+.task-timeline li::before { background: var(--td-brand-color); border-radius: 50%; content: ''; height: 8px; inset-inline-start: -5px; position: absolute; top: 5px; width: 8px; }
+.task-event-head { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }
+.task-event-head time, .task-timeline li > span { color: var(--td-text-color-secondary); font-size: var(--app-text-sm); font-variant-numeric: tabular-nums; }
+.task-timeline li > p { margin: 6px 0 4px; overflow-wrap: anywhere; }
 .detail-description { color: var(--td-text-color-secondary); line-height: 1.7; white-space: pre-wrap; }
 .segment-content { background: var(--td-bg-color-secondarycontainer); border-radius: var(--td-radius-medium); font: inherit; line-height: 1.7; margin: 12px 0 0; max-height: 60vh; overflow: auto; padding: 12px; white-space: pre-wrap; }
 @media (max-width: 760px) {
-  .graph-stat-cards, .build-meta, .detail-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .graph-browser { gap: 10px; grid-template-columns: 112px minmax(0, 1fr); }
+  .graph-tabs button { padding-inline: 8px; }
+  .status-heading { flex-direction: column; }
+  .status-actions { justify-content: flex-start; }
+  .build-meta, .detail-list, .task-detail-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

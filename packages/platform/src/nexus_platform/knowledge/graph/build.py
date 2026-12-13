@@ -56,6 +56,7 @@ BACKOFF = (60, 300)
 EMBED_BATCH = 32
 INTERRUPTED = 'GraphRAG build interrupted; retrying'
 INTERRUPTED_TOO_OFTEN = 'GraphRAG build interrupted repeatedly'
+EVENT_LIMIT = 12
 
 
 def graph_collection(kb_id: str) -> str:
@@ -79,9 +80,10 @@ def schedule(db: Session, kb: KnowledgeBaseRecord, user_id: UUID, *, delay: time
     if pending is not None:
         pending.available_at, pending.updated_at = now + delay, now
         pending.mode, pending.store = config.mode, config.store
+        pending.progress = _with_event(pending.progress, pending.stage, '文档仍在处理，构建已顺延')
         return pending
     build = GraphBuildRecord(id=new_id(), tenant_id=kb.tenant_id, kb_id=kb.id, mode=config.mode, store=config.store,
-                             state='pending', stage='', progress={}, version_ids=[], attempts=0,
+                             state='pending', stage='', progress=_with_event({}, '', '构建已加入队列'), version_ids=[], attempts=0,
                              available_at=now + delay, created_by=kb.created_by, created_at=now, updated_at=now)
     db.add(build)
     return build
@@ -119,7 +121,10 @@ def claim(factory: sessionmaker[Session], limit: int = 1) -> list[UUID]:
                 # database extraction caches still apply, but count the interrupted attempt against the limit.
                 build.attempts += 1
                 build.stage, build.error = 'recovering', INTERRUPTED
-                build.progress = {**(build.progress or {}), 'recovered': True}
+                build.progress = {**_with_event(build.progress, 'recovering', '检测到上次执行中断，正在恢复',
+                                                recovered=True), 'recovered': True}
+            else:
+                build.progress = _with_event(build.progress, build.stage, '构建开始执行')
             build.state, build.available_at, build.updated_at = 'running', now + LEASE, now
         return [b.id for b in rows]
 
@@ -131,11 +136,55 @@ async def run_due(factory: sessionmaker[Session], limit: int = 1) -> int:
     return len(ids)
 
 
+def _event_message(stage: str, progress: dict[str, Any]) -> str:
+    done, total = progress.get('done'), progress.get('total')
+    if stage == 'extract' and isinstance(done, int) and isinstance(total, int) and total > 0:
+        return f'已处理 {done}/{total} 个分段'
+    if stage == 'extract' and isinstance(total, int) and total > 0:
+        return f'已提交 {total} 个分段，等待原生管线完成'
+    if stage == 'reports' and isinstance(done, int) and isinstance(total, int) and total > 0:
+        return f'已生成 {done}/{total} 个社区报告'
+    return {
+        '': '构建已加入队列',
+        'recovering': '正在恢复构建',
+        'merge': '正在合并实体与关系',
+        'communities': '正在发现社区',
+        'reports': '正在生成社区报告',
+        'write': '正在写入图谱',
+        'index': '正在建立图谱索引',
+        'done': '图谱构建完成',
+        'failed': '构建失败',
+        'cancelled': '构建已取消',
+    }.get(stage, '阶段更新')
+
+
+def _append_event(progress: Any, stage: str, message: str, **fields: Any) -> list[dict[str, Any]]:
+    """Append one bounded audit-friendly progress entry without exposing prompts or outputs."""
+    existing = progress.get('events') if isinstance(progress, dict) else None
+    events = [item for item in existing if isinstance(item, dict)][-EVENT_LIMIT + 1:] if isinstance(existing, list) else []
+    event: dict[str, Any] = {'at': utc_now().isoformat(), 'stage': stage, 'message': message}
+    for key in ('done', 'total', 'model_calls', 'truncated', 'recovered', 'entity_count', 'relation_count',
+                'community_count', 'heartbeat_at'):
+        value = fields.get(key)
+        if value is not None:
+            event[key] = value
+    return [*events, event]
+
+
+def _with_event(progress: Any, stage: str, message: str, **fields: Any) -> dict[str, Any]:
+    value = dict(progress) if isinstance(progress, dict) else {}
+    value['events'] = _append_event(value, stage, message, **fields)
+    return value
+
+
 def _progress(factory, build_id: UUID, stage: str, **progress) -> None:
+    fields = dict(progress)
+    message = fields.pop('message', None) or _event_message(stage, fields)
     with factory() as db, db.begin():
         build = db.get(GraphBuildRecord, build_id)
         if build is not None:
-            build.stage, build.progress = stage, {**(build.progress or {}), **progress}
+            value = {**(build.progress or {}), **fields}
+            build.stage, build.progress = stage, _with_event(value, stage, message, **fields)
             build.available_at, build.updated_at = utc_now() + LEASE, utc_now()
 
 
@@ -153,6 +202,7 @@ async def run_build(factory: sessionmaker[Session], build_id: UUID) -> str:
             build = db.get(GraphBuildRecord, build_id)
             if build is not None and build.state in ('running', 'cancelled'):
                 build.state, build.stage, build.updated_at = 'cancelled', 'cancelled', utc_now()
+                build.progress = _with_event(build.progress, 'cancelled', '构建已取消')
         await _cleanup_terminal(factory, build_id)
         return 'cancelled'
     except _Deferred:
@@ -160,6 +210,7 @@ async def run_build(factory: sessionmaker[Session], build_id: UUID) -> str:
             build = db.get(GraphBuildRecord, build_id)
             if build is not None and build.state == 'running':
                 build.state, build.available_at, build.updated_at = 'pending', utc_now() + DEBOUNCE, utc_now()
+                build.progress = _with_event(build.progress, build.stage, '文档仍在索引，构建稍后重试')
         return 'pending'
     except asyncio.CancelledError:
         # A graceful worker shutdown must not leave the build waiting for the full lease. Native build() removes
@@ -169,6 +220,7 @@ async def run_build(factory: sessionmaker[Session], build_id: UUID) -> str:
             if build is not None and build.state == 'running':
                 build.state, build.stage, build.error = 'pending', 'recovering', INTERRUPTED
                 build.available_at, build.updated_at = utc_now(), utc_now()
+                build.progress = _with_event(build.progress, 'recovering', 'worker 停止，构建等待恢复')
         raise
     except Exception as exc:
         message = f'{type(exc).__name__}: {exc}'[:1000]
@@ -185,11 +237,13 @@ async def run_build(factory: sessionmaker[Session], build_id: UUID) -> str:
                 build.error, build.updated_at = message, utc_now()
                 if build.attempts >= MAX_ATTEMPTS or isinstance(exc, PERMANENT):
                     build.state, build.stage = 'failed', 'failed'
+                    build.progress = _with_event(build.progress, 'failed', f'构建失败：{message}'[:500])
                     state, terminal = 'failed', True
                 else:
                     build.state = 'pending'
                     build.available_at = utc_now() + timedelta(
                         seconds=BACKOFF[min(build.attempts - 1, len(BACKOFF) - 1)])
+                    build.progress = _with_event(build.progress, build.stage, '构建失败，等待自动重试')
                     state = 'pending'
         if terminal:
             await _cleanup_terminal(factory, build_id)
@@ -220,6 +274,7 @@ def _exhausted(factory, build_id: UUID) -> bool:
         if build is None or build.state != 'running' or build.attempts < MAX_ATTEMPTS:
             return False
         build.state, build.stage, build.error = 'failed', 'failed', INTERRUPTED_TOO_OFTEN
+        build.progress = _with_event(build.progress, 'failed', '连续中断次数达到上限，停止重试')
         build.updated_at = utc_now()
         return True
 
@@ -342,6 +397,8 @@ async def _build(factory, build_id: UUID) -> None:
         current.state, current.stage, current.error, current.version_ids = 'ready', 'done', None, versions
         current.entity_count, current.relation_count = len(written.entities), len(written.relations)
         current.community_count, current.updated_at = len(written.communities), utc_now()
+        current.progress = _with_event(current.progress, 'done', '图谱构建完成', entity_count=current.entity_count,
+                                       relation_count=current.relation_count, community_count=current.community_count)
     for old_id in superseded:
         await _drop(factory, kb_id, old_id, config.store, tenant_id)
 
@@ -381,9 +438,11 @@ async def _build_microsoft(factory, build, kb, config, chunks) -> None:
             old.state, old.updated_at = 'superseded', utc_now()
         current.state, current.stage, current.error, current.updated_at = 'ready', 'done', None, utc_now()
         current.version_ids = sorted({version for _, version, text in chunks if text.strip()})
-        current.progress = {'dimension': counts['dimension'], 'embedding_model_id': str(model_id)}
         current.entity_count, current.relation_count = counts['entities'], counts['relationships']
         current.community_count = counts['communities']
+        current.progress = _with_event(current.progress, 'done', 'GraphRAG 构建完成', entity_count=current.entity_count,
+                                       relation_count=current.relation_count, community_count=current.community_count)
+        current.progress.update({'dimension': counts['dimension'], 'embedding_model_id': str(model_id)})
         obsolete = [old.id for old in ready if old.mode == microsoft.MODE]
     for old_id in obsolete:
         await _remove_microsoft(microsoft.directory(kb.tenant_id, kb.id, old_id))

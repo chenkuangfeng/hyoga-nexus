@@ -100,7 +100,8 @@ Wiki 任务在文档版本完成解析并成为 `current_version_id` 后投递�
 GraphRAG 是整库快照构建，文档索引队列清空后才调度，默认 5 分钟防抖且每库最多一个 pending 构建。图谱状态返回
 `ready`、`latest` 与最近 `history`；构建中按 `extract → merge → communities → reports → write → index → done`
 更新阶段，成功前继续使用上一份 ready 快照。Microsoft 原生管线只能稳定提供抽取分段总数和最终产物计数，界面不得伪造
-内部百分比。
+内部百分比。构建记录的 `progress.events` 有界保留最近 12 条阶段事件，每条包含时间、阶段、可读说明和实际可用的计数；
+调度、恢复、顺延、失败、取消和完成也会追加事件。心跳只更新租约与 `updated_at`，不写事件，避免淹没阶段信息。
 
 `GET /knowledge/bases/{id}/graph/browse` 分页读取 ready 快照的实体、关系、来源分段和社区。builtin 模式从关系表
 读取并按来源版本过滤；Microsoft 模式读取原生 `entities`、`relationships`、`text_units`、`communities` 与

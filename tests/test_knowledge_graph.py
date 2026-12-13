@@ -86,6 +86,8 @@ def test_build_extracts_merges_and_caches(graph_env):
         ready = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.state == 'ready'))
         assert (ready.entity_count, ready.relation_count) == (4, 3)  # 甲公司 merged across both documents
         assert ready.progress['model_calls'] == 2
+        assert ready.progress['events'][-1]['stage'] == 'done'
+        assert any(event.get('stage') == 'extract' and event.get('total') == 2 for event in ready.progress['events'])
         names = sorted(e.name for e in db.scalars(select(GraphEntityRecord)))
         assert names == ['丙团队', '乙产品', '张三', '甲公司']
     calls_before = len(model.calls)
@@ -232,6 +234,24 @@ def test_manual_rebuild_advances_the_pending_build_without_scheduling_another(gr
     with factory() as db:
         builds = db.scalars(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id)).all()
         assert len(builds) == 1 and builds[0].state == 'ready'
+
+
+def test_graph_progress_events_are_bounded(graph_env):
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    upload(factory, tenant_id, owner, kb_id, '公司.md', TEXTS['公司.md'].encode())
+    drain(factory)
+    with factory() as db:
+        build_id = db.scalar(select(GraphBuildRecord.id).where(GraphBuildRecord.kb_id == kb_id))
+
+    for index in range(20):
+        build._progress(factory, build_id, 'extract', done=index + 1, total=20)
+
+    with factory() as db:
+        events = db.get(GraphBuildRecord, build_id).progress['events']
+        assert len(events) == build.EVENT_LIMIT
+        assert events[0]['done'] == 9 and events[-1]['done'] == 20
+        assert events[-1]['message'] == '已处理 20/20 个分段'
 
 
 def test_graph_status_reports_documents_not_covered_by_the_visible_snapshot(graph_env):
@@ -417,6 +437,7 @@ def test_graph_api_status_rebuild_and_browse(graph_env):
             assert status['enabled'] and status['ready']['entity_count'] == 4
             assert status['config']['mode'] == 'graphrag_light'
             assert status['history'][0]['id'] == status['ready']['id']
+            assert status['history'][0]['progress']['events'][-1]['stage'] == 'done'
             listing = client.get(f'{path}/graph-stores').json()
             assert [item['id'] for item in listing['items']] == ['builtin']
             engines = {s['engine']: s for s in listing['engines']}

@@ -322,10 +322,10 @@ useEditorPresentation 在 core 提供管理端注入的 modal/route/drawer 偏�
 共享内容页的标题行按 WeKnora `KnowledgeBase.vue` 组合面包屑、分隔符和 `secondarycontainer` 分段页签，描述与 Wiki 来源提示依次置于标题下方；上传进度不再占用页头，而是使用右下角任务面板显示目的地、当前文件、总进度和批次计数。上传确认弹窗统一沿用 WeKnora `UploadConfirmDialog.vue` 的 `92vw / 1160px / 85vh / 750px` 外壳及左侧文件区、设置导航、右侧内容区和页脚，两端都可查看并调整本次解析覆盖；窄屏沿用参考实现的堆叠规则，关闭按钮保留品牌色焦点轮廓。企业作用域下知识库切换只列出企业库，面包屑和 FAQ 导航使用 `/knowledge/:kbId/content`，设置按钮交给企业管理目录处理。
 
 知识库内容页按索引策略提供双页签。仅启用 Wiki 时显示 `?tab=wiki` 和 `?tab=graph`，后者直接打开 Wiki 页面关系图；
-启用图谱或 GraphRAG 时显示 `?tab=entities` 和 `?tab=graph`，实体页保留实体、关系、分段、社区和构建状态五个子页签，
+启用图谱或 GraphRAG 时显示 `?tab=entities` 和 `?tab=graph`，实体页保留实体、关系、分段、社区和状态五个子页签，
 图谱页使用独立的 `KnowledgeGraphView.vue` 只展示关系画布。同时启用 Wiki 和图谱时显示 Wiki、实体和图谱三个入口，
 Wiki 内部仍以 `wiki_view=graph` 保留页面关系图。旧 `entity-graph` 地址映射到实体页，Wiki-only 的 `graph` 地址保持为
-页面关系图。图谱浏览页不再显示快照延迟和画布截断提醒，构建错误与产物缺失仍在实体页的构建状态中诊断。
+页面关系图。图谱浏览页不再显示快照延迟和画布截断提醒，构建错误与产物缺失仍在实体页的状态中诊断。
 
 Wiki 状态抽屉读取 `/wiki/stats` 与 `/wiki/tasks`，页面和面包屑的 loading 均以 `is_active` 为准；页面打开或收到
 Wiki 数据变更时做短时探测，发现 pending 后转为 5 秒轮询，空闲即停止。GraphRAG 状态页读取 `/graph` 的
@@ -333,7 +333,12 @@ Wiki 数据变更时做短时探测，发现 pending 后转为 5 秒轮询，空
 `core/src/utils/knowledgeNavigation.ts` 识别同一内容页的 `tab/slug/wiki_view/knowledge_id/editor` 变化并直接放行，
 避免页签切换触发整页鉴权或权限重载。
 
-GraphRAG 浏览只在实体子页签加载概览，关系、分段、社区和构建状态不读取概览；状态轮询仅在 `ready.id` 改变或用户
+`KnowledgeGraphBrowser.vue` 采用左侧 150px 竖向页签和右侧内容区，页签上方不再渲染摘要、刷新、重建或构建错误。
+状态页按 Wiki 状态抽屉的标题、指标卡、最近任务和详情层级组织，刷新与重新构建仅在状态页出现。最近任务表支持行点击
+和“详情”按钮打开任务抽屉；抽屉从当前 `history` 按任务 ID 派生，轮询更新时自动刷新元数据和进展时间线。旧任务缺少
+`progress.events` 时显示空状态。
+
+GraphRAG 浏览只在实体子页签加载概览，关系、分段、社区和状态不读取概览；状态轮询仅在 `ready.id` 改变或用户
 手动刷新时重载当前列表。实体页与独立图谱页分别为概览保留加载、失败和请求代次状态，迟到的旧响应不得覆盖新查询；
 失败提示可重试，不转换为空图谱。重建期间画布继续使用上一份 `ready` 快照，待新快照就绪后再切换。
 
