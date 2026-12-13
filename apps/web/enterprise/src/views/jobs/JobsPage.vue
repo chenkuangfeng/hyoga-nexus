@@ -7,6 +7,7 @@ import { useAuthStore } from '@nexus-web/core/stores/auth'
 import { cancelEnterpriseJob, getEnterpriseJob, listEnterpriseJobs,
   type EnterpriseBackgroundJob, type EnterpriseBackgroundJobDetail } from '@nexus-web/core/api/enterprise-jobs'
 import { useEnterpriseContext } from '../../stores/context'
+import { BACKGROUND_JOB_KINDS, jobKindKey } from './jobKinds'
 
 const { t } = useI18n()
 const auth = useAuthStore(), context = useEnterpriseContext()
@@ -19,7 +20,15 @@ const selected = ref<EnterpriseBackgroundJobDetail | null>(null), detailLoading 
 let epoch = 0, confirmation: ReturnType<typeof DialogPlugin.confirm> | undefined
 
 const states = computed(() => ['pending', 'running', 'succeeded', 'failed', 'cancelled'].map(value => ({ value, label: t(`adminJobs.states.${value}`) })))
+const kindOptions = computed(() => BACKGROUND_JOB_KINDS.map(item => ({
+  value: item.kind,
+  label: t(`adminJobs.kindLabels.${item.key}`),
+  description: t(`adminJobs.kindDescriptions.${item.key}`),
+})))
 const lanes = ['knowledge', 'wiki', 'graph', 'memory', 'maintenance', 'delivery', 'automation']
+
+function jobKindLabel(kind: string) { return t(`adminJobs.kindLabels.${jobKindKey(kind)}`) }
+function jobKindDescription(kind: string) { return t(`adminJobs.kindDescriptions.${jobKindKey(kind)}`, { kind }) }
 
 function message(reason: unknown) {
   return reason && typeof reason === 'object' && 'message' in reason && typeof reason.message === 'string'
@@ -73,7 +82,7 @@ function confirmCancel(row: EnterpriseBackgroundJob) {
   const request = epoch, scope = tenant.value, user = String(auth.user?.id || ''), revision = context.revision
   let dialog: ReturnType<typeof DialogPlugin.confirm>
   dialog = DialogPlugin.confirm({
-    header: t('adminJobs.cancelTitle'), body: t('adminJobs.cancelConfirm', { kind: row.kind }), theme: 'warning',
+    header: t('adminJobs.cancelTitle'), body: t('adminJobs.cancelConfirm', { kind: jobKindLabel(row.kind) }), theme: 'warning',
     onConfirm: async () => {
       if (confirmation !== dialog) return
       dialog.hide(); confirmation = undefined
@@ -114,7 +123,12 @@ onBeforeUnmount(invalidate)
     <template v-else>
       <div class="job-filters">
         <t-select v-model="state" :placeholder="t('adminJobs.state')" clearable :options="states" @change="applyFilters" />
-        <t-input v-model="kind" :placeholder="t('adminJobs.kindPlaceholder')" clearable @enter="applyFilters" />
+        <t-select v-model="kind" class="kind-filter" :placeholder="t('adminJobs.kindPlaceholder')" clearable filterable
+          :options="kindOptions" @change="applyFilters">
+          <template #option="{ option }">
+            <div class="kind-option"><span>{{ option.label }}</span><small>{{ option.description }}</small></div>
+          </template>
+        </t-select>
         <t-select v-model="lane" :placeholder="t('adminJobs.lane')" clearable :options="lanes.map(value => ({ value, label: value }))" @change="applyFilters" />
         <t-button theme="primary" :loading="loading" @click="applyFilters">{{ t('adminJobs.filter') }}</t-button>
       </div>
@@ -129,7 +143,8 @@ onBeforeUnmount(invalidate)
             </tr></thead>
             <tbody>
               <tr v-for="row in rows" :key="row.id">
-                <td><strong>{{ row.kind }}</strong><small>{{ row.id }}</small></td>
+                <td class="kind-cell"><strong>{{ jobKindLabel(row.kind) }}</strong><small>{{ jobKindDescription(row.kind) }}</small>
+                  <small class="job-id"><code>{{ row.id }}</code></small></td>
                 <td>{{ row.lane }}</td>
                 <td><t-tag :theme="stateTheme(row.state)" variant="light">{{ t(`adminJobs.states.${row.state}`, row.state) }}</t-tag>
                   <small v-if="row.cancellation_requested_at">{{ t('adminJobs.cancelling') }}</small></td>
@@ -154,7 +169,8 @@ onBeforeUnmount(invalidate)
     <t-dialog :visible="!!selected" :header="t('adminJobs.detailTitle')" :footer="false" width="760px" @close="selected = null">
       <div v-if="selected" class="job-detail">
         <dl>
-          <dt>{{ t('adminJobs.kind') }}</dt><dd>{{ selected.kind }}</dd>
+          <dt>{{ t('adminJobs.kind') }}</dt><dd><strong>{{ jobKindLabel(selected.kind) }}</strong><small><code>{{ selected.kind }}</code></small></dd>
+          <dt>{{ t('adminJobs.kindDescription') }}</dt><dd>{{ jobKindDescription(selected.kind) }}</dd>
           <dt>{{ t('adminJobs.id') }}</dt><dd><code>{{ selected.id }}</code></dd>
           <dt>{{ t('adminJobs.state') }}</dt><dd>{{ selected.state }}</dd>
           <dt>{{ t('adminJobs.runAt') }}</dt><dd>{{ time(selected.run_at) }}</dd>
@@ -174,11 +190,16 @@ onBeforeUnmount(invalidate)
 .jobs-page { width: 100%; min-width: 0; }
 .job-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 16px 0; }
 .job-filters :deep(.t-select__wrap), .job-filters :deep(.t-input__wrap) { width: 180px; }
+.job-filters .kind-filter { width: 280px; }
+.job-filters .kind-filter :deep(.t-select__wrap) { width: 100%; }
+.kind-option { display: flex; flex-direction: column; gap: 2px; padding: 3px 0; }
+.kind-option small { color: var(--td-text-color-secondary); font-size: 12px; line-height: 1.35; white-space: normal; }
 .job-table-shell { overflow-x: auto; max-width: 100%; }
 .job-table { width: 100%; min-width: 1040px; border-collapse: collapse; text-align: left; }
 .job-table th, .job-table td { padding: 11px 12px; border-bottom: 1px solid var(--td-component-stroke); vertical-align: top; }
 .job-table th { background: var(--td-bg-color-secondarycontainer); font-weight: 500; white-space: nowrap; }
 .job-table td small { display: block; margin-top: 4px; color: var(--td-text-color-secondary); overflow-wrap: anywhere; }
+.job-table .kind-cell { min-width: 240px; max-width: 320px; }
 .job-table code { overflow-wrap: anywhere; }
 .error-cell { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .actions { white-space: nowrap; }
