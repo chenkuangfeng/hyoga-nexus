@@ -461,6 +461,41 @@ def test_knowledge_completer_retries_model_rate_limit(monkeypatch):
     assert len(calls) == 2
 
 
+def test_knowledge_completer_uses_configured_model_timeout(monkeypatch, deployment_config):
+    from types import SimpleNamespace
+
+    from nexus_core.runtime import ModelChunk
+    from nexus_worker import knowledge_index
+
+    deployment_config("[knowledge]\ngraph_model_timeout_seconds = 120\n")
+    seen = {}
+
+    class Model:
+        async def stream(self, request):
+            yield ModelChunk('text', text='ok')
+            yield ModelChunk('done', finish_reason='stop')
+
+        async def close(self):
+            pass
+
+    class Lease:
+        def reveal_for_call(self):
+            return 'test-key'
+
+    call = SimpleNamespace(model_name='test-model', options={'protocol': 'openai_chat_completions'}, lease=Lease())
+    monkeypatch.setattr('nexus_platform.models.provider_settings.owner_model_call', lambda *args, **kwargs: call)
+
+    def create(**kwargs):
+        seen.update(kwargs)
+        return Model()
+
+    monkeypatch.setattr('nexus_runtimes.native.models.factory.create_model', create)
+
+    assert asyncio.run(knowledge_index.knowledge_completer(
+        None, uuid4(), uuid4(), uuid4(), 'knowledge.graphrag', 'system', 'user', 64)) == 'ok'
+    assert seen['timeout'] == 120
+
+
 def test_knowledge_completer_logs_empty_response_diagnostics(monkeypatch, caplog):
     from types import SimpleNamespace
 
@@ -537,10 +572,12 @@ def test_knowledge_completer_marks_shared_profile_cooldown(monkeypatch):
     assert process_cooldowns().remaining(profile_route_key(profile_id)) > 0
 
 
-def test_knowledge_embedder_retries_only_background_purposes(monkeypatch):
+def test_knowledge_embedder_retries_only_background_purposes(monkeypatch, deployment_config):
     from types import SimpleNamespace
 
     from nexus_worker import knowledge_index
+
+    deployment_config("[knowledge]\ngraph_model_timeout_seconds = 120\n")
 
     class RawEmbedder:
         async def embed(self, texts):
@@ -555,12 +592,20 @@ def test_knowledge_embedder_retries_only_background_purposes(monkeypatch):
 
     raw = RawEmbedder()
     call = SimpleNamespace(model_name='embedding-model', options={'protocol': 'openai_chat_completions'}, lease=Lease())
-    monkeypatch.setattr('nexus_runtimes.native.models.embeddings.create_embedder', lambda **kwargs: raw)
+    seen = []
+
+    def create(**kwargs):
+        seen.append(kwargs)
+        return raw
+
+    monkeypatch.setattr('nexus_runtimes.native.models.embeddings.create_embedder', create)
 
     assert knowledge_index._build_embedder((call, uuid4(), 'knowledge.query')) is raw
     wrapped = knowledge_index._build_embedder((call, uuid4(), 'knowledge.graphrag'))
     assert wrapped is not raw
     assert hasattr(wrapped, 'embed') and hasattr(wrapped, 'close')
+    assert 'timeout' not in seen[0]
+    assert seen[1]['timeout'] == 120
 
 
 def test_graph_api_status_rebuild_and_browse(graph_env):

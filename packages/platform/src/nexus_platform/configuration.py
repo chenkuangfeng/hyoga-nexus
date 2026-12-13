@@ -296,12 +296,16 @@ class KnowledgeSettings:
     ``data_dir`` holds the builtin stores: original files under ``files/`` (local storage backend) and the
     builtin SQLite vector store ``vectors.db``. ``max_upload_mb`` caps one upload. ``index_concurrency`` is
     the number of index jobs a worker runs at a time (1 by default: parsing and embedding use memory).
+    ``graph_build_timeout_seconds`` bounds one Microsoft GraphRAG build (0 disables the overall limit);
+    ``graph_model_timeout_seconds`` bounds one GraphRAG chat or embedding request.
     """
 
     data_dir: Path = Path('data/knowledge')
     max_upload_mb: int = 50
     index_concurrency: int = 1
     graph_concurrent_requests: int = 1
+    graph_build_timeout_seconds: int = 7200
+    graph_model_timeout_seconds: int = 300
 
     @property
     def files_dir(self) -> Path:
@@ -327,4 +331,6 @@ def knowledge_settings(path: Path | None = None) -> KnowledgeSettings:
 
     return KnowledgeSettings(Path(data_dir), integer("max_upload_mb", 50, 1, 1024),
                              integer("index_concurrency", 1, 1, 8),
-                             integer("graph_concurrent_requests", 1, 1, 32))
+                             integer("graph_concurrent_requests", 1, 1, 32),
+                             integer("graph_build_timeout_seconds", 7200, 0, 86400),
+                             integer("graph_model_timeout_seconds", 300, 1, 3600))

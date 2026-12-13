@@ -12,7 +12,7 @@ worker 启动时通过 platform 配置模块自动读取 `configs/nexus.toml`，
 - 同步数据库调用经 `nexus_platform.runs.dbexec.run_db`（专用线程池，未配置时为单线程）；`DurableRuntimeStore` 的纯数据库方法用 `@offloaded` 整体搬入线程池，`emit` 的临时事件不走线程。尚未搬离循环的有：模型客户端创建时的凭据解析（需要循环）与知识库工具里混合 `await` 的数据库读取，二者很短，循环滞后看门狗会报告它们造成的卡顿。
 - Run 仍走 `outbox_records`；其余后台工作统一写入 `background_jobs`，由 `nexus_worker/background.py` 按 lane 领取。Run 与后台作业并发运行，不再以“当前没有 Run”为前提，因此持续对话不会饿死知识库、记忆或投递。
 - `--role run|background|all` 选择 Run、统一后台调度器或两者。后台调度器按 `knowledge`、`wiki`、`graph`、`memory`、`maintenance`、`delivery`、`automation` 分别计数，每个 lane 独立受 `[background]` 并发上限约束；执行期间续租，进程退出或崩溃后由过期租约恢复。生产者周期扫描领域表补齐历史/漏投记录，触发点同时直接入队。
-- 知识库文档版本完成向量写入后直接入队增强与 Wiki 合成；同一知识库没有待处理版本时，才由统一调度器触发一次 GraphRAG 构建。Wiki/FAQ 页面写入与 FAQ 变更进入各自索引作业。
+- 知识库文档版本完成向量写入后直接入队增强与 Wiki 合成；同一知识库没有待处理版本时，才由统一调度器触发一次 GraphRAG 构建。Wiki/FAQ 页面写入与 FAQ 变更进入各自索引作业。GraphRAG 整体构建受 `[knowledge].graph_build_timeout_seconds` 限制（缺省 7200 秒，0 关闭），单次对话与 Embedding 请求受 `graph_model_timeout_seconds` 限制（缺省 300 秒）；整体超时会在构建状态中记录明确原因并按任务退避重试。
 - 待执行作业可立即取消；运行中作业写取消请求并在安全点停止。知识库、GraphRAG、技能安装、记忆抽取与 Wiki/FAQ 索引会同步领域状态，避免生产者把已取消工作再次入队。取消不强制中断已经发出的模型或外部 HTTP 调用。
 - 租户 owner/admin 通过 `/api/v1/tenants/{tenant_id}/admin/jobs` 查看历史与运行中作业并停止作业；管理端系统分组提供 `/jobs` 页面。
 - Run 的监视循环（`native.py` 的 `monitor`）每 0.2 秒检查停止信号，并异步等待通道的取消信号（`wait_for_signal_async`，不占线程）；数据库租约续期与取消检查每 `lease_check_seconds` 一次，收到信号则立即检查。

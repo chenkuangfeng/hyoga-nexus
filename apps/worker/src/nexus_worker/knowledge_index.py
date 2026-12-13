@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from nexus_core.native import NativePolicy
 from nexus_core.runtime import ModelChunk, RuntimeFault
+from nexus_platform.configuration import knowledge_settings
 from .model_routing import process_cooldowns, profile_route_key, route_limit
 
 logger = logging.getLogger(__name__)
@@ -43,8 +44,11 @@ def _build_embedder(prepared):
     from nexus_runtimes.native.models.embedding_retry import RetryEmbedder
     from nexus_runtimes.native.models.embeddings import create_embedder
     call, model_profile_id, purpose = prepared
+    kwargs = {}
+    if purpose == 'knowledge.graphrag':
+        kwargs['timeout'] = knowledge_settings().graph_model_timeout_seconds
     embedder = create_embedder(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
-                               share_connections=True)
+                               share_connections=True, **kwargs)
     # Interactive search must degrade quickly; only background indexing/build calls use the long retry budgets.
     if purpose not in ('knowledge.embedding', 'knowledge.graphrag'):
         return embedder
@@ -84,9 +88,10 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_pro
         raise NotFound('Model unavailable')
     from nexus_runtimes.native.models.routing import RoutedModel
     policy = _background_policy()
+    timeout = knowledge_settings().graph_model_timeout_seconds
     routed = RoutedModel(
         [lambda: create_model(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
-                              share_connections=True)],
+                              timeout=timeout, share_connections=True)],
         spring_back_seconds=policy.routing_spring_seconds,
         max_retry_delay_seconds=max(policy.max_retry_delay_seconds, policy.rate_limit_max_retry_delay_seconds),
         keys=(profile_route_key(model_profile_id),),

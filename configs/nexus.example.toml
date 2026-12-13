@@ -132,6 +132,11 @@ index_concurrency = 1
 # 单个 Microsoft GraphRAG 构建内部同时向模型发起的请求数（1-32）。知识库中的
 # graph.concurrent_requests 非零时覆盖此值。修改后需重启 worker；已有构建需重新构建才会使用新值。
 graph_concurrent_requests = 1
+# Microsoft GraphRAG 单个构建的整体超时，单位秒（0-86400）；0 表示不设整体超时。
+# 大型语料或单并发抽取可提高到数小时；超时后构建会记录明确原因并按任务退避重试。
+graph_build_timeout_seconds = 7200
+# GraphRAG 单次对话或 Embedding 请求的超时，单位秒（1-3600）。长实体抽取和社区报告不要设得过小。
+graph_model_timeout_seconds = 300
 
 [background]
 # Run 之外的统一后台作业。每个 lane 有自己的并发，因此较慢的知识索引

@@ -34,6 +34,7 @@ from nexus_knowledge.graph import community as community_rules
 from nexus_knowledge.graph import extract, merge
 from nexus_knowledge.index import IndexRow
 from nexus_knowledge.text import tokenize
+from nexus_platform.configuration import knowledge_settings
 from nexus_platform.errors import NotFound, PlatformError
 from nexus_platform.knowledge import embedding, stores
 from nexus_platform.persistence.models import (GraphBuildRecord, GraphStoreRecord, GraphExtractionCacheRecord, KnowledgeBaseRecord,
@@ -271,6 +272,26 @@ async def run_build(factory: sessionmaker[Session], build_id: UUID) -> str:
 PERMANENT = (ValueError, PlatformError, LookupError, NotImplementedError)
 
 
+class GraphBuildTimeout(RuntimeError):
+    """The whole Microsoft GraphRAG build exceeded its configured overall timeout."""
+
+
+async def _run_with_build_timeout(seconds: int, awaitable):
+    """Bound one native GraphRAG build; ``0`` leaves it unbounded but still cancellable."""
+    if not seconds:
+        return await awaitable
+    deadline = asyncio.timeout(seconds)
+    try:
+        async with deadline:
+            return await awaitable
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+        raise GraphBuildTimeout(
+            f'GraphRAG 构建超过 {seconds} 秒；请提高 [knowledge].graph_build_timeout_seconds，或设为 0 关闭整体超时'
+        ) from None
+
+
 class _Cancelled(Exception):
     pass
 
@@ -427,10 +448,12 @@ async def _build_microsoft(factory, build, kb, config, chunks) -> None:
                                   'knowledge.graphrag', system, prompt, 8192)
 
     try:
-        async with asyncio.timeout(25 * 60):
-            counts = await microsoft.build(microsoft.directory(kb.tenant_id, kb.id, build.id),
-                                           chunks, complete, client.embed, config.schema.entity_types,
-                                           config.cache_type, config.language, config.concurrent_requests)
+        counts = await _run_with_build_timeout(
+            knowledge_settings().graph_build_timeout_seconds,
+            microsoft.build(microsoft.directory(kb.tenant_id, kb.id, build.id),
+                            chunks, complete, client.embed, config.schema.entity_types,
+                            config.cache_type, config.language, config.concurrent_requests),
+        )
     finally:
         await client.close()
 
