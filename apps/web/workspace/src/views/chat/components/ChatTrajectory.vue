@@ -7,6 +7,7 @@ import ChatMemoryStep from './ChatMemoryStep.vue'
 import { useChatMemoryRow } from '@/composables/useChatMemoryRow'
 import { usedMemoriesFromEvents } from '@/utils/nexusAgentEvents'
 import { formatMessageTimestamp } from '@/utils/messageTimestamp'
+import { formatRunDuration } from '@/utils/nexusRunReplies'
 import { requestTokens, toolResultDeliveries, toolCallPresentation } from '../trajectoryRelations'
 import { requestSegments, groupRequestSegments, presentedToolCalls, toolDefinitions, readableValue } from '../trajectoryPresentation'
 import { compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from '../trajectoryCompaction'
@@ -46,7 +47,7 @@ const props = defineProps<{
   error: boolean
 }>()
 const emit = defineEmits<{ retry: [] }>()
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
 const selectedId = ref('')
 const collapsedGroups = ref(new Set<string>())
 const inspectorTab = ref<'request' | 'response' | 'definitions'>('request')
@@ -404,7 +405,7 @@ function duration(record: RunTrajectoryRecord): string {
                     :aria-expanded="!collapsedGroups.has(group.runId)" @click="toggleGroup(group.runId)">
                     <span class="trajectory__chevron" :class="{ 'trajectory__chevron--collapsed': collapsedGroups.has(group.runId) }" aria-hidden="true"></span>
                     Run {{ group.number }}<template v-if="group.turnCount"> · {{ t('nexusChat.trajectory.turnCount', { count: group.turnCount }) }}</template>
-                    <span v-if="group.elapsedMs !== undefined"> · {{ t('localBrowser.elapsedSeconds', { seconds: Math.round(group.elapsedMs / 1000) }) }}</span>
+                    <span v-if="group.elapsedMs !== undefined"> · {{ formatRunDuration(group.elapsedMs, locale) }}</span>
                   </button>
                 </td>
                 <td class="trajectory__time" :title="group.latestAt">{{ formatMessageTimestamp(group.latestAt) || '—' }}</td>
