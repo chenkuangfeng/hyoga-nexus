@@ -21,6 +21,7 @@ from nexus_api.schemas.platform import AgentView
 from nexus_core.platform import Principal
 from nexus_platform.agents import service as agents
 from nexus_platform.identity.service import require_membership, require_tenant, resolve_user
+from nexus_platform.persistence.database import read_transaction
 from nexus_platform.persistence.models import PlatformResourceRecord
 from nexus_platform.tenants.service import ADMIN_ROLES
 
@@ -49,7 +50,7 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
     from nexus_platform.system import disabled_builtins
     from nexus_platform.runs.tool_gates import deployment_gate_facts, sandbox_profiles, unavailable_groups
     from nexus_platform.runs.settings import view as native_preferences
-    with db.begin():
+    with read_transaction(db):
         user = resolve_user(db, principal)
         require_tenant(db, tenant_id)
         membership = require_membership(db, tenant_id, user.id)

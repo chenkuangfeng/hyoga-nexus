@@ -13,7 +13,7 @@ from nexus_platform.auth.sessions import resolve_session
 from nexus_platform.configuration import AuthFileSettings, DatabaseConfigurationError, DEFAULT_DEV_USER_ID, auth_settings
 from nexus_platform.auth.accounts import PASSWORD_PROVIDER
 from nexus_platform.errors import Forbidden, ServiceUnavailable, Unauthenticated
-from nexus_platform.persistence.database import create_database_engine, session_factory
+from nexus_platform.persistence.database import create_database_engine, read_transaction, session_factory
 from nexus_platform.persistence.models import UserIdentityRecord, UserRecord
 
 
@@ -85,7 +85,7 @@ def development_identity(db: Session, settings: AuthFileSettings) -> UserIdentit
     username = (settings.dev_user_id or DEFAULT_DEV_USER_ID).strip()
     # Run the lookup in its own transaction: later handlers call session.begin() on this request's session,
     # which would fail if a transaction were already open from the implicit autobegin.
-    with db.begin():
+    with read_transaction(db):
         identity = db.scalar(select(UserIdentityRecord).where(
             UserIdentityRecord.provider == PASSWORD_PROVIDER,
             UserIdentityRecord.scope == "",
@@ -142,7 +142,7 @@ def bearer_token(request: Request) -> str | None:
 
 def _enforce_password_change(request: Request, db: Session, user_id: UUID) -> None:
     """A user with a temporary password may only change it, read `/auth/me` and sign out."""
-    with db.begin():
+    with read_transaction(db):
         user = db.get(UserRecord, user_id)
         pending = user is not None and user.must_change_password
     if pending and request.url.path not in PASSWORD_CHANGE_PATHS:

@@ -60,6 +60,12 @@ RunLeaseService 的旧 P1 process 路径按原顺序锁 Delivery、校验 lease 
 
 `configuration.py` 使用标准库 tomllib 集中解析 `configs/nexus.toml`，`resolve_database_url()` 按显式 URL、文件、环境变量顺序选取并验证连接串。`DatabaseConfigurationError` 继承 RuntimeError，错误不携带秘密。数据库工厂与 API/worker/Alembic 共用；读取规则和使用方式见 [configs](../../../configs/README.md)。不加载 dotenv，不在模块导入时读取配置。
 
+SQLite 文件库启用 WAL，并由 `persistence/database.py` 按语句和事务边界控制写锁：隐式 Session 读取保持 DB-API autocommit，
+不开启数据库事务；首次写语句以及显式 `Session.begin()` 先执行 `BEGIN IMMEDIATE`，因此写者仍按 `busy_timeout` 排队。
+只读 API 或依赖需要先读后写时使用 `read_transaction(session)` 结束隐式读事务，不使用 `Session.begin()`；写入必须继续走显式
+写事务。该策略避免知识库、Wiki 和 GraphRAG 状态轮询与 worker 领取/心跳争抢 SQLite 的全库写锁，不改变 PostgreSQL 的原生
+事务与行锁语义。
+
 ## 租户与身份
 
 平台的组织单位统一称为 Tenant（表 `tenants`，成员关系 `tenant_memberships`，API 路径 `/api/v1/tenants/...`）。迁移 `f3a7c1e2b9d4` 完成从 Workspace 的重命名：表、`*_workspace_id` 列及索引/唯一约束名均改为 tenant。SQLite 通过 `ALTER TABLE ... RENAME COLUMN` 与重建约束完成，并已通过升级、回退、再升级的回归测试；PostgreSQL 的约束和索引重命名 DO 块尚未在目标环境验证。

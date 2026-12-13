@@ -23,6 +23,7 @@ from nexus_platform.auth import accounts, preferences, sessions, wecom
 from nexus_platform.configuration import auth_settings
 from nexus_platform.errors import Conflict, Forbidden, NotFound, Unauthenticated
 from nexus_platform.identity.service import resolve_user
+from nexus_platform.persistence.database import read_transaction
 from nexus_platform.persistence.models import TenantRecord, UserIdentityRecord, UserRecord
 from nexus_platform.tenants import service as tenants
 from nexus_api.dependencies.platform import (
@@ -241,7 +242,7 @@ def current_user(
     db: Session = Depends(get_database_session),
 ):
     """The signed-in user, every space they belong to, and the space named by `X-Tenant-ID` when given."""
-    with db.begin():
+    with read_transaction(db):
         user = resolve_user(db, principal)
         user_view = _user_view(db, user)
     current = None

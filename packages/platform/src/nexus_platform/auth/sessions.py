@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from nexus_core.platform import Principal, new_id, utc_now
 from nexus_platform.errors import Forbidden, Unauthenticated
+from nexus_platform.persistence.database import read_transaction
 from nexus_platform.persistence.models import AuthSessionRecord, UserIdentityRecord, UserRecord
 
 SESSION_LIFETIME = timedelta(hours=12)
@@ -40,7 +41,7 @@ def resolve_session(session: Session, token: str | None) -> tuple[Principal, UUI
     """Return the principal that logged in with this session and the internal user id."""
     if not token:
         raise Unauthenticated("Sign in is required")
-    with session.begin():
+    with read_transaction(session):
         row = session.get(AuthSessionRecord, digest(token))
         if row is None or row.revoked_at is not None or aware(row.expires_at) <= utc_now():
             raise Unauthenticated("Sign in is required")

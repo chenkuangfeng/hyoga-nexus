@@ -21,6 +21,7 @@ from nexus_platform.errors import NotFound
 from nexus_platform.identity.service import require_membership, require_tenant, resolve_user
 from nexus_platform.models import service as models
 from nexus_platform.models.credentials import create_credential_reference
+from nexus_platform.persistence.database import read_transaction
 from nexus_platform.persistence.models import (
     AuditRecord,
     MembershipRecord,
@@ -179,7 +180,7 @@ def list_tenant_members(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_database_session),
 ):
-    with db.begin():
+    with read_transaction(db):
         user = resolve_user(db, principal)
         require_tenant(db, tenant_id)
         require_membership(db, tenant_id, user.id)
@@ -191,7 +192,6 @@ def list_tenant_members(
                 .order_by(MembershipRecord.joined_at)
             )
         )
-    with db.begin():
         return [_member_view(db, row) for row in rows]
 
 
@@ -307,7 +307,7 @@ def list_model_profiles(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_database_session),
 ):
-    with db.begin():
+    with read_transaction(db):
         user = resolve_user(db, principal)
         require_tenant(db, tenant_id)
         require_membership(db, tenant_id, user.id)
@@ -371,7 +371,7 @@ def list_agents(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_database_session),
 ):
-    with db.begin():
+    with read_transaction(db):
         user = resolve_user(db, principal)
         require_tenant(db, tenant_id)
         require_membership(db, tenant_id, user.id)
@@ -402,7 +402,7 @@ def get_agent(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_database_session),
 ):
-    with db.begin():
+    with read_transaction(db):
         user = resolve_user(db, principal)
         require_tenant(db, tenant_id)
         require_membership(db, tenant_id, user.id)
@@ -734,7 +734,7 @@ def list_audit_records(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_database_session),
 ):
-    with db.begin():
+    with read_transaction(db):
         user = resolve_user(db, principal)
         require_tenant(db, tenant_id)
         require_membership(db, tenant_id, user.id)
@@ -823,7 +823,7 @@ def pending_input(tenant_id: UUID, run_id: UUID, principal: Principal = Depends(
                   db: Session = Depends(get_database_session)):
     from nexus_platform.persistence.models import InputRequestRecord
     runs.get_run(db, principal, tenant_id, run_id)
-    with db.begin():
+    with read_transaction(db):
         pending = db.scalar(select(InputRequestRecord).where(InputRequestRecord.run_id == run_id,
                             InputRequestRecord.responded_at.is_(None)).order_by(InputRequestRecord.created_at.desc()))
         return {'input_request_id': pending.id, 'question': pending.question, 'candidates': pending.candidates} if pending else None
@@ -843,7 +843,7 @@ def memory_drafts(tenant_id: UUID, run_id: UUID, principal: Principal = Depends(
                   db: Session = Depends(get_database_session)):
     from nexus_platform.persistence.models import MemoryDraftRecord
     runs.get_run(db, principal, tenant_id, run_id)
-    with db.begin():
+    with read_transaction(db):
         rows = db.scalars(select(MemoryDraftRecord).where(MemoryDraftRecord.source_run_id == run_id,
                                                          MemoryDraftRecord.tenant_id == tenant_id))
         return [{'id': row.id, 'kind': row.kind, 'scope': row.scope, 'diff': row.diff,

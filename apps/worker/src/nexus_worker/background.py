@@ -168,10 +168,10 @@ def _has_due_schedule(db: Session, now: datetime) -> bool:
 
 
 def _channel_work_due(db: Session) -> bool:
-    if db.scalar(select(ChannelDeliveryRecord.id).where(
+    if db.scalar(select(ChannelDeliveryRecord.run_id).where(
             ChannelDeliveryRecord.status.in_(("pending", "sending", "unknown"))).limit(1)) is not None:
         return True
-    return db.scalar(select(ChannelMessageRecord.id).where(
+    return db.scalar(select(ChannelMessageRecord.channel_id).where(
         ChannelMessageRecord.processed.is_(False),
         or_(ChannelMessageRecord.processing_until.is_(None),
             ChannelMessageRecord.processing_until <= utc_now())).limit(1)) is not None

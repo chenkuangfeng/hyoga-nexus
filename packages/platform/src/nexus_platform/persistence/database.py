@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import re
+import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 
 from sqlalchemy import Engine, create_engine, event
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, SessionTransactionOrigin, sessionmaker
+from sqlalchemy.sql import Select
+from sqlalchemy.sql.ddl import DDLElement
+from sqlalchemy.sql.dml import UpdateBase
 
 from nexus_platform.configuration import resolve_database_url
 
@@ -34,22 +40,107 @@ SQLITE_BUSY_TIMEOUT_SECONDS = 30
 
 
 def configure_sqlite_concurrency(engine: Engine) -> None:
-    """Let several threads write to one SQLite file: writers queue instead of failing.
+    """Let writes queue while keeping ordinary reads outside SQLite's writer lock.
 
-    SQLite allows one writer. Its default deferred transaction starts as a reader and fails at once with
-    "database is locked" when it tries to become a writer while another writer commits. Starting every
-    transaction with ``BEGIN IMMEDIATE`` takes the write lock up front, where the busy timeout makes a
-    contender wait; WAL lets readers proceed during a write. This is the recipe from SQLAlchemy's SQLite notes.
+    SQLite allows one writer. Automatic transactions are therefore split by their first statement: a write
+    starts ``BEGIN IMMEDIATE`` so concurrent writers wait on ``busy_timeout``, while a read stays in DB-API
+    autocommit and takes no database transaction or writer lock. An explicit ``Session.begin()`` marks a write
+    transaction and still takes the writer lock immediately. Read-only API work must not use ``Session.begin()``;
+    the few helpers that need to clear an implicit read transaction use :func:`read_transaction`.
+
+    WAL remains enabled so a reader never waits for a writer. This differs from SQLAlchemy's usual SQLite recipe,
+    which starts every transaction with ``BEGIN IMMEDIATE`` and consequently serialises all read polling behind
+    long-running writers.
     """
+    # The after_begin hook is installed once on Session; this marker limits it to engines configured here.
+    engine._nexus_sqlite_concurrency = True  # type: ignore[attr-defined]
+    _install_sqlite_session_hook()
+
     @event.listens_for(engine, "connect")
     def _connect(dbapi_connection, _record):
         dbapi_connection.isolation_level = None  # the driver must not start transactions on its own
         dbapi_connection.execute(f"PRAGMA busy_timeout = {SQLITE_BUSY_TIMEOUT_SECONDS * 1000}")
         dbapi_connection.execute("PRAGMA journal_mode = WAL")
 
-    @event.listens_for(engine, "begin")
-    def _begin(connection):
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
+    @event.listens_for(engine, "before_execute")
+    def _before_execute(connection, clauseelement, _multiparams, _params, _execution_options):
+        dbapi = connection.connection.driver_connection
+        if dbapi.in_transaction:
+            return
+        if _sqlite_statement_mode(clauseelement) == "write":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
+_SESSION_HOOK_LOCK = threading.Lock()
+_SESSION_HOOK_INSTALLED = False
+
+
+def _install_sqlite_session_hook() -> None:
+    """Start explicit Session transactions as writers, while leaving implicit reads lock-free."""
+    global _SESSION_HOOK_INSTALLED
+    with _SESSION_HOOK_LOCK:
+        if _SESSION_HOOK_INSTALLED:
+            return
+
+        @event.listens_for(Session, "after_begin")
+        def _after_begin(_session, transaction, connection):
+            if not getattr(connection.engine, "_nexus_sqlite_concurrency", False):
+                return
+            if transaction.origin is not SessionTransactionOrigin.BEGIN:
+                return
+            dbapi = connection.connection.driver_connection
+            if not dbapi.in_transaction:
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+        _SESSION_HOOK_INSTALLED = True
+
+
+_LEADING_SQL_NOISE = re.compile(r"\A(?:\s+|--[^\n]*(?:\n|\Z)|/\*.*?\*/)*", re.DOTALL)
+_WRITE_KEYWORDS = frozenset({
+    "ALTER", "ANALYZE", "ATTACH", "CREATE", "DELETE", "DETACH", "DROP", "INSERT", "REINDEX", "REPLACE",
+    "TRUNCATE", "UPDATE",
+})
+_NON_TRANSACTION_KEYWORDS = frozenset({
+    "BEGIN", "COMMIT", "END", "PRAGMA", "RELEASE", "ROLLBACK", "SAVEPOINT", "VACUUM",
+})
+
+
+def _sqlite_statement_mode(clauseelement) -> str:
+    """Classify one statement as ``write``, ``read`` or ``skip`` for SQLite transaction control."""
+    if isinstance(clauseelement, UpdateBase) or isinstance(clauseelement, DDLElement):
+        return "write"
+    if isinstance(clauseelement, Select):
+        return "read"
+    try:
+        sql = str(clauseelement)
+    except Exception:
+        return "write"
+    sql = _LEADING_SQL_NOISE.sub("", sql, count=1).lstrip()
+    if not sql:
+        return "read"
+    keyword = sql.split(None, 1)[0].upper()
+    if keyword in _NON_TRANSACTION_KEYWORDS:
+        return "skip"
+    if keyword == "WITH":
+        return "write" if re.search(r"\b(?:INSERT|UPDATE|DELETE|REPLACE)\b", sql, re.IGNORECASE) else "read"
+    return "write" if keyword in _WRITE_KEYWORDS else "read"
+
+
+@contextmanager
+def read_transaction(session: Session) -> Iterator[Session]:
+    """Run read-only work and finish the Session's implicit transaction when it exits.
+
+    SQLite implicit reads do not open a database transaction under the concurrency policy above, but the
+    SQLAlchemy Session still tracks a transaction. Finishing it lets a later ``session.begin()`` write proceed.
+    Callers must not write inside this scope; use an explicit ``session.begin()`` for writes.
+    """
+    try:
+        yield session
+    except BaseException:
+        session.rollback()
+        raise
+    else:
+        session.commit()
 
 
 def session_factory(engine: Engine) -> sessionmaker[Session]:

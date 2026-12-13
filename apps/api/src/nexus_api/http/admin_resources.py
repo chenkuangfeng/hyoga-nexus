@@ -27,6 +27,7 @@ from nexus_core.platform import Principal
 from nexus_platform.agents import service as agents
 from nexus_platform.agents.access import ENTERPRISE
 from nexus_platform.knowledge import ownership, service as knowledge
+from nexus_platform.persistence.database import read_transaction
 from nexus_platform.tenants import policies
 
 router = APIRouter(prefix='/api/v1/tenants/{tenant_id}/admin', tags=['Enterprise administration'])
@@ -120,7 +121,7 @@ def convert_base(tenant_id: UUID, kb_id: UUID, principal: Principal = Depends(ge
 @router.get('/knowledge/bases/{kb_id}/maintainers')
 def list_maintainers(tenant_id: UUID, kb_id: UUID, principal: Principal = Depends(get_principal),
                      db: Session = Depends(get_database_session)) -> dict[str, Any]:
-    with db.begin():
+    with read_transaction(db):
         user = _user(db, principal, tenant_id)
         return {'items': ownership.list_maintainers(db, tenant_id, user.id, kb_id)}
 

@@ -26,6 +26,7 @@ from nexus_platform.errors import Forbidden
 from nexus_platform.identity.service import require_membership, require_tenant, resolve_user
 from nexus_platform.knowledge import access as kb_access
 from nexus_platform.knowledge.service import recheck_agents
+from nexus_platform.persistence.database import read_transaction
 from nexus_platform.persistence.models import AgentAudienceRecord, KnowledgeBaseAudienceRecord
 
 router = APIRouter(prefix='/api/v1/tenants/{tenant_id}', tags=['Audiences'])
@@ -59,7 +60,7 @@ def _agent(db: Session, principal: Principal, tenant_id: UUID, agent_id: UUID):
 @router.get('/agents/{agent_id}/audience')
 def get_agent_audience(tenant_id: UUID, agent_id: UUID, principal: Principal = Depends(get_principal),
                        db: Session = Depends(get_database_session)) -> dict[str, Any]:
-    with db.begin():
+    with read_transaction(db):
         _, agent = _agent(db, principal, tenant_id, agent_id)
         rows = db.scalars(select(AgentAudienceRecord).where(AgentAudienceRecord.agent_id == agent.id)).all()
         return {'items': audiences.audience_view(rows)}
@@ -81,7 +82,7 @@ def set_agent_audience(tenant_id: UUID, agent_id: UUID, body: AudienceInput,
 @router.get('/knowledge/bases/{kb_id}/audience')
 def get_base_audience(tenant_id: UUID, kb_id: UUID, principal: Principal = Depends(get_principal),
                       db: Session = Depends(get_database_session)) -> dict[str, Any]:
-    with db.begin():
+    with read_transaction(db):
         user = _actor(db, principal, tenant_id)
         kb = kb_access.manageable_base(db, kb_id, tenant_id, user.id)
         rows = db.scalars(select(KnowledgeBaseAudienceRecord).where(KnowledgeBaseAudienceRecord.kb_id == kb.id)).all()

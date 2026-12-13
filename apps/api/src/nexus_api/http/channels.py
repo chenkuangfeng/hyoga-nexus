@@ -22,6 +22,7 @@ from nexus_core.platform import Principal
 from nexus_platform.channels import service
 from nexus_platform.errors import Conflict, Forbidden, NotFound
 from nexus_platform.identity.service import resolve_user
+from nexus_platform.persistence.database import read_transaction
 
 router = APIRouter(prefix='/api/v1/tenants/{tenant_id}', tags=['Channels'])
 
@@ -107,7 +108,7 @@ def wechat_qr(tenant_id: UUID, channel_id: UUID, request: Request, principal: Pr
 def wechat_status(tenant_id: UUID, channel_id: UUID, request: Request, principal: Principal = Depends(get_principal),
                   db: Session = Depends(get_database_session)) -> dict[str, Any]:
     """Poll the binding once; on confirmation keep the bot token and activate the channel."""
-    with db.begin():
+    with read_transaction(db):
         row = _owned_binding_channel(db, principal, tenant_id, channel_id)
         qrcode = service.channel_config(row).get('qrcode')
     if not qrcode:
