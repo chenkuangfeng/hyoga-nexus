@@ -214,11 +214,12 @@ class BatchExtractor:
     chunk ids; on a miss every text unit in the batch is extracted before anything becomes durable.
     """
 
-    def __init__(self, *, plans=None, cache=None, mark_batch=None, progress=None):
+    def __init__(self, *, plans=None, cache=None, mark_batch=None, progress=None, check_cancelled=None):
         self.plans = list(plans or ())
         self.cache = cache
         self.mark_batch = mark_batch or (lambda *_args, **_kwargs: None)
         self.progress = progress or (lambda **_kwargs: None)
+        self.check_cancelled = check_cancelled
 
     async def extract(self, config, context):
         from graphrag.cache.cache_key_creator import cache_key_creator
@@ -260,6 +261,8 @@ class BatchExtractor:
         cached_items: list[dict[str, Any]] = []
 
         for plan in plans:
+            if self.check_cancelled is not None:
+                self.check_cancelled()
             payload = await self.cache.load(plan.batch_key) if self.cache is not None and plan.batch_key else None
             items = self._cached_items(payload, plan)
             if items is None:

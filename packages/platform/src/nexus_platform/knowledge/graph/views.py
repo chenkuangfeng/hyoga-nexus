@@ -75,7 +75,9 @@ def request_rebuild(db: Session, kb: KnowledgeBaseRecord, user_id: UUID) -> dict
         raise Conflict('Graph indexing is not enabled for this knowledge base')
     graph_config.parse(kb.settings)
     from datetime import timedelta
-    build = schedule(db, kb, user_id, delay=timedelta(0))
+    from .build import cancel_running
+    cancel_running(db, kb.id, message='用户请求重建，旧构建已取消')
+    build = schedule(db, kb, user_id, delay=timedelta(0), message='用户请求重建，构建已立即排队')
     return _build_view(build) or {}
 
 

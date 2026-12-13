@@ -41,7 +41,7 @@ from nexus_platform.knowledge import embedding, stores
 from nexus_platform.persistence.models import (GraphBuildRecord, GraphBuildBatchRecord, GraphStoreRecord,
                                                GraphExtractionCacheRecord, KnowledgeBaseRecord,
                                                KnowledgeChunkRecord, KnowledgeDocumentRecord,
-                                               KnowledgeDocumentVersionRecord)
+                                               KnowledgeDocumentVersionRecord, BackgroundJobRecord)
 from . import config as graph_config
 from . import batches
 from . import microsoft
@@ -52,9 +52,10 @@ logger = logging.getLogger(__name__)
 
 MAX_CHUNKS = 2000
 MAX_REPORTS = 50
-DEBOUNCE = timedelta(minutes=5)
+DEFERRED_RETRY = timedelta(seconds=30)
 LEASE = timedelta(minutes=10)
 HEARTBEAT_SECONDS = 60
+CANCEL_POLL_SECONDS = 2.0
 MAX_ATTEMPTS = 3
 BACKOFF = (60, 300)
 EMBED_BATCH = 32
@@ -67,7 +68,8 @@ def graph_collection(kb_id: str) -> str:
     return 'g' + kb_id.replace('-', '').lower()
 
 
-def schedule(db: Session, kb: KnowledgeBaseRecord, user_id: UUID, *, delay: timedelta = DEBOUNCE) -> GraphBuildRecord | None:
+def schedule(db: Session, kb: KnowledgeBaseRecord, user_id: UUID, *, delay: timedelta = timedelta(0),
+             message: str | None = None) -> GraphBuildRecord | None:
     """Queue a build when the base indexes a graph; at most one pending build per base (it is pushed back).
 
     Called in the caller's transaction when documents change. Returns None for bases without a graph.
@@ -84,15 +86,65 @@ def schedule(db: Session, kb: KnowledgeBaseRecord, user_id: UUID, *, delay: time
     if pending is not None:
         pending.available_at, pending.updated_at = now + delay, now
         pending.mode, pending.store = config.mode, config.store
-        pending.progress = _with_event(pending.progress, pending.stage, '文档仍在处理，构建已顺延')
+        pending.progress = _with_event(pending.progress, pending.stage,
+                                       message or ('文档已变更，构建已立即排队' if not delay
+                                                   else '文档仍在处理，构建已顺延'))
         _enqueue_background(db, pending)
         return pending
     build = GraphBuildRecord(id=new_id(), tenant_id=kb.tenant_id, kb_id=kb.id, mode=config.mode, store=config.store,
-                             state='pending', stage='', progress=_with_event({}, '', '构建已加入队列'), version_ids=[], attempts=0,
+                             state='pending', stage='', progress=_with_event({}, '', message or '构建已加入队列'),
+                             version_ids=[], attempts=0,
                              available_at=now + delay, created_by=kb.created_by, created_at=now, updated_at=now)
     db.add(build)
     _enqueue_background(db, build)
     return build
+
+
+def schedule_after_change(db: Session, kb: KnowledgeBaseRecord, user_id: UUID, *,
+                          message: str = '文档内容已变更，旧构建已取消，正在按最新内容重建') -> GraphBuildRecord | None:
+    """Cancel a running snapshot and make the pending build due immediately."""
+    cancel_running(db, kb.id, message='文档内容已变更，旧构建已取消')
+    return schedule(db, kb, user_id, delay=timedelta(0), message=message)
+
+
+def cancel_running(db: Session, kb_id: UUID, *,
+                   message: str = '文档内容已变更，旧构建已取消') -> list[UUID]:
+    """Cancel running builds and their unified jobs without touching a queued latest build."""
+    rows = list(db.scalars(select(GraphBuildRecord).where(
+        GraphBuildRecord.kb_id == kb_id, GraphBuildRecord.state == 'running').with_for_update()))
+    return _cancel_rows(db, rows, message)
+
+
+def cancel_unfinished(db: Session, kb_id: UUID, *,
+                      message: str = '知识库正在删除，构建已取消') -> list[UUID]:
+    """Cancel every pending or running build, used when the whole base is removed."""
+    rows = list(db.scalars(select(GraphBuildRecord).where(
+        GraphBuildRecord.kb_id == kb_id,
+        GraphBuildRecord.state.in_(('pending', 'running'))).with_for_update()))
+    return _cancel_rows(db, rows, message)
+
+
+def _cancel_rows(db: Session, rows: list[GraphBuildRecord], message: str) -> list[UUID]:
+    now = utc_now()
+    cancelled: list[UUID] = []
+    for build in rows:
+        build.state, build.stage, build.error = 'cancelled', 'cancelled', None
+        build.progress = _with_event(build.progress, 'cancelled', message)
+        build.updated_at = now
+        _cancel_background(db, build.id)
+        cancelled.append(build.id)
+    return cancelled
+
+
+def _cancel_background(db: Session, build_id: UUID) -> None:
+    """Mirror domain cancellation into the unified scheduler, including running jobs."""
+    from nexus_platform.jobs.repository import cancel_row
+
+    for job in db.scalars(select(BackgroundJobRecord).where(
+            BackgroundJobRecord.resource_kind == 'graph_build',
+            BackgroundJobRecord.resource_id == str(build_id),
+            BackgroundJobRecord.state.in_(('pending', 'running'))).with_for_update()):
+        cancel_row(job)
 
 
 def _enqueue_background(db: Session, build: GraphBuildRecord) -> None:
@@ -199,7 +251,7 @@ def _progress(factory, build_id: UUID, stage: str, **progress) -> None:
     message = fields.pop('message', None) or _event_message(stage, fields)
     with factory() as db, db.begin():
         build = db.get(GraphBuildRecord, build_id)
-        if build is not None:
+        if build is not None and build.state in ('pending', 'running'):
             value = {**(build.progress or {}), **fields}
             build.stage, build.progress = stage, _with_event(value, stage, message, **fields)
             build.available_at, build.updated_at = utc_now() + LEASE, utc_now()
@@ -207,12 +259,17 @@ def _progress(factory, build_id: UUID, stage: str, **progress) -> None:
 
 async def run_build(factory: sessionmaker[Session], build_id: UUID) -> str:
     heartbeat = None
+    work: asyncio.Task | None = None
+    watcher: asyncio.Task | None = None
+    cancel_state = {'requested': False}
     try:
         if _exhausted(factory, build_id):
             await _cleanup_terminal(factory, build_id)
             return 'failed'
         heartbeat = asyncio.create_task(_heartbeat(factory, build_id))
-        await _build(factory, build_id)
+        work = asyncio.create_task(_build(factory, build_id))
+        watcher = asyncio.create_task(_watch_build_cancellation(factory, build_id, work, cancel_state))
+        await work
         return 'ready'
     except _Cancelled:
         with factory() as db, db.begin():
@@ -226,10 +283,22 @@ async def run_build(factory: sessionmaker[Session], build_id: UUID) -> str:
         with factory() as db, db.begin():
             build = db.get(GraphBuildRecord, build_id)
             if build is not None and build.state == 'running':
-                build.state, build.available_at, build.updated_at = 'pending', utc_now() + DEBOUNCE, utc_now()
+                build.state, build.available_at, build.updated_at = 'pending', utc_now() + DEFERRED_RETRY, utc_now()
                 build.progress = _with_event(build.progress, build.stage, '文档仍在索引，构建稍后重试')
         return 'pending'
     except asyncio.CancelledError:
+        if work is not None and not work.done():
+            work.cancel()
+            with suppress(asyncio.CancelledError):
+                await work
+        if cancel_state['requested']:
+            with factory() as db, db.begin():
+                build = db.get(GraphBuildRecord, build_id)
+                if build is not None and build.state in ('running', 'cancelled'):
+                    build.state, build.stage, build.updated_at = 'cancelled', 'cancelled', utc_now()
+                    build.progress = _with_event(build.progress, 'cancelled', '构建已取消')
+            await _cleanup_terminal(factory, build_id)
+            return 'cancelled'
         # A graceful worker shutdown must not leave the build waiting for the full lease. Native build() removes
         # partial output on its next start while retaining its cache.
         with factory() as db, db.begin():
@@ -265,6 +334,14 @@ async def run_build(factory: sessionmaker[Session], build_id: UUID) -> str:
             await _cleanup_terminal(factory, build_id)
         return state
     finally:
+        if watcher is not None:
+            watcher.cancel()
+            with suppress(asyncio.CancelledError):
+                await watcher
+        if work is not None and not work.done():
+            work.cancel()
+            with suppress(asyncio.CancelledError):
+                await work
         if heartbeat is not None:
             heartbeat.cancel()
             with suppress(asyncio.CancelledError):
@@ -313,6 +390,35 @@ def _exhausted(factory, build_id: UUID) -> bool:
         build.progress = _with_event(build.progress, 'failed', '连续中断次数达到上限，停止重试')
         build.updated_at = utc_now()
         return True
+
+
+def _build_state(factory, build_id: UUID) -> str | None:
+    with factory() as db:
+        return db.scalar(select(GraphBuildRecord.state).where(GraphBuildRecord.id == build_id))
+
+
+def _ensure_running(factory, build_id: UUID) -> None:
+    """Stop a superseded build before it starts another expensive stage or model call."""
+    if _build_state(factory, build_id) != 'running':
+        raise _Cancelled()
+
+
+async def _watch_build_cancellation(factory, build_id: UUID, work: asyncio.Task,
+                                    state: dict[str, bool]) -> None:
+    """Abort the work task when another request cancels the build, including during a model call."""
+    while not work.done():
+        await asyncio.sleep(CANCEL_POLL_SECONDS)
+        if work.done():
+            return
+        try:
+            cancelled = _build_state(factory, build_id) == 'cancelled'
+        except Exception:
+            logger.warning('graph build cancellation check failed', extra={'build_id': str(build_id)}, exc_info=True)
+            continue
+        if cancelled:
+            state['requested'] = True
+            work.cancel()
+            return
 
 
 async def _heartbeat(factory, build_id: UUID) -> None:
@@ -372,6 +478,8 @@ async def _build(factory, build_id: UUID) -> None:
     extractions: list[tuple[merge.Source, extract.Extraction]] = []
     fresh = 0
     for index, (chunk_id, version_id, text, _ordinal, _content_hash) in enumerate(chunks):
+        if index % 10 == 0:
+            _ensure_running(factory, build_id)
         key = extract.cache_key(text, config.schema, model_key, mode)
         with factory() as db:
             cached = db.scalar(select(GraphExtractionCacheRecord.result).where(
@@ -379,6 +487,7 @@ async def _build(factory, build_id: UUID) -> None:
         if cached is not None:
             result = extract.Extraction.from_json(cached)
         else:
+            _ensure_running(factory, build_id)
             reply = await llm.complete(factory, tenant_id, owner_id, config.model_id, 'knowledge.graph',
                                        extract.SYSTEM_PROMPT, extract.build_user_message(text, config.schema), 2000)
             result = extract.parse_extraction(reply, config.schema)
@@ -394,6 +503,7 @@ async def _build(factory, build_id: UUID) -> None:
                       truncated=truncated)
 
     # 2-3. merge, communities, reports
+    _ensure_running(factory, build_id)
     _progress(factory, build_id, 'merge')
     graph = merge.merge(extractions)
     communities, reports = [], []
@@ -402,6 +512,7 @@ async def _build(factory, build_id: UUID) -> None:
         found = community_rules.detect(graph)
         found.sort(key=lambda c: (c.level, -len(c.members)))
         for number, item in enumerate(found[:MAX_REPORTS]):
+            _ensure_running(factory, build_id)
             reply = await llm.complete(factory, tenant_id, owner_id, config.model_id, 'knowledge.graph',
                                        community_rules.REPORT_PROMPT, community_rules.build_report_message(graph, item), 1200)
             title, summary = community_rules.parse_report(reply)
@@ -412,6 +523,7 @@ async def _build(factory, build_id: UUID) -> None:
     written = assign_ids(graph, communities, reports)
 
     # 4. write, 5. index
+    _ensure_running(factory, build_id)
     _progress(factory, build_id, 'write')
     graph_store = store_for(factory, config.store, tenant_id)
     try:
@@ -428,8 +540,11 @@ async def _build(factory, build_id: UUID) -> None:
         current = db.get(GraphBuildRecord, build_id)
         if current is None or current.state != 'running':
             raise _Cancelled()
-        for old in db.scalars(select(GraphBuildRecord).where(
-                GraphBuildRecord.kb_id == kb_id, GraphBuildRecord.state == 'ready', GraphBuildRecord.id != build_id)):
+        ready = list(db.scalars(select(GraphBuildRecord).where(
+            GraphBuildRecord.kb_id == kb_id, GraphBuildRecord.state == 'ready', GraphBuildRecord.id != build_id)))
+        if any(old.created_at > current.created_at for old in ready):
+            raise _Cancelled()
+        for old in ready:
             old.state, old.updated_at = 'superseded', utc_now()
             superseded.append(old.id)
         current.state, current.stage, current.error, current.version_ids = 'ready', 'done', None, versions
@@ -464,19 +579,28 @@ async def _build_microsoft(factory, build, kb, config, chunks) -> None:
     def progress(**fields):
         _progress(factory, build.id, 'extract', **fields)
 
-    extractor = microsoft.BatchExtractor(plans=plans, cache=cache, mark_batch=mark, progress=progress)
+    def ensure_running() -> None:
+        _ensure_running(factory, build.id)
+
+    extractor = microsoft.BatchExtractor(plans=plans, cache=cache, mark_batch=mark, progress=progress,
+                                         check_cancelled=ensure_running)
 
     async def complete(system: str, prompt: str) -> str:
+        ensure_running()
         return await llm.complete(factory, kb.tenant_id, kb.created_by, config.model_id,
                                   'knowledge.graphrag', system, prompt, config.max_tokens,
                                   config.reasoning_effort)
+
+    async def embed_texts(texts: list[str]) -> list[list[float]]:
+        ensure_running()
+        return await client.embed(texts)
 
     try:
         counts = await _run_with_build_timeout(
             knowledge_settings().graph_build_timeout_seconds,
             microsoft.build(microsoft.directory(kb.tenant_id, kb.id, build.id),
                             [(chunk_id, version_id, text) for chunk_id, version_id, text, *_ in chunks],
-                            complete, client.embed, config.schema.entity_types,
+                            complete, embed_texts, config.schema.entity_types,
                             config.cache_type, config.language, config.concurrent_requests, extractor),
         )
     finally:
@@ -584,6 +708,7 @@ async def _index(factory, build_id: UUID, written: WrittenGraph) -> None:
     collection = graph_collection(str(kb_id))
     try:
         for start in range(0, len(docs), EMBED_BATCH):
+            _ensure_running(factory, build_id)
             batch = docs[start:start + EMBED_BATCH]
             vectors: list = [None] * len(batch)
             dimension = None

@@ -8,10 +8,11 @@ import pytest
 from sqlalchemy import select
 
 from nexus_core.platform import utc_now
-from nexus_platform.knowledge import jobs, service
+from nexus_platform.knowledge import chunks as chunk_service, jobs, service
 from nexus_platform.knowledge.graph import build, llm, microsoft, search as graph_search, views
 from nexus_platform.persistence.models import (BackgroundJobRecord, GraphBuildRecord, GraphEntityRecord,
-                                               GraphExtractionCacheRecord, KnowledgeBaseRecord, KnowledgeDocumentRecord)
+                                               GraphExtractionCacheRecord, KnowledgeBaseRecord, KnowledgeChunkRecord,
+                                               KnowledgeDocumentRecord)
 
 from test_knowledge_service import OWNER, drain, env, find, upload  # noqa: F401 (pytest fixture)
 import test_knowledge_tools as kt
@@ -207,7 +208,7 @@ def test_graph_build_waits_until_the_upload_batch_is_indexed(graph_env):
     with factory() as db:
         builds = db.scalars(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id)).all()
         assert len(builds) == 1 and builds[0].state == 'pending'
-        assert builds[0].available_at > utc_now().replace(tzinfo=None) + timedelta(minutes=4)
+        assert builds[0].available_at <= utc_now().replace(tzinfo=None)
         job_rows = db.scalars(select(BackgroundJobRecord).where(
             BackgroundJobRecord.kind == 'knowledge.graph.build',
             BackgroundJobRecord.resource_id == str(builds[0].id))).all()
@@ -232,6 +233,119 @@ def test_pending_build_delay_refreshes_its_unified_job(graph_env):
         job = db.get(BackgroundJobRecord, job_id)
         assert job.run_at > before
         assert job.state == 'pending'
+
+
+def test_document_delete_cancels_running_build_and_schedules_immediately(graph_env):
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    doc_id, _ = upload(factory, tenant_id, owner, kb_id, '公司.md', TEXTS['公司.md'].encode())
+    drain(factory)
+    with factory() as db, db.begin():
+        old = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id))
+        old_id = old.id
+        old.state, old.stage, old.attempts = 'running', 'extract', 1
+        job = db.scalar(select(BackgroundJobRecord).where(
+            BackgroundJobRecord.kind == 'knowledge.graph.build',
+            BackgroundJobRecord.resource_id == str(old_id)))
+        job.state, job.lease_owner, job.lease_until = 'running', 'test-worker', utc_now() + timedelta(minutes=5)
+
+    with factory() as db, db.begin():
+        service.delete_document(db, tenant_id, owner, doc_id)
+
+    with factory() as db:
+        assert db.get(GraphBuildRecord, old_id).state == 'cancelled'
+        assert db.get(BackgroundJobRecord, job.id).cancellation_requested_at is not None
+        pending = db.scalar(select(GraphBuildRecord).where(
+            GraphBuildRecord.kb_id == kb_id, GraphBuildRecord.state == 'pending'))
+        assert pending is not None and pending.available_at <= utc_now().replace(tzinfo=None)
+        next_job = db.scalar(select(BackgroundJobRecord).where(
+            BackgroundJobRecord.kind == 'knowledge.graph.build',
+            BackgroundJobRecord.resource_id == str(pending.id)))
+        assert next_job.state == 'pending' and next_job.run_at <= utc_now().replace(tzinfo=None)
+
+
+def test_upload_cancels_running_build_then_schedules_after_index(graph_env):
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    upload(factory, tenant_id, owner, kb_id, '公司.md', TEXTS['公司.md'].encode())
+    drain(factory)
+    run_builds(factory)
+    with factory() as db, db.begin():
+        views.request_rebuild(db, db.get(KnowledgeBaseRecord, kb_id), owner)
+        old = db.scalar(select(GraphBuildRecord).where(
+            GraphBuildRecord.kb_id == kb_id, GraphBuildRecord.state == 'pending'))
+        old.state, old.stage, old.attempts = 'running', 'extract', 1
+        old_id = old.id
+        job = db.scalar(select(BackgroundJobRecord).where(
+            BackgroundJobRecord.kind == 'knowledge.graph.build',
+            BackgroundJobRecord.resource_id == str(old_id)))
+        job.state, job.lease_owner, job.lease_until = 'running', 'test-worker', utc_now() + timedelta(minutes=5)
+
+    upload(factory, tenant_id, owner, kb_id, '产品.md', TEXTS['产品.md'].encode())
+    with factory() as db:
+        assert db.get(GraphBuildRecord, old_id).state == 'cancelled'
+        assert db.scalar(select(GraphBuildRecord).where(
+            GraphBuildRecord.kb_id == kb_id, GraphBuildRecord.state == 'pending')) is None
+
+    drain(factory)
+    with factory() as db:
+        pending = db.scalar(select(GraphBuildRecord).where(
+            GraphBuildRecord.kb_id == kb_id, GraphBuildRecord.state == 'pending'))
+        assert pending is not None and pending.available_at <= utc_now().replace(tzinfo=None)
+
+
+def test_chunk_edit_cancels_running_build_and_schedules_immediately(graph_env):
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    upload(factory, tenant_id, owner, kb_id, '公司.md', TEXTS['公司.md'].encode())
+    drain(factory)
+    run_builds(factory)
+    with factory() as db:
+        chunk = db.scalar(select(KnowledgeChunkRecord).where(KnowledgeChunkRecord.kb_id == kb_id))
+        chunk_id = chunk.id
+    with factory() as db, db.begin():
+        views.request_rebuild(db, db.get(KnowledgeBaseRecord, kb_id), owner)
+        old = db.scalar(select(GraphBuildRecord).where(
+            GraphBuildRecord.kb_id == kb_id, GraphBuildRecord.state == 'pending'))
+        old_id = old.id
+        old.state, old.stage, old.attempts = 'running', 'extract', 1
+
+    with factory() as db, db.begin():
+        chunk_service.update_chunk(db, tenant_id, owner, chunk_id, content='甲公司已迁至杭州。')
+
+    with factory() as db:
+        assert db.get(GraphBuildRecord, old_id).state == 'cancelled'
+        pending = db.scalar(select(GraphBuildRecord).where(
+            GraphBuildRecord.kb_id == kb_id, GraphBuildRecord.state == 'pending'))
+        assert pending is not None and pending.available_at <= utc_now().replace(tzinfo=None)
+
+
+def test_run_build_watcher_aborts_work_after_cancel(graph_env, monkeypatch):
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    upload(factory, tenant_id, owner, kb_id, '公司.md', TEXTS['公司.md'].encode())
+    drain(factory)
+    with factory() as db, db.begin():
+        record = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id))
+        build_id = record.id
+        record.state, record.attempts = 'running', 1
+
+    async def never_finishes(factory, build_id):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(build, '_build', never_finishes)
+    monkeypatch.setattr(build, 'CANCEL_POLL_SECONDS', 0.01)
+
+    async def scenario():
+        task = asyncio.create_task(build.run_build(factory, build_id))
+        await asyncio.sleep(0.05)
+        with factory() as db, db.begin():
+            db.get(GraphBuildRecord, build_id).state = 'cancelled'
+        return await asyncio.wait_for(task, timeout=2)
+
+    assert asyncio.run(scenario()) == 'cancelled'
+    with factory() as db:
+        assert db.get(GraphBuildRecord, build_id).state == 'cancelled'
 
 
 def test_background_graph_claim_counts_attempts_and_marks_recovery(graph_env):

@@ -161,7 +161,8 @@ def _schedule_graph_if_idle(factory: sessionmaker[Session], kb_id: UUID) -> None
                 KnowledgeDocumentVersionRecord.state.in_(('pending', 'parsed', 'embedded'))).limit(1)) is not None:
             return
         from .graph.build import schedule
-        schedule(db, kb, kb.created_by)
+        schedule(db, kb, kb.created_by, delay=timedelta(0),
+                 message='文档索引已完成，图谱构建已立即排队')
 
 
 def schedule_graph_if_idle(factory: sessionmaker[Session], kb_id: UUID) -> None:

@@ -385,8 +385,8 @@ def update_base(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, change
         from .wiki_ingest import backfill
         backfill(db, kb)
     if graph_changed:
-        from .graph.build import schedule
-        schedule(db, kb, user_id, delay=timedelta(0))
+        from .graph.build import schedule_after_change
+        schedule_after_change(db, kb, user_id)
     audit(db, tenant_id, user_id, 'knowledge_base.updated', access.KIND, str(kb.id), {})
     return kb
 
@@ -426,8 +426,8 @@ def rebuild_base(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID) -> in
     """Re-index the current or latest version of every document (new chunking, new embedding model)."""
     kb = access.maintainable_base(db, kb_id, tenant_id, user_id)
     kb.embedding_dimension = None
-    from .graph.build import schedule
-    schedule(db, kb, user_id)
+    from .graph.build import schedule_after_change
+    schedule_after_change(db, kb, user_id)
     count = 0
     for doc in db.scalars(select(KnowledgeDocumentRecord).where(KnowledgeDocumentRecord.kb_id == kb.id,
                                                               KnowledgeDocumentRecord.status == 'active')):
@@ -518,6 +518,8 @@ def add_version(db: Session, kb: KnowledgeBaseRecord, user_id: UUID, filename: s
     doc.latest_version_id, doc.updated_at = version.id, now
     organize.register_folder(db, kb.id, folder)
     _queue(db, kb, kind='index', document_id=doc.id, version_id=version.id)
+    from .graph.build import cancel_running
+    cancel_running(db, kb.id, message='文档正在更新，旧构建已取消，待索引完成后重建')
     audit(db, kb.tenant_id, user_id, 'knowledge_document.uploaded', 'knowledge_document', str(doc.id),
           {'kb_id': str(kb.id), 'version': number, 'size': size})
     return doc, version
@@ -599,6 +601,8 @@ def save_manual(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID, *, doc
                            'version': number, 'updated_at': now.isoformat()}
     if status == 'publish':
         _queue(db, kb, kind='index', document_id=doc.id, version_id=version.id)
+        from .graph.build import cancel_running
+        cancel_running(db, kb.id, message='文档正在更新，旧构建已取消，待索引完成后重建')
     audit(db, tenant_id, user_id, 'knowledge_document.manual_saved', 'knowledge_document', str(doc.id),
           {'kb_id': str(kb.id), 'version': number, 'status': status})
     return doc, version
@@ -854,6 +858,8 @@ def move_documents(db: Session, tenant_id: UUID, user_id: UUID, *, source_kb_id:
                                        target_kb_id=target.id, status='running', total=len(docs), processed=0,
                                        failed=0, message='Moving knowledge', created_at=now, updated_at=now)
     db.add(task)
+    from .graph.build import cancel_running, schedule_after_change
+    cancel_running(db, target.id, message='文档正在迁入，旧构建已取消，待索引完成后重建')
     stale_versions: list[str] = []
     for doc in docs:
         versions = list(db.scalars(select(KnowledgeDocumentVersionRecord).where(
@@ -879,6 +885,7 @@ def move_documents(db: Session, tenant_id: UUID, user_id: UUID, *, source_kb_id:
     task.updated_at = now
     audit(db, tenant_id, user_id, 'knowledge_document.moved', 'knowledge_base', str(target.id),
           {'source_kb_id': str(source.id), 'knowledge_ids': [str(d.id) for d in docs], 'mode': mode})
+    schedule_after_change(db, source, user_id, message='文档已移出，正在按最新内容重建图谱')
     return task, stale_versions
 
 
@@ -1061,6 +1068,8 @@ def finish_copy(db: Session, task_id: UUID, version_ids: Sequence[UUID]) -> None
     kb = db.get(KnowledgeBaseRecord, task.target_kb_id)
     if kb is None:
         raise NotFound('Target knowledge base not found')
+    from .graph.build import cancel_running
+    cancel_running(db, kb.id, message='文档正在复制到知识库，旧构建已取消，待索引完成后重建')
     now = utc_now()
     for version_id in version_ids:
         version = db.get(KnowledgeDocumentVersionRecord, version_id)
@@ -1099,6 +1108,8 @@ def list_versions(db: Session, tenant_id: UUID, user_id: UUID, document_id: UUID
 def reindex_version(db: Session, kb: KnowledgeBaseRecord, version: KnowledgeDocumentVersionRecord,
                     user_id: UUID) -> None:
     """Reset a version to ``pending`` and queue a new index job (used by retry and rebuild)."""
+    from .graph.build import cancel_running
+    cancel_running(db, kb.id, message='文档正在重新索引，旧构建已取消，待索引完成后重建')
     db.execute(KnowledgeChunkRecord.__table__.delete().where(KnowledgeChunkRecord.version_id == version.id))
     version.state, version.chunk_count, version.indexed_count = 'pending', 0, 0
     version.error_code = version.error_message = None
@@ -1154,17 +1165,21 @@ def cancel_parse(db: Session, tenant_id: UUID, user_id: UUID, document_id: UUID
     return version
 
 
+def _delete_document(db: Session, kb: KnowledgeBaseRecord, doc: KnowledgeDocumentRecord, user_id: UUID) -> None:
+    doc.status, doc.updated_at = 'deleting', utc_now()
+    _queue(db, kb, kind='cleanup', document_id=doc.id)
+    from .wiki_ingest import schedule as schedule_wiki
+    schedule_wiki(db, kb, None, doc.id)  # a wiki base removes the document's facts from its pages
+    audit(db, kb.tenant_id, user_id, 'knowledge_document.deleted', 'knowledge_document', str(doc.id),
+          {'kb_id': str(kb.id)})
+
+
 def delete_document(db: Session, tenant_id: UUID, user_id: UUID, document_id: UUID) -> None:
     kb, doc = readable_document(db, tenant_id, user_id, document_id)
     kb = access.maintainable_base(db, kb.id, tenant_id, user_id)
-    doc.status, doc.updated_at = 'deleting', utc_now()
-    _queue(db, kb, kind='cleanup', document_id=doc.id)
-    from .graph.build import schedule
-    schedule(db, kb, user_id)
-    from .wiki_ingest import schedule as schedule_wiki
-    schedule_wiki(db, kb, None, doc.id)  # a wiki base removes the document's facts from its pages
-    audit(db, tenant_id, user_id, 'knowledge_document.deleted', 'knowledge_document', str(doc.id),
-          {'kb_id': str(kb.id)})
+    _delete_document(db, kb, doc, user_id)
+    from .graph.build import schedule_after_change
+    schedule_after_change(db, kb, user_id, message='文档已删除，正在按最新内容重建图谱')
 
 
 def _batch_documents(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID,
@@ -1188,10 +1203,12 @@ def _batch_documents(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID,
 def batch_delete_documents(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUID,
                            ids: Sequence[UUID]) -> tuple[str, int]:
     """WeKnora batch-delete: mark every document deleting and return ``(task_id, deleted_count)``."""
-    _, docs = _batch_documents(db, tenant_id, user_id, kb_id, ids)
+    kb, docs = _batch_documents(db, tenant_id, user_id, kb_id, ids)
     task_id = str(new_id())
     for doc in docs:
-        delete_document(db, tenant_id, user_id, doc.id)
+        _delete_document(db, kb, doc, user_id)
+    from .graph.build import schedule_after_change
+    schedule_after_change(db, kb, user_id, message='文档已批量删除，正在按最新内容重建图谱')
     return task_id, len(docs)
 
 
@@ -1214,7 +1231,10 @@ def clear_base_documents(db: Session, tenant_id: UUID, user_id: UUID, kb_id: UUI
     docs = list(db.scalars(select(KnowledgeDocumentRecord).where(
         KnowledgeDocumentRecord.kb_id == kb.id, KnowledgeDocumentRecord.status == 'active')))
     for doc in docs:
-        delete_document(db, tenant_id, user_id, doc.id)
+        _delete_document(db, kb, doc, user_id)
+    if docs:
+        from .graph.build import schedule_after_change
+        schedule_after_change(db, kb, user_id, message='全部文档已删除，正在按最新内容重建图谱')
     return len(docs)
 
 
@@ -1298,11 +1318,9 @@ def chunk_view(chunk: KnowledgeChunkRecord, knowledge_id: UUID | None = None) ->
 
 
 def cancel_graph_builds(db: Session, kb_id: UUID) -> None:
-    """Stop unfinished graph builds of a base that is being deleted."""
-    from nexus_platform.persistence.models import GraphBuildRecord
-    for build in db.scalars(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id,
-                                                           GraphBuildRecord.state.in_(('pending', 'running')))):
-        build.state, build.updated_at = 'cancelled', utc_now()
+    """Stop unfinished graph builds and their unified jobs when a base is deleted."""
+    from .graph.build import cancel_unfinished
+    cancel_unfinished(db, kb_id)
 
 
 # Implemented here (capability catalog, decision 5).

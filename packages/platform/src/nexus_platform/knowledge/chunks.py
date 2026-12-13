@@ -153,6 +153,8 @@ def delete_chunk(db: Session, tenant_id: UUID, user_id: UUID, chunk_id: UUID
     db.execute(KnowledgeChunkRevisionRecord.__table__.delete().where(
         KnowledgeChunkRevisionRecord.chunk_id == chunk.id))
     db.delete(chunk)
+    from .graph.build import schedule_after_change
+    schedule_after_change(db, kb, user_id, message='文档分段已删除，正在按最新内容重建图谱')
     return kb, ids
 
 
@@ -181,6 +183,9 @@ def delete_document_chunks(db: Session, tenant_id: UUID, user_id: UUID, document
             KnowledgeDocumentVersionRecord.id.in_(version_ids))):
         version.chunk_count = version.indexed_count = 0
         version.updated_at = utc_now()
+    if chunks:
+        from .graph.build import schedule_after_change
+        schedule_after_change(db, kb, user_id, message='文档分段已清空，正在按最新内容重建图谱')
     return kb, ids, len(chunks)
 
 
@@ -258,6 +263,8 @@ def update_chunk(db: Session, tenant_id: UUID, user_id: UUID, chunk_id: UUID, *,
     if body_changed:
         _rebuild_parent_content(db, chunk)
         stale_questions = [f'q:{chunk.id}:{item["id"]}' for item in question_records(chunk)]
+    from .graph.build import schedule_after_change
+    schedule_after_change(db, kb, user_id, message='文档分段已修改，正在按最新内容重建图谱')
     return kb, doc, chunk, stale_questions
 
 

@@ -51,7 +51,7 @@
 
 **进程与存储**：默认（`[deployment].mode = "split"`）API 与 worker 是两个进程；`embedded` 模式下 worker 线程运行在 API 进程内，事件通道用进程内 memory，不需要 Redis，适合本地与小规模部署（见 2.12「实时事件通道」）。多租户部署使用 PostgreSQL 作为事实源，Outbox 派发。单机部署使用单个 SQLite 文件作为事实源，两个进程共用该文件；普通读取不开启数据库事务、不抢写锁，显式写事务和首次写语句使用 `BEGIN IMMEDIATE`，派发使用同一套账本规则（见 2.12）。两种部署的执行模型相同（见 2.2）。
 
-**Run 与后台作业**：Run 继续使用 `outbox_records`，保留会话串行、准入、事件和崩溃恢复语义；Run 之外的持久工作统一写入 `background_jobs`，按 `knowledge`、`wiki`、`graph`、`memory`、`maintenance`、`delivery`、`automation` lane 独立并发。worker 可用 `--role run|background|all` 拆分角色，后台调度不再等待 Run 清空；领域表继续保存业务结果和断点，Job 负责租约、去重、重试、取消与监控。知识库完成整批向量索引后触发增强、Wiki 和一次 GraphRAG 构建。同一 worker 进程内，交互 Run、GraphRAG 对话与知识库 Embedding 共享模型 Profile 的限流冷却和自适应并发状态。租户 owner/admin 可在管理端系统分组查看和停止 Job。
+**Run 与后台作业**：Run 继续使用 `outbox_records`，保留会话串行、准入、事件和崩溃恢复语义；Run 之外的持久工作统一写入 `background_jobs`，按 `knowledge`、`wiki`、`graph`、`memory`、`maintenance`、`delivery`、`automation` lane 独立并发。worker 可用 `--role run|background|all` 拆分角色，后台调度不再等待 Run 清空；领域表继续保存业务结果和断点，Job 负责租约、去重、重试、取消与监控。知识库完成整批向量索引后触发增强、Wiki 和一次 GraphRAG 构建；文档新增、删除或内容修改先取消运行中的旧图谱构建，删除和分段修改立即重建，上传与重解析在索引完成后立即重建。同一 worker 进程内，交互 Run、GraphRAG 对话与知识库 Embedding 共享模型 Profile 的限流冷却和自适应并发状态。租户 owner/admin 可在管理端系统分组查看和停止 Job。
 
 ### 1.3 包职责与依赖规则
 
