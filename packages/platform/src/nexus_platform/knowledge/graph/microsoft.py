@@ -268,14 +268,14 @@ class BatchExtractor:
                     items, calls = await self._extract_plan(
                         extractor, rows, plan, semaphore, TUPLE_DELIMITER, RECORD_DELIMITER,
                         config.extract_graph.entity_types)
+                    if self.cache is not None and plan.batch_key:
+                        await self.cache.save(plan.batch_key, items)
+                    items = self._remap_items(items, plan.chunk_ids)
                 except Exception as exc:
                     reason = _failure_reason(exc)
                     self.mark_batch(plan.record_id, 'failed', error_code=reason,
                                     error_message=f'{type(exc).__name__}: {exc}')
                     raise
-                if self.cache is not None and plan.batch_key:
-                    await self.cache.save(plan.batch_key, items)
-                items = self._remap_items(items, plan.chunk_ids)
                 model_calls += calls
             else:
                 cache_hits += 1

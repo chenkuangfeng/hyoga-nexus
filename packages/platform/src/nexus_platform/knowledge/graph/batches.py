@@ -168,6 +168,11 @@ def cache_root() -> Path:
     return knowledge_settings().data_dir.resolve() / 'graphrag_batches'
 
 
+def _temporary_path(path: Path) -> Path:
+    """A short sibling name; Windows MAX_PATH leaves little room under the cache hierarchy."""
+    return path.with_name(f'.tmp-{new_id().hex[:12]}')
+
+
 class BatchCache:
     """Read and write compressed batch results under one tenant/knowledge-base namespace."""
 
@@ -232,10 +237,13 @@ class BatchCache:
         digest = hashlib.sha256(data).hexdigest()
         path = self._file(key, digest)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        temporary = path.with_name(f'.{path.name}.{new_id().hex}.tmp')
-        temporary.write_bytes(data)
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, path)
+        temporary = _temporary_path(path)
+        try:
+            temporary.write_bytes(data)
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
         ref = str(path.relative_to(self.root))
         now = utc_now()
         try:

@@ -116,3 +116,10 @@ def test_batch_cache_round_trip_and_corruption_is_a_miss(database, tmp_path):
             assert db.scalar(select(GraphBatchCacheRecord).where(GraphBatchCacheRecord.batch_key == key)) is None
 
     asyncio.run(exercise())
+
+
+def test_batch_cache_temporary_name_stays_short(tmp_path):
+    path = tmp_path / ('a' * 64) / ('b' * 64 + '-' + 'c' * 16 + '.json.gz')
+    temporary = batches._temporary_path(path)
+    assert temporary.parent == path.parent
+    assert len(temporary.name) <= 24
