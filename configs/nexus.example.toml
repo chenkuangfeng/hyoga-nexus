@@ -128,13 +128,24 @@ index_concurrency = 1
 [background]
 # Unified background jobs outside Run execution. Each lane has its own concurrency, so a slow knowledge index
 # does not block memory capture or delivery. Jobs use leases and heartbeats; a crashed worker's job is reclaimed.
+# Each value is the maximum in-flight jobs for one lane in one worker process. The default total below is the sum
+# of all lanes; there is no separate global cap. Additional background/all workers multiply this total. Changes
+# are read at worker start-up, so restart every background/all worker after editing. Keep knowledge and graph low
+# on small hosts; on SQLite, application concurrency does not remove the database's single-writer limit.
 knowledge_concurrency = 1
+# Knowledge indexing, cleanup and enrichment.
 wiki_concurrency = 1
+# Wiki synthesis plus Wiki and FAQ page indexing.
 graph_concurrency = 1
+# GraphRAG builds. These are usually the most memory- and model-intensive lane; keep 1 unless the host is sized for it.
 memory_concurrency = 1
+# Memory capture and requested memory consolidation.
 maintenance_concurrency = 1
+# Skill installs, session deletion, usage records, scheduled cleanup, retention and WeCom sync.
 delivery_concurrency = 2
+# Automation and channel delivery. This lane is mostly I/O-bound and can usually be raised first.
 automation_concurrency = 1
+# Cron scheduling and due scheduled-task admission.
 # Lease and heartbeat for one claimed job. heartbeat_seconds must be less than lease_seconds.
 lease_seconds = 60
 heartbeat_seconds = 20
