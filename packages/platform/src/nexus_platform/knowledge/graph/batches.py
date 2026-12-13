@@ -69,6 +69,7 @@ def extraction_fingerprint(config: Any) -> str:
         'model_id': str(config.model_id),
         'schema': config.schema.fingerprint(),
         'language': config.language,
+        'max_tokens': config.max_tokens,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 

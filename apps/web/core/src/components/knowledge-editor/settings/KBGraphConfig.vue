@@ -21,6 +21,7 @@ export interface GraphForm {
   language?: string
   concurrent_requests?: number
   batch_size?: number
+  max_tokens?: number
 }
 
 const props = defineProps<{ modelValue: GraphForm, allModels: ModelConfig[], readonly?: boolean }>()
@@ -177,6 +178,15 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
         <template #suffix>分段</template>
       </t-input-number>
       <p class="muted">每个批次包含的原始分段数。批次全部成功才写入缓存；失败后下次从该批重试，未变化的批次直接复用。</p>
+    </div>
+    <div v-if="microsoftMode" class="setting-row">
+      <label>单次输出上限</label>
+      <t-input-number :value="modelValue.max_tokens ?? 8192" :min="256" :max="65536" :step="1024" :decimal-places="0"
+        :disabled="disabled" style="max-width: 320px"
+        @change="(value: number | undefined) => patch({ max_tokens: value ?? 8192 })">
+        <template #suffix>tokens</template>
+      </t-input-number>
+      <p class="muted">单次实体/关系抽取调用的最大输出 token，默认 8192。推理模型请先关闭或降低思考强度；仅在关闭推理后仍被截断时再提高。</p>
     </div>
 
     <div v-if="!microsoftMode" class="setting-row setting-row--section">

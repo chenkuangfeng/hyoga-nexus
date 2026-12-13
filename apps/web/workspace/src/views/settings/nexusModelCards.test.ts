@@ -24,6 +24,7 @@ const view: ModelSettingsView = {
 const form: ModelEditorForm = {
   model_type: 'chat', model_name: 'x', provider_id: '', provider_name: 'New', base_url: 'https://n.example/v1',
   api_key: 'sk', scope: 'personal', protocol: 'openai_chat_completions', context_window_k: 128, max_concurrency: 0,
+  reasoning_effort: '',
 }
 
 test('cards flatten providers, mark defaults and management rights', () => {
@@ -71,4 +72,11 @@ test('clearing a saved concurrency cap persists zero', () => {
 
 test('chat model context window is persisted as K tokens', () => {
   assert.equal(modelOptionsFor({ ...form, context_window_k: 256 }).context_window_k, 256)
+})
+
+test('reasoning effort is written when selected and omitted when following provider default', () => {
+  const selected = modelOptionsFor({ ...form, reasoning_effort: 'none' }, { reasoning_effort: 'high' })
+  assert.equal(selected.reasoning_effort, 'none')
+  const cleared = modelOptionsFor({ ...form, reasoning_effort: '' }, { reasoning_effort: 'high' })
+  assert.equal('reasoning_effort' in cleared, false)
 })

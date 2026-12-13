@@ -76,11 +76,13 @@ PostgreSQL、Qdrant、Elasticsearch、Milvus 引擎代码未经真实环境验�
 强度设为 `none`/`minimal`，不会使用相同参数自动重试。
 
 Microsoft 模式的实体/关系抽取按内容批次执行。批次按当前文档版本分组、版本内按分段 `ordinal` 排序，每批
-`graph.batch_size` 个原始分段（默认 100，范围 1～1000）。批次是原子重试单位：批内全部 Text Unit 成功后才写
-缓存文件并标记 `done`；任意一个失败则整批标记 `failed`、不写缓存，下一次构建尝试把 `failed`/`running` 批次
-重置为 `pending` 后重试。批次缓存键由排序后的分段内容 SHA-256、抽取模型、实体/关系类型、指令、语言、提示词
-版本和 GraphRAG 版本组成，不使用 `version_id`、`chunk_id` 或 `build_id`，因此文档重新上传但内容不变时仍可
-复用。缓存结果按租户和知识库隔离，压缩文件存放在 `data_dir/graphrag_batches`，数据库
+`graph.batch_size` 个原始分段（默认 100，范围 1～1000）。单次抽取调用的输出上限由 `graph.max_tokens` 控制，
+默认 8192，范围 256～65536；它属于知识库 GraphRAG 配置，与模型 Profile 的 `reasoning_effort` 独立。批次是
+原子重试单位：批内全部 Text Unit 成功后才写缓存文件并标记 `done`；任意一个失败则整批标记 `failed`、不写
+缓存，下一次构建尝试把 `failed`/`running` 批次重置为 `pending` 后重试。批次缓存键由排序后的分段内容
+SHA-256、抽取模型、实体/关系类型、指令、语言、提示词版本、GraphRAG 版本和单次输出上限组成，不使用
+`version_id`、`chunk_id` 或 `build_id`，因此文档重新上传但内容不变时仍可复用。缓存结果按租户和知识库隔离，
+压缩文件存放在 `data_dir/graphrag_batches`，数据库
 `knowledge_graph_batch_cache` 只保存引用、SHA-256、大小和 token 统计；文件缺失或校验失败按 miss 处理。
 实体/关系合并后的摘要、社区、社区报告和向量生成仍是全部批次完成后的全局阶段。
 

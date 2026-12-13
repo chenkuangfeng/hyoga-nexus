@@ -375,3 +375,28 @@ def test_cached_batch_items_match_by_content_hash_when_order_changes():
     ]
     payload['items'][0]['entities'] = 'broken'
     assert microsoft.BatchExtractor()._cached_items(payload, plan) is None
+
+
+def test_graphrag_max_tokens_defaults_and_validates():
+    from uuid import uuid4
+
+    settings = {'graph': {'mode': microsoft.MODE, 'model_id': str(uuid4())}}
+    assert graph_config.parse(settings, require_available=False).max_tokens == 8192
+    settings['graph']['max_tokens'] = 16384
+    assert graph_config.parse(settings, require_available=False).max_tokens == 16384
+    for bad in (255, 65537, True, '8192'):
+        settings['graph']['max_tokens'] = bad
+        with pytest.raises(ValueError, match='max_tokens must be an integer in \\[256, 65536\\]'):
+            graph_config.parse(settings, require_available=False)
+
+
+def test_extraction_fingerprint_includes_max_tokens():
+    from uuid import uuid4
+
+    from nexus_platform.knowledge.graph import batches
+
+    settings = {'graph': {'mode': microsoft.MODE, 'model_id': str(uuid4()), 'max_tokens': 8192}}
+    first = graph_config.parse(settings, require_available=False)
+    settings['graph']['max_tokens'] = 16384
+    second = graph_config.parse(settings, require_available=False)
+    assert batches.extraction_fingerprint(first) != batches.extraction_fingerprint(second)

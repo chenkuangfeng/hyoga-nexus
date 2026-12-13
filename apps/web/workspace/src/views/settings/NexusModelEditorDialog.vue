@@ -107,6 +107,20 @@
           </t-input-number>
           <p class="form-desc">{{ $t('nexusModels.contextWindowDesc') }}</p>
         </div>
+        <div class="form-item">
+          <label class="form-label">{{ $t('nexusModels.reasoningEffortLabel') }}</label>
+          <t-select v-model="form.reasoning_effort">
+            <t-option value="" :label="$t('nexusModels.reasoningEffortDefault')" />
+            <t-option value="none" :label="$t('nexusModels.reasoningEffortNone')" />
+            <t-option value="minimal" :label="$t('nexusModels.reasoningEffortMinimal')" />
+            <t-option value="low" :label="$t('nexusModels.reasoningEffortLow')" />
+            <t-option value="medium" :label="$t('nexusModels.reasoningEffortMedium')" />
+            <t-option value="high" :label="$t('nexusModels.reasoningEffortHigh')" />
+            <t-option value="xhigh" :label="$t('nexusModels.reasoningEffortXhigh')" />
+            <t-option value="max" :label="$t('nexusModels.reasoningEffortMax')" />
+          </t-select>
+          <p class="form-desc">{{ $t('nexusModels.reasoningEffortDesc') }}</p>
+        </div>
       </section>
 
       <section class="setting-drawer__section">
@@ -177,7 +191,8 @@ function typeLabel(type: NexusModelType): string {
 
 function emptyForm(): ModelEditorForm {
   return { model_type: 'chat', model_name: '', provider_id: '', provider_name: '', base_url: '', api_key: '',
-    scope: 'personal', protocol: 'openai_chat_completions', context_window_k: 200, max_concurrency: 0 }
+    scope: 'personal', protocol: 'openai_chat_completions', context_window_k: 200, max_concurrency: 0,
+    reasoning_effort: '' }
 }
 
 watch(() => [props.visible, props.tenantId, props.draft, props.editing] as const, ([visible]) => {
@@ -193,6 +208,7 @@ watch(() => [props.visible, props.tenantId, props.draft, props.editing] as const
     protocol: String(card.model.options.protocol || 'openai_chat_completions'),
     context_window_k: typeof card.model.options.context_window_k === 'number' ? card.model.options.context_window_k : 200,
     max_concurrency: typeof card.model.options.max_concurrency === 'number' ? card.model.options.max_concurrency : 0,
+    reasoning_effort: typeof card.model.options.reasoning_effort === 'string' ? card.model.options.reasoning_effort : '',
   } : {
     model_type: props.draft ? (props.draft.type === 'vllm' ? 'vision' : props.draft.type === 'asr' ? 'speech' : props.draft.type) : props.initialType,
     model_name: props.draft?.model_name || '', provider_name: props.draft?.provider || '', base_url: props.draft?.base_url || '',

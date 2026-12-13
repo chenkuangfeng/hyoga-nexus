@@ -83,6 +83,8 @@ export interface ModelEditorForm {
   context_window_k: number
   /** Process-local in-flight request cap for this model Profile; 0 uses `[model].max_concurrency`. */
   max_concurrency: number
+  /** Empty follows the provider default; otherwise sends OpenAI-compatible `reasoning_effort`. */
+  reasoning_effort: string
 }
 
 export type SavePlan =
@@ -113,9 +115,10 @@ export function planSave(form: ModelEditorForm, editing: ModelCard | null, creat
 export function modelOptionsFor(form: ModelEditorForm, previous: Record<string, unknown> = {}): Record<string, unknown> {
   const options: Record<string, unknown> = {}
   if (form.model_type === 'chat') {
-    for (const key of ['stream', 'temperature', 'reasoning_effort', 'text_tools']) {
+    for (const key of ['stream', 'temperature', 'text_tools']) {
       if (key in previous) options[key] = previous[key]
     }
+    if (form.reasoning_effort) options.reasoning_effort = form.reasoning_effort
     options.protocol = form.protocol || 'openai_chat_completions'
     options.context_window_k = Math.min(2000, Math.max(1, Math.round(form.context_window_k || 200)))
   }

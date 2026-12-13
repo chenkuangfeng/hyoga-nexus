@@ -468,7 +468,7 @@ async def _build_microsoft(factory, build, kb, config, chunks) -> None:
 
     async def complete(system: str, prompt: str) -> str:
         return await llm.complete(factory, kb.tenant_id, kb.created_by, config.model_id,
-                                  'knowledge.graphrag', system, prompt, 8192)
+                                  'knowledge.graphrag', system, prompt, config.max_tokens)
 
     try:
         counts = await _run_with_build_timeout(
