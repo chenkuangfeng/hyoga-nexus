@@ -889,7 +889,13 @@ watch(() => native.state.value.events.at(-1)?.event_type, (eventType) => {
 
 watch(activeSessionId, (id) => {
   // A session just created from the welcome state already has its Run streaming.
-  if (id && String(id) === createdSessionId) return
+  if (id && String(id) === createdSessionId) {
+    createdSessionId = ''
+    sessionKind.value = 'chat'
+    sessionKindLoaded.value = true
+    return
+  }
+  createdSessionId = ''
   native.dispose()
   sendGeneration++
   sending.value = false

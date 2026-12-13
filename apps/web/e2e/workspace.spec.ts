@@ -124,6 +124,7 @@ test('欢迎页后台预热时仍会即时回显首条消息', async ({ page, ap
     await expect(waiting).toContainText('正在准备回复')
     releaseCreate()
     await expect(page).toHaveURL(/chat\/s1$/)
+    await expect(composer).toBeVisible()
     await expect(waiting).toContainText('正在思考')
     await expect.poll(() => api.requests.includes(`POST ${root}/sessions/s1/prepare`)).toBe(true)
   } finally {
