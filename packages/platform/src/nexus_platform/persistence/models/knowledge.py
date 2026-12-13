@@ -204,6 +204,8 @@ class KnowledgeChunkRecord(Base):
                                              nullable=False)
     ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    #: SHA-256 of the text sent to graph extraction; empty for rows created before this column existed.
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False, default='', server_default='')
     #: Immutable parser output. Manual edits replace ``content`` and keep this for parent reconstruction.
     source_content: Mapped[str] = mapped_column(Text, nullable=False, default='', server_default='')
     #: Incremented on every user edit or rollback and used for optimistic concurrency.
@@ -309,7 +311,8 @@ class KnowledgeJobRecord(Base):
 __all__ = ['VectorStoreRecord', 'StorageBackendRecord', 'KnowledgeBaseRecord', 'KnowledgeDocumentRecord',
            'KnowledgeDocumentVersionRecord', 'KnowledgeChunkRecord', 'KnowledgeChunkRevisionRecord',
            'KnowledgeTransferTaskRecord', 'KnowledgeJobRecord', 'GraphStoreRecord',
-           'GraphBuildRecord', 'GraphEntityRecord', 'GraphRelationRecord', 'GraphCommunityRecord',
+           'GraphBuildRecord', 'GraphBuildBatchRecord', 'GraphBatchCacheRecord',
+           'GraphEntityRecord', 'GraphRelationRecord', 'GraphCommunityRecord',
            'GraphExtractionCacheRecord', 'FaqEntryRecord', 'KnowledgeTagRecord', 'ParserEngineConfigRecord']
 
 
@@ -368,6 +371,62 @@ class GraphBuildRecord(Base):
     created_by: Mapped[UUID] = mapped_column(ForeignKey('users.id', ondelete='RESTRICT'), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class GraphBuildBatchRecord(Base):
+    """One atomic extraction batch of a graph build.
+
+    ``done`` means every chunk in the batch succeeded and its content-addressed cache row was written. Failed or
+    interrupted batches become retryable on the next attempt of the same build.
+    """
+
+    __tablename__ = 'knowledge_graph_build_batches'
+    __table_args__ = (
+        CheckConstraint("state IN ('pending','running','done','failed')", name='ck_graph_build_batches_state'),
+        UniqueConstraint('build_id', 'batch_no', name='uq_graph_build_batches_number'),
+        Index('ix_graph_build_batches_build_state', 'build_id', 'state'),
+        Index('ix_graph_build_batches_key', 'batch_key'),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    build_id: Mapped[UUID] = mapped_column(ForeignKey('knowledge_graph_builds.id', ondelete='CASCADE'), nullable=False)
+    batch_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    batch_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default='pending')
+    item_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    chunk_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class GraphBatchCacheRecord(Base):
+    """Result index for one content-addressed extraction batch.
+
+    The compressed result lives outside the database. Rows are inserted only after the file is complete; a missing
+    or corrupt file is treated as a cache miss and replaced on the next build.
+    """
+
+    __tablename__ = 'knowledge_graph_batch_cache'
+    __table_args__ = (
+        UniqueConstraint('tenant_id', 'kb_id', 'batch_key', name='uq_graph_batch_cache_key'),
+        Index('ix_graph_batch_cache_lru', 'kb_id', 'last_used_at'),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey('tenants.id', ondelete='CASCADE'), nullable=False)
+    kb_id: Mapped[UUID] = mapped_column(ForeignKey('knowledge_bases.id', ondelete='CASCADE'), nullable=False)
+    batch_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    result_ref: Mapped[str] = mapped_column(String(1024), nullable=False)
+    result_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    result_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    item_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class GraphEntityRecord(Base):

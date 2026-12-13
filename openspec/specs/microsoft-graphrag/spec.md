@@ -250,3 +250,38 @@ Microsoft GraphRAG 构建 SHALL 支持 `[knowledge].graph_build_timeout_seconds`
 
 - **WHEN** GraphRAG 对话或 Embedding 请求超过 `graph_model_timeout_seconds`
 - **THEN** 该请求按既有模型重试策略处理，不提前使用通用 30/60 秒超时
+
+### Requirement: GraphRAG 内容批次抽取与缓存
+
+Microsoft GraphRAG SHALL 把当前文档版本的原始分段按 `graph.batch_size` 切分为抽取批次，缺省 `100`，有效范围
+`1` 到 `1000`。批次 SHALL 按文档版本分组，并在版本内按分段 `ordinal` 排序。一个批次 SHALL 是原子重试和缓存单位：
+批内全部 Text Unit 成功后才可写入缓存并标记完成；任意一个失败 SHALL 使整批不写缓存，并在下一次构建尝试时重试。
+
+批次缓存键 SHALL 只由批内分段内容 SHA-256、抽取模型、实体/关系类型、指令、语言、提示词版本和 GraphRAG 版本
+组成，不得包含 `version_id`、`chunk_id` 或 `build_id`。文档重新上传导致版本和分段 ID 变化但内容不变时，缓存
+SHALL 继续命中。缓存文件缺失、读取失败或 SHA-256 校验失败时 SHALL 按未命中处理并重新抽取。
+
+实体/关系摘要、社区发现、社区报告和向量生成 SHALL 在全部批次成功后作为全局阶段执行，不拆分为独立后台任务。
+构建进度 SHALL 报告批次总数、完成批次数、失败批次数、缓存命中批次数和实际模型调用次数。
+
+#### Scenario: 内容未变化时复用批次缓存
+
+- **WHEN** 文档重新上传且分段文本与抽取配置未变化
+- **THEN** 新构建不重复调用抽取模型，并按当前 chunk id 映射缓存中的实体和关系来源。
+
+#### Scenario: 批次内部分段落失败
+
+- **WHEN** 一个批次中的任一 Text Unit 调用模型失败
+- **THEN** 该批次标记为 `failed`，不写入内容缓存
+- **AND** 下一次构建尝试把失败或中断批次重置为 `pending` 后重试，已完成批次保持 `done`。
+
+#### Scenario: 内容或抽取配置变化
+
+- **WHEN** 分段文本、实体类型、关系类型、指令、语言或抽取模型发生变化
+- **THEN** 批次缓存键变化，相关批次重新抽取。
+
+#### Scenario: 非法批次大小
+
+- **WHEN** 提交非整数、小于 `1` 或大于 `1000` 的 `graph.batch_size`
+- **THEN** 知识库设置接口返回校验错误，不保存配置
+- **AND** 非 Microsoft GraphRAG 模式忽略该字段

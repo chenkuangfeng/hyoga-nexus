@@ -224,3 +224,154 @@ def test_rate_limit_is_retained_as_build_diagnostic(tmp_path):
     with pytest.raises(RuntimeError, match='model_rate_limited'):
         asyncio.run(microsoft.build(tmp_path / 'rate-limited', [('c', 'v', 'A depends on B.')], rejected, embed,
                                      [], 'none'))
+
+
+class _MemoryBatchCache:
+    """Content cache stand-in; the file/DB implementation is covered by test_graph_batches."""
+
+    def __init__(self):
+        self.payloads: dict[str, dict] = {}
+        self.saves = 0
+
+    async def load(self, key):
+        return self.payloads.get(key)
+
+    async def save(self, key, items, **_kwargs):
+        self.saves += 1
+        self.payloads[key] = {'items': items}
+
+
+def _batch_fixture(text: str):
+    from uuid import uuid4
+
+    from nexus_platform.knowledge.graph import batches
+    from nexus_platform.knowledge.hashing import text_hash
+
+    settings = {'graph': {'mode': microsoft.MODE, 'model_id': str(uuid4()), 'entity_types': ['organization']}}
+    config = graph_config.parse(settings, require_available=False)
+    digest = text_hash(text)
+    key = batches.batch_key([digest], batches.extraction_fingerprint(config))
+    return digest, key
+
+
+@pytest.mark.skipif(not microsoft.available(), reason='install the graphrag extra to run the native pipeline')
+def test_batched_build_reuses_extraction_cache_across_chunk_ids(tmp_path):
+    from uuid import uuid4
+
+    from types import SimpleNamespace
+
+    from nexus_platform.knowledge.graph import batches
+
+    text = 'A depends on B for authentication.'
+    digest, key = _batch_fixture(text)
+    extraction_calls: list[str] = []
+
+    async def complete(system, prompt):
+        if 'schema' in system:
+            return json.dumps({
+                'title': 'Authentication', 'summary': 'A depends on B', 'rating': 5,
+                'rating_explanation': 'Explains the dependency',
+                'findings': [{'summary': 'Dependency', 'explanation': 'A depends on B.'}],
+            })
+        if 'MANY entities' in prompt:
+            return '<|COMPLETE|>'
+        if '("entity"' in prompt.lower() or 'entity_types' in prompt:
+            extraction_calls.append(prompt)
+            return ('("entity"<|>A<|>ORGANIZATION<|>A consumes B)##'
+                    '("entity"<|>B<|>ORGANIZATION<|>B authenticates A)##'
+                    '("relationship"<|>A<|>B<|>A depends on B<|>9)<|COMPLETE|>')
+        return 'A depends on B.'
+
+    async def embed(texts):
+        return [[0.1, 0.2, 0.3] for _ in texts]
+
+    cache = _MemoryBatchCache()
+
+    def extractor(chunk_id: str, states: list[str], progress_events: list[dict]):
+        plan = SimpleNamespace(record_id=uuid4(), batch_no=0, batch_key=key, chunk_ids=(chunk_id,),
+                               content_hashes=(digest,), state='pending')
+        return microsoft.BatchExtractor(
+            plans=[plan], cache=cache,
+            mark_batch=lambda record_id, state, **_kwargs: states.append(state),
+            progress=lambda **fields: progress_events.append(fields),
+        )
+
+    first_states: list[str] = []
+    first_progress: list[dict] = []
+    first = asyncio.run(microsoft.build(
+        tmp_path / 'one', [('chunk-a', 'version', text)], complete, embed, ['organization'],
+        batch_extractor=extractor('chunk-a', first_states, first_progress)))
+    assert first == {'entities': 2, 'relationships': 1, 'communities': 1, 'dimension': 3}
+    assert first_states == ['running', 'done']
+    assert first_progress[-1]['model_calls'] >= 1 and first_progress[-1]['cache_hits'] == 0
+    assert cache.saves == 1 and len(extraction_calls) == 1
+
+    second_states: list[str] = []
+    second_progress: list[dict] = []
+    second = asyncio.run(microsoft.build(
+        tmp_path / 'two', [('chunk-b', 'version', text)], complete, embed, ['organization'],
+        batch_extractor=extractor('chunk-b', second_states, second_progress)))
+    assert second == first
+    assert second_states == ['done']
+    assert second_progress[-1]['model_calls'] == 0 and second_progress[-1]['cache_hits'] == 1
+    assert cache.saves == 1 and len(extraction_calls) == 1
+
+
+@pytest.mark.skipif(not microsoft.available(), reason='install the graphrag extra to run the native pipeline')
+def test_batched_extraction_failure_marks_batch_and_skips_cache(tmp_path):
+    from nexus_core.runtime import RuntimeFault
+
+    text = 'A depends on B for authentication.'
+    digest, key = _batch_fixture(text)
+
+    async def complete(system, prompt):
+        if 'schema' in system:
+            return json.dumps({'title': 'Authentication', 'summary': 'A depends on B', 'rating': 5,
+                               'rating_explanation': 'Explains the dependency',
+                               'findings': [{'summary': 'Dependency', 'explanation': 'A depends on B.'}]})
+        if 'MANY entities' in prompt:
+            return '<|COMPLETE|>'
+        if '("entity"' in prompt.lower() or 'entity_types' in prompt:
+            raise RuntimeFault('model_empty_response')
+        return 'A depends on B.'
+
+    async def embed(texts):
+        return [[0.1, 0.2, 0.3] for _ in texts]
+
+    from uuid import uuid4
+
+    from types import SimpleNamespace
+
+    from nexus_platform.knowledge.graph import batches
+
+    cache = _MemoryBatchCache()
+    states: list[str] = []
+    plan = SimpleNamespace(record_id=uuid4(), batch_no=0, batch_key=key, chunk_ids=('chunk-a',),
+                           content_hashes=(digest,), state='pending')
+    extractor = microsoft.BatchExtractor(plans=[plan], cache=cache,
+                                         mark_batch=lambda record_id, state, **_kwargs: states.append(state),
+                                         progress=lambda **_fields: None)
+    with pytest.raises(RuntimeError, match='model_empty_response'):
+        asyncio.run(microsoft.build(tmp_path / 'failed', [('chunk-a', 'version', text)], complete, embed,
+                                    ['organization'], batch_extractor=extractor))
+    assert states == ['running', 'failed']
+    assert cache.saves == 0
+
+
+def test_cached_batch_items_match_by_content_hash_when_order_changes():
+    from types import SimpleNamespace
+
+    plan = SimpleNamespace(chunk_ids=('chunk-2', 'chunk-1'), content_hashes=('b' * 64, 'a' * 64))
+    payload = {'items': [
+        {'slot': 0, 'content_hash': 'a' * 64,
+         'entities': [{'title': 'A', 'type': 'ORG', 'description': 'A'}], 'relationships': []},
+        {'slot': 1, 'content_hash': 'b' * 64,
+         'entities': [{'title': 'B', 'type': 'ORG', 'description': 'B'}], 'relationships': []},
+    ]}
+    items = microsoft.BatchExtractor()._cached_items(payload, plan)
+    assert items is not None
+    assert [(item['entities'][0]['title'], item['entities'][0]['source_id']) for item in items] == [
+        ('B', 'chunk-2'), ('A', 'chunk-1'),
+    ]
+    payload['items'][0]['entities'] = 'broken'
+    assert microsoft.BatchExtractor()._cached_items(payload, plan) is None

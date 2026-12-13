@@ -34,13 +34,16 @@ from nexus_knowledge.graph import community as community_rules
 from nexus_knowledge.graph import extract, merge
 from nexus_knowledge.index import IndexRow
 from nexus_knowledge.text import tokenize
+from nexus_platform.knowledge.hashing import text_hash
 from nexus_platform.configuration import knowledge_settings
 from nexus_platform.errors import NotFound, PlatformError
 from nexus_platform.knowledge import embedding, stores
-from nexus_platform.persistence.models import (GraphBuildRecord, GraphStoreRecord, GraphExtractionCacheRecord, KnowledgeBaseRecord,
+from nexus_platform.persistence.models import (GraphBuildRecord, GraphBuildBatchRecord, GraphStoreRecord,
+                                               GraphExtractionCacheRecord, KnowledgeBaseRecord,
                                                KnowledgeChunkRecord, KnowledgeDocumentRecord,
                                                KnowledgeDocumentVersionRecord)
 from . import config as graph_config
+from . import batches
 from . import microsoft
 from . import llm
 from .store import CommunityOut, EntityOut, GraphStore, RelationOut, SqlGraphStore, WrittenGraph, assign_ids
@@ -177,7 +180,7 @@ def _append_event(progress: Any, stage: str, message: str, **fields: Any) -> lis
     existing = progress.get('events') if isinstance(progress, dict) else None
     events = [item for item in existing if isinstance(item, dict)][-EVENT_LIMIT + 1:] if isinstance(existing, list) else []
     event: dict[str, Any] = {'at': utc_now().isoformat(), 'stage': stage, 'message': message}
-    for key in ('done', 'total', 'model_calls', 'truncated', 'recovered', 'entity_count', 'relation_count',
+    for key in ('done', 'total', 'cache_hits', 'model_calls', 'truncated', 'recovered', 'entity_count', 'relation_count',
                 'community_count', 'heartbeat_at'):
         value = fields.get(key)
         if value is not None:
@@ -345,12 +348,14 @@ def _current(factory, build_id: UUID):
                 KnowledgeDocumentVersionRecord.state.in_(('pending', 'parsed', 'embedded'))).limit(1)) is not None:
             raise _Deferred()
         rows = db.execute(select(KnowledgeChunkRecord.id, KnowledgeChunkRecord.version_id,
-                                 KnowledgeChunkRecord.content).join(
+                                 KnowledgeChunkRecord.content, KnowledgeChunkRecord.ordinal,
+                                 KnowledgeChunkRecord.content_hash).join(
             KnowledgeDocumentRecord, KnowledgeDocumentRecord.current_version_id == KnowledgeChunkRecord.version_id)
             .where(KnowledgeDocumentRecord.kb_id == kb.id, KnowledgeDocumentRecord.status == 'active',
                    KnowledgeChunkRecord.parent_id.is_(None))
             .order_by(KnowledgeChunkRecord.version_id, KnowledgeChunkRecord.ordinal)).all()
-        return build, kb, config, [(str(c), str(v), text) for c, v, text in rows]
+        return build, kb, config, [(str(c), str(v), text, ordinal, content_hash or text_hash(text))
+                                   for c, v, text, ordinal, content_hash in rows]
 
 
 async def _build(factory, build_id: UUID) -> None:
@@ -366,7 +371,7 @@ async def _build(factory, build_id: UUID) -> None:
     # 1. extract (cached per chunk)
     extractions: list[tuple[merge.Source, extract.Extraction]] = []
     fresh = 0
-    for index, (chunk_id, version_id, text) in enumerate(chunks):
+    for index, (chunk_id, version_id, text, _ordinal, _content_hash) in enumerate(chunks):
         key = extract.cache_key(text, config.schema, model_key, mode)
         with factory() as db:
             cached = db.scalar(select(GraphExtractionCacheRecord.result).where(
@@ -417,7 +422,7 @@ async def _build(factory, build_id: UUID) -> None:
     await _index(factory, build_id, written)
 
     # 6. activate
-    versions = sorted({v for _, v, _ in chunks})
+    versions = sorted({version_id for _, version_id, *_ in chunks})
     superseded: list[UUID] = []
     with factory() as db, db.begin():
         current = db.get(GraphBuildRecord, build_id)
@@ -440,8 +445,26 @@ async def _build_microsoft(factory, build, kb, config, chunks) -> None:
     model_id = kb.embedding_model_id
     if model_id is None:
         raise ValueError('Microsoft GraphRAG needs an embedding model')
-    _progress(factory, build.id, 'extract', total=len(chunks))
+    # Empty parent chunks are not written as GraphRAG text units, so they must not enter a batch either.
+    chunks = [item for item in chunks if item[2].strip()]
+    _progress(factory, build.id, 'extract', total=len(chunks), cache_hits=0, model_calls=0)
     client = await embedding.aembedder(factory, kb.tenant_id, kb.created_by, model_id, 'knowledge.graphrag')
+
+    fingerprint = batches.extraction_fingerprint(config)
+    planned = batches.plan_batches(
+        [(chunk_id, version_id, ordinal, content_hash) for chunk_id, version_id, _text, ordinal, content_hash in chunks],
+        config.batch_size, fingerprint,
+    )
+    plans = batches.ensure_build_batches(factory, build.id, planned)
+    cache = batches.BatchCache(factory, kb.tenant_id, kb.id)
+
+    def mark(record_id, state, *, error_code=None, error_message=None):
+        batches.mark_batch(factory, record_id, state, error_code=error_code, error_message=error_message)
+
+    def progress(**fields):
+        _progress(factory, build.id, 'extract', **fields)
+
+    extractor = microsoft.BatchExtractor(plans=plans, cache=cache, mark_batch=mark, progress=progress)
 
     async def complete(system: str, prompt: str) -> str:
         return await llm.complete(factory, kb.tenant_id, kb.created_by, config.model_id,
@@ -451,8 +474,9 @@ async def _build_microsoft(factory, build, kb, config, chunks) -> None:
         counts = await _run_with_build_timeout(
             knowledge_settings().graph_build_timeout_seconds,
             microsoft.build(microsoft.directory(kb.tenant_id, kb.id, build.id),
-                            chunks, complete, client.embed, config.schema.entity_types,
-                            config.cache_type, config.language, config.concurrent_requests),
+                            [(chunk_id, version_id, text) for chunk_id, version_id, text, *_ in chunks],
+                            complete, client.embed, config.schema.entity_types,
+                            config.cache_type, config.language, config.concurrent_requests, extractor),
         )
     finally:
         await client.close()
@@ -472,12 +496,18 @@ async def _build_microsoft(factory, build, kb, config, chunks) -> None:
         for old in ready:
             old.state, old.updated_at = 'superseded', utc_now()
         current.state, current.stage, current.error, current.updated_at = 'ready', 'done', None, utc_now()
-        current.version_ids = sorted({version for _, version, text in chunks if text.strip()})
+        current.version_ids = sorted({version_id for _, version_id, text, *_ in chunks if text.strip()})
         current.entity_count, current.relation_count = counts['entities'], counts['relationships']
         current.community_count = counts['communities']
         current.progress = _with_event(current.progress, 'done', 'GraphRAG 构建完成', entity_count=current.entity_count,
                                        relation_count=current.relation_count, community_count=current.community_count)
-        current.progress.update({'dimension': counts['dimension'], 'embedding_model_id': str(model_id)})
+        batch_states = list(db.scalars(select(GraphBuildBatchRecord.state).where(
+            GraphBuildBatchRecord.build_id == current.id)))
+        current.progress.update({
+            'dimension': counts['dimension'], 'embedding_model_id': str(model_id),
+            'batches_total': len(batch_states), 'batches_done': batch_states.count('done'),
+            'batches_failed': batch_states.count('failed'),
+        })
         obsolete = [old.id for old in ready if old.mode == microsoft.MODE]
     for old_id in obsolete:
         await _remove_microsoft(microsoft.directory(kb.tenant_id, kb.id, old_id))

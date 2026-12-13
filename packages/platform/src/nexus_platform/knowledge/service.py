@@ -39,6 +39,7 @@ from nexus_platform.persistence.models import (FaqEntryRecord, KnowledgeBaseReco
                                                KnowledgeDocumentVersionRecord, KnowledgeJobRecord, KnowledgeTagRecord,
                                                KnowledgeTransferTaskRecord, UserRecord)
 from . import access, media, organize, stores
+from .hashing import text_hash
 from nexus_knowledge.retrieval import synonyms as synonym_rules
 from .graph import config as graph_config
 from . import faq as faq_rules
@@ -1028,7 +1029,7 @@ def prepare_copy(db: Session, tenant_id: UUID, user_id: UUID, *, source_kb_id: U
                 chunk_map[chunk.id] = chunk_id
                 copied_chunks.append((KnowledgeChunkRecord(
                     id=chunk_id, kb_id=target.id, version_id=version_id, ordinal=chunk.ordinal,
-                    content=chunk.content, source_content=chunk.source_content,
+                    content=chunk.content, content_hash=text_hash(chunk.content), source_content=chunk.source_content,
                     content_revision=chunk.content_revision, index_status=chunk.index_status,
                     last_editor_id=chunk.last_editor_id, page=chunk.page, section=list(chunk.section or []),
                     char_start=chunk.char_start, char_end=chunk.char_end, parent_id=None,

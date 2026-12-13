@@ -28,6 +28,7 @@ from nexus_platform.errors import Conflict, NotFound
 from nexus_platform.persistence.models import (KnowledgeBaseRecord, KnowledgeChunkRecord,
                                                KnowledgeChunkRevisionRecord, KnowledgeDocumentRecord,
                                                KnowledgeDocumentVersionRecord)
+from .hashing import text_hash
 from . import access, embedding, stores
 from .enrich import models_of
 from .graph import llm
@@ -212,6 +213,7 @@ def _rebuild_parent_content(db: Session, chunk: KnowledgeChunkRecord) -> None:
     for start, end, content, _ in sorted(selected, key=lambda item: item[0], reverse=True):
         chars[start:end] = content
     parent.content = ''.join(chars) + ''.join(f'\n\n{body}' for body in conflicts)
+    parent.content_hash = text_hash(parent.content)
 
 
 def update_chunk(db: Session, tenant_id: UUID, user_id: UUID, chunk_id: UUID, *, content: str | None = None,
@@ -248,6 +250,7 @@ def update_chunk(db: Session, tenant_id: UUID, user_id: UUID, chunk_id: UUID, *,
         chunk.source_content = chunk.content
     body_changed = new_content != chunk.content
     chunk.content = new_content
+    chunk.content_hash = text_hash(new_content)
     chunk.is_enabled = new_enabled
     chunk.content_revision = old_revision + 1
     chunk.last_editor_id = str(user_id)

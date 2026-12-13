@@ -56,7 +56,8 @@ def status(db: Session, kb: KnowledgeBaseRecord) -> dict[str, Any]:
                        'model_id': raw.get('model_id'), 'entity_types': raw.get('entity_types', []),
                        **({'cache_type': raw.get('cache_type') or 'json',
                            'language': raw.get('language') or 'Chinese',
-                           'concurrent_requests': raw.get('concurrent_requests', 0)}
+                           'concurrent_requests': raw.get('concurrent_requests', 0),
+                           'batch_size': raw.get('batch_size', 100)}
                           if raw.get('mode') == microsoft.MODE else {}),
                        'relation_types': raw.get('relation_types', []), 'instructions': raw.get('instructions', '')},
             'ready': _build_view(None if missing else ready), 'latest': _build_view(latest if latest is not ready else None),

@@ -8,7 +8,7 @@ from functools import lru_cache
 from importlib.util import find_spec
 from pathlib import Path
 from shutil import rmtree
-from typing import Any
+from typing import Any, Sequence
 from uuid import UUID
 
 from nexus_core.runtime import RuntimeFault
@@ -23,7 +23,20 @@ _models: ContextVar[tuple] = ContextVar('nexus_graphrag_models')
 #: Mutable per-build state shared by GraphRAG's child tasks. Any completion or embedding failure is terminal for the
 #: build, so later calls fail immediately instead of repeating the same error for every text unit.
 _fatal: ContextVar[dict | None] = ContextVar('nexus_graphrag_fatal', default=None)
+_batch_extractor: ContextVar[Any | None] = ContextVar('nexus_graphrag_batch_extractor', default=None)
+_completion_calls: ContextVar[list[int] | None] = ContextVar('nexus_graphrag_completion_calls', default=None)
 logger = logging.getLogger(__name__)
+
+BATCH_WORKFLOWS = (
+    'create_final_documents',
+    'extract_graph_batched',
+    'finalize_graph',
+    'extract_covariates',
+    'create_communities',
+    'create_final_text_units',
+    'create_community_reports',
+    'generate_text_embeddings',
+)
 
 
 def _failure_reason(exc: BaseException) -> str:
@@ -144,6 +157,9 @@ class Completion:
             key = self.cache_key_creator({'system': system, 'prompt': prompt}) if self.cache is not None else None
             response = await self.cache.get(key) if key is not None else None
             if response is None:
+                counter = _completion_calls.get()
+                if counter is not None:
+                    counter[0] += 1
                 response = await self.complete(system, prompt)
             if not isinstance(response, str) or not response.strip():
                 raise RuntimeFault('model_empty_response')
@@ -189,6 +205,204 @@ class Embedding:
     def embedding(self, *, input, **kwargs):
         from types import SimpleNamespace
         return SimpleNamespace(first_embedding=self.query_vector)
+
+
+class BatchExtractor:
+    """Run GraphRAG extraction in atomic, content-addressed batches.
+
+    ``plans`` are build batch rows. On a hit cached items are matched by content hash and reattached to the current
+    chunk ids; on a miss every text unit in the batch is extracted before anything becomes durable.
+    """
+
+    def __init__(self, *, plans=None, cache=None, mark_batch=None, progress=None):
+        self.plans = list(plans or ())
+        self.cache = cache
+        self.mark_batch = mark_batch or (lambda *_args, **_kwargs: None)
+        self.progress = progress or (lambda **_kwargs: None)
+
+    async def extract(self, config, context):
+        from graphrag.cache.cache_key_creator import cache_key_creator
+        from graphrag.data_model.data_reader import DataReader
+        from graphrag.index.operations.extract_graph.extract_graph import (
+            _merge_entities, _merge_relationships, filter_orphan_relationships,
+        )
+        from graphrag.index.operations.extract_graph.graph_extractor import (
+            RECORD_DELIMITER, TUPLE_DELIMITER, GraphExtractor,
+        )
+        from graphrag.index.workflows.extract_graph import get_summarized_entities_relationships
+        from graphrag_llm.completion import create_completion
+        from pandas import DataFrame
+
+        units = await DataReader(context.output_table_provider).text_units()
+        rows = {str(row['id']): row for row in units.to_dict('records')}
+        plans = self.plans or [self._whole_corpus(rows)]
+        total = sum(len(plan.chunk_ids) for plan in plans)
+        done = cache_hits = model_calls = 0
+
+        extraction_config = config.get_completion_model_config(config.extract_graph.completion_model_id)
+        summarization_config = config.get_completion_model_config(
+            config.summarize_descriptions.completion_model_id)
+        extraction_model = create_completion(
+            extraction_config,
+            cache=context.cache.child(config.extract_graph.model_instance_name),
+            cache_key_creator=cache_key_creator,
+        )
+        summarization_model = create_completion(
+            summarization_config,
+            cache=context.cache.child(config.summarize_descriptions.model_instance_name),
+            cache_key_creator=cache_key_creator,
+        )
+        extraction_prompts = config.extract_graph.resolved_prompts()
+        summarization_prompts = config.summarize_descriptions.resolved_prompts()
+        extractor = GraphExtractor(extraction_model, extraction_prompts.extraction_prompt,
+                                   config.extract_graph.max_gleanings)
+        semaphore = asyncio.Semaphore(max(1, config.concurrent_requests))
+        cached_items: list[dict[str, Any]] = []
+
+        for plan in plans:
+            payload = await self.cache.load(plan.batch_key) if self.cache is not None and plan.batch_key else None
+            items = self._cached_items(payload, plan)
+            if items is None:
+                self.mark_batch(plan.record_id, 'running')
+                try:
+                    items, calls = await self._extract_plan(
+                        extractor, rows, plan, semaphore, TUPLE_DELIMITER, RECORD_DELIMITER,
+                        config.extract_graph.entity_types)
+                except Exception as exc:
+                    reason = _failure_reason(exc)
+                    self.mark_batch(plan.record_id, 'failed', error_code=reason,
+                                    error_message=f'{type(exc).__name__}: {exc}')
+                    raise
+                if self.cache is not None and plan.batch_key:
+                    await self.cache.save(plan.batch_key, items)
+                items = self._remap_items(items, plan.chunk_ids)
+                model_calls += calls
+            else:
+                cache_hits += 1
+            self.mark_batch(plan.record_id, 'done')
+            cached_items.extend(items)
+            done += len(plan.chunk_ids)
+            self.progress(done=done, total=total, cache_hits=cache_hits, model_calls=model_calls)
+
+        entity_dfs, relationship_dfs = [], []
+        for item in cached_items:
+            if item['entities']:
+                entity_dfs.append(DataFrame(item['entities']))
+            if item['relationships']:
+                relationship_dfs.append(DataFrame(item['relationships']))
+        if not entity_dfs:
+            raise ValueError('Graph Extraction failed. No entities detected during extraction.')
+        if not relationship_dfs:
+            raise ValueError('Graph Extraction failed. No relationships detected during extraction.')
+        entities = _merge_entities(entity_dfs)
+        relationships = filter_orphan_relationships(_merge_relationships(relationship_dfs), entities)
+        return await get_summarized_entities_relationships(
+            extracted_entities=entities,
+            extracted_relationships=relationships,
+            callbacks=context.callbacks,
+            model=summarization_model,
+            max_summary_length=config.summarize_descriptions.max_length,
+            max_input_tokens=config.summarize_descriptions.max_input_tokens,
+            summarization_prompt=summarization_prompts.summarize_prompt,
+            num_threads=config.concurrent_requests,
+        )
+
+    @staticmethod
+    def _whole_corpus(rows: dict[str, Any]):
+        from types import SimpleNamespace
+        return SimpleNamespace(record_id=None, batch_no=0, batch_key='', chunk_ids=tuple(rows), content_hashes=(),
+                               state='pending')
+
+    def _cached_items(self, payload: dict[str, Any] | None, plan) -> list[dict[str, Any]] | None:
+        if payload is None:
+            return None
+        items = payload.get('items')
+        if not isinstance(items, list) or len(items) != len(plan.chunk_ids):
+            return None
+        if not all(isinstance(item, dict) for item in items):
+            return None
+        if not plan.content_hashes:
+            if any(item.get('slot') != index for index, item in enumerate(items)):
+                return None
+            try:
+                return [self._remap(item, chunk_id) for item, chunk_id in zip(items, plan.chunk_ids, strict=True)]
+            except (KeyError, TypeError):
+                return None
+        # The key sorts hashes, so a rebuilt batch may present the same content in a different slot order.
+        # Match by content hash and reattach each cached item to the current chunk id.
+        by_hash: dict[str, list[dict[str, Any]]] = {}
+        for item in items:
+            digest = item.get('content_hash')
+            if not isinstance(digest, str):
+                return None
+            by_hash.setdefault(digest, []).append(item)
+        remapped: list[dict[str, Any]] = []
+        try:
+            for chunk_id, digest in zip(plan.chunk_ids, plan.content_hashes, strict=True):
+                bucket = by_hash.get(digest)
+                if not bucket:
+                    return None
+                remapped.append(self._remap(bucket.pop(0), chunk_id))
+        except (KeyError, TypeError):
+            return None
+        return remapped
+
+    @staticmethod
+    def _remap_items(items: list[dict[str, Any]], chunk_ids: Sequence[str]) -> list[dict[str, Any]]:
+        return [BatchExtractor._remap(item, chunk_id) for item, chunk_id in zip(items, chunk_ids, strict=True)]
+
+    @staticmethod
+    def _remap(item: dict[str, Any], chunk_id: str) -> dict[str, Any]:
+        return {
+            'entities': [{**record, 'source_id': chunk_id} for record in item['entities']],
+            'relationships': [{**record, 'source_id': chunk_id} for record in item['relationships']],
+        }
+
+    async def _extract_plan(self, extractor, rows: dict[str, Any], plan, semaphore, tuple_delimiter: str,
+                            record_delimiter: str,
+                            entity_types: Sequence[str]) -> tuple[list[dict[str, Any]], int]:
+        async def one(slot: int, chunk_id: str) -> dict[str, Any]:
+            row = rows.get(chunk_id)
+            if row is None:
+                raise RuntimeError(f'GraphRAG text unit {chunk_id} is missing')
+            async with semaphore:
+                result = await extractor._process_document(str(row['text']), list(entity_types))
+                entities, relationships = extractor._process_result(result, chunk_id, tuple_delimiter,
+                                                                    record_delimiter)
+            return {
+                'slot': slot,
+                'content_hash': plan.content_hashes[slot] if plan.content_hashes else '',
+                'entities': [_without_source(record) for record in entities.to_dict('records')],
+                'relationships': [_without_source(record) for record in relationships.to_dict('records')],
+            }
+
+        counter = [0]
+        token = _completion_calls.set(counter)
+        try:
+            tasks = [asyncio.create_task(one(slot, chunk_id)) for slot, chunk_id in enumerate(plan.chunk_ids)]
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
+        finally:
+            _completion_calls.reset(token)
+        return list(results), counter[0]
+
+def _without_source(record: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in record.items() if key != 'source_id'}
+
+
+async def _batched_extract_workflow(config, context):
+    """GraphRAG workflow entry used only when a :class:`BatchExtractor` is supplied."""
+    from graphrag.index.typing.workflow import WorkflowFunctionOutput
+
+    extractor = _batch_extractor.get()
+    if extractor is None:
+        raise RuntimeError('GraphRAG batch extractor is not configured')
+    entities, relationships = await extractor.extract(config, context)
+    await context.output_table_provider.write_dataframe('entities', entities)
+    await context.output_table_provider.write_dataframe('relationships', relationships)
+    return WorkflowFunctionOutput(result={'entities': entities, 'relationships': relationships})
 
 
 def _language_prompts(path: Path, language: str) -> dict[str, str]:
@@ -237,7 +451,7 @@ def _language_prompts(path: Path, language: str) -> dict[str, str]:
 
 
 def _config(path: Path, dimension: int, entity_types=(), cache_type: str = 'none', language: str | None = None,
-            concurrent_requests: int = 1):
+            concurrent_requests: int = 1, workflows: Sequence[str] | None = None):
     from graphrag.config.models.graph_rag_config import GraphRagConfig
     from graphrag_llm.completion.completion_factory import register_completion
     from graphrag_llm.embedding.embedding_factory import register_embedding
@@ -256,6 +470,7 @@ def _config(path: Path, dimension: int, entity_types=(), cache_type: str = 'none
         output_storage={'base_dir': str(path / 'output')},
         reporting={'base_dir': str(path / 'logs')},
         cache={'type': cache_type, 'storage': {'base_dir': str(path / 'cache')}},
+        workflows=list(workflows) if workflows else None,
         extract_graph=extraction,
         summarize_descriptions={'prompt': prompts['summarize_descriptions']} if prompts else {},
         community_reports={'graph_prompt': prompts['community_report'],
@@ -451,13 +666,18 @@ def browse_table(path: Path, resource: str, query: str, offset: int, limit: int,
 
 
 async def build(path: Path, chunks: list[tuple[str, str, str]], complete, embed, entity_types,
-                cache_type: str = 'json', language: str = 'Chinese', concurrent_requests: int = 1) -> dict[str, int]:
-    """Run Microsoft's standard index, keeping its chunking, output tables and vector stores."""
+                cache_type: str = 'json', language: str = 'Chinese', concurrent_requests: int = 1,
+                batch_extractor: BatchExtractor | None = None) -> dict[str, int]:
+    """Run Microsoft's index.
+
+    With ``batch_extractor`` Nexus chunks are written directly as GraphRAG text units and extraction is resumed from
+    content-addressed batches. Without it the historical native chunking path is kept for compatibility.
+    """
     from graphrag.api import build_index
     from pandas import DataFrame
 
     by_version: dict[str, list[str]] = {}
-    for _, version, text in chunks:
+    for chunk_id, version, text in chunks:
         if text.strip():
             by_version.setdefault(version, []).append(text)
     if not by_version:
@@ -470,22 +690,87 @@ async def build(path: Path, chunks: list[tuple[str, str, str]], complete, embed,
     fatal: dict = {'reason': None}
     token = _models.set((complete, embed, None, errors))
     fatal_token = _fatal.set(fatal)
+    batch_token = None
     try:
-        config = _config(path, dimension, entity_types, cache_type, language, concurrent_requests)
-        documents = DataFrame([
-            {'id': version, 'title': version, 'text': '\n\n'.join(parts), 'human_readable_id': index,
-             'creation_date': '', 'raw_data': None}
-            for index, (version, parts) in enumerate(by_version.items())
-        ])
-        results = await build_index(config, input_documents=documents)
+        if batch_extractor is None:
+            config = _config(path, dimension, entity_types, cache_type, language, concurrent_requests)
+            documents = DataFrame([
+                {'id': version, 'title': version, 'text': '\n\n'.join(parts), 'human_readable_id': index,
+                 'creation_date': '', 'raw_data': None}
+                for index, (version, parts) in enumerate(by_version.items())
+            ])
+            results = await build_index(config, input_documents=documents)
+        else:
+            config = _config(path, dimension, entity_types, cache_type, language, concurrent_requests,
+                             workflows=BATCH_WORKFLOWS)
+            _register_batch_workflow()
+            await _write_batch_input(path, chunks, config)
+            batch_token = _batch_extractor.set(batch_extractor)
+            results = await build_index(config)
         _raise_build_errors(errors)
         if any(result.error is not None for result in results):
             raise RuntimeError('Microsoft GraphRAG indexing failed')
         counts = await asyncio.to_thread(_counts, path)
         return {**counts, 'dimension': dimension}
     finally:
+        if batch_token is not None:
+            _batch_extractor.reset(batch_token)
         _fatal.reset(fatal_token)
         _models.reset(token)
+
+
+def _register_batch_workflow() -> None:
+    from graphrag.index.workflows.factory import PipelineFactory
+    PipelineFactory.register('extract_graph_batched', _batched_extract_workflow)
+
+
+async def _write_batch_input(path: Path, chunks: list[tuple[str, str, str]], config) -> None:
+    """Write Nexus documents and chunks as GraphRAG input tables without GraphRAG re-chunking them."""
+    from graphrag.tokenizer.get_tokenizer import get_tokenizer
+    from pyarrow import Table, int64, parquet as pq, schema as arrow_schema, string
+
+    output = path / 'output'
+    output.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tokenizer = get_tokenizer(encoding_model=config.chunking.encoding_model)
+    document_schema = arrow_schema([
+        ('id', string()), ('human_readable_id', int64()), ('title', string()), ('text', string()),
+        ('creation_date', string()), ('raw_data', string()),
+    ])
+    unit_schema = arrow_schema([
+        ('id', string()), ('document_id', string()), ('text', string()), ('n_tokens', int64()),
+    ])
+    document_writer = pq.ParquetWriter(output / 'documents.parquet', document_schema)
+    unit_writer = pq.ParquetWriter(output / 'text_units.parquet', unit_schema)
+    try:
+        version: str | None = None
+        parts: list[str] = []
+        version_index = -1
+
+        def flush_document() -> None:
+            nonlocal version_index
+            if version is None or not parts:
+                return
+            version_index += 1
+            document_writer.write_table(Table.from_pylist([{
+                'id': version, 'human_readable_id': version_index, 'title': version,
+                'text': '\n\n'.join(parts), 'creation_date': '', 'raw_data': None,
+            }], schema=document_schema))
+
+        for chunk_id, version_id, text in chunks:
+            if not text.strip():
+                continue
+            if version_id != version:
+                flush_document()
+                version, parts = version_id, []
+            parts.append(text)
+            unit_writer.write_table(Table.from_pylist([{
+                'id': chunk_id, 'document_id': version_id, 'text': text,
+                'n_tokens': len(tokenizer.encode(text)),
+            }], schema=unit_schema))
+        flush_document()
+    finally:
+        document_writer.close()
+        unit_writer.close()
 
 
 def _raise_build_errors(errors: list[str]) -> None:

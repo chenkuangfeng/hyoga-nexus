@@ -174,3 +174,32 @@ def test_background_jobs_schema_round_trip_on_sqlite(tmp_path):
     command.downgrade(config, 'a8c9d0e1f2b3')
     assert 'background_jobs' not in inspect(engine).get_table_names()
     command.upgrade(config, 'head')
+
+
+def test_graph_batch_cache_schema_round_trip_on_sqlite(tmp_path):
+    url = 'sqlite:///' + str(tmp_path / 'graph-batches.db')
+    config = Config('alembic.ini')
+    config.attributes['database_url'] = url
+    command.upgrade(config, 'b9d0e1f2a3c4')
+    engine = create_engine(url)
+    tables = set(inspect(engine).get_table_names())
+    assert 'knowledge_graph_build_batches' not in tables
+    assert 'knowledge_graph_batch_cache' not in tables
+    assert 'content_hash' not in {column['name'] for column in inspect(engine).get_columns('knowledge_chunks')}
+
+    command.upgrade(config, 'head')
+    engine.dispose()
+    engine = create_engine(url)
+    tables = set(inspect(engine).get_table_names())
+    assert {'knowledge_graph_build_batches', 'knowledge_graph_batch_cache'} <= tables
+    chunk_columns = {column['name']: column for column in inspect(engine).get_columns('knowledge_chunks')}
+    assert chunk_columns['content_hash']['nullable'] is False
+
+    command.downgrade(config, 'b9d0e1f2a3c4')
+    engine.dispose()
+    engine = create_engine(url)
+    tables = set(inspect(engine).get_table_names())
+    assert 'knowledge_graph_build_batches' not in tables
+    assert 'knowledge_graph_batch_cache' not in tables
+    assert 'content_hash' not in {column['name'] for column in inspect(engine).get_columns('knowledge_chunks')}
+    command.upgrade(config, 'head')

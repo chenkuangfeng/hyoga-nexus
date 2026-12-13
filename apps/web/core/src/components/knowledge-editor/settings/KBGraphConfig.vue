@@ -20,6 +20,7 @@ export interface GraphForm {
   cache_type?: string
   language?: string
   concurrent_requests?: number
+  batch_size?: number
 }
 
 const props = defineProps<{ modelValue: GraphForm, allModels: ModelConfig[], readonly?: boolean }>()
@@ -167,6 +168,15 @@ const parseTypes = (text: string) => text.split(/[、,，\n]/).map(item => item.
         <template #suffix>请求</template>
       </t-input-number>
       <p class="muted">单个 GraphRAG 构建内部同时调用模型的上限；0 使用部署默认值 [knowledge].graph_concurrent_requests。</p>
+    </div>
+    <div v-if="microsoftMode" class="setting-row">
+      <label>抽取批次大小</label>
+      <t-input-number :value="modelValue.batch_size ?? 100" :min="1" :max="1000" :step="10" :decimal-places="0"
+        :disabled="disabled" style="max-width: 320px"
+        @change="(value: number | undefined) => patch({ batch_size: value ?? 100 })">
+        <template #suffix>分段</template>
+      </t-input-number>
+      <p class="muted">每个批次包含的原始分段数。批次全部成功才写入缓存；失败后下次从该批重试，未变化的批次直接复用。</p>
     </div>
 
     <div v-if="!microsoftMode" class="setting-row setting-row--section">
