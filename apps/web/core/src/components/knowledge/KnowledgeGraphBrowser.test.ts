@@ -11,12 +11,11 @@ const ready = {
   created_at: '2026-12-13T00:00:00Z', updated_at: '2026-12-13T00:00:00Z',
 }
 
-test('图谱浏览只在实体页加载概览，并显示概览失败状态', async t => {
+test('图谱浏览实体页只加载列表，不请求关系概览', async t => {
   let overviewCalls = 0
-  let failOverview = false
+  const browseResources: string[] = []
   const s = fixture(t).component(new URL('./KnowledgeGraphBrowser.vue', import.meta.url), {
     'tdesign-vue-next': { MessagePlugin: { success() {}, error() {} } },
-    './KnowledgeGraphCanvas.vue': { default: {} },
     '@nexus-web/core/api/nexus-knowledge': {
       fetchGraphStatus: async () => ({
         enabled: true,
@@ -26,27 +25,37 @@ test('图谱浏览只在实体页加载概览，并显示概览失败状态', as
       }),
       fetchGraphOverview: async () => {
         overviewCalls++
-        if (failOverview) throw new Error('offline')
-        return {
-          nodes: [{ id: 'e1', name: 'A', type: 'organization', description: 'A', degree: 1 }],
-          edges: [], communities: [], truncated: false, build: ready,
-        }
+        throw new Error('实体页不应请求关系概览')
       },
-      fetchGraphBrowse: async () => ({ resource: 'entities', items: [], total: 0, offset: 0, limit: 20, build: ready }),
+      fetchGraphBrowse: async (_tenantId: string, _kbId: string, resource: string) => {
+        browseResources.push(resource)
+        const items = resource === 'entities'
+          ? [{ id: 'e1', name: 'A', type: 'organization', description: 'A', degree: 1 }]
+          : [{ id: 'r1', source: 'A', target: 'B', description: '关联', weight: 1 }]
+        return { resource, items, total: items.length, offset: 0, limit: 20, build: ready }
+      },
       rebuildGraph: async () => ready,
     },
   }, { tenantId: 'tenant', kbId: 'kb', canRebuild: true })
 
   await flush()
   assert.equal(s.vm.activeTab, 'entities')
-  assert.equal(overviewCalls, 1)
+  assert.deepEqual(browseResources, ['entities'])
+  assert.equal(s.vm.items.length, 1)
+  assert.equal(overviewCalls, 0)
+
+  await s.vm.loadStatus(true)
+  await flush()
+  assert.deepEqual(browseResources, ['entities', 'entities'])
+  assert.equal(overviewCalls, 0)
 
   s.vm.activeTab = 'relations'
   await flush()
-  assert.equal(overviewCalls, 1)
+  assert.deepEqual(browseResources, ['entities', 'entities', 'relations'])
+  assert.equal(overviewCalls, 0)
   s.vm.activeTab = 'build'
   await flush()
-  assert.equal(overviewCalls, 1)
+  assert.equal(overviewCalls, 0)
 
   s.vm.onTaskRowClick({ row: ready })
   await flush()
@@ -54,8 +63,4 @@ test('图谱浏览只在实体页加载概览，并显示概览失败状态', as
   assert.equal(s.vm.selectedTaskEvents.length, 2)
   assert.equal(s.vm.selectedTaskEvents[0].stage, 'done')
   assert.equal(s.vm.statusCards.find((card: { key: string }) => card.key === 'entities').value, 2)
-
-  failOverview = true
-  await s.vm.loadOverview()
-  assert.match(s.vm.overviewError, /加载失败/)
 })

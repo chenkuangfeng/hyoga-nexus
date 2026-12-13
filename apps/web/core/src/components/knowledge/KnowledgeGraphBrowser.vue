@@ -2,16 +2,13 @@
 /** GraphRAG browser: entities, relations, source segments, communities and build diagnostics. */
 import { computed, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
-import KnowledgeGraphCanvas from './KnowledgeGraphCanvas.vue'
 import {
   fetchGraphBrowse,
-  fetchGraphOverview,
   fetchGraphStatus,
   rebuildGraph,
   type GraphBrowseItem,
   type GraphBrowseResource,
   type GraphBuildView,
-  type GraphOverview,
   type GraphStatus,
 } from '@nexus-web/core/api/nexus-knowledge'
 
@@ -35,10 +32,7 @@ const loading = ref(false)
 const statusLoading = ref(false)
 const rebuilding = ref(false)
 const error = ref('')
-const overviewLoading = ref(false)
-const overviewError = ref('')
 const status = ref<GraphStatus | null>(null)
-const overview = ref<GraphOverview | null>(null)
 const items = ref<GraphBrowseItem[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -49,7 +43,6 @@ const selectedTaskId = ref('')
 const taskDetailVisible = ref(false)
 let statusRequest = 0
 let browseRequest = 0
-let overviewRequest = 0
 
 const tabs: Array<{ key: GraphTab; label: string }> = [
   { key: 'entities', label: '实体' },
@@ -222,38 +215,12 @@ async function loadStatus(reloadData = false, background = false) {
     const changed = next.ready?.id !== status.value?.ready?.id
     status.value = next
     if (changed || reloadData) {
-      if (activeTab.value === 'entities') await loadOverview()
       if (isDataTab.value) await loadBrowse()
     }
   } catch {
     if (current === statusRequest) error.value = '读取图谱失败，请重试。'
   } finally {
     if (current === statusRequest && !background) statusLoading.value = false
-  }
-}
-
-async function loadOverview() {
-  const current = ++overviewRequest
-  const { tenantId, kbId } = props
-  if (!status.value?.ready) {
-    overview.value = null
-    overviewLoading.value = false
-    overviewError.value = ''
-    return
-  }
-  overviewLoading.value = true
-  overviewError.value = ''
-  try {
-    const wanted = query.value.split(/[,，、]+/).map(name => name.trim()).filter(Boolean)
-    const result = await fetchGraphOverview(tenantId, kbId, wanted, 1)
-    if (current === overviewRequest && tenantId === props.tenantId && kbId === props.kbId) overview.value = result
-  } catch {
-    if (current === overviewRequest && tenantId === props.tenantId && kbId === props.kbId) {
-      overview.value = null
-      overviewError.value = '图谱数据加载失败，请点击刷新重试。'
-    }
-  } finally {
-    if (current === overviewRequest) overviewLoading.value = false
   }
 }
 
@@ -272,7 +239,6 @@ async function loadBrowse() {
     if (current !== browseRequest || tenantId !== props.tenantId || kbId !== props.kbId) return
     items.value = result.items || []
     total.value = result.total || 0
-    if (!result.build) overview.value = null
   } catch {
     if (current === browseRequest) error.value = '读取图谱数据失败，请重试。'
   } finally {
@@ -299,13 +265,7 @@ async function rebuild() {
 
 function search() {
   page.value = 1
-  if (activeTab.value === 'entities') void loadOverview()
   void loadBrowse()
-}
-
-function focus(name: string) {
-  query.value = name
-  void search()
 }
 
 function openDetail(item: GraphBrowseItem) {
@@ -329,24 +289,15 @@ watch(activeTab, (tab, previous) => {
   total.value = 0
   detailVisible.value = false
   if (tab === 'build') {
-    overviewRequest++
-    overviewLoading.value = false
-    overviewError.value = ''
     return
   }
   selectedTaskId.value = ''
   taskDetailVisible.value = false
-  overview.value = null
-  overviewError.value = ''
-  if (tab === 'entities') void loadOverview()
   void loadBrowse()
 })
 
 watch(() => [props.tenantId, props.kbId] as const, (_, __, cleanup) => {
   status.value = null
-  overview.value = null
-  overviewLoading.value = false
-  overviewError.value = ''
   items.value = []
   total.value = 0
   error.value = ''
@@ -362,7 +313,6 @@ watch(() => [props.tenantId, props.kbId] as const, (_, __, cleanup) => {
   cleanup(() => {
     statusRequest++
     browseRequest++
-    overviewRequest++
     clearInterval(timer)
   })
 }, { immediate: true, flush: 'sync' })
@@ -438,12 +388,6 @@ watch(() => [props.tenantId, props.kbId] as const, (_, __, cleanup) => {
         <t-empty description="尚无可用图谱，请先完成构建" />
       </template>
       <template v-else>
-        <template v-if="activeTab === 'entities'">
-          <t-loading v-if="overviewLoading && !overview?.nodes.length" size="small" />
-          <t-alert v-else-if="overviewError" theme="warning" :message="overviewError" />
-          <KnowledgeGraphCanvas v-else-if="overview?.nodes.length" :nodes="overview.nodes" :edges="overview.edges"
-            @focus="focus" />
-        </template>
         <t-empty v-if="!loading && !items.length" :description="`没有匹配的${activeResourceLabel}`" />
         <t-table v-else row-key="id" :data="items" :columns="columns" :loading="loading" size="small"
           hover @row-click="onRowClick">
