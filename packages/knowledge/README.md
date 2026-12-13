@@ -45,3 +45,5 @@ uv sync --locked
 若图谱页提示构建产物缺失，先核对 API 与 worker 指向同一个物理目录，再重新构建。跨工作目录启动可在 `[knowledge].data_dir` 配置同一绝对路径。若状态为 `model_rate_limited`，先确认抽取模型的调用额度和频率限制；单次抽取或社区报告调用会在后台按 Native 限流策略退避重试，重试耗尽后再按任务退避重新调度。
 
 若日志出现 `finish_reason=length`、`text_chars=0` 且 `reasoning_chars` 很大，说明推理模型把输出预算全部用于思考，构建会以 `model_output_exhausted` 失败。请为 GraphRAG 选择非推理抽取模型，或在模型配置中把思考强度设为 `none`/`minimal` 后重新构建。一次构建内首次模型调用失败后，剩余分片会快速失败，不再重复等待同一个错误。
+
+Wiki 合成遇到同类响应时会先以 `reasoning_effort=minimal` 重试一次；仍耗尽输出预算则任务直接失败并提示更换非推理合成模型或降低思考强度，不会按相同参数反复重试。其他限流、超时和空响应错误继续沿用任务级退避。

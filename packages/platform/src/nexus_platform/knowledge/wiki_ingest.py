@@ -33,6 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from nexus_core.platform import new_id, utc_now
+from nexus_core.runtime import RuntimeFault
 from nexus_knowledge.index import IndexRow, collection_name
 from nexus_knowledge.text import tokenize
 from nexus_knowledge.wiki import prompts, rules
@@ -51,6 +52,9 @@ MAX_INDEX_ATTEMPTS = 4
 ROW_CHARS = 700
 MAX_ROWS = 12
 DEFAULT_LANGUAGE = "the document's own language"
+WIKI_RETRY_REASONING_EFFORT = 'minimal'
+WIKI_OUTPUT_EXHAUSTED = (
+    'Wiki 合成模型在返回正文前耗尽了输出预算；请选择非推理合成模型，或将思考强度设为 minimal/none 后重试。')
 
 
 class WikiFailed(Exception):
@@ -163,7 +167,24 @@ def _slug_lines(items: list[tuple[str, str, list[str]]]) -> str:
 
 
 async def _ask(factory, ids, model, system: str, user: str, tokens: int = 4000) -> str:
-    return await llm.complete(factory, ids[0], ids[1], model, 'knowledge.wiki', system, user, tokens)
+    """Ask the wiki model once, lowering reasoning only when thinking consumed the output budget."""
+    try:
+        return await llm.complete(factory, ids[0], ids[1], model, 'knowledge.wiki', system, user, tokens)
+    except RuntimeFault as exc:
+        if exc.code != 'model_output_exhausted':
+            raise
+        logger.warning(
+            'Wiki synthesis model exhausted its output budget before returning visible text; '
+            'retrying once with reasoning_effort=%s',
+            WIKI_RETRY_REASONING_EFFORT,
+        )
+        try:
+            return await llm.complete(factory, ids[0], ids[1], model, 'knowledge.wiki', system, user, tokens,
+                                      WIKI_RETRY_REASONING_EFFORT)
+        except RuntimeFault as retry:
+            if retry.code == 'model_output_exhausted':
+                raise WikiFailed(WIKI_OUTPUT_EXHAUSTED) from retry
+            raise
 
 
 def _page_user_prompt(*, slug: str, title: str, page_type: str, aliases: list[str], existing: str, new_content: str,

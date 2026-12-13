@@ -123,6 +123,10 @@ Wiki 任务在文档版本完成解析并成为 `current_version_id` 后投递�
 `recent_index_failures`，并且只有存在 pending 任务或待索引页面时 `is_active=true`。管理界面据此显示状态抽屉和
 面包屑忙碌标记；失败历史不驱忙，空闲时停止轮询。
 
+Wiki 合成调用返回 `model_output_exhausted` 时，`wiki_ingest._ask` 先保持原提示和输出上限，以
+`reasoning_effort=minimal` 重试一次；重试仍耗尽则抛出 `WikiFailed`，由知识任务编排标记为永久失败并提示更换
+非推理合成模型或降低思考强度。其他模型错误不触发该降级重试，继续使用既有任务退避策略。
+
 GraphRAG 是整库快照构建，文档索引队列清空后立即调度且每库最多一个 pending 构建；文档增删改会取消运行中的旧构建。
 图谱状态返回
 `ready`、`latest` 与最近 `history`；构建中按 `extract → merge → communities → reports → write → index → done`

@@ -1,10 +1,12 @@
 """Wiki knowledge bases: synthesis, pages, revisions, directory, search (openspec 2026-11-06-knowledge-base K6)."""
+import asyncio
 import json
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 
+from nexus_core.runtime import RuntimeFault
 from nexus_knowledge.wiki import rules
 from nexus_platform.errors import Conflict, Forbidden, NotFound
 from nexus_platform.knowledge import service, wiki, wiki_ingest
@@ -85,6 +87,34 @@ def test_rules():
     assert rules.similar_pages(item, [('entity/acme', 'Acme', []), ('concept/acme', 'Acme', []), ('entity/zzz', 'Other', [])]) == ['entity/acme']
     assert rules.parse_merges('{"merges":{"entity/n":"entity/o","entity/m":"concept/o"}}', {'entity/n', 'entity/m'},
                               {'entity/n': {'entity/o'}, 'entity/m': {'concept/o'}}) == {'entity/n': 'entity/o'}
+
+
+def test_wiki_ask_retries_output_exhaustion_with_lower_reasoning(monkeypatch):
+    calls = []
+
+    async def complete(factory, tenant, user, model, purpose, system, text, max_tokens, reasoning_effort='auto'):
+        calls.append((purpose, max_tokens, reasoning_effort))
+        if len(calls) == 1:
+            raise RuntimeFault('model_output_exhausted')
+        return 'ok'
+
+    monkeypatch.setattr(llm, 'complete', complete)
+    result = asyncio.run(wiki_ingest._ask(None, (uuid4(), uuid4()), uuid4(), 'system', 'user', 4000))
+    assert result == 'ok'
+    assert calls == [('knowledge.wiki', 4000, 'auto'), ('knowledge.wiki', 4000, 'minimal')]
+
+
+def test_wiki_ask_stops_after_repeated_output_exhaustion(monkeypatch):
+    calls = []
+
+    async def complete(factory, tenant, user, model, purpose, system, text, max_tokens, reasoning_effort='auto'):
+        calls.append(reasoning_effort)
+        raise RuntimeFault('model_output_exhausted')
+
+    monkeypatch.setattr(llm, 'complete', complete)
+    with pytest.raises(wiki_ingest.WikiFailed, match='非推理合成模型'):
+        asyncio.run(wiki_ingest._ask(None, (uuid4(), uuid4()), uuid4(), 'system', 'user', 4000))
+    assert calls == ['auto', 'minimal']
 
 
 def test_ingest_builds_pages_links_folders_and_index(wikis):
