@@ -13,9 +13,12 @@ const props = defineProps<{ tenantId: string; kbId: string }>()
 const status = ref<GraphStatus | null>(null)
 const overview = ref<GraphOverview | null>(null)
 const loading = ref(false)
+const overviewLoading = ref(false)
 const error = ref('')
+const overviewError = ref('')
 const centeredOn = ref('')
 let request = 0
+let overviewRequest = 0
 
 const ready = computed(() => status.value?.ready || null)
 const building = computed(() => ['pending', 'running'].includes(status.value?.latest?.state || ''))
@@ -48,16 +51,26 @@ async function loadStatus(reloadOverview = false) {
 }
 
 async function loadOverview(names: string[]) {
+  const current = ++overviewRequest
   const { tenantId, kbId } = props
   if (!status.value?.ready) {
     overview.value = null
+    overviewLoading.value = false
+    overviewError.value = ''
     return
   }
+  overviewLoading.value = true
+  overviewError.value = ''
   try {
     const result = await fetchGraphOverview(tenantId, kbId, names, 1)
-    if (tenantId === props.tenantId && kbId === props.kbId) overview.value = result
+    if (current === overviewRequest && tenantId === props.tenantId && kbId === props.kbId) overview.value = result
   } catch {
-    if (tenantId === props.tenantId && kbId === props.kbId) overview.value = null
+    if (current === overviewRequest && tenantId === props.tenantId && kbId === props.kbId) {
+      overview.value = null
+      overviewError.value = '图谱数据加载失败，请点击刷新重试。'
+    }
+  } finally {
+    if (current === overviewRequest) overviewLoading.value = false
   }
 }
 
@@ -75,19 +88,25 @@ watch(() => [props.tenantId, props.kbId] as const, (_, __, cleanup) => {
   request++
   status.value = null
   overview.value = null
+  overviewLoading.value = false
   centeredOn.value = ''
   error.value = ''
+  overviewError.value = ''
   void loadStatus(true)
   const timer = setInterval(() => {
     if ((building.value || catchingUp.value) && !loading.value) void loadStatus(false)
   }, 5000)
   cleanup(() => {
     request++
+    overviewRequest++
     clearInterval(timer)
   })
 }, { immediate: true })
 
-onUnmounted(() => { request++ })
+onUnmounted(() => {
+  request++
+  overviewRequest++
+})
 </script>
 
 <template>
@@ -100,8 +119,8 @@ onUnmounted(() => { request++ })
       </div>
     </header>
 
-    <t-loading v-if="loading && !overview" size="small" />
-    <t-empty v-else-if="error" :description="error" />
+    <t-loading v-if="(loading || overviewLoading) && !overview" size="small" />
+    <t-empty v-else-if="error || overviewError" :description="error || overviewError" />
     <KnowledgeGraphCanvas v-else-if="overview?.nodes.length" :nodes="overview.nodes" :edges="overview.edges"
       @focus="center" />
     <t-empty v-else description="尚无可用图谱，请先在实体页完成构建" />

@@ -67,7 +67,7 @@ PostgreSQL、Qdrant、Elasticsearch、Milvus 引擎代码未经真实环境验�
 
 ## 微软 GraphRAG
 
-`nexus_platform.knowledge.graph.microsoft` 使用微软 GraphRAG 3.3 的标准索引流程和 Local Search 上下文构建器。平台按文档版本组装解析文本，由 GraphRAG 重新切分，以原生 Parquet 和 LanceDB 保存每个租户、库、构建的快照。对话和 Embedding 调用经 Nexus 的已授权模型客户端；worker 的 GraphRAG 对话入口额外使用 `RetryModel`，在未产生输出时按 Native 限流策略退避重试，重试耗尽后才将稳定原因交给构建任务。发布就绪版本后，查询由用户侧授权 Embedding 召回，智能体统一生成答案。最近读取的构建表保留在有界进程缓存中。
+`nexus_platform.knowledge.graph.microsoft` 使用微软 GraphRAG 3.3 的标准索引流程和 Local Search 上下文构建器。平台按文档版本组装解析文本，由 GraphRAG 重新切分，以原生 Parquet 和 LanceDB 保存每个租户、库、构建的快照。对话和 Embedding 调用经 Nexus 的已授权模型客户端；worker 的 GraphRAG 对话入口额外使用 `RetryModel`，在未产生输出时按 Native 限流策略退避重试，重试耗尽后才将稳定原因交给构建任务。发布就绪版本后，查询由用户侧授权 Embedding 召回，智能体统一生成答案。浏览与查询按 `(快照路径, 表名)` 复用有界单表缓存，删除快照时清理缓存。
 
 上传完成后不在每个文件结束时单独触发图谱构建。索引作业按库汇总，只有该库没有待处理或运行中的索引作业，且没有
 `pending`、`parsed`、`embedded` 文档版本时，才调度一次 GraphRAG；同一库最多保留一个 `pending` 构建并沿用 5 分钟
@@ -104,4 +104,6 @@ GraphRAG 是整库快照构建，文档索引队列清空后才调度，默认 5
 
 `GET /knowledge/bases/{id}/graph/browse` 分页读取 ready 快照的实体、关系、来源分段和社区。builtin 模式从关系表
 读取并按来源版本过滤；Microsoft 模式读取原生 `entities`、`relationships`、`text_units`、`communities` 与
-`community_reports` Parquet 表，并按社区的多个标识去重。接口限制分页大小，分段正文只在详情中完整展示。
+`community_reports` Parquet 表，并按社区的多个标识去重。每次操作只读取所需表：概览读取实体、关系和社区报告，
+实体分页只读实体，关系、分段和社区各读对应表；Local Search 才加载全部五张表。接口限制分页大小，分段正文只在详情
+中完整展示。重建期间状态轮询只更新 `ready/latest/history`，可见快照 id 不变时不重新读取 Parquet。

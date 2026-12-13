@@ -333,6 +333,10 @@ Wiki 数据变更时做短时探测，发现 pending 后转为 5 秒轮询，空
 `core/src/utils/knowledgeNavigation.ts` 识别同一内容页的 `tab/slug/wiki_view/knowledge_id/editor` 变化并直接放行，
 避免页签切换触发整页鉴权或权限重载。
 
+GraphRAG 浏览只在实体子页签加载概览，关系、分段、社区和构建状态不读取概览；状态轮询仅在 `ready.id` 改变或用户
+手动刷新时重载当前列表。实体页与独立图谱页分别为概览保留加载、失败和请求代次状态，迟到的旧响应不得覆盖新查询；
+失败提示可重试，不转换为空图谱。重建期间画布继续使用上一份 `ready` 快照，待新快照就绪后再切换。
+
 文档列表和卡片复用 Web core 的 `DocumentListView.vue`、`DocumentCardView.vue` 及其文件图标、操作菜单和空状态，源自 WeKnora e1f9a6166 的 `views/knowledge/components/` 同名视图。共用工具栏处理目录面包屑、搜索和视图切换，两端读取同一个浏览器视图偏好。标签编辑、解析轨迹、下载、重试、重新索引和删除均由共享页面根据服务端 `can_edit` 展示，企业端不再维护第二套内容页。
 
 ### 沙箱引擎配置

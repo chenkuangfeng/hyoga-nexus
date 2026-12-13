@@ -19,6 +19,37 @@ def test_snapshot_requires_full_source_authorization():
     assert not microsoft.authorized(build, {'a', 'b'}, kb)
 
 
+def test_overview_reads_only_required_native_tables(tmp_path, monkeypatch):
+    from pandas import DataFrame
+
+    frames = {
+        'entities': DataFrame([
+            {'id': 'e1', 'title': 'A', 'type': 'organization', 'description': 'A', 'degree': 1},
+            {'id': 'e2', 'title': 'B', 'type': 'organization', 'description': 'B', 'degree': 1},
+        ]),
+        'relationships': DataFrame([
+            {'id': 'r1', 'source': 'A', 'target': 'B', 'description': 'A depends on B', 'weight': 9},
+        ]),
+        'community_reports': DataFrame([
+            {'id': 'c1', 'level': 0, 'title': 'AB', 'summary': 'A and B'},
+        ]),
+    }
+    reads: list[str] = []
+
+    def table(path, name):
+        reads.append(name)
+        return frames[name]
+
+    monkeypatch.setattr(microsoft, '_table', table)
+    graph = microsoft.browse(tmp_path, [], 1, 10)
+    assert {entity.name for entity in graph.entities} == {'A', 'B'}
+    assert set(reads) == {'entities', 'relationships', 'community_reports'}
+
+    reads.clear()
+    microsoft.browse(tmp_path, ['A'], 1, 10)
+    assert set(reads) == {'entities', 'relationships'}
+
+
 def test_graphrag_language_defaults_to_chinese_and_rejects_unknown_values():
     from uuid import uuid4
 

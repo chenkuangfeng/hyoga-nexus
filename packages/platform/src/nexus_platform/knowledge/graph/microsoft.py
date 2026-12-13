@@ -41,6 +41,7 @@ def remove(path: Path) -> None:
         rmtree(path)
     except FileNotFoundError:
         pass
+    _table.cache_clear()
 
 
 def prune(root_path: Path, keep: set[str]) -> int:
@@ -236,12 +237,11 @@ def has_artifacts(path: Path) -> bool:
     return all((path / 'output' / f'{name}.parquet').is_file() for name in TABLES)
 
 
-@lru_cache(maxsize=2)
 def _tables(path: Path):
-    from pandas import read_parquet
-    return {name: read_parquet(path / 'output' / f'{name}.parquet') for name in TABLES}
+    return {name: _table(path, name) for name in TABLES}
 
 
+@lru_cache(maxsize=20)
 def _table(path: Path, name: str):
     from pandas import read_parquet
     return read_parquet(path / 'output' / f'{name}.parquet')
@@ -500,9 +500,8 @@ def context(path: Path, query: str, vector: list[float], dimension: int) -> tupl
 
 def browse(path: Path, names: list[str], hops: int, limit: int) -> WrittenGraph:
     """Read bounded named neighbourhoods or the most connected entities from native tables."""
-    tables = _tables(path)
-    rows = tables['entities'].sort_values(['degree', 'title'], ascending=[False, True]).to_dict('records')
-    edges = tables['relationships'].to_dict('records')
+    rows = _table(path, 'entities').sort_values(['degree', 'title'], ascending=[False, True]).to_dict('records')
+    edges = _table(path, 'relationships').to_dict('records')
     normalized = {name.strip().casefold() for name in names}
     selected = {row['title'] for row in rows if row['title'].casefold() in normalized} if names else {
         row['title'] for row in rows[:limit]}
@@ -512,7 +511,7 @@ def browse(path: Path, names: list[str], hops: int, limit: int) -> WrittenGraph:
                 (edge['source'], edge['target']), (edge['target'], edge['source'])) if title in selected}
     nodes = [row for row in rows if row['title'] in selected][:limit]
     ids = {row['title']: str(row['id']) for row in nodes}
-    communities = tables['community_reports'].head(3).to_dict('records') if nodes and not names else []
+    communities = _table(path, 'community_reports').head(3).to_dict('records') if nodes and not names else []
     return WrittenGraph(
         entities=[EntityOut(ids[row['title']], row['title'], row['type'], row['description'], (), int(row['degree']))
                   for row in nodes],
