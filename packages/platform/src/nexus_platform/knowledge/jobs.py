@@ -46,6 +46,10 @@ MAX_ATTEMPTS = 4
 BACKOFF = (30, 120, 600)
 LEASE = timedelta(minutes=10)
 
+KIND_LANES = {'index': 'knowledge', 'cleanup': 'knowledge', 'enrich': 'knowledge', 'wiki': 'wiki'}
+KIND_NAMES = {'index': 'knowledge.index', 'cleanup': 'knowledge.cleanup', 'enrich': 'knowledge.enrich',
+              'wiki': 'knowledge.wiki.synthesize'}
+
 
 class JobFailed(Exception):
     """Permanent failure with a stable code for the version's ``error_code``."""
@@ -53,6 +57,28 @@ class JobFailed(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+def enqueue_background(db: Session, job: KnowledgeJobRecord) -> None:
+    """Mirror a domain job into the unified scheduler in the caller's transaction.
+
+    The domain row remains the resumable business state. The unified row owns admission, concurrency, retries,
+    heartbeat, cancellation and the administrator's history.
+    """
+    from nexus_platform.jobs import JobSpec, enqueue
+    enqueue(db, JobSpec(
+        kind=KIND_NAMES.get(job.kind, f'knowledge.{job.kind}'),
+        lane=KIND_LANES.get(job.kind, 'knowledge'),
+        payload={'domain_job_id': str(job.id), 'kb_id': str(job.kb_id), 'domain_kind': job.kind,
+                 'version_id': str(job.version_id) if job.version_id else None,
+                 'document_id': str(job.document_id) if job.document_id else None},
+        run_at=job.available_at,
+        tenant_id=job.tenant_id,
+        dedupe_key=f'knowledge-job:{job.id}',
+        max_attempts=MAX_ATTEMPTS,
+        resource_kind='knowledge_job',
+        resource_id=str(job.id),
+    ))
 
 
 def claim(factory: sessionmaker[Session], limit: int = 1) -> list[UUID]:
@@ -137,6 +163,11 @@ def _schedule_graph_if_idle(factory: sessionmaker[Session], kb_id: UUID) -> None
         schedule(db, kb, kb.created_by)
 
 
+def schedule_graph_if_idle(factory: sessionmaker[Session], kb_id: UUID) -> None:
+    """Public follow-up used by the unified scheduler after an index job completes."""
+    _schedule_graph_if_idle(factory, kb_id)
+
+
 class _Cancelled(Exception):
     pass
 
@@ -180,6 +211,8 @@ def _fail_version(factory, job_id: UUID, code: str, message: str) -> None:
 
 def _load(db: Session, job_id: UUID):
     job = db.get(KnowledgeJobRecord, job_id)
+    if job is None or job.state in ('cancelled', 'done', 'failed'):
+        raise _Cancelled()
     version = db.get(KnowledgeDocumentVersionRecord, job.version_id)
     doc = db.get(KnowledgeDocumentRecord, version.document_id) if version else None
     kb = db.get(KnowledgeBaseRecord, job.kb_id)

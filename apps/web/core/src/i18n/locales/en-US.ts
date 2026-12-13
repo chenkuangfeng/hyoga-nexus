@@ -327,6 +327,19 @@ export default {
       "exported": "The audit file was handed to the browser for download."
   },
   adminMigration: {parsersMoved: "Parser configuration has moved to the separate enterprise admin app. Knowledge bases can still select configured engines.", storageMoved: "Enterprise file storage configuration has moved to the separate admin app. Knowledge bases can still select existing backends. Editing and default selection remain unavailable.", vectorStoreMoved: "Enterprise vector store configuration has moved to the separate admin app. Knowledge bases can still select existing stores; configuration requires management permission.", "membersMoved": "Members, invitations, join approvals and audit have moved to the separate enterprise admin application. Each feature still requires its management permission.", "organizationMoved": "Department administration has moved to the separate enterprise admin application. Manage departments and member placement there.", "openAdmin": "Open enterprise admin", "noEntry": "The current enterprise has not granted admin access. Contact your enterprise administrator."},
+  adminJobs: {
+    title: "Background jobs", description: "Inspect this enterprise's background job history and running work, and request cancellation.",
+    denied: "Only enterprise owners or admins can view and stop background jobs.", state: "State", filter: "Filter",
+    kindPlaceholder: "Filter by job kind", lane: "Lane", kind: "Kind", resource: "Business resource",
+    attempts: "Attempts", created: "Created", finished: "Finished", error: "Error", actions: "Actions",
+    details: "Details", cancel: "Stop", cancelling: "Stopping", cancelTitle: "Stop background job",
+    cancelConfirm: "Stop “{kind}”? Pending work is cancelled immediately; running work stops at its next safe point.",
+    cancelRequested: "Cancellation requested.", empty: "No background jobs.", previous: "Previous", next: "Next",
+    range: "{start}-{end} of {total}", detailTitle: "Background job details", id: "Job ID",
+    runAt: "Scheduled", started: "Started", heartbeat: "Heartbeat", dedupe: "Dedupe key", payload: "Redacted payload",
+    loadFailed: "Failed to load background jobs.",
+    states: {pending: "Pending", running: "Running", succeeded: "Succeeded", failed: "Failed", cancelled: "Cancelled"},
+  },
   adminOrganization: {
     linkSourceLabel: 'Association source',
     linkSource: { manual: 'Manual', wecom: 'WeCom', mixed: 'Manual and WeCom' },

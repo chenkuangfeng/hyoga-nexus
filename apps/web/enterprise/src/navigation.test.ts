@@ -10,7 +10,7 @@ test('六组侧栏只包含指定入口，组内顺序固定', () => {
     ['integrations', ['/mcp-endpoints', '/channels']],
     ['data_extensions', ['/vector-stores', '/parsers', '/storage', '/sandbox', '/graph-stores']],
     ['permissions', ['/organization', '/members', '/roles']],
-    ['system', ['/settings', '/runtime', '/audit']],
+    ['system', ['/settings', '/runtime', '/jobs', '/audit']],
   ])
 })
 

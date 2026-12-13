@@ -198,6 +198,13 @@ def enqueue_for_run(db: Session, run: RunRecord, *, now: datetime | None = None)
         source_run_id=run.id, from_sequence=window.from_sequence, through_sequence=window.through_sequence,
         state='pending', available_at=now + rules.CAPTURE_DELAY, attempt_count=0, stored_count=0,
         created_at=now))
+    from nexus_platform.jobs import JobSpec, enqueue
+    enqueue(db, JobSpec(
+        kind='memory.capture', lane='memory', tenant_id=run.tenant_id,
+        payload={'job_id': str(job_id)}, run_at=now + rules.CAPTURE_DELAY,
+        dedupe_key=f'memory-capture:{job_id}', max_attempts=4,
+        resource_kind='memory_capture_job', resource_id=str(job_id),
+    ))
     cursor.last_processed_sequence = window.through_sequence
     cursor.updated_at = now
     return str(job_id)

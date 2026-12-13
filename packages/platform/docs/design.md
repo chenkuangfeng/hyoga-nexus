@@ -233,3 +233,9 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 ## 模型限流持久化延迟续跑
 
 `ALLOWED_TRANSITIONS` 允许 `RUNNING -> QUEUED` 安全转换；`DurableRuntimeStore` 声明 `supports_rate_limit_deferral = True`。当 Native 编排器在未产生输出前返回 `RuntimeOutcome('queued', defer_seconds=...)` 时，`completion._finish` 保持 Run 为非终态（清空失败字段、不写 `ended_at`、记录 `run.queued` 事件与审计），`DurableRuntimeStore.finish` 将 `OutboxRecord` 重新排期至 `available_at = now + defer_seconds` 并调用 `session_ledger.requeue_run` 将 `started` 准入归还为 `queued`（保留原 FIFO 队头且跨 Worker 重启不产生 `unknown`）。延迟等待期间仍支持随时取消。
+
+## 统一后台作业
+
+`jobs/` 管理 Run 之外的 `background_jobs`。`repository.py` 在同一事务内按 `dedupe_key` 合并活动 Job，领取时原子写 `running`、owner、租约和 attempts；心跳只允许当前 owner 续租，过期租约可被其他 worker 接管。`finish/retry/cancel_row` 都校验 owner 或状态，终态保留历史。`config.py` 读取 `[background]` 的各 lane 并发、租约、心跳和轮询；未设置 `knowledge_concurrency` 时只把旧 `[knowledge].index_concurrency` 作为兼容回退。
+
+`service.py` 提供租户 owner/admin 的列表、详情和取消。列表按租户、状态、类型和 lane 过滤；详情中的 payload 对敏感键脱敏，错误摘要也移除常见 Bearer、`token=`、`password=` 与 `sk-...` 形态。取消待执行 Job 立即写 `cancelled`，运行中只写 `cancellation_requested_at`；知识库、GraphRAG、技能安装、记忆抽取及 Wiki/FAQ 索引同步领域状态，避免 producer 再次投递同一工作。迁移动态表由 `b9d0e1f2a3c4` 创建，不修改既有领域表。

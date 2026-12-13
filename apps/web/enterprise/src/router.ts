@@ -43,6 +43,7 @@ const router = createRouter({
       { path: 'models/defaults', component: () => import('./views/models/ModelDefaultsPage.vue') },
       { path: 'usage', component: () => import('./views/usage/UsagePage.vue') },
       { path: 'runtime', component: () => import('./views/runtime/RuntimeHealthPage.vue') },
+      { path: 'jobs', component: () => import('./views/jobs/JobsPage.vue') },
       { path: 'mcp-endpoints', component: () => import('./views/connections/EndpointsPage.vue') },
       { path: 'mcp-services', component: toolboxPage },
       { path: 'sandbox', component: () => import('./views/storage/SandboxPage.vue') },

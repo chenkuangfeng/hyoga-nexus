@@ -329,6 +329,19 @@ export default {
       "exported": "审计文件已交给浏览器下载。"
   },
   adminMigration: {parsersMoved: "解析引擎設定已移至獨立企業管理後台，知識庫仍可選擇已設定引擎。", storageMoved: "企業檔案儲存設定已移至獨立管理後台。知識庫仍可選擇既有儲存後端；此處不提供尚未實作的編輯或預設設定。", vectorStoreMoved: "企業向量庫設定已移至獨立管理後台。知識庫仍可選擇既有向量庫；維護設定需要相應管理權限。", "membersMoved": "成员、邀请、加入申请审批和审计已迁入独立企业管理应用，具体功能仍需相应管理权限。", "organizationMoved": "部门组织管理已迁入独立的企业管理应用。请在管理后台维护部门与成员归属。", "openAdmin": "打开企业管理后台", "noEntry": "当前企业未授予管理后台入口，请联系企业管理员。"},
+  adminJobs: {
+    title: "背景作業", description: "檢視目前企業的背景作業歷史與執行中任務，並可請求停止。",
+    denied: "僅企業 owner 或 admin 可以檢視和停止背景作業。", state: "狀態", filter: "篩選",
+    kindPlaceholder: "依作業類型篩選", lane: "調度通道", kind: "作業類型", resource: "業務資源",
+    attempts: "嘗試", created: "建立時間", finished: "結束時間", error: "錯誤", actions: "操作",
+    details: "詳情", cancel: "停止", cancelling: "正在停止", cancelTitle: "停止背景作業",
+    cancelConfirm: "確認停止「{kind}」？等待中的作業會立即取消，執行中的作業會在安全檢查點停止。",
+    cancelRequested: "已提交停止請求。", empty: "暫無背景作業記錄。", previous: "上一頁", next: "下一頁",
+    range: "第 {start}-{end} 筆，共 {total} 筆", detailTitle: "背景作業詳情", id: "作業 ID",
+    runAt: "排程執行", started: "開始時間", heartbeat: "心跳", dedupe: "去重鍵", payload: "脫敏參數",
+    loadFailed: "載入背景作業失敗。",
+    states: {pending: "等待中", running: "執行中", succeeded: "成功", failed: "失敗", cancelled: "已取消"},
+  },
   adminOrganization: {
     linkSourceLabel: '歸屬來源',
     linkSource: { manual: '手工維護', wecom: '企微同步', mixed: '手工與企微' },

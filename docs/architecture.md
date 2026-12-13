@@ -51,6 +51,8 @@
 
 **进程与存储**：默认（`[deployment].mode = "split"`）API 与 worker 是两个进程；`embedded` 模式下 worker 线程运行在 API 进程内，事件通道用进程内 memory，不需要 Redis，适合本地与小规模部署（见 2.12「实时事件通道」）。多租户部署使用 PostgreSQL 作为事实源，Outbox 派发。单机部署使用单个 SQLite 文件作为事实源，两个进程共用该文件；写入使用 `BEGIN IMMEDIATE`，派发使用同一套账本规则（见 2.12）。两种部署的执行模型相同（见 2.2）。
 
+**Run 与后台作业**：Run 继续使用 `outbox_records`，保留会话串行、准入、事件和崩溃恢复语义；Run 之外的持久工作统一写入 `background_jobs`，按 `knowledge`、`wiki`、`graph`、`memory`、`maintenance`、`delivery`、`automation` lane 独立并发。worker 可用 `--role run|background|all` 拆分角色，后台调度不再等待 Run 清空；领域表继续保存业务结果和断点，Job 负责租约、去重、重试、取消与监控。知识库完成整批向量索引后触发增强、Wiki 和一次 GraphRAG 构建。租户 owner/admin 可在管理端系统分组查看和停止 Job。
+
 ### 1.3 包职责与依赖规则
 
 | 包 | 职责 | 边界 |
@@ -445,6 +447,8 @@ Tenant 角色与资源共享不能替代 ActionGrant 或审批。共享智能体
 - SSE 为异步生成器：连接内不持有数据库会话与线程，授权与重放使用短会话；空闲时按 `heartbeat_seconds` 发心跳注释。
 - 控制与标记：取消请求同时写库并向 Run 的控制键发信号，worker 的监视循环阻塞等待该信号，数据库租约与取消检查降为每 `lease_check_seconds` 一次；信号丢失只退化为该间隔。会话的活动 Run 标记（`GET /sessions/{id}/live-run`）随执行续期、终态清除。
 - 并发：一个 worker 进程在一个事件循环里以协程并发执行最多 `[worker].max_concurrent_runs` 个 Run（默认 32；同一会话仍先进先出一次一个，实际并发还受 `max_concurrent_sessions` 限制），同步数据库调用走专用线程池（`db_threads`，引擎连接池为其加 4），模型连接池由所有 Run 共享；SQLite 单写者，有效并发固定为 4，文件库引擎使用 WAL、忙等待超时与 `BEGIN IMMEDIATE` 使并发写入排队而不是报错。`embedded` 是 API 进程内的一个 worker 线程，线程里同样是一个事件循环，使用独立的数据库引擎。要用多核就多开 worker 进程。准入在全局活动会话上限之外支持 `max_concurrent_sessions_per_tenant` / `_per_user`（默认不限，超限 429 `session_limit_reached`），后台模型调用可按模型限流（`[model_limits]`，不影响交互式 Run）。
+
+**非 Run 后台作业**：`background_jobs` 的 `pending/running` 记录按 `dedupe_key` 唯一，领取时写 owner、租约、心跳和 attempts，过期租约可被其他 worker 接管；终态保留历史以支持审计和筛选。生产者扫描知识库、GraphRAG、技能安装、记忆、会话删除、投递、用量与周期维护领域状态，补齐升级前或崩溃时漏投的记录；正常触发点同时直接入队。取消待执行 Job 立即生效，取消运行中 Job 写 `cancellation_requested_at` 并由 handler 在安全检查点停止，领域状态同步避免重新入队。channel 长轮询与 sandbox supervisor 仍是常驻角色，不拆成一次性 Job。
 
 **输入回答**：`POST .../runs/{run_id}/input` 携带 `input_request_id`、回答与 `Idempotency-Key`；重复提交返回相同结果；回答继续同一 Run，预算累计。
 

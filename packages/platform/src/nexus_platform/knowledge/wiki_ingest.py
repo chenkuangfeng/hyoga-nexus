@@ -85,9 +85,12 @@ def schedule(db: Session, kb: KnowledgeBaseRecord, version_id: UUID | None, docu
             KnowledgeJobRecord.version_id == version_id, KnowledgeJobRecord.document_id == document_id)) is not None:
         return
     now = utc_now()
-    db.add(KnowledgeJobRecord(id=new_id(), tenant_id=kb.tenant_id, kb_id=kb.id, document_id=document_id,
-                              version_id=version_id, kind='wiki', state='pending', attempts=0, available_at=now,
-                              created_at=now, updated_at=now))
+    job = KnowledgeJobRecord(id=new_id(), tenant_id=kb.tenant_id, kb_id=kb.id, document_id=document_id,
+                             version_id=version_id, kind='wiki', state='pending', attempts=0, available_at=now,
+                             created_at=now, updated_at=now)
+    db.add(job)
+    from .jobs import enqueue_background
+    enqueue_background(db, job)
 
 
 def backfill(db: Session, kb: KnowledgeBaseRecord) -> int:
@@ -458,6 +461,15 @@ async def index_tick(factory: sessionmaker[Session], limit: int = INDEX_BATCH) -
     return handled
 
 
+async def index_pending_for_base(factory: sessionmaker[Session], kb_id: UUID, limit: int = INDEX_BATCH) -> int:
+    """Index pending pages of one base; the unified scheduler uses one job per base."""
+    with factory() as db:
+        rows = db.execute(select(WikiPageRecord.id, WikiPageRecord.status).where(
+            WikiPageRecord.kb_id == kb_id, WikiPageRecord.index_state == 'pending')
+            .order_by(WikiPageRecord.updated_at).limit(limit)).all()
+    return await _index_base(factory, kb_id, [(page_id, status) for page_id, status in rows]) if rows else 0
+
+
 async def _index_base(factory, kb_id: UUID, rows: list[tuple[UUID, str]]) -> int:
     with factory() as db:
         kb = db.get(KnowledgeBaseRecord, kb_id)
@@ -508,6 +520,9 @@ async def _index_base(factory, kb_id: UUID, rows: list[tuple[UUID, str]]) -> int
             if error is None:
                 if page.status == 'deleting':
                     db.delete(page)
+                elif page.index_state != 'pending':
+                    # A concurrent cancel/retry owns the newer state; this indexing pass must not overwrite it.
+                    continue
                 elif page.version == version:  # an edit during indexing keeps the page pending
                     page.index_state, page.index_error = 'ready', None
             else:

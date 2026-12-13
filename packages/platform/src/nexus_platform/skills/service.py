@@ -195,6 +195,8 @@ def _publish_version(db: Session, tenant_id: UUID, user_id: UUID, skill_md: str,
         # worker marks it ready (`nexus_platform.skills.install`). The pointer and the resource stay where they were.
         version.build_state = 'installing'
         version.extra = {**version.extra, 'install': {'profile': profile or ''}}
+        from .install import enqueue_background
+        enqueue_background(db, version)
         audit(db, tenant_id, user_id, 'skill.install_started', 'skill', str(skill.id),
               {'name': parsed.name, 'version': number, 'content_hash': digest, 'source': source})
     else:

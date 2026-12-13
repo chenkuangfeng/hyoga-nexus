@@ -328,6 +328,19 @@ export default {
       "exported": "The audit file was handed to the browser for download."
   },
   adminMigration: {parsersMoved: '기업 파싱 설정이 별도 관리 앱으로 이동했습니다. 지식 베이스에서는 설정된 엔진을 계속 선택할 수 있습니다.', storageMoved: "기업 파일 저장소 설정이 별도 관리 앱으로 이동했습니다. 지식 베이스에서 기존 저장소를 계속 선택할 수 있습니다. 편집과 기본값 선택은 아직 지원되지 않습니다.", vectorStoreMoved: "기업 벡터 저장소 설정이 별도 관리 앱으로 이동했습니다. 지식 베이스에서 기존 저장소를 계속 선택할 수 있으며 설정 관리 권한이 필요합니다.", "membersMoved": "Members, invitations, join approvals and audit have moved to the separate enterprise admin application. Each feature still requires its management permission.", "organizationMoved": "Department administration has moved to the separate enterprise admin application. Manage departments and member placement there.", "openAdmin": "Open enterprise admin", "noEntry": "The current enterprise has not granted admin access. Contact your enterprise administrator."},
+  adminJobs: {
+    title: "백그라운드 작업", description: "기업의 백그라운드 작업 기록과 실행 중인 작업을 확인하고 중지를 요청할 수 있습니다.",
+    denied: "기업 owner 또는 admin만 확인하고 중지할 수 있습니다.", state: "상태", filter: "필터",
+    kindPlaceholder: "작업 유형으로 필터", lane: "레인", kind: "작업 유형", resource: "업무 리소스",
+    attempts: "시도", created: "생성 시간", finished: "종료 시간", error: "오류", actions: "작업",
+    details: "상세", cancel: "중지", cancelling: "중지 중", cancelTitle: "백그라운드 작업 중지",
+    cancelConfirm: "「{kind}」을(를) 중지할까요? 대기 중인 작업은 즉시 취소되고 실행 중인 작업은 안전 지점에서 중지됩니다.",
+    cancelRequested: "중지 요청을 제출했습니다.", empty: "백그라운드 작업이 없습니다.", previous: "이전", next: "다음",
+    range: "{start}-{end} / {total}개", detailTitle: "백그라운드 작업 상세", id: "작업 ID",
+    runAt: "예정 시간", started: "시작 시간", heartbeat: "하트비트", dedupe: "중복 제거 키", payload: "마스킹된 인자",
+    loadFailed: "백그라운드 작업을 불러오지 못했습니다.",
+    states: {pending: "대기 중", running: "실행 중", succeeded: "성공", failed: "실패", cancelled: "취소됨"},
+  },
   adminOrganization: {
     linkSourceLabel: '소속 출처',
     linkSource: { manual: '수동', wecom: 'WeCom', mixed: '수동 및 WeCom' },

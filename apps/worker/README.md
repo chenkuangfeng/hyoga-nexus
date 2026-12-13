@@ -8,6 +8,8 @@ uv run python -m nexus_worker
 
 **并发**：一个 worker 进程在一个事件循环里以协程并发执行最多 `[worker].max_concurrent_runs`（默认 32）个 Run，同一会话仍按先进先出一次一个，实际并发还受 `[platform].max_concurrent_sessions` 限制。同步的数据库调用走 `db_threads` 个线程的专用线程池，不阻塞循环；SQLite 单写者，有效并发固定为 4。要用多核就多开 worker 进程。
 
+**角色与后台作业**：`uv run python -m nexus_worker --role all` 同时执行 Run 与后台作业；`--role run` 只执行 Run，`--role background` 只领取 `background_jobs`（以及渠道轮询、沙箱回收等必要 supervisor）。后台作业按 `[background]` 的 `knowledge`、`wiki`、`graph`、`memory`、`maintenance`、`delivery`、`automation` lane 独立限流，使用租约、心跳、重试和协作取消。生产建议把两类角色分开部署；Run 任务量很大时后台工作仍能按自己的并发继续执行。
+
 **嵌入模式**：在 `configs/nexus.toml` 设 `[deployment].mode = "embedded"`，API 进程在 lifespan 中启动一个 worker 线程（`nexus_worker/embedded.py`），线程里一个事件循环，Run 以协程并发，无需单独启动 worker 与 Redis。worker 使用独立的数据库引擎与连接池，API 请求高峰不会饿死 Run 的心跳。循环异常会在停顿后自动重启，API 停止时优雅退出。嵌入模式只能配一个 API 进程；多机或需要重启不中断 Run 时使用默认的 `split`，并按需配置 `[run_events].backend = "redis"`。
 
 在仓库根目录运行上述命令，配置步骤见[项目入口](../../README.md#本地开发)。API 与 worker 自动读取同一个 `configs/nexus.toml` 中的 `[database].url`，启动前运行 `uv run alembic -c alembic.ini upgrade head`。SQLite 用于本轮隔离测试；PostgreSQL 部署验收仍待目标环境执行。

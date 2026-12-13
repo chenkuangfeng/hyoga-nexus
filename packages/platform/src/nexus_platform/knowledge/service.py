@@ -447,6 +447,8 @@ def _queue(db: Session, kb: KnowledgeBaseRecord, *, kind: str, document_id: UUID
                              version_id=version_id, kind=kind, state='pending', attempts=0, available_at=now,
                              created_at=now, updated_at=now)
     db.add(job)
+    from .jobs import enqueue_background
+    enqueue_background(db, job)
     return job
 
 

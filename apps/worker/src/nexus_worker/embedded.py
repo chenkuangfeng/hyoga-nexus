@@ -53,12 +53,12 @@ class EmbeddedWorkers:
 
     def _supervise(self, worker_id: str, epoch: int, watchdog) -> None:
         from nexus_worker.__main__ import run_async
+        from nexus_platform.jobs import background_settings
         while not self.stopped.is_set():
             try:
                 asyncio.run(run_async(
                     self.factory, worker_id, self.stopped, epoch=epoch, watchdog=watchdog, max_runs=self.max_runs,
-                    poll_interval=self.poll_interval, knowledge_concurrency=self.settings.background_concurrency,
-                    background_concurrency=self.settings.background_concurrency,
+                    poll_interval=self.poll_interval, background=True, background_settings=background_settings(),
                     stop_timeout=self.worker.stop_timeout_seconds, execution_options=self.execution_options))
                 return
             except Exception:

@@ -81,12 +81,24 @@ def schedule(db: Session, kb: KnowledgeBaseRecord, user_id: UUID, *, delay: time
         pending.available_at, pending.updated_at = now + delay, now
         pending.mode, pending.store = config.mode, config.store
         pending.progress = _with_event(pending.progress, pending.stage, '文档仍在处理，构建已顺延')
+        _enqueue_background(db, pending)
         return pending
     build = GraphBuildRecord(id=new_id(), tenant_id=kb.tenant_id, kb_id=kb.id, mode=config.mode, store=config.store,
                              state='pending', stage='', progress=_with_event({}, '', '构建已加入队列'), version_ids=[], attempts=0,
                              available_at=now + delay, created_by=kb.created_by, created_at=now, updated_at=now)
     db.add(build)
+    _enqueue_background(db, build)
     return build
+
+
+def _enqueue_background(db: Session, build: GraphBuildRecord) -> None:
+    from nexus_platform.jobs import JobSpec, enqueue
+    enqueue(db, JobSpec(
+        kind='knowledge.graph.build', lane='graph',
+        payload={'build_id': str(build.id), 'kb_id': str(build.kb_id)},
+        run_at=build.available_at, tenant_id=build.tenant_id, dedupe_key=f'graph-build:{build.id}',
+        max_attempts=MAX_ATTEMPTS, resource_kind='graph_build', resource_id=str(build.id),
+    ))
 
 
 def store_for(factory: sessionmaker[Session], store: str, tenant_id: UUID | None = None) -> GraphStore:
@@ -124,6 +136,7 @@ def claim(factory: sessionmaker[Session], limit: int = 1) -> list[UUID]:
                 build.progress = {**_with_event(build.progress, 'recovering', '检测到上次执行中断，正在恢复',
                                                 recovered=True), 'recovered': True}
             else:
+                build.attempts += 1
                 build.progress = _with_event(build.progress, build.stage, '构建开始执行')
             build.state, build.available_at, build.updated_at = 'running', now + LEASE, now
         return [b.id for b in rows]
@@ -233,7 +246,6 @@ async def run_build(factory: sessionmaker[Session], build_id: UUID) -> str:
             if build.state != 'running':
                 state, terminal = build.state, build.state in ('failed', 'cancelled')
             else:
-                build.attempts += 1
                 build.error, build.updated_at = message, utc_now()
                 if build.attempts >= MAX_ATTEMPTS or isinstance(exc, PERMANENT):
                     build.state, build.stage = 'failed', 'failed'
@@ -271,7 +283,7 @@ def _exhausted(factory, build_id: UUID) -> bool:
     """Fail a reclaimed build before doing more paid work once its interruption limit is reached."""
     with factory() as db, db.begin():
         build = db.get(GraphBuildRecord, build_id)
-        if build is None or build.state != 'running' or build.attempts < MAX_ATTEMPTS:
+        if build is None or build.state != 'running' or build.attempts <= MAX_ATTEMPTS:
             return False
         build.state, build.stage, build.error = 'failed', 'failed', INTERRUPTED_TOO_OFTEN
         build.progress = _with_event(build.progress, 'failed', '连续中断次数达到上限，停止重试')

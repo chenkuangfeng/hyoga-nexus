@@ -10,6 +10,7 @@ import threading
 import time
 
 from nexus_platform.configuration import DatabaseConfigurationError, logging_level, model_connection_pool, resolve_database_url, watchdog_settings
+from nexus_platform.jobs import BackgroundSettings, background_settings as load_background_settings
 from nexus_runtimes.native.models.network import configure_connection_pool
 from nexus_platform.persistence.database import create_database_engine, session_factory
 from nexus_core.platform import utc_now
@@ -124,7 +125,7 @@ def sandbox_startup_check(factory) -> list[str]:
         return []
 
 
-def run_worker(*, database_url: str, poll_interval: float = 1.0, once: bool = False) -> None:
+def run_worker(*, database_url: str, poll_interval: float = 1.0, once: bool = False, role: str = 'all') -> None:
     pool = model_connection_pool()
     # Read before any Run starts: an invalid [watchdog] section stops the worker instead of silently changing behaviour.
     watchdog = watchdog_settings()
@@ -147,8 +148,7 @@ def run_worker(*, database_url: str, poll_interval: float = 1.0, once: bool = Fa
     install_embedder()
     knowledge_index.install_embedder()
     # Read before work starts: an invalid [knowledge] section stops the worker.
-    from nexus_platform.configuration import knowledge_settings
-    knowledge_concurrency = knowledge_settings().index_concurrency
+    background = load_background_settings()
     stopped = threading.Event()
     epoch = start_process_epoch(factory, worker_id)
 
@@ -164,7 +164,8 @@ def run_worker(*, database_url: str, poll_interval: float = 1.0, once: bool = Fa
         if once:
             # One pass of the synchronous loop: what tests and `--once` rely on.
             run_loop(factory, worker_id, stopped, epoch=epoch, watchdog=watchdog, poll_interval=poll_interval,
-                     once=True, knowledge_concurrency=knowledge_concurrency)
+                     once=True, background=role != 'run', run_enabled=role != 'background',
+                     background_settings=background)
         else:
             configure_db_executor(settings.db_threads)
             runs = settings.effective_runs(database_url)
@@ -172,7 +173,8 @@ def run_worker(*, database_url: str, poll_interval: float = 1.0, once: bool = Fa
                 logger.warning("SQLite has a single writer: running %d Runs at once instead of the configured %d",
                                runs, settings.max_concurrent_runs)
             asyncio.run(run_async(factory, worker_id, stopped, epoch=epoch, watchdog=watchdog, max_runs=runs,
-                                  poll_interval=poll_interval, knowledge_concurrency=knowledge_concurrency,
+                                  poll_interval=poll_interval, background=role != 'run',
+                                  run_enabled=role != 'background', background_settings=background,
                                   stop_timeout=settings.stop_timeout_seconds))
     finally:
         shutdown_db_executor()
@@ -181,41 +183,21 @@ def run_worker(*, database_url: str, poll_interval: float = 1.0, once: bool = Fa
 
 
 def run_loop(factory, worker_id: str, stopped: threading.Event, *, epoch: int, watchdog, poll_interval: float = 1.0,
-             once: bool = False, background: bool = True, knowledge_concurrency: int = 1) -> None:
+             once: bool = False, background: bool = True, run_enabled: bool = True,
+             background_settings: BackgroundSettings | None = None) -> None:
     """Claim and run work until ``stopped`` is set. Installs no signal handlers, so it can run in a thread.
 
-    ``background`` turns the idle-time jobs (schedules, knowledge index, memory capture, consolidation,
-    embeddings) on or off; an embedded deployment runs them from one thread only.
+    ``background`` enables the unified background scheduler; ``run_enabled`` enables Run claims. The standalone
+    worker selects them from ``--role``, while an embedded deployment runs both from one thread.
     """
     while not stopped.is_set():
         try:
-            from nexus_platform.sessions.deletion import deletion_tick
-            deletion_tick(factory)
-            processed = run_once(factory, worker_id, stopped=stopped, ledger_epoch=epoch, watchdog=watchdog)
-            if background and not processed:
-                # Scheduled tasks that are due start their Runs here (openspec 2026-12-09-automation-platform).
-                from .schedule import automation_delivery_tick, schedule_tick
-                processed = schedule_tick(factory) or automation_delivery_tick(factory)
-            if background and not processed:
-                # Dependency builds of skills being installed, and cleanup of interrupted ones (skill-evolution S3).
-                from .skill_install import skill_install_tick
-                processed = skill_install_tick(factory)
-            if background and not processed:
-                # Knowledge index and cleanup jobs (openspec 2026-11-06-knowledge-base K1.5).
-                processed = knowledge_index.knowledge_tick(factory, _worker_loop(), knowledge_concurrency)
-            if background and not processed:
-                # Memory capture runs only while no Run is waiting (stage 3); it is off unless an owner opted in.
-                processed = capture_tick(factory, worker_id)
-            if background and not processed:
-                # Consolidation (one owner per tick) and retention (hourly) are maintenance: idle time only.
-                processed = consolidation_tick(factory, worker_id)
-                retention_tick(factory)
-            if background and not processed:
-                processed = embedding_tick(factory, _worker_loop()) > 0
+            processed = run_once(factory, worker_id, stopped=stopped, ledger_epoch=epoch, watchdog=watchdog) \
+                if run_enabled else False
             if background:
-                # Idle and orphaned sandbox containers (openspec 2026-11-07-tool-expansion 3.3); on the loop that ran the Runs.
-                from .sandbox_runtime import reap_if_due
-                reap_if_due(_worker_loop())
+                from .background import run_once as background_once
+                processed = background_once(factory, worker_id,
+                                            background_settings or load_background_settings()) or processed
         except Exception:
             logger.error("Worker task failed; task lease retained for recovery", extra={"worker_id": worker_id}, exc_info=True)
             processed = False
@@ -264,10 +246,11 @@ def usage_tick(factory) -> bool:
 
 
 def _background_pass(factory, worker_id: str, knowledge_concurrency: int) -> bool:
-    """One pass over the idle-time jobs; True when any did work. Runs on the background thread.
+    """Legacy one-pass helper retained for focused tests; production uses :mod:`nexus_worker.background`.
 
-    Each job keeps its synchronous implementation (some use ``asyncio.run`` or this thread's own event loop),
-    so it runs in a thread of its own and never on the loop that executes Runs.
+    It directly invokes each domain tick without durable ``background_jobs`` admission, so it must not be used by
+    the worker loop. Keeping it available lets older tests exercise a domain transition without constructing the
+    unified scheduler.
     """
     from nexus_platform.sessions.deletion import deletion_tick
     if deletion_tick(factory):
@@ -334,8 +317,9 @@ async def _watch_loop_lag(stopped: threading.Event, active) -> None:
 
 
 async def run_async(factory, worker_id: str, stopped: threading.Event, *, epoch: int, watchdog, max_runs: int,
-                    poll_interval: float = 1.0, knowledge_concurrency: int = 1, background: bool = True,
-                    background_concurrency: int = 1, stop_timeout: float = 30.0, execution_options=None) -> None:
+                    poll_interval: float = 1.0, background: bool = True, run_enabled: bool = True,
+                    background_settings: BackgroundSettings | None = None,
+                    stop_timeout: float = 30.0, execution_options=None) -> None:
     """Claim and execute Runs concurrently on this event loop until ``stopped`` is set.
 
     At most ``max_runs`` Runs execute at once. A claim is made only when a slot is free, so the worker never
@@ -343,17 +327,12 @@ async def run_async(factory, worker_id: str, stopped: threading.Event, *, epoch:
     jobs run on a thread of their own. On stop no new Run is claimed and the running ones are asked to stop
     (they finish as interrupted); any still running after ``stop_timeout`` are left to lease recovery.
     """
-    from concurrent.futures import ThreadPoolExecutor
     from nexus_runtimes.native.models.cooldown import CooldownRegistry
     from nexus_worker.native import execute_native
     options = dict(execution_options or {})
     options.setdefault('cooldowns', CooldownRegistry())
     slots = asyncio.Semaphore(max_runs)
     active: set[asyncio.Task] = set()
-    background_tasks: set[asyncio.Task] = set()
-    background_pool = ThreadPoolExecutor(max_workers=max(1, background_concurrency), thread_name_prefix="nexus-bg")
-    loop = asyncio.get_running_loop()
-
     async def execute(task_id) -> None:
         try:
             await execute_native(factory, task_id, worker_id, stopped=stopped, ledger_epoch=epoch,
@@ -365,20 +344,22 @@ async def run_async(factory, worker_id: str, stopped: threading.Event, *, epoch:
         finally:
             slots.release()
 
-    async def idle_pass() -> None:
-        try:
-            await loop.run_in_executor(background_pool, _background_pass, factory, worker_id, knowledge_concurrency)
-        except Exception:
-            logger.error("Background job failed", extra={"worker_id": worker_id}, exc_info=True)
-
     lag_task = asyncio.create_task(_watch_loop_lag(stopped, active))
     from .sandbox_runtime import reap_periodically
     reap_task = asyncio.create_task(reap_periodically(stopped)) if background else None
     from .channels import wechat_poller
     wechat_task = asyncio.create_task(wechat_poller(factory, stopped, worker_id)) if background else None
+    scheduler_task = None
+    if background:
+        from .background import BackgroundScheduler
+        scheduler_task = asyncio.create_task(BackgroundScheduler(
+            factory, worker_id, background_settings or load_background_settings(), stopped).run())
     logger.info("Worker accepting Runs", extra={"worker_id": worker_id, "max_concurrent_runs": max_runs})
     try:
         while not stopped.is_set():
+            if not run_enabled:
+                await asyncio.sleep(0.2)
+                continue
             try:
                 await asyncio.wait_for(slots.acquire(), timeout=0.2)
             except asyncio.TimeoutError:
@@ -392,10 +373,6 @@ async def run_async(factory, worker_id: str, stopped: threading.Event, *, epoch:
                 continue
             if task_id is None:
                 slots.release()
-                background_tasks.difference_update({t for t in background_tasks if t.done()})
-                if background and len(background_tasks) < max(1, background_concurrency):
-                    task = asyncio.create_task(idle_pass())
-                    background_tasks.add(task)
                 waited = 0.0
                 while waited < poll_interval and not stopped.is_set():
                     await asyncio.sleep(0.1)
@@ -415,9 +392,8 @@ async def run_async(factory, worker_id: str, stopped: threading.Event, *, epoch:
             reap_task.cancel()
         if wechat_task is not None:
             wechat_task.cancel()
-        if background_tasks:
-            await asyncio.wait(set(background_tasks), timeout=5)
-        background_pool.shutdown(wait=False)
+        if scheduler_task is not None:
+            await asyncio.wait({scheduler_task}, timeout=max(5.0, stop_timeout))
         logger.info("Worker stopped accepting Runs", extra={"worker_id": worker_id})
 
 
@@ -493,6 +469,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Hyoga Nexus durable Run queue worker")
     parser.add_argument("--once", action="store_true", help="process at most one queued task")
     parser.add_argument("--poll-interval", type=float, default=1.0)
+    parser.add_argument("--role", choices=("run", "background", "all"), default="all",
+                        help="run: Runs only; background: background jobs only; all: both")
     parser.add_argument("--sandbox-check", action="store_true",
                         help="run the sandbox isolation acceptance, store the report and exit (0 = passed)")
     parser.add_argument("--profile", default=None,
@@ -504,7 +482,8 @@ def main() -> None:
         database_url = resolve_database_url()
     except DatabaseConfigurationError as exc:
         parser.error(str(exc))
-    run_worker(database_url=database_url, poll_interval=max(0.1, args.poll_interval), once=args.once)
+    run_worker(database_url=database_url, poll_interval=max(0.1, args.poll_interval), once=args.once,
+               role=args.role)
 
 
 if __name__ == "__main__":

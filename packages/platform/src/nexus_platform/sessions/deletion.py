@@ -80,7 +80,17 @@ def request_deletion(db: Session, principal: Principal, tenant_id: UUID,
                     _finish(db, run, RuntimeOutcome('cancelled', 'session_deleted'))
                 if first_cancel:
                     append_event(db, run.id, 'run.cancel_requested', {'status': run.status})
-    return complete_deletion(db, session_id)
+    completed = complete_deletion(db, session_id)
+    if not completed:
+        from nexus_platform.jobs import JobSpec, enqueue
+        with db.begin():
+            enqueue(db, JobSpec(
+                kind='session.deletion', lane='maintenance', tenant_id=tenant_id,
+                payload={'session_id': str(session_id)}, run_at=utc_now(),
+                dedupe_key=f'session-deletion:{session_id}', max_attempts=4,
+                resource_kind='session', resource_id=str(session_id),
+            ))
+    return completed
 
 
 def _valid_dir_segment(value: str) -> bool:

@@ -95,9 +95,12 @@ def schedule(db: Session, kb: KnowledgeBaseRecord, version_id: UUID | None, docu
     if existing is not None:
         return
     now = utc_now()
-    db.add(KnowledgeJobRecord(id=new_id(), tenant_id=kb.tenant_id, kb_id=kb.id, document_id=document_id,
-                              version_id=version_id, kind='enrich', state='pending', attempts=0, available_at=now,
-                              created_at=now, updated_at=now))
+    job = KnowledgeJobRecord(id=new_id(), tenant_id=kb.tenant_id, kb_id=kb.id, document_id=document_id,
+                             version_id=version_id, kind='enrich', state='pending', attempts=0, available_at=now,
+                             created_at=now, updated_at=now)
+    db.add(job)
+    from .jobs import enqueue_background
+    enqueue_background(db, job)
 
 
 async def run(factory: sessionmaker[Session], job_id: UUID) -> None:

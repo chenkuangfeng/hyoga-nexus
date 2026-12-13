@@ -71,6 +71,11 @@ def request_consolidation(db: Session, principal: Principal, tenant_id: UUID) ->
         if state.last_forced_at is not None and _aware(state.last_forced_at) > now - rules.FORCED_INTERVAL:
             raise Conflict('too_soon')
         state.requested_at = state.last_forced_at = now
+        from nexus_platform.jobs import JobSpec, enqueue
+        enqueue(db, JobSpec(
+            kind='memory.consolidation', lane='memory', tenant_id=None, payload={}, run_at=now,
+            dedupe_key='memory.consolidation', max_attempts=2,
+        ))
         audit(db, tenant_id, user.id, 'memory.consolidation_requested', 'memory', '', {})
         return {'status': 'queued'}
 

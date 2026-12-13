@@ -45,7 +45,7 @@ Python 3.11+ / FastAPI / 多包 uv workspace；Vue 3 / TypeScript / TDesign / Vi
 # 终端 1：API（仓库根目录）
 uv run uvicorn nexus_api.main:app --reload --reload-dir apps/api --reload-dir packages --host 127.0.0.1
 
-# 终端 2：worker（仓库根目录，需与 API 使用同一份 configs/nexus.toml）
+# 终端 2：worker（仓库根目录，需与 API 使用同一份 configs/nexus.toml；--role all 同时跑 Run 与后台作业）
 uv run python -m nexus_worker
 
 # 终端 3：前端
@@ -136,5 +136,7 @@ pnpm build
 ```bash
 uv run python -m nexus_worker
 ```
+
+需要把 Run 与后台作业拆开部署时，分别运行 `uv run python -m nexus_worker --role run` 和 `uv run python -m nexus_worker --role background`；后台 lane 并发、租约和管理端 Job 监控见 [worker 使用说明](apps/worker/README.md)。
 
 Native worker 按已发布 Native Agent 配置执行。可通过用户设置配置供应商/模型与 Key（API/worker 需同一部署加密主密钥），也可继续使用凭据引用与允许解析的环境变量；未配置时仍明确失败，不声称已调用模型。配置步骤见 [worker 使用说明](apps/worker/README.md)，对话与浏览器验证见 [Web 使用说明](apps/web/README.md)。平台 API 文档位于 `http://127.0.0.1:8000/docs`，数据库连通检查为 `http://127.0.0.1:8000/api/v1/ready`。

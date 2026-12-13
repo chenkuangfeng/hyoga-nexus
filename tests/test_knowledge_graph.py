@@ -10,8 +10,8 @@ from sqlalchemy import select
 from nexus_core.platform import utc_now
 from nexus_platform.knowledge import jobs, service
 from nexus_platform.knowledge.graph import build, llm, microsoft, search as graph_search, views
-from nexus_platform.persistence.models import (GraphBuildRecord, GraphEntityRecord, GraphExtractionCacheRecord,
-                                               KnowledgeBaseRecord, KnowledgeDocumentRecord)
+from nexus_platform.persistence.models import (BackgroundJobRecord, GraphBuildRecord, GraphEntityRecord,
+                                               GraphExtractionCacheRecord, KnowledgeBaseRecord, KnowledgeDocumentRecord)
 
 from test_knowledge_service import OWNER, drain, env, find, upload  # noqa: F401 (pytest fixture)
 import test_knowledge_tools as kt
@@ -158,7 +158,7 @@ def test_repeated_interruptions_fail_and_remove_the_snapshot(graph_env):
     drain(factory)
     with factory() as db, db.begin():
         record = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id))
-        record.state, record.attempts, record.available_at = 'running', build.MAX_ATTEMPTS - 1, utc_now()
+        record.state, record.attempts, record.available_at = 'running', build.MAX_ATTEMPTS, utc_now()
         record.mode = microsoft.MODE
         build_id = record.id
     snapshot = microsoft.directory(tenant_id, kb_id, build_id)
@@ -208,6 +208,53 @@ def test_graph_build_waits_until_the_upload_batch_is_indexed(graph_env):
         builds = db.scalars(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id)).all()
         assert len(builds) == 1 and builds[0].state == 'pending'
         assert builds[0].available_at > utc_now().replace(tzinfo=None) + timedelta(minutes=4)
+        job_rows = db.scalars(select(BackgroundJobRecord).where(
+            BackgroundJobRecord.kind == 'knowledge.graph.build',
+            BackgroundJobRecord.resource_id == str(builds[0].id))).all()
+        assert len(job_rows) == 1 and job_rows[0].state == 'pending'
+
+
+def test_pending_build_delay_refreshes_its_unified_job(graph_env):
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    upload(factory, tenant_id, owner, kb_id, '公司.md', TEXTS['公司.md'].encode())
+    drain(factory)
+    with factory() as db:
+        pending = db.scalar(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id))
+        build_id = pending.id
+        job = db.scalar(select(BackgroundJobRecord).where(
+            BackgroundJobRecord.kind == 'knowledge.graph.build', BackgroundJobRecord.resource_id == str(build_id)))
+        job_id, before = job.id, job.run_at
+    with factory() as db, db.begin():
+        kb = db.get(KnowledgeBaseRecord, kb_id)
+        build.schedule(db, kb, owner, delay=timedelta(minutes=12))
+    with factory() as db:
+        job = db.get(BackgroundJobRecord, job_id)
+        assert job.run_at > before
+        assert job.state == 'pending'
+
+
+def test_background_graph_claim_counts_attempts_and_marks_recovery(graph_env):
+    from nexus_worker.background import _claim_graph_build
+
+    factory, tenant_id, owner, _, _ = graph_env
+    kb_id = make_graph_kb(factory, tenant_id, owner)
+    upload(factory, tenant_id, owner, kb_id, '公司.md', TEXTS['公司.md'].encode())
+    drain(factory)
+    with factory() as db:
+        build_id = db.scalar(select(GraphBuildRecord.id).where(GraphBuildRecord.kb_id == kb_id))
+
+    _claim_graph_build(factory, build_id)
+    with factory() as db:
+        row = db.get(GraphBuildRecord, build_id)
+        assert (row.state, row.attempts) == ('running', 1)
+        assert row.progress['events'][-1]['message'] == '构建开始执行'
+
+    _claim_graph_build(factory, build_id)
+    with factory() as db:
+        row = db.get(GraphBuildRecord, build_id)
+        assert (row.state, row.stage, row.attempts) == ('running', 'recovering', 2)
+        assert row.error == build.INTERRUPTED and row.progress['recovered'] is True
 
 
 def test_manual_rebuild_advances_the_pending_build_without_scheduling_another(graph_env):
@@ -229,6 +276,10 @@ def test_manual_rebuild_advances_the_pending_build_without_scheduling_another(gr
         builds = db.scalars(select(GraphBuildRecord).where(GraphBuildRecord.kb_id == kb_id)).all()
         assert len(builds) == 1
         assert builds[0].available_at <= utc_now().replace(tzinfo=None)
+        job = db.scalar(select(BackgroundJobRecord).where(
+            BackgroundJobRecord.kind == 'knowledge.graph.build', BackgroundJobRecord.resource_id == str(pending_id)))
+        assert job is not None and job.state == 'pending'
+        assert job.run_at <= utc_now().replace(tzinfo=None)
 
     assert asyncio.run(build.run_due(factory, 5)) == 1
     with factory() as db:

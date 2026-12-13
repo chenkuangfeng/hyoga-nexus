@@ -47,6 +47,16 @@ STALE_AFTER = timedelta(minutes=10)
 ENV_RETENTION = timedelta(days=7)
 
 
+def enqueue_background(db: Session, row: SkillVersionRecord) -> None:
+    """Queue a dependency build at the version-publish/reinstall trigger point."""
+    from nexus_platform.jobs import JobSpec, enqueue
+    enqueue(db, JobSpec(
+        kind='skill.install', lane='maintenance', tenant_id=row.tenant_id,
+        payload={'version_id': str(row.id)}, run_at=utc_now(), dedupe_key=f'skill-install:{row.id}',
+        max_attempts=1, resource_kind='skill_version', resource_id=str(row.id),
+    ))
+
+
 def _settings(profile: str | None) -> SandboxSettings:
     found = load_config().get(profile or None)
     if found is None:
@@ -259,6 +269,7 @@ def reinstall(db: Session, principal, tenant_id: UUID, name: str, number: int, p
             raise Conflict('skill_install_in_progress')
         row.extra = {**row.extra, 'install': {'profile': profile or (row.extra or {}).get('install', {}).get('profile', '')}}
         row.build_state, row.build_error, row.build_heartbeat_at = 'installing', None, None
+        enqueue_background(db, row)
         audit(db, tenant_id, user.id, 'skill.reinstall', 'skill', str(row.skill_id), {'name': name, 'version': number})
         return {'skill': name, 'version': number, 'build_state': 'installing'}
 

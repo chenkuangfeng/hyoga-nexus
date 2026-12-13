@@ -21,6 +21,7 @@ from .tool_output import ToolOutputRecord
 from .artifact import ArtifactRecord
 from .sandbox_acceptance import SandboxAcceptanceRecord
 from .queue import OutboxRecord
+from .job import BackgroundJobRecord
 from .ledger import RuntimeEpochRecord, SessionAdmissionRecord
 from .audit import AuditRecord
 from .memory import (
@@ -149,6 +150,7 @@ __all__ = [
     'ArtifactRecord',
     'SandboxAcceptanceRecord',
     'OutboxRecord',
+    'BackgroundJobRecord',
     'AuditRecord',
     'WorkingCheckpointRecord',
     'MemoryDraftRecord',

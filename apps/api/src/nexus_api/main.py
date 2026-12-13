@@ -169,6 +169,8 @@ from nexus_api.http.notifications import router as notifications_router
 app.include_router(notifications_router)
 from nexus_api.http.artifacts import router as artifacts_router
 app.include_router(artifacts_router)
+from nexus_api.http.jobs import router as jobs_router
+app.include_router(jobs_router)
 add_tenant_admin_aliases(
     app,
     "/api/v1/tenants/{tenant_id}/knowledge",

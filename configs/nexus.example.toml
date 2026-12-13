@@ -59,7 +59,7 @@ max_concurrent_sessions = 8
 # embedded: the API process also runs the worker (one thread with one event loop, Runs as coroutines) with the
 # in-process memory event channel and no Redis. Use a single API process with it.
 mode = "split"
-# Idle-time jobs (schedules, knowledge index, memory capture and consolidation, embeddings) while embedded.
+# Deprecated compatibility field; it no longer controls background concurrency. Use [background] below.
 # background_concurrency = 1
 
 [worker]
@@ -122,7 +122,27 @@ data_dir = "data/knowledge"
 # Largest accepted upload, in MB (1-1024).
 max_upload_mb = 50
 # Index jobs a worker runs at the same time (1-8). Parsing and embedding use memory; keep 1 on small hosts.
+# This is only a fallback when [background].knowledge_concurrency is absent.
 index_concurrency = 1
+
+[background]
+# Unified background jobs outside Run execution. Each lane has its own concurrency, so a slow knowledge index
+# does not block memory capture or delivery. Jobs use leases and heartbeats; a crashed worker's job is reclaimed.
+knowledge_concurrency = 1
+wiki_concurrency = 1
+graph_concurrency = 1
+memory_concurrency = 1
+maintenance_concurrency = 1
+delivery_concurrency = 2
+automation_concurrency = 1
+# Lease and heartbeat for one claimed job. heartbeat_seconds must be less than lease_seconds.
+lease_seconds = 60
+heartbeat_seconds = 20
+poll_interval_seconds = 1.0
+# How often the worker reconciles domain rows and delivers new jobs to the queue.
+producer_interval_seconds = 2.0
+# Graceful stop wait before unfinished job leases are left to recovery.
+stop_timeout_seconds = 30.0
 
 [sandbox]
 # Sandbox for the file and command tools and for skill scripts (openspec 2026-11-07-tool-expansion, 2026-11-07-skill-evolution).

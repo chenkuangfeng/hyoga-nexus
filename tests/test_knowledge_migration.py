@@ -155,3 +155,22 @@ def test_chunk_edit_and_transfer_schema_round_trip_on_sqlite(tmp_path):
     assert not {'source_content', 'content_revision', 'index_status', 'last_editor_id',
                 'is_enabled'} & {column['name'] for column in inspect(engine).get_columns('knowledge_chunks')}
     assert not {'knowledge_chunk_revisions', 'knowledge_transfer_tasks'} & set(inspect(engine).get_table_names())
+
+
+def test_background_jobs_schema_round_trip_on_sqlite(tmp_path):
+    url = 'sqlite:///' + str(tmp_path / 'background-jobs.db')
+    config = Config('alembic.ini')
+    config.attributes['database_url'] = url
+    command.upgrade(config, 'a8c9d0e1f2b3')
+    engine = create_engine(url)
+    assert 'background_jobs' not in inspect(engine).get_table_names()
+
+    command.upgrade(config, 'head')
+    columns = {column['name'] for column in inspect(engine).get_columns('background_jobs')}
+    assert {'tenant_id', 'kind', 'lane', 'dedupe_key', 'state', 'payload', 'run_at', 'attempts', 'lease_owner',
+            'lease_until', 'heartbeat_at', 'cancellation_requested_at', 'resource_kind', 'resource_id'} <= columns
+    assert 'uq_background_jobs_active_dedupe' in {index['name'] for index in inspect(engine).get_indexes('background_jobs')}
+
+    command.downgrade(config, 'a8c9d0e1f2b3')
+    assert 'background_jobs' not in inspect(engine).get_table_names()
+    command.upgrade(config, 'head')

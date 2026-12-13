@@ -405,6 +405,15 @@ async def index_tick(factory: sessionmaker[Session], limit: int = INDEX_BATCH) -
     return handled
 
 
+async def index_pending_for_base(factory: sessionmaker[Session], kb_id: UUID, limit: int = INDEX_BATCH) -> int:
+    """Index pending entries of one base; the unified scheduler uses one job per base."""
+    with factory() as db:
+        ids = list(db.scalars(select(FaqEntryRecord.id).where(
+            FaqEntryRecord.kb_id == kb_id, FaqEntryRecord.index_state == 'pending')
+            .order_by(FaqEntryRecord.updated_at).limit(limit)))
+    return await _index_base(factory, kb_id, ids) if ids else 0
+
+
 async def _index_base(factory, kb_id: UUID, ids: list[UUID]) -> int:
     with factory() as db:
         kb = db.get(KnowledgeBaseRecord, kb_id)
@@ -462,6 +471,9 @@ async def _index_base(factory, kb_id: UUID, ids: list[UUID]) -> int:
             if row is None or row.status != 'active':
                 continue
             if error is None:
+                if row.index_state != 'pending':
+                    # A concurrent cancel/retry owns the newer state; this indexing pass must not overwrite it.
+                    continue
                 row.index_state, row.index_error = 'ready', None
             else:
                 row.index_attempts += 1

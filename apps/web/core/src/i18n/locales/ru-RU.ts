@@ -328,6 +328,19 @@ export default {
       "exported": "The audit file was handed to the browser for download."
   },
   adminMigration: {parsersMoved: 'Настройки разбора перенесены в отдельное приложение управления. В базах знаний по-прежнему можно выбирать настроенные движки.', storageMoved: "Настройка файлового хранилища перенесена в отдельное приложение администрирования. Базы знаний могут выбирать существующие хранилища. Редактирование и выбор по умолчанию пока недоступны.", vectorStoreMoved: "Настройка векторных хранилищ перенесена в отдельное приложение администрирования. Базы знаний могут выбирать существующие хранилища; для настройки нужны права управления.", "membersMoved": "Members, invitations, join approvals and audit have moved to the separate enterprise admin application. Each feature still requires its management permission.", "organizationMoved": "Department administration has moved to the separate enterprise admin application. Manage departments and member placement there.", "openAdmin": "Open enterprise admin", "noEntry": "The current enterprise has not granted admin access. Contact your enterprise administrator."},
+  adminJobs: {
+    title: "Фоновые задания", description: "Просматривайте историю фоновых заданий предприятия, выполняющиеся задания и запрашивайте остановку.",
+    denied: "Просматривать и останавливать задания могут только owner или admin предприятия.", state: "Состояние", filter: "Фильтр",
+    kindPlaceholder: "Фильтр по типу задания", lane: "Канал", kind: "Тип", resource: "Бизнес-ресурс",
+    attempts: "Попытки", created: "Создано", finished: "Завершено", error: "Ошибка", actions: "Действия",
+    details: "Подробности", cancel: "Остановить", cancelling: "Остановка", cancelTitle: "Остановить фоновое задание",
+    cancelConfirm: "Остановить «{kind}»? Ожидающее задание отменится сразу, выполняющееся остановится в безопасной точке.",
+    cancelRequested: "Запрос на остановку отправлен.", empty: "Фоновых заданий нет.", previous: "Назад", next: "Вперёд",
+    range: "{start}-{end} из {total}", detailTitle: "Подробности задания", id: "ID задания",
+    runAt: "Запланировано", started: "Начато", heartbeat: "Heartbeat", dedupe: "Ключ дедупликации", payload: "Скрытые параметры",
+    loadFailed: "Не удалось загрузить фоновые задания.",
+    states: {pending: "Ожидает", running: "Выполняется", succeeded: "Успешно", failed: "Ошибка", cancelled: "Отменено"},
+  },
   adminOrganization: {
     linkSourceLabel: 'Источник связи',
     linkSource: { manual: 'Вручную', wecom: 'WeCom', mixed: 'Вручную и WeCom' },

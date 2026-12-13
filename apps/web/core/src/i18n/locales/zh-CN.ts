@@ -334,6 +334,19 @@ export default {
       "exported": "审计文件已交给浏览器下载。"
   },
   adminMigration: {parsersMoved: "解析引擎配置已迁入独立企业管理后台，知识库仍可选择已配置引擎。", storageMoved: "企业文件存储配置已迁入独立管理后台。知识库仍可选择已有存储后端；编辑、默认设置等未实现能力不会在此提供。", vectorStoreMoved: "企业向量库配置已迁入独立管理后台。知识库仍可选择已有向量库；配置维护需要相应管理权限。", "membersMoved": "成员、邀请、加入申请审批和审计已迁入独立企业管理应用，具体功能仍需相应管理权限。", "organizationMoved": "部门组织管理已迁入独立的企业管理应用。请在管理后台维护部门与成员归属。", "openAdmin": "打开企业管理后台", "noEntry": "当前企业未授予管理后台入口，请联系企业管理员。"},
+  adminJobs: {
+    title: "后台作业", description: "查看当前企业的后台作业历史与运行中任务，并可请求停止。",
+    denied: "仅企业 owner 或 admin 可以查看和停止后台作业。", state: "状态", filter: "筛选",
+    kindPlaceholder: "按作业类型筛选", lane: "调度通道", kind: "作业类型", resource: "业务资源",
+    attempts: "尝试", created: "创建时间", finished: "结束时间", error: "错误", actions: "操作",
+    details: "详情", cancel: "停止", cancelling: "正在停止", cancelTitle: "停止后台作业",
+    cancelConfirm: "确认停止「{kind}」？等待中的作业会立即取消，运行中的作业会在安全检查点停止。",
+    cancelRequested: "已提交停止请求。", empty: "暂无后台作业记录。", previous: "上一页", next: "下一页",
+    range: "第 {start}-{end} 条，共 {total} 条", detailTitle: "后台作业详情", id: "作业 ID",
+    runAt: "计划执行", started: "开始时间", heartbeat: "心跳", dedupe: "去重键", payload: "脱敏参数",
+    loadFailed: "加载后台作业失败。",
+    states: {pending: "等待中", running: "运行中", succeeded: "成功", failed: "失败", cancelled: "已取消"},
+  },
   adminOrganization: {
     linkSourceLabel: '归属来源',
     linkSource: { manual: '手工维护', wecom: '企微同步', mixed: '手工与企微' },

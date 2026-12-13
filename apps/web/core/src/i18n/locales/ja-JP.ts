@@ -328,6 +328,19 @@ export default {
       "exported": "The audit file was handed to the browser for download."
   },
   adminMigration: {parsersMoved: '企業の解析設定は独立した管理アプリに移動しました。ナレッジベースでは設定済みのエンジンを引き続き選択できます。', storageMoved: "企業のファイル保存設定は独立した管理アプリに移動しました。ナレッジベースでは既存の保存先を選択できます。編集と既定値の設定は未対応です。", vectorStoreMoved: "企業のベクトルストア設定は独立した管理アプリに移動しました。ナレッジベースでは既存のストアを選択できます。設定の管理には権限が必要です。", "membersMoved": "Members, invitations, join approvals and audit have moved to the separate enterprise admin application. Each feature still requires its management permission.", "organizationMoved": "Department administration has moved to the separate enterprise admin application. Manage departments and member placement there.", "openAdmin": "Open enterprise admin", "noEntry": "The current enterprise has not granted admin access. Contact your enterprise administrator."},
+  adminJobs: {
+    title: "バックグラウンドジョブ", description: "企業のバックグラウンドジョブ履歴と実行中の処理を確認し、停止を要求できます。",
+    denied: "企業の owner または admin のみ表示・停止できます。", state: "状態", filter: "絞り込み",
+    kindPlaceholder: "ジョブ種別で絞り込み", lane: "レーン", kind: "種別", resource: "業務リソース",
+    attempts: "試行", created: "作成日時", finished: "終了日時", error: "エラー", actions: "操作",
+    details: "詳細", cancel: "停止", cancelling: "停止中", cancelTitle: "ジョブを停止",
+    cancelConfirm: "「{kind}」を停止しますか？待機中は即時取消、実行中は安全なチェックポイントで停止します。",
+    cancelRequested: "停止要求を送信しました。", empty: "ジョブ履歴はありません。", previous: "前へ", next: "次へ",
+    range: "{start}-{end} / {total} 件", detailTitle: "ジョブ詳細", id: "ジョブ ID",
+    runAt: "実行予定", started: "開始日時", heartbeat: "ハートビート", dedupe: "重複排除キー", payload: "マスク済み引数",
+    loadFailed: "ジョブの読み込みに失敗しました。",
+    states: {pending: "待機中", running: "実行中", succeeded: "成功", failed: "失敗", cancelled: "取消済み"},
+  },
   adminOrganization: {
     linkSourceLabel: '所属の出所',
     linkSource: { manual: '手動', wecom: 'WeCom', mixed: '手動とWeCom' },
