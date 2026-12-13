@@ -426,7 +426,10 @@ def test_knowledge_completer_retries_model_rate_limit(monkeypatch):
     from nexus_core.runtime import ModelChunk
     from nexus_runtimes.native.models.errors import ModelFault
     from nexus_worker import knowledge_index
+    from nexus_worker.model_routing import reset_process_cooldowns
     from runtime_test_policy import policy
+
+    reset_process_cooldowns()
 
     calls = []
 
@@ -463,6 +466,9 @@ def test_knowledge_completer_logs_empty_response_diagnostics(monkeypatch, caplog
 
     from nexus_core.runtime import ModelChunk, RuntimeFault
     from nexus_worker import knowledge_index
+    from nexus_worker.model_routing import reset_process_cooldowns
+
+    reset_process_cooldowns()
 
     class EmptyModel:
         async def stream(self, request):
@@ -491,6 +497,70 @@ def test_knowledge_completer_logs_empty_response_diagnostics(monkeypatch, caplog
     assert record.protocol == 'openai_chat_completions'
     assert record.finish_reason == 'length'
     assert record.reasoning_chars == len('thinking without an answer')
+
+
+def test_knowledge_completer_marks_shared_profile_cooldown(monkeypatch):
+    from types import SimpleNamespace
+
+    from nexus_core.runtime import RuntimeFault
+    from nexus_runtimes.native.models.errors import ModelFault
+    from nexus_worker import knowledge_index
+    from nexus_worker.model_routing import process_cooldowns, profile_route_key, reset_process_cooldowns
+    from runtime_test_policy import policy
+
+    reset_process_cooldowns()
+    profile_id = uuid4()
+
+    class LimitedModel:
+        async def stream(self, request):
+            raise ModelFault('model_rate_limited', retry_after=30)
+            yield
+
+        async def close(self):
+            pass
+
+    class Lease:
+        def reveal_for_call(self):
+            return 'test-key'
+
+    call = SimpleNamespace(model_name='test-model', options={'protocol': 'openai_chat_completions'}, lease=Lease())
+    monkeypatch.setattr('nexus_platform.models.provider_settings.owner_model_call', lambda *args, **kwargs: call)
+    monkeypatch.setattr('nexus_runtimes.native.models.factory.create_model', lambda **kwargs: LimitedModel())
+    monkeypatch.setattr(knowledge_index, '_background_policy',
+                        lambda: policy(model_retries=0, retry_delay_seconds=0))
+
+    with pytest.raises(RuntimeFault, match='model_rate_limited'):
+        asyncio.run(knowledge_index.knowledge_completer(
+            None, uuid4(), uuid4(), profile_id, 'knowledge.graphrag', 'system', 'user', 64))
+
+    # The key is the same one used by configured_routing for an interactive Run with this profile.
+    assert process_cooldowns().remaining(profile_route_key(profile_id)) > 0
+
+
+def test_knowledge_embedder_retries_only_background_purposes(monkeypatch):
+    from types import SimpleNamespace
+
+    from nexus_worker import knowledge_index
+
+    class RawEmbedder:
+        async def embed(self, texts):
+            return [[1.0] for _ in texts]
+
+        async def close(self):
+            pass
+
+    class Lease:
+        def reveal_for_call(self):
+            return 'test-key'
+
+    raw = RawEmbedder()
+    call = SimpleNamespace(model_name='embedding-model', options={'protocol': 'openai_chat_completions'}, lease=Lease())
+    monkeypatch.setattr('nexus_runtimes.native.models.embeddings.create_embedder', lambda **kwargs: raw)
+
+    assert knowledge_index._build_embedder((call, uuid4(), 'knowledge.query')) is raw
+    wrapped = knowledge_index._build_embedder((call, uuid4(), 'knowledge.graphrag'))
+    assert wrapped is not raw
+    assert hasattr(wrapped, 'embed') and hasattr(wrapped, 'close')
 
 
 def test_graph_api_status_rebuild_and_browse(graph_env):

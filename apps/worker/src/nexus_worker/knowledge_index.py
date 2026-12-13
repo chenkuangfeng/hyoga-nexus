@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from nexus_core.native import NativePolicy
 from nexus_core.runtime import ModelChunk, RuntimeFault
+from .model_routing import process_cooldowns, profile_route_key, route_limit
 
 logger = logging.getLogger(__name__)
 
@@ -32,15 +33,27 @@ def _background_policy() -> NativePolicy:
 def _prepare_embedder(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
     """Database step: authorize the model and resolve the caller's own key (safe to run on the database pool)."""
     from nexus_platform.models.provider_settings import owner_model_call
-    return owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, model_profile_id=model_profile_id,
+    call = owner_model_call(factory, tenant_id=tenant_id, owner_id=user_id, model_profile_id=model_profile_id,
                             purpose=purpose, model_type='embedding')
+    return call, model_profile_id, purpose
 
 
-def _build_embedder(call):
+def _build_embedder(prepared):
     """Construct the client; must run on the event loop that will use it (shared connection pool)."""
+    from nexus_runtimes.native.models.embedding_retry import RetryEmbedder
     from nexus_runtimes.native.models.embeddings import create_embedder
-    return create_embedder(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
-                           share_connections=True)
+    call, model_profile_id, purpose = prepared
+    embedder = create_embedder(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
+                               share_connections=True)
+    # Interactive search must degrade quickly; only background indexing/build calls use the long retry budgets.
+    if purpose not in ('knowledge.embedding', 'knowledge.graphrag'):
+        return embedder
+    concurrency, interval = route_limit(call.options)
+    return RetryEmbedder(
+        embedder, _background_policy(), cooldowns=process_cooldowns(),
+        key=profile_route_key(model_profile_id), max_concurrency=concurrency,
+        min_interval_seconds=interval,
+    )
 
 
 def knowledge_embedder(factory, tenant_id: UUID, user_id: UUID, model_profile_id: UUID, purpose: str):
@@ -69,11 +82,19 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_pro
                         model_profile_id=model_profile_id, purpose=purpose, model_type='chat')
     if call.options.get('protocol') not in SUPPORTED_PROTOCOLS:
         raise NotFound('Model unavailable')
-    model = RetryModel(
-        create_model(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
-                     share_connections=True),
-        _background_policy(),
+    from nexus_runtimes.native.models.routing import RoutedModel
+    policy = _background_policy()
+    routed = RoutedModel(
+        [lambda: create_model(model=call.model_name, api_key=call.lease.reveal_for_call(), options=call.options,
+                              share_connections=True)],
+        spring_back_seconds=policy.routing_spring_seconds,
+        max_retry_delay_seconds=max(policy.max_retry_delay_seconds, policy.rate_limit_max_retry_delay_seconds),
+        keys=(profile_route_key(model_profile_id),),
+        cooldowns=process_cooldowns(),
+        default_rate_limit_cooldown=1.0 if policy.retry_delay_seconds > 0 else 0.0,
+        route_limits=(route_limit(call.options),),
     )
+    model = RetryModel(routed, policy)
     request_id = uuid4().hex[:12]
     model_name = call.model_name
     profile_id = str(model_profile_id)

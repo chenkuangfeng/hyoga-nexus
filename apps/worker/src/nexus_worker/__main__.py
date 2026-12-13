@@ -327,10 +327,10 @@ async def run_async(factory, worker_id: str, stopped: threading.Event, *, epoch:
     jobs run on a thread of their own. On stop no new Run is claimed and the running ones are asked to stop
     (they finish as interrupted); any still running after ``stop_timeout`` are left to lease recovery.
     """
-    from nexus_runtimes.native.models.cooldown import CooldownRegistry
+    from nexus_worker.model_routing import process_cooldowns
     from nexus_worker.native import execute_native
     options = dict(execution_options or {})
-    options.setdefault('cooldowns', CooldownRegistry())
+    options.setdefault('cooldowns', process_cooldowns())
     slots = asyncio.Semaphore(max_runs)
     active: set[asyncio.Task] = set()
     async def execute(task_id) -> None:

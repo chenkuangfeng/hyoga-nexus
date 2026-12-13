@@ -9,29 +9,7 @@ from nexus_platform.identity.service import require_membership, require_tenant
 from nexus_runtimes.native.models.cooldown import CooldownRegistry
 from nexus_runtimes.native.models.retry import RetryModel
 from nexus_runtimes.native.models.routing import RoutedModel
-
-
-def _route_limit(options: dict | None) -> tuple[int, float]:
-    """Extract optional positive concurrency and minimum interval hints from profile options."""
-    if not isinstance(options, dict):
-        return (0, 0.0)
-    raw_conc = options.get('max_concurrency', 0)
-    conc = raw_conc if type(raw_conc) is int and raw_conc > 0 else 0
-    raw_ms = options.get('min_request_interval_ms', 0)
-    interval = float(raw_ms) / 1000.0 if type(raw_ms) in (int, float) and raw_ms > 0 else 0.0
-    return (conc, interval)
-
-
-def route_key(context) -> str:
-    """Stable, secret-free cooldown key aligned across primary, fallback, subagent and compaction."""
-    profile_id = getattr(context, 'model_profile_id', None)
-    if profile_id:
-        return f'profile:{profile_id}'
-    credential = getattr(context, 'credential', None)
-    model_name = getattr(context, 'model_name', '') or ''
-    if credential is not None and getattr(credential, 'id', None):
-        return f'cred:{credential.id}:model:{model_name}'
-    return f'model:{model_name}'
+from .model_routing import process_cooldowns, route_key, route_limit
 
 
 def routed_context(context, factory, identifier: str, *, agent_generation: bool = True):
@@ -71,9 +49,9 @@ def compaction_model(context, factory, resolver, identifier: str, *, cooldowns: 
         spring_back_seconds=policy.routing_spring_seconds,
         max_retry_delay_seconds=max(policy.max_retry_delay_seconds, policy.rate_limit_max_retry_delay_seconds),
         keys=(route_key(resolved),),
-        cooldowns=cooldowns,
+        cooldowns=cooldowns or process_cooldowns(),
         default_rate_limit_cooldown=1.0 if policy.retry_delay_seconds > 0 else 0.0,
-        route_limits=(_route_limit(resolved.options),),
+        route_limits=(route_limit(resolved.options),),
     )
     return SummaryModel(RetryModel(routed, policy), SummaryModelLimits(context_tokens=window, model_key=identifier))
 
@@ -87,7 +65,7 @@ def configured_routing(context, factory, resolver, *, cooldowns: CooldownRegistr
         return initial.pop() if initial else configured_model(context, resolver)
     factories = [primary]
     keys = [route_key(context)]
-    limits = [_route_limit(context.options)]
+    limits = [route_limit(context.options)]
     for identifier in policy.fallback_models:
         def fallback(identifier=identifier):
             return configured_model(routed_context(context, factory, identifier), resolver)
@@ -99,7 +77,7 @@ def configured_routing(context, factory, resolver, *, cooldowns: CooldownRegistr
         spring_back_seconds=policy.routing_spring_seconds,
         max_retry_delay_seconds=max(policy.max_retry_delay_seconds, policy.rate_limit_max_retry_delay_seconds),
         keys=keys,
-        cooldowns=cooldowns,
+        cooldowns=cooldowns or process_cooldowns(),
         default_rate_limit_cooldown=1.0 if policy.retry_delay_seconds > 0 else 0.0,
         route_limits=limits,
     )

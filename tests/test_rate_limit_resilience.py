@@ -20,6 +20,7 @@ from nexus_runtimes.native.engine import CancellationToken, RunOrchestrator
 from nexus_runtimes.native.engine.orchestrator import AttemptCounter
 from nexus_runtimes.native.engine.turn import collect_response
 from nexus_runtimes.native.models.cooldown import CooldownRegistry
+from nexus_runtimes.native.models.embedding_retry import RetryEmbedder
 from nexus_runtimes.native.models.errors import ModelFault
 from nexus_runtimes.native.models.retry import RetryModel, compute_retry_delay
 from nexus_runtimes.native.models.routing import RoutedModel
@@ -110,6 +111,62 @@ def test_routed_model_fails_over_immediately_on_oversized_retry_after():
         _ = [c async for c in model.stream(REQUEST)]
         assert counts == [2, 4]
         await model.close()
+
+    asyncio.run(scenario())
+
+
+def test_embedding_rate_limit_retries_and_clears_shared_cooldown():
+    async def scenario():
+        cooldowns = CooldownRegistry()
+        calls: list[list[str]] = []
+
+        class RateLimitedEmbedder:
+            async def embed(self, texts):
+                calls.append(list(texts))
+                if len(calls) == 1:
+                    raise ModelFault('model_rate_limited', retry_after=0.01)
+                return [[1.0] for _ in texts]
+
+            async def close(self):
+                pass
+
+        embedder = RetryEmbedder(
+            RateLimitedEmbedder(),
+            make_policy(model_retries=2, retry_delay_seconds=0,
+                        rate_limit_retry_delay_seconds=0, rate_limit_jitter_ratio=0),
+            cooldowns=cooldowns,
+            key='profile:embedding',
+        )
+        assert await embedder.embed(['hello']) == [[1.0]]
+        assert len(calls) == 2
+        assert cooldowns.remaining('profile:embedding') == 0
+        await embedder.close()
+
+    asyncio.run(scenario())
+
+
+def test_embedding_skips_route_still_in_shared_cooldown():
+    async def scenario():
+        cooldowns = CooldownRegistry()
+        cooldowns.record_rate_limit('profile:embedding', retry_after=30)
+        calls = 0
+
+        class CountingEmbedder:
+            async def embed(self, texts):
+                nonlocal calls
+                calls += 1
+                return [[1.0] for _ in texts]
+
+            async def close(self):
+                pass
+
+        embedder = RetryEmbedder(
+            CountingEmbedder(), make_policy(model_retries=0, retry_delay_seconds=0),
+            cooldowns=cooldowns, key='profile:embedding',
+        )
+        with pytest.raises(RuntimeFault, match='model_rate_limited'):
+            await embedder.embed(['hello'])
+        assert calls == 0
 
     asyncio.run(scenario())
 
