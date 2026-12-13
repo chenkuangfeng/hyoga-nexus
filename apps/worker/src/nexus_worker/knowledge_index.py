@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -74,14 +74,96 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_pro
                      share_connections=True),
         _background_policy(),
     )
+    request_id = uuid4().hex[:12]
+    model_name = call.model_name
+    profile_id = str(model_profile_id)
+    protocol = call.options.get('protocol')
+    reasoning_effort = call.options.get('reasoning_effort')
+    retries = 0
+
+    async def observe(kind: str, payload: dict) -> None:
+        nonlocal retries
+        if kind != 'model.retrying':
+            return
+        retries += 1
+        logger.info(
+            'GraphRAG model retrying request_id=%s model=%s profile_id=%s purpose=%s reason=%s '
+            'attempt=%s/%s delay_seconds=%s',
+            request_id, model_name, profile_id, purpose, payload.get('reason'), payload.get('attempt'),
+            payload.get('max_retries'), payload.get('delay_seconds'),
+            extra={
+                'request_id': request_id,
+                'model': model_name,
+                'model_profile_id': profile_id,
+                'purpose': purpose,
+                'reason': payload.get('reason'),
+                'attempt': payload.get('attempt'),
+                'max_retries': payload.get('max_retries'),
+                'delay_seconds': payload.get('delay_seconds'),
+            },
+        )
+
+    model.bind_observer(observe)
     request = ModelRequest(messages=(ModelMessage(role='system', content=system),
                                      ModelMessage(role='user', content=user_text)),
                            tools=(), max_output_tokens=max_tokens)
     from nexus_platform.runs.model_limits import background_limiter
     async with background_limiter().aslot(call.model_name):  # model_limits: background calls share a provider's limit
-        text, finish_reason, reasoning_chars = await _collect_graph(model, request)
+        started = time.monotonic()
+        logger.info(
+            'GraphRAG model request started request_id=%s model=%s profile_id=%s protocol=%s purpose=%s '
+            'max_tokens=%s reasoning_effort=%s',
+            request_id, model_name, profile_id, protocol, purpose, max_tokens, reasoning_effort,
+            extra={
+                'request_id': request_id,
+                'model': model_name,
+                'model_profile_id': profile_id,
+                'protocol': protocol,
+                'purpose': purpose,
+                'max_tokens': max_tokens,
+                'reasoning_effort': reasoning_effort,
+            },
+        )
+        try:
+            text, finish_reason, reasoning_chars = await _collect_graph(model, request)
+        except Exception as exc:
+            elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+            logger.warning(
+                'GraphRAG model request failed request_id=%s model=%s profile_id=%s purpose=%s error=%s '
+                'retries=%s elapsed_ms=%s',
+                request_id, model_name, profile_id, purpose, type(exc).__name__, retries, elapsed_ms,
+                extra={
+                    'request_id': request_id,
+                    'model': model_name,
+                    'model_profile_id': profile_id,
+                    'purpose': purpose,
+                    'error': type(exc).__name__,
+                    'retries': retries,
+                    'elapsed_ms': elapsed_ms,
+                },
+            )
+            raise
+        elapsed_ms = round((time.monotonic() - started) * 1000, 1)
+        logger.info(
+            'GraphRAG model request completed request_id=%s model=%s profile_id=%s purpose=%s finish_reason=%s '
+            'text_chars=%s reasoning_chars=%s retries=%s elapsed_ms=%s',
+            request_id, model_name, profile_id, purpose, finish_reason, len(text), reasoning_chars, retries,
+            elapsed_ms,
+            extra={
+                'request_id': request_id,
+                'model': model_name,
+                'model_profile_id': profile_id,
+                'purpose': purpose,
+                'finish_reason': finish_reason,
+                'text_chars': len(text),
+                'reasoning_chars': reasoning_chars,
+                'retries': retries,
+                'elapsed_ms': elapsed_ms,
+            },
+        )
         if not text.strip():
             logger.warning('GraphRAG model returned empty text', extra={
+                'request_id': request_id,
                 'model': call.model_name,
                 'protocol': call.options.get('protocol'),
                 'purpose': purpose,
