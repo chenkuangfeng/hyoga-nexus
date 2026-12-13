@@ -523,7 +523,7 @@ def test_knowledge_completer_logs_empty_response_diagnostics(monkeypatch, caplog
     monkeypatch.setattr('nexus_runtimes.native.models.factory.create_model', lambda **kwargs: EmptyModel())
 
     with caplog.at_level('WARNING', logger='nexus_worker.knowledge_index'):
-        with pytest.raises(RuntimeFault, match='model_empty_response'):
+        with pytest.raises(RuntimeFault, match='model_output_exhausted'):
             asyncio.run(knowledge_index.knowledge_completer(
                 None, uuid4(), uuid4(), uuid4(), 'knowledge.graphrag', 'system', 'user', 64))
 
@@ -532,6 +532,34 @@ def test_knowledge_completer_logs_empty_response_diagnostics(monkeypatch, caplog
     assert record.protocol == 'openai_chat_completions'
     assert record.finish_reason == 'length'
     assert record.reasoning_chars == len('thinking without an answer')
+    assert record.diagnosis == 'output_budget_exhausted'
+
+
+def test_knowledge_completer_keeps_empty_response_when_not_truncated(monkeypatch):
+    from types import SimpleNamespace
+
+    from nexus_core.runtime import ModelChunk, RuntimeFault
+    from nexus_worker import knowledge_index
+
+    class EmptyModel:
+        async def stream(self, request):
+            yield ModelChunk('reasoning', text='thinking without an answer')
+            yield ModelChunk('done', finish_reason='stop')
+
+        async def close(self):
+            pass
+
+    class Lease:
+        def reveal_for_call(self):
+            return 'test-key'
+
+    call = SimpleNamespace(model_name='empty-model', options={'protocol': 'openai_chat_completions'}, lease=Lease())
+    monkeypatch.setattr('nexus_platform.models.provider_settings.owner_model_call', lambda *args, **kwargs: call)
+    monkeypatch.setattr('nexus_runtimes.native.models.factory.create_model', lambda **kwargs: EmptyModel())
+
+    with pytest.raises(RuntimeFault, match='model_empty_response'):
+        asyncio.run(knowledge_index.knowledge_completer(
+            None, uuid4(), uuid4(), uuid4(), 'knowledge.graphrag', 'system', 'user', 64))
 
 
 def test_knowledge_completer_marks_shared_profile_cooldown(monkeypatch):

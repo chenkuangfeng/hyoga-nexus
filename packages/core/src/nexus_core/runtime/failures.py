@@ -59,6 +59,7 @@ ERROR_DESCRIPTIONS = {
     'model_context_exceeded': '请求超过模型上下文窗口，整理后仍无法容纳；请缩小输入或检查模型上下文配置。',
     'model_stream_invalid': '模型响应流不符合协议；请检查模型供应商协议配置与请求记录。',
     'model_response_unusable': '模型返回空白或不可用内容，恢复策略未能完成本次运行；请检查模型请求记录。',
+    'model_output_exhausted': '模型把输出预算全部用于推理内容，未生成可用正文；请更换非推理模型或降低思考强度。',
     'model_content_filtered': '模型服务拦截了本次响应；请检查请求内容和供应商内容策略。',
     'tool_loop_detected': '工具调用重复且没有进展，运行已停止；请检查重复调用及任务指令。',
     'tool_repeated': '相同工具调用达到重复停止阈值；请检查工具结果和任务指令。',

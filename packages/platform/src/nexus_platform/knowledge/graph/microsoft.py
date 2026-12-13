@@ -13,13 +13,16 @@ from uuid import UUID
 
 from nexus_core.runtime import RuntimeFault
 from nexus_platform.configuration import knowledge_settings
-from nexus_platform.errors import PlatformError
+from nexus_platform.errors import InvalidConfiguration, PlatformError
 from .store import CommunityOut, EntityOut, RelationOut, WrittenGraph
 
 MODE = 'microsoft_graphrag'
 TABLES = ('entities', 'relationships', 'communities', 'community_reports', 'text_units')
 MISSING_ARTIFACTS = 'GraphRAG 构建产物缺失。请确认 API 与 worker 共用数据目录后重新构建。'
 _models: ContextVar[tuple] = ContextVar('nexus_graphrag_models')
+#: Mutable per-build state shared by GraphRAG's child tasks. Any completion or embedding failure is terminal for the
+#: build, so later calls fail immediately instead of repeating the same error for every text unit.
+_fatal: ContextVar[dict | None] = ContextVar('nexus_graphrag_fatal', default=None)
 logger = logging.getLogger(__name__)
 
 
@@ -128,6 +131,9 @@ class Completion:
 
     async def completion_async(self, *, messages, response_format=None, **kwargs):
         from graphrag_llm.utils.create_completion_response import create_completion_response
+        fatal = _fatal.get()
+        if fatal and fatal.get('reason'):
+            raise RuntimeFault(fatal['reason'])
         try:
             prompt = messages if isinstance(messages, str) else '\n\n'.join(
                 f'{item["role"]}: {item["content"]}' for item in messages)
@@ -154,6 +160,8 @@ class Completion:
         except Exception as exc:
             reason = _failure_reason(exc)
             self.errors.append(reason)
+            if fatal is not None:
+                fatal['reason'] = reason
             logger.warning('GraphRAG completion failed (%s)', reason, exc_info=True)
             raise
 
@@ -164,12 +172,17 @@ class Embedding:
         _, self.embed, self.query_vector, self.errors = _models.get()
 
     async def embedding_async(self, *, input, **kwargs):
+        fatal = _fatal.get()
+        if fatal and fatal.get('reason'):
+            raise RuntimeFault(fatal['reason'])
         try:
             from types import SimpleNamespace
             return SimpleNamespace(embeddings=await self.embed([input] if isinstance(input, str) else input))
         except Exception as exc:
             reason = _failure_reason(exc)
             self.errors.append(reason)
+            if fatal is not None:
+                fatal['reason'] = reason
             logger.warning('GraphRAG embedding failed (%s)', reason, exc_info=True)
             raise
 
@@ -454,7 +467,9 @@ async def build(path: Path, chunks: list[tuple[str, str, str]], complete, embed,
         await asyncio.to_thread(remove, path / folder)
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     errors: list[str] = []
+    fatal: dict = {'reason': None}
     token = _models.set((complete, embed, None, errors))
+    fatal_token = _fatal.set(fatal)
     try:
         config = _config(path, dimension, entity_types, cache_type, language, concurrent_requests)
         documents = DataFrame([
@@ -463,15 +478,31 @@ async def build(path: Path, chunks: list[tuple[str, str, str]], complete, embed,
             for index, (version, parts) in enumerate(by_version.items())
         ])
         results = await build_index(config, input_documents=documents)
-        if errors:
-            reason = 'model_rate_limited' if 'model_rate_limited' in errors else errors[0]
-            raise RuntimeError(f'Microsoft GraphRAG indexing failed ({reason})')
+        _raise_build_errors(errors)
         if any(result.error is not None for result in results):
             raise RuntimeError('Microsoft GraphRAG indexing failed')
         counts = await asyncio.to_thread(_counts, path)
         return {**counts, 'dimension': dimension}
     finally:
+        _fatal.reset(fatal_token)
         _models.reset(token)
+
+
+def _raise_build_errors(errors: list[str]) -> None:
+    """Translate the first native model failure into the build's stable error.
+
+    GraphRAG catches per-document completion errors and keeps going, but this platform fails the whole build if any
+    error was recorded. Output exhaustion is a deterministic mismatch between the extraction model and the output
+    budget, so retrying the corpus with the same model cannot succeed.
+    """
+    if not errors:
+        return
+    if 'model_output_exhausted' in errors:
+        raise InvalidConfiguration(
+            'GraphRAG 抽取模型在推理阶段耗尽输出预算，未生成正文。请为该知识库选择非推理模型，'
+            '或在模型配置中将思考强度设为 none/minimal 后重新构建。')
+    reason = 'model_rate_limited' if 'model_rate_limited' in errors else errors[0]
+    raise RuntimeError(f'Microsoft GraphRAG indexing failed ({reason})')
 
 
 def _counts(path: Path) -> dict[str, int]:

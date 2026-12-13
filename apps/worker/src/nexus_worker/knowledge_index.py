@@ -188,6 +188,7 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_pro
             },
         )
         if not text.strip():
+            exhausted = finish_reason in ('length', 'max_tokens')
             logger.warning('GraphRAG model returned empty text', extra={
                 'request_id': request_id,
                 'model': call.model_name,
@@ -197,7 +198,13 @@ async def knowledge_completer(factory, tenant_id: UUID, user_id: UUID, model_pro
                 'reasoning_chars': reasoning_chars,
                 'reasoning_effort': call.options.get('reasoning_effort'),
                 'max_tokens': max_tokens,
+                'diagnosis': 'output_budget_exhausted' if exhausted else 'empty_response',
             })
+            if exhausted:
+                logger.warning(
+                    'GraphRAG model exhausted its output budget before returning visible text; '
+                    'choose a non-reasoning extraction model or set reasoning_effort to none/minimal')
+                raise RuntimeFault('model_output_exhausted')
             raise RuntimeFault('model_empty_response')
         return text
 

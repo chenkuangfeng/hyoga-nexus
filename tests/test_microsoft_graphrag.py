@@ -98,6 +98,44 @@ def test_completion_records_empty_structured_response():
     asyncio.run(run())
 
 
+def test_completion_latches_the_first_failure():
+    from nexus_core.runtime import RuntimeFault
+
+    calls = []
+
+    async def failing(*_):
+        calls.append('call')
+        raise RuntimeFault('model_output_exhausted')
+
+    async def run():
+        errors: list[str] = []
+        fatal = {'reason': None}
+        models_token = microsoft._models.set((failing, None, None, errors))
+        fatal_token = microsoft._fatal.set(fatal)
+        try:
+            completion = microsoft.Completion(tokenizer=None, cache=None, cache_key_creator=None)
+            with pytest.raises(RuntimeFault, match='model_output_exhausted'):
+                await completion.completion_async(messages='first')
+            with pytest.raises(RuntimeFault, match='model_output_exhausted'):
+                await completion.completion_async(messages='second')
+            assert calls == ['call']
+            assert errors == ['model_output_exhausted']
+        finally:
+            microsoft._fatal.reset(fatal_token)
+            microsoft._models.reset(models_token)
+
+    asyncio.run(run())
+
+
+def test_output_exhaustion_is_a_permanent_build_configuration_error():
+    from nexus_platform.errors import InvalidConfiguration
+
+    with pytest.raises(InvalidConfiguration, match='非推理模型'):
+        microsoft._raise_build_errors(['model_output_exhausted'])
+    with pytest.raises(RuntimeError, match=r'\(model_rate_limited\)'):
+        microsoft._raise_build_errors(['model_rate_limited'])
+
+
 @pytest.mark.skipif(not microsoft.available(), reason='install the graphrag extra to inspect native prompts')
 def test_chinese_prompts_override_native_english_output(tmp_path):
     config = microsoft._config(tmp_path, 3, ['organization'], 'json', 'Chinese')
