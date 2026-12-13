@@ -88,6 +88,53 @@ def test_graphrag_reasoning_effort_rejects_invalid_values(deployment_config, val
         knowledge_settings()
 
 
+def test_wiki_deployment_controls_use_defaults(deployment_config):
+    deployment_config()
+    settings = knowledge_settings()
+    assert settings.wiki_max_tokens == 4000
+    assert settings.wiki_reasoning_effort == 'auto'
+    assert settings.wiki_retry_on_output_exhaustion is True
+    assert settings.wiki_retry_reasoning_effort == 'minimal'
+
+
+def test_wiki_deployment_controls_use_configured_values(deployment_config):
+    deployment_config("[knowledge]\nwiki_max_tokens = 8192\nwiki_reasoning_effort = 'low'\n"
+                      "wiki_retry_on_output_exhaustion = false\nwiki_retry_reasoning_effort = 'none'\n")
+    settings = knowledge_settings()
+    assert settings.wiki_max_tokens == 8192
+    assert settings.wiki_reasoning_effort == 'low'
+    assert settings.wiki_retry_on_output_exhaustion is False
+    assert settings.wiki_retry_reasoning_effort == 'none'
+
+
+@pytest.mark.parametrize("value", ["255", "65537", "true", "\"4000\""])
+def test_wiki_max_tokens_rejects_invalid_values(deployment_config, value):
+    deployment_config(f"[knowledge]\nwiki_max_tokens = {value}\n")
+    with pytest.raises(DatabaseConfigurationError, match=r"\[knowledge\]\.wiki_max_tokens"):
+        knowledge_settings()
+
+
+@pytest.mark.parametrize("value", ["'default'", "'off '", "1", "true"])
+def test_wiki_reasoning_effort_rejects_invalid_values(deployment_config, value):
+    deployment_config(f"[knowledge]\nwiki_reasoning_effort = {value}\n")
+    with pytest.raises(DatabaseConfigurationError, match=r"\[knowledge\]\.wiki_reasoning_effort"):
+        knowledge_settings()
+
+
+@pytest.mark.parametrize("value", ["1", "'false'", "'true'"])
+def test_wiki_retry_switch_rejects_invalid_values(deployment_config, value):
+    deployment_config(f"[knowledge]\nwiki_retry_on_output_exhaustion = {value}\n")
+    with pytest.raises(DatabaseConfigurationError, match=r"\[knowledge\]\.wiki_retry_on_output_exhaustion"):
+        knowledge_settings()
+
+
+@pytest.mark.parametrize("value", ["'off'", "'low'", "1", "true"])
+def test_wiki_retry_reasoning_effort_rejects_invalid_values(deployment_config, value):
+    deployment_config(f"[knowledge]\nwiki_retry_reasoning_effort = {value}\n")
+    with pytest.raises(DatabaseConfigurationError, match=r"\[knowledge\]\.wiki_retry_reasoning_effort"):
+        knowledge_settings()
+
+
 @pytest.mark.parametrize("value", ["-1", "86401", "true", '"1"'])
 def test_graphrag_build_timeout_rejects_invalid_values(deployment_config, value):
     deployment_config(f"[knowledge]\ngraph_build_timeout_seconds = {value}\n")

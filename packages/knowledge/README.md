@@ -46,4 +46,7 @@ uv sync --locked
 
 若日志出现 `finish_reason=length`、`text_chars=0` 且 `reasoning_chars` 很大，说明推理模型把输出预算全部用于思考，构建会以 `model_output_exhausted` 失败。请为 GraphRAG 选择非推理抽取模型，或在模型配置中把思考强度设为 `none`/`minimal` 后重新构建。一次构建内首次模型调用失败后，剩余分片会快速失败，不再重复等待同一个错误。
 
-Wiki 合成遇到同类响应时会先以 `reasoning_effort=minimal` 重试一次；仍耗尽输出预算则任务直接失败并提示更换非推理合成模型或降低思考强度，不会按相同参数反复重试。其他限流、超时和空响应错误继续沿用任务级退避。
+Wiki 合成的输出上限、思考强度和输出耗尽重试统一在 `configs/nexus.toml` 的 `[knowledge]` 中配置：`wiki_max_tokens`
+默认 4000，`wiki_reasoning_effort` 默认 `auto`，`wiki_retry_on_output_exhaustion` 默认开启，
+`wiki_retry_reasoning_effort` 默认 `minimal`。耗尽响应会按配置以更低思考强度重试一次；仍失败则任务直接失败并提示
+提高输出上限、降低思考强度或更换非推理合成模型，不会按相同参数反复重试。其他限流、超时和空响应错误继续沿用任务级退避。

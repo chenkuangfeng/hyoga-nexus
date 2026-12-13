@@ -37,6 +37,7 @@ from nexus_core.runtime import RuntimeFault
 from nexus_knowledge.index import IndexRow, collection_name
 from nexus_knowledge.text import tokenize
 from nexus_knowledge.wiki import prompts, rules
+from nexus_platform.configuration import knowledge_settings
 from nexus_platform.persistence.models import (KnowledgeBaseRecord, KnowledgeChunkRecord, KnowledgeDocumentRecord,
                                                KnowledgeDocumentVersionRecord, KnowledgeJobRecord, WikiPageRecord)
 from . import embedding, stores, wiki
@@ -52,9 +53,9 @@ MAX_INDEX_ATTEMPTS = 4
 ROW_CHARS = 700
 MAX_ROWS = 12
 DEFAULT_LANGUAGE = "the document's own language"
-WIKI_RETRY_REASONING_EFFORT = 'minimal'
 WIKI_OUTPUT_EXHAUSTED = (
-    'Wiki 合成模型在返回正文前耗尽了输出预算；请选择非推理合成模型，或将思考强度设为 minimal/none 后重试。')
+    'Wiki 合成模型在返回正文前耗尽了输出预算；请提高 configs/nexus.toml 中 [knowledge].wiki_max_tokens，'
+    '降低 [knowledge].wiki_reasoning_effort，或选择非推理合成模型后重试。')
 
 
 class WikiFailed(Exception):
@@ -167,20 +168,25 @@ def _slug_lines(items: list[tuple[str, str, list[str]]]) -> str:
 
 
 async def _ask(factory, ids, model, system: str, user: str, tokens: int = 4000) -> str:
-    """Ask the wiki model once, lowering reasoning only when thinking consumed the output budget."""
+    """Ask the wiki model within the deployment output budget, retrying exhaustion only when configured."""
+    deployment = knowledge_settings()
+    tokens = min(tokens, deployment.wiki_max_tokens)
     try:
-        return await llm.complete(factory, ids[0], ids[1], model, 'knowledge.wiki', system, user, tokens)
+        return await llm.complete(factory, ids[0], ids[1], model, 'knowledge.wiki', system, user, tokens,
+                                  deployment.wiki_reasoning_effort)
     except RuntimeFault as exc:
         if exc.code != 'model_output_exhausted':
             raise
+        if not deployment.wiki_retry_on_output_exhaustion:
+            raise WikiFailed(WIKI_OUTPUT_EXHAUSTED) from exc
         logger.warning(
             'Wiki synthesis model exhausted its output budget before returning visible text; '
             'retrying once with reasoning_effort=%s',
-            WIKI_RETRY_REASONING_EFFORT,
+            deployment.wiki_retry_reasoning_effort,
         )
         try:
             return await llm.complete(factory, ids[0], ids[1], model, 'knowledge.wiki', system, user, tokens,
-                                      WIKI_RETRY_REASONING_EFFORT)
+                                      deployment.wiki_retry_reasoning_effort)
         except RuntimeFault as retry:
             if retry.code == 'model_output_exhausted':
                 raise WikiFailed(WIKI_OUTPUT_EXHAUSTED) from retry

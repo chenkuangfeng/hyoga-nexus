@@ -147,6 +147,16 @@ graph_reasoning_effort = "auto"
 graph_build_timeout_seconds = 7200
 # GraphRAG 单次对话或 Embedding 请求的超时，单位秒（1-3600）。长实体抽取和社区报告不要设得过小。
 graph_model_timeout_seconds = 300
+# Wiki 合成单次调用的输出上限（256-65536）。抽取、摘要和页面调用使用该上限；
+# 去重、目录和首页等辅助调用仍使用自身更小的预算。修改后需重启 worker。
+wiki_max_tokens = 4000
+# Wiki 专属思考强度：auto 跟随模型 Profile；off 不发送该字段；
+# 也可设为 none、minimal、low、medium、high、xhigh 或 max。该覆盖不影响普通对话和智能体。
+wiki_reasoning_effort = "auto"
+# Wiki 模型把输出预算用于推理、未返回正文时，是否用更低思考强度重试一次。
+wiki_retry_on_output_exhaustion = true
+# 上述重试使用的思考强度，只允许 none 或 minimal。
+wiki_retry_reasoning_effort = "minimal"
 
 [background]
 # Run 之外的统一后台作业。每个 lane 有自己的并发，因此较慢的知识索引

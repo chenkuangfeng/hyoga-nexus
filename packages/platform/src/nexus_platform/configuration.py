@@ -298,8 +298,9 @@ class KnowledgeSettings:
     the number of index jobs a worker runs at a time (1 by default: parsing and embedding use memory).
     ``graph_build_timeout_seconds`` bounds one Microsoft GraphRAG build (0 disables the overall limit);
     ``graph_model_timeout_seconds`` bounds one GraphRAG chat or embedding request. ``graph_batch_size``,
-    ``graph_language``, ``graph_max_tokens`` and ``graph_reasoning_effort`` are deployment-wide GraphRAG controls:
-    the reasoning effort override applies only to GraphRAG background calls, not to chat or agents.
+    ``graph_language``, ``graph_max_tokens`` and ``graph_reasoning_effort`` are deployment-wide GraphRAG controls.
+    ``wiki_max_tokens``, ``wiki_reasoning_effort`` and the output-exhaustion retry settings are deployment-wide Wiki
+    controls. Reasoning-effort overrides apply only to their background synthesis calls, not to chat or agents.
     """
 
     data_dir: Path = Path('data/knowledge')
@@ -312,6 +313,10 @@ class KnowledgeSettings:
     graph_reasoning_effort: str = 'auto'
     graph_build_timeout_seconds: int = 7200
     graph_model_timeout_seconds: int = 300
+    wiki_max_tokens: int = 4000
+    wiki_reasoning_effort: str = 'auto'
+    wiki_retry_on_output_exhaustion: bool = True
+    wiki_retry_reasoning_effort: str = 'minimal'
 
     @property
     def files_dir(self) -> Path:
@@ -335,11 +340,26 @@ def knowledge_settings(path: Path | None = None) -> KnowledgeSettings:
             raise DatabaseConfigurationError(f"{_FILE} [knowledge].{key} must be an integer in [{minimum}, {maximum}]")
         return value
 
+    efforts = ('auto', 'off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
+
     reasoning_effort = values.get('graph_reasoning_effort', 'auto')
-    if reasoning_effort not in ('auto', 'off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'):
+    if reasoning_effort not in efforts:
         raise DatabaseConfigurationError(
             f"{_FILE} [knowledge].graph_reasoning_effort must be one of: auto, off, none, minimal, low, "
             "medium, high, xhigh, max")
+    wiki_reasoning_effort = values.get('wiki_reasoning_effort', 'auto')
+    if wiki_reasoning_effort not in efforts:
+        raise DatabaseConfigurationError(
+            f"{_FILE} [knowledge].wiki_reasoning_effort must be one of: auto, off, none, minimal, low, "
+            "medium, high, xhigh, max")
+    wiki_retry_reasoning_effort = values.get('wiki_retry_reasoning_effort', 'minimal')
+    if wiki_retry_reasoning_effort not in ('none', 'minimal'):
+        raise DatabaseConfigurationError(
+            f"{_FILE} [knowledge].wiki_retry_reasoning_effort must be none or minimal")
+    wiki_retry_on_output_exhaustion = values.get('wiki_retry_on_output_exhaustion', True)
+    if not isinstance(wiki_retry_on_output_exhaustion, bool):
+        raise DatabaseConfigurationError(
+            f"{_FILE} [knowledge].wiki_retry_on_output_exhaustion must be true or false")
     graph_language = values.get('graph_language', 'Chinese')
     if graph_language not in ('Chinese', 'English'):
         raise DatabaseConfigurationError(f"{_FILE} [knowledge].graph_language must be Chinese or English")
@@ -351,4 +371,8 @@ def knowledge_settings(path: Path | None = None) -> KnowledgeSettings:
                              integer("graph_max_tokens", 8192, 256, 65536),
                              reasoning_effort,
                              integer("graph_build_timeout_seconds", 7200, 0, 86400),
-                             integer("graph_model_timeout_seconds", 300, 1, 3600))
+                             integer("graph_model_timeout_seconds", 300, 1, 3600),
+                             integer("wiki_max_tokens", 4000, 256, 65536),
+                             wiki_reasoning_effort,
+                             wiki_retry_on_output_exhaustion,
+                             wiki_retry_reasoning_effort)

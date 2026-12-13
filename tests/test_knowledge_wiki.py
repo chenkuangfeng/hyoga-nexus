@@ -89,7 +89,8 @@ def test_rules():
                               {'entity/n': {'entity/o'}, 'entity/m': {'concept/o'}}) == {'entity/n': 'entity/o'}
 
 
-def test_wiki_ask_retries_output_exhaustion_with_lower_reasoning(monkeypatch):
+def test_wiki_ask_retries_output_exhaustion_with_lower_reasoning(monkeypatch, deployment_config):
+    deployment_config('[knowledge]\n')
     calls = []
 
     async def complete(factory, tenant, user, model, purpose, system, text, max_tokens, reasoning_effort='auto'):
@@ -104,7 +105,8 @@ def test_wiki_ask_retries_output_exhaustion_with_lower_reasoning(monkeypatch):
     assert calls == [('knowledge.wiki', 4000, 'auto'), ('knowledge.wiki', 4000, 'minimal')]
 
 
-def test_wiki_ask_stops_after_repeated_output_exhaustion(monkeypatch):
+def test_wiki_ask_stops_after_repeated_output_exhaustion(monkeypatch, deployment_config):
+    deployment_config('[knowledge]\n')
     calls = []
 
     async def complete(factory, tenant, user, model, purpose, system, text, max_tokens, reasoning_effort='auto'):
@@ -115,6 +117,61 @@ def test_wiki_ask_stops_after_repeated_output_exhaustion(monkeypatch):
     with pytest.raises(wiki_ingest.WikiFailed, match='非推理合成模型'):
         asyncio.run(wiki_ingest._ask(None, (uuid4(), uuid4()), uuid4(), 'system', 'user', 4000))
     assert calls == ['auto', 'minimal']
+
+
+def test_wiki_ask_uses_deployment_output_controls(monkeypatch, deployment_config):
+    deployment_config("[knowledge]\nwiki_max_tokens = 2048\nwiki_reasoning_effort = 'low'\n")
+    calls = []
+
+    async def complete(factory, tenant, user, model, purpose, system, text, max_tokens, reasoning_effort='auto'):
+        calls.append((purpose, max_tokens, reasoning_effort))
+        return 'ok'
+
+    monkeypatch.setattr(llm, 'complete', complete)
+    assert asyncio.run(wiki_ingest._ask(None, (uuid4(), uuid4()), uuid4(), 'system', 'user', 4000)) == 'ok'
+    assert calls == [('knowledge.wiki', 2048, 'low')]
+
+
+def test_wiki_ask_keeps_smaller_helper_budget(monkeypatch, deployment_config):
+    deployment_config('[knowledge]\nwiki_max_tokens = 8192\n')
+    calls = []
+
+    async def complete(factory, tenant, user, model, purpose, system, text, max_tokens, reasoning_effort='auto'):
+        calls.append(max_tokens)
+        return 'ok'
+
+    monkeypatch.setattr(llm, 'complete', complete)
+    asyncio.run(wiki_ingest._ask(None, (uuid4(), uuid4()), uuid4(), 'system', 'user', 600))
+    assert calls == [600]
+
+
+def test_wiki_ask_uses_configured_retry_reasoning(monkeypatch, deployment_config):
+    deployment_config("[knowledge]\nwiki_retry_reasoning_effort = 'none'\n")
+    calls = []
+
+    async def complete(factory, tenant, user, model, purpose, system, text, max_tokens, reasoning_effort='auto'):
+        calls.append(reasoning_effort)
+        if len(calls) == 1:
+            raise RuntimeFault('model_output_exhausted')
+        return 'ok'
+
+    monkeypatch.setattr(llm, 'complete', complete)
+    assert asyncio.run(wiki_ingest._ask(None, (uuid4(), uuid4()), uuid4(), 'system', 'user', 4000)) == 'ok'
+    assert calls == ['auto', 'none']
+
+
+def test_wiki_ask_can_disable_output_exhaustion_retry(monkeypatch, deployment_config):
+    deployment_config('[knowledge]\nwiki_retry_on_output_exhaustion = false\n')
+    calls = []
+
+    async def complete(factory, tenant, user, model, purpose, system, text, max_tokens, reasoning_effort='auto'):
+        calls.append(reasoning_effort)
+        raise RuntimeFault('model_output_exhausted')
+
+    monkeypatch.setattr(llm, 'complete', complete)
+    with pytest.raises(wiki_ingest.WikiFailed, match='wiki_max_tokens'):
+        asyncio.run(wiki_ingest._ask(None, (uuid4(), uuid4()), uuid4(), 'system', 'user', 4000))
+    assert calls == ['auto']
 
 
 def test_ingest_builds_pages_links_folders_and_index(wikis):

@@ -123,9 +123,13 @@ Wiki 任务在文档版本完成解析并成为 `current_version_id` 后投递�
 `recent_index_failures`，并且只有存在 pending 任务或待索引页面时 `is_active=true`。管理界面据此显示状态抽屉和
 面包屑忙碌标记；失败历史不驱忙，空闲时停止轮询。
 
-Wiki 合成调用返回 `model_output_exhausted` 时，`wiki_ingest._ask` 先保持原提示和输出上限，以
-`reasoning_effort=minimal` 重试一次；重试仍耗尽则抛出 `WikiFailed`，由知识任务编排标记为永久失败并提示更换
-非推理合成模型或降低思考强度。其他模型错误不触发该降级重试，继续使用既有任务退避策略。
+Wiki 合成的输出上限、思考强度和输出预算耗尽重试由 `[knowledge]` 的 `wiki_max_tokens`、
+`wiki_reasoning_effort`、`wiki_retry_on_output_exhaustion` 与 `wiki_retry_reasoning_effort` 控制，和 GraphRAG
+一样属于部署级参数，知识库表单不保存。`wiki_ingest._ask` 取调用方预算与 `wiki_max_tokens` 的较小值，因此抽取、
+摘要和页面调用可按需提高上限，而去重、目录和首页仍保留更小预算。首次调用使用 `wiki_reasoning_effort`；返回
+`model_output_exhausted` 且开启重试时，以 `wiki_retry_reasoning_effort`（默认 `minimal`）重试一次。重试仍耗尽、
+或关闭重试时抛出 `WikiFailed`，由知识任务编排标记为永久失败并提示提高输出上限、降低思考强度或更换非推理合成
+模型。其他模型错误不触发该降级重试，继续使用既有任务退避策略。
 
 GraphRAG 是整库快照构建，文档索引队列清空后立即调度且每库最多一个 pending 构建；文档增删改会取消运行中的旧构建。
 图谱状态返回
