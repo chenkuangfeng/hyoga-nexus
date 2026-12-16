@@ -174,3 +174,7 @@ Native 工具结果先完整保存公开正文到 messages（独立宿主安全�
 - **在线审批桥与活跃计时暂停（`adapters/codex/approvals.py`）**：拦截 `item/commandExecution/requestApproval` 与 `item/fileChange/requestApproval`；命令先经参数守卫扫描（`CRITICAL` 直接回复 `decline` 并记录 `tool.guard_finding`，`HIGH` 强制人工审批且不可会话记住），再按 `tool_access`（`read_only` 拒绝写操作、`standard` / `strict` 走审批）复核平台 `ActionGrant` 或挂起等待用户决策。等待人工审批期间 `_ActiveClock` 暂停累计 `max_seconds` 活跃预算；向 Codex 始终只回复单次 `accept` 或 `decline`（不发送 `acceptForSession`），由平台逐次查库保证撤销会话授权立即生效。`item/permissions/requestApproval` 固定回复空权限拒绝提权。
 - **用量投影（`adapters/codex/usage.py`）**：新建线程以零为基线，恢复与分支使用 Turn 开始前同线程旧 Turn 的累计通知。按累计差值更新输入、缓存、输出、推理及总量，同一累计值去重。提交 Turn 记一次尝试，后续用量增量反映额外调用。缺基线或计数回退时保留已确认下界并发出 `runtime.usage_incomplete`，存在累计 Token 上限时中断。旧协议只有 last 时仅兼容单次取值，无法精确区分多次等量调用。流式通知到达前无法预防超额。
 - **流式缓冲（`adapters/codex/buffer.py`）**：RPC 响应直接完成等待任务，通知和审批按接收顺序消费。文本、推理、工具增量仅合并尚未消费且非文本参数完全相同的相邻批次，合并窗口分别为 40、80、150 毫秒，单批合并上限为 64 KiB 原始行字节。首字无主动等待。默认容纳 2048 批或 32 MiB 原始行，另为控制消息保留 32 批和 1 MiB。超限触发 `codex_buffer_overflow` 中断。轨迹记录缓冲字节、批次数高水位和合并数，这些指标不代表进程 RSS。
+
+#### Codex 上下文投影
+
+有快照时仅将标记为 instructions 的系统块拼入 developerInstructions。目录、插件和记忆参考在每轮用户输入中独立提供，最后一项是无来源标记的最新用户请求。新线程按共享窗口预留输出，以完整用户轮次为单位从近到远选取授权历史，保留工具关联与摘要来源。当前请求与参考本身超窗会在启动前失败。旧调用没有快照时沿用系统消息。估算只覆盖本次提交内容，续聊线程的实际占用由 Codex 报告。

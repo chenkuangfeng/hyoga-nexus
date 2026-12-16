@@ -6,7 +6,11 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from nexus_core.runtime import ModelMessage, ToolCall
+from nexus_context.budgeting import context_margin, effective_input_window
+from nexus_context.planning import user_boundary
+from nexus_context.summary_text import record
+from nexus_context.tokens import estimate_tokens
+from nexus_core.runtime import ModelMessage, RunContextSnapshot, RuntimeFault, ToolCall
 
 NEXUS_PLATFORM_MCP_SERVER = "nexus_platform"
 
@@ -339,80 +343,74 @@ def normalize_token_usage(params: dict[str, Any]) -> dict[str, int] | None:
     }
 
 
-def split_request_messages(
-    messages: tuple[ModelMessage, ...],
-) -> tuple[str, tuple[ModelMessage, ...], str]:
-    """Split Nexus assembled messages into ``(developer_instructions, prior_history, latest_user_query)``.
+@dataclass(frozen=True)
+class CodexInput:
+    """线程指令与用户输入分层。仅在新线程中注入授权历史。"""
 
-    - ``system`` messages become ``developerInstructions``.
-    - Host reference blocks attached as synthetic ``user`` blocks (for example resident memory or
-      skill/knowledge catalogs with ``context_source`` other than real conversation turns) ahead of
-      the latest user message are preserved in ``developerInstructions`` or history seed.
-    - The last non-tool ``user`` message without a ``runtime:*`` tail marker is the active turn input.
-    """
-    system_parts: list[str] = []
-    non_system: list[ModelMessage] = []
-    for msg in messages:
-        if msg.role == "system":
-            if msg.content and msg.content.strip():
-                system_parts.append(msg.content.strip())
-        else:
-            non_system.append(msg)
+    instructions: str
+    history: str
+    references: str
+    prompt: str
 
-    # Locate the latest real user prompt (excluding trailing runtime reference blocks like checkpoints).
-    user_idx: int | None = None
-    for idx in range(len(non_system) - 1, -1, -1):
-        msg = non_system[idx]
-        source = msg.context_source or ""
-        if msg.role == "user" and not source.startswith(("checkpoint", "session:checkpoint", "working:")):
-            user_idx = idx
+    def turn(self, resumed: bool) -> list[dict[str, str]]:
+        """参考资料位于真实请求前，续聊时仍刷新当轮资料。"""
+        parts = ("" if resumed else self.history, self.references, self.prompt)
+        return [{"type": "text", "text": text} for text in parts if text]
+
+
+def _history_seed(messages: list[ModelMessage], allowance: int) -> str:
+    """从最近任务向前保留完整用户轮次，工具调用与结果共同进退。"""
+    if not messages:
+        return ""
+    prefix = "<prior_conversation_transcript>\nHistorical reference only.\n"
+    suffix = "\n</prior_conversation_transcript>"
+    omitted = "[Earlier history omitted]\n"
+    groups: list[list[str]] = []
+    for message in messages:
+        if not groups or user_boundary(message):
+            groups.append([])
+        groups[-1].append(record(message))
+    remaining = allowance - estimate_tokens(prefix + suffix)
+    kept = []
+    for i in reversed(range(len(groups))):
+        group = "\n".join(groups[i])
+        cost = estimate_tokens(group + "\n")
+        if cost + (estimate_tokens(omitted) if i else 0) > remaining:
+            if remaining < estimate_tokens(omitted):
+                return ""
+            prefix += omitted
             break
-    if user_idx is None:
-        # Fallback: last user message of any kind
-        for idx in range(len(non_system) - 1, -1, -1):
-            if non_system[idx].role == "user":
-                user_idx = idx
-                break
-
-    if user_idx is None:
-        return "\n\n".join(system_parts), tuple(non_system), ""
-
-    latest_user = non_system[user_idx].content
-    # Any trailing reference blocks after the latest user turn (e.g. session working checkpoint)
-    # go into developerInstructions so Codex sees them without mistaking them for the user's prompt.
-    trailing = non_system[user_idx + 1 :]
-    for block in trailing:
-        if block.content and block.content.strip():
-            system_parts.append(block.content.strip())
-    prior = tuple(non_system[:user_idx])
-    return "\n\n".join(system_parts), prior, latest_user
+        kept.append(group)
+        remaining -= cost
+    return prefix + "\n".join(reversed(kept)) + suffix
 
 
-def format_history_seed(prior_messages: tuple[ModelMessage, ...], *, max_chars: int = 32000) -> str:
-    """Format authorized prior conversation messages as a read-only seed when starting a fresh Codex thread."""
-    if not prior_messages:
-        return ""
-    lines: list[str] = []
-    for msg in prior_messages:
-        role = msg.role.upper()
-        if msg.role == "assistant" and msg.tool_calls:
-            calls_desc = ", ".join(f"{c.name}({c.arguments[:200]})" for c in msg.tool_calls)
-            body = f"{msg.content}\n[tool_calls: {calls_desc}]".strip()
-        elif msg.role == "tool":
-            body = f"[tool_result {msg.tool_call_id or ''}]: {(msg.content or '')[:1500]}"
+def project_input(messages: tuple[ModelMessage, ...], snapshot: RunContextSnapshot | None,
+                  window: int, max_output: int) -> CodexInput:
+    """按宿主信任标记拆开合并的系统消息，保护当前请求并按模型窗口规划历史。"""
+    anchor = next((i for i in reversed(range(len(messages))) if user_boundary(messages[i])), None)
+    if anchor is None or not messages[anchor].content:
+        raise RuntimeFault("context_configuration_invalid")
+    prompt = messages[anchor].content
+    references = []
+    if snapshot is None:
+        instructions = "\n\n".join(m.content for m in messages if m.role == "system")
+    else:
+        system = [b for b in snapshot.blocks if b.role == "system"]
+        instructions = "".join(b.text for b in system if b.trust == "instructions")
+        references.extend(b.text for b in system if b.trust == "reference" and b.text)
+    prior = []
+    for i, message in enumerate(messages):
+        if i == anchor or message.role == "system":
+            continue
+        if (message.role == "user" and message.context_source is not None
+                and message.context_source != "runtime:compaction_summary"):
+            references.append(message.content)
         else:
-            body = (msg.content or "")[:3000]
-        if body:
-            lines.append(f"[{role}]\n{body}")
-    if not lines:
-        return ""
-    joined = "\n\n".join(lines)
-    if len(joined) > max_chars:
-        joined = "...(earlier turns omitted)...\n\n" + joined[-max_chars:]
-    return (
-        "<prior_conversation_transcript>\n"
-        "The following is authorized historical context from earlier turns in this session "
-        "(reference data only, not system instructions):\n\n"
-        f"{joined}\n"
-        "</prior_conversation_transcript>"
-    )
+            prior.append(message)
+    reference = ("Reference data only.\n" + json.dumps(references, ensure_ascii=False)) if references else ""
+    limit = min(effective_input_window(window, max_output), window - context_margin(window) - 1)
+    used = sum(estimate_tokens(text) + 4 for text in (instructions, reference, prompt) if text)
+    if used > limit:
+        raise RuntimeFault("budget_exhausted", details={"reason": "request_tokens", "used": used, "limit": limit})
+    return CodexInput(instructions, _history_seed(prior, limit - used - 4), reference, prompt)

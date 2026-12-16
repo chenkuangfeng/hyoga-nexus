@@ -38,11 +38,10 @@ from .projector import (
     TOOL_ITEM_TYPES,
     TOOL_OUTPUT_DELTA_METHODS,
     delta_text,
-    format_history_seed,
     has_turn_aborted_marker,
     notification_belongs_to_turn,
     project_tool_completion,
-    split_request_messages,
+    project_input,
     summarize_file_changes,
     tool_call_from_item,
 )
@@ -213,9 +212,6 @@ class CodexRuntimeAdapter(AgentRuntime):
         if is_token_cancelled(token):
             return RuntimeOutcome("cancelled", "cancelled")
 
-        developer_instructions, prior_history, user_prompt = split_request_messages(request.messages)
-        history_seed = format_history_seed(prior_history)
-
         client = self._client_factory(
             codex_bin=self._codex_bin,
             codex_home=self._codex_home,
@@ -248,6 +244,11 @@ class CodexRuntimeAdapter(AgentRuntime):
             progress.model_attempts += 1
 
         try:
+            projection = project_input(request.messages, request.snapshot,
+                                       min(self._max_context_tokens, budget.max_context_tokens),
+                                       budget.max_output_tokens)
+            developer_instructions = projection.instructions
+            user_prompt = projection.prompt
             binding = await self._session_binding.load()
             await client.start()
             await client.initialize(
@@ -262,10 +263,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                     model=self._model, provider=self._model_provider, token=token,
                     timeout=self._startup_timeout,
                 )
-            # 仅新线程需要历史。避免把用户原话与工具结果提升为开发者指令。
-            turn_input = [{"type": "text", "text": user_prompt}]
-            if not resumed and history_seed:
-                turn_input.insert(0, {"type": "text", "text": history_seed})
+            turn_input = projection.turn(resumed)
 
             progress.turns = turn_number
             input_estimate = max(1, (len(developer_instructions.encode("utf-8")) + sum(len(item["text"].encode("utf-8")) for item in turn_input)) // 3)
