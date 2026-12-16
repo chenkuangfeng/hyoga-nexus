@@ -28,7 +28,7 @@ from sqlalchemy.pool import StaticPool
 
 from nexus_core.platform import Principal
 from nexus_core.runtime import ModelChunk, ToolCall, ToolDefinition, ToolResult
-from nexus_platform.agents.service import create_agent, publish_agent
+from nexus_platform.agents.service import create_agent
 from nexus_platform.authz.resources import register_resource
 from nexus_platform.models.service import create_model_profile
 from nexus_platform.persistence.models import Base, RunEventRecord, RunRecord
@@ -112,14 +112,13 @@ def open_session(factory, case: Case, behavior: dict):
         with db.begin():
             for name in names:
                 register_resource(db, tenant_id=tenant.id, kind='tool', resource_id=name, version_id='v1')
-        _, model = create_model_profile(db, principal, tenant.id, name='model', provider='test', model_name='fake', options={})
+        model = create_model_profile(db, principal, tenant.id, name='model', provider='test', model_name='fake', options={})
         agent = create_agent(db, principal, tenant.id, name='Eval', description='', runtime_type='native',
-            instructions='Answer using the tools when needed.', model_profile_version_id=model.id,
+            instructions='Answer using the tools when needed.', model_profile_id=model.id,
             budgets={'max_tokens': 1000000, 'behavior': behavior},
             bindings=[{'kind': 'tool', 'resource_id': name, 'resource_version_id': 'v1',
                        'source_tenant_id': str(tenant.id), 'config': {}} for name in names])
-        version = publish_agent(db, principal, tenant.id, agent.id)
-        session = create_session(db, principal, tenant.id, agent_version_id=version.id)
+        session = create_session(db, principal, tenant.id, agent_id=agent.id)
         return principal, tenant.id, session.id
 
 
