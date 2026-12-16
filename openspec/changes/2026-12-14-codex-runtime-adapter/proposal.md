@@ -10,7 +10,7 @@
 
 - **通道门禁与能力探测（4.1）**：记录通道核对结论；实现 `codex` CLI 版本门槛（`>= 0.125.0`）与 `initialize` 握手探测；提供三态能力矩阵（`supported | unsupported | unverified`），`network_control` 与 `steer` 按架构约束标记为 `unverified` / `unsupported`。
 - **部署配置与环境隔离**：在 `configs/nexus.toml` 新增可选 `[codex]` 配置段（`enabled`、`codex_bin`、`auth_mode`、`codex_home`、`mcp_base_url`、`network_access`、`startup_timeout_seconds`）；子进程采用最小白名单环境变量启动，剥离平台数据库与加密主密钥，退出时递归回收进程组。
-- **会话映射与分支（4.2）**：基于现有 `runtime_session_bindings` 维护平台 `session_id` 与 Codex `thread_id` 映射及会话外独立 `CODEX_HOME`；支持首次或跨 Runtime 历史种子 `thread/start`、多轮 `thread/resume`（失败可安全回退新线程）及完整会话分支 `thread/fork`。
+- **会话映射与分支（4.2）**：基于现有 `runtime_session_bindings` 维护平台 `session_id` 与 Codex `thread_id` 映射及会话外独立 `CODEX_HOME`；支持首次或跨 Runtime 历史种子 `thread/start`、多轮 `thread/resume`（确认线程失效后可重建）及完整会话分支 `thread/fork`。
 - **事件、消息与轨迹投影（4.3）**：将 `item/agentMessage/delta`、`item/reasoning/*Delta`、`item/started`、`item/completed`、`thread/tokenUsage/updated`、`turn/completed` 映射为平台标准 `RunEvent`、`MessageRecord`、`ToolInvocationRecord` 与 Turn 级 `RunTrajectoryRecord`，兼容现有对话流、轨迹检查器与产物登记。
 - **在线驻留审批桥（4.4）**：拦截命令执行与文件变更审批，结合智能体 `tool_access` 与参数守卫（`CRITICAL` 硬拒绝、`HIGH` 必审）；支持在线挂起唤醒与会话级 `ActionGrant` 自动放行，始终对 Codex 回复单次 `accept` / `decline` 以确保平台撤权下一次调用立即生效；拒绝沙箱提权请求。
 - **取消与中断（4.5）**：响应平台取消令牌与心跳取消信号，发送 `turn/interrupt` 并对齐用户取消（`cancelled`）与异常/系统中断（`interrupted`）终态。
@@ -20,6 +20,12 @@
 ## 非目标
 
 - 不在本变更内实现第 5 步的 Claude Code 适配器。
-- 不启用实验性的 `codex app-server` WebSocket 远程传输或 `turn/steer` 运行中追加指令。
+- 不启用实验性的 `codex app-server` WebSocket 远程传输，未验证前保持 `turn/steer` 关闭。
 - 不向多用户开放 `full-access` 沙箱模式；不通过无状态 MCP 端点暴露仅限 Native 进程内循环的有状态写工具（如 `todo`、`delegate_task`、`schedule_manage`、`save_skill`）。
 - 在用户提供真实 Codex 账号/模型完成在线验证前，不宣称线上门禁已通过，亦不提前归档本提案。
+
+## 后续优化范围（计划）
+
+在现有适配器内推进，保留 stdio、平台统一契约与 Codex 自主管理的执行循环。首批解决只读策略、共享目录、用量核算与异常恢复风险。随后改善高负载流式输出、上下文恢复与可见性，交付用户追问、追加指令、文件审阅和受控撤销。按职责逐步拆分代码，最后依据测量结果决定是否启用进程复用。
+
+[实施清单](tasks.md#后续实施计划)划分交付批次，[设计](design.md#后续优化设计)记录依赖和回退条件。当前实现状态仍以路线图已勾选项目为准。实际扣费、替换其他 Runtime、任意宿主目录恢复和中断任务自动重放均不在范围内。

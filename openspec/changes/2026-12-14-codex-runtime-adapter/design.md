@@ -32,11 +32,11 @@
 
 ### 决策 2：工作区外的会话级受控 `CODEX_HOME` 与会话映射
 
-- **隔离存储**：当部署未固定全局 `codex_home` 时，平台在受控状态目录 `<workspace_root>/.codex_homes/<tenant_id>/<session_id>/` 下为会话维护 `CODEX_HOME`，而 Codex 的 `cwd` 指向会话工作区 `<workspace_root>/.../sessions/<session_dir>` 并强制 `-c sandbox_mode="workspace-write"`。这样同一会话跨 Run 的 `thread/resume` 可直接命中本地 rollout 文件，同时 Codex 执行的 shell 命令无法越界读写 `CODEX_HOME` 内的配置或认证文件。
+- **隔离存储**：目标设计中，即使配置了认证来源，平台在受控状态目录 `<workspace_root>/.codex_homes/<tenant_id>/<session_id>/` 下为会话维护 `CODEX_HOME`，而 Codex 的 `cwd` 指向会话工作区 `<workspace_root>/.../sessions/<session_dir>` 并依据有效权限选择只读或受限写入沙箱。会话状态的读取边界需要独立验证。
 - **线程生命周期**：
   1. 无绑定记录：`thread/start`（传 `cwd`、`personality="none"`、`developerInstructions`；若会话已有授权历史消息则格式化为只读历史上下文种子拼入初始指令），成功后写入 `runtime_session_bindings`（`runtime_type="codex"`，`runtime_scope="app_server"`）。
-  2. 含 `pending_fork_from_thread_id`：先将源会话的受控 `CODEX_HOME/sessions` rollout 硬链接/复制到新会话 `CODEX_HOME`，再调用 `thread/fork(threadId=source_thread_id, ...)`，返回新 `thread_id` 后持久化并清除待分支标记；若失败则回退到带平台授权历史种子的 `thread/start`。
-  3. 常规续聊：`thread/resume(threadId=stored_id, ...)`；若 rollout 丢失或返回 ID 不匹配，记录 `runtime.thread_restarted` 事件并回退为带历史种子的 `thread/start`。
+  2. 含 `pending_fork_from_thread_id`：先将源会话已授权的目标线程快照独立复制到新会话 `CODEX_HOME`，再调用 `thread/fork(threadId=source_thread_id, ...)`，返回新 `thread_id` 后持久化并清除待分支标记；仅确认源线程失效时回退到带平台授权历史种子的 `thread/start`。
+  3. 常规续聊：`thread/resume(threadId=stored_id, ...)`；返回 ID 不匹配则保留绑定并报错，仅确认 rollout 丢失时，记录 `runtime.thread_restarted` 事件并回退为带历史种子的 `thread/start`。
 
 ### 决策 3：在线驻留审批桥与单次 `accept` 策略
 
@@ -63,3 +63,33 @@
 - **工具调用 ID 对齐**：对 `commandExecution`、`fileChange`、`mcpToolCall`（平台内置 MCP 服务自动去前缀还原为平台工具名，如 `search_knowledge`）、`dynamicToolCall`、`webSearch` 生成确定性 `call_id`。`item/started` 写 `ToolInvocationRecord` 与 `tool.started`；`item/completed` 调 `finish_tool` 并向 `messages` 表追加成对的 `assistant(tool_calls)` + `tool(tool_call_id)` 消息。
 - **Token 用量归一化**：`thread/tokenUsage/updated` 中 `last.inputTokens` 已含 `cachedInputTokens`，按 Responses 语义归一化记录 `input_tokens`、`cached_tokens`、`output_tokens`、`reasoning_tokens`、`total_tokens`，不双计缓存输入。
 - **轨迹快照**：每个 Codex Turn 写一条 `RunTrajectoryRecord`，保存脱敏的 Turn 输入摘要、生效模型/沙箱参数、工具/消息响应摘要及归一化 `usage`，使工作台「轨迹」标签页统计卡片与步骤检查器完全可用。
+
+## 后续优化设计
+
+### 交付顺序与职责
+
+4.7 建立基线后，4.8、4.9、4.10 可独立开发。三项联合验收后，4.11 负责事件通道，4.12 使用该通道发布上下文事件，4.13 和 4.14 可并行。4.15 依赖前述生命周期、授权和观测机制。4.16 随各阶段渐进拆分，4.17 统一验收。真实账号缺失时可继续夹具和离线工作，在线项保留未验收状态。
+
+- 平台持有授权、租约、事务、消息、用量与审计。Worker 解析有效策略并管理进程。适配器处理协议和事件。跨包 DTO 仅携带稳定字段，Web 使用能力矩阵决定入口。
+- 改动前核对 Hermes 传输层、Octop 与 octop-harness 的委派、权限和取消实现，对照目标 CLI 生成的 Schema、源码与真实通知。记录版本、差异和兼容策略，不根据版本号直接开放细粒度能力。
+
+### 权限、恢复与用量
+
+- 取部署、智能体、自动化任务和当前授权的交集。只读时移除额外写根，验证启动、恢复和分支三条路径。能力无法保证时拒绝执行。对认证来源与会话目录分别校验，旧共享目录按绑定清单迁移，先预演、备份、校验归属再切换。无法证明归属的数据保留隔离，禁止整目录复制。
+- 读取绑定和版本，在同一总截止时间内对明确可重试的准备请求退避。重建成功后在平台事务内复核租约与旧绑定，条件更新并记录事件。竞争失败方停止启动 Turn，孤立线程登记待清理。区分协议重试次数和模型调用预算，结果未知的 turn/start 不重发。
+- 用固定样例校准 last、total、缓存、推理与压缩重置语义。若累计值可信，以同一线程同一计量周期的基线差值累计，持久化检查点和事件去重依据。示例为基线 1000，累计通知 1100、1100、1350，本 Run 增量 350。缺基线、乱序或计数回退且无法重建时标记不完整，禁止按零结算，强制配额场景暂停后续执行。区分上下文占用、Run 消耗和按模型价格版本估算的费用。超限后请求中断并记录实际超额，流式通知无法保证调用前硬限额。
+
+### 事件、上下文与交互
+
+- RPC 响应直接分派，审批与取消预留容量，数据按字节和条数限流。只合并同一 Turn、Item、类型的连续增量，按序号在工具边界和终态前刷新。慢消费者持续超限时明确中断并记录原因。可回放事件保持先落库再发布，临时增量沿用实时通道。
+- 正常续聊沿用原线程。重建时重新授权，按模型窗口预留输出，优先保留当前请求、任务状态、近期成对工具消息，再纳入摘要和产物引用。历史与指令分离，无法表达原角色时仅使用受限数据摘要并显式提示缺失。压缩事件按能力映射，缺少数据时显示未知。
+- 追问使用 running → waiting_input → running，记录问题 ID、过期时间和处理结果。等待期间维持租约、暂停活跃计时并限制工具访问。追加指令仅接受当前运行中的 Turn，按 Run、Turn、请求 ID 去重。API 复核主体和当前状态，已结束请求返回冲突。Worker 丢失时收敛为中断，禁止自动重放。前端区分已提交、已接收和失败。
+- 文件清单以授权工作区执行前后快照为准，工具事件补充来源。记录相对路径、类型和前后摘要，限制容量、保留期与下载权限。排除凭据和越界链接。撤销需用户确认、独占工作区、复核写权限与当前摘要，整轮先预检所有目标，再用恢复日志保障部分失败可恢复。二进制或超限文件明确标记可恢复范围。
+
+### 进程复用与发布
+
+仅在同一租户、主体、Session、Worker 租约及配置版本一致时尝试复用。当前 MCP 地址、令牌与模型凭据在启动时注入，无法证明逐 Run 刷新和清除旧状态时强制冷启动。禁止为命中缓存延长令牌寿命。单 Session 串行，租约丢失、撤权、凭据过期或进程异常时立即回收。初始实验参数为空闲 300 秒、每 Worker 4 个进程，按 RSS 调整。
+
+在相同硬件、CLI、模型和输入下对比冷暖各至少 30 次，分开统计进程准备、首个文本增量和总耗时的 p50/p95。建议启用条件为准备时间 p95 降低至少 20%，首字 p95 回退不超过 5%，峰值资源未越部署预算，隔离与回收检查全部通过。数值为实验目标，4.7 后复核。未达标时保留按 Run 启动。
+
+按测试空间、小范围租户、全量逐步开放。交互、撤销、复用独立关闭，先停止新请求再排空在途任务。涉及隔离或计量异常时暂停受影响的 Codex 路由并保留审计，禁止回退到共享目录或放宽权限。持久化变更采用兼容新增、回填校验、切换读取的顺序，保留旧记录至验证完成。

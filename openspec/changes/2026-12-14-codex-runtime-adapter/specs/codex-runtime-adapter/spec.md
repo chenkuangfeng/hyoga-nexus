@@ -7,7 +7,7 @@
 
 ##### Scenario: CLI 版本满足门槛且握手成功
 - **WHEN** `codex --version` 返回 `>= 0.125.0` 且 `app-server` 完成 `initialize` / `initialized` 握手
-- **THEN** 能力探测器返回 `text_stream`、`approvals`、`cancel`、`conversation_resume`、`native_shell`、`native_file_write` 为 `supported`，`steer` 与 `execution_resume` 为 `unsupported`，`network_control` 为 `unverified`
+- **THEN** 能力探测器返回 `text_stream`、`approvals`、`cancel`、`conversation_resume`、`native_shell`、`native_file_write` 为 `supported`，`execution_resume` 为 `unsupported`，`steer` 仅在独立验证通过后开放，`network_control` 为 `unverified`
 
 ##### Scenario: CLI 缺失或版本过低
 - **WHEN** `codex` 二进制不存在或版本低于 `0.125.0`
@@ -25,11 +25,11 @@
 - **THEN** 平台拒绝保存并返回 422 配置错误，说明该工具不支持 Codex 运行时
 
 #### Requirement: Session Thread Mapping, Resume and Fork
-平台 MUST 在 `runtime_session_bindings` 中维护 `session_id` 与 Codex `thread_id` 的映射，并在工作区之外的受控目录隔离每个会话的 `CODEX_HOME`。新会话首次运行使用 `thread/start`；续聊使用 `thread/resume`（若恢复失败则回退为携带已授权历史上下文种子的 `thread/start`）；完整会话分支在首次运行时通过 `thread/fork` 派生独立线程，消息截断分支从平台截断后的已授权历史启动新线程。
+平台 MUST 在 `runtime_session_bindings` 中维护 `session_id` 与 Codex `thread_id` 的映射，并在工作区之外的受控目录隔离每个会话的 `CODEX_HOME`。新会话首次运行使用 `thread/start`；续聊使用 `thread/resume`（仅确认线程失效时回退为携带已授权历史上下文种子的 `thread/start`）；完整会话分支在首次运行时通过 `thread/fork` 派生独立线程，消息截断分支从平台截断后的已授权历史启动新线程。
 
 ##### Scenario: 同一会话多轮对话恢复已有线程
 - **WHEN** 已绑定 `thread_id` 的 Codex 会话提交第二轮用户消息
-- **THEN** 适配器调用 `thread/resume` 恢复原 `thread_id` 并执行新 Turn，不丢失上一轮线程上下文
+- **THEN** 适配器复用已验证的活跃线程或调用 `thread/resume` 恢复原 `thread_id` 并执行新 Turn，不丢失上一轮线程上下文
 
 ##### Scenario: 完整会话分支触发 thread/fork
 - **WHEN** 用户对已完成的 Codex 会话执行分支并在新分支会话发起首轮运行
@@ -58,8 +58,52 @@ Codex 适配器 MUST 将 `commandExecution` 与 `fileChange` 的审批请求桥�
 - **THEN** 撤销前的第二次同类请求由适配器查库自动回复 `accept` 并记录审计 `approval.grant_used`；撤销后的请求重新进入 `waiting_approval` 等待用户审批
 
 #### Requirement: Subprocess Isolation and Run-Scoped MCP Tool Bridge
-Codex 子进程 MUST 使用白名单净化环境变量启动，并通过 `workspace-write` 沙箱将原生文件写入与命令执行限制在当前会话工作区内；平台工具 MUST 通过绑定当前 Run 主体身份、知识库范围与只读工具白名单的临时 MCP Bearer 令牌暴露，Run 进入终态后该令牌立即失效。
+Codex 子进程 MUST 使用白名单净化环境变量启动，并按有效权限通过只读或 `workspace-write` 沙箱将原生文件写入与命令执行限制在当前会话工作区内；平台工具 MUST 通过绑定当前 Run 主体身份、知识库范围与只读工具白名单的临时 MCP Bearer 令牌暴露，Run 进入终态后该令牌立即失效。
 
 ##### Scenario: 跨进程 MCP 临时令牌鉴权与终态失效
 - **WHEN** 运行中的 Codex Run 持临时 `nxr_` Bearer 令牌访问 `/mcp/{run_id}` 调用已绑定的 `search_knowledge`，以及在该 Run 结束后再次持同一令牌访问
 - **THEN** 运行期间仅能检索当前 Run 用户有权访问且绑定在智能体范围内的知识库；Run 结束后的访问立即返回 `401 unauthorized`
+
+##### Scenario: 只读自动化与共享认证来源
+- **WHEN** 两个会话配置相同认证来源，其中一个只读任务未触发审批
+- **THEN** 两者的运行目录独立，只读任务无法写入工作区与产物目录，无法保证隔离时拒绝启动
+
+#### Requirement: Safe Thread Recovery and Usage Accounting
+适配器 MUST 保留可恢复绑定，区分线程累计、Run 增量、上下文占用和费用估算。
+
+##### Scenario: 恢复失败
+- **WHEN** 恢复发生临时异常、身份错误或新绑定保存失败
+- **THEN** 旧绑定保持有效记录，错误可诊断，不重复提交有副作用的 Turn
+
+##### Scenario: 多次用量通知
+- **WHEN** 已知累计基线为 1000，同一周期依次收到 1100、1100、1350
+- **THEN** 本 Run 新增 350，进度与轨迹一致，超出预算触发中断
+
+#### Requirement: Bounded Streaming and Context Recovery
+适配器 MUST 限制流式缓冲，保留事件顺序与消息角色，并按能力报告上下文状态。
+
+##### Scenario: 慢消费者与上下文重建
+- **WHEN** 长会话重建后出现高频增量与压缩通知
+- **THEN** 历史仅包含当前授权内容，工作台可识别重建和已知压缩状态，正常完成时最终消息完整，超限中断有明确原因
+
+#### Requirement: Interactive Turns and File Review
+平台 MUST 独立校验追问、追加指令、文件读取与撤销权限。
+
+##### Scenario: 迟到的补充指令
+- **WHEN** 目标 Turn 已结束或请求重复
+- **THEN** 不会将指令发送给新 Turn，重复请求不产生第二次执行
+
+##### Scenario: 用户回答追问
+- **WHEN** 有权用户在等待时限内回答当前问题
+- **THEN** 对应 Run 恢复执行一次，刷新页面可见处理结果
+
+##### Scenario: 文件在执行后已被编辑
+- **WHEN** 用户查看 Diff 后请求整轮撤销且任一目标文件已变更
+- **THEN** 预检报告冲突且不覆盖任何文件
+
+#### Requirement: Conditional Process Reuse
+Worker MUST 在复用前验证租约、授权与凭据隔离，默认按 Run 启动进程。
+
+##### Scenario: 无法更新进程内的旧令牌
+- **WHEN** 新 Run 无法安全替换前一轮 MCP 令牌
+- **THEN** 旧令牌保持失效，Worker 使用新进程并隔离旧事件
