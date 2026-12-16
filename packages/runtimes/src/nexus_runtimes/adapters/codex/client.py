@@ -16,9 +16,12 @@ import json
 import os
 import random
 import re
+import shutil
 import signal
+import subprocess
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from nexus_core.runtime import CancellationTokenPort
@@ -30,7 +33,22 @@ TRANSPORT_CLOSED_CODE = -32000
 
 _ENV_ALLOWLIST = (
     "PATH",
+    "PATHEXT",
     "HOME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "COMSPEC",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "WINDIR",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
     "LANG",
     "LC_ALL",
     "LC_CTYPE",
@@ -39,13 +57,77 @@ _ENV_ALLOWLIST = (
     "TMP",
     "TEMP",
     "USER",
+    "USERNAME",
     "LOGNAME",
-    "SYSTEMROOT",
-    "WINDIR",
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
     "REQUESTS_CA_BUNDLE",
 )
+
+_CMD_JS_RE = re.compile(r'["\']?([^"\'\r\n]*?codex\.js)["\']?', re.IGNORECASE)
+
+
+def _resolve_windows_npm_shim(shim_path: Path) -> list[str] | None:
+    """Resolve a Windows npm/pnpm/yarn ``codex.cmd`` shim directly to native ``codex.exe`` or ``node codex.js``.
+
+    Bypassing ``cmd.exe`` prevents batch meta-character mangling on ``-c key="value"`` TOML overrides and
+    attaches stdio JSON-RPC pipes directly to the Codex process.
+    """
+    shim_dir = shim_path.parent
+    candidate_js: list[Path] = [shim_dir / "node_modules" / "@openai" / "codex" / "bin" / "codex.js"]
+    with contextlib.suppress(OSError):
+        raw = shim_path.read_text(encoding="utf-8", errors="ignore")[:16384]
+        for match in _CMD_JS_RE.finditer(raw):
+            token = match.group(1)
+            for marker in ("%~dp0\\", "%~dp0/", "%~dp0", "%dp0%\\", "%dp0%/", "%dp0%"):
+                if token.lower().startswith(marker.lower()):
+                    token = str(shim_dir / token[len(marker):])
+                    break
+            candidate_js.insert(0, Path(token))
+
+    for js_path in candidate_js:
+        if not js_path.is_file():
+            continue
+        pkg_root = js_path.resolve().parent.parent
+        node_modules_dir = pkg_root.parent.parent
+        machine = (os.environ.get("PROCESSOR_ARCHITECTURE") or "").lower()
+        targets = (
+            [
+                ("@openai/codex-win32-arm64", "aarch64-pc-windows-msvc"),
+                ("@openai/codex-win32-x64", "x86_64-pc-windows-msvc"),
+            ]
+            if "arm" in machine
+            else [
+                ("@openai/codex-win32-x64", "x86_64-pc-windows-msvc"),
+                ("@openai/codex-win32-arm64", "aarch64-pc-windows-msvc"),
+            ]
+        )
+        for pkg_name, triple in targets:
+            for vendor_root in (node_modules_dir / Path(pkg_name) / "vendor", pkg_root / "vendor"):
+                native_exe = vendor_root / triple / "bin" / "codex.exe"
+                if native_exe.is_file():
+                    return [str(native_exe)]
+        local_node = shim_dir / "node.exe"
+        node_bin = str(local_node) if local_node.is_file() else shutil.which("node")
+        if node_bin:
+            return [node_bin, str(js_path)]
+    return None
+
+
+def resolve_codex_command(codex_bin: str) -> list[str]:
+    """Resolve ``codex_bin`` to an ``asyncio.create_subprocess_exec``-compatible argv prefix."""
+    resolved = shutil.which(codex_bin)
+    if not resolved and Path(codex_bin).is_file():
+        resolved = str(Path(codex_bin))
+    if not resolved:
+        return [codex_bin]
+    if os.name == "nt" and Path(resolved).suffix.lower() in (".cmd", ".bat"):
+        direct = _resolve_windows_npm_shim(Path(resolved))
+        if direct is not None:
+            return direct
+        comspec = os.environ.get("COMSPEC") or shutil.which("cmd.exe") or "cmd.exe"
+        return [comspec, "/d", "/c", resolved]
+    return [resolved]
 
 _SECRET_PATTERNS = (
     re.compile(r"Bearer\s+[A-Za-z0-9._\-~+/]+=*", re.IGNORECASE),
@@ -153,7 +235,7 @@ class AsyncCodexAppServerClient:
         if self._proc is not None:
             return
         env = build_clean_env(codex_home=self._codex_home, extra_env=self._extra_env)
-        cmd = [self._codex_bin, "app-server", "--listen", "stdio://", *self._extra_args]
+        cmd = [*resolve_codex_command(self._codex_bin), "app-server", "--listen", "stdio://", *self._extra_args]
         self._proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdin=asyncio.subprocess.PIPE,
@@ -376,6 +458,16 @@ class AsyncCodexAppServerClient:
         if pgid is not None:
             with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
                 os.killpg(pgid, signal.SIGKILL)
+        elif os.name == "nt" and proc.pid:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    capture_output=True,
+                    timeout=3.0,
+                    check=False,
+                )
+            with contextlib.suppress(ProcessLookupError, OSError):
+                proc.kill()
         else:
             with contextlib.suppress(ProcessLookupError, OSError):
                 proc.kill()

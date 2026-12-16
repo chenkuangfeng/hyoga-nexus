@@ -572,6 +572,29 @@ def test_probe_version_gate_and_clean_env_scrubbing(fake_codex_env, monkeypatch)
     assert "sk-secretvalue" not in redacted
     assert "custom_val" not in redacted
 
+    # Windows npm `codex.cmd` shim resolution directly finds vendor `codex.exe`
+    from nexus_runtimes.adapters.codex.client import _resolve_windows_npm_shim
+
+    npm_dir = codex_bin.parent / "win_npm"
+    js_entry = npm_dir / "node_modules" / "@openai" / "codex" / "bin" / "codex.js"
+    win_exe = (
+        npm_dir
+        / "node_modules"
+        / "@openai"
+        / "codex-win32-x64"
+        / "vendor"
+        / "x86_64-pc-windows-msvc"
+        / "bin"
+        / "codex.exe"
+    )
+    js_entry.parent.mkdir(parents=True, exist_ok=True)
+    win_exe.parent.mkdir(parents=True, exist_ok=True)
+    js_entry.write_text("// stub", encoding="utf-8")
+    win_exe.write_text("MZ", encoding="utf-8")
+    shim = npm_dir / "codex.cmd"
+    shim.write_text('@ECHO off\r\nnode "%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n', encoding="utf-8")
+    assert _resolve_windows_npm_shim(shim) == [str(win_exe)]
+
 
 def test_agent_validation_blocks_unsupported_tools_and_unverified_skill_capabilities(database):  # noqa: F811
     principal = Principal("validator-owner", "test")

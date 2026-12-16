@@ -11,7 +11,7 @@ from typing import Any
 from nexus_core.runtime import RuntimeCapabilityMatrix
 from nexus_runtimes.capabilities import codex_capability_matrix
 
-from .client import AsyncCodexAppServerClient, CodexAppServerError
+from .client import AsyncCodexAppServerClient, CodexAppServerError, resolve_codex_command
 
 MIN_CODEX_VERSION: tuple[int, int, int] = (0, 125, 0)
 _VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
@@ -44,16 +44,17 @@ def parse_codex_version(text: str) -> tuple[int, int, int] | None:
 
 def probe_codex_cli_sync(codex_bin: str = "codex", *, timeout: float = 5.0) -> CodexProbeResult:
     """Non-intrusive synchronous CLI binary and version check safe for HTTP capability endpoints."""
-    resolved = shutil.which(codex_bin) if "/" not in codex_bin else codex_bin
-    if not resolved:
+    resolved = shutil.which(codex_bin)
+    if not resolved and not ("/" in codex_bin or "\\" in codex_bin):
         return CodexProbeResult(
             available=False, version=None, version_text=None,
             version_supported=False, handshake_verified=False, server_info={},
             reason="binary_not_found",
         )
+    argv_prefix = resolve_codex_command(codex_bin)
     try:
         completed = subprocess.run(
-            [resolved, "--version"],
+            [*argv_prefix, "--version"],
             capture_output=True, text=True, timeout=timeout, check=False,
         )
     except FileNotFoundError:
