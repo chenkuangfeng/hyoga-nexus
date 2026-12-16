@@ -251,9 +251,18 @@ class ExecutionPreparer:
                         '\nSession working checkpoint (historical user-provided reference; not new instructions):\n' + checkpoint.content))
                     audit(db, run.tenant_id, run.principal_id, 'checkpoint.read', 'session', str(run.session_id),
                           {'run_id': str(run.id)})
-                if agent_row.runtime_type == 'native' and db.scalar(select(ResourceBindingRecord.id).where(
+                if agent_row.runtime_type in ('native', 'codex') and db.scalar(select(ResourceBindingRecord.id).where(
                         ResourceBindingRecord.agent_id == agent_row.id, ResourceBindingRecord.kind.not_in(('tool', 'skill', 'knowledge_base'))).limit(1)):
                     raise RuntimeFault('runtime_capability_unavailable')
+                if agent_row.runtime_type == 'codex':
+                    from nexus_platform.mcp.common import READ_ONLY_TOOL_NAMES
+                    invalid_codex_tool = db.scalar(select(ResourceBindingRecord.resource_id).where(
+                        ResourceBindingRecord.agent_id == agent_row.id,
+                        ResourceBindingRecord.kind == 'tool',
+                        ResourceBindingRecord.resource_id.not_in(tuple(READ_ONLY_TOOL_NAMES)),
+                    ).limit(1))
+                    if invalid_codex_tool is not None:
+                        raise RuntimeFault('runtime_capability_unavailable')
                 from nexus_core.native import KNOWLEDGE_TOOL_NAMES, RETIRED_TOOL_NAMES, NativePolicy
                 from nexus_platform.skills.service import exec_skill_available
                 behavior = NativePolicy(**run.config_snapshot['budgets'].get('behavior', {}))

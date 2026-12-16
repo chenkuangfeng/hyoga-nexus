@@ -9103,6 +9103,7 @@ export default {
     origin: { capture: "자동 추출", background: "정리", foreground: "대화에서 제안" },
   },
   nexusAgent: {
+    runtime: { label: "실행 런타임", native: "Native", codex: "Codex", nativeDesc: "플랫폼 내장 엔진을 사용하여 모든 도구 그룹, 할 일, 하위 작업 위임 및 컨텍스트 압축을 지원합니다.", codexDesc: "격리된 작업 공간에서 Codex app-server를 실행하며 기본 셸/패치 도구와 임시 MCP 기반 지식베이스 및 읽기 전용 도구를 사용합니다." },
     toolAccess: { label: "도구 접근 수준", read_only: "읽기 전용", standard: "표준", strict: "엄격", read_onlyDesc: "읽기 전용 도구만 제공되며 쓰기·고위험 도구는 사용할 수 없습니다.", standardDesc: "쓰기 도구는 바로 실행하고 고위험 도구는 승인이 필요합니다.", strictDesc: "쓰기와 고위험 도구 모두 승인이 필요합니다." },
     risk: { read: "읽기", probe: "탐색", write: "쓰기", destructive: "고위험", low: "낮은 위험", medium: "중간 위험", high: "높은 위험" },
     basicInfoDesc: "에이전트 이름과 설명을 설정합니다",

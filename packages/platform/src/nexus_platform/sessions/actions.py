@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from nexus_core.platform import Principal, new_id, utc_now
@@ -17,7 +17,7 @@ from nexus_platform.errors import Conflict, NotFound
 from nexus_platform.identity.service import require_membership, require_tenant, resolve_user
 from nexus_platform.persistence.models import (
     ArtifactRecord, MessageRecord, RunRecord, RunTrajectoryRecord,
-    SessionRecord,
+    SessionRecord, ToolInvocationRecord,
 )
 
 _ACTIVE_RUNS = ('queued', 'running', 'waiting_input', 'waiting_approval')
@@ -81,6 +81,12 @@ def fork_at_message(db: Session, principal: Principal, tenant_id: UUID, session_
                 role=row.role, content=row.content, created_at=now,
                 runtime_metadata={**(row.runtime_metadata or {}), 'source_session_id': str(session_id),
                                   'source_message_id': str(row.id), 'source_run_id': origin_id}))
+        max_sequence = db.scalar(select(func.max(MessageRecord.sequence)).where(MessageRecord.session_id == session_id))
+        from .codex_bindings import prepare_codex_fork_binding
+        prepare_codex_fork_binding(
+            db, source=source, branch=branch,
+            is_full_tail_fork=(max_sequence is not None and point.sequence >= max_sequence),
+        )
         audit(db, tenant_id, user.id, 'session.forked', 'session', str(branch_id),
               {'source_session_id': str(session_id), 'message_id': str(point.id)})
         return {'id': str(branch_id), 'title': title, 'source_message_id': str(point.id)}
@@ -129,7 +135,10 @@ def rewind_to_message(db: Session, principal: Principal, tenant_id: UUID, sessio
                 RunTrajectoryRecord.run_id.in_(tail_run_ids))))
             has_tool_calls = any(
                 isinstance(record.response_snapshot, dict) and record.response_snapshot.get('tool_calls')
-                for record in records)
+                for record in records) or (
+                db.scalar(select(ToolInvocationRecord.id).where(
+                    ToolInvocationRecord.run_id.in_(tail_run_ids)).limit(1)) is not None
+            )
             if has_artifacts or has_tool_calls:
                 raise Conflict('This transcript has tool or artifact side effects and cannot be rewound safely')
 
@@ -137,6 +146,8 @@ def rewind_to_message(db: Session, principal: Principal, tenant_id: UUID, sessio
         if tail:
             for row in tail:
                 db.delete(row)
+            from .codex_bindings import clear_codex_binding
+            clear_codex_binding(db, session_id)
         source.updated_at = utc_now()
         # A checkpoint can refer to turns that are now outside the visible transcript.
         from nexus_platform.persistence.models import WorkingCheckpointRecord

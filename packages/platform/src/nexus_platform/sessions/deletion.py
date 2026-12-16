@@ -186,7 +186,7 @@ def _complete_deletion_locked(db: Session, session_id: UUID) -> bool:
                 RunRecord.session_id == session_id).with_for_update().execution_options(populate_existing=True)))
             # A valid delivery may still be assembling context or closing background jobs.
             for run in runs:
-                if run.status == 'running':
+                if run.status in ('running', 'waiting_approval'):
                     leases = [run.lease_until, *db.scalars(select(OutboxRecord.lease_until).where(
                         OutboxRecord.run_id == run.id, OutboxRecord.completed_at.is_(None),
                         OutboxRecord.message_type == 'run.execute'))]
@@ -216,6 +216,9 @@ def _complete_deletion_locked(db: Session, session_id: UUID) -> bool:
         # Do not hold database locks during filesystem I/O. The durable deleting state
         # blocks submissions, and our publication lock excludes new artifact copies.
         _remove_files(session_dirs, storage_keys)
+        from .codex_bindings import remove_session_codex_home
+        from nexus_sandbox.settings import load_config as _load_sandbox_cfg
+        remove_session_codex_home(Path(_load_sandbox_cfg().workspace_root).resolve(), source.tenant_id, session_id)
         with db.begin():
             source = db.scalar(select(SessionRecord).where(
                 SessionRecord.id == session_id).with_for_update().execution_options(populate_existing=True))

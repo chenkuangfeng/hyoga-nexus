@@ -7,6 +7,7 @@ FAILURE_REASONS = frozenset({
     'input_tokens', 'request_tokens', 'tool_repeats', 'tool_failures', 'model_output_chars', 'model_response_bytes', 'model_tool_calls',
     'rapid_refill', 'fixed_context', 'context_summary_failed',
     'model_timeout', 'model_rate_limited', 'worker_shutdown', 'worker_lease_lost', 'worker_monitor_failed',
+    'codex_process_exited', 'codex_stream_closed', 'codex_turn_aborted',
 })
 
 
@@ -67,6 +68,11 @@ ERROR_DESCRIPTIONS = {
     'runtime_timeout': '执行过程中的内部操作超时，但未触发 Run 活跃时长上限；请按 Run ID 检查 Worker 日志和基础服务连接。',
     'runtime_error': '运行时发生内部错误；请按 Run ID 检查 Worker 日志。',
     'runtime_not_configured': '没有可用的运行执行器；请检查 Worker 是否启动及 Runtime 配置。',
+    'runtime_unavailable': '所选运行时当前未启用或本机执行环境不满足版本要求；请检查部署配置与运行时状态。',
+    'runtime_capability_unavailable': '智能体绑定的资源或工具超出当前运行时支持或已验证的能力范围。',
+    'codex_mcp_url_not_configured': '智能体绑定了平台工具，但部署未配置 [codex].mcp_base_url，无法挂载平台 MCP 工具面。',
+    'codex_authentication_failed': 'Codex 运行时认证失败；请检查模型凭据或宿主机 Codex 登录状态。',
+    'codex_overload': 'Codex 服务持续繁忙（过载重试已耗尽）；请稍后重试。',
     'runtime_budget_invalid': '运行预算配置无效；请检查智能体与全局运行配置的数值和约束。',
     'run_authorization_denied': '执行授权检查未通过，运行已停止；请检查账号、企业及资源权限。',
     'context_changed': '准备期间上下文来源或授权发生变化，无法安全继续；请刷新后重试。',
@@ -94,6 +100,9 @@ def failure_message(code: str | None, details: object = None) -> str | None:
         'worker_shutdown': 'Worker 正在关闭，执行已中断；请检查服务重启或停机记录，确认工具结果后重新发起任务。',
         'worker_lease_lost': 'Worker 已失去本次任务的执行租约，运行被中断；请检查 Worker 心跳、数据库连接和服务重启记录。',
         'worker_monitor_failed': 'Worker 的心跳或取消状态监测失败，运行被中断；请检查数据库和事件通道连接。',
+        'codex_process_exited': 'Codex 子进程在返回回合终态前异常退出，执行已中断；请检查 Worker 日志与工具执行状态。',
+        'codex_stream_closed': 'Codex 协议通道在回合结束前意外关闭，执行已中断；请检查命令输出与进程状态。',
+        'codex_turn_aborted': 'Codex 回合被服务端中止，执行已中断；请检查上游响应或重新发起任务。',
     }
     if reason in interruptions:
         return interruptions[reason]

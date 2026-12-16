@@ -35,11 +35,13 @@ export interface NexusAgent {
   updated_at: string
 }
 
+export type AgentRuntimeType = 'native' | 'codex'
+
 /** Body of `POST /agents` and `PUT /agents/{id}` (`AgentInput`). */
 export interface AgentDraftInput {
   name: string
   description: string
-  runtime_type: 'native'
+  runtime_type: AgentRuntimeType
   instructions: string
   model_profile_id: string
   budgets: Record<string, unknown>

@@ -49,7 +49,7 @@ def refresh(db: Session, principal: Principal, tenant_id: UUID, *, session_id: U
         if not agent or agent.tenant_id != tenant_id or agent.status == 'archived':
             raise NotFound('Agent not found')
         require_agent_permission(db, tenant_id, user.id, agent, 'run')
-        if agent.runtime_type != 'native':
+        if agent.runtime_type not in ('native', 'codex'):
             return
         if agent.model_profile_id is None:
             raise NotFound('Model unavailable')

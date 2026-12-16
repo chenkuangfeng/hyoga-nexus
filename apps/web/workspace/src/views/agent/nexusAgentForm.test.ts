@@ -180,3 +180,27 @@ test('tool group switches round-trip, keep other behavior keys, and are dropped 
   assert.equal('tool_groups_enabled' in (cleared.budgets.behavior as Record<string, unknown>), false)
   assert.deepEqual(formForNewAgent(null, 'm-1', []).tool_groups_enabled, {})
 })
+
+test('codex runtime preserves runtime_type and filters unsupported native-only tools on save', () => {
+  const codexAgent = agent({
+    runtime_type: 'codex',
+    resource_bindings: [
+      { kind: 'tool', resource_id: 'search_knowledge', resource_version_id: 'v1', source_tenant_id: TENANT, config: {} },
+    ],
+  })
+  const form = formFromAgent(codexAgent)
+  assert.equal(form.runtime_type, 'codex')
+
+  const switched = {
+    ...formForNewAgent(null, 'm-1', ['todo', 'ask_user', 'web_search']),
+    name: 'Codex Helper',
+    system_prompt: 'Code carefully',
+    runtime_type: 'codex' as const,
+    knowledge_bases: [{ id: 'kb-1', source_tenant_id: TENANT }],
+    skills: [{ name: 'lint', version_id: 'sv-1', source_tenant_id: TENANT }],
+  }
+  const draft = draftFromForm(switched, null, null, TENANT)
+  assert.equal(draft.runtime_type, 'codex')
+  const toolIds = draft.resource_bindings.filter(b => b.kind === 'tool').map(b => b.resource_id).sort()
+  assert.deepEqual(toolIds, ['load_skill', 'read_skill_file', 'search_knowledge', 'web_search'])
+})

@@ -1,6 +1,6 @@
 # 实施路线图
 
-状态：2026-12-11。架构与模块设计见 [architecture.md](architecture.md)；本文件只记录最终计划的步骤、子步骤、验收与门禁。步骤内只列「已完成」与「待完成」的开发项；所有测试、真实环境与浏览器验收统一收在第 7 节「待验收」。计划调整通过 OpenSpec 变更提案管理，不在此记录。
+状态：2026-12-16。架构与模块设计见 [architecture.md](architecture.md)；本文件只记录最终计划的步骤、子步骤、验收与门禁。步骤内只列「已完成」与「待完成」的开发项；所有测试、真实环境与浏览器验收统一收在第 7 节「待验收」。计划调整通过 OpenSpec 变更提案管理，不在此记录。
 
 ## 1. 原则
 
@@ -17,7 +17,7 @@
 | 1 | 工程骨架 | 已完成 | — | — |
 | 2 | 平台底座 | 本地完成 | 1 | PostgreSQL 目标环境（SaaS 部署前必做，见第 7 节） |
 | 3 | Native 运行时与引擎 | 本地完成 | 2 | 真实模型供应商在线验收 |
-| 4 | Codex 适配器 | 未开始 | 3 | Codex SDK 底层通道验证；Codex 账号 |
+| 4 | Codex 适配器 | 本地完成 | 3 | 真实 Codex CLI 与账号在线验收 |
 | 5 | Claude Code 适配器 | 未开始 | 4 | Claude Agent SDK 文档核对与版本锁定 |
 | 6 | 知识库 | 进行中 | 3 | 外部向量库与 Neo4j 的真实环境验收 |
 | 7 | 技能与 MCP | 本地完成 | 3、6 | — |
@@ -90,17 +90,17 @@
 
 ### 4. Codex 适配器
 
-- **目标**：以 `openai-codex` SDK 管进程，事件与审批经 app-server 协议获取。
-- **参考项目**：Hermes Agent（`agent/transports/codex_app_server.py`）；官方 `openai-codex` SDK 与 App Server 文档（无开源参考，实施时重新核对）；Octop（`infra/agents/settings/acp.py` 与出站 ACP Runner：经 Agent Client Protocol 委派 Codex，仅参考协议形态）；octop-harness（`acp/` 客户端、服务与权限处理，`builtin/tools/acp_runner.py` 委派工具）。
-- **门禁**：确认 SDK 是否暴露底层 JSON-RPC 通道。结论决定连接方案，方案变更通过 OpenSpec 记录。
+- **目标**：通过 `codex app-server` 双向 JSON-RPC 2.0 协议管理外部 Codex 子进程、流式事件、会话映射与在线审批（提案 `openspec/changes/2026-12-14-codex-runtime-adapter`）。
+- **参考项目**：Hermes Agent（`agent/transports/codex_app_server.py`）；官方 `openai-codex` SDK 与 App Server 文档；Octop（`infra/agents/settings/acp.py` 与出站 ACP Runner：经 Agent Client Protocol 委派 Codex，仅参考协议形态）；octop-harness（`acp/` 客户端、服务与权限处理，`builtin/tools/acp_runner.py` 委派工具）。
+- **门禁**：已核对确认高层 Python 包未暴露反向审批、提权拦截与细粒度 `item/*` JSON-RPC 通道，按提案 `2026-12-14-codex-runtime-adapter` 采用直连 `codex app-server --listen stdio://` 方案并锁定 CLI 最低版本 `0.125.0`；真实 Codex CLI 与账号在线集成验收见第 7.2 节。
 - **子计划**：
-  - [ ] 4.1 能力探测（版本、`initialize` 能力）。
-  - [ ] 4.2 会话映射（`runtime_session_bindings`）、`thread/start`、`thread/resume`、`thread/fork`。
-  - [ ] 4.3 事件映射与终态映射。
-  - [ ] 4.4 审批桥：命令与文件变更审批转为 `approval.requested`；`acceptForSession` 先经 `action_grants` 批准。
-  - [ ] 4.5 取消（`turn/interrupt`）与 `interrupted` 终态。
-  - [ ] 4.6 平台 MCP 服务 endpoint 长期令牌（与第 7 步共用）。
-- **验收**：第 3 步的运行时契约测试集在 Native 与 Codex 上终态一致；审批可拒绝；取消生效；原生文件与 shell 限制在工作区内；无法约束的能力标记 unverified 且不可绑定。
+  - [x] 4.1 能力探测（版本门槛 `>= 0.125.0`、`initialize` 握手与三态能力矩阵）。
+  - [x] 4.2 会话映射（`runtime_session_bindings` 与会话外受控 `CODEX_HOME`）、`thread/start`、`thread/resume`、`thread/fork`。
+  - [x] 4.3 事件映射、轨迹记录与终态映射（含 `-32001` 过载指数退避与产物登记）。
+  - [x] 4.4 在线驻留审批桥：命令与文件变更审批结合参数守卫转为 `approval.requested`；会话级放行经 `action_grants` 逐次查库回复单次 `accept`（确保撤权即时生效），拒绝沙箱提权。
+  - [x] 4.5 取消（`turn/interrupt` → `cancelled`）与异常退出/流中断 `interrupted` 终态。
+  - [x] 4.6 Run 作用域平台 MCP 临时令牌（`nxr_` Bearer，复用第 7 步 `/mcp/{id}` 无状态只读工具面，Run 结束即失效）及智能体编辑器运行时选择。
+- **验收**：假 `app-server` 子进程协议测试与第 3 步运行时契约测试集（Native 与 Codex 对照）本地已通过；真实 Codex CLI 与账号在线验收见第 7.2 节。
 - **依赖**：3；Codex 账号与 CLI 版本。
 
 ### 5. Claude Code 适配器
@@ -251,13 +251,13 @@
 
 - **PostgreSQL 目标环境**（SaaS 部署前必做，当前版本使用 SQLite 暂跳过）：迁移往返（含模型类型迁移 `0a7c3e9d1b5f`、各提案新增的列与表、部分唯一索引）、并发领取、租约恢复、崩溃后 unknown 转换、同 Session 单活跃 Run、派发账本与启动恢复；Worker 并发在 PostgreSQL 上的压测；按用户技能在 PostgreSQL 上的验证；组织管理与忙时排队在 PostgreSQL 上的验证。
 - **真实模型供应商在线验收**：用户在设置页配置 OpenAI-compatible 供应商后，跑通对话、工具调用、取消与恢复；同时补测技能选择准确率（`evals/skills/`）、上下文压缩的质量与缓存收益。
-- **运行时契约测试**：同一组用例（文本流、多工具、审批拒绝、取消、超时、恢复）按契约断言 Native 与外部 Runtime 的统一终态与事件序列。
+- **运行时契约测试**：Native 与 Codex 共用契约测试集（文本流、工具调用、审批拒绝、取消、超时，`tests/test_runtime_contract.py`）已在本地夹具下通过；待第 5 步接入 Claude Code 及真实外部运行时环境后继续扩展对照。
 - **性能验收**：以固定会话集的基线（输入 token、`cached_tokens`、模型耗时、事务数、`run_events` 条数、准备阶段耗时）和 evals（任务完成、追问依赖上一轮工具结果的事实一致性）决定上下文与持久化默认值的切换；下降则先补回答要求再上线。提示缓存优化已实施（工作锚点默认尾置、检查点迁出 system、常驻内容与工具序列化稳定、原生 Anthropic 缓存断点），真实供应商缓存 token、首字延迟、语义质量与 v2 布局默认切换仍未验收，见[验证报告](../evals/context-performance/prompt-prefix-report.md)。
 - **事件通道**：`database` / `redis` / `memory` 的压测对比数据；故障注入（Redis、worker、客户端）。
 
 ### 7.2 外部 Runtime 适配器
 
-- **Codex**：确认 `openai-codex` SDK 是否暴露底层 JSON-RPC 通道并记录结论；假 app-server 协议测试；真实 Codex CLI 集成测试（需 Codex 账号与 CLI 版本）。
+- **Codex**：已核对确认高层 SDK 未暴露所需双向 JSON-RPC 通道并采用直连 `codex app-server`（见 `openspec/changes/2026-12-14-codex-runtime-adapter`），假 `app-server` 协议测试（`tests/test_codex_runtime.py`）已在本地通过；真实 Codex CLI 集成测试待提供 Codex 账号与本机 CLI 环境后执行。
 - **Claude Code**：核对官方文档中 `can_use_tool`、hooks、`resume`、`fork_session` 的实际行为并锁定 SDK 版本，同步架构文档 2.4；复用运行时契约测试集；原生工具禁用测试（需账号与本机 CLI）。
 
 ### 7.3 沙箱与技能执行

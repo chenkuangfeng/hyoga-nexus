@@ -1,0 +1,24 @@
+# Tasks: Codex 运行时适配器
+
+- [x] 1. 记录 OpenSpec 提案、设计与规格
+- [x] 2. 核心能力契约与部署配置
+  - [x] 2.1 在 `nexus_core.runtime` 与 `nexus_runtimes.capabilities` 定义三态运行时能力矩阵与绑定兼容性规则
+  - [x] 2.2 在 `nexus_platform.configuration` 与 `configs/` 示例中增加 `[codex]` 部署配置读取与校验
+- [x] 3. Codex `app-server` 协议客户端与能力探测（4.1）
+  - [x] 3.1 实现 `AsyncCodexAppServerClient`（stdio JSON-RPC 2.0、环境白名单净化、进程组回收、stderr 脱敏与 `-32001` 退避重试）
+  - [x] 3.2 实现 CLI 版本门槛（`>= 0.125.0`）与 `initialize` 能力握手探测，并接入 `/api/v1/capabilities` 与 `/api/v1/runtime-capabilities`
+- [x] 4. 会话映射、事件投影、审批桥与取消（4.2–4.5）
+  - [x] 4.1 实现会话外受控 `CODEX_HOME` 与 `runtime_session_bindings` 的 `thread/start`、`thread/resume`、`thread/fork` 生命周期，并对接平台会话分支
+  - [x] 4.2 实现 `item/*`、`thread/tokenUsage/updated`、`turn/completed` 到统一 `RunEvent`、`messages`、`tool_invocations` 与 `run_trajectory_records` 的投影器
+  - [x] 4.3 在 `runs/approvals.py` 与 `runs/store.py` 扩展在线驻留审批挂起/唤醒，实现 Codex 命令与文件变更审批桥、参数守卫复核、单次 `accept` 会话授权复核与提权拒绝
+  - [x] 4.4 实现 `turn/interrupt` 协作取消与超时/进程异常退出终态收敛
+- [x] 5. Run 作用域平台 MCP 工具桥（4.6）
+  - [x] 5.1 实现绑定当前 Run 主体、知识库范围与启用只读工具白名单的 `nxr_` 临时 MCP 令牌签发、鉴权中间件接入与终态自动失效
+- [x] 6. 平台校验、Worker 路由与智能体编辑器界面
+  - [x] 6.1 放开 `agents/service.py`、`sessions/preparation.py`、`runs/submission.py`、`runs/preparation.py` 对 `codex` 运行时的校验与准备链路
+  - [x] 6.2 新增 `nexus_worker/codex.py` 并在 Worker 执行入口按 `runtime_type` 分发，共用派发账本、心跳监控、Watchdog 与工作区产物收集
+  - [x] 6.3 在前端 `nexusAgentForm.ts` 与 `NexusAgentEditorModal.vue` 支持 `native` / `codex` 运行时选择、能力说明与工具兼容过滤
+- [x] 7. 测试、文档同步与提交
+  - [x] 7.1 编写假 `codex app-server` 子进程夹具，覆盖版本探测、会话 start/resume/fork、流式事件与轨迹、审批批准/拒绝/会话授权撤销、取消中断、进程崩溃与 MCP 临时令牌越权/失效测试
+  - [x] 7.2 编写 Native 与 Codex 共用的运行时契约测试集并运行相关前后端测试验证
+  - [x] 7.3 同步 `packages/runtimes`、`packages/platform`、`docs/roadmap.md`、`docs/architecture.md` 文档，创建 Git 提交并推送到 `origin/main`

@@ -1,6 +1,6 @@
 # Nexus Worker
 
-worker 领取平台 Outbox，装配 Native Engine，并通过短事务保存消息、工具状态与事件。运行：
+worker 领取平台 Outbox，按智能体 `runtime_type` 装配 Native Engine 或外部 Codex `app-server` 运行时适配器（`nexus_worker/codex.py`），并通过短事务保存消息、工具状态、轨迹与事件。运行：
 
 ```bash
 uv run python -m nexus_worker
@@ -33,7 +33,7 @@ uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_
 
 自定义 Python 工具在应用组合入口通过 `ToolRegistry` 注册；处理器接收可信 `ToolContext` 和取消信号，显式声明副作用、deadline 和公开输出投影。不得注册阻塞宿主命令或把普通 Python 函数称作沙箱。
 
-缺少协议/Runtime 时以 `runtime_not_configured` 失败；凭据不可用时为 `model_credential_unavailable`。收到进程停止信号会取消当前受控执行；可能发生但结果未知的副作用标记 interrupted，不自动重试。外部 Runtime、隔离 Sandbox、文件产物和外部凭据保险库仍未接入。模型请求默认只允许公网 HTTPS；可信私有模型需部署端在 `configs/nexus.toml` 的 `[model_network].private_host_allowlist` 中显式配置，API 与 worker 使用相同文件。沙箱仅保留接口。
+缺少协议/Runtime 时以 `runtime_not_configured` 失败；外部 Codex 运行时未在 `[codex]` 启用或本机 `codex` CLI 版本不满足门槛（`>= 0.125.0`）时以 `runtime_unavailable` 失败；凭据不可用时为 `model_credential_unavailable`。收到进程停止信号会取消当前受控执行；可能发生但结果未知的副作用标记 interrupted，不自动重试。Claude Code 运行时与外部凭据保险库仍未接入。模型请求默认只允许公网 HTTPS；可信私有模型需部署端在 `configs/nexus.toml` 的 `[model_network].private_host_allowlist` 中显式配置，API 与 worker 使用相同文件。
 
 ## 模块文档
 

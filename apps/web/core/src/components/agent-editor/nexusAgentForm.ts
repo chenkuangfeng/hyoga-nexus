@@ -7,7 +7,28 @@
  */
 import { RUNTIME_BUDGET_KEYS } from './runtimeSettingFields'
 import { switchesOf, type GroupSwitches } from './nexusToolGroups'
-import type { AgentDraftInput, AgentResourceBinding, NativeDefaults, NexusAgent } from '@nexus-web/core/api/nexus-agents'
+import type { AgentDraftInput, AgentResourceBinding, AgentRuntimeType, NativeDefaults, NexusAgent } from '@nexus-web/core/api/nexus-agents'
+
+export const AGENT_RUNTIME_TYPES: readonly AgentRuntimeType[] = ['native', 'codex'] as const
+
+/** Stateless read-only platform tools supported over the Run-scoped MCP bridge for the Codex runtime. */
+export const CODEX_SUPPORTED_PLATFORM_TOOLS: ReadonlySet<string> = new Set([
+  'document_outline',
+  'find_chunks',
+  'list_documents',
+  'load_skill',
+  'query_knowledge_graph',
+  'read_conversation',
+  'read_document',
+  'read_memory',
+  'read_skill_file',
+  'search_conversations',
+  'search_knowledge',
+  'search_memory',
+  'search_skills',
+  'web_fetch',
+  'web_search',
+])
 
 /** `ExecutionBudget` defaults in `nexus_core.runtime.budgets`; shown when the agent sets no value. */
 export const DEFAULT_MAX_OUTPUT_TOKENS = 2048
@@ -28,6 +49,7 @@ export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
 export interface AgentEditorForm {
   name: string
   description: string
+  runtime_type: AgentRuntimeType
   system_prompt: string
   /** Model profile version id; empty until the user selects one. */
   model_id: string
@@ -156,6 +178,7 @@ export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, un
   return {
     name: agent.name,
     description: agent.description || '',
+    runtime_type: agent.runtime_type === 'codex' ? 'codex' : 'native',
     system_prompt: agent.instructions || '',
     model_id: agent.model_profile_id || '',
     summary_model_id: String((budgets.behavior as Record<string, unknown> | undefined)?.compaction_model_profile_id || ''),
@@ -200,6 +223,7 @@ export function formForNewAgent(defaults: NativeDefaults | null, modelId: string
   return {
     name: '',
     description: '',
+    runtime_type: 'native',
     system_prompt: '',
     model_id: modelId,
     summary_model_id: '',
@@ -313,9 +337,13 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   const kept = (base?.resource_bindings || []).filter(b => b.kind !== 'tool' && b.kind !== 'knowledge_base' && b.kind !== 'skill')
   // Binding a knowledge base needs search_knowledge (the server refuses to publish otherwise). The other knowledge
   // tools are chosen in the editor (only those the space has enabled are offered).
-  const toolNames = form.knowledge_bases.length
+  const rawToolNames = form.knowledge_bases.length
     ? [...new Set([...form.allowed_tools, REQUIRED_KNOWLEDGE_TOOL])]
     : [...new Set(form.allowed_tools)]
+  const skillBaseNeeded = form.skills.length ? [...SKILL_BASE_TOOLS] : []
+  const toolNames = form.runtime_type === 'codex'
+    ? [...new Set([...rawToolNames, ...skillBaseNeeded])].filter(name => CODEX_SUPPORTED_PLATFORM_TOOLS.has(name))
+    : rawToolNames
   // Tools are bound with this space as their source; the server points a builtin tool at the system space.
   const tools: AgentDraftInput['resource_bindings'] = toolNames.map(name => ({
     kind: 'tool', resource_id: name, resource_version_id: 'v1', source_tenant_id: tenantId, config: {},
@@ -329,7 +357,7 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   return {
     name: form.name.trim(),
     description: form.description.trim(),
-    runtime_type: 'native',
+    runtime_type: form.runtime_type,
     instructions: form.system_prompt,
     model_profile_id: form.model_id,
     budgets,

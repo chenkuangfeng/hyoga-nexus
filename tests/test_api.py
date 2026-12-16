@@ -10,10 +10,16 @@ def test_unimplemented_capabilities_are_not_advertised_as_ready():
     response = client.get("/api/v1/capabilities")
     assert response.status_code == 200
     data = response.json()
-    assert data["runtimes"][0]["status"] == "requires_configuration"
-    assert all(item["status"] == "planned" for item in data["runtimes"][1:])
+    by_name = {item["name"]: item["status"] for item in data["runtimes"]}
+    assert by_name["自研 Native"] == "requires_configuration"
+    assert by_name["Codex"] == "requires_configuration"
+    assert by_name["Claude Code"] == "planned"
+    assert by_name["DeepSeek Harness"] == "planned"
     assert all(item["status"] == "planned" for item in data["channels"][1:])
     capabilities = client.get('/api/v1/runtime-capabilities').json()
     assert capabilities['sandbox']['code_execution'] is False
     assert capabilities['sandbox']['shell'] is False
     assert capabilities['native']['streaming'] is True
+    assert capabilities['codex']['status'] == 'implemented'
+    assert capabilities['codex']['capability_matrix']['network_control'] == 'unverified'
+    assert capabilities['codex']['capability_matrix']['steer'] == 'unsupported'

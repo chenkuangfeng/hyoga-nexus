@@ -173,15 +173,14 @@ RunOrchestrator     生命周期、取消、预算、事件持久化、租约检
 
 借鉴：Hermes `codex_app_server.py`（JSON-RPC over stdio、initialize 握手、版本门槛）；官方 `openai-codex` SDK 与 App Server 文档（实施时重新核对）；octop-harness（经 ACP 委派外部编程智能体：`acp/` 客户端、服务与权限处理，`builtin/tools/acp_runner.py` 委派工具）。
 
-- **集成方式**：SDK 负责进程与基础调用；流式事件与审批经 app-server 协议获取。
-- **通道前提**：若 SDK 暴露底层 JSON-RPC 通道，事件、审批与 SDK 调用共用一个连接；若不暴露，则直连 app-server 协议，SDK 仅用于 CLI 版本锁定。该前提的确认结果记录在路线图中，方案变更须通过变更提案确认。
-- **版本**：SDK 与 CLI 版本一并锁定；启动时读取版本与 `initialize` 能力，不匹配则能力标记 `unsupported`。
-- **会话**：平台 `session_id` ↔ Codex `thread_id`，记录在 `runtime_session_bindings`。`thread/resume` 恢复，`thread/fork` 分支，`thread/compact/start` 仅在平台压缩不可用时使用。
-- **事件映射**：`item/agentMessage/delta` → `message.delta`；`item/started` / `item/completed`（命令、文件变更、动态工具）→ `tool.started` / `tool.completed`；审批请求 → `approval.requested`，平台决定后回复 `accept` / `acceptForSession` / `decline` / `cancel`；`acceptForSession` 必须先经 `action_grants` 批准；`thread/tokenUsage/updated` → `usage.updated`；`turn/completed` → 终态映射表。
-- **取消**：`turn/interrupt`，收到 `interrupted` 终态后才结束 Run。`turn/steer` 默认 `unsupported`。
-- **原生能力约束**：文件与 shell 通过 `Sandbox` 参数限制为 `workspace_write`，工作目录为平台分配的隔离工作区；多用户场景禁止 `full_access`。无法验证网络控制时能力标记 `unverified`，禁止绑定需要网络控制的技能。
-- **平台工具**：经平台 MCP endpoint 暴露，外部客户端以 endpoint 长期令牌鉴权、只读白名单工具面；平台复核权限，不信任模型传入的 tenant 或 user 标识。
-- **传输**：只使用 stdio。WebSocket 为实验性，启用前必须配置鉴权。`-32001` 过载错误使用指数退避与抖动，并计入预算。
+- **集成方式与通道结论**：经核对官方 Python 包与 `codex-cli` 的 `app-server` 协议 Schema，高层封装未完整暴露反向审批请求（`item/*/requestApproval`）、提权拦截（`item/permissions/requestApproval`）、细粒度 `item/*` 事件流与 `-32001` 过载退避所需的底层双向通道。适配器采用直连 `codex app-server --listen stdio://`（换行分隔双向 JSON-RPC 2.0）方案，以独立进程组与白名单净化环境变量管理子进程生命周期。
+- **版本**：锁定 CLI 最低版本门槛 `>= 0.125.0`；启动及能力接口读取 `--version` 与 `initialize` 握手能力，未启用或不满足门槛则能力标记 `unsupported`。
+- **会话**：平台 `session_id` ↔ Codex `thread_id`，记录在 `runtime_session_bindings`，`CODEX_HOME` 隔离于会话工作区之外的 `<workspace_root>/.codex_homes/<tenant_id>/<session_id>`。`thread/resume` 恢复续聊（失败回退携带授权历史种子的 `thread/start`），完整尾部会话分支在启动前合并父会话 rollout 后调用 `thread/fork`，消息回退清除旧绑定。
+- **事件映射与在线审批**：`item/agentMessage/delta` → `message.delta`；`item/reasoning/*Delta` → `reasoning.delta`；`item/started` / `item/completed`（命令、文件变更、MCP/动态工具）→ `tool.started` / `tool.completed`（或 `tool.failed`）并写入 Turn 级 `run_trajectory_records`；命令与文件变更审批结合 `tool_access` 与参数守卫（`CRITICAL` 硬拒绝、`HIGH` 必审）转为在线驻留 `approval.requested`（保持活跃 Worker 租约并暂停活跃时长计时），会话级放行（`remember="session"`）存入平台 `action_grants` 并由适配器逐次查库回复单次 `accept` / `decline`（不向 Codex 发送 `acceptForSession`，确保平台撤销授权立即生效）；`item/permissions/requestApproval` 一律回复空权限拒绝提权；`thread/tokenUsage/updated` → `usage.updated`；`turn/completed` → 终态映射表。
+- **取消**：`turn/interrupt`，用户取消收敛为 `cancelled`，进程异常退出或服务端中断收敛为 `interrupted`。`turn/steer` 保持 `unsupported`。
+- **原生能力约束**：文件与 shell 通过 `sandbox_mode="workspace-write"` 限制在当前会话 `workspace/` 与 `outputs/` 目录内；多用户场景禁止 `full-access`。`network_control` 在未强约束前标记 `unverified`，禁止绑定声明需要 `network_control` 的技能。
+- **平台工具**：经 `/mcp/{run_id}` 无状态只读端点暴露，Worker 按 Run 签发绑定当前主体、空间、知识库范围与已启用只读工具白名单的 `nxr_` 临时 Bearer 令牌，Run 进入终态后立即失效；平台每次复核权限，不信任模型传入的 tenant 或 user 标识。
+- **传输**：只使用 stdio。WebSocket 为实验性，不启用。`-32001` 过载错误使用指数退避与抖动，并计入 `model_attempts` 预算。
 
 ### 2.4 Claude Code 适配器
 
@@ -238,7 +237,7 @@ RunOrchestrator     生命周期、取消、预算、事件持久化、租约检
 - **客户端**：连接外部 MCP 服务，发现工具，按工具启用，不默认开放整个服务；凭据以引用保存。
 - **OAuth**（`auth_type='oauth'`，只用于 HTTP 传输）：授权码 + PKCE（S256），未预置客户端时按 RFC 7591 动态注册并按（租户、服务）复用；令牌按（租户、主体、服务）加密保存，使用前带 30 秒余量惰性刷新。资源服务器 401 恰好一次 refresh + 一次重试；刷新被拒删除令牌并返回 `mcp_oauth_required`，客户端注册被拒同时丢弃动态注册。动态令牌优先于服务级静态 `Authorization` header，`headers` / `env` 的 `credential_references` 路径保留。授权 `state` 为部署密钥加密的短时载荷；回调为公开接口，结果只经 URL 片段回前端。
 - **服务端**：无状态 endpoint 把白名单内的只读工具暴露给外部 MCP 客户端（Codex / Claude Desktop / Cursor），不绑定 Run。`tools/list` 返回白名单内的只读定义；`tools/call` 在 API 进程内直接调用平台服务的无状态入口（知识检索 / web / skills / memory / conversations），每次复核工具仍在白名单、endpoint 仍启用、KB 仍在范围，不走 `AuthorizedToolGateway` 与 worker。
-- **endpoint 长期令牌**：创建 / 轮换时签发，SHA-256 哈希存储，明文只在签发响应出现一次；撤销即失效。挂载于 `/mcp/{endpoint_id}`，Bearer 鉴权提前于全局会话 Auth，把令牌映射为作用域化主体（机器身份 + 工具白名单 + KB 范围）；解析失败统一返回协议级 `unauthorized`，不泄漏资源存在性。
+- **endpoint 长期令牌与 Run 临时令牌**：管理员发布的长期令牌在创建 / 轮换时签发，SHA-256 哈希存储，明文只在签发响应出现一次，挂载于 `/mcp/{endpoint_id}`；外部运行时（如 Codex）执行期间按需签发 `nxr_` 前缀的 Run 作用域临时令牌（SHA-256 哈希存于运行状态，挂载于 `/mcp/{run_id}`，Run 结束即失效）。两类令牌共用提前于全局会话 Auth 的 Bearer 鉴权中间件，映射为统一 `EndpointScope`（主体身份 + 只读工具白名单 + KB 范围）；解析失败统一返回协议级 `unauthorized`，不泄漏资源存在性。
 - **客户端接入约束**（提案 `2026-11-06-tool-call-hardening` 决定 3，随第 7.2 步实现）：
   - 注册名用 `sha256(server_id \0 tool_name)` 加可读前缀，同名先注册者保留（WeKnora `mcp_exposure.go`）。
   - 风险取「工作区显式设置 > 曾观察到的最高声明 > 当前声明」，服务端自行降级需工作区确认（WeKnora `approval/mcp_risk.go`）。

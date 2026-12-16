@@ -9112,6 +9112,7 @@ export default {
     origin: { capture: "Extracted", background: "Consolidation", foreground: "Proposed in chat" },
   },
   nexusAgent: {
+    runtime: { label: "Execution runtime", native: "Native", codex: "Codex", nativeDesc: "Uses the built-in Nexus engine with full tool groups, todos, delegation and context compaction.", codexDesc: "Runs Codex app-server in an isolated workspace with native shell/patch tools and Run-scoped MCP access to bound knowledge and read-only tools." },
     toolAccess: { label: "Tool access level", read_only: "Read only", standard: "Standard", strict: "Strict", read_onlyDesc: "Only read-only tools are offered; write and destructive tools are unavailable.", standardDesc: "Write tools run directly; destructive tools need approval.", strictDesc: "Write and destructive tools both need approval." },
     risk: { read: "Read", probe: "Probe", write: "Write", destructive: "Destructive", low: "Low risk", medium: "Medium risk", high: "High risk" },
     basicInfoDesc: "Configure the agent name and description",

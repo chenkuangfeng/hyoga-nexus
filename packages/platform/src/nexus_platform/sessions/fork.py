@@ -64,6 +64,8 @@ def fork(db, principal, tenant_id, session_id, model_profile_id):
                 role=message.role, content=message.content, created_at=now,
                 runtime_metadata=message.runtime_metadata | {'source_session_id': str(source.id),
                     'source_message_id': str(message.id), 'source_run_id': origin_id}))
+        from .codex_bindings import prepare_codex_fork_binding
+        prepare_codex_fork_binding(db, source=source, branch=branch, is_full_tail_fork=True)
         audit(db, tenant_id, user.id, 'session.model_forked', 'session', str(branch_id),
               {'source_session_id': str(source.id), 'model_profile_id': str(target.id)})
         return {'id': str(branch_id), 'agent_id': str(agent_id), 'title': branch.title}

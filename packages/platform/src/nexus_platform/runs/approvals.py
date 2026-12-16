@@ -9,10 +9,11 @@ version, tool). Later calls asked for by policy are let through by `grant_for_ca
 every call, so revoking takes effect at once. Destructive tools and guard-triggered approvals are never
 remembered.
 """
+from datetime import timezone
 import hashlib
 import json
 from sqlalchemy import select
-from nexus_core.platform import new_id, utc_now
+from nexus_core.platform import RunStatus, new_id, utc_now
 from nexus_core.runtime import ToolResult, ToolDisposition
 from uuid import UUID
 from nexus_platform.persistence.models import (ActionApprovalRecord, ActionGrantRecord, NativeRunStateRecord,
@@ -20,7 +21,7 @@ from nexus_platform.persistence.models import (ActionApprovalRecord, ActionGrant
 from nexus_platform.models.provider_settings import context
 from nexus_platform.models.service import clean_public_options
 from nexus_platform.errors import NotFound, Conflict
-from nexus_platform.runs.service import append_event
+from nexus_platform.runs.service import append_event, transition_run
 from nexus_platform.authz.audit import audit
 
 
@@ -66,6 +67,81 @@ def request(db, run, call, *, reason: str = 'policy', risk: str | None = None, r
 def rememberable(row: ActionApprovalRecord) -> bool:
     """Whether "allow for this session" may be offered for this prompt."""
     return row.reason == 'policy' and row.risk != 'destructive'
+
+
+def _is_in_flight_leased(run: RunRecord) -> bool:
+    """True when an active worker still holds the execution lease (e.g. Codex stdio approval bridge)."""
+    if not run.lease_owner or not run.lease_until:
+        return False
+    lease_until = run.lease_until.replace(tzinfo=run.lease_until.tzinfo or timezone.utc)
+    return lease_until > utc_now()
+
+
+def begin_inline(db, run: RunRecord, call, *, reason: str = 'policy', risk: str | None = None, rules=()) -> str:
+    """Create a pending approval prompt and move an in-flight Run to ``waiting_approval`` while keeping its lease."""
+    arguments = json.loads(call.arguments)
+    clean_public_options(arguments, 'approval')
+    row = ActionApprovalRecord(
+        id=new_id(),
+        run_id=run.id,
+        tool_call_id=call.id,
+        tool_name=call.name,
+        arguments=call.arguments,
+        binding_hash=binding_hash(run),
+        status='pending',
+        created_at=utc_now(),
+        reason=reason,
+        risk=risk,
+    )
+    db.add(row)
+    transition_run(run, RunStatus.WAITING_APPROVAL)
+    payload: dict[str, object] = {
+        'approval_id': str(row.id),
+        'tool_name': call.name,
+        'reason': reason,
+        'rememberable': rememberable(row),
+    }
+    if rules:
+        payload['guard_rules'] = [dict(rule) for rule in rules][:5]
+    append_event(db, run.id, 'approval.requested', payload)
+    return str(row.id)
+
+
+def poll_or_consume_inline(db, run: RunRecord, approval_id: UUID) -> str | None:
+    """Check or consume an in-flight approval decision.
+
+    Returns ``None`` while still pending, or ``'approved' | 'rejected' | 'cancelled'`` once settled
+    (restoring ``run.status`` to ``'running'`` so the active worker can finish or continue cleanly).
+    """
+    row = db.scalar(
+        select(ActionApprovalRecord)
+        .where(ActionApprovalRecord.id == approval_id, ActionApprovalRecord.run_id == run.id)
+        .with_for_update()
+    )
+    if row is None:
+        raise NotFound('Approval unavailable')
+    if run.cancel_requested_at is not None:
+        if row.status in ('pending', 'approved', 'rejected'):
+            row.status, row.consumed_at = 'consumed', utc_now()
+        if run.status == 'waiting_approval':
+            transition_run(run, RunStatus.RUNNING)
+        return 'cancelled'
+    if row.status == 'pending':
+        return None
+    if row.binding_hash != binding_hash(run):
+        raise Conflict('Approval configuration changed')
+    if row.status == 'approved':
+        row.status, row.consumed_at = 'consumed', utc_now()
+        if run.status == 'waiting_approval':
+            transition_run(run, RunStatus.RUNNING)
+        audit(db, run.tenant_id, run.principal_id, 'approval.consumed', 'approval', str(row.id))
+        return 'approved'
+    if row.status == 'rejected':
+        row.status, row.consumed_at = 'consumed', utc_now()
+        if run.status == 'waiting_approval':
+            transition_run(run, RunStatus.RUNNING)
+        return 'rejected'
+    raise Conflict('Approval already consumed; do not replay')
 
 
 def _agent_id(run) -> UUID | None:
@@ -168,10 +244,15 @@ def resolve(db, principal, tenant_id, run_id, approval_id, approve, arguments=No
             clean_public_options(arguments, 'approval')
             row.modified_arguments = json.dumps(arguments, ensure_ascii=False)
         row.status, row.resolved_at = 'approved' if approve else 'rejected', utc_now()
-        # Returning to queued is explicit; existing completed invocations remain immutable.
-        run.status = 'queued'
-        task = db.scalar(select(OutboxRecord).where(OutboxRecord.run_id == run.id, OutboxRecord.message_type == 'run.execute').with_for_update())
-        task.completed_at, task.lease_owner, task.lease_until, task.available_at = None, None, None, utc_now()
+        if _is_in_flight_leased(run):
+            # External runtime (Codex app-server) holds its subprocess and worker lease in-flight;
+            # transition back to running and wake the worker via the after-commit approval.resolved signal.
+            transition_run(run, RunStatus.RUNNING)
+        else:
+            # Returning to queued is explicit; existing completed invocations remain immutable.
+            run.status = 'queued'
+            task = db.scalar(select(OutboxRecord).where(OutboxRecord.run_id == run.id, OutboxRecord.message_type == 'run.execute').with_for_update())
+            task.completed_at, task.lease_owner, task.lease_until, task.available_at = None, None, None, utc_now()
         append_event(db, run.id, 'approval.resolved', {'approval_id': str(row.id), 'approved': approve})
         audit(db, tenant_id, user.id, 'approval.resolved', 'approval', str(row.id), {'approved': approve})
         return {'status': row.status}

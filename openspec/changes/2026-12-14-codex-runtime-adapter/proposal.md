@@ -1,0 +1,25 @@
+# Codex 运行时适配器
+
+路线图第 4 步要求接入 OpenAI Codex 作为平台的首个外部编程智能体运行时（`runtime_type = "codex"`），使其与 Native 引擎共用统一的 `AgentRuntime` 契约、授权体系、会话存储、实时事件总线、审批与产物收集。
+
+经核对官方 `openai-codex` Python SDK 与 `codex-cli 0.167.2` 的 `app-server` JSON-RPC 2.0 协议 Schema：官方高层 SDK 底层同样派生 `codex app-server --listen stdio://` 子进程，但未向宿主完整暴露服务端反向审批请求（`item/*/requestApproval`）、提权拦截（`item/permissions/requestApproval`）、细粒度 `item/*` 事件投影及 `-32001` 过载退避所需的底层接缝。按架构文档第 2.3 节的通道前提规则，本变更采用直连 `codex app-server`（stdio 换行分隔双向 JSON-RPC 2.0）方案，配合 CLI 版本门槛探测（`>= 0.125.0`）与进程树隔离回收。
+
+本次实施打通从三态运行时能力声明、异步 `app-server` 协议客户端、会话绑定（`thread/start` / `thread/resume` / `thread/fork`）、流式事件与消息/轨迹双写投影、在线驻留审批桥（复用 `ActionApprovalRecord` 与 `ActionGrantRecord` 且保证撤权即时生效）、`turn/interrupt` 协作取消、Run 作用域临时 MCP 只读工具桥，到 Worker 运行时路由与前端智能体编辑器的完整本地闭环，并提供假 `app-server` 协议夹具与 Native/Codex 共用运行时契约测试集。真实 Codex 账号在线验收留在路线图第 7.2 节门禁处执行。
+
+## 范围
+
+- **通道门禁与能力探测（4.1）**：记录通道核对结论；实现 `codex` CLI 版本门槛（`>= 0.125.0`）与 `initialize` 握手探测；提供三态能力矩阵（`supported | unsupported | unverified`），`network_control` 与 `steer` 按架构约束标记为 `unverified` / `unsupported`。
+- **部署配置与环境隔离**：在 `configs/nexus.toml` 新增可选 `[codex]` 配置段（`enabled`、`codex_bin`、`auth_mode`、`codex_home`、`mcp_base_url`、`network_access`、`startup_timeout_seconds`）；子进程采用最小白名单环境变量启动，剥离平台数据库与加密主密钥，退出时递归回收进程组。
+- **会话映射与分支（4.2）**：基于现有 `runtime_session_bindings` 维护平台 `session_id` 与 Codex `thread_id` 映射及会话外独立 `CODEX_HOME`；支持首次或跨 Runtime 历史种子 `thread/start`、多轮 `thread/resume`（失败可安全回退新线程）及完整会话分支 `thread/fork`。
+- **事件、消息与轨迹投影（4.3）**：将 `item/agentMessage/delta`、`item/reasoning/*Delta`、`item/started`、`item/completed`、`thread/tokenUsage/updated`、`turn/completed` 映射为平台标准 `RunEvent`、`MessageRecord`、`ToolInvocationRecord` 与 Turn 级 `RunTrajectoryRecord`，兼容现有对话流、轨迹检查器与产物登记。
+- **在线驻留审批桥（4.4）**：拦截命令执行与文件变更审批，结合智能体 `tool_access` 与参数守卫（`CRITICAL` 硬拒绝、`HIGH` 必审）；支持在线挂起唤醒与会话级 `ActionGrant` 自动放行，始终对 Codex 回复单次 `accept` / `decline` 以确保平台撤权下一次调用立即生效；拒绝沙箱提权请求。
+- **取消与中断（4.5）**：响应平台取消令牌与心跳取消信号，发送 `turn/interrupt` 并对齐用户取消（`cancelled`）与异常/系统中断（`interrupted`）终态。
+- **Run 作用域平台 MCP 工具桥（4.6）**：在不新增数据库表的前提下，复用 `/mcp/{id}` 无状态只读工具面，签发绑定当前 Run 主体、租户、知识库范围与启用只读工具白名单的临时 Bearer 令牌，Run 结束即失效。
+- **平台校验、Worker 路由与智能体界面**：放开 `agents` 服务对 `codex` 运行时的配置校验（拦截不兼容的仅 Native 内部工具或需 `unverified` 能力的技能）；Worker 按 `runtime_type` 路由执行；智能体编辑器支持选择 `Native` / `Codex` 运行时并保持表单读写一致。
+
+## 非目标
+
+- 不在本变更内实现第 5 步的 Claude Code 适配器。
+- 不启用实验性的 `codex app-server` WebSocket 远程传输或 `turn/steer` 运行中追加指令。
+- 不向多用户开放 `full-access` 沙箱模式；不通过无状态 MCP 端点暴露仅限 Native 进程内循环的有状态写工具（如 `todo`、`delegate_task`、`schedule_manage`、`save_skill`）。
+- 在用户提供真实 Codex 账号/模型完成在线验证前，不宣称线上门禁已通过，亦不提前归档本提案。

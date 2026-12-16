@@ -286,3 +286,17 @@ search_url = ""
 timeout_seconds = 15
 fetch_max_bytes = 2000000
 fetch_max_chars = 20000
+
+[codex]
+# 外部 Codex app-server 运行时适配器（路线图第 4 步）。默认关闭；启用前确认 Worker 所在主机已安装 codex CLI（>= 0.125.0）。
+enabled = false
+codex_bin = "codex"
+# 认证来源："model_profile"（默认，按 Run 动态注入智能体绑定的平台模型凭据）、"codex_home"（使用指定目录的 codex login 凭据）或 "auto"。
+auth_mode = "model_profile"
+# 可选：显式共享的 CODEX_HOME 目录；留空时平台在工作区外为每个会话维护独立隔离的受控 CODEX_HOME。
+# codex_home = ""
+# 可选：供 codex 子进程回连平台只读 MCP 工具面（/mcp/{run_id}）的内部 API 基地址，例如 "http://127.0.0.1:8000"。
+# mcp_base_url = "http://127.0.0.1:8000"
+# workspace-write 沙箱内是否放行原生命令网络访问（多租户默认关闭；网络控制能力未验证前保持 unverified）。
+network_access = false
+startup_timeout_seconds = 15

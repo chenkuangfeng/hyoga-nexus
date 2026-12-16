@@ -71,7 +71,7 @@ class RunSubmissionService:
             if work.admissions.blocked(session_id):
                 raise Conflict("Session is blocked by an unresolved run")
             from .runtime_policy import resolve
-            policy = work.catalog.runtime_policy(tenant_id) if agent.runtime_type == 'native' else None
+            policy = work.catalog.runtime_policy(tenant_id) if agent.runtime_type in ('native', 'codex') else None
             effective_budgets = dict(resolve(agent.budgets, policy) if policy is not None else agent.budgets)
             if automation_context and isinstance(automation_context.get("max_duration_minutes"), int):
                 cap_seconds = max(60, automation_context["max_duration_minutes"] * 60)

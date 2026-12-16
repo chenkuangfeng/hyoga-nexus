@@ -1,0 +1,992 @@
+"""Fake ``codex app-server`` subprocess fixture and end-to-end tests for roadmap step 4."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import stat
+import sys
+import textwrap
+from datetime import timedelta
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, event, select
+from sqlalchemy.orm import sessionmaker
+
+from nexus_api.dependencies.platform import get_database_session, get_principal
+from nexus_api.main import app
+from nexus_core.platform import Principal, new_id, utc_now
+from nexus_platform.agents.service import create_agent
+from nexus_platform.authz.resources import register_resource
+from nexus_platform.configuration import CodexSettings
+from nexus_platform.errors import InvalidConfiguration
+from nexus_platform.mcp.http import endpoint_app
+from nexus_platform.models.credentials import create_credential_reference
+from nexus_platform.models.ports import CredentialLease
+from nexus_platform.models.service import create_model_profile
+from nexus_platform.persistence.models import (
+    ArtifactRecord,
+    AuditRecord,
+    Base,
+    MessageRecord,
+    OutboxRecord,
+    RunRecord,
+    RunTrajectoryRecord,
+    RuntimeSessionBindingRecord,
+    SkillRecord,
+    SkillVersionRecord,
+    ToolInvocationRecord,
+)
+from nexus_platform.identity.service import resolve_user
+from nexus_platform.runs import approvals
+from nexus_platform.runs.bus import install_channels
+from nexus_platform.runs.bus.config import RunEventSettings
+from nexus_platform.runs.service import claim_next, create_run, list_events, request_cancel
+from nexus_platform.sessions.actions import fork_at_message, rewind_to_message
+from nexus_platform.sessions.service import create_session
+from nexus_platform.tenants.service import create_tenant
+from nexus_runtimes.adapters.codex import (
+    build_clean_env,
+    probe_codex_cli_sync,
+    probe_codex_runtime,
+    redact_diagnostic_text,
+)
+from nexus_worker.native import execute_native
+
+
+@pytest.fixture
+def database(tmp_path: Path):
+    """File-backed WAL SQLite sessionmaker safe for concurrent event-loop + worker thread sessions."""
+    db_path = tmp_path / "codex_platform.db"
+    engine = create_engine(
+        f"sqlite:///{db_path}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+
+    @event.listens_for(engine, "connect")
+    def _configure_sqlite(dbapi_connection, _connection_record) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.close()
+
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+    yield factory
+    engine.dispose()
+
+
+FAKE_CODEX_SCRIPT = textwrap.dedent(
+    '''\
+    #!/usr/bin/env python3
+    """Deterministic fake `codex` CLI speaking `--version` and `app-server --listen stdio://`."""
+    import json
+    import os
+    import pathlib
+    import sys
+    import time
+
+    SCENARIO_FILE = os.environ.get("FAKE_CODEX_SCENARIO_FILE", "")
+    STATE_FILE = os.environ.get("FAKE_CODEX_STATE_FILE", "")
+
+    def load_state():
+        if STATE_FILE and os.path.exists(STATE_FILE):
+            return json.loads(pathlib.Path(STATE_FILE).read_text("utf-8"))
+        return {"calls": [], "overload_remaining": 0, "next_thread_num": 1}
+
+    def save_state(state):
+        if STATE_FILE:
+            pathlib.Path(STATE_FILE).write_text(json.dumps(state), "utf-8")
+
+    def load_scenario():
+        if SCENARIO_FILE and os.path.exists(SCENARIO_FILE):
+            return json.loads(pathlib.Path(SCENARIO_FILE).read_text("utf-8"))
+        return {}
+
+    scenario = load_scenario()
+    version_str = scenario.get("version", "codex-cli 0.167.2")
+
+    if "--version" in sys.argv or "-V" in sys.argv:
+        print(version_str, flush=True)
+        sys.exit(0)
+
+    if "app-server" not in sys.argv:
+        sys.exit(2)
+
+    def send(obj):
+        sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\\n")
+        sys.stdout.flush()
+
+    def read_msg():
+        line = sys.stdin.readline()
+        if not line:
+            return None
+        parsed = json.loads(line)
+        if isinstance(parsed, dict) and parsed.get("method"):
+            st = load_state()
+            st["calls"].append({"method": parsed["method"], "params": parsed.get("params") or {}})
+            save_state(st)
+        return parsed
+
+    codex_home = pathlib.Path(os.environ.get("CODEX_HOME", "."))
+    sessions_dir = codex_home / "sessions"
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+
+    # Record observed environment keys + CLI args for isolation assertions
+    state = load_state()
+    state["last_env_keys"] = sorted(os.environ.keys())
+    state["last_argv"] = sys.argv[1:]
+    state["last_mcp_token"] = os.environ.get("NEXUS_MCP_BEARER_TOKEN", "")
+    save_state(state)
+
+    if scenario.get("stderr_secret"):
+        sys.stderr.write(f"auth header Bearer {scenario['stderr_secret']} sk-secretkey1234567890\\n")
+        sys.stderr.flush()
+
+    active_thread = None
+
+    while True:
+        msg = read_msg()
+        if msg is None:
+            break
+        method = msg.get("method")
+        rid = msg.get("id")
+        params = msg.get("params") or {}
+
+        state = load_state()
+
+        if method == "initialize":
+            if scenario.get("fail_initialize"):
+                send({"id": rid, "error": {"code": -32603, "message": "init failed"}})
+                continue
+            send({
+                "id": rid,
+                "result": {
+                    "codexHome": str(codex_home),
+                    "platformFamily": "unix",
+                    "platformOs": "linux",
+                    "userAgent": version_str,
+                },
+            })
+            continue
+
+        if method == "initialized":
+            continue
+
+        if state.get("overload_remaining", 0) > 0 and method in ("thread/start", "turn/start"):
+            state["overload_remaining"] -= 1
+            save_state(state)
+            send({"id": rid, "error": {"code": -32001, "message": "server overloaded"}})
+            continue
+
+        if method == "thread/start":
+            if scenario.get("auth_error"):
+                send({"id": rid, "error": {"code": -32000, "message": "401 Unauthorized: invalid_api_key"}})
+                continue
+            tid = f"thr_{state['next_thread_num']}"
+            state["next_thread_num"] += 1
+            save_state(state)
+            (sessions_dir / f"{tid}.json").write_text(json.dumps({"id": tid, "turns": []}), "utf-8")
+            active_thread = tid
+            send({"id": rid, "result": {"thread": {"id": tid}}})
+            continue
+
+        if method == "thread/resume":
+            wanted = params.get("threadId", "")
+            rollout = sessions_dir / f"{wanted}.json"
+            if scenario.get("fail_resume") or not rollout.exists():
+                send({"id": rid, "error": {"code": -32602, "message": f"thread {wanted} not found"}})
+                continue
+            active_thread = wanted
+            send({"id": rid, "result": {"thread": {"id": wanted}}})
+            continue
+
+        if method == "thread/fork":
+            parent_tid = params.get("threadId", "")
+            rollout = sessions_dir / f"{parent_tid}.json"
+            if not rollout.exists():
+                send({"id": rid, "error": {"code": -32602, "message": f"parent {parent_tid} missing"}})
+                continue
+            new_tid = f"thr_fork_{state['next_thread_num']}"
+            state["next_thread_num"] += 1
+            save_state(state)
+            (sessions_dir / f"{new_tid}.json").write_text(rollout.read_text("utf-8"), "utf-8")
+            active_thread = new_tid
+            send({"id": rid, "result": {"thread": {"id": new_tid}}})
+            continue
+
+        if method == "turn/interrupt":
+            send({"id": rid, "result": {}})
+            send({
+                "method": "turn/completed",
+                "params": {"threadId": params.get("threadId", active_thread), "turn": {"id": params.get("turnId", "turn_1"), "status": "interrupted"}},
+            })
+            continue
+
+        if method == "turn/start":
+            tid = params.get("threadId") or active_thread or "thr_1"
+            turn_id = "turn_1"
+            send({"id": rid, "result": {"turn": {"id": turn_id}}})
+            send({"method": "turn/started", "params": {"threadId": tid, "turn": {"id": turn_id}}})
+
+            mode = scenario.get("mode", "basic")
+
+            if mode == "crash_mid_turn":
+                send({"method": "item/agentMessage/delta", "params": {"threadId": tid, "turnId": turn_id, "delta": "partial..."}})
+                sys.exit(1)
+
+            if mode == "wait_for_interrupt":
+                # Stay alive reading stdin until turn/interrupt arrives
+                while True:
+                    sub = read_msg()
+                    if sub is None:
+                        sys.exit(0)
+                    if sub.get("method") == "turn/interrupt":
+                        send({"id": sub["id"], "result": {}})
+                        send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "interrupted"}}})
+                        break
+                continue
+
+            if mode == "slow_timeout":
+                time.sleep(2.5)
+                continue
+
+            if mode == "permissions_escalation":
+                send({
+                    "id": 901,
+                    "method": "item/permissions/requestApproval",
+                    "params": {"threadId": tid, "turnId": turn_id, "itemId": "perm_1", "permissions": {"network": {"enabled": True}}},
+                })
+                perm_reply = read_msg()
+                state = load_state()
+                state["last_permissions_reply"] = perm_reply
+                save_state(state)
+
+            if mode in ("approval_command", "approval_patch"):
+                cmd_text = scenario.get("command", "pytest -q")
+                item_id = "item_cmd_1"
+                if mode == "approval_patch":
+                    send({
+                        "method": "item/started",
+                        "params": {
+                            "threadId": tid,
+                            "turnId": turn_id,
+                            "item": {
+                                "id": item_id,
+                                "type": "fileChange",
+                                "changes": [{"kind": {"type": "update"}, "path": "app.py"}],
+                            },
+                        },
+                    })
+                    send({
+                        "id": 700,
+                        "method": "item/fileChange/requestApproval",
+                        "params": {"threadId": tid, "turnId": turn_id, "itemId": item_id, "startedAtMs": 1000, "reason": "Apply patch"},
+                    })
+                else:
+                    send({
+                        "method": "item/started",
+                        "params": {
+                            "threadId": tid,
+                            "turnId": turn_id,
+                            "item": {"id": item_id, "type": "commandExecution", "command": cmd_text, "cwd": os.getcwd()},
+                        },
+                    })
+                    send({
+                        "id": 701,
+                        "method": "item/commandExecution/requestApproval",
+                        "params": {
+                            "threadId": tid,
+                            "turnId": turn_id,
+                            "itemId": item_id,
+                            "startedAtMs": 1000,
+                            "command": cmd_text,
+                            "cwd": os.getcwd(),
+                        },
+                    })
+                reply = read_msg()
+                if reply is None:
+                    break
+                if reply.get("method") == "turn/interrupt":
+                    send({"id": reply["id"], "result": {}})
+                    send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "interrupted"}}})
+                    continue
+                decision = (reply.get("result") or {}).get("decision", "decline")
+                state = load_state()
+                state.setdefault("approval_decisions", []).append(decision)
+                save_state(state)
+                if decision in ("accept", "acceptForSession"):
+                    item_done = (
+                        {"id": item_id, "type": "fileChange", "status": "completed", "changes": [{"kind": {"type": "update"}, "path": "app.py"}]}
+                        if mode == "approval_patch"
+                        else {"id": item_id, "type": "commandExecution", "command": cmd_text, "cwd": os.getcwd(), "exitCode": 0, "aggregatedOutput": "1 passed\\n"}
+                    )
+                    reply_text = "Approved action completed."
+                else:
+                    item_done = (
+                        {"id": item_id, "type": "fileChange", "status": "declined", "changes": [{"kind": {"type": "update"}, "path": "app.py"}]}
+                        if mode == "approval_patch"
+                        else {"id": item_id, "type": "commandExecution", "command": cmd_text, "cwd": os.getcwd(), "status": "declined"}
+                    )
+                    reply_text = "Action was declined; stopping safely."
+                send({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": item_done}})
+                send({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": {"id": "msg_1", "type": "agentMessage", "text": reply_text}}})
+                send({
+                    "method": "thread/tokenUsage/updated",
+                    "params": {
+                        "threadId": tid,
+                        "turnId": turn_id,
+                        "tokenUsage": {"last": {"inputTokens": 120, "cachedInputTokens": 40, "outputTokens": 30, "reasoningOutputTokens": 10, "totalTokens": 150}},
+                    },
+                })
+                send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "completed"}}})
+                continue
+
+            # Default rich turn: reasoning + tool + mcp tool + artifact + answer + usage
+            send({"method": "item/reasoning/summaryTextDelta", "params": {"threadId": tid, "turnId": turn_id, "delta": "Checking workspace..."}})
+            send({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": {"id": "rsn_1", "type": "reasoning", "summary": ["Checking workspace..."]}}})
+
+            if scenario.get("emit_tools", True):
+                send({
+                    "method": "item/started",
+                    "params": {"threadId": tid, "turnId": turn_id, "item": {"id": "cmd_1", "type": "commandExecution", "command": "ls -la", "cwd": os.getcwd()}},
+                })
+                send({"method": "item/commandExecution/outputDelta", "params": {"threadId": tid, "turnId": turn_id, "itemId": "cmd_1", "delta": "total 0\\n"}})
+                send({
+                    "method": "item/completed",
+                    "params": {
+                        "threadId": tid,
+                        "turnId": turn_id,
+                        "item": {"id": "cmd_1", "type": "commandExecution", "command": "ls -la", "cwd": os.getcwd(), "exitCode": 0, "aggregatedOutput": "total 0\\n"},
+                    },
+                })
+                send({
+                    "method": "item/started",
+                    "params": {
+                        "threadId": tid,
+                        "turnId": turn_id,
+                        "item": {"id": "mcp_1", "type": "mcpToolCall", "server": "nexus_platform", "tool": "search_knowledge", "arguments": {"query": "architecture"}},
+                    },
+                })
+                send({
+                    "method": "item/completed",
+                    "params": {
+                        "threadId": tid,
+                        "turnId": turn_id,
+                        "item": {"id": "mcp_1", "type": "mcpToolCall", "server": "nexus_platform", "tool": "search_knowledge", "arguments": {"query": "architecture"}, "result": "Found [ID:1]"},
+                    },
+                })
+
+            if scenario.get("write_output_file"):
+                out_dir = pathlib.Path(os.getcwd()).parent / "outputs"
+                out_dir.mkdir(parents=True, exist_ok=True)
+                (out_dir / scenario["write_output_file"]).write_text("generated by codex", "utf-8")
+
+            answer = scenario.get("answer", "Codex task finished.")
+            for chunk in (answer[:6], answer[6:]):
+                if chunk:
+                    send({"method": "item/agentMessage/delta", "params": {"threadId": tid, "turnId": turn_id, "delta": chunk}})
+            send({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": {"id": "msg_final", "type": "agentMessage", "text": answer}}})
+            send({
+                "method": "thread/tokenUsage/updated",
+                "params": {
+                    "threadId": tid,
+                    "turnId": turn_id,
+                    "tokenUsage": {"last": {"inputTokens": 200, "cachedInputTokens": 50, "outputTokens": 40, "reasoningOutputTokens": 12, "totalTokens": 240}},
+                },
+            })
+            send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "completed"}}})
+    '''
+)
+
+
+class StaticCredentialResolver:
+    def __init__(self, secret: str = "sk-test-codex-secret-999999") -> None:
+        self.secret = secret
+
+    def resolve(self, reference, *, principal_id, run_id):
+        return CredentialLease(self.secret, utc_now() + timedelta(minutes=5))
+
+
+@pytest.fixture
+def fake_codex_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    ws_dir = tmp_path / "workspaces"
+    ws_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr("nexus_worker.sandbox_runtime.workspace_root", lambda: ws_dir)
+    monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: ws_dir)
+
+    script_path = tmp_path / "fake_codex.py"
+    script_path.write_text(FAKE_CODEX_SCRIPT, encoding="utf-8")
+    script_path.chmod(script_path.stat().st_mode | stat.S_IEXEC)
+
+    # Wrap with current python interpreter so virtualenv works cleanly
+    wrapper_path = tmp_path / "fake-codex"
+    scenario_file = tmp_path / "scenario.json"
+    state_file = tmp_path / "state.json"
+    scenario_file.write_text("{}", encoding="utf-8")
+    state_file.write_text(json.dumps({"calls": [], "overload_remaining": 0, "next_thread_num": 1}), encoding="utf-8")
+    wrapper_path.write_text(
+        f"#!/bin/sh\n"
+        f"export FAKE_CODEX_SCENARIO_FILE={json.dumps(str(scenario_file))}\n"
+        f"export FAKE_CODEX_STATE_FILE={json.dumps(str(state_file))}\n"
+        f"exec {json.dumps(sys.executable)} {json.dumps(str(script_path))} \"$@\"\n",
+        encoding="utf-8",
+    )
+    wrapper_path.chmod(wrapper_path.stat().st_mode | stat.S_IEXEC)
+
+    def set_scenario(**kwargs) -> None:
+        scenario_file.write_text(json.dumps(kwargs), encoding="utf-8")
+
+    def read_state() -> dict:
+        return json.loads(state_file.read_text("utf-8"))
+
+    def set_overload(count: int) -> None:
+        cur = read_state()
+        cur["overload_remaining"] = count
+        state_file.write_text(json.dumps(cur), encoding="utf-8")
+
+    return wrapper_path, set_scenario, read_state, set_overload
+
+
+def _create_codex_stack(
+    factory,
+    *,
+    tools: tuple[str, ...] = (),
+    budgets: dict | None = None,
+    principal_id: str = "codex-owner",
+):
+    principal = Principal(principal_id, "test")
+    with factory() as db:
+        tenant = create_tenant(db, principal, "CodexSpace")
+        with db.begin():
+            for name in tools:
+                register_resource(db, tenant_id=tenant.id, kind="tool", resource_id=name, version_id="v1")
+        cred = create_credential_reference(
+            db, principal, tenant.id, backend="environment", handle="env://OPENAI_API_KEY"
+        )
+        model = create_model_profile(
+            db,
+            principal,
+            tenant.id,
+            name="gpt-codex",
+            provider="openai",
+            model_name="gpt-5-codex",
+            credential_reference_id=cred.id,
+            options={"protocol": "openai_responses", "base_url": "https://api.example.invalid/v1"},
+        )
+        agent = create_agent(
+            db,
+            principal,
+            tenant.id,
+            name="Codex Engineer",
+            description="External Codex runtime agent",
+            runtime_type="codex",
+            instructions="Write clean code inside the workspace.",
+            model_profile_id=model.id,
+            budgets=budgets or {"max_tokens": 100000},
+            bindings=[
+                {
+                    "kind": "tool",
+                    "resource_id": name,
+                    "resource_version_id": "v1",
+                    "source_tenant_id": str(tenant.id),
+                    "config": {},
+                }
+                for name in tools
+            ],
+        )
+        session = create_session(db, principal, tenant.id, agent_id=agent.id)
+    return principal, tenant, model, agent, session
+
+
+def _claim_and_run_async(factory, settings: CodexSettings, *, resolver=None):
+    while True:
+        with factory() as db:
+            task_id = claim_next(db, "codex-worker")
+            assert task_id is not None
+            msg_type = db.get(OutboxRecord, task_id).message_type
+        if msg_type == "run.execute":
+            break
+        with factory() as db, db.begin():
+            db.get(OutboxRecord, task_id).completed_at = utc_now()
+    return execute_native(
+        factory,
+        task_id,
+        "codex-worker",
+        resolver=resolver or StaticCredentialResolver(),
+        codex_settings_override=settings,
+    )
+
+
+def test_probe_version_gate_and_clean_env_scrubbing(fake_codex_env, monkeypatch):
+    codex_bin, set_scenario, read_state, _ = fake_codex_env
+
+    # Supported version + initialize handshake
+    probe_ok = asyncio.run(probe_codex_runtime(str(codex_bin)))
+    assert probe_ok.available is True
+    assert probe_ok.version == (0, 167, 2)
+    assert probe_ok.version_supported is True
+    assert probe_ok.handshake_verified is True
+    matrix = probe_ok.capabilities(mcp_bridge_configured=True)
+    assert matrix.supports("text_stream") is True
+    assert matrix.supports("approvals") is True
+    assert matrix.status_of("network_control") == "unverified"
+    assert matrix.supports("network_control") is False
+    assert matrix.status_of("steer") == "unsupported"
+
+    # Below 0.125.0 minimum -> unsupported
+    set_scenario(version="codex-cli 0.124.9")
+    probe_old = probe_codex_cli_sync(str(codex_bin))
+    assert probe_old.available is True
+    assert probe_old.version_supported is False
+    assert probe_old.reason == "version_below_minimum"
+    assert probe_old.capabilities().supports("text_stream") is False
+
+    # Missing binary -> binary_not_found
+    probe_missing = probe_codex_cli_sync("/nonexistent/codex-binary-xyz")
+    assert probe_missing.available is False
+    assert probe_missing.reason == "binary_not_found"
+
+    # Secret scrubbing in environment & stderr redaction
+    clean = build_clean_env(
+        codex_home="/tmp/ch",
+        extra_env={"NEXUS_CODEX_API_KEY": "sk-123"},
+        base_env={
+            "PATH": "/usr/bin",
+            "DATABASE_URL": "postgresql://secret:pw@db/prod",
+            "NEXUS_MASTER_KEY": "top-secret",
+        },
+    )
+    assert "DATABASE_URL" not in clean
+    assert "NEXUS_MASTER_KEY" not in clean
+    assert clean["CODEX_HOME"] == "/tmp/ch"
+    redacted = redact_diagnostic_text(
+        "Failed: Bearer nxr_abcdef1234567890 key=sk-secretvalue123456 custom_val",
+        extra_secrets=("custom_val",),
+    )
+    assert "nxr_abcdef" not in redacted
+    assert "sk-secretvalue" not in redacted
+    assert "custom_val" not in redacted
+
+
+def test_agent_validation_blocks_unsupported_tools_and_unverified_skill_capabilities(database):  # noqa: F811
+    principal = Principal("validator-owner", "test")
+    with database() as db:
+        tenant = create_tenant(db, principal, "ValidationSpace")
+        with db.begin():
+            for name in ("todo", "load_skill", "read_skill_file", "search_knowledge"):
+                register_resource(db, tenant_id=tenant.id, kind="tool", resource_id=name, version_id="v1")
+            skill_id, ver_id = new_id(), new_id()
+            creator_id = resolve_user(db, principal).id
+            now = utc_now()
+            db.add(
+                SkillRecord(
+                    id=skill_id,
+                    tenant_id=tenant.id,
+                    name="net-skill",
+                    source="admin",
+                    current_version_id=ver_id,
+                    created_by=creator_id,
+                    created_at=now,
+                )
+            )
+            db.add(
+                SkillVersionRecord(
+                    id=ver_id,
+                    skill_id=skill_id,
+                    tenant_id=tenant.id,
+                    version=1,
+                    description="Needs network control",
+                    skill_md="---\nname: net-skill\n---\nBody",
+                    body="Body",
+                    tools=[],
+                    execution="sandbox",
+                    extra={"required_capabilities": ["network_control"]},
+                    content_hash="abc123",
+                    created_by=creator_id,
+                    created_at=now,
+                )
+            )
+            register_resource(
+                db, tenant_id=tenant.id, kind="skill", resource_id="net-skill", version_id=str(ver_id)
+            )
+        model = create_model_profile(
+            db, principal, tenant.id, name="m", provider="openai", model_name="gpt-5", options={}
+        )
+        tenant_id, model_id = tenant.id, model.id
+
+    # Native-only stateful tool `todo` is rejected for Codex
+    with database() as db, pytest.raises(InvalidConfiguration, match="codex_unsupported_tool:todo"):
+        create_agent(
+            db,
+            principal,
+            tenant_id,
+            name="BadToolCodex",
+            description="",
+            runtime_type="codex",
+            instructions="prompt",
+            model_profile_id=model_id,
+            budgets={},
+            bindings=[
+                {"kind": "tool", "resource_id": "todo", "resource_version_id": "v1", "source_tenant_id": str(tenant_id), "config": {}}
+            ],
+        )
+
+    # Skill requiring unverified `network_control` is rejected for Codex
+    with database() as db, pytest.raises(InvalidConfiguration, match="runtime_capability_unavailable:network_control"):
+        create_agent(
+            db,
+            principal,
+            tenant_id,
+            name="BadSkillCodex",
+            description="",
+            runtime_type="codex",
+            instructions="prompt",
+            model_profile_id=model_id,
+            budgets={},
+            bindings=[
+                {"kind": "tool", "resource_id": "load_skill", "resource_version_id": "v1", "source_tenant_id": str(tenant_id), "config": {}},
+                {"kind": "tool", "resource_id": "read_skill_file", "resource_version_id": "v1", "source_tenant_id": str(tenant_id), "config": {}},
+                {"kind": "skill", "resource_id": "net-skill", "resource_version_id": str(ver_id), "source_tenant_id": str(tenant_id), "config": {}},
+            ],
+        )
+
+
+def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
+    database, fake_codex_env, monkeypatch  # noqa: F811
+):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://should-not-leak:secret@localhost/prod")
+    codex_bin, set_scenario, read_state, set_overload = fake_codex_env
+    set_scenario(answer="Architecture verified [ID:1].", write_output_file="report.md")
+    set_overload(2)  # Verify -32001 exponential backoff recovery
+
+    principal, tenant, _, _, session = _create_codex_stack(database, tools=("search_knowledge",))
+    settings = CodexSettings(
+        enabled=True,
+        codex_bin=str(codex_bin),
+        auth_mode="model_profile",
+        mcp_base_url="http://127.0.0.1:8000",
+    )
+
+    with database() as db:
+        run1, _ = create_run(db, principal, tenant.id, session.id, message="Inspect repo", idempotency_key="c-run-1")
+        run1_id = run1.id
+
+    asyncio.run(_claim_and_run_async(database, settings))
+
+    state_after_1 = read_state()
+    assert "DATABASE_URL" not in state_after_1["last_env_keys"]
+    assert any(c["method"] == "thread/start" for c in state_after_1["calls"])
+
+    with database() as db:
+        r1 = db.get(RunRecord, run1_id)
+        assert r1.status == "completed"
+        binding = db.scalar(
+            select(RuntimeSessionBindingRecord).where(RuntimeSessionBindingRecord.session_id == session.id)
+        )
+        assert binding is not None and binding.external_session_id == "thr_1"
+
+        invocations = list(
+            db.scalars(select(ToolInvocationRecord).where(ToolInvocationRecord.run_id == run1_id))
+        )
+        assert {inv.input_summary["tool_name"] for inv in invocations} == {"exec_command", "search_knowledge"}
+        assert all(inv.status == "completed" for inv in invocations)
+
+        msgs = list(
+            db.scalars(
+                select(MessageRecord).where(MessageRecord.session_id == session.id).order_by(MessageRecord.sequence)
+            )
+        )
+        assert msgs[-1].role == "assistant"
+        assert msgs[-1].content == "Architecture verified [ID:1]."
+        last_msg_id = msgs[-1].id
+
+        traj = db.scalar(select(RunTrajectoryRecord).where(RunTrajectoryRecord.run_id == run1_id))
+        assert traj is not None and traj.status == "completed"
+        # inputTokens=200 (includes 50 cached) + outputTokens=40 -> total 240, uncached 150
+        assert traj.usage["total_tokens"] == 240
+        assert traj.usage["cached_tokens"] == 50
+        assert traj.usage["uncached_input_tokens"] == 150
+
+        artifact = db.scalar(select(ArtifactRecord).where(ArtifactRecord.run_id == run1_id))
+        assert artifact is not None and artifact.name == "report.md"
+
+    with database() as db:
+        events = [e.event_type for e in list_events(db, principal, tenant.id, run1_id, 0)]
+        assert "reasoning.completed" in events
+        assert "tool.started" in events and "tool.completed" in events
+        assert "usage.updated" in events and "run.completed" in events
+
+    # Turn 2 on the same session -> issues thread/resume for thr_1
+    set_scenario(answer="Second turn reply.", emit_tools=False)
+    with database() as db:
+        run2, _ = create_run(db, principal, tenant.id, session.id, message="Follow up", idempotency_key="c-run-2")
+        run2_id = run2.id
+        msgs_now = list(
+            db.scalars(
+                select(MessageRecord).where(MessageRecord.session_id == session.id).order_by(MessageRecord.sequence)
+            )
+        )
+    asyncio.run(_claim_and_run_async(database, settings))
+    calls_2 = read_state()["calls"]
+    assert any(c["method"] == "thread/resume" and c["params"].get("threadId") == "thr_1" for c in calls_2)
+    with database() as db:
+        assert db.get(RunRecord, run2_id).status == "completed"
+        tail_msg = db.scalars(
+            select(MessageRecord).where(MessageRecord.session_id == session.id).order_by(MessageRecord.sequence.desc())
+        ).first()
+
+    # Full-tail session fork -> issues thread/fork from thr_1
+    with database() as db:
+        fork_info = fork_at_message(db, principal, tenant.id, session.id, tail_msg.id)
+        branch_session_id = UUID(fork_info["id"])
+        run_fork, _ = create_run(
+            db, principal, tenant.id, branch_session_id, message="Branched turn", idempotency_key="c-run-fork"
+        )
+        run_fork_id = run_fork.id
+    asyncio.run(_claim_and_run_async(database, settings))
+    calls_fork = read_state()["calls"]
+    assert any(c["method"] == "thread/fork" and c["params"].get("threadId") == "thr_1" for c in calls_fork)
+    with database() as db:
+        assert db.get(RunRecord, run_fork_id).status == "completed"
+        fork_binding = db.scalar(
+            select(RuntimeSessionBindingRecord).where(RuntimeSessionBindingRecord.session_id == branch_session_id)
+        )
+        assert fork_binding is not None and fork_binding.external_session_id.startswith("thr_fork_")
+
+    # Rewind text-only turn on branch -> clears binding so next run starts fresh thread with seed
+    with database() as db:
+        branch_last = db.scalars(
+            select(MessageRecord).where(MessageRecord.session_id == branch_session_id).order_by(MessageRecord.sequence.desc())
+        ).first()
+        branch_user = db.scalars(
+            select(MessageRecord)
+            .where(MessageRecord.session_id == branch_session_id, MessageRecord.role == "user")
+            .order_by(MessageRecord.sequence.desc())
+        ).first()
+        branch_user_id = branch_user.id
+    with database() as db:
+        rewind_to_message(db, principal, tenant.id, branch_session_id, branch_user_id)
+    with database() as db:
+        assert (
+            db.scalar(
+                select(RuntimeSessionBindingRecord).where(RuntimeSessionBindingRecord.session_id == branch_session_id)
+            )
+            is None
+        )
+        _ = last_msg_id, msgs_now, branch_last
+
+
+def test_codex_inflight_approval_session_grant_immediate_revocation_and_guard(
+    database, fake_codex_env  # noqa: F811
+):
+    install_channels(database, RunEventSettings(backend="memory"))
+    codex_bin, set_scenario, read_state, _ = fake_codex_env
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    settings = CodexSettings(enabled=True, codex_bin=str(codex_bin), auth_mode="model_profile")
+
+    # 1. Policy approval -> approve with remember='session' -> worker wakes in-flight & sends single 'accept'
+    set_scenario(mode="approval_command", command="pytest tests/")
+    with database() as db:
+        run1, _ = create_run(db, principal, tenant.id, session.id, message="Run tests", idempotency_key="ap-1")
+        run1_id = run1.id
+
+    async def _approve_in_flight():
+        worker_task = asyncio.create_task(_claim_and_run_async(database, settings))
+        # Wait for Run to enter waiting_approval while holding its lease
+        pending = []
+        for _ in range(80):
+            with database() as db:
+                row = db.get(RunRecord, run1_id)
+                status, owner = row.status, row.lease_owner
+            if status == "waiting_approval":
+                assert owner == "codex-worker"
+                with database() as db:
+                    pending = approvals.list_pending(db, principal, tenant.id, run1_id)
+                break
+            await asyncio.sleep(0.05)
+        assert len(pending) == 1
+        assert pending[0]["tool_name"] == "exec_command"
+        assert pending[0]["rememberable"] is True
+
+        with database() as db:
+            res = approvals.resolve(
+                db, principal, tenant.id, run1_id, UUID(pending[0]["id"]), True, remember="session"
+            )
+            assert res["status"] == "approved"
+        with database() as db:
+            # Outbox delivery must NOT be re-queued while leased in-flight
+            task = db.scalar(select(OutboxRecord).where(OutboxRecord.run_id == run1_id))
+            assert task.lease_owner == "codex-worker"
+
+        await asyncio.wait_for(worker_task, timeout=10.0)
+
+    asyncio.run(_approve_in_flight())
+    with database() as db:
+        assert db.get(RunRecord, run1_id).status == "completed"
+    # Adapter MUST send "accept" (never "acceptForSession") so Nexus retains revocation control
+    assert read_state()["approval_decisions"][-1] == "accept"
+
+    # 2. Second Run in the same session -> auto-approved by session grant without pausing!
+    with database() as db:
+        run2, _ = create_run(db, principal, tenant.id, session.id, message="Run tests again", idempotency_key="ap-2")
+        run2_id = run2.id
+    asyncio.run(asyncio.wait_for(_claim_and_run_async(database, settings), timeout=10.0))
+    with database() as db:
+        assert db.get(RunRecord, run2_id).status == "completed"
+        assert db.scalar(select(AuditRecord).where(AuditRecord.action == "approval.grant_used")) is not None
+    with database() as db:
+        grants = approvals.list_grants(db, principal, tenant.id, session.id)
+        assert len(grants) == 1
+    with database() as db:
+        approvals.revoke_grant(db, principal, tenant.id, session.id, UUID(grants[0]["id"]))
+
+    # 3. Third Run after revoking grant -> prompts again; rejecting yields declined tool & clean finish
+    with database() as db:
+        run3, _ = create_run(db, principal, tenant.id, session.id, message="Run tests third", idempotency_key="ap-3")
+        run3_id = run3.id
+
+    async def _reject_after_revoke():
+        worker_task = asyncio.create_task(_claim_and_run_async(database, settings))
+        pending = []
+        for _ in range(80):
+            with database() as db:
+                waiting = db.get(RunRecord, run3_id).status == "waiting_approval"
+            if waiting:
+                with database() as db:
+                    pending = approvals.list_pending(db, principal, tenant.id, run3_id)
+                break
+            await asyncio.sleep(0.05)
+        assert len(pending) == 1
+        with database() as db:
+            approvals.resolve(db, principal, tenant.id, run3_id, UUID(pending[0]["id"]), False)
+        await asyncio.wait_for(worker_task, timeout=10.0)
+
+    asyncio.run(_reject_after_revoke())
+    assert read_state()["approval_decisions"][-1] == "decline"
+    with database() as db:
+        assert db.get(RunRecord, run3_id).status == "completed"
+        inv3 = db.scalar(select(ToolInvocationRecord).where(ToolInvocationRecord.run_id == run3_id))
+        assert inv3.status == "failed" and inv3.error_code == "tool_approval_rejected"
+
+    # 4. Permissions escalation request is always denied with empty permissions
+    set_scenario(mode="permissions_escalation")
+    with database() as db:
+        run4, _ = create_run(db, principal, tenant.id, session.id, message="Escalate", idempotency_key="ap-4")
+        run4_id = run4.id
+    asyncio.run(_claim_and_run_async(database, settings))
+    assert read_state()["last_permissions_reply"]["result"] == {"permissions": {}}
+    with database() as db:
+        assert db.get(RunRecord, run4_id).status == "completed"
+
+
+def test_codex_cancellation_and_unexpected_crash_outcomes(database, fake_codex_env):  # noqa: F811
+    install_channels(database, RunEventSettings(backend="memory"))
+    codex_bin, set_scenario, read_state, _ = fake_codex_env
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    settings = CodexSettings(enabled=True, codex_bin=str(codex_bin), auth_mode="model_profile")
+
+    # 1. Active cancellation sends turn/interrupt and settles as `cancelled`
+    set_scenario(mode="wait_for_interrupt")
+    with database() as db:
+        run_cancel, _ = create_run(db, principal, tenant.id, session.id, message="Long work", idempotency_key="can-1")
+        run_cancel_id = run_cancel.id
+
+    async def _cancel_active():
+        worker_task = asyncio.create_task(_claim_and_run_async(database, settings))
+        for _ in range(80):
+            with database() as db:
+                if db.get(RunRecord, run_cancel_id).status == "running":
+                    break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.1)
+        with database() as db:
+            request_cancel(db, principal, tenant.id, run_cancel_id)
+        await asyncio.wait_for(worker_task, timeout=10.0)
+
+    asyncio.run(_cancel_active())
+    assert any(c["method"] == "turn/interrupt" for c in read_state()["calls"])
+    with database() as db:
+        assert db.get(RunRecord, run_cancel_id).status == "cancelled"
+
+    # 2. Unexpected subprocess exit mid-turn -> `interrupted` with `codex_process_exited`, NEVER completed
+    set_scenario(mode="crash_mid_turn")
+    with database() as db:
+        run_crash, _ = create_run(db, principal, tenant.id, session.id, message="Crash me", idempotency_key="crash-1")
+        run_crash_id = run_crash.id
+    asyncio.run(_claim_and_run_async(database, settings))
+    with database() as db:
+        crashed = db.get(RunRecord, run_crash_id)
+        assert crashed.status == "interrupted"
+        assert crashed.error_details.get("reason") == "codex_process_exited"
+
+
+def test_run_scoped_mcp_token_authorizes_during_run_and_expires_on_finish(database):  # noqa: F811
+    from nexus_platform.mcp.run_tokens import issue_run_mcp_token, resolve_run_mcp_token, revoke_run_mcp_token
+    from nexus_platform.persistence.models import NativeRunStateRecord
+
+    principal, tenant, _, _, session = _create_codex_stack(database, tools=("search_knowledge",))
+    other_principal, other_tenant, _, _, other_session = _create_codex_stack(
+        database, tools=("search_knowledge",), principal_id="bob-other"
+    )
+
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="MCP check", idempotency_key="mcp-tok-1")
+        other_run, _ = create_run(
+            db, other_principal, other_tenant.id, other_session.id, message="Other", idempotency_key="mcp-tok-2"
+        )
+        run_id, other_run_id = run.id, other_run.id
+
+    with database() as db, db.begin():
+        r = db.get(RunRecord, run_id)
+        r.status = "running"
+        token = issue_run_mcp_token(db, run_id, allowlist=["search_knowledge", "todo"], kb_ids=[])
+
+    assert token.startswith("nxr_")
+
+    # Valid while running for matching run_id; strips non-read-only `todo`
+    with database() as db:
+        scope = resolve_run_mcp_token(db, run_id, token)
+        assert scope is not None
+        assert scope.tenant_id == tenant.id
+        assert scope.owner_id == r.principal_id
+        assert scope.allowlist == frozenset({"search_knowledge"})
+        # Cannot use against another Run path
+        assert resolve_run_mcp_token(db, other_run_id, token) is None
+
+    # HTTP middleware level check: 401 with bad token or wrong run_id, 401 once Run completes/revokes
+    mcp_http = endpoint_app(lambda: database)
+    with TestClient(mcp_http, base_url="http://127.0.0.1:8000") as http_client:
+        bad = http_client.post(f"/{run_id}", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        assert bad.status_code == 401
+        wrong_path = http_client.post(
+            f"/{other_run_id}",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        )
+        assert wrong_path.status_code == 401
+        ok_resp = http_client.post(
+            f"/{run_id}",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        )
+        assert ok_resp.status_code == 200
+        assert "search_knowledge" in ok_resp.text
+        assert "todo" not in ok_resp.text
+
+        # Revoke / complete Run -> token immediately returns 401
+        with database() as db, db.begin():
+            revoke_run_mcp_token(db, run_id)
+            db.get(RunRecord, run_id).status = "completed"
+
+        after = http_client.post(
+            f"/{run_id}",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        )
+        assert after.status_code == 401
+    _ = app, get_database_session, get_principal

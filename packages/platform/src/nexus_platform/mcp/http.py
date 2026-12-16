@@ -67,24 +67,31 @@ class _EndpointAuthMiddleware:
             await response(scope, receive, send)
             return
         token = _bearer_token(scope)
-        endpoint = None
+        endpoint_scope: stateless.EndpointScope | None = None
         if token:
-            try:
+            if token.startswith("nxr_"):
+                from .run_tokens import resolve_run_mcp_token
                 with factory() as db:
-                    endpoint = service.resolve_endpoint_token(db, token)
-            except Forbidden:
+                    endpoint_scope = resolve_run_mcp_token(db, endpoint_id, token)
+            else:
                 endpoint = None
-        if endpoint is None or endpoint.id != endpoint_id:
+                try:
+                    with factory() as db:
+                        endpoint = service.resolve_endpoint_token(db, token)
+                except Forbidden:
+                    endpoint = None
+                if endpoint is not None and endpoint.id == endpoint_id:
+                    endpoint_scope = stateless.EndpointScope(
+                        tenant_id=endpoint.tenant_id,
+                        owner_id=endpoint.created_by,
+                        kb_ids=tuple(UUID(value) for value in (endpoint.kb_ids or [])),
+                        allowlist=frozenset(endpoint.tool_allowlist or []),
+                    )
+        if endpoint_scope is None:
             response = JSONResponse(_UNAUTHORIZED_BODY, status_code=401,
                                     headers={"WWW-Authenticate": "Bearer"})
             await response(scope, receive, send)
             return
-        endpoint_scope = stateless.EndpointScope(
-            tenant_id=endpoint.tenant_id,
-            owner_id=endpoint.created_by,
-            kb_ids=tuple(UUID(value) for value in (endpoint.kb_ids or [])),
-            allowlist=frozenset(endpoint.tool_allowlist or []),
-        )
         stateless.set_current(stateless.EndpointContext(endpoint_scope, factory))
         try:
             await self.get_app()(scope, receive, send)

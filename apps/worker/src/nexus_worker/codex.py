@@ -1,0 +1,407 @@
+"""Worker composition root for the external Codex ``app-server`` runtime (roadmap step 4)."""
+from __future__ import annotations
+
+import contextlib
+import json
+from dataclasses import fields
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+from nexus_core.native import NativePolicy
+from nexus_core.platform import utc_now
+from nexus_core.runtime import (
+    CancellationTokenPort,
+    ExecutionBudget,
+    RunContext,
+    RunRequest,
+    RuntimeFault,
+    RuntimeOutcome,
+    ToolCall,
+)
+from nexus_platform.configuration import CodexSettings, DatabaseConfigurationError, codex_settings
+from nexus_platform.errors import PlatformError
+from nexus_platform.mcp.common import READ_ONLY_TOOL_NAMES
+from nexus_platform.mcp.run_tokens import issue_run_mcp_token, revoke_run_mcp_token
+from nexus_platform.models.provider_settings import StoredCredentialResolver
+from nexus_platform.persistence.models import RunRecord
+from nexus_platform.runs.dbexec import run_db
+from nexus_platform.sessions.codex_bindings import (
+    clear_codex_binding,
+    copy_session_codex_home,
+    get_codex_binding,
+    session_codex_home,
+    upsert_codex_binding,
+)
+from nexus_runtimes.adapters.codex import (
+    NEXUS_PLATFORM_MCP_SERVER,
+    CodexRuntimeAdapter,
+    CodexSessionBindingState,
+    probe_codex_cli_sync,
+)
+from nexus_sandbox import leases
+from nexus_sandbox.files import HostFileStore
+from nexus_tools.guard import scan as scan_guard_rules
+
+from nexus_runtimes.adapters.codex.approvals import is_token_cancelled
+from .artifacts import register_outputs
+from .sandbox_runtime import workspace_root
+
+
+class _WorkspaceOutputHolder:
+    """Minimal ``output_files()`` adapter around ``HostFileStore`` for ``register_outputs``."""
+
+    def __init__(self, store: HostFileStore, workspace_dir: Path, outputs_dir: Path) -> None:
+        self._store = store
+        self.workspace_dir = workspace_dir
+        self.outputs_dir = outputs_dir
+
+    def output_files(self):
+        return self._store.output_files()
+
+    def cleanup_empty(self) -> None:
+        for folder in (self.outputs_dir, self.workspace_dir, self.workspace_dir.parent):
+            with contextlib.suppress(OSError):
+                if folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
+                    folder.rmdir()
+
+
+def _prepare_session_workspace(context) -> _WorkspaceOutputHolder:
+    root = workspace_root().resolve()
+    dirs = context.workspace_dirs
+    t_dir = dirs[0] if dirs and dirs[0] else str(context.tenant_id)
+    a_dir = dirs[1] if dirs and dirs[1] else (str(context.agent_id) if context.agent_id else "default")
+    u_dir = dirs[2] if dirs and dirs[2] else str(context.principal_id)
+    s_dir = dirs[3] if dirs and dirs[3] else str(context.session_id)
+    base = root / "tenants" / t_dir / "agents" / a_dir / "users" / u_dir / "sessions" / s_dir
+    workspace_dir = base / "workspace"
+    outputs_dir = base / "outputs"
+    workspace_dir.mkdir(parents=True, exist_ok=True)
+    outputs_dir.mkdir(parents=True, exist_ok=True)
+    file_store = HostFileStore(
+        workspace_dir,
+        outputs_dir,
+        quota_bytes=512 * 1024 * 1024,
+        mutation_lock=(root, leases.session_name(str(context.tenant_id), str(context.session_id))),
+    )
+    return _WorkspaceOutputHolder(file_store, workspace_dir, outputs_dir)
+
+
+class _DbCodexSessionBinding:
+    """Database-backed ``CodexSessionBindingPort`` with rollout copying for ``thread/fork``."""
+
+    def __init__(self, factory, *, ws_root: Path, tenant_id: UUID, session_id: UUID) -> None:
+        self._factory = factory
+        self._ws_root = ws_root
+        self._tenant_id = tenant_id
+        self._session_id = session_id
+
+    async def load(self) -> CodexSessionBindingState:
+        def _read() -> tuple[str | None, str | None, str | None]:
+            with self._factory() as db:
+                row = get_codex_binding(db, self._session_id)
+                if row is None:
+                    return None, None, None
+                caps = row.recovery_capabilities if isinstance(row.recovery_capabilities, dict) else {}
+                pending_fork = caps.get("pending_fork_from_thread_id")
+                source_sid = caps.get("source_session_id")
+                return (
+                    row.external_session_id or None,
+                    str(pending_fork) if pending_fork else None,
+                    str(source_sid) if source_sid else None,
+                )
+
+        ext_id, pending_fork, source_sid = await run_db(_read)
+        if pending_fork and source_sid:
+            with contextlib.suppress(ValueError, OSError):
+                await run_db(
+                    copy_session_codex_home,
+                    self._ws_root,
+                    tenant_id=self._tenant_id,
+                    source_session_id=UUID(source_sid),
+                    target_session_id=self._session_id,
+                )
+        return CodexSessionBindingState(
+            external_thread_id=ext_id,
+            pending_fork_from_thread_id=pending_fork,
+        )
+
+    async def save(self, thread_id: str, *, forked_from: str | None = None) -> None:
+        def _write() -> None:
+            with self._factory() as db, db.begin():
+                upsert_codex_binding(db, self._session_id, thread_id, forked_from=forked_from)
+
+        await run_db(_write)
+
+    async def clear(self) -> None:
+        def _delete() -> None:
+            with self._factory() as db, db.begin():
+                clear_codex_binding(db, self._session_id)
+
+        await run_db(_delete)
+
+
+class _StoreCodexApprovalBridge:
+    """In-flight approval and command-guard bridge backed by ``DurableRuntimeStore``."""
+
+    def __init__(self, store, *, tool_access: str) -> None:
+        self._store = store
+        self._tool_access = tool_access
+
+    @property
+    def tool_access(self) -> str:
+        return self._tool_access
+
+    def scan_command(self, command: str) -> tuple[str | None, list[dict[str, Any]]]:
+        if not command.strip():
+            return None, []
+        findings = scan_guard_rules("bash", {"command": command})
+        if not findings:
+            return None, []
+        rules = [
+            {
+                "rule_id": f.rule_id,
+                "severity": f.severity,
+                "param": f.param,
+                "description": f.description,
+                "remediation": f.remediation,
+            }
+            for f in findings
+        ]
+        return findings[0].severity, rules
+
+    async def record_guard_finding(
+        self, call: ToolCall, rules: list[dict[str, Any]], *, blocked: bool
+    ) -> None:
+        await self._store.emit(
+            "tool.guard_finding",
+            {
+                "tool_name": call.name,
+                "tool_call_id": call.id,
+                "blocked": blocked,
+                "findings": rules[:5],
+            },
+        )
+
+    async def check_grant(self, call: ToolCall) -> bool:
+        return bool(await self._store.grant(call))
+
+    async def await_decision(
+        self,
+        call: ToolCall,
+        *,
+        reason: str,
+        risk: str,
+        rules: list[dict[str, Any]],
+        token: CancellationTokenPort,
+    ) -> str:
+        approval_id = await self._store.begin_inline_approval(
+            call, reason=reason, risk=risk, rules=rules
+        )
+        while True:
+            if is_token_cancelled(token):
+                with contextlib.suppress(Exception):
+                    await self._store.poll_inline_approval(approval_id)
+                return "cancelled"
+            settled = await self._store.poll_inline_approval(approval_id)
+            if settled is not None:
+                return settled
+            await self._store.wait_for_signal_async(0.5)
+
+
+def _parse_execution_budget(budgets_dict: dict[str, Any]) -> ExecutionBudget:
+    names = {field.name for field in fields(ExecutionBudget)}
+    options = {key: value for key, value in budgets_dict.items() if key in names}
+    if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in options.values()):
+        raise RuntimeFault("runtime_budget_invalid")
+    if any(
+        not isinstance(options.get(key, 1), int)
+        for key in ("max_rounds", "max_tokens", "max_output_tokens", "max_errors", "max_context_tokens")
+    ):
+        raise RuntimeFault("runtime_budget_invalid")
+    try:
+        return ExecutionBudget(**options)
+    except ValueError:
+        raise RuntimeFault("runtime_budget_invalid") from None
+
+
+def _toml_quote(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _bound_kb_ids(factory, run_id: UUID) -> list[str]:
+    with factory() as db:
+        run = db.get(RunRecord, run_id)
+        if run is None or not isinstance(run.config_snapshot, dict):
+            return []
+        resources = run.config_snapshot.get("resources")
+        if not isinstance(resources, list):
+            return []
+        return [
+            str(item["resource_id"])
+            for item in resources
+            if isinstance(item, dict)
+            and item.get("kind") == "knowledge_base"
+            and item.get("resource_id")
+        ]
+
+
+async def execute_codex_context(
+    factory,
+    context,
+    store,
+    token: CancellationTokenPort,
+    *,
+    resolver=None,
+    codex_client_factory=None,
+    codex_settings_override: CodexSettings | None = None,
+) -> RuntimeOutcome:
+    """Assemble and run ``CodexRuntimeAdapter`` for an already-prepared ``ExecutionContext``."""
+    from .native import DeploymentCredentialResolver
+
+    try:
+        settings = codex_settings_override or codex_settings()
+    except DatabaseConfigurationError:
+        raise RuntimeFault("runtime_not_configured") from None
+
+    if not settings.enabled:
+        raise RuntimeFault("runtime_unavailable")
+
+    if codex_client_factory is None:
+        probe = await run_db(probe_codex_cli_sync, settings.codex_bin)
+        if not probe.available or not probe.version_supported:
+            raise RuntimeFault("runtime_unavailable")
+
+    try:
+        policy = NativePolicy(**context.budgets.get("behavior", {}))
+    except (ValueError, TypeError):
+        raise RuntimeFault("runtime_budget_invalid") from None
+
+    budget = _parse_execution_budget(context.budgets)
+    automation_meta = context.automation if isinstance(context.automation, dict) else None
+    effective_tool_access = (
+        "read_only"
+        if automation_meta and automation_meta.get("permission_level") == "read_only"
+        else policy.tool_access
+    )
+
+    ws_root = workspace_root().resolve()
+    workspace_holder = await run_db(_prepare_session_workspace, context)
+    if settings.codex_home is not None:
+        effective_codex_home = settings.codex_home.resolve()
+    else:
+        effective_codex_home = session_codex_home(ws_root, context.tenant_id, context.session_id)
+    effective_codex_home.mkdir(parents=True, exist_ok=True)
+
+    extra_args: list[str] = [
+        "-c", 'sandbox_mode="workspace-write"',
+        "-c", 'approval_policy="on-request"',
+        "-c", f"sandbox_workspace_write.network_access={'true' if settings.network_access else 'false'}",
+        "-c", f"sandbox_workspace_write.writable_roots=[{_toml_quote(str(workspace_holder.outputs_dir))}]",
+    ]
+    extra_env: dict[str, str] = {}
+    secrets_to_redact: list[str] = []
+    model_provider_id: str | None = None
+
+    use_profile_cred = settings.auth_mode == "model_profile" or (
+        settings.auth_mode == "auto" and context.credential is not None
+    )
+    if use_profile_cred:
+        if not context.credential:
+            raise RuntimeFault("model_credential_unavailable")
+        cred_resolver = resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver())
+        try:
+            lease = cred_resolver.resolve(
+                context.credential, principal_id=context.principal_id, run_id=context.run_id
+            )
+        except PlatformError:
+            raise RuntimeFault("model_credential_unavailable") from None
+        if lease.expires_at <= utc_now():
+            raise RuntimeFault("model_credential_unavailable")
+        api_key = lease.reveal_for_call()
+        extra_env["NEXUS_CODEX_API_KEY"] = api_key
+        extra_env["OPENAI_API_KEY"] = api_key
+        secrets_to_redact.append(api_key)
+        base_url = str(context.options.get("base_url") or "").strip()
+        if base_url:
+            model_provider_id = "nexus_provider"
+            wire_api = "chat" if context.options.get("protocol") == "openai_chat_completions" else "responses"
+            extra_args.extend([
+                "-c", 'model_providers.nexus_provider.name="Hyoga Nexus Provider"',
+                "-c", f"model_providers.nexus_provider.base_url={_toml_quote(base_url)}",
+                "-c", 'model_providers.nexus_provider.env_key="NEXUS_CODEX_API_KEY"',
+                "-c", f"model_providers.nexus_provider.wire_api={_toml_quote(wire_api)}",
+            ])
+
+    bound_readonly_tools = sorted(
+        name for name, _, _ in context.bindings if name in READ_ONLY_TOOL_NAMES
+    )
+    mcp_token_issued = False
+    try:
+        if bound_readonly_tools:
+            if not settings.mcp_base_url:
+                raise RuntimeFault("codex_mcp_url_not_configured")
+            kb_ids = await run_db(_bound_kb_ids, factory, context.run_id)
+
+            def _issue() -> str:
+                with factory() as db, db.begin():
+                    return issue_run_mcp_token(
+                        db, context.run_id, allowlist=bound_readonly_tools, kb_ids=kb_ids
+                    )
+
+            mcp_token = await run_db(_issue)
+            mcp_token_issued = True
+            secrets_to_redact.append(mcp_token)
+            mcp_url = f"{settings.mcp_base_url}/mcp/{context.run_id}"
+            extra_env["NEXUS_MCP_BEARER_TOKEN"] = mcp_token
+            extra_args.extend([
+                "-c", f"mcp_servers.{NEXUS_PLATFORM_MCP_SERVER}.url={_toml_quote(mcp_url)}",
+                "-c", f'mcp_servers.{NEXUS_PLATFORM_MCP_SERVER}.bearer_token_env_var="NEXUS_MCP_BEARER_TOKEN"',
+            ])
+
+        generation_cfg = context.budgets.get("generation")
+        effort = (
+            generation_cfg.get("reasoning_effort")
+            if isinstance(generation_cfg, dict)
+            else context.options.get("reasoning_effort")
+        )
+        if effort == "off":
+            effort = "none"
+
+        adapter_kwargs: dict[str, Any] = {
+            "store": store,
+            "session_binding": _DbCodexSessionBinding(
+                factory, ws_root=ws_root, tenant_id=context.tenant_id, session_id=context.session_id
+            ),
+            "approval_bridge": _StoreCodexApprovalBridge(store, tool_access=effective_tool_access),
+            "workspace_cwd": str(workspace_holder.workspace_dir),
+            "codex_bin": settings.codex_bin,
+            "codex_home": str(effective_codex_home),
+            "model": context.model_name,
+            "model_provider": model_provider_id,
+            "reasoning_effort": str(effort) if isinstance(effort, str) else None,
+            "max_context_tokens": int(context.budgets.get("max_context_tokens", 200000)),
+            "startup_timeout_seconds": settings.startup_timeout_seconds,
+            "extra_args": extra_args,
+            "extra_env": extra_env,
+            "redact_secrets": tuple(secrets_to_redact),
+        }
+        if codex_client_factory is not None:
+            adapter_kwargs["client_factory"] = codex_client_factory
+
+        adapter = CodexRuntimeAdapter(**adapter_kwargs)
+        return await adapter.run(
+            RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget),
+            RunContext(token=token, progress=context.progress),
+        )
+    finally:
+        if mcp_token_issued:
+            def _revoke() -> None:
+                with factory() as db, db.begin():
+                    revoke_run_mcp_token(db, context.run_id)
+
+            with contextlib.suppress(Exception):
+                await run_db(_revoke)
+        await run_db(register_outputs, factory, context, workspace_holder)
+        with contextlib.suppress(Exception):
+            workspace_holder.cleanup_empty()

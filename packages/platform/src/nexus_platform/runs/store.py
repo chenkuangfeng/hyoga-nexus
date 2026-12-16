@@ -169,13 +169,14 @@ class DurableRuntimeStore:
             pass  # the viewer catches up from the stored message; ephemeral text is never worth failing a Run
         return True
 
-    def _run(self, db: Session) -> RunRecord:
+    def _run(self, db: Session, *, allow_waiting_approval: bool = False) -> RunRecord:
         task = db.get(OutboxRecord, self.task_id)
         if (not task or task.completed_at or task.lease_owner != self.worker_id or
                 not task.lease_until or task.lease_until.replace(tzinfo=timezone.utc) <= utc_now()):
             raise RuntimeFault('interrupted', details={'reason': 'worker_lease_lost'})
         run = db.scalar(select(RunRecord).where(RunRecord.id == self.context.run_id).with_for_update())
-        if not run or run.status != 'running' or run.lease_owner != self.worker_id:
+        allowed_statuses = ('running', 'waiting_approval') if allow_waiting_approval else ('running',)
+        if not run or run.status not in allowed_statuses or run.lease_owner != self.worker_id:
             raise RuntimeFault('interrupted', details={'reason': 'worker_lease_lost'})
         return run
 
@@ -419,7 +420,7 @@ class DurableRuntimeStore:
             task = db.scalar(select(OutboxRecord).where(OutboxRecord.id == self.task_id).with_for_update())
             if not task or task.completed_at or task.lease_owner != self.worker_id:
                 raise RuntimeFault('interrupted', details={'reason': 'worker_lease_lost'})
-            run = self._run(db)
+            run = self._run(db, allow_waiting_approval=True)
             task.lease_until = run.lease_until = now + timedelta(seconds=60)
             self._renew_stream()
             try:
@@ -463,7 +464,7 @@ class DurableRuntimeStore:
     def finish(self, outcome: RuntimeOutcome) -> None:
         with SqlAlchemyUnitOfWork(self.factory) as work:
             db = work.session
-            run = self._run(db)
+            run = self._run(db, allow_waiting_approval=True)
             _finish(db, run, outcome)
             task = db.get(OutboxRecord, self.task_id)
             now = utc_now()
@@ -599,6 +600,24 @@ class DurableRuntimeStore:
         with SqlAlchemyUnitOfWork(self.factory) as work:
             db = work.session
             return request(db, self._run(db), call, reason=reason, risk=risk, rules=rules)
+
+    @offloaded
+    def begin_inline_approval(self, call: ToolCall, *, reason: str = 'policy',
+                              risk: str | None = None, rules=()) -> str:
+        """Persist an in-flight ``waiting_approval`` prompt without releasing the worker lease."""
+        from .approvals import begin_inline
+        with SqlAlchemyUnitOfWork(self.factory) as work:
+            db = work.session
+            return begin_inline(db, self._run(db), call, reason=reason, risk=risk, rules=rules)
+
+    @offloaded
+    def poll_inline_approval(self, approval_id: str) -> str | None:
+        """Poll or consume an in-flight approval decision under the active worker lease."""
+        from .approvals import poll_or_consume_inline
+        with SqlAlchemyUnitOfWork(self.factory) as work:
+            db = work.session
+            run = self._run(db, allow_waiting_approval=True)
+            return poll_or_consume_inline(db, run, UUID(approval_id))
 
     @offloaded
     def grant(self, call: ToolCall) -> bool:

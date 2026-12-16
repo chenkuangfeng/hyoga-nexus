@@ -128,7 +128,8 @@ def admit_or_defer(factory, epoch: int, task_id, worker_id: str) -> bool:
 
 async def execute_native(factory, task_id, worker_id, *, model_factory=None, registry_factory=None,
                          resolver=None, hooks=(), stopped=None, ledger_epoch=None, compaction_model_factory=None,
-                         watchdog=None, context_providers=(), cooldowns=None):
+                         watchdog=None, context_providers=(), cooldowns=None,
+                         codex_client_factory=None, codex_settings_override=None):
     # Trusted registration happens before preparation so restored history can validate generations.
     if context_providers:
         from nexus_platform.runs.context_plugins import register_plugin_generation
@@ -208,134 +209,146 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             base.extend(plugin.messages[1:])
             context = replace(context, messages=tuple(base), context_blocks=(*context.context_blocks, *blocks))
             await store.save_context_blocks(blocks)
-        if model_factory:
-            model = model_factory(context)
+        if context.runtime_type == 'codex':
+            from .codex import execute_codex_context
+            outcome = await execute_codex_context(
+                factory,
+                context,
+                store,
+                token,
+                resolver=resolver,
+                codex_client_factory=codex_client_factory,
+                codex_settings_override=codex_settings_override,
+            )
         else:
-            from .models import configured_routing
-            model = configured_routing(
-                context, factory, resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver()),
-                cooldowns=cooldowns,
-            )
-        if context.runtime_type != 'native':
-            raise RuntimeFault('runtime_not_configured')
-        # Builtin definitions are shared for the process; the Run's store reaches handlers via services.
-        registry = registry_factory(store) if registry_factory else builtins().fork()
-        try:
-            policy = NativePolicy(**context.budgets.get('behavior', {}))
-        except (ValueError, TypeError):
-            raise RuntimeFault('runtime_budget_invalid') from None
-        from nexus_core.native.tool_context import tool_context_budget
-        output_budget = tool_context_budget(context.budgets.get("max_context_tokens", 200000))
-        spill = OutputSpill(output_budget.inline, output_budget.preview, output_budget.page)
-        def read_gate_facts():
-            with factory() as db:
-                return deployment_gate_facts(db, policy.sandbox_profile)
-        hidden = hidden_groups(await run_db(read_gate_facts), policy.tool_groups_enabled)
-        # The session serves the sandbox tools and `run_skill`, which is offered (see preparation) only when the
-        # agent's profile is usable even if the whole sandbox group is switched off.
-        needs_sandbox = 'sandbox' not in hidden or any(name == 'run_skill' for name, _, _ in context.bindings)
-        dirs = context.workspace_dirs
-        skill_workspace = skill_workspace_for(
-            str(context.tenant_id),
-            user_id=str(context.principal_id),
-            agent_id=str(context.agent_id) if context.agent_id is not None else None,
-            tenant_dir=dirs[0] if dirs else None,
-            agent_dir=dirs[1] if dirs else None,
-            user_dir=dirs[2] if dirs else None,
-        )
-        sandbox = None if not needs_sandbox else session_for(
-            str(context.tenant_id), str(context.session_id), default_timeout=policy.sandbox_exec_timeout_seconds,
-            output_limit=policy.sandbox_output_limit, profile=policy.sandbox_profile,
-            user_id=str(context.principal_id),
-            agent_id=str(context.agent_id) if context.agent_id is not None else None,
-            tenant_dir=dirs[0] if dirs else None,
-            agent_dir=dirs[1] if dirs else None,
-            user_dir=dirs[2] if dirs else None,
-            session_dir=dirs[3] if dirs else None)
-        services = RunServices(store, context.progress.state, sandbox, skill_workspace=skill_workspace)
-        tool_access = ToolAccess(store)
-        bound = {name: version for name, version, _ in context.bindings}
-        from nexus_platform.schedule.service import is_scheduled_session
-        automation_meta = context.automation or None
-        is_auto = automation_meta is not None or await run_db(is_scheduled_session, factory, context.session_id)
-        effective_tool_access = policy.tool_access
-        if is_auto:
-            # Option A autonomous execution: never ask user or create nested schedules.
-            # ``auto_write`` auto-grants policy-asked non-destructive write calls while keeping guards & destructive blocked.
-            from .schedule import AutomationToolAccess, StopCurrentBridge
-            access_level = (automation_meta or {}).get('access_level')
-            has_stop = bool(automation_meta and automation_meta.get('stop_condition') and automation_meta.get('job_id'))
-            tool_access = AutomationToolAccess(
-                tool_access, auto_write=(access_level == 'auto_write'), allow_stop_current=has_stop
-            )
-            if access_level == 'read_only':
-                effective_tool_access = 'read_only'
-            bound = {name: version for name, version in bound.items() if name not in ('ask_user', 'schedule_manage')}
-            if has_stop:
-                from nexus_tools.builtins.schedule import schedule_stop_current_tool
-                stop_tool = schedule_stop_current_tool()
-                registry.register(stop_tool)
-                bound[stop_tool.definition.name] = stop_tool.definition.version
-                services.schedule_stop = StopCurrentBridge(
-                    factory, context.principal, context.tenant_id, str(automation_meta['job_id'])
-                )
-        elif 'schedule' not in hidden:
-            from .schedule import ScheduleBridge
-            services.schedule = ScheduleBridge(factory, context.principal, context.tenant_id, context.session_id)
-        gateway = AuthorizedToolGateway(registry, tool_access, bound, run_id=str(context.run_id),
-            session_id=str(context.session_id), tenant_id=str(context.tenant_id),
-            services=services, spill=spill,
-            defer_output_projection=True, turn_budget=output_budget.turn, injection_scan=policy.tool_injection_scan,
-            tool_access=effective_tool_access,
-            hidden_groups=hidden, defer_min_tokens=policy.tool_search_min_tokens)
-        if context.mcp_service_ids:
-            # MCP tools bound to the agent (openspec 2026-11-08-mcp, 1.6): projected from live service/tool/policy
-            # state and registered so they flow through the same authorized gateway as builtins. Every call rechecks.
-            from .mcp_tools import register_mcp_tools
-            await register_mcp_tools(run_db, factory, registry, bound,
-                                     tenant_id=context.tenant_id, principal_id=context.principal_id,
-                                     service_ids=context.mcp_service_ids, store=store)
-        names = {field.name for field in fields(ExecutionBudget)}
-        options = {key: value for key, value in context.budgets.items() if key in names}
-        if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in options.values()):
-            raise RuntimeFault('runtime_budget_invalid')
-        if any(not isinstance(options.get(key, 1), int) for key in
-               ('max_rounds', 'max_tokens', 'max_output_tokens', 'max_errors', 'max_context_tokens')):
-            raise RuntimeFault('runtime_budget_invalid')
-        try:
-            budget = ExecutionBudget(**options)
-        except ValueError:
-            raise RuntimeFault('runtime_budget_invalid') from None
-        if 'media' not in hidden and policy.vision_model_profile_id:
-            from .vision import VisionAnalyzer
-            services.vision = VisionAnalyzer(factory, context.tenant_id, context.principal_id, policy.vision_model_profile_id)
-        if 'collab' not in hidden:
-            # Delegated tasks (openspec 2026-11-07-tool-expansion 8.1): a nested run with a subset of these tools.
-            from .models import configured_routing
-            services.delegate = SubagentRunner(
-                build_model=(lambda: model_factory(context)) if model_factory else
-                (lambda: configured_routing(
+            if model_factory:
+                model = model_factory(context)
+            else:
+                from .models import configured_routing
+                model = configured_routing(
                     context, factory, resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver()),
                     cooldowns=cooldowns,
-                )),
-                registry=registry, parent_bindings=bound, parent_policy=policy, hidden_groups=hidden, access=tool_access,
-                services_store=store, sandbox=sandbox, skill_workspace=skill_workspace, token=token,
-                parent_progress=context.progress, parent_budget=budget,
-                emit=store.emit, run_id=str(context.run_id), session_id=str(context.session_id), tenant_id=str(context.tenant_id))
-        if compaction_model_factory is None and policy.compaction_model_profile_id:
-            # The summarizer is authorized per summary call; a revoked grant degrades compaction only.
-            from .models import compaction_model
-            profile_id = policy.compaction_model_profile_id
-            compaction_resolver = resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver())
-            compaction_model_factory = lambda: compaction_model(
-                context, factory, compaction_resolver, profile_id, cooldowns=cooldowns,
+                )
+            if context.runtime_type != 'native':
+                raise RuntimeFault('runtime_not_configured')
+            # Builtin definitions are shared for the process; the Run's store reaches handlers via services.
+            registry = registry_factory(store) if registry_factory else builtins().fork()
+            try:
+                policy = NativePolicy(**context.budgets.get('behavior', {}))
+            except (ValueError, TypeError):
+                raise RuntimeFault('runtime_budget_invalid') from None
+            from nexus_core.native.tool_context import tool_context_budget
+            output_budget = tool_context_budget(context.budgets.get("max_context_tokens", 200000))
+            spill = OutputSpill(output_budget.inline, output_budget.preview, output_budget.page)
+            def read_gate_facts():
+                with factory() as db:
+                    return deployment_gate_facts(db, policy.sandbox_profile)
+            hidden = hidden_groups(await run_db(read_gate_facts), policy.tool_groups_enabled)
+            # The session serves the sandbox tools and `run_skill`, which is offered (see preparation) only when the
+            # agent's profile is usable even if the whole sandbox group is switched off.
+            needs_sandbox = 'sandbox' not in hidden or any(name == 'run_skill' for name, _, _ in context.bindings)
+            dirs = context.workspace_dirs
+            skill_workspace = skill_workspace_for(
+                str(context.tenant_id),
+                user_id=str(context.principal_id),
+                agent_id=str(context.agent_id) if context.agent_id is not None else None,
+                tenant_dir=dirs[0] if dirs else None,
+                agent_dir=dirs[1] if dirs else None,
+                user_dir=dirs[2] if dirs else None,
             )
-        runtime = RunOrchestrator(model, gateway, store, hooks=hooks, policy=policy,
-                                  compaction_model_factory=compaction_model_factory, context_providers=provider_registry,
-                                  public_progress=context.public_progress)
-        outcome = await runtime.run(
-            RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget),
-            RunContext(token=token, progress=context.progress))
+            sandbox = None if not needs_sandbox else session_for(
+                str(context.tenant_id), str(context.session_id), default_timeout=policy.sandbox_exec_timeout_seconds,
+                output_limit=policy.sandbox_output_limit, profile=policy.sandbox_profile,
+                user_id=str(context.principal_id),
+                agent_id=str(context.agent_id) if context.agent_id is not None else None,
+                tenant_dir=dirs[0] if dirs else None,
+                agent_dir=dirs[1] if dirs else None,
+                user_dir=dirs[2] if dirs else None,
+                session_dir=dirs[3] if dirs else None)
+            services = RunServices(store, context.progress.state, sandbox, skill_workspace=skill_workspace)
+            tool_access = ToolAccess(store)
+            bound = {name: version for name, version, _ in context.bindings}
+            from nexus_platform.schedule.service import is_scheduled_session
+            automation_meta = context.automation or None
+            is_auto = automation_meta is not None or await run_db(is_scheduled_session, factory, context.session_id)
+            effective_tool_access = policy.tool_access
+            if is_auto:
+                # Option A autonomous execution: never ask user or create nested schedules.
+                # ``auto_write`` auto-grants policy-asked non-destructive write calls while keeping guards & destructive blocked.
+                from .schedule import AutomationToolAccess, StopCurrentBridge
+                access_level = (automation_meta or {}).get('access_level')
+                has_stop = bool(automation_meta and automation_meta.get('stop_condition') and automation_meta.get('job_id'))
+                tool_access = AutomationToolAccess(
+                    tool_access, auto_write=(access_level == 'auto_write'), allow_stop_current=has_stop
+                )
+                if access_level == 'read_only':
+                    effective_tool_access = 'read_only'
+                bound = {name: version for name, version in bound.items() if name not in ('ask_user', 'schedule_manage')}
+                if has_stop:
+                    from nexus_tools.builtins.schedule import schedule_stop_current_tool
+                    stop_tool = schedule_stop_current_tool()
+                    registry.register(stop_tool)
+                    bound[stop_tool.definition.name] = stop_tool.definition.version
+                    services.schedule_stop = StopCurrentBridge(
+                        factory, context.principal, context.tenant_id, str(automation_meta['job_id'])
+                    )
+            elif 'schedule' not in hidden:
+                from .schedule import ScheduleBridge
+                services.schedule = ScheduleBridge(factory, context.principal, context.tenant_id, context.session_id)
+            gateway = AuthorizedToolGateway(registry, tool_access, bound, run_id=str(context.run_id),
+                session_id=str(context.session_id), tenant_id=str(context.tenant_id),
+                services=services, spill=spill,
+                defer_output_projection=True, turn_budget=output_budget.turn, injection_scan=policy.tool_injection_scan,
+                tool_access=effective_tool_access,
+                hidden_groups=hidden, defer_min_tokens=policy.tool_search_min_tokens)
+            if context.mcp_service_ids:
+                # MCP tools bound to the agent (openspec 2026-11-08-mcp, 1.6): projected from live service/tool/policy
+                # state and registered so they flow through the same authorized gateway as builtins. Every call rechecks.
+                from .mcp_tools import register_mcp_tools
+                await register_mcp_tools(run_db, factory, registry, bound,
+                                         tenant_id=context.tenant_id, principal_id=context.principal_id,
+                                         service_ids=context.mcp_service_ids, store=store)
+            names = {field.name for field in fields(ExecutionBudget)}
+            options = {key: value for key, value in context.budgets.items() if key in names}
+            if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in options.values()):
+                raise RuntimeFault('runtime_budget_invalid')
+            if any(not isinstance(options.get(key, 1), int) for key in
+                   ('max_rounds', 'max_tokens', 'max_output_tokens', 'max_errors', 'max_context_tokens')):
+                raise RuntimeFault('runtime_budget_invalid')
+            try:
+                budget = ExecutionBudget(**options)
+            except ValueError:
+                raise RuntimeFault('runtime_budget_invalid') from None
+            if 'media' not in hidden and policy.vision_model_profile_id:
+                from .vision import VisionAnalyzer
+                services.vision = VisionAnalyzer(factory, context.tenant_id, context.principal_id, policy.vision_model_profile_id)
+            if 'collab' not in hidden:
+                # Delegated tasks (openspec 2026-11-07-tool-expansion 8.1): a nested run with a subset of these tools.
+                from .models import configured_routing
+                services.delegate = SubagentRunner(
+                    build_model=(lambda: model_factory(context)) if model_factory else
+                    (lambda: configured_routing(
+                        context, factory, resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver()),
+                        cooldowns=cooldowns,
+                    )),
+                    registry=registry, parent_bindings=bound, parent_policy=policy, hidden_groups=hidden, access=tool_access,
+                    services_store=store, sandbox=sandbox, skill_workspace=skill_workspace, token=token,
+                    parent_progress=context.progress, parent_budget=budget,
+                    emit=store.emit, run_id=str(context.run_id), session_id=str(context.session_id), tenant_id=str(context.tenant_id))
+            if compaction_model_factory is None and policy.compaction_model_profile_id:
+                # The summarizer is authorized per summary call; a revoked grant degrades compaction only.
+                from .models import compaction_model
+                profile_id = policy.compaction_model_profile_id
+                compaction_resolver = resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver())
+                compaction_model_factory = lambda: compaction_model(
+                    context, factory, compaction_resolver, profile_id, cooldowns=cooldowns,
+                )
+            runtime = RunOrchestrator(model, gateway, store, hooks=hooks, policy=policy,
+                                      compaction_model_factory=compaction_model_factory, context_providers=provider_registry,
+                                      public_progress=context.public_progress)
+            outcome = await runtime.run(
+                RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget),
+                RunContext(token=token, progress=context.progress))
     except RuntimeFault as exc:
         outcome = RuntimeOutcome('interrupted' if exc.code == 'interrupted' else 'failed', exc.code, error_details=exc.details)
     except Exception as exc:

@@ -11,7 +11,15 @@ from .memory import MemoryDraftPort
 from .sandbox import SandboxRequest, SandboxResult, SandboxPort
 from .outcomes import RuntimeOutcome
 from .context import (ContextDependency, ContextBlock, ContextBuildInput, AssemblyManifest, RunContextSnapshot, ContextProvider)
-from .port import AgentRuntime, RunContext, RunRequest, RuntimeCapabilities
+from .port import (
+    CAPABILITY_STATUSES,
+    AgentRuntime,
+    CapabilityStatus,
+    RunContext,
+    RunRequest,
+    RuntimeCapabilities,
+    RuntimeCapabilityMatrix,
+)
 
 __all__ = [
     'ContextDependency', 'ContextBlock', 'ContextBuildInput', 'AssemblyManifest', 'RunContextSnapshot', 'ContextProvider',
@@ -39,7 +47,10 @@ __all__ = [
     'SandboxPort',
     'RuntimeOutcome',
     'AgentRuntime',
+    'CAPABILITY_STATUSES',
+    'CapabilityStatus',
     'RunContext',
     'RunRequest',
     'RuntimeCapabilities',
+    'RuntimeCapabilityMatrix',
 ]

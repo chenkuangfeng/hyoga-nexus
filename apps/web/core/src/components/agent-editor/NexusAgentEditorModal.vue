@@ -62,6 +62,19 @@
             </div>
           </div>
 
+          <div class="setting-row">
+            <div class="setting-info">
+              <label>{{ $t('nexusAgent.runtime.label') }}</label>
+              <p class="desc">{{ form.runtime_type === 'codex' ? $t('nexusAgent.runtime.codexDesc') : $t('nexusAgent.runtime.nativeDesc') }}</p>
+            </div>
+            <div class="setting-control">
+              <t-radio-group v-model="form.runtime_type" variant="default-filled">
+                <t-radio-button value="native">{{ $t('nexusAgent.runtime.native') }}</t-radio-button>
+                <t-radio-button value="codex">{{ $t('nexusAgent.runtime.codex') }}</t-radio-button>
+              </t-radio-group>
+            </div>
+          </div>
+
         </div>
       </div>
 

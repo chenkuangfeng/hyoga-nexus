@@ -340,7 +340,8 @@ def ready():
 def capabilities():
     return {
         "runtimes": [{"name": "自研 Native", "status": "requires_configuration"},
-                     *[{"name": name, "status": "planned"} for name in ["Codex", "Claude Code", "DeepSeek Harness"]]],
+                     {"name": "Codex", "status": "requires_configuration"},
+                     *[{"name": name, "status": "planned"} for name in ["Claude Code", "DeepSeek Harness"]]],
         "channels": [{"name": "Web", "status": "available"},
                      *[{"name": name, "status": "planned"} for name in ["企业微信", "微信", "QQ"]]],
         "applications": [{"name": "观澜 Guanlan", "status": "planned"}],
@@ -349,11 +350,51 @@ def capabilities():
 
 @app.get("/api/v1/runtime-capabilities")
 def runtime_capabilities():
-    return {"native": {"status": "implemented", "configuration_required": True,
-            "model_protocols": ["openai_chat_completions"], "streaming": True,
-            "sequential_tools": True, "waiting_input": True, "cancellation": True,
-            "working_checkpoint": True, "memory_drafts": True,
-            "tools": ["ask_user", "save_checkpoint", "propose_memory_draft"]},
-            "sandbox": {"status": "unavailable", "reason": "isolated_backend_not_configured",
-                        "code_execution": False, "shell": False, "host_files": False,
-                        "arbitrary_network": False, "file_artifacts": False}}
+    from nexus_core.deployment import DeploymentConfigError
+    from nexus_platform.configuration import CodexSettings, codex_settings
+    from nexus_runtimes.adapters.codex import probe_codex_cli_sync
+    from nexus_runtimes.capabilities import CODEX_SUPPORTED_PLATFORM_TOOLS, NATIVE_CAPABILITY_MATRIX
+
+    try:
+        codex_cfg = codex_settings()
+    except DeploymentConfigError:
+        codex_cfg = CodexSettings(enabled=False)
+    probe = probe_codex_cli_sync(codex_cfg.codex_bin)
+    codex_matrix = probe.capabilities(mcp_bridge_configured=bool(codex_cfg.mcp_base_url))
+
+    return {
+        "native": {
+            "status": "implemented",
+            "configuration_required": True,
+            "model_protocols": ["openai_chat_completions", "openai_responses", "anthropic_messages"],
+            "streaming": True,
+            "sequential_tools": True,
+            "waiting_input": True,
+            "cancellation": True,
+            "working_checkpoint": True,
+            "memory_drafts": True,
+            "tools": ["ask_user", "save_checkpoint", "propose_memory_draft"],
+            "capability_matrix": NATIVE_CAPABILITY_MATRIX.to_dict(),
+        },
+        "codex": {
+            "status": "implemented",
+            "enabled": codex_cfg.enabled,
+            "configuration_required": True,
+            "cli_available": probe.available,
+            "cli_version": probe.version_text,
+            "cli_version_supported": probe.version_supported,
+            "reason": probe.reason,
+            "sandbox_mode": "workspace-write",
+            "mcp_bridge_tools": sorted(CODEX_SUPPORTED_PLATFORM_TOOLS),
+            "capability_matrix": codex_matrix.to_dict(),
+        },
+        "sandbox": {
+            "status": "unavailable",
+            "reason": "isolated_backend_not_configured",
+            "code_execution": False,
+            "shell": False,
+            "host_files": False,
+            "arbitrary_network": False,
+            "file_artifacts": False,
+        },
+    }

@@ -44,15 +44,15 @@ def _validate_agent_configuration(
     binding_rows: list[ResourceBindingRecord],
 ) -> None:
     """Validate runtime policy, model/credential grants, resource grants and dependencies."""
-    if agent.runtime_type != "native":
-        raise InvalidConfiguration("Only native configuration is supported in P1")
+    if agent.runtime_type not in ("native", "codex"):
+        raise InvalidConfiguration("Only native and codex runtimes are supported")
     behavior = (agent.budgets or {}).get("behavior")
     if isinstance(behavior, dict):
         from nexus_core.native import NativePolicy
         try:
             policy = NativePolicy(**behavior)
         except (TypeError, ValueError) as exc:
-            raise InvalidConfiguration(f"Native behavior settings are invalid: {exc}") from None
+            raise InvalidConfiguration(f"Runtime behavior settings are invalid: {exc}") from None
         if policy.compaction_model_profile_id:
             authorize_model(session, tenant_id, user_id, UUID(policy.compaction_model_profile_id))
         if policy.vision_model_profile_id:
@@ -73,7 +73,9 @@ def _validate_agent_configuration(
             source_tenant_id=binding.source_tenant_id,
             resource_version_id=binding.resource_version_id, permission="use",
         )
-    check_skill_dependencies(session, tenant_id, binding_rows)
+    if agent.runtime_type == "codex":
+        _validate_codex_bindings(session, binding_rows)
+    check_skill_dependencies(session, tenant_id, binding_rows, runtime_type=agent.runtime_type)
     check_knowledge_dependencies(binding_rows)
     check_knowledge_ownership(session, agent, [binding_snapshot(row) for row in binding_rows])
     check_binding_scope(session, agent)
@@ -340,12 +342,51 @@ def builtin_source(session: Session, kind: str, resource_id: str, version_id: st
     return SYSTEM_TENANT_ID if builtin is not None else source_tenant_id
 
 
-def check_skill_dependencies(session: Session, tenant_id: UUID, bindings: list[ResourceBindingRecord]) -> None:
+def _validate_codex_bindings(session: Session, bindings: list[ResourceBindingRecord]) -> None:
+    """Reject tool or skill bindings that exceed verified Codex runtime capabilities."""
+    from nexus_core.runtime.port import codex_capability_matrix
+    from nexus_platform.mcp.common import READ_ONLY_TOOL_NAMES
+
+    matrix = codex_capability_matrix(cli_supported=True, mcp_bridge_configured=True)
+    for binding in bindings:
+        if binding.kind not in ("tool", "skill", "knowledge_base"):
+            raise InvalidConfiguration(f"codex_unsupported_resource_kind:{binding.kind}")
+        if binding.kind == "tool" and binding.resource_id not in READ_ONLY_TOOL_NAMES:
+            raise InvalidConfiguration(f"codex_unsupported_tool:{binding.resource_id}")
+        if binding.kind == "skill":
+            try:
+                version = session.get(SkillVersionRecord, UUID(binding.resource_version_id))
+            except ValueError:
+                version = None
+            if version is None:
+                raise InvalidConfiguration("skill_unavailable")
+            if version.execution == "local":
+                raise InvalidConfiguration("codex_unsupported_skill_execution:local")
+            extra = version.extra if isinstance(version.extra, dict) else {}
+            req_caps = extra.get("required_capabilities")
+            if isinstance(req_caps, str):
+                req_caps = [req_caps]
+            if isinstance(req_caps, list):
+                for cap in req_caps:
+                    if isinstance(cap, str) and not matrix.supports(cap):
+                        raise InvalidConfiguration(f"runtime_capability_unavailable:{cap}")
+
+
+def check_skill_dependencies(
+    session: Session,
+    tenant_id: UUID,
+    bindings: list[ResourceBindingRecord],
+    *,
+    runtime_type: str = "native",
+) -> None:
     """Refuse to save when a bound skill needs a tool this agent does not bind."""
+    from nexus_core.native import SANDBOX_TOOL_NAMES
+
     skill_rows = [binding for binding in bindings if binding.kind == "skill"]
     if not skill_rows:
         return
     bound_tools = {binding.resource_id for binding in bindings if binding.kind == "tool"}
+    native_superseded = set(SANDBOX_TOOL_NAMES) | {"run_skill"} if runtime_type == "codex" else set()
     for needed in ("load_skill", "read_skill_file"):
         if needed not in bound_tools:
             raise InvalidConfiguration(f"skill_dependency_missing:{needed}")
@@ -357,6 +398,8 @@ def check_skill_dependencies(session: Session, tenant_id: UUID, bindings: list[R
         if version is None or version.tenant_id != binding.source_tenant_id:
             raise InvalidConfiguration("skill_unavailable")
         for tool in version.tools:
+            if tool in native_superseded:
+                continue
             if tool not in bound_tools:
                 raise InvalidConfiguration(f"skill_dependency_missing:{tool}")
 

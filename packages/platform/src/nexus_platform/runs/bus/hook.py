@@ -44,6 +44,8 @@ def publish_event(bus_event: BusEvent) -> None:
             current.bus.publish_end(bus_event.run_id)
         if bus_event.kind == CANCEL_KIND:
             current.control.signal(bus_event.run_id, "cancel")
+        elif bus_event.kind == "approval.resolved":
+            current.control.signal(bus_event.run_id, "approval")
     except BusUnavailable:
         logger.warning("Run event not published to the bus", extra={"run_id": bus_event.run_id, "kind": bus_event.kind})
     except Exception:

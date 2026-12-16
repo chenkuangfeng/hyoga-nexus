@@ -376,3 +376,76 @@ def knowledge_settings(path: Path | None = None) -> KnowledgeSettings:
                              wiki_reasoning_effort,
                              wiki_retry_on_output_exhaustion,
                              wiki_retry_reasoning_effort)
+
+
+CODEX_AUTH_MODES = ("model_profile", "codex_home", "auto")
+
+
+@dataclass(frozen=True)
+class CodexSettings:
+    """``[codex]`` deployment configuration for the external Codex app-server runtime.
+
+    Disabled by default so unconfigured deployments never spawn external CLI subprocesses.
+    ``auth_mode`` selects how model credentials reach ``codex app-server``:
+    - ``model_profile`` (default): inject the Run's authorized platform ModelProfile API key per subprocess;
+    - ``codex_home``: rely on pre-authenticated credentials inside ``codex_home``;
+    - ``auto``: prefer the ModelProfile credential when present, otherwise fall back to ``codex_home``.
+    ``mcp_base_url`` is the internal HTTP origin (for example ``http://127.0.0.1:8000``) that the
+    subprocess uses to call Nexus's Run-scoped ``/mcp/{run_id}`` read-only tool bridge.
+    """
+
+    enabled: bool = False
+    codex_bin: str = "codex"
+    auth_mode: str = "model_profile"
+    codex_home: Path | None = None
+    mcp_base_url: str | None = None
+    network_access: bool = False
+    startup_timeout_seconds: float = 15.0
+
+
+def codex_settings(path: Path | None = None) -> CodexSettings:
+    """Read ``[codex]`` from ``configs/nexus.toml`` with strict type validation."""
+    values = section("codex", path)
+    enabled = values.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise DatabaseConfigurationError(f"{_FILE} [codex].enabled must be true or false")
+    codex_bin = values.get("codex_bin", "codex")
+    if not isinstance(codex_bin, str) or not codex_bin.strip():
+        raise DatabaseConfigurationError(f"{_FILE} [codex].codex_bin must be a non-empty string")
+    auth_mode = values.get("auth_mode", "model_profile")
+    if not isinstance(auth_mode, str) or auth_mode.strip() not in CODEX_AUTH_MODES:
+        raise DatabaseConfigurationError(
+            f"{_FILE} [codex].auth_mode must be one of: {', '.join(CODEX_AUTH_MODES)}"
+        )
+    raw_home = values.get("codex_home")
+    codex_home: Path | None = None
+    if raw_home is not None:
+        if not isinstance(raw_home, str):
+            raise DatabaseConfigurationError(f"{_FILE} [codex].codex_home must be a string")
+        if raw_home.strip():
+            codex_home = Path(raw_home.strip())
+    raw_mcp_url = values.get("mcp_base_url")
+    mcp_base_url: str | None = None
+    if raw_mcp_url is not None:
+        if not isinstance(raw_mcp_url, str):
+            raise DatabaseConfigurationError(f"{_FILE} [codex].mcp_base_url must be a string")
+        cleaned = raw_mcp_url.strip().rstrip("/")
+        if cleaned:
+            if not (cleaned.startswith("http://") or cleaned.startswith("https://")):
+                raise DatabaseConfigurationError(f"{_FILE} [codex].mcp_base_url must start with http:// or https://")
+            mcp_base_url = cleaned
+    network_access = values.get("network_access", False)
+    if not isinstance(network_access, bool):
+        raise DatabaseConfigurationError(f"{_FILE} [codex].network_access must be true or false")
+    startup_timeout = values.get("startup_timeout_seconds", 15.0)
+    if isinstance(startup_timeout, bool) or not isinstance(startup_timeout, (int, float)) or not 1.0 <= float(startup_timeout) <= 120.0:
+        raise DatabaseConfigurationError(f"{_FILE} [codex].startup_timeout_seconds must be a number in [1, 120]")
+    return CodexSettings(
+        enabled=enabled,
+        codex_bin=codex_bin.strip(),
+        auth_mode=auth_mode.strip(),
+        codex_home=codex_home,
+        mcp_base_url=mcp_base_url,
+        network_access=network_access,
+        startup_timeout_seconds=float(startup_timeout),
+    )
