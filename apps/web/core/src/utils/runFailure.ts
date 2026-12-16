@@ -10,7 +10,7 @@ export function describeRunFailure(code: string, details: unknown, t: Translate)
   const reason = typeof data.reason === 'string' && reasons.has(data.reason) ? data.reason : ''
   const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
   const used = finite(data.used) ? data.used : undefined, limit = finite(data.limit) ? data.limit : undefined
-  const needsCounts = reason !== 'model_timeout' && !reason.startsWith('worker_')
+  const needsCounts = reason !== 'model_timeout' && !reason.startsWith('worker_') && !reason.startsWith('codex_')
   let message: string
   if (reason && (!needsCounts || (used !== undefined && limit !== undefined))
     && (reason !== 'model_timeout' || limit !== undefined)) {
