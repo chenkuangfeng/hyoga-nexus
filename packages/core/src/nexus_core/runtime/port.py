@@ -10,6 +10,7 @@ from typing import Literal, Protocol
 
 from .budgets import ExecutionBudget, RuntimeProgress
 from .cancellation import CancellationTokenPort
+from .context import RunContextSnapshot
 from .models import ModelMessage
 from .outcomes import RuntimeOutcome
 
@@ -116,6 +117,12 @@ class RunRequest:
     run_id: str
     messages: tuple[ModelMessage, ...]
     budget: ExecutionBudget
+    snapshot: RunContextSnapshot | None = None
+
+    def __post_init__(self) -> None:
+        """旧调用允许只传消息。存在来源快照时，拒绝与其不一致的输入。"""
+        if self.snapshot is not None and self.messages != self.snapshot.messages:
+            raise ValueError("RunRequest messages differ from context snapshot")
 
 
 @dataclass

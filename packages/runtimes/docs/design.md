@@ -63,7 +63,7 @@ Chat Completions 将已有模型版本的空字符串思考强度视为使用服
 
 `context/request.py` 使用 core 的纯 `RequestContextAssembler`，按位置、顺序、贡献名稳定排序。默认 v1 保留现有 system 与召回位置；v2 尾部资料布局保留为待真实模型评测的能力。上下文压缩、窗口拟合和跨 Run 工具回放规则没有因装配重构而调整。
 
-`context/providers.py` 的 `ContextProviderRegistry` 只接受应用注册的异步实现，限制命名空间、角色、大小、超时和生命周期。普通 provider 只能提供 user/reference，system 权限由注册入口显式授予；step provider 不能修改 system 前缀。最多四个 provider 并发，组截止时间八秒；失败不暴露原始异常。session/run 贡献可通过 store 恢复，step 贡献在该 step 首次请求前生成，模型重试复用同一输入。工具始终由独立授权网关提供。
+`nexus_context.providers` 的 `ContextProviderRegistry` 只接受应用注册的异步实现，限制命名空间、角色、大小、超时和生命周期。普通 provider 只能提供 user/reference，system 权限由注册入口显式授予；step provider 不能修改 system 前缀。最多四个 provider 并发，组截止时间八秒；失败不暴露原始异常。session/run 贡献可通过 store 恢复，step 贡献在该 step 首次请求前生成，模型重试复用同一输入。工具始终由独立授权网关提供。
 
 `HookRegistry` 保留原有追加消息和 done_prompts 行为，为接受的消息赋予 `context_source`，持久化时更新来源摘要。实际请求快照写入已有轨迹事务时同步记录 context.assembled，重试前重新授权。辅助摘要请求也复核来源，权限失败不能降级成绕过授权的摘要调用。
 

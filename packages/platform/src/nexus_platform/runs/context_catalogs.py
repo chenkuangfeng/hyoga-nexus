@@ -28,6 +28,7 @@ class MemoryContribution:
     provider_name: str | None = None
     provider_generation: str = ''
     need_snapshot: bool = False
+    snapshot_revision: str = ""
 
 
 def build_resident_memory(db: Session, tenant_id: UUID, owner_id: UUID, agent: AgentRecord,
@@ -88,9 +89,18 @@ class MemoryContextProvider:
                     recall.text, dependencies=tuple(ContextDependency('memory', item['id'], str(item['version']))
                                                     for item in recall.entries)))
         provider = providers.provider_for(db, run.tenant_id)
+        # 平台索引不进入模型。仅复用当前提供者经转义的独立引用片段。
+        provider_dependencies = tuple(d for d in snapshot_dependencies if d.kind == 'provider')
+        if provider and provider_dependencies:
+            from html import escape
+            prefix = f'<user_memory source="provider:{escape(provider.name)}">'
+            _, marker, body = snapshot.index_text.rpartition('\n' + prefix)
+            if marker and body.endswith('</user_memory>'):
+                blocks.append(ContextBlock('memory:external_snapshot', 'memory', 'system', 'system_catalog',
+                                           36, marker + body, dependencies=provider_dependencies))
         return MemoryContribution(tuple(blocks), True, resident_entries,
             recall_entries, provider.name if provider else None, providers.generation(provider.name) if provider else '',
-            bool(provider and not any(d.kind == 'provider' for d in snapshot_dependencies)))
+            bool(provider and not provider_dependencies), snapshot.created_at.replace(tzinfo=None).isoformat())
 
 
 def has_skill_catalog(db: Session, agent_id: UUID) -> bool:

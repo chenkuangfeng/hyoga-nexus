@@ -12,6 +12,7 @@ dependencies = [
     # The API uses HTTP/SSE; don't install unused native, WebSocket or YAML extras.
     "uvicorn>=0.30,<1",
     "hyoga-nexus-core",
+    "hyoga-nexus-context",
     "hyoga-nexus-platform",
     "hyoga-nexus-runtimes",
     "hyoga-nexus-skills",
@@ -36,6 +37,7 @@ packages = ["apps/api/src/nexus_api", "apps/worker/src/nexus_worker"]
 members = ["packages/*"]
 [tool.uv.sources]
 hyoga-nexus-core = { workspace = true }
+hyoga-nexus-context = { workspace = true }
 hyoga-nexus-platform = { workspace = true }
 hyoga-nexus-runtimes = { workspace = true }
 hyoga-nexus-skills = { workspace = true }

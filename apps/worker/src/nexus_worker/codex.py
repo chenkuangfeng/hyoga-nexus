@@ -425,7 +425,8 @@ async def execute_codex_context(
         adapter = CodexRuntimeAdapter(**adapter_kwargs)
         with _login_file(None if use_profile_cred else settings.codex_home, effective_codex_home):
             return await adapter.run(
-                RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget),
+                RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget,
+                           snapshot=context.snapshot),
                 RunContext(token=token, progress=context.progress),
             )
     finally:

@@ -12,10 +12,10 @@ from dataclasses import dataclass, replace
 
 from nexus_core.runtime import ModelMessage, RuntimeFault
 
-from .assembly import append_context
-from .budgeting import compression_threshold, effective_input_window, request_input_allowance
-from .tokens import estimate_tokens as estimate_tokens
-from .trajectory import CompactionTrace, changed_context_text
+from nexus_context.assembly import append_context
+from nexus_context.budgeting import compression_threshold, effective_input_window, request_input_allowance
+from nexus_context.tokens import estimate_message_tokens as estimate_message_tokens, estimate_tokens as estimate_tokens
+from nexus_context.trajectory import CompactionTrace, changed_context_text
 
 
 PUBLIC_PROGRESS_HINT = (
@@ -37,16 +37,6 @@ def message_bytes(messages) -> int:
     return total
 
 
-def estimate_message_tokens(messages) -> int:
-    """Estimate message payload plus per-message and per-tool-call protocol overhead."""
-    total = 0
-    for message in messages:
-        total += estimate_tokens(message.content) + 4
-        for call in message.tool_calls:
-            total += estimate_tokens(call.arguments) + estimate_tokens(call.name) + 4
-    return total
-
-
 def _digest(definitions) -> str:
     return hashlib.sha256(str(definitions).encode()).hexdigest()
 
@@ -65,7 +55,7 @@ class ContextAssembler:
         self.model, self.store, self.policy = model, store, policy
         self.compaction_model_factory = compaction_model_factory
         self.public_progress = public_progress
-        from .tool_projection import ToolProjection
+        from nexus_context.tool_projection import ToolProjection
         self._tool_projection = ToolProjection(store)
         self._digest: str | None = None
         self._definitions_tokens = 0
@@ -88,8 +78,8 @@ class ContextAssembler:
         ``overhead_tokens`` prices immutable working/step contributions without putting them
         into the historical summary. All thresholds and traces include the complete request.
         """
-        from .compaction import compact
-        from .planning import plan_exchanges
+        from nexus_context.compaction import compact
+        from nexus_context.planning import plan_exchanges
         definition_tokens = self._definitions_tokens if definitions is None else estimate_tokens(str(definitions))
         input_window = effective_input_window(budget.max_context_tokens, budget.max_output_tokens)
         allowance = min(input_window, input_limit if input_limit is not None else input_window)
@@ -153,7 +143,7 @@ class ContextAssembler:
         Results that still exceed the complete input budget get recoverable wire projections;
         canonical evidence stays complete and reader results are never recursively externalized.
         """
-        from .planning import plan_exchanges
+        from nexus_context.planning import plan_exchanges
         projection = self._tool_projection
         projection.begin(history)
         view = self.view(history, working=working, turn=turn, definitions=definitions)

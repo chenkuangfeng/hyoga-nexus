@@ -77,6 +77,7 @@ class PreparedContext:
     provider_name: str | None
     provider_generation: str
     need_snapshot: bool
+    snapshot_revision: str
     config_digest: str
     query: str
     agent_id: str
@@ -315,7 +316,7 @@ class ExecutionPreparer:
                     workspace_dirs=(dirs.tenant, dirs.agent, dirs.user, dirs.session),
                     automation=run.config_snapshot.get("automation"))
                 prepared = PreparedContext(context, tuple(events), repaired_history, memory.provider_name,
-                    memory.provider_generation, memory.need_snapshot,
+                    memory.provider_generation, memory.need_snapshot, memory.snapshot_revision,
                     context_digest(run.config_snapshot), query, str(agent_row.id), started_at)
                 if not defer and prepared.provider_name is None:
                     # No external wait: finish under this same short snapshot instead of paying a
@@ -425,18 +426,16 @@ class ContextPreparationService:
                         raise RuntimeFault('run_authorization_denied')
                     dependency = ContextDependency('provider', provider.name, prepared.provider_generation)
                     snapshot = db.get(SessionMemorySnapshotRecord, c.session_id)
-                    if prepared.need_snapshot and snapshot is not None and not extra.get('snapshot_block_error'):
-                        # No old snapshot is overwritten if an explicit refresh happened during prefetch.
-                        original = next((b for b in blocks if b.key == 'memory:index'), None)
-                        if original is None or original.text.split(':\n', 1)[-1] != snapshot.index_text:
-                            return None, True
+                    # 显式刷新会替换整行。原索引已不再注入，直接核对准备阶段读取的版本。
+                    if snapshot is None or snapshot.created_at.replace(tzinfo=None).isoformat() != prepared.snapshot_revision:
+                        return None, True
+                    if prepared.need_snapshot and not extra.get('snapshot_block_error'):
                         text = extra.get('snapshot_block', '')
                         if text:
                             snapshot.index_text += '\n' + text
+                            blocks.append(ContextBlock('memory:external_snapshot', 'memory', 'system',
+                                                       'system_catalog', 36, '\n' + text, dependencies=(dependency,)))
                         snapshot.context_dependencies = [*(snapshot.context_dependencies or []), asdict(dependency)]
-                        blocks = [replace(b, text=b.text + ('\n' + text if text else ''),
-                                          dependencies=(*b.dependencies, dependency))
-                                  if b.key == 'memory:index' else b for b in blocks]
                     if extra.get('prefetch'):
                         blocks.append(ContextBlock('memory:provider', 'memory', 'user', 'history_prefix', 20,
                                                    extra['prefetch'], dependencies=(dependency,)))
@@ -457,6 +456,10 @@ class ContextPreparationService:
                     run.context_manifest = manifest
                     from .context_access import dependencies_from
                     merge_dependencies(run, dependencies_from(previous))
+                    assembled = replace(assembled, manifest=replace(
+                        assembled.manifest, tools_digest=manifest["tools_digest"],
+                        dependencies=dependencies_from(run.context_manifest),
+                    ))
                 transition_run(run, RunStatus.RUNNING)
                 run.attempt += 1
                 run.started_at = run.started_at or utc_now()
@@ -473,7 +476,7 @@ class ContextPreparationService:
                     'dependency_count': len(assembled.manifest.dependencies),
                     'prepare_ms': preparation_ms, 'preparation_cache_hits': list(c.preparation_hits),
                     'blocks': [{'source': b.source, 'chars': len(b.text), 'digest': b.digest} for b in blocks]})
-                return replace(c, messages=assembled.messages, context_blocks=tuple(blocks),
+                return replace(c, messages=assembled.messages, snapshot=assembled, context_blocks=tuple(blocks),
                                preparation_ms=preparation_ms), False
             except (PlatformError, RuntimeFault) as exc:
                 code = exc.code if isinstance(exc, RuntimeFault) else 'run_authorization_denied'

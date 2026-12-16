@@ -1,10 +1,11 @@
 """Append-only context summaries (P11): chain semantics and the migration that introduces them."""
+import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, select, text
 
 from nexus_platform.persistence.models import ContextSummaryRecord
-from nexus_platform.runs.summaries import append_summary, effective_summary
+from nexus_platform.runs.summaries import MAX_SUMMARY_CHARS, append_summary, effective_summary
 
 from test_platform import database  # noqa: F401 (pytest fixture)
 from test_native_runtime import stack
@@ -52,7 +53,10 @@ def test_content_is_bounded_before_storage(database):
         with db.begin():
             record = append_summary(db, session_id=session.id, tenant_id=tenant.id, source_run_id=run.id,
                                     through_sequence=1, content='x' * 20000)
-            assert len(record.content) == 8000
+            assert record.content == 'x' * 20000
+            with pytest.raises(ValueError, match='summary_content_invalid'):
+                append_summary(db, session_id=session.id, tenant_id=tenant.id, source_run_id=run.id,
+                               through_sequence=2, content='x' * (MAX_SUMMARY_CHARS + 1))
 
 
 def test_migration_keeps_existing_summaries_and_downgrade_keeps_the_effective_one(tmp_path):
@@ -65,7 +69,8 @@ def test_migration_keeps_existing_summaries_and_downgrade_keeps_the_effective_on
     with engine.begin() as db:
         db.execute(text("INSERT INTO context_summaries (session_id, tenant_id, source_run_id, through_sequence, content) "
                          "VALUES (:s, :t, :r, 7, 'legacy')"), {'s': session_id, 't': tenant_id, 'r': run_id})
-    command.upgrade(config, 'head')
+    # 只回退本测试覆盖的追加式摘要迁移，后续版本表移除不可逆。
+    command.upgrade(config, 'b2f6a1d8c3e5')
     with engine.begin() as db:
         row = db.execute(text("SELECT id, session_id, supersedes_id, content FROM context_summaries")).one()
         assert row == (session_id, session_id, None, 'legacy')  # existing row becomes the first version

@@ -11,3 +11,4 @@
 文档：[需求](docs/requirements.md)、[设计](docs/design.md)。
 
 `run_events.py` 定义实时事件通道契约（`RunEventBus`、`ControlChannel`、`LiveRunMarker`、`BusEvent`、`StreamGap` 等），仅依赖标准库。
+共享上下文契约保留在 `nexus_core.runtime`。RunRequest 可携带独立 RunContextSnapshot，消息必须与快照一致。装配和压缩实现见 [context](../context/README.md)。

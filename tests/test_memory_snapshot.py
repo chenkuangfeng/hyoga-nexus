@@ -16,14 +16,14 @@ from test_native_runtime import stack
 from test_platform import database  # noqa: F401 (pytest fixture)
 
 
-def _publish(factory, run, title, text):
+def _publish(factory, run, title, text, *, kind="memory"):
     with factory() as db:
         with db.begin():
             repo = SqlMemoryRepository(db)
-            draft = repo.create_draft(tenant_id=run.tenant_id, source_run_id=run.id, kind='memory', diff=text,
+            draft = repo.create_draft(tenant_id=run.tenant_id, source_run_id=run.id, kind=kind, diff=text,
                                       fingerprint=uuid4().hex + uuid4().hex, base_version=None, origin='foreground',
                                       source_message_ids=())
-            entry = repo.create_entry(tenant_id=run.tenant_id, owner_id=run.principal_id, kind='memory',
+            entry = repo.create_entry(tenant_id=run.tenant_id, owner_id=run.principal_id, kind=kind,
                                       title=title, project='')
             repo.append_version(entry_id=entry.id, version=1, content=text, source_run_id=run.id,
                                 source_draft_id=draft, reviewer_id=run.principal_id,

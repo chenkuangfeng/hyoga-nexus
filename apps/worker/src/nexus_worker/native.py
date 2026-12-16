@@ -194,8 +194,8 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
         provider_registry = None
         if context_providers:
             from dataclasses import replace
-            from nexus_core.runtime.context_assembly import RequestContextAssembler
-            from nexus_runtimes.native.context.providers import ContextProviderRegistry
+            from nexus_context import extend_snapshot
+            from nexus_context.providers import ContextProviderRegistry
             from nexus_platform.runs.context_plugins import plugin_dependencies_allowed
             provider_registry = ContextProviderRegistry(generation_check=plugin_dependencies_allowed)
             for registration in context_providers:
@@ -203,12 +203,12 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             cached = await store.load_context_blocks()
             blocks = await provider_registry.collect(await store.context_build_input(context.progress.turns),
                 store.emit, lifetimes=('session', 'run'), cached=cached)
-            plugin = RequestContextAssembler().assemble(blocks, ())
-            base = list(context.messages)
-            base[0] = replace(base[0], content=base[0].content + plugin.messages[0].content)
-            base.extend(plugin.messages[1:])
-            context = replace(context, messages=tuple(base), context_blocks=(*context.context_blocks, *blocks))
-            await store.save_context_blocks(blocks)
+            if context.snapshot is None:
+                raise RuntimeFault("context_configuration_invalid")
+            snapshot = extend_snapshot(context.snapshot, blocks)
+            context = replace(context, messages=snapshot.messages, context_blocks=snapshot.blocks, snapshot=snapshot)
+            if blocks:
+                await store.save_context_blocks(blocks)
         if context.runtime_type == 'codex':
             from .codex import execute_codex_context
             outcome = await execute_codex_context(
@@ -347,7 +347,8 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
                                       compaction_model_factory=compaction_model_factory, context_providers=provider_registry,
                                       public_progress=context.public_progress)
             outcome = await runtime.run(
-                RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget),
+                RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget,
+                           snapshot=context.snapshot),
                 RunContext(token=token, progress=context.progress))
     except RuntimeFault as exc:
         outcome = RuntimeOutcome('interrupted' if exc.code == 'interrupted' else 'failed', exc.code, error_details=exc.details)

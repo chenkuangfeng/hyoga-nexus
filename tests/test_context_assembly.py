@@ -21,7 +21,7 @@ from nexus_platform.runs.context_access import require_context_access
 from nexus_platform.runs.preparation import ContextPreparationService, ExecutionPreparer
 from nexus_platform.runs.service import claim_next, create_run
 from nexus_platform.sessions.projection_cache import ProjectionCache
-from nexus_runtimes.native.context.providers import ContextProviderRegistry, ProviderRegistration
+from nexus_context.providers import ContextProviderRegistry, ProviderRegistration
 from nexus_runtimes.native.models.retry import RetryModel
 from runtime_test_policy import policy as NativePolicy
 from nexus_tools.gateway import AuthorizedToolGateway
@@ -128,7 +128,7 @@ def test_external_hooks_have_no_open_transaction_and_use_real_user_query(databas
         name = 'assembly-test'
         def snapshot_block(self, _):
             observations.append(('snapshot', active[0]))
-            return 'snapshot'
+            return 'EXTERNAL_PRIVATE_BYTES_42'
         def prefetch(self, _, query):
             observations.append((query, active[0]))
             return 'turn'
@@ -143,7 +143,8 @@ def test_external_hooks_have_no_open_transaction_and_use_real_user_query(databas
         with database() as db:
             manifest = db.get(RunRecord, run.id).context_manifest
             assert manifest['schema_version'] == 1 and manifest['assembly_id']
-            assert 'snapshot' not in str(manifest)
+            assert 'EXTERNAL_PRIVATE_BYTES_42' in context.messages[0].content
+            assert 'EXTERNAL_PRIVATE_BYTES_42' not in str(manifest)
     finally:
         providers.unregister('assembly-test')
         event.remove(engine, 'begin', begin)
@@ -168,7 +169,7 @@ def test_finalization_rejects_cancelled_or_stale_preparation(database, change):
 
 def test_deleted_memory_rebuilds_session_snapshot_and_hides_tainted_history(database):
     principal, tenant, session, run, _ = stack(database)
-    _publish(database, run, 'private fact', 'secret')
+    _publish(database, run, 'private fact', 'private fact: secret', kind='preference')
     first = FakeModel([[ModelChunk('text', text='answer using secret')]])
     run_once(database, 'w', model_factory=lambda _: first)
     assert 'private fact' in first.requests[0].messages[0].content
@@ -187,7 +188,7 @@ def test_deleted_memory_rebuilds_session_snapshot_and_hides_tainted_history(data
 @pytest.mark.parametrize('mutation', ['enabled', 'active', 'expired', 'owner', 'tenant'])
 def test_each_attempt_rechecks_frozen_memory(database, mutation):
     _, _, session, run, _ = stack(database)
-    _publish(database, run, 'private fact', 'secret')
+    _publish(database, run, 'private fact', 'private fact: secret', kind='preference')
     task_id = claim_next(database, 'w')
     assert ContextPreparationService(database).prepare(task_id, 'w')
     with database() as db, db.begin():
@@ -204,7 +205,7 @@ def test_each_attempt_rechecks_frozen_memory(database, mutation):
 
 def test_retry_does_not_send_old_context_after_memory_revocation(database):
     _, _, _, run, _ = stack(database)
-    _publish(database, run, 'private fact', 'secret')
+    _publish(database, run, 'private fact', 'private fact: secret', kind='preference')
     class Transient:
         def __init__(self): self.calls = 0
         async def stream(self, request):
@@ -308,7 +309,7 @@ def test_restarted_provider_generation_cannot_reuse_old_content(database):
 
 
 def test_optional_plugin_group_timeout_skips_without_failing_run(monkeypatch):
-    import nexus_runtimes.native.context.providers as module
+    import nexus_context.providers as module
     monkeypatch.setattr(module, 'GROUP_TIMEOUT', 0.02)
     events = []
     class Slow:
@@ -557,7 +558,7 @@ def test_history_tool_result_retains_the_original_runs_resource_permissions(data
 def test_history_sources_obey_the_current_agents_memory_policy(database):
     from nexus_platform.runs.messages import histories_allowed
     _, _, session, run, _ = stack(database)
-    _publish(database, run, 'private fact', 'secret')
+    _publish(database, run, 'private fact', 'private fact: secret', kind='preference')
     run_once(database, 'w', model_factory=lambda _: FakeModel([[ModelChunk('text', text='answer')]]))
     with database() as db:
         source = db.get(RunRecord, run.id)
@@ -637,3 +638,22 @@ def test_approval_resume_with_checkpoint_does_not_fail_with_context_exchange_inc
     assert run_row(database, run.id).status == 'completed'
     assert executed == [{}]
     assert not any(m.role == 'tool' and 'interrupted' in m.content for m in second.requests[0].messages)
+
+
+def test_shared_snapshot_is_run_local_and_matches_legacy_request():
+    """插件追加不改变基础消息，旧调用与快照调用使用同一输入序列。"""
+    from nexus_context import extend_snapshot
+    from nexus_core.runtime import ExecutionBudget, RunRequest
+
+    original = RequestContextAssembler().assemble((), (ModelMessage("user", "real"),), watermark=7)
+    left = extend_snapshot(original, (block("plugin:left", "L"),))
+    right = extend_snapshot(original, (block("plugin:right", "R"),))
+    assert left.messages[-1].content == "L" and right.messages[-1].content == "R"
+    assert original.messages[-1].content == "real"
+    assert left.manifest.source_watermark == 7 and left.manifest.assembly_id != right.manifest.assembly_id
+    assert RunRequest("a", left.messages, ExecutionBudget()).messages == RunRequest(
+        "a", left.messages, ExecutionBudget(), snapshot=left).messages
+    with pytest.raises(ValueError, match="context snapshot"):
+        RunRequest("b", right.messages, ExecutionBudget(), snapshot=left)
+    with pytest.raises(RuntimeFault, match="context_configuration_invalid"):
+        extend_snapshot(left, (block("plugin:left", "second"),))

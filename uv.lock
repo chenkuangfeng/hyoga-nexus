@@ -19,6 +19,7 @@ resolution-markers = [
 members = [
     "hyoga-nexus",
     "hyoga-nexus-connectors",
+    "hyoga-nexus-context",
     "hyoga-nexus-core",
     "hyoga-nexus-guanlan",
     "hyoga-nexus-knowledge",
@@ -1563,6 +1564,7 @@ dependencies = [
     { name = "graphrag", marker = "python_full_version < '3.14'" },
     { name = "httpx" },
     { name = "hyoga-nexus-connectors" },
+    { name = "hyoga-nexus-context" },
     { name = "hyoga-nexus-core" },
     { name = "hyoga-nexus-guanlan" },
     { name = "hyoga-nexus-knowledge" },
@@ -1596,6 +1598,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27,<1" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27,<1" },
     { name = "hyoga-nexus-connectors", editable = "packages/connectors" },
+    { name = "hyoga-nexus-context", editable = "packages/context" },
     { name = "hyoga-nexus-core", editable = "packages/core" },
     { name = "hyoga-nexus-guanlan", editable = "packages/guanlan" },
     { name = "hyoga-nexus-knowledge", editable = "packages/knowledge" },
@@ -1630,6 +1633,17 @@ requires-dist = [
     { name = "hyoga-nexus-core", editable = "packages/core" },
     { name = "lark-oapi", specifier = "==1.6.5" },
 ]
+
+[[package]]
+name = "hyoga-nexus-context"
+version = "0.1.0"
+source = { editable = "packages/context" }
+dependencies = [
+    { name = "hyoga-nexus-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "hyoga-nexus-core", editable = "packages/core" }]
 
 [[package]]
 name = "hyoga-nexus-core"
@@ -1743,6 +1757,7 @@ version = "0.1.0"
 source = { editable = "packages/runtimes" }
 dependencies = [
     { name = "httpx" },
+    { name = "hyoga-nexus-context" },
     { name = "hyoga-nexus-core" },
     { name = "openai" },
 ]
@@ -1750,6 +1765,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.27,<1" },
+    { name = "hyoga-nexus-context", editable = "packages/context" },
     { name = "hyoga-nexus-core", editable = "packages/core" },
     { name = "openai", specifier = "==2.29.0" },
 ]

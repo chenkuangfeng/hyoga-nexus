@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from uuid import UUID
 from nexus_core.platform import CredentialRef, Principal
 from nexus_core.runtime import ModelMessage, RuntimeProgress
-from nexus_core.runtime.context import ContextBlock
+from nexus_core.runtime.context import ContextBlock, RunContextSnapshot
 
 
 @dataclass(frozen=True)
@@ -44,3 +44,5 @@ class ExecutionContext:
     workspace_dirs: tuple[str, str, str, str] | None = None
     #: Automation run metadata frozen in ``config_snapshot["automation"]`` (if triggered by a schedule/event).
     automation: dict | None = None
+    #: 最终授权装配结果，仅在当前 Run 内传递。
+    snapshot: RunContextSnapshot | None = None

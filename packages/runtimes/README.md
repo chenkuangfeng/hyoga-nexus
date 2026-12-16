@@ -2,6 +2,8 @@
 
 提供 Native 模型/工具执行循环、OpenAI-compatible / Anthropic 流式模型适配器、三态运行时能力矩阵（`capabilities/`）以及外部 Codex `app-server` 运行时适配器（`adapters/codex/`）。Native 实现按 `native/engine`、`native/context`、`native/models` 分工；Codex 适配器直连 `codex app-server --listen stdio://`（JSON-RPC 2.0），与应用入口注入的存储、会话绑定和在线审批桥协作。由 worker 装配运行，配置见 [worker](../../apps/worker/README.md)。
 
+Native 的逐轮装配保留在 `native/context/assembler.py`，预算、历史选择、提供者与压缩共用 [nexus_context](../context/README.md)。
+
 ## Codex 协议验收
 
 在仓库根目录运行 `uv run --locked pytest tests/test_codex_runtime.py` 检查模拟子进程。使用 `NEXUS_TEST_CODEX_BIN=codex uv run --locked pytest -qs tests/test_codex_cli.py` 检查实际安装版本，也可填写可执行文件绝对路径。测试在临时目录生成 Schema，使用环回地址上的合成 Responses 服务执行多次调用、长文本流和跨进程续聊，无需提供模型凭据。测试不会开放产品能力。

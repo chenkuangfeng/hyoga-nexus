@@ -10,7 +10,7 @@ from uuid import UUID
 import httpx
 import pytest
 
-from nexus_core.native import NativePolicy
+from runtime_test_policy import policy as NativePolicy
 from nexus_core.runtime import ModelMessage, ModelRequest, ToolCall, ToolDefinition
 from nexus_runtimes.native.context.assembler import ContextAssembler
 from nexus_runtimes.native.models.openai_compatible import OpenAICompatibleModel
@@ -104,14 +104,14 @@ def test_default_view_keeps_complete_history_before_changing_runtime_reference()
     history = [ModelMessage('system', 'rules'), ModelMessage('user', 'question'),
                ModelMessage('assistant', '', (ToolCall('c1', 'read', '{}'),)),
                ModelMessage('tool', 'result', tool_call_id='c1')]
-    assembler = ContextAssembler(None, None, NativePolicy())
+    assembler = ContextAssembler(None, SimpleNamespace(), NativePolicy())
     assembler.freeze(())
     working = SimpleNamespace(anchor=lambda turn: f'Runtime reference {turn}')
     first = assembler.view(history, working=working, turn=1).messages
     second = assembler.view(history, working=working, turn=2).messages
     assert first[:-1] == second[:-1] == history
     assert first[-1].content != second[-1].content
-    legacy = ContextAssembler(None, None, NativePolicy(working_memory_tail=False))
+    legacy = ContextAssembler(None, SimpleNamespace(), NativePolicy(working_memory_tail=False))
     legacy.freeze(())
     assert legacy.view(history, working=working, turn=1).messages[1].content == 'Runtime reference 1'
 
@@ -183,7 +183,7 @@ def test_tail_references_cannot_make_compaction_discard_the_actual_latest_questi
 
 
 def test_summary_compaction_keeps_latest_question_and_runtime_references():
-    from nexus_core.runtime import ExecutionBudget, ModelChunk
+    from nexus_core.runtime import ExecutionBudget, ModelChunk, RuntimeProgress
     from nexus_runtimes.native.context.compaction import compact
     from nexus_runtimes.native.engine.cancellation import CancellationToken
 
@@ -201,7 +201,7 @@ def test_summary_compaction_keeps_latest_question_and_runtime_references():
         async def emit(self, *_):
             raise AssertionError('The valid summary should not need a degraded fallback')
     recent, removed = asyncio.run(compact(SummaryModel(), history, 300, CancellationToken(),
-                                         ExecutionBudget(), SimpleNamespace(tokens=0), SummaryStore(),
+                                         ExecutionBudget(), RuntimeProgress(), SummaryStore(),
                                          high=200, low=250))
     assert removed == 2
     assert recent[-2:] == history[-2:]
