@@ -205,6 +205,12 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
         if method == "thread/resume":
             wanted = params.get("threadId", "")
             rollout = sessions_dir / f"{wanted}.json"
+            if scenario.get("resume_error"):
+                send({"id": rid, "error": {"code": -32600, "message": scenario["resume_error"]}})
+                continue
+            if scenario.get("wrong_id"):
+                send({"id": rid, "result": {"thread": {"id": "unexpected"}}})
+                continue
             if scenario.get("fail_resume") or not rollout.exists():
                 send({"id": rid, "error": {"code": -32602, "message": f"thread {wanted} not found"}})
                 continue
@@ -1175,3 +1181,84 @@ def test_rpc_backoff_shares_one_deadline(monkeypatch):
     with pytest.raises(TimeoutError):
         asyncio.run(client.request("thread/start", timeout=0.03, base_backoff_seconds=1))
     assert len(attempts) == 1
+
+
+def test_resume_keeps_binding_until_confirmed_replacement(database, fake_codex_env):
+    """临时失败不重建，二次失败不删除，只有成功替换才发出重建事件。"""
+    binary, scenario, state, _ = fake_codex_env
+    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    missing = "no rollout found for thread id thr_1"
+    cases = [
+        ({}, "completed"),
+        ({"resume_error": "401 unauthorized"}, "failed"),
+        ({"resume_error": "no rollout found for thread id other"}, "failed"),
+        ({"wrong_id": True}, "failed"),
+        ({"resume_error": missing, "auth_error": True}, "failed"),
+        ({"resume_error": missing}, "completed"),
+    ]
+    for index, (options, expected) in enumerate(cases):
+        scenario(emit_tools=False, **options)
+        with database() as db:
+            run, _ = create_run(db, principal, tenant.id, session.id, message="follow up",
+                                idempotency_key=f"resume-{index}")
+            run_id = run.id
+        asyncio.run(_claim_and_run_async(database, settings))
+        with database() as db:
+            assert db.get(RunRecord, run_id).status == expected
+            binding = db.scalar(select(RuntimeSessionBindingRecord).where(
+                RuntimeSessionBindingRecord.session_id == session.id))
+            assert binding.external_session_id == ("thr_2" if index == 5 else "thr_1")
+        with database() as db:
+            events = list_events(db, principal, tenant.id, run_id, 0)
+            assert sum(e.event_type == "runtime.thread_restarted" for e in events) == (index == 5)
+    calls = state()["calls"]
+    turns = [c["params"] for c in calls if c["method"] == "turn/start"]
+    assert len(turns) == 2 and "prior_conversation_transcript" in turns[-1]["input"][0]["text"]
+    assert all("prior_conversation_transcript" not in c["params"].get("developerInstructions", "")
+               for c in calls)
+
+
+@pytest.mark.parametrize("failure", ["race", "rollback"])
+def test_codex_replacement_fenced_and_transactional(database, fake_codex_env, monkeypatch, failure):
+    """隔离运行期间的绑定变化与替换事务落库失败，均不得启动未绑定的 Turn。"""
+    from nexus_platform.runs.store import DurableRuntimeStore
+    from nexus_platform.sessions import codex_bindings
+
+    binary, scenario, state, _ = fake_codex_env
+    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    with database() as db, db.begin():
+        codex_bindings.upsert_codex_binding(db, session.id, "old")
+    scenario(fail_resume=True)
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="inspect", idempotency_key="replace")
+        run_id = run.id
+    if failure == "race":
+        commit = DurableRuntimeStore.commit_codex_binding
+
+        async def competing_write(self, *args, **kwargs):
+            with database() as db, db.begin():
+                codex_bindings.upsert_codex_binding(db, session.id, "winner")
+            return await commit(self, *args, **kwargs)
+
+        monkeypatch.setattr(DurableRuntimeStore, "commit_codex_binding", competing_write)
+    else:
+        upsert = codex_bindings.upsert_codex_binding
+
+        def fail_after_write(db, *args, **kwargs):
+            upsert(db, *args, **kwargs)
+            db.flush()
+            raise OSError("simulated storage failure")
+
+        monkeypatch.setattr(codex_bindings, "upsert_codex_binding", fail_after_write)
+
+    asyncio.run(_claim_and_run_async(database, settings))
+    with database() as db:
+        binding = codex_bindings.get_codex_binding(db, session.id)
+        assert binding.external_session_id == ("winner" if failure == "race" else "old")
+        assert db.get(RunRecord, run_id).status in {"failed", "interrupted"}
+    with database() as db:
+        assert not any(e.event_type == "runtime.thread_restarted"
+                       for e in list_events(db, principal, tenant.id, run_id, 0))
+    assert not any(c["method"] == "turn/start" for c in state()["calls"])

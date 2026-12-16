@@ -24,12 +24,13 @@ from nexus_core.runtime import (
 
 from .approvals import CodexApprovalBridgePort, handle_codex_server_request, is_token_cancelled
 from .client import (
-    OVERLOAD_ERROR_CODE,
     AppServerWireEvent,
     AsyncCodexAppServerClient,
     CodexAppServerError,
     CodexTransportClosedError,
 )
+from .errors import classify_codex_error
+from .session import prepare_thread
 from .usage import CodexUsageTracker
 from .projector import (
     REASONING_DELTA_METHODS,
@@ -37,7 +38,6 @@ from .projector import (
     TOOL_ITEM_TYPES,
     TOOL_OUTPUT_DELTA_METHODS,
     delta_text,
-    extract_thread_id,
     format_history_seed,
     has_turn_aborted_marker,
     notification_belongs_to_turn,
@@ -46,22 +46,6 @@ from .projector import (
     summarize_file_changes,
     tool_call_from_item,
 )
-
-_AUTH_ERROR_HINTS = (
-    "401 unauthorized",
-    "unauthorized",
-    "invalid_api_key",
-    "incorrect api key",
-    "authentication",
-    "unauthenticated",
-    "not authenticated",
-    "please log in",
-    "please login",
-    "invalid_grant",
-    "token_expired",
-    "expired_token",
-)
-
 
 @dataclass(frozen=True)
 class CodexSessionBindingState:
@@ -78,7 +62,7 @@ class CodexSessionBindingPort(Protocol):
 
     async def save(self, thread_id: str, *, forked_from: str | None = None) -> None: ...
 
-    async def clear(self) -> None: ...
+    async def confirm(self) -> None: ...
 
 
 class CodexDurableStorePort(Protocol):
@@ -164,21 +148,6 @@ class _PausingApprovalBridge:
             )
         finally:
             self._clock.resume()
-
-
-def _classify_codex_error(message: str, stderr_lines: list[str], code: int | None = None) -> str:
-    if code == OVERLOAD_ERROR_CODE:
-        return "codex_overload"
-    combined = (message + "\n" + "\n".join(stderr_lines)).lower()
-    if any(hint in combined for hint in _AUTH_ERROR_HINTS):
-        return "codex_authentication_failed"
-    if "rate limit" in combined or "429" in combined or "too many requests" in combined:
-        return "model_rate_limited"
-    if "context length" in combined or "context_length_exceeded" in combined or "maximum context" in combined:
-        return "model_context_exceeded"
-    if "quota" in combined or "insufficient_quota" in combined:
-        return "model_quota_exhausted"
-    return "runtime_error"
 
 
 class CodexRuntimeAdapter(AgentRuntime):
@@ -286,17 +255,20 @@ class CodexRuntimeAdapter(AgentRuntime):
                 token=token,
             )
 
-            thread_id, resumed = await self._prepare_thread(
-                client,
-                binding=binding,
-                developer_instructions=developer_instructions,
-                history_seed=history_seed,
-                clock=clock,
-                token=token,
-            )
+            async with asyncio.timeout(max(0.0, clock.remaining)):
+                thread_id, resumed = await prepare_thread(
+                    client, self._session_binding, binding, cwd=self._workspace_cwd,
+                    developer_instructions=developer_instructions, read_only=self._read_only,
+                    model=self._model, provider=self._model_provider, token=token,
+                    timeout=self._startup_timeout,
+                )
+            # 仅新线程需要历史。避免把用户原话与工具结果提升为开发者指令。
+            turn_input = [{"type": "text", "text": user_prompt}]
+            if not resumed and history_seed:
+                turn_input.insert(0, {"type": "text", "text": history_seed})
 
             progress.turns = turn_number
-            input_estimate = max(1, (len(developer_instructions.encode("utf-8")) + len(user_prompt.encode("utf-8"))) // 3)
+            input_estimate = max(1, (len(developer_instructions.encode("utf-8")) + sum(len(item["text"].encode("utf-8")) for item in turn_input)) // 3)
             if hasattr(self._store, "start_trajectory_record"):
                 trajectory_id = await self._store.start_trajectory_record(
                     turn_number,
@@ -325,7 +297,7 @@ class CodexRuntimeAdapter(AgentRuntime):
 
             turn_params: dict[str, Any] = {
                 "threadId": thread_id,
-                "input": [{"type": "text", "text": user_prompt}],
+                "input": turn_input,
             }
             if self._model:
                 turn_params["model"] = self._model
@@ -377,7 +349,7 @@ class CodexRuntimeAdapter(AgentRuntime):
             )
             return outcome
         except CodexAppServerError as exc:
-            code = _classify_codex_error(exc.message, client.stderr_tail(), exc.code)
+            code = classify_codex_error(exc.message, client.stderr_tail(), exc.code)
             outcome = RuntimeOutcome("failed", code)
             return outcome
         except TimeoutError:
@@ -417,96 +389,6 @@ class CodexRuntimeAdapter(AgentRuntime):
             with contextlib.suppress(Exception):
                 await self._store.save_progress(progress)
             await client.close()
-
-    async def _prepare_thread(
-        self,
-        client: AsyncCodexAppServerClient,
-        *,
-        binding: CodexSessionBindingState | None = None,
-        developer_instructions: str,
-        history_seed: str,
-        clock: _ActiveClock,
-        token: CancellationTokenPort,
-    ) -> tuple[str, bool]:
-        if binding is None:
-            binding = await self._session_binding.load()
-        base_params: dict[str, Any] = {
-            "cwd": self._workspace_cwd,
-            "personality": "none",
-        }
-        if self._read_only:
-            base_params.update(sandbox="read-only", approvalPolicy="never")
-
-        def checked_thread_id(response: dict[str, Any]) -> str | None:
-            """恢复或分支可能继承先前策略，未确认只读时不得发起 Turn。"""
-            if self._read_only:
-                policy = response.get("sandbox")
-                if (not isinstance(policy, dict) or policy.get("type") != "readOnly"
-                        or policy.get("networkAccess", False) is not False
-                        or response.get("approvalPolicy") != "never"):
-                    raise RuntimeFault("runtime_unavailable")
-            return extract_thread_id(response)
-
-        if developer_instructions:
-            base_params["developerInstructions"] = developer_instructions
-        if self._model:
-            base_params["model"] = self._model
-        if self._model_provider:
-            base_params["modelProvider"] = self._model_provider
-
-        if binding.pending_fork_from_thread_id:
-            source_tid = binding.pending_fork_from_thread_id
-            fork_params = {k: v for k, v in base_params.items() if k != "personality"}
-            fork_params["threadId"] = source_tid
-            try:
-                fork_res = await client.request(
-                    "thread/fork",
-                    fork_params,
-                    timeout=min(self._startup_timeout, max(0.001, clock.remaining)),
-                    token=token,
-                )
-                forked_tid = checked_thread_id(fork_res)
-                if forked_tid:
-                    await self._session_binding.save(forked_tid, forked_from=source_tid)
-                    return forked_tid, True
-            except CodexAppServerError:
-                await self._store.emit(
-                    "runtime.thread_restarted",
-                    {"reason": "fork_failed", "source_thread_id": source_tid[:24]},
-                )
-
-        if binding.external_thread_id:
-            wanted = binding.external_thread_id
-            try:
-                resume_res = await client.request(
-                    "thread/resume",
-                    {"threadId": wanted, **base_params},
-                    timeout=min(self._startup_timeout, max(0.001, clock.remaining)),
-                    token=token,
-                )
-                resumed_tid = checked_thread_id(resume_res)
-                if resumed_tid == wanted:
-                    return wanted, True
-            except CodexAppServerError:
-                pass
-            await self._session_binding.clear()
-            await self._store.emit("runtime.thread_restarted", {"reason": "resume_failed"})
-
-        start_params = dict(base_params)
-        if history_seed:
-            combined = "\n\n".join(p for p in (developer_instructions, history_seed) if p)
-            start_params["developerInstructions"] = combined
-        start_res = await client.request(
-            "thread/start",
-            start_params,
-            timeout=min(self._startup_timeout, max(0.001, clock.remaining)),
-            token=token,
-        )
-        new_tid = checked_thread_id(start_res)
-        if not new_tid:
-            raise CodexAppServerError(code=-32603, message="thread/start returned no thread id")
-        await self._session_binding.save(new_tid)
-        return new_tid, False
 
     async def _drive_turn_events(
         self,
@@ -732,7 +614,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                     )
                 err_obj = turn_obj.get("error")
                 err_text = str(err_obj) if err_obj is not None else ""
-                return RuntimeOutcome("failed", _classify_codex_error(err_text, client.stderr_tail()))
+                return RuntimeOutcome("failed", classify_codex_error(err_text, client.stderr_tail()))
 
             return None
 

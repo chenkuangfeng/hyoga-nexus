@@ -193,6 +193,28 @@ class DurableRuntimeStore:
                        .values(id=RunRecord.id).execution_options(synchronize_session=False))
         return self._run(db)
 
+    @offloaded
+    def commit_codex_binding(
+        self, expected: tuple | None, thread_id: str | None, *, forked_from: str | None = None,
+    ) -> None:
+        """在当前租约和会话锁内核对旧绑定。空线程仅验证，重建与事件一起提交。"""
+        from nexus_platform.sessions.codex_bindings import get_codex_binding, upsert_codex_binding
+
+        with SqlAlchemyUnitOfWork(self.factory) as work:
+            db = work.session
+            run = self._context_write_run(db)
+            db.execute(select(SessionRecord.id).where(SessionRecord.id == run.session_id).with_for_update()).one()
+            row = get_codex_binding(db, run.session_id, lock=True)
+            current = (row.id, row.updated_at, row.external_session_id) if row else None
+            if current != expected:
+                raise RuntimeFault("interrupted", details={"reason": "context_changed"})
+            if thread_id is None:
+                return
+            if row and not forked_from:
+                reason = "resume_missing" if row.external_session_id else "fork_missing"
+                append_event(db, run.id, "runtime.thread_restarted", {"reason": reason})
+            upsert_codex_binding(db, run.session_id, thread_id, forked_from=forked_from)
+
     async def emit(self, kind: str, payload: dict[str, object]) -> None:
         if kind in EPHEMERAL_KINDS and self._publish_ephemeral(kind, payload):
             return  # live-only text goes to the bus without a thread hop or a transaction

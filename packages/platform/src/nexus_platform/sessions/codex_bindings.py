@@ -75,14 +75,14 @@ def copy_session_codex_home(
             shutil.copyfile(path, dest)
 
 
-def get_codex_binding(db: Session, session_id: UUID) -> RuntimeSessionBindingRecord | None:
-    return db.scalar(
-        select(RuntimeSessionBindingRecord).where(
-            RuntimeSessionBindingRecord.session_id == session_id,
-            RuntimeSessionBindingRecord.runtime_type == CODEX_RUNTIME_TYPE,
-            RuntimeSessionBindingRecord.runtime_scope == CODEX_BINDING_SCOPE,
-        )
+def get_codex_binding(db: Session, session_id: UUID, *, lock: bool = False) -> RuntimeSessionBindingRecord | None:
+    """读取当前线程。替换前可在平台事务中锁定旧记录。"""
+    query = select(RuntimeSessionBindingRecord).where(
+        RuntimeSessionBindingRecord.session_id == session_id,
+        RuntimeSessionBindingRecord.runtime_type == CODEX_RUNTIME_TYPE,
+        RuntimeSessionBindingRecord.runtime_scope == CODEX_BINDING_SCOPE,
     )
+    return db.scalar(query.with_for_update() if lock else query)
 
 
 def upsert_codex_binding(
@@ -118,7 +118,7 @@ def upsert_codex_binding(
 
 
 def clear_codex_binding(db: Session, session_id: UUID) -> None:
-    """Drop stored Codex thread bindings (for example after transcript rewind or failed resume)."""
+    """Drop stored Codex thread bindings (for example after transcript rewind)."""
     db.execute(
         delete(RuntimeSessionBindingRecord).where(
             RuntimeSessionBindingRecord.session_id == session_id,

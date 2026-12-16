@@ -30,11 +30,9 @@ from nexus_platform.models.provider_settings import StoredCredentialResolver
 from nexus_platform.persistence.models import RunRecord
 from nexus_platform.runs.dbexec import run_db
 from nexus_platform.sessions.codex_bindings import (
-    clear_codex_binding,
     copy_session_codex_home,
     get_codex_binding,
     session_codex_home,
-    upsert_codex_binding,
 )
 from nexus_runtimes.adapters.codex import (
     NEXUS_PLATFORM_MCP_SERVER,
@@ -93,8 +91,10 @@ def _prepare_session_workspace(context) -> _WorkspaceOutputHolder:
 class _DbCodexSessionBinding:
     """Database-backed ``CodexSessionBindingPort`` with rollout copying for ``thread/fork``."""
 
-    def __init__(self, factory, *, ws_root: Path, tenant_id: UUID, session_id: UUID) -> None:
+    def __init__(self, factory, store, *, ws_root: Path, tenant_id: UUID, session_id: UUID) -> None:
         self._factory = factory
+        self._store = store
+        self._revision = None
         self._ws_root = ws_root
         self._tenant_id = tenant_id
         self._session_id = session_id
@@ -105,6 +105,7 @@ class _DbCodexSessionBinding:
                 row = get_codex_binding(db, self._session_id)
                 if row is None:
                     return None, None, None
+                self._revision = (row.id, row.updated_at, row.external_session_id)
                 caps = row.recovery_capabilities if isinstance(row.recovery_capabilities, dict) else {}
                 pending_fork = caps.get("pending_fork_from_thread_id")
                 source_sid = caps.get("source_session_id")
@@ -133,18 +134,11 @@ class _DbCodexSessionBinding:
         )
 
     async def save(self, thread_id: str, *, forked_from: str | None = None) -> None:
-        def _write() -> None:
-            with self._factory() as db, db.begin():
-                upsert_codex_binding(db, self._session_id, thread_id, forked_from=forked_from)
+        await self._store.commit_codex_binding(self._revision, thread_id, forked_from=forked_from)
 
-        await run_db(_write)
-
-    async def clear(self) -> None:
-        def _delete() -> None:
-            with self._factory() as db, db.begin():
-                clear_codex_binding(db, self._session_id)
-
-        await run_db(_delete)
+    async def confirm(self) -> None:
+        """重用已有线程前再次验证租约与绑定版本。"""
+        await self._store.commit_codex_binding(self._revision, None)
 
 
 class _StoreCodexApprovalBridge:
@@ -410,7 +404,7 @@ async def execute_codex_context(
         adapter_kwargs: dict[str, Any] = {
             "store": store,
             "session_binding": _DbCodexSessionBinding(
-                factory, ws_root=ws_root, tenant_id=context.tenant_id, session_id=context.session_id
+                factory, store, ws_root=ws_root, tenant_id=context.tenant_id, session_id=context.session_id
             ),
             "approval_bridge": _StoreCodexApprovalBridge(store, tool_access=effective_tool_access),
             "workspace_cwd": str(workspace_holder.workspace_dir),

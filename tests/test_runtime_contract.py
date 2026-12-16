@@ -228,7 +228,7 @@ def test_contract_approval_rejection_parity(runtime_kind, database, fake_codex_e
 @pytest.mark.parametrize("runtime_kind", ["native", "codex"])
 def test_contract_cancellation_and_timeout_parity(runtime_kind, database, fake_codex_env):  # noqa: F811
     install_channels(database, RunEventSettings(backend="memory"))
-    codex_bin, set_scenario, _, _ = fake_codex_env
+    codex_bin, set_scenario, read_state, _ = fake_codex_env
 
     # 1. Cancellation parity -> `cancelled`
     principal, tenant, session = _setup_runtime_case(database, runtime_kind)
@@ -237,7 +237,10 @@ def test_contract_cancellation_and_timeout_parity(runtime_kind, database, fake_c
         run_c_id = run_c.id
         task_c = claim_next(db, "contract-worker")
 
+    native_started = asyncio.Event()
+
     async def _slow_native_stream():
+        native_started.set()
         yield ModelChunk("text", text="working...")
         await asyncio.sleep(5.0)
 
@@ -262,12 +265,13 @@ def test_contract_cancellation_and_timeout_parity(runtime_kind, database, fake_c
                     codex_settings_override=CodexSettings(enabled=True, codex_bin=str(codex_bin)),
                 )
             )
-        for _ in range(80):
-            with database() as db:
-                if db.get(RunRecord, run_c_id).status == "running":
-                    break
-            await asyncio.sleep(0.05)
-        await asyncio.sleep(0.1)
+        # 两端均等待模型执行，避免将准备阶段的数据库事务误当作执行中取消。
+        async with asyncio.timeout(10):
+            if runtime_kind == "native":
+                await native_started.wait()
+            else:
+                while not read_state().get("waiting_for_interrupt"):
+                    await asyncio.sleep(0.02)
         with database() as db:
             request_cancel(db, principal, tenant.id, run_c_id)
         await asyncio.wait_for(worker, timeout=10.0)
