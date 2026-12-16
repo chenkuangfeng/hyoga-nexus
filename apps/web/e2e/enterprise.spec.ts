@@ -665,6 +665,11 @@ test('MCP 发布从新增卡片保存端点并展示一次性配置', async ({ p
     const path = new URL(request.url()).pathname
     if (path === '/api/v1/tenants/a/me/permissions') return { body: { apis: ['tools:manage'] } }
     if (path === root + '/knowledge/bases') return { body: { items: [] } }
+    if (path === root + '/mcp-endpoints/endpoint/rotate-token') {
+      writes.push(request.method())
+      return { body: { id: 'endpoint', tenant_id: 'a', enabled: true, created_by: 'u', name: 'new-endpoint',
+        description: '', tool_allowlist: [], kb_ids: [], token: 'rotated-mock-token' } }
+    }
     if (path === root + '/mcp-endpoints') {
       if (request.method() === 'GET') return { body: [] }
       const input = request.postDataJSON()
@@ -677,10 +682,38 @@ test('MCP 发布从新增卡片保存端点并展示一次性配置', async ({ p
   await page.locator('.channel-card--add').click()
   const editor = page.locator('.setting-drawer:visible')
   await editor.locator('input').first().fill('new-endpoint')
+  await editor.locator('.tool-group strong').filter({ hasText: '网页' }).click()
+  await editor.getByText('web_fetch', { exact: true }).click()
   await editor.getByRole('button', { name: '保存', exact: true }).click()
-  await expect(page.locator('.token-snippet')).toContainText('one-time-mock-token')
+  const snippet = editor.locator('.token-snippet').last()
+  await expect(snippet).toContainText('Bearer one-time-mock-token')
+  await expect(snippet).toContainText(new URL(page.url()).origin + '/mcp/endpoint')
+  await editor.getByText('Claude Code', { exact: true }).click()
+  await expect(snippet).toContainText('claude mcp add')
+  await expect(snippet).toContainText('Bearer <TOKEN>')
+  await editor.getByText('stdio', { exact: true }).click()
+  await expect(snippet).toContainText('mcp-remote')
+  await expect(snippet).not.toContainText('one-time-mock-token')
+  const close = editor.locator('.setting-drawer__footer-right').getByRole('button', { name: '关闭' })
+  await close.click()
+  await expect(page.getByText(/one-time-mock-token/)).toHaveCount(0)
+  const menu = page.locator('.channel-card__actions button').first()
+  await page.locator('.channel-card--clickable').hover()
+  await menu.click()
+  await page.getByText('接入指南', { exact: true }).click()
+  await expect(snippet).toContainText('Bearer <TOKEN>')
+  await close.click()
   await expect(page.locator('.channel-card__title').filter({ hasText: 'new-endpoint' })).toBeVisible()
-  expect(writes).toEqual([{ name: 'new-endpoint', description: '', tool_allowlist: [], kb_ids: [] }])
+  expect(writes).toEqual([{ name: 'new-endpoint', description: '', tool_allowlist: ['web_search'], kb_ids: [] }])
+  await menu.focus()
+  await menu.click()
+  await page.getByText('轮换令牌', { exact: true }).click()
+  await page.locator('.t-dialog:visible').getByRole('button', { name: /^(确认|确定)$/ }).click()
+  await expect(snippet).toContainText('Bearer rotated-mock-token')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(snippet).toBeInViewport()
+  await expect.poll(() => snippet.evaluate(el => el.getBoundingClientRect().right)).toBeLessThanOrEqual(390)
+  expect(writes.slice(1)).toEqual(['POST'])
 })
 
 test('企业渠道只提供七类企业机器人并说明成员绑定流程', async ({ page, api }) => {

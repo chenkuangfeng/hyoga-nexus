@@ -282,6 +282,12 @@ export default {
     protocols: { openai_chat_completions: 'OpenAI Chat Completions', openai_responses: 'OpenAI Responses', anthropic_messages: 'Anthropic Messages' }, save: 'Save'
   },
   adminConnections: {
+    history: '대화 기록',
+    settings: '엔드포인트 설정',
+    connect: '연결 안내',
+    token: '액세스 토큰',
+    placeholderHint: '사용 전에 <TOKEN>을 교체하세요. 분실한 경우 엔드포인트 메뉴에서 토큰을 재발급하세요.',
+    allKnowledge: '허용된 모든 지식 베이스',
     description: 'Manage external read-only MCP access for this enterprise.', scopeHint: 'Endpoints expose only the selected read-only tools and knowledge bases. An empty knowledge scope means all knowledge bases available to the calling identity.', noDescription: 'No description provided.', createTitle: 'Create MCP endpoint', editTitle: 'Edit MCP endpoint', allowedTools: '{count} allowed tools', selectedKnowledge: '{count} knowledge bases selected', saved: 'MCP endpoint updated.', deleted: 'MCP endpoint deleted.', tokenRevoked: 'MCP endpoint token revoked.'
   },
   adminAgents: {

@@ -282,6 +282,12 @@ export default {
     protocols: { openai_chat_completions: 'OpenAI Chat Completions', openai_responses: 'OpenAI Responses', anthropic_messages: 'Anthropic Messages' }, save: 'Save'
   },
   adminConnections: {
+    history: 'История диалогов',
+    settings: 'Настройки точки доступа',
+    connect: 'Подключение',
+    token: 'Токен доступа',
+    placeholderHint: 'Замените <TOKEN> перед использованием. При утере перевыпустите токен в меню точки доступа.',
+    allKnowledge: 'Все доступные базы знаний',
     description: 'Manage external read-only MCP access for this enterprise.', scopeHint: 'Endpoints expose only the selected read-only tools and knowledge bases. An empty knowledge scope means all knowledge bases available to the calling identity.', noDescription: 'No description provided.', createTitle: 'Create MCP endpoint', editTitle: 'Edit MCP endpoint', allowedTools: '{count} allowed tools', selectedKnowledge: '{count} knowledge bases selected', saved: 'MCP endpoint updated.', deleted: 'MCP endpoint deleted.', tokenRevoked: 'MCP endpoint token revoked.'
   },
   adminAgents: {

@@ -241,7 +241,7 @@ WeKnora e1f9a6166 `Toolbox.vue` 的技能与 MCP 注册职责拆分保留，MCP 
 
 ## 发布集成与工具箱
 
-IM 集成由发布集成导航进入，按 WeKnora `IMChannelPanel.vue` 和 `channel-panel-list.less` 展示智能体选择、计数、渠道卡片与新增抽屉。列表与审核访问企业渠道接口，新增访问智能体渠道接口并选择已有的企业微信应用。MCP 发布沿用 `McpServerIntegrationSettings.vue` 的计数、卡片和配置抽屉，令牌仅在签发后显示一次。工具箱按 WeKnora `Toolbox.vue` 组织标题和标签栏，技能和 MCP 接入各自的新增按钮、搜索与计数，内置工具继续使用企业工具目录接口。
+IM 集成由发布集成导航进入，按 WeKnora `IMChannelPanel.vue` 和 `channel-panel-list.less` 展示智能体选择、计数、渠道卡片与新增抽屉。列表与审核访问企业渠道接口，新增访问智能体渠道接口并选择已有的企业微信应用。MCP 发布沿用 WeKnora `McpServerIntegrationSettings.vue` 的卡片、工具分组、配置与接入两步抽屉及 `mcpServerIntegration.ts` 的客户端示例。工具由 Nexus 固定只读目录提供，启停保留菜单确认。创建或轮换后仅在当前抽屉显示令牌，重新打开时 HTTP JSON 使用占位符。Claude Code 与 stdio 示例始终使用占位符，避免明文进入命令历史或进程参数。工具箱按 WeKnora `Toolbox.vue` 组织标题和标签栏，技能和 MCP 接入各自的新增按钮、搜索与计数，内置工具继续使用企业工具目录接口。
 
 企业知识库和智能体共用 WeKnora 的 `ResourceSortControl.vue`，按后台返回的创建时间、更新时间及名称组织列表。数据扩展的解析、向量和存储沿用各自 WeKnora 设置页，Nexus 图存储复用配置卡片和新增卡片形态。模型编辑器沿用 `ModelEditorDialog.vue` 的类型选择、接入分区及底部测试区。源码与许可见 [WeKnora 声明](weknora-license.txt)。
 

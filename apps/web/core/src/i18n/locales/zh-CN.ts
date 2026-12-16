@@ -289,6 +289,12 @@ export default {
   },
 
   adminConnections: {
+    history: '历史对话',
+    settings: '端点配置',
+    connect: '接入指南',
+    token: '访问令牌',
+    placeholderHint: '替换 <TOKEN> 后再使用配置。令牌遗失时，请在端点菜单中轮换令牌。',
+    allKnowledge: '全部授权知识库',
     description: '管理当前企业对外提供的只读 MCP 连接。', scopeHint: '连接只暴露所选只读工具和知识库。知识库范围留空时，调用者可访问其有权访问的全部知识库。', noDescription: '暂无说明。', createTitle: '创建 MCP 连接', editTitle: '编辑 MCP 连接', allowedTools: '允许 {count} 个工具', selectedKnowledge: '已选择 {count} 个知识库', saved: 'MCP 连接已更新。', deleted: 'MCP 连接已删除。', tokenRevoked: 'MCP 连接令牌已撤销。'
   },
   adminAgents: {
