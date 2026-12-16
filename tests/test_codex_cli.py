@@ -17,6 +17,7 @@ from nexus_runtimes.adapters.codex.client import (
     AsyncCodexAppServerClient, build_clean_env, resolve_codex_command,
 )
 from nexus_runtimes.adapters.codex.probe import probe_codex_cli_sync
+from nexus_runtimes.adapters.codex.usage import CodexUsageTracker
 
 
 @pytest.fixture
@@ -142,6 +143,7 @@ async def _measure(cli, *, endpoint=None, key=None):
                 turn = await client.request("turn/start", {
                     "threadId": thread, "input": [{"type": "text", "text": "Reply only OK. Do not use tools."}],
                 })
+                tracker = CodexUsageTracker(resumed=method == "thread/resume")
                 usage = []
                 text_size = 0
                 max_depth = 0
@@ -161,6 +163,10 @@ async def _measure(cli, *, endpoint=None, key=None):
                         if "first_text" not in timings:
                             mark("first_text")
                     if name == "thread/tokenUsage/updated":
+                        if data["turnId"] == turn["turn"]["id"]:
+                            tracker.update(data)
+                        else:
+                            tracker.seed(data)
                         counts = data["tokenUsage"]
                         usage.append((counts["last"]["totalTokens"], counts["total"]["totalTokens"]))
                     if name == "turn/completed" and data["turn"]["id"] == turn["turn"]["id"]:
@@ -179,6 +185,8 @@ async def _measure(cli, *, endpoint=None, key=None):
                     assert text_size == 65536
                     expected = 160 if method == "thread/start" else 265
                     assert usage[-1] == (105, expected)
+                    assert not tracker.incomplete
+                    assert tracker.usage["total_tokens"] == (160 if method == "thread/start" else 105)
                     if method == "thread/start":
                         assert (55, 55) in usage
         finally:

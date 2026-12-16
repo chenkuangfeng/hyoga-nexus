@@ -30,6 +30,7 @@ from .client import (
     CodexAppServerError,
     CodexTransportClosedError,
 )
+from .usage import CodexUsageTracker
 from .projector import (
     REASONING_DELTA_METHODS,
     TEXT_DELTA_METHODS,
@@ -39,7 +40,6 @@ from .projector import (
     extract_thread_id,
     format_history_seed,
     has_turn_aborted_marker,
-    normalize_token_usage,
     notification_belongs_to_turn,
     project_tool_completion,
     split_request_messages,
@@ -282,18 +282,17 @@ class CodexRuntimeAdapter(AgentRuntime):
             binding = await self._session_binding.load()
             await client.start()
             await client.initialize(
-                timeout=min(self._startup_timeout, max(1.0, clock.remaining)),
+                timeout=min(self._startup_timeout, max(0.001, clock.remaining)),
                 token=token,
             )
 
-            thread_id = await self._prepare_thread(
+            thread_id, resumed = await self._prepare_thread(
                 client,
                 binding=binding,
                 developer_instructions=developer_instructions,
                 history_seed=history_seed,
                 clock=clock,
                 token=token,
-                on_attempt=record_attempt,
             )
 
             progress.turns = turn_number
@@ -333,12 +332,13 @@ class CodexRuntimeAdapter(AgentRuntime):
             if self._reasoning_effort is not None:
                 turn_params["effort"] = self._reasoning_effort
 
+            # 仅提交 Turn 和确认的后续模型调用占模型预算，RPC 过载退避不占。
+            await record_attempt()
             turn_resp = await client.request(
                 "turn/start",
                 turn_params,
-                timeout=min(30.0, max(1.0, clock.remaining)),
+                timeout=min(30.0, max(0.001, clock.remaining)),
                 token=token,
-                on_attempt=record_attempt,
             )
             turn_obj = turn_resp.get("turn") if isinstance(turn_resp.get("turn"), dict) else {}
             raw_turn_id = turn_obj.get("id") or turn_resp.get("turnId")
@@ -349,6 +349,8 @@ class CodexRuntimeAdapter(AgentRuntime):
                 thread_id=thread_id,
                 turn_id=turn_id,
                 turn_number=turn_number,
+                tracker=CodexUsageTracker(resumed=resumed),
+                attempt_limit=attempt_limit,
                 budget=budget,
                 progress=progress,
                 clock=clock,
@@ -425,8 +427,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         history_seed: str,
         clock: _ActiveClock,
         token: CancellationTokenPort,
-        on_attempt: Callable[[], Any],
-    ) -> str:
+    ) -> tuple[str, bool]:
         if binding is None:
             binding = await self._session_binding.load()
         base_params: dict[str, Any] = {
@@ -461,14 +462,13 @@ class CodexRuntimeAdapter(AgentRuntime):
                 fork_res = await client.request(
                     "thread/fork",
                     fork_params,
-                    timeout=min(self._startup_timeout, max(1.0, clock.remaining)),
+                    timeout=min(self._startup_timeout, max(0.001, clock.remaining)),
                     token=token,
-                    on_attempt=on_attempt,
                 )
                 forked_tid = checked_thread_id(fork_res)
                 if forked_tid:
                     await self._session_binding.save(forked_tid, forked_from=source_tid)
-                    return forked_tid
+                    return forked_tid, True
             except CodexAppServerError:
                 await self._store.emit(
                     "runtime.thread_restarted",
@@ -481,13 +481,12 @@ class CodexRuntimeAdapter(AgentRuntime):
                 resume_res = await client.request(
                     "thread/resume",
                     {"threadId": wanted, **base_params},
-                    timeout=min(self._startup_timeout, max(1.0, clock.remaining)),
+                    timeout=min(self._startup_timeout, max(0.001, clock.remaining)),
                     token=token,
-                    on_attempt=on_attempt,
                 )
                 resumed_tid = checked_thread_id(resume_res)
                 if resumed_tid == wanted:
-                    return wanted
+                    return wanted, True
             except CodexAppServerError:
                 pass
             await self._session_binding.clear()
@@ -500,15 +499,14 @@ class CodexRuntimeAdapter(AgentRuntime):
         start_res = await client.request(
             "thread/start",
             start_params,
-            timeout=min(self._startup_timeout, max(1.0, clock.remaining)),
+            timeout=min(self._startup_timeout, max(0.001, clock.remaining)),
             token=token,
-            on_attempt=on_attempt,
         )
         new_tid = checked_thread_id(start_res)
         if not new_tid:
             raise CodexAppServerError(code=-32603, message="thread/start returned no thread id")
         await self._session_binding.save(new_tid)
-        return new_tid
+        return new_tid, False
 
     async def _drive_turn_events(
         self,
@@ -517,6 +515,8 @@ class CodexRuntimeAdapter(AgentRuntime):
         thread_id: str,
         turn_id: str | None,
         turn_number: int,
+        tracker: CodexUsageTracker,
+        attempt_limit: int,
         budget: ExecutionBudget,
         progress: RuntimeProgress,
         clock: _ActiveClock,
@@ -530,6 +530,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         reasoning_parts: list[str] = []
         latest_usage: dict[str, int] = {}
         base_tokens = progress.tokens
+        started = False
         interrupt_sent = False
 
         async def persist_interim_messages() -> None:
@@ -539,17 +540,22 @@ class CodexRuntimeAdapter(AgentRuntime):
                     await self._store.message(ModelMessage("assistant", interim_text))
 
         async def handle_notification(note: dict[str, Any]) -> RuntimeOutcome | None:
-            nonlocal turn_id, latest_usage
+            nonlocal turn_id, latest_usage, started
             method = str(note.get("method") or "")
             params = note.get("params") if isinstance(note.get("params"), dict) else {}
 
+            # thread/resume 会在 turn/started 之前回放上一轮的用量，不能作为本次消费发布。
+            if not notification_belongs_to_turn(note, thread_id=thread_id, turn_id=turn_id):
+                if (not started and method == "thread/tokenUsage/updated"
+                        and params.get("threadId") == thread_id and params.get("turnId")):
+                    tracker.seed(params)
+                return None
+
             if method == "turn/started":
+                started = True
                 turn_obj = params.get("turn") if isinstance(params.get("turn"), dict) else {}
                 if turn_id is None and isinstance(turn_obj.get("id"), str):
                     turn_id = turn_obj["id"]
-                return None
-
-            if not notification_belongs_to_turn(note, thread_id=thread_id, turn_id=turn_id):
                 return None
 
             if method in TEXT_DELTA_METHODS:
@@ -575,14 +581,26 @@ class CodexRuntimeAdapter(AgentRuntime):
                 return None
 
             if method == "thread/tokenUsage/updated":
-                usage = normalize_token_usage(params)
+                usage = tracker.update(params)
+                if tracker.incomplete and not progress.state.get("codex_usage_incomplete"):
+                    progress.state["codex_usage_incomplete"] = True
+                    await self._store.emit("runtime.usage_incomplete", {"turn": turn_number})
                 if usage is not None:
                     latest_usage = usage
+                    if tracker.calls > 1:
+                        progress.model_attempts += 1
                     progress.tokens = base_tokens + usage["total_tokens"]
                     await self._store.emit(
                         "usage.updated",
                         {"turn": turn_number, **usage, "run_total_tokens": progress.tokens},
                     )
+                    if progress.model_attempts > attempt_limit:
+                        details = {"reason": "max_model_attempts", "used": progress.model_attempts,
+                                   "limit": attempt_limit}
+                        await self._store.emit("budget.exhausted", {"turns": progress.turns,
+                                                                    "tokens": progress.tokens, **details})
+                        await self._interrupt_quietly(client, thread_id, turn_id)
+                        return RuntimeOutcome("failed", "budget_exhausted", error_details=details)
                     if budget.max_tokens > 0 and progress.tokens > budget.max_tokens:
                         details = {"reason": "max_tokens", "used": progress.tokens, "limit": budget.max_tokens}
                         await self._store.emit(
@@ -591,6 +609,9 @@ class CodexRuntimeAdapter(AgentRuntime):
                         )
                         await self._interrupt_quietly(client, thread_id, turn_id)
                         return RuntimeOutcome("failed", "budget_exhausted", error_details=details)
+                if tracker.incomplete and budget.max_tokens > 0:
+                    await self._interrupt_quietly(client, thread_id, turn_id)
+                    return RuntimeOutcome("failed", "runtime_error")
                 return None
 
             if method == "item/started":

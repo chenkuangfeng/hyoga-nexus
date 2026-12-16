@@ -6,7 +6,7 @@ Designed for Nexus's single-event-loop multi-Run worker:
 - The subprocess runs in its own POSIX session/process group (``start_new_session=True``) so
   ``close()`` terminates both ``codex`` and any child MCP/command processes it spawned.
 - Outbound ``-32001`` overload errors retry with bounded exponential backoff + symmetric jitter,
-  honoring cancellation and reporting each retry attempt to the Run budget counter.
+  honoring cancellation and sharing a single timeout across retries.
 """
 from __future__ import annotations
 
@@ -289,6 +289,17 @@ class AsyncCodexAppServerClient:
         on_attempt: Callable[[], Awaitable[None] | None] | None = None,
     ) -> dict[str, Any]:
         """Send a JSON-RPC request and await its result, with ``-32001`` overload backoff."""
+        # 包含退避、写入及等待响应的总截止时间。超时后不重放结果未知的调用。
+        async with asyncio.timeout(timeout):
+            return await self._request_with_retries(
+                method, params, timeout, token, overload_retries, base_backoff_seconds, on_attempt
+            )
+
+    async def _request_with_retries(
+        self, method: str, params: dict[str, Any] | None, timeout: float,
+        token: CancellationTokenPort | None, overload_retries: int, base_backoff_seconds: float,
+        on_attempt: Callable[[], Awaitable[None] | None] | None,
+    ) -> dict[str, Any]:
         attempt = 0
         while True:
             if on_attempt is not None:

@@ -208,6 +208,10 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
             if scenario.get("fail_resume") or not rollout.exists():
                 send({"id": rid, "error": {"code": -32602, "message": f"thread {wanted} not found"}})
                 continue
+            if scenario.get("baseline"):
+                send({"method": "thread/tokenUsage/updated", "params": {
+                    "threadId": wanted, "turnId": "previous", "tokenUsage": {
+                        "total": {"totalTokens": scenario["baseline"]}}}})
             active_thread = wanted
             send({"id": rid, "result": {**policy, "thread": {"id": wanted}}})
             continue
@@ -241,6 +245,15 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
             send({"method": "turn/started", "params": {"threadId": tid, "turn": {"id": turn_id}}})
 
             mode = scenario.get("mode", "basic")
+
+            if mode == "metered":
+                for last, total in scenario["usage"]:
+                    send({"method": "thread/tokenUsage/updated", "params": {
+                        "threadId": tid, "turnId": turn_id, "tokenUsage": {
+                            "last": {"totalTokens": last}, "total": {"totalTokens": total}}}})
+                send({"method": "turn/completed", "params": {
+                    "threadId": tid, "turn": {"id": turn_id, "status": "completed"}}})
+                continue
 
             if mode == "crash_mid_turn":
                 send({"method": "item/agentMessage/delta", "params": {"threadId": tid, "turnId": turn_id, "delta": "partial..."}})
@@ -1090,3 +1103,75 @@ def test_session_home_only_copies_bound_rollout(tmp_path):
     (parent.parent / str(redirected)).symlink_to(parent, target_is_directory=True)
     with pytest.raises(ValueError):
         session_codex_home(tmp_path, tenant, redirected)
+
+
+def test_codex_usage_resume_replay_and_budget(database, fake_codex_env):
+    """复现真实 CLI 两次调用、重复通知、旧线程回放及累计超限。"""
+    binary, scenario, _, overload = fake_codex_env
+    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    principal, tenant, _, _, session = _create_codex_stack(database, budgets={"max_tokens": 200})
+    overload(1)
+    for index, (baseline, usage, expected, status) in enumerate([
+        (0, [(55, 55), (55, 55), (105, 160)], 160, "completed"),
+        (160, [(105, 265)], 105, "completed"),
+        (265, [(120, 385), (120, 505)], 240, "failed"),
+    ]):
+        scenario(mode="metered", usage=usage, baseline=baseline)
+        with database() as db:
+            run, _ = create_run(db, principal, tenant.id, session.id, message="measure",
+                                idempotency_key=f"meter-{index}")
+            run_id = run.id
+        asyncio.run(_claim_and_run_async(database, settings))
+        with database() as db:
+            result = db.get(RunRecord, run_id)
+            assert result.status == status
+            if status == "failed":
+                assert result.error_code == "budget_exhausted"
+            row = db.scalar(select(RunTrajectoryRecord).where(RunTrajectoryRecord.run_id == run_id))
+            assert row.usage["total_tokens"] == row.run_total_tokens == expected
+        with database() as db:
+            events = [e for e in list_events(db, principal, tenant.id, run_id, 0)
+                      if e.event_type == "usage.updated"]
+            assert len(events) == len(set(usage))
+            assert events[-1].payload["run_total_tokens"] == expected
+
+
+def test_usage_tracker_preserves_breakdown_and_flags_uncertain_totals():
+    from nexus_runtimes.adapters.codex.usage import CodexUsageTracker
+
+    def counts(n):
+        return {"tokenUsage": {"total": {
+            "inputTokens": 80 * n, "cachedInputTokens": 30 * n, "outputTokens": 20 * n,
+            "reasoningOutputTokens": 10 * n, "totalTokens": 100 * n,
+        }, "last": {"totalTokens": 100}}}
+
+    tracker = CodexUsageTracker(resumed=True)
+    tracker.seed(counts(10))
+    assert tracker.update(counts(11))["total_tokens"] == 100
+    assert tracker.update(counts(11)) is None
+    assert tracker.update(counts(13)) == {
+        "input_tokens": 240, "output_tokens": 60, "cached_tokens": 90,
+        "uncached_input_tokens": 150, "total_tokens": 300, "reasoning_tokens": 30,
+    }
+    assert tracker.update(counts(12)) is None
+    assert tracker.incomplete and tracker.usage["total_tokens"] == 300
+    missing = CodexUsageTracker(resumed=True)
+    assert missing.update(counts(20))["total_tokens"] == 100
+    assert missing.incomplete
+
+
+def test_rpc_backoff_shares_one_deadline(monkeypatch):
+    """明确过载时的退避时间不能越过请求剩余预算。"""
+    from nexus_runtimes.adapters.codex.client import AsyncCodexAppServerClient, CodexAppServerError
+
+    client = AsyncCodexAppServerClient()
+    attempts = []
+
+    async def overloaded(*args, **kwargs):
+        attempts.append(1)
+        raise CodexAppServerError(-32001, "overloaded")
+
+    monkeypatch.setattr(client, "_request_once", overloaded)
+    with pytest.raises(TimeoutError):
+        asyncio.run(client.request("thread/start", timeout=0.03, base_backoff_seconds=1))
+    assert len(attempts) == 1
