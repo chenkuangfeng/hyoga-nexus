@@ -7,7 +7,7 @@ FAILURE_REASONS = frozenset({
     'input_tokens', 'request_tokens', 'tool_repeats', 'tool_failures', 'model_output_chars', 'model_response_bytes', 'model_tool_calls',
     'rapid_refill', 'fixed_context', 'context_summary_failed',
     'model_timeout', 'model_rate_limited', 'worker_shutdown', 'worker_lease_lost', 'worker_monitor_failed',
-    'codex_process_exited', 'codex_stream_closed', 'codex_turn_aborted',
+    'codex_buffer_overflow', 'codex_process_exited', 'codex_stream_closed', 'codex_turn_aborted',
 })
 
 
@@ -100,6 +100,7 @@ def failure_message(code: str | None, details: object = None) -> str | None:
         'worker_shutdown': 'Worker 正在关闭，执行已中断；请检查服务重启或停机记录，确认工具结果后重新发起任务。',
         'worker_lease_lost': 'Worker 已失去本次任务的执行租约，运行被中断；请检查 Worker 心跳、数据库连接和服务重启记录。',
         'worker_monitor_failed': 'Worker 的心跳或取消状态监测失败，运行被中断；请检查数据库和事件通道连接。',
+        'codex_buffer_overflow': 'Codex 输出超过事件缓冲上限，运行已中断。请检查工具状态并缩小输出范围。',
         'codex_process_exited': 'Codex 子进程在返回回合终态前异常退出，执行已中断；请检查 Worker 日志与工具执行状态。',
         'codex_stream_closed': 'Codex 协议通道在回合结束前意外关闭，执行已中断；请检查命令输出与进程状态。',
         'codex_turn_aborted': 'Codex 回合被服务端中止，执行已中断；请检查上游响应或重新发起任务。',

@@ -26,6 +26,8 @@ from typing import Any
 
 from nexus_core.runtime import CancellationTokenPort
 
+from .buffer import AppServerWireEvent, WireBuffer
+
 #: 16 MiB per JSON-RPC line so large ``aggregatedOutput`` payloads never hit asyncio's 64 KiB default.
 STDIO_LINE_LIMIT = 16 * 1024 * 1024
 OVERLOAD_ERROR_CODE = -32001
@@ -183,14 +185,6 @@ class CodexTransportClosedError(CodexAppServerError):
     """The stdio pipe closed or ``close()`` terminated the subprocess while a request was in flight."""
 
 
-@dataclass(frozen=True)
-class AppServerWireEvent:
-    """One inbound server notification, server-initiated request, or EOF sentinel."""
-
-    kind: str  # "notification" | "server_request" | "eof"
-    payload: dict[str, Any]
-
-
 class AsyncCodexAppServerClient:
     """Bidirectional JSON-RPC 2.0 client over ``codex app-server --listen stdio://``."""
 
@@ -214,7 +208,7 @@ class AsyncCodexAppServerClient:
         self._proc: asyncio.subprocess.Process | None = None
         self._next_id = 1
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
-        self._events: asyncio.Queue[AppServerWireEvent] = asyncio.Queue()
+        self._events = WireBuffer()
         self._stderr_tail: list[str] = []
         self._stdout_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
@@ -390,7 +384,10 @@ class AsyncCodexAppServerClient:
         token: CancellationTokenPort | None = None,
     ) -> AppServerWireEvent | None:
         """Await the next notification, server request or EOF; returns ``None`` on poll timeout."""
-        get_task = asyncio.create_task(self._events.get())
+        # 先等可读信号，再同步取出消息，避免轮询超时和数据到达竞态吞掉事件。
+        if self._events.qsize():
+            return self._events.get_nowait()
+        get_task = asyncio.create_task(self._events.ready.wait())
         cancel_task = asyncio.create_task(token.wait()) if token is not None else None
         wait_set: set[asyncio.Task[Any]] = {get_task}
         if cancel_task is not None:
@@ -398,7 +395,7 @@ class AsyncCodexAppServerClient:
         try:
             done, _ = await asyncio.wait(wait_set, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
             if get_task in done:
-                return get_task.result()
+                return self._events.get_nowait()
             return None
         finally:
             if not get_task.done():
@@ -422,6 +419,16 @@ class AsyncCodexAppServerClient:
             if event.kind == "eof":
                 break
         return drained
+
+    @property
+    def buffer_overflowed(self) -> bool:
+        """缓冲超限时消费者必须中断，不能把残缺输出当作完整结果。"""
+        return self._events.overflowed
+
+    def buffer_metrics(self) -> dict[str, int]:
+        """返回不含内容的缓冲高水位和合并计数。"""
+        return {"peak_wire_bytes": self._events.peak_bytes, "peak_batches": self._events.peak_batches,
+                "merged_deltas": self._events.merged}
 
     def stderr_tail(self, lines: int = 20) -> list[str]:
         """Return the last ``lines`` sanitized lines of stderr."""
@@ -522,9 +529,11 @@ class AsyncCodexAppServerClient:
                     if fut is not None and not fut.done():
                         fut.set_result(msg)
                 elif has_id and has_method:
-                    await self._events.put(AppServerWireEvent("server_request", msg))
+                    if not self._events.offer(AppServerWireEvent("server_request", msg), len(raw)):
+                        break
                 elif has_method:
-                    await self._events.put(AppServerWireEvent("notification", msg))
+                    if not self._events.offer(AppServerWireEvent("notification", msg), len(raw)):
+                        break
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -532,7 +541,7 @@ class AsyncCodexAppServerClient:
         finally:
             self._eof_seen = True
             self._fail_pending("codex app-server stdout closed")
-            await self._events.put(AppServerWireEvent("eof", {}))
+            self._events.offer(AppServerWireEvent("eof", {}), 0)
 
     async def _read_stderr(self) -> None:
         assert self._proc is not None and self._proc.stderr is not None

@@ -28,6 +28,7 @@ test('historical generic failures do not guess token exhaustion or cancellation'
   assert.match(describeRunFailure('interrupted', { reason: 'worker_shutdown' }, t), /Worker 正在关闭/)
   assert.match(describeRunFailure('interrupted', { reason: 'worker_monitor_failed' }, t), /监测失败/)
   assert.match(describeRunFailure('interrupted', { reason: 'codex_process_exited' }, t), /Codex 子进程/)
+  assert.match(describeRunFailure('interrupted', { reason: 'codex_buffer_overflow' }, t), /缓冲上限/)
   assert.match(describeRunFailure('codex_mcp_url_not_configured', undefined, t), /mcp_base_url/)
 })
 test('unknown reasons, private messages and nonfinite counters never reach the explanation', () => {

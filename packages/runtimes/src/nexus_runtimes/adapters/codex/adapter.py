@@ -345,7 +345,9 @@ class CodexRuntimeAdapter(AgentRuntime):
             outcome = RuntimeOutcome(
                 "cancelled" if cancelled else "interrupted",
                 "cancelled" if cancelled else "interrupted",
-                error_details={} if cancelled else {"reason": "codex_stream_closed"},
+                error_details={} if cancelled else {"reason": (
+                    "codex_buffer_overflow" if client.buffer_overflowed else "codex_stream_closed"
+                )},
             )
             return outcome
         except CodexAppServerError as exc:
@@ -381,6 +383,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                             "turn_id": turn_id,
                             "content": final_assistant_text[:4000],
                             "total_tokens": latest_usage.get("total_tokens"),
+                            "buffer": client.buffer_metrics(),
                         },
                         usage=latest_usage,
                         run_total_tokens=progress.tokens if progress.tokens > 0 else latest_usage.get("total_tokens"),
@@ -644,6 +647,9 @@ class CodexRuntimeAdapter(AgentRuntime):
                     return await self._drain_after_interrupt(client, handle_notification), "", latest_usage
                 continue
 
+            if client.buffer_overflowed and not is_token_cancelled(token):
+                return RuntimeOutcome("interrupted", "interrupted",
+                                      error_details={"reason": "codex_buffer_overflow"}), "", latest_usage
             if event.kind == "eof":
                 if is_token_cancelled(token):
                     return RuntimeOutcome("cancelled", "cancelled"), "", latest_usage
@@ -654,13 +660,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                 )
 
             if event.kind == "server_request":
-                # Drain already-queued item/started events first so pending_file_changes is populated.
-                for queued in client.drain_nowait(limit=8):
-                    if queued.kind == "notification":
-                        early = await handle_notification(queued.payload)
-                        if early is not None:
-                            final_ans = completed_agent_messages[-1] if completed_agent_messages else ""
-                            return early, final_ans, latest_usage
+                # 先前的 item/started 已按 FIFO 处理。抢读后续事件会丢掉并发审批和 EOF。
                 aborted = await handle_codex_server_request(
                     client,
                     event.payload,
