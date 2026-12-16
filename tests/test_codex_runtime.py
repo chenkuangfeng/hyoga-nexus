@@ -538,6 +538,15 @@ def test_probe_version_gate_and_clean_env_scrubbing(fake_codex_env, monkeypatch)
     assert matrix.supports("network_control") is False
     assert matrix.status_of("steer") == "unsupported"
 
+    # The version floor alone must never imply that initialize succeeded.
+    set_scenario(version="codex-cli 0.125.0")
+    assert asyncio.run(probe_codex_runtime(str(codex_bin))).handshake_verified
+    set_scenario(version="codex-cli 0.125.0", fail_initialize=True)
+    failed = asyncio.run(probe_codex_runtime(str(codex_bin)))
+    assert failed.reason == "initialize_failed"
+    assert not failed.handshake_verified
+    assert not failed.capabilities().supports("text_stream")
+
     # Below 0.125.0 minimum -> unsupported
     set_scenario(version="codex-cli 0.124.9")
     probe_old = probe_codex_cli_sync(str(codex_bin))

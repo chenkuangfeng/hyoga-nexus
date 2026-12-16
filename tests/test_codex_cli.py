@@ -1,0 +1,204 @@
+"""真实 Codex stdio 契约。显式选择 CLI 与环回模型，在线测试须显式启用。"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from time import perf_counter
+
+import pytest
+
+from nexus_runtimes.adapters.codex.client import (
+    AsyncCodexAppServerClient, build_clean_env, resolve_codex_command,
+)
+from nexus_runtimes.adapters.codex.probe import probe_codex_cli_sync
+
+
+@pytest.fixture
+def cli(tmp_path):
+    """隔离认证和工作目录。显式指定无效二进制时应失败。"""
+    binary = os.getenv("NEXUS_TEST_CODEX_BIN")
+    if not binary:
+        pytest.skip("设置 NEXUS_TEST_CODEX_BIN 后启用真实 CLI")
+    binary = shutil.which(binary)
+    assert binary, "指定的 Codex CLI 不可用"
+    home = tmp_path / "home"
+    work = tmp_path / "work"
+    home.mkdir()
+    work.mkdir()
+    return binary, home, work
+
+
+def test_cli_schema(cli):
+    """校验协议入口与用量字段。声明可见不代表在线能力已验证。"""
+    binary, home, work = cli
+    subprocess.run(
+        [*resolve_codex_command(binary), "app-server", "generate-json-schema", "--out", str(work)],
+        env=build_clean_env(codex_home=str(home)), cwd=work, check=True, timeout=30,
+    )
+    for name, methods in {
+        "ClientRequest": ("thread/start", "thread/resume", "thread/fork", "turn/start", "turn/steer"),
+        "ServerRequest": ("item/tool/requestUserInput", "item/commandExecution/requestApproval"),
+        "ServerNotification": ("thread/tokenUsage/updated", "thread/compacted", "turn/completed"),
+    }.items():
+        schema = json.loads((work / f"{name}.json").read_text("utf-8"))
+        declared = {method for item in schema["oneOf"]
+                    for method in item["properties"]["method"]["enum"]}
+        assert set(methods) <= declared
+    usage = json.loads((work / "v2/ThreadTokenUsageUpdatedNotification.json").read_text("utf-8"))
+    assert {"last", "total"} <= set(usage["definitions"]["ThreadTokenUsage"]["required"])
+
+
+class _Responses(BaseHTTPRequestHandler):
+    """仅返回合成文本和已知用量，不记录模型请求、路径或头部。"""
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        # 首次返回未注册的合成工具，CLI 回传失败后继续请求，整个过程不执行宿主命令。
+        if self.server.first_request:
+            self.server.first_request = False
+            item = {"type": "function_call", "name": "fixture_only", "call_id": "call_fixture",
+                    "id": "fc_fixture", "arguments": "{}"}
+            self.send_event("response.created", response={"id": "resp_tool"})
+            self.send_event("response.output_item.done", item=item, output_index=0)
+            self.send_event("response.completed", response={
+                "id": "resp_tool", "status": "completed", "output": [item],
+                "usage": {"input_tokens": 50, "output_tokens": 5, "total_tokens": 55},
+            })
+            return
+        item = {"id": "msg_1", "type": "message", "role": "assistant", "content": []}
+        self.send_event("response.created", response={"id": "resp_1"})
+        self.send_event("response.output_item.added", item=item, output_index=0)
+        chunk = "OK" * 256
+        for _ in range(128):
+            self.send_event("response.output_text.delta", item_id="msg_1", delta=chunk,
+                            output_index=0, content_index=0)
+        item["content"] = [{"type": "output_text", "text": chunk * 128}]
+        self.send_event("response.output_item.done", item=item, output_index=0)
+        self.send_event("response.completed", response={
+            "id": "resp_1", "status": "completed", "output": [item],
+            "usage": {"input_tokens": 100, "output_tokens": 5, "total_tokens": 105},
+        })
+
+    def send_event(self, kind, **fields):
+        payload = json.dumps({"type": kind, **fields})
+        self.wfile.write(f"event: {kind}\ndata: {payload}\n\n".encode())
+
+
+async def _measure(cli, *, endpoint=None, key=None):
+    """跨进程执行两轮，输出阶段耗时和计量数字，不保存原始事件。"""
+    binary, home, work = cli
+    start = perf_counter()
+    probe = probe_codex_cli_sync(binary)
+    assert probe.version_supported, probe.reason
+    print("version", probe.version, "probe_ms", round((perf_counter() - start) * 1000))
+    args = ["-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"']
+    if endpoint:
+        for setting in ('model_provider="fixture"', 'model_providers.fixture.name="fixture"',
+                        'model_providers.fixture.wire_api="responses"',
+                        f'model_providers.fixture.base_url="{endpoint}"'):
+            args.extend(["-c", setting])
+    thread = None
+    for method in ("thread/start", "thread/resume"):
+        client = AsyncCodexAppServerClient(
+            codex_bin=binary, codex_home=str(home), cwd=str(work), extra_args=args,
+            extra_env={"OPENAI_API_KEY": key} if key else {},
+            redact_secrets=(key,) if key else (),
+        )
+        timings = {}
+        start = perf_counter()
+
+        def mark(name):
+            timings[name] = round((perf_counter() - start) * 1000, 1)
+
+        try:
+            async with asyncio.timeout(60):
+                await client.start()
+                mark("spawn")
+                await client.initialize()
+                mark("initialized")
+                params = {"cwd": str(work)}
+                if thread:
+                    params["threadId"] = thread
+                result = await client.request(method, params)
+                mark(method)
+                if thread:
+                    assert result["thread"]["id"] == thread
+                thread = result["thread"]["id"]
+                turn = await client.request("turn/start", {
+                    "threadId": thread, "input": [{"type": "text", "text": "Reply only OK. Do not use tools."}],
+                })
+                usage = []
+                text_size = 0
+                max_depth = 0
+                while True:
+                    # 仅在基准测试中读取客户端内部队列，记录消费点采样值。
+                    max_depth = max(max_depth, client._events.qsize())
+                    event = await client.next_event()
+                    if event is None:
+                        continue
+                    assert event.kind == "notification", event.kind
+                    name = event.payload["method"]
+                    data = event.payload.get("params", {})
+                    if data.get("threadId") != thread:
+                        continue
+                    if name == "item/agentMessage/delta":
+                        text_size += len(data["delta"])
+                        if "first_text" not in timings:
+                            mark("first_text")
+                    if name == "thread/tokenUsage/updated":
+                        counts = data["tokenUsage"]
+                        usage.append((counts["last"]["totalTokens"], counts["total"]["totalTokens"]))
+                    if name == "turn/completed" and data["turn"]["id"] == turn["turn"]["id"]:
+                        mark("completed")
+                        assert data["turn"]["status"] == "completed", data["turn"]["status"]
+                        break
+                # Linux 下只报告直接子进程的高水位，包装进程不代表完整进程树。
+                status = Path(f"/proc/{client._proc.pid}/status")
+                rss = None
+                if status.exists():
+                    rss = next((int(row.split()[1]) for row in status.read_text().splitlines()
+                                if row.startswith("VmHWM:")), None)
+                print("elapsed_ms", timings, "last_total", usage, "queue_sample", max_depth, "child_peak_kib", rss)
+                assert "first_text" in timings and usage
+                if endpoint:
+                    assert text_size == 65536
+                    expected = 160 if method == "thread/start" else 265
+                    assert usage[-1] == (105, expected)
+                    if method == "thread/start":
+                        assert (55, 55) in usage
+        finally:
+            await client.close()
+
+
+def test_cli_local_turns(cli):
+    """使用真正的 app-server 和本地 Responses 流，跨进程恢复同一线程。"""
+    with ThreadingHTTPServer(("127.0.0.1", 0), _Responses) as server:
+        server.first_request = True
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            asyncio.run(_measure(cli, endpoint=f"http://127.0.0.1:{server.server_port}/v1"))
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+@pytest.mark.skipif(os.getenv("NEXUS_TEST_CODEX_ONLINE") != "1", reason="在线测试需要显式启用")
+def test_cli_online_turns(cli):
+    """使用专用测试凭据发起两次真实请求，可能产生费用。"""
+    key = os.environ["NEXUS_TEST_CODEX_KEY"]
+    if not key.strip():
+        pytest.fail("缺少专用在线测试密钥")
+    asyncio.run(_measure(cli, key=key))
