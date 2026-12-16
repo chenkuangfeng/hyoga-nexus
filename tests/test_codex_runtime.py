@@ -100,7 +100,9 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
 
     def save_state(state):
         if STATE_FILE:
-            pathlib.Path(STATE_FILE).write_text(json.dumps(state), "utf-8")
+            pending = pathlib.Path(STATE_FILE + ".tmp")
+            pending.write_text(json.dumps(state), "utf-8")
+            pending.replace(STATE_FILE)
 
     def load_scenario():
         if SCENARIO_FILE and os.path.exists(SCENARIO_FILE):
@@ -140,6 +142,8 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
     state = load_state()
     state["last_env_keys"] = sorted(os.environ.keys())
     state["last_argv"] = sys.argv[1:]
+    state["home"] = str(codex_home)
+    state["has_login"] = (codex_home / "auth.json").is_file()
     state["last_mcp_token"] = os.environ.get("NEXUS_MCP_BEARER_TOKEN", "")
     save_state(state)
 
@@ -183,6 +187,9 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
             send({"id": rid, "error": {"code": -32001, "message": "server overloaded"}})
             continue
 
+        policy = {}
+        if params.get("sandbox") == "read-only" and not scenario.get("ignore_policy"):
+            policy = {"sandbox": {"type": "readOnly"}, "approvalPolicy": params.get("approvalPolicy")}
         if method == "thread/start":
             if scenario.get("auth_error"):
                 send({"id": rid, "error": {"code": -32000, "message": "401 Unauthorized: invalid_api_key"}})
@@ -192,7 +199,7 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
             save_state(state)
             (sessions_dir / f"{tid}.json").write_text(json.dumps({"id": tid, "turns": []}), "utf-8")
             active_thread = tid
-            send({"id": rid, "result": {"thread": {"id": tid}}})
+            send({"id": rid, "result": {**policy, "thread": {"id": tid}}})
             continue
 
         if method == "thread/resume":
@@ -202,7 +209,7 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
                 send({"id": rid, "error": {"code": -32602, "message": f"thread {wanted} not found"}})
                 continue
             active_thread = wanted
-            send({"id": rid, "result": {"thread": {"id": wanted}}})
+            send({"id": rid, "result": {**policy, "thread": {"id": wanted}}})
             continue
 
         if method == "thread/fork":
@@ -216,7 +223,7 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
             save_state(state)
             (sessions_dir / f"{new_tid}.json").write_text(rollout.read_text("utf-8"), "utf-8")
             active_thread = new_tid
-            send({"id": rid, "result": {"thread": {"id": new_tid}}})
+            send({"id": rid, "result": {**policy, "thread": {"id": new_tid}}})
             continue
 
         if method == "turn/interrupt":
@@ -240,6 +247,8 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
                 sys.exit(1)
 
             if mode == "wait_for_interrupt":
+                state["waiting_for_interrupt"] = True
+                save_state(state)
                 # Stay alive reading stdin until turn/interrupt arrives
                 while True:
                     sub = read_msg()
@@ -711,6 +720,7 @@ def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
     asyncio.run(_claim_and_run_async(database, settings))
 
     state_after_1 = read_state()
+    assert 'sandbox_mode="workspace-write"' in state_after_1["last_argv"]
     assert "DATABASE_URL" not in state_after_1["last_env_keys"]
     assert any(c["method"] == "thread/start" for c in state_after_1["calls"])
 
@@ -930,12 +940,13 @@ def test_codex_cancellation_and_unexpected_crash_outcomes(database, fake_codex_e
 
     async def _cancel_active():
         worker_task = asyncio.create_task(_claim_and_run_async(database, settings))
-        for _ in range(80):
-            with database() as db:
-                if db.get(RunRecord, run_cancel_id).status == "running":
-                    break
-            await asyncio.sleep(0.05)
-        await asyncio.sleep(0.1)
+        # Run 进入 running 时子进程可能还未启动，等待模拟端确认已进入 Turn。
+        async with asyncio.timeout(10):
+            while not read_state().get("waiting_for_interrupt"):
+                if worker_task.done():
+                    await worker_task
+                    pytest.fail("Worker ended before turn/start")
+                await asyncio.sleep(0.02)
         with database() as db:
             request_cancel(db, principal, tenant.id, run_cancel_id)
         await asyncio.wait_for(worker_task, timeout=10.0)
@@ -1022,3 +1033,60 @@ def test_run_scoped_mcp_token_authorizes_during_run_and_expires_on_finish(databa
         )
         assert after.status_code == 401
     _ = app, get_database_session, get_principal
+
+
+def test_read_only_home_isolation_and_policy_confirmation(database, fake_codex_env, tmp_path):
+    """即使不发起反向审批，未确认只读的线程也不能进入 Turn。"""
+    binary, scenario, state, _ = fake_codex_env
+    login = tmp_path / "shared"
+    login.mkdir()
+    (login / "auth.json").write_text("{}", encoding="utf-8")
+    (login / "config.toml").write_text("# not imported", encoding="utf-8")
+    settings = CodexSettings(enabled=True, codex_bin=str(binary), auth_mode="codex_home",
+                             codex_home=login, network_access=True)
+    principal, tenant, _, _, session = _create_codex_stack(
+        database, budgets={"behavior": {"tool_access": "read_only"}},
+    )
+    for index, ignored in enumerate((False, False, True)):
+        scenario(emit_tools=False, ignore_policy=ignored)
+        with database() as db:
+            run, _ = create_run(db, principal, tenant.id, session.id, message="inspect",
+                                idempotency_key=f"readonly-{index}")
+            run_id = run.id
+        asyncio.run(_claim_and_run_async(database, settings))
+        data = state()
+        home = Path(data["home"])
+        assert home.parts[-2:] == (str(tenant.id), str(session.id))
+        assert data["has_login"] and not (home / "auth.json").exists()
+        assert not (home / "config.toml").exists()
+        assert 'sandbox_mode="read-only"' in data["last_argv"]
+        assert 'approval_policy="never"' in data["last_argv"]
+        assert not any("sandbox_workspace_write" in arg for arg in data["last_argv"])
+        assert sum(c["method"] == "turn/start" for c in data["calls"]) == min(2, index + 1)
+        with database() as db:
+            assert db.get(RunRecord, run_id).status == ("failed" if ignored else "completed")
+    assert sorted(p.name for p in login.iterdir()) == ["auth.json", "config.toml"]
+
+
+def test_session_home_only_copies_bound_rollout(tmp_path):
+    """两个租户与分支使用独立目录，不继承无关线程或链接。"""
+    from nexus_platform.sessions.codex_bindings import copy_session_codex_home, session_codex_home
+
+    tenant, source, target = new_id(), new_id(), new_id()
+    parent = session_codex_home(tmp_path, tenant, source)
+    branch = session_codex_home(tmp_path, tenant, target)
+    assert parent != session_codex_home(tmp_path, new_id(), source)
+    folder = parent / "sessions/2026/12"
+    folder.mkdir(parents=True)
+    selected = folder / "rollout-date-abc.jsonl"
+    selected.write_text("first")
+    (folder / "rollout-date-other.jsonl").write_text("other")
+    copy_session_codex_home(tmp_path, tenant_id=tenant, source_session_id=source,
+                            target_session_id=target, thread_id="abc")
+    selected.write_text("later")
+    copies = list(branch.rglob("*.jsonl"))
+    assert len(copies) == 1 and copies[0].read_text() == "first"
+    redirected = new_id()
+    (parent.parent / str(redirected)).symlink_to(parent, target_is_directory=True)
+    with pytest.raises(ValueError):
+        session_codex_home(tmp_path, tenant, redirected)

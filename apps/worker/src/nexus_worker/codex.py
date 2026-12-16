@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
+import shutil
+from collections.abc import Iterator
 from dataclasses import fields
 from pathlib import Path
 from typing import Any
@@ -113,14 +116,17 @@ class _DbCodexSessionBinding:
 
         ext_id, pending_fork, source_sid = await run_db(_read)
         if pending_fork and source_sid:
-            with contextlib.suppress(ValueError, OSError):
+            try:
                 await run_db(
                     copy_session_codex_home,
                     self._ws_root,
                     tenant_id=self._tenant_id,
                     source_session_id=UUID(source_sid),
                     target_session_id=self._session_id,
+                    thread_id=pending_fork,
                 )
+            except (ValueError, OSError):
+                raise RuntimeFault("runtime_unavailable") from None
         return CodexSessionBindingState(
             external_thread_id=ext_id,
             pending_fork_from_thread_id=pending_fork,
@@ -246,6 +252,36 @@ def _bound_kb_ids(factory, run_id: UUID) -> list[str]:
         ]
 
 
+@contextlib.contextmanager
+def _login_file(source: Path | None, home: Path) -> Iterator[None]:
+    """仅为本次 CLI 进程提供文件式登录凭据，不导入配置、插件和历史。
+
+    平台模型模式不借用登录文件。拒绝覆盖既有文件，避免误删运维维护的状态。
+    """
+    if source is None:
+        if (home / "auth.json").exists() or (home / "auth.json").is_symlink():
+            raise RuntimeFault("model_credential_unavailable")
+        yield
+        return
+    origin = source / "auth.json"
+    target = home / "auth.json"
+    try:
+        if origin.is_symlink() or not origin.is_file():
+            raise RuntimeFault("model_credential_unavailable")
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError:
+        raise RuntimeFault("model_credential_unavailable") from None
+    try:
+        try:
+            with os.fdopen(fd, "wb") as out, origin.open("rb") as src:
+                shutil.copyfileobj(src, out)
+        except OSError:
+            raise RuntimeFault("model_credential_unavailable") from None
+        yield
+    finally:
+        target.unlink(missing_ok=True)
+
+
 async def execute_codex_context(
     factory,
     context,
@@ -287,18 +323,19 @@ async def execute_codex_context(
 
     ws_root = workspace_root().resolve()
     workspace_holder = await run_db(_prepare_session_workspace, context)
-    if settings.codex_home is not None:
-        effective_codex_home = settings.codex_home.resolve()
-    else:
-        effective_codex_home = session_codex_home(ws_root, context.tenant_id, context.session_id)
-    effective_codex_home.mkdir(parents=True, exist_ok=True)
+    effective_codex_home = session_codex_home(ws_root, context.tenant_id, context.session_id)
+    effective_codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
 
-    extra_args: list[str] = [
-        "-c", 'sandbox_mode="workspace-write"',
-        "-c", 'approval_policy="on-request"',
-        "-c", f"sandbox_workspace_write.network_access={'true' if settings.network_access else 'false'}",
-        "-c", f"sandbox_workspace_write.writable_roots=[{_toml_quote(str(workspace_holder.outputs_dir))}]",
-    ]
+    # 沙箱内的原生操作可能不产生审批请求，必须在启动子进程前收紧权限。
+    if effective_tool_access == "read_only":
+        extra_args = ["-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"']
+    else:
+        extra_args = [
+            "-c", 'sandbox_mode="workspace-write"',
+            "-c", 'approval_policy="on-request"',
+            "-c", f"sandbox_workspace_write.network_access={'true' if settings.network_access else 'false'}",
+            "-c", f"sandbox_workspace_write.writable_roots=[{_toml_quote(str(workspace_holder.outputs_dir))}]",
+        ]
     extra_env: dict[str, str] = {}
     secrets_to_redact: list[str] = []
     model_provider_id: str | None = None
@@ -306,6 +343,8 @@ async def execute_codex_context(
     use_profile_cred = settings.auth_mode == "model_profile" or (
         settings.auth_mode == "auto" and context.credential is not None
     )
+    if not use_profile_cred and settings.codex_home is None:
+        raise RuntimeFault("model_credential_unavailable")
     if use_profile_cred:
         if not context.credential:
             raise RuntimeFault("model_credential_unavailable")
@@ -390,10 +429,11 @@ async def execute_codex_context(
             adapter_kwargs["client_factory"] = codex_client_factory
 
         adapter = CodexRuntimeAdapter(**adapter_kwargs)
-        return await adapter.run(
-            RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget),
-            RunContext(token=token, progress=context.progress),
-        )
+        with _login_file(None if use_profile_cred else settings.codex_home, effective_codex_home):
+            return await adapter.run(
+                RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget),
+                RunContext(token=token, progress=context.progress),
+            )
     finally:
         if mcp_token_issued:
             def _revoke() -> None:

@@ -20,12 +20,12 @@ def session_codex_home(workspace_root: Path, tenant_id: UUID, session_id: UUID) 
     """Return the controlled per-session ``CODEX_HOME`` directory outside the writable workspace tree.
 
     Placed under ``<workspace_root>/.codex_homes/<tenant_id>/<session_id>`` rather than inside the
-    session's ``cwd`` so Codex's ``workspace-write`` shell commands cannot read or tamper with
+    session's ``cwd`` so workspace writes cannot overwrite
     ``config.toml``, authentication state or raw thread rollout files.
     """
     root = Path(workspace_root).resolve()
-    target = (root / CODEX_HOMES_DIRNAME / str(tenant_id) / str(session_id)).resolve()
-    if root not in target.parents:
+    target = root / CODEX_HOMES_DIRNAME / str(tenant_id) / str(session_id)
+    if target.resolve() != target:
         raise ValueError("Resolved CODEX_HOME escapes workspace root")
     return target
 
@@ -51,6 +51,7 @@ def copy_session_codex_home(
     tenant_id: UUID,
     source_session_id: UUID,
     target_session_id: UUID,
+    thread_id: str,
 ) -> None:
     """Copy ``sessions/`` rollout files from ``source_session_id`` so ``thread/fork`` can locate the parent thread."""
     source_home = session_codex_home(workspace_root, tenant_id, source_session_id)
@@ -60,9 +61,18 @@ def copy_session_codex_home(
     target_home.mkdir(parents=True, exist_ok=True)
     for subdir_name in ("sessions", "archived_sessions"):
         src_sub = source_home / subdir_name
-        if src_sub.is_dir() and not src_sub.is_symlink():
-            dst_sub = target_home / subdir_name
-            shutil.copytree(src_sub, dst_sub, symlinks=False, dirs_exist_ok=True)
+        if not src_sub.is_dir() or src_sub.is_symlink():
+            continue
+        # 只复制本次分支绑定的 rollout。禁止跟随源、目标目录中的链接。
+        for path in src_sub.rglob("*"):
+            if not (path.name == f"{thread_id}.json" or
+                    (path.name.startswith("rollout-") and path.name.endswith(f"-{thread_id}.jsonl"))):
+                continue
+            dest = target_home / path.relative_to(source_home)
+            if path.resolve() != path or not path.is_file() or dest.resolve() != dest:
+                raise ValueError("Invalid Codex rollout path")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, dest)
 
 
 def get_codex_binding(db: Session, session_id: UUID) -> RuntimeSessionBindingRecord | None:

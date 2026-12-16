@@ -293,7 +293,7 @@ enabled = false
 codex_bin = "codex"
 # 认证来源："model_profile"（默认，按 Run 动态注入智能体绑定的平台模型凭据）、"codex_home"（使用指定目录的 codex login 凭据）或 "auto"。
 auth_mode = "model_profile"
-# 可选：显式共享的 CODEX_HOME 目录；留空时平台在工作区外为每个会话维护独立隔离的受控 CODEX_HOME。
+# 仅作 auth.json 来源，使用文件登录时填写。会话状态始终独立，模型凭据模式无需填写。
 # codex_home = ""
 # 可选：供 codex 子进程回连平台只读 MCP 工具面（/mcp/{run_id}）的内部 API 基地址，例如 "http://127.0.0.1:8000"。
 # mcp_base_url = "http://127.0.0.1:8000"

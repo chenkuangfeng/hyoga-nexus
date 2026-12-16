@@ -206,6 +206,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         self._store = store
         self._session_binding = session_binding
         self._approval_bridge = approval_bridge
+        self._read_only = approval_bridge.tool_access == "read_only"
         self._workspace_cwd = workspace_cwd
         self._codex_bin = codex_bin
         self._codex_home = codex_home
@@ -307,7 +308,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                         "model": self._model or "codex-default",
                         "max_context_tokens": self._max_context_tokens,
                         "thread_id": thread_id,
-                        "sandbox_mode": "workspace-write",
+                        "sandbox_mode": "read-only" if self._read_only else "workspace-write",
                         "messages": [
                             {"role": "system", "content": f"[Codex developerInstructions: {len(developer_instructions)} chars]"},
                             {"role": "user", "content": user_prompt},
@@ -432,6 +433,19 @@ class CodexRuntimeAdapter(AgentRuntime):
             "cwd": self._workspace_cwd,
             "personality": "none",
         }
+        if self._read_only:
+            base_params.update(sandbox="read-only", approvalPolicy="never")
+
+        def checked_thread_id(response: dict[str, Any]) -> str | None:
+            """恢复或分支可能继承先前策略，未确认只读时不得发起 Turn。"""
+            if self._read_only:
+                policy = response.get("sandbox")
+                if (not isinstance(policy, dict) or policy.get("type") != "readOnly"
+                        or policy.get("networkAccess", False) is not False
+                        or response.get("approvalPolicy") != "never"):
+                    raise RuntimeFault("runtime_unavailable")
+            return extract_thread_id(response)
+
         if developer_instructions:
             base_params["developerInstructions"] = developer_instructions
         if self._model:
@@ -451,7 +465,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                     token=token,
                     on_attempt=on_attempt,
                 )
-                forked_tid = extract_thread_id(fork_res)
+                forked_tid = checked_thread_id(fork_res)
                 if forked_tid:
                     await self._session_binding.save(forked_tid, forked_from=source_tid)
                     return forked_tid
@@ -471,7 +485,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                     token=token,
                     on_attempt=on_attempt,
                 )
-                resumed_tid = extract_thread_id(resume_res)
+                resumed_tid = checked_thread_id(resume_res)
                 if resumed_tid == wanted:
                     return wanted
             except CodexAppServerError:
@@ -490,7 +504,7 @@ class CodexRuntimeAdapter(AgentRuntime):
             token=token,
             on_attempt=on_attempt,
         )
-        new_tid = extract_thread_id(start_res)
+        new_tid = checked_thread_id(start_res)
         if not new_tid:
             raise CodexAppServerError(code=-32603, message="thread/start returned no thread id")
         await self._session_binding.save(new_tid)

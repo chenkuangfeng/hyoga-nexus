@@ -128,11 +128,14 @@ async def _measure(cli, *, endpoint=None, key=None):
                 mark("spawn")
                 await client.initialize()
                 mark("initialized")
-                params = {"cwd": str(work)}
+                params = {"cwd": str(work), "sandbox": "read-only", "approvalPolicy": "never"}
                 if thread:
                     params["threadId"] = thread
                 result = await client.request(method, params)
                 mark(method)
+                assert result["sandbox"]["type"] == "readOnly"
+                assert not result["sandbox"].get("networkAccess")
+                assert result["approvalPolicy"] == "never"
                 if thread:
                     assert result["thread"]["id"] == thread
                 thread = result["thread"]["id"]
