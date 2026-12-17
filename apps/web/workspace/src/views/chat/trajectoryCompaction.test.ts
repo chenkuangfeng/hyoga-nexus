@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from './trajectoryCompaction'
-import type { RunTrajectoryRecord } from '@nexus-web/core/api/native-runs'
+import { contextStatus, compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from './trajectoryCompaction'
+import type { RunEvent, RunTrajectoryRecord } from '@nexus-web/core/api/native-runs'
 
 const record = (purpose: string, request_snapshot = {}, response_snapshot = {}): RunTrajectoryRecord => ({
   id: '1', run_id: 'r', sequence: 1, turn: 1, attempt: 1, purpose, status: 'completed',
@@ -30,4 +30,15 @@ test('phase labels use explicit stages and avoid guessing old mixed tool/history
   assert.equal(compactionPhaseLabel({phase:'history',strategy:'bounded_excerpts',model_called:true}),'history')
   assert.equal(compactionPhaseLabel({strategy:'model_summary'}),'model')
   assert.equal(compactionPhaseLabel({strategy:'tool_trim_and_excerpts'}),'unknown')
+})
+
+test('sync state only uses matching Run confirmations, never the assembly watermark', () => {
+  const events = [
+    { run_id: 'r', event_type: 'context.assembled', payload: { blocks: [{}, {}], source_watermark: 99 } },
+    { run_id: 'r', event_type: 'runtime.thread_restarted', payload: {} },
+    { run_id: 'other', event_type: 'runtime.thread_synced', payload: { sequence: 90 } },
+    { run_id: 'r', event_type: 'runtime.thread_synced', payload: { sequence: 12 } },
+  ] as RunEvent[]
+  assert.equal(contextStatus('r', events.slice(0, 3)).confirmedSequence, null)
+  assert.deepEqual(contextStatus('r', events), { sourceCount: 2, rebuilt: true, confirmedSequence: 12 })
 })

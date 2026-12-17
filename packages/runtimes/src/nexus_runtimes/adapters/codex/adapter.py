@@ -31,6 +31,7 @@ from .client import (
 )
 from .errors import classify_codex_error
 from .session import prepare_thread
+from .compaction import CodexCompaction
 from .usage import CodexUsageTracker
 from .projector import (
     REASONING_DELTA_METHODS,
@@ -223,6 +224,7 @@ class CodexRuntimeAdapter(AgentRuntime):
 
         trajectory_id: str | None = None
         turn_number = progress.turns + 1
+        compaction = CodexCompaction(self._store, turn_number)
         attempt_limit = budget.max_model_attempts or max(4, budget.max_rounds * 2)
         thread_id: str | None = None
         turn_id: str | None = None
@@ -265,6 +267,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                 )
             turn_input = projection.turn(resumed)
 
+            tracker = CodexUsageTracker(resumed=resumed)
             progress.turns = turn_number
             input_estimate = max(1, (len(developer_instructions.encode("utf-8")) + sum(len(item["text"].encode("utf-8")) for item in turn_input)) // 3)
             if hasattr(self._store, "start_trajectory_record"):
@@ -289,6 +292,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                 {
                     "turn": turn_number,
                     "model": self._model or "codex",
+                    "context_input_tokens": None,
                     "max_context_tokens": self._max_context_tokens,
                 },
             )
@@ -319,7 +323,8 @@ class CodexRuntimeAdapter(AgentRuntime):
                 thread_id=thread_id,
                 turn_id=turn_id,
                 turn_number=turn_number,
-                tracker=CodexUsageTracker(resumed=resumed),
+                tracker=tracker,
+                compaction=compaction,
                 attempt_limit=attempt_limit,
                 budget=budget,
                 progress=progress,
@@ -367,6 +372,8 @@ class CodexRuntimeAdapter(AgentRuntime):
             outcome = RuntimeOutcome("failed", "runtime_unavailable")
             return outcome
         finally:
+            with contextlib.suppress(Exception):
+                await compaction.interrupt(progress.tokens)
             progress.active_seconds = clock.elapsed
             if trajectory_id is not None and hasattr(self._store, "finish_trajectory_record"):
                 traj_status = "completed" if "outcome" in locals() and outcome.status == "completed" else "failed"
@@ -381,6 +388,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                             "turn_id": turn_id,
                             "content": final_assistant_text[:4000],
                             "total_tokens": latest_usage.get("total_tokens"),
+                            "context_input_tokens": tracker.last_input_tokens,
                             "buffer": client.buffer_metrics(),
                         },
                         usage=latest_usage,
@@ -399,6 +407,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         turn_id: str | None,
         turn_number: int,
         tracker: CodexUsageTracker,
+        compaction: CodexCompaction,
         attempt_limit: int,
         budget: ExecutionBudget,
         progress: RuntimeProgress,
@@ -496,6 +505,15 @@ class CodexRuntimeAdapter(AgentRuntime):
                     await self._interrupt_quietly(client, thread_id, turn_id)
                     return RuntimeOutcome("failed", "runtime_error")
                 return None
+
+            if method in ("item/started", "item/completed"):
+                item = params.get("item")
+                if isinstance(item, dict) and item.get("type") == "contextCompaction":
+                    if isinstance(item.get("id"), str):
+                        tracker.last_input_tokens = None
+                        await compaction.observe(item["id"], completed=method == "item/completed",
+                                                 tokens=progress.tokens)
+                    return None
 
             if method == "item/started":
                 item = params.get("item") if isinstance(params.get("item"), dict) else {}
@@ -599,6 +617,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                         "turn": turn_number,
                         "status": turn_status,
                         "max_context_tokens": self._max_context_tokens,
+                        "context_input_tokens": tracker.last_input_tokens,
                         "usage": latest_usage,
                     },
                 )

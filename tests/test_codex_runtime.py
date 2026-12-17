@@ -409,6 +409,10 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
                     },
                 })
 
+            for method in scenario.get("compaction", []):
+                send({"method": method, "params": {"threadId": tid, "turnId": turn_id,
+                    "item": {"id": "compress-1", "type": "contextCompaction"}}})
+
             if scenario.get("write_output_file"):
                 out_dir = pathlib.Path(os.getcwd()).parent / "outputs"
                 out_dir.mkdir(parents=True, exist_ok=True)
@@ -772,6 +776,7 @@ def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
         # inputTokens=200 (includes 50 cached) + outputTokens=40 -> total 240, uncached 150
         assert traj.usage["total_tokens"] == 240
         assert traj.usage["cached_tokens"] == 50
+        assert traj.response_snapshot["context_input_tokens"] == 200
         assert traj.usage["uncached_input_tokens"] == 150
 
         artifact = db.scalar(select(ArtifactRecord).where(ArtifactRecord.run_id == run1_id))
@@ -1363,3 +1368,28 @@ def test_branch_rebuilds_after_parent_advances(database, fake_codex_env):
     inputs = [c["params"]["input"] for c in calls if c["method"] == "turn/start"]
     assert len(inputs) == 3
     assert "before-answer" in str(inputs[-1]) and "after" not in str(inputs[-1])
+
+
+@pytest.mark.parametrize("completed", [True, False])
+def test_codex_compaction_lifecycle(database, fake_codex_env, completed):
+    """压缩不额外请求模型，不虚构压缩前后用量，未完成记录收敛为中断。"""
+    binary, scenario, _, _ = fake_codex_env
+    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    scenario(emit_tools=False, compaction=["item/started"] * 2 + ["item/completed"] * (2 if completed else 0))
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="compact", idempotency_key="compact")
+    asyncio.run(_claim_and_run_async(database, settings))
+    with database() as db:
+        events = list_events(db, principal, tenant.id, run.id, 0)
+        pair = [e for e in events if e.event_type.startswith("context.compaction.")]
+        assert [e.event_type for e in pair] == ["context.compaction.started", "context.compaction.finished"]
+        assert pair[0].payload["operation_id"] == pair[1].payload["operation_id"]
+        assert pair[1].payload["status"] == ("completed" if completed else "failed")
+        assert "tokens_after" not in pair[1].payload
+        assert [e.payload["context_input_tokens"] for e in events if e.event_type == "model.completed"] == [200]
+    with database() as db:
+        records = list(db.scalars(select(RunTrajectoryRecord).where(RunTrajectoryRecord.run_id == run.id)))
+        assert sorted(r.purpose for r in records) == ["assistant", "context_compaction"]
+        operation = next(r for r in records if r.purpose == "context_compaction")
+        assert operation.status == pair[1].payload["status"] and not operation.usage

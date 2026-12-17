@@ -2,7 +2,7 @@
 /**
  * Composer context-window usage: a small ring plus percentage, with the exact numbers in a
  * click/focus popup. Values come from `utils/contextUsage`, which reads the platform-resolved
- * window and the request input estimate; nothing here re-derives model or agent limits.
+ * window and the measured, estimated or unknown request input count.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -14,17 +14,19 @@ const { t, locale } = useI18n()
 const RING_RADIUS = 6.5
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS
 
-const dashLength = computed(() => (RING_LENGTH * props.usage.percent) / 100)
+const dashLength = computed(() => (RING_LENGTH * (props.usage.percent ?? 0)) / 100)
 
 function formatTokens(value: number): string {
   return value.toLocaleString(locale.value)
 }
 
-const usedText = computed(() => formatTokens(props.usage.usedTokens))
+const usedText = computed(() => props.usage.usedTokens === null ? '—' : formatTokens(props.usage.usedTokens))
 const windowText = computed(() => formatTokens(props.usage.windowTokens))
-const remainingText = computed(() => formatTokens(Math.max(0, props.usage.windowTokens - props.usage.usedTokens)))
+const remainingText = computed(() => props.usage.usedTokens === null ? '—' : formatTokens(Math.max(0, props.usage.windowTokens - props.usage.usedTokens)))
 /** Screen readers and hover get the same 3 facts that the popup shows. */
-const label = computed(() => t('input.contextUsage.aria', {
+const hint = computed(() => t(props.usage.source === 'measured' ? 'input.contextUsage.measuredHint'
+  : props.usage.source === 'unknown' ? 'input.contextUsage.unknownHint' : 'input.contextUsage.estimateHint'))
+const label = computed(() => props.usage.percent === null ? hint.value : t('input.contextUsage.aria', {
   percent: props.usage.percent, used: usedText.value, window: windowText.value,
 }))
 </script>
@@ -33,12 +35,12 @@ const label = computed(() => t('input.contextUsage.aria', {
   <t-popup trigger="click" placement="top" destroy-on-close>
     <button type="button" class="context-usage" :class="`is-${usage.level}`"
       :aria-label="label" :title="label" data-testid="composer-context-usage">
-      <svg class="context-usage__ring" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <svg v-if="usage.percent !== null" class="context-usage__ring" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
         <circle class="context-usage__track" cx="8" cy="8" :r="RING_RADIUS" />
         <circle class="context-usage__value" cx="8" cy="8" :r="RING_RADIUS"
           :stroke-dasharray="`${dashLength} ${RING_LENGTH}`" />
       </svg>
-      <span class="context-usage__percent">{{ usage.percent }}%</span>
+      <span class="context-usage__percent">{{ usage.percent === null ? '—' : usage.percent + '%' }}</span>
     </button>
     <template #content>
       <div class="context-usage-popover" role="dialog" :aria-label="t('input.contextUsage.title')">
@@ -57,7 +59,7 @@ const label = computed(() => t('input.contextUsage.aria', {
             <dd>{{ remainingText }}</dd>
           </div>
         </dl>
-        <p class="context-usage-popover__hint">{{ t('input.contextUsage.estimateHint') }}</p>
+        <p class="context-usage-popover__hint">{{ hint }}</p>
       </div>
     </template>
   </t-popup>

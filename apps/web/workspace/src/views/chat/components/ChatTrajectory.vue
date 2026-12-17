@@ -10,7 +10,7 @@ import { formatMessageTimestamp } from '@/utils/messageTimestamp'
 import { formatRunDuration } from '@/utils/nexusRunReplies'
 import { requestTokens, toolResultDeliveries, toolCallPresentation } from '../trajectoryRelations'
 import { requestSegments, groupRequestSegments, presentedToolCalls, toolDefinitions, readableValue } from '../trajectoryPresentation'
-import { compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from '../trajectoryCompaction'
+import { contextStatus, compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from '../trajectoryCompaction'
 import TrajectoryValue from './TrajectoryValue.vue'
 import { renderDocumentPreviewMarkdown } from '@nexus-web/core/utils/documentPreviewMarkdown'
 
@@ -248,6 +248,10 @@ const assistantMarkdown = computed(() => selected.value?.kind === 'assistant'
 const isModelActivity = computed(() => selected.value?.kind === 'request')
 // Only an actual request row owns the request/response/definition inspector.
 const inspectorRecord = computed(() => selected.value?.records[0] ?? null)
+const syncStatus = computed(() => {
+  const id = inspectorRecord.value?.run_id
+  return id ? contextStatus(id, props.eventsByRun?.get(id) ?? []) : null
+})
 const preparation = computed(() => object(inspectorRecord.value?.request_snapshot.context_preparation))
 const preparationHits = computed(() => {
   const hits = preparation.value?.hits
@@ -296,13 +300,14 @@ const totalSessionTokens = computed(() => {
 const modelRecords = computed(() => props.records.filter(isModelRequest))
 const requestCount = computed(() => modelRecords.value.length)
 const cacheReadTokens = computed(() => {
-  const known = modelRecords.value.filter(record => typeof record.usage.cache_read === 'number')
-  return known.length ? known.reduce((sum, record) => sum + (record.usage.cache_read ?? 0), 0) : null
+  const known = modelRecords.value.filter(record => typeof (record.usage.cache_read ?? record.usage.cached_tokens) === 'number')
+  return known.length ? known.reduce((sum, record) => sum + (record.usage.cache_read ?? record.usage.cached_tokens ?? 0), 0) : null
 })
 const inputTokens = computed(() => modelRecords.value.reduce((sum, record) => {
   const total = requestTokens(record)
-  return sum + (total !== null && typeof record.usage.output === 'number'
-    ? Math.max(0, total - record.usage.output) : record.usage.input ?? 0)
+  const output = record.usage.output ?? record.usage.output_tokens
+  return sum + (total !== null && typeof output === 'number'
+    ? Math.max(0, total - output) : record.usage.input ?? record.usage.input_tokens ?? 0)
 }, 0))
 const cacheHitRate = computed(() => inputTokens.value > 0 && cacheReadTokens.value !== null
   ? Math.round(cacheReadTokens.value / inputTokens.value * 100) : null)
@@ -485,10 +490,17 @@ function duration(record: RunTrajectoryRecord): string {
             <section v-if="inspectorTab === 'request'" id="trajectory-inspector-panel-request" role="tabpanel" aria-labelledby="trajectory-inspector-tab-request">
               <template v-if="inspectorRecord">
                 <div class="trajectory__metrics">
+                  <template v-if="syncStatus">
+                    <div v-if="syncStatus.sourceCount !== null"><span>{{ t('nexusChat.trajectory.contextBlocks') }}</span><strong>{{ syncStatus.sourceCount }}</strong></div>
+                    <div v-if="syncStatus.rebuilt || syncStatus.confirmedSequence !== null" role="status" aria-atomic="true">
+                      <span>{{ t(syncStatus.rebuilt ? 'nexusChat.trajectory.rebuiltThread' : 'nexusChat.trajectory.threadSync') }}</span>
+                      <strong>{{ syncStatus.confirmedSequence === null ? '—' : '#' + syncStatus.confirmedSequence }}</strong>
+                    </div>
+                  </template>
                   <div><span>{{ t('nexusChat.trajectory.inputEstimate') }}</span><strong>{{ formatTokens(inspectorRecord.input_estimate_tokens) }}</strong></div>
-                  <div><span>{{ t('nexusChat.trajectory.actualUsage') }}</span><strong>{{ formatTokens(inspectorRecord.usage.input) }} / {{ formatTokens(inspectorRecord.usage.output) }}</strong></div>
+                  <div><span>{{ t('nexusChat.trajectory.actualUsage') }}</span><strong>{{ formatTokens(inspectorRecord.usage.input ?? inspectorRecord.usage.input_tokens) }} / {{ formatTokens(inspectorRecord.usage.output ?? inspectorRecord.usage.output_tokens) }}</strong></div>
                   <div><span>{{ t('nexusChat.trajectory.actualTotal') }}</span><strong>{{ formatTokens(requestTokens(inspectorRecord)) }}</strong></div>
-                  <div><span>{{ t('nexusChat.trajectory.cacheHits') }}</span><strong>{{ formatTokens(inspectorRecord.usage.cache_read) }}</strong></div>
+                  <div><span>{{ t('nexusChat.trajectory.cacheHits') }}</span><strong>{{ formatTokens(inspectorRecord.usage.cache_read ?? inspectorRecord.usage.cached_tokens) }}</strong></div>
                   <div><span>{{ t('nexusChat.trajectory.duration') }}</span><strong>{{ duration(inspectorRecord) }}</strong></div>
                   <div v-if="preparation"><span>{{ t('nexusChat.trajectory.preparationDuration') }}</span><strong>{{ formatTokens(typeof preparation.milliseconds === 'number' ? preparation.milliseconds : null) }} {{ t('nexusChat.trajectory.milliseconds') }}</strong></div>
                   <div v-if="preparation"><span>{{ t('nexusChat.trajectory.preparationCache') }}</span><strong>{{ preparationHits || t('nexusChat.trajectory.preparationMiss') }}</strong></div>

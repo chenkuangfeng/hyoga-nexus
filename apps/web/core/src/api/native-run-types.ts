@@ -48,6 +48,13 @@ export interface RunEvent {
   ephemeral?: boolean
 }
 
+/** 可公开的同步状态。序号仅来自平台成功确认事件。 */
+export interface RunContextStatus {
+  sourceCount: number | null
+  rebuilt: boolean
+  confirmedSequence: number | null
+}
+
 /** Durable trajectory entry. `context_compaction` is a non-billable operation;
  * `context_summary` is its optional model request, linked by request_snapshot.parent_record_id.
  * Other purposes retain the existing model-request presentation for historical compatibility.

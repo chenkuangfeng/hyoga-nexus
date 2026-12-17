@@ -24,6 +24,7 @@ class CodexUsageTracker:
         self.usage: dict[str, int] = {}
         self.incomplete = False
         self.calls = 0
+        self.last_input_tokens: int | None = None
 
     def seed(self, params: dict[str, Any]) -> None:
         """仅接收同一线程、当前 Turn 开始前回放的累计值。"""
@@ -63,5 +64,10 @@ class CodexUsageTracker:
                     return None
             self._previous = total
             self.usage = {key: self.usage.get(key, 0) + value for key, value in delta.items()}
+        # 最近一次模型请求的输入包含缓存，与整个 Turn 的计费累计分开。
+        raw = params.get("tokenUsage")
+        detail = raw.get("last") if isinstance(raw, dict) else None
+        value = detail.get("inputTokens") if isinstance(detail, dict) else None
+        self.last_input_tokens = value if type(value) is int and value >= 0 else None
         self.calls += 1
         return self.usage

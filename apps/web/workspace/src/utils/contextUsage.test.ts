@@ -67,3 +67,26 @@ test('no persisted window yields no indicator', () => {
   assert.equal(usageFromTrajectory([trajectory({ request_snapshot: { messages: [] } })]), null)
   assert.equal(usageFromTrajectory([]), null)
 })
+
+test('Codex last request includes cache and replaces estimates identically after reload', () => {
+  const fields = { max_context_tokens: 2000, context_input_tokens: 400 }
+  const live = usageFromEvents([event('model.completed', { ...fields, usage: { input_tokens: 1900 } }, 2)])
+  assert.equal(live?.source, 'measured')
+  assert.equal(live?.percent, 20)
+  assert.deepEqual(usageFromTrajectory([trajectory({
+    request_snapshot: { runtime: 'codex', max_context_tokens: 2000 },
+    response_snapshot: { context_input_tokens: 400 },
+  })]), live)
+})
+
+test('Codex without a measurement clears stale usage and never substitutes the turn delta', () => {
+  const live = usageFromEvents([
+    event('model.started', { max_context_tokens: 2000, input_estimate_tokens: 500 }, 1),
+    event('model.started', { max_context_tokens: 2000, context_input_tokens: null }, 2),
+  ])
+  assert.equal(live?.source, 'unknown')
+  assert.equal(live?.percent, null)
+  assert.deepEqual(usageFromTrajectory([trajectory({
+    request_snapshot: { runtime: 'codex', max_context_tokens: 2000 },
+  })]), live)
+})

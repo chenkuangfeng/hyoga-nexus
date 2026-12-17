@@ -1,4 +1,4 @@
-import type { RunTrajectoryRecord } from '@nexus-web/core/api/native-runs'
+import type { RunContextStatus, RunEvent, RunTrajectoryRecord } from '@nexus-web/core/api/native-runs'
 
 /** Only actual requests contribute request counts and cache statistics. Old purposes remain compatible. */
 export function isModelRequest(record: RunTrajectoryRecord): boolean {
@@ -25,4 +25,21 @@ export function compactionPhaseLabel(info: Record<string, unknown>): 'tool' | 'm
   const phase = info.phase
   if (phase === 'tool' || phase === 'model' || phase === 'history') return phase
   return info.strategy === 'model_summary' ? 'model' : info.strategy === 'bounded_excerpts' ? 'history' : 'unknown'
+}
+
+/** 只显示当前 Run 的来源数量和已确认序号，不回显来源正文或线程 ID。 */
+export function contextStatus(runId: string, events: readonly RunEvent[]): RunContextStatus {
+  const status: RunContextStatus = { sourceCount: null, rebuilt: false, confirmedSequence: null }
+  for (const event of events) {
+    if (event.run_id !== runId) continue
+    if (event.event_type === 'context.assembled' && Array.isArray(event.payload.blocks)) {
+      status.sourceCount = event.payload.blocks.length
+    } else if (event.event_type === 'runtime.thread_restarted') {
+      status.rebuilt = true
+      status.confirmedSequence = null
+    } else if (event.event_type === 'runtime.thread_synced') {
+      status.confirmedSequence = compactionNumber(event.payload, 'sequence')
+    }
+  }
+  return status
 }

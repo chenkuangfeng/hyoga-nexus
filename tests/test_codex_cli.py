@@ -97,8 +97,8 @@ class _Responses(BaseHTTPRequestHandler):
         self.wfile.write(f"event: {kind}\ndata: {payload}\n\n".encode())
 
 
-async def _measure(cli, *, endpoint=None, key=None):
-    """跨进程执行两轮，输出阶段耗时和计量数字，不保存原始事件。"""
+async def _measure(cli, *, endpoint=None, key=None, rounds=2):
+    """跨进程连续执行，输出阶段耗时和计量数字，不保存原始事件。"""
     binary, home, work = cli
     start = perf_counter()
     probe = probe_codex_cli_sync(binary)
@@ -111,7 +111,8 @@ async def _measure(cli, *, endpoint=None, key=None):
                         f'model_providers.fixture.base_url="{endpoint}"'):
             args.extend(["-c", setting])
     thread = None
-    for method in ("thread/start", "thread/resume"):
+    for index in range(rounds):
+        method = "thread/resume" if index else "thread/start"
         client = AsyncCodexAppServerClient(
             codex_bin=binary, codex_home=str(home), cwd=str(work), extra_args=args,
             extra_env={"OPENAI_API_KEY": key} if key else {},
@@ -183,7 +184,7 @@ async def _measure(cli, *, endpoint=None, key=None):
                 assert "first_text" in timings and usage
                 if endpoint:
                     assert text_size == 65536
-                    expected = 160 if method == "thread/start" else 265
+                    expected = 160 + 105 * index
                     assert usage[-1] == (105, expected)
                     assert not tracker.incomplete
                     assert tracker.usage["total_tokens"] == (160 if method == "thread/start" else 105)
@@ -200,7 +201,7 @@ def test_cli_local_turns(cli):
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            asyncio.run(_measure(cli, endpoint=f"http://127.0.0.1:{server.server_port}/v1"))
+            asyncio.run(_measure(cli, endpoint=f"http://127.0.0.1:{server.server_port}/v1", rounds=20))
         finally:
             server.shutdown()
             worker.join()
