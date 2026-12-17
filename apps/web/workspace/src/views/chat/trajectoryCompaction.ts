@@ -43,3 +43,13 @@ export function contextStatus(runId: string, events: readonly RunEvent[]): RunCo
   }
   return status
 }
+
+/** 使用固定类别，忽略未知插件标识、无效数量和无权查看的来源。 */
+export function contextSourceRows(record: RunTrajectoryRecord) {
+  const counts = record.context_sources
+  if (!counts || typeof counts !== 'object' || Array.isArray(counts)) return []
+  return ['agent', 'channel', 'memory', 'skills', 'knowledge', 'session', 'plugin'].flatMap(key => {
+    const count = compactionNumber(counts, key)
+    return count ? [{ key, count }] : []
+  })
+}

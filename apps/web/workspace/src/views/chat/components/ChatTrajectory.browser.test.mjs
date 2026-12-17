@@ -42,6 +42,7 @@ test('readable request segments, separate definitions, response sections and pla
               usage:{input:100,output:20,cache_read:40},error_code:null,
               started_at:'2026-12-01T00:00:0'+sequence+'Z',completed_at:'2026-12-01T00:00:0'+sequence+'Z' });
             const origin = record(1, [{role:'system',content:'<user_memory kind="resident">用户偏好简洁说明</user_memory>'}]);
+            origin.context_sources = { agent: 1, memory: 1, private_name: 5 };
             origin.request_snapshot.context_preparation = { milliseconds: 27, hits: ['memory', 'skills'] };
             origin.request_snapshot.messages.push(
               {role:'user',content:'检查两项'},
@@ -77,7 +78,7 @@ test('readable request segments, separate definitions, response sections and pla
         },
       }],
       resolve: { alias: { '@nexus-web/core': core, '@': root + '/src' }, dedupe: ['vue', 'vue-i18n'] },
-      optimizeDeps: { noDiscovery: true, entries: [], include: ['vue', 'vue-i18n', 'highlight.js', 'dompurify', 'katex', ...['alert', 'loading', 'empty', 'button'].map(name => `tdesign-vue-next/es/${name}/index.mjs`)] },
+      optimizeDeps: { noDiscovery: true, entries: [], include: ['tdesign-vue-next', 'vue', 'vue-i18n', 'highlight.js', 'dompurify', 'katex', ...['alert', 'loading', 'empty', 'button'].map(name => `tdesign-vue-next/es/${name}/index.mjs`)] },
       server: { host: '127.0.0.1', port: 0, fs: { allow: [fileURLToPath(new URL('../../../../../', import.meta.url))] } },
     })
     const { chromium, expect } = await import('@playwright/test')
@@ -131,6 +132,8 @@ test('readable request segments, separate definitions, response sections and pla
       await expect(inspector.getByRole('tab').nth(0)).toHaveText('请求信息')
       await expect(inspector.getByRole('status')).toContainText('线程已重建')
       await expect(inspector.getByRole('status')).toContainText('#42')
+      await expect(inspector.getByTestId('trajectory-sources')).toContainText('记忆 × 1')
+      await expect(inspector).not.toContainText('private_name')
       await expect(inspector.getByRole('tab').nth(1)).toHaveText('响应信息')
       await expect(inspector.getByRole('tab').nth(2)).toHaveText('工具定义')
       await expect(inspector.getByRole('tab', {name:'请求信息'})).toHaveAttribute('aria-selected','true')

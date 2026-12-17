@@ -8,6 +8,7 @@ from uuid import UUID, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, Header, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -668,6 +669,13 @@ def list_run_events(
                     yield f'event: run.event\ndata: {data}\n\n'
                 else:
                     event = item.event
+                    if event.kind in {"memory.used", "context.assembled"}:
+                        # 总线消息没有查看者身份，按持久化序号走与断线恢复相同的授权读取。
+                        visible, _ = await run_in_threadpool(page, event.sequence - 1, 1)
+                        if not visible or visible[0].sequence != event.sequence:
+                            yield 'event: stream.resync\ndata: {}\n\n'
+                            return
+                        event = visible[0]
                     data = RunEventView(event_id=uuid5(run_id, str(event.sequence)), run_id=run_id,
                         sequence=event.sequence, event_type=event.kind, schema_version=1, payload=event.payload,
                         occurred_at=event.occurred_at).model_dump_json()
@@ -690,12 +698,13 @@ def list_run_trajectory(
     db: Session = Depends(get_database_session),
 ):
     """Read the independently persisted model request records after Run authorization."""
-    return [trajectory_record_view(row) for row in runs.list_trajectory_records(db, principal, tenant_id, run_id)]
+    rows, sources = runs.read_trajectory(db, principal, tenant_id, run_id)
+    return [trajectory_record_view(row, sources) for row in rows]
 
 
-def trajectory_record_view(row):
+def trajectory_record_view(row, sources=None):
     """Map a durable request snapshot to the public, read-only trajectory DTO."""
-    return RunTrajectoryRecordView(id=row.id, run_id=row.run_id, sequence=row.sequence, turn=row.turn,
+    return RunTrajectoryRecordView(context_sources=sources, id=row.id, run_id=row.run_id, sequence=row.sequence, turn=row.turn,
         attempt=row.attempt, purpose=row.purpose, status=row.status,
         input_estimate_tokens=row.input_estimate_tokens, run_total_tokens=row.run_total_tokens,
         request_snapshot=row.request_snapshot, response_snapshot=row.response_snapshot, usage=row.usage,

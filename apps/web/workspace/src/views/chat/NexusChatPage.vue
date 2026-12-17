@@ -247,7 +247,15 @@ const trajectoryLoading = ref(false)
 const trajectoryError = ref(false)
 const trajectoryRecords = computed(() => [...trajectoryByRun.value.values()].flat()
   .sort((a, b) => a.started_at.localeCompare(b.started_at) || a.sequence - b.sequence))
+let trajectoryGeneration = 0
 const trajectoryPending = new Set<string>()
+/** 切换会话或重新查看轨迹时丢弃先前授权下的响应。 */
+function resetTrajectory() {
+  trajectoryGeneration++
+  trajectoryByRun.value = new Map()
+  trajectoryPending.clear()
+  trajectoryLoading.value = false
+}
 let trajectoryTimer: ReturnType<typeof setInterval> | null = null
 const approvalArgs = ref(new Map<string, Record<string, unknown>>())
 const loading = ref(false)
@@ -491,23 +499,32 @@ async function loadRunEvents(sessionId: string) {
 async function loadRunTrajectory(runId: string, sessionId: string) {
   const tenant = tenantId.value
   if (!tenant || !runId || trajectoryPending.has(runId)) return
+  const generation = trajectoryGeneration
+  const current = () => generation === trajectoryGeneration && activeSessionId.value === sessionId && tenantId.value === tenant
   trajectoryPending.add(runId)
   trajectoryLoading.value = true
   try {
     const records = await listRunTrajectoryRecords(tenant, runId)
-    if (activeSessionId.value === sessionId) {
+    if (current()) {
       trajectoryByRun.value = new Map(trajectoryByRun.value).set(runId, records)
-      trajectoryError.value = false
     }
   } catch {
-    if (activeSessionId.value === sessionId) trajectoryError.value = true
+    if (current()) {
+      const retained = new Map(trajectoryByRun.value)
+      retained.delete(runId)
+      trajectoryByRun.value = retained
+      trajectoryError.value = true
+    }
   } finally {
-    trajectoryPending.delete(runId)
-    trajectoryLoading.value = trajectoryPending.size > 0
+    if (generation === trajectoryGeneration) {
+      trajectoryPending.delete(runId)
+      trajectoryLoading.value = trajectoryPending.size > 0
+    }
   }
 }
 
 async function loadSessionTrajectory(sessionId: string) {
+  const generation = trajectoryGeneration
   const ids = [...new Set([
     ...messages.value.map(message => message.run_id).filter((id): id is string => !!id),
     ...(run.value?.id ? [run.value.id] : []),
@@ -515,13 +532,20 @@ async function loadSessionTrajectory(sessionId: string) {
   trajectoryError.value = false
   let cursor = 0
   const worker = async () => {
-    while (cursor < ids.length) {
+    while (generation === trajectoryGeneration && cursor < ids.length) {
       const id = ids[cursor++]
       if (id) await loadRunTrajectory(id, sessionId)
     }
   }
   await Promise.all(Array.from({ length: Math.min(EVENT_READ_CONCURRENCY, ids.length) }, worker))
 }
+
+watch(activeTab, tab => {
+  if (tab === 'trajectory' && activeSessionId.value) {
+    resetTrajectory()
+    void loadSessionTrajectory(activeSessionId.value)
+  }
+})
 
 watch(() => [activeTab.value, activeSessionId.value, run.value?.id, run.value?.status], () => {
   if (trajectoryTimer) clearInterval(trajectoryTimer)
@@ -559,7 +583,7 @@ async function openSession() {
   userHasScrolledUp.value = false
   isFirstEnter.value = true
   eventsByRun.value = new Map()
-  trajectoryByRun.value = new Map()
+  resetTrajectory()
   trajectoryError.value = false
   approvalArgs.value = new Map()
   sessionArtifacts.value = []
@@ -697,7 +721,7 @@ async function handleRewind(messageId: string) {
   try {
     const result = await rewindSessionToMessage(tenantId.value, sessionId, messageId)
     eventsByRun.value = new Map()
-    trajectoryByRun.value = new Map()
+    resetTrajectory()
     pendingUsers.value = []
     messages.value = await native.loadSession(sessionId)
     await loadRunEvents(sessionId)
@@ -911,7 +935,7 @@ watch(activeSessionId, (id) => {
     // A new session created from the welcome screen skips openSession() so its live Run
     // can keep streaming. Clear the old session's trajectory here or its request/token
     // totals leak into that new session's header.
-    trajectoryByRun.value = new Map()
+    resetTrajectory()
     trajectoryError.value = false
     artifactRequest++; artifactsError.value = false; artifactsLoading.value = false
     sessionArtifacts.value = []

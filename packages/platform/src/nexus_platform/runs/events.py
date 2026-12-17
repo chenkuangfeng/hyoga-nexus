@@ -23,7 +23,7 @@ class RunEventService:
             run = work.runs.visible(tenant_id, user_id, run_id)
             if run is None:
                 raise NotFound('Run not found')
-            return work.events.after(run.id, after_sequence, limit)
+            return work.events.after(run.id, after_sequence, limit, viewer_id=user_id)
 
 
 class RunEventWriter:

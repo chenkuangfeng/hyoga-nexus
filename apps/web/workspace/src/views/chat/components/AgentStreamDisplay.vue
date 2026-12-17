@@ -2013,6 +2013,7 @@ const finalContent = computed(() => {
     return {
       type: 'thinking',
       event_id: lastThinking.event_id,
+      native_reasoning: lastThinking.native_reasoning === true,
       showAnswerToolbar: !!doneAnswer
     };
   }

@@ -60,6 +60,8 @@ export interface RunContextStatus {
  * Other purposes retain the existing model-request presentation for historical compatibility.
  */
 export interface RunTrajectoryRecord {
+  /** 服务端复核后可见的 Run 级分类计数，旧记录及不可见来源不展示。 */
+  context_sources?: Record<string, number> | null
   id: string
   run_id: string
   sequence: number

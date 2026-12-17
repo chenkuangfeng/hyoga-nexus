@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { contextStatus, compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from './trajectoryCompaction'
+import { contextSourceRows, contextStatus, compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from './trajectoryCompaction'
 import type { RunEvent, RunTrajectoryRecord } from '@nexus-web/core/api/native-runs'
 
 const record = (purpose: string, request_snapshot = {}, response_snapshot = {}): RunTrajectoryRecord => ({
@@ -41,4 +41,13 @@ test('sync state only uses matching Run confirmations, never the assembly waterm
   ] as RunEvent[]
   assert.equal(contextStatus('r', events.slice(0, 3)).confirmedSequence, null)
   assert.deepEqual(contextStatus('r', events), { sourceCount: 2, rebuilt: true, confirmedSequence: 12 })
+})
+
+test('context sources only expose authorized categories with positive integer counts', () => {
+  const item = record('assistant')
+  assert.deepEqual(contextSourceRows(item), [])
+  item.context_sources = null
+  assert.deepEqual(contextSourceRows(item), [])
+  item.context_sources = { private_name: 8, memory: -1, plugin: 2, agent: 1, channel: 0, session: 1.5 }
+  assert.deepEqual(contextSourceRows(item), [{ key: 'agent', count: 1 }, { key: 'plugin', count: 2 }])
 })

@@ -85,3 +85,7 @@ POST /api/v1/tenants/{tenant_id}/admin/model-settings/discover-models 提供企�
 ### 对话显示偏好接口
 
 `PUT /api/v1/auth/me/preferences` 接受可选 `chat_display` 对象，字段为 `mode: new|all|verbose|off`、`friendly_tool_labels: boolean`、`auto_collapse: boolean`。对象允许局部更新，未知字段拒绝，布尔值严格校验；null 清除该块。返回 `success/data/preferences`，身份与 CSRF 沿用现有偏好接口。更新只影响当前账号的展示，不授予工具或数据访问权限。
+
+### 运行轨迹和上下文来源
+
+轨迹响应的 `context_sources` 是当前 Run 的来源分类计数。执行主体有权读取来源时返回固定分类，缺少记录可为空对象，来源不可见时返回 null。撤权后请求和响应快照为空对象，计量、状态和时间保留。事件分页和 SSE 重放在隐藏 memory.used 或 context.assembled 的载荷时仍保留原事件序号，客户端可沿原游标继续读取。

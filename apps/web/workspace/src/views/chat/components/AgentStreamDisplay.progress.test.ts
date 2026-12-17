@@ -76,14 +76,16 @@ test('the template has no second latest-progress outlet above the timeline', () 
 test('live child waiting uses the timeline tail icon and existing pending shimmer', () => {
   const template = source.slice(0, source.indexOf('</template>\n\n<script'))
   const tail = template.slice(template.indexOf('<!-- One live tail node'), template.indexOf('<!-- 引用 hover'))
-  assert.match(tail, /v-if="showActivityTail"/)
+  assert.match(tail, /v-if="showAgentActivityIndicator \|\| childActivity"/)
   assert.match(tail, /class="tree-child tree-child-last streaming-loading-node"/)
   assert.match(tail, /role="status" aria-live="polite"/)
   assert.match(tail, /class="action-card action-pending"/)
   assert.match(tail, /<ChatTimelineIcon class="action-title-icon" name="lightbulb"/)
   assert.match(tail, /class="action-name"/)
-  assert.match(tail, /v-for="tool in activeToolUpdates"/)
-  assert.match(template, /!showActivityTail && index === lastStreamingTimelineEventIndex/)
+  // 进度跟随对应的工具卡片，尾部只显示等待状态，避免并发工具进度错位。
+  assert.match(template, /v-if="event.pending && event.progressText" class="tool-live-progress">\{\{ event.progressText \}\}/)
+  assert.doesNotMatch(tail, /tool-live-progress/)
+  assert.match(template, /!showAgentActivityIndicator && !childActivity && index === lastStreamingTimelineEventIndex/)
   assert.doesNotMatch(template, /agent-child-activity|child-wait-spinner|child_wait/)
 })
 
@@ -113,4 +115,21 @@ test('thinking resumes after child waiting and resolved approval', () => {
   answering.value = false
   done.value = true
   assert.equal(state.showAgentActivityIndicator.value, false)
+})
+
+test('native reasoning is never promoted to a final answer when the model returned no answer', () => {
+  const final = source.slice(source.indexOf('const finalContent = computed'), source.indexOf('// Count intermediate steps'))
+  const display = source.slice(source.indexOf('const displayEvents ='), source.indexOf('const isPageLinkEvent ='))
+  const code = ts.transpileModule(final + display + '\ndisplayEvents', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText
+  const eventStream = ref([{ type: 'thinking', event_id: 'thought', content: 'analysis', native_reasoning: true }])
+  const events = vm.runInNewContext(code, {
+    computed, eventStream, isSegmentDone: ref(true), shouldShowCollapsedSteps: ref(false),
+    props: {}, timelineCompleted: ref(true), hasImportantSteps: ref(false), toolDisplayMode: ref('new'),
+    buildFullEventList: foldProgressIntoThinking, projectDisplayEvents,
+  })
+  assert.equal(events.value[0].type, 'thinking')
+  eventStream.value[0]!.native_reasoning = false
+  assert.equal(events.value[0].type, 'answer')
 })

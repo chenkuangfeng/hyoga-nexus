@@ -180,7 +180,7 @@ class DurableRuntimeStore:
             raise RuntimeFault('interrupted', details={'reason': 'worker_lease_lost'})
         return run
 
-    def _context_write_run(self, db: Session) -> RunRecord:
+    def _context_write_run(self, db: Session, *, allow_waiting_approval: bool = False) -> RunRecord:
         """Fence a context write before reading its ledger, including on SQLite.
 
         SQLite ignores FOR UPDATE. Reserving its writer before any read avoids a deferred
@@ -191,7 +191,7 @@ class DurableRuntimeStore:
         if db.get_bind().dialect.name == 'sqlite':
             db.execute(update(RunRecord).where(RunRecord.id == self.context.run_id)
                        .values(id=RunRecord.id).execution_options(synchronize_session=False))
-        return self._run(db)
+        return self._run(db, allow_waiting_approval=allow_waiting_approval)
 
     @offloaded
     def commit_codex_binding(
@@ -300,7 +300,7 @@ class DurableRuntimeStore:
         """Complete one persisted request snapshot with its provider result and cumulative usage."""
         with SqlAlchemyUnitOfWork(self.factory) as work:
             db = work.session
-            run = self._run(db)
+            run = self._context_write_run(db)
             row = db.get(RunTrajectoryRecord, UUID(record_id))
             if not row or row.run_id != run.id or row.status != 'running':
                 raise RuntimeFault('interrupted', details={'reason': 'worker_lease_lost'})
@@ -314,7 +314,7 @@ class DurableRuntimeStore:
     def _emit_stored(self, kind: str, payload: dict[str, object]) -> None:
         with SqlAlchemyUnitOfWork(self.factory) as work:
             db = work.session
-            run = self._run(db)
+            run = self._context_write_run(db)
             if kind in ('model.started', 'model.attempt'):
                 from .context_access import require_context_access
                 require_context_access(db, run, self.context.history_run_ids)
@@ -438,7 +438,7 @@ class DurableRuntimeStore:
     def message(self, message: ModelMessage) -> None:
         with SqlAlchemyUnitOfWork(self.factory) as work:
             db = work.session
-            row = add_message(db, self._run(db), message)
+            row = add_message(db, self._context_write_run(db), message)
             return str(row.id)
 
     @offloaded
@@ -452,7 +452,7 @@ class DurableRuntimeStore:
         """
         with SqlAlchemyUnitOfWork(self.factory) as work:
             db = work.session
-            run = self._run(db)
+            run = self._context_write_run(db)
             for kind, payload in events:
                 append_event(db, run.id, kind, payload)
             identifier = None
@@ -466,7 +466,7 @@ class DurableRuntimeStore:
     def save_progress(self, progress: RuntimeProgress) -> None:
         with SqlAlchemyUnitOfWork(self.factory) as work:
             db = work.session
-            run = self._run(db)
+            run = self._context_write_run(db)
             db.get(NativeRunStateRecord, run.id).progress = asdict(progress)
 
     def heartbeat(self) -> bool:
@@ -520,7 +520,7 @@ class DurableRuntimeStore:
     def finish(self, outcome: RuntimeOutcome) -> None:
         with SqlAlchemyUnitOfWork(self.factory) as work:
             db = work.session
-            run = self._run(db, allow_waiting_approval=True)
+            run = self._context_write_run(db, allow_waiting_approval=True)
             if outcome.status == "completed" and hasattr(self, "_codex_pending"):
                 self._confirm_codex(db, run)
             _finish(db, run, outcome)

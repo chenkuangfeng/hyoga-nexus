@@ -8939,6 +8939,8 @@ export default {
       totalSession: '会话累计 token（按 Run 累加）', actualTotal: '供应商实际用量合计', callsWithUsage: '{count} 次调用返回了用量',
       inputEstimate: '请求输入估算', inputEstimateShort: '输入估算', actualUsage: '单次实际用量（输入 / 输出）', usageUnavailable: '供应商未返回用量',
       requestEstimate: '本次请求估算输入', runTotal: 'Run 累计 token', details: '详情',
+      runSources: '本次运行的上下文来源',
+      sources: { agent: '智能体', channel: '渠道', memory: '记忆', skills: '技能', knowledge: '知识库', session: '会话', plugin: '插件' },
       contextBlocks: '上下文块数',
       rebuiltThread: '线程已重建 · 同步位置',
       threadSync: '线程同步位置',

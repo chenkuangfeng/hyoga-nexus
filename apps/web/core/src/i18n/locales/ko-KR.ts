@@ -8930,6 +8930,8 @@ export default {
       totalSession: '세션 누적 토큰(Run 합계)', actualTotal: '공급자 실제 사용량 합계', callsWithUsage: '사용량을 반환한 호출 {count}회',
       inputEstimate: '요청 입력 추정', inputEstimateShort: '입력 추정', actualUsage: '실제 사용량(입력 / 출력)', usageUnavailable: '공급자 사용량 없음',
       requestEstimate: '이번 요청 입력 추정', runTotal: 'Run 누적 토큰', details: '세부 정보',
+      runSources: '실행 컨텍스트 출처',
+      sources: { agent: '에이전트', channel: '채널', memory: '메모리', skills: '스킬', knowledge: '지식', session: '세션', plugin: '플러그인' },
       contextBlocks: '컨텍스트 블록 수',
       rebuiltThread: '재생성된 스레드 · 동기화 위치',
       threadSync: '스레드 동기화 위치',

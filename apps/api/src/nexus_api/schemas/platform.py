@@ -212,6 +212,7 @@ class RunEventView(BaseModel):
 
 
 class RunTrajectoryRecordView(BaseModel):
+    context_sources: dict[str, int] | None = None
     id: UUID
     run_id: UUID
     sequence: int

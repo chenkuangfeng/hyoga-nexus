@@ -10,7 +10,7 @@ import { formatMessageTimestamp } from '@/utils/messageTimestamp'
 import { formatRunDuration } from '@/utils/nexusRunReplies'
 import { requestTokens, toolResultDeliveries, toolCallPresentation } from '../trajectoryRelations'
 import { requestSegments, groupRequestSegments, presentedToolCalls, toolDefinitions, readableValue } from '../trajectoryPresentation'
-import { contextStatus, compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from '../trajectoryCompaction'
+import { contextSourceRows, contextStatus, compactionInfo, compactionNumber, compactionPhaseLabel, isModelRequest } from '../trajectoryCompaction'
 import TrajectoryValue from './TrajectoryValue.vue'
 import { renderDocumentPreviewMarkdown } from '@nexus-web/core/utils/documentPreviewMarkdown'
 
@@ -163,7 +163,7 @@ const activities = computed<Activity[]>(() => {
     }
     // Older records or provider snapshots may omit the prompt. Keep the recall
     // titles available in the trajectory when memory.used is the only evidence.
-    if (!memorySources.size) {
+    if (!memorySources.size && runRecords.some(record => record.context_sources !== null)) {
       const events = props.eventsByRun?.get(runId) ?? []
       const memories = usedMemoriesFromEvents(events)
       const recalled = events.find(event => event.event_type === 'memory.used')
@@ -248,6 +248,7 @@ const assistantMarkdown = computed(() => selected.value?.kind === 'assistant'
 const isModelActivity = computed(() => selected.value?.kind === 'request')
 // Only an actual request row owns the request/response/definition inspector.
 const inspectorRecord = computed(() => selected.value?.records[0] ?? null)
+const contextSources = computed(() => inspectorRecord.value ? contextSourceRows(inspectorRecord.value) : [])
 const syncStatus = computed(() => {
   const id = inspectorRecord.value?.run_id
   return id ? contextStatus(id, props.eventsByRun?.get(id) ?? []) : null
@@ -490,8 +491,12 @@ function duration(record: RunTrajectoryRecord): string {
             <section v-if="inspectorTab === 'request'" id="trajectory-inspector-panel-request" role="tabpanel" aria-labelledby="trajectory-inspector-tab-request">
               <template v-if="inspectorRecord">
                 <div class="trajectory__metrics">
+                  <div v-if="contextSources.length" class="trajectory__sources" data-testid="trajectory-sources">
+                    <span>{{ t('nexusChat.trajectory.runSources') }}</span>
+                    <strong>{{ contextSources.map(row => t('nexusChat.trajectory.sources.' + row.key) + ' × ' + row.count).join(' · ') }}</strong>
+                  </div>
                   <template v-if="syncStatus">
-                    <div v-if="syncStatus.sourceCount !== null"><span>{{ t('nexusChat.trajectory.contextBlocks') }}</span><strong>{{ syncStatus.sourceCount }}</strong></div>
+                    <div v-if="contextSources.length && syncStatus.sourceCount !== null"><span>{{ t('nexusChat.trajectory.contextBlocks') }}</span><strong>{{ syncStatus.sourceCount }}</strong></div>
                     <div v-if="syncStatus.rebuilt || syncStatus.confirmedSequence !== null" role="status" aria-atomic="true">
                       <span>{{ t(syncStatus.rebuilt ? 'nexusChat.trajectory.rebuiltThread' : 'nexusChat.trajectory.threadSync') }}</span>
                       <strong>{{ syncStatus.confirmedSequence === null ? '—' : '#' + syncStatus.confirmedSequence }}</strong>
@@ -636,6 +641,7 @@ function duration(record: RunTrajectoryRecord): string {
 .trajectory__inspector header h2 { margin: 0 0 3px; font-size: var(--app-text-md); }
 .trajectory__metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 12px 0; }
 .trajectory__metrics div { display: grid; gap: 3px; min-width: 0; padding: 8px; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-sm); }
+.trajectory__sources { grid-column: 1 / -1; }
 .trajectory__metrics span { color: var(--td-text-color-secondary); font-size: var(--app-text-xs); }
 .trajectory__metrics strong { overflow-wrap: anywhere; font-size: var(--app-text-sm); font-variant-numeric: tabular-nums; }
 .trajectory__detail-section { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--td-component-stroke); }

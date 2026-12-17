@@ -8930,6 +8930,8 @@ export default {
       totalSession: 'Накопление токенов по сеансу (сумма Run)', actualTotal: 'Фактический расход провайдера', callsWithUsage: 'Расход возвращён в вызовах: {count}',
       inputEstimate: 'Оценка входа запроса', inputEstimateShort: 'Оценка входа', actualUsage: 'Фактический расход (вход / выход)', usageUnavailable: 'Провайдер не вернул расход',
       requestEstimate: 'Оценка входа этого запроса', runTotal: 'Накопление токенов Run', details: 'Подробности',
+      runSources: 'Источники контекста запуска',
+      sources: { agent: 'Агент', channel: 'Канал', memory: 'Память', skills: 'Навыки', knowledge: 'Знания', session: 'Сеанс', plugin: 'Плагины' },
       contextBlocks: 'Блоки контекста',
       rebuiltThread: 'Ветка пересоздана · Позиция',
       threadSync: 'Позиция синхронизации',

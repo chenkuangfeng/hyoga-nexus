@@ -8939,6 +8939,8 @@ export default {
       totalSession: 'Session cumulative tokens (sum of Runs)', actualTotal: 'Provider actual usage total', callsWithUsage: 'Usage returned by {count} calls',
       inputEstimate: 'Request input estimate', inputEstimateShort: 'Input estimate', actualUsage: 'Actual usage (input / output)', usageUnavailable: 'Usage not returned by provider',
       requestEstimate: 'Estimated input for this request', runTotal: 'Run cumulative tokens', details: 'Details',
+      runSources: 'Run context sources',
+      sources: { agent: 'Agent', channel: 'Channel', memory: 'Memory', skills: 'Skills', knowledge: 'Knowledge', session: 'Session', plugin: 'Plugins' },
       contextBlocks: 'Context blocks',
       rebuiltThread: 'Rebuilt thread · Sync position',
       threadSync: 'Thread sync position',

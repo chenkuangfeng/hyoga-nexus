@@ -342,7 +342,10 @@ def test_cancelling_a_running_run_is_prompt_with_a_wake_up(database):
 
 def test_sse_replays_stored_events_and_ends_for_a_finished_run(database):
     install_channels(database, RunEventSettings(backend="memory"))
+    from nexus_platform.persistence.models import MemoryEntryRecord
+    from test_memory_snapshot import _publish
     principal, tenant, _, run, _ = stack(database)
+    _publish(database, run, "sensitive preference", "private payload", kind="preference")
     run_once(database, "w", model_factory=lambda _: text_model("Hi"))
     app.state.session_factory = database
 
@@ -368,6 +371,17 @@ def test_sse_replays_stored_events_and_ends_for_a_finished_run(database):
             assert records[0]["status"] == "completed"
             assert records[0]["request_snapshot"]["messages"]
             assert records[0]["response_snapshot"]["text"] == "Hi"
+            assert records[0]["context_sources"]["memory"] == 1
+            with database() as db, db.begin():
+                db.scalar(select(MemoryEntryRecord)).enabled = False
+            with client.stream("GET", url, headers={"Accept": "text/event-stream", "Last-Event-ID": "2"}) as response:
+                redacted = "".join(response.iter_text())
+            assert "context.assembled" in redacted and "memory.used" in redacted
+            assert "sensitive preference" not in redacted and "private payload" not in redacted
+            assert "block_count" not in redacted and "run.completed" in redacted
+            denied = client.get(f"/api/v1/tenants/{tenant.id}/runs/{run.id}/trajectory").json()[0]
+            assert denied["context_sources"] is None
+            assert denied["request_snapshot"] == denied["response_snapshot"] == {}
     finally:
         app.dependency_overrides.clear()
         app.state.session_factory = None

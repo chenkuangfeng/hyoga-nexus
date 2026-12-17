@@ -657,3 +657,35 @@ def test_shared_snapshot_is_run_local_and_matches_legacy_request():
         RunRequest("b", right.messages, ExecutionBudget(), snapshot=left)
     with pytest.raises(RuntimeFault, match="context_configuration_invalid"):
         extend_snapshot(left, (block("plugin:left", "second"),))
+
+
+def test_trajectory_sources_recheck_memory_and_preserve_usage(database):
+    """撤权仅隐藏读取视图，不能污染已存快照或丢失计量。"""
+    from nexus_api.http.platform import list_run_trajectory
+    principal, tenant, _, run, _ = stack(database)
+    _publish(database, run, "private fact", "private fact: secret", kind="preference")
+    model = FakeModel([[ModelChunk("text", text="derived secret"),
+                        ModelChunk("usage", total_tokens=30, usage={"input": 20, "output": 10})]])
+    run_once(database, "w", model_factory=lambda _: model)
+
+    def read():
+        with database() as db:
+            return list_run_trajectory(tenant.id, run.id, principal, db)[0]
+
+    before = read()
+    assert before.context_sources["memory"] >= 1 and "private fact" in str(before.request_snapshot)
+    with database() as db, db.begin():
+        db.scalar(select(MemoryEntryRecord)).enabled = False
+    denied = read()
+    from nexus_platform.runs.events import list_events
+    with database() as db:
+        events = list_events(db, principal, tenant.id, run.id, 0)
+        sensitive = [e for e in events if e.event_type in ("context.assembled", "memory.used")]
+        assert sensitive and all(e.payload == {} for e in sensitive)
+        assert [e.sequence for e in events] == list(range(1, len(events) + 1))
+    assert denied.context_sources is None
+    assert denied.request_snapshot == denied.response_snapshot == {}
+    assert denied.usage == before.usage and denied.run_total_tokens == 30
+    with database() as db, db.begin():
+        db.scalar(select(MemoryEntryRecord)).enabled = True
+    assert read().request_snapshot == before.request_snapshot

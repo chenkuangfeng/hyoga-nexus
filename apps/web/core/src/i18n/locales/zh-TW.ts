@@ -8925,6 +8925,8 @@ export default {
       totalSession: '會話累計 token（依 Run 加總）', actualTotal: '供應商實際用量合計', callsWithUsage: '{count} 次呼叫有用量',
       inputEstimate: '請求輸入估算', inputEstimateShort: '輸入估算', actualUsage: '單次實際用量（輸入 / 輸出）', usageUnavailable: '供應商未回傳用量',
       requestEstimate: '本次請求估算輸入', runTotal: 'Run 累計 token', details: '詳情',
+      runSources: '此次執行的上下文來源',
+      sources: { agent: '智慧體', channel: '頻道', memory: '記憶', skills: '技能', knowledge: '知識庫', session: '工作階段', plugin: '外掛' },
       contextBlocks: '上下文區塊數',
       rebuiltThread: '執行緒已重建 · 同步位置',
       threadSync: '執行緒同步位置',
