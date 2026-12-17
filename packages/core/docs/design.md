@@ -38,3 +38,5 @@ ModelRequest.parallel_tool_calls 为默认 True 的附加布尔字段，由执�
 ModelRequest.use_provider_output_default 默认False，普通调用保持显式生成上限。摘要设置True时，适配器省略可选wire生成上限；max_output_tokens整数仅为必须指定上限的协议提供兼容回退，不代表已发送参数。默认模式本地缓冲容量独立于该回退值，正文接受预算由Runtime校验。该字段不参与消息持久化或权限授予。
 
 NativePolicy只序列化当前可编辑功能字段；恢复次数、退避与工具循环阈值为ClassVar内部常量。ExecutionBudget的累计错误/模型请求护栏不接受用户构造参数。core.native.tool_context按唯一模型窗口派生工具内联、整批、预览与分页边界；与工具授权及来源元数据独立。
+
+`RunRequest.snapshot` 为可选的单次运行快照，提供时其消息序列必须与请求一致。未传快照的兼容调用不产生额外授权。装配清单的读取水位只描述规划输入，外部线程的接收确认由平台单独管理。

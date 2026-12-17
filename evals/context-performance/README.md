@@ -37,3 +37,7 @@ uv run python evals/context-performance/harness.py --json out.json       # 每�
 `uv run --locked python evals/context-performance/compaction_quality.py --json /tmp/compaction.json` 使用固定合成场景评估输入预算、首尾事实、早期约束、中英文和工具证据保留；`compaction-structural-results.json` 是本次离线结果，不是模型质量或缓存命中率。
 
 在线入口接受 `--model-factory module:function`，工厂必须使用应用既有授权、凭据解析、网络和请求计数路径构造 ModelPort，并在每次尝试复核权限。入口对同一批合成场景实际生成摘要后追问，输出精确锚点命中、usage 和耗时；精确匹配只是可复现代理指标，语义正确性仍需人工评审。工厂不在报告中记录凭据。当前配置数据库没有模型版本，本次未执行在线摘要、回答质量及真实缓存收益验收。
+
+### Native 上下文回退演练
+
+在含提交 `411f4ef4` 的仓库根目录运行 `uv run --locked python evals/context-performance/rollback.py`。脚本将该版本的 Runtime 导出到临时目录。三个独立进程依次使用当前版本、迁移前版本和当前版本，在同一临时 SQLite 库内运行两个租户的脚本模型。校验规划器来源、相邻摘要的覆盖关系、原始消息数、当前问题不重复和跨租户隔离。每轮通过平台接口写入合成检查点，未接入线上模型。演练保留当前平台权限和数据库结构，不执行生产降级或切换 Git 分支。
