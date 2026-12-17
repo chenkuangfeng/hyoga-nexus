@@ -1343,8 +1343,9 @@ def test_queued_prompts_and_missing_confirmation(database, fake_codex_env):
     assert "queued-1" not in str(turns[0])
 
 
-def test_branch_rebuilds_after_parent_advances(database, fake_codex_env):
-    """完整分支创建后原线程继续对话，分支首轮必须按当时的上界重建。"""
+@pytest.mark.parametrize("truncated", [False, True])
+def test_branch_rebuilds_after_parent_advances(database, fake_codex_env, truncated):
+    """截断分支及创建后父线程继续对话的完整分支，首轮必须按当时的上界重建。"""
     binary, scenario, state, _ = fake_codex_env
     settings = CodexSettings(enabled=True, codex_bin=str(binary))
     principal, tenant, _, _, session = _create_codex_stack(database)
@@ -1359,9 +1360,12 @@ def test_branch_rebuilds_after_parent_advances(database, fake_codex_env):
     with database() as db:
         tail = db.scalar(select(MessageRecord.id).where(
             MessageRecord.session_id == session.id).order_by(MessageRecord.sequence.desc()))
+    if truncated:
+        send(session.id, "after")
     with database() as db:
         branch = UUID(fork_at_message(db, principal, tenant.id, session.id, tail)["id"])
-    send(session.id, "after")
+    if not truncated:
+        send(session.id, "after")
     send(branch, "branch")
     calls = state()["calls"]
     assert not any(c["method"] == "thread/fork" for c in calls)
@@ -1507,3 +1511,71 @@ def test_mixed_usage_does_not_double_charge_legacy_notification():
     assert tracker.update({"tokenUsage": {"last": last, "total": last}}) is None
     assert tracker.incomplete
     assert tracker.update({"tokenUsage": {"last": last, "total": {"totalTokens": 20}}})["total_tokens"] == 20
+
+
+@pytest.mark.parametrize("timing", ["before_prepare", "before_resume"])
+def test_codex_revocation_fences_old_thread(database, fake_codex_env, monkeypatch, timing):
+    """准备前撤权时重建，准备后撤权时连旧线程恢复和分支复制都不得开始。"""
+    from nexus_platform.persistence.models import MemoryEntryRecord
+    from nexus_worker.codex import _DbCodexSessionBinding
+    from test_memory_snapshot import _publish
+
+    binary, scenario, state, _ = fake_codex_env
+    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    scenario(answer="tainted-reply", emit_tools=False)
+    with database() as db:
+        first, _ = create_run(db, principal, tenant.id, session.id, message="first", idempotency_key="first")
+    _publish(database, first, "private-title", "private-body", kind="preference")
+    asyncio.run(_claim_and_run_async(database, settings))
+    previous = state()["calls"]
+    assert "private-body" in str([c for c in previous if c["method"] == "turn/start"])
+
+    def revoke():
+        with database() as db, db.begin():
+            db.scalar(select(MemoryEntryRecord)).enabled = False
+
+    if timing == "before_prepare":
+        revoke()
+    else:
+        load = _DbCodexSessionBinding.load
+
+        async def revoke_before_load(self):
+            revoke()
+            return await load(self)
+
+        monkeypatch.setattr(_DbCodexSessionBinding, "load", revoke_before_load)
+    scenario(answer="safe", emit_tools=False)
+    with database() as db:
+        second, _ = create_run(db, principal, tenant.id, session.id, message="second", idempotency_key="second")
+    asyncio.run(_claim_and_run_async(database, settings))
+    calls = state()["calls"][len(previous):]
+    assert not any(c["method"] in ("thread/resume", "thread/fork") for c in calls)
+    assert "private-body" not in str(calls) and "tainted-reply" not in str(calls)
+    with database() as db:
+        result = db.get(RunRecord, second.id)
+        if timing == "before_prepare":
+            assert result.status == "completed"
+            assert sum(c["method"] == "turn/start" for c in calls) == 1
+        else:
+            assert result.error_code == "run_authorization_denied"
+            assert not calls
+
+
+def test_queued_codex_run_never_migrates_implicitly(database, fake_codex_env):
+    """排队期间切换智能体类型时不把已冻结的请求转交给另一执行器。"""
+    from nexus_platform.agents.service import update_agent
+
+    binary, _, state, _ = fake_codex_env
+    principal, tenant, model, agent, session = _create_codex_stack(database)
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="old", idempotency_key="queued")
+    with database() as db:
+        update_agent(db, principal, tenant.id, agent.id, name=agent.name, description=agent.description,
+                     runtime_type="native", instructions=agent.instructions, model_profile_id=model.id,
+                     budgets=agent.budgets, bindings=[])
+    asyncio.run(_claim_and_run_async(database, CodexSettings(enabled=True, codex_bin=str(binary)),
+                                     model_factory=lambda _: pytest.fail("unexpected native execution")))
+    with database() as db:
+        assert db.get(RunRecord, run.id).error_code == "runtime_capability_unavailable"
+    assert not state()["calls"]

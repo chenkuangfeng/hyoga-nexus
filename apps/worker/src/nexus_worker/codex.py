@@ -100,6 +100,9 @@ class _DbCodexSessionBinding:
         self._session_id = session_id
 
     async def load(self) -> CodexSessionBindingState:
+        """恢复线程或复制分支历史之前，重新核验租约、历史和插件来源。"""
+        await self._store.authorize_context()
+
         def _read() -> tuple[str | None, str | None, str | None]:
             with self._factory() as db:
                 row = get_codex_binding(db, self._session_id)
