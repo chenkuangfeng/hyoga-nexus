@@ -7,6 +7,7 @@ import {
   assistantSegments,
   canCancel,
   canSteer,
+  steerReceipts,
   changesRunView,
   dropEphemeral,
   emptyRunState,
@@ -182,4 +183,17 @@ test('compaction stages distinguish tools, model summary and local fallback on r
   state = appendEvent(state,event(5,'context.compaction.phase',{operation_id:'a',phase:'tool'}))
   assert.equal(compactionPhase(state),null)
   assert.equal(compactionPhase(appendEvent(emptyRunState(run()),event(1,'context.compaction.started',{operation_id:'old'}))),'unknown')
+})
+
+test('Codex requires this run’s ready event and reconstructs receipts after replay', () => {
+  const current = run({ runtime_type: 'codex' })
+  const ready = event(1, 'runtime.steer_ready')
+  assert.equal(canSteer(current), false)
+  assert.equal(canSteer(current, [{ ...ready, run_id: 'other' }]), false)
+  assert.equal(canSteer(current, [ready]), true)
+  assert.equal(canSteer({ ...current, status: 'completed' }, [ready]), false)
+  const events = [ready, event(2, 'input.queued', { directive_id: 'a' }),
+    event(3, 'input.injected', { directive_id: 'a' }), event(4, 'input.failed', { directive_id: 'b' }),
+    event(5, 'input.queued', { directive_id: 'a' }), event(6, 'input.queued', { directive_id: 'c' })]
+  assert.deepEqual(steerReceipts({ run: current, events, lastSequence: 6 }), { accepted: 1, queued: 1, failed: 1 })
 })

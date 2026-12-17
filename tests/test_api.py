@@ -22,4 +22,7 @@ def test_unimplemented_capabilities_are_not_advertised_as_ready():
     assert capabilities['native']['streaming'] is True
     assert capabilities['codex']['status'] == 'implemented'
     assert capabilities['codex']['capability_matrix']['network_control'] == 'unverified'
-    assert capabilities['codex']['capability_matrix']['steer'] == 'unsupported'
+    import sys
+    codex = capabilities['codex']
+    verified = sys.platform == 'linux' and codex['cli_version'] in {'codex-cli 0.167.2', 'codex-cli 0.178.0'}
+    assert (codex['capability_matrix']['steer'] == 'supported') == verified

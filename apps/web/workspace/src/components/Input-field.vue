@@ -3132,15 +3132,15 @@ defineExpose({
 
         <!-- 右侧控制：回复中且输入为空是停止，一旦输入新内容同一位置变成发送 -->
         <div class="control-right">
-          <t-tooltip v-if="isReplying && (!canSteer || !query.trim())" :content="$t('input.stopGeneration')" placement="top">
+          <t-tooltip v-if="isReplying && ((!nexusMode && !canSteer) || !query.trim())" :content="$t('input.stopGeneration')" placement="top">
             <button type="button" @click="handleStop" class="control-btn stop-btn" :aria-label="$t('input.stopGeneration')">
               <t-icon name="stop" />
             </button>
           </t-tooltip>
-          <t-tooltip v-else :content="`${isReplying && canSteer ? $t('input.steerAfter') : $t('input.send')} · Enter`">
+          <t-tooltip v-else :content="`${isReplying && canSteer ? $t(nexusMode ? 'input.steerCurrent' : 'input.steerAfter') : $t('input.send')} · Enter`">
             <button type="button" @click="createSession(query)" class="control-btn send-btn" data-guide="chat-send"
               :disabled="!query.trim() || composerLocked" :class="{ 'disabled': !query.trim() || composerLocked }"
-              :aria-label="isReplying && canSteer ? $t('input.steerAfter') : $t('input.send')">
+              :aria-label="isReplying && canSteer ? $t(nexusMode ? 'input.steerCurrent' : 'input.steerAfter') : $t('input.send')">
               <t-icon name="arrow-up" />
             </button>
           </t-tooltip>

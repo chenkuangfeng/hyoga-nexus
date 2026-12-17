@@ -409,6 +409,7 @@ async def execute_codex_context(
 
         adapter_kwargs: dict[str, Any] = {
             "store": store,
+            "steer_enabled": probe.capabilities().supports("steer"),
             "session_binding": _DbCodexSessionBinding(
                 factory, store, ws_root=ws_root, tenant_id=context.tenant_id, session_id=context.session_id
             ),

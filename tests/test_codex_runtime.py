@@ -251,6 +251,12 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
             send({"method": "turn/started", "params": {"threadId": tid, "turn": {"id": turn_id}}})
 
             mode = scenario.get("mode", "basic")
+            if mode == "steer":
+                correction = read_msg()
+                assert correction["method"] == "turn/steer"
+                assert correction["params"] == {"expectedTurnId": turn_id, "threadId": tid,
+                    "input": [{"type": "text", "text": "change scope"}]}
+                send({"id": correction["id"], "result": {"turnId": scenario["ack"]}})
 
             if mode == "metered":
                 for last, total in scenario["usage"]:
@@ -569,10 +575,11 @@ def test_probe_version_gate_and_clean_env_scrubbing(fake_codex_env, monkeypatch)
     assert matrix.supports("approvals") is True
     assert matrix.status_of("network_control") == "unverified"
     assert matrix.supports("network_control") is False
-    assert matrix.status_of("steer") == "unsupported"
+    assert matrix.supports("steer") == (sys.platform == "linux")
 
     # The version floor alone must never imply that initialize succeeded.
     set_scenario(version="codex-cli 0.125.0")
+    assert not asyncio.run(probe_codex_runtime(str(codex_bin))).capabilities().supports("steer")
     assert asyncio.run(probe_codex_runtime(str(codex_bin))).handshake_verified
     set_scenario(version="codex-cli 0.125.0", fail_initialize=True)
     failed = asyncio.run(probe_codex_runtime(str(codex_bin)))
@@ -1579,3 +1586,56 @@ def test_queued_codex_run_never_migrates_implicitly(database, fake_codex_env):
     with database() as db:
         assert db.get(RunRecord, run.id).error_code == "runtime_capability_unavailable"
     assert not state()["calls"]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Only Linux CLI versions verified")
+@pytest.mark.parametrize("ack", ["turn_1", "expired", "lost"])
+def test_codex_steer_receipt(database, fake_codex_env, monkeypatch, ack):
+    """真实 Worker 只在匹配的回执后持久化一条用户消息。"""
+    from nexus_platform.runs import directives
+    from nexus_platform.runs.store import DurableRuntimeStore
+    from nexus_platform.persistence.models.event import RunEventRecord
+    from nexus_platform.errors import Conflict
+
+    binary, scenario, _, _ = fake_codex_env
+    scenario(mode="steer", ack=ack)
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    settings = CodexSettings(enabled=True, codex_bin=str(binary), auth_mode="model_profile")
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="start", idempotency_key="start")
+    from nexus_api.schemas.platform import RunView
+    assert RunView.model_validate(run, from_attributes=True).runtime_type == "codex"
+    if ack == "lost":
+        from nexus_runtimes.adapters.codex.client import AsyncCodexAppServerClient
+        request = AsyncCodexAppServerClient.request
+
+        async def lose_ack(client, method, *args, **kwargs):
+            result = await request(client, method, *args, **kwargs)
+            if method == "turn/steer":
+                assert kwargs["overload_retries"] == 0
+                raise TimeoutError
+            return result
+
+        monkeypatch.setattr(AsyncCodexAppServerClient, "request", lose_ack)
+    receipts = []
+    emit = DurableRuntimeStore.emit
+
+    async def submit_on_ready(store, kind, payload):
+        await emit(store, kind, payload)
+        if kind == "runtime.steer_ready":
+            with database() as db:
+                for _ in range(2):
+                    receipts.append(directives.submit(db, principal, tenant.id, run.id, "change scope", "key").id)
+                with pytest.raises(Conflict):
+                    directives.submit(db, principal, tenant.id, run.id, "changed", "key")
+
+    monkeypatch.setattr(DurableRuntimeStore, "emit", submit_on_ready)
+    asyncio.run(_claim_and_run_async(database, settings))
+    assert len(receipts) == 2 and receipts[0] == receipts[1]
+    with database() as db:
+        events = db.scalars(select(RunEventRecord).where(
+            RunEventRecord.run_id == run.id).order_by(RunEventRecord.sequence)).all()
+        assert [e.event_type for e in events if e.payload.get("directive_id") == str(receipts[0])] == [
+            "input.queued", "input.dispatching", "input.injected" if ack == "turn_1" else "input.failed"]
+        assert (db.get(MessageRecord, receipts[0]) is not None) == (ack == "turn_1")
+        assert db.get(RunRecord, run.id).status == "completed"

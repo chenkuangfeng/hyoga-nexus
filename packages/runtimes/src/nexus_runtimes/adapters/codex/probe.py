@@ -5,7 +5,8 @@ import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, replace
 from typing import Any
 
 from nexus_core.runtime import RuntimeCapabilityMatrix
@@ -31,7 +32,12 @@ class CodexProbeResult:
 
     def capabilities(self, *, mcp_bridge_configured: bool = True) -> RuntimeCapabilityMatrix:
         ok = self.available and self.version_supported
-        return codex_capability_matrix(cli_supported=ok, mcp_bridge_configured=mcp_bridge_configured)
+        matrix = codex_capability_matrix(cli_supported=ok, mcp_bridge_configured=mcp_bridge_configured)
+        # 仅开放通过实际协议回环的正式版本，避免预发布版本误匹配。
+        if (ok and sys.platform == "linux" and self.version_text in
+                {"codex-cli 0.167.2", "codex-cli 0.178.0"}):
+            return replace(matrix, steer="supported")
+        return matrix
 
 
 def parse_codex_version(text: str) -> tuple[int, int, int] | None:

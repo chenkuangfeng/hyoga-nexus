@@ -68,6 +68,8 @@ class CodexSessionBindingPort(Protocol):
 class CodexDurableStorePort(Protocol):
     """Subset of ``DurableRuntimeStore`` methods used by ``CodexRuntimeAdapter``."""
 
+    async def claim_codex_steer(self) -> tuple[str, str] | None: ...
+    async def resolve_codex_steer(self, directive_id: str, accepted: bool) -> None: ...
     async def emit(self, kind: str, payload: dict[str, object]) -> None: ...
     async def message(self, message: ModelMessage) -> str | None: ...
     async def save_progress(self, progress: RuntimeProgress) -> None: ...
@@ -160,6 +162,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         session_binding: CodexSessionBindingPort,
         approval_bridge: CodexApprovalBridgePort,
         workspace_cwd: str,
+        steer_enabled: bool = False,
         codex_bin: str = "codex",
         codex_home: str | None = None,
         model: str | None = None,
@@ -173,6 +176,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         client_factory: Callable[..., AsyncCodexAppServerClient] = AsyncCodexAppServerClient,
     ) -> None:
         self._store = store
+        self._steer_enabled = steer_enabled
         self._session_binding = session_binding
         self._approval_bridge = approval_bridge
         self._read_only = approval_bridge.tool_access == "read_only"
@@ -661,6 +665,9 @@ class CodexRuntimeAdapter(AgentRuntime):
 
             return None
 
+        next_poll = 0.0
+        if self._steer_enabled:
+            await self._store.emit("runtime.steer_ready", {})
         while True:
             if clock.expired:
                 await self._interrupt_quietly(client, thread_id, turn_id)
@@ -675,6 +682,24 @@ class CodexRuntimeAdapter(AgentRuntime):
                 interrupt_sent = True
                 await self._interrupt_quietly(client, thread_id, turn_id)
                 return await self._drain_after_interrupt(client, handle_notification), "", latest_usage
+
+            if self._steer_enabled and time.monotonic() >= next_poll:
+                next_poll = time.monotonic() + 0.5
+                directive = await self._store.claim_codex_steer()
+                if directive:
+                    directive_id, text = directive
+                    accepted = False
+                    if not clock.expired and not is_token_cancelled(token):
+                        try:
+                            ack = await client.request("turn/steer", {
+                                "threadId": thread_id, "expectedTurnId": turn_id,
+                                "input": [{"type": "text", "text": text}],
+                            }, timeout=min(5.0, clock.remaining), token=token, overload_retries=0)
+                            accepted = ack.get("turnId") == turn_id
+                        except (CodexAppServerError, TimeoutError):
+                            # 回执丢失时无法推断是否已注入，不能重发。
+                            pass
+                    await self._store.resolve_codex_steer(directive_id, accepted)
 
             event: AppServerWireEvent | None = await client.next_event(
                 timeout=min(0.5, max(0.05, clock.remaining)),

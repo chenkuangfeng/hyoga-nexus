@@ -184,8 +184,28 @@ export function canCancel(run: RunView | null): boolean {
 }
 
 /** Corrections are injected into a running Run only. A queued Run has not started, so it cannot take them. */
-export function canSteer(run: RunView | null): boolean {
-  return run !== null && run.status === 'running'
+export function canSteer(run: RunView | null, events: RunEvent[] = []): boolean {
+  if (!run || run.status !== 'running') return false
+  if (run.runtime_type === 'codex') {
+    return events.some(e => e.run_id === run.id && e.event_type === 'runtime.steer_ready')
+  }
+  return !run.runtime_type || run.runtime_type === 'native'
+}
+
+/** 从当前 Run 的持久事件重建回执，忽略重连时重复的排队通知。 */
+export function steerReceipts(state: RunState) {
+  const results = new Map<string, 'queued' | 'accepted' | 'failed'>()
+  for (const e of state.events) {
+    if (e.run_id !== state.run?.id || !e.event_type.startsWith('input.')) continue
+    const id = e.payload.directive_id
+    if (typeof id !== 'string') continue
+    if (e.event_type === 'input.queued' && !results.has(id)) results.set(id, 'queued')
+    if (e.event_type === 'input.injected') results.set(id, 'accepted')
+    if (e.event_type === 'input.failed') results.set(id, 'failed')
+  }
+  const counts = { queued: 0, accepted: 0, failed: 0 }
+  for (const status of results.values()) counts[status]++
+  return counts
 }
 
 /** Input is answered only when the Run is waiting for it. The question itself comes from the input endpoint. */

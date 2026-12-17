@@ -20,6 +20,7 @@ export const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set(['completed', 
 /** Safe, version-tolerant diagnostics. Provider messages are deliberately not part of this shape. */
 export interface RunFailureDetails { reason?: string; used?: number; limit?: number }
 export interface RunView {
+  runtime_type?: string | null
   id: string
   tenant_id: string
   session_id: string

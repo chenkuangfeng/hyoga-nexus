@@ -89,6 +89,11 @@ Codex 子进程 MUST 使用白名单净化环境变量启动，并按有效权�
 ### Requirement: Interactive Turns and File Review
 平台 MUST 独立校验追问、追加指令、文件读取与撤销权限。
 
+#### Scenario: Codex 接收补充指令
+- **WHEN** 已验证版本的当前 Run 发出 runtime.steer_ready，所属用户提交补充指令
+- **THEN** Worker 在租约内记录投递尝试，携带 expectedTurnId 调用 turn/steer，仅在回执匹配时追加消息并发出 input.injected
+- **AND** 回执超时、错配或未投递即终止时记录 input.failed，工作台可重放回执，未就绪时可发送普通下一轮
+
 #### Scenario: 迟到的补充指令
 - **WHEN** 目标 Turn 已结束或请求重复
 - **THEN** 不会将指令发送给新 Turn，重复请求不产生第二次执行

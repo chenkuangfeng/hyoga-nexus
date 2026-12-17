@@ -8978,6 +8978,8 @@ export default {
     suggestionsPlanned: '推荐问题暂未开放，可直接在下方输入问题'
   },
   nativeRuns: {
+    steerReceipts: '补充指令 · 排队 {queued} · 已接收 {accepted} · 未确认 {failed}',
+    steerUnconfirmed: '请核对本轮结果，系统不会自动重发。',
     toolGrants: { title: "本会话已放行的工具", hint: "这些工具在本会话内调用时不再询问；撤销后下次调用重新审批。", revoke: "撤销", revoked: "已撤销" },
     title: 'Native 运行',
     subtitle: '运行已发布的 Native 智能体，并查看执行过程。',

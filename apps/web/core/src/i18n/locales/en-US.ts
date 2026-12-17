@@ -8978,6 +8978,8 @@ export default {
     suggestionsPlanned: 'Suggested questions are not available yet. Type your question below'
   },
   nativeRuns: {
+    steerReceipts: 'Corrections · Queued {queued} · Accepted {accepted} · Unconfirmed {failed}',
+    steerUnconfirmed: 'Check the result. No automatic retries.',
     toolGrants: { title: "Tools allowed in this session", hint: "These tools run without asking in this session; after revoking, the next call asks again.", revoke: "Revoke", revoked: "Revoked" },
     title: 'Native runs',
     subtitle: 'Run a published Native agent and follow what it does.',

@@ -900,6 +900,33 @@ class DurableRuntimeStore:
             audit(db, run.tenant_id, run.principal_id, 'context.summary_saved', 'session', str(run.session_id))
 
     @offloaded
+    def claim_codex_steer(self) -> tuple[str, str] | None:
+        """领取一条指令，提交事务后才允许适配器发送 RPC。"""
+        from .directives import claim_codex
+        from nexus_platform.persistence.models import RunDirectiveRecord
+        # 大多数轮询没有指令。只读预检不占用 SQLite 写锁，实际领取时重新验证。
+        with self.factory() as db:
+            if not db.scalar(select(RunDirectiveRecord.id).where(
+                RunDirectiveRecord.run_id == self.context.run_id,
+                RunDirectiveRecord.consumed_at.is_(None),
+            ).limit(1)):
+                return None
+        with SqlAlchemyUnitOfWork(self.factory) as work:
+            db = work.session
+            run = self._context_write_run(db)
+            require_tenant(db, run.tenant_id)
+            require_membership(db, run.tenant_id, run.principal_id)
+            return claim_codex(db, run)
+
+    @offloaded
+    def resolve_codex_steer(self, directive_id: str, accepted: bool) -> None:
+        """在当前租约内提交 Codex 回执和已确认的消息。"""
+        from .directives import resolve_codex
+        with SqlAlchemyUnitOfWork(self.factory) as work:
+            db = work.session
+            resolve_codex(db, self._context_write_run(db), directive_id, accepted, add_message)
+
+    @offloaded
     def drain_steer(self) -> list[ModelMessage]:
         """Consume corrections under the same lease/Run lock as message persistence."""
         from .directives import consume

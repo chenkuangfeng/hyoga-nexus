@@ -74,7 +74,7 @@ test('one composer action switches between stop and send', () => {
   assert.doesNotMatch(inputField, /steer-delivery-toggle/)
   assert.doesNotMatch(inputField, /setSteerDelivery/)
   assert.match(inputField, /emit\('steer-msg', val\.trim\(\), steerMentions, delivery\)/)
-  assert.match(controls, /v-if="isReplying && \(!canSteer \|\| !query\.trim\(\)\)"/)
+  assert.match(controls, /v-if="isReplying && \(\(!nexusMode && !canSteer\) \|\| !query\.trim\(\)\)"/)
   assert.match(controls, /handleStop/)
   assert.match(controls, /v-else[\s\S]*createSession\(query\)[\s\S]*send-btn/)
   assert.match(controls, /<t-icon name="arrow-up"/)

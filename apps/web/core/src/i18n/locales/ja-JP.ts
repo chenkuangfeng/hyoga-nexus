@@ -8969,6 +8969,8 @@ export default {
     suggestionsPlanned: 'おすすめの質問はまだ利用できません。下に質問を入力してください'
   },
   nativeRuns: {
+    steerReceipts: '追加指示 · 待機中 {queued} · 受付済み {accepted} · 未確認 {failed}',
+    steerUnconfirmed: '結果を確認してください。自動再送は行いません。',
     toolGrants: { title: "このセッションで許可したツール", hint: "このセッション内では確認なしで実行されます。取り消すと次回から再び承認が必要です。", revoke: "取り消す", revoked: "取り消しました" },
     title: 'Native 実行',
     subtitle: '公開済みの Native エージェントを実行し、処理の進み具合を確認します。',

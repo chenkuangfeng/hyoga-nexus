@@ -44,6 +44,9 @@ def _finish(db: Session, run: RunRecord, outcome: RuntimeOutcome) -> None:
         run_snapshots.record_waiting_approval(db, run)
     else:
         run.ended_at = utc_now()
+        if run.config_snapshot.get('runtime_type') == 'codex':
+            from .directives import close_codex
+            close_codex(db, run)
     append_event(db, run.id, 'run.' + outcome.status, {'status': run.status, 'error_code': outcome.error_code,
         'error_message': run.error_message, 'error_details': run.error_details})
     audit(db, run.tenant_id, run.principal_id, 'run.' + outcome.status, 'run', str(run.id),

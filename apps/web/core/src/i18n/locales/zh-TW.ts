@@ -8964,6 +8964,8 @@ export default {
     suggestionsPlanned: '推薦問題尚未開放，可直接在下方輸入問題'
   },
   nativeRuns: {
+    steerReceipts: '補充指令 · 排隊 {queued} · 已接收 {accepted} · 未確認 {failed}',
+    steerUnconfirmed: '請核對本輪結果，系統不會自動重送。',
     toolGrants: { title: "本會話已放行的工具", hint: "這些工具在本會話內呼叫時不再詢問；撤銷後下次呼叫重新審批。", revoke: "撤銷", revoked: "已撤銷" },
     title: 'Native 執行',
     subtitle: '執行已發布的 Native 智慧代理，並查看執行過程。',

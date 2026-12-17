@@ -8969,6 +8969,8 @@ export default {
     suggestionsPlanned: '추천 질문은 아직 제공되지 않습니다. 아래에 질문을 입력하세요'
   },
   nativeRuns: {
+    steerReceipts: '추가 지시 · 대기 {queued} · 수신 {accepted} · 미확인 {failed}',
+    steerUnconfirmed: '결과를 확인하세요. 자동 재전송하지 않습니다.',
     toolGrants: { title: "이 세션에서 허용한 도구", hint: "이 세션에서는 묻지 않고 실행됩니다. 취소하면 다음 호출부터 다시 승인합니다.", revoke: "취소", revoked: "취소했습니다" },
     title: 'Native 실행',
     subtitle: '게시된 Native 에이전트를 실행하고 진행 상황을 확인합니다.',

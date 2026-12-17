@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, AliasPath, BaseModel, Field
 
 
 class TenantCreate(BaseModel):
@@ -180,6 +180,9 @@ class RunCreate(BaseModel):
 
 
 class RunView(BaseModel):
+    runtime_type: str | None = Field(default=None, validation_alias=AliasChoices(
+        "runtime_type", AliasPath("config_snapshot", "runtime_type")
+    ))
     id: UUID
     tenant_id: UUID
     session_id: UUID

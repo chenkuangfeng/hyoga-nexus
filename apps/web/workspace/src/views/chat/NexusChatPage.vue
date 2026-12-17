@@ -111,6 +111,11 @@
               <t-icon name="chevron-down" size="18px" />
             </div>
           </transition>
+          <div v-if="run?.runtime_type === 'codex' && (receipts.queued || receipts.accepted || receipts.failed)"
+            class="steer-receipts" role="status" aria-atomic="true">
+            {{ t('nativeRuns.steerReceipts', receipts) }}
+            <span v-if="receipts.failed">{{ t('nativeRuns.steerUnconfirmed') }}</span>
+          </div>
           <PendingPromptDock :embedded-mode="compact" />
           <div v-if="isAutomationSession" class="automation-session-notice" role="note" data-testid="automation-readonly-notice">
             <t-icon name="time" size="14px" />
@@ -122,7 +127,7 @@
             </router-link>
           </div>
           <InputField v-else-if="isWelcome || sessionKindLoaded" ref="inputFieldRef" nexus-mode compact data-testid="chat-composer" :auto-focus="isWelcome" :is-replying="isReplying"
-            :can-steer="canSteer(run)" :composer-locked="sending" :embedded-mode="compact"
+            :can-steer="steerReady" :composer-locked="sending" :embedded-mode="compact"
             :nexus-agents="agentOptions" :nexus-agent-id="isWelcome ? (selectedAgent ?? '') : sessionAgentId"
             :nexus-agent-locked="!isWelcome || !allowAgentSelect" :context-usage="contextUsage"
             @update:nexus-agent-id="(id: string) => { selectedAgent = id }"
@@ -188,7 +193,7 @@ import { provideNexusChatActions } from '@/composables/nexusChatActions'
 import { archiveMemoryEntry, listPendingDraftIds, reviewMemoryDraft } from '@nexus-web/core/api/nexus-memory'
 import { providePromptDock } from '@/composables/usePromptDock'
 import { describeRunFailure } from '@nexus-web/core/utils/runFailure'
-import { canSteer, failureCode, isActive, compactionPhase, isTerminal } from '@/views/native/nativeRunState'
+import { canSteer, steerReceipts, failureCode, isActive, compactionPhase, isTerminal } from '@/views/native/nativeRunState'
 import InputField from '@/components/Input-field.vue'
 import MessageTimestamp from '@/components/chat/MessageTimestamp.vue'
 import ChatQuestionMinimap from '@/components/chat/ChatQuestionMinimap.vue'
@@ -289,6 +294,8 @@ const scrollbarGutter = ref(0)
 let createdSessionId = ''
 
 const run = computed(() => native.state.value.run)
+const steerReady = computed(() => canSteer(run.value, native.state.value.events))
+const receipts = computed(() => steerReceipts(native.state.value))
 const trajectoryEvents = computed(() => run.value && native.state.value.events.length
   ? new Map(eventsByRun.value).set(run.value.id, native.state.value.events)
   : eventsByRun.value)
@@ -741,7 +748,7 @@ async function handleRewind(messageId: string) {
 async function onSteerMsg(text: string) {
   if (isAutomationSession.value) return
   const current = run.value
-  if (!current || !canSteer(current)) return
+  if (!current || !steerReady.value) return
   const sessionId = activeSessionId.value
   const tenant = tenantId.value
   const userId = authStore.user?.id
@@ -1273,6 +1280,14 @@ defineExpose({ sendText })
     &:hover {
         background: color-mix(in srgb, var(--td-brand-color) 14%, var(--td-bg-color-container));
     }
+}
+
+.steer-receipts {
+    padding: 4px 8px;
+    color: var(--td-text-color-secondary);
+    font-size: var(--app-text-sm);
+
+    span { color: var(--td-warning-color-active); }
 }
 
 .automation-session-notice {
