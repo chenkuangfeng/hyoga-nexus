@@ -50,6 +50,10 @@ Codex 适配器 MUST 将 `app-server` 的流式通知与终态映射为平台统
 - **WHEN** Codex Turn 依次发出思考增量、命令/MCP 工具 `item/started` 与 `item/completed`、文本增量、`thread/tokenUsage/updated` 及 `turn/completed(status="completed")`
 - **THEN** 平台持久化对应的 `reasoning.*`、`tool.started` / `tool.completed`、`message.completed`、`usage.updated` 与 `run.completed` 事件，同时在 `messages`、`tool_invocations` 和 `run_trajectory_records` 中写入完整配对记录
 
+#### Scenario: 轨迹完整保存请求、工具定义与响应快照
+- **WHEN** Codex Run 通过本地协议转换桥或直连模式执行并在轨迹检查器中被授权主体查看
+- **THEN** 转换桥模式按每次真实模型请求保存完整 `messages`、`tools`、响应 `text`、`tool_calls` 与分次用量且不与 Turn 汇总重复计数；直连模式完整保存平台注入的指令、历史种子、参考数据、可用工具定义及本轮完整回复 `text` 与 `tool_calls`，不使用字数占位符替代系统指令
+
 #### Scenario: 用户取消触发 turn/interrupt
 - **WHEN** Codex Turn 运行中收到平台取消信号
 - **THEN** 适配器向 `app-server` 发送 `turn/interrupt`，等待中断收尾并清理子进程组，Run 终态记录为 `cancelled`；若非用户取消而由进程退出或服务端中断结束，Run 终态记录为 `interrupted`

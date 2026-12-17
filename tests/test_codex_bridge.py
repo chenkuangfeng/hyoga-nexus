@@ -43,11 +43,15 @@ def test_isolated_bridge(mode):
                         raise RuntimeFault("model_rate_limited")
                     yield ModelChunk("text", text="answer")
                     yield ModelChunk("tool_call", tool_call=ToolCall("id", "patch", '{"input":"diff"}'))
+                    yield ModelChunk("usage", input_tokens_total=10, total_tokens=13,
+                                     usage={"output": 3, "cache_read": 4})
                     yield ModelChunk("done", finish_reason="tool_calls")
                 finally:
                     finished.set()
 
-        bridge = ModelBridge(Model(), 512, authorize)
+        store = AsyncMock()
+        store.start_trajectory_record.return_value = "trace"
+        bridge = ModelBridge(Model(), 512, authorize, store=store, base_tokens=7)
         body = {"input": [{"role": "user", "content": "test"}], "tools": [{"type": "custom", "name": "patch"}]}
         async with httpx.AsyncClient(trust_env=False) as client:
             async with bridge.serve() as url:
@@ -70,6 +74,28 @@ def test_isolated_bridge(mode):
                 if mode == "error":
                     assert bridge.failure == "model_rate_limited"
                     assert events[-1]["type"] == "response.failed"
+                if mode == "ok":
+                    body["input"].extend([
+                        {"type": "custom_tool_call", "name": "patch", "call_id": "id", "input": "diff"},
+                        {"type": "custom_tool_call_output", "call_id": "id", "output": "ok"},
+                    ])
+                    assert (await client.post(target, json=body, headers=headers)).status_code == 200
+            starts = store.start_trajectory_record.await_args_list
+            ends = store.finish_trajectory_record.await_args_list
+            assert len(starts) == len(ends) == bridge.recorded_calls == (2 if mode == "ok" else 1)
+            assert starts[0].args[3]["tools"][0]["custom"]
+            assert ends[0].kwargs["response_snapshot"]["reasoning"] == "summary"
+            if mode == "ok":
+                assert starts[1].args[:2] == (1, 2)
+                assert starts[1].args[3]["messages"][-1]["tool_call_id"] == "id"
+                assert [e.kwargs["run_total_tokens"] for e in ends] == [20, 33]
+                assert ends[0].kwargs["usage"]["cached_tokens"] == 4
+                snapshot = ends[0].kwargs["response_snapshot"]
+                assert snapshot["text"] == "answer"
+                assert snapshot["tool_calls"][0]["id"] == "id"
+            else:
+                assert ends[0].kwargs["status"] == "failed"
+                assert ends[0].kwargs["error_code"] == ("cancelled" if mode == "cancel" else "model_rate_limited")
             bridge.model.close.assert_awaited_once()
             with pytest.raises(httpx.ConnectError):
                 await client.post(target, json=body, headers=headers)
@@ -77,7 +103,8 @@ def test_isolated_bridge(mode):
     asyncio.run(exercise())
 
 
-def test_codex_adapter_emits_standard_text_events_across_tool_steps(tmp_path):
+@pytest.mark.parametrize("external_count", [None, 0, 2])
+def test_codex_adapter_emits_standard_text_events_across_tool_steps(tmp_path, external_count):
     """Codex 流式与定稿事件必须使用统一的 text 字段并按阶段性回复推进分段 turn。"""
     from nexus_core.runtime import ExecutionBudget, ModelMessage, RunContext, RunRequest, RuntimeProgress
     from nexus_runtimes.adapters.codex.adapter import CodexRuntimeAdapter, CodexSessionBindingState
@@ -160,6 +187,8 @@ def test_codex_adapter_emits_standard_text_events_across_tool_steps(tmp_path):
             if method == "thread/start":
                 return {"thread": {"id": "t1"}}
             if method == "turn/start":
+                if external_count == 0:
+                    raise RuntimeFault("model_request_rejected")
                 return {"turn": {"id": "u1"}}
             return {}
 
@@ -175,8 +204,12 @@ def test_codex_adapter_emits_standard_text_events_across_tool_steps(tmp_path):
         async def close(self):
             pass
 
+    store = Store()
+    store.start_trajectory_record = AsyncMock(return_value="trace")
+    store.finish_trajectory_record = AsyncMock()
     adapter = CodexRuntimeAdapter(
-        store=Store(),
+        store=store,
+        external_trajectory_count=None if external_count is None else lambda: external_count,
         session_binding=Binding(),
         approval_bridge=ApprovalBridge(),
         workspace_cwd=str(tmp_path),
@@ -185,10 +218,22 @@ def test_codex_adapter_emits_standard_text_events_across_tool_steps(tmp_path):
         client_factory=lambda **kw: FakeClient(),
     )
     outcome = asyncio.run(adapter.run(
-        RunRequest(run_id="r1", messages=(ModelMessage("user", "check"),), budget=ExecutionBudget(max_tokens=0)),
+        RunRequest(run_id="r1", messages=(
+            ModelMessage("system", "instructions"), ModelMessage("assistant", "history"),
+            ModelMessage("user", "reference", context_source="kb"), ModelMessage("user", "check"),
+        ), budget=ExecutionBudget(max_tokens=0)),
         RunContext(token=Token(), progress=RuntimeProgress()),
     ))
+    if external_count == 0:
+        assert outcome.status == "failed"
+        store.start_trajectory_record.assert_awaited_once()
+        assert store.finish_trajectory_record.await_args.kwargs["error_code"] == "model_request_rejected"
+        return
     assert outcome.status == "completed"
+    if external_count:
+        store.start_trajectory_record.assert_not_called()
+        store.finish_trajectory_record.assert_not_called()
+        return
     text_events = [
         (kind, payload.get("turn"), payload.get("text"), bool(payload.get("interim")))
         for kind, payload in emitted
@@ -203,3 +248,9 @@ def test_codex_adapter_emits_standard_text_events_across_tool_steps(tmp_path):
         ("message.completed", 2, "目录正常。", False),
     ]
     assert [text for role, text in messages if role == "assistant" and text] == ["我先检查目录。", "目录正常。"]
+    request = store.start_trajectory_record.await_args.args[3]
+    assert request["messages"][0]["content"] == "instructions"
+    assert all(part in str(request["messages"]) for part in ("history", "reference", "check"))
+    response = store.finish_trajectory_record.await_args.kwargs["response_snapshot"]
+    assert response["text"] == "我先检查目录。\n\n目录正常。"
+    assert response["tool_calls"][0]["id"] == "codex_exec_c1"

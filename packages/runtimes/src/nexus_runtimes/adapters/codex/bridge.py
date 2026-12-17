@@ -3,11 +3,67 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import secrets
+from typing import Any
 from uuid import uuid4
 
 from aiohttp import web
 
+from nexus_context.tokens import estimate_tokens
 from nexus_core.runtime import ModelMessage, ModelRequest, RuntimeFault, ToolCall, ToolDefinition
+
+
+def _estimate_request_tokens(request: ModelRequest) -> int:
+    """按实际转发的消息、历史调用和工具结构估算输入，独立于供应商结算。"""
+    total = 0
+    for message in request.messages:
+        total += estimate_tokens(message.content) + 4
+        for call in message.tool_calls:
+            total += estimate_tokens(call.name) + estimate_tokens(call.arguments) + 4
+    for tool in request.tools:
+        total += (
+            estimate_tokens(tool.name)
+            + estimate_tokens(tool.description)
+            + estimate_tokens(json.dumps(tool.parameters, ensure_ascii=False))
+            + 8
+        )
+    return max(1, total)
+
+
+def _request_snapshot(
+    request: ModelRequest,
+    custom: set[str],
+    *,
+    model_name: str,
+    max_context_tokens: int,
+) -> dict[str, Any]:
+    """只记录转换后的模型输入，排除 HTTP 请求头与回环凭据。"""
+    return {
+        "runtime": "codex",
+        "source": "model_bridge",
+        "model": model_name or "codex-bridge",
+        "max_context_tokens": max_context_tokens,
+        "messages": [
+            {
+                "role": message.role,
+                "content": message.content,
+                "tool_call_id": message.tool_call_id,
+                "tool_calls": [
+                    {"id": call.id, "name": call.name, "arguments": call.arguments}
+                    for call in message.tool_calls
+                ],
+            }
+            for message in request.messages
+        ],
+        "tools": [
+            {
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": tool.parameters,
+                **({"custom": True} if tool.name in custom else {}),
+            }
+            for tool in request.tools
+        ],
+    }
 
 
 def _text(parts):
@@ -56,7 +112,7 @@ def translate(body: dict, limit: int) -> tuple[ModelRequest, set[str]]:
     return ModelRequest(tuple(messages), tuple(tools), limit, bool(body.get("parallel_tool_calls"))), custom
 
 
-async def responses(model, request, custom):
+async def responses(model, request, custom, capture: dict[str, Any] | None = None):
     """将 Native 增量转为 Responses 事件。工具参数完整且结束原因正常后才交给 CLI。"""
     output, calls = [], []
     usage = done = current = None
@@ -65,6 +121,8 @@ async def responses(model, request, custom):
     async for chunk in model.stream(request):
         if chunk.kind in ("text", "reasoning"):
             reasoning = chunk.kind == "reasoning"
+            if capture is not None:
+                capture["reasoning_parts" if reasoning else "text_parts"].append(chunk.text)
             kind = "reasoning" if reasoning else "message"
             if not current or current["type"] != kind:
                 if current:
@@ -82,12 +140,30 @@ async def responses(model, request, custom):
                    "summary_index" if reasoning else "content_index": 0}
         elif chunk.kind == "tool_call":
             calls.append(chunk.tool_call)
+            if capture is not None:
+                capture["calls"].append(chunk.tool_call)
         elif chunk.kind == "usage":
-            usage = {"input_tokens": chunk.input_tokens_total, "output_tokens": chunk.usage.get("output", 0),
-                     "total_tokens": chunk.total_tokens,
-                     "input_tokens_details": {"cached_tokens": chunk.usage.get("cache_read", 0)}}
+            input_total = int(chunk.input_tokens_total or 0)
+            cached = min(input_total, int(chunk.usage.get("cache_read", 0)))
+            output_tokens = int(chunk.usage.get("output", 0))
+            total_tokens = int(chunk.total_tokens or 0)
+            usage = {"input_tokens": input_total, "output_tokens": output_tokens,
+                     "total_tokens": total_tokens,
+                     "input_tokens_details": {"cached_tokens": cached}}
+            if capture is not None:
+                capture["input_tokens_total"] = input_total
+                capture["total_tokens"] = total_tokens
+                capture["usage"] = {
+                    "input_tokens": input_total,
+                    "cached_tokens": cached,
+                    "uncached_input_tokens": max(0, input_total - cached),
+                    "output_tokens": output_tokens,
+                    "total_tokens": total_tokens,
+                }
         elif chunk.kind == "done":
             done = chunk.finish_reason
+            if capture is not None:
+                capture["finish_reason"] = done
     if done not in ("stop", "tool_calls"):
         raise RuntimeFault({"length": "model_output_exhausted", "content_filter": "model_content_filtered"}
                            .get(done, "model_stream_invalid"))
@@ -110,8 +186,26 @@ async def responses(model, request, custom):
 class ModelBridge:
     """每次 Run 只允许一个活动请求。服务关闭时取消上游并释放模型。"""
 
-    def __init__(self, model, limit, authorize):
+    def __init__(
+        self,
+        model,
+        limit,
+        authorize,
+        *,
+        store=None,
+        turn: int = 1,
+        model_name: str = "",
+        max_context_tokens: int = 200000,
+        base_tokens: int = 0,
+    ):
         self.model, self.limit, self.authorize = model, limit, authorize
+        self.store = store
+        self.turn = turn
+        self.model_name = model_name
+        self.max_context_tokens = max_context_tokens
+        self.base_tokens = base_tokens
+        self.recorded_calls = 0
+        self._cumulative_tokens = 0
         self.key = secrets.token_urlsafe(32)
         self.failure = None
         self.busy = False
@@ -124,26 +218,98 @@ class ModelBridge:
             raise web.HTTPConflict()
         self.busy = True
         stream = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        record_id: str | None = None
+        completed_event = None
+        cancelled = False
+        capture: dict[str, Any] = {
+            "text_parts": [],
+            "reasoning_parts": [],
+            "calls": [],
+            "finish_reason": "",
+            "input_tokens_total": None,
+            "total_tokens": None,
+            "usage": {},
+        }
         try:
             request, custom = translate(await req.json(), self.limit)
             await self.authorize()
+            if self.store is not None and hasattr(self.store, "start_trajectory_record"):
+                record_id = await self.store.start_trajectory_record(
+                    self.turn,
+                    self.recorded_calls + 1,
+                    _estimate_request_tokens(request),
+                    _request_snapshot(
+                        request,
+                        custom,
+                        model_name=self.model_name,
+                        max_context_tokens=self.max_context_tokens,
+                    ),
+                )
+                self.recorded_calls += 1
             await stream.prepare(req)
-            async for event in responses(self.model, request, custom):
+            async for event in responses(self.model, request, custom, capture):
+                # CLI 收到完成事件后可立即发起下一次请求，先持久化本次结果。
+                if event["type"] == "response.completed":
+                    completed_event = event
+                    continue
                 await stream.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
         except RuntimeFault as exc:
             self.failure = exc.code
         except (ValueError, TypeError, AttributeError, KeyError):
             self.failure = "model_request_rejected"
         except (ConnectionError, asyncio.CancelledError):
+            cancelled = True
             raise
         except Exception:
             self.failure = "model_response_failed"
         finally:
+            if record_id is not None and hasattr(self.store, "finish_trajectory_record"):
+                call_total = capture["total_tokens"]
+                if isinstance(call_total, int) and call_total > 0:
+                    self._cumulative_tokens += call_total
+                run_total = self.base_tokens + self._cumulative_tokens
+                status = "completed" if (not self.failure and not cancelled) else "failed"
+                err_code = None if status == "completed" else (self.failure or "cancelled")
+                full_text = "".join(capture["text_parts"])
+                full_reasoning = "".join(capture["reasoning_parts"])
+                snapshot: dict[str, Any] = {
+                    "runtime": "codex",
+                    "source": "model_bridge",
+                    "text": full_text,
+                    "content": full_text[:4000],
+                    "finish_reason": capture["finish_reason"],
+                    "total_tokens": call_total,
+                    "context_input_tokens": capture["input_tokens_total"],
+                    "tool_calls": [
+                        {"id": call.id, "name": call.name, "arguments": call.arguments}
+                        for call in capture["calls"]
+                    ],
+                }
+                if full_reasoning:
+                    snapshot["reasoning"] = full_reasoning[:16000]
+                try:
+                    await self.store.finish_trajectory_record(
+                        record_id,
+                        status=status,
+                        response_snapshot=snapshot,
+                        usage=dict(capture["usage"]),
+                        run_total_tokens=run_total,
+                        error_code=err_code,
+                    )
+                except asyncio.CancelledError:
+                    self.busy = False
+                    raise
+                except RuntimeFault as exc:
+                    self.failure = exc.code
+                except Exception:
+                    self.failure = "runtime_error"
             self.busy = False
         if self.failure:
             if not stream.prepared:
                 raise web.HTTPBadRequest()
             await stream.write(b'event: response.failed\ndata: {"type":"response.failed","response":{"status":"failed","error":{"code":"invalid_request_error","message":"model bridge failed"}}}\n\n')
+        elif completed_event is not None:
+            await stream.write(f"event: response.completed\ndata: {json.dumps(completed_event)}\n\n".encode())
         return stream
 
     @asynccontextmanager

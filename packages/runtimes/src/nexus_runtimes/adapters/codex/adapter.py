@@ -21,6 +21,7 @@ from nexus_core.runtime import (
     RuntimeOutcome,
     RuntimeProgress,
     ToolCall,
+    ToolDefinition,
 )
 
 from .approvals import CodexApprovalBridgePort, handle_codex_server_request, is_token_cancelled
@@ -175,6 +176,8 @@ class CodexRuntimeAdapter(AgentRuntime):
         extra_args: list[str] | tuple[str, ...] = (),
         extra_env: dict[str, str] | None = None,
         redact_secrets: tuple[str, ...] = (),
+        tool_definitions: tuple[ToolDefinition, ...] = (),
+        external_trajectory_count: Callable[[], int] | None = None,
         client_factory: Callable[..., AsyncCodexAppServerClient] = AsyncCodexAppServerClient,
     ) -> None:
         self._store = store
@@ -197,6 +200,8 @@ class CodexRuntimeAdapter(AgentRuntime):
         self._extra_args = tuple(extra_args)
         self._extra_env = dict(extra_env or {})
         self._redact_secrets = redact_secrets
+        self._tool_definitions = tuple(tool_definitions)
+        self._external_trajectory_count = external_trajectory_count
         self._client_factory = client_factory
 
     def capabilities(self) -> RuntimeCapabilities:
@@ -229,12 +234,17 @@ class CodexRuntimeAdapter(AgentRuntime):
         )
 
         trajectory_id: str | None = None
+        prepared_request_snapshot: dict[str, Any] | None = None
+        input_estimate = 1
+        recorded_tool_calls: list[ToolCall] = []
+        recorded_reasoning: list[str] = []
         turn_number = progress.turns + 1
         compaction = CodexCompaction(self._store, turn_number)
         attempt_limit = budget.max_model_attempts or max(4, budget.max_rounds * 2)
         thread_id: str | None = None
         turn_id: str | None = None
         latest_usage: dict[str, int] = {}
+        outcome = RuntimeOutcome("failed", "runtime_error")
         final_assistant_text = ""
         phase = "initialize"
 
@@ -257,7 +267,6 @@ class CodexRuntimeAdapter(AgentRuntime):
                                        min(self._max_context_tokens, budget.max_context_tokens),
                                        budget.max_output_tokens)
             developer_instructions = projection.instructions
-            user_prompt = projection.prompt
             binding = await self._session_binding.load()
             await client.start()
             await client.initialize(
@@ -278,22 +287,46 @@ class CodexRuntimeAdapter(AgentRuntime):
             tracker = CodexUsageTracker(resumed=resumed)
             progress.turns = turn_number
             input_estimate = max(1, (len(developer_instructions.encode("utf-8")) + sum(len(item["text"].encode("utf-8")) for item in turn_input)) // 3)
-            if hasattr(self._store, "start_trajectory_record"):
+            request_messages: list[dict[str, Any]] = []
+            if developer_instructions:
+                request_messages.append({
+                    "role": "developer",
+                    "content": developer_instructions,
+                    "tool_call_id": None,
+                    "tool_calls": [],
+                })
+            for item in turn_input:
+                request_messages.append({
+                    "role": "user",
+                    "content": item["text"],
+                    "tool_call_id": None,
+                    "tool_calls": [],
+                })
+            prepared_request_snapshot = {
+                "runtime": "codex",
+                "model": self._model or "codex-default",
+                "max_context_tokens": self._max_context_tokens,
+                "thread_id": thread_id,
+                "resumed": resumed,
+                "sandbox_mode": "read-only" if self._read_only else "workspace-write",
+                "messages": request_messages,
+                "tools": [
+                    {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.parameters,
+                        "side_effects": not tool.read_only,
+                        "requires_approval": tool.requires_approval,
+                    }
+                    for tool in self._tool_definitions
+                ],
+            }
+            if self._external_trajectory_count is None and hasattr(self._store, "start_trajectory_record"):
                 trajectory_id = await self._store.start_trajectory_record(
                     turn_number,
                     progress.model_attempts + 1,
                     input_estimate,
-                    {
-                        "runtime": "codex",
-                        "model": self._model or "codex-default",
-                        "max_context_tokens": self._max_context_tokens,
-                        "thread_id": thread_id,
-                        "sandbox_mode": "read-only" if self._read_only else "workspace-write",
-                        "messages": [
-                            {"role": "system", "content": f"[Codex developerInstructions: {len(developer_instructions)} chars]"},
-                            {"role": "user", "content": user_prompt},
-                        ],
-                    },
+                    prepared_request_snapshot,
                 )
             await self._store.emit(
                 "model.started",
@@ -341,6 +374,8 @@ class CodexRuntimeAdapter(AgentRuntime):
                 clock=clock,
                 bridge=bridge,
                 token=token,
+                recorded_tool_calls=recorded_tool_calls,
+                recorded_reasoning=recorded_reasoning,
             )
             return outcome
 
@@ -391,24 +426,47 @@ class CodexRuntimeAdapter(AgentRuntime):
             with contextlib.suppress(Exception):
                 await compaction.interrupt(progress.tokens)
             progress.active_seconds = clock.elapsed
+            if (
+                trajectory_id is None
+                and self._external_trajectory_count is not None
+                and self._external_trajectory_count() == 0
+                and outcome.status != "completed"
+                and prepared_request_snapshot is not None
+                and hasattr(self._store, "start_trajectory_record")
+            ):
+                with contextlib.suppress(Exception):
+                    trajectory_id = await self._store.start_trajectory_record(
+                        turn_number,
+                        max(1, progress.model_attempts),
+                        input_estimate,
+                        prepared_request_snapshot,
+                    )
             if trajectory_id is not None and hasattr(self._store, "finish_trajectory_record"):
                 latest_usage = tracker.usage
-                traj_status = "completed" if "outcome" in locals() and outcome.status == "completed" else "failed"
-                traj_err = None if traj_status == "completed" else (locals().get("outcome").error_code if "outcome" in locals() else "runtime_error")
+                traj_status = "completed" if outcome.status == "completed" else "failed"
+                traj_err = None if traj_status == "completed" else outcome.error_code
+                response_snapshot: dict[str, Any] = {
+                    "runtime": "codex",
+                    "thread_id": thread_id,
+                    "turn_id": turn_id,
+                    "text": final_assistant_text,
+                    "content": final_assistant_text[:4000],
+                    "tool_calls": [
+                        {"id": call.id, "name": call.name, "arguments": call.arguments}
+                        for call in recorded_tool_calls
+                    ],
+                    "total_tokens": latest_usage.get("total_tokens"),
+                    "context_input_tokens": tracker.last_input_tokens,
+                    "usage_checkpoint": tracker.checkpoint(),
+                    "buffer": client.buffer_metrics(),
+                }
+                if recorded_reasoning:
+                    response_snapshot["reasoning"] = "\n\n".join(recorded_reasoning)[:16000]
                 with contextlib.suppress(Exception):
                     await self._store.finish_trajectory_record(
                         trajectory_id,
                         status=traj_status,
-                        response_snapshot={
-                            "runtime": "codex",
-                            "thread_id": thread_id,
-                            "turn_id": turn_id,
-                            "content": final_assistant_text[:4000],
-                            "total_tokens": latest_usage.get("total_tokens"),
-                            "context_input_tokens": tracker.last_input_tokens,
-                            "usage_checkpoint": tracker.checkpoint(),
-                            "buffer": client.buffer_metrics(),
-                        },
+                        response_snapshot=response_snapshot,
                         usage=latest_usage,
                         run_total_tokens=progress.tokens if progress.tokens > 0 else latest_usage.get("total_tokens"),
                         error_code=traj_err,
@@ -432,9 +490,12 @@ class CodexRuntimeAdapter(AgentRuntime):
         clock: _ActiveClock,
         bridge: CodexApprovalBridgePort,
         token: CancellationTokenPort,
+        recorded_tool_calls: list[ToolCall] | None = None,
+        recorded_reasoning: list[str] | None = None,
     ) -> tuple[RuntimeOutcome, str, dict[str, int]]:
         active_invocations: dict[str, tuple[str, ToolCall]] = {}  # item_id -> (invocation_id, call)
         pending_file_changes: dict[str, str] = {}
+        interim_messages: list[str] = []
         completed_agent_messages: list[str] = []
         streamed_text_parts: list[str] = []
         reasoning_parts: list[str] = []
@@ -452,6 +513,7 @@ class CodexRuntimeAdapter(AgentRuntime):
             while len(completed_agent_messages) > limit:
                 interim_text = completed_agent_messages.pop(0)
                 if interim_text.strip():
+                    interim_messages.append(interim_text)
                     await self._store.message(ModelMessage("assistant", interim_text))
                     await self._store.emit(
                         "message.completed",
@@ -602,6 +664,8 @@ class CodexRuntimeAdapter(AgentRuntime):
                     combined_reasoning = "\n".join(parts) or "".join(reasoning_parts)
                     reasoning_parts.clear()
                     if combined_reasoning:
+                        if recorded_reasoning is not None:
+                            recorded_reasoning.append(combined_reasoning[:16000])
                         await self._store.emit(
                             "reasoning.completed",
                             {"text": combined_reasoning[:16000], "turn": step_turn},
@@ -639,6 +703,8 @@ class CodexRuntimeAdapter(AgentRuntime):
                     await self._store.finish_tool(
                         inv_id, projected.status, projected.summary_text, projected.error_code
                     )
+                    if recorded_tool_calls is not None:
+                        recorded_tool_calls.append(call)
                     await self._store.message(ModelMessage("assistant", "", tool_calls=(call,)))
                     await self._store.message(
                         ModelMessage("tool", projected.output_text, tool_call_id=call.id)
@@ -782,7 +848,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                         if completed_agent_messages
                         else "".join(streamed_text_parts)
                     )
-                    return terminal, final_ans, latest_usage
+                    return terminal, "\n\n".join(filter(None, [*interim_messages, final_ans])), latest_usage
 
     async def _interrupt_quietly(
         self,

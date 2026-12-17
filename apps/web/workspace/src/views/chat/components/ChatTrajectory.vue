@@ -134,17 +134,27 @@ const activities = computed<Activity[]>(() => {
     // Tool rows come from each actual model response, keyed by call id rather than turn-number alignment.
     // This remains correct when a Run resumes with a non-zero persisted turn counter.
     const callActivities = new Map<string, Activity>()
+    const runToolTimings = timings.value.tools.get(runId)
+    const matchedResults = new Set<string>()
     for (const record of runRecords.filter(record => record.purpose !== 'context_compaction' && record.purpose !== 'context_summary')) {
+      const fromBridge = record.request_snapshot.source === 'model_bridge'
       for (const call of calls(record)) {
         const deliveries = toolResultDeliveries(runRecords, record, call.id)
-        const result = resultsByCall.get(`${runId}:${call.id}`)
+        // Codex projects item IDs into tool-specific IDs. Never infer identity from completion order.
+        const prefix = call.name === 'exec_command' ? 'exec' : call.name.replaceAll('__', '_')
+        const projectedId = `codex_${prefix}_${call.id}`
+        const alias = fromBridge && projectedId.length <= 120 && !recordsForCall.has(projectedId)
+          ? projectedId : call.id
+        const result = resultsByCall.get(`${runId}:${call.id}`) ?? resultsByCall.get(`${runId}:${alias}`)
+        if (result) matchedResults.add(result.id)
         const presentation = toolCallPresentation(call.name, call.arguments)
+        const elapsed = runToolTimings?.get(call.id) ?? runToolTimings?.get(alias)
         callActivities.set(call.id, { id: `tool:${runId}:${call.id}`, runId,
           sequence: result?.sequence ?? record.sequence + call.id.length / 1000, turn: record.turn,
           kind: 'tool', summary: presentation.name, content: '', createdAt: result?.created_at ?? record.started_at,
-          status: result ? 'completed' : record.status === 'completed' ? 'running' : record.status,
+          status: (result || deliveries.length > 0) ? 'completed' : record.status === 'completed' ? 'running' : record.status,
           records: [], resultEstimateTokens: deliveries[0]?.estimatedTokens,
-          toolElapsedMs: timings.value.tools.get(runId)?.get(call.id),
+          toolElapsedMs: elapsed,
           toolName: presentation.name, toolArguments: presentation.arguments, toolResult: result?.content ?? deliveries[0]?.content })
       }
       const requestMessages: unknown = record.request_snapshot.messages
@@ -192,14 +202,15 @@ const activities = computed<Activity[]>(() => {
     }
     all.push(...callActivities.values())
     for (const message of orderedMessages) {
-      if (message.role === 'tool' && (!message.tool_call_id || !recordsForCall.has(message.tool_call_id))) {
+      if (message.role === 'tool' && !matchedResults.has(message.id)) {
         all.push({ id: `tool-result:${message.id}`, runId, sequence: message.sequence, turn: null,
           kind: 'tool', summary: t('nexusChat.trajectory.toolResult'), content: message.content,
           createdAt: message.created_at, status: 'completed', records: [], toolResult: message.content })
       }
     }
     for (const record of runRecords) {
-      const responseText = typeof record.response_snapshot.text === 'string' ? record.response_snapshot.text : ''
+      const responseText = typeof record.response_snapshot.text === 'string' ? record.response_snapshot.text
+        : typeof record.response_snapshot.content === 'string' ? record.response_snapshot.content : ''
       const compaction = record.purpose === 'context_compaction'
       const info = compactionInfo(record)
       const label = record.purpose === 'context_summary' ? t('nexusChat.trajectory.summaryRequest') : t('nexusChat.trajectory.modelRequest')
@@ -270,7 +281,9 @@ const inspectorCalls = computed(() => presentedToolCalls(inspectorRecord.value?.
 const inspectorDefinitions = computed(() => inspectorRecord.value ? toolDefinitions(inspectorRecord.value.request_snapshot) : [])
 const inspectorResult = computed(() => {
   const text = inspectorRecord.value?.response_snapshot.text
-  return typeof text === 'string' ? text : ''
+  if (typeof text === 'string') return text
+  const content = inspectorRecord.value?.response_snapshot.content
+  return typeof content === 'string' ? content : ''
 })
 function messageRole(role: string): string {
   const keys: Record<string, string> = { system: 'nexusChat.trajectory.systemRole', developer: 'nexusChat.trajectory.developerRole', user: 'nexusChat.trajectory.activityUser', assistant: 'nexusChat.trajectory.activityAssistant' }

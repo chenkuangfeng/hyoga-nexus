@@ -8840,6 +8840,7 @@ export default {
       compaction_partial_records: "Partial projected records",
       compaction_omitted_records: "Omitted records",
       compaction_summary_attempts: "Summary attempts",
+      compaction_summary_target_tokens: "要約の目標トークン数",
       compaction_summary_output_tokens: "Summary output cap",
       compaction_summary_model_window: "Summary model window",
       compaction_summary_max_chars: "Summary character capacity",

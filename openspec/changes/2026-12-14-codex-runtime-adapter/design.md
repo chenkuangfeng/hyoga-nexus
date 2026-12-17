@@ -188,3 +188,6 @@ Linux 真实 CLI 0.167.2 和 0.178.0 在读取自定义供应商 wire_api="chat"
 
 ### 4.5b 每次运行独立的 Responses 转换
 Worker 为非 Responses 模型建立仅监听 IPv4 回环的临时服务，用每次运行随机令牌鉴权。真实密钥只交给 Native 模型适配器，地址、模型、输出上限由 Worker 固定。转换消息、函数和自定义工具、推理摘要、SSE 和累计用量。工具仍由 CLI 与原审批链执行。断开取消上游请求，结束销毁监听与模型。仅支持完整文本历史，拒绝未实现的多模态和增量状态。
+
+### 4.5c Codex 轨迹完整快照
+启用 `ModelBridge` 时由转换桥按每次真实 `/v1/responses` 请求直接写入 `RunTrajectoryRecord`（包含转换后的完整消息链、函数与自定义工具定义、完整返回文本、工具调用及单次/累计用量），`CodexRuntimeAdapter` 不再重复写入 Turn 级汇总记录（仅在尚未到达转换桥即失败时补写失败记录），避免统计面板重复累计输入与缓存 Token。Responses 直连或文件登录模式保留 Turn 级 `RunTrajectoryRecord`，但完整保存 `developerInstructions`、历史种子、参考数据块、宿主/MCP 工具定义以及完整回复 `text` 与 `tool_calls`，受统一的 `read_trajectory` 来源权限复核保护。

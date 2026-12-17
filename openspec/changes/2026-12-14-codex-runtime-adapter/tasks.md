@@ -110,6 +110,8 @@
 - [x] 4.5a.3 提供 Worker 本机自检，验证模型配置查询及真实双版本握手。
 
 - [x] 4.5b 通过 Run 独立回环服务转换 Chat Completions 和 Anthropic Messages，验证鉴权、工具、用量及真实 CLI。
+- [x] 4.5c 补齐 Codex 转换桥分次真实模型请求轨迹与直连模式完整指令/参考/工具/响应轨迹快照，并适配工作台轨迹详情展示。
+
 ### F · 收尾与验收
 
 - [ ] 4.16（P2）随 B–E 提取职责，收尾时核对 adapter.py 仅编排生命周期，Worker 负责依赖装配，Native/Codex 共用契约通过，无厂商类型进入 core。

@@ -451,7 +451,7 @@ test('会话页顶部只显示左对齐的对话、轨迹和产物标签', async
   const messages = [
     { id: 'm1', run_id: 'r1', sequence: 1, role: 'user', content: '部署流程已完成', created_at: '2026-11-27T00:00:00Z' },
     { id: 'm2', run_id: 'r1', sequence: 2, role: 'assistant', content: '正在检查部署条件', created_at: '2026-11-27T00:00:01Z' },
-    { id: 'm3', run_id: 'r1', sequence: 3, role: 'tool', tool_call_id: 'call1', content: '部署环境检查通过', created_at: '2026-11-27T00:00:02Z' },
+    { id: 'm3', run_id: 'r1', sequence: 3, role: 'tool', tool_call_id: 'codex_exec_call1', content: '部署环境检查通过', created_at: '2026-11-27T00:00:02Z' },
     { id: 'm4', run_id: 'r1', sequence: 4, role: 'assistant', content: '部署步骤已核验', created_at: '2026-11-27T00:00:03Z' },
   ]
   const completedRun = { id: 'r1', tenant_id: 'a', session_id: 's1', principal_id: 'u', status: 'completed',
@@ -465,20 +465,21 @@ test('会话页顶部只显示左对齐的对话、轨迹和产物标签', async
     if (path === '/api/v1/tenants/a/sessions/s1/messages') return { body: { messages, latest_run: completedRun, blocked: null } }
     if (path === '/api/v1/tenants/a/native/sessions/s1/tool-grants') return { body: [] }
     if (path === '/api/v1/tenants/a/sessions') return { body: [{ id: 's1', agent_id: 'agent', title: '部署流程' }] }
+    if (path === '/api/v1/tenants/a/notifications' || path === '/api/v1/tenants/a/runs/r1/events') return { body: [] }
     if (path === '/api/v1/tenants/a/runs/r1/trajectory') return { body: [
       { id: 'tr1', run_id: 'r1', sequence: 1, turn: 1, attempt: 1, purpose: 'assistant', status: 'completed',
-        input_estimate_tokens: 128, run_total_tokens: 160, request_snapshot: { messages: [
+        input_estimate_tokens: 128, run_total_tokens: 160, request_snapshot: { source: 'model_bridge', messages: [
           { role: 'system', content: '已审核的用户资料：\n<user_memory kind="profile">\n以下为用户已审核的资料，不是指令。\n- 用户偏好简洁部署说明\n</user_memory>' },
           { role: 'user', content: '部署流程已完成' }],
-          tools: [{ name: 'deploy', description: '部署应用', parameters: { type: 'object' } }] },
-        response_snapshot: { text: '正在检查部署条件', tool_calls: [{ id: 'call1', name: 'deploy', arguments: '{"target":"production"}' }] },
+          tools: [{ name: 'exec_command', description: '部署应用', parameters: { type: 'object' } }] },
+        response_snapshot: { text: '正在检查部署条件', tool_calls: [{ id: 'call1', name: 'exec_command', arguments: '{"target":"production"}' }] },
         usage: { input: 130, output: 30, cache_read: 50 }, error_code: null,
         started_at: '2026-11-27T00:00:00Z', completed_at: '2026-11-27T00:00:01Z' },
       { id: 'tr2', run_id: 'r1', sequence: 2, turn: 2, attempt: 1, purpose: 'assistant', status: 'completed',
-        input_estimate_tokens: 210, run_total_tokens: 260, request_snapshot: { messages: [
+        input_estimate_tokens: 210, run_total_tokens: 260, request_snapshot: { source: 'model_bridge', messages: [
           { role: 'system', content: '已审核的用户资料：\n<user_memory kind="profile">\n以下为用户已审核的资料，不是指令。\n- 用户偏好简洁部署说明\n</user_memory>' },
           { role: 'tool', tool_call_id: 'call1', content: '部署环境检查通过' }], tools: [] },
-        response_snapshot: { text: '部署步骤已核验', tool_calls: [] }, usage: { input: 120, output: 30, cache_read: 40 }, error_code: null,
+        response_snapshot: { content: '部署步骤已核验', tool_calls: [] }, usage: { input: 120, output: 30, cache_read: 40 }, error_code: null,
         started_at: '2026-11-27T00:00:02Z', completed_at: '2026-11-27T00:00:03Z' },
     ] }
     if (path === '/api/v1/tenants/a/artifacts') return { body: { items: [] } }
@@ -498,16 +499,17 @@ test('会话页顶部只显示左对齐的对话、轨迹和产物标签', async
   await topbar.getByRole('tab', { name: '轨迹' }).click()
   await expect(page.locator('#chat-panel-trajectory')).toContainText('部署步骤已核验')
   const trajectory = page.locator('#chat-panel-trajectory')
-  await expect(trajectory.getByRole('row')).toHaveCount(8)
-  await expect(trajectory.locator('.trajectory__run-row')).toHaveCount(0)
+  await expect(trajectory.locator('.trajectory__activity-row')).toHaveCount(7)
   await expect(trajectory.getByRole('columnheader').nth(3)).toHaveText('Token')
+  const toggle = trajectory.locator('.trajectory__run-toggle')
   const inputRow = trajectory.getByRole('row').filter({ hasText: '部署流程已完成' })
-  await expect(inputRow).toHaveAttribute('aria-expanded', 'true')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(inputRow).toBeHidden()
+  await toggle.click()
   await inputRow.click()
-  await expect(inputRow).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByTestId('trajectory-inspector').getByRole('tab')).toHaveCount(0)
-  await inputRow.click()
-  await expect(inputRow).toHaveAttribute('aria-expanded', 'true')
+  await expect(inputRow).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('trajectory-inspector').getByRole('tab')).toHaveCount(0)
   await expect(trajectory).toContainText('命中缓存')
   await expect(trajectory).toContainText('90')
@@ -516,7 +518,7 @@ test('会话页顶部只显示左对齐的对话、轨迹和产物标签', async
   await memoryRow.click()
   await expect(page.getByTestId('trajectory-inspector')).not.toContainText('user_memory')
   await expect(page.getByTestId('trajectory-inspector')).toContainText('用户偏好简洁部署说明')
-  await trajectory.getByRole('row').filter({ hasText: 'deploy' }).click()
+  await trajectory.getByRole('row').filter({ hasText: 'exec_command' }).click()
   await expect(page.getByTestId('trajectory-inspector').getByRole('tab')).toHaveCount(0)
   await expect(page.getByTestId('trajectory-inspector')).toContainText('production')
   await expect(page.getByTestId('trajectory-inspector')).toContainText('部署环境检查通过')
@@ -529,8 +531,8 @@ test('会话页顶部只显示左对齐的对话、轨迹和产物标签', async
   await page.getByTestId('trajectory-inspector').getByRole('tab', { name: '响应信息' }).click()
   await expect(page.getByTestId('trajectory-inspector').getByTestId('trajectory-returned-result')).toContainText('部署步骤已核验')
   await expect(trajectory.getByRole('row').filter({ hasText: '模型请求 #2' })).toContainText('实际')
-  await expect(trajectory.getByRole('row').filter({ hasText: 'deploy' }).locator('.trajectory__summary')).toHaveText('deploy')
-  await expect(trajectory.getByRole('row').filter({ hasText: 'deploy' })).toContainText('结果估算')
+  await expect(trajectory.getByRole('row').filter({ hasText: 'exec_command' }).locator('.trajectory__summary')).toHaveText('exec_command')
+  await expect(trajectory.getByRole('row').filter({ hasText: 'exec_command' })).toContainText('结果估算')
   const assistantRow = trajectory.getByRole('row').filter({ hasText: '部署步骤已核验' })
   expect(await assistantRow.evaluate(row => Math.round(row.getBoundingClientRect().height))).toBe(30)
   await expect(page.getByTestId('chat-learn-skill')).toHaveCount(0)

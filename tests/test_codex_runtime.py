@@ -754,7 +754,7 @@ def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
     set_scenario(answer="Architecture verified [ID:1].", write_output_file="report.md")
     set_overload(2)  # Verify -32001 exponential backoff recovery
 
-    principal, tenant, _, _, session = _create_codex_stack(database, tools=("search_knowledge",))
+    principal, tenant, _, _, session = _create_codex_stack(database, tools=("search_knowledge", "load_skill"))
     settings = CodexSettings(
         enabled=True,
         codex_bin=str(codex_bin),
@@ -801,6 +801,11 @@ def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
 
         traj = db.scalar(select(RunTrajectoryRecord).where(RunTrajectoryRecord.run_id == run1_id))
         assert traj is not None and traj.status == "completed"
+        assert traj.response_snapshot["text"] == msgs[-1].content
+        assert traj.response_snapshot["tool_calls"]
+        assert {tool["name"] for tool in traj.request_snapshot["tools"]} == {
+            "exec_command", "apply_patch", "load_skill",
+        }
         # inputTokens=200 (includes 50 cached) + outputTokens=40 -> total 240, uncached 150
         assert traj.usage["total_tokens"] == 240
         assert traj.usage["cached_tokens"] == 50
@@ -1839,4 +1844,14 @@ def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol):
         assert db.scalar(select(MessageRecord).where(MessageRecord.run_id == run.id,
                          MessageRecord.role == "assistant")).content == "bridge-ok"
         assert len(requests) == 2 and "call_test" in str(requests[1]["messages"][-1])
-        assert db.scalar(select(RunTrajectoryRecord.run_total_tokens).where(RunTrajectoryRecord.run_id == run.id)) == 32
+        traces = list(db.scalars(select(RunTrajectoryRecord).where(
+            RunTrajectoryRecord.run_id == run.id).order_by(RunTrajectoryRecord.sequence)))
+        assert [trace.run_total_tokens for trace in traces] == [12, 32]
+        assert [trace.usage["total_tokens"] for trace in traces] == [12, 20]
+        assert all(trace.status == "completed" and trace.request_snapshot["source"] == "model_bridge"
+                   for trace in traces)
+        assert "local-fixture-only" not in str([trace.request_snapshot for trace in traces])
+        assert traces[0].request_snapshot["tools"]
+        assert traces[0].response_snapshot["tool_calls"][0]["id"] == "call_test"
+        assert "call_test" in str(traces[1].request_snapshot["messages"])
+        assert traces[1].response_snapshot["text"] == "bridge-ok"

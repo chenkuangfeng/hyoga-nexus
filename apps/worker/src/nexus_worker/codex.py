@@ -21,11 +21,13 @@ from nexus_core.runtime import (
     RuntimeFault,
     RuntimeOutcome,
     ToolCall,
+    ToolDefinition,
 )
 from nexus_platform.configuration import CodexSettings, DatabaseConfigurationError, codex_settings
 from nexus_platform.errors import PlatformError
 from nexus_platform.mcp.common import READ_ONLY_TOOL_NAMES
 from nexus_platform.mcp.run_tokens import issue_run_mcp_token, revoke_run_mcp_token
+from nexus_platform.mcp.stateless import TOOL_DEFINITIONS as MCP_TOOL_DEFINITIONS
 from nexus_platform.models.provider_settings import StoredCredentialResolver
 from nexus_platform.persistence.models import RunRecord
 from nexus_platform.runs.dbexec import run_db
@@ -247,6 +249,49 @@ def sandbox_args(read_only: bool, network_access: bool, outputs_dir: Path) -> li
     ]
 
 
+def _codex_tool_definitions(tool_access: str, bound_readonly_tools: list[str]) -> tuple[ToolDefinition, ...]:
+    """为直连模式的轨迹快照提供当前 Codex Run 已知的宿主与平台 MCP 工具定义。"""
+    read_only = tool_access == "read_only"
+    strict = tool_access == "strict"
+    tools: list[ToolDefinition] = [
+        ToolDefinition(
+            "exec_command",
+            "Execute a shell command inside the isolated session workspace.",
+            {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string"},
+                    "cwd": {"type": "string"},
+                },
+                "required": ["command"],
+            },
+            read_only=read_only,
+            requires_approval=strict,
+        ),
+    ]
+    if not read_only:
+        tools.append(
+            ToolDefinition(
+                "apply_patch",
+                "Create, update or delete files inside the isolated session workspace.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "changes": {"type": "array"},
+                    },
+                    "required": ["changes"],
+                },
+                read_only=False,
+                requires_approval=strict,
+            )
+        )
+    for name in bound_readonly_tools:
+        definition = MCP_TOOL_DEFINITIONS.get(name)
+        if definition is not None:
+            tools.append(definition)
+    return tuple(tools)
+
+
 def profile_provider_args(base_url: str, protocol: object) -> list[str]:
     """生成自定义模型的启动参数，不把 Chat Completions 地址静默当成 Responses。
 
@@ -434,6 +479,8 @@ async def execute_codex_context(
         if effort == "off":
             effort = "none"
 
+        max_context_tokens = int(context.budgets.get("max_context_tokens", 200000))
+        codex_tools = _codex_tool_definitions(effective_tool_access, bound_readonly_tools)
         bridge = None
         async with contextlib.AsyncExitStack() as stack:
             if use_profile_cred and bridge_protocol:
@@ -442,7 +489,16 @@ async def execute_codex_context(
 
                 model = create_model(model=context.model_name, api_key=api_key,
                                      options=context.options, share_connections=True)
-                bridge = ModelBridge(model, budget.max_output_tokens, store.authorize_context)
+                bridge = ModelBridge(
+                    model,
+                    budget.max_output_tokens,
+                    store.authorize_context,
+                    store=store,
+                    turn=context.progress.turns + 1,
+                    model_name=context.model_name,
+                    max_context_tokens=max_context_tokens,
+                    base_tokens=context.progress.tokens,
+                )
                 endpoint = await stack.enter_async_context(bridge.serve())
                 model_provider_id = "nexus_provider"
                 extra_args.extend(profile_provider_args(endpoint, "openai_responses"))
@@ -463,12 +519,15 @@ async def execute_codex_context(
                 "model": context.model_name,
                 "model_provider": model_provider_id,
                 "reasoning_effort": str(effort) if isinstance(effort, str) else None,
-                "max_context_tokens": int(context.budgets.get("max_context_tokens", 200000)),
+                "max_context_tokens": max_context_tokens,
                 "startup_timeout_seconds": settings.startup_timeout_seconds,
                 "extra_args": extra_args,
                 "extra_env": extra_env,
                 "redact_secrets": tuple(secrets_to_redact),
+                "tool_definitions": codex_tools,
             }
+            if bridge is not None:
+                adapter_kwargs["external_trajectory_count"] = lambda: bridge.recorded_calls
             if codex_client_factory is not None:
                 adapter_kwargs["client_factory"] = codex_client_factory
 
