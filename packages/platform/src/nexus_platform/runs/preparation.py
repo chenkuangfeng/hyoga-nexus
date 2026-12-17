@@ -132,6 +132,8 @@ class ExecutionPreparer:
                 if agent_row is None:
                     raise RuntimeFault('run_authorization_denied')
                 require_agent_permission(db, run.tenant_id, run.principal_id, agent_row, 'run')
+                if run.config_snapshot.get("runtime_type", agent_row.runtime_type) != agent_row.runtime_type:
+                    raise RuntimeFault("runtime_capability_unavailable")
                 if agent_row.status == 'archived':
                     # Runs queued before archiving do not start (proposal 2026-11-05 decision 2).
                     raise RuntimeFault('agent_archived')
@@ -172,6 +174,10 @@ class ExecutionPreparer:
                         history.append(ModelMessage('user', summary.content, context_source='runtime:compaction_summary'))
                 rows = HISTORY_CACHE.get_or_build((run.tenant_id, run.session_id, run.id, cut, 3), watermark,
                     lambda: _message_rows(db, run.session_id, run.id, cut))
+                # 同会话后续排队消息已入库，但只能由对应 Run 作为当前请求处理。
+                queued = {str(source.id) for source in session_runs
+                          if source.id != run.id and source.status == "queued"}
+                rows = [row for row in rows if row["run_id"] not in queued]
                 # Model branches carry original Run ids in metadata, outside this session's Run set.
                 # Load them once, then retain their source dependencies and per-attempt checks.
                 external_ids = {UUID(row['runtime_metadata']['source_run_id']) for row in rows
@@ -460,6 +466,7 @@ class ContextPreparationService:
                         assembled.manifest, tools_digest=manifest["tools_digest"],
                         dependencies=dependencies_from(run.context_manifest),
                     ))
+                session.runtime_type = c.runtime_type
                 transition_run(run, RunStatus.RUNNING)
                 run.attempt += 1
                 run.started_at = run.started_at or utc_now()

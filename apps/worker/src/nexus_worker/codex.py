@@ -107,6 +107,9 @@ class _DbCodexSessionBinding:
                     return None, None, None
                 self._revision = (row.id, row.updated_at, row.external_session_id)
                 caps = row.recovery_capabilities if isinstance(row.recovery_capabilities, dict) else {}
+                from nexus_platform.runs.codex_sync import reusable
+                if not reusable(db, self._store.context, caps):
+                    return None, None, None
                 pending_fork = caps.get("pending_fork_from_thread_id")
                 source_sid = caps.get("source_session_id")
                 return (

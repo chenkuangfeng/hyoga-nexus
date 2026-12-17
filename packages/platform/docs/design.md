@@ -253,3 +253,7 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 - **在线驻留审批（`runs/approvals.py`、`runs/store.py`）**：在保留 Native 离线快照挂起恢复（释放租约、批准后重投 Outbox）的同时，新增 `begin_inline` 与 `poll_or_consume_inline`。当 `RunRecord` 仍持有未过期 `lease_owner` 时，进入 `waiting_approval` 不断开 Worker 租约；`approvals.resolve` 检测到活跃租约时仅将审批置为 `approved` / `rejected`、支持 `remember='session'` 写入 `ActionGrantRecord` 并经 `publish_signal` 唤醒驻留协程，由 `poll_or_consume_inline` 原子消费决策并将 Run 切回 `running`。
 - **Run 作用域临时 MCP 令牌（`mcp/run_tokens.py`、`mcp/http.py`）**：不新增数据库表，在 `NativeRunStateRecord.progress["_mcp_bridge"]` 中存储单次 Run 的 `nxr_` 随机令牌 SHA-256 哈希、只读工具白名单交集、绑定知识库 ID 与过期时间。`/mcp/{id}` 的 `_EndpointAuthMiddleware` 识别 `nxr_` 前缀后校验路径 `{id} == run_id`、Run 处于活跃状态（`running` / `waiting_approval`）、未请求取消且哈希常量时间匹配，随后构造 `EndpointScope` 复用现有无状态只读工具分发层；Worker `finally` 与终态推进双重撤销令牌。
 - **线程替换事务**：Worker 保存加载时的绑定 ID、更新时间与线程 ID。平台在活动租约下锁定会话并核对绑定，竞争失败时中断，成功替换与重建事件一起提交。仅恢复原线程时也复核版本。认证、过载及 ID 不一致时保留原绑定。
+
+#### 跨 Runtime 会话
+
+编辑智能体的 Runtime 后，新提交使用新配置。启动和模型调用前校验提交时的 Runtime，防止旧任务误用新执行器。准备历史排除后续排队请求。会话在 Run 开始时记录实际 Runtime。Codex 绑定使用 recovery_capabilities 保存待确认 Run 或已确认消息序号、授权消息标识摘要与配置摘要。事务在发送前撤销旧确认，在成功完成且授权和版本仍有效时发布确认。关联来源改变、分支父线程已推进、旧绑定无确认时使用授权历史重建。启动阶段临时故障保留原绑定。

@@ -531,7 +531,7 @@ def _create_codex_stack(
     return principal, tenant, model, agent, session
 
 
-def _claim_and_run_async(factory, settings: CodexSettings, *, resolver=None):
+def _claim_and_run_async(factory, settings: CodexSettings, *, resolver=None, model_factory=None):
     while True:
         with factory() as db:
             task_id = claim_next(db, "codex-worker")
@@ -546,6 +546,7 @@ def _claim_and_run_async(factory, settings: CodexSettings, *, resolver=None):
         task_id,
         "codex-worker",
         resolver=resolver or StaticCredentialResolver(),
+        model_factory=model_factory,
         codex_settings_override=settings,
     )
 
@@ -1262,3 +1263,103 @@ def test_codex_replacement_fenced_and_transactional(database, fake_codex_env, mo
         assert not any(e.event_type == "runtime.thread_restarted"
                        for e in list_events(db, principal, tenant.id, run_id, 0))
     assert not any(c["method"] == "turn/start" for c in state()["calls"])
+
+
+def test_runtime_switch_rebuilds_from_authorized_history(database, fake_codex_env):
+    """往返切换保留消息，不能恢复缺失中间 Native 回复的 Codex 线程。"""
+    from nexus_core.runtime import ModelChunk
+    from nexus_platform.agents.service import update_agent
+    from nexus_platform.sessions.codex_bindings import get_codex_binding
+
+    binary, scenario, state, _ = fake_codex_env
+    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    principal, tenant, profile, agent, session = _create_codex_stack(database)
+    seen = []
+
+    class Model:
+        async def stream(self, request):
+            seen.append([m.content for m in request.messages])
+            yield ModelChunk("text", text="native-response")
+            yield ModelChunk("done", finish_reason="stop")
+
+        async def close(self):
+            pass
+
+    for i, runtime in enumerate(("native", "codex", "native", "codex")):
+        with database() as db:
+            update_agent(db, principal, tenant.id, agent.id, name=agent.name, description=agent.description,
+                         runtime_type=runtime, instructions=agent.instructions, model_profile_id=profile.id,
+                         budgets=agent.budgets, bindings=[])
+        scenario(answer="codex-response", emit_tools=False)
+        with database() as db:
+            run, _ = create_run(db, principal, tenant.id, session.id, message=f"query-{i}",
+                                idempotency_key=f"switch-{i}")
+        asyncio.run(_claim_and_run_async(database, settings, model_factory=lambda _: Model()))
+        with database() as db:
+            result = db.get(RunRecord, run.id)
+            assert result.status == "completed", result.error_code
+            if runtime == "codex":
+                caps = get_codex_binding(db, session.id).recovery_capabilities
+                assert caps["confirmed"]["sequence"] == (i + 1) * 2
+                assert "pending_run" not in caps
+    assert "codex-response" in seen[-1]
+    calls = state()["calls"]
+    assert not any(c["method"] == "thread/resume" for c in calls)
+    turns = [c["params"]["input"] for c in calls if c["method"] == "turn/start"]
+    assert len(turns) == 2
+    assert turns[-1][0]["text"].count("native-response") == 2
+    assert turns[-1][-1]["text"] == "query-3"
+
+
+def test_queued_prompts_and_missing_confirmation(database, fake_codex_env):
+    """后续排队消息不能提前发送，缺少终态确认的线程不能恢复。"""
+    from nexus_platform.sessions.codex_bindings import get_codex_binding
+
+    binary, scenario, state, _ = fake_codex_env
+    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    scenario(emit_tools=False)
+    for i in range(2):
+        with database() as db:
+            create_run(db, principal, tenant.id, session.id, message=f"queued-{i}", idempotency_key=f"q-{i}")
+    asyncio.run(_claim_and_run_async(database, settings))
+    with database() as db, db.begin():
+        binding = get_codex_binding(db, session.id)
+        assert binding.recovery_capabilities["confirmed"]["sequence"] == 3
+        binding.recovery_capabilities = {"pending_run": "unknown"}
+    asyncio.run(_claim_and_run_async(database, settings))
+    calls = state()["calls"]
+    assert not any(c["method"] == "thread/resume" for c in calls)
+    turns = [c["params"]["input"] for c in calls if c["method"] == "turn/start"]
+    assert len(turns) == 2
+    for i, turn in enumerate(turns):
+        assert turn[-1]["text"] == f"queued-{i}"
+        assert str(turn).count(f"queued-{i}") == 1
+    assert "queued-1" not in str(turns[0])
+
+
+def test_branch_rebuilds_after_parent_advances(database, fake_codex_env):
+    """完整分支创建后原线程继续对话，分支首轮必须按当时的上界重建。"""
+    binary, scenario, state, _ = fake_codex_env
+    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    principal, tenant, _, _, session = _create_codex_stack(database)
+
+    def send(target, text):
+        scenario(emit_tools=False, answer=text + "-answer")
+        with database() as db:
+            create_run(db, principal, tenant.id, target, message=text, idempotency_key=text)
+        asyncio.run(_claim_and_run_async(database, settings))
+
+    send(session.id, "before")
+    with database() as db:
+        tail = db.scalar(select(MessageRecord.id).where(
+            MessageRecord.session_id == session.id).order_by(MessageRecord.sequence.desc()))
+    with database() as db:
+        branch = UUID(fork_at_message(db, principal, tenant.id, session.id, tail)["id"])
+    send(session.id, "after")
+    send(branch, "branch")
+    calls = state()["calls"]
+    assert not any(c["method"] == "thread/fork" for c in calls)
+    inputs = [c["params"]["input"] for c in calls if c["method"] == "turn/start"]
+    assert len(inputs) == 3
+    assert "before-answer" in str(inputs[-1]) and "after" not in str(inputs[-1])

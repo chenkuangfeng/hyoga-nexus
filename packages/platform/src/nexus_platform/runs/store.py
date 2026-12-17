@@ -208,12 +208,46 @@ class DurableRuntimeStore:
             current = (row.id, row.updated_at, row.external_session_id) if row else None
             if current != expected:
                 raise RuntimeFault("interrupted", details={"reason": "context_changed"})
-            if thread_id is None:
-                return
-            if row and not forked_from:
+            from .codex_sync import reusable
+            from .context_access import require_context_access
+            require_context_access(db, run, self.context.history_run_ids)
+            valid = row and reusable(db, self.context, row.recovery_capabilities or {})
+            if (thread_id is None or forked_from) and not valid:
+                raise RuntimeFault("interrupted", details={"reason": "context_changed"})
+            if row and thread_id and not forked_from:
                 reason = "resume_missing" if row.external_session_id else "fork_missing"
-                append_event(db, run.id, "runtime.thread_restarted", {"reason": reason})
-            upsert_codex_binding(db, run.session_id, thread_id, forked_from=forked_from)
+                append_event(db, run.id, "runtime.thread_restarted",
+                             {"reason": reason if valid else "context_changed"})
+            if thread_id:
+                row = upsert_codex_binding(db, run.session_id, thread_id, forked_from=forked_from)
+            # 在发送 turn/start 前撤销旧确认。进程异常或响应丢失时线程不可重放。
+            caps = dict(row.recovery_capabilities or {})
+            caps.pop("confirmed", None)
+            row.recovery_capabilities = {**caps, "pending_run": str(run.id)}
+            row.updated_at = utc_now()
+            self._codex_pending = (row.id, row.external_session_id, row.updated_at)
+
+    def _confirm_codex(self, db: Session, run: RunRecord) -> None:
+        """与成功终态原子发布确认。绑定已被替换时不覆盖新线程。"""
+        from nexus_platform.sessions.codex_bindings import get_codex_binding
+        from .codex_sync import signature
+        from .context_access import require_context_access
+
+        row = get_codex_binding(db, run.session_id, lock=True)
+        if not row or (row.id, row.external_session_id, row.updated_at.replace(tzinfo=None)) != (
+                *self._codex_pending[:2], self._codex_pending[2].replace(tzinfo=None)):
+            return
+        caps = dict(row.recovery_capabilities or {})
+        if caps.pop("pending_run", None) != str(run.id):
+            return
+        try:
+            require_context_access(db, run, self.context.history_run_ids)
+        except RuntimeFault:
+            return
+        confirmed = signature(db, self.context, completed=True)
+        row.recovery_capabilities = {**caps, "confirmed": confirmed}
+        row.updated_at = utc_now()
+        append_event(db, run.id, "runtime.thread_synced", {"sequence": confirmed["sequence"]})
 
     async def emit(self, kind: str, payload: dict[str, object]) -> None:
         if kind in EPHEMERAL_KINDS and self._publish_ephemeral(kind, payload):
@@ -487,6 +521,8 @@ class DurableRuntimeStore:
         with SqlAlchemyUnitOfWork(self.factory) as work:
             db = work.session
             run = self._run(db, allow_waiting_approval=True)
+            if outcome.status == "completed" and hasattr(self, "_codex_pending"):
+                self._confirm_codex(db, run)
             _finish(db, run, outcome)
             task = db.get(OutboxRecord, self.task_id)
             now = utc_now()

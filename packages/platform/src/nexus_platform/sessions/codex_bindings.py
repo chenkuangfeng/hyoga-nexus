@@ -167,6 +167,7 @@ def prepare_codex_fork_binding(
             recovery_capabilities={
                 "pending_fork_from_thread_id": parent_tid,
                 "source_session_id": origin_sid,
+                "confirmed": (source_binding.recovery_capabilities or {}).get("confirmed"),
             },
             created_at=now,
             updated_at=now,

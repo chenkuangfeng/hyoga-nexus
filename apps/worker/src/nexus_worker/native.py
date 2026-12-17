@@ -207,6 +207,7 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
                 raise RuntimeFault("context_configuration_invalid")
             snapshot = extend_snapshot(context.snapshot, blocks)
             context = replace(context, messages=snapshot.messages, context_blocks=snapshot.blocks, snapshot=snapshot)
+            store.context = context
             if blocks:
                 await store.save_context_blocks(blocks)
         if context.runtime_type == 'codex':

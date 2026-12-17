@@ -213,6 +213,8 @@ def require_context_access(db: Session, run: RunRecord, history_ids=()) -> None:
         if user is None or user.status != 'active' or agent is None or agent.status == 'archived':
             raise RuntimeFault('run_authorization_denied')
         require_agent_permission(db, run.tenant_id, run.principal_id, agent, 'run')
+        if run.config_snapshot.get("runtime_type", agent.runtime_type) != agent.runtime_type:
+            raise RuntimeFault("run_authorization_denied")
         authorize_model(db, run.tenant_id, run.principal_id, UUID(run.config_snapshot['model_profile_id']))
         ids = set(history_ids) | {run.id}
         sources = []
