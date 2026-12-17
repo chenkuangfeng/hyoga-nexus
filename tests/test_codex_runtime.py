@@ -709,6 +709,12 @@ def test_agent_validation_blocks_unsupported_tools_and_unverified_skill_capabili
         )
         tenant_id, model_id = tenant.id, model.id
 
+    from nexus_platform.skills.service import list_skills
+
+    with database() as db:
+        skill = next(row for row in list_skills(db, principal, tenant_id) if row["name"] == "net-skill")
+        assert skill["codex_unsupported_capability"] == "network_control"
+
     # Native-only stateful tool `todo` is rejected for Codex
     with database() as db, pytest.raises(InvalidConfiguration, match="codex_unsupported_tool:todo"):
         create_agent(

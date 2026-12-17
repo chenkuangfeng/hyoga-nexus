@@ -63,31 +63,33 @@ function tool(name:string, group='sandbox', enabled=true):AgentToolEntry {
  return {name,group,enabled_in_tenant:enabled,description:'Original description',risk_level:'low',read_only:true,
  requires_approval:false,side_effects:false,builtin:true,disabled:!enabled}
 }
+// 沙箱工具在界面并入常开基础组，独立分组门控使用网页组验证。
+const webInfo = {...sandboxInfo, id:'web', label:'Web'}
 test('分组开关同步可绑定工具并保留其他组，保存协议同时携带组门控和绑定',async t=>{
- const tools=[tool('bash'),tool('read_file'),tool('write_file','sandbox',false),tool('todo','base')]
- const s=setup(t,{tools,groupInfo:[sandboxInfo]});await flush();s.vm.form.allowed_tools=['todo']
- s.vm.onGroupSwitch('sandbox',true)
- assert.deepEqual(Array.from(s.vm.form.allowed_tools),['todo','bash','read_file'])
- assert.equal(s.vm.form.tool_groups_enabled.sandbox,true)
+ const tools=[tool('web_search','web'),tool('web_fetch','web'),tool('disabled_tool','web',false),tool('todo','base')]
+ const s=setup(t,{tools,groupInfo:[webInfo]});await flush();s.vm.form.allowed_tools=['todo']
+ s.vm.onGroupSwitch('web',true)
+ assert.deepEqual(Array.from(s.vm.form.allowed_tools),['todo','web_search','web_fetch'])
+ assert.equal(s.vm.form.tool_groups_enabled.web,true)
  const draft=form.draftFromForm(s.vm.form,null,null,'t')
  const behavior=draft.budgets.behavior as {tool_groups_enabled:Record<string,boolean>}
- assert.equal(behavior.tool_groups_enabled.sandbox,true)
- assert.ok(draft.resource_bindings.some(binding=>binding.resource_id==='bash'))
- s.vm.onGroupSwitch('sandbox',false)
+ assert.equal(behavior.tool_groups_enabled.web,true)
+ assert.ok(draft.resource_bindings.some(binding=>binding.resource_id==='web_search'))
+ s.vm.onGroupSwitch('web',false)
  assert.deepEqual(Array.from(s.vm.form.allowed_tools),['todo'])
- assert.equal(groups.groupEnabled(sandboxInfo,s.vm.form.tool_groups_enabled),false)
+ assert.equal(groups.groupEnabled(webInfo,s.vm.form.tool_groups_enabled),false)
 })
 test('关闭分组中的旧绑定不会因单个子项开启而全部恢复，最后一个子项关闭会关组',async t=>{
- const tools=[tool('bash'),tool('read_file')]
- const s=setup(t,{tools,groupInfo:[sandboxInfo]});await flush()
- s.vm.form.allowed_tools=['bash','read_file'];s.vm.form.tool_groups_enabled={sandbox:false}
+ const tools=[tool('web_search','web'),tool('web_fetch','web')]
+ const s=setup(t,{tools,groupInfo:[webInfo]});await flush()
+ s.vm.form.allowed_tools=['web_search','web_fetch'];s.vm.form.tool_groups_enabled={web:false}
  assert.equal(s.vm.toolSelected(tools[0]),false)
  s.vm.onToolSwitch(tools[1],true)
- assert.deepEqual(Array.from(s.vm.form.allowed_tools),['read_file'])
- assert.equal(s.vm.toolGroups.find((item:{key:string})=>item.key==='sandbox').partial,true)
+ assert.deepEqual(Array.from(s.vm.form.allowed_tools),['web_fetch'])
+ assert.equal(s.vm.toolGroups.find((item:{key:string})=>item.key==='web').partial,true)
  s.vm.onToolSwitch(tools[1],false)
- assert.equal(groups.groupEnabled(sandboxInfo,s.vm.form.tool_groups_enabled),false)
- s.vm.onToolSwitch(tool('bash','sandbox',false),true)
+ assert.equal(groups.groupEnabled(webInfo,s.vm.form.tool_groups_enabled),false)
+ s.vm.onToolSwitch(tool('web_search','web',false),true)
  assert.equal(s.vm.form.allowed_tools.length,0)
 })
 test('基础组批量选择不修改始终开启的执行门控',async t=>{
@@ -114,4 +116,71 @@ test('技能分组总开关与子项开关同步绑定并自动补齐所需工�
  assert.deepEqual(Array.from(s.vm.form.skills,(item:{name:string})=>item.name),['s-builtin-1','s-space-1','legacy-hidden'])
  s.vm.onSkillGroupSwitch('builtin',false)
  assert.deepEqual(Array.from(s.vm.form.skills,(item:{name:string})=>item.name),['s-space-1','legacy-hidden'])
+})
+
+test('Codex 展示全部选项，单选和批量跳过不兼容技能与工具，保留接管的沙箱依赖', async t => {
+ const tools = ['todo','bash','load_skill','read_skill_file','web_fetch'].map(name => tool(name,'base'))
+ const listed = [
+  skillEntry('host','builtin',{execution:'local'}),
+  skillEntry('stateful','builtin',{tools:['todo']}),
+  skillEntry('net','builtin',{codex_unsupported_capability:'network_control'}),
+  skillEntry('files','builtin',{tools:['bash','run_skill','web_fetch']}),
+ ]
+ const s = setup(t,{personal:true, tools, skills:listed})
+ await flush()
+ const vm = s.vm
+ vm.form.runtime_type = 'codex'
+ assert.equal(vm.toolGroups[0].tools.length,5)
+ assert.equal(vm.skillGroups[0].items.length,4)
+ assert.deepEqual(listed.map(skill => vm.skillReason(skill)), [
+  'nexusAgent.codexLocal','nexusAgent.codexDependency','nexusAgent.codexCapability','',
+ ])
+ vm.onToolSwitch(tools[0],true)
+ vm.onSkillSwitch(listed[0],true)
+ assert.equal(vm.form.allowed_tools.length + vm.form.skills.length,0)
+ vm.onGroupSwitch('base',true)
+ assert.deepEqual(Array.from(vm.form.allowed_tools),['load_skill','read_skill_file','web_fetch'])
+ vm.onGroupSwitch('base',false)
+ vm.onSkillGroupSwitch('builtin',true)
+ assert.deepEqual(Array.from(vm.form.skills,(item:{name:string})=>item.name),['files'])
+ assert.deepEqual(Array.from(vm.form.allowed_tools),['load_skill','read_skill_file','web_fetch'])
+})
+
+test('运行时切换保留草稿，明确移除冲突后才允许保存', async t => {
+ const host = skillEntry('host','builtin',{execution:'local'})
+ const s = setup(t,{skills:[host],tools:[tool('todo','base'),tool('web_fetch','base')]})
+ await flush()
+ const vm = s.vm
+ vm.form.name='Helper'
+ vm.form.system_prompt='prompt'
+ vm.form.allowed_tools=['todo','web_fetch']
+ vm.onSkillSwitch(host,true)
+ vm.form.runtime_type='codex'
+ assert.equal(vm.conflicts.length,2)
+ await vm.save()
+ assert.equal(s.calls.length,0)
+ vm.form.runtime_type='native'
+ assert.equal(vm.skillSelected(host),true)
+ assert.equal(vm.form.allowed_tools.length,2)
+ vm.form.runtime_type='codex'
+ vm.removeConflicts()
+ assert.equal(vm.form.skills.length,0)
+ assert.deepEqual(Array.from(vm.form.allowed_tools),['web_fetch'])
+ await vm.save()
+ assert.deepEqual(s.calls,['enterprise-create'])
+})
+
+test('Codex 不用不兼容的新版替换或删除旧技能，允许解除原绑定', async t => {
+ const latest = skillEntry('pinned','builtin',{execution:'local'})
+ const s = setup(t,{skills:[latest],tools:[tool('bash')]})
+ await flush()
+ const vm = s.vm
+ vm.form.skills=[{name:'pinned',version_id:'old',source_tenant_id:'sys'}]
+ vm.form.runtime_type='codex'
+ vm.updateSkill(latest)
+ assert.equal(vm.conflicts.length,0)
+ assert.equal(vm.form.skills[0].version_id,'old')
+ assert.equal(vm.toolGroups.find((g:{key:string})=>g.key==='base').compatible.length,0)
+ vm.onSkillSwitch(latest,false)
+ assert.equal(vm.form.skills.length,0)
 })

@@ -191,3 +191,6 @@ Worker 为非 Responses 模型建立仅监听 IPv4 回环的临时服务，用�
 
 ### 4.5c Codex 轨迹完整快照
 启用 `ModelBridge` 时由转换桥按每次真实 `/v1/responses` 请求直接写入 `RunTrajectoryRecord`（包含转换后的完整消息链、函数与自定义工具定义、完整返回文本、工具调用及单次/累计用量），`CodexRuntimeAdapter` 不再重复写入 Turn 级汇总记录（仅在尚未到达转换桥即失败时补写失败记录），避免统计面板重复累计输入与缓存 Token。Responses 直连或文件登录模式保留 Turn 级 `RunTrajectoryRecord`，但完整保存 `developerInstructions`、历史种子、参考数据块、宿主/MCP 工具定义以及完整回复 `text` 与 `tool_calls`，受统一的 `read_trajectory` 来源权限复核保护。
+
+### 4.5d 绑定兼容性
+技能目录补充当前版本未获支持的 Codex 能力标识，复用发布校验的能力矩阵。编辑器结合本地执行、工具白名单和 Codex 接管的依赖判断兼容性，单项、键盘、批量、版本更新与自动补齐共用限制。切换运行时保留旧选择，用户明确移除冲突后方可提交。目录中的新版本不得替代旧绑定参与删除，历史版本仍由服务端复核。

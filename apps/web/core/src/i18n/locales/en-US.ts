@@ -9128,6 +9128,12 @@ export default {
     origin: { capture: "Extracted", background: "Consolidation", foreground: "Proposed in chat" },
   },
   nexusAgent: {
+    codexTool: "Codex only supports platform tools on the read-only MCP allowlist.",
+    codexLocal: "Codex cannot run skills locally on the host.",
+    codexCapability: "Codex lacks the required capability {name}.",
+    codexDependency: "Codex cannot bind the required tools {names}.",
+    codexConflict: "Remove these incompatible bindings before saving or switch back to Native. {names}",
+    codexRemove: "Remove incompatible bindings",
     runtime: { label: "Execution runtime", native: "Native", codex: "Codex", nativeDesc: "Uses the built-in Nexus engine with full tool groups, todos, delegation and context compaction.", codexDesc: "Runs Codex app-server in an isolated workspace with native shell/patch tools and Run-scoped MCP access to bound knowledge and read-only tools. Supports OpenAI Responses / Chat Completions / Anthropic Messages." },
     toolAccess: { label: "Tool access level", read_only: "Read only", standard: "Standard", strict: "Strict", read_onlyDesc: "Only read-only tools are offered; write and destructive tools are unavailable.", standardDesc: "Write tools run directly; destructive tools need approval.", strictDesc: "Write and destructive tools both need approval." },
     risk: { read: "Read", probe: "Probe", write: "Write", destructive: "Destructive", low: "Low risk", medium: "Medium risk", high: "High risk" },

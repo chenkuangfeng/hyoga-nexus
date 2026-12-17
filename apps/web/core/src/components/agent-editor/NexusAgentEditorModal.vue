@@ -74,7 +74,12 @@
               </t-radio-group>
             </div>
           </div>
-
+          <t-alert v-if="conflicts.length" theme="warning" role="status">
+            {{ $t('nexusAgent.codexConflict', { names: conflicts.join(', ') }) }}
+            <t-button variant="outline" size="small" :disabled="saving || skillsLoading" @click="removeConflicts">
+              {{ $t('nexusAgent.codexRemove') }}
+            </t-button>
+          </t-alert>
         </div>
       </div>
 
@@ -342,7 +347,7 @@
                             <span class="tool-card-name" :title="skill.name">{{ skill.name }}</span>
                             <t-switch :value="skillSelected(skill)" :disabled="saving || !skillSelectable(skill)"
                               role="switch" :aria-checked="skillSelected(skill)" :tabindex="saving || !skillSelectable(skill) ? -1 : 0"
-                              :aria-label="skill.name"
+                              :aria-label="skill.name" :aria-description="skillReason(skill) || undefined"
                               @keydown.space.prevent="onSkillSwitch(skill, !skillSelected(skill))"
                               @keydown.enter.prevent="onSkillSwitch(skill, !skillSelected(skill))"
                               @change="(value: boolean) => onSkillSwitch(skill, value)" />
@@ -363,7 +368,8 @@
                           </div>
                           <span v-if="skill.description" class="tool-card-desc">{{ skill.description }}</span>
                           <span v-if="usageOf(skill)" class="skill-card-meta">{{ usageOf(skill) }}</span>
-                          <span v-if="skill.run" :class="['skill-card-meta', { 'tool-card-hint': !skill.run.ok }]">
+                          <span v-if="skillReason(skill)" class="tool-card-hint">{{ skillReason(skill) }}</span>
+                          <span v-if="!codex && skill.run" :class="['skill-card-meta', { 'tool-card-hint': !skill.run.ok }]">
                             <t-icon :name="skill.run.ok ? 'check-circle' : 'error-circle'" />
                             {{ skill.run.ok ? $t('nexusAgent.skillBinding.runOk')
                               : $t('nexusAgent.skillBinding.runBlocked', { reason: sandboxReasonLabel(skill.run.reason) }) }}
@@ -371,12 +377,12 @@
                           <span v-if="skill.disabled && !boundSkill(skill.name)" class="tool-card-hint">
                             {{ $t('nexusAgent.skillBinding.notOffered') }}
                           </span>
-                          <span v-if="boundSkill(skill.name) && skillMissingTools(skill).length" class="tool-card-hint">
+                          <span v-if="!skillReason(skill) && boundSkill(skill.name) && skillMissingTools(skill).length" class="tool-card-hint">
                             <t-icon name="error-circle" />
                             {{ $t('nexusAgent.skillBinding.missingTools', { tools: skillMissingTools(skill).map(toolLabel).join('、') }) }}
                           </span>
                           <div v-if="skillIsOutdated(skill) || (skill.scope === 'builtin' && canManageSpace)" class="skill-card-actions">
-                            <t-link v-if="skillIsOutdated(skill)" theme="primary" size="small" @click="updateSkill(skill)">
+                            <t-link v-if="skillIsOutdated(skill)" :disabled="skill.disabled || !!skillReason(skill)" theme="primary" size="small" @click="updateSkill(skill)">
                               {{ $t('nexusAgent.skillBinding.update') }}
                             </t-link>
                             <template v-if="skill.scope === 'builtin' && canManageSpace">
@@ -409,11 +415,11 @@
               </div>
               <div class="setting-control setting-control-full">
                 <div class="effective-tools">
-                  <div v-if="form.skills.length === 0" class="effective-tools-empty">
+                  <div v-if="effectiveSkills.length === 0" class="effective-tools-empty">
                     {{ $t('skillCatalog.effectiveEmpty') }}
                   </div>
                   <template v-else>
-                    <span v-for="bound in form.skills" :key="bound.name"
+                    <span v-for="bound in effectiveSkills" :key="bound.name"
                       :class="['effective-chip', { 'effective-chip--inactive': boundSkillDisabled(bound.name) }]">
                       <span class="effective-chip-label">{{ bound.name }}</span>
                       <span v-if="boundSkillDisabled(bound.name)" class="effective-chip-reason">{{ $t('nexusAgent.disabledHere') }}</span>
@@ -522,8 +528,8 @@
                     <span class="tool-group-title">{{ group.label }}</span>
                     <span class="tool-group-count">{{ $t('toolUi.selected', { selected: group.selectedCount, count: group.tools.length }) }}</span>
                     <t-tag v-if="group.partial" size="small" theme="warning">{{ $t('toolUi.partial') }}</t-tag>
-                    <t-switch :value="group.selectedCount > 0" :disabled="saving || !group.tools.length"
-                      role="switch" :aria-checked="group.selectedCount > 0" :tabindex="saving || !group.tools.length ? -1 : 0"
+                    <t-switch :value="group.selectedCount > 0" :disabled="saving || !group.compatible.length"
+                      role="switch" :aria-checked="group.selectedCount > 0" :tabindex="saving || !group.compatible.length ? -1 : 0"
                       :aria-label="`${group.label} · ${$t('toolUi.master')}`" class="tool-master-switch"
                       @keydown.space.prevent="onGroupSwitch(group.key, group.selectedCount === 0)"
                       @keydown.enter.prevent="onGroupSwitch(group.key, group.selectedCount === 0)"
@@ -541,14 +547,15 @@
                   </p>
                   <div class="tool-grid">
                     <article v-for="tool in group.tools" :key="tool.name"
-                      :class="['tool-card', { 'tool-card--disabled': !tool.enabled_in_tenant, 'tool-card--danger': tool.risk_level === 'high', 't-is-checked': toolSelected(tool) }]">
+                      :class="['tool-card', { 'tool-card--disabled': !toolCompatible(tool.name) || !tool.enabled_in_tenant, 'tool-card--danger': tool.risk_level === 'high', 't-is-checked': toolSelected(tool) }]">
                       <div class="tool-card-body">
                         <div class="tool-card-head">
                           <span class="tool-card-name">{{ toolLabel(tool.name) }}</span>
-                          <t-switch :value="toolSelected(tool)" :disabled="saving || (!tool.enabled_in_tenant && !toolSelected(tool))"
-                            role="switch" :aria-checked="toolSelected(tool)" :tabindex="saving || (!tool.enabled_in_tenant && !toolSelected(tool)) ? -1 : 0"
+                          <t-switch :value="toolSelected(tool)" :disabled="saving || !toolCompatible(tool.name) || (!tool.enabled_in_tenant && !toolSelected(tool))"
+                            role="switch" :aria-checked="toolSelected(tool)" :tabindex="saving || !toolCompatible(tool.name) || (!tool.enabled_in_tenant && !toolSelected(tool)) ? -1 : 0"
                             @keydown.space.prevent="onToolSwitch(tool, !toolSelected(tool))" @keydown.enter.prevent="onToolSwitch(tool, !toolSelected(tool))"
-                            :aria-label="toolLabel(tool.name)" @change="(value: boolean) => onToolSwitch(tool, value)" />
+                            :aria-label="toolLabel(tool.name)" :aria-description="toolCompatible(tool.name) ? undefined : $t('nexusAgent.codexTool')"
+                            @change="(value: boolean) => onToolSwitch(tool, value)" />
                           <span v-if="tool.side_effects || tool.risk_level === 'high'" class="tool-card-badge">
                             {{ $t('agentEditor.tools.dangerTag') }}
                           </span>
@@ -558,7 +565,8 @@
                           <span v-if="tool.builtin" class="tool-card-badge tool-card-badge--muted">{{ $t('nexusAgent.builtin') }}</span>
                         </div>
                         <span class="tool-card-desc">{{ toolDescription(tool) }}</span>
-                        <span v-if="tool.disabled" class="tool-card-hint">
+                        <span v-if="!toolCompatible(tool.name)" class="tool-card-hint">{{ $t('nexusAgent.codexTool') }}</span>
+                        <span v-else-if="tool.disabled" class="tool-card-hint">
                           {{ $t('nexusAgent.disabledHere') }}
                           <t-link v-if="canManageSpace" theme="primary" size="small" :disabled="switching === `tool:${tool.name}`"
                             @click.stop.prevent="switchBuiltin('tool', tool.name, false)">{{ $t('nexusAgent.restore') }}</t-link>
@@ -593,11 +601,11 @@
             </div>
             <div class="setting-control setting-control-full">
               <div class="effective-tools">
-                <div v-if="form.allowed_tools.length === 0" class="effective-tools-empty">
+                <div v-if="effectiveTools.length === 0" class="effective-tools-empty">
                   {{ $t('agentEditor.tools.effectiveEmpty') }}
                 </div>
                 <template v-else>
-                  <span v-for="name in form.allowed_tools" :key="name"
+                  <span v-for="name in effectiveTools" :key="name"
                     :class="['effective-chip', { 'effective-chip--inactive': inactiveSelected.includes(name) }]">
                     <span class="effective-chip-label">{{ toolLabel(name) }}</span>
                     <span v-if="inactiveSelected.includes(name)" class="effective-chip-reason">{{ $t('nexusAgent.notEnabled') }}</span>
@@ -612,7 +620,7 @@
 
     <template #footer>
       <t-button variant="outline" @click="requestClose">{{ $t('common.cancel') }}</t-button>
-      <t-button theme="primary" :loading="saving" :disabled="loading || saving || !!loadError || !!switching || !!enabling" @click="save">
+      <t-button theme="primary" :loading="saving" :disabled="loading || saving || !!loadError || !!switching || !!enabling || waitingForSkills" @click="save">
         {{ isEdit ? $t('agent.editor.buttons.saveAndClose') : $t('agent.editor.buttons.create') }}
       </t-button>
     </template>
@@ -658,7 +666,7 @@ import { createEnterpriseAgent, updateEnterpriseAgent, getEnterpriseAgent, listA
 import { chatModelOptions, defaultChatModelId, findModelById } from '@nexus-web/core/utils/nexusModelCards'
 import {
   DEFAULT_MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS_LIMIT, MAX_ROUNDS_LIMIT, MAX_RUN_TOKENS_LIMIT, REASONING_EFFORTS,
-  KNOWLEDGE_TOOLS, draftFromForm, formForNewAgent, formFromAgent, skillHasNewerVersion, skillToolNeeds, validateForm,
+  CODEX_SUPPORTED_PLATFORM_TOOLS, KNOWLEDGE_TOOLS, draftFromForm, formForNewAgent, formFromAgent, skillHasNewerVersion, skillToolNeeds, validateForm,
   type AgentEditorForm,
 } from './nexusAgentForm'
 
@@ -705,8 +713,8 @@ const navGroups = computed(() => [
   },
   {
     key: 'capability', label: t('agentEditor.navGroups.capability'), items: [
-      { key: 'tools', icon: 'tools', label: t('agent.editor.toolsConfig'), badge: form.allowed_tools.length || undefined },
-      { key: 'skills', icon: 'book', label: t('nexusAgent.skillBinding.navLabel'), badge: form.skills.length || undefined },
+      { key: 'tools', icon: 'tools', label: t('agent.editor.toolsConfig'), badge: effectiveTools.value.length || undefined },
+      { key: 'skills', icon: 'book', label: t('nexusAgent.skillBinding.navLabel'), badge: effectiveSkills.value.length || undefined },
       { key: 'knowledge', icon: 'folder', label: '知识库', badge: form.knowledge_bases.length || undefined },
     ],
   },
@@ -746,9 +754,40 @@ const offeredTools = computed(() => new Set((catalog.value?.tools || []).filter(
 const builtinSkills = computed(() => skills.value.filter(skill => skill.scope === 'builtin'))
 const spaceSkills = computed(() => skills.value.filter(skill => skill.scope !== 'builtin'))
 const boundSkill = (name: string) => form.skills.find(skill => skill.name === name)
-const skillSelected = (skill: TenantSkill) => Boolean(boundSkill(skill.name))
+const codex = computed(() => form.runtime_type === 'codex')
+const toolCompatible = (name: string) => !codex.value || CODEX_SUPPORTED_PLATFORM_TOOLS.has(name)
+// 与平台 check_skill_dependencies 一致，这些依赖由 Codex 自身接管，不能再绑定 Native 工具。
+const delegated = new Set(['bash', 'list_files', 'read_file', 'search_files', 'write_file', 'edit_file',
+  'job_start', 'job_wait', 'job_cancel', 'run_skill'])
+const skillTools = (skill: TenantSkill) => codex.value ? skill.tools.filter(name => !delegated.has(name)) : skill.tools
+
+/** 目录只描述最新版本。旧绑定由服务端按版本复核，不因新版不兼容被移除。 */
+function skillReason(skill: TenantSkill): string {
+  if (!codex.value) return ''
+  if (skill.execution === 'local') return t('nexusAgent.codexLocal')
+  if (skill.codex_unsupported_capability != null) {
+    return t('nexusAgent.codexCapability', { name: skill.codex_unsupported_capability })
+  }
+  const missing = skillTools(skill).filter(name => !toolCompatible(name))
+  return missing.length ? t('nexusAgent.codexDependency', { names: missing.map(toolLabel).join(', ') }) : ''
+}
+const blockedSkills = computed(() => new Set(skills.value.filter(skill =>
+  boundSkill(skill.name)?.version_id === skill.version_id && skillReason(skill)).map(skill => skill.name)))
+const waitingForSkills = computed(() => codex.value && form.skills.length > 0 && skillsLoading.value)
+const effectiveSkills = computed(() => form.skills.filter(skill => !blockedSkills.value.has(skill.name)))
+const effectiveTools = computed(() => form.allowed_tools.filter(toolCompatible))
+const conflicts = computed(() => [
+  ...form.allowed_tools.filter(name => !toolCompatible(name)).map(toolLabel), ...blockedSkills.value,
+])
+function removeConflicts() {
+  if (saving.value || skillsLoading.value) return
+  form.allowed_tools = effectiveTools.value
+  form.skills = effectiveSkills.value
+}
+const skillSelected = (skill: TenantSkill) => !!boundSkill(skill.name) && !blockedSkills.value.has(skill.name)
 const boundSkillDisabled = (name: string) => Boolean(skills.value.find(skill => skill.name === name)?.disabled)
-const skillSelectable = (skill: TenantSkill) => !!skill.version_id && (!skill.disabled || !!boundSkill(skill.name))
+const skillSelectable = (skill: TenantSkill) => !!skill.version_id
+  && (skillSelected(skill) || (!skillReason(skill) && !skill.disabled))
 const skillGroups = computed(() => [
   { key: 'builtin', label: t('nexusAgent.skillBinding.builtinGroup'), items: builtinSkills.value },
   { key: 'space', label: t('nexusAgent.skillBinding.spaceGroup'), items: spaceSkills.value },
@@ -768,12 +807,12 @@ function usageOf(skill: TenantSkill): string {
   if (!usage) return ''
   return usage.kind === 'never' ? t('nexusAgent.usage.never') : t('nexusAgent.usage.line', { count: usage.count, when: usage.when })
 }
-const skillMissingTools = (skill: TenantSkill) => skillToolNeeds(skill.tools, offeredTools.value).missing
+const skillMissingTools = (skill: TenantSkill) => skillToolNeeds(skillTools(skill), offeredTools.value).missing
 const skillIsOutdated = (skill: TenantSkill) => skillHasNewerVersion(boundSkill(skill.name), skill.version_id)
 
 function onSkillSwitch(skill: TenantSkill, enabled: boolean) {
   if (saving.value) return
-  if (enabled && !skillSelectable(skill)) return
+  if (!skillSelectable(skill) || (enabled && skillReason(skill))) return
   const chosen = new Set(form.skills.map(item => item.name))
   if (enabled) chosen.add(skill.name)
   else chosen.delete(skill.name)
@@ -786,8 +825,9 @@ function onSkillGroupSwitch(groupKey: string, enabled: boolean) {
   if (!items.length) return
   const chosen = new Set(form.skills.map(item => item.name))
   for (const skill of items) {
+    if (!skillSelectable(skill)) continue
     if (enabled) {
-      if (skillSelectable(skill)) chosen.add(skill.name)
+      if (!skillReason(skill)) chosen.add(skill.name)
     } else {
       chosen.delete(skill.name)
     }
@@ -802,7 +842,8 @@ function onSkillsChange(names: Array<string | number | boolean>) {
     if (!chosen.has(skill.name) || !skill.version_id) continue
     // A skill that is already bound keeps its version; a newly chosen one takes the latest.
     next.push(boundSkill(skill.name) || { name: skill.name, version_id: skill.version_id, source_tenant_id: skill.source_tenant_id })
-    for (const tool of skillToolNeeds(skill.tools, offeredTools.value).needed) {
+    if (skillReason(skill)) continue
+    for (const tool of skillToolNeeds(skillTools(skill), offeredTools.value).needed) {
       if (offeredTools.value.has(tool) && !form.allowed_tools.includes(tool)) form.allowed_tools.push(tool)
     }
   }
@@ -813,7 +854,7 @@ function onSkillsChange(names: Array<string | number | boolean>) {
 
 function updateSkill(skill: TenantSkill) {
   const bound = boundSkill(skill.name)
-  if (!bound || !skill.version_id) return
+  if (!bound || !skill.version_id || skill.disabled || skillReason(skill)) return
   bound.version_id = skill.version_id
   MessagePlugin.success(t('nexusAgent.skillBinding.updated', { name: skill.name }))
 }
@@ -876,7 +917,7 @@ function sandboxReasonLabel(reason: string): string {
 // ---- Tool group switches: explicit choices live in `form.tool_groups_enabled`, defaults come from the catalog.
 function onGroupSwitch(id: string, value: boolean) {
   if (saving.value) return
-  const tools = toolGroups.value.find(group => group.key === id)?.tools || []
+  const tools = toolGroups.value.find(group => group.key === id)?.compatible || []
   if (!tools.length) return
   const info = (catalog.value?.group_info || []).find(item => item.id === id)
   if (info && !info.locked) form.tool_groups_enabled = withGroupSwitch(form.tool_groups_enabled, info, value)
@@ -885,22 +926,22 @@ function onGroupSwitch(id: string, value: boolean) {
 
 function toolSelected(tool: AgentToolEntry): boolean {
   const info = catalog.value?.group_info?.find(item => item.id === tool.group)
-  return (!info || groupEnabled(info, form.tool_groups_enabled)) && form.allowed_tools.includes(tool.name)
+  return toolCompatible(tool.name) && (!info || groupEnabled(info, form.tool_groups_enabled)) && form.allowed_tools.includes(tool.name)
 }
 
 function onToolSwitch(tool: AgentToolEntry, enabled: boolean) {
-  if (saving.value || (enabled && !tool.enabled_in_tenant)) return
+  if (saving.value || !toolCompatible(tool.name) || (enabled && !tool.enabled_in_tenant)) return
   const info = catalog.value?.group_info?.find(item => item.id === tool.group)
   // Old drafts can retain bindings under a closed gate. Turning on one child must not revive its siblings.
   const initial = enabled && info && !groupEnabled(info, form.tool_groups_enabled)
-    ? withGroupTools(form.allowed_tools, toolGroups.value.find(group => group.key === tool.group)?.tools || [], false)
+    ? withGroupTools(form.allowed_tools, toolGroups.value.find(group => group.key === tool.group)?.compatible || [], false)
     : form.allowed_tools
   const chosen = new Set(initial)
   if (enabled) chosen.add(tool.name)
   else chosen.delete(tool.name)
   form.allowed_tools = [...chosen]
   if (info && !info.locked) {
-    const anySelected = (toolGroups.value.find(group => group.key === tool.group)?.tools || []).some(item => chosen.has(item.name))
+    const anySelected = (toolGroups.value.find(group => group.key === tool.group)?.compatible || []).some(item => chosen.has(item.name))
     form.tool_groups_enabled = withGroupSwitch(form.tool_groups_enabled, info, anySelected)
   }
 }
@@ -961,7 +1002,7 @@ const toolGroups = computed(() => {
     return { key, info, executionInfo: key === 'base' ? infos.find(item => item.id === 'sandbox') : undefined,
       selectedCount, partial: selectedCount > 0 && selectedCount < members.length,
       label: te(`nexusAgent.toolGroups.${key}`) ? t(`nexusAgent.toolGroups.${key}`) : info?.label || key,
-      tools: members }
+      tools: members, compatible: members.filter(tool => toolCompatible(tool.name)) }
   }).filter(group => group.tools.length > 0 || group.info?.planned)
 })
 
@@ -1071,6 +1112,7 @@ watch(() => [props.visible, props.agentId, props.tenantId, props.creationScope] 
 onBeforeUnmount(invalidate)
 
 async function enableTool(name: string) {
+  if (!toolCompatible(name)) return
   if (!props.visible || loading.value || saving.value || switching.value || enabling.value) return
   const current = epoch, tenant = props.tenantId
   enabling.value = name
@@ -1081,7 +1123,7 @@ async function enableTool(name: string) {
     const tools = await getAgentToolCatalog(tenant, adminApi)
     if (!active(current)) return
     catalog.value = tools
-    if (!form.allowed_tools.includes(name)) form.allowed_tools.push(name)
+    if (toolCompatible(name) && !form.allowed_tools.includes(name)) form.allowed_tools.push(name)
     MessagePlugin.success(t('nexusAgent.enableDone', { name: toolLabel(name) }))
   } catch (error) {
     if (active(current)) MessagePlugin.error(errorMessage(error) || t('nexusAgent.enableFailed'))
@@ -1105,6 +1147,12 @@ function requestClose() {
 async function save() {
   if (!props.visible || loading.value || saving.value || loadError.value || switching.value || enabling.value) return
   const current = epoch, tenant = props.tenantId
+  if (waitingForSkills.value) return
+  if (conflicts.value.length) {
+    currentSection.value = 'basic'
+    MessagePlugin.warning(t('nexusAgent.codexConflict', { names: conflicts.value.join(', ') }))
+    return
+  }
   resetErrors()
   Object.assign(errors, validateForm(form))
   const firstError = Object.keys(errors)[0] as keyof AgentEditorForm | undefined

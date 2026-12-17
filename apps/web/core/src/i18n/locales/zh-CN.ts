@@ -9128,6 +9128,12 @@ export default {
     origin: { capture: "自动提炼", background: "后台整理", foreground: "对话中提出" },
   },
   nexusAgent: {
+    codexTool: "Codex 只能绑定只读 MCP 白名单中的平台工具。",
+    codexLocal: "Codex 不支持在宿主机本地执行技能。",
+    codexCapability: "Codex 暂不支持所需能力 {name}。",
+    codexDependency: "Codex 无法绑定所需工具 {names}。",
+    codexConflict: "以下绑定与 Codex 不兼容，请移除后保存，或切回 Native。{names}",
+    codexRemove: "移除不兼容绑定",
     runtime: { label: "执行运行时", native: "自研 Native", codex: "Codex", nativeDesc: "使用平台内置推理引擎，支持全部内置工具组、待办、子任务委派与上下文压缩。", codexDesc: "使用受控工作区内的 Codex app-server 编程运行时，自带原生命令与文件补丁能力，并通过临时 MCP 共享已绑定的知识库与只读平台工具。支持 OpenAI Responses / Chat Completions / Anthropic Messages." },
     toolAccess: { label: "工具访问级别", read_only: "只读", standard: "标准", strict: "严格", read_onlyDesc: "只提供只读工具，写入和高危工具不可用。", standardDesc: "写入类工具直接执行，高危工具需要审批。", strictDesc: "写入类和高危工具都需要审批。" },
     toolLoading: { label: "渐进加载工具阈值", desc: "当可延迟工具的 Schema 估算总量达到此值时，改用按需搜索与加载；0 表示关闭。默认 2500 Token，较低阈值会更早按需加载。" },

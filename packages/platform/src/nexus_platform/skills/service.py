@@ -657,6 +657,7 @@ def list_skills(db: Session, principal: Principal, tenant_id: UUID,
     also carries ``run``: ``{ok, reason}``, whether its scripts can run on that profile. The answer comes from the
     same rules ``run_skill`` applies, so the editor can say so before a Run finds out.
     """
+    from .codex import unsupported_codex_capability
     context(db, principal, tenant_id)
     from nexus_platform.system import disabled_builtins
     off = disabled_builtins(db, tenant_id)
@@ -672,6 +673,7 @@ def list_skills(db: Session, principal: Principal, tenant_id: UUID,
              # What an agent binds: the version's id, and the tools the skill needs bound alongside it.
              'version_id': str(version.id) if version else None, 'tools': list(version.tools) if version else [],
              'execution': version.execution if version else 'sandbox',
+             'codex_unsupported_capability': unsupported_codex_capability(version.extra) if version else None,
              'model_invocable': version.model_invocable if version else True,
              # Whether the scripts can run on the asked-for profile; None for a skill without scripts.
              'run': fit.get(version.id) if version else None,

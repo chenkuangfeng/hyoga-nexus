@@ -9114,6 +9114,12 @@ export default {
     origin: { capture: "自動提煉", background: "背景整理", foreground: "對話中提出" },
   },
   nexusAgent: {
+    codexTool: "Codex 只能綁定唯讀 MCP 允許清單中的平台工具。",
+    codexLocal: "Codex 不支援在主機本機執行技能。",
+    codexCapability: "Codex 暫不支援所需能力 {name}。",
+    codexDependency: "Codex 無法綁定所需工具 {names}。",
+    codexConflict: "以下綁定與 Codex 不相容，請移除後儲存，或切回 Native。{names}",
+    codexRemove: "移除不相容綁定",
     runtime: { label: "執行執行期", native: "自研 Native", codex: "Codex", nativeDesc: "使用平台內建推理引擎，支援全部內建工具組、待辦、子任務委派與上下文壓縮。", codexDesc: "使用受控工作區內的 Codex app-server 程式設計執行期，具備原生命令與檔案修補能力，並透過臨時 MCP 共享已綁定的知識庫與唯讀平台工具。支援 OpenAI Responses / Chat Completions / Anthropic Messages." },
     toolAccess: { label: "工具存取級別", read_only: "唯讀", standard: "標準", strict: "嚴格", read_onlyDesc: "只提供唯讀工具，寫入和高危工具不可用。", standardDesc: "寫入類工具直接執行，高危工具需要審批。", strictDesc: "寫入類和高危工具都需要審批。" },
     toolLoading: { label: "漸進載入工具閾值", desc: "可延遲工具的 Schema 估算總量達到此值後，改用按需搜尋與載入；0 表示關閉。預設 2500 Token，較低閾值會更早按需載入。" },

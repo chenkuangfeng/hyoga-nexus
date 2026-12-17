@@ -16,6 +16,10 @@
 ### Requirement: Agent Resource Compatibility Validation for Codex Runtime
 平台在创建或更新 `runtime_type = "codex"` 的智能体时 MUST 校验绑定资源与运行时能力的兼容性：允许绑定知识库、兼容技能及平台无状态只读工具白名单内的工具，拒绝绑定仅限 Native 进程内循环的有状态工具或要求 `unverified`/`unsupported` 能力的资源。
 
+#### Scenario: 编辑 Codex 智能体时保留全部配置入口
+- **WHEN** 用户选择 Codex 运行时
+- **THEN** 工具和技能卡片仍可见，不兼容项置灰并提示原因，批量选择与自动补齐不得绕过限制。切换时保留原绑定，保存前提示用户明确移除已知冲突或切回 Native。
+
 #### Scenario: 绑定知识库与只读检索工具的 Codex 智能体保存成功
 - **WHEN** 用户创建 `runtime_type = "codex"` 的智能体并绑定知识库与 `search_knowledge`、`read_document` 工具
 - **THEN** 平台校验通过并持久化智能体配置

@@ -344,10 +344,9 @@ def builtin_source(session: Session, kind: str, resource_id: str, version_id: st
 
 def _validate_codex_bindings(session: Session, bindings: list[ResourceBindingRecord]) -> None:
     """Reject tool or skill bindings that exceed verified Codex runtime capabilities."""
-    from nexus_core.runtime.port import codex_capability_matrix
+    from nexus_platform.skills.codex import unsupported_codex_capability
     from nexus_platform.mcp.common import READ_ONLY_TOOL_NAMES
 
-    matrix = codex_capability_matrix(cli_supported=True, mcp_bridge_configured=True)
     for binding in bindings:
         if binding.kind not in ("tool", "skill", "knowledge_base"):
             raise InvalidConfiguration(f"codex_unsupported_resource_kind:{binding.kind}")
@@ -362,14 +361,9 @@ def _validate_codex_bindings(session: Session, bindings: list[ResourceBindingRec
                 raise InvalidConfiguration("skill_unavailable")
             if version.execution == "local":
                 raise InvalidConfiguration("codex_unsupported_skill_execution:local")
-            extra = version.extra if isinstance(version.extra, dict) else {}
-            req_caps = extra.get("required_capabilities")
-            if isinstance(req_caps, str):
-                req_caps = [req_caps]
-            if isinstance(req_caps, list):
-                for cap in req_caps:
-                    if isinstance(cap, str) and not matrix.supports(cap):
-                        raise InvalidConfiguration(f"runtime_capability_unavailable:{cap}")
+            capability = unsupported_codex_capability(version.extra)
+            if capability is not None:
+                raise InvalidConfiguration(f"runtime_capability_unavailable:{capability}")
 
 
 def check_skill_dependencies(

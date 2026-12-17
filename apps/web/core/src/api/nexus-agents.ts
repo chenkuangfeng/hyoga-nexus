@@ -195,6 +195,8 @@ export async function restoreBuiltinResource(tenantId: string, kind: 'tool' | 's
  * switched off. `version_id` and `tools` are what an agent binds and what must be bound beside it.
  */
 export interface TenantSkill {
+  /** 当前版本声明的首个 Codex 未支持能力，旧服务可省略。 */
+  codex_unsupported_capability?: string | null
   name: string
   source: string
   scope: 'builtin' | 'space'

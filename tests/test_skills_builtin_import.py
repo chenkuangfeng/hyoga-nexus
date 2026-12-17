@@ -36,7 +36,7 @@ def test_import_publishes_example_skills_to_the_system_space_and_is_repeatable(d
     _make_platform_admin(database)
     with database() as db:
         first = import_builtin(db, PRINCIPAL, ROOT)
-    assert sorted(r['folder'] for r in first) == ['text-stats', 'weekly-report']
+    assert sorted(r['folder'] for r in first) == ['demo-ping', 'text-stats', 'weekly-report']
     assert all(r['status'] == 'published' and r['version'] == 1 for r in first)
     with database() as db:
         assert {s.tenant_id for s in db.scalars(select(SkillRecord))} == {SYSTEM_TENANT_ID}
@@ -54,7 +54,8 @@ def test_builtin_skills_are_listed_in_every_space(database):
     with database() as db:
         rows = list_skills(db, PRINCIPAL, tenant.id)
     builtin = {r['name']: r for r in rows if r['scope'] == 'builtin'}
-    assert set(builtin) == {'text-stats', 'weekly-report'}
+    assert set(builtin) == {'demo-ping', 'text-stats', 'weekly-report'}
+    assert all(r['codex_unsupported_capability'] is None for r in builtin.values())
     assert all(r['source'] == 'builtin' and r['source_tenant_id'] == str(SYSTEM_TENANT_ID) and not r['disabled']
                for r in builtin.values())
     # What an agent needs to bind a skill: the version id and the tools it declares.
