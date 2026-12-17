@@ -75,3 +75,131 @@ def test_isolated_bridge(mode):
                 await client.post(target, json=body, headers=headers)
 
     asyncio.run(exercise())
+
+
+def test_codex_adapter_emits_standard_text_events_across_tool_steps(tmp_path):
+    """Codex 流式与定稿事件必须使用统一的 text 字段并按阶段性回复推进分段 turn。"""
+    from nexus_core.runtime import ExecutionBudget, ModelMessage, RunContext, RunRequest, RuntimeProgress
+    from nexus_runtimes.adapters.codex.adapter import CodexRuntimeAdapter, CodexSessionBindingState
+    from nexus_runtimes.adapters.codex.client import AppServerWireEvent
+
+    class Token:
+        def check(self):
+            pass
+
+        async def wait(self):
+            await asyncio.Event().wait()
+
+    emitted: list[tuple[str, dict]] = []
+    messages: list[tuple[str, str]] = []
+
+    class Store:
+        async def claim_codex_steer(self):
+            return None
+
+        async def resolve_codex_steer(self, directive_id, accepted):
+            pass
+
+        async def emit(self, kind, payload):
+            emitted.append((kind, dict(payload)))
+
+        async def message(self, msg):
+            messages.append((msg.role, msg.content))
+            return None
+
+        async def save_progress(self, progress):
+            pass
+
+        async def start(self, call, binding_id):
+            emitted.append(("tool.started", {"invocation_id": "inv_1", "name": call.name}))
+            return "inv_1"
+
+        async def tool_progress(self, invocation_id, text):
+            pass
+
+        async def finish_tool(self, invocation_id, status, summary, error_code):
+            emitted.append(("tool.completed", {"invocation_id": invocation_id, "summary": summary}))
+
+    class Binding:
+        async def load(self):
+            return CodexSessionBindingState()
+
+        async def save(self, thread_id, *, forked_from=None):
+            pass
+
+        async def confirm(self):
+            pass
+
+    class ApprovalBridge:
+        tool_access = "standard"
+
+    wire = iter([
+        AppServerWireEvent("notification", {"method": "turn/started", "params": {"threadId": "t1", "turn": {"id": "u1"}}}),
+        AppServerWireEvent("notification", {"method": "item/reasoning/summaryTextDelta", "params": {"threadId": "t1", "turnId": "u1", "delta": "分析中"}}),
+        AppServerWireEvent("notification", {"method": "item/completed", "params": {"threadId": "t1", "turnId": "u1", "item": {"id": "r1", "type": "reasoning", "summary": [{"type": "summary_text", "text": "分析中"}]}}}),
+        AppServerWireEvent("notification", {"method": "item/agentMessage/delta", "params": {"threadId": "t1", "turnId": "u1", "delta": "我先检查目录。"}}),
+        AppServerWireEvent("notification", {"method": "item/completed", "params": {"threadId": "t1", "turnId": "u1", "item": {"id": "m1", "type": "agentMessage", "text": "我先检查目录。"}}}),
+        AppServerWireEvent("notification", {"method": "item/started", "params": {"threadId": "t1", "turnId": "u1", "item": {"id": "c1", "type": "commandExecution", "command": "ls", "cwd": str(tmp_path)}}}),
+        AppServerWireEvent("notification", {"method": "item/completed", "params": {"threadId": "t1", "turnId": "u1", "item": {"id": "c1", "type": "commandExecution", "command": "ls", "cwd": str(tmp_path), "exitCode": 0, "aggregatedOutput": "ok\n"}}}),
+        AppServerWireEvent("notification", {"method": "item/agentMessage/delta", "params": {"threadId": "t1", "turnId": "u1", "delta": "目录正常。"}}),
+        AppServerWireEvent("notification", {"method": "item/completed", "params": {"threadId": "t1", "turnId": "u1", "item": {"id": "m2", "type": "agentMessage", "text": "目录正常。"}}}),
+        AppServerWireEvent("notification", {"method": "thread/tokenUsage/updated", "params": {"threadId": "t1", "turnId": "u1", "tokenUsage": {"last": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15}}}}),
+        AppServerWireEvent("notification", {"method": "turn/completed", "params": {"threadId": "t1", "turn": {"id": "u1", "status": "completed"}}}),
+    ])
+
+    class FakeClient:
+        buffer_overflowed = False
+
+        async def start(self):
+            pass
+
+        async def initialize(self, **kwargs):
+            return {}
+
+        async def request(self, method, params, **kwargs):
+            if method == "thread/start":
+                return {"thread": {"id": "t1"}}
+            if method == "turn/start":
+                return {"turn": {"id": "u1"}}
+            return {}
+
+        async def next_event(self, **kwargs):
+            return next(wire)
+
+        def is_alive(self):
+            return False
+
+        def buffer_metrics(self):
+            return {}
+
+        async def close(self):
+            pass
+
+    adapter = CodexRuntimeAdapter(
+        store=Store(),
+        session_binding=Binding(),
+        approval_bridge=ApprovalBridge(),
+        workspace_cwd=str(tmp_path),
+        codex_bin="codex",
+        codex_home=str(tmp_path),
+        client_factory=lambda **kw: FakeClient(),
+    )
+    outcome = asyncio.run(adapter.run(
+        RunRequest(run_id="r1", messages=(ModelMessage("user", "check"),), budget=ExecutionBudget(max_tokens=0)),
+        RunContext(token=Token(), progress=RuntimeProgress()),
+    ))
+    assert outcome.status == "completed"
+    text_events = [
+        (kind, payload.get("turn"), payload.get("text"), bool(payload.get("interim")))
+        for kind, payload in emitted
+        if kind in {"reasoning.delta", "reasoning.completed", "message.delta", "message.completed"}
+    ]
+    assert text_events == [
+        ("reasoning.delta", 1, "分析中", False),
+        ("reasoning.completed", 1, "分析中", False),
+        ("message.delta", 1, "我先检查目录。", False),
+        ("message.completed", 1, "我先检查目录。", True),
+        ("message.delta", 2, "目录正常。", False),
+        ("message.completed", 2, "目录正常。", False),
+    ]
+    assert [text for role, text in messages if role == "assistant" and text] == ["我先检查目录。", "目录正常。"]

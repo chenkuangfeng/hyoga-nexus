@@ -257,3 +257,23 @@ test('已定稿轮次忽略迟到或重放的 delta，避免思考重开或顺�
   assert.equal(answers[1]?.content, '正在执行方案 A。')
   assert.equal(answers[1]?.done, false)
 })
+
+test('兼容旧版 Codex 落库事件的 content/delta 字段并在终态清除 interim 标记', () => {
+  const stream = toAgentEventStream([
+    ev('reasoning.delta', { delta: '旧版思考', turn: 1 }),
+    ev('reasoning.completed', { content: '旧版思考完整版', turn: 1 }),
+    ev('message.delta', { delta: '你好', turn: 1 }),
+    ev('message.completed', { content: '你好，世界', turn: 1, interim: true }),
+    ev('message.completed', { content: '你好，世界', turn: 1, interim: false }),
+  ], 'completed')
+
+  const thinking = stream.filter(item => item.type === 'thinking')
+  assert.equal(thinking.length, 1)
+  assert.equal(thinking[0]?.content, '旧版思考完整版')
+
+  const answers = stream.filter(item => item.type === 'answer')
+  assert.equal(answers.length, 1)
+  assert.equal(answers[0]?.content, '你好，世界')
+  assert.equal(answers[0]?.intermediate_answer, undefined)
+  assert.equal(answers[0]?.superseded, undefined)
+})

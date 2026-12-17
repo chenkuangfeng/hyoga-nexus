@@ -440,14 +440,29 @@ class CodexRuntimeAdapter(AgentRuntime):
         reasoning_parts: list[str] = []
         latest_usage: dict[str, int] = {}
         base_tokens = progress.tokens
+        step_turn = turn_number
+        step_has_reasoning = False
         started = False
         interrupt_sent = False
 
-        async def persist_interim_messages() -> None:
-            while len(completed_agent_messages) > 1:
+        async def flush_interim_messages(*, keep_last: bool = False, advance_reasoning: bool = False) -> None:
+            nonlocal step_turn, step_has_reasoning
+            limit = 1 if keep_last else 0
+            advanced = False
+            while len(completed_agent_messages) > limit:
                 interim_text = completed_agent_messages.pop(0)
                 if interim_text.strip():
                     await self._store.message(ModelMessage("assistant", interim_text))
+                    await self._store.emit(
+                        "message.completed",
+                        {"text": interim_text, "turn": step_turn, "interim": True},
+                    )
+                    step_turn += 1
+                    step_has_reasoning = False
+                    advanced = True
+            if advance_reasoning and not advanced and step_has_reasoning:
+                step_turn += 1
+                step_has_reasoning = False
 
         async def checkpoint_usage(events: list[tuple[str, dict]]) -> None:
             """平台持久化端口将累计位置、用量事件和进度写入同一事务。"""
@@ -461,7 +476,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                 await self._store.save_progress(progress)
 
         async def handle_notification(note: dict[str, Any]) -> RuntimeOutcome | None:
-            nonlocal turn_id, latest_usage, started
+            nonlocal turn_id, latest_usage, started, step_turn, step_has_reasoning
             method = str(note.get("method") or "")
             params = note.get("params") if isinstance(note.get("params"), dict) else {}
 
@@ -482,15 +497,19 @@ class CodexRuntimeAdapter(AgentRuntime):
             if method in TEXT_DELTA_METHODS:
                 chunk = delta_text(params)
                 if chunk:
+                    if completed_agent_messages:
+                        await flush_interim_messages()
                     streamed_text_parts.append(chunk)
-                    await self._store.emit("message.delta", {"delta": chunk, "turn": turn_number})
+                    await self._store.emit("message.delta", {"text": chunk, "turn": step_turn})
                 return None
 
             if method in REASONING_DELTA_METHODS:
                 chunk = delta_text(params)
                 if chunk:
+                    if completed_agent_messages or step_has_reasoning:
+                        await flush_interim_messages(advance_reasoning=True)
                     reasoning_parts.append(chunk)
-                    await self._store.emit("reasoning.delta", {"delta": chunk, "turn": turn_number})
+                    await self._store.emit("reasoning.delta", {"text": chunk, "turn": step_turn})
                 return None
 
             if method in TOOL_OUTPUT_DELTA_METHODS:
@@ -552,11 +571,10 @@ class CodexRuntimeAdapter(AgentRuntime):
                 item_type = str(item.get("type") or "")
                 item_id = str(item.get("id") or "")
                 if item_type in TOOL_ITEM_TYPES:
-                    await persist_interim_messages()
-                    if completed_agent_messages:
-                        interim_text = completed_agent_messages.pop(0)
-                        if interim_text.strip():
-                            await self._store.message(ModelMessage("assistant", interim_text))
+                    if streamed_text_parts:
+                        completed_agent_messages.append("".join(streamed_text_parts))
+                        streamed_text_parts.clear()
+                    await flush_interim_messages(advance_reasoning=True)
                     call = tool_call_from_item(item)
                     invocation_id = await self._store.start(call, None)
                     if item_id:
@@ -571,21 +589,30 @@ class CodexRuntimeAdapter(AgentRuntime):
                 item_id = str(item.get("id") or "")
 
                 if item_type == "reasoning":
+                    if completed_agent_messages or step_has_reasoning:
+                        await flush_interim_messages(advance_reasoning=True)
                     summary_list = item.get("summary") if isinstance(item.get("summary"), list) else []
                     content_list = item.get("content") if isinstance(item.get("content"), list) else []
-                    combined_reasoning = "\n".join(
-                        str(part) for part in (*summary_list, *content_list) if isinstance(part, str) and part
-                    ) or "".join(reasoning_parts)
+                    parts: list[str] = []
+                    for part in (*summary_list, *content_list):
+                        if isinstance(part, str) and part:
+                            parts.append(part)
+                        elif isinstance(part, dict) and isinstance(part.get("text"), str) and part["text"]:
+                            parts.append(part["text"])
+                    combined_reasoning = "\n".join(parts) or "".join(reasoning_parts)
                     reasoning_parts.clear()
                     if combined_reasoning:
                         await self._store.emit(
                             "reasoning.completed",
-                            {"content": combined_reasoning[:16000], "turn": turn_number},
+                            {"text": combined_reasoning[:16000], "turn": step_turn},
                         )
+                        step_has_reasoning = True
                     return None
 
                 if item_type == "agentMessage":
-                    text = str(item.get("text") or "")
+                    if completed_agent_messages:
+                        await flush_interim_messages()
+                    text = str(item.get("text") or "") or "".join(streamed_text_parts)
                     streamed_text_parts.clear()
                     if has_turn_aborted_marker(text):
                         if is_token_cancelled(token):
@@ -594,13 +621,13 @@ class CodexRuntimeAdapter(AgentRuntime):
                             "interrupted", "interrupted", error_details={"reason": "codex_turn_aborted"}
                         )
                     completed_agent_messages.append(text)
-                    await self._store.emit(
-                        "message.completed",
-                        {"content": text, "turn": turn_number, "interim": True},
-                    )
                     return None
 
                 if item_type in TOOL_ITEM_TYPES:
+                    if streamed_text_parts:
+                        completed_agent_messages.append("".join(streamed_text_parts))
+                        streamed_text_parts.clear()
+                    await flush_interim_messages(advance_reasoning=True)
                     pending_file_changes.pop(item_id, None)
                     projected = project_tool_completion(item)
                     invocation = active_invocations.pop(item_id, None)
@@ -638,7 +665,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                         await checkpoint_usage([("runtime.usage_incomplete", {"turn": turn_number})])
                     if budget.max_tokens > 0:
                         return RuntimeOutcome("failed", "runtime_error")
-                await persist_interim_messages()
+                await flush_interim_messages(keep_last=True)
                 final_text = (
                     completed_agent_messages[-1]
                     if completed_agent_messages
@@ -648,7 +675,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                     await self._store.message(ModelMessage("assistant", final_text))
                     await self._store.emit(
                         "message.completed",
-                        {"content": final_text, "turn": turn_number, "interim": False},
+                        {"text": final_text, "turn": step_turn},
                     )
                 await self._store.emit(
                     "model.completed",

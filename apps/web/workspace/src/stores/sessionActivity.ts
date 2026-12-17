@@ -49,7 +49,7 @@ export const useSessionActivityStore = defineStore('sessionActivity', () => {
 
   const persisting = <A extends unknown[], R>(fn: (...args: A) => R) => (...args: A): R => {
     const result = fn(...args)
-    if (result instanceof Promise) void result.finally(persist)
+    if (result instanceof Promise) void result.then(persist, persist)
     else persist()
     return result
   }

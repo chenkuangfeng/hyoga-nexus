@@ -27,7 +27,6 @@ import Settings from '@/views/settings/Settings.vue'
 import GlobalCommandPalette from '@/components/GlobalCommandPalette.vue'
 import UploadTasksPanel from '@nexus-web/core/components/upload-tasks/UploadTasksPanel.vue'
 import { useCommandPaletteStore } from '@/stores/commandPalette'
-import { useChatResourcesStore } from '@nexus-web/core/stores/chatResources'
 import { useUIStore } from '@nexus-web/core/stores/ui'
 import { getKnowledgeBaseById } from '@nexus-web/core/api/knowledge-base/index'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -183,8 +182,6 @@ onMounted(() => {
     // 支持通过 URL 查询参数打开全局命令面板，例如旧路径
     // /platform/knowledge-search?q=foo 重定向后携带 ?cmdk=foo
     maybeOpenCmdkFromRoute()
-    // 后台预取对话输入栏资源，进入 creatChat / chat 时复用缓存
-    void useChatResourcesStore().prefetchChatInput()
 });
 
 // 监听路由变化，兼容 SPA 内部跳转时的 ?cmdk= 参数

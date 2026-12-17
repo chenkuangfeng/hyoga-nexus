@@ -391,6 +391,11 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
             send({"method": "item/reasoning/summaryTextDelta", "params": {"threadId": tid, "turnId": turn_id, "delta": "Checking workspace..."}})
             send({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": {"id": "rsn_1", "type": "reasoning", "summary": ["Checking workspace..."]}}})
 
+            if scenario.get("interim_answer"):
+                interim = scenario["interim_answer"]
+                send({"method": "item/agentMessage/delta", "params": {"threadId": tid, "turnId": turn_id, "delta": interim}})
+                send({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": {"id": "msg_interim", "type": "agentMessage", "text": interim}}})
+
             if scenario.get("emit_tools", True):
                 send({
                     "method": "item/started",
@@ -806,10 +811,18 @@ def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
         assert artifact is not None and artifact.name == "report.md"
 
     with database() as db:
-        events = [e.event_type for e in list_events(db, principal, tenant.id, run1_id, 0)]
+        persisted_events = list_events(db, principal, tenant.id, run1_id, 0)
+        events = [e.event_type for e in persisted_events]
         assert "reasoning.completed" in events
         assert "tool.started" in events and "tool.completed" in events
         assert "usage.updated" in events and "run.completed" in events
+        reasoning_ev = next(e for e in persisted_events if e.event_type == "reasoning.completed")
+        assert reasoning_ev.payload["text"] == "Checking workspace..."
+        message_events = [e for e in persisted_events if e.event_type == "message.completed"]
+        assert [(e.payload["text"], bool(e.payload.get("interim"))) for e in message_events] == [
+            ("Architecture verified [ID:1].", False),
+        ]
+        assert message_events[0].payload["turn"] > reasoning_ev.payload["turn"]
 
     # Turn 2 on the same session -> issues thread/resume for thr_1
     set_scenario(answer="Second turn reply.", emit_tools=False)

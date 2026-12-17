@@ -158,13 +158,18 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
     if (openAnswer) openAnswer.done = true
     openAnswer = null
   }
+  const payloadText = (payload: Record<string, unknown>): string => (
+    typeof payload.text === 'string' ? payload.text
+      : typeof payload.content === 'string' ? payload.content
+        : typeof payload.delta === 'string' ? payload.delta : ''
+  )
 
   for (const event of events) {
     const payload = event.payload
     switch (event.event_type) {
       case 'reasoning.delta':
       case 'reasoning.completed': {
-        const text = typeof payload.text === 'string' ? payload.text : ''
+        const text = payloadText(payload)
         if (!text) break
         const turn = typeof payload.turn === 'number' ? payload.turn : 0
         const done = event.event_type === 'reasoning.completed'
@@ -186,7 +191,8 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
         break
       }
       case 'message.delta': {
-        const text = typeof payload.text === 'string' ? payload.text : ''
+        const text = payloadText(payload)
+        if (!text) break
         const turn = typeof payload.turn === 'number' ? payload.turn : 0
         // Ignore stale deltas replayed for a turn whose answer was already sealed or closed.
         const existing = answerByTurn.get(turn)
@@ -205,7 +211,7 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
       case 'message.completed': {
         // The stored whole text of the turn. Streamed deltas of the same turn (live, or kept in the log by the
         // database channel) are replaced by it; a finished Run rebuilt from stored events has only this one.
-        const text = typeof payload.text === 'string' ? payload.text : ''
+        const text = payloadText(payload)
         const turn = typeof payload.turn === 'number' ? payload.turn : 0
         if (!text) break
         const existing = answerByTurn.get(turn)
@@ -216,6 +222,9 @@ export function toAgentEventStream(events: readonly RunEvent[], runStatus: strin
           if (payload.interim === true) {
             existing.intermediate_answer = true
             existing.superseded = true
+          } else if (payload.interim === false) {
+            delete existing.intermediate_answer
+            delete existing.superseded
           }
           if (openAnswer === existing) openAnswer = null
           // A provider can interleave reasoning with public text. Archive at the
