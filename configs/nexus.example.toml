@@ -292,7 +292,7 @@ fetch_max_chars = 20000
 enabled = false
 codex_bin = "codex"
 # 认证来源："model_profile"（默认，按 Run 动态注入智能体绑定的平台模型凭据）、"codex_home"（使用指定目录的 codex login 凭据）或 "auto"。
-# 使用平台自定义模型地址时，请在模型设置中选择支持 OpenAI Responses 的模型。
+# 平台模型支持 OpenAI Responses 直连、Chat Completions 和 Anthropic Messages 自动转换。
 auth_mode = "model_profile"
 # 仅作 auth.json 来源，使用文件登录时填写。会话状态始终独立，模型凭据模式无需填写。
 # codex_home = ""

@@ -1660,28 +1660,24 @@ def test_codex_steer_receipt(database, fake_codex_env, monkeypatch, ack):
 @pytest.mark.parametrize("auth,protocol", [
     ("model_profile", "openai_chat_completions"), ("auto", "anthropic_messages"),
 ])
-def test_incompatible_custom_profile_fails_before_credentials(database, fake_codex_env, auth, protocol):
-    """不兼容的协议不能启动子进程、签发工具令牌或读取模型密钥。"""
+def test_custom_profile_uses_private_bridge(database, fake_codex_env, auth, protocol):
+    """子进程仅收到本地模型路由。"""
     from nexus_worker.codex_check import inspect_run
 
-    class NoSecrets:
-        def resolve(self, *args, **kwargs):
-            pytest.fail("unexpected credential lease")
-
     binary, _, state, _ = fake_codex_env
-    principal, tenant, _, _, session = _create_codex_stack(database, protocol=protocol, tools=("search_knowledge",))
+    principal, tenant, _, _, session = _create_codex_stack(database, protocol=protocol)
     settings = CodexSettings(enabled=True, codex_bin=str(binary), auth_mode=auth)
     with database() as db:
         run, _ = create_run(db, principal, tenant.id, session.id, message="private-input", idempotency_key="protocol")
-    asyncio.run(_claim_and_run_async(database, settings, resolver=NoSecrets()))
-    assert "last_argv" not in state()
+    asyncio.run(_claim_and_run_async(database, settings))
+    assert "127.0.0.1" in str(state()["last_argv"])
+    assert "api.example.invalid" not in str(state()["last_argv"])
     with database() as db:
         row = db.get(RunRecord, run.id)
-        assert row.status == "failed" and row.error_code == "codex_model_protocol_unsupported"
-        assert "OpenAI Responses" in row.error_message
+        assert row.status == "completed"
         assert inspect_run(db, run.id, settings) == {
-            "recorded": {}, "model_started": False, "current_protocol": protocol,
-            "uses_custom_provider": True, "error": row.error_code,
+            "recorded": {}, "model_started": True, "current_protocol": protocol,
+            "uses_custom_provider": True, "uses_bridge": True,
         }
         assert inspect_run(db, new_id(), settings) == {"error": "codex_run_not_found"}
 
@@ -1779,3 +1775,55 @@ def test_worker_real_cli_profile(database, tmp_path, monkeypatch):
         finally:
             server.shutdown()
             worker.join()
+
+
+@pytest.mark.parametrize("protocol", ["openai_chat_completions", "anthropic_messages"])
+@pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires an explicit local CLI")
+def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol):
+    """真实 CLI、Worker 与 Native 序列化器，供应商 HTTP 使用隔离夹具。"""
+    import httpx
+    from nexus_platform.persistence.models import ModelProfileRecord
+    requests = []
+
+    def respond(req):
+        requests.append(json.loads(req.content))
+        if protocol == "openai_chat_completions":
+            assert req.headers["authorization"] == "Bearer local-fixture-only"
+            if len(requests) == 1:
+                return httpx.Response(200, json={"id":"first", "model":"fixture", "object":"chat.completion",
+                    "created":1, "choices":[{"index":0, "finish_reason":"tool_calls",
+                    "message":{"role":"assistant", "content":None, "tool_calls":[{"type":"function",
+                    "id":"call_test", "function":{"name":"fixture_only","arguments":"{}"}}]}}],
+                    "usage":{"prompt_tokens":10, "completion_tokens":2, "total_tokens":12}})
+            return httpx.Response(200, json={"id":"resp", "model":"fixture", "object":"chat.completion",
+                "created":1, "choices":[{"index":0, "finish_reason":"stop",
+                "message":{"role":"assistant", "content":"bridge-ok"}}],
+                "usage":{"prompt_tokens":17, "completion_tokens":3, "total_tokens":20}})
+        assert req.headers["x-api-key"] == "local-fixture-only"
+        if len(requests) == 1:
+            return httpx.Response(200, json={"type":"message", "role":"assistant", "stop_reason":"tool_use",
+                "content":[{"type":"tool_use","id":"call_test","name":"fixture_only","input":{}}],
+                "usage":{"input_tokens":10,"output_tokens":2}})
+        return httpx.Response(200, json={"type":"message", "role":"assistant", "stop_reason":"end_turn",
+            "content":[{"type":"text","text":"bridge-ok"}],"usage":{"input_tokens":17,"output_tokens":3}})
+
+    monkeypatch.setattr("nexus_runtimes.native.models.factory.provider_client",
+                        lambda *a, **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+    monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker space")
+    settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"])
+    principal, tenant, model, _, session = _create_codex_stack(database, protocol=protocol)
+    with database() as db, db.begin():
+        profile = db.get(ModelProfileRecord, model.id)
+        profile.options = {**profile.options, "stream":False}
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="say hello", idempotency_key="local")
+    asyncio.run(asyncio.wait_for(_claim_and_run_async(
+        database, settings, resolver=StaticCredentialResolver("local-fixture-only")), timeout=35))
+    with database() as db:
+        row = db.get(RunRecord, run.id)
+        assert row.status == "completed", (row.error_code, row.error_details, len(requests))
+        assert "say hello" in str(requests[0]["messages"])
+        assert db.scalar(select(MessageRecord).where(MessageRecord.run_id == run.id,
+                         MessageRecord.role == "assistant")).content == "bridge-ok"
+        assert len(requests) == 2 and "call_test" in str(requests[1]["messages"][-1])
+        assert db.scalar(select(RunTrajectoryRecord.run_total_tokens).where(RunTrajectoryRecord.run_id == run.id)) == 32

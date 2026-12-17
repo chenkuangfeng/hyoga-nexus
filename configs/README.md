@@ -41,7 +41,7 @@ url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 
 ### Codex 登录与会话目录
 
-使用平台凭据且模型设置了自定义服务地址时，Codex 要求 OpenAI Responses 协议。模型设置中的 Chat Completions 和 Anthropic Messages 可由 Native 使用。启动检查命令和故障分类见 [Worker 自检](../apps/worker/README.md#codex-启动与中断自检)。
+使用平台模型时，Codex 直连 OpenAI Responses。Chat Completions 和 Anthropic Messages 由 Worker 自动转换，无需另配端口或修改供应商协议。启动检查命令和故障分类见 [Worker 自检](../apps/worker/README.md#codex-启动与中断自检)。
 
 优先使用 `model_profile`。文件登录模式和 `auto` 的登录回退需要指定受控的 `codex_home`，其下必须有普通文件 `auth.json`。Worker 只临时复制该文件到会话独立目录，进程退出后清理，不写回登录刷新结果。源凭据失效时需重新登录，系统钥匙串模式不适用。异常断电遗留文件会阻止下次运行，应停用对应 Worker 后核对并安全清理。目录隔离不替代操作系统对不同用户的读取限制。
 

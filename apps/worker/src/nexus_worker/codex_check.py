@@ -50,7 +50,8 @@ def inspect_run(db: Session, run_id: UUID, settings: CodexSettings) -> dict:
         'openai_responses', 'openai_chat_completions', 'anthropic_messages'
     ) else 'unspecified' if not protocol else 'unknown'
     result['uses_custom_provider'] = bool(profile_auth and has_url)
-    if result['uses_custom_provider']:
+    result['uses_bridge'] = profile_auth and protocol in ('openai_chat_completions', 'anthropic_messages')
+    if result['uses_custom_provider'] and not result['uses_bridge']:
         try:
             profile_provider_args('http://127.0.0.1:1/v1', protocol)
         except RuntimeFault as exc:

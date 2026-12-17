@@ -81,7 +81,7 @@ ERROR_DESCRIPTIONS = {
     'runtime_not_configured': '没有可用的运行执行器；请检查 Worker 是否启动及 Runtime 配置。',
     'runtime_unavailable': '所选运行时当前未启用或本机执行环境不满足版本要求；请检查部署配置与运行时状态。',
     'runtime_capability_unavailable': '智能体绑定的资源或工具超出当前运行时支持或已验证的能力范围。',
-    'codex_model_protocol_unsupported': 'Codex 自定义模型需要 OpenAI Responses 协议。请绑定支持 /responses 的模型，或改用 Native 运行当前模型。',
+    'codex_model_protocol_unsupported': '请更新 Worker 并确认模型使用 OpenAI Responses、Chat Completions 或 Anthropic Messages。',
     'codex_mcp_url_not_configured': '智能体绑定了平台工具，但部署未配置 [codex].mcp_base_url，无法挂载平台 MCP 工具面。',
     'codex_authentication_failed': 'Codex 运行时认证失败；请检查模型凭据或宿主机 Codex 登录状态。',
     'codex_overload': 'Codex 服务持续繁忙（过载重试已耗尽）；请稍后重试。',

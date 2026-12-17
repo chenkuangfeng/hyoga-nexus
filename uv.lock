@@ -1756,6 +1756,7 @@ name = "hyoga-nexus-runtimes"
 version = "0.1.0"
 source = { editable = "packages/runtimes" }
 dependencies = [
+    { name = "aiohttp" },
     { name = "httpx" },
     { name = "hyoga-nexus-context" },
     { name = "hyoga-nexus-core" },
@@ -1764,6 +1765,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", specifier = ">=3.11,<4" },
     { name = "httpx", specifier = ">=0.27,<1" },
     { name = "hyoga-nexus-context", editable = "packages/context" },
     { name = "hyoga-nexus-core", editable = "packages/core" },

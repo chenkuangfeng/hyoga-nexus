@@ -9118,7 +9118,7 @@ export default {
     origin: { capture: "自動抽出", background: "整理", foreground: "会話で提案" },
   },
   nexusAgent: {
-    runtime: { label: "実行ランタイム", native: "Native", codex: "Codex", nativeDesc: "プラットフォーム内蔵エンジンを使用し、すべての内蔵ツールグループ、ToDo、委任、コンテキスト圧縮を利用できます。", codexDesc: "分離されたワークスペースで Codex app-server を実行し、ネイティブコマンド・ファイル変更と一時 MCP 経由のナレッジ検索を利用します。カスタムモデルの接続先には OpenAI Responses が必要です。" },
+    runtime: { label: "実行ランタイム", native: "Native", codex: "Codex", nativeDesc: "プラットフォーム内蔵エンジンを使用し、すべての内蔵ツールグループ、ToDo、委任、コンテキスト圧縮を利用できます。", codexDesc: "分離されたワークスペースで Codex app-server を実行し、ネイティブコマンド・ファイル変更と一時 MCP 経由のナレッジ検索を利用します。対応プロトコル OpenAI Responses / Chat Completions / Anthropic Messages." },
     toolAccess: { label: "ツールのアクセスレベル", read_only: "読み取りのみ", standard: "標準", strict: "厳格", read_onlyDesc: "読み取り専用ツールのみ。書き込み・高リスクのツールは使えません。", standardDesc: "書き込みツールはそのまま実行、高リスクのツールは承認が必要です。", strictDesc: "書き込みと高リスクのツールはどちらも承認が必要です。" },
     risk: { read: "読み取り", probe: "調査", write: "書き込み", destructive: "高リスク", low: "低リスク", medium: "中リスク", high: "高リスク" },
     basicInfoDesc: "エージェントの名前と説明を設定します",

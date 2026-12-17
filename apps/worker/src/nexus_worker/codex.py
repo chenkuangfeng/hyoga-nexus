@@ -359,13 +359,15 @@ async def execute_codex_context(
     )
     if not use_profile_cred and settings.codex_home is None:
         raise RuntimeFault("model_credential_unavailable")
+    bridge_protocol = context.options.get("protocol") in ("openai_chat_completions", "anthropic_messages")
     provider_args: list[str] = []
     if use_profile_cred:
         if not context.credential:
             raise RuntimeFault("model_credential_unavailable")
-        provider_args = profile_provider_args(
-            str(context.options.get("base_url") or "").strip(), context.options.get("protocol"),
-        )
+        if not bridge_protocol:
+            provider_args = profile_provider_args(
+                str(context.options.get("base_url") or "").strip(), context.options.get("protocol"),
+            )
 
     ws_root = workspace_root().resolve()
     workspace_holder = await run_db(_prepare_session_workspace, context)
@@ -393,8 +395,9 @@ async def execute_codex_context(
             raise RuntimeFault("model_credential_unavailable")
         api_key = lease.reveal_for_call()
         # 自定义密钥只供该供应商读取，禁止默认端点拿到同一凭据。
-        extra_env["NEXUS_CODEX_API_KEY" if provider_args else "OPENAI_API_KEY"] = api_key
-        secrets_to_redact.append(api_key)
+        if not bridge_protocol:
+            extra_env["NEXUS_CODEX_API_KEY" if provider_args else "OPENAI_API_KEY"] = api_key
+            secrets_to_redact.append(api_key)
 
     bound_readonly_tools = sorted(
         name for name, _, _ in context.bindings if name in READ_ONLY_TOOL_NAMES
@@ -431,35 +434,54 @@ async def execute_codex_context(
         if effort == "off":
             effort = "none"
 
-        adapter_kwargs: dict[str, Any] = {
-            "store": store,
-            "steer_enabled": steer_enabled,
-            "session_binding": _DbCodexSessionBinding(
-                factory, store, ws_root=ws_root, tenant_id=context.tenant_id, session_id=context.session_id
-            ),
-            "approval_bridge": _StoreCodexApprovalBridge(store, tool_access=effective_tool_access),
-            "workspace_cwd": str(workspace_holder.workspace_dir),
-            "codex_bin": settings.codex_bin,
-            "codex_home": str(effective_codex_home),
-            "model": context.model_name,
-            "model_provider": model_provider_id,
-            "reasoning_effort": str(effort) if isinstance(effort, str) else None,
-            "max_context_tokens": int(context.budgets.get("max_context_tokens", 200000)),
-            "startup_timeout_seconds": settings.startup_timeout_seconds,
-            "extra_args": extra_args,
-            "extra_env": extra_env,
-            "redact_secrets": tuple(secrets_to_redact),
-        }
-        if codex_client_factory is not None:
-            adapter_kwargs["client_factory"] = codex_client_factory
+        bridge = None
+        async with contextlib.AsyncExitStack() as stack:
+            if use_profile_cred and bridge_protocol:
+                from nexus_runtimes.adapters.codex.bridge import ModelBridge
+                from nexus_runtimes.native.models.factory import create_model
 
-        adapter = CodexRuntimeAdapter(**adapter_kwargs)
-        with _login_file(None if use_profile_cred else settings.codex_home, effective_codex_home):
-            return await adapter.run(
-                RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget,
-                           snapshot=context.snapshot),
-                RunContext(token=token, progress=context.progress),
-            )
+                model = create_model(model=context.model_name, api_key=api_key,
+                                     options=context.options, share_connections=True)
+                bridge = ModelBridge(model, budget.max_output_tokens, store.authorize_context)
+                endpoint = await stack.enter_async_context(bridge.serve())
+                model_provider_id = "nexus_provider"
+                extra_args.extend(profile_provider_args(endpoint, "openai_responses"))
+                extra_args.extend(["-c", 'shell_environment_policy.exclude=["NEXUS_CODEX_API_KEY","NEXUS_MCP_BEARER_TOKEN"]'])
+                extra_env["NEXUS_CODEX_API_KEY"] = bridge.key
+                secrets_to_redact.append(bridge.key)
+
+            adapter_kwargs: dict[str, Any] = {
+                "store": store,
+                "steer_enabled": steer_enabled,
+                "session_binding": _DbCodexSessionBinding(
+                    factory, store, ws_root=ws_root, tenant_id=context.tenant_id, session_id=context.session_id
+                ),
+                "approval_bridge": _StoreCodexApprovalBridge(store, tool_access=effective_tool_access),
+                "workspace_cwd": str(workspace_holder.workspace_dir),
+                "codex_bin": settings.codex_bin,
+                "codex_home": str(effective_codex_home),
+                "model": context.model_name,
+                "model_provider": model_provider_id,
+                "reasoning_effort": str(effort) if isinstance(effort, str) else None,
+                "max_context_tokens": int(context.budgets.get("max_context_tokens", 200000)),
+                "startup_timeout_seconds": settings.startup_timeout_seconds,
+                "extra_args": extra_args,
+                "extra_env": extra_env,
+                "redact_secrets": tuple(secrets_to_redact),
+            }
+            if codex_client_factory is not None:
+                adapter_kwargs["client_factory"] = codex_client_factory
+
+            adapter = CodexRuntimeAdapter(**adapter_kwargs)
+            with _login_file(None if use_profile_cred else settings.codex_home, effective_codex_home):
+                result = await adapter.run(
+                    RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget,
+                               snapshot=context.snapshot),
+                    RunContext(token=token, progress=context.progress),
+                )
+            if bridge and bridge.failure and result.status in ("failed", "completed"):
+                return RuntimeOutcome("failed", bridge.failure)
+            return result
     finally:
         if mcp_token_issued:
             def _revoke() -> None:

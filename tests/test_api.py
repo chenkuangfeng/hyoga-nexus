@@ -24,5 +24,6 @@ def test_unimplemented_capabilities_are_not_advertised_as_ready():
     assert capabilities['codex']['capability_matrix']['network_control'] == 'unverified'
     import sys
     codex = capabilities['codex']
+    assert codex["model_protocols"] == capabilities["native"]["model_protocols"]
     verified = sys.platform == 'linux' and codex['cli_version'] in {'codex-cli 0.167.2', 'codex-cli 0.178.0'}
     assert (codex['capability_matrix']['steer'] == 'supported') == verified

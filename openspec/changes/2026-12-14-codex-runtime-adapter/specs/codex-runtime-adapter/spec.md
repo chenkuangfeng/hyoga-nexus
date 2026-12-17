@@ -24,9 +24,9 @@
 - **WHEN** 用户为 `runtime_type = "codex"` 的智能体绑定 `delegate_task`、`todo` 或 `schedule_manage`
 - **THEN** 平台拒绝保存并返回 422 配置错误，说明该工具不支持 Codex 运行时
 
-#### Scenario: 自定义平台模型协议不兼容
+#### Scenario: 平台模型协议转换
 - **WHEN** Codex 选用平台模型凭据，自定义模型地址明确配置 Chat Completions 或 Anthropic Messages
-- **THEN** Worker 必须在启动 app-server 和租用凭据前返回 codex_model_protocol_unsupported，提供 Responses 与 Native 选择，不影响 Native 或文件登录
+- **THEN** Worker MUST 使用按 Run 隔离的 Responses 转换服务复用 Native 模型，真实密钥不得交给 CLI，工具由原审批链执行，保留 Responses 直连和文件登录
 
 #### Scenario: 协议意外关闭
 - **WHEN** 子进程在握手、线程准备、提交或执行 Turn 时断开

@@ -381,6 +381,7 @@ def runtime_capabilities():
             "enabled": codex_cfg.enabled,
             "configuration_required": True,
             "cli_available": probe.available,
+            "model_protocols": ["openai_chat_completions", "openai_responses", "anthropic_messages"],
             "cli_version": probe.version_text,
             "cli_version_supported": probe.version_supported,
             "reason": probe.reason,
