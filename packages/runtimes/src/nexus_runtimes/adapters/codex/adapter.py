@@ -376,6 +376,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                 await compaction.interrupt(progress.tokens)
             progress.active_seconds = clock.elapsed
             if trajectory_id is not None and hasattr(self._store, "finish_trajectory_record"):
+                latest_usage = tracker.usage
                 traj_status = "completed" if "outcome" in locals() and outcome.status == "completed" else "failed"
                 traj_err = None if traj_status == "completed" else (locals().get("outcome").error_code if "outcome" in locals() else "runtime_error")
                 with contextlib.suppress(Exception):
@@ -389,6 +390,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                             "content": final_assistant_text[:4000],
                             "total_tokens": latest_usage.get("total_tokens"),
                             "context_input_tokens": tracker.last_input_tokens,
+                            "usage_checkpoint": tracker.checkpoint(),
                             "buffer": client.buffer_metrics(),
                         },
                         usage=latest_usage,
@@ -430,6 +432,17 @@ class CodexRuntimeAdapter(AgentRuntime):
                 interim_text = completed_agent_messages.pop(0)
                 if interim_text.strip():
                     await self._store.message(ModelMessage("assistant", interim_text))
+
+        async def checkpoint_usage(events: list[tuple[str, dict]]) -> None:
+            """平台持久化端口将累计位置、用量事件和进度写入同一事务。"""
+            progress.state["codex_usage"] = tracker.checkpoint()
+            progress.active_seconds = clock.elapsed
+            if hasattr(self._store, "commit"):
+                await self._store.commit(events=events, progress=progress)
+            else:
+                for kind, payload in events:
+                    await self._store.emit(kind, payload)
+                await self._store.save_progress(progress)
 
         async def handle_notification(note: dict[str, Any]) -> RuntimeOutcome | None:
             nonlocal turn_id, latest_usage, started
@@ -474,18 +487,21 @@ class CodexRuntimeAdapter(AgentRuntime):
 
             if method == "thread/tokenUsage/updated":
                 usage = tracker.update(params)
+                events = []
                 if tracker.incomplete and not progress.state.get("codex_usage_incomplete"):
                     progress.state["codex_usage_incomplete"] = True
-                    await self._store.emit("runtime.usage_incomplete", {"turn": turn_number})
+                    events.append(("runtime.usage_incomplete", {"turn": turn_number}))
                 if usage is not None:
                     latest_usage = usage
                     if tracker.calls > 1:
                         progress.model_attempts += 1
                     progress.tokens = base_tokens + usage["total_tokens"]
-                    await self._store.emit(
-                        "usage.updated",
-                        {"turn": turn_number, **usage, "run_total_tokens": progress.tokens},
-                    )
+                    events.append(("usage.updated", {
+                        "turn": turn_number, **usage, "run_total_tokens": progress.tokens,
+                    }))
+                if events:
+                    await checkpoint_usage(events)
+                if usage is not None:
                     if progress.model_attempts > attempt_limit:
                         details = {"reason": "max_model_attempts", "used": progress.model_attempts,
                                    "limit": attempt_limit}
@@ -571,12 +587,12 @@ class CodexRuntimeAdapter(AgentRuntime):
                 if item_type in TOOL_ITEM_TYPES:
                     pending_file_changes.pop(item_id, None)
                     projected = project_tool_completion(item)
-                    started = active_invocations.pop(item_id, None)
-                    if started is None:
+                    invocation = active_invocations.pop(item_id, None)
+                    if invocation is None:
                         inv_id = await self._store.start(projected.call, None)
                         call = projected.call
                     else:
-                        inv_id, call = started
+                        inv_id, call = invocation
                     await self._store.finish_tool(
                         inv_id, projected.status, projected.summary_text, projected.error_code
                     )
@@ -599,6 +615,13 @@ class CodexRuntimeAdapter(AgentRuntime):
             if method == "turn/completed":
                 turn_obj = params.get("turn") if isinstance(params.get("turn"), dict) else {}
                 turn_status = str(turn_obj.get("status") or "completed").lower()
+                if turn_status == "completed" and not tracker.calls:
+                    tracker.incomplete = True
+                    if not progress.state.get("codex_usage_incomplete"):
+                        progress.state["codex_usage_incomplete"] = True
+                        await checkpoint_usage([("runtime.usage_incomplete", {"turn": turn_number})])
+                    if budget.max_tokens > 0:
+                        return RuntimeOutcome("failed", "runtime_error")
                 await persist_interim_messages()
                 final_text = (
                     completed_agent_messages[-1]

@@ -1451,3 +1451,59 @@ def test_concurrent_login_homes_isolate_sessions_and_tenants(tmp_path):
     with ThreadPoolExecutor(max_workers=len(identities)) as pool:
         assert list(pool.map(simulate, identities)) == list(map(str, identities))
     assert original.read_text() == "fixture"
+
+
+def test_usage_rollbacks_and_invalid_fields_do_not_reduce_checkpoint():
+    """迟到的基线不覆盖新位置，重置和损坏的计数不得无声归零。"""
+    from nexus_runtimes.adapters.codex.usage import CodexUsageTracker
+
+    def report(number):
+        return {"tokenUsage": {"total": {"totalTokens": number}, "last": {"totalTokens": 10}}}
+
+    tracker = CodexUsageTracker(resumed=True)
+    tracker.seed(report(100))
+    tracker.seed(report(80))
+    assert tracker.update(report(110))["total_tokens"] == 10
+    assert tracker.update(report(5)) is None
+    assert tracker.checkpoint() == {"calls": 1, "incomplete": True, "thread_total": 110, "turn_tokens": 10}
+    for invalid in (None, {}, {"last": {"totalTokens": True}}, {"last": {"inputTokens": -1}},
+                    {"last": {"inputTokens": 3, "outputTokens": 2, "cachedInputTokens": 4}}):
+        tracker = CodexUsageTracker(resumed=False)
+        assert tracker.update({"tokenUsage": invalid}) is None
+        assert tracker.incomplete and tracker.checkpoint()["turn_tokens"] is None
+
+
+@pytest.mark.parametrize("usage", [[], [(10, 10), (5, 5)]])
+def test_missing_usage_is_not_zero_cost_success(database, fake_codex_env, usage):
+    """强制预算下缺报或重置会失败，事件、轨迹和检查点保留已知消耗。"""
+    from nexus_platform.persistence.models import NativeRunStateRecord
+
+    binary, scenario, _, _ = fake_codex_env
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    scenario(mode="metered", usage=usage)
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="charge", idempotency_key="charge")
+    asyncio.run(_claim_and_run_async(database, CodexSettings(enabled=True, codex_bin=str(binary))))
+    with database() as db:
+        assert db.get(RunRecord, run.id).status == "failed"
+        row = db.scalar(select(RunTrajectoryRecord).where(RunTrajectoryRecord.run_id == run.id))
+        checkpoint = row.response_snapshot["usage_checkpoint"]
+        progress = db.get(NativeRunStateRecord, run.id).progress
+        assert progress["state"]["codex_usage"] == checkpoint
+        assert checkpoint["incomplete"] and checkpoint["turn_tokens"] == (10 if usage else None)
+        assert row.usage.get("total_tokens") == checkpoint["turn_tokens"]
+    with database() as db:
+        assert sum(e.event_type == "runtime.usage_incomplete"
+                   for e in list_events(db, principal, tenant.id, run.id, 0)) == 1
+
+
+def test_mixed_usage_does_not_double_charge_legacy_notification():
+    """旧式 last 后收到相同累计通知时，保留下界并只计入后续明确增量。"""
+    from nexus_runtimes.adapters.codex.usage import CodexUsageTracker
+
+    tracker = CodexUsageTracker(resumed=False)
+    last = {"totalTokens": 10}
+    assert tracker.update({"tokenUsage": {"last": last}})["total_tokens"] == 10
+    assert tracker.update({"tokenUsage": {"last": last, "total": last}}) is None
+    assert tracker.incomplete
+    assert tracker.update({"tokenUsage": {"last": last, "total": {"totalTokens": 20}}})["total_tokens"] == 20
