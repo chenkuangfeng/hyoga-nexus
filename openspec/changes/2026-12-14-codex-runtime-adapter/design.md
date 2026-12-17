@@ -169,3 +169,9 @@ Linux 0.167.2 和 0.178.0 均以只读线程、禁止审批、本地 Responses �
 再测 20/20 个脚本案例、45 次准备、426339 个输入字符、2398 条准备 SQL。剔除耗时后装配 JSON 与 C1 基线完全一致，前缀和压缩质量 JSON 逐字节相同。准备耗时 p50 59.83 ms、p95 121.33 ms，单次结果不作为速度提升承诺。
 
 使用 evals/context-performance/rollback.py 在同一临时 SQLite 库中依次运行当前 Native、411f4ef4 的 Native 和当前 Native，两个租户各执行三轮。原始消息保留且摘要正常接续，未混入另一租户标记。上下文账本、压缩检查点与轨迹迁移专项通过。该演练仅更换 Runtime 源码，保留当前平台和 Core，不覆盖生产数据库或真实模型。真实 CLI 的 20 轮记录见 4.10。Web 使用受影响组件类型检查、单元测试和 Chromium 轨迹回归，全量类型检查因资源限制仍待 4.17 复核。
+
+### 4.13 交互协议验证与投递边界
+
+在 Linux 上以本地 Responses 回环分别验证 Codex CLI 0.167.2 和 0.178.0。两版均要求 turn/steer 携带 expectedTurnId，活动 Turn 返回相同 turnId，错误 ID 和结束后的请求被拒绝。追问在 Default 模式默认不可用，仅在探针显式开启实验项 features.default_mode_request_user_input 后收到 item/tool/requestUserInput。两条路径都检查下一次模型请求包含答复。生产追问保持关闭，直到同进程等待、取消和恢复行为通过验证。
+
+补充指令仅在已验证的适配器声明当前 Turn 可接收时排队。沿用 Run 所属主体和幂等键校验。投递前在租约内记录尝试，匹配 ACK 后才写入用户消息与 input.injected。未确认的投递不自动重放，结束时关闭入口并对剩余指令记录失败。事件只携带指令 ID 和固定原因码。

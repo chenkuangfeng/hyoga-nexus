@@ -14,7 +14,7 @@ from time import perf_counter
 import pytest
 
 from nexus_runtimes.adapters.codex.client import (
-    AsyncCodexAppServerClient, build_clean_env, resolve_codex_command,
+    AsyncCodexAppServerClient, CodexAppServerError, build_clean_env, resolve_codex_command,
 )
 from nexus_runtimes.adapters.codex.probe import probe_codex_cli_sync
 from nexus_runtimes.adapters.codex.usage import CodexUsageTracker
@@ -62,7 +62,10 @@ class _Responses(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        interaction = getattr(self.server, "interaction", None)
+        if interaction and b"confirmed-value-732" in body:
+            self.server.received.set()
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -75,6 +78,15 @@ class _Responses(BaseHTTPRequestHandler):
                 # 只针对 pytest 独立目录内的两个探针，不触碰真实工作区。
                 command = "printf probe-start; printf x > ./probe.txt; printf x > ../outputs/probe.txt"
                 item.update(name="exec_command", arguments=json.dumps({"cmd": command}))
+            if interaction == "question":
+                item.update(name="request_user_input", arguments=json.dumps({"questions": [{
+                    "id": "choice", "header": "Mode", "question": "Which mode?",
+                    "options": [{"label": "A", "description": "First"}, {"label": "B", "description": "Second"}],
+                }]}))
+            if interaction == "steer":
+                self.server.started.set()
+                if not self.server.resume.wait(15):
+                    return
             self.send_event("response.created", response={"id": "resp_tool"})
             self.send_event("response.output_item.done", item=item, output_index=0)
             self.send_event("response.completed", response={
@@ -236,3 +248,77 @@ def test_cli_online_turns(cli):
     if not key.strip():
         pytest.fail("缺少专用在线测试密钥")
     asyncio.run(_measure(cli, key=key))
+
+
+async def _interaction(cli, server):
+    """验证反向追问或有 Turn 前置条件的补充指令确实进入下一次模型请求。"""
+    binary, home, work = cli
+    endpoint = f"http://127.0.0.1:{server.server_port}/v1"
+    args = []
+    for option in ('model_provider="fixture"', 'model_providers.fixture.name="fixture"',
+                   'model_providers.fixture.wire_api="responses"', f'model_providers.fixture.base_url="{endpoint}"',
+                   'sandbox_mode="read-only"', 'approval_policy="never"'):
+        args.extend(["-c", option])
+    if server.interaction == "question":
+        args.extend(["-c", "features.default_mode_request_user_input=true"])
+    client = AsyncCodexAppServerClient(codex_bin=binary, codex_home=str(home), cwd=str(work), extra_args=args)
+    try:
+        async with asyncio.timeout(45):
+            await client.start()
+            await client.initialize()
+            thread = await client.request("thread/start", {
+                "cwd": str(work), "model": "gpt-5.4", "sandbox": "read-only", "approvalPolicy": "never",
+            })
+            tid = thread["thread"]["id"]
+            turn = await client.request("turn/start", {"threadId": tid, "input": [{"type": "text", "text": "test"}]})
+            active = turn["turn"]["id"]
+            if server.interaction == "steer":
+                assert await asyncio.to_thread(server.started.wait, 12)
+                correction = {"threadId": tid, "expectedTurnId": active,
+                              "input": [{"type": "text", "text": "confirmed-value-732"}]}
+                with pytest.raises(CodexAppServerError):
+                    await client.request("turn/steer", {**correction, "expectedTurnId": "expired"})
+                ack = await client.request("turn/steer", correction)
+                assert ack["turnId"] == active
+                server.resume.set()
+            replies = 0
+            while True:
+                event = await client.next_event()
+                if event is None:
+                    continue
+                assert event.kind != "eof"
+                msg = event.payload
+                params = msg.get("params", {})
+                if event.kind == "server_request":
+                    assert server.interaction == "question" and msg["method"] == "item/tool/requestUserInput"
+                    assert params["threadId"] == tid and params["turnId"] == active
+                    assert params["questions"][0]["id"] == "choice"
+                    await client.respond(msg["id"], {"answers": {"choice": {"answers": ["confirmed-value-732"]}}})
+                    replies += 1
+                elif msg.get("method") == "turn/completed" and params["turn"]["id"] == active:
+                    assert params["turn"]["status"] == "completed"
+                    break
+            assert replies == int(server.interaction == "question")
+            assert server.received.is_set()
+            if server.interaction == "steer":
+                with pytest.raises(CodexAppServerError):
+                    await client.request("turn/steer", correction)
+    finally:
+        server.resume.set()
+        await client.close()
+
+
+@pytest.mark.parametrize("interaction", ["steer", "question"])
+def test_cli_interaction(cli, interaction):
+    """分开验证两种交互能力，禁止仅根据 Schema 声明启用运行时功能。"""
+    with ThreadingHTTPServer(("127.0.0.1", 0), _Responses) as server:
+        server.first_request = True
+        server.interaction = interaction
+        server.started, server.resume, server.received = (threading.Event() for _ in range(3))
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            asyncio.run(_interaction(cli, server))
+        finally:
+            server.shutdown()
+            worker.join()
