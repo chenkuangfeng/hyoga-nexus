@@ -66,11 +66,15 @@ class _Responses(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        # 首次返回未注册的合成工具，CLI 回传失败后继续请求，整个过程不执行宿主命令。
+        # 常规测试只调用未注册的合成工具。只读探针单独启用 CLI 的工作区命令。
         if self.server.first_request:
             self.server.first_request = False
             item = {"type": "function_call", "name": "fixture_only", "call_id": "call_fixture",
                     "id": "fc_fixture", "arguments": "{}"}
+            if getattr(self.server, "write_probe", False):
+                # 只针对 pytest 独立目录内的两个探针，不触碰真实工作区。
+                command = "printf probe-start; printf x > ./probe.txt; printf x > ../outputs/probe.txt"
+                item.update(name="exec_command", arguments=json.dumps({"cmd": command}))
             self.send_event("response.created", response={"id": "resp_tool"})
             self.send_event("response.output_item.done", item=item, output_index=0)
             self.send_event("response.completed", response={
@@ -97,7 +101,7 @@ class _Responses(BaseHTTPRequestHandler):
         self.wfile.write(f"event: {kind}\ndata: {payload}\n\n".encode())
 
 
-async def _measure(cli, *, endpoint=None, key=None, rounds=2):
+async def _measure(cli, *, endpoint=None, key=None, rounds=2, write_probe=False):
     """跨进程连续执行，输出阶段耗时和计量数字，不保存原始事件。"""
     binary, home, work = cli
     start = perf_counter()
@@ -131,6 +135,8 @@ async def _measure(cli, *, endpoint=None, key=None, rounds=2):
                 await client.initialize()
                 mark("initialized")
                 params = {"cwd": str(work), "sandbox": "read-only", "approvalPolicy": "never"}
+                if write_probe:
+                    params["model"] = "gpt-5.4"
                 if thread:
                     params["threadId"] = thread
                 result = await client.request(method, params)
@@ -146,6 +152,7 @@ async def _measure(cli, *, endpoint=None, key=None, rounds=2):
                 })
                 tracker = CodexUsageTracker(resumed=method == "thread/resume")
                 usage = []
+                commands = []
                 text_size = 0
                 max_depth = 0
                 while True:
@@ -159,6 +166,8 @@ async def _measure(cli, *, endpoint=None, key=None, rounds=2):
                     data = event.payload.get("params", {})
                     if data.get("threadId") != thread:
                         continue
+                    if name == "item/completed" and data.get("item", {}).get("type") == "commandExecution":
+                        commands.append(data["item"])
                     if name == "item/agentMessage/delta":
                         text_size += len(data["delta"])
                         if "first_text" not in timings:
@@ -182,6 +191,14 @@ async def _measure(cli, *, endpoint=None, key=None, rounds=2):
                                 if row.startswith("VmHWM:")), None)
                 print("elapsed_ms", timings, "last_total", usage, "queue_sample", max_depth, "child_peak_kib", rss)
                 assert "first_text" in timings and usage
+                if write_probe:
+                    assert len(commands) == 1
+                    result = commands[0]
+                    assert result["status"] == "failed", result
+                    assert not (work / "probe.txt").exists()
+                    assert not (work.parent / "outputs" / "probe.txt").exists()
+                    output = result.get("aggregatedOutput", "")
+                    assert "probe-start" in output and output.count("probe.txt") >= 2, result
                 if endpoint:
                     assert text_size == 65536
                     expected = 160 + 105 * index
@@ -194,14 +211,19 @@ async def _measure(cli, *, endpoint=None, key=None, rounds=2):
             await client.close()
 
 
-def test_cli_local_turns(cli):
+@pytest.mark.parametrize("write_probe", [False, True], ids=["resume", "read_only"])
+def test_cli_local_turns(cli, write_probe):
     """使用真正的 app-server 和本地 Responses 流，跨进程恢复同一线程。"""
     with ThreadingHTTPServer(("127.0.0.1", 0), _Responses) as server:
         server.first_request = True
+        server.write_probe = write_probe
+        if write_probe:
+            (cli[2].parent / "outputs").mkdir()
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         try:
-            asyncio.run(_measure(cli, endpoint=f"http://127.0.0.1:{server.server_port}/v1", rounds=20))
+            asyncio.run(_measure(cli, endpoint=f"http://127.0.0.1:{server.server_port}/v1",
+                                 rounds=1 if write_probe else 20, write_probe=write_probe))
         finally:
             server.shutdown()
             worker.join()

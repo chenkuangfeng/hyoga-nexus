@@ -1393,3 +1393,61 @@ def test_codex_compaction_lifecycle(database, fake_codex_env, completed):
         assert sorted(r.purpose for r in records) == ["assistant", "context_compaction"]
         operation = next(r for r in records if r.purpose == "context_compaction")
         assert operation.status == pair[1].payload["status"] and not operation.usage
+
+
+@pytest.mark.parametrize("mode", ["approval_command", "approval_patch"])
+def test_automation_forces_read_only_across_thread_and_approval(database, fake_codex_env, mode):
+    """普通智能体执行只读自动化时，线程和反向审批都必须采用只读限制。"""
+    binary, scenario, state, _ = fake_codex_env
+    settings = CodexSettings(enabled=True, codex_bin=str(binary), network_access=True)
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    scenario(mode=mode, command="pytest tests/")
+    with database() as db:
+        create_run(db, principal, tenant.id, session.id, message="inspect", idempotency_key=mode,
+                   automation_context={"permission_level": "read_only"})
+    asyncio.run(_claim_and_run_async(database, settings))
+    data = state()
+    assert 'sandbox_mode="read-only"' in data["last_argv"]
+    assert 'approval_policy="never"' in data["last_argv"]
+    assert data["approval_decisions"] == ["decline"]
+
+
+def test_concurrent_login_homes_isolate_sessions_and_tenants(tmp_path):
+    """并发会话共用登录来源时同名文件独立，清理不会覆盖原凭据或其他会话。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from nexus_core.runtime import RuntimeFault
+    from nexus_platform.sessions.codex_bindings import session_codex_home
+    from nexus_worker.codex import _login_file
+
+    source = tmp_path / "login"
+    source.mkdir()
+    original = source / "auth.json"
+    original.write_text("fixture")
+    tenant, session = new_id(), new_id()
+    identities = [(tenant, session), (tenant, new_id()), (new_id(), session)]
+    barrier = Barrier(len(identities), timeout=10)
+
+    def simulate(identity):
+        home = session_codex_home(tmp_path, *identity)
+        home.mkdir(parents=True)
+        auth = home / "auth.json"
+        marker = str(identity)
+        with _login_file(source, home):
+            assert auth.read_text() == "fixture"
+            if os.name == "posix":
+                assert stat.S_IMODE(auth.stat().st_mode) == 0o600
+            with pytest.raises(RuntimeFault, match="model_credential_unavailable"):
+                with _login_file(source, home):
+                    pytest.fail("duplicate login acquisition")
+            auth.write_text(marker)
+            (home / "session.json").write_text(marker)
+            barrier.wait()
+            assert auth.read_text() == marker and original.read_text() == "fixture"
+        assert not auth.exists()
+        return (home / "session.json").read_text()
+
+    with ThreadPoolExecutor(max_workers=len(identities)) as pool:
+        assert list(pool.map(simulate, identities)) == list(map(str, identities))
+    assert original.read_text() == "fixture"
