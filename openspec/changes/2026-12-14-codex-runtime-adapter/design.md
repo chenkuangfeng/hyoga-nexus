@@ -175,3 +175,13 @@ Linux 0.167.2 和 0.178.0 均以只读线程、禁止审批、本地 Responses �
 在 Linux 上以本地 Responses 回环分别验证 Codex CLI 0.167.2 和 0.178.0。两版均要求 turn/steer 携带 expectedTurnId，活动 Turn 返回相同 turnId，错误 ID 和结束后的请求被拒绝。追问在 Default 模式默认不可用，仅在探针显式开启实验项 features.default_mode_request_user_input 后收到 item/tool/requestUserInput。两条路径都检查下一次模型请求包含答复。生产追问保持关闭，直到同进程等待、取消和恢复行为通过验证。
 
 补充指令仅在已验证的适配器声明当前 Turn 可接收时排队。沿用 Run 所属主体和幂等键校验。投递前在租约内记录尝试，匹配 ACK 后才写入用户消息与 input.injected。未确认的投递不自动重放，结束时关闭入口并对剩余指令记录失败。事件只携带指令 ID 和固定原因码。
+
+### 4.5a 启动前检查与协议断开
+
+Linux 真实 CLI 0.167.2 和 0.178.0 在读取自定义供应商 wire_api="chat" 时退出 1，尚未回复 initialize。平台模型编辑器默认 Chat Completions。对 model_profile 和实际选择模型凭据的 auto，自定义地址仅使用 Responses，显式不兼容的配置在读取密钥和签发 MCP 令牌前失败，提示另建 Responses 模型或使用 Native。保持未指定协议的旧配置和 CLI 内置供应商路径，避免将只支持其他协议的自定义端点静默改写。文件登录路径不使用模型配置的协议。
+
+参考 Hermes 在管道关闭后等待 stderr 读取结束的做法，按异步 Worker 约束限时收集自然退出码和固定诊断分类。分开记录初始化、线程准备、Turn 提交和回合执行。只有固定枚举与退出码可出现在日志、Run 和事件中，禁止输出命令、原始 stderr、配置值与用户内容，清理主动终止的退出码不可作为中断原因。保留 interrupted 终态且不重放副作用。
+
+本机自检运行于 Worker 身份，复用版本探测、命令解析与参数生成，在临时目录、假密钥和回环地址下握手。可按 Run ID 只读查询其模型当前协议和是否已发出 model.started，区分历史记录与当前配置。不使用真实模型、登录文件、工具或 MCP 令牌，不创建 Run。
+
+自定义端点在 CLI 启动配置和线程请求中同时指定 nexus_provider，API Key 只注入该供应商的环境变量。Linux 上的 0.167.2 仅在线程请求指定时曾在本地合成环境返回认证错误。启动时指定后，0.167.2 和 0.178.0 均完成 Worker 到本地 /v1/responses 的鉴权与整轮执行。Windows npm 的嵌套和提升目录使用路径解析夹具验证，Windows 实机执行仍待确认。

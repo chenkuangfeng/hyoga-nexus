@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from nexus_core.runtime import (
 
 from .approvals import CodexApprovalBridgePort, handle_codex_server_request, is_token_cancelled
 from .client import (
+    TRANSPORT_CLOSED_CODE,
     AppServerWireEvent,
     AsyncCodexAppServerClient,
     CodexAppServerError,
@@ -234,6 +236,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         turn_id: str | None = None
         latest_usage: dict[str, int] = {}
         final_assistant_text = ""
+        phase = "initialize"
 
         async def record_attempt() -> None:
             if progress.model_attempts >= attempt_limit:
@@ -262,6 +265,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                 token=token,
             )
 
+            phase = "thread"
             async with asyncio.timeout(max(0.0, clock.remaining)):
                 thread_id, resumed = await prepare_thread(
                     client, self._session_binding, binding, cwd=self._workspace_cwd,
@@ -312,6 +316,7 @@ class CodexRuntimeAdapter(AgentRuntime):
 
             # 仅提交 Turn 和确认的后续模型调用占模型预算，RPC 过载退避不占。
             await record_attempt()
+            phase = "turn_start"
             turn_resp = await client.request(
                 "turn/start",
                 turn_params,
@@ -322,6 +327,7 @@ class CodexRuntimeAdapter(AgentRuntime):
             raw_turn_id = turn_obj.get("id") or turn_resp.get("turnId")
             turn_id = str(raw_turn_id) if raw_turn_id else None
 
+            phase = "turn"
             outcome, final_assistant_text, latest_usage = await self._drive_turn_events(
                 client,
                 thread_id=thread_id,
@@ -348,14 +354,20 @@ class CodexRuntimeAdapter(AgentRuntime):
             outcome = RuntimeOutcome(status, exc.code, error_details=exc.details)
             return outcome
         except CodexTransportClosedError:
-            cancelled = is_token_cancelled(token)
-            outcome = RuntimeOutcome(
-                "cancelled" if cancelled else "interrupted",
-                "cancelled" if cancelled else "interrupted",
-                error_details={} if cancelled else {"reason": (
-                    "codex_buffer_overflow" if client.buffer_overflowed else "codex_stream_closed"
-                )},
-            )
+            if is_token_cancelled(token):
+                outcome = RuntimeOutcome("cancelled", "cancelled")
+            elif client.buffer_overflowed:
+                outcome = RuntimeOutcome("interrupted", "interrupted", error_details={"reason": "codex_buffer_overflow"})
+            else:
+                details = await client.transport_diagnostics()
+                reason = "codex_process_exited" if "exit_code" in details else "codex_stream_closed"
+                outcome = RuntimeOutcome("interrupted", "interrupted", error_details={
+                    "reason": reason, "phase": phase, **details,
+                })
+                logging.getLogger(__name__).warning(
+                    "Codex transport closed run_id=%s phase=%s exit_code=%s diagnostic=%s",
+                    request.run_id, phase, details.get("exit_code"), details.get("diagnostic"),
+                )
             return outcome
         except CodexAppServerError as exc:
             code = classify_codex_error(exc.message, client.stderr_tail(), exc.code)
@@ -716,13 +728,8 @@ class CodexRuntimeAdapter(AgentRuntime):
                 return RuntimeOutcome("interrupted", "interrupted",
                                       error_details={"reason": "codex_buffer_overflow"}), "", latest_usage
             if event.kind == "eof":
-                if is_token_cancelled(token):
-                    return RuntimeOutcome("cancelled", "cancelled"), "", latest_usage
-                return (
-                    RuntimeOutcome("interrupted", "interrupted", error_details={"reason": "codex_process_exited"}),
-                    "",
-                    latest_usage,
-                )
+                # 与正在等待 RPC 时的断流共用诊断，EOF 本身不能证明进程已退出。
+                raise CodexTransportClosedError(code=TRANSPORT_CLOSED_CODE, message="stdout closed")
 
             if event.kind == "server_request":
                 # 先前的 item/started 已按 FIFO 处理。抢读后续事件会丢掉并发审批和 EOF。

@@ -105,7 +105,9 @@ def _resolve_windows_npm_shim(shim_path: Path) -> list[str] | None:
             ]
         )
         for pkg_name, triple in targets:
-            for vendor_root in (node_modules_dir / Path(pkg_name) / "vendor", pkg_root / "vendor"):
+            # npm 可将平台包安装在 codex 自己的 node_modules 下，或提升到同级。
+            for vendor_root in (pkg_root / "node_modules" / pkg_name / "vendor",
+                                node_modules_dir / pkg_name / "vendor", pkg_root / "vendor"):
                 native_exe = vendor_root / triple / "bin" / "codex.exe"
                 if native_exe.is_file():
                     return [str(native_exe)]
@@ -216,6 +218,7 @@ class AsyncCodexAppServerClient:
         self._initialized = False
         self._closed = False
         self._eof_seen = False
+        self._line_limit_hit = False
 
     @property
     def returncode(self) -> int | None:
@@ -437,6 +440,34 @@ class AsyncCodexAppServerClient:
             for line in self._stderr_tail[-lines:]
         ]
 
+    async def transport_diagnostics(self) -> dict[str, str | int]:
+        """在主动清理前短暂等待自然退出，只返回退出码和固定分类。
+
+        stdout EOF、stderr 和进程退出回调可能乱序。管道断开时进程也可能仍在运行，
+        因此总共最多等待 250 ms，不把 close() 发出的终止信号误记为故障。
+        """
+        details: dict[str, str | int] = {}
+        if self._proc is not None and not self._closed:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(0.25):
+                    await self._proc.wait()
+                    if self._stderr_task is not None:
+                        await asyncio.shield(self._stderr_task)
+            if self._proc.returncode is not None:
+                details["exit_code"] = self._proc.returncode
+        tail = "\n".join(self.stderr_tail()).lower()
+        if self._line_limit_hit:
+            details["diagnostic"] = "line_limit"
+        elif ("permission denied" in tail or "access is denied" in tail
+              or (os.name == "nt" and "os error 5)" in tail)):
+            details["diagnostic"] = "permission"
+        elif any(s in tail for s in ("no space left on device", "not enough space on the disk")):
+            details["diagnostic"] = "disk_full"
+        elif any(s in tail for s in ("wire_api =", "error loading config", "failed to load config",
+                                     "toml parse error", "invalid configuration")):
+            details["diagnostic"] = "configuration"
+        return details
+
     async def close(self, *, grace_seconds: float = 2.0) -> None:
         """Close stdin and terminate the entire ``codex`` subprocess group."""
         if self._closed:
@@ -493,7 +524,7 @@ class AsyncCodexAppServerClient:
             await asyncio.wait_for(proc.wait(), timeout=1.0)
 
     async def _send(self, payload: dict[str, Any]) -> None:
-        if self._closed or self._proc is None or self._proc.stdin is None or self._proc.stdin.is_closing():
+        if self._closed or self._eof_seen or self._proc is None or self._proc.stdin is None or self._proc.stdin.is_closing():
             raise CodexTransportClosedError(code=TRANSPORT_CLOSED_CODE, message="codex app-server stdin is closed")
         line = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
         async with self._write_lock:
@@ -510,7 +541,12 @@ class AsyncCodexAppServerClient:
         reader = self._proc.stdout
         try:
             while True:
-                raw = await reader.readline()
+                try:
+                    raw = await reader.readline()
+                except ValueError:
+                    # StreamReader.readline 将 LimitOverrunError 包装为 ValueError。
+                    self._line_limit_hit = True
+                    break
                 if not raw:
                     break
                 text = raw.decode("utf-8", errors="replace").strip()
@@ -548,7 +584,11 @@ class AsyncCodexAppServerClient:
         reader = self._proc.stderr
         try:
             while True:
-                raw = await reader.readline()
+                try:
+                    raw = await reader.readline()
+                except ValueError:
+                    # 超长诊断行已被丢弃，继续排空以免子进程阻塞。
+                    continue
                 if not raw:
                     break
                 line = raw.decode("utf-8", errors="replace").rstrip()

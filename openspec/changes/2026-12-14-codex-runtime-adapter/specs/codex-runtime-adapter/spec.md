@@ -24,6 +24,14 @@
 - **WHEN** 用户为 `runtime_type = "codex"` 的智能体绑定 `delegate_task`、`todo` 或 `schedule_manage`
 - **THEN** 平台拒绝保存并返回 422 配置错误，说明该工具不支持 Codex 运行时
 
+#### Scenario: 自定义平台模型协议不兼容
+- **WHEN** Codex 选用平台模型凭据，自定义模型地址明确配置 Chat Completions 或 Anthropic Messages
+- **THEN** Worker 必须在启动 app-server 和租用凭据前返回 codex_model_protocol_unsupported，提供 Responses 与 Native 选择，不影响 Native 或文件登录
+
+#### Scenario: 协议意外关闭
+- **WHEN** 子进程在握手、线程准备、提交或执行 Turn 时断开
+- **THEN** 系统必须保留中断阶段与可获得的原始退出码，不重发，不公开 stderr、密钥或地址；本机诊断可独立验证握手和查询当前模型协议
+
 ### Requirement: Session Thread Mapping, Resume and Fork
 平台 MUST 在 `runtime_session_bindings` 中维护 `session_id` 与 Codex `thread_id` 的映射，并在工作区之外的受控目录隔离每个会话的 `CODEX_HOME`。新会话首次运行使用 `thread/start`；续聊使用 `thread/resume`（确认线程失效或无法安全同步时按授权检查结果拒绝或回退为携带已授权历史上下文种子的 `thread/start`）；完整会话分支在首次运行时通过 `thread/fork` 派生独立线程，消息截断分支从平台截断后的已授权历史启动新线程。
 

@@ -19,6 +19,17 @@ def safe_failure_details(value: object) -> dict[str, str | int | float]:
     reason = value.get('reason')
     if isinstance(reason, str) and reason in FAILURE_REASONS:
         result['reason'] = reason
+    if result.get('reason') in ('codex_stream_closed', 'codex_process_exited'):
+        phase = value.get('phase')
+        if isinstance(phase, str) and phase in ('initialize', 'thread', 'turn_start', 'turn'):
+            result['phase'] = phase
+        exit_code = value.get('exit_code')
+        # POSIX 信号为负值，Windows 退出状态可能是无符号 DWORD。
+        if type(exit_code) is int and -(2 ** 31) <= exit_code < 2 ** 32:
+            result['exit_code'] = exit_code
+        cause = value.get('diagnostic')
+        if isinstance(cause, str) and cause in ('configuration', 'permission', 'disk_full', 'line_limit'):
+            result['diagnostic'] = cause
     for key in ('used', 'limit'):
         number = value.get(key)
         if type(number) not in (int, float):
@@ -70,6 +81,7 @@ ERROR_DESCRIPTIONS = {
     'runtime_not_configured': '没有可用的运行执行器；请检查 Worker 是否启动及 Runtime 配置。',
     'runtime_unavailable': '所选运行时当前未启用或本机执行环境不满足版本要求；请检查部署配置与运行时状态。',
     'runtime_capability_unavailable': '智能体绑定的资源或工具超出当前运行时支持或已验证的能力范围。',
+    'codex_model_protocol_unsupported': 'Codex 自定义模型需要 OpenAI Responses 协议。请绑定支持 /responses 的模型，或改用 Native 运行当前模型。',
     'codex_mcp_url_not_configured': '智能体绑定了平台工具，但部署未配置 [codex].mcp_base_url，无法挂载平台 MCP 工具面。',
     'codex_authentication_failed': 'Codex 运行时认证失败；请检查模型凭据或宿主机 Codex 登录状态。',
     'codex_overload': 'Codex 服务持续繁忙（过载重试已耗尽）；请稍后重试。',
@@ -106,7 +118,12 @@ def failure_message(code: str | None, details: object = None) -> str | None:
         'codex_turn_aborted': 'Codex 回合被服务端中止，执行已中断；请检查上游响应或重新发起任务。',
     }
     if reason in interruptions:
-        return interruptions[reason]
+        message = interruptions[reason]
+        if 'phase' in data:
+            message += f" 阶段 {data['phase']}。"
+        if 'exit_code' in data:
+            message += f" 子进程退出码 {data['exit_code']}。"
+        return message
     if reason == 'model_timeout' and limit is not None:
         return f'单次模型调用超过 {limit:g} 秒；请检查模型服务响应速度或调整模型调用超时。'
     return ERROR_DESCRIPTIONS.get(code, '运行失败，具体错误分类请查看错误码和运行详情；可按 Run ID 检查 Worker 日志。')

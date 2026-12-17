@@ -12,7 +12,7 @@ from typing import Any
 from nexus_core.runtime import RuntimeCapabilityMatrix
 from nexus_runtimes.capabilities import codex_capability_matrix
 
-from .client import AsyncCodexAppServerClient, CodexAppServerError, resolve_codex_command
+from .client import AsyncCodexAppServerClient, CodexAppServerError, build_clean_env, resolve_codex_command
 
 MIN_CODEX_VERSION: tuple[int, int, int] = (0, 125, 0)
 _VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
@@ -61,7 +61,7 @@ def probe_codex_cli_sync(codex_bin: str = "codex", *, timeout: float = 5.0) -> C
     try:
         completed = subprocess.run(
             [*argv_prefix, "--version"],
-            capture_output=True, text=True, timeout=timeout, check=False,
+            capture_output=True, text=True, errors="replace", timeout=timeout, check=False, env=build_clean_env(),
         )
     except FileNotFoundError:
         return CodexProbeResult(

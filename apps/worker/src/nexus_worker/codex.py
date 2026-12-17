@@ -235,6 +235,37 @@ def _toml_quote(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def sandbox_args(read_only: bool, network_access: bool, outputs_dir: Path) -> list[str]:
+    """生成启动时的沙箱覆盖项，自检与实际 Worker 使用相同的路径转义。"""
+    if read_only:
+        return ["-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"']
+    return [
+        "-c", 'sandbox_mode="workspace-write"',
+        "-c", 'approval_policy="on-request"',
+        "-c", f"sandbox_workspace_write.network_access={'true' if network_access else 'false'}",
+        "-c", f"sandbox_workspace_write.writable_roots=[{_toml_quote(str(outputs_dir))}]",
+    ]
+
+
+def profile_provider_args(base_url: str, protocol: object) -> list[str]:
+    """生成自定义模型的启动参数，不把 Chat Completions 地址静默当成 Responses。
+
+    没有自定义地址时沿用 CLI 内置供应商。旧记录未声明协议时保留既有 Responses 默认值。
+    """
+    if not base_url:
+        return []
+    if protocol not in (None, "", "openai_responses"):
+        raise RuntimeFault("codex_model_protocol_unsupported")
+    return [
+        # 部分版本在 thread/start 前已初始化默认供应商，必须在启动时就指定。
+        "-c", 'model_provider="nexus_provider"',
+        "-c", 'model_providers.nexus_provider.name="Hyoga Nexus Provider"',
+        "-c", f"model_providers.nexus_provider.base_url={_toml_quote(base_url)}",
+        "-c", 'model_providers.nexus_provider.env_key="NEXUS_CODEX_API_KEY"',
+        "-c", 'model_providers.nexus_provider.wire_api="responses"',
+    ]
+
+
 def _bound_kb_ids(factory, run_id: UUID) -> list[str]:
     with factory() as db:
         run = db.get(RunRecord, run_id)
@@ -303,10 +334,12 @@ async def execute_codex_context(
     if not settings.enabled:
         raise RuntimeFault("runtime_unavailable")
 
+    steer_enabled = False
     if codex_client_factory is None:
         probe = await run_db(probe_codex_cli_sync, settings.codex_bin)
         if not probe.available or not probe.version_supported:
             raise RuntimeFault("runtime_unavailable")
+        steer_enabled = probe.capabilities().supports("steer")
 
     try:
         policy = NativePolicy(**context.budgets.get("behavior", {}))
@@ -321,33 +354,34 @@ async def execute_codex_context(
         else policy.tool_access
     )
 
-    ws_root = workspace_root().resolve()
-    workspace_holder = await run_db(_prepare_session_workspace, context)
-    effective_codex_home = session_codex_home(ws_root, context.tenant_id, context.session_id)
-    effective_codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
-
-    # 沙箱内的原生操作可能不产生审批请求，必须在启动子进程前收紧权限。
-    if effective_tool_access == "read_only":
-        extra_args = ["-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"']
-    else:
-        extra_args = [
-            "-c", 'sandbox_mode="workspace-write"',
-            "-c", 'approval_policy="on-request"',
-            "-c", f"sandbox_workspace_write.network_access={'true' if settings.network_access else 'false'}",
-            "-c", f"sandbox_workspace_write.writable_roots=[{_toml_quote(str(workspace_holder.outputs_dir))}]",
-        ]
-    extra_env: dict[str, str] = {}
-    secrets_to_redact: list[str] = []
-    model_provider_id: str | None = None
-
     use_profile_cred = settings.auth_mode == "model_profile" or (
         settings.auth_mode == "auto" and context.credential is not None
     )
     if not use_profile_cred and settings.codex_home is None:
         raise RuntimeFault("model_credential_unavailable")
+    provider_args: list[str] = []
     if use_profile_cred:
         if not context.credential:
             raise RuntimeFault("model_credential_unavailable")
+        provider_args = profile_provider_args(
+            str(context.options.get("base_url") or "").strip(), context.options.get("protocol"),
+        )
+
+    ws_root = workspace_root().resolve()
+    workspace_holder = await run_db(_prepare_session_workspace, context)
+    effective_codex_home = session_codex_home(ws_root, context.tenant_id, context.session_id)
+    effective_codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    extra_args = sandbox_args(effective_tool_access == "read_only", settings.network_access,
+                              workspace_holder.outputs_dir)
+    extra_env: dict[str, str] = {}
+    secrets_to_redact: list[str] = []
+    model_provider_id: str | None = None
+
+    if use_profile_cred:
+        if provider_args:
+            model_provider_id = "nexus_provider"
+            extra_args.extend(provider_args)
         cred_resolver = resolver or StoredCredentialResolver(factory, DeploymentCredentialResolver())
         try:
             lease = cred_resolver.resolve(
@@ -358,19 +392,9 @@ async def execute_codex_context(
         if lease.expires_at <= utc_now():
             raise RuntimeFault("model_credential_unavailable")
         api_key = lease.reveal_for_call()
-        extra_env["NEXUS_CODEX_API_KEY"] = api_key
-        extra_env["OPENAI_API_KEY"] = api_key
+        # 自定义密钥只供该供应商读取，禁止默认端点拿到同一凭据。
+        extra_env["NEXUS_CODEX_API_KEY" if provider_args else "OPENAI_API_KEY"] = api_key
         secrets_to_redact.append(api_key)
-        base_url = str(context.options.get("base_url") or "").strip()
-        if base_url:
-            model_provider_id = "nexus_provider"
-            wire_api = "chat" if context.options.get("protocol") == "openai_chat_completions" else "responses"
-            extra_args.extend([
-                "-c", 'model_providers.nexus_provider.name="Hyoga Nexus Provider"',
-                "-c", f"model_providers.nexus_provider.base_url={_toml_quote(base_url)}",
-                "-c", 'model_providers.nexus_provider.env_key="NEXUS_CODEX_API_KEY"',
-                "-c", f"model_providers.nexus_provider.wire_api={_toml_quote(wire_api)}",
-            ])
 
     bound_readonly_tools = sorted(
         name for name, _, _ in context.bindings if name in READ_ONLY_TOOL_NAMES
@@ -409,7 +433,7 @@ async def execute_codex_context(
 
         adapter_kwargs: dict[str, Any] = {
             "store": store,
-            "steer_enabled": probe.capabilities().supports("steer"),
+            "steer_enabled": steer_enabled,
             "session_binding": _DbCodexSessionBinding(
                 factory, store, ws_root=ws_root, tenant_id=context.tenant_id, session_id=context.session_id
             ),

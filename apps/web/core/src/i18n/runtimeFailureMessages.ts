@@ -1,5 +1,12 @@
 /** Public explanations use stable classifications; raw provider/exception text is never rendered. */
 export const runtimeFailuresZh = {
+  codex: {
+    initialize: '断开阶段为初始化握手。', thread: '断开阶段为线程准备。',
+    turn_start: '提交回合时断开，执行结果未知。', turn: '执行回合时断开。',
+    exit: '子进程退出码 {code}。',
+    configuration: '请检查模型协议和 Codex 配置。', permission: '请检查 Worker 账号的目录和执行权限。',
+    disk_full: '请检查 Worker 的可用磁盘空间。', line_limit: '单条协议消息超过读取上限，请缩小命令输出。',
+  },
   code: '错误码：{code}', unknown: '运行失败，未记录更具体的原因；请按 Run ID 检查运行详情和 Worker 日志。',
   reasons: {
     max_seconds: 'Run 活跃执行时长已耗尽：已用 {used} 分钟，上限 {limit} 分钟。请调整活跃时长预算或缩小任务。',
@@ -59,6 +66,7 @@ export const runtimeFailuresZh = {
     runtime_unavailable: '所选运行时当前未启用或本机执行环境不满足版本门槛。请检查部署配置与 Codex CLI 版本。',
     runtime_capability_unavailable: '智能体绑定的资源或工具超出当前运行时支持或已验证的能力范围。',
     codex_mcp_url_not_configured: '智能体绑定了平台工具，但部署配置未设置 [codex].mcp_base_url，无法挂载平台 MCP 工具桥。',
+    codex_model_protocol_unsupported: 'Codex 自定义模型需要 OpenAI Responses 协议。请绑定支持 /responses 的模型，或改用 Native 运行当前模型。',
     codex_authentication_failed: 'Codex 运行时认证失败。请检查模型供应商 API Key 或宿主机 Codex 登录状态。',
     codex_overload: 'Codex 服务持续繁忙且过载重试已耗尽。请稍后重新发起任务。',
     runtime_budget_invalid: '运行预算配置无效。请检查智能体和全局配置的数值及关联约束。',
@@ -67,6 +75,13 @@ export const runtimeFailuresZh = {
   },
 }
 export const runtimeFailuresEn = {
+  codex: {
+    initialize: 'Disconnected during initialization.', thread: 'Disconnected during thread setup.',
+    turn_start: 'Disconnected during turn submission. The result is unknown.', turn: 'Disconnected during turn execution.',
+    exit: 'Subprocess exit code {code}.',
+    configuration: 'Check the model protocol and Codex configuration.', permission: 'Check Worker folder and execution permissions.',
+    disk_full: 'Check available disk space on the Worker.', line_limit: 'A protocol line exceeded the read limit. Reduce command output.',
+  },
   code: 'Error code: {code}', unknown: 'The Run failed without a more specific recorded cause. Check the Run details and Worker logs using the Run ID.',
   reasons: {
     max_seconds: 'Active Run duration exhausted: {used} / {limit} minutes. Increase the active duration budget or reduce the task.',
@@ -126,6 +141,7 @@ export const runtimeFailuresEn = {
     runtime_unavailable: 'The selected runtime is disabled or its host CLI does not meet the minimum version gate.',
     runtime_capability_unavailable: 'Bound resources or tools exceed the selected runtime’s supported or verified capabilities.',
     codex_mcp_url_not_configured: 'This agent binds platform tools, but [codex].mcp_base_url is not configured for the MCP tool bridge.',
+    codex_model_protocol_unsupported: 'Custom Codex providers require OpenAI Responses. Select a model that supports /responses or use Native for this model.',
     codex_authentication_failed: 'Codex runtime authentication failed. Check model provider credentials or host Codex login state.',
     codex_overload: 'Codex remained overloaded after retry backoff was exhausted. Retry the task shortly.',
     runtime_budget_invalid: 'Execution budgets are invalid. Check agent and global values and their constraints.',

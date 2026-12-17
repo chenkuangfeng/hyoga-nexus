@@ -18,7 +18,14 @@ export type RunStatus = (typeof RUN_STATUSES)[number]
 export const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled', 'interrupted'])
 
 /** Safe, version-tolerant diagnostics. Provider messages are deliberately not part of this shape. */
-export interface RunFailureDetails { reason?: string; used?: number; limit?: number }
+export interface RunFailureDetails {
+  reason?: string
+  used?: number
+  limit?: number
+  phase?: string
+  exit_code?: number
+  diagnostic?: string
+}
 export interface RunView {
   runtime_type?: string | null
   id: string
@@ -172,6 +179,9 @@ function isInteger(value: unknown): value is number {
 /** Reject malformed diagnostics while accepting old runs without the new field. */
 export function isRunFailureDetails(value: unknown): value is RunFailureDetails {
   if (!isRecord(value) || (value.reason !== undefined && typeof value.reason !== 'string')) return false
+  if (value.phase !== undefined && typeof value.phase !== 'string') return false
+  if (value.diagnostic !== undefined && typeof value.diagnostic !== 'string') return false
+  if (value.exit_code !== undefined && !isInteger(value.exit_code)) return false
   return ['used', 'limit'].every(key => {
     const count = value[key]
     return count === undefined || (typeof count === 'number' && Number.isFinite(count) && count >= 0)

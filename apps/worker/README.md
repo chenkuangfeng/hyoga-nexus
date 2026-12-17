@@ -66,3 +66,19 @@ uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_
 
 
 上下文摘要可使用独立模型版本。worker 授权解析该模型的 `context_window_k` 后通过中立能力契约提供给 Runtime；未配置窗口时保守使用 Run 窗口。摘要仍共享 Run 的用量、请求次数与活跃时间预算；主模型切换恢复不会绕过来源授权。部署此版本前执行根目录的 Alembic 升级命令，增加压缩恢复状态和检查点元数据。
+
+## Codex 启动与中断自检
+
+使用与 Worker 相同的系统账号和环境，在仓库根目录运行。第二条命令中的 RUN_UUID 替换为失败记录的 Run ID，仅供有部署数据库读取权限的管理员使用。
+
+```shell
+uv run --locked python -m nexus_worker.codex_check
+uv run --locked python -m nexus_worker.codex_check --run-id RUN_UUID
+```
+
+- `probe.initialize=ok` 表示 CLI 能使用临时目录、回环地址和模拟凭据完成初始化。自检不创建回合，不调用模型或工具，不验证供应商连通性、真实密钥和 MCP 服务。Windows 服务账号的 PATH 可能与管理员终端不同，可在 `[codex].codex_bin` 填写可执行文件绝对路径。
+- `run.recorded` 是原 Run 留下的受控诊断，`model_started` 只表示写入过模型开始事件。该事件早于发送 `turn/start`，不能证明模型已收到请求。`current_protocol` 是原 Run 绑定的模型**当前**协议，模型编辑后可能与故障发生时不同。
+- `codex_model_protocol_unsupported` 表示自定义供应商协议不兼容。使用平台模型时，在模型设置中选择支持 OpenAI Responses 的端点并绑定给智能体。供应商只提供 Chat Completions 或 Anthropic Messages 时可使用 Native。不要只改协议名称而不确认服务支持。
+- 断开阶段依次为 `initialize`、`thread`、`turn_start`、`turn`。记录中有 `exit_code` 时为清理前观测到的退出状态，负值可代表 POSIX 信号。未取得退出码时不能据此认定进程已退出。按 Run ID 核对 Worker 日志与工具副作用后再决定是否重试。
+
+自检返回 0 表示所选检查通过。非零时查看输出 JSON 中的 `error`。自检不输出原始 stderr、供应商地址、密钥或消息内容。

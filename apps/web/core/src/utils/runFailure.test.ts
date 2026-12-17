@@ -50,3 +50,18 @@ test('every controlled cause has a localized, complete message in Chinese and En
     for (const code of Object.keys(messages.errors)) assert.ok(describeRunFailure(code, undefined, tr).length > 30)
   }
 })
+
+test('Codex configuration and disconnect diagnostics use controlled values', () => {
+  assert.match(describeRunFailure('codex_model_protocol_unsupported', {}, t), /OpenAI Responses/)
+  const failure = { reason: 'codex_process_exited', phase: 'initialize', exit_code: 1, diagnostic: 'configuration' }
+  const text = describeRunFailure('interrupted', failure, t)
+  assert.match(text, /初始化握手/)
+  assert.match(text, /退出码 1/)
+  assert.match(text, /模型协议/)
+  assert.match(describeRunFailure('interrupted', { ...failure, exit_code: -9 }, t), /退出码 -9/)
+  assert.doesNotMatch(describeRunFailure('interrupted', {
+    ...failure, phase: 'private', diagnostic: 'secret', exit_code: 2 ** 32,
+  }, t), /private|secret|退出码/)
+  assert.equal(isRunFailureDetails(failure), true)
+  assert.equal(isRunFailureDetails({ ...failure, exit_code: 'secret' }), false)
+})

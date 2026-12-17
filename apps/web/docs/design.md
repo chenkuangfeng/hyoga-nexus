@@ -412,6 +412,10 @@ IM 新建平台按个人（微信、QQ、Telegram）与企业（企业微信、�
 
 阶段信息由 durable context.compaction.phase 与开始事件共同回放，迟到的阶段事件不会重新激活已完成操作。工具整理详情明确本地规则、不调用模型；model_called=true 或有关联摘要请求时说明实际消耗见请求，否则只有新记录明确为 false 时才能宣称未调用，旧未知记录不猜测。弃用摘要显示「已改用本地历史摘录」、具体原因、合并后估算/接受上限/保护量；已返回但未采用的独立摘要请求显示未采用说明，避免把工具失败、摘要失败和本地整理混淆。
 
+## Codex 失败提示
+
+智能体编辑器提示自定义端点的 OpenAI Responses 要求。工作台按稳定错误码提示协议不兼容时的模型选择，按固定枚举解释断流阶段、退出码与诊断，不渲染原始 stderr；旧 Run 不补猜退出码。
+
 ## 执行中追加消息
 
 RunView.runtime_type 取自提交时的快照。Codex 在 running 且收到同一 Run 的 runtime.steer_ready 后显示“补充当前任务”，未就绪时发送新一轮。工作台按 directive_id 回放 input.queued、input.injected 和 input.failed，分别统计排队、已接收和未确认。接收仅表示当前 Turn 返回匹配回执。系统不会自动重发未确认指令。

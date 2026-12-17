@@ -163,6 +163,13 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
 
         state = load_state()
 
+        if method and method == scenario.get("exit_at"):
+            print("Error loading config: private-endpoint-value", file=sys.stderr, flush=True)
+            if scenario.get("hold_open"):
+                os.close(1)
+                time.sleep(8)
+            sys.exit(17)
+
         if method == "initialize":
             if scenario.get("fail_initialize"):
                 send({"id": rid, "error": {"code": -32603, "message": "init failed"}})
@@ -496,6 +503,8 @@ def _create_codex_stack(
     tools: tuple[str, ...] = (),
     budgets: dict | None = None,
     principal_id: str = "codex-owner",
+    protocol: str = "openai_responses",
+    base_url: str = "https://api.example.invalid/v1",
 ):
     principal = Principal(principal_id, "test")
     with factory() as db:
@@ -514,7 +523,7 @@ def _create_codex_stack(
             provider="openai",
             model_name="gpt-5-codex",
             credential_reference_id=cred.id,
-            options={"protocol": "openai_responses", "base_url": "https://api.example.invalid/v1"},
+            options={"protocol": protocol, "base_url": base_url},
         )
         agent = create_agent(
             db,
@@ -643,6 +652,10 @@ def test_probe_version_gate_and_clean_env_scrubbing(fake_codex_env, monkeypatch)
     shim = npm_dir / "codex.cmd"
     shim.write_text('@ECHO off\r\nnode "%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n', encoding="utf-8")
     assert _resolve_windows_npm_shim(shim) == [str(win_exe)]
+    nested = js_entry.parents[1] / win_exe.relative_to(npm_dir)
+    nested.parent.mkdir(parents=True)
+    win_exe.rename(nested)
+    assert _resolve_windows_npm_shim(shim) == [str(nested)]
 
 
 def test_agent_validation_blocks_unsupported_tools_and_unverified_skill_capabilities(database):  # noqa: F811
@@ -753,6 +766,9 @@ def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
     state_after_1 = read_state()
     assert 'sandbox_mode="workspace-write"' in state_after_1["last_argv"]
     assert "DATABASE_URL" not in state_after_1["last_env_keys"]
+    assert 'model_provider="nexus_provider"' in state_after_1["last_argv"]
+    assert "NEXUS_CODEX_API_KEY" in state_after_1["last_env_keys"]
+    assert "OPENAI_API_KEY" not in state_after_1["last_env_keys"]
     assert any(c["method"] == "thread/start" for c in state_after_1["calls"])
 
     with database() as db:
@@ -997,7 +1013,7 @@ def test_codex_cancellation_and_unexpected_crash_outcomes(database, fake_codex_e
     with database() as db:
         crashed = db.get(RunRecord, run_crash_id)
         assert crashed.status == "interrupted"
-        assert crashed.error_details.get("reason") == "codex_process_exited"
+        assert crashed.error_details == {"reason": "codex_process_exited", "phase": "turn", "exit_code": 1}
 
 
 def test_run_scoped_mcp_token_authorizes_during_run_and_expires_on_finish(database):  # noqa: F811
@@ -1077,7 +1093,7 @@ def test_read_only_home_isolation_and_policy_confirmation(database, fake_codex_e
     settings = CodexSettings(enabled=True, codex_bin=str(binary), auth_mode="codex_home",
                              codex_home=login, network_access=True)
     principal, tenant, _, _, session = _create_codex_stack(
-        database, budgets={"behavior": {"tool_access": "read_only"}},
+        database, budgets={"behavior": {"tool_access": "read_only"}}, protocol="openai_chat_completions",
     )
     for index, ignored in enumerate((False, False, True)):
         scenario(emit_tools=False, ignore_policy=ignored)
@@ -1639,3 +1655,127 @@ def test_codex_steer_receipt(database, fake_codex_env, monkeypatch, ack):
             "input.queued", "input.dispatching", "input.injected" if ack == "turn_1" else "input.failed"]
         assert (db.get(MessageRecord, receipts[0]) is not None) == (ack == "turn_1")
         assert db.get(RunRecord, run.id).status == "completed"
+
+
+@pytest.mark.parametrize("auth,protocol", [
+    ("model_profile", "openai_chat_completions"), ("auto", "anthropic_messages"),
+])
+def test_incompatible_custom_profile_fails_before_credentials(database, fake_codex_env, auth, protocol):
+    """不兼容的协议不能启动子进程、签发工具令牌或读取模型密钥。"""
+    from nexus_worker.codex_check import inspect_run
+
+    class NoSecrets:
+        def resolve(self, *args, **kwargs):
+            pytest.fail("unexpected credential lease")
+
+    binary, _, state, _ = fake_codex_env
+    principal, tenant, _, _, session = _create_codex_stack(database, protocol=protocol, tools=("search_knowledge",))
+    settings = CodexSettings(enabled=True, codex_bin=str(binary), auth_mode=auth)
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="private-input", idempotency_key="protocol")
+    asyncio.run(_claim_and_run_async(database, settings, resolver=NoSecrets()))
+    assert "last_argv" not in state()
+    with database() as db:
+        row = db.get(RunRecord, run.id)
+        assert row.status == "failed" and row.error_code == "codex_model_protocol_unsupported"
+        assert "OpenAI Responses" in row.error_message
+        assert inspect_run(db, run.id, settings) == {
+            "recorded": {}, "model_started": False, "current_protocol": protocol,
+            "uses_custom_provider": True, "error": row.error_code,
+        }
+        assert inspect_run(db, new_id(), settings) == {"error": "codex_run_not_found"}
+
+
+@pytest.mark.parametrize("method,phase,hold", [
+    ("initialize", "initialize", False), ("thread/start", "thread", False),
+    ("turn/start", "turn_start", False), ("initialize", "initialize", True),
+])
+def test_transport_diagnostics_are_bounded_and_safe(database, fake_codex_env, caplog, method, phase, hold):
+    """保留自然退出码，不将仍存活的进程标为已退出，不回显 stderr。"""
+    from nexus_worker.codex_check import inspect_run
+    from nexus_platform.persistence.models import RunEventRecord
+
+    binary, scenario, state, _ = fake_codex_env
+    scenario(exit_at=method, hold_open=hold, stderr_secret="secret-on-stderr")
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="private-input", idempotency_key="closed")
+    asyncio.run(asyncio.wait_for(_claim_and_run_async(database, settings), timeout=5))
+    expected = {"phase": phase, "diagnostic": "configuration",
+                "reason": "codex_stream_closed" if hold else "codex_process_exited"}
+    if not hold:
+        expected["exit_code"] = 17
+    assert [c["method"] for c in state()["calls"]].count(method) == 1
+    with database() as db:
+        row = db.get(RunRecord, run.id)
+        assert row.status == row.error_code == "interrupted"
+        assert row.error_details == expected
+        event = db.scalar(select(RunEventRecord).where(
+            RunEventRecord.run_id == run.id, RunEventRecord.event_type == "run.interrupted"))
+        assert event.payload["error_details"] == expected
+        report = inspect_run(db, run.id, settings)
+        assert report["recorded"] == expected
+        assert report["model_started"] == (method == "turn/start")
+        for private in ("private-endpoint-value", "secret-on-stderr", "api.example.invalid", "private-input"):
+            assert private not in str((caplog.text, event.payload, report))
+
+
+def test_worker_codex_check_isolated_handshake(fake_codex_env):
+    from nexus_worker.codex_check import check_handshake
+    from nexus_worker.codex import profile_provider_args
+
+    binary, scenario, state, _ = fake_codex_env
+    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    assert asyncio.run(check_handshake(settings)) == {"version": "0.167.2", "initialize": "ok"}
+    assert [c["method"] for c in state()["calls"]] in (["initialize"], ["initialize", "initialized"])
+    assert 'model_providers.nexus_provider.wire_api="responses"' in state()["last_argv"]
+    assert "NEXUS_MCP_BEARER_TOKEN" not in state()["last_env_keys"]
+    assert not Path(state()["home"]).exists()
+    assert profile_provider_args("", "openai_chat_completions") == []
+    assert 'model_providers.nexus_provider.wire_api="responses"' in profile_provider_args("http://localhost", None)
+    scenario(exit_at="initialize")
+    assert asyncio.run(check_handshake(settings)) == {
+        "version": "0.167.2", "error": "transport_closed", "exit_code": 17, "diagnostic": "configuration",
+    }
+
+
+@pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires an explicit local CLI")
+def test_worker_real_cli_profile(database, tmp_path, monkeypatch):
+    """真实 Worker 与真实 CLI 使用合成凭据向本机 Responses 服务发起完整一轮。"""
+    import threading
+    from http.server import ThreadingHTTPServer
+    from test_codex_cli import _Responses
+    from nexus_worker.codex_check import check_handshake
+
+    class LocalResponses(_Responses):
+        def do_POST(self):
+            if (self.path == "/v1/responses" and
+                    self.headers.get("Authorization") == "Bearer local-fixture-only"):
+                self.server.received.set()
+            super().do_POST()
+
+    monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker space")
+    settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"],
+                             auth_mode="model_profile", network_access=True,
+                             mcp_base_url="http://127.0.0.1:8000")
+    assert asyncio.run(check_handshake(settings)).get("initialize") == "ok"
+    with ThreadingHTTPServer(("127.0.0.1", 0), LocalResponses) as server:
+        server.first_request = False
+        server.received = threading.Event()
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            principal, tenant, _, _, session = _create_codex_stack(
+                database, base_url=f"http://127.0.0.1:{server.server_port}/v1")
+            with database() as db:
+                run, _ = create_run(db, principal, tenant.id, session.id, message="say OK", idempotency_key="local")
+            asyncio.run(asyncio.wait_for(_claim_and_run_async(
+                database, settings, resolver=StaticCredentialResolver("local-fixture-only")), timeout=45))
+            with database() as db:
+                row = db.get(RunRecord, run.id)
+                assert row.status == "completed", (row.error_code, row.error_details)
+                assert server.received.is_set()
+        finally:
+            server.shutdown()
+            worker.join()

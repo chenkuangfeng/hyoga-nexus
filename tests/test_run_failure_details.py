@@ -228,3 +228,14 @@ def test_internal_failure_logs_locations_without_leaking_exception_text(database
     assert '内部错误' in row.error_message
     assert str(run.id) in caplog.text and 'ValueError' in caplog.text
     assert 'secret-provider-body-sk-private' not in caplog.text
+
+
+def test_codex_disconnect_preserves_only_fixed_diagnostics():
+    details = {'reason': 'codex_process_exited', 'phase': 'initialize', 'exit_code': -9, 'diagnostic': 'permission'}
+    assert safe_failure_details({**details, 'stderr': 'private'}) == details
+    assert safe_failure_details({**details, 'reason': 'worker_shutdown'}) == {'reason': 'worker_shutdown'}
+    for invalid in (True, 1.2, -(2**31) - 1, 2**32, 'secret'):
+        assert safe_failure_details({
+            **details, 'phase': 'private', 'exit_code': invalid, 'diagnostic': 'unknown'
+        }) == {'reason': 'codex_process_exited'}
+    assert '退出码 -9' in failure_message('interrupted', details)

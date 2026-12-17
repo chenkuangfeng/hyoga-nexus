@@ -9127,7 +9127,7 @@ export default {
     origin: { capture: "自动提炼", background: "后台整理", foreground: "对话中提出" },
   },
   nexusAgent: {
-    runtime: { label: "执行运行时", native: "自研 Native", codex: "Codex", nativeDesc: "使用平台内置推理引擎，支持全部内置工具组、待办、子任务委派与上下文压缩。", codexDesc: "使用受控工作区内的 Codex app-server 编程运行时，自带原生命令与文件补丁能力，并通过临时 MCP 共享已绑定的知识库与只读平台工具。" },
+    runtime: { label: "执行运行时", native: "自研 Native", codex: "Codex", nativeDesc: "使用平台内置推理引擎，支持全部内置工具组、待办、子任务委派与上下文压缩。", codexDesc: "使用受控工作区内的 Codex app-server 编程运行时，自带原生命令与文件补丁能力，并通过临时 MCP 共享已绑定的知识库与只读平台工具。自定义模型地址需要 OpenAI Responses 协议。" },
     toolAccess: { label: "工具访问级别", read_only: "只读", standard: "标准", strict: "严格", read_onlyDesc: "只提供只读工具，写入和高危工具不可用。", standardDesc: "写入类工具直接执行，高危工具需要审批。", strictDesc: "写入类和高危工具都需要审批。" },
     toolLoading: { label: "渐进加载工具阈值", desc: "当可延迟工具的 Schema 估算总量达到此值时，改用按需搜索与加载；0 表示关闭。默认 2500 Token，较低阈值会更早按需加载。" },
     risk: { read: "只读", probe: "探查", write: "写入", destructive: "高危", low: "低风险", medium: "中风险", high: "高风险" },

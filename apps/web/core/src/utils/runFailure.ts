@@ -18,5 +18,17 @@ export function describeRunFailure(code: string, details: unknown, t: Translate)
     const number = (value: number | undefined) => value === undefined ? '' : Number((value / (minutes ? 60 : 1)).toFixed(2))
     message = t(`runtimeFailures.reasons.${reason}`, { used: number(used), limit: number(limit) })
   } else message = t(errors.has(safeCode) ? `runtimeFailures.errors.${safeCode}` : 'runtimeFailures.unknown')
+  if (reason === 'codex_process_exited' || reason === 'codex_stream_closed') {
+    if (typeof data.phase === 'string' && ['initialize', 'thread', 'turn_start', 'turn'].includes(data.phase)) {
+      message += ' ' + t(`runtimeFailures.codex.${data.phase}`)
+    }
+    if (typeof data.exit_code === 'number' && Number.isInteger(data.exit_code)
+      && data.exit_code >= -2147483648 && data.exit_code <= 4294967295) {
+      message += ' ' + t('runtimeFailures.codex.exit', { code: data.exit_code })
+    }
+    if (typeof data.diagnostic === 'string' && ['configuration', 'permission', 'disk_full', 'line_limit'].includes(data.diagnostic)) {
+      message += ' ' + t(`runtimeFailures.codex.${data.diagnostic}`)
+    }
+  }
   return `${message} (${t('runtimeFailures.code', { code: safeCode })})`
 }
