@@ -1059,6 +1059,8 @@ def test_run_scoped_mcp_token_authorizes_during_run_and_expires_on_finish(databa
     with database() as db, db.begin():
         r = db.get(RunRecord, run_id)
         r.status = "running"
+        r.lease_owner = "worker"
+        r.lease_until = utc_now() + timedelta(minutes=1)
         token = issue_run_mcp_token(db, run_id, allowlist=["search_knowledge", "todo"], kb_ids=[])
 
     assert token.startswith("nxr_")
@@ -1803,7 +1805,8 @@ def test_worker_real_cli_profile(database, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("protocol", ["openai_chat_completions", "anthropic_messages"])
 @pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires an explicit local CLI")
-def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol):
+@pytest.mark.parametrize("mode", ["default", "minimal", "empty"])
+def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol, mode):
     """真实 CLI、Worker 与 Native 序列化器，供应商 HTTP 使用隔离夹具。"""
     import httpx
     from nexus_platform.persistence.models import ModelProfileRecord
@@ -1834,7 +1837,7 @@ def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol):
     monkeypatch.setattr("nexus_runtimes.native.models.factory.provider_client",
                         lambda *a, **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond)))
     monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker space")
-    settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"])
+    settings = CodexSettings(enabled=True, instruction_mode=mode, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"])
     principal, tenant, model, _, session = _create_codex_stack(database, protocol=protocol)
     with database() as db, db.begin():
         profile = db.get(ModelProfileRecord, model.id)
@@ -1846,6 +1849,7 @@ def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol):
     with database() as db:
         row = db.get(RunRecord, run.id)
         assert row.status == "completed", (row.error_code, row.error_details, len(requests))
+        assert ("Follow the Nexus" in str(requests[0])) == (mode == "minimal")
         assert "say hello" in str(requests[0]["messages"])
         assert db.scalar(select(MessageRecord).where(MessageRecord.run_id == run.id,
                          MessageRecord.role == "assistant")).content == "bridge-ok"
@@ -1861,3 +1865,287 @@ def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol):
         assert traces[0].response_snapshot["tool_calls"][0]["id"] == "call_test"
         assert "call_test" in str(traces[1].request_snapshot["messages"])
         assert traces[1].response_snapshot["text"] == "bridge-ok"
+
+
+def test_codex_mcp_skill_scope(database):
+    """临时令牌仅能读取同一智能体下的技能。进度检查点保留鉴权，撤销后旧上下文拒绝。"""
+    from nexus_core.runtime import RuntimeProgress
+    from nexus_platform.errors import Forbidden
+    from nexus_platform.mcp.run_tokens import issue_run_mcp_token, resolve_run_mcp_token, revoke_run_mcp_token, invoke_skill
+    from nexus_platform.runs.store import DurableRuntimeStore
+    from nexus_platform.skills import private
+    names = ("load_skill", "read_skill_file", "search_skills")
+    from dataclasses import replace
+    from uuid import uuid4
+    from nexus_platform.mcp.stateless import _dispatch
+    principal, tenant, model, agent, session = _create_codex_stack(database, tools=names)
+    with database() as db:
+        other = create_agent(db, principal, tenant.id, name="Other", description="Other agent",
+                             runtime_type="codex", instructions="Test", model_profile_id=model.id,
+                             budgets={"max_tokens": 100000}, bindings=[])
+        run, _ = create_run(db, principal, tenant.id, session.id, message="read", idempotency_key="skill-read")
+    with database() as db, db.begin():
+        row = db.get(RunRecord, run.id)
+        row.status, row.lease_owner = "running", "worker"
+        row.lease_until = utc_now() + timedelta(minutes=1)
+        private.create(db, tenant.id, run.principal_id,
+                       "---\nname: sample\ndescription: Find example files\n---\nUse the sample files.",
+                       {"refs/example.md": "attachment"}, agent_id=agent.id)
+        private.save(db, tenant.id, run.principal_id, "sample", agent_id=agent.id)
+        private.create(db, tenant.id, run.principal_id,
+                       "---\nname: hidden\ndescription: Find other example files\n---\nPrivate.",
+                       agent_id=other.id)
+        private.save(db, tenant.id, run.principal_id, "hidden", agent_id=other.id)
+        token = issue_run_mcp_token(db, run.id, allowlist=names)
+        db.flush()
+        DurableRuntimeStore._store_progress(db, row, RuntimeProgress())
+    with database() as db:
+        scope = resolve_run_mcp_token(db, run.id, token)
+    hits = asyncio.run(_dispatch(database, scope, "search_skills", {"query": "example"})).data
+    assert "sample" in hits and "hidden" not in hits
+    long_scope = replace(scope, run_id=None, token_digest=None)
+    assert "sample" not in asyncio.run(_dispatch(database, long_scope, "search_skills", {"query": "example"})).data
+    for invalid in (replace(scope, tenant_id=uuid4()), replace(scope, owner_id=uuid4())):
+        with pytest.raises(Forbidden):
+            invoke_skill(database, invalid, "load_skill", {"name": "sample"})
+    with pytest.raises(Forbidden):
+        invoke_skill(database, scope, "load_skill", {"name": "hidden"})
+    assert "Use the sample" in invoke_skill(database, scope, "load_skill", {"name": "sample"}).data
+    assert "attachment" in invoke_skill(database, scope, "read_skill_file",
+                                        {"name": "sample", "path": "refs/example.md"}).data
+    with database() as db, db.begin():
+        assert any(d["kind"] == "skill" for d in db.get(RunRecord, run.id).context_manifest["dependencies"])
+        revoke_run_mcp_token(db, run.id)
+    with pytest.raises(Forbidden):
+        invoke_skill(database, scope, "load_skill", {"name": "sample"})
+
+
+@pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires an explicit local CLI")
+def test_cli_codex_skill_authoring(database, tmp_path, monkeypatch):
+    """真实 CLI 通过反向调用创建并保存个人技能，第三次审批拒绝回滚。"""
+    import httpx
+    from nexus_platform.persistence.models import ModelProfileRecord
+    from nexus_platform.skills import private
+
+    names = ("manage_skill", "save_skill", "rollback_skill")
+    with monkeypatch.context() as setup:
+        setup.setattr("nexus_platform.skills.codex.authoring_tools", lambda *_: frozenset(names))
+        principal, tenant, model, agent, session = _create_codex_stack(
+            database, tools=names, protocol="openai_chat_completions")
+    settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"],
+                             strict_isolation=True, instruction_mode="minimal", skill_write_tenants=(str(tenant.id),))
+    monkeypatch.setattr("nexus_platform.configuration.codex_settings", lambda: settings)
+    monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker")
+    requests = []
+    args = [
+        {"action": "create", "files": {"refs/import.md": "explicit attachment"},
+         "skill_md": "---\nname: sample\ndescription: Use for example questions\n---\nAnswer."},
+        {"name": "sample"}, {"name": "sample", "version": 1},
+    ]
+
+    def respond(request):
+        body = json.loads(request.content)
+        i = len(requests)
+        requests.append(body)
+        msg = {"role": "assistant", "content": "done"}
+        if i < len(names):
+            msg = {"role": "assistant", "content": None, "tool_calls": [{
+                "type": "function", "id": f"call_{i}",
+                "function": {"name": names[i], "arguments": json.dumps(args[i])},
+            }]}
+        return httpx.Response(200, json={"id": f"msg_{i}", "model": "fixture", "object": "chat.completion",
+            "created": 1, "choices": [{"index": 0, "finish_reason": "tool_calls" if i < 3 else "stop",
+                                       "message": msg}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}})
+
+    monkeypatch.setattr("nexus_runtimes.native.models.factory.provider_client",
+                        lambda *a, **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+    with database() as db, db.begin():
+        profile = db.get(ModelProfileRecord, model.id)
+        profile.options = {**profile.options, "stream": False}
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="create", idempotency_key="author")
+    approved = []
+
+    async def exercise():
+        task = asyncio.create_task(_claim_and_run_async(database, settings, resolver=StaticCredentialResolver()))
+        while not task.done():
+            await asyncio.sleep(.1)
+            with database() as db:
+                if db.get(RunRecord, run.id).status != "waiting_approval":
+                    continue
+            with database() as db:
+                pending = approvals.list_pending(db, principal, tenant.id, run.id)
+            if pending:
+                row = pending[0]
+                assert not row["rememberable"]
+                approved.append(row["tool_name"])
+                with database() as db:
+                    approvals.resolve(db, principal, tenant.id, run.id, UUID(row["id"]), len(approved) < 3)
+        await task
+
+    asyncio.run(asyncio.wait_for(exercise(), 45))
+    with database() as db:
+        row = db.get(RunRecord, run.id)
+        assert row.status == "completed", (row.error_code, row.error_details, len(requests), approved)
+        assert approved == list(names)
+        trace = db.scalar(select(RunTrajectoryRecord).where(RunTrajectoryRecord.run_id == run.id))
+        assert {tool["name"] for tool in trace.request_snapshot["tools"] if tool["source"] == "nexus_dynamic"} == set(names)
+        from nexus_platform.skills.service import read_for_run
+        assert "explicit attachment" in read_for_run(db, tenant.id, agent.id, "sample", "refs/import.md",
+                                                    user_id=run.principal_id)
+        assert private.private_skill(db, tenant.id, run.principal_id, "sample", agent_id=agent.id)
+    assert "Follow the Nexus" in str(requests[0]["messages"])
+    assert "skill-creator" not in str(requests[0]["messages"])
+    assert "tool_approval_rejected" in str(requests[-1]["messages"])
+
+
+@pytest.mark.parametrize("base", [None, "", "short"])
+@pytest.mark.parametrize("method", ["thread/start", "thread/resume", "thread/fork"])
+def test_codex_thread_instructions(method, base):
+    from unittest.mock import AsyncMock
+    from nexus_runtimes.adapters.codex.adapter import CodexSessionBindingState
+    from nexus_runtimes.adapters.codex.session import prepare_thread
+
+    binding = CodexSessionBindingState("current" if method == "thread/resume" else None,
+                                       "parent" if method == "thread/fork" else None)
+    client = AsyncMock()
+    client.request.return_value = {"thread": {"id": "current"}}
+    asyncio.run(prepare_thread(client, AsyncMock(), binding, cwd="/workspace", developer_instructions="role",
+                               read_only=False, model=None, provider=None, token=None, timeout=5,
+                               base_instructions=base))
+    actual, params = client.request.call_args.args
+    assert actual == method and params["developerInstructions"] == "role"
+    assert ("baseInstructions" in params) == (base is not None)
+    assert params.get("baseInstructions") == base
+
+
+def test_codex_write_scope_and_receipt(database, monkeypatch):
+    """同一调用断线重放只读回执，审批期间编辑使旧摘要失效。"""
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from nexus_core.runtime import RuntimeFault
+    from nexus_platform.persistence.models import ResourceBindingRecord
+    from nexus_platform.runs.codex_skills import SkillOperation
+    from nexus_platform.skills import private
+    from nexus_platform.skills.codex import authoring_tools, AUTHORING_TOOLS
+
+    monkeypatch.setattr("nexus_platform.skills.codex.authoring_tools", lambda *_: AUTHORING_TOOLS)
+    principal, tenant, _, agent, session = _create_codex_stack(database, tools=("save_skill",))
+    settings = CodexSettings(enabled=True, strict_isolation=True, skill_write_tenants=(str(tenant.id),))
+    assert authoring_tools(tenant.id, settings) == AUTHORING_TOOLS
+    assert not authoring_tools(uuid4(), settings)
+    assert not authoring_tools(tenant.id, replace(settings, strict_isolation=False))
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="write", idempotency_key="skill-fence")
+    from nexus_platform.persistence.models import NativeRunStateRecord
+    with database() as db, db.begin():
+        db.add(NativeRunStateRecord(run_id=run.id, progress={}))
+    store = SimpleNamespace(factory=database, _context_write_run=lambda db: db.get(RunRecord, run.id))
+    with database() as db, db.begin():
+        binding = db.scalar(select(ResourceBindingRecord).where(
+            ResourceBindingRecord.agent_id == agent.id, ResourceBindingRecord.resource_id == "save_skill"))
+        op = SkillOperation("call", "save_skill", {"name": "sample"}, binding.id)
+        private.create(db, tenant.id, run.principal_id,
+                       "---\nname: sample\ndescription: Example skill\n---\nOriginal.", agent_id=agent.id)
+    digest, _ = asyncio.run(op.prepare(store))
+    with database() as db, db.begin():
+        private.patch(db, tenant.id, run.principal_id, "sample", "Original.", "Edited.", agent_id=agent.id)
+    with database() as db, pytest.raises(RuntimeFault):
+        replace(op, digest=digest).verify(db, db.get(RunRecord, run.id))
+    with database() as db, db.begin():
+        op.record(db, db.get(RunRecord, run.id), {"version": 2, "files": {"secret": "ignored"}})
+    assert asyncio.run(op.prepare(store))[1] == {"version": 2}
+    with pytest.raises(RuntimeFault):
+        asyncio.run(replace(op, arguments={"name": "other"}).prepare(store))
+
+
+@pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires an explicit local CLI")
+@pytest.mark.parametrize("protocol", ["openai_chat_completions", "anthropic_messages"])
+def test_cli_platform_mcp_roundtrip(database, tmp_path, monkeypatch, protocol):
+    """真实 CLI 通过临时 HTTP 端点读技能，校验模型可见的工具与返回正文。"""
+    import httpx
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+    from nexus_platform.mcp.http import endpoint_app
+    from nexus_platform.persistence.models import ModelProfileRecord
+    from nexus_platform.skills import private
+    from test_mcp_integration import _serve
+
+    principal, tenant, model, agent, session = _create_codex_stack(
+        database, tools=("load_skill", "web_search"), protocol=protocol)
+    monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker")
+    requests = []
+
+    def respond(request):
+        data = json.loads(request.content)
+        requests.append(data)
+        if protocol == "anthropic_messages":
+            first = len(requests) == 1
+            content = ({"type": "tool_use", "id": "call_read", "name": "mcp__nexus_platform__load_skill",
+                        "input": {"name": "sample"}} if first else {"type": "text", "text": "done"})
+            return httpx.Response(200, json={"id": "msg", "type": "message", "role": "assistant",
+                "stop_reason": "tool_use" if first else "end_turn", "content": [content],
+                "usage": {"input_tokens": 10, "output_tokens": 2}})
+        msg = {"role": "assistant", "content": "done"}
+        if len(requests) == 1:
+            msg = {"role": "assistant", "content": None, "tool_calls": [{
+                "type": "function", "id": "call_read",
+                "function": {"name": "mcp__nexus_platform__load_skill", "arguments": '{"name":"sample"}'},
+            }]}
+        return httpx.Response(200, json={"id": "msg", "model": "fixture", "object": "chat.completion",
+            "created": 1, "choices": [{"index": 0, "finish_reason": "tool_calls" if len(requests) == 1 else "stop",
+                                       "message": msg}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}})
+
+    monkeypatch.setattr("nexus_runtimes.native.models.factory.provider_client",
+                        lambda *a, **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+    with database() as db, db.begin():
+        profile = db.get(ModelProfileRecord, model.id)
+        profile.options = {**profile.options, "stream": False}
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="read", idempotency_key="real-mcp")
+    with database() as db, db.begin():
+        private.create(db, tenant.id, run.principal_id,
+                       "---\nname: sample\ndescription: Find example files\n---\nfixture-body-457", agent_id=agent.id)
+        private.save(db, tenant.id, run.principal_id, "sample", agent_id=agent.id)
+    endpoint = endpoint_app(lambda: database)
+    app = Starlette(routes=[Mount("/mcp", endpoint)], lifespan=endpoint.router.lifespan_context)
+    with _serve(app) as base:
+        settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"], mcp_base_url=base)
+        asyncio.run(asyncio.wait_for(_claim_and_run_async(database, settings), 45))
+    with database() as db:
+        row = db.get(RunRecord, run.id)
+        assert row.status == "completed", (row.error_code, row.error_details)
+    tools = [t.get("function", t)["name"] for t in requests[0]["tools"]]
+    assert "mcp__nexus_platform__load_skill" in tools
+    assert [name for name in tools if name.endswith("web_search")] == ["mcp__nexus_platform__web_search"]
+    assert "fixture-body-457" in str(requests[1]["messages"][-1])
+
+
+def test_codex_skill_policy_configuration(tmp_path):
+    from nexus_platform.configuration import codex_settings, DatabaseConfigurationError
+
+    path = tmp_path / "nexus.toml"
+    scope = "e3607788-4721-492e-88dd-a491beb63117"
+    path.write_text('[codex]\nenabled=true\n')
+    assert codex_settings(path).skill_write_tenants == ()
+    for invalid in ('strict_isolation="yes"', 'instruction_mode="custom"', 'default_tools="save_skill"',
+                    'skill_write_tenants=["bad"]\nstrict_isolation=true', f'skill_write_tenants=["{scope}"]'):
+        path.write_text("[codex]\n" + invalid)
+        with pytest.raises(DatabaseConfigurationError):
+            codex_settings(path)
+    path.write_text(f'''[codex]
+enabled=true
+instruction_mode="empty"
+strict_isolation=true
+skill_write_tenants=["{scope}"]
+default_tools=["load_skill", "load_skill"]
+default_skills=["demo-ping"]
+native_default_skills=["weekly-report"]
+''')
+    settings = codex_settings(path)
+    assert settings.skill_write_tenants == (scope,) and settings.instruction_mode == "empty"
+    assert settings.default_tools == ("load_skill",)
+    assert settings.default_skills == ("demo-ping",) and settings.native_default_skills == ("weekly-report",)

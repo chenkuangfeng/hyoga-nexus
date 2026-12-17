@@ -91,3 +91,7 @@ POST /api/v1/tenants/{tenant_id}/admin/model-settings/discover-models 提供企�
 轨迹响应的 `context_sources` 是当前 Run 的来源分类计数。执行主体有权读取来源时返回固定分类，缺少记录可为空对象，来源不可见时返回 null。撤权后请求和响应快照为空对象，计量、状态和时间保留。事件分页和 SSE 重放在隐藏 memory.used 或 context.assembled 的载荷时仍保留原事件序号，客户端可沿原游标继续读取。
 
 技能目录 `GET /tenants/{tenant_id}/skills` 的 `codex_unsupported_capability` 返回当前版本声明中首个 Codex 未验证或不支持的能力名，缺省为 `null`。该字段仅反映能力声明，执行方式和工具依赖仍需分别校验。
+
+### 运行时默认选择
+
+个人和企业 `agent-tools` 共用目录。保留 `default_tools`，新增 `runtime_defaults.native` 与 `runtime_defaults.codex` 的工具和技能名数组。`codex` 提供当前空间的 `authoring_tools`、`instruction_mode`、`strict_isolation` 与 `mcp_configured`。这些字段描述部署配置，Worker 在执行时核实 CLI。配置异常时不开放动态写入。

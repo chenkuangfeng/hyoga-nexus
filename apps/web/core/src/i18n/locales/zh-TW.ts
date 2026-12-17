@@ -9114,7 +9114,8 @@ export default {
     origin: { capture: "自動提煉", background: "背景整理", foreground: "對話中提出" },
   },
   nexusAgent: {
-    codexTool: "Codex 只能綁定唯讀 MCP 允許清單中的平台工具。",
+    codexTool: "目前 Codex 策略不支援綁定此工具。",
+    codexPolicy: "基礎指令 {mode}，執行能力由 Worker 驗證", codexIsolation: "嚴格隔離", codexApproval: "逐次核准",
     codexLocal: "Codex 不支援在主機本機執行技能。",
     codexCapability: "Codex 暫不支援所需能力 {name}。",
     codexDependency: "Codex 無法綁定所需工具 {names}。",

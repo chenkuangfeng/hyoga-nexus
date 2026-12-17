@@ -17,11 +17,15 @@ async def prepare_thread(
     client: AsyncCodexAppServerClient, port: CodexSessionBindingPort, binding: CodexSessionBindingState,
     *, cwd: str, developer_instructions: str, read_only: bool, model: str | None,
     provider: str | None, token: CancellationTokenPort, timeout: float,
+    base_instructions: str | None = None, dynamic_tools: tuple[dict, ...] = (),
 ) -> tuple[str, bool]:
     """返回线程 ID 与是否沿用历史。策略、ID 或绑定不一致时拒绝启动 Turn。"""
     base: dict[str, Any] = {"cwd": cwd}
     if read_only:
         base.update(sandbox="read-only", approvalPolicy="never")
+    # 空串显式移除默认基础指令，None 保留 CLI 默认值。
+    if base_instructions is not None:
+        base["baseInstructions"] = base_instructions
     if developer_instructions:
         base["developerInstructions"] = developer_instructions
     if model:
@@ -31,6 +35,8 @@ async def prepare_thread(
 
     async def request(method: str, target: str | None = None) -> str:
         params = dict(base)
+        if method == "thread/start" and dynamic_tools:
+            params["dynamicTools"] = list(dynamic_tools)
         if method != "thread/fork":
             params["personality"] = "none"
         if target:

@@ -9128,7 +9128,8 @@ export default {
     origin: { capture: "自动提炼", background: "后台整理", foreground: "对话中提出" },
   },
   nexusAgent: {
-    codexTool: "Codex 只能绑定只读 MCP 白名单中的平台工具。",
+    codexTool: "当前 Codex 策略不支持绑定此工具。",
+    codexPolicy: "基础指令 {mode}，执行能力由 Worker 核验", codexIsolation: "严格隔离", codexApproval: "逐次审批",
     codexLocal: "Codex 不支持在宿主机本地执行技能。",
     codexCapability: "Codex 暂不支持所需能力 {name}。",
     codexDependency: "Codex 无法绑定所需工具 {names}。",

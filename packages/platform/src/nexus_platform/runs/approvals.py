@@ -128,6 +128,9 @@ def poll_or_consume_inline(db, run: RunRecord, approval_id: UUID) -> str | None:
         return 'cancelled'
     if row.status == 'pending':
         return None
+    # 在线回调已携带冻结参数，无法安全地将编辑后的决定应用于原操作。
+    if row.modified_arguments is not None and row.tool_call_id.startswith('codex_skill_'):
+        row.status = 'rejected'
     if row.binding_hash != binding_hash(run):
         raise Conflict('Approval configuration changed')
     if row.status == 'approved':

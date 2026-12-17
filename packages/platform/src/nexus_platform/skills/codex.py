@@ -12,3 +12,15 @@ def unsupported_codex_capability(extra: object) -> str | None:
         return None
     matrix = codex_capability_matrix(cli_supported=True, mcp_bridge_configured=True)
     return next((name for name in required if isinstance(name, str) and not matrix.supports(name)), None)
+
+
+AUTHORING_TOOLS = frozenset({"manage_skill", "save_skill", "rollback_skill"})
+
+
+def authoring_tools(tenant_id, settings=None) -> frozenset[str]:
+    """只向明确加入灰度且启用严格隔离的租户开放动态工具，运行时还须验明 CLI。"""
+    from nexus_platform.configuration import codex_settings
+    settings = settings or codex_settings()
+    if settings.enabled and settings.strict_isolation and str(tenant_id) in settings.skill_write_tenants:
+        return AUTHORING_TOOLS
+    return frozenset()

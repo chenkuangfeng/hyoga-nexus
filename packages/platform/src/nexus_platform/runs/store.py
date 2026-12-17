@@ -459,15 +459,22 @@ class DurableRuntimeStore:
             if message is not None:
                 identifier = str(add_message(db, run, message).id)
             if progress is not None:
-                db.get(NativeRunStateRecord, run.id).progress = asdict(progress)
+                self._store_progress(db, run, progress)
             return identifier
+
+    @staticmethod
+    def _store_progress(db, run, progress):
+        """协议令牌和回执由平台事务更新，不能被执行器的进度快照抹掉。"""
+        state = db.get(NativeRunStateRecord, run.id)
+        preserved = {k: v for k, v in (state.progress or {}).items() if k in ("mcp_bridge", "codex_receipts")}
+        state.progress = {**asdict(progress), **preserved}
 
     @offloaded
     def save_progress(self, progress: RuntimeProgress) -> None:
         with SqlAlchemyUnitOfWork(self.factory) as work:
             db = work.session
             run = self._context_write_run(db)
-            db.get(NativeRunStateRecord, run.id).progress = asdict(progress)
+            self._store_progress(db, run, progress)
 
     def heartbeat(self) -> bool:
         now = utc_now()
@@ -1157,7 +1164,7 @@ class DurableRuntimeStore:
         return await run_db(find)
 
     async def skill_manage(self, action: str, arguments: dict, *,
-                           workspace_files: dict[str, str] | None = None) -> dict:
+                           workspace_files: dict[str, str] | None = None, operation=None) -> dict:
         """Edit one of the user's skill drafts (openspec 2026-11-07-skill-evolution, S4). Drafts are the user's own and
         are never read as skills; the edit guards (view first, unique patch, allowed paths, limits) live in
         `nexus_platform.skills.private`. Only the action and the skill name reach the audit log."""
@@ -1190,7 +1197,9 @@ class DurableRuntimeStore:
                 _require(field)
             with SqlAlchemyUnitOfWork(self.factory) as work:
                 db = work.session
-                run = self._run(db)
+                run = self._context_write_run(db) if operation else self._run(db)
+                if operation:
+                    operation.verify(db, run)
                 require_membership(db, run.tenant_id, run.principal_id)
                 agent_id = self._run_agent_id(db, run)
                 tenant, user, name = run.tenant_id, run.principal_id, arguments.get('name', '')
@@ -1224,6 +1233,8 @@ class DurableRuntimeStore:
                 if action != 'view':
                     audit(db, tenant, user, 'skill.draft', 'run', str(run.id),
                           {'action': action, 'skill': name[:64], 'agent_id': str(agent_id)})
+                if operation:
+                    operation.record(db, run, out)
                 return out
         return await run_db(edit)
 
@@ -1243,7 +1254,7 @@ class DurableRuntimeStore:
             ConversationPreparationRecord.user_id == run.principal_id,
         ))
 
-    async def skill_save(self, name: str, *, workspace_files: dict[str, str] | None = None) -> dict:
+    async def skill_save(self, name: str, *, workspace_files: dict[str, str] | None = None, operation=None) -> dict:
         """Save a draft as the next version of an agent-scoped private skill; live at once unless it needs a build."""
         from nexus_platform.skills import private, service as skill_service
         behavior = _behavior(self.context)
@@ -1252,7 +1263,9 @@ class DurableRuntimeStore:
         def save() -> dict:
             with SqlAlchemyUnitOfWork(self.factory) as work:
                 db = work.session
-                run = self._run(db)
+                run = self._context_write_run(db) if operation else self._run(db)
+                if operation:
+                    operation.verify(db, run)
                 require_membership(db, run.tenant_id, run.principal_id)
                 agent_id = self._run_agent_id(db, run)
                 if workspace_files:
@@ -1282,24 +1295,30 @@ class DurableRuntimeStore:
                 audit(db, run.tenant_id, run.principal_id, 'skill.saved', 'run', str(run.id),
                       {'skill': name[:64], 'agent_id': str(agent_id), 'version': out.get('version'),
                        'verdict': out.get('verdict')})
+                if operation:
+                    operation.record(db, run, out)
                 return out
         result = await run_db(save)
         self.__dict__.setdefault('_viewed_drafts', set()).discard(name)
         await self.emit('skill.saved', {'skill': name[:64], 'version': result.get('version')})
         return result
 
-    async def skill_rollback(self, name: str, version: int) -> dict:
+    async def skill_rollback(self, name: str, version: int, *, operation=None) -> dict:
         """Point one of the user's private skills on this agent back at another of its versions."""
         from nexus_platform.skills import private
 
         def back() -> dict:
             with SqlAlchemyUnitOfWork(self.factory) as work:
                 db = work.session
-                run = self._run(db)
+                run = self._context_write_run(db) if operation else self._run(db)
+                if operation:
+                    operation.verify(db, run)
                 require_membership(db, run.tenant_id, run.principal_id)
                 agent_id = self._run_agent_id(db, run)
                 out = private.rollback(db, run.tenant_id, run.principal_id, name, version, agent_id=agent_id)
                 self._invalidate_skill_caches(db, run)
+                if operation:
+                    operation.record(db, run, out)
                 return out
         return await run_db(back)
 

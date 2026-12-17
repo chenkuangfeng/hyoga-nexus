@@ -14,7 +14,7 @@ def signature(db: Session, context: ExecutionContext, *, completed: bool) -> dic
     """绑定已授权来源与配置。跨分支沿用原消息标识，忽略启动失败且没有回复的请求。"""
     run = db.get(RunRecord, context.run_id)
     config = {k: v for k, v in run.config_snapshot.items() if k != "authorized_at"}
-    scope = context_digest([config, context.provider, context.model_name, context.handoff_id,
+    scope = context_digest([context.codex_policy_digest, config, context.provider, context.model_name, context.handoff_id,
                             [(b.key, b.digest, b.trust) for b in context.context_blocks]])
     visible = {m.source_id for m in context.messages if m.source_id}
     rows = db.execute(select(MessageRecord.id, MessageRecord.sequence, MessageRecord.run_id,

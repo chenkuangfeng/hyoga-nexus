@@ -36,6 +36,9 @@ class EndpointScope:
     kb_ids: tuple[UUID, ...]
     #: Read-only tool names this endpoint exposes.
     allowlist: frozenset[str]
+    # 仅由通过鉴权的 Run 端点填写。长期端点不接收调用方提供的运行身份。
+    run_id: UUID | None = None
+    token_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -200,7 +203,13 @@ assert set(TOOL_DEFINITIONS) == READ_ONLY_TOOL_NAMES
 
 def definitions_for(scope: EndpointScope) -> list[ToolDefinition]:
     """The whitelisted tools in a stable order."""
-    return [TOOL_DEFINITIONS[name] for name in sorted(scope.allowlist) if name in TOOL_DEFINITIONS]
+    from dataclasses import replace
+    descriptions = {
+        "load_skill": "Load instructions for an authorized skill on this agent by name.",
+        "search_skills": "Find authorized bound and personal skills on this agent.",
+    } if scope.run_id else {}
+    return [replace(TOOL_DEFINITIONS[name], description=descriptions[name]) if name in descriptions
+            else TOOL_DEFINITIONS[name] for name in sorted(scope.allowlist) if name in TOOL_DEFINITIONS]
 
 
 async def list_tools() -> list[ToolDefinition]:
@@ -273,6 +282,11 @@ async def _dispatch(factory: sessionmaker[Session], scope: EndpointScope, name: 
 
     if name in ("web_search", "web_fetch"):
         return await _web(name, args)
+
+    if scope.run_id is not None and name in {"load_skill", "read_skill_file", "search_skills"}:
+        from nexus_platform.runs.dbexec import run_db
+        from .run_tokens import invoke_skill
+        return await run_db(invoke_skill, factory, scope, name, args)
 
     if name == "load_skill":
         from nexus_platform.skills.service import read_for_run as read_skill

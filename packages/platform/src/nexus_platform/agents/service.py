@@ -74,7 +74,7 @@ def _validate_agent_configuration(
             resource_version_id=binding.resource_version_id, permission="use",
         )
     if agent.runtime_type == "codex":
-        _validate_codex_bindings(session, binding_rows)
+        _validate_codex_bindings(session, binding_rows, tenant_id)
     check_skill_dependencies(session, tenant_id, binding_rows, runtime_type=agent.runtime_type)
     check_knowledge_dependencies(binding_rows)
     check_knowledge_ownership(session, agent, [binding_snapshot(row) for row in binding_rows])
@@ -342,15 +342,16 @@ def builtin_source(session: Session, kind: str, resource_id: str, version_id: st
     return SYSTEM_TENANT_ID if builtin is not None else source_tenant_id
 
 
-def _validate_codex_bindings(session: Session, bindings: list[ResourceBindingRecord]) -> None:
+def _validate_codex_bindings(session: Session, bindings: list[ResourceBindingRecord], tenant_id: UUID) -> None:
     """Reject tool or skill bindings that exceed verified Codex runtime capabilities."""
-    from nexus_platform.skills.codex import unsupported_codex_capability
+    from nexus_platform.skills.codex import authoring_tools, unsupported_codex_capability
     from nexus_platform.mcp.common import READ_ONLY_TOOL_NAMES
 
     for binding in bindings:
         if binding.kind not in ("tool", "skill", "knowledge_base"):
             raise InvalidConfiguration(f"codex_unsupported_resource_kind:{binding.kind}")
-        if binding.kind == "tool" and binding.resource_id not in READ_ONLY_TOOL_NAMES:
+        if (binding.kind == "tool" and binding.resource_id not in READ_ONLY_TOOL_NAMES
+                and binding.resource_id not in authoring_tools(tenant_id)):
             raise InvalidConfiguration(f"codex_unsupported_tool:{binding.resource_id}")
         if binding.kind == "skill":
             try:

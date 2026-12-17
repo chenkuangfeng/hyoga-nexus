@@ -68,6 +68,11 @@
               <p class="desc">{{ form.runtime_type === 'codex' ? $t('nexusAgent.runtime.codexDesc') : $t('nexusAgent.runtime.nativeDesc') }}</p>
             </div>
             <div class="setting-control">
+              <p v-if="codex && catalog?.codex" class="desc">
+                {{ $t('nexusAgent.codexPolicy', { mode: catalog.codex.instruction_mode }) }}
+                · MCP {{ catalog.codex.mcp_configured ? '✓' : '—' }}
+                · {{ $t('nexusAgent.codexIsolation') }} {{ catalog.codex.strict_isolation ? '✓' : '—' }}
+              </p>
               <t-radio-group v-model="form.runtime_type" variant="default-filled">
                 <t-radio-button value="native">{{ $t('nexusAgent.runtime.native') }}</t-radio-button>
                 <t-radio-button value="codex">{{ $t('nexusAgent.runtime.codex') }}</t-radio-button>
@@ -345,6 +350,7 @@
                         <div class="tool-card-body">
                           <div class="tool-card-head">
                             <span class="tool-card-name" :title="skill.name">{{ skill.name }}</span>
+                            <small v-if="codex">Nexus · MCP</small>
                             <t-switch :value="skillSelected(skill)" :disabled="saving || !skillSelectable(skill)"
                               role="switch" :aria-checked="skillSelected(skill)" :tabindex="saving || !skillSelectable(skill) ? -1 : 0"
                               :aria-label="skill.name" :aria-description="skillReason(skill) || undefined"
@@ -551,6 +557,8 @@
                       <div class="tool-card-body">
                         <div class="tool-card-head">
                           <span class="tool-card-name">{{ toolLabel(tool.name) }}</span>
+                          <small v-if="codex && toolCompatible(tool.name)">Nexus · {{ authoring.includes(tool.name) ? $t('nexusAgent.codexApproval') : 'MCP' }}</small>
+                          <small v-else-if="codex && delegated.has(tool.name) && tool.name !== 'run_skill'">Codex</small>
                           <t-switch :value="toolSelected(tool)" :disabled="saving || !toolCompatible(tool.name) || (!tool.enabled_in_tenant && !toolSelected(tool))"
                             role="switch" :aria-checked="toolSelected(tool)" :tabindex="saving || !toolCompatible(tool.name) || (!tool.enabled_in_tenant && !toolSelected(tool)) ? -1 : 0"
                             @keydown.space.prevent="onToolSwitch(tool, !toolSelected(tool))" @keydown.enter.prevent="onToolSwitch(tool, !toolSelected(tool))"
@@ -738,7 +746,10 @@ async function loadSkills() {
   skillsError.value = ''
   try {
     const listed = await listTenantSkills(tenant, form.sandbox_profile)
-    if (request === skillsRequest && active(current)) skills.value = listed
+    if (request === skillsRequest && active(current)) {
+      skills.value = listed
+      applyRuntimeDefaults()
+    }
   } catch (error) {
     if (request === skillsRequest && active(current)) {
       skills.value = []
@@ -755,7 +766,20 @@ const builtinSkills = computed(() => skills.value.filter(skill => skill.scope ==
 const spaceSkills = computed(() => skills.value.filter(skill => skill.scope !== 'builtin'))
 const boundSkill = (name: string) => form.skills.find(skill => skill.name === name)
 const codex = computed(() => form.runtime_type === 'codex')
-const toolCompatible = (name: string) => !codex.value || CODEX_SUPPORTED_PLATFORM_TOOLS.has(name)
+const authoring = computed(() => form.tool_access === 'read_only' ? [] : catalog.value?.codex?.authoring_tools ?? [])
+const toolCompatible = (name: string) => !codex.value || CODEX_SUPPORTED_PLATFORM_TOOLS.has(name) || authoring.value.includes(name)
+
+// 只替换尚未手动修改的新建表单。目录异步返回时也要复核，避免覆盖用户选择。
+const selection = () => JSON.stringify([form.allowed_tools, form.skills])
+let initialSelection = ''
+function applyRuntimeDefaults() {
+  const defaults = catalog.value?.runtime_defaults?.[form.runtime_type]
+  if (!defaults || initialSelection !== selection() || agent.value) return
+  form.allowed_tools = defaults.tools.filter(name => offeredTools.value.has(name) && toolCompatible(name))
+  onSkillsChange(skills.value.filter(skill => defaults.skills.includes(skill.name) && !skillReason(skill)).map(skill => skill.name))
+  initialSelection = selection()
+}
+watch(() => form.runtime_type, applyRuntimeDefaults, { flush: 'sync' })
 // 与平台 check_skill_dependencies 一致，这些依赖由 Codex 自身接管，不能再绑定 Native 工具。
 const delegated = new Set(['bash', 'list_files', 'read_file', 'search_files', 'write_file', 'edit_file',
   'job_start', 'job_wait', 'job_cancel', 'run_skill'])
@@ -1037,6 +1061,7 @@ function resetErrors() {
 function invalidate() {
   epoch++; skillsRequest++
   agent.value = null; catalog.value = null; modelSettings.value = null; nativeDefaults.value = null
+  initialSelection = ''
   skills.value = []; skillsError.value = ''; skillsLoading.value = false
   knowledgeBases.value = []; knowledgeError.value = ''; knowledgeLoading.value = false
   loading.value = false; saving.value = false; enabling.value = ''; switching.value = ''; loadError.value = ''
@@ -1075,6 +1100,8 @@ async function load() {
       const enabled = new Set(tools.tools.filter(tool => tool.enabled_in_tenant).map(tool => tool.name))
       Object.assign(form, formForNewAgent(nativeDefaults.value, defaultChatModelId(settings),
         tools.default_tools.filter(name => enabled.has(name))))
+      initialSelection = selection()
+      applyRuntimeDefaults()
       if (legacyCapture) {
         form.memory_capture_enabled = legacyCapture.enabled
         form.memory_capture_model_id = legacyCapture.model_profile_id || ''
@@ -1164,7 +1191,7 @@ async function save() {
   }
   saving.value = true
   try {
-    const body = draftFromForm(form, agent.value, nativeDefaults.value, tenant)
+    const body = draftFromForm(form, agent.value, nativeDefaults.value, tenant, authoring.value)
     const saved = agent.value
       ? await (enterprise.value ? updateEnterpriseAgent(tenant, agent.value.id, body) : updateNexusAgent(tenant, agent.value.id, body))
       : await (enterprise.value ? createEnterpriseAgent(tenant, body) : createNexusAgent(tenant, body))

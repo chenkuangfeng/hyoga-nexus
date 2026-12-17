@@ -17,9 +17,14 @@ import hashlib
 import hmac
 import secrets
 from collections.abc import Iterable
+from datetime import timezone
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from nexus_core.platform import utc_now
+from nexus_core.runtime import RuntimeFault, ToolResult
 
 from nexus_platform.errors import PlatformError
 from nexus_platform.identity.service import require_membership, require_tenant
@@ -86,7 +91,7 @@ def resolve_run_mcp_token(db: Session, run_id: UUID, token: str) -> EndpointScop
         return None
 
     run = db.get(RunRecord, run_id)
-    if run is None or run.status not in _ACTIVE_RUN_STATUSES or run.cancel_requested_at is not None:
+    if not _active(run):
         return None
     db.flush()
     state = db.get(NativeRunStateRecord, run_id)
@@ -128,5 +133,67 @@ def resolve_run_mcp_token(db: Session, run_id: UUID, token: str) -> EndpointScop
         tenant_id=run.tenant_id,
         owner_id=run.principal_id,
         kb_ids=tuple(kb_uuids),
-        allowlist=allowlist,
+        allowlist=allowlist, run_id=run_id, token_digest=candidate_hash,
     )
+
+
+def _active(run: RunRecord | None) -> bool:
+    """失去执行租约、取消或终态时，旧令牌即使尚未清理也不可用。"""
+    return bool(run and run.status in _ACTIVE_RUN_STATUSES and run.cancel_requested_at is None
+                and run.lease_owner and run.lease_until
+                and run.lease_until.replace(tzinfo=timezone.utc) > utc_now())
+
+
+def invoke_skill(factory, scope: EndpointScope, name: str, args: dict) -> ToolResult:
+    """在同一事务内复核临时令牌、授权、目录版本，记录来源后再返回技能内容。"""
+    from nexus_core.runtime.context import ContextDependency
+    from nexus_platform.authz.audit import audit
+    from nexus_platform.authz.resources import authorize_resource
+    from nexus_platform.errors import Forbidden
+    from nexus_platform.persistence.models import ResourceBindingRecord
+    from nexus_platform.runs.context_access import merge_dependencies, require_context_access, sources_allowed
+    from nexus_platform.skills import service
+
+    with factory() as db, db.begin():
+        run = db.scalar(select(RunRecord).where(RunRecord.id == scope.run_id).with_for_update())
+        if not _active(run) or run.tenant_id != scope.tenant_id or run.principal_id != scope.owner_id:
+            raise Forbidden("tool_not_allowed")
+        state = db.get(NativeRunStateRecord, run.id)
+        bridge = (state.progress or {}).get(_BRIDGE_STATE_KEY, {}) if state else {}
+        if not scope.token_digest or bridge.get("token_hash") != scope.token_digest or name not in bridge.get("allowlist", []):
+            raise Forbidden("tool_not_allowed")
+        try:
+            agent_id = UUID(run.config_snapshot["agent_id"])
+            require_context_access(db, run)
+        except (RuntimeFault, KeyError, ValueError, TypeError):
+            raise Forbidden("tool_not_allowed") from None
+        binding = db.scalar(select(ResourceBindingRecord).where(
+            ResourceBindingRecord.agent_id == agent_id, ResourceBindingRecord.kind == "tool",
+            ResourceBindingRecord.resource_id == name))
+        if not binding or (binding.binding_config or {}).get("enabled") is False:
+            raise Forbidden("tool_not_allowed")
+        authorize_resource(db, run.tenant_id, "tool", name, source_tenant_id=binding.source_tenant_id,
+                           resource_version_id=binding.resource_version_id, permission="use")
+        deps = []
+        if name == "search_skills":
+            hits = service.search_usable(db, run.tenant_id, agent_id, run.principal_id,
+                                         args["query"], args.get("limit", 10), dependencies=deps)
+            text = "\n".join(f"{key} | {desc}" for key, desc in hits) or "No matching skills."
+        else:
+            key = args["name"]
+            version, _ = service.usable_version(db, run.tenant_id, agent_id, key, run.principal_id)
+            if not version:
+                raise Forbidden("skill_unavailable")
+            text = service.read_for_run(db, run.tenant_id, agent_id, key,
+                                        args["path"] if name == "read_skill_file" else None,
+                                        user_id=run.principal_id)
+            deps.append(ContextDependency("skill", str(version.skill_id), str(version.id)))
+            service.record_use(db, version, run.principal_id, loaded=name == "load_skill")
+        pinned = {item["resource_id"]: item["version"] for item in
+                  (run.context_manifest or {}).get("dependencies", []) if item.get("kind") == "skill"}
+        if any(pinned.get(dep.resource_id, dep.version) != dep.version for dep in deps) or not sources_allowed(db, run, deps):
+            raise Forbidden("skill_unavailable")
+        merge_dependencies(run, deps)
+        audit(db, run.tenant_id, run.principal_id, "run.resource_access", "tool", name,
+              {"run_id": str(run.id), "permission": "use"})
+        return ToolResult(text)

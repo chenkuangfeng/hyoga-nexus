@@ -30,6 +30,12 @@ class CodexProbeResult:
     server_info: dict[str, Any]
     reason: str | None = None
 
+    @property
+    def supports_isolated_skills(self) -> bool:
+        """仅接受已通过隔离目录与动态工具回环验证的正式 Linux CLI。"""
+        return (self.available and self.version_supported and sys.platform == "linux"
+                and self.version_text in {"codex-cli 0.167.2", "codex-cli 0.178.0"})
+
     def capabilities(self, *, mcp_bridge_configured: bool = True) -> RuntimeCapabilityMatrix:
         ok = self.available and self.version_supported
         matrix = codex_capability_matrix(cli_supported=ok, mcp_bridge_configured=mcp_bridge_configured)

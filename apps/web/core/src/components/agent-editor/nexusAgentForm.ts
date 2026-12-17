@@ -276,7 +276,7 @@ export function validateForm(form: AgentEditorForm): Partial<Record<keyof AgentE
  * A new agent starts from the caller's Native defaults, like `POST model-settings/agents`.
  */
 export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, defaults: NativeDefaults | null,
-  tenantId: string): AgentDraftInput {
+  tenantId: string, authoring: readonly string[] = []): AgentDraftInput {
   const budgets: Record<string, unknown> = base
     ? { ...(base.budgets || {}) }
     : { ...(defaults?.settings.budgets || {}), ...(defaults ? { behavior: defaults.settings.behavior } : {}) }
@@ -342,7 +342,8 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
     : [...new Set(form.allowed_tools)]
   const skillBaseNeeded = form.skills.length ? [...SKILL_BASE_TOOLS] : []
   const toolNames = form.runtime_type === 'codex'
-    ? [...new Set([...rawToolNames, ...skillBaseNeeded])].filter(name => CODEX_SUPPORTED_PLATFORM_TOOLS.has(name))
+    ? [...new Set([...rawToolNames, ...skillBaseNeeded])].filter(name => CODEX_SUPPORTED_PLATFORM_TOOLS.has(name)
+      || (form.tool_access !== 'read_only' && authoring.includes(name) && ['manage_skill', 'save_skill', 'rollback_skill'].includes(name)))
     : rawToolNames
   // Tools are bound with this space as their source; the server points a builtin tool at the system space.
   const tools: AgentDraftInput['resource_bindings'] = toolNames.map(name => ({

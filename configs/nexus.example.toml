@@ -288,6 +288,16 @@ fetch_max_bytes = 2000000
 fetch_max_chars = 20000
 
 [codex]
+# default 保留内置基础指令，minimal 使用平台短指令，empty 仅供诊断。
+instruction_mode = "default"
+# 严格模式在启动线程前复查技能目录，未知 CLI 能力拒绝启动。
+strict_isolation = false
+# 仅填写授权租户 UUID。需要严格模式、已验证的 CLI 及单独的智能体工具绑定。
+skill_write_tenants = []
+# 新建智能体的默认选择，Native 工具仍使用用户偏好。
+default_tools = []
+default_skills = []
+native_default_skills = []
 # 外部 Codex app-server 运行时适配器（路线图第 4 步）。默认关闭；启用前确认 Worker 所在主机已安装 codex CLI（>= 0.125.0）。
 enabled = false
 codex_bin = "codex"

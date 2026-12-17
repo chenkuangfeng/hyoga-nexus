@@ -9119,7 +9119,8 @@ export default {
     origin: { capture: "자동 추출", background: "정리", foreground: "대화에서 제안" },
   },
   nexusAgent: {
-    codexTool: "Codex는 읽기 전용 MCP 허용 목록의 플랫폼 도구만 지원합니다.",
+    codexTool: "현재 Codex 정책에서 지원하지 않습니다.",
+    codexPolicy: "기본 지침 {mode}. Worker가 실행 기능을 확인합니다.", codexIsolation: "엄격한 격리", codexApproval: "매번 승인",
     codexLocal: "Codex는 호스트에서 스킬을 로컬로 실행할 수 없습니다.",
     codexCapability: "Codex는 필수 기능 {name}을 지원하지 않습니다.",
     codexDependency: "Codex는 필수 도구 {names}을 연결할 수 없습니다.",

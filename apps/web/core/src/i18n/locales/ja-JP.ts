@@ -9119,7 +9119,8 @@ export default {
     origin: { capture: "自動抽出", background: "整理", foreground: "会話で提案" },
   },
   nexusAgent: {
-    codexTool: "Codex は読み取り専用 MCP 許可リストのツールのみ使用できます。",
+    codexTool: "現在の Codex 設定では利用できません。",
+    codexPolicy: "基本指示 {mode}。Worker が実行能力を確認します。", codexIsolation: "厳密な分離", codexApproval: "毎回承認",
     codexLocal: "Codex はホスト上でスキルをローカル実行できません。",
     codexCapability: "Codex は必要な機能 {name} に未対応です。",
     codexDependency: "Codex は必要なツール {names} を使用できません。",

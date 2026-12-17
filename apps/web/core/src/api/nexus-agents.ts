@@ -105,6 +105,8 @@ export interface AgentToolCatalog {
   sandbox_profiles?: AgentSandboxProfile[]
   /** The caller's Native default `enabled_tools`, used to preselect tools for a new agent. */
   default_tools: string[]
+  runtime_defaults?: Record<AgentRuntimeType, { tools: string[]; skills: string[] }>
+  codex?: { authoring_tools: string[]; instruction_mode: string; strict_isolation: boolean; mcp_configured: boolean }
   /** Whether the caller may enable a tool for the space (owner or admin). */
   can_enable_tools: boolean
 }

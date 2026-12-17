@@ -9,9 +9,9 @@ import * as reasoning from '../../utils/reasoningEffort'
 import * as skills from './mySkills'
 import * as presentation from '../../utils/toolPresentation'
 import type { AgentToolEntry, AgentToolGroupInfo, TenantSkill } from '../../api/nexus-agents'
-function setup(t: Parameters<typeof fixture>[0], options: {personal?:boolean; deferred?:boolean; tools?:AgentToolEntry[]; groupInfo?:AgentToolGroupInfo[]; skills?:TenantSkill[]} = {}) {
+function setup(t: Parameters<typeof fixture>[0], options: {runtime?:boolean; personal?:boolean; deferred?:boolean; tools?:AgentToolEntry[]; groupInfo?:AgentToolGroupInfo[]; skills?:TenantSkill[]} = {}) {
  const f=fixture(t), calls:string[]=[], messages:string[]=[]
- const catalog={tools:options.tools||[],groups:['base','sandbox'],group_info:options.groupInfo||[],default_tools:[],can_enable_tools:true}
+ const catalog={...options.runtime?{runtime_defaults:{native:{tools:[],skills:[]},codex:{tools:["manage_skill"],skills:[]}},codex:{authoring_tools:["manage_skill"]}}:{},tools:options.tools||[],groups:['base','sandbox'],group_info:options.groupInfo||[],default_tools:[],can_enable_tools:true}
  let finish:(value:unknown)=>void=()=>{}
  const agent={id:'a',tenant_id:'t',name:'Helper',description:'',status:'active',runtime_type:'native',instructions:'prompt',model_profile_id:'m',budgets:{},resource_bindings:[],created_at:'',updated_at:''}
  const settings={providers:[{id:'provider',scope:'tenant',name:'Models',models:[{id:'m',name:'Chat',model_type:'chat',options:{}}]}],defaults:{tenant:{chat:'m'}},can_manage_tenant:true}
@@ -183,4 +183,19 @@ test('Codex 不用不兼容的新版替换或删除旧技能，允许解除原�
  assert.equal(vm.toolGroups.find((g:{key:string})=>g.key==='base').compatible.length,0)
  vm.onSkillSwitch(latest,false)
  assert.equal(vm.form.skills.length,0)
+})
+
+test('Codex 灰度默认绑定仅用于未修改的新表单，只读模式阻止创作', async t => {
+ const s = setup(t,{runtime:true,tools:[tool('manage_skill'),tool('web_fetch')]})
+ await flush()
+ const vm = s.vm
+ vm.form.runtime_type='codex'
+ await flush()
+ assert.deepEqual(Array.from(vm.form.allowed_tools),['manage_skill'])
+ vm.form.tool_access='read_only'
+ assert.equal(vm.conflicts.length,1)
+ vm.form.allowed_tools=['web_fetch']
+ vm.form.runtime_type='native'
+ await flush()
+ assert.deepEqual(Array.from(vm.form.allowed_tools),['web_fetch'])
 })

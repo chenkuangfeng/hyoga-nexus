@@ -35,6 +35,7 @@ def _request_snapshot(
     *,
     model_name: str,
     max_context_tokens: int,
+    dynamic_names: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """只记录转换后的模型输入，排除 HTTP 请求头与回环凭据。"""
     return {
@@ -57,6 +58,8 @@ def _request_snapshot(
         "tools": [
             {
                 "name": tool.name,
+                "source": ("nexus_dynamic" if tool.name in dynamic_names else
+                           "nexus_mcp" if tool.name.startswith("mcp__nexus_platform__") else "codex"),
                 "description": tool.description,
                 "parameters": tool.parameters,
                 **({"custom": True} if tool.name in custom else {}),
@@ -74,17 +77,35 @@ def _text(parts):
     return "\n".join(p["text"] for p in parts)
 
 
-def translate(body: dict, limit: int) -> tuple[ModelRequest, set[str]]:
+def translate(body: dict, limit: int, *, platform_names: set[str] | None = None) -> tuple[ModelRequest, set[str]]:
     """投影完整历史。自定义文本工具包装成单参数函数，回传时还原原始文本。"""
     if body.get("previous_response_id") or not isinstance(body["input"], list):
         raise ValueError
     tools, custom, messages = [], set(), []
-    for tool in body.get("tools", []):
+    # Responses 将平台 MCP 按 namespace 分组，另外两个供应商协议只接受平铺的函数。
+    # 仅为本次 CLI 声明的 Nexus 工具建立反向映射，保留其他命名空间原有的关闭策略。
+    flat = []
+    for group in body.get("tools", []):
+        if group["type"] == "namespace" and group.get("name") == "mcp__nexus_platform":
+            for member in group["tools"]:
+                if member["type"] != "function":
+                    continue
+                name = group["name"] + "__" + member["name"]
+                flat.append({**member, "name": name})
+                if platform_names is not None:
+                    platform_names.add(name)
+        else:
+            flat.append(group)
+    seen = set()
+    for tool in flat:
         kind = tool["type"]
         if kind not in ("function", "custom"):
             # 不伪造供应商托管的搜索、图像生成等能力。
             continue
         name = tool["name"]
+        if name in seen:
+            raise ValueError
+        seen.add(name)
         if kind == "custom":
             custom.add(name)
             schema = {"type": "object", "properties": {"input": {"type": "string"}}, "required": ["input"]}
@@ -102,7 +123,10 @@ def translate(body: dict, limit: int) -> tuple[ModelRequest, set[str]]:
             messages.append(ModelMessage("system" if role == "developer" else role, _text(item["content"])))
         elif kind in ("function_call", "custom_tool_call"):
             args = item["arguments"] if kind == "function_call" else json.dumps({"input": item["input"]})
-            call = ToolCall(item["call_id"], item["name"], args)
+            name = item["name"]
+            if item.get("namespace") == "mcp__nexus_platform":
+                name = item["namespace"] + "__" + name
+            call = ToolCall(item["call_id"], name, args)
             previous = messages.pop() if messages and messages[-1].role == "assistant" else ModelMessage("assistant", "")
             messages.append(ModelMessage("assistant", previous.content, previous.tool_calls + (call,)))
         elif kind in ("function_call_output", "custom_tool_call_output"):
@@ -112,7 +136,8 @@ def translate(body: dict, limit: int) -> tuple[ModelRequest, set[str]]:
     return ModelRequest(tuple(messages), tuple(tools), limit, bool(body.get("parallel_tool_calls"))), custom
 
 
-async def responses(model, request, custom, capture: dict[str, Any] | None = None):
+async def responses(model, request, custom, capture: dict[str, Any] | None = None, *,
+                    platform_names: set[str] | None = None):
     """将 Native 增量转为 Responses 事件。工具参数完整且结束原因正常后才交给 CLI。"""
     output, calls = [], []
     usage = done = current = None
@@ -171,6 +196,8 @@ async def responses(model, request, custom, capture: dict[str, Any] | None = Non
         yield {"type": "response.output_item.done", "item": current, "output_index": len(output)-1}
     for call in calls:
         item = {"name": call.name, "id": "fc_" + uuid4().hex, "call_id": call.id}
+        if platform_names and call.name in platform_names:
+            item.update(namespace="mcp__nexus_platform", name=call.name.removeprefix("mcp__nexus_platform__"))
         if call.name in custom:
             item.update(type="custom_tool_call", input=json.loads(call.arguments)["input"])
         else:
@@ -197,8 +224,10 @@ class ModelBridge:
         model_name: str = "",
         max_context_tokens: int = 200000,
         base_tokens: int = 0,
+        dynamic_names: frozenset[str] = frozenset(),
     ):
         self.model, self.limit, self.authorize = model, limit, authorize
+        self.dynamic_names = dynamic_names
         self.store = store
         self.turn = turn
         self.model_name = model_name
@@ -231,7 +260,8 @@ class ModelBridge:
             "usage": {},
         }
         try:
-            request, custom = translate(await req.json(), self.limit)
+            platform_names: set[str] = set()
+            request, custom = translate(await req.json(), self.limit, platform_names=platform_names)
             await self.authorize()
             if self.store is not None and hasattr(self.store, "start_trajectory_record"):
                 record_id = await self.store.start_trajectory_record(
@@ -243,11 +273,12 @@ class ModelBridge:
                         custom,
                         model_name=self.model_name,
                         max_context_tokens=self.max_context_tokens,
+                        dynamic_names=self.dynamic_names,
                     ),
                 )
                 self.recorded_calls += 1
             await stream.prepare(req)
-            async for event in responses(self.model, request, custom, capture):
+            async for event in responses(self.model, request, custom, capture, platform_names=platform_names):
                 # CLI 收到完成事件后可立即发起下一次请求，先持久化本次结果。
                 if event["type"] == "response.completed":
                     completed_event = event

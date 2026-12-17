@@ -263,10 +263,11 @@ class ExecutionPreparer:
                     raise RuntimeFault('runtime_capability_unavailable')
                 if agent_row.runtime_type == 'codex':
                     from nexus_platform.mcp.common import READ_ONLY_TOOL_NAMES
+                    from nexus_platform.skills.codex import authoring_tools
                     invalid_codex_tool = db.scalar(select(ResourceBindingRecord.resource_id).where(
                         ResourceBindingRecord.agent_id == agent_row.id,
                         ResourceBindingRecord.kind == 'tool',
-                        ResourceBindingRecord.resource_id.not_in(tuple(READ_ONLY_TOOL_NAMES)),
+                        ResourceBindingRecord.resource_id.not_in(tuple(READ_ONLY_TOOL_NAMES | authoring_tools(run.tenant_id))),
                     ).limit(1))
                     if invalid_codex_tool is not None:
                         raise RuntimeFault('runtime_capability_unavailable')

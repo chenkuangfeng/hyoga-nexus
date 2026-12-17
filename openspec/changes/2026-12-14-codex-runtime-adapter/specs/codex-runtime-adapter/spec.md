@@ -1,6 +1,6 @@
 # Codex Runtime Adapter Specification
 
-## ADDED Requirements
+## MODIFIED Requirements
 
 ### Requirement: Codex App-Server Capability Probing and Gating
 系统 MUST 支持探测 `codex` CLI 版本与 `app-server` `initialize` 协议能力，并以 `supported | unsupported | unverified` 三态能力矩阵对外报告 Codex 运行时能力；当部署未启用 `[codex].enabled`、CLI 缺失或版本低于 `0.125.0` 时，系统 MUST 拒绝执行 Codex Run 并返回稳定错误码，且不得将未验证的 `network_control` 能力报告为 `supported`。
@@ -14,7 +14,7 @@
 - **THEN** 能力探测器将执行能力标记为 `unsupported`，运行该智能体时以稳定错误码 `runtime_unavailable` 失败
 
 ### Requirement: Agent Resource Compatibility Validation for Codex Runtime
-平台在创建或更新 `runtime_type = "codex"` 的智能体时 MUST 校验绑定资源与运行时能力的兼容性：允许绑定知识库、兼容技能及平台无状态只读工具白名单内的工具，拒绝绑定仅限 Native 进程内循环的有状态工具或要求 `unverified`/`unsupported` 能力的资源。
+平台在创建或更新 `runtime_type = "codex"` 的智能体时 MUST 校验绑定资源与运行时能力的兼容性：允许绑定知识库、兼容技能、平台无状态只读工具白名单内的工具及本租户获准的动态技能创作工具，拒绝绑定仅限 Native 进程内循环的有状态工具或要求 `unverified`/`unsupported` 能力的资源。
 
 #### Scenario: 编辑 Codex 智能体时保留全部配置入口
 - **WHEN** 用户选择 Codex 运行时
@@ -74,7 +74,7 @@ Codex 适配器 MUST 将 `commandExecution` 与 `fileChange` 的审批请求桥�
 - **THEN** 撤销前的第二次同类请求由适配器查库自动回复 `accept` 并记录审计 `approval.grant_used`；撤销后的请求重新进入 `waiting_approval` 等待用户审批
 
 ### Requirement: Subprocess Isolation and Run-Scoped MCP Tool Bridge
-Codex 子进程 MUST 使用白名单净化环境变量启动，并按有效权限通过只读或 `workspace-write` 沙箱将原生文件写入与命令执行限制在当前会话工作区内；平台工具 MUST 通过绑定当前 Run 主体身份、知识库范围与只读工具白名单的临时 MCP Bearer 令牌暴露，Run 进入终态后该令牌立即失效。
+Codex 子进程 MUST 使用白名单净化环境变量启动，并按有效权限通过只读或 `workspace-write` 沙箱将原生文件写入与命令执行限制在当前会话工作区内；平台只读工具 MUST 通过绑定当前 Run 主体身份、知识库范围与只读工具白名单的临时 MCP Bearer 令牌暴露，Run 进入终态后该令牌立即失效。
 
 #### Scenario: 跨进程 MCP 临时令牌鉴权与终态失效
 - **WHEN** 运行中的 Codex Run 持临时 `nxr_` Bearer 令牌访问 `/mcp/{run_id}` 调用已绑定的 `search_knowledge`，以及在该 Run 结束后再次持同一令牌访问
@@ -83,6 +83,8 @@ Codex 子进程 MUST 使用白名单净化环境变量启动，并按有效权�
 #### Scenario: 只读自动化与共享认证来源
 - **WHEN** 两个会话配置相同认证来源，其中一个只读任务未触发审批
 - **THEN** 两者的运行目录独立，只读任务无法写入工作区与产物目录，无法保证隔离时拒绝启动
+
+## ADDED Requirements
 
 ### Requirement: Safe Thread Recovery and Usage Accounting
 适配器 MUST 保留可恢复绑定，区分线程累计、Run 增量、上下文占用和费用估算。
@@ -135,3 +137,21 @@ Worker MUST 在复用前验证租约、授权与凭据隔离，默认按 Run 启
 #### Scenario: 强制预算下缺少本轮计量
 - **WHEN** Codex 完成通知前没有有效用量或累计计数出现无法确认的回退
 - **THEN** 标记计量不完整，保留已确认的下界并停止后续执行，不覆盖已有用量或盲目重发请求
+
+### Requirement: Codex 按运行授权共享平台技能
+平台 MUST 在临时 MCP 读取时复核运行、用户、智能体及版本，隔离长期端点。创作工具 MUST 由 Worker 按绑定、部署策略、交互权限与 CLI 能力单独开放，不得注册为只读 MCP 工具。
+
+#### Scenario: 已绑定的技能被加载
+- **WHEN** 同一智能体分别通过 Native 和 Codex 读取技能
+- **THEN** 正文和附件采用相同授权与版本选择，权限撤销、身份不符或令牌失效后拒绝读取
+
+#### Scenario: 模型请求保存技能
+- **WHEN** 获准的交互运行收到保存或回滚请求
+- **THEN** 平台逐次审批，提交前复核内容与版本，拒绝或重复回调不得产生额外变更
+
+### Requirement: 受控线程与能力展示
+平台 MUST 隔离宿主技能，支持选择默认、精简或空基础指令，保持开发者指令与权限边界。新建智能体可按运行时选择不同默认配置，不得重置既有绑定。
+
+#### Scenario: 策略变更或 CLI 不支持隔离
+- **WHEN** 已有线程策略与当前环境不符或严格模式无法确认技能隔离
+- **THEN** 不复用旧线程，无法满足隔离时拒绝运行

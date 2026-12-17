@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from uuid import UUID
 
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -401,6 +402,12 @@ class CodexSettings:
     mcp_base_url: str | None = None
     network_access: bool = False
     startup_timeout_seconds: float = 15.0
+    instruction_mode: str = "default"
+    strict_isolation: bool = False
+    skill_write_tenants: tuple[str, ...] = ()
+    default_tools: tuple[str, ...] = ()
+    default_skills: tuple[str, ...] = ()
+    native_default_skills: tuple[str, ...] = ()
 
 
 def codex_settings(path: Path | None = None) -> CodexSettings:
@@ -440,9 +447,29 @@ def codex_settings(path: Path | None = None) -> CodexSettings:
     startup_timeout = values.get("startup_timeout_seconds", 15.0)
     if isinstance(startup_timeout, bool) or not isinstance(startup_timeout, (int, float)) or not 1.0 <= float(startup_timeout) <= 120.0:
         raise DatabaseConfigurationError(f"{_FILE} [codex].startup_timeout_seconds must be a number in [1, 120]")
+    mode = values.get("instruction_mode", "default")
+    strict = values.get("strict_isolation", False)
+    if mode not in ("default", "minimal", "empty") or not isinstance(strict, bool):
+        raise DatabaseConfigurationError("Invalid [codex] instruction_mode or strict_isolation")
+
+    def names(key: str) -> tuple[str, ...]:
+        entries = values.get(key, [])
+        if not isinstance(entries, list) or not all(isinstance(item, str) and item.strip() for item in entries):
+            raise DatabaseConfigurationError(f"[codex].{key} must be an array of names")
+        return tuple(dict.fromkeys(item.strip() for item in entries))
+
+    try:
+        tenants = tuple(str(UUID(value)) for value in names("skill_write_tenants"))
+    except ValueError:
+        raise DatabaseConfigurationError("[codex].skill_write_tenants must contain tenant UUIDs") from None
+    if tenants and not strict:
+        raise DatabaseConfigurationError("Codex skill writes require strict_isolation")
     return CodexSettings(
         enabled=enabled,
         codex_bin=codex_bin.strip(),
+        instruction_mode=mode, strict_isolation=strict,
+        skill_write_tenants=tenants, default_tools=names("default_tools"),
+        default_skills=names("default_skills"), native_default_skills=names("native_default_skills"),
         auth_mode=auth_mode.strip(),
         codex_home=codex_home,
         mcp_base_url=mcp_base_url,

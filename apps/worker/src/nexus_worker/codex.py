@@ -6,12 +6,15 @@ import json
 import os
 import shutil
 from collections.abc import Iterator
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from nexus_core.native import NativePolicy
+from nexus_core.runtime.context import context_digest
+from nexus_platform.skills.codex import authoring_tools
+from .codex_skills import CodexSkillHandler
 from nexus_core.platform import utc_now
 from nexus_core.runtime import (
     CancellationTokenPort,
@@ -379,11 +382,13 @@ async def execute_codex_context(
     if not settings.enabled:
         raise RuntimeFault("runtime_unavailable")
 
+    cli_version = None
     steer_enabled = False
     if codex_client_factory is None:
         probe = await run_db(probe_codex_cli_sync, settings.codex_bin)
         if not probe.available or not probe.version_supported:
             raise RuntimeFault("runtime_unavailable")
+        cli_version = probe.version
         steer_enabled = probe.capabilities().supports("steer")
 
     try:
@@ -421,7 +426,31 @@ async def execute_codex_context(
 
     extra_args = sandbox_args(effective_tool_access == "read_only", settings.network_access,
                               workspace_holder.outputs_dir)
-    extra_env: dict[str, str] = {}
+    # CLI 还会扫描 HOME/.agents 和系统技能。强制关闭宿主发现及侧载插件，
+    # 严格模式另用 skills/list 确认最终目录，不能仅依赖某个版本的配置开关。
+    user_home = effective_codex_home / "user"
+    user_home.mkdir(mode=0o700, exist_ok=True)
+    if user_home.is_symlink():
+        raise RuntimeFault("runtime_unavailable")
+    extra_env = {"HOME": str(user_home), "USERPROFILE": str(user_home)}
+    disabled = ("create-statusline", "imagegen", "openai-docs", "review-agent", "skill-creator", "skill-installer")
+    overrides = [
+        "features.skip_host_skill_discovery=true", "features.apps=false", "features.plugins=false",
+        "features.skill_mcp_dependency_install=false", "project_doc_max_bytes=0",
+        "skills.config=[" + ",".join(f'{{name="{name}",enabled=false}}' for name in disabled) + "]",
+        'shell_environment_policy.exclude=["OPENAI_API_KEY","NEXUS_CODEX_API_KEY","NEXUS_MCP_BEARER_TOKEN"]',
+    ]
+    if settings.strict_isolation:
+        if codex_client_factory is not None or not probe.supports_isolated_skills:
+            raise RuntimeFault("runtime_capability_unavailable")
+        overrides.extend(["features.multi_agent=false", "features.goals=false", 'web_search="disabled"'])
+    for override in overrides:
+        extra_args.extend(["-c", override])
+    base_instructions = {
+        "default": None, "empty": "",
+        "minimal": ("Follow the Nexus agent instructions and the user's goal. Load authorized skills via "
+                    "platform tools. Create private skills as drafts. Report a save only after platform confirmation."),
+    }[settings.instruction_mode]
     secrets_to_redact: list[str] = []
     model_provider_id: str | None = None
 
@@ -447,6 +476,20 @@ async def execute_codex_context(
     bound_readonly_tools = sorted(
         name for name, _, _ in context.bindings if name in READ_ONLY_TOOL_NAMES
     )
+    if not policy.tool_groups_enabled.get("skills", True):
+        bound_readonly_tools = [n for n in bound_readonly_tools if n not in {"search_skills", "load_skill", "read_skill_file"}]
+    if "web_search" in bound_readonly_tools and not settings.strict_isolation:
+        extra_args.extend(["-c", 'web_search="disabled"'])
+    writable = set()
+    if (effective_tool_access != "read_only" and context.automation is None
+            and policy.tool_groups_enabled.get("skills", True)):
+        writable = {name for name, _, _ in context.bindings} & authoring_tools(context.tenant_id, settings)
+    handler = CodexSkillHandler(store, writable) if writable else None
+    dynamic_tools = tuple(handler.definitions.values()) if handler else ()
+    # 线程保留动态工具声明。权限或指令变化时，旧线程不再参与恢复。
+    store.context = replace(store.context, codex_policy_digest=context_digest([
+        cli_version, overrides, base_instructions, sorted(writable), bound_readonly_tools, effective_tool_access,
+    ]))
     mcp_token_issued = False
     try:
         if bound_readonly_tools:
@@ -498,11 +541,11 @@ async def execute_codex_context(
                     model_name=context.model_name,
                     max_context_tokens=max_context_tokens,
                     base_tokens=context.progress.tokens,
+                    dynamic_names=frozenset(writable),
                 )
                 endpoint = await stack.enter_async_context(bridge.serve())
                 model_provider_id = "nexus_provider"
                 extra_args.extend(profile_provider_args(endpoint, "openai_responses"))
-                extra_args.extend(["-c", 'shell_environment_policy.exclude=["NEXUS_CODEX_API_KEY","NEXUS_MCP_BEARER_TOKEN"]'])
                 extra_env["NEXUS_CODEX_API_KEY"] = bridge.key
                 secrets_to_redact.append(bridge.key)
 
@@ -524,7 +567,11 @@ async def execute_codex_context(
                 "extra_args": extra_args,
                 "extra_env": extra_env,
                 "redact_secrets": tuple(secrets_to_redact),
-                "tool_definitions": codex_tools,
+                "tool_definitions": codex_tools + dynamic_tools,
+                "base_instructions": base_instructions,
+                "strict_isolation": settings.strict_isolation,
+                "dynamic_tools": dynamic_tools,
+                "dynamic_handler": handler,
             }
             if bridge is not None:
                 adapter_kwargs["external_trajectory_count"] = lambda: bridge.recorded_calls

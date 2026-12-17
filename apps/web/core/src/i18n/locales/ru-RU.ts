@@ -9119,7 +9119,8 @@ export default {
     origin: { capture: "Извлечено", background: "Объединение", foreground: "Предложено в чате" },
   },
   nexusAgent: {
-    codexTool: "Codex поддерживает только разрешённые инструменты MCP для чтения.",
+    codexTool: "Политика Codex не разрешает привязку.",
+    codexPolicy: "Инструкции {mode}. Worker проверяет возможности.", codexIsolation: "Строгая изоляция", codexApproval: "Подтверждение каждого вызова",
     codexLocal: "Codex не запускает навыки локально на хосте.",
     codexCapability: "Codex не поддерживает требуемую возможность {name}.",
     codexDependency: "Codex не может подключить требуемые инструменты {names}.",

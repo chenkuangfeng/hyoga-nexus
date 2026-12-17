@@ -63,7 +63,24 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
         off = {resource_id for kind, resource_id in disabled_builtins(db, tenant_id) if kind == "tool"}
         enabled = enabled | (builtin - off)
         default_tools = list(native_preferences(db, user.id, tenant_id)["settings"]["behavior"]["enabled_tools"])
+    from nexus_platform.configuration import CodexSettings, DatabaseConfigurationError, codex_settings
+    from nexus_platform.mcp.common import READ_ONLY_TOOL_NAMES
+    from nexus_platform.skills.codex import authoring_tools
+
+    try:
+        settings = codex_settings()
+    except DatabaseConfigurationError:
+        # 外部运行时配置损坏不应阻止编辑 Native 智能体。
+        settings = CodexSettings()
+    dynamic = authoring_tools(tenant_id, settings)
     return {
+        "runtime_defaults": {
+            "native": {"tools": default_tools, "skills": list(settings.native_default_skills)},
+            "codex": {"tools": [n for n in settings.default_tools if n in READ_ONLY_TOOL_NAMES | dynamic],
+                      "skills": list(settings.default_skills)},
+        },
+        "codex": {"authoring_tools": sorted(dynamic), "instruction_mode": settings.instruction_mode,
+                  "strict_isolation": settings.strict_isolation, "mcp_configured": bool(settings.mcp_base_url)},
         "tools": [asdict(entry) | {"enabled_in_tenant": entry.name in enabled, "builtin": entry.name in builtin,
                                    "disabled": entry.name in off} for entry in builtin_catalog()],
         "groups": list(GROUP_ORDER),

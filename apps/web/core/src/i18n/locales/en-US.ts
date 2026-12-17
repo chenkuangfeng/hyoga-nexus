@@ -9128,7 +9128,8 @@ export default {
     origin: { capture: "Extracted", background: "Consolidation", foreground: "Proposed in chat" },
   },
   nexusAgent: {
-    codexTool: "Codex only supports platform tools on the read-only MCP allowlist.",
+    codexTool: "Current Codex policy does not allow this binding.",
+    codexPolicy: "Base instructions {mode}. Worker verifies capabilities.", codexIsolation: "Strict isolation", codexApproval: "Approval per call",
     codexLocal: "Codex cannot run skills locally on the host.",
     codexCapability: "Codex lacks the required capability {name}.",
     codexDependency: "Codex cannot bind the required tools {names}.",

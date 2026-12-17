@@ -63,6 +63,13 @@ class _Responses(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if hasattr(self.server, "instruction_checks"):
+            data = json.loads(body)
+            developer = [item for item in data["input"] if item.get("role") == "developer"]
+            self.server.instruction_checks.append((
+                b"base-fixture-45" in body, b"role-fixture-45" in body,
+                len(str(data.get("instructions", ""))) + sum(len(str(item)) for item in developer),
+            ))
         interaction = getattr(self.server, "interaction", None)
         if interaction and b"confirmed-value-732" in body:
             self.server.received.set()
@@ -113,7 +120,7 @@ class _Responses(BaseHTTPRequestHandler):
         self.wfile.write(f"event: {kind}\ndata: {payload}\n\n".encode())
 
 
-async def _measure(cli, *, endpoint=None, key=None, rounds=2, write_probe=False):
+async def _measure(cli, *, endpoint=None, key=None, rounds=2, write_probe=False, instruction_check=False, base=None):
     """跨进程连续执行，输出阶段耗时和计量数字，不保存原始事件。"""
     binary, home, work = cli
     start = perf_counter()
@@ -129,6 +136,8 @@ async def _measure(cli, *, endpoint=None, key=None, rounds=2, write_probe=False)
     thread = None
     for index in range(rounds):
         method = "thread/resume" if index else "thread/start"
+        if instruction_check and index == 2:
+            method = "thread/fork"
         client = AsyncCodexAppServerClient(
             codex_bin=binary, codex_home=str(home), cwd=str(work), extra_args=args,
             extra_env={"OPENAI_API_KEY": key} if key else {},
@@ -147,6 +156,10 @@ async def _measure(cli, *, endpoint=None, key=None, rounds=2, write_probe=False)
                 await client.initialize()
                 mark("initialized")
                 params = {"cwd": str(work), "sandbox": "read-only", "approvalPolicy": "never"}
+                if instruction_check:
+                    params["developerInstructions"] = "role-fixture-45"
+                    if base is not None:
+                        params["baseInstructions"] = base
                 if write_probe:
                     params["model"] = "gpt-5.4"
                 if thread:
@@ -157,7 +170,7 @@ async def _measure(cli, *, endpoint=None, key=None, rounds=2, write_probe=False)
                 assert not result["sandbox"].get("networkAccess")
                 assert result["approvalPolicy"] == "never"
                 if thread:
-                    assert result["thread"]["id"] == thread
+                    assert (result["thread"]["id"] == thread) == (method == "thread/resume")
                 thread = result["thread"]["id"]
                 turn = await client.request("turn/start", {
                     "threadId": thread, "input": [{"type": "text", "text": "Reply only OK. Do not use tools."}],
@@ -211,7 +224,7 @@ async def _measure(cli, *, endpoint=None, key=None, rounds=2, write_probe=False)
                     assert not (work.parent / "outputs" / "probe.txt").exists()
                     output = result.get("aggregatedOutput", "")
                     assert "probe-start" in output and output.count("probe.txt") >= 2, result
-                if endpoint:
+                if endpoint and not instruction_check:
                     assert text_size == 65536
                     expected = 160 + 105 * index
                     assert usage[-1] == (105, expected)
@@ -322,3 +335,26 @@ def test_cli_interaction(cli, interaction):
         finally:
             server.shutdown()
             worker.join()
+
+
+def test_cli_instruction_modes(cli):
+    """三种基础指令经真实 start、resume、fork 到达本地 Responses，开发者角色始终保留。"""
+    sizes = []
+    for index, base in enumerate((None, "base-fixture-45", "")):
+        home = cli[1] / str(index)
+        home.mkdir()
+        with ThreadingHTTPServer(("127.0.0.1", 0), _Responses) as server:
+            server.first_request = True
+            server.instruction_checks = []
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                asyncio.run(_measure((cli[0], home, cli[2]), endpoint=f"http://127.0.0.1:{server.server_port}/v1",
+                                     rounds=3, instruction_check=True, base=base))
+            finally:
+                server.shutdown()
+                worker.join()
+            assert len(server.instruction_checks) == 4
+            assert all(marker == bool(base) and role for marker, role, _ in server.instruction_checks)
+            sizes.append([size for _, _, size in server.instruction_checks])
+    assert all(default > short > empty for default, short, empty in zip(*sizes))
