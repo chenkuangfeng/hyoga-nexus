@@ -38,7 +38,7 @@ class SkillRecord(Base):
     current_version_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     #: Owning agent for a private skill (openspec 2026-12-08-workspace-agent-layout). Null for library/builtin skills.
     agent_id: Mapped[UUID | None] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
-    #: Set for a private skill: only this user's Runs on ``agent_id`` see it. Null for the space library and builtin skills.
+    #: Set for a private skill: only this user's Runs on enabled agents see it. Null for the space library and builtin skills.
     owner_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     #: A private skill the owner deleted: hidden everywhere, restorable.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -185,3 +185,12 @@ class SkillUsageRecord(Base):
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     use_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+
+class SkillActivationRecord(Base):
+    """个人技能的显式启用状态。租户和所有者由技能唯一确定。"""
+
+    __tablename__ = "skill_activations"
+    skill_id: Mapped[UUID] = mapped_column(ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True)
+    agent_id: Mapped[UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)

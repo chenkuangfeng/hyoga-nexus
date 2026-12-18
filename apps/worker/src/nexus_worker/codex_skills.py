@@ -6,6 +6,7 @@ from dataclasses import replace
 from uuid import UUID
 
 from nexus_core.runtime import RuntimeFault, ToolCall
+from nexus_core.sandbox import SandboxError
 from nexus_core.runtime.context import context_digest
 from nexus_platform.errors import PlatformError
 from nexus_platform.runs.codex_skills import SkillOperation
@@ -19,6 +20,7 @@ class CodexSkillHandler:
     def __init__(self, store, names: set[str]):
         self.store = store
         descriptions = {
+            "run_skill": "Run a script of an authorized Nexus skill in the approved isolated sandbox.",
             "manage_skill": "Manage a private Nexus skill draft. Create with skill_md (YAML name and description, then Markdown). View before editing. Use tool actions only, never shell files. Drafts are not live until saved.",
             "save_skill": "Request user approval to save a scanned Nexus skill draft as a private version.",
             "rollback_skill": "Request user approval to restore a previous private Nexus skill version.",
@@ -52,6 +54,8 @@ class CodexSkillHandler:
             binding = await self.store.authorize(tool, "v1")
             operation = SkillOperation(key, tool, args, UUID(binding))
             digest, result = await operation.prepare(self.store)
+            if result is not None and tool == "run_skill":
+                return response(False, "skill_execution_already_attempted")
             if result is None:
                 operation = replace(operation, digest=digest)
                 call = ToolCall("codex_skill_" + key, tool, json.dumps(
@@ -62,6 +66,10 @@ class CodexSkillHandler:
                     self.replies[key] = signature, reply
                     return reply
                 token.check()
+                if tool == "run_skill":
+                    reply = await self._execute_script(args, operation, response)
+                    self.replies[key] = signature, reply
+                    return reply
                 if tool == "manage_skill":
                     result = await self.store.skill_manage(args["action"], args, operation=operation)
                 elif tool == "save_skill":
@@ -70,9 +78,36 @@ class CodexSkillHandler:
                     result = await self.store.skill_rollback(args["name"], args["version"], operation=operation)
             public = {k: v for k, v in result.items() if not k.startswith("_")}
             reply = response(True, json.dumps(public, ensure_ascii=False, default=str))
-        except (RuntimeFault, PlatformError) as exc:
+        except (RuntimeFault, PlatformError, SandboxError) as exc:
             if exc.code in ("cancelled", "interrupted"):
                 raise
             reply = response(False, exc.code)
         self.replies[key] = signature, reply
         return reply
+
+    async def _execute_script(self, args, operation, response):
+        """使用平台的已验收隔离档位，禁止通过 CLI 或 local 回退。"""
+        from nexus_core.native import NativePolicy
+        from nexus_sandbox.settings import load_config
+        from nexus_tools.builtins.sandbox import render_exec
+        from .sandbox_runtime import session_for
+        ctx = self.store.context
+        policy = NativePolicy(**ctx.budgets.get("behavior", {}))
+        profile = load_config().get(policy.sandbox_profile)
+        if not profile or profile.backend == "local" or not policy.skill_scripts or ctx.automation is not None:
+            raise RuntimeFault("skill_script_unavailable")
+        dirs = ctx.workspace_dirs or (None,) * 4
+        sandbox = session_for(str(ctx.tenant_id), str(ctx.session_id), user_id=str(ctx.principal_id),
+            agent_id=str(ctx.agent_id), profile=policy.sandbox_profile,
+            default_timeout=policy.sandbox_exec_timeout_seconds, output_limit=policy.sandbox_output_limit,
+            tenant_dir=dirs[0], agent_dir=dirs[1], user_dir=dirs[2], session_dir=dirs[3])
+        if sandbox is None:
+            raise RuntimeFault("skill_script_unavailable")
+        try:
+            run = await self.store.exec_skill(args["name"], args["script"], args.get("args"), args.get("stdin"),
+                args.get("timeout_seconds", 0), sandbox, operation=operation)
+            if run.refused:
+                return response(False, run.refused)
+            return response(not run.result.timed_out and run.result.exit_code == 0, render_exec(run.result))
+        finally:
+            await sandbox.close_jobs()

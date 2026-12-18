@@ -44,7 +44,7 @@ test('draft keeps other budgets and non-tool bindings, and replaces tools', () =
   assert.deepEqual(draft.budgets.behavior, { project_name: 'x' })
   assert.equal(draft.budgets.max_output_tokens, 4096)
   assert.deepEqual(draft.budgets.generation, { temperature: 0.3 })
-  assert.deepEqual(draft.resource_bindings.map(b => `${b.kind}:${b.resource_id}`), ['skill:report', 'tool:ask_user'])
+  assert.deepEqual(draft.resource_bindings.map(b => `${b.kind}:${b.resource_id}`), ['skill:report', 'tool:ask_user', 'tool:load_skill', 'tool:read_skill_file'])
 })
 
 test('default token and timeout remove the budget keys', () => {

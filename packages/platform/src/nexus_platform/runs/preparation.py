@@ -236,7 +236,16 @@ class ExecutionPreparer:
                 if not memory_on:
                     warmed.pop('memory', None)
                 blocks.extend(memory.blocks)
-                blocks.extend(SkillCatalogProvider().build(db, run, agent_row, warmed.get('skills')))
+                behavior_options = run.config_snapshot['budgets'].get('behavior', {})
+                greeting = (agent_row.runtime_type == 'native' and len(session_runs) == len(real_users) == 1
+                            and not checkpoint and not summary and not run.config_snapshot.get('automation')
+                            and not real_users[0]['runtime_metadata'].get('attachments')
+                            and query.strip().lower().rstrip('!！。') in {'hi', 'hello', '你好', '您好', '嗨'})
+                if not greeting and behavior_options.get('tool_groups_enabled', {}).get('skills', True):
+                    from .context_catalogs import explicit_skill
+                    blocks.extend(SkillCatalogProvider().build(db, run, agent_row, warmed.get('skills')))
+                    if agent_row.runtime_type == 'native':
+                        blocks.extend(explicit_skill(db, run, agent_row, query))
                 knowledge_bound, knowledge_blocks = KnowledgeCatalogProvider().build(db, run, agent_row)
                 blocks.extend(knowledge_blocks)
                 state = db.get(NativeRunStateRecord, run.id)
@@ -245,6 +254,8 @@ class ExecutionPreparer:
                     db.add(state)
                 from nexus_platform.runs.snapshots import restore_for_resume
                 progress_data, runtime_progress = restore_for_resume(db, run, state.progress)
+                if greeting:
+                    runtime_progress.state['standalone_greeting'] = True
                 pending_calls = progress_data.get('state', {}).get('pending_calls') or []
                 pending_call_ids = frozenset(
                     call['id'] for call in pending_calls if isinstance(call, dict) and isinstance(call.get('id'), str)

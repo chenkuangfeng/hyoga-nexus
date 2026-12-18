@@ -1038,7 +1038,7 @@ class DurableRuntimeStore:
         return text
 
     async def exec_skill(self, name: str, script: str, args: object, stdin: str | None, timeout_seconds: float,
-                         sandbox) -> SkillRun:
+                         sandbox, *, operation=None) -> SkillRun:
         """Run one script of a bound skill in the Run's sandbox (openspec 2026-11-07-skill-evolution, S2).
 
         The skill's files are projected read-only into the sandbox; the command line is the interpreter, the script
@@ -1056,15 +1056,23 @@ class DurableRuntimeStore:
         def prepare():
             with SqlAlchemyUnitOfWork(self.factory) as work:
                 db = work.session
-                run = self._run(db)
+                run = self._context_write_run(db) if operation else self._run(db)
                 require_membership(db, run.tenant_id, run.principal_id)
                 if not exec_skill_available(db, behavior.skill_scripts, behavior.sandbox_profile):
                     raise NotFound('skill_script_unavailable')
                 prepared = prepare_exec(db, run.tenant_id, UUID(run.config_snapshot['agent_id']), name, script,
                                         user_id=run.principal_id)
+                if operation:
+                    operation.verify(db, run, prepared)
+                    # 外部进程无法与数据库原子提交，先占用调用号。崩溃恢复时拒绝再次执行。
+                    operation.record(db, run, {'skill': name, 'version': prepared.version})
                 from nexus_platform.persistence.models import SkillVersionRecord
                 from nexus_platform.skills.service import record_use
-                record_use(db, db.get(SkillVersionRecord, UUID(prepared.version_id)), run.principal_id, loaded=False)
+                from nexus_core.runtime.context import ContextDependency
+                from .context_access import merge_dependencies
+                version = db.get(SkillVersionRecord, UUID(prepared.version_id))
+                merge_dependencies(run, (ContextDependency('skill', str(version.skill_id), prepared.version_id),))
+                record_use(db, version, run.principal_id, loaded=False)
                 # Read while the session is open: the later checks run outside the transaction.
                 accepted = deployment_gate_facts(db, behavior.sandbox_profile).sandbox_accepted
                 return run, prepared, accepted
@@ -1084,6 +1092,8 @@ class DurableRuntimeStore:
             await self.emit('skill.script.completed', detail | {'refused': refusal})
             return SkillRun(name, prepared.version, prepared.script.path, refused=refusal)
         settings = load_config().get(behavior.sandbox_profile)
+        if operation and (not settings or settings.backend == 'local' or not accepted):
+            raise RuntimeFault('skill_script_unavailable')
         env_name, path_prefix = None, ''
         if prepared.needs_env:
             # The dependencies were installed when the skill was; this profile needs its own copy (see `reinstall`).

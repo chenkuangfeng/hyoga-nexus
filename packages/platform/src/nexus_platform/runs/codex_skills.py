@@ -27,7 +27,7 @@ class SkillOperation:
     binding: UUID
     digest: str = ""
 
-    def _check(self, db, run) -> str:
+    def _check(self, db, run, prepared=None) -> str:
         if run.cancel_requested_at:
             raise RuntimeFault("cancelled")
         require_context_access(db, run)
@@ -39,6 +39,11 @@ class SkillOperation:
         authorize_resource(db, run.tenant_id, "tool", self.tool, source_tenant_id=row.source_tenant_id,
                            resource_version_id=row.resource_version_id, permission="use")
         name = self.arguments.get("name")
+        if self.tool == "run_skill":
+            from nexus_platform.skills.service import prepare_exec
+            script = prepared or prepare_exec(db, run.tenant_id, agent, name, self.arguments["script"],
+                                              user_id=run.principal_id)
+            return context_digest([self.tool, self.arguments, str(self.binding), script.version_id, script.content_hash])
         draft = skill = None
         if name:
             draft = db.get(SkillDraftRecord, (run.tenant_id, agent, run.principal_id, name), with_for_update=True)
@@ -65,10 +70,10 @@ class SkillOperation:
                 return digest, prior["result"] if prior else None
         return await run_db(read)
 
-    def verify(self, db, run) -> None:
+    def verify(self, db, run, prepared=None) -> None:
         """在技能写事务内持锁复核，禁止审批后更换内容或重放。"""
         state = db.get(NativeRunStateRecord, run.id)
-        if state is None or self.key in (state.progress or {}).get("codex_receipts", {}) or self._check(db, run) != self.digest:
+        if state is None or self.key in (state.progress or {}).get("codex_receipts", {}) or self._check(db, run, prepared) != self.digest:
             raise RuntimeFault("tool_authorization_denied")
 
     def record(self, db, run, result: dict) -> None:

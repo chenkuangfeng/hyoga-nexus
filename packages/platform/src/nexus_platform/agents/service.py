@@ -381,7 +381,7 @@ def check_skill_dependencies(
     if not skill_rows:
         return
     bound_tools = {binding.resource_id for binding in bindings if binding.kind == "tool"}
-    native_superseded = set(SANDBOX_TOOL_NAMES) | {"run_skill"} if runtime_type == "codex" else set()
+    native_superseded = set(SANDBOX_TOOL_NAMES) if runtime_type == "codex" else set()
     for needed in ("load_skill", "read_skill_file"):
         if needed not in bound_tools:
             raise InvalidConfiguration(f"skill_dependency_missing:{needed}")

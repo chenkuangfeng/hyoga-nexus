@@ -8,6 +8,8 @@
     <p class="my-hint">{{ $t('nexusAgent.mySkills.hint') }}</p>
     <t-alert v-if="error" theme="error" :message="error" class="my-alert" />
     <t-loading :loading="loading" size="small">
+      <t-select v-if="!agentId && targets.length" v-model="target" clearable filterable
+        :options="targets" :placeholder="$t('nexusAgent.mySkills.chooseAgent')" />
       <h4 class="my-heading">{{ $t('nexusAgent.mySkills.skills') }}</h4>
       <p v-if="!loading && !skills.length" class="my-empty">{{ $t('nexusAgent.mySkills.empty') }}</p>
       <div v-for="skill in skills" :key="skillKey(skill)" :class="['my-row', { 'my-row--off': !isOffered(skill) }]">
@@ -17,6 +19,11 @@
           <span v-if="skill.version" class="my-tag my-tag--muted">{{ $t('nexusAgent.skillBinding.version', { version: skill.version }) }}</span>
           <span v-for="badge in skillBadges(skill)" :key="badge" class="my-tag">{{ $t(`nexusAgent.mySkills.badge.${badge}`) }}</span>
           <span class="my-spacer" />
+          <label v-if="target && skill.id && isOffered(skill)">
+            {{ $t('nexusAgent.mySkills.activate') }}
+            <t-switch :value="skill.enabled_agent_ids?.includes(target) ?? false"
+              :aria-label="skill.name" @change="(value: boolean) => toggleActivation(skill, value)" />
+          </label>
           <t-link theme="primary" size="small" @click="toggleVersions(skill)">
             {{ $t(open === skillKey(skill) ? 'nexusAgent.mySkills.hideVersions' : 'nexusAgent.mySkills.versions') }}
           </t-link>
@@ -70,6 +77,12 @@
           </t-popconfirm>
         </div>
         <p class="my-note">{{ $t('nexusAgent.mySkills.draftNote') }}</p>
+        <t-link v-if="draft.agent_id" theme="primary" @click="showDraft(draft)">{{ $t('nexusAgent.mySkills.preview') }}</t-link>
+        <div v-if="preview && preview.key === skillKey(draft)">
+          <pre>{{ preview.skill_md }}</pre>
+          <pre v-for="(body, path) in preview.files" :key="path">{{ path }}{{ '\n' }}{{ body }}</pre>
+          <t-button size="small" @click="saveDraft(draft)">{{ $t('nexusAgent.mySkills.confirmSave') }}</t-button>
+        </div>
       </div>
       <h4 v-if="submissions.length" class="my-heading">{{ $t('nexusAgent.share.mine') }}</h4>
       <div v-for="item in submissions" :key="item.id" class="my-row">
@@ -94,6 +107,7 @@ import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
+  activateMySkill, previewMyDraft, confirmMyDraft, listNexusAgents, type DraftPreview,
   archiveMySkill, deleteMySkillDraft, getMyApiPermissions, listMySkills, listMySkillVersions, listMySubmissions,
   restoreMySkill, rollbackMySkill, shareMySkill, submitMySkill, withdrawSubmission,
   type MySkill, type MySkillDraft, type MySkillVersion, type SkillSubmission,
@@ -104,6 +118,32 @@ import { parseInstallFailure } from './skillInstall'
 const props = defineProps<{ tenantId: string, agentId?: string }>()
 const emit = defineEmits<{ (event: 'changed'): void }>()
 const { t } = useI18n()
+
+const target = ref('')
+const targets = ref<Array<{ label: string, value: string }>>([])
+const preview = ref<(DraftPreview & { key: string }) | null>(null)
+
+function toggleActivation(skill: MySkill, value: boolean) {
+  const id = skill.id
+  if (id && target.value) void act(() => activateMySkill(props.tenantId, id, target.value, value))
+}
+
+async function showDraft(draft: MySkillDraft) {
+  const tenant = props.tenantId
+  preview.value = null
+  if (!draft.agent_id) return
+  try {
+    const data = await previewMyDraft(tenant, draft.name, draft.agent_id)
+    if (tenant === props.tenantId) preview.value = { ...data, key: skillKey(draft) }
+  } catch (failure) { error.value = message(failure) }
+}
+
+function saveDraft(draft: MySkillDraft) {
+  const digest = preview.value?.digest
+  const source = draft.agent_id
+  preview.value = null
+  if (digest && source) void act(() => confirmMyDraft(props.tenantId, draft.name, source, digest))
+}
 
 const loading = ref(false)
 const error = ref('')
@@ -148,7 +188,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const listed = await listMySkills(props.tenantId, props.agentId)
+    const listed = await listMySkills(props.tenantId)
     skills.value = listed.skills
     drafts.value = listed.drafts
     submissions.value = await listMySubmissions(props.tenantId).catch(() => [])
@@ -187,10 +227,25 @@ async function act(change: () => Promise<void>, refreshVersionsOf?: MySkill) {
   }
 }
 
-watch(() => [props.tenantId, props.agentId], () => { open.value = ''; void load() }, { immediate: true })
+watch(() => [props.tenantId, props.agentId], async () => {
+  open.value = ''
+  preview.value = null
+  targets.value = []
+  target.value = props.agentId || ''
+  void load()
+  const tenant = props.tenantId
+  if (!props.agentId) {
+    try {
+      const agents = await listNexusAgents(tenant)
+      if (tenant === props.tenantId) targets.value = agents.filter(a => a.status === 'active')
+        .map(a => ({ label: a.name, value: a.id }))
+    } catch (failure) { error.value = message(failure) }
+  }
+}, { immediate: true })
 </script>
 
 <style scoped>
+pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 20rem; }
 .my-hint { margin: 0 0 8px; font-size: var(--app-text-xs); color: var(--td-text-color-secondary); line-height: 1.5; }
 .my-alert { margin-bottom: 8px; }
 .my-heading { margin: 12px 0 6px; font-size: var(--app-text-sm); }

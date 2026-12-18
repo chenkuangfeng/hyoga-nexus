@@ -343,8 +343,8 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   const skillBaseNeeded = form.skills.length ? [...SKILL_BASE_TOOLS] : []
   const toolNames = form.runtime_type === 'codex'
     ? [...new Set([...rawToolNames, ...skillBaseNeeded])].filter(name => CODEX_SUPPORTED_PLATFORM_TOOLS.has(name)
-      || (form.tool_access !== 'read_only' && authoring.includes(name) && ['manage_skill', 'save_skill', 'rollback_skill'].includes(name)))
-    : rawToolNames
+      || (form.tool_access !== 'read_only' && authoring.includes(name) && ['manage_skill', 'save_skill', 'rollback_skill', 'run_skill'].includes(name)))
+    : [...new Set([...rawToolNames, ...skillBaseNeeded])]
   // Tools are bound with this space as their source; the server points a builtin tool at the system space.
   const tools: AgentDraftInput['resource_bindings'] = toolNames.map(name => ({
     kind: 'tool', resource_id: name, resource_version_id: 'v1', source_tenant_id: tenantId, config: {},

@@ -393,3 +393,36 @@ def test_a_script_uses_the_dependencies_built_at_install_time(database, gate, mo
     other.envs_dir = tmp_path / 'nowhere'
     refused = asyncio.run(store.exec_skill('greeter', 'scripts/use.py', [], None, 0, other))
     assert refused.refused == 'skill_env_missing'
+
+
+def test_codex_script_approval_and_no_local_fallback(database, gate, monkeypatch):
+    """审批拒绝、local 档位均不得启动脚本。模拟验收隔离档位验证回调和重放。"""
+    from unittest.mock import AsyncMock
+    from nexus_worker.codex_skills import CodexSkillHandler
+    from nexus_runtimes.native.engine.cancellation import CancellationToken
+    _, run_id, context, task = _run_context(database)
+    store = DurableRuntimeStore(database, context, 'script-worker', task)
+    callback = CodexSkillHandler(store, {'run_skill'})
+    bridge = SimpleNamespace(tool_access='strict', await_decision=AsyncMock(return_value='denied'))
+    request = dict(threadId='t', turnId='u', callId='1', tool='run_skill',
+                   arguments={'name': 'greeter', 'script': 'scripts/go.py'})
+
+    def invoke(key):
+        return asyncio.run(callback(dict(request, callId=key), bridge, CancellationToken()))
+
+    assert 'tool_approval_rejected' in str(invoke('1'))
+    bridge.await_decision.return_value = 'approved'
+    assert 'skill_script_unavailable' in str(invoke('2'))
+    assert 'skill.script.started' not in _kinds(database, run_id)
+    sandbox = SimpleNamespace(close_jobs=AsyncMock())
+    monkeypatch.setattr('nexus_worker.sandbox_runtime.session_for', lambda *a, **k: sandbox)
+    monkeypatch.setattr('nexus_sandbox.settings.load_config',
+                        lambda: SimpleNamespace(get=lambda _: SimpleNamespace(backend='docker')))
+    monkeypatch.setattr('nexus_tools.builtins.sandbox.render_exec', lambda _: 'hello')
+    store.exec_skill = AsyncMock(return_value=SimpleNamespace(refused='', result=SimpleNamespace(
+        timed_out=False, exit_code=0)))
+    result = invoke('3')
+    assert result['success'] and result == invoke('3')
+    store.exec_skill.assert_awaited_once()
+    assert store.exec_skill.await_args.kwargs['operation'].digest
+    sandbox.close_jobs.assert_awaited_once()

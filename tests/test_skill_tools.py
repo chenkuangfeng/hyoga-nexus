@@ -376,3 +376,27 @@ def test_private_skill_requires_manifest_for_python_and_nodejs_scripts(database,
     assert call('manage_skill', action='write_file', name='js-no-pkg',
                 path='package.json', content='{"name":"js-no-pkg","version":"1.0.0"}\n').error_code is None
     assert call('save_skill', name='js-no-pkg').error_code is None
+
+
+def test_confirm_preview_rejects_changed_draft_and_loads_explicit_skill(database, run):
+    from nexus_platform.skills import private
+    from nexus_platform.errors import Conflict
+    from nexus_platform.persistence.models import AgentRecord, RunRecord
+    from nexus_platform.runs.context_catalogs import explicit_skill
+    ctx = run.context
+    key = ctx.tenant_id, ctx.principal_id, ctx.agent_id, 'my-notes'
+    _call(run, 'manage_skill', action='create', skill_md=MD)
+    with database() as db, db.begin():
+        first = private.preview(db, *key)
+    _call(run, 'manage_skill', action='edit', name='my-notes', skill_md=MD + 'New example.')
+    with pytest.raises(Conflict), database() as db, db.begin():
+        private.confirm(db, *key, first['digest'])
+    with database() as db, db.begin():
+        assert private.confirm(db, *key, private.preview(db, *key)['digest'])['version'] == 1
+    with database() as db, db.begin():
+        row = db.get(RunRecord, ctx.run_id)
+        agent = db.get(AgentRecord, ctx.agent_id)
+        result, = explicit_skill(db, row, agent, '/my-notes hello')
+        assert 'New example.' in result.text and result.trust == 'reference'
+        assert result.dependencies[0].kind == 'skill'
+        assert not explicit_skill(db, row, agent, '/missing')

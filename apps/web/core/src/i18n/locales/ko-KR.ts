@@ -9262,6 +9262,11 @@ export default {
       line: "{count}회 사용, 마지막 사용 {when}",
     },
     mySkills: {
+      chooseAgent: "에이전트 선택",
+      activate: "이 에이전트에서 사용",
+      preview: "초안 미리보기",
+      confirmSave: "저장 확인",
+      advanced: "고급 도구 설정",
       title: "내 스킬",
       openButton: "내 스킬",
       hint: "비공개 스킬은 내 대화에서만 사용되며 연결이 필요 없습니다. 대화에서 에이전트에게 작성을 요청하세요(스킬 도구 필요). 저장할 때마다 확인하며, 저장 즉시 사용할 수 있습니다.",

@@ -9271,6 +9271,11 @@ export default {
       line: "Used {count} times, last on {when}",
     },
     mySkills: {
+      chooseAgent: "Choose agent",
+      activate: "Enable for this agent",
+      preview: "Preview draft",
+      confirmSave: "Confirm save",
+      advanced: "Advanced tool settings",
       title: "My skills",
       openButton: "My skills",
       hint: "Private skills are used only in your own conversations and need no binding. Ask the agent to write one in a conversation (it needs the skills tools); you confirm every save, and a saved skill is usable at once.",

@@ -74,9 +74,10 @@ def test_platform_migration_upgrade_downgrade_roundtrip(tmp_path):
             "runs",
             "run_events",
             "outbox_records",
+            "skill_activations",
         } <= tables
         assert {"model_profile_versions", "agent_versions", "agent_draft_bindings"}.isdisjoint(tables)
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "a8c9d0e1f2b3"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "e918c75d4a36"
         assert _unmapped_differences(connection) == []
     engine.dispose()
 
@@ -442,4 +443,19 @@ def test_remove_model_agent_versioning_migration_preserves_populated_data(tmp_pa
         assert pref.settings["behavior"]["compaction_model_profile_id"] == str(chat_profile_id)
         assert "compaction_model_profile_version_id" not in pref.settings["behavior"]
 
+    engine.dispose()
+
+
+def test_skill_activation_migration_roundtrip(tmp_path):
+    """新增启用关系可以单独回退，原技能和版本不变。"""
+    config = Config('alembic.ini')
+    url = config.attributes['database_url'] = 'sqlite:///' + str(tmp_path / 'activation.db')
+    engine = create_engine(url)
+    command.upgrade(config, 'd4f6a8c0b2e1')
+    before = set(sa.inspect(engine).get_table_names())
+    command.upgrade(config, 'e918c75d4a36')
+    assert set(sa.inspect(engine).get_table_names()) == before | {'skill_activations'}
+    assert len(sa.inspect(engine).get_foreign_keys('skill_activations')) == 2
+    command.downgrade(config, 'd4f6a8c0b2e1')
+    assert set(sa.inspect(engine).get_table_names()) == before
     engine.dispose()

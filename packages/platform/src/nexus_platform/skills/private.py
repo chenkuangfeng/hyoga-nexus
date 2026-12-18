@@ -1,6 +1,6 @@
 """Private skills and their drafts (openspec 2026-11-07-skill-evolution, S4; 2026-12-08-workspace-agent-layout).
 
-A private skill belongs to one user under one agent inside one space. Only that user's Runs on that agent see it;
+A private skill belongs to one user in one space. Only that user's Runs on enabled agents see it;
 it is not a platform resource, so it cannot be bound to an agent or granted to anyone. It is created through a
 *draft*: a mutable copy (SKILL.md plus text files) that the model edits with ``manage_skill`` and the user then saves.
 Saving packs the draft into a zip and runs it through the same checks, scan and build pipeline as an upload; the new
@@ -25,7 +25,7 @@ from nexus_platform.authz.audit import audit
 from nexus_platform.errors import Conflict, InvalidConfiguration, NotFound
 from nexus_platform.models.provider_settings import context
 from nexus_platform.persistence.models import (
-    AgentRecord, SkillDraftRecord, SkillRecord, SkillVersionFileRecord, SkillVersionRecord,
+    AgentRecord, SkillActivationRecord, SkillDraftRecord, SkillRecord, SkillVersionFileRecord, SkillVersionRecord,
 )
 from nexus_platform.skills import service
 from nexus_skills.lint import lint
@@ -36,7 +36,7 @@ from nexus_skills.versions import MAX_FILE_CHARS, SkillFileError, check_files, n
 DRAFT_LIMIT = 20
 PRIVATE_LIMIT = 50
 TOTAL_BYTES = 4 * 1024 * 1024
-ATTACHMENT_DIRS = ('refs/', 'scripts/', 'assets/', 'templates/')
+ATTACHMENT_DIRS = ('references/', 'refs/', 'scripts/', 'assets/', 'templates/')
 MANIFEST_FILES = frozenset({'requirements.txt', 'package.json', 'package-lock.json'})
 PRIVATE_SOURCE = 'private'
 
@@ -220,6 +220,7 @@ def sync_from_workspace(db: Session, tenant_id: UUID, user_id: UUID, name: str, 
     if row is None:
         if _taken_elsewhere(db, tenant_id, name):
             raise InvalidConfiguration('skill_name_taken')
+        _check_import(db, tenant_id, user_id, agent_id, name)
         existing = private_skill(db, tenant_id, user_id, name, agent_id=agent_id)
         if existing is not None and existing.archived_at is not None:
             raise Conflict('skill_archived')
@@ -266,6 +267,7 @@ def create(db: Session, tenant_id: UUID, user_id: UUID, skill_md: str, files: di
         raise InvalidConfiguration(str(exc)) from None
     if _taken_elsewhere(db, tenant_id, parsed.name):
         raise InvalidConfiguration('skill_name_taken')
+    _check_import(db, tenant_id, user_id, agent_id, parsed.name)
     if private_skill(db, tenant_id, user_id, parsed.name, agent_id=agent_id) is not None or db.get(
             SkillDraftRecord, (tenant_id, agent_id, user_id, parsed.name)) is not None:
         raise Conflict('skill_draft_exists')
@@ -393,6 +395,7 @@ def save(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, agent_id: UU
     dependency manifest when the chosen sandbox profile cannot run them. Bytes of binary files the draft never
     touched come over from the previous version unchanged.
     """
+    _check_import(db, tenant_id, user_id, agent_id, name)
     draft = _draft(db, tenant_id, user_id, name, agent_id=agent_id)
     skill = private_skill(db, tenant_id, user_id, name, agent_id=agent_id)
     current = db.get(SkillVersionRecord, skill.current_version_id) if skill and skill.current_version_id else None
@@ -497,12 +500,16 @@ def listing(db: Session, tenant_id: UUID, user_id: UUID, *, agent_id: UUID | Non
         if agent_ids else {}
     )
     usage = service.usage_totals(db, [skill.id for skill in owned], user_id)
+    active = {s.id: {str(s.agent_id)} for s in owned}
+    for link in db.scalars(select(SkillActivationRecord).where(SkillActivationRecord.skill_id.in_(active.keys()))):
+        ids = active[link.skill_id]
+        (ids.add if link.enabled else ids.discard)(str(link.agent_id))
     skills = []
     for skill in owned:
         version = db.get(SkillVersionRecord, skill.current_version_id) if skill.current_version_id else None
         latest = db.scalar(select(SkillVersionRecord).where(SkillVersionRecord.skill_id == skill.id)
                            .order_by(SkillVersionRecord.version.desc()).limit(1))
-        skills.append({'name': skill.name,
+        skills.append({'name': skill.name, 'id': str(skill.id), 'enabled_agent_ids': sorted(active[skill.id]),
                        'agent_id': str(skill.agent_id) if skill.agent_id else '',
                        'agent_name': agent_names.get(skill.agent_id, '') if skill.agent_id else '',
                        'version': version.version if version else None,
@@ -532,7 +539,10 @@ def visible_versions(db: Session, tenant_id: UUID, user_id: UUID, *, agent_id: U
         SkillRecord.tenant_id.in_((tenant_id, SYSTEM_TENANT_ID)), SkillRecord.owner_user_id.is_(None)))}
     return {name: version for name, version in db.execute(select(SkillRecord.name, SkillVersionRecord)
         .join(SkillVersionRecord, SkillVersionRecord.id == SkillRecord.current_version_id)
-        .where(SkillRecord.tenant_id == tenant_id, SkillRecord.agent_id == agent_id,
+        .outerjoin(SkillActivationRecord, (SkillActivationRecord.skill_id == SkillRecord.id)
+                   & (SkillActivationRecord.agent_id == agent_id))
+        .where(SkillRecord.tenant_id == tenant_id,
+               func.coalesce(SkillActivationRecord.enabled, SkillRecord.agent_id == agent_id),
                SkillRecord.owner_user_id == user_id, SkillRecord.archived_at.is_(None),
                SkillVersionRecord.build_state == 'ready')) if name not in taken}
 
@@ -550,3 +560,82 @@ def run_as_member(db: Session, principal: Principal, tenant_id: UUID, fn, *args,
     """Run one of the functions above for the calling member inside its own transaction (the API's entry)."""
     with db.begin():
         return fn(db, tenant_id, as_member(db, principal, tenant_id), *args, **kwargs)
+
+
+def _lock_agent(db, tenant_id, agent_id):
+    # 创建草稿、发布和启用共用一把锁，防止并发启用两个同名来源。
+    agent = db.scalar(select(AgentRecord).where(AgentRecord.tenant_id == tenant_id,
+                                                AgentRecord.id == agent_id).with_for_update())
+    if not agent:
+        raise NotFound('agent_not_found')
+    return agent
+
+
+def _check_import(db, tenant_id, user_id, agent_id, name, exclude=None):
+    _lock_agent(db, tenant_id, agent_id)
+    conflict = db.scalar(select(SkillRecord.id).join(SkillActivationRecord).where(
+        SkillRecord.tenant_id == tenant_id, SkillRecord.owner_user_id == user_id,
+        SkillRecord.name == name, SkillRecord.id != exclude, SkillRecord.agent_id != agent_id,
+        SkillActivationRecord.agent_id == agent_id, SkillActivationRecord.enabled.is_(True)))
+    if conflict:
+        raise Conflict('skill_name_taken')
+
+
+def set_enabled(db, tenant_id, user_id, skill_id, agent_id, enabled):
+    """只允许所有者在自己能运行的同租户智能体复用版本，不复制技能或授予工具权限。"""
+    from nexus_platform.agents.access import require_agent_permission
+    agent = _lock_agent(db, tenant_id, agent_id)
+    require_agent_permission(db, tenant_id, user_id, agent, 'run')
+    skill = db.scalar(select(SkillRecord).where(SkillRecord.id == skill_id,
+        SkillRecord.tenant_id == tenant_id, SkillRecord.owner_user_id == user_id).with_for_update())
+    if not skill:
+        raise NotFound('skill_not_found')
+    if enabled:
+        if agent.status != 'active':
+            raise NotFound('agent_not_found')
+        if skill.archived_at or _taken_elsewhere(db, tenant_id, skill.name):
+            raise Conflict('skill_unavailable')
+        _check_import(db, tenant_id, user_id, agent_id, skill.name, skill.id)
+        if agent_id != skill.agent_id and (private_skill(db, tenant_id, user_id, skill.name, agent_id=agent_id)
+                or db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, skill.name))):
+            raise Conflict('skill_name_taken')
+    db.merge(SkillActivationRecord(skill_id=skill_id, agent_id=agent_id, enabled=enabled))
+    db.flush()
+    audit(db, tenant_id, user_id, 'skill.activation', 'skill', str(skill.id),
+          {'agent_id': str(agent_id), 'enabled': enabled})
+    return {'enabled': enabled}
+
+
+def preview(db, tenant_id, user_id, agent_id, name):
+    """返回所有者的草稿和确认摘要。锁定后可用于同事务保存。"""
+    from nexus_core.runtime.context import context_digest
+    row = db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, name), with_for_update=True)
+    if not row:
+        raise NotFound('skill_draft_not_found')
+    return {'skill_md': row.skill_md, 'files': row.files, 'digest': context_digest(
+        [str(agent_id), name, row.base_hash, row.skill_md, row.files])}
+
+
+def confirm(db, tenant_id, user_id, agent_id, name, digest):
+    """仅接受用户已预览的草稿，复查来源智能体与保存工具授权。"""
+    from nexus_core.native import NativePolicy
+    from nexus_platform.agents.access import require_agent_permission
+    from nexus_platform.authz.resources import authorize_resource
+    from nexus_platform.persistence.models import ResourceBindingRecord
+    from nexus_platform.skills.codex import authoring_tools
+    agent = _lock_agent(db, tenant_id, agent_id)
+    require_agent_permission(db, tenant_id, user_id, agent, 'run')
+    policy = NativePolicy(**agent.budgets.get('behavior', {}))
+    binding = db.scalar(select(ResourceBindingRecord).where(
+        ResourceBindingRecord.agent_id == agent_id, ResourceBindingRecord.kind == 'tool',
+        ResourceBindingRecord.resource_id == 'save_skill').with_for_update())
+    if (agent.status != 'active' or not binding or (binding.binding_config or {}).get('enabled') is False
+            or policy.tool_access == 'read_only' or not policy.tool_groups_enabled.get('skills', True)
+            or (agent.runtime_type != 'native' and (agent.runtime_type != 'codex'
+                or 'save_skill' not in authoring_tools(tenant_id)))):
+        raise NotFound('skill_unavailable')
+    authorize_resource(db, tenant_id, 'tool', 'save_skill', source_tenant_id=binding.source_tenant_id,
+                       resource_version_id=binding.resource_version_id, permission='use')
+    if preview(db, tenant_id, user_id, agent_id, name)['digest'] != digest:
+        raise Conflict('skill_base_changed')
+    return save(db, tenant_id, user_id, name, agent_id=agent_id, profile=policy.sandbox_profile)

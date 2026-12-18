@@ -130,3 +130,42 @@ def test_search_ranking_prefers_name_matches_and_lists_everything_for_an_empty_q
     assert bridge.search(catalog, ['weather'], 5) == ['weather_lookup', 'stock_quote']
     assert bridge.search(catalog, [''], 5) == ['stock_quote', 'weather_lookup']
     assert bridge.search(catalog, ['zzz'], 5) == []
+
+
+def test_compact_projection_aliases_and_schema_budget():
+    from nexus_tools.compact import project, _route
+    from nexus_tools.builtins.registration import builtins
+    definitions = builtins().definitions()
+    base, other = project(definitions)
+    assert len(base) <= 12 and 'save_skill' in other
+    assert sum(map(bridge.estimate_tokens, base)) < sum(map(bridge.estimate_tokens, definitions)) // 2
+    for name, arguments, expected in [
+        ('skill', {'name': 'demo'}, 'load_skill'),
+        ('skill', {'name': 'demo', 'path': 'a'}, 'read_skill_file'),
+        ('skill', {'query': 'a'}, 'search_skills'),
+        ('shell', {'action': 'cancel', 'job_id': 'a'}, 'job_cancel'),
+        ('shell', {'command': 'pwd'}, 'bash'),
+        ('read_file', {'handle': 'a'}, 'read_tool_output'),
+        ('exec_skill', {}, 'run_skill'),
+    ]:
+        routed = _route(ToolCall('request', name, json.dumps(arguments)))
+        assert routed.name == expected and routed.id == 'request'
+    assert _route(ToolCall('bad', 'shell', '{"action":"unknown"}')) is None
+
+
+def test_compact_gateway_rechecks_real_operation_after_discovery():
+    from nexus_core.runtime import RuntimeFault
+    from nexus_tools.compact import CompactGateway
+    original, port, seen = make()
+    gateway = CompactGateway(original.registry, port, original.bindings, run_id='r', session_id='s',
+                             tenant_id='t', defer_min_tokens=2500)
+    base = asyncio.run(gateway.definitions())
+    assert not run(gateway, 'tool_search', queries=['weather_lookup']).error_code
+    assert 'weather_lookup' in {d.name for d in gateway.for_turn(base, gateway.discovery_state)}
+
+    async def revoke(*_):
+        raise RuntimeFault('tool_authorization_denied')
+
+    port.authorize = revoke
+    assert run(gateway, 'weather_lookup').error_code == 'tool_authorization_denied'
+    assert seen == []

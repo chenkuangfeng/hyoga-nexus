@@ -294,3 +294,37 @@ def rescan_skill_version(tenant_id: UUID, name: str, version: int, principal: Pr
                          db: Session = Depends(get_database_session)) -> dict[str, Any]:
     """Scan a published version again with the current scanner (administrators). Content is unchanged."""
     return skills.rescan(db, principal, tenant_id, name, version)
+
+
+class ActivationRequest(BaseModel):
+    enabled: bool = Field(strict=True)
+
+
+@router.put("/tenants/{tenant_id}/my-skills/{skill_id}/agents/{agent_id}")
+def activate_my_skill(tenant_id: UUID, skill_id: UUID, agent_id: UUID, body: ActivationRequest,
+                      principal: Principal = Depends(get_principal),
+                      db: Session = Depends(get_database_session)) -> dict[str, Any]:
+    """更改本人技能在指定智能体上的可见性。"""
+    from nexus_platform.skills import private
+    return private.run_as_member(db, principal, tenant_id, private.set_enabled, skill_id, agent_id, body.enabled)
+
+
+class ConfirmDraftRequest(BaseModel):
+    digest: str = Field(min_length=1, max_length=128)
+
+
+@router.get("/tenants/{tenant_id}/my-skill-drafts/{name}")
+def draft_preview(tenant_id: UUID, name: str, agent_id: UUID, principal: Principal = Depends(get_principal),
+                  db: Session = Depends(get_database_session)) -> dict[str, Any]:
+    """查看本人在来源智能体中的草稿。"""
+    from nexus_platform.skills import private
+    return private.run_as_member(db, principal, tenant_id, private.preview, agent_id, name)
+
+
+@router.post("/tenants/{tenant_id}/my-skill-drafts/{name}/save")
+def confirm_draft(tenant_id: UUID, name: str, agent_id: UUID, body: ConfirmDraftRequest,
+                  principal: Principal = Depends(get_principal),
+                  db: Session = Depends(get_database_session)) -> dict[str, Any]:
+    """用户确认保存预览过的内容。"""
+    from nexus_platform.skills import private
+    return private.run_as_member(db, principal, tenant_id, private.confirm, agent_id, name, body.digest)

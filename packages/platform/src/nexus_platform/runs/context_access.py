@@ -132,6 +132,7 @@ def sources_allowed(db: Session, run: RunRecord, dependencies) -> bool:
             grants = ResourceAuthorizationBatch(db, run.tenant_id,
                 [('skill', rows[v.skill_id].name, v.tenant_id, str(v.id))
                  for v in versions.values() if v.skill_id in rows])
+            active_private = None
             for d in skills:
                 v = versions.get(d.version)
                 skill = rows.get(v.skill_id) if v else None
@@ -139,15 +140,18 @@ def sources_allowed(db: Session, run: RunRecord, dependencies) -> bool:
                         or str(skill.id) != d.resource_id):
                     return False
                 if skill.owner_user_id:
-                    run_agent_raw = (run.config_snapshot or {}).get('agent_id')
-                    run_agent_id = None
-                    if run_agent_raw:
+                    from nexus_platform.skills.private import visible_versions
+                    if skill.tenant_id != run.tenant_id or skill.owner_user_id != run.principal_id:
+                        return False
+                    if active_private is None:
                         try:
-                            run_agent_id = UUID(str(run_agent_raw))
+                            agent = UUID(str((run.config_snapshot or {}).get('agent_id')))
                         except (ValueError, TypeError):
-                            run_agent_id = None
-                    if (skill.tenant_id != run.tenant_id or skill.owner_user_id != run.principal_id
-                            or (skill.agent_id is not None and skill.agent_id != run_agent_id)):
+                            return False
+                        # 新版本不撤销本人历史。停用、归档和同名替代必须阻止历史重放。
+                        active_private = {item.skill_id for item in visible_versions(
+                            db, run.tenant_id, run.principal_id, agent_id=agent).values()}
+                    if skill.id not in active_private:
                         return False
                 else:
                     grants.authorize('skill', skill.name, v.tenant_id, str(v.id))

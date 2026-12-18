@@ -30,6 +30,7 @@ from .subagent import SubagentRunner
 import nexus_platform.persistence.models.schedule  # noqa: F401  (registers cron_jobs with the metadata)
 from nexus_runtimes.native.engine import CancellationToken, RunOrchestrator
 from nexus_runtimes.native.models.openai_compatible import OpenAICompatibleModel
+from nexus_tools.compact import CompactGateway
 from nexus_tools.gateway import AuthorizedToolGateway, OutputSpill
 from nexus_tools.builtins import builtins
 
@@ -296,13 +297,20 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             elif 'schedule' not in hidden:
                 from .schedule import ScheduleBridge
                 services.schedule = ScheduleBridge(factory, context.principal, context.tenant_id, context.session_id)
-            gateway = AuthorizedToolGateway(registry, tool_access, bound, run_id=str(context.run_id),
+            state = context.progress.state
+            compact = state.setdefault('compact_tools',
+                policy.compact_tools and context.progress.turns == 0)
+            gateway_type = CompactGateway if compact else AuthorizedToolGateway
+            gateway = gateway_type(registry, tool_access, bound, run_id=str(context.run_id),
                 session_id=str(context.session_id), tenant_id=str(context.tenant_id),
                 services=services, spill=spill,
                 defer_output_projection=True, turn_budget=output_budget.turn, injection_scan=policy.tool_injection_scan,
                 tool_access=effective_tool_access,
-                hidden_groups=hidden, defer_min_tokens=policy.tool_search_min_tokens)
-            if context.mcp_service_ids:
+                hidden_groups=hidden, defer_min_tokens=policy.tool_search_min_tokens,
+                **({'discovery_state': state} if compact else {}))
+            if state.get('standalone_greeting'):
+                bound.clear()
+            elif context.mcp_service_ids:
                 # MCP tools bound to the agent (openspec 2026-11-08-mcp, 1.6): projected from live service/tool/policy
                 # state and registered so they flow through the same authorized gateway as builtins. Every call rechecks.
                 from .mcp_tools import register_mcp_tools

@@ -65,7 +65,7 @@
 
 终端和工作区文件工具在智能体编辑器及企业工具目录中归入「基础」展示组，内部稳定名称保留 `sandbox_*`。它们仍由 sandbox backend 通过 Run 的 `SandboxSessionPort` 执行，并继续经过部署可用性、隔离验收、workspace 虚拟路径、实时授权、审批和危险命令守卫；此处的分组调整不赋予 worker 宿主机任意文件或命令访问权。旧智能体保存的 `tool_groups_enabled.sandbox` 值不再控制这些工具。
 
-- **渐进加载**（`bridge.py`）：`source == 'mcp'` 或声明 `deferrable` 的工具，其 schema 估算 token 之和达到 `NativePolicy.tool_search_min_tokens`（默认 2500，0 关闭）时，不再直接发给模型，改为 `tool_search` / `tool_describe` / `tool_call` 桥接工具，并在存在合格只读工具时增加 `tool_batch`。估算采用紧凑 JSON 和约 3 字符/token 的启发式，并非供应商实际 token。38 个内置工具中 5 个高频核心工具直接提供（对齐 pi 模式保留工作区读写/局部修改/终端执行四大件加上问询 `ask_user`），其余 33 个工具按需发现；与桥接工具组合后，请求中的工具数量由实际绑定、可用性与是否提供只读流水线决定。桥接目录只列工具名，匹配结果默认返回简介，include_schema 可直接返回命中 schema，`tool_describe` 按需返回完整 schema；智能体编辑器可覆盖阈值。Run 内工具块不变。`tool_call` 展开为真实工具后走完整网关管线；只能调用已绑定、已授权、未被分组隐藏、且确实被延迟的工具。
+- **兼容模式的渐进加载**（`bridge.py`，仅在自定义非零阈值、历史恢复或独立网关中使用）：`source == 'mcp'` 或声明 `deferrable` 的工具，其 schema 估算 token 之和达到 `NativePolicy.tool_search_min_tokens`（0 关闭）时，不再直接发给模型，改为 `tool_search` / `tool_describe` / `tool_call` 桥接工具，并在存在合格只读工具时增加 `tool_batch`。估算采用紧凑 JSON 和约 3 字符/token 的启发式，并非供应商实际 token。38 个内置工具中 5 个高频核心工具直接提供（对齐 pi 模式保留工作区读写/局部修改/终端执行四大件加上问询 `ask_user`），其余 33 个工具按需发现；与桥接工具组合后，请求中的工具数量由实际绑定、可用性与是否提供只读流水线决定。桥接目录只列工具名，匹配结果默认返回简介，include_schema 可直接返回命中 schema，`tool_describe` 按需返回完整 schema；智能体编辑器可覆盖阈值。Run 内工具块不变。`tool_call` 展开为真实工具后走完整网关管线；只能调用已绑定、已授权、未被分组隐藏、且确实被延迟的工具。
 - **schema 清洗**（`nexus_core.schema`）：发给供应商的是清洗后的副本（属性名、类型数组、缺失的 `properties` 与 `required`、`$ref` 旁的 `default`、顶层组合子），模型返回的参数由 `restore` 还原属性名。
 - **Web 工具**（`builtins/web.py`、`web/`，`web` 组）：`web_search` 的后端注册表有 tavily、brave、searxng，请求形状按各家公开 API 编写，未对真实服务验证；`web_fetch` 逐跳校验（协议、端口 80/443/8080/8443、解析出的每个地址都必须是公网地址），连接到校验过的字面地址并保留 SNI，手动跟随最多 5 次重定向，正文有字节上限；结果带「外部网页内容」前缀，并经过网关的注入扫描。`[web].enabled` 默认关闭。
 
@@ -83,3 +83,19 @@
 `read_conversation` 可用 `session_id=current` 回查当前会话的授权原文和工具结果，来源仍加入当前 Run 的上下文授权依赖，不能重放工具。其他会话继续遵守本人、同空间和来源授权约束。`offset` 仅作用于指定消息序号，工具文本明确提供 `next_offset`，单页和单条长度限制保持。
 
 Native 普通和审批恢复先保存完整公开结果；请求装配需要外置时，平台验证活跃 Run/worker 租约、成员、消息归属、内容和工具调用来源，幂等写入 tool_outputs，并仅更新 messages 的 tool_output_id/output_complete 元数据，不改写正文。tool_invocations 仍保存调用状态与至多4000字符的执行摘录，不是完整结果仓库。子任务通过父 Run 的完成调用和公开输出前缀验证来源，不将子任务消息混入父会话。不信任处理器自报引用；读取工具结果不再次外置。超过宿主保存上限明确不完整，未绑定读取器的超预算正文明确失败。`read_conversation` 可用 message_id（摘要中的 source_id）替代 sequence；当前会话选中工具消息时，通过平台验证其关联调用后读取外置保存正文，offset/next_offset 分页。其他 Run 的直接 read_tool_output 仍拒绝；其他会话不扩展工具正文范围。
+
+## Native 精简工具
+
+Native Worker 默认使用 `compact.py`。它从通过组开关、绑定、运行权限和资源授权的工具生成首轮定义。无任务的独立首轮问候省略工具与技能目录。普通请求最多展示以下 12 个入口，具体数量随授权减少。
+
+| 模型入口 | 受控操作 |
+| --- | --- |
+| `skill` | `name` 加载正文，`name + path` 读取附件，`query` 检索。使用各自的原始权限 |
+| `shell` | `action` 的 run、start、wait、cancel 对应 bash 和三个 job 操作，省略时为 run |
+| `read_file` | 按 path 读取文件或按 handle 读取外置工具结果 |
+| `write_file`、`edit_file`、`ask_user`、`run_skill`、`web_search`、`web_fetch`、`analyze_image`、`delegate_task` | 原始操作，各自授权 |
+| `tool_search` | 有延迟工具时提供。最近一次命中最多 10 项，后续轮次按名称加入真实定义 |
+
+目录包括记忆、知识库、计划、检查点、技能维护、文件检索及 MCP。搜索结果只影响展示。旧调用名仍走原网关，`exec_skill` 兼容映射到 `run_skill`。投影在并发调度、审批和执行前解析到具体操作，不能通过别名绕过权限。Run 记录首轮和候选定义摘要，恢复时发生变更则停止。上下文预算和轨迹按每轮实际定义计算。
+
+`tool_search_min_tokens` 默认值 2500 选择精简模式。显式配置 0 时展开原工具，其他自定义值沿用旧阈值策略。以全部内置定义做静态估算，完整 38 项约 7443 tokens，精简首轮 12 项约 2215 tokens。实际费用取决于绑定、搜索次数与模型分词。

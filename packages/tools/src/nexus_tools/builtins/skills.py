@@ -212,7 +212,7 @@ def skills_tools():
         'Make one of the user\'s private skills use a different saved version (older or newer). Nothing is deleted.',
         {'type': 'object', 'properties': {'name': _NAME, 'version': {'type': 'integer', 'minimum': 1}},
          'required': ['name', 'version'], 'additionalProperties': False},
-        side_effects=True, risk='write'), rollback, lambda r: r.data)
+        side_effects=True, risk='destructive', requires_approval=True), rollback, lambda r: r.data)
 
     async def search(arguments, context):
         services = _store(context)

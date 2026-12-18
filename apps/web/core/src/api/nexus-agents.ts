@@ -298,6 +298,8 @@ export async function stopSkillInstall(tenantId: string, name: string, version: 
 
 /** One of the caller's private skills (scoped to one agent). Only the owner ever receives these. */
 export interface MySkill {
+  id?: string
+  enabled_agent_ids?: string[]
   name: string
   /** Owning agent id (empty only in legacy fixtures). */
   agent_id?: string
@@ -481,4 +483,27 @@ export async function rescanSkillVersion(tenantId: string, name: string, version
 export async function downloadSkillBundle(tenantId: string, name: string, version?: number): Promise<Blob> {
   const query = version ? `?version=${version}` : ''
   return await getDown(`${skillPath(tenantId, name)}/bundle${query}`)
+}
+
+export interface DraftPreview {
+  digest: string
+  skill_md: string
+  files: Record<string, string>
+}
+
+/** 按来源智能体读取本人草稿，摘要用于确认保存。 */
+export async function previewMyDraft(tenantId: string, name: string, agentId: string): Promise<DraftPreview> {
+  const data = await get<DraftPreview>(`${tenantPath(tenantId)}/my-skill-drafts/${encodeURIComponent(name)}${agentQuery(agentId)}`)
+  if (!data || typeof data.digest !== 'string' || typeof data.skill_md !== 'string'
+    || !data.files || typeof data.files !== 'object' || Array.isArray(data.files)
+    || Object.values(data.files).some(body => typeof body !== 'string')) throw new Error('invalid_draft')
+  return data
+}
+
+export async function confirmMyDraft(tenantId: string, name: string, agentId: string, digest: string): Promise<void> {
+  await post(`${tenantPath(tenantId)}/my-skill-drafts/${encodeURIComponent(name)}/save${agentQuery(agentId)}`, { digest })
+}
+
+export async function activateMySkill(tenantId: string, id: string, agentId: string, enabled: boolean): Promise<void> {
+  await put(`${mySkillPath(tenantId, id)}/agents/${encodeURIComponent(agentId)}`, { enabled })
 }

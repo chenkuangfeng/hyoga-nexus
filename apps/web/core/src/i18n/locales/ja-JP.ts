@@ -9262,6 +9262,11 @@ export default {
       line: "{count} 回使用、最終使用 {when}",
     },
     mySkills: {
+      chooseAgent: "エージェントを選択",
+      activate: "このエージェントで有効にする",
+      preview: "下書きを確認",
+      confirmSave: "保存を確定",
+      advanced: "ツールの詳細設定",
       title: "マイスキル",
       openButton: "マイスキル",
       hint: "プライベートスキルはあなた自身の会話でのみ使われ、紐付けは不要です。会話でエージェントに作成を頼んでください（スキルツールが必要）。保存のたびに確認があり、保存後すぐ使えます。",

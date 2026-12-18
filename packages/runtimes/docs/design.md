@@ -203,3 +203,9 @@ Responses 直连和文件登录按 Turn 写入平台可见的开发者指令、�
 Chat Completions 与 Anthropic Messages 只接收平铺函数。转换桥把 CLI 声明的 `mcp__nexus_platform` 命名空间按 `mcp__nexus_platform__工具名` 展开，历史调用保持相同名称。回传仅还原本次声明过的映射，遇到重名拒绝请求。
 
 基础指令被覆盖时，`project_input` 在预算计算前检查首轮独立问候，仅对明确的问候词按宿主键省略 `skills:catalog`、`knowledge:catalog`、`memory:resident`。带任务的问候、已有会话或含压缩摘要的请求保持完整资料。角色、插件贡献和用户原文保持不变，转换桥不按文本内容删除消息。
+
+## 受控技能脚本
+
+Native 按本轮投影计入工具预算。已有审批恢复继续使用原协议。Codex 的 `run_skill` 仅由已验证的交互线程通过动态工具发起，受严格隔离、租户白名单、工具绑定、技能组、脚本开关和已验收的隔离档位约束。只读 MCP 不提供执行。审批摘要绑定脚本参数和已发布版本，执行前复核。外部进程启动前写入调用回执，断线后同一调用不会重新启动进程。对于已尝试但无法恢复结果的操作返回 `skill_execution_already_attempted`。
+
+Codex 的 `strict` 模式将 CLI 工作区设为只读，平台动态操作仍逐次审批。普通 `read_only` 不注册动态写入或脚本工具。Codex 脚本不会回退到 local 或 CLI 命令。Native 原有部署许可独立生效。

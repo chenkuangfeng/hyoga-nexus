@@ -322,3 +322,52 @@ def test_python_and_nodejs_scripts_require_corresponding_manifests(database, ids
         {'scripts/go.mjs': 'console.log(1);\n'}, agent_id=agent_id)
     with pytest.raises(InvalidConfiguration, match='skill_nodejs_package_json_required'):
         _do(database, private.save, tenant.id, alice, 'node-notes', agent_id=agent_id)
+
+
+def test_activation_refreshes_existing_session_and_revokes_access(database, ids):
+    tenant, model, owner, origin = ids
+    target = _agent(database, tenant, model, [], name='Reader')
+    _save(database, tenant, owner, origin, files={'references/guide.md': 'example'})
+    with database() as db:
+        session = create_session(db, PRINCIPAL, tenant.id, agent_id=target, title='existing')
+        sid = session.id
+        skill_id = db.scalar(select(SkillRecord.id).where(SkillRecord.name == 'my-notes'))
+        other = resolve_user(db, Principal(id='bob', issuer='test')).id
+    index = lambda: _do(database, session_index, tenant.id, sid, target, owner)
+    assert 'my-notes' not in index()
+    _do(database, private.set_enabled, tenant.id, owner, skill_id, target, True)
+    assert 'my-notes' in index()
+    assert 'example' in _do(database, read_for_run, tenant.id, target, 'my-notes', 'references/guide.md', owner)
+    with pytest.raises(NotFound):
+        _do(database, read_for_run, tenant.id, target, 'my-notes', user_id=other)
+    with pytest.raises(Conflict):
+        _do(database, private.create, tenant.id, owner, MD, agent_id=target)
+    _do(database, private.set_enabled, tenant.id, owner, skill_id, target, False)
+    assert 'my-notes' not in index()
+    with pytest.raises(NotFound):
+        _do(database, read_for_run, tenant.id, target, 'my-notes', user_id=owner)
+    _save(database, tenant, owner, target)
+    with pytest.raises(Conflict):
+        _do(database, private.set_enabled, tenant.id, owner, skill_id, target, True)
+
+
+def test_my_skill_activation_and_draft_http(database, ids):
+    tenant, model, owner, origin = ids
+    target = _agent(database, tenant, model, [], name='Reader')
+    _save(database, tenant, owner, origin)
+    base = f'/api/v1/tenants/{tenant.id}'
+    client = _client(database, PRINCIPAL)
+    skill, = client.get(base + '/my-skills').json()['skills']
+    path = f"{base}/my-skills/{skill['id']}/agents/{target}"
+    assert client.put(path, json={'enabled': True}).json() == {'enabled': True}
+    listed, = client.get(base + '/my-skills').json()['skills']
+    assert set(listed['enabled_agent_ids']) == {str(origin), str(target)}
+    _do(database, private.create, tenant.id, owner, MD.replace('my-notes', 'scratch'), agent_id=origin)
+    draft = base + '/my-skill-drafts/scratch'
+    preview = client.get(f'{draft}?agent_id={origin}').json()
+    assert 'scratch' in preview['skill_md']
+    # 来源智能体没有 save_skill 权限，预览不会授予保存能力。
+    assert client.post(f'{draft}/save?agent_id={origin}', json={'digest': preview['digest']}).status_code == 404
+    stranger = _client(database, Principal(id='mallory', issuer='test'))
+    assert stranger.get(f'{draft}?agent_id={origin}').status_code in (403, 404)
+    assert stranger.put(path, json={'enabled': False}).status_code in (403, 404)

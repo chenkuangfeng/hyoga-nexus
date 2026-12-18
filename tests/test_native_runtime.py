@@ -55,7 +55,9 @@ def call(name, arguments='{}', id=None):
     return ModelChunk('tool_call', tool_call=ToolCall(id or str(new_id()), name, arguments))
 
 
-def stack(factory, names=(), budgets=None, shared=False):
+def stack(factory, names=(), budgets=None, shared=False, message=None):
+    if message is None:
+        message = 'Hello, use the configured tools' if names else 'Hello'
     principal = Principal('native-owner', 'test')
     budgets = dict(budgets or {'max_tokens': 100000})
     window = budgets.pop('context_window_k', 200)
@@ -83,7 +85,7 @@ def stack(factory, names=(), budgets=None, shared=False):
             budgets=budgets or {'max_tokens': 100000}, bindings=[{'kind': 'tool', 'resource_id': name,
                 'resource_version_id': 'v1', 'source_tenant_id': str(source.id), 'config': {}} for name in names])
         session = create_session(db, principal, tenant.id, agent_id=agent.id)
-        run, _ = create_run(db, principal, tenant.id, session.id, message='Hello', idempotency_key='first')
+        run, _ = create_run(db, principal, tenant.id, session.id, message=message, idempotency_key='first')
     return principal, tenant, session, run, grants
 
 
@@ -480,3 +482,18 @@ def test_unverified_sandbox_capability_is_not_executable(database):
     assert not seen
     with database() as db:
         assert db.scalar(select(ToolInvocationRecord).where(ToolInvocationRecord.run_id == run.id)).error_code == 'sandbox_unavailable'
+
+
+def test_standalone_greeting_omits_tools(database):
+    stack(database, ['load_skill', 'read_skill_file'], message='你好！')
+    model = FakeModel([[ModelChunk('text', text='你好')]])
+    assert run_once(database, 'worker', model_factory=lambda _: model)
+    assert model.requests[0].tools == ()
+
+
+def test_discovery_supplies_real_schema_next_turn(database):
+    stack(database, ['todo'])
+    model = FakeModel([[call('tool_search', '{"queries":["todo"]}')], [ModelChunk('text', text='done')]])
+    assert run_once(database, 'worker', model_factory=lambda _: model)
+    assert [t.name for t in model.requests[0].tools] == ['tool_search']
+    assert [t.name for t in model.requests[1].tools] == ['tool_search', 'todo']

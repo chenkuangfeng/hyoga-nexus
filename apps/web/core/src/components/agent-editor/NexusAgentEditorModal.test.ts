@@ -124,7 +124,7 @@ test('Codex 展示全部选项，单选和批量跳过不兼容技能与工具�
   skillEntry('host','builtin',{execution:'local'}),
   skillEntry('stateful','builtin',{tools:['todo']}),
   skillEntry('net','builtin',{codex_unsupported_capability:'network_control'}),
-  skillEntry('files','builtin',{tools:['bash','run_skill','web_fetch']}),
+  skillEntry('files','builtin',{tools:['bash','web_fetch']}),
  ]
  const s = setup(t,{personal:true, tools, skills:listed})
  await flush()
@@ -132,6 +132,7 @@ test('Codex 展示全部选项，单选和批量跳过不兼容技能与工具�
  vm.form.runtime_type = 'codex'
  assert.equal(vm.toolGroups[0].tools.length,5)
  assert.equal(vm.skillGroups[0].items.length,4)
+ assert.equal(vm.skillReason(skillEntry('script','builtin',{tools:['run_skill']})), 'nexusAgent.codexDependency')
  assert.deepEqual(listed.map(skill => vm.skillReason(skill)), [
   'nexusAgent.codexLocal','nexusAgent.codexDependency','nexusAgent.codexCapability','',
  ])

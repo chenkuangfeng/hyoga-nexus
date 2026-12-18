@@ -290,6 +290,7 @@ class AuthorizedToolGateway:
         if call.name == tool_bridge.TOOL_SEARCH:
             found = tool_bridge.search(catalog, [q for q in arguments.get('queries', []) if isinstance(q, str)],
                                        min(int(arguments.get('limit', 5) or 5), tool_bridge.MAX_RESULTS))
+            found = self._search_results(found)
             text = (tool_bridge.describe(catalog, found) if arguments.get('include_schema') else
                     '\n'.join(f'- {n}: {catalog[n].description.strip().splitlines()[0][:100]}' for n in found)) or 'no matching tools'
         else:
@@ -303,6 +304,10 @@ class AuthorizedToolGateway:
         self.turn_used += len(text)
         await self.access.finish(invocation_id, 'completed', text, None)
         return ToolResult(text, tool_output_id=output_id, output_complete=complete)
+
+    def _search_results(self, names):
+        """子类可限制本轮展示的目录项。"""
+        return names
 
     def _public_limit(self) -> int:
         """Bound host buffering independently of Native request-capacity decisions."""

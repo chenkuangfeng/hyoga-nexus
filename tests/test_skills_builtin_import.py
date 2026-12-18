@@ -59,7 +59,7 @@ def test_builtin_skills_are_listed_in_every_space(database):
     assert all(r['source'] == 'builtin' and r['source_tenant_id'] == str(SYSTEM_TENANT_ID) and not r['disabled']
                for r in builtin.values())
     # What an agent needs to bind a skill: the version id and the tools it declares.
-    assert builtin['weekly-report']['tools'] == ['read_memory', 'search_memory'] and builtin['text-stats']['tools'] == []
+    assert builtin['weekly-report']['tools'] == ['read_memory', 'search_memory'] and builtin['text-stats']['tools'] == ['run_skill']
     assert all(r['version_id'] and r['execution'] == 'sandbox' and r['model_invocable'] for r in builtin.values())
 
 
@@ -80,3 +80,12 @@ def test_operator_import_reports_failures_per_folder(database, tmp_path):
     with database() as db:
         results = import_builtin_as(db, SYSTEM_USER_ID, tmp_path)
     assert [(r['folder'], r['status']) for r in results] == [('broken', 'failed')]
+
+
+def test_system_creator_import(database):
+    _tenant(database)
+    _make_platform_admin(database)
+    with database() as db:
+        result, = import_builtin(db, PRINCIPAL, ROOT.parent / 'system')
+        assert result['status'] == 'published', result
+        assert result['skill'] == 'skill-creator'

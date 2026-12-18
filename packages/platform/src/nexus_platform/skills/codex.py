@@ -14,7 +14,7 @@ def unsupported_codex_capability(extra: object) -> str | None:
     return next((name for name in required if isinstance(name, str) and not matrix.supports(name)), None)
 
 
-AUTHORING_TOOLS = frozenset({"manage_skill", "save_skill", "rollback_skill"})
+AUTHORING_TOOLS = frozenset({"manage_skill", "save_skill", "rollback_skill", "run_skill"})
 
 
 def authoring_tools(tenant_id, settings=None) -> frozenset[str]:

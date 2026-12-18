@@ -218,7 +218,7 @@ class RunOrchestrator:
                 definitions = await self.tools.definitions()
                 self.context.freeze(definitions)
                 if hasattr(self.store, 'freeze_context_tools'):
-                    await self.store.freeze_context_tools(definitions)
+                    await self.store.freeze_context_tools(getattr(self.tools, 'frozen_catalog', definitions))
                 await self._hook(run_id, 'agent.before')
                 await self._transform(run_id, 'agent.before', progress.turns, history, done)
                 if self.policy.project_name and not state.get('project_injected'):
@@ -260,7 +260,7 @@ class RunOrchestrator:
                     self.context.ensure_frozen(definitions)
                     # Last allowed turn: withdraw tools and say so; any call the model still makes is refused below.
                     last_turn = progress.turns >= budget.max_rounds
-                    turn_definitions = definitions
+                    turn_definitions = self.tools.for_turn(definitions, state) if hasattr(self.tools, 'for_turn') else definitions
                     if last_turn:
                         turn_definitions = ()
                     step_messages = ()
@@ -459,7 +459,7 @@ class RunOrchestrator:
                         for call in response.calls:
                             await append(ModelMessage('tool', 'Not executed: tools are disabled on the final turn.', tool_call_id=call.id))
                     else:
-                        dispatch = await self.dispatcher.dispatch(response.calls, definitions, token, hook, turn,
+                        dispatch = await self.dispatcher.dispatch(response.calls, turn_definitions, token, hook, turn,
                             append=append, state=state, progress=progress, budget=budget, working=working)
                         if state.pop('checkpoint_updated', False):
                             history = apply_checkpoint(history, working.key_info)

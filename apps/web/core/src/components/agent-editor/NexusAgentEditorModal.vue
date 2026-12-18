@@ -551,6 +551,8 @@
                   <p v-if="group.info?.planned && !group.tools.length" class="sandbox-note">
                     {{ $t('nexusAgent.toolGroupSwitch.planned', { phase: group.info.planned }) }}
                   </p>
+                  <details v-if="group.tools.length">
+                    <summary class="tool-details">{{ $t('nexusAgent.mySkills.advanced') }}</summary>
                   <div class="tool-grid">
                     <article v-for="tool in group.tools" :key="tool.name"
                       :class="['tool-card', { 'tool-card--disabled': !toolCompatible(tool.name) || !tool.enabled_in_tenant, 'tool-card--danger': tool.risk_level === 'high', 't-is-checked': toolSelected(tool) }]">
@@ -558,7 +560,7 @@
                         <div class="tool-card-head">
                           <span class="tool-card-name">{{ toolLabel(tool.name) }}</span>
                           <small v-if="codex && toolCompatible(tool.name)">Nexus · {{ authoring.includes(tool.name) ? $t('nexusAgent.codexApproval') : 'MCP' }}</small>
-                          <small v-else-if="codex && delegated.has(tool.name) && tool.name !== 'run_skill'">Codex</small>
+                          <small v-else-if="codex && delegated.has(tool.name)">Codex</small>
                           <t-switch :value="toolSelected(tool)" :disabled="saving || !toolCompatible(tool.name) || (!tool.enabled_in_tenant && !toolSelected(tool))"
                             role="switch" :aria-checked="toolSelected(tool)" :tabindex="saving || !toolCompatible(tool.name) || (!tool.enabled_in_tenant && !toolSelected(tool)) ? -1 : 0"
                             @keydown.space.prevent="onToolSwitch(tool, !toolSelected(tool))" @keydown.enter.prevent="onToolSwitch(tool, !toolSelected(tool))"
@@ -597,6 +599,7 @@
                       </div>
                     </article>
                   </div>
+                  </details>
                 </section>
               </div>
             </div>
@@ -778,7 +781,7 @@ watch(() => form.runtime_type, runtime => {
 }, { flush: 'sync' })
 // 与平台 check_skill_dependencies 一致，这些依赖由 Codex 自身接管，不能再绑定 Native 工具。
 const delegated = new Set(['bash', 'list_files', 'read_file', 'search_files', 'write_file', 'edit_file',
-  'job_start', 'job_wait', 'job_cancel', 'run_skill'])
+  'job_start', 'job_wait', 'job_cancel'])
 const skillTools = (skill: TenantSkill) => codex.value ? skill.tools.filter(name => !delegated.has(name)) : skill.tools
 
 /** 目录只描述最新版本。旧绑定由服务端按版本复核，不因新版不兼容被移除。 */
@@ -2029,6 +2032,7 @@ async function save() {
   background: var(--td-bg-color-container-hover);
   color: var(--td-text-color-secondary);
 }
+.tool-details { cursor: pointer; color: var(--td-brand-color); padding: 8px 0; }
 </style>
 
 <!-- Non-scoped: TDesign teleports select popups outside this component. -->

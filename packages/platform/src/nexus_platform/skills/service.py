@@ -427,13 +427,12 @@ def search_usable(db: Session, tenant_id: UUID, agent_id: UUID, user_id: UUID | 
 
 def session_index(db: Session, tenant_id: UUID, session_id: UUID, agent_id: UUID,
                   user_id: UUID | None = None, *, prepared: dict | None = None) -> str:
-    """Name and description lines for the bound skills, frozen per session and agent.
-
-    The first Run stores the text; later Runs reuse it so the system prompt prefix does not change
-    when skills are published. A different agent recomputes and replaces the snapshot.
-    """
+    """用户会话按当前授权重新构建目录，无用户的兼容调用沿用会话快照。"""
     snapshot = db.get(SessionSkillSnapshotRecord, session_id)
-    if prepared is None and snapshot is not None and snapshot.tenant_id == tenant_id and snapshot.agent_id == agent_id:
+    if user_id is not None:
+        # 用户可在其他会话启用或发布技能，旧快照无法证明没有新增项。
+        prepared = None
+    elif prepared is None and snapshot is not None and snapshot.tenant_id == tenant_id and snapshot.agent_id == agent_id:
         from types import SimpleNamespace
         from nexus_core.runtime.context import ContextDependency
         from nexus_platform.runs.context_access import sources_allowed

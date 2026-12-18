@@ -96,8 +96,7 @@ class NativePolicy:
     tool_groups_enabled: dict[str, bool] = field(default_factory=dict)
     #: Default and ceiling of one sandbox command, and the output kept per stream. The deployment's
     #: `[sandbox].exec_timeout_max_seconds` still caps the timeout.
-    #: Progressive tool loading (R4): deferrable tools (MCP and tools that declare it) whose schemas together reach
-    #: this many tokens are reached through tool_search / tool_describe / tool_call. 0 turns it off.
+    #: 默认值使用精简投影，0 全量展开，其他自定义值保留原桥接阈值。
     tool_search_min_tokens: int = 2500
     #: Model profile used by `analyze_image` (type vision). Empty: the tool reports that none is configured.
     vision_model_profile_id: str = ''
@@ -106,6 +105,11 @@ class NativePolicy:
     #: Name of the deployment's sandbox profile this agent runs on; empty takes the deployment's default profile.
     #: Only profiles the operator defined can be chosen (openspec 2026-11-07-skill-evolution, S2).
     sandbox_profile: str = ''
+
+    @property
+    def compact_tools(self) -> bool:
+        """保留现有自定义阈值和关闭延迟加载的调用协议。"""
+        return self.tool_search_min_tokens == NativePolicy.tool_search_min_tokens
 
     def __post_init__(self):
         if not isinstance(self.enabled_tools, list) or any(name not in BUILTIN_TOOL_NAMES and name not in RETIRED_TOOL_NAMES for name in self.enabled_tools) or len(set(self.enabled_tools)) != len(self.enabled_tools):

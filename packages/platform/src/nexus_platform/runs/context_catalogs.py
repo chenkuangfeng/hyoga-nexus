@@ -112,6 +112,23 @@ def has_skill_catalog(db: Session, agent_id: UUID) -> bool:
             (ResourceBindingRecord.resource_id == 'load_skill')))).limit(1)))
 
 
+def _reader_allowed(db, run, agent, name):
+    """查验目录入口的实时授权，避免提示不可用的加载或搜索方法。"""
+    from nexus_platform.authz.resources import authorize_resource
+    from nexus_platform.errors import PlatformError
+    from nexus_platform.persistence.models import ResourceBindingRecord
+    binding = db.scalar(select(ResourceBindingRecord).where(ResourceBindingRecord.agent_id == agent.id,
+        ResourceBindingRecord.kind == 'tool', ResourceBindingRecord.resource_id == name))
+    if not binding or (binding.binding_config or {}).get('enabled') is False:
+        return False
+    try:
+        authorize_resource(db, run.tenant_id, 'tool', name, source_tenant_id=binding.source_tenant_id,
+                           resource_version_id=binding.resource_version_id, permission='use')
+    except PlatformError:
+        return False
+    return True
+
+
 class SkillCatalogProvider:
     """Bounded metadata; skill bodies and resource files remain lazily authorized tools."""
 
@@ -119,16 +136,24 @@ class SkillCatalogProvider:
               prepared: dict | None = None) -> tuple[ContextBlock, ...]:
         from nexus_platform.persistence.models import SessionSkillSnapshotRecord
         from nexus_platform.skills.service import session_index
-        if not has_skill_catalog(db, agent.id):
+        if not _reader_allowed(db, run, agent, 'load_skill'):
             return ()
         text = session_index(db, run.tenant_id, run.session_id, agent.id, run.principal_id, prepared=prepared)
         if not text:
             return ()
         snapshot = db.get(SessionSkillSnapshotRecord, run.session_id)
+        dependencies = snapshot.context_dependencies or []
+        header = 'load a skill with load_skill; resource files with read_skill_file'
+        from nexus_core.native import NativePolicy
+        if agent.runtime_type == 'native' and NativePolicy(**agent.budgets.get('behavior', {})).compact_tools:
+            header = 'use skill with name or name and path'
+            if len(text.splitlines()) > 5 and _reader_allowed(db, run, agent, 'search_skills'):
+                dependencies = dependencies[:5]
+                text = '\n'.join(text.splitlines()[:5]) + '\nUse skill with query for more.'
+            text = text.replace('find them with search_skills', 'use skill with query')
         return (ContextBlock('skills:catalog', 'skills', 'system', 'system_catalog', 20,
-            '\nSkills (load a skill with load_skill; resource files with read_skill_file; '
-            'skills grant no permissions):\n' + text, lifetime='session',
-            dependencies=tuple(ContextDependency(**d) for d in snapshot.context_dependencies or [])),)
+            f'\nSkills ({header}; skills grant no permissions):\n' + text, lifetime='session',
+            dependencies=tuple(ContextDependency(**d) for d in dependencies)),)
 
 
 class KnowledgeCatalogProvider:
@@ -152,3 +177,24 @@ class KnowledgeCatalogProvider:
             '\nKnowledge bases (search with search_knowledge; end each sentence that uses a '
             'passage with its [ID:n]):\n' + '\n'.join(lines),
             dependencies=tuple(ContextDependency('knowledge', str(b.id), 'catalog-v1') for b in sorted(bases, key=lambda base: str(base.id)))),)
+
+
+def explicit_skill(db, run, agent, query):
+    """只解析最新用户输入开头的 /技能名，按工具和技能两层授权加载参考内容。"""
+    from nexus_platform.errors import PlatformError
+    from nexus_platform.skills.service import read_for_run, record_use, usable_version
+    match = re.match(r'^/([\w-]{1,64})(?:\s|$)', query)
+    if not match or not _reader_allowed(db, run, agent, 'load_skill'):
+        return ()
+    name = match[1]
+    try:
+        version, _ = usable_version(db, run.tenant_id, agent.id, name, run.principal_id)
+        if not version or not version.user_invocable or not version.model_invocable:
+            return ()
+        body = read_for_run(db, run.tenant_id, agent.id, name, user_id=run.principal_id)
+    except PlatformError:
+        return ()
+    if not run.attempt:
+        record_use(db, version, run.principal_id)
+    return (ContextBlock('skills:explicit', 'skills', 'user', 'history_prefix', 21, body,
+        dependencies=(ContextDependency('skill', str(version.skill_id), str(version.id)),)),)

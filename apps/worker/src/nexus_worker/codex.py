@@ -254,7 +254,7 @@ def sandbox_args(read_only: bool, network_access: bool, outputs_dir: Path) -> li
 
 def _codex_tool_definitions(tool_access: str, bound_readonly_tools: list[str]) -> tuple[ToolDefinition, ...]:
     """为直连模式的轨迹快照提供当前 Codex Run 已知的宿主与平台 MCP 工具定义。"""
-    read_only = tool_access == "read_only"
+    read_only = tool_access in ("read_only", "strict")
     strict = tool_access == "strict"
     tools: list[ToolDefinition] = [
         ToolDefinition(
@@ -424,7 +424,7 @@ async def execute_codex_context(
     effective_codex_home = session_codex_home(ws_root, context.tenant_id, context.session_id)
     effective_codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
 
-    extra_args = sandbox_args(effective_tool_access == "read_only", settings.network_access,
+    extra_args = sandbox_args(effective_tool_access in ("read_only", "strict"), settings.network_access,
                               workspace_holder.outputs_dir)
     # CLI 还会扫描 HOME/.agents 和系统技能。强制关闭宿主发现及侧载插件，
     # 严格模式另用 skills/list 确认最终目录，不能仅依赖某个版本的配置开关。
@@ -483,6 +483,11 @@ async def execute_codex_context(
     if (effective_tool_access != "read_only" and context.automation is None
             and policy.tool_groups_enabled.get("skills", True)):
         writable = {name for name, _, _ in context.bindings} & authoring_tools(context.tenant_id, settings)
+    if "run_skill" in writable:
+        from nexus_sandbox.settings import load_config
+        profile = load_config().get(policy.sandbox_profile)
+        if not policy.skill_scripts or profile is None or profile.backend == "local":
+            writable.discard("run_skill")
     handler = CodexSkillHandler(store, writable) if writable else None
     dynamic_tools = tuple(handler.definitions.values()) if handler else ()
     base_instructions = None if settings.instruction_mode == "default" else ""

@@ -188,7 +188,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         self._steer_enabled = steer_enabled
         self._session_binding = session_binding
         self._approval_bridge = approval_bridge
-        self._read_only = approval_bridge.tool_access == "read_only"
+        self._read_only = approval_bridge.tool_access in ("read_only", "strict")
         self._workspace_cwd = workspace_cwd
         self._codex_bin = codex_bin
         self._codex_home = codex_home
