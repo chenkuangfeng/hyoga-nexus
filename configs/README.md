@@ -47,7 +47,7 @@ url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 
 旧共享目录升级时先停止派发、排空任务并备份目录与绑定表。预演时按租户、会话和绑定线程逐个核对 rollout 归属与目标路径。只迁移已确认属于该会话的线程记录到独立目录的对应相对路径，保留原件，不复制配置、凭据或其他线程。先用测试会话验证续聊和分支。无法确认归属或恢复失败时停用该路由，保留原始数据和绑定供核对，禁止恢复共享运行目录。
 
-### Codex 指令、技能和新建默认值
+### Codex 指令与技能
 
 在现有 `[codex]` 中配置，API 与 Worker 应使用相同配置并一起重启。独立 CLI 未指定 `CODEX_HOME` 时一般使用 `~/.codex`。Nexus 总是为运行指定独立状态目录，`codex_home` 仅作为上述登录来源。
 
@@ -56,8 +56,8 @@ url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 | `instruction_mode` | `"default"` | 保留 CLI 默认基础指令。`"minimal"` 仅在可用 `save_skill` 时提醒模型确认保存结果，其他情况基础指令为空。`"empty"` 始终将基础指令设为空。三者都保留平台开发者指令、协议、权限和工具定义。 |
 | `strict_isolation` | `false` | 启用后全部署 Codex 仅接受已验证的 Linux CLI 0.167.2、0.178.0。目录检查失败、发现启用的本地技能或版本不支持会终止运行。 |
 | `skill_write_tenants` | `[]` | 授权空间 UUID 字符串数组。非空须启用严格隔离。 |
-| `default_tools`、`default_skills` | `[]` | Codex 新建默认工具名和技能名数组，仅选择空间可用项。 |
-| `native_default_skills` | `[]` | Native 新建默认技能名数组。Native 默认工具来自用户偏好。 |
+
+新建 Native 智能体沿用用户工具偏好。Codex 不预选平台工具。两个运行时的技能均在编辑器中选择。
 
 `minimal` 和 `empty` 关闭 CLI 自动注入的权限说明、环境路径及协作模式说明，实际沙箱、审批和工具授权不变。首轮只输入 `hi`、`你好` 等简单问候时省略技能目录、知识库目录和常驻记忆，普通任务及后续轮次按原规则提供。历史轨迹不会重写。需要 CLI 自动提供工作目录、日期等信息时用 `default`。
 

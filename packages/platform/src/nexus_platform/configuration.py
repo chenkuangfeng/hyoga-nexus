@@ -405,9 +405,6 @@ class CodexSettings:
     instruction_mode: str = "default"
     strict_isolation: bool = False
     skill_write_tenants: tuple[str, ...] = ()
-    default_tools: tuple[str, ...] = ()
-    default_skills: tuple[str, ...] = ()
-    native_default_skills: tuple[str, ...] = ()
 
 
 def codex_settings(path: Path | None = None) -> CodexSettings:
@@ -468,8 +465,7 @@ def codex_settings(path: Path | None = None) -> CodexSettings:
         enabled=enabled,
         codex_bin=codex_bin.strip(),
         instruction_mode=mode, strict_isolation=strict,
-        skill_write_tenants=tenants, default_tools=names("default_tools"),
-        default_skills=names("default_skills"), native_default_skills=names("native_default_skills"),
+        skill_write_tenants=tenants,
         auth_mode=auth_mode.strip(),
         codex_home=codex_home,
         mcp_base_url=mcp_base_url,

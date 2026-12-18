@@ -746,10 +746,7 @@ async function loadSkills() {
   skillsError.value = ''
   try {
     const listed = await listTenantSkills(tenant, form.sandbox_profile)
-    if (request === skillsRequest && active(current)) {
-      skills.value = listed
-      applyRuntimeDefaults()
-    }
+    if (request === skillsRequest && active(current)) skills.value = listed
   } catch (error) {
     if (request === skillsRequest && active(current)) {
       skills.value = []
@@ -769,17 +766,16 @@ const codex = computed(() => form.runtime_type === 'codex')
 const authoring = computed(() => form.tool_access === 'read_only' ? [] : catalog.value?.codex?.authoring_tools ?? [])
 const toolCompatible = (name: string) => !codex.value || CODEX_SUPPORTED_PLATFORM_TOOLS.has(name) || authoring.value.includes(name)
 
-// 只替换尚未手动修改的新建表单。目录异步返回时也要复核，避免覆盖用户选择。
+// 只切换新表单的初始工具。手动选择和已保存的绑定由用户处理。
 const selection = () => JSON.stringify([form.allowed_tools, form.skills])
 let initialSelection = ''
-function applyRuntimeDefaults() {
-  const defaults = catalog.value?.runtime_defaults?.[form.runtime_type]
-  if (!defaults || initialSelection !== selection() || agent.value) return
-  form.allowed_tools = defaults.tools.filter(name => offeredTools.value.has(name) && toolCompatible(name))
-  onSkillsChange(skills.value.filter(skill => defaults.skills.includes(skill.name) && !skillReason(skill)).map(skill => skill.name))
+watch(() => form.runtime_type, runtime => {
+  if (agent.value || initialSelection !== selection() || !catalog.value) return
+  form.allowed_tools = runtime === 'native'
+    ? catalog.value.default_tools.filter(name => offeredTools.value.has(name))
+    : []
   initialSelection = selection()
-}
-watch(() => form.runtime_type, applyRuntimeDefaults, { flush: 'sync' })
+}, { flush: 'sync' })
 // 与平台 check_skill_dependencies 一致，这些依赖由 Codex 自身接管，不能再绑定 Native 工具。
 const delegated = new Set(['bash', 'list_files', 'read_file', 'search_files', 'write_file', 'edit_file',
   'job_start', 'job_wait', 'job_cancel', 'run_skill'])
@@ -1101,7 +1097,6 @@ async function load() {
       Object.assign(form, formForNewAgent(nativeDefaults.value, defaultChatModelId(settings),
         tools.default_tools.filter(name => enabled.has(name))))
       initialSelection = selection()
-      applyRuntimeDefaults()
       if (legacyCapture) {
         form.memory_capture_enabled = legacyCapture.enabled
         form.memory_capture_model_id = legacyCapture.model_profile_id || ''

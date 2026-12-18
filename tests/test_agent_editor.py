@@ -120,8 +120,8 @@ def test_tool_catalog_lists_builtins_with_enablement(api, database):
     listed = api.get(f"/api/v1/tenants/{tid}/agent-tools")
     assert listed.status_code == 200, listed.text
     body = listed.json()
-    assert body["runtime_defaults"]["native"]["tools"] == body["default_tools"]
-    assert "tools" in body["runtime_defaults"]["codex"]
+    assert "runtime_defaults" not in body
+    assert isinstance(body["default_tools"], list)
     assert set(body["codex"]["authoring_tools"]) <= {"manage_skill", "save_skill", "rollback_skill"}
     names = [tool["name"] for tool in body["tools"]]
     assert "todo" in names and "ask_user" in names

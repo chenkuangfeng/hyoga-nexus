@@ -2144,7 +2144,7 @@ def test_codex_skill_policy_configuration(tmp_path):
     scope = "e3607788-4721-492e-88dd-a491beb63117"
     path.write_text('[codex]\nenabled=true\n')
     assert codex_settings(path).skill_write_tenants == ()
-    for invalid in ('strict_isolation="yes"', 'instruction_mode="custom"', 'default_tools="save_skill"',
+    for invalid in ('strict_isolation="yes"', 'instruction_mode="custom"',
                     'skill_write_tenants=["bad"]\nstrict_isolation=true', f'skill_write_tenants=["{scope}"]'):
         path.write_text("[codex]\n" + invalid)
         with pytest.raises(DatabaseConfigurationError):
@@ -2160,5 +2160,5 @@ native_default_skills=["weekly-report"]
 ''')
     settings = codex_settings(path)
     assert settings.skill_write_tenants == (scope,) and settings.instruction_mode == "empty"
-    assert settings.default_tools == ("load_skill",)
-    assert settings.default_skills == ("demo-ping",) and settings.native_default_skills == ("weekly-report",)
+    # 旧部署可以保留这些键，加载时忽略，不向外暴露。
+    assert not any(hasattr(settings, key) for key in ("default_tools", "default_skills", "native_default_skills"))
