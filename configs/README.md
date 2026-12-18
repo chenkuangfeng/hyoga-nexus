@@ -53,11 +53,13 @@ url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 
 | 配置 | 缺省值 | 作用 |
 | --- | --- | --- |
-| `instruction_mode` | `"default"` | 保留 CLI 默认基础指令。可选 `"minimal"` 使用平台短指令，`"empty"` 显式传空串用于诊断。三者都保留平台开发者指令、协议、权限和工具定义。 |
+| `instruction_mode` | `"default"` | 保留 CLI 默认基础指令。`"minimal"` 仅在可用 `save_skill` 时提醒模型确认保存结果，其他情况基础指令为空。`"empty"` 始终将基础指令设为空。三者都保留平台开发者指令、协议、权限和工具定义。 |
 | `strict_isolation` | `false` | 启用后全部署 Codex 仅接受已验证的 Linux CLI 0.167.2、0.178.0。目录检查失败、发现启用的本地技能或版本不支持会终止运行。 |
 | `skill_write_tenants` | `[]` | 授权空间 UUID 字符串数组。非空须启用严格隔离。 |
 | `default_tools`、`default_skills` | `[]` | Codex 新建默认工具名和技能名数组，仅选择空间可用项。 |
 | `native_default_skills` | `[]` | Native 新建默认技能名数组。Native 默认工具来自用户偏好。 |
+
+`minimal` 和 `empty` 关闭 CLI 自动注入的权限说明、环境路径及协作模式说明，实际沙箱、审批和工具授权不变。首轮只输入 `hi`、`你好` 等简单问候时省略技能目录、知识库目录和常驻记忆，普通任务及后续轮次按原规则提供。历史轨迹不会重写。需要 CLI 自动提供工作目录、日期等信息时用 `default`。
 
 读取技能需启用 Codex，配置 Worker 可访问的 `mcp_base_url`，绑定 `load_skill`、`read_skill_file`，按需添加 `search_skills`。创作需另将空间加入灰度名单、打开技能组并为智能体逐项绑定 `manage_skill`、`save_skill`、`rollback_skill`。只读和自动化运行不暴露创作工具。绑定平台 `web_search` 时关闭 CLI 同名搜索。
 

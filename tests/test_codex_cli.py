@@ -63,6 +63,12 @@ class _Responses(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if hasattr(self.server, "prompt_checks"):
+            self.server.prompt_checks.append((
+                b"Write clean code inside the workspace." in body,
+                b"<environment_context>" in body, b"Filesystem sandboxing" in body,
+                b"Reference data only." in body,
+            ))
         if hasattr(self.server, "instruction_checks"):
             data = json.loads(body)
             developer = [item for item in data["input"] if item.get("role") == "developer"]

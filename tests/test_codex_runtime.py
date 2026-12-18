@@ -1763,7 +1763,8 @@ def test_worker_codex_check_isolated_handshake(fake_codex_env):
 
 
 @pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires an explicit local CLI")
-def test_worker_real_cli_profile(database, tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", ["default", "minimal", "empty"])
+def test_worker_real_cli_profile(database, tmp_path, monkeypatch, mode):
     """真实 Worker 与真实 CLI 使用合成凭据向本机 Responses 服务发起完整一轮。"""
     import threading
     from http.server import ThreadingHTTPServer
@@ -1779,11 +1780,12 @@ def test_worker_real_cli_profile(database, tmp_path, monkeypatch):
 
     monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker space")
     settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"],
-                             auth_mode="model_profile", network_access=True,
+                             auth_mode="model_profile", network_access=True, instruction_mode=mode,
                              mcp_base_url="http://127.0.0.1:8000")
     assert asyncio.run(check_handshake(settings)).get("initialize") == "ok"
     with ThreadingHTTPServer(("127.0.0.1", 0), LocalResponses) as server:
         server.first_request = False
+        server.prompt_checks = []
         server.received = threading.Event()
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
@@ -1791,13 +1793,18 @@ def test_worker_real_cli_profile(database, tmp_path, monkeypatch):
             principal, tenant, _, _, session = _create_codex_stack(
                 database, base_url=f"http://127.0.0.1:{server.server_port}/v1")
             with database() as db:
-                run, _ = create_run(db, principal, tenant.id, session.id, message="say OK", idempotency_key="local")
+                run, _ = create_run(db, principal, tenant.id, session.id, message="hi", idempotency_key="local")
             asyncio.run(asyncio.wait_for(_claim_and_run_async(
                 database, settings, resolver=StaticCredentialResolver("local-fixture-only")), timeout=45))
             with database() as db:
                 row = db.get(RunRecord, run.id)
                 assert row.status == "completed", (row.error_code, row.error_details)
                 assert server.received.is_set()
+                assert server.prompt_checks
+                for role, environment, permissions, references in server.prompt_checks:
+                    assert role and environment == permissions == (mode == "default")
+                    if mode != "default":
+                        assert not references
         finally:
             server.shutdown()
             worker.join()
@@ -1843,14 +1850,20 @@ def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol, mode):
         profile = db.get(ModelProfileRecord, model.id)
         profile.options = {**profile.options, "stream":False}
     with database() as db:
-        run, _ = create_run(db, principal, tenant.id, session.id, message="say hello", idempotency_key="local")
+        run, _ = create_run(db, principal, tenant.id, session.id, message="hi", idempotency_key="local")
     asyncio.run(asyncio.wait_for(_claim_and_run_async(
         database, settings, resolver=StaticCredentialResolver("local-fixture-only")), timeout=35))
     with database() as db:
         row = db.get(RunRecord, run.id)
         assert row.status == "completed", (row.error_code, row.error_details, len(requests))
-        assert ("Follow the Nexus" in str(requests[0])) == (mode == "minimal")
-        assert "say hello" in str(requests[0]["messages"])
+        payload = str(requests[0])
+        assert "Follow the Nexus" not in payload
+        assert ("Filesystem sandboxing" in payload) == (mode == "default")
+        assert ("<environment_context>" in payload) == (mode == "default")
+        if mode != "default":
+            assert "Write clean code inside the workspace." in payload
+            assert str(tmp_path) not in payload
+        assert "hi" in str(requests[0]["messages"])
         assert db.scalar(select(MessageRecord).where(MessageRecord.run_id == run.id,
                          MessageRecord.role == "assistant")).content == "bridge-ok"
         assert len(requests) == 2 and "call_test" in str(requests[1]["messages"][-1])
@@ -1995,7 +2008,7 @@ def test_cli_codex_skill_authoring(database, tmp_path, monkeypatch):
         assert "explicit attachment" in read_for_run(db, tenant.id, agent.id, "sample", "refs/import.md",
                                                     user_id=run.principal_id)
         assert private.private_skill(db, tenant.id, run.principal_id, "sample", agent_id=agent.id)
-    assert "Follow the Nexus" in str(requests[0]["messages"])
+    assert "save_skill confirms success" in str(requests[0]["messages"])
     assert "skill-creator" not in str(requests[0]["messages"])
     assert "tool_approval_rejected" in str(requests[-1]["messages"])
 

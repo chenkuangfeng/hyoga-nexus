@@ -35,3 +35,27 @@ def test_history_fits_whole_tasks():
         project_input(messages[:1], None, 250, 50)
     with pytest.raises(RuntimeFault, match="context_configuration_invalid"):
         project_input((ModelMessage("user", "tail", context_source="plugin"),), None, 250, 50)
+
+
+@pytest.mark.parametrize("prompt, prior, compact, omit", [
+    ("hi", (), True, True),
+    (" 您好！", (), True, True),
+    ("hi", (), False, False),
+    ("hi，请查知识库", (), True, False),
+    ("hi", (ModelMessage("user", "old"), ModelMessage("assistant", "reply")), True, False),
+    ("帮我读技能", (ModelMessage("user", "hi"), ModelMessage("assistant", "你好")), True, False),
+])
+def test_compact_greeting_keeps_role_and_other_sources(prompt, prior, compact, omit):
+    blocks = (
+        ContextBlock("agent", "agent", "system", "system_static", 1, "role", trust="instructions"),
+        ContextBlock("skills:catalog", "skills", "system", "system_catalog", 20, "skills-data"),
+        ContextBlock("knowledge:catalog", "knowledge", "system", "system_catalog", 30, "kb-data"),
+        ContextBlock("memory:resident", "memory", "system", "system_catalog", 35, "memory-data"),
+        ContextBlock("plugin", "plugin", "user", "turn_tail", 40, "extra-data"),
+    )
+    snapshot = RequestContextAssembler().assemble(blocks, (*prior, ModelMessage("user", prompt)))
+    plan = project_input(snapshot.messages, snapshot, 4096, 512, compact=compact)
+    assert plan.instructions == "role" and plan.prompt == prompt
+    assert "extra-data" in plan.references
+    for marker in ("skills-data", "kb-data", "memory-data"):
+        assert (marker in plan.references) == (not omit)

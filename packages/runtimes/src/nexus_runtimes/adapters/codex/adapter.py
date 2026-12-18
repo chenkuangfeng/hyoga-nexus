@@ -273,7 +273,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         try:
             projection = project_input(request.messages, request.snapshot,
                                        min(self._max_context_tokens, budget.max_context_tokens),
-                                       budget.max_output_tokens)
+                                       budget.max_output_tokens, compact=self._base_instructions is not None)
             developer_instructions = projection.instructions
             binding = await self._session_binding.load()
             await client.start()

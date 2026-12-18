@@ -201,3 +201,5 @@ Responses 直连和文件登录按 Turn 写入平台可见的开发者指令、�
 新建、恢复、分支共用基础指令参数构造，区分省略与显式空字符串。新建线程通过 `dynamicTools` 注册受控工具，策略摘要不符则重建。仅接受匹配当前线程、回合和已声明名称的 `item/tool/call`。严格模式在线程启动前要求 `skills/list` 返回当前目录且无错误或启用技能。轨迹工具来源分为 `codex`、`nexus_mcp` 和 `nexus_dynamic`，直连记录平台声明，转换桥记录实际转发。
 
 Chat Completions 与 Anthropic Messages 只接收平铺函数。转换桥把 CLI 声明的 `mcp__nexus_platform` 命名空间按 `mcp__nexus_platform__工具名` 展开，历史调用保持相同名称。回传仅还原本次声明过的映射，遇到重名拒绝请求。
+
+基础指令被覆盖时，`project_input` 在预算计算前检查首轮独立问候，仅对明确的问候词按宿主键省略 `skills:catalog`、`knowledge:catalog`、`memory:resident`。带任务的问候、已有会话或含压缩摘要的请求保持完整资料。角色、插件贡献和用户原文保持不变，转换桥不按文本内容删除消息。

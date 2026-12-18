@@ -386,7 +386,7 @@ def _history_seed(messages: list[ModelMessage], allowance: int) -> str:
 
 
 def project_input(messages: tuple[ModelMessage, ...], snapshot: RunContextSnapshot | None,
-                  window: int, max_output: int) -> CodexInput:
+                  window: int, max_output: int, *, compact: bool = False) -> CodexInput:
     """按宿主信任标记拆开合并的系统消息，保护当前请求并按模型窗口规划历史。"""
     anchor = next((i for i in reversed(range(len(messages))) if user_boundary(messages[i])), None)
     if anchor is None or not messages[anchor].content:
@@ -398,7 +398,13 @@ def project_input(messages: tuple[ModelMessage, ...], snapshot: RunContextSnapsh
     else:
         system = [b for b in snapshot.blocks if b.role == "system"]
         instructions = "".join(b.text for b in system if b.trust == "instructions")
-        references.extend(b.text for b in system if b.trust == "reference" and b.text)
+        # 只省略首轮独立问候不需要的目录。按宿主键筛选，不按文本搜索或裁剪角色指令。
+        greeting = (compact and prompt.strip().casefold().rstrip("!！。.") in
+                    {"hi", "hello", "hey", "你好", "您好", "嗨", "哈喽"}
+                    and not any(user_boundary(m) or m.role in ("assistant", "tool")
+                                or m.context_source == "runtime:compaction_summary" for m in messages[:anchor]))
+        omit = {"skills:catalog", "knowledge:catalog", "memory:resident"} if greeting else set()
+        references.extend(b.text for b in system if b.trust == "reference" and b.text and b.key not in omit)
     prior = []
     for i, message in enumerate(messages):
         if i == anchor or message.role == "system":

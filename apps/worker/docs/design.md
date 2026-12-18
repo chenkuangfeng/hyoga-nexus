@@ -57,3 +57,5 @@ Worker 向转换桥传入当前运行的存储、回合、模型窗口与已有�
 `codex.py` 在会话状态目录内隔离 HOME，限制项目指令、宿主技能和插件发现。严格模式同时验证 Linux CLI 正式版本与 `skills/list`。会话策略摘要涵盖 CLI、配置覆盖项、基础指令、读写工具和访问模式。配置和回退见[部署说明](../../../configs/README.md#codex-指令技能和新建默认值)。
 
 `codex_skills.CodexSkillHandler` 从平台工具定义复用参数结构，以独立的动态工具描述替代 Native 草稿挂载路径。模型显式提交正文与附件才会创建个人草稿。逐次审批后调用平台事务，编辑审批参数须重新发起请求。不会自动读取 Codex 登录目录或发布企业技能。
+
+非默认指令模式使用 CLI 的 `include_permissions_instructions=false`、`include_environment_context=false`、`include_collaboration_mode_instructions=false`，不改动沙箱或审批策略。仅在精简模式且当前运行确实提供 `save_skill` 时添加保存确认提示。覆盖项计入线程策略摘要，变更后从平台授权历史重建。

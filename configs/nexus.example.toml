@@ -288,7 +288,8 @@ fetch_max_bytes = 2000000
 fetch_max_chars = 20000
 
 [codex]
-# default 保留内置基础指令，minimal 使用平台短指令，empty 仅供诊断。
+# default 保留内置基础指令，minimal 仅在可保存技能时提示确认结果，empty 始终清空基础指令。
+# minimal 和 empty 均不注入 CLI 权限长文和环境块，保留沙箱与审批。
 instruction_mode = "default"
 # 严格模式在启动线程前复查技能目录，未知 CLI 能力拒绝启动。
 strict_isolation = false

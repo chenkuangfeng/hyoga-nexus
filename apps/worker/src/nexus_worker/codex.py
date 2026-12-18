@@ -440,17 +440,16 @@ async def execute_codex_context(
         "skills.config=[" + ",".join(f'{{name="{name}",enabled=false}}' for name in disabled) + "]",
         'shell_environment_policy.exclude=["OPENAI_API_KEY","NEXUS_CODEX_API_KEY","NEXUS_MCP_BEARER_TOKEN"]',
     ]
+    if settings.instruction_mode != "default":
+        # 仅关闭 CLI 自动生成的文本，沙箱、网络和审批参数仍由执行策略设置。
+        overrides.extend(["include_permissions_instructions=false", "include_environment_context=false",
+                          "include_collaboration_mode_instructions=false"])
     if settings.strict_isolation:
         if codex_client_factory is not None or not probe.supports_isolated_skills:
             raise RuntimeFault("runtime_capability_unavailable")
         overrides.extend(["features.multi_agent=false", "features.goals=false", 'web_search="disabled"'])
     for override in overrides:
         extra_args.extend(["-c", override])
-    base_instructions = {
-        "default": None, "empty": "",
-        "minimal": ("Follow the Nexus agent instructions and the user's goal. Load authorized skills via "
-                    "platform tools. Create private skills as drafts. Report a save only after platform confirmation."),
-    }[settings.instruction_mode]
     secrets_to_redact: list[str] = []
     model_provider_id: str | None = None
 
@@ -486,6 +485,9 @@ async def execute_codex_context(
         writable = {name for name, _, _ in context.bindings} & authoring_tools(context.tenant_id, settings)
     handler = CodexSkillHandler(store, writable) if writable else None
     dynamic_tools = tuple(handler.definitions.values()) if handler else ()
+    base_instructions = None if settings.instruction_mode == "default" else ""
+    if settings.instruction_mode == "minimal" and "save_skill" in writable:
+        base_instructions = "Report a skill as saved only after save_skill confirms success."
     # 线程保留动态工具声明。权限或指令变化时，旧线程不再参与恢复。
     store.context = replace(store.context, codex_policy_digest=context_digest([
         cli_version, overrides, base_instructions, sorted(writable), bound_readonly_tools, effective_tool_access,
