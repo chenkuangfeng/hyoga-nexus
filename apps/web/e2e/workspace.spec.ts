@@ -766,13 +766,13 @@ test('个人智能体新建时显示八个基础工具，场景工具独立开�
   const entries = Object.entries(mapping).map(([name, op]) => ({
     name, tier: name === 'memory' ? 'scenario' : 'base', actions: { default: op },
   }))
-  const tools = Object.values(mapping).map(name => ({ name, description: name, group: 'base', builtin: true,
+  const tools = [...Object.values(mapping), 'analyze_image'].map(name => ({ name, description: name, group: 'base', builtin: true,
     read_only: false, requires_approval: false, side_effects: true, risk_level: 'medium', enabled_in_tenant: true, disabled: false }))
   api.handle(request => {
     const path = new URL(request.url()).pathname
     if (path === root + '/notifications') return { body: { items: [], unread_count: 0 } }
     if (path === root + '/me/channels') return { body: { enterprise: [], personal: [] } }
-    if (path === root + '/agent-tools') return { body: { tools, public_tools: entries, groups: ['base'],
+    if (path === root + '/agent-tools') return { body: { tools, public_tools: entries, internal_operations: ['analyze_image'], groups: ['base'],
       default_tools: Object.values(mapping).slice(0, 8), can_enable_tools: false } }
     if (path === root + '/skills') return { body: [] }
     if (path === root + '/native/settings') return { body: { version: 0, settings: { budgets: {}, behavior: {} } } }
@@ -785,6 +785,14 @@ test('个人智能体新建时显示八个基础工具，场景工具独立开�
   await expect(editor.locator('.tool-master-switch[aria-checked=true]:visible')).toHaveCount(8)
   const memory = editor.locator('.tool-group--memory .tool-master-switch')
   await expect(memory).toHaveAttribute('aria-checked', 'false')
+  await expect(editor.locator('.tier-heading')).toHaveText(['基础', '扩展'])
+  const grids = editor.locator('.tool-grid:has(> .tier-heading)')
+  await expect(grids.first().locator('.tool-card')).toHaveCount(8)
+  await expect(grids.last().locator('.tool-card')).toHaveCount(2)
+  await expect(grids.last()).toContainText('分析图片')
+  await expect(editor).not.toContainText('平台内部权限')
+  await grids.last().locator('.tool-group--analyze_image .tool-master-switch').click()
+  await expect(editor.locator('.effective-chip-label:visible')).toHaveCount(8)
   await memory.click()
   await expect(memory).toHaveAttribute('aria-checked', 'true')
   await page.screenshot({ path: testInfo.outputPath('personal-tools.png') })

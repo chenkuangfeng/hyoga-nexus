@@ -520,7 +520,9 @@
             </div>
             <div class="setting-control setting-control-full">
               <div class="tool-groups">
-                <section v-for="group in toolGroups" :key="group.key" :class="['tool-group', `tool-group--${group.key}`]">
+                <div v-for="tier in toolCardGroups(catalog, toolGroups)" :key="tier.key" :class="tier.key ? 'tool-grid' : 'tool-groups'">
+                  <h3 v-if="tier.key" class="tier-heading">{{ $t(`publicTool.${tier.key}`) }}</h3>
+                <section v-for="group in tier.items" :key="group.key" :class="['tool-group', `tool-group--${group.key}`, { 'tool-card': tier.key, 't-is-checked': group.selectedCount }]">
                   <header class="tool-group-header">
                     <span class="tool-group-bar" />
                     <span class="tool-group-title">{{ group.label }}</span>
@@ -528,14 +530,14 @@
                     <t-tag v-if="group.usage && group.tools.some(tool => tool.requires_approval)" size="small">{{ $t('nexusAgent.requiresApproval') }}</t-tag>
                     <t-tag v-if="group.usage && group.tools.some(tool => tool.risk_level === 'high')" size="small" theme="danger">{{ $t('agentEditor.tools.dangerTag') }}</t-tag>
                     <t-tag v-if="group.partial" size="small" theme="warning">{{ $t('toolUi.partial') }}</t-tag>
-                    <t-switch v-if="group.key !== 'internal'" :value="group.selectedCount > 0" :disabled="saving || !group.compatible.length"
+                    <t-switch :value="group.selectedCount > 0" :disabled="saving || !group.compatible.length"
                       role="switch" :aria-checked="group.selectedCount > 0" :tabindex="saving || !group.compatible.length ? -1 : 0"
                       :aria-label="`${group.label} · ${$t('toolUi.master')}`" class="tool-master-switch"
                       @keydown.space.prevent="onGroupSwitch(group.key, group.selectedCount === 0)"
                       @keydown.enter.prevent="onGroupSwitch(group.key, group.selectedCount === 0)"
                       @change="(value: boolean) => onGroupSwitch(group.key, value)" />
                   </header>
-                  <p v-if="group.usage" class="sandbox-note">{{ group.usage }}</p>
+                  <p v-if="group.usage" class="sandbox-note sandbox-note--ok">{{ group.usage }}</p>
                   <p v-if="catalog?.public_tools && !group.compatible.length" class="sandbox-note">{{ $t('nexusAgent.notEnabled') }}</p>
                   <p v-if="group.info?.locked && !catalog?.public_tools" class="sandbox-note">{{ $t('toolUi.baseHint') }}</p>
                   <p v-if="group.executionInfo && !group.executionInfo.available" class="sandbox-note" role="status">
@@ -547,7 +549,7 @@
                   <p v-if="group.info?.planned && !group.tools.length" class="sandbox-note">
                     {{ $t('nexusAgent.toolGroupSwitch.planned', { phase: group.info.planned }) }}
                   </p>
-                  <details v-if="group.tools.length && (!catalog?.public_tools || group.key === 'internal')">
+                  <details v-if="group.tools.length && !catalog?.public_tools">
                     <summary class="tool-details">{{ $t('nexusAgent.mySkills.advanced') }}</summary>
                   <div class="tool-grid">
                     <article v-for="tool in group.tools" :key="tool.name"
@@ -597,6 +599,7 @@
                   </div>
                   </details>
                 </section>
+                </div>
               </div>
             </div>
           </div>
@@ -658,7 +661,7 @@ import NexusSkillInstallDialog from './NexusSkillInstallDialog.vue'
 import NexusMySkillsDialog from './NexusMySkillsDialog.vue'
 import { usageText } from './mySkills'
 import { groupEnabled, groupReasonKey, withGroupSwitch, withGroupTools } from './nexusToolGroups'
-import { publicToolUse, toolDisplayName, toolDisplayDescription } from '@nexus-web/core/utils/toolPresentation'
+import { toolCards, toolCardGroups, toolDisplayName, toolDisplayDescription } from '@nexus-web/core/utils/toolPresentation'
 import NexusSkillReviewDialog from './NexusSkillReviewDialog.vue'
 import {
   createNexusAgent, disableBuiltinResource, enableTenantTool, getAgentToolCatalog, getNativeDefaults, getNexusAgent,
@@ -1032,18 +1035,13 @@ const toolGroups = computed(() => {
   const tools = (catalog.value?.tools || []).map(tool => tool.group === 'sandbox' ? { ...tool, group: 'base' } : tool)
   const infos = catalog.value?.group_info || []
   if (catalog.value?.public_tools) {
-    const entries = catalog.value.public_tools.map(entry => ({
-      key: entry.name, label: entry.name + (entry.tier === 'base' ? ' · 基础' : ' · 按需'),
-      operations: Object.values(entry.actions),
-    }))
-    entries.push({ key: 'internal', label: codex.value ? 'skill.import' : '平台内部权限', operations: catalog.value.internal_operations || [] })
-    return entries.map(({ key, label, operations }) => {
+    return toolCards(catalog.value, t, te).map(({ key, label, usage, operations }) => {
       const members = tools.filter(tool => operations.includes(tool.name) && toolCompatible(tool.name))
       const selectedCount = members.filter(toolSelected).length
       const executionInfo = members.some(tool => ['bash', 'list_files', 'search_files', 'read_file', 'write_file', 'edit_file'].includes(tool.name))
         ? infos.find(info => info.id === 'sandbox') : undefined
       const info = infos.find(gate => !gate.available && members.every(tool => tool.group === gate.id))
-      return { key, label, usage: publicToolUse(key, t, te), info, executionInfo, selectedCount, partial: selectedCount > 0 && selectedCount < members.length,
+      return { key, label, usage, info, executionInfo, selectedCount, partial: selectedCount > 0 && selectedCount < members.length,
         tools: members, compatible: members.filter(tool => tool.enabled_in_tenant || toolSelected(tool)) }
     }).filter(group => group.tools.length)
   }
@@ -1792,6 +1790,7 @@ async function save() {
 // 统一两列网格；小屏退化单列
 .tool-master-switch { margin-left: auto; flex-shrink: 0; }
 
+.tier-heading { grid-column: 1 / -1; margin: 0; font-size: var(--app-text-md); }
 .tool-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
