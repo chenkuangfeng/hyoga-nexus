@@ -15,7 +15,7 @@ def upgrade():
     op.create_table('memory_capture_settings',
         sa.Column('tenant_id', sa.Uuid(), sa.ForeignKey('tenants.id', ondelete='CASCADE'), primary_key=True),
         sa.Column('owner_user_id', sa.Uuid(), sa.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True),
-        sa.Column('enabled', sa.Boolean(), nullable=False, server_default=sa.text('0')),
+        sa.Column('enabled', sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column('model_profile_version_id', sa.Uuid()),
         sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False))
     op.create_table('memory_capture_cursors',

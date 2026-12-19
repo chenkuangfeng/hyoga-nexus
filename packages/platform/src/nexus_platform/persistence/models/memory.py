@@ -12,7 +12,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (JSON, Boolean, CheckConstraint, DDL, DateTime, ForeignKey, Index, Integer, String, Text,
-                        UniqueConstraint, Uuid, event, text, true)
+                        UniqueConstraint, Uuid, event, false, text, true)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..base import Base
@@ -76,7 +76,7 @@ class MemoryEntryRecord(Base):
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     current_version: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default='1')
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
     valid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: Subject label; entries with the same normalized topic are one subject (an addition becomes an edit).
     topic: Mapped[str] = mapped_column(String(160), nullable=False, default='', server_default='')
@@ -198,7 +198,7 @@ class MemoryCaptureSettingsRecord(Base):
     __table_args__ = (CheckConstraint("capacity_policy IN ('reject','evict_auto')", name='ck_memory_capture_settings_capacity'),)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey('tenants.id', ondelete='CASCADE'), primary_key=True)
     owner_user_id: Mapped[UUID] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
-    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text('0'))
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=false())
     model_profile_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
     capacity_policy: Mapped[str] = mapped_column(String(16), nullable=False, default='reject', server_default='reject')
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
