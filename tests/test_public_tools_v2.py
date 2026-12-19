@@ -158,3 +158,14 @@ def test_subagent_narrows_public_tool_names_without_widening():
     assert runner.tools_for(["read", "grep", "shell", "ask_user", "task"]) == {
         "read_file": "v1", "search_files": "v1",
     }
+
+
+def test_skill_save_is_a_scoped_action():
+    request = ToolCall(
+        "save", "skill", '{"action":"save","name":"notes"}')
+    for only in ("load_skill", "manage_skill", "save_skill"):
+        assert gateway(only).target(request) is None
+    g = gateway("manage_skill", "save_skill", "load_skill")
+    assert g.target(request).name == "save_skill"
+    assert g.target(ToolCall("save", "skill", '{"action":"save","name":"notes","version":2}')) is None
+    assert g.target(call("save_skill")) is None

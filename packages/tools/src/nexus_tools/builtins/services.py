@@ -66,7 +66,7 @@ class RunServices:
         return result
 
     async def skill_save(self, name: str):
-        """Sync direct `/drafts/<name>` edits, save through approval, clear the draft mirror, and project ready versions."""
+        """Sync direct `/drafts/<name>` edits, save the private version, clear the draft mirror, and project ready versions."""
         workspace_files = None
         read_draft = self._draft_reader()
         if read_draft is not None and name:

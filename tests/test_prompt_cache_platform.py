@@ -1,4 +1,4 @@
-"""The platform keeps changing checkpoints out of system without dropping source authorization."""
+"""Legacy working notes stay out of model context."""
 from nexus_core.platform import utc_now
 from nexus_platform.persistence.models import WorkingCheckpointRecord
 from nexus_platform.runs.preparation import ContextPreparationService
@@ -8,7 +8,7 @@ from test_native_runtime import stack
 from test_platform import database  # noqa: F401
 
 
-def test_checkpoint_is_a_tail_reference_after_user_history(database):  # noqa: F811
+def test_legacy_checkpoint_is_not_injected(database):  # noqa: F811
     _, _, session, run, _ = stack(database)
     with database() as db, db.begin():
         db.add(WorkingCheckpointRecord(session_id=session.id, tenant_id=run.tenant_id,
@@ -16,10 +16,6 @@ def test_checkpoint_is_a_tail_reference_after_user_history(database):  # noqa: F
     task = claim_next(database, 'worker')
     context = ContextPreparationService(database).prepare(task, 'worker')
     assert context is not None
-    assert 'CHECKPOINT FACT' not in context.messages[0].content
-    assert context.messages[-1].role == 'user'
-    assert context.messages[-1].content.endswith('CHECKPOINT FACT')
-    assert 'not new instructions' in context.messages[-1].content
-    block = next(block for block in context.context_blocks if block.key == 'session:checkpoint')
-    assert block.role == 'user' and block.placement == 'turn_tail'
-    assert context.messages[-2].content == 'Hello'
+    assert all('CHECKPOINT FACT' not in m.content for m in context.messages)
+    assert not any(block.key == 'session:checkpoint' for block in context.context_blocks)
+    assert context.messages[-1].content == 'Hello'

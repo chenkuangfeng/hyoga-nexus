@@ -104,7 +104,7 @@ def snapshot(workspace: Path, path: str) -> dict:
 class Toolbox:
     """在 Worker 生命周期内复用平台授权、调用审计和个人草稿审批。"""
 
-    def __init__(self, store, token, approval, workspace, allowed, can_import, mount=None):
+    def __init__(self, store, token, approval, workspace, allowed, can_import, mount=None, *, can_save=False):
         self.mount = mount
         from .native import ToolAccess
         context = store.context
@@ -112,7 +112,8 @@ class Toolbox:
         self.workspace = workspace
         self.key = secrets.token_urlsafe(32)
         self.allowed = set(allowed) & (BUSINESS | SKILLS)
-        self.importer = CodexSkillHandler(store, {"manage_skill"}) if can_import and hasattr(os, "O_NOFOLLOW") else None
+        import_tools = {"manage_skill", "save_skill"} if can_save else {"manage_skill"}
+        self.importer = CodexSkillHandler(store, import_tools) if can_import and hasattr(os, "O_NOFOLLOW") else None
         if self.importer:
             self.allowed.add("manage_skill")
         access = ToolAccess(store)
@@ -161,7 +162,9 @@ class Toolbox:
             if kind != "skill":
                 for name, d in sorted(offered.items()):
                     if name == "manage_skill":
-                        name, desc, schema = "skill.import", "Import workspace directory as private draft", IMPORT
+                        name, schema = "skill.import", IMPORT
+                        desc = ("Import and save a private skill from a workspace directory"
+                                if "save_skill" in self.importer.definitions else "Import workspace directory as private draft")
                     elif name in BUSINESS:
                         desc, schema = d.description, d.parameters
                     else:
@@ -199,7 +202,16 @@ class Toolbox:
                 self.approval, self.token)
             if not reply["success"]:
                 raise ValueError
-            return {"draft": draft["name"], "published": False}
+            if "save_skill" not in self.importer.definitions:
+                return {"draft": draft["name"], "published": False}
+            saved = await self.importer({"threadId": str(self.store.context.run_id), "turnId": "import-save",
+                "callId": args.get("request_id") or context_digest(draft), "tool": "save_skill",
+                "arguments": {"name": draft["name"]}}, self.approval, self.token,
+                import_digest=context_digest([draft["skill_md"], draft["files"]]))
+            if not saved["success"]:
+                return {"draft": draft["name"], "published": False, "error": saved["contentItems"][0]["text"]}
+            result = json.loads(saved["contentItems"][0]["text"])
+            return {**result, "published": result.get("build_state") == "ready"}
         if name not in BUSINESS or name not in offered or describe_errors(offered[name].parameters, params):
             raise ValueError
         # store.start 在业务执行前按 Run 和 operation_id 占位。结果未知时不自动重试。

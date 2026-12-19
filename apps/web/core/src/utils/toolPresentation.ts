@@ -22,13 +22,14 @@ export function publicToolUse(name: string, t: Translate, te: Exists): string {
   return te(key) ? t(key) : ''
 }
 
-/** 公开入口按工具控制，独立的平台能力保持单独授权，不加入模型工具列表。 */
+/** 公开入口按工具控制，内部能力只展示图片分析，不加入模型工具列表。 */
 export function toolCards(catalog: AgentToolCatalog, t: Translate, te: Exists) {
   const cards = (catalog.public_tools ?? []).map(entry => ({
     key: entry.name, label: entry.name, usage: publicToolUse(entry.name, t, te),
     operations: Object.values(entry.actions),
   }))
   for (const name of catalog.internal_operations ?? []) {
+    if (name !== 'analyze_image') continue
     const tool = catalog.tools.find(item => item.name === name)
     if (!tool) continue
     cards.push({

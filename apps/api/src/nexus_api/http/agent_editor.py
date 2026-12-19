@@ -75,7 +75,8 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
     except DatabaseConfigurationError:
         # 外部运行时配置损坏不应阻止编辑 Native 智能体。
         settings = CodexSettings()
-    dynamic = authoring_tools(tenant_id, settings) & {"manage_skill"}
+    # 导入私有技能时分别校验草稿和保存权限。
+    dynamic = authoring_tools(tenant_id, settings) & {"manage_skill", "save_skill"}
     if str(tenant_id) in settings.native_shell_tenants:
         dynamic = dynamic | {"run_skill"}
     return {

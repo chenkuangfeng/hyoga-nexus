@@ -1,7 +1,7 @@
 <template>
   <!--
     The caller's private skills (openspec 2026-11-07-skill-evolution, S4). Private skills are created in conversation
-    (manage_skill, then save_skill after the user confirms), belong to one user, and need no binding. This dialog lists
+    (manage_skill, then save_skill when the files are complete), belong to one user, and need no binding. This dialog lists
     them with their versions, lets the owner return to another version, delete (archive, restorable) and discard drafts.
   -->
   <div class="my-root">
@@ -78,10 +78,10 @@
         </div>
         <p class="my-note">{{ $t('nexusAgent.mySkills.draftNote') }}</p>
         <t-link v-if="draft.agent_id" theme="primary" @click="showDraft(draft)">{{ $t('nexusAgent.mySkills.preview') }}</t-link>
+        <t-button v-if="draft.agent_id" size="small" :disabled="savingDraft" @click="saveDraft(draft)">{{ $t('nexusAgent.mySkills.confirmSave') }}</t-button>
         <div v-if="preview && preview.key === skillKey(draft)">
           <pre>{{ preview.skill_md }}</pre>
           <pre v-for="(body, path) in preview.files" :key="path">{{ path }}{{ '\n' }}{{ body }}</pre>
-          <t-button size="small" @click="saveDraft(draft)">{{ $t('nexusAgent.mySkills.confirmSave') }}</t-button>
         </div>
       </div>
       <h4 v-if="submissions.length" class="my-heading">{{ $t('nexusAgent.share.mine') }}</h4>
@@ -138,11 +138,27 @@ async function showDraft(draft: MySkillDraft) {
   } catch (failure) { error.value = message(failure) }
 }
 
-function saveDraft(draft: MySkillDraft) {
-  const digest = preview.value?.digest
+const savingDraft = ref(false)
+/** 对未完成的草稿提供一次点击重试。若用户已预览，仍要求保存的正是该版本。 */
+async function saveDraft(draft: MySkillDraft) {
+  const tenant = props.tenantId
   const source = draft.agent_id
-  preview.value = null
-  if (digest && source) void act(() => confirmMyDraft(props.tenantId, draft.name, source, digest))
+  if (!source || savingDraft.value) return
+  savingDraft.value = true
+  error.value = ''
+  try {
+    const snapshot = preview.value?.key === skillKey(draft) ? preview.value : await previewMyDraft(tenant, draft.name, source)
+    if (tenant !== props.tenantId) return
+    await confirmMyDraft(tenant, draft.name, source, snapshot.digest)
+    if (tenant !== props.tenantId) return
+    preview.value = null
+    emit('changed')
+    await load()
+  } catch (failure) {
+    if (tenant === props.tenantId) error.value = message(failure)
+  } finally {
+    savingDraft.value = false
+  }
 }
 
 const loading = ref(false)

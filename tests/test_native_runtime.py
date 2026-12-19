@@ -147,7 +147,7 @@ def test_multitool_bad_arguments_hooks_and_session_history(database):
     assert run_row(database, second_id).status == 'completed'
 
 
-def test_waiting_input_checkpoint_and_memory_draft_are_durable(database):
+def test_waiting_input_keeps_plan_and_memory_draft_without_checkpoint(database):
     principal, tenant, session, run, _ = stack(database, ['ask_user', 'todo', 'save_checkpoint', 'propose_memory_draft'], message='记住并问我市场')
     model = FakeModel([[call('plan', '{"op":"set","items":[{"text":"remember this task","status":"pending"}]}'),
                        call('memory', '{"action":"propose","kind":"sop","diff":"proposed only"}'),
@@ -156,7 +156,8 @@ def test_waiting_input_checkpoint_and_memory_draft_are_durable(database):
     assert run_row(database, run.id).status == 'waiting_input'
     with database() as db:
         request = db.scalar(select(InputRequestRecord).where(InputRequestRecord.run_id == run.id))
-        assert db.get(WorkingCheckpointRecord, session.id).content == '[ ] remember this task'
+        assert db.get(WorkingCheckpointRecord, session.id) is None
+        assert db.get(NativeRunStateRecord, run.id).progress['state']['todos'][0]['text'] == 'remember this task'
         draft = db.scalar(select(MemoryDraftRecord))
         assert draft.status == 'pending_review'
         assert draft.source_run_id == run.id
@@ -170,7 +171,7 @@ def test_waiting_input_checkpoint_and_memory_draft_are_durable(database):
     run_once(database, 'worker', model_factory=lambda _: resumed)
     assert run_row(database, run.id).status == 'completed'
     assert not run_once(database, 'worker')
-    assert any('remember this task' in message.content and message.context_source == 'session:checkpoint'
+    assert not any(message.context_source == 'session:checkpoint'
                for message in resumed.requests[0].messages)
     assert resumed.requests[0].messages[0].content == 'Use only authorized tools.'
     assert 'proposed only' not in resumed.requests[0].messages[0].content
@@ -497,3 +498,23 @@ def test_plan_schema_available_every_turn(database):
     assert run_once(database, 'worker', model_factory=lambda _: model)
     assert [t.name for t in model.requests[0].tools] == ['plan']
     assert [t.name for t in model.requests[1].tools] == ['plan']
+
+
+def test_creator_saves_completed_private_skill_without_confirmation(database):
+    from nexus_platform.persistence.models import SessionRecord
+    from nexus_platform.skills import private
+    _, tenant, _, run, _ = stack(database, ['manage_skill', 'save_skill', 'load_skill', 'read_skill_file'],
+                                  message='Create a private skill')
+    body = '---\nname: notes\ndescription: Format notes\n---\nWrite a short summary.'
+    model = FakeModel([
+        [call('write', json.dumps({'path': '/drafts/notes/SKILL.md', 'content': body}))],
+        [call('write', json.dumps({'path': '/drafts/notes/refs/example.md', 'content': 'Example'}))],
+        [call('skill', '{"action":"save","name":"notes"}')],
+        [ModelChunk('text', text='Saved')],
+    ])
+    run_once(database, 'worker', model_factory=lambda _: model)
+    assert run_row(database, run.id).status == 'completed'
+    with database() as db:
+        agent = db.get(SessionRecord, run.session_id).agent_id
+        assert private.private_skill(db, tenant.id, run.principal_id, 'notes', agent_id=agent)
+        assert private.view(db, tenant.id, run.principal_id, 'notes', 'refs/example.md', agent_id=agent)['content'] == 'Example'

@@ -766,13 +766,14 @@ test('个人智能体新建时显示八个基础工具，场景工具独立开�
   const entries = Object.entries(mapping).map(([name, op]) => ({
     name, tier: name === 'memory' ? 'scenario' : 'base', actions: { default: op },
   }))
-  const tools = [...Object.values(mapping), 'analyze_image'].map(name => ({ name, description: name, group: 'base', builtin: true,
+  const internal = ['analyze_image', 'save_checkpoint', 'manage_skill', 'save_skill', 'rollback_skill']
+  const tools = [...Object.values(mapping), ...internal].map(name => ({ name, description: name, group: 'base', builtin: true,
     read_only: false, requires_approval: false, side_effects: true, risk_level: 'medium', enabled_in_tenant: true, disabled: false }))
   api.handle(request => {
     const path = new URL(request.url()).pathname
     if (path === root + '/notifications') return { body: { items: [], unread_count: 0 } }
     if (path === root + '/me/channels') return { body: { enterprise: [], personal: [] } }
-    if (path === root + '/agent-tools') return { body: { tools, public_tools: entries, internal_operations: ['analyze_image'], groups: ['base'],
+    if (path === root + '/agent-tools') return { body: { tools, public_tools: entries, internal_operations: internal, groups: ['base'],
       default_tools: Object.values(mapping).slice(0, 8), can_enable_tools: false } }
     if (path === root + '/skills') return { body: [] }
     if (path === root + '/native/settings') return { body: { version: 0, settings: { budgets: {}, behavior: {} } } }

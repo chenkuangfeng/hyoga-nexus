@@ -101,11 +101,13 @@ def test_rollback_and_a_second_version(database, run):
     assert _call(run, 'rollback_skill', name='my-notes', version=9).error_code == 'skill_version_not_found'
 
 
-def test_saving_asks_for_confirmation_every_time_and_cannot_be_remembered():
+def test_private_save_respects_write_policy_and_rollback_still_needs_approval():
     definitions = {name: builtins().get(name, 'v1').definition for name in ('manage_skill', 'save_skill', 'rollback_skill')}
     save = definitions['save_skill']
-    assert save.risk == 'destructive' and save.requires_approval and save.group == 'skills'
-    assert policy.decide(save.risk, 'standard', save.requires_approval) == 'ask'
+    assert save.risk == 'write' and not save.requires_approval and save.group == 'skills'
+    assert policy.decide(save.risk, 'standard', save.requires_approval) == 'allow'
+    assert policy.decide(save.risk, 'strict', save.requires_approval) == 'ask'
+    assert definitions['rollback_skill'].requires_approval
     assert policy.decide(save.risk, 'read_only', save.requires_approval) == 'deny'
     from nexus_platform.runs.approvals import rememberable
     assert rememberable(SimpleNamespace(reason='policy', risk='destructive')) is False  # no "allow for this session"

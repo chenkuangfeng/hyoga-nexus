@@ -50,6 +50,9 @@ class SkillOperation:
             skill = db.scalar(select(SkillRecord).where(
                 SkillRecord.tenant_id == run.tenant_id, SkillRecord.agent_id == agent,
                 SkillRecord.owner_user_id == run.principal_id, SkillRecord.name == name).with_for_update())
+        expected = self.arguments.get("_import_digest")
+        if expected and draft and context_digest([draft.skill_md, draft.files]) != expected:
+            raise RuntimeFault("skill_base_changed")
         return context_digest([self.tool, self.arguments, str(self.binding),
                                [draft.base_hash, draft.skill_md, draft.files] if draft else None,
                                str(skill.current_version_id) if skill else None])

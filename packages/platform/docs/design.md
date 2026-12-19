@@ -206,7 +206,7 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 
 ## 压缩续接与工作检查点
 
-`ExecutionPreparer` 重建“有效自动摘要＋切点后的完整授权历史”，以 `runtime:compaction_summary` 标明摘要来源。旧版 Session checkpoint 摘要不能保证覆盖全部历史，因此忽略其切点，从保留的源消息重建；后续自动摘要可重新推进。`DurableRuntimeStore.checkpoint` 只更新会话工作笔记与审计，不登记替代完整历史的摘要。自动摘要仍按已有 Session 行锁追加，来源授权及工具执行时授权不变。此逻辑对照本地 Hermes `agent/conversation_compression.py` 的持久续接和 `agent/context_compressor.py` 的历史 handoff 恢复。
+`ExecutionPreparer` 重建“有效自动摘要＋切点后的完整授权历史”，以 `runtime:compaction_summary` 标明摘要来源。旧版 Session checkpoint 摘要不能保证覆盖全部历史，因此忽略其切点，从保留的源消息重建；后续自动摘要可重新推进。会话历史不再读取旧工作笔记。自动摘要仍按已有 Session 行锁追加，来源授权及工具执行时授权不变。此逻辑对照本地 Hermes `agent/conversation_compression.py` 的持久续接和 `agent/context_compressor.py` 的历史 handoff 恢复。
 
 
 ### 上下文压缩恢复与检查点
@@ -268,7 +268,7 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 
 `runs.codex_skills.SkillOperation` 在审批前读取草稿及基线，提交事务内复核绑定、资源授权、版本与草稿摘要。按运行、线程、回合和调用标识去重，参数不一致时拒绝，结果仅持久化最小回执。平台个人草稿的创建、扫描、保存、回滚仍由原技能服务负责。
 
-## 个人技能的启用、预览与确认
+## 个人技能的启用、预览与保存
 
 `skills.agent_id` 保留来源。迁移 `e918c75d4a36` 添加 `skill_activations`，主键为技能 ID 和目标智能体 ID。无记录时仅来源智能体启用。用户与租户从技能记录确定，启用前校验本人所有权、目标所属空间及运行权限。在目标智能体锁内检查同名草稿和已有技能。归档、空间同名覆盖、撤权均阻止读取和历史引用。个人会话每次准备时重新计算当前目录，旧快照不会遮挡新增项。
 
@@ -278,6 +278,6 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 | --- | --- |
 | `PUT /my-skills/{skill_id}/agents/{agent_id}` | 请求体为布尔字段 enabled。只改变本人可见性，不改变智能体绑定 |
 | `GET /my-skill-drafts/{name}?agent_id=...` | 返回本人平台草稿的正文、附件与内容摘要 |
-| `POST /my-skill-drafts/{name}/save?agent_id=...` | 提交预览摘要 digest。锁定草稿，检查来源智能体、保存权限、内容和版本基线，复用发布扫描与构建 |
+| `POST /my-skill-drafts/{name}/save?agent_id=...` | 提交草稿内容摘要 digest，预览可选。锁定草稿，检查来源智能体、保存权限、内容和版本基线，复用发布扫描与构建 |
 
 Native 的 `/技能名` 只解析用户最新输入的首个词，要求技能组、加载权限及用户和模型调用标志均允许。正文以参考资料参与上下文，并记录版本依赖。启用搜索时精简目录最多展示五项。升级先执行数据库迁移再部署应用。回退先停止新写入并回退应用，删除启用表会丢失跨智能体启用和来源停用记录，保留技能和版本。

@@ -65,7 +65,7 @@ def project(offered):
     if 'manage_skill' in remaining:
         remaining['manage_skill'] = replace(remaining['manage_skill'], description=(
             'Create a private draft with skill_md and optional files. View before editing. '
-            'Patch with old_string and new_string. Drafts require save_skill confirmation.'))
+            'Patch with old_string and new_string. Call save_skill after completing the draft.'))
     if remaining:
         search = bridge.bridge_definitions(remaining)[0]
         result.append(replace(search, description='Search tools. Matching tools appear next turn. '

@@ -204,3 +204,45 @@ test('Native 工具偏好不带入 Codex，手选创作工具受只读模式限�
  await flush()
  assert.deepEqual(Array.from(vm.form.allowed_tools),['manage_skill'])
 })
+
+test('仅显式启用内置创建器时补齐保存依赖，停用后清理专用权限', async t => {
+  const creator = skillEntry('skill-creator', 'builtin', { tools: ['manage_skill'] })
+  const other = skillEntry('reader')
+  const tools = ['manage_skill', 'save_skill', 'load_skill', 'read_skill_file'].map(name => tool(name, 'skills'))
+  const { vm } = setup(t, { personal: true, tools, skills: [creator, other] })
+  await flush()
+  vm.onSkillSwitch(creator, true)
+  assert.ok(vm.form.allowed_tools.includes('manage_skill'))
+  assert.ok(vm.form.allowed_tools.includes('save_skill'))
+  assert.ok(!vm.form.allowed_tools.includes('rollback_skill'))
+  vm.form.allowed_tools = ['manage_skill']
+  vm.onSkillSwitch(other, true)
+  assert.ok(!vm.form.allowed_tools.includes('save_skill'))
+  vm.onSkillSwitch(creator, false)
+  assert.ok(!vm.form.allowed_tools.includes('manage_skill'))
+  assert.ok(vm.form.allowed_tools.includes('load_skill'))
+})
+
+test('同名空间技能不能自动获得技能创建或保存权限', async t => {
+  const local = skillEntry('skill-creator', 'space')
+  const tools = ['manage_skill', 'save_skill', 'load_skill', 'read_skill_file'].map(name => tool(name, 'skills'))
+  const { vm } = setup(t, { personal: true, tools, skills: [local] })
+  await flush()
+  vm.onSkillSwitch(local, true)
+  assert.deepEqual(Array.from(vm.form.allowed_tools), ['load_skill', 'read_skill_file'])
+})
+
+test('完整目录只展示八个基础卡片、九个扩展卡片，内部权限不单列', () => {
+  const names = ['read', 'write', 'edit', 'shell', 'grep', 'glob', 'plan', 'skill',
+    'web_search', 'web_fetch', 'ask_user', 'task', 'memory', 'history', 'knowledge', 'schedule']
+  const internal = ['analyze_image', 'save_checkpoint', 'manage_skill', 'save_skill', 'rollback_skill']
+  const catalog = {
+    public_tools: names.map((name, index) => ({ name, tier: index < 8 ? 'base' as const : 'scenario' as const, actions: { main: name } })),
+    internal_operations: internal, tools: [...names, ...internal].map(name => tool(name)),
+    groups: [], default_tools: [], can_enable_tools: false,
+  }
+  const cards = presentation.toolCards(catalog, key => key, () => false)
+  const tiers = presentation.toolCardGroups(catalog, cards)
+  assert.deepEqual(tiers.map(tier => tier.items.length), [8, 9])
+  assert.deepEqual(cards.map(card => card.key), [...names, 'analyze_image'])
+})

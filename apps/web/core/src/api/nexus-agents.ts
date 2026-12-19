@@ -495,7 +495,7 @@ export interface DraftPreview {
   files: Record<string, string>
 }
 
-/** 按来源智能体读取本人草稿，摘要用于确认保存。 */
+/** 按来源智能体读取本人草稿，摘要用于校验保存时内容是否变化。 */
 export async function previewMyDraft(tenantId: string, name: string, agentId: string): Promise<DraftPreview> {
   const data = await get<DraftPreview>(`${tenantPath(tenantId)}/my-skill-drafts/${encodeURIComponent(name)}${agentQuery(agentId)}`)
   if (!data || typeof data.digest !== 'string' || typeof data.skill_md !== 'string'

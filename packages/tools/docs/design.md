@@ -96,4 +96,4 @@ Native 普通和审批恢复先保存完整公开结果；请求装配需要外�
 | memory、history、knowledge | action 枚举仅含已授权操作 |
 | schedule | mode 为 list 或 manage。后者保留 action 指定具体管理操作 |
 
-模型声明按轮重算。网关在并发调度、审批、执行前将调用解析为原始操作并独立校验。计划使用 todo 的状态，具有 save_checkpoint 权限时更新工作检查点。草稿目录通过 manage_skill 服务同步，路径权限与工作区独立。未升级的在途运行沿用原协议和 tool_search_min_tokens。新运行不使用旧阈值切换工具集。
+模型声明按轮重算。网关在并发调度、审批、执行前将调用解析为原始操作并独立校验。计划只维护本次 Run 的 todo 状态。仅在 manage_skill 和 save_skill 均可用时，skill 提供 save 动作，按 write 策略提交个人版本。草稿目录通过 manage_skill 服务同步，路径权限与工作区独立。未升级的在途运行沿用原协议和 tool_search_min_tokens。新运行不使用旧阈值切换工具集。
