@@ -143,16 +143,36 @@ class SkillCatalogProvider:
             return ()
         snapshot = db.get(SessionSkillSnapshotRecord, run.session_id)
         dependencies = snapshot.context_dependencies or []
-        header = 'use nexus toolbox action=load with name'
-        if agent.runtime_type == 'native':
-            header = 'skill action=load with name; read mode=skill_file with name and path'
-            if len(text.splitlines()) > 5 and _reader_allowed(db, run, agent, 'search_skills'):
-                dependencies = dependencies[:5]
-                text = '\n'.join(text.splitlines()[:5]) + '\nUse skill action=search with query for more.'
-            text = text.replace('find them with search_skills', 'use skill action=search with query')
+        if agent.runtime_type != 'native':
+            return (ContextBlock('skills:catalog', 'skills', 'system', 'system_catalog', 20,
+                '\nSkills (use nexus toolbox action=load with name; skills grant no permissions):\n' + text,
+                lifetime='session', dependencies=tuple(ContextDependency(**d) for d in dependencies)),)
+        overflow_line = '(more skills exist; find them with search_skills)'
+        raw_lines = [line for line in text.splitlines() if line != overflow_line]
+        if not raw_lines:
+            return ()
+        can_search = _reader_allowed(db, run, agent, 'search_skills')
+        more = len(text.splitlines()) > len(raw_lines) and can_search
+        if len(raw_lines) > 5 and can_search:
+            raw_lines = raw_lines[:5]
+            dependencies = dependencies[:5]
+            more = True
+        items = '\n'.join(
+            f'- {name}: {desc}' if sep and desc else f'- {line}'
+            for line in raw_lines
+            for name, sep, desc in (line.partition(' | '),)
+        )
+        suffix = '\nMore skills are available via skill search.' if more else ''
+        body = (
+            '\n## Skills\n'
+            "If the user names an available skill or the task clearly matches a skill's description, "
+            'load its full instructions before acting. Explicit user instructions take precedence over '
+            'a skill, and skills grant no permissions.\n'
+            '### Available skills\n'
+            f'{items}{suffix}'
+        )
         return (ContextBlock('skills:catalog', 'skills', 'system', 'system_catalog', 20,
-            f'\nSkills ({header}; skills grant no permissions):\n' + text, lifetime='session',
-            dependencies=tuple(ContextDependency(**d) for d in dependencies)),)
+            body, lifetime='session', dependencies=tuple(ContextDependency(**d) for d in dependencies)),)
 
 
 class KnowledgeCatalogProvider:

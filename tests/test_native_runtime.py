@@ -518,3 +518,34 @@ def test_creator_saves_completed_private_skill_without_confirmation(database):
         agent = db.get(SessionRecord, run.session_id).agent_id
         assert private.private_skill(db, tenant.id, run.principal_id, 'notes', agent_id=agent)
         assert private.view(db, tenant.id, run.principal_id, 'notes', 'refs/example.md', agent_id=agent)['content'] == 'Example'
+
+
+def test_native_skill_catalog_uses_codex_style_section_without_parameter_coaching(database):
+    from nexus_platform.persistence.models import SessionRecord
+    from nexus_platform.skills import private
+
+    principal, tenant, session, run, _ = stack(database, ['load_skill', 'search_skills'], message='Summarize this week')
+    empty_model = FakeModel([[ModelChunk('text', text='ok')]])
+    assert run_once(database, 'worker', model_factory=lambda _: empty_model)
+    assert '## Skills' not in empty_model.requests[0].messages[0].content
+
+    with database() as db, db.begin():
+        agent_id = db.get(SessionRecord, session.id).agent_id
+        for idx in range(1, 7):
+            name = f'skill-{idx:02d}'
+            private.create(db, tenant.id, run.principal_id,
+                           f'---\nname: {name}\ndescription: Desc {idx}\n---\nStep {idx}.',
+                           agent_id=agent_id)
+            private.save(db, tenant.id, run.principal_id, name, agent_id=agent_id)
+
+    from nexus_platform.runs.service import create_run
+    with database() as db:
+        create_run(db, principal, tenant.id, session.id, message='Summarize again', idempotency_key='cat-2')
+    populated_model = FakeModel([[ModelChunk('text', text='done')]])
+    assert run_once(database, 'worker', model_factory=lambda _: populated_model)
+    system = populated_model.requests[0].messages[0].content
+    assert '## Skills\n' in system and '### Available skills\n' in system
+    assert '- skill-01: Desc 1' in system and '- skill-05: Desc 5' in system
+    assert 'skill-06' not in system
+    assert 'More skills are available via skill search.' in system
+    assert 'action=load' not in system and 'mode=skill_file' not in system
