@@ -108,6 +108,10 @@ def create_agent(
     validate_generation(budgets)
     validate_runtime_overrides(budgets)
     validate_memory_budget(budgets)
+    from nexus_platform.agents.codex import normalize_codex_configuration
+    instructions, budgets, bindings = normalize_codex_configuration(
+        runtime_type=runtime_type, instructions=instructions, budgets=budgets, bindings=bindings
+    )
     clean_public_options(instructions, "instructions")
     clean_public_options(description, "description")
     name = name.strip()
@@ -158,6 +162,10 @@ def update_agent(
     validate_generation(budgets)
     validate_runtime_overrides(budgets)
     validate_memory_budget(budgets)
+    from nexus_platform.agents.codex import normalize_codex_configuration
+    instructions, budgets, bindings = normalize_codex_configuration(
+        runtime_type=runtime_type, instructions=instructions, budgets=budgets, bindings=bindings
+    )
     clean_public_options(instructions, "instructions")
     clean_public_options(description, "description")
     name = name.strip()

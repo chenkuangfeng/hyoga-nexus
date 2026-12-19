@@ -360,7 +360,7 @@ def runtime_capabilities():
     except DeploymentConfigError:
         codex_cfg = CodexSettings(enabled=False)
     probe = probe_codex_cli_sync(codex_cfg.codex_bin)
-    codex_matrix = probe.capabilities(mcp_bridge_configured=bool(codex_cfg.mcp_base_url))
+    codex_matrix = probe.capabilities(mcp_bridge_configured=codex_cfg.enabled)
 
     return {
         "native": {

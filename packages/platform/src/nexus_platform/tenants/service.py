@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import suppress
+from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -236,6 +238,11 @@ def remove_member(session: Session, principal: Principal, tenant_id: UUID, membe
         member.revoked_at = now
         member.suspended_at = None
         audit(session, tenant_id, actor.id, "tenant.member_removed", "user", str(member_id))
+    # 移除成员后，其 Codex 用户级状态目录不再可访问；其他用户不受影响。
+    from nexus_platform.sessions.codex_bindings import remove_user_codex_home
+    from nexus_sandbox.settings import load_config
+    with suppress(OSError):
+        remove_user_codex_home(Path(load_config().workspace_root).resolve(), tenant_id, member_id)
 
 
 def set_member_status(

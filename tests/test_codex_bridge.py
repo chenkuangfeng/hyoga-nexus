@@ -249,7 +249,10 @@ def test_codex_adapter_emits_standard_text_events_across_tool_steps(tmp_path, ex
     ]
     assert [text for role, text in messages if role == "assistant" and text] == ["我先检查目录。", "目录正常。"]
     request = store.start_trajectory_record.await_args.args[3]
-    assert request["messages"][0]["content"] == "instructions"
+    assert request["mode"] == "original"
+    assert not request["base_instructions_overridden"]
+    assert all(message["role"] == "user" for message in request["messages"])
+    assert "instructions" not in str(request["messages"])
     assert all(part in str(request["messages"]) for part in ("history", "reference", "check"))
     response = store.finish_trajectory_record.await_args.kwargs["response_snapshot"]
     assert response["text"] == "我先检查目录。\n\n目录正常。"

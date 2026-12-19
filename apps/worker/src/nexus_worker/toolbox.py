@@ -1,4 +1,8 @@
-"""Run 独享的 MCP 入口。仅监听回环地址，能力取自本次运行的授权交集。"""
+"""Run 独享的 MCP 入口。仅监听回环地址，能力取自本次运行的授权交集。
+
+``toolbox`` 按本轮授权动态描述已开放的业务工具与技能参数；需要平台沙箱的技能脚本由独立的
+``run_skill`` 工具执行，``toolbox.call`` 不转发任意命令。
+"""
 from __future__ import annotations
 
 import asyncio
@@ -8,6 +12,7 @@ import secrets
 import stat
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 from dataclasses import replace
 from nexus_core.runtime.context import context_digest
@@ -29,20 +34,25 @@ SKILLS = {"search_skills", "load_skill", "read_skill_file"}
 BUSINESS = RUN_OPERATIONS - SKILLS
 IMPORT = {"type": "object", "properties": {"path": {"type": "string", "maxLength": 256}},
           "required": ["path"], "additionalProperties": False}
-TOOLBOX = ToolDefinition("toolbox",
-    "Search authorized Nexus tools and skills by query, load a skill by name, or call a discovered tool with arguments.",
-    {"type": "object", "properties": {
-        "action": {"type": "string", "enum": ["search", "load", "call"]},
-        "type": {"type": "string", "enum": ["tool", "skill", "all"]},
-        "query": {"type": "string", "maxLength": 256},
-        "limit": {"type": "integer", "minimum": 1, "maximum": 20},
-        "cursor": {"type": "integer", "minimum": 0, "maximum": 100},
-        "name": {"type": "string", "maxLength": 128},
-        "version": {"type": "string", "maxLength": 64},
-        "source": {"type": "string", "enum": ["private", "bound"]},
-        "request_id": {"type": "string", "minLength": 1, "maxLength": 100},
-        "arguments": {"type": "object", "additionalProperties": True}},
-     "required": ["action"], "additionalProperties": False})
+AUTHORING_NAMES = {"skill.import", "save_skill", "rollback_skill"}
+PERMISSION_CODES = {"tool_not_allowed", "tool_authorization_denied", "memory_disabled"}
+
+
+class ToolboxArgumentError(ValueError):
+    """Arguments do not match the toolbox or an authorized target tool's schema."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+class ToolboxCallError(RuntimeError):
+    """An authorized call returned a stable error code or a user-facing refusal."""
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
 
 
 def snapshot(workspace: Path, path: str) -> dict:
@@ -101,10 +111,78 @@ def snapshot(workspace: Path, path: str) -> dict:
     return {"action": "create", "name": parse_skill(body).name, "skill_md": body, "files": files}
 
 
+def compact_signature(definition: ToolDefinition) -> str:
+    """One-line compact signature: ``name(required*:type, optional?:type) — purpose``."""
+    schema = definition.parameters if isinstance(definition.parameters, dict) else {}
+    properties = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    required = set(schema.get("required") or [])
+    fields = []
+    for name in sorted(properties, key=lambda item: (item not in required, item)):
+        meta = properties[name] if isinstance(properties[name], dict) else {}
+        kind = meta.get("type")
+        if kind is None and isinstance(meta.get("enum"), list):
+            kind = "enum"
+        if isinstance(kind, list):
+            kind = "|".join(str(part) for part in kind)
+        text = f"{name}{'*' if name in required else '?'}:{kind or 'any'}"
+        values = meta.get("enum")
+        if isinstance(values, list) and values:
+            text += "[" + "|".join(str(value) for value in values[:6]) + "]"
+        fields.append(text)
+    purpose = " ".join(str(definition.description or "").split())[:240]
+    return f"{definition.name}(" + ", ".join(fields) + ")" + (f" — {purpose}" if purpose else "")
+
+
+def toolbox_definition(offered: dict[str, ToolDefinition], *, skills: bool, callable_tools: bool) -> ToolDefinition:
+    """Build the model-facing ``toolbox`` schema and description for this Run's authorization."""
+    lines = [compact_signature(definition) for _, definition in sorted(offered.items())]
+    description = (
+        "Search authorized Nexus tools and skills, load a skill by name, or call a discovered tool "
+        "with arguments."
+    )
+    if lines:
+        description += "\nAuthorized tools:\n" + "\n".join(f"- {line}" for line in lines)
+    if skills:
+        description += ("\nSkills: use action=\"load\" with name (and optional version/source) to read an "
+                        "authorized skill; use action=\"search\" to find more.")
+    if callable_tools:
+        description += ("\nUse action=\"call\" with name and arguments. Pass request_id for writes to keep the "
+                        "operation idempotent; use action=\"search\" when a nested argument needs its full JSON Schema.")
+    actions = ["search"]
+    if skills:
+        actions.append("load")
+    if callable_tools:
+        actions.append("call")
+    types = ["tool"]
+    if skills:
+        types.extend(["skill", "all"])
+    properties: dict[str, Any] = {
+        "action": {"type": "string", "enum": actions,
+                   "description": "search: find tools/skills; load: read a skill; call: invoke an authorized tool."},
+        "type": {"type": "string", "enum": types, "description": "Narrow a search to tools, skills or both."},
+        "query": {"type": "string", "maxLength": 256, "description": "Keyword used by search."},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Maximum search results."},
+        "cursor": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Pagination offset for search."},
+        "name": {"type": "string", "maxLength": 128,
+                 "description": "Skill name for load, or authorized tool name for call."},
+        "version": {"type": "string", "maxLength": 64, "description": "Optional skill version for load."},
+        "source": {"type": "string", "enum": ["private", "bound"], "description": "Optional skill source for load."},
+        "request_id": {"type": "string", "minLength": 1, "maxLength": 100,
+                       "description": "Stable idempotency key; send it for write operations."},
+        "arguments": {"type": "object", "additionalProperties": True,
+                      "description": "Arguments object required by call, matching the target tool schema."},
+    }
+    required = ["action"]
+    return ToolDefinition("toolbox", description,
+                          {"type": "object", "properties": properties, "required": required,
+                           "additionalProperties": False})
+
+
 class Toolbox:
     """在 Worker 生命周期内复用平台授权、调用审计和个人草稿审批。"""
 
-    def __init__(self, store, token, approval, workspace, allowed, can_import, mount=None, *, can_save=False):
+    def __init__(self, store, token, approval, workspace, allowed, mount=None, *, authoring=None,
+                 run_skill_enabled=False):
         self.mount = mount
         from .native import ToolAccess
         context = store.context
@@ -112,10 +190,22 @@ class Toolbox:
         self.workspace = workspace
         self.key = secrets.token_urlsafe(32)
         self.allowed = set(allowed) & (BUSINESS | SKILLS)
-        import_tools = {"manage_skill", "save_skill"} if can_save else {"manage_skill"}
-        self.importer = CodexSkillHandler(store, import_tools) if can_import and hasattr(os, "O_NOFOLLOW") else None
-        if self.importer:
-            self.allowed.add("manage_skill")
+        self.handler: CodexSkillHandler | None = authoring
+        self.run_skill_enabled = bool(run_skill_enabled and authoring is not None
+                                      and "run_skill" in authoring.definitions)
+        self.authoring: dict[str, ToolDefinition] = {}
+        if authoring is not None:
+            if "manage_skill" in authoring.definitions:
+                self.authoring["skill.import"] = ToolDefinition(
+                    "skill.import",
+                    "Import and save a private skill from a workspace directory" if
+                    "save_skill" in authoring.definitions else
+                    "Import a workspace directory as a private skill draft",
+                    IMPORT,
+                )
+            for name in ("save_skill", "rollback_skill"):
+                if name in authoring.definitions:
+                    self.authoring[name] = authoring.definitions[name]
         access = ToolAccess(store)
 
         async def approve(call, reason, risk, rules):
@@ -146,74 +236,129 @@ class Toolbox:
         """每次列举与调用前复查租约、主体、绑定和策略。"""
         self.token.check()
         await self.store.authorize_context()
-        return {d.name: d for d in await self.gateway._offered() if d.name != "read_skill_file"}
+        offered = {d.name: d for d in await self.gateway._offered() if d.name != "read_skill_file"}
+        offered.update(self.authoring)
+        return offered
+
+    @property
+    def callable_tools(self) -> bool:
+        return bool(self.allowed or self.authoring)
+
+    @property
+    def skills_available(self) -> bool:
+        return "load_skill" in self.allowed
+
+    async def _invoke_authoring(self, name: str, params: dict, request_id: str | None) -> dict:
+        """Route an authorized skill operation through the shared approval and receipt path."""
+        assert self.handler is not None
+        key = request_id or context_digest([str(self.store.context.run_id), name, params])
+        reply = await self.handler(
+            {"threadId": str(self.store.context.run_id), "turnId": "toolbox", "callId": key,
+             "tool": name, "arguments": params},
+            self.approval, self.token,
+        )
+        text = reply["contentItems"][0]["text"] if reply.get("contentItems") else "tool_not_allowed"
+        if not reply.get("success"):
+            code = text if len(text) <= 80 else "skill_operation_failed"
+            raise ToolboxCallError(text, code)
+        try:
+            return json.loads(text)
+        except ValueError:
+            return {"result": text}
 
     async def invoke(self, args, offered):
         """严格区分发现、加载与业务动作，禁止通过 call 转发技能内部操作。"""
-        if not isinstance(args, dict) or describe_errors(TOOLBOX.parameters, args):
-            raise ValueError
+        schema = toolbox_definition(offered, skills=self.skills_available,
+                                    callable_tools=self.callable_tools).parameters
+        invalid = describe_errors(schema, args)
+        if not isinstance(args, dict) or invalid:
+            raise ToolboxArgumentError(invalid or "Arguments must be a JSON object")
         action = args["action"]
         if action == "search":
             if args.keys() - {"action", "query", "type", "limit", "cursor"}:
-                raise ValueError
+                raise ToolboxArgumentError("search accepts query, type, limit and cursor only")
             query, kind = args.get("query", "").strip(), args.get("type", "all")
             start, size = args.get("cursor", 0), args.get("limit", 10)
             items = []
             if kind != "skill":
                 for name, d in sorted(offered.items()):
-                    if name == "manage_skill":
-                        name, schema = "skill.import", IMPORT
-                        desc = ("Import and save a private skill from a workspace directory"
-                                if "save_skill" in self.importer.definitions else "Import workspace directory as private draft")
-                    elif name in BUSINESS:
+                    if name in BUSINESS:
+                        desc, schema = d.description, d.parameters
+                    elif name in self.authoring:
                         desc, schema = d.description, d.parameters
                     else:
                         continue
                     if query.casefold() in (name + " " + desc).casefold():
                         items.append(dict(type="tool", name=name, description=desc, parameters=schema,
                                           version=d.version, source="nexus",
-                                          approval=name in RUN_WRITES or name == "skill.import"))
+                                          approval=name in RUN_WRITES or name in AUTHORING_NAMES))
             if kind != "tool" and "search_skills" in offered and query:
                 await self.store.authorize("search_skills", "v1")
                 await self.store.skill_search(query, start + size + 1, catalog=items)
             end = start + size
             return {"items": items[start:end], "cursor": end if end < len(items) else None}
         name = args.get("name")
-        if action == "load" and name and set(args) <= {"action", "name", "version", "source"} and "load_skill" in offered:
+        if action == "load":
+            if not isinstance(name, str) or not name or set(args) - {"action", "name", "version", "source"}:
+                raise ToolboxArgumentError("load requires name and accepts optional version and source")
+            if "load_skill" not in offered:
+                raise ToolboxCallError("tool_not_allowed", "tool_not_allowed")
             await self.store.authorize("load_skill", "v1")
             if self.mount:
                 await self.store.authorize("read_skill_file", "v1")
-                await self.store.authorize("run_skill", "v1")
             value = await self.store.codex_skill_snapshot(name, files=self.mount is not None,
                                                           expected=args.get("version"), source=args.get("source"))
             if self.mount:
                 digest, files = value.pop("_files")
-                value.update(await asyncio.to_thread(self.mount.publish, value["version"], digest, files, executable=True))
+                executable = value.get("execution") != "sandbox"
+                value.update(await asyncio.to_thread(self.mount.publish, value["version"], digest, files,
+                                                     executable=executable))
             return value
-        if action != "call" or args.keys() - {"action", "name", "arguments", "request_id"}:
-            raise ValueError
+        if action != "call":
+            raise ToolboxCallError("tool_not_allowed", "tool_not_allowed")
+        if set(args) - {"action", "name", "arguments", "request_id"}:
+            raise ToolboxArgumentError("call accepts name, arguments and optional request_id only")
         params = args.get("arguments", {})
-        if name == "skill.import" and self.importer and "manage_skill" in offered:
+        if not isinstance(params, dict):
+            raise ToolboxArgumentError("arguments must be a JSON object")
+        if name == "skill.import" and "skill.import" in offered:
             if describe_errors(IMPORT, params):
-                raise ValueError
-            draft = await asyncio.to_thread(snapshot, self.workspace, params["path"])
-            reply = await self.importer({"threadId": str(self.store.context.run_id), "turnId": "import",
-                "callId": args.get("request_id") or context_digest(draft), "tool": "manage_skill", "arguments": draft},
-                self.approval, self.token)
+                raise ToolboxArgumentError(describe_errors(IMPORT, params))
+            try:
+                draft = await asyncio.to_thread(snapshot, self.workspace, params["path"])
+            except (ValueError, OSError):
+                raise ToolboxArgumentError(
+                    "path must be a readable skill directory inside the session workspace") from None
+            assert self.handler is not None
+            reply = await self.handler(
+                {"threadId": str(self.store.context.run_id), "turnId": "import",
+                 "callId": args.get("request_id") or context_digest(draft), "tool": "manage_skill",
+                 "arguments": draft},
+                self.approval, self.token,
+            )
             if not reply["success"]:
-                raise ValueError
-            if "save_skill" not in self.importer.definitions:
+                raise ToolboxArgumentError(reply["contentItems"][0]["text"])
+            if "save_skill" not in self.handler.definitions:
                 return {"draft": draft["name"], "published": False}
-            saved = await self.importer({"threadId": str(self.store.context.run_id), "turnId": "import-save",
-                "callId": args.get("request_id") or context_digest(draft), "tool": "save_skill",
-                "arguments": {"name": draft["name"]}}, self.approval, self.token,
-                import_digest=context_digest([draft["skill_md"], draft["files"]]))
+            saved = await self.handler(
+                {"threadId": str(self.store.context.run_id), "turnId": "import-save",
+                 "callId": args.get("request_id") or context_digest(draft), "tool": "save_skill",
+                 "arguments": {"name": draft["name"]}},
+                self.approval, self.token, import_digest=context_digest([draft["skill_md"], draft["files"]]),
+            )
             if not saved["success"]:
-                return {"draft": draft["name"], "published": False, "error": saved["contentItems"][0]["text"]}
+                return {"draft": draft["name"], "published": False,
+                        "error": saved["contentItems"][0]["text"]}
             result = json.loads(saved["contentItems"][0]["text"])
             return {**result, "published": result.get("build_state") == "ready"}
-        if name not in BUSINESS or name not in offered or describe_errors(offered[name].parameters, params):
-            raise ValueError
+        if name in AUTHORING_NAMES and name in offered:
+            return await self._invoke_authoring(name, params, args.get("request_id"))
+        if name not in BUSINESS or name not in offered:
+            raise ToolboxCallError("tool_not_allowed", "tool_not_allowed")
+        invalid = describe_errors(offered[name].parameters, params)
+        if invalid:
+            raise ToolboxArgumentError(
+                invalid + "\n该工具参数：" + compact_signature(offered[name]))
         # store.start 在业务执行前按 Run 和 operation_id 占位。结果未知时不自动重试。
         operation = uuid4().hex
         if name in RUN_WRITES:
@@ -221,8 +366,27 @@ class Toolbox:
                                                       args.get("request_id") or params])
         result = await self.gateway.execute(ToolCall(operation, name, json.dumps(params)), self.token)
         if result.error_code:
-            raise ValueError
+            raise ToolboxCallError(result.error_code, result.error_code)
         return result.data
+
+    async def invoke_run_skill(self, args) -> str:
+        """Run one authorized skill script in the platform sandbox, never through ``toolbox.call``."""
+        if not self.run_skill_enabled or self.handler is None:
+            raise ToolboxCallError("tool_not_allowed", "tool_not_allowed")
+        definition = self.handler.definitions["run_skill"]
+        invalid = describe_errors(definition.parameters, args)
+        if not isinstance(args, dict) or invalid:
+            raise ToolboxArgumentError(invalid or "Arguments must be a JSON object")
+        key = context_digest([str(self.store.context.run_id), "run_skill", args])
+        reply = await self.handler(
+            {"threadId": str(self.store.context.run_id), "turnId": "run_skill", "callId": key,
+             "tool": "run_skill", "arguments": args},
+            self.approval, self.token,
+        )
+        text = reply["contentItems"][0]["text"] if reply.get("contentItems") else "tool_not_allowed"
+        if not reply.get("success"):
+            raise ToolboxCallError(text, text if len(text) <= 80 else "skill_execution_failed")
+        return text
 
     async def handle(self, request):
         """Streamable HTTP 无状态 JSON 响应。握手及每个后续请求都要求 Run 凭据。"""
@@ -245,13 +409,34 @@ class Toolbox:
             try:
                 offered = await self.catalog()
                 if method == "tools/list":
-                    result = {"tools": [{"name": "toolbox", "description": TOOLBOX.description,
-                                         "inputSchema": TOOLBOX.parameters}] if offered else []}
+                    tools = []
+                    if offered:
+                        tools.append({"name": "toolbox", "description": toolbox_definition(
+                            offered, skills=self.skills_available, callable_tools=self.callable_tools).description,
+                            "inputSchema": toolbox_definition(
+                                offered, skills=self.skills_available,
+                                callable_tools=self.callable_tools).parameters})
+                    if self.run_skill_enabled and self.handler is not None:
+                        definition = self.handler.definitions["run_skill"]
+                        tools.append({"name": "run_skill", "description": definition.description,
+                                      "inputSchema": definition.parameters})
+                    result = {"tools": tools}
                 else:
-                    if params.get("name") != "toolbox" or not offered:
-                        raise ValueError
-                    value = await self.invoke(params.get("arguments"), offered)
-                    result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}]}
+                    name = params.get("name")
+                    arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+                    if name == "toolbox" and offered:
+                        value = await self.invoke(arguments, offered)
+                        result = {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}]}
+                    elif name == "run_skill" and self.run_skill_enabled:
+                        result = {"content": [{"type": "text", "text": await self.invoke_run_skill(arguments)}]}
+                    else:
+                        raise ToolboxCallError("tool_not_allowed", "tool_not_allowed")
+            except ToolboxArgumentError as exc:
+                result = {"isError": True, "content": [{"type": "text", "text": exc.message[:1000]}]}
+            except ToolboxCallError as exc:
+                code = "tool_not_allowed" if exc.code in PERMISSION_CODES else exc.code
+                text = "tool_not_allowed" if code == "tool_not_allowed" else exc.message[:1000]
+                result = {"isError": True, "content": [{"type": "text", "text": text}]}
             except (ValueError, KeyError, TypeError, OSError, PlatformError, RuntimeFault):
                 result = {"tools": []} if method == "tools/list" else {
                     "isError": True, "content": [{"type": "text", "text": "tool_not_allowed"}]}

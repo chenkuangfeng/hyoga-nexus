@@ -200,6 +200,7 @@ test('codex runtime preserves runtime_type and filters unsupported native-only t
     name: 'Codex Helper',
     system_prompt: 'Code carefully',
     runtime_type: 'codex' as const,
+    codex_mode: 'custom' as const,
     knowledge_bases: [{ id: 'kb-1', source_tenant_id: TENANT }],
     skills: [{ name: 'lint', version_id: 'sv-1', source_tenant_id: TENANT }],
   }
@@ -209,18 +210,29 @@ test('codex runtime preserves runtime_type and filters unsupported native-only t
   assert.deepEqual(toolIds, ['load_skill', 'read_skill_file', 'search_knowledge', 'web_search'])
 })
 
-test('Codex overrides round-trip, inherit independently and stay out of Native drafts', () => {
-  const codex = { instruction_mode: 'minimal', startup_timeout_seconds: 24, strict_isolation: true, network_access: false }
-  const base = agent({ runtime_type: 'codex', budgets: { codex } })
+test('Codex mode round-trips and original mode strips prompt and platform bindings', () => {
+  const base = agent({
+    runtime_type: 'codex',
+    instructions: 'Role prompt',
+    budgets: { codex: { mode: 'custom' } },
+    resource_bindings: [
+      { kind: 'tool', resource_id: 'search_knowledge', resource_version_id: 'v1', source_tenant_id: TENANT, config: {} },
+      { kind: 'knowledge_base', resource_id: 'kb-1', resource_version_id: '', source_tenant_id: TENANT, config: {} },
+    ],
+  })
   const form = formFromAgent(base)
-  const saved = () => draftFromForm(form, base, null, TENANT).budgets.codex
-  assert.deepEqual(saved(), codex)
+  assert.equal(form.codex_mode, 'custom')
+  const saved = draftFromForm(form, base, null, TENANT)
+  assert.deepEqual(saved.budgets.codex, { mode: 'custom' })
+  assert.equal(saved.instructions, 'Role prompt')
+  assert.deepEqual(saved.resource_bindings.map(b => b.kind).sort(), ['knowledge_base', 'tool'])
+
+  form.codex_mode = 'original'
+  const stripped = draftFromForm(form, base, null, TENANT)
+  assert.deepEqual(stripped.budgets.codex, { mode: 'original' })
+  assert.equal(stripped.instructions, '')
+  assert.deepEqual(stripped.resource_bindings, [])
+
   form.runtime_type = 'native'
-  assert.equal(saved(), undefined)
-  form.runtime_type = 'codex'
-  form.codex_timeout = undefined
-  form.codex_mode = 'inherit'
-  assert.deepEqual(saved(), { strict_isolation: true, network_access: false })
-  form.codex_strict = form.codex_offline = false
-  assert.equal(saved(), undefined)
+  assert.equal(draftFromForm(form, base, null, TENANT).budgets.codex, undefined)
 })

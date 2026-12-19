@@ -28,4 +28,4 @@ Native 的 `/技能名` 只解析用户最新输入的首个词，要求技能�
 
 ### 智能体 Codex 配置
 
-`agents.codex` 校验 `budgets.codex`，`runs.runtime_policy.resolve` 将显式覆盖复制进运行快照。允许 instruction_mode（default、minimal、empty）、startup_timeout_seconds（1–120 秒）、strict_isolation（仅 true）、network_access（仅 false）。未提供的键由 Worker 继承部署配置。
+`agents.codex` 校验 `budgets.codex`，只接受 `mode=original|custom`，拒绝 `instruction_mode`、超时、隔离和联网等旧键。`runs.runtime_policy.resolve` 将模式复制进运行快照。新建默认 `original`；原生模式发布时剔除系统提示词、工具、技能和知识库绑定，自定义模式要求非空提示词并保留平台绑定。超时、隔离与联网只由部署配置决定。升级迁移为已有版本写入模式并删除旧键。

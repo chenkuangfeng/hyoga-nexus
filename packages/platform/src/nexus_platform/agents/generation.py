@@ -48,8 +48,8 @@ def validate_runtime_overrides(budgets: Mapping[str, Any]) -> None:
     from nexus_platform.runs.runtime_policy import AGENT_FIELDS, BUDGET_FIELDS
     from dataclasses import asdict
     from nexus_core.native import NativePolicy
-    from nexus_platform.agents.codex import validate_codex
-    validate_codex(budgets.get('codex', {}))
+    from nexus_platform.agents.codex import codex_mode
+    codex_mode(budgets.get('codex', {}))
     if set(budgets) - (AGENT_FIELDS | {'codex', 'behavior', 'memory', 'generation'}):
         raise ValueError('Unknown agent runtime setting')
     behavior = budgets.get('behavior', {})

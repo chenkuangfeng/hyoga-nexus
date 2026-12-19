@@ -281,15 +281,25 @@ class ExecutionPreparer:
                 real_users = [row for row in rows if row['role'] == 'user'
                               and (row['runtime_metadata'] or {}).get('origin') != 'runtime']
                 query = real_users[-1]['content'] if real_users else ''
+                from nexus_platform.agents.codex import codex_mode
+                codex_runtime_mode = (
+                    codex_mode(run.config_snapshot['budgets'].get('codex', {}))
+                    if agent_row.runtime_type == 'codex' else None
+                )
                 from nexus_memory.switches import MEMORY_TOOL_NAMES
                 from .context_catalogs import MemoryContextProvider, SkillCatalogProvider, KnowledgeCatalogProvider
                 from nexus_platform.sessions.preparation import load as load_preparation
-                warmed = load_preparation(db, run, agent_row.id, first_run=len(session_runs) == 1) if not run.attempt else {}
-                memory = MemoryContextProvider().build(db, run, agent_row, query, warmed.get('memory'))
-                memory_on = memory.enabled
+                warmed = (load_preparation(db, run, agent_row.id, first_run=len(session_runs) == 1)
+                          if not run.attempt and codex_runtime_mode is None else {})
+                if codex_runtime_mode is None:
+                    memory = MemoryContextProvider().build(db, run, agent_row, query, warmed.get('memory'))
+                else:
+                    memory = None
+                memory_on = bool(memory and memory.enabled)
                 if not memory_on:
                     warmed.pop('memory', None)
-                blocks.extend(memory.blocks)
+                if memory is not None:
+                    blocks.extend(memory.blocks)
                 behavior_options = run.config_snapshot['budgets'].get('behavior', {})
                 greeting = (agent_row.runtime_type == 'native' and len(session_runs) == len(real_users) == 1
                             and not summary and not run.config_snapshot.get('automation')
@@ -297,13 +307,16 @@ class ExecutionPreparer:
                             and query.strip().lower().rstrip('!！。') in {'hi', 'hello', '你好', '您好', '嗨'})
                 agent_bindings = tuple(db.scalars(select(ResourceBindingRecord).where(
                     ResourceBindingRecord.agent_id == agent_row.id)))
-                if not greeting and behavior_options.get('tool_groups_enabled', {}).get('skills', True):
+                if (codex_runtime_mode is None and not greeting
+                        and behavior_options.get('tool_groups_enabled', {}).get('skills', True)):
                     from .context_catalogs import explicit_skill
                     blocks.extend(SkillCatalogProvider().build(db, run, agent_row, warmed.get('skills'), bindings=agent_bindings))
                     if agent_row.runtime_type == 'native':
                         blocks.extend(explicit_skill(db, run, agent_row, query))
                 knowledge_bound, knowledge_blocks = False, ()
-                if any(binding.kind == 'knowledge_base' for binding in agent_bindings):
+                # Codex 自定义模式的系统提示词只附可读知识库名称；原生模式没有平台绑定。
+                if codex_runtime_mode in (None, 'custom') and any(
+                        binding.kind == 'knowledge_base' for binding in agent_bindings):
                     knowledge_bound, knowledge_blocks = KnowledgeCatalogProvider().build(db, run, agent_row)
                 blocks.extend(knowledge_blocks)
                 metrics["catalog_ms"] = round((time.perf_counter() - catalog_start) * 1000, 3)
@@ -349,9 +362,9 @@ class ExecutionPreparer:
                 audit(db, run.tenant_id, run.principal_id, 'session.context_read', 'session', str(run.session_id),
                       {'run_id': str(run.id), 'message_count': len(history)})
                 events = []
-                if memory.resident_entries:
+                if memory is not None and memory.resident_entries:
                     events.append(('memory.used', {'source': 'resident', 'entries': list(memory.resident_entries)}))
-                if memory.recall_entries:
+                if memory is not None and memory.recall_entries:
                     events.append(('memory.used', {'source': 'auto_recall', 'entries': list(memory.recall_entries)}))
                 # Inherited dependencies are retained even when an input is later summarized.
                 blocks.append(ContextBlock('history:sources', 'history', 'user', 'history_prefix', 0, '',
@@ -385,8 +398,11 @@ class ExecutionPreparer:
                     agent_id=agent_row.id,
                     workspace_dirs=(dirs.tenant, dirs.agent, dirs.user, dirs.session),
                     automation=run.config_snapshot.get("automation"))
-                prepared = PreparedContext(context, tuple(events), repaired_history, memory.provider_name,
-                    memory.provider_generation, memory.need_snapshot, memory.snapshot_revision,
+                prepared = PreparedContext(context, tuple(events), repaired_history,
+                    memory.provider_name if memory is not None else None,
+                    memory.provider_generation if memory is not None else '',
+                    memory.need_snapshot if memory is not None else False,
+                    memory.snapshot_revision if memory is not None else '',
                     context_digest(run.config_snapshot), query, str(agent_row.id), started_at)
                 if not defer and prepared.provider_name is None:
                     # No external wait: finish under this same short snapshot instead of paying a

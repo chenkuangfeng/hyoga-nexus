@@ -147,6 +147,21 @@ test('Codex 展示全部选项，单选和批量跳过不兼容技能与工具�
  assert.deepEqual(Array.from(vm.form.allowed_tools),['load_skill','read_skill_file','web_fetch'])
 })
 
+test('Codex 原生模式隐藏平台配置，切换自定义显示并预填短模板', async t => {
+ const s = setup(t, { personal: true, tools: [tool('web_fetch')] })
+ await flush()
+ const vm = s.vm
+ vm.form.runtime_type = 'codex'
+ await flush()
+ assert.equal(vm.navGroups.some((group:{items:{key:string}[]}) => group.items.some(item => item.key === 'prompts')), false)
+ assert.equal(vm.navGroups.some((group:{items:{key:string}[]}) => group.items.some(item => item.key === 'tools')), false)
+ assert.equal(vm.form.system_prompt, '')
+ vm.form.codex_mode = 'custom'
+ await flush()
+ assert.equal(vm.navGroups.some((group:{items:{key:string}[]}) => group.items.some(item => item.key === 'prompts')), true)
+ assert.match(vm.form.system_prompt, /业务助手/)
+})
+
 test('运行时切换保留草稿，明确移除冲突后才允许保存', async t => {
  const host = skillEntry('host','builtin',{execution:'local'})
  const s = setup(t,{skills:[host],tools:[tool('todo','base'),tool('web_fetch','base')]})
@@ -157,6 +172,7 @@ test('运行时切换保留草稿，明确移除冲突后才允许保存', async
  vm.form.allowed_tools=['todo','web_fetch']
  vm.onSkillSwitch(host,true)
  vm.form.runtime_type='codex'
+ vm.form.codex_mode='custom'
  assert.equal(vm.conflicts.length,2)
  await vm.save()
  assert.equal(s.calls.length,0)
@@ -196,6 +212,7 @@ test('Native 工具偏好不带入 Codex，手选创作工具受只读模式限�
  vm.form.runtime_type='native'
  assert.deepEqual(Array.from(vm.form.allowed_tools),['web_fetch'])
  vm.form.runtime_type='codex'
+ vm.form.codex_mode='custom'
  vm.onToolSwitch(tool('manage_skill'),true)
  assert.deepEqual(Array.from(vm.form.allowed_tools),['manage_skill'])
  vm.form.tool_access='read_only'

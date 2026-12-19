@@ -391,18 +391,14 @@ class CodexSettings:
     - ``model_profile`` (default): inject the Run's authorized platform ModelProfile API key per subprocess;
     - ``codex_home``: rely on pre-authenticated credentials inside ``codex_home``;
     - ``auto``: prefer the ModelProfile credential when present, otherwise fall back to ``codex_home``.
-    ``mcp_base_url`` is the internal HTTP origin (for example ``http://127.0.0.1:8000``) that the
-    subprocess uses to call Nexus's Run-scoped ``/mcp/{run_id}`` read-only tool bridge.
     """
 
     enabled: bool = False
     codex_bin: str = "codex"
     auth_mode: str = "model_profile"
     codex_home: Path | None = None
-    mcp_base_url: str | None = None
     network_access: bool = False
     startup_timeout_seconds: float = 15.0
-    instruction_mode: str = "default"
     strict_isolation: bool = False
     skill_write_tenants: tuple[str, ...] = ()
     native_shell_tenants: tuple[str, ...] = ()
@@ -429,26 +425,19 @@ def codex_settings(path: Path | None = None) -> CodexSettings:
             raise DatabaseConfigurationError(f"{_FILE} [codex].codex_home must be a string")
         if raw_home.strip():
             codex_home = Path(raw_home.strip())
-    raw_mcp_url = values.get("mcp_base_url")
-    mcp_base_url: str | None = None
-    if raw_mcp_url is not None:
-        if not isinstance(raw_mcp_url, str):
-            raise DatabaseConfigurationError(f"{_FILE} [codex].mcp_base_url must be a string")
-        cleaned = raw_mcp_url.strip().rstrip("/")
-        if cleaned:
-            if not (cleaned.startswith("http://") or cleaned.startswith("https://")):
-                raise DatabaseConfigurationError(f"{_FILE} [codex].mcp_base_url must start with http:// or https://")
-            mcp_base_url = cleaned
     network_access = values.get("network_access", False)
     if not isinstance(network_access, bool):
         raise DatabaseConfigurationError(f"{_FILE} [codex].network_access must be true or false")
     startup_timeout = values.get("startup_timeout_seconds", 15.0)
     if isinstance(startup_timeout, bool) or not isinstance(startup_timeout, (int, float)) or not 1.0 <= float(startup_timeout) <= 120.0:
         raise DatabaseConfigurationError(f"{_FILE} [codex].startup_timeout_seconds must be a number in [1, 120]")
-    mode = values.get("instruction_mode", "default")
+    if "instruction_mode" in values:
+        # 模式属于智能体版本，不再由部署级指令模式决定提示词内容。
+        raise DatabaseConfigurationError(
+            f"Delete [codex].instruction_mode from {_FILE}; choose original or custom per agent")
     strict = values.get("strict_isolation", False)
-    if mode not in ("default", "minimal", "empty") or not isinstance(strict, bool):
-        raise DatabaseConfigurationError("Invalid [codex] instruction_mode or strict_isolation")
+    if not isinstance(strict, bool):
+        raise DatabaseConfigurationError("Invalid [codex] strict_isolation")
 
     def names(key: str) -> tuple[str, ...]:
         entries = values.get(key, [])
@@ -468,11 +457,10 @@ def codex_settings(path: Path | None = None) -> CodexSettings:
     return CodexSettings(
         enabled=enabled,
         codex_bin=codex_bin.strip(),
-        instruction_mode=mode, strict_isolation=strict,
+        strict_isolation=strict,
         skill_write_tenants=tenants, native_shell_tenants=shell_tenants,
         auth_mode=auth_mode.strip(),
         codex_home=codex_home,
-        mcp_base_url=mcp_base_url,
         network_access=network_access,
         startup_timeout_seconds=float(startup_timeout),
     )

@@ -91,7 +91,7 @@ class RunSubmissionService:
                 "principal_id": str(member.user_id),
                 "membership_role": member.role,
                 **({"channel_locale": channel_locale} if channel_locale else {}),
-                **({"public_progress": True} if public_progress and agent.runtime_type == 'native' else {}),
+                **({"public_progress": True} if public_progress and agent.runtime_type in ('native', 'codex') else {}),
                 **({"automation": dict(automation_context)} if automation_context else {}),
                 "authorized_at": now.isoformat(),
             }

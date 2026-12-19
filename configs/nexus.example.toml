@@ -288,10 +288,7 @@ fetch_max_bytes = 2000000
 fetch_max_chars = 20000
 
 [codex]
-# 智能体基本信息可覆盖基础指令和启动超时，也可强制严格隔离、禁止命令联网。未设置时继承以下部署值。
-# default 保留内置基础指令，minimal 仅在可保存技能时提示确认结果，empty 始终清空基础指令。
-# minimal 和 empty 均不注入 CLI 权限长文和环境块，保留沙箱与审批。
-instruction_mode = "default"
+# Codex 模式属于智能体配置（original / custom），部署只管理进程、隔离与网络策略。
 # 严格模式在启动线程前复查技能目录，未知 CLI 能力拒绝启动。
 strict_isolation = false
 # 仅填写授权租户 UUID。需要严格模式、已验证的 CLI 及单独的智能体工具绑定。
@@ -304,10 +301,8 @@ codex_bin = "codex"
 # 认证来源："model_profile"（默认，按 Run 动态注入智能体绑定的平台模型凭据）、"codex_home"（使用指定目录的 codex login 凭据）或 "auto"。
 # 平台模型支持 OpenAI Responses 直连、Chat Completions 和 Anthropic Messages 自动转换。
 auth_mode = "model_profile"
-# 仅作 auth.json 来源，使用文件登录时填写。会话状态始终独立，模型凭据模式无需填写。
+# 仅作 auth.json 来源，使用文件登录时填写。用户级会话状态始终位于工作区外，平台模型模式无需填写。
 # codex_home = ""
-# 兼容旧 Run 的只读端点。新运行使用 Worker 回环地址。
-# mcp_base_url = "http://127.0.0.1:8000"
 # workspace-write 沙箱内是否放行原生命令网络访问（多租户默认关闭；网络控制能力未验证前保持 unverified）。
 network_access = false
 startup_timeout_seconds = 15

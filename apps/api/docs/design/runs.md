@@ -34,4 +34,4 @@ RunView 包含 `error_details`（受控原因及计数）；终态事件携带�
 
 ### 运行时默认选择
 
-个人和企业 `agent-tools` 共用目录。`default_tools` 仅返回 Native 用户工具偏好。`codex` 提供当前空间的 `authoring_tools`、`instruction_mode`、`strict_isolation` 与 `mcp_configured`。这些字段描述部署配置，Worker 在执行时核实 CLI。配置异常时不开放动态写入。
+个人和企业 `agent-tools` 共用目录。`default_tools` 仅返回 Native 用户工具偏好。`codex` 提供当前空间的 `authoring_tools` 与 `mcp_configured`；模式属于智能体配置，部署策略不再逐项展示。Worker 在执行时核实 CLI。配置异常时不开放动态写入。

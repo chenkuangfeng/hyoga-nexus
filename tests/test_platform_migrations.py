@@ -77,7 +77,7 @@ def test_platform_migration_upgrade_downgrade_roundtrip(tmp_path):
             "skill_activations",
         } <= tables
         assert {"model_profile_versions", "agent_versions", "agent_draft_bindings"}.isdisjoint(tables)
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "e918c75d4a36"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "b2c3d4e5f6a7"
         assert _unmapped_differences(connection) == []
     engine.dispose()
 
@@ -458,4 +458,76 @@ def test_skill_activation_migration_roundtrip(tmp_path):
     assert len(sa.inspect(engine).get_foreign_keys('skill_activations')) == 2
     command.downgrade(config, 'd4f6a8c0b2e1')
     assert set(sa.inspect(engine).get_table_names()) == before
+    engine.dispose()
+
+
+def test_codex_modes_migration_writes_modes_and_terminates_legacy_runs(tmp_path):
+    """空库、已有数据和重复升级都安全；旧协议在途 Run 终止，回退写回旧键。"""
+    from nexus_core.platform import Principal
+    from nexus_platform.agents.service import create_agent
+    from nexus_platform.models.service import create_model_profile
+    from nexus_platform.runs.service import create_run
+    from nexus_platform.sessions.service import create_session
+    from nexus_platform.tenants.service import create_tenant
+
+    config = Config('alembic.ini')
+    url = config.attributes['database_url'] = 'sqlite:///' + str(tmp_path / 'codex_modes.db')
+    command.upgrade(config, 'e918c75d4a36')
+    engine = create_engine(url)
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    principal = Principal('codex-migration', 'test')
+    with factory() as db:
+        tenant = create_tenant(db, principal, 'Modes Space')
+        model = create_model_profile(db, principal, tenant.id, name='codex-model', provider='openai',
+                                     model_name='gpt-5-codex', options={})
+        custom = create_agent(
+            db, principal, tenant.id, name='Custom', description='', runtime_type='codex',
+            instructions='Role prompt', model_profile_id=model.id,
+            budgets={'codex': {'mode': 'custom'}}, bindings=[],
+        )
+        original = create_agent(
+            db, principal, tenant.id, name='Original', description='', runtime_type='codex',
+            instructions='', model_profile_id=model.id,
+            budgets={'codex': {'mode': 'original'}}, bindings=[],
+        )
+        native = create_agent(
+            db, principal, tenant.id, name='Native', description='', runtime_type='native',
+            instructions='Native role', model_profile_id=model.id, budgets={}, bindings=[],
+        )
+        session = create_session(db, principal, tenant.id, agent_id=custom.id)
+        terminal = create_run(db, principal, tenant.id, session.id, message='old', idempotency_key='old')[0]
+        native_session = create_session(db, principal, tenant.id, agent_id=native.id)
+        native_run = create_run(db, principal, tenant.id, native_session.id, message='native',
+                                idempotency_key='native')[0]
+        custom_id, original_id, terminal_id, native_run_id = custom.id, original.id, terminal.id, native_run.id
+    with factory() as db, db.begin():
+        row = db.get(AgentRecord, custom_id)
+        row.budgets = {**row.budgets, 'codex': {
+            'instruction_mode': 'empty', 'startup_timeout_seconds': 20,
+            'strict_isolation': True, 'network_access': False,
+        }}
+        row = db.get(AgentRecord, original_id)
+        row.budgets = {**row.budgets, 'codex': {'instruction_mode': 'minimal'}}
+    engine.dispose()
+
+    command.upgrade(config, 'head')
+    command.upgrade(config, 'head')  # 重复执行安全
+    engine = create_engine(url)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with factory() as db:
+        custom_row = db.get(AgentRecord, custom_id)
+        original_row = db.get(AgentRecord, original_id)
+        assert custom_row.budgets['codex'] == {'mode': 'custom'}
+        assert original_row.budgets['codex'] == {'mode': 'original'}
+        assert db.get(RunRecord, terminal_id).error_code == 'runtime_unavailable'
+        assert db.get(RunRecord, native_run_id).status == 'queued'
+    engine.dispose()
+
+    command.downgrade(config, 'e918c75d4a36')
+    engine = create_engine(url)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with factory() as db:
+        assert db.get(AgentRecord, custom_id).budgets['codex'] == {'instruction_mode': 'empty'}
+        assert db.get(AgentRecord, original_id).budgets['codex'] == {'instruction_mode': 'default'}
     engine.dispose()

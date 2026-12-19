@@ -1,26 +1,45 @@
-"""智能体可覆盖的 Codex 参数。部署凭据、租户授权与 CLI 地址始终由管理员控制。"""
-from dataclasses import replace
+"""Codex 智能体模式：原生（``original``）或自定义（``custom``）。
 
-from nexus_platform.configuration import CodexSettings
+两种模式都由 Codex 管理推理循环、会话与压缩。原生模式不向 CLI 注入平台提示词或扩展，
+自定义模式由 Worker 组装系统提示词并开放 ``toolbox``。超时、隔离和联网策略只由部署配置决定，
+不再保存在智能体版本中。
+"""
+from __future__ import annotations
 
-
-def validate_codex(value: object) -> None:
-    """校验版本配置，未知键或可能放宽安全策略的值均抛出 ValueError。"""
-    if not isinstance(value, dict) or value.keys() - {
-        'instruction_mode', 'startup_timeout_seconds', 'strict_isolation', 'network_access',
-    }:
-        raise ValueError('Unknown Codex setting')
-    if value.get('instruction_mode', 'default') not in ('default', 'minimal', 'empty'):
-        raise ValueError('Invalid Codex instruction mode')
-    timeout = value.get('startup_timeout_seconds', 15)
-    if type(timeout) not in (int, float) or not 1 <= timeout <= 120:
-        raise ValueError('Invalid Codex startup timeout')
-    if value.get('strict_isolation', True) is not True or value.get('network_access', False) is not False:
-        raise ValueError('Codex overrides may only tighten deployment policy')
+CODEX_MODES = ("original", "custom")
+CODEX_BINDING_KINDS = frozenset({"tool", "skill", "knowledge_base", "mcp_service"})
 
 
-def effective_codex(settings: CodexSettings, overrides: object) -> CodexSettings:
-    """对 Run 快照重新执行白名单校验，返回仅供本次执行使用的配置。"""
-    validate_codex(overrides)
-    assert isinstance(overrides, dict)
-    return replace(settings, **overrides)
+def codex_mode(value: object) -> str:
+    """校验智能体 ``budgets.codex``，返回模式；未知键或旧键抛出 ``ValueError``。"""
+    if value is None:
+        return "original"
+    if not isinstance(value, dict):
+        raise ValueError("Codex settings must be an object")
+    if value.keys() - {"mode"}:
+        # 旧键（instruction_mode、startup_timeout_seconds、strict_isolation、network_access）
+        # 不再接受，避免部署策略被智能体版本固化。
+        raise ValueError("Unknown Codex setting")
+    mode = value.get("mode", "original")
+    if mode not in CODEX_MODES:
+        raise ValueError("Invalid Codex mode")
+    return mode
+
+
+def normalize_codex_configuration(
+    *, runtime_type: str, instructions: str, budgets: dict, bindings: list[dict]
+) -> tuple[str, dict, list[dict]]:
+    """在保存前把 Codex 配置收敛到当前契约。
+
+    原生模式发布时剔除系统提示词、工具、技能和知识库绑定；自定义模式要求非空提示词并保留绑定。
+    非 Codex 运行时原样返回，避免影响 Native 配置。
+    """
+    if runtime_type != "codex":
+        return instructions, budgets, bindings
+    mode = codex_mode(budgets.get("codex"))
+    normalized = {**budgets, "codex": {"mode": mode}}
+    if mode == "original":
+        return "", normalized, [b for b in bindings if str(b.get("kind")) not in CODEX_BINDING_KINDS]
+    if not instructions.strip():
+        raise ValueError("Codex custom mode requires a non-empty system prompt")
+    return instructions, normalized, bindings

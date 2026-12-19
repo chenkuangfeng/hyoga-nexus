@@ -11,6 +11,17 @@ import type { AgentDraftInput, AgentResourceBinding, AgentRuntimeType, NativeDef
 
 export const AGENT_RUNTIME_TYPES: readonly AgentRuntimeType[] = ['native', 'codex'] as const
 
+/** Codex 模式：`original` 保留 CLI 默认体验，`custom` 使用平台组装的业务助手提示词。 */
+export const CODEX_MODES = ['original', 'custom'] as const
+export type CodexMode = (typeof CODEX_MODES)[number]
+
+/** 自定义模式的预填模板：只给身份、目标与回复风格，不含编码规范。 */
+export const CUSTOM_CODEX_PROMPT_TEMPLATE = `你是一名业务助手，帮助用户完成当前任务。
+
+目标：准确理解用户请求，按需调用已授权的工具获取信息，并给出可执行的结论。
+
+回复风格：使用用户的语言，先给结论再给依据，简洁、具体，不编造未验证的结果。`
+
 const SYSTEM_TENANT_ID = '00000000-0000-7000-8000-000000000001'
 
 /** Codex 通过 Run 独享的 toolbox 调用，写操作另行审批。 */
@@ -53,10 +64,8 @@ export interface AgentEditorForm {
   name: string
   description: string
   runtime_type: AgentRuntimeType
-  codex_mode: 'inherit' | 'default' | 'minimal' | 'empty'
-  codex_timeout: number | undefined
-  codex_strict: boolean
-  codex_offline: boolean
+  /** Codex 只提供两种模式：Codex 原生体验或平台组装提示词的自定义业务助手。 */
+  codex_mode: CodexMode
   system_prompt: string
   /** Model profile version id; empty until the user selects one. */
   model_id: string
@@ -186,13 +195,9 @@ export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, un
   const generation = generationOf(budgets)
   const cfg = budgets.codex
   const options = cfg && typeof cfg === 'object' ? cfg : {}
-  const mode = 'instruction_mode' in options ? options.instruction_mode : undefined
+  const mode = 'mode' in options ? options.mode : undefined
   return {
-    codex_mode: mode === 'default' || mode === 'minimal' || mode === 'empty' ? mode : 'inherit',
-    codex_timeout: 'startup_timeout_seconds' in options && typeof options.startup_timeout_seconds === 'number'
-      ? options.startup_timeout_seconds : undefined,
-    codex_strict: 'strict_isolation' in options && options.strict_isolation === true,
-    codex_offline: 'network_access' in options && options.network_access === false,
+    codex_mode: mode === 'custom' ? 'custom' : 'original',
     name: agent.name,
     description: agent.description || '',
     runtime_type: agent.runtime_type === 'codex' ? 'codex' : 'native',
@@ -243,10 +248,7 @@ export function formForNewAgent(defaults: NativeDefaults | null, modelId: string
     name: '',
     description: '',
     runtime_type: 'native',
-    codex_mode: 'inherit',
-    codex_timeout: undefined,
-    codex_strict: false,
-    codex_offline: false,
+    codex_mode: 'original',
     system_prompt: '',
     model_id: modelId,
     summary_model_id: '',
@@ -284,7 +286,8 @@ export function validateForm(form: AgentEditorForm): Partial<Record<keyof AgentE
   const errors: Partial<Record<keyof AgentEditorForm, string>> = {}
   if (!form.name.trim()) errors.name = 'agent.editor.nameRequired'
   if (!form.model_id) errors.model_id = 'agent.editor.modelRequired'
-  if (!form.system_prompt.trim()) errors.system_prompt = 'agent.editor.systemPromptRequired'
+  const platformPrompt = form.runtime_type !== 'codex' || form.codex_mode === 'custom'
+  if (platformPrompt && !form.system_prompt.trim()) errors.system_prompt = 'agent.editor.systemPromptRequired'
   const percent = form.compaction_threshold_percent
   if (!form.follow_space_runtime && percent !== null && (!Number.isInteger(percent) || percent < 1 || percent > 100)) {
     errors.compaction_threshold_percent = 'runtimeSettings.invalidCompactionPercent'
@@ -316,16 +319,10 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   const generation: Record<string, unknown> = { temperature: Math.min(Math.max(form.temperature, 0), 2) }
   if (form.reasoning_effort !== 'auto') generation.reasoning_effort = form.reasoning_effort
   budgets.generation = generation
-  // 留空即继承。收紧安全策略时只提交单向覆盖，避免把部署默认值固化在版本里。
+  // 模式属于 Codex 版本；原始模式发布时剔除提示词与平台绑定。
   delete budgets.codex
-  if (form.runtime_type === 'codex') {
-    const options: Record<string, unknown> = {}
-    if (form.codex_mode !== 'inherit') options.instruction_mode = form.codex_mode
-    if (typeof form.codex_timeout === 'number') options.startup_timeout_seconds = form.codex_timeout
-    if (form.codex_strict) options.strict_isolation = true
-    if (form.codex_offline) options.network_access = false
-    if (Object.keys(options).length) budgets.codex = options
-  }
+  const codexOriginal = form.runtime_type === 'codex' && form.codex_mode === 'original'
+  if (form.runtime_type === 'codex') budgets.codex = { mode: form.codex_mode }
 
   // 记忆总开关继承空间和个人设置，逐轮召回仅在明确开启后生效。
   const memory: Record<string, unknown> = {}
@@ -376,8 +373,8 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   const rawToolNames = form.knowledge_bases.length
     ? [...new Set([...form.allowed_tools, REQUIRED_KNOWLEDGE_TOOL])]
     : [...new Set(form.allowed_tools)]
-  const skillBaseNeeded = form.skills.length ? [...SKILL_BASE_TOOLS] : []
-  const toolNames = form.runtime_type === 'codex'
+  const skillBaseNeeded = !codexOriginal && form.skills.length ? [...SKILL_BASE_TOOLS] : []
+  const toolNames = codexOriginal ? [] : form.runtime_type === 'codex'
     ? [...new Set([...rawToolNames, ...skillBaseNeeded])].filter(name => CODEX_SUPPORTED_PLATFORM_TOOLS.has(name)
       || (form.tool_access !== 'read_only' && authoring.includes(name) && ['manage_skill', 'save_skill', 'rollback_skill', 'run_skill'].includes(name)))
     : [...new Set([...rawToolNames, ...skillBaseNeeded])]
@@ -385,17 +382,17 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   const tools: AgentDraftInput['resource_bindings'] = toolNames.map(name => ({
     kind: 'tool', resource_id: name, resource_version_id: 'v1', source_tenant_id: tenantId, config: {},
   }))
-  const skills: AgentDraftInput['resource_bindings'] = form.skills.map(skill => ({
+  const skills: AgentDraftInput['resource_bindings'] = codexOriginal ? [] : form.skills.map(skill => ({
     kind: 'skill', resource_id: skill.name, resource_version_id: skill.version_id, source_tenant_id: skill.source_tenant_id, config: {},
   }))
-  const bases: AgentDraftInput['resource_bindings'] = form.knowledge_bases.map(kb => ({
+  const bases: AgentDraftInput['resource_bindings'] = codexOriginal ? [] : form.knowledge_bases.map(kb => ({
     kind: 'knowledge_base', resource_id: kb.id, resource_version_id: '', source_tenant_id: kb.source_tenant_id, config: {},
   }))
   return {
     name: form.name.trim(),
     description: form.description.trim(),
     runtime_type: form.runtime_type,
-    instructions: form.system_prompt,
+    instructions: codexOriginal ? '' : form.system_prompt,
     model_profile_id: form.model_id,
     budgets,
     resource_bindings: [...kept.map((b: AgentResourceBinding) => ({ ...b })), ...skills, ...tools, ...bases],
