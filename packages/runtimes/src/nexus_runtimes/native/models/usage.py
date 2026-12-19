@@ -30,6 +30,10 @@ def usage_chunk(value, protocol='openai_responses'):
         details = {}
     if not isinstance(details, dict):
         raise RuntimeFault('model_stream_invalid')
+    reported = value.get('cache_read_input_tokens') is not None
+    if not anthropic:
+        reported |= any(v is not None for v in (value.get('prompt_cache_hit_tokens'),
+                                                 details.get('cached_tokens'), value.get('cached_tokens')))
     if anthropic:
         cached = count(value.get('cache_read_input_tokens'))
         creation = count(value.get('cache_creation_input_tokens'))
@@ -45,6 +49,6 @@ def usage_chunk(value, protocol='openai_responses'):
     explicit = value.get('total_tokens')
     if explicit is not None:
         total = count(explicit)
-    return ModelChunk('usage', total_tokens=total,
+    return ModelChunk('usage', total_tokens=total, cache_read_reported=reported,
                       usage={'input': inp, 'output': out, 'cache_read': cached, 'cache_creation': creation},
                       input_tokens_total=inp + cached + creation if anthropic else inp)

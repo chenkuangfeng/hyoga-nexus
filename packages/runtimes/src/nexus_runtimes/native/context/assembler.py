@@ -60,10 +60,18 @@ class ContextAssembler:
         self._digest: str | None = None
         self._definitions_tokens = 0
 
+    def _tool_tokens(self, definitions):
+        """Reuse the last schema estimate only while the full representation matches."""
+        value = str(definitions)
+        if getattr(self, '_last_schema', None) != value:
+            self._last_schema = value
+            self._last_tokens = estimate_tokens(value)
+        return self._last_tokens
+
     def freeze(self, definitions) -> None:
         """Record the tool schema for this Run. Call once, before the first turn."""
         self._digest = _digest(definitions)
-        self._definitions_tokens = estimate_tokens(str(definitions))
+        self._definitions_tokens = self._tool_tokens(definitions)
         self.store.history_reader_enabled = any(d.name == 'read_conversation' for d in definitions)
 
     def ensure_frozen(self, definitions) -> None:
@@ -80,7 +88,7 @@ class ContextAssembler:
         """
         from nexus_context.compaction import compact
         from nexus_context.planning import plan_exchanges
-        definition_tokens = self._definitions_tokens if definitions is None else estimate_tokens(str(definitions))
+        definition_tokens = self._definitions_tokens if definitions is None else self._tool_tokens(definitions)
         input_window = effective_input_window(budget.max_context_tokens, budget.max_output_tokens)
         allowance = min(input_window, input_limit if input_limit is not None else input_window)
         trigger = min(allowance, compression_threshold(
@@ -147,12 +155,13 @@ class ContextAssembler:
         """
         from nexus_context.planning import plan_exchanges
         projection = self._tool_projection
+        original = tuple(history)
         projection.begin(history)
         view = self.view(history, working=working, turn=turn, definitions=definitions,
                          system_hint=system_hint)
         messages = [*view.messages, *extra_messages]
         overhead = max(0, estimate_message_tokens(messages) - estimate_message_tokens(history))
-        fixed = estimate_tokens(str(definitions)) + overhead
+        fixed = self._tool_tokens(definitions) + overhead
         allowance, _ = request_input_allowance(budget, progress.tokens)
         # If even the minimal protected batch cannot fit, summarizing older exchanges
         # cannot help. Project that batch before paying to summarize the older prefix.
@@ -183,10 +192,12 @@ class ContextAssembler:
                 raise
             history, removed = await summarize()
         history = [projection.restore(m) for m in history]
-        messages = projection.apply([*self.view(history, working=working, turn=turn, definitions=definitions,
-                                                system_hint=system_hint).messages, *extra_messages])
+        if tuple(history) != original:
+            view = self.view(history, working=working, turn=turn, definitions=definitions, system_hint=system_hint)
+            messages = [*view.messages, *extra_messages]
+        messages = projection.apply(messages)
         allowance, remaining = request_input_allowance(budget, progress.tokens)
-        messages = await projection.fit(messages, allowance - estimate_tokens(str(definitions)),
+        messages = await projection.fit(messages, allowance - self._tool_tokens(definitions),
             reason='request_still_exceeds_input', token=token)
         failure = 'budget_exhausted' if remaining is not None else 'model_context_exceeded'
         messages, estimate, _ = await self.fit_request(messages, definitions=definitions,
@@ -215,7 +226,7 @@ class ContextAssembler:
             else:
                 messages.insert(0, ModelMessage('system', system_hint))
         messages = append_context(messages, working.anchor(turn), tail=self.policy.working_memory_tail)
-        definition_tokens = self._definitions_tokens if definitions is None else estimate_tokens(str(definitions))
+        definition_tokens = self._definitions_tokens if definitions is None else self._tool_tokens(definitions)
         return ModelView(messages, estimate_message_tokens(messages) + definition_tokens)
 
     async def fit_request(self, messages, *, definitions, token_budget, progress, turn,
@@ -225,7 +236,7 @@ class ContextAssembler:
             return self.fit_token_budget(messages, definitions=definitions, token_budget=token_budget,
                                          failure_code=failure_code)
         except RuntimeFault as exc:
-            before = estimate_message_tokens(messages) + estimate_tokens(str(definitions))
+            before = estimate_message_tokens(messages) + self._tool_tokens(definitions)
             trace = CompactionTrace(self.store, progress, turn, before, reason=reason,
                                     target=token_budget, phase='history')
             trace.strategy = 'budget_validation'
@@ -236,7 +247,7 @@ class ContextAssembler:
     def fit_token_budget(self, messages, *, definitions, token_budget: int,
                          failure_code: str = 'budget_exhausted', prune_tools: bool = True) -> tuple[list, int, int]:
         """Validate without modifying evidence; ``prune_tools`` is a compatibility-only argument."""
-        estimate = estimate_message_tokens(messages) + estimate_tokens(str(definitions))
+        estimate = estimate_message_tokens(messages) + self._tool_tokens(definitions)
         if estimate > token_budget:
             raise RuntimeFault(failure_code, details={'reason': 'input_tokens', 'used': estimate,
                                                       'limit': max(0, token_budget)})

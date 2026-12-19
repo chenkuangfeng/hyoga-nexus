@@ -35,7 +35,7 @@ class _Entry:
 
 
 class ProjectionCache:
-    """Thread-safe LRU with idle expiry. ``get_or_build`` is the only read path."""
+    """Thread-safe LRU with idle expiry. ``get_or_build`` builds immutable projections."""
 
     def __init__(self, *, max_entries: int = 256, idle_ttl: float = 900.0,
                  max_entry_bytes: int = 256 * 1024, max_bytes: int = 16 * 1024 * 1024, clock: Clock | None = None) -> None:
@@ -81,6 +81,29 @@ class ProjectionCache:
             while len(self._entries) > self.max_entries or sum(e.size for e in self._entries.values()) > self.max_bytes:
                 self._entries.popitem(last=False)
         return value
+
+    def segment(self, key: Hashable, bodies: dict[str, str] | None = None) -> dict[str, str]:
+        """Read or replace one bounded message segment. Only immutable string bodies are shared."""
+        key = ('bodies', key)
+        with self._lock:
+            now = self._clock()
+            self._expire_idle(now)
+            if bodies is None:
+                entry = self._entries.get(key)
+                if entry is None:
+                    self.misses += 1
+                    return {}
+                self.hits += 1
+                entry.last_used = now
+                self._entries.move_to_end(key)
+                return entry.value.copy()
+            size = _encoded_size(bodies)
+            if size is not None and size <= min(self.max_entry_bytes, self.max_bytes):
+                self._entries[key] = _Entry(bodies.copy(), size, now)
+                self._entries.move_to_end(key)
+                while len(self._entries) > self.max_entries or sum(e.size for e in self._entries.values()) > self.max_bytes:
+                    self._entries.popitem(last=False)
+            return {}
 
     def __len__(self) -> int:
         with self._lock:

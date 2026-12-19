@@ -313,16 +313,37 @@ const totalSessionTokens = computed(() => {
 })
 const modelRecords = computed(() => props.records.filter(isModelRequest))
 const requestCount = computed(() => modelRecords.value.length)
-const cacheReadTokens = computed(() => {
-  const known = modelRecords.value.filter(record => typeof (record.usage.cache_read ?? record.usage.cached_tokens) === 'number')
-  return known.length ? known.reduce((sum, record) => sum + (record.usage.cache_read ?? record.usage.cached_tokens ?? 0), 0) : null
-})
-const inputTokens = computed(() => modelRecords.value.reduce((sum, record) => {
+function reportedRead(record: typeof modelRecords.value[number]) {
+  if (record.response_snapshot.cache_read_reported === false) return null
+  return record.usage.cache_read ?? record.usage.cached_tokens ?? null
+}
+const measured = computed(() => modelRecords.value.flatMap(record => {
+  const read = reportedRead(record)
+  if (typeof read !== 'number') return []
   const total = requestTokens(record)
   const output = record.usage.output ?? record.usage.output_tokens
-  return sum + (total !== null && typeof output === 'number'
-    ? Math.max(0, total - output) : record.usage.input ?? record.usage.input_tokens ?? 0)
-}, 0))
+  const normalized = record.response_snapshot.input_tokens_total
+  const input = typeof normalized === 'number' ? normalized
+    : total !== null && typeof output === 'number' ? total - output : record.usage.input ?? record.usage.input_tokens
+  return typeof input === 'number' && input >= read ? [{ read, input }] : []
+}))
+const cacheReadTokens = computed(() => measured.value.length
+  ? measured.value.reduce((sum, row) => sum + row.read, 0) : null)
+const inputTokens = computed(() => measured.value.reduce((sum, row) => sum + row.input, 0))
+const diagnosticKeys = ['authorization_ms', 'history_ms', 'history_hits', 'history_rows', 'catalog_ms', 'projection_ms', 'assembly_ms', 'estimate_ms', 'first_token_ms', 'model_ms', 'common_messages', 'tools', 'system', 'skills', 'knowledge', 'resident', 'recall', 'working', 'summary', 'result', 'input', 'history', 'dynamic']
+const diagnostics = computed(() => object(inspectorRecord.value?.request_snapshot.diagnostics))
+const diagnosticRows = computed(() => {
+  if (!diagnostics.value) return []
+  const values = { ...preparation.value, ...diagnostics.value, ...inspectorRecord.value?.response_snapshot }
+  const layers = object(diagnostics.value.layers) ?? {}
+  const rows: { label: string, value: string }[] = []
+  for (const key of diagnosticKeys) {
+    const value = values[key] ?? layers[key]
+    if (typeof value === 'number') rows.push({ label: t('nexusChat.trajectory.diag_' + key),
+      value: formatTokens(value) + (key.endsWith('_ms') ? ' ' + t('nexusChat.trajectory.milliseconds') : '') })
+  }
+  return rows
+})
 const cacheHitRate = computed(() => inputTokens.value > 0 && cacheReadTokens.value !== null
   ? Math.round(cacheReadTokens.value / inputTokens.value * 100) : null)
 
@@ -518,11 +539,16 @@ function duration(record: RunTrajectoryRecord): string {
                   <div><span>{{ t('nexusChat.trajectory.inputEstimate') }}</span><strong>{{ formatTokens(inspectorRecord.input_estimate_tokens) }}</strong></div>
                   <div><span>{{ t('nexusChat.trajectory.actualUsage') }}</span><strong>{{ formatTokens(inspectorRecord.usage.input ?? inspectorRecord.usage.input_tokens) }} / {{ formatTokens(inspectorRecord.usage.output ?? inspectorRecord.usage.output_tokens) }}</strong></div>
                   <div><span>{{ t('nexusChat.trajectory.actualTotal') }}</span><strong>{{ formatTokens(requestTokens(inspectorRecord)) }}</strong></div>
-                  <div><span>{{ t('nexusChat.trajectory.cacheHits') }}</span><strong>{{ formatTokens(inspectorRecord.usage.cache_read ?? inspectorRecord.usage.cached_tokens) }}</strong></div>
+                  <div><span>{{ t('nexusChat.trajectory.cacheHits') }}</span><strong>{{ formatTokens(reportedRead(inspectorRecord)) }}</strong></div>
                   <div><span>{{ t('nexusChat.trajectory.duration') }}</span><strong>{{ duration(inspectorRecord) }}</strong></div>
                   <div v-if="preparation"><span>{{ t('nexusChat.trajectory.preparationDuration') }}</span><strong>{{ formatTokens(typeof preparation.milliseconds === 'number' ? preparation.milliseconds : null) }} {{ t('nexusChat.trajectory.milliseconds') }}</strong></div>
                   <div v-if="preparation"><span>{{ t('nexusChat.trajectory.preparationCache') }}</span><strong>{{ preparationHits || t('nexusChat.trajectory.preparationMiss') }}</strong></div>
                 </div>
+                <details v-if="diagnostics" class="trajectory__diagnostics">
+                  <summary>{{ t('nexusChat.trajectory.diag_title') }}</summary>
+                  <div>{{ t('nexusChat.trajectory.diag_change') }} · {{ t('nexusChat.trajectory.diag_' + diagnostics.change) }}</div>
+                  <div v-for="row in diagnosticRows" :key="row.label">{{ row.label }} · {{ row.value }}</div>
+                </details>
                 <div data-testid="trajectory-request" class="trajectory__sections">
                   <article v-for="(group, index) in inspectorGroups" :key="index" class="trajectory__segment" :data-segment-kind="group.kind">
                     <template v-if="group.kind === 'conversation'">
@@ -690,4 +716,8 @@ function duration(record: RunTrajectoryRecord): string {
 .trajectory__markdown :deep(.task-checkbox.checked) { background: var(--td-brand-color); border-color: var(--td-brand-color); }
 .trajectory__error { color: var(--td-error-color); }
 @media (max-width: 900px) { .trajectory { overflow: auto; } .trajectory__overview { grid-template-columns: repeat(3, minmax(92px, 1fr)); } .trajectory__split--inspector { flex-direction: column; } .trajectory__inspector { width: 100%; min-width: 0; flex: 1 1 auto; border-top: 1px solid var(--td-component-stroke); } .trajectory__table-scroll { flex: 1 1 auto; border-right: 0; border-bottom: 1px solid var(--td-component-stroke); } }
+.trajectory__diagnostics { line-height: 1.8; overflow-wrap: anywhere; }
+.trajectory__diagnostics summary { cursor: pointer; font-weight: 600; }
+.trajectory__diagnostics[open] { columns: 2 180px; }
+.trajectory__diagnostics[open] summary { column-span: all; }
 </style>

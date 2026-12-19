@@ -67,3 +67,20 @@ def test_non_json_projection_is_returned_but_not_stored():
 def test_invalid_limits_are_rejected(kwargs):
     with pytest.raises(ValueError):
         ProjectionCache(**kwargs)
+
+
+def test_segment_isolation_bounds_idle_and_concurrent_replacement():
+    from concurrent.futures import ThreadPoolExecutor
+    clock = Clock()
+    cache = ProjectionCache(max_entries=2, max_entry_bytes=80, idle_ttl=5, clock=clock)
+    first, second = ('tenant', 'session', 0), ('other', 'session', 0)
+    cache.segment(first, {'id': 'a'})
+    cache.segment(first)['id'] = 'mutated'
+    assert cache.segment(first) == {'id': 'a'} and not cache.segment(second)
+    cache.segment(second, {'id': 'x' * 80})
+    assert cache.segment(second) == {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda value: cache.segment(first, {str(value): str(value)}), range(12)))
+    assert len(cache.segment(first)) == 1
+    clock.now += 6
+    assert not cache.segment(first)

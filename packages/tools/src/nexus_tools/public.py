@@ -99,9 +99,14 @@ class PublicGateway(AuthorizedToolGateway):
     #: 本轮随请求发送的“可点名场景工具”提示；空字符串表示不注入。
     turn_hint = ''
 
+    selection_strategy = 'dynamic'
+
     async def definitions(self):
+        self._canonical_offers = {}
         self.originals = {d.name: d for d in await self._offered()}
         public = project_public(self.originals)
+        self._projection = (self.originals, public)
+        self._activated = set()
         self.frozen_catalog = (*public, *sorted(self.originals.values(), key=lambda d: d.name))
         self.visible = {d.name for d in public}
         return public
@@ -114,11 +119,18 @@ class PublicGateway(AuthorizedToolGateway):
         live = {d.name: d for d in await self._offered() if d.name in self.originals}
         required = set(state.get("skill_operations", []))
         requested = set(state.get("requested_tools", ()))
-        projected = project_public(live)
+        previous, projected = getattr(self, '_projection', ({}, ()))
+        if tuple(previous.items()) != tuple(live.items()):
+            projected = project_public(live)
+            self._projection = (live, projected)
         self.scenario_tools = frozenset(d.name for d in projected if d.name in SIGNALS)
         self.turn_hint = _tool_hint(d for d in projected if d.name in self.scenario_tools)
         selected = []
         for d in projected:
+            if self.selection_strategy == 'stable' or (
+                    self.selection_strategy == 'sticky' and d.name in getattr(self, '_activated', ())):
+                selected.append(d)
+                continue
             if d.name in SIGNALS and not (re.search(SIGNALS[d.name], query, re.I)
                     or required.intersection(ACTIONS[d.name].values())
                     or d.name in requested
@@ -129,6 +141,7 @@ class PublicGateway(AuthorizedToolGateway):
                 continue
             selected.append(d)
         self.visible = {d.name for d in selected}
+        self._activated = self.visible.copy()
         self.can_manage_draft = "manage_skill" in live
         self.can_save_draft = "manage_skill" in live and "save_skill" in live
         return tuple(selected)

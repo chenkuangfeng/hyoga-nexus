@@ -94,7 +94,7 @@ def _empty_retry(database):
 
 @scenario('waiting_input')
 def _waiting_input(database):
-    principal, tenant, _, run, _ = stack(database, ['ask_user'])
+    principal, tenant, _, run, _ = stack(database, ['ask_user'], message='Please clarify the market')
     model = FakeModel([[call('ask_user', '{"question":"Which market?"}')]])
     run_once(database, 'worker', model_factory=lambda _: model)
     return observe(database, principal, tenant, run)

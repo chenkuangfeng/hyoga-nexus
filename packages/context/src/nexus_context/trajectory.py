@@ -5,6 +5,7 @@ store capability keep their existing behavior. All token sizes here are sending-
 """
 from __future__ import annotations
 
+from time import perf_counter
 from uuid import uuid4
 
 
@@ -15,6 +16,7 @@ class CompactionTrace:
                  trigger: int | None = None, target: int | None = None, phase: str = 'history'):
         self.store, self.progress, self.turn = store, progress, turn
         self.record_id: str | None = None
+        self.started = perf_counter()
         self.operation_id = str(uuid4())
         self.metadata = {'reason': reason, 'tokens_before': before, 'trigger_tokens': trigger,
                          'target_tokens': target, 'phase': phase, 'model_called': False}
@@ -45,6 +47,9 @@ class CompactionTrace:
         """Complete without recording model usage; the child summary record owns that usage."""
         if self.record_id is not None:
             await self.store.finish_trajectory_record(self.record_id, {'compaction': {
+                'elapsed_ms': round((perf_counter() - self.started) * 1000, 3),
+                'saved_estimate': self.metadata['tokens_before'] - after,
+                'net_estimate': self.metadata['tokens_before'] - after - self.metadata.get('summary_tokens', 0),
                 **self.metadata, 'tokens_after': after, 'omitted_messages': omitted,
                 'strategy': self.strategy, 'degraded_reason': self.degraded_reason,
                 'changed': after < self.metadata['tokens_before']}, 'text': text}, {},

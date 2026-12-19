@@ -25,6 +25,9 @@ class TurnResponse:
     usage: dict[str, int] = field(default_factory=dict)
     input_tokens_total: int | None = None
     reasoning: str = ''
+    first_token_ms: float | None = None
+    model_ms: float | None = None
+    cache_read_reported: bool | None = None
 
 
 class DeltaBuffer:
@@ -113,6 +116,7 @@ async def collect_response(model, request: ModelRequest, token, store, turn: int
     Text deltas are batched by `DeltaBuffer` (P6). Defaults keep one event per chunk for callers
     that do not pass policy values.
     """
+    started = time.perf_counter()
     response = TurnResponse()
     finished, output_chars = False, 0
     buffer = DeltaBuffer(store, turn, flush_ms, flush_chars)
@@ -127,6 +131,7 @@ async def collect_response(model, request: ModelRequest, token, store, turn: int
                 if chunk.kind == 'usage':
                     response.tokens = max(response.tokens, chunk.total_tokens)
                     response.usage.update(chunk.usage)
+                    response.cache_read_reported = chunk.cache_read_reported
                     if chunk.input_tokens_total is not None:
                         response.input_tokens_total = chunk.input_tokens_total
                 elif chunk.kind == 'done':
@@ -140,6 +145,8 @@ async def collect_response(model, request: ModelRequest, token, store, turn: int
                     output_chars += len(chunk.text)
                     await buffer.add(chunk.text, 'reasoning.delta')
                 elif chunk.kind == 'text':
+                    if chunk.text and response.first_token_ms is None:
+                        response.first_token_ms = round((time.perf_counter() - started) * 1000, 3)
                     response.text += chunk.text; output_chars += len(chunk.text)
                     await buffer.add(chunk.text)
                 elif chunk.kind == 'tool_call' and chunk.tool_call:
@@ -176,6 +183,7 @@ async def collect_response(model, request: ModelRequest, token, store, turn: int
         raise RuntimeFault('model_stream_invalid')
     if response.finish_reason == 'content_filter':
         raise RuntimeFault('model_content_filtered')
+    response.model_ms = round((time.perf_counter() - started) * 1000, 3)
     return response
 
 

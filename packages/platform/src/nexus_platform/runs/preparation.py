@@ -8,7 +8,7 @@ from datetime import timezone
 import time
 from nexus_core.runtime.context import ContextBlock, ContextDependency, context_digest
 from nexus_core.runtime.context_assembly import RequestContextAssembler, resolve_incomplete_exchanges
-from sqlalchemy import select
+from sqlalchemy import String, select, type_coerce
 from sqlalchemy.orm import Session, sessionmaker
 from nexus_core.platform import CredentialRef, Principal, RunStatus, utc_now
 from nexus_core.runtime import ModelMessage, RuntimeFault, RuntimeOutcome, RuntimeProgress, ToolCall
@@ -21,7 +21,6 @@ from nexus_platform.persistence.models import (
     CredentialReferenceRecord,
     InputRequestRecord,
     MessageRecord,
-    ModelProfileRecord,
     NativeRunStateRecord,
     OutboxRecord,
     ResourceBindingRecord,
@@ -42,10 +41,9 @@ from .summaries import effective_handoff
 from .messages import histories_allowed
 from .completion import _finish
 
-#: Raw projection rows scoped by tenant/session/current Run/summary cut/watermark/version.
-#: A message write makes the old entry unreachable. Authorization is applied after each lookup;
-#: permission decisions never enter this process-local content cache.
-HISTORY_CACHE = ProjectionCache(max_entries=256, idle_ttl=900.0, max_entry_bytes=256 * 1024)
+# Only append-only message bodies are shared across Runs. Metadata and ACLs stay live.
+HISTORY_CACHE = ProjectionCache(max_entries=256, idle_ttl=900, max_entry_bytes=256 * 1024,
+                                max_bytes=32 * 1024 * 1024)
 
 
 def _memo_allowed(db: Session, cache: dict[UUID, bool], source: RunRecord, *, viewer=None) -> bool:
@@ -56,13 +54,67 @@ def _memo_allowed(db: Session, cache: dict[UUID, bool], source: RunRecord, *, vi
 
 
 def _message_rows(db: Session, session_id: UUID, current_run_id: UUID | None = None,
-                  after: int = 0) -> list[dict]:
-    """Read only replayable rows in bounded DB batches; never truncate unsummarized history."""
-    query = select(MessageRecord).where(MessageRecord.session_id == session_id, MessageRecord.sequence > after)
-    return [{'id': str(message.id), 'sequence': message.sequence,
-             'run_id': str(message.run_id) if message.run_id else None,
-             'role': message.role, 'content': message.content, 'runtime_metadata': dict(message.runtime_metadata or {})}
-            for message in db.scalars(query.order_by(MessageRecord.sequence).execution_options(yield_per=200))]
+                  after: int = 0, tenant_id: UUID | None = None, metrics=None) -> list[dict]:
+    """Revalidate membership, role and metadata. A replacement sequence must match its new UUID."""
+    m = MessageRecord
+    # SQLite stores UUIDs as hex. Avoid constructing two UUID objects per row just to
+    # stringify them again. PostgreSQL drivers already supply native UUIDs.
+    sqlite = db.get_bind().dialect.name == 'sqlite'
+    mid_col = type_coerce(m.id, String) if sqlite else m.id
+    rid_col = type_coerce(m.run_id, String) if sqlite else m.run_id
+    # Cold sessions read bodies in the same round trip. Warm sessions fetch only UUID misses.
+    first = (tenant_id, session_id, after // 200)
+    initial = HISTORY_CACHE.segment(first)
+    columns = (mid_col, m.sequence, rid_col, m.role, m.runtime_metadata)
+    if not initial:
+        columns += (m.content,)
+    query = select(*columns).where(m.session_id == session_id, m.sequence > after).order_by(m.sequence)
+    segments = {}
+    rows, missing = [], []
+    run_ids = {None: None}
+    last = None
+    hits = 0
+    for record in db.execute(query.execution_options(yield_per=200)):
+        if initial:
+            mid, seq, rid, role, metadata = record
+        else:
+            mid, seq, rid, role, metadata, content = record
+        segment = (seq - 1) // 200
+        if segment != last:
+            last = segment
+            key = (tenant_id, session_id, segment)
+            cached = initial if key == first else HISTORY_CACHE.segment(key)
+            current = {}
+            segments[key] = cached, current
+        if rid not in run_ids:
+            run_ids[rid] = str(UUID(rid)) if sqlite else str(rid)
+        identity = (f'{mid[:8]}-{mid[8:12]}-{mid[12:16]}-{mid[16:20]}-{mid[20:]}'
+                    if sqlite else str(mid))
+        body = cached.get(identity) if initial else content
+        if initial and body is not None:
+            hits += 1
+        row = dict(id=identity, sequence=seq, run_id=run_ids[rid], role=role,
+                   content=body, runtime_metadata=metadata or {})
+        rows.append(row)
+        if body is None:
+            missing.append((UUID(mid) if sqlite else mid, row, current))
+        else:
+            current[identity] = body
+    for offset in range(0, len(missing), 400):
+        batch = missing[offset:offset + 400]
+        bodies = dict(db.execute(select(m.id, m.content).where(
+            m.session_id == session_id, m.id.in_([item[0] for item in batch]))).all())
+        for mid, row, current in batch:
+            if mid not in bodies:
+                raise RuntimeFault('context_changed')
+            current[row['id']] = row['content'] = bodies[mid]
+    for key, (cached, current) in segments.items():
+        if current.keys() - cached.keys():
+            HISTORY_CACHE.segment(key, current)
+    if metrics is not None:
+        metrics.update(history_rows=len(rows), history_hits=hits)
+    return rows
+
 
 def prepare_execution(factory: sessionmaker[Session], task_id: UUID, worker_id: str) -> ExecutionContext | None:
     return ContextPreparationService(factory).prepare(task_id, worker_id)
@@ -122,9 +174,11 @@ class ExecutionPreparer:
                     task.completed_at = utc_now()
                     return None
             try:
+                auth_start = time.perf_counter()
                 user = db.get(UserRecord, run.principal_id)
-                require_tenant(db, run.tenant_id)
-                require_membership(db, run.tenant_id, run.principal_id)
+                # Keep ORM rows alive for the identity map during this transaction only.
+                _tenant = require_tenant(db, run.tenant_id)
+                _membership = require_membership(db, run.tenant_id, run.principal_id)
                 if not user or user.status != 'active':
                     raise RuntimeFault('run_authorization_denied')
                 agent_row = db.get(AgentRecord, UUID(run.config_snapshot['agent_id']))
@@ -137,8 +191,7 @@ class ExecutionPreparer:
                     # Runs queued before archiving do not start (proposal 2026-11-05 decision 2).
                     raise RuntimeFault('agent_archived')
                 model_profile_id = UUID(run.config_snapshot['model_profile_id'])
-                authorize_model(db, run.tenant_id, run.principal_id, model_profile_id)
-                profile = db.get(ModelProfileRecord, model_profile_id)
+                profile = authorize_model(db, run.tenant_id, run.principal_id, model_profile_id)
                 credential = None
                 if profile.credential_reference_id:
                     ref = db.get(CredentialReferenceRecord, profile.credential_reference_id)
@@ -152,6 +205,8 @@ class ExecutionPreparer:
                 allowed_cache: dict[UUID, bool] = histories_allowed(db, session_runs, viewer=run)
                 if not allowed_cache.get(run.id, False):
                     raise RuntimeFault('run_authorization_denied')
+                history_start = time.perf_counter()
+                metrics = {"authorization_ms": round((history_start - auth_start) * 1000, 3)}
                 history = []
                 allowed_runs = {source.id for source in session_runs if allowed_cache[source.id]}
                 source_runs = {source.id: source for source in session_runs}
@@ -171,8 +226,7 @@ class ExecutionPreparer:
                     if all(source is None or source in allowed_runs for source in covered_sources):
                         cut = summary.through_sequence
                         history.append(ModelMessage('user', summary.content, context_source='runtime:compaction_summary'))
-                rows = HISTORY_CACHE.get_or_build((run.tenant_id, run.session_id, run.id, cut, 3), watermark,
-                    lambda: _message_rows(db, run.session_id, run.id, cut))
+                rows = _message_rows(db, run.session_id, run.id, cut, run.tenant_id, metrics)
                 # 同会话后续排队消息已入库，但只能由对应 Run 作为当前请求处理。
                 queued = {str(source.id) for source in session_runs
                           if source.id != run.id and source.status == "queued"}
@@ -208,6 +262,8 @@ class ExecutionPreparer:
                     history.append(ModelMessage(row['role'], row['content'],
                         tuple(ToolCall(**call) for call in metadata.get('tool_calls', [])), metadata.get('tool_call_id'), row['id'], metadata.get('context_source'),
                         metadata.get('tool_output_id'), metadata.get('output_complete', True)))
+                catalog_start = time.perf_counter()
+                metrics["history_ms"] = round((catalog_start - history_start) * 1000, 3)
                 blocks = [ContextBlock('agent:instructions', 'agent', 'system', 'system_static', 0,
                                        agent_row.instructions, trust='instructions')]
                 channel_locale = run.config_snapshot.get('channel_locale')
@@ -239,13 +295,18 @@ class ExecutionPreparer:
                             and not summary and not run.config_snapshot.get('automation')
                             and not real_users[0]['runtime_metadata'].get('attachments')
                             and query.strip().lower().rstrip('!！。') in {'hi', 'hello', '你好', '您好', '嗨'})
+                agent_bindings = tuple(db.scalars(select(ResourceBindingRecord).where(
+                    ResourceBindingRecord.agent_id == agent_row.id)))
                 if not greeting and behavior_options.get('tool_groups_enabled', {}).get('skills', True):
                     from .context_catalogs import explicit_skill
-                    blocks.extend(SkillCatalogProvider().build(db, run, agent_row, warmed.get('skills')))
+                    blocks.extend(SkillCatalogProvider().build(db, run, agent_row, warmed.get('skills'), bindings=agent_bindings))
                     if agent_row.runtime_type == 'native':
                         blocks.extend(explicit_skill(db, run, agent_row, query))
-                knowledge_bound, knowledge_blocks = KnowledgeCatalogProvider().build(db, run, agent_row)
+                knowledge_bound, knowledge_blocks = False, ()
+                if any(binding.kind == 'knowledge_base' for binding in agent_bindings):
+                    knowledge_bound, knowledge_blocks = KnowledgeCatalogProvider().build(db, run, agent_row)
                 blocks.extend(knowledge_blocks)
+                metrics["catalog_ms"] = round((time.perf_counter() - catalog_start) * 1000, 3)
                 state = db.get(NativeRunStateRecord, run.id)
                 if not state:
                     state = NativeRunStateRecord(run_id=run.id, progress={})
@@ -260,8 +321,8 @@ class ExecutionPreparer:
                 pending_call_ids = frozenset(
                     call['id'] for call in pending_calls if isinstance(call, dict) and isinstance(call.get('id'), str)
                 )
-                if agent_row.runtime_type in ('native', 'codex') and db.scalar(select(ResourceBindingRecord.id).where(
-                        ResourceBindingRecord.agent_id == agent_row.id, ResourceBindingRecord.kind.not_in(('tool', 'skill', 'knowledge_base'))).limit(1)):
+                if agent_row.runtime_type in ('native', 'codex') and any(
+                        b.kind not in ('tool', 'skill', 'knowledge_base') for b in agent_bindings):
                     raise RuntimeFault('runtime_capability_unavailable')
                 if agent_row.runtime_type == 'codex':
                     from nexus_platform.mcp.common import RUN_OPERATIONS
@@ -278,9 +339,8 @@ class ExecutionPreparer:
                 behavior = NativePolicy(**run.config_snapshot['budgets'].get('behavior', {}))
                 script_tool_on = exec_skill_available(db, behavior.skill_scripts, behavior.sandbox_profile)
                 bindings = tuple((binding.resource_id, binding.resource_version_id or 'v1', str(binding.id))
-                    for binding in db.scalars(select(ResourceBindingRecord).where(
-                        ResourceBindingRecord.agent_id == agent_row.id, ResourceBindingRecord.kind == 'tool'))
-                    if binding.resource_id not in RETIRED_TOOL_NAMES
+                    for binding in agent_bindings
+                    if binding.kind == 'tool' and binding.resource_id not in RETIRED_TOOL_NAMES
                     and (binding.resource_id != 'run_skill' or script_tool_on)
                     and (memory_on or binding.resource_id not in MEMORY_TOOL_NAMES)
                     and (knowledge_bound or binding.resource_id not in KNOWLEDGE_TOOL_NAMES))
@@ -318,6 +378,7 @@ class ExecutionPreparer:
                     merged_model_options(profile.options, agent_row.budgets), credential, assembled.messages, bindings,
                     runtime_budgets, runtime_progress, tuple(allowed_runs),
                     mcp_service_ids=tuple(run.config_snapshot.get("mcp_service_ids") or []),
+                    snapshot=assembled, preparation_metrics=tuple(metrics.items()),
                     context_blocks=tuple(blocks), source_watermark=watermark, handoff_id=str(summary.id) if summary else None,
                     model_profile_id=str(profile.id), preparation_hits=tuple(sorted(warmed)),
                     public_progress=run.config_snapshot.get("public_progress") is True,
@@ -452,8 +513,10 @@ class ContextPreparationService:
                         if name.endswith('_error'):
                             append_event(db, run.id, 'context.provider_failed',
                                          {'provider_id': provider.name, 'code': code})
-                assembled = RequestContextAssembler().assemble(tuple(blocks), prepared.raw_history,
-                                                               watermark=c.source_watermark)
+                assembled = c.snapshot
+                if assembled is None or tuple(blocks) != c.context_blocks:
+                    assembled = RequestContextAssembler().assemble(tuple(blocks), prepared.raw_history,
+                                                                   watermark=c.source_watermark)
                 if not sources_allowed(db, run, assembled.manifest.dependencies):
                     raise RuntimeFault('run_authorization_denied')
                 # A resume retains dependencies learned by prior tool reads.

@@ -36,3 +36,9 @@ Native 的预算抛出点携带受控诊断：`max_seconds` 为总活跃时间�
 ## 受控技能脚本
 
 Native 按每轮投影计入工具预算，受控脚本使用 shell 的 skill_script 模式。Codex 的 strict 和 read_only 模式不提供平台脚本。完整终端仅在授权试点通过原生 Shell 读取并运行已投射脚本。MCP 不代理执行，详见 [Worker 设计](../../../../apps/worker/docs/design.md)。
+
+## 请求诊断
+
+主请求和溢出重试在授权轨迹 request_snapshot.diagnostics 中记录发送视图分层估算、工具选择、组装和分层计算耗时。首次请求的 context_preparation 包含授权、历史、目录耗时与正文复用条数。response_snapshot 保存首次可见文本和模型总耗时，纯工具响应首字耗时为空。时间单位为毫秒，组装可能包含压缩等待。
+
+同一执行实例内按工具定义、消息顺序比较相邻请求，记录首个变化层与相同消息数。合并在系统消息中的目录按块拆分估算，取整差额归系统层。逻辑前缀只用于诊断，实际命中以供应商计量为准。

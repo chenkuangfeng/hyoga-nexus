@@ -80,7 +80,18 @@ class StructuredModel:
                 if request.tools:
                     payload['tools'] = [{'name': t.name, 'description': t.description, 'input_schema': canonical_schema(t.parameters)} for t in ordered_tools(request.tools)]
                     payload['tool_choice'] = {'type': 'auto', 'disable_parallel_tool_use': not request.parallel_tool_calls}
-                mark_anthropic_cache(payload)
+                stable = None
+                if self.options.get('cache_boundary') == 'stable':
+                    # Never mark a merged user block containing dynamic references.
+                    end = len(request.messages)
+                    while end and request.messages[end - 1].context_source:
+                        end -= 1
+                    if end < len(request.messages):
+                        _, prefix = anthropic_messages(request.messages[:end])
+                        stable = len(prefix)
+                        if stable and prefix[-1] != messages[stable - 1]:
+                            stable -= 1
+                mark_anthropic_cache(payload, stable_messages=stable)
                 headers = {'x-api-key': self._key, 'anthropic-version': '2023-06-01'}
                 path = '/messages'
             else:

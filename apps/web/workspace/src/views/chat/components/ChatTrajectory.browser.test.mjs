@@ -43,6 +43,7 @@ test('readable request segments, separate definitions, response sections and pla
               started_at:'2026-12-01T00:00:0'+sequence+'Z',completed_at:'2026-12-01T00:00:0'+sequence+'Z' });
             const origin = record(1, [{role:'system',content:'<user_memory kind="resident">用户偏好简洁说明</user_memory>'}]);
             origin.context_sources = { agent: 1, memory: 1, private_name: 5 };
+            origin.request_snapshot.diagnostics = { layers: { history: 80 }, change: 'initial', assembly_ms: 4 };
             origin.request_snapshot.context_preparation = { milliseconds: 27, hits: ['memory', 'skills'] };
             origin.request_snapshot.messages.push(
               {role:'user',content:'检查两项'},
@@ -54,6 +55,8 @@ test('readable request segments, separate definitions, response sections and pla
             const failed = record(2, [result('a'),result('b')], 'failed');
             const completed = record(3, [result('a'),result('b')]);
             completed.turn = 6;
+            failed.response_snapshot.cache_read_reported = false;
+            completed.response_snapshot.input_tokens_total = 150;
             completed.response_snapshot.text = '检查完成';
             failed.error_code = 'model_request_failed';
             const messages = [{id:'u',run_id:'r',sequence:1,role:'user',content:'检查两项',created_at:'2026-12-01T00:00:00Z'},
@@ -95,6 +98,7 @@ test('readable request segments, separate definitions, response sections and pla
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/fixture`, { timeout: 90_000 })
       const tool = page.locator('[data-kind="tool"]').filter({ hasText: 'read_a' })
       const inspector = page.getByTestId('trajectory-inspector')
+      await expect(page.locator('.trajectory__overview')).toContainText('占输入 32%')
       const run = page.locator('tbody[data-run-id="r"]')
       const runToggle = run.getByRole('button', { name: 'Run 1 · 共 3 轮 · 1 分 5 秒' })
       const inputs = run.locator('[data-kind="user"]')
@@ -139,6 +143,8 @@ test('readable request segments, separate definitions, response sections and pla
       await expect(inspector.getByRole('tab', {name:'请求信息'})).toHaveAttribute('aria-selected','true')
       await expect(inspector.locator('.trajectory__metrics')).toContainText('启动准备耗时')
       await expect(inspector.locator('.trajectory__metrics')).toContainText('常驻记忆 · 技能目录')
+      await inspector.locator('.trajectory__diagnostics summary').click()
+      await expect(inspector.locator('.trajectory__diagnostics')).toContainText('历史 · 80')
       await expect(inspector.getByTestId('trajectory-request')).toContainText('先前资料')
       await expect(inspector.getByTestId('trajectory-request').locator('[data-segment-kind]')).toHaveCount(4)
       assert.deepEqual(await inspector.getByTestId('trajectory-request').locator('[data-segment-kind]').evaluateAll(elements => elements.map(element => element.getAttribute('data-segment-kind'))), ['conversation','conversation','conversation','calls'])

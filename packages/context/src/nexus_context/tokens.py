@@ -16,6 +16,10 @@ def estimate_message_tokens(messages) -> int:
     """Estimate message payload plus per-message and per-tool-call protocol overhead."""
     total = 0
     for message in messages:
+        estimate = getattr(message, 'estimated_tokens', None)
+        if estimate is not None:
+            total += estimate
+            continue
         total += estimate_tokens(message.content) + 4
         for call in message.tool_calls:
             total += estimate_tokens(call.arguments) + estimate_tokens(call.name) + 4

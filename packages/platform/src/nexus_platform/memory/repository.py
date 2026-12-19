@@ -372,6 +372,33 @@ def _aware(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=UTC)
 
 
+class PreparationMemoryRepository(SqlMemoryRepository):
+    """Share the current-version join only inside one preparation. Writes invalidate recency."""
+
+    def __init__(self, db: Session):
+        super().__init__(db)
+        self._live = {}
+
+    def live_entries(self, tenant_id, owner_id):
+        key = (tenant_id, owner_id)
+        if key not in self._live:
+            self._live[key] = super().live_entries(tenant_id, owner_id)
+        return self._live[key].copy()
+
+    def sized_entries(self, tenant_id, owner_id):
+        # The preparation capacity calculation uses the same active versions as live_entries.
+        rows = self.live_entries(tenant_id, owner_id)
+        if any('\x00' in item.content for item in rows):
+            return super().sized_entries(tenant_id, owner_id)
+        return [SizedEntry(id=item.entry.id, title=item.entry.title, chars=len(item.content))
+                for item in sorted(rows, key=lambda row: row.entry.title)]
+
+    def touch(self, entry_ids, now):
+        if entry_ids:
+            self._live.clear()
+        super().touch(entry_ids, now)
+
+
 def _entry(row: MemoryEntryRecord) -> EntryView:
     return EntryView(
         id=row.id, tenant_id=row.tenant_id, owner_user_id=row.owner_user_id, kind=row.kind,

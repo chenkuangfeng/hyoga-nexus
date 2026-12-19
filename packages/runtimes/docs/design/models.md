@@ -30,3 +30,7 @@ Chat Completions 将已有模型版本的空字符串思考强度视为使用服
 - **切流优先与退避解耦（`models/routing.py`、`models/retry.py`、`engine/turn.py`）**：`RoutedModel` 在未产生输出前遇 429 或其他带 `Retry-After` 的可重试故障时，仅冷却受影响节点并立即切换未冷却、未饱和的备用节点，粘性回归主节点前同样避让冷却中主节点。`RetryModel` 在 `model_retries > 0` 时对 `model_rate_limited` 启用更宽的重试次数/等待上限与对称 Jitter（有供应商 `Retry-After` 时严格不缩短），单次 `model_timeout_seconds` 下沉到每次真实上游请求，不计入退避等待时长（退避仍受 Run `max_seconds` 与取消令牌约束）；发出脱敏的 `model.routed` / `model.retrying` 事件。未显式配置 `max_model_attempts` 时，`AttemptCounter` 为限流重试提供有界按需补偿，每次真实请求仍先执行 `begin_attempt`。
 - **Embedding 限流恢复（`models/embedding_retry.py`）**：`RetryEmbedder` 对幂等 Embedding 请求使用相同的重试预算、限流专用退避、`Retry-After` 上限和共享冷却。冷却期内不发送真实请求；成功清除冷却；重试耗尽后保留稳定 `RuntimeFault`。只有知识索引与 GraphRAG 构建使用该包装；交互查询和模型设置页连接测试直接使用底层客户端，以便快速降级或返回结果。
 - **Run 级持久化延迟续跑（`engine/orchestrator.py`）**：持久化存储（`supports_rate_limit_deferral = True`）上内存重试耗尽且本回合未产生输出时，若未超 `rate_limit_max_deferrals` 且 `Retry-After` 不超 `rate_limit_max_defer_seconds`，编排器回退本回合计数、持久化进度、发出 `run.rate_limit_deferred` 并返回 `RuntimeOutcome('queued', defer_seconds=...)`；取消信号优先中止，不再延迟。
+
+## 缓存统计与断点
+
+cache_read_reported 区分缺报与显式零，input_tokens_total 表示包含缓存的完整输入。Chat 和 Responses 使用总输入，Anthropic 合计普通输入、读缓存及写缓存。保留既有总量计费逻辑。Anthropic 适配器实验参数 cache_boundary=stable 将最后两个消息断点限制在动态引用之前，跳过和引用合并的消息。默认仍标记工具、系统与最后两条消息。

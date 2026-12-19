@@ -41,3 +41,7 @@ uv run python evals/context-performance/harness.py --json out.json       # 每�
 ### Native 上下文回退演练
 
 在含提交 `411f4ef4` 的仓库根目录运行 `uv run --locked python evals/context-performance/rollback.py`。脚本将该版本的 Runtime 导出到临时目录。三个独立进程依次使用当前版本、迁移前版本和当前版本，在同一临时 SQLite 库内运行两个租户的脚本模型。校验规划器来源、相邻摘要的覆盖关系、原始消息数、当前问题不重复和跨租户隔离。每轮通过平台接口写入合成检查点，未接入线上模型。演练保留当前平台权限和数据库结构，不执行生产降级或切换 Git 分支。
+
+## Native 离线对照
+
+在仓库根目录运行 `uv run --locked python evals/context-performance/native_variants.py`。每组 20 轮，比较 10、50、100、500 个 MCP 工具的三种选择策略，在第 11 轮撤权。使用 100、1000、10000 条合成历史比较 v1 与 v2 的共同消息数，并执行四线程纯组装一致性检查。脚本不访问外部模型或业务数据库。数据库准备、SQL 与万条读取使用同目录 assembly_benchmark.py。

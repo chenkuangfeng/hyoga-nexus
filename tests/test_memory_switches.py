@@ -150,11 +150,13 @@ def _prepare(factory):
     return prepare_execution(factory, task, 'memory-worker'), task
 
 
-def test_memory_on_injects_the_index_and_offers_memory_tools(database):  # noqa: F811
+def test_memory_on_keeps_index_out_of_instructions_and_offers_memory_tools(database):  # noqa: F811
     _, _, session, run, _ = stack(database, MEMORY_TOOLS)
     _publish(database, run)
     context, _ = _prepare(database)
-    assert 'Deploy Rule' in context.messages[0].content
+    with database() as db:
+        assert 'Deploy Rule' in db.get(SessionMemorySnapshotRecord, session.id).index_text
+    assert all('Deploy Rule' not in m.content for m in context.messages)
     assert sorted(name for name, _, _ in context.bindings) == MEMORY_TOOLS
 
 
@@ -285,3 +287,13 @@ def test_migration_adds_switches_with_memory_on_and_downgrades_cleanly(tmp_path)
     assert 'memory_space_settings' not in inspector.get_table_names()
     assert 'memory_enabled' not in {c['name'] for c in inspector.get_columns('memory_capture_settings')}
     command.upgrade(config, 'head')
+
+
+def test_enabled_recall_injects_matching_memory_as_user_reference(database):  # noqa: F811
+    _, _, _, run, _ = stack(database, MEMORY_TOOLS, budgets={'memory': {'recall': True}},
+                            message='deploy checklist')
+    _publish(database, run)
+    context, _ = _prepare(database)
+    assert 'Deploy Rule' not in context.messages[0].content
+    assert any(m.role == 'user' and m.context_source == 'memory:recall' and 'Deploy Rule' in m.content
+               for m in context.messages)

@@ -278,7 +278,8 @@ class ProtocolState:
             update = object_value(data.get('usage') or {})
             for name, value in update.items():
                 if name in ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'):
-                    self.usage[name] = max(count(self.usage.get(name)), count(value))
+                    if value is not None:
+                        self.usage[name] = max(count(self.usage.get(name)), count(value))
                 else:
                     self.usage[name] = value
         elif kind == 'message_stop':

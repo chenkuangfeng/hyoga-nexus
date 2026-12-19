@@ -25,7 +25,7 @@ def canonical_schema(schema: dict[str, Any]) -> dict[str, Any]:
     return json.loads(json.dumps(schema, ensure_ascii=False, sort_keys=True, allow_nan=False))
 
 
-def mark_anthropic_cache(payload: dict[str, Any]) -> None:
+def mark_anthropic_cache(payload: dict[str, Any], *, stable_messages: int | None = None) -> None:
     """Mark up to four boundaries in a freshly built Messages payload, never source messages.
 
     The stable tools/system prefix has its own boundary even when the conversation suffix
@@ -37,5 +37,5 @@ def mark_anthropic_cache(payload: dict[str, Any]) -> None:
     if payload.get('system'):
         payload['system'] = [{'type': 'text', 'text': payload['system'],
                               'cache_control': {'type': 'ephemeral'}}]
-    for message in payload['messages'][-2:]:
+    for message in payload['messages'][:stable_messages][-2:]:
         message['content'][-1]['cache_control'] = {'type': 'ephemeral'}

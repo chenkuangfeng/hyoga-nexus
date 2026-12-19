@@ -1,5 +1,6 @@
 """Vendor-neutral models contracts; no SDK, database or platform imports."""
 from __future__ import annotations
+from functools import cached_property
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Literal, Protocol
 from .tools import ToolCall, ToolDefinition
@@ -21,6 +22,13 @@ class ModelMessage:
     tool_output_id: str | None = None
     #: False when the public output exceeded its durable storage/capacity limit.
     output_complete: bool = True
+
+    @cached_property
+    def estimated_tokens(self) -> int:
+        """Immutable conservative payload estimate, excluded from serialization and equality."""
+        return (len(self.content.encode()) + 2) // 3 + 4 + sum(
+            (len(call.arguments.encode()) + 2) // 3 + (len(call.name.encode()) + 2) // 3 + 4
+            for call in self.tool_calls)
 
 
 @dataclass(frozen=True)
@@ -52,6 +60,7 @@ class ModelChunk:
     usage: dict[str, int] = field(default_factory=dict)
     #: Actual provider input including cache, normalized before routing hides the wire protocol.
     input_tokens_total: int | None = None
+    cache_read_reported: bool | None = None
 
 
 class ChatModelPort(Protocol):

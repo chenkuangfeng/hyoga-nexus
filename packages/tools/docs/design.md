@@ -30,3 +30,7 @@
 - [工具分组、目录装配与渐进加载](design/catalog.md)
 - [Native 工具、反馈与模型说明](design/native.md)
 - [工具流水线](tool-pipelines.md)
+
+## Native 公开工具选择
+
+PublicGateway 在 Run 内复用规范化定义与最近一次投影，每轮重新检查候选授权，执行时再次校验底层操作。selection_strategy 默认 dynamic，按场景、技能依赖和点名选择。实验 sticky 延续上一轮仍获授权的工具，stable 发送初始范围内当前可用的全部公开工具。最后一轮统一撤下工具。

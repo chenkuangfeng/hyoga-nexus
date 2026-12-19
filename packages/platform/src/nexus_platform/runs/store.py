@@ -275,7 +275,7 @@ class DurableRuntimeStore:
             run = self._context_write_run(db)
             from nexus_core.runtime.context import context_digest
             manifest = dict(run.context_manifest or {'schema_version': 1, 'dependencies': []})
-            digest = context_digest(request_snapshot)
+            digest = context_digest({k: v for k, v in request_snapshot.items() if k != 'diagnostics'})
             if purpose == 'assistant' and manifest.get('assembly_id') != digest:
                 manifest['assembly_id'] = digest
                 run.context_manifest = manifest
@@ -289,7 +289,7 @@ class DurableRuntimeStore:
                 RunTrajectoryRecord.run_id == run.id)) or 0
             if purpose == 'assistant' and turn == self._startup_turn and attempt == 1 and self.context.preparation_ms is not None:
                 request_snapshot = {**request_snapshot, 'context_preparation': {
-                    'milliseconds': self.context.preparation_ms, 'hits': list(self.context.preparation_hits),
+                    **dict(self.context.preparation_metrics), 'milliseconds': self.context.preparation_ms, 'hits': list(self.context.preparation_hits),
                 }}
             row = RunTrajectoryRecord(id=new_id(), run_id=run.id, sequence=latest + 1,
                 turn=turn, attempt=attempt, purpose=purpose, status='running',
@@ -312,7 +312,9 @@ class DurableRuntimeStore:
                 raise RuntimeFault('interrupted', details={'reason': 'worker_lease_lost'})
             row.status = status
             row.response_snapshot = response_snapshot
-            row.usage = usage
+            # Redacted readers retain usage but cannot see the snapshot's presence flag.
+            row.usage = ({k: v for k, v in usage.items() if k != 'cache_read'}
+                         if response_snapshot.get('cache_read_reported') is False else usage)
             row.run_total_tokens = run_total_tokens
             row.error_code = error_code
             row.completed_at = utc_now()

@@ -28,7 +28,7 @@ def definitions(reverse=False):
     return tuple(reversed(tools)) if reverse else tuple(tools)
 
 
-def wire_payload(protocol, request):
+def wire_payload(protocol, request, **options):
     """Exercise the actual adapter serialization with a valid non-stream response."""
     sent = []
     async def scenario():
@@ -51,7 +51,7 @@ def wire_payload(protocol, request):
             model = OpenAICompatibleModel(model='test', api_key='test', http_client=client, options={'stream': False})
         else:
             model = StructuredModel(model='test', api_key='test', base_url='https://model.example/v1',
-                                    protocol=protocol, http_client=client, options={'stream': False})
+                                    protocol=protocol, http_client=client, options={'stream': False, **options})
         try:
             return [chunk async for chunk in model.stream(request)]
         finally:
@@ -205,3 +205,50 @@ def test_summary_compaction_keeps_latest_question_and_runtime_references():
                                          high=200, low=250))
     assert removed == 2
     assert recent[-2:] == history[-2:]
+
+
+def test_stable_boundary_skips_merged_reference():
+    messages = (ModelMessage('system', 'rules'), ModelMessage('user', 'first'),
+                ModelMessage('assistant', 'answer'), ModelMessage('user', 'latest'),
+                ModelMessage('user', 'changing', context_source='memory:recall'))
+    payload, _ = wire_payload('anthropic_messages', ModelRequest(messages, definitions(), 100),
+                              cache_boundary='stable')
+    assert 'cache_control' in payload['messages'][-2]['content'][-1]
+    assert not any('cache_control' in block for block in payload['messages'][-1]['content'])
+
+
+def test_unknown_cache_is_distinct_from_zero_and_anthropic_input_is_inclusive():
+    from nexus_runtimes.native.models.usage import usage_chunk
+    assert not usage_chunk({'input_tokens': 8}).cache_read_reported
+    assert not usage_chunk({'cache_read_input_tokens': None}, 'anthropic_messages').cache_read_reported
+    assert usage_chunk({'input_tokens': 8, 'input_tokens_details': {'cached_tokens': 0}}).cache_read_reported
+    chat = usage_chunk({'prompt_tokens': 8, 'prompt_cache_hit_tokens': 4}, 'openai_chat_completions')
+    assert chat.cache_read_reported and chat.input_tokens_total == 8
+    anthropic = usage_chunk({'input_tokens': 2, 'cache_read_input_tokens': 4,
+                             'cache_creation_input_tokens': 2}, 'anthropic_messages')
+    assert anthropic.cache_read_reported and anthropic.input_tokens_total == 8
+
+
+def test_diagnostics_partition_and_logical_prefix():
+    from nexus_runtimes.native.context.diagnostics import RequestDiagnostics
+    from nexus_context.tokens import estimate_message_tokens, estimate_tokens
+    from nexus_core.runtime.context import ContextBlock
+    blocks = (ContextBlock('skills:catalog', 'skills', 'system', 'system_catalog', 20, 'catalog'),)
+    probe = RequestDiagnostics(SimpleNamespace(context=SimpleNamespace(context_blocks=blocks)))
+    history = (ModelMessage('system', 'fixed catalog'), ModelMessage('user', 'private question'),
+               ModelMessage('user', 'notes', context_source='runtime:working_memory'))
+    result = probe.measure(history, definitions(), 1, 2, ())
+    assert sum(result['layers'].values()) == estimate_message_tokens(history) + estimate_tokens(str(definitions()))
+    assert 'private' not in json.dumps(result) and result['layers']['skills'] > 0
+    assert probe.measure(history, definitions(), 1, 2, ())['change'] == 'same'
+    assert probe.measure(history[:-1], definitions(), 1, 2, ())['change'] == 'truncate'
+    assert probe.measure(history, (), 1, 2, ())['change'] == 'tools'
+
+
+def test_prefix_ignores_source_id_and_previous_input_reclassification():
+    from nexus_runtimes.native.context.diagnostics import RequestDiagnostics
+    probe = RequestDiagnostics(None)
+    probe.measure((ModelMessage('user', 'question'),), (), 0, 0, ())
+    result = probe.measure((ModelMessage('user', 'question', source_id='stored'),
+                            ModelMessage('assistant', 'reply'), ModelMessage('user', 'next')), (), 0, 0, ())
+    assert result['common_messages'] == 1 and result['change'] == 'append'

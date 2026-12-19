@@ -247,6 +247,7 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
             finish = ''
             finished = False
             usage, details, seen = 0, {}, False
+            cache_reported = input_total = None
             record_id = None
             attempt_error = None
             attempt_started = False
@@ -293,6 +294,8 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                             elif chunk.kind == 'usage':
                                 usage = max(usage, chunk.total_tokens)
                                 details.update(chunk.usage)
+                                cache_reported = chunk.cache_read_reported
+                                input_total = chunk.input_tokens_total
                                 seen = True
                             elif chunk.kind == 'done':
                                 finish = chunk.finish_reason
@@ -359,12 +362,18 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
                 if bound and summarizer is model:
                     summarizer.bind_attempts(previous_counter)
                 if attempt_started:
-                    progress.tokens += usage if seen else input_tokens + estimate_tokens(output)
+                    cost = usage if seen else input_tokens + estimate_tokens(output)
+                    if trace is not None:
+                        trace.metadata['summary_tokens'] = trace.metadata.get('summary_tokens', 0) + cost
+                        if not seen:
+                            trace.metadata['summary_cost_estimated'] = True
+                    progress.tokens += cost
                     await store.save_progress(progress)
                 if record_id is not None:
                     discarded = attempt_error in ('summary_not_smaller', 'summary_above_budget')
                     await store.finish_trajectory_record(record_id, {'text': clean(output, thinking=True), 'tool_calls': [],
                         'finish_reason': finish, 'total_tokens': usage if seen else None,
+                        'cache_read_reported': cache_reported, 'input_tokens_total': input_total,
                         'accepted': attempt_error is None, 'discard_reason': attempt_error}, details, progress.tokens,
                         'completed' if attempt_error is None or discarded else 'failed',
                         None if discarded else attempt_error)

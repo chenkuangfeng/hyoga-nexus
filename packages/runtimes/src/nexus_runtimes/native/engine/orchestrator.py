@@ -14,6 +14,7 @@ from nexus_core.runtime import (
     LifecycleEvent, ModelMessage, RunContext, RunRequest, RuntimeCapabilities, RuntimeFault,
     RuntimeOutcome, RuntimeProgress, ToolDefinition,
 )
+from nexus_runtimes.native.context.diagnostics import RequestDiagnostics, elapsed
 from nexus_runtimes.native.context import resolve_incomplete_exchanges
 from nexus_runtimes.native.context.assembler import ContextAssembler
 from nexus_runtimes.native.context.working import WorkingMemory, apply_checkpoint
@@ -31,12 +32,13 @@ TOOL_REQUEST_CONTINUE = (
 
 def _trajectory_request_snapshot(messages: Sequence[ModelMessage],
                                  definitions: Sequence[ToolDefinition], *,
-                                 max_context_tokens: int) -> dict[str, object]:
+                                 max_context_tokens: int, diagnostics=None) -> dict[str, object]:
     """Capture the vendor-neutral request view for later authorized inspection.
 
     ``max_context_tokens`` is the effective window for this Run, so a reloaded session can show
     context usage without re-resolving model and agent limits on the client."""
     return {
+        'diagnostics': diagnostics,
         'max_context_tokens': max_context_tokens,
         'messages': [{
             'role': message.role,
@@ -59,6 +61,10 @@ def _trajectory_response_snapshot(response: TurnResponse) -> dict[str, object]:
     """Capture model text and structured calls without provider SDK objects."""
     return {
         'text': response.text,
+        'first_token_ms': response.first_token_ms,
+        'model_ms': response.model_ms,
+        'input_tokens_total': response.input_tokens_total,
+        'cache_read_reported': response.cache_read_reported,
         # Protocol-normalized total includes Anthropic cache input, while Chat/Responses
         # cache reads are already part of input. Do not reconstruct a bill from input+output.
         'total_tokens': response.tokens if response.usage else None,
@@ -183,6 +189,7 @@ class RunOrchestrator:
                 await self.store.emit(kind, {'turn': progress.turns, **payload})
             bind_observer(_observe_model)
         started, previous_seconds = time.monotonic(), progress.active_seconds
+        diagnostics = RequestDiagnostics(self.store)
         history = list(messages) if state.get('pending_calls') else list(resolve_incomplete_exchanges(messages))
         if history and history[-1].role == 'user':
             state.pop('context_compaction', None)
@@ -266,10 +273,12 @@ class RunOrchestrator:
                     self.context.ensure_frozen(definitions)
                     # Last allowed turn: withdraw tools and say so; any call the model still makes is refused below.
                     last_turn = progress.turns >= budget.max_rounds
+                    projection_start = time.perf_counter()
                     if hasattr(self.tools, 'select_turn'):
                         turn_definitions = await self.tools.select_turn(definitions, state, history)
                     else:
                         turn_definitions = self.tools.for_turn(definitions, state) if hasattr(self.tools, 'for_turn') else definitions
+                    projection_ms = elapsed(projection_start)
                     turn_hint = '' if last_turn else getattr(self.tools, 'turn_hint', '')
                     if last_turn:
                         turn_definitions = ()
@@ -289,10 +298,12 @@ class RunOrchestrator:
                         *((ModelMessage('user', STEER_ACK_HINT),) if corrections else ()),
                         *((ModelMessage('user', FINAL_ANSWER_HINT),) if last_turn else ()))
                     corrections.clear()
+                    assembly_start = time.perf_counter()
                     history, model_history, input_estimate, remaining_total, _ = await self.context.prepare(
                         history, working=working, turn=turn, definitions=turn_definitions,
                         token=token, budget=budget, progress=progress, extra_messages=extra_messages,
                         system_hint=turn_hint)
+                    assembly_ms = elapsed(assembly_start)
                     request_input_estimate = input_estimate
                     remaining = remaining_total - input_estimate if remaining_total is not None else budget.max_output_tokens
                     await self.store.save_progress(progress)
@@ -302,7 +313,9 @@ class RunOrchestrator:
                         trajectory_record_id = await self.store.start_trajectory_record(
                             turn, 1, input_estimate,
                             _trajectory_request_snapshot(model_history, turn_definitions,
-                                                         max_context_tokens=budget.max_context_tokens))
+                                diagnostics=diagnostics.measure(model_history, turn_definitions,
+                                                                projection_ms, assembly_ms, extra_messages),
+                                max_context_tokens=budget.max_context_tokens))
                     await self.store.emit('model.started', {'turn': turn,
                         'input_estimate_tokens': input_estimate,
                         'max_context_tokens': budget.max_context_tokens})
@@ -367,10 +380,12 @@ class RunOrchestrator:
                             await self._hook(run_id, 'model.after', turn)
                             model_hook_active = False
                             old_estimate = request_input_estimate
+                            assembly_start = time.perf_counter()
                             history, retry_messages, retry_estimate, remaining_total, _ = await self.context.prepare(
                                 history, working=working, turn=turn, definitions=turn_definitions,
                                 token=token, budget=budget, progress=progress,
                                 extra_messages=extra_messages, force=True, system_hint=turn_hint)
+                            assembly_ms = elapsed(assembly_start)
                             request_input_estimate = retry_estimate
                             if retry_estimate >= old_estimate:
                                 await self.store.emit('context.recovery_failed', {'turn': turn, 'reason': exc.code})
@@ -390,7 +405,9 @@ class RunOrchestrator:
                                 retry_record_id = await self.store.start_trajectory_record(
                                     turn, 2, retry_estimate,
                                     _trajectory_request_snapshot(retry_messages, turn_definitions,
-                                                                 max_context_tokens=budget.max_context_tokens))
+                                        diagnostics=diagnostics.measure(retry_messages, turn_definitions,
+                                                                        0, assembly_ms, extra_messages),
+                                        max_context_tokens=budget.max_context_tokens))
                             await self.store.emit('model.started', {'turn': turn, 'recovery_attempt': 1,
                                 'input_estimate_tokens': retry_estimate,
                                 'max_context_tokens': budget.max_context_tokens})
@@ -429,7 +446,7 @@ class RunOrchestrator:
                     from nexus_runtimes.native.context.feedback import record_feedback
                     await record_feedback(self.store, progress, response.usage,
                         anthropic=getattr(self.store, 'usage_protocol', '') == 'anthropic_messages',
-                        input_tokens_total=response.input_tokens_total)
+                        input_tokens_total=response.input_tokens_total, cache_read_reported=response.cache_read_reported)
                     working.record(response.text)
                     # The completion event and the assistant message are adjacent writes (P7).
                     # `message.completed` carries the turn's whole text as a stored event: streamed `message.delta`

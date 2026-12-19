@@ -209,9 +209,15 @@ class AuthorizedToolGateway:
                 continue
             # A canonical JSON copy isolates nested schema objects and stabilizes property order.
             # Other definition fields are immutable scalars/tuples or stateless callbacks.
-            parameters = json.loads(json.dumps(tool.definition.parameters, ensure_ascii=False,
-                                               sort_keys=True, allow_nan=False))
-            output.append(replace(tool.definition, parameters=parameters))
+            cache = getattr(self, '_canonical_offers', None)
+            cached = cache.get((name, version)) if cache is not None else None
+            if cached is None or cached != tool.definition:
+                parameters = json.loads(json.dumps(tool.definition.parameters, ensure_ascii=False,
+                                                   sort_keys=True, allow_nan=False))
+                cached = replace(tool.definition, parameters=parameters)
+                if cache is not None:
+                    cache[name, version] = cached
+            output.append(cached)
         return output
 
     async def definitions(self):

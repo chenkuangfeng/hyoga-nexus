@@ -256,3 +256,25 @@ def test_skill_authoring_is_scoped_and_hides_management_fields():
     g._offered = offered
     asyncio.run(g.select_turn((), {}, []))
     assert g.target(request) is None
+
+
+@pytest.mark.parametrize('strategy', ['dynamic', 'sticky', 'stable'])
+def test_selection_never_retains_revoked_tools(strategy):
+    g = gateway(*BUILTIN_TOOL_NAMES)
+    g.selection_strategy = strategy
+    live = dict(g.originals)
+
+    async def offered():
+        return live.values()
+
+    g._offered = offered
+
+    def select(text):
+        return {d.name for d in asyncio.run(g.select_turn((), {}, [SimpleNamespace(role='user', content=text)]))}
+
+    assert ('memory' in select('整理')) == (strategy == 'stable')
+    assert 'memory' in select('记住')
+    assert ('memory' in select('整理')) == (strategy != 'dynamic')
+    for operation in ACTIONS['memory'].values():
+        live.pop(operation)
+    assert 'memory' not in select('记住')
