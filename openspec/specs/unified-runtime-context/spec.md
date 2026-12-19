@@ -1,6 +1,6 @@
 # 统一运行时上下文
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: 每次运行独立装配
 平台 MUST 以授权后的历史为准生成独立快照，保留来源与角色，执行前复核依赖。
