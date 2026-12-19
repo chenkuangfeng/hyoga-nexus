@@ -96,7 +96,7 @@ Native 普通和审批恢复先保存完整公开结果；请求装配需要外�
 | memory、history、knowledge | action 枚举仅含已授权操作 |
 | schedule | mode 为 list 或 manage。后者保留 action 指定具体管理操作 |
 
-模型声明按轮重算。网关在并发调度、审批、执行前将调用解析为原始操作并独立校验。计划只维护本次 Run 的 todo 状态。具备 `manage_skill` 权限时，`skill` 公开 `create(name, description, instructions)` 与 `edit(name)`，统一走草稿校验并在创建或打开主文档时按需附带写作指引；仅在 `manage_skill` 和 `save_skill` 均可用时公开 `save(name)`，按 write 策略提交个人版本。草稿目录通过 `manage_skill` 服务同步，路径权限与工作区独立。长期 MCP 端点仅使用只读动作映射，不公开技能创作动作。未升级的在途运行沿用原协议和 tool_search_min_tokens。新运行不使用旧阈值切换工具集。
+模型声明按轮重算。网关在并发调度、审批、执行前将调用解析为原始操作并独立校验。系统提示词另附一段不含 schema 的“可请求场景工具”清单（名称与用途）；用户请求未命中场景信号时，模型可在回复中用反引号点名清单中的工具，下一轮补入该已授权候选，普通正文和未授权名称不触发。计划只维护本次 Run 的 todo 状态。具备 `manage_skill` 权限时，`skill` 公开 `create(name, description, instructions)` 与 `edit(name)`，统一走草稿校验并在创建或打开主文档时按需附带写作指引；仅在 `manage_skill` 和 `save_skill` 均可用时公开 `save(name)`，按 write 策略提交个人版本。草稿目录通过 `manage_skill` 服务同步，路径权限与工作区独立。长期 MCP 端点仅使用只读动作映射，不公开技能创作动作。未升级的在途运行沿用原协议和 tool_search_min_tokens。新运行不使用旧阈值切换工具集。
 
 ## 模型工具说明
 

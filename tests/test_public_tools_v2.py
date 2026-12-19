@@ -66,6 +66,29 @@ def test_scenarios_recomputed_after_revocation():
     assert select("记住", skill_operations=["read_memory"]) == set(BASE)
 
 
+def test_scenario_tools_can_be_requested_by_name():
+    g = gateway(*BUILTIN_TOOL_NAMES)
+
+    async def offered():
+        return g.originals.values()
+
+    g._offered = offered
+
+    def select(state):
+        return {d.name for d in asyncio.run(
+            g.select_turn((), state, [SimpleNamespace(role="user", content="整理一下")]))}
+
+    state = {}
+    assert "web_search" not in select(state)
+    assert "`web_search`" in g.turn_hint and "`memory`" in g.turn_hint
+    assert g.request_tools("I will use `web_search` and `memory` here.", state) == ("memory", "web_search")
+    assert g.request_tools("Repeating `web_search`.", state) == ()
+    assert {"memory", "web_search"} <= select(state)
+    # 点名的普通正文或未授权名称不改动候选。
+    assert g.request_tools("The memory of web search matters.", {}) == ()
+    assert g.request_tools("`unknown_tool`", state) == ()
+
+
 def test_draft_paths_are_independent_of_workspace():
     g = gateway("manage_skill")
     assert g.target(call("write", path="file", content="x")) is None

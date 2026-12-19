@@ -173,7 +173,7 @@ def test_waiting_input_keeps_plan_and_memory_draft_without_checkpoint(database):
     assert not run_once(database, 'worker')
     assert not any(message.context_source == 'session:checkpoint'
                for message in resumed.requests[0].messages)
-    assert resumed.requests[0].messages[0].content == 'Use only authorized tools.'
+    assert resumed.requests[0].messages[0].content.startswith('Use only authorized tools.')
     assert 'proposed only' not in resumed.requests[0].messages[0].content
     assert sum(message.content == 'A shares' for message in resumed.requests[0].messages) == 1
     with database() as db:
@@ -567,3 +567,20 @@ def test_native_skill_catalog_always_points_to_skill_search(database):
     system = model.requests[0].messages[0].content
     assert '- alpha: First' in system and '- beta: Second' in system
     assert 'This list is partial. Find other available skills with the skill tool' in system
+
+
+def test_native_scenario_tool_requested_by_name_is_added_next_turn(database):
+    _, _, _, run, _ = stack(database, ['ask_user'], message='Help me decide')
+    model = FakeModel([
+        [ModelChunk('text', text='I need to ask you with `ask_user`.')],
+        [ModelChunk('text', text='All set')],
+    ])
+    assert run_once(database, 'worker', model_factory=lambda _: model)
+    first, second = model.requests
+    assert 'ask_user' not in {tool.name for tool in first.tools}
+    assert '## Tools on request' in first.messages[0].content
+    assert '`ask_user`' in first.messages[0].content
+    assert 'ask_user' in {tool.name for tool in second.tools}
+    assert any('`ask_user`' in message.content and 'now available' in message.content
+               for message in second.messages)
+    assert run_row(database, run.id).status == 'completed'

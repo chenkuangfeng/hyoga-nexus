@@ -20,6 +20,22 @@ SIGNALS = {
     "task": r"委派|子任务|子智能体|并行|subagent|delegate|\btask\b",
 }
 
+#: 模型按提示用反引号点名场景工具；只有显式点名才补入，普通正文不触发。
+_NAMED_TOOL = re.compile(r"`([a-z][a-z0-9_]*)`")
+_TOOL_HINT_HEADER = (
+    "## Tools on request\n"
+    "These tools are authorized for this agent and are sent only when a task needs them. "
+    "If a task needs one that is not in your tool list, mention its exact name in backticks "
+    "(for example `web_search`) in your reply; it becomes available on your next turn. "
+    "If it is already available, call it directly.\n"
+)
+
+
+def _tool_hint(definitions) -> str:
+    """List requestable scenario tools without their schemas."""
+    lines = [f'- `{d.name}`: {d.description}' for d in sorted(definitions, key=lambda d: d.name)]
+    return _TOOL_HINT_HEADER + '\n'.join(lines) if lines else ''
+
 
 def project_public(originals):
     """只公开有效选择器和对应参数。schedule_manage 的 action 保留给业务。"""
@@ -78,6 +94,11 @@ def project_public(originals):
 class PublicGateway(AuthorizedToolGateway):
     """冻结候选版本。执行前再次检查原操作权限，隐藏的旧名不能直接调用。"""
 
+    #: 本轮可由模型点名的场景工具，仅用于补入已授权的候选。
+    scenario_tools: frozenset[str] = frozenset()
+    #: 本轮随请求发送的“可点名场景工具”提示；空字符串表示不注入。
+    turn_hint = ''
+
     async def definitions(self):
         self.originals = {d.name: d for d in await self._offered()}
         public = project_public(self.originals)
@@ -86,16 +107,21 @@ class PublicGateway(AuthorizedToolGateway):
         return public
 
     async def select_turn(self, definitions, state, history):
-        """用户请求和已加载技能的声明只用于选择场景，不产生新授权。"""
+        """用户请求、技能依赖和模型点名只用于选择场景，不产生新授权。"""
         query = next((str(m.content) for m in reversed(history)
                       if m.role == "user" and not getattr(m, "context_source", None)
                       and "not a new user request]" not in str(m.content).split("\n", 1)[0]), "")
         live = {d.name: d for d in await self._offered() if d.name in self.originals}
         required = set(state.get("skill_operations", []))
+        requested = set(state.get("requested_tools", ()))
+        projected = project_public(live)
+        self.scenario_tools = frozenset(d.name for d in projected if d.name in SIGNALS)
+        self.turn_hint = _tool_hint(d for d in projected if d.name in self.scenario_tools)
         selected = []
-        for d in project_public(live):
+        for d in projected:
             if d.name in SIGNALS and not (re.search(SIGNALS[d.name], query, re.I)
                     or required.intersection(ACTIONS[d.name].values())
+                    or d.name in requested
                     or d.name == "knowledge" and state.get("knowledge_selected")):
                 continue
             if d.group == "mcp" and "mcp" not in query.lower() and not any(
@@ -106,6 +132,16 @@ class PublicGateway(AuthorizedToolGateway):
         self.can_manage_draft = "manage_skill" in live
         self.can_save_draft = "manage_skill" in live and "save_skill" in live
         return tuple(selected)
+
+    def request_tools(self, text: str, state: dict) -> tuple[str, ...]:
+        """Record scenario tools the model named in backticks; return those newly made available."""
+        named = {name for name in _NAMED_TOOL.findall(text or '')
+                 if name in self.scenario_tools and name not in getattr(self, 'visible', ())}
+        previous = set(state.get('requested_tools', ()))
+        granted = tuple(sorted(named - previous))
+        if granted:
+            state['requested_tools'] = sorted(previous | named)
+        return granted
 
     def target(self, call):
         """返回规范调用，审批和调度均绑定到具体子操作。"""

@@ -23,6 +23,12 @@ from .turn import TurnExecutor, TurnResponse
 from .dispatcher import ToolDispatcher
 
 
+TOOL_REQUEST_CONTINUE = (
+    'The tools you named are now available for this request: {tools}. '
+    'Continue the task and call them as needed.'
+)
+
+
 def _trajectory_request_snapshot(messages: Sequence[ModelMessage],
                                  definitions: Sequence[ToolDefinition], *,
                                  max_context_tokens: int) -> dict[str, object]:
@@ -264,6 +270,7 @@ class RunOrchestrator:
                         turn_definitions = await self.tools.select_turn(definitions, state, history)
                     else:
                         turn_definitions = self.tools.for_turn(definitions, state) if hasattr(self.tools, 'for_turn') else definitions
+                    turn_hint = '' if last_turn else getattr(self.tools, 'turn_hint', '')
                     if last_turn:
                         turn_definitions = ()
                     step_messages = ()
@@ -284,7 +291,8 @@ class RunOrchestrator:
                     corrections.clear()
                     history, model_history, input_estimate, remaining_total, _ = await self.context.prepare(
                         history, working=working, turn=turn, definitions=turn_definitions,
-                        token=token, budget=budget, progress=progress, extra_messages=extra_messages)
+                        token=token, budget=budget, progress=progress, extra_messages=extra_messages,
+                        system_hint=turn_hint)
                     request_input_estimate = input_estimate
                     remaining = remaining_total - input_estimate if remaining_total is not None else budget.max_output_tokens
                     await self.store.save_progress(progress)
@@ -362,7 +370,7 @@ class RunOrchestrator:
                             history, retry_messages, retry_estimate, remaining_total, _ = await self.context.prepare(
                                 history, working=working, turn=turn, definitions=turn_definitions,
                                 token=token, budget=budget, progress=progress,
-                                extra_messages=extra_messages, force=True)
+                                extra_messages=extra_messages, force=True, system_hint=turn_hint)
                             request_input_estimate = retry_estimate
                             if retry_estimate >= old_estimate:
                                 await self.store.emit('context.recovery_failed', {'turn': turn, 'reason': exc.code})
@@ -435,6 +443,8 @@ class RunOrchestrator:
                                                            **({'interim': True} if response.calls else {})}))
                     await commit_group(events=group, message=ModelMessage('assistant', response.text, tuple(response.calls)))
                     terminal = False
+                    granted_tools = (self.tools.request_tools(response.text, state)
+                                     if hasattr(self.tools, 'request_tools') else ())
                     judgement = judge.judge(response.text, response.finish_reason, response.calls)
                     if judgement.decision == JudgeDecision.INCOMPLETE_TOOL_CALL:
                         for call in response.calls:
@@ -451,7 +461,15 @@ class RunOrchestrator:
                         await append(ModelMessage('user', judgement.prompt))
                         await self.store.emit('answer.continued', {'turn': turn, 'attempt': int(state.get('continuations', 0))})
                     elif judgement.decision in (JudgeDecision.ACCEPT, JudgeDecision.ACCEPT_TRUNCATED):
-                        if done:
+                        if granted_tools and not last_turn:
+                            # The model named a requestable tool instead of answering; grant it and
+                            # continue so the same Run can use it. The message is host context, not
+                            # a new user request, so scene selection keeps the original query.
+                            await append(ModelMessage('user',
+                                TOOL_REQUEST_CONTINUE.format(tools=', '.join(f'`{n}`' for n in granted_tools)),
+                                context_source='runtime:tool_request'))
+                            await self.store.emit('turn.tools_requested', {'turn': turn, 'tools': list(granted_tools)})
+                        elif done:
                             await append(ModelMessage('user', done.pop(0)))
                         else:
                             outcome, terminal = RuntimeOutcome('completed'), True

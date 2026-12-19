@@ -136,17 +136,20 @@ class ContextAssembler:
         return history, removed
 
     async def prepare(self, history, *, working, turn, definitions, token, budget, progress,
-                      extra_messages=(), force=False):
+                      extra_messages=(), force=False, system_hint=''):
         """Return the canonical source history and checked wire view for a single attempt.
 
-        The summary consumes Run tokens, so the input allowance is recomputed afterwards.
-        Results that still exceed the complete input budget get recoverable wire projections;
-        canonical evidence stays complete and reader results are never recursively externalized.
+        ``system_hint`` is host-authored guidance appended to the wire-only system message; it
+        never enters the canonical history. The summary consumes Run tokens, so the input allowance
+        is recomputed afterwards. Results that still exceed the complete input budget get recoverable
+        wire projections; canonical evidence stays complete and reader results are never recursively
+        externalized.
         """
         from nexus_context.planning import plan_exchanges
         projection = self._tool_projection
         projection.begin(history)
-        view = self.view(history, working=working, turn=turn, definitions=definitions)
+        view = self.view(history, working=working, turn=turn, definitions=definitions,
+                         system_hint=system_hint)
         messages = [*view.messages, *extra_messages]
         overhead = max(0, estimate_message_tokens(messages) - estimate_message_tokens(history))
         fixed = estimate_tokens(str(definitions)) + overhead
@@ -180,8 +183,8 @@ class ContextAssembler:
                 raise
             history, removed = await summarize()
         history = [projection.restore(m) for m in history]
-        messages = projection.apply([*self.view(history, working=working, turn=turn, definitions=definitions).messages,
-                                     *extra_messages])
+        messages = projection.apply([*self.view(history, working=working, turn=turn, definitions=definitions,
+                                                system_hint=system_hint).messages, *extra_messages])
         allowance, remaining = request_input_allowance(budget, progress.tokens)
         messages = await projection.fit(messages, allowance - estimate_tokens(str(definitions)),
             reason='request_still_exceeds_input', token=token)
@@ -190,10 +193,11 @@ class ContextAssembler:
             token_budget=allowance, failure_code=failure, progress=progress, turn=turn)
         return history, messages, estimate, remaining, removed
 
-    def view(self, history, *, working, turn: int, definitions=None) -> ModelView:
+    def view(self, history, *, working, turn: int, definitions=None, system_hint: str = '') -> ModelView:
         """Build this turn's model view after turn.before transforms have run.
 
         Pass the actual turn definitions when tools are withdrawn so the estimate matches the request.
+        ``system_hint`` is wire-only and appended after the existing system message, if any.
         """
         messages = list(history)
         if self.public_progress:
@@ -204,6 +208,12 @@ class ContextAssembler:
                 messages[0] = replace(system, content=f'{system.content}\n\n{PUBLIC_PROGRESS_HINT}')
             else:
                 messages.insert(0, ModelMessage('system', PUBLIC_PROGRESS_HINT))
+        if system_hint:
+            if messages and messages[0].role == 'system':
+                system = messages[0]
+                messages[0] = replace(system, content=f'{system.content}\n\n{system_hint}')
+            else:
+                messages.insert(0, ModelMessage('system', system_hint))
         messages = append_context(messages, working.anchor(turn), tail=self.policy.working_memory_tail)
         definition_tokens = self._definitions_tokens if definitions is None else estimate_tokens(str(definitions))
         return ModelView(messages, estimate_message_tokens(messages) + definition_tokens)
