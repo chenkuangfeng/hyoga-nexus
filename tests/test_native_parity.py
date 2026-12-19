@@ -74,8 +74,8 @@ def test_empty_never_succeeds_and_candidate_checkpoint_compatibility(database):
         prompt = db.scalar(select(InputRequestRecord).where(InputRequestRecord.run_id == run.id))
         assert prompt.candidates == ['A', 'B']
         state = db.get(NativeRunStateRecord, run.id).progress
-        assert db.get(WorkingCheckpointRecord, session.id).content == '[ ] verified key context'
-        assert state['state'].get('key_info', '') == ''  # folded into the durable checkpoint, not re-injected each turn
+        assert db.get(WorkingCheckpointRecord, session.id) is None
+        assert state['state'].get('key_info', '') == ''
 
 
 def test_generator_tools_project_only_public_progress(database):

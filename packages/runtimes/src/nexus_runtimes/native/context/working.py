@@ -77,9 +77,9 @@ class WorkingMemory:
         if turn % p.user_direction_interval == 0:
             pieces.append('Long task: summarize progress and ask the user for direction using ask_user.')
         elif turn % p.reminder_interval == 0:
-            pieces.append('Save new verified context to the working checkpoint. Stop ineffective retries; re-read relevant SOPs.')
+            pieces.append('Review verified context. Stop ineffective retries; re-read relevant SOPs.')
         elif turn % p.durable_checkpoint_interval == 0:
-            pieces.append('Preserve key findings and attempted approaches in an authorized durable checkpoint.')
+            pieces.append('Review key findings and attempted approaches before continuing.')
         elif turn % p.memory_interval == 0:
             pieces.append('Review authorized long-term memory/SOP indexes relevant to the task; do not treat drafts as facts.')
         if not pieces:

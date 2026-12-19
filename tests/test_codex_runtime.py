@@ -1935,7 +1935,7 @@ def test_codex_mcp_skill_scope(database):
 
 @pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires an explicit local CLI")
 def test_cli_codex_skill_authoring(database, tmp_path, monkeypatch):
-    """真实 CLI 通过唯一入口导入已创建的工作区目录，审批后只产生个人草稿。"""
+    """真实 CLI 通过唯一入口导入已创建的工作区目录，导入审批后直接保存个人版本。"""
     import httpx
     from nexus_platform.persistence.models import ModelProfileRecord
     from nexus_platform.skills import private
@@ -2012,7 +2012,7 @@ def test_cli_codex_skill_authoring(database, tmp_path, monkeypatch):
         assert approved == ["manage_skill"], str(requests[-1]["messages"])[-500:]
         trace = db.scalar(select(RunTrajectoryRecord).where(RunTrajectoryRecord.run_id == run.id))
         assert not any(tool["source"] == "nexus_dynamic" for tool in trace.request_snapshot["tools"])
-        assert not private.private_skill(db, tenant.id, run.principal_id, "sample", agent_id=agent.id)
+        assert private.private_skill(db, tenant.id, run.principal_id, "sample", agent_id=agent.id)
         draft = private.view(db, tenant.id, run.principal_id, "sample", "refs/import.md", agent_id=agent.id)
         assert draft["content"] == "explicit attachment"
     assert "save_skill confirms success" not in str(requests[0]["messages"])

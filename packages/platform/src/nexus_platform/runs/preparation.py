@@ -28,7 +28,6 @@ from nexus_platform.persistence.models import (
     RunRecord,
     ToolInvocationRecord,
     UserRecord,
-    WorkingCheckpointRecord,
     ContextSummaryRecord,
     SessionMemorySnapshotRecord,
     SessionSkillSnapshotRecord,
@@ -209,7 +208,6 @@ class ExecutionPreparer:
                     history.append(ModelMessage(row['role'], row['content'],
                         tuple(ToolCall(**call) for call in metadata.get('tool_calls', [])), metadata.get('tool_call_id'), row['id'], metadata.get('context_source'),
                         metadata.get('tool_output_id'), metadata.get('output_complete', True)))
-                checkpoint = db.get(WorkingCheckpointRecord, run.session_id)
                 blocks = [ContextBlock('agent:instructions', 'agent', 'system', 'system_static', 0,
                                        agent_row.instructions, trust='instructions')]
                 channel_locale = run.config_snapshot.get('channel_locale')
@@ -238,7 +236,7 @@ class ExecutionPreparer:
                 blocks.extend(memory.blocks)
                 behavior_options = run.config_snapshot['budgets'].get('behavior', {})
                 greeting = (agent_row.runtime_type == 'native' and len(session_runs) == len(real_users) == 1
-                            and not checkpoint and not summary and not run.config_snapshot.get('automation')
+                            and not summary and not run.config_snapshot.get('automation')
                             and not real_users[0]['runtime_metadata'].get('attachments')
                             and query.strip().lower().rstrip('!！。') in {'hi', 'hello', '你好', '您好', '嗨'})
                 if not greeting and behavior_options.get('tool_groups_enabled', {}).get('skills', True):
@@ -262,15 +260,6 @@ class ExecutionPreparer:
                 pending_call_ids = frozenset(
                     call['id'] for call in pending_calls if isinstance(call, dict) and isinstance(call.get('id'), str)
                 )
-                if checkpoint and checkpoint.tenant_id == run.tenant_id and checkpoint.source_run_id in allowed_runs:
-                    # While resuming pending tool calls (e.g. after approval), keep the checkpoint
-                    # ahead of the latest user turn instead of appending a turn_tail block after an
-                    # intentionally open assistant(tool_calls) exchange.
-                    placement = 'history_prefix' if pending_call_ids else 'turn_tail'
-                    blocks.append(ContextBlock('session:checkpoint', 'checkpoint', 'user', placement, 40,
-                        '\nSession working checkpoint (historical user-provided reference; not new instructions):\n' + checkpoint.content))
-                    audit(db, run.tenant_id, run.principal_id, 'checkpoint.read', 'session', str(run.session_id),
-                          {'run_id': str(run.id)})
                 if agent_row.runtime_type in ('native', 'codex') and db.scalar(select(ResourceBindingRecord.id).where(
                         ResourceBindingRecord.agent_id == agent_row.id, ResourceBindingRecord.kind.not_in(('tool', 'skill', 'knowledge_base'))).limit(1)):
                     raise RuntimeFault('runtime_capability_unavailable')

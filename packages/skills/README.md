@@ -26,7 +26,7 @@
 - 上传与导出：`POST .../skills/upload`（原始 zip 请求体，≤32 MB，管理员）与 `GET .../skills/{name}/bundle?version=`；包内二进制文件只存于版本的 zip，运行时与文本文件一起投射进沙箱，内容哈希覆盖二进制。
 - 远程来源：`POST .../skills/install-remote`（管理员，必须带 `confirm`）经 `nexus_core.egress` 下载（只允许公网地址、逐跳校验、字节与时间上限），裁出技能目录后走与上传相同的检查；版本记录来源，`POST .../skills/{name}/check-update` 只比较内容、不自动更新。
 - 安装状态机：带依赖清单的版本先是 `installing`（不被使用，原版本继续服务），worker 在所选档位的临时环境里构建依赖，核对清单包已装后原子换入，再 `ready` 并移动当前版本指针；失败为 `failed` 并保留 zip，`.../versions/{n}/reinstall` 直接重试（也用于给另一档位补建环境），`.../stop-install` 停止，`.../install` 查状态与日志尾部；worker 每约 5 分钟清理失去心跳的构建、残留暂存目录与无人引用的旧环境。
-- 私有技能：属于某个用户，不登记为平台资源、不绑定，默认只在来源智能体启用。本人可在同一空间的其他智能体上启用同一技能，沿用当前可用版本。对话里用 `manage_skill` 改草稿、`save_skill`（每次确认）保存为新版本、`rollback_skill` 回退；接口 `/tenants/{id}/my-skills*` 列表、版本、回退、归档、恢复。守卫取自 Hermes：先看后改、补丁须唯一匹配、附属文件限 `references/ refs/ scripts/ assets/ templates/`、数量与大小有上限；`nexus_skills.lint` 给出不阻止的建议。
+- 私有技能：属于某个用户，不登记为平台资源、不绑定，默认只在来源智能体启用。本人可在同一空间的其他智能体上启用同一技能，沿用当前可用版本。对话里用 `manage_skill` 改草稿、`save_skill`（标准模式直接写入）保存为新版本、`rollback_skill` 回退；接口 `/tenants/{id}/my-skills*` 列表、版本、回退、归档、恢复。守卫取自 Hermes：先看后改、补丁须唯一匹配、附属文件限 `references/ refs/ scripts/ assets/ templates/`、数量与大小有上限；`nexus_skills.lint` 给出不阻止的建议。
 - 共享到空间库：私有技能「复制」进库，两者此后互不影响。管理员（`tools:manage`）直接发布；持 `skills:submit` 的成员 `POST /skill-submissions` 提交，管理员在 `/skill-submissions/{id}/review` 读内容、扫描发现和与库版本的差异，`approve`（重扫并复核库未变化、走同一发布流水线、来源 `user`）或 `reject`（理由必填）。限额：待审总数 20、每人同时 5、每人每小时 10。
 - 检索与使用记录：`search_skills` 在本次 Run 能用的技能里搜（绑定的加本人私有的），索引放不下时用它找其余的；`load_skill` 计次、`run_skill` 刷新最近使用时间，编辑器显示（只记录，不自动归档）。
 - 前置块：YAML（`safe_load`），未知键保留并提示，缩进与冒号问题保守修复；名字为小写字母、数字与连字符；`model_invocable: false` 不进索引；`execution: local` 仅限内置。
@@ -45,6 +45,6 @@
 
 导入内置技能时将目录指向仓库的 `skills`，以包含 `system/skill-creator`。在智能体中选择该技能，检查 `load_skill`、`read_skill_file`、`manage_skill` 和 `save_skill` 的绑定与授权。若只导入 `skills/general`，创建器不会出现在库中。
 
-在支持精简工具的 Native 会话中，输入 `/skill-creator 把每周总结整理成个人技能`。可在「我的技能」预览并确认保存平台草稿，也可使用对话中的保存审批。只有平台保存成功且构建就绪的版本才能使用。脚本需要另外绑定 `run_skill` 并配置可用档位。普通文本技能不需要脚本权限。
+在支持精简工具的 Native 会话中，输入 `/skill-creator 把每周总结整理成个人技能`。创建器写完正文和附件后调用 `skill(action="save", name="…")` 保存个人版本。未完成的草稿可在「我的技能」预览或直接保存。只有平台保存成功且构建就绪的版本才能使用。脚本需要另外绑定 `run_skill` 并配置可用档位。普通文本技能不需要脚本权限。
 
 在「我的技能」选择目标智能体，切换「在此智能体启用」。同名技能或草稿会阻止启用。修改、回退与归档作用于来源版本，所有已启用的智能体共用这一版本。停用某个智能体不删除版本。向其他用户分发时仍需走空间库流程。

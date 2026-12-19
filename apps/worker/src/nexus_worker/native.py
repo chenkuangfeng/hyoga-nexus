@@ -270,7 +270,8 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
                 session_dir=dirs[3] if dirs else None)
             services = RunServices(store, context.progress.state, sandbox, skill_workspace=skill_workspace)
             tool_access = ToolAccess(store)
-            bound = {name: version for name, version, _ in context.bindings}
+            # 旧智能体仍可能保存工作笔记绑定，不再向执行网关提供该操作。
+            bound = {name: version for name, version, _ in context.bindings if name != 'save_checkpoint'}
             from nexus_platform.schedule.service import is_scheduled_session
             automation_meta = context.automation or None
             is_auto = automation_meta is not None or await run_db(is_scheduled_session, factory, context.session_id)

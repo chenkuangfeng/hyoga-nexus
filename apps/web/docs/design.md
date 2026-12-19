@@ -358,7 +358,7 @@ GraphRAG 实体页只加载实体、关系、分段和社区的列表与详情�
 
 ### 从当前会话整理私有技能
 
-工作台聊天页沿用 WeKnora `views/chat/index.vue` / `components/ChatHeader.vue` 的会话标题栏布局，增加“整理为技能”操作。仅当当前会话智能体版本的工具绑定包含 `search_skills`、`manage_skill`、`save_skill`，会话已有用户消息、Run 空闲且未阻塞并且不是嵌入模式时显示。点击后以本地化指令调用原有 `sendText` 提交普通用户消息；模型被要求只从已验证的对话内容生成新私有草稿、读取并展示完整 `SKILL.md`，并等待用户明确要求保存。保存仍经 `save_skill` 的工具审批、私有技能扫描和版本/构建流水线；本功能不自动修改已发布技能或启动后台复盘。
+工作台聊天页沿用 WeKnora `views/chat/index.vue` / `components/ChatHeader.vue` 的会话标题栏布局，增加“整理为技能”操作。仅当当前会话智能体版本的工具绑定包含 `search_skills`、`manage_skill`、`save_skill`，会话已有用户消息、Run 空闲且未阻塞并且不是嵌入模式时显示。点击后以本地化指令调用原有 `sendText` 提交普通用户消息；模型被要求只从已验证的对话内容生成新私有草稿，编写完成后直接保存。保存仍经写入策略、私有技能扫描和版本/构建流水线；本功能不自动修改已发布技能或启动后台复盘。
 
 ### Workspace 我的记忆分区
 
@@ -470,8 +470,8 @@ Native 运行中发送的文字通过既有 steer 接口进入当前 Run，原�
 
 ## 智能体能力与个人技能
 
-公开工具开关统一切换当前可绑定能力。技能绑定自动补齐读取依赖，脚本权限单独检查。Codex 通过服务端目录识别允许的平台回调。个人技能面板用目标智能体控制启用状态，用来源智能体定位草稿和历史版本。预览以纯文本展示，确认保存只提交当前预览的摘要。
+公开工具开关统一切换当前可绑定能力。技能绑定自动补齐读取依赖，脚本权限单独检查。Codex 通过服务端目录识别允许的平台回调。个人技能面板用目标智能体控制启用状态，用来源智能体定位草稿和历史版本。预览可选。保存使用已预览的摘要，未预览时自动取得摘要。显式启用或升级内置 skill-creator 时补齐可用的编辑与保存依赖。
 
 ### 智能体公开工具目录
 
-工作台个人智能体和企业编辑器共用 `NexusAgentEditorModal`。GET agent-tools 的 catalog_version 为 2 时，public_tools 提供公开名称、层级与动作，internal_operations 以可读名称归入扩展，不计入模型公开工具数，tools 保留原始授权项。公开入口开关只操作对应的可选子项，部分选择不自动补齐。新建时应用 default_tools，编辑时恢复实际绑定。Codex 展示平台接入入口 nexus.toolbox。企业工具目录按同一映射统一启停。智能体卡片 public_tool_count 表示配置入口数，运行时还受部署、场景和实时授权过滤。
+工作台个人智能体和企业编辑器共用 `NexusAgentEditorModal`。GET agent-tools 的 catalog_version 为 2 时，public_tools 提供公开名称、层级与动作，internal_operations 仅图片分析作为扩展卡片展示，不计入模型公开工具数，tools 保留原始授权项。公开入口开关只操作对应的可选子项，部分选择不自动补齐。新建时应用 default_tools，编辑时恢复实际绑定。Codex 展示平台接入入口 nexus.toolbox。企业工具目录按同一映射统一启停。智能体卡片 public_tool_count 表示配置入口数，运行时还受部署、场景和实时授权过滤。

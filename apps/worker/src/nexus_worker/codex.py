@@ -508,11 +508,11 @@ async def execute_codex_context(
                     and str(context.tenant_id) in settings.native_shell_tenants
                     and {"load_skill", "read_skill_file"}.issubset(platform_tools))
     if not legacy:
-        writable.intersection_update({"manage_skill"})
+        writable.intersection_update({"manage_skill", "save_skill"})
     handler = CodexSkillHandler(store, writable) if legacy and writable else None
     dynamic_tools = tuple(handler.definitions.values()) if handler else ()
     base_instructions = None if settings.instruction_mode == "default" else ""
-    if settings.instruction_mode == "minimal" and "save_skill" in writable:
+    if legacy and settings.instruction_mode == "minimal" and "save_skill" in writable:
         base_instructions = "Report a skill as saved only after save_skill confirms success."
     # 线程保留动态工具声明。权限或指令变化时，旧线程不再参与恢复。
     store.context = replace(store.context, codex_policy_digest=context_digest([
@@ -570,7 +570,7 @@ async def execute_codex_context(
                                    "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true"])
             if not legacy and (platform_tools or writable):
                 toolbox = Toolbox(store, token, approval, workspace_holder.workspace_dir,
-                                  platform_tools, "manage_skill" in writable, mount)
+                                  platform_tools, "manage_skill" in writable, mount, can_save="save_skill" in writable)
                 if await toolbox.catalog():
                     endpoint = await stack.enter_async_context(toolbox.serve())
                     codex_tools += (TOOLBOX,)

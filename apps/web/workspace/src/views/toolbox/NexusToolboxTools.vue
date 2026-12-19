@@ -126,7 +126,7 @@ async function load() {
   error.value = ''
   try {
     catalog.value = await getAgentToolCatalog(props.tenantId)
-    emit('count', catalog.value.public_tools?.length ?? catalog.value.tools.length)
+    emit('count', catalog.value.public_tools ? publicEntries.value.length : catalog.value.tools.length)
   } catch (cause) {
     const record = (cause && typeof cause === 'object' ? cause : {}) as Record<string, unknown>
     error.value = typeof record.message === 'string' && record.message ? record.message : t('nexusAgent.loadFailed')

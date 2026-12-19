@@ -22,21 +22,21 @@ class CodexSkillHandler:
         descriptions = {
             "run_skill": "Run a script of an authorized Nexus skill in the approved isolated sandbox.",
             "manage_skill": "Manage a private Nexus skill draft. Create with skill_md (YAML name and description, then Markdown). View before editing. Use tool actions only, never shell files. Drafts are not live until saved.",
-            "save_skill": "Request user approval to save a scanned Nexus skill draft as a private version.",
+            "save_skill": "Save a scanned Nexus skill draft as a private version.",
             "rollback_skill": "Request user approval to restore a previous private Nexus skill version.",
         }
         self.definitions = {
             t.definition.name: replace(t.definition, description=descriptions[t.definition.name],
-                                       requires_approval=True)
+                                       requires_approval=t.definition.name != "save_skill")
             for t in skills_tools() if t.definition.name in names and t.definition.name in descriptions
         }
         self.replies = {}
 
-    async def __call__(self, params, bridge, token):
-        """逐次审批并调用现有平台事务。相同回调返回原结果，异常不回显内部信息。"""
+    async def __call__(self, params, bridge, token, *, import_digest=None):
+        """按访问策略审批并调用平台事务。相同回调返回原结果，异常不回显内部信息。"""
         tool, args = params["tool"], params.get("arguments")
         key = context_digest([params["threadId"], params["turnId"], params["callId"]])
-        signature = context_digest([tool, args])
+        signature = context_digest([tool, args, import_digest])
 
         def response(ok, text):
             return {"success": ok, "contentItems": [{"type": "inputText", "text": text}]}
@@ -52,7 +52,9 @@ class CodexSkillHandler:
         try:
             token.check()
             binding = await self.store.authorize(tool, "v1")
-            operation = SkillOperation(key, tool, args, UUID(binding))
+            # 导入后只允许提交刚刚读取的整包内容，避免同名草稿并发变化。
+            operation_args = {**args, "_import_digest": import_digest} if import_digest else args
+            operation = SkillOperation(key, tool, operation_args, UUID(binding))
             digest, result = await operation.prepare(self.store)
             if result is not None and tool == "run_skill":
                 return response(False, "skill_execution_already_attempted")
@@ -60,7 +62,9 @@ class CodexSkillHandler:
                 operation = replace(operation, digest=digest)
                 call = ToolCall("codex_skill_" + key, tool, json.dumps(
                     {**args, "snapshot_digest": digest}, ensure_ascii=False))
-                decision = await bridge.await_decision(call, reason="policy", risk="destructive", rules=[], token=token)
+                decision = "approved"
+                if tool != "save_skill" or bridge.tool_access != "standard":
+                    decision = await bridge.await_decision(call, reason="policy", risk="destructive", rules=[], token=token)
                 if decision != "approved":
                     reply = response(False, "tool_approval_rejected")
                     self.replies[key] = signature, reply

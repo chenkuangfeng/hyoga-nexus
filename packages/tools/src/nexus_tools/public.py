@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from nexus_core.native import BUILTIN_TOOL_NAMES
 from nexus_core.native.public_tools import ACTIONS
-from nexus_core.runtime import RuntimeFault, ToolResult
+from nexus_core.runtime import ToolResult
 from .gateway import AuthorizedToolGateway
 
 SIGNALS = {
@@ -28,6 +28,9 @@ def project_public(originals):
         drafts = name in ("read", "write", "edit") and "manage_skill" in originals
         if drafts:
             allowed["draft"] = originals["manage_skill"]
+        # 完整技能可能包含多个附件。由创建器写完后显式提交一次，避免发布半成品。
+        if name == "skill" and "manage_skill" in originals and "save_skill" in originals:
+            allowed["save"] = originals["save_skill"]
         if not allowed:
             continue
         item = max(allowed.values(), key=lambda d: (d.side_effects, d.requires_approval))
@@ -92,6 +95,7 @@ class PublicGateway(AuthorizedToolGateway):
                 continue
             selected.append(d)
         self.visible = {d.name for d in selected}
+        self.can_save_draft = "manage_skill" in live and "save_skill" in live
         return tuple(selected)
 
     def target(self, call):
@@ -134,6 +138,11 @@ class PublicGateway(AuthorizedToolGateway):
                 else:
                     return None
                 return replace(call, name="manage_skill", arguments=json.dumps(args, ensure_ascii=False))
+            if call.name == "skill" and mode == "save":
+                if (not {"manage_skill", "save_skill"} <= self.originals.keys()
+                        or not getattr(self, "can_save_draft", True) or set(args) != {"name"}):
+                    return None
+                return replace(call, name="save_skill", arguments=json.dumps(args, ensure_ascii=False))
             name = actions[mode]
             if name in ("read_skill_file", "run_skill") and "root" in args:
                 if "name" in args:
@@ -169,13 +178,4 @@ class PublicGateway(AuthorizedToolGateway):
                 if tool and tool.definition.capability != "python_function":
                     return await super().execute(call, cancellation)
             return ToolResult("invalid_arguments", error_code="invalid_arguments")
-        result = await super().execute(target, cancellation)
-        if not result.error_code and target.name == "todo" and "save_checkpoint" in self.originals:
-            if json.loads(target.arguments).get("op") == "set":
-                try:
-                    await self.access.authorize("save_checkpoint", self.bindings["save_checkpoint"])
-                except RuntimeFault:
-                    pass
-                else:
-                    await self.services.checkpoint(result.data[:8000])
-        return result
+        return await super().execute(target, cancellation)

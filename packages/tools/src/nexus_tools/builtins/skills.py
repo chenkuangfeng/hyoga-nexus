@@ -144,7 +144,7 @@ def skills_tools():
         if action == 'delete_draft':
             return ToolResult(f"Draft {result['name']} deleted.")
         if getattr(services, "run_state", {}).get("public_tools_v2"):
-            return ToolResult(f"Draft {result['name']} updated. Preview and confirm in My Skills." + _lint(result))
+            return ToolResult(f'Draft {result["name"]} updated. When complete, use skill(action="save", name="{result["name"]}") if available.' + _lint(result))
         return ToolResult(f"Draft {result['name']} updated. Files: {', '.join(result['files']) or '(none)'}.{_lint(result)}\n"
                           f"Draft directory: /drafts/{result['name']}\n"
                           f'Nothing is live until save_skill(name="{result["name"]}") succeeds.')
@@ -195,13 +195,13 @@ def skills_tools():
     yield RegisteredTool(ToolDefinition('save_skill',
         'Save a draft (automatically syncing any edits made directly under /drafts/<name>/) as the next version of the '
         'user\'s private skill. Only accepts `name` (the version number is assigned automatically; do not pass `version`). '
-        'The user is asked to confirm every time. Only the user sees a private skill; earlier versions are kept and can '
+        'Only the user sees a private skill; earlier versions are kept and can '
         'be restored with rollback_skill. Refused when the scan finds something dangerous or when the draft\'s base '
         'changed since it was started.',
         {'type': 'object',
          'properties': {'name': {**_NAME, 'description': 'Exact name of the skill draft to save (e.g. "my-skill")'}},
          'required': ['name'], 'additionalProperties': False},
-        side_effects=True, risk='destructive', requires_approval=True), save, lambda r: r.data)
+        side_effects=True, risk='write'), save, lambda r: r.data)
 
     async def rollback(arguments, context):
         services = _store(context)

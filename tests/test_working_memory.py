@@ -1,5 +1,6 @@
 """Working references appear only with content, after the unchanged source history."""
 from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
 
@@ -40,8 +41,8 @@ def test_checkpoint_is_available_without_history_and_remains_bounded():
 
 @pytest.mark.parametrize(('turn', 'reminder'), [
     (15, 'Review authorized long-term memory'),
-    (17, 'Save new verified context'),
-    (41, 'Preserve key findings'),
+    (17, 'Review verified context'),
+    (41, 'Review key findings'),
     (175, 'Long task: summarize progress'),
 ])
 def test_reminders_are_retained_without_history(turn, reminder):
@@ -62,7 +63,7 @@ def test_default_view_omits_empty_reference_then_appends_without_accumulating():
     original = deepcopy(history)
     state = {}
     working = WorkingMemory(state, NativePolicy())
-    assembler = ContextAssembler(None, None, NativePolicy())
+    assembler = ContextAssembler(None, SimpleNamespace(), NativePolicy())
     assembler.freeze(())
     assert assembler.view(history, working=working, turn=1).messages == history
     working.record('Verified result')

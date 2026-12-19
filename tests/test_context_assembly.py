@@ -594,7 +594,7 @@ def test_new_run_recovers_session_with_interrupted_tool_call_and_checkpoint(data
     assert run_row(database, next_run.id).status == 'completed'
     sent = model.requests[0].messages
     assert any(m.role == 'tool' and m.tool_call_id == 'orphan-call' and 'interrupted' in m.content for m in sent)
-    assert any('Saved progress note.' in m.content for m in sent)
+    assert not any('Saved progress note.' in m.content for m in sent)
 
 
 def test_approval_resume_with_checkpoint_does_not_fail_with_context_exchange_incomplete(database):

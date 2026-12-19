@@ -3,8 +3,9 @@ import test from 'node:test'
 import { fixture, flush } from '../../test-utils/vueFixture'
 import * as mySkills from './mySkills'
 
-test('个人技能按所选智能体启用，确认保存始终指向已预览的来源草稿', async t => {
+test('个人技能按所选智能体启用，可直接保存或保存已预览的来源草稿', async t => {
   const calls: unknown[][] = []
+  let digest = 'direct'
   const draft = { agent_id: 'source', name: 'summary', files: [] }
   const skill = { ...draft, id: 'id', enabled_agent_ids: ['source'] }
   const { vm } = fixture(t).component(new URL('./NexusMySkillsPanel.vue', import.meta.url), {
@@ -18,7 +19,7 @@ test('个人技能按所选智能体启用，确认保存始终指向已预览�
       listMySubmissions: async () => [],
       getMyApiPermissions: async () => [],
       activateMySkill: async (...args: unknown[]) => calls.push(args),
-      previewMyDraft: async () => ({ digest: 'hash', skill_md: 'draft', files: {} }),
+      previewMyDraft: async () => ({ digest, skill_md: 'draft', files: {} }),
       confirmMyDraft: async (...args: unknown[]) => calls.push(args),
     },
   }, { tenantId: 'tenant' })
@@ -26,10 +27,12 @@ test('个人技能按所选智能体启用，确认保存始终指向已预览�
   vm.target = vm.targets[0].value
   vm.toggleActivation(skill, true)
   await flush()
-  vm.saveDraft(draft)
-  assert.equal(calls.length, 1)
+  await vm.saveDraft(draft)
+  assert.equal(calls.length, 2)
+  digest = 'preview'
   await vm.showDraft(draft)
-  vm.saveDraft(draft)
-  await flush()
-  assert.deepEqual(calls, [['tenant', 'id', 'target', true], ['tenant', 'summary', 'source', 'hash']])
+  digest = 'newer'
+  await vm.saveDraft(draft)
+  assert.deepEqual(calls, [['tenant', 'id', 'target', true], ['tenant', 'summary', 'source', 'direct'],
+    ['tenant', 'summary', 'source', 'preview']])
 })
