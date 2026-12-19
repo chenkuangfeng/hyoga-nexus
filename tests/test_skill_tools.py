@@ -4,6 +4,7 @@ import asyncio
 import pytest
 from sqlalchemy import select
 
+from nexus_platform.errors import NotFound
 from nexus_platform.persistence.models import AuditRecord, SkillRecord
 from nexus_platform.runs.preparation import prepare_execution
 from nexus_platform.runs.service import claim_next, create_run
@@ -97,6 +98,11 @@ def test_rollback_and_a_second_version(database, run):
     assert 'version 2' in _call(run, 'save_skill', name='my-notes').data
     assert 'brief notes' in asyncio.run(run.store.load_skill('my-notes'))
     assert 'now uses version 1' in _call(run, 'rollback_skill', name='my-notes', version=1).data
+    # The Run pinned version 2 when it loaded it; a rollback applies to the next Run, not mid-Run.
+    with pytest.raises(NotFound) as pinned:
+        asyncio.run(run.store.load_skill('my-notes'))
+    assert 'skill_version_changed' in str(pinned.value)
+    run.context.progress.state.pop('skill_roots', None)  # what a new Run's fresh progress state does
     assert 'short notes' in asyncio.run(run.store.load_skill('my-notes'))
     assert _call(run, 'rollback_skill', name='my-notes', version=9).error_code == 'skill_version_not_found'
 
@@ -164,7 +170,7 @@ def test_save_skill_rejects_extra_version_field_with_allowed_fields_hint():
     assert '缺少必填字段 name（Exact name of the skill draft to save' in invalid.data
 
 
-def test_save_skill_projects_ready_version_clears_draft_invalidates_snapshot_and_load_skill_projects(
+def test_save_skill_projects_ready_version_clears_draft_and_load_skill_lists_files_without_projecting(
     database, run, tmp_path, monkeypatch
 ):
     import shutil
@@ -211,16 +217,17 @@ def test_save_skill_projects_ready_version_clears_draft_invalidates_snapshot_and
                                    sess.agent_id, run.context.principal_id)
         assert 'ak-helper | Run akshare analysis script' in index_text
 
-    # Remove the projected directory to simulate a cold worker, then load_skill (without ${NEXUS_SKILL_DIR})
-    # must re-project the files and report the file list + read-only directory path.
+    # Load lists the readable resources and the version root. It neither re-projects a cold cache
+    # nor exposes a command-visible directory: Native reads by root through the restricted operation.
     shutil.rmtree(projected_dirs[0])
     assert not projected_dirs[0].exists()
     loaded = call('load_skill', name='ak-helper')
     assert loaded.error_code is None
     assert 'Skill files: requirements.txt, scripts/analyze.py' in loaded.data
-    assert f'Skill directory (read-only): {projected_dirs[0]}' in loaded.data
-    assert 'run_skill(name="ak-helper"' in loaded.data
-    assert (projected_dirs[0] / 'scripts' / 'analyze.py').is_file()
+    assert 'Skill root: ' in loaded.data and 'Skill directory (read-only)' not in loaded.data
+    assert not projected_dirs[0].exists()
+    fetched = call('read_skill_file', name='ak-helper', path='scripts/analyze.py')
+    assert fetched.error_code is None and 'print("ok")' in fetched.data
 
 
 def test_load_skill_surfaces_installing_and_unavailable_error_codes(database, run, monkeypatch):

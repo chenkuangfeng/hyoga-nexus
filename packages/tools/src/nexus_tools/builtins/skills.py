@@ -59,18 +59,13 @@ def skills_tools():
     async def load(arguments, context):
         services = _store(context)
         try:
-            workspace = getattr(services, 'skill_workspace', None)
-            kwargs = {'skill_workspace': workspace} if workspace is not None else {}
-            return ToolResult(await services.load_skill(arguments['name'], getattr(services, 'sandbox', None), **kwargs))
+            return ToolResult(await services.load_skill(arguments['name']))
         except Exception as error:
             return _failure(error, tool='load_skill')
     async def read_file(arguments, context):
         services = _store(context)
         try:
-            workspace = getattr(services, 'skill_workspace', None)
-            kwargs = {'skill_workspace': workspace} if workspace is not None else {}
-            return ToolResult(await services.read_skill_file(arguments['name'], arguments['path'],
-                                                              getattr(services, 'sandbox', None), **kwargs))
+            return ToolResult(await services.read_skill_file(arguments['name'], arguments['path']))
         except Exception as error:
             return _failure(error, tool='read_skill_file')
     yield RegisteredTool(ToolDefinition('load_skill',

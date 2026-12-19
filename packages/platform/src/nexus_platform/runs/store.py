@@ -32,6 +32,7 @@ from nexus_platform.persistence.models import (
     ContextSummaryRecord,
     ToolOutputRecord,
     RunTrajectoryRecord,
+    SkillVersionFileRecord,
 )
 from nexus_platform.persistence.models.event import RunEventRecord
 from nexus_platform.runs.service import append_event, authorize_run_resource
@@ -63,6 +64,11 @@ def _recovery_hint(stderr: str, interpreter: str) -> str:
         return (f'The sandbox image has no {interpreter}. This skill does not fit the agent\'s sandbox profile; '
                 'ask an administrator to use an image that provides it.')
     return ''
+
+
+def _display_path(path: str) -> str:
+    """A resource path as one printable line: a crafted file name must not add model-facing lines."""
+    return ''.join('?' if ord(ch) < 32 or ord(ch) == 127 else ch for ch in path)
 
 
 def _behavior(context: ExecutionContext) -> NativePolicy:
@@ -990,11 +996,16 @@ class DurableRuntimeStore:
             return {**extra, "name": name, "version": str(version.id), "source": "private" if private else "bound",
                     "instructions": body, "executable": False, "reason": "isolated_mount_unavailable"}
 
-    async def load_skill(self, name: str, sandbox=None, skill_workspace=None) -> str:
-        """Return the body of a skill this Run's agent version binds (Level 2, inline mode)."""
+    async def load_skill(self, name: str) -> str:
+        """Return the body and readable resource paths of a skill this Run's agent version binds.
+
+        Native never projects the skill into the terminal: the body is guidance, ``read`` serves one
+        resource file by its version root, and ``shell`` runs a script through its restricted operation.
+        The file list is what lets the model discover attachments the body does not mention.
+        """
         from nexus_platform.skills.service import read_for_run as read_skill, record_use, usable_version
 
-        def read() -> tuple[str, list[str], str]:
+        def read() -> tuple[str, list[str], str, list[str]]:
             with SqlAlchemyUnitOfWork(self.factory) as work:
                 db = work.session
                 run = self._run(db)
@@ -1010,81 +1021,31 @@ class DurableRuntimeStore:
                     record_use(db, used, run.principal_id)
                 if used is None:
                     raise NotFound("skill_unavailable")
-                return text, list(used.tools or []), str(used.id)
-        result, dependencies, version = await run_db(read)
-        if self.context.progress.state.get("public_tools_v2"):
-            state = self.context.progress.state
-            state["skill_operations"] = sorted(set(state.get("skill_operations", ())) | set(dependencies))
-            roots = state.setdefault("skill_roots", {})
-            if name in roots and roots[name] != version:
-                raise NotFound("skill_version_changed")
-            roots[name] = version
-            await self.emit('skill.loaded', {'skill': name[:64], 'version': version})
-            allowed = await self.authorize_many(tuple((n, v) for n, v, _ in self.context.bindings if n in dependencies))
-            missing = set(dependencies) - {n for n, _ in allowed}
-            hint = "Missing permissions: " + ", ".join(sorted(missing)) if missing else ""
-            # Native 不把整份技能挂入通用终端，附件和脚本各走自己的受限操作。
-            return result + f"\nSkill root: {version}. " + hint
-        await self.emit('skill.loaded', {'skill': name[:64]})
-        return await self._with_skill_dir(name, result, sandbox, skill_workspace=skill_workspace, include_manifest=True)
+                files = db.scalars(select(SkillVersionFileRecord.path).where(
+                    SkillVersionFileRecord.version_id == used.id)).all()
+                return text, list(used.tools or []), str(used.id), sorted(files)
 
-    @offloaded
-    def _with_skill_dir(self, name: str, text: str, sandbox, *, skill_workspace=None, include_manifest: bool = False) -> str:
-        """Project skill files into the workspace/execution environment, replace ``${NEXUS_SKILL_DIR}``, and expose metadata.
-
-        Skills that ship attachments (such as ``scripts/``) or reference ``${NEXUS_SKILL_DIR}`` are projected
-        read-only on ``load_skill``: through ``sandbox`` when an execution environment is active (yielding the
-        command-visible path), or through ``skill_workspace`` alone (materializing the host cache without leaking
-        host paths to the model). Reading a skill never fails because of projection errors.
-        """
-        placeholder = '${NEXUS_SKILL_DIR}'
-        need_lookup = include_manifest or (sandbox is not None and placeholder in text)
-        if not need_lookup:
-            return text
-        from nexus_core.sandbox import SandboxError
-        from nexus_platform.skills.service import skill_files
-        with SqlAlchemyUnitOfWork(self.factory) as work:
-            run = self._run(work.session)
-            found = skill_files(work.session, run.tenant_id, UUID(run.config_snapshot['agent_id']), name,
-                                user_id=run.principal_id)
-        if found is None:
-            return text
-        content_hash, files = found
-        attachments = sorted(path for path in files if path != 'SKILL.md')
-        skill_dir: str | None = None
-        if sandbox is not None and (placeholder in text or attachments):
-            try:
-                skill_dir = sandbox.project_skill(name, content_hash, files)
-            except SandboxError:
-                skill_dir = None
-        elif skill_workspace is not None and attachments:
-            try:
-                skill_workspace.project(name, content_hash, files)
-            except SandboxError:
-                pass
-        if skill_dir is not None and placeholder in text:
-            text = text.replace(placeholder, skill_dir)
-        if include_manifest and (attachments or skill_dir is not None):
-            lines: list[str] = []
-            if attachments:
-                shown = ', '.join(attachments[:30])
-                if len(attachments) > 30:
-                    shown += f' (+{len(attachments) - 30} more)'
-                lines.append(f'Skill files: {shown}')
-            if skill_dir is not None:
-                lines.append(f'Skill directory (read-only): {skill_dir}')
-            if any(path.startswith('scripts/') for path in attachments):
-                lines.append(
-                    f'Run skill scripts via run_skill(name="{name}", script="<path>") '
-                    'or inspect files with read_skill_file.'
-                )
-            lines.append(
-                f'To edit a private skill, copy it into /drafts/{name} via '
-                f'manage_skill(action="view", name="{name}") instead of editing under /workspace.'
-            )
-            if lines:
-                text = text + '\n' + '\n'.join(lines)
-        return text
+        result, dependencies, version, attachments = await run_db(read)
+        state = self.context.progress.state
+        state["skill_operations"] = sorted(set(state.get("skill_operations", ())) | set(dependencies))
+        roots = state.setdefault("skill_roots", {})
+        if name in roots and roots[name] != version:
+            raise NotFound("skill_version_changed")
+        roots[name] = version
+        await self.emit('skill.loaded', {'skill': name[:64], 'version': version})
+        allowed = await self.authorize_many(tuple((n, v) for n, v, _ in self.context.bindings if n in dependencies))
+        missing = set(dependencies) - {n for n, _ in allowed}
+        lines: list[str] = []
+        if attachments:
+            shown = ', '.join(_display_path(path) for path in attachments[:30])
+            if len(attachments) > 30:
+                shown += f' (+{len(attachments) - 30} more)'
+            lines.append(f'Skill files: {shown}')
+        lines.append(f'Skill root: {version}.')
+        if missing:
+            lines.append('Missing permissions: ' + ', '.join(sorted(missing)))
+        # Native 不把整份技能挂入通用终端，附件和脚本各走自己的受限操作。
+        return '\n'.join((result, *lines))
 
     async def exec_skill(self, name: str, script: str, args: object, stdin: str | None, timeout_seconds: float,
                          sandbox, *, operation=None) -> SkillRun:
@@ -1185,7 +1146,7 @@ class DurableRuntimeStore:
         with SqlAlchemyUnitOfWork(self.factory) as work:
             audit(work.session, tenant_id, principal_id, 'skill.script', 'run', str(run_id), detail)
 
-    async def read_skill_file(self, name: str, path: str, sandbox=None, skill_workspace=None) -> str:
+    async def read_skill_file(self, name: str, path: str) -> str:
         """Return one resource file of a bound skill version (Level 3); the path is checked inside the version."""
         from nexus_platform.skills.service import read_for_run as read_skill
 
@@ -1208,10 +1169,7 @@ class DurableRuntimeStore:
                 audit(db, run.tenant_id, run.principal_id, 'skill.file_read', 'run', str(run.id),
                       {'skill': name[:64], 'path': path[:200]})
                 return text
-        result = await run_db(read)
-        if self.context.progress.state.get("public_tools_v2"):
-            return result
-        return await self._with_skill_dir(name, result, sandbox, skill_workspace=skill_workspace)
+        return await run_db(read)
 
     async def skill_search(self, query: str, limit: int = 10, *, catalog=None) -> list[tuple[str, str]]:
         """Skills this Run could load whose name, description or body match `query` (openspec skill-evolution 6.4)."""

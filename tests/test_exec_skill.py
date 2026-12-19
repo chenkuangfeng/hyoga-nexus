@@ -176,38 +176,30 @@ def test_the_requested_timeout_is_capped_by_the_profiles_skill_ceiling(database,
     assert run.result.timed_out is True and run.result.duration_ms < 8000  # the profile allows at most 6 seconds
 
 
-# ------------------------------------------------------------------ the skill text names its directory
+# ------------------------------------------------------------------ the skill text and its resources
 
 PLACEHOLDER_SKILL = ('---\nname: greeter\ndescription: Greets\ntools: []\n---\n'
                      'Run python3 ${NEXUS_SKILL_DIR}/scripts/go.py and keep $NEXUS_SKILL_DIR as it is.\n')
 
 
-def test_load_skill_names_the_real_directory_and_the_script_is_there(database, gate):
+def test_load_skill_lists_resources_and_leaves_the_body_unchanged(database, gate):
     tenant_id, run_id, context, task = _run_context(database, skill=PLACEHOLDER_SKILL)
     store = DurableRuntimeStore(database, context, 'script-worker', task)
     session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id))
-    text = asyncio.run(store.load_skill('greeter', session))
-    assert '${NEXUS_SKILL_DIR}' not in text and '$NEXUS_SKILL_DIR as it is' in text  # only the braced form is replaced
-    path = text.split('python3 ', 1)[1].split(' ', 1)[0]
-    assert path.endswith('/scripts/go.py') and '/skills/greeter@' in path
-    projected = session.skills_dir / path.removeprefix('/skills/')
-    assert projected.read_text(encoding='utf-8').startswith('import json')  # the jailed /skills view maps to the read-only host cache
+    text = asyncio.run(store.load_skill('greeter'))
+    # Native no longer rewrites the text or projects the skill into the terminal.
+    assert '${NEXUS_SKILL_DIR}/scripts/go.py' in text and '$NEXUS_SKILL_DIR as it is' in text
+    assert 'Skill files: refs/notes.md, scripts/argv.py' in text and 'scripts/where.sh' in text
+    assert 'Skill root: ' in text and 'Skill directory (read-only)' not in text
+    assert not list(session.skills_dir.glob('greeter@*')) if session.skills_dir.exists() else True
 
 
-def test_without_a_sandbox_the_placeholder_is_left_alone_and_loading_still_works(database, gate):
-    tenant_id, run_id, context, task = _run_context(database, skill=PLACEHOLDER_SKILL)
-    store = DurableRuntimeStore(database, context, 'script-worker', task)
-    text = asyncio.run(store.load_skill('greeter', None))
-    assert '${NEXUS_SKILL_DIR}/scripts/go.py' in text
-
-
-def test_a_resource_file_gets_the_same_treatment(database, gate):
+def test_read_skill_file_returns_the_text_without_projection(database, gate):
     files = {**FILES, 'refs/howto.md': 'Use ${NEXUS_SKILL_DIR}/scripts/argv.py'}
     tenant_id, run_id, context, task = _run_context(database, files=files)
     store = DurableRuntimeStore(database, context, 'script-worker', task)
-    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id))
-    text = asyncio.run(store.read_skill_file('greeter', 'refs/howto.md', session))
-    assert '${NEXUS_SKILL_DIR}' not in text and '/skills/greeter@' in text
+    text = asyncio.run(store.read_skill_file('greeter', 'refs/howto.md'))
+    assert 'Use ${NEXUS_SKILL_DIR}/scripts/argv.py' in text
 
 
 # ------------------------------------------------------------------ where a skill may run
