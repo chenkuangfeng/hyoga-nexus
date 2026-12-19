@@ -1,0 +1,46 @@
+name: nexus-local
+
+# 本地开发用的 PostgreSQL 与 Redis。只监听回环地址，不是生产部署配置。
+# 用法与说明见同目录 README.md；连接参数需与 configs/nexus.toml 保持一致。
+#
+# 默认通过 DaoCloud 的 Docker Hub 镜像代理拉取官方镜像（国内直连 Docker Hub 通常不可用）。
+# 能直连 Docker Hub 时用空值覆盖：NEXUS_IMAGE_MIRROR= docker compose -f infra/docker/compose.local.yml up -d
+
+services:
+  postgres:
+    image: ${NEXUS_IMAGE_MIRROR:-docker.m.daocloud.io/}library/postgres:17-alpine
+    container_name: nexus-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-nexus}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nexus}
+      POSTGRES_DB: ${POSTGRES_DB:-nexus}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: ${NEXUS_IMAGE_MIRROR:-docker.m.daocloud.io/}library/redis:7-alpine
+    container_name: nexus-redis
+    restart: unless-stopped
+    # Run 事件流依赖 Redis Streams；关闭淘汰策略，避免未消费的事件被驱逐。
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  postgres-data:
+  redis-data:
