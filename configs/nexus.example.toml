@@ -116,7 +116,7 @@ keepalive_expiry_seconds = 5.0
 # Run 空闲达到该秒数（没有新事件）时报告。最小 30。
 idle_seconds = 300
 # Run 最新的工具调用以相同名称和参数重复达到该次数时报告。最小 2。
-repeat_threshold = 3
+repeat_threshold = 3r
 # worker 检查每个运行中 Run 的间隔秒数。最小 5。worker 启动时读取。
 interval_seconds = 30
 
