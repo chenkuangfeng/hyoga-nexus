@@ -61,3 +61,7 @@ Worker 为每个 Run 启动带短期随机凭据的回环 HTTP 服务。CLI 的 
 `skill.import` 只读指定工作区相对目录。通过目录描述符、nofollow 和文件数量、大小限制拒绝链接与越界，扫描后提交独立的个人草稿审批。导入获准且有保存权限时自动提交同一份个人技能，复核导入文件摘要、授权和基线。标准模式不再追加保存审批。未授权保存时保留草稿。配置见[部署说明](../../../configs/README.md)。
 
 非默认指令模式使用 CLI 的 `include_permissions_instructions=false`、`include_environment_context=false`、`include_collaboration_mode_instructions=false`，不改动沙箱或审批策略。仅在旧协议精简模式下提示以保存回执判断成功。覆盖项计入线程策略摘要，变更后从平台授权历史重建。
+
+### Codex 智能体覆盖
+
+启动前调用 `effective_codex` 对运行快照再次校验并合并部署默认值。技能写授权使用原始部署策略，命令联网状态参与线程复用校验。启用开关、认证、CLI 路径和租户授权仅由部署配置控制。

@@ -58,7 +58,7 @@ def resolve(agent_budgets: dict, policy: dict) -> dict:
     if not isinstance(agent_budgets, dict) or not isinstance(agent_budgets.get('behavior', {}), dict):
         raise InvalidConfiguration('Agent runtime configuration must contain valid objects')
     supported = {field.name for field in fields(NativePolicy)} - {'model_retries'}
-    merged = deepcopy({k: v for k, v in agent_budgets.items() if k in AGENT_FIELDS | {'memory', 'generation'}})
+    merged = deepcopy({k: v for k, v in agent_budgets.items() if k in AGENT_FIELDS | {'memory', 'generation', 'codex'}})
     merged['behavior'] = deepcopy({k: v for k, v in agent_budgets.get('behavior', {}).items() if k in supported})
     try:
         from nexus_platform.agents.generation import validate_runtime_overrides

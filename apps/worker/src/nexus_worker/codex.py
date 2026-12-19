@@ -27,6 +27,7 @@ from nexus_core.runtime import (
     ToolCall,
     ToolDefinition,
 )
+from nexus_platform.agents.codex import effective_codex
 from nexus_platform.configuration import CodexSettings, DatabaseConfigurationError, codex_settings
 from nexus_platform.errors import PlatformError
 from nexus_platform.mcp.common import READ_ONLY_TOOL_NAMES, RUN_OPERATIONS, RUN_WRITES
@@ -386,6 +387,12 @@ async def execute_codex_context(
     if not settings.enabled:
         raise RuntimeFault("runtime_unavailable")
 
+    deployment = settings
+    try:
+        settings = effective_codex(deployment, context.budgets.get("codex", {}))
+    except ValueError:
+        raise RuntimeFault("runtime_not_configured") from None
+
     cli_version = None
     steer_enabled = False
     if codex_client_factory is None:
@@ -497,7 +504,7 @@ async def execute_codex_context(
     writable = set()
     if (effective_tool_access != "read_only" and context.automation is None
             and policy.tool_groups_enabled.get("skills", True)):
-        writable = {name for name, _, _ in context.bindings} & authoring_tools(context.tenant_id, settings)
+        writable = {name for name, _, _ in context.bindings} & authoring_tools(context.tenant_id, deployment)
     if "run_skill" in writable:
         from nexus_sandbox.settings import load_config
         profile = load_config().get(policy.sandbox_profile)
@@ -516,7 +523,7 @@ async def execute_codex_context(
         base_instructions = "Report a skill as saved only after save_skill confirms success."
     # 线程保留动态工具声明。权限或指令变化时，旧线程不再参与恢复。
     store.context = replace(store.context, codex_policy_digest=context_digest([
-        cli_version, native_shell, "legacy" if legacy else "nexus.toolbox.v2", overrides, base_instructions, sorted(writable), platform_tools, effective_tool_access,
+        cli_version, settings.network_access, native_shell, "legacy" if legacy else "nexus.toolbox.v2", overrides, base_instructions, sorted(writable), platform_tools, effective_tool_access,
     ]))
     mcp_token_issued = False
     try:

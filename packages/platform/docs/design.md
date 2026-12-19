@@ -281,3 +281,7 @@ IM ask_user 由 channels/questions.py 在所有文字适配器共用的收发链
 | `POST /my-skill-drafts/{name}/save?agent_id=...` | 提交草稿内容摘要 digest，预览可选。锁定草稿，检查来源智能体、保存权限、内容和版本基线，复用发布扫描与构建 |
 
 Native 的 `/技能名` 只解析用户最新输入的首个词，要求技能组、加载权限及用户和模型调用标志均允许。正文以参考资料参与上下文，并记录版本依赖。启用搜索时精简目录最多展示五项。升级先执行数据库迁移再部署应用。回退先停止新写入并回退应用，删除启用表会丢失跨智能体启用和来源停用记录，保留技能和版本。
+
+### 智能体 Codex 配置
+
+`agents.codex` 校验 `budgets.codex`，`runs.runtime_policy.resolve` 将显式覆盖复制进运行快照。允许 instruction_mode（default、minimal、empty）、startup_timeout_seconds（1–120 秒）、strict_isolation（仅 true）、network_access（仅 false）。未提供的键由 Worker 继承部署配置。

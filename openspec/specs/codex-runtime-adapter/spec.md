@@ -63,3 +63,10 @@ Codex 子进程 MUST 使用白名单净化环境变量启动，并通过 `worksp
 #### Scenario: 跨进程 MCP 临时令牌鉴权与终态失效
 - **WHEN** 运行中的 Codex Run 持临时 `nxr_` Bearer 令牌访问 `/mcp/{run_id}` 调用已绑定的 `search_knowledge`，以及在该 Run 结束后再次持同一令牌访问
 - **THEN** 运行期间仅能检索当前 Run 用户有权访问且绑定在智能体范围内的知识库；Run 结束后的访问立即返回 `401 unauthorized`
+
+### Requirement: 智能体级 Codex 配置
+编辑器 SHALL 区分 Native 和 Codex，只有 Codex 展示基础指令、启动超时、强制严格隔离和禁止命令联网。
+
+#### Scenario: 发布和执行
+- **WHEN** 智能体发布后由 Codex 执行
+- **THEN** 使用版本中显式配置的指令和 1–120 秒启动超时，未设置的参数继承部署配置，不能放宽部署隔离或网络限制。
