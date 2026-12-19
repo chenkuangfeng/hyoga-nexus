@@ -143,6 +143,8 @@ def skills_tools():
                               f"Draft directory: /drafts/{result['name']}{copied}{pending_note}")
         if action == 'delete_draft':
             return ToolResult(f"Draft {result['name']} deleted.")
+        if getattr(services, "run_state", {}).get("public_tools_v2"):
+            return ToolResult(f"Draft {result['name']} updated. Preview and confirm in My Skills." + _lint(result))
         return ToolResult(f"Draft {result['name']} updated. Files: {', '.join(result['files']) or '(none)'}.{_lint(result)}\n"
                           f"Draft directory: /drafts/{result['name']}\n"
                           f'Nothing is live until save_skill(name="{result["name"]}") succeeds.')
@@ -220,7 +222,8 @@ def skills_tools():
         if not found:
             return ToolResult('No skill you can use matches that. Try other words, or work without a skill.')
         return ToolResult('\n'.join(f'{name} | {description}' for name, description in found)
-                          + '\nLoad one with load_skill.')
+                          + ('\nUse skill action=load.' if getattr(services, 'run_state', {}).get('public_tools_v2')
+                             else '\nLoad one with load_skill.'))
     yield RegisteredTool(ToolDefinition('search_skills',
         'Search the skills you can use (bound to this agent, or the user\'s own private skills) by what they do. Use it '
         'when the skills list does not show one that fits, or says more exist. Returns names and descriptions; it does not '

@@ -176,11 +176,11 @@ def test_owner_isolation_holds_in_the_sql_filter(database):
 
 
 def test_model_can_search_memory_and_receives_pointers_not_bodies(database):
-    principal, tenant, _, run, _ = stack(database, ['search_memory'])
+    principal, tenant, _, run, _ = stack(database, ['search_memory'], message='查记忆偏好')
     with database() as db:
         with db.begin():
             entry = publish(db, run, run.principal_id, tenant.id, '偏好简洁的代码风格', 'Style')
-    model = FakeModel([[call('search_memory', '{"query":"偏好"}')], [ModelChunk('text', text='done')]])
+    model = FakeModel([[call('memory', '{"action":"search","query":"偏好"}')], [ModelChunk('text', text='done')]])
     run_once(database, 'worker', model_factory=lambda _: model)
     tool_messages = [m.content for m in model.requests[1].messages if m.role == 'tool']
     assert tool_messages and str(entry) in tool_messages[0] and 'Style' in tool_messages[0]

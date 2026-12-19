@@ -272,7 +272,7 @@ def test_provider_run_snapshot_survives_wait_resume(database):
             count[0] += 1
             return (block('durable:note', 'frozen run material'),)
     registration = ProviderRegistration('durable', Plugin(), 'test-v1')
-    principal, tenant, session, run, _ = stack(database, ['ask_user'])
+    principal, tenant, session, run, _ = stack(database, ['ask_user'], message='请询问我')
     try:
         first = FakeModel([[call('ask_user', '{"question":"Choose"}')]])
         run_once(database, 'w', model_factory=lambda _: first, context_providers=(registration,))
@@ -409,7 +409,7 @@ def test_wait_resume_rejects_a_changed_tool_schema_before_sending_model(database
     from nexus_platform.runs.execution import respond_input
     from nexus_tools.builtins import builtins
     from test_native_runtime import call
-    principal, tenant, session, run, _ = stack(database, ['ask_user'])
+    principal, tenant, session, run, _ = stack(database, ['ask_user'], message='请询问我')
     first = FakeModel([[call('ask_user', '{"question":"Choose"}')]])
     run_once(database, 'w', model_factory=lambda _: first)
     with database() as db:
@@ -482,13 +482,13 @@ def test_model_branch_keeps_source_messages_and_inherits_tool_read_dependencies(
     from nexus_platform.persistence.models import AgentRecord, SessionRecord
     from nexus_platform.sessions.fork import fork
     from test_native_runtime import call
-    principal, tenant, session, run, _ = stack(database, ['read_memory'])
+    principal, tenant, session, run, _ = stack(database, ['read_memory'], message='查记忆')
     _publish(database, run, 'sensitive item', 'sensitive body')
     with database() as db, db.begin():
         entry = db.scalar(select(MemoryEntryRecord))
         entry.project = 'source-only'  # excluded from the default project's index; explicitly read by id
         entry_id = entry.id
-    first = FakeModel([[call('read_memory', '{"entry_id":"' + str(entry_id) + '"}')],
+    first = FakeModel([[call('memory', '{"action":"read","entry_id":"' + str(entry_id) + '"}')],
                        [ModelChunk('text', text='ORIGINAL-SENSITIVE ANSWER')]])
     run_once(database, 'w', model_factory=lambda _: first)
     assert run_row(database, run.id).status == 'completed'
@@ -536,9 +536,9 @@ def test_history_tool_result_retains_the_original_runs_resource_permissions(data
             bindings=[{'kind': 'tool', 'resource_id': 'read_conversation', 'resource_version_id': 'v1',
                        'source_tenant_id': str(tenant.id), 'config': {}}])
         session = create_session(db, principal, tenant.id, agent_id=agent.id)
-        reader, _ = create_run(db, principal, tenant.id, session.id, message='read earlier', idempotency_key='reader')
-    arguments = '{"session_id":"' + str(source_session.id) + '","sequence":2,"before":0,"after":0}'
-    model = FakeModel([[call('read_conversation', arguments)], [ModelChunk('text', text='DERIVED ANSWER')]])
+        reader, _ = create_run(db, principal, tenant.id, session.id, message='read history earlier', idempotency_key='reader')
+    arguments = '{"action":"read","session_id":"' + str(source_session.id) + '","sequence":2,"before":0,"after":0}'
+    model = FakeModel([[call('history', arguments)], [ModelChunk('text', text='DERIVED ANSWER')]])
     run_once(database, 'w', model_factory=lambda _: model)
     assert run_row(database, reader.id).status == 'completed'
     assert 'ORIGINAL SHARED ANSWER' in str(model.requests[-1].messages)

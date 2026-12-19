@@ -393,7 +393,8 @@ def _terms(text: str) -> set[str]:
 
 def search_usable(db: Session, tenant_id: UUID, agent_id: UUID, user_id: UUID | None, query: str,
                   limit: int = SEARCH_LIMIT, *,
-                  dependencies: list[ContextDependency] | None = None) -> list[tuple[str, str]]:
+                  dependencies: list[ContextDependency] | None = None,
+                  catalog: list[dict] | None = None) -> list[tuple[str, str]]:
     """(name, description) of the skills this Run may use that match `query`, best first.
 
     Searches only skills the Run could load: the agent's bound skills and the user's own private skills that are
@@ -403,10 +404,12 @@ def search_usable(db: Session, tenant_id: UUID, agent_id: UUID, user_id: UUID | 
     if not wanted:
         return []
     available = dict(bound_versions(db, agent_id))
+    personal = {}
     if user_id is not None:
         from nexus_platform.skills import private
-        available.update({n: v for n, v in private.visible_versions(db, tenant_id, user_id, agent_id=agent_id).items()
-                          if n not in available})
+        personal = {n: v for n, v in private.visible_versions(db, tenant_id, user_id, agent_id=agent_id).items()
+                    if n not in available}
+        available.update(personal)
     scored: list[tuple[int, str, str]] = []
     for name, version in available.items():
         if not version.model_invocable:
@@ -417,7 +420,12 @@ def search_usable(db: Session, tenant_id: UUID, agent_id: UUID, user_id: UUID | 
         if score:
             scored.append((score, name, version.description))
     scored.sort(key=lambda item: (-item[0], item[1]))
-    selected = scored[:max(1, min(limit, SEARCH_LIMIT))]
+    selected = scored[:max(1, min(limit, 121 if catalog is not None else SEARCH_LIMIT))]
+    if catalog is not None:
+        catalog.extend({"type": "skill", "name": name, "description": description,
+                        "source": "private" if name in personal else "bound",
+                        "id": str(available[name].skill_id), "version": str(available[name].id)}
+                       for _, name, description in selected)
     if dependencies is not None:
         # Capture the exact version whose metadata is returned, not a later lookup by name.
         dependencies.extend(ContextDependency('skill', str(available[name].skill_id), str(available[name].id))

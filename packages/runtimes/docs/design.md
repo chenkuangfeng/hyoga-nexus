@@ -198,14 +198,10 @@ Responses 直连和文件登录按 Turn 写入平台可见的开发者指令、�
 
 ### Codex 指令和反向调用
 
-新建、恢复、分支共用基础指令参数构造，区分省略与显式空字符串。新建线程通过 `dynamicTools` 注册受控工具，策略摘要不符则重建。仅接受匹配当前线程、回合和已声明名称的 `item/tool/call`。严格模式在线程启动前要求 `skills/list` 返回当前目录且无错误或启用技能。轨迹工具来源分为 `codex`、`nexus_mcp` 和 `nexus_dynamic`，直连记录平台声明，转换桥记录实际转发。
-
-Chat Completions 与 Anthropic Messages 只接收平铺函数。转换桥把 CLI 声明的 `mcp__nexus_platform` 命名空间按 `mcp__nexus_platform__工具名` 展开，历史调用保持相同名称。回传仅还原本次声明过的映射，遇到重名拒绝请求。
+新建、恢复和分支共用基础指令参数。策略摘要改变时冷启动。严格模式核验 CLI 的技能路径，拒绝会话、项目授权根以外的技能及链接逃逸。新运行通过 Worker 的 `nexus` 服务注册单个 `toolbox`。Chat Completions 与 Anthropic Messages 接收 `mcp__nexus__toolbox`，回传只还原实际声明过的名称。旧线程的命名空间保留解析能力。
 
 基础指令被覆盖时，`project_input` 在预算计算前检查首轮独立问候，仅对明确的问候词按宿主键省略 `skills:catalog`、`knowledge:catalog`、`memory:resident`。带任务的问候、已有会话或含压缩摘要的请求保持完整资料。角色、插件贡献和用户原文保持不变，转换桥不按文本内容删除消息。
 
 ## 受控技能脚本
 
-Native 按本轮投影计入工具预算。已有审批恢复继续使用原协议。Codex 的 `run_skill` 仅由已验证的交互线程通过动态工具发起，受严格隔离、租户白名单、工具绑定、技能组、脚本开关和已验收的隔离档位约束。只读 MCP 不提供执行。审批摘要绑定脚本参数和已发布版本，执行前复核。外部进程启动前写入调用回执，断线后同一调用不会重新启动进程。对于已尝试但无法恢复结果的操作返回 `skill_execution_already_attempted`。
-
-Codex 的 `strict` 模式将 CLI 工作区设为只读，平台动态操作仍逐次审批。普通 `read_only` 不注册动态写入或脚本工具。Codex 脚本不会回退到 local 或 CLI 命令。Native 原有部署许可独立生效。
+Native 按每轮投影计入工具预算，受控脚本使用 shell 的 skill_script 模式。Codex 的 strict 和 read_only 模式不提供平台脚本。完整终端仅在授权试点通过原生 Shell 读取并运行已投射脚本。MCP 不代理执行，详见 [Worker 设计](../../../apps/worker/docs/design.md)。

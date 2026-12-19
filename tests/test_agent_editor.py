@@ -121,7 +121,11 @@ def test_tool_catalog_lists_builtins_with_enablement(api, database):
     assert listed.status_code == 200, listed.text
     body = listed.json()
     assert "runtime_defaults" not in body
-    assert isinstance(body["default_tools"], list)
+    assert body["catalog_version"] == 2
+    assert [t["name"] for t in body["public_tools"] if t["tier"] == "base"] == [
+        "read", "write", "edit", "shell", "grep", "glob", "plan", "skill"]
+    assert len(body["public_tools"]) == 16
+    assert "todo" in body["default_tools"] and "ask_user" not in body["default_tools"]
     assert set(body["codex"]["authoring_tools"]) <= {"manage_skill", "save_skill", "rollback_skill"}
     names = [tool["name"] for tool in body["tools"]]
     assert "todo" in names and "ask_user" in names

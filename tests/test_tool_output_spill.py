@@ -123,7 +123,7 @@ def test_end_to_end_spill_then_page_within_the_same_run(database):
     async def reader_turn():
         # Callable turns are async generators; the handle is only known from the request just sent.
         handle = HANDLE.search(next(m.content for m in model.requests[-1].messages if m.role == 'tool')).group(1)
-        yield ModelChunk('tool_call', tool_call=ToolCall('read-1', 'read_tool_output', json.dumps({'handle': handle, 'offset': 0})))
+        yield ModelChunk('tool_call', tool_call=ToolCall('read-1', 'read', json.dumps({'mode': 'output', 'handle': handle, 'offset': 0})))
         yield ModelChunk('done', finish_reason='tool_calls')
     model = FakeModel([[call('echo', '{"text":"go"}', id='echo-1')], reader_turn, [ModelChunk('text', text='final')]])
     run_once(database, 'worker', model_factory=lambda _: model, registry_factory=lambda _: tools)
@@ -160,7 +160,7 @@ def test_handle_from_another_run_is_not_found(database):
         create_run(db, principal, tenant.id, session.id, message='Again', idempotency_key='again')
 
     async def reader_turn():
-        yield ModelChunk('tool_call', tool_call=ToolCall('read-x', 'read_tool_output', json.dumps({'handle': handle, 'offset': 0})))
+        yield ModelChunk('tool_call', tool_call=ToolCall('read-x', 'read', json.dumps({'mode': 'output', 'handle': handle, 'offset': 0})))
         yield ModelChunk('done', finish_reason='tool_calls')
     later = FakeModel([reader_turn, [ModelChunk('text', text='nope')]])
     run_once(database, 'worker', model_factory=lambda _: later, registry_factory=lambda _: tools,

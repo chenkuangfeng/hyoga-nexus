@@ -143,14 +143,13 @@ class SkillCatalogProvider:
             return ()
         snapshot = db.get(SessionSkillSnapshotRecord, run.session_id)
         dependencies = snapshot.context_dependencies or []
-        header = 'load a skill with load_skill; resource files with read_skill_file'
-        from nexus_core.native import NativePolicy
-        if agent.runtime_type == 'native' and NativePolicy(**agent.budgets.get('behavior', {})).compact_tools:
-            header = 'use skill with name or name and path'
+        header = 'use nexus toolbox action=load with name'
+        if agent.runtime_type == 'native':
+            header = 'skill action=load with name; read mode=skill_file with name and path'
             if len(text.splitlines()) > 5 and _reader_allowed(db, run, agent, 'search_skills'):
                 dependencies = dependencies[:5]
-                text = '\n'.join(text.splitlines()[:5]) + '\nUse skill with query for more.'
-            text = text.replace('find them with search_skills', 'use skill with query')
+                text = '\n'.join(text.splitlines()[:5]) + '\nUse skill action=search with query for more.'
+            text = text.replace('find them with search_skills', 'use skill action=search with query')
         return (ContextBlock('skills:catalog', 'skills', 'system', 'system_catalog', 20,
             f'\nSkills ({header}; skills grant no permissions):\n' + text, lifetime='session',
             dependencies=tuple(ContextDependency(**d) for d in dependencies)),)
@@ -174,7 +173,7 @@ class KnowledgeCatalogProvider:
         if not lines:
             return True, ()
         return True, (ContextBlock('knowledge:catalog', 'knowledge', 'system', 'system_catalog', 30,
-            '\nKnowledge bases (search with search_knowledge; end each sentence that uses a '
+            '\nKnowledge bases (search with knowledge action=search or Codex toolbox call search_knowledge; end each sentence that uses a '
             'passage with its [ID:n]):\n' + '\n'.join(lines),
             dependencies=tuple(ContextDependency('knowledge', str(b.id), 'catalog-v1') for b in sorted(bases, key=lambda base: str(base.id)))),)
 

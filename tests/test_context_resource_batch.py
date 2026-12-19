@@ -103,18 +103,18 @@ def test_mcp_worker_uses_run_owned_catalog_and_rechecks_policy(database, monkeyp
         return ToolResult('mcp-result')
     monkeypatch.setattr('nexus_mcp.client.call', invoke)
     name = mcp_gateway.registered_name(str(sid), 'ctx', 'get_repo')
-    model = FakeModel([[call('tool_search', '{"queries":["get_repo"]}')], [call(name)], [ModelChunk('text', text='done')]])
+    model = FakeModel([[call(name)], [ModelChunk('text', text='done')]])
     run_once(database, 'w', model_factory=lambda _: model)
     if change_policy:
         assert run_row(database, run.id).error_code == 'run_authorization_denied'
-        assert len(model.requests) == 2
+        assert len(model.requests) == 1
         assert builtins().get(name, 'v1') is None
         return
     assert run_row(database, run.id).status == 'completed'
-    assert name not in {d.name for d in model.requests[0].tools}
+    assert name in {d.name for d in model.requests[0].tools}
     assert name in {d.name for d in model.requests[1].tools}
     assert builtins().get(name, 'v1') is None
-    assert any(m.role == 'tool' and 'mcp-result' in m.content for m in model.requests[2].messages)
+    assert any(m.role == 'tool' and 'mcp-result' in m.content for m in model.requests[1].messages)
 
 
 def test_plugin_resource_dependency_rechecks_cross_space_grant(database):

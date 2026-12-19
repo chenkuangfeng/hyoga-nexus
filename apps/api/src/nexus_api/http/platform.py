@@ -773,7 +773,14 @@ def model_profile_view(profile) -> ModelProfileView:
 def agent_view(row, bindings, *, user_id: UUID | None = None, can_maintain: bool = False
                ) -> AgentView:
     """Serialize an active agent and its resource bindings."""
+    from nexus_core.native.public_tools import ACTIONS
+    bindings = list(bindings)
+    names = {b.resource_id for b in bindings if b.kind == "tool" and (b.binding_config or {}).get("enabled") is not False}
+    public = {key for key, actions in ACTIONS.items() if names.intersection(actions.values())}
+    if "manage_skill" in names:
+        public.update(("read", "write", "edit"))
     return AgentView(
+        public_tool_count=int(bool(public)) if row.runtime_type == "codex" else len(public),
         id=row.id, tenant_id=row.tenant_id, name=row.name,
         description=row.description,
         status=row.status,

@@ -405,6 +405,7 @@ class CodexSettings:
     instruction_mode: str = "default"
     strict_isolation: bool = False
     skill_write_tenants: tuple[str, ...] = ()
+    native_shell_tenants: tuple[str, ...] = ()
 
 
 def codex_settings(path: Path | None = None) -> CodexSettings:
@@ -457,15 +458,18 @@ def codex_settings(path: Path | None = None) -> CodexSettings:
 
     try:
         tenants = tuple(str(UUID(value)) for value in names("skill_write_tenants"))
+        shell_tenants = tuple(str(UUID(value)) for value in names("native_shell_tenants"))
     except ValueError:
         raise DatabaseConfigurationError("[codex].skill_write_tenants must contain tenant UUIDs") from None
+    if shell_tenants and (not strict or network_access or not set(shell_tenants).issubset(tenants)):
+        raise DatabaseConfigurationError("Native shell requires isolated write tenants without network access")
     if tenants and not strict:
         raise DatabaseConfigurationError("Codex skill writes require strict_isolation")
     return CodexSettings(
         enabled=enabled,
         codex_bin=codex_bin.strip(),
         instruction_mode=mode, strict_isolation=strict,
-        skill_write_tenants=tenants,
+        skill_write_tenants=tenants, native_shell_tenants=shell_tenants,
         auth_mode=auth_mode.strip(),
         codex_home=codex_home,
         mcp_base_url=mcp_base_url,

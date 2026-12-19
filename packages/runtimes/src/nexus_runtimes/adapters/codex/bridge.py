@@ -59,7 +59,7 @@ def _request_snapshot(
             {
                 "name": tool.name,
                 "source": ("nexus_dynamic" if tool.name in dynamic_names else
-                           "nexus_mcp" if tool.name.startswith("mcp__nexus_platform__") else "codex"),
+                           "nexus_mcp" if tool.name.startswith(("mcp__nexus_platform__", "mcp__nexus__")) else "codex"),
                 "description": tool.description,
                 "parameters": tool.parameters,
                 **({"custom": True} if tool.name in custom else {}),
@@ -86,7 +86,7 @@ def translate(body: dict, limit: int, *, platform_names: set[str] | None = None)
     # 仅为本次 CLI 声明的 Nexus 工具建立反向映射，保留其他命名空间原有的关闭策略。
     flat = []
     for group in body.get("tools", []):
-        if group["type"] == "namespace" and group.get("name") == "mcp__nexus_platform":
+        if group["type"] == "namespace" and group.get("name") in ("mcp__nexus_platform", "mcp__nexus"):
             for member in group["tools"]:
                 if member["type"] != "function":
                     continue
@@ -124,7 +124,7 @@ def translate(body: dict, limit: int, *, platform_names: set[str] | None = None)
         elif kind in ("function_call", "custom_tool_call"):
             args = item["arguments"] if kind == "function_call" else json.dumps({"input": item["input"]})
             name = item["name"]
-            if item.get("namespace") == "mcp__nexus_platform":
+            if item.get("namespace") in ("mcp__nexus_platform", "mcp__nexus"):
                 name = item["namespace"] + "__" + name
             call = ToolCall(item["call_id"], name, args)
             previous = messages.pop() if messages and messages[-1].role == "assistant" else ModelMessage("assistant", "")
@@ -197,7 +197,8 @@ async def responses(model, request, custom, capture: dict[str, Any] | None = Non
     for call in calls:
         item = {"name": call.name, "id": "fc_" + uuid4().hex, "call_id": call.id}
         if platform_names and call.name in platform_names:
-            item.update(namespace="mcp__nexus_platform", name=call.name.removeprefix("mcp__nexus_platform__"))
+            namespace, name = call.name.split("__", 2)[1:]
+            item.update(namespace="mcp__" + namespace, name=name)
         if call.name in custom:
             item.update(type="custom_tool_call", input=json.loads(call.arguments)["input"])
         else:

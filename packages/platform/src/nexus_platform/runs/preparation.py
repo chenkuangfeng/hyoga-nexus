@@ -254,6 +254,8 @@ class ExecutionPreparer:
                     db.add(state)
                 from nexus_platform.runs.snapshots import restore_for_resume
                 progress_data, runtime_progress = restore_for_resume(db, run, state.progress)
+                if agent_row.runtime_type == "native" and knowledge_blocks and not greeting:
+                    runtime_progress.state["knowledge_selected"] = True
                 if greeting:
                     runtime_progress.state['standalone_greeting'] = True
                 pending_calls = progress_data.get('state', {}).get('pending_calls') or []
@@ -273,12 +275,12 @@ class ExecutionPreparer:
                         ResourceBindingRecord.agent_id == agent_row.id, ResourceBindingRecord.kind.not_in(('tool', 'skill', 'knowledge_base'))).limit(1)):
                     raise RuntimeFault('runtime_capability_unavailable')
                 if agent_row.runtime_type == 'codex':
-                    from nexus_platform.mcp.common import READ_ONLY_TOOL_NAMES
+                    from nexus_platform.mcp.common import RUN_OPERATIONS
                     from nexus_platform.skills.codex import authoring_tools
                     invalid_codex_tool = db.scalar(select(ResourceBindingRecord.resource_id).where(
                         ResourceBindingRecord.agent_id == agent_row.id,
                         ResourceBindingRecord.kind == 'tool',
-                        ResourceBindingRecord.resource_id.not_in(tuple(READ_ONLY_TOOL_NAMES | authoring_tools(run.tenant_id))),
+                        ResourceBindingRecord.resource_id.not_in(tuple(RUN_OPERATIONS | authoring_tools(run.tenant_id))),
                     ).limit(1))
                     if invalid_codex_tool is not None:
                         raise RuntimeFault('runtime_capability_unavailable')

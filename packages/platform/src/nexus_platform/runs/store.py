@@ -956,11 +956,45 @@ class DurableRuntimeStore:
             audit(db, run.tenant_id, run.principal_id, 'memory.index_read', 'run', str(run.id))
             return result
 
+    @offloaded
+    def codex_skill_snapshot(self, name: str, *, files: bool = False, expected=None, source=None) -> dict:
+        """在同一事务锁定技能来源。未验收只读挂载时仅交付经过封装的正文。"""
+        from nexus_platform.skills import service
+        from nexus_core.runtime.context import ContextDependency
+        from .context_access import merge_dependencies, sources_allowed
+        with SqlAlchemyUnitOfWork(self.factory) as work:
+            db = work.session
+            run = self._context_write_run(db)
+            agent = UUID(run.config_snapshot["agent_id"])
+            require_membership(db, run.tenant_id, run.principal_id)
+            version, private = service.usable_version(db, run.tenant_id, agent, name, run.principal_id)
+            if (not version or (expected is not None and expected != str(version.id))
+                    or (source is not None and source != ("private" if private else "bound"))):
+                raise RuntimeFault("skill_unavailable")
+            body = service.read_for_run(db, run.tenant_id, agent, name, user_id=run.principal_id)
+            dep = ContextDependency("skill", str(version.skill_id), str(version.id))
+            pinned = {item["resource_id"]: item["version"] for item in
+                      (run.context_manifest or {}).get("dependencies", []) if item.get("kind") == "skill"}
+            if pinned.get(dep.resource_id, dep.version) != dep.version or not sources_allowed(db, run, [dep]):
+                raise RuntimeFault("skill_unavailable")
+            merge_dependencies(run, (dep,))
+            service.record_use(db, version, run.principal_id, loaded=True)
+            audit(db, run.tenant_id, run.principal_id, "skill.loaded", "run", str(run.id),
+                  {"skill": name, "version": str(version.id)})
+            extra = {}
+            if files:
+                package = service.skill_files(db, run.tenant_id, agent, name, user_id=run.principal_id)
+                if not package or package[0] != version.content_hash or version.build_state not in ("ready", "none"):
+                    raise RuntimeFault("skill_unavailable")
+                extra["_files"] = package
+            return {**extra, "name": name, "version": str(version.id), "source": "private" if private else "bound",
+                    "instructions": body, "executable": False, "reason": "isolated_mount_unavailable"}
+
     async def load_skill(self, name: str, sandbox=None, skill_workspace=None) -> str:
         """Return the body of a skill this Run's agent version binds (Level 2, inline mode)."""
         from nexus_platform.skills.service import read_for_run as read_skill, record_use, usable_version
 
-        def read() -> str:
+        def read() -> tuple[str, list[str], str]:
             with SqlAlchemyUnitOfWork(self.factory) as work:
                 db = work.session
                 run = self._run(db)
@@ -974,8 +1008,23 @@ class DurableRuntimeStore:
                     from nexus_core.runtime.context import ContextDependency
                     merge_dependencies(run, (ContextDependency('skill', str(used.skill_id), str(used.id)),))
                     record_use(db, used, run.principal_id)
-                return text
-        result = await run_db(read)
+                if used is None:
+                    raise NotFound("skill_unavailable")
+                return text, list(used.tools or []), str(used.id)
+        result, dependencies, version = await run_db(read)
+        if self.context.progress.state.get("public_tools_v2"):
+            state = self.context.progress.state
+            state["skill_operations"] = sorted(set(state.get("skill_operations", ())) | set(dependencies))
+            roots = state.setdefault("skill_roots", {})
+            if name in roots and roots[name] != version:
+                raise NotFound("skill_version_changed")
+            roots[name] = version
+            await self.emit('skill.loaded', {'skill': name[:64], 'version': version})
+            allowed = await self.authorize_many(tuple((n, v) for n, v, _ in self.context.bindings if n in dependencies))
+            missing = set(dependencies) - {n for n, _ in allowed}
+            hint = "Missing permissions: " + ", ".join(sorted(missing)) if missing else ""
+            # Native 不把整份技能挂入通用终端，附件和脚本各走自己的受限操作。
+            return result + f"\nSkill root: {version}. " + hint
         await self.emit('skill.loaded', {'skill': name[:64]})
         return await self._with_skill_dir(name, result, sandbox, skill_workspace=skill_workspace, include_manifest=True)
 
@@ -1062,6 +1111,9 @@ class DurableRuntimeStore:
                     raise NotFound('skill_script_unavailable')
                 prepared = prepare_exec(db, run.tenant_id, UUID(run.config_snapshot['agent_id']), name, script,
                                         user_id=run.principal_id)
+                pinned = self.context.progress.state.get("skill_roots", {}).get(name)
+                if pinned and pinned != prepared.version_id:
+                    raise NotFound("skill_version_changed")
                 if operation:
                     operation.verify(db, run, prepared)
                     # 外部进程无法与数据库原子提交，先占用调用号。崩溃恢复时拒绝再次执行。
@@ -1148,15 +1200,20 @@ class DurableRuntimeStore:
                 from .context_access import merge_dependencies
                 from nexus_core.runtime.context import ContextDependency
                 used, _ = usable_version(db, run.tenant_id, UUID(run.config_snapshot['agent_id']), name, run.principal_id)
+                pinned = self.context.progress.state.get("skill_roots", {}).get(name)
+                if pinned and (not used or pinned != str(used.id)):
+                    raise NotFound("skill_version_changed")
                 if used is not None:
                     merge_dependencies(run, (ContextDependency('skill', str(used.skill_id), str(used.id)),))
                 audit(db, run.tenant_id, run.principal_id, 'skill.file_read', 'run', str(run.id),
                       {'skill': name[:64], 'path': path[:200]})
                 return text
         result = await run_db(read)
+        if self.context.progress.state.get("public_tools_v2"):
+            return result
         return await self._with_skill_dir(name, result, sandbox, skill_workspace=skill_workspace)
 
-    async def skill_search(self, query: str, limit: int = 10) -> list[tuple[str, str]]:
+    async def skill_search(self, query: str, limit: int = 10, *, catalog=None) -> list[tuple[str, str]]:
         """Skills this Run could load whose name, description or body match `query` (openspec skill-evolution 6.4)."""
         from nexus_platform.skills.service import search_usable
 
@@ -1167,7 +1224,7 @@ class DurableRuntimeStore:
                 require_membership(db, run.tenant_id, run.principal_id)
                 dependencies = []
                 hits = search_usable(db, run.tenant_id, UUID(run.config_snapshot['agent_id']), run.principal_id,
-                                     query, limit, dependencies=dependencies)
+                                     query, limit, dependencies=dependencies, catalog=catalog)
                 from .context_access import merge_dependencies
                 merge_dependencies(run, dependencies)
                 return hits

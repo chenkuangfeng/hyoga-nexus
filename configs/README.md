@@ -54,13 +54,16 @@ url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 | 配置 | 缺省值 | 作用 |
 | --- | --- | --- |
 | `instruction_mode` | `"default"` | 保留 CLI 默认基础指令。`"minimal"` 仅在可用 `save_skill` 时提醒模型确认保存结果，其他情况基础指令为空。`"empty"` 始终将基础指令设为空。三者都保留平台开发者指令、协议、权限和工具定义。 |
-| `strict_isolation` | `false` | 启用后全部署 Codex 仅接受已验证的 Linux CLI 0.167.2、0.178.0。目录检查失败、发现启用的本地技能或版本不支持会终止运行。 |
+| `strict_isolation` | `false` | 启用后全部署 Codex 仅接受已验证的 Linux CLI 0.167.2、0.178.0。目录检查失败、发现会话和项目根之外的技能或版本不支持会终止运行。 |
 | `skill_write_tenants` | `[]` | 授权空间 UUID 字符串数组。非空须启用严格隔离。 |
+| `native_shell_tenants` | `[]` | 明确允许完整终端的 Linux 试点空间，必须是上一项的子集，且 `network_access=false`。 |
 
-新建 Native 智能体沿用用户工具偏好。Codex 不预选平台工具。两个运行时的技能均在编辑器中选择。
+新建 Native 智能体默认选择租户可用的基础工具。已保存的偏好优先，包括空选择。Codex 不预选平台工具。两个运行时的技能均在编辑器中选择。
 
 `minimal` 和 `empty` 关闭 CLI 自动注入的权限说明、环境路径及协作模式说明，实际沙箱、审批和工具授权不变。首轮只输入 `hi`、`你好` 等简单问候时省略技能目录、知识库目录和常驻记忆，普通任务及后续轮次按原规则提供。历史轨迹不会重写。需要 CLI 自动提供工作目录、日期等信息时用 `default`。
 
-读取技能需启用 Codex，配置 Worker 可访问的 `mcp_base_url`，绑定 `load_skill`、`read_skill_file`，按需添加 `search_skills`。创作需另将空间加入灰度名单、打开技能组并为智能体逐项绑定 `manage_skill`、`save_skill`、`rollback_skill`。只读和自动化运行不暴露创作工具。绑定平台 `web_search` 时关闭 CLI 同名搜索。
+新运行由 Worker 创建仅本次运行可访问的回环 MCP 服务 `nexus`。仅注册 `toolbox`，不依赖 `mcp_base_url`。旧运行恢复仍保留该地址。读取技能绑定 `load_skill`、`read_skill_file`，可选 `search_skills`。导入个人草稿需启用技能组、绑定 `manage_skill` 并配置 `skill_write_tenants`。用户在平台预览确认后发布。
+
+完整终端实验需 Linux、bwrap、可用的 CLI 发行包、模型凭据、通过验收的非 local 档位、standard 交互运行、脚本开关和 `run_skill` 绑定。仅验证了 CLI 0.167.2、无第三方依赖的 Python 脚本。未验证的系统不得加入试点。它允许执行任意终端命令，不能代替逐脚本审批。带依赖清单的脚本暂不交付，未启用挂载时仅返回正文。关闭试点请先停新请求、等待在途运行结束，清空 `native_shell_tenants`，再重新启动 API 和 Worker。
 
 回退时先暂停新请求并核对在途审批，移除相关智能体的创作绑定，再清空名单、恢复默认指令并重启。已有不兼容绑定会阻止启动。保留草稿、审计与历史版本。严格隔离仅约束 Codex 技能发现和已验证能力，仍需操作系统权限及沙箱隔离敏感文件。

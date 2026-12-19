@@ -31,6 +31,7 @@ import nexus_platform.persistence.models.schedule  # noqa: F401  (registers cron
 from nexus_runtimes.native.engine import CancellationToken, RunOrchestrator
 from nexus_runtimes.native.models.openai_compatible import OpenAICompatibleModel
 from nexus_tools.compact import CompactGateway
+from nexus_tools.public import PublicGateway
 from nexus_tools.gateway import AuthorizedToolGateway, OutputSpill
 from nexus_tools.builtins import builtins
 
@@ -298,9 +299,9 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
                 from .schedule import ScheduleBridge
                 services.schedule = ScheduleBridge(factory, context.principal, context.tenant_id, context.session_id)
             state = context.progress.state
-            compact = state.setdefault('compact_tools',
-                policy.compact_tools and context.progress.turns == 0)
-            gateway_type = CompactGateway if compact else AuthorizedToolGateway
+            public = state.setdefault('public_tools_v2', context.progress.turns == 0 and 'compact_tools' not in state)
+            compact = not public and state.get('compact_tools', False)
+            gateway_type = PublicGateway if public else CompactGateway if compact else AuthorizedToolGateway
             gateway = gateway_type(registry, tool_access, bound, run_id=str(context.run_id),
                 session_id=str(context.session_id), tenant_id=str(context.tenant_id),
                 services=services, spill=spill,

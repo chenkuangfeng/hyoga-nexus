@@ -491,17 +491,6 @@
             </div>
           </div>
 
-          <div class="setting-row">
-            <div class="setting-info">
-              <label>{{ $t('nexusAgent.toolLoading.label') }}</label>
-              <p class="desc">{{ $t('nexusAgent.toolLoading.desc') }}</p>
-            </div>
-            <div class="setting-control">
-              <t-input-number v-model="form.tool_search_min_tokens" :min="0" :max="200000" :step="500"
-                theme="column" />
-            </div>
-          </div>
-
           <!-- Sandbox profile: defined by the operator; an agent only picks one by name (empty = the default). -->
           <div v-if="sandboxProfiles.length" class="setting-row">
             <div class="setting-info">
@@ -524,7 +513,10 @@
           <div class="setting-row setting-row-vertical">
             <div class="setting-info">
               <label>{{ $t('agent.editor.allowedTools') }}</label>
-              <p class="desc">{{ $t('toolUi.description') }}</p>
+              <p v-if="catalog?.public_tools" class="desc">
+                {{ codex ? 'Codex · nexus.toolbox' : 'Native · 8 个基础工具，8 个按场景加载' }}
+              </p>
+              <p v-else class="desc">{{ $t('toolUi.description') }}</p>
             </div>
             <div class="setting-control setting-control-full">
               <div class="tool-groups">
@@ -534,7 +526,7 @@
                     <span class="tool-group-title">{{ group.label }}</span>
                     <span class="tool-group-count">{{ $t('toolUi.selected', { selected: group.selectedCount, count: group.tools.length }) }}</span>
                     <t-tag v-if="group.partial" size="small" theme="warning">{{ $t('toolUi.partial') }}</t-tag>
-                    <t-switch :value="group.selectedCount > 0" :disabled="saving || !group.compatible.length"
+                    <t-switch v-if="group.key !== 'internal'" :value="group.selectedCount > 0" :disabled="saving || !group.compatible.length"
                       role="switch" :aria-checked="group.selectedCount > 0" :tabindex="saving || !group.compatible.length ? -1 : 0"
                       :aria-label="`${group.label} · ${$t('toolUi.master')}`" class="tool-master-switch"
                       @keydown.space.prevent="onGroupSwitch(group.key, group.selectedCount === 0)"
@@ -612,11 +604,11 @@
             </div>
             <div class="setting-control setting-control-full">
               <div class="effective-tools">
-                <div v-if="effectiveTools.length === 0" class="effective-tools-empty">
+                <div v-if="visibleToolNames.length === 0" class="effective-tools-empty">
                   {{ $t('agentEditor.tools.effectiveEmpty') }}
                 </div>
                 <template v-else>
-                  <span v-for="name in effectiveTools" :key="name"
+                  <span v-for="name in visibleToolNames" :key="name"
                     :class="['effective-chip', { 'effective-chip--inactive': inactiveSelected.includes(name) }]">
                     <span class="effective-chip-label">{{ toolLabel(name) }}</span>
                     <span v-if="inactiveSelected.includes(name)" class="effective-chip-reason">{{ $t('nexusAgent.notEnabled') }}</span>
@@ -724,7 +716,7 @@ const navGroups = computed(() => [
   },
   {
     key: 'capability', label: t('agentEditor.navGroups.capability'), items: [
-      { key: 'tools', icon: 'tools', label: t('agent.editor.toolsConfig'), badge: effectiveTools.value.length || undefined },
+      { key: 'tools', icon: 'tools', label: t('agent.editor.toolsConfig'), badge: visibleToolNames.value.length || undefined },
       { key: 'skills', icon: 'book', label: t('nexusAgent.skillBinding.navLabel'), badge: effectiveSkills.value.length || undefined },
       { key: 'knowledge', icon: 'folder', label: '知识库', badge: form.knowledge_bases.length || undefined },
     ],
@@ -767,7 +759,12 @@ const spaceSkills = computed(() => skills.value.filter(skill => skill.scope !== 
 const boundSkill = (name: string) => form.skills.find(skill => skill.name === name)
 const codex = computed(() => form.runtime_type === 'codex')
 const authoring = computed(() => form.tool_access === 'read_only' ? [] : catalog.value?.codex?.authoring_tools ?? [])
-const toolCompatible = (name: string) => !codex.value || CODEX_SUPPORTED_PLATFORM_TOOLS.has(name) || authoring.value.includes(name)
+const toolCompatible = (name: string) => {
+  if (!codex.value) return true
+  if (form.tool_access === 'read_only' && ['schedule_manage', 'propose_memory_draft'].includes(name)) return false
+  if (name === 'run_skill' && form.tool_access !== 'standard') return false
+  return CODEX_SUPPORTED_PLATFORM_TOOLS.has(name) || authoring.value.includes(name)
+}
 
 // 只切换新表单的初始工具。手动选择和已保存的绑定由用户处理。
 const selection = () => JSON.stringify([form.allowed_tools, form.skills])
@@ -799,6 +796,15 @@ const blockedSkills = computed(() => new Set(skills.value.filter(skill =>
 const waitingForSkills = computed(() => codex.value && form.skills.length > 0 && skillsLoading.value)
 const effectiveSkills = computed(() => form.skills.filter(skill => !blockedSkills.value.has(skill.name)))
 const effectiveTools = computed(() => form.allowed_tools.filter(toolCompatible))
+/** 统计公开入口。旧绑定继续用于保存，避免把一个子权限扩为整个工具。 */
+const visibleToolNames = computed(() => {
+  if (!catalog.value?.public_tools) return effectiveTools.value
+  const active = new Set(toolGroups.value.flatMap(group => group.tools)
+    .filter(tool => tool.enabled_in_tenant && toolSelected(tool)).map(tool => tool.name))
+  if (codex.value) return active.size ? ['nexus.toolbox'] : []
+  return catalog.value.public_tools.filter(entry => Object.values(entry.actions).some(op => active.has(op))
+    || (active.has('manage_skill') && ['read', 'write', 'edit'].includes(entry.name))).map(entry => entry.name)
+})
 const conflicts = computed(() => [
   ...form.allowed_tools.filter(name => !toolCompatible(name)).map(toolLabel), ...blockedSkills.value,
 ])
@@ -942,6 +948,10 @@ function onGroupSwitch(id: string, value: boolean) {
   if (saving.value) return
   const tools = toolGroups.value.find(group => group.key === id)?.compatible || []
   if (!tools.length) return
+  if (catalog.value?.public_tools) {
+    for (const tool of tools) onToolSwitch(tool, value)
+    return
+  }
   const info = (catalog.value?.group_info || []).find(item => item.id === id)
   if (info && !info.locked) form.tool_groups_enabled = withGroupSwitch(form.tool_groups_enabled, info, value)
   form.allowed_tools = withGroupTools(form.allowed_tools, tools, value)
@@ -957,14 +967,14 @@ function onToolSwitch(tool: AgentToolEntry, enabled: boolean) {
   const info = catalog.value?.group_info?.find(item => item.id === tool.group)
   // Old drafts can retain bindings under a closed gate. Turning on one child must not revive its siblings.
   const initial = enabled && info && !groupEnabled(info, form.tool_groups_enabled)
-    ? withGroupTools(form.allowed_tools, toolGroups.value.find(group => group.key === tool.group)?.compatible || [], false)
+    ? withGroupTools(form.allowed_tools, catalog.value?.tools.filter(item => item.group === tool.group && toolCompatible(item.name)) || [], false)
     : form.allowed_tools
   const chosen = new Set(initial)
   if (enabled) chosen.add(tool.name)
   else chosen.delete(tool.name)
   form.allowed_tools = [...chosen]
   if (info && !info.locked) {
-    const anySelected = (toolGroups.value.find(group => group.key === tool.group)?.compatible || []).some(item => chosen.has(item.name))
+    const anySelected = (catalog.value?.tools.filter(item => item.group === tool.group && toolCompatible(item.name)) || []).some(item => chosen.has(item.name))
     form.tool_groups_enabled = withGroupSwitch(form.tool_groups_enabled, info, anySelected)
   }
 }
@@ -1017,6 +1027,22 @@ const toolGroups = computed(() => {
   // and workspace file tools with the base tools, as in Hermes.
   const tools = (catalog.value?.tools || []).map(tool => tool.group === 'sandbox' ? { ...tool, group: 'base' } : tool)
   const infos = catalog.value?.group_info || []
+  if (catalog.value?.public_tools) {
+    const entries = catalog.value.public_tools.map(entry => ({
+      key: entry.name, label: entry.name + (entry.tier === 'base' ? ' · 基础' : ' · 按需'),
+      operations: Object.values(entry.actions),
+    }))
+    entries.push({ key: 'internal', label: codex.value ? 'skill.import' : '平台内部权限', operations: catalog.value.internal_operations || [] })
+    return entries.map(({ key, label, operations }) => {
+      const members = tools.filter(tool => operations.includes(tool.name) && toolCompatible(tool.name))
+      const selectedCount = members.filter(toolSelected).length
+      const executionInfo = members.some(tool => ['bash', 'list_files', 'search_files', 'read_file', 'write_file', 'edit_file'].includes(tool.name))
+        ? infos.find(info => info.id === 'sandbox') : undefined
+      const info = infos.find(gate => !gate.available && members.every(tool => tool.group === gate.id))
+      return { key, label, info, executionInfo, selectedCount, partial: selectedCount > 0 && selectedCount < members.length,
+        tools: members, compatible: members }
+    }).filter(group => group.tools.length)
+  }
   const order = [...new Set([...(catalog.value?.groups || []), ...infos.map(info => info.id), ...tools.map(tool => tool.group)])]
   return order.map(key => {
     const members = tools.filter(tool => tool.group === key)
@@ -1036,6 +1062,7 @@ const inactiveSelected = computed(() => {
 })
 
 function toolLabel(name: string): string {
+  if (catalog.value?.public_tools?.some(tool => tool.name === name)) return name
   return toolDisplayName(name, t, te)
 }
 

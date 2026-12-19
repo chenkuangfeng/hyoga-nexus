@@ -86,13 +86,17 @@ test('validation requires name, model and system prompt', () => {
   assert.deepEqual(Object.keys(errors).sort(), ['model_id', 'name', 'system_prompt'])
 })
 
-test('memory switches are stored only when turned off and read back', () => {
+test('memory recall is opt-in and preserved when editing tool permissions', () => {
   const inherited = formFromAgent(agent({ budgets: {} }))
   assert.equal(inherited.memory_enabled, true)
-  assert.equal(inherited.memory_recall, true)
-  assert.equal(draftFromForm(inherited, agent({ budgets: { memory: { enabled: false } } }), null, TENANT).budgets.memory, undefined)
+  assert.equal(inherited.memory_recall, false)
+  assert.equal(formFromAgent(agent({ budgets: { memory: { recall: true } } })).memory_recall, true)
+  const saved = draftFromForm(inherited, agent({ budgets: { memory: { enabled: false } } }), null, TENANT).budgets.memory as Record<string, unknown>
+  assert.equal(saved.enabled, undefined)
+  assert.equal(saved.recall, false)
+  assert.equal(saved.profile, false)
   const off = draftFromForm({ ...inherited, memory_enabled: false, memory_recall: false }, agent({ budgets: {} }), null, TENANT)
-  assert.deepEqual(off.budgets.memory, { enabled: false, recall: false })
+  assert.deepEqual(off.budgets.memory, { ...saved, enabled: false, recall: false })
   const read = formFromAgent(agent({ budgets: { memory: { recall: false } } }))
   assert.equal(read.memory_enabled, true)
   assert.equal(read.memory_recall, false)

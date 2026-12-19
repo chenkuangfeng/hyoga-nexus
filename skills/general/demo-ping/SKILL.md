@@ -8,6 +8,6 @@ tools: []
 
 当用户要求「演示技能」「测试技能调用」或类似意图时使用本技能，验证内置技能的加载与资源读取链路。
 
-1. 先用 `read_skill_file` 读取 `refs/reply.md` 获取回应文案。
+1. 用 Native 的 read（mode=skill_file，name=demo-ping）或 Codex 提供的只读技能目录读取 `refs/reply.md` 获取回应文案。
 2. 按文案原样回复用户，不要自行改写。
 3. 回复后另起一行，说明这是系统级内置技能 `demo-ping` 生效的结果。

@@ -15,6 +15,7 @@ from nexus_core.native import NativePolicy
 from nexus_core.runtime.context import context_digest
 from nexus_platform.skills.codex import authoring_tools
 from .codex_skills import CodexSkillHandler
+from .toolbox import Toolbox, TOOLBOX
 from nexus_core.platform import utc_now
 from nexus_core.runtime import (
     CancellationTokenPort,
@@ -28,7 +29,7 @@ from nexus_core.runtime import (
 )
 from nexus_platform.configuration import CodexSettings, DatabaseConfigurationError, codex_settings
 from nexus_platform.errors import PlatformError
-from nexus_platform.mcp.common import READ_ONLY_TOOL_NAMES
+from nexus_platform.mcp.common import READ_ONLY_TOOL_NAMES, RUN_OPERATIONS, RUN_WRITES
 from nexus_platform.mcp.run_tokens import issue_run_mcp_token, revoke_run_mcp_token
 from nexus_platform.mcp.stateless import TOOL_DEFINITIONS as MCP_TOOL_DEFINITIONS
 from nexus_platform.models.provider_settings import StoredCredentialResolver
@@ -155,7 +156,8 @@ class _DbCodexSessionBinding:
 class _StoreCodexApprovalBridge:
     """In-flight approval and command-guard bridge backed by ``DurableRuntimeStore``."""
 
-    def __init__(self, store, *, tool_access: str) -> None:
+    def __init__(self, store, *, tool_access: str, deny_escalation=False) -> None:
+        self.deny_escalation = deny_escalation
         self._store = store
         self._tool_access = tool_access
 
@@ -195,7 +197,7 @@ class _StoreCodexApprovalBridge:
         )
 
     async def check_grant(self, call: ToolCall) -> bool:
-        return bool(await self._store.grant(call))
+        return not self.deny_escalation and bool(await self._store.grant(call))
 
     async def await_decision(
         self,
@@ -206,6 +208,8 @@ class _StoreCodexApprovalBridge:
         rules: list[dict[str, Any]],
         token: CancellationTokenPort,
     ) -> str:
+        if self.deny_escalation and call.name in ("exec_command", "apply_patch"):
+            return "rejected"
         approval_id = await self._store.begin_inline_approval(
             call, reason=reason, risk=risk, rules=rules
         )
@@ -252,7 +256,7 @@ def sandbox_args(read_only: bool, network_access: bool, outputs_dir: Path) -> li
     ]
 
 
-def _codex_tool_definitions(tool_access: str, bound_readonly_tools: list[str]) -> tuple[ToolDefinition, ...]:
+def _codex_tool_definitions(tool_access: str, platform_tools: list[str]) -> tuple[ToolDefinition, ...]:
     """为直连模式的轨迹快照提供当前 Codex Run 已知的宿主与平台 MCP 工具定义。"""
     read_only = tool_access in ("read_only", "strict")
     strict = tool_access == "strict"
@@ -288,7 +292,7 @@ def _codex_tool_definitions(tool_access: str, bound_readonly_tools: list[str]) -
                 requires_approval=strict,
             )
         )
-    for name in bound_readonly_tools:
+    for name in platform_tools:
         definition = MCP_TOOL_DEFINITIONS.get(name)
         if definition is not None:
             tools.append(definition)
@@ -426,18 +430,15 @@ async def execute_codex_context(
 
     extra_args = sandbox_args(effective_tool_access in ("read_only", "strict"), settings.network_access,
                               workspace_holder.outputs_dir)
-    # CLI 还会扫描 HOME/.agents 和系统技能。强制关闭宿主发现及侧载插件，
+    # 使用会话 HOME，跳过宿主发现，保留随 CLI 分发的原生技能。
     # 严格模式另用 skills/list 确认最终目录，不能仅依赖某个版本的配置开关。
     user_home = effective_codex_home / "user"
     user_home.mkdir(mode=0o700, exist_ok=True)
     if user_home.is_symlink():
         raise RuntimeFault("runtime_unavailable")
     extra_env = {"HOME": str(user_home), "USERPROFILE": str(user_home)}
-    disabled = ("create-statusline", "imagegen", "openai-docs", "review-agent", "skill-creator", "skill-installer")
     overrides = [
-        "features.skip_host_skill_discovery=true", "features.apps=false", "features.plugins=false",
-        "features.skill_mcp_dependency_install=false", "project_doc_max_bytes=0",
-        "skills.config=[" + ",".join(f'{{name="{name}",enabled=false}}' for name in disabled) + "]",
+        "features.skip_host_skill_discovery=true", "features.skill_mcp_dependency_install=false",
         'shell_environment_policy.exclude=["OPENAI_API_KEY","NEXUS_CODEX_API_KEY","NEXUS_MCP_BEARER_TOKEN"]',
     ]
     if settings.instruction_mode != "default":
@@ -472,12 +473,26 @@ async def execute_codex_context(
             extra_env["NEXUS_CODEX_API_KEY" if provider_args else "OPENAI_API_KEY"] = api_key
             secrets_to_redact.append(api_key)
 
-    bound_readonly_tools = sorted(
-        name for name, _, _ in context.bindings if name in READ_ONLY_TOOL_NAMES
-    )
+    legacy = context.progress.turns > 0 and not context.progress.state.get("toolbox_v2")
+    eligible = READ_ONLY_TOOL_NAMES if legacy else RUN_OPERATIONS
+    if automation_meta is not None or effective_tool_access == "read_only":
+        eligible = eligible - RUN_WRITES
+    platform_tools = sorted(name for name, _, _ in context.bindings if name in eligible)
     if not policy.tool_groups_enabled.get("skills", True):
-        bound_readonly_tools = [n for n in bound_readonly_tools if n not in {"search_skills", "load_skill", "read_skill_file"}]
-    if "web_search" in bound_readonly_tools and not settings.strict_isolation:
+        platform_tools = [n for n in platform_tools if n not in {"search_skills", "load_skill", "read_skill_file"}]
+    if not legacy:
+        context.progress.state["toolbox_v2"] = True
+        from nexus_platform.runs.tool_gates import deployment_gate_facts, hidden_groups
+        from nexus_tools.builtins import builtins
+
+        def unavailable():
+            with factory() as db:
+                return hidden_groups(deployment_gate_facts(db, policy.sandbox_profile), policy.tool_groups_enabled)
+
+        hidden = await run_db(unavailable)
+        platform_tools = [name for name in platform_tools
+                          if builtins().get(name, "v1").definition.group not in hidden]
+    if legacy and "web_search" in platform_tools and not settings.strict_isolation:
         extra_args.extend(["-c", 'web_search="disabled"'])
     writable = set()
     if (effective_tool_access != "read_only" and context.automation is None
@@ -488,18 +503,24 @@ async def execute_codex_context(
         profile = load_config().get(policy.sandbox_profile)
         if not policy.skill_scripts or profile is None or profile.backend == "local":
             writable.discard("run_skill")
-    handler = CodexSkillHandler(store, writable) if writable else None
+    native_shell = (not legacy and "run_skill" in writable and effective_tool_access == "standard"
+                    and settings.strict_isolation and not settings.network_access and use_profile_cred
+                    and str(context.tenant_id) in settings.native_shell_tenants
+                    and {"load_skill", "read_skill_file"}.issubset(platform_tools))
+    if not legacy:
+        writable.intersection_update({"manage_skill"})
+    handler = CodexSkillHandler(store, writable) if legacy and writable else None
     dynamic_tools = tuple(handler.definitions.values()) if handler else ()
     base_instructions = None if settings.instruction_mode == "default" else ""
     if settings.instruction_mode == "minimal" and "save_skill" in writable:
         base_instructions = "Report a skill as saved only after save_skill confirms success."
     # 线程保留动态工具声明。权限或指令变化时，旧线程不再参与恢复。
     store.context = replace(store.context, codex_policy_digest=context_digest([
-        cli_version, overrides, base_instructions, sorted(writable), bound_readonly_tools, effective_tool_access,
+        cli_version, native_shell, "legacy" if legacy else "nexus.toolbox.v2", overrides, base_instructions, sorted(writable), platform_tools, effective_tool_access,
     ]))
     mcp_token_issued = False
     try:
-        if bound_readonly_tools:
+        if legacy and platform_tools:
             if not settings.mcp_base_url:
                 raise RuntimeFault("codex_mcp_url_not_configured")
             kb_ids = await run_db(_bound_kb_ids, factory, context.run_id)
@@ -507,7 +528,7 @@ async def execute_codex_context(
             def _issue() -> str:
                 with factory() as db, db.begin():
                     return issue_run_mcp_token(
-                        db, context.run_id, allowlist=bound_readonly_tools, kb_ids=kb_ids
+                        db, context.run_id, allowlist=platform_tools, kb_ids=kb_ids
                     )
 
             mcp_token = await run_db(_issue)
@@ -516,8 +537,8 @@ async def execute_codex_context(
             mcp_url = f"{settings.mcp_base_url}/mcp/{context.run_id}"
             extra_env["NEXUS_MCP_BEARER_TOKEN"] = mcp_token
             extra_args.extend([
-                "-c", f"mcp_servers.{NEXUS_PLATFORM_MCP_SERVER}.url={_toml_quote(mcp_url)}",
-                "-c", f'mcp_servers.{NEXUS_PLATFORM_MCP_SERVER}.bearer_token_env_var="NEXUS_MCP_BEARER_TOKEN"',
+                "-c", f"mcp_servers.nexus_platform.url={_toml_quote(mcp_url)}",
+                "-c", f'mcp_servers.nexus_platform.bearer_token_env_var="NEXUS_MCP_BEARER_TOKEN"',
             ])
 
         generation_cfg = context.budgets.get("generation")
@@ -530,9 +551,35 @@ async def execute_codex_context(
             effort = "none"
 
         max_context_tokens = int(context.budgets.get("max_context_tokens", 200000))
-        codex_tools = _codex_tool_definitions(effective_tool_access, bound_readonly_tools)
+        codex_tools = _codex_tool_definitions(effective_tool_access, platform_tools if legacy else [])
+        approval = _StoreCodexApprovalBridge(store, tool_access=effective_tool_access, deny_escalation=native_shell)
         bridge = None
         async with contextlib.AsyncExitStack() as stack:
+            mount = None
+            if native_shell:
+                import asyncio
+                import tempfile
+                from functools import partial
+                from .codex_mount import SkillMount
+                from nexus_runtimes.adapters.codex.client import AsyncCodexAppServerClient
+                mount = SkillMount(Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="nx-skills-"))))
+                command = await asyncio.to_thread(mount.command, settings.codex_bin, effective_codex_home,
+                                                  workspace_holder.workspace_dir, workspace_holder.outputs_dir)
+                codex_client_factory = partial(AsyncCodexAppServerClient, command=tuple(command))
+                extra_args.extend(["-c", "sandbox_workspace_write.exclude_slash_tmp=true",
+                                   "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true"])
+            if not legacy and (platform_tools or writable):
+                toolbox = Toolbox(store, token, approval, workspace_holder.workspace_dir,
+                                  platform_tools, "manage_skill" in writable, mount)
+                if await toolbox.catalog():
+                    endpoint = await stack.enter_async_context(toolbox.serve())
+                    codex_tools += (TOOLBOX,)
+                    extra_env["NEXUS_MCP_BEARER_TOKEN"] = toolbox.key
+                    secrets_to_redact.append(toolbox.key)
+                    extra_args.extend([
+                        "-c", f"mcp_servers.{NEXUS_PLATFORM_MCP_SERVER}.url={_toml_quote(endpoint)}",
+                        "-c", f'mcp_servers.{NEXUS_PLATFORM_MCP_SERVER}.bearer_token_env_var="NEXUS_MCP_BEARER_TOKEN"',
+                    ])
             if use_profile_cred and bridge_protocol:
                 from nexus_runtimes.adapters.codex.bridge import ModelBridge
                 from nexus_runtimes.native.models.factory import create_model
@@ -548,7 +595,7 @@ async def execute_codex_context(
                     model_name=context.model_name,
                     max_context_tokens=max_context_tokens,
                     base_tokens=context.progress.tokens,
-                    dynamic_names=frozenset(writable),
+                    dynamic_names=frozenset(writable if legacy else ()),
                 )
                 endpoint = await stack.enter_async_context(bridge.serve())
                 model_provider_id = "nexus_provider"
@@ -562,7 +609,7 @@ async def execute_codex_context(
                 "session_binding": _DbCodexSessionBinding(
                     factory, store, ws_root=ws_root, tenant_id=context.tenant_id, session_id=context.session_id
                 ),
-                "approval_bridge": _StoreCodexApprovalBridge(store, tool_access=effective_tool_access),
+                "approval_bridge": approval,
                 "workspace_cwd": str(workspace_holder.workspace_dir),
                 "codex_bin": settings.codex_bin,
                 "codex_home": str(effective_codex_home),

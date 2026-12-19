@@ -148,15 +148,15 @@ def test_multitool_bad_arguments_hooks_and_session_history(database):
 
 
 def test_waiting_input_checkpoint_and_memory_draft_are_durable(database):
-    principal, tenant, session, run, _ = stack(database, ['ask_user', 'save_checkpoint', 'propose_memory_draft'])
-    model = FakeModel([[call('save_checkpoint', '{"content":"remember this task"}'),
-                       call('propose_memory_draft', '{"kind":"sop","diff":"proposed only"}'),
+    principal, tenant, session, run, _ = stack(database, ['ask_user', 'todo', 'save_checkpoint', 'propose_memory_draft'], message='记住并问我市场')
+    model = FakeModel([[call('plan', '{"op":"set","items":[{"text":"remember this task","status":"pending"}]}'),
+                       call('memory', '{"action":"propose","kind":"sop","diff":"proposed only"}'),
                        call('ask_user', '{"question":"Which market?"}')]])
     run_once(database, 'worker', model_factory=lambda _: model)
     assert run_row(database, run.id).status == 'waiting_input'
     with database() as db:
         request = db.scalar(select(InputRequestRecord).where(InputRequestRecord.run_id == run.id))
-        assert db.get(WorkingCheckpointRecord, session.id).content == 'remember this task'
+        assert db.get(WorkingCheckpointRecord, session.id).content == '[ ] remember this task'
         draft = db.scalar(select(MemoryDraftRecord))
         assert draft.status == 'pending_review'
         assert draft.source_run_id == run.id
@@ -273,7 +273,7 @@ def test_model_timeout_and_lost_worker_do_not_replay(database):
 
 
 def test_sse_replay_cursor_input_and_session_isolation(database):
-    principal, tenant, session, run, _ = stack(database, ['ask_user'])
+    principal, tenant, session, run, _ = stack(database, ['ask_user'], message='问我问题')
     run_once(database, 'worker', model_factory=lambda _: FakeModel([[call('ask_user', '{"question":"Choose"}')]]))
     app.state.session_factory = database
     def override_db():
@@ -411,7 +411,7 @@ def test_tool_timeout_exit_and_continuation_protocol(database):
 
 
 def test_waiting_cancel_and_unbound_tools_cannot_execute(database):
-    principal, tenant, _, run, _ = stack(database, ['ask_user'])
+    principal, tenant, _, run, _ = stack(database, ['ask_user'], message='问我问题')
     run_once(database, 'worker', model_factory=lambda _: FakeModel([[call('ask_user', '{"question":"Proceed?"}')]]))
     with database() as db:
         pending = db.scalar(select(InputRequestRecord).where(InputRequestRecord.run_id == run.id))
@@ -491,9 +491,9 @@ def test_standalone_greeting_omits_tools(database):
     assert model.requests[0].tools == ()
 
 
-def test_discovery_supplies_real_schema_next_turn(database):
+def test_plan_schema_available_every_turn(database):
     stack(database, ['todo'])
-    model = FakeModel([[call('tool_search', '{"queries":["todo"]}')], [ModelChunk('text', text='done')]])
+    model = FakeModel([[call('plan', '{"op":"list"}')], [ModelChunk('text', text='done')]])
     assert run_once(database, 'worker', model_factory=lambda _: model)
-    assert [t.name for t in model.requests[0].tools] == ['tool_search']
-    assert [t.name for t in model.requests[1].tools] == ['tool_search', 'todo']
+    assert [t.name for t in model.requests[0].tools] == ['plan']
+    assert [t.name for t in model.requests[1].tools] == ['plan']

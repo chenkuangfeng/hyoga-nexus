@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from pathlib import Path
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -155,6 +156,18 @@ class _PausingApprovalBridge:
             self._clock.resume()
 
 
+def isolated_skill(skill, home, workspace):
+    """只信任已隔离的会话根和项目根，拒绝宿主目录及外链。"""
+    if skill.get("enabled") is False:
+        return True
+    if not home or not workspace or not skill.get("path"):
+        return False
+    path = Path(skill["path"])
+    roots = (Path(home) / "skills", Path(home) / "user/.agents/skills", Path(workspace) / ".agents/skills")
+    return (path.is_absolute() and path.is_file() and path.resolve() == path
+            and any(path.is_relative_to(root) for root in roots))
+
+
 class CodexRuntimeAdapter(AgentRuntime):
     """Executes one Nexus Run against ``codex app-server`` over stdio JSON-RPC 2.0."""
 
@@ -290,7 +303,8 @@ class CodexRuntimeAdapter(AgentRuntime):
                 entries = result.get("data") or []
                 if (len(entries) != 1 or entries[0].get("cwd") != self._workspace_cwd
                         or entries[0].get("errors") or not isinstance(entries[0].get("skills"), list)
-                        or any(skill.get("enabled") is not False for skill in entries[0]["skills"])):
+                        or any(not isolated_skill(skill, self._codex_home, self._workspace_cwd)
+                               for skill in entries[0]["skills"])):
                     raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_skill_isolation"})
             phase = "thread"
             async with asyncio.timeout(max(0.0, clock.remaining)):

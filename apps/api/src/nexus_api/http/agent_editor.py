@@ -46,6 +46,7 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
     Native preference for new agents. Listing a tool grants nothing: binding and per-call checks still apply.
     """
     from nexus_core.platform import SYSTEM_TENANT_ID
+    from nexus_core.native.public_tools import ACTIONS, BASE, INTERNAL
     from nexus_tools.builtins.catalog import GROUP_ORDER, builtin_catalog, group_catalog
     from nexus_platform.system import disabled_builtins
     from nexus_platform.runs.tool_gates import deployment_gate_facts, sandbox_profiles, unavailable_groups
@@ -62,7 +63,10 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
             PlatformResourceRecord.version_id == "v1", PlatformResourceRecord.active.is_(True))))
         off = {resource_id for kind, resource_id in disabled_builtins(db, tenant_id) if kind == "tool"}
         enabled = enabled | (builtin - off)
-        default_tools = list(native_preferences(db, user.id, tenant_id)["settings"]["behavior"]["enabled_tools"])
+        preferences = native_preferences(db, user.id, tenant_id)
+        default_tools = list(preferences["settings"]["behavior"]["enabled_tools"])
+        if not preferences["version"] and not default_tools:
+            default_tools = [op for key in BASE for op in ACTIONS[key].values() if op in enabled]
     from nexus_platform.configuration import CodexSettings, DatabaseConfigurationError, codex_settings
     from nexus_platform.skills.codex import authoring_tools
 
@@ -71,10 +75,16 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
     except DatabaseConfigurationError:
         # 外部运行时配置损坏不应阻止编辑 Native 智能体。
         settings = CodexSettings()
-    dynamic = authoring_tools(tenant_id, settings)
+    dynamic = authoring_tools(tenant_id, settings) & {"manage_skill"}
+    if str(tenant_id) in settings.native_shell_tenants:
+        dynamic = dynamic | {"run_skill"}
     return {
+        "catalog_version": 2,
+        "public_tools": [{"name": name, "tier": "base" if name in BASE else "scenario",
+                          "actions": actions} for name, actions in ACTIONS.items()],
+        "internal_operations": list(INTERNAL),
         "codex": {"authoring_tools": sorted(dynamic), "instruction_mode": settings.instruction_mode,
-                  "strict_isolation": settings.strict_isolation, "mcp_configured": bool(settings.mcp_base_url)},
+                  "strict_isolation": settings.strict_isolation, "mcp_configured": settings.enabled},
         "tools": [asdict(entry) | {"enabled_in_tenant": entry.name in enabled, "builtin": entry.name in builtin,
                                    "disabled": entry.name in off} for entry in builtin_catalog()],
         "groups": list(GROUP_ORDER),

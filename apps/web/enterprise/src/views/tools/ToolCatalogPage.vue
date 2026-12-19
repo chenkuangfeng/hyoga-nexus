@@ -12,14 +12,24 @@ const { t, te } = useI18n(), auth = useAuthStore(), context = useEnterpriseConte
 const tenant = computed(() => String(auth.effectiveTenantId || '')), canManage = computed(() => context.can('tools:manage'))
 const catalog = ref<AgentToolCatalog | null>(null), loading = ref(false), busy = ref(''), error = ref(''), ready = ref(false)
 let epoch = 0, confirmation: ReturnType<typeof DialogPlugin.confirm> | undefined
+const expanded = ref(new Set<string>())
+function rememberExpansion(event: Event, key: string) {
+  if ((event.target as HTMLDetailsElement).open) expanded.value.add(key)
+  else expanded.value.delete(key)
+}
 const sections = computed(() => {
   // Sandbox is an execution backend, not a user-facing capability group.
   // Keep its runtime isolation gate intact while listing these tools as base tools.
   const tools = (catalog.value?.tools ?? []).map(tool => tool.group === 'sandbox' ? { ...tool, group: 'base' } : tool)
   const order = (catalog.value?.groups ?? []).filter(group => group !== 'sandbox')
-  const keys = [...new Set([...order, ...tools.map((tool) => tool.group)])]
+  const entries = catalog.value?.public_tools?.map(entry => ({
+    key: entry.name + (entry.tier === 'base' ? ' · 基础' : ' · 按需'), operations: Object.values(entry.actions),
+  }))
+  entries?.push({ key: '平台内部权限', operations: catalog.value?.internal_operations || [] })
+  const keys = entries?.map(entry => entry.key) ?? [...new Set([...order, ...tools.map((tool) => tool.group)])]
   return keys.map(key => {
-    const members = tools.filter(tool => tool.group === key)
+    const names = entries?.find(entry => entry.key === key)?.operations
+    const members = tools.filter(tool => names ? names.includes(tool.name) : tool.group === key)
     const manageable = members.filter(tool => tool.builtin)
     const selected = manageable.filter(tool => !tool.disabled).length
     return { key, tools: members, manageable, selected, partial: selected > 0 && selected < manageable.length,
@@ -97,13 +107,15 @@ const props = defineProps<{ embedded?: boolean }>()
           <header class="tool-group-header">
             <h3>{{ groupLabel(section.key) }} <span>{{ t('toolUi.selected', { selected: section.selected, count: section.manageable.length }) }}</span></h3>
             <t-tag v-if="section.partial" size="small" theme="warning">{{ t('toolUi.partial') }}</t-tag>
-            <t-switch :value="section.enabled" :disabled="!ready || !!busy || !section.manageable.length"
+            <t-switch v-if="section.key !== '平台内部权限'" :value="section.enabled" :disabled="!ready || !!busy || !section.manageable.length"
               role="switch" :aria-checked="section.enabled" :tabindex="!ready || !!busy || !section.manageable.length ? -1 : 0"
               @keydown.space.prevent="toggleTools(section.manageable, !section.enabled, `group:${section.key}`, groupLabel(section.key))"
               @keydown.enter.prevent="toggleTools(section.manageable, !section.enabled, `group:${section.key}`, groupLabel(section.key))"
               :loading="busy === `group:${section.key}`" :aria-label="`${groupLabel(section.key)} · ${t('toolUi.master')}`"
               @change="(value: boolean) => toggleTools(section.manageable, value, `group:${section.key}`, groupLabel(section.key))" />
           </header>
+          <details :open="!catalog?.public_tools || expanded.has(section.key)" @toggle="rememberExpansion($event, section.key)" class="operation-list">
+            <summary>{{ t('nexusAgent.mySkills.advanced') }}</summary>
           <article v-for="tool in section.tools" :key="tool.name" class="tool-row" :class="{ disabled: tool.disabled }">
             <div class="tool-heading"><strong>{{ toolLabel(tool) }}</strong><t-tag variant="light" theme="warning">{{ riskLabel(tool) }}</t-tag><t-tag v-if="tool.requires_approval" variant="light" theme="primary">{{ t('nexusAgent.requiresApproval') }}</t-tag><t-tag v-if="tool.read_only" variant="light">{{ t('nexusAgent.readOnly') }}</t-tag><t-tag v-if="tool.disabled" variant="light" theme="danger">{{ t('adminToolCatalog.off') }}</t-tag><span class="spacer" />
               <t-switch v-if="tool.builtin" :value="!tool.disabled" :loading="busy === tool.name"
@@ -116,6 +128,7 @@ const props = defineProps<{ embedded?: boolean }>()
             <p>{{ toolDescription(tool) || t('adminToolCatalog.noDescription') }}</p>
             <small>{{ t('adminToolCatalog.effects', { value: tool.side_effects ? t('adminToolCatalog.hasEffects') : t('adminToolCatalog.noEffects') }) }}</small>
           </article>
+          </details>
         </section>
         <div v-if="ready && !sections.length" class="empty">{{ t('adminToolCatalog.empty') }}</div>
       </t-loading>
@@ -125,6 +138,7 @@ const props = defineProps<{ embedded?: boolean }>()
 
 <style scoped lang="less">
 @import (reference) '@nexus-web/core/styles/provider-card.less';
+.operation-list { grid-column: 1 / -1; summary { cursor: pointer; color: var(--td-text-color-secondary); } }
 .tool-group { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,320px),1fr)); gap: 12px; }
 .tool-group-header { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .tool-group-header > .t-switch { margin-left: auto; }

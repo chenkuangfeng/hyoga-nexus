@@ -236,7 +236,7 @@ def test_runs_of_a_scheduled_session_get_no_questions_and_no_approvals(database)
         return result, ran
 
     def scenario(scheduled):
-        principal, tenant, session, run, _ = stack(database, ['echo', 'ask_user', 'risky'])
+        principal, tenant, session, run, _ = stack(database, ['echo', 'ask_user', 'risky'], message='请询问我')
         if scheduled:
             with database() as db, db.begin():
                 session_row = db.get(SessionRecordType, session.id)
