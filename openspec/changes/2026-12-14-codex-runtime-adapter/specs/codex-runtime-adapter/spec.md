@@ -77,7 +77,7 @@ Codex 适配器 MUST 将 `commandExecution` 与 `fileChange` 的审批请求桥�
 Codex 子进程 MUST 净化环境，隔离会话、工作区、原生技能来源与凭据。仅额外允许当前 Run 授权的只读技能和依赖目录。平台 MCP 使用限定主体、资源和操作的临时令牌，终态立即失效，长期只读端点不得获得写权限。
 
 #### Scenario: 跨进程 MCP 临时令牌鉴权与终态失效
-- **WHEN** Codex 持 Run 专属临时令牌通过 nexus 的 call 动作检索已绑定知识库，并在终态后重试
+- **WHEN** Codex 持 Run 专属临时令牌通过 `toolbox` 的 call 动作检索已绑定知识库，并在终态后重试
 - **THEN** 运行期间仅能检索当前 Run 用户有权访问且绑定在智能体范围内的知识库；Run 结束后的访问立即返回 `401 unauthorized`
 
 #### Scenario: 只读自动化与共享认证来源
@@ -139,7 +139,7 @@ Worker MUST 在复用前验证租约、授权与凭据隔离，默认按 Run 启
 - **THEN** 标记计量不完整，保留已确认的下界并停止后续执行，不覆盖已有用量或盲目重发请求
 
 ### Requirement: Codex 按运行授权共享平台技能
-平台 MUST 复核运行、用户、智能体及版本，隔离长期端点。新协议只通过 nexus 的 call 请求获授权的平台业务变更，由 Worker 复核审批。原生本地创建不自动写入平台。
+平台 MUST 复核运行、用户、智能体及版本，隔离长期端点。新协议只通过 `toolbox` 的 call 请求获授权的平台业务变更，由 Worker 复核审批。原生本地创建不自动写入平台。
 
 #### Scenario: 已绑定的技能被加载
 - **WHEN** 同一智能体分别通过 Native 和 Codex 读取技能
@@ -176,11 +176,11 @@ Worker MUST 在复用前验证租约、授权与凭据隔离，默认按 Run 启
 - **THEN** 拒绝不安全复用，重新隔离并验证，不能满足时拒绝启动
 
 ### Requirement: 4.5g 单个 Nexus MCP 工具
-新协议 MUST 在有平台授权时只注册一个 Nexus MCP Server 和一个 nexus 工具，仅支持 search、load、call。独立第三方服务及 Codex 原生工具单独计数。
+新协议 MUST 在有平台授权时只注册一个 MCP Server `nexus` 和一个工具 `toolbox`，仅支持 search、load、call。独立第三方服务及 Codex 原生工具单独计数。
 
 #### Scenario: 发现范围
 - **WHEN** 请求 tools/list 或搜索工具与技能
-- **THEN** 平台服务只列 nexus，按主体过滤搜索结果、来源和参数。无平台授权时不注册，禁止全量注入目录或未授权元数据
+- **THEN** 平台服务只列 `toolbox`，按主体过滤搜索结果、来源和参数。无平台授权时不注册，禁止全量注入目录或未授权元数据
 
 #### Scenario: 业务工具分派
 - **WHEN** call 请求已注册的平台或观澜操作

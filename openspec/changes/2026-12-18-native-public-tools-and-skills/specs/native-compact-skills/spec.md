@@ -149,7 +149,7 @@ Native 与 Codex MUST 共用平台技能身份、授权版本和个人启用关�
 
 #### Scenario: 19 同一版本跨运行时执行
 - **WHEN** 两个运行时使用同一授权版本的 text-stats
-- **THEN** Native 通过 skill、read 和 shell 使用，Codex 通过 nexus.load 取得只读目录并使用原生文件访问和原生 Shell。相同输入验证结果一致，禁止新增 MCP 脚本入口
+- **THEN** Native 通过 skill、read 和 shell 使用，Codex 通过 `toolbox` 的 load 动作 取得只读目录并使用原生文件访问和原生 Shell。相同输入验证结果一致，禁止新增 MCP 脚本入口
 
 #### Scenario: 19 切换时保留权限范围
 - **WHEN** Native 只有受控脚本权限，目标 Codex 环境只有通用终端
