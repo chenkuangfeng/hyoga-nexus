@@ -11,6 +11,7 @@ from .errors import ERROR_BODY_LIMIT, ModelFault, failure, mark_output, bound_er
 from .usage import usage_chunk
 from .prompt_cache import canonical_schema, ordered_tools
 from .protocols.state import finish, validate_calls
+from .text import visible_text
 
 
 
@@ -48,10 +49,10 @@ class OpenAICompatibleModel:
         """Yield visible text, complete tools, usage and one validated terminal."""
         messages = []
         for message in request.messages:
-            item = {'role': message.role, 'content': message.content}
+            item = {'role': message.role, 'content': visible_text(message.content)}
             if message.tool_calls:
                 item['tool_calls'] = [{'id': c.id, 'type': 'function',
-                    'function': {'name': c.name, 'arguments': c.arguments}} for c in message.tool_calls]
+                    'function': {'name': c.name, 'arguments': visible_text(c.arguments)}} for c in message.tool_calls]
             if message.tool_call_id:
                 item['tool_call_id'] = message.tool_call_id
             messages.append(item)

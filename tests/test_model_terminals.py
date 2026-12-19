@@ -95,6 +95,42 @@ def test_chat_omits_empty_reasoning_effort(effort):
 
 
 @pytest.mark.parametrize('protocol', PROTOCOLS)
+def test_provider_bound_text_drops_invisible_format_controls(protocol):
+    request = ModelRequest((
+        ModelMessage('system', 'rules\u200b'),
+        ModelMessage('user', 'hello\u200bworld'),
+        ModelMessage('assistant', '', (ToolCall('call_a', 'echo', '{"text":"a\u200b"}'),)),
+        ModelMessage('tool', 'result\u200b', tool_call_id='call_a'),
+    ), (), 1000)
+    sent = []
+
+    def handler(http_request):
+        sent.append(json.loads(http_request.content))
+        if protocol == 'openai_chat_completions':
+            return httpx.Response(200, text=wire([chat({'content': 'OK'}, 'stop')]))
+        data, events = fixtures(protocol)
+        return httpx.Response(200, text=wire(events))
+
+    async def scenario():
+        model = model_for(protocol, handler)
+        try:
+            assert [chunk.kind async for chunk in model.stream(request)] == ['text', 'done']
+        finally:
+            await model.close()
+
+    asyncio.run(scenario())
+    body = json.dumps(sent[0], ensure_ascii=False)
+    assert '\u200b' not in body
+
+
+def test_visible_text_keeps_intentional_joiners():
+    from nexus_runtimes.native.models.text import visible_text
+
+    assert visible_text('a\u200bb') == 'ab'
+    assert visible_text('👨\u200d👩\u200d👧') == '👨\u200d👩\u200d👧'
+
+
+@pytest.mark.parametrize('protocol', PROTOCOLS)
 @pytest.mark.parametrize('streaming', [True, False])
 @pytest.mark.parametrize('reason', ['normal', 'length', 'filter'])
 @pytest.mark.parametrize('calls', [True, False])

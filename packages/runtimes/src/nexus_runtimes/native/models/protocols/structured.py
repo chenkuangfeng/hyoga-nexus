@@ -7,6 +7,7 @@ import json
 import httpx
 from nexus_core.runtime import ModelChunk, RuntimeFault
 from ..errors import ERROR_BODY_LIMIT, ModelFault, failure, mark_output
+from ..text import visible_text
 from ..usage import usage_chunk
 from ..prompt_cache import canonical_schema, mark_anthropic_cache, ordered_tools
 from .state import ProtocolState
@@ -16,14 +17,16 @@ def anthropic_messages(messages):
     """Convert complete tool exchanges into Anthropic content blocks and merge adjacent roles."""
     system, wire = [], []
     for message in messages:
+        text = visible_text(message.content)
         if message.role == 'system':
-            system.append(message.content); continue
+            system.append(text); continue
         role = 'assistant' if message.role == 'assistant' else 'user'
         if message.role == 'tool':
-            content = [{'type': 'tool_result', 'tool_use_id': message.tool_call_id, 'content': message.content}]
+            content = [{'type': 'tool_result', 'tool_use_id': message.tool_call_id, 'content': text}]
         else:
-            content = [{'type': 'text', 'text': message.content}] if message.content.strip() else []
-            content.extend({'type': 'tool_use', 'id': call.id, 'name': call.name, 'input': json.loads(call.arguments)} for call in message.tool_calls)
+            content = [{'type': 'text', 'text': text}] if text.strip() else []
+            content.extend({'type': 'tool_use', 'id': call.id, 'name': call.name,
+                            'input': json.loads(visible_text(call.arguments))} for call in message.tool_calls)
         if not content:
             content = [{'type': 'text', 'text': '.'}]
         if wire and wire[-1]['role'] == role:
@@ -38,11 +41,14 @@ def responses_messages(messages):
     result = []
     for message in messages:
         if message.role == 'tool':
-            result.append({'type': 'function_call_output', 'call_id': message.tool_call_id, 'output': message.content})
+            result.append({'type': 'function_call_output', 'call_id': message.tool_call_id,
+                           'output': visible_text(message.content)})
         else:
-            if message.content.strip():
-                result.append({'role': message.role, 'content': message.content})
-            result.extend({'type': 'function_call', 'call_id': call.id, 'name': call.name, 'arguments': call.arguments} for call in message.tool_calls)
+            text = visible_text(message.content)
+            if text.strip():
+                result.append({'role': message.role, 'content': text})
+            result.extend({'type': 'function_call', 'call_id': call.id, 'name': call.name,
+                           'arguments': visible_text(call.arguments)} for call in message.tool_calls)
     return result
 
 
