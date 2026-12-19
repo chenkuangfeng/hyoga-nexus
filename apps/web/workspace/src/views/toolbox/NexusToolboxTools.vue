@@ -6,9 +6,11 @@
   <div class="tbt">
     <t-alert v-if="error" theme="error" :message="error" class="tbt-alert" />
     <t-loading :loading="loading" size="small">
-      <div v-for="entry in publicEntries" :key="entry.name" class="tbt-row">
+      <div v-for="tier in toolCardGroups(catalog, publicEntries)" :key="tier.key" class="tier-grid">
+        <h3 v-if="tier.key">{{ t(`publicTool.${tier.key}`) }}</h3>
+      <div v-for="entry in tier.items" :key="entry.key" class="tbt-row">
         <div class="tbt-main">
-          <span class="tbt-name">{{ entry.name }}</span>
+          <span class="tbt-name">{{ entry.label }}</span>
           <span v-if="entry.approval" class="tbt-badge">{{ t('nexusAgent.requiresApproval') }}</span>
           <span v-if="entry.highRisk" class="tbt-badge">{{ t('agentEditor.tools.dangerTag') }}</span>
           <span v-if="entry.partial" class="tbt-badge">{{ t('toolUi.partial') }}</span>
@@ -23,7 +25,8 @@
             </t-link>
           </template>
         </div>
-        <p class="tbt-desc">{{ publicToolUse(entry.name, t, te) }}</p>
+        <p class="tbt-desc">{{ entry.usage }}</p>
+      </div>
       </div>
       <details v-for="section in sections" :key="section.key" class="tbt-group" :open="!catalog?.public_tools">
         <summary class="tbt-title">{{ groupLabel(section.key) }} <span class="tbt-count">{{ section.tools.length }}</span></summary>
@@ -65,7 +68,7 @@ import {
   disableBuiltinResource, enableTenantTool, getAgentToolCatalog, restoreBuiltinResource,
   type AgentToolCatalog, type AgentToolEntry,
 } from '@nexus-web/core/api/nexus-agents'
-import { publicToolUse, toolDisplayName, toolDisplayDescription } from '@nexus-web/core/utils/toolPresentation'
+import { toolCards, toolCardGroups, toolDisplayName, toolDisplayDescription } from '@nexus-web/core/utils/toolPresentation'
 import { groupTools, toolAction, toolState } from './toolboxTools'
 
 const props = defineProps<{ tenantId: string }>()
@@ -80,11 +83,11 @@ const saving = ref(false)
 const publicEntries = computed(() => {
   const value = catalog.value
   if (!value?.public_tools) return []
-  return value.public_tools.map(entry => {
-    const tools = value.tools.filter(tool => Object.values(entry.actions).includes(tool.name))
+  return toolCards(value, t, te).map(entry => {
+    const tools = value.tools.filter(tool => entry.operations.includes(tool.name))
     const active = tools.filter(tool => toolState(tool) === 'available').length
     return {
-      name: entry.name, tools, enabled: active > 0, partial: active > 0 && active < tools.length,
+      ...entry, tools, enabled: active > 0, partial: active > 0 && active < tools.length,
       approval: tools.some(tool => tool.requires_approval), highRisk: tools.some(tool => tool.risk_level === 'high'),
     }
   }).filter(entry => entry.tools.length)
@@ -92,8 +95,7 @@ const publicEntries = computed(() => {
 const sections = computed(() => {
   const value = catalog.value
   if (!value?.public_tools) return groupTools(value?.tools ?? [], value?.groups ?? [])
-  const tools = value.tools.filter(tool => value.internal_operations?.includes(tool.name))
-  return tools.length ? [{ key: '平台内部权限', tools }] : []
+  return []
 })
 
 /** 按工具统一启停。中途切换空间或请求失败时停止，再读取实际状态。 */
@@ -150,6 +152,10 @@ watch(() => props.tenantId, () => { void load() }, { immediate: true })
 </script>
 
 <style scoped>
+.tier-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tier-grid h3 { grid-column: 1 / -1; font-size: var(--app-text-md); margin: 16px 0 0; }
+.tier-grid .tbt-row { padding: 14px; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-md); }
+@media (max-width: 720px) { .tier-grid { grid-template-columns: 1fr; } }
 .tbt-alert { margin-bottom: 8px; }
 .tbt-group { margin-bottom: 16px; }
 .tbt-title {
