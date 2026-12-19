@@ -6,11 +6,30 @@
   <div class="tbt">
     <t-alert v-if="error" theme="error" :message="error" class="tbt-alert" />
     <t-loading :loading="loading" size="small">
+      <div v-for="entry in publicEntries" :key="entry.name" class="tbt-row">
+        <div class="tbt-main">
+          <span class="tbt-name">{{ entry.name }}</span>
+          <span v-if="entry.approval" class="tbt-badge">{{ t('nexusAgent.requiresApproval') }}</span>
+          <span v-if="entry.highRisk" class="tbt-badge">{{ t('agentEditor.tools.dangerTag') }}</span>
+          <span v-if="entry.partial" class="tbt-badge">{{ t('toolUi.partial') }}</span>
+          <span v-if="!entry.enabled" class="tbt-badge">{{ t('nexusAgent.disabledHere') }}</span>
+          <span class="tbt-spacer" />
+          <template v-if="isAdmin">
+            <t-popconfirm v-if="entry.enabled" :content="t('nexusAgent.disableHint')" @confirm="switchPublic(entry.tools, true)">
+              <t-link theme="default" size="small" :disabled="saving">{{ t('nexusAgent.disableHere') }}</t-link>
+            </t-popconfirm>
+            <t-link v-else theme="primary" size="small" :disabled="saving" @click="switchPublic(entry.tools, false)">
+              {{ t('nexusAgent.restore') }}
+            </t-link>
+          </template>
+        </div>
+        <p class="tbt-desc">{{ publicToolUse(entry.name, t, te) }}</p>
+      </div>
       <details v-for="section in sections" :key="section.key" class="tbt-group" :open="!catalog?.public_tools">
-        <summary class="tbt-title">{{ catalog?.public_tools ? section.key : groupLabel(section.key) }} <span class="tbt-count">{{ section.tools.length }}</span></summary>
+        <summary class="tbt-title">{{ groupLabel(section.key) }} <span class="tbt-count">{{ section.tools.length }}</span></summary>
         <div v-for="tool in section.tools" :key="tool.name" :class="['tbt-row', { 'tbt-off': toolState(tool) !== 'available' }]">
           <div class="tbt-main">
-            <span class="tbt-name">{{ tool.name }}</span>
+            <span class="tbt-name">{{ catalog?.public_tools ? toolDisplayName(tool.name, t, te) : tool.name }}</span>
             <span v-if="tool.builtin" class="tbt-badge tbt-badge--muted">{{ $t('nexusAgent.builtin') }}</span>
             <span class="tbt-badge tbt-badge--muted">{{ riskLabel(tool) }}</span>
             <span v-if="tool.requires_approval" class="tbt-badge">{{ $t('nexusAgent.requiresApproval') }}</span>
@@ -31,10 +50,10 @@
               </t-link>
             </template>
           </div>
-          <p class="tbt-desc">{{ tool.description }}</p>
+          <p class="tbt-desc">{{ toolDisplayDescription(tool, t, te) }}</p>
         </div>
       </details>
-      <p v-if="!loading && !sections.length" class="tbt-empty">{{ $t('toolbox.tools.empty') }}</p>
+      <p v-if="!loading && !sections.length && !publicEntries.length" class="tbt-empty">{{ $t('toolbox.tools.empty') }}</p>
     </t-loading>
   </div>
 </template>
@@ -46,6 +65,7 @@ import {
   disableBuiltinResource, enableTenantTool, getAgentToolCatalog, restoreBuiltinResource,
   type AgentToolCatalog, type AgentToolEntry,
 } from '@nexus-web/core/api/nexus-agents'
+import { publicToolUse, toolDisplayName, toolDisplayDescription } from '@nexus-web/core/utils/toolPresentation'
 import { groupTools, toolAction, toolState } from './toolboxTools'
 
 const props = defineProps<{ tenantId: string }>()
@@ -56,16 +76,45 @@ const loading = ref(false)
 const error = ref('')
 const catalog = ref<AgentToolCatalog | null>(null)
 const isAdmin = computed(() => !!catalog.value?.can_enable_tools)
+const saving = ref(false)
+const publicEntries = computed(() => {
+  const value = catalog.value
+  if (!value?.public_tools) return []
+  return value.public_tools.map(entry => {
+    const tools = value.tools.filter(tool => Object.values(entry.actions).includes(tool.name))
+    const active = tools.filter(tool => toolState(tool) === 'available').length
+    return {
+      name: entry.name, tools, enabled: active > 0, partial: active > 0 && active < tools.length,
+      approval: tools.some(tool => tool.requires_approval), highRisk: tools.some(tool => tool.risk_level === 'high'),
+    }
+  }).filter(entry => entry.tools.length)
+})
 const sections = computed(() => {
   const value = catalog.value
   if (!value?.public_tools) return groupTools(value?.tools ?? [], value?.groups ?? [])
-  const rows = value.public_tools.map(entry => ({
-    key: entry.name + (entry.tier === 'base' ? ' · 基础' : ' · 按需'),
-    tools: value.tools.filter(tool => Object.values(entry.actions).includes(tool.name)),
-  }))
-  rows.push({ key: '平台内部权限', tools: value.tools.filter(tool => value.internal_operations?.includes(tool.name)) })
-  return rows
+  const tools = value.tools.filter(tool => value.internal_operations?.includes(tool.name))
+  return tools.length ? [{ key: '平台内部权限', tools }] : []
 })
+
+/** 按工具统一启停。中途切换空间或请求失败时停止，再读取实际状态。 */
+async function switchPublic(tools: AgentToolEntry[], disable: boolean) {
+  if (saving.value || !isAdmin.value) return
+  const scope = props.tenantId
+  saving.value = true
+  try {
+    await act(async () => {
+      for (const tool of tools) {
+        if (scope !== props.tenantId || !isAdmin.value) return
+        const action = toolAction(tool)
+        if (disable && action === 'disable') await disableBuiltinResource(scope, 'tool', tool.name)
+        if (!disable && action === 'restore') await restoreBuiltinResource(scope, 'tool', tool.name)
+        if (!disable && action === 'enable') await enableTenantTool(scope, tool.name)
+      }
+    })
+  } finally {
+    saving.value = false
+  }
+}
 
 const groupLabel = (key: string) => te(`nexusAgent.toolGroups.${key}`) ? t(`nexusAgent.toolGroups.${key}`) : key
 const riskLabel = (tool: AgentToolEntry) => t(`nexusAgent.risk.${tool.risk ?? tool.risk_level}`)
@@ -86,13 +135,15 @@ async function load() {
 
 async function act(change: () => Promise<void>) {
   error.value = ''
+  let failure = ''
   try {
     await change()
   } catch (cause) {
     const record = (cause && typeof cause === 'object' ? cause : {}) as Record<string, unknown>
-    error.value = typeof record.message === 'string' && record.message ? record.message : t('nexusAgent.switchFailed')
+    failure = typeof record.message === 'string' && record.message ? record.message : t('nexusAgent.switchFailed')
   }
   await load()
+  if (failure && !error.value) error.value = failure
 }
 
 watch(() => props.tenantId, () => { void load() }, { immediate: true })
@@ -102,6 +153,7 @@ watch(() => props.tenantId, () => { void load() }, { immediate: true })
 .tbt-alert { margin-bottom: 8px; }
 .tbt-group { margin-bottom: 16px; }
 .tbt-title {
+  flex-wrap: wrap;
   cursor: pointer; margin: 0 0 6px; font-size: var(--app-text-md); display: flex; align-items: center; gap: 8px; }
 .tbt-count { font-size: var(--app-text-xs); color: var(--td-text-color-secondary); font-weight: normal; }
 .tbt-row { padding: 8px 0; border-bottom: 1px solid var(--td-component-stroke); }

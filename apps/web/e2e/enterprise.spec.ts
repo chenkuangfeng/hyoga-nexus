@@ -1009,7 +1009,7 @@ test('企业管理员可新增编辑删除沙箱引擎配置', async ({ page, ap
   await expect(page.locator('.sandbox-card')).toHaveCount(0)
 })
 
-test('工具管理中文展示与分组子开关联动', async ({ page, api }, testInfo) => {
+test('工具管理中文展示与整项启停', async ({ page, api }, testInfo) => {
   await api.signIn()
   const root='/api/v1/tenants/a', disabled=new Set<string>()
   const tools=['bash','job_start'].map(name=>({name,description:'English tool description',group:'sandbox',
@@ -1027,27 +1027,21 @@ test('工具管理中文展示与分组子开关联动', async ({ page, api }, t
   await page.goto('tools')
   const master=page.locator('.tool-group-header [role=switch]')
   await expect(page.locator('.tool-group-header')).toContainText('shell · 基础')
-  await page.locator('.operation-list summary').click()
-  const command=page.locator('.tool-row [role=switch]').first()
-  const read=page.locator('.tool-row [role=switch]').last()
-  await expect(page.locator('.tool-row').first()).not.toContainText('English tool description')
+  await expect(page.locator('.tool-group [role=switch]')).toHaveCount(1)
+  await expect(page.locator('.operation-list')).toHaveCount(0)
+  await expect(page.locator('.tool-use')).toContainText('执行命令')
   await master.click()
   await page.locator('.t-dialog:visible').getByRole('button',{name:/^(确认|确定)$/}).click()
-  await expect(command).toHaveAttribute('aria-checked','false')
-  await expect(read).toHaveAttribute('aria-checked','false')
+  await expect(master).toHaveAttribute('aria-checked','false')
+  expect([...disabled]).toEqual(['bash', 'job_start'])
   await master.click()
-  await expect(command).toHaveAttribute('aria-checked','true')
-  await expect(read).toHaveAttribute('aria-checked','true')
-  await read.click()
-  await page.locator('.t-dialog:visible').getByRole('button',{name:/^(确认|确定)$/}).click()
-  await expect(page.getByText('部分启用',{exact:true})).toBeVisible()
-  await expect(command).toHaveAttribute('aria-checked','true')
-  await expect(read).toHaveAttribute('aria-checked','false')
+  await expect(master).toHaveAttribute('aria-checked','true')
+  expect(disabled.size).toBe(0)
   await expectResponsive(page)
   await page.screenshot({path:testInfo.outputPath('tool-group-switches.png')})
 })
 
-test('智能体工具配置中文父子开关并保存组状态和工具绑定', async ({ page, api }, testInfo) => {
+test('智能体工具配置中文单开关保存全部绑定', async ({ page, api }, testInfo) => {
   await api.signIn()
   const root='/api/v1/tenants/a'
   const writes:Record<string,unknown>[]=[]
@@ -1083,19 +1077,16 @@ test('智能体工具配置中文父子开关并保存组状态和工具绑定',
   await master.click()
   await expect(master).toHaveAttribute('aria-checked','true')
   await expect(read).toHaveAttribute('aria-checked','false')
-  await shell.locator('summary').click()
-  const children=shell.locator('.tool-card [role=switch]')
-  await expect(children).toHaveCount(2)
-  await expect(children.first()).toHaveAttribute('aria-checked','true')
-  await children.last().click()
-  await expect(children.last()).toHaveAttribute('aria-checked','false')
-  await expect(shell.getByText('部分启用',{exact:true})).toBeVisible()
+  await expect(shell).toContainText('执行命令、运行脚本或管理后台任务。')
+  await expect(editor.locator('.tool-group--read [role=switch]')).toHaveCount(1)
+  await expect(shell.locator('[role=switch]')).toHaveCount(1)
+  await expect(shell.locator('details')).toHaveCount(0)
   await expect(editor.locator('.effective-chip-label:visible')).toHaveText(['shell'])
   await page.screenshot({path:testInfo.outputPath('agent-tool-switches.png')})
   await editor.getByRole('button',{name:'保存并关闭',exact:true}).click()
   await expect(editor).toHaveCount(0)
   expect(writes).toHaveLength(1)
-  expect(writes[0]).toMatchObject({resource_bindings:[{kind:'tool',resource_id:'bash'}]})
+  expect(writes[0]).toMatchObject({resource_bindings:[{kind:'tool',resource_id:'bash'},{kind:'tool',resource_id:'job_start'}]})
 })
 
 test('空间运行配置只提交六项默认值', async ({ page, api }) => {
