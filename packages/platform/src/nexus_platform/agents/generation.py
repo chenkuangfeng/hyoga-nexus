@@ -44,11 +44,13 @@ def validate_generation(budgets: Mapping[str, Any]) -> None:
 
 
 def validate_runtime_overrides(budgets: Mapping[str, Any]) -> None:
-    """Validate the four runtime overrides; window, timeout and retries are not agent settings."""
+    """Validate agent overrides. Model timeout and retries belong to the space."""
     from nexus_platform.runs.runtime_policy import AGENT_FIELDS, BUDGET_FIELDS
     from dataclasses import asdict
     from nexus_core.native import NativePolicy
-    if set(budgets) - (AGENT_FIELDS | {'behavior', 'memory', 'generation'}):
+    from nexus_platform.agents.codex import validate_codex
+    validate_codex(budgets.get('codex', {}))
+    if set(budgets) - (AGENT_FIELDS | {'codex', 'behavior', 'memory', 'generation'}):
         raise ValueError('Unknown agent runtime setting')
     behavior = budgets.get('behavior', {})
     if not isinstance(behavior, dict) or 'model_retries' in behavior:

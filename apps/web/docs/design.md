@@ -475,3 +475,7 @@ Native 运行中发送的文字通过既有 steer 接口进入当前 Run，原�
 ### 智能体公开工具目录
 
 工作台个人智能体和企业编辑器共用 `NexusAgentEditorModal`。GET agent-tools 的 catalog_version 为 2 时，public_tools 提供公开名称、层级与动作，internal_operations 仅图片分析作为扩展卡片展示，不计入模型公开工具数，tools 保留原始授权项。公开入口开关只操作对应的可选子项，部分选择不自动补齐。新建时应用 default_tools，编辑时恢复实际绑定。Codex 展示平台接入入口 nexus.toolbox。企业工具目录按同一映射统一启停。智能体卡片 public_tool_count 表示配置入口数，运行时还受部署、场景和实时授权过滤。
+
+### 智能体运行时表单
+
+共享编辑器沿用 WeKnora `views/agent/AgentEditorModal.vue` 的强调行、左右分栏和窄屏纵排。基本信息使用 Native / Codex 分段选择，说明随选择更新。Codex 参数逐行展示，部署强制项锁定。切换时保留未保存的输入，保存 Native 时移除 Codex 覆盖。

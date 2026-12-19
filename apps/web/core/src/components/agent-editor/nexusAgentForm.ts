@@ -51,6 +51,10 @@ export interface AgentEditorForm {
   name: string
   description: string
   runtime_type: AgentRuntimeType
+  codex_mode: 'inherit' | 'default' | 'minimal' | 'empty'
+  codex_timeout: number | undefined
+  codex_strict: boolean
+  codex_offline: boolean
   system_prompt: string
   /** Model profile version id; empty until the user selects one. */
   model_id: string
@@ -176,7 +180,15 @@ function asEffort(value: unknown): ReasoningEffort {
 export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, unknown> = {}): AgentEditorForm {
   const budgets = agent.budgets || {}
   const generation = generationOf(budgets)
+  const cfg = budgets.codex
+  const options = cfg && typeof cfg === 'object' ? cfg : {}
+  const mode = 'instruction_mode' in options ? options.instruction_mode : undefined
   return {
+    codex_mode: mode === 'default' || mode === 'minimal' || mode === 'empty' ? mode : 'inherit',
+    codex_timeout: 'startup_timeout_seconds' in options && typeof options.startup_timeout_seconds === 'number'
+      ? options.startup_timeout_seconds : undefined,
+    codex_strict: 'strict_isolation' in options && options.strict_isolation === true,
+    codex_offline: 'network_access' in options && options.network_access === false,
     name: agent.name,
     description: agent.description || '',
     runtime_type: agent.runtime_type === 'codex' ? 'codex' : 'native',
@@ -225,6 +237,10 @@ export function formForNewAgent(defaults: NativeDefaults | null, modelId: string
     name: '',
     description: '',
     runtime_type: 'native',
+    codex_mode: 'inherit',
+    codex_timeout: undefined,
+    codex_strict: false,
+    codex_offline: false,
     system_prompt: '',
     model_id: modelId,
     summary_model_id: '',
@@ -293,6 +309,16 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   const generation: Record<string, unknown> = { temperature: Math.min(Math.max(form.temperature, 0), 2) }
   if (form.reasoning_effort !== 'auto') generation.reasoning_effort = form.reasoning_effort
   budgets.generation = generation
+  // 留空即继承。收紧安全策略时只提交单向覆盖，避免把部署默认值固化在版本里。
+  delete budgets.codex
+  if (form.runtime_type === 'codex') {
+    const options: Record<string, unknown> = {}
+    if (form.codex_mode !== 'inherit') options.instruction_mode = form.codex_mode
+    if (typeof form.codex_timeout === 'number') options.startup_timeout_seconds = form.codex_timeout
+    if (form.codex_strict) options.strict_isolation = true
+    if (form.codex_offline) options.network_access = false
+    if (Object.keys(options).length) budgets.codex = options
+  }
 
   // 记忆总开关继承空间和个人设置，逐轮召回仅在明确开启后生效。
   const memory: Record<string, unknown> = {}

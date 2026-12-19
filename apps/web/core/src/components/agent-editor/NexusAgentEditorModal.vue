@@ -62,23 +62,54 @@
             </div>
           </div>
 
-          <div class="setting-row">
+          <div class="setting-row setting-row--emphasize">
             <div class="setting-info">
               <label>{{ $t('nexusAgent.runtime.label') }}</label>
-              <p class="desc">{{ form.runtime_type === 'codex' ? $t('nexusAgent.runtime.codexDesc') : $t('nexusAgent.runtime.nativeDesc') }}</p>
+              <p class="desc">{{ $t(codex ? 'nexusAgent.runtime.codexDesc' : 'nexusAgent.runtime.nativeDesc') }}</p>
             </div>
             <div class="setting-control">
-              <p v-if="codex && catalog?.codex" class="desc">
-                {{ $t('nexusAgent.codexPolicy', { mode: catalog.codex.instruction_mode }) }}
-                · MCP {{ catalog.codex.mcp_configured ? '✓' : '—' }}
-                · {{ $t('nexusAgent.codexIsolation') }} {{ catalog.codex.strict_isolation ? '✓' : '—' }}
-              </p>
-              <t-radio-group v-model="form.runtime_type" variant="default-filled">
-                <t-radio-button value="native">{{ $t('nexusAgent.runtime.native') }}</t-radio-button>
-                <t-radio-button value="codex">{{ $t('nexusAgent.runtime.codex') }}</t-radio-button>
+              <t-radio-group v-model="form.runtime_type" variant="default-filled" :aria-label="$t('nexusAgent.runtime.label')">
+                <t-radio-button value="native">Native</t-radio-button>
+                <t-radio-button value="codex">Codex</t-radio-button>
               </t-radio-group>
             </div>
           </div>
+          <template v-if="codex">
+            <t-alert v-if="catalog?.codex?.mcp_configured === false" theme="warning">{{ $t('nexusAgent.runtime.unavailable') }}</t-alert>
+            <div class="setting-row">
+              <div class="setting-info">
+                <label>{{ $t('nexusAgent.runtime.mode') }}</label>
+                <p class="desc">{{ $t('nexusAgent.runtime.modeHint') }}</p>
+              </div>
+              <div class="setting-control">
+                <t-select v-model="form.codex_mode" :aria-label="$t('nexusAgent.runtime.mode')">
+                  <t-option value="inherit" :label="$t('nexusAgent.runtime.inherit') + (catalog?.codex?.instruction_mode ? ' · ' + $t('nexusAgent.runtime.' + catalog.codex.instruction_mode) : '')" />
+                  <t-option v-for="mode in ['default', 'minimal', 'empty']" :key="mode" :value="mode" :label="$t('nexusAgent.runtime.' + mode)" />
+                </t-select>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info">
+                <label for="codex-timeout">{{ $t('nexusAgent.runtime.timeout') }}</label>
+                <p id="codex-timeout-hint" class="desc">1–120 · {{ $t('nexusAgent.runtime.inherit') }} {{ catalog?.codex?.startup_timeout_seconds }}</p>
+              </div>
+              <div class="setting-control">
+                <t-input-number v-model="form.codex_timeout" :min="1" :max="120" clearable
+                  :placeholder="$t('nexusAgent.runtime.inherit')"
+                  v-number-input-label="{ id: 'codex-timeout', describedBy: 'codex-timeout-hint', label: $t('nexusAgent.runtime.timeout'), invalid: false }" />
+              </div>
+            </div>
+            <div v-for="key in (['codex_strict', 'codex_offline'] as const)" :key="key" class="setting-row">
+              <div class="setting-info">
+                <label :for="key">{{ $t('nexusAgent.runtime.' + key) }}</label>
+                <p class="desc">{{ $t(lockedCodex[key] ? 'nexusAgent.runtime.locked' : 'nexusAgent.runtime.' + key + 'Hint') }}</p>
+              </div>
+              <div class="setting-control">
+                <t-switch :id="key" :value="lockedCodex[key] || form[key]" :disabled="lockedCodex[key]"
+                  :aria-label="$t('nexusAgent.runtime.' + key)" @change="form[key] = $event === true" />
+              </div>
+            </div>
+          </template>
           <t-alert v-if="conflicts.length" theme="warning" role="status">
             {{ $t('nexusAgent.codexConflict', { names: conflicts.join(', ') }) }}
             <t-button variant="outline" size="small" :disabled="saving || skillsLoading" @click="removeConflicts">
@@ -765,6 +796,10 @@ const builtinSkills = computed(() => skills.value.filter(skill => skill.scope ==
 const spaceSkills = computed(() => skills.value.filter(skill => skill.scope !== 'builtin'))
 const boundSkill = (name: string) => form.skills.find(skill => skill.name === name)
 const codex = computed(() => form.runtime_type === 'codex')
+const lockedCodex = computed(() => ({
+  codex_strict: catalog.value?.codex?.strict_isolation === true,
+  codex_offline: catalog.value?.codex?.network_access === false,
+}))
 const authoring = computed(() => form.tool_access === 'read_only' ? [] : catalog.value?.codex?.authoring_tools ?? [])
 const toolCompatible = (name: string) => {
   if (!codex.value) return true

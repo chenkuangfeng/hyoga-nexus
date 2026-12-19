@@ -288,6 +288,7 @@ fetch_max_bytes = 2000000
 fetch_max_chars = 20000
 
 [codex]
+# 智能体基本信息可覆盖基础指令和启动超时，也可强制严格隔离、禁止命令联网。未设置时继承以下部署值。
 # default 保留内置基础指令，minimal 仅在可保存技能时提示确认结果，empty 始终清空基础指令。
 # minimal 和 empty 均不注入 CLI 权限长文和环境块，保留沙箱与审批。
 instruction_mode = "default"

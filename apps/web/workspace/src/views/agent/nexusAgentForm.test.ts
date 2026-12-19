@@ -208,3 +208,19 @@ test('codex runtime preserves runtime_type and filters unsupported native-only t
   const toolIds = draft.resource_bindings.filter(b => b.kind === 'tool').map(b => b.resource_id).sort()
   assert.deepEqual(toolIds, ['load_skill', 'read_skill_file', 'search_knowledge', 'web_search'])
 })
+
+test('Codex overrides round-trip, inherit independently and stay out of Native drafts', () => {
+  const codex = { instruction_mode: 'minimal', startup_timeout_seconds: 24, strict_isolation: true, network_access: false }
+  const base = agent({ runtime_type: 'codex', budgets: { codex } })
+  const form = formFromAgent(base)
+  const saved = () => draftFromForm(form, base, null, TENANT).budgets.codex
+  assert.deepEqual(saved(), codex)
+  form.runtime_type = 'native'
+  assert.equal(saved(), undefined)
+  form.runtime_type = 'codex'
+  form.codex_timeout = undefined
+  form.codex_mode = 'inherit'
+  assert.deepEqual(saved(), { strict_isolation: true, network_access: false })
+  form.codex_strict = form.codex_offline = false
+  assert.equal(saved(), undefined)
+})
