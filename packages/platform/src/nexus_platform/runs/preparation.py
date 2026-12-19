@@ -14,7 +14,7 @@ from nexus_core.platform import CredentialRef, Principal, RunStatus, utc_now
 from nexus_core.runtime import ModelMessage, RuntimeFault, RuntimeOutcome, RuntimeProgress, ToolCall
 from nexus_platform.errors import PlatformError
 from nexus_platform.models.provider_settings import authorize_model
-from nexus_platform.identity.service import principal_for_user, require_membership, require_tenant
+from nexus_platform.identity.service import principal_for_user, require_tenant_membership
 from nexus_platform.persistence.models import (
     AgentRecord,
     SessionRecord,
@@ -32,6 +32,7 @@ from nexus_platform.persistence.models import (
     SessionSkillSnapshotRecord,
 )
 from nexus_platform.runs.service import append_event, transition_run
+from nexus_platform.runs.events import append_events
 from nexus_platform.sessions.projection_cache import ProjectionCache
 from nexus_platform.authz.audit import audit
 from nexus_platform.agents.access import require_agent_permission
@@ -177,8 +178,7 @@ class ExecutionPreparer:
                 auth_start = time.perf_counter()
                 user = db.get(UserRecord, run.principal_id)
                 # Keep ORM rows alive for the identity map during this transaction only.
-                _tenant = require_tenant(db, run.tenant_id)
-                _membership = require_membership(db, run.tenant_id, run.principal_id)
+                _tenant, _membership = require_tenant_membership(db, run.tenant_id, run.principal_id)
                 if not user or user.status != 'active':
                     raise RuntimeFault('run_authorization_denied')
                 agent_row = db.get(AgentRecord, UUID(run.config_snapshot['agent_id']))
@@ -539,16 +539,17 @@ class ContextPreparationService:
                 run.lease_owner, run.lease_until = worker_id, task.lease_until
                 from nexus_platform.schedule.service import sync_run_started
                 sync_run_started(db, run.id, now=run.started_at)
-                append_event(db, run.id, 'run.started', {'status': 'running', 'attempt': run.attempt})
-                for kind, payload in prepared.events:
-                    append_event(db, run.id, kind, payload)
                 preparation_ms = round((time.perf_counter() - prepared.started_at) * 1000, 3)
-                append_event(db, run.id, 'context.assembled', {
-                    'assembly_id': assembled.manifest.assembly_id, 'layout_version': 'v1',
-                    'source_watermark': c.source_watermark, 'block_count': len(blocks),
-                    'dependency_count': len(assembled.manifest.dependencies),
-                    'prepare_ms': preparation_ms, 'preparation_cache_hits': list(c.preparation_hits),
-                    'blocks': [{'source': b.source, 'chars': len(b.text), 'digest': b.digest} for b in blocks]})
+                append_events(db, run.id, [
+                    ('run.started', {'status': 'running', 'attempt': run.attempt}),
+                    *prepared.events,
+                    ('context.assembled', {
+                        'assembly_id': assembled.manifest.assembly_id, 'layout_version': 'v1',
+                        'source_watermark': c.source_watermark, 'block_count': len(blocks),
+                        'dependency_count': len(assembled.manifest.dependencies),
+                        'prepare_ms': preparation_ms, 'preparation_cache_hits': list(c.preparation_hits),
+                        'blocks': [{'source': b.source, 'chars': len(b.text), 'digest': b.digest} for b in blocks]}),
+                ])
                 return replace(c, messages=assembled.messages, snapshot=assembled, context_blocks=tuple(blocks),
                                preparation_ms=preparation_ms), False
             except (PlatformError, RuntimeFault) as exc:

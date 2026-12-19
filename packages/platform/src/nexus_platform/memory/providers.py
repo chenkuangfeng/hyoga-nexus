@@ -42,6 +42,8 @@ STALL_LIMIT = 3
 PAUSE = 600.0
 #: Characters of provider text kept per hook result.
 TEXT_LIMIT = 2000
+#: Distinguishes "caller passed the loaded space row" (including ``None``) from "load it here".
+_UNSET = object()
 
 _REGISTRY: dict[str, MemoryProviderPort] = {}
 _FAILURES: dict[str, int] = {}
@@ -76,19 +78,20 @@ def registered() -> list[str]:
     return sorted(_REGISTRY)
 
 
-def selected_provider(db: Session, tenant_id: UUID) -> MemoryProviderPort | None:
+def selected_provider(db: Session, tenant_id: UUID, *, space=_UNSET) -> MemoryProviderPort | None:
     """Configured implementation regardless of transient circuit-breaker availability.
 
     A temporary outage does not revoke permission to already frozen provider material.
     Removing/changing the space setting or unregistering the implementation does.
+    ``space`` lets a caller that already loaded the row reuse it; pass ``None`` when no row exists.
     """
-    row = db.get(MemorySpaceSettingsRecord, tenant_id)
+    row = db.get(MemorySpaceSettingsRecord, tenant_id) if space is _UNSET else space
     return _REGISTRY.get((row.memory_provider if row else None) or '')
 
 
-def provider_for(db: Session, tenant_id: UUID) -> MemoryProviderPort | None:
+def provider_for(db: Session, tenant_id: UUID, *, space=_UNSET) -> MemoryProviderPort | None:
     """The selected provider when its failure circuit is not currently paused."""
-    provider = selected_provider(db, tenant_id)
+    provider = selected_provider(db, tenant_id, space=space)
     if provider is None or _PAUSED_UNTIL.get(provider.name, 0) > time.monotonic():
         return None
     return provider

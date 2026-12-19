@@ -76,3 +76,19 @@ def require_tenant(session: Session, tenant_id: UUID) -> TenantRecord:
     if tenant is None or tenant.status != "active":
         raise NotFound("Tenant not found")
     return tenant
+
+
+def require_tenant_membership(session: Session, tenant_id: UUID, user_id: UUID) -> tuple[TenantRecord, MembershipRecord]:
+    """Load an active tenant and the user's active membership in one round trip.
+
+    Same failure shape as calling ``require_tenant`` then ``require_membership``; the joined read is
+    used on the Run preparation hot path, where both rows are needed on every turn.
+    """
+    row = session.execute(
+        select(TenantRecord, MembershipRecord)
+        .join(MembershipRecord, MembershipRecord.tenant_id == TenantRecord.id)
+        .where(TenantRecord.id == tenant_id, MembershipRecord.user_id == user_id)
+    ).first()
+    if row is None or row[0].status != "active" or row[1].status != "active":
+        raise NotFound("Tenant not found")
+    return row[0], row[1]

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from nexus_core.platform import new_id, utc_now
 from nexus_core.runtime import ModelMessage
 from nexus_platform.errors import PlatformError
-from nexus_platform.persistence.models import MessageRecord, RunRecord, SessionRecord
+from nexus_platform.persistence.models import MessageRecord, PlatformResourceRecord, RunRecord, SessionRecord
 from nexus_platform.authz.resources import authorize_resource
 from .domain import Run
 
@@ -49,6 +49,25 @@ def _grant_allowed(db: Session, key: tuple) -> bool:
         return True
     except PlatformError:
         return False
+
+
+def _direct_resources(db: Session, keys) -> set[tuple]:
+    """Resolve space-owned registrations for many keys in one query.
+
+    Only keys the scalar direct branch would accept are returned. Shared, builtin and genuinely
+    missing resources stay with ``_grant_allowed``, so precedence and revocation keep its rules.
+    """
+    candidates = {key for key in keys if key[3] is None or str(key[3]) == str(key[0])}
+    if not candidates:
+        return set()
+    rows = db.execute(select(
+        PlatformResourceRecord.tenant_id, PlatformResourceRecord.kind,
+        PlatformResourceRecord.resource_id, PlatformResourceRecord.version_id).where(
+        PlatformResourceRecord.active.is_(True),
+        PlatformResourceRecord.tenant_id.in_({key[0] for key in candidates}),
+        PlatformResourceRecord.resource_id.in_({key[2] for key in candidates}))).all()
+    available = {(tenant, kind, resource_id, version or '') for tenant, kind, resource_id, version in rows}
+    return {key for key in candidates if (key[0], key[1], key[2], key[4] or '') in available}
 
 
 def histories_allowed(db: Session, runs, *, viewer: RunRecord | None = None) -> dict[UUID, bool]:
@@ -98,6 +117,10 @@ def histories_allowed(db: Session, runs, *, viewer: RunRecord | None = None) -> 
             source_decisions[scope] = {d: sources_allowed(db, owner, (d,)) for d in dependencies}
     decisions: dict[tuple, bool] = {}
     results: dict[UUID, bool] = {}
+    direct = _direct_resources(db, {
+        (run.tenant_id, resource['kind'], resource['resource_id'], resource['source_tenant_id'],
+         resource.get('resource_version_id'))
+        for run in runs for resource in run.config_snapshot.get('resources', [])})
     for run in runs:
         allowed = True
         for resource in run.config_snapshot.get('resources', []):
@@ -105,13 +128,16 @@ def histories_allowed(db: Session, runs, *, viewer: RunRecord | None = None) -> 
                    resource.get('resource_version_id'))
             if key not in decisions:
                 try:
-                    batch = batches[run.tenant_id]
-                    if batch is None:
-                        decisions[key] = _grant_allowed(db, key)
-                    else:
-                        batch.authorize(resource['kind'], resource['resource_id'],
-                            UUID(resource['source_tenant_id']), resource.get('resource_version_id'))
+                    if key in direct:
                         decisions[key] = True
+                    else:
+                        batch = batches[run.tenant_id]
+                        if batch is None:
+                            decisions[key] = _grant_allowed(db, key)
+                        else:
+                            batch.authorize(resource['kind'], resource['resource_id'],
+                                UUID(resource['source_tenant_id']), resource.get('resource_version_id'))
+                            decisions[key] = True
                 except PlatformError:
                     decisions[key] = False
             if not decisions[key]:

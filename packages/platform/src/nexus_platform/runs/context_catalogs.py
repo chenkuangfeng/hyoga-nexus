@@ -58,8 +58,11 @@ class MemoryContextProvider:
         from nexus_platform.memory.switches import memory_state
         from nexus_platform.memory.repository import PreparationMemoryRepository
         from nexus_platform.memory import providers
+        from nexus_platform.persistence.models import MemorySpaceSettingsRecord
+        # One space-settings read serves both the switch decision and provider selection.
+        space = db.get(MemorySpaceSettingsRecord, run.tenant_id)
         if not memory_state(db, tenant_id=run.tenant_id, owner_id=run.principal_id,
-                            agent_budgets=agent.budgets).available:
+                            agent_budgets=agent.budgets, space=space).available:
             return MemoryContribution((), False)
         repository = PreparationMemoryRepository(db)
         snapshot = session_snapshot(db, tenant_id=run.tenant_id, owner_id=run.principal_id,
@@ -89,7 +92,7 @@ class MemoryContextProvider:
                 blocks.append(ContextBlock('memory:recall', 'memory', 'user', 'history_prefix', 10,
                     recall.text, dependencies=tuple(ContextDependency('memory', item['id'], str(item['version']))
                                                     for item in recall.entries)))
-        provider = providers.provider_for(db, run.tenant_id)
+        provider = providers.provider_for(db, run.tenant_id, space=space)
         # 平台索引不进入模型。仅复用当前提供者经转义的独立引用片段。
         provider_dependencies = tuple(d for d in snapshot_dependencies if d.kind == 'provider')
         if provider and provider_dependencies:

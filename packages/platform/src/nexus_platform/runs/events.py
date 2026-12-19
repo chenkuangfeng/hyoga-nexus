@@ -35,6 +35,10 @@ class RunEventWriter:
         """Allocate and flush the event; caller rollback also removes this event."""
         return self.repository.append(run_id, kind, payload, at)
 
+    def append_many(self, run_id: UUID, events, at: datetime) -> list[StoredEvent]:
+        """Append consecutive events with one sequence allocation."""
+        return self.repository.append_many(run_id, events, at)
+
 
 def list_events(session: Session, principal: Principal, tenant_id: UUID, run_id: UUID,
                 after_sequence: int, limit: int = 200):
@@ -45,3 +49,8 @@ def list_events(session: Session, principal: Principal, tenant_id: UUID, run_id:
 def append_event(session: Session, run_id: UUID, event_type: str, payload: dict[str, Any], occurred_at=None):
     """Compatibility append; the caller still owns transaction and parent Run lock."""
     return RunEventWriter(SqlAlchemyRunEventRepository(session)).append(run_id, event_type, payload, occurred_at or utc_now())
+
+
+def append_events(session: Session, run_id: UUID, events, occurred_at=None):
+    """Append several ``(event_type, payload)`` pairs with one MAX(sequence) read."""
+    return RunEventWriter(SqlAlchemyRunEventRepository(session)).append_many(run_id, events, occurred_at or utc_now())

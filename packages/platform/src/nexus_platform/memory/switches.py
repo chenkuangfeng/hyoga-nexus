@@ -30,9 +30,12 @@ from nexus_platform.tenants.service import ADMIN_ROLES
 
 
 def memory_state(db: Session, *, tenant_id: UUID, owner_id: UUID,
-                 agent_budgets: Mapping[str, Any] | None = None) -> rules.MemoryState:
-    """Effective memory state for one owner; pass the agent version's budgets when a Run is involved."""
-    space = db.get(MemorySpaceSettingsRecord, tenant_id)
+                 agent_budgets: Mapping[str, Any] | None = None, space=UNSET) -> rules.MemoryState:
+    """Effective memory state for one owner; pass the agent version's budgets when a Run is involved.
+
+    ``space`` lets a caller that already loaded the space row reuse it; pass ``None`` when no row exists.
+    """
+    space = db.get(MemorySpaceSettingsRecord, tenant_id) if space is UNSET else space
     member = db.get(MemoryCaptureSettingsRecord, (tenant_id, owner_id))
     return rules.resolve(
         space_enabled=space.enabled if space else rules.DEFAULT_SPACE_ENABLED,

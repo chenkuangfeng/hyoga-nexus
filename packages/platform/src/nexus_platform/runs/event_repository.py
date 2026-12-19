@@ -48,3 +48,25 @@ class SqlAlchemyRunEventRepository:
         from nexus_core.run_events import BusEvent
         queue_event(self.session, BusEvent(str(run_id), kind, payload, sequence, at.isoformat() if at else None))
         return row
+
+    def append_many(self, run_id: UUID, events, at: datetime) -> list[RunEventRecord]:
+        """Append several events with one sequence allocation; caller still holds the parent Run lock.
+
+        ``events`` is an iterable of ``(kind, payload)`` pairs. Sequences stay consecutive and are
+        flushed together, so a batch costs one MAX read instead of one per event.
+        """
+        sequence = self.session.scalar(select(func.coalesce(func.max(RunEventRecord.sequence), 0)).where(
+            RunEventRecord.run_id == run_id))
+        from nexus_platform.runs.bus.hook import queue_event
+        from nexus_core.run_events import BusEvent
+        rows = []
+        for kind, payload in events:
+            sequence += 1
+            row = RunEventRecord(id=new_id(), run_id=run_id, sequence=sequence, event_type=kind,
+                                 schema_version=1, payload=payload, occurred_at=at)
+            self.session.add(row)
+            rows.append(row)
+            queue_event(self.session, BusEvent(str(run_id), kind, payload, sequence,
+                                               at.isoformat() if at else None))
+        self.session.flush()
+        return rows
