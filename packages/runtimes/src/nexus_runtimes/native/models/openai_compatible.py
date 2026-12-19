@@ -7,7 +7,7 @@ import httpx
 from openai import AsyncOpenAI, APIError, APIConnectionError, APIStatusError, APITimeoutError
 from nexus_core.schema import sanitize as sanitize_schema
 from nexus_core.runtime import ModelChunk, ModelRequest, RuntimeFault
-from .errors import ERROR_BODY_LIMIT, ModelFault, failure, mark_output, bound_error_response
+from .errors import ERROR_BODY_LIMIT, ModelFault, failure, log_provider_failure, mark_output, bound_error_response
 from .usage import usage_chunk
 from .prompt_cache import canonical_schema, ordered_tools
 from .protocols.state import finish, validate_calls
@@ -180,8 +180,10 @@ class OpenAICompatibleModel:
         except APIStatusError as exc:
             # Classify structured fields only. SDK exception bodies never leave this frame.
             body = exc.body if len(exc.response.content) <= ERROR_BODY_LIMIT else None
+            log_provider_failure(exc.status_code, body)
             raise mark_output(failure(body, status=exc.status_code, headers=exc.response.headers), started) from None
         except APIError as exc:
+            log_provider_failure(None, exc.body)
             raise mark_output(failure(exc.body), started) from None
         except RuntimeFault as exc:
             raise mark_output(exc, started) from None

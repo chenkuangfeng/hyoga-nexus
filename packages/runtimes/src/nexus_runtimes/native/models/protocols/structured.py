@@ -6,7 +6,7 @@ usage, tool argument deltas and terminal status. Only normalized core chunks lea
 import json
 import httpx
 from nexus_core.runtime import ModelChunk, RuntimeFault
-from ..errors import ERROR_BODY_LIMIT, ModelFault, failure, mark_output
+from ..errors import ERROR_BODY_LIMIT, ModelFault, failure, log_provider_failure, mark_output
 from ..text import visible_text
 from ..usage import usage_chunk
 from ..prompt_cache import canonical_schema, mark_anthropic_cache, ordered_tools
@@ -107,6 +107,7 @@ class StructuredModel:
                         error = json.loads(body)
                     except (ValueError, RecursionError):
                         error = None
+                    log_provider_failure(response.status_code, error)
                     raise failure(error, status=response.status_code, headers=response.headers)
                 if not streaming:
                     body = bytearray()

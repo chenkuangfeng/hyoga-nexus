@@ -130,6 +130,29 @@ def test_visible_text_keeps_intentional_joiners():
     assert visible_text('👨\u200d👩\u200d👧') == '👨\u200d👩\u200d👧'
 
 
+def test_provider_rejection_is_logged_for_operators(caplog):
+    def handler(_):
+        return httpx.Response(400, json={'error': {
+            'type': 'invalid_request_error', 'code': 'invalid_value', 'param': 'messages',
+            'message': 'messages contain unsupported characters'}})
+
+    async def scenario():
+        model = model_for('openai_chat_completions', handler)
+        try:
+            with pytest.raises(RuntimeFault) as fault:
+                async for _ in model.stream(REQUEST):
+                    pass
+            assert fault.value.code == 'model_request_rejected'
+            assert fault.value.details == {}
+        finally:
+            await model.close()
+
+    with caplog.at_level('WARNING'):
+        asyncio.run(scenario())
+    assert 'invalid_request_error' in caplog.text and 'param=messages' in caplog.text
+    assert 'messages contain unsupported characters' in caplog.text
+
+
 @pytest.mark.parametrize('protocol', PROTOCOLS)
 @pytest.mark.parametrize('streaming', [True, False])
 @pytest.mark.parametrize('reason', ['normal', 'length', 'filter'])

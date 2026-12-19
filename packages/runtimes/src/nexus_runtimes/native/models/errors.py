@@ -5,6 +5,7 @@ at revisions a9a36b4 (GenericAgent) and e1f9a6166 (WeKnora). Retry differences a
 """
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+import logging
 import math
 import httpx
 
@@ -12,6 +13,7 @@ from nexus_core.runtime import RuntimeFault
 
 RETRYABLE = {'model_timeout', 'model_rate_limited', 'model_provider_unavailable'}
 ERROR_BODY_LIMIT = 65536
+_LOG = logging.getLogger(__name__)
 
 
 class ModelFault(RuntimeFault):
@@ -81,6 +83,25 @@ def failure(value=None, *, status=None, headers=None):
     else:
         code = 'model_response_failed'
     return ModelFault(code, retry_after=retry_after(headers.get('retry-after')) if headers else None)
+
+
+def log_provider_failure(status, value) -> None:
+    """Log bounded structured provider fields for operators; the raw body never leaves this frame."""
+    try:
+        error = value.get('error', value) if isinstance(value, dict) else {}
+        if not isinstance(error, dict):
+            error = {}
+        parts = [f'status={status}']
+        for key in ('code', 'type', 'param'):
+            field = error.get(key)
+            if isinstance(field, str) and field:
+                parts.append(f'{key}={field[:80]}')
+        message = error.get('message')
+        if isinstance(message, str) and message:
+            parts.append(f'message={message[:300]}')
+        _LOG.warning('Model provider rejected the request: %s', ' '.join(parts))
+    except Exception:
+        return
 
 
 def mark_output(exc, started):

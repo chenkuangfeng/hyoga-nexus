@@ -4,6 +4,7 @@
 2. `OpenAICompatibleModel` 在构造 `messages` 时清洗 content 和 `tool_calls[].function.arguments`；`StructuredModel` 的 Anthropic/Responses 消息转换同样清洗。摘要模型和连接测试复用同一适配器，因此无需单独分支。
 3. 清洗只作用于发送给供应商的 wire 副本。`RunContext`、消息表、工具输出、摘要来源和轨迹请求快照仍保存原文，便于审计和后续排查。
 4. 该处理不扩大或缩小授权，不改变工具名、调用标识、参数结构和终止判定；仅去除无可见语义的格式控制字符。
+5. 供应商仍拒绝时，适配器在服务端日志记录有界的 `status/code/type/param/message`；对外错误详情仍只保留通用原因和计数，避免把供应商原文暴露给客户端。
 
 ## 风险
 
