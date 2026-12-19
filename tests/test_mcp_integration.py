@@ -495,6 +495,11 @@ def test_published_tool_cards_over_streamable_http(database):
         specs = _run(mcp_client.discover(config, timeout=15))
         assert [s.name for s in specs] == sorted(names)
         assert all(s.read_only_hint for s in specs)
+        tools = {s.name: s for s in specs}
+        assert "search knowledge bases" in tools["knowledge"].description.lower()
+        assert "read(document_id)" in tools["knowledge"].input_schema["properties"]["action"]["description"]
+        assert "save" not in tools["skill"].description
+        assert "URL" in tools["web_fetch"].input_schema["properties"]["url"]["description"]
         result = _run(mcp_client.call(config, "knowledge", {"action": "list"}, timeout=15))
         assert "No readable knowledge base" in result.data
         for name, args in [("skill", {"action": "save", "name": "sample"}),

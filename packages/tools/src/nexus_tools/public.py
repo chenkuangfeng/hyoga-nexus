@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from nexus_core.native import BUILTIN_TOOL_NAMES
 from nexus_core.native.public_tools import ACTIONS
+from nexus_core.native.tool_guidance import annotate, purpose
 from nexus_core.runtime import ToolResult
 from .gateway import AuthorizedToolGateway
 
@@ -35,7 +36,8 @@ def project_public(originals):
             continue
         item = max(allowed.values(), key=lambda d: (d.side_effects, d.requires_approval))
         if len(actions) == 1 and not drafts:
-            projected.append(replace(item, name=name))
+            projected.append(replace(item, name=name, description=purpose(name, allowed),
+                                     parameters=annotate(name, item.parameters, allowed)))
             continue
         selector = "mode" if name in ("schedule", "shell", "read") else "action"
         props = {k: v for mode, d in allowed.items() if mode != "draft"
@@ -47,21 +49,17 @@ def project_public(originals):
         if drafts:
             for field in {"read": ["path"], "write": ["path", "content"], "edit": ["path", "old", "new"]}[name]:
                 props.setdefault(field, {"type": "string"})
-        if name not in ("write", "edit"):
-            props[selector] = {"type": "string", "enum": list(allowed)}
-        description = " | ".join(f"{key}({', '.join(d.parameters.get('required', []))})"
-                                 for key, d in allowed.items())
-        if drafts:
-            description = description.replace("draft(action)", "draft: /drafts/<name>/SKILL.md or attachment")
         if name in ("write", "edit"):
-            description = "Workspace or " + description if len(allowed) > 1 else description
             required = ["path", "content"] if name == "write" else ["path", "old", "new"]
         else:
-            description = f"Select {selector}: {description}"
+            signatures = [f"{key}({', '.join(d.parameters.get('required', []))})"
+                          if key != "draft" else "draft(path)" for key, d in allowed.items()]
+            props[selector] = {"type": "string", "enum": list(allowed),
+                               "description": "Required arguments by operation: " + ", ".join(signatures)}
             required = [selector]
-        projected.append(replace(item, name=name, description=description,
-            parameters={"type": "object", "properties": props, "required": required,
-                        "additionalProperties": False}))
+        schema = {"type": "object", "properties": props, "required": required, "additionalProperties": False}
+        projected.append(replace(item, name=name, description=purpose(name, allowed),
+                                 parameters=annotate(name, schema, allowed)))
     projected_names = {d.name for d in projected}
     projected.extend(d for n, d in originals.items() if n not in BUILTIN_TOOL_NAMES and n not in projected_names)
     return tuple(projected)
