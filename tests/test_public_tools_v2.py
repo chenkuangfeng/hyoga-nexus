@@ -169,3 +169,47 @@ def test_skill_save_is_a_scoped_action():
     assert g.target(request).name == "save_skill"
     assert g.target(ToolCall("save", "skill", '{"action":"save","name":"notes","version":2}')) is None
     assert g.target(call("save_skill")) is None
+
+
+def test_tool_guidance_matches_granted_operations():
+    """完整目录和部分授权均只说明可用动作，不能修改注册表。"""
+    originals = {d.name: d for d in builtins().definitions()}
+    before = json.dumps(originals["read_file"].parameters)
+    tools = {d.name: d for d in project_public(originals)}
+    assert set(tools) == set(ACTIONS)
+    assert all(d.description.endswith(".") and "(" not in d.description for d in tools.values())
+    assert all(field.get("description") for d in tools.values() for field in d.parameters["properties"].values())
+    assert "Create requires" in tools["schedule"].parameters["properties"]["action"]["description"]
+    assert "draft(path)" in tools["read"].parameters["properties"]["mode"]["description"]
+    assert "save" in tools["skill"].description
+    assert "visual question" in originals["analyze_image"].description
+    subset = {d.name: d for d in project_public({k: originals[k] for k in ("read_file", "load_skill")})}
+    assert "draft" not in json.dumps(subset["read"].parameters)
+    assert "save" not in subset["skill"].description
+    assert "load(name)" in subset["skill"].parameters["properties"]["action"]["description"]
+    assert json.dumps(originals["read_file"].parameters) == before
+
+
+def test_tool_guidance_reaches_chat_completions():
+    """捕获 SDK 序列化后的请求体，确保用途及动作参数提示均可见。"""
+    import httpx
+    from nexus_core.runtime import ModelRequest
+    from nexus_runtimes.native.models.openai_compatible import OpenAICompatibleModel
+
+    def respond(request):
+        tool = json.loads(request.content)["tools"][0]["function"]
+        assert tool["description"] == "Read document sections."
+        assert "read(document_id)" in tool["parameters"]["properties"]["action"]["description"]
+        return httpx.Response(200, json={"choices": [{"index": 0, "finish_reason": "stop",
+            "message": {"role": "assistant", "content": "ok"}}]})
+
+    async def send():
+        client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        model = OpenAICompatibleModel(model="test", api_key="test", http_client=client, options={"stream": False})
+        try:
+            request = ModelRequest((), project_public(gateway("read_document").originals), 128)
+            return [chunk async for chunk in model.stream(request)]
+        finally:
+            await model.close()
+
+    assert asyncio.run(send())

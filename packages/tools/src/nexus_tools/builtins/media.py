@@ -37,9 +37,10 @@ def media_tools():
         return ToolResult(PREFIX + answer.strip() if answer.strip() else 'The vision model returned no text.')
 
     yield RegisteredTool(ToolDefinition('analyze_image',
-        'Look at an image file in the workspace (png, jpg, webp, gif) and answer a question about it, or describe it.',
+        'Inspect a workspace image to describe its contents or answer a visual question.',
         {'type': 'object', 'properties': {
             'path': {'type': 'string', 'minLength': 1, 'maxLength': 1024, 'description': 'Absolute virtual path, e.g. /workspace/chart.png'},
-            'question': {'type': 'string', 'maxLength': 2000}},
+            'question': {'type': 'string', 'maxLength': 2000,
+                         'description': 'What to examine. Omit for a general description.'}},
          'required': ['path'], 'additionalProperties': False},
         read_only=True, idempotent=True, risk='probe', timeout_seconds=150), analyze, lambda r: r.data)

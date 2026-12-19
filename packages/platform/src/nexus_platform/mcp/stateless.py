@@ -17,6 +17,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import sessionmaker, Session
 
+from nexus_core.native.tool_guidance import annotate, purpose
 from nexus_core.runtime import ToolDefinition, ToolResult
 from nexus_platform.errors import Forbidden, NotFound, PlatformError
 from .common import ENDPOINT_ACTIONS, READ_ONLY_TOOL_NAMES
@@ -203,12 +204,6 @@ assert set(TOOL_DEFINITIONS) == READ_ONLY_TOOL_NAMES
 
 def _endpoint_definition(name: str, actions: dict[str, str]) -> ToolDefinition:
     """合并入口使用扁平参数。列出动作签名，调用时仍用细项原始 schema 严格校验。"""
-    descriptions = {
-        "knowledge": "Search knowledge bases, read documents and explore related entities.",
-        "skill": "Find private skills and read their instructions or resource files.",
-        "memory": "Search and read published memories and procedures.",
-        "history": "Search past conversations and read surrounding messages.",
-    }
     properties = {}
     signatures = []
     for action, operation in actions.items():
@@ -222,11 +217,15 @@ def _endpoint_definition(name: str, actions: dict[str, str]) -> ToolDefinition:
             else:
                 properties[key] = field
     selector = {"type": "string", "enum": list(actions), "description": "Required arguments: " + ", ".join(signatures)}
-    return _def(name, descriptions[name], {"type": "object", "required": ["action"],
-                "properties": {"action": selector, **properties}, "additionalProperties": False})
+    schema = {"type": "object", "required": ["action"], "properties": {"action": selector, **properties},
+              "additionalProperties": False}
+    return _def(name, purpose(name, actions), annotate(name, schema, actions))
 
 
 _ENDPOINT_DEFINITIONS = {**TOOL_DEFINITIONS, **{
+    name: _def(name, purpose(name, {}), annotate(name, TOOL_DEFINITIONS[name].parameters, {}), probe=True)
+    for name in ("web_search", "web_fetch")
+}, **{
     name: _endpoint_definition(name, actions) for name, actions in ENDPOINT_ACTIONS.items()
 }}
 
