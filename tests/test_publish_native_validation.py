@@ -48,6 +48,7 @@ def test_a_valid_behavior_saves_on_create_and_update(database):
     {'compact_low_ratio': 0.9, 'compact_high_ratio': 0.5},  # retired / unknown key
     {'model_retries': 99},                                  # above the allowed range
     {'sandbox_exec_timeout_seconds': 0},                    # below the allowed range
+    {'working_memory': 'false'},                            # must be a boolean
     {'unknown_key': 1},                                     # not a Native setting
 ])
 def test_create_and_update_reject_invalid_native_behavior(database, behavior):

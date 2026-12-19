@@ -73,6 +73,8 @@ export interface AgentEditorForm {
   /** Null inherits the percentage from the space. */
   compaction_threshold_percent: number | null
   max_run_seconds: number | null
+  /** `budgets.behavior.working_memory`: false stops the per-turn runtime envelope; true keeps the default. */
+  working_memory: boolean
   max_iterations: number
   /** Seconds; null means "follow the default". */
   allowed_tools: string[]
@@ -206,6 +208,7 @@ export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, un
     compaction_threshold_percent: typeof budgets.compaction_threshold_percent === 'number'
       ? budgets.compaction_threshold_percent : null,
     max_run_seconds: typeof budgets.max_seconds === 'number' ? budgets.max_seconds : null,
+    working_memory: (budgets.behavior as Record<string, unknown> | undefined)?.working_memory !== false,
 
     max_iterations: numberOr(budgets.max_rounds, DEFAULT_MAX_ROUNDS),
 
@@ -255,6 +258,7 @@ export function formForNewAgent(defaults: NativeDefaults | null, modelId: string
     follow_space_runtime: true,
     compaction_threshold_percent: null,
     max_run_seconds: numberOr(budgets.max_seconds, 600),
+    working_memory: defaults?.settings.behavior.working_memory !== false,
 
     max_iterations: numberOr(budgets.max_rounds, DEFAULT_MAX_ROUNDS),
 
@@ -349,6 +353,9 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   // An empty profile means "the deployment's default": the key is dropped rather than stored as an empty string.
   if (form.sandbox_profile) behavior.sandbox_profile = form.sandbox_profile
   else delete behavior.sandbox_profile
+  // 默认开启：只保存关闭值，避免把运行时默认固化成版本配置。
+  if (form.working_memory) delete behavior.working_memory
+  else behavior.working_memory = false
   // Only explicit choices are stored; an agent with none inherits every group's default.
   if (Object.keys(form.tool_groups_enabled).length) behavior.tool_groups_enabled = { ...form.tool_groups_enabled }
   else delete behavior.tool_groups_enabled

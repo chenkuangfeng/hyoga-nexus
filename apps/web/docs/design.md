@@ -430,7 +430,7 @@ Native 运行中发送的文字通过既有 steer 接口进入当前 Run，原�
 
 
 
-「空间信息」的EnterpriseSpacePage运行配置tab由owner/admin维护本空间七项默认，直接编辑完整值，无平台层、硬上限或恢复继承按钮；切换空间立即清空并作废旧请求。智能体编辑器提供五项预算覆盖与可选摘要模型，其中压缩触发比例使用整数百分比，留空继承空间默认。
+「空间信息」的EnterpriseSpacePage运行配置tab由owner/admin维护本空间七项默认，直接编辑完整值，无平台层、硬上限或恢复继承按钮；切换空间立即清空并作废旧请求。智能体编辑器提供五项预算覆盖与可选摘要模型，其中压缩触发比例使用整数百分比，留空继承空间默认。模型配置另提供“每回合工作记忆”开关：新建时读取个人 Native 默认值，开启时不写入该键，关闭时保存 `budgets.behavior.working_memory=false`；该开关不随“跟随空间运行配置”隐藏，空间运行配置也不新增该字段。
 
 布局参考本地 WeKnora `frontend/src/views/settings/TenantInfo.vue` 的信息行、`AgentEditorModal.vue` 的运行数字字段，沿用既有 Nexus TDesign tabs/表单与窄屏换行。没有跨应用导入；API 类型位于 core，六语言共享 runtimeSettings 消息补齐空间文案。
 

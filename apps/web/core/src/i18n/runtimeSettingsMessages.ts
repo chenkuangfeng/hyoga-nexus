@@ -19,6 +19,8 @@ export const runtimeSettingsZh = {
   "follow": "跟随空间运行配置",
   "followHint": "开启后使用所属空间的运行默认值；关闭后可单独设置下方运行参数。",
   "explicitHint": "开启继承后，后续运行使用所属空间的默认值。",
+  "workingMemory": "每回合工作记忆",
+  "workingMemoryHint": "每轮请求是否追加当前任务摘要、检查点和提醒。关闭后模型只看到正常对话历史，长任务可能更容易偏离目标。",
   "inheritValue": "使用空间默认值",
   "fields": {
     "max_rounds": "最大模型回合数",
@@ -60,6 +62,8 @@ export const runtimeSettingsEn = {
   "follow": "Follow space runtime settings",
   "followHint": "Use space defaults, or disable inheritance to override individual runtime values.",
   "explicitHint": "Enable inheritance to use space defaults for subsequent Runs.",
+  "workingMemory": "Per-turn working memory",
+  "workingMemoryHint": "Whether each request carries the current task summary, checkpoints and reminders. When off, the model sees only the normal conversation history and may drift more on long tasks.",
   "inheritValue": "Use space default",
   "fields": {
     "max_rounds": "Maximum model rounds",

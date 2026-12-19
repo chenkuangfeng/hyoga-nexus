@@ -57,6 +57,9 @@ def validate_runtime_overrides(budgets: Mapping[str, Any]) -> None:
         raise ValueError('Model retries are owned by the space')
     if set(behavior) - (set(asdict(NativePolicy())) - {'model_retries'}):
         raise ValueError('Unknown agent behavior setting')
+    # 界面以开关暴露该键；字符串等真值不得被静默当作开启。
+    if 'working_memory' in behavior and type(behavior['working_memory']) is not bool:
+        raise ValueError('working_memory must be a boolean')
     for name in AGENT_FIELDS & budgets.keys():
         value = budgets[name]
         low, high = BUDGET_FIELDS[name]

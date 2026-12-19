@@ -226,6 +226,17 @@
             </div>
           </div>
 
+          <div v-if="!codex" class="setting-row">
+            <div class="setting-info">
+              <label for="agent-working-memory">{{ $t('runtimeSettings.workingMemory') }}</label>
+              <p class="desc">{{ $t('runtimeSettings.workingMemoryHint') }}</p>
+            </div>
+            <div class="setting-control">
+              <t-switch id="agent-working-memory" v-model="form.working_memory"
+                :aria-label="$t('runtimeSettings.workingMemory')" />
+            </div>
+          </div>
+
           <div v-if="!form.follow_space_runtime" class="setting-row">
             <div class="setting-info">
               <label>{{ $t('agent.editor.maxIterations') }}</label>
