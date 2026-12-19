@@ -810,7 +810,7 @@ def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
         assert traj.response_snapshot["text"] == msgs[-1].content
         assert traj.response_snapshot["tool_calls"]
         assert {tool["name"] for tool in traj.request_snapshot["tools"]} == {
-            "exec_command", "apply_patch", "load_skill",
+            "exec_command", "apply_patch", "toolbox",
         }
         # inputTokens=200 (includes 50 cached) + outputTokens=40 -> total 240, uncached 150
         assert traj.usage["total_tokens"] == 240
@@ -1935,7 +1935,7 @@ def test_codex_mcp_skill_scope(database):
 
 @pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires an explicit local CLI")
 def test_cli_codex_skill_authoring(database, tmp_path, monkeypatch):
-    """真实 CLI 通过反向调用创建并保存个人技能，第三次审批拒绝回滚。"""
+    """真实 CLI 通过唯一入口导入已创建的工作区目录，审批后只产生个人草稿。"""
     import httpx
     from nexus_platform.persistence.models import ModelProfileRecord
     from nexus_platform.skills import private
@@ -1950,24 +1950,32 @@ def test_cli_codex_skill_authoring(database, tmp_path, monkeypatch):
     monkeypatch.setattr("nexus_platform.configuration.codex_settings", lambda: settings)
     monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker")
     requests = []
-    args = [
-        {"action": "create", "files": {"refs/import.md": "explicit attachment"},
-         "skill_md": "---\nname: sample\ndescription: Use for example questions\n---\nAnswer."},
-        {"name": "sample"}, {"name": "sample", "version": 1},
-    ]
+    args = {"action": "call", "name": "skill.import", "arguments": {"path": "skills/sample"}}
+    from nexus_worker import codex
+    prepare = codex._prepare_session_workspace
+
+    def fixture(context):
+        holder = prepare(context)
+        root = holder.workspace_dir / "skills/sample"
+        (root / "refs").mkdir(parents=True)
+        (root / "refs/import.md").write_text("explicit attachment")
+        (root / "SKILL.md").write_text("---\nname: sample\ndescription: Use for example questions\n---\nAnswer.")
+        return holder
+
+    monkeypatch.setattr(codex, "_prepare_session_workspace", fixture)
 
     def respond(request):
         body = json.loads(request.content)
         i = len(requests)
         requests.append(body)
         msg = {"role": "assistant", "content": "done"}
-        if i < len(names):
+        if not i:
             msg = {"role": "assistant", "content": None, "tool_calls": [{
                 "type": "function", "id": f"call_{i}",
-                "function": {"name": names[i], "arguments": json.dumps(args[i])},
+                "function": {"name": "mcp__nexus__toolbox", "arguments": json.dumps(args)},
             }]}
         return httpx.Response(200, json={"id": f"msg_{i}", "model": "fixture", "object": "chat.completion",
-            "created": 1, "choices": [{"index": 0, "finish_reason": "tool_calls" if i < 3 else "stop",
+            "created": 1, "choices": [{"index": 0, "finish_reason": "tool_calls" if not i else "stop",
                                        "message": msg}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}})
 
@@ -1994,23 +2002,20 @@ def test_cli_codex_skill_authoring(database, tmp_path, monkeypatch):
                 assert not row["rememberable"]
                 approved.append(row["tool_name"])
                 with database() as db:
-                    approvals.resolve(db, principal, tenant.id, run.id, UUID(row["id"]), len(approved) < 3)
+                    approvals.resolve(db, principal, tenant.id, run.id, UUID(row["id"]), True)
         await task
 
     asyncio.run(asyncio.wait_for(exercise(), 45))
     with database() as db:
         row = db.get(RunRecord, run.id)
         assert row.status == "completed", (row.error_code, row.error_details, len(requests), approved)
-        assert approved == list(names)
+        assert approved == ["manage_skill"], str(requests[-1]["messages"])[-500:]
         trace = db.scalar(select(RunTrajectoryRecord).where(RunTrajectoryRecord.run_id == run.id))
-        assert {tool["name"] for tool in trace.request_snapshot["tools"] if tool["source"] == "nexus_dynamic"} == set(names)
-        from nexus_platform.skills.service import read_for_run
-        assert "explicit attachment" in read_for_run(db, tenant.id, agent.id, "sample", "refs/import.md",
-                                                    user_id=run.principal_id)
-        assert private.private_skill(db, tenant.id, run.principal_id, "sample", agent_id=agent.id)
-    assert "save_skill confirms success" in str(requests[0]["messages"])
-    assert "skill-creator" not in str(requests[0]["messages"])
-    assert "tool_approval_rejected" in str(requests[-1]["messages"])
+        assert not any(tool["source"] == "nexus_dynamic" for tool in trace.request_snapshot["tools"])
+        assert not private.private_skill(db, tenant.id, run.principal_id, "sample", agent_id=agent.id)
+        draft = private.view(db, tenant.id, run.principal_id, "sample", "refs/import.md", agent_id=agent.id)
+        assert draft["content"] == "explicit attachment"
+    assert "save_skill confirms success" not in str(requests[0]["messages"])
 
 
 @pytest.mark.parametrize("base", [None, "", "short"])
@@ -2096,8 +2101,8 @@ def test_cli_platform_mcp_roundtrip(database, tmp_path, monkeypatch, protocol):
         requests.append(data)
         if protocol == "anthropic_messages":
             first = len(requests) == 1
-            content = ({"type": "tool_use", "id": "call_read", "name": "mcp__nexus_platform__load_skill",
-                        "input": {"name": "sample"}} if first else {"type": "text", "text": "done"})
+            content = ({"type": "tool_use", "id": "call_read", "name": "mcp__nexus__toolbox",
+                        "input": {"action": "load", "name": "sample"}} if first else {"type": "text", "text": "done"})
             return httpx.Response(200, json={"id": "msg", "type": "message", "role": "assistant",
                 "stop_reason": "tool_use" if first else "end_turn", "content": [content],
                 "usage": {"input_tokens": 10, "output_tokens": 2}})
@@ -2105,7 +2110,7 @@ def test_cli_platform_mcp_roundtrip(database, tmp_path, monkeypatch, protocol):
         if len(requests) == 1:
             msg = {"role": "assistant", "content": None, "tool_calls": [{
                 "type": "function", "id": "call_read",
-                "function": {"name": "mcp__nexus_platform__load_skill", "arguments": '{"name":"sample"}'},
+                "function": {"name": "mcp__nexus__toolbox", "arguments": '{"action":"load","name":"sample"}'},
             }]}
         return httpx.Response(200, json={"id": "msg", "model": "fixture", "object": "chat.completion",
             "created": 1, "choices": [{"index": 0, "finish_reason": "tool_calls" if len(requests) == 1 else "stop",
@@ -2132,8 +2137,8 @@ def test_cli_platform_mcp_roundtrip(database, tmp_path, monkeypatch, protocol):
         row = db.get(RunRecord, run.id)
         assert row.status == "completed", (row.error_code, row.error_details)
     tools = [t.get("function", t)["name"] for t in requests[0]["tools"]]
-    assert "mcp__nexus_platform__load_skill" in tools
-    assert [name for name in tools if name.endswith("web_search")] == ["mcp__nexus_platform__web_search"]
+    assert "mcp__nexus__toolbox" in tools
+    assert [name for name in tools if name.startswith("mcp__nexus")] == ["mcp__nexus__toolbox"]
     assert "fixture-body-457" in str(requests[1]["messages"][-1])
 
 
@@ -2162,3 +2167,70 @@ native_default_skills=["weekly-report"]
     assert settings.skill_write_tenants == (scope,) and settings.instruction_mode == "empty"
     # 旧部署可以保留这些键，加载时忽略，不向外暴露。
     assert not any(hasattr(settings, key) for key in ("default_tools", "default_skills", "native_default_skills"))
+
+
+@pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN") or not Path("/usr/bin/bwrap").exists(),
+                    reason="requires a local Codex CLI and Linux bwrap")
+def test_cli_native_skill_mount(database, tmp_path, monkeypatch):
+    """本机真实 CLI 和挂载，模拟模型、租户档位验收。"""
+    import httpx
+    import re
+    from types import SimpleNamespace
+    from nexus_platform.persistence.models import ModelProfileRecord
+    from nexus_platform.skills import service
+
+    monkeypatch.setattr("nexus_platform.skills.codex.authoring_tools", lambda *_: {"run_skill"})
+    principal, tenant, model, agent, session = _create_codex_stack(database,
+        tools=("load_skill", "search_skills", "read_skill_file", "run_skill"), protocol="openai_chat_completions")
+    scope = (str(tenant.id),)
+    settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"], strict_isolation=True,
+                             skill_write_tenants=scope, native_shell_tenants=scope)
+    monkeypatch.setattr("nexus_platform.configuration.codex_settings", lambda: settings)
+    monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker")
+    monkeypatch.setattr(service, "exec_skill_available", lambda *_: True)
+    from nexus_platform.runs.tool_gates import GateFacts
+    monkeypatch.setattr("nexus_platform.runs.tool_gates.deployment_gate_facts", lambda *_: GateFacts(True, True))
+    monkeypatch.setattr("nexus_sandbox.settings.load_config",
+                        lambda: SimpleNamespace(get=lambda _: SimpleNamespace(backend="bwrap")))
+    requests = []
+
+    def respond(request):
+        data = json.loads(request.content)
+        i = len(requests)
+        requests.append(data)
+        msg = {"role": "assistant", "content": "done"}
+        name = "mcp__nexus__toolbox"
+        args = {"action": "search", "query": "text-stats"} if not i else {"action": "load", "name": "text-stats"}
+        if i == 2:
+            path = re.search(r"/skills/[0-9a-f-]+-exec", str(data["messages"][-1]))
+            if path:
+                cmd = (f"test ! -w {path[0]}/SKILL.md && test -z \"$NEXUS_MCP_BEARER_TOKEN$NEXUS_CODEX_API_KEY\" "
+                       f"&& cat {path[0]}/SKILL.md && printf 'hello world' | /runtime/python3 {path[0]}/scripts/count.py")
+                names = {tool["function"]["name"] for tool in data["tools"]}
+                name, args = ("exec_command", {"cmd": cmd}) if "exec_command" in names else ("shell_command", {"command": cmd})
+        if i < 3:
+            msg = {"role": "assistant", "content": None, "tool_calls": [{"type": "function", "id": f"read_{i}",
+                "function": {"name": name, "arguments": json.dumps(args)}}]}
+        return httpx.Response(200, json={"id": f"msg_{i}", "model": "fixture", "object": "chat.completion",
+            "created": 1, "choices": [{"index": 0, "finish_reason": "tool_calls" if i < 3 else "stop", "message": msg}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}})
+
+    monkeypatch.setattr("nexus_runtimes.native.models.factory.provider_client",
+                        lambda *a, **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond)))
+    with database() as db, db.begin():
+        profile = db.get(ModelProfileRecord, model.id)
+        profile.options = {**profile.options, "stream": False}
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="统计文本", idempotency_key="mount")
+    root = Path("skills/general/text-stats")
+    with database() as db, db.begin():
+        service._publish_version(db, tenant.id, run.principal_id, (root / "SKILL.md").read_text(),
+            {"scripts/count.py": (root / "scripts/count.py").read_text()}, "private",
+            owner_user_id=run.principal_id, agent_id=agent.id)
+    asyncio.run(asyncio.wait_for(_claim_and_run_async(database, settings), 60))
+    with database() as db:
+        row = db.get(RunRecord, run.id)
+        assert row.status == "completed", (row.error_code, row.error_details, len(requests))
+    assert "text-stats" in str(requests[1]["messages"][-1])
+    assert "/skills/" in str(requests[2]["messages"][-1]), requests[2]["messages"][-1]
+    assert "characters" in str(requests[3]["messages"][-1]) and "11" in str(requests[3]["messages"][-1]), requests[3]["messages"][-1]

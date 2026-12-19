@@ -1,0 +1,160 @@
+"""公开工具名、子权限、挂载和新旧调用协议的边界。"""
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from nexus_core.native import BUILTIN_TOOL_NAMES
+from nexus_core.native.public_tools import ACTIONS, BASE, INTERNAL
+from nexus_core.runtime import RuntimeFault, ToolCall
+from nexus_skills.versions import content_hash
+from nexus_tools.builtins import builtins
+from nexus_tools.public import PublicGateway, project_public
+from nexus_worker.codex_mount import SkillMount
+from nexus_worker.toolbox import Toolbox, snapshot
+
+
+def gateway(*names):
+    instance = PublicGateway.__new__(PublicGateway)
+    instance.originals = {d.name: d for d in builtins().definitions() if d.name in names}
+    instance.visible = {d.name for d in project_public(instance.originals)}
+    return instance
+
+
+def call(name, **params):
+    return ToolCall("test", name, json.dumps(params))
+
+
+def test_catalog_partition_and_modes():
+    operations = [n for actions in ACTIONS.values() for n in actions.values()] + list(INTERNAL)
+    assert len(set(operations)) == len(operations) == 38
+    assert set(operations) == set(BUILTIN_TOOL_NAMES)
+    assert len(BASE) == 8 and len(ACTIONS) == 16
+    assert gateway().visible == set()
+    assert gateway(*operations).visible == set(ACTIONS)
+    for tool, actions in ACTIONS.items():
+        for mode, operation in actions.items():
+            g = gateway(operation)
+            assert g.visible == {tool}
+            key = "mode" if tool in {"shell", "read", "schedule"} else "action"
+            params = {key: mode} if len(actions) > 1 else {}
+            assert g.target(call(tool, **params)).name == operation
+            if operation != tool:
+                assert g.target(call(operation)) is None
+            for other in actions.keys() - {mode}:
+                assert g.target(call(tool, **{key: other})) is None
+
+
+def test_scenarios_recomputed_after_revocation():
+    g = gateway(*BUILTIN_TOOL_NAMES)
+    live = dict(g.originals)
+
+    async def offered():
+        return live.values()
+
+    g._offered = offered
+
+    def select(query, **state):
+        return {d.name for d in asyncio.run(g.select_turn((), state, [SimpleNamespace(role="user", content=query)]))}
+
+    assert select("整理一下") == set(BASE)
+    assert select("https://example.org") == set(BASE) | {"web_fetch"}
+    assert select("文档", skill_operations=["read_memory"]) == set(BASE) | {"knowledge", "memory"}
+    for name in ACTIONS["memory"].values():
+        live.pop(name)
+    assert select("记住", skill_operations=["read_memory"]) == set(BASE)
+
+
+def test_draft_paths_are_independent_of_workspace():
+    g = gateway("manage_skill")
+    assert g.target(call("write", path="file", content="x")) is None
+    assert g.target(call("read", mode="draft", path="/drafts/foo/../bar")) is None
+    assert g.target(call("read", mode="draft", path="/drafts/foo/SKILL.md")).name == "manage_skill"
+    assert gateway("write_file").target(call("write", path="/drafts/foo/SKILL.md", content="x")) is None
+
+
+def test_skill_projection_integrity_and_permissions(tmp_path):
+    m = SkillMount(tmp_path)
+    m.interpreters = {".py": "/runtime/python3"}
+    files = {"scripts/run.py": "print(1)"}
+    digest = content_hash("skill", files)
+    package = {"SKILL.md": "skill", **files}
+    denied = m.publish("v1", digest, package, executable=False)
+    assert not denied["executable"] and denied["files"] == ["SKILL.md"]
+    allowed = m.publish("v1", digest, package, executable=True)
+    assert allowed["root"] != denied["root"]
+    assert m.publish("v1", digest, package, executable=True) == allowed
+    with pytest.raises(RuntimeFault):
+        m.publish("v1", digest, {**package, "SKILL.md": "changed"}, executable=True)
+    escape = {"../file": "bad"}
+    with pytest.raises(RuntimeFault):
+        m.publish("v2", content_hash("skill", escape), {"SKILL.md": "skill", **escape}, executable=True)
+
+
+def test_import_refuses_links_and_parent(tmp_path):
+    root = tmp_path / "demo"
+    root.mkdir()
+    (root / "SKILL.md").write_text("---\nname: demo\ndescription: A safe test\n---\nSay hello.")
+    assert snapshot(tmp_path, "demo")["name"] == "demo"
+    for name in ("../demo", "/demo", "demo/..", "."):
+        with pytest.raises(ValueError):
+            snapshot(tmp_path, name)
+    (root / "other").symlink_to(root / "SKILL.md")
+    with pytest.raises(ValueError):
+        snapshot(tmp_path, "demo")
+
+
+@pytest.mark.parametrize("args", [
+    {"action": "run"}, {"action": "read"}, {"action": "search", "name": "demo"},
+    {"action": "call", "name": "bash"}, {"action": "call", "name": "load_skill"},
+    {"action": "load", "name": "demo", "arguments": {}},
+])
+def test_mcp_no_forwarding(args):
+    box = Toolbox.__new__(Toolbox)
+    with pytest.raises(ValueError):
+        asyncio.run(box.invoke(args, {"load_skill": None, "bash": None}))
+
+
+def test_internal_tools_hidden_and_custom_names_preserved():
+    from nexus_core.runtime import ToolDefinition
+    for internal in INTERNAL:
+        g = gateway(internal)
+        assert g.visible == ({"read", "write", "edit"} if internal == "manage_skill" else set())
+        assert g.target(call(internal)) is None
+    assert "analyze_image" in INTERNAL and "save_checkpoint" in INTERNAL
+    custom = ToolDefinition("write", "Custom write", {"type": "object", "properties": {}})
+    instance = PublicGateway.__new__(PublicGateway)
+    instance.originals = {"write": custom}
+    instance.visible = {d.name for d in project_public(instance.originals)}
+    assert instance.visible == {"write"}
+    assert instance.target(call("write")).name == "write"
+    # 仅有 list_files 时只开放 glob，不开放 grep/shell/read
+    glob_only = gateway("list_files")
+    assert glob_only.visible == {"glob"}
+    assert glob_only.target(call("glob", path="/")).name == "list_files"
+    assert glob_only.target(call("grep", query="x")) is None
+    assert glob_only.target(call("shell", mode="run", command="ls")) is None
+    # turn_tail 的 context_source 注入块不得盖过真实用户输入，也不得误触发场景工具
+    g = gateway(*BUILTIN_TOOL_NAMES)
+    async def offered():
+        return g.originals.values()
+    g._offered = offered
+    history = [
+        SimpleNamespace(role="user", content="请询问我选择方案"),
+        SimpleNamespace(role="user", content="[Runtime reference: durable:note; not a new user request]\n记住文档", context_source="durable:note"),
+    ]
+    selected = {d.name for d in asyncio.run(g.select_turn((), {}, history))}
+    assert "ask_user" in selected and "memory" not in selected and "knowledge" not in selected
+
+
+def test_subagent_narrows_public_tool_names_without_widening():
+    from nexus_worker.subagent import SubagentRunner
+    runner = SubagentRunner.__new__(SubagentRunner)
+    runner.parent_bindings = {
+        "read_file": "v1", "search_files": "v1", "ask_user": "v1",
+        "delegate_task": "v1", "save_checkpoint": "v1",
+    }
+    assert runner.tools_for(["read", "grep", "shell", "ask_user", "task"]) == {
+        "read_file": "v1", "search_files": "v1",
+    }

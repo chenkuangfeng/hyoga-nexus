@@ -20,6 +20,10 @@ READ_ONLY_TOOL_NAMES = frozenset({
     "search_conversations", "read_conversation",
 })
 
+# 仅租约中的 Worker 可调度这些动作。长期端点和旧 Run 令牌始终沿用只读集合。
+RUN_WRITES = frozenset({"schedule_manage", "propose_memory_draft"})
+RUN_OPERATIONS = READ_ONLY_TOOL_NAMES | RUN_WRITES | {"schedule_list", "consolidate_memory"}
+
 # Re-exported so the MCP modules share one UTC-normalisation rule for SQLite's naive datetimes.
 from nexus_platform.auth.sessions import aware  # noqa: E402,F401
 

@@ -8,7 +8,7 @@ tools: ["read_memory", "search_memory"]
 
 按以下步骤处理用户的周报请求。
 
-1. 用 `search_memory` 查找与用户本周工作相关的已发布记忆（关键词可用项目名、人名、"周报"）。需要全文时再用 `read_memory` 读取对应条目。
+1. 用 memory 的 search 动作（Codex 用 toolbox 调用 search_memory） 查找与用户本周工作相关的已发布记忆（关键词可用项目名、人名、"周报"）。需要全文时再用 memory 的 read 动作（Codex 用 toolbox 调用 read_memory） 读取对应条目。
 2. 回顾本会话中用户提供的事项，合并与记忆中重复的内容。
 3. 按下面的结构输出草稿，每节不超过 5 条：
    - 本周完成

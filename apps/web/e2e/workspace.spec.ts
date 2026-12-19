@@ -756,3 +756,36 @@ for (const mode of ['new', 'off']) test(`工具过程遵循个人设置（${mode
   await expect(page.locator('.chat-display-mode')).toHaveCount(0)
   await expectResponsive(page)
 })
+
+test('个人智能体新建时显示八个基础工具，场景工具独立开关', async ({ page, api }, testInfo) => {
+  await api.signIn()
+  bootWorkspace(api)
+  const root = '/api/v1/tenants/a'
+  const mapping = { read: 'read_file', write: 'write_file', edit: 'edit_file', shell: 'bash', grep: 'search_files',
+    glob: 'list_files', plan: 'todo', skill: 'load_skill', memory: 'read_memory' }
+  const entries = Object.entries(mapping).map(([name, op]) => ({
+    name, tier: name === 'memory' ? 'scenario' : 'base', actions: { default: op },
+  }))
+  const tools = Object.values(mapping).map(name => ({ name, description: name, group: 'base', builtin: true,
+    read_only: false, requires_approval: false, side_effects: true, risk_level: 'medium', enabled_in_tenant: true, disabled: false }))
+  api.handle(request => {
+    const path = new URL(request.url()).pathname
+    if (path === root + '/notifications') return { body: { items: [], unread_count: 0 } }
+    if (path === root + '/me/channels') return { body: { enterprise: [], personal: [] } }
+    if (path === root + '/agent-tools') return { body: { tools, public_tools: entries, groups: ['base'],
+      default_tools: Object.values(mapping).slice(0, 8), can_enable_tools: false } }
+    if (path === root + '/skills') return { body: [] }
+    if (path === root + '/native/settings') return { body: { version: 0, settings: { budgets: {}, behavior: {} } } }
+    if (path === root + '/native/memory-capture') return { body: { enabled: false } }
+  })
+  await page.goto('/platform/agents')
+  await page.getByRole('button', { name: '新建个人智能体' }).click()
+  const editor = page.locator('.agent-editor-shell')
+  await editor.locator('.settings-nav').getByRole('button', { name: /工具配置/ }).click()
+  await expect(editor.locator('.tool-master-switch[aria-checked=true]:visible')).toHaveCount(8)
+  const memory = editor.locator('.tool-group--memory .tool-master-switch')
+  await expect(memory).toHaveAttribute('aria-checked', 'false')
+  await memory.click()
+  await expect(memory).toHaveAttribute('aria-checked', 'true')
+  await page.screenshot({ path: testInfo.outputPath('personal-tools.png') })
+})

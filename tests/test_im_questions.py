@@ -177,7 +177,7 @@ def test_real_ask_user_worker_resumes_from_wechat_and_delivers_final_reply(datab
     from nexus_worker.channels import delivery_tick
     from test_native_runtime import stack, FakeModel, call
     deployment_config(f'[security]\ncredential_encryption_key = "{Fernet.generate_key().decode()}"\n')
-    principal, tenant, session, run, _ = stack(database,['ask_user'])
+    principal, tenant, session, run, _ = stack(database,['ask_user'],message='请询问我选择市场')
     agent_id = session.agent_id
     with database() as db:
         channel_id = UUID(service.create_channel(db,principal,tenant.id,agent_id,kind='wechat')['id'])

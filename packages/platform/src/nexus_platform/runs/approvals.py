@@ -79,6 +79,9 @@ def _is_in_flight_leased(run: RunRecord) -> bool:
 
 def begin_inline(db, run: RunRecord, call, *, reason: str = 'policy', risk: str | None = None, rules=()) -> str:
     """Create a pending approval prompt and move an in-flight Run to ``waiting_approval`` while keeping its lease."""
+    if call.id.startswith("toolbox_") and db.scalar(select(ActionApprovalRecord.id).where(
+            ActionApprovalRecord.run_id == run.id, ActionApprovalRecord.tool_call_id == call.id)):
+        raise Conflict("Toolbox operation already requested")
     arguments = json.loads(call.arguments)
     clean_public_options(arguments, 'approval')
     row = ActionApprovalRecord(
@@ -129,7 +132,7 @@ def poll_or_consume_inline(db, run: RunRecord, approval_id: UUID) -> str | None:
     if row.status == 'pending':
         return None
     # 在线回调已携带冻结参数，无法安全地将编辑后的决定应用于原操作。
-    if row.modified_arguments is not None and row.tool_call_id.startswith('codex_skill_'):
+    if row.modified_arguments is not None and row.tool_call_id.startswith(('codex_skill_', 'toolbox_')):
         row.status = 'rejected'
     if row.binding_hash != binding_hash(run):
         raise Conflict('Approval configuration changed')

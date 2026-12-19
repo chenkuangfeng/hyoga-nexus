@@ -345,12 +345,12 @@ def builtin_source(session: Session, kind: str, resource_id: str, version_id: st
 def _validate_codex_bindings(session: Session, bindings: list[ResourceBindingRecord], tenant_id: UUID) -> None:
     """Reject tool or skill bindings that exceed verified Codex runtime capabilities."""
     from nexus_platform.skills.codex import authoring_tools, unsupported_codex_capability
-    from nexus_platform.mcp.common import READ_ONLY_TOOL_NAMES
+    from nexus_platform.mcp.common import RUN_OPERATIONS
 
     for binding in bindings:
         if binding.kind not in ("tool", "skill", "knowledge_base"):
             raise InvalidConfiguration(f"codex_unsupported_resource_kind:{binding.kind}")
-        if (binding.kind == "tool" and binding.resource_id not in READ_ONLY_TOOL_NAMES
+        if (binding.kind == "tool" and binding.resource_id not in RUN_OPERATIONS
                 and binding.resource_id not in authoring_tools(tenant_id)):
             raise InvalidConfiguration(f"codex_unsupported_tool:{binding.resource_id}")
         if binding.kind == "skill":

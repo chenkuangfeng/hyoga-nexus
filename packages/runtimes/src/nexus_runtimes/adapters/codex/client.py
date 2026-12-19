@@ -194,6 +194,7 @@ class AsyncCodexAppServerClient:
         self,
         *,
         codex_bin: str = "codex",
+        command: tuple[str, ...] = (),
         codex_home: str | None = None,
         cwd: str | None = None,
         extra_args: list[str] | tuple[str, ...] = (),
@@ -201,6 +202,7 @@ class AsyncCodexAppServerClient:
         redact_secrets: tuple[str, ...] = (),
     ) -> None:
         self._codex_bin = codex_bin
+        self._command = command
         self._codex_home = codex_home
         self._cwd = cwd
         self._extra_args = tuple(extra_args)
@@ -232,7 +234,7 @@ class AsyncCodexAppServerClient:
         if self._proc is not None:
             return
         env = build_clean_env(codex_home=self._codex_home, extra_env=self._extra_env)
-        cmd = [*resolve_codex_command(self._codex_bin), "app-server", "--listen", "stdio://", *self._extra_args]
+        cmd = [*(self._command or resolve_codex_command(self._codex_bin)), "app-server", "--listen", "stdio://", *self._extra_args]
         self._proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdin=asyncio.subprocess.PIPE,

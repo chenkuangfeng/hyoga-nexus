@@ -86,10 +86,17 @@ class SubagentRunner:
 
     def tools_for(self, requested: list[str] | None) -> dict[str, str]:
         """The sub-agent's bindings: the parent's, minus the excluded tools, narrowed to `requested` when given."""
+        from nexus_core.native.public_tools import ACTIONS
         allowed = {name: version for name, version in self.parent_bindings.items() if name not in EXCLUDED_TOOLS}
         if requested is None:
             return allowed
-        return {name: allowed[name] for name in requested if name in allowed}
+        wanted: set[str] = set()
+        for name in requested:
+            if name in allowed:
+                wanted.add(name)
+            elif name in ACTIONS:
+                wanted.update(op for op in ACTIONS[name].values() if op in allowed)
+        return {name: allowed[name] for name in wanted}
 
     def budget_for(self, max_rounds: int | None) -> ExecutionBudget:
         parent = self.parent_budget

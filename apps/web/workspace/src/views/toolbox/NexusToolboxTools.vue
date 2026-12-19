@@ -6,8 +6,8 @@
   <div class="tbt">
     <t-alert v-if="error" theme="error" :message="error" class="tbt-alert" />
     <t-loading :loading="loading" size="small">
-      <section v-for="section in sections" :key="section.key" class="tbt-group">
-        <h3 class="tbt-title">{{ groupLabel(section.key) }} <span class="tbt-count">{{ section.tools.length }}</span></h3>
+      <details v-for="section in sections" :key="section.key" class="tbt-group" :open="!catalog?.public_tools">
+        <summary class="tbt-title">{{ catalog?.public_tools ? section.key : groupLabel(section.key) }} <span class="tbt-count">{{ section.tools.length }}</span></summary>
         <div v-for="tool in section.tools" :key="tool.name" :class="['tbt-row', { 'tbt-off': toolState(tool) !== 'available' }]">
           <div class="tbt-main">
             <span class="tbt-name">{{ tool.name }}</span>
@@ -33,7 +33,7 @@
           </div>
           <p class="tbt-desc">{{ tool.description }}</p>
         </div>
-      </section>
+      </details>
       <p v-if="!loading && !sections.length" class="tbt-empty">{{ $t('toolbox.tools.empty') }}</p>
     </t-loading>
   </div>
@@ -56,7 +56,16 @@ const loading = ref(false)
 const error = ref('')
 const catalog = ref<AgentToolCatalog | null>(null)
 const isAdmin = computed(() => !!catalog.value?.can_enable_tools)
-const sections = computed(() => groupTools(catalog.value?.tools ?? [], catalog.value?.groups ?? []))
+const sections = computed(() => {
+  const value = catalog.value
+  if (!value?.public_tools) return groupTools(value?.tools ?? [], value?.groups ?? [])
+  const rows = value.public_tools.map(entry => ({
+    key: entry.name + (entry.tier === 'base' ? ' · 基础' : ' · 按需'),
+    tools: value.tools.filter(tool => Object.values(entry.actions).includes(tool.name)),
+  }))
+  rows.push({ key: '平台内部权限', tools: value.tools.filter(tool => value.internal_operations?.includes(tool.name)) })
+  return rows
+})
 
 const groupLabel = (key: string) => te(`nexusAgent.toolGroups.${key}`) ? t(`nexusAgent.toolGroups.${key}`) : key
 const riskLabel = (tool: AgentToolEntry) => t(`nexusAgent.risk.${tool.risk ?? tool.risk_level}`)
@@ -66,7 +75,7 @@ async function load() {
   error.value = ''
   try {
     catalog.value = await getAgentToolCatalog(props.tenantId)
-    emit('count', catalog.value.tools.length)
+    emit('count', catalog.value.public_tools?.length ?? catalog.value.tools.length)
   } catch (cause) {
     const record = (cause && typeof cause === 'object' ? cause : {}) as Record<string, unknown>
     error.value = typeof record.message === 'string' && record.message ? record.message : t('nexusAgent.loadFailed')
@@ -92,7 +101,8 @@ watch(() => props.tenantId, () => { void load() }, { immediate: true })
 <style scoped>
 .tbt-alert { margin-bottom: 8px; }
 .tbt-group { margin-bottom: 16px; }
-.tbt-title { margin: 0 0 6px; font-size: var(--app-text-md); display: flex; align-items: center; gap: 8px; }
+.tbt-title {
+  cursor: pointer; margin: 0 0 6px; font-size: var(--app-text-md); display: flex; align-items: center; gap: 8px; }
 .tbt-count { font-size: var(--app-text-xs); color: var(--td-text-color-secondary); font-weight: normal; }
 .tbt-row { padding: 8px 0; border-bottom: 1px solid var(--td-component-stroke); }
 .tbt-off .tbt-name { color: var(--td-text-color-secondary); }

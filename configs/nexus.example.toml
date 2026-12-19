@@ -295,6 +295,8 @@ instruction_mode = "default"
 strict_isolation = false
 # 仅填写授权租户 UUID。需要严格模式、已验证的 CLI 及单独的智能体工具绑定。
 skill_write_tenants = []
+# Linux 完整终端试点。仅填写已通过隔离验收的 skill_write_tenants 子集，必须关闭 network_access。
+native_shell_tenants = []
 # 外部 Codex app-server 运行时适配器（路线图第 4 步）。默认关闭；启用前确认 Worker 所在主机已安装 codex CLI（>= 0.125.0）。
 enabled = false
 codex_bin = "codex"
@@ -303,7 +305,7 @@ codex_bin = "codex"
 auth_mode = "model_profile"
 # 仅作 auth.json 来源，使用文件登录时填写。会话状态始终独立，模型凭据模式无需填写。
 # codex_home = ""
-# 可选：供 codex 子进程回连平台只读 MCP 工具面（/mcp/{run_id}）的内部 API 基地址，例如 "http://127.0.0.1:8000"。
+# 兼容旧 Run 的只读端点。新运行使用 Worker 回环地址。
 # mcp_base_url = "http://127.0.0.1:8000"
 # workspace-write 沙箱内是否放行原生命令网络访问（多租户默认关闭；网络控制能力未验证前保持 unverified）。
 network_access = false

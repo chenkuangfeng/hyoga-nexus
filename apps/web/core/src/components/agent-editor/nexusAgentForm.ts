@@ -11,8 +11,9 @@ import type { AgentDraftInput, AgentResourceBinding, AgentRuntimeType, NativeDef
 
 export const AGENT_RUNTIME_TYPES: readonly AgentRuntimeType[] = ['native', 'codex'] as const
 
-/** Stateless read-only platform tools supported over the Run-scoped MCP bridge for the Codex runtime. */
+/** Codex 通过 Run 独享的 toolbox 调用，写操作另行审批。 */
 export const CODEX_SUPPORTED_PLATFORM_TOOLS: ReadonlySet<string> = new Set([
+  'schedule_list', 'schedule_manage', 'propose_memory_draft', 'consolidate_memory',
   'document_outline',
   'find_chunks',
   'list_documents',
@@ -293,8 +294,7 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   if (form.reasoning_effort !== 'auto') generation.reasoning_effort = form.reasoning_effort
   budgets.generation = generation
 
-  // Memory switches (openspec 2026-11-05-memory-switches, 2026-11-06-memory-evolution): only "off" is
-  // stored; an agent that leaves both on inherits the space and member settings.
+  // 记忆总开关继承空间和个人设置，逐轮召回仅在明确开启后生效。
   const memory: Record<string, unknown> = {}
   if (!form.memory_enabled) memory.enabled = false
   memory.recall = form.memory_recall

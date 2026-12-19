@@ -121,6 +121,7 @@ class AgentInput(BaseModel):
 
 
 class AgentView(BaseModel):
+    public_tool_count: int = 0
     id: UUID
     tenant_id: UUID
     name: str

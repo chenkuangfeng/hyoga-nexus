@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useAssistantDataChange } from '@nexus-web/core/utils/assistantDataChange'
-/** 员工智能体目录：查看智能体能力与 IM 绑定状态、发起对话或绑定本人 IM 渠道；不含管理端增删改归档。 */
-import { computed, ref, watch, onBeforeUnmount } from 'vue'
+/** 员工智能体目录：查看智能体能力与 IM 绑定状态、发起对话或绑定本人 IM 渠道；仅本人可维护的个人智能体提供编辑入口。 */
+import { computed, ref, watch, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -12,6 +12,15 @@ import type { AgentChannel } from '@nexus-web/core/api/enterprise-connections'
 import ResourceDirectoryCard from '@nexus-web/core/components/ResourceDirectoryCard.vue'
 import IMChannelPanel from '@nexus-web/core/components/IMChannelPanel.vue'
 import ResourceIcon from '@/components/icons/ResourceIcon.vue'
+
+const PersonalEditor = defineAsyncComponent(() => import('@nexus-web/core/components/agent-editor/NexusAgentEditorModal.vue'))
+const editor = ref<{ id: string | null } | null>(null)
+
+function editPersonal(agent?: NexusAgent) {
+  if (agent && (agent.ownership !== 'personal' || !agent.can_maintain)) return
+  selected.value = null
+  editor.value = { id: agent?.id ?? null }
+}
 
 interface CapabilityChip {
   key: string
@@ -96,6 +105,7 @@ function agentCapabilities(agent: NexusAgent): CapabilityChip[] {
     else if (b.kind === 'skill') skills++
     else if (b.kind === 'mcp' || b.kind === 'mcp_service') mcp++
   }
+  tools = agent.public_tool_count ?? tools
   const chips: CapabilityChip[] = []
   if (kb > 0) chips.push({ key: 'kb', icon: 'folder', label: `知识库 ${kb}`, count: kb })
   if (tools > 0) chips.push({ key: 'tool', icon: 'tools', label: `工具 ${tools}`, count: tools })
@@ -137,7 +147,7 @@ async function loadImConnections(targetTenant = tenantId.value) {
 
 async function load() {
   const current = ++generation, tenant = tenantId.value
-  agents.value = []; imChannels.value = []; selected.value = null; imTarget.value = null; error.value = ''; loading.value = false
+  agents.value = []; editor.value = null; imChannels.value = []; selected.value = null; imTarget.value = null; error.value = ''; loading.value = false
   if (!tenant) return
   loading.value = true
   const imTask = loadImConnections(tenant)
@@ -187,7 +197,10 @@ function closeImBinding() {
       <t-input v-model="keyword" clearable :placeholder="t('nexusAgent.searchPlaceholder')" :aria-label="t('nexusAgent.searchPlaceholder')">
         <template #prefix-icon><t-icon name="search" /></template>
       </t-input>
+      <t-button theme="primary" @click="editPersonal()">新建个人智能体</t-button>
     </header>
+    <PersonalEditor v-if="editor" visible :tenant-id="tenantId" :agent-id="editor.id"
+      @close="editor = null" @saved="load" />
 
     <t-alert v-if="error" theme="error" :message="error" class="directory-alert">
       <template #operation><t-button variant="text" @click="load">{{ t('common.retry') }}</t-button></template>
@@ -292,6 +305,8 @@ function closeImBinding() {
           </t-tag>
         </div>
 
+        <t-button v-if="selected.ownership === 'personal' && selected.can_maintain"
+          variant="outline" @click="editPersonal(selected)">编辑个人智能体</t-button>
         <p class="agent-description">{{ selected.description || t('agent.noDescription') }}</p>
 
         <div v-if="agentCapabilities(selected).length" class="agent-detail-section">

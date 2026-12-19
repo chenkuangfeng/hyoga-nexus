@@ -18,6 +18,7 @@ export interface AgentResourceBinding {
 
 /** `AgentView` returned by the platform API. */
 export interface NexusAgent {
+  public_tool_count?: number
   ownership?: 'personal' | 'enterprise'
   can_maintain?: boolean
   owned_by_me?: boolean
@@ -98,6 +99,9 @@ export interface AgentSandboxProfile {
 }
 
 export interface AgentToolCatalog {
+  /** 公共目录只负责展示，绑定、撤权和审批仍以操作名为准。 */
+  public_tools?: Array<{ name: string; tier: 'base' | 'scenario'; actions: Record<string, string> }>
+  internal_operations?: string[]
   tools: AgentToolEntry[]
   groups: string[]
   group_info?: AgentToolGroupInfo[]

@@ -260,7 +260,10 @@ class RunOrchestrator:
                     self.context.ensure_frozen(definitions)
                     # Last allowed turn: withdraw tools and say so; any call the model still makes is refused below.
                     last_turn = progress.turns >= budget.max_rounds
-                    turn_definitions = self.tools.for_turn(definitions, state) if hasattr(self.tools, 'for_turn') else definitions
+                    if hasattr(self.tools, 'select_turn'):
+                        turn_definitions = await self.tools.select_turn(definitions, state, history)
+                    else:
+                        turn_definitions = self.tools.for_turn(definitions, state) if hasattr(self.tools, 'for_turn') else definitions
                     if last_turn:
                         turn_definitions = ()
                     step_messages = ()

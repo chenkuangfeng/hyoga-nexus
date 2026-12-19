@@ -66,16 +66,16 @@ def test_empty_never_succeeds_and_candidate_checkpoint_compatibility(database):
     principal, tenant, session, run, _ = stack(database)
     run_once(database, 'worker', model_factory=lambda _: FakeModel([[], [], []]))
     assert run_row(database, run.id).error_code == 'model_response_unusable'
-    principal, tenant, session, run, _ = stack(database, ['ask_user', 'save_checkpoint'])
-    model = FakeModel([[call('save_checkpoint', '{"key_info":"verified key context"}'),
+    principal, tenant, session, run, _ = stack(database, ['ask_user', 'todo', 'save_checkpoint'], message='请询问我')
+    model = FakeModel([[call('plan', '{"op":"set","items":[{"text":"verified key context","status":"pending"}]}'),
                        call('ask_user', '{"question":"Market?","candidates":["A","B"]}')]])
     run_once(database, 'worker', model_factory=lambda _: model)
     with database() as db:
         prompt = db.scalar(select(InputRequestRecord).where(InputRequestRecord.run_id == run.id))
         assert prompt.candidates == ['A', 'B']
         state = db.get(NativeRunStateRecord, run.id).progress
-        assert db.get(WorkingCheckpointRecord, session.id).content == 'verified key context'
-        assert state['state']['key_info'] == ''  # folded into the durable checkpoint, not re-injected each turn
+        assert db.get(WorkingCheckpointRecord, session.id).content == '[ ] verified key context'
+        assert state['state'].get('key_info', '') == ''  # folded into the durable checkpoint, not re-injected each turn
 
 
 def test_generator_tools_project_only_public_progress(database):
@@ -191,7 +191,7 @@ def test_preferences_memory_publication_restore_and_steer(settings_client, datab
     assert client.put(root + '/settings', json={'settings': preferences['settings'], 'expected_version': 0}).status_code == 409
     identity[0] = member
     assert client.get(root + '/settings').json()['settings']['behavior']['working_memory'] is True
-    principal, tenant, session, run, _ = stack(database, ['propose_memory_draft'])
+    principal, tenant, session, run, _ = stack(database, ['propose_memory_draft'], message='请记住这个方法')
     identity[0] = principal
     root = f'/api/v1/tenants/{tenant.id}/native'
     # A queued Run accepts only cancellation; corrections are rejected before the Run starts.
@@ -201,7 +201,7 @@ def test_preferences_memory_publication_restore_and_steer(settings_client, datab
     async def first_turn():
         # Steer while the Run is running; it is drained at the start of the next turn.
         steered.append(client.post(root + f'/runs/{run.id}/steer', json={'content': 'Use only verified evidence'}, headers={'Idempotency-Key': 'steer1'}).status_code)
-        yield call('propose_memory_draft', '{"kind":"sop","diff":"Verified reusable method"}')
+        yield call('memory', '{"action":"propose","kind":"sop","diff":"Verified reusable method"}')
         yield ModelChunk('done', finish_reason='tool_calls')  # callable turns do not get FakeModel's terminal chunk
     model = FakeModel([first_turn, [ModelChunk('text', text='done')]])
     run_once(database, 'worker', model_factory=lambda _: model)

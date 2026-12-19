@@ -282,7 +282,7 @@ def test_a_retired_tool_name_in_a_saved_version_is_ignored(database, gate):
 
 # ------------------------------------------------------------------ through the real worker
 
-CALL = json.dumps({'name': 'greeter', 'script': 'scripts/go.py', 'stdin': '{"text": "approved"}'})
+CALL = json.dumps({'mode': 'skill_script', 'name': 'greeter', 'script': 'scripts/go.py', 'stdin': '{"text": "approved"}'})
 
 
 def _worker_run(database, key, budgets=None):
@@ -307,9 +307,11 @@ def _text(text):
 
 def test_in_the_standard_access_level_the_script_runs_without_asking(database, gate):
     tenant_id, run_id = _worker_run(database, 'std-1')
-    model = FakeModel([[call('run_skill', CALL)], [_text('done')]])
+    model = FakeModel([[call('shell', CALL)], [_text('done')]])
     run_once(database, 'worker', model_factory=lambda _: model)
     assert run_row(database, run_id).status == 'completed'
+    offered = {tool.name: tool for tool in model.requests[0].tools}
+    assert 'run_skill' not in offered and offered['shell'].parameters['properties']['mode']['enum'] == ['skill_script']
     assert _kinds(database, run_id).count('skill.script.started') == 1
     tool_messages = [m.content for m in model.requests[1].messages if m.role == 'tool']
     assert any('hello approved' in text and 'greeter v1 scripts/go.py' in text for text in tool_messages)
@@ -317,7 +319,7 @@ def test_in_the_standard_access_level_the_script_runs_without_asking(database, g
 
 def test_in_the_strict_access_level_approval_waits_and_an_approved_script_runs_once(database, gate):
     tenant_id, run_id = _worker_run(database, 'strict-1', budgets={'behavior': {'tool_access': 'strict'}})
-    run_once(database, 'worker', model_factory=lambda _: FakeModel([[call('run_skill', CALL)]]))
+    run_once(database, 'worker', model_factory=lambda _: FakeModel([[call('shell', CALL)]]))
     assert run_row(database, run_id).status == 'waiting_approval'
     assert 'skill.script.started' not in _kinds(database, run_id)
     with database() as db:
@@ -337,7 +339,7 @@ def test_in_the_strict_access_level_approval_waits_and_an_approved_script_runs_o
 
 def test_a_rejected_script_never_starts(database, gate):
     tenant_id, run_id = _worker_run(database, 'reject-1', budgets={'behavior': {'tool_access': 'strict'}})
-    run_once(database, 'worker', model_factory=lambda _: FakeModel([[call('run_skill', CALL)]]))
+    run_once(database, 'worker', model_factory=lambda _: FakeModel([[call('shell', CALL)]]))
     with database() as db:
         approval_id = list_pending(db, PRINCIPAL, tenant_id, run_id)[0]['id']
     with database() as db:

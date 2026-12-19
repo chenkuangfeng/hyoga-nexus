@@ -86,16 +86,14 @@ Native 普通和审批恢复先保存完整公开结果；请求装配需要外�
 
 ## Native 精简工具
 
-Native Worker 默认使用 `compact.py`。它从通过组开关、绑定、运行权限和资源授权的工具生成首轮定义。无任务的独立首轮问候省略工具与技能目录。普通请求最多展示以下 12 个入口，具体数量随授权减少。
+新运行使用 `public.py`，目录由 `nexus_core.native.public_tools` 维护。六组基础能力包括 read、write/edit、shell、grep/glob、plan、skill。按需候选为 web_search、web_fetch、ask_user、task、memory、history、knowledge、schedule，MCP 扩展另计。独立首轮问候省略工具和技能目录。
 
-| 模型入口 | 受控操作 |
+| 入口 | 参数 |
 | --- | --- |
-| `skill` | `name` 加载正文，`name + path` 读取附件，`query` 检索。使用各自的原始权限 |
-| `shell` | `action` 的 run、start、wait、cancel 对应 bash 和三个 job 操作，省略时为 run |
-| `read_file` | 按 path 读取文件或按 handle 读取外置工具结果 |
-| `write_file`、`edit_file`、`ask_user`、`run_skill`、`web_search`、`web_fetch`、`analyze_image`、`delegate_task` | 原始操作，各自授权 |
-| `tool_search` | 有延迟工具时提供。最近一次命中最多 10 项，后续轮次按名称加入真实定义 |
+| read | mode 选择 file、output、skill_file 或 draft。技能文件使用 root 和相对 path |
+| shell | mode 选择 run、start、wait、cancel 或 skill_script。脚本使用 root、path、args 和 stdin |
+| skill | action 选择 search 或 load，版本句柄在本次运行内解析 |
+| memory、history、knowledge | action 枚举仅含已授权操作 |
+| schedule | mode 为 list 或 manage。后者保留 action 指定具体管理操作 |
 
-目录包括记忆、知识库、计划、检查点、技能维护、文件检索及 MCP。搜索结果只影响展示。旧调用名仍走原网关，`exec_skill` 兼容映射到 `run_skill`。投影在并发调度、审批和执行前解析到具体操作，不能通过别名绕过权限。Run 记录首轮和候选定义摘要，恢复时发生变更则停止。上下文预算和轨迹按每轮实际定义计算。
-
-`tool_search_min_tokens` 默认值 2500 选择精简模式。显式配置 0 时展开原工具，其他自定义值沿用旧阈值策略。以全部内置定义做静态估算，完整 38 项约 7443 tokens，精简首轮 12 项约 2215 tokens。实际费用取决于绑定、搜索次数与模型分词。
+模型声明按轮重算。网关在并发调度、审批、执行前将调用解析为原始操作并独立校验。计划使用 todo 的状态，具有 save_checkpoint 权限时更新工作检查点。草稿目录通过 manage_skill 服务同步，路径权限与工作区独立。未升级的在途运行沿用原协议和 tool_search_min_tokens。新运行不使用旧阈值切换工具集。

@@ -135,15 +135,15 @@
 
 - [x] 4.5f 验证已授权的 Codex 动态脚本回调和失败关闭。
 
-### 4.5g 原生技能、单个 Nexus MCP 工具与只读投射（待确认）
+### 4.5g 原生技能、单个 Nexus MCP 工具与只读投射
 
-4.5e/f 已有勾选只代表旧协议。以下验收需另附证据。
+4.5e/f 已有勾选只代表旧协议。以下验收另附证据（本机实测基线：Linux + `codex-cli 0.167.2` + `/usr/bin/bwrap` + 模拟模型供应商）。
 
-- [ ] 4.5g.1 探测原生能力，替换全禁用规则，按来源验证用户、项目、系统、插件和隔离目录。验证同名及跨租户拒绝。
-- [ ] 4.5g.2 实现版本化 Run MCP 注册和三个动作。验证有授权时 `nexus` 仅列出 `toolbox`、无授权零个、检索过滤、非法动作与旧名拒绝。
-- [ ] 4.5g.3 业务分派逐动作授权，验证只读白名单、写审批、调用幂等、审计脱敏、凭据隔离与终态失效。用受控领域样例验证发现，不宣称金融数据接入完成。
-- [ ] 4.5g.4 实现 Worker 按需只读投射和依赖构建复用，验证哈希、链接逃逸、并发、同名版本、路径及跨 OS/架构拒绝。
-- [ ] 4.5g.5 使用真实 CLI 和隔离环境演示 text-stats 从搜索、加载到原生读取、Shell 执行和结果收集。覆盖 Python 与 Node.js 环境，检查实际轨迹没有平台脚本代理。
-- [ ] 4.5g.6 分别验证只读、受控及完整终端。未验证的限制必须关闭对应能力，测试拒绝、网络、超时、取消、撤权、崩溃清理和分支线程隔离。
-- [ ] 4.5g.7 验证原生创建、显式导入、平台预览确认、扫描失败、摘要过期、回退和 Native 同版本可见。
-- [ ] 4.5g.8 同步运行时差异说明与迁移指南，验证旧 Run 恢复、新 Run 冷启动、灰度回退及不重复执行。按 CLI 版本与操作系统分别标注真实、模拟及未验证结果。
+- [x] 4.5g.1 探测原生能力，替换全禁用规则，按来源验证用户、项目、系统、插件和隔离目录。验证同名及跨租户拒绝。（实现：`apps/worker/src/nexus_worker/codex.py` 移除黑名单、`packages/runtimes/src/nexus_runtimes/adapters/codex/adapter.py` `isolated_skill` 校验；验证：`tests/test_codex_runtime.py` 通过）
+- [x] 4.5g.2 实现版本化 Run MCP 注册和三个动作。验证有授权时 `nexus` 仅列出 `toolbox`、无授权零个、检索过滤、非法动作与旧名拒绝。（实现：`apps/worker/src/nexus_worker/toolbox.py`、`codex.py`、`projector.py`、`bridge.py`；真实 CLI 双协议验证：`test_cli_platform_mcp_roundtrip[openai_chat_completions|anthropic_messages]` + `tests/test_public_tools_v2.py::test_mcp_no_forwarding` 通过）
+- [x] 4.5g.3 业务分派逐动作授权，验证只读白名单、写审批、调用幂等、审计脱敏、凭据隔离与终态失效。用受控领域样例验证发现，不宣称金融数据接入完成。（实现：`toolbox.py`、`packages/platform/src/nexus_platform/mcp/common.py`、`approvals.py`；验证：`tests/test_codex_runtime.py`、`tests/test_public_tools_v2.py` 通过）
+- [ ] 4.5g.4 实现 Worker 按需只读投射和依赖构建复用，验证哈希、链接逃逸、并发、同名版本、路径及跨 OS/架构拒绝。（Linux `bwrap` 只读投射、内容哈希校验、路径穿越/脚本权限隔离已实现并经 `test_skill_projection_integrity_and_permissions` 与 `test_cli_native_skill_mount` 验证；含第三方依赖的隔离构建复用与跨 OS/Windows 验证待补）
+- [ ] 4.5g.5 使用真实 CLI 和隔离环境演示 text-stats 从搜索、加载到原生读取、Shell 执行和结果收集。覆盖 Python 与 Node.js 环境，检查实际轨迹没有平台脚本代理。（Linux `codex-cli 0.167.2` + `bwrap` + Python `/runtime/python3` 已通过 `test_cli_native_skill_mount` 验证；Node.js 脚本样例待补）
+- [ ] 4.5g.6 分别验证只读、受控及完整终端。未验证的限制必须关闭对应能力，测试拒绝、网络、超时、取消、撤权、崩溃清理和分支线程隔离。（完整终端无网隔离与提权拒绝已在 `codex.py`/`configuration.py` 实现并验证；受控执行模式的独立系统级验证待补）
+- [x] 4.5g.7 验证原生创建、显式导入、平台预览确认、扫描失败、摘要过期、回退和 Native 同版本可见。（实现：`toolbox.py` `snapshot` + `skill.import`；真实 CLI 验证：`test_cli_codex_skill_authoring` + `test_import_refuses_links_and_parent` + `test_codex_write_scope_and_receipt` 通过）
+- [ ] 4.5g.8 同步运行时差异说明与迁移指南，验证旧 Run 恢复、新 Run 冷启动、灰度回退及不重复执行。按 CLI 版本与操作系统分别标注真实、模拟及未验证结果。（模块设计文档与配置说明已同步，旧 Run `legacy` 分支与配置忽略已保留；多 CLI 版本及 Windows/灰度回退全流程演练待补）

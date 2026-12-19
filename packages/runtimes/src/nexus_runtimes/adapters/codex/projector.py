@@ -12,7 +12,7 @@ from nexus_context.summary_text import record
 from nexus_context.tokens import estimate_tokens
 from nexus_core.runtime import ModelMessage, RunContextSnapshot, RuntimeFault, ToolCall
 
-NEXUS_PLATFORM_MCP_SERVER = "nexus_platform"
+NEXUS_PLATFORM_MCP_SERVER = "nexus"
 
 TEXT_DELTA_METHODS: frozenset[str] = frozenset({"item/agentMessage/delta"})
 REASONING_DELTA_METHODS: frozenset[str] = frozenset({
@@ -181,7 +181,7 @@ def tool_call_from_item(item: dict[str, Any]) -> ToolCall:
         tool = str(item.get("tool") or "unknown")
         raw_args = item.get("arguments")
         args = raw_args if isinstance(raw_args, dict) else ({"arguments": raw_args} if raw_args is not None else {})
-        name = tool if server == NEXUS_PLATFORM_MCP_SERVER else f"mcp.{server}.{tool}"
+        name = tool if server in (NEXUS_PLATFORM_MCP_SERVER, "nexus_platform") else f"mcp.{server}.{tool}"
         call_id = deterministic_call_id(f"mcp_{server}_{tool}", item_id)
     elif item_type == "dynamicToolCall":
         tool = str(item.get("tool") or "dynamic")
