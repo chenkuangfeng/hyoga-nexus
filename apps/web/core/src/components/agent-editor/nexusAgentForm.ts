@@ -11,6 +11,8 @@ import type { AgentDraftInput, AgentResourceBinding, AgentRuntimeType, NativeDef
 
 export const AGENT_RUNTIME_TYPES: readonly AgentRuntimeType[] = ['native', 'codex'] as const
 
+const SYSTEM_TENANT_ID = '00000000-0000-7000-8000-000000000001'
+
 /** Codex 通过 Run 独享的 toolbox 调用，写操作另行审批。 */
 export const CODEX_SUPPORTED_PLATFORM_TOOLS: ReadonlySet<string> = new Set([
   'schedule_list', 'schedule_manage', 'propose_memory_draft', 'consolidate_memory',
@@ -223,7 +225,8 @@ export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, un
     memory_capacity_policy: memoryOf(budgets).capacity_policy === 'evict_auto' ? 'evict_auto' : 'reject',
     tool_access: accessOf(budgets),
     tool_search_min_tokens: toolSearchThresholdOf(budgets),
-    skills: (agent.resource_bindings || []).filter(b => b.kind === 'skill')
+    skills: (agent.resource_bindings || [])
+      .filter(b => b.kind === 'skill' && !(b.resource_id === 'skill-creator' && b.source_tenant_id === SYSTEM_TENANT_ID))
       .map(b => ({ name: b.resource_id, version_id: b.resource_version_id || '', source_tenant_id: b.source_tenant_id })),
     sandbox_profile: sandboxProfileOf(budgets),
     tool_groups_enabled: groupSwitchesOf(budgets),

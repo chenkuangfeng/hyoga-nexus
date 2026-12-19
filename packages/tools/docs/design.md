@@ -92,11 +92,11 @@ Native 普通和审批恢复先保存完整公开结果；请求装配需要外�
 | --- | --- |
 | read | mode 选择 file、output、skill_file 或 draft。技能文件使用 root 和相对 path |
 | shell | mode 选择 run、start、wait、cancel 或 skill_script。脚本使用 root、path、args 和 stdin |
-| skill | action 选择 search 或 load，版本句柄在本次运行内解析 |
+| skill | action 按授权提供 search、load、create、edit 或 save；版本句柄在本次运行内解析 |
 | memory、history、knowledge | action 枚举仅含已授权操作 |
 | schedule | mode 为 list 或 manage。后者保留 action 指定具体管理操作 |
 
-模型声明按轮重算。网关在并发调度、审批、执行前将调用解析为原始操作并独立校验。计划只维护本次 Run 的 todo 状态。仅在 manage_skill 和 save_skill 均可用时，skill 提供 save 动作，按 write 策略提交个人版本。草稿目录通过 manage_skill 服务同步，路径权限与工作区独立。未升级的在途运行沿用原协议和 tool_search_min_tokens。新运行不使用旧阈值切换工具集。
+模型声明按轮重算。网关在并发调度、审批、执行前将调用解析为原始操作并独立校验。计划只维护本次 Run 的 todo 状态。具备 `manage_skill` 权限时，`skill` 公开 `create(name, description, instructions)` 与 `edit(name)`，统一走草稿校验并在创建或打开主文档时按需附带写作指引；仅在 `manage_skill` 和 `save_skill` 均可用时公开 `save(name)`，按 write 策略提交个人版本。草稿目录通过 `manage_skill` 服务同步，路径权限与工作区独立。长期 MCP 端点仅使用只读动作映射，不公开技能创作动作。未升级的在途运行沿用原协议和 tool_search_min_tokens。新运行不使用旧阈值切换工具集。
 
 ## 模型工具说明
 

@@ -46,7 +46,7 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
     Native preference for new agents. Listing a tool grants nothing: binding and per-call checks still apply.
     """
     from nexus_core.platform import SYSTEM_TENANT_ID
-    from nexus_core.native.public_tools import ACTIONS, BASE, INTERNAL
+    from nexus_core.native.public_tools import BASE, CATALOG_ACTIONS, INTERNAL
     from nexus_tools.builtins.catalog import GROUP_ORDER, builtin_catalog, group_catalog
     from nexus_platform.system import disabled_builtins
     from nexus_platform.runs.tool_gates import deployment_gate_facts, sandbox_profiles, unavailable_groups
@@ -66,7 +66,9 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
         preferences = native_preferences(db, user.id, tenant_id)
         default_tools = list(preferences["settings"]["behavior"]["enabled_tools"])
         if not preferences["version"] and not default_tools:
-            default_tools = [op for key in BASE for op in ACTIONS[key].values() if op in enabled]
+            default_tools = list(dict.fromkeys(
+                op for key in BASE for op in CATALOG_ACTIONS[key].values() if op in enabled
+            ))
     from nexus_platform.configuration import CodexSettings, DatabaseConfigurationError, codex_settings
     from nexus_platform.skills.codex import authoring_tools
 
@@ -82,7 +84,7 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
     return {
         "catalog_version": 2,
         "public_tools": [{"name": name, "tier": "base" if name in BASE else "scenario",
-                          "actions": actions} for name, actions in ACTIONS.items()],
+                          "actions": actions} for name, actions in CATALOG_ACTIONS.items()],
         "internal_operations": list(INTERNAL),
         "codex": {"authoring_tools": sorted(dynamic), "instruction_mode": settings.instruction_mode,
                   "startup_timeout_seconds": settings.startup_timeout_seconds, "network_access": settings.network_access,

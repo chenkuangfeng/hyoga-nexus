@@ -302,6 +302,8 @@ def replace_bindings(session: Session, agent: AgentRecord, bindings: list[dict[s
         source_tenant_id = UUID(str(raw["source_tenant_id"]))
         version_id = str(raw.get("resource_version_id") or "")
         source_tenant_id = builtin_source(session, kind, resource_id, version_id, source_tenant_id)
+        if kind == "skill" and resource_id == "skill-creator" and source_tenant_id == SYSTEM_TENANT_ID:
+            continue
         key = (kind, resource_id, version_id, str(source_tenant_id))
         if key in seen:
             raise Conflict("Duplicate agent resource binding")

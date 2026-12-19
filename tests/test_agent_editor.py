@@ -125,7 +125,12 @@ def test_tool_catalog_lists_builtins_with_enablement(api, database):
     assert [t["name"] for t in body["public_tools"] if t["tier"] == "base"] == [
         "read", "write", "edit", "shell", "grep", "glob", "plan", "skill"]
     assert len(body["public_tools"]) == 16
+    assert next(t["actions"] for t in body["public_tools"] if t["name"] == "skill") == {
+        "search": "search_skills", "load": "load_skill", "create": "manage_skill",
+        "edit": "manage_skill", "save": "save_skill"}
     assert "todo" in body["default_tools"] and "ask_user" not in body["default_tools"]
+    assert {"search_skills", "load_skill", "manage_skill", "save_skill"} <= set(body["default_tools"])
+    assert len(body["default_tools"]) == len(set(body["default_tools"]))
     assert set(body["codex"]["authoring_tools"]) <= {"manage_skill", "save_skill", "rollback_skill"}
     names = [tool["name"] for tool in body["tools"]]
     assert "todo" in names and "ask_user" in names

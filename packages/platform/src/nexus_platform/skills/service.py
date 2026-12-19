@@ -323,7 +323,9 @@ def bound_versions(db: Session, agent_id: UUID) -> dict[str, SkillVersionRecord]
         live.update((r.tenant_id, r.resource_id, r.version_id) for r in db.scalars(select(PlatformResourceRecord).where(
             PlatformResourceRecord.kind == RESOURCE_KIND, PlatformResourceRecord.active.is_(True),
             PlatformResourceRecord.version_id.in_([str(v) for v in batch]))))
+    # 旧系统创建器的版本与绑定保留作历史记录，不再投射给新请求。
     return {row.resource_id: versions[parsed[row.id]] for row in rows if row.id in parsed
+            and not (row.source_tenant_id == SYSTEM_TENANT_ID and row.resource_id == "skill-creator")
             and parsed[row.id] in versions and versions[parsed[row.id]].tenant_id == row.source_tenant_id
             and (row.source_tenant_id, row.resource_id, str(parsed[row.id])) in live}
 
@@ -671,6 +673,7 @@ def list_skills(db: Session, principal: Principal, tenant_id: UUID,
     rows = db.execute(select(SkillRecord, SkillVersionRecord).outerjoin(
         SkillVersionRecord, SkillVersionRecord.id == SkillRecord.current_version_id)
         .where(SkillRecord.tenant_id.in_((tenant_id, SYSTEM_TENANT_ID)), SkillRecord.owner_user_id.is_(None))
+        .where(~((SkillRecord.tenant_id == SYSTEM_TENANT_ID) & (SkillRecord.name == "skill-creator")))
         .order_by(SkillRecord.name)).all()
     # Usage is shown for the space's own skills only: a builtin skill is used in every space, and its total would mix them.
     usage = usage_totals(db, [skill.id for skill, _ in rows if skill.tenant_id == tenant_id])

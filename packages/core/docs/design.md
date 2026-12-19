@@ -13,6 +13,7 @@
 | `runtime/memory.py`、`sandbox.py` | 记忆草稿与隔离执行能力契约，接口不表示已有真实后端 |
 | `runtime/outcomes.py` | 执行结束结果 |
 | `native/policy.py` | 内置工具集合与 NativePolicy 配置验证 |
+| `native/public_tools.py` | Native 公开工具基础层级、运行时动作映射（`ACTIONS`）与编辑器聚合目录（`CATALOG_ACTIONS`） |
 | `native/tool_guidance.py` | 根据已授权的动作生成 Native 与 MCP 共用的英文用途和参数说明，不改变校验约束 |
 | `native/hooks.py` | HookContext/HookTransform，共享消息与变换数据 |
 | `egress.py` | 受保护的出站下载：只允许公网地址、逐跳校验重定向、连接已校验的字面地址、字节与时间上限；`web_fetch` 与技能远程安装共用 |

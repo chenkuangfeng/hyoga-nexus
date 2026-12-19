@@ -82,10 +82,41 @@ def test_operator_import_reports_failures_per_folder(database, tmp_path):
     assert [(r['folder'], r['status']) for r in results] == [('broken', 'failed')]
 
 
-def test_system_creator_import(database):
-    _tenant(database)
-    _make_platform_admin(database)
+def test_retired_creator_hidden_without_deleting_old_versions(database, tmp_path):
+    from nexus_core.platform import new_id
+    from nexus_platform.agents.service import copy_agent, update_agent
+    from nexus_platform.persistence.models import AgentRecord, ResourceBindingRecord
+    from nexus_platform.skills.service import bound_versions
+    from nexus_api.http.platform import agent_view
+    from test_skills_platform import _agent
+
+    tenant, model = _tenant(database)
+    agent_id = _agent(database, tenant, model, (), tools=())
+    assert not (ROOT.parent / "system/skill-creator/SKILL.md").exists()
+    (tmp_path / "SKILL.md").write_text(
+        "---\nname: skill-creator\ndescription: Legacy creator\ntools: [manage_skill, save_skill]\n---\nCreate skills.",
+        encoding="utf-8")
     with database() as db:
-        result, = import_builtin(db, PRINCIPAL, ROOT.parent / 'system')
-        assert result['status'] == 'published', result
-        assert result['skill'] == 'skill-creator'
+        result, = import_builtin_as(db, SYSTEM_USER_ID, tmp_path)
+        assert result["status"] == "published"
+        creator = db.scalar(select(SkillRecord).where(SkillRecord.name == "skill-creator"))
+        assert creator is not None
+        with db.begin_nested():
+            db.add(ResourceBindingRecord(
+                id=new_id(), agent_id=agent_id, kind="skill", resource_id="skill-creator",
+                resource_version_id=str(creator.current_version_id), source_tenant_id=SYSTEM_TENANT_ID,
+                binding_config={},
+            ))
+        db.commit()
+    with database() as db:
+        assert "skill-creator" not in {row["name"] for row in list_skills(db, PRINCIPAL, tenant.id)}
+        assert "skill-creator" not in bound_versions(db, agent_id)
+        rows = list(db.scalars(select(ResourceBindingRecord).where(ResourceBindingRecord.agent_id == agent_id)))
+        assert any(r.resource_id == "skill-creator" for r in rows)
+        view = agent_view(db.get(AgentRecord, agent_id), rows)
+        assert all(b.resource_id != "skill-creator" for b in view.resource_bindings)
+    with database() as db:
+        copied = copy_agent(db, PRINCIPAL, tenant.id, agent_id, name="Copied without legacy creator")
+        assert copied.id != agent_id
+        update_agent(db, PRINCIPAL, tenant.id, agent_id, name="Writer", description="", runtime_type="native",
+                     instructions="updated", model_profile_id=model.id, budgets={}, bindings=[])

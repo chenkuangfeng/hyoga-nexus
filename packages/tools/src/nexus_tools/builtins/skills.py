@@ -39,6 +39,9 @@ def _failure(error: Exception, *, tool: str = '', action: str = '') -> ToolResul
                 '(it may be empty when only the standard library is used)')
     elif text == 'skill_nodejs_package_json_required':
         text = 'skill_nodejs_package_json_required: Node.js scripts under scripts/ require a root package.json'
+    elif text == 'skill_draft_exists':
+        text = ('skill_draft_exists: a private skill or draft with this name already exists; '
+                'open it for editing instead of recreating it, or choose another name')
     details = getattr(error, 'details', None) or {}
     findings = details.get('findings') or []
     if findings:
@@ -129,6 +132,19 @@ def skills_tools():
             result = await services.skill_manage(action, arguments)
         except Exception as error:
             return _failure(error, tool='manage_skill', action=str(action))
+        public = getattr(services, "run_state", {}).get("public_tools_v2")
+        guide = ""
+        if public and (action == "create" or (action == "view" and not arguments.get("path"))):
+            name = result["name"]
+            guide = (
+                f"\nUse edit for exact replacements in /drafts/{name}/SKILL.md. "
+                "Keep the name unchanged. Describe when to use the skill, inputs, steps and verifiable output. "
+                f"Use write for attachments under /drafts/{name}/refs/ or scripts/. "
+                "Include requirements.txt for Python or package.json for Node at the draft root. "
+                "Never include credentials. Skills do not grant permissions. "
+                f'After checking all files, use skill(action="save", name="{name}") once if available. '
+                "Save privately without asking again. Report whether it is ready or still building."
+            )
         if action == 'view':
             copied = ' (copied from saved skill)' if result.get('copied_from_skill') else ''
             pending_note = ''
@@ -140,11 +156,11 @@ def skills_tools():
                                 f"(build_state=failed, error={result.get('latest_build_error') or 'unknown'}).")
             return ToolResult(f"<draft name=\"{result['name']}\" path=\"{result['path']}\">\n{result['content']}\n</draft>\n"
                               f"Files: {', '.join(result['files']) or '(none)'}\n"
-                              f"Draft directory: /drafts/{result['name']}{copied}{pending_note}")
+                              f"Draft directory: /drafts/{result['name']}{copied}{pending_note}{guide}")
         if action == 'delete_draft':
             return ToolResult(f"Draft {result['name']} deleted.")
-        if getattr(services, "run_state", {}).get("public_tools_v2"):
-            return ToolResult(f'Draft {result["name"]} updated. When complete, use skill(action="save", name="{result["name"]}") if available.' + _lint(result))
+        if public:
+            return ToolResult(f'Draft {result["name"]} updated.' + _lint(result) + guide)
         return ToolResult(f"Draft {result['name']} updated. Files: {', '.join(result['files']) or '(none)'}.{_lint(result)}\n"
                           f"Draft directory: /drafts/{result['name']}\n"
                           f'Nothing is live until save_skill(name="{result["name"]}") succeeds.')
@@ -188,7 +204,7 @@ def skills_tools():
             return _failure(error, tool='save_skill')
         if result.get('unchanged'):
             return ToolResult(f"{result['skill']} is unchanged; no new version was made.")
-        state = ('It is live now; load it with load_skill.' if result.get('build_state') == 'ready' else
+        state = ('It is live now.' if result.get('build_state') == 'ready' else
                  'Its dependencies are being installed; it becomes available when that finishes.')
         return ToolResult(f"Saved {result['skill']} as version {result['version']} (scan: {result['verdict']}). {state}"
                           f"{_lint(result)}")

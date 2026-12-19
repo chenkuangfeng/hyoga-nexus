@@ -25,6 +25,7 @@ _ACTIONS = {
     "shell": {"run": "run a command", "start": "start a background job", "wait": "wait for job output",
               "cancel": "cancel a job", "skill_script": "run a skill script"},
     "skill": {"search": "find skills for a task", "load": "load a skill's instructions",
+              "create": "start a new private skill draft", "edit": "open a private skill for editing",
               "read": "read a skill resource", "save": "save a completed draft as a private skill"},
     "memory": {"search": "find relevant memories and procedures", "read": "read a saved entry",
                "propose": "propose a memory update for review", "consolidate": "consolidate related memories"},

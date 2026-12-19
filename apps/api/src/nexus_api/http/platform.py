@@ -774,11 +774,15 @@ def agent_view(row, bindings, *, user_id: UUID | None = None, can_maintain: bool
                ) -> AgentView:
     """Serialize an active agent and its resource bindings."""
     from nexus_core.native.public_tools import ACTIONS
-    bindings = list(bindings)
+    from nexus_core.platform import SYSTEM_TENANT_ID
+    bindings = [
+        b for b in bindings
+        if not (b.kind == "skill" and b.resource_id == "skill-creator" and b.source_tenant_id == SYSTEM_TENANT_ID)
+    ]
     names = {b.resource_id for b in bindings if b.kind == "tool" and (b.binding_config or {}).get("enabled") is not False}
     public = {key for key, actions in ACTIONS.items() if names.intersection(actions.values())}
     if "manage_skill" in names:
-        public.update(("read", "write", "edit"))
+        public.update(("read", "write", "edit", "skill"))
     return AgentView(
         public_tool_count=int(bool(public)) if row.runtime_type == "codex" else len(public),
         id=row.id, tenant_id=row.tenant_id, name=row.name,

@@ -821,10 +821,8 @@ watch(() => form.runtime_type, runtime => {
 // 与平台 check_skill_dependencies 一致，这些依赖由 Codex 自身接管，不能再绑定 Native 工具。
 const delegated = new Set(['bash', 'list_files', 'read_file', 'search_files', 'write_file', 'edit_file',
   'job_start', 'job_wait', 'job_cancel'])
-// 兼容已导入的旧版内置创建器。空间同名技能只能使用自身声明的依赖。
-const isCreator = (skill: TenantSkill) => skill.scope === 'builtin' && skill.name === 'skill-creator'
 function skillTools(skill: TenantSkill) {
-  const tools = isCreator(skill) ? [...new Set([...skill.tools, 'manage_skill', 'save_skill'])] : skill.tools
+  const tools = skill.tools
   return codex.value ? tools.filter(name => !delegated.has(name)) : tools
 }
 
@@ -851,7 +849,8 @@ const visibleToolNames = computed(() => {
   const draft = catalog.value.tools.find(tool => tool.name === 'manage_skill')
   if (draft?.enabled_in_tenant && toolSelected(draft)) active.add(draft.name)
   if (codex.value) return active.size ? ['nexus.toolbox'] : []
-  return catalog.value.public_tools.filter(entry => Object.values(entry.actions).some(op => active.has(op))
+  return catalog.value.public_tools.filter(entry =>
+    Object.values(entry.actions).some(op => (op !== 'save_skill' || active.has('manage_skill')) && active.has(op))
     || (active.has('manage_skill') && ['read', 'write', 'edit'].includes(entry.name))).map(entry => entry.name)
 })
 const conflicts = computed(() => [
@@ -916,22 +915,14 @@ function onSkillGroupSwitch(groupKey: string, enabled: boolean) {
 function onSkillsChange(names: Array<string | number | boolean>) {
   const chosen = new Set(names.map(String))
   const next = [] as typeof form.skills
-  const creator = skills.value.find(isCreator)
-  const removedCreator = creator && boundSkill(creator.name)?.source_tenant_id === creator.source_tenant_id && !chosen.has(creator.name)
   for (const skill of skills.value) {
     if (!chosen.has(skill.name) || !skill.version_id) continue
     // A skill that is already bound keeps its version; a newly chosen one takes the latest.
     next.push(boundSkill(skill.name) || { name: skill.name, version_id: skill.version_id, source_tenant_id: skill.source_tenant_id })
-    // 改动其他技能时不自动扩大旧版创建器的授权。
-    if (skillReason(skill) || (isCreator(skill) && boundSkill(skill.name))) continue
+    if (skillReason(skill)) continue
     for (const tool of skillToolNeeds(skillTools(skill), offeredTools.value).needed) {
       if (offeredTools.value.has(tool) && !form.allowed_tools.includes(tool)) form.allowed_tools.push(tool)
     }
-  }
-  if (removedCreator) {
-    const retained = new Set(skills.value.filter(skill => chosen.has(skill.name)).flatMap(skillTools))
-    form.allowed_tools = form.allowed_tools.filter(name =>
-      !['manage_skill', 'save_skill', 'rollback_skill'].includes(name) || retained.has(name))
   }
   // Bound skills the list no longer shows (removed or hidden by an administrator) stay until the user clears them.
   const listed = new Set(skills.value.map(skill => skill.name))
@@ -941,11 +932,6 @@ function onSkillsChange(names: Array<string | number | boolean>) {
 function updateSkill(skill: TenantSkill) {
   const bound = boundSkill(skill.name)
   if (!bound || !skill.version_id || skill.disabled || skillReason(skill)) return
-  if (isCreator(skill)) {
-    for (const name of skillTools(skill)) {
-      if (offeredTools.value.has(name) && !form.allowed_tools.includes(name)) form.allowed_tools.push(name)
-    }
-  }
   bound.version_id = skill.version_id
   MessagePlugin.success(t('nexusAgent.skillBinding.updated', { name: skill.name }))
 }
