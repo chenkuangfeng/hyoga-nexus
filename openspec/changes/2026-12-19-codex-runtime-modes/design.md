@@ -1,24 +1,44 @@
 # 设计
 
-## 表单与版本
+## 表单、版本与迁移
 
-沿用智能体读写和发布接口。新版 Codex 配置使用 `runtime_type=codex` 和 `runtime_options.mode=original|custom`，角色提示词与资源继续使用已有字段。新建显式写 original。拒绝未知值和新旧选项混传。切换时可在编辑草稿暂存隐藏字段，原生发布与执行均忽略它们，不能因残留绑定启动 MCP。自定义预填可编辑短模板，拒绝全空提示词。
+沿用智能体读写和发布接口。Codex 版本配置只接受 `runtime_options.mode=original|custom`，角色提示词与资源沿用已有字段，拒绝未知键与旧键（`instruction_mode`、`startup_timeout_seconds`、`strict_isolation`、`network_access`）。新建默认 original。编辑器切换模式时隐藏字段只在前端暂存，发布时剔除：original 版本快照不含提示词和平台绑定，执行端无需再判断残留。custom 预填由 Native 参考改写的短模板，拒绝全空提示词。
 
-无 mode 的历史版本走原逻辑，保留原超时、隔离和网络约束。旧版编辑显示迁移提示，有平台绑定或角色提示时建议自定义，否则建议原生。重新发布须明确选择，提示将失效的配置。旧版更严格的限制未由部署策略覆盖时阻止放宽，提示管理员处理。回滚恢复旧版本语义。
+Alembic 迁移为所有 Codex 智能体版本写入 mode：有平台绑定或非默认角色提示词时写 custom，否则写 original，同时删除旧键。部署级 `[codex].instruction_mode` 删除；超时、隔离、联网只由部署配置决定。升级说明要求先排空 Codex 在途 Run；残留的旧协议待审批或可恢复 Run 以 `runtime_unavailable` 终止，不重放。删除 legacy（无 `toolbox_v2` 标记）与 toolbox 分支及其测试夹具。
+
+## 用户级 CODEX_HOME
+
+路径为 `<workspace_root>/.codex_homes/<tenant_id>/users/<principal_id>/`，位于可写工作区之外，不加入沙箱可写根，`HOME` 指向其中的 `user/`。选择用户级而非会话级的依据与约束：
+
+- **线程存储共享**：同一用户的 rollout 位于同一目录，完整分支直接 `thread/fork`，删除 `copy_session_codex_home`。线程归属仍以 `runtime_session_bindings` 为准，Worker 只 resume/fork 本会话绑定或已授权来源的线程 ID。
+- **并发**：同一会话由会话租约串行；同一用户的不同会话可并发，各自写独立 rollout，CLI 自带的 history 锁与状态库处理共享文件。并发失败按协议错误上报，不改写他人线程。
+- **凭据**：平台模型模式只经环境变量传密钥，不写 `auth.json`。文件登录模式改为原子替换（临时文件 + rename）并常驻，不再按 Run 独占创建和删除，避免并发 Run 互相冲突。
+- **跨智能体共享**：同一用户在原生模式安装的 Codex 原生技能对其所有 Codex 智能体可见，这是用户级语义；平台技能仍按 Run 投射到临时目录，不写入 CODEX_HOME。关闭 CLI 自带记忆功能，避免跨智能体沉淀未审计内容。
+- **回收**：删除会话时按绑定的线程 ID 删除对应 rollout；成员移出空间或账号停用时删除整个用户目录。旧会话级目录不迁移，由清理任务删除，对应绑定在下一轮按授权历史种子新建线程。
+- **进程复用**：为 4.15 预留以 `(tenant, principal, 配置摘要)` 为键复用 app-server 的可能，仍须满足条件复用要求。
 
 ## Worker 与 app-server
 
-Worker 在构造上下文之前解析模式。新模式跳过 Native 角色、目录和常驻记忆的拼装。保留身份、预算、授权、附件与取消检查。新建、恢复、分支共用策略。
+Worker 在构造上下文之前解析模式，跳过 Native 目录与常驻记忆拼装，保留身份、预算、授权、附件与取消检查。新建、恢复、分支共用策略。
 
-- 原生省略 baseInstructions 和 developerInstructions，不传空串。保留受控环境内的 CLI 默认行为，不继承宿主其他用户的配置、密钥或技能。
-- 自定义仅将提示词传给 baseInstructions，不重复写入 developerInstructions。保留必要权限说明，关闭可控的环境和协作说明。使用隔离 CODEX_HOME 排除全局指令，配合 project_doc_max_bytes=0 禁用项目指令。对支持版本验证 override、备用文件名及子目录；无法保证时明确报错。不得删除工作区文件，显式读取仍按文件权限处理。
-- 普通 turn/start 仅提交用户原文和附件。跨 Runtime 续接或线程丢失时按共享契约单独补齐授权历史，禁止回灌旧指令、目录和已撤权资料。模式切换新建线程，保留平台历史供查看。
-- 策略摘要涵盖模式、提示词摘要、项目指令策略、有效权限、MCP 声明和技能来源版本。变化时拒绝旧线程及进程复用。轨迹区分平台提交、CLI 实报与未知项，不推断不可见系统内容。
+- **原生**：省略 baseInstructions 和 developerInstructions，不传空串，保留 CLI 默认生成的权限与环境说明。不注册平台 MCP、不投射平台技能。
+- **自定义**：组装后的系统提示词只写入 baseInstructions，不写 developerInstructions。设置 `include_permissions_instructions=false`、`include_environment_context=false`、`include_collaboration_mode_instructions=false`，由平台写入一段按实际沙箱和审批策略生成的简短权限说明。`project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，平台不在 CODEX_HOME 放置全局 AGENTS.md，启动前确认 CODEX_HOME 中不存在 `AGENTS.md`/`AGENTS.override.md`，存在则拒绝启动。能力探测对每个支持的 CLI 版本验证屏蔽效果，未验证版本拒绝自定义模式。不删除工作区文件，模型显式读取按文件权限处理。
+- 普通 turn/start 仅提交用户原文和附件。跨 Runtime 续接或线程丢失时按共享契约单独补齐授权历史，禁止回灌旧指令、目录和已撤权资料。
+- 策略摘要涵盖模式、有效权限、MCP 声明和技能来源版本。仅提示词变化时，以 resume 携带新 baseInstructions 沿用线程（能力探测确认 CLI 支持覆盖，否则新建线程）；其他项变化时拒绝旧线程和进程复用。轨迹区分平台提交、CLI 实报与未知项，不推断不可见系统内容。
+
+## 自定义系统提示词组装
+
+按固定顺序拼接，单段缺失则省略，总长受预算约束：
+
+1. **角色**：智能体提示词原文。预填模板参考 Native 智能体默认写法，只给身份、目标与回复风格三项示例，不含编码规范。
+2. **工具说明**：从受支持 CLI 版本的默认基础指令中摘取"Tool Guidelines"等工具段落，改写为不依赖编码场景的表述，以版本化资源文件存放于 Codex 适配器包内。按本轮实际开放的原生工具裁剪：Shell（完整终端时）、apply_patch（可写工作区时）、update_plan。平台 MCP 工具的用途和参数由 MCP 声明自带（复用 `tool_guidance`），不在提示词中重复。
+3. **通用行为**：参考 Native 选取进展说明（`PUBLIC_PROGRESS_HINT`）与渠道语言（`channel:locale`）；有知识库绑定时附可读知识库名称清单（与 Native 知识库目录同源、同授权）。不注入常驻记忆和技能目录：记忆走按需工具，技能由 Codex 从投射目录自行发现。
+4. **权限说明**：一至两句描述沙箱、联网与审批，替代 CLI 默认长文。
+
+不摘取 AGENTS.md 规范、代码校验、最终回复中的代码格式等编码段落。CLI 升级时随能力探测核对工具段落，有差异先更新资源文件再放开版本。
 
 ## MCP 与技能
 
-复用 Worker 的 Run 级 nexus 服务和 AuthorizedToolGateway。只导出已适配、已绑定且获授权的增量能力，不重复导出 Shell、文件编辑或规划工具。只有知识库绑定时也可按资源授权提供检索。没有扩展时不启动服务。
+复用 Worker 的 Run 级 nexus 服务和 AuthorizedToolGateway，只导出已适配、已绑定且获授权的增量能力，每个动作一个独立 MCP 工具，使用原始参数 Schema，不重复导出 Shell、文件编辑或规划工具。只有知识库绑定时也可按资源授权提供检索。没有扩展时不启动服务。审批、操作标识、错误分类与审计与 Native 共用；模型协议桥只还原本轮已声明名称。
 
-优先使用独立 MCP 工具和原始参数 Schema。超出既有工具预算或协议桥无法保真时改用 toolbox，记录选择原因，同一动作只暴露一次。不得因回退扩大权限。两条链路共用审批、操作标识、错误分类与审计。模型协议桥只还原本轮已声明名称。
-
-兼容技能按 Run 只读投射到隔离发现目录，由 Codex 自行匹配和读取。保留来源与版本，同名时使用可区分的名称。仅投射审查通过的文本和允许原生执行的文件。需平台沙箱的脚本不进入原生目录，由独立 run_skill 工具按版本、脚本路径和哈希校验后执行。若桥不支持专用工具则报告不可用，不经 toolbox.call 转发。无法投射的正文走授权加载入口。撤权或结束时停止相关执行、失效令牌并回收目录。
+兼容技能按 Run 只读投射到隔离发现目录，由 Codex 自行匹配和读取。保留来源与版本，同名时使用可区分的名称。仅投射审查通过的文本和允许原生执行的文件。需平台沙箱的脚本不进入原生目录，由独立 `run_skill` MCP 工具按版本、脚本路径和哈希校验后在平台沙箱执行，不提供任何通用命令入口。撤权或结束时停止相关执行、失效令牌并回收目录。
