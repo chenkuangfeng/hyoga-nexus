@@ -524,7 +524,9 @@
                   <header class="tool-group-header">
                     <span class="tool-group-bar" />
                     <span class="tool-group-title">{{ group.label }}</span>
-                    <span class="tool-group-count">{{ $t('toolUi.selected', { selected: group.selectedCount, count: group.tools.length }) }}</span>
+                    <span v-if="!catalog?.public_tools" class="tool-group-count">{{ $t('toolUi.selected', { selected: group.selectedCount, count: group.tools.length }) }}</span>
+                    <t-tag v-if="group.usage && group.tools.some(tool => tool.requires_approval)" size="small">{{ $t('nexusAgent.requiresApproval') }}</t-tag>
+                    <t-tag v-if="group.usage && group.tools.some(tool => tool.risk_level === 'high')" size="small" theme="danger">{{ $t('agentEditor.tools.dangerTag') }}</t-tag>
                     <t-tag v-if="group.partial" size="small" theme="warning">{{ $t('toolUi.partial') }}</t-tag>
                     <t-switch v-if="group.key !== 'internal'" :value="group.selectedCount > 0" :disabled="saving || !group.compatible.length"
                       role="switch" :aria-checked="group.selectedCount > 0" :tabindex="saving || !group.compatible.length ? -1 : 0"
@@ -533,7 +535,9 @@
                       @keydown.enter.prevent="onGroupSwitch(group.key, group.selectedCount === 0)"
                       @change="(value: boolean) => onGroupSwitch(group.key, value)" />
                   </header>
-                  <p v-if="group.info?.locked" class="sandbox-note">{{ $t('toolUi.baseHint') }}</p>
+                  <p v-if="group.usage" class="sandbox-note">{{ group.usage }}</p>
+                  <p v-if="catalog?.public_tools && !group.compatible.length" class="sandbox-note">{{ $t('nexusAgent.notEnabled') }}</p>
+                  <p v-if="group.info?.locked && !catalog?.public_tools" class="sandbox-note">{{ $t('toolUi.baseHint') }}</p>
                   <p v-if="group.executionInfo && !group.executionInfo.available" class="sandbox-note" role="status">
                     {{ $t('nexusAgent.toolGroupSwitch.executionUnavailable', { reason: $t(`nexusAgent.groupReason.${groupReasonKey(group.executionInfo.reason)}`) }) }}
                   </p>
@@ -543,7 +547,7 @@
                   <p v-if="group.info?.planned && !group.tools.length" class="sandbox-note">
                     {{ $t('nexusAgent.toolGroupSwitch.planned', { phase: group.info.planned }) }}
                   </p>
-                  <details v-if="group.tools.length">
+                  <details v-if="group.tools.length && (!catalog?.public_tools || group.key === 'internal')">
                     <summary class="tool-details">{{ $t('nexusAgent.mySkills.advanced') }}</summary>
                   <div class="tool-grid">
                     <article v-for="tool in group.tools" :key="tool.name"
@@ -654,7 +658,7 @@ import NexusSkillInstallDialog from './NexusSkillInstallDialog.vue'
 import NexusMySkillsDialog from './NexusMySkillsDialog.vue'
 import { usageText } from './mySkills'
 import { groupEnabled, groupReasonKey, withGroupSwitch, withGroupTools } from './nexusToolGroups'
-import { toolDisplayName, toolDisplayDescription } from '@nexus-web/core/utils/toolPresentation'
+import { publicToolUse, toolDisplayName, toolDisplayDescription } from '@nexus-web/core/utils/toolPresentation'
 import NexusSkillReviewDialog from './NexusSkillReviewDialog.vue'
 import {
   createNexusAgent, disableBuiltinResource, enableTenantTool, getAgentToolCatalog, getNativeDefaults, getNexusAgent,
@@ -1039,8 +1043,8 @@ const toolGroups = computed(() => {
       const executionInfo = members.some(tool => ['bash', 'list_files', 'search_files', 'read_file', 'write_file', 'edit_file'].includes(tool.name))
         ? infos.find(info => info.id === 'sandbox') : undefined
       const info = infos.find(gate => !gate.available && members.every(tool => tool.group === gate.id))
-      return { key, label, info, executionInfo, selectedCount, partial: selectedCount > 0 && selectedCount < members.length,
-        tools: members, compatible: members }
+      return { key, label, usage: publicToolUse(key, t, te), info, executionInfo, selectedCount, partial: selectedCount > 0 && selectedCount < members.length,
+        tools: members, compatible: members.filter(tool => tool.enabled_in_tenant || toolSelected(tool)) }
     }).filter(group => group.tools.length)
   }
   const order = [...new Set([...(catalog.value?.groups || []), ...infos.map(info => info.id), ...tools.map(tool => tool.group)])]
@@ -1048,7 +1052,7 @@ const toolGroups = computed(() => {
     const members = tools.filter(tool => tool.group === key)
     const info = infos.find(item => item.id === key)
     const selectedCount = members.filter(toolSelected).length
-    return { key, info, executionInfo: key === 'base' ? infos.find(item => item.id === 'sandbox') : undefined,
+    return { key, usage: '', info, executionInfo: key === 'base' ? infos.find(item => item.id === 'sandbox') : undefined,
       selectedCount, partial: selectedCount > 0 && selectedCount < members.length,
       label: te(`nexusAgent.toolGroups.${key}`) ? t(`nexusAgent.toolGroups.${key}`) : info?.label || key,
       tools: members, compatible: members.filter(tool => toolCompatible(tool.name)) }
@@ -1710,6 +1714,7 @@ async function save() {
 }
 
 .tool-group-header {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 8px;

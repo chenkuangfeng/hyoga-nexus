@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@nexus-web/core/stores/auth'
 import { disableBuiltinResource, getAgentToolCatalog, restoreBuiltinResource, type AgentToolCatalog, type AgentToolEntry } from '@nexus-web/core/api/nexus-agents'
-import { toolDisplayName, toolDisplayDescription } from '@nexus-web/core/utils/toolPresentation'
+import { publicToolUse, toolDisplayName, toolDisplayDescription } from '@nexus-web/core/utils/toolPresentation'
 import { useEnterpriseContext } from '../../stores/context'
 
 const { t, te } = useI18n(), auth = useAuthStore(), context = useEnterpriseContext()
@@ -23,16 +23,17 @@ const sections = computed(() => {
   const tools = (catalog.value?.tools ?? []).map(tool => tool.group === 'sandbox' ? { ...tool, group: 'base' } : tool)
   const order = (catalog.value?.groups ?? []).filter(group => group !== 'sandbox')
   const entries = catalog.value?.public_tools?.map(entry => ({
-    key: entry.name + (entry.tier === 'base' ? ' · 基础' : ' · 按需'), operations: Object.values(entry.actions),
+    key: entry.name + (entry.tier === 'base' ? ' · 基础' : ' · 按需'), usage: publicToolUse(entry.name, t, te), operations: Object.values(entry.actions),
   }))
-  entries?.push({ key: '平台内部权限', operations: catalog.value?.internal_operations || [] })
+  entries?.push({ key: '平台内部权限', usage: '', operations: catalog.value?.internal_operations || [] })
   const keys = entries?.map(entry => entry.key) ?? [...new Set([...order, ...tools.map((tool) => tool.group)])]
   return keys.map(key => {
-    const names = entries?.find(entry => entry.key === key)?.operations
+    const entry = entries?.find(item => item.key === key)
+    const names = entry?.operations
     const members = tools.filter(tool => names ? names.includes(tool.name) : tool.group === key)
     const manageable = members.filter(tool => tool.builtin)
     const selected = manageable.filter(tool => !tool.disabled).length
-    return { key, tools: members, manageable, selected, partial: selected > 0 && selected < manageable.length,
+    return { key, publicEntry: !!entry && key !== '平台内部权限', usage: entry?.usage, tools: members, manageable, selected, partial: selected > 0 && selected < manageable.length,
       enabled: selected > 0 }
   }).filter(group => group.tools.length)
 })
@@ -87,7 +88,7 @@ function toggleTools(tools: AgentToolEntry[], enabled: boolean, marker: string, 
   if (enabled) { void change(candidates, false, marker, request, scope, user, revision); return }
   let dialog: ReturnType<typeof DialogPlugin.confirm>
   dialog = DialogPlugin.confirm({ header: t('adminToolCatalog.disableTitle'),
-    body: t(tools.length > 1 ? 'toolUi.groupDisableConfirm' : 'adminToolCatalog.disableConfirm', { name: label }), theme: 'warning',
+    body: t(tools.length > 1 && !catalog.value?.public_tools ? 'toolUi.groupDisableConfirm' : 'adminToolCatalog.disableConfirm', { name: label }), theme: 'warning',
     onConfirm: () => { if (confirmation !== dialog) return; dialog.hide(); confirmation = undefined; void change(candidates, true, marker, request, scope, user, revision) },
     onClose: () => { dialog.hide(); if (confirmation === dialog) confirmation = undefined },
   })
@@ -105,7 +106,9 @@ const props = defineProps<{ embedded?: boolean }>()
       <t-loading :loading="loading">
         <section v-for="section in sections" :key="section.key" class="tool-group">
           <header class="tool-group-header">
-            <h3>{{ groupLabel(section.key) }} <span>{{ t('toolUi.selected', { selected: section.selected, count: section.manageable.length }) }}</span></h3>
+            <h3>{{ groupLabel(section.key) }} <span v-if="!catalog?.public_tools">{{ t('toolUi.selected', { selected: section.selected, count: section.manageable.length }) }}</span></h3>
+            <t-tag v-if="section.publicEntry && section.tools.some(tool => tool.requires_approval)" size="small">{{ t('nexusAgent.requiresApproval') }}</t-tag>
+            <t-tag v-if="section.publicEntry && section.tools.some(tool => tool.risk_level === 'high')" size="small" theme="danger">{{ t('agentEditor.tools.dangerTag') }}</t-tag>
             <t-tag v-if="section.partial" size="small" theme="warning">{{ t('toolUi.partial') }}</t-tag>
             <t-switch v-if="section.key !== '平台内部权限'" :value="section.enabled" :disabled="!ready || !!busy || !section.manageable.length"
               role="switch" :aria-checked="section.enabled" :tabindex="!ready || !!busy || !section.manageable.length ? -1 : 0"
@@ -114,7 +117,8 @@ const props = defineProps<{ embedded?: boolean }>()
               :loading="busy === `group:${section.key}`" :aria-label="`${groupLabel(section.key)} · ${t('toolUi.master')}`"
               @change="(value: boolean) => toggleTools(section.manageable, value, `group:${section.key}`, groupLabel(section.key))" />
           </header>
-          <details :open="!catalog?.public_tools || expanded.has(section.key)" @toggle="rememberExpansion($event, section.key)" class="operation-list">
+          <p v-if="section.usage" class="tool-use">{{ section.usage }}</p>
+          <details v-if="!section.publicEntry" :open="!catalog?.public_tools || expanded.has(section.key)" @toggle="rememberExpansion($event, section.key)" class="operation-list">
             <summary>{{ t('nexusAgent.mySkills.advanced') }}</summary>
           <article v-for="tool in section.tools" :key="tool.name" class="tool-row" :class="{ disabled: tool.disabled }">
             <div class="tool-heading"><strong>{{ toolLabel(tool) }}</strong><t-tag variant="light" theme="warning">{{ riskLabel(tool) }}</t-tag><t-tag v-if="tool.requires_approval" variant="light" theme="primary">{{ t('nexusAgent.requiresApproval') }}</t-tag><t-tag v-if="tool.read_only" variant="light">{{ t('nexusAgent.readOnly') }}</t-tag><t-tag v-if="tool.disabled" variant="light" theme="danger">{{ t('adminToolCatalog.off') }}</t-tag><span class="spacer" />
@@ -138,6 +142,7 @@ const props = defineProps<{ embedded?: boolean }>()
 
 <style scoped lang="less">
 @import (reference) '@nexus-web/core/styles/provider-card.less';
+.tool-use { grid-column: 1 / -1; color: var(--td-text-color-secondary); margin: 0 0 6px; }
 .operation-list { grid-column: 1 / -1; summary { cursor: pointer; color: var(--td-text-color-secondary); } }
 .tool-group { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,320px),1fr)); gap: 12px; }
 .tool-group-header { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
