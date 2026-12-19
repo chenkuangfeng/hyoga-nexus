@@ -33,7 +33,7 @@ export function toolCards(catalog: AgentToolCatalog, t: Translate, te: Exists) {
     const tool = catalog.tools.find(item => item.name === name)
     if (!tool) continue
     cards.push({
-      key: name, label: toolDisplayName(name, t, te), operations: [name],
+      key: name, label: name, operations: [name],
       usage: publicToolUse(name, t, te) || toolDisplayDescription(tool, t, te),
     })
   }

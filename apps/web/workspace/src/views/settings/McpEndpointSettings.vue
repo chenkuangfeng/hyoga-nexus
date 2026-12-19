@@ -4,7 +4,8 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { DialogPlugin } from 'tdesign-vue-next'
 import { useAuthStore } from '@nexus-web/core/stores/auth'
-import { createEndpoint, deleteEndpoint, ENDPOINT_TOOLS, fetchConnectionPermissions, listEndpointKnowledge, listEndpoints, revokeEndpointToken, rotateEndpointToken, updateEndpoint, type Endpoint, type EndpointInput, type KnowledgeChoice } from '@nexus-web/core/api/enterprise-connections'
+import EndpointToolCards from '@nexus-web/core/components/mcp-admin/EndpointToolCards.vue'
+import { createEndpoint, deleteEndpoint, fetchConnectionPermissions, listEndpointKnowledge, listEndpoints, revokeEndpointToken, rotateEndpointToken, updateEndpoint, type Endpoint, type EndpointInput, type KnowledgeChoice } from '@nexus-web/core/api/enterprise-connections'
 import { useApiBaseUrlDisplay } from '@/composables/useApiBaseUrlDisplay'
 import { copyWithToast } from '@nexus-web/core/utils/clipboard'
 import { buildHttpClientSnippet, buildMcpEndpointUrl } from '@/utils/mcpEndpointSnippets'
@@ -21,7 +22,7 @@ const freshToken = ref(''), issuedEndpoint = ref<Endpoint | null>(null)
 const form = reactive<EndpointInput>({ name: '', description: '', tool_allowlist: [], kb_ids: [] })
 let epoch = 0
 const kbOptions = computed(() => bases.value.map(base => ({ value: base.id, label: base.name })))
-const toolOptions = ENDPOINT_TOOLS.map(name => ({ value: name, label: name }))
+const originalTools = computed(() => endpoints.value.find(row => row.id === editingId.value)?.tool_allowlist)
 const rules = computed(() => ({ name: [{ required: true, message: t('connectionUi.nameRequired'), type: 'error' }, { pattern: /^[a-z0-9-]{1,64}$/, message: t('connectionUi.endpointNameHint'), type: 'error' }] }))
 function url(row: Endpoint): string { return buildMcpEndpointUrl(apiBaseUrlDisplay.value, `/mcp/${encodeURIComponent(row.id)}`) }
 const snippet = computed(() => issuedEndpoint.value ? buildHttpClientSnippet(issuedEndpoint.value.name, url(issuedEndpoint.value), freshToken.value, issuedEndpoint.value.id) : '')
@@ -112,7 +113,7 @@ onBeforeUnmount(() => { epoch++; clearToken(); closeEditor() })
       <t-form :data="form" :rules="rules" :disabled="busy" layout="vertical" @submit="save">
         <t-form-item name="name" :label="t('connectionUi.name')"><t-input v-model="form.name" :maxlength="64" /></t-form-item>
         <t-form-item :label="t('connectionUi.description')"><t-textarea v-model="form.description" :maxlength="4000" /></t-form-item>
-        <t-form-item :label="t('connectionUi.tools')"><t-select v-model="form.tool_allowlist" :options="toolOptions" multiple filterable /></t-form-item>
+        <t-form-item :label="t('connectionUi.tools')"><EndpointToolCards v-model="form.tool_allowlist" :original="originalTools" :disabled="busy" /></t-form-item>
         <t-form-item :label="t('connectionUi.knowledge')"><t-select v-model="form.kb_ids" :options="kbOptions" multiple filterable /></t-form-item>
         <p>{{ t('connectionUi.knowledgeScope') }}</p>
         <t-button type="submit" theme="primary" :loading="busy">{{ t('common.save') }}</t-button>

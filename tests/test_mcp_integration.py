@@ -478,3 +478,27 @@ def test_oauth_authorization_code_flow_end_to_end(database):
         with database() as db:
             assert lifecycle.authorization_status(
                 db, PRINCIPAL, tenant.id, service_id)["state"] == "reauth_required"
+
+
+def test_published_tool_cards_over_streamable_http(database):
+    """新端点仅按统一名称调度。旧名、写动作及跨动作参数不能穿透白名单。"""
+    from nexus_platform.mcp.http import endpoint_app
+    tenant = _tenant(database)
+    names = ["knowledge", "web_search", "web_fetch", "skill", "memory", "history"]
+    with database() as db:
+        row = mcp.create_endpoint(db, PRINCIPAL, tenant.id, name="cards", description="",
+                                  tool_allowlist=names, kb_ids=[])
+    app = endpoint_app(lambda: database)
+    with _serve(app) as base:
+        config = {"transport": "streamable_http", "url": f"{base}/{row['id']}",
+                  "headers": {"Authorization": f"Bearer {row['token']}"}}
+        specs = _run(mcp_client.discover(config, timeout=15))
+        assert [s.name for s in specs] == sorted(names)
+        assert all(s.read_only_hint for s in specs)
+        result = _run(mcp_client.call(config, "knowledge", {"action": "list"}, timeout=15))
+        assert "No readable knowledge base" in result.data
+        for name, args in [("skill", {"action": "save", "name": "sample"}),
+                           ("memory", {"action": "propose"}), ("list_documents", {}),
+                           ("knowledge", {"action": "list", "query": "ignored"})]:
+            with pytest.raises(mcp_client.McpError):
+                _run(mcp_client.call(config, name, args, timeout=15))

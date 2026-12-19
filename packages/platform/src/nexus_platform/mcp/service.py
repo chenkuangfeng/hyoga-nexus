@@ -39,7 +39,7 @@ from .oauth import McpOAuthRequired
 
 #: Mutating the tool catalog (services, enablement, risk) is an administrator capability.
 MANAGE_PERMISSION = "tools:manage"
-from .common import RESOURCE_KIND, READ_ONLY_TOOL_NAMES  # noqa: E402
+from .common import ENDPOINT_TOOL_NAMES, RESOURCE_KIND, READ_ONLY_TOOL_NAMES  # noqa: E402
 #: Name charset for services (spec R1: 1-64, lowercase letters, digits, hyphen).
 SERVICE_NAME_RE = re.compile(r"^[a-z0-9-]{1,64}$")
 
@@ -499,7 +499,7 @@ def _clean_allowlist(names: list[str]) -> list[str]:
     out: list[str] = []
     for value in names or []:
         name = (value or "").strip()
-        if name not in READ_ONLY_TOOL_NAMES:
+        if name not in ENDPOINT_TOOL_NAMES:
             raise InvalidConfiguration(f"mcp_endpoint_tool_unknown:{name}")
         if name not in out:
             out.append(name)
