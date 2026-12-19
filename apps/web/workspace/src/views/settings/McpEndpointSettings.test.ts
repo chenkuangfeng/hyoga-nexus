@@ -9,12 +9,13 @@ function setup(t: Parameters<typeof fixture>[0], list?: (tenant: string) => Prom
   let resolveCreate: (result: unknown) => void = () => {}, mutations = 0
   let confirmation: { onConfirm: () => Promise<void> } | undefined
   const api = {
-    ENDPOINT_TOOLS: [], listEndpoints: list || (async () => [row]),
+    listEndpoints: list || (async () => [row]),
     fetchConnectionPermissions: async () => ['tools:manage'], listEndpointKnowledge: async () => [],
     createEndpoint: () => new Promise(resolve => { resolveCreate = resolve }),
     deleteEndpoint: async () => { mutations++ },
   }
   const mounted = f.component(new URL('./McpEndpointSettings.vue', import.meta.url), {
+    '@nexus-web/core/components/mcp-admin/EndpointToolCards.vue': { default: {} },
     '@nexus-web/core/stores/auth': { useAuthStore: () => auth },
     '@nexus-web/core/api/enterprise-connections': api,
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key }) },

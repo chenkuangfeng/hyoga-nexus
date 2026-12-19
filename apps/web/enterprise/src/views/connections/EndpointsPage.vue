@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import EndpointToolCards from '@nexus-web/core/components/mcp-admin/EndpointToolCards.vue'
+import { endpointCards } from '@nexus-web/core/components/mcp-admin/endpointTools'
 import SettingDrawer from '@nexus-web/core/components/settings/SettingDrawer.vue'
 /** 企业 MCP 只读工具端点管理；令牌仅在签发后的当前页面内存中短暂保存。 */
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
@@ -8,7 +10,7 @@ import { useAuthStore } from '@nexus-web/core/stores/auth'
 import { copyWithToast } from '@nexus-web/core/utils/clipboard'
 import { getApiBaseUrl } from '@nexus-web/core/utils/api-base'
 import {
-  createEndpoint, deleteEndpoint, ENDPOINT_TOOLS, listEndpointKnowledge, listEndpoints,
+  createEndpoint, deleteEndpoint, listEndpointKnowledge, listEndpoints,
   revokeEndpointToken, rotateEndpointToken, updateEndpoint,
   type Endpoint, type EndpointInput, type KnowledgeChoice,
 } from '@nexus-web/core/api/enterprise-connections'
@@ -25,22 +27,7 @@ const selected = computed(() => endpoints.value.find(row => row.id === editingId
 const endpointForm = ref<FormInstanceFunctions<EndpointInput>>()
 const form = reactive<EndpointInput>({ name: '', description: '', tool_allowlist: [], kb_ids: [] })
 let epoch = 0, confirmation: ReturnType<typeof DialogPlugin.confirm> | undefined
-// 目录是唯一的可选工具来源，新增工具必须明确所属分组。
-const groupByTool: Record<typeof ENDPOINT_TOOLS[number], string> = {
-  find_chunks: 'knowledge', document_outline: 'knowledge', query_knowledge_graph: 'knowledge',
-  search_knowledge: 'knowledge', read_document: 'knowledge', list_documents: 'knowledge',
-  web_search: 'web', web_fetch: 'web', load_skill: 'skills', read_skill_file: 'skills',
-  search_skills: 'skills', read_memory: 'memory', search_memory: 'memory',
-  search_conversations: 'history', read_conversation: 'history',
-}
-const groups = [...new Set(Object.values(groupByTool))].map(name => ({
-  name, tools: ENDPOINT_TOOLS.filter(tool => groupByTool[tool] === name),
-}))
-function toggleTools(tools: readonly string[], checked: boolean) {
-  if (busy.value) return
-  const retained = form.tool_allowlist.filter(name => !tools.includes(name))
-  form.tool_allowlist = checked ? [...retained, ...tools] : retained
-}
+const toolCount = (tools: string[]) => endpointCards(tools).filter(card => card.enabled).length
 const knowledgeOptions = computed(() => bases.value.map(base => ({ value: base.id, label: base.name })))
 const rules = computed(() => ({ name: [
   { required: true, message: t('connectionUi.nameRequired'), type: 'error' as const },
@@ -202,7 +189,7 @@ onBeforeUnmount(() => { invalidate() })
       <t-loading :loading="loading" size="small" class="channels-loading-wrap">
         <div v-if="ready" class="channel-grid">
           <article v-for="row in endpoints" :key="row.id" class="channel-card channel-card--clickable" role="button" tabindex="0" @click="!busy && openEditor(row)" @keydown.enter.self.prevent="!busy && openEditor(row)" @keydown.space.self.prevent="!busy && openEditor(row)">
-            <div class="channel-card__badge"><t-icon name="tools" size="22px" /></div><div class="channel-card__body"><div class="channel-card__header"><h3 class="channel-card__title">{{ row.name }}</h3><t-tag v-if="!row.enabled" theme="warning">{{ t('connectionUi.status.disabled') }}</t-tag></div><span class="channel-card__agent-name">{{ t('adminConnections.allowedTools', { count: row.tool_allowlist.length }) }} · {{ row.kb_ids.length ? t('adminConnections.selectedKnowledge', { count: row.kb_ids.length }) : t('adminConnections.allKnowledge') }}</span></div>
+            <div class="channel-card__badge"><t-icon name="tools" size="22px" /></div><div class="channel-card__body"><div class="channel-card__header"><h3 class="channel-card__title">{{ row.name }}</h3><t-tag v-if="!row.enabled" theme="warning">{{ t('connectionUi.status.disabled') }}</t-tag></div><span class="channel-card__agent-name">{{ t('adminConnections.allowedTools', { count: toolCount(row.tool_allowlist) }) }} · {{ row.kb_ids.length ? t('adminConnections.selectedKnowledge', { count: row.kb_ids.length }) : t('adminConnections.allKnowledge') }}</span></div>
             <div class="channel-card__actions" @click.stop @keydown.stop>
               <t-dropdown trigger="click" placement="bottom-right" :options="menuOptions(row)" :disabled="busy" @click="handleMenu($event, row)">
                 <t-button variant="text" shape="square" :aria-label="t('common.expand')"><t-icon name="ellipsis" /></t-button>
@@ -261,20 +248,8 @@ onBeforeUnmount(() => { invalidate() })
         <p class="field-hint">{{ t('connectionUi.knowledgeScope') }}</p>
         </section>
         <section class="setting-drawer__section">
-          <h4 class="setting-drawer__section-title">{{ t('connectionUi.tools') }} · {{ form.tool_allowlist.length }}</h4>
-          <div v-for="group in groups" :key="group.name" class="tool-group">
-            <t-checkbox :checked="group.tools.every(name => form.tool_allowlist.includes(name))"
-              :indeterminate="group.tools.some(name => form.tool_allowlist.includes(name)) && !group.tools.every(name => form.tool_allowlist.includes(name))"
-              @change="toggleTools(group.tools, $event)">
-              <strong>{{ group.name === 'history' ? t('adminConnections.history') : t('nexusAgent.toolGroups.' + group.name) }}</strong>
-            </t-checkbox>
-            <div v-for="name in group.tools" :key="name" class="tool-item">
-              <t-checkbox :checked="form.tool_allowlist.includes(name)" @change="toggleTools([name], $event)">
-                {{ t('toolUi.tools.' + name + '.label') }} <code>{{ name }}</code>
-              </t-checkbox>
-              <p class="field-hint">{{ t('toolUi.tools.' + name + '.desc') }}</p>
-            </div>
-          </div>
+          <h4 class="setting-drawer__section-title">{{ t('connectionUi.tools') }} · {{ toolCount(form.tool_allowlist) }}</h4>
+          <EndpointToolCards v-model="form.tool_allowlist" :original="selected?.tool_allowlist" :disabled="busy" />
         </section>
       </t-form>
     </SettingDrawer>
@@ -289,10 +264,6 @@ onBeforeUnmount(() => { invalidate() })
 @media (pointer: coarse) {
   .channel-card--clickable .channel-card__actions:not(.channel-card__actions--spacer) { opacity: 1; pointer-events: auto; }
 }
-.tool-group { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--td-component-stroke); border-radius: var(--app-radius-md); }
-.tool-item { margin-top: 8px; }
-.tool-item .field-hint { margin: 2px 0 0 24px; font-size: var(--app-text-sm); }
-.tool-item code { margin-left: 6px; font-size: var(--app-text-xs); overflow-wrap: anywhere; color: var(--td-text-color-secondary); }
 .code-toolbar { display: flex; align-items: flex-start; background: var(--td-bg-color-container-hover); border-radius: var(--app-radius-md); }
 .endpoints-page { min-width: 0; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

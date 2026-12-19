@@ -70,3 +70,10 @@
 - 令牌按（租户、主体、服务）加密存储；使用前带 30 秒余量惰性刷新；资源服务器返回 401 时恰好一次 refresh + 一次重试，之后仍失败返回稳定错误。401 必须按 HTTP 响应状态识别，不依赖响应文本。刷新被拒（`invalid_grant` / 过期）删除令牌并返回 `mcp_oauth_required`；客户端注册被拒（`invalid_client` / `unauthorized_client`）同时丢弃动态注册。删除与刷新成功后的轮换即使在调用者事务回滚时也必须持久化，避免死令牌或已消费的 refresh token 被反复使用。
 - 用户级动态令牌优先于服务级静态 `Authorization` header；`headers` / `env` 的 `credential_references` 与服务级静态凭据路径保留。令牌、客户端密钥不落明文，不进入指纹、缓存、事件或日志。
 - 管理接口：`POST .../oauth/authorize-url`、`GET .../oauth/status`（`authorized` / `refreshable` / `reauth_required`）、`DELETE .../oauth/token`；公开回调 `GET /api/v1/mcp-services/oauth/callback` 以 303 回前端，结果只放在 URL 片段中，不反射授权服务器返回的任意文本。
+
+### Requirement: 长期端点统一只读入口
+长期端点 SHALL 支持 knowledge、web_search、web_fetch、skill、memory、history，保留旧白名单名称，Run 令牌维持原协议。
+
+#### Scenario: 发现与调用
+- **WHEN** 客户端发现并调用统一入口
+- **THEN** 只返回已发布工具，校验只读动作和参数，再按原主体和知识库范围调度，拒绝写入与未授权旧名。

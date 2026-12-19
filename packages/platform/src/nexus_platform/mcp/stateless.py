@@ -19,7 +19,7 @@ from sqlalchemy.orm import sessionmaker, Session
 
 from nexus_core.runtime import ToolDefinition, ToolResult
 from nexus_platform.errors import Forbidden, NotFound, PlatformError
-from .common import READ_ONLY_TOOL_NAMES
+from .common import ENDPOINT_ACTIONS, READ_ONLY_TOOL_NAMES
 
 #: The endpoint whose whitelist/tools are being served; set per-request by the auth middleware.
 _current: ContextVar["EndpointContext | None"] = ContextVar("nexus_mcp_endpoint_context", default=None)
@@ -201,6 +201,36 @@ assert set(TOOL_DEFINITIONS) == READ_ONLY_TOOL_NAMES
 
 # --------------------------------------------------------------------------- list / dispatch
 
+def _endpoint_definition(name: str, actions: dict[str, str]) -> ToolDefinition:
+    """合并入口使用扁平参数。列出动作签名，调用时仍用细项原始 schema 严格校验。"""
+    descriptions = {
+        "knowledge": "Search knowledge bases, read documents and explore related entities.",
+        "skill": "Find private skills and read their instructions or resource files.",
+        "memory": "Search and read published memories and procedures.",
+        "history": "Search past conversations and read surrounding messages.",
+    }
+    properties = {}
+    signatures = []
+    for action, operation in actions.items():
+        schema = TOOL_DEFINITIONS[operation].parameters
+        required = schema.get("required", [])
+        signatures.append(f"{action}({', '.join(required)})")
+        for key, field in schema["properties"].items():
+            # limit 在检索、列举等操作中的上限不同，公开定义取并集。
+            if key in properties and properties[key] != field:
+                properties[key] = {"anyOf": [properties[key], field]}
+            else:
+                properties[key] = field
+    selector = {"type": "string", "enum": list(actions), "description": "Required arguments: " + ", ".join(signatures)}
+    return _def(name, descriptions[name], {"type": "object", "required": ["action"],
+                "properties": {"action": selector, **properties}, "additionalProperties": False})
+
+
+_ENDPOINT_DEFINITIONS = {**TOOL_DEFINITIONS, **{
+    name: _endpoint_definition(name, actions) for name, actions in ENDPOINT_ACTIONS.items()
+}}
+
+
 def definitions_for(scope: EndpointScope) -> list[ToolDefinition]:
     """The whitelisted tools in a stable order."""
     from dataclasses import replace
@@ -208,8 +238,9 @@ def definitions_for(scope: EndpointScope) -> list[ToolDefinition]:
         "load_skill": "Load instructions for an authorized skill on this agent by name.",
         "search_skills": "Find authorized bound and personal skills on this agent.",
     } if scope.run_id else {}
-    return [replace(TOOL_DEFINITIONS[name], description=descriptions[name]) if name in descriptions
-            else TOOL_DEFINITIONS[name] for name in sorted(scope.allowlist) if name in TOOL_DEFINITIONS]
+    catalog = TOOL_DEFINITIONS if scope.run_id else _ENDPOINT_DEFINITIONS
+    return [replace(catalog[name], description=descriptions[name]) if name in descriptions
+            else catalog[name] for name in sorted(scope.allowlist) if name in catalog]
 
 
 async def list_tools() -> list[ToolDefinition]:
@@ -220,7 +251,21 @@ async def execute_tool(name: str, arguments: dict) -> ToolResult:
     """Re-check the whitelist, then run the platform service directly (no Run store)."""
     context = current_context()
     scope = context.scope
-    if name not in scope.allowlist or name not in TOOL_DEFINITIONS:
+    if name not in scope.allowlist:
+        return ToolResult("tool_not_allowed", error_code="tool_not_allowed")
+    if not scope.run_id and name in ENDPOINT_ACTIONS:
+        from nexus_tools.arguments import describe_errors
+        if not isinstance(arguments, dict) or not isinstance(arguments.get("action"), str):
+            return ToolResult("invalid_arguments", error_code="invalid_arguments")
+        arguments = dict(arguments)
+        operation = ENDPOINT_ACTIONS[name].get(arguments.pop("action"))
+        if operation not in READ_ONLY_TOOL_NAMES:
+            return ToolResult("tool_not_allowed", error_code="tool_not_allowed")
+        name = operation
+        error = describe_errors(TOOL_DEFINITIONS[name].parameters, arguments)
+        if error:
+            return ToolResult(error, error_code="invalid_arguments")
+    if name not in TOOL_DEFINITIONS:
         return ToolResult("tool_not_allowed", error_code="tool_not_allowed")
     try:
         return await _dispatch(context.factory, scope, name, arguments or {})
@@ -307,12 +352,17 @@ async def _dispatch(factory: sessionmaker[Session], scope: EndpointScope, name: 
             db.commit()
         if not found:
             return ToolResult("No skill the endpoint's creator can use matches that.")
-        return ToolResult("\n".join(f"{n} | {d}" for n, d in found) + "\nLoad one with load_skill.")
+        loader = 'skill(action="load")' if "skill" in scope.allowlist else "load_skill"
+        return ToolResult("\n".join(f"{n} | {d}" for n, d in found) + f"\nLoad one with {loader}.")
 
     if name == "read_memory":
         from nexus_platform.memory.service import read_for_principal
         with factory() as db:
-            text = read_for_principal(db, tenant_id, owner_id, UUID(args["entry_id"]))
+            try:
+                entry_id = UUID(args["entry_id"])
+            except ValueError:
+                return ToolResult("invalid_arguments", error_code="invalid_arguments")
+            text = read_for_principal(db, tenant_id, owner_id, entry_id)
             db.commit()
         return ToolResult(text)
     if name == "search_memory":
@@ -333,10 +383,11 @@ async def _dispatch(factory: sessionmaker[Session], scope: EndpointScope, name: 
             db.commit()
         if not hits:
             return ToolResult("No matching messages in earlier conversations.")
+        reader = 'history(action="read")' if "history" in scope.allowlist else "read_conversation"
         return ToolResult("\n".join(
             f"[{h['session_id']} #{h['sequence']}] {h['session_title'] or '(untitled)'} | {h['role']} | "
             f"{h['created_at'][:10]} | {h['snippet']}" for h in hits)
-            + "\nUse read_conversation with a session id and sequence to read the surrounding messages.")
+            + f"\nUse {reader} with a session id and sequence to read the surrounding messages.")
 
     if name == "read_conversation":
         import html

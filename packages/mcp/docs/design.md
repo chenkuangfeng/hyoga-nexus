@@ -55,3 +55,15 @@ stdio 会话池按（服务、作用域、事件循环）键控，enter/exit 必
 | OAuth 未授权 / 刷新被拒 | `mcp_oauth_required` |
 | OAuth 配置或元数据无效 | `mcp_oauth_configuration_invalid` |
 | OAuth 端点瞬时失败 | `mcp_oauth_unavailable` |
+
+## 长期端点调用
+
+新发布页将工具名写入 `tool_allowlist`。`web_search` 和 `web_fetch` 沿用原参数。其余工具在 `arguments` 中平铺 `action` 和操作参数，例如 `{"name":"knowledge","arguments":{"action":"list","limit":10}}`。
+
+| 工具 | 可用 action |
+| --- | --- |
+| knowledge | search、list、read、find、outline、graph |
+| skill | search、load、read |
+| memory、history | search、read |
+
+旧端点继续使用已授权的操作名。客户端以 `tools/list` 返回的名称为准，统一入口不会额外授权旧名称。

@@ -1,3 +1,4 @@
+import { endpointCards, toggleEndpointTool } from '../components/mcp-admin/endpointTools'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
@@ -42,4 +43,7 @@ test('前端只读工具选择与后端白名单一致', () => {
   const block = source.match(/READ_ONLY_TOOL_NAMES = frozenset\(\{([\s\S]*?)\}\)/)![1]
   const names = [...block.matchAll(/"([a-z_]+)"/g)].map(item => item[1]).sort()
   assert.deepEqual(Array.from(setup(null).api.ENDPOINT_TOOLS as string[]).sort(), names)
+  const expanded = endpointCards([]).reduce<string[]>((tools, card) =>
+    toggleEndpointTool(tools, ['read_document'], card.name, true), [])
+  assert.deepEqual(expanded.sort(), names)
 })

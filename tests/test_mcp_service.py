@@ -226,3 +226,46 @@ def test_endpoint_crud_validates_allowlist_and_names(database):
         mcp.delete_endpoint(db, PRINCIPAL, tenant.id, endpoint_id)
         with pytest.raises(NotFound):
             mcp.get_endpoint(db, PRINCIPAL, tenant.id, endpoint_id)
+
+
+def test_published_actions_preserve_scope_and_exclude_run_tokens(monkeypatch):
+    """统一入口沿用原数据范围，不能从短期令牌或未授权的旧入口反向获得。"""
+    import asyncio
+    from dataclasses import replace
+    from nexus_core.runtime import ToolResult
+    from nexus_platform.mcp import stateless
+    from nexus_platform.mcp.common import ENDPOINT_ACTIONS, READ_ONLY_TOOL_NAMES
+
+    assert {op for actions in ENDPOINT_ACTIONS.values() for op in actions.values()} == (
+        READ_ONLY_TOOL_NAMES - {"web_search", "web_fetch"})
+    scope = stateless.EndpointScope(new_id(), new_id(), (new_id(),), frozenset(ENDPOINT_ACTIONS))
+    calls = []
+
+    async def dispatch(factory, actual, name, arguments):
+        assert actual is scope
+        calls.append((name, arguments))
+        return ToolResult("ok")
+
+    async def check():
+        stateless.set_current(stateless.EndpointContext(scope, None))
+        try:
+            for name, args, operation in [
+                ("knowledge", {"action": "read", "document_id": "1"}, "read_document"),
+                ("skill", {"action": "read", "name": "sample", "path": "refs/note.md"}, "read_skill_file"),
+                ("memory", {"action": "search", "query": "notes"}, "search_memory"),
+                ("history", {"action": "search", "query": "yesterday"}, "search_conversations"),
+            ]:
+                assert (await stateless.execute_tool(name, args)).data == "ok"
+                assert calls[-1] == (operation, {k: v for k, v in args.items() if k != "action"})
+            for invalid in [{}, {"action": []}, {"action": "read"}, {"action": "search", "query": "x", "limit": 99}]:
+                assert (await stateless.execute_tool("knowledge", invalid)).error_code == "invalid_arguments"
+            for denied in [replace(scope, run_id=new_id()), replace(scope, allowlist=frozenset({"read_document"}))]:
+                stateless.set_current(stateless.EndpointContext(denied, None))
+                assert "knowledge" not in {tool.name for tool in stateless.definitions_for(denied)}
+                assert (await stateless.execute_tool("knowledge", {"action": "list"})).error_code == "tool_not_allowed"
+            assert len(calls) == 4
+        finally:
+            stateless.set_current(None)
+
+    monkeypatch.setattr(stateless, "_dispatch", dispatch)
+    asyncio.run(check())
