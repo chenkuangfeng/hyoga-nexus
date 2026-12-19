@@ -1,7 +1,5 @@
 # 规格：MCP
 
-来源：`openspec/changes/archive/2026-11-08-mcp`（已实施并归档，2026-11-11）。
-
 ## 需求
 
 ### R1 MCP 服务与连接

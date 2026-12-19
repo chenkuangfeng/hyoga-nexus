@@ -1,9 +1,5 @@
 # 共享知识库内容工作区
 
-来源：`openspec/changes/archive/2026-12-12-unify-knowledge-workspace-core`；Wiki 与图谱执行观测来自
-`openspec/changes/archive/2026-12-12-knowledge-wiki-graph-observability`；双页签布局来自
-`openspec/changes/archive/2026-12-13-knowledge-wiki-graph-dual-tabs`。本规格描述当前实现的行为，修改需先提案。
-
 ## Requirements
 
 ### Requirement: 共享知识库内容工作区

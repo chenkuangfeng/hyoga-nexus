@@ -4,7 +4,7 @@ The watchdog observes a running Run from outside the execution loop and only *re
 ``run.watchdog_alert`` events and never cancels, retries or edits the Run. Detection is deterministic
 (no model call) so its behaviour can be tested directly and cannot itself stall.
 
-Rules implemented here (see openspec/changes/2026-11-04-run-watchdog):
+Rules implemented here (see openspec/specs/run-watchdog/spec.md):
 
 * ``idle``: the Run is ``running`` and its newest event is older than ``idle_seconds``. Waiting for
   input or approval changes the Run status, so those waits are never reported as idle.
@@ -32,7 +32,7 @@ WATCHDOG_EVENTS = frozenset({ALERT_EVENT, ACK_EVENT})
 RULE_IDLE = 'idle'
 RULE_REPEAT = 'repeat'
 
-#: Defaults from openspec/changes/2026-11-04-run-watchdog. They are estimates to be calibrated on real load.
+#: Defaults from openspec/specs/run-watchdog/spec.md. They are estimates to be calibrated on real load.
 DEFAULT_IDLE_SECONDS = 300
 DEFAULT_REPEAT_THRESHOLD = 3
 DEFAULT_INTERVAL_SECONDS = 30

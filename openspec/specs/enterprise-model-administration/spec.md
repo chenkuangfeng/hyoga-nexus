@@ -1,4 +1,4 @@
-## ADDED Requirements
+## Requirements
 
 ### Requirement: 企业共享模型管理
 管理应用 SHALL 按 `models:manage` 提供当前企业共享 Provider、模型配置、模型版本和企业默认模型管理。页面和客户端 SHALL 仅展示 tenant scope 的 Provider，不得读取或修改成员个人模型；所有请求 SHALL 使用当前企业路径，身份、企业或权限变化后 SHALL 丢弃迟到的响应。

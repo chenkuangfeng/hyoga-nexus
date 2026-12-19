@@ -2,20 +2,13 @@
 
 ## Requirements
 
-### Requirement: Run context is bounded by configured model and agent windows
-The system SHALL allow administrators to configure a model context window in K tokens and agents to follow that model window or configure a K-token ceiling. The effective window SHALL be the smaller configured value, default to 200K when the model window is absent, and drive Native context compaction and request fitting in estimated tokens.
+### Requirement: 模型上下文窗口
 
-#### Scenario: Agent follows model context window
-- **WHEN** an agent has no context ceiling and its model profile has a 128K context window
-- **THEN** Native execution uses a 128000-token context ceiling
+Native SHALL 按模型配置的 K Token 窗口规划输入与输出，缺省采用 200K。智能体预算只覆盖[空间配置允许的五项](../space-runtime-settings/spec.md)，不覆盖模型窗口。
 
-#### Scenario: Agent caps the model context window
-- **WHEN** an agent sets a 128K ceiling and its model profile is configured for 256K
-- **THEN** Native execution uses a 128000-token context ceiling
-
-#### Scenario: Agent ceiling exceeds the model window
-- **WHEN** an agent sets a 256K ceiling and its model profile is configured for 128K
-- **THEN** Native execution is capped at 128000 tokens
+#### Scenario: 模型设置 128K 窗口
+- **WHEN** 模型配置为 128K，历史智能体配置含旧窗口字段
+- **THEN** 执行按 128000 Token 规划，忽略旧字段
 
 ### Requirement: Cumulative Run token use is optional
 The system SHALL allow a Run to continue beyond 16000 cumulative tokens when no explicit cumulative token cap is configured, while preserving configured positive hard caps and per-request/context/runtime limits.

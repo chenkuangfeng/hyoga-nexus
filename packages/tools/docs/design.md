@@ -1,6 +1,6 @@
 # 工具包设计
 
-`nexus_tools` 负责工具注册、内置工具与授权网关。网关不授予权限：绑定、实时授权与审批是工具可用的唯一途径。工具调用加固见提案 `openspec/changes/archive/2026-11-06-tool-call-hardening`。
+`nexus_tools` 负责工具注册、内置工具与授权网关。网关不授予权限：绑定、实时授权与审批是工具可用的唯一途径。工具调用加固见[正式规格](../../../openspec/specs/tool-call-hardening/spec.md)。
 
 ## 模块
 

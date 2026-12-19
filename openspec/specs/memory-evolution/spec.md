@@ -1,7 +1,5 @@
 # 规格：长期记忆演进
 
-来源：`openspec/changes/archive/2026-11-06-memory-evolution`（已实施并归档，2026-11-11）。
-
 ## 需求
 
 ### R1 不自动发布

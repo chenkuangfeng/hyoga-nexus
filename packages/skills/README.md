@@ -38,7 +38,7 @@
 
 ## 文档
 
-- 提案与任务：`openspec/changes/2026-11-04-skill-scripts/`
+- [技能规格](../../openspec/specs/skill-evolution/spec.md) · [技能设计](docs/design.md)
 - 示例技能：`skills/general/`
 
 ## 创建和使用个人技能

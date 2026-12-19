@@ -1,6 +1,6 @@
 # 上下文与 token 性能基线（固定会话集）
 
-对应 [OpenSpec 变更 2026-11-01-context-token-performance](../../openspec/changes/2026-11-01-context-token-performance/tasks.md) 第一节（基线）。
+性能验收范围见[路线图第 7.1 节](../../docs/roadmap.md)。
 
 ## 内容
 

@@ -23,7 +23,7 @@
 - 不在本变更内实现第 5 步的 Claude Code 适配器。
 - 不启用实验性的 `codex app-server` WebSocket 远程传输，未验证前保持 `turn/steer` 关闭。
 - 不向多用户开放 `full-access` 沙箱模式；不通过无状态 MCP 端点暴露仅限 Native 进程内循环的有状态写工具（如 `todo`、`delegate_task`、`schedule_manage`、`save_skill`）。
-- 在用户提供真实 Codex 账号/模型完成在线验证前，不宣称线上门禁已通过，亦不提前归档本提案。
+- 在用户提供真实 Codex 账号/模型完成在线验证前，不宣称线上门禁已通过，亦不提前清理本提案。
 
 ## 后续优化范围（计划）
 

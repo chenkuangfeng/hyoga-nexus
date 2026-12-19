@@ -1,7 +1,5 @@
 # 规格：技能演进
 
-来源：`openspec/changes/archive/2026-11-07-skill-evolution`（S1–S5 与 6.2、6.4 已实施并归档，2026-11-11；其余 S6 项未实施，见 `docs/roadmap.md`）。
-
 ## 需求
 
 ### R1 作用域与内置资源

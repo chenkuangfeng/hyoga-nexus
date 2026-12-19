@@ -1,11 +1,5 @@
 /**
- * Settings sections implemented in the current phase (see openspec/changes/2026-11-03-enterprise-personal-spaces;
- * `models` since 2026-11-05-weknora-agent-tool-model-settings; `memory` and `mymemory` since 2026-11-05-memory-switches;
- * `vectorstore` and `storage` since 2026-11-06-knowledge-base K1).
- *
- * The settings navigation keeps every Nexus entry so the menu is complete. A section outside this
- * set renders the planned-page notice instead of its copied content, which still targets Nexus's
- * backend contracts. A later phase adds its key here when the section is implemented against the Nexus API.
+ * 已接入 Nexus API 的设置分区。集合外的入口展示规划提示。
  */
 export const PHASE1_SETTINGS_SECTIONS: ReadonlySet<string> = new Set([
   'general',

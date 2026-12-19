@@ -1,6 +1,6 @@
 # Delta Spec: Run Snapshots
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Versioned Run Snapshot Persistence on Approval Suspension
 When a Run transitions to `waiting_approval`, the platform MUST persist an immutable `run_snapshots` record containing:

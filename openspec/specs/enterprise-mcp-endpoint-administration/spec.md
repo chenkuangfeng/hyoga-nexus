@@ -1,4 +1,4 @@
-## ADDED Requirements
+## Requirements
 
 ### Requirement: 企业 MCP 只读端点管理
 管理应用 SHALL 按当前企业 `tools:manage` 权限提供 MCP 只读端点的创建、编辑、启停、删除、令牌轮换和撤销。端点配置 SHALL 仅从服务端固定只读工具目录选择，并按稳定知识库 ID 保存范围；管理界面 SHALL 用可读知识库名称展示选择。空知识库范围遵循服务端语义，表示调用者可访问的全部知识库。

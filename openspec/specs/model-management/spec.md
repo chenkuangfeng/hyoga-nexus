@@ -1,7 +1,5 @@
 # 规格：模型管理（类型化模型与默认模型）
 
-来源：`openspec/changes/archive/2026-11-02-model-management`。本规格描述当前实现的行为，修改需先提案。
-
 ## 需求
 
 ### R1 模型类型

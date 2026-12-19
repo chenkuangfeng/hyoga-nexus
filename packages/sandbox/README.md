@@ -1,6 +1,6 @@
 # nexus_sandbox
 
-沙箱后端、租约与隔离验收，供 `sandbox` 工具组使用。提案：`openspec/changes/2026-11-07-tool-expansion`。
+沙箱后端、租约与隔离验收，供 `sandbox` 工具组使用。见[沙箱规格](../../openspec/specs/sandbox-runtime/spec.md)。
 
 ## 使用
 

@@ -1,8 +1,5 @@
 # Wiki 合成
 
-来源：`openspec/changes/archive/2026-12-13-wiki-output-exhaustion`、
-`openspec/changes/archive/2026-12-13-wiki-deployment-controls`。
-
 ## 需求
 
 ### 需求：Wiki 合成输出预算耗尽恢复

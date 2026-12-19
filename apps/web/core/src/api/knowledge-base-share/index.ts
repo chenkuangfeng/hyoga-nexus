@@ -11,8 +11,7 @@
  * - DELETE /api/v1/tenants/:id/knowledge-bases/:kb_id/shares/:shared_space_id
  * - GET    /api/v1/tenants/:id/shared-knowledge-bases
  *
- * 依赖：知识库模块（`docs/roadmap.md` 第 6 步检索相关内容）尚未接入，见
- * `openspec/changes/2026-11-03-enterprise-personal-spaces/tasks.md` 的“知识库共享”。
+ * 共享范围与授权边界见 packages/platform/docs/design/resources.md。
  */
 
 /** 知识库共享给共享空间的级别：viewer（检索）、editor（+编辑文档）、admin（+管理共享）。 */

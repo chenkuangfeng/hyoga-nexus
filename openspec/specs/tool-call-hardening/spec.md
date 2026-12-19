@@ -1,7 +1,5 @@
 # 规格：工具调用加固
 
-来源：`openspec/changes/archive/2026-11-06-tool-call-hardening`（已实施并归档，2026-11-06）。
-
 ## 需求
 
 ### R1 参数容错

@@ -1,4 +1,4 @@
-## ADDED Requirements
+## Requirements
 
 ### Requirement: 企业向量库管理严格沿用 WeKnora 交互
 管理应用 SHALL 按企业知识库管理权限提供当前企业向量库注册表，并只展示能力目录中 `available` 的引擎。页面 SHALL 使用 WeKnora

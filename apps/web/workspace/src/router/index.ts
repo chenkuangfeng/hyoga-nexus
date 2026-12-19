@@ -150,7 +150,7 @@ const router = createRouter({
           meta: { requiresInit: true, requiresAuth: true }
         },
         {
-          // 会话不挂载知识库（见 openspec/changes/2026-11-04-weknora-chat-dialog 决定 3），直接进入普通新建对话页。
+          // 会话不挂载知识库，直接进入普通新建对话页。
           path: "knowledge-bases/:kbId/creatChat",
           redirect: "/platform/creatChat"
         },

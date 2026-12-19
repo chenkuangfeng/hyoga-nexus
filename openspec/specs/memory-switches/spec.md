@@ -1,7 +1,5 @@
 # 规格：长期记忆开关
 
-来源：`openspec/changes/archive/2026-11-05-memory-switches`（已实施并归档，2026-11-06）。
-
 ## 需求
 
 ### R1 三级开关

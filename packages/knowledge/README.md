@@ -23,7 +23,7 @@
 - 每个引擎的两个检索方法都必须接收 `Scope`（版本 ID）并在引擎内过滤，空范围直接返回空；这是 Pre-Filter 的一部分。
 - 未实现的功能通过 `capabilities.require_available` 以 `CapabilityPlanned` 拒绝（API 返回 422 `capability_planned`）。
 
-提案与进度：`openspec/changes/2026-11-06-knowledge-base`；文档：[requirements](docs/requirements.md)、[design](docs/design.md)；评估：`evals/knowledge`。
+[实施进度](../../docs/roadmap.md)；文档：[requirements](docs/requirements.md)、[design](docs/design.md)；评估：`evals/knowledge`。
 
 ## 微软 GraphRAG
 
