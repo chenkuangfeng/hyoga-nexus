@@ -4,7 +4,7 @@ import re
 from dataclasses import replace
 
 from nexus_core.native import BUILTIN_TOOL_NAMES
-from nexus_core.native.public_tools import ACTIONS
+from nexus_core.native.public_tools import ACTIONS, SKILL_AUTHORING
 from nexus_core.native.tool_guidance import annotate, purpose
 from nexus_core.runtime import ToolResult
 from .gateway import AuthorizedToolGateway
@@ -29,9 +29,8 @@ def project_public(originals):
         drafts = name in ("read", "write", "edit") and "manage_skill" in originals
         if drafts:
             allowed["draft"] = originals["manage_skill"]
-        # 完整技能可能包含多个附件。由创建器写完后显式提交一次，避免发布半成品。
-        if name == "skill" and "manage_skill" in originals and "save_skill" in originals:
-            allowed["save"] = originals["save_skill"]
+        if name == "skill" and "manage_skill" in originals:
+            allowed.update({key: originals[op] for key, op in SKILL_AUTHORING.items() if op in originals})
         if not allowed:
             continue
         item = max(allowed.values(), key=lambda d: (d.side_effects, d.requires_approval))
@@ -40,8 +39,16 @@ def project_public(originals):
                                      parameters=annotate(name, item.parameters, allowed)))
             continue
         selector = "mode" if name in ("schedule", "shell", "read") else "action"
-        props = {k: v for mode, d in allowed.items() if mode != "draft"
+        props = {k: v for mode, d in allowed.items() if mode != "draft" and d.name != "manage_skill"
                  for k, v in d.parameters["properties"].items()}
+        if name == "skill" and "create" in allowed:
+            props.update(
+                name=allowed["create"].parameters["properties"]["name"],
+                description={"type": "string", "minLength": 1, "maxLength": 1024,
+                             "description": "When to use this skill. Keep it to one sentence."},
+                instructions={"type": "string", "minLength": 1, "maxLength": 64000,
+                              "description": "Markdown steps, inputs and expected output. Omit YAML frontmatter."},
+            )
         if "skill_script" in allowed or "skill_file" in allowed:
             props["root"] = {"type": "string", "description": "Version handle from skill load, replaces name."}
         if "skill_script" in allowed:
@@ -52,8 +59,11 @@ def project_public(originals):
         if name in ("write", "edit"):
             required = ["path", "content"] if name == "write" else ["path", "old", "new"]
         else:
-            signatures = [f"{key}({', '.join(d.parameters.get('required', []))})"
-                          if key != "draft" else "draft(path)" for key, d in allowed.items()]
+            special = {"draft": ["path"]}
+            if name == "skill":
+                special.update(create=["name", "description", "instructions"], edit=["name"])
+            signatures = [f"{key}({', '.join(special.get(key, d.parameters.get('required', [])))})"
+                          for key, d in allowed.items()]
             props[selector] = {"type": "string", "enum": list(allowed),
                                "description": "Required arguments by operation: " + ", ".join(signatures)}
             required = [selector]
@@ -93,6 +103,7 @@ class PublicGateway(AuthorizedToolGateway):
                 continue
             selected.append(d)
         self.visible = {d.name for d in selected}
+        self.can_manage_draft = "manage_skill" in live
         self.can_save_draft = "manage_skill" in live and "save_skill" in live
         return tuple(selected)
 
@@ -133,6 +144,26 @@ class PublicGateway(AuthorizedToolGateway):
                         args = dict(action="create", name=name, skill_md=args["content"])
                     else:
                         args = dict(action="write_file", name=name, path=file, content=args["content"])
+                else:
+                    return None
+                return replace(call, name="manage_skill", arguments=json.dumps(args, ensure_ascii=False))
+            if call.name == "skill" and mode in ("create", "edit"):
+                if "manage_skill" not in self.originals or not getattr(self, "can_manage_draft", True):
+                    return None
+                name = args.get("name")
+                if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+                    return None
+                if mode == "edit" and set(args) == {"name"}:
+                    args = {"action": "view", "name": name}
+                elif mode == "create" and set(args) == {"name", "description", "instructions"}:
+                    if not all(isinstance(value, str) and value.strip() for value in args.values()):
+                        return None
+                    if len(args["description"]) > 1024:
+                        return None
+                    # 用带引号的 YAML 标量保存说明，换行不能注入额外的权限声明。
+                    description = json.dumps(args["description"], ensure_ascii=False)
+                    text = f"---\nname: {name}\ndescription: {description}\n---\n{args['instructions']}"
+                    args = {"action": "create", "skill_md": text}
                 else:
                     return None
                 return replace(call, name="manage_skill", arguments=json.dumps(args, ensure_ascii=False))

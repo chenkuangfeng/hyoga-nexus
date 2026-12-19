@@ -402,3 +402,40 @@ def test_confirm_preview_rejects_changed_draft_and_loads_explicit_skill(database
         assert 'New example.' in result.text and result.trust == 'reference'
         assert result.dependencies[0].kind == 'skill'
         assert not explicit_skill(db, row, agent, '/missing')
+
+
+def test_public_authoring_roundtrip_without_creator(run):
+    """统一入口使用真实草稿与保存服务，不需要绑定创建器。"""
+    import json
+    from nexus_core.runtime import ToolCall
+    from nexus_tools.builtins.services import RunServices
+    from nexus_tools.public import PublicGateway, project_public
+
+    gateway = PublicGateway.__new__(PublicGateway)
+    gateway.originals = {d.name: d for d in builtins().definitions() if d.name in TOOLS}
+    gateway.visible = {d.name for d in project_public(gateway.originals)}
+    context = SimpleNamespace(services=RunServices(run.store, {"public_tools_v2": True}))
+
+    def invoke(tool, **params):
+        target = gateway.target(ToolCall("test", tool, json.dumps(params)))
+        handler = builtins().get(target.name, "v1").handler
+        result = asyncio.run(handler(json.loads(target.arguments), context))
+        assert not result.error_code, result
+        return result.data
+
+    created = invoke("skill", action="create", name="my-notes", description="Notes: weekly",
+                     instructions="Summarize this week.")
+    assert "/drafts/my-notes/SKILL.md" in created and 'skill(action="save"' in created
+    duplicate_target = gateway.target(ToolCall(
+        "dup", "skill", json.dumps({"action": "create", "name": "my-notes",
+                                    "description": "Duplicate", "instructions": "Do not overwrite."})))
+    duplicate = asyncio.run(builtins().get(duplicate_target.name, "v1").handler(
+        json.loads(duplicate_target.arguments), context))
+    assert duplicate.error_code == "skill_draft_exists"
+    invoke("write", path="/drafts/my-notes/refs/example.md", content="Example")
+    assert "version 1" in invoke("skill", action="save", name="my-notes")
+    draft = invoke("skill", action="edit", name="my-notes")
+    assert "Summarize this week." in draft and "refs/example.md" in draft and "Use edit" in draft
+    invoke("edit", path="/drafts/my-notes/SKILL.md", old="this week", new="this month")
+    assert "version 2" in invoke("skill", action="save", name="my-notes")
+    assert "this month" in invoke("skill", action="load", name="my-notes")

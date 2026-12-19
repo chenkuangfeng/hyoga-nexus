@@ -9,9 +9,9 @@ import * as reasoning from '../../utils/reasoningEffort'
 import * as skills from './mySkills'
 import * as presentation from '../../utils/toolPresentation'
 import type { AgentToolEntry, AgentToolGroupInfo, TenantSkill } from '../../api/nexus-agents'
-function setup(t: Parameters<typeof fixture>[0], options: {nativeTools?:string[]; authoring?:string[]; personal?:boolean; deferred?:boolean; tools?:AgentToolEntry[]; groupInfo?:AgentToolGroupInfo[]; skills?:TenantSkill[]} = {}) {
+function setup(t: Parameters<typeof fixture>[0], options: {publicTools?:Array<{name:string;tier:string;actions:Record<string,string>}>; nativeTools?:string[]; authoring?:string[]; personal?:boolean; deferred?:boolean; tools?:AgentToolEntry[]; groupInfo?:AgentToolGroupInfo[]; skills?:TenantSkill[]} = {}) {
  const f=fixture(t), calls:string[]=[], messages:string[]=[]
- const catalog={codex:{authoring_tools:options.authoring||[]},tools:options.tools||[],groups:['base','sandbox'],group_info:options.groupInfo||[],default_tools:options.nativeTools||[],can_enable_tools:true}
+ const catalog={public_tools:options.publicTools,codex:{authoring_tools:options.authoring||[]},tools:options.tools||[],groups:['base','sandbox'],group_info:options.groupInfo||[],default_tools:options.nativeTools||[],can_enable_tools:true}
  let finish:(value:unknown)=>void=()=>{}
  const agent={id:'a',tenant_id:'t',name:'Helper',description:'',status:'active',runtime_type:'native',instructions:'prompt',model_profile_id:'m',budgets:{},resource_bindings:[],created_at:'',updated_at:''}
  const settings={providers:[{id:'provider',scope:'tenant',name:'Models',models:[{id:'m',name:'Chat',model_type:'chat',options:{}}]}],defaults:{tenant:{chat:'m'}},can_manage_tenant:true}
@@ -205,31 +205,38 @@ test('Native 工具偏好不带入 Codex，手选创作工具受只读模式限�
  assert.deepEqual(Array.from(vm.form.allowed_tools),['manage_skill'])
 })
 
-test('仅显式启用内置创建器时补齐保存依赖，停用后清理专用权限', async t => {
-  const creator = skillEntry('skill-creator', 'builtin', { tools: ['manage_skill'] })
-  const other = skillEntry('reader')
-  const tools = ['manage_skill', 'save_skill', 'load_skill', 'read_skill_file'].map(name => tool(name, 'skills'))
-  const { vm } = setup(t, { personal: true, tools, skills: [creator, other] })
+test('skill 单开关聚合创作权限，保留原有部分授权直到主动切换', async t => {
+  const actions = {search:'search_skills', load:'load_skill', create:'manage_skill', edit:'manage_skill', save:'save_skill'}
+  const tools = [...new Set(Object.values(actions)), 'rollback_skill'].map(name => tool(name, 'skills'))
+  const { vm } = setup(t, {personal:true, tools, nativeTools:['load_skill'],
+    publicTools:[{name:'skill',tier:'base',actions}]})
   await flush()
-  vm.onSkillSwitch(creator, true)
-  assert.ok(vm.form.allowed_tools.includes('manage_skill'))
-  assert.ok(vm.form.allowed_tools.includes('save_skill'))
-  assert.ok(!vm.form.allowed_tools.includes('rollback_skill'))
-  vm.form.allowed_tools = ['manage_skill']
-  vm.onSkillSwitch(other, true)
-  assert.ok(!vm.form.allowed_tools.includes('save_skill'))
-  vm.onSkillSwitch(creator, false)
-  assert.ok(!vm.form.allowed_tools.includes('manage_skill'))
-  assert.ok(vm.form.allowed_tools.includes('load_skill'))
+  assert.deepEqual(Array.from(vm.form.allowed_tools), ['load_skill'])
+  vm.form.allowed_tools = ['save_skill']
+  assert.deepEqual(Array.from(vm.visibleToolNames), [])
+  vm.onGroupSwitch('skill', true)
+  assert.deepEqual(Array.from(vm.form.allowed_tools).sort(), [...new Set(Object.values(actions))].sort())
+  assert.deepEqual(Array.from(vm.visibleToolNames), ['skill'])
+  vm.onGroupSwitch('skill', false)
+  assert.deepEqual(Array.from(vm.form.allowed_tools), [])
 })
 
-test('同名空间技能不能自动获得技能创建或保存权限', async t => {
+test('同名空间技能不能自动获得技能创建或保存权限，历史系统创建器不注入表单', async t => {
   const local = skillEntry('skill-creator', 'space')
   const tools = ['manage_skill', 'save_skill', 'load_skill', 'read_skill_file'].map(name => tool(name, 'skills'))
   const { vm } = setup(t, { personal: true, tools, skills: [local] })
   await flush()
   vm.onSkillSwitch(local, true)
   assert.deepEqual(Array.from(vm.form.allowed_tools), ['load_skill', 'read_skill_file'])
+  const loaded = form.formFromAgent({
+    id: 'a', tenant_id: 't', name: 'Helper', description: '', status: 'active', runtime_type: 'native',
+    instructions: 'prompt', model_profile_id: 'm', budgets: {}, created_at: '', updated_at: '',
+    resource_bindings: [
+      { kind: 'skill', resource_id: 'skill-creator', resource_version_id: 'v1', source_tenant_id: '00000000-0000-7000-8000-000000000001' },
+      { kind: 'skill', resource_id: 'skill-creator', resource_version_id: 'v2', source_tenant_id: 't' },
+    ],
+  })
+  assert.deepEqual(loaded.skills.map(s => s.source_tenant_id), ['t'])
 })
 
 test('完整目录只展示八个基础卡片、九个扩展卡片，内部权限不单列', () => {

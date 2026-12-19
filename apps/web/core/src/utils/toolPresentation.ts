@@ -26,7 +26,7 @@ export function publicToolUse(name: string, t: Translate, te: Exists): string {
 export function toolCards(catalog: AgentToolCatalog, t: Translate, te: Exists) {
   const cards = (catalog.public_tools ?? []).map(entry => ({
     key: entry.name, label: entry.name, usage: publicToolUse(entry.name, t, te),
-    operations: Object.values(entry.actions),
+    operations: [...new Set(Object.values(entry.actions))],
   }))
   for (const name of catalog.internal_operations ?? []) {
     if (name !== 'analyze_image') continue

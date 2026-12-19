@@ -23,3 +23,7 @@ ACTIONS = {
     "schedule": {"list": "schedule_list", "manage": "schedule_manage"},
 }
 INTERNAL = ("save_checkpoint", "manage_skill", "save_skill", "rollback_skill", "analyze_image")
+
+# 创建和打开草稿共享一项写权限。目录供配置开关使用，执行时仍逐次校验原操作。
+SKILL_AUTHORING = {"create": "manage_skill", "edit": "manage_skill", "save": "save_skill"}
+CATALOG_ACTIONS = {**ACTIONS, "skill": {**ACTIONS["skill"], **SKILL_AUTHORING}}

@@ -120,7 +120,7 @@ def test_internal_tools_hidden_and_custom_names_preserved():
     from nexus_core.runtime import ToolDefinition
     for internal in INTERNAL:
         g = gateway(internal)
-        assert g.visible == ({"read", "write", "edit"} if internal == "manage_skill" else set())
+        assert g.visible == ({"read", "write", "edit", "skill"} if internal == "manage_skill" else set())
         assert g.target(call(internal)) is None
     assert "analyze_image" in INTERNAL and "save_checkpoint" in INTERNAL
     custom = ToolDefinition("write", "Custom write", {"type": "object", "properties": {}})
@@ -213,3 +213,23 @@ def test_tool_guidance_reaches_chat_completions():
             await model.close()
 
     assert asyncio.run(send())
+
+def test_skill_authoring_is_scoped_and_hides_management_fields():
+    g = gateway("manage_skill", "load_skill")
+    skill = next(d for d in project_public(g.originals) if d.name == "skill")
+    props = skill.parameters["properties"]
+    assert set(props) == {"name", "action", "description", "instructions"}
+    assert props["action"]["enum"] == ["load", "create", "edit"]
+    assert "create(name, description, instructions)" in props["action"]["description"]
+    request = ToolCall("edit", "skill", '{"action":"edit","name":"notes"}')
+    assert gateway("load_skill").target(request) is None
+    assert json.loads(g.target(request).arguments) == {"action": "view", "name": "notes"}
+    assert g.target(ToolCall("edit", "skill", '{"action":"edit","name":"notes","path":"x"}')) is None
+    assert g.target(ToolCall("new", "skill", '{"action":"create","name":"notes"}')) is None
+
+    async def offered():
+        return [g.originals["load_skill"]]
+
+    g._offered = offered
+    asyncio.run(g.select_turn((), {}, []))
+    assert g.target(request) is None
