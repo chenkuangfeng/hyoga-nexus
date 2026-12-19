@@ -150,7 +150,7 @@ Redis 后端每个（事件循环，Run）一个共享的阻塞读取器，再�
 
 `runs/preparation.py` 的 `ContextPreparationService` 组织准备流程：`ExecutionPreparer` 在短事务读取授权、版本、水位与本地目录；外部记忆 snapshot/prefetch 在事务外、数据库线程池之外执行；最后短事务复核租约、取消、水位和来源权限后发布 `run.started`。水位变化最多重建一次，再次变化以 `context_changed` 结束。没有外部工作时，读取和最终提交共用同一个短事务，不重复开启事务和读取授权。
 
-`runs/context_catalogs.py` 分别提供 MemoryContextProvider、SkillCatalogProvider、KnowledgeCatalogProvider，返回具名且带来源依赖的块。技能正文保持按需加载；目录只展示当前可见的绑定或私有技能，Native 采用 Codex 风格的 `## Skills` 触发与优先级原则及 `### Available skills` 列表（开启搜索时最多内联 5 项，超出时注明列表不完整并提示用 skill 工具 search 查询其余技能），不重复公开工具参数调用语法；知识库目录记录用户可读依赖。`authz/resource_batch.py` 批量读取资源注册、共享授权和内置禁用事实，等价保留本空间优先、系统内置回退和共享权限规则，只在当前操作内使用。少量历史资源沿用标量查询；大量资源和初始工具目录使用分批读取，实际执行仍重新授权。
+`runs/context_catalogs.py` 分别提供 MemoryContextProvider、SkillCatalogProvider、KnowledgeCatalogProvider，返回具名且带来源依赖的块。技能正文保持按需加载；目录只展示当前可见的绑定或私有技能，Native 采用 Codex 风格的 `## Skills` 触发与优先级原则及 `### Available skills` 列表（开启搜索时最多内联 5 项，并始终注明列表只包含部分技能、提示用 skill 工具 search 查询其余可见技能），不重复公开工具参数调用语法；知识库目录记录用户可读依赖。`authz/resource_batch.py` 批量读取资源注册、共享授权和内置禁用事实，等价保留本空间优先、系统内置回退和共享权限规则，只在当前操作内使用。少量历史资源沿用标量查询；大量资源和初始工具目录使用分批读取，实际执行仍重新授权。
 
 `runs.context_manifest` 保存版本、来源依赖、块摘要、工具摘要与当前请求摘要。`run_context_blocks` 仅保存没有原始消息行的 provider 贡献，保证同 Run 等待恢复复用原字节；普通消息不复制到该表。会话记忆与技能快照的 `context_schema_version` 不是 1 或 `context_dependencies` 为 NULL 时视为旧格式，在当前授权下重建。普通发布不改变冻结内容；删除、停用、过期、撤权使内容安全失效。已注入当前 Run 的来源失效时返回 `run_authorization_denied`，不试图从助手自由文本移除衍生事实；新 Run 隐藏来源失效的历史，摘要和检查点也不能绕过来源限制。
 

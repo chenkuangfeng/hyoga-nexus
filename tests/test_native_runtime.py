@@ -549,3 +549,21 @@ def test_native_skill_catalog_uses_codex_style_section_without_parameter_coachin
     assert 'skill-06' not in system
     assert 'This list is partial. Find other available skills with the skill tool' in system
     assert 'action=load' not in system and 'mode=skill_file' not in system
+
+
+def test_native_skill_catalog_always_points_to_skill_search(database):
+    from nexus_platform.persistence.models import SessionRecord
+    from nexus_platform.skills import private
+
+    principal, tenant, session, run, _ = stack(database, ['load_skill', 'search_skills'], message='Use a skill')
+    with database() as db, db.begin():
+        agent_id = db.get(SessionRecord, session.id).agent_id
+        for name, description in (('alpha', 'First'), ('beta', 'Second')):
+            private.create(db, tenant.id, run.principal_id,
+                           f'---\nname: {name}\ndescription: {description}\n---\nStep.', agent_id=agent_id)
+            private.save(db, tenant.id, run.principal_id, name, agent_id=agent_id)
+    model = FakeModel([[ModelChunk('text', text='ok')]])
+    assert run_once(database, 'worker', model_factory=lambda _: model)
+    system = model.requests[0].messages[0].content
+    assert '- alpha: First' in system and '- beta: Second' in system
+    assert 'This list is partial. Find other available skills with the skill tool' in system

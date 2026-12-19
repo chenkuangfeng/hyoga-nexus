@@ -152,18 +152,17 @@ class SkillCatalogProvider:
         if not raw_lines:
             return ()
         can_search = _reader_allowed(db, run, agent, 'search_skills')
-        more = len(text.splitlines()) > len(raw_lines) and can_search
         if len(raw_lines) > 5 and can_search:
             raw_lines = raw_lines[:5]
             dependencies = dependencies[:5]
-            more = True
         items = '\n'.join(
             f'- {name}: {desc}' if sep and desc else f'- {line}'
             for line in raw_lines
             for name, sep, desc in (line.partition(' | '),)
         )
+        # 目录是技能发现入口而非全集：开启搜索时始终提示用技能搜索补齐，避免模型把列表当作全集。
         suffix = ('\nThis list is partial. Find other available skills with the skill tool '
-                  '(action "search" and a query).') if more else ''
+                  '(action "search" and a query).') if can_search else ''
         body = (
             '\n## Skills\n'
             "If the user names an available skill or the task clearly matches a skill's description, "
