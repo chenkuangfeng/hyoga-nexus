@@ -162,7 +162,8 @@ class SkillCatalogProvider:
             for line in raw_lines
             for name, sep, desc in (line.partition(' | '),)
         )
-        suffix = '\nMore skills are available via skill search.' if more else ''
+        suffix = ('\nThis list is partial. Find other available skills with the skill tool '
+                  '(action "search" and a query).') if more else ''
         body = (
             '\n## Skills\n'
             "If the user names an available skill or the task clearly matches a skill's description, "
