@@ -1,28 +1,22 @@
 # Hyoga Nexus · 织枢
 
-Python 多类型智能体平台，已实现自研 Native，规划接入 Codex、Claude Code 和更多运行时。每个智能体可绑定多个技能、工具、MCP 工具及知识库；新建会话时选择已配置的智能体。**观澜 Guanlan** 是首个股票研究应用。
+Python 多运行时智能体平台。智能体可绑定模型、工具、技能、MCP 与知识库。Native 和 Codex 支持本地运行，真实环境验收范围见[路线图](docs/roadmap.md)。Claude Code 和观澜股票研究属于规划能力。
 
 ## 技术与状态
 
 Python 3.11+ / FastAPI / 多包 uv workspace；Vue 3 / TypeScript / TDesign / Vite，Node.js 22.12+ 与 pnpm 10。Web 前端拆分为公共包、员工工作台和企业管理后台两个独立应用。模块化单体部署，API 与后台 worker 分开启动。
 
-当前已实现健康/就绪检查、规划能力目录，以及平台 API（路线图第 2 步）：Tenant 成员与最小角色、模型配置版本、Agent 草稿/发布、Session、Run 幂等提交和事件游标。平台数据使用 PostgreSQL 与 Alembic；worker 通过 PostgreSQL Outbox/租约领取任务。Native 基础闭环（路线图第 3 步）已实现多轮流式执行、授权 Python 工具、取消/等待输入、SSE 续读与对话工作台，并完成 SQLite/模拟模型验证。用户设置已支持多个模型供应商、多个模型、加密 Key、个人/空间默认模型和连接测试。尚未接入真实身份提供方、凭据保险库、外部 Runtime、知识库、技能/MCP、隔离沙箱、文件产物或股票分析。
+API 负责认证、授权、会话与幂等提交，worker 通过 Outbox 和租约领取任务。运行支持工具审批、取消、等待输入和 SSE 续读。部署模式与数据库选择见[配置说明](configs/README.md)。
 
 ## 目录入口
 
 - apps/：API、worker、Vue 3 + TDesign Web 前端（[Web workspace](apps/web/README.md)）。
-- packages/：[core](packages/core/README.md)、[platform](packages/platform/README.md)、[context](packages/context/README.md)、[runtimes](packages/runtimes/README.md)、skills、tools、mcp、knowledge、sandbox、[connectors](packages/connectors/README.md)、guanlan。
-- skills/：通用与股票领域技能内容，当前只有草稿。
+- packages/：[core](packages/core/README.md)、[platform](packages/platform/README.md)、[context](packages/context/README.md)、[runtimes](packages/runtimes/README.md)、[skills](packages/skills/README.md)、[tools](packages/tools/docs/design.md)、[mcp](packages/mcp/README.md)、[knowledge](packages/knowledge/README.md)、[sandbox](packages/sandbox/README.md)、[memory](packages/memory/docs/design.md)、[connectors](packages/connectors/README.md)、[guanlan](packages/guanlan/docs/design.md)。
+- skills/：技能指令和资源内容。
 - [configs/](configs/README.md)：部署数据库配置；migrations/、infra/：数据迁移和部署。
 - tests/：软件测试；evals/：Agent、检索、技能与股票分析质量评估预留。
 
-完整目录及边界见 [总体架构](docs/architecture.md) 第 1.4 节。
-
-## 开发计划
-
-[总体架构](docs/architecture.md) · [实施路线图](docs/roadmap.md)
-
-顺序：平台底座 → 自研智能体 → Python 知识库与技能/MCP → Codex/Claude Code → 股票数据与研究技能 → 多渠道；企业微信可以在基础执行稳定后提前。
+模块边界与专题见[架构索引](docs/architecture.md)，步骤、依赖和待验收项见[路线图](docs/roadmap.md)。
 
 ## 本地开发
 

@@ -46,9 +46,9 @@ corepack pnpm dev:enterprise     # 5174/enterprise/
 
 - [需求](docs/requirements.md)
 - [设计](docs/design.md)
-- [实施任务](../../openspec/changes/2026-11-11-enterprise-saas/tasks.md)
+- [企业化与真实环境验收](../../docs/roadmap.md)
 - [部署与反向代理](docs/nginx.example.conf)
 
 企业解析引擎治理由企业管理应用 `/parsers` 提供，面向当前企业 owner/admin。工作台旧 parser 书签显示管理应用迁移说明；知识库内选择解析规则继续保留。目录状态表示配置是否齐全，服务连通测试仍待后端契约。
 
-空间 Native 运行默认值在「空间信息 → 运行配置」维护，仅影响本空间后续Run；详见[空间运行配置](enterprise/README.md#空间运行配置)。
+空间 Native 运行默认值在「空间信息 → 运行配置」维护，仅影响本空间后续Run；详见[空间运行配置](enterprise/docs/runtime.md#空间运行配置)。

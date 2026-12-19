@@ -29,7 +29,7 @@ FastAPI 应用入口，提供平台资源、会话/运行与 SSE、用户模型�
 
 企业资料管理使用 `/api/v1/tenants/{tenant_id}/admin` 的 GET/PATCH，归档使用 DELETE；工作台仍可通过 `/tenants/current` 读取当前企业身份，旧归档路径保留为 deprecated 兼容入口。
 
-**实时事件**：`GET /tenants/{tenant}/runs/{run}/events`（`Accept: text/event-stream`）为异步 SSE，续连用 `Last-Event-ID`；通道后端、嵌入模式与配置见 `configs/nexus.example.toml` 的 `[run_events]`、`[deployment]` 与 [总体架构 2.12](../../docs/architecture.md)。`GET /tenants/{tenant}/sessions/{session}/live-run` 返回会话正在生成的 Run（无则 204）。
+**实时事件**：`GET /tenants/{tenant}/runs/{run}/events`（`Accept: text/event-stream`）为异步 SSE，续连用 `Last-Event-ID`；通道后端、嵌入模式与配置见 `configs/nexus.example.toml` 的 `[run_events]`、`[deployment]` 与 [实时事件通道](../../packages/platform/docs/design/events.md)。`GET /tenants/{tenant}/sessions/{session}/live-run` 返回会话正在生成的 Run（无则 204）。
 
 ## 开发热重载
 

@@ -18,11 +18,8 @@ API 提供认证上下文下的空间、模型、智能体、会话、运行、�
 
 员工工作台的知识库创建入口 `POST /tenants/{tenant_id}/knowledge/bases` 在校验当前成员后返回 403。企业建库使用 `POST /tenants/{tenant_id}/admin/knowledge/bases` 并检查 `enterprise_kbs:manage`。已有库不迁移或删除，指定维护员的内容维护接口与权限保持不变。
 
-平台管理员可通过 `GET/PUT /api/v1/platform/runtime-settings` 读取和维护跨企业 Native 运行策略；PUT 以 `expected_version` 防止覆盖其他管理员修改，拒绝非平台管理员、非法预算和冲突版本。
-
 运行查询和终态事件需提供受控的失败来源与计数，保留原稳定错误分类；错误说明必须可读且不得含供应商原始异常或凭据。历史记录缺少来源时不得虚构原因。
 
 企业模型管理应支持使用当前连接草稿获取供应商模型 ID 列表，无需预先指定模型。仅模型管理者可调用，已存 Key 只能在原供应商地址复用；返回目录与稳定状态，不返回 Key、原始错误或自动保存草稿。
 
-
-空间 owner/admin 可通过当前空间的运行设置接口维护部分 Native 默认，无需平台管理员身份；接口不得修改全局上限或其他空间，须覆盖继承、清空覆写、乐观并发与审计。
+空间 owner/admin 可通过[空间运行配置 API](design/runs.md)维护完整 Native 默认值。保存校验版本、隔离其他空间并记录审计。

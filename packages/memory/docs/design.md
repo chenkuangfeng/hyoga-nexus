@@ -14,35 +14,6 @@
 - 开关：`switches.resolve()` 合并空间、成员、智能体三级开关，三者都允许时记忆才可用；任一级关闭时，平台不注入索引、移除 `MEMORY_TOOL_NAMES` 中的工具、拒绝记忆调用、不排队自动抓取。写入方式 `explicit` 只禁止自动抓取。关闭不删除任何数据。参考 WeKnora `enabledScope`。
 - 边界：不导入 SQLAlchemy 或平台包；不解析主体。调用方传入已解析的 `owner_id`。
 
-## 去重与维护（第 3 阶段）
-
-- 近似重复：提议时与同类型条目的分词 Jaccard ≥ 0.6，在草稿 `annotations.similar` 上标注，照常创建草稿。
-- 整理（`consolidate.py`）：同类型条目两两比较，Jaccard 超过阈值（后台 0.45，手动 0.3）的用并查集聚成簇（每簇最多 6 条，后台每次最多 3 簇，手动 8 簇），由模型判断是否同一件事并给出合并内容与保留条目；`service.propose_merge()` 生成合并草稿：对保留条目的编辑草稿（`origin='background'`），`annotations.merge.archive` 列出发布时归档的条目及其版本。发布时任一条目版本已变化即冲突；已在待审合并草稿中的条目不再参与整理。参考 octop-memory `consolidate.py`、WeKnora `consolidate.go`。
-- 久未使用：没有有效期、且 45 天内未使用（或未发布更新）的条目，在索引排序中重要度减 1。
-
-## 语义与主动召回（第 5 阶段）
-
-- `semantic.py`：余弦、最近邻（阈值 0.5，最多 25 条）、倒数名次融合（k=60）、嵌入文本（"主题：正文"）。向量在应用内与本人的向量比较，不依赖向量服务。
-- `search()` 可接收向量排名，与关键词排名融合；只出现在向量通道的条目也必须是可用条目。
-- `recall()`：自动逐轮召回默认关闭；Agent 显式开启后，按本轮用户消息检索最多 5 条、600 字，并用 `<user_memory source="recall">` 包裹。默认由模型按需调用 `search_memory`，再调用 `read_memory` 获取完整条目。
-- 抽取器可返回 `ExtractorReply(actions, usage)`，平台把用量写入抓取任务。
-
-## 兴趣与外部提供方（第 6 阶段）
-
-- `interest` 类型只由主题计数产生（平台 `memory/interests.py`），抽取模型不能直接新增；条目只进索引，参与每轮召回。
-- 外部记忆提供方的端口 `MemoryProviderPort` 在 `nexus_core.runtime.memory`；提供方只能经 `ctx.propose` 写入草稿。
-
-## 自动抓取规则（`capture.py`）
-
-- 来源：`select_sources()` 只把用户本人写的消息作为来源（`role='user'` 且来源属于 `USER_ORIGINS`：起始消息、`user_input`、`user_steer`）；运行时补发的 `user` 消息（`origin='runtime'`）和工具消息排除，助手文字只作只读上下文。参考 WeKnora `collectSessionSegments`。
-- 相关条目：`rank_related()` 按与用户消息的分词重合度挑选最多 15 条已发布条目，不足时按最近更新补齐；抽取输出用编号 `target` 引用其中一条来生成编辑草稿。
-- 校验：`validate_actions()` 要求自动抓取的每一项带 1–3 条原文证据，引用规范化后必须出现在对应的来源消息中；重要度 ≤2 且置信度 low 的项只计数不建草稿；单次最多保留 8 项。参考 octop-memory `check_evidence`。
-- 抽取提示在 worker（`apps/worker/src/nexus_worker/memory_capture.py`）中，包含"不该保存"清单（参考 hermes-agent `_DO_NOT_CAPTURE_BLOCK`），关键句由测试锁定。
-
-### Agent 提炼配置
-
-自动提炼开关、可选的提炼模型（`capture_model_id`）和容量策略保存在 `AgentRecord.budgets.memory` 中。Run 完成时，抓取队列依据来源 Run 的 `config_snapshot` 决定是否排队、使用 Agent 主模型还是覆盖模型；写入阶段也按同一快照的容量策略执行。旧 Agent 未保存这些字段时暂时回退到 `memory_capture_settings`，个人 Agent 编辑器会将旧成员配置作为首次迁移默认值写入 Agent 配置。空间管理员的长期记忆开关与写入模式仍可阻止自动抓取。
-
 ## 依赖方向
 
 ```text
@@ -66,16 +37,8 @@ nexus_platform.memory (门面 + SqlMemoryRepository)  ──>  nexus_memory (规
 - `tests/test_memory_stage1_migration.py`、`tests/test_memory_stage1_api.py`：迁移回填与升降级；启停与有效期的 HTTP 契约。
 - `tests/test_native_parity.py` 仍通过 API 覆盖完整流程，包括审核、读取、恢复与归档。
 
-## 会话内快照（阶段二）
+## 专题导航
 
-快照由平台层保存与刷新（`nexus_platform.memory.snapshots`），本包只提供索引文本。第一个 Run 生成索引并存入会话快照表，之后的 Run 复用同一文本；刷新即删除该行。`version_key` 为所有者已发布条目的指纹，只用于提示快照是否过时，不会自动刷新。
-
-## 模型注入的来源与失效
-
-`Snapshot.dependencies` 返回实际展示的索引/常驻条目的 ID 和选定版本；平台会话快照保存这些来源。普通编辑与新发布不自动改变冻结文本，但删除、停用或过期会触发安全重建，当前 Run 已引用的内容则在下一请求授权时拒绝继续发送。模型读取和搜索获得的条目也写入 Run 来源账本，后续历史、摘要和检查点不能清除这些限制。
-
-外部提供方由平台在事务外收集；其资料以 user_memory 包装，不成为新指令。来源授权区分空间的实际选择/实现注册与短暂故障暂停，后者只控制是否调用 hook。默认上下文居民类别由智能体 budget 的 `memory.context_kinds` 控制，受限为 preference 与 personal_info，默认两者均启用；旧 profile 类别映射为 personal_info。普通 Run 不再注入完整记忆索引，其他类别只通过主动召回或 owner-scoped 记忆工具进入请求。真实模型的召回质量与新消息布局仍由 eval 验收。
-
-## 常驻内容的前缀稳定性
-
-画像/常驻类别在现有启用、有效期与作用域过滤后，按显式重要度、类型和稳定 ID 选择并排列，在同一正文预算内保持确定性。调用次数、最近使用和发布顺序不再使常驻块重排；它们仍可用于按需检索排序。内容或重要度修改、停用、归档、到期与权限变化继续影响装配，稳定文本不意味着缓存授权结论。
+- [记忆层级与生命周期](design/lifecycle.md)
+- [自动抓取、去重、召回与外部提供方](design/capture.md)
+- [会话快照、来源失效与提示前缀](design/injection.md)

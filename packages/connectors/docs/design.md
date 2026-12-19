@@ -39,3 +39,6 @@
 ## 自动任务主动推送与附件发送
 
 企业微信自建应用（`wecom_app`）、微信（`wechat`）、QQ（`qq`）、飞书/Lark（`feishu`/`lark`）与钉钉（`dingtalk`）客户端补充统一出站文件/图片上传与发送能力（`send_file`，QQ 主动文本消息省略空 `msg_id`），供自动任务投递执行器在用户开启 `send_attachments` 时读取已授权 Run 产物并随任务摘要一并推送；单次投递受平台文件大小与数量上限保护，超出部分在文本摘要中注明。
+
+## 专题导航
+- [渠道接入与投递](design/delivery.md)
