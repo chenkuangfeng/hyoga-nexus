@@ -547,5 +547,5 @@ def test_native_skill_catalog_uses_codex_style_section_without_parameter_coachin
     assert '## Skills\n' in system and '### Available skills\n' in system
     assert '- skill-01: Desc 1' in system and '- skill-05: Desc 5' in system
     assert 'skill-06' not in system
-    assert 'More skills are available via skill search.' in system
+    assert 'This list is partial. Find other available skills with the skill tool' in system
     assert 'action=load' not in system and 'mode=skill_file' not in system
