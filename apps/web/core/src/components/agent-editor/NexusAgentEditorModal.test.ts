@@ -241,8 +241,9 @@ test('完整目录只展示八个基础卡片、九个扩展卡片，内部权�
     internal_operations: internal, tools: [...names, ...internal].map(name => tool(name)),
     groups: [], default_tools: [], can_enable_tools: false,
   }
-  const cards = presentation.toolCards(catalog, key => key, () => false)
+  const cards = presentation.toolCards(catalog, key => key, () => true)
   const tiers = presentation.toolCardGroups(catalog, cards)
   assert.deepEqual(tiers.map(tier => tier.items.length), [8, 9])
   assert.deepEqual(cards.map(card => card.key), [...names, 'analyze_image'])
+  assert.equal(cards.at(-1)?.label, 'analyze_image')
 })
