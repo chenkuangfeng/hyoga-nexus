@@ -1,5 +1,6 @@
 # Codex 运行时适配器
 
+> **待确认的 4.5g**。新协议以本文末尾 4.5g 和对应规格为准。此前的只读工具列表、关闭原生发现、动态创作与脚本回调描述仅适用于旧协议和在途运行。
 路线图第 4 步要求接入 OpenAI Codex 作为平台的首个外部编程智能体运行时（`runtime_type = "codex"`），使其与 Native 引擎共用统一的 `AgentRuntime` 契约、授权体系、会话存储、实时事件总线、审批与产物收集。
 
 经核对官方 `openai-codex` Python SDK 与 `codex-cli 0.167.2` 的 `app-server` JSON-RPC 2.0 协议 Schema：官方高层 SDK 底层同样派生 `codex app-server --listen stdio://` 子进程，但未向宿主完整暴露服务端反向审批请求（`item/*/requestApproval`）、提权拦截（`item/permissions/requestApproval`）、细粒度 `item/*` 事件投影及 `-32001` 过载退避所需的底层接缝。按架构文档第 2.3 节的通道前提规则，本变更采用直连 `codex app-server`（stdio 换行分隔双向 JSON-RPC 2.0）方案，配合 CLI 版本门槛探测（`>= 0.125.0`）与进程树隔离回收。
@@ -57,4 +58,19 @@
 
 取消部署级工具与技能预选，保留 Native 用户工具偏好和智能体显式绑定。
 
-联动 Native 技能精简，受控脚本执行走 Worker 的反向调用，继续禁止只读 MCP 写入。
+旧版 4.5f 使用 Worker 反向调用执行脚本，保留为迁移基线。
+
+### 4.5g 保留原生能力，通过一个 Nexus MCP 工具按需加载平台技能
+
+**等待评审，尚未实施。** 目标是让 Codex 使用自己的文件访问和 Shell 完成平台技能任务。Nexus 负责发现、授权、版本、依赖、只读目录投射及业务服务。与 [Native 清单](../2026-12-18-native-public-tools-and-skills/proposal.md) 共享技能内容，不套用 Native 的工具数量限制。
+
+| 用户可见行为 | 建议确认的方案 |
+| --- | --- |
+| Codex 原生能力 | 保留当前 CLI、模型及策略允许的全部原生工具、技能发现、创建、安装、插件和子智能体能力。使用隔离的用户与项目来源，禁止继承服务器个人目录 |
+| Nexus 增量 | 有平台授权时注册一个 Nexus MCP Server，仅提供一个工具 nexus，动作限定为 search、load、call。无平台能力时不注册。其他原生或独立第三方 MCP 不计入 |
+| 搜索与使用 | 按需搜索知识库、记忆、历史、定时任务、跨智能体委派及已注册的观澜能力。只返回授权元数据，按业务操作独立审批 |
+| 加载与执行 | load 准备当前 Run 的只读技能目录和匹配的解释器，返回沙箱路径。Codex 自行读 SKILL.md、附件及执行脚本。没有 MCP read、run 或隐藏的脚本执行代理 |
+| 创建与导入 | 原生 skill-creator 可在工作区创建技能。用户明确要求时通过 call 的 skill.import 导入为个人草稿，平台预览确认后才能发布 |
+| 权限选择 | 建议延续现有权限，完整终端仅对明确授权的隔离环境开放。需要逐脚本强制限制但环境无法保证时，关闭执行并显示原因 |
+
+本次不开放长期只读 MCP 写入，不复制全库，不代替金融数据源或实现规划中的金融工具。旧 Run 保持旧协议，新 Run 不同时注册两套工具。详见[设计](design.md)、[规格](specs/codex-runtime-adapter/spec.md)及[任务](tasks.md)的 4.5g 部分。

@@ -1,6 +1,6 @@
 # Native 默认工具、场景工具与技能目录
 
-**需求评审稿，尚未实施。** 本稿按最新讨论更新同一变更，替代此前的工具清单。编号沿用对话整理的 22 项，原始逐条清单未找到。
+**需求评审稿，尚未实施。** Codex 联动以 [4.5g 单工具协议](../2026-12-14-codex-runtime-adapter/design.md#45g-单工具-mcp-与原生-shell) 为准。 本稿按最新讨论更新同一变更，替代此前的工具清单。编号沿用对话整理的 22 项，原始逐条清单未找到。
 
 ## Why
 
@@ -66,3 +66,8 @@
 ## Impact
 
 涉及 core、platform、tools、skills、runtimes、sandbox、MCP、API、Worker、Web 两端和评估。需提供旧配置预检、分阶段迁移与回退。沿用[Codex 适配提案](../2026-12-14-codex-runtime-adapter/design.md)的隔离和审批机制。Native 的公开名称不强制改写 Codex CLI 自带工具。保留历史版本、审计与个人技能作用域。不新增其他 Runtime。
+
+
+## Codex 联动确认
+
+Native 保持 8 个默认工具和 8 个场景候选。Codex 保留受允许的原生能力，平台只增加一个 MCP 工具 nexus。search 发现授权工具和技能，load 投射技能和依赖，call 调用平台业务操作。Codex 原生读取文件和执行脚本。平台技能以相对路径和业务语义编写，不要求调用特定 Runtime 的工具名。两端共用版本、来源授权和产物约束。
