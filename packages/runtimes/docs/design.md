@@ -103,7 +103,7 @@ Native 大结果在整请求预算判断后才外置并分页读取；`ModelMess
 
 `native_run_states.progress.context_compaction` 记录成功后的大小、回合及快速填满次数；三次在两回合内重新达到阈值时，在第四次付费整理前报 `context_compaction_thrashing`，新用户方向重置。算法是本项目的可测试实现，参考 Claude Code 公开的 thrashing 退出语义，非其未公开内部算法。取消、用量、租约、审批、来源授权和工具循环守卫保持独立。
 
-SenseNova 官方 token.sensenova.cn 的 Chat Completions 请求按官方 API_CN.md 使用 max_tokens 传递输出预算；其他 Chat 端点继续使用 max_completion_tokens。仅精确匹配端点主机，不根据模型名选择协议，不同时发送两个字段；模型连接测试与正式请求共用此适配逻辑。该兼容映射不等同于真实连接验收，模型选项与上游拒绝原因仍需实际响应确认。三种协议在发送边界统一移除消息内容和工具调用参数中的 Unicode `Cf` 格式控制字符（保留 ZWNJ/ZWJ），规范历史、工具输出和轨迹快照仍保存原文；这避免供应商因零宽空格等不可见字符以 `invalid_request_error` 拒绝整次请求。
+SenseNova 官方 token.sensenova.cn 的 Chat Completions 请求按官方 API_CN.md 使用 max_tokens 传递输出预算；其他 Chat 端点继续使用 max_completion_tokens。仅精确匹配端点主机，不根据模型名选择协议，不同时发送两个字段；模型连接测试与正式请求共用此适配逻辑。该兼容映射不等同于真实连接验收，模型选项与上游拒绝原因仍需实际响应确认。三种协议在发送边界统一移除消息内容和工具调用参数中的 Unicode `Cf` 格式控制字符（保留 ZWNJ/ZWJ），规范历史、工具输出和轨迹快照仍保存原文；这避免供应商因零宽空格等不可见字符以 `invalid_request_error` 拒绝整次请求。供应商内容安全拒绝（SenseNova `code=18` 与 `Inappropriate input/output rejected for security reasons`）映射为 `model_content_rejected`，提示开始新会话或移除相关内容，不重试、不自动切换模型；供应商原文只进入服务端有界日志，不进入对外错误详情。
 
 models/discovery.py 使用既有 provider_client 的受控传输获取 /models；Chat/Responses 使用 Bearer，Anthropic 使用版本头和 x-api-key。只提取去重排序的 ID，跳过控制字符、超长和反射 Key 的值；每页 1 MiB、最多 3 页/1000 个模型、总超时 15 秒。分页仅向同一端点传递 after_id，不跟随上游 URL；不调用生成模型、不保存凭据，404/405 显式报告不支持发现，其他失败沿用模型稳定错误码。
 

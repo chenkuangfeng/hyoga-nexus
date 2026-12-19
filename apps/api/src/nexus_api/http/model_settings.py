@@ -323,6 +323,7 @@ EMBEDDING_REJECTED_MESSAGE = '向量请求被拒绝：请确认 API 地址支持
 CONNECTION_FAILURE_MESSAGES = {
     'model_authentication_failed': '服务商拒绝了 Key：请确认 API Key 正确、未过期，且有该模型的访问权限',
     'model_request_rejected': '服务商拒绝了请求：请检查模型名称，以及接口地址是否完整（多数服务商以 /v1 结尾）',
+    'model_content_rejected': '服务商内容安全策略拒绝了请求，请调整内容或更换模型',
     'model_quota_exhausted': '账户额度不足，请在服务商控制台充值或更换 Key',
     'model_rate_limited': '服务商限流，请稍后重试',
     'model_timeout': '连接超时，请检查网络或稍后重试',

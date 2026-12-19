@@ -50,6 +50,12 @@ def failure(value=None, *, status=None, headers=None):
     """Classify allowlisted structured codes, never free-form messages or secrets."""
     error = value.get('error', value) if isinstance(value, dict) else {}
     error = error if isinstance(error, dict) else {}
+    message = error.get('message') if isinstance(error.get('message'), str) else ''
+    # SenseNova reports its safety review as code 18 / invalid_request_error. Expose a
+    # precise, non-retryable fault so the UI does not blame the model name or parameters.
+    if 'rejected for security reasons' in message.casefold() or (
+            str(error.get('code')) == '18' and 'inappropriate' in message.casefold()):
+        return ModelFault('model_content_rejected')
     codes = [error.get('code'), error.get('type')]
     mapping = {
         'context_length_exceeded': 'model_context_exceeded',

@@ -153,6 +153,17 @@ def test_provider_rejection_is_logged_for_operators(caplog):
     assert 'messages contain unsupported characters' in caplog.text
 
 
+def test_security_rejection_gets_a_specific_fault_code():
+    from nexus_runtimes.native.models.errors import failure
+
+    rejected = failure({'error': {
+        'code': 18, 'type': 'invalid_request_error',
+        'message': 'Inappropriate input/output rejected for security reasons'}}, status=400)
+    assert rejected.code == 'model_content_rejected'
+    generic = failure({'error': {'type': 'invalid_request_error', 'message': 'bad parameter'}}, status=400)
+    assert generic.code == 'model_request_rejected'
+
+
 @pytest.mark.parametrize('protocol', PROTOCOLS)
 @pytest.mark.parametrize('streaming', [True, False])
 @pytest.mark.parametrize('reason', ['normal', 'length', 'filter'])
