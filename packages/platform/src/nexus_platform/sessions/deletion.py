@@ -213,12 +213,22 @@ def _complete_deletion_locked(db: Session, session_id: UUID) -> bool:
             )
             storage_keys = list(db.scalars(select(ArtifactRecord.storage_key).where(
                 ArtifactRecord.session_id == session_id)))
+            from nexus_platform.persistence.models import RuntimeSessionBindingRecord
+            codex_owner_id = source.owner_user_id
+            codex_thread_ids = tuple(
+                thread for thread in db.scalars(select(RuntimeSessionBindingRecord.external_session_id).where(
+                    RuntimeSessionBindingRecord.session_id == session_id,
+                    RuntimeSessionBindingRecord.runtime_type == 'codex'))
+                if thread
+            )
         # Do not hold database locks during filesystem I/O. The durable deleting state
         # blocks submissions, and our publication lock excludes new artifact copies.
         _remove_files(session_dirs, storage_keys)
-        from .codex_bindings import remove_session_codex_home
+        from .codex_bindings import remove_legacy_session_codex_home, remove_session_codex_rollouts
         from nexus_sandbox.settings import load_config as _load_sandbox_cfg
-        remove_session_codex_home(Path(_load_sandbox_cfg().workspace_root).resolve(), source.tenant_id, session_id)
+        codex_root = Path(_load_sandbox_cfg().workspace_root).resolve()
+        remove_session_codex_rollouts(codex_root, source.tenant_id, codex_owner_id, codex_thread_ids)
+        remove_legacy_session_codex_home(codex_root, source.tenant_id, session_id)
         with db.begin():
             source = db.scalar(select(SessionRecord).where(
                 SessionRecord.id == session_id).with_for_update().execution_options(populate_existing=True))

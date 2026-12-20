@@ -799,7 +799,7 @@ test('个人智能体新建时显示八个基础工具，场景工具独立开�
   await page.screenshot({ path: testInfo.outputPath('personal-tools.png') })
 })
 
-test('Codex 基础指令可用键盘切换，两种模式共用部署限制', async ({ page, api }) => {
+test('Codex 运行模式可用键盘切换，两种模式共用部署限制', async ({ page, api }) => {
   await api.signIn()
   bootWorkspace(api)
   const root = '/api/v1/tenants/a'
@@ -809,7 +809,7 @@ test('Codex 基础指令可用键盘切换，两种模式共用部署限制', as
     if (path === root + '/me/channels') return { body: { enterprise: [], personal: [] } }
     if (path === root + '/agent-tools') return { body: {
       tools: [], groups: [], default_tools: [], can_enable_tools: false,
-      codex: { authoring_tools: [], instruction_mode: 'default', startup_timeout_seconds: 15, strict_isolation: false, network_access: false },
+      codex: { authoring_tools: [], startup_timeout_seconds: 15, strict_isolation: false, network_access: false },
     } }
     if (path === root + '/skills') return { body: [] }
     if (path === root + '/native/settings') return { body: { version: 0, settings: { budgets: {}, behavior: {} } } }
@@ -819,9 +819,8 @@ test('Codex 基础指令可用键盘切换，两种模式共用部署限制', as
   await page.getByRole('button', { name: '新建个人智能体' }).click()
   const editor = page.locator('.agent-editor-shell')
   await editor.getByText('Codex', { exact: true }).click()
-  await expect(editor.getByRole('radio', { name: /跟随部署/ })).toBeChecked()
   const original = editor.getByRole('radio', { name: /^原生/ })
-  await original.click()
+  await expect(original).toBeChecked()
   await original.press('ArrowRight')
   await expect(editor.getByRole('radio', { name: /^自定义/ })).toBeChecked()
   await editor.locator('.codex-limits summary').click()

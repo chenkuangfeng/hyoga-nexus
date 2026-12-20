@@ -193,8 +193,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         external_trajectory_count: Callable[[], int] | None = None,
         base_instructions: str | None = None,
         strict_isolation: bool = False,
-        dynamic_tools: tuple[ToolDefinition, ...] = (),
-        dynamic_handler: Callable | None = None,
+        mode: str = "original",
         client_factory: Callable[..., AsyncCodexAppServerClient] = AsyncCodexAppServerClient,
     ) -> None:
         self._store = store
@@ -221,8 +220,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         self._external_trajectory_count = external_trajectory_count
         self._base_instructions = base_instructions
         self._strict_isolation = strict_isolation
-        self._dynamic_tools = dynamic_tools
-        self._dynamic_handler = dynamic_handler
+        self._mode = mode
         self._client_factory = client_factory
 
     def capabilities(self) -> RuntimeCapabilities:
@@ -286,12 +284,14 @@ class CodexRuntimeAdapter(AgentRuntime):
         try:
             projection = project_input(request.messages, request.snapshot,
                                        min(self._max_context_tokens, budget.max_context_tokens),
-                                       budget.max_output_tokens, compact=self._base_instructions is not None)
-            developer_instructions = projection.instructions
+                                       budget.max_output_tokens,
+                                       compact=self._mode == "custom")
+            # 原生模式不覆盖 CLI 默认；自定义模式只写 baseInstructions，不写 developerInstructions。
+            developer_instructions = ""
             binding = await self._session_binding.load()
             await client.start()
             await client.initialize(
-                capabilities={"experimentalApi": True} if self._dynamic_tools else {},
+                capabilities={},
                 timeout=min(self._startup_timeout, max(0.001, clock.remaining)),
                 token=token,
             )
@@ -313,8 +313,6 @@ class CodexRuntimeAdapter(AgentRuntime):
                     developer_instructions=developer_instructions, read_only=self._read_only,
                     model=self._model, provider=self._model_provider, token=token,
                     base_instructions=self._base_instructions,
-                    dynamic_tools=tuple({"type": "function", "name": t.name, "description": t.description,
-                                         "inputSchema": t.parameters} for t in self._dynamic_tools),
                     timeout=self._startup_timeout,
                 )
             turn_input = projection.turn(resumed)
@@ -327,13 +325,6 @@ class CodexRuntimeAdapter(AgentRuntime):
                 request_messages.append({"role": "system", "content": self._base_instructions,
                                          "tool_call_id": None, "tool_calls": []})
                 input_estimate += len(self._base_instructions.encode()) // 3
-            if developer_instructions:
-                request_messages.append({
-                    "role": "developer",
-                    "content": developer_instructions,
-                    "tool_call_id": None,
-                    "tool_calls": [],
-                })
             for item in turn_input:
                 request_messages.append({
                     "role": "user",
@@ -347,14 +338,14 @@ class CodexRuntimeAdapter(AgentRuntime):
                 "max_context_tokens": self._max_context_tokens,
                 "thread_id": thread_id,
                 "resumed": resumed,
+                "mode": self._mode,
                 "base_instructions_overridden": self._base_instructions is not None,
                 "sandbox_mode": "read-only" if self._read_only else "workspace-write",
                 "messages": request_messages,
                 "tools": [
                     {
                         "name": tool.name,
-                        "source": ("nexus_dynamic" if tool in self._dynamic_tools else
-                                   "codex" if tool.name in {"exec_command", "apply_patch"} else "nexus_mcp"),
+                        "source": "codex" if tool.name in {"exec_command", "apply_patch"} else "nexus_mcp",
                         "description": tool.description,
                         "parameters": tool.parameters,
                         "side_effects": not tool.read_only,
@@ -867,18 +858,6 @@ class CodexRuntimeAdapter(AgentRuntime):
                 raise CodexTransportClosedError(code=TRANSPORT_CLOSED_CODE, message="stdout closed")
 
             if event.kind == "server_request":
-                if event.payload.get("method") == "item/tool/call" and self._dynamic_handler:
-                    params = event.payload.get("params") or {}
-                    if (not isinstance(params, dict) or not turn_id or params.get("threadId") != thread_id
-                            or params.get("turnId") != turn_id or not isinstance(params.get("callId"), str)
-                            or not isinstance(params.get("tool"), str)
-                            or params.get("namespace") or not params.get("callId")
-                            or params.get("tool") not in {t.name for t in self._dynamic_tools}):
-                        await client.respond_error(event.payload["id"], code=-32602, message="tool_not_allowed")
-                        continue
-                    result = await self._dynamic_handler(params, bridge, token)
-                    await client.respond(event.payload["id"], result)
-                    continue
                 # 先前的 item/started 已按 FIFO 处理。抢读后续事件会丢掉并发审批和 EOF。
                 aborted = await handle_codex_server_request(
                     client,

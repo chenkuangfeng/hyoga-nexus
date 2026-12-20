@@ -188,6 +188,7 @@ def _produce_periodic(factory: sessionmaker[Session], settings: BackgroundSettin
         "knowledge.graph.cleanup": 3600.0,
         "sandbox.reap": 60.0,
         "skill.reap": 300.0,
+        "codex.cleanup": 3600.0,
     }
     now = time.monotonic()
     created = 0
@@ -272,6 +273,7 @@ def _handlers() -> dict[str, Callable[[sessionmaker, str, ClaimedJob], Any]]:
         "governance.retention": _governance_retention,
         "skill.install": _skill_install,
         "skill.reap": _skill_reap,
+        "codex.cleanup": _codex_cleanup,
         "session.deletion": _session_deletion,
         "automation.schedule": _automation_schedule,
         "delivery.automation": _automation_delivery,
@@ -358,6 +360,14 @@ def _claim_graph_build(factory, build_id: UUID) -> None:
 def _graph_cleanup(factory, worker_id: str, job: ClaimedJob):
     from nexus_platform.knowledge.graph.build import cleanup_orphans
     return _run_awaitable(cleanup_orphans(factory))
+
+
+def _codex_cleanup(factory, worker_id: str, job: ClaimedJob):
+    """删除升级前的会话级 ``CODEX_HOME``；用户级目录和线程不在这里回收。"""
+    from pathlib import Path
+    from nexus_platform.sessions.codex_bindings import cleanup_legacy_session_codex_homes
+    from nexus_sandbox.settings import load_config
+    return cleanup_legacy_session_codex_homes(Path(load_config().workspace_root).resolve())
 
 
 def _memory_capture(factory, worker_id: str, job: ClaimedJob):

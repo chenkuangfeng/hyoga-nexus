@@ -2,7 +2,7 @@
 
 ## 表单、版本与迁移
 
-沿用智能体读写和发布接口。Codex 版本配置接受 `runtime_options.mode=original|custom` 与原有三项运行限制，角色提示词与资源沿用已有字段，拒绝未知键与旧键（`instruction_mode`）。新建默认 original。编辑器切换模式时隐藏字段只在前端暂存，发布时剔除：original 版本快照不含提示词和平台绑定，执行端无需再判断残留。custom 预填由 Native 参考改写的短模板，拒绝全空提示词。
+沿用智能体读写和发布接口。Codex 版本配置接受 `budgets.codex.mode=original|custom` 与原有三项运行限制，角色提示词与资源沿用已有字段，拒绝未知键与旧键（`instruction_mode`）。新建默认 original。编辑器切换模式时隐藏字段只在前端暂存，发布时剔除：original 版本快照不含提示词和平台绑定，执行端无需再判断残留。custom 预填由 Native 参考改写的短模板，拒绝全空提示词。
 
 Alembic 迁移为所有 Codex 智能体版本写入 mode：有平台绑定或非默认角色提示词时写 custom，否则写 original，同时删除旧键。部署级 `[codex].instruction_mode` 删除；保留已有超时、隔离、联网覆盖，按部署策略锁定安全开关。升级说明要求先排空 Codex 在途 Run；残留的旧协议待审批或可恢复 Run 以 `runtime_unavailable` 终止，不重放。删除 legacy（无 `toolbox_v2` 标记与 `dynamic_tools` 技能写桥）和 `instruction_mode` 分支及其测试夹具。
 
@@ -50,6 +50,4 @@ Worker 在构造上下文之前解析模式，跳过 Native 目录与常驻记�
   - 需平台沙箱的脚本不进入原生挂载目录；仅当本次 Run 存在此类已绑定技能时，在 `nexus` 服务下额外暴露独立的受控工具 `run_skill`，按版本、脚本路径与哈希校验后交由平台沙箱执行。`toolbox.call` 继续严格禁止转发任何脚本或任意命令。
   - 审批、操作标识、错误分类与审计与 Native 共用；模型协议桥只还原本轮已声明名称。撤权或结束时停止相关执行、失效令牌并回收挂载目录。
 
-## 现行契约下的表单
-
-迁移前仅切换基础指令。原生使用 default，自定义使用 empty，保留 minimal 旧值及部署继承语义。提示词和平台绑定独立保存。迁移后的模式边界见上文。
+两种模式使用独立单选卡片。运行限制保存在同一 budgets.codex，超时留空及安全开关未收紧时继承部署。Worker 重验快照，仅将三项白名单覆盖应用于本次执行，不改变租户授权。

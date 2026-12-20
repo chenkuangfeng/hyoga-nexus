@@ -36,6 +36,13 @@ class CodexProbeResult:
         return (self.available and self.version_supported and sys.platform == "linux"
                 and self.version_text in {"codex-cli 0.167.2", "codex-cli 0.178.0"})
 
+    @property
+    def supports_custom_mode(self) -> bool:
+        """已核对默认工具说明并验证工程文档屏蔽效果的 CLI 版本才能运行自定义模式。"""
+        return (self.available and self.version_supported and self.version_text in {
+            "codex-cli 0.167.2", "codex-cli 0.178.0",
+        })
+
     def capabilities(self, *, mcp_bridge_configured: bool = True) -> RuntimeCapabilityMatrix:
         ok = self.available and self.version_supported
         matrix = codex_capability_matrix(cli_supported=ok, mcp_bridge_configured=mcp_bridge_configured)

@@ -12,7 +12,7 @@ from nexus_skills.versions import content_hash
 from nexus_tools.builtins import builtins
 from nexus_tools.public import PublicGateway, project_public
 from nexus_worker.codex_mount import SkillMount
-from nexus_worker.toolbox import Toolbox, snapshot
+from nexus_worker.toolbox import Toolbox, ToolboxArgumentError, ToolboxCallError, snapshot
 
 
 def gateway(*names):
@@ -128,15 +128,33 @@ def test_import_refuses_links_and_parent(tmp_path):
         snapshot(tmp_path, "demo")
 
 
+def toolbox_for_rejection():
+    from nexus_core.runtime import ToolDefinition
+    schema = {"type": "object", "properties": {}}
+    box = Toolbox.__new__(Toolbox)
+    box.allowed, box.authoring = {"load_skill"}, {}
+    return box, {"load_skill": ToolDefinition("load_skill", "Load.", schema),
+                 "bash": ToolDefinition("bash", "Shell.", schema)}
+
+
 @pytest.mark.parametrize("args", [
     {"action": "run"}, {"action": "read"}, {"action": "search", "name": "demo"},
-    {"action": "call", "name": "bash"}, {"action": "call", "name": "load_skill"},
     {"action": "load", "name": "demo", "arguments": {}},
 ])
-def test_mcp_no_forwarding(args):
-    box = Toolbox.__new__(Toolbox)
-    with pytest.raises(ValueError):
-        asyncio.run(box.invoke(args, {"load_skill": None, "bash": None}))
+def test_mcp_rejects_invalid_arguments(args):
+    box, offered = toolbox_for_rejection()
+    with pytest.raises(ToolboxArgumentError):
+        asyncio.run(box.invoke(args, offered))
+
+
+@pytest.mark.parametrize("args", [
+    {"action": "call", "name": "bash"}, {"action": "call", "name": "load_skill"},
+])
+def test_mcp_does_not_forward_native_or_skill_tools(args):
+    box, offered = toolbox_for_rejection()
+    with pytest.raises(ToolboxCallError) as caught:
+        asyncio.run(box.invoke(args, offered))
+    assert caught.value.code == "tool_not_allowed"
 
 
 def test_internal_tools_hidden_and_custom_names_preserved():

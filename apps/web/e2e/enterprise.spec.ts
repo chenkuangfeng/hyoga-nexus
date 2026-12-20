@@ -1239,3 +1239,44 @@ test('Wiki 与 GraphRAG 分别使用 Wiki/图谱和实体/图谱双页签', asyn
   await expect(page.locator('.wiki-graph-canvas')).toHaveCount(0)
   await expect(page).toHaveURL(/tab=wiki$/)
 })
+
+test('企业 Codex 编辑器回显限制，切回原生时清除提示词并保留限制', async ({ page, api }) => {
+  await api.signIn()
+  const root = '/api/v1/tenants/a'
+  const writes: unknown[] = []
+  const limits = { startup_timeout_seconds: 45, strict_isolation: true, network_access: false }
+  const row = {
+    id: 'codex-demo', tenant_id: 'a', ownership: 'enterprise', can_maintain: true, name: '企业业务助手',
+    description: '', status: 'active', runtime_type: 'codex', instructions: '研究助手', model_profile_id: 'model-1',
+    budgets: { codex: { mode: 'custom', ...limits } }, resource_bindings: [], created_at: '', updated_at: '',
+  }
+  api.handle(request => {
+    const path = new URL(request.url()).pathname
+    if (path === root + '/me/permissions') return { body: { apis: ['enterprise_agents:manage', 'tools:manage'] } }
+    if (path === root + '/admin/agents') return { body: [row] }
+    if (path === root + '/admin/agents/codex-demo') {
+      if (request.method() === 'PUT') writes.push(request.postDataJSON())
+      return { body: row }
+    }
+    if (path === root + '/admin/model-settings') return { body: { providers: [], defaults: {}, can_manage_tenant: true } }
+    if (path === root + '/admin/agent-tools') return { body: {
+      tools: [], groups: [], default_tools: [], can_enable_tools: true,
+      codex: { authoring_tools: [], mcp_configured: true, startup_timeout_seconds: 15, strict_isolation: false, network_access: true },
+    } }
+    if (path === root + '/admin/knowledge/bases') return { body: { items: [] } }
+    if (path === root + '/skills') return { body: [] }
+  })
+  await page.goto('agents')
+  await page.locator('.resource-directory-card').filter({ hasText: row.name }).click()
+  const editor = page.locator('.agent-editor-shell')
+  await expect(editor.getByRole('radio', { name: /^自定义/ })).toBeChecked()
+  await expect(editor.locator('#codex-timeout')).toHaveValue('45')
+  await expect(editor.getByRole('switch', { name: '严格隔离' })).toBeChecked()
+  const prompt = editor.locator('.settings-nav').getByRole('button', { name: /提示词/ })
+  await expect(prompt).toBeVisible()
+  await editor.getByRole('radio', { name: /^原生/ }).click()
+  await expect(prompt).toHaveCount(0)
+  await editor.getByRole('button', { name: '保存并关闭', exact: true }).click()
+  await expect(editor).toHaveCount(0)
+  expect(writes).toMatchObject([{ instructions: '', budgets: { codex: { mode: 'original', ...limits } } }])
+})

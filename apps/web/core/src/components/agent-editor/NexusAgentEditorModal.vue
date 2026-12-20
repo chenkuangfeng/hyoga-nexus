@@ -79,7 +79,7 @@
             <fieldset class="codex-modes">
               <legend>{{ $t('nexusAgent.runtime.mode') }}</legend>
               <div class="codex-options">
-                <label v-for="mode in (['default', 'empty'] as const)" :key="mode" class="codex-option">
+                <label v-for="mode in (['original', 'custom'] as const)" :key="mode" class="codex-option">
                   <input v-model="form.codex_mode" :name="codexModeGroup" type="radio" :value="mode" />
                   <span>
                     <strong>{{ $t('nexusAgent.runtime.' + mode) }}</strong>
@@ -87,15 +87,6 @@
                   </span>
                 </label>
               </div>
-              <label class="codex-inherit">
-                <input v-model="form.codex_mode" :name="codexModeGroup" type="radio" value="inherit" />
-                {{ $t('nexusAgent.runtime.inherit') }}
-                <span v-if="catalog?.codex?.instruction_mode">· {{ $t('nexusAgent.runtime.' + catalog.codex.instruction_mode) }}</span>
-              </label>
-              <label class="codex-inherit">
-                <input v-model="form.codex_mode" :name="codexModeGroup" type="radio" value="minimal" />
-                {{ $t('nexusAgent.runtime.minimal') }}
-              </label>
             </fieldset>
             <details class="codex-limits" :open="form.codex_timeout != null || form.codex_strict || form.codex_offline">
               <summary>{{ $t('nexusAgent.runtime.limits') }}</summary>
@@ -133,7 +124,7 @@
       </div>
 
       <!-- 提示词 -->
-      <div v-show="currentSection === 'prompts'" class="section">
+      <div v-show="currentSection === 'prompts' && platformPrompt" class="section">
         <div class="section-header">
           <h2>{{ $t('agent.editor.promptsConfig') }}</h2>
           <p class="section-description">{{ $t('nexusAgent.promptsConfigDesc') }}</p>
@@ -141,7 +132,7 @@
         <div class="settings-group">
           <div class="setting-row setting-row-vertical" :class="{ 'setting-row--field-highlight': errors.system_prompt }">
             <div class="setting-info">
-              <label>{{ $t('agent.editor.systemPrompt') }} <span class="required">*</span></label>
+              <label>{{ $t('agent.editor.systemPrompt') }} <span v-if="platformPrompt" class="required">*</span></label>
               <p class="desc">{{ $t('agentEditor.desc.systemPrompt') }}</p>
             </div>
             <div class="setting-control setting-control-full">
@@ -357,7 +348,7 @@
       </div>
 
       <!-- 技能（openspec 2026-11-07-skill-evolution）：内置技能在所有空间可见、可分配；技能只提供步骤，不授予权限 -->
-      <div v-show="currentSection === 'skills'" class="section">
+      <div v-show="currentSection === 'skills' && platformPrompt" class="section">
         <div class="section-header">
           <h2>{{ $t('nexusAgent.skillBinding.navLabel') }}</h2>
           <p class="section-description">{{ $t('nexusAgent.skillBinding.desc') }}</p>
@@ -494,7 +485,7 @@
       </div>
 
       <!-- 知识库（openspec 2026-11-06-knowledge-base K1.9）：绑定后智能体获得 search_knowledge 等工具 -->
-      <div v-show="currentSection === 'knowledge'" class="section">
+      <div v-show="currentSection === 'knowledge' && platformPrompt" class="section">
         <div class="section-header">
           <h2>知识库</h2>
           <p class="section-description">选择智能体可检索的知识库。保存时会一并绑定知识库检索工具；每次检索仍按使用者此刻的权限过滤。</p>
@@ -515,7 +506,7 @@
       </div>
 
       <!-- 工具配置 -->
-      <div v-show="currentSection === 'tools'" class="section">
+      <div v-show="currentSection === 'tools' && platformPrompt" class="section">
         <div class="section-header">
           <h2>{{ $t('agent.editor.toolsConfig') }}</h2>
           <p class="section-description">{{ $t('agent.editor.toolsConfigDesc') }}</p>
@@ -731,7 +722,7 @@ import { createEnterpriseAgent, updateEnterpriseAgent, getEnterpriseAgent, listA
 import { chatModelOptions, defaultChatModelId, findModelById } from '@nexus-web/core/utils/nexusModelCards'
 import {
   DEFAULT_MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS_LIMIT, MAX_ROUNDS_LIMIT, MAX_RUN_TOKENS_LIMIT, REASONING_EFFORTS,
-  CODEX_SUPPORTED_PLATFORM_TOOLS, KNOWLEDGE_TOOLS, draftFromForm, formForNewAgent, formFromAgent, skillHasNewerVersion, skillToolNeeds, validateForm,
+  CODEX_SUPPORTED_PLATFORM_TOOLS, CUSTOM_CODEX_PROMPT_TEMPLATE, KNOWLEDGE_TOOLS, draftFromForm, formForNewAgent, formFromAgent, skillHasNewerVersion, skillToolNeeds, validateForm,
   type AgentEditorForm,
 } from './nexusAgentForm'
 
@@ -767,23 +758,31 @@ const enterprise = computed(() => props.creationScope === 'enterprise')
 const active = (current: number) => current === epoch && props.visible
 const chatModels = computed(() => modelSettings.value ? chatModelOptions(modelSettings.value) : [])
 
-const navGroups = computed(() => [
-  {
-    key: 'basic', label: t('agentEditor.navGroups.basic'), items: [
-      { key: 'basic', icon: 'info-circle', label: t('agent.editor.basicInfo') },
-      { key: 'prompts', icon: 'file-paste', label: t('agent.editor.promptsConfig') },
-      { key: 'model', icon: 'control-platform', label: t('agent.editor.modelConfig') },
-      { key: 'memory', icon: 'root-list', label: t('nexusMemory.agentMemoryConfig') },
-    ],
-  },
-  {
-    key: 'capability', label: t('agentEditor.navGroups.capability'), items: [
-      { key: 'tools', icon: 'tools', label: t('agent.editor.toolsConfig'), badge: visibleToolNames.value.length || undefined },
-      { key: 'skills', icon: 'book', label: t('nexusAgent.skillBinding.navLabel'), badge: effectiveSkills.value.length || undefined },
-      { key: 'knowledge', icon: 'folder', label: '知识库', badge: form.knowledge_bases.length || undefined },
-    ],
-  },
-])
+/** 原生 Codex 模式只呈现 CLI 默认体验，隐藏平台提示词、工具、技能与知识库入口。 */
+const platformPrompt = computed(() => form.runtime_type !== 'codex' || form.codex_mode === 'custom')
+
+const navGroups = computed(() => {
+  type NavItem = { key: string; icon: string; label: string; badge?: number }
+  const basicItems: NavItem[] = [
+    { key: 'basic', icon: 'info-circle', label: t('agent.editor.basicInfo') },
+    ...(platformPrompt.value ? [{ key: 'prompts', icon: 'file-paste', label: t('agent.editor.promptsConfig') }] : []),
+    { key: 'model', icon: 'control-platform', label: t('agent.editor.modelConfig') },
+    { key: 'memory', icon: 'root-list', label: t('nexusMemory.agentMemoryConfig') },
+  ]
+  const groups: { key: string; label: string; items: NavItem[] }[] = [
+    { key: 'basic', label: t('agentEditor.navGroups.basic'), items: basicItems },
+  ]
+  if (platformPrompt.value) {
+    groups.push({
+      key: 'capability', label: t('agentEditor.navGroups.capability'), items: [
+        { key: 'tools', icon: 'tools', label: t('agent.editor.toolsConfig'), badge: visibleToolNames.value.length || undefined },
+        { key: 'skills', icon: 'book', label: t('nexusAgent.skillBinding.navLabel'), badge: effectiveSkills.value.length || undefined },
+        { key: 'knowledge', icon: 'folder', label: '知识库', badge: form.knowledge_bases.length || undefined },
+      ],
+    })
+  }
+  return groups
+})
 
 // ---- Skills (openspec 2026-11-07-skill-evolution). The list holds the space's own skills and the builtin ones, which
 // every space can see and assign. Choosing a skill grants nothing: the tools needed to read it are bound beside it.
@@ -819,8 +818,8 @@ const offeredTools = computed(() => new Set((catalog.value?.tools || []).filter(
 const builtinSkills = computed(() => skills.value.filter(skill => skill.scope === 'builtin'))
 const spaceSkills = computed(() => skills.value.filter(skill => skill.scope !== 'builtin'))
 const boundSkill = (name: string) => form.skills.find(skill => skill.name === name)
-const codexModeGroup = useId()
 const codex = computed(() => form.runtime_type === 'codex')
+const codexModeGroup = useId()
 const lockedCodex = computed(() => ({
   codex_strict: catalog.value?.codex?.strict_isolation === true,
   codex_offline: catalog.value?.codex?.network_access === false,
@@ -837,11 +836,22 @@ const toolCompatible = (name: string) => {
 const selection = () => JSON.stringify([form.allowed_tools, form.skills])
 let initialSelection = ''
 watch(() => form.runtime_type, runtime => {
-  if (agent.value || initialSelection !== selection() || !catalog.value) return
-  form.allowed_tools = runtime === 'native'
-    ? catalog.value.default_tools.filter(name => offeredTools.value.has(name))
-    : []
-  initialSelection = selection()
+  if (!agent.value && (initialSelection === selection() || !catalog.value)) {
+    form.allowed_tools = runtime === 'native'
+      ? catalog.value?.default_tools.filter(name => offeredTools.value.has(name)) ?? []
+      : []
+    initialSelection = selection()
+  }
+  if (!platformPrompt.value && !['basic', 'model', 'memory'].includes(currentSection.value)) {
+    currentSection.value = 'basic'
+  }
+}, { flush: 'sync' })
+watch(() => form.codex_mode, mode => {
+  // 自定义模式预填参考 Native 的短模板；切回原生只暂存隐藏字段，保存时剔除。
+  if (mode === 'custom' && !form.system_prompt.trim()) form.system_prompt = CUSTOM_CODEX_PROMPT_TEMPLATE
+  if (!platformPrompt.value && !['basic', 'model', 'memory'].includes(currentSection.value)) {
+    currentSection.value = 'basic'
+  }
 }, { flush: 'sync' })
 // 与平台 check_skill_dependencies 一致，这些依赖由 Codex 自身接管，不能再绑定 Native 工具。
 const delegated = new Set(['bash', 'list_files', 'read_file', 'search_files', 'write_file', 'edit_file',
@@ -868,6 +878,7 @@ const effectiveSkills = computed(() => form.skills.filter(skill => !blockedSkill
 const effectiveTools = computed(() => form.allowed_tools.filter(toolCompatible))
 /** 统计公开入口。旧绑定继续用于保存，避免把一个子权限扩为整个工具。 */
 const visibleToolNames = computed(() => {
+  if (!platformPrompt.value) return []
   if (!catalog.value?.public_tools) return effectiveTools.value
   const active = new Set(toolGroups.value.flatMap(group => group.tools)
     .filter(tool => tool.enabled_in_tenant && toolSelected(tool)).map(tool => tool.name))
@@ -878,9 +889,9 @@ const visibleToolNames = computed(() => {
     Object.values(entry.actions).some(op => (op !== 'save_skill' || active.has('manage_skill')) && active.has(op))
     || (active.has('manage_skill') && ['read', 'write', 'edit'].includes(entry.name))).map(entry => entry.name)
 })
-const conflicts = computed(() => [
+const conflicts = computed(() => platformPrompt.value ? [
   ...form.allowed_tools.filter(name => !toolCompatible(name)).map(toolLabel), ...blockedSkills.value,
-])
+] : [])
 function removeConflicts() {
   if (saving.value || skillsLoading.value) return
   form.allowed_tools = effectiveTools.value
@@ -1413,14 +1424,12 @@ async function save() {
   gap: 12px;
   margin-top: 12px;
 }
-.codex-option, .codex-inherit {
+.codex-option {
   display: flex;
   align-items: baseline;
   gap: 8px;
   cursor: pointer;
   input { margin: 0; accent-color: var(--td-brand-color); }
-}
-.codex-option {
   padding: 14px;
   border: 1px solid var(--td-component-stroke);
   border-radius: var(--td-radius-medium);
@@ -1431,7 +1440,6 @@ async function save() {
   }
   small { display: block; margin-top: 4px; font: var(--td-font-body-small); color: var(--td-text-color-secondary); }
 }
-.codex-inherit { padding-top: 12px; flex-wrap: wrap; }
 .codex-limits {
   border-top: 1px solid var(--td-component-stroke);
   summary { cursor: pointer; padding: 14px 0; font-weight: 500; }

@@ -197,6 +197,10 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
         policy = {}
         if params.get("sandbox") == "read-only" and not scenario.get("ignore_policy"):
             policy = {"sandbox": {"type": "readOnly"}, "approvalPolicy": params.get("approvalPolicy")}
+        if method in ("thread/start", "thread/resume", "thread/fork"):
+            state = load_state()
+            state["last_thread_params"] = {"method": method, "params": params}
+            save_state(state)
         if method == "thread/start":
             if scenario.get("auth_error"):
                 send({"id": rid, "error": {"code": -32000, "message": "401 Unauthorized: invalid_api_key"}})
@@ -510,6 +514,7 @@ def _create_codex_stack(
     principal_id: str = "codex-owner",
     protocol: str = "openai_responses",
     base_url: str = "https://api.example.invalid/v1",
+    mode: str = "custom",
 ):
     principal = Principal(principal_id, "test")
     with factory() as db:
@@ -530,6 +535,8 @@ def _create_codex_stack(
             credential_reference_id=cred.id,
             options={"protocol": protocol, "base_url": base_url},
         )
+        effective_budgets = dict(budgets or {"max_tokens": 100000})
+        effective_budgets["codex"] = {**effective_budgets.get("codex", {}), "mode": mode}
         agent = create_agent(
             db,
             principal,
@@ -537,9 +544,9 @@ def _create_codex_stack(
             name="Codex Engineer",
             description="External Codex runtime agent",
             runtime_type="codex",
-            instructions="Write clean code inside the workspace.",
+            instructions="Write clean code inside the workspace." if mode == "custom" else "",
             model_profile_id=model.id,
-            budgets=budgets or {"max_tokens": 100000},
+            budgets=effective_budgets,
             bindings=[
                 {
                     "kind": "tool",
@@ -549,7 +556,7 @@ def _create_codex_stack(
                     "config": {},
                 }
                 for name in tools
-            ],
+            ] if mode == "custom" else [],
         )
         session = create_session(db, principal, tenant.id, agent_id=agent.id)
     return principal, tenant, model, agent, session
@@ -726,7 +733,7 @@ def test_agent_validation_blocks_unsupported_tools_and_unverified_skill_capabili
             runtime_type="codex",
             instructions="prompt",
             model_profile_id=model_id,
-            budgets={},
+            budgets={"codex": {"mode": "custom"}},
             bindings=[
                 {"kind": "tool", "resource_id": "todo", "resource_version_id": "v1", "source_tenant_id": str(tenant_id), "config": {}}
             ],
@@ -743,7 +750,7 @@ def test_agent_validation_blocks_unsupported_tools_and_unverified_skill_capabili
             runtime_type="codex",
             instructions="prompt",
             model_profile_id=model_id,
-            budgets={},
+            budgets={"codex": {"mode": "custom"}},
             bindings=[
                 {"kind": "tool", "resource_id": "load_skill", "resource_version_id": "v1", "source_tenant_id": str(tenant_id), "config": {}},
                 {"kind": "tool", "resource_id": "read_skill_file", "resource_version_id": "v1", "source_tenant_id": str(tenant_id), "config": {}},
@@ -765,7 +772,6 @@ def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
         enabled=True,
         codex_bin=str(codex_bin),
         auth_mode="model_profile",
-        mcp_base_url="http://127.0.0.1:8000",
     )
 
     with database() as db:
@@ -893,6 +899,60 @@ def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
             is None
         )
         _ = last_msg_id, msgs_now, branch_last
+
+
+def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
+    """自定义模式只写平台基础指令并屏蔽工程文档；原生模式不覆盖 CLI 默认。"""
+    binary, scenario, state, _ = fake_codex_env
+    settings = CodexSettings(enabled=True, codex_bin=str(binary), auth_mode="model_profile", network_access=True)
+    scenario(emit_tools=False, answer="ok")
+
+    principal, tenant, _, _, session = _create_codex_stack(
+        database, tools=("load_skill",), mode="custom",
+        budgets={"max_tokens": 100000, "codex": {"network_access": False}},
+    )
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="任务", idempotency_key="custom-mode")
+        principal_id = run.principal_id
+    asyncio.run(_claim_and_run_async(database, settings))
+    custom = state()
+    thread = custom["last_thread_params"]["params"]
+    assert "Write clean code inside the workspace." in thread["baseInstructions"]
+    assert "Shell:" in thread["baseInstructions"] and "Permissions:" in thread["baseInstructions"]
+    assert "developerInstructions" not in thread
+    assert "sandbox_workspace_write.network_access=false" in custom["last_argv"]
+    assert "project_doc_max_bytes=0" in custom["last_argv"]
+    assert "include_permissions_instructions=false" in custom["last_argv"]
+    assert any("mcp_servers.nexus.url" in arg for arg in custom["last_argv"])
+    home = Path(custom["home"])
+    assert home.parts[-3] == str(tenant.id) and home.parent.name == "users"
+    assert home.name == str(principal_id)
+
+    # 自定义模式拒绝 CODEX_HOME 中的全局指令文件。
+    (home / "AGENTS.md").write_text("global rules", encoding="utf-8")
+    with database() as db:
+        blocked, _ = create_run(db, principal, tenant.id, session.id, message="blocked", idempotency_key="agents")
+    asyncio.run(_claim_and_run_async(database, settings))
+    with database() as db:
+        assert db.get(RunRecord, blocked.id).error_code == "runtime_capability_unavailable"
+    (home / "AGENTS.md").unlink()
+
+    # 原生模式不注入平台提示词、不注册 MCP，并允许工作区 AGENTS.md。
+    scenario(emit_tools=False, answer="native-ok")
+    original_principal, original_tenant, _, _, original_session = _create_codex_stack(
+        database, principal_id="codex-original", mode="original")
+    with database() as db:
+        original_run, _ = create_run(
+            db, original_principal, original_tenant.id, original_session.id,
+            message="plain", idempotency_key="original-mode")
+    asyncio.run(_claim_and_run_async(database, settings))
+    original = state()
+    original_thread = original["last_thread_params"]["params"]
+    assert "baseInstructions" not in original_thread and "developerInstructions" not in original_thread
+    assert "project_doc_max_bytes=0" not in original["last_argv"]
+    assert not any("mcp_servers.nexus" in arg for arg in original["last_argv"])
+    with database() as db:
+        assert db.get(RunRecord, original_run.id).status == "completed"
 
 
 def test_codex_inflight_approval_session_grant_immediate_revocation_and_guard(
@@ -1130,8 +1190,8 @@ def test_read_only_home_isolation_and_policy_confirmation(database, fake_codex_e
         asyncio.run(_claim_and_run_async(database, settings))
         data = state()
         home = Path(data["home"])
-        assert home.parts[-2:] == (str(tenant.id), str(session.id))
-        assert data["has_login"] and not (home / "auth.json").exists()
+        assert home.parts[-3] == str(tenant.id) and home.parent.name == "users"
+        assert data["has_login"] and (home / "auth.json").is_file()
         assert not (home / "config.toml").exists()
         assert 'sandbox_mode="read-only"' in data["last_argv"]
         assert 'approval_policy="never"' in data["last_argv"]
@@ -1142,28 +1202,42 @@ def test_read_only_home_isolation_and_policy_confirmation(database, fake_codex_e
     assert sorted(p.name for p in login.iterdir()) == ["auth.json", "config.toml"]
 
 
-def test_session_home_only_copies_bound_rollout(tmp_path):
-    """两个租户与分支使用独立目录，不继承无关线程或链接。"""
-    from nexus_platform.sessions.codex_bindings import copy_session_codex_home, session_codex_home
+def test_user_home_is_shared_and_rollouts_are_reclaimed(tmp_path):
+    """同一用户的线程共用一个目录；删除会话只删绑定线程，不删除他人或其他线程。"""
+    from nexus_platform.sessions.codex_bindings import (
+        cleanup_legacy_session_codex_homes, remove_session_codex_rollouts, remove_user_codex_home, user_codex_home,
+    )
 
-    tenant, source, target = new_id(), new_id(), new_id()
-    parent = session_codex_home(tmp_path, tenant, source)
-    branch = session_codex_home(tmp_path, tenant, target)
-    assert parent != session_codex_home(tmp_path, new_id(), source)
-    folder = parent / "sessions/2026/12"
+    tenant, principal, other = new_id(), new_id(), new_id()
+    home = user_codex_home(tmp_path, tenant, principal)
+    assert home != user_codex_home(tmp_path, tenant, other)
+    assert home != user_codex_home(tmp_path, new_id(), principal)
+    assert home.parts[-3:] == (str(tenant), "users", str(principal))
+    folder = home / "sessions/2026/12"
     folder.mkdir(parents=True)
     selected = folder / "rollout-date-abc.jsonl"
     selected.write_text("first")
-    (folder / "rollout-date-other.jsonl").write_text("other")
-    copy_session_codex_home(tmp_path, tenant_id=tenant, source_session_id=source,
-                            target_session_id=target, thread_id="abc")
-    selected.write_text("later")
-    copies = list(branch.rglob("*.jsonl"))
-    assert len(copies) == 1 and copies[0].read_text() == "first"
+    kept = folder / "rollout-date-other.jsonl"
+    kept.write_text("other")
+    remove_session_codex_rollouts(tmp_path, tenant, principal, ("abc",))
+    assert not selected.exists() and kept.read_text() == "other"
+
+    # 升级前的会话级目录仅清理 UUID 目录，用户级 home 保留。
+    legacy = tmp_path / ".codex_homes" / str(tenant) / str(new_id())
+    legacy.mkdir(parents=True)
+    assert cleanup_legacy_session_codex_homes(tmp_path) == 1
+    assert not legacy.exists() and home.exists()
+
+    remove_user_codex_home(tmp_path, tenant, principal)
+    assert not home.exists()
     redirected = new_id()
-    (parent.parent / str(redirected)).symlink_to(parent, target_is_directory=True)
+    users = tmp_path / ".codex_homes" / str(tenant) / "users"
+    users.mkdir(parents=True)
+    real = users / str(principal)
+    real.mkdir()
+    (users / str(redirected)).symlink_to(real, target_is_directory=True)
     with pytest.raises(ValueError):
-        session_codex_home(tmp_path, tenant, redirected)
+        user_codex_home(tmp_path, tenant, redirected)
 
 
 def test_codex_usage_resume_replay_and_budget(database, fake_codex_env):
@@ -1465,45 +1539,54 @@ def test_automation_forces_read_only_across_thread_and_approval(database, fake_c
     assert data["approval_decisions"] == ["decline"]
 
 
-def test_concurrent_login_homes_isolate_sessions_and_tenants(tmp_path):
-    """并发会话共用登录来源时同名文件独立，清理不会覆盖原凭据或其他会话。"""
+def test_concurrent_login_homes_atomically_share_credentials(tmp_path):
+    """并发会话共享登录来源时原子替换凭据，结束一个 Run 不删除另一个 Run 的文件。"""
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from nexus_core.runtime import RuntimeFault
-    from nexus_platform.sessions.codex_bindings import session_codex_home
+    from nexus_platform.sessions.codex_bindings import user_codex_home
     from nexus_worker.codex import _login_file
 
     source = tmp_path / "login"
     source.mkdir()
     original = source / "auth.json"
     original.write_text("fixture")
-    tenant, session = new_id(), new_id()
-    identities = [(tenant, session), (tenant, new_id()), (new_id(), session)]
+    tenant = new_id()
+    identities = [new_id(), new_id(), new_id()]
     barrier = Barrier(len(identities), timeout=10)
 
-    def simulate(identity):
-        home = session_codex_home(tmp_path, *identity)
+    def simulate(principal):
+        home = user_codex_home(tmp_path, tenant, principal)
         home.mkdir(parents=True)
         auth = home / "auth.json"
-        marker = str(identity)
+        marker = str(principal)
         with _login_file(source, home):
             assert auth.read_text() == "fixture"
             if os.name == "posix":
                 assert stat.S_IMODE(auth.stat().st_mode) == 0o600
-            with pytest.raises(RuntimeFault, match="model_credential_unavailable"):
-                with _login_file(source, home):
-                    pytest.fail("duplicate login acquisition")
             auth.write_text(marker)
-            (home / "session.json").write_text(marker)
             barrier.wait()
             assert auth.read_text() == marker and original.read_text() == "fixture"
-        assert not auth.exists()
-        return (home / "session.json").read_text()
+        # 文件登录常驻，不再按 Run 删除。
+        assert auth.read_text() == marker
+        return marker
 
     with ThreadPoolExecutor(max_workers=len(identities)) as pool:
         assert list(pool.map(simulate, identities)) == list(map(str, identities))
     assert original.read_text() == "fixture"
+
+    # 同一用户并发 Run 都写出完整文件，不留下临时文件。
+    shared = user_codex_home(tmp_path, tenant, identities[0])
+    (shared / "auth.json").write_text("old")
+
+    def replace(_):
+        with _login_file(source, shared):
+            assert shared.joinpath("auth.json").read_text() == "fixture"
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(replace, range(4)))
+    assert (shared / "auth.json").read_text() == "fixture"
+    assert not list(shared.glob(".auth-*.tmp"))
 
 
 def test_usage_rollbacks_and_invalid_fields_do_not_reduce_checkpoint():
@@ -1563,8 +1646,8 @@ def test_mixed_usage_does_not_double_charge_legacy_notification():
 
 
 @pytest.mark.parametrize("timing", ["before_prepare", "before_resume"])
-def test_codex_revocation_fences_old_thread(database, fake_codex_env, monkeypatch, timing):
-    """准备前撤权时重建，准备后撤权时连旧线程恢复和分支复制都不得开始。"""
+def test_codex_skips_resident_memory_on_resume(database, fake_codex_env, monkeypatch, timing):
+    """Codex 不注入常驻记忆；撤权后的记忆既不影响线程恢复，也不会回灌到新请求。"""
     from nexus_platform.persistence.models import MemoryEntryRecord
     from nexus_worker.codex import _DbCodexSessionBinding
     from test_memory_snapshot import _publish
@@ -1578,7 +1661,7 @@ def test_codex_revocation_fences_old_thread(database, fake_codex_env, monkeypatc
     _publish(database, first, "private-title", "private-body", kind="preference")
     asyncio.run(_claim_and_run_async(database, settings))
     previous = state()["calls"]
-    assert "private-body" in str([c for c in previous if c["method"] == "turn/start"])
+    assert "private-body" not in str([c for c in previous if c["method"] == "turn/start"])
 
     def revoke():
         with database() as db, db.begin():
@@ -1599,16 +1682,10 @@ def test_codex_revocation_fences_old_thread(database, fake_codex_env, monkeypatc
         second, _ = create_run(db, principal, tenant.id, session.id, message="second", idempotency_key="second")
     asyncio.run(_claim_and_run_async(database, settings))
     calls = state()["calls"][len(previous):]
-    assert not any(c["method"] in ("thread/resume", "thread/fork") for c in calls)
+    assert any(c["method"] == "thread/resume" for c in calls)
     assert "private-body" not in str(calls) and "tainted-reply" not in str(calls)
     with database() as db:
-        result = db.get(RunRecord, second.id)
-        if timing == "before_prepare":
-            assert result.status == "completed"
-            assert sum(c["method"] == "turn/start" for c in calls) == 1
-        else:
-            assert result.error_code == "run_authorization_denied"
-            assert not calls
+        assert db.get(RunRecord, second.id).status == "completed"
 
 
 def test_queued_codex_run_never_migrates_implicitly(database, fake_codex_env):
@@ -1763,7 +1840,7 @@ def test_worker_codex_check_isolated_handshake(fake_codex_env):
 
 
 @pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires an explicit local CLI")
-@pytest.mark.parametrize("mode", ["default", "minimal", "empty"])
+@pytest.mark.parametrize("mode", ["original", "custom"])
 def test_worker_real_cli_profile(database, tmp_path, monkeypatch, mode):
     """真实 Worker 与真实 CLI 使用合成凭据向本机 Responses 服务发起完整一轮。"""
     import threading
@@ -1780,8 +1857,7 @@ def test_worker_real_cli_profile(database, tmp_path, monkeypatch, mode):
 
     monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker space")
     settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"],
-                             auth_mode="model_profile", network_access=True, instruction_mode=mode,
-                             mcp_base_url="http://127.0.0.1:8000")
+                             auth_mode="model_profile", network_access=True)
     assert asyncio.run(check_handshake(settings)).get("initialize") == "ok"
     with ThreadingHTTPServer(("127.0.0.1", 0), LocalResponses) as server:
         server.first_request = False
@@ -1791,7 +1867,7 @@ def test_worker_real_cli_profile(database, tmp_path, monkeypatch, mode):
         worker.start()
         try:
             principal, tenant, _, _, session = _create_codex_stack(
-                database, base_url=f"http://127.0.0.1:{server.server_port}/v1")
+                database, base_url=f"http://127.0.0.1:{server.server_port}/v1", mode=mode)
             with database() as db:
                 run, _ = create_run(db, principal, tenant.id, session.id, message="hi", idempotency_key="local")
             asyncio.run(asyncio.wait_for(_claim_and_run_async(
@@ -1802,8 +1878,10 @@ def test_worker_real_cli_profile(database, tmp_path, monkeypatch, mode):
                 assert server.received.is_set()
                 assert server.prompt_checks
                 for role, environment, permissions, references in server.prompt_checks:
-                    assert role and environment == permissions == (mode == "default")
-                    if mode != "default":
+                    assert role
+                    # 原生模式保留 CLI 默认说明；自定义模式由平台写入。
+                    assert environment == permissions == (mode == "original")
+                    if mode == "custom":
                         assert not references
         finally:
             server.shutdown()
@@ -1812,7 +1890,7 @@ def test_worker_real_cli_profile(database, tmp_path, monkeypatch, mode):
 
 @pytest.mark.parametrize("protocol", ["openai_chat_completions", "anthropic_messages"])
 @pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires an explicit local CLI")
-@pytest.mark.parametrize("mode", ["default", "minimal", "empty"])
+@pytest.mark.parametrize("mode", ["original", "custom"])
 def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol, mode):
     """真实 CLI、Worker 与 Native 序列化器，供应商 HTTP 使用隔离夹具。"""
     import httpx
@@ -1844,8 +1922,8 @@ def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol, mode):
     monkeypatch.setattr("nexus_runtimes.native.models.factory.provider_client",
                         lambda *a, **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond)))
     monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker space")
-    settings = CodexSettings(enabled=True, instruction_mode=mode, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"])
-    principal, tenant, model, _, session = _create_codex_stack(database, protocol=protocol)
+    settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"])
+    principal, tenant, model, _, session = _create_codex_stack(database, protocol=protocol, mode=mode)
     with database() as db, db.begin():
         profile = db.get(ModelProfileRecord, model.id)
         profile.options = {**profile.options, "stream":False}
@@ -1858,9 +1936,9 @@ def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol, mode):
         assert row.status == "completed", (row.error_code, row.error_details, len(requests))
         payload = str(requests[0])
         assert "Follow the Nexus" not in payload
-        assert ("Filesystem sandboxing" in payload) == (mode == "default")
-        assert ("<environment_context>" in payload) == (mode == "default")
-        if mode != "default":
+        assert ("Filesystem sandboxing" in payload) == (mode == "original")
+        assert ("<environment_context>" in payload) == (mode == "original")
+        if mode == "custom":
             assert "Write clean code inside the workspace." in payload
             assert str(tmp_path) not in payload
         assert "hi" in str(requests[0]["messages"])
@@ -1946,7 +2024,7 @@ def test_cli_codex_skill_authoring(database, tmp_path, monkeypatch):
         principal, tenant, model, agent, session = _create_codex_stack(
             database, tools=names, protocol="openai_chat_completions")
     settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"],
-                             strict_isolation=True, instruction_mode="minimal", skill_write_tenants=(str(tenant.id),))
+                             strict_isolation=True, skill_write_tenants=(str(tenant.id),))
     monkeypatch.setattr("nexus_platform.configuration.codex_settings", lambda: settings)
     monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker")
     requests = []
@@ -2131,7 +2209,7 @@ def test_cli_platform_mcp_roundtrip(database, tmp_path, monkeypatch, protocol):
     endpoint = endpoint_app(lambda: database)
     app = Starlette(routes=[Mount("/mcp", endpoint)], lifespan=endpoint.router.lifespan_context)
     with _serve(app) as base:
-        settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"], mcp_base_url=base)
+        settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"])
         asyncio.run(asyncio.wait_for(_claim_and_run_async(database, settings), 45))
     with database() as db:
         row = db.get(RunRecord, run.id)
@@ -2149,14 +2227,16 @@ def test_codex_skill_policy_configuration(tmp_path):
     scope = "e3607788-4721-492e-88dd-a491beb63117"
     path.write_text('[codex]\nenabled=true\n')
     assert codex_settings(path).skill_write_tenants == ()
-    for invalid in ('strict_isolation="yes"', 'instruction_mode="custom"',
+    for invalid in ('strict_isolation="yes"',
                     'skill_write_tenants=["bad"]\nstrict_isolation=true', f'skill_write_tenants=["{scope}"]'):
         path.write_text("[codex]\n" + invalid)
         with pytest.raises(DatabaseConfigurationError):
             codex_settings(path)
+    path.write_text('[codex]\nenabled=true\ninstruction_mode="empty"\n')
+    with pytest.raises(DatabaseConfigurationError, match="Delete .*instruction_mode"):
+        codex_settings(path)
     path.write_text(f'''[codex]
 enabled=true
-instruction_mode="empty"
 strict_isolation=true
 skill_write_tenants=["{scope}"]
 default_tools=["load_skill", "load_skill"]
@@ -2164,7 +2244,7 @@ default_skills=["demo-ping"]
 native_default_skills=["weekly-report"]
 ''')
     settings = codex_settings(path)
-    assert settings.skill_write_tenants == (scope,) and settings.instruction_mode == "empty"
+    assert settings.skill_write_tenants == (scope,)
     # 旧部署可以保留这些键，加载时忽略，不向外暴露。
     assert not any(hasattr(settings, key) for key in ("default_tools", "default_skills", "native_default_skills"))
 

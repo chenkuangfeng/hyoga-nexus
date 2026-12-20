@@ -120,6 +120,7 @@ def test_tool_catalog_lists_builtins_with_enablement(api, database):
     listed = api.get(f"/api/v1/tenants/{tid}/agent-tools")
     assert listed.status_code == 200, listed.text
     body = listed.json()
+    assert {"startup_timeout_seconds", "strict_isolation", "network_access"} <= body["codex"].keys()
     assert "runtime_defaults" not in body
     assert body["catalog_version"] == 2
     assert [t["name"] for t in body["public_tools"] if t["tier"] == "base"] == [

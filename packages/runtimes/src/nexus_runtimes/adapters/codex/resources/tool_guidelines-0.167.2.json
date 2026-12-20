@@ -1,0 +1,8 @@
+{
+  "version": "codex-cli 0.167.2",
+  "sections": {
+    "shell": "Shell: run one command in the session workspace and read its exit status, standard output and standard error. Use it to inspect files, run an authorized tool, or verify a result. Quote paths, avoid interactive commands, and do not claim output you did not observe.",
+    "apply_patch": "apply_patch: create, update or delete files in the session workspace by sending the complete change set in one call. Read the current content first and keep each patch limited to the task.",
+    "update_plan": "update_plan: keep a short ordered plan while a multi-step task is in progress. Update it when a step completes or the next action changes; omit it for simple requests."
+  }
+}

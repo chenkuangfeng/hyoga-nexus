@@ -996,6 +996,7 @@ class DurableRuntimeStore:
                     raise RuntimeFault("skill_unavailable")
                 extra["_files"] = package
             return {**extra, "name": name, "version": str(version.id), "source": "private" if private else "bound",
+                    "execution": version.execution,
                     "instructions": body, "executable": False, "reason": "isolated_mount_unavailable"}
 
     async def load_skill(self, name: str) -> str:

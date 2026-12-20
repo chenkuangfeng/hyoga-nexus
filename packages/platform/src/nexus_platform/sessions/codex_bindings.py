@@ -1,7 +1,9 @@
-"""Session-to-Codex thread mapping (``runtime_session_bindings``) and isolated ``CODEX_HOME`` management."""
+"""Session-to-Codex thread mapping (``runtime_session_bindings``) and user-level ``CODEX_HOME`` management."""
 from __future__ import annotations
 
+import re
 import shutil
+from contextlib import suppress
 from pathlib import Path
 from uuid import UUID
 
@@ -14,65 +16,97 @@ from nexus_platform.persistence.models import RuntimeSessionBindingRecord, Sessi
 CODEX_RUNTIME_TYPE = "codex"
 CODEX_BINDING_SCOPE = "app_server"
 CODEX_HOMES_DIRNAME = ".codex_homes"
+_LEGACY_DIR = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
-def session_codex_home(workspace_root: Path, tenant_id: UUID, session_id: UUID) -> Path:
-    """Return the controlled per-session ``CODEX_HOME`` directory outside the writable workspace tree.
+def user_codex_home(workspace_root: Path, tenant_id: UUID, principal_id: UUID) -> Path:
+    """Return the user-level ``CODEX_HOME`` shared by that user's Codex sessions.
 
-    Placed under ``<workspace_root>/.codex_homes/<tenant_id>/<session_id>`` rather than inside the
-    session's ``cwd`` so workspace writes cannot overwrite
-    ``config.toml``, authentication state or raw thread rollout files.
+    Placed under ``<workspace_root>/.codex_homes/<tenant>/users/<principal>`` rather than inside the
+    session workspace, so workspace writes cannot overwrite ``config.toml``, authentication state or
+    thread rollouts. The CLI sees ``user/`` as ``HOME``; thread storage stays common to the user.
     """
     root = Path(workspace_root).resolve()
-    target = root / CODEX_HOMES_DIRNAME / str(tenant_id) / str(session_id)
+    target = root / CODEX_HOMES_DIRNAME / str(tenant_id) / "users" / str(principal_id)
     if target.resolve() != target:
         raise ValueError("Resolved CODEX_HOME escapes workspace root")
     return target
 
 
-def remove_session_codex_home(workspace_root: Path, tenant_id: UUID, session_id: UUID) -> None:
-    """Delete a session's isolated ``CODEX_HOME`` if it exists."""
-    target = session_codex_home(workspace_root, tenant_id, session_id)
+def remove_user_codex_home(workspace_root: Path, tenant_id: UUID, principal_id: UUID) -> None:
+    """Delete one user's ``CODEX_HOME`` after the member leaves the space."""
+    target = user_codex_home(workspace_root, tenant_id, principal_id)
     if target.is_symlink():
         target.unlink()
     elif target.exists():
         shutil.rmtree(target)
-    tenant_dir = target.parent
-    try:
-        if tenant_dir.is_dir() and not tenant_dir.is_symlink():
-            tenant_dir.rmdir()
-    except OSError:
-        pass
+    with suppress(OSError):
+        target.parent.rmdir()
 
 
-def copy_session_codex_home(
-    workspace_root: Path,
-    *,
-    tenant_id: UUID,
-    source_session_id: UUID,
-    target_session_id: UUID,
-    thread_id: str,
+def remove_session_codex_rollouts(
+    workspace_root: Path, tenant_id: UUID, principal_id: UUID, thread_ids: tuple[str, ...]
 ) -> None:
-    """Copy ``sessions/`` rollout files from ``source_session_id`` so ``thread/fork`` can locate the parent thread."""
-    source_home = session_codex_home(workspace_root, tenant_id, source_session_id)
-    if not source_home.is_dir() or source_home.is_symlink():
+    """Delete only the rollout files bound to one deleted session.
+
+    Other sessions of the same user keep their threads; a missing file is not an error.
+    """
+    if not thread_ids:
         return
-    target_home = session_codex_home(workspace_root, tenant_id, target_session_id)
-    target_home.mkdir(parents=True, exist_ok=True)
+    home = user_codex_home(workspace_root, tenant_id, principal_id)
+    if not home.is_dir() or home.is_symlink():
+        return
+    wanted = set(thread_ids)
     for subdir_name in ("sessions", "archived_sessions"):
-        src_sub = source_home / subdir_name
-        if not src_sub.is_dir() or src_sub.is_symlink():
+        folder = home / subdir_name
+        if not folder.is_dir() or folder.is_symlink():
             continue
-        # 只复制本次分支绑定的 rollout。禁止跟随源、目标目录中的链接。
-        for path in src_sub.rglob("*"):
-            if not (path.name == f"{thread_id}.json" or
-                    (path.name.startswith("rollout-") and path.name.endswith(f"-{thread_id}.jsonl"))):
+        for path in folder.rglob("*"):
+            if path.is_symlink() or not path.is_file():
                 continue
-            dest = target_home / path.relative_to(source_home)
-            if path.resolve() != path or not path.is_file() or dest.resolve() != dest:
-                raise ValueError("Invalid Codex rollout path")
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, dest)
+            if path.name in {f"{thread}.json" for thread in wanted} or (
+                path.name.startswith("rollout-") and any(
+                    path.name.endswith(f"-{thread}.jsonl") for thread in wanted)
+            ):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+
+
+def remove_legacy_session_codex_home(workspace_root: Path, tenant_id: UUID, session_id: UUID) -> None:
+    """Delete the pre-user-level per-session ``CODEX_HOME`` if it still exists."""
+    legacy = Path(workspace_root).resolve() / CODEX_HOMES_DIRNAME / str(tenant_id) / str(session_id)
+    if legacy.is_symlink():
+        legacy.unlink()
+    elif legacy.is_dir():
+        shutil.rmtree(legacy)
+
+
+def cleanup_legacy_session_codex_homes(workspace_root: Path) -> int:
+    """Remove pre-upgrade ``.codex_homes/<tenant>/<session>`` directories.
+
+    The user-level layout stores ``users/`` directly under the tenant. Only UUID-named sibling
+    directories are legacy session homes, so a user home or an unrelated file is never removed.
+    """
+    root = Path(workspace_root).resolve() / CODEX_HOMES_DIRNAME
+    if not root.is_dir() or root.is_symlink():
+        return 0
+    removed = 0
+    for tenant_dir in root.iterdir():
+        if not tenant_dir.is_dir() or tenant_dir.is_symlink():
+            continue
+        for child in list(tenant_dir.iterdir()):
+            if child.name == "users" or not _LEGACY_DIR.fullmatch(child.name):
+                continue
+            if child.is_symlink():
+                child.unlink()
+            elif child.is_dir():
+                shutil.rmtree(child)
+            removed += 1
+        with suppress(OSError):
+            tenant_dir.rmdir()
+    return removed
 
 
 def get_codex_binding(db: Session, session_id: UUID, *, lock: bool = False) -> RuntimeSessionBindingRecord | None:

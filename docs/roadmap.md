@@ -46,7 +46,7 @@
 
 ### 4. Codex 适配器
 
-4.1–4.6 覆盖 CLI 探测、会话映射、事件与轨迹、审批、取消和 Run 级 MCP 令牌。4.11–4.12 覆盖事件背压、统一上下文、跨 Runtime 续接和同步状态。本地协议与共享契约使用夹具，真实环境见 7.2。
+4.1–4.6 覆盖 CLI 探测、会话映射、事件与轨迹、审批、取消和 Run 级 MCP 令牌。4.11–4.12 覆盖事件背压、统一上下文、跨 Runtime 续接和同步状态。Codex 智能体支持 `original`（原生提示词与工作区 `AGENTS.md`）和 `custom`（平台组装提示词、`toolbox` 与受控 `run_skill`）两种模式；会话状态按用户共享，迁移会终止旧协议在途 Run。本地协议与共享契约使用夹具，真实环境见 7.2。
 
 后续开发与发布门禁见[第 7.2 节](#72-外部-runtime-适配器)，能力边界见[Codex 规格](../openspec/specs/codex-runtime-adapter/spec.md)和[统一上下文](../openspec/specs/unified-runtime-context/spec.md)。
 
@@ -173,6 +173,7 @@ E0–E2 覆盖归属、企业租户、策略、角色及双应用。E3–E7 覆�
 ### 7.2 外部 Runtime 适配器
 
 - **Codex**：协议夹具与 Linux 真实 CLI 环回模型覆盖部分路径。在线验收需要账号和可用模型。下列未勾选项包含待开发能力与待验证场景。
+- [ ] 用受支持 CLI 与真实账号验证 `original`/`custom` 两种模式、AGENTS.md 屏蔽、`toolbox` 参数直调与独立 `run_skill`。
 - **Claude Code**：核对官方文档中 `can_use_tool`、hooks、`resume`、`fork_session` 的实际行为并锁定 SDK 版本，同步 Claude Code 设计；复用运行时契约测试集；原生工具禁用测试（需账号与本机 CLI）。
 
 #### Codex 技能执行与隔离
