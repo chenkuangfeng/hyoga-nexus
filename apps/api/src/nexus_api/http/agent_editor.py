@@ -27,7 +27,7 @@ from nexus_platform.tenants.service import ADMIN_ROLES
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["Agent editor"])
 
-#: Codex 0.178 默认提供给模型的工具，仅供编辑器只读展示，不能绑定为平台工具。
+#: Codex CLI 默认提供给模型的工具，仅供编辑器只读展示，不能绑定为平台工具。
 #: 命令与终端会话由统一执行器提供，文件修改也经 ``exec_command`` 运行 ``apply_patch``；
 #: 访问级别只收紧命令限制与审批，不改变这份默认清单。
 CODEX_NATIVE_TOOLS: tuple[dict[str, str], ...] = (
