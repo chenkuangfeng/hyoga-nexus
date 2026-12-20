@@ -33,7 +33,8 @@ def test_a_skill_is_written_once_under_a_content_addressed_name(tmp_path):
     assert target.name == 'report-writer@' + 'a' * 12
     assert (target / 'scripts' / 'run.py').read_text() == 'print(1)' and (target / 'refs' / 'a' / 'b.md').read_text() == 'y'
     assert not os.access(target / 'SKILL.md', os.W_OK) or os.geteuid() == 0  # files are read-only
-    assert projection.project(tmp_path, 'report-writer', HASH, {'SKILL.md': 'other'}) == target
+    with pytest.raises(SandboxError):
+        projection.project(tmp_path, 'report-writer', HASH, {'SKILL.md': 'other'})
     assert (target / 'SKILL.md').read_text() == 'x'  # the same content hash is never overwritten
     assert not [p for p in tmp_path.iterdir() if p.name.startswith('.tmp-')]  # no staging directory is left behind
 
@@ -188,20 +189,20 @@ def test_drafts_root_is_writable_isolated_and_mounted_across_backends(tmp_path):
     run(session.write_file('/drafts/demo/SKILL.md', body, append=False))
     run(session.write_file('/drafts/demo/scripts/hi.py', 'print("hi")\n', append=False))
     res = run(session.exec('printf "%s" "$NEXUS_SKILL_DRAFTS_DIR"', cwd='/drafts/demo', timeout_seconds=5))
-    assert res.exit_code == 0 and res.stdout == str((session.skills_dir / 'drafts').resolve())
+    assert res.exit_code == 0 and res.stdout == str((session.files.roots['/drafts']).resolve())
 
     # Empty session cleanup removes session dirs but never deletes persistent skill drafts.
     session.cleanup_empty()
-    assert (session.skills_dir / 'drafts' / 'demo' / 'SKILL.md').is_file()
+    assert (session.files.roots['/drafts'] / 'demo' / 'SKILL.md').is_file()
 
     # read_draft ignores __pycache__ / dotfiles and rejects disallowed top-level files.
-    cache_dir = session.skills_dir / 'drafts' / 'demo' / 'scripts' / '__pycache__'
+    cache_dir = session.files.roots['/drafts'] / 'demo' / 'scripts' / '__pycache__'
     cache_dir.mkdir(parents=True, exist_ok=True)
     (cache_dir / 'hi.cpython-311.pyc').write_bytes(b'\x00')
-    (session.skills_dir / 'drafts' / 'demo' / '.DS_Store').write_text('x', encoding='utf-8')
+    (session.files.roots['/drafts'] / 'demo' / '.DS_Store').write_text('x', encoding='utf-8')
     assert session.read_skill_draft('demo') == {'SKILL.md': body, 'scripts/hi.py': 'print("hi")\n'}
 
-    (session.skills_dir / 'drafts' / 'demo' / 'stray.txt').write_text('bad', encoding='utf-8')
+    (session.files.roots['/drafts'] / 'demo' / 'stray.txt').write_text('bad', encoding='utf-8')
     with pytest.raises(SandboxError, match='skill_draft_path_not_allowed'):
         session.read_skill_draft('demo')
 
@@ -228,10 +229,10 @@ def test_skill_workspace_works_independently_of_execution_environment(tmp_path):
     from nexus_tools.builtins.registration import builtins
     from nexus_tools.builtins.services import RunServices
 
-    ws = projection.skill_workspace_for(tmp_path / 'ws', tenant_dir='研发空间', agent_dir='助手', user_dir='张三')
+    ws = projection.skill_workspace_for(tmp_path / 'ws', tenant_dir='研发空间', session_dir='会话', user_dir='张三')
     assert not ws.skills_dir.exists()  # lazy: never creates dirs on construction
     with pytest.raises(SandboxError, match='sandbox_session_invalid'):
-        projection.skill_workspace_for(tmp_path / 'ws', tenant_dir='../escape', agent_dir='a', user_dir='u')
+        projection.skill_workspace_for(tmp_path / 'ws', tenant_dir='../escape', session_dir='session', user_dir='u')
 
     body = '---\nname: doc-skill\ndescription: Docs only\n---\n# Steps\nFollow refs/guide.md.\n'
     captured = {}
@@ -257,7 +258,7 @@ def test_skill_workspace_works_independently_of_execution_environment(tmp_path):
     assert call('manage_skill', action='create', skill_md=body).error_code is None
     assert (ws.drafts_dir / 'doc-skill' / 'refs' / 'guide.md').read_text(encoding='utf-8') == 'v1'
 
-    # Direct edit in skills/drafts/ is picked up on save_skill, draft is cleaned, and ready version is projected.
+    # Direct edit in session drafts/ is picked up on save_skill, draft is cleaned, and ready version is projected.
     (ws.drafts_dir / 'doc-skill' / 'refs' / 'guide.md').write_text('v2', encoding='utf-8')
     saved = call('save_skill', name='doc-skill')
     assert saved.error_code is None and 'live now' in saved.data
@@ -291,3 +292,15 @@ def test_skill_workspace_works_independently_of_execution_environment(tmp_path):
     refused = run(reg.get('save_skill', 'v1').handler({'name': 'x'}, SimpleNamespace(services=failing)))
     assert refused.error_code == 'skill_sandbox_required'
     assert 'execution environment profile' in refused.data and 'local' in refused.data
+
+
+def test_session_draft_mirror_refuses_redirected_subdirectories(tmp_path):
+    root = tmp_path / 'session'
+    outside = tmp_path / 'other'
+    outside.mkdir()
+    (root / 'drafts/demo').mkdir(parents=True)
+    (root / 'drafts/demo/refs').symlink_to(outside, target_is_directory=True)
+    body = '---\nname: demo\ndescription: Example\n---\n# Steps\nRead refs/example.md.\n'
+    with pytest.raises(SandboxError, match='sandbox_skill_invalid'):
+        projection.sync_draft(root, 'demo', {'SKILL.md': body, 'refs/example.md': 'text'})
+    assert not list(outside.iterdir())

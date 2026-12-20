@@ -35,8 +35,10 @@ class SandboxSession:
 
     def __init__(self, files: FileStorePort, executor: CommandExecutorPort, *, default_timeout: float,
                  max_timeout: float, output_limit: int, skills_dir: Path | None = None, envs_dir: Path | None = None,
-                 data_dir: Path | None = None, home_dir: Path | None = None):
+                 data_dir: Path | None = None, home_dir: Path | None = None, draft_base: Path | None = None, layout=None, execution_id=None, link_view=False):
+        self.layout, self.execution_id, self.link_view = layout, execution_id, link_view
         self.files, self.executor, self.skills_dir = files, executor, skills_dir
+        self.draft_base = draft_base or skills_dir
         self.envs_dir, self.data_dir, self.home_dir = envs_dir, data_dir, home_dir
         self.default_timeout, self.max_timeout, self.output_limit = default_timeout, max_timeout, output_limit
 
@@ -92,25 +94,31 @@ class SandboxSession:
 
     # ------------------------------------------------------------------ skills
 
-    def project_skill(self, name: str, content_hash: str, files: dict[str, str | bytes]) -> str:
+    def project_skill(self, name: str, content_hash: str, files: dict[str, str | bytes], *, scope: str = "private") -> str:
         """Make a skill's files readable (never writable) inside the sandbox; returns its directory as a command sees it."""
         mount = getattr(self.executor, 'skills_mount', None)
         if self.skills_dir is None or mount is None:
             raise SandboxError('sandbox_skills_unavailable')
-        projection.project(self.skills_dir, name, content_hash, files)
+        if self.layout and self.execution_id:
+            projection.publish_view(self.layout, self.skills_dir, scope, name, content_hash, files,
+                                    link=self.link_view)
+        elif scope == "private":
+            projection.project(self.skills_dir, name, content_hash, files)
+        else:
+            raise SandboxError("sandbox_skills_unavailable")
         return f"{mount.rstrip('/')}/{projection.directory_name(name, content_hash)}"
 
     def sync_skill_draft(self, name: str, files: dict[str, str] | None) -> None:
         """Refresh the rebuildable mirror of a database-owned draft in the user's persistent skills workspace."""
         if self.skills_dir is None:
             raise SandboxError('sandbox_skills_unavailable')
-        projection.sync_draft(self.skills_dir, name, files)
+        projection.sync_draft(self.draft_base, name, files)
 
     def read_skill_draft(self, name: str) -> dict[str, str] | None:
         """Read a draft authored or edited directly under ``/drafts/<name>``, or ``None`` when absent."""
         if self.skills_dir is None:
             return None
-        return projection.read_draft(self.skills_dir, name)
+        return projection.read_draft(self.draft_base, name)
 
     def skill_environment(self, skill_dir: str, env_name: str | None = None) -> dict[str, str]:
         """Variables a skill script finds: its own directory and the directory for deliverables, and, when it has a
@@ -143,6 +151,18 @@ class SandboxSession:
         collect = getattr(self.files, 'output_files', None)
         return collect() if collect else []
 
+    def cleanup_view(self) -> None:
+        """仅清理当前执行的临时目录，永远不递归删除技能持久缓存。"""
+        if self.layout and self.execution_id:
+            import shutil
+            view = self.layout.root / 'runtime' / 'skill_views' / self.execution_id
+            if view == self.skills_dir and view.resolve() == view and view.is_dir():
+                shutil.rmtree(view)
+            if self.data_dir:
+                temporary = self.data_dir / "tmp" / self.execution_id
+                if temporary.resolve() == temporary and temporary.is_dir():
+                    shutil.rmtree(temporary)
+
     def cleanup_empty(self) -> None:
         """Remove empty per-session directories (`outputs/`, `workspace/`, `<session>/`, and empty `sessions/`)."""
         roots = getattr(self.files, 'roots', None)
@@ -156,7 +176,7 @@ class SandboxSession:
         if isinstance(workspace, Path):
             candidates.append(workspace)
             session_dir = workspace.parent
-            candidates.append(session_dir)
+            candidates.extend([session_dir / 'drafts', session_dir])
             if session_dir.parent.name == 'sessions':
                 candidates.append(session_dir.parent)
         for directory in candidates:

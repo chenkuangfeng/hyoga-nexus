@@ -288,37 +288,25 @@ fetch_max_bytes = 2000000
 fetch_max_chars = 20000
 
 [codex]
-# Codex 模式属于智能体配置（original / custom），部署只管理进程、隔离与网络策略。
-# 严格模式在启动线程前复查技能目录，未知 CLI 能力拒绝启动。
-strict_isolation = false
-# 仅填写授权租户 UUID。需要严格模式、已验证的 CLI 及单独的智能体工具绑定。
-skill_write_tenants = []
-# Linux 完整终端试点。仅填写已通过隔离验收的 skill_write_tenants 子集，必须关闭 network_access。
-native_shell_tenants = []
-# 外部 Codex app-server 运行时适配器（路线图第 4 步）。默认关闭；启用前确认 Worker 所在主机已安装 codex CLI（>= 0.125.0）。
+# 启用后默认通过平台模型认证。bin 缺省在 PATH 查找，login_source 仅供文件登录。
 enabled = false
-codex_bin = "codex"
-# 认证来源："model_profile"（默认，按 Run 动态注入智能体绑定的平台模型凭据）、"codex_home"（使用指定目录的 codex login 凭据）或 "auto"。
-# 平台模型支持 OpenAI Responses 直连、Chat Completions 和 Anthropic Messages 自动转换。
-auth_mode = "model_profile"
-# 仅作 auth.json 来源，使用文件登录时填写。用户级会话状态始终位于工作区外，平台模型模式无需填写。
-# codex_home = ""
-# workspace-write 沙箱内是否放行原生命令网络访问（多租户默认关闭；网络控制能力未验证前保持 unverified）。
-network_access = false
-startup_timeout_seconds = 15
-# 以下能力由运维按所装 CLI 实测后手工声明，缺省关闭；未声明的能力会在运行时拒绝。
-# 自定义提示词模式（提示词抑制与 AGENTS.md 屏蔽已验证）；开启时 prompt_profile 必填。
-custom_mode = false
-# 严格技能隔离与动态工具回环已验证；strict_isolation = true 时必须开启。
-isolated_skills = false
-# 运行中追加指令 turn/steer 已验证。
-steer = false
-# 自定义模式使用的工具说明档案，对应适配器 resources/tool_guidelines-<profile>.json。
-prompt_profile = ""
+# bin = "codex"
+# login_source = "/secure/codex-login"
 
-# 传给 codex app-server 的加固开关，按所装 CLI 版本维护。整段替换平台默认值；
-# 0.178.0 起不认识的键会拒绝启动，升级 CLI 后先用 `uv run python -m nexus_worker.codex_check` 验证。
-[codex.features]
-skip_host_skill_discovery = true
-skill_mcp_dependency_install = false
-memories = false
+[codex.capabilities]
+# 按实际 CLI 验证后填写，声明档案即开启平台集成模式。
+# prompt_profile = "0.178.0"
+# isolated_skills = true
+# steer = true
+
+[codex.isolation]
+# enforce 要求 isolated_skills，写入和执行名单要求 enforce。
+# enforce = true
+# write_tenants = []
+# allow_command_network = false
+
+[codex.feature_keys]
+# 仅在 CLI 功能键改名时覆盖对应名称，加固值由平台固定。
+# memory = "memories"
+# skip_host_skills = "skip_host_skill_discovery"
+# skill_mcp_install = "skill_mcp_dependency_install"

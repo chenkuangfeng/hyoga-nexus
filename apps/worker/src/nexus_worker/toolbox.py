@@ -166,6 +166,7 @@ def toolbox_definition(offered: dict[str, ToolDefinition], *, skills: bool, call
         "name": {"type": "string", "maxLength": 128,
                  "description": "Skill name for load, or authorized tool name for call."},
         "version": {"type": "string", "maxLength": 64, "description": "Optional skill version for load."},
+        "path": {"type": "string", "maxLength": 200, "description": "Read a listed text resource with load."},
         "source": {"type": "string", "enum": ["private", "bound"], "description": "Optional skill source for load."},
         "request_id": {"type": "string", "minLength": 1, "maxLength": 100,
                        "description": "Stable idempotency key; send it for write operations."},
@@ -181,9 +182,8 @@ def toolbox_definition(offered: dict[str, ToolDefinition], *, skills: bool, call
 class Toolbox:
     """在 Worker 生命周期内复用平台授权、调用审计和个人草稿审批。"""
 
-    def __init__(self, store, token, approval, workspace, allowed, mount=None, *, authoring=None,
+    def __init__(self, store, token, approval, workspace, allowed, *, authoring=None,
                  run_skill_enabled=False):
-        self.mount = mount
         from .native import ToolAccess
         context = store.context
         self.store, self.token, self.approval = store, token, approval
@@ -299,21 +299,22 @@ class Toolbox:
             return {"items": items[start:end], "cursor": end if end < len(items) else None}
         name = args.get("name")
         if action == "load":
-            if not isinstance(name, str) or not name or set(args) - {"action", "name", "version", "source"}:
-                raise ToolboxArgumentError("load requires name and accepts optional version and source")
+            if not isinstance(name, str) or not name or set(args) - {"action", "name", "version", "source", "path"}:
+                raise ToolboxArgumentError("load requires name and accepts optional version, source and path")
             if "load_skill" not in offered:
                 raise ToolboxCallError("tool_not_allowed", "tool_not_allowed")
             await self.store.authorize("load_skill", "v1")
-            if self.mount:
+            can_read_files = "read_skill_file" in self.allowed
+            if "path" in args:
+                if not can_read_files:
+                    raise ToolboxCallError("tool_not_allowed", "tool_not_allowed")
+                if not isinstance(args["path"], str) or not args["path"] or len(args["path"]) > 200:
+                    raise ToolboxArgumentError("load requires a listed resource path")
+            if can_read_files:
                 await self.store.authorize("read_skill_file", "v1")
-            value = await self.store.codex_skill_snapshot(name, files=self.mount is not None,
-                                                          expected=args.get("version"), source=args.get("source"))
-            if self.mount:
-                digest, files = value.pop("_files")
-                executable = value.get("execution") != "sandbox"
-                value.update(await asyncio.to_thread(self.mount.publish, value["version"], digest, files,
-                                                     executable=executable))
-            return value
+            return await self.store.codex_skill_snapshot(
+                name, path=args.get("path"), expected=args.get("version"), source=args.get("source"),
+                list_files=can_read_files)
         if action != "call":
             raise ToolboxCallError("tool_not_allowed", "tool_not_allowed")
         if set(args) - {"action", "name", "arguments", "request_id"}:

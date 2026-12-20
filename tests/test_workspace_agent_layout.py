@@ -1,4 +1,4 @@
-"""Name-based Space->Agent->User->Session workspace layout, lazy session dirs, and migration."""
+"""Name-based Space->User->Session workspace layout, lazy session dirs, and migration."""
 from __future__ import annotations
 
 import asyncio
@@ -10,12 +10,12 @@ from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
 
 from nexus_core.platform import Principal, new_id, utc_now
-from nexus_platform.persistence.models import AgentRecord, SessionRecord, TenantRecord, UserRecord
+from nexus_platform.persistence.models import SessionRecord, TenantRecord, UserRecord
 from nexus_platform.runs.preparation import prepare_execution
 from nexus_platform.runs.service import claim_next, create_run
 from nexus_platform.sessions.service import create_session
 from nexus_platform.workspace_names import (
-    ensure_agent_dir, ensure_session_dir, ensure_tenant_dir, ensure_user_dir,
+    ensure_session_dir, ensure_tenant_dir, ensure_user_dir,
     resolve_workspace_dirs, sanitize_dir_name,
 )
 from nexus_sandbox.manager import SandboxManager
@@ -58,15 +58,6 @@ def test_workspace_dir_names_deduplicate_and_stay_stable_after_rename(database):
         db.flush()
         assert ensure_tenant_dir(db, t1) == '研发空间'
 
-        a1 = AgentRecord(id=new_id(), tenant_id=t1.id, name='股票助手', status='active',
-                         created_by=u1.id, created_at=now, updated_at=now)
-        a2 = AgentRecord(id=new_id(), tenant_id=t1.id, name='股票助手/', status='active',
-                         created_by=u1.id, created_at=now, updated_at=now)
-        db.add_all([a1, a2])
-        db.flush()
-        assert ensure_agent_dir(db, a1) == '股票助手'
-        assert ensure_agent_dir(db, a2) == '股票助手-2'
-
 
 def test_session_dir_uses_title_plus_id_and_stays_stable_after_rename(database):
     tenant, model_profile = _tenant(database)
@@ -95,11 +86,25 @@ def test_session_dir_uses_title_plus_id_and_stays_stable_after_rename(database):
         db.flush()
         assert ensure_session_dir(db, r1) == f'周报整理-{s1.id}'
         missing_session_id = new_id()
-        dirs = resolve_workspace_dirs(
-            db, tenant_id=tenant.id, agent_id=agent_id,
-            user_id=r1.owner_user_id, session_id=missing_session_id,
-        )
-        assert dirs.session == f'session-{missing_session_id}'
+        with pytest.raises(ValueError, match="workspace owner"):
+            resolve_workspace_dirs(db, tenant_id=tenant.id, agent_id=agent_id,
+                                   user_id=r1.owner_user_id, session_id=missing_session_id)
+
+
+def test_agents_share_user_resources_but_keep_session_drafts_separate(tmp_path):
+    manager = SandboxManager(SandboxSettings(enabled=True, backend="local", workspace_root=str(tmp_path), allow_local=True))
+    first, second = [manager.session("space", f"s{i}", user_id="user", agent_id=f"a{i}", execution_id=f"run{i}")
+                     for i in (1, 2)]
+    owner = tmp_path / "tenants/space/users/user"
+    assert first.home_dir == second.home_dir == owner / "home"
+    assert first.data_dir == second.data_dir == owner / "data"
+    assert first.layout.skills("private") == second.layout.skills("private") == owner / "skills"
+    assert first.skills_dir != second.skills_dir
+    assert first.files.roots["/drafts"] == owner / "sessions/s1/drafts"
+    assert second.files.roots["/drafts"] == owner / "sessions/s2/drafts"
+    _run(first.write_file("/drafts/demo/test.txt", "private", append=False))
+    assert _run(second.list_files("/drafts", limit=10)) == []
+    assert not (owner / "agents").exists()
 
 
 def test_lazy_session_dirs_isolated_home_and_empty_cleanup(tmp_path):
@@ -109,9 +114,9 @@ def test_lazy_session_dirs_isolated_home_and_empty_cleanup(tmp_path):
 
     s_empty = manager.session(
         't1', 's1', user_id='u1', agent_id='a1',
-        tenant_dir='研发空间', agent_dir='股票助手', user_dir='张三', session_dir='纯文本对话',
+        tenant_dir='研发空间', user_dir='张三', session_dir='纯文本对话',
     )
-    user_root = root / 'tenants' / '研发空间' / 'agents' / '股票助手' / 'users' / '张三'
+    user_root = root / 'tenants' / '研发空间' / 'users' / '张三'
     sessions_root = user_root / 'sessions'
 
     # Instantiating or listing a session never creates any directories on disk.
@@ -132,7 +137,7 @@ def test_lazy_session_dirs_isolated_home_and_empty_cleanup(tmp_path):
     # Writing a file materializes only the needed session directory and survives cleanup_empty().
     s_file = manager.session(
         't1', 's2', user_id='u1', agent_id='a1',
-        tenant_dir='研发空间', agent_dir='股票助手', user_dir='张三', session_dir='有文件的对话',
+        tenant_dir='研发空间', user_dir='张三', session_dir='有文件的对话',
     )
     _run(s_file.write_file('/workspace/note.txt', 'hello', append=False))
     s_file.cleanup_empty()
@@ -152,7 +157,7 @@ def test_prepare_execution_resolves_agent_id_and_named_workspace_dirs(database):
     assert context is not None
     assert context.agent_id == agent_id
     assert context.workspace_dirs is not None
-    tenant_dir, agent_dir, user_dir, session_dir = context.workspace_dirs
+    tenant_dir, user_dir, session_dir = context.workspace_dirs
     expected_session_dir = f'周报整理-{session.id}'
     assert session_dir == expected_session_dir
     assert all(part and '/' not in part for part in context.workspace_dirs)
@@ -200,7 +205,8 @@ def test_alembic_workspace_agent_layout_upgrade_and_downgrade(tmp_path):
     # library skill survives, and new columns exist.
     command.upgrade(cfg, '9a3b5c7d9e1f')
     inspector = inspect(engine)
-    for table in ('tenants', 'agents', 'users', 'sessions'):
+    assert 'workspace_dir_name' not in {col['name'] for col in inspector.get_columns('agents')}
+    for table in ('tenants', 'users', 'sessions'):
         assert 'workspace_dir_name' in {col['name'] for col in inspector.get_columns(table)}
     assert 'agent_id' in {col['name'] for col in inspector.get_columns('skills')}
     assert 'agent_id' in {col['name'] for col in inspector.get_columns('skill_drafts')}
@@ -218,7 +224,8 @@ def test_alembic_workspace_agent_layout_upgrade_and_downgrade(tmp_path):
     # Forward upgrade all the way to head keeps workspace layout columns intact.
     command.upgrade(cfg, 'head')
     inspector = inspect(engine)
-    for table in ('tenants', 'agents', 'users', 'sessions'):
+    assert 'workspace_dir_name' not in {col['name'] for col in inspector.get_columns('agents')}
+    for table in ('tenants', 'users', 'sessions'):
         assert 'workspace_dir_name' in {col['name'] for col in inspector.get_columns(table)}
     assert 'agent_id' in {col['name'] for col in inspector.get_columns('skills')}
     assert 'agent_id' in {col['name'] for col in inspector.get_columns('skill_drafts')}

@@ -254,10 +254,9 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             skill_workspace = skill_workspace_for(
                 str(context.tenant_id),
                 user_id=str(context.principal_id),
-                agent_id=str(context.agent_id) if context.agent_id is not None else None,
                 tenant_dir=dirs[0] if dirs else None,
-                agent_dir=dirs[1] if dirs else None,
-                user_dir=dirs[2] if dirs else None,
+                user_dir=dirs[1] if dirs else None,
+                session_dir=dirs[2] if dirs else str(context.session_id),
             )
             sandbox = None if not needs_sandbox else session_for(
                 str(context.tenant_id), str(context.session_id), default_timeout=policy.sandbox_exec_timeout_seconds,
@@ -265,9 +264,8 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
                 user_id=str(context.principal_id),
                 agent_id=str(context.agent_id) if context.agent_id is not None else None,
                 tenant_dir=dirs[0] if dirs else None,
-                agent_dir=dirs[1] if dirs else None,
-                user_dir=dirs[2] if dirs else None,
-                session_dir=dirs[3] if dirs else None)
+                user_dir=dirs[1] if dirs else None,
+                session_dir=dirs[2] if dirs else None, execution_id=str(context.run_id))
             services = RunServices(store, context.progress.state, sandbox, skill_workspace=skill_workspace)
             tool_access = ToolAccess(store)
             # 旧智能体仍可能保存工作笔记绑定，不再向执行网关提供该操作。
@@ -376,6 +374,8 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             # Background commands belong to the Run that started them (openspec 2026-11-07-tool-expansion 4.7).
             with suppress(Exception):
                 await sandbox.close_jobs()
+            with suppress(Exception):
+                await asyncio.to_thread(sandbox.cleanup_view)
             # Files under /outputs become downloadable artifacts, also when the Run failed or was cancelled.
             await run_db(register_outputs, factory, context, sandbox)
             # Prune empty per-session folders so sessions without files never leave empty directories behind.

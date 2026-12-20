@@ -16,6 +16,7 @@ from nexus_sandbox.settings import SandboxSettings, load_config, save_profile_po
 
 def _body(**changes):
     return {
+        'workspace_dirs': ['space', 'user', 'session'], 'execution_id': 'run',
         'id': 'a' * 32, 'profile': 'sandbox-node', 'tenant_id': 'tenant', 'session_id': 'session',
         'command': 'printf ok', 'cwd': '/workspace', 'timeout_seconds': 10, 'output_limit': 100,
         'env': None, 'stdin': None, 'network': 'none',
@@ -40,6 +41,8 @@ def test_ssh_uses_pinned_host_and_fixed_runner():
 def test_remote_rejects_invalid_scope_and_resource_mismatch(tmp_path):
     with pytest.raises(SandboxError, match='sandbox_remote_request_invalid'):
         parse_execution(json.dumps(_body(session_id='../outside')).encode())
+    with pytest.raises(SandboxError):
+        parse_execution(json.dumps(_body(workspace_dirs=['space', '..', 'session'])).encode())
     request = parse_execution(json.dumps(_body(limits={'cpus': 2, 'memory_mb': 512, 'pids': 128})).encode())
     with pytest.raises(SandboxError, match='sandbox_remote_policy_mismatch'):
         asyncio.run(execute(request, _settings(tmp_path), backend='docker'))
@@ -140,7 +143,7 @@ type = "bwrap"
         capture_output=True, timeout=30, check=True,
     )
     assert decode_result(result.stdout, 100).stdout == 'ok'
-    path = tmp_path / 'shared' / 'tenant' / 'session' / 'outputs' / 'result.txt'
+    path = tmp_path / 'shared' / 'tenants/space/users/user/sessions/session/outputs' / 'result.txt'
     assert path.read_text() == 'ok'
 
 
@@ -199,4 +202,4 @@ def test_e2b_provider_transfers_only_session_and_destroys_instance(tmp_path, mon
     result = asyncio.run(providers.execute_provider(request, settings, config))
     assert result.stdout == 'ok' and killed == [True]
     assert any(path.endswith('input.tar') for path in writes)
-    assert (tmp_path / 'tenant' / 'session' / 'outputs' / 'result.txt').read_text() == 'artifact'
+    assert (tmp_path / 'tenants/space/users/user/sessions/session/outputs' / 'result.txt').read_text() == 'artifact'

@@ -965,8 +965,8 @@ class DurableRuntimeStore:
             return result
 
     @offloaded
-    def codex_skill_snapshot(self, name: str, *, files: bool = False, expected=None, source=None) -> dict:
-        """在同一事务锁定技能来源。未验收只读挂载时仅交付经过封装的正文。"""
+    def codex_skill_snapshot(self, name: str, *, path: str | None = None, list_files: bool = False, expected=None, source=None) -> dict:
+        """在同一事务复核来源与版本，MCP 只提供技能说明及获准的文本资料。"""
         from nexus_platform.skills import service
         from nexus_core.runtime.context import ContextDependency
         from .context_access import merge_dependencies, sources_allowed
@@ -979,7 +979,26 @@ class DurableRuntimeStore:
             if (not version or (expected is not None and expected != str(version.id))
                     or (source is not None and source != ("private" if private else "bound"))):
                 raise RuntimeFault("skill_unavailable")
-            body = service.read_for_run(db, run.tenant_id, agent, name, user_id=run.principal_id)
+            from nexus_platform.persistence.models import SkillVersionFileRecord
+            from pathlib import PurePosixPath
+
+            # 仅列出参考文本。脚本、隐藏文件和二进制文件均留在平台执行环境。
+            allowed = []
+            if list_files:
+                for file in db.scalars(select(SkillVersionFileRecord).where(
+                        SkillVersionFileRecord.version_id == version.id)):
+                    resource = PurePosixPath(file.path)
+                    if (resource.suffix.lower() in {".md", ".txt", ".csv", ".rst", ".json"}
+                            and resource.parts[0] in {"refs", "references", "assets"}
+                            and resource.as_posix() == file.path and "\\" not in file.path
+                            and not any(part.startswith(".") for part in resource.parts)
+                            and not any(token in file.path.lower() for token in
+                                        ("credentials", "secret", "password", "auth.json", "token.json"))
+                            and len(file.content.encode()) <= 65536):
+                        allowed.append(file.path)
+            if path is not None and path not in allowed:
+                raise RuntimeFault("skill_unavailable")
+            body = service.read_for_run(db, run.tenant_id, agent, name, path, user_id=run.principal_id)
             dep = ContextDependency("skill", str(version.skill_id), str(version.id))
             pinned = {item["resource_id"]: item["version"] for item in
                       (run.context_manifest or {}).get("dependencies", []) if item.get("kind") == "skill"}
@@ -989,15 +1008,9 @@ class DurableRuntimeStore:
             service.record_use(db, version, run.principal_id, loaded=True)
             audit(db, run.tenant_id, run.principal_id, "skill.loaded", "run", str(run.id),
                   {"skill": name, "version": str(version.id)})
-            extra = {}
-            if files:
-                package = service.skill_files(db, run.tenant_id, agent, name, user_id=run.principal_id)
-                if not package or package[0] != version.content_hash or version.build_state not in ("ready", "none"):
-                    raise RuntimeFault("skill_unavailable")
-                extra["_files"] = package
-            return {**extra, "name": name, "version": str(version.id), "source": "private" if private else "bound",
-                    "execution": version.execution,
-                    "instructions": body, "executable": False, "reason": "isolated_mount_unavailable"}
+            return {"name": name, "version": str(version.id), "source": "private" if private else "bound",
+                    "execution": version.execution, "files": sorted(allowed),
+                    **({"path": path, "content": body} if path else {"instructions": body})}
 
     async def load_skill(self, name: str) -> str:
         """Return the body and readable resource paths of a skill this Run's agent version binds.
@@ -1091,8 +1104,19 @@ class DurableRuntimeStore:
                 record_use(db, version, run.principal_id, loaded=False)
                 # Read while the session is open: the later checks run outside the transaction.
                 accepted = deployment_gate_facts(db, behavior.sandbox_profile).sandbox_accepted
-                return run, prepared, accepted
-        run, prepared, accepted = await run_db(prepare)
+                from nexus_core.platform import SYSTEM_TENANT_ID
+                from nexus_platform.persistence.models import SkillRecord
+                skill = db.get(SkillRecord, version.skill_id)
+                if skill.tenant_id == SYSTEM_TENANT_ID:
+                    scope = "system"
+                elif skill.tenant_id != run.tenant_id:
+                    raise NotFound("skill_unavailable")
+                elif skill.owner_user_id is None:
+                    scope = "tenant"
+                else:
+                    scope = "private"
+                return run, prepared, accepted, scope, str(skill.id)
+        run, prepared, accepted, scope, skill_id = await run_db(prepare)
         detail = {'skill': name, 'version': prepared.version, 'script': prepared.script.path,
                   'script_hash': prepared.script.content_hash}
         refusal = ''
@@ -1122,18 +1146,24 @@ class DurableRuntimeStore:
                 await self.emit('skill.script.completed', refused)
                 return SkillRun(name, prepared.version, prepared.script.path, refused='skill_env_missing')
             path_prefix = f'{base}/venv/bin:{base}/node/node_modules/.bin'
-        skill_dir = sandbox.project_skill(name, prepared.content_hash, prepared.files)
+        skill_dir = await asyncio.to_thread(sandbox.project_skill, name, prepared.content_hash, prepared.files,
+                                            scope=scope)
+        env = sandbox.skill_environment(skill_dir, env_name)
+        if getattr(sandbox, 'execution_id', None) and sandbox.data_dir and 'NEXUS_DATA_DIR' in env:
+            # 目录由执行后端在挂载前创建并应用与 data 相同的属主和权限。
+            env['TMPDIR'] = f"{env['NEXUS_DATA_DIR']}/tmp/{sandbox.execution_id}"
+            env['NEXUS_DATA_DIR'] += f"/skills/{skill_id}"
         command = build_command(prepared.script.interpreter, skill_dir, prepared.script.path, arguments, path_prefix)
         await self.emit('skill.script.started', detail)
         if settings.backend == 'local' and callable(getattr(sandbox, 'exec_script', None)):
             result = await sandbox.exec_script(prepared.script.interpreter,
                 f"{skill_dir.rstrip('/')}/{prepared.script.path}", arguments,
-                env=sandbox.skill_environment(skill_dir, env_name), stdin=stdin,
+                env=env, stdin=stdin,
                 env_base=sandbox.env_path(env_name) if env_name else None,
                 timeout_seconds=timeout_seconds or settings.skill_timeout_seconds,
                 max_timeout=settings.skill_timeout_max_seconds)
         else:
-            result = await sandbox.exec(command, cwd='/workspace', env=sandbox.skill_environment(skill_dir, env_name), stdin=stdin,
+            result = await sandbox.exec(command, cwd='/workspace', env=env, stdin=stdin,
                                         timeout_seconds=timeout_seconds or settings.skill_timeout_seconds,
                                         max_timeout=settings.skill_timeout_max_seconds)
         summary = detail | {'exit_code': result.exit_code, 'timed_out': result.timed_out,

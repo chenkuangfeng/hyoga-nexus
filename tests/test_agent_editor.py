@@ -121,6 +121,8 @@ def test_tool_catalog_lists_builtins_with_enablement(api, database):
     assert listed.status_code == 200, listed.text
     body = listed.json()
     assert {"startup_timeout_seconds", "strict_isolation", "network_access"} <= body["codex"].keys()
+    assert {"operations", "writes", "isolated_skills", "custom_mode"} <= body["codex"].keys()
+    assert not {"login_source", "bin", "write_tenants", "feature_keys"} & body["codex"].keys()
     assert "runtime_defaults" not in body
     assert body["catalog_version"] == 2
     assert [t["name"] for t in body["public_tools"] if t["tier"] == "base"] == [
@@ -132,7 +134,7 @@ def test_tool_catalog_lists_builtins_with_enablement(api, database):
     assert "todo" in body["default_tools"] and "ask_user" not in body["default_tools"]
     assert {"search_skills", "load_skill", "manage_skill", "save_skill"} <= set(body["default_tools"])
     assert len(body["default_tools"]) == len(set(body["default_tools"]))
-    assert set(body["codex"]["authoring_tools"]) <= {"manage_skill", "save_skill", "rollback_skill"}
+    assert set(body["codex"]["authoring_tools"]) <= {"manage_skill", "save_skill", "rollback_skill", "run_skill"}
     names = [tool["name"] for tool in body["tools"]]
     assert "todo" in names and "ask_user" in names
     todo = next(tool for tool in body["tools"] if tool["name"] == "todo")

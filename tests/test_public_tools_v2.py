@@ -11,7 +11,6 @@ from nexus_core.runtime import RuntimeFault, ToolCall
 from nexus_skills.versions import content_hash
 from nexus_tools.builtins import builtins
 from nexus_tools.public import PublicGateway, project_public
-from nexus_worker.codex_mount import SkillMount
 from nexus_worker.toolbox import Toolbox, ToolboxArgumentError, ToolboxCallError, snapshot
 
 
@@ -98,21 +97,28 @@ def test_draft_paths_are_independent_of_workspace():
 
 
 def test_skill_projection_integrity_and_permissions(tmp_path):
-    m = SkillMount(tmp_path)
-    m.interpreters = {".py": "/runtime/python3"}
+    from nexus_core.sandbox import SandboxError
+    from nexus_core.workspace import WorkspaceLayout
+    from nexus_sandbox.skills import publish_view
     files = {"scripts/run.py": "print(1)"}
     digest = content_hash("skill", files)
     package = {"SKILL.md": "skill", **files}
-    denied = m.publish("v1", digest, package, executable=False)
-    assert not denied["executable"] and denied["files"] == ["SKILL.md"]
-    allowed = m.publish("v1", digest, package, executable=True)
-    assert allowed["root"] != denied["root"]
-    assert m.publish("v1", digest, package, executable=True) == allowed
-    with pytest.raises(RuntimeFault):
-        m.publish("v1", digest, {**package, "SKILL.md": "changed"}, executable=True)
-    escape = {"../file": "bad"}
-    with pytest.raises(RuntimeFault):
-        m.publish("v2", content_hash("skill", escape), {"SKILL.md": "skill", **escape}, executable=True)
+    for user in ("Alice", "Bob"):
+        layout = WorkspaceLayout(tmp_path, "space", user)
+        view = tmp_path / "runtime/skill_views" / user
+        publish_view(layout, view, "system", "test", digest, package, link=True)
+        assert not layout.owner.exists()
+        assert next(view.glob("*/SKILL.md")).samefile(next(layout.skills("system").glob("*/SKILL.md")))
+    assert len([p for p in layout.skills("system").iterdir() if p.is_dir()]) == 1
+    with pytest.raises(SandboxError):
+        publish_view(layout, view, "system", "test", digest[:12] + "0" * 52, package, link=True)
+    for scope in ("tenant", "private"):
+        publish_view(layout, view.parent / scope, scope, "test", digest, package, link=False)
+        assert not next(layout.skills(scope).glob("*/SKILL.md")).samefile(next(view.glob("*/SKILL.md")))
+    with pytest.raises(SandboxError):
+        publish_view(layout, view, "system", "test", digest, {**package, "SKILL.md": "changed"}, link=True)
+    with pytest.raises(SandboxError):
+        publish_view(layout, view, "system", "test", digest, {"../file": "bad"}, link=True)
 
 
 def test_import_refuses_links_and_parent(tmp_path):
@@ -296,3 +302,26 @@ def test_selection_never_retains_revoked_tools(strategy):
     for operation in ACTIONS['memory'].values():
         live.pop(operation)
     assert 'memory' not in select('记住')
+
+
+def test_concurrent_users_share_exactly_one_system_version_across_spaces(tmp_path):
+    """并发首次投影不应按用户复制共享技能或把其他 Run 的视图带入当前执行。"""
+    from concurrent.futures import ThreadPoolExecutor
+    from nexus_core.workspace import WorkspaceLayout
+    from nexus_sandbox.skills import publish_view
+
+    files = {"SKILL.md": "demo", "refs/readme.md": "details"}
+    digest = content_hash("demo", {"refs/readme.md": "details"})
+
+    def publish(index):
+        layout = WorkspaceLayout(tmp_path, f"space-{index % 2}", f"user-{index}")
+        view = tmp_path / "runtime/skill_views" / str(index)
+        publish_view(layout, view, "system", "demo", digest, files, link=True)
+        assert not layout.owner.exists()
+        assert len(list(view.iterdir())) == 1
+        return next(view.glob("*/refs/readme.md"))
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        paths = list(pool.map(publish, range(8)))
+    cached, = (tmp_path / "runtime/skills").glob("*/refs/readme.md")
+    assert all(path.samefile(cached) and path.read_text() == "details" for path in paths)

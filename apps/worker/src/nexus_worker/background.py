@@ -188,7 +188,6 @@ def _produce_periodic(factory: sessionmaker[Session], settings: BackgroundSettin
         "knowledge.graph.cleanup": 3600.0,
         "sandbox.reap": 60.0,
         "skill.reap": 300.0,
-        "codex.cleanup": 3600.0,
     }
     now = time.monotonic()
     created = 0
@@ -273,7 +272,6 @@ def _handlers() -> dict[str, Callable[[sessionmaker, str, ClaimedJob], Any]]:
         "governance.retention": _governance_retention,
         "skill.install": _skill_install,
         "skill.reap": _skill_reap,
-        "codex.cleanup": _codex_cleanup,
         "session.deletion": _session_deletion,
         "automation.schedule": _automation_schedule,
         "delivery.automation": _automation_delivery,
@@ -362,14 +360,6 @@ def _graph_cleanup(factory, worker_id: str, job: ClaimedJob):
     return _run_awaitable(cleanup_orphans(factory))
 
 
-def _codex_cleanup(factory, worker_id: str, job: ClaimedJob):
-    """删除升级前的会话级 ``CODEX_HOME``；用户级目录和线程不在这里回收。"""
-    from pathlib import Path
-    from nexus_platform.sessions.codex_bindings import cleanup_legacy_session_codex_homes
-    from nexus_sandbox.settings import load_config
-    return cleanup_legacy_session_codex_homes(Path(load_config().workspace_root).resolve())
-
-
 def _memory_capture(factory, worker_id: str, job: ClaimedJob):
     from nexus_worker.memory_capture import capture_tick
     return capture_tick(factory, worker_id)
@@ -444,7 +434,39 @@ def _usage_record(factory, worker_id: str, job: ClaimedJob):
 
 def _sandbox_reap(factory, worker_id: str, job: ClaimedJob):
     from nexus_worker.sandbox_runtime import reap_idle
-    return _run_awaitable(reap_idle())
+    result = _run_awaitable(reap_idle())
+    _reap_workspaces(factory)
+    return result
+
+
+def _reap_workspaces(factory) -> None:
+    """仅回收有数据库归属且已终止的执行视图，以及已经撤权的成员目录。"""
+    import re
+    import shutil
+    from contextlib import suppress
+    from pathlib import Path
+    from nexus_core.platform import RunStatus
+    from nexus_platform.persistence.models import MembershipRecord, RunRecord
+    from nexus_platform.tenants.service import reap_member_workspace
+    from nexus_sandbox.settings import load_config
+
+    with factory() as db:
+        with db.begin():
+            revoked = db.execute(select(MembershipRecord.tenant_id, MembershipRecord.user_id).where(
+                MembershipRecord.status == "revoked")).all()
+        for tenant, user in revoked:
+            with suppress(OSError, ValueError):
+                reap_member_workspace(db, tenant, user)
+        views = Path(load_config().workspace_root).resolve() / "runtime" / "skill_views"
+        if views.resolve() != views or not views.is_dir():
+            return
+        for view in views.iterdir():
+            if not re.fullmatch(r"[0-9a-f-]{36}(?:-[0-9a-f]{12})?", view.name):
+                continue
+            with suppress(OSError, ValueError):
+                run = db.get(RunRecord, UUID(view.name[:36]))
+                if run and RunStatus(run.status).terminal and view.resolve() == view and view.is_dir():
+                    shutil.rmtree(view)
 
 
 class BackgroundScheduler:

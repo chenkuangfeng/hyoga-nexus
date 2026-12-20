@@ -44,7 +44,8 @@ class CodexSkillHandler:
         if key in self.replies:
             previous, result = self.replies[key]
             return result if previous == signature else response(False, "tool_not_allowed")
-        if tool not in self.definitions or bridge.tool_access == "read_only" or not isinstance(args, dict):
+        if (tool not in self.definitions or bridge.tool_access == "read_only" or not isinstance(args, dict)
+                or (tool == "run_skill" and bridge.tool_access != "standard")):
             return response(False, "tool_not_allowed")
         invalid = describe_errors(self.definitions[tool].parameters, args)
         if invalid:
@@ -100,11 +101,12 @@ class CodexSkillHandler:
         profile = load_config().get(policy.sandbox_profile)
         if not profile or profile.backend == "local" or not policy.skill_scripts or ctx.automation is not None:
             raise RuntimeFault("skill_script_unavailable")
-        dirs = ctx.workspace_dirs or (None,) * 4
+        import uuid
+        dirs = ctx.workspace_dirs or (None,) * 3
         sandbox = session_for(str(ctx.tenant_id), str(ctx.session_id), user_id=str(ctx.principal_id),
             agent_id=str(ctx.agent_id), profile=policy.sandbox_profile,
             default_timeout=policy.sandbox_exec_timeout_seconds, output_limit=policy.sandbox_output_limit,
-            tenant_dir=dirs[0], agent_dir=dirs[1], user_dir=dirs[2], session_dir=dirs[3])
+            tenant_dir=dirs[0], user_dir=dirs[1], session_dir=dirs[2], execution_id=f"{ctx.run_id}-{uuid.uuid4().hex[:12]}")
         if sandbox is None:
             raise RuntimeFault("skill_script_unavailable")
         try:
@@ -114,4 +116,7 @@ class CodexSkillHandler:
                 return response(False, run.refused)
             return response(not run.result.timed_out and run.result.exit_code == 0, render_exec(run.result))
         finally:
-            await sandbox.close_jobs()
+            try:
+                await sandbox.close_jobs()
+            finally:
+                sandbox.cleanup_view()

@@ -77,16 +77,25 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
     except DatabaseConfigurationError:
         # 外部运行时配置损坏不应阻止编辑 Native 智能体。
         settings = CodexSettings()
-    # 导入私有技能时分别校验草稿和保存权限。
-    dynamic = authoring_tools(tenant_id, settings) & {"manage_skill", "save_skill"}
-    if str(tenant_id) in settings.native_shell_tenants:
-        dynamic = dynamic | {"run_skill"}
+    from nexus_platform.mcp.common import RUN_OPERATIONS, RUN_WRITES
+    from nexus_core.runtime import RuntimeFault
+    from nexus_runtimes.adapters.codex.prompt import tool_guidelines
+    custom_available = settings.enabled and settings.custom_mode
+    if custom_available:
+        try:
+            tool_guidelines(settings.prompt_profile)
+        except RuntimeFault:
+            custom_available = False
+    dynamic = authoring_tools(tenant_id, settings) if custom_available else frozenset()
     return {
         "catalog_version": 2,
         "public_tools": [{"name": name, "tier": "base" if name in BASE else "scenario",
                           "actions": actions} for name, actions in CATALOG_ACTIONS.items()],
         "internal_operations": list(INTERNAL),
         "codex": {
+            "operations": sorted(RUN_OPERATIONS), "writes": sorted(RUN_WRITES),
+            "custom_mode": custom_available,
+            "isolated_skills": settings.isolated_skills,
             "authoring_tools": sorted(dynamic), "mcp_configured": settings.enabled,
             "startup_timeout_seconds": settings.startup_timeout_seconds,
             "strict_isolation": settings.strict_isolation, "network_access": settings.network_access,

@@ -10,10 +10,10 @@ from nexus_sandbox.settings import SandboxConfig, SandboxSettings, configuration
 @pytest.mark.parametrize('legacy,new,expected', [
     (False, False, 'data/workspaces'),
     (False, True, 'data/workspaces'),
-    (True, False, 'data/sandbox'),
-    (True, True, 'data/sandbox'),
+    (True, False, 'data/workspaces'),
+    (True, True, 'data/workspaces'),
 ])
-def test_implicit_root_is_consistent_and_preserves_legacy_registry(tmp_path, monkeypatch, legacy, new, expected):
+def test_implicit_root_is_consistent_and_ignores_legacy_registry(tmp_path, monkeypatch, legacy, new, expected):
     monkeypatch.chdir(tmp_path)
     for enabled, name in [(legacy, 'sandbox'), (new, 'workspaces')]:
         if enabled:

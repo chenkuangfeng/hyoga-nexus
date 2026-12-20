@@ -121,6 +121,8 @@ export interface AgentEditorForm {
 export interface SkillBinding { name: string, version_id: string, source_tenant_id: string }
 
 /** Tools every agent with a skill needs: the skill is read with them (the server refuses to publish otherwise). */
+// 平台集成的资源权限由绑定推导，重新编辑时不能当成手选项。
+export const CODEX_RESOURCE_TOOLS = new Set(['search_skills', 'load_skill', 'read_skill_file', 'search_knowledge'])
 export const SKILL_BASE_TOOLS = ['load_skill', 'read_skill_file'] as const
 
 /** Tools to bind with a skill, and which of them this space cannot offer (not enabled, or switched off). */
@@ -224,7 +226,8 @@ export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, un
 
     max_iterations: numberOr(budgets.max_rounds, DEFAULT_MAX_ROUNDS),
 
-    allowed_tools: (agent.resource_bindings || []).filter(b => b.kind === 'tool').map(b => b.resource_id),
+    allowed_tools: (agent.resource_bindings || []).filter(b => b.kind === 'tool').map(b => b.resource_id)
+      .filter(name => agent.runtime_type !== 'codex' || !CODEX_RESOURCE_TOOLS.has(name)),
     knowledge_bases: (agent.resource_bindings || []).filter(b => b.kind === 'knowledge_base')
       .map(b => ({ id: b.resource_id, source_tenant_id: b.source_tenant_id })),
     memory_enabled: memoryOf(budgets).enabled !== false,
@@ -298,6 +301,8 @@ export function validateForm(form: AgentEditorForm): Partial<Record<keyof AgentE
   if (!form.model_id) errors.model_id = 'agent.editor.modelRequired'
   const platformPrompt = form.runtime_type !== 'codex' || form.codex_mode === 'custom'
   if (platformPrompt && !form.system_prompt.trim()) errors.system_prompt = 'agent.editor.systemPromptRequired'
+  if (form.runtime_type === 'codex' && form.codex_timeout != null &&
+    !(form.codex_timeout >= 1 && form.codex_timeout <= 120)) errors.codex_timeout = 'nexusAgent.runtime.invalidTimeout'
   const percent = form.compaction_threshold_percent
   if (!form.follow_space_runtime && percent !== null && (!Number.isInteger(percent) || percent < 1 || percent > 100)) {
     errors.compaction_threshold_percent = 'runtimeSettings.invalidCompactionPercent'
@@ -373,6 +378,13 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   // Only explicit choices are stored; an agent with none inherits every group's default.
   if (Object.keys(form.tool_groups_enabled).length) behavior.tool_groups_enabled = { ...form.tool_groups_enabled }
   else delete behavior.tool_groups_enabled
+  if (form.runtime_type === 'codex') {
+    // 自动读取依赖不能被 Native 组开关或关闭最后一项创作工具意外屏蔽。
+    const gates = { ...form.tool_groups_enabled }
+    if (form.skills.length) gates.skills = true
+    if (form.knowledge_bases.length) gates.knowledge = true
+    if (Object.keys(gates).length) behavior.tool_groups_enabled = gates
+  }
   if (form.follow_space_runtime) {
     for (const key of RUNTIME_BUDGET_KEYS) delete budgets[key]
   } else {
@@ -390,7 +402,7 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   const rawToolNames = form.knowledge_bases.length
     ? [...new Set([...form.allowed_tools, REQUIRED_KNOWLEDGE_TOOL])]
     : [...new Set(form.allowed_tools)]
-  const skillBaseNeeded = !codexOriginal && form.skills.length ? [...SKILL_BASE_TOOLS] : []
+  const skillBaseNeeded = !codexOriginal && form.skills.length ? [...SKILL_BASE_TOOLS, ...(form.runtime_type === 'codex' ? ['search_skills'] : [])] : []
   const toolNames = codexOriginal ? [] : form.runtime_type === 'codex'
     ? [...new Set([...rawToolNames, ...skillBaseNeeded])].filter(name => CODEX_SUPPORTED_PLATFORM_TOOLS.has(name)
       || (form.tool_access !== 'read_only' && authoring.includes(name) && ['manage_skill', 'save_skill', 'rollback_skill', 'run_skill'].includes(name)))

@@ -80,7 +80,8 @@
               <legend>{{ $t('nexusAgent.runtime.mode') }}</legend>
               <div class="codex-options">
                 <label v-for="mode in (['original', 'custom'] as const)" :key="mode" class="codex-option">
-                  <input v-model="form.codex_mode" :name="codexModeGroup" type="radio" :value="mode" />
+                  <input v-model="form.codex_mode" :name="codexModeGroup" type="radio" :value="mode"
+                    :disabled="mode === 'custom' && catalog?.codex?.custom_mode === false" />
                   <span>
                     <strong>{{ $t('nexusAgent.runtime.' + mode) }}</strong>
                     <small>{{ $t('nexusAgent.runtime.' + mode + 'Hint') }}</small>
@@ -88,27 +89,31 @@
                 </label>
               </div>
             </fieldset>
+            <p v-if="catalog?.codex?.mcp_configured && catalog.codex.custom_mode === false" class="desc">{{ $t('nexusAgent.runtime.profileUnavailable') }}</p>
             <details class="codex-limits" :open="form.codex_timeout != null || form.codex_strict || form.codex_offline">
               <summary>{{ $t('nexusAgent.runtime.limits') }}</summary>
+              <t-button variant="text" @click="Object.assign(form, { codex_timeout: null, codex_offline: false, codex_strict: false })">{{ $t('nexusAgent.runtime.inherit') }}</t-button>
               <div class="setting-row">
                 <div class="setting-info">
+                  <p v-if="errors.codex_timeout" role="alert">{{ $t(errors.codex_timeout) }}</p>
                   <label for="codex-timeout">{{ $t('nexusAgent.runtime.timeout') }}</label>
                   <p id="codex-timeout-hint" class="desc">1–120 · {{ $t('nexusAgent.runtime.inherit') }} {{ catalog?.codex?.startup_timeout_seconds }}</p>
                 </div>
                 <div class="setting-control">
                   <t-input-number v-model="form.codex_timeout" :min="1" :max="120" clearable
                     :placeholder="$t('nexusAgent.runtime.inherit')"
-                    v-number-input-label="{ id: 'codex-timeout', describedBy: 'codex-timeout-hint', label: $t('nexusAgent.runtime.timeout'), invalid: false }" />
+                    v-number-input-label="{ id: 'codex-timeout', describedBy: 'codex-timeout-hint', label: $t('nexusAgent.runtime.timeout'), invalid: !!errors.codex_timeout }" />
                 </div>
               </div>
               <div v-for="key in (['codex_strict', 'codex_offline'] as const)" :key="key" class="setting-row">
                 <div class="setting-info">
                   <label :for="key">{{ $t('nexusAgent.runtime.' + key) }}</label>
-                  <p class="desc">{{ $t(lockedCodex[key] ? 'nexusAgent.runtime.locked' : 'nexusAgent.runtime.' + key + 'Hint') }}</p>
+                  <p class="desc">{{ $t(lockedCodex[key] ? 'nexusAgent.runtime.locked' : key === 'codex_strict' && catalog?.codex?.isolated_skills === false
+                    ? 'nexusAgent.runtime.unverified' : 'nexusAgent.runtime.' + key + 'Hint') }}</p>
                 </div>
                 <div class="setting-control">
-                  <t-switch :id="key" :value="lockedCodex[key] || form[key]" :disabled="lockedCodex[key]"
-                    role="switch" :aria-disabled="lockedCodex[key]" :aria-checked="lockedCodex[key] || form[key]"
+                  <t-switch :id="key" :value="lockedCodex[key] || form[key]" :disabled="lockedCodex[key] || (key === 'codex_strict' && catalog?.codex?.isolated_skills === false && !form.codex_strict)"
+                    role="switch" :aria-disabled="lockedCodex[key] || (key === 'codex_strict' && catalog?.codex?.isolated_skills === false && !form.codex_strict)" :aria-checked="lockedCodex[key] || form[key]"
                     :aria-label="$t('nexusAgent.runtime.' + key)" @change="form[key] = $event === true" />
                 </div>
               </div>
@@ -347,8 +352,71 @@
         </div>
       </div>
 
+      <div v-show="currentSection === 'tools' && platformPrompt" class="section">
+        <div class="section-header">
+          <h2>{{ $t(codex ? 'nexusAgent.runtime.resources' : 'agent.editor.toolsConfig') }}</h2>
+          <p v-if="codex" class="section-description" aria-live="polite">
+            {{ $t('nexusAgent.runtime.summary', { tools: visibleToolNames.length, skills: effectiveSkills.length, bases: form.knowledge_bases.length }) }}
+          </p>
+          <p v-if="!codex" class="section-description">{{ $t('agent.editor.toolsConfigDesc') }}</p>
+        </div>
+
+        <div v-if="inactiveSelected.length > 0" class="tools-overview">
+          <div class="tools-overview-row">
+            <div class="tools-status-chip tools-status-chip--warn">
+              <t-icon name="error-circle" />
+              <span>{{ $t('agentEditor.tools.statusInactive', { count: inactiveSelected.length }) }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <!-- Access level (openspec 2026-11-06-tool-call-hardening D11): tightens what bound tools may do. -->
+          <div class="setting-row">
+            <div class="setting-info">
+              <label>{{ $t('nexusAgent.toolAccess.label') }}</label>
+              <p class="desc">{{ $t(`nexusAgent.toolAccess.${form.tool_access}Desc`) }}</p>
+            </div>
+            <div class="setting-control">
+              <t-radio-group v-model="form.tool_access">
+                <t-radio-button value="read_only">{{ $t('nexusAgent.toolAccess.read_only') }}</t-radio-button>
+                <t-radio-button value="standard">{{ $t('nexusAgent.toolAccess.standard') }}</t-radio-button>
+                <t-radio-button value="strict">{{ $t('nexusAgent.toolAccess.strict') }}</t-radio-button>
+              </t-radio-group>
+            </div>
+          </div>
+
+          <!-- Sandbox profile: defined by the operator; an agent only picks one by name (empty = the default). -->
+          <div v-if="sandboxProfiles.length" class="setting-row">
+            <div class="setting-info">
+              <label>{{ $t('nexusAgent.sandboxProfile.label') }}</label>
+              <p class="desc">{{ $t('nexusAgent.sandboxProfile.desc') }}</p>
+            </div>
+            <div class="setting-control sandbox-control">
+              <t-select v-model="form.sandbox_profile" :options="sandboxOptions" :popup-props="{ overlayClassName: 'reasoning-level-select-popup' }" />
+              <p v-if="chosenSandboxProfile && !chosenSandboxProfile.available" class="sandbox-note" role="status">
+                <t-icon name="error-circle" />
+                {{ $t('nexusAgent.sandboxProfile.unavailable', { reason: sandboxReasonLabel(chosenSandboxProfile.reason) }) }}
+              </p>
+              <p v-else-if="chosenSandboxProfile" class="sandbox-note sandbox-note--ok" role="status">
+                <t-icon name="check-circle" />
+                {{ $t('nexusAgent.sandboxProfile.available') }}
+              </p>
+            </div>
+          </div>
+
+          <template v-if="codex">
+            <details>
+              <summary>{{ $t('nexusAgent.runtime.builtin') }}</summary>
+              <p>{{ $t(form.tool_access !== 'standard' ? 'nexusAgent.runtime.read' : 'nexusAgent.runtime.write') }}</p>
+              <p v-if="form.codex_offline || catalog?.codex?.network_access === false">{{ $t('nexusAgent.runtime.codex_offlineHint') }}</p>
+            </details>
+          </template>
+        </div>
+      </div>
+
       <!-- 技能（openspec 2026-11-07-skill-evolution）：内置技能在所有空间可见、可分配；技能只提供步骤，不授予权限 -->
-      <div v-show="currentSection === 'skills' && platformPrompt" class="section">
+      <div v-show="(currentSection === 'skills' || (codex && currentSection === 'tools')) && platformPrompt" class="section">
         <div class="section-header">
           <h2>{{ $t('nexusAgent.skillBinding.navLabel') }}</h2>
           <p class="section-description">{{ $t('nexusAgent.skillBinding.desc') }}</p>
@@ -396,7 +464,7 @@
                         <div class="tool-card-body">
                           <div class="tool-card-head">
                             <span class="tool-card-name" :title="skill.name">{{ skill.name }}</span>
-                            <small v-if="codex">Nexus · MCP</small>
+
                             <t-switch :value="skillSelected(skill)" :disabled="saving || !skillSelectable(skill)"
                               role="switch" :aria-checked="skillSelected(skill)" :tabindex="saving || !skillSelectable(skill) ? -1 : 0"
                               :aria-label="skill.name" :aria-description="skillReason(skill) || undefined"
@@ -421,7 +489,7 @@
                           <span v-if="skill.description" class="tool-card-desc">{{ skill.description }}</span>
                           <span v-if="usageOf(skill)" class="skill-card-meta">{{ usageOf(skill) }}</span>
                           <span v-if="skillReason(skill)" class="tool-card-hint">{{ skillReason(skill) }}</span>
-                          <span v-if="!codex && skill.run" :class="['skill-card-meta', { 'tool-card-hint': !skill.run.ok }]">
+                          <span v-if="skill.run" :class="['skill-card-meta', { 'tool-card-hint': !skill.run.ok }]">
                             <t-icon :name="skill.run.ok ? 'check-circle' : 'error-circle'" />
                             {{ skill.run.ok ? $t('nexusAgent.skillBinding.runOk')
                               : $t('nexusAgent.skillBinding.runBlocked', { reason: sandboxReasonLabel(skill.run.reason) }) }}
@@ -485,7 +553,7 @@
       </div>
 
       <!-- 知识库（openspec 2026-11-06-knowledge-base K1.9）：绑定后智能体获得 search_knowledge 等工具 -->
-      <div v-show="currentSection === 'knowledge' && platformPrompt" class="section">
+      <div v-show="(currentSection === 'knowledge' || (codex && currentSection === 'tools')) && platformPrompt" class="section">
         <div class="section-header">
           <h2>知识库</h2>
           <p class="section-description">选择智能体可检索的知识库。保存时会一并绑定知识库检索工具；每次检索仍按使用者此刻的权限过滤。</p>
@@ -507,60 +575,48 @@
 
       <!-- 工具配置 -->
       <div v-show="currentSection === 'tools' && platformPrompt" class="section">
-        <div class="section-header">
-          <h2>{{ $t('agent.editor.toolsConfig') }}</h2>
-          <p class="section-description">{{ $t('agent.editor.toolsConfigDesc') }}</p>
-        </div>
-
-        <div v-if="inactiveSelected.length > 0" class="tools-overview">
-          <div class="tools-overview-row">
-            <div class="tools-status-chip tools-status-chip--warn">
-              <t-icon name="error-circle" />
-              <span>{{ $t('agentEditor.tools.statusInactive', { count: inactiveSelected.length }) }}</span>
-            </div>
-          </div>
-        </div>
-
         <div class="settings-group">
-          <!-- Access level (openspec 2026-11-06-tool-call-hardening D11): tightens what bound tools may do. -->
-          <div class="setting-row">
-            <div class="setting-info">
-              <label>{{ $t('nexusAgent.toolAccess.label') }}</label>
-              <p class="desc">{{ $t(`nexusAgent.toolAccess.${form.tool_access}Desc`) }}</p>
+          <template v-if="codex">
+            <div v-if="scriptSkills.length && scriptTool" class="setting-row">
+              <div class="setting-info">
+                <strong>{{ toolLabel('run_skill') }}</strong>
+                <p class="desc">{{ scriptSkills.map(s => s.name).join('、') }}</p>
+                <p v-if="!toolCompatible('run_skill') || !scriptTool.enabled_in_tenant">{{ $t('nexusAgent.runtime.restricted') }}</p>
+              </div>
+              <t-switch :aria-label="toolLabel('run_skill')" :value="form.allowed_tools.includes('run_skill')"
+                :disabled="!toolCompatible('run_skill') || !scriptTool.enabled_in_tenant"
+                @change="onToolSwitch(scriptTool, Boolean($event))" />
             </div>
-            <div class="setting-control">
-              <t-radio-group v-model="form.tool_access">
-                <t-radio-button value="read_only">{{ $t('nexusAgent.toolAccess.read_only') }}</t-radio-button>
-                <t-radio-button value="standard">{{ $t('nexusAgent.toolAccess.standard') }}</t-radio-button>
-                <t-radio-button value="strict">{{ $t('nexusAgent.toolAccess.strict') }}</t-radio-button>
-              </t-radio-group>
+            <div class="setting-row">
+              <t-input v-model="actionSearch" clearable :placeholder="$t('nexusAgent.runtime.filter')" :aria-label="$t('nexusAgent.runtime.filter')" />
+              <t-checkbox v-model="onlySelected">{{ $t('nexusAgent.runtime.selected') }}</t-checkbox>
             </div>
-          </div>
-
-          <!-- Sandbox profile: defined by the operator; an agent only picks one by name (empty = the default). -->
-          <div v-if="sandboxProfiles.length" class="setting-row">
-            <div class="setting-info">
-              <label>{{ $t('nexusAgent.sandboxProfile.label') }}</label>
-              <p class="desc">{{ $t('nexusAgent.sandboxProfile.desc') }}</p>
-            </div>
-            <div class="setting-control sandbox-control">
-              <t-select v-model="form.sandbox_profile" :options="sandboxOptions" :popup-props="{ overlayClassName: 'reasoning-level-select-popup' }" />
-              <p v-if="chosenSandboxProfile && !chosenSandboxProfile.available" class="sandbox-note" role="status">
-                <t-icon name="error-circle" />
-                {{ $t('nexusAgent.sandboxProfile.unavailable', { reason: sandboxReasonLabel(chosenSandboxProfile.reason) }) }}
-              </p>
-              <p v-else-if="chosenSandboxProfile" class="sandbox-note sandbox-note--ok" role="status">
-                <t-icon name="check-circle" />
-                {{ $t('nexusAgent.sandboxProfile.available') }}
-              </p>
-            </div>
-          </div>
-
+            <section v-for="group in actionGroups" :key="group.key">
+              <h3>{{ group.label }}</h3>
+              <div v-for="tool in group.items" :key="tool.name" class="setting-row">
+                <div class="setting-info">
+                  <strong>{{ toolLabel(tool.name) }}</strong>
+                  <small v-if="catalog?.codex?.writes?.includes(tool.name) || (authoring.includes(tool.name) && (tool.name !== 'save_skill' || form.tool_access === 'strict'))"> · {{ $t('nexusAgent.codexApproval') }}</small>
+                  <p class="desc">{{ toolDescription(tool) }}</p>
+                  <p v-if="!tool.enabled_in_tenant">{{ $t('nexusAgent.notEnabled') }}</p>
+                  <p v-else-if="!toolCompatible(tool.name)">{{ $t('nexusAgent.runtime.restricted') }}</p>
+                </div>
+                <t-switch :value="form.allowed_tools.includes(tool.name)" :aria-label="toolLabel(tool.name)"
+                  :disabled="!toolCompatible(tool.name) || !tool.enabled_in_tenant" @change="onToolSwitch(tool, Boolean($event))" />
+              </div>
+            </section>
+            <details v-if="form.skills.length || form.knowledge_bases.length" open>
+              <summary>{{ $t('nexusAgent.runtime.autoRead') }}</summary>
+              <p v-if="form.skills.length">{{ toolLabel('search_skills') }} · {{ toolLabel('load_skill') }} · {{ toolLabel('read_skill_file') }} — {{ form.skills.map(s => s.name).join('、') }}</p>
+              <p v-if="form.knowledge_bases.length">{{ toolLabel('search_knowledge') }} — {{ knowledgeBases.filter(k => form.knowledge_bases.some(b => b.id === k.id)).map(k => k.name).join('、') }}</p>
+            </details>
+          </template>
+          <template v-else>
           <div class="setting-row setting-row-vertical">
             <div class="setting-info">
               <label>{{ $t('agent.editor.allowedTools') }}</label>
               <p v-if="catalog?.public_tools" class="desc">
-                {{ codex ? 'Codex · nexus.toolbox' : 'Native · 8 个基础工具，9 个扩展工具' }}
+                Native · 8 个基础工具，9 个扩展工具
               </p>
               <p v-else class="desc">{{ $t('toolUi.description') }}</p>
             </div>
@@ -603,8 +659,6 @@
                       <div class="tool-card-body">
                         <div class="tool-card-head">
                           <span class="tool-card-name">{{ toolLabel(tool.name) }}</span>
-                          <small v-if="codex && toolCompatible(tool.name)">Nexus · {{ authoring.includes(tool.name) ? $t('nexusAgent.codexApproval') : 'MCP' }}</small>
-                          <small v-else-if="codex && delegated.has(tool.name)">Codex</small>
                           <t-switch :value="toolSelected(tool)" :disabled="saving || !toolCompatible(tool.name) || (!tool.enabled_in_tenant && !toolSelected(tool))"
                             role="switch" :aria-checked="toolSelected(tool)" :tabindex="saving || !toolCompatible(tool.name) || (!tool.enabled_in_tenant && !toolSelected(tool)) ? -1 : 0"
                             @keydown.space.prevent="onToolSwitch(tool, !toolSelected(tool))" @keydown.enter.prevent="onToolSwitch(tool, !toolSelected(tool))"
@@ -670,6 +724,7 @@
               </div>
             </div>
           </div>
+          </template>
         </div>
       </div>
     </div>
@@ -722,7 +777,7 @@ import { createEnterpriseAgent, updateEnterpriseAgent, getEnterpriseAgent, listA
 import { chatModelOptions, defaultChatModelId, findModelById } from '@nexus-web/core/utils/nexusModelCards'
 import {
   DEFAULT_MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS_LIMIT, MAX_ROUNDS_LIMIT, MAX_RUN_TOKENS_LIMIT, REASONING_EFFORTS,
-  CODEX_SUPPORTED_PLATFORM_TOOLS, CUSTOM_CODEX_PROMPT_TEMPLATE, KNOWLEDGE_TOOLS, draftFromForm, formForNewAgent, formFromAgent, skillHasNewerVersion, skillToolNeeds, validateForm,
+  CODEX_RESOURCE_TOOLS, CODEX_SUPPORTED_PLATFORM_TOOLS, CUSTOM_CODEX_PROMPT_TEMPLATE, KNOWLEDGE_TOOLS, draftFromForm, formForNewAgent, formFromAgent, skillHasNewerVersion, skillToolNeeds, validateForm,
   type AgentEditorForm,
 } from './nexusAgentForm'
 
@@ -774,7 +829,9 @@ const navGroups = computed(() => {
   ]
   if (platformPrompt.value) {
     groups.push({
-      key: 'capability', label: t('agentEditor.navGroups.capability'), items: [
+      key: 'capability', label: t('agentEditor.navGroups.capability'), items: codex.value
+        ? [{ key: 'tools', icon: 'tools', label: t('nexusAgent.runtime.resources'), badge: visibleToolNames.value.length || undefined }]
+        : [
         { key: 'tools', icon: 'tools', label: t('agent.editor.toolsConfig'), badge: visibleToolNames.value.length || undefined },
         { key: 'skills', icon: 'book', label: t('nexusAgent.skillBinding.navLabel'), badge: effectiveSkills.value.length || undefined },
         { key: 'knowledge', icon: 'folder', label: '知识库', badge: form.knowledge_bases.length || undefined },
@@ -827,8 +884,15 @@ const lockedCodex = computed(() => ({
 const authoring = computed(() => form.tool_access === 'read_only' ? [] : catalog.value?.codex?.authoring_tools ?? [])
 const toolCompatible = (name: string) => {
   if (!codex.value) return true
+  const action = catalog.value?.tools.find(item => item.name === name)
+  if (action && (!action.enabled_in_tenant || catalog.value?.group_info?.some(group =>
+    group.id === action.group && !group.available))) return false
   if (form.tool_access === 'read_only' && ['schedule_manage', 'propose_memory_draft'].includes(name)) return false
-  if (name === 'run_skill' && form.tool_access !== 'standard') return false
+  if (name === 'run_skill' && (form.tool_access !== 'standard' || !scriptSkills.value.length ||
+    chosenSandboxProfile.value?.type === 'local' || chosenSandboxProfile.value?.available === false)) return false
+  if (KNOWLEDGE_TOOLS.some(tool => tool === name) && !form.knowledge_bases.length) return false
+  if (form.tool_access === 'read_only' && catalog.value?.codex?.writes?.includes(name)) return false
+  if (catalog.value?.codex?.operations && !catalog.value.codex.operations.includes(name) && !authoring.value.includes(name)) return false
   return CODEX_SUPPORTED_PLATFORM_TOOLS.has(name) || authoring.value.includes(name)
 }
 
@@ -842,6 +906,7 @@ watch(() => form.runtime_type, runtime => {
       : []
     initialSelection = selection()
   }
+  if (codex.value && platformPrompt.value && ['knowledge', 'skills'].includes(currentSection.value)) currentSection.value = 'tools'
   if (!platformPrompt.value && !['basic', 'model', 'memory'].includes(currentSection.value)) {
     currentSection.value = 'basic'
   }
@@ -849,6 +914,7 @@ watch(() => form.runtime_type, runtime => {
 watch(() => form.codex_mode, mode => {
   // 自定义模式预填参考 Native 的短模板；切回原生只暂存隐藏字段，保存时剔除。
   if (mode === 'custom' && !form.system_prompt.trim()) form.system_prompt = CUSTOM_CODEX_PROMPT_TEMPLATE
+  if (codex.value && platformPrompt.value && ['knowledge', 'skills'].includes(currentSection.value)) currentSection.value = 'tools'
   if (!platformPrompt.value && !['basic', 'model', 'memory'].includes(currentSection.value)) {
     currentSection.value = 'basic'
   }
@@ -858,7 +924,7 @@ const delegated = new Set(['bash', 'list_files', 'read_file', 'search_files', 'w
   'job_start', 'job_wait', 'job_cancel'])
 function skillTools(skill: TenantSkill) {
   const tools = skill.tools
-  return codex.value ? tools.filter(name => !delegated.has(name)) : tools
+  return codex.value ? tools.filter(name => !delegated.has(name) && name !== 'run_skill') : tools
 }
 
 /** 目录只描述最新版本。旧绑定由服务端按版本复核，不因新版不兼容被移除。 */
@@ -873,18 +939,38 @@ function skillReason(skill: TenantSkill): string {
 }
 const blockedSkills = computed(() => new Set(skills.value.filter(skill =>
   boundSkill(skill.name)?.version_id === skill.version_id && skillReason(skill)).map(skill => skill.name)))
-const waitingForSkills = computed(() => codex.value && form.skills.length > 0 && skillsLoading.value)
+const waitingForSkills = computed(() => codex.value && platformPrompt.value && form.skills.length > 0 &&
+  (skillsLoading.value || !!skillsError.value))
 const effectiveSkills = computed(() => form.skills.filter(skill => !blockedSkills.value.has(skill.name)))
+const scriptSkills = computed(() => skills.value.filter(skill => skill.run?.ok && !skill.disabled &&
+  skill.execution === 'sandbox' && boundSkill(skill.name)?.version_id === skill.version_id))
+const actionSearch = ref('')
+const onlySelected = ref(false)
+const actionGroups = computed(() => {
+  const groups = new Map<string, AgentToolEntry[]>()
+  for (const tool of catalog.value?.tools ?? []) {
+    if (CODEX_RESOURCE_TOOLS.has(tool.name) || tool.name === 'run_skill') continue
+    if (!CODEX_SUPPORTED_PLATFORM_TOOLS.has(tool.name) && !catalog.value?.codex?.authoring_tools?.includes(tool.name)) continue
+    if (onlySelected.value && !form.allowed_tools.includes(tool.name)) continue
+    if (!(toolLabel(tool.name) + ' ' + toolDescription(tool)).toLowerCase().includes(actionSearch.value.trim().toLowerCase())) continue
+    const items = groups.get(tool.group) ?? []
+    items.push(tool)
+    groups.set(tool.group, items)
+  }
+  return [...groups].map(([key, items]) => ({ key, items, label: te('nexusAgent.toolGroups.' + key)
+    ? t('nexusAgent.toolGroups.' + key) : catalog.value?.group_info?.find(info => info.id === key)?.label }))
+})
+const scriptTool = computed(() => catalog.value?.tools.find(tool => tool.name === 'run_skill'))
 const effectiveTools = computed(() => form.allowed_tools.filter(toolCompatible))
 /** 统计公开入口。旧绑定继续用于保存，避免把一个子权限扩为整个工具。 */
 const visibleToolNames = computed(() => {
   if (!platformPrompt.value) return []
+  if (codex.value) return [...new Set(effectiveTools.value.filter(name => !CODEX_RESOURCE_TOOLS.has(name)))]
   if (!catalog.value?.public_tools) return effectiveTools.value
   const active = new Set(toolGroups.value.flatMap(group => group.tools)
     .filter(tool => tool.enabled_in_tenant && toolSelected(tool)).map(tool => tool.name))
   const draft = catalog.value.tools.find(tool => tool.name === 'manage_skill')
   if (draft?.enabled_in_tenant && toolSelected(draft)) active.add(draft.name)
-  if (codex.value) return active.size ? ['nexus.toolbox'] : []
   return catalog.value.public_tools.filter(entry =>
     Object.values(entry.actions).some(op => (op !== 'save_skill' || active.has('manage_skill')) && active.has(op))
     || (active.has('manage_skill') && ['read', 'write', 'edit'].includes(entry.name))).map(entry => entry.name)
@@ -920,7 +1006,9 @@ function usageOf(skill: TenantSkill): string {
   if (!usage) return ''
   return usage.kind === 'never' ? t('nexusAgent.usage.never') : t('nexusAgent.usage.line', { count: usage.count, when: usage.when })
 }
-const skillMissingTools = (skill: TenantSkill) => skillToolNeeds(skillTools(skill), offeredTools.value).missing
+const skillMissingTools = (skill: TenantSkill) => codex.value
+  ? skillTools(skill).filter(name => !CODEX_RESOURCE_TOOLS.has(name) && !form.allowed_tools.includes(name))
+  : skillToolNeeds(skillTools(skill), offeredTools.value).missing
 const skillIsOutdated = (skill: TenantSkill) => skillHasNewerVersion(boundSkill(skill.name), skill.version_id)
 
 function onSkillSwitch(skill: TenantSkill, enabled: boolean) {
@@ -955,7 +1043,7 @@ function onSkillsChange(names: Array<string | number | boolean>) {
     if (!chosen.has(skill.name) || !skill.version_id) continue
     // A skill that is already bound keeps its version; a newly chosen one takes the latest.
     next.push(boundSkill(skill.name) || { name: skill.name, version_id: skill.version_id, source_tenant_id: skill.source_tenant_id })
-    if (skillReason(skill)) continue
+    if (codex.value || skillReason(skill)) continue
     for (const tool of skillToolNeeds(skillTools(skill), offeredTools.value).needed) {
       if (offeredTools.value.has(tool) && !form.allowed_tools.includes(tool)) form.allowed_tools.push(tool)
     }
@@ -1087,7 +1175,7 @@ function onKnowledgeChange(ids: Array<string | number | boolean>) {
     .map(kb => ({ id: kb.id, source_tenant_id: kb.tenant_id })),
     ...form.knowledge_bases.filter(kb => !listed.has(kb.id))]
   // Offer the knowledge tools together with the first base: those the space has enabled are added to the selection.
-  if (form.knowledge_bases.length) {
+  if (!codex.value && form.knowledge_bases.length) {
     const enabled = new Set((catalog.value?.tools || []).filter(tool => tool.enabled_in_tenant).map(tool => tool.name))
     for (const name of KNOWLEDGE_TOOLS) {
       if (enabled.has(name) && !form.allowed_tools.includes(name)) form.allowed_tools.push(name)
@@ -1141,7 +1229,7 @@ const inactiveSelected = computed(() => {
 })
 
 function toolLabel(name: string): string {
-  if (catalog.value?.public_tools?.some(tool => tool.name === name)) return name
+  if (!codex.value && catalog.value?.public_tools?.some(tool => tool.name === name)) return name
   return toolDisplayName(name, t, te)
 }
 
@@ -1167,6 +1255,8 @@ function invalidate() {
   epoch++; skillsRequest++
   agent.value = null; catalog.value = null; modelSettings.value = null; nativeDefaults.value = null
   initialSelection = ''
+  actionSearch.value = ''
+  onlySelected.value = false
   skills.value = []; skillsError.value = ''; skillsLoading.value = false
   knowledgeBases.value = []; knowledgeError.value = ''; knowledgeLoading.value = false
   loading.value = false; saving.value = false; enabling.value = ''; switching.value = ''; loadError.value = ''
@@ -1279,6 +1369,15 @@ async function save() {
   if (!props.visible || loading.value || saving.value || loadError.value || switching.value || enabling.value) return
   const current = epoch, tenant = props.tenantId
   if (waitingForSkills.value) return
+  if (codex.value && platformPrompt.value) {
+    const missing = skills.value.filter(s => boundSkill(s.name)?.version_id === s.version_id)
+      .flatMap(skillMissingTools)
+    if (missing.length) {
+      currentSection.value = 'tools'
+      MessagePlugin.warning(t('nexusAgent.skillBinding.missingTools', { tools: [...new Set(missing)].map(toolLabel).join('、') }))
+      return
+    }
+  }
   if (conflicts.value.length) {
     currentSection.value = 'basic'
     MessagePlugin.warning(t('nexusAgent.codexConflict', { names: conflicts.value.join(', ') }))
@@ -1295,6 +1394,14 @@ async function save() {
   }
   saving.value = true
   try {
+    if (codex.value && !platformPrompt.value && (form.system_prompt.trim() || form.skills.length || form.knowledge_bases.length || form.allowed_tools.length)
+      && !window.confirm(t('nexusAgent.runtime.clearPlatform'))) return
+    if (codex.value && platformPrompt.value && form.allowed_tools.includes('run_skill')) {
+      const previous = agent.value?.resource_bindings ?? []
+      const added = scriptSkills.value.filter(skill => !previous.some(b => b.kind === 'tool' && b.resource_id === 'run_skill')
+        || !previous.some(b => b.kind === 'skill' && b.resource_version_id === skill.version_id))
+      if (added.length && !window.confirm(t('nexusAgent.runtime.confirmScripts') + ' ' + added.map(s => s.name + ' v' + s.version).join(', '))) return
+    }
     const body = draftFromForm(form, agent.value, nativeDefaults.value, tenant, authoring.value)
     const saved = agent.value
       ? await (enterprise.value ? updateEnterpriseAgent(tenant, agent.value.id, body) : updateNexusAgent(tenant, agent.value.id, body))

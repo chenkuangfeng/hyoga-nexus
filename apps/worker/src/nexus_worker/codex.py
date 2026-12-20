@@ -74,18 +74,24 @@ def _prepare_session_workspace(context) -> _WorkspaceOutputHolder:
     root = workspace_root().resolve()
     dirs = context.workspace_dirs
     t_dir = dirs[0] if dirs and dirs[0] else str(context.tenant_id)
-    a_dir = dirs[1] if dirs and dirs[1] else (str(context.agent_id) if context.agent_id else "default")
-    u_dir = dirs[2] if dirs and dirs[2] else str(context.principal_id)
-    s_dir = dirs[3] if dirs and dirs[3] else str(context.session_id)
-    base = root / "tenants" / t_dir / "agents" / a_dir / "users" / u_dir / "sessions" / s_dir
+    u_dir = dirs[1] if dirs and dirs[1] else str(context.principal_id)
+    s_dir = dirs[2] if dirs and dirs[2] else str(context.session_id)
+    from nexus_core.workspace import WorkspaceLayout
+    from nexus_core.native import NativePolicy
+    from nexus_sandbox.settings import load_config
+    base = WorkspaceLayout(root, t_dir, u_dir).session(s_dir)
+    profile = NativePolicy(**context.budgets.get("behavior", {})).sandbox_profile
+    settings = load_config().get(profile)
     workspace_dir = base / "workspace"
     outputs_dir = base / "outputs"
+    if workspace_dir.resolve() != workspace_dir or outputs_dir.resolve() != outputs_dir:
+        raise RuntimeFault("runtime_unavailable")
     workspace_dir.mkdir(parents=True, exist_ok=True)
     outputs_dir.mkdir(parents=True, exist_ok=True)
     file_store = HostFileStore(
         workspace_dir,
         outputs_dir,
-        quota_bytes=512 * 1024 * 1024,
+        quota_bytes=(settings.workspace_quota_mb if settings else 512) * 1024 * 1024,
         mutation_lock=(root, leases.session_name(str(context.tenant_id), str(context.session_id))),
     )
     return _WorkspaceOutputHolder(file_store, workspace_dir, outputs_dir)
@@ -390,9 +396,7 @@ async def execute_codex_context(
     )
     read_only = effective_tool_access in ("read_only", "strict")
 
-    use_profile_cred = settings.auth_mode == "model_profile" or (
-        settings.auth_mode == "auto" and context.credential is not None
-    )
+    use_profile_cred = settings.auth_mode == "model_profile"
     if not use_profile_cred and settings.codex_home is None:
         raise RuntimeFault("model_credential_unavailable")
     bridge_protocol = context.options.get("protocol") in ("openai_chat_completions", "anthropic_messages")
@@ -407,7 +411,9 @@ async def execute_codex_context(
 
     ws_root = workspace_root().resolve()
     workspace_holder = await run_db(_prepare_session_workspace, context)
-    codex_home = user_codex_home(ws_root, context.tenant_id, context.principal_id)
+    if not context.workspace_dirs:
+        raise RuntimeFault("runtime_not_configured")
+    codex_home = user_codex_home(ws_root, context.workspace_dirs[0], context.workspace_dirs[1])
     codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
     user_home = codex_home / "user"
     user_home.mkdir(mode=0o700, exist_ok=True)
@@ -427,7 +433,8 @@ async def execute_codex_context(
     if mode == "custom":
         # 由平台写入简短权限说明，并屏蔽项目与嵌套 AGENTS.md。
         overrides.extend(["include_permissions_instructions=false", "include_environment_context=false",
-                          "include_collaboration_mode_instructions=false", "project_doc_max_bytes=0"])
+                          "include_collaboration_mode_instructions=false", "skills.bundled.enabled=false",
+                          "project_doc_max_bytes=0"])
     if settings.strict_isolation:
         if codex_client_factory is not None or not settings.isolated_skills:
             raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_skills_not_verified"})
@@ -482,6 +489,8 @@ async def execute_codex_context(
                 and policy.tool_groups_enabled.get("skills", True)):
             writable = {name for name, _, _ in context.bindings} & authoring_tools(context.tenant_id, deployment)
         writable &= {"manage_skill", "save_skill", "rollback_skill", "run_skill"}
+        if effective_tool_access != "standard":
+            writable.discard("run_skill")
         if "run_skill" in writable:
             from nexus_platform.skills.service import exec_skill_available
 
@@ -549,31 +558,15 @@ async def execute_codex_context(
             effort = "none"
 
         max_context_tokens = int(context.budgets.get("max_context_tokens", 200000))
-        native_shell = (mode == "custom" and "run_skill" in writable and not read_only
-                        and deployment.strict_isolation and not deployment.network_access and use_profile_cred
-                        and str(context.tenant_id) in settings.native_shell_tenants
-                        and {"load_skill", "read_skill_file"}.issubset(platform_tools))
         codex_tools = _codex_tool_definitions(effective_tool_access)
         approval = _StoreCodexApprovalBridge(store, tool_access=effective_tool_access,
-                                             deny_escalation=native_shell)
+                                             deny_escalation=settings.strict_isolation)
 
         async with contextlib.AsyncExitStack() as stack:
-            mount = None
             bridge = None
-            if native_shell:
-                import asyncio
-                from functools import partial
-                from .codex_mount import SkillMount
-                from nexus_runtimes.adapters.codex.client import AsyncCodexAppServerClient
-                mount = SkillMount(Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="nx-skills-"))))
-                command = await asyncio.to_thread(mount.command, settings.codex_bin, codex_home,
-                                                  workspace_holder.workspace_dir, workspace_holder.outputs_dir)
-                codex_client_factory = partial(AsyncCodexAppServerClient, command=tuple(command))
-                extra_args.extend(["-c", "sandbox_workspace_write.exclude_slash_tmp=true",
-                                   "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true"])
             if mode == "custom" and (platform_tools or writable or run_skill_enabled):
                 toolbox = Toolbox(store, token, approval, workspace_holder.workspace_dir,
-                                  platform_tools, mount, authoring=handler,
+                                  platform_tools, authoring=handler,
                                   run_skill_enabled=run_skill_enabled)
                 offered = await toolbox.catalog()
                 if offered or toolbox.run_skill_enabled:

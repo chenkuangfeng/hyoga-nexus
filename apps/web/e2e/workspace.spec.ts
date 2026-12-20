@@ -808,8 +808,10 @@ test('Codex 运行模式可用键盘切换，两种模式共用部署限制', as
     if (path === root + '/notifications') return { body: { items: [], unread_count: 0 } }
     if (path === root + '/me/channels') return { body: { enterprise: [], personal: [] } }
     if (path === root + '/agent-tools') return { body: {
-      tools: [], groups: [], default_tools: [], can_enable_tools: false,
-      codex: { authoring_tools: [], startup_timeout_seconds: 15, strict_isolation: false, network_access: false },
+      tools: [{ name: 'web_search', group: 'web', description: '检索网页', read_only: true, risk_level: 'low',
+        requires_approval: false, side_effects: false, enabled_in_tenant: true }],
+      groups: ['web'], default_tools: [], can_enable_tools: false,
+      codex: { custom_mode: true, authoring_tools: [], startup_timeout_seconds: 15, strict_isolation: false, network_access: false },
     } }
     if (path === root + '/skills') return { body: [] }
     if (path === root + '/native/settings') return { body: { version: 0, settings: { budgets: {}, behavior: {} } } }
@@ -822,12 +824,18 @@ test('Codex 运行模式可用键盘切换，两种模式共用部署限制', as
   const original = editor.getByRole('radio', { name: /^原生/ })
   await expect(original).toBeChecked()
   await original.press('ArrowRight')
-  await expect(editor.getByRole('radio', { name: /^自定义/ })).toBeChecked()
+  await expect(editor.getByRole('radio', { name: /^平台集成/ })).toBeChecked()
   await editor.locator('.codex-limits summary').click()
   await expect(editor.locator('#codex_offline')).toBeDisabled()
   await editor.locator('#codex-timeout').fill('30')
   await original.click()
   await expect(editor.locator('#codex-timeout')).toHaveValue('30')
+  await original.press('ArrowRight')
+  await editor.locator('.settings-nav').getByRole('button', { name: /工具与资源/ }).click()
+  await expect(editor.getByText(/手选工具 0 项/)).toBeVisible()
+  await editor.locator('[aria-label="搜索网页"]').first().click()
+  await expect(editor.getByText(/手选工具 1 项/)).toBeVisible()
+  await editor.locator('.settings-nav').getByRole('button').first().click()
   await page.setViewportSize({ width: 390, height: 844 })
   await expect.poll(() => editor.locator('.codex-options').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
 })

@@ -1,39 +1,59 @@
 ## MODIFIED Requirements
 
 ### Requirement: 工作区顶层与业务目录布局
-平台 MUST 保留 `runtime/` 与 `artifacts/` 两个顶层目录，在运行基础设施内管理系统技能与临时视图。业务用户根为 `tenants/<tenant_dir>/users/<user_dir>/`。其下只有 `.codex/` 保存完整用户级 Codex 状态，`home/`、`data/`、`skills/`、`sessions/` 各自按 `<agent_dir>/` 划分。名称使用持久化映射。
+平台 MUST 保留 `runtime/` 与 `artifacts/` 两个顶层目录，在运行基础设施内管理系统技能与临时视图。业务用户根为 `tenants/<tenant_dir>/users/<user_dir>/`。其下只有 `.codex/` 保存完整用户级 Codex 状态，`home/`、`data/`、`skills/`、`sessions/` 直接置于用户根下。名称使用持久化映射。
 
 #### Scenario: 首次运行与改名
 - **WHEN** 在空工作区运行两个智能体并修改显示名
 - **THEN** 已分配路径不变，不创建中间 agents 目录，不扫描历史目录，其他用户与空间的资源不可见
+#### Scenario: 空根首次执行
+- **WHEN** 同一用户启动不同智能体
+- **THEN** 共用用户级 CLI 状态、home 和 data，按绑定恢复会话，工作文件与草稿镜像按会话隔离。
+
 
 ### Requirement: 会话目录懒创建与空目录清理
-会话 MUST 定位到用户根下的 `sessions/<agent_dir>/<session_dir>/{workspace,outputs}`，两种运行时复用相同会话路径与产物登记规则。
+会话 MUST 定位到用户根下的 `sessions/<session_dir>/{workspace,outputs}`，两种运行时复用相同会话路径与产物登记规则。
 
 #### Scenario: 纯对话与临时工作目录
 - **WHEN** CLI 启动需要临时 cwd 或本轮未产生文件
 - **THEN** 平台按需建目录，登记产物后仅回收空目录，保留有效文件、草稿和其他会话
+#### Scenario: 会话未写入文件且执行已结束
+- **WHEN** 会话未写入文件且执行已结束
+- **THEN** 保留用户持久数据，只移除会话的空目录。
+
 
 ### Requirement: 技能保存投射与加载一致性
-平台 MUST 将 ready 私有版本只读投射到用户根下的 `skills/<agent_dir>/<name>@<hash12>/` 并清理对应草稿镜像。保存变更与回滚使相关技能快照和预热缓存失效，安装中与构建失败返回明确状态。
+平台 MUST 将 ready 私有版本只读投射到用户根下的 `skills/<name>@<hash12>/` 并清理对应草稿镜像。保存变更与回滚使相关技能快照和预热缓存失效，安装中与构建失败返回明确状态。
 
 #### Scenario: 只读加载与执行
 - **WHEN** Native 加载技能后请求执行脚本
 - **THEN** 加载仅返回正文、版本标识与资源清单，不自动挂载到终端。执行复核授权后使用指定版本
+#### Scenario: 保存新的可用私有技能版本
+- **WHEN** 保存新的可用私有技能版本
+- **THEN** 清除当前草稿镜像，旧版本保持不可变。
+
 
 ### Requirement: 技能草稿区 `/drafts` 独立挂载与双向同步
-获授权的草稿工具 MUST 将 `/drafts` 映射到用户根下的 `skills/<agent_dir>/drafts/`，保持与只读 `/skills` 分离。
+获授权的草稿工具 MUST 将 `/drafts` 映射到用户根下的 `sessions/<session_dir>/drafts/`，保持与只读 `/skills` 分离。
 
 #### Scenario: 草稿编辑和保存
 - **WHEN** 用户在 Docker、bwrap 或 Local 通过 `NEXUS_SKILL_DRAFTS_DIR` 编辑新草稿或从已保存版本复制的草稿
 - **THEN** 管理和保存前自动校验同步，忽略临时缓存，执行扫描、审批与版本发布。空会话回收不得清理草稿
+#### Scenario: 两个会话编辑同名技能草稿
+- **WHEN** 两个会话编辑同名技能草稿
+- **THEN** 文件工具只读写当前会话的镜像，保存前复核数据库草稿。
+
 
 ### Requirement: 技能工作区独立于执行环境与终端工具组
-技能草稿同步与版本投影 MUST 通过独立的 SkillWorkspace 按技能归属选择目录，草稿只使用当前智能体的私有目录，不依赖通用终端或容器是否启用。
+技能草稿同步与版本投影 MUST 通过独立的 SkillWorkspace 按技能归属选择目录，草稿镜像只使用所属会话目录，不依赖通用终端或容器是否启用。
 
 #### Scenario: 未创建执行环境
 - **WHEN** 加载或保存带附属文件的技能
 - **THEN** 可构建持久投影，不泄露宿主路径。执行脚本及依赖构建使用智能体指定的执行档位
+#### Scenario: 关闭通用终端并读取技能说明
+- **WHEN** 关闭通用终端并读取技能说明
+- **THEN** 已授权的参考文本仍可用。
+
 
 ## ADDED Requirements
 
@@ -56,7 +76,7 @@
 - **THEN** Codex 不挂载平台技能、草稿、依赖或执行视图。只读调用无需创建视图，脚本只经授权的 run_skill 在平台执行，缺少环境时明确拒绝
 
 ### Requirement: 系统、空间和私有技能分层存储
-平台 MUST 根据数据库中的技能归属选择持久投影位置。系统内置版本位于 `runtime/skills/`，空间版本位于 `tenants/<tenant_dir>/skills/`，私有版本位于用户根的 `skills/<agent_dir>/`。每个作用域内同一技能内容版本只有一份持久投影，不向用户目录复制共享版本。
+平台 MUST 根据数据库中的技能归属选择持久投影位置。系统内置版本位于 `runtime/skills/`，空间版本位于 `tenants/<tenant_dir>/skills/`，私有版本位于用户根的 `skills/`。每个作用域内同一技能内容版本只有一份持久投影，不向用户目录复制共享版本。
 
 #### Scenario: 多用户与多 Worker 并发首次加载
 - **WHEN** 两个空间的多个用户并发执行同一内置版本，同一空间的多个智能体同时执行同一空间版本
@@ -64,7 +84,7 @@
 
 #### Scenario: 同名技能与执行数据
 - **WHEN** 同名技能来自不同作用域，或多个用户执行同一共享技能
-- **THEN** 来源和版本独立解析，代码及依赖只读。持久数据写入调用方的 `data/<agent_dir>/skills/<skill_id>/`，临时文件按 Run 隔离，草稿和执行数据不进入共享投影
+- **THEN** 来源和版本独立解析，代码及依赖只读。持久数据写入调用方的 `data/skills/<skill_id>/`，临时文件按 Run 隔离，草稿和执行数据不进入共享投影
 
 #### Scenario: 升级、停用与回收
 - **WHEN** 发布新版本、某空间停用内置技能或移除成员

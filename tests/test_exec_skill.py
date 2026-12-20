@@ -81,7 +81,7 @@ def _run_context(database, budgets=None, tools=TOOLS, skill=SKILL, files=FILES):
 def _exec(database, gate, script, args=None, stdin=None, timeout=0, **context_options):
     tenant_id, run_id, context, task = _run_context(database, **context_options)
     store = DurableRuntimeStore(database, context, 'script-worker', task)
-    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id), user_id=str(context.principal_id))
+    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id), user_id=str(context.principal_id), execution_id=str(context.run_id))
     run = asyncio.run(store.exec_skill('greeter', script, args, stdin, timeout, session))
     return tenant_id, run_id, run
 
@@ -90,7 +90,7 @@ def test_the_tool_is_offered_and_the_script_runs_with_input_events_and_an_audit_
     tenant_id, run_id, context, task = _run_context(database)
     assert context is not None and 'run_skill' in [name for name, _, _ in context.bindings]
     store = DurableRuntimeStore(database, context, 'script-worker', task)
-    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id), user_id=str(context.principal_id))
+    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id), user_id=str(context.principal_id), execution_id=str(context.run_id))
     run = asyncio.run(store.exec_skill('greeter', 'scripts/go.py', [], '{"text": "world"}', 0, session))
     assert run.refused == '' and run.result.exit_code == 0 and run.result.stdout.strip() == 'hello world'
     with database() as db:
@@ -110,13 +110,13 @@ def test_arguments_reach_the_script_untouched_by_the_shell(database, gate):
 def test_the_script_finds_its_directory_and_the_output_directory(database, gate):
     _, _, run = _exec(database, gate, 'scripts/where.sh')
     skill_dir, output_dir, head = run.result.stdout.splitlines()[:3]
-    assert '/skills/greeter@' in skill_dir and output_dir.endswith('/outputs') and head.startswith('---')
+    assert '/skill_views/' in skill_dir and '/greeter@' in skill_dir and output_dir.endswith('/outputs') and head.startswith('---')
 
 
 def test_scripts_of_one_skill_hand_data_over_through_the_workspace(database, gate):
     tenant_id, run_id, context, task = _run_context(database)
     store = DurableRuntimeStore(database, context, 'script-worker', task)
-    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id), user_id=str(context.principal_id))
+    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id), user_id=str(context.principal_id), execution_id=str(context.run_id))
     first = asyncio.run(store.exec_skill('greeter', 'scripts/handoff_write.py', [], None, 0, session))
     second = asyncio.run(store.exec_skill('greeter', 'scripts/handoff_read.py', [], None, 0, session))
     assert first.result.exit_code == 0 and second.result.stdout.strip() == 'from step one'
@@ -127,13 +127,13 @@ def test_skill_data_persists_per_user_and_service_environment_is_not_inherited(d
     _, _, context, task = _run_context(database)
     store = DurableRuntimeStore(database, context, 'script-worker', task)
     manager = SandboxManager(load_settings(gate))
-    first_session = manager.session(str(context.tenant_id), str(context.session_id), user_id=str(context.principal_id))
+    first_session = manager.session(str(context.tenant_id), str(context.session_id), user_id=str(context.principal_id), execution_id=str(context.run_id))
     first = asyncio.run(store.exec_skill('greeter', 'scripts/data_write.py', [], None, 0, first_session))
-    second_session = manager.session(str(context.tenant_id), 'another-session', user_id=str(context.principal_id))
+    second_session = manager.session(str(context.tenant_id), 'another-session', user_id=str(context.principal_id), execution_id='another-run')
     second = asyncio.run(store.exec_skill('greeter', 'scripts/data_read.py', [], None, 0, second_session))
     guard = asyncio.run(second_session.exec('printf %s "$SERVER_SECRET"',
                                             cwd='/workspace', timeout_seconds=5))
-    assert first.result.exit_code == 0 and first.result.stdout.strip() == str(first_session.data_dir / 'tmp')
+    assert first.result.exit_code == 0 and first.result.stdout.strip() == str(first_session.data_dir / 'tmp' / first_session.execution_id)
     assert second.result.stdout.strip() == 'persistent user data'
     assert guard.stdout == ''
 
@@ -142,7 +142,7 @@ def test_skill_data_persists_per_user_and_service_environment_is_not_inherited(d
 def test_a_missing_script_a_path_outside_the_skill_or_an_unlisted_interpreter_is_refused(database, gate, script):
     tenant_id, run_id, context, task = _run_context(database)
     store = DurableRuntimeStore(database, context, 'script-worker', task)
-    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id))
+    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id), execution_id=str(context.run_id))
     with pytest.raises(NotFound):
         asyncio.run(store.exec_skill('greeter', script, [], None, 0, session))
 
@@ -150,7 +150,7 @@ def test_a_missing_script_a_path_outside_the_skill_or_an_unlisted_interpreter_is
 def test_an_unbound_skill_is_unavailable(database, gate):
     tenant_id, run_id, context, task = _run_context(database)
     store = DurableRuntimeStore(database, context, 'script-worker', task)
-    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id))
+    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id), execution_id=str(context.run_id))
     with pytest.raises(NotFound):
         asyncio.run(store.exec_skill('other-skill', 'scripts/go.py', [], None, 0, session))
 
@@ -185,7 +185,7 @@ PLACEHOLDER_SKILL = ('---\nname: greeter\ndescription: Greets\ntools: []\n---\n'
 def test_load_skill_lists_resources_and_leaves_the_body_unchanged(database, gate):
     tenant_id, run_id, context, task = _run_context(database, skill=PLACEHOLDER_SKILL)
     store = DurableRuntimeStore(database, context, 'script-worker', task)
-    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id))
+    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id), execution_id=str(context.run_id))
     text = asyncio.run(store.load_skill('greeter'))
     # Native no longer rewrites the text or projects the skill into the terminal.
     assert '${NEXUS_SKILL_DIR}/scripts/go.py' in text and '$NEXUS_SKILL_DIR as it is' in text
@@ -228,7 +228,7 @@ def _host_run(database, gate, tmp_path):
         task = claim_next(db, 'script-worker')
     context = prepare_execution(database, task, 'script-worker')
     store = DurableRuntimeStore(database, context, 'script-worker', task)
-    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id))
+    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id), execution_id=str(context.run_id))
     return asyncio.run(store.exec_skill('hostly', 'scripts/hi.sh', [], None, 0, session))
 
 
@@ -377,13 +377,13 @@ def test_a_script_uses_the_dependencies_built_at_install_time(database, gate, mo
         task = claim_next(db, 'script-worker')
     context = prepare_execution(database, task, 'script-worker')
     store = DurableRuntimeStore(database, context, 'script-worker', task)
-    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id))
+    session = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id), execution_id=str(context.run_id))
     done = asyncio.run(store.exec_skill('greeter', 'scripts/use.py', [], None, 0, session))
     assert done.refused == '' and done.result.exit_code == 0, done
     value, executable = done.result.stdout.split()
     assert value == '42' and '/runtime/skill_envs/local/' in executable  # the environment's interpreter, not the host's
     # Another profile without a built copy is refused with a hint rather than failing at import time.
-    other = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id))
+    other = SandboxManager(load_settings(gate)).session(str(context.tenant_id), str(context.session_id), execution_id=str(context.run_id))
     other.envs_dir = tmp_path / 'nowhere'
     refused = asyncio.run(store.exec_skill('greeter', 'scripts/use.py', [], None, 0, other))
     assert refused.refused == 'skill_env_missing'
@@ -404,11 +404,15 @@ def test_codex_script_approval_and_no_local_fallback(database, gate, monkeypatch
     def invoke(key):
         return asyncio.run(callback(dict(request, callId=key), bridge, CancellationToken()))
 
+    assert 'tool_not_allowed' in str(invoke('strict'))
+    bridge.await_decision.assert_not_awaited()
+    bridge.tool_access = 'standard'
     assert 'tool_approval_rejected' in str(invoke('1'))
     bridge.await_decision.return_value = 'approved'
     assert 'skill_script_unavailable' in str(invoke('2'))
     assert 'skill.script.started' not in _kinds(database, run_id)
-    sandbox = SimpleNamespace(close_jobs=AsyncMock())
+    from unittest.mock import Mock
+    sandbox = SimpleNamespace(close_jobs=AsyncMock(), cleanup_view=Mock())
     monkeypatch.setattr('nexus_worker.sandbox_runtime.session_for', lambda *a, **k: sandbox)
     monkeypatch.setattr('nexus_sandbox.settings.load_config',
                         lambda: SimpleNamespace(get=lambda _: SimpleNamespace(backend='docker')))
@@ -420,3 +424,4 @@ def test_codex_script_approval_and_no_local_fallback(database, gate, monkeypatch
     store.exec_skill.assert_awaited_once()
     assert store.exec_skill.await_args.kwargs['operation'].digest
     sandbox.close_jobs.assert_awaited_once()
+    sandbox.cleanup_view.assert_called_once_with()

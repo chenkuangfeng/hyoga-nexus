@@ -396,7 +396,7 @@ class ExecutionPreparer:
                     model_profile_id=str(profile.id), preparation_hits=tuple(sorted(warmed)),
                     public_progress=run.config_snapshot.get("public_progress") is True,
                     agent_id=agent_row.id,
-                    workspace_dirs=(dirs.tenant, dirs.agent, dirs.user, dirs.session),
+                    workspace_dirs=(dirs.tenant, dirs.user, dirs.session),
                     automation=run.config_snapshot.get("automation"))
                 prepared = PreparedContext(context, tuple(events), repaired_history,
                     memory.provider_name if memory is not None else None,

@@ -10,6 +10,6 @@ local 以 Worker 账号直接运行，可以用于生产；Docker 内 Worker 的
 
 ## 公共工作区默认位置与目录布局
 
-`workspace_root` 是所有执行后端共用的数据根，新部署默认 `data/workspaces`。默认 DTO、配置加载与修订检测统一调用 `default_workspace_root()`：显式路径优先；未配置且已有 `data/sandbox` 目录时沿用旧目录，否则采用新默认。即使两个目录并存，也不会自动放弃旧数据。选择过程不创建或移动目录；内部注册、验收、技能缓存与产物均跟随所选根。路径相对于进程工作目录解析。
+所有后端默认使用 `data/workspaces`，显式 `[sandbox].workspace_root` 优先。API 与 Worker 必须使用相同的根目录。
 
-根目录按 `runtime/`（`skill_envs/`、`staging/`、`locks/`、`policies/`、`profiles.json`、`quota_projects.json`、`acceptance[-<档位>].json`）、`artifacts/` 与 `tenants/<tenant>/agents/<agent>/users/<user>/{home,data,skills,sessions/<session>/{workspace,outputs}}` 三层顶层目录组织。空间、智能体、用户使用数据库持久化的稳定纯名称 `workspace_dir_name`（重名自动追加 `-2`/`-3`），会话使用 `<title>-<session_id>`（无有效标题时回退为 `session-<session_id>`），改名均不移动目录；容器名与锁标识仍基于 UUID 哈希生成。`skills/` 以只读挂载为 `/skills`，其下的 `skills/drafts/` 独立以读写挂载为 `/drafts`（并注入 `NEXUS_SKILL_DRAFTS_DIR`）供技能草稿直接编写与脚本调试。`HostFileStore`、`SandboxManager` 与各后端均按需懒创建目录，Run 结束后调用 `cleanup_empty()` 自动回收空会话目录与空的 `sessions/` 目录（保留持久 `skills/drafts/`）。
+用户根为 `tenants/<tenant>/users/<user>/`。用户级 `.codex/` 保留完整 CLI 状态，`home/`、`data/`、`skills/`、`sessions/<session>/{workspace,outputs}/` 直接位于用户根下，草稿镜像位于对应会话的 `drafts/`。系统技能缓存在 `runtime/skills/`，空间技能缓存在 `tenants/<tenant>/skills/`，私有技能保存在所属用户的 `skills/`。平台执行端按授权创建 `runtime/skill_views/<execution_id>/` 临时视图，脚本数据与临时文件分别使用 `data/skills/<skill_id>/` 和 `data/tmp/<execution_id>/`。

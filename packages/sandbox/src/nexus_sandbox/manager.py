@@ -23,19 +23,9 @@ from . import leases
 from .session import SandboxSession
 from .settings import SandboxSettings
 from nexus_core.sandbox import SandboxError
+from nexus_core.workspace import WorkspaceLayout
 
 _ID = re.compile(r'[A-Za-z0-9_-]{1,64}')
-
-
-def _valid_segment(value: str) -> bool:
-    """Validate one path segment (supports readable Unicode names while blocking traversal and control chars)."""
-    if not isinstance(value, str) or not value or len(value) > 120:
-        return False
-    if value in ('.', '..') or value.startswith('.'):
-        return False
-    if any(ch in value for ch in ('/', '\\', '\x00')) or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
-        return False
-    return True
 
 
 class _TouchingExecutor:
@@ -52,7 +42,7 @@ class _TouchingExecutor:
     async def run(self, *args, **kwargs):
         self._touch()
         if self._prepare is not None:
-            self._prepare()
+            self._prepare(kwargs.get("env") or {})
         try:
             if self._data_lock is not None:
                 async with leases.hold(*self._data_lock):
@@ -77,7 +67,7 @@ class _TouchingExecutor:
         """Apply the same user-data serialization to direct local skill execution."""
         self._touch()
         if self._prepare is not None:
-            self._prepare()
+            self._prepare(kwargs.get("env") or {})
         try:
             if self._data_lock is not None:
                 async with leases.hold(*self._data_lock):
@@ -100,20 +90,12 @@ class SandboxManager:
         self._last_used: dict[str, float] = {}
         self._executors: dict[str, object] = {}
 
-    def _directories(self, tenant_dir: str, agent_dir: str, user_dir: str, session_dir: str) -> tuple[Path, Path, Path]:
-        for segment in (tenant_dir, agent_dir, user_dir, session_dir):
-            if not _valid_segment(segment):
-                raise SandboxError('sandbox_session_invalid')
-        user_root = self.settings.root.resolve() / 'tenants' / tenant_dir / 'agents' / agent_dir / 'users' / user_dir
-        base = user_root / 'sessions' / session_dir
-        return user_root, base / 'workspace', base / 'outputs'
-
     def session(self, tenant_id: str, session_id: str, *, user_id: str | None = None,
-                agent_id: str | None = None, tenant_dir: str | None = None, agent_dir: str | None = None,
+                agent_id: str | None = None, tenant_dir: str | None = None,
                 user_dir: str | None = None, session_dir: str | None = None,
                 default_timeout: float = 30, output_limit: int = 20_000,
                 execution_id: str | None = None) -> SandboxSession:
-        """The session for this (tenant, agent, user, session); directories are materialized lazily on first use."""
+        """The session for this (tenant, user, session); directories are materialized lazily on first use."""
         if not _ID.fullmatch(str(tenant_id)) or not _ID.fullmatch(str(session_id)):
             raise SandboxError('sandbox_session_invalid')
         if user_id is not None and not _ID.fullmatch(str(user_id)):
@@ -121,18 +103,35 @@ class SandboxManager:
         if agent_id is not None and not _ID.fullmatch(str(agent_id)):
             raise SandboxError('sandbox_session_invalid')
         t_dir = tenant_dir or str(tenant_id)
-        a_dir = agent_dir or (str(agent_id) if agent_id is not None else 'default')
         u_dir = user_dir or (str(user_id) if user_id is not None else 'default')
         s_dir = session_dir or str(session_id)
-        user_root, workspace, outputs = self._directories(t_dir, a_dir, u_dir, s_dir)
-        skills = user_root / 'skills'
-        drafts = skills / 'drafts'
-        home = user_root / 'home'
+        try:
+            layout = WorkspaceLayout(self.settings.root.resolve(), t_dir, u_dir)
+            base = layout.session(s_dir)
+        except ValueError:
+            raise SandboxError('sandbox_session_invalid') from None
+        user_root, workspace, outputs = layout.owner, base / 'workspace', base / 'outputs'
+        private = layout.skills('private')
+        skills = private
+        if execution_id is not None:
+            if not _ID.fullmatch(execution_id):
+                raise SandboxError('sandbox_session_invalid')
+            skills = layout.root / 'runtime' / 'skill_views' / execution_id
+        drafts = base / 'drafts'
+        home = layout.resource('home')
         has_user_scope = user_id is not None or user_dir is not None
-        data = user_root / 'data' if has_user_scope else None
+        data = layout.resource('data') if has_user_scope else None
         envs = self.settings.envs_root
 
-        def prepare_mounts() -> None:
+        def verify_paths() -> None:
+            for path in (workspace, outputs, skills, drafts, home, data):
+                if path is not None and path.resolve() != path:
+                    raise SandboxError('sandbox_workspace_invalid')
+
+        verify_paths()
+
+        def prepare_mounts(env: dict[str, str]) -> None:
+            verify_paths()
             mount_dirs = (skills, home, envs) if self.settings.backend == 'local' else (workspace, outputs, skills, home, envs, drafts)
             for directory in mount_dirs:
                 directory.mkdir(parents=True, exist_ok=True)
@@ -142,7 +141,20 @@ class SandboxManager:
                 temporary.mkdir(exist_ok=True)
                 # Never follow a workspace symlink while preparing/chowning a mount. These directories are
                 # user writable at runtime, so a replaced mount root must fail closed before a new command.
-                checked = [user_root, data, temporary, home]
+                extra = []
+                if temporary.resolve() != temporary:
+                    raise SandboxError("sandbox_workspace_invalid")
+                if execution_id and "NEXUS_SKILL_DIR" in env and "NEXUS_DATA_DIR" in env:
+                    # 可信调用环境按本次命令传递，避免并发调用互相覆盖技能标识。
+                    skill_id = env["NEXUS_DATA_DIR"].rsplit("/", 1)[-1]
+                    if not _ID.fullmatch(skill_id) or skill_id in (".", ".."):
+                        raise SandboxError("sandbox_workspace_invalid")
+                    extra = [data / "skills", data / "skills" / skill_id, temporary / execution_id]
+                    for item in extra:
+                        if item.resolve() != item:
+                            raise SandboxError("sandbox_workspace_invalid")
+                        item.mkdir(exist_ok=True)
+                checked = [user_root, data, temporary, home, *extra]
                 if self.settings.backend != 'local':
                     checked.append(drafts)
                 for directory in checked:
@@ -153,7 +165,7 @@ class SandboxManager:
                     if not stat.S_ISDIR(mode):
                         raise SandboxError('sandbox_workspace_invalid')
                 if self.settings.backend != 'local' and sys.platform.startswith('linux') and os.getuid() == 0:
-                    for directory in (data, temporary, home, drafts):
+                    for directory in (data, temporary, home, drafts, *extra):
                         descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                         try:
                             os.fchown(descriptor, 65534, 65534)
@@ -178,16 +190,19 @@ class SandboxManager:
                 raise SandboxError('sandbox_local_not_allowed')
             executor = LocalExecutor(files.roots, self.settings.env_passthrough, skills, envs, data, home, drafts=drafts)
         else:
-            executor = RemoteExecutor(self.settings, str(tenant_id), str(session_id))
+            executor = RemoteExecutor(self.settings, str(tenant_id), str(session_id),
+                                      workspace_dirs=(t_dir, u_dir, s_dir), execution_id=execution_id)
         self._last_used[key] = time.monotonic()
         self._executors[key] = executor
-        lock_scope = f'agent-{agent_id or a_dir}-user-{user_id or u_dir}'
+        lock_scope = f'user-{u_dir}'
         data_lock = (self.settings.root, leases.session_name(tenant_id, lock_scope)) if data is not None else None
         executor = _TouchingExecutor(executor, lambda: self._last_used.__setitem__(key, time.monotonic()),
                                      self.settings if self.docker else None, data_lock, prepare=prepare_mounts)
-        return SandboxSession(files, executor, default_timeout=default_timeout,
+        result = SandboxSession(files, executor, default_timeout=default_timeout,
                               max_timeout=self.settings.exec_timeout_max_seconds, output_limit=output_limit, skills_dir=skills,
-                              envs_dir=envs, data_dir=data, home_dir=home)
+                              envs_dir=envs, data_dir=data, home_dir=home, draft_base=base, layout=layout, execution_id=execution_id,
+                              link_view=self.settings.backend in ("docker", "bwrap"))
+        return result
 
     async def release(self, tenant_id: str, session_id: str) -> None:
         """Remove the session's container now (the workspace directory stays)."""

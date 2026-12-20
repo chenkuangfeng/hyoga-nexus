@@ -1,7 +1,7 @@
 """Codex 智能体模式：原生（``original``）或自定义（``custom``）。
 
 两种模式都由 Codex 管理推理循环、会话与压缩。原生模式不向 CLI 注入平台提示词或扩展，
-自定义模式由 Worker 组装系统提示词并开放 ``toolbox``。运行限制默认继承部署，智能体只能收紧安全策略。
+平台集成模式由 Worker 组装系统提示词并开放 ``toolbox``。运行限制默认继承部署，智能体只能收紧安全策略。
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ def normalize_codex_configuration(
 ) -> tuple[str, dict, list[dict]]:
     """在保存前把 Codex 配置收敛到当前契约。
 
-    原生模式发布时剔除系统提示词、工具、技能和知识库绑定；自定义模式要求非空提示词并保留绑定。
+    原生模式发布时剔除系统提示词、工具、技能和知识库绑定；平台集成模式要求非空提示词并保留绑定。
     非 Codex 运行时原样返回，避免影响 Native 配置。
     """
     if runtime_type != "codex":

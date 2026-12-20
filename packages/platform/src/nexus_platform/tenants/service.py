@@ -234,15 +234,51 @@ def remove_member(session: Session, principal: Principal, tenant_id: UUID, membe
             )
             if owner_count <= 1:
                 raise Conflict("Transfer ownership before removing the last owner")
+        from nexus_core.runtime import RuntimeOutcome
+        from nexus_platform.persistence.models import RunRecord
+        from nexus_platform.runs.completion import _finish
+        from nexus_platform.sessions.deletion import ACTIVE
+        for run in session.scalars(select(RunRecord).where(
+                RunRecord.tenant_id == tenant_id, RunRecord.principal_id == member_id,
+                RunRecord.status.in_(ACTIVE)).with_for_update()):
+            run.cancel_requested_at = run.cancel_requested_at or now
+            if run.status != "running":
+                _finish(session, run, RuntimeOutcome("cancelled", "membership_revoked"))
         member.status = "revoked"
         member.revoked_at = now
         member.suspended_at = None
         audit(session, tenant_id, actor.id, "tenant.member_removed", "user", str(member_id))
-    # 移除成员后，其 Codex 用户级状态目录不再可访问；其他用户不受影响。
-    from nexus_platform.sessions.codex_bindings import remove_user_codex_home
+    with suppress(OSError, ValueError):
+        reap_member_workspace(session, tenant_id, member_id)
+
+
+def reap_member_workspace(session: Session, tenant_id: UUID, member_id: UUID) -> bool:
+    """撤权后重试清理。锁内重新检查成员身份和运行租约，重新加入时保留其工作区。"""
+    import shutil
+    from sqlalchemy import or_
+    from nexus_core.workspace import user_root
+    from nexus_platform.persistence.models import RunRecord, UserRecord
+    from nexus_platform.sessions.deletion import ACTIVE
     from nexus_sandbox.settings import load_config
-    with suppress(OSError):
-        remove_user_codex_home(Path(load_config().workspace_root).resolve(), tenant_id, member_id)
+
+    with session.begin():
+        member = session.get(MembershipRecord, (tenant_id, member_id), with_for_update=True, populate_existing=True)
+        if not member or member.status != "revoked":
+            return False
+        if session.scalar(select(RunRecord.id).where(
+                RunRecord.tenant_id == tenant_id, RunRecord.principal_id == member_id,
+                or_(RunRecord.status.in_(ACTIVE), RunRecord.lease_until > utc_now())).limit(1)):
+            return False
+        tenant = session.get(TenantRecord, tenant_id)
+        user = session.get(UserRecord, member_id)
+        if not tenant or not user or not tenant.workspace_dir_name or not user.workspace_dir_name:
+            return False
+        root = Path(load_config().workspace_root).resolve()
+        owner = user_root(root, tenant.workspace_dir_name, user.workspace_dir_name)
+        if owner.resolve() != owner or not owner.is_dir():
+            return False
+        shutil.rmtree(owner)
+        return True
 
 
 def set_member_status(

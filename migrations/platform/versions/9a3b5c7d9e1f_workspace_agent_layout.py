@@ -1,6 +1,6 @@
 """Workspace directory names and agent-scoped private skills (openspec 2026-12-08-workspace-agent-layout).
 
-Adds durable name-based ``workspace_dir_name`` columns to ``tenants``, ``agents``, ``users`` and ``sessions``,
+Adds durable name-based ``workspace_dir_name`` columns to ``tenants``, ``users`` and ``sessions``,
 and scopes private skills and drafts to ``(tenant_id, agent_id, owner_user_id, name)``. Legacy private skills
 and drafts without an owning agent are removed per user confirmation.
 
@@ -22,10 +22,6 @@ def upgrade() -> None:
     with op.batch_alter_table('tenants') as batch:
         batch.add_column(sa.Column('workspace_dir_name', sa.String(120), nullable=True))
     op.create_index('uq_tenants_workspace_dir_name', 'tenants', ['workspace_dir_name'], unique=True)
-
-    with op.batch_alter_table('agents') as batch:
-        batch.add_column(sa.Column('workspace_dir_name', sa.String(120), nullable=True))
-    op.create_index('uq_agents_tenant_workspace_dir', 'agents', ['tenant_id', 'workspace_dir_name'], unique=True)
 
     with op.batch_alter_table('users') as batch:
         batch.add_column(sa.Column('workspace_dir_name', sa.String(120), nullable=True))
@@ -99,9 +95,6 @@ def downgrade() -> None:
         batch.drop_column('workspace_dir_name')
     op.drop_index('uq_users_workspace_dir_name', table_name='users')
     with op.batch_alter_table('users') as batch:
-        batch.drop_column('workspace_dir_name')
-    op.drop_index('uq_agents_tenant_workspace_dir', table_name='agents')
-    with op.batch_alter_table('agents') as batch:
         batch.drop_column('workspace_dir_name')
     op.drop_index('uq_tenants_workspace_dir_name', table_name='tenants')
     with op.batch_alter_table('tenants') as batch:

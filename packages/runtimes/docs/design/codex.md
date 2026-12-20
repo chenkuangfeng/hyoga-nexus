@@ -14,7 +14,7 @@
 
 #### Codex 上下文投影
 
-有快照时从系统块拆出 instructions、目录与用户输入；instructions 不再写入 developerInstructions，自定义模式改用平台组装的 baseInstructions。目录、插件和记忆参考随每轮用户输入独立提供，最后一项是最新用户请求。新线程按共享窗口以完整用户轮次从近到远选取授权历史。当前请求或参考超窗会在启动前失败。估算只覆盖本次提交内容，续聊线程占用由 Codex 报告。
+有快照时从系统块拆出 instructions、目录与用户输入；instructions 不再写入 developerInstructions，平台集成模式改用平台组装的 baseInstructions。目录、插件和记忆参考随每轮用户输入独立提供，最后一项是最新用户请求。新线程按共享窗口以完整用户轮次从近到远选取授权历史。当前请求或参考超窗会在启动前失败。估算只覆盖本次提交内容，续聊线程占用由 Codex 报告。
 
 Codex 的 contextCompaction 项按 ID 写入独立的 context_compaction 轨迹和共享开始、结束事件。重复通知去重，结束前缺少完成通知按中断关闭。该操作不触发 Native 摘要生成，也不写入平台摘要链。压缩前后 Token 数缺失时留空。model.completed 与响应快照的 context_input_tokens 取最后一次模型调用报告的输入数量，包含缓存。未收到报告或压缩后尚无新报告时为空。
 
@@ -34,8 +34,8 @@ Responses 直连和文件登录按 Turn 写入平台可见的基础指令、实�
 
 ### Codex 指令与两种模式
 
-线程准备共用基础指令参数，策略变化时冷启动。仅提示词（角色、语言、知识库名称）变化时，在支持的 CLI 上以 `thread/resume` 携带新的 `baseInstructions` 沿用线程。严格模式核验技能路径并拒绝授权根外技能与链接逃逸。自定义模式通过 Worker 的 `nexus` 服务注册单个 `toolbox`，仅在存在要求平台沙箱的已绑定技能时额外注册 `run_skill`；原生模式不注册平台 MCP。Chat Completions 与 Anthropic Messages 接收 `mcp__nexus__toolbox` / `mcp__nexus__run_skill`。
+线程准备共用基础指令参数，策略变化时冷启动。仅提示词（角色、语言、知识库名称）变化时，在支持的 CLI 上以 `thread/resume` 携带新的 `baseInstructions` 沿用线程。严格模式核验技能路径并拒绝授权根外技能与链接逃逸。平台集成模式通过 Worker 的 `nexus` 服务注册单个 `toolbox`，仅在存在要求平台沙箱的已绑定技能时额外注册 `run_skill`；原生模式不注册平台 MCP。Chat Completions 与 Anthropic Messages 接收 `mcp__nexus__toolbox` / `mcp__nexus__run_skill`。
 
-原生模式省略 `baseInstructions` 与 `developerInstructions`，保留 CLI 默认权限与环境说明。自定义模式只写 `baseInstructions`，顺序为角色、按开放工具裁剪的说明、进展与语言、知识库名称、权限说明；不写 `developerInstructions`，不包含编码规范、常驻记忆、全量技能目录或 CLI 默认长文。用 `project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，确认用户级 `CODEX_HOME` 无全局指令文件；自定义模式由部署的 `custom_mode` 放行，工具说明取自 `prompt_profile` 指定的版本档案。
+原生模式省略 `baseInstructions` 与 `developerInstructions`，保留 CLI 默认权限与环境说明。平台集成模式只写 `baseInstructions`，顺序为角色、按开放工具裁剪的说明、进展与语言、知识库名称、权限说明；不写 `developerInstructions`，不包含编码规范、常驻记忆、全量技能目录或 CLI 默认长文。用 `project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，确认用户级 `CODEX_HOME` 无全局指令文件；平台集成模式由部署的 `custom_mode` 放行，工具说明取自 `prompt_profile` 指定的版本档案。
 
 基础指令被覆盖时，`project_input` 在预算计算前检查首轮独立问候，仅对明确的问候词按宿主键省略目录。角色、插件贡献和用户原文保持不变，转换桥不按文本内容删除消息。

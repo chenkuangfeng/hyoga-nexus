@@ -12,7 +12,7 @@
 - **WHEN** 用户以原生模式发布曾在平台集成模式下编辑过的智能体
 - **THEN** 版本快照不含系统提示词、工具、技能和知识库绑定，执行时不启动平台 MCP
 
-#### Scenario: 绑定知识库与只读检索工具的自定义智能体保存成功
+#### Scenario: 绑定知识库与只读检索工具的平台集成智能体保存成功
 - **WHEN** 用户创建平台集成模式的 Codex 智能体并绑定知识库与 `search_knowledge`、`read_document` 工具
 - **THEN** 平台校验通过并持久化智能体配置
 
@@ -29,7 +29,7 @@
 - **THEN** 系统必须保留中断阶段与可获得的原始退出码，不重发，不公开 stderr、密钥或地址；本机诊断可独立验证握手和查询当前模型协议
 
 ### Requirement: Session Thread Mapping, Resume and Fork
-平台 MUST 在 `runtime_session_bindings` 中维护 `session_id` 与 Codex `thread_id` 的映射，并在工作区之外按 `(tenant_id, principal_id)` 隔离用户级 `CODEX_HOME`。线程归属以绑定为准，Worker 只恢复或分支本会话绑定或已授权来源的线程。新会话首次运行使用 `thread/start`；续聊使用 `thread/resume`（确认线程失效或无法安全同步时按授权检查结果拒绝或回退为携带已授权历史上下文种子的 `thread/start`）；完整会话分支在首次运行时直接通过 `thread/fork` 派生独立线程，消息截断分支从平台截断后的已授权历史启动新线程。
+平台 MUST 在 `runtime_session_bindings` 中维护 `session_id` 与 Codex `thread_id` 的映射，并在会话可写目录之外按 `(tenant_id, principal_id)` 隔离用户级 `CODEX_HOME`。线程归属以绑定为准，Worker 只恢复或分支本会话绑定或已授权来源的线程。新会话首次运行使用 `thread/start`；续聊使用 `thread/resume`（确认线程失效或无法安全同步时按授权检查结果拒绝或回退为携带已授权历史上下文种子的 `thread/start`）；完整会话分支在首次运行时直接通过 `thread/fork` 派生独立线程，消息截断分支从平台截断后的已授权历史启动新线程。
 
 #### Scenario: 同一会话多轮对话恢复已有线程
 - **WHEN** 已绑定 `thread_id` 的 Codex 会话提交第二轮用户消息，原线程授权与同步状态均有效

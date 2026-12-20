@@ -70,7 +70,11 @@ class GatewayState:
                 if record.get('tenant_id') and record.get('session_id'):
                     from .leases import hold, session_name
                     from .transfer import recover_publication
-                    base = settings.root / record['tenant_id'] / record['session_id']
+                    from nexus_core.workspace import WorkspaceLayout
+                    tenant, user, session = record['workspace_dirs']
+                    base = WorkspaceLayout(settings.root.resolve(), tenant, user).session(session)
+                    if base.resolve() != base:
+                        raise ValueError('Invalid remote workspace')
                     async with hold(settings.root, session_name(record['tenant_id'], record['session_id'])):
                         await asyncio.to_thread(recover_publication, base)
                 provider = self.providers.get(record['profile'])
@@ -87,11 +91,12 @@ class GatewayState:
 
     def reserve(self, execution) -> None:
         self.journal.reserve(execution.id, execution.profile)
-        self.journal.write(execution.id, tenant_id=execution.tenant_id, session_id=execution.session_id)
+        self.journal.write(execution.id, tenant_id=execution.tenant_id, session_id=execution.session_id,
+                           workspace_dirs=execution.workspace_dirs)
         if execution.profile not in self.providers:
             self.journal.write(execution.id, container_name=container_name(
-                execution.tenant_id, f'{execution.session_id}-{execution.id}', execution.profile,
-                self.profiles[execution.profile].configuration_id,
+                execution.tenant_id, f'{execution.session_id}-{execution.execution_id}', execution.profile,
+                self.profiles[execution.profile].configuration_id + '-user-data',
             ), expires_at=time.time() + execution.timeout_seconds + 120)
 
     async def execute_docker(self, execution, settings, run):

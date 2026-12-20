@@ -21,7 +21,7 @@ from nexus_platform.authz.audit import audit
 from nexus_platform.errors import Conflict, NotFound
 from nexus_platform.identity.service import require_membership, require_tenant, resolve_user
 from nexus_platform.persistence.models import (
-    Base, ActionApprovalRecord, AgentRecord, ArtifactRecord, ContextSummaryRecord,
+    Base, ActionApprovalRecord, ArtifactRecord, ContextSummaryRecord,
     MemoryDraftRecord, MemoryVersionRecord, OutboxRecord, RunDirectiveRecord, RunRecord,
     SessionAdmissionRecord, SessionRecord, TenantRecord, UserRecord,
 )
@@ -101,7 +101,7 @@ def _valid_dir_segment(value: str) -> bool:
     )
 
 
-def _remove_files(session_dirs: tuple[str, str, str, str] | None, storage_keys: list[str]) -> None:
+def _remove_files(session_dirs: tuple[str, str, str] | None, storage_keys: list[str]) -> None:
     """Remove registered copies and session-local workspaces, never shared user data.
 
     Invalid or symlinked parent paths fail closed and leave the durable work item pending.
@@ -120,18 +120,15 @@ def _remove_files(session_dirs: tuple[str, str, str, str] | None, storage_keys: 
         path.unlink(missing_ok=True)
     if session_dirs is None:
         return
-    tenant_dir, agent_dir, user_dir, session_dir = session_dirs
+    tenant_dir, user_dir, session_dir = session_dirs
     if not all(_valid_dir_segment(part) for part in session_dirs):
         raise OSError('Session workspace path escapes its root')
     workspace_root = Path(load_config().workspace_root).resolve()
-    cursor = workspace_root / 'tenants'
-    for segment in (tenant_dir, 'agents', agent_dir, 'users', user_dir, 'sessions'):
-        if cursor.is_symlink():
-            raise OSError('Session workspace path escapes its root')
-        cursor = cursor / segment
-    if cursor.is_symlink():
+    from nexus_core.workspace import WorkspaceLayout
+    directory = WorkspaceLayout(workspace_root, tenant_dir, user_dir).session(session_dir)
+    cursor = directory.parent
+    if cursor.resolve() != cursor:
         raise OSError('Session workspace path escapes its root')
-    directory = cursor / session_dir
     resolved_parent = directory.parent.resolve()
     if resolved_parent != cursor.resolve() or (resolved_parent != workspace_root and workspace_root not in resolved_parent.parents):
         raise OSError('Session workspace path escapes its root')
@@ -203,18 +200,16 @@ def _complete_deletion_locked(db: Session, session_id: UUID) -> bool:
             for run in runs:
                 record_run_usage(db, run.id)
             tenant = db.get(TenantRecord, source.tenant_id)
-            agent = db.get(AgentRecord, source.agent_id)
             owner = db.get(UserRecord, source.owner_user_id)
             session_dirs = (
-                (tenant.workspace_dir_name, agent.workspace_dir_name, owner.workspace_dir_name, source.workspace_dir_name)
-                if (tenant and agent and owner and tenant.workspace_dir_name and agent.workspace_dir_name
+                (tenant.workspace_dir_name, owner.workspace_dir_name, source.workspace_dir_name)
+                if (tenant and owner and tenant.workspace_dir_name
                     and owner.workspace_dir_name and source.workspace_dir_name)
                 else None
             )
             storage_keys = list(db.scalars(select(ArtifactRecord.storage_key).where(
                 ArtifactRecord.session_id == session_id)))
             from nexus_platform.persistence.models import RuntimeSessionBindingRecord
-            codex_owner_id = source.owner_user_id
             codex_thread_ids = tuple(
                 thread for thread in db.scalars(select(RuntimeSessionBindingRecord.external_session_id).where(
                     RuntimeSessionBindingRecord.session_id == session_id,
@@ -224,11 +219,11 @@ def _complete_deletion_locked(db: Session, session_id: UUID) -> bool:
         # Do not hold database locks during filesystem I/O. The durable deleting state
         # blocks submissions, and our publication lock excludes new artifact copies.
         _remove_files(session_dirs, storage_keys)
-        from .codex_bindings import remove_legacy_session_codex_home, remove_session_codex_rollouts
+        from .codex_bindings import remove_session_codex_rollouts
         from nexus_sandbox.settings import load_config as _load_sandbox_cfg
         codex_root = Path(_load_sandbox_cfg().workspace_root).resolve()
-        remove_session_codex_rollouts(codex_root, source.tenant_id, codex_owner_id, codex_thread_ids)
-        remove_legacy_session_codex_home(codex_root, source.tenant_id, session_id)
+        if session_dirs:
+            remove_session_codex_rollouts(codex_root, session_dirs[0], session_dirs[1], codex_thread_ids)
         with db.begin():
             source = db.scalar(select(SessionRecord).where(
                 SessionRecord.id == session_id).with_for_update().execution_options(populate_existing=True))

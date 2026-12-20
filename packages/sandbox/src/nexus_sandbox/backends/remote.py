@@ -54,9 +54,12 @@ class RemoteExecutor:
     skills_mount = '/skills'
     outputs_path = '/outputs'
 
-    def __init__(self, settings: SandboxSettings, tenant_id: str, session_id: str):
+    def __init__(self, settings: SandboxSettings, tenant_id: str, session_id: str, *,
+                 workspace_dirs: tuple[str, str, str] | None = None, execution_id: str | None = None):
         self.settings = settings
         self.tenant_id, self.session_id = tenant_id, session_id
+        self.workspace_dirs = workspace_dirs or (tenant_id, "default", session_id)
+        self.execution_id = execution_id
         self.last_cancel_confirmed = False
         self.active_request_id = None
 
@@ -137,6 +140,7 @@ class RemoteExecutor:
         request_id = uuid4().hex
         payload = json.dumps({
             'id': request_id, 'profile': settings.remote_profile,
+            'workspace_dirs': self.workspace_dirs, 'execution_id': self.execution_id or request_id,
             'tenant_id': self.tenant_id, 'session_id': self.session_id, 'command': command, 'cwd': cwd,
             'timeout_seconds': timeout_seconds, 'output_limit': limit, 'env': env, 'stdin': stdin,
             'network': settings.network,

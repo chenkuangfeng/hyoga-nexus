@@ -367,12 +367,11 @@ def test_async_worker_background_pass_builds_private_v2_and_load_skill_reports_p
         found = skill_service.skill_files(db, tenant.id, agent.id, 'dep-skill', user_id=user.id)
         assert found is not None and 'requirements.txt' in found[1]
         # Background activation must also materialize the private skill under users/<user>/skills/<name>@<hash>.
-        from nexus_platform.persistence.models import AgentRecord, TenantRecord, UserRecord
+        from nexus_platform.persistence.models import TenantRecord, UserRecord
         from nexus_sandbox.skills import directory_name, skill_workspace_for
         t_row = db.get(TenantRecord, tenant.id)
-        a_row = db.get(AgentRecord, agent.id)
         u_row = db.get(UserRecord, user.id)
-        ws = skill_workspace_for(sandbox, tenant_dir=t_row.workspace_dir_name, agent_dir=a_row.workspace_dir_name,
+        ws = skill_workspace_for(sandbox, tenant_dir=t_row.workspace_dir_name,
                                  user_dir=u_row.workspace_dir_name)
         projected_dir = ws.skills_dir / directory_name('dep-skill', found[0])
         assert (projected_dir / 'SKILL.md').is_file()
@@ -423,7 +422,7 @@ def test_save_skill_projects_all_attachment_files_immediately_after_draft_delete
     context = ContextPreparationService(database).prepare(task_id, 'w1')
     store = DurableRuntimeStore(database, context, 'w1', task_id)
     dirs = context.workspace_dirs
-    ws = skill_workspace_for(sandbox, tenant_dir=dirs[0], agent_dir=dirs[1], user_dir=dirs[2])
+    ws = skill_workspace_for(sandbox, tenant_dir=dirs[0], session_dir=dirs[2], user_dir=dirs[1])
     services = RunServices(store, {}, sandbox=None, skill_workspace=ws)
 
     skill_md = '---\nname: ready-proj\ndescription: Skill with scripts and refs\ntools: []\n---\nRun helper.\n'

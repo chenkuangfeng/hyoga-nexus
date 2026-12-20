@@ -379,7 +379,7 @@ def knowledge_settings(path: Path | None = None) -> KnowledgeSettings:
                              wiki_retry_reasoning_effort)
 
 
-CODEX_AUTH_MODES = ("model_profile", "codex_home", "auto")
+
 
 #: Hardening flags used when ``[codex.features]`` is absent. An explicit table replaces this set so
 #: that an operator can rename or drop a key for the deployed CLI release.
@@ -398,7 +398,6 @@ class CodexSettings:
     ``auth_mode`` selects how model credentials reach ``codex app-server``:
     - ``model_profile`` (default): inject the Run's authorized platform ModelProfile API key per subprocess;
     - ``codex_home``: rely on pre-authenticated credentials inside ``codex_home``;
-    - ``auto``: prefer the ModelProfile credential when present, otherwise fall back to ``codex_home``.
     """
 
     enabled: bool = False
@@ -409,7 +408,6 @@ class CodexSettings:
     startup_timeout_seconds: float = 15.0
     strict_isolation: bool = False
     skill_write_tenants: tuple[str, ...] = ()
-    native_shell_tenants: tuple[str, ...] = ()
     #: Operator declarations for behavior the platform cannot verify at runtime. Off unless the
     #: deployed CLI release has been checked; the detected version is diagnostic only.
     custom_mode: bool = False
@@ -417,109 +415,70 @@ class CodexSettings:
     steer: bool = False
     #: Tool-guidance resource name for custom mode (``tool_guidelines-<profile>.json``).
     prompt_profile: str = ""
-    #: ``features.<name>=<bool>`` hardening flags passed to ``codex app-server``; operators replace
-    #: the default set when a CLI release renames a feature key.
+    #: ``features.<name>=<bool>`` hardening flags passed to ``codex app-server``.
+    #: Deployments can rename keys only.
     feature_flags: tuple[tuple[str, bool], ...] = DEFAULT_CODEX_FEATURES
 
 
 def codex_settings(path: Path | None = None) -> CodexSettings:
     """Read ``[codex]`` from ``configs/nexus.toml`` with strict type validation."""
     values = section("codex", path)
-    enabled = values.get("enabled", False)
-    if not isinstance(enabled, bool):
-        raise DatabaseConfigurationError(f"{_FILE} [codex].enabled must be true or false")
-    codex_bin = values.get("codex_bin", "codex")
-    if not isinstance(codex_bin, str) or not codex_bin.strip():
-        raise DatabaseConfigurationError(f"{_FILE} [codex].codex_bin must be a non-empty string")
-    auth_mode = values.get("auth_mode", "model_profile")
-    if not isinstance(auth_mode, str) or auth_mode.strip() not in CODEX_AUTH_MODES:
-        raise DatabaseConfigurationError(
-            f"{_FILE} [codex].auth_mode must be one of: {', '.join(CODEX_AUTH_MODES)}"
-        )
-    raw_home = values.get("codex_home")
-    codex_home: Path | None = None
-    if raw_home is not None:
-        if not isinstance(raw_home, str):
-            raise DatabaseConfigurationError(f"{_FILE} [codex].codex_home must be a string")
-        if raw_home.strip():
-            codex_home = Path(raw_home.strip())
-    network_access = values.get("network_access", False)
-    if not isinstance(network_access, bool):
-        raise DatabaseConfigurationError(f"{_FILE} [codex].network_access must be true or false")
-    startup_timeout = values.get("startup_timeout_seconds", 15.0)
-    if isinstance(startup_timeout, bool) or not isinstance(startup_timeout, (int, float)) or not 1.0 <= float(startup_timeout) <= 120.0:
-        raise DatabaseConfigurationError(f"{_FILE} [codex].startup_timeout_seconds must be a number in [1, 120]")
-    if "instruction_mode" in values:
-        # 模式属于智能体版本，不再由部署级指令模式决定提示词内容。
-        raise DatabaseConfigurationError(
-            f"Delete [codex].instruction_mode from {_FILE}; choose original or custom per agent")
-    strict = values.get("strict_isolation", False)
-    if not isinstance(strict, bool):
-        raise DatabaseConfigurationError("Invalid [codex] strict_isolation")
 
-    def declared(key: str) -> bool:
-        value = values.get(key, False)
+    def check(table: object, label: str, keys: set[str]) -> dict:
+        if not isinstance(table, dict):
+            raise DatabaseConfigurationError(f"[{label}] must be a table")
+        unknown = set(table) - keys
+        if unknown:
+            raise DatabaseConfigurationError(f"Unknown [{label}] keys: {', '.join(sorted(unknown))}")
+        return table
+
+    def flag(table: dict, key: str) -> bool:
+        value = table.get(key, False)
         if not isinstance(value, bool):
-            raise DatabaseConfigurationError(f"{_FILE} [codex].{key} must be true or false")
+            raise DatabaseConfigurationError(f"[codex] {key} must be true or false")
         return value
 
-    custom_mode = declared("custom_mode")
-    isolated_skills = declared("isolated_skills")
-    steer = declared("steer")
-    raw_profile = values.get("prompt_profile", "")
-    if not isinstance(raw_profile, str):
-        raise DatabaseConfigurationError(f"{_FILE} [codex].prompt_profile must be a string")
-    prompt_profile = raw_profile.strip()
-    if prompt_profile and not (
-        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", prompt_profile) and ".." not in prompt_profile
-    ):
-        raise DatabaseConfigurationError(f"{_FILE} [codex].prompt_profile must be a simple resource name")
-    if custom_mode and not prompt_profile:
-        raise DatabaseConfigurationError(f"{_FILE} [codex].prompt_profile is required when custom_mode is true")
-    if strict and not isolated_skills:
-        raise DatabaseConfigurationError(f"{_FILE} [codex].strict_isolation requires isolated_skills = true")
-    raw_features = values.get("features")
-    if raw_features is None:
-        features = DEFAULT_CODEX_FEATURES
-    else:
-        if not isinstance(raw_features, dict):
-            raise DatabaseConfigurationError(f"{_FILE} [codex.features] must be a table")
-        entries: list[tuple[str, bool]] = []
-        for name, enabled_flag in raw_features.items():
-            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", name):
-                raise DatabaseConfigurationError(f"{_FILE} [codex.features] keys must be feature names")
-            if not isinstance(enabled_flag, bool):
-                raise DatabaseConfigurationError(f"{_FILE} [codex.features].{name} must be true or false")
-            entries.append((name, enabled_flag))
-        features = tuple(sorted(entries))
+    def text(table: dict, key: str, default: str = "") -> str:
+        if key not in table:
+            return default
+        value = table[key]
+        if not isinstance(value, str) or not value.strip():
+            raise DatabaseConfigurationError(f"[codex] {key} must be a non-empty string")
+        return value.strip()
 
-    def names(key: str) -> tuple[str, ...]:
-        entries = values.get(key, [])
-        if not isinstance(entries, list) or not all(isinstance(item, str) and item.strip() for item in entries):
-            raise DatabaseConfigurationError(f"[codex].{key} must be an array of names")
-        return tuple(dict.fromkeys(item.strip() for item in entries))
-
+    check(values, "codex", {"enabled", "bin", "login_source", "capabilities", "isolation", "feature_keys"})
+    capabilities = check(values.get("capabilities", {}), "codex.capabilities",
+                         {"prompt_profile", "isolated_skills", "steer"})
+    isolation = check(values.get("isolation", {}), "codex.isolation",
+                      {"enforce", "allow_command_network", "write_tenants"})
+    slots = ("skip_host_skills", "skill_mcp_install", "memory")
+    overrides = check(values.get("feature_keys", {}), "codex.feature_keys", set(slots))
+    features = tuple((text(overrides, slot, name), enabled)
+                     for slot, (name, enabled) in zip(slots, DEFAULT_CODEX_FEATURES, strict=True))
+    if (len({name for name, _ in features}) != len(slots)
+            or any(not re.fullmatch(r"[A-Za-z0-9_]{1,64}", name) for name, _ in features)):
+        raise DatabaseConfigurationError("Invalid or duplicate [codex.feature_keys] mapping")
+    profile = text(capabilities, "prompt_profile")
+    if profile and (".." in profile or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", profile)):
+        raise DatabaseConfigurationError("Invalid [codex.capabilities].prompt_profile")
+    strict = flag(isolation, "enforce")
+    isolated = flag(capabilities, "isolated_skills")
+    if strict and not isolated:
+        raise DatabaseConfigurationError("[codex.isolation].enforce requires isolated_skills")
+    ids = isolation.get("write_tenants", [])
+    if not isinstance(ids, list) or any(not isinstance(item, str) for item in ids):
+        raise DatabaseConfigurationError("write_tenants must be a list of UUIDs")
     try:
-        tenants = tuple(str(UUID(value)) for value in names("skill_write_tenants"))
-        shell_tenants = tuple(str(UUID(value)) for value in names("native_shell_tenants"))
+        tenants = tuple(dict.fromkeys(str(UUID(item)) for item in ids))
     except ValueError:
-        raise DatabaseConfigurationError("[codex].skill_write_tenants must contain tenant UUIDs") from None
-    if shell_tenants and (not strict or network_access or not set(shell_tenants).issubset(tenants)):
-        raise DatabaseConfigurationError("Native shell requires isolated write tenants without network access")
+        raise DatabaseConfigurationError("write_tenants must contain tenant UUIDs") from None
     if tenants and not strict:
-        raise DatabaseConfigurationError("Codex skill writes require strict_isolation")
+        raise DatabaseConfigurationError("write_tenants requires [codex.isolation].enforce")
+    login = text(values, "login_source")
     return CodexSettings(
-        enabled=enabled,
-        codex_bin=codex_bin.strip(),
-        strict_isolation=strict,
-        skill_write_tenants=tenants, native_shell_tenants=shell_tenants,
-        auth_mode=auth_mode.strip(),
-        codex_home=codex_home,
-        network_access=network_access,
-        startup_timeout_seconds=float(startup_timeout),
-        custom_mode=custom_mode,
-        isolated_skills=isolated_skills,
-        steer=steer,
-        prompt_profile=prompt_profile,
-        feature_flags=features,
+        enabled=flag(values, "enabled"), codex_bin=text(values, "bin", "codex"),
+        auth_mode="codex_home" if login else "model_profile", codex_home=Path(login) if login else None,
+        network_access=flag(isolation, "allow_command_network"), strict_isolation=strict,
+        skill_write_tenants=tenants, custom_mode=bool(profile), isolated_skills=isolated,
+        steer=flag(capabilities, "steer"), prompt_profile=profile, feature_flags=features,
     )

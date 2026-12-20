@@ -1,4 +1,4 @@
-# Codex 工具与资源选择（待确认）
+# Codex 工具与资源选择
 
 适用于个人和企业智能体共享编辑器。沿用 WeKnora `frontend/src/views/agent/AgentEditorModal.vue` 的模式单选、分组设置和条件展示。Codex 按实际授权动作组织选项，不复用 Native 的基础工具清单。执行和安全边界见[运行模式设计](../design.md)。
 

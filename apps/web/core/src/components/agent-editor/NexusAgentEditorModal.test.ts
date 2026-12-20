@@ -132,7 +132,7 @@ test('Codex 展示全部选项，单选和批量跳过不兼容技能与工具�
  vm.form.runtime_type = 'codex'
  assert.equal(vm.toolGroups[0].tools.length,5)
  assert.equal(vm.skillGroups[0].items.length,4)
- assert.equal(vm.skillReason(skillEntry('script','builtin',{tools:['run_skill']})), 'nexusAgent.codexDependency')
+ assert.equal(vm.skillReason(skillEntry('script','builtin',{tools:['run_skill']})), '')
  assert.deepEqual(listed.map(skill => vm.skillReason(skill)), [
   'nexusAgent.codexLocal','nexusAgent.codexDependency','nexusAgent.codexCapability','',
  ])
@@ -144,7 +144,10 @@ test('Codex 展示全部选项，单选和批量跳过不兼容技能与工具�
  vm.onGroupSwitch('base',false)
  vm.onSkillGroupSwitch('builtin',true)
  assert.deepEqual(Array.from(vm.form.skills,(item:{name:string})=>item.name),['files'])
- assert.deepEqual(Array.from(vm.form.allowed_tools),['load_skill','read_skill_file','web_fetch'])
+ assert.deepEqual(Array.from(vm.form.allowed_tools),[])
+ vm.onToolSwitch(tools[4],true)
+ vm.onSkillSwitch(listed[3],false)
+ assert.deepEqual(Array.from(vm.form.allowed_tools),['web_fetch'])
 })
 
 test('Codex 原生模式隐藏平台配置，切换自定义显示并预填短模板', async t => {

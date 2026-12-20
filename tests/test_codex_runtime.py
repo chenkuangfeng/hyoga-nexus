@@ -931,8 +931,8 @@ def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
     assert "include_permissions_instructions=false" in custom["last_argv"]
     assert any("mcp_servers.nexus.url" in arg for arg in custom["last_argv"])
     home = Path(custom["home"])
-    assert home.parts[-3] == str(tenant.id) and home.parent.name == "users"
-    assert home.name == str(principal_id)
+    assert home.parts[-3] == "users" and home.name == ".codex"
+    assert home.parent.name and home.parts[-5] == "tenants"
 
     # 自定义模式拒绝 CODEX_HOME 中的全局指令文件。
     (home / "AGENTS.md").write_text("global rules", encoding="utf-8")
@@ -1196,7 +1196,7 @@ def test_read_only_home_isolation_and_policy_confirmation(database, fake_codex_e
         asyncio.run(_claim_and_run_async(database, settings))
         data = state()
         home = Path(data["home"])
-        assert home.parts[-3] == str(tenant.id) and home.parent.name == "users"
+        assert home.parts[-3] == "users" and home.name == ".codex"
         assert data["has_login"] and (home / "auth.json").is_file()
         assert not (home / "config.toml").exists()
         assert 'sandbox_mode="read-only"' in data["last_argv"]
@@ -1211,14 +1211,14 @@ def test_read_only_home_isolation_and_policy_confirmation(database, fake_codex_e
 def test_user_home_is_shared_and_rollouts_are_reclaimed(tmp_path):
     """同一用户的线程共用一个目录；删除会话只删绑定线程，不删除他人或其他线程。"""
     from nexus_platform.sessions.codex_bindings import (
-        cleanup_legacy_session_codex_homes, remove_session_codex_rollouts, remove_user_codex_home, user_codex_home,
+        remove_session_codex_rollouts, remove_user_codex_home, user_codex_home,
     )
 
     tenant, principal, other = new_id(), new_id(), new_id()
     home = user_codex_home(tmp_path, tenant, principal)
     assert home != user_codex_home(tmp_path, tenant, other)
     assert home != user_codex_home(tmp_path, new_id(), principal)
-    assert home.parts[-3:] == (str(tenant), "users", str(principal))
+    assert home.parts[-4:] == (str(tenant), "users", str(principal), ".codex")
     folder = home / "sessions/2026/12"
     folder.mkdir(parents=True)
     selected = folder / "rollout-date-abc.jsonl"
@@ -1228,17 +1228,11 @@ def test_user_home_is_shared_and_rollouts_are_reclaimed(tmp_path):
     remove_session_codex_rollouts(tmp_path, tenant, principal, ("abc",))
     assert not selected.exists() and kept.read_text() == "other"
 
-    # 升级前的会话级目录仅清理 UUID 目录，用户级 home 保留。
-    legacy = tmp_path / ".codex_homes" / str(tenant) / str(new_id())
-    legacy.mkdir(parents=True)
-    assert cleanup_legacy_session_codex_homes(tmp_path) == 1
-    assert not legacy.exists() and home.exists()
-
     remove_user_codex_home(tmp_path, tenant, principal)
     assert not home.exists()
     redirected = new_id()
-    users = tmp_path / ".codex_homes" / str(tenant) / "users"
-    users.mkdir(parents=True)
+    users = tmp_path / "tenants" / str(tenant) / "users"
+    users.mkdir(parents=True, exist_ok=True)
     real = users / str(principal)
     real.mkdir()
     (users / str(redirected)).symlink_to(real, target_is_directory=True)
@@ -1812,7 +1806,7 @@ def test_codex_steer_receipt(database, fake_codex_env, monkeypatch, ack):
 
 
 @pytest.mark.parametrize("auth,protocol", [
-    ("model_profile", "openai_chat_completions"), ("auto", "anthropic_messages"),
+    ("model_profile", "openai_chat_completions"), ("model_profile", "anthropic_messages"),
 ])
 def test_custom_profile_uses_private_bridge(database, fake_codex_env, auth, protocol):
     """子进程仅收到本地模型路由。"""
@@ -2282,27 +2276,22 @@ def test_codex_skill_policy_configuration(tmp_path):
     scope = "e3607788-4721-492e-88dd-a491beb63117"
     path.write_text('[codex]\nenabled=true\n')
     assert codex_settings(path).skill_write_tenants == ()
-    for invalid in ('strict_isolation="yes"',
-                    'skill_write_tenants=["bad"]\nstrict_isolation=true', f'skill_write_tenants=["{scope}"]'):
+    for invalid in ('strict_isolation="yes"', '[codex.isolation]\nwrite_tenants=["bad"]',
+                    f'[codex.isolation]\nwrite_tenants=["{scope}"]', 'instruction_mode="empty"',
+                    'auth_mode="auto"', 'startup_timeout_seconds=30', '[codex.features]\nmemories=true'):
         path.write_text("[codex]\n" + invalid)
         with pytest.raises(DatabaseConfigurationError):
             codex_settings(path)
-    path.write_text('[codex]\nenabled=true\ninstruction_mode="empty"\n')
-    with pytest.raises(DatabaseConfigurationError, match="Delete .*instruction_mode"):
-        codex_settings(path)
-    path.write_text(f'''[codex]
+    path.write_text(f"""[codex]
 enabled=true
-strict_isolation=true
+[codex.capabilities]
 isolated_skills=true
-skill_write_tenants=["{scope}"]
-default_tools=["load_skill", "load_skill"]
-default_skills=["demo-ping"]
-native_default_skills=["weekly-report"]
-''')
+[codex.isolation]
+enforce=true
+write_tenants=["{scope}"]
+""")
     settings = codex_settings(path)
     assert settings.skill_write_tenants == (scope,)
-    # 旧部署可以保留这些键，加载时忽略，不向外暴露。
-    assert not any(hasattr(settings, key) for key in ("default_tools", "default_skills", "native_default_skills"))
 
 
 def test_codex_capability_declarations_are_config_driven(tmp_path):
@@ -2318,43 +2307,32 @@ def test_codex_capability_declarations_are_config_driven(tmp_path):
     assert settings.prompt_profile == ""
     assert ("memories", False) in settings.feature_flags
 
-    path.write_text('[codex]\nenabled=true\ncustom_mode=true\n')
-    with pytest.raises(DatabaseConfigurationError, match="prompt_profile"):
-        codex_settings(path)
-    path.write_text('[codex]\nenabled=true\nstrict_isolation=true\n')
-    with pytest.raises(DatabaseConfigurationError, match="isolated_skills"):
-        codex_settings(path)
-    for invalid in ('custom_mode="yes"', 'prompt_profile="../x"', 'steer=1'):
+    for invalid in ('capabilities.prompt_profile=""', 'capabilities.prompt_profile="../x"',
+                    'capabilities.steer=1', 'isolation.enforce=true', 'feature_keys.memory="bad-key"',
+                    'feature_keys.memory="skip_host_skill_discovery"', 'feature_keys.unknown="x"'):
         path.write_text("[codex]\n" + invalid)
         with pytest.raises(DatabaseConfigurationError):
             codex_settings(path)
-
-    path.write_text('''[codex]
+    path.write_text("""[codex]
 enabled=true
-custom_mode=true
+bin="custom-cli"
+login_source="/secure"
+[codex.capabilities]
 prompt_profile="0.178.0"
 steer=true
-[codex.features]
-memories = true
-new_flag = false
-''')
+[codex.feature_keys]
+memory="new_memory"
+""")
     settings = codex_settings(path)
-    assert settings.custom_mode is True and settings.steer is True
+    assert settings.custom_mode and settings.steer and settings.codex_bin == "custom-cli"
+    assert settings.auth_mode == "codex_home" and settings.codex_home == Path("/secure")
     assert settings.prompt_profile == "0.178.0"
-    assert settings.feature_flags == (("memories", True), ("new_flag", False))
-
-    path.write_text('[codex]\nenabled=true\n[codex.features]\nmemories = "no"\n')
-    with pytest.raises(DatabaseConfigurationError):
-        codex_settings(path)
-    path.write_text('[codex]\nenabled=true\n[codex.features]\nbad-name = true\n')
-    with pytest.raises(DatabaseConfigurationError):
-        codex_settings(path)
+    assert ("new_memory", False) in settings.feature_flags and len(settings.feature_flags) == 3
 
 
-@pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN") or not Path("/usr/bin/bwrap").exists(),
-                    reason="requires a local Codex CLI and Linux bwrap")
-def test_cli_native_skill_mount(database, tmp_path, monkeypatch):
-    """本机真实 CLI 和挂载，模拟模型、租户档位验收。"""
+@pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires a local Codex CLI")
+def test_cli_skill_resource_without_mount(database, tmp_path, monkeypatch):
+    """通过 MCP 按需读取文本，不向 CLI 暴露脚本和宿主机目录。"""
     import httpx
     import re
     from types import SimpleNamespace
@@ -2363,17 +2341,17 @@ def test_cli_native_skill_mount(database, tmp_path, monkeypatch):
 
     monkeypatch.setattr("nexus_platform.skills.codex.authoring_tools", lambda *_: {"run_skill"})
     principal, tenant, model, agent, session = _create_codex_stack(database,
-        tools=("load_skill", "search_skills", "read_skill_file", "run_skill"), protocol="openai_chat_completions")
+        tools=("load_skill", "search_skills", "read_skill_file"), protocol="openai_chat_completions")
     scope = (str(tenant.id),)
     settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"], strict_isolation=True,
-                             isolated_skills=True, skill_write_tenants=scope, native_shell_tenants=scope)
+                             isolated_skills=True, skill_write_tenants=scope)
     monkeypatch.setattr("nexus_platform.configuration.codex_settings", lambda: settings)
     monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker")
     monkeypatch.setattr(service, "exec_skill_available", lambda *_: True)
     from nexus_platform.runs.tool_gates import GateFacts
     monkeypatch.setattr("nexus_platform.runs.tool_gates.deployment_gate_facts", lambda *_: GateFacts(True, True))
     monkeypatch.setattr("nexus_sandbox.settings.load_config",
-                        lambda: SimpleNamespace(get=lambda _: SimpleNamespace(backend="bwrap")))
+                        lambda: SimpleNamespace(get=lambda _: SimpleNamespace(backend="bwrap", workspace_quota_mb=512)))
     requests = []
 
     def respond(request):
@@ -2384,12 +2362,7 @@ def test_cli_native_skill_mount(database, tmp_path, monkeypatch):
         name = "mcp__nexus__toolbox"
         args = {"action": "search", "query": "text-stats"} if not i else {"action": "load", "name": "text-stats"}
         if i == 2:
-            path = re.search(r"/skills/[0-9a-f-]+-exec", str(data["messages"][-1]))
-            if path:
-                cmd = (f"test ! -w {path[0]}/SKILL.md && test -z \"$NEXUS_MCP_BEARER_TOKEN$NEXUS_CODEX_API_KEY\" "
-                       f"&& cat {path[0]}/SKILL.md && printf 'hello world' | /runtime/python3 {path[0]}/scripts/count.py")
-                names = {tool["function"]["name"] for tool in data["tools"]}
-                name, args = ("exec_command", {"cmd": cmd}) if "exec_command" in names else ("shell_command", {"command": cmd})
+            args["path"] = "refs/example.md"
         if i < 3:
             msg = {"role": "assistant", "content": None, "tool_calls": [{"type": "function", "id": f"read_{i}",
                 "function": {"name": name, "arguments": json.dumps(args)}}]}
@@ -2407,12 +2380,12 @@ def test_cli_native_skill_mount(database, tmp_path, monkeypatch):
     root = Path("skills/general/text-stats")
     with database() as db, db.begin():
         service._publish_version(db, tenant.id, run.principal_id, (root / "SKILL.md").read_text(),
-            {"scripts/count.py": (root / "scripts/count.py").read_text()}, "private",
+            {"scripts/count.py": (root / "scripts/count.py").read_text(), "refs/example.md": "resource-123"}, "private",
             owner_user_id=run.principal_id, agent_id=agent.id)
     asyncio.run(asyncio.wait_for(_claim_and_run_async(database, settings), 60))
     with database() as db:
         row = db.get(RunRecord, run.id)
         assert row.status == "completed", (row.error_code, row.error_details, len(requests))
     assert "text-stats" in str(requests[1]["messages"][-1])
-    assert "/skills/" in str(requests[2]["messages"][-1]), requests[2]["messages"][-1]
-    assert "characters" in str(requests[3]["messages"][-1]) and "11" in str(requests[3]["messages"][-1]), requests[3]["messages"][-1]
+    assert "/skills/" not in str(requests[2]["messages"][-1])
+    assert "resource-123" in str(requests[3]["messages"][-1])

@@ -200,7 +200,7 @@ def test_save_skill_projects_ready_version_clears_draft_and_load_skill_lists_fil
     created = call('manage_skill', action='create', skill_md=scripted_md,
                    files={'requirements.txt': '', 'scripts/analyze.py': 'print("ok")\n'})
     assert created.error_code is None
-    draft_dir = sandbox.skills_dir / 'drafts' / 'ak-helper'
+    draft_dir = sandbox.files.roots['/drafts'] / 'ak-helper'
     assert (draft_dir / 'scripts' / 'analyze.py').is_file()
 
     # Save -> draft mirror removed, hashed ready skill immediately projected, session skill snapshot cleared.
@@ -296,7 +296,7 @@ def test_author_in_drafts_and_copy_saved_skill_to_drafts_for_edits(database, run
     ran = call('bash', command='python3 scripts/calc.py', cwd='/drafts/direct-skill')
     assert ran.error_code is None and 'v1' in ran.data
     # Simulate Python bytecode cache inside scripts/ that must be ignored on save.
-    pycache = sandbox.skills_dir / 'drafts' / 'direct-skill' / 'scripts' / '__pycache__'
+    pycache = sandbox.files.roots['/drafts'] / 'direct-skill' / 'scripts' / '__pycache__'
     pycache.mkdir(parents=True, exist_ok=True)
     (pycache / 'calc.cpython-311.pyc').write_bytes(b'\x00\x01')
     assert not sandbox.files.roots['/workspace'].exists()
@@ -304,14 +304,14 @@ def test_author_in_drafts_and_copy_saved_skill_to_drafts_for_edits(database, run
     # Save directly from /drafts/direct-skill/ without needing manage_skill(create).
     saved_v1 = call('save_skill', name='direct-skill')
     assert saved_v1.error_code is None and 'version 1' in saved_v1.data
-    assert not (sandbox.skills_dir / 'drafts' / 'direct-skill').exists()
+    assert not (sandbox.files.roots['/drafts'] / 'direct-skill').exists()
     assert 'print("v1")' in call('read_skill_file', name='direct-skill', path='scripts/calc.py').data
 
     # 2. Modify the saved skill: manage_skill(view) copies it from the saved version into /drafts/direct-skill/.
     viewed = call('manage_skill', action='view', name='direct-skill')
     assert viewed.error_code is None
     assert 'Draft directory: /drafts/direct-skill (copied from saved skill)' in viewed.data
-    assert (sandbox.skills_dir / 'drafts' / 'direct-skill' / 'scripts' / 'calc.py').is_file()
+    assert (sandbox.files.roots['/drafts'] / 'direct-skill' / 'scripts' / 'calc.py').is_file()
 
     # Edit directly under /drafts/direct-skill/, test with bash, then save as version 2.
     assert call('edit_file', path='/drafts/direct-skill/scripts/calc.py',
@@ -328,7 +328,7 @@ def test_private_skill_supports_requirements_txt_and_package_json_manifests(data
     from nexus_tools.builtins.services import RunServices
 
     monkeypatch.setattr('nexus_platform.skills.service.sandbox_can_build', lambda db, profile: True)
-    ws = skill_workspace_for(tmp_path / 'ws', tenant_dir='t', agent_dir='a', user_dir='u')
+    ws = skill_workspace_for(tmp_path / 'ws', tenant_dir='t', session_dir='session', user_dir='u')
     services = RunServices(run.store, {}, sandbox=None, skill_workspace=ws)
 
     def call(tool_name, **arguments):
@@ -362,7 +362,7 @@ def test_private_skill_requires_manifest_for_python_and_nodejs_scripts(database,
     from nexus_tools.builtins.services import RunServices
 
     monkeypatch.setattr('nexus_platform.skills.service.sandbox_can_build', lambda db, profile: True)
-    ws = skill_workspace_for(tmp_path / 'ws', tenant_dir='t', agent_dir='a', user_dir='u')
+    ws = skill_workspace_for(tmp_path / 'ws', tenant_dir='t', session_dir='session', user_dir='u')
     services = RunServices(run.store, {}, sandbox=None, skill_workspace=ws)
 
     def call(tool_name, **arguments):

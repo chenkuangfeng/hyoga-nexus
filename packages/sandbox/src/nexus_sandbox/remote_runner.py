@@ -9,6 +9,7 @@ import signal
 import sys
 from dataclasses import asdict, dataclass
 
+from nexus_core.workspace import segment
 from nexus_core.sandbox import ExecResult, SandboxError
 
 from . import paths
@@ -37,6 +38,8 @@ class Execution:
     stdin: str | None
     network: str
     limits: dict[str, float] | None
+    workspace_dirs: list[str]
+    execution_id: str
     policy_digest: str = ''
 
 
@@ -46,6 +49,12 @@ def parse_execution(raw: bytes) -> Execution:
         if len(raw) > MAX_REQUEST:
             raise ValueError
         request = Execution(**json.loads(raw))
+        if not isinstance(request.workspace_dirs, list) or len(request.workspace_dirs) != 3:
+            raise ValueError
+        for component in request.workspace_dirs:
+            segment(component)
+        if not _SCOPE_ID.fullmatch(request.execution_id):
+            raise ValueError
         if (not REQUEST_ID.fullmatch(request.id) or not PROFILE_NAME.fullmatch(request.profile)
                 or not _SCOPE_ID.fullmatch(request.tenant_id) or not _SCOPE_ID.fullmatch(request.session_id)
                 or not isinstance(request.command, str) or not request.command.strip() or len(request.command) > 20_000
@@ -80,9 +89,11 @@ async def execute(request: Execution, settings: SandboxSettings, *, backend: str
         raise SandboxError('sandbox_remote_policy_mismatch')
     docker = DockerBackend(settings, lifetime=math.ceil(request.timeout_seconds) + 60) if backend == 'docker' else None
     manager = SandboxManager(settings, docker=docker)
+    tenant, user, name = request.workspace_dirs
     session = manager.session(
         request.tenant_id, request.session_id, default_timeout=request.timeout_seconds,
-        output_limit=request.output_limit, execution_id=request.id,
+        output_limit=request.output_limit, execution_id=request.execution_id,
+        tenant_dir=tenant, user_dir=user, session_dir=name,
     )
     try:
         return await session.exec(request.command, cwd=request.cwd, timeout_seconds=request.timeout_seconds,

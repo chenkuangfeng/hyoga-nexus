@@ -15,13 +15,13 @@ Linux/Docker 命令使用 `/bin/sh`，Windows 使用 `cmd.exe /d /s /c`。local 
 
 local 保留超时、取消和有界输出。Linux/Docker 支持原有后台作业；Windows 当前支持前台命令和技能，后台作业返回 `sandbox_background_unsupported`。Windows 文件工具采用路径检查和原子替换，不声明 Linux 目录描述符方式的链接竞态防护。真实 Windows 节点验证仍需在目标系统执行。
 
-Native Run 按空间 → 智能体 → 用户在 `<workspace_root>/tenants/<tenant>/agents/<agent>/users/<user>/` 组织持久目录：`home/` 作为隔离的子进程 `HOME`，`skills/` 保存从数据库按内容哈希投射的只读技能版本与可重建草稿镜像，`data/` 是该用户在此智能体下共享的数据区（`data/tmp/` 为临时目录）。多 Worker 部署必须将 `workspace_root` 配置为 API/worker 共享的持久卷；技能数据库仍是事实源，工作区缓存不代表授权。
+用户根为 `tenants/<tenant>/users/<user>/`。用户级 `.codex/` 保留完整 CLI 状态，`home/`、`data/`、`skills/`、`sessions/<session>/{workspace,outputs}/` 直接位于用户根下，草稿镜像位于对应会话的 `drafts/`。
 
 ## 工作区根目录
 
-local 与 Docker/bwrap 等后端共用 `[sandbox].workspace_root`，新部署默认 `data/workspaces`，相对于 API/Worker 启动目录解析。顶层收敛为 `runtime/`、`artifacts/` 与 `tenants/`；会话文件按需懒创建在 `<根>/tenants/<tenant>/agents/<agent>/users/<user>/sessions/<session>/{workspace,outputs}`，无文件写入的纯对话 Run 结束后会自动清理空会话目录。部署中建议显式填写所有进程可访问的绝对路径。
+所有后端默认使用 `data/workspaces`，显式 `[sandbox].workspace_root` 优先。API 与 Worker 必须使用相同的根目录。
 
-显式配置的路径保持不变；未配置且已有 `data/sandbox` 目录时继续使用旧目录（即使 `data/workspaces` 同时存在），保留会话数据、技能环境、控制注册与产物位置，不自动搬迁。已有部署切换根目录前，应由运维迁移数据并同步 API/Worker 配置；不要直接用新样例覆盖原路径。配置节点 `[sandbox]` 和控制文件名保持兼容，不影响 local 的直接执行语义。
+系统技能缓存在 `runtime/skills/`，空间技能缓存在 `tenants/<tenant>/skills/`，私有技能保存在所属用户的 `skills/`。平台执行端按授权创建 `runtime/skill_views/<execution_id>/` 临时视图，脚本数据与临时文件分别使用 `data/skills/<skill_id>/` 和 `data/tmp/<execution_id>/`。
 
 ## 模块
 

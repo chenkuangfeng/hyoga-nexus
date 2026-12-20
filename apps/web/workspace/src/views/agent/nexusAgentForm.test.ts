@@ -207,7 +207,7 @@ test('codex runtime preserves runtime_type and filters unsupported native-only t
   const draft = draftFromForm(switched, null, null, TENANT)
   assert.equal(draft.runtime_type, 'codex')
   const toolIds = draft.resource_bindings.filter(b => b.kind === 'tool').map(b => b.resource_id).sort()
-  assert.deepEqual(toolIds, ['load_skill', 'read_skill_file', 'search_knowledge', 'web_search'])
+  assert.deepEqual(toolIds, ['load_skill', 'read_skill_file', 'search_knowledge', 'search_skills', 'web_search'])
 })
 
 test('Codex mode round-trips and original mode strips prompt and platform bindings', () => {

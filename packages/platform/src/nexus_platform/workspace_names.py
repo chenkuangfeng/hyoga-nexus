@@ -1,6 +1,6 @@
 """Stable directory names for workspace trees (openspec 2026-12-08-workspace-agent-layout).
 
-Tenant, agent, and user directory names are derived from display names without embedding UUIDs,
+Tenant and user directory names are derived from display names without embedding UUIDs,
 disambiguated with ``-2``, ``-3``, ... within their owning scope. Session directory names combine the
 sanitized title with the session UUID (``<title>-<session_id>``) so directories remain human-readable
 while mapping directly to ``sessions.id``. All names are persisted in the database so later renames
@@ -35,10 +35,9 @@ _LAYOUT_RESERVED = frozenset({
 
 @dataclass(frozen=True)
 class WorkspaceDirs:
-    """Persisted directory names along ``tenants/<tenant>/agents/<agent>/users/<user>/sessions/<session>``."""
+    """稳定的空间、用户与会话目录名。"""
 
     tenant: str
-    agent: str
     user: str
     session: str
 
@@ -84,15 +83,6 @@ def ensure_tenant_dir(db: Session, tenant: TenantRecord) -> str:
     return _allocate(db, tenant, base, select(TenantRecord.workspace_dir_name).where(TenantRecord.id != tenant.id))
 
 
-def ensure_agent_dir(db: Session, agent: AgentRecord) -> str:
-    """Ensure ``agent.workspace_dir_name`` is populated and unique within its tenant."""
-    if agent.workspace_dir_name:
-        return agent.workspace_dir_name
-    base = sanitize_dir_name(agent.name, 'agent')
-    return _allocate(db, agent, base, select(AgentRecord.workspace_dir_name).where(
-        AgentRecord.tenant_id == agent.tenant_id, AgentRecord.id != agent.id))
-
-
 def ensure_user_dir(db: Session, user: UserRecord) -> str:
     """Ensure ``user.workspace_dir_name`` is populated and globally unique."""
     if user.workspace_dir_name:
@@ -121,9 +111,11 @@ def resolve_workspace_dirs(db: Session, *, tenant_id: UUID, agent_id: UUID, user
     agent = db.get(AgentRecord, agent_id)
     user = db.get(UserRecord, user_id)
     session = db.get(SessionRecord, session_id)
+    if (not tenant or not agent or not user or not session or agent.tenant_id != tenant_id
+            or session.tenant_id != tenant_id):
+        raise ValueError("Missing or inconsistent workspace owner")
     return WorkspaceDirs(
-        tenant=ensure_tenant_dir(db, tenant) if tenant is not None else 'tenant',
-        agent=ensure_agent_dir(db, agent) if agent is not None else 'agent',
-        user=ensure_user_dir(db, user) if user is not None else 'user',
-        session=ensure_session_dir(db, session) if session is not None else f'session-{session_id}',
+        tenant=ensure_tenant_dir(db, tenant),
+        user=ensure_user_dir(db, user),
+        session=ensure_session_dir(db, session),
     )

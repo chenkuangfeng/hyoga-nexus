@@ -69,17 +69,12 @@ _TYPE_KEYS = {
 
 
 DEFAULT_WORKSPACE_ROOT = 'data/workspaces'
-LEGACY_WORKSPACE_ROOT = 'data/sandbox'
+
 
 
 def default_workspace_root() -> str:
-    """Choose the shared workspace root without moving or creating deployment data.
-
-    Explicit configuration takes precedence at the call site. For an unspecified root,
-    existing legacy deployments keep their data and control registry; new deployments
-    use the backend-neutral directory name. Relative paths use the process cwd.
-    """
-    return LEGACY_WORKSPACE_ROOT if Path(LEGACY_WORKSPACE_ROOT).is_dir() else DEFAULT_WORKSPACE_ROOT
+    """默认只使用统一工作区，显式配置优先。"""
+    return DEFAULT_WORKSPACE_ROOT
 
 
 @dataclass(frozen=True)

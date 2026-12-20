@@ -1,12 +1,4 @@
-"""Projection of skills into a session's sandbox (openspec 2026-11-07-skill-evolution, S2).
-
-A skill is stored in the database; to run one of its scripts, its files are written to the session's ``skills``
-directory under a content-addressed name, ``<skill>@<first 12 hex of the content hash>``. The directory is mounted
-read-only into the sandbox (``/skills`` for docker and bwrap; the host path for the ``local`` profile, whose commands
-see host paths), so isolated commands can read the skill but not change it (local retains Worker permissions), and a changed skill never overwrites the
-copy a running script is using. Only skills the Run may use are projected, one at a time and on first use; other
-sessions, other spaces and unbound skills are never in the directory. The host never executes anything it wrote.
-"""
+"""按归属缓存技能版本，并为获授权的脚本建立短期只读执行视图。"""
 from __future__ import annotations
 
 import os
@@ -60,8 +52,6 @@ def project(skills_dir: Path, name: str, content_hash: str, files: dict[str, str
     to project the same skill both end with a complete copy.
     """
     target = skills_dir / directory_name(name, content_hash)
-    if target.is_dir():
-        return target
     if len(files) > MAX_FILES:
         raise SandboxError('sandbox_skill_too_large')
     prepared: list[tuple[str, bytes]] = []
@@ -72,6 +62,11 @@ def project(skills_dir: Path, name: str, content_hash: str, files: dict[str, str
         if total > MAX_BYTES:
             raise SandboxError('sandbox_skill_too_large')
         prepared.append((_safe_relative(path), data))
+    if skills_dir.resolve() != skills_dir.absolute():
+        raise SandboxError("sandbox_skill_invalid")
+    if target.is_symlink() or target.exists():
+        verify_projection(target, dict(prepared))
+        return target
     skills_dir.mkdir(parents=True, exist_ok=True)
     staging = skills_dir / f'.tmp-{uuid.uuid4().hex}'
     try:
@@ -86,8 +81,9 @@ def project(skills_dir: Path, name: str, content_hash: str, files: dict[str, str
         try:
             os.rename(staging, target)
         except OSError:
-            if not target.is_dir():  # not a lost race: the rename really failed
+            if not target.is_dir():
                 raise SandboxError('sandbox_skill_projection_failed') from None
+            verify_projection(target, dict(prepared))
     finally:
         _rmtree_readonly(staging)
     return target
@@ -106,7 +102,8 @@ def sync_draft(skills_dir: Path, name: str, files: dict[str, str] | None) -> Non
     if not _NAME.fullmatch(name):
         raise SandboxError('sandbox_skill_invalid')
     base = skills_dir / 'drafts'
-    base.mkdir(parents=True, exist_ok=True)
+    if base.resolve() != base.absolute():
+        raise SandboxError('sandbox_skill_invalid')
     target = base / name
     if target.is_symlink():
         raise SandboxError('sandbox_skill_invalid')
@@ -134,6 +131,8 @@ def sync_draft(skills_dir: Path, name: str, files: dict[str, str] | None) -> Non
         (target / stale).unlink(missing_ok=True)
     for path, data in prepared.items():
         destination = target.joinpath(*path.split('/'))
+        if destination.resolve() != destination.absolute():
+            raise SandboxError('sandbox_skill_invalid')
         destination.parent.mkdir(parents=True, exist_ok=True)
         temporary = destination.with_name('.draft-' + uuid.uuid4().hex)
         try:
@@ -157,7 +156,7 @@ def read_draft(skills_dir: Path, name: str) -> dict[str, str] | None:
     if not _NAME.fullmatch(name):
         raise SandboxError('sandbox_skill_invalid')
     base = skills_dir / 'drafts'
-    if base.is_symlink() or not base.is_dir():
+    if base.resolve() != base.absolute() or not base.is_dir():
         return None
     target = base / name
     if target.is_symlink():
@@ -200,43 +199,100 @@ def read_draft(skills_dir: Path, name: str) -> dict[str, str] | None:
     return files
 
 
-def _valid_workspace_segment(value: str) -> bool:
-    if not isinstance(value, str) or not value or len(value) > 120:
-        return False
-    if value in ('.', '..') or value.startswith('.'):
-        return False
-    if any(ch in value for ch in ('/', '\\', '\x00')) or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
-        return False
-    return True
-
-
 class SkillWorkspace:
-    """Lightweight host directory handle for one (tenant, agent, user)'s skills & drafts tree.
+    """Lightweight host directory handle for user versions and one session’s drafts.
 
     Independent of any command execution backend (local, docker, bwrap, ssh, managed) and of the
     general terminal/file tool group switch. Instantiating it never creates directories on disk.
     """
 
-    def __init__(self, skills_dir: Path):
+    def __init__(self, skills_dir: Path, draft_base: Path | None = None):
+        self.draft_base = draft_base
         self.skills_dir = skills_dir
 
     @property
     def drafts_dir(self) -> Path:
-        return self.skills_dir / 'drafts'
+        if self.draft_base is None:
+            raise SandboxError("sandbox_skills_unavailable")
+        return self.draft_base / "drafts"
 
     def sync_draft(self, name: str, files: dict[str, str] | None) -> None:
-        sync_draft(self.skills_dir, name, files)
+        sync_draft(self.drafts_dir.parent, name, files)
 
     def read_draft(self, name: str) -> dict[str, str] | None:
-        return read_draft(self.skills_dir, name)
+        return read_draft(self.drafts_dir.parent, name)
 
     def project(self, name: str, content_hash: str, files: dict[str, str | bytes]) -> Path:
         return project(self.skills_dir, name, content_hash, files)
 
 
-def skill_workspace_for(workspace_root: Path, *, tenant_dir: str, agent_dir: str, user_dir: str) -> SkillWorkspace:
-    """Build a :class:`SkillWorkspace` under ``<workspace_root>/tenants/<t>/agents/<a>/users/<u>/skills``."""
-    for segment in (tenant_dir, agent_dir, user_dir):
-        if not _valid_workspace_segment(segment):
-            raise SandboxError('sandbox_session_invalid')
-    return SkillWorkspace(workspace_root.resolve() / 'tenants' / tenant_dir / 'agents' / agent_dir / 'users' / user_dir / 'skills')
+def skill_workspace_for(workspace_root: Path, *, tenant_dir: str, user_dir: str,
+                        session_dir: str | None = None) -> SkillWorkspace:
+    """无会话的后台安装仅写版本缓存，不能访问会话草稿。"""
+    from nexus_core.workspace import WorkspaceLayout
+    try:
+        layout = WorkspaceLayout(workspace_root.resolve(), tenant_dir, user_dir)
+        path = layout.skills('private')
+        base = layout.session(session_dir) if session_dir is not None else None
+    except ValueError:
+        raise SandboxError('sandbox_session_invalid') from None
+    if path.resolve() != path or (base and (base / 'drafts').resolve() != base / 'drafts'):
+        raise SandboxError('sandbox_workspace_invalid')
+    return SkillWorkspace(path, base)
+
+
+def verify_projection(target: Path, expected: dict[str, bytes]) -> None:
+    """缓存命中仍对照发布清单逐文件验证，短哈希碰撞、链接和额外文件一律拒绝。"""
+    if target.is_symlink() or not target.is_dir():
+        raise SandboxError('sandbox_skill_invalid')
+    pending = set(expected)
+    for path in target.rglob('*'):
+        if path.is_symlink():
+            raise SandboxError('sandbox_skill_invalid')
+        if path.is_dir():
+            continue
+        name = path.relative_to(target).as_posix()
+        if (name not in pending or not path.is_file() or path.stat().st_size != len(expected[name])
+                or path.read_bytes() != expected[name]):
+            raise SandboxError('sandbox_skill_invalid')
+        pending.remove(name)
+    if pending:
+        raise SandboxError('sandbox_skill_invalid')
+
+
+def publish_view(layout, view: Path, scope: str, name: str, digest: str,
+                 files: dict[str, str | bytes], *, link: bool) -> None:
+    """锁定内容版本并原子建立本轮视图。仅只读挂载后端使用硬链接，其他后端隔离临时副本。"""
+    from . import leases
+    cache = layout.skills(scope)
+    key = directory_name(name, digest)
+    with leases.mutation(layout.root, leases.session_name(str(cache), key)):
+        # 短前缀相同的两个版本即使文件恰巧相同，也不能复用。
+        marker = cache / f".{key}.digest"
+        if marker.resolve() != marker or (marker.exists() and marker.read_text() != digest):
+            raise SandboxError("sandbox_skill_invalid")
+        source = project(cache, name, digest, files)
+        if not marker.exists():
+            temporary = cache / f".tmp-{uuid.uuid4().hex}"
+            temporary.write_text(digest)
+            temporary.replace(marker)
+        if view == cache:
+            return
+        if view.resolve() != view:
+            raise SandboxError('sandbox_skill_invalid')
+        view.mkdir(parents=True, exist_ok=True)
+        target = view / key
+        if target.exists() or target.is_symlink() or not link:
+            project(view, name, digest, files)
+            return
+        stage = view.parent / f'.tmp-{uuid.uuid4().hex}'
+        try:
+            try:
+                shutil.copytree(source, stage, copy_function=os.link)
+            except OSError:
+                project(view, name, digest, files)
+                return
+            os.rename(stage, target)
+        finally:
+            if stage.exists():
+                shutil.rmtree(stage)

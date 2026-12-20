@@ -59,7 +59,7 @@ def test_deletes_all_artifact_versions_and_workspace(database, storage):
         from nexus_platform.workspace_names import resolve_workspace_dirs
         dirs = resolve_workspace_dirs(db, tenant_id=tenant.id, agent_id=session.agent_id,
                                       user_id=run.principal_id, session_id=session.id)
-    user_root = storage / 'tenants' / dirs.tenant / 'agents' / dirs.agent / 'users' / dirs.user
+    user_root = storage / 'tenants' / dirs.tenant / 'users' / dirs.user
     work = user_root / 'sessions' / dirs.session
     (work / 'outputs').mkdir(parents=True)
     (work / 'outputs/report.md').write_text('original output')
@@ -267,3 +267,31 @@ def test_rechecks_a_renewed_lease_instead_of_using_cached_run(database, storage,
         assert not request_deletion(db, principal, tenant.id, session.id, force=True)
     with database() as db:
         assert db.get(RunRecord, run.id).status == 'running'
+
+
+def test_revoked_member_reclaims_only_their_user_root(database, storage):
+    """成员回收不依赖任何智能体目录，重复处理安全，保留同空间的其他资源。"""
+    from nexus_core.platform import TenantRole
+    from nexus_core.workspace import user_root
+    from nexus_platform.identity.service import resolve_user
+    from nexus_platform.persistence.models import TenantRecord
+    from nexus_platform.tenants.service import add_member, create_tenant, remove_member, reap_member_workspace
+    from nexus_platform.workspace_names import ensure_tenant_dir, ensure_user_dir
+
+    owner, member = (Principal(id=name, issuer="test") for name in ("owner", "member"))
+    with database() as db:
+        tenant = create_tenant(db, owner, "Shared space")
+        membership = add_member(db, owner, tenant.id, member, TenantRole.CONTRIBUTOR)
+        with db.begin():
+            space = ensure_tenant_dir(db, db.get(TenantRecord, tenant.id))
+            target = user_root(storage, space, ensure_user_dir(db, resolve_user(db, member)))
+            other = user_root(storage, space, ensure_user_dir(db, resolve_user(db, owner)))
+        shared = storage / "tenants" / space / "skills"
+        for directory in (target / ".codex", target / "data", other / "home", shared):
+            directory.mkdir(parents=True)
+        assert not reap_member_workspace(db, tenant.id, membership.user_id)
+        assert target.is_dir()
+        remove_member(db, owner, tenant.id, membership.user_id)
+        assert not target.exists()
+        assert not reap_member_workspace(db, tenant.id, membership.user_id)
+        assert other.is_dir() and shared.is_dir()

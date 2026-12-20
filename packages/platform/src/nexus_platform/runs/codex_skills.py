@@ -43,6 +43,14 @@ class SkillOperation:
             from nexus_platform.skills.service import prepare_exec
             script = prepared or prepare_exec(db, run.tenant_id, agent, name, self.arguments["script"],
                                               user_id=run.principal_id)
+            # 同名私有技能不能借用另一个已确认版本的脚本授权。审批前和实际执行前各核对一次。
+            grant = db.scalar(select(ResourceBindingRecord).where(
+                ResourceBindingRecord.agent_id == agent, ResourceBindingRecord.kind == "skill",
+                ResourceBindingRecord.resource_version_id == str(script.version_id)))
+            if not grant or (grant.binding_config or {}).get("enabled") is False:
+                raise RuntimeFault("tool_authorization_denied")
+            authorize_resource(db, run.tenant_id, "skill", grant.resource_id, source_tenant_id=grant.source_tenant_id,
+                               resource_version_id=grant.resource_version_id, permission="use")
             return context_digest([self.tool, self.arguments, str(self.binding), script.version_id, script.content_hash])
         draft = skill = None
         if name:

@@ -1,5 +1,9 @@
 # 沙箱档位
 
+## Purpose
+
+定义执行档位、工作区与沙箱准入规则，保证不同后端按统一的资源边界执行。平台按部署策略选择可用环境，隔离不同用户的文件，控制命令权限和资源使用。
+
 ## Requirements
 
 ### Requirement: 命名档位与执行授权
@@ -99,8 +103,8 @@ local SHALL 使用 Worker 当前账号、网络和文件系统权限，Linux/容
 
 ### Requirement: 公共工作区根目录命名
 
-新部署未配置 workspace_root 时 SHALL 使用 data/workspaces，所有执行后端共享同一根目录规则。显式配置 SHALL 优先；未配置且旧 data/sandbox 目录存在时 SHALL 沿用原目录，不自动移动、复制或切换数据。默认对象、配置加载与修订检测 SHALL 一致。
+所有执行后端 SHALL 使用相同的默认根目录 data/workspaces，显式配置优先。默认对象、配置加载与修订检测保持一致。
 
-#### Scenario: 已有旧目录
-- **WHEN** 未配置工作区且 data/sandbox 已存在
-- **THEN** API 和 Worker 继续使用原数据及注册文件，即使新目录同时存在
+#### Scenario: 默认工作区
+- **WHEN** 未显式指定工作区
+- **THEN** API 和 Worker 只使用 data/workspaces，不探测历史数据目录

@@ -1,4 +1,8 @@
-# 规格：工作区目录与按智能体隔离私有技能
+# 用户工作区与私有技能授权
+
+## Purpose
+
+以空间内的用户根组织工作文件、会话和持久数据。技能访问以数据库授权为准，物理目录不按智能体划分。两种运行时共用稳定的用户目录、会话路径与产物登记规则。
 
 ## Requirements
 
@@ -6,43 +10,72 @@
 `<workspace_root>`（默认 `data/workspaces`）MUST 按以下三层顶层目录组织：
 - `runtime/`：部署级基础设施（`skill_envs/<profile>/`、`staging/<version_id>/`、`locks/`、`policies/<profile>.json`、`profiles.json`、`quota_projects.json`、`acceptance[-<profile>].json`）。
 - `artifacts/`：已登记的可下载交付物归档。
-- `tenants/<tenant_dir>/agents/<agent_dir>/users/<user_dir>/`：按空间 → 智能体 → 成员逐级隔离的业务工作区，包含按需创建的 `home/`、`data/`（含 `tmp/`）、`skills/`（含 `drafts/`）与 `sessions/<session_dir>/{workspace,outputs}`。
+- 用户根为 `tenants/<tenant>/users/<user>/`。用户级 `.codex/` 保留完整 CLI 状态，`home/`、`data/`、`skills/`、`sessions/<session>/{workspace,outputs}/` 直接位于用户根下，草稿镜像位于对应会话的 `drafts/`。
+
+#### Scenario: 空根首次执行
+- **WHEN** 同一用户启动不同智能体
+- **THEN** 共用用户级 CLI 状态、home 和 data，按绑定恢复会话，工作文件与草稿镜像按会话隔离。
 
 ### Requirement: 持久化目录映射
-- `tenants`、`agents`、`users` MUST 各自持久化稳定的纯名称 `workspace_dir_name`（不含 UUID 后缀），同一作用域下重名时自动追加 `-2`、`-3` 序号并受数据库唯一约束保护。
+- `tenants`、`users` MUST 各自持久化稳定的纯名称 `workspace_dir_name`（不含 UUID 后缀），同一作用域下重名时自动追加 `-2`、`-3` 序号并受数据库唯一约束保护。
 - `sessions` MUST 持久化稳定的 `workspace_dir_name`，格式为 `<sanitized_title>-<session_id>`（规范化后的会话标题拼接完整会话 UUID；标题为空、非法或命中保留名时标题部分回退为 `session`），总长度不超过 120 字符并受数据库唯一约束保护。
 - 名称规范化规则 MUST 清理非法路径字符、路径穿越段与跨平台保留名。
 - 对象创建并分配目录名后保持稳定，后续修改显示名称或会话标题不重命名既有目录，确保运行中的挂载与持久数据不中断。
 
+#### Scenario: 同名成员首次使用工作区后改名
+- **WHEN** 同名成员首次使用工作区后改名
+- **THEN** 首次分配不同目录，改名后继续使用已保存的映射。
+
 ### Requirement: 会话目录懒创建与空目录清理
-- 纯对话或未执行文件写入、终端命令、产物输出、技能投影的 Run MUST NOT 在 `sessions/` 下创建目录。
+- 纯对话 MUST NOT 留下空会话目录。Codex 启动需要的临时工作目录在运行结束后按内容清理。
 - `HostFileStore`、`SandboxManager` 与各执行后端 MUST 在首次实际写入、命令执行或技能投影时才按需创建对应子目录；读取不存在的 `/workspace` 或 `/outputs` 返回空列表或文件不存在。
 - Run 结束并完成产物登记后，MUST 清理空的 `outputs/`、`workspace/`、`<session_dir>/` 以及空的 `sessions/` 目录。
 
+#### Scenario: 会话未写入文件且执行已结束
+- **WHEN** 会话未写入文件且执行已结束
+- **THEN** 保留用户持久数据，只移除会话的空目录。
+
 ### Requirement: 私有技能与草稿按空间、智能体与用户隔离
-- 私有技能（`skills.owner_user_id IS NOT NULL`）与草稿（`skill_drafts`）MUST 绑定 `agent_id`。
-- 唯一性约束：私有技能在 `(tenant_id, agent_id, owner_user_id, name)` 内唯一；私有草稿以 `(tenant_id, agent_id, owner_user_id, name)` 为主键。
-- 对话中的 `manage_skill`、`save_skill`、`rollback_skill`、`load_skill`、`read_skill_file`、`run_skill`、`search_skills` 与会话技能索引 MUST 仅操作和暴露当前会话所属 `agent_id` 下的本人私有技能。
-- 不同智能体之间同一用户的私有技能互不可见、互不冲突；私有技能仍不可与内置技能或本空间技能库同名。
-- `/tenants/{tenant_id}/my-skills*`、`/my-skill-drafts/{name}` 与共享投稿接口 MUST 支持按 `agent_id` 定位和展示所属智能体。
+私有技能与草稿 MUST 按 `(tenant_id, agent_id, owner_user_id, name)` 唯一标识。所有会话技能操作和索引只允许当前智能体下的本人私有技能，禁止与系统、空间技能重名。个人技能、草稿及投稿接口按 `agent_id` 定位和展示归属。
+
+#### Scenario: 两个智能体使用同名私有技能
+- **WHEN** 两个智能体使用同名私有技能
+- **THEN** 按归属和绑定选择版本，不使用磁盘路径授予读取权限。
 
 ### Requirement: 技能保存投射与加载一致性
-- `save_skill` 保存为 `ready` 状态的私有技能版本后，Worker MUST 在清理 `skills/drafts/<name>/` 草稿镜像的同时将该版本只读投射到 `tenants/<tenant>/agents/<agent>/users/<user>/skills/<name>@<hash前12位>/`。
-- `save_skill`（非未变更）与 `rollback_skill` 成功后，MUST 失效当前会话的技能快照与当前用户的会话预热缓存，使后续 Run 立即感知最新技能版本。
-- Native 的 `load_skill` MUST 返回正文、版本根标识和该版本全部文本资源路径清单，MUST NOT 在加载时向通用终端投射技能目录或改写 `${NEXUS_SKILL_DIR}`；脚本运行仍按版本只读投射到执行环境。
-- 当调用者本人在当前智能体下的私有技能处于 `installing` 或 `failed` 状态时，`load_skill` / `read_skill_file` / `run_skill` MUST 返回明确状态错误码（`skill_installing` / `skill_build_failed`）而非吞为通用 `tool_failed`。
+Worker MUST 将 ready 私有版本只读发布到用户根的 `skills/<name>@<hash12>/`，清理当前草稿。保存变更或回滚后失效会话快照和用户预热缓存。Native 加载仅返回正文、版本标识和文本清单，禁止改写技能环境或投射到通用终端。加载、读文件和执行在安装中或构建失败时分别返回 `skill_installing` 或 `skill_build_failed`。
+
+#### Scenario: 保存新的可用私有技能版本
+- **WHEN** 保存新的可用私有技能版本
+- **THEN** 清除当前草稿镜像，旧版本保持不可变。
 
 ### Requirement: 技能草稿区 `/drafts` 独立挂载与双向同步
-- 沙箱与文件工具 MUST 暴露 `/drafts` 可写虚拟根目录，映射到 `tenants/<tenant>/agents/<agent>/users/<user>/skills/drafts/`；`/skills` 保持只读挂载。
-- Docker、bwrap 与 Local 执行后端 MUST 支持在 `/drafts/<name>/` 中读写与调试技能脚本，并通过环境变量 `NEXUS_SKILL_DRAFTS_DIR` 暴露草稿根目录；会话结束的空目录回收 MUST NOT 删除 `skills/drafts/`。
-- 新建技能草稿 MUST 直接在 `/drafts/<name>/` 编写，修改已有私有技能 MUST 从已保存技能复制到 `/drafts/<name>/` 进行（`manage_skill(action="view", name=...)` 自动拷贝并输出草稿目录路径，亦支持在 `/drafts/<name>/` 直接编辑）。
-- `manage_skill` 与 `save_skill` MUST 在执行前自动读取并校验 `/drafts/<name>/` 的磁盘改动并同步至数据库草稿，忽略运行期缓存（`__pycache__`、`*.pyc`、隐藏临时文件），保存仍完整执行安全扫描、审批与版本发布流程。
+沙箱 MUST 将可写 `/drafts` 映射到用户根的 `sessions/<session>/drafts/`，与只读 `/skills` 分开。Docker、bwrap 与 Local 通过 `NEXUS_SKILL_DRAFTS_DIR` 暴露目录。新建和直接编辑使用 `/drafts/<name>/`，查看已有版本时复制到草稿。管理与保存前校验并同步改动，忽略临时缓存，执行扫描、审批和版本发布。保留非空草稿。
+
+#### Scenario: 两个会话编辑同名技能草稿
+- **WHEN** 两个会话编辑同名技能草稿
+- **THEN** 文件工具只读写当前会话的镜像，保存前复核数据库草稿。
 
 ### Requirement: 技能工作区独立于执行环境与终端工具组
-- 技能草稿同步（`skills/drafts/<name>/`）与已保存版本落盘（`skills/<name>@<hash前12位>/`）MUST 通过轻量的 `SkillWorkspace` 直接操作 `<workspace_root>/tenants/<tenant>/agents/<agent>/users/<user>/skills/`，不依赖通用终端/文件工具组开关，也不依赖容器沙箱或 `[sandbox].enabled`。
+- 私有技能和草稿 MUST 通过轻量的 `SkillWorkspace` 操作用户的技能目录与会话草稿目录，独立于终端工具开关。
 - 只有执行命令、文件工具、运行技能脚本（`run_skill`）或构建依赖环境时才依赖智能体选定的执行环境档位（可以是 `local`、`docker`、`bwrap`、`ssh` 或 `managed`）。
-- 无执行环境会话时，`load_skill` 与 `save_skill` 仍 MUST 将带附属文件的技能版本落盘至 `SkillWorkspace`，同时不向模型泄露宿主机路径。
+- 读取技能正文与资料 MUST 不依赖执行环境，也不向模型泄露宿主机路径。
+
+#### Scenario: 关闭通用终端并读取技能说明
+- **WHEN** 关闭通用终端并读取技能说明
+- **THEN** 已授权的参考文本仍可用。
 
 ### Requirement: 自定义技能草稿支持依赖清单并构建独立环境
 - 私有技能草稿（`manage_skill` 与 `/drafts/<name>/` 双向同步）MUST 允许根目录依赖清单 `requirements.txt`、`package.json` 与 `package-lock.json`，同时继续拒绝其他非白名单根目录文件。
 - 发布含 `requirements.txt` / `package.json` 的自定义技能时，MUST 执行清单预检（`requirements.txt` 禁止 `-e`/`-r`/`--index-url`/URL，`package.json` 须为合法 JSON 对象），并通过既有后台构建流水线在 `runtime/skill_envs/<profile>/` 中构建该技能版本独立的虚拟环境。
+
+#### Scenario: 技能包含依赖清单
+- **WHEN** 技能包含依赖清单
+- **THEN** 先校验清单，环境构建成功后方可运行。
+
+### Requirement: 共享技能缓存与回收
+平台 MUST 依据数据库归属和版本选择缓存，禁止按用户复制系统和空间技能。系统技能缓存在 `runtime/skills/`，空间技能缓存在 `tenants/<tenant>/skills/`，私有技能保存在所属用户的 `skills/`。平台执行端按授权创建 `runtime/skill_views/<execution_id>/` 临时视图，脚本数据与临时文件分别使用 `data/skills/<skill_id>/` 和 `data/tmp/<execution_id>/`。
+
+#### Scenario: 多用户运行与撤权
+- **WHEN** 两个用户运行同一系统技能，随后其中一个成员被移除
+- **THEN** 复用经校验的缓存，隔离运行视图。撤权并取消对应任务，在执行终止且租约释放后只回收该成员在该空间的目录。

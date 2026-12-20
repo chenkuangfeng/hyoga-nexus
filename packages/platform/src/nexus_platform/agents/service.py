@@ -75,6 +75,13 @@ def _validate_agent_configuration(
         )
     if agent.runtime_type == "codex":
         _validate_codex_bindings(session, binding_rows, tenant_id)
+        behavior = (agent.budgets or {}).get("behavior") or {}
+        if any(row.kind == "tool" and row.resource_id == "run_skill" for row in binding_rows):
+            if behavior.get("tool_access", "standard") != "standard" or not behavior.get("skill_scripts", True):
+                raise InvalidConfiguration("codex_unsupported_tool:run_skill")
+            if not any(row.kind == "skill" and session.get(SkillVersionRecord, UUID(row.resource_version_id)).scripts
+                       for row in binding_rows):
+                raise InvalidConfiguration("codex_script_skill_required")
     check_skill_dependencies(session, tenant_id, binding_rows, runtime_type=agent.runtime_type)
     check_knowledge_dependencies(binding_rows)
     check_knowledge_ownership(session, agent, [binding_snapshot(row) for row in binding_rows])
@@ -403,7 +410,7 @@ def check_skill_dependencies(
         if version is None or version.tenant_id != binding.source_tenant_id:
             raise InvalidConfiguration("skill_unavailable")
         for tool in version.tools:
-            if tool in native_superseded:
+            if tool in native_superseded or (runtime_type == "codex" and tool == "run_skill"):
                 continue
             if tool not in bound_tools:
                 raise InvalidConfiguration(f"skill_dependency_missing:{tool}")

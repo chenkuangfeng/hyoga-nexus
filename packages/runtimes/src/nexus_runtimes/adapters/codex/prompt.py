@@ -19,7 +19,7 @@ NATIVE_TOOL_KEYS = ("shell", "apply_patch", "update_plan")
 
 
 def tool_guidelines(profile: str) -> dict[str, str]:
-    """Load the tool guidance resource named by the deployment's ``[codex].prompt_profile``."""
+    """Load the tool guidance resource named by the deployment's ``[codex.capabilities].prompt_profile``."""
     if not profile:
         raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_prompt_profile"})
     path = RESOURCE_DIR / f"tool_guidelines-{profile}.json"

@@ -70,28 +70,28 @@ def workspace_root() -> Path:
         return Path(default_workspace_root())
 
 
-def skill_workspace_for(tenant_id: str, *, user_id: str | None = None, agent_id: str | None = None,
-                        tenant_dir: str | None = None, agent_dir: str | None = None,
-                        user_dir: str | None = None) -> SkillWorkspace:
-    """Lightweight skill & draft directory handle for one (tenant, agent, user), independent of sandbox tools."""
+def skill_workspace_for(tenant_id: str, *, user_id: str | None = None,
+                        tenant_dir: str | None = None,
+                        user_dir: str | None = None, session_dir: str) -> SkillWorkspace:
+    """Lightweight skill & draft directory handle for one (tenant, user, session), independent of sandbox tools."""
     return _build_skill_workspace(
         workspace_root(),
         tenant_dir=tenant_dir or str(tenant_id),
-        agent_dir=agent_dir or (str(agent_id) if agent_id is not None else 'default'),
+        session_dir=session_dir,
         user_dir=user_dir or (str(user_id) if user_id is not None else 'default'),
     )
 
 
 def session_for(tenant_id: str, session_id: str, *, default_timeout: float, output_limit: int,
                profile: str | None = None, user_id: str | None = None, agent_id: str | None = None,
-               tenant_dir: str | None = None, agent_dir: str | None = None,
-               user_dir: str | None = None, session_dir: str | None = None):
+               tenant_dir: str | None = None,
+               user_dir: str | None = None, session_dir: str | None = None, execution_id: str | None = None):
     """A sandbox session for this Run on the agent's profile, or None when no sandbox is available."""
     current = manager(profile)
     if current is None:
         return None
     return current.session(tenant_id, session_id, user_id=user_id, agent_id=agent_id,
-                           tenant_dir=tenant_dir, agent_dir=agent_dir, user_dir=user_dir, session_dir=session_dir,
+                           tenant_dir=tenant_dir, user_dir=user_dir, session_dir=session_dir, execution_id=execution_id,
                            default_timeout=default_timeout, output_limit=output_limit)
 
 
