@@ -12,6 +12,10 @@
 - `artifacts/`：已登记的可下载交付物归档。
 - 用户根为 `tenants/<tenant>/users/<user>/`。`runtime/.codex/` 保存 CLI 状态。Native 与 Codex 共用 `workspace/`，支持 `project/` 和自定义目录。受管子目录包括 `home/`、`data/`、`skills/`、`tmp/` 和 `sessions/<session>/outputs/`。
 
+#### Scenario: Native 工作空间上下文
+- **WHEN** Native 开放工作区工具
+- **THEN** 系统上下文 MUST 说明用户共享的 `/workspace`、会话交付目录 `/outputs` 和实际授权边界，不能暗示拥有未开放的工具或权限。
+
 #### Scenario: 旧目录仍保留在用户根
 - **WHEN** 用户根存在旧版运行状态或业务目录
 - **THEN** Native 和 Codex MUST 只使用新布局，保留旧文件，不因旧目录存在拒绝启动。目标根被链接重定向时拒绝执行。

@@ -926,6 +926,10 @@ def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
     thread = custom["last_thread_params"]["params"]
     assert "Write clean code inside the workspace." in thread["baseInstructions"]
     assert "Shell:" in thread["baseInstructions"] and "Permissions:" in thread["baseInstructions"]
+    assert Path(thread["cwd"]).name == "workspace"
+    assert "Current working directory (.) is the user workspace" in thread["baseInstructions"]
+    assert f"{session.id}/outputs" in thread["baseInstructions"]
+    assert "session workspace" not in thread["baseInstructions"]
     assert "developerInstructions" not in thread
     assert "sandbox_workspace_write.network_access=false" in custom["last_argv"]
     assert "skills.bundled.enabled=false" not in custom["last_argv"]
@@ -1977,6 +1981,8 @@ def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol, mode):
         assert ("<environment_context>" in payload) == (mode == "original")
         if mode == "custom":
             assert "Write clean code inside the workspace." in payload
+            assert "Current working directory (.) is the user workspace" in payload
+            assert f"{session.id}/outputs" in payload
             assert str(tmp_path) not in payload
         assert "hi" in str(requests[0]["messages"])
         assert db.scalar(select(MessageRecord).where(MessageRecord.run_id == run.id,
@@ -2380,3 +2386,14 @@ def test_cli_skill_resource_without_mount(database, tmp_path, monkeypatch, mode)
     assert "text-stats" in str(requests[1]["messages"][-1])
     assert "/skills/" not in str(requests[2]["messages"][-1])
     assert "resource-123" in str(requests[3]["messages"][-1])
+
+
+@pytest.mark.parametrize("access", ["read_only", "strict", "standard"])
+def test_custom_workspace_permissions_match_automation(access):
+    from nexus_runtimes.adapters.codex.prompt import custom_base_instructions
+    prompt = custom_base_instructions(role="", tool_access=access, network_access=True, native_tools=set(),
+                                      progress_hint=False, outputs_relative="sessions/test/outputs", automated=True)
+    assert "Shared workspace files are unavailable" in prompt
+    assert "sessions/test/outputs" in prompt and "project/" not in prompt
+    assert ("read-only" in prompt) == (access != "standard")
+    assert ("network access is allowed" in prompt) == (access == "standard")

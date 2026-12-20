@@ -7,7 +7,10 @@ import re
 import time
 from contextlib import AsyncExitStack, suppress
 from datetime import timedelta
-from dataclasses import fields
+from dataclasses import fields, replace
+
+from nexus_context import extend_snapshot
+from nexus_core.runtime import ContextBlock
 
 from nexus_core.platform import utc_now
 
@@ -128,6 +131,31 @@ def admit_or_defer(factory, epoch: int, task_id, worker_id: str) -> bool:
         return False
 
 
+def _workspace_hint(bound, hidden, access: str) -> str:
+    """仅描述本轮已绑定且未被部署隐藏的工作区能力，不授予工具访问权。"""
+    from nexus_core.native import SANDBOX_TOOL_NAMES
+    tools = SANDBOX_TOOL_NAMES.intersection(bound) - {"job_wait", "job_cancel"}
+    if "sandbox" in hidden:
+        tools = set()
+    if not tools and ("run_skill" not in bound or "skills" in hidden):
+        return ""
+    parts = [
+        "用户工作空间 /workspace 是默认工作目录，同一空间内该用户的不同会话、智能体和 Codex 共用其中的业务文件。",
+        "项目可放在 /workspace/project 或自定义子目录。/outputs 仅用于当前会话的交付物。",
+        "不要通过 /workspace 访问受管的 sessions、home、data、skills 和 tmp 子目录。",
+    ]
+    if tools and "manage_skill" in bound and "skills" not in hidden:
+        parts.append("技能草稿使用 /drafts/<name>/，正式技能由平台管理。")
+    if access == "read_only":
+        parts.append("本轮只读，禁止修改文件。")
+    elif access == "strict":
+        parts.append("修改文件须经审批。")
+    elif not tools.intersection({"write_file", "edit_file", "bash", "job_start"}):
+        parts.append("本轮未开放直接写文件的工具。")
+    parts.append("仅使用本轮提供的工具，遵守各工具的权限和审批要求。")
+    return "\n" + "".join(parts)
+
+
 async def execute_native(factory, task_id, worker_id, *, model_factory=None, registry_factory=None,
                          resolver=None, hooks=(), stopped=None, ledger_epoch=None, compaction_model_factory=None,
                          watchdog=None, context_providers=(), cooldowns=None,
@@ -205,8 +233,6 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             await admission.enter_async_context(leases.hold(workspace_root().resolve(), key, check=token.check))
         provider_registry = None
         if context_providers:
-            from dataclasses import replace
-            from nexus_context import extend_snapshot
             from nexus_context.providers import ContextProviderRegistry
             from nexus_platform.runs.context_plugins import plugin_dependencies_allowed
             provider_registry = ContextProviderRegistry(generation_check=plugin_dependencies_allowed)
@@ -223,9 +249,6 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             if blocks:
                 await store.save_context_blocks(blocks)
         if context.runtime_type == "native" and context.workspace_dirs and context.snapshot:
-            from dataclasses import replace
-            from nexus_context import extend_snapshot
-            from nexus_core.runtime import ContextBlock
             from nexus_core.workspace import WorkspaceLayout
             from .project_rules import confirmed_rules
             root = WorkspaceLayout(workspace_root().resolve(), *context.workspace_dirs[:2]).workspace
@@ -344,6 +367,11 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
                 await register_mcp_tools(run_db, factory, registry, bound,
                                          tenant_id=context.tenant_id, principal_id=context.principal_id,
                                          service_ids=context.mcp_service_ids, store=store)
+            if dirs and context.snapshot and (hint := _workspace_hint(bound, hidden, effective_tool_access)):
+                block = ContextBlock("workspace.paths", "workspace", "system", "system_catalog", 960, hint)
+                snapshot = extend_snapshot(context.snapshot, (block,))
+                context = replace(context, messages=snapshot.messages, context_blocks=snapshot.blocks, snapshot=snapshot)
+                store.context = context
             names = {field.name for field in fields(ExecutionBudget)}
             options = {key: value for key, value in context.budgets.items() if key in names}
             if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in options.values()):

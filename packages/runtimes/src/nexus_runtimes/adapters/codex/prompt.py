@@ -31,17 +31,29 @@ def tool_guidelines() -> dict[str, str]:
     return {key: sections[key] for key in NATIVE_TOOL_KEYS}
 
 
+def _workspace_summary(outputs: str, automated: bool) -> str:
+    """只提供相对于真实 cwd 的输出路径，避免把宿主路径写入模型请求。"""
+    destination = json.dumps(outputs, ensure_ascii=False)
+    if automated:
+        return ("Automated run. Shared workspace files are unavailable. "
+                f"Only this session's output directory is in scope, relative to cwd: {destination}.")
+    return ("Current working directory (.) is the user workspace shared across sessions and agents "
+            "for this user in this space, including Native. Use relative paths such as project/ or custom "
+            "folders for persistent work. "
+            f"This session's output directory for deliverables is {destination}. "
+            "Other sessions and the managed home/, data/, skills/ and tmp/ directories are off limits. "
+            "Use authorized platform tools for platform skill drafts. Root project instruction files are read-only.")
+
+
 def _permission_summary(tool_access: str, network_access: bool) -> str:
-    network = "network access is allowed" if network_access else "network access is disabled"
-    if tool_access == "read_only":
-        return ("Permissions: this Run is read-only. You may inspect the session workspace, but file writes, "
-                f"command execution that changes files, and approvals requiring escalation are refused; {network}.")
-    if tool_access == "strict":
-        return ("Permissions: this Run is read-only with strict isolation. You may inspect the session workspace; "
-                f"file writes and escalation are refused, and {network}.")
-    return ("Permissions: write only inside the session workspace and outputs directory. Actions outside the "
-            "sandbox require an explicit user approval; if approval is declined, stop that action and continue "
-            f"with what is allowed. {network}.")
+    """与命名权限配置保持一致，只读和严格模式均关闭命令联网。"""
+    if tool_access in ("read_only", "strict"):
+        isolation = " with strict isolation" if tool_access == "strict" else ""
+        return (f"Permissions: this Run is read-only{isolation}. File writes, escalation and "
+                "command network access are disabled.")
+    network = "allowed" if network_access else "disabled"
+    return ("Permissions: read and write only within the authorized scope above. "
+            f"Respect approval decisions. Command network access is {network}.")
 
 
 def custom_base_instructions(
@@ -51,6 +63,8 @@ def custom_base_instructions(
     network_access: bool,
     native_tools: set[str] | frozenset[str],
     progress_hint: bool,
+    outputs_relative: str,
+    automated: bool,
     channel_locale: str | None = None,
     knowledge_catalog: str | None = None,
 ) -> str:
@@ -75,5 +89,6 @@ def custom_base_instructions(
     if behaviour:
         parts.append("## General behaviour\n\n" + "\n\n".join(behaviour))
 
+    parts.append("## Workspace\n\n" + _workspace_summary(outputs_relative, automated))
     parts.append("## Permissions\n\n" + _permission_summary(tool_access, network_access))
     return "\n\n".join(parts)

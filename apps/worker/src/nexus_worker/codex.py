@@ -412,7 +412,7 @@ async def execute_codex_context(
     automation_meta = context.automation if isinstance(context.automation, dict) else None
     effective_tool_access = (
         "read_only"
-        if automation_meta and automation_meta.get("permission_level") == "read_only"
+        if automation_meta and "read_only" in (automation_meta.get("permission_level"), automation_meta.get("access_level"))
         else policy.tool_access
     )
     read_only = effective_tool_access in ("read_only", "strict")
@@ -564,6 +564,8 @@ async def execute_codex_context(
         role, locale, knowledge = _instruction_context(context)
         base_instructions = custom_base_instructions(
             role=role,
+            outputs_relative=workspace_holder.outputs_dir.relative_to(workspace).as_posix(),
+            automated=automation_meta is not None,
             tool_access=effective_tool_access, network_access=settings.network_access,
             native_tools=native_tools, progress_hint=context.public_progress,
             channel_locale=locale, knowledge_catalog=knowledge,
@@ -576,6 +578,7 @@ async def execute_codex_context(
     )
     store.context = replace(store.context, codex_policy_digest=context_digest([
         mode, settings.network_access, settings.strict_isolation, overrides,
+        *(["outputs_only"] if automation_meta is not None else []),
         sorted(writable), platform_tools, effective_tool_access, skill_versions, context_digest(rules),
     ]))
     try:

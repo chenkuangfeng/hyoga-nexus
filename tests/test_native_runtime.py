@@ -584,3 +584,30 @@ def test_native_scenario_tool_requested_by_name_is_added_next_turn(database):
     assert any('`ask_user`' in message.content and 'now available' in message.content
                for message in second.messages)
     assert run_row(database, run.id).status == 'completed'
+
+
+def test_native_workspace_context_reaches_model(database, monkeypatch, tmp_path):
+    from nexus_worker import native
+    from nexus_platform.runs.tool_gates import GateFacts
+    from nexus_sandbox.manager import SandboxManager
+    from nexus_sandbox.settings import SandboxSettings
+    manager = SandboxManager(SandboxSettings(enabled=True, backend="local", workspace_root=str(tmp_path), allow_local=True))
+    monkeypatch.setattr(native, "workspace_root", lambda: tmp_path)
+    monkeypatch.setattr(native, "deployment_gate_facts", lambda *_: GateFacts(sandbox_enabled=True, sandbox_accepted=True))
+    monkeypatch.setattr(native, "session_for", lambda *a, **kw: manager.session(*a, user_id=kw["user_id"]))
+    stack(database, ["read_file"])
+    model = FakeModel([[ModelChunk("text", text="ok")]])
+    assert run_once(database, "worker", model_factory=lambda _: model)
+    prompt = model.requests[0].messages[0].content
+    assert "/workspace/project" in prompt and "/outputs" in prompt
+    assert "共用" in prompt and "未开放直接写文件" in prompt
+    assert str(tmp_path) not in prompt and "/drafts" not in prompt
+
+
+def test_native_workspace_hint_respects_available_tools():
+    from nexus_worker.native import _workspace_hint
+    assert not _workspace_hint({"read_file"}, {"sandbox"}, "standard")
+    assert not _workspace_hint({}, set(), "standard")
+    assert "只读" in _workspace_hint({"read_file"}, set(), "read_only")
+    assert "须经审批" in _workspace_hint({"write_file"}, set(), "strict")
+    assert "/drafts/<name>/" in _workspace_hint({"write_file", "manage_skill"}, set(), "standard")

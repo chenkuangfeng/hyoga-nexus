@@ -108,7 +108,7 @@ def skills_tools():
         '(for example scripts/extract.py). `args` is a list of arguments, passed as they are and not interpreted by a shell; '
         '`stdin` is optional text for the script\'s standard input. The script finds its own directory in $NEXUS_SKILL_DIR '
         '(read-only), stores persistent user/skill data under $NEXUS_DATA_DIR (prefer $NEXUS_DATA_DIR/<skill_name>/), '
-        'and writes deliverables to $NEXUS_SKILL_OUTPUT_DIR. Steps share session scratch files in /workspace. For pipes or '
+        'and writes deliverables to $NEXUS_SKILL_OUTPUT_DIR. The user shares /workspace across sessions in this space. For pipes or '
         'several commands in one call, use bash instead.',
         {'type': 'object', 'properties': {
             'name': _NAME,
