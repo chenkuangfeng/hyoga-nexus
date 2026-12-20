@@ -244,10 +244,8 @@ def test_codex_disconnect_preserves_only_fixed_diagnostics():
 def test_codex_capability_reasons_are_diagnosable():
     """部署声明缺失或 CLI 配置被拒绝时保留原因并给出可操作文案。"""
     expected = {
-        'codex_custom_mode_disabled': 'custom_mode',
         'codex_skills_not_verified': 'isolated_skills',
-        'codex_prompt_profile': 'prompt_profile',
-        'codex_prompt_resource': 'prompt_profile',
+        'codex_prompt_resource': '适配器',
         'codex_global_agents': 'AGENTS.md',
         'codex_skill_isolation': '技能',
     }

@@ -8,7 +8,7 @@ FAILURE_REASONS = frozenset({
     'rapid_refill', 'fixed_context', 'context_summary_failed',
     'model_timeout', 'model_rate_limited', 'worker_shutdown', 'worker_lease_lost', 'worker_monitor_failed',
     'codex_buffer_overflow', 'codex_process_exited', 'codex_stream_closed', 'codex_turn_aborted',
-    'codex_custom_mode_disabled', 'codex_skills_not_verified', 'codex_prompt_profile',
+    'codex_skills_not_verified',
     'codex_prompt_resource', 'codex_global_agents', 'codex_skill_isolation',
 })
 
@@ -130,10 +130,8 @@ def failure_message(code: str | None, details: object = None) -> str | None:
     if reason == 'model_timeout' and limit is not None:
         return f'单次模型调用超过 {limit:g} 秒；请检查模型服务响应速度或调整模型调用超时。'
     capability = {
-        'codex_custom_mode_disabled': '部署未在 [codex] 中声明 custom_mode = true；请确认所装 CLI 已验证自定义提示词与 AGENTS.md 屏蔽后再开启。',
         'codex_skills_not_verified': '部署未在 [codex] 中声明 isolated_skills = true；请先完成技能隔离验收。',
-        'codex_prompt_profile': '部署未配置 [codex].prompt_profile；自定义模式需要指定工具说明档案。',
-        'codex_prompt_resource': '配置的提示词档案不存在或内容无效；请检查 [codex].prompt_profile 与适配器 resources 目录。',
+        'codex_prompt_resource': '内置工具说明缺失或无效，请检查 Codex 适配器安装是否完整。',
         'codex_global_agents': '用户级 Codex 目录中存在全局 AGENTS.md 或 AGENTS.override.md，已拒绝启动；请清理后重试。',
         'codex_skill_isolation': 'CLI 报告了隔离目录之外的技能，严格隔离校验失败；请检查技能目录与 CLI 版本。',
     }

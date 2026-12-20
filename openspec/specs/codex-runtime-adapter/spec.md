@@ -274,3 +274,7 @@ Worker MUST 在复用前验证租约、授权与凭据隔离，默认按 Run 启
 #### Scenario: 拒绝旧配置
 - **WHEN** 接口提交或部署配置包含 `instruction_mode`
 - **THEN** 接口返回 422，部署配置校验失败并提示删除该键
+
+#### Scenario: 启用 Codex 即可定制提示词
+- **WHEN** 部署仅设置 `[codex]` 的 `enabled = true` 且适配器安装完整
+- **THEN** 编辑器 SHALL 开放两种提示词模式，平台定制使用随包提供的工具说明，无需声明版本或档案。

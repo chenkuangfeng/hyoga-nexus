@@ -66,15 +66,15 @@ async def check_handshake(settings: CodexSettings) -> dict:
         return {'error': probe.reason or 'version_probe_failed'}
     result = {
         'version': '.'.join(map(str, probe.version)),
-        'declared': {'custom_mode': settings.custom_mode, 'isolated_skills': settings.isolated_skills,
+        'declared': {'isolated_skills': settings.isolated_skills,
                      'steer': settings.steer},
         'features': {name: enabled for name, enabled in settings.feature_flags},
     }
-    if settings.custom_mode:
+    if settings.enabled:
         from nexus_runtimes.adapters.codex.prompt import tool_guidelines
 
         try:
-            tool_guidelines(settings.prompt_profile)
+            tool_guidelines()
         except RuntimeFault as exc:
             return {**result, 'error': exc.details.get('reason', exc.code)}
     with tempfile.TemporaryDirectory(prefix='nexus codex check ') as root:
@@ -88,7 +88,7 @@ async def check_handshake(settings: CodexSettings) -> dict:
         if settings.strict_isolation:
             for key in ('features.multi_agent=false', 'features.goals=false', 'web_search="disabled"'):
                 args.extend(['-c', key])
-        if settings.custom_mode:
+        if settings.enabled:
             for key in ('include_permissions_instructions=false', 'include_environment_context=false',
                         'include_collaboration_mode_instructions=false', 'skills.bundled.enabled=false',
                         'project_doc_max_bytes=0'):

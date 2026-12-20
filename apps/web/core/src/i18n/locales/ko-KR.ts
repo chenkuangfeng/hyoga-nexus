@@ -9175,7 +9175,7 @@ export default {
       read: "파일 읽기와 계획. 명령은 읽기 전용입니다.",
       write: "편집, 계획 및 명령은 실행 정책을 따릅니다.",
       restricted: "접근 권한 및 리소스 설정을 확인하세요.",
-      profileUnavailable: "사용자 지정 지침에는 유효한 프롬프트 설정이 필요합니다.",
+      profileUnavailable: "내장 도구 설명을 사용할 수 없습니다. 관리자에게 Codex 어댑터 설치 확인을 요청하세요.",
       summary: "선택한 도구 {tools} · 스킬 {skills} · 지식 기반 {bases}",
       unverified: "스킬 격리가 검증되지 않았습니다.",
       invalidTimeout: "1–120 s",

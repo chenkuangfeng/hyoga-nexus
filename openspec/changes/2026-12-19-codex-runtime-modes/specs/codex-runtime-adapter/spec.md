@@ -128,15 +128,15 @@ Codex 子进程 MUST 净化环境，隔离用户、会话工作区、原生技�
 
 #### Scenario: 平台定制运行屏蔽 AGENTS.md
 - **WHEN** 工作区多层目录存在 AGENTS.md、覆盖文件或备用文件
-- **THEN** 不自动注入这些文件，不修改源文件；`CODEX_HOME` 存在全局指令文件或部署未声明有效提示词档案 时拒绝启动
+- **THEN** 不自动注入这些文件，不修改源文件；`CODEX_HOME` 存在全局指令文件时拒绝启动
 
 #### Scenario: 部署声明版本相关能力
-- **WHEN** 部署未在 `[codex.capabilities]` 中声明 `prompt_profile`、`isolated_skills` 或 `steer`
+- **WHEN** 部署未在 `[codex.capabilities]` 中声明 `isolated_skills` 或 `steer`
 - **THEN** 对应能力的运行以 `runtime_capability_unavailable` 终止并保留原因；检测到的 CLI 版本只用于最低协议门槛和诊断，不自动放行能力
 
 #### Scenario: 平台定制模式提示词档案
-- **WHEN** 显式填写的 `prompt_profile` 为空或对应工具说明档案不存在
-- **THEN** 配置校验或运行准备阶段拒绝启动，不退回内置或其它版本的提示词
+- **WHEN** 平台定制所需内置工具说明缺失或损坏
+- **THEN** 自检报告资源错误，拒绝启动定制模式，默认模式仍可用
 
 #### Scenario: CLI 加固开关随版本调整
 - **WHEN** CLI 不接受平台固定的加固键名
@@ -174,11 +174,11 @@ Codex 子进程 MUST 净化环境，隔离用户、会话工作区、原生技�
 
 #### Scenario: 最小配置与认证
 - **WHEN** 只配置 enabled=true 且 CLI 和平台模型可用
-- **THEN** Codex 默认模式可用，未声明的能力关闭。显式设置 login_source 时仅用指定文件认证，失败不切换身份，路径不下发表单
+- **THEN** Codex 默认和平台定制均可用，严格技能隔离和追加指令默认关闭。显式设置 login_source 时仅用指定文件认证，失败不切换身份，路径不下发表单
 
 #### Scenario: 能力与权限
-- **WHEN** 部署声明 prompt_profile、isolated_skills 或 steer
-- **THEN** 分别按声明验证平台定制模式、严格技能隔离和追加指令。强制隔离须有已验证隔离能力，写技能须强制隔离，脚本执行须额外满足平台执行准入
+- **WHEN** 部署声明 isolated_skills 或 steer
+- **THEN** 分别按声明验证严格技能隔离和追加指令。强制隔离须有已验证隔离能力，写技能须强制隔离，脚本执行须额外满足平台执行准入
 
 #### Scenario: 加固与输入校验
 - **WHEN** 部署覆盖部分 CLI 加固键名或提交未知参数
@@ -213,3 +213,7 @@ Codex 子进程 MUST 净化环境，隔离用户、会话工作区、原生技�
 #### Scenario: 访问级别变化
 - **WHEN** 已授权脚本或写入的智能体改为只读
 - **THEN** 标明受影响项目和禁用原因，允许定位或移除，禁止静默丢弃或带冲突发布。直接提交不兼容权限时服务端拒绝
+
+#### Scenario: 启用 Codex 即可定制提示词
+- **WHEN** 部署仅设置 `[codex]` 的 `enabled = true` 且适配器安装完整
+- **THEN** 编辑器 SHALL 开放两种提示词模式，平台定制使用随包提供的工具说明，无需声明版本或档案。

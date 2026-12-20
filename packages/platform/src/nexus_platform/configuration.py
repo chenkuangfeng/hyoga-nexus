@@ -409,11 +409,8 @@ class CodexSettings:
     skill_write_tenants: tuple[str, ...] = ()
     #: Operator declarations for behavior the platform cannot verify at runtime. Off unless the
     #: deployed CLI release has been checked; the detected version is diagnostic only.
-    custom_mode: bool = False
     isolated_skills: bool = False
     steer: bool = False
-    #: Tool-guidance resource name for custom mode (``tool_guidelines-<profile>.json``).
-    prompt_profile: str = ""
     #: ``features.<name>=<bool>`` hardening flags passed to ``codex app-server``.
     feature_flags: tuple[tuple[str, bool], ...] = DEFAULT_CODEX_FEATURES
 
@@ -446,12 +443,9 @@ def codex_settings(path: Path | None = None) -> CodexSettings:
 
     check(values, "codex", {"enabled", "bin", "login_source", "capabilities", "isolation"})
     capabilities = check(values.get("capabilities", {}), "codex.capabilities",
-                         {"prompt_profile", "isolated_skills", "steer"})
+                         {"isolated_skills", "steer"})
     isolation = check(values.get("isolation", {}), "codex.isolation",
                       {"enforce", "allow_command_network", "write_tenants"})
-    profile = text(capabilities, "prompt_profile")
-    if profile and (".." in profile or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", profile)):
-        raise DatabaseConfigurationError("Invalid [codex.capabilities].prompt_profile")
     strict = flag(isolation, "enforce")
     isolated = flag(capabilities, "isolated_skills")
     if strict and not isolated:
@@ -470,6 +464,6 @@ def codex_settings(path: Path | None = None) -> CodexSettings:
         enabled=flag(values, "enabled"), codex_bin=text(values, "bin", "codex"),
         auth_mode="codex_home" if login else "model_profile", codex_home=Path(login) if login else None,
         network_access=flag(isolation, "allow_command_network"), strict_isolation=strict,
-        skill_write_tenants=tenants, custom_mode=bool(profile), isolated_skills=isolated,
-        steer=flag(capabilities, "steer"), prompt_profile=profile,
+        skill_write_tenants=tenants, isolated_skills=isolated,
+        steer=flag(capabilities, "steer"),
     )

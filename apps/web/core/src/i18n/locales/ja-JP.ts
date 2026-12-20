@@ -9175,7 +9175,7 @@ export default {
       read: "読み取りと計画。コマンドは読み取り専用。",
       write: "編集、計画、コマンドは実行ポリシーに従います。",
       restricted: "権限とリソース設定を確認してください。",
-      profileUnavailable: "カスタム指示には有効なプロンプト設定が必要です。",
+      profileUnavailable: "組み込みのツール説明を読み込めません。管理者に Codex アダプターのインストール状況を確認してください。",
       summary: "選択ツール {tools} · スキル {skills} · ナレッジベース {bases}",
       unverified: "スキルの分離は未検証です。",
       invalidTimeout: "1–120 s",

@@ -80,10 +80,10 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
     from nexus_platform.mcp.common import RUN_OPERATIONS, RUN_WRITES
     from nexus_core.runtime import RuntimeFault
     from nexus_runtimes.adapters.codex.prompt import tool_guidelines
-    custom_available = settings.enabled and settings.custom_mode
+    custom_available = settings.enabled
     if custom_available:
         try:
-            tool_guidelines(settings.prompt_profile)
+            tool_guidelines()
         except RuntimeFault:
             custom_available = False
     dynamic = authoring_tools(tenant_id, settings)

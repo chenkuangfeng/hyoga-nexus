@@ -379,8 +379,6 @@ async def execute_codex_context(
         probe = await run_db(probe_codex_cli_sync, settings.codex_bin)
         if not probe.available or not probe.version_supported:
             raise RuntimeFault("runtime_unavailable")
-    if mode == "custom" and not settings.custom_mode:
-        raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_custom_mode_disabled"})
 
     try:
         policy = NativePolicy(**context.budgets.get("behavior", {}))
@@ -532,7 +530,7 @@ async def execute_codex_context(
     if mode == "custom":
         role, locale, knowledge = _instruction_context(context)
         base_instructions = custom_base_instructions(
-            role=role, profile=settings.prompt_profile,
+            role=role,
             tool_access=effective_tool_access, network_access=settings.network_access,
             native_tools=native_tools, progress_hint=context.public_progress,
             channel_locale=locale, knowledge_catalog=knowledge,

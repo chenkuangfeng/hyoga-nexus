@@ -293,8 +293,6 @@ enabled = false
 # bin = "codex"
 # login_source = "/secure/codex-login"
 
-# 按实际 CLI 验证后填写，prompt_profile 仅用于平台定制提示词，默认模式也可使用 MCP。
-# capabilities.prompt_profile = "0.178.0"
 # capabilities.isolated_skills = true
 # capabilities.steer = true
 

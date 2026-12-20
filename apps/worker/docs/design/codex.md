@@ -9,7 +9,7 @@ Worker 向转换桥传入当前运行的存储、回合、模型窗口与已有�
 Worker 在构造上下文之前解析 `budgets.codex.mode`，两种模式都不拼装 Native 技能目录与常驻记忆，保留身份、预算、授权、附件与取消检查。
 
 - **Codex 默认（`original`）**：省略 `baseInstructions` 与 `developerInstructions`，按授权注册平台 MCP，不投射平台技能，由 CLI 自动发现工作区 AGENTS.md。
-- **平台定制（`custom`）**：组装后的系统提示词只写入 `baseInstructions`，不写 `developerInstructions`。设置 `include_permissions_instructions=false`、`include_environment_context=false`、`include_collaboration_mode_instructions=false` 与 `project_doc_max_bytes=0`，关闭 CLI 内置技能包以避免注入本机路径，由平台写入简短权限说明并屏蔽项目、嵌套 AGENTS.md。启动前确认用户级 `CODEX_HOME` 中不存在全局 `AGENTS.md`/`AGENTS.override.md`。平台定制模式由部署 `[codex.capabilities].prompt_profile` 放行，工具说明取 `prompt_profile` 指定的档案；未声明时拒绝并保留原因。加固键名和值由适配器统一维护，自检用真实启动参数验证。
+- **平台定制（`custom`）**：组装后的系统提示词只写入 `baseInstructions`，不写 `developerInstructions`。设置 `include_permissions_instructions=false`、`include_environment_context=false`、`include_collaboration_mode_instructions=false` 与 `project_doc_max_bytes=0`，关闭 CLI 内置技能包以避免注入本机路径，由平台写入简短权限说明并屏蔽项目、嵌套 AGENTS.md。启动前确认用户级 `CODEX_HOME` 中不存在全局 `AGENTS.md`/`AGENTS.override.md`。平台定制使用适配器内置的工具说明。加固键名和值由适配器统一维护，自检用真实启动参数验证。
 - 模式、有效权限、MCP 声明、技能来源版本和沙箱覆盖计入线程策略摘要。仅角色、语言或知识库名称变化时，以 `thread/resume` 携带新的 `baseInstructions` 沿用线程；其他项变化时拒绝旧线程。
 
 ### Codex 用户级状态目录

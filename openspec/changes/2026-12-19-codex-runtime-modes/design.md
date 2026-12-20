@@ -14,7 +14,7 @@
 | `strict_isolation` | `isolation.enforce`，默认 false | 部署强制策略，表单只能加强 |
 | `skill_write_tenants` | `isolation.write_tenants`，默认空 | 保留技能写入和执行的部署准入，具体操作分别授权 |
 | `native_shell_tenants` | 删除 | 不再为平台技能启用 Codex 专属挂载终端，原生命令仍受独立策略约束 |
-| `custom_mode`、`prompt_profile` | 合并为 `capabilities.prompt_profile` | 省略即关闭，填写即声明运维已验证该 CLI 与档案。档案不匹配或缺失拒绝执行 |
+| 提示词模式 | 启用 Codex 后同时可选 | 适配器内置工具说明，缺失时禁止定制模式静默降级 |
 | `isolated_skills`、`steer` | 放入 `capabilities`，默认 false | 表示验证结论，不能由智能体自行声明 |
 | `[codex.features]` | 移除任意布尔表。平台内置加固默认值，键名和值都由适配器维护 | 防止漏配或意外关闭加固 |
 
@@ -27,12 +27,7 @@ Codex 默认模式最小配置（具备可用 CLI 和已授权的平台模型）
 enabled = true
 ```
 
-平台定制模式另加以下段落，示例档案仅适用于已实测匹配的部署：
-
-```toml
-[codex.capabilities]
-prompt_profile = "0.178.0"
-```
+只需启用 Codex。两种提示词模式同时开放，工具说明由适配器随包提供。
 
 - 维护者使用 `nexus_worker.codex_check` 核验实际启动参数、握手和档案资源，另行验证项目指令屏蔽与技能隔离。CLI 版本仅用于最低门槛和诊断。不能仅凭检测到版本自动授予能力。
 - `isolation.enforce` 要求 `capabilities.isolated_skills`。写入与执行准入名单要求强制隔离，按空间 UUID 校验。智能体自行开启隔离不获得试点资格。
@@ -70,7 +65,7 @@ prompt_profile = "0.178.0"
 Worker 在构造上下文之前解析模式，跳过 Native 目录与常驻记忆拼装，保留身份、预算、授权、附件与取消检查。新建、恢复、分支共用策略。
 
 - **Codex 默认**：省略 baseInstructions 和 developerInstructions，不传空串，保留 CLI 默认生成的权限与环境说明。按授权注册平台 MCP，不投射平台技能。
-- **平台定制**：组装后的系统提示词只写入 baseInstructions，不写 developerInstructions。设置 `include_permissions_instructions=false`、`include_environment_context=false`、`include_collaboration_mode_instructions=false`，由平台写入一段按实际沙箱和审批策略生成的简短权限说明。`project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，平台不在 CODEX_HOME 放置全局 AGENTS.md，启动前确认 CODEX_HOME 中不存在 `AGENTS.md`/`AGENTS.override.md`，存在则拒绝启动。平台定制模式仅在部署显式声明有效 `capabilities.prompt_profile` 时启用，工具说明取 `prompt_profile` 档案；未声明时拒绝并保留原因。不删除工作区文件，模型显式读取按文件权限处理。
+- **平台定制**：组装后的系统提示词只写入 baseInstructions，不写 developerInstructions。设置 `include_permissions_instructions=false`、`include_environment_context=false`、`include_collaboration_mode_instructions=false`，由平台写入一段按实际沙箱和审批策略生成的简短权限说明。`project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，平台不在 CODEX_HOME 放置全局 AGENTS.md，启动前确认 CODEX_HOME 中不存在 `AGENTS.md`/`AGENTS.override.md`，存在则拒绝启动。平台定制使用适配器内置的工具说明。不删除工作区文件，模型显式读取按文件权限处理。
 - 普通 turn/start 仅提交用户原文和附件。跨 Runtime 续接或线程丢失时按共享契约单独补齐授权历史，禁止回灌旧指令、目录和已撤权资料。
 - 策略摘要涵盖模式、有效权限、MCP 声明（含授权工具集合摘要）和技能来源版本。仅提示词变化时，以 resume 携带新 baseInstructions 沿用线程（能力探测确认 CLI 支持覆盖，否则新建线程）；其他项变化时拒绝旧线程和进程复用。轨迹区分平台提交、CLI 实报与未知项，不推断不可见系统内容。
 
@@ -83,7 +78,7 @@ Worker 在构造上下文之前解析模式，跳过 Native 目录与常驻记�
 3. **通用行为**：参考 Native 选取进展说明（`PUBLIC_PROGRESS_HINT`）与渠道语言（`channel:locale`）；有知识库绑定时附可读知识库名称清单（与 Native 知识库目录同源、同授权）。不注入常驻记忆和全量技能目录：记忆走按需工具，技能走 `toolbox` 按需检索与加载。
 4. **权限说明**：一至两句描述沙箱、联网与审批，替代 CLI 默认长文。
 
-不摘取 AGENTS.md 规范、代码校验、最终回复中的代码格式等编码段落。CLI 升级时核对工具段落，有差异先更新资源文件并调整 `capabilities.prompt_profile`。
+不摘取 AGENTS.md 规范、代码校验、最终回复中的代码格式等编码段落。CLI 升级时核对工具段落，有差异先更新资源文件。
 
 ## MCP 与技能
 

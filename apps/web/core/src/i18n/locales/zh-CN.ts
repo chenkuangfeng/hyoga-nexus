@@ -9184,7 +9184,7 @@ export default {
       read: "只读文件与规划，命令受只读策略限制。",
       write: "文件读写、规划和命令执行受运行策略控制。",
       restricted: "请检查访问级别、资源绑定和部署授权。",
-      profileUnavailable: "平台定制暂不可用，请管理员检查提示词档案。",
+      profileUnavailable: "内置工具说明不可用，请管理员检查 Codex 适配器安装是否完整。",
       summary: "手选工具 {tools} 项 · 技能 {skills} 个 · 知识库 {bases} 个",
       unverified: "当前部署尚未验证技能隔离能力。",
       invalidTimeout: "1–120 s",

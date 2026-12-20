@@ -9170,7 +9170,7 @@ export default {
       read: "唯讀檔案與規劃，命令受限。",
       write: "檔案讀寫、規劃和命令依執行策略。",
       restricted: "請檢查存取層級、資源和部署授權。",
-      profileUnavailable: "平台自訂暫不可用，請管理員檢查提示詞設定。",
+      profileUnavailable: "內建工具說明無法使用，請管理員檢查 Codex 適配器安裝是否完整。",
       summary: "手選工具 {tools} 項 · 技能 {skills} 個 · 知識庫 {bases} 個",
       unverified: "目前部署尚未驗證技能隔離能力。",
       invalidTimeout: "1–120 s",

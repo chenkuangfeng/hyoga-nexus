@@ -9184,7 +9184,7 @@ export default {
       read: "Read files and plan. Commands are restricted to read-only access.",
       write: "File edits, planning and commands follow runtime policy.",
       restricted: "Check access level, resources and deployment permissions.",
-      profileUnavailable: "Custom instructions require an available prompt profile.",
+      profileUnavailable: "Built-in tool instructions are unavailable. Ask an administrator to check the Codex adapter installation.",
       summary: "Selected tools {tools} · Skills {skills} · Knowledge bases {bases}",
       unverified: "Skill isolation has not been verified on this deployment.",
       invalidTimeout: "1–120 s",
