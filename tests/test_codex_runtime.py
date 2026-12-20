@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import platform
 import stat
 import sys
 import textwrap
@@ -2397,3 +2398,50 @@ def test_custom_workspace_permissions_match_automation(access):
     assert "sessions/test/outputs" in prompt and "project/" not in prompt
     assert ("read-only" in prompt) == (access != "standard")
     assert ("network access is allowed" in prompt) == (access == "standard")
+
+
+def test_custom_workspace_prompt_defaults_to_shared_root():
+    """普通会话创建的文件默认落在用户共享工作区，会话输出目录只用于显式导出的文件。"""
+    from nexus_runtimes.adapters.codex.prompt import custom_base_instructions
+    prompt = custom_base_instructions(role="", tool_access="standard", network_access=True, native_tools=set(),
+                                      progress_hint=False, outputs_relative="sessions/test/outputs", automated=False)
+    assert "Create the files the user asks for here by default" in prompt
+    assert "user workspace shared across sessions and agents" in prompt
+    assert "do not treat it as the default destination for created files" in prompt
+    assert "sessions/test/outputs" in prompt
+
+
+def test_codex_sandbox_read_paths_include_npm_native_binary(tmp_path):
+    """命名权限档位需要能读取 npm 包装器背后的原生二进制，否则沙箱内无法重建命令进程。"""
+    from nexus_runtimes.adapters.codex import client as codex_client
+    from nexus_runtimes.adapters.codex import codex_sandbox_read_paths
+    machine = {"amd64": "x86_64"}.get(platform.machine().lower(), platform.machine().lower())
+    entry = codex_client._NPM_NATIVE_BINARIES.get((sys.platform, machine))
+    if entry is None:
+        pytest.skip("当前平台没有 npm 原生包布局")
+    package, triple = entry
+    js = tmp_path / "node_modules" / "@openai" / "codex" / "bin" / "codex.js"
+    js.parent.mkdir(parents=True)
+    js.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+    binary = (tmp_path / "node_modules" / "@openai" / "codex" / "node_modules" / package
+              / "vendor" / triple / "bin" / "codex")
+    binary.parent.mkdir(parents=True)
+    binary.write_text("", encoding="utf-8")
+
+    roots = codex_sandbox_read_paths(str(js))
+
+    assert str(js.resolve()) in roots
+    assert str(binary.parent.resolve()) in roots
+
+
+def test_workspace_permissions_include_cli_read_paths(tmp_path):
+    """CLI 安装路径以只读放行，且不改变工作区与受管目录的授权。"""
+    from nexus_worker.codex import workspace_permissions
+    workspace, outputs, home = tmp_path / "workspace", tmp_path / "workspace" / "sessions" / "s" / "outputs", tmp_path / "home"
+    args = workspace_permissions(workspace, outputs, home, read_only=False, network=False,
+                                 cli_paths=("/opt/codex/bin/codex",))
+    config = next(arg for arg in args if arg.startswith("permissions.nexus="))
+    assert '"/opt/codex/bin/codex"="read"' in config
+    assert f'"{workspace}"="write"' in config
+    assert f'"{workspace / "sessions"}"="deny"' in config
+    assert f'"{outputs}"="write"' in config

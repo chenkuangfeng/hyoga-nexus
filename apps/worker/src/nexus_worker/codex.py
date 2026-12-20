@@ -6,7 +6,7 @@ import json
 import os
 import shutil
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
@@ -40,6 +40,7 @@ from nexus_runtimes.adapters.codex import (
     NEXUS_PLATFORM_MCP_SERVER,
     CodexRuntimeAdapter,
     CodexSessionBindingState,
+    codex_sandbox_read_paths,
     probe_codex_cli_sync,
 )
 from nexus_runtimes.adapters.codex.prompt import custom_base_instructions
@@ -230,8 +231,13 @@ def _toml_quote(value: str) -> str:
 
 
 def workspace_permissions(workspace: Path, outputs: Path, home: Path, *, read_only: bool,
-                          network: bool, automated: bool = False) -> list[str]:
-    """仅向模型命令开放本轮授权路径。CLI 控制进程单独维护运行状态。"""
+                          network: bool, automated: bool = False,
+                          cli_paths: Iterable[str] = ()) -> list[str]:
+    """仅向模型命令开放本轮授权路径。CLI 控制进程单独维护运行状态。
+
+    命名权限档位会收窄沙箱挂载根，CLI 在沙箱内重建命令进程时仍需读取自身安装位置；
+    ``cli_paths`` 只放行实际存在的可执行文件路径，不放行其所在用户目录。
+    """
     from nexus_core.workspace import MANAGED_DIRECTORIES
     access = "read" if read_only else "write"
     paths = {":minimal": "read", str(workspace): "deny" if automated else access,
@@ -239,6 +245,8 @@ def workspace_permissions(workspace: Path, outputs: Path, home: Path, *, read_on
     for child in MANAGED_DIRECTORIES:
         paths[str(workspace / child)] = "deny"
     paths[str(outputs)] = access
+    for path in cli_paths:
+        paths[path] = "read"
     # 项目指令可读取，但不能由 Shell 直接改写后使下一轮自动信任。
     if not automated:
         for name in ("AGENTS.md", "AGENTS.override.md"):
@@ -450,7 +458,8 @@ async def execute_codex_context(
     extra_args = sandbox_args(read_only, settings.network_access, workspace_holder.outputs_dir)
     extra_args.extend(workspace_permissions(workspace, workspace_holder.outputs_dir, codex_home,
                                             read_only=read_only, network=settings.network_access,
-                                            automated=automation_meta is not None))
+                                            automated=automation_meta is not None,
+                                            cli_paths=codex_sandbox_read_paths(settings.codex_bin)))
     extra_env = {"HOME": str(user_home), "USERPROFILE": str(user_home)}
     overrides = [
         # 两种提示词模式共用固定加固策略。

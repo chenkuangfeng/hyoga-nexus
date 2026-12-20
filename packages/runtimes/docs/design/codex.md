@@ -36,8 +36,8 @@ Responses 直连和文件登录按 Turn 写入平台可见的基础指令、实�
 
 线程准备共用基础指令参数，策略变化时冷启动。仅提示词（角色、语言、知识库名称）变化时，在支持的 CLI 上以 `thread/resume` 携带新的 `baseInstructions` 沿用线程。严格模式核验技能路径并拒绝授权根外技能与链接逃逸。两种模式按授权通过 Worker 的 `nexus` 服务注册单个 `toolbox`，仅在存在要求平台沙箱的已绑定技能时额外注册 `run_skill`。Chat Completions 与 Anthropic Messages 接收 `mcp__nexus__toolbox` / `mcp__nexus__run_skill`。
 
-Codex 默认模式省略 `baseInstructions` 与 `developerInstructions`，保留 CLI 默认权限与环境说明。平台定制模式只写 `baseInstructions`，顺序为角色、按开放工具裁剪的说明、进展与语言、知识库名称、工作目录与会话输出相对路径、权限说明；不写 `developerInstructions`，不包含编码规范、常驻记忆、全量技能目录或 CLI 默认长文。用 `project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，确认用户级 `CODEX_HOME` 无全局指令文件；平台定制使用适配器内置的工具说明。
+Codex 默认模式省略 `baseInstructions` 与 `developerInstructions`，保留 CLI 默认权限与环境说明。平台定制模式只写 `baseInstructions`，顺序为角色、按开放工具裁剪的说明、进展与语言、知识库名称、工作目录与会话输出相对路径、权限说明；工作目录说明要求用户请求创建的文件默认写入共享工作区，会话输出目录仅用于显式导出或下载的文件。不写 `developerInstructions`，不包含编码规范、常驻记忆、全量技能目录或 CLI 默认长文。用 `project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，确认用户级 `CODEX_HOME` 无全局指令文件；平台定制使用适配器内置的工具说明。
 
-权限仍由 `tool_access`、沙箱配置、`network_access` 与 `strict_isolation` 组合决定，不另设 Codex 权限模式。0.179 起的 `plan` 属于 collaboration mode，需要实验性 `experimentalApi` 能力和 `thread/settings/update`，0.163/0.178 不支持；`auto` 模型也没有稳定的 app-server 配置入口。智能体配置继续显式传递模型档案。
+权限仍由 `tool_access`、沙箱配置、`network_access` 与 `strict_isolation` 组合决定，不另设 Codex 权限模式。命名权限档位同时只读放行 CLI 实际可执行文件及同目录辅助程序；只列工作区时，安装在用户主目录的 CLI 无法在沙箱内重建命令进程。0.179 起的 `plan` 属于 collaboration mode，需要实验性 `experimentalApi` 能力和 `thread/settings/update`，0.163/0.178 不支持；`auto` 模型也没有稳定的 app-server 配置入口。智能体配置继续显式传递模型档案。
 
 基础指令被覆盖时，`project_input` 在预算计算前检查首轮独立问候，仅对明确的问候词按宿主键省略目录。角色、插件贡献和用户原文保持不变，转换桥不按文本内容删除消息。
