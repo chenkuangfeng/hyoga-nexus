@@ -8577,6 +8577,7 @@ export default {
     binaryHint: '此檔案無法在側欄預覽，請下載後檢視。',
     editorLabel: '編輯 {name}',
     lines: '{count} 行',
+    previewLimited: '僅顯示前 {shown} / {total} 行，下載查看完整內容。',
     pathLabel: '工作區路徑',
     errors: {
       unknown: '操作失敗，請重試。',

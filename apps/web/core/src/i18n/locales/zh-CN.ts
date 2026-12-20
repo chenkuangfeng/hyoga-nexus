@@ -8701,6 +8701,7 @@ export default {
     binaryHint: '该文件无法在侧栏中预览，请下载后查看。',
     editorLabel: '编辑 {name}',
     lines: '{count} 行',
+    previewLimited: '仅显示前 {shown} / {total} 行，下载查看完整内容。',
     pathLabel: '工作区路径',
     errors: {
       unknown: '操作失败，请重试。',

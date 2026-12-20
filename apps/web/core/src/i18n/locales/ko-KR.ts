@@ -8577,6 +8577,7 @@ export default {
     binaryHint: '이 파일은 여기에서 미리 볼 수 없습니다. 다운로드하여 확인하세요.',
     editorLabel: '{name} 편집',
     lines: '{count}줄',
+    previewLimited: '처음 {shown} / {total}줄만 표시합니다. 전체 내용은 다운로드하여 확인하세요.',
     pathLabel: '워크스페이스 경로',
     errors: {
       unknown: '작업에 실패했습니다. 다시 시도하세요.',

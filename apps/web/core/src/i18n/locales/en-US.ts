@@ -1410,6 +1410,7 @@ export default {
     binaryHint: 'This file cannot be previewed here. Download it to open it.',
     editorLabel: 'Edit {name}',
     lines: '{count} lines',
+    previewLimited: 'Showing the first {shown} of {total} lines. Download the file for the full content.',
     pathLabel: 'Workspace path',
     errors: {
       unknown: 'The operation failed. Try again.',

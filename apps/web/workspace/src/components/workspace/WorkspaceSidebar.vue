@@ -197,6 +197,9 @@
               <div class="workspace-panel__file-meta">
                 {{ formatFileSize(file.size) }} · {{ t('workspacePanel.lines', { count: file.total_lines }) }}
               </div>
+              <div v-if="file.next_line" class="workspace-panel__file-meta">
+                {{ t('workspacePanel.previewLimited', { shown: contentLines, total: file.total_lines }) }}
+              </div>
               <pre class="workspace-panel__preview-text">{{ file.content }}</pre>
             </template>
           </template>
@@ -265,6 +268,7 @@ let pollTimer: ReturnType<typeof setInterval> | undefined
 let previewObjectUrl = ''
 
 const breadcrumbs = computed(() => workspaceBreadcrumbs(currentPath.value))
+const contentLines = computed(() => file.value?.content ? file.value.content.split('\n').length : 0)
 const canEdit = computed(() => Boolean(
   selected.value && file.value && !selected.value.readonly && !file.value.readonly
   && !file.value.binary && workspaceTextEditable(selected.value.name),
@@ -472,7 +476,7 @@ function onViewportResize() {
 }
 
 watch(() => store.collapsed, collapsed => {
-  if (!collapsed && !listing.value) void loadDirectory(currentPath.value)
+  if (!collapsed) void loadDirectory(currentPath.value, { silent: Boolean(listing.value) })
 })
 
 watch(() => authStore.effectiveTenantId, tenantId => {

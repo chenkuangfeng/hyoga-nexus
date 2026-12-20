@@ -1335,6 +1335,7 @@ export default {
     binaryHint: 'このファイルはここでプレビューできません。ダウンロードして開いてください。',
     editorLabel: '{name} を編集',
     lines: '{count} 行',
+    previewLimited: '先頭 {shown} / {total} 行のみ表示しています。全体はダウンロードして確認してください。',
     pathLabel: 'ワークスペースのパス',
     errors: {
       unknown: '操作に失敗しました。再試行してください。',
