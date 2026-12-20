@@ -10,6 +10,39 @@ Alembic 迁移为所有 Codex 智能体版本写入 mode：有平台绑定或非
 
 代码不维护 CLI 版本白名单。`[codex]` 新增 `custom_mode`、`isolated_skills`、`steer`、`prompt_profile` 与 `[codex.features]`：运维按所装版本实测后声明，未声明即拒绝对应能力（fail-closed），检测到的版本文本只用于最低门槛（`>= 0.125.0`）和诊断。`custom_mode=true` 要求非空 `prompt_profile`，`strict_isolation=true` 要求 `isolated_skills=true`；`[codex.features]` 整段替换平台默认加固集合，避免新版本改名后继续传旧键。`runtime_capability_unavailable` 的原因（`codex_custom_mode_disabled`、`codex_skills_not_verified`、`codex_prompt_profile`、`codex_prompt_resource`、`codex_global_agents`、`codex_skill_isolation`）纳入落库与界面文案。`nexus_worker.codex_check` 使用真实启动参数（含加固键、严格隔离与自定义覆盖）完成握手，作为人工升级的准入门禁。
 
+## 部署配置分组与语义化功能键
+
+`[codex]` 顶层已同时承载进程、认证、隔离、能力声明和 CLI 加固开关，且 `[codex.features]` 用整表替换布尔值，换版本时容易漏配。整理为按关注点分组、旧键报错迁移：
+
+```toml
+[codex]
+enabled = false
+bin = "codex"
+auth = "model_profile"          # model_profile | file | auto
+login_source = ""               # 文件登录来源；仅 file/auto 使用
+timeout_seconds = 15
+network_access = false
+
+[codex.capabilities]
+custom_mode = false
+isolated_skills = false
+steer = false
+prompt_profile = ""
+
+[codex.isolation]
+enforce = false                 # 原 strict_isolation
+write_tenants = []              # 原 skill_write_tenants
+native_shell_tenants = []
+
+[codex.feature_keys]
+# 平台语义 -> 所装 CLI 的功能键名；空串表示该版本没有此开关
+memory = "memories"
+host_skill_discovery = "skip_host_skill_discovery"
+skill_mcp_install = "skill_mcp_dependency_install"
+```
+
+平台固定语义值：`memory=false`、`host_skill_discovery=true`、`skill_mcp_install=false`。维护者只改键名，不再维护布尔表，也不会因漏写某项而静默丢失加固。其余约束保持不变：`capabilities.custom_mode` 要求 `prompt_profile`，`isolation.enforce` 要求 `capabilities.isolated_skills`，`isolation.*_tenants` 的子集与隔离约束照旧。旧键（`codex_bin`、`auth_mode`、`codex_home`、`startup_timeout_seconds`、`strict_isolation`、`skill_write_tenants`、`native_shell_tenants`、`[codex.features]`）出现时配置校验失败并给出替代键；`[codex]` 及子表中的未知键一律拒绝，避免拼写错误静默生效。智能体级 `budgets.codex` 保持 `mode` 与三项限制不变，控制运行快照迁移范围。
+
 ## 用户级 CODEX_HOME
 
 路径为 `<workspace_root>/.codex_homes/<tenant_id>/users/<principal_id>/`，位于可写工作区之外，不加入沙箱可写根，`HOME` 指向其中的 `user/`。选择用户级而非会话级的依据与约束：

@@ -12,3 +12,4 @@
 
 - [x] 10. 重排模式卡片，支持两种模式共享超时、严格隔离和禁止命令联网；核验版本、迁移、执行与表单。
 - [x] 11. 版本相关能力改为部署声明：新增 `custom_mode`、`isolated_skills`、`steer`、`prompt_profile` 与 `[codex.features]`，删除代码内版本白名单；未声明即拒绝，档案缺失或被 CLI 拒绝的加固键保留可诊断原因；扩展 Worker 自检并同步配置、文档与测试。
+- [ ] 12. 整理 `[codex]` 配置：按 `capabilities`、`isolation`、`feature_keys` 分组，语义化功能键替代整表布尔替换；旧键与未知键报错并给出替代项；同步示例、`configs/README.md`、Worker/API 读取与测试。

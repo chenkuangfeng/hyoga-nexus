@@ -167,3 +167,24 @@ Codex 子进程 MUST 净化环境，隔离用户、会话工作区、原生技�
 #### Scenario: 拒绝旧配置
 - **WHEN** 接口提交或部署配置包含 `instruction_mode`
 - **THEN** 接口返回 422，部署配置校验失败并提示删除该键
+
+## ADDED Requirements
+
+### Requirement: Codex 部署配置分组与语义化功能键
+部署 `[codex]` MUST 按 `capabilities`、`isolation`、`feature_keys` 分组：能力声明放在 `[codex.capabilities]`，隔离与试点名单放在 `[codex.isolation]`，CLI 加固开关只配置语义槽位到功能键名的映射，布尔值由平台固定。旧键、未知键和重复映射 MUST 在配置加载时拒绝并给出替代项。
+
+#### Scenario: 按分组配置
+- **WHEN** 部署声明 `capabilities.custom_mode=true`、`capabilities.prompt_profile`、`isolation.enforce=true` 与 `isolation.write_tenants`
+- **THEN** 配置校验通过，Worker 使用对应的能力与隔离策略，API 能力矩阵反映声明值
+
+#### Scenario: 旧键迁移
+- **WHEN** 配置仍包含 `codex_bin`、`auth_mode`、`codex_home`、`startup_timeout_seconds`、`strict_isolation`、`skill_write_tenants`、`native_shell_tenants` 或 `[codex.features]`
+- **THEN** 配置加载失败并指出对应的新键，不静默按旧值运行
+
+#### Scenario: CLI 功能键改名
+- **WHEN** 所装 CLI 把记忆开关从 `memories` 改为其他名字
+- **THEN** 只修改 `[codex.feature_keys].memory`，平台仍按 `false` 发送；键名为空时跳过该开关
+
+#### Scenario: 未知键
+- **WHEN** `[codex]` 或其子表出现拼写错误或其他未知键
+- **THEN** 配置加载失败并指出未知键，避免静默忽略
