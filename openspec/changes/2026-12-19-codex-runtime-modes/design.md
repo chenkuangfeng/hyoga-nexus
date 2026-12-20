@@ -9,9 +9,9 @@
 | `enabled` | 保留，默认关闭 | 控制是否启动外部进程 |
 | `codex_bin` | 可选 `bin`，默认从 PATH 找 codex | 仅非标准安装需要指定 |
 | `auth_mode`、`codex_home` | 默认平台模型；仅文件登录填写 `login_source`，指向受保护的认证来源目录 | 删除自动回退和重复选择，凭据缺失拒绝执行，避免误用其他身份。此路径不决定 CODEX_HOME |
-| `startup_timeout_seconds` | 默认 15 秒，移除部署键，智能体可覆盖 | 超时属于运行偏好，1–120 秒 |
-| `network_access` | `isolation.allow_command_network`，默认 false | 部署控制上限，表单只能禁用 |
-| `strict_isolation` | `isolation.enforce`，默认 false | 部署强制策略，表单只能加强 |
+| `startup_timeout_seconds` | 后端默认 15 秒 | 不在智能体编辑器暴露 |
+| `network_access` | `isolation.allow_command_network`，默认 false | 部署统一控制 |
+| `strict_isolation` | `isolation.enforce`，默认 false | 部署统一控制 |
 | `skill_write_tenants` | `isolation.write_tenants`，默认空 | 保留技能写入和执行的部署准入，具体操作分别授权 |
 | `native_shell_tenants` | 删除 | 不再为平台技能启用 Codex 专属挂载终端，原生命令仍受独立策略约束 |
 | 提示词模式 | 启用 Codex 后同时可选 | 适配器内置工具说明，缺失时禁止定制模式静默降级 |
@@ -30,7 +30,7 @@ enabled = true
 只需启用 Codex。两种提示词模式同时开放，工具说明由适配器随包提供。
 
 - 维护者使用 `nexus_worker.codex_check` 核验实际启动参数、握手和档案资源，另行验证项目指令屏蔽与技能隔离。CLI 版本仅用于最低门槛和诊断。不能仅凭检测到版本自动授予能力。
-- `isolation.enforce` 要求 `capabilities.isolated_skills`。写入与执行准入名单要求强制隔离，按空间 UUID 校验。智能体自行开启隔离不获得试点资格。
+- `isolation.enforce` 要求 `capabilities.isolated_skills`。写入与执行准入名单要求强制隔离，按空间 UUID 校验。技能卡不能绕过部署准入。
 - 适配器固定发送 `memories=false`、`skip_host_skill_discovery=true` 和 `skill_mcp_dependency_install=false`。
 
 ## 个人与企业智能体表单
@@ -41,13 +41,9 @@ enabled = true
 | --- | --- | --- |
 | 基本信息 | Codex 默认或平台定制，沿用模型选择 | 未启用、档案不可用时展示原因；已保存但不可用的模式保持回显，禁止静默降级 |
 | 平台定制专属 | 编辑必填角色提示词 | 预填简短模板。切回 Codex 默认暂存草稿，保存前提示将清除角色提示词，发布时服务端剔除 |
-| 高级设置 | 启动超时，留空恢复默认 | 两种模式共用，显示 15 秒及有效值，越界在字段旁提示 |
-| 高级设置 | 严格技能隔离 | 未验证时禁用，强制开启时锁定。说明启动检查及对子智能体、Goals、网页搜索的限制 |
-| 高级设置 | 禁止命令联网 | 默认跟随部署。部署禁止时锁定；说明范围限沙箱命令，不代表屏蔽模型或平台工具网络 |
+复用 `agent-tools.codex` 返回可用性与限制原因。新建只提交 `budgets.codex.mode`。编辑旧版本时服务端从授权基线继承已有合法超时与收紧项，忽略表单缺省造成的删除，允许原值回传，拒绝新增或改写覆盖项并返回字段错误。Worker 继续取更严格策略，切换模式、复制和发布不得放宽旧限制。认证、路径和名单不下发。
 
-复用 `agent-tools.codex`，返回非敏感能力、默认值、强制限制和不可用原因。部署路径、密钥、租户名单与 CLI 键名不下发。切换模式保留三项限制。高级设置支持恢复继承，锁定值不自动写入智能体。编辑时保留已有显式限制，防止部署变化后意外放宽。
-
-版本仅接受 `budgets.codex` 下的 `mode=original|custom`、`startup_timeout_seconds`、`strict_isolation=true`、`network_access=false`。省略后三项即继承。发布时服务端复核模式、权限和数值，运行时 Worker 对快照应用当前部署上限，能力不足时拒绝并返回可诊断原因。
+保留模型档案、推理强度和有效预算。按实际协议验证累计 Token、活跃时长、上下文和输出限制，明确迭代次数对尝试上限的影响。隐藏未透传的温度、Native 摘要模型、工作记忆、压缩阈值及未生效参数。共用表单往返保留 Native 原值。CLI 自行压缩。
 
 ## 用户级 CODEX_HOME
 
@@ -67,7 +63,7 @@ Worker 在构造上下文之前解析模式，跳过 Native 目录与常驻记�
 - **Codex 默认**：省略 baseInstructions 和 developerInstructions，不传空串，保留 CLI 默认生成的权限与环境说明。按授权注册平台 MCP，不投射平台技能。
 - **平台定制**：组装后的系统提示词只写入 baseInstructions，不写 developerInstructions。设置 `include_permissions_instructions=false`、`include_environment_context=false`、`include_collaboration_mode_instructions=false`，由平台写入一段按实际沙箱和审批策略生成的简短权限说明。`project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，平台不在 CODEX_HOME 放置全局 AGENTS.md，启动前确认 CODEX_HOME 中不存在 `AGENTS.md`/`AGENTS.override.md`，存在则拒绝启动。平台定制使用适配器内置的工具说明。不删除工作区文件，模型显式读取按文件权限处理。
 - 普通 turn/start 仅提交用户原文和附件。跨 Runtime 续接或线程丢失时按共享契约单独补齐授权历史，禁止回灌旧指令、目录和已撤权资料。
-- 策略摘要涵盖模式、有效权限、MCP 声明（含授权工具集合摘要）和技能来源版本。仅提示词变化时，以 resume 携带新 baseInstructions 沿用线程（能力探测确认 CLI 支持覆盖，否则新建线程）；其他项变化时拒绝旧线程和进程复用。轨迹区分平台提交、CLI 实报与未知项，不推断不可见系统内容。
+- 策略摘要涵盖[项目指令来源与摘要](../2026-12-20-codex-workspace-layout/design.md#项目指令)、模式、有效权限、MCP 声明（含授权工具集合摘要）和技能来源版本。仅提示词变化时，以 resume 携带新 baseInstructions 沿用线程（能力探测确认 CLI 支持覆盖，否则新建线程）；其他项变化时拒绝旧线程和进程复用。轨迹区分平台提交、CLI 实报与未知项，不推断不可见系统内容。
 
 ## 平台定制系统提示词组装
 
@@ -82,17 +78,4 @@ Worker 在构造上下文之前解析模式，跳过 Native 目录与常驻记�
 
 ## MCP 与技能
 
-复用 Worker 的 Run 级 `nexus` 服务、`Toolbox` 和 `AuthorizedToolGateway`，只暴露已适配、已绑定且获授权的增量能力，不重复导出 Shell、文件编辑或规划工具。只有知识库绑定时也可按资源授权提供检索。没有扩展时不启动服务。
-
-- **增强 `toolbox` 参数可读性**：
-  - `tools/list` 按本 Run 授权交集动态生成 `toolbox` 的 `description`：每个已授权业务工具占一行紧凑签名（工具名、必填 `*` 与可选参数名及类型/枚举、一句话用途，复用 `tool_guidance`）；若绑定平台技能，仅附受限上限的技能名提示或检索指引，不注入技能正文。常规调用可直接 `action="call"` 一步完成，复杂嵌套参数（如定时规则）再通过 `action="search"` 拉取完整 JSON Schema。
-  - 补全 `toolbox` 自身 `inputSchema` 的逐字段 `description`，明确 `search`、`load`、`call` 各自允许与必填的参数，注明写操作应传 `request_id` 保证幂等；按本 Run 授权动态裁剪 `action` 枚举（例如无技能授权时不暴露 `load`）。
-  - 区分参数错误与权限错误：参数不符合 `toolbox` 或目标工具 Schema 时，通过 `describe_errors` 返回脱敏的字段级错误提示（含该已授权工具的精简参数要求），帮助模型纠偏；未知工具、未授权资源或租约失效仍返回 `tool_not_allowed`，不泄露未授权元数据。
-### 技能调用契约
-
-- `toolbox(action="search", type="skill")` 按权限查找技能。使用 `toolbox(action="load", name, source, version)` 返回正文、版本标识和可读资源清单。同名时必须指定来源。增加可选相对路径 `path`，复用 `read_skill_file`，只返回该授权版本内允许读取的文本资料。校验路径、版本、大小与权限，拒绝越界、脚本源码、二进制与凭据。不得返回宿主路径、解释器或可直接执行的命令。
-- 仅在绑定可执行脚本且满足授权时声明独立 MCP 工具 `run_skill`。只接受技能标识、相对脚本路径、参数数组、可选标准输入与超时。服务端按本轮绑定解析来源与版本，歧义拒绝。禁止任意命令、任意环境变量与 `toolbox.call` 转发脚本。
-- Native 内部入口与 Codex MCP 入口共用 `store.exec_skill` 和 [平台执行端投影](../2026-12-20-codex-workspace-layout/design.md)。执行前复核租约、主体、版本、脚本摘要、风险、审批和幂等，按智能体档位解析依赖并执行。Codex 保留标准访问、交互任务、部署准入、已验收非 Local 档位及技能脚本策略限制。不满足时不可切换到宿主或 Codex Shell。返回退出码、受限输出、超时状态与获授权的产物引用，记录审计。
-- 删除 `SkillMount`、`nx-skills-*`、专用解释器探测及对应启动分支。保留平台 bwrap 后端与原生命令隔离、审批、网络策略。撤权或失租停止相关执行，失效令牌并回收平台视图。执行结果未知时不自动重放。
-
-统一 Codex 提示词模式与授权。工具、技能、知识库使用独立导航，切换提示词保留绑定。两种模式共用 Run 级 MCP 和技能创作审批，发布沿用个人技能分享和投稿审核。删除 CLI 功能键映射配置。
+见[平台工具、创作与技能调用契约](design/tool-selection.md#mcp-与技能)。
