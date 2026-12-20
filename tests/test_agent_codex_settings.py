@@ -26,7 +26,7 @@ def test_invalid_codex_override(value):
         validate_runtime_overrides({"codex": value})
 
 
-def test_original_mode_strips_prompt_and_platform_bindings():
+def test_original_mode_strips_prompt_and_keeps_platform_bindings():
     bindings = [
         {"kind": "tool", "resource_id": "search_knowledge", "resource_version_id": "v1"},
         {"kind": "skill", "resource_id": "sample", "resource_version_id": "v1"},
@@ -39,7 +39,7 @@ def test_original_mode_strips_prompt_and_platform_bindings():
     )
     assert instructions == ""
     assert budgets["codex"] == {"mode": "original"}
-    assert [binding["kind"] for binding in kept] == ["provider"]
+    assert kept == bindings
 
 
 def test_custom_mode_requires_a_role_prompt():

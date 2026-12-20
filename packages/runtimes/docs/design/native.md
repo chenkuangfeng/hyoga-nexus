@@ -35,7 +35,7 @@ Native 的预算抛出点携带受控诊断：`max_seconds` 为总活跃时间�
 
 ## 受控技能脚本
 
-Native 按每轮投影计入工具预算，受控脚本使用 shell 的 skill_script 模式。Codex 的 strict 和 read_only 模式不提供平台脚本。完整终端仅在授权试点通过原生 Shell 读取并运行已投射脚本。MCP 不代理执行，详见 [Worker 设计](../../../../apps/worker/docs/design.md)。
+Native 按每轮投影计入工具预算，受控脚本使用 shell 的 skill_script 模式。Codex 的 strict 和 read_only 模式不提供平台脚本。两种提示词模式均通过 Run 级 MCP 的 `run_skill` 执行已授权的平台技能脚本，平台技能不挂载到 Codex 终端，详见 [Worker 设计](../../../../apps/worker/docs/design.md)。
 
 ## 请求诊断
 

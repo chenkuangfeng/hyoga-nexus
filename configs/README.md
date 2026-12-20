@@ -47,7 +47,7 @@ url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 
 ### Codex 模式与技能
 
-- `[codex.capabilities]` 的 `prompt_profile` 指定已验证的提示词档案并开放平台集成。按所装 CLI 的验证结果声明 `isolated_skills` 和 `steer`。
+- `[codex.capabilities]` 的 `prompt_profile` 只控制平台定制提示词，两种模式都按绑定开放 MCP。按所装 CLI 的验证结果声明 `isolated_skills` 和 `steer`。
 - `[codex.isolation]` 的 `enforce` 依赖隔离能力，`write_tenants` 依赖强制隔离。命令联网默认关闭，部署允许时用 `allow_command_network` 打开。智能体仅可收紧限制，启动超时默认 15 秒，可设 1–120 秒。
-- `[codex.feature_keys]` 仅用于映射 CLI 功能名，安全值由平台固定。升级后用 `uv run python -m nexus_worker.codex_check` 核对启动与握手。配置示例见 [nexus.example.toml](nexus.example.toml)。
-- 原生模式不提供平台扩展。平台集成通过 MCP 按授权读取技能，脚本另需显式授权、标准访问、逐次审批和通过验收的隔离沙箱。命令联网与平台网页工具分别控制。
+- CLI 加固键由适配器固定。升级后用 `uv run python -m nexus_worker.codex_check` 核对启动与握手。配置示例见 [nexus.example.toml](nexus.example.toml)。
+- 两种提示词模式均通过 MCP 按授权读取技能，脚本另需显式授权、标准访问、逐次审批和通过验收的隔离沙箱。命令联网与平台网页工具分别控制。

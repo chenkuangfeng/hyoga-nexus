@@ -19,14 +19,14 @@
 
 
 ### Requirement: Agent Resource Compatibility Validation for Codex Runtime
-平台在发布 Codex 智能体时 MUST 校验模式、平台绑定、技能和运行时兼容性。仅平台集成模式允许平台绑定，拒绝仅限 Native 内部循环或依赖未验证能力的绑定，按实际动作授权。
+平台在发布 Codex 智能体时 MUST 校验模式、平台绑定、技能和运行时兼容性。两种提示词模式均允许平台绑定，拒绝仅限 Native 内部循环或依赖未验证能力的绑定，按实际动作授权。
 
-#### Scenario: 原生模式发布剔除平台配置
-- **WHEN** 用户以原生模式发布曾在平台集成模式下编辑过的智能体
-- **THEN** 版本快照不含系统提示词、工具、技能和知识库绑定，执行时不启动平台 MCP
+#### Scenario: Codex 默认模式发布保留平台绑定
+- **WHEN** 用户以 Codex 默认模式发布曾在平台定制模式下编辑过的智能体
+- **THEN** 仅清除角色提示词，保留工具、技能和知识库绑定，按授权启动 Run 级 MCP
 
-#### Scenario: 绑定知识库与只读检索工具的平台集成智能体保存成功
-- **WHEN** 用户创建平台集成模式的 Codex 智能体并绑定知识库与 `search_knowledge`、`read_document` 工具
+#### Scenario: 绑定知识库与只读检索工具的平台定制智能体保存成功
+- **WHEN** 用户创建平台定制模式的 Codex 智能体并绑定知识库与 `search_knowledge`、`read_document` 工具
 - **THEN** 平台校验通过并持久化智能体配置
 
 #### Scenario: 绑定仅 Native 内部工具被拒绝
@@ -172,7 +172,7 @@ Worker MUST 在复用前验证租约、授权与凭据隔离，默认按 Run 启
 平台 MUST 复核运行、用户、智能体及版本，隔离长期端点。平台业务变更只经 `toolbox` 的 call 动作提交，由 Worker 逐次审批。原生本地创建不自动写入平台。
 
 #### Scenario: 已绑定的技能被加载
-- **WHEN** 平台集成模式绑定可兼容技能并通过 `toolbox` 检索与加载
+- **WHEN** 任一提示词模式绑定可兼容技能并通过 `toolbox` 检索与加载
 - **THEN** 按与 Native 相同的授权和版本选择只读提供正文和允许的资源，不在系统提示词中注入全量技能目录。同名来源互不覆盖，撤权后停止访问。
 
 #### Scenario: 模型请求保存技能
@@ -183,15 +183,15 @@ Worker MUST 在复用前验证租约、授权与凭据隔离，默认按 Run 启
 ### Requirement: 受控线程与能力展示
 两种模式 MUST 由 Codex 执行和压缩，保留部署允许的原生能力。仅 Native 使用 Native 工具偏好。平台记录事件、审批、用量和实际限制，标明配置来源与观测边界。
 
-#### Scenario: 原生运行
+#### Scenario: Codex 默认运行
 - **WHEN** 用户发送普通请求
-- **THEN** 不覆盖基础和开发者指令，不注册平台 MCP 或投射平台技能，允许 CLI 发现工作区内的 AGENTS.md，平台不放置全局 AGENTS.md。缺少平台 MCP 配置不阻塞启动。
+- **THEN** 不覆盖基础和开发者指令，按授权注册平台 MCP，不投射平台技能，允许 CLI 发现工作区内的 AGENTS.md，平台不放置全局 AGENTS.md。缺少平台 MCP 配置不阻塞启动。
 
-#### Scenario: 平台集成运行的系统提示词
-- **WHEN** 平台集成模式启动线程
+#### Scenario: 平台定制运行的系统提示词
+- **WHEN** 平台定制模式启动线程
 - **THEN** baseInstructions 依次包含角色提示词、按本轮开放原生工具裁剪的工具说明、进展与语言等通用行为、可读知识库名称和简短权限说明；不包含编码规范段落、常驻记忆、全量技能目录或 CLI 默认权限与环境长文，不写 developerInstructions
 
-#### Scenario: 平台集成运行屏蔽 AGENTS.md
+#### Scenario: 平台定制运行屏蔽 AGENTS.md
 - **WHEN** 工作区多层目录存在 AGENTS.md、覆盖文件或备用文件
 - **THEN** 不自动注入这些文件，不修改源文件；`CODEX_HOME` 存在全局指令文件或 CLI 版本未验证屏蔽效果时拒绝启动
 
@@ -225,7 +225,7 @@ Worker MUST 在复用前验证租约、授权与凭据隔离，默认按 Run 启
 
 
 ### Requirement: Nexus MCP 平台工具
-平台集成模式 MUST 至多注册一个 Run 级 `nexus` 服务，默认仅暴露 `toolbox`（`search`、`load`、`call`，按授权裁剪动作）；仅当存在要求平台沙箱的已绑定技能时额外暴露独立的受控工具 `run_skill`。第三方服务和原生工具独立管理。
+两种提示词模式 MUST 至多注册一个 Run 级 `nexus` 服务，默认仅暴露 `toolbox`（`search`、`load`、`call`，按授权裁剪动作）；仅当存在要求平台沙箱的已绑定技能时额外暴露独立的受控工具 `run_skill`。第三方服务和原生工具独立管理。
 
 #### Scenario: 发现范围与参数声明
 - **WHEN** Codex 请求 `tools/list` 或调用 `toolbox(action="search")`
@@ -257,18 +257,18 @@ Worker MUST 在复用前验证租约、授权与凭据隔离，默认按 Run 启
 
 
 ### Requirement: 智能体级 Codex 配置
-编辑器 SHALL 只提供原生和平台集成两种 Codex 模式，保留模型选择。两种模式共用启动超时（1–120 秒，留空继承）、严格隔离和禁止命令联网，安全策略只能收紧。
+编辑器 SHALL 只提供 Codex 默认和平台定制两种 Codex 模式，保留模型选择。两种模式共用启动超时（1–120 秒，留空继承）、严格隔离和禁止命令联网，安全策略只能收紧。
 
 #### Scenario: 切换运行模式
 - **WHEN** 用户切换模式并保存运行限制
 - **THEN** 版本和运行快照保留显式设置，Worker 重验限制，拒绝放宽部署安全策略。
 
 #### Scenario: 创建和切换
-- **WHEN** 新建 Codex 智能体或从平台集成切回原生
-- **THEN** 默认原生，隐藏提示词、工具、技能和知识库，发布时剔除。平台集成显示这些字段，预填参考 Native 的短模板并要求非空提示词。
+- **WHEN** 新建 Codex 智能体或从平台定制切回 Codex 默认
+- **THEN** 默认使用 Codex 默认指令。工具配置、技能和知识库在两种模式下均独立可见。平台定制显示角色提示词，预填参考 Native 的短模板并要求非空提示词。
 
 #### Scenario: 选择工具与资源
-- **WHEN** 平台集成模式添加或移除技能、知识库
+- **WHEN** 任一提示词模式添加或移除技能、知识库
 - **THEN** 自动关联的最小读权限随来源增减，手选工具独立计数。脚本默认关闭，新增可执行版本保存前须确认。
 
 #### Scenario: 拒绝旧配置

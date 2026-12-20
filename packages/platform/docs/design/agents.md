@@ -28,4 +28,4 @@ Native 的 `/技能名` 只解析用户最新输入的首个词，要求技能�
 
 ### 智能体 Codex 配置
 
-`agents.codex` 校验 `budgets.codex`，接受 `mode=original|custom` 与运行限制，拒绝 `instruction_mode`。`runs.runtime_policy.resolve` 将模式复制进运行快照。新建默认 `original`；原生模式发布时剔除系统提示词、工具、技能和知识库绑定，自定义模式要求非空提示词并保留平台绑定。启动超时允许 1–120 秒，严格隔离只允许开启，命令联网只允许关闭，省略时继承部署。升级迁移为已有版本写入模式并删除旧键。
+`agents.codex` 校验 `budgets.codex`，接受 `mode=original|custom` 与运行限制，拒绝 `instruction_mode`。`runs.runtime_policy.resolve` 将模式复制进运行快照。新建默认 `original`；默认模式仅剔除系统提示词，定制模式要求非空提示词。两者均保留平台绑定。启动超时允许 1–120 秒，严格隔离只允许开启，命令联网只允许关闭，省略时继承部署。升级迁移为已有版本写入模式并删除旧键。

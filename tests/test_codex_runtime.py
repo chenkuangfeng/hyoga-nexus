@@ -556,7 +556,7 @@ def _create_codex_stack(
                     "config": {},
                 }
                 for name in tools
-            ] if mode == "custom" else [],
+            ],
         )
         session = create_session(db, principal, tenant.id, agent_id=agent.id)
     return principal, tenant, model, agent, session
@@ -943,10 +943,10 @@ def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
         assert db.get(RunRecord, blocked.id).error_code == "runtime_capability_unavailable"
     (home / "AGENTS.md").unlink()
 
-    # 原生模式不注入平台提示词、不注册 MCP，并允许工作区 AGENTS.md。
+    # 默认模式不注入平台提示词、按绑定注册 MCP，并允许工作区 AGENTS.md。
     scenario(emit_tools=False, answer="native-ok")
     original_principal, original_tenant, _, _, original_session = _create_codex_stack(
-        database, principal_id="codex-original", mode="original")
+        database, principal_id="codex-original", mode="original", tools=("load_skill",))
     with database() as db:
         original_run, _ = create_run(
             db, original_principal, original_tenant.id, original_session.id,
@@ -956,7 +956,7 @@ def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
     original_thread = original["last_thread_params"]["params"]
     assert "baseInstructions" not in original_thread and "developerInstructions" not in original_thread
     assert "project_doc_max_bytes=0" not in original["last_argv"]
-    assert not any("mcp_servers.nexus" in arg for arg in original["last_argv"])
+    assert any("mcp_servers.nexus" in arg for arg in original["last_argv"])
     with database() as db:
         assert db.get(RunRecord, original_run.id).status == "completed"
 
@@ -1927,7 +1927,7 @@ def test_worker_real_cli_profile(database, tmp_path, monkeypatch, mode):
                 assert server.received.is_set()
                 assert server.prompt_checks
                 for role, environment, permissions, references in server.prompt_checks:
-                    assert role
+                    assert role == (mode == "custom")
                     # 原生模式保留 CLI 默认说明；自定义模式由平台写入。
                     assert environment == permissions == (mode == "original")
                     if mode == "custom":
@@ -2320,18 +2320,18 @@ login_source="/secure"
 [codex.capabilities]
 prompt_profile="0.178.0"
 steer=true
-[codex.feature_keys]
-memory="new_memory"
+
 """)
     settings = codex_settings(path)
     assert settings.custom_mode and settings.steer and settings.codex_bin == "custom-cli"
     assert settings.auth_mode == "codex_home" and settings.codex_home == Path("/secure")
     assert settings.prompt_profile == "0.178.0"
-    assert ("new_memory", False) in settings.feature_flags and len(settings.feature_flags) == 3
+    assert ("memories", False) in settings.feature_flags and len(settings.feature_flags) == 3
 
 
 @pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires a local Codex CLI")
-def test_cli_skill_resource_without_mount(database, tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", ["original", "custom"])
+def test_cli_skill_resource_without_mount(database, tmp_path, monkeypatch, mode):
     """通过 MCP 按需读取文本，不向 CLI 暴露脚本和宿主机目录。"""
     import httpx
     import re
@@ -2341,9 +2341,11 @@ def test_cli_skill_resource_without_mount(database, tmp_path, monkeypatch):
 
     monkeypatch.setattr("nexus_platform.skills.codex.authoring_tools", lambda *_: {"run_skill"})
     principal, tenant, model, agent, session = _create_codex_stack(database,
-        tools=("load_skill", "search_skills", "read_skill_file"), protocol="openai_chat_completions")
+        mode=mode, tools=("load_skill", "search_skills", "read_skill_file"), protocol="openai_chat_completions")
     scope = (str(tenant.id),)
-    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"], strict_isolation=True,
+    settings = CodexSettings(enabled=True, custom_mode=mode == "custom",
+                             prompt_profile="0.178.0" if mode == "custom" else "",
+                             codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"], strict_isolation=True,
                              isolated_skills=True, skill_write_tenants=scope)
     monkeypatch.setattr("nexus_platform.configuration.codex_settings", lambda: settings)
     monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker")

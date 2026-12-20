@@ -210,7 +210,7 @@ test('codex runtime preserves runtime_type and filters unsupported native-only t
   assert.deepEqual(toolIds, ['load_skill', 'read_skill_file', 'search_knowledge', 'search_skills', 'web_search'])
 })
 
-test('Codex mode round-trips and original mode strips prompt and platform bindings', () => {
+test('Codex mode round-trips and original mode only strips the prompt', () => {
   const base = agent({
     runtime_type: 'codex',
     instructions: 'Role prompt',
@@ -231,7 +231,7 @@ test('Codex mode round-trips and original mode strips prompt and platform bindin
   const stripped = draftFromForm(form, base, null, TENANT)
   assert.deepEqual(stripped.budgets.codex, { mode: 'original' })
   assert.equal(stripped.instructions, '')
-  assert.deepEqual(stripped.resource_bindings, [])
+  assert.deepEqual(stripped.resource_bindings, saved.resource_bindings)
 
   form.runtime_type = 'native'
   assert.equal(draftFromForm(form, base, null, TENANT).budgets.codex, undefined)

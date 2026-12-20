@@ -86,7 +86,7 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
             tool_guidelines(settings.prompt_profile)
         except RuntimeFault:
             custom_available = False
-    dynamic = authoring_tools(tenant_id, settings) if custom_available else frozenset()
+    dynamic = authoring_tools(tenant_id, settings)
     return {
         "catalog_version": 2,
         "public_tools": [{"name": name, "tier": "base" if name in BASE else "scenario",

@@ -352,9 +352,9 @@
         </div>
       </div>
 
-      <div v-show="currentSection === 'tools' && platformPrompt" class="section">
+      <div v-show="currentSection === 'tools'" class="section">
         <div class="section-header">
-          <h2>{{ $t(codex ? 'nexusAgent.runtime.resources' : 'agent.editor.toolsConfig') }}</h2>
+          <h2>{{ $t('agent.editor.toolsConfig') }}</h2>
           <p v-if="codex" class="section-description" aria-live="polite">
             {{ $t('nexusAgent.runtime.summary', { tools: visibleToolNames.length, skills: effectiveSkills.length, bases: form.knowledge_bases.length }) }}
           </p>
@@ -416,7 +416,7 @@
       </div>
 
       <!-- 技能（openspec 2026-11-07-skill-evolution）：内置技能在所有空间可见、可分配；技能只提供步骤，不授予权限 -->
-      <div v-show="(currentSection === 'skills' || (codex && currentSection === 'tools')) && platformPrompt" class="section">
+      <div v-show="currentSection === 'skills'" class="section">
         <div class="section-header">
           <h2>{{ $t('nexusAgent.skillBinding.navLabel') }}</h2>
           <p class="section-description">{{ $t('nexusAgent.skillBinding.desc') }}</p>
@@ -553,7 +553,7 @@
       </div>
 
       <!-- 知识库（openspec 2026-11-06-knowledge-base K1.9）：绑定后智能体获得 search_knowledge 等工具 -->
-      <div v-show="(currentSection === 'knowledge' || (codex && currentSection === 'tools')) && platformPrompt" class="section">
+      <div v-show="currentSection === 'knowledge'" class="section">
         <div class="section-header">
           <h2>知识库</h2>
           <p class="section-description">选择智能体可检索的知识库。保存时会一并绑定知识库检索工具；每次检索仍按使用者此刻的权限过滤。</p>
@@ -574,7 +574,7 @@
       </div>
 
       <!-- 工具配置 -->
-      <div v-show="currentSection === 'tools' && platformPrompt" class="section">
+      <div v-show="currentSection === 'tools'" class="section">
         <div class="settings-group">
           <template v-if="codex">
             <div v-if="scriptSkills.length && scriptTool" class="setting-row">
@@ -813,7 +813,7 @@ const enterprise = computed(() => props.creationScope === 'enterprise')
 const active = (current: number) => current === epoch && props.visible
 const chatModels = computed(() => modelSettings.value ? chatModelOptions(modelSettings.value) : [])
 
-/** 原生 Codex 模式只呈现 CLI 默认体验，隐藏平台提示词、工具、技能与知识库入口。 */
+/** 提示词策略只决定角色编辑入口，资源绑定与提示词独立。 */
 const platformPrompt = computed(() => form.runtime_type !== 'codex' || form.codex_mode === 'custom')
 
 const navGroups = computed(() => {
@@ -827,17 +827,13 @@ const navGroups = computed(() => {
   const groups: { key: string; label: string; items: NavItem[] }[] = [
     { key: 'basic', label: t('agentEditor.navGroups.basic'), items: basicItems },
   ]
-  if (platformPrompt.value) {
-    groups.push({
-      key: 'capability', label: t('agentEditor.navGroups.capability'), items: codex.value
-        ? [{ key: 'tools', icon: 'tools', label: t('nexusAgent.runtime.resources'), badge: visibleToolNames.value.length || undefined }]
-        : [
-        { key: 'tools', icon: 'tools', label: t('agent.editor.toolsConfig'), badge: visibleToolNames.value.length || undefined },
-        { key: 'skills', icon: 'book', label: t('nexusAgent.skillBinding.navLabel'), badge: effectiveSkills.value.length || undefined },
-        { key: 'knowledge', icon: 'folder', label: '知识库', badge: form.knowledge_bases.length || undefined },
-      ],
-    })
-  }
+  groups.push({
+    key: 'capability', label: t(codex.value ? 'nexusAgent.runtime.resources' : 'agentEditor.navGroups.capability'), items: [
+      { key: 'tools', icon: 'tools', label: t('agent.editor.toolsConfig'), badge: visibleToolNames.value.length || undefined },
+      { key: 'skills', icon: 'book', label: t('nexusAgent.skillBinding.navLabel'), badge: effectiveSkills.value.length || undefined },
+      { key: 'knowledge', icon: 'folder', label: '知识库', badge: form.knowledge_bases.length || undefined },
+    ],
+  })
   return groups
 })
 
@@ -906,16 +902,14 @@ watch(() => form.runtime_type, runtime => {
       : []
     initialSelection = selection()
   }
-  if (codex.value && platformPrompt.value && ['knowledge', 'skills'].includes(currentSection.value)) currentSection.value = 'tools'
-  if (!platformPrompt.value && !['basic', 'model', 'memory'].includes(currentSection.value)) {
+  if (!platformPrompt.value && currentSection.value === 'prompts') {
     currentSection.value = 'basic'
   }
 }, { flush: 'sync' })
 watch(() => form.codex_mode, mode => {
-  // 自定义模式预填参考 Native 的短模板；切回原生只暂存隐藏字段，保存时剔除。
+  // 自定义模式预填参考 Native 的短模板；切回默认只暂存角色提示词，保存时剔除。
   if (mode === 'custom' && !form.system_prompt.trim()) form.system_prompt = CUSTOM_CODEX_PROMPT_TEMPLATE
-  if (codex.value && platformPrompt.value && ['knowledge', 'skills'].includes(currentSection.value)) currentSection.value = 'tools'
-  if (!platformPrompt.value && !['basic', 'model', 'memory'].includes(currentSection.value)) {
+  if (!platformPrompt.value && currentSection.value === 'prompts') {
     currentSection.value = 'basic'
   }
 }, { flush: 'sync' })
@@ -939,7 +933,7 @@ function skillReason(skill: TenantSkill): string {
 }
 const blockedSkills = computed(() => new Set(skills.value.filter(skill =>
   boundSkill(skill.name)?.version_id === skill.version_id && skillReason(skill)).map(skill => skill.name)))
-const waitingForSkills = computed(() => codex.value && platformPrompt.value && form.skills.length > 0 &&
+const waitingForSkills = computed(() => codex.value && form.skills.length > 0 &&
   (skillsLoading.value || !!skillsError.value))
 const effectiveSkills = computed(() => form.skills.filter(skill => !blockedSkills.value.has(skill.name)))
 const scriptSkills = computed(() => skills.value.filter(skill => skill.run?.ok && !skill.disabled &&
@@ -964,7 +958,6 @@ const scriptTool = computed(() => catalog.value?.tools.find(tool => tool.name ==
 const effectiveTools = computed(() => form.allowed_tools.filter(toolCompatible))
 /** 统计公开入口。旧绑定继续用于保存，避免把一个子权限扩为整个工具。 */
 const visibleToolNames = computed(() => {
-  if (!platformPrompt.value) return []
   if (codex.value) return [...new Set(effectiveTools.value.filter(name => !CODEX_RESOURCE_TOOLS.has(name)))]
   if (!catalog.value?.public_tools) return effectiveTools.value
   const active = new Set(toolGroups.value.flatMap(group => group.tools)
@@ -975,9 +968,9 @@ const visibleToolNames = computed(() => {
     Object.values(entry.actions).some(op => (op !== 'save_skill' || active.has('manage_skill')) && active.has(op))
     || (active.has('manage_skill') && ['read', 'write', 'edit'].includes(entry.name))).map(entry => entry.name)
 })
-const conflicts = computed(() => platformPrompt.value ? [
+const conflicts = computed(() => [
   ...form.allowed_tools.filter(name => !toolCompatible(name)).map(toolLabel), ...blockedSkills.value,
-] : [])
+])
 function removeConflicts() {
   if (saving.value || skillsLoading.value) return
   form.allowed_tools = effectiveTools.value
@@ -1369,7 +1362,7 @@ async function save() {
   if (!props.visible || loading.value || saving.value || loadError.value || switching.value || enabling.value) return
   const current = epoch, tenant = props.tenantId
   if (waitingForSkills.value) return
-  if (codex.value && platformPrompt.value) {
+  if (codex.value) {
     const missing = skills.value.filter(s => boundSkill(s.name)?.version_id === s.version_id)
       .flatMap(skillMissingTools)
     if (missing.length) {
@@ -1394,9 +1387,9 @@ async function save() {
   }
   saving.value = true
   try {
-    if (codex.value && !platformPrompt.value && (form.system_prompt.trim() || form.skills.length || form.knowledge_bases.length || form.allowed_tools.length)
+    if (codex.value && !platformPrompt.value && form.system_prompt.trim()
       && !window.confirm(t('nexusAgent.runtime.clearPlatform'))) return
-    if (codex.value && platformPrompt.value && form.allowed_tools.includes('run_skill')) {
+    if (codex.value && form.allowed_tools.includes('run_skill')) {
       const previous = agent.value?.resource_bindings ?? []
       const added = scriptSkills.value.filter(skill => !previous.some(b => b.kind === 'tool' && b.resource_id === 'run_skill')
         || !previous.some(b => b.kind === 'skill' && b.resource_version_id === skill.version_id))

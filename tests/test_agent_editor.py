@@ -115,6 +115,20 @@ def test_preparation_passes_agent_generation_to_model(database):
 
 # ---- tool catalog ------------------------------------------------------------------------------
 
+def test_codex_authoring_without_custom_prompt_profile(api, database, monkeypatch):
+    """技能创作准入仅由部署隔离与空间名单决定，不能依赖提示词档案。"""
+    from nexus_platform.configuration import CodexSettings
+
+    tid, *_ = _stack(database)
+    for tenants in ((), (str(tid),)):
+        settings = CodexSettings(enabled=True, strict_isolation=True, isolated_skills=True,
+                                 skill_write_tenants=tenants)
+        monkeypatch.setattr("nexus_platform.configuration.codex_settings", lambda: settings)
+        catalog = api.get(f"/api/v1/tenants/{tid}/agent-tools").json()["codex"]
+        assert not catalog["custom_mode"]
+        assert ("manage_skill" in catalog["authoring_tools"]) == bool(tenants)
+
+
 def test_tool_catalog_lists_builtins_with_enablement(api, database):
     tid, *_ = _stack(database)
     listed = api.get(f"/api/v1/tenants/{tid}/agent-tools")

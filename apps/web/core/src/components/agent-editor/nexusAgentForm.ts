@@ -64,7 +64,7 @@ export interface AgentEditorForm {
   name: string
   description: string
   runtime_type: AgentRuntimeType
-  /** Codex 只提供两种模式：Codex 原生体验或平台组装提示词的自定义业务助手。 */
+  /** Codex 只提供两种模式：Codex 默认或平台定制提示词。 */
   codex_mode: CodexMode
   codex_timeout: number | undefined
   codex_strict: boolean
@@ -121,7 +121,7 @@ export interface AgentEditorForm {
 export interface SkillBinding { name: string, version_id: string, source_tenant_id: string }
 
 /** Tools every agent with a skill needs: the skill is read with them (the server refuses to publish otherwise). */
-// 平台集成的资源权限由绑定推导，重新编辑时不能当成手选项。
+// 两种 Codex 模式的资源权限由绑定推导，重新编辑时不能当成手选项。
 export const CODEX_RESOURCE_TOOLS = new Set(['search_skills', 'load_skill', 'read_skill_file', 'search_knowledge'])
 export const SKILL_BASE_TOOLS = ['load_skill', 'read_skill_file'] as const
 
@@ -402,8 +402,8 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   const rawToolNames = form.knowledge_bases.length
     ? [...new Set([...form.allowed_tools, REQUIRED_KNOWLEDGE_TOOL])]
     : [...new Set(form.allowed_tools)]
-  const skillBaseNeeded = !codexOriginal && form.skills.length ? [...SKILL_BASE_TOOLS, ...(form.runtime_type === 'codex' ? ['search_skills'] : [])] : []
-  const toolNames = codexOriginal ? [] : form.runtime_type === 'codex'
+  const skillBaseNeeded = form.skills.length ? [...SKILL_BASE_TOOLS, ...(form.runtime_type === 'codex' ? ['search_skills'] : [])] : []
+  const toolNames = form.runtime_type === 'codex'
     ? [...new Set([...rawToolNames, ...skillBaseNeeded])].filter(name => CODEX_SUPPORTED_PLATFORM_TOOLS.has(name)
       || (form.tool_access !== 'read_only' && authoring.includes(name) && ['manage_skill', 'save_skill', 'rollback_skill', 'run_skill'].includes(name)))
     : [...new Set([...rawToolNames, ...skillBaseNeeded])]
@@ -411,10 +411,10 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
   const tools: AgentDraftInput['resource_bindings'] = toolNames.map(name => ({
     kind: 'tool', resource_id: name, resource_version_id: 'v1', source_tenant_id: tenantId, config: {},
   }))
-  const skills: AgentDraftInput['resource_bindings'] = codexOriginal ? [] : form.skills.map(skill => ({
+  const skills: AgentDraftInput['resource_bindings'] = form.skills.map(skill => ({
     kind: 'skill', resource_id: skill.name, resource_version_id: skill.version_id, source_tenant_id: skill.source_tenant_id, config: {},
   }))
-  const bases: AgentDraftInput['resource_bindings'] = codexOriginal ? [] : form.knowledge_bases.map(kb => ({
+  const bases: AgentDraftInput['resource_bindings'] = form.knowledge_bases.map(kb => ({
     kind: 'knowledge_base', resource_id: kb.id, resource_version_id: '', source_tenant_id: kb.source_tenant_id, config: {},
   }))
   return {

@@ -1,7 +1,7 @@
-"""Codex 智能体模式：原生（``original``）或自定义（``custom``）。
+"""Codex 智能体模式：Codex 默认（``original``）或平台定制（``custom``）。
 
-两种模式都由 Codex 管理推理循环、会话与压缩。原生模式不向 CLI 注入平台提示词或扩展，
-平台集成模式由 Worker 组装系统提示词并开放 ``toolbox``。运行限制默认继承部署，智能体只能收紧安全策略。
+两种模式均由 Codex 管理推理循环、会话和压缩，并按授权接入平台 MCP。默认模式沿用 CLI 指令，
+平台定制由 Worker 组装系统提示词。运行限制默认继承部署，智能体只能收紧安全策略。
 """
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from nexus_platform.configuration import CodexSettings
 
 LIMIT_KEYS = frozenset({"startup_timeout_seconds", "strict_isolation", "network_access"})
 CODEX_MODES = ("original", "custom")
-CODEX_BINDING_KINDS = frozenset({"tool", "skill", "knowledge_base", "mcp_service"})
 
 
 def codex_mode(value: object) -> str:
@@ -45,7 +44,7 @@ def normalize_codex_configuration(
 ) -> tuple[str, dict, list[dict]]:
     """在保存前把 Codex 配置收敛到当前契约。
 
-    原生模式发布时剔除系统提示词、工具、技能和知识库绑定；平台集成模式要求非空提示词并保留绑定。
+    默认模式仅清空角色提示词，定制模式要求非空提示词。两者统一校验绑定。
     非 Codex 运行时原样返回，避免影响 Native 配置。
     """
     if runtime_type != "codex":
@@ -53,7 +52,7 @@ def normalize_codex_configuration(
     mode = codex_mode(budgets.get("codex"))
     normalized = {**budgets, "codex": {**(budgets.get("codex") or {}), "mode": mode}}
     if mode == "original":
-        return "", normalized, [b for b in bindings if str(b.get("kind")) not in CODEX_BINDING_KINDS]
+        return "", normalized, bindings
     if not instructions.strip():
         raise ValueError("Codex custom mode requires a non-empty system prompt")
     return instructions, normalized, bindings

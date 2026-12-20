@@ -293,20 +293,12 @@ enabled = false
 # bin = "codex"
 # login_source = "/secure/codex-login"
 
-[codex.capabilities]
-# 按实际 CLI 验证后填写，声明档案即开启平台集成模式。
-# prompt_profile = "0.178.0"
-# isolated_skills = true
-# steer = true
+# 按实际 CLI 验证后填写，prompt_profile 仅用于平台定制提示词，默认模式也可使用 MCP。
+# capabilities.prompt_profile = "0.178.0"
+# capabilities.isolated_skills = true
+# capabilities.steer = true
 
-[codex.isolation]
 # enforce 要求 isolated_skills，写入和执行名单要求 enforce。
-# enforce = true
-# write_tenants = []
-# allow_command_network = false
-
-[codex.feature_keys]
-# 仅在 CLI 功能键改名时覆盖对应名称，加固值由平台固定。
-# memory = "memories"
-# skip_host_skills = "skip_host_skill_discovery"
-# skill_mcp_install = "skill_mcp_dependency_install"
+# isolation.enforce = true
+# isolation.write_tenants = []
+# isolation.allow_command_network = false

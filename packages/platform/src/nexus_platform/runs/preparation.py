@@ -314,7 +314,7 @@ class ExecutionPreparer:
                     if agent_row.runtime_type == 'native':
                         blocks.extend(explicit_skill(db, run, agent_row, query))
                 knowledge_bound, knowledge_blocks = False, ()
-                # Codex 自定义模式的系统提示词只附可读知识库名称；原生模式没有平台绑定。
+                # Codex 自定义模式的系统提示词只附可读知识库名称；默认模式通过工具访问知识库，不注入目录。
                 if codex_runtime_mode in (None, 'custom') and any(
                         binding.kind == 'knowledge_base' for binding in agent_bindings):
                     knowledge_bound, knowledge_blocks = KnowledgeCatalogProvider().build(db, run, agent_row)

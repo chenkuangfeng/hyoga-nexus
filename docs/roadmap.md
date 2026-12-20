@@ -46,7 +46,7 @@
 
 ### 4. Codex 适配器
 
-4.1–4.6 覆盖 CLI 探测、会话映射、事件与轨迹、审批、取消和 Run 级 MCP 令牌。4.11–4.12 覆盖事件背压、统一上下文、跨 Runtime 续接和同步状态。Codex 智能体支持 `original`（原生提示词与工作区 `AGENTS.md`）和 `custom`（平台组装提示词、`toolbox` 与受控 `run_skill`）两种模式；会话状态按用户共享，迁移会终止旧协议在途 Run。本地协议与共享契约使用夹具，真实环境见 7.2。
+4.1–4.6 覆盖 CLI 探测、会话映射、事件与轨迹、审批、取消和 Run 级 MCP 令牌。4.11–4.12 覆盖事件背压、统一上下文、跨 Runtime 续接和同步状态。Codex 智能体支持 `original`（原生提示词与工作区 `AGENTS.md`）和 `custom`（平台组装提示词）两种提示词模式，两者按授权共用 `toolbox` 与受控 `run_skill`；会话状态按用户共享，迁移会终止旧协议在途 Run。本地协议与共享契约使用夹具，真实环境见 7.2。
 
 后续开发与发布门禁见[第 7.2 节](#72-外部-runtime-适配器)，能力边界见[Codex 规格](../openspec/specs/codex-runtime-adapter/spec.md)和[统一上下文](../openspec/specs/unified-runtime-context/spec.md)。
 

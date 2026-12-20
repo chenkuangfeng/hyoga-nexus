@@ -381,8 +381,7 @@ def knowledge_settings(path: Path | None = None) -> KnowledgeSettings:
 
 
 
-#: Hardening flags used when ``[codex.features]`` is absent. An explicit table replaces this set so
-#: that an operator can rename or drop a key for the deployed CLI release.
+#: CLI 加固键与值由适配器统一维护。
 DEFAULT_CODEX_FEATURES = (
     ("skip_host_skill_discovery", True),
     ("skill_mcp_dependency_install", False),
@@ -416,7 +415,6 @@ class CodexSettings:
     #: Tool-guidance resource name for custom mode (``tool_guidelines-<profile>.json``).
     prompt_profile: str = ""
     #: ``features.<name>=<bool>`` hardening flags passed to ``codex app-server``.
-    #: Deployments can rename keys only.
     feature_flags: tuple[tuple[str, bool], ...] = DEFAULT_CODEX_FEATURES
 
 
@@ -446,18 +444,11 @@ def codex_settings(path: Path | None = None) -> CodexSettings:
             raise DatabaseConfigurationError(f"[codex] {key} must be a non-empty string")
         return value.strip()
 
-    check(values, "codex", {"enabled", "bin", "login_source", "capabilities", "isolation", "feature_keys"})
+    check(values, "codex", {"enabled", "bin", "login_source", "capabilities", "isolation"})
     capabilities = check(values.get("capabilities", {}), "codex.capabilities",
                          {"prompt_profile", "isolated_skills", "steer"})
     isolation = check(values.get("isolation", {}), "codex.isolation",
                       {"enforce", "allow_command_network", "write_tenants"})
-    slots = ("skip_host_skills", "skill_mcp_install", "memory")
-    overrides = check(values.get("feature_keys", {}), "codex.feature_keys", set(slots))
-    features = tuple((text(overrides, slot, name), enabled)
-                     for slot, (name, enabled) in zip(slots, DEFAULT_CODEX_FEATURES, strict=True))
-    if (len({name for name, _ in features}) != len(slots)
-            or any(not re.fullmatch(r"[A-Za-z0-9_]{1,64}", name) for name, _ in features)):
-        raise DatabaseConfigurationError("Invalid or duplicate [codex.feature_keys] mapping")
     profile = text(capabilities, "prompt_profile")
     if profile and (".." in profile or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", profile)):
         raise DatabaseConfigurationError("Invalid [codex.capabilities].prompt_profile")
@@ -480,5 +471,5 @@ def codex_settings(path: Path | None = None) -> CodexSettings:
         auth_mode="codex_home" if login else "model_profile", codex_home=Path(login) if login else None,
         network_access=flag(isolation, "allow_command_network"), strict_isolation=strict,
         skill_write_tenants=tenants, custom_mode=bool(profile), isolated_skills=isolated,
-        steer=flag(capabilities, "steer"), prompt_profile=profile, feature_flags=features,
+        steer=flag(capabilities, "steer"), prompt_profile=profile,
     )

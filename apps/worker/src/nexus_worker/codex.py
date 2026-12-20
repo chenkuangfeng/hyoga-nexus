@@ -426,7 +426,7 @@ async def execute_codex_context(
     extra_args = sandbox_args(read_only, settings.network_access, workspace_holder.outputs_dir)
     extra_env = {"HOME": str(user_home), "USERPROFILE": str(user_home)}
     overrides = [
-        # 加固开关的名称由部署按所装 CLI 版本维护；未配置时使用平台默认集合。
+        # 两种提示词模式共用固定加固策略。
         *(f"features.{name}={'true' if enabled else 'false'}" for name, enabled in settings.feature_flags),
         'shell_environment_policy.exclude=["OPENAI_API_KEY","NEXUS_CODEX_API_KEY","NEXUS_MCP_BEARER_TOKEN"]',
     ]
@@ -467,7 +467,7 @@ async def execute_codex_context(
     writable: set[str] = set()
     handler = None
     run_skill_enabled = False
-    if mode == "custom":
+    if context.bindings:
         eligible = RUN_OPERATIONS
         if automation_meta is not None or effective_tool_access == "read_only":
             eligible = eligible - RUN_WRITES
@@ -558,13 +558,13 @@ async def execute_codex_context(
             effort = "none"
 
         max_context_tokens = int(context.budgets.get("max_context_tokens", 200000))
-        codex_tools = _codex_tool_definitions(effective_tool_access)
+        codex_tools = _codex_tool_definitions(effective_tool_access) if mode == "custom" else ()
         approval = _StoreCodexApprovalBridge(store, tool_access=effective_tool_access,
                                              deny_escalation=settings.strict_isolation)
 
         async with contextlib.AsyncExitStack() as stack:
             bridge = None
-            if mode == "custom" and (platform_tools or writable or run_skill_enabled):
+            if platform_tools or writable or run_skill_enabled:
                 toolbox = Toolbox(store, token, approval, workspace_holder.workspace_dir,
                                   platform_tools, authoring=handler,
                                   run_skill_enabled=run_skill_enabled)
@@ -622,8 +622,8 @@ async def execute_codex_context(
                 "extra_args": extra_args,
                 "extra_env": extra_env,
                 "redact_secrets": tuple(secrets_to_redact),
-                # 原生模式不声明平台所知的原生工具，避免轨迹推断不可见内容。
-                "tool_definitions": codex_tools if mode == "custom" else (),
+                # 默认模式只记录平台提供的 MCP 声明，CLI 自带能力由其自行描述。
+                "tool_definitions": codex_tools,
                 "base_instructions": base_instructions,
                 "strict_isolation": settings.strict_isolation,
                 "mode": mode,
