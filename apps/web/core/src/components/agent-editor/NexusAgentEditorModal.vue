@@ -1286,7 +1286,6 @@ const inactiveSelected = computed(() => {
 })
 
 function toolLabel(name: string): string {
-  if (!codex.value && catalog.value?.public_tools?.some(tool => tool.name === name)) return name
   return toolDisplayName(name, t, te)
 }
 

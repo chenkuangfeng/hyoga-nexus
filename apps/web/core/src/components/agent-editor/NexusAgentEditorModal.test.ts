@@ -312,5 +312,7 @@ test('完整目录只展示八个基础卡片、九个扩展卡片，内部权�
   const tiers = presentation.toolCardGroups(catalog, cards)
   assert.deepEqual(tiers.map(tier => tier.items.length), [8, 9])
   assert.deepEqual(cards.map(card => card.key), [...names, 'analyze_image'])
-  assert.equal(cards.at(-1)?.label, 'analyze_image')
+  // 卡片标题走本地化标签，不再直接暴露英文工具名。
+  assert.equal(cards[0]?.label, 'toolUi.tools.read.label')
+  assert.equal(cards.at(-1)?.label, 'toolUi.tools.analyze_image.label')
 })

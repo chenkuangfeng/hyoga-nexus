@@ -25,7 +25,7 @@ export function publicToolUse(name: string, t: Translate, te: Exists): string {
 /** 公开入口按工具控制，内部能力只展示图片分析，不加入模型工具列表。 */
 export function toolCards(catalog: AgentToolCatalog, t: Translate, te: Exists) {
   const cards = (catalog.public_tools ?? []).map(entry => ({
-    key: entry.name, label: entry.name, usage: publicToolUse(entry.name, t, te),
+    key: entry.name, label: toolDisplayName(entry.name, t, te), usage: publicToolUse(entry.name, t, te),
     operations: [...new Set(Object.values(entry.actions))],
   }))
   for (const name of catalog.internal_operations ?? []) {
@@ -33,7 +33,7 @@ export function toolCards(catalog: AgentToolCatalog, t: Translate, te: Exists) {
     const tool = catalog.tools.find(item => item.name === name)
     if (!tool) continue
     cards.push({
-      key: name, label: name, operations: [name],
+      key: name, label: toolDisplayName(name, t, te), operations: [name],
       usage: publicToolUse(name, t, te) || toolDisplayDescription(tool, t, te),
     })
   }
