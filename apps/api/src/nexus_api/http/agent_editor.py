@@ -27,12 +27,17 @@ from nexus_platform.tenants.service import ADMIN_ROLES
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["Agent editor"])
 
-#: Codex 自带、不能绑定为平台工具的只读能力。编辑器按 ``kind`` 区分命令、写入和规划，
-#: 三者始终由 CLI 提供；访问级别只收紧可用性和审批，不改变这份清单。
+#: Codex 0.178 默认提供给模型的工具，仅供编辑器只读展示，不能绑定为平台工具。
+#: 命令与终端会话由统一执行器提供，文件修改也经 ``exec_command`` 运行 ``apply_patch``；
+#: 访问级别只收紧命令限制与审批，不改变这份默认清单。
 CODEX_NATIVE_TOOLS: tuple[dict[str, str], ...] = (
     {"name": "exec_command", "kind": "command"},
-    {"name": "apply_patch", "kind": "write"},
-    {"name": "update_plan", "kind": "plan"},
+    {"name": "write_stdin", "kind": "command"},
+    {"name": "view_image", "kind": "read"},
+    {"name": "list_mcp_resources", "kind": "read"},
+    {"name": "list_mcp_resource_templates", "kind": "read"},
+    {"name": "read_mcp_resource", "kind": "read"},
+    {"name": "list_agent_models", "kind": "read"},
 )
 
 

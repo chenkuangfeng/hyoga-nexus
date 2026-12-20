@@ -578,100 +578,54 @@
         <div class="settings-group">
           <template v-if="codex">
             <div class="tool-groups">
-              <!-- Codex 自带能力：由 CLI 提供，只读展示，不与平台授权混在同一组。 -->
-              <section class="tool-group tool-group--codex-native">
-                <header class="tool-group-header">
-                  <span class="tool-group-bar" />
-                  <span class="tool-group-title">{{ $t('nexusAgent.runtime.codexTools') }}</span>
-                  <span class="tool-group-count">{{ codexNativeTools.length }}</span>
-                  <t-tag size="small" variant="light">{{ $t('nexusAgent.runtime.builtin') }}</t-tag>
-                </header>
-                <p class="sandbox-note">{{ $t('nexusAgent.runtime.codexToolsHint') }}</p>
-                <div class="tool-grid">
-                  <article v-for="tool in codexNativeTools" :key="tool.name"
-                    :class="['tool-card', 'tool-card--static', { 'tool-card--disabled': !tool.available }]">
-                    <div class="tool-card-body">
-                      <div class="tool-card-head">
-                        <span class="tool-card-name">{{ toolLabel(tool.name) }}</span>
-                        <span v-if="tool.readOnly" class="tool-card-badge tool-card-badge--muted">{{ $t('nexusAgent.readOnly') }}</span>
-                        <span v-if="tool.requiresApproval" class="tool-card-badge">{{ $t('nexusAgent.requiresApproval') }}</span>
-                        <span v-if="!tool.available" class="tool-card-badge">{{ $t('nexusAgent.runtime.readOnlyUnavailable') }}</span>
-                      </div>
-                      <span class="tool-card-desc">{{ toolDescription({ name: tool.name, description: '' }) }}</span>
-                      <span v-if="tool.restricted" class="tool-card-hint">{{ $t('nexusAgent.runtime.read') }}</span>
+              <!-- Codex 默认工具：完整只读展示，不参与平台授权与计数。 -->
+              <div class="tool-grid">
+                <h3 class="tier-heading">{{ $t('nexusAgent.runtime.codexTools') }}</h3>
+                <p class="tool-tier-hint">{{ $t('nexusAgent.runtime.codexToolsHint') }}</p>
+                <article v-for="tool in codexNativeTools" :key="tool.name"
+                  :class="['tool-card', 'tool-card--static', { 'tool-card--disabled': !tool.available }]">
+                  <div class="tool-card-body">
+                    <div class="tool-card-head">
+                      <span class="tool-card-name">{{ toolLabel(tool.name) }}</span>
+                      <span v-if="tool.requiresApproval" class="tool-card-badge">{{ $t('nexusAgent.requiresApproval') }}</span>
+                      <span v-if="!tool.available" class="tool-card-badge">{{ $t('nexusAgent.runtime.readOnlyUnavailable') }}</span>
                     </div>
-                  </article>
-                </div>
-              </section>
+                    <span class="tool-card-desc">{{ toolDescription({ name: tool.name, description: '' }) }}</span>
+                    <span v-if="tool.restricted" class="tool-card-hint">{{ $t('nexusAgent.runtime.read') }}</span>
+                  </div>
+                </article>
+              </div>
 
-              <!-- 平台工具：按用途保留原有分组，统一通过本轮 toolbox 提供给 Codex。 -->
-              <section class="tool-group tool-group--platform">
-                <header class="tool-group-header">
-                  <span class="tool-group-bar" />
-                  <span class="tool-group-title">{{ $t('nexusAgent.runtime.platformTools') }}</span>
-                  <span class="tool-group-count" :title="$t('toolUi.selected', { selected: platformSelectedCount, count: actionTools.length })">
-                    {{ platformSelectedCount }}/{{ actionTools.length }}
-                  </span>
-                  <t-tag v-if="platformPartial" size="small" theme="warning">{{ $t('toolUi.partial') }}</t-tag>
-                </header>
-                <p class="sandbox-note">{{ $t('nexusAgent.runtime.platformToolsHint') }}</p>
-                <div class="setting-row">
-                  <t-input v-model="actionSearch" clearable :placeholder="$t('nexusAgent.runtime.filter')" :aria-label="$t('nexusAgent.runtime.filter')" />
-                  <t-checkbox v-model="onlySelected">{{ $t('nexusAgent.runtime.selected') }}</t-checkbox>
-                </div>
-                <section v-if="scriptSkills.length && scriptTool" class="tool-subgroup">
-                  <h4 class="tool-subheading">{{ $t('nexusAgent.runtime.scriptExecution') }}</h4>
-                  <div class="tool-grid">
-                    <article :class="['tool-card', { 'tool-card--disabled': !toolCompatible('run_skill') || !scriptTool.enabled_in_tenant, 't-is-checked': form.allowed_tools.includes('run_skill') }]">
-                      <div class="tool-card-body">
-                        <div class="tool-card-head">
-                          <span class="tool-card-name">{{ toolLabel('run_skill') }}</span>
-                          <t-switch role="switch" :aria-label="toolLabel('run_skill')" :aria-checked="form.allowed_tools.includes('run_skill')"
-                            :value="form.allowed_tools.includes('run_skill')" :disabled="!toolCompatible('run_skill') || !scriptTool.enabled_in_tenant"
-                            :tabindex="!toolCompatible('run_skill') || !scriptTool.enabled_in_tenant ? -1 : 0"
-                            @change="onToolSwitch(scriptTool, Boolean($event))" />
-                          <span class="tool-card-badge">{{ $t('nexusAgent.requiresApproval') }}</span>
-                        </div>
-                        <span class="tool-card-desc">{{ scriptSkills.map(s => s.name).join('、') }}</span>
-                        <span v-if="!toolCompatible('run_skill') || !scriptTool.enabled_in_tenant" class="tool-card-hint">{{ $t('nexusAgent.runtime.restricted') }}</span>
-                      </div>
-                    </article>
-                  </div>
+              <!-- 平台工具：只列 Codex 不具备的能力，按公开卡片整卡开关。 -->
+              <div class="tool-grid">
+                <h3 class="tier-heading">{{ $t('nexusAgent.runtime.platformTools') }}</h3>
+                <p class="tool-tier-hint">{{ $t('nexusAgent.runtime.platformToolsHint') }}</p>
+                <section v-for="card in codexPlatformCards" :key="card.key"
+                  :class="['tool-group', 'tool-card', { 't-is-checked': card.enabled }]">
+                  <header class="tool-group-header">
+                    <span class="tool-group-bar" />
+                    <span class="tool-group-title">{{ card.label }}</span>
+                    <t-tag v-if="card.approval" size="small">{{ $t('nexusAgent.requiresApproval') }}</t-tag>
+                    <t-tag v-if="card.danger" size="small" theme="danger">{{ $t('agentEditor.tools.dangerTag') }}</t-tag>
+                    <t-tag v-if="card.partial" size="small" theme="warning">{{ $t('toolUi.partial') }}</t-tag>
+                    <t-switch class="tool-master-switch" role="switch" :aria-label="`${card.label} · ${$t('toolUi.master')}`"
+                      :aria-checked="card.enabled" :value="card.enabled" :disabled="!card.selectable || saving"
+                      :tabindex="!card.selectable || saving ? -1 : 0"
+                      @keydown.space.prevent="onCodexCardSwitch(card, !card.enabled)"
+                      @keydown.enter.prevent="onCodexCardSwitch(card, !card.enabled)"
+                      @change="(value: boolean) => onCodexCardSwitch(card, value)" />
+                  </header>
+                  <p v-if="card.usage" class="sandbox-note sandbox-note--ok">{{ card.usage }}</p>
+                  <p v-if="!card.selectable" class="sandbox-note" role="status">{{ $t('nexusAgent.runtime.restricted') }}</p>
                 </section>
-                <section v-for="group in actionGroups" :key="group.key" class="tool-subgroup">
-                  <h4 class="tool-subheading">{{ group.label }}</h4>
-                  <div class="tool-grid">
-                    <article v-for="tool in group.items" :key="tool.name"
-                      :class="['tool-card', { 'tool-card--disabled': !toolCompatible(tool.name) || !tool.enabled_in_tenant, 'tool-card--danger': tool.risk_level === 'high', 't-is-checked': form.allowed_tools.includes(tool.name) }]">
-                      <div class="tool-card-body">
-                        <div class="tool-card-head">
-                          <span class="tool-card-name">{{ toolLabel(tool.name) }}</span>
-                          <t-switch role="switch" :aria-checked="form.allowed_tools.includes(tool.name)" :aria-label="toolLabel(tool.name)"
-                            :aria-description="toolCompatible(tool.name) ? undefined : $t('nexusAgent.runtime.restricted')"
-                            :value="form.allowed_tools.includes(tool.name)" :disabled="!toolCompatible(tool.name) || !tool.enabled_in_tenant"
-                            :tabindex="!toolCompatible(tool.name) || !tool.enabled_in_tenant ? -1 : 0"
-                            @keydown.space.prevent="onToolSwitch(tool, !form.allowed_tools.includes(tool.name))"
-                            @keydown.enter.prevent="onToolSwitch(tool, !form.allowed_tools.includes(tool.name))"
-                            @change="(value: boolean) => onToolSwitch(tool, value)" />
-                          <span v-if="tool.side_effects || tool.risk_level === 'high'" class="tool-card-badge">{{ $t('agentEditor.tools.dangerTag') }}</span>
-                          <span v-if="catalog?.codex?.writes?.includes(tool.name) || (authoring.includes(tool.name) && (tool.name !== 'save_skill' || form.tool_access === 'strict'))" class="tool-card-badge">{{ $t('nexusAgent.codexApproval') }}</span>
-                          <span v-if="tool.read_only" class="tool-card-badge tool-card-badge--muted">{{ $t('nexusAgent.readOnly') }}</span>
-                          <span class="tool-card-badge tool-card-badge--muted">{{ $t(`nexusAgent.risk.${tool.risk || 'write'}`) }}</span>
-                        </div>
-                        <span class="tool-card-desc">{{ toolDescription(tool) }}</span>
-                        <span v-if="!tool.enabled_in_tenant" class="tool-card-hint">{{ $t('nexusAgent.notEnabled') }}</span>
-                        <span v-else-if="!toolCompatible(tool.name)" class="tool-card-hint">{{ $t('nexusAgent.runtime.restricted') }}</span>
-                      </div>
-                    </article>
-                  </div>
-                </section>
-                <p v-if="!actionGroups.length" class="sandbox-note">{{ $t('nexusAgent.runtime.noMatches') }}</p>
-                <details v-if="form.skills.length || form.knowledge_bases.length" open>
-                  <summary>{{ $t('nexusAgent.runtime.autoRead') }}</summary>
-                  <p v-if="form.skills.length">{{ toolLabel('search_skills') }} · {{ toolLabel('load_skill') }} · {{ toolLabel('read_skill_file') }} — {{ form.skills.map(s => s.name).join('、') }}</p>
-                  <p v-if="form.knowledge_bases.length">{{ toolLabel('search_knowledge') }} — {{ knowledgeBases.filter(k => form.knowledge_bases.some(b => b.id === k.id)).map(k => k.name).join('、') }}</p>
-                </details>
-              </section>
+                <p v-if="!codexPlatformCards.length" class="tool-tier-hint">{{ $t('nexusAgent.runtime.noMatches') }}</p>
+              </div>
+
+              <details v-if="form.skills.length || form.knowledge_bases.length" open>
+                <summary>{{ $t('nexusAgent.runtime.autoRead') }}</summary>
+                <p v-if="form.skills.length">{{ toolLabel('search_skills') }} · {{ toolLabel('load_skill') }} · {{ toolLabel('read_skill_file') }} — {{ form.skills.map(s => s.name).join('、') }}</p>
+                <p v-if="form.knowledge_bases.length">{{ toolLabel('search_knowledge') }} — {{ knowledgeBases.filter(k => form.knowledge_bases.some(b => b.id === k.id)).map(k => k.name).join('、') }}</p>
+              </details>
             </div>
           </template>
           <template v-else>
@@ -1001,18 +955,14 @@ const waitingForSkills = computed(() => codex.value && form.skills.length > 0 &&
 const effectiveSkills = computed(() => form.skills.filter(skill => !blockedSkills.value.has(skill.name)))
 const scriptSkills = computed(() => skills.value.filter(skill => skill.run?.ok && !skill.disabled &&
   skill.execution === 'sandbox' && boundSkill(skill.name)?.version_id === skill.version_id))
-const actionSearch = ref('')
-const onlySelected = ref(false)
 /** Codex 可调用的平台动作；技能/知识库自动关联项和独立脚本入口不在这里重复列出。 */
 const actionTools = computed(() => (catalog.value?.tools ?? []).filter(tool =>
   !CODEX_RESOURCE_TOOLS.has(tool.name) && tool.name !== 'run_skill' &&
   (CODEX_SUPPORTED_PLATFORM_TOOLS.has(tool.name) || !!catalog.value?.codex?.authoring_tools?.includes(tool.name))))
+/** 旧目录没有公开卡片时按原分组聚合，保证升级前后都能编辑。 */
 const actionGroups = computed(() => {
-  const needle = actionSearch.value.trim().toLowerCase()
   const groups = new Map<string, AgentToolEntry[]>()
   for (const tool of actionTools.value) {
-    if (onlySelected.value && !form.allowed_tools.includes(tool.name)) continue
-    if (!(toolLabel(tool.name) + ' ' + toolDescription(tool)).toLowerCase().includes(needle)) continue
     const items = groups.get(tool.group) ?? []
     items.push(tool)
     groups.set(tool.group, items)
@@ -1020,20 +970,55 @@ const actionGroups = computed(() => {
   return [...groups].map(([key, items]) => ({ key, items, label: te('nexusAgent.toolGroups.' + key)
     ? t('nexusAgent.toolGroups.' + key) : catalog.value?.group_info?.find(info => info.id === key)?.label }))
 })
-/** 平台动作的已选数量；搜索和“仅看已选”不改变统计口径。 */
-const platformSelectedCount = computed(() =>
-  actionTools.value.filter(tool => form.allowed_tools.includes(tool.name)).length)
-const platformPartial = computed(() =>
-  platformSelectedCount.value > 0 && platformSelectedCount.value < actionTools.value.length)
-/** Codex 自带能力只读展示：只读级别关闭文件写入，严格级别对命令和写入逐次审批。 */
+const scriptTool = computed(() => catalog.value?.tools.find(tool => tool.name === 'run_skill'))
+/** 平台工具只保留 Codex 不具备的能力，按 Native 公开卡片整卡开关，不再逐个动作罗列。 */
+const codexPlatformCards = computed(() => {
+  const cards: Array<{ key: string; label: string; usage: string; members: AgentToolEntry[] }> = []
+  if (catalog.value?.public_tools) {
+    for (const entry of toolCards(catalog.value, t, te)) {
+      const operations = new Set(entry.operations)
+      // 技能创作不在公开动作里，但与技能卡共用同一个入口。
+      if (entry.key === 'skill') for (const name of ['manage_skill', 'save_skill', 'rollback_skill']) operations.add(name)
+      const members = actionTools.value.filter(tool => operations.has(tool.name))
+      if (!members.length) continue
+      cards.push({ key: entry.key, label: platformCardLabel(entry.key, entry.label), usage: entry.usage, members })
+    }
+  } else {
+    for (const group of actionGroups.value) {
+      cards.push({ key: group.key, label: group.label || group.key, usage: '', members: group.items })
+    }
+  }
+  if (scriptTool.value && scriptSkills.value.length) {
+    cards.push({ key: 'run_skill', label: toolLabel('run_skill'),
+      usage: toolDescription(scriptTool.value), members: [scriptTool.value] })
+  }
+  return cards.map(card => {
+    const selected = card.members.filter(tool => form.allowed_tools.includes(tool.name)).length
+    return {
+      ...card, selected, enabled: selected > 0,
+      partial: selected > 0 && selected < card.members.length,
+      selectable: card.members.some(tool => tool.enabled_in_tenant && toolCompatible(tool.name)),
+      approval: card.members.some(tool => tool.requires_approval || !!catalog.value?.codex?.writes?.includes(tool.name)
+        || (authoring.value.includes(tool.name) && (tool.name !== 'save_skill' || form.tool_access === 'strict'))),
+      danger: card.members.some(tool => tool.risk_level === 'high'),
+    }
+  })
+})
+function platformCardLabel(key: string, fallback: string): string {
+  const translation = `nexusAgent.runtime.platformCards.${key}`
+  return te(translation) ? t(translation) : fallback
+}
+function onCodexCardSwitch(card: { members: AgentToolEntry[] }, value: boolean): void {
+  if (saving.value) return
+  for (const tool of card.members) onToolSwitch(tool, value)
+}
+/** Codex 默认工具只读展示：命令在只读级别受沙箱限制，严格级别逐次审批。 */
 const codexNativeTools = computed(() => (catalog.value?.codex?.native_tools ?? []).map(tool => ({
   ...tool,
   available: tool.kind !== 'write' || form.tool_access !== 'read_only',
-  readOnly: tool.kind === 'plan',
-  requiresApproval: tool.kind !== 'plan' && form.tool_access === 'strict',
+  requiresApproval: tool.kind === 'command' && form.tool_access === 'strict',
   restricted: tool.kind === 'command' && form.tool_access === 'read_only',
 })))
-const scriptTool = computed(() => catalog.value?.tools.find(tool => tool.name === 'run_skill'))
 const effectiveTools = computed(() => form.allowed_tools.filter(toolCompatible))
 /** 统计公开入口。旧绑定继续用于保存，避免把一个子权限扩为整个工具。 */
 const visibleToolNames = computed(() => {
@@ -1327,8 +1312,6 @@ function invalidate() {
   epoch++; skillsRequest++
   agent.value = null; catalog.value = null; modelSettings.value = null; nativeDefaults.value = null
   initialSelection = ''
-  actionSearch.value = ''
-  onlySelected.value = false
   skills.value = []; skillsError.value = ''; skillsLoading.value = false
   knowledgeBases.value = []; knowledgeError.value = ''; knowledgeLoading.value = false
   loading.value = false; saving.value = false; enabling.value = ''; switching.value = ''; loadError.value = ''
@@ -2053,14 +2036,6 @@ async function save() {
 }
 
 // 不同分组的左侧色条
-.tool-group--codex-native .tool-group-bar {
-  background: var(--td-gray-color-6);
-}
-
-.tool-group--platform .tool-group-bar {
-  background: var(--td-brand-color);
-}
-
 .tool-group--base .tool-group-bar {
   background: var(--td-gray-color-6);
 }
@@ -2089,19 +2064,12 @@ async function save() {
 .tool-master-switch { margin-left: auto; flex-shrink: 0; }
 
 .tier-heading { grid-column: 1 / -1; margin: 0; font-size: var(--app-text-md); }
-
-// Codex 平台工具仍按用途细分；子标题比来源分组低一级。
-.tool-subgroup {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.tool-subheading {
-  margin: 2px 0 0;
-  font-size: var(--app-text-sm);
-  font-weight: 600;
+.tool-tier-hint {
+  grid-column: 1 / -1;
+  margin: -4px 0 0;
   color: var(--td-text-color-secondary);
+  font-size: var(--app-text-xs);
+  line-height: 1.5;
 }
 .tool-grid {
   display: grid;
