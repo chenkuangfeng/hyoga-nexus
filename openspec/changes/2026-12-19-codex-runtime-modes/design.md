@@ -47,7 +47,7 @@ enabled = true
 
 ## 用户级 CODEX_HOME
 
-按[工作区设计](../2026-12-20-codex-workspace-layout/design.md)分配用户级 `.codex/`。
+按[工作区设计](../2026-12-20-codex-workspace-layout/design.md)分配用户级 `runtime/.codex/`。CLI 独立管理原生技能，不共享链接。业务 HOME 使用 `workspace/home/`，默认 cwd 为 `workspace/`。
 
 - **线程存储共享**：同一用户的 rollout 位于同一目录，完整分支直接 `thread/fork`，删除 `copy_session_codex_home`。线程归属仍以 `runtime_session_bindings` 为准，Worker 只 resume/fork 本会话绑定或已授权来源的线程 ID。
 - **并发**：同一会话由会话租约串行；同一用户的不同会话可并发，各自写独立 rollout，CLI 自带的 history 锁与状态库处理共享文件。并发失败按协议错误上报，不改写他人线程。

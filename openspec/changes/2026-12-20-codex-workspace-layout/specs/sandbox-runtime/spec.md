@@ -34,3 +34,7 @@
 #### Scenario: 非受控执行
 - **WHEN** 命令可能越界读取用户根、其他会话、技能缓存或 CLI 状态
 - **THEN** 拒绝该执行路径，不以 cwd 代替隔离，不退回未受控宿主命令
+
+#### Scenario: 用户工作目录与受管子目录
+- **WHEN** Native 或 Codex 从用户 workspace 启动并使用 workspace/home 作为 HOME
+- **THEN** 按授权读写 project 和自定义目录。文件工具、命令和远程同步均禁止通过父目录替换篡改正式技能、敏感 HOME 配置或越权访问会话、草稿和技能数据

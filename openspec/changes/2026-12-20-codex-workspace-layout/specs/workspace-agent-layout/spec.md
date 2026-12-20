@@ -1,18 +1,18 @@
 ## MODIFIED Requirements
 
 ### Requirement: 工作区顶层与业务目录布局
-平台 MUST 保留 `runtime/` 与 `artifacts/` 两个顶层目录，在运行基础设施内管理系统技能与临时视图。业务用户根为 `tenants/<tenant_dir>/users/<user_dir>/`。其下只有 `.codex/` 保存完整用户级 Codex 状态，`home/`、`data/`、`skills/`、`workspace/`、`sessions/` 直接置于用户根下。名称使用持久化映射。
+平台 MUST 保留 `runtime/` 与 `artifacts/` 两个顶层目录，在运行基础设施内管理系统技能与临时视图。业务用户根为 `tenants/<tenant_dir>/users/<user_dir>/`。其下只设 `runtime/` 与 `workspace/`。前者容纳独立的 `.codex/` 并预留 `.claude/`，后者支持 skills、sessions、data、home、project、tmp 及用户自定义目录。名称使用持久化映射。
 
 #### Scenario: 首次运行与改名
 - **WHEN** 在空工作区运行两个智能体并修改显示名
 - **THEN** 已分配路径不变，不创建中间 agents 目录，不扫描历史目录，其他用户与空间的资源不可见
 #### Scenario: 空根首次执行
 - **WHEN** 同一用户启动不同智能体
-- **THEN** 共用用户级 CLI 状态、home 和 data，按绑定恢复会话，工作文件按用户共享，草稿镜像按会话隔离。
+- **THEN** 共用用户级 CLI 状态、home 和 data，按绑定恢复会话，工作文件按用户共享，草稿按授权和 draft_id 隔离。
 
 
 ### Requirement: 会话目录懒创建与空目录清理
-平台 MUST 按需创建用户根下的 `workspace/` 与 `sessions/<session_dir>/outputs/`，只回收会话空目录。
+平台 MUST 按需创建用户根下的 `workspace/` 与 `workspace/sessions/<session_dir>/outputs/`，只回收会话空目录。
 
 #### Scenario: 纯对话与临时工作目录
 - **WHEN** CLI 启动需要 cwd 或本轮未产生文件
@@ -23,7 +23,7 @@
 
 
 ### Requirement: 技能保存投射与加载一致性
-平台 MUST 将 ready 私有版本只读投射到用户根下的 `skills/<name>@<hash12>/` 并清理对应草稿镜像。保存变更与回滚使相关技能快照和预热缓存失效，安装中与构建失败返回明确状态。
+平台 MUST 将 ready 私有版本只读投射到用户根下的 `workspace/skills/<name>@<hash12>/` 并清理对应草稿镜像。保存变更与回滚使相关技能快照和预热缓存失效，安装中与构建失败返回明确状态。
 
 #### Scenario: 只读加载与执行
 - **WHEN** Native 加载技能后请求执行脚本
@@ -34,18 +34,18 @@
 
 
 ### Requirement: 技能草稿区 `/drafts` 独立挂载与双向同步
-获授权的草稿工具 MUST 将 `/drafts` 映射到用户根下的 `sessions/<session_dir>/drafts/`，保持与只读 `/skills` 分离。
+平台 MUST 在 `workspace/tmp/skills/<draft_id>/` 新建或复制草稿，Native 的 `/drafts` 仅映射授权草稿，Codex 通过 MCP 编辑。禁止在正式技能目录创建或修改草稿。
 
 #### Scenario: 草稿编辑和保存
 - **WHEN** 用户在 Docker、bwrap 或 Local 通过 `NEXUS_SKILL_DRAFTS_DIR` 编辑新草稿或从已保存版本复制的草稿
 - **THEN** 管理和保存前自动校验同步，忽略临时缓存，执行扫描、审批与版本发布。空会话回收不得清理草稿
 #### Scenario: 两个会话编辑同名技能草稿
 - **WHEN** 两个会话编辑同名技能草稿
-- **THEN** 文件工具只读写当前会话的镜像，保存前复核数据库草稿。
+- **THEN** 仅可操作授权的独立草稿，保存前复核基线摘要，冲突不得覆盖。
 
 
 ### Requirement: 技能工作区独立于执行环境与终端工具组
-技能草稿同步与版本投影 MUST 通过独立的 SkillWorkspace 按技能归属选择目录，草稿镜像只使用所属会话目录，不依赖通用终端或容器是否启用。
+技能草稿同步与版本投影 MUST 通过独立的 SkillWorkspace 按技能归属选择目录，草稿镜像按 draft_id 选择临时目录，不依赖通用终端或容器是否启用。
 
 #### Scenario: 未创建执行环境
 - **WHEN** 加载或保存带附属文件的技能
@@ -55,10 +55,21 @@
 - **THEN** 已授权的参考文本仍可用。
 
 
+### Requirement: 私有技能与草稿按空间、智能体与用户隔离
+私有技能 MUST 保持空间、智能体、用户及名称唯一性，禁止与系统或空间技能重名。草稿 MUST 以独立 draft_id 标识，按相同主体范围和会话授权访问。个人技能、草稿及投稿接口按 agent_id 定位和展示归属。
+
+#### Scenario: 两个智能体使用同名私有技能
+- **WHEN** 两个智能体使用同名私有技能
+- **THEN** 按归属和绑定选择版本，不使用磁盘路径授予读取权限
+
+#### Scenario: 同名新建
+- **WHEN** 两份独立草稿同时创建同一归属下的同名技能
+- **THEN** 仅一个创建成功，另一份保留并报告名称冲突
+
 ## ADDED Requirements
 
 ### Requirement: 用户级 Codex 状态与回收
-平台 MUST 为每个空间内的每位用户分配独立完整的 `.codex/`，不拆分 CLI 内部布局，不把用户根或凭据目录作为业务挂载。线程访问以授权绑定为准。
+平台 MUST 为每个空间内的每位用户分配独立完整的 `runtime/.codex/`，由 CLI 自行展开内置技能，不链接公共原生技能目录，不拆分 CLI 内部布局，不把用户根或凭据目录作为业务挂载。线程访问以授权绑定为准。
 
 #### Scenario: 并发与删除
 - **WHEN** 同一用户的两个智能体并发运行，随后删除一个会话或永久删除一个智能体
@@ -76,7 +87,7 @@
 - **THEN** Codex 不挂载平台技能、草稿、依赖或执行视图。只读调用无需创建视图，脚本只经授权的 run_skill 在平台执行，缺少环境时明确拒绝
 
 ### Requirement: 系统、空间和私有技能分层存储
-平台 MUST 根据数据库中的技能归属选择持久投影位置。系统内置版本位于 `runtime/skills/`，空间版本位于 `tenants/<tenant_dir>/skills/`，私有版本位于用户根的 `skills/`。每个作用域内同一技能内容版本只有一份持久投影，不向用户目录复制共享版本。
+平台 MUST 根据数据库中的技能归属选择持久投影位置。系统内置版本位于 `runtime/skills/`，空间版本位于 `tenants/<tenant_dir>/skills/`，私有版本位于用户根的 `workspace/skills/`。每个作用域内同一技能内容版本只有一份持久投影，不向用户目录复制共享版本。
 
 #### Scenario: 多用户与多 Worker 并发首次加载
 - **WHEN** 两个空间的多个用户并发执行同一内置版本，同一空间的多个智能体同时执行同一空间版本
@@ -84,7 +95,7 @@
 
 #### Scenario: 同名技能与执行数据
 - **WHEN** 同名技能来自不同作用域，或多个用户执行同一共享技能
-- **THEN** 来源和版本独立解析，代码及依赖只读。持久数据写入调用方的 `data/skills/<skill_id>/`，临时文件按 Run 隔离，草稿和执行数据不进入共享投影
+- **THEN** 来源和版本独立解析，代码及依赖只读。持久数据写入调用方的 `workspace/data/skills/<skill_id>/`，临时文件按 Run 隔离，草稿和执行数据不进入共享投影
 
 #### Scenario: 升级、停用与回收
 - **WHEN** 发布新版本、某空间停用内置技能或移除成员
@@ -111,3 +122,10 @@
 #### Scenario: 未授权变更与刷新
 - **WHEN** 指令由导入、命令或其他会话修改，或文件越界、非 UTF-8、总量超过 32 KiB
 - **THEN** 不自动执行未确认或非法内容，无法约束 CLI 时拒绝启动。用户确认有效修改后下轮更新摘要并重建受影响的默认线程
+
+### Requirement: 临时文件与草稿生命周期
+平台 MUST 分开回收 tmp/runs、tmp/downloads 和 tmp/skills，禁止整体清空 tmp。
+
+#### Scenario: 修改失败或中断
+- **WHEN** 用户修改已有正式技能后审批拒绝、构建失败或 Run 结束
+- **THEN** 旧版本不变，保留有效草稿。新版本 ready 后只清理对应草稿，放弃或过期清理须复核归属和活跃租约

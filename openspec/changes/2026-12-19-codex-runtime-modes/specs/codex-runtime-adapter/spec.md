@@ -29,7 +29,7 @@
 - **THEN** 系统必须保留中断阶段与可获得的原始退出码，不重发，不公开 stderr、密钥或地址；本机诊断可独立验证握手和查询当前模型协议
 
 ### Requirement: Session Thread Mapping, Resume and Fork
-平台 MUST 在 `runtime_session_bindings` 中维护 `session_id` 与 Codex `thread_id` 的映射，并在用户业务工作目录之外按 `(tenant_id, principal_id)` 隔离用户级 `CODEX_HOME`。线程归属以绑定为准，Worker 只恢复或分支本会话绑定或已授权来源的线程。新会话首次运行使用 `thread/start`；续聊使用 `thread/resume`（确认线程失效或无法安全同步时按授权检查结果拒绝或回退为携带已授权历史上下文种子的 `thread/start`）；完整会话分支在首次运行时直接通过 `thread/fork` 派生独立线程，消息截断分支从平台截断后的已授权历史启动新线程。
+平台 MUST 在 `runtime_session_bindings` 中维护 `session_id` 与 Codex `thread_id` 的映射，并在用户业务工作目录之外按 `(tenant_id, principal_id)` 隔离用户级 `CODEX_HOME`（用户根下的 `runtime/.codex/`）。线程归属以绑定为准，Worker 只恢复或分支本会话绑定或已授权来源的线程。新会话首次运行使用 `thread/start`；续聊使用 `thread/resume`（确认线程失效或无法安全同步时按授权检查结果拒绝或回退为携带已授权历史上下文种子的 `thread/start`）；完整会话分支在首次运行时直接通过 `thread/fork` 派生独立线程，消息截断分支从平台截断后的已授权历史启动新线程。
 
 #### Scenario: 同一会话多轮对话恢复已有线程
 - **WHEN** 已绑定 `thread_id` 的 Codex 会话提交第二轮用户消息，原线程授权与同步状态均有效
@@ -41,7 +41,7 @@
 
 #### Scenario: 同一用户并发会话
 - **WHEN** 同一用户的两个会话同时运行 Codex
-- **THEN** 两者共享 `CODEX_HOME` 但写入各自线程，工作区和产物目录相互隔离，文件登录凭据以原子替换维护，任一 Run 结束不影响另一 Run
+- **THEN** 两者共享 `CODEX_HOME` 但写入各自线程，共享业务工作区，产物目录按会话隔离，文件登录凭据以原子替换维护，任一 Run 结束不影响另一 Run
 
 #### Scenario: 删除会话与移除成员
 - **WHEN** 用户删除 Codex 会话，或成员被移出空间
