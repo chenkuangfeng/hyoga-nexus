@@ -798,3 +798,37 @@ test('个人智能体新建时显示八个基础工具，场景工具独立开�
   await expect(memory).toHaveAttribute('aria-checked', 'true')
   await page.screenshot({ path: testInfo.outputPath('personal-tools.png') })
 })
+
+test('Codex 基础指令可用键盘切换，两种模式共用部署限制', async ({ page, api }) => {
+  await api.signIn()
+  bootWorkspace(api)
+  const root = '/api/v1/tenants/a'
+  api.handle(request => {
+    const path = new URL(request.url()).pathname
+    if (path === root + '/notifications') return { body: { items: [], unread_count: 0 } }
+    if (path === root + '/me/channels') return { body: { enterprise: [], personal: [] } }
+    if (path === root + '/agent-tools') return { body: {
+      tools: [], groups: [], default_tools: [], can_enable_tools: false,
+      codex: { authoring_tools: [], instruction_mode: 'default', startup_timeout_seconds: 15, strict_isolation: false, network_access: false },
+    } }
+    if (path === root + '/skills') return { body: [] }
+    if (path === root + '/native/settings') return { body: { version: 0, settings: { budgets: {}, behavior: {} } } }
+    if (path === root + '/native/memory-capture') return { body: { enabled: false } }
+  })
+  await page.goto('/platform/agents')
+  await page.getByRole('button', { name: '新建个人智能体' }).click()
+  const editor = page.locator('.agent-editor-shell')
+  await editor.getByText('Codex', { exact: true }).click()
+  await expect(editor.getByRole('radio', { name: /跟随部署/ })).toBeChecked()
+  const original = editor.getByRole('radio', { name: /^原生/ })
+  await original.click()
+  await original.press('ArrowRight')
+  await expect(editor.getByRole('radio', { name: /^自定义/ })).toBeChecked()
+  await editor.locator('.codex-limits summary').click()
+  await expect(editor.locator('#codex_offline')).toBeDisabled()
+  await editor.locator('#codex-timeout').fill('30')
+  await original.click()
+  await expect(editor.locator('#codex-timeout')).toHaveValue('30')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => editor.locator('.codex-options').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+})

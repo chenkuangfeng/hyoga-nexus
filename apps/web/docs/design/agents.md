@@ -22,6 +22,10 @@
 
 摘要模型为空时使用主模型。切换继承保留工具、技能、生成参数和资源绑定。
 
+### Codex 基础指令与运行限制
+
+个人与企业共用编辑器，沿用 WeKnora `frontend/src/views/agent/AgentEditorModal.vue` 的模式单选与条件展示。基础指令采用带说明的原生、自定义卡片，窄屏自动换行，保留跟随部署与精简选项。运行限制折叠展示，已有覆盖时展开。具体保存语义见 [Codex 规格](../../../../openspec/specs/codex-runtime-adapter/spec.md)。
+
 ### Codex 工具与技能选择
 
 个人与企业编辑器沿用 WeKnora `frontend/src/views/agent/AgentEditorModal.vue` 的禁用卡片和原因提示。选择 Codex 时保留所有入口与卡片，按只读 MCP 白名单、技能执行方式、能力标识和工具依赖限制开关与批量操作。Codex 接管的沙箱依赖和 `run_skill` 不作为平台工具自动绑定。导航计数和预览仅包含兼容选择。

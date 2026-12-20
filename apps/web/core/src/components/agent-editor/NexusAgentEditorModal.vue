@@ -76,39 +76,52 @@
           </div>
           <template v-if="codex">
             <t-alert v-if="catalog?.codex?.mcp_configured === false" theme="warning">{{ $t('nexusAgent.runtime.unavailable') }}</t-alert>
-            <div class="setting-row">
-              <div class="setting-info">
-                <label>{{ $t('nexusAgent.runtime.mode') }}</label>
-                <p class="desc">{{ $t('nexusAgent.runtime.modeHint') }}</p>
+            <fieldset class="codex-modes">
+              <legend>{{ $t('nexusAgent.runtime.mode') }}</legend>
+              <div class="codex-options">
+                <label v-for="mode in (['default', 'empty'] as const)" :key="mode" class="codex-option">
+                  <input v-model="form.codex_mode" :name="codexModeGroup" type="radio" :value="mode" />
+                  <span>
+                    <strong>{{ $t('nexusAgent.runtime.' + mode) }}</strong>
+                    <small>{{ $t('nexusAgent.runtime.' + mode + 'Hint') }}</small>
+                  </span>
+                </label>
               </div>
-              <div class="setting-control">
-                <t-select v-model="form.codex_mode" :aria-label="$t('nexusAgent.runtime.mode')">
-                  <t-option value="inherit" :label="$t('nexusAgent.runtime.inherit') + (catalog?.codex?.instruction_mode ? ' · ' + $t('nexusAgent.runtime.' + catalog.codex.instruction_mode) : '')" />
-                  <t-option v-for="mode in ['default', 'minimal', 'empty']" :key="mode" :value="mode" :label="$t('nexusAgent.runtime.' + mode)" />
-                </t-select>
+              <label class="codex-inherit">
+                <input v-model="form.codex_mode" :name="codexModeGroup" type="radio" value="inherit" />
+                {{ $t('nexusAgent.runtime.inherit') }}
+                <span v-if="catalog?.codex?.instruction_mode">· {{ $t('nexusAgent.runtime.' + catalog.codex.instruction_mode) }}</span>
+              </label>
+              <label class="codex-inherit">
+                <input v-model="form.codex_mode" :name="codexModeGroup" type="radio" value="minimal" />
+                {{ $t('nexusAgent.runtime.minimal') }}
+              </label>
+            </fieldset>
+            <details class="codex-limits" :open="form.codex_timeout != null || form.codex_strict || form.codex_offline">
+              <summary>{{ $t('nexusAgent.runtime.limits') }}</summary>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <label for="codex-timeout">{{ $t('nexusAgent.runtime.timeout') }}</label>
+                  <p id="codex-timeout-hint" class="desc">1–120 · {{ $t('nexusAgent.runtime.inherit') }} {{ catalog?.codex?.startup_timeout_seconds }}</p>
+                </div>
+                <div class="setting-control">
+                  <t-input-number v-model="form.codex_timeout" :min="1" :max="120" clearable
+                    :placeholder="$t('nexusAgent.runtime.inherit')"
+                    v-number-input-label="{ id: 'codex-timeout', describedBy: 'codex-timeout-hint', label: $t('nexusAgent.runtime.timeout'), invalid: false }" />
+                </div>
               </div>
-            </div>
-            <div class="setting-row">
-              <div class="setting-info">
-                <label for="codex-timeout">{{ $t('nexusAgent.runtime.timeout') }}</label>
-                <p id="codex-timeout-hint" class="desc">1–120 · {{ $t('nexusAgent.runtime.inherit') }} {{ catalog?.codex?.startup_timeout_seconds }}</p>
+              <div v-for="key in (['codex_strict', 'codex_offline'] as const)" :key="key" class="setting-row">
+                <div class="setting-info">
+                  <label :for="key">{{ $t('nexusAgent.runtime.' + key) }}</label>
+                  <p class="desc">{{ $t(lockedCodex[key] ? 'nexusAgent.runtime.locked' : 'nexusAgent.runtime.' + key + 'Hint') }}</p>
+                </div>
+                <div class="setting-control">
+                  <t-switch :id="key" :value="lockedCodex[key] || form[key]" :disabled="lockedCodex[key]"
+                    role="switch" :aria-disabled="lockedCodex[key]" :aria-checked="lockedCodex[key] || form[key]"
+                    :aria-label="$t('nexusAgent.runtime.' + key)" @change="form[key] = $event === true" />
+                </div>
               </div>
-              <div class="setting-control">
-                <t-input-number v-model="form.codex_timeout" :min="1" :max="120" clearable
-                  :placeholder="$t('nexusAgent.runtime.inherit')"
-                  v-number-input-label="{ id: 'codex-timeout', describedBy: 'codex-timeout-hint', label: $t('nexusAgent.runtime.timeout'), invalid: false }" />
-              </div>
-            </div>
-            <div v-for="key in (['codex_strict', 'codex_offline'] as const)" :key="key" class="setting-row">
-              <div class="setting-info">
-                <label :for="key">{{ $t('nexusAgent.runtime.' + key) }}</label>
-                <p class="desc">{{ $t(lockedCodex[key] ? 'nexusAgent.runtime.locked' : 'nexusAgent.runtime.' + key + 'Hint') }}</p>
-              </div>
-              <div class="setting-control">
-                <t-switch :id="key" :value="lockedCodex[key] || form[key]" :disabled="lockedCodex[key]"
-                  :aria-label="$t('nexusAgent.runtime.' + key)" @change="form[key] = $event === true" />
-              </div>
-            </div>
+            </details>
           </template>
           <t-alert v-if="conflicts.length" theme="warning" role="status">
             {{ $t('nexusAgent.codexConflict', { names: conflicts.join(', ') }) }}
@@ -692,7 +705,7 @@
  * Props: `visible`, `tenantId`, `agentId` (null to create), `creationScope` (personal by default).
  * Emits `close`, `saved(agent)` and `open-model-settings` (navigation is owned by the application).
  */
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import SettingsModalShell from '@nexus-web/core/components/SettingsModalShell.vue'
@@ -806,6 +819,7 @@ const offeredTools = computed(() => new Set((catalog.value?.tools || []).filter(
 const builtinSkills = computed(() => skills.value.filter(skill => skill.scope === 'builtin'))
 const spaceSkills = computed(() => skills.value.filter(skill => skill.scope !== 'builtin'))
 const boundSkill = (name: string) => form.skills.find(skill => skill.name === name)
+const codexModeGroup = useId()
 const codex = computed(() => form.runtime_type === 'codex')
 const lockedCodex = computed(() => ({
   codex_strict: catalog.value?.codex?.strict_isolation === true,
@@ -1384,6 +1398,43 @@ async function save() {
       line-height: 1.5;
     }
   }
+}
+
+.codex-modes {
+  margin: 16px 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  legend { padding: 0; font-weight: 600; }
+}
+.codex-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.codex-option, .codex-inherit {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+  input { margin: 0; accent-color: var(--td-brand-color); }
+}
+.codex-option {
+  padding: 14px;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--td-radius-medium);
+  &:hover, &:focus-within { border-color: var(--td-brand-color); }
+  &:has(input:checked) {
+    background: var(--td-brand-color-light);
+    border-color: var(--td-brand-color);
+  }
+  small { display: block; margin-top: 4px; font: var(--td-font-body-small); color: var(--td-text-color-secondary); }
+}
+.codex-inherit { padding-top: 12px; flex-wrap: wrap; }
+.codex-limits {
+  border-top: 1px solid var(--td-component-stroke);
+  summary { cursor: pointer; padding: 14px 0; font-weight: 500; }
 }
 
 .setting-row {

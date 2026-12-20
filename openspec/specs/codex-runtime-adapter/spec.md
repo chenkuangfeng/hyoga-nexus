@@ -4,6 +4,13 @@
 
 ## Requirements
 
+### Requirement: 智能体基础指令与运行限制
+编辑器 SHALL 允许选择原生（`default`）、自定义（`empty`）、精简（`minimal`）或跟随部署（不写入 `instruction_mode`）。原生保留内置基础指令，自定义清空内置基础指令。智能体提示词和资源绑定独立于该选择。
+
+#### Scenario: 切换基础指令
+- **WHEN** 用户在 Codex 基础指令之间切换并保存
+- **THEN** 保留启动超时（1–120 秒，留空继承）、严格隔离与禁止命令联网的独立设置，部署强制的安全限制不可放宽
+
 ### Requirement: Codex App-Server Capability Probing and Gating
 系统 MUST 支持探测 `codex` CLI 版本与 `app-server` `initialize` 协议能力，并以 `supported | unsupported | unverified` 三态能力矩阵对外报告 Codex 运行时能力；当部署未启用 `[codex].enabled`、CLI 缺失或版本低于 `0.125.0` 时，系统 MUST 拒绝执行 Codex Run 并返回稳定错误码，且不得将未验证的 `network_control` 能力报告为 `supported`。
 
