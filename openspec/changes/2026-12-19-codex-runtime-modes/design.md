@@ -58,7 +58,7 @@ prompt_profile = "0.178.0"
 - **线程存储共享**：同一用户的 rollout 位于同一目录，完整分支直接 `thread/fork`，删除 `copy_session_codex_home`。线程归属仍以 `runtime_session_bindings` 为准，Worker 只 resume/fork 本会话绑定或已授权来源的线程 ID。
 - **并发**：同一会话由会话租约串行；同一用户的不同会话可并发，各自写独立 rollout，CLI 自带的 history 锁与状态库处理共享文件。并发失败按协议错误上报，不改写他人线程。
 - **凭据**：平台模型模式只经环境变量传密钥，不写 `auth.json`。文件登录模式改为原子替换（临时文件 + rename）并常驻，不再按 Run 独占创建和删除，避免并发 Run 互相冲突。
-- **跨智能体共享**：同一用户在原生模式安装的 Codex 原生技能对其所有 Codex 智能体可见，这是用户级语义；平台技能仍按 Run 投射到临时目录，不写入 CODEX_HOME。关闭 CLI 自带记忆功能，避免跨智能体沉淀未审计内容。
+- **跨智能体共享**：同一用户在原生模式安装的 Codex 原生技能对其所有 Codex 智能体可见，这是用户级语义；平台技能复用[按归属存储的只读投影](../2026-12-20-codex-workspace-layout/design.md)，按 Run 组装授权视图，不写入 CODEX_HOME。关闭 CLI 自带记忆功能，避免跨智能体沉淀未审计内容。
 - **回收**：删除会话时按绑定的线程 ID 删除对应 rollout；成员移出空间或账号停用时按工作区回收规则清理对应范围。
 - **进程复用**：为 4.15 预留以 `(tenant, principal, 配置摘要)` 为键复用 app-server 的可能，仍须满足条件复用要求。
 
