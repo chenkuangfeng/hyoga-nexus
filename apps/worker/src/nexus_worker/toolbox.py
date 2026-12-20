@@ -34,7 +34,7 @@ SKILLS = {"search_skills", "load_skill", "read_skill_file"}
 BUSINESS = RUN_OPERATIONS - SKILLS
 IMPORT = {"type": "object", "properties": {"path": {"type": "string", "maxLength": 256}},
           "required": ["path"], "additionalProperties": False}
-AUTHORING_NAMES = {"skill.import", "save_skill", "rollback_skill"}
+AUTHORING_NAMES = {"manage_skill", "skill.import", "save_skill", "rollback_skill"}
 PERMISSION_CODES = {"tool_not_allowed", "tool_authorization_denied", "memory_disabled"}
 
 
@@ -57,7 +57,10 @@ class ToolboxCallError(RuntimeError):
 
 def snapshot(workspace: Path, path: str) -> dict:
     """逐段从目录描述符读取不可变文本快照。缺少 nofollow 支持时关闭导入。"""
+    from nexus_sandbox.paths import managed
     parts = path.split("/")
+    if managed(parts):
+        raise ValueError
     if (not hasattr(os, "O_NOFOLLOW") or len(parts) > 10 or any(
             not p or p.startswith(".") or "\\" in p or ":" in p for p in parts)):
         raise ValueError
@@ -203,7 +206,7 @@ class Toolbox:
                     "Import a workspace directory as a private skill draft",
                     IMPORT,
                 )
-            for name in ("save_skill", "rollback_skill"):
+            for name in ("manage_skill", "save_skill", "rollback_skill"):
                 if name in authoring.definitions:
                     self.authoring[name] = authoring.definitions[name]
         access = ToolAccess(store)
@@ -329,7 +332,7 @@ class Toolbox:
                 draft = await asyncio.to_thread(snapshot, self.workspace, params["path"])
             except (ValueError, OSError):
                 raise ToolboxArgumentError(
-                    "path must be a readable skill directory inside the session workspace") from None
+                    "path must be a readable skill directory inside the user workspace") from None
             assert self.handler is not None
             reply = await self.handler(
                 {"threadId": str(self.store.context.run_id), "turnId": "import",

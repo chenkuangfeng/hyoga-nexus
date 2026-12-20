@@ -76,15 +76,15 @@ def test_binary_files_are_projected_byte_for_byte(tmp_path):
 
 
 def test_private_draft_mirror_tracks_database_draft_contents(tmp_path):
-    root = tmp_path / 'users' / 'u1' / 'skills'
+    root = tmp_path / 'users' / 'u1' / 'workspace/tmp/skills/session'
     body = '---\nname: hello\ndescription: test\n---\n# Hello\n'
     projection.sync_draft(root, 'hello', {'SKILL.md': body, 'scripts/run.py': 'print(1)'})
-    assert (root / 'drafts' / 'hello' / 'SKILL.md').read_text() == body
-    assert (root / 'drafts' / 'hello' / 'scripts' / 'run.py').read_text() == 'print(1)'
+    assert (root / 'hello' / 'SKILL.md').read_text() == body
+    assert (root / 'hello' / 'scripts' / 'run.py').read_text() == 'print(1)'
     projection.sync_draft(root, 'hello', {'SKILL.md': body})
-    assert not (root / 'drafts' / 'hello' / 'scripts' / 'run.py').exists()
+    assert not (root / 'hello' / 'scripts' / 'run.py').exists()
     projection.sync_draft(root, 'hello', None)
-    assert not (root / 'drafts' / 'hello').exists()
+    assert not (root / 'hello').exists()
 
 
 def test_user_data_is_persistent_and_exposed_only_at_the_data_mount(tmp_path):
@@ -298,8 +298,8 @@ def test_session_draft_mirror_refuses_redirected_subdirectories(tmp_path):
     root = tmp_path / 'session'
     outside = tmp_path / 'other'
     outside.mkdir()
-    (root / 'drafts/demo').mkdir(parents=True)
-    (root / 'drafts/demo/refs').symlink_to(outside, target_is_directory=True)
+    (root / 'demo').mkdir(parents=True)
+    (root / 'demo/refs').symlink_to(outside, target_is_directory=True)
     body = '---\nname: demo\ndescription: Example\n---\n# Steps\nRead refs/example.md.\n'
     with pytest.raises(SandboxError, match='sandbox_skill_invalid'):
         projection.sync_draft(root, 'demo', {'SKILL.md': body, 'refs/example.md': 'text'})

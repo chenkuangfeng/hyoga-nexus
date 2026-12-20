@@ -1,7 +1,9 @@
 """向受控的 Codex 线程提供平台个人技能草稿与版本操作。"""
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from dataclasses import replace
 from uuid import UUID
 
@@ -17,7 +19,8 @@ from nexus_tools.builtins.skills import skills_tools
 class CodexSkillHandler:
     """只接受已绑定的动态工具。CLI 没有 Native 草稿挂载，所有编辑均通过服务完成。"""
 
-    def __init__(self, store, names: set[str]):
+    def __init__(self, store, names: set[str], *, workspace=None):
+        self.workspace = workspace
         self.store = store
         descriptions = {
             "run_skill": "Run a script of an authorized Nexus skill in the approved isolated sandbox.",
@@ -81,6 +84,18 @@ class CodexSkillHandler:
                     result = await self.store.skill_save(args["name"], operation=operation)
                 else:
                     result = await self.store.skill_rollback(args["name"], args["version"], operation=operation)
+                if self.workspace is not None:
+                    # 已提交的数据库内容是权威版本，CLI 不直接挂载或导入草稿目录。
+                    name = result.get("name") or args.get("name")
+                    try:
+                        if tool == "manage_skill" and name:
+                            await asyncio.to_thread(self.workspace.sync_draft, name, result.get("_workspace_files"))
+                        elif tool == "save_skill" and name and result.get("_workspace_projection"):
+                            digest, files = result["_workspace_projection"]
+                            await asyncio.to_thread(self.workspace.project, name, digest, files)
+                            await asyncio.to_thread(self.workspace.sync_draft, name, None)
+                    except (OSError, SandboxError, ValueError):
+                        logging.getLogger("nexus_worker").warning("Skill mirror refresh failed", exc_info=True)
             public = {k: v for k, v in result.items() if not k.startswith("_")}
             reply = response(True, json.dumps(public, ensure_ascii=False, default=str))
         except (RuntimeFault, PlatformError, SandboxError) as exc:

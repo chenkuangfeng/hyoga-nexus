@@ -402,7 +402,8 @@ def test_bwrap_jail_has_every_isolation_flag(tmp_path):
         assert flag in args, flag
     assert args[args.index('--cap-drop') + 1] == 'ALL'
     assert '--share-net' not in args  # network = none keeps the network namespace unshared
-    assert args[args.index('--remount-ro') + 1] == '/'
+    readonly = {args[i + 1] for i, flag in enumerate(args) if flag == '--remount-ro'}
+    assert {'/', '/workspace/skills', '/workspace/sessions', '/workspace/tmp'} <= readonly
     assert args[-4:] == ['--', '/bin/sh', '-c', 'echo hi']
     binds = [(args[i + 1], args[i + 2]) for i, value in enumerate(args) if value == '--bind']
     assert [dst for _, dst in binds] == ['/workspace', '/outputs']  # the only writable host directories

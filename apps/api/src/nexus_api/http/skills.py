@@ -193,10 +193,10 @@ def restore_my_skill(tenant_id: UUID, name: str, agent_id: UUID | None = Query(d
 
 @router.delete("/tenants/{tenant_id}/my-skill-drafts/{name}")
 def delete_my_skill_draft(tenant_id: UUID, name: str, agent_id: UUID | None = Query(default=None),
-                          principal: Principal = Depends(get_principal),
+                          draft_id: UUID | None = Query(default=None), principal: Principal = Depends(get_principal),
                           db: Session = Depends(get_database_session)) -> dict[str, Any]:
     from nexus_platform.skills import private
-    return private.run_as_member(db, principal, tenant_id, private.delete_draft, name, agent_id=agent_id)
+    return private.run_as_member(db, principal, tenant_id, private.delete_draft, name, agent_id=agent_id, draft_id=draft_id)
 
 
 class SubmitRequest(BaseModel):
@@ -314,17 +314,17 @@ class ConfirmDraftRequest(BaseModel):
 
 
 @router.get("/tenants/{tenant_id}/my-skill-drafts/{name}")
-def draft_preview(tenant_id: UUID, name: str, agent_id: UUID, principal: Principal = Depends(get_principal),
+def draft_preview(tenant_id: UUID, name: str, agent_id: UUID, draft_id: UUID | None = Query(default=None), principal: Principal = Depends(get_principal),
                   db: Session = Depends(get_database_session)) -> dict[str, Any]:
     """查看本人在来源智能体中的草稿。"""
     from nexus_platform.skills import private
-    return private.run_as_member(db, principal, tenant_id, private.preview, agent_id, name)
+    return private.run_as_member(db, principal, tenant_id, private.preview, agent_id, name, draft_id=draft_id)
 
 
 @router.post("/tenants/{tenant_id}/my-skill-drafts/{name}/save")
 def confirm_draft(tenant_id: UUID, name: str, agent_id: UUID, body: ConfirmDraftRequest,
-                  principal: Principal = Depends(get_principal),
+                  draft_id: UUID | None = Query(default=None), principal: Principal = Depends(get_principal),
                   db: Session = Depends(get_database_session)) -> dict[str, Any]:
     """用户确认保存预览过的内容。"""
     from nexus_platform.skills import private
-    return private.run_as_member(db, principal, tenant_id, private.confirm, agent_id, name, body.digest)
+    return private.run_as_member(db, principal, tenant_id, private.confirm, agent_id, name, body.digest, draft_id=draft_id)

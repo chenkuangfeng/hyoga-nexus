@@ -237,17 +237,14 @@ test('Codex mode round-trips and original mode only strips the prompt', () => {
   assert.equal(draftFromForm(form, base, null, TENANT).budgets.codex, undefined)
 })
 
-test('Codex 两种模式共享限制，按模式保存提示词', () => {
+test('Codex 两种模式仅提交模式，按模式保存提示词', () => {
   const base = agent({ runtime_type: 'codex', instructions: '研究助手' })
   const form = formFromAgent(base)
-  const limits = { startup_timeout_seconds: 30, strict_isolation: true, network_access: false }
-  form.codex_timeout = 30
-  form.codex_strict = form.codex_offline = true
   for (const mode of ['original', 'custom'] as const) {
     form.codex_mode = mode
     const draft = draftFromForm(form, base, null, TENANT)
     assert.equal(draft.instructions, mode === 'original' ? '' : '研究助手')
-    assert.deepEqual(draft.budgets.codex, { ...limits, mode })
+    assert.deepEqual(draft.budgets.codex, { mode })
     assert.equal(formFromAgent({ ...base, budgets: draft.budgets }).codex_mode, mode)
   }
 })

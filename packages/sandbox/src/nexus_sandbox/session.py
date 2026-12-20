@@ -38,7 +38,7 @@ class SandboxSession:
                  data_dir: Path | None = None, home_dir: Path | None = None, draft_base: Path | None = None, layout=None, execution_id=None, link_view=False):
         self.layout, self.execution_id, self.link_view = layout, execution_id, link_view
         self.files, self.executor, self.skills_dir = files, executor, skills_dir
-        self.draft_base = draft_base or skills_dir
+        self.draft_base = draft_base
         self.envs_dir, self.data_dir, self.home_dir = envs_dir, data_dir, home_dir
         self.default_timeout, self.max_timeout, self.output_limit = default_timeout, max_timeout, output_limit
 
@@ -110,13 +110,13 @@ class SandboxSession:
 
     def sync_skill_draft(self, name: str, files: dict[str, str] | None) -> None:
         """Refresh the rebuildable mirror of a database-owned draft in the user's persistent skills workspace."""
-        if self.skills_dir is None:
+        if self.draft_base is None:
             raise SandboxError('sandbox_skills_unavailable')
         projection.sync_draft(self.draft_base, name, files)
 
     def read_skill_draft(self, name: str) -> dict[str, str] | None:
         """Read a draft authored or edited directly under ``/drafts/<name>``, or ``None`` when absent."""
-        if self.skills_dir is None:
+        if self.draft_base is None:
             return None
         return projection.read_draft(self.draft_base, name)
 
@@ -128,6 +128,9 @@ class SandboxSession:
         if self.data_dir is not None and getattr(self.executor, 'data_mount', None):
             variables['NEXUS_DATA_DIR'] = self.executor.data_mount
             variables['TMPDIR'] = f"{self.executor.data_mount.rstrip('/')}/tmp"
+            if self.execution_id and self.layout:
+                variables['TMPDIR'] = (str(self.layout.resource('tmp') / 'runs' / self.execution_id)
+                                       if self.executor.data_mount != '/data' else '/tmp')
         base = self.env_path(env_name) if env_name else None
         if base is not None:
             variables['NODE_PATH'] = f'{base}/node/node_modules'
@@ -159,26 +162,21 @@ class SandboxSession:
             if view == self.skills_dir and view.resolve() == view and view.is_dir():
                 shutil.rmtree(view)
             if self.data_dir:
-                temporary = self.data_dir / "tmp" / self.execution_id
+                temporary = self.layout.resource("tmp") / "runs" / self.execution_id
                 if temporary.resolve() == temporary and temporary.is_dir():
                     shutil.rmtree(temporary)
 
     def cleanup_empty(self) -> None:
-        """Remove empty per-session directories (`outputs/`, `workspace/`, `<session>/`, and empty `sessions/`)."""
+        """只回收会话产物空目录，用户工作区和技能草稿跨 Run 保留。"""
         roots = getattr(self.files, 'roots', None)
         if not isinstance(roots, dict):
             return
-        workspace = roots.get('/workspace')
         outputs = roots.get('/outputs')
         candidates: list[Path] = []
         if isinstance(outputs, Path):
             candidates.append(outputs)
-        if isinstance(workspace, Path):
-            candidates.append(workspace)
-            session_dir = workspace.parent
-            candidates.extend([session_dir / 'drafts', session_dir])
-            if session_dir.parent.name == 'sessions':
-                candidates.append(session_dir.parent)
+            if outputs.parent.parent.name == "sessions":
+                candidates.extend([outputs.parent, outputs.parent.parent])
         for directory in candidates:
             try:
                 if directory.is_dir() and not directory.is_symlink():

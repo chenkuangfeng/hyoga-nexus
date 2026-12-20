@@ -32,12 +32,20 @@ def split(virtual: str) -> tuple[str, list[str]]:
     return root, parts[1:]
 
 
+def managed(parts: tuple[str, ...] | list[str]) -> bool:
+    """按首段拦截受管目录，同时覆盖不区分大小写的文件系统。"""
+    from nexus_core.workspace import MANAGED_DIRECTORIES
+    return bool(parts and parts[0].casefold().rstrip(" .") in MANAGED_DIRECTORIES)
+
+
 def resolve(virtual: str, roots: dict[str, Path], *, must_exist: bool = False) -> Path:
     """Host path for `virtual`, guaranteed to lie inside its root's real path."""
     root, parts = split(virtual)
     if root not in roots:
         raise SandboxError('sandbox_path_invalid', f'only {" and ".join(roots)} are available')
     base = roots[root].resolve()
+    if base != roots[root].absolute() or (root == "/workspace" and managed(parts)):
+        raise SandboxError("sandbox_path_invalid")
     target = base.joinpath(*parts)
     # Resolve through existing links; for a path that does not exist yet, check its nearest existing parent.
     probe = target
@@ -48,6 +56,10 @@ def resolve(virtual: str, roots: dict[str, Path], *, must_exist: bool = False) -
         raise SandboxError('sandbox_path_invalid')
     if os.path.lexists(target) and Path(os.path.realpath(target)) != base and base not in Path(os.path.realpath(target)).parents:
         raise SandboxError('sandbox_path_invalid')
+    if root == "/workspace" and target.is_file() and target.stat().st_nlink > 1:
+        raise SandboxError("sandbox_path_invalid")
+    if root == "/workspace" and managed(real.relative_to(base).parts):
+        raise SandboxError("sandbox_path_invalid")
     if must_exist and not os.path.lexists(target):
         raise SandboxError('sandbox_not_found')
     return target
@@ -55,7 +67,7 @@ def resolve(virtual: str, roots: dict[str, Path], *, must_exist: bool = False) -
 
 def virtual_of(host: Path, roots: dict[str, Path]) -> str:
     """The virtual path of a host path under one of the roots (used to report results without host paths)."""
-    for name, base in roots.items():
+    for name, base in sorted(roots.items(), key=lambda item: -len(item[1].parts)):
         base = base.resolve()
         try:
             relative = host.resolve().relative_to(base)
@@ -92,3 +104,15 @@ def open_regular(host: Path, roots: dict[str, Path] | None = None) -> int:
         os.close(descriptor)
         raise SandboxError('sandbox_path_invalid')
     return descriptor
+
+
+def check_user_layout(owner: Path) -> None:
+    """首次部署仅接受新布局，遇到旧目录或重定向时保留现场并拒绝启动。"""
+    if owner.resolve() != owner:
+        raise SandboxError("sandbox_workspace_invalid")
+    for name in (".codex", "sessions", "skills", "home", "data"):
+        if os.path.lexists(owner / name):
+            raise SandboxError("sandbox_workspace_invalid", "Legacy user workspace requires explicit import")
+    for name in ("runtime", "workspace"):
+        if (owner / name).is_symlink():
+            raise SandboxError("sandbox_workspace_invalid")

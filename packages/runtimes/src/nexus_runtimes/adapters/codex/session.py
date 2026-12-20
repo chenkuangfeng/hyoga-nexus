@@ -17,12 +17,14 @@ async def prepare_thread(
     client: AsyncCodexAppServerClient, port: CodexSessionBindingPort, binding: CodexSessionBindingState,
     *, cwd: str, developer_instructions: str, read_only: bool, model: str | None,
     provider: str | None, token: CancellationTokenPort, timeout: float,
-    base_instructions: str | None = None,
+    base_instructions: str | None = None, permission_profile: str | None = None,
 ) -> tuple[str, bool]:
     """返回线程 ID 与是否沿用历史。策略、ID 或绑定不一致时拒绝启动 Turn。"""
     base: dict[str, Any] = {"cwd": cwd}
     if read_only:
-        base.update(sandbox="read-only", approvalPolicy="never")
+        base["approvalPolicy"] = "never"
+        if not permission_profile:
+            base["sandbox"] = "read-only"
     # 空串显式移除默认基础指令，None 保留 CLI 默认值。
     if base_instructions is not None:
         base["baseInstructions"] = base_instructions
@@ -40,6 +42,10 @@ async def prepare_thread(
         if target:
             params["threadId"] = target
         response = await client.request(method, params, timeout=timeout, token=token)
+        if permission_profile:
+            profile = response.get("activePermissionProfile")
+            if not isinstance(profile, dict) or profile.get("id") != permission_profile:
+                raise RuntimeFault("runtime_capability_unavailable", details={"reason": "workspace_permissions"})
         if read_only:
             policy = response.get("sandbox")
             if (not isinstance(policy, dict) or policy.get("type") != "readOnly"

@@ -21,7 +21,7 @@ class RunServices:
         #: The Run's execution-environment session (`local`/`docker`/`bwrap`/...), supplied when commands or
         #: `run_skill` are available.
         self.sandbox = sandbox
-        #: Lightweight host directory handle for `skills/` & `skills/drafts/`, independent of the sandbox tool group.
+        #: Lightweight host directory handle for `skills/` & `tmp/skills/`, independent of the sandbox tool group.
         self.skill_workspace = skill_workspace
         #: The Run's sub-agent runner (`delegate_task`), supplied only while the `collab` group is offered.
         self.delegate = delegate
@@ -75,7 +75,7 @@ class RunServices:
         result = await self._store.skill_save(name, **kwargs)
         projection = result.pop('_workspace_projection', None)
         sync = self._draft_syncer()
-        if sync is not None:
+        if sync is not None and (projection is not None or result.get("unchanged")):
             try:
                 await asyncio.to_thread(sync, name, None)
             except Exception:

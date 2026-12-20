@@ -20,7 +20,7 @@ from nexus_runtimes.adapters.codex import (
     AsyncCodexAppServerClient, CodexAppServerError, CodexTransportClosedError, probe_codex_cli_sync,
 )
 
-from .codex import profile_provider_args, sandbox_args
+from .codex import profile_provider_args, sandbox_args, workspace_permissions
 
 
 def inspect_run(db: Session, run_id: UUID, settings: CodexSettings) -> dict:
@@ -82,6 +82,7 @@ async def check_handshake(settings: CodexSettings) -> dict:
         for path in (home, work, outputs):
             path.mkdir(mode=0o700)
         args = sandbox_args(False, settings.network_access, outputs)
+        args.extend(workspace_permissions(work, outputs, home, read_only=False, network=settings.network_access))
         args.extend(profile_provider_args('http://127.0.0.1:1/v1', 'openai_responses'))
         for name, enabled in settings.feature_flags:
             args.extend(['-c', f'features.{name}={"true" if enabled else "false"}'])
@@ -90,8 +91,7 @@ async def check_handshake(settings: CodexSettings) -> dict:
                 args.extend(['-c', key])
         if settings.enabled:
             for key in ('include_permissions_instructions=false', 'include_environment_context=false',
-                        'include_collaboration_mode_instructions=false', 'skills.bundled.enabled=false',
-                        'project_doc_max_bytes=0'):
+                        'include_collaboration_mode_instructions=false', 'project_doc_max_bytes=0'):
                 args.extend(['-c', key])
         client = AsyncCodexAppServerClient(
             codex_bin=settings.codex_bin, codex_home=str(home), cwd=str(work), extra_args=args,

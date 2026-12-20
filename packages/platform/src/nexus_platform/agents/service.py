@@ -101,6 +101,7 @@ def create_agent(
     budgets: dict[str, Any],
     bindings: list[dict[str, Any]],
     ownership: str = PERSONAL,
+    _source_budgets: dict[str, Any] | None = None,
 ) -> AgentRecord:
     """Create an active agent directly usable for sessions and runs.
 
@@ -115,10 +116,11 @@ def create_agent(
     validate_generation(budgets)
     validate_runtime_overrides(budgets)
     validate_memory_budget(budgets)
-    from nexus_platform.agents.codex import normalize_codex_configuration
+    from nexus_platform.agents.codex import normalize_codex_configuration, preserve_codex_limits
     instructions, budgets, bindings = normalize_codex_configuration(
         runtime_type=runtime_type, instructions=instructions, budgets=budgets, bindings=bindings
     )
+    budgets = preserve_codex_limits(budgets, _source_budgets)
     clean_public_options(instructions, "instructions")
     clean_public_options(description, "description")
     name = name.strip()
@@ -169,7 +171,7 @@ def update_agent(
     validate_generation(budgets)
     validate_runtime_overrides(budgets)
     validate_memory_budget(budgets)
-    from nexus_platform.agents.codex import normalize_codex_configuration
+    from nexus_platform.agents.codex import normalize_codex_configuration, preserve_codex_limits
     instructions, budgets, bindings = normalize_codex_configuration(
         runtime_type=runtime_type, instructions=instructions, budgets=budgets, bindings=bindings
     )
@@ -190,6 +192,7 @@ def update_agent(
         if agent is None or agent.status == ARCHIVED:
             raise NotFound("Agent not found")
         require_agent_permission(session, tenant_id, user.id, agent, "edit")
+        budgets = preserve_codex_limits(budgets, agent.budgets)
         model_profile = verify_model_profile(session, tenant_id, model_profile_id)
         authorize_model(session, tenant_id, user.id, model_profile.id)
         agent.name = name
@@ -285,7 +288,7 @@ def copy_agent(session: Session, principal: Principal, tenant_id: UUID, agent_id
     return create_agent(
         session, principal, tenant_id, name=name[:160], description=description, runtime_type=runtime_type,
         instructions=instructions, model_profile_id=model_id, budgets=budgets, bindings=bindings,
-        ownership=ownership,
+        ownership=ownership, _source_budgets=budgets,
     )
 
 

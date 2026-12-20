@@ -63,7 +63,9 @@ class HostFileStore:
         if scope_root == '/drafts':
             targets = [self.roots['/drafts']] if '/drafts' in self.roots else []
         else:
-            targets = [path for name, path in self.roots.items() if name != '/drafts']
+            targets = [self.roots["/workspace"]]
+            if not self.roots["/outputs"].is_relative_to(targets[0]):
+                targets.append(self.roots["/outputs"])
         total = 0
         for root in targets:
             if not root.exists():
@@ -142,7 +144,9 @@ class HostFileStore:
         host = paths.resolve(path, self.roots, must_exist=True)
         if not host.is_dir():
             raise SandboxError('sandbox_not_a_directory')
-        return [self._entry(child) for child in sorted(host.iterdir(), key=lambda p: p.name)[:limit]]
+        children = (child for child in host.iterdir()
+                    if not (root == "/workspace" and not parts and paths.managed([child.name])))
+        return [self._entry(child) for child in sorted(children, key=lambda p: p.name)[:limit]]
 
     async def read_file(self, path: str, *, start_line: int, max_lines: int) -> FileChunk:
         return await asyncio.to_thread(self._read, path, start_line, max_lines)
@@ -232,12 +236,19 @@ class HostFileStore:
         start = paths.resolve(path, self.roots, must_exist=True)
         hits: list[SearchHit] = []
         visited = 0
-        candidates = [start] if start.is_file() else (p for d, _, names in os.walk(start, followlinks=False)
-                                                       for p in (Path(d, n) for n in sorted(names)))
+        def candidates_under(directory: Path):
+            for current, dirs, names in os.walk(directory, followlinks=False):
+                if root == "/workspace" and Path(current) == self.roots[root]:
+                    dirs[:] = [name for name in dirs if not paths.managed([name])]
+                    names = [name for name in names if not paths.managed([name])]
+                for name in sorted(names):
+                    yield Path(current, name)
+
+        candidates = [start] if start.is_file() else candidates_under(start)
         for host in candidates:
             if visited >= SEARCH_MAX_FILES or len(hits) >= limit:
                 break
-            if host.is_symlink() or not fnmatch.fnmatch(host.name, glob):
+            if host.is_symlink() or not fnmatch.fnmatch(host.name, glob) or host.stat().st_nlink > 1:
                 continue
             visited += 1
             try:

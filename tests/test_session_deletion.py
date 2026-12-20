@@ -60,10 +60,10 @@ def test_deletes_all_artifact_versions_and_workspace(database, storage):
         dirs = resolve_workspace_dirs(db, tenant_id=tenant.id, agent_id=session.agent_id,
                                       user_id=run.principal_id, session_id=session.id)
     user_root = storage / 'tenants' / dirs.tenant / 'users' / dirs.user
-    work = user_root / 'sessions' / dirs.session
+    work = user_root / 'workspace' / 'sessions' / dirs.session
     (work / 'outputs').mkdir(parents=True)
     (work / 'outputs/report.md').write_text('original output')
-    shared = user_root / 'data'
+    shared = user_root / 'workspace/data'
     shared.mkdir(parents=True)
     (shared / 'keep.txt').write_text('shared')
     with database() as db:
@@ -287,7 +287,7 @@ def test_revoked_member_reclaims_only_their_user_root(database, storage):
             target = user_root(storage, space, ensure_user_dir(db, resolve_user(db, member)))
             other = user_root(storage, space, ensure_user_dir(db, resolve_user(db, owner)))
         shared = storage / "tenants" / space / "skills"
-        for directory in (target / ".codex", target / "data", other / "home", shared):
+        for directory in (target / "runtime/.codex", target / "workspace/data", other / "workspace/home", shared):
             directory.mkdir(parents=True)
         assert not reap_member_workspace(db, tenant.id, membership.user_id)
         assert target.is_dir()

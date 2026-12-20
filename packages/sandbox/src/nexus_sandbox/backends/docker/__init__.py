@@ -17,6 +17,8 @@ import time
 import uuid
 from pathlib import Path
 
+from nexus_core.workspace import MANAGED_DIRECTORIES
+
 from nexus_core.sandbox import ExecResult, SandboxError
 from ...settings import SandboxSettings
 from ..output import Sink, feed_stdin
@@ -85,7 +87,9 @@ class DockerBackend:
                 '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
                 '--cpus', str(s.cpus), '--memory', f'{s.memory_mb}m', '--memory-swap', f'{s.memory_mb}m',
                 '--pids-limit', str(s.pids), '--user', f'{uid}:{gid}',
-                '-v', f'{workspace.resolve()}:/workspace', '-v', f'{outputs.resolve()}:/outputs',
+                '-v', f'{workspace.resolve()}:/workspace',
+                *(arg for name in sorted(MANAGED_DIRECTORIES)
+                  for arg in ('--tmpfs', f'/workspace/{name}:ro,noexec,nosuid,nodev')), '-v', f'{outputs.resolve()}:/outputs',
                 *(['-v', f'{drafts.resolve()}:/drafts'] if drafts is not None else []),
                 *(['-v', f'{home.resolve()}:/home/sandbox'] if home is not None else []),
                 *(['-v', f'{data.resolve()}:/data'] if data is not None else []),

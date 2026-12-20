@@ -41,7 +41,7 @@ url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 
 ### Codex 登录与会话目录
 
-用户根为 `tenants/<tenant>/users/<user>/`。用户级 `.codex/` 保留完整 CLI 状态，`home/`、`data/`、`skills/`、`sessions/<session>/{workspace,outputs}/` 直接位于用户根下，草稿镜像位于对应会话的 `drafts/`。
+用户根为 `tenants/<tenant>/users/<user>/`。`runtime/.codex/` 保存 CLI 状态。Native 与 Codex 共用 `workspace/`，支持 `project/` 和自定义目录。受管子目录包括 `home/`、`data/`、`skills/`、`tmp/` 和 `sessions/<session>/outputs/`。检测到旧用户目录时拒绝启动执行，请先备份并明确导入来源。数据库迁移不会搬移工作文件。
 
 最小配置为 `[codex]` 下设置 `enabled = true`。默认从 PATH 查找 `codex`，用平台模型认证。可用 `bin` 指定程序，或用 `login_source` 指定包含 `auth.json` 的登录目录。登录来源与运行状态分离，禁止将其设置为共享工作目录。
 
@@ -50,6 +50,6 @@ url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 启用 Codex 后可直接选择两种提示词模式。平台定制使用适配器内置的工具说明，若自检报告资源缺失，请检查安装包是否完整。
 
 - 两种模式都按绑定开放 MCP。按所装 CLI 的验证结果在 `[codex.capabilities]` 声明 `isolated_skills` 和 `steer`。
-- `[codex.isolation]` 的 `enforce` 依赖隔离能力，`write_tenants` 依赖强制隔离。命令联网默认关闭，部署允许时用 `allow_command_network` 打开。智能体仅可收紧限制，启动超时默认 15 秒，可设 1–120 秒。
+- `[codex.isolation]` 的 `enforce` 依赖隔离能力，`write_tenants` 依赖强制隔离。命令联网默认关闭，部署允许时用 `allow_command_network` 打开。启动超时默认 15 秒，已有智能体保留历史限制。CLI 须支持命名权限配置并回报 activePermissionProfile。
 - CLI 加固键由适配器固定。升级后用 `uv run python -m nexus_worker.codex_check` 核对启动与握手。配置示例见 [nexus.example.toml](nexus.example.toml)。
 - 两种提示词模式均通过 MCP 按授权读取技能，脚本另需显式授权、标准访问、逐次审批和通过验收的隔离沙箱。命令联网与平台网页工具分别控制。

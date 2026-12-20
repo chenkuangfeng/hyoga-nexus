@@ -675,6 +675,19 @@ class DurableRuntimeStore:
             return request(db, self._run(db), call, reason=reason, risk=risk, rules=rules)
 
     @offloaded
+    def project_rules_approved(self, digest: str) -> bool:
+        """仅复用当前空间本人最近确认的内容，不信任工作区内的标记文件。"""
+        from nexus_platform.persistence.models import AuditRecord
+        with SqlAlchemyUnitOfWork(self.factory) as work:
+            db = work.session
+            run = self._run(db)
+            latest = db.scalar(select(AuditRecord.target_id).where(
+                AuditRecord.tenant_id == run.tenant_id, AuditRecord.actor_user_id == run.principal_id,
+                AuditRecord.action == "workspace.rules.confirmed",
+            ).order_by(AuditRecord.created_at.desc(), AuditRecord.id.desc()).limit(1))
+            return latest == digest
+
+    @offloaded
     def begin_inline_approval(self, call: ToolCall, *, reason: str = 'policy',
                               risk: str | None = None, rules=()) -> str:
         """Persist an in-flight ``waiting_approval`` prompt without releasing the worker lease."""
@@ -1151,7 +1164,6 @@ class DurableRuntimeStore:
         env = sandbox.skill_environment(skill_dir, env_name)
         if getattr(sandbox, 'execution_id', None) and sandbox.data_dir and 'NEXUS_DATA_DIR' in env:
             # 目录由执行后端在挂载前创建并应用与 data 相同的属主和权限。
-            env['TMPDIR'] = f"{env['NEXUS_DATA_DIR']}/tmp/{sandbox.execution_id}"
             env['NEXUS_DATA_DIR'] += f"/skills/{skill_id}"
         command = build_command(prepared.script.interpreter, skill_dir, prepared.script.path, arguments, path_prefix)
         await self.emit('skill.script.started', detail)
@@ -1261,6 +1273,7 @@ class DurableRuntimeStore:
                 require_membership(db, run.tenant_id, run.principal_id)
                 agent_id = self._run_agent_id(db, run)
                 tenant, user, name = run.tenant_id, run.principal_id, arguments.get('name', '')
+                db.info['skill_draft_session'] = run.session_id
                 if workspace_files and name and action in ('view', 'patch', 'edit', 'write_file', 'remove_file'):
                     private.sync_from_workspace(db, tenant, user, name, workspace_files, viewed, agent_id=agent_id)
                 if action == 'create':
@@ -1285,7 +1298,7 @@ class DurableRuntimeStore:
                     viewed.discard(name)
                 if action != 'delete_draft':
                     from nexus_platform.persistence.models import SkillDraftRecord
-                    draft = db.get(SkillDraftRecord, (tenant, agent_id, user, name))
+                    draft = db.get(SkillDraftRecord, (tenant, agent_id, user, name, private.draft_id(db, name)))
                     if draft is not None:
                         out['_workspace_files'] = {'SKILL.md': draft.skill_md, **draft.files}
                 if action != 'view':
@@ -1326,6 +1339,7 @@ class DurableRuntimeStore:
                     operation.verify(db, run)
                 require_membership(db, run.tenant_id, run.principal_id)
                 agent_id = self._run_agent_id(db, run)
+                db.info['skill_draft_session'] = run.session_id
                 if workspace_files:
                     private.sync_from_workspace(db, run.tenant_id, run.principal_id, name, workspace_files,
                                                 viewed, agent_id=agent_id)

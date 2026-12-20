@@ -96,8 +96,15 @@ def _taken_elsewhere(db: Session, tenant_id: UUID, name: str) -> bool:
         SkillRecord.owner_user_id.is_(None)).limit(1)) is not None
 
 
+def draft_id(db: Session, name: str) -> str:
+    """按当前事务已授权的会话派生稳定标识，管理端用显式 ID，空值保留历史草稿。"""
+    from uuid import uuid5
+    session_id = db.info.get("skill_draft_session")
+    return str(uuid5(session_id, name)) if session_id else db.info.get("skill_draft_id", "")
+
+
 def _draft(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, agent_id: UUID) -> SkillDraftRecord:
-    row = db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, name))
+    row = db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, name, draft_id(db, name)))
     if row is None:
         raise NotFound('skill_draft_not_found')
     return row
@@ -107,7 +114,9 @@ def _resolve_draft(db: Session, tenant_id: UUID, user_id: UUID, name: str, *,
                    agent_id: UUID | None = None) -> SkillDraftRecord:
     if agent_id is not None:
         return _draft(db, tenant_id, user_id, name, agent_id=agent_id)
+    selected = draft_id(db, name)
     matches = list(db.scalars(select(SkillDraftRecord).where(
+        SkillDraftRecord.draft_id == selected if selected or "skill_draft_id" in db.info else True,
         SkillDraftRecord.tenant_id == tenant_id,
         SkillDraftRecord.owner_user_id == user_id,
         SkillDraftRecord.name == name,
@@ -129,7 +138,7 @@ def _check_total(db: Session, tenant_id: UUID, agent_id: UUID, user_id: UUID, na
         _size(d.skill_md, d.files)
         for d in db.scalars(select(SkillDraftRecord).where(
             SkillDraftRecord.tenant_id == tenant_id, SkillDraftRecord.owner_user_id == user_id))
-        if not (d.agent_id == agent_id and d.name == name)
+        if not (d.agent_id == agent_id and d.name == name and d.draft_id == draft_id(db, name))
     )
     if others + _size(skill_md, files) > TOTAL_BYTES:
         raise InvalidConfiguration('skill_draft_too_large')
@@ -152,7 +161,7 @@ def view(db: Session, tenant_id: UUID, user_id: UUID, name: str, path: str | Non
          viewed: set[str] | None = None, *, agent_id: UUID) -> dict[str, Any]:
     """Return a draft's SKILL.md (or one attachment). With no draft but a private skill of this name under the same
     agent, a draft is started from its current version, so editing an existing skill needs no separate step."""
-    row = db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, name))
+    row = db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, name, draft_id(db, name)))
     copied = False
     if row is None:
         skill = private_skill(db, tenant_id, user_id, name, agent_id=agent_id)
@@ -162,7 +171,7 @@ def view(db: Session, tenant_id: UUID, user_id: UUID, name: str, path: str | Non
         _check_count(db, tenant_id, user_id)
         files = {r.path: r.content for r in db.scalars(select(SkillVersionFileRecord).where(
             SkillVersionFileRecord.version_id == version.id))}
-        row = SkillDraftRecord(tenant_id=tenant_id, agent_id=agent_id, owner_user_id=user_id, name=name,
+        row = SkillDraftRecord(tenant_id=tenant_id, agent_id=agent_id, owner_user_id=user_id, name=name, draft_id=draft_id(db, name),
                                skill_md=version.skill_md, files=files, base_hash=version.content_hash,
                                updated_at=utc_now())
         db.add(row)
@@ -216,7 +225,7 @@ def sync_from_workspace(db: Session, tenant_id: UUID, user_id: UUID, name: str, 
         check_files(attachments)
     except SkillFileError as exc:
         raise InvalidConfiguration(str(exc)) from None
-    row = db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, name))
+    row = db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, name, draft_id(db, name)))
     if row is None:
         if _taken_elsewhere(db, tenant_id, name):
             raise InvalidConfiguration('skill_name_taken')
@@ -230,7 +239,7 @@ def sync_from_workspace(db: Session, tenant_id: UUID, user_id: UUID, name: str, 
         _check_count(db, tenant_id, user_id)
         _check_total(db, tenant_id, agent_id, user_id, name, skill_md, attachments)
         row = SkillDraftRecord(
-            tenant_id=tenant_id, agent_id=agent_id, owner_user_id=user_id, name=name,
+            draft_id=draft_id(db, name), tenant_id=tenant_id, agent_id=agent_id, owner_user_id=user_id, name=name,
             skill_md=skill_md, files=attachments,
             base_hash=current.content_hash if current is not None else '',
             updated_at=utc_now(),
@@ -269,11 +278,11 @@ def create(db: Session, tenant_id: UUID, user_id: UUID, skill_md: str, files: di
         raise InvalidConfiguration('skill_name_taken')
     _check_import(db, tenant_id, user_id, agent_id, parsed.name)
     if private_skill(db, tenant_id, user_id, parsed.name, agent_id=agent_id) is not None or db.get(
-            SkillDraftRecord, (tenant_id, agent_id, user_id, parsed.name)) is not None:
+            SkillDraftRecord, (tenant_id, agent_id, user_id, parsed.name, draft_id(db, parsed.name))) is not None:
         raise Conflict('skill_draft_exists')
     _check_count(db, tenant_id, user_id)
     _check_total(db, tenant_id, agent_id, user_id, parsed.name, skill_md, attachments)
-    row = SkillDraftRecord(tenant_id=tenant_id, agent_id=agent_id, owner_user_id=user_id, name=parsed.name,
+    row = SkillDraftRecord(tenant_id=tenant_id, agent_id=agent_id, owner_user_id=user_id, name=parsed.name, draft_id=draft_id(db, parsed.name),
                            skill_md=skill_md, files=attachments, base_hash='', updated_at=utc_now())
     db.add(row)
     db.flush()
@@ -424,7 +433,14 @@ def save(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, agent_id: UU
             db.delete(draft)
             return {'skill': name, 'unchanged': True}
         raise
-    db.delete(draft)
+    if result.get("build_state") == "installing":
+        # 后台构建可能失败。激活时仅回收本次送审的快照，保留期间产生的新编辑。
+        version = db.get(SkillVersionRecord, UUID(str(result["version_id"])))
+        version.extra = {**version.extra, "pending_draft": {
+            "id": draft.draft_id, "digest": _draft_digest(draft),
+        }}
+    else:
+        db.delete(draft)
     parsed = _parse(draft.skill_md)
     return {**result, 'lint': lint(parsed.description, parsed.body)}
 
@@ -523,7 +539,7 @@ def listing(db: Session, tenant_id: UUID, user_id: UUID, *, agent_id: UUID | Non
                        'use_count': usage.get(skill.id, {}).get('use_count', 0),
                        'last_used_at': usage.get(skill.id, {}).get('last_used_at'),
                        'created_at': skill.created_at.isoformat()})
-    drafts = [{'name': d.name,
+    drafts = [{'name': d.name, 'draft_id': d.draft_id or str(UUID(int=0)),
                'agent_id': str(d.agent_id),
                'agent_name': agent_names.get(d.agent_id, ''),
                'files': sorted(d.files), 'updated_at': d.updated_at.isoformat(),
@@ -558,8 +574,16 @@ def as_member(db: Session, principal: Principal, tenant_id: UUID) -> UUID:
 
 def run_as_member(db: Session, principal: Principal, tenant_id: UUID, fn, *args, **kwargs):
     """Run one of the functions above for the calling member inside its own transaction (the API's entry)."""
+    selected = kwargs.pop("draft_id", None)
     with db.begin():
-        return fn(db, tenant_id, as_member(db, principal, tenant_id), *args, **kwargs)
+        user = as_member(db, principal, tenant_id)
+        if selected:
+            # 空主键的历史草稿通过零 UUID 显式选择，避免与省略参数的旧客户端混淆。
+            db.info["skill_draft_id"] = "" if str(selected) == str(UUID(int=0)) else str(selected)
+        try:
+            return fn(db, tenant_id, user, *args, **kwargs)
+        finally:
+            db.info.pop("skill_draft_id", None)
 
 
 def _lock_agent(db, tenant_id, agent_id):
@@ -597,7 +621,9 @@ def set_enabled(db, tenant_id, user_id, skill_id, agent_id, enabled):
             raise Conflict('skill_unavailable')
         _check_import(db, tenant_id, user_id, agent_id, skill.name, skill.id)
         if agent_id != skill.agent_id and (private_skill(db, tenant_id, user_id, skill.name, agent_id=agent_id)
-                or db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, skill.name))):
+                or db.scalar(select(SkillDraftRecord).where(
+                    SkillDraftRecord.tenant_id == tenant_id, SkillDraftRecord.agent_id == agent_id,
+                    SkillDraftRecord.owner_user_id == user_id, SkillDraftRecord.name == skill.name).limit(1))):
             raise Conflict('skill_name_taken')
     db.merge(SkillActivationRecord(skill_id=skill_id, agent_id=agent_id, enabled=enabled))
     db.flush()
@@ -606,14 +632,39 @@ def set_enabled(db, tenant_id, user_id, skill_id, agent_id, enabled):
     return {'enabled': enabled}
 
 
+def _draft_digest(row: SkillDraftRecord) -> str:
+    """绑定草稿的来源、基线和可编辑内容，用于确认保存和异步构建清理。"""
+    from nexus_core.runtime.context import context_digest
+    return context_digest([str(row.agent_id), row.name, row.draft_id, row.base_hash, row.skill_md, row.files])
+
+
+def finish_draft(db: Session, skill: SkillRecord, version: SkillVersionRecord) -> None:
+    """按发布时冻结的主体与草稿摘要清理，不影响并行草稿或已修改的内容。"""
+    pending = (version.extra or {}).get("pending_draft")
+    if not pending or skill.owner_user_id is None:
+        return
+    key = (skill.tenant_id, skill.agent_id, skill.owner_user_id, skill.name, pending["id"])
+    row = db.get(SkillDraftRecord, key, with_for_update=True)
+    if row and _draft_digest(row) == pending["digest"]:
+        db.delete(row)
+    version.extra = {k: v for k, v in version.extra.items() if k != "pending_draft"}
+
+
 def preview(db, tenant_id, user_id, agent_id, name):
     """返回所有者的草稿和确认摘要。锁定后可用于同事务保存。"""
-    from nexus_core.runtime.context import context_digest
-    row = db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, name), with_for_update=True)
+    # 兼容只携带名称的旧管理端。存在多个候选时禁止猜测目标版本。
+    if "skill_draft_id" not in db.info and not draft_id(db, name):
+        matches = list(db.scalars(select(SkillDraftRecord.draft_id).where(
+            SkillDraftRecord.tenant_id == tenant_id, SkillDraftRecord.agent_id == agent_id,
+            SkillDraftRecord.owner_user_id == user_id, SkillDraftRecord.name == name).limit(2)))
+        if len(matches) > 1:
+            raise Conflict("skill_draft_id_required")
+        if matches:
+            db.info["skill_draft_id"] = matches[0]
+    row = db.get(SkillDraftRecord, (tenant_id, agent_id, user_id, name, draft_id(db, name)), with_for_update=True)
     if not row:
         raise NotFound('skill_draft_not_found')
-    return {'skill_md': row.skill_md, 'files': row.files, 'digest': context_digest(
-        [str(agent_id), name, row.base_hash, row.skill_md, row.files])}
+    return {'skill_md': row.skill_md, 'files': row.files, 'digest': _draft_digest(row)}
 
 
 def confirm(db, tenant_id, user_id, agent_id, name, digest):

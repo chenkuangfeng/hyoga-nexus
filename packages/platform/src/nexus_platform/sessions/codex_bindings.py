@@ -18,8 +18,8 @@ CODEX_BINDING_SCOPE = "app_server"
 
 def user_codex_home(workspace_root: Path, tenant_dir: str, user_dir: str) -> Path:
     """完整保留用户级 CLI 状态，拒绝通过链接重定向。"""
-    from nexus_core.workspace import user_root
-    target = user_root(workspace_root.resolve(), str(tenant_dir), str(user_dir)) / ".codex"
+    from nexus_core.workspace import WorkspaceLayout
+    target = WorkspaceLayout(workspace_root.resolve(), str(tenant_dir), str(user_dir)).codex_home
     if target.resolve() != target:
         raise ValueError("Resolved CODEX_HOME escapes workspace root")
     return target

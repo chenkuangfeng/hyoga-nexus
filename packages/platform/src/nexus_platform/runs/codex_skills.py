@@ -54,7 +54,10 @@ class SkillOperation:
             return context_digest([self.tool, self.arguments, str(self.binding), script.version_id, script.content_hash])
         draft = skill = None
         if name:
-            draft = db.get(SkillDraftRecord, (run.tenant_id, agent, run.principal_id, name), with_for_update=True)
+            from nexus_platform.skills.private import draft_id
+            db.info["skill_draft_session"] = run.session_id
+            draft = db.get(SkillDraftRecord, (run.tenant_id, agent, run.principal_id, name, draft_id(db, name)),
+                           with_for_update=True)
             skill = db.scalar(select(SkillRecord).where(
                 SkillRecord.tenant_id == run.tenant_id, SkillRecord.agent_id == agent,
                 SkillRecord.owner_user_id == run.principal_id, SkillRecord.name == name).with_for_update())

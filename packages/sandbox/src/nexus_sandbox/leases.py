@@ -41,10 +41,13 @@ def _acquire(stream) -> None:
 
 
 @asynccontextmanager
-async def hold(root: Path, name: str):
+async def hold(root: Path, name: str, *, check=None):
+    """跨进程持有租约，等待时允许调用方检查取消或失租。"""
     stream = open_lock(root, name)
     try:
         while True:
+            if check is not None:
+                check()
             try:
                 _acquire(stream)
                 break

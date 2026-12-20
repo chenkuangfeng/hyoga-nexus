@@ -3,6 +3,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+# 这些子树由独立授权入口映射，不能通过共享文件工具或远端工作区快照旁路访问。
+MANAGED_DIRECTORIES = frozenset({"skills", "sessions", "home", "data", "tmp"})
+
+
 def segment(name: str) -> str:
     """校验一个跨平台路径段，非法名称拒绝拼接。"""
     if (not isinstance(name, str) or not name or len(name) > 120 or name.startswith('.')
@@ -31,11 +35,25 @@ class WorkspaceLayout:
     def owner(self) -> Path:
         return user_root(self.root, self.tenant, self.user)
 
+    @property
+    def workspace(self) -> Path:
+        """同一空间内用户共享的业务根，运行状态不进入此目录。"""
+        return self.owner / "workspace"
+
+    @property
+    def codex_home(self) -> Path:
+        """CLI 独占的用户状态，不作为业务目录挂载。"""
+        return self.owner / "runtime" / ".codex"
+
+    def drafts(self, session: str) -> Path:
+        """会话授权的草稿视图。名称只在此视图内解析，不能指定其他会话。"""
+        return self.resource("tmp") / "skills" / segment(session)
+
     def resource(self, kind: str) -> Path:
         """只接受固定业务资源类型。"""
-        if kind not in ('sessions', 'home', 'data', 'skills'):
+        if kind not in ('sessions', 'home', 'data', 'skills', 'tmp', 'project'):
             raise ValueError('Invalid workspace resource')
-        return self.owner / kind
+        return self.workspace / kind
 
     def session(self, name: str) -> Path:
         return self.resource('sessions') / segment(name)

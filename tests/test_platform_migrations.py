@@ -77,7 +77,7 @@ def test_platform_migration_upgrade_downgrade_roundtrip(tmp_path):
             "skill_activations",
         } <= tables
         assert {"model_profile_versions", "agent_versions", "agent_draft_bindings"}.isdisjoint(tables)
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "b2c3d4e5f6a7"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "d76e83d910bf"
         assert _unmapped_differences(connection) == []
     engine.dispose()
 
@@ -531,4 +531,30 @@ def test_codex_modes_migration_writes_modes_and_terminates_legacy_runs(tmp_path)
     with factory() as db:
         assert db.get(AgentRecord, custom_id).budgets['codex'] == {'instruction_mode': 'empty', **limits}
         assert db.get(AgentRecord, original_id).budgets['codex'] == {'instruction_mode': 'default'}
+    engine.dispose()
+
+
+def test_draft_and_schedule_roundtrip(tmp_path):
+    """旧草稿经过升级和回退后仍能读取，重复升级不改变外键行为。"""
+    config = Config("alembic.ini")
+    url = config.attributes["database_url"] = "sqlite:///" + str(tmp_path / "draft.db")
+    previous = "b2c3d4e5f6a7"
+    command.upgrade(config, previous)
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO skill_drafts "
+                          "(tenant_id, agent_id, owner_user_id, name, skill_md, files, base_hash, updated_at) "
+                          "VALUES (:t, :a, :u, 'demo', 'content', '{}', '', CURRENT_TIMESTAMP)"),
+                     dict(t=new_id().hex, a=new_id().hex, u=new_id().hex))
+    for _ in range(2):
+        command.upgrade(config, "head")
+        command.upgrade(config, "head")
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT draft_id, skill_md FROM skill_drafts")).one() == ("", "content")
+            fk = next(k for k in sa.inspect(conn).get_foreign_keys("cron_jobs")
+                      if k["constrained_columns"] == ["session_id"])
+            assert fk["options"]["ondelete"] == "SET NULL"
+        command.downgrade(config, previous)
+        with engine.connect() as conn:
+            assert conn.scalar(text("SELECT skill_md FROM skill_drafts")) == "content"
     engine.dispose()

@@ -143,7 +143,7 @@ type = "bwrap"
         capture_output=True, timeout=30, check=True,
     )
     assert decode_result(result.stdout, 100).stdout == 'ok'
-    path = tmp_path / 'shared' / 'tenants/space/users/user/sessions/session/outputs' / 'result.txt'
+    path = tmp_path / 'shared' / 'tenants/space/users/user/workspace/sessions/session/outputs' / 'result.txt'
     assert path.read_text() == 'ok'
 
 
@@ -202,4 +202,42 @@ def test_e2b_provider_transfers_only_session_and_destroys_instance(tmp_path, mon
     result = asyncio.run(providers.execute_provider(request, settings, config))
     assert result.stdout == 'ok' and killed == [True]
     assert any(path.endswith('input.tar') for path in writes)
-    assert (tmp_path / 'tenants/space/users/user/sessions/session/outputs' / 'result.txt').read_text() == 'artifact'
+    assert (tmp_path / 'tenants/space/users/user/workspace/sessions/session/outputs' / 'result.txt').read_text() == 'artifact'
+
+
+def test_shared_publication_recovers_interrupted_swap_and_rejects_managed_files(tmp_path, monkeypatch):
+    from pathlib import Path
+    from nexus_sandbox.transfer import pack, publish_shared
+    workspace = tmp_path / "user/workspace"
+    base = workspace / "sessions/first"
+    (base / "outputs").mkdir(parents=True)
+    (workspace / "note").write_text("old")
+    other = workspace / "sessions/second"
+    other.mkdir()
+    (other / "secret").write_text("untouched")
+    remote, outputs = tmp_path / "remote", tmp_path / "outputs"
+    remote.mkdir()
+    outputs.mkdir()
+    (remote / "note").write_text("new")
+    archive = tmp_path / "result.tar"
+    pack({"workspace": remote, "outputs": outputs}, archive)
+    rename = Path.rename
+
+    def interrupt(path, target):
+        if target == base / "outputs" and path.parent.parent.name == "new":
+            raise OSError("interrupted")
+        return rename(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            publish_shared(archive, base, workspace, limit=1024)
+    assert (workspace / "note").read_text() == "old"
+    assert (base / "outputs").is_dir()
+    publish_shared(archive, base, workspace, limit=1024)
+    assert (workspace / "note").read_text() == "new"
+    (remote / "sessions").mkdir()
+    pack({"workspace": remote, "outputs": outputs}, archive)
+    with pytest.raises(ValueError, match="Managed"):
+        publish_shared(archive, base, workspace, limit=1024)
+    assert (other / "secret").read_text() == "untouched"

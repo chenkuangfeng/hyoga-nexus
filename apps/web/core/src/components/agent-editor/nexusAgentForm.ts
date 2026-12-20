@@ -66,9 +66,6 @@ export interface AgentEditorForm {
   runtime_type: AgentRuntimeType
   /** Codex 只提供两种模式：Codex 默认或平台定制提示词。 */
   codex_mode: CodexMode
-  codex_timeout: number | undefined
-  codex_strict: boolean
-  codex_offline: boolean
   system_prompt: string
   /** Model profile version id; empty until the user selects one. */
   model_id: string
@@ -203,10 +200,6 @@ export function formFromAgent(agent: NexusAgent, modelOptions: Record<string, un
   const mode = 'mode' in options ? options.mode : undefined
   return {
     codex_mode: mode === 'custom' ? 'custom' : 'original',
-    codex_timeout: 'startup_timeout_seconds' in options && typeof options.startup_timeout_seconds === 'number'
-      ? options.startup_timeout_seconds : undefined,
-    codex_strict: 'strict_isolation' in options && options.strict_isolation === true,
-    codex_offline: 'network_access' in options && options.network_access === false,
     name: agent.name,
     description: agent.description || '',
     runtime_type: agent.runtime_type === 'codex' ? 'codex' : 'native',
@@ -259,9 +252,6 @@ export function formForNewAgent(defaults: NativeDefaults | null, modelId: string
     description: '',
     runtime_type: 'native',
     codex_mode: 'original',
-    codex_timeout: undefined,
-    codex_strict: false,
-    codex_offline: false,
     system_prompt: '',
     model_id: modelId,
     summary_model_id: '',
@@ -301,8 +291,6 @@ export function validateForm(form: AgentEditorForm): Partial<Record<keyof AgentE
   if (!form.model_id) errors.model_id = 'agent.editor.modelRequired'
   const platformPrompt = form.runtime_type !== 'codex' || form.codex_mode === 'custom'
   if (platformPrompt && !form.system_prompt.trim()) errors.system_prompt = 'agent.editor.systemPromptRequired'
-  if (form.runtime_type === 'codex' && form.codex_timeout != null &&
-    !(form.codex_timeout >= 1 && form.codex_timeout <= 120)) errors.codex_timeout = 'nexusAgent.runtime.invalidTimeout'
   const percent = form.compaction_threshold_percent
   if (!form.follow_space_runtime && percent !== null && (!Number.isInteger(percent) || percent < 1 || percent > 100)) {
     errors.compaction_threshold_percent = 'runtimeSettings.invalidCompactionPercent'
@@ -331,18 +319,18 @@ export function draftFromForm(form: AgentEditorForm, base: NexusAgent | null, de
 
   budgets.max_rounds = Math.min(Math.max(1, Math.round(form.max_iterations)), MAX_ROUNDS_LIMIT)
 
-  const generation: Record<string, unknown> = { temperature: Math.min(Math.max(form.temperature, 0), 2) }
+  const generation: Record<string, unknown> = form.runtime_type === 'codex'
+    ? { ...generationOf(base?.budgets ?? {}) }
+    : { temperature: Math.min(Math.max(form.temperature, 0), 2) }
+  delete generation.reasoning_effort
   if (form.reasoning_effort !== 'auto') generation.reasoning_effort = form.reasoning_effort
   budgets.generation = generation
-  // 模式属于 Codex 版本；原始模式发布时剔除提示词与平台绑定。
+  // 模式属于 Codex 版本；默认模式只剔除角色提示词，既有限制由后端保留。
   delete budgets.codex
   const codexOriginal = form.runtime_type === 'codex' && form.codex_mode === 'original'
   if (form.runtime_type === 'codex') {
     budgets.codex = {
       mode: form.codex_mode,
-      ...(typeof form.codex_timeout === 'number' ? { startup_timeout_seconds: form.codex_timeout } : {}),
-      ...(form.codex_strict ? { strict_isolation: true } : {}),
-      ...(form.codex_offline ? { network_access: false } : {}),
     }
   }
 

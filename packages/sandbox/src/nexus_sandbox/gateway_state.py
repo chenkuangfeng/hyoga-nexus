@@ -69,14 +69,15 @@ class GatewayState:
                     continue
                 if record.get('tenant_id') and record.get('session_id'):
                     from .leases import hold, session_name
-                    from .transfer import recover_publication
+                    from .transfer import recover_shared
                     from nexus_core.workspace import WorkspaceLayout
                     tenant, user, session = record['workspace_dirs']
-                    base = WorkspaceLayout(settings.root.resolve(), tenant, user).session(session)
+                    layout = WorkspaceLayout(settings.root.resolve(), tenant, user)
+                    base = layout.session(session)
                     if base.resolve() != base:
                         raise ValueError('Invalid remote workspace')
-                    async with hold(settings.root, session_name(record['tenant_id'], record['session_id'])):
-                        await asyncio.to_thread(recover_publication, base)
+                    async with hold(settings.root, session_name(record['tenant_id'], f'user-{user}')):
+                        await asyncio.to_thread(recover_shared, base, layout.workspace)
                 provider = self.providers.get(record['profile'])
                 if provider:
                     await recover_provider(record, provider, self.journal)
@@ -118,7 +119,7 @@ class GatewayState:
     async def execute_provider(self, execution, settings, provider):
         from .leases import hold, session_name
         from .providers import execute_provider
-        name = session_name(execution.tenant_id, execution.session_id)
+        name = session_name(execution.tenant_id, f'user-{execution.workspace_dirs[1]}')
         async with hold(settings.root, name):
             return await execute_provider(execution, settings, provider, journal=self.journal)
 

@@ -95,13 +95,13 @@ def test_agents_share_user_resources_but_keep_session_drafts_separate(tmp_path):
     manager = SandboxManager(SandboxSettings(enabled=True, backend="local", workspace_root=str(tmp_path), allow_local=True))
     first, second = [manager.session("space", f"s{i}", user_id="user", agent_id=f"a{i}", execution_id=f"run{i}")
                      for i in (1, 2)]
-    owner = tmp_path / "tenants/space/users/user"
+    owner = tmp_path / "tenants/space/users/user/workspace"
     assert first.home_dir == second.home_dir == owner / "home"
     assert first.data_dir == second.data_dir == owner / "data"
     assert first.layout.skills("private") == second.layout.skills("private") == owner / "skills"
     assert first.skills_dir != second.skills_dir
-    assert first.files.roots["/drafts"] == owner / "sessions/s1/drafts"
-    assert second.files.roots["/drafts"] == owner / "sessions/s2/drafts"
+    assert first.files.roots["/drafts"] == owner / "tmp/skills/s1"
+    assert second.files.roots["/drafts"] == owner / "tmp/skills/s2"
     _run(first.write_file("/drafts/demo/test.txt", "private", append=False))
     assert _run(second.list_files("/drafts", limit=10)) == []
     assert not (owner / "agents").exists()
@@ -116,7 +116,7 @@ def test_lazy_session_dirs_isolated_home_and_empty_cleanup(tmp_path):
         't1', 's1', user_id='u1', agent_id='a1',
         tenant_dir='研发空间', user_dir='张三', session_dir='纯文本对话',
     )
-    user_root = root / 'tenants' / '研发空间' / 'users' / '张三'
+    user_root = root / 'tenants' / '研发空间' / 'users' / '张三' / 'workspace'
     sessions_root = user_root / 'sessions'
 
     # Instantiating or listing a session never creates any directories on disk.
@@ -141,7 +141,7 @@ def test_lazy_session_dirs_isolated_home_and_empty_cleanup(tmp_path):
     )
     _run(s_file.write_file('/workspace/note.txt', 'hello', append=False))
     s_file.cleanup_empty()
-    assert (sessions_root / '有文件的对话' / 'workspace' / 'note.txt').read_text() == 'hello'
+    assert (user_root / 'note.txt').read_text() == 'hello'
     assert not (sessions_root / '有文件的对话' / 'outputs').exists()
 
 
@@ -230,3 +230,71 @@ def test_alembic_workspace_agent_layout_upgrade_and_downgrade(tmp_path):
     assert 'agent_id' in {col['name'] for col in inspector.get_columns('skills')}
     assert 'agent_id' in {col['name'] for col in inspector.get_columns('skill_drafts')}
     engine.dispose()
+
+
+def test_workspace_shared_files_and_filtered_managed_paths(tmp_path):
+    from nexus_core.sandbox import SandboxError
+    manager = SandboxManager(SandboxSettings(enabled=True, backend="local", workspace_root=str(tmp_path), allow_local=True))
+    one, two = (manager.session("t", name, user_id="u") for name in ("first", "second"))
+    other = manager.session("t", "third", user_id="other")
+    _run(one.write_file("/workspace/custom/note", "shared", append=False))
+    assert _run(two.read_file("/workspace/custom/note", start_line=1, max_lines=10)).text == "shared"
+    assert not _run(other.list_files("/workspace", limit=10))
+    _run(one.write_file("/outputs/private", "secret", append=False))
+    assert not _run(two.search_files("secret", "/workspace", glob="*", regex=False, limit=10))
+    for name in ("sessions", "data", "home", "tmp", "skills"):
+        with pytest.raises(SandboxError):
+            _run(two.write_file(f"/workspace/{name}/forged", "x", append=False))
+    (one.layout.workspace / "alias").symlink_to(one.files.roots["/outputs"])
+    with pytest.raises(SandboxError):
+        _run(two.read_file("/workspace/alias/private", start_line=1, max_lines=10))
+
+
+def test_project_rules_nested_scope_and_validation(tmp_path):
+    from nexus_worker.project_rules import read_rules
+    from nexus_core.runtime import RuntimeFault
+    cwd = tmp_path / "project/demo"
+    cwd.mkdir(parents=True)
+    (tmp_path / "AGENTS.md").write_text("root")
+    (cwd / "AGENTS.md").write_text("ignored")
+    (cwd / "AGENTS.override.md").write_text("chosen")
+    assert read_rules(tmp_path, cwd) == {"AGENTS.md": "root", "project/demo/AGENTS.override.md": "chosen"}
+    assert read_rules(tmp_path, tmp_path) == {"AGENTS.md": "root"}
+    for invalid in (b"x" * 32768, bytes([255])):
+        (cwd / "AGENTS.override.md").write_bytes(invalid)
+        with pytest.raises(RuntimeFault):
+            read_rules(tmp_path, cwd)
+    (cwd / "AGENTS.override.md").unlink()
+    (cwd / "AGENTS.override.md").symlink_to(tmp_path / "AGENTS.md")
+    with pytest.raises(RuntimeFault):
+        read_rules(tmp_path, cwd)
+
+
+def test_project_rules_reject_replacement_during_review(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from nexus_worker.project_rules import confirmed_rules
+    from nexus_core.runtime import RuntimeFault
+    path = tmp_path / "AGENTS.md"
+    path.write_text("approved")
+    async def decide(_):
+        path.write_text("changed")
+        return "approved"
+    store = SimpleNamespace(project_rules_approved=AsyncMock(return_value=False),
+                            context=SimpleNamespace(automation=None), poll_inline_approval=decide,
+                            begin_inline_approval=AsyncMock(return_value="approval"))
+    with pytest.raises(RuntimeFault):
+        _run(confirmed_rules(store, SimpleNamespace(check=lambda: None), tmp_path))
+
+
+def test_legacy_workspace_requires_explicit_import(tmp_path):
+    from nexus_core.sandbox import SandboxError
+    from nexus_core.workspace import WorkspaceLayout
+    legacy = WorkspaceLayout(tmp_path, "t", "u").owner / "sessions"
+    legacy.mkdir(parents=True)
+    (legacy / "note").write_text("original")
+    manager = SandboxManager(SandboxSettings(enabled=True, backend="local", workspace_root=str(tmp_path), allow_local=True))
+    with pytest.raises(SandboxError):
+        manager.session("t", "new", user_id="u")
+    assert (legacy / "note").read_text() == "original"
+    assert not (legacy.parent / "workspace").exists()

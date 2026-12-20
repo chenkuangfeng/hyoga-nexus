@@ -132,7 +132,7 @@ def poll_or_consume_inline(db, run: RunRecord, approval_id: UUID) -> str | None:
     if row.status == 'pending':
         return None
     # 在线回调已携带冻结参数，无法安全地将编辑后的决定应用于原操作。
-    if row.modified_arguments is not None and row.tool_call_id.startswith(('codex_skill_', 'toolbox_')):
+    if row.modified_arguments is not None and row.tool_call_id.startswith(('codex_skill_', 'toolbox_', 'project_rules_')):
         row.status = 'rejected'
     if row.binding_hash != binding_hash(run):
         raise Conflict('Approval configuration changed')
@@ -141,6 +141,9 @@ def poll_or_consume_inline(db, run: RunRecord, approval_id: UUID) -> str | None:
         if run.status == 'waiting_approval':
             transition_run(run, RunStatus.RUNNING)
         audit(db, run.tenant_id, run.principal_id, 'approval.consumed', 'approval', str(row.id))
+        if row.tool_call_id.startswith("project_rules_") and row.tool_name == "确认工作区项目规范":
+            audit(db, run.tenant_id, run.principal_id, "workspace.rules.confirmed", "workspace",
+                  json.loads(row.arguments)["digest"])
         return 'approved'
     if row.status == 'rejected':
         row.status, row.consumed_at = 'consumed', utc_now()

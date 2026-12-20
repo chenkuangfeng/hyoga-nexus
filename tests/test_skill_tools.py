@@ -299,7 +299,7 @@ def test_author_in_drafts_and_copy_saved_skill_to_drafts_for_edits(database, run
     pycache = sandbox.files.roots['/drafts'] / 'direct-skill' / 'scripts' / '__pycache__'
     pycache.mkdir(parents=True, exist_ok=True)
     (pycache / 'calc.cpython-311.pyc').write_bytes(b'\x00\x01')
-    assert not sandbox.files.roots['/workspace'].exists()
+    assert sandbox.files.roots['/drafts'].is_relative_to(sandbox.layout.workspace / 'tmp/skills')
 
     # Save directly from /drafts/direct-skill/ without needing manage_skill(create).
     saved_v1 = call('save_skill', name='direct-skill')

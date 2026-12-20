@@ -135,6 +135,7 @@ class SkillDraftRecord(Base):
     agent_id: Mapped[UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
     owner_user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    draft_id: Mapped[str] = mapped_column(String(36), primary_key=True, default="", server_default="")
     skill_md: Mapped[str] = mapped_column(Text, nullable=False)
     files: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False, default=dict)
     base_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")

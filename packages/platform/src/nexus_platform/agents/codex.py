@@ -56,3 +56,16 @@ def normalize_codex_configuration(
     if not instructions.strip():
         raise ValueError("Codex custom mode requires a non-empty system prompt")
     return instructions, normalized, bindings
+
+def preserve_codex_limits(budgets: dict, previous: dict | None = None) -> dict:
+    """仅继承已保存的限制。拒绝客户端新增、篡改或通过省略删除旧策略。"""
+    stored = (previous or {}).get("codex") or {}
+    incoming = budgets.get("codex") or {}
+    codex_mode(stored)
+    codex_mode(incoming)
+    limits = {key: stored[key] for key in LIMIT_KEYS if key in stored}
+    if any(incoming[key] != limits.get(key) for key in LIMIT_KEYS if key in incoming):
+        raise ValueError("Codex runtime limits are managed by the deployment")
+    if not limits:
+        return budgets
+    return {**budgets, "codex": {**incoming, **limits}}

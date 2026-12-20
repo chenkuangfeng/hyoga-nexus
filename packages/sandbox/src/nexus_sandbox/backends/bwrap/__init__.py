@@ -75,8 +75,11 @@ class BwrapBackend:
                 args += ['--ro-bind', directory, directory]
         for name in _ETC_FILES:
             args += ['--ro-bind-try', name, name]
+        from nexus_core.workspace import MANAGED_DIRECTORIES
+        masks = [arg for name in sorted(MANAGED_DIRECTORIES) for arg in
+                 ("--tmpfs", f"/workspace/{name}", "--remount-ro", f"/workspace/{name}")]
         args += ['--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
-                 '--bind', str(workspace.resolve()), '/workspace', '--bind', str(outputs.resolve()), '/outputs',
+                 '--bind', str(workspace.resolve()), '/workspace', *masks, '--bind', str(outputs.resolve()), '/outputs',
                  *(['--bind', str(drafts.resolve()), '/drafts'] if drafts is not None else []),
                  *(['--bind', str(home.resolve()), '/home/sandbox'] if home is not None else []),
                  *(['--bind', str(data.resolve()), '/data'] if data is not None else []),
@@ -139,7 +142,7 @@ class BwrapExecutor:
         argv = self.backend.limited(self.backend.jail_arguments(self.workspace, self.outputs, cwd, command, env,
                                                                  self.skills, self.envs, self.data, self.home, drafts=self.drafts))
         from ...disk_quota import ensure
-        await asyncio.to_thread(ensure, self.backend.settings, self.workspace.parent)
+        await asyncio.to_thread(ensure, self.backend.settings, self.workspace)
         from ...cgroups import CommandCgroup
         group = CommandCgroup(self.backend.settings)
         if group.path is not None:

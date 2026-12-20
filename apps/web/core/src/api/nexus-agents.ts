@@ -328,6 +328,7 @@ export interface MySkill {
 }
 
 export interface MySkillDraft {
+  draft_id?: string | null
   name: string
   agent_id?: string
   agent_name?: string
@@ -370,8 +371,15 @@ export async function restoreMySkill(tenantId: string, name: string, agentId?: s
   await post(`${mySkillPath(tenantId, name)}/restore${agentQuery(agentId)}`, {})
 }
 
-export async function deleteMySkillDraft(tenantId: string, name: string, agentId?: string): Promise<void> {
-  await del(`${tenantPath(tenantId)}/my-skill-drafts/${encodeURIComponent(name)}${agentQuery(agentId)}`)
+function draftQuery(agentId?: string, draftId?: string | null): string {
+  const query = new URLSearchParams()
+  if (agentId) query.set('agent_id', agentId)
+  if (draftId) query.set('draft_id', draftId)
+  return query.size ? '?' + query.toString() : ''
+}
+
+export async function deleteMySkillDraft(tenantId: string, name: string, agentId?: string, draftId?: string | null): Promise<void> {
+  await del(`${tenantPath(tenantId)}/my-skill-drafts/${encodeURIComponent(name)}${draftQuery(agentId, draftId)}`)
 }
 
 // ---- Sharing skills into the space library (openspec 2026-11-07-skill-evolution, S5) -----------------------------
@@ -497,16 +505,16 @@ export interface DraftPreview {
 }
 
 /** 按来源智能体读取本人草稿，摘要用于校验保存时内容是否变化。 */
-export async function previewMyDraft(tenantId: string, name: string, agentId: string): Promise<DraftPreview> {
-  const data = await get<DraftPreview>(`${tenantPath(tenantId)}/my-skill-drafts/${encodeURIComponent(name)}${agentQuery(agentId)}`)
+export async function previewMyDraft(tenantId: string, name: string, agentId: string, draftId?: string | null): Promise<DraftPreview> {
+  const data = await get<DraftPreview>(`${tenantPath(tenantId)}/my-skill-drafts/${encodeURIComponent(name)}${draftQuery(agentId, draftId)}`)
   if (!data || typeof data.digest !== 'string' || typeof data.skill_md !== 'string'
     || !data.files || typeof data.files !== 'object' || Array.isArray(data.files)
     || Object.values(data.files).some(body => typeof body !== 'string')) throw new Error('invalid_draft')
   return data
 }
 
-export async function confirmMyDraft(tenantId: string, name: string, agentId: string, digest: string): Promise<void> {
-  await post(`${tenantPath(tenantId)}/my-skill-drafts/${encodeURIComponent(name)}/save${agentQuery(agentId)}`, { digest })
+export async function confirmMyDraft(tenantId: string, name: string, agentId: string, digest: string, draftId?: string | null): Promise<void> {
+  await post(`${tenantPath(tenantId)}/my-skill-drafts/${encodeURIComponent(name)}/save${draftQuery(agentId, draftId)}`, { digest })
 }
 
 export async function activateMySkill(tenantId: string, id: string, agentId: string, enabled: boolean): Promise<void> {

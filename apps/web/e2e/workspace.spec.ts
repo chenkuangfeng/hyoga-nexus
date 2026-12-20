@@ -825,11 +825,8 @@ test('Codex 运行模式可用键盘切换，两种模式共用部署限制', as
   await expect(original).toBeChecked()
   await original.press('ArrowRight')
   await expect(editor.getByRole('radio', { name: /^平台定制/ })).toBeChecked()
-  await editor.locator('.codex-limits summary').click()
-  await expect(editor.locator('#codex_offline')).toBeDisabled()
-  await editor.locator('#codex-timeout').fill('30')
   await original.click()
-  await expect(editor.locator('#codex-timeout')).toHaveValue('30')
+  await expect(editor.locator('.codex-limits, #codex-timeout')).toHaveCount(0)
   for (const name of [/技能/, /知识库/, /工具配置/]) {
     await editor.locator('.settings-nav').getByRole('button', { name }).click()
   }

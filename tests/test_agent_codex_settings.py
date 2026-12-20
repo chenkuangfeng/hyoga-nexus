@@ -69,3 +69,15 @@ def test_codex_limits_survive_publication_and_run_snapshot(mode):
     assert deployment.network_access and not deployment.strict_isolation
     with pytest.raises(ValueError):
         resolve_codex_settings(deployment, {"mode": mode, "strict_isolation": False})
+
+
+def test_editor_cannot_write_or_erase_legacy_codex_limits():
+    from nexus_platform.agents.codex import preserve_codex_limits
+    old = {"codex": {"mode": "custom", "network_access": False, "startup_timeout_seconds": 40}}
+    with pytest.raises(ValueError):
+        preserve_codex_limits(old)
+    with pytest.raises(ValueError):
+        preserve_codex_limits({"codex": {"startup_timeout_seconds": 60}}, old)
+    changed = preserve_codex_limits({"codex": {"mode": "original"}}, old)
+    assert changed["codex"] == {**old["codex"], "mode": "original"}
+    assert preserve_codex_limits(old, old) == old

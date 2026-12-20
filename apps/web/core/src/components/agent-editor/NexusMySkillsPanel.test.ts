@@ -6,7 +6,7 @@ import * as mySkills from './mySkills'
 test('个人技能按所选智能体启用，可直接保存或保存已预览的来源草稿', async t => {
   const calls: unknown[][] = []
   let digest = 'direct'
-  const draft = { agent_id: 'source', name: 'summary', files: [] }
+  const draft = { draft_id: 'draft-1', agent_id: 'source', name: 'summary', files: [] }
   const skill = { ...draft, id: 'id', enabled_agent_ids: ['source'] }
   const { vm } = fixture(t).component(new URL('./NexusMySkillsPanel.vue', import.meta.url), {
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key }) },
@@ -33,6 +33,6 @@ test('个人技能按所选智能体启用，可直接保存或保存已预览�
   await vm.showDraft(draft)
   digest = 'newer'
   await vm.saveDraft(draft)
-  assert.deepEqual(calls, [['tenant', 'id', 'target', true], ['tenant', 'summary', 'source', 'direct'],
-    ['tenant', 'summary', 'source', 'preview']])
+  assert.deepEqual(calls, [['tenant', 'id', 'target', true], ['tenant', 'summary', 'source', 'direct', 'draft-1'],
+    ['tenant', 'summary', 'source', 'preview', 'draft-1']])
 })

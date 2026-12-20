@@ -90,34 +90,6 @@
               </div>
             </fieldset>
             <p v-if="catalog?.codex?.mcp_configured && catalog.codex.custom_mode === false" class="desc">{{ $t('nexusAgent.runtime.profileUnavailable') }}</p>
-            <details class="codex-limits" :open="form.codex_timeout != null || form.codex_strict || form.codex_offline">
-              <summary>{{ $t('nexusAgent.runtime.limits') }}</summary>
-              <t-button variant="text" @click="Object.assign(form, { codex_timeout: null, codex_offline: false, codex_strict: false })">{{ $t('nexusAgent.runtime.inherit') }}</t-button>
-              <div class="setting-row">
-                <div class="setting-info">
-                  <p v-if="errors.codex_timeout" role="alert">{{ $t(errors.codex_timeout) }}</p>
-                  <label for="codex-timeout">{{ $t('nexusAgent.runtime.timeout') }}</label>
-                  <p id="codex-timeout-hint" class="desc">1–120 · {{ $t('nexusAgent.runtime.inherit') }} {{ catalog?.codex?.startup_timeout_seconds }}</p>
-                </div>
-                <div class="setting-control">
-                  <t-input-number v-model="form.codex_timeout" :min="1" :max="120" clearable
-                    :placeholder="$t('nexusAgent.runtime.inherit')"
-                    v-number-input-label="{ id: 'codex-timeout', describedBy: 'codex-timeout-hint', label: $t('nexusAgent.runtime.timeout'), invalid: !!errors.codex_timeout }" />
-                </div>
-              </div>
-              <div v-for="key in (['codex_strict', 'codex_offline'] as const)" :key="key" class="setting-row">
-                <div class="setting-info">
-                  <label :for="key">{{ $t('nexusAgent.runtime.' + key) }}</label>
-                  <p class="desc">{{ $t(lockedCodex[key] ? 'nexusAgent.runtime.locked' : key === 'codex_strict' && catalog?.codex?.isolated_skills === false
-                    ? 'nexusAgent.runtime.unverified' : 'nexusAgent.runtime.' + key + 'Hint') }}</p>
-                </div>
-                <div class="setting-control">
-                  <t-switch :id="key" :value="lockedCodex[key] || form[key]" :disabled="lockedCodex[key] || (key === 'codex_strict' && catalog?.codex?.isolated_skills === false && !form.codex_strict)"
-                    role="switch" :aria-disabled="lockedCodex[key] || (key === 'codex_strict' && catalog?.codex?.isolated_skills === false && !form.codex_strict)" :aria-checked="lockedCodex[key] || form[key]"
-                    :aria-label="$t('nexusAgent.runtime.' + key)" @change="form[key] = $event === true" />
-                </div>
-              </div>
-            </details>
           </template>
           <t-alert v-if="conflicts.length" theme="warning" role="status">
             {{ $t('nexusAgent.codexConflict', { names: conflicts.join(', ') }) }}
@@ -175,13 +147,13 @@
             </div>
           </div>
 
-          <div class="setting-row">
+          <div v-if="!codex" class="setting-row">
             <div class="setting-info"><label>{{ $t('runtimeSettings.summaryModel') }}</label><p class="desc">{{ $t('runtimeSettings.summaryModelHint') }}</p></div>
             <div class="setting-control"><t-select v-model="form.summary_model_id" clearable filterable :placeholder="$t('runtimeSettings.followMainModel')">
               <t-option v-for="option in chatModels" :key="option.value" :value="option.value" :label="option.label" />
             </t-select></div>
           </div>
-          <div class="setting-row">
+          <div v-if="!codex" class="setting-row">
             <div class="setting-info">
               <label>{{ $t('agent.editor.temperature') }}</label>
               <p class="desc">{{ $t('nexusAgent.temperatureDesc') }}</p>
@@ -272,7 +244,7 @@
           </div>
 
           <template v-if="!form.follow_space_runtime">
-            <div v-for="field in explicitRuntimeFields" :key="field.key" class="setting-row">
+            <div v-for="field in visibleRuntimeFields" :key="field.key" class="setting-row">
               <div class="setting-info"><label :for="`agent-${field.key}`">{{ $t(`runtimeSettings.fields.${field.label}`) }}</label><p :id="`agent-hint-${field.key}`" class="desc">{{ $t(`runtimeSettings.help.${field.label}`) }}</p></div>
               <div class="setting-control"><t-input-number :value="runtimeDisplayValue(field.label, form[field.key])" @change="setExplicitRuntime(field.key, $event)" :min="runtimeDisplayValue(field.label, field.min)" :max="runtimeDisplayValue(field.label, field.max)" :decimal-places="field.label === 'max_seconds' ? 2 : 0" clearable :placeholder="$t('runtimeSettings.inheritValue')"
                 :status="errors[field.key] ? 'error' : 'default'"
@@ -409,7 +381,7 @@
             <details>
               <summary>{{ $t('nexusAgent.runtime.builtin') }}</summary>
               <p>{{ $t(form.tool_access !== 'standard' ? 'nexusAgent.runtime.read' : 'nexusAgent.runtime.write') }}</p>
-              <p v-if="form.codex_offline || catalog?.codex?.network_access === false">{{ $t('nexusAgent.runtime.codex_offlineHint') }}</p>
+              <p v-if="catalog?.codex?.network_access === false">{{ $t('nexusAgent.runtime.codex_offlineHint') }}</p>
             </details>
           </template>
         </div>
@@ -871,11 +843,10 @@ const builtinSkills = computed(() => skills.value.filter(skill => skill.scope ==
 const spaceSkills = computed(() => skills.value.filter(skill => skill.scope !== 'builtin'))
 const boundSkill = (name: string) => form.skills.find(skill => skill.name === name)
 const codex = computed(() => form.runtime_type === 'codex')
+const visibleRuntimeFields = computed(() => codex.value
+  ? explicitRuntimeFields.filter(field => field.key !== 'compaction_threshold_percent')
+  : explicitRuntimeFields)
 const codexModeGroup = useId()
-const lockedCodex = computed(() => ({
-  codex_strict: catalog.value?.codex?.strict_isolation === true,
-  codex_offline: catalog.value?.codex?.network_access === false,
-}))
 const authoring = computed(() => form.tool_access === 'read_only' ? [] : catalog.value?.codex?.authoring_tools ?? [])
 const toolCompatible = (name: string) => {
   if (!codex.value) return true
@@ -968,7 +939,7 @@ const codexPlatformCards = computed(() => {
       for (const tool of scriptMembers) {
         if (operations.has(tool.name) && !members.some(member => member.name === tool.name)) members.push(tool)
       }
-      if (!members.length) continue
+      if (!members.length && entry.key !== 'skill') continue
       cards.push({ key: entry.key, label: platformCardLabel(entry.key, entry.label), usage: entry.usage, members })
     }
   } else {
@@ -1581,10 +1552,6 @@ async function save() {
     border-color: var(--td-brand-color);
   }
   small { display: block; margin-top: 4px; font: var(--td-font-body-small); color: var(--td-text-color-secondary); }
-}
-.codex-limits {
-  border-top: 1px solid var(--td-component-stroke);
-  summary { cursor: pointer; padding: 14px 0; font-weight: 500; }
 }
 
 .setting-row {

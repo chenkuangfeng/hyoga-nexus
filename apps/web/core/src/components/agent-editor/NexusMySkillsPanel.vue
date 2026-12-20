@@ -72,7 +72,7 @@
           <span class="my-tag my-tag--muted">{{ $t('nexusAgent.mySkills.fileCount', { count: draft.files.length }) }}</span>
           <span class="my-spacer" />
           <t-popconfirm :content="$t('nexusAgent.mySkills.discardConfirm')"
-            @confirm="act(() => deleteMySkillDraft(tenantId, draft.name, draft.agent_id))">
+            @confirm="act(() => deleteMySkillDraft(tenantId, draft.name, draft.agent_id, draft.draft_id))">
             <t-link theme="danger" size="small">{{ $t('nexusAgent.mySkills.discard') }}</t-link>
           </t-popconfirm>
         </div>
@@ -133,7 +133,7 @@ async function showDraft(draft: MySkillDraft) {
   preview.value = null
   if (!draft.agent_id) return
   try {
-    const data = await previewMyDraft(tenant, draft.name, draft.agent_id)
+    const data = await previewMyDraft(tenant, draft.name, draft.agent_id, draft.draft_id)
     if (tenant === props.tenantId) preview.value = { ...data, key: skillKey(draft) }
   } catch (failure) { error.value = message(failure) }
 }
@@ -147,9 +147,9 @@ async function saveDraft(draft: MySkillDraft) {
   savingDraft.value = true
   error.value = ''
   try {
-    const snapshot = preview.value?.key === skillKey(draft) ? preview.value : await previewMyDraft(tenant, draft.name, source)
+    const snapshot = preview.value?.key === skillKey(draft) ? preview.value : await previewMyDraft(tenant, draft.name, source, draft.draft_id)
     if (tenant !== props.tenantId) return
-    await confirmMyDraft(tenant, draft.name, source, snapshot.digest)
+    await confirmMyDraft(tenant, draft.name, source, snapshot.digest, draft.draft_id)
     if (tenant !== props.tenantId) return
     preview.value = null
     emit('changed')
@@ -170,7 +170,8 @@ const open = ref('')
 const submissions = ref<SkillSubmission[]>([])
 const shareMode = ref<'share' | 'submit' | null>(null)
 
-function skillKey(item: { name: string, agent_id?: string }): string {
+function skillKey(item: { name: string, agent_id?: string, draft_id?: string | null }): string {
+  if (item.draft_id) return item.draft_id
   return `${item.agent_id || ''}:${item.name}`
 }
 

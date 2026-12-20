@@ -91,7 +91,7 @@ Codex 适配器 MUST 将 `commandExecution` 与 `fileChange` 的审批请求桥�
 
 
 ### Requirement: Subprocess Isolation and Run-Scoped MCP Tool Bridge
-Codex 子进程 MUST 净化环境，隔离用户、会话工作区、原生技能来源与凭据，`CODEX_HOME` 不加入沙箱可写根。不向 CLI 挂载平台技能、依赖和草稿。平台 MCP 使用限定主体、资源和操作的临时令牌，终态立即失效，长期只读端点不得获得写权限。
+Codex 子进程 MUST 净化环境，隔离不同用户的工作区、会话产物、原生技能来源与凭据，`CODEX_HOME` 不加入沙箱可写根。不向 CLI 挂载平台技能、依赖和草稿。平台 MCP 使用限定主体、资源和操作的临时令牌，终态立即失效，长期只读端点不得获得写权限。
 
 #### Scenario: 跨进程 MCP 临时令牌鉴权与终态失效
 - **WHEN** Codex 持 Run 专属临时令牌通过 `toolbox` 调用知识库检索，并在终态后重试
@@ -257,11 +257,11 @@ Worker MUST 在复用前验证租约、授权与凭据隔离，默认按 Run 启
 
 
 ### Requirement: 智能体级 Codex 配置
-编辑器 SHALL 只提供 Codex 默认和平台定制两种 Codex 模式，保留模型选择。两种模式共用启动超时（1–120 秒，留空继承）、严格隔离和禁止命令联网，安全策略只能收紧。
+编辑器 SHALL 只提供 Codex 默认和平台定制两种 Codex 模式，保留模型选择。两种模式都保留 CLI 内置技能，按授权使用平台 MCP。启动超时、隔离与命令联网由部署控制，禁止客户端新增或修改这些限制。
 
 #### Scenario: 切换运行模式
-- **WHEN** 用户切换模式并保存运行限制
-- **THEN** 版本和运行快照保留显式设置，Worker 重验限制，拒绝放宽部署安全策略。
+- **WHEN** 用户切换模式且省略历史运行限制
+- **THEN** 版本和运行快照保留历史限制，Worker 重验限制，拒绝放宽部署安全策略。
 
 #### Scenario: 创建和切换
 - **WHEN** 新建 Codex 智能体或从平台定制切回 Codex 默认

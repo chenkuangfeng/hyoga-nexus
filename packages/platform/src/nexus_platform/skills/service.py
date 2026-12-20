@@ -226,6 +226,9 @@ def activate(db: Session, skill: SkillRecord, version: SkillVersionRecord, user_
         db.add(PlatformResourceRecord(id=new_id(), tenant_id=version.tenant_id, kind=RESOURCE_KIND,
                                       resource_id=skill.name, version_id=str(version.id), active=True,
                                       created_at=utc_now()))
+    if skill.owner_user_id is not None and (version.extra or {}).get("pending_draft"):
+        from .private import finish_draft
+        finish_draft(db, skill, version)
     skill.current_version_id = version.id
     version.build_state = 'ready'
     audit(db, version.tenant_id, user_id, 'skill.published', 'skill', str(skill.id),

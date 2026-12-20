@@ -37,13 +37,16 @@ def directory(path: Path):
         os.close(descriptor)
 
 
-def pack(roots: dict[str, Path], target: Path, *, limit: int = MAX_TOTAL_BYTES) -> None:
+def pack(roots: dict[str, Path], target: Path, *, limit: int = MAX_TOTAL_BYTES,
+         exclude_workspace: frozenset[str] = frozenset()) -> None:
     """Write a bounded uncompressed archive of regular files and directories."""
     count = total = 0
 
     def visit(archive, descriptor, prefix):
         nonlocal count, total
         for name in sorted(os.listdir(descriptor)):
+            if prefix == "workspace" and name.casefold() in exclude_workspace:
+                continue
             count += 1
             if count > MAX_FILES or len(PurePosixPath(prefix, name).parts) > 32:
                 raise ValueError('snapshot file count or depth exceeded')
@@ -183,3 +186,75 @@ def recover_publication(base: Path) -> None:
                     shutil.rmtree(target)
                 os.replace(backup, target)
         shutil.rmtree(staging)
+
+
+def recover_shared(base: Path, workspace: Path) -> None:
+    """恢复共享快照的逐项替换。调用方持有用户写租约，受管目录永不参与替换。"""
+    from nexus_core.workspace import MANAGED_DIRECTORIES, segment
+    job = workspace.parent / "runtime" / "publications" / base.name
+    if not job.exists():
+        return
+    if job.resolve() != job or workspace.resolve() != workspace:
+        raise ValueError("Invalid publication directory")
+    if (job / "prepared").exists() and not (job / "committed").exists():
+        for group, parent in (("workspace", workspace), ("outputs", base)):
+            old, new = job / "old" / group, job / "new" / group
+            for marker in (job / "entries" / group).iterdir():
+                key = marker.name
+                if group == "workspace":
+                    if key.casefold() in MANAGED_DIRECTORIES:
+                        raise ValueError("Invalid managed entry")
+                elif segment(key) != "outputs":
+                    raise ValueError("Invalid output entry")
+                target = parent / key
+                # 未发布的条目仍在 new；已发布的条目先移回，再恢复原件。
+                if not (new / key).exists() and target.exists() and (old / key).exists():
+                    target.rename(new / key)
+                elif not (new / key).exists() and target.exists() and marker.read_bytes() == b"added":
+                    target.rename(new / key)
+                if (old / key).exists():
+                    (old / key).rename(target)
+    shutil.rmtree(job)
+
+
+def publish_shared(source: Path, base: Path, workspace: Path, *, limit: int) -> None:
+    """提交业务文件与本会话输出，拒绝远端伪造受管子树。失败或进程退出后按清单回滚。"""
+    from nexus_core.workspace import MANAGED_DIRECTORIES
+    recover_shared(base, workspace)
+    job = workspace.parent / "runtime" / "publications" / base.name
+    if job.resolve() != job:
+        raise ValueError("Invalid publication directory")
+    job.mkdir(mode=0o700, parents=True)
+    try:
+        incoming = job / "incoming"
+        incoming.mkdir()
+        unpack(source, incoming, limit=limit)
+        if any(p.name.casefold() in MANAGED_DIRECTORIES for p in (incoming / "workspace").iterdir()):
+            raise ValueError("Managed workspace entry in snapshot")
+        changes = []
+        for group, parent in (("workspace", workspace), ("outputs", base)):
+            old, new, entries = (job / kind / group for kind in ("old", "new", "entries"))
+            for folder in (old, new, entries):
+                folder.mkdir(parents=True)
+            if group == "workspace":
+                for item in (incoming / group).iterdir():
+                    item.rename(new / item.name)
+                names = {p.name for p in parent.iterdir() if p.name.casefold() not in MANAGED_DIRECTORIES}
+            else:
+                (incoming / group).rename(new / group)
+                names = {group}
+            for key in names | {p.name for p in new.iterdir()}:
+                target = parent / key
+                if target.is_symlink():
+                    raise ValueError("Invalid workspace link")
+                (entries / key).write_bytes(b"existing" if target.exists() else b"added")
+                changes.append((target, old / key, new / key))
+        (job / "prepared").touch()
+        for target, old, new in changes:
+            if target.exists():
+                target.rename(old)
+            if new.exists():
+                new.rename(target)
+        (job / "committed").touch()
+    finally:
+        recover_shared(base, workspace)

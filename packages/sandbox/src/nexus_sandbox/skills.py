@@ -101,7 +101,7 @@ def sync_draft(skills_dir: Path, name: str, files: dict[str, str] | None) -> Non
     from nexus_skills.loader import parse_skill
     if not _NAME.fullmatch(name):
         raise SandboxError('sandbox_skill_invalid')
-    base = skills_dir / 'drafts'
+    base = skills_dir
     if base.resolve() != base.absolute():
         raise SandboxError('sandbox_skill_invalid')
     target = base / name
@@ -147,7 +147,7 @@ _DRAFT_IGNORED_SUFFIXES = ('.pyc', '.pyo')
 
 
 def read_draft(skills_dir: Path, name: str) -> dict[str, str] | None:
-    """Read a skill draft directly edited under ``skills_dir / 'drafts' / name``.
+    """Read a skill draft directly edited under ``skills_dir / name``.
 
     Returns ``None`` when no draft directory (or no non-cache files) exists on disk. Ignores symlinks,
     hidden files/directories, ``__pycache__`` and ``*.pyc``/``*.pyo`` artifacts produced while testing
@@ -155,7 +155,7 @@ def read_draft(skills_dir: Path, name: str) -> dict[str, str] | None:
     """
     if not _NAME.fullmatch(name):
         raise SandboxError('sandbox_skill_invalid')
-    base = skills_dir / 'drafts'
+    base = skills_dir
     if base.resolve() != base.absolute() or not base.is_dir():
         return None
     target = base / name
@@ -214,13 +214,13 @@ class SkillWorkspace:
     def drafts_dir(self) -> Path:
         if self.draft_base is None:
             raise SandboxError("sandbox_skills_unavailable")
-        return self.draft_base / "drafts"
+        return self.draft_base
 
     def sync_draft(self, name: str, files: dict[str, str] | None) -> None:
-        sync_draft(self.drafts_dir.parent, name, files)
+        sync_draft(self.drafts_dir, name, files)
 
     def read_draft(self, name: str) -> dict[str, str] | None:
-        return read_draft(self.drafts_dir.parent, name)
+        return read_draft(self.drafts_dir, name)
 
     def project(self, name: str, content_hash: str, files: dict[str, str | bytes]) -> Path:
         return project(self.skills_dir, name, content_hash, files)
@@ -232,11 +232,13 @@ def skill_workspace_for(workspace_root: Path, *, tenant_dir: str, user_dir: str,
     from nexus_core.workspace import WorkspaceLayout
     try:
         layout = WorkspaceLayout(workspace_root.resolve(), tenant_dir, user_dir)
+        from .paths import check_user_layout
+        check_user_layout(layout.owner)
         path = layout.skills('private')
-        base = layout.session(session_dir) if session_dir is not None else None
+        base = layout.drafts(session_dir) if session_dir is not None else None
     except ValueError:
         raise SandboxError('sandbox_session_invalid') from None
-    if path.resolve() != path or (base and (base / 'drafts').resolve() != base / 'drafts'):
+    if path.resolve() != path or (base and base.resolve() != base):
         raise SandboxError('sandbox_workspace_invalid')
     return SkillWorkspace(path, base)
 

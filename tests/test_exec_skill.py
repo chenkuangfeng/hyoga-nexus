@@ -133,7 +133,7 @@ def test_skill_data_persists_per_user_and_service_environment_is_not_inherited(d
     second = asyncio.run(store.exec_skill('greeter', 'scripts/data_read.py', [], None, 0, second_session))
     guard = asyncio.run(second_session.exec('printf %s "$SERVER_SECRET"',
                                             cwd='/workspace', timeout_seconds=5))
-    assert first.result.exit_code == 0 and first.result.stdout.strip() == str(first_session.data_dir / 'tmp' / first_session.execution_id)
+    assert first.result.exit_code == 0 and first.result.stdout.strip() == str(first_session.data_dir.parent / 'tmp' / 'runs' / first_session.execution_id)
     assert second.result.stdout.strip() == 'persistent user data'
     assert guard.stdout == ''
 

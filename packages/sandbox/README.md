@@ -15,7 +15,7 @@ Linux/Docker 命令使用 `/bin/sh`，Windows 使用 `cmd.exe /d /s /c`。local 
 
 local 保留超时、取消和有界输出。Linux/Docker 支持原有后台作业；Windows 当前支持前台命令和技能，后台作业返回 `sandbox_background_unsupported`。Windows 文件工具采用路径检查和原子替换，不声明 Linux 目录描述符方式的链接竞态防护。真实 Windows 节点验证仍需在目标系统执行。
 
-用户根为 `tenants/<tenant>/users/<user>/`。用户级 `.codex/` 保留完整 CLI 状态，`home/`、`data/`、`skills/`、`sessions/<session>/{workspace,outputs}/` 直接位于用户根下，草稿镜像位于对应会话的 `drafts/`。
+用户根为 `tenants/<tenant>/users/<user>/`。`runtime/.codex/` 保存 CLI 状态。Native 与 Codex 共用 `workspace/`，支持 `project/` 和自定义目录。受管子目录包括 `home/`、`data/`、`skills/`、`tmp/` 和 `sessions/<session>/outputs/`。
 
 ## 工作区根目录
 

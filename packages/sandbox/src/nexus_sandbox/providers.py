@@ -19,7 +19,7 @@ from .backends.remote import MAX_MESSAGE, decode_result
 from .lifecycle import Journal, drain
 from .remote_runner import Execution
 from .settings import SandboxSettings
-from .transfer import MAX_TOTAL_BYTES, ROOTS, pack, publish, recover_publication
+from .transfer import MAX_TOTAL_BYTES, pack, publish_shared, recover_shared
 
 logger = logging.getLogger(__name__)
 
@@ -96,20 +96,23 @@ async def execute_provider(request: Execution, settings: SandboxSettings, config
         'cpus': settings.cpus, 'memory_mb': settings.memory_mb, 'pids': settings.pids,
     } or request.timeout_seconds > max(settings.exec_timeout_max_seconds, settings.skill_timeout_max_seconds):
         raise SandboxError('sandbox_remote_policy_mismatch')
-    from nexus_core.workspace import WorkspaceLayout
+    from nexus_core.workspace import MANAGED_DIRECTORIES, WorkspaceLayout
     tenant, user, name = request.workspace_dirs
     root = settings.root.resolve()
-    base = WorkspaceLayout(root, tenant, user).session(name)
+    layout = WorkspaceLayout(root, tenant, user)
+    from .paths import check_user_layout
+    check_user_layout(layout.owner)
+    base = layout.session(name)
     skills = root / "runtime" / "skill_views" / request.execution_id
     if base.resolve() != base or skills.resolve() != skills:
         raise SandboxError("sandbox_workspace_invalid")
     skills.mkdir(parents=True, exist_ok=True)
     base.mkdir(parents=True, exist_ok=True)
-    await asyncio.to_thread(recover_publication, base)
-    for name in ROOTS:
-        (base / name).mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(recover_shared, base, layout.workspace)
+    outputs = base / "outputs"
+    outputs.mkdir(exist_ok=True)
     from .disk_quota import ensure
-    await asyncio.to_thread(ensure, settings, base)
+    await asyncio.to_thread(ensure, settings, layout.workspace)
     limit = min(settings.workspace_quota_mb * 1024 * 1024, MAX_TOTAL_BYTES)
     ttl = int(request.timeout_seconds) + 300
     if journal:
@@ -119,7 +122,8 @@ async def execute_provider(request: Execution, settings: SandboxSettings, config
     create_task = None
     with tempfile.TemporaryDirectory(prefix='nexus-provider-') as temporary:
         staging = Path(temporary)
-        pack({name: base / name for name in ROOTS} | {'skills': skills}, staging / 'input.tar', limit=limit)
+        pack({"workspace": layout.workspace, "outputs": outputs, "skills": skills}, staging / "input.tar",
+             limit=limit, exclude_workspace=MANAGED_DIRECTORIES)
         try:
             create_task = asyncio.create_task(AsyncSandbox.create(
                 template=config['template'], secure=True, allow_internet_access=False, timeout=ttl,
@@ -156,7 +160,7 @@ async def execute_provider(request: Execution, settings: SandboxSettings, config
             async def synchronize():
                 await download(sandbox, f'{control}/output.tar', staging / 'output.tar',
                                limit + 4096 * 2048 + 10240)
-                await asyncio.to_thread(publish, staging / 'output.tar', base, limit=limit)
+                await asyncio.to_thread(publish_shared, staging / 'output.tar', base, layout.workspace, limit=limit)
 
             try:
                 await asyncio.shield(waiting)

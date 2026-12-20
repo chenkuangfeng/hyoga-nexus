@@ -163,7 +163,7 @@ def isolated_skill(skill, home, workspace):
     if not home or not workspace or not skill.get("path"):
         return False
     path = Path(skill["path"])
-    roots = (Path(home) / "skills", Path(home) / "user/.agents/skills", Path(workspace) / ".agents/skills")
+    roots = (Path(home) / "skills", Path(workspace) / "home/.agents/skills", Path(workspace) / ".agents/skills")
     return (path.is_absolute() and path.is_file() and path.resolve() == path
             and any(path.is_relative_to(root) for root in roots))
 
@@ -178,6 +178,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         session_binding: CodexSessionBindingPort,
         approval_bridge: CodexApprovalBridgePort,
         workspace_cwd: str,
+        permission_profile: str | None = None,
         steer_enabled: bool = False,
         codex_bin: str = "codex",
         codex_home: str | None = None,
@@ -202,6 +203,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         self._approval_bridge = approval_bridge
         self._read_only = approval_bridge.tool_access in ("read_only", "strict")
         self._workspace_cwd = workspace_cwd
+        self._permission_profile = permission_profile
         self._codex_bin = codex_bin
         self._codex_home = codex_home
         self._model = (model or "").strip() or None
@@ -312,7 +314,7 @@ class CodexRuntimeAdapter(AgentRuntime):
                     client, self._session_binding, binding, cwd=self._workspace_cwd,
                     developer_instructions=developer_instructions, read_only=self._read_only,
                     model=self._model, provider=self._model_provider, token=token,
-                    base_instructions=self._base_instructions,
+                    base_instructions=self._base_instructions, permission_profile=self._permission_profile,
                     timeout=self._startup_timeout,
                 )
             turn_input = projection.turn(resumed)

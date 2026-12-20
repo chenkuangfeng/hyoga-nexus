@@ -64,7 +64,7 @@ class _WorkspaceOutputHolder:
         return self._store.output_files()
 
     def cleanup_empty(self) -> None:
-        for folder in (self.outputs_dir, self.workspace_dir, self.workspace_dir.parent):
+        for folder in (self.outputs_dir, self.outputs_dir.parent, self.outputs_dir.parent.parent):
             with contextlib.suppress(OSError):
                 if folder.is_dir() and not folder.is_symlink() and not any(folder.iterdir()):
                     folder.rmdir()
@@ -79,10 +79,13 @@ def _prepare_session_workspace(context) -> _WorkspaceOutputHolder:
     from nexus_core.workspace import WorkspaceLayout
     from nexus_core.native import NativePolicy
     from nexus_sandbox.settings import load_config
-    base = WorkspaceLayout(root, t_dir, u_dir).session(s_dir)
+    layout = WorkspaceLayout(root, t_dir, u_dir)
+    from nexus_sandbox.paths import check_user_layout
+    check_user_layout(layout.owner)
+    base = layout.session(s_dir)
     profile = NativePolicy(**context.budgets.get("behavior", {})).sandbox_profile
     settings = load_config().get(profile)
-    workspace_dir = base / "workspace"
+    workspace_dir = layout.workspace
     outputs_dir = base / "outputs"
     if workspace_dir.resolve() != workspace_dir or outputs_dir.resolve() != outputs_dir:
         raise RuntimeFault("runtime_unavailable")
@@ -92,7 +95,7 @@ def _prepare_session_workspace(context) -> _WorkspaceOutputHolder:
         workspace_dir,
         outputs_dir,
         quota_bytes=(settings.workspace_quota_mb if settings else 512) * 1024 * 1024,
-        mutation_lock=(root, leases.session_name(str(context.tenant_id), str(context.session_id))),
+        mutation_lock=(root, leases.session_name(str(context.tenant_id), f"user-{u_dir}")),
     )
     return _WorkspaceOutputHolder(file_store, workspace_dir, outputs_dir)
 
@@ -226,6 +229,26 @@ def _toml_quote(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def workspace_permissions(workspace: Path, outputs: Path, home: Path, *, read_only: bool,
+                          network: bool, automated: bool = False) -> list[str]:
+    """仅向模型命令开放本轮授权路径。CLI 控制进程单独维护运行状态。"""
+    from nexus_core.workspace import MANAGED_DIRECTORIES
+    access = "read" if read_only else "write"
+    paths = {":minimal": "read", str(workspace): "deny" if automated else access,
+             str(home / "skills"): "read"}
+    for child in MANAGED_DIRECTORIES:
+        paths[str(workspace / child)] = "deny"
+    paths[str(outputs)] = access
+    # 项目指令可读取，但不能由 Shell 直接改写后使下一轮自动信任。
+    if not automated:
+        for name in ("AGENTS.md", "AGENTS.override.md"):
+            paths[str(workspace / name)] = "read"
+    rules = ",".join(f"{_toml_quote(path)}={_toml_quote(mode)}" for path, mode in paths.items())
+    enabled = "true" if network and not read_only else "false"
+    return ["-c", 'default_permissions="nexus"',
+            "-c", f"permissions.nexus={{filesystem={{{rules}}},network={{enabled={enabled}}}}}"]
+
+
 def sandbox_args(read_only: bool, network_access: bool, outputs_dir: Path) -> list[str]:
     """生成启动时的沙箱覆盖项，自检与实际 Worker 使用相同的路径转义。"""
     if read_only:
@@ -245,7 +268,7 @@ def _codex_tool_definitions(tool_access: str) -> tuple[ToolDefinition, ...]:
     tools: list[ToolDefinition] = [
         ToolDefinition(
             "exec_command",
-            "Execute a shell command inside the isolated session workspace.",
+            "Execute a shell command inside the authorized user workspace.",
             {
                 "type": "object",
                 "properties": {
@@ -262,7 +285,7 @@ def _codex_tool_definitions(tool_access: str) -> tuple[ToolDefinition, ...]:
         tools.append(
             ToolDefinition(
                 "apply_patch",
-                "Create, update or delete files inside the isolated session workspace.",
+                "Create, update or delete files inside the authorized user workspace.",
                 {
                     "type": "object",
                     "properties": {
@@ -413,7 +436,10 @@ async def execute_codex_context(
         raise RuntimeFault("runtime_not_configured")
     codex_home = user_codex_home(ws_root, context.workspace_dirs[0], context.workspace_dirs[1])
     codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    user_home = codex_home / "user"
+    from .project_rules import confirmed_rules
+    workspace = workspace_holder.workspace_dir
+    rules = await confirmed_rules(store, token, workspace) if mode == "original" else {}
+    user_home = workspace / "home"
     user_home.mkdir(mode=0o700, exist_ok=True)
     if user_home.is_symlink():
         raise RuntimeFault("runtime_unavailable")
@@ -422,6 +448,9 @@ async def execute_codex_context(
             raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_global_agents"})
 
     extra_args = sandbox_args(read_only, settings.network_access, workspace_holder.outputs_dir)
+    extra_args.extend(workspace_permissions(workspace, workspace_holder.outputs_dir, codex_home,
+                                            read_only=read_only, network=settings.network_access,
+                                            automated=automation_meta is not None))
     extra_env = {"HOME": str(user_home), "USERPROFILE": str(user_home)}
     overrides = [
         # 两种提示词模式共用固定加固策略。
@@ -431,8 +460,7 @@ async def execute_codex_context(
     if mode == "custom":
         # 由平台写入简短权限说明，并屏蔽项目与嵌套 AGENTS.md。
         overrides.extend(["include_permissions_instructions=false", "include_environment_context=false",
-                          "include_collaboration_mode_instructions=false", "skills.bundled.enabled=false",
-                          "project_doc_max_bytes=0"])
+                          "include_collaboration_mode_instructions=false", "project_doc_max_bytes=0"])
     if settings.strict_isolation:
         if codex_client_factory is not None or not settings.isolated_skills:
             raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_skills_not_verified"})
@@ -521,7 +549,12 @@ async def execute_codex_context(
             run_skill_enabled = await run_db(run_skill_available)
             if not run_skill_enabled:
                 writable.discard("run_skill")
-        handler = CodexSkillHandler(store, writable) if writable else None
+        if writable:
+            from nexus_sandbox.skills import skill_workspace_for
+            tenant_dir, user_dir, session_dir = context.workspace_dirs
+            skill_workspace = skill_workspace_for(ws_root, tenant_dir=tenant_dir, user_dir=user_dir,
+                                                  session_dir=session_dir)
+            handler = CodexSkillHandler(store, writable, workspace=skill_workspace)
 
     native_tools = {"update_plan"}
     if not read_only:
@@ -543,7 +576,7 @@ async def execute_codex_context(
     )
     store.context = replace(store.context, codex_policy_digest=context_digest([
         mode, settings.network_access, settings.strict_isolation, overrides,
-        sorted(writable), platform_tools, effective_tool_access, skill_versions,
+        sorted(writable), platform_tools, effective_tool_access, skill_versions, context_digest(rules),
     ]))
     try:
         generation_cfg = context.budgets.get("generation")
@@ -595,6 +628,7 @@ async def execute_codex_context(
                     model_name=context.model_name,
                     max_context_tokens=max_context_tokens,
                     base_tokens=context.progress.tokens,
+                    skills_root=str(codex_home / "skills") if mode == "custom" else "",
                 )
                 endpoint = await stack.enter_async_context(bridge.serve())
                 model_provider_id = "nexus_provider"
@@ -610,6 +644,7 @@ async def execute_codex_context(
                 ),
                 "approval_bridge": approval,
                 "workspace_cwd": str(workspace_holder.workspace_dir),
+                "permission_profile": "nexus",
                 "codex_bin": settings.codex_bin,
                 "codex_home": str(codex_home),
                 "model": context.model_name,

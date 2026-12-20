@@ -1,4 +1,4 @@
-"""Leases: one workspace (and, for docker, one container; for bwrap, one jail per command) per (tenant, session).
+"""业务目录按空间和用户共享，容器和产物按会话及运行隔离。
 
 The tenant and session ids become directory names, so they are validated as UUID-like tokens first. A lease
 is held by the Run using it; idle containers are removed after `idle_seconds` while the workspace directory
@@ -50,14 +50,14 @@ class _TouchingExecutor:
                         async with leases.hold(self._settings.root, self._inner.name):
                             from .disk_quota import ensure
                             import asyncio
-                            await asyncio.to_thread(ensure, self._settings, self._inner.workspace.parent)
+                            await asyncio.to_thread(ensure, self._settings, self._inner.workspace)
                             return await self._inner.run(*args, **kwargs)
                     return await self._inner.run(*args, **kwargs)
             if self._settings is not None:
                 async with leases.hold(self._settings.root, self._inner.name):
                     from .disk_quota import ensure
                     import asyncio
-                    await asyncio.to_thread(ensure, self._settings, self._inner.workspace.parent)
+                    await asyncio.to_thread(ensure, self._settings, self._inner.workspace)
                     return await self._inner.run(*args, **kwargs)
             return await self._inner.run(*args, **kwargs)
         finally:
@@ -107,17 +107,19 @@ class SandboxManager:
         s_dir = session_dir or str(session_id)
         try:
             layout = WorkspaceLayout(self.settings.root.resolve(), t_dir, u_dir)
+            from .paths import check_user_layout
+            check_user_layout(layout.owner)
             base = layout.session(s_dir)
         except ValueError:
             raise SandboxError('sandbox_session_invalid') from None
-        user_root, workspace, outputs = layout.owner, base / 'workspace', base / 'outputs'
+        user_root, workspace, outputs = layout.owner, layout.workspace if user_id is not None or user_dir else base / 'workspace', base / 'outputs'
         private = layout.skills('private')
         skills = private
         if execution_id is not None:
             if not _ID.fullmatch(execution_id):
                 raise SandboxError('sandbox_session_invalid')
             skills = layout.root / 'runtime' / 'skill_views' / execution_id
-        drafts = base / 'drafts'
+        drafts = layout.drafts(s_dir)
         home = layout.resource('home')
         has_user_scope = user_id is not None or user_dir is not None
         data = layout.resource('data') if has_user_scope else None
@@ -137,6 +139,11 @@ class SandboxManager:
                 directory.mkdir(parents=True, exist_ok=True)
             if data is not None:
                 data.mkdir(parents=True, exist_ok=True)
+                if execution_id:
+                    run_tmp = layout.resource("tmp") / "runs" / execution_id
+                    if run_tmp.resolve() != run_tmp:
+                        raise SandboxError("sandbox_workspace_invalid")
+                    run_tmp.mkdir(parents=True, exist_ok=True)
                 temporary = data / 'tmp'
                 temporary.mkdir(exist_ok=True)
                 # Never follow a workspace symlink while preparing/chowning a mount. These directories are
@@ -149,7 +156,7 @@ class SandboxManager:
                     skill_id = env["NEXUS_DATA_DIR"].rsplit("/", 1)[-1]
                     if not _ID.fullmatch(skill_id) or skill_id in (".", ".."):
                         raise SandboxError("sandbox_workspace_invalid")
-                    extra = [data / "skills", data / "skills" / skill_id, temporary / execution_id]
+                    extra = [data / "skills", data / "skills" / skill_id, run_tmp]
                     for item in extra:
                         if item.resolve() != item:
                             raise SandboxError("sandbox_workspace_invalid")
@@ -174,7 +181,7 @@ class SandboxManager:
                             os.close(descriptor)
 
         files = HostFileStore(workspace, outputs, quota_bytes=self.settings.workspace_quota_mb * 1024 * 1024,
-                              mutation_lock=(self.settings.root, leases.session_name(tenant_id, session_id)),
+                              mutation_lock=(self.settings.root, leases.session_name(tenant_id, f"user-{u_dir}" if has_user_scope else session_id)),
                               drafts=drafts)
         key = f'{tenant_id}/{session_id}'
         if self.settings.backend == 'docker':
@@ -195,12 +202,14 @@ class SandboxManager:
         self._last_used[key] = time.monotonic()
         self._executors[key] = executor
         lock_scope = f'user-{u_dir}'
-        data_lock = (self.settings.root, leases.session_name(tenant_id, lock_scope)) if data is not None else None
+        # 共享卷上的 SSH/托管执行由接收端加锁，发送端重复持锁会与远端互等。
+        data_lock = None if isinstance(executor, RemoteExecutor) or data is None else (
+            self.settings.root, leases.session_name(tenant_id, lock_scope))
         executor = _TouchingExecutor(executor, lambda: self._last_used.__setitem__(key, time.monotonic()),
                                      self.settings if self.docker else None, data_lock, prepare=prepare_mounts)
         result = SandboxSession(files, executor, default_timeout=default_timeout,
                               max_timeout=self.settings.exec_timeout_max_seconds, output_limit=output_limit, skills_dir=skills,
-                              envs_dir=envs, data_dir=data, home_dir=home, draft_base=base, layout=layout, execution_id=execution_id,
+                              envs_dir=envs, data_dir=data, home_dir=home, draft_base=drafts, layout=layout, execution_id=execution_id,
                               link_view=self.settings.backend in ("docker", "bwrap"))
         return result
 

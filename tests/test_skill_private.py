@@ -190,12 +190,12 @@ def test_editing_a_saved_skill_starts_from_its_current_version_and_a_moved_base_
     with database() as db, db.begin():
         skill = private.private_skill(db, tenant.id, alice, 'my-notes', agent_id=agent_id)
         skill.current_version_id = skill.current_version_id  # unchanged pointer, changed content below
-        draft = db.get(private.SkillDraftRecord, (tenant.id, agent_id, alice, 'my-notes'))
+        draft = db.get(private.SkillDraftRecord, (tenant.id, agent_id, alice, 'my-notes', ''))
         draft.base_hash = 'f' * 64
     with pytest.raises(Conflict, match='skill_base_changed'):
         _do(database, private.save, tenant.id, alice, 'my-notes', agent_id=agent_id)
     with database() as db, db.begin():
-        db.get(private.SkillDraftRecord, (tenant.id, agent_id, alice, 'my-notes')).base_hash = db.scalar(
+        db.get(private.SkillDraftRecord, (tenant.id, agent_id, alice, 'my-notes', '')).base_hash = db.scalar(
             select(SkillVersionRecord.content_hash))
     assert _do(database, private.save, tenant.id, alice, 'my-notes', agent_id=agent_id)['version'] == 2
 
@@ -371,3 +371,57 @@ def test_my_skill_activation_and_draft_http(database, ids):
     stranger = _client(database, Principal(id='mallory', issuer='test'))
     assert stranger.get(f'{draft}?agent_id={origin}').status_code in (403, 404)
     assert stranger.put(path, json={'enabled': False}).status_code in (403, 404)
+
+
+def test_independent_session_drafts_require_explicit_selection(database, ids):
+    from uuid import uuid4
+    tenant, _, alice, agent = ids
+    keys = []
+    for content in ("first", "second"):
+        with database() as db, db.begin():
+            db.info["skill_draft_session"] = uuid4()
+            private.create(db, tenant.id, alice, MD + content, agent_id=agent)
+            keys.append(private.draft_id(db, "my-notes"))
+    assert keys[0] != keys[1]
+    with pytest.raises(Conflict, match="skill_draft_id_required"), database() as db, db.begin():
+        private.preview(db, tenant.id, alice, agent, "my-notes")
+    with database() as db, db.begin():
+        db.info["skill_draft_id"] = keys[0]
+        private.save(db, tenant.id, alice, "my-notes", agent_id=agent)
+    with pytest.raises(Conflict, match="skill_base_changed"), database() as db, db.begin():
+        db.info["skill_draft_id"] = keys[1]
+        private.save(db, tenant.id, alice, "my-notes", agent_id=agent)
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_build_only_consumes_an_unchanged_draft_on_activation(database, ids, monkeypatch, edited):
+    from nexus_platform.skills import service
+    from nexus_platform.persistence.models import SkillDraftRecord
+    tenant, _, user, agent = ids
+    monkeypatch.setattr(service, "sandbox_can_build", lambda *_: True)
+    result = _save(database, tenant, user, agent, files={"requirements.txt": "example\n"})
+    assert result["build_state"] == "installing"
+    key = (tenant.id, agent, user, "my-notes", "")
+    with database() as db, db.begin():
+        draft = db.get(SkillDraftRecord, key)
+        assert draft is not None
+        if edited:
+            draft.skill_md += "more text"
+    with database() as db, db.begin():
+        version = db.scalar(select(SkillVersionRecord).where(SkillVersionRecord.content_hash == result["content_hash"]))
+        service.activate(db, db.get(SkillRecord, version.skill_id), version, user)
+    with database() as db:
+        assert (db.get(SkillDraftRecord, key) is not None) == edited
+
+
+def test_explicit_legacy_draft_selection_with_same_name(database, ids):
+    from uuid import UUID, uuid4
+    tenant, _, user, agent = ids
+    _do(database, private.create, tenant.id, user, MD, {}, agent_id=agent)
+    with database() as db, db.begin():
+        db.info["skill_draft_session"] = uuid4()
+        private.create(db, tenant.id, user, MD + "new", {}, agent_id=agent)
+    with database() as db:
+        result = private.run_as_member(db, PRINCIPAL, tenant.id, private.preview, agent, "my-notes",
+                                       draft_id=UUID(int=0))
+        assert result["skill_md"] == MD
