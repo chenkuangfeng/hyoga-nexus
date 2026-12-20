@@ -1,33 +1,22 @@
-# Codex 工作区布局与技能物料化
+# 用户工作区与 Codex 运行环境
 
-待确认。对应[工作区布局规格](../../specs/workspace-agent-layout/spec.md)与 [Codex 适配器规格](../../specs/codex-runtime-adapter/spec.md)。
+**待确认，仅面向首次部署。** 本提案调整[工作区布局](../../specs/workspace-agent-layout/spec.md)。Codex 配置精简、表单和权限见[运行模式提案](../2026-12-19-codex-runtime-modes/design.md)。
 
-## 背景
+## 建议确认的方案
 
-Codex 接入后，工作区出现两套根目录：业务树在 `tenants/<tenant>/agents/<agent>/users/<user>/`，Codex 用户级状态在隐藏的 `.codex_homes/<tenant_uuid>/users/<principal_uuid>/`。两者命名规则不同，Codex 目录不在布局规格和回收路径内。平台技能同时存在 Sandbox 投影、Codex 临时挂载和 `toolbox` 数据库读取三条路径。
+1. 顶层 `runtime/`、`artifacts/` 保持不变。业务目录从空间直接进入用户，用户下按资源类型分类，再按智能体隔离。去掉业务路径中的 `agents/`。
+2. 每个空间内每个用户拥有完整的 `.codex/`。由 CLI 自主管理内部文件，跨智能体共享用户级状态，线程仍独立绑定到会话。无需配置工作目录。
+3. Native 和 Codex 共享会话文件、交付物、平台技能版本和依赖环境。平台按 Run 限定可见技能。Codex 原生技能沿用用户级语义，不自动发布到平台。
+4. 两种 Codex 模式都在智能体表单配置运行限制。部署只提供默认值、能力声明和权限上限。目录布局不随模式或部署开关变化。
 
-## 目标
+## 边界
 
-- 保留 `tenants/<tenant>/agents/<agent>/users/<user>/` 业务树和按智能体的私有技能、HOME、data 与会话目录；智能体仍是文件隔离维度。
-- 新增用户级 `tenants/<tenant>/users/<user>/codex/`，把 `.codex_homes` 迁入并按持久化显示名命名；线程仍按 `(tenant, user)` 共享。
-- Native 与 Codex 共用 `skills/<name>@<hash12>/` 内容投影与投影实现；Codex 原生终端从该目录构建按 Run 过滤的视图，保持现有脚本可见性规则，不再从数据库重复发布。
-- 提供统一路径模块和删除逻辑，附可 dry-run 的迁移命令与旧路径回退。
+按空工作区和全新配置验收。只读写目标布局，不提供历史数据迁移、旧路径探测、双写、回退或自动清理旧数据。此提案不授权删除本机文件。保留正常使用中的会话恢复、分支、技能版本回滚和成员回收。
 
-## 非目标
-
-- 不把 `sessions/`、`skills/`、`home/`、`data/` 扁平到用户级，不改变私有技能按 `(tenant, agent, owner)` 隔离的契约。
-- 不调整 `artifacts/` 归档结构。
-- 不改变 CLI 版本门槛与能力声明机制；部署配置分组见 [codex-runtime-modes](../2026-12-19-codex-runtime-modes/design.md)。
-
-## 影响
-
-- 升级需运行一次迁移；未迁移时 Worker 回退旧路径并记录告警。
-- 成员移除、会话删除与 Agent 归档的目录回收同步更新；旧 `.codex_homes` 在迁移期由删除逻辑一并覆盖。
-- 文档、示例、Worker/Sandbox/Platform 路径测试同步更新。
+保持平台私有技能归属、交付物归档及现有沙箱类型。Codex 原生命令仍由 CLI 执行，平台脚本通过受控沙箱执行。统一目录不代表为 CLI 增加 Docker 或远端执行支持。
 
 ## 验收
 
-- 新装部署只产生一棵业务树与一个用户级 Codex 目录，目录名与数据库中持久化的 `workspace_dir_name` 一致。
-- Native 与 Codex 原生终端看到相同的 `/skills` 投影；切换运行时不需要重复落盘。
-- 迁移命令可 dry-run、幂等，回滚保留旧目录直到验收完成。
-- 成员移除删除新、旧 Codex 目录；会话删除只删除绑定线程的 rollout。
+用户可以在同一根目录找到全部业务资源。切换运行时后，已授权文件与技能版本保持一致，其他用户、智能体和未授权版本不可见。删除单一会话或智能体不影响共享的 Codex 状态及其他业务目录。
+
+详见[设计](design.md)、[增量规格](specs/workspace-agent-layout/spec.md)和[任务](tasks.md)。

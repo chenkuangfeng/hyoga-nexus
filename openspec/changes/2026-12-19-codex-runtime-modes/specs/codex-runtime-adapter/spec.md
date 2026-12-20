@@ -69,45 +69,6 @@ Codex 子进程 MUST 净化环境，隔离用户、会话工作区、原生技�
 - **WHEN** 获准的交互运行请求保存或回滚
 - **THEN** 提交前复核内容和版本，拒绝或重复回调不得产生额外变更
 
-### Requirement: 受控线程与能力展示
-两种模式 MUST 由 Codex 执行和压缩，保留部署允许的原生能力。仅 Native 使用 Native 工具偏好。平台记录事件、审批、用量和实际限制，标明配置来源与观测边界。
-
-#### Scenario: 原生运行
-- **WHEN** 用户发送普通请求
-- **THEN** 不覆盖基础和开发者指令，不注册平台 MCP 或投射平台技能，允许 CLI 发现工作区内的 AGENTS.md，平台不放置全局 AGENTS.md。缺少平台 MCP 配置不阻塞启动。
-
-#### Scenario: 自定义运行的系统提示词
-- **WHEN** 自定义模式启动线程
-- **THEN** baseInstructions 依次包含角色提示词、按本轮开放原生工具裁剪的工具说明、进展与语言等通用行为、可读知识库名称和简短权限说明；不包含编码规范段落、常驻记忆、全量技能目录或 CLI 默认权限与环境长文，不写 developerInstructions
-
-#### Scenario: 自定义运行屏蔽 AGENTS.md
-- **WHEN** 工作区多层目录存在 AGENTS.md、覆盖文件或备用文件
-- **THEN** 不自动注入这些文件，不修改源文件；`CODEX_HOME` 存在全局指令文件或部署未声明 `custom_mode=true` 时拒绝启动
-
-#### Scenario: 部署声明版本相关能力
-- **WHEN** 部署未在 `[codex]` 中声明 `custom_mode`、`isolated_skills` 或 `steer`
-- **THEN** 对应能力的运行以 `runtime_capability_unavailable` 终止并保留原因；检测到的 CLI 版本只用于最低协议门槛和诊断，不自动放行能力
-
-#### Scenario: 自定义模式提示词档案
-- **WHEN** `custom_mode=true` 但 `prompt_profile` 为空或对应工具说明档案不存在
-- **THEN** 配置校验或运行准备阶段拒绝启动，不退回内置或其它版本的提示词
-
-#### Scenario: CLI 加固开关随版本调整
-- **WHEN** 运维更换 CLI 后 `[codex.features]` 中的键名不被该版本接受
-- **THEN** Worker 自检报告 configuration 诊断，运行拒绝启动；按新版本键名更新配置并可重新验证后恢复
-
-#### Scenario: 输入与续接
-- **WHEN** 两种模式发送问候、任务或恢复已有线程
-- **THEN** 普通输入保留原文与附件，不追加平台参考块。仅在需补齐历史时单独提供授权历史，不重复发送已同步内容。
-
-#### Scenario: 策略变更
-- **WHEN** 模式、授权、技能版本或工具声明发生变化
-- **THEN** 拒绝旧线程和进程复用，禁止旧指令及失效资源进入新请求；仅提示词变化且 CLI 支持覆盖时以新指令恢复原线程
-
-#### Scenario: 升级后的旧线程与在途 Run
-- **WHEN** 升级前创建的线程或旧协议 Run 在升级后被恢复
-- **THEN** 旧线程按授权历史种子新建线程，旧协议待审批或可恢复 Run 以 `runtime_unavailable` 终止且不重放
-
 ### Requirement: 保留 Codex 原生能力
 两种模式 MUST 保留 CLI 及部署策略支持的原生工具、技能发现、创建、安装、插件和子智能体能力，隔离其他用户与未授权宿主目录，关闭 CLI 自带记忆功能。
 
@@ -153,38 +114,83 @@ Codex 子进程 MUST 净化环境，隔离用户、会话工作区、原生技�
 - **WHEN** 并发运行中某一方撤权、取消、崩溃或结束
 - **THEN** 仅停止受影响进程、失效令牌并回收挂载和临时目录。恢复复核历史来源，不重放脚本，不污染其他会话。
 
+## REMOVED Requirements
+
+### Requirement: 受控线程与能力展示
+**Reason**: 首次部署不处理历史协议在途任务，运行行为由「Codex 线程执行与能力声明」完整规定。
+**Migration**: 无历史数据处理。
+
 ### Requirement: 智能体级 Codex 配置
+**Reason**: 首次部署只接受目标配置，表单行为由「Codex 模式与运行限制表单」规定。
+**Migration**: 无历史数据处理。
+
+## ADDED Requirements
+
+### Requirement: Codex 线程执行与能力声明
+两种模式 MUST 由 Codex 执行和压缩，保留部署允许的原生能力。仅 Native 使用 Native 工具偏好。平台记录事件、审批、用量和实际限制，标明配置来源与观测边界。
+
+#### Scenario: 原生运行
+- **WHEN** 用户发送普通请求
+- **THEN** 不覆盖基础和开发者指令，不注册平台 MCP 或投射平台技能，允许 CLI 发现工作区内的 AGENTS.md，平台不放置全局 AGENTS.md。缺少平台 MCP 配置不阻塞启动。
+
+#### Scenario: 自定义运行的系统提示词
+- **WHEN** 自定义模式启动线程
+- **THEN** baseInstructions 依次包含角色提示词、按本轮开放原生工具裁剪的工具说明、进展与语言等通用行为、可读知识库名称和简短权限说明；不包含编码规范段落、常驻记忆、全量技能目录或 CLI 默认权限与环境长文，不写 developerInstructions
+
+#### Scenario: 自定义运行屏蔽 AGENTS.md
+- **WHEN** 工作区多层目录存在 AGENTS.md、覆盖文件或备用文件
+- **THEN** 不自动注入这些文件，不修改源文件；`CODEX_HOME` 存在全局指令文件或部署未声明有效提示词档案 时拒绝启动
+
+#### Scenario: 部署声明版本相关能力
+- **WHEN** 部署未在 `[codex.capabilities]` 中声明 `prompt_profile`、`isolated_skills` 或 `steer`
+- **THEN** 对应能力的运行以 `runtime_capability_unavailable` 终止并保留原因；检测到的 CLI 版本只用于最低协议门槛和诊断，不自动放行能力
+
+#### Scenario: 自定义模式提示词档案
+- **WHEN** 显式填写的 `prompt_profile` 为空或对应工具说明档案不存在
+- **THEN** 配置校验或运行准备阶段拒绝启动，不退回内置或其它版本的提示词
+
+#### Scenario: CLI 加固开关随版本调整
+- **WHEN** 运维更换 CLI 后 `[codex.feature_keys]` 中的键名不被该版本接受
+- **THEN** Worker 自检报告 configuration 诊断，运行拒绝启动；按新版本键名更新配置并可重新验证后恢复
+
+#### Scenario: 输入与续接
+- **WHEN** 两种模式发送问候、任务或恢复已有线程
+- **THEN** 普通输入保留原文与附件，不追加平台参考块。仅在需补齐历史时单独提供授权历史，不重复发送已同步内容。
+
+#### Scenario: 策略变更
+- **WHEN** 模式、授权、技能版本或工具声明发生变化
+- **THEN** 拒绝旧线程和进程复用，禁止旧指令及失效资源进入新请求；仅提示词变化且 CLI 支持覆盖时以新指令恢复原线程
+
+### Requirement: Codex 模式与运行限制表单
 编辑器 SHALL 只提供原生和自定义两种 Codex 模式，保留模型选择。两种模式均可设置启动超时（1–120 秒，留空继承）、开启严格隔离或禁用命令联网，不得放宽部署策略。
 
 #### Scenario: 创建和切换
 - **WHEN** 新建 Codex 智能体或从自定义切回原生
 - **THEN** 默认原生，隐藏提示词、工具、技能和知识库，发布时剔除。自定义显示这些字段，预填参考 Native 的短模板并要求非空提示词。
 
-#### Scenario: 迁移已有版本
-- **WHEN** 执行升级迁移
-- **THEN** 有平台绑定或非默认角色提示词的 Codex 版本写入 custom，其余写入 original，并删除旧配置键；回滚任一版本按其迁移后的模式执行
+#### Scenario: 切换运行模式
+- **WHEN** 用户切换模式并保存运行限制
+- **THEN** 版本和运行快照保留显式设置，Worker 重验限制，拒绝放宽部署安全策略
 
-#### Scenario: 拒绝旧配置
-- **WHEN** 接口提交或部署配置包含 `instruction_mode`
-- **THEN** 接口返回 422，部署配置校验失败并提示删除该键
+#### Scenario: 运行限制与恢复继承
+- **WHEN** 用户在任一模式修改运行限制或恢复继承
+- **THEN** 表单显示有效值和锁定原因，切换模式保留设置。恢复继承仅移除显式覆盖。原生保存前提示清除绑定的影响
 
-## ADDED Requirements
+#### Scenario: 能力不可用
+- **WHEN** 部署未验证相应能力或已收紧策略
+- **THEN** 两端表单展示原因并阻止不允许的操作，已有配置不静默改写。服务端拒绝越权提交，Worker 复核当前限制
 
-### Requirement: Codex 部署配置分组与语义化功能键
-部署 `[codex]` MUST 按 `capabilities`、`isolation`、`feature_keys` 分组：能力声明放在 `[codex.capabilities]`，隔离与试点名单放在 `[codex.isolation]`，CLI 加固开关只配置语义槽位到功能键名的映射，布尔值由平台固定。旧键、未知键和重复映射 MUST 在配置加载时拒绝并给出替代项。
+### Requirement: 精简部署与表单边界
+部署 MUST 仅接受顶层 enabled、bin、login_source 与 capabilities、isolation、feature_keys 三组白名单。默认禁用，启用后使用平台模型，启动超时默认 15 秒。智能体 MUST NOT 配置认证来源、物理路径、能力声明或空间授权。
 
-#### Scenario: 按分组配置
-- **WHEN** 部署声明 `capabilities.custom_mode=true`、`capabilities.prompt_profile`、`isolation.enforce=true` 与 `isolation.write_tenants`
-- **THEN** 配置校验通过，Worker 使用对应的能力与隔离策略，API 能力矩阵反映声明值
+#### Scenario: 最小配置与认证
+- **WHEN** 只配置 enabled=true 且 CLI 和平台模型可用
+- **THEN** 原生模式可用，未声明的能力关闭。显式设置 login_source 时仅用指定文件认证，失败不切换身份，路径不下发表单
 
-#### Scenario: 旧键迁移
-- **WHEN** 配置仍包含 `codex_bin`、`auth_mode`、`codex_home`、`startup_timeout_seconds`、`strict_isolation`、`skill_write_tenants`、`native_shell_tenants` 或 `[codex.features]`
-- **THEN** 配置加载失败并指出对应的新键，不静默按旧值运行
+#### Scenario: 能力与权限
+- **WHEN** 部署声明 prompt_profile、isolated_skills 或 steer
+- **THEN** 分别按声明验证自定义模式、严格技能隔离和追加指令。强制隔离须有已验证隔离能力，写技能须强制隔离，完整终端须有写技能授权且禁用命令联网
 
-#### Scenario: CLI 功能键改名
-- **WHEN** 所装 CLI 把记忆开关从 `memories` 改为其他名字
-- **THEN** 只修改 `[codex.feature_keys].memory`，平台仍按 `false` 发送；键名为空时跳过该开关
-
-#### Scenario: 未知键
-- **WHEN** `[codex]` 或其子表出现拼写错误或其他未知键
-- **THEN** 配置加载失败并指出未知键，避免静默忽略
+#### Scenario: 加固与输入校验
+- **WHEN** 部署覆盖部分 CLI 加固键名或提交未知参数
+- **THEN** 未覆盖项保留默认，布尔值由平台固定。空键、重复映射、未知参数和无效组合均拒绝

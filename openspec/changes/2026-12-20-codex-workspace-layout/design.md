@@ -1,82 +1,53 @@
-# 设计
+# 工作区设计（待确认）
 
-## 现状与问题
-
-| 资源 | 当前路径 | 问题 |
-| --- | --- | --- |
-| 业务工作区 | `tenants/<tenant_dir>/agents/<agent_dir>/users/<user_dir>/{home,data,skills,sessions}` | 命名统一，符合 `workspace-agent-layout` |
-| Codex 用户状态 | `.codex_homes/<tenant_uuid>/users/<principal_uuid>/` | 隐藏根目录、UUID 命名，不在布局规格与回收主路径内 |
-| Native 技能投影 | `.../users/<user>/skills/<name>@<hash12>/` | 供沙箱 `/skills` 与 `/drafts` 只读/可写挂载 |
-| Codex 原生终端技能 | 临时 `nx-skills-*` 目录（`codex_mount.py`） | 第二套发布实现，生命周期与其他技能投影不同 |
-| Codex 平台技能 | `toolbox` 数据库读取 | 与落盘投影并存，但访问面不同，容易误解 |
-
-`codex_skills.py` 的 `run_skill` 已经复用 Native 沙箱与 `skills/` 投影；原生终端挂载是唯一绕过共享投影的路径。
-
-## 目标布局
+## 目录与所有权
 
 ```text
 <workspace_root>/
-├── runtime/
-├── artifacts/
-└── tenants/<tenant_dir>/
-    ├── users/<user_dir>/codex/              # 用户级 Codex 状态（原 .codex_homes）
-    │   ├── home/                            # HOME
-    │   ├── config.toml
-    │   ├── threads/                         # rollout
-    │   └── tmp/
-    └── agents/<agent_dir>/users/<user_dir>/
-        ├── home/
-        ├── data/{tmp}/
-        ├── skills/
-        │   ├── drafts/<name>/
-        │   └── <name>@<hash12>/             # Native 与 Codex 共用
-        └── sessions/<session_dir>/{workspace,outputs}
+├── runtime/                            # 既有平台基础设施
+├── artifacts/                          # 已登记交付物
+└── tenants/<tenant_dir>/users/<user_dir>/
+    ├── .codex/                         # 完整 CODEX_HOME，由 CLI 管理
+    ├── home/<agent_dir>/               # 通用执行环境 HOME
+    ├── data/<agent_dir>/tmp/           # 智能体持久数据及临时区
+    ├── skills/<agent_dir>/
+    │   ├── drafts/<name>/
+    │   └── <name>@<hash12>/            # 按版本只读投影
+    └── sessions/<agent_dir>/<session_dir>/
+        ├── workspace/
+        └── outputs/
 ```
 
-- 会话、私有技能、HOME 和 data 继续按智能体隔离；`sessions.workspace_dir_name` 的唯一约束本来就是用户级，保留现有目录层级不影响唯一性。
-- Codex 线程按 `(tenant, user)` 共享，放在 `tenants/<tenant>/users/<user>/codex`，不放进 `agents/`，避免同一用户按智能体重复线程。
-- `codex` 加入布局保留名，显示名分配不得产生冲突。
+空间、用户、智能体和会话沿用数据库持久化的 `workspace_dir_name`。目录层次改变，授权和唯一性仍按数据库 ID 判断。会话名保留标题与 UUID。改名不移动目录，缺失主体、归属不一致或路径越界时拒绝分配。只按需创建当前资源，顶层基础设施与交付物沿用既有布局。
 
-## 路径模块
+## Runtime 边界
 
-新增 `nexus_platform/workspace_layout.py`，集中提供：
+- Worker 设置 `CODEX_HOME=<用户根>/.codex`，保留隔离的进程 `HOME`（沿用 `CODEX_HOME/user`），不把业务用户根作为进程 HOME。CLI 自行维护配置、插件、原生技能、状态库和线程文件。文件认证来源与用户状态目录分离，平台模型密钥不写入该目录。
+- 同一空间同一用户的 Codex 智能体可发现该用户安装的原生技能。原生技能不取得平台授权，不自动成为平台技能。平台私有技能按空间、智能体、用户隔离。需要转为平台技能时通过受控导入、扫描与审批。
+- CLI 进程需要维护自身状态。模型命令、普通文件工具和平台技能脚本不得获得用户根或 `.codex` 的通用访问权。按具体执行后端验证可见范围，不能用工作目录或环境变量代替隔离。无法保证所需隔离时拒绝相应执行。
+- 会话通过 `runtime_session_bindings` 选择线程。并发会话独立写入，恢复与分支复核来源权限。共享目录不授予浏览其他线程的权限。
 
-- `tenant_root()`、`user_root()`、`agent_user_root()`；
-- `codex_home(tenant_dir, user_dir)`；
-- `skill_workspace(tenant_dir, agent_dir, user_dir)`；
-- `session_paths(tenant_dir, agent_dir, user_dir, session_dir)`；
-- `remove_user_workspace()`、`remove_session_workspace()` 与旧路径探测。
+## 路径职责与执行
 
-Worker、Sandbox 与 Platform 删除逻辑只调用该模块，不再各自拼 `root / "tenants" / ...`。`workspace_names.resolve_workspace_dirs` 继续负责持久化名称，新增用户级目录名解析。
+| 模块 | 职责 |
+| --- | --- |
+| core | 纯路径契约与安全路径段校验，返回用户根、Codex 根、各智能体资源路径和会话路径，无数据库与文件副作用 |
+| platform | 校验主体归属、分配稳定名称、生成运行上下文、编排资源回收 |
+| sandbox | 按路径契约创建目录、校验真实边界、应用配额和锁、构建技能投影与挂载 |
+| Worker | 装配同一份路径和执行策略，连接 Native、Codex 与产物登记 |
 
-## 技能物料化
+Sandbox 不反向导入 Platform。API、Worker、清理任务与沙箱不得另拼业务路径。Native 与 Codex 使用同一会话的工作目录、输出目录、配额来源与文件变更锁。Codex 启动需要实际 cwd 时允许临时创建目录，退出后回收空目录。CLI 直接写入的配额强制能力按后端验证，文件工具计量不可替代系统配额。
 
-- 抽出共享 `SkillProjector`（基于 `nexus_sandbox.skills.project`），按内容哈希原子落盘到 `agents/<agent>/users/<user>/skills/<name>@<hash12>/`。
-- Codex 原生终端不再从数据库重复发布整套技能；改为从共享投影构建按 Run 过滤的视图（源文件硬链接或只读绑定 + 链接），保留现有规则：带依赖清单或无可执行解释器的技能不向原生终端暴露 `scripts/`。
-- 视图放在 `<workspace_root>/runtime/skill_views/<run_id>/`（与工作区同一文件系统，便于硬链接）并在 Run 结束时回收；不把视图写入 `CODEX_HOME`，也不加入沙箱可写根。
-- `SkillMount` 只保留 bwrap 命令组装、解释器探测、只读属性检查和视图过滤，不再包含从数据库写入技能文件的逻辑。
-- `toolbox` 保持数据库检索/加载/审批，不参与文件物化。
+## 平台技能
 
-## 迁移与回滚
+1. 数据库提供授权、版本与完整哈希。共享投影器按需原子发布到 `skills/<agent_dir>/<name>@<hash12>/`。短哈希仅用于命名，命中缓存也要核验完整清单与摘要，拒绝链接、越界、短哈希冲突与篡改。草稿独立挂载，保存仍经过审批。
+2. Native 与获准挂载平台技能的 Codex 自定义运行按 Run 从投影构建只读视图，复用现有运行时临时区，不新增顶层目录。视图只含本次授权版本，不挂整个技能缓存。优先只读绑定，无法绑定时使用校验后的只读副本。常驻容器不得沿用上次授权视图。
+3. Codex 原生模式不注入平台技能。自定义模式由 `toolbox` 按授权搜索和加载。原生终端按文件过滤解释器、依赖清单和脚本执行权限。需平台沙箱的脚本不进入终端视图，经 `run_skill` 使用原有依赖环境。平台技能不写进 `.codex`。
+4. 撤权立即拒绝后续调用并终止受影响执行。正常结束、取消、失租和异常恢复按 Run 回收视图，不删除共享缓存或其他活跃视图。
 
-新增 `python -m nexus_worker.workspace_migrate [--dry-run]`：
+## 回收与配置
 
-1. 读取数据库，把 `.codex_homes/<tenant_uuid>/users/<principal_uuid>` 解析成 `tenant_dir` / `user_dir`。
-2. 目标存在时比对后跳过；目标为空或不存在时原子移动（同盘 rename，跨盘复制后校验）。
-3. 无法解析的目录保留并报告，不猜测。
-4. 回滚保留旧目录副本，直到人工确认。
-
-运行期回退：新路径不存在且旧路径存在时继续使用旧路径并记录一次告警；删除逻辑同时检查两处。迁移完成并观察一个发布周期后删除回退代码。
-
-## 兼容与风险
-
-- 线程绑定只存 `thread_id` 与 rollout 内容无关，移动 `CODEX_HOME` 不需要数据库迁移；文件登录的 `auth.json` 随目录移动。
-- 共享 `skills/` 目录可能包含同一智能体历史版本的投影，现有 Native 行为已如此；不同智能体的目录仍然独立，不扩大可见范围。
-- Codex CLI 可能写入绝对路径缓存；迁移前停止 Worker 并排空 Run，迁移后首次启动由 CLI 重建缓存。
-- 删除逻辑必须同时覆盖新旧路径，避免迁移期重复占盘或删除失败。
-
-## 备选方案
-
-- **会话也扁平到用户级**：目录更短，但私有技能与 HOME 仍需智能体命名空间；收益有限，已按用户决定保留现层级。
-- **Codex 主目录放到 `agents/<agent>/users/<user>`**：会按智能体复制线程，违背用户级共享语义。
-- **复用 Native `home/` 作为 Codex HOME**：混合沙箱 dotfiles、CLI 配置和认证，扩大可写面。
+- 会话删除仅清理目标会话及其绑定线程记录。终态后清空无内容的会话父目录，不影响其他智能体和持久数据。
+- 智能体归档先停止新运行，保留可恢复数据。永久删除时按各用户的四类资源路径精确回收，仅清理归属该智能体的线程，保留用户 `.codex`。
+- 成员移除先撤权、终止并等待活跃执行退出，再按空间和用户回收，失败可重试。拒绝跟随链接、跨根删除及无归属证明的通配操作。
+- [配置与表单](../2026-12-19-codex-runtime-modes/design.md)只控制运行行为。表单不提供物理路径、CLI 安装位置或凭据文件输入。按首次部署实现，禁止后台扫描和删除历史目录。
