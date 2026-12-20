@@ -3,6 +3,10 @@
 ### Requirement: 工作区顶层与业务目录布局
 平台 MUST 保留 `runtime/` 与 `artifacts/` 两个顶层目录，在运行基础设施内管理系统技能与临时视图。业务用户根为 `tenants/<tenant_dir>/users/<user_dir>/`。其下只设 `runtime/` 与 `workspace/`。前者容纳独立的 `.codex/` 并预留 `.claude/`，后者支持 skills、sessions、data、home、project、tmp 及用户自定义目录。名称使用持久化映射。
 
+#### Scenario: 旧目录仍保留在用户根
+- **WHEN** 用户根存在旧版运行状态或业务目录
+- **THEN** Native 和 Codex MUST 只使用新布局，保留旧文件，不因旧目录存在拒绝启动。目标根被链接重定向时拒绝执行。
+
 #### Scenario: 首次运行与改名
 - **WHEN** 在空工作区运行两个智能体并修改显示名
 - **THEN** 已分配路径不变，不创建中间 agents 目录，不扫描历史目录，其他用户与空间的资源不可见

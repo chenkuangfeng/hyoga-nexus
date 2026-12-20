@@ -41,7 +41,7 @@ url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 
 ### Codex 登录与会话目录
 
-用户根为 `tenants/<tenant>/users/<user>/`。`runtime/.codex/` 保存 CLI 状态。Native 与 Codex 共用 `workspace/`，支持 `project/` 和自定义目录。受管子目录包括 `home/`、`data/`、`skills/`、`tmp/` 和 `sessions/<session>/outputs/`。检测到旧用户目录时拒绝启动执行，请先备份并明确导入来源。数据库迁移不会搬移工作文件。
+用户根为 `tenants/<tenant>/users/<user>/`。`runtime/.codex/` 保存 CLI 状态。Native 与 Codex 共用 `workspace/`，支持 `project/` 和自定义目录。受管子目录包括 `home/`、`data/`、`skills/`、`tmp/` 和 `sessions/<session>/outputs/`。旧目录可以原地保留。新运行只使用新路径，不自动导入旧登录状态或工作文件。
 
 最小配置为 `[codex]` 下设置 `enabled = true`。默认从 PATH 查找 `codex`，用平台模型认证。可用 `bin` 指定程序，或用 `login_source` 指定包含 `auth.json` 的登录目录。登录来源与运行状态分离，禁止将其设置为共享工作目录。
 

@@ -12,6 +12,10 @@
 - `artifacts/`：已登记的可下载交付物归档。
 - 用户根为 `tenants/<tenant>/users/<user>/`。`runtime/.codex/` 保存 CLI 状态。Native 与 Codex 共用 `workspace/`，支持 `project/` 和自定义目录。受管子目录包括 `home/`、`data/`、`skills/`、`tmp/` 和 `sessions/<session>/outputs/`。
 
+#### Scenario: 旧目录仍保留在用户根
+- **WHEN** 用户根存在旧版运行状态或业务目录
+- **THEN** Native 和 Codex MUST 只使用新布局，保留旧文件，不因旧目录存在拒绝启动。目标根被链接重定向时拒绝执行。
+
 #### Scenario: 空根首次执行
 - **WHEN** 同一用户启动不同智能体
 - **THEN** 共用用户级 CLI 状态、home 和 data，按绑定恢复会话，工作文件共享，草稿镜像与产物按会话隔离。

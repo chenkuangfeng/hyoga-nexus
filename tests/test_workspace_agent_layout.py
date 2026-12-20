@@ -287,14 +287,35 @@ def test_project_rules_reject_replacement_during_review(tmp_path):
         _run(confirmed_rules(store, SimpleNamespace(check=lambda: None), tmp_path))
 
 
-def test_legacy_workspace_requires_explicit_import(tmp_path):
-    from nexus_core.sandbox import SandboxError
+def test_legacy_workspace_does_not_block_native_or_codex(tmp_path, monkeypatch):
+    from types import SimpleNamespace
     from nexus_core.workspace import WorkspaceLayout
-    legacy = WorkspaceLayout(tmp_path, "t", "u").owner / "sessions"
-    legacy.mkdir(parents=True)
-    (legacy / "note").write_text("original")
+    from nexus_worker import codex
+    layout = WorkspaceLayout(tmp_path, "t", "u")
+    for name in (".codex", "sessions", "skills", "home", "data"):
+        legacy = layout.owner / name
+        legacy.mkdir(parents=True)
+        (legacy / "note").write_text("original")
+    monkeypatch.setattr(codex, "workspace_root", lambda: tmp_path)
+    context = SimpleNamespace(workspace_dirs=("t", "u", "first"), budgets={}, tenant_id="t")
+    holder = codex._prepare_session_workspace(context)
+    assert holder.workspace_dir == layout.workspace
+    assert holder.outputs_dir == layout.session("first") / "outputs"
+    assert codex.user_codex_home(tmp_path, "t", "u") == layout.codex_home
     manager = SandboxManager(SandboxSettings(enabled=True, backend="local", workspace_root=str(tmp_path), allow_local=True))
+    session = manager.session("t", "new", user_id="u")
+    _run(session.write_file("/workspace/note", "new", append=False))
+    assert (holder.workspace_dir / "note").read_text() == "new"
+    for name in (".codex", "sessions", "skills", "home", "data"):
+        assert (layout.owner / name / "note").read_text() == "original"
+
+
+@pytest.mark.parametrize("name", ["runtime", "workspace"])
+def test_redirected_workspace_still_rejected(tmp_path, name):
+    from nexus_core.sandbox import SandboxError
+    from nexus_sandbox.paths import check_user_layout
+    owner = tmp_path / "user"
+    owner.mkdir()
+    (owner / name).symlink_to(tmp_path, target_is_directory=True)
     with pytest.raises(SandboxError):
-        manager.session("t", "new", user_id="u")
-    assert (legacy / "note").read_text() == "original"
-    assert not (legacy.parent / "workspace").exists()
+        check_user_layout(owner)

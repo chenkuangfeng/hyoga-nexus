@@ -107,12 +107,9 @@ def open_regular(host: Path, roots: dict[str, Path] | None = None) -> int:
 
 
 def check_user_layout(owner: Path) -> None:
-    """首次部署仅接受新布局，遇到旧目录或重定向时保留现场并拒绝启动。"""
+    """仅校验目标布局，旧目录不参与运行时路径解析。"""
     if owner.resolve() != owner:
         raise SandboxError("sandbox_workspace_invalid")
-    for name in (".codex", "sessions", "skills", "home", "data"):
-        if os.path.lexists(owner / name):
-            raise SandboxError("sandbox_workspace_invalid", "Legacy user workspace requires explicit import")
     for name in ("runtime", "workspace"):
         if (owner / name).is_symlink():
             raise SandboxError("sandbox_workspace_invalid")
