@@ -129,7 +129,7 @@ def test_contract_streaming_text_and_tool_completion(runtime_kind, database, fak
                 task_id,
                 "contract-worker",
                 resolver=StaticCredentialResolver(),
-                codex_settings_override=CodexSettings(enabled=True, codex_bin=str(codex_bin)),
+                codex_settings_override=CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(codex_bin)),
             )
         )
 
@@ -197,7 +197,7 @@ def test_contract_approval_rejection_parity(runtime_kind, database, fake_codex_e
                     task_id,
                     "contract-worker",
                     resolver=StaticCredentialResolver(),
-                    codex_settings_override=CodexSettings(enabled=True, codex_bin=str(codex_bin)),
+                    codex_settings_override=CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(codex_bin)),
                 )
             )
             for _ in range(80):
@@ -262,7 +262,7 @@ def test_contract_cancellation_and_timeout_parity(runtime_kind, database, fake_c
                     task_c,
                     "contract-worker",
                     resolver=StaticCredentialResolver(),
-                    codex_settings_override=CodexSettings(enabled=True, codex_bin=str(codex_bin)),
+                    codex_settings_override=CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(codex_bin)),
                 )
             )
         # 两端均等待模型执行，避免将准备阶段的数据库事务误当作执行中取消。
@@ -313,7 +313,7 @@ def test_contract_cancellation_and_timeout_parity(runtime_kind, database, fake_c
                 task_t,
                 "contract-worker",
                 resolver=StaticCredentialResolver(),
-                codex_settings_override=CodexSettings(enabled=True, codex_bin=str(codex_bin)),
+                codex_settings_override=CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(codex_bin)),
             )
         )
 

@@ -49,15 +49,22 @@ url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 
 ### Codex 模式与技能
 
-在现有 `[codex]` 中配置，API 与 Worker 应使用相同配置并一起重启。Codex 模式属于智能体配置：新建默认 `original`，自定义业务助手选择 `custom`。部署级不再接受 `instruction_mode`，出现时配置校验失败并要求删除。Nexus 为每个用户指定共享状态目录，`codex_home` 仅作为文件登录来源。
+在现有 `[codex]` 中配置，API 与 Worker 应使用相同配置并一起重启。Codex 模式属于智能体配置：新建默认 `original`，自定义业务助手选择 `custom`。部署级不再接受 `instruction_mode`，出现时配置校验失败并要求删除。Nexus 为每个用户指定共享状态目录，`codex_home` 仅作为文件登录来源。CLI 版本只校验最低协议门槛（`>= 0.125.0`）并用于诊断；自定义提示词、技能隔离和 `steer` 等版本相关能力由运维在 `[codex]` 中按所装版本实测后声明，未声明即拒绝。
 
 | 配置 | 缺省值 | 作用 |
 | --- | --- | --- |
-| `strict_isolation` | `false` | 启用后全部署 Codex 仅接受已验证的 Linux CLI 0.167.2、0.178.0。目录检查失败、发现会话和项目根之外的技能或版本不支持会终止运行。 |
+| `custom_mode` | `false` | 允许智能体使用自定义提示词模式。开启前须确认该 CLI 的提示词抑制与 AGENTS.md 屏蔽有效；开启时 `prompt_profile` 必填。 |
+| `prompt_profile` | `""` | 自定义模式的工具说明档案，对应适配器 `resources/tool_guidelines-<profile>.json`。 |
+| `isolated_skills` | `false` | 声明该 CLI 已通过技能隔离与动态工具回环验收。 |
+| `steer` | `false` | 声明该 CLI 已验证运行中追加指令 `turn/steer`。 |
+| `strict_isolation` | `false` | 启用后全部署 Codex 在启动线程前复查技能目录；目录检查失败或发现越界技能会终止运行。需同时声明 `isolated_skills = true`。 |
 | `skill_write_tenants` | `[]` | 授权空间 UUID 字符串数组。非空须启用严格隔离。 |
 | `native_shell_tenants` | `[]` | 明确允许完整终端的 Linux 试点空间，必须是上一项的子集，且 `network_access=false`。 |
 | `network_access` | `false` | 命令联网权限上限。两种模式均可单独禁用。 |
 | `startup_timeout_seconds` | `15` | CLI 握手、线程准备和 Turn 提交的启动超时，`1–120` 秒。 |
+| `[codex.features]` | 平台默认三项 | 传给 `codex app-server` 的 `features.<名字>=<布尔>` 加固开关。整段替换平台默认值；0.178.0 起不认识的键会拒绝启动。 |
+
+升级或更换 CLI 时：按 `codex features list` 调整 `[codex.features]` 的键名，运行 `uv run python -m nexus_worker.codex_check` 验证启动参数与握手，再打开 `custom_mode` / `isolated_skills` / `steer`。未配置 `[codex.features]` 时使用 `skip_host_skill_discovery=true`、`skill_mcp_dependency_install=false`、`memories=false`。
 
 两种 Codex 模式均可在智能体表单调整启动超时、开启严格隔离或禁止命令联网。未设置的限制继承部署，不能放宽部署安全策略。
 

@@ -367,20 +367,14 @@ async def execute_codex_context(
     except ValueError:
         raise RuntimeFault("runtime_not_configured") from None
 
-    cli_version: str | None = None
-    steer_enabled = False
-    probe = None
+    # 能力由部署在 [codex] 中按所装 CLI 手工声明；这里的版本只作最低协议门槛和诊断。
+    steer_enabled = settings.steer
     if codex_client_factory is None:
         probe = await run_db(probe_codex_cli_sync, settings.codex_bin)
         if not probe.available or not probe.version_supported:
             raise RuntimeFault("runtime_unavailable")
-        cli_version = probe.version_text
-        steer_enabled = probe.capabilities().supports("steer")
-        if mode == "custom" and not probe.supports_custom_mode:
-            raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_prompt_version"})
-    else:
-        # 测试或注入客户端时以已验证的资源版本组装提示词。
-        cli_version = "codex-cli 0.178.0"
+    if mode == "custom" and not settings.custom_mode:
+        raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_custom_mode_disabled"})
 
     try:
         policy = NativePolicy(**context.budgets.get("behavior", {}))
@@ -426,9 +420,8 @@ async def execute_codex_context(
     extra_args = sandbox_args(read_only, settings.network_access, workspace_holder.outputs_dir)
     extra_env = {"HOME": str(user_home), "USERPROFILE": str(user_home)}
     overrides = [
-        "features.skip_host_skill_discovery=true", "features.skill_mcp_dependency_install=false",
-        # 0.167.2 与 0.178.0 均只识别 features.memories；旧键 features.memory 会被忽略，0.178.0 直接拒绝启动。
-        "features.memories=false",
+        # 加固开关的名称由部署按所装 CLI 版本维护；未配置时使用平台默认集合。
+        *(f"features.{name}={'true' if enabled else 'false'}" for name, enabled in settings.feature_flags),
         'shell_environment_policy.exclude=["OPENAI_API_KEY","NEXUS_CODEX_API_KEY","NEXUS_MCP_BEARER_TOKEN"]',
     ]
     if mode == "custom":
@@ -436,8 +429,8 @@ async def execute_codex_context(
         overrides.extend(["include_permissions_instructions=false", "include_environment_context=false",
                           "include_collaboration_mode_instructions=false", "project_doc_max_bytes=0"])
     if settings.strict_isolation:
-        if codex_client_factory is not None or not probe.supports_isolated_skills:
-            raise RuntimeFault("runtime_capability_unavailable")
+        if codex_client_factory is not None or not settings.isolated_skills:
+            raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_skills_not_verified"})
         overrides.extend(["features.multi_agent=false", "features.goals=false", 'web_search="disabled"'])
     for override in overrides:
         extra_args.extend(["-c", override])
@@ -530,7 +523,7 @@ async def execute_codex_context(
     if mode == "custom":
         role, locale, knowledge = _instruction_context(context)
         base_instructions = custom_base_instructions(
-            role=role, version_text=cli_version or "codex-cli 0.178.0",
+            role=role, profile=settings.prompt_profile,
             tool_access=effective_tool_access, network_access=settings.network_access,
             native_tools=native_tools, progress_hint=context.public_progress,
             channel_locale=locale, knowledge_catalog=knowledge,

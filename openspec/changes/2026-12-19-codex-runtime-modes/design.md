@@ -6,6 +6,10 @@
 
 Alembic 迁移为所有 Codex 智能体版本写入 mode：有平台绑定或非默认角色提示词时写 custom，否则写 original，同时删除旧键。部署级 `[codex].instruction_mode` 删除；保留已有超时、隔离、联网覆盖，按部署策略锁定安全开关。升级说明要求先排空 Codex 在途 Run；残留的旧协议待审批或可恢复 Run 以 `runtime_unavailable` 终止，不重放。删除 legacy（无 `toolbox_v2` 标记与 `dynamic_tools` 技能写桥）和 `instruction_mode` 分支及其测试夹具。
 
+## 部署声明与 CLI 升级
+
+代码不维护 CLI 版本白名单。`[codex]` 新增 `custom_mode`、`isolated_skills`、`steer`、`prompt_profile` 与 `[codex.features]`：运维按所装版本实测后声明，未声明即拒绝对应能力（fail-closed），检测到的版本文本只用于最低门槛（`>= 0.125.0`）和诊断。`custom_mode=true` 要求非空 `prompt_profile`，`strict_isolation=true` 要求 `isolated_skills=true`；`[codex.features]` 整段替换平台默认加固集合，避免新版本改名后继续传旧键。`runtime_capability_unavailable` 的原因（`codex_custom_mode_disabled`、`codex_skills_not_verified`、`codex_prompt_profile`、`codex_prompt_resource`、`codex_global_agents`、`codex_skill_isolation`）纳入落库与界面文案。`nexus_worker.codex_check` 使用真实启动参数（含加固键、严格隔离与自定义覆盖）完成握手，作为人工升级的准入门禁。
+
 ## 用户级 CODEX_HOME
 
 路径为 `<workspace_root>/.codex_homes/<tenant_id>/users/<principal_id>/`，位于可写工作区之外，不加入沙箱可写根，`HOME` 指向其中的 `user/`。选择用户级而非会话级的依据与约束：
@@ -22,7 +26,7 @@ Alembic 迁移为所有 Codex 智能体版本写入 mode：有平台绑定或非
 Worker 在构造上下文之前解析模式，跳过 Native 目录与常驻记忆拼装，保留身份、预算、授权、附件与取消检查。新建、恢复、分支共用策略。
 
 - **原生**：省略 baseInstructions 和 developerInstructions，不传空串，保留 CLI 默认生成的权限与环境说明。不注册平台 MCP、不投射平台技能。
-- **自定义**：组装后的系统提示词只写入 baseInstructions，不写 developerInstructions。设置 `include_permissions_instructions=false`、`include_environment_context=false`、`include_collaboration_mode_instructions=false`，由平台写入一段按实际沙箱和审批策略生成的简短权限说明。`project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，平台不在 CODEX_HOME 放置全局 AGENTS.md，启动前确认 CODEX_HOME 中不存在 `AGENTS.md`/`AGENTS.override.md`，存在则拒绝启动。能力探测对每个支持的 CLI 版本验证屏蔽效果，未验证版本拒绝自定义模式。不删除工作区文件，模型显式读取按文件权限处理。
+- **自定义**：组装后的系统提示词只写入 baseInstructions，不写 developerInstructions。设置 `include_permissions_instructions=false`、`include_environment_context=false`、`include_collaboration_mode_instructions=false`，由平台写入一段按实际沙箱和审批策略生成的简短权限说明。`project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，平台不在 CODEX_HOME 放置全局 AGENTS.md，启动前确认 CODEX_HOME 中不存在 `AGENTS.md`/`AGENTS.override.md`，存在则拒绝启动。自定义模式仅在部署声明 `custom_mode=true` 时启用，工具说明取 `prompt_profile` 档案；未声明时拒绝并保留原因。不删除工作区文件，模型显式读取按文件权限处理。
 - 普通 turn/start 仅提交用户原文和附件。跨 Runtime 续接或线程丢失时按共享契约单独补齐授权历史，禁止回灌旧指令、目录和已撤权资料。
 - 策略摘要涵盖模式、有效权限、MCP 声明（含授权工具集合摘要）和技能来源版本。仅提示词变化时，以 resume 携带新 baseInstructions 沿用线程（能力探测确认 CLI 支持覆盖，否则新建线程）；其他项变化时拒绝旧线程和进程复用。轨迹区分平台提交、CLI 实报与未知项，不推断不可见系统内容。
 
@@ -35,7 +39,7 @@ Worker 在构造上下文之前解析模式，跳过 Native 目录与常驻记�
 3. **通用行为**：参考 Native 选取进展说明（`PUBLIC_PROGRESS_HINT`）与渠道语言（`channel:locale`）；有知识库绑定时附可读知识库名称清单（与 Native 知识库目录同源、同授权）。不注入常驻记忆和全量技能目录：记忆走按需工具，技能走 `toolbox` 按需检索与加载。
 4. **权限说明**：一至两句描述沙箱、联网与审批，替代 CLI 默认长文。
 
-不摘取 AGENTS.md 规范、代码校验、最终回复中的代码格式等编码段落。CLI 升级时随能力探测核对工具段落，有差异先更新资源文件再放开版本。
+不摘取 AGENTS.md 规范、代码校验、最终回复中的代码格式等编码段落。CLI 升级时核对工具段落，有差异先更新资源文件并调整 `prompt_profile`。
 
 ## MCP 与技能
 

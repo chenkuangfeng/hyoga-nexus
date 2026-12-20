@@ -116,7 +116,7 @@ keepalive_expiry_seconds = 5.0
 # Run 空闲达到该秒数（没有新事件）时报告。最小 30。
 idle_seconds = 300
 # Run 最新的工具调用以相同名称和参数重复达到该次数时报告。最小 2。
-repeat_threshold = 3r
+repeat_threshold = 3
 # worker 检查每个运行中 Run 的间隔秒数。最小 5。worker 启动时读取。
 interval_seconds = 30
 
@@ -306,3 +306,19 @@ auth_mode = "model_profile"
 # workspace-write 沙箱内是否放行原生命令网络访问（多租户默认关闭；网络控制能力未验证前保持 unverified）。
 network_access = false
 startup_timeout_seconds = 15
+# 以下能力由运维按所装 CLI 实测后手工声明，缺省关闭；未声明的能力会在运行时拒绝。
+# 自定义提示词模式（提示词抑制与 AGENTS.md 屏蔽已验证）；开启时 prompt_profile 必填。
+custom_mode = false
+# 严格技能隔离与动态工具回环已验证；strict_isolation = true 时必须开启。
+isolated_skills = false
+# 运行中追加指令 turn/steer 已验证。
+steer = false
+# 自定义模式使用的工具说明档案，对应适配器 resources/tool_guidelines-<profile>.json。
+prompt_profile = ""
+
+# 传给 codex app-server 的加固开关，按所装 CLI 版本维护。整段替换平台默认值；
+# 0.178.0 起不认识的键会拒绝启动，升级 CLI 后先用 `uv run python -m nexus_worker.codex_check` 验证。
+[codex.features]
+skip_host_skill_discovery = true
+skill_mcp_dependency_install = false
+memories = false

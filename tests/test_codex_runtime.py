@@ -596,11 +596,15 @@ def test_probe_version_gate_and_clean_env_scrubbing(fake_codex_env, monkeypatch)
     assert matrix.supports("approvals") is True
     assert matrix.status_of("network_control") == "unverified"
     assert matrix.supports("network_control") is False
-    assert matrix.supports("steer") == (sys.platform == "linux")
+    # Capability declarations come from deployment config, not the detected version.
+    assert matrix.supports("steer") is False
+    assert probe_ok.capabilities(steer_verified=True).supports("steer") is True
 
-    # The version floor alone must never imply that initialize succeeded.
+    # The version floor alone must never imply that initialize succeeded or that steer is declared.
     set_scenario(version="codex-cli 0.125.0")
-    assert not asyncio.run(probe_codex_runtime(str(codex_bin))).capabilities().supports("steer")
+    older = asyncio.run(probe_codex_runtime(str(codex_bin)))
+    assert older.version_supported
+    assert not older.capabilities().supports("steer")
     assert asyncio.run(probe_codex_runtime(str(codex_bin))).handshake_verified
     set_scenario(version="codex-cli 0.125.0", fail_initialize=True)
     failed = asyncio.run(probe_codex_runtime(str(codex_bin)))
@@ -770,6 +774,8 @@ def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
     principal, tenant, _, _, session = _create_codex_stack(database, tools=("search_knowledge", "load_skill"))
     settings = CodexSettings(
         enabled=True,
+        custom_mode=True,
+        prompt_profile="0.178.0",
         codex_bin=str(codex_bin),
         auth_mode="model_profile",
     )
@@ -904,7 +910,7 @@ def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
 def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
     """自定义模式只写平台基础指令并屏蔽工程文档；原生模式不覆盖 CLI 默认。"""
     binary, scenario, state, _ = fake_codex_env
-    settings = CodexSettings(enabled=True, codex_bin=str(binary), auth_mode="model_profile", network_access=True)
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary), auth_mode="model_profile", network_access=True)
     scenario(emit_tools=False, answer="ok")
 
     principal, tenant, _, _, session = _create_codex_stack(
@@ -961,7 +967,7 @@ def test_codex_inflight_approval_session_grant_immediate_revocation_and_guard(
     install_channels(database, RunEventSettings(backend="memory"))
     codex_bin, set_scenario, read_state, _ = fake_codex_env
     principal, tenant, _, _, session = _create_codex_stack(database)
-    settings = CodexSettings(enabled=True, codex_bin=str(codex_bin), auth_mode="model_profile")
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(codex_bin), auth_mode="model_profile")
 
     # 1. Policy approval -> approve with remember='session' -> worker wakes in-flight & sends single 'accept'
     set_scenario(mode="approval_command", command="pytest tests/")
@@ -1062,7 +1068,7 @@ def test_codex_cancellation_and_unexpected_crash_outcomes(database, fake_codex_e
     install_channels(database, RunEventSettings(backend="memory"))
     codex_bin, set_scenario, read_state, _ = fake_codex_env
     principal, tenant, _, _, session = _create_codex_stack(database)
-    settings = CodexSettings(enabled=True, codex_bin=str(codex_bin), auth_mode="model_profile")
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(codex_bin), auth_mode="model_profile")
 
     # 1. Active cancellation sends turn/interrupt and settles as `cancelled`
     set_scenario(mode="wait_for_interrupt")
@@ -1176,7 +1182,7 @@ def test_read_only_home_isolation_and_policy_confirmation(database, fake_codex_e
     login.mkdir()
     (login / "auth.json").write_text("{}", encoding="utf-8")
     (login / "config.toml").write_text("# not imported", encoding="utf-8")
-    settings = CodexSettings(enabled=True, codex_bin=str(binary), auth_mode="codex_home",
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary), auth_mode="codex_home",
                              codex_home=login, network_access=True)
     principal, tenant, _, _, session = _create_codex_stack(
         database, budgets={"behavior": {"tool_access": "read_only"}}, protocol="openai_chat_completions",
@@ -1243,7 +1249,7 @@ def test_user_home_is_shared_and_rollouts_are_reclaimed(tmp_path):
 def test_codex_usage_resume_replay_and_budget(database, fake_codex_env):
     """复现真实 CLI 两次调用、重复通知、旧线程回放及累计超限。"""
     binary, scenario, _, overload = fake_codex_env
-    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary))
     principal, tenant, _, _, session = _create_codex_stack(database, budgets={"max_tokens": 200})
     overload(1)
     for index, (baseline, usage, expected, status) in enumerate([
@@ -1315,7 +1321,7 @@ def test_rpc_backoff_shares_one_deadline(monkeypatch):
 def test_resume_keeps_binding_until_confirmed_replacement(database, fake_codex_env):
     """临时失败不重建，二次失败不删除，只有成功替换才发出重建事件。"""
     binary, scenario, state, _ = fake_codex_env
-    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary))
     principal, tenant, _, _, session = _create_codex_stack(database)
     missing = "no rollout found for thread id thr_1"
     cases = [
@@ -1355,7 +1361,7 @@ def test_codex_replacement_fenced_and_transactional(database, fake_codex_env, mo
     from nexus_platform.sessions import codex_bindings
 
     binary, scenario, state, _ = fake_codex_env
-    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary))
     principal, tenant, _, _, session = _create_codex_stack(database)
     with database() as db, db.begin():
         codex_bindings.upsert_codex_binding(db, session.id, "old")
@@ -1400,7 +1406,7 @@ def test_runtime_switch_rebuilds_from_authorized_history(database, fake_codex_en
     from nexus_platform.sessions.codex_bindings import get_codex_binding
 
     binary, scenario, state, _ = fake_codex_env
-    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary))
     principal, tenant, profile, agent, session = _create_codex_stack(database)
     seen = []
 
@@ -1444,7 +1450,7 @@ def test_queued_prompts_and_missing_confirmation(database, fake_codex_env):
     from nexus_platform.sessions.codex_bindings import get_codex_binding
 
     binary, scenario, state, _ = fake_codex_env
-    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary))
     principal, tenant, _, _, session = _create_codex_stack(database)
     scenario(emit_tools=False)
     for i in range(2):
@@ -1470,7 +1476,7 @@ def test_queued_prompts_and_missing_confirmation(database, fake_codex_env):
 def test_branch_rebuilds_after_parent_advances(database, fake_codex_env, truncated):
     """截断分支及创建后父线程继续对话的完整分支，首轮必须按当时的上界重建。"""
     binary, scenario, state, _ = fake_codex_env
-    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary))
     principal, tenant, _, _, session = _create_codex_stack(database)
 
     def send(target, text):
@@ -1501,7 +1507,7 @@ def test_branch_rebuilds_after_parent_advances(database, fake_codex_env, truncat
 def test_codex_compaction_lifecycle(database, fake_codex_env, completed):
     """压缩不额外请求模型，不虚构压缩前后用量，未完成记录收敛为中断。"""
     binary, scenario, _, _ = fake_codex_env
-    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary))
     principal, tenant, _, _, session = _create_codex_stack(database)
     scenario(emit_tools=False, compaction=["item/started"] * 2 + ["item/completed"] * (2 if completed else 0))
     with database() as db:
@@ -1526,7 +1532,7 @@ def test_codex_compaction_lifecycle(database, fake_codex_env, completed):
 def test_automation_forces_read_only_across_thread_and_approval(database, fake_codex_env, mode):
     """普通智能体执行只读自动化时，线程和反向审批都必须采用只读限制。"""
     binary, scenario, state, _ = fake_codex_env
-    settings = CodexSettings(enabled=True, codex_bin=str(binary), network_access=True)
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary), network_access=True)
     principal, tenant, _, _, session = _create_codex_stack(database)
     scenario(mode=mode, command="pytest tests/")
     with database() as db:
@@ -1619,7 +1625,7 @@ def test_missing_usage_is_not_zero_cost_success(database, fake_codex_env, usage)
     scenario(mode="metered", usage=usage)
     with database() as db:
         run, _ = create_run(db, principal, tenant.id, session.id, message="charge", idempotency_key="charge")
-    asyncio.run(_claim_and_run_async(database, CodexSettings(enabled=True, codex_bin=str(binary))))
+    asyncio.run(_claim_and_run_async(database, CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary))))
     with database() as db:
         assert db.get(RunRecord, run.id).status == "failed"
         row = db.scalar(select(RunTrajectoryRecord).where(RunTrajectoryRecord.run_id == run.id))
@@ -1653,7 +1659,7 @@ def test_codex_skips_resident_memory_on_resume(database, fake_codex_env, monkeyp
     from test_memory_snapshot import _publish
 
     binary, scenario, state, _ = fake_codex_env
-    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary))
     principal, tenant, _, _, session = _create_codex_stack(database)
     scenario(answer="tainted-reply", emit_tools=False)
     with database() as db:
@@ -1700,10 +1706,55 @@ def test_queued_codex_run_never_migrates_implicitly(database, fake_codex_env):
         update_agent(db, principal, tenant.id, agent.id, name=agent.name, description=agent.description,
                      runtime_type="native", instructions=agent.instructions, model_profile_id=model.id,
                      budgets=agent.budgets, bindings=[])
-    asyncio.run(_claim_and_run_async(database, CodexSettings(enabled=True, codex_bin=str(binary)),
+    asyncio.run(_claim_and_run_async(database, CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary)),
                                      model_factory=lambda _: pytest.fail("unexpected native execution")))
     with database() as db:
         assert db.get(RunRecord, run.id).error_code == "runtime_capability_unavailable"
+    assert not state()["calls"]
+
+
+def test_codex_custom_mode_requires_deployment_declaration(database, fake_codex_env):
+    """未声明 custom_mode 时拒绝自定义模式，并保留可诊断原因。"""
+    binary, _, state, _ = fake_codex_env
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="custom", idempotency_key="undeclared")
+    asyncio.run(_claim_and_run_async(database, CodexSettings(enabled=True, codex_bin=str(binary))))
+    with database() as db:
+        row = db.get(RunRecord, run.id)
+        assert row.error_code == "runtime_capability_unavailable"
+        assert row.error_details == {"reason": "codex_custom_mode_disabled"}
+    assert not state()["calls"]
+
+
+def test_codex_prompt_profile_resource_is_required(database, fake_codex_env):
+    """自定义模式缺少提示词档案时拒绝启动，不退回内置提示词。"""
+    binary, _, state, _ = fake_codex_env
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="custom", idempotency_key="profile")
+    settings = CodexSettings(enabled=True, codex_bin=str(binary), custom_mode=True, prompt_profile="9.9.9")
+    asyncio.run(_claim_and_run_async(database, settings))
+    with database() as db:
+        row = db.get(RunRecord, run.id)
+        assert row.error_code == "runtime_capability_unavailable"
+        assert row.error_details == {"reason": "codex_prompt_resource"}
+    assert not state()["calls"]
+
+
+def test_codex_strict_isolation_requires_declaration(database, fake_codex_env):
+    """严格隔离未声明 isolated_skills 时拒绝启动。"""
+    binary, _, state, _ = fake_codex_env
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="strict", idempotency_key="strict")
+    settings = CodexSettings(enabled=True, codex_bin=str(binary), custom_mode=True,
+                             prompt_profile="0.178.0", strict_isolation=True)
+    asyncio.run(_claim_and_run_async(database, settings))
+    with database() as db:
+        row = db.get(RunRecord, run.id)
+        assert row.error_code == "runtime_capability_unavailable"
+        assert row.error_details == {"reason": "codex_skills_not_verified"}
     assert not state()["calls"]
 
 
@@ -1719,7 +1770,7 @@ def test_codex_steer_receipt(database, fake_codex_env, monkeypatch, ack):
     binary, scenario, _, _ = fake_codex_env
     scenario(mode="steer", ack=ack)
     principal, tenant, _, _, session = _create_codex_stack(database)
-    settings = CodexSettings(enabled=True, codex_bin=str(binary), auth_mode="model_profile")
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary), auth_mode="model_profile", steer=True)
     with database() as db:
         run, _ = create_run(db, principal, tenant.id, session.id, message="start", idempotency_key="start")
     from nexus_api.schemas.platform import RunView
@@ -1769,7 +1820,7 @@ def test_custom_profile_uses_private_bridge(database, fake_codex_env, auth, prot
 
     binary, _, state, _ = fake_codex_env
     principal, tenant, _, _, session = _create_codex_stack(database, protocol=protocol)
-    settings = CodexSettings(enabled=True, codex_bin=str(binary), auth_mode=auth)
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary), auth_mode=auth)
     with database() as db:
         run, _ = create_run(db, principal, tenant.id, session.id, message="private-input", idempotency_key="protocol")
     asyncio.run(_claim_and_run_async(database, settings))
@@ -1797,7 +1848,7 @@ def test_transport_diagnostics_are_bounded_and_safe(database, fake_codex_env, ca
     binary, scenario, state, _ = fake_codex_env
     scenario(exit_at=method, hold_open=hold, stderr_secret="secret-on-stderr")
     principal, tenant, _, _, session = _create_codex_stack(database)
-    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary))
     with database() as db:
         run, _ = create_run(db, principal, tenant.id, session.id, message="private-input", idempotency_key="closed")
     asyncio.run(asyncio.wait_for(_claim_and_run_async(database, settings), timeout=5))
@@ -1825,18 +1876,22 @@ def test_worker_codex_check_isolated_handshake(fake_codex_env):
     from nexus_worker.codex import profile_provider_args
 
     binary, scenario, state, _ = fake_codex_env
-    settings = CodexSettings(enabled=True, codex_bin=str(binary))
-    assert asyncio.run(check_handshake(settings)) == {"version": "0.167.2", "initialize": "ok"}
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=str(binary))
+    result = asyncio.run(check_handshake(settings))
+    assert result["version"] == "0.167.2" and result["initialize"] == "ok"
+    assert result["declared"] == {"custom_mode": True, "isolated_skills": False, "steer": False}
+    assert result["features"]["memories"] is False
     assert [c["method"] for c in state()["calls"]] in (["initialize"], ["initialize", "initialized"])
     assert 'model_providers.nexus_provider.wire_api="responses"' in state()["last_argv"]
+    assert "features.memories=false" in state()["last_argv"]
     assert "NEXUS_MCP_BEARER_TOKEN" not in state()["last_env_keys"]
     assert not Path(state()["home"]).exists()
     assert profile_provider_args("", "openai_chat_completions") == []
     assert 'model_providers.nexus_provider.wire_api="responses"' in profile_provider_args("http://localhost", None)
     scenario(exit_at="initialize")
-    assert asyncio.run(check_handshake(settings)) == {
-        "version": "0.167.2", "error": "transport_closed", "exit_code": 17, "diagnostic": "configuration",
-    }
+    failed = asyncio.run(check_handshake(settings))
+    assert failed["version"] == "0.167.2" and failed["error"] == "transport_closed"
+    assert failed["exit_code"] == 17 and failed["diagnostic"] == "configuration"
 
 
 @pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires an explicit local CLI")
@@ -1856,7 +1911,7 @@ def test_worker_real_cli_profile(database, tmp_path, monkeypatch, mode):
             super().do_POST()
 
     monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker space")
-    settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"],
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"],
                              auth_mode="model_profile", network_access=True)
     assert asyncio.run(check_handshake(settings)).get("initialize") == "ok"
     with ThreadingHTTPServer(("127.0.0.1", 0), LocalResponses) as server:
@@ -1922,7 +1977,7 @@ def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol, mode):
     monkeypatch.setattr("nexus_runtimes.native.models.factory.provider_client",
                         lambda *a, **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond)))
     monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker space")
-    settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"])
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"])
     principal, tenant, model, _, session = _create_codex_stack(database, protocol=protocol, mode=mode)
     with database() as db, db.begin():
         profile = db.get(ModelProfileRecord, model.id)
@@ -2023,8 +2078,8 @@ def test_cli_codex_skill_authoring(database, tmp_path, monkeypatch):
         setup.setattr("nexus_platform.skills.codex.authoring_tools", lambda *_: frozenset(names))
         principal, tenant, model, agent, session = _create_codex_stack(
             database, tools=names, protocol="openai_chat_completions")
-    settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"],
-                             strict_isolation=True, skill_write_tenants=(str(tenant.id),))
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"],
+                             strict_isolation=True, isolated_skills=True, skill_write_tenants=(str(tenant.id),))
     monkeypatch.setattr("nexus_platform.configuration.codex_settings", lambda: settings)
     monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker")
     requests = []
@@ -2209,7 +2264,7 @@ def test_cli_platform_mcp_roundtrip(database, tmp_path, monkeypatch, protocol):
     endpoint = endpoint_app(lambda: database)
     app = Starlette(routes=[Mount("/mcp", endpoint)], lifespan=endpoint.router.lifespan_context)
     with _serve(app) as base:
-        settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"])
+        settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"])
         asyncio.run(asyncio.wait_for(_claim_and_run_async(database, settings), 45))
     with database() as db:
         row = db.get(RunRecord, run.id)
@@ -2238,6 +2293,7 @@ def test_codex_skill_policy_configuration(tmp_path):
     path.write_text(f'''[codex]
 enabled=true
 strict_isolation=true
+isolated_skills=true
 skill_write_tenants=["{scope}"]
 default_tools=["load_skill", "load_skill"]
 default_skills=["demo-ping"]
@@ -2247,6 +2303,52 @@ native_default_skills=["weekly-report"]
     assert settings.skill_write_tenants == (scope,)
     # 旧部署可以保留这些键，加载时忽略，不向外暴露。
     assert not any(hasattr(settings, key) for key in ("default_tools", "default_skills", "native_default_skills"))
+
+
+def test_codex_capability_declarations_are_config_driven(tmp_path):
+    """能力与 CLI 加固开关由部署配置声明，默认保守关闭。"""
+    from nexus_platform.configuration import codex_settings, DatabaseConfigurationError
+
+    path = tmp_path / "nexus.toml"
+    path.write_text('[codex]\nenabled=true\n')
+    settings = codex_settings(path)
+    assert settings.custom_mode is False
+    assert settings.isolated_skills is False
+    assert settings.steer is False
+    assert settings.prompt_profile == ""
+    assert ("memories", False) in settings.feature_flags
+
+    path.write_text('[codex]\nenabled=true\ncustom_mode=true\n')
+    with pytest.raises(DatabaseConfigurationError, match="prompt_profile"):
+        codex_settings(path)
+    path.write_text('[codex]\nenabled=true\nstrict_isolation=true\n')
+    with pytest.raises(DatabaseConfigurationError, match="isolated_skills"):
+        codex_settings(path)
+    for invalid in ('custom_mode="yes"', 'prompt_profile="../x"', 'steer=1'):
+        path.write_text("[codex]\n" + invalid)
+        with pytest.raises(DatabaseConfigurationError):
+            codex_settings(path)
+
+    path.write_text('''[codex]
+enabled=true
+custom_mode=true
+prompt_profile="0.178.0"
+steer=true
+[codex.features]
+memories = true
+new_flag = false
+''')
+    settings = codex_settings(path)
+    assert settings.custom_mode is True and settings.steer is True
+    assert settings.prompt_profile == "0.178.0"
+    assert settings.feature_flags == (("memories", True), ("new_flag", False))
+
+    path.write_text('[codex]\nenabled=true\n[codex.features]\nmemories = "no"\n')
+    with pytest.raises(DatabaseConfigurationError):
+        codex_settings(path)
+    path.write_text('[codex]\nenabled=true\n[codex.features]\nbad-name = true\n')
+    with pytest.raises(DatabaseConfigurationError):
+        codex_settings(path)
 
 
 @pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN") or not Path("/usr/bin/bwrap").exists(),
@@ -2263,8 +2365,8 @@ def test_cli_native_skill_mount(database, tmp_path, monkeypatch):
     principal, tenant, model, agent, session = _create_codex_stack(database,
         tools=("load_skill", "search_skills", "read_skill_file", "run_skill"), protocol="openai_chat_completions")
     scope = (str(tenant.id),)
-    settings = CodexSettings(enabled=True, codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"], strict_isolation=True,
-                             skill_write_tenants=scope, native_shell_tenants=scope)
+    settings = CodexSettings(enabled=True, custom_mode=True, prompt_profile="0.178.0", codex_bin=os.environ["NEXUS_TEST_CODEX_BIN"], strict_isolation=True,
+                             isolated_skills=True, skill_write_tenants=scope, native_shell_tenants=scope)
     monkeypatch.setattr("nexus_platform.configuration.codex_settings", lambda: settings)
     monkeypatch.setattr("nexus_worker.codex.workspace_root", lambda: tmp_path / "worker")
     monkeypatch.setattr(service, "exec_skill_available", lambda *_: True)

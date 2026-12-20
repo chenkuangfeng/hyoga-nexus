@@ -4,7 +4,7 @@
 
 经核对官方 Python 包与 `codex-cli` 的 `app-server` JSON-RPC 2.0 协议，高层封装未完整暴露反向审批请求、提权拦截、细粒度 `item/*` 通知及 `-32001` 过载退避所需的底层双向通道。按总体架构第 2.3 节前提，`adapters/codex/` 直接封装 `codex app-server --listen stdio://` 换行分隔双向 JSON-RPC 2.0 协议，并实现 `AgentRuntime` 端口：
 
-- **三态能力矩阵（`capabilities/`、`adapters/codex/probe.py`）**：`RuntimeCapabilityMatrix` 维护 12 项能力的 `supported | unsupported | unverified` 状态。`probe_codex_cli_sync` / `probe_codex_runtime` 执行 `--version`（门槛 `>= 0.125.0`）与一次性 `initialize` 握手探测；可用时 `text_stream`、`approvals`、`cancel`、`conversation_resume`、`native_shell`、`native_file_write`（及配置了 MCP 桥时的 `tool_bridge` / `mcp` / `skills`）为 `supported`，`network_control` 为 `unverified`，`steer` 仅对 Linux 上已验证的 codex-cli 0.167.2 和 0.178.0 开放，离线 `execution_resume` 保持 `unsupported`。
+- **三态能力矩阵（`capabilities/`、`adapters/codex/probe.py`）**：`RuntimeCapabilityMatrix` 维护 12 项能力的 `supported | unsupported | unverified` 状态。`probe_codex_cli_sync` / `probe_codex_runtime` 执行 `--version`（门槛 `>= 0.125.0`）与一次性 `initialize` 握手探测；可用时 `text_stream`、`approvals`、`cancel`、`conversation_resume`、`native_shell`、`native_file_write`（及配置了 MCP 桥时的 `tool_bridge` / `mcp` / `skills`）为 `supported`，`network_control` 为 `unverified`，离线 `execution_resume` 保持 `unsupported`。`steer`、自定义提示词和技能隔离不按版本推断，由部署在 `[codex]` 的 `steer` / `custom_mode` / `isolated_skills` 中声明；版本文本只用于最低门槛和诊断。
 - **协议客户端与进程隔离（`adapters/codex/client.py`）**：`AsyncCodexAppServerClient` 以 `start_new_session=True` 派生独立进程组，仅透传最小系统环境白名单与显式 `CODEX_HOME` / 临时凭据变量；并发分流客户端请求响应、服务端通知队列与服务端反向审批请求；对 `-32001` 过载错误执行指数退避 + Jitter 重试，共用请求截止时间。线程管理和过载重试不计入模型尝试；关闭时按 `stdin EOF -> SIGTERM -> SIGKILL` 回收进程组，并对 stderr 尾部执行 Bearer / `sk-` / `nxr_` 与注入密钥脱敏。
 - **协议断开**：等待 RPC 时断流与事件流 EOF 共用诊断。客户端在主动终止前最多等待 250 ms 收集自然退出状态与 stderr 分类，未知原因不猜测。仅保留阶段、可用的退出码和配置、权限、磁盘空间、协议行过长等固定分类。Windows 优先解析 npm 包内或提升到同级的原生可执行文件，避免批处理转义破坏 TOML 参数。
 - **会话线程生命周期与事件投影（`adapters/codex/adapter.py`、`projector.py`）**：启动子进程前先通过 `CodexSessionBindingPort.load()` 核验用户级 `CODEX_HOME` 中的线程绑定与授权；按绑定状态依次执行 `thread/fork`（同一用户目录直接派生）、`thread/resume`（同会话续聊，只有明确缺失才重建，成功替换后发出 `runtime.thread_restarted`）或 `thread/start`（新会话及回退/截断分支在首轮用户输入中附上授权历史种子）。流式通知映射为 `reasoning.delta/completed`、`message.delta/completed`、`tool.started/progress/completed/failed`、`usage.updated` 及 Turn 级 `RunTrajectoryRecord`；`turn/completed` 的 `completed / interrupted / failed` 与子进程异常退出分别收敛至平台统一终态。
@@ -34,8 +34,8 @@ Responses 直连和文件登录按 Turn 写入平台可见的基础指令、实�
 
 ### Codex 指令与两种模式
 
-线程准备共用基础指令参数，策略变化时冷启动。仅提示词（角色、语言、知识库名称）变化时，在已验证 CLI 上以 `thread/resume` 携带新的 `baseInstructions` 沿用线程。严格模式核验技能路径并拒绝授权根外技能与链接逃逸。自定义模式通过 Worker 的 `nexus` 服务注册单个 `toolbox`，仅在存在要求平台沙箱的已绑定技能时额外注册 `run_skill`；原生模式不注册平台 MCP。Chat Completions 与 Anthropic Messages 接收 `mcp__nexus__toolbox` / `mcp__nexus__run_skill`。
+线程准备共用基础指令参数，策略变化时冷启动。仅提示词（角色、语言、知识库名称）变化时，在支持的 CLI 上以 `thread/resume` 携带新的 `baseInstructions` 沿用线程。严格模式核验技能路径并拒绝授权根外技能与链接逃逸。自定义模式通过 Worker 的 `nexus` 服务注册单个 `toolbox`，仅在存在要求平台沙箱的已绑定技能时额外注册 `run_skill`；原生模式不注册平台 MCP。Chat Completions 与 Anthropic Messages 接收 `mcp__nexus__toolbox` / `mcp__nexus__run_skill`。
 
-原生模式省略 `baseInstructions` 与 `developerInstructions`，保留 CLI 默认权限与环境说明。自定义模式只写 `baseInstructions`，顺序为角色、按开放工具裁剪的说明、进展与语言、知识库名称、权限说明；不写 `developerInstructions`，不包含编码规范、常驻记忆、全量技能目录或 CLI 默认长文。用 `project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，确认用户级 `CODEX_HOME` 无全局指令文件；能力探测仅放开已验证版本。
+原生模式省略 `baseInstructions` 与 `developerInstructions`，保留 CLI 默认权限与环境说明。自定义模式只写 `baseInstructions`，顺序为角色、按开放工具裁剪的说明、进展与语言、知识库名称、权限说明；不写 `developerInstructions`，不包含编码规范、常驻记忆、全量技能目录或 CLI 默认长文。用 `project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，确认用户级 `CODEX_HOME` 无全局指令文件；自定义模式由部署的 `custom_mode` 放行，工具说明取自 `prompt_profile` 指定的版本档案。
 
 基础指令被覆盖时，`project_input` 在预算计算前检查首轮独立问候，仅对明确的问候词按宿主键省略目录。角色、插件贡献和用户原文保持不变，转换桥不按文本内容删除消息。

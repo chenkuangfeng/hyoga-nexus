@@ -14,23 +14,15 @@ from pathlib import Path
 from nexus_core.runtime import RuntimeFault
 
 RESOURCE_DIR = Path(__file__).with_name("resources")
-#: CLI releases whose default tool guidance was compared and whose instruction suppression is verified.
-VERIFIED_PROMPT_VERSIONS = frozenset({"codex-cli 0.167.2", "codex-cli 0.178.0"})
 
 NATIVE_TOOL_KEYS = ("shell", "apply_patch", "update_plan")
 
 
-def supports_custom_mode(version_text: str | None) -> bool:
-    """Only verified CLI releases may run custom mode with suppressed project/project-doc context."""
-    return bool(version_text) and version_text in VERIFIED_PROMPT_VERSIONS
-
-
-def tool_guidelines(version_text: str) -> dict[str, str]:
-    """Load the versioned tool guidance extracted from the supported CLI defaults."""
-    if not supports_custom_mode(version_text):
-        raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_prompt_version"})
-    slug = version_text.removeprefix("codex-cli ")
-    path = RESOURCE_DIR / f"tool_guidelines-{slug}.json"
+def tool_guidelines(profile: str) -> dict[str, str]:
+    """Load the tool guidance resource named by the deployment's ``[codex].prompt_profile``."""
+    if not profile:
+        raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_prompt_profile"})
+    path = RESOURCE_DIR / f"tool_guidelines-{profile}.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -57,7 +49,7 @@ def _permission_summary(tool_access: str, network_access: bool) -> str:
 def custom_base_instructions(
     *,
     role: str,
-    version_text: str,
+    profile: str,
     tool_access: str,
     network_access: bool,
     native_tools: set[str] | frozenset[str],
@@ -66,7 +58,7 @@ def custom_base_instructions(
     knowledge_catalog: str | None = None,
 ) -> str:
     """Assemble the ordered custom prompt; empty sections are omitted."""
-    guidelines = tool_guidelines(version_text)
+    guidelines = tool_guidelines(profile)
     selected = [key for key in NATIVE_TOOL_KEYS if key in native_tools]
     parts: list[str] = []
     if role.strip():

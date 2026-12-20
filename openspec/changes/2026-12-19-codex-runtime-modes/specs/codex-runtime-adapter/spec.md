@@ -82,7 +82,19 @@ Codex 子进程 MUST 净化环境，隔离用户、会话工作区、原生技�
 
 #### Scenario: 自定义运行屏蔽 AGENTS.md
 - **WHEN** 工作区多层目录存在 AGENTS.md、覆盖文件或备用文件
-- **THEN** 不自动注入这些文件，不修改源文件；`CODEX_HOME` 存在全局指令文件或 CLI 版本未验证屏蔽效果时拒绝启动
+- **THEN** 不自动注入这些文件，不修改源文件；`CODEX_HOME` 存在全局指令文件或部署未声明 `custom_mode=true` 时拒绝启动
+
+#### Scenario: 部署声明版本相关能力
+- **WHEN** 部署未在 `[codex]` 中声明 `custom_mode`、`isolated_skills` 或 `steer`
+- **THEN** 对应能力的运行以 `runtime_capability_unavailable` 终止并保留原因；检测到的 CLI 版本只用于最低协议门槛和诊断，不自动放行能力
+
+#### Scenario: 自定义模式提示词档案
+- **WHEN** `custom_mode=true` 但 `prompt_profile` 为空或对应工具说明档案不存在
+- **THEN** 配置校验或运行准备阶段拒绝启动，不退回内置或其它版本的提示词
+
+#### Scenario: CLI 加固开关随版本调整
+- **WHEN** 运维更换 CLI 后 `[codex.features]` 中的键名不被该版本接受
+- **THEN** Worker 自检报告 configuration 诊断，运行拒绝启动；按新版本键名更新配置并可重新验证后恢复
 
 #### Scenario: 输入与续接
 - **WHEN** 两种模式发送问候、任务或恢复已有线程

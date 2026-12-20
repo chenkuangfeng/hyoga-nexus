@@ -60,17 +60,38 @@ def inspect_run(db: Session, run_id: UUID, settings: CodexSettings) -> dict:
 
 
 async def check_handshake(settings: CodexSettings) -> dict:
-    """以隔离的模拟 Responses 配置验证本机命令解析、路径转义和初始化。"""
+    """以隔离的模拟 Responses 配置验证本机命令解析、路径转义、配置键和初始化。"""
     probe = await asyncio.to_thread(probe_codex_cli_sync, settings.codex_bin)
     if not probe.version_supported or probe.version is None:
         return {'error': probe.reason or 'version_probe_failed'}
-    result = {'version': '.'.join(map(str, probe.version))}
+    result = {
+        'version': '.'.join(map(str, probe.version)),
+        'declared': {'custom_mode': settings.custom_mode, 'isolated_skills': settings.isolated_skills,
+                     'steer': settings.steer},
+        'features': {name: enabled for name, enabled in settings.feature_flags},
+    }
+    if settings.custom_mode:
+        from nexus_runtimes.adapters.codex.prompt import tool_guidelines
+
+        try:
+            tool_guidelines(settings.prompt_profile)
+        except RuntimeFault as exc:
+            return {**result, 'error': exc.details.get('reason', exc.code)}
     with tempfile.TemporaryDirectory(prefix='nexus codex check ') as root:
         home, work, outputs = (Path(root) / name for name in ('home', 'work', 'outputs'))
         for path in (home, work, outputs):
             path.mkdir(mode=0o700)
         args = sandbox_args(False, settings.network_access, outputs)
         args.extend(profile_provider_args('http://127.0.0.1:1/v1', 'openai_responses'))
+        for name, enabled in settings.feature_flags:
+            args.extend(['-c', f'features.{name}={"true" if enabled else "false"}'])
+        if settings.strict_isolation:
+            for key in ('features.multi_agent=false', 'features.goals=false', 'web_search="disabled"'):
+                args.extend(['-c', key])
+        if settings.custom_mode:
+            for key in ('include_permissions_instructions=false', 'include_environment_context=false',
+                        'include_collaboration_mode_instructions=false', 'project_doc_max_bytes=0'):
+                args.extend(['-c', key])
         client = AsyncCodexAppServerClient(
             codex_bin=settings.codex_bin, codex_home=str(home), cwd=str(work), extra_args=args,
             extra_env={'NEXUS_CODEX_API_KEY': 'local-probe-only'},

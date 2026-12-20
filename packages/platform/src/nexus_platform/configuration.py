@@ -381,6 +381,14 @@ def knowledge_settings(path: Path | None = None) -> KnowledgeSettings:
 
 CODEX_AUTH_MODES = ("model_profile", "codex_home", "auto")
 
+#: Hardening flags used when ``[codex.features]`` is absent. An explicit table replaces this set so
+#: that an operator can rename or drop a key for the deployed CLI release.
+DEFAULT_CODEX_FEATURES = (
+    ("skip_host_skill_discovery", True),
+    ("skill_mcp_dependency_install", False),
+    ("memories", False),
+)
+
 
 @dataclass(frozen=True)
 class CodexSettings:
@@ -402,6 +410,16 @@ class CodexSettings:
     strict_isolation: bool = False
     skill_write_tenants: tuple[str, ...] = ()
     native_shell_tenants: tuple[str, ...] = ()
+    #: Operator declarations for behavior the platform cannot verify at runtime. Off unless the
+    #: deployed CLI release has been checked; the detected version is diagnostic only.
+    custom_mode: bool = False
+    isolated_skills: bool = False
+    steer: bool = False
+    #: Tool-guidance resource name for custom mode (``tool_guidelines-<profile>.json``).
+    prompt_profile: str = ""
+    #: ``features.<name>=<bool>`` hardening flags passed to ``codex app-server``; operators replace
+    #: the default set when a CLI release renames a feature key.
+    feature_flags: tuple[tuple[str, bool], ...] = DEFAULT_CODEX_FEATURES
 
 
 def codex_settings(path: Path | None = None) -> CodexSettings:
@@ -439,6 +457,42 @@ def codex_settings(path: Path | None = None) -> CodexSettings:
     if not isinstance(strict, bool):
         raise DatabaseConfigurationError("Invalid [codex] strict_isolation")
 
+    def declared(key: str) -> bool:
+        value = values.get(key, False)
+        if not isinstance(value, bool):
+            raise DatabaseConfigurationError(f"{_FILE} [codex].{key} must be true or false")
+        return value
+
+    custom_mode = declared("custom_mode")
+    isolated_skills = declared("isolated_skills")
+    steer = declared("steer")
+    raw_profile = values.get("prompt_profile", "")
+    if not isinstance(raw_profile, str):
+        raise DatabaseConfigurationError(f"{_FILE} [codex].prompt_profile must be a string")
+    prompt_profile = raw_profile.strip()
+    if prompt_profile and not (
+        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", prompt_profile) and ".." not in prompt_profile
+    ):
+        raise DatabaseConfigurationError(f"{_FILE} [codex].prompt_profile must be a simple resource name")
+    if custom_mode and not prompt_profile:
+        raise DatabaseConfigurationError(f"{_FILE} [codex].prompt_profile is required when custom_mode is true")
+    if strict and not isolated_skills:
+        raise DatabaseConfigurationError(f"{_FILE} [codex].strict_isolation requires isolated_skills = true")
+    raw_features = values.get("features")
+    if raw_features is None:
+        features = DEFAULT_CODEX_FEATURES
+    else:
+        if not isinstance(raw_features, dict):
+            raise DatabaseConfigurationError(f"{_FILE} [codex.features] must be a table")
+        entries: list[tuple[str, bool]] = []
+        for name, enabled_flag in raw_features.items():
+            if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", name):
+                raise DatabaseConfigurationError(f"{_FILE} [codex.features] keys must be feature names")
+            if not isinstance(enabled_flag, bool):
+                raise DatabaseConfigurationError(f"{_FILE} [codex.features].{name} must be true or false")
+            entries.append((name, enabled_flag))
+        features = tuple(sorted(entries))
+
     def names(key: str) -> tuple[str, ...]:
         entries = values.get(key, [])
         if not isinstance(entries, list) or not all(isinstance(item, str) and item.strip() for item in entries):
@@ -463,4 +517,9 @@ def codex_settings(path: Path | None = None) -> CodexSettings:
         codex_home=codex_home,
         network_access=network_access,
         startup_timeout_seconds=float(startup_timeout),
+        custom_mode=custom_mode,
+        isolated_skills=isolated_skills,
+        steer=steer,
+        prompt_profile=prompt_profile,
+        feature_flags=features,
     )

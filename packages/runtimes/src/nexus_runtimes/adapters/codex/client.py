@@ -466,7 +466,8 @@ class AsyncCodexAppServerClient:
         elif any(s in tail for s in ("no space left on device", "not enough space on the disk")):
             details["diagnostic"] = "disk_full"
         elif any(s in tail for s in ("wire_api =", "error loading config", "failed to load config",
-                                     "toml parse error", "invalid configuration")):
+                                     "toml parse error", "invalid configuration",
+                                     "unknown configuration field", "unrecognized configuration setting")):
             details["diagnostic"] = "configuration"
         return details
 

@@ -239,3 +239,20 @@ def test_codex_disconnect_preserves_only_fixed_diagnostics():
             **details, 'phase': 'private', 'exit_code': invalid, 'diagnostic': 'unknown'
         }) == {'reason': 'codex_process_exited'}
     assert '退出码 -9' in failure_message('interrupted', details)
+
+
+def test_codex_capability_reasons_are_diagnosable():
+    """部署声明缺失或 CLI 配置被拒绝时保留原因并给出可操作文案。"""
+    expected = {
+        'codex_custom_mode_disabled': 'custom_mode',
+        'codex_skills_not_verified': 'isolated_skills',
+        'codex_prompt_profile': 'prompt_profile',
+        'codex_prompt_resource': 'prompt_profile',
+        'codex_global_agents': 'AGENTS.md',
+        'codex_skill_isolation': '技能',
+    }
+    for reason, hint in expected.items():
+        details = {'reason': reason}
+        assert safe_failure_details(details) == details
+        message = failure_message('runtime_capability_unavailable', details)
+        assert hint in message

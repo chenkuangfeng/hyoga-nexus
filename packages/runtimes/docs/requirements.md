@@ -53,7 +53,7 @@ Native 上下文整理开始和结束须通过可回放的成对运行事件表�
 ## 外部 Codex 运行时适配器
 
 - Codex 平台模型支持 Responses 直连及 Chat Completions、Anthropic Messages 转换。断流时保留发生阶段与实际观测到的退出码，不泄漏供应商地址、模型凭据或命令输出，不自动重放回合。
-- 能力探测须校验 `codex` CLI 最低版本（`>= 0.125.0`）与 `app-server` `initialize` 握手，以 `supported | unsupported | unverified` 三态能力矩阵对外报告；`network_control` 在未强约束前保持 `unverified`，`steer` 仅对 Linux 上已验证的 codex-cli 0.167.2 和 0.178.0 开放，离线 `execution_resume` 保持 `unsupported`。
+- 能力探测须校验 `codex` CLI 最低版本（`>= 0.125.0`）与 `app-server` `initialize` 握手，以 `supported | unsupported | unverified` 三态能力矩阵对外报告；`network_control` 在未强约束前保持 `unverified`，离线 `execution_resume` 保持 `unsupported`。`steer`、自定义提示词和技能隔离由部署按所装 CLI 实测后声明，代码不按版本白名单推断。
 - 子进程仅使用 stdio 传输与最小白名单环境变量启动，剥离平台数据库与加密主密钥，退出或异常时递归回收整个进程组并对 stderr 诊断文本做凭据脱敏。
 - 会话映射支持首次或跨运行时历史种子 `thread/start`、同会话续聊 `thread/resume`（仅明确缺失时重建，其他错误保留原绑定）及完整会话分支 `thread/fork`；子进程意外退出或流无终态结束须归为 `interrupted` 或 `failed`，不得冒充 `completed`。
 - 命令执行与文件变更审批须结合智能体 `tool_access` 与参数守卫（`CRITICAL` 硬拒绝、`HIGH` 必审），在线等待用户决策或复核平台 `action_grants`；适配器只向 Codex 回复单次 `accept` / `decline` 以保证撤权即时生效，沙箱提权请求一律拒绝。
