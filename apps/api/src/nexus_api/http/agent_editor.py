@@ -27,19 +27,6 @@ from nexus_platform.tenants.service import ADMIN_ROLES
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["Agent editor"])
 
-#: Codex CLI 默认提供给模型的工具，仅供编辑器只读展示，不能绑定为平台工具。
-#: 命令与终端会话由统一执行器提供，文件修改也经 ``exec_command`` 运行 ``apply_patch``；
-#: 访问级别只收紧命令限制与审批，不改变这份默认清单。
-CODEX_NATIVE_TOOLS: tuple[dict[str, str], ...] = (
-    {"name": "exec_command", "kind": "command"},
-    {"name": "write_stdin", "kind": "command"},
-    {"name": "view_image", "kind": "read"},
-    {"name": "list_mcp_resources", "kind": "read"},
-    {"name": "list_mcp_resource_templates", "kind": "read"},
-    {"name": "read_mcp_resource", "kind": "read"},
-    {"name": "list_agent_models", "kind": "read"},
-)
-
 
 class AgentCopyInput(BaseModel):
     """Optional name of the copy; defaults to the source name with a copy suffix."""
@@ -107,7 +94,6 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
         "internal_operations": list(INTERNAL),
         "codex": {
             "operations": sorted(RUN_OPERATIONS), "writes": sorted(RUN_WRITES),
-            "native_tools": [dict(tool) for tool in CODEX_NATIVE_TOOLS],
             "custom_mode": custom_available,
             "isolated_skills": settings.isolated_skills,
             "authoring_tools": sorted(dynamic), "mcp_configured": settings.enabled,

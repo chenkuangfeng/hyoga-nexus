@@ -578,25 +578,7 @@
         <div class="settings-group">
           <template v-if="codex">
             <div class="tool-groups">
-              <!-- Codex 默认工具：完整只读展示，不参与平台授权与计数。 -->
-              <div class="tool-grid">
-                <h3 class="tier-heading">{{ $t('nexusAgent.runtime.codexTools') }}</h3>
-                <p class="tool-tier-hint">{{ $t('nexusAgent.runtime.codexToolsHint') }}</p>
-                <article v-for="tool in codexNativeTools" :key="tool.name"
-                  :class="['tool-card', 'tool-card--static', { 'tool-card--disabled': !tool.available }]">
-                  <div class="tool-card-body">
-                    <div class="tool-card-head">
-                      <span class="tool-card-name">{{ toolLabel(tool.name) }}</span>
-                      <span v-if="tool.requiresApproval" class="tool-card-badge">{{ $t('nexusAgent.requiresApproval') }}</span>
-                      <span v-if="!tool.available" class="tool-card-badge">{{ $t('nexusAgent.runtime.readOnlyUnavailable') }}</span>
-                    </div>
-                    <span class="tool-card-desc">{{ toolDescription({ name: tool.name, description: '' }) }}</span>
-                    <span v-if="tool.restricted" class="tool-card-hint">{{ $t('nexusAgent.runtime.read') }}</span>
-                  </div>
-                </article>
-              </div>
-
-              <!-- 平台工具：只列 Codex 不具备的能力，按公开卡片整卡开关。 -->
+              <!-- 平台工具：Codex 原生工具随版本和模型变化，不在编辑器固定展示，只列平台能力。 -->
               <div class="tool-grid">
                 <h3 class="tier-heading">{{ $t('nexusAgent.runtime.platformTools') }}</h3>
                 <p class="tool-tier-hint">{{ $t('nexusAgent.runtime.platformToolsHint') }}</p>
@@ -974,12 +956,18 @@ const scriptTool = computed(() => catalog.value?.tools.find(tool => tool.name ==
 /** 平台工具只保留 Codex 不具备的能力，按 Native 公开卡片整卡开关，不再逐个动作罗列。 */
 const codexPlatformCards = computed(() => {
   const cards: Array<{ key: string; label: string; usage: string; members: AgentToolEntry[] }> = []
+  const scriptMembers = scriptTool.value && scriptSkills.value.length ? [scriptTool.value] : []
   if (catalog.value?.public_tools) {
     for (const entry of toolCards(catalog.value, t, te)) {
       const operations = new Set(entry.operations)
-      // 技能创作不在公开动作里，但与技能卡共用同一个入口。
-      if (entry.key === 'skill') for (const name of ['manage_skill', 'save_skill', 'rollback_skill']) operations.add(name)
+      // 技能的创作与脚本执行和技能卡共用一个入口，避免平台工具里出现重复技能项。
+      if (entry.key === 'skill') {
+        for (const name of ['manage_skill', 'save_skill', 'rollback_skill', 'run_skill']) operations.add(name)
+      }
       const members = actionTools.value.filter(tool => operations.has(tool.name))
+      for (const tool of scriptMembers) {
+        if (operations.has(tool.name) && !members.some(member => member.name === tool.name)) members.push(tool)
+      }
       if (!members.length) continue
       cards.push({ key: entry.key, label: platformCardLabel(entry.key, entry.label), usage: entry.usage, members })
     }
@@ -987,10 +975,10 @@ const codexPlatformCards = computed(() => {
     for (const group of actionGroups.value) {
       cards.push({ key: group.key, label: group.label || group.key, usage: '', members: group.items })
     }
-  }
-  if (scriptTool.value && scriptSkills.value.length) {
-    cards.push({ key: 'run_skill', label: toolLabel('run_skill'),
-      usage: toolDescription(scriptTool.value), members: [scriptTool.value] })
+    if (scriptMembers.length) {
+      cards.push({ key: 'run_skill', label: toolLabel('run_skill'),
+        usage: toolDescription(scriptTool.value as AgentToolEntry), members: scriptMembers })
+    }
   }
   return cards.map(card => {
     const selected = card.members.filter(tool => form.allowed_tools.includes(tool.name)).length
@@ -1012,13 +1000,6 @@ function onCodexCardSwitch(card: { members: AgentToolEntry[] }, value: boolean):
   if (saving.value) return
   for (const tool of card.members) onToolSwitch(tool, value)
 }
-/** Codex 默认工具只读展示：命令在只读级别受沙箱限制，严格级别逐次审批。 */
-const codexNativeTools = computed(() => (catalog.value?.codex?.native_tools ?? []).map(tool => ({
-  ...tool,
-  available: tool.kind !== 'write' || form.tool_access !== 'read_only',
-  requiresApproval: tool.kind === 'command' && form.tool_access === 'strict',
-  restricted: tool.kind === 'command' && form.tool_access === 'read_only',
-})))
 const effectiveTools = computed(() => form.allowed_tools.filter(toolCompatible))
 /** 统计公开入口。旧绑定继续用于保存，避免把一个子权限扩为整个工具。 */
 const visibleToolNames = computed(() => {

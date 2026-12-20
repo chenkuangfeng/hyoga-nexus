@@ -38,4 +38,6 @@ Responses 直连和文件登录按 Turn 写入平台可见的基础指令、实�
 
 Codex 默认模式省略 `baseInstructions` 与 `developerInstructions`，保留 CLI 默认权限与环境说明。平台定制模式只写 `baseInstructions`，顺序为角色、按开放工具裁剪的说明、进展与语言、知识库名称、权限说明；不写 `developerInstructions`，不包含编码规范、常驻记忆、全量技能目录或 CLI 默认长文。用 `project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，确认用户级 `CODEX_HOME` 无全局指令文件；平台定制使用适配器内置的工具说明。
 
+权限仍由 `tool_access`、沙箱配置、`network_access` 与 `strict_isolation` 组合决定，不另设 Codex 权限模式。0.179 起的 `plan` 属于 collaboration mode，需要实验性 `experimentalApi` 能力和 `thread/settings/update`，0.163/0.178 不支持；`auto` 模型也没有稳定的 app-server 配置入口。智能体配置继续显式传递模型档案。
+
 基础指令被覆盖时，`project_input` 在预算计算前检查首轮独立问候，仅对明确的问候词按宿主键省略目录。角色、插件贡献和用户原文保持不变，转换桥不按文本内容删除消息。

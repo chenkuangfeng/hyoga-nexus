@@ -9181,11 +9181,8 @@ export default {
       selected: "仅看已选",
       autoRead: "自动启用的读取权限",
       builtin: "Codex 自带",
-      codexTools: "Codex 默认工具",
       platformTools: "平台工具",
-      codexToolsHint: "Codex 自带，无需选择；访问级别只影响命令限制与审批。",
       platformToolsHint: "仅列出 Codex 不具备的平台能力；相同功能以 Codex 工具为准。",
-      readOnlyUnavailable: "只读访问级别下不可用。",
       noMatches: "当前没有可选的平台工具。",
       platformCards: {
         web_search: "网页搜索",

@@ -9181,11 +9181,8 @@ export default {
       selected: "Selected only",
       autoRead: "Automatic read access",
       builtin: "Built into Codex",
-      codexTools: "Codex default tools",
       platformTools: "Platform tools",
-      codexToolsHint: "Built into Codex and not selectable here; the access level only limits commands and approvals.",
       platformToolsHint: "Only platform capabilities Codex does not have; for overlapping features, Codex tools take precedence.",
-      readOnlyUnavailable: "Unavailable at the read-only access level.",
       noMatches: "No platform tools are available.",
       platformCards: {
         web_search: "Web search",

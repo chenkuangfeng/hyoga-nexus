@@ -608,7 +608,7 @@ function duration(record: RunTrajectoryRecord): string {
             <section v-if="inspectorTab === 'definitions'" id="trajectory-inspector-panel-definitions" role="tabpanel" aria-labelledby="trajectory-inspector-tab-definitions">
               <div data-testid="trajectory-definitions" class="trajectory__sections">
                 <article v-for="(definition, index) in inspectorDefinitions" :key="`${index}:${definition.name}`" class="trajectory__segment">
-                  <h3>{{ displayTool(definition.name) }}</h3>
+                  <h3>{{ definition.name }}</h3>
                   <div v-if="definition.description" class="trajectory__markdown" v-html="markdownOf(definition.description)"></div>
                 </article>
                 <p v-if="inspectorDefinitions.length === 0" class="trajectory__empty">{{ t('nexusChat.trajectory.emptyDefinitions') }}</p>

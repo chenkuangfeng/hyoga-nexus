@@ -9,9 +9,9 @@ import * as reasoning from '../../utils/reasoningEffort'
 import * as skills from './mySkills'
 import * as presentation from '../../utils/toolPresentation'
 import type { AgentToolEntry, AgentToolGroupInfo, TenantSkill } from '../../api/nexus-agents'
-function setup(t: Parameters<typeof fixture>[0], options: {publicTools?:Array<{name:string;tier:string;actions:Record<string,string>}>; nativeTools?:string[]; authoring?:string[]; codexNativeTools?:Array<{name:string;kind:'command'|'read'|'write'|'plan'}>; personal?:boolean; deferred?:boolean; tools?:AgentToolEntry[]; groupInfo?:AgentToolGroupInfo[]; skills?:TenantSkill[]} = {}) {
+function setup(t: Parameters<typeof fixture>[0], options: {publicTools?:Array<{name:string;tier:string;actions:Record<string,string>}>; nativeTools?:string[]; authoring?:string[]; personal?:boolean; deferred?:boolean; tools?:AgentToolEntry[]; groupInfo?:AgentToolGroupInfo[]; skills?:TenantSkill[]} = {}) {
  const f=fixture(t), calls:string[]=[], messages:string[]=[]
- const catalog={public_tools:options.publicTools,codex:{authoring_tools:options.authoring||[],native_tools:options.codexNativeTools||[]},tools:options.tools||[],groups:['base','sandbox'],group_info:options.groupInfo||[],default_tools:options.nativeTools||[],can_enable_tools:true}
+ const catalog={public_tools:options.publicTools,codex:{authoring_tools:options.authoring||[]},tools:options.tools||[],groups:['base','sandbox'],group_info:options.groupInfo||[],default_tools:options.nativeTools||[],can_enable_tools:true}
  let finish:(value:unknown)=>void=()=>{}
  const agent={id:'a',tenant_id:'t',name:'Helper',description:'',status:'active',runtime_type:'native',instructions:'prompt',model_profile_id:'m',budgets:{},resource_bindings:[],created_at:'',updated_at:''}
  const settings={providers:[{id:'provider',scope:'tenant',name:'Models',models:[{id:'m',name:'Chat',model_type:'chat',options:{}}]}],defaults:{tenant:{chat:'m'}},can_manage_tenant:true}
@@ -225,41 +225,29 @@ test('Native 工具偏好不带入 Codex，手选创作工具受只读模式限�
  assert.deepEqual(Array.from(vm.form.allowed_tools),['manage_skill'])
 })
 
-test('Codex 工具设置分组展示默认工具与平台卡片，默认工具只读且平台卡片整卡开关', async t => {
- const codexNativeTools = [
-  {name:'exec_command',kind:'command' as const},
-  {name:'write_stdin',kind:'command' as const},
-  {name:'view_image',kind:'read' as const},
-  {name:'list_mcp_resources',kind:'read' as const},
- ]
+test('Codex 工具设置只展示平台卡片，原生工具随版本变化不再列出', async t => {
  const publicTools = [
   {name:'read',tier:'base',actions:{file:'read_file'}},
   {name:'memory',tier:'scenario',actions:{read:'read_memory',search:'search_memory'}},
   {name:'knowledge',tier:'scenario',actions:{search:'search_knowledge',read:'read_document'}},
+  {name:'skill',tier:'base',actions:{search:'search_skills',load:'load_skill'}},
  ]
- const tools = ['read_file','read_memory','search_memory','search_knowledge','read_document'].map(name => tool(name,'base'))
- const s = setup(t,{tools,publicTools,codexNativeTools})
+ const tools = ['read_file','read_memory','search_memory','search_knowledge','read_document',
+  'manage_skill','save_skill','rollback_skill'].map(name => tool(name,'base'))
+ const s = setup(t,{tools,publicTools,authoring:['manage_skill','save_skill','rollback_skill']})
  await flush()
  const vm = s.vm
  vm.form.runtime_type='codex'
- vm.form.tool_access='read_only'
  await flush()
- assert.deepEqual(Array.from(vm.codexNativeTools,(item:{name:string;available:boolean;requiresApproval:boolean;restricted:boolean}) =>
-  [item.name,item.available,item.requiresApproval,item.restricted]), [
-  ['exec_command',true,false,true],
-  ['write_stdin',true,false,true],
-  ['view_image',true,false,false],
-  ['list_mcp_resources',true,false,false],
- ])
- vm.form.tool_access='strict'
- assert.deepEqual(Array.from(vm.codexNativeTools,(item:{requiresApproval:boolean}) => item.requiresApproval),
-  [true,true,false,false])
+ assert.equal('codexNativeTools' in vm, false)
  // 平台卡片只覆盖 Codex 不具备的能力；相同功能和自动关联项不进入卡片。
- assert.deepEqual(Array.from(vm.codexPlatformCards,(card:{key:string}) => card.key), ['memory','knowledge'])
+ assert.deepEqual(Array.from(vm.codexPlatformCards,(card:{key:string}) => card.key), ['memory','knowledge','skill'])
  const memory = vm.codexPlatformCards.find((card:{key:string}) => card.key === 'memory')
  const knowledge = vm.codexPlatformCards.find((card:{key:string}) => card.key === 'knowledge')
+ const skill = vm.codexPlatformCards.find((card:{key:string}) => card.key === 'skill')
  assert.deepEqual(Array.from(memory.members,(member:{name:string}) => member.name), ['read_memory','search_memory'])
  assert.deepEqual(Array.from(knowledge.members,(member:{name:string}) => member.name), ['read_document'])
+ assert.deepEqual(Array.from(skill.members,(member:{name:string}) => member.name), ['manage_skill','save_skill','rollback_skill'])
  vm.onCodexCardSwitch(memory,true)
  assert.deepEqual(Array.from(vm.form.allowed_tools).sort(),['read_memory','search_memory'])
  assert.equal(vm.codexPlatformCards.find((card:{key:string}) => card.key === 'memory').enabled,true)

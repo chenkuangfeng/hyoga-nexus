@@ -9172,11 +9172,8 @@ export default {
       selected: "選択済みのみ",
       autoRead: "自動読み取り権限",
       builtin: "Codex 標準",
-      codexTools: "Codex 既定ツール",
       platformTools: "プラットフォームツール",
-      codexToolsHint: "Codex 標準のため選択は不要です。アクセスレベルはコマンドの制限と承認だけに影響します。",
       platformToolsHint: "Codex にないプラットフォーム機能のみ表示します。同じ機能は Codex ツールを優先します。",
-      readOnlyUnavailable: "読み取り専用アクセスレベルでは使用できません。",
       noMatches: "選択できるプラットフォームツールはありません。",
       platformCards: {
         web_search: "ウェブ検索",

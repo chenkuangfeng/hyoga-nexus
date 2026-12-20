@@ -149,16 +149,8 @@ def test_tool_catalog_lists_builtins_with_enablement(api, database):
     body = listed.json()
     assert {"startup_timeout_seconds", "strict_isolation", "network_access"} <= body["codex"].keys()
     assert {"operations", "writes", "isolated_skills", "custom_mode"} <= body["codex"].keys()
-    # Codex 默认工具只读展示，不能绑定为平台工具。
-    assert body["codex"]["native_tools"] == [
-        {"name": "exec_command", "kind": "command"},
-        {"name": "write_stdin", "kind": "command"},
-        {"name": "view_image", "kind": "read"},
-        {"name": "list_mcp_resources", "kind": "read"},
-        {"name": "list_mcp_resource_templates", "kind": "read"},
-        {"name": "read_mcp_resource", "kind": "read"},
-        {"name": "list_agent_models", "kind": "read"},
-    ]
+    # Codex 原生工具随 CLI 版本和模型元数据变化，目录不再固定声明。
+    assert "native_tools" not in body["codex"]
     assert not {"login_source", "bin", "write_tenants", "feature_keys"} & body["codex"].keys()
     assert "runtime_defaults" not in body
     assert body["catalog_version"] == 2

@@ -110,8 +110,6 @@ export interface AgentToolCatalog {
   /** The caller's Native default `enabled_tools`, used to preselect tools for a new agent. */
   default_tools: string[]
   codex?: { custom_mode?: boolean; isolated_skills?: boolean; operations?: string[]; writes?: string[];
-    /** Codex 自带、不能绑定为平台工具的能力；`kind` 为 command / read / write / plan。 */
-    native_tools?: Array<{ name: string; kind: 'command' | 'read' | 'write' | 'plan' }>;
     authoring_tools: string[]; startup_timeout_seconds?: number; network_access?: boolean; strict_isolation?: boolean; mcp_configured: boolean }
   /** Whether the caller may enable a tool for the space (owner or admin). */
   can_enable_tools: boolean

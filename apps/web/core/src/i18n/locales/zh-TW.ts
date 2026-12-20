@@ -9167,11 +9167,8 @@ export default {
       selected: "僅看已選",
       autoRead: "自動啟用的讀取權限",
       builtin: "Codex 內建",
-      codexTools: "Codex 預設工具",
       platformTools: "平台工具",
-      codexToolsHint: "Codex 內建，無需選擇；存取層級只影響命令限制與審批。",
       platformToolsHint: "僅列出 Codex 不具備的平台能力；相同功能以 Codex 工具為準。",
-      readOnlyUnavailable: "唯讀存取層級下無法使用。",
       noMatches: "目前沒有可選的平台工具。",
       platformCards: {
         web_search: "網頁搜尋",

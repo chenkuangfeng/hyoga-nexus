@@ -9172,11 +9172,8 @@ export default {
       selected: "선택만 보기",
       autoRead: "자동 읽기 권한",
       builtin: "Codex 기본 기능",
-      codexTools: "Codex 기본 도구",
       platformTools: "플랫폼 도구",
-      codexToolsHint: "Codex가 기본 제공하므로 선택이 필요 없습니다. 접근 수준은 명령 제한과 승인에만 영향을 줍니다.",
       platformToolsHint: "Codex에 없는 플랫폼 기능만 표시합니다. 같은 기능은 Codex 도구를 우선합니다.",
-      readOnlyUnavailable: "읽기 전용 접근 수준에서는 사용할 수 없습니다.",
       noMatches: "선택할 수 있는 플랫폼 도구가 없습니다.",
       platformCards: {
         web_search: "웹 검색",
