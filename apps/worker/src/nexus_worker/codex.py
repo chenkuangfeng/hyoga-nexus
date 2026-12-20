@@ -427,7 +427,8 @@ async def execute_codex_context(
     extra_env = {"HOME": str(user_home), "USERPROFILE": str(user_home)}
     overrides = [
         "features.skip_host_skill_discovery=true", "features.skill_mcp_dependency_install=false",
-        "features.memory=false",
+        # 0.167.2 与 0.178.0 均只识别 features.memories；旧键 features.memory 会被忽略，0.178.0 直接拒绝启动。
+        "features.memories=false",
         'shell_environment_policy.exclude=["OPENAI_API_KEY","NEXUS_CODEX_API_KEY","NEXUS_MCP_BEARER_TOKEN"]',
     ]
     if mode == "custom":
