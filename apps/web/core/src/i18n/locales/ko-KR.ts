@@ -9172,6 +9172,13 @@ export default {
       selected: "선택만 보기",
       autoRead: "자동 읽기 권한",
       builtin: "Codex 기본 기능",
+      codexTools: "Codex 도구",
+      platformTools: "플랫폼 도구",
+      codexToolsHint: "Codex가 기본 제공하며 도구 접근 수준으로 제한됩니다. 플랫폼 도구 권한을 사용하지 않습니다.",
+      platformToolsHint: "이번 Run의 toolbox를 통해 Codex에 제공됩니다. 호출마다 공간 권한과 승인을 다시 확인합니다.",
+      scriptExecution: "스크립트 실행",
+      readOnlyUnavailable: "읽기 전용 접근 수준에서는 사용할 수 없습니다.",
+      noMatches: "일치하는 플랫폼 도구가 없습니다.",
       read: "파일 읽기와 계획. 명령은 읽기 전용입니다.",
       write: "편집, 계획 및 명령은 실행 정책을 따릅니다.",
       restricted: "접근 권한 및 리소스 설정을 확인하세요.",
@@ -9443,6 +9450,9 @@ export default {
     noSpace: "먼저 공간을 선택하세요",
     searchPlaceholder: "에이전트 검색",
     tools: {
+      exec_command: { label: "터미널 명령", desc: "세션 작업 공간에서 명령을 실행하고 출력을 읽습니다. 읽기 전용 수준에서는 샌드박스로 제한됩니다." },
+      apply_patch: { label: "작업 공간 파일 수정", desc: "작업 공간에서 파일을 만들거나 수정·삭제합니다. 읽기 전용 수준에서는 사용할 수 없습니다." },
+      update_plan: { label: "작업 계획 업데이트", desc: "여러 단계 작업의 계획을 순서대로 유지해 진행 상황을 추적합니다." },
       ask_user: {
         label: "사용자에게 질문",
         desc: "빠른 선택지와 함께 사용자에게 질문합니다"

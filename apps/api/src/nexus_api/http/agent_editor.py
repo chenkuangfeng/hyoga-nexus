@@ -27,6 +27,14 @@ from nexus_platform.tenants.service import ADMIN_ROLES
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["Agent editor"])
 
+#: Codex 自带、不能绑定为平台工具的只读能力。编辑器按 ``kind`` 区分命令、写入和规划，
+#: 三者始终由 CLI 提供；访问级别只收紧可用性和审批，不改变这份清单。
+CODEX_NATIVE_TOOLS: tuple[dict[str, str], ...] = (
+    {"name": "exec_command", "kind": "command"},
+    {"name": "apply_patch", "kind": "write"},
+    {"name": "update_plan", "kind": "plan"},
+)
+
 
 class AgentCopyInput(BaseModel):
     """Optional name of the copy; defaults to the source name with a copy suffix."""
@@ -94,6 +102,7 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
         "internal_operations": list(INTERNAL),
         "codex": {
             "operations": sorted(RUN_OPERATIONS), "writes": sorted(RUN_WRITES),
+            "native_tools": [dict(tool) for tool in CODEX_NATIVE_TOOLS],
             "custom_mode": custom_available,
             "isolated_skills": settings.isolated_skills,
             "authoring_tools": sorted(dynamic), "mcp_configured": settings.enabled,

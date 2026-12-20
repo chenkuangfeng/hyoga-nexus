@@ -9,9 +9,9 @@ import * as reasoning from '../../utils/reasoningEffort'
 import * as skills from './mySkills'
 import * as presentation from '../../utils/toolPresentation'
 import type { AgentToolEntry, AgentToolGroupInfo, TenantSkill } from '../../api/nexus-agents'
-function setup(t: Parameters<typeof fixture>[0], options: {publicTools?:Array<{name:string;tier:string;actions:Record<string,string>}>; nativeTools?:string[]; authoring?:string[]; personal?:boolean; deferred?:boolean; tools?:AgentToolEntry[]; groupInfo?:AgentToolGroupInfo[]; skills?:TenantSkill[]} = {}) {
+function setup(t: Parameters<typeof fixture>[0], options: {publicTools?:Array<{name:string;tier:string;actions:Record<string,string>}>; nativeTools?:string[]; authoring?:string[]; codexNativeTools?:Array<{name:string;kind:'command'|'write'|'plan'}>; personal?:boolean; deferred?:boolean; tools?:AgentToolEntry[]; groupInfo?:AgentToolGroupInfo[]; skills?:TenantSkill[]} = {}) {
  const f=fixture(t), calls:string[]=[], messages:string[]=[]
- const catalog={public_tools:options.publicTools,codex:{authoring_tools:options.authoring||[]},tools:options.tools||[],groups:['base','sandbox'],group_info:options.groupInfo||[],default_tools:options.nativeTools||[],can_enable_tools:true}
+ const catalog={public_tools:options.publicTools,codex:{authoring_tools:options.authoring||[],native_tools:options.codexNativeTools||[]},tools:options.tools||[],groups:['base','sandbox'],group_info:options.groupInfo||[],default_tools:options.nativeTools||[],can_enable_tools:true}
  let finish:(value:unknown)=>void=()=>{}
  const agent={id:'a',tenant_id:'t',name:'Helper',description:'',status:'active',runtime_type:'native',instructions:'prompt',model_profile_id:'m',budgets:{},resource_bindings:[],created_at:'',updated_at:''}
  const settings={providers:[{id:'provider',scope:'tenant',name:'Models',models:[{id:'m',name:'Chat',model_type:'chat',options:{}}]}],defaults:{tenant:{chat:'m'}},can_manage_tenant:true}
@@ -223,6 +223,32 @@ test('Native 工具偏好不带入 Codex，手选创作工具受只读模式限�
  vm.form.runtime_type='native'
  await flush()
  assert.deepEqual(Array.from(vm.form.allowed_tools),['manage_skill'])
+})
+
+test('Codex 工具设置分为自带能力与平台工具，自带能力只读并随访问级别收紧', async t => {
+ const codexNativeTools = [
+  {name:'exec_command',kind:'command' as const},
+  {name:'apply_patch',kind:'write' as const},
+  {name:'update_plan',kind:'plan' as const},
+ ]
+ const s = setup(t,{tools:[tool('web_search','web'),tool('web_fetch','web')],codexNativeTools,groupInfo:[webInfo]})
+ await flush()
+ const vm = s.vm
+ vm.form.runtime_type='codex'
+ vm.form.tool_access='read_only'
+ await flush()
+ assert.deepEqual(Array.from(vm.codexNativeTools,(item:{name:string;available:boolean;requiresApproval:boolean;readOnly:boolean}) =>
+  [item.name,item.available,item.requiresApproval,item.readOnly]), [
+  ['exec_command',true,false,false],
+  ['apply_patch',false,false,false],
+  ['update_plan',true,false,true],
+ ])
+ vm.form.tool_access='strict'
+ assert.deepEqual(Array.from(vm.codexNativeTools,(item:{requiresApproval:boolean}) => item.requiresApproval), [true,true,false])
+ assert.deepEqual(Array.from(vm.actionGroups,(group:{key:string}) => group.key), ['web'])
+ vm.form.allowed_tools=['web_search']
+ assert.equal(vm.platformSelectedCount,1)
+ assert.equal(vm.platformPartial,true)
 })
 
 test('skill 单开关聚合创作权限，保留原有部分授权直到主动切换', async t => {

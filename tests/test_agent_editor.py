@@ -149,6 +149,12 @@ def test_tool_catalog_lists_builtins_with_enablement(api, database):
     body = listed.json()
     assert {"startup_timeout_seconds", "strict_isolation", "network_access"} <= body["codex"].keys()
     assert {"operations", "writes", "isolated_skills", "custom_mode"} <= body["codex"].keys()
+    # Codex 自带能力只读展示，不能绑定为平台工具。
+    assert body["codex"]["native_tools"] == [
+        {"name": "exec_command", "kind": "command"},
+        {"name": "apply_patch", "kind": "write"},
+        {"name": "update_plan", "kind": "plan"},
+    ]
     assert not {"login_source", "bin", "write_tenants", "feature_keys"} & body["codex"].keys()
     assert "runtime_defaults" not in body
     assert body["catalog_version"] == 2

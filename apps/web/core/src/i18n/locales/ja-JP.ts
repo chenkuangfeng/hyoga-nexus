@@ -9172,6 +9172,13 @@ export default {
       selected: "選択済みのみ",
       autoRead: "自動読み取り権限",
       builtin: "Codex 標準",
+      codexTools: "Codex ツール",
+      platformTools: "プラットフォームツール",
+      codexToolsHint: "Codex 標準の機能で、ツールアクセスレベルにより制限されます。プラットフォームツールの認可は消費しません。",
+      platformToolsHint: "この Run の toolbox 経由で Codex に提供されます。呼び出しごとにスペースの認可と承認を再確認します。",
+      scriptExecution: "スクリプト実行",
+      readOnlyUnavailable: "読み取り専用アクセスレベルでは使用できません。",
+      noMatches: "一致するプラットフォームツールはありません。",
       read: "読み取りと計画。コマンドは読み取り専用。",
       write: "編集、計画、コマンドは実行ポリシーに従います。",
       restricted: "権限とリソース設定を確認してください。",
@@ -9443,6 +9450,9 @@ export default {
     noSpace: "先にスペースを選択してください",
     searchPlaceholder: "エージェントを検索",
     tools: {
+      exec_command: { label: "ターミナルコマンド", desc: "セッションワークスペースでコマンドを実行し出力を読み取ります。読み取り専用レベルではサンドボックスに制限されます。" },
+      apply_patch: { label: "ワークスペースのファイルを編集", desc: "ワークスペースでファイルを作成・変更・削除します。読み取り専用レベルでは使用できません。" },
+      update_plan: { label: "タスク計画の更新", desc: "複数ステップのタスクの計画を順序どおりに保ち、進捗を追跡できます。" },
       ask_user: {
         label: "ユーザーに質問",
         desc: "選択肢付きでユーザーに質問します"

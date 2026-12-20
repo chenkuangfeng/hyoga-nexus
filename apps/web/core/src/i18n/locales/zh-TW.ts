@@ -9167,6 +9167,13 @@ export default {
       selected: "僅看已選",
       autoRead: "自動啟用的讀取權限",
       builtin: "Codex 內建",
+      codexTools: "Codex 工具",
+      platformTools: "平台工具",
+      codexToolsHint: "由 Codex 內建，依工具存取層級限制；不佔用平台工具授權。",
+      platformToolsHint: "經本輪 toolbox 提供給 Codex；每次呼叫仍複核空間授權與審批。",
+      scriptExecution: "腳本執行",
+      readOnlyUnavailable: "唯讀存取層級下無法使用。",
+      noMatches: "沒有符合的平台工具。",
       read: "唯讀檔案與規劃，命令受限。",
       write: "檔案讀寫、規劃和命令依執行策略。",
       restricted: "請檢查存取層級、資源和部署授權。",
@@ -9438,6 +9445,9 @@ export default {
     noSpace: "請先選擇空間",
     searchPlaceholder: "搜尋智慧體",
     tools: {
+      exec_command: { label: "終端命令", desc: "在工作區執行命令並讀取輸出；唯讀存取層級下受沙箱限制。" },
+      apply_patch: { label: "修改工作區檔案", desc: "在工作區建立、修改或刪除檔案；唯讀存取層級下無法使用。" },
+      update_plan: { label: "更新任務計畫", desc: "維護多步任務的有序計畫，便於追蹤進度。" },
       ask_user: {
         label: "詢問使用者",
         desc: "向使用者提問，可提供快捷選項"

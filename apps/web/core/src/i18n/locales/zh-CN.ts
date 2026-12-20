@@ -9181,6 +9181,13 @@ export default {
       selected: "仅看已选",
       autoRead: "自动启用的读取权限",
       builtin: "Codex 自带",
+      codexTools: "Codex 工具",
+      platformTools: "平台工具",
+      codexToolsHint: "由 Codex 自带，按工具访问级别限制；不占用平台工具授权。",
+      platformToolsHint: "经本轮 toolbox 提供给 Codex；每次调用仍复核空间授权与审批。",
+      scriptExecution: "脚本执行",
+      readOnlyUnavailable: "只读访问级别下不可用。",
+      noMatches: "没有匹配的平台工具。",
       read: "只读文件与规划，命令受只读策略限制。",
       write: "文件读写、规划和命令执行受运行策略控制。",
       restricted: "请检查访问级别、资源绑定和部署授权。",
@@ -9452,6 +9459,9 @@ export default {
     noSpace: "请先选择空间",
     searchPlaceholder: "搜索智能体",
     tools: {
+      exec_command: { label: "终端命令", desc: "在会话工作区执行命令并读取输出；只读访问级别下受沙箱限制。" },
+      apply_patch: { label: "修改工作区文件", desc: "在工作区创建、修改或删除文件；只读访问级别下不可用。" },
+      update_plan: { label: "更新任务计划", desc: "维护多步任务的有序计划，便于跟踪进度。" },
       ask_user: {
         label: "询问用户",
         desc: "向用户提问，可提供快捷选项"

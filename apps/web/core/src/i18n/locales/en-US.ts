@@ -9181,6 +9181,13 @@ export default {
       selected: "Selected only",
       autoRead: "Automatic read access",
       builtin: "Built into Codex",
+      codexTools: "Codex tools",
+      platformTools: "Platform tools",
+      codexToolsHint: "Built into Codex and limited by the tool access level; they do not use platform tool grants.",
+      platformToolsHint: "Offered to Codex through this Run's toolbox; every call still re-checks space authorization and approvals.",
+      scriptExecution: "Script execution",
+      readOnlyUnavailable: "Unavailable at the read-only access level.",
+      noMatches: "No matching platform tools.",
       read: "Read files and plan. Commands are restricted to read-only access.",
       write: "File edits, planning and commands follow runtime policy.",
       restricted: "Check access level, resources and deployment permissions.",
@@ -9452,6 +9459,9 @@ export default {
     noSpace: "Select a space first",
     searchPlaceholder: "Search agents",
     tools: {
+      exec_command: { label: "Terminal command", desc: "Run a command in the session workspace and read its output; sandboxed at the read-only access level." },
+      apply_patch: { label: "Edit workspace files", desc: "Create, update or delete files in the workspace; unavailable at the read-only access level." },
+      update_plan: { label: "Update task plan", desc: "Keep an ordered plan for a multi-step task so progress stays visible." },
       ask_user: {
         label: "Ask user",
         desc: "Ask the user a question with optional quick choices"
