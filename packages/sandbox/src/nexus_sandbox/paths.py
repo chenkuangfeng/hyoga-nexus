@@ -38,13 +38,19 @@ def managed(parts: tuple[str, ...] | list[str]) -> bool:
     return bool(parts and parts[0].casefold().rstrip(" .") in MANAGED_DIRECTORIES)
 
 
-def resolve(virtual: str, roots: dict[str, Path], *, must_exist: bool = False) -> Path:
-    """Host path for `virtual`, guaranteed to lie inside its root's real path."""
+def resolve(virtual: str, roots: dict[str, Path], *, must_exist: bool = False,
+            deny_managed: bool = True) -> Path:
+    """Host path for `virtual`, guaranteed to lie inside its root's real path.
+
+    ``deny_managed`` is kept on for tool and command paths. The workspace browser passes
+    ``False`` so it can list managed directories itself while still enforcing its own
+    read-only rules on mutations.
+    """
     root, parts = split(virtual)
     if root not in roots:
         raise SandboxError('sandbox_path_invalid', f'only {" and ".join(roots)} are available')
     base = roots[root].resolve()
-    if base != roots[root].absolute() or (root == "/workspace" and managed(parts)):
+    if base != roots[root].absolute() or (deny_managed and root == "/workspace" and managed(parts)):
         raise SandboxError("sandbox_path_invalid")
     target = base.joinpath(*parts)
     # Resolve through existing links; for a path that does not exist yet, check its nearest existing parent.
@@ -58,7 +64,7 @@ def resolve(virtual: str, roots: dict[str, Path], *, must_exist: bool = False) -
         raise SandboxError('sandbox_path_invalid')
     if root == "/workspace" and target.is_file() and target.stat().st_nlink > 1:
         raise SandboxError("sandbox_path_invalid")
-    if root == "/workspace" and managed(real.relative_to(base).parts):
+    if deny_managed and root == "/workspace" and managed(real.relative_to(base).parts):
         raise SandboxError("sandbox_path_invalid")
     if must_exist and not os.path.lexists(target):
         raise SandboxError('sandbox_not_found')

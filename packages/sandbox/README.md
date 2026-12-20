@@ -23,6 +23,10 @@ local 保留超时、取消和有界输出。Linux/Docker 支持原有后台作�
 
 系统技能缓存在 `runtime/skills/`，空间技能缓存在 `tenants/<tenant>/skills/`，私有技能保存在所属用户的 `skills/`。平台执行端按授权创建 `runtime/skill_views/<execution_id>/` 临时视图，脚本数据与临时文件分别使用 `data/skills/<skill_id>/` 和 `data/tmp/<execution_id>/`。
 
+## 工作区文件浏览器
+
+`nexus_sandbox.workspace_browser.WorkspaceBrowser` 供平台 API 管理员工工作台右侧栏。它复用沙箱路径解析和原子替换，关闭受管目录拦截以便列出完整工作区，但自行禁止修改 `sessions/`、`home/`、`skills/`、项目指令文件和符号链接；保存使用 `mtime_ns:size` 修订号与用户级变更租约，删除只接受普通文件。
+
 ## 模块
 
 见 [设计](docs/design.md)。

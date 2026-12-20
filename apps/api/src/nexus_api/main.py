@@ -15,6 +15,7 @@ from nexus_api.http.memberships import router as memberships_router
 from nexus_api.http.shared_spaces import router as shared_spaces_router
 from nexus_api.http.agent_shares import router as agent_shares_router
 from nexus_platform.errors import PlatformError
+from nexus_core.sandbox import SandboxError
 from nexus_platform.schedule.rules import ScheduleError
 from nexus_knowledge.capabilities import CapabilityPlanned
 from nexus_platform.configuration import DatabaseConfigurationError
@@ -169,6 +170,8 @@ from nexus_api.http.notifications import router as notifications_router
 app.include_router(notifications_router)
 from nexus_api.http.artifacts import router as artifacts_router
 app.include_router(artifacts_router)
+from nexus_api.http.workspace_files import router as workspace_files_router
+app.include_router(workspace_files_router)
 from nexus_api.http.jobs import router as jobs_router
 app.include_router(jobs_router)
 add_tenant_admin_aliases(
@@ -232,6 +235,24 @@ async def platform_error_handler(request: Request, exc: PlatformError):
     if exc.details:
         error["details"] = exc.details
     return JSONResponse(status_code=exc.status_code, content={"error": error})
+
+
+_SANDBOX_ERROR_STATUS = {
+    'workspace_path_invalid': 400, 'sandbox_path_invalid': 400,
+    'workspace_not_a_directory': 400, 'workspace_is_a_directory': 400,
+    'workspace_not_found': 404, 'sandbox_not_found': 404,
+    'workspace_readonly': 403,
+    'workspace_file_conflict': 409, 'workspace_revision_required': 428,
+    'workspace_file_too_large': 413, 'workspace_write_too_large': 413, 'workspace_quota_exceeded': 413,
+}
+
+
+@app.exception_handler(SandboxError)
+async def sandbox_error_handler(request: Request, exc: SandboxError):
+    """Stable sandbox/workspace codes, with an explicit status instead of a generic 500."""
+    status = _SANDBOX_ERROR_STATUS.get(exc.code, 400)
+    error = {"code": exc.code, "message": exc.detail or exc.code, "request_id": request.state.request_id}
+    return JSONResponse(status_code=status, content={"error": error})
 
 
 @app.exception_handler(CapabilityPlanned)
