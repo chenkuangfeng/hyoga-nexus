@@ -44,11 +44,11 @@ Native 的 skill SHALL 根据授权提供 search、load、create、edit 和 save
 - **THEN** 返回内容与创作指引，保存仍单独鉴权，MCP 不公开创作动作。
 
 ### Requirement: 精简技能目录提示词
-Native 系统提示词中的技能目录段 SHALL 采用无参数冗余的触发规则与可用技能列表，不重复公开工具的参数调用语法。
+Native 系统提示词中的技能目录段 SHALL 采用无参数冗余的触发规则与可用技能列表（智能体显式绑定技能优先于个人私有技能），不重复公开工具的参数调用语法。
 
 #### Scenario: 渲染可用技能索引
 - **WHEN** Native 运行存在已授权的可用技能
-- **THEN** 输出 `## Skills` 触发与优先级原则及 `### Available skills` 列表（开启搜索时最多内联 5 项），始终注明列表只包含部分技能并提示通过 skill 工具的 search 动作查询其余可见技能（未开启搜索时不提示），不包含重复的工具参数名教学；无可用技能时不注入该块。
+- **THEN** 输出 `## Skills` 触发与优先级原则及 `### Available skills` 列表（开启搜索且可用技能超过 5 项时内联前 5 项）；仅在列表实际发生截断且开启搜索时注明已展示数量并提示通过 skill 工具的 search 动作查询其余可见技能，完整列出时不附加部分列表提示；无可用技能时不注入该块。
 
 ### Requirement: 默认基础工具
 新建 Native 智能体 MUST 默认选中 read、write、edit、shell、grep、glob、plan、skill，按权限和运行环境决定实际可用项。

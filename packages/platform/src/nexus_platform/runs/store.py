@@ -801,12 +801,27 @@ class DurableRuntimeStore:
             if source is not None:
                 source.runtime_metadata = dict(source.runtime_metadata or {}, tool_output_id=str(row.id),
                                                output_complete=complete)
-            note = '' if complete else '；源结果不完整，未保存部分无法读取'
-            marker = (f'[工具结果因当前请求超预算而外置，预览不是完整结果。artifact:{row.id}，'
-                      f'共{row.size_chars}字符{note}。需要正文时调用read_tool_output，handle="{row.id}"，offset=0。]')
+            if self.context.progress.state.get('public_tools_v2'):
+                note = '' if complete else '; source output exceeded storage cap and trailing bytes were omitted'
+                marker = (
+                    f'[Tool output offloaded due to context budget; preview is incomplete '
+                    f'(artifact:{row.id}, {row.size_chars} chars{note}). '
+                    f'Call read(mode="output", handle="{row.id}", offset=0) to inspect full content.]'
+                )
+                preview = (
+                    message.content if len(message.content) <= 500
+                    else message.content[:250] + '\n[... preview truncated ...]\n' + message.content[-250:]
+                )
+            else:
+                note = '' if complete else '；源结果不完整，未保存部分无法读取'
+                marker = (f'[工具结果因当前请求超预算而外置，预览不是完整结果。artifact:{row.id}，'
+                          f'共{row.size_chars}字符{note}。需要正文时调用read_tool_output，handle="{row.id}"，offset=0。]')
+                preview = (
+                    message.content if len(message.content) <= 500
+                    else message.content[:250] + '\n[预览中间省略]\n' + message.content[-250:]
+                )
             audit(db, run.tenant_id, run.principal_id, 'tool_output.projected', 'tool_output', str(row.id),
                   {'run_id': str(run.id), 'message_id': message.source_id, 'size_chars': row.size_chars})
-            preview = message.content if len(message.content) <= 500 else message.content[:250] + '\n[预览中间省略]\n' + message.content[-250:]
             return replace(message, content=preview + '\n' + marker,
                            tool_output_id=str(row.id), output_complete=complete)
 
@@ -1128,8 +1143,8 @@ class DurableRuntimeStore:
                     scope = "tenant"
                 else:
                     scope = "private"
-                return run, prepared, accepted, scope, str(skill.id)
-        run, prepared, accepted, scope, skill_id = await run_db(prepare)
+                return run, prepared, accepted, scope
+        run, prepared, accepted, scope = await run_db(prepare)
         detail = {'skill': name, 'version': prepared.version, 'script': prepared.script.path,
                   'script_hash': prepared.script.content_hash}
         refusal = ''
@@ -1162,9 +1177,6 @@ class DurableRuntimeStore:
         skill_dir = await asyncio.to_thread(sandbox.project_skill, name, prepared.content_hash, prepared.files,
                                             scope=scope)
         env = sandbox.skill_environment(skill_dir, env_name)
-        if getattr(sandbox, 'execution_id', None) and sandbox.data_dir and 'NEXUS_DATA_DIR' in env:
-            # 目录由执行后端在挂载前创建并应用与 data 相同的属主和权限。
-            env['NEXUS_DATA_DIR'] += f"/skills/{skill_id}"
         command = build_command(prepared.script.interpreter, skill_dir, prepared.script.path, arguments, path_prefix)
         await self.emit('skill.script.started', detail)
         if settings.backend == 'local' and callable(getattr(sandbox, 'exec_script', None)):

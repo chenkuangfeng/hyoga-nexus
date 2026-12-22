@@ -5,7 +5,7 @@
 管理端按 WeKnora 配置界面提供五类档位的增删改查，覆盖配置保存于共享控制卷，API 与 worker 依修订自动加载。全局启用仍由部署控制，共享配置由企业 owner/admin 及平台管理员维护，详见 [沙箱配置注册](remote.md#控制台配置注册)。
 
 - **接缝**：`CommandExecutorPort`（命令执行）与 `FileStorePort`（文件读写与产物）。后端包括 `local`（Worker 当前环境直接执行）、`bwrap`、`docker`、`ssh`（可信部署）与 `managed`（HTTPS 托管接口）。local 在 Worker 当前 Linux、Windows 或 Docker 环境以服务账号直接执行，可用于生产，由部署 allow_local 与暂停/授权控制，不要求 bubblewrap 或隔离报告。SSH 节点共用文件卷；HTTPS 网关与 worker 共用会话目录，云实例通过有界文件 API 同步当前会话，隔离由执行节点提供。
-- **用户数据与技能缓存**。用户根为 `tenants/<tenant>/users/<user>/`。`runtime/.codex/` 保存 CLI 状态。Native 与 Codex 共用 `workspace/`，支持 `project/` 和自定义目录。受管子目录包括 `home/`、`data/`、`skills/`、`tmp/` 和 `sessions/<session>/outputs/`。系统技能缓存在 `runtime/skills/`，空间技能缓存在 `tenants/<tenant>/skills/`，私有技能保存在所属用户的 `skills/`。平台执行端按授权创建 `runtime/skill_views/<execution_id>/` 临时视图，脚本数据与临时文件分别使用 `data/skills/<skill_id>/` 和 `data/tmp/<execution_id>/`。
+- **用户数据与技能缓存**。用户根为 `tenants/<tenant>/users/<user>/`。`runtime/.codex/` 保存 CLI 状态。Native 与 Codex 共用 `workspace/`，支持 `project/`、`data/`（用户与技能共享持久数据区，可直接编辑并自由组织自定义子目录）和其他自定义目录。受管屏蔽子目录包括 `home/`、`skills/`、`tmp/` 和 `sessions/<session>/outputs/`。系统技能缓存在 `runtime/skills/`，空间技能缓存在 `tenants/<tenant>/skills/`，私有技能保存在所属用户的 `skills/`。平台执行端按授权创建 `runtime/skill_views/<execution_id>/` 临时视图，脚本持久数据与运行临时文件分别使用共享 `data/`（支持自定义子目录，亦暴露为 `$NEXUS_DATA_DIR`）和 `tmp/runs/<execution_id>/`。
 - **租约**：执行方持有租约，到期或任务结束后回收；超时与取消释放租约。
 - **虚拟路径**：模型看到 `/workspace`（用户工作区）、`/outputs`（交付物）与 `/drafts`（当前会话的技能草稿镜像 `workspace/tmp/skills/<session>/`）等虚拟路径，宿主路径由后端映射，不泄露宿主结构；编写或修改技能草稿一律在 `/drafts/<name>/` 中进行，修改已有技能从已保存技能复制进入 `/drafts/<name>/`，`manage_skill`/`save_skill` 自动同步草稿改动并走扫描与审批流程。
 - **文件写入**：临时文件加原子替换；共享工作区写入使用用户级租约，远端发布只替换业务文件和本会话输出，失败按清单恢复。

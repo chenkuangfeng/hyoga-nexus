@@ -6,10 +6,9 @@ from collections.abc import Iterable
 from nexus_core.runtime.context import ContextBlock
 
 PUBLIC_PROGRESS_HINT = (
-    'For a multi-step task, briefly tell the user in visible assistant text what you will do '
-    'before substantial work, or what you have confirmed when a result changes the next action. '
-    'Use one short sentence in the user’s language. When tools are still needed, include the tool '
-    'calls in the same response and keep working. Answer simple requests directly. '
+    'Answer simple requests directly. For substantial multi-step tasks, briefly share your approach '
+    'or key confirmed findings in one short sentence in the user’s language, include needed tool calls '
+    'in the same response, and keep working without waiting for acknowledgment. '
     'Do not repeat previous updates, narrate routine calls, or claim results you have not verified.'
 )
 

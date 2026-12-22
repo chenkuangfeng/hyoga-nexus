@@ -3,8 +3,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-# 这些子树由独立授权入口映射，不能通过共享文件工具或远端工作区快照旁路访问。
-MANAGED_DIRECTORIES = frozenset({"skills", "sessions", "home", "data", "tmp"})
+# 这些子树由独立授权入口映射，不能通过共享文件工具或远端工作区快照旁路访问；data 开放为用户与技能共享读写区。
+MANAGED_DIRECTORIES = frozenset({"skills", "sessions", "home", "tmp"})
 
 #: 工作区文件浏览器中整棵子树只读的运行状态与平台管理目录。
 BROWSER_READ_ONLY_DIRECTORIES = frozenset({"sessions", "home", "skills"})

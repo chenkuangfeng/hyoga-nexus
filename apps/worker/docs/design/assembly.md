@@ -4,7 +4,7 @@
 
 `execute_native` 调用平台的 `ContextPreparationService.prepare_async`：短 DB 阶段使用数据库池，外部记忆等待使用独立线程，不持有 SQLAlchemy Session。外部同步 hook 的执行和排队共用四个容量令牌，超时后直到底层函数实际结束才释放，迟到结果不提交；snapshot/prefetch 共享八秒 deadline。外部记忆实现可用 `register(provider, generation="version")` 声明稳定版本以复用重启前快照，不指定时采用进程实例版本并安全重建。暂时暂停调用与撤销提供方权限分开，短暂故障不会让已有合法快照被误判为撤权。
 
-Native 按本轮绑定、工具组开关与权限加入 `workspace.paths`。它说明共享业务目录 `/workspace`、会话交付目录 `/outputs` 和受管子目录。开放技能创作和文件工具时说明 `/drafts/<name>/`。工具权限仍由网关校验。
+Native 按本轮绑定、工具组开关与权限加入英文 `workspace.paths`（`## Workspace`），排在 `system_catalog` 前端。它说明共享业务目录 `/workspace`、可直接读写并自定义子目录的持久数据区 `/workspace/data`、会话交付目录 `/outputs` 和内部受管子目录（`sessions`、`home`、`skills`、`tmp`），不注入工作区 `AGENTS.md` 项目规则。开放技能创作和文件工具时说明 `/drafts/<name>/`。工具权限仍由网关校验。
 
 内置处理器仍进程级共享，`ToolRegistry.fork()` 为每个 Run 创建独立注册映射，MCP 注册不修改共享 builtin 表；发给模型的 schema 深拷贝。初始目录授权支持一次批量操作，调用时再检查资源或 MCP 当前状态。MCP 使用服务绑定和当前 schema/风险指纹授权，不伪造普通工具 ResourceBindingRecord ID。
 

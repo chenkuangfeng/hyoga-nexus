@@ -22,4 +22,4 @@
 
 ## 技能与标准输入
 
-技能脚本由 `run_skill` 运行（见 `packages/skills`）。沙箱将授权技能按 `<技能>@<内容哈希前 12 位>` 写到用户 `skills/`（无用户上下文时放在会话目录）；Worker 从数据库读取版本，目录是可重建缓存且由隔离环境只读挂载为 `/skills`。用户持久数据挂载为 `/data`，在其技能之间共享；`/data/tmp` 暴露为 `TMPDIR`，`NEXUS_DATA_DIR=/data` 是脚本写业务数据的稳定入口，`/outputs` 仍是当前 Run 交付目录。`local` 在 Worker 环境直接运行，目录按用户组织但不构成进程访问隔离；bwrap/Docker 通过挂载约束可见范围。所有环境变量由调用方设置，不采纳模型提供的宿主路径。技能的超时有单独上限：`run_skill` 用档位的 `skill_timeout_seconds`（默认 120）与 `skill_timeout_max_seconds`（600），不受 `exec_timeout_max_seconds` 限制。共享 workspace 卷上的同一用户执行按锁串行化。
+技能脚本由 `run_skill` 运行（见 `packages/skills`）。沙箱将授权技能按 `<技能>@<内容哈希前 12 位>` 写到用户 `skills/`（无用户上下文时放在会话目录）；Worker 从数据库读取版本，目录是可重建缓存且由隔离环境只读挂载为 `/skills`。用户持久数据目录 `workspace/data` 在文件工具与终端中可直接读写编辑，并在隔离环境中同时挂载为 `/data`（`$NEXUS_DATA_DIR`），允许技能和任务在 `data` 下按需组织自定义子目录；无运行标识时 `/data/tmp` 暴露为 `TMPDIR`（有运行标识时使用 `tmp/runs/<execution_id>`），`/outputs` 仍是当前 Run 交付目录。`local` 在 Worker 环境直接运行，目录按用户组织但不构成进程访问隔离；bwrap/Docker 通过挂载约束可见范围。所有环境变量由调用方设置，不采纳模型提供的宿主路径。技能的超时有单独上限：`run_skill` 用档位的 `skill_timeout_seconds`（默认 120）与 `skill_timeout_max_seconds`（600），不受 `exec_timeout_max_seconds` 限制。共享 workspace 卷上的同一用户执行按锁串行化。

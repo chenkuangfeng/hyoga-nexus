@@ -270,7 +270,8 @@ class ExecutionPreparer:
                 if channel_locale in ('zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'ru-RU'):
                     locale_instruction = f'Reply in {channel_locale} unless the user explicitly requests another language.'
                 if agent_row.runtime_type == 'native':
-                    blocks = base_blocks(agent_row.instructions, locale_instruction)
+                    current_date = utc_now().strftime('%Y-%m-%d') + ' (UTC)'
+                    blocks = base_blocks(agent_row.instructions, locale_instruction, current_date=current_date)
                 else:
                     blocks = [ContextBlock('agent:instructions', 'agent', 'system', 'system_static', 0,
                                            agent_row.instructions, trust='instructions')]

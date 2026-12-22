@@ -16,12 +16,7 @@ from nexus_context.assembly import append_context
 from nexus_context.budgeting import compression_threshold, effective_input_window, request_input_allowance
 from nexus_context.tokens import estimate_message_tokens as estimate_message_tokens, estimate_tokens as estimate_tokens
 from nexus_context.trajectory import CompactionTrace, changed_context_text
-
-PUBLIC_PROGRESS_HINT = (
-    'Answer simple requests directly. For substantial tasks, briefly share your approach '
-    'and meaningful progress in the user’s language. Avoid repeated updates and routine tool narration. '
-    'When tools are needed, call them in the same response and keep working without waiting for acknowledgment.'
-)
+from nexus_runtimes.prompts import PUBLIC_PROGRESS_HINT
 
 
 def message_bytes(messages) -> int:
@@ -69,7 +64,19 @@ class ContextAssembler:
         """Record the tool schema for this Run. Call once, before the first turn."""
         self._digest = _digest(definitions)
         self._definitions_tokens = self._tool_tokens(definitions)
-        self.store.history_reader_enabled = any(d.name == 'read_conversation' for d in definitions)
+        reader_enabled, reader_public = False, False
+        for d in definitions:
+            if d.name == 'read_conversation':
+                reader_enabled = True
+                break
+            if d.name == 'history':
+                props = d.parameters.get('properties', {}) if isinstance(d.parameters, dict) else {}
+                actions = (props.get('action', {}).get('enum') or ()) if isinstance(props.get('action'), dict) else ()
+                if 'read' in actions or 'session_id' in props:
+                    reader_enabled, reader_public = True, True
+                    break
+        self.store.history_reader_enabled = reader_enabled
+        self.store.history_reader_public = reader_public
 
     def ensure_frozen(self, definitions) -> None:
         """Fail explicitly if the tool schema differs from the one frozen at Run start."""
@@ -211,15 +218,18 @@ class ContextAssembler:
         if self.public_progress:
             # Project on the wire copy before budgeting. Canonical history, which
             # the compactor summarizes, never acquires this instruction.
+            progress_section = f'## Progress updates\n{PUBLIC_PROGRESS_HINT}'
             if messages and messages[0].role == 'system':
                 system = messages[0]
-                messages[0] = replace(system, content=f'{system.content}\n\n{PUBLIC_PROGRESS_HINT}')
+                base = system.content.rstrip()
+                messages[0] = replace(system, content=f'{base}\n\n{progress_section}' if base else progress_section)
             else:
-                messages.insert(0, ModelMessage('system', PUBLIC_PROGRESS_HINT))
+                messages.insert(0, ModelMessage('system', progress_section))
         if system_hint:
             if messages and messages[0].role == 'system':
                 system = messages[0]
-                messages[0] = replace(system, content=f'{system.content}\n\n{system_hint}')
+                base = system.content.rstrip()
+                messages[0] = replace(system, content=f'{base}\n\n{system_hint}' if base else system_hint)
             else:
                 messages.insert(0, ModelMessage('system', system_hint))
         messages = append_context(messages, working.anchor(turn), tail=self.policy.working_memory_tail)

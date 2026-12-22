@@ -38,8 +38,8 @@ FILES = {
     'scripts/handoff_read.py': 'print(open("handoff.txt").read())\n',
     'scripts/missing_module.py': 'import a_module_that_does_not_exist\n',
     'scripts/slow.py': 'import time\ntime.sleep(30)\n',
-    'scripts/data_write.py': 'import os\nfrom pathlib import Path\np=Path(os.environ["NEXUS_DATA_DIR"]) / "shared.txt"\np.write_text("persistent user data")\nprint(os.environ["TMPDIR"])\n',
-    'scripts/data_read.py': 'import os\nfrom pathlib import Path\nprint((Path(os.environ["NEXUS_DATA_DIR"]) / "shared.txt").read_text())\n',
+    'scripts/data_write.py': 'import os\nfrom pathlib import Path\nd=Path(os.environ["NEXUS_DATA_DIR"]) / "custom_subdir"\nd.mkdir(parents=True, exist_ok=True)\n(d / "shared.txt").write_text("persistent user data")\nprint(os.environ["TMPDIR"])\nprint(os.environ["NEXUS_DATA_DIR"])\n',
+    'scripts/data_read.py': 'import os\nfrom pathlib import Path\nprint((Path(os.environ["NEXUS_DATA_DIR"]) / "custom_subdir" / "shared.txt").read_text())\n',
     'scripts/perl.pl': '#!/usr/bin/perl\nprint 1;\n',
     'refs/notes.md': 'notes',
 }
@@ -133,8 +133,18 @@ def test_skill_data_persists_per_user_and_service_environment_is_not_inherited(d
     second = asyncio.run(store.exec_skill('greeter', 'scripts/data_read.py', [], None, 0, second_session))
     guard = asyncio.run(second_session.exec('printf %s "$SERVER_SECRET"',
                                             cwd='/workspace', timeout_seconds=5))
-    assert first.result.exit_code == 0 and first.result.stdout.strip() == str(first_session.data_dir.parent / 'tmp' / 'runs' / first_session.execution_id)
+    out_lines = first.result.stdout.strip().splitlines()
+    assert first.result.exit_code == 0
+    assert out_lines[0] == str(first_session.data_dir.parent / 'tmp' / 'runs' / first_session.execution_id)
+    # NEXUS_DATA_DIR points directly to the user's shared data root (not locked to skills/<skill_id>).
+    assert out_lines[1] == str(first_session.data_dir.resolve())
     assert second.result.stdout.strip() == 'persistent user data'
+    # Workspace file tools can directly read and edit the skill's custom subdirectory under /workspace/data.
+    chunk = asyncio.run(second_session.read_file('/workspace/data/custom_subdir/shared.txt', start_line=1, max_lines=5))
+    assert chunk.text == 'persistent user data'
+    asyncio.run(second_session.edit_file('/workspace/data/custom_subdir/shared.txt', 'persistent', 'edited'))
+    third = asyncio.run(store.exec_skill('greeter', 'scripts/data_read.py', [], None, 0, second_session))
+    assert third.result.stdout.strip() == 'edited user data'
     assert guard.stdout == ''
 
 

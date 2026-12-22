@@ -53,11 +53,18 @@ def test_batch_capacity_projects_largest_only_and_never_projects_readers():
         projection = ToolProjection(store)
         messages = [ModelMessage('assistant', '', tool_calls=(ToolCall('r', 'read_tool_output', '{}'),)),
             ModelMessage('tool', 'page' * 500, tool_call_id='r'),
+            ModelMessage('assistant', '', tool_calls=(
+                ToolCall('r2', 'read', '{"mode":"output","handle":"h1"}'),
+                ToolCall('r3', 'history', '{"action":"read","session_id":"current","message_id":"m1"}'),
+            )),
+            ModelMessage('tool', 'v2page' * 500, tool_call_id='r2'),
+            ModelMessage('tool', 'v2hist' * 500, tool_call_id='r3'),
             ModelMessage('tool', 'a' * 6000, tool_call_id='a'),
             ModelMessage('tool', 'b' * 2000, tool_call_id='b')]
-        result = await projection.fit(messages, 1600, reason='batch', token=CancellationToken())
+        result = await projection.fit(messages, 3600, reason='batch', token=CancellationToken())
         assert [m.tool_call_id for m in store.projected] == ['a']
-        assert result[1] == messages[1] and result[-1] == messages[-1]
+        assert result[1] == messages[1] and result[3] == messages[3] and result[4] == messages[4]
+        assert result[-1] == messages[-1]
     asyncio.run(check())
 
 
@@ -210,3 +217,54 @@ def test_protected_batch_leaves_no_checkpoint_room_avoids_pointless_paid_summary
                for name, data in store.events)
     assert current[-1].content == history[-1].content
     assert wire[-1].content == 'artifact:host-owned'
+
+
+def test_v2_public_tools_offload_marker_and_compaction_history_note(database):
+    from nexus_core.native import NativePolicy
+    from nexus_core.runtime import ExecutionBudget, RuntimeProgress
+    from nexus_runtimes.native.context.assembler import ContextAssembler
+    from nexus_tools.builtins.conversations import conversation_tools
+    from nexus_tools.public import project_public
+
+    # 1. ContextAssembler.freeze recognizes projected `history` with `read` action and formats v2 recovery note.
+    originals = {t.definition.name: t.definition for t in conversation_tools()}
+    public_defs = project_public(originals)
+    store = ProjectionStore()
+    from test_summary_first_context import Summary
+    summary = Summary()
+    ctx_assembler = ContextAssembler(summary, store, NativePolicy())
+    ctx_assembler.freeze(public_defs)
+    assert store.history_reader_enabled is True
+    assert store.history_reader_public is True
+
+    search_only = project_public({'search_conversations': originals['search_conversations']})
+    store_no_read = ProjectionStore()
+    ContextAssembler(None, store_no_read, NativePolicy()).freeze(search_only)
+    assert store_no_read.history_reader_enabled is False
+
+    history = [
+        ModelMessage('system', 'rules'),
+        ModelMessage('user', 'Old goal ' * 80, source_id='msg-old-1'),
+        ModelMessage('assistant', 'Old reply ' * 80, source_id='msg-old-2'),
+        ModelMessage('user', 'Current question', source_id='msg-cur-1'),
+    ]
+    compacted, removed = asyncio.run(ctx_assembler.compact(
+        history, token=CancellationToken(),
+        budget=ExecutionBudget(max_context_tokens=4000, max_output_tokens=200),
+        progress=RuntimeProgress(), force=True, turn=1, definitions=public_defs,
+    ))
+    assert removed > 0
+    assert 'use history(action="read", session_id="current", message_id="<source_id>")' in compacted[1].content
+
+    # 2. DurableRuntimeStore.project_tool_output emits `read(mode="output", ...)` in public_tools_v2 runs.
+    _, _, _, run, _ = stack(database, ['echo', 'read_tool_output'], {'context_window_k': 4, 'max_tokens': 100000})
+    huge = 'PAYLOAD-LINE ' * 1200
+    tools = registry(lambda args, context: ToolResult(huge))
+    for item in tool_output_tools():
+        tools.register(item)
+    model = FakeModel([[call('echo', '{"text":"x"}', id='big1')], [ModelChunk('text', text='ok')]])
+    assert run_once(database, 'w', model_factory=lambda _: model, registry_factory=lambda _: tools)
+    second_turn_tools = [m.content for m in model.requests[1].messages if m.role == 'tool']
+    assert second_turn_tools
+    assert 'Call read(mode="output", handle="' in second_turn_tools[0]
+    assert 'read_tool_output' not in second_turn_tools[0]

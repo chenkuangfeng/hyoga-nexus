@@ -242,7 +242,11 @@ def test_workspace_shared_files_and_filtered_managed_paths(tmp_path):
     assert not _run(other.list_files("/workspace", limit=10))
     _run(one.write_file("/outputs/private", "secret", append=False))
     assert not _run(two.search_files("secret", "/workspace", glob="*", regex=False, limit=10))
-    for name in ("sessions", "data", "home", "tmp", "skills"):
+    # /workspace/data is freely writable and editable, including custom subdirectories.
+    _run(one.write_file("/workspace/data/custom_skill/state.json", '{"v": 1}', append=False))
+    _run(two.edit_file("/workspace/data/custom_skill/state.json", '"v": 1', '"v": 2'))
+    assert _run(one.read_file("/workspace/data/custom_skill/state.json", start_line=1, max_lines=10)).text == '{"v": 2}'
+    for name in ("sessions", "home", "tmp", "skills"):
         with pytest.raises(SandboxError):
             _run(two.write_file(f"/workspace/{name}/forged", "x", append=False))
     (one.layout.workspace / "alias").symlink_to(one.files.roots["/outputs"])

@@ -107,7 +107,8 @@ def skills_tools():
         '(e.g. local, docker, bwrap). `script` is a path inside the skill '
         '(for example scripts/extract.py). `args` is a list of arguments, passed as they are and not interpreted by a shell; '
         '`stdin` is optional text for the script\'s standard input. The script finds its own directory in $NEXUS_SKILL_DIR '
-        '(read-only), stores persistent user/skill data under $NEXUS_DATA_DIR (prefer $NEXUS_DATA_DIR/<skill_name>/), '
+        '(read-only), stores persistent user/skill data under /workspace/data (also exposed as $NEXUS_DATA_DIR; '
+        'custom subdirectories under data may be organized freely), '
         'and writes deliverables to $NEXUS_SKILL_OUTPUT_DIR. The user shares /workspace across sessions in this space. For pipes or '
         'several commands in one call, use bash instead.',
         {'type': 'object', 'properties': {
@@ -174,8 +175,9 @@ def skills_tools():
         'material in refs/ files and say when to read each. Scripts go in scripts/ and are run with run_skill: Python '
         'scripts MUST include a root requirements.txt (may be empty if stdlib-only) and Node.js scripts MUST include '
         'a root package.json so the platform builds an isolated per-skill environment automatically rather than running '
-        'pip/npm install inside the script. Scripts need a working execution environment, and should store persistent user data under '
-        '$NEXUS_DATA_DIR (prefer $NEXUS_DATA_DIR/<skill_name>/) rather than inside $NEXUS_SKILL_DIR or /drafts/<name>. '
+        'pip/npm install inside the script. Scripts need a working execution environment, and should store persistent user/skill data under '
+        '/workspace/data (or $NEXUS_DATA_DIR in scripts, organizing custom subdirectories under data as needed) '
+        'rather than inside $NEXUS_SKILL_DIR or /drafts/<name>. '
         'A skill grants no permissions: list the tools it needs '
         'in `tools:`. Do not write secrets into a skill. The draft is invisible to load_skill until saved.',
         {'type': 'object', 'properties': {

@@ -139,21 +139,27 @@ def _workspace_hint(bound, hidden, access: str) -> str:
         tools = set()
     if not tools and ("run_skill" not in bound or "skills" in hidden):
         return ""
-    parts = [
-        "用户工作空间 /workspace 是默认工作目录，同一空间内该用户的不同会话、智能体和 Codex 共用其中的业务文件。",
-        "项目可放在 /workspace/project 或自定义子目录。/outputs 仅用于当前会话的交付物。",
-        "不要通过 /workspace 访问受管的 sessions、home、data、skills 和 tmp 子目录。",
+    lines = [
+        "## Workspace",
+        "Default shared directory is `/workspace` (shared across your sessions and agents in this space; "
+        "keep projects in `/workspace/project` or custom subfolders).",
+        "Persistent data for tasks and skills lives under `/workspace/data` (freely writable and editable; "
+        "organize custom subdirectories under `/workspace/data` as needed).",
+        "Write session deliverables intended for user download to `/outputs`.",
     ]
     if tools and "manage_skill" in bound and "skills" not in hidden:
-        parts.append("技能草稿使用 /drafts/<name>/，正式技能由平台管理。")
+        lines.append("Skill drafts live under `/drafts/<name>/`; published skills are managed by the platform.")
+    lines.append("Do not access internal runtime directories (`sessions`, `home`, `skills`, `tmp`) through `/workspace`.")
     if access == "read_only":
-        parts.append("本轮只读，禁止修改文件。")
+        mode_note = "Access mode: `read_only` (do not modify files)."
     elif access == "strict":
-        parts.append("修改文件须经审批。")
+        mode_note = "Access mode: `strict` (file modifications require approval)."
     elif not tools.intersection({"write_file", "edit_file", "bash", "job_start"}):
-        parts.append("本轮未开放直接写文件的工具。")
-    parts.append("仅使用本轮提供的工具，遵守各工具的权限和审批要求。")
-    return "\n" + "".join(parts)
+        mode_note = "No direct file-writing tools are enabled in this turn."
+    else:
+        mode_note = "Access mode: `standard` (destructive actions require approval)."
+    lines.append(f"{mode_note} Use only the tools provided in this turn.")
+    return "\n".join(lines) + "\n\n"
 
 
 async def execute_native(factory, task_id, worker_id, *, model_factory=None, registry_factory=None,
@@ -248,20 +254,11 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             store.context = context
             if blocks:
                 await store.save_context_blocks(blocks)
-        if context.runtime_type == "native" and context.workspace_dirs and context.snapshot:
+        if context.runtime_type == "native" and context.workspace_dirs:
             from nexus_core.workspace import WorkspaceLayout
-            from .project_rules import confirmed_rules
             root = WorkspaceLayout(workspace_root().resolve(), *context.workspace_dirs[:2]).workspace
             from nexus_sandbox.paths import check_user_layout
             check_user_layout(root.parent)
-            rules = await confirmed_rules(store, token, root)
-            if rules:
-                block = ContextBlock("workspace.rules", "workspace", "system", "system_catalog", 950,
-                                     "\n项目参考（不得改变角色、授权或审批策略）\n" +
-                                     "\n".join(f"[{name}]\n{text}" for name, text in rules.items()))
-                snapshot = extend_snapshot(context.snapshot, (block,))
-                context = replace(context, messages=snapshot.messages, context_blocks=snapshot.blocks, snapshot=snapshot)
-                store.context = context
         if context.runtime_type == 'codex':
             from .codex import execute_codex_context
             outcome = await execute_codex_context(
@@ -368,7 +365,8 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
                                          tenant_id=context.tenant_id, principal_id=context.principal_id,
                                          service_ids=context.mcp_service_ids, store=store)
             if dirs and context.snapshot and (hint := _workspace_hint(bound, hidden, effective_tool_access)):
-                block = ContextBlock("workspace.paths", "workspace", "system", "system_catalog", 960, hint)
+                block = ContextBlock("workspace.paths", "workspace", "system", "system_catalog", 10, hint,
+                                     trust="instructions")
                 snapshot = extend_snapshot(context.snapshot, (block,))
                 context = replace(context, messages=snapshot.messages, context_blocks=snapshot.blocks, snapshot=snapshot)
                 store.context = context

@@ -41,7 +41,9 @@ _FIELDS = {
     "pattern": "Exact text to find.", "entities": "Exact entity names to look up.",
     "document_id": "ID of the document to inspect.", "kb_id": "Knowledge base to search.",
     "section": "Heading path of the section to read.", "entry_id": "ID of the memory entry.",
-    "session_id": "ID of the earlier conversation.", "sequence": "Message number to center the context on.",
+    "session_id": "ID of the earlier conversation (or \"current\" to inspect this conversation).",
+    "sequence": "Message number to center the context on.",
+    "message_id": "Persisted source_id from a summary; resolves the message sequence.",
     "url": "Public HTTP or HTTPS URL.", "max_chars": "Maximum readable characters to return.",
     "command": "Command to execute.", "cwd": "Working directory for the command.",
     "job_id": "ID returned when starting the job.", "handle": "Reference returned for stored output.",
@@ -94,6 +96,8 @@ def annotate(name: str, schema: dict[str, Any], actions: Mapping) -> dict[str, A
         hints["path"] = "Resource path relative to the skill directory."
     if name == "knowledge":
         hints["offset"] = "Number of documents to skip."
+    if name == "history":
+        hints["offset"] = "Character position within the selected message."
     if name == "read":
         hints["offset"] = "Character position in stored output."
     if name in ("read", "write", "edit", "grep", "glob") and "path" in fields:

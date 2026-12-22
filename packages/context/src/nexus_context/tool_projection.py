@@ -1,11 +1,29 @@
 """Budget-driven wire projections; canonical tool evidence stays intact for later summaries."""
 from __future__ import annotations
+import json
 from dataclasses import replace
 from collections.abc import Sequence
 from typing import Any
 
 from nexus_core.runtime import ModelMessage
 from .planning import message_tokens
+
+
+def _is_reader_call(call) -> bool:
+    """Recognize both canonical v1 reader names and v2 projected read/history calls."""
+    if call.name in ('read_tool_output', 'read_conversation'):
+        return True
+    if call.name not in ('read', 'history'):
+        return False
+    try:
+        args = json.loads(call.arguments or '{}')
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(args, dict):
+        return False
+    if call.name == 'read':
+        return args.get('mode') == 'output' or 'handle' in args
+    return args.get('action') == 'read'
 
 
 def source_key(message: ModelMessage) -> object:
@@ -60,8 +78,7 @@ class ToolProjection:
         project = getattr(self.store, 'project_tool_output', None)
         if total <= limit or project is None:
             return view
-        readers = {call.id for m in messages for call in m.tool_calls
-                   if call.name in ('read_tool_output', 'read_conversation')}
+        readers = {call.id for m in messages for call in m.tool_calls if _is_reader_call(call)}
         candidates = sorted((i for i, m in enumerate(view) if m.role == 'tool'
                              and m.tool_call_id not in readers and source_key(m) not in self.replacements), key=lambda i: message_tokens(view[i]), reverse=True)
         for index in candidates:

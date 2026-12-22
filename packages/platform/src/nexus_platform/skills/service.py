@@ -471,7 +471,8 @@ def session_index(db: Session, tenant_id: UUID, session_id: UUID, agent_id: UUID
 def build_skill_index(db: Session, tenant_id: UUID, agent_id: UUID,
                       user_id: UUID | None) -> tuple[str, list[dict]]:
     """Build authorized skill metadata and source references without modifying a session."""
-    available = dict(bound_versions(db, agent_id))
+    bound_map = dict(bound_versions(db, agent_id))
+    available = dict(bound_map)
     if user_id is not None:  # the owner's agent-scoped private skills join the index without being bound
         from nexus_platform.skills import private
         available.update({name: v for name, v in private.visible_versions(db, tenant_id, user_id, agent_id=agent_id).items()
@@ -483,7 +484,8 @@ def build_skill_index(db: Session, tenant_id: UUID, agent_id: UUID,
     grants = ResourceAuthorizationBatch(db, tenant_id,
         [(RESOURCE_KIND, name, v.tenant_id, str(v.id)) for name, v in available.items()])
     admitted = {}
-    for name, version in sorted(available.items()):
+    # Agent-bound skills take display priority over personal private skills so core capabilities stay inline.
+    for name, version in sorted(available.items(), key=lambda item: (item[0] not in bound_map, item[0])):
         if not version.model_invocable:
             continue
         skill = skill_rows.get(version.skill_id)

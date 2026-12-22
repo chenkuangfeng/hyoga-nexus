@@ -1,4 +1,16 @@
 - [x] 1. 装配固定和动态指令，隔离 Codex。
 - [x] 2. 保留进度约束并去重工具发现提示。
 - [x] 3. 验证快照、模型请求和工具选择，更新模块文档。
-- [ ] 4. 真实模型验收任务执行和资料引用，完成后同步正式规格。
+- [x] 4. 放开 `/workspace/data` 编辑与技能自定义数据目录
+  - [x] 4.1 从 `MANAGED_DIRECTORIES` 移除 `data`，允许文件工具、沙箱容器与工作区读写 `/workspace/data`
+  - [x] 4.2 移除 `exec_skill` 与 `SandboxManager` 对 `NEXUS_DATA_DIR` 拼接 `skills/<skill_id>` 的限制，更新技能工具描述
+- [x] 5. 优化 Native 系统提示词结构与缓存分层
+  - [x] 5.1 移除 Native `workspace.rules`（`## Project rules`）注入与审批拦截，重构英文 `## Workspace` 提示并前置到 `system_catalog` 头部
+  - [x] 5.2 增加按天静态 `## Environment` 日期块，统一 `PUBLIC_PROGRESS_HINT` 至 `## Progress updates`
+  - [x] 5.3 技能目录优先排列显式绑定技能，仅在实际截断时输出部分列表搜索提示
+  - [x] 5.4 常驻记忆去除 `<user_memory>` 标签与重复提示，随 `## Memory` 规则合并沉底到 `system_catalog` 末端
+- [x] 6. 修复 v2 公开工具提示词失配与运行反馈噪音
+  - [x] 6.1 `project_tool_output`、`ToolProjection`、`ContextAssembler` 与 `compact` 适配 `read(mode="output")` 和 `history(action="read")`
+  - [x] 6.2 `WorkingMemory` 过滤工具过渡短句与无权限盲提醒，`ToolLoopGuard` 统一英文提醒文本
+  - [x] 6.3 运行专项测试集，同步正式规格与模块设计文档
+- [ ] 7. 真实模型验收任务执行和资料引用，完成后同步正式规格并清理变更目录。

@@ -699,12 +699,18 @@ def test_native_prompt_minimal_and_recalled_memory():
     blocks = base_blocks(' ', '')
     add_reference_rules(blocks)
     assert [b.key for b in blocks] == ['native:core', 'native:communication']
-    blocks = base_blocks('助手', 'Reply in zh-CN.')
+    blocks = base_blocks('助手', 'Reply in zh-CN.', current_date='2026-12-22 (UTC)')
+    blocks.append(ContextBlock('skills:catalog', 'skills', 'system', 'system_catalog', 20, '## Skills\n- demo: Demo\n\n'))
+    blocks.append(ContextBlock('memory:resident', 'memory', 'system', 'system_catalog', 35, '- 偏好 Markdown 表格\n\n'))
     blocks.append(ContextBlock('memory:recall', 'memory', 'user', 'history_prefix', 10, '偏好示例'))
     add_reference_rules(blocks)
     add_reference_rules(blocks)
     messages = RequestContextAssembler().assemble(tuple(blocks), ()).messages
     system = messages[0].content
     assert '助手\n\n## Communication' in system and 'Reply in zh-CN.' in system
+    assert '## Environment\nCurrent date: 2026-12-22 (UTC).' in system
     assert system.count('## Memory') == system.count('## Reference information') == 1
+    # Resident memory sits directly under ## Memory without <user_memory> tags, after public catalogs.
+    assert '<user_memory' not in system
+    assert system.index('## Skills') < system.index('## Memory') < system.index('- 偏好 Markdown 表格')
     assert '偏好示例' not in system and messages[1].content == '偏好示例'

@@ -151,12 +151,8 @@ class SandboxManager:
                 extra = []
                 if temporary.resolve() != temporary:
                     raise SandboxError("sandbox_workspace_invalid")
-                if execution_id and "NEXUS_SKILL_DIR" in env and "NEXUS_DATA_DIR" in env:
-                    # 可信调用环境按本次命令传递，避免并发调用互相覆盖技能标识。
-                    skill_id = env["NEXUS_DATA_DIR"].rsplit("/", 1)[-1]
-                    if not _ID.fullmatch(skill_id) or skill_id in (".", ".."):
-                        raise SandboxError("sandbox_workspace_invalid")
-                    extra = [data / "skills", data / "skills" / skill_id, run_tmp]
+                if execution_id:
+                    extra = [run_tmp]
                     for item in extra:
                         if item.resolve() != item:
                             raise SandboxError("sandbox_workspace_invalid")

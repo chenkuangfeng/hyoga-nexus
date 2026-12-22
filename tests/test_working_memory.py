@@ -56,6 +56,13 @@ def test_disabled_working_memory_suppresses_all_content():
     assert working.anchor(175) == ''
 
 
+def test_reminders_respect_memory_and_ask_user_capabilities():
+    gated = WorkingMemory({}, NativePolicy(), memory_enabled=False, can_ask_user=False)
+    assert gated.anchor(15) == ''
+    assert gated.anchor(175) == ''
+    assert 'Review verified context' in gated.anchor(17)
+
+
 def test_default_view_omits_empty_reference_then_appends_without_accumulating():
     history = [ModelMessage('system', 'rules'), ModelMessage('user', 'question'),
                ModelMessage('assistant', '', (ToolCall('c1', 'read', '{}'),)),

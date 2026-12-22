@@ -549,26 +549,39 @@ def test_native_skill_catalog_uses_codex_style_section_without_parameter_coachin
     assert '## Skills\n' in system and '### Available skills\n' in system
     assert '- skill-01: Desc 1' in system and '- skill-05: Desc 5' in system
     assert 'skill-06' not in system
-    assert 'This list is partial. Find other available skills with the skill tool' in system
+    assert 'Showing 5 of 6 available skills. Find other available skills with the skill tool' in system
     assert 'action=load' not in system and 'mode=skill_file' not in system
 
 
-def test_native_skill_catalog_always_points_to_skill_search(database):
-    from nexus_platform.persistence.models import SessionRecord
+def test_native_skill_catalog_omits_partial_hint_when_complete_and_prioritizes_bound_skills(database):
+    from nexus_platform.persistence.models import AgentRecord, ResourceBindingRecord, SessionRecord
     from nexus_platform.skills import private
+    from nexus_platform.skills.service import publish
+    from nexus_core.platform import new_id
 
     principal, tenant, session, run, _ = stack(database, ['load_skill', 'search_skills'], message='Use a skill')
     with database() as db, db.begin():
-        agent_id = db.get(SessionRecord, session.id).agent_id
+        agent = db.get(AgentRecord, db.get(SessionRecord, session.id).agent_id)
         for name, description in (('alpha', 'First'), ('beta', 'Second')):
             private.create(db, tenant.id, run.principal_id,
-                           f'---\nname: {name}\ndescription: {description}\n---\nStep.', agent_id=agent_id)
-            private.save(db, tenant.id, run.principal_id, name, agent_id=agent_id)
+                           f'---\nname: {name}\ndescription: {description}\n---\nStep.', agent_id=agent.id)
+            private.save(db, tenant.id, run.principal_id, name, agent_id=agent.id)
+    with database() as db:
+        published = publish(db, principal, tenant.id,
+                            '---\nname: zulu-bound\ndescription: Bound core skill\n---\nCore step.', {})
+    with database() as db, db.begin():
+        agent = db.get(AgentRecord, db.get(SessionRecord, session.id).agent_id)
+        db.add(ResourceBindingRecord(id=new_id(), agent_id=agent.id, kind='skill',
+                                     resource_id='zulu-bound', resource_version_id=published['version_id'],
+                                     source_tenant_id=tenant.id, binding_config={}))
     model = FakeModel([[ModelChunk('text', text='ok')]])
     assert run_once(database, 'worker', model_factory=lambda _: model)
     system = model.requests[0].messages[0].content
+    assert '- zulu-bound: Bound core skill' in system
     assert '- alpha: First' in system and '- beta: Second' in system
-    assert 'This list is partial. Find other available skills with the skill tool' in system
+    # Agent-bound skill appears before personal private skills even when alphabetically later.
+    assert system.index('- zulu-bound:') < system.index('- alpha:')
+    assert 'Find other available skills with the skill tool' not in system
 
 
 def test_native_scenario_tool_requested_by_name_is_added_next_turn(database):
@@ -589,8 +602,9 @@ def test_native_scenario_tool_requested_by_name_is_added_next_turn(database):
     assert run_row(database, run.id).status == 'completed'
 
 
-def test_native_workspace_context_reaches_model(database, monkeypatch, tmp_path):
+def test_native_workspace_context_reaches_model_and_skips_project_rules(database, monkeypatch, tmp_path):
     from nexus_worker import native
+    from nexus_core.workspace import WorkspaceLayout
     from nexus_platform.runs.tool_gates import GateFacts
     from nexus_sandbox.manager import SandboxManager
     from nexus_sandbox.settings import SandboxSettings
@@ -598,12 +612,20 @@ def test_native_workspace_context_reaches_model(database, monkeypatch, tmp_path)
     monkeypatch.setattr(native, "workspace_root", lambda: tmp_path)
     monkeypatch.setattr(native, "deployment_gate_facts", lambda *_: GateFacts(sandbox_enabled=True, sandbox_accepted=True))
     monkeypatch.setattr(native, "session_for", lambda *a, **kw: manager.session(*a, user_id=kw["user_id"]))
-    stack(database, ["read_file"])
+    _, tenant, _, _, _ = stack(database, ["read_file"])
+    # Placing AGENTS.md in the workspace must neither block Native on approval nor inject workspace.rules.
+    for ws in tmp_path.glob("**/workspace"):
+        (ws / "AGENTS.md").write_text("MUST NOT INJECT", encoding="utf-8")
+    layout = WorkspaceLayout(tmp_path, str(tenant.name), "Native User")
+    layout.workspace.mkdir(parents=True, exist_ok=True)
+    (layout.workspace / "AGENTS.md").write_text("MUST NOT INJECT", encoding="utf-8")
     model = FakeModel([[ModelChunk("text", text="ok")]])
     assert run_once(database, "worker", model_factory=lambda _: model)
     prompt = model.requests[0].messages[0].content
-    assert "/workspace/project" in prompt and "/outputs" in prompt
-    assert "共用" in prompt and "未开放直接写文件" in prompt
+    assert "## Workspace\n" in prompt
+    assert "/workspace/project" in prompt and "/workspace/data" in prompt and "/outputs" in prompt
+    assert "No direct file-writing tools are enabled in this turn." in prompt
+    assert "MUST NOT INJECT" not in prompt and "Project rules" not in prompt and "项目参考" not in prompt
     assert str(tmp_path) not in prompt and "/drafts" not in prompt
 
 
@@ -611,6 +633,7 @@ def test_native_workspace_hint_respects_available_tools():
     from nexus_worker.native import _workspace_hint
     assert not _workspace_hint({"read_file"}, {"sandbox"}, "standard")
     assert not _workspace_hint({}, set(), "standard")
-    assert "只读" in _workspace_hint({"read_file"}, set(), "read_only")
-    assert "须经审批" in _workspace_hint({"write_file"}, set(), "strict")
-    assert "/drafts/<name>/" in _workspace_hint({"write_file", "manage_skill"}, set(), "standard")
+    assert "`read_only`" in _workspace_hint({"read_file"}, set(), "read_only")
+    assert "`strict`" in _workspace_hint({"write_file"}, set(), "strict")
+    hint = _workspace_hint({"write_file", "manage_skill"}, set(), "standard")
+    assert "/drafts/<name>/" in hint and "/workspace/data" in hint

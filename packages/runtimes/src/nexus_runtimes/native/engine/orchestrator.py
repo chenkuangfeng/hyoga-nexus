@@ -230,6 +230,13 @@ class RunOrchestrator:
                 # runs per call, so a revoked tool is refused even if it is still listed here.
                 definitions = await self.tools.definitions()
                 self.context.freeze(definitions)
+                originals = getattr(self.tools, 'originals', None)
+                offered_names = set(originals) if isinstance(originals, dict) else {d.name for d in definitions}
+                working.can_ask_user = 'ask_user' in offered_names
+                working.memory_enabled = (
+                    bool(offered_names & {'memory', 'read_memory', 'search_memory'})
+                    or any(m.role == 'system' and '## Memory' in m.content for m in history[:1])
+                )
                 if hasattr(self.store, 'freeze_context_tools'):
                     await self.store.freeze_context_tools(getattr(self.tools, 'frozen_catalog', definitions))
                 await self._hook(run_id, 'agent.before')
@@ -447,7 +454,8 @@ class RunOrchestrator:
                     await record_feedback(self.store, progress, response.usage,
                         anthropic=getattr(self.store, 'usage_protocol', '') == 'anthropic_messages',
                         input_tokens_total=response.input_tokens_total, cache_read_reported=response.cache_read_reported)
-                    working.record(response.text)
+                    if not response.calls or '<summary>' in response.text:
+                        working.record(response.text)
                     # The completion event and the assistant message are adjacent writes (P7).
                     # `message.completed` carries the turn's whole text as a stored event: streamed `message.delta`
                     # text may live only on the live event bus, and the timeline of a finished Run is rebuilt

@@ -39,8 +39,11 @@ def fold_earlier(lines: list[str]) -> str:
 
 class WorkingMemory:
     """Maintain compact turn snapshots and key_info separately from factual long-term memory."""
-    def __init__(self, state: dict[str, object], policy: NativePolicy):
+    def __init__(self, state: dict[str, object], policy: NativePolicy, *,
+                 memory_enabled: bool = True, can_ask_user: bool = True):
         self.state, self.policy = state, policy
+        self.memory_enabled = memory_enabled
+        self.can_ask_user = can_ask_user
         self.history = list(state.get('history_info', []))
         self.key_info = str(state.get('key_info', ''))
 
@@ -74,13 +77,13 @@ class WorkingMemory:
         if self.key_info.strip():
             pieces.append('<key_info>' + self.key_info.strip()[:8000] + '</key_info>')
         p = self.policy
-        if turn % p.user_direction_interval == 0:
+        if self.can_ask_user and turn % p.user_direction_interval == 0:
             pieces.append('Long task: summarize progress and ask the user for direction using ask_user.')
         elif turn % p.reminder_interval == 0:
-            pieces.append('Review verified context. Stop ineffective retries; re-read relevant SOPs.')
+            pieces.append('Review verified context. Stop ineffective retries; re-read relevant SOPs or loaded skill instructions.')
         elif turn % p.durable_checkpoint_interval == 0:
             pieces.append('Review key findings and attempted approaches before continuing.')
-        elif turn % p.memory_interval == 0:
+        elif self.memory_enabled and turn % p.memory_interval == 0:
             pieces.append('Review authorized long-term memory/SOP indexes relevant to the task; do not treat drafts as facts.')
         if not pieces:
             return ''

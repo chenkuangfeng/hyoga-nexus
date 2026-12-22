@@ -77,14 +77,16 @@ class ToolLoopGuard:
         if failed and self.failure_stop_at and failed_count >= self.failure_stop_at:
             return GuardDecision(stop='tool_loop_detected', details={'reason': 'tool_failures', 'used': failed_count, 'limit': self.failure_stop_at})
         if self.warn_at and repeats in (self.warn_at, self.warn_at + 2):
+            stop_note = f' The run stops at {self.stop_at} repeats.' if self.stop_at else ''
             return GuardDecision(notice=(
-                f'[提醒] 工具 {name} 已经以相同参数被调用 {repeats} 次并得到相同结果，继续重复不会有新进展。'
-                '请换一种做法：调整参数、换用其他工具，或基于已有结果直接作答。'
-                + (f'重复达到 {self.stop_at} 次时本次运行会被终止。' if self.stop_at else '')))
+                f'[Runtime notice] Tool `{name}` was called {repeats} times with identical arguments and returned '
+                'the same result. Do not repeat the same call; adjust arguments, try another tool, or answer from '
+                f'verified results.{stop_note}'))
         if failed and self.warn_at and failed_count == self.warn_at:
+            stop_note = f' The run stops at {self.failure_stop_at} consecutive failures.' if self.failure_stop_at else ''
             return GuardDecision(notice=(
-                f'[提醒] 工具 {name} 已连续失败 {failed_count} 次。请先根据错误信息修正参数或改用其他方法，'
-                '不要原样重试。' + (f'连续失败 {self.failure_stop_at} 次时本次运行会被终止。' if self.failure_stop_at else '')))
+                f'[Runtime notice] Tool `{name}` failed {failed_count} times in a row. Fix the arguments based on '
+                f'the error message or use an alternative approach instead of retrying unchanged.{stop_note}'))
         return GuardDecision()
 
     @staticmethod

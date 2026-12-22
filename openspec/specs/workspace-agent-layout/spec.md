@@ -10,11 +10,11 @@
 `<workspace_root>`（默认 `data/workspaces`）MUST 按以下三层顶层目录组织：
 - `runtime/`：部署级基础设施（`skill_envs/<profile>/`、`staging/<version_id>/`、`locks/`、`policies/<profile>.json`、`profiles.json`、`quota_projects.json`、`acceptance[-<profile>].json`）。
 - `artifacts/`：已登记的可下载交付物归档。
-- 用户根为 `tenants/<tenant>/users/<user>/`。`runtime/.codex/` 保存 CLI 状态。Native 与 Codex 共用 `workspace/`，支持 `project/` 和自定义目录。受管子目录包括 `home/`、`data/`、`skills/`、`tmp/` 和 `sessions/<session>/outputs/`。
+- 用户根为 `tenants/<tenant>/users/<user>/`。`runtime/.codex/` 保存 CLI 状态。Native 与 Codex 共用 `workspace/`，支持 `project/`、`data/`（可直接读写编辑并自由组织自定义子目录）和其他自定义目录。受管子目录包括 `home/`、`skills/`、`tmp/` 和 `sessions/<session>/outputs/`。
 
 #### Scenario: Native 工作空间上下文
 - **WHEN** Native 开放工作区工具
-- **THEN** 系统上下文 MUST 说明用户共享的 `/workspace`、会话交付目录 `/outputs` 和实际授权边界，不能暗示拥有未开放的工具或权限。
+- **THEN** 系统上下文 MUST 说明用户共享的 `/workspace`、可编辑并支持自定义子目录的 `/workspace/data`、会话交付目录 `/outputs` 和实际授权边界，不能暗示拥有未开放的工具或权限，且不注入工作区 `AGENTS.md` 项目规则。
 
 #### Scenario: 旧目录仍保留在用户根
 - **WHEN** 用户根存在旧版运行状态或业务目录
@@ -83,7 +83,7 @@ Worker MUST 将 ready 私有版本只读发布到用户根的 `workspace/skills/
 - **THEN** 先校验清单，环境构建成功后方可运行。
 
 ### Requirement: 共享技能缓存与回收
-平台 MUST 依据数据库归属和版本选择缓存，禁止按用户复制系统和空间技能。系统技能缓存在 `runtime/skills/`，空间技能缓存在 `tenants/<tenant>/skills/`，私有技能保存在所属用户的 `skills/`。平台执行端按授权创建 `runtime/skill_views/<execution_id>/` 临时视图，脚本数据与临时文件分别使用 `data/skills/<skill_id>/` 和 `data/tmp/<execution_id>/`。
+平台 MUST 依据数据库归属和版本选择缓存，禁止按用户复制系统和空间技能。系统技能缓存在 `runtime/skills/`，空间技能缓存在 `tenants/<tenant>/skills/`，私有技能保存在所属用户的 `skills/`。平台执行端按授权创建 `runtime/skill_views/<execution_id>/` 临时视图，脚本持久数据与临时文件分别使用共享 `data/`（支持自定义子目录，不强制锁定在 `skills/<skill_id>/`）和 `tmp/runs/<execution_id>/`。
 
 #### Scenario: 多用户运行与撤权
 - **WHEN** 两个用户运行同一系统技能，随后其中一个成员被移除
