@@ -44,6 +44,41 @@ def _mutation(method):
     return apply
 
 
+def atomic_replace(host: Path, payload: bytes) -> None:
+    """Write ``payload`` to ``host`` through a temporary file in the same directory, then replace.
+
+    Callers must have validated that ``host.parent`` is inside their root. On Windows the
+    descriptor-anchored race protection is unavailable; local execution is explicitly trusted.
+    """
+    from .transfer import directory
+    parent = Path(os.path.realpath(host.parent))
+    if _WINDOWS:
+        import tempfile
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=parent, prefix='.write-', delete=False) as stream:
+                temporary = Path(stream.name)
+                stream.write(payload)
+            os.replace(temporary, host)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        return
+    with directory(parent) as descriptor:
+        temporary = '.write-' + uuid.uuid4().hex
+        handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
+                         dir_fd=descriptor)
+        try:
+            with os.fdopen(handle, 'wb') as stream:
+                stream.write(payload)
+            os.replace(temporary, host.name, src_dir_fd=descriptor, dst_dir_fd=descriptor)
+        finally:
+            try:
+                os.unlink(temporary, dir_fd=descriptor)
+            except FileNotFoundError:
+                pass
+
+
 class HostFileStore:
     """`FileStorePort` over two host directories."""
 
@@ -80,39 +115,10 @@ class HostFileStore:
 
     def _replace(self, host: Path, payload: bytes) -> None:
         """Atomic write: a temporary file in the same directory, then replace; the mutation counter moves after."""
-        from .transfer import directory
         parent = Path(os.path.realpath(host.parent))
         if not any(parent == root.resolve() or root.resolve() in parent.parents for root in self.roots.values()):
             raise SandboxError('sandbox_path_invalid')
-        if _WINDOWS:
-            # Windows lacks openat/dir_fd. Local is explicitly trusted host execution;
-            # retain resolved-root validation and atomic replacement, without claiming
-            # the descriptor-anchored race protection of the Linux implementation.
-            import tempfile
-            temporary = None
-            try:
-                with tempfile.NamedTemporaryFile(dir=parent, prefix='.write-', delete=False) as stream:
-                    temporary = Path(stream.name)
-                    stream.write(payload)
-                os.replace(temporary, host)
-            finally:
-                if temporary is not None:
-                    temporary.unlink(missing_ok=True)
-            self.mutation_epoch += 1
-            return
-        with directory(parent) as descriptor:
-            temporary = '.write-' + uuid.uuid4().hex
-            handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
-                             dir_fd=descriptor)
-            try:
-                with os.fdopen(handle, 'wb') as stream:
-                    stream.write(payload)
-                os.replace(temporary, host.name, src_dir_fd=descriptor, dst_dir_fd=descriptor)
-            finally:
-                try:
-                    os.unlink(temporary, dir_fd=descriptor)
-                except FileNotFoundError:
-                    pass
+        atomic_replace(host, payload)
         self.mutation_epoch += 1
 
     def _bytes(self, host: Path, limit: int) -> bytes:

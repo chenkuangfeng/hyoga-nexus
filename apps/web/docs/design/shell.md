@@ -1,6 +1,6 @@
 # 应用边界、路由与登录
 
-员工工作台外壳为 `workspace/src/views/platform/index.vue`，左侧为 `workspace/src/components/menu.vue`，右侧为业务路由与共享的设置、上传任务、命令面板等组件。路由在 `workspace/src/router/index.ts`，登录入口为 `/login`，会话地址为 `/platform/chat/:chatid`。认证与当前企业由 `core/src/stores/auth.ts` 统一管理，布局偏好由工作台 `workspace/src/stores/ui.ts` 管理。未知地址使用公共 404 页面；独立企业管理应用部署于 `/enterprise/`。生产反向代理需分别为 `/`、`/enterprise/` 和 `/embed/` 配置静态回退，并将 `/api/`、`/wecom/` 转给 API。
+员工工作台外壳为 `workspace/src/views/platform/index.vue`，左侧为 `workspace/src/components/menu.vue`，右侧为业务路由与共享的设置、上传任务、命令面板等组件，路由之后是全局工作区文件右侧栏 `workspace/src/components/workspace/WorkspaceSidebar.vue`。路由在 `workspace/src/router/index.ts`，登录入口为 `/login`，会话地址为 `/platform/chat/:chatid`。认证与当前企业由 `core/src/stores/auth.ts` 统一管理，左侧栏偏好由 `core/src/stores/ui.ts` 管理，右侧栏偏好由工作台 `workspace/src/stores/workspacePanel.ts` 管理。未知地址使用公共 404 页面；独立企业管理应用部署于 `/enterprise/`。生产反向代理需分别为 `/`、`/enterprise/` 和 `/embed/` 配置静态回退，并将 `/api/`、`/wecom/` 转给 API。
 
 ## pnpm workspace
 
@@ -31,3 +31,7 @@
 工作台菜单包含会话、邀请和资源逻辑，管理端不引入这些依赖，也不互相导入应用组件。认证、企业权限、主题 CSS、TDesign 覆盖、`settings-section.less` 与 `settings-table.less` 由 core 复用；`SettingsModalShell` 继续服务工作台设置与编辑器，管理端业务内容保留公共设置行与表格风格。
 
 概览与策略沿用常规设置行：左侧标签/说明、右侧控件，设置组采用分隔线。成员列表沿用设置页标题、紧凑工具按钮、搜索框及带边框表格；部门页沿用原组织页的双栏尺寸、面板、节点和操作间距。标题使用统一字号令牌，普通内容内边距 40px/48px，成员列表 20px/28px；窄屏内容缩小内边距，设置控件可换行。此次调整不改变 API、权限、表单提交及确认逻辑。
+
+## 工作区文件右侧栏
+
+`WorkspaceSidebar.vue` 与左侧导航并列，展开宽度默认 340px、可拖至 280–480px，折叠后保留 48px 入口。展开状态和宽度保存在 `workspace_panel_collapsed` / `workspace_panel_width`，桌面首次默认展开，1100px 以下首次折叠。面板读取当前登录用户的完整工作区：`sessions/`、`home/`、`skills/` 和项目指令文件只读，其余文件可预览、下载、编辑和删除。目录列表每 10 秒静默刷新（编辑或详情期间暂停），展开、窗口重新可见、手动刷新和删除成功后立即刷新；请求序号丢弃过期响应。API 客户端见 `core/src/api/workspace-files.ts`，服务端只解析调用者本人在当前空间的工作区，详见[工作区文件浏览增量规格](../../../../openspec/changes/2026-12-20-workspace-file-sidebar/specs/workspace-file-browser/spec.md)。

@@ -17,7 +17,8 @@ from nexus_core.runtime.failures import safe_failure_details
 from nexus_platform.configuration import CodexSettings, DatabaseConfigurationError, codex_settings, resolve_database_url
 from nexus_platform.persistence.models import ModelProfileRecord, RunEventRecord, RunRecord
 from nexus_runtimes.adapters.codex import (
-    AsyncCodexAppServerClient, CodexAppServerError, CodexTransportClosedError, probe_codex_cli_sync,
+    AsyncCodexAppServerClient, CodexAppServerError, CodexTransportClosedError, codex_sandbox_read_paths,
+    probe_codex_cli_sync,
 )
 
 from .codex import profile_provider_args, sandbox_args, workspace_permissions
@@ -82,7 +83,8 @@ async def check_handshake(settings: CodexSettings) -> dict:
         for path in (home, work, outputs):
             path.mkdir(mode=0o700)
         args = sandbox_args(False, settings.network_access, outputs)
-        args.extend(workspace_permissions(work, outputs, home, read_only=False, network=settings.network_access))
+        args.extend(workspace_permissions(work, outputs, home, read_only=False, network=settings.network_access,
+                                          cli_paths=codex_sandbox_read_paths(settings.codex_bin)))
         args.extend(profile_provider_args('http://127.0.0.1:1/v1', 'openai_responses'))
         for name, enabled in settings.feature_flags:
             args.extend(['-c', f'features.{name}={"true" if enabled else "false"}'])

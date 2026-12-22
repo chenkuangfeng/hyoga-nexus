@@ -38,9 +38,10 @@ def _workspace_summary(outputs: str, automated: bool) -> str:
         return ("Automated run. Shared workspace files are unavailable. "
                 f"Only this session's output directory is in scope, relative to cwd: {destination}.")
     return ("Current working directory (.) is the user workspace shared across sessions and agents "
-            "for this user in this space, including Native. Use relative paths such as project/ or custom "
-            "folders for persistent work. "
-            f"This session's output directory for deliverables is {destination}. "
+            "for this user in this space, including Native. Create the files the user asks for here "
+            "by default, using relative paths such as project/ or custom folders for persistent work. "
+            f"This session's output directory for files the user explicitly wants to export or download "
+            f"is {destination}; do not treat it as the default destination for created files. "
             "Other sessions and the managed home/, data/, skills/ and tmp/ directories are off limits. "
             "Use authorized platform tools for platform skill drafts. Root project instruction files are read-only.")
 

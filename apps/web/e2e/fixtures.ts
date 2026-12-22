@@ -41,6 +41,13 @@ export const test = base.extend<{ api: ApiMock }>({
       if (request.method() === 'GET' && path === '/api/v1/tenants/a/me/permissions') {
         await route.fulfill({ json: { apis: ['org:manage', 'members:manage', 'enterprise_kbs:manage'] } }); return
       }
+      if (request.method() === 'GET' && /^\/api\/v1\/tenants\/[^/]+\/workspace\/files$/.test(path)) {
+        // The global workspace sidebar loads on every platform page. Tests that care about
+        // its contents declare their own handler, which runs before this fallback.
+        await route.fulfill({ json: {
+          path: '/', parent: null, readonly: false, readonly_reason: null, truncated: false, entries: [],
+        } }); return
+      }
       unexpected.push(`${request.method()} ${path}`)
       await route.fulfill({ status: 501, json: { error: 'undeclared_e2e_api' } })
     })

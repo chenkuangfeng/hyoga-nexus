@@ -6,6 +6,22 @@ from pathlib import Path
 # 这些子树由独立授权入口映射，不能通过共享文件工具或远端工作区快照旁路访问。
 MANAGED_DIRECTORIES = frozenset({"skills", "sessions", "home", "data", "tmp"})
 
+#: 工作区文件浏览器中整棵子树只读的运行状态与平台管理目录。
+BROWSER_READ_ONLY_DIRECTORIES = frozenset({"sessions", "home", "skills"})
+
+#: 平台接管的项目指令文件，普通文件接口只读，修改须走项目指令确认流程。
+PROTECTED_INSTRUCTION_FILES = frozenset({"agents.md", "agents.override.md"})
+
+
+def browser_readonly_path(parts: tuple[str, ...] | list[str]) -> bool:
+    """True when a workspace-relative path is inside a read-only browser subtree."""
+    return bool(parts and str(parts[0]).casefold().rstrip(" .") in BROWSER_READ_ONLY_DIRECTORIES)
+
+
+def protected_instruction_file(name: str) -> bool:
+    """True for AGENTS.md / AGENTS.override.md at any depth (case-insensitive)."""
+    return name.casefold() in PROTECTED_INSTRUCTION_FILES
+
 
 def segment(name: str) -> str:
     """校验一个跨平台路径段，非法名称拒绝拼接。"""

@@ -1,9 +1,10 @@
 <template>
-    <div class="main" ref="dropzone" :style="{ '--sidebar-width': `${uiStore.sidebarDisplayWidth}px` }">
+    <div class="main" ref="dropzone" :style="{ '--sidebar-width': `${uiStore.sidebarDisplayWidth}px`, '--workspace-panel-width': `${workspacePanel.displayWidth}px` }">
         <Menu></Menu>
         <div v-if="isRouterAlive" class="platform-route-outlet">
             <RouterView />
         </div>
+        <WorkspaceSidebar />
 
         <div class="upload-mask" v-show="ismask">
             <UploadMask></UploadMask>
@@ -20,6 +21,8 @@
 </template>
 <script setup lang="ts">
 import Menu from '@/components/menu.vue'
+import WorkspaceSidebar from '@/components/workspace/WorkspaceSidebar.vue'
+import { useWorkspacePanelStore } from '@/stores/workspacePanel'
 import { ref, onMounted, onUnmounted, nextTick, provide, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router'
 import UploadMask from '@/components/upload-mask.vue'
@@ -37,6 +40,7 @@ const route = useRoute();
 const router = useRouter();
 const commandPaletteStore = useCommandPaletteStore();
 const uiStore = useUIStore();
+const workspacePanel = useWorkspacePanelStore();
 let ismask = ref(false)
 const { t } = useI18n();
 

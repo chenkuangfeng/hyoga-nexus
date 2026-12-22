@@ -14,11 +14,13 @@ import asyncio
 import contextlib
 import json
 import os
+import platform
 import random
 import re
 import shutil
 import signal
 import subprocess
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -132,6 +134,58 @@ def resolve_codex_command(codex_bin: str) -> list[str]:
         comspec = os.environ.get("COMSPEC") or shutil.which("cmd.exe") or "cmd.exe"
         return [comspec, "/d", "/c", resolved]
     return [resolved]
+
+
+#: 官方 npm 包在 Unix 下的原生二进制布局。命名权限档位只挂载显式列出的根，
+#: 因此 CLI 在沙箱内重建命令进程时必须能再次读取自身安装路径。
+_NPM_NATIVE_BINARIES = {
+    ("linux", "x86_64"): ("@openai/codex-linux-x64", "x86_64-unknown-linux-musl"),
+    ("linux", "aarch64"): ("@openai/codex-linux-arm64", "aarch64-unknown-linux-musl"),
+    ("darwin", "x86_64"): ("@openai/codex-darwin-x64", "x86_64-apple-darwin"),
+    ("darwin", "arm64"): ("@openai/codex-darwin-arm64", "aarch64-apple-darwin"),
+}
+
+
+def _npm_native_binary_dir(js_path: Path) -> Path | None:
+    """从 npm 包装器定位平台原生二进制目录，找不到时不猜测其他安装位置。"""
+    machine = platform.machine().lower()
+    machine = {"amd64": "x86_64"}.get(machine, machine)
+    entry = _NPM_NATIVE_BINARIES.get((sys.platform, machine))
+    if entry is None:
+        return None
+    package, triple = entry
+    pkg_root = js_path.resolve().parent.parent
+    node_modules_dir = pkg_root.parent.parent
+    for vendor_root in (pkg_root / "node_modules" / package / "vendor",
+                        node_modules_dir / package / "vendor", pkg_root / "vendor"):
+        binary = vendor_root / triple / "bin" / "codex"
+        if binary.is_file():
+            return binary.parent
+    return None
+
+
+def codex_sandbox_read_paths(codex_bin: str) -> tuple[str, ...]:
+    """列出命名权限档位需要只读放行的 CLI 安装路径。
+
+    Codex 在执行模型命令时会于沙箱内重新执行自身；只列出工作区和命令行覆盖项时，
+    安装在用户主目录的 CLI 会被挡在挂载根之外，``bwrap`` 报 ``execvp ...: No such file
+    or directory``。这里只返回实际存在的可执行文件及其同目录辅助程序，不放行整个主目录。
+    """
+    roots: dict[str, None] = {}
+    for argument in resolve_codex_command(codex_bin):
+        path = Path(argument)
+        if not path.is_file():
+            continue
+        resolved = path.resolve()
+        roots[str(resolved)] = None
+        if resolved.suffix.lower() == ".js":
+            native_dir = _npm_native_binary_dir(resolved)
+            if native_dir is not None:
+                roots[str(native_dir)] = None
+        else:
+            roots[str(resolved.parent)] = None
+    return tuple(roots)
+
 
 _SECRET_PATTERNS = (
     re.compile(r"Bearer\s+[A-Za-z0-9._\-~+/]+=*", re.IGNORECASE),
