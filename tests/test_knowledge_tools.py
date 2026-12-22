@@ -27,7 +27,7 @@ TOOLS = ['search_knowledge', 'read_document', 'list_documents']
 OWNER = Principal('kt-owner', 'test')
 
 
-def _agent(factory, tenant, kb_ids, tools=TOOLS):
+def _agent(factory, tenant, kb_ids, tools=TOOLS, *, behavior=None):
     with factory() as db:
         with db.begin():
             for name in tools:
@@ -39,7 +39,7 @@ def _agent(factory, tenant, kb_ids, tools=TOOLS):
                       'source_tenant_id': str(tenant.id), 'config': {}} for kb in kb_ids]
         return create_agent(db, OWNER, tenant.id, name=f'KB agent {uuid4()}', description='', runtime_type='native',
                             instructions='Answer from the knowledge base.', model_profile_id=model.id,
-                            budgets={'max_tokens': 100000}, bindings=bindings)
+                            budgets={'max_tokens': 100000, **({'behavior': behavior} if behavior else {})}, bindings=bindings)
 
 
 @pytest.fixture
@@ -78,7 +78,10 @@ def test_tools_search_only_bound_bases_and_number_passages(kb_env):
     version = _agent(factory, tenant, [bound])
     run, context, store = _run(factory, tenant, version)
     assert sorted(name for name, _, _ in context.bindings) == sorted(TOOLS)
-    assert '产品' in context.messages[0].content and '财务' not in context.messages[0].content
+    system = context.messages[0].content
+    assert '产品' in system and '财务' not in system
+    assert 'knowledge tool with action "search"' in system and '[ID:n]' in system
+    assert 'Codex toolbox' not in system and system.count('## Reference information') == 1
     state = context.progress.state
     found = asyncio.run(store.search_knowledge('安装', [], 5, state))
     assert '[ID:1]' in found and '安装.md' in found and '预算' not in found
@@ -242,3 +245,12 @@ def test_knowledge_tools_never_query_the_database_on_the_event_loop(kb_env):
     finally:
         event.remove(Engine, 'before_cursor_execute', watch)
     assert on_loop == []
+
+
+def test_native_disabled_knowledge_group_does_not_advertise_search(kb_env):
+    factory, tenant, _, bound, _ = kb_env
+    agent = _agent(factory, tenant, [bound], behavior={'tool_groups_enabled': {'knowledge': False}})
+    _, context, _ = _run(factory, tenant, agent)
+    system = context.messages[0].content
+    assert '产品' in system and '[ID:n]' in system
+    assert 'action "search"' not in system and 'Codex toolbox' not in system

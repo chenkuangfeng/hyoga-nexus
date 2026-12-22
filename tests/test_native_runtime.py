@@ -173,7 +173,9 @@ def test_waiting_input_keeps_plan_and_memory_draft_without_checkpoint(database):
     assert not run_once(database, 'worker')
     assert not any(message.context_source == 'session:checkpoint'
                for message in resumed.requests[0].messages)
-    assert resumed.requests[0].messages[0].content.startswith('Use only authorized tools.')
+    system = resumed.requests[0].messages[0].content
+    assert system.startswith('## Core behavior\n') and system.count('## Core behavior') == 1
+    assert '## Agent role\nUse only authorized tools.\n\n## Communication' in system
     assert 'proposed only' not in resumed.requests[0].messages[0].content
     assert sum(message.content == 'A shares' for message in resumed.requests[0].messages) == 1
     with database() as db:
@@ -581,6 +583,7 @@ def test_native_scenario_tool_requested_by_name_is_added_next_turn(database):
     assert '## Tools on request' in first.messages[0].content
     assert '`ask_user`' in first.messages[0].content
     assert 'ask_user' in {tool.name for tool in second.tools}
+    assert '## Tools on request' not in second.messages[0].content
     assert any('`ask_user`' in message.content and 'now available' in message.content
                for message in second.messages)
     assert run_row(database, run.id).status == 'completed'

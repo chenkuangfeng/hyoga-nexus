@@ -24,10 +24,8 @@ SIGNALS = {
 _NAMED_TOOL = re.compile(r"`([a-z][a-z0-9_]*)`")
 _TOOL_HINT_HEADER = (
     "## Tools on request\n"
-    "These tools are authorized for this agent and are sent only when a task needs them. "
-    "If a task needs one that is not in your tool list, mention its exact name in backticks "
-    "(for example `web_search`) in your reply; it becomes available on your next turn. "
-    "If it is already available, call it directly.\n"
+    "To use a tool below, mention its exact name in backticks in your reply. "
+    "It becomes available on your next turn.\n"
 )
 
 
@@ -124,7 +122,6 @@ class PublicGateway(AuthorizedToolGateway):
             projected = project_public(live)
             self._projection = (live, projected)
         self.scenario_tools = frozenset(d.name for d in projected if d.name in SIGNALS)
-        self.turn_hint = _tool_hint(d for d in projected if d.name in self.scenario_tools)
         selected = []
         for d in projected:
             if self.selection_strategy == 'stable' or (
@@ -141,6 +138,8 @@ class PublicGateway(AuthorizedToolGateway):
                 continue
             selected.append(d)
         self.visible = {d.name for d in selected}
+        pending = self.scenario_tools - self.visible
+        self.turn_hint = _tool_hint(d for d in projected if d.name in pending)
         self._activated = self.visible.copy()
         self.can_manage_draft = "manage_skill" in live
         self.can_save_draft = "manage_skill" in live and "save_skill" in live

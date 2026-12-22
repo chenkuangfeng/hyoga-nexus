@@ -144,6 +144,8 @@ def test_external_hooks_have_no_open_transaction_and_use_real_user_query(databas
             manifest = db.get(RunRecord, run.id).context_manifest
             assert manifest['schema_version'] == 1 and manifest['assembly_id']
             assert 'EXTERNAL_PRIVATE_BYTES_42' in context.messages[0].content
+            assert context.messages[0].content.count('## Memory') == 1
+            assert context.messages[0].content.count('## Reference information') == 1
             assert 'EXTERNAL_PRIVATE_BYTES_42' not in str(manifest)
     finally:
         providers.unregister('assembly-test')
@@ -689,3 +691,20 @@ def test_trajectory_sources_recheck_memory_and_preserve_usage(database):
     with database() as db, db.begin():
         db.scalar(select(MemoryEntryRecord)).enabled = True
     assert read().request_snapshot == before.request_snapshot
+
+
+def test_native_prompt_minimal_and_recalled_memory():
+    from nexus_platform.runs.native_prompt import add_reference_rules, base_blocks
+
+    blocks = base_blocks(' ', '')
+    add_reference_rules(blocks)
+    assert [b.key for b in blocks] == ['native:core', 'native:communication']
+    blocks = base_blocks('助手', 'Reply in zh-CN.')
+    blocks.append(ContextBlock('memory:recall', 'memory', 'user', 'history_prefix', 10, '偏好示例'))
+    add_reference_rules(blocks)
+    add_reference_rules(blocks)
+    messages = RequestContextAssembler().assemble(tuple(blocks), ()).messages
+    system = messages[0].content
+    assert '助手\n\n## Communication' in system and 'Reply in zh-CN.' in system
+    assert system.count('## Memory') == system.count('## Reference information') == 1
+    assert '偏好示例' not in system and messages[1].content == '偏好示例'

@@ -16,7 +16,12 @@ from nexus_context.assembly import append_context
 from nexus_context.budgeting import compression_threshold, effective_input_window, request_input_allowance
 from nexus_context.tokens import estimate_message_tokens as estimate_message_tokens, estimate_tokens as estimate_tokens
 from nexus_context.trajectory import CompactionTrace, changed_context_text
-from nexus_runtimes.prompts import PUBLIC_PROGRESS_HINT
+
+PUBLIC_PROGRESS_HINT = (
+    'Answer simple requests directly. For substantial tasks, briefly share your approach '
+    'and meaningful progress in the user’s language. Avoid repeated updates and routine tool narration. '
+    'When tools are needed, call them in the same response and keep working without waiting for acknowledgment.'
+)
 
 
 def message_bytes(messages) -> int:

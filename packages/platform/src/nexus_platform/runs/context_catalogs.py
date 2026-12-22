@@ -1,8 +1,7 @@
 """Authorized context contributors backed by the platform's existing domain services.
 
 Providers read only within the caller's short transaction and return plain immutable values.
-External memory hooks are collected separately, outside this transaction. Rendering v1 preserves
-existing prompt bytes; these objects do not register tools or make authorization decisions reusable.
+External memory hooks are collected separately, outside this transaction. These objects do not register tools or make authorization decisions reusable.
 """
 from __future__ import annotations
 
@@ -186,7 +185,7 @@ class SkillCatalogProvider:
 class KnowledgeCatalogProvider:
     """Names only currently readable bound bases and records their per-user visibility dependencies."""
 
-    def build(self, db: Session, run: RunRecord, agent: AgentRecord) -> tuple[bool, tuple[ContextBlock, ...]]:
+    def build(self, db: Session, run: RunRecord, agent: AgentRecord, *, bindings=None) -> tuple[bool, tuple[ContextBlock, ...]]:
         from nexus_platform.knowledge.tools import bound_base_ids
         from nexus_platform.knowledge import access
         bound = bound_base_ids(db, agent.id)
@@ -200,9 +199,19 @@ class KnowledgeCatalogProvider:
             lines.append(f'- {base.name} (id {base.id})' + (f': {description}' if description else ''))
         if not lines:
             return True, ()
+        if agent.runtime_type == 'native':
+            from nexus_core.native import group_enabled
+            from .native_prompt import KNOWLEDGE
+            header = '\n' + KNOWLEDGE
+            if (group_enabled(run.config_snapshot['budgets'].get('behavior', {}).get('tool_groups_enabled'), 'knowledge')
+                    and _reader_allowed(db, run, agent, 'search_knowledge', bindings)):
+                header += '\nUse the knowledge tool with action "search".'
+            header += '\n### Available knowledge bases\n'
+        else:
+            header = ('\nKnowledge bases (search with knowledge action=search or Codex toolbox call '
+                      'search_knowledge; end each sentence that uses a passage with its [ID:n]):\n')
         return True, (ContextBlock('knowledge:catalog', 'knowledge', 'system', 'system_catalog', 30,
-            '\nKnowledge bases (search with knowledge action=search or Codex toolbox call search_knowledge; end each sentence that uses a '
-            'passage with its [ID:n]):\n' + '\n'.join(lines),
+            header + '\n'.join(lines) + ('\n' if agent.runtime_type == 'native' else ''),
             dependencies=tuple(ContextDependency('knowledge', str(b.id), 'catalog-v1') for b in sorted(bases, key=lambda base: str(base.id)))),)
 
 

@@ -264,12 +264,19 @@ class ExecutionPreparer:
                         metadata.get('tool_output_id'), metadata.get('output_complete', True)))
                 catalog_start = time.perf_counter()
                 metrics["history_ms"] = round((catalog_start - history_start) * 1000, 3)
-                blocks = [ContextBlock('agent:instructions', 'agent', 'system', 'system_static', 0,
-                                       agent_row.instructions, trust='instructions')]
+                from .native_prompt import add_reference_rules, base_blocks
                 channel_locale = run.config_snapshot.get('channel_locale')
+                locale_instruction = ''
                 if channel_locale in ('zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'ru-RU'):
-                    blocks.append(ContextBlock('channel:locale', 'agent', 'system', 'system_static', 1,
-                        f'Reply in {channel_locale} unless the user explicitly requests another language.', trust='instructions'))
+                    locale_instruction = f'Reply in {channel_locale} unless the user explicitly requests another language.'
+                if agent_row.runtime_type == 'native':
+                    blocks = base_blocks(agent_row.instructions, locale_instruction)
+                else:
+                    blocks = [ContextBlock('agent:instructions', 'agent', 'system', 'system_static', 0,
+                                           agent_row.instructions, trust='instructions')]
+                    if locale_instruction:
+                        blocks.append(ContextBlock('channel:locale', 'agent', 'system', 'system_static', 1,
+                                                   locale_instruction, trust='instructions'))
                 dependencies = []
                 from .context_access import dependencies_from
                 for source in source_runs.values():
@@ -326,8 +333,10 @@ class ExecutionPreparer:
                         from nexus_platform.knowledge.tools import bound_base_ids
                         knowledge_bound = bool(bound_base_ids(db, agent_row.id))
                     else:
-                        knowledge_bound, knowledge_blocks = KnowledgeCatalogProvider().build(db, run, agent_row)
+                        knowledge_bound, knowledge_blocks = KnowledgeCatalogProvider().build(
+                            db, run, agent_row, bindings=agent_bindings)
                 blocks.extend(knowledge_blocks)
+                add_reference_rules(blocks)
                 metrics["catalog_ms"] = round((time.perf_counter() - catalog_start) * 1000, 3)
                 state = db.get(NativeRunStateRecord, run.id)
                 if not state:
@@ -538,6 +547,8 @@ class ContextPreparationService:
                         if name.endswith('_error'):
                             append_event(db, run.id, 'context.provider_failed',
                                          {'provider_id': provider.name, 'code': code})
+                from .native_prompt import add_reference_rules
+                add_reference_rules(blocks)
                 assembled = c.snapshot
                 if assembled is None or tuple(blocks) != c.context_blocks:
                     assembled = RequestContextAssembler().assemble(tuple(blocks), prepared.raw_history,
