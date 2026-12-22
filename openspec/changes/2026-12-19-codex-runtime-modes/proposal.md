@@ -1,6 +1,6 @@
 # Codex 原生执行与客户定制
 
-**待确认，尚未实施。** 对应[路线图第 4 阶段和 7.2](../../../docs/roadmap.md)、[现行规格](../../specs/codex-runtime-adapter/spec.md)及[工作区变更](../2026-12-20-codex-workspace-layout/design.md)。
+**方案已确认，尚未实施。** 对应[路线图第 4 阶段和 7.2](../../../docs/roadmap.md)、[现行规格](../../specs/codex-runtime-adapter/spec.md)及[工作区变更](../2026-12-20-codex-workspace-layout/design.md)。
 
 ## 为什么调整
 
