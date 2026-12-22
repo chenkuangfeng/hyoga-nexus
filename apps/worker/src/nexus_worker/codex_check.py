@@ -71,13 +71,6 @@ async def check_handshake(settings: CodexSettings) -> dict:
                      'steer': settings.steer},
         'features': {name: enabled for name, enabled in settings.feature_flags},
     }
-    if settings.enabled:
-        from nexus_runtimes.adapters.codex.prompt import tool_guidelines
-
-        try:
-            tool_guidelines()
-        except RuntimeFault as exc:
-            return {**result, 'error': exc.details.get('reason', exc.code)}
     with tempfile.TemporaryDirectory(prefix='nexus codex check ') as root:
         home, work, outputs = (Path(root) / name for name in ('home', 'work', 'outputs'))
         for path in (home, work, outputs):
@@ -90,10 +83,6 @@ async def check_handshake(settings: CodexSettings) -> dict:
             args.extend(['-c', f'features.{name}={"true" if enabled else "false"}'])
         if settings.strict_isolation:
             for key in ('features.multi_agent=false', 'features.goals=false', 'web_search="disabled"'):
-                args.extend(['-c', key])
-        if settings.enabled:
-            for key in ('include_permissions_instructions=false', 'include_environment_context=false',
-                        'include_collaboration_mode_instructions=false', 'project_doc_max_bytes=0'):
                 args.extend(['-c', key])
         client = AsyncCodexAppServerClient(
             codex_bin=settings.codex_bin, codex_home=str(home), cwd=str(work), extra_args=args,

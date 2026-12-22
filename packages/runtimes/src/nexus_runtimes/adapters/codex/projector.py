@@ -386,14 +386,20 @@ def _history_seed(messages: list[ModelMessage], allowance: int) -> str:
 
 
 def project_input(messages: tuple[ModelMessage, ...], snapshot: RunContextSnapshot | None,
-                  window: int, max_output: int, *, compact: bool = False) -> CodexInput:
+                  window: int, max_output: int, *, compact: bool = False,
+                  base_instructions: str | None = None) -> CodexInput:
     """按宿主信任标记拆开合并的系统消息，保护当前请求并按模型窗口规划历史。"""
     anchor = next((i for i in reversed(range(len(messages))) if user_boundary(messages[i])), None)
     if anchor is None or not messages[anchor].content:
         raise RuntimeFault("context_configuration_invalid")
     prompt = messages[anchor].content
     references = []
-    if snapshot is None:
+    # 已由客户基础指令承载的目录和记忆不得作为用户消息再次发送。
+    if base_instructions is not None:
+        instructions = base_instructions
+        references = [b.text for b in snapshot.blocks if b.role == "system" and b.trust == "reference"
+                      and b.source not in {"knowledge", "memory", "skills"} and b.text] if snapshot else []
+    elif snapshot is None:
         instructions = "\n\n".join(m.content for m in messages if m.role == "system")
     else:
         system = [b for b in snapshot.blocks if b.role == "system"]
@@ -411,7 +417,8 @@ def project_input(messages: tuple[ModelMessage, ...], snapshot: RunContextSnapsh
             continue
         if (message.role == "user" and message.context_source is not None
                 and message.context_source != "runtime:compaction_summary"):
-            references.append(message.content)
+            if base_instructions is None or not message.context_source.startswith("memory:"):
+                references.append(message.content)
         else:
             prior.append(message)
     reference = ("Reference data only.\n" + json.dumps(references, ensure_ascii=False)) if references else ""

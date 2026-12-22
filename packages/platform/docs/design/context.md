@@ -36,4 +36,4 @@ local 档位的执行可用性由全局启用、部署 allow_local 与暂停状�
 
 ### 会话准备预热
 
-`POST /tenants/{tenant_id}/sessions/{session_id}/prepare` 刷新本人已有会话的准备缓存，`POST /tenants/{tenant_id}/agents/{agent_id}/prepare` 预热欢迎页选择的智能体。缓存有效期 10 分钟，数据库按空间、成员、智能体及可选会话隔离；刷新事务原子替换缓存代次。欢迎页条目可用于首个 Run，后续优先使用会话条目。缓存仅保存静态技能目录和常驻记忆及来源依赖，读时重新校验权限；按输入搜索、外部提供方调用和执行恢复使用既有流程。准备命中与耗时记录在 `context.assembled` 和首个主模型请求轨迹。部署前执行平台 Alembic 迁移 `a1b2c3d4e5f7`。
+`POST /tenants/{tenant_id}/sessions/{session_id}/prepare` 刷新本人已有会话的准备缓存，`POST /tenants/{tenant_id}/agents/{agent_id}/prepare` 预热欢迎页选择的智能体。Codex 默认模式跳过资料预热，按绑定和当前权限经 MCP 访问资源。客户定制复用 Native 提供器，按授权构建上下文。缓存有效期 10 分钟，数据库按空间、成员、智能体及可选会话隔离；刷新事务原子替换缓存代次。欢迎页条目可用于首个 Run，后续优先使用会话条目。缓存仅保存静态技能目录和常驻记忆及来源依赖，读时重新校验权限；按输入搜索、外部提供方调用和执行恢复使用既有流程。准备命中与耗时记录在 `context.assembled` 和首个主模型请求轨迹。部署前执行平台 Alembic 迁移 `a1b2c3d4e5f7`。

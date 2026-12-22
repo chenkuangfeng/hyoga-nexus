@@ -1269,7 +1269,7 @@ test('企业 Codex 编辑器回显限制，切回原生时清除提示词并保�
   await page.goto('agents')
   await page.locator('.resource-directory-card').filter({ hasText: row.name }).click()
   const editor = page.locator('.agent-editor-shell')
-  await expect(editor.getByRole('radio', { name: /^平台定制/ })).toBeChecked()
+  await expect(editor.getByRole('radio', { name: /^客户定制/ })).toBeChecked()
   await expect(editor.locator('.codex-limits, #codex-timeout')).toHaveCount(0)
   const prompt = editor.locator('.settings-nav').getByRole('button', { name: /提示词/ })
   await expect(prompt).toBeVisible()

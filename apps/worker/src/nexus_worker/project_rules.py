@@ -1,4 +1,4 @@
-"""项目约定由用户确认，Native 只加载参考文本，Codex 默认模式交给 CLI 发现。"""
+"""项目约定由用户确认，Native 只加载参考文本，两种 Codex 模式交给 CLI 发现。"""
 import asyncio
 import json
 import os
@@ -51,7 +51,7 @@ async def confirmed_rules(store, token, root: Path) -> dict[str, str]:
         if store.context.automation is not None:
             raise RuntimeFault("runtime_capability_unavailable", details={"reason": "unconfirmed_project_rules"})
         call = ToolCall("project_rules_" + uuid4().hex, "确认工作区项目规范", json.dumps({
-            "生效范围": "当前空间内本人的 Native 和 Codex 默认会话，仅限以下内容",
+            "生效范围": "当前空间内本人的 Native 和 Codex 会话，仅限以下内容",
             "文件": rules, "digest": digest,
         }, ensure_ascii=False))
         approval = await store.begin_inline_approval(call, reason="guard", risk="write")

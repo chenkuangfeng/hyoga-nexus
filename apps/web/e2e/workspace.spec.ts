@@ -808,6 +808,7 @@ test('Codex 运行模式可用键盘切换，两种模式共用部署限制', as
     if (path === root + '/notifications') return { body: { items: [], unread_count: 0 } }
     if (path === root + '/me/channels') return { body: { enterprise: [], personal: [] } }
     if (path === root + '/agent-tools') return { body: {
+      public_tools: [{ name: 'web_search', tier: 'scenario', actions: { search: 'web_search' } }],
       tools: [{ name: 'web_search', group: 'web', description: '检索网页', read_only: true, risk_level: 'low',
         requires_approval: false, side_effects: false, enabled_in_tenant: true }],
       groups: ['web'], default_tools: [], can_enable_tools: false,
@@ -824,14 +825,14 @@ test('Codex 运行模式可用键盘切换，两种模式共用部署限制', as
   const original = editor.getByRole('radio', { name: /^Codex 默认/ })
   await expect(original).toBeChecked()
   await original.press('ArrowRight')
-  await expect(editor.getByRole('radio', { name: /^平台定制/ })).toBeChecked()
+  await expect(editor.getByRole('radio', { name: /^客户定制/ })).toBeChecked()
   await original.click()
   await expect(editor.locator('.codex-limits, #codex-timeout')).toHaveCount(0)
   for (const name of [/技能/, /知识库/, /工具配置/]) {
     await editor.locator('.settings-nav').getByRole('button', { name }).click()
   }
   await expect(editor.getByText(/手选工具 0 项/)).toBeVisible()
-  await editor.locator('[aria-label="搜索网页"]').first().click()
+  await editor.getByRole('switch', { name: /^网页搜索/ }).click()
   await expect(editor.getByText(/手选工具 1 项/)).toBeVisible()
   await editor.locator('.settings-nav').getByRole('button').first().click()
   await page.setViewportSize({ width: 390, height: 844 })

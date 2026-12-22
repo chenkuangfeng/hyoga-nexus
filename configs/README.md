@@ -47,7 +47,7 @@ url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 
 ### Codex 模式与技能
 
-启用 Codex 后可直接选择两种提示词模式。平台定制使用适配器内置的工具说明，若自检报告资源缺失，请检查安装包是否完整。
+启用 Codex 后可选择默认或客户定制，两种模式共用部署安全设置，无需配置工具说明。已有 MCP 服务请避开平台使用的 `nexus` 名称。
 
 - 两种模式都按绑定开放 MCP。按所装 CLI 的验证结果在 `[codex.capabilities]` 声明 `isolated_skills` 和 `steer`。
 - `[codex.isolation]` 的 `enforce` 依赖隔离能力，`write_tenants` 依赖强制隔离。命令联网默认关闭，部署允许时用 `allow_command_network` 打开。启动超时默认 15 秒，已有智能体保留历史限制。CLI 须支持命名权限配置并回报 activePermissionProfile。

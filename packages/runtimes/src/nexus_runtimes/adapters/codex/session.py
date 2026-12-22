@@ -37,8 +37,6 @@ async def prepare_thread(
 
     async def request(method: str, target: str | None = None) -> str:
         params = dict(base)
-        if method != "thread/fork":
-            params["personality"] = "none"
         if target:
             params["threadId"] = target
         response = await client.request(method, params, timeout=timeout, token=token)

@@ -115,17 +115,15 @@ def test_preparation_passes_agent_generation_to_model(database):
 
 # ---- tool catalog ------------------------------------------------------------------------------
 
-def test_codex_editor_uses_bundled_instructions(api, database, monkeypatch, tmp_path):
-    """仅启用 Codex 即可定制，缺少适配器资源时仅禁用定制模式。"""
+def test_codex_editor_modes_follow_deployment(api, database, monkeypatch):
+    """两种模式共用部署开关，无需额外工具说明。"""
     from nexus_platform.configuration import CodexSettings
 
     tid, *_ = _stack(database)
     monkeypatch.setattr("nexus_platform.configuration.codex_settings", lambda: CodexSettings(enabled=True))
     url = f"/api/v1/tenants/{tid}/agent-tools"
-    assert api.get(url).json()["codex"]["custom_mode"]
-    monkeypatch.setattr("nexus_runtimes.adapters.codex.prompt.RESOURCE_DIR", tmp_path)
     catalog = api.get(url).json()["codex"]
-    assert catalog["mcp_configured"] and not catalog["custom_mode"]
+    assert catalog["mcp_configured"] and catalog["custom_mode"]
 
 
 def test_codex_authoring_without_custom_prompt_profile(api, database, monkeypatch):

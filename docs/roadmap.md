@@ -173,7 +173,7 @@ E0–E2 覆盖归属、企业租户、策略、角色及双应用。E3–E7 覆�
 ### 7.2 外部 Runtime 适配器
 
 - **Codex**：协议夹具与 Linux 真实 CLI 环回模型覆盖部分路径。在线验收需要账号和可用模型。下列未勾选项包含待开发能力与待验证场景。
-- [ ] 用受支持 CLI 与真实账号验证 `original`/`custom` 两种模式、AGENTS.md 屏蔽、`toolbox` 参数直调与独立 `run_skill`。
+- [ ] 用受支持 CLI 与真实账号验证 `original`/`custom` 两种模式、两种模式的 AGENTS.md 原生发现与隔离、`toolbox` 参数直调与独立 `run_skill`。
 - **Claude Code**：核对官方文档中 `can_use_tool`、hooks、`resume`、`fork_session` 的实际行为并锁定 SDK 版本，同步 Claude Code 设计；复用运行时契约测试集；原生工具禁用测试（需账号与本机 CLI）。
 
 #### Codex 技能执行与隔离

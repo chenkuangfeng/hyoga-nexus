@@ -1,8 +1,7 @@
 """Approval bridge between ``codex app-server`` server requests and Nexus approvals (roadmap 4.4).
 
 Security invariants:
-1. ``item/permissions/requestApproval`` (sandbox escalation outside ``workspace-write`` or extra
-   network permissions) is ALWAYS declined with an empty permission grant.
+1. Only a network request already within deployment limits can be approved for a single turn.
 2. Session-remembered grants (``ActionGrantRecord``) are enforced in Nexus on every request; we
    NEVER send ``"acceptForSession"`` to Codex so revoking a session grant in Nexus takes effect
    immediately on the very next command or file change.
@@ -35,6 +34,11 @@ class CodexApprovalBridgePort(Protocol):
     @property
     def tool_access(self) -> str:
         """Agent tool access mode: ``"read_only"`` | ``"standard"`` | ``"strict"``."""
+        ...
+
+    @property
+    def network_allowed(self) -> bool:
+        """部署是否允许本次交互任务请求命令联网。"""
         ...
 
     def scan_command(self, command: str) -> tuple[str | None, list[dict[str, Any]]]:
@@ -109,8 +113,25 @@ async def handle_codex_server_request(
         return "cancelled" if decision == "cancel" else None
 
     if method == "item/permissions/requestApproval":
-        # Never allow sandbox / filesystem / network privilege escalation beyond workspace-write.
+        # 只转发部署已允许的联网范围。混合请求、额外目录与未知字段均不部分放行。
+        permissions = params.get("permissions")
+        item_id = params.get("itemId")
+        if (bridge.network_allowed and not is_token_cancelled(token)
+                and isinstance(item_id, str) and item_id and not params.get("environmentId")
+                and isinstance(permissions, dict) and permissions.get("fileSystem") is None
+                and set(permissions) <= {"network", "fileSystem"}
+                and permissions.get("network") == {"enabled": True}
+                and permissions["network"]["enabled"] is True):
+            call = ToolCall(deterministic_call_id("permission", f"{item_id}:{rid}"), "request_permissions",
+                            json.dumps({"network": True, "reason": str(params.get("reason") or "")},
+                                       ensure_ascii=False))
+            outcome = await bridge.await_decision(call, reason="guard", risk="write", rules=[], token=token)
+            if outcome == "approved" and not is_token_cancelled(token):
+                await client.respond(rid, {"permissions": {"network": {"enabled": True}}, "scope": "turn"})
+                return None
         await client.respond(rid, {"permissions": {}})
+        if is_token_cancelled(token):
+            return "cancelled"
         return None
 
     if method == "mcpServer/elicitation/request":

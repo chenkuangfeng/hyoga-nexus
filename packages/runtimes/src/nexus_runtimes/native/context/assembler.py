@@ -16,15 +16,7 @@ from nexus_context.assembly import append_context
 from nexus_context.budgeting import compression_threshold, effective_input_window, request_input_allowance
 from nexus_context.tokens import estimate_message_tokens as estimate_message_tokens, estimate_tokens as estimate_tokens
 from nexus_context.trajectory import CompactionTrace, changed_context_text
-
-
-PUBLIC_PROGRESS_HINT = (
-    'For a multi-step task, briefly tell the user in visible assistant text what you will do '
-    'before substantial work, or what you have confirmed when a result changes the next action. '
-    'Use one short sentence in the user’s language. When tools are still needed, include the tool '
-    'calls in the same response and keep working. Answer simple requests directly. '
-    'Do not repeat previous updates, narrate routine calls, or claim results you have not verified.'
-)
+from nexus_runtimes.prompts import PUBLIC_PROGRESS_HINT
 
 
 def message_bytes(messages) -> int:

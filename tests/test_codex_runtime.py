@@ -824,7 +824,7 @@ def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
         assert traj.response_snapshot["text"] == msgs[-1].content
         assert traj.response_snapshot["tool_calls"]
         assert {tool["name"] for tool in traj.request_snapshot["tools"]} == {
-            "exec_command", "apply_patch", "toolbox",
+            "toolbox",
         }
         # inputTokens=200 (includes 50 cached) + outputTokens=40 -> total 240, uncached 150
         assert traj.usage["total_tokens"] == 240
@@ -910,7 +910,7 @@ def test_codex_full_turn_projection_overload_retry_resume_fork_and_artifacts(
 
 
 def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
-    """自定义模式只写平台基础指令并屏蔽工程文档；原生模式不覆盖 CLI 默认。"""
+    """自定义模式只写平台基础指令并保留项目指令；原生模式不覆盖 CLI 默认。"""
     binary, scenario, state, _ = fake_codex_env
     settings = CodexSettings(enabled=True, codex_bin=str(binary), auth_mode="model_profile", network_access=False)
     scenario(emit_tools=False, answer="ok")
@@ -926,7 +926,9 @@ def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
     custom = state()
     thread = custom["last_thread_params"]["params"]
     assert "Write clean code inside the workspace." in thread["baseInstructions"]
-    assert "Shell:" in thread["baseInstructions"] and "Permissions:" in thread["baseInstructions"]
+    assert "Shell:" not in thread["baseInstructions"] and "## Tools" not in thread["baseInstructions"]
+    assert "Use Nexus MCP" in thread["baseInstructions"]
+    assert "personality" not in thread
     assert Path(thread["cwd"]).name == "workspace"
     assert "Current working directory (.) is the user workspace" in thread["baseInstructions"]
     assert f"{session.id}/outputs" in thread["baseInstructions"]
@@ -934,20 +936,21 @@ def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
     assert "developerInstructions" not in thread
     assert "sandbox_workspace_write.network_access=false" in custom["last_argv"]
     assert "skills.bundled.enabled=false" not in custom["last_argv"]
-    assert "project_doc_max_bytes=0" in custom["last_argv"]
-    assert "include_permissions_instructions=false" in custom["last_argv"]
+    assert "project_doc_max_bytes=0" not in custom["last_argv"]
+    assert "include_permissions_instructions=false" not in custom["last_argv"]
     assert any("mcp_servers.nexus.url" in arg for arg in custom["last_argv"])
     home = Path(custom["home"])
     assert home.parts[-4] == "users" and home.parent.name == "runtime" and home.name == ".codex"
     assert home.parent.name and home.parts[-6] == "tenants"
 
-    # 自定义模式拒绝 CODEX_HOME 中的全局指令文件。
+    # 客户定制保留当前用户的全局指令，指令变更后重建线程。
     (home / "AGENTS.md").write_text("global rules", encoding="utf-8")
     with database() as db:
         blocked, _ = create_run(db, principal, tenant.id, session.id, message="blocked", idempotency_key="agents")
     asyncio.run(_claim_and_run_async(database, settings))
     with database() as db:
-        assert db.get(RunRecord, blocked.id).error_code == "runtime_capability_unavailable"
+        assert db.get(RunRecord, blocked.id).status == "completed"
+        assert state()["last_thread_params"]["method"] == "thread/start"
     (home / "AGENTS.md").unlink()
 
     # 默认模式不注入平台提示词、按绑定注册 MCP，并允许工作区 AGENTS.md。
@@ -1654,14 +1657,14 @@ def test_mixed_usage_does_not_double_charge_legacy_notification():
 
 @pytest.mark.parametrize("timing", ["before_prepare", "before_resume"])
 def test_codex_skips_resident_memory_on_resume(database, fake_codex_env, monkeypatch, timing):
-    """Codex 不注入常驻记忆；撤权后的记忆既不影响线程恢复，也不会回灌到新请求。"""
+    """Codex 默认模式不注入常驻记忆；撤权后的记忆既不影响线程恢复，也不会回灌到新请求。"""
     from nexus_platform.persistence.models import MemoryEntryRecord
     from nexus_worker.codex import _DbCodexSessionBinding
     from test_memory_snapshot import _publish
 
     binary, scenario, state, _ = fake_codex_env
     settings = CodexSettings(enabled=True, codex_bin=str(binary))
-    principal, tenant, _, _, session = _create_codex_stack(database)
+    principal, tenant, _, _, session = _create_codex_stack(database, mode="original")
     scenario(answer="tainted-reply", emit_tools=False)
     with database() as db:
         first, _ = create_run(db, principal, tenant.id, session.id, message="first", idempotency_key="first")
@@ -1711,22 +1714,6 @@ def test_queued_codex_run_never_migrates_implicitly(database, fake_codex_env):
                                      model_factory=lambda _: pytest.fail("unexpected native execution")))
     with database() as db:
         assert db.get(RunRecord, run.id).error_code == "runtime_capability_unavailable"
-    assert not state()["calls"]
-
-
-def test_codex_builtin_prompt_resource_is_required(database, fake_codex_env, monkeypatch, tmp_path):
-    """模拟适配器资源缺失，拒绝以其他提示词启动。"""
-    monkeypatch.setattr("nexus_runtimes.adapters.codex.prompt.RESOURCE_DIR", tmp_path)
-    binary, _, state, _ = fake_codex_env
-    principal, tenant, _, _, session = _create_codex_stack(database)
-    with database() as db:
-        run, _ = create_run(db, principal, tenant.id, session.id, message="custom", idempotency_key="profile")
-    settings = CodexSettings(enabled=True, codex_bin=str(binary))
-    asyncio.run(_claim_and_run_async(database, settings))
-    with database() as db:
-        row = db.get(RunRecord, run.id)
-        assert row.error_code == "runtime_capability_unavailable"
-        assert row.error_details == {"reason": "codex_prompt_resource"}
     assert not state()["calls"]
 
 
@@ -1921,8 +1908,8 @@ def test_worker_real_cli_profile(database, tmp_path, monkeypatch, mode):
                 assert server.prompt_checks
                 for role, environment, permissions, references in server.prompt_checks:
                     assert role == (mode == "custom")
-                    # 原生模式保留 CLI 默认说明；自定义模式由平台写入。
-                    assert environment == permissions == (mode == "original")
+                    # 两种模式都由 CLI 生成环境和权限说明。
+                    assert environment and permissions
                     if mode == "custom":
                         assert not references
         finally:
@@ -1978,13 +1965,13 @@ def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol, mode):
         assert row.status == "completed", (row.error_code, row.error_details, len(requests))
         payload = str(requests[0])
         assert "Follow the Nexus" not in payload
-        assert ("Filesystem sandboxing" in payload) == (mode == "original")
-        assert ("<environment_context>" in payload) == (mode == "original")
+        assert "Filesystem sandboxing" in payload
+        assert "<environment_context>" in payload
         if mode == "custom":
             assert "Write clean code inside the workspace." in payload
             assert "Current working directory (.) is the user workspace" in payload
             assert f"{session.id}/outputs" in payload
-            assert str(tmp_path) not in payload
+            assert "## Tools" not in requests[0]["messages"][0]["content"]
         assert "hi" in str(requests[0]["messages"])
         assert db.scalar(select(MessageRecord).where(MessageRecord.run_id == run.id,
                          MessageRecord.role == "assistant")).content == "bridge-ok"
@@ -2389,21 +2376,10 @@ def test_cli_skill_resource_without_mount(database, tmp_path, monkeypatch, mode)
     assert "resource-123" in str(requests[3]["messages"][-1])
 
 
-@pytest.mark.parametrize("access", ["read_only", "strict", "standard"])
-def test_custom_workspace_permissions_match_automation(access):
-    from nexus_runtimes.adapters.codex.prompt import custom_base_instructions
-    prompt = custom_base_instructions(role="", tool_access=access, network_access=True, native_tools=set(),
-                                      progress_hint=False, outputs_relative="sessions/test/outputs", automated=True)
-    assert "Shared workspace files are unavailable" in prompt
-    assert "sessions/test/outputs" in prompt and "project/" not in prompt
-    assert ("read-only" in prompt) == (access != "standard")
-    assert ("network access is allowed" in prompt) == (access == "standard")
-
-
 def test_custom_workspace_prompt_defaults_to_shared_root():
     """普通会话创建的文件默认落在用户共享工作区，会话输出目录只用于显式导出的文件。"""
     from nexus_runtimes.adapters.codex.prompt import custom_base_instructions
-    prompt = custom_base_instructions(role="", tool_access="standard", network_access=True, native_tools=set(),
+    prompt = custom_base_instructions(blocks=(), operations=frozenset(),
                                       progress_hint=False, outputs_relative="sessions/test/outputs", automated=False)
     assert "Create the files the user asks for here by default" in prompt
     assert "user workspace shared across sessions and agents" in prompt
@@ -2445,3 +2421,119 @@ def test_workspace_permissions_include_cli_read_paths(tmp_path):
     assert f'"{workspace}"="write"' in config
     assert f'"{workspace / "sessions"}"="deny"' in config
     assert f'"{outputs}"="write"' in config
+
+
+@pytest.mark.parametrize("mode", ["original", "custom"])
+def test_authorized_memory_tools_independent_of_preload(database, fake_codex_env, mode):
+    """同一工具在两种模式均能通过 MCP 发现，只有客户定制预载授权记忆。"""
+    from test_memory_snapshot import _publish
+
+    binary, scenario, state, _ = fake_codex_env
+    scenario(emit_tools=False, answer="ok")
+    principal, tenant, _, _, session = _create_codex_stack(database, mode=mode, tools=("search_memory",))
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="first", idempotency_key="memory")
+    _publish(database, run, "weekly", "private-format-choice", kind="preference")
+    asyncio.run(_claim_and_run_async(database, CodexSettings(enabled=True, codex_bin=str(binary))))
+    with database() as db:
+        assert db.get(RunRecord, run.id).status == "completed"
+    data = state()
+    assert any("mcp_servers.nexus.url" in arg for arg in data["last_argv"])
+    args = data["last_thread_params"]["params"]
+    assert ("private-format-choice" in args.get("baseInstructions", "")) == (mode == "custom")
+    with database() as db:
+        trace = db.scalar(select(RunTrajectoryRecord).where(RunTrajectoryRecord.run_id == run.id))
+        assert "search_memory" in str(trace.request_snapshot["tools"])
+    assert "private-format-choice" not in str([c for c in data["calls"] if c["method"] == "turn/start"])
+
+
+@pytest.mark.parametrize("mode", ["original", "custom"])
+def test_knowledge_tool_authorization_independent_of_catalog(database, fake_codex_env, mode):
+    """跳过知识库预载不影响已授权的检索工具，也不向普通消息注入目录。"""
+    from nexus_platform.knowledge import service
+
+    binary, scenario, state, _ = fake_codex_env
+    scenario(emit_tools=False, answer="ok")
+    principal, tenant, model, _, _ = _create_codex_stack(database, mode=mode, tools=("search_knowledge",))
+    with database() as db, db.begin():
+        kb = service.create_base(db, tenant.id, resolve_user(db, principal).id, visibility="tenant",
+                                 name="sales-catalog", indexing={"vector": False, "keyword": True},
+                                 ownership="enterprise")
+    with database() as db:
+        agent = create_agent(
+            db, principal, tenant.id, name="knowledge", description="", runtime_type="codex",
+            instructions="Business assistant" if mode == "custom" else "", model_profile_id=model.id,
+            budgets={"codex": {"mode": mode}, "max_tokens": 100000},
+            bindings=[{"kind": kind, "resource_id": name, "resource_version_id": version,
+                       "source_tenant_id": str(tenant.id), "config": {}}
+                      for kind, name, version in (("tool", "search_knowledge", "v1"),
+                                                  ("knowledge_base", str(kb.id), ""))])
+        session = create_session(db, principal, tenant.id, agent_id=agent.id)
+        run, _ = create_run(db, principal, tenant.id, session.id, message="hello", idempotency_key="kb")
+    asyncio.run(_claim_and_run_async(database, CodexSettings(enabled=True, codex_bin=str(binary))))
+    with database() as db:
+        assert db.get(RunRecord, run.id).status == "completed"
+        trace = db.scalar(select(RunTrajectoryRecord).where(RunTrajectoryRecord.run_id == run.id))
+        assert "search_knowledge" in str(trace.request_snapshot["tools"])
+    data = state()
+    assert ("sales-catalog" in data["last_thread_params"]["params"].get("baseInstructions", "")) == (mode == "custom")
+    assert "sales-catalog" not in str([c for c in data["calls"] if c["method"] == "turn/start"])
+
+
+def test_codex_network_request_is_approved_for_one_turn(database, fake_codex_env):
+    """交互任务允许联网时仍等待用户确认，不建立可复用的放行记录。"""
+    install_channels(database, RunEventSettings(backend="memory"))
+    binary, scenario, state, _ = fake_codex_env
+    scenario(mode="permissions_escalation")
+    principal, tenant, _, _, session = _create_codex_stack(database)
+    settings = CodexSettings(enabled=True, codex_bin=str(binary), network_access=True)
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="联网", idempotency_key="network")
+
+    async def approve():
+        task = asyncio.create_task(_claim_and_run_async(database, settings))
+        async with asyncio.timeout(12):
+            while not task.done():
+                with database() as db:
+                    pending = approvals.list_pending(db, principal, tenant.id, run.id)
+                if pending:
+                    assert pending[0]["tool_name"] == "request_permissions"
+                    assert not pending[0]["rememberable"]
+                    with database() as db:
+                        approvals.resolve(db, principal, tenant.id, run.id, UUID(pending[0]["id"]), True)
+                    break
+                await asyncio.sleep(0.05)
+            await task
+
+    asyncio.run(approve())
+    assert state()["last_permissions_reply"]["result"] == {"permissions": {"network": {"enabled": True}},
+                                                            "scope": "turn"}
+
+
+def test_custom_revoked_memory_cannot_be_replayed(database, fake_codex_env):
+    """首次注入的偏好撤权后，续聊不得复用旧线程或把其回复作为授权历史。"""
+    from nexus_platform.persistence.models import MemoryEntryRecord
+    from test_memory_snapshot import _publish
+
+    binary, scenario, state, _ = fake_codex_env
+    settings = CodexSettings(enabled=True, codex_bin=str(binary))
+    principal, tenant, _, _, session = _create_codex_stack(database, mode="custom")
+    scenario(answer="prior-private-answer", emit_tools=False)
+    with database() as db:
+        first, _ = create_run(db, principal, tenant.id, session.id, message="first", idempotency_key="one")
+    _publish(database, first, "report", "private-report-layout", kind="preference")
+    asyncio.run(_claim_and_run_async(database, settings))
+    previous = state()
+    assert "private-report-layout" in previous["last_thread_params"]["params"]["baseInstructions"]
+    with database() as db, db.begin():
+        db.scalar(select(MemoryEntryRecord)).enabled = False
+    with database() as db:
+        second, _ = create_run(db, principal, tenant.id, session.id, message="second", idempotency_key="two")
+    scenario(answer="public-answer", emit_tools=False)
+    asyncio.run(_claim_and_run_async(database, settings))
+    calls = state()["calls"][len(previous["calls"]):]
+    assert all(c["method"] not in {"thread/resume", "thread/fork"} for c in calls)
+    assert "prior-private-answer" not in str(calls) and "private-report-layout" not in str(calls)
+    with database() as db:
+        row = db.get(RunRecord, second.id)
+        assert row.status == "completed" or row.error_code == "run_authorization_denied"

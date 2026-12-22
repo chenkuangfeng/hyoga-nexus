@@ -1,7 +1,7 @@
-"""Codex 智能体模式：Codex 默认（``original``）或平台定制（``custom``）。
+"""Codex 智能体模式：Codex 默认（``original``）或客户定制（``custom``）。
 
 两种模式均由 Codex 管理推理循环、会话和压缩，并按授权接入平台 MCP。默认模式沿用 CLI 指令，
-平台定制由 Worker 组装系统提示词。运行限制默认继承部署，智能体只能收紧安全策略。
+客户定制由 Worker 组装系统提示词。运行限制默认继承部署，智能体只能收紧安全策略。
 """
 from __future__ import annotations
 

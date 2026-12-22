@@ -41,7 +41,7 @@ uv run --locked python -m nexus_worker.codex_check
 uv run --locked python -m nexus_worker.codex_check --run-id RUN_UUID
 ```
 
-- `probe.initialize=ok` 表示 CLI 能用临时目录、回环地址、平台固定的 CLI 加固开关和模拟凭据完成初始化，`probe.declared` 回显部署声明的能力。自检不创建回合，不调用模型或工具，不验证供应商连通性、真实密钥和 MCP 服务。`diagnostic=configuration` 表示 CLI 拒绝了某个配置键（0.178.0 起未知键会直接退出），核对 CLI 与适配器版本后重试。启用 Codex 后自检还会校验适配器内置工具说明。Windows 服务账号的 PATH 可能与管理员终端不同，可在 `[codex].bin` 填写可执行文件绝对路径。
+- `probe.initialize=ok` 表示 CLI 能用临时目录、回环地址、平台固定的 CLI 加固开关和模拟凭据完成初始化，`probe.declared` 回显部署声明的能力。自检不创建回合，不调用模型或工具，不验证供应商连通性、真实密钥和 MCP 服务。`diagnostic=configuration` 表示 CLI 拒绝了某个配置键（0.178.0 起未知键会直接退出），核对 CLI 与适配器版本后重试。Windows 服务账号的 PATH 可能与管理员终端不同，可在 `[codex].bin` 填写可执行文件绝对路径。
 - `run.recorded` 是原 Run 留下的受控诊断，`model_started` 只表示写入过模型开始事件。该事件早于发送 `turn/start`，不能证明模型已收到请求。`current_protocol` 是原 Run 绑定的模型**当前**协议，模型编辑后可能与故障发生时不同。
 - `uses_bridge=true` 表示 Worker 按模型配置自动转换 Chat Completions 或 Anthropic Messages。保留真实的供应商协议，更新并重启 Worker 后发起新 Run。自检只验证 CLI 启动，不测试上游。不要只改协议名称而不确认服务支持。
 - 断开阶段依次为 `initialize`、`thread`、`turn_start`、`turn`。记录中有 `exit_code` 时为清理前观测到的退出状态，负值可代表 POSIX 信号。未取得退出码时不能据此认定进程已退出。按 Run ID 核对 Worker 日志与工具副作用后再决定是否重试。

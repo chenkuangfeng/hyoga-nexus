@@ -150,7 +150,7 @@ test('Codex 展示全部选项，单选和批量跳过不兼容技能与工具�
  assert.deepEqual(Array.from(vm.form.allowed_tools),['web_fetch'])
 })
 
-test('Codex 默认模式保留独立资源导航，平台定制额外显示角色模板', async t => {
+test('Codex 默认模式保留独立资源导航，客户定制额外显示角色模板', async t => {
  const s = setup(t, { personal: true, tools: [tool('web_fetch')] })
  await flush()
  const vm = s.vm

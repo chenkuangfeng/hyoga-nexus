@@ -290,12 +290,18 @@ class ExecutionPreparer:
                 from .context_catalogs import MemoryContextProvider, SkillCatalogProvider, KnowledgeCatalogProvider
                 from nexus_platform.sessions.preparation import load as load_preparation
                 warmed = (load_preparation(db, run, agent_row.id, first_run=len(session_runs) == 1)
-                          if not run.attempt and codex_runtime_mode is None else {})
-                if codex_runtime_mode is None:
+                          if not run.attempt and codex_runtime_mode != "original" else {})
+                if codex_runtime_mode != "original":
                     memory = MemoryContextProvider().build(db, run, agent_row, query, warmed.get('memory'))
                 else:
                     memory = None
-                memory_on = bool(memory and memory.enabled)
+                # 默认模式只查询可用性，不生成记忆快照或召回资料。
+                if memory is None:
+                    from nexus_platform.memory.switches import memory_state
+                    memory_on = memory_state(db, tenant_id=run.tenant_id, owner_id=run.principal_id,
+                                             agent_budgets=agent_row.budgets).available
+                else:
+                    memory_on = memory.enabled
                 if not memory_on:
                     warmed.pop('memory', None)
                 if memory is not None:
@@ -307,7 +313,7 @@ class ExecutionPreparer:
                             and query.strip().lower().rstrip('!！。') in {'hi', 'hello', '你好', '您好', '嗨'})
                 agent_bindings = tuple(db.scalars(select(ResourceBindingRecord).where(
                     ResourceBindingRecord.agent_id == agent_row.id)))
-                if (codex_runtime_mode is None and not greeting
+                if (codex_runtime_mode != "original" and not greeting
                         and behavior_options.get('tool_groups_enabled', {}).get('skills', True)):
                     from .context_catalogs import explicit_skill
                     blocks.extend(SkillCatalogProvider().build(db, run, agent_row, warmed.get('skills'), bindings=agent_bindings))
@@ -315,9 +321,12 @@ class ExecutionPreparer:
                         blocks.extend(explicit_skill(db, run, agent_row, query))
                 knowledge_bound, knowledge_blocks = False, ()
                 # Codex 自定义模式的系统提示词只附可读知识库名称；默认模式通过工具访问知识库，不注入目录。
-                if codex_runtime_mode in (None, 'custom') and any(
-                        binding.kind == 'knowledge_base' for binding in agent_bindings):
-                    knowledge_bound, knowledge_blocks = KnowledgeCatalogProvider().build(db, run, agent_row)
+                if any(binding.kind == 'knowledge_base' for binding in agent_bindings):
+                    if codex_runtime_mode == "original":
+                        from nexus_platform.knowledge.tools import bound_base_ids
+                        knowledge_bound = bool(bound_base_ids(db, agent_row.id))
+                    else:
+                        knowledge_bound, knowledge_blocks = KnowledgeCatalogProvider().build(db, run, agent_row)
                 blocks.extend(knowledge_blocks)
                 metrics["catalog_ms"] = round((time.perf_counter() - catalog_start) * 1000, 3)
                 state = db.get(NativeRunStateRecord, run.id)

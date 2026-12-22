@@ -245,8 +245,7 @@ def test_codex_capability_reasons_are_diagnosable():
     """部署声明缺失或 CLI 配置被拒绝时保留原因并给出可操作文案。"""
     expected = {
         'codex_skills_not_verified': 'isolated_skills',
-        'codex_prompt_resource': '适配器',
-        'codex_global_agents': 'AGENTS.md',
+        'codex_mcp_conflict': 'nexus',
         'codex_skill_isolation': '技能',
     }
     for reason, hint in expected.items():

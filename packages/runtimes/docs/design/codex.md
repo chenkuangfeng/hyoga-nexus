@@ -8,13 +8,13 @@
 - **协议客户端与进程隔离（`adapters/codex/client.py`）**：`AsyncCodexAppServerClient` 以 `start_new_session=True` 派生独立进程组，仅透传最小系统环境白名单与显式 `CODEX_HOME` / 临时凭据变量；并发分流客户端请求响应、服务端通知队列与服务端反向审批请求；对 `-32001` 过载错误执行指数退避 + Jitter 重试，共用请求截止时间。线程管理和过载重试不计入模型尝试；关闭时按 `stdin EOF -> SIGTERM -> SIGKILL` 回收进程组，并对 stderr 尾部执行 Bearer / `sk-` / `nxr_` 与注入密钥脱敏。
 - **协议断开**：等待 RPC 时断流与事件流 EOF 共用诊断。客户端在主动终止前最多等待 250 ms 收集自然退出状态与 stderr 分类，未知原因不猜测。仅保留阶段、可用的退出码和配置、权限、磁盘空间、协议行过长等固定分类。Windows 优先解析 npm 包内或提升到同级的原生可执行文件，避免批处理转义破坏 TOML 参数。
 - **会话线程生命周期与事件投影（`adapters/codex/adapter.py`、`projector.py`）**：启动子进程前先通过 `CodexSessionBindingPort.load()` 核验用户级 `CODEX_HOME` 中的线程绑定与授权；按绑定状态依次执行 `thread/fork`（同一用户目录直接派生）、`thread/resume`（同会话续聊，只有明确缺失才重建，成功替换后发出 `runtime.thread_restarted`）或 `thread/start`（新会话及回退/截断分支在首轮用户输入中附上授权历史种子）。流式通知映射为 `reasoning.delta/completed`、`message.delta/completed`、`tool.started/progress/completed/failed`、`usage.updated` 及 Turn 级 `RunTrajectoryRecord`；`turn/completed` 的 `completed / interrupted / failed` 与子进程异常退出分别收敛至平台统一终态。
-- **在线审批桥与活跃计时暂停（`adapters/codex/approvals.py`）**：拦截 `item/commandExecution/requestApproval` 与 `item/fileChange/requestApproval`；命令先经参数守卫扫描（`CRITICAL` 直接回复 `decline` 并记录 `tool.guard_finding`，`HIGH` 强制人工审批且不可会话记住），再按 `tool_access`（`read_only` 拒绝写操作、`standard` / `strict` 走审批）复核平台 `ActionGrant` 或挂起等待用户决策。等待人工审批期间 `_ActiveClock` 暂停累计 `max_seconds` 活跃预算；向 Codex 始终只回复单次 `accept` 或 `decline`（不发送 `acceptForSession`），由平台逐次查库保证撤销会话授权立即生效。`item/permissions/requestApproval` 固定回复空权限拒绝提权。
+- **在线审批桥与活跃计时暂停（`adapters/codex/approvals.py`）**：拦截 `item/commandExecution/requestApproval` 与 `item/fileChange/requestApproval`；命令先经参数守卫扫描（`CRITICAL` 直接回复 `decline` 并记录 `tool.guard_finding`，`HIGH` 强制人工审批且不可会话记住），再按 `tool_access`（`read_only` 拒绝写操作、`standard` / `strict` 走审批）复核平台 `ActionGrant` 或挂起等待用户决策。等待人工审批期间 `_ActiveClock` 暂停累计 `max_seconds` 活跃预算；向 Codex 始终只回复单次 `accept` 或 `decline`（不发送 `acceptForSession`），由平台逐次查库保证撤销会话授权立即生效。对 `item/permissions/requestApproval`，仅当标准交互任务的部署允许联网时转发单独的联网请求，确认后仅授予本轮。额外目录、混合权限与未知范围均拒绝。
 - **用量投影（`adapters/codex/usage.py`）**：新建线程以零为基线，恢复与分支使用 Turn 开始前同线程旧 Turn 的累计通知。按累计差值更新输入、缓存、输出、推理及总量，同一累计值去重。提交 Turn 记一次尝试，后续用量增量反映额外调用。缺基线或计数回退时保留已确认下界并发出 `runtime.usage_incomplete`，存在累计 Token 上限时中断。旧协议只有 last 时仅兼容单次取值，无法精确区分多次等量调用。流式通知到达前无法预防超额。
 - **流式缓冲（`adapters/codex/buffer.py`）**：RPC 响应直接完成等待任务，通知和审批按接收顺序消费。文本、推理、工具增量仅合并尚未消费且非文本参数完全相同的相邻批次，合并窗口分别为 40、80、150 毫秒，单批合并上限为 64 KiB 原始行字节。首字无主动等待。默认容纳 2048 批或 32 MiB 原始行，另为控制消息保留 32 批和 1 MiB。超限触发 `codex_buffer_overflow` 中断。轨迹记录缓冲字节、批次数高水位和合并数，这些指标不代表进程 RSS。
 
 #### Codex 上下文投影
 
-有快照时从系统块拆出 instructions、目录与用户输入；instructions 不再写入 developerInstructions，平台定制模式改用平台组装的 baseInstructions。目录、插件和记忆参考随每轮用户输入独立提供，最后一项是最新用户请求。新线程按共享窗口以完整用户轮次从近到远选取授权历史。当前请求或参考超窗会在启动前失败。估算只覆盖本次提交内容，续聊线程占用由 Codex 报告。
+客户定制已写入基础指令的记忆、技能索引和知识库目录不重复投射为用户消息。其他参考资料独立保留，最后一项为真实请求。新线程按完整轮次补齐授权历史，续聊沿用 CLI 状态。
 
 Codex 的 contextCompaction 项按 ID 写入独立的 context_compaction 轨迹和共享开始、结束事件。重复通知去重，结束前缺少完成通知按中断关闭。该操作不触发 Native 摘要生成，也不写入平台摘要链。压缩前后 Token 数缺失时留空。model.completed 与响应快照的 context_input_tokens 取最后一次模型调用报告的输入数量，包含缓存。未收到报告或压缩后尚无新报告时为空。
 
@@ -36,7 +36,9 @@ Responses 直连和文件登录按 Turn 写入平台可见的基础指令、实�
 
 线程准备共用基础指令参数，策略变化时冷启动。仅提示词（角色、语言、知识库名称）变化时，在支持的 CLI 上以 `thread/resume` 携带新的 `baseInstructions` 沿用线程。严格模式核验技能路径并拒绝授权根外技能与链接逃逸。两种模式按授权通过 Worker 的 `nexus` 服务注册单个 `toolbox`，仅在存在要求平台沙箱的已绑定技能时额外注册 `run_skill`。Chat Completions 与 Anthropic Messages 接收 `mcp__nexus__toolbox` / `mcp__nexus__run_skill`。
 
-Codex 默认模式省略 `baseInstructions` 与 `developerInstructions`，保留 CLI 默认权限与环境说明。平台定制模式只写 `baseInstructions`，顺序为角色、按开放工具裁剪的说明、进展与语言、知识库名称、工作目录与会话输出相对路径、权限说明；工作目录说明要求用户请求创建的文件默认写入共享工作区，会话输出目录仅用于显式导出或下载的文件。不写 `developerInstructions`，不包含编码规范、常驻记忆、全量技能目录或 CLI 默认长文。用 `project_doc_max_bytes=0` 屏蔽项目与嵌套 AGENTS.md，确认用户级 `CODEX_HOME` 无全局指令文件；平台定制使用适配器内置的工具说明。
+默认模式省略两个指令字段，不预载平台资料。客户定制使用 `baseInstructions`，省略 `developerInstructions`。按顺序组装客户角色、通用执行原则与进度、授权偏好与记忆、知识库、MCP 使用指引与技能索引、工作区。引用资料与指令分离。工作文件默认在当前共享目录，显式导出才写会话输出目录。自动化仅说明本次授权输出范围。
+
+两种模式复用 CLI 对项目、环境、权限与协作指令的处理。定制模板保留规划、工具使用、失败恢复与结果核验，去掉默认程序员身份及编程流程，不维护原生工具指南或改写技能路径。明确的编程请求仍可使用授权工具。
 
 权限仍由 `tool_access`、沙箱配置、`network_access` 与 `strict_isolation` 组合决定，不另设 Codex 权限模式。命名权限档位同时只读放行 CLI 实际可执行文件及同目录辅助程序；只列工作区时，安装在用户主目录的 CLI 无法在沙箱内重建命令进程。0.179 起的 `plan` 属于 collaboration mode，需要实验性 `experimentalApi` 能力和 `thread/settings/update`，0.163/0.178 不支持；`auto` 模型也没有稳定的 app-server 配置入口。智能体配置继续显式传递模型档案。
 

@@ -89,7 +89,6 @@
                 </label>
               </div>
             </fieldset>
-            <p v-if="catalog?.codex?.mcp_configured && catalog.codex.custom_mode === false" class="desc">{{ $t('nexusAgent.runtime.profileUnavailable') }}</p>
           </template>
           <t-alert v-if="conflicts.length" theme="warning" role="status">
             {{ $t('nexusAgent.codexConflict', { names: conflicts.join(', ') }) }}

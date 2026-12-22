@@ -2,23 +2,23 @@
 
 ## Codex 轨迹装配
 
-Worker 向转换桥传入当前运行的存储、回合、模型窗口与已有用量，向适配器提供桥接记录数。直连工具快照只声明平台可确认的原生工具与 `nexus` MCP 入口，不推断未注入的系统内容。只读模式省略文件修改工具。快照用于检查，不参与授权，也不包含模型或 MCP 的鉴权请求头。
+Worker 向转换桥传入运行存储、回合、模型窗口与用量。直连快照只声明本轮实际注册的 Nexus MCP 工具，原生工具调用按事件记录，未观测到的沙箱状态标为未知。快照不参与授权，不保存凭据。
 
 ### Codex 两种模式
 
-Worker 在构造上下文之前解析 `budgets.codex.mode`，两种模式都不拼装 Native 技能目录与常驻记忆，保留身份、预算、授权、附件与取消检查。
+Worker 按已发布的 `budgets.codex.mode` 选择指令来源。接口、预热和执行共用授权边界，工具可用性与是否预载资料分别判定。
 
 - **Codex 默认（`original`）**：省略 `baseInstructions` 与 `developerInstructions`，按授权注册平台 MCP，不投射平台技能，由 CLI 自动发现工作区 AGENTS.md。
-- **平台定制（`custom`）**：组装后的系统提示词只写入 `baseInstructions`，不写 `developerInstructions`。设置 `include_permissions_instructions=false`、`include_environment_context=false`、`include_collaboration_mode_instructions=false` 与 `project_doc_max_bytes=0`，保留 CLI 内置技能，模型桥将系统说明中的技能根路径替换为 `$CODEX_HOME/skills`，由平台写入简短权限说明并屏蔽项目、嵌套 AGENTS.md。启动前确认用户级 `CODEX_HOME` 中不存在全局 `AGENTS.md`/`AGENTS.override.md`。平台定制使用适配器内置的工具说明。加固键名和值由适配器统一维护，自检用真实启动参数验证。
+- **客户定制（`custom`）** 仅传 `baseInstructions`，复用 Native 上下文提供器，按实际授权目录输出业务指令。两种模式都保留 CLI 环境、权限、协作及项目指令。详见[指令组装](../../../../packages/runtimes/docs/design/codex.md#codex-指令与两种模式)。
 - 模式、有效权限、MCP 声明、技能来源版本和沙箱覆盖计入线程策略摘要。仅角色、语言或知识库名称变化时，以 `thread/resume` 携带新的 `baseInstructions` 沿用线程；其他项变化时拒绝旧线程。
 
 ### Codex 用户级状态目录
 
 用户根为 `tenants/<tenant>/users/<user>/`。`runtime/.codex/` 保存 CLI 状态。Native 与 Codex 共用 `workspace/`，支持 `project/` 和自定义目录。受管子目录包括 `home/`、`data/`、`skills/`、`tmp/` 和 `sessions/<session>/outputs/`。
 
-默认模式和 Native 首次加载根项目规范或内容改变时需要用户确认。仅记录确认摘要，自动化不能代为确认。Codex 必须回报命名权限配置 `nexus`，否则终止执行。 线程恢复必须匹配平台绑定，分支直接调用 thread/fork。
+两种 Codex 模式和 Native 首次加载根项目规范或内容改变时需要用户确认。仅记录确认摘要，自动化不能代为确认。Codex 必须回报命名权限配置 `nexus`，否则终止执行。 线程恢复必须匹配平台绑定，分支直接调用 thread/fork。
 
-平台定制系统提示词按固定顺序拼接：角色提示词、按本轮开放原生工具裁剪的工具说明（版本化资源位于适配器包内）、进展说明与渠道语言、可读知识库名称、工作区与权限说明。普通运行以 `.` 表示共享用户工作目录，用户请求创建的文件默认写在这里；会话输出目录只用于用户明确要求导出或下载的文件，交付路径由实际输出目录相对 cwd 计算。自动化仅说明获准的会话输出，不写宿主绝对路径。工具与技能参数集中在 `toolbox` 声明中，不注入全量技能目录。命名权限档位只读放行 CLI 实际可执行文件与同目录辅助程序，使命令进程能在沙箱内重新执行自身，不放行整个用户主目录。
+用户级和工作区指令按摘要校验，变化后重建线程。若用户或项目配置已占用 `nexus` 服务名，拒绝混合配置。命名权限档位只读放行 CLI 的安装路径。独立执行环境尚未完成隔离验收，继续使用 CLI 权限档位保护托管目录，保留只读、联网、宿主技能发现与原生记忆限制。
 
 ### Codex 受控技能
 

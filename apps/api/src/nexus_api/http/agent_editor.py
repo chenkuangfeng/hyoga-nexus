@@ -78,14 +78,6 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
         # 外部运行时配置损坏不应阻止编辑 Native 智能体。
         settings = CodexSettings()
     from nexus_platform.mcp.common import RUN_OPERATIONS, RUN_WRITES
-    from nexus_core.runtime import RuntimeFault
-    from nexus_runtimes.adapters.codex.prompt import tool_guidelines
-    custom_available = settings.enabled
-    if custom_available:
-        try:
-            tool_guidelines()
-        except RuntimeFault:
-            custom_available = False
     dynamic = authoring_tools(tenant_id, settings)
     return {
         "catalog_version": 2,
@@ -94,7 +86,7 @@ def agent_tools(tenant_id: UUID, principal: Principal = Depends(get_principal),
         "internal_operations": list(INTERNAL),
         "codex": {
             "operations": sorted(RUN_OPERATIONS), "writes": sorted(RUN_WRITES),
-            "custom_mode": custom_available,
+            "custom_mode": settings.enabled,
             "isolated_skills": settings.isolated_skills,
             "authoring_tools": sorted(dynamic), "mcp_configured": settings.enabled,
             "startup_timeout_seconds": settings.startup_timeout_seconds,

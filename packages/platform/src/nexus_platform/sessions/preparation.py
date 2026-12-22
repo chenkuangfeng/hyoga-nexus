@@ -55,6 +55,11 @@ def refresh(db: Session, principal: Principal, tenant_id: UUID, *, session_id: U
             raise NotFound('Model unavailable')
         authorize_model(db, tenant_id, user.id, agent.model_profile_id)
 
+        if agent.runtime_type == "codex":
+            from nexus_platform.agents.codex import codex_mode
+            if codex_mode(agent.budgets.get("codex")) == "original":
+                return
+
         payload = {}
         if memory_state(db, tenant_id=tenant_id, owner_id=user.id, agent_budgets=agent.budgets).available:
             text, entries, dependencies = build_resident_memory(db, tenant_id, user.id, agent, record_usage=False)

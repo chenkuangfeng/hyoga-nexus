@@ -127,6 +127,10 @@ class _PausingApprovalBridge:
     def tool_access(self) -> str:
         return self._inner.tool_access
 
+    @property
+    def network_allowed(self) -> bool:
+        return self._inner.network_allowed
+
     def scan_command(self, command: str) -> tuple[str | None, list[dict[str, Any]]]:
         return self._inner.scan_command(command)
 
@@ -287,7 +291,7 @@ class CodexRuntimeAdapter(AgentRuntime):
             projection = project_input(request.messages, request.snapshot,
                                        min(self._max_context_tokens, budget.max_context_tokens),
                                        budget.max_output_tokens,
-                                       compact=self._mode == "custom")
+                                       base_instructions=self._base_instructions)
             # 原生模式不覆盖 CLI 默认；自定义模式只写 baseInstructions，不写 developerInstructions。
             developer_instructions = ""
             binding = await self._session_binding.load()
@@ -342,12 +346,12 @@ class CodexRuntimeAdapter(AgentRuntime):
                 "resumed": resumed,
                 "mode": self._mode,
                 "base_instructions_overridden": self._base_instructions is not None,
-                "sandbox_mode": "read-only" if self._read_only else "workspace-write",
+                "sandbox_mode": "read-only" if self._read_only else "unknown",
                 "messages": request_messages,
                 "tools": [
                     {
                         "name": tool.name,
-                        "source": "codex" if tool.name in {"exec_command", "apply_patch"} else "nexus_mcp",
+                        "source": "nexus_mcp",
                         "description": tool.description,
                         "parameters": tool.parameters,
                         "side_effects": not tool.read_only,

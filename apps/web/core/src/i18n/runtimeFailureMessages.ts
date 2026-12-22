@@ -30,8 +30,7 @@ export const runtimeFailuresZh = {
     codex_stream_closed: 'Codex 协议通道在回合结束前意外关闭，运行已中断。请检查命令输出与子进程状态。',
     codex_turn_aborted: 'Codex 回合被服务端中止，运行已中断。请检查上游响应或重新发起任务。',
     codex_skills_not_verified: '部署未在 [codex] 中声明 isolated_skills = true；请先完成技能隔离验收。',
-    codex_prompt_resource: '内置工具说明缺失或无效，请检查 Codex 适配器安装是否完整。',
-    codex_global_agents: '用户级 Codex 目录中存在全局 AGENTS.md 或 AGENTS.override.md，已拒绝启动；请清理后重试。',
+    codex_mcp_conflict: '请检查 Codex 配置文件，确保平台使用的 nexus 服务名未被占用。',
     codex_skill_isolation: 'CLI 报告了隔离目录之外的技能，严格隔离校验失败；请检查技能目录与 CLI 版本。',
   },
   errors: {
@@ -110,8 +109,7 @@ export const runtimeFailuresEn = {
     codex_stream_closed: 'The Codex protocol stream closed unexpectedly before the turn finished. Check subprocess status.',
     codex_turn_aborted: 'The Codex turn was aborted before completion. Check upstream responses or start a new Run.',
     codex_skills_not_verified: 'The deployment has not declared isolated_skills = true in [codex]. Complete the skill isolation verification first.',
-    codex_prompt_resource: 'The built-in tool instructions are missing or invalid. Check the Codex adapter installation.',
-    codex_global_agents: 'The user-level Codex home contains AGENTS.md or AGENTS.override.md, so startup was refused. Remove the file and retry.',
+    codex_mcp_conflict: 'Check the Codex configuration and reserve the nexus service name for the platform.',
     codex_skill_isolation: 'The CLI reported skills outside the isolated directory. Check the skill mount and CLI release.',
   },
   errors: {

@@ -82,3 +82,43 @@ def test_run_skill_argument_errors_are_field_level_and_disabled_tool_is_refused(
     with pytest.raises(ToolboxCallError) as disabled:
         asyncio.run(box.invoke_run_skill({"name": "demo", "script": "scripts/run.py"}))
     assert disabled.value.code == "tool_not_allowed"
+
+
+@pytest.mark.parametrize("where", ["home", "workspace"])
+def test_mcp_name_collision_rejected(tmp_path, where):
+    """自有 MCP 与平台同名时拒绝合并，其他服务保持原样。"""
+    from nexus_core.runtime import RuntimeFault
+    from nexus_worker.codex import check_mcp_name
+
+    home, work = tmp_path / "home", tmp_path / "work"
+    root = home if where == "home" else work / ".codex"
+    root.mkdir(parents=True)
+    config = root / "config.toml"
+    config.write_text('[mcp_servers.other]\ncommand = "fixture"')
+    check_mcp_name(home, work)
+    config.write_text('[mcp_servers.nexus]\ncommand = "fixture"')
+    with pytest.raises(RuntimeFault) as error:
+        check_mcp_name(home, work)
+    assert error.value.details["reason"] == "codex_mcp_conflict"
+
+
+@pytest.mark.parametrize("network,extra,approved", [
+    (True, {}, True), (True, {}, False), (False, {}, True),
+    (True, {"fileSystem": {"write": ["/"]}}, True),
+])
+def test_permission_request_never_exceeds_deployment(network, extra, approved):
+    """仅将范围内的原生联网申请提交审批，批准限本轮，不接受混合提权。"""
+    from unittest.mock import AsyncMock
+    from nexus_runtimes.adapters.codex.approvals import handle_codex_server_request
+
+    bridge = SimpleNamespace(network_allowed=network,
+                             await_decision=AsyncMock(return_value="approved" if approved else "rejected"))
+    client = SimpleNamespace(respond=AsyncMock())
+    request = {"id": 1, "method": "item/permissions/requestApproval",
+               "params": {"itemId": "item", "permissions": {"network": {"enabled": True}, **extra}}}
+    asyncio.run(handle_codex_server_request(client, request, bridge=bridge, pending_file_changes={},
+                                            default_cwd="/workspace", token=SimpleNamespace(check=lambda: None)))
+    allowed = network and not extra
+    assert bridge.await_decision.await_count == int(allowed)
+    client.respond.assert_awaited_once_with(1, {"permissions": {"network": {"enabled": True}}, "scope": "turn"}
+                                            if allowed and approved else {"permissions": {}})

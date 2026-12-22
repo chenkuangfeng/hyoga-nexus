@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import tempfile
+import tomllib
 from collections.abc import Iterable, Iterator
 from dataclasses import fields, replace
 from pathlib import Path
@@ -142,7 +143,9 @@ class _DbCodexSessionBinding:
 class _StoreCodexApprovalBridge:
     """In-flight approval and command-guard bridge backed by ``DurableRuntimeStore``."""
 
-    def __init__(self, store, *, tool_access: str, deny_escalation=False) -> None:
+    def __init__(self, store, *, tool_access: str, deny_escalation=False,
+                 network_allowed: bool = False) -> None:
+        self.network_allowed = network_allowed and not deny_escalation and tool_access == "standard"
         self.deny_escalation = deny_escalation
         self._store = store
         self._tool_access = tool_access
@@ -194,7 +197,7 @@ class _StoreCodexApprovalBridge:
         rules: list[dict[str, Any]],
         token: CancellationTokenPort,
     ) -> str:
-        if self.deny_escalation and call.name in ("exec_command", "apply_patch"):
+        if self.deny_escalation and call.name in ("exec_command", "apply_patch", "request_permissions"):
             return "rejected"
         approval_id = await self._store.begin_inline_approval(
             call, reason=reason, risk=risk, rules=rules
@@ -269,43 +272,24 @@ def sandbox_args(read_only: bool, network_access: bool, outputs_dir: Path) -> li
     ]
 
 
-def _codex_tool_definitions(tool_access: str) -> tuple[ToolDefinition, ...]:
-    """为自定义模式的轨迹快照提供本轮开放的原生工具定义；平台工具经 ``toolbox`` 声明。"""
-    read_only = tool_access in ("read_only", "strict")
-    strict = tool_access == "strict"
-    tools: list[ToolDefinition] = [
-        ToolDefinition(
-            "exec_command",
-            "Execute a shell command inside the authorized user workspace.",
-            {
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string"},
-                    "cwd": {"type": "string"},
-                },
-                "required": ["command"],
-            },
-            read_only=read_only,
-            requires_approval=strict,
-        ),
-    ]
-    if not read_only:
-        tools.append(
-            ToolDefinition(
-                "apply_patch",
-                "Create, update or delete files inside the authorized user workspace.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "changes": {"type": "array"},
-                    },
-                    "required": ["changes"],
-                },
-                read_only=False,
-                requires_approval=strict,
-            )
-        )
-    return tuple(tools)
+def check_mcp_name(home: Path, workspace: Path) -> None:
+    """注册临时 MCP 前拒绝与已有同名服务合并，防止把令牌发送到错误端点。"""
+    from nexus_sandbox.paths import open_regular
+
+    for path in (home / "config.toml", workspace / ".codex" / "config.toml"):
+        try:
+            if path.parent.is_symlink() or path.is_symlink():
+                raise ValueError
+            if not path.exists():
+                continue
+            with os.fdopen(open_regular(path), "rb") as stream:
+                config = tomllib.load(stream)
+            servers = config.get("mcp_servers", {})
+            if not isinstance(servers, dict) or NEXUS_PLATFORM_MCP_SERVER in servers:
+                raise ValueError
+        except (OSError, ValueError) as exc:
+            raise RuntimeFault("runtime_capability_unavailable",
+                               details={"reason": "codex_mcp_conflict"}) from exc
 
 
 def profile_provider_args(base_url: str, protocol: object) -> list[str]:
@@ -362,19 +346,6 @@ def _login_file(source: Path | None, home: Path) -> Iterator[None]:
     finally:
         with contextlib.suppress(OSError):
             Path(temporary).unlink()
-
-
-def _instruction_context(context) -> tuple[str, str | None, str | None]:
-    """Read the role, channel locale and readable knowledge-base names prepared for this Run."""
-    role, locale, knowledge = "", None, None
-    for block in context.context_blocks or ():
-        if block.key == "agent:instructions":
-            role = block.text
-        elif block.key == "channel:locale":
-            locale = block.text.removeprefix("Reply in ").split(" unless", 1)[0]
-        elif block.key == "knowledge:catalog":
-            knowledge = block.text
-    return role, locale, knowledge
 
 
 async def execute_codex_context(
@@ -444,17 +415,15 @@ async def execute_codex_context(
         raise RuntimeFault("runtime_not_configured")
     codex_home = user_codex_home(ws_root, context.workspace_dirs[0], context.workspace_dirs[1])
     codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    from .project_rules import confirmed_rules
+    from .project_rules import confirmed_rules, read_rules
     workspace = workspace_holder.workspace_dir
-    rules = await confirmed_rules(store, token, workspace) if mode == "original" else {}
+    rules = await confirmed_rules(store, token, workspace)
+    # 仅接受当前隔离用户目录中的普通文件，原始内容由 CLI 自行发现。
+    global_rules = read_rules(codex_home, codex_home)
     user_home = workspace / "home"
     user_home.mkdir(mode=0o700, exist_ok=True)
     if user_home.is_symlink():
         raise RuntimeFault("runtime_unavailable")
-    for name in ("AGENTS.md", "AGENTS.override.md"):
-        if (codex_home / name).exists() or (codex_home / name).is_symlink():
-            raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_global_agents"})
-
     extra_args = sandbox_args(read_only, settings.network_access, workspace_holder.outputs_dir)
     extra_args.extend(workspace_permissions(workspace, workspace_holder.outputs_dir, codex_home,
                                             read_only=read_only, network=settings.network_access,
@@ -462,14 +431,10 @@ async def execute_codex_context(
                                             cli_paths=codex_sandbox_read_paths(settings.codex_bin)))
     extra_env = {"HOME": str(user_home), "USERPROFILE": str(user_home)}
     overrides = [
-        # 两种提示词模式共用固定加固策略。
+        # 外层尚不能隔离宿主技能来源与 CLI 自动记忆时，两种模式共用部署保护。
         *(f"features.{name}={'true' if enabled else 'false'}" for name, enabled in settings.feature_flags),
         'shell_environment_policy.exclude=["OPENAI_API_KEY","NEXUS_CODEX_API_KEY","NEXUS_MCP_BEARER_TOKEN"]',
     ]
-    if mode == "custom":
-        # 由平台写入简短权限说明，并屏蔽项目与嵌套 AGENTS.md。
-        overrides.extend(["include_permissions_instructions=false", "include_environment_context=false",
-                          "include_collaboration_mode_instructions=false", "project_doc_max_bytes=0"])
     if settings.strict_isolation:
         if codex_client_factory is not None or not settings.isolated_skills:
             raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_skills_not_verified"})
@@ -565,31 +530,12 @@ async def execute_codex_context(
                                                   session_dir=session_dir)
             handler = CodexSkillHandler(store, writable, workspace=skill_workspace)
 
-    native_tools = {"update_plan"}
-    if not read_only:
-        native_tools.update({"shell", "apply_patch"})
-    base_instructions = None
-    if mode == "custom":
-        role, locale, knowledge = _instruction_context(context)
-        base_instructions = custom_base_instructions(
-            role=role,
-            outputs_relative=workspace_holder.outputs_dir.relative_to(workspace).as_posix(),
-            automated=automation_meta is not None,
-            tool_access=effective_tool_access, network_access=settings.network_access,
-            native_tools=native_tools, progress_hint=context.public_progress,
-            channel_locale=locale, knowledge_catalog=knowledge,
-        )
-    # 线程保留模式、权限和工具声明。仅提示词变化时仍可恢复原线程并覆盖基础指令。
+    # 将授权版本与本轮实际声明同时纳入线程恢复校验。
     skill_versions = sorted(
         (dependency.resource_id, dependency.version)
         for dependency in ((context.snapshot.manifest.dependencies if context.snapshot else ()) or ())
         if dependency.kind == "skill"
     )
-    store.context = replace(store.context, codex_policy_digest=context_digest([
-        mode, settings.network_access, settings.strict_isolation, overrides,
-        *(["outputs_only"] if automation_meta is not None else []),
-        sorted(writable), platform_tools, effective_tool_access, skill_versions, context_digest(rules),
-    ]))
     try:
         generation_cfg = context.budgets.get("generation")
         effort = (
@@ -601,9 +547,11 @@ async def execute_codex_context(
             effort = "none"
 
         max_context_tokens = int(context.budgets.get("max_context_tokens", 200000))
-        codex_tools = _codex_tool_definitions(effective_tool_access) if mode == "custom" else ()
+        codex_tools: tuple[ToolDefinition, ...] = ()
+        offered = {}
         approval = _StoreCodexApprovalBridge(store, tool_access=effective_tool_access,
-                                             deny_escalation=settings.strict_isolation)
+                                             deny_escalation=settings.strict_isolation or automation_meta is not None,
+                                             network_allowed=settings.network_access)
 
         async with contextlib.AsyncExitStack() as stack:
             bridge = None
@@ -613,6 +561,7 @@ async def execute_codex_context(
                                   run_skill_enabled=run_skill_enabled)
                 offered = await toolbox.catalog()
                 if offered or toolbox.run_skill_enabled:
+                    check_mcp_name(codex_home, workspace)
                     endpoint = await stack.enter_async_context(toolbox.serve())
                     offered = offered or {}
                     codex_tools += (toolbox_definition(offered, skills=toolbox.skills_available,
@@ -625,6 +574,19 @@ async def execute_codex_context(
                         "-c", f"mcp_servers.{NEXUS_PLATFORM_MCP_SERVER}.url={_toml_quote(endpoint)}",
                         "-c", f'mcp_servers.{NEXUS_PLATFORM_MCP_SERVER}.bearer_token_env_var="NEXUS_MCP_BEARER_TOKEN"',
                     ])
+            # 以网关复核后的声明为准，空目录不向模型宣称能访问平台服务。
+            base_instructions = None
+            if mode == "custom":
+                base_instructions = custom_base_instructions(
+                    blocks=context.context_blocks or (), progress_hint=context.public_progress,
+                    outputs_relative=workspace_holder.outputs_dir.relative_to(workspace).as_posix(),
+                    automated=automation_meta is not None, operations=frozenset(offered),
+                )
+            store.context = replace(store.context, codex_policy_digest=context_digest([
+                "codex-business-v2", mode, settings.network_access, settings.strict_isolation, overrides,
+                automation_meta is not None, sorted(writable), sorted(offered), effective_tool_access,
+                skill_versions, context_digest(rules), context_digest(global_rules),
+            ]))
             if use_profile_cred and bridge_protocol:
                 from nexus_runtimes.adapters.codex.bridge import ModelBridge
                 from nexus_runtimes.native.models.factory import create_model
@@ -640,7 +602,6 @@ async def execute_codex_context(
                     model_name=context.model_name,
                     max_context_tokens=max_context_tokens,
                     base_tokens=context.progress.tokens,
-                    skills_root=str(codex_home / "skills") if mode == "custom" else "",
                 )
                 endpoint = await stack.enter_async_context(bridge.serve())
                 model_provider_id = "nexus_provider"
@@ -679,17 +640,12 @@ async def execute_codex_context(
                 adapter_kwargs["client_factory"] = codex_client_factory
 
             adapter = CodexRuntimeAdapter(**adapter_kwargs)
-            # 自定义模式已把知识库名称写入基础指令；从本轮参考中移除，避免重复注入。
-            request_snapshot = context.snapshot
-            if mode == "custom" and request_snapshot is not None:
-                request_snapshot = replace(
-                    request_snapshot,
-                    blocks=tuple(block for block in request_snapshot.blocks if block.key != "knowledge:catalog"),
-                )
+            if read_rules(workspace, workspace) != rules or read_rules(codex_home, codex_home) != global_rules:
+                raise RuntimeFault("runtime_capability_unavailable", details={"reason": "unconfirmed_project_rules"})
             with _login_file(None if use_profile_cred else settings.codex_home, codex_home):
                 result = await adapter.run(
                     RunRequest(run_id=str(context.run_id), messages=tuple(context.messages), budget=budget,
-                               snapshot=request_snapshot),
+                               snapshot=context.snapshot),
                     RunContext(token=token, progress=context.progress),
                 )
             if bridge and bridge.failure and result.status in ("failed", "completed"):

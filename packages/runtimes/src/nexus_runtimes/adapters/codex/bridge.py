@@ -225,12 +225,10 @@ class ModelBridge:
         model_name: str = "",
         max_context_tokens: int = 200000,
         base_tokens: int = 0,
-        skills_root: str = "",
         dynamic_names: frozenset[str] = frozenset(),
     ):
         self.model, self.limit, self.authorize = model, limit, authorize
         self.dynamic_names = dynamic_names
-        self.skills_root = skills_root
         self.store = store
         self.turn = turn
         self.model_name = model_name
@@ -265,14 +263,6 @@ class ModelBridge:
         try:
             platform_names: set[str] = set()
             request, custom = translate(await req.json(), self.limit, platform_names=platform_names)
-            if self.skills_root:
-                # CLI 自动生成的技能索引含宿主绝对路径。只处理指令，用户正文和工具结果保持原样。
-                from dataclasses import replace
-                request = replace(request, messages=tuple(
-                    replace(message, content=message.content.replace(self.skills_root, "$CODEX_HOME/skills"))
-                    if message.role == "system" and self.skills_root in message.content else message
-                    for message in request.messages
-                ))
             await self.authorize()
             if self.store is not None and hasattr(self.store, "start_trajectory_record"):
                 record_id = await self.store.start_trajectory_record(
