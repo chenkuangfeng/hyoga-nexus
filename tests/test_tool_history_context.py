@@ -124,17 +124,17 @@ def test_native_artifact_recovery_handles_survive_hermes_short_summary():
     history = [ModelMessage('user','task'),*exchange('old',body),*exchange('new','ok')]
     pruned = trim_tool_history(history,token_budget=100)
     assert 'artifact:' + handle in pruned[2].content
-    assert 'read_tool_output' in pruned[2].content
+    assert 'read(mode="output"' in pruned[2].content
     assert trim_tool_history(pruned,token_budget=100) == pruned
 
 
 def test_native_skill_loader_uses_hermes_skill_guard_and_reload_marker():
     history = [ModelMessage('system','rules'),ModelMessage('user','load'),
-               *exchange('skill','instructions ' * 1000,name='load_skill',arguments='{"name":"review"}'),
+               *exchange('skill','instructions ' * 1000,name='skill',arguments='{"action":"load","name":"review"}'),
                *exchange('latest','ok')]
     # Oversized protected tail overrides the normal skill guard, as in Hermes pressure pass 4.
     pruned = trim_tool_history(history,token_budget=100,input_window=10000,context_window=15000)
-    assert "load_skill(name='review')" in pruned[3].content
+    assert "skill(action=\"load\", name='review')" in pruned[3].content
     assert '[SKILL_PRUNED:' in pruned[3].content
     assert trim_tool_history(pruned,token_budget=100,input_window=10000,context_window=15000) == pruned
     assert pruned[2].tool_calls == history[2].tool_calls

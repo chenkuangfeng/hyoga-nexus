@@ -27,8 +27,8 @@
   - Docker 与 bwrap 容器不再对 `/workspace/data` 挂载只读 `--tmpfs` 遮蔽，使 `/workspace/data` 与 `/data`（`$NEXUS_DATA_DIR`）指向同一用户持久数据目录；远端沙箱打包与同步自然包含 `workspace/data`。
 - `DurableRuntimeStore.exec_skill` 与 `SandboxManager.prepare_mounts` 移除将 `NEXUS_DATA_DIR` 改写为 `.../skills/<skill_id>` 及强制创建 `data/skills/<skill_id>` 的逻辑，保留 `data` 挂载根非符号链接校验（`data.resolve() == data`）与 `O_NOFOLLOW` 属主保护。技能脚本直接使用 `$NEXUS_DATA_DIR` 或 `/workspace/data` 下的自定义目录。
 
-## 3. v2 公开工具协议提示词与运行反馈对齐
+## 3. 单一公开工具协议收敛与运行反馈对齐
 
-- **超预算外置占位**：`DurableRuntimeStore.project_tool_output` 在 `public_tools_v2` 启用时提示 `Call read(mode="output", handle="<id>", offset=0)`，旧协议在途运行保留 `read_tool_output` 提示；`ToolProjection.fit` 同时将 `read(mode="output")` 与 `history(action="read")` 识别为读取器调用，避免重复外置探测。
-- **摘要历史回查**：`ContextAssembler.freeze` 同时识别 `history` 与 `read_conversation`；`compact` 在公开工具模式下生成 `use history(action="read", session_id="current", message_id="<source_id>")` 指引，`tool_guidance` 为 `history` 补齐 `message_id` 与 `offset` 说明。
+- **移除历史网关分支**：Native 主会话直接实例化 `PublicGateway`，移除 `public_tools_v2` / `compact_tools` 状态判断与废弃的 `nexus_tools.compact.CompactGateway`；`SubagentRunner` 同样改用 `PublicGateway`（设 `selection_strategy = 'stable'` 使短周期子任务首轮即可调用父智能体委派的全部公开工具与扩展工具），底层 `AuthorizedToolGateway` 继续作为执行管线基类及 Codex MCP `toolbox` 分发底座。
+- **单一公开工具提示词**：`DurableRuntimeStore.project_tool_output` 与 `AuthorizedToolGateway._externalize` 统一提示 `Call read(mode="output", handle="<id>", offset=0)`；`ContextAssembler.freeze` 与 `compact` 统一输出 `use history(action="read", session_id="current", message_id="<source_id>")`；`skills.py` 的草稿与搜索回执统一提示 `skill(action=...)`；`tool_history.py` 同步保护并标记 `skill(action="load")`；`ToolProjection.fit` 识别公开读取器避免重复外置。
 - **工作记忆与循环守卫**：`RunOrchestrator` 仅在无工具调用或含显式 `<summary>` 时向 `WorkingMemory` 记录文本，避免复读工具轮过渡短句；`WorkingMemory` 根据 `memory_enabled` 与 `can_ask_user` 过滤无效的周期提醒；`ToolLoopGuard` 提醒统一为英文协议文本。模型质量通过真实供应商另行验收。

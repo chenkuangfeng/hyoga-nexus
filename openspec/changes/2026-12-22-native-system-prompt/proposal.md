@@ -1,6 +1,6 @@
 # Native 系统提示词与工作区数据目录优化
 
-统一 Native 任务执行、环境日期、工作区、回复和证据要求，按授权上下文与缓存稳定性分层装配系统提示词，修复 v2 公开工具名在宿主提示词中的失配，并放开 `/workspace/data` 直接编辑与技能持久数据的自定义子目录组织。
+统一 Native 任务执行、环境日期、工作区、回复和证据要求，按授权上下文与缓存稳定性分层装配系统提示词，将主会话与子智能体收敛为唯一的公开工具协议（移除 `public_tools_v2` / `CompactGateway` 历史兼容分支），并放开 `/workspace/data` 直接编辑与技能持久数据的自定义子目录组织。
 
 ## 变更范围
 
@@ -12,8 +12,9 @@
 2. **工作区 `/workspace/data` 与技能自定义数据目录**：
    - 将 `data` 从受管屏蔽目录 `MANAGED_DIRECTORIES` 中移出，允许文件工具、终端与工作区侧边栏直接读写和编辑 `/workspace/data` 下的文件与自定义子目录。
    - 解除 `run_skill` 强制将 `NEXUS_DATA_DIR` 拼接锁死到 `data/skills/<skill_id>` 的限制，使技能脚本可在 `data`（`/workspace/data` / `$NEXUS_DATA_DIR`）下自由组织与共享自定义目录，同步更新 `## Workspace` 与技能工具说明。
-3. **v2 公开工具提示词对齐与运行噪音消减**：
-   - 超预算外置工具结果占位符与压缩摘要历史回查提示按当前工具协议输出 `read(mode="output", ...)` 与 `history(action="read", ...)`，防递归外置识别同步覆盖 v2 公开工具名。
+3. **单一公开工具协议收敛与运行噪音消减**：
+   - 移除 `public_tools_v2`、`compact_tools` 运行状态分支与废弃过渡网关 `CompactGateway`；Native 主会话与 `SubagentRunner` 子智能体统一使用 `PublicGateway`。
+   - 技能工具回执、超预算外置工具结果占位符与压缩摘要历史回查提示去除新旧双分支，统一输出公开工具调用语法（`skill(action=...)`、`read(mode="output", ...)`、`history(action="read", ...)`），防递归外置与技能裁剪保护同步识别公开工具名。
    - 工具循环守卫提醒统一为英文协议文本；`WorkingMemory` 跳过无 `<summary>` 的中间工具过渡话术复读，并按当前 Run 的实际记忆与 `ask_user` 能力裁剪周期提醒。
 
 ## 非目标

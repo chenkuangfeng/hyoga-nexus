@@ -219,7 +219,7 @@ def test_protected_batch_leaves_no_checkpoint_room_avoids_pointless_paid_summary
     assert wire[-1].content == 'artifact:host-owned'
 
 
-def test_v2_public_tools_offload_marker_and_compaction_history_note(database):
+def test_public_tools_offload_marker_and_compaction_history_note(database):
     from nexus_core.native import NativePolicy
     from nexus_core.runtime import ExecutionBudget, RuntimeProgress
     from nexus_runtimes.native.context.assembler import ContextAssembler
@@ -235,7 +235,6 @@ def test_v2_public_tools_offload_marker_and_compaction_history_note(database):
     ctx_assembler = ContextAssembler(summary, store, NativePolicy())
     ctx_assembler.freeze(public_defs)
     assert store.history_reader_enabled is True
-    assert store.history_reader_public is True
 
     search_only = project_public({'search_conversations': originals['search_conversations']})
     store_no_read = ProjectionStore()
@@ -256,7 +255,7 @@ def test_v2_public_tools_offload_marker_and_compaction_history_note(database):
     assert removed > 0
     assert 'use history(action="read", session_id="current", message_id="<source_id>")' in compacted[1].content
 
-    # 2. DurableRuntimeStore.project_tool_output emits `read(mode="output", ...)` in public_tools_v2 runs.
+    # 2. DurableRuntimeStore.project_tool_output emits unified `read(mode="output", ...)` guidance.
     _, _, _, run, _ = stack(database, ['echo', 'read_tool_output'], {'context_window_k': 4, 'max_tokens': 100000})
     huge = 'PAYLOAD-LINE ' * 1200
     tools = registry(lambda args, context: ToolResult(huge))

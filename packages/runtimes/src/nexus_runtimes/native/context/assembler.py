@@ -64,7 +64,7 @@ class ContextAssembler:
         """Record the tool schema for this Run. Call once, before the first turn."""
         self._digest = _digest(definitions)
         self._definitions_tokens = self._tool_tokens(definitions)
-        reader_enabled, reader_public = False, False
+        reader_enabled = False
         for d in definitions:
             if d.name == 'read_conversation':
                 reader_enabled = True
@@ -73,10 +73,9 @@ class ContextAssembler:
                 props = d.parameters.get('properties', {}) if isinstance(d.parameters, dict) else {}
                 actions = (props.get('action', {}).get('enum') or ()) if isinstance(props.get('action'), dict) else ()
                 if 'read' in actions or 'session_id' in props:
-                    reader_enabled, reader_public = True, True
+                    reader_enabled = True
                     break
         self.store.history_reader_enabled = reader_enabled
-        self.store.history_reader_public = reader_public
 
     def ensure_frozen(self, definitions) -> None:
         """Fail explicitly if the tool schema differs from the one frozen at Run start."""

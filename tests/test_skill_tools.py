@@ -50,7 +50,7 @@ def _call(run, tool_name, **arguments):
 
 def test_write_save_and_load_in_one_conversation(database, run):
     created = _call(run, 'manage_skill', action='create', skill_md=MD, files={'refs/a.md': 'one'})
-    assert 'Draft my-notes updated' in created.data and 'save_skill(name="my-notes")' in created.data
+    assert 'Draft my-notes updated' in created.data and 'skill(action="save", name="my-notes")' in created.data
     with pytest.raises(Exception):  # not live until saved: a draft cannot be loaded as a skill
         asyncio.run(run.store.load_skill('my-notes'))
     saved = _call(run, 'save_skill', name='my-notes')
@@ -421,7 +421,7 @@ def test_public_authoring_roundtrip_without_creator(run):
     gateway = PublicGateway.__new__(PublicGateway)
     gateway.originals = {d.name: d for d in builtins().definitions() if d.name in TOOLS}
     gateway.visible = {d.name for d in project_public(gateway.originals)}
-    context = SimpleNamespace(services=RunServices(run.store, {"public_tools_v2": True}))
+    context = SimpleNamespace(services=RunServices(run.store, {}))
 
     def invoke(tool, **params):
         target = gateway.target(ToolCall("test", tool, json.dumps(params)))

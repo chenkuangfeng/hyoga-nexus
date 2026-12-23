@@ -123,7 +123,7 @@ def _index_lines(rows: list[LiveEntry]) -> list[str]:
         used += len(line) + 1
     omitted = len(rows) - len(lines)
     if omitted:
-        lines.append(f'…另有 {omitted} 条未列出；使用 search_memory 查找，或用 read_memory 读取已知 ID')
+        lines.append(f'…另有 {omitted} 条未列出；使用 memory(action="search") 查找，或用 memory(action="read") 读取已知 ID')
     return lines
 
 

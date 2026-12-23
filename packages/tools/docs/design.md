@@ -9,6 +9,7 @@
 | `registry` | `RegisteredTool`、`ToolRegistry`、调用适配 |
 | `builtins` | 内置工具与编辑器目录（`catalog.py`，返回 `risk` 与派生的 `risk_level`） |
 | `gateway` | `AuthorizedToolGateway`：执行管线、外置、截断、审批与放行接入 |
+| `public` | `PublicGateway`：Native 主会话与子智能体统一的公开工具投影与参数说明 |
 | `arguments` | 参数容错和旧参数别名归一：`repair_json`、`normalize_legacy_aliases`、`coerce`、`describe_errors` |
 | `output` | 头尾截断 `truncate` |
 | `threats` | 工具输出注入特征扫描 |
@@ -33,4 +34,4 @@
 
 ## Native 公开工具选择
 
-PublicGateway 在 Run 内复用规范化定义与最近一次投影，每轮重新检查候选授权，执行时再次校验底层操作。selection_strategy 默认 dynamic，按场景、技能依赖和点名选择。实验 sticky 延续上一轮仍获授权的工具，stable 发送初始范围内当前可用的全部公开工具。最后一轮统一撤下工具。
+PublicGateway 为 Native 主会话与委派子智能体唯一的模型工具网关，在 Run 内复用规范化定义与最近一次投影，每轮重新检查候选授权，执行时再次校验底层操作。主会话 `selection_strategy` 默认 `dynamic`，按场景、技能依赖和点名选择；实验 `sticky` 延续上一轮仍获授权的工具；子智能体采用 `stable` 首轮直接提供已委派的全部公开工具。最后一轮统一撤下工具。

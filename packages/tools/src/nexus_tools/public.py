@@ -1,4 +1,4 @@
-"""Native v2。每轮从原始授权集合投影，调度和执行共用相同的操作解析。"""
+"""Native 公开工具网关。每轮从原始授权集合投影，调度和执行共用相同的操作解析。"""
 import json
 import re
 from dataclasses import replace

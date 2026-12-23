@@ -69,10 +69,8 @@ async def compact(model, messages, limit, token, budget, progress, store, *, hig
     # host-injected blocks (checkpoints, synthetic interrupted tool markers) never invalidate persistence.
     cutpoint_source = next((m.source_id for m in reversed(older) if m.source_id), None)
     references = list(dict.fromkeys(m.source_id for m in older if m.source_id))
-    reader_call = ('history(action="read", session_id="current", message_id="<source_id>")'
-                   if getattr(store, 'history_reader_public', False)
-                   else 'read_conversation(session_id="current", message_id="<source_id>")')
-    history_note = (f'\n[Original history retained; use {reader_call} for authorized evidence. Source IDs: '
+    history_note = ('\n[Original history retained; use history(action="read", session_id="current", '
+                    'message_id="<source_id>") for authorized evidence. Source IDs: '
                     + ', '.join(references[:3] + references[-3:] if len(references) > 6 else references) + ']'
                     if getattr(store, 'history_reader_enabled', False) else '')
     markers = list(dict.fromkeys(re.findall(r'\[SKILL_PRUNED:[^\]\r\n]{1,500}\]', '\n'.join(m.content for m in older))))[:16]

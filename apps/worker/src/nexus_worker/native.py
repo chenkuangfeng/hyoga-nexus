@@ -33,9 +33,8 @@ from .subagent import SubagentRunner
 import nexus_platform.persistence.models.schedule  # noqa: F401  (registers cron_jobs with the metadata)
 from nexus_runtimes.native.engine import CancellationToken, RunOrchestrator
 from nexus_runtimes.native.models.openai_compatible import OpenAICompatibleModel
-from nexus_tools.compact import CompactGateway
 from nexus_tools.public import PublicGateway
-from nexus_tools.gateway import AuthorizedToolGateway, OutputSpill
+from nexus_tools.gateway import OutputSpill
 from nexus_tools.builtins import builtins
 
 
@@ -345,16 +344,14 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
                 from .schedule import ScheduleBridge
                 services.schedule = ScheduleBridge(factory, context.principal, context.tenant_id, context.session_id)
             state = context.progress.state
-            public = state.setdefault('public_tools_v2', context.progress.turns == 0 and 'compact_tools' not in state)
-            compact = not public and state.get('compact_tools', False)
-            gateway_type = PublicGateway if public else CompactGateway if compact else AuthorizedToolGateway
-            gateway = gateway_type(registry, tool_access, bound, run_id=str(context.run_id),
+            gateway = PublicGateway(
+                registry, tool_access, bound, run_id=str(context.run_id),
                 session_id=str(context.session_id), tenant_id=str(context.tenant_id),
                 services=services, spill=spill,
                 defer_output_projection=True, turn_budget=output_budget.turn, injection_scan=policy.tool_injection_scan,
                 tool_access=effective_tool_access,
                 hidden_groups=hidden, defer_min_tokens=policy.tool_search_min_tokens,
-                **({'discovery_state': state} if compact else {}))
+            )
             if state.get('standalone_greeting'):
                 bound.clear()
             elif context.mcp_service_ids:

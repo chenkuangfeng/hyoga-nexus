@@ -113,10 +113,15 @@ def trim_tool_history(messages: Sequence[ModelMessage], *, token_budget: int | N
         boundary = min(boundary, spared.start)
     # Hermes skill protection: recently loaded, inside the tail, or mentioned by a tail user.
     tail_text = '\n'.join(m.content.lower() for m in result[boundary:] if m.role == 'user')
+    def _is_skill_load(t_name: str, t_args: str) -> bool:
+        return t_name in ('skill_view', 'load_skill') or (
+            t_name == 'skill' and _json_dict(t_args).get('action') == 'load'
+        )
+
     protected_skills = set()
     for i, call in calls:
         tool_name, arguments = _tool_identity(call)
-        if tool_name in ('skill_view', 'load_skill'):
+        if _is_skill_load(tool_name, arguments):
             name = _json_dict(arguments).get('name')
             if isinstance(name, str) and (i >= min(max(0, len(result) - 10), boundary) or name.lower() in tail_text):
                 protected_skills.add(name.lower())
@@ -126,26 +131,34 @@ def trim_tool_history(messages: Sequence[ModelMessage], *, token_budget: int | N
             return
         message, call = result[index], paired[index]
         content = message.content
-        stub_content = content.split('\n[Original output:', 1)[0].replace('load_skill(name=', 'skill_view(name=')
+        stub_content = (
+            content.split('\n[Original output:', 1)[0]
+            .replace('skill(action="load", name=', 'skill_view(name=')
+            .replace('load_skill(name=', 'skill_view(name=')
+        )
         if (len(content) <= 200 or content.startswith(('[Duplicate tool output', '[screenshot removed',
                 '[Old tool output cleared')) or _is_summary_stub(stub_content)):
             return
         tool_name, arguments = _tool_identity(call)
-        if protect_skills and tool_name in ('skill_view', 'load_skill'):
+        is_skill = _is_skill_load(tool_name, arguments)
+        if protect_skills and is_skill:
             name = _json_dict(arguments).get('name')
             if isinstance(name, str) and name.lower() in protected_skills:
                 return
         name, arguments = tool_name, arguments
-        text = _summarize_tool_result('skill_view' if name == 'load_skill' else name, arguments, content)
-        if name == 'load_skill':
-            text = text.replace('[skill_view]', '[load_skill]').replace('skill_view(name=', 'load_skill(name=')
+        text = _summarize_tool_result('skill_view' if is_skill else name, arguments, content)
+        if is_skill:
+            text = (
+                text.replace('[skill_view]', '[skill]')
+                .replace('skill_view(name=', 'skill(action="load", name=')
+            )
         # Hermes recovery uses session_search; Native exposes authorized artifact paging instead.
         # Retain only bounded, syntactically valid handles, never invent a tool or replay an action.
         handles = list(dict.fromkeys(re.findall(r'artifact:([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})', content)))[:3]
         if handles:
-            text += '\n[Original output: ' + ', '.join('artifact:' + handle for handle in handles) + '; read with read_tool_output.]'
+            text += '\n[Original output: ' + ', '.join('artifact:' + handle for handle in handles) + '; read with read(mode="output", handle="<id>", offset=0).]'
         if SKILL_PRUNED_MARKER_PREFIX in text:
-            rule = SKILL_SAFETY_RULE.replace('skill_view(name=', 'load_skill(name=') if name == 'load_skill' else SKILL_SAFETY_RULE
+            rule = SKILL_SAFETY_RULE.replace('skill_view(name=', 'skill(action="load", name=') if is_skill else SKILL_SAFETY_RULE
             text += '\n\n' + rule
         result[index] = replace(message, content=text)
 

@@ -801,25 +801,16 @@ class DurableRuntimeStore:
             if source is not None:
                 source.runtime_metadata = dict(source.runtime_metadata or {}, tool_output_id=str(row.id),
                                                output_complete=complete)
-            if self.context.progress.state.get('public_tools_v2'):
-                note = '' if complete else '; source output exceeded storage cap and trailing bytes were omitted'
-                marker = (
-                    f'[Tool output offloaded due to context budget; preview is incomplete '
-                    f'(artifact:{row.id}, {row.size_chars} chars{note}). '
-                    f'Call read(mode="output", handle="{row.id}", offset=0) to inspect full content.]'
-                )
-                preview = (
-                    message.content if len(message.content) <= 500
-                    else message.content[:250] + '\n[... preview truncated ...]\n' + message.content[-250:]
-                )
-            else:
-                note = '' if complete else '；源结果不完整，未保存部分无法读取'
-                marker = (f'[工具结果因当前请求超预算而外置，预览不是完整结果。artifact:{row.id}，'
-                          f'共{row.size_chars}字符{note}。需要正文时调用read_tool_output，handle="{row.id}"，offset=0。]')
-                preview = (
-                    message.content if len(message.content) <= 500
-                    else message.content[:250] + '\n[预览中间省略]\n' + message.content[-250:]
-                )
+            note = '' if complete else '; source output exceeded storage cap and trailing bytes were omitted'
+            marker = (
+                f'[Tool output offloaded due to context budget; preview is incomplete '
+                f'(artifact:{row.id}, {row.size_chars} chars{note}). '
+                f'Call read(mode="output", handle="{row.id}", offset=0) to inspect full content.]'
+            )
+            preview = (
+                message.content if len(message.content) <= 500
+                else message.content[:250] + '\n[... preview truncated ...]\n' + message.content[-250:]
+            )
             audit(db, run.tenant_id, run.principal_id, 'tool_output.projected', 'tool_output', str(row.id),
                   {'run_id': str(run.id), 'message_id': message.source_id, 'size_chars': row.size_chars})
             return replace(message, content=preview + '\n' + marker,

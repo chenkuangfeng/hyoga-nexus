@@ -20,7 +20,8 @@ from nexus_core.native import NativePolicy
 from nexus_core.runtime import (ExecutionBudget, ModelMessage, RunContext, RunRequest, RuntimeFault, RuntimeProgress)
 from nexus_runtimes.native.engine import RunOrchestrator
 from nexus_tools.builtins.services import RunServices
-from nexus_tools.gateway import AuthorizedToolGateway, OutputSpill
+from nexus_tools.gateway import OutputSpill
+from nexus_tools.public import PublicGateway
 
 #: Never available to a sub-agent: they need a user, or they change what the parent run owns.
 EXCLUDED_TOOLS = frozenset({'delegate_task', 'ask_user', 'save_checkpoint', 'propose_memory_draft',
@@ -122,7 +123,7 @@ class SubagentRunner:
         from nexus_core.native.tool_context import tool_context_budget
         output_budget = tool_context_budget(budget.max_context_tokens)
         spill = OutputSpill(output_budget.inline, output_budget.preview, output_budget.page)
-        gateway = AuthorizedToolGateway(
+        gateway = PublicGateway(
             self.registry, NoApprovalAccess(self.access), bindings, run_id=self.run_id, session_id=self.session_id,
             tenant_id=self.tenant_id,
             services=RunServices(self.services_store, {}, self.sandbox, skill_workspace=self.skill_workspace),
@@ -130,6 +131,7 @@ class SubagentRunner:
             defer_output_projection=True, turn_budget=output_budget.turn, injection_scan=policy.tool_injection_scan,
             tool_access=policy.tool_access, hidden_groups=frozenset(self.hidden_groups) | {'collab'},
             defer_min_tokens=policy.tool_search_min_tokens)
+        gateway.selection_strategy = 'stable'
         store, progress = ChildStore(self.services_store, 'read_tool_output' in bindings), RuntimeProgress()
         text = task if not context.strip() else f'{task}\n\nContext:\n{context}'
         await self.emit('subagent.started', {'task': task[:200], 'tools': sorted(bindings), 'max_rounds': budget.max_rounds})

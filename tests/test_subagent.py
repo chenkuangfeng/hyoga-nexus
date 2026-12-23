@@ -195,3 +195,36 @@ def test_the_gateway_of_a_sub_agent_cannot_reach_the_collab_group():
     sub, _, _ = runner(model, bindings={'lookup': 'v1', 'delegate_task': 'v1'})
     run(sub.run('task'))
     assert 'delegate_task' not in {t.name for t in model.requests[0].tools}
+
+
+def test_subagent_projects_builtin_tools_through_unified_public_gateway():
+    reg = ToolRegistry()
+    reg.register(RegisteredTool(
+        builtins().get('read_file', 'v1').definition,
+        lambda args, ctx: ToolResult(f"read:{args['path']}"),
+        lambda r: r.data,
+    ))
+    reg.register(RegisteredTool(
+        builtins().get('search_conversations', 'v1').definition,
+        lambda args, ctx: ToolResult(f"hist:{args['query']}"),
+        lambda r: r.data,
+    ))
+    model = Model([
+        [tool_call('read', mode='file', path='/workspace/notes.md'),
+         tool_call('history', action='search', query='budget')],
+        [text('Found both.')],
+    ])
+    store, access = Store(), Access()
+    sub = SubagentRunner(
+        build_model=lambda: model, registry=reg,
+        parent_bindings={'read_file': 'v1', 'search_conversations': 'v1'},
+        parent_policy=NativePolicy(), hidden_groups=frozenset(), access=access,
+        services_store=object(), sandbox=None, token=CancellationToken(),
+        parent_progress=RuntimeProgress(), parent_budget=ExecutionBudget(max_tokens=30000),
+        emit=store.emit, run_id='r-pub', session_id='s-pub', tenant_id='t-pub',
+    )
+    answer, error = run(sub.run('Inspect workspace and past notes'))
+    assert (answer, error) == ('Found both.', None)
+    # Sub-agent receives the unified public names on turn 1 (`stable` strategy, no backtick request roundtrip).
+    assert {t.name for t in model.requests[0].tools} == {'read', 'history'}
+    assert access.started == ['read_file', 'search_conversations']

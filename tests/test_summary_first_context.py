@@ -481,7 +481,7 @@ def test_summary_reserves_host_recovery_notes_before_request():
                              model.requests[0].messages[0].content).group(1))
     assert room(recovery) < room(plain)
     assert recovery.requests[0].max_output_tokens == plain.requests[0].max_output_tokens == 600
-    assert 'read_conversation' in store.summaries[0][0]
+    assert 'history(action="read"' in store.summaries[0][0]
 
 
 def test_summary_requests_provider_default_and_reports_only_required_protocol_fallback():

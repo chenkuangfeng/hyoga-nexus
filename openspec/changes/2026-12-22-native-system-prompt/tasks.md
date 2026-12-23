@@ -9,8 +9,9 @@
   - [x] 5.2 增加按天静态 `## Environment` 日期块，统一 `PUBLIC_PROGRESS_HINT` 至 `## Progress updates`
   - [x] 5.3 技能目录优先排列显式绑定技能，仅在实际截断时输出部分列表搜索提示
   - [x] 5.4 常驻记忆去除 `<user_memory>` 标签与重复提示，随 `## Memory` 规则合并沉底到 `system_catalog` 末端
-- [x] 6. 修复 v2 公开工具提示词失配与运行反馈噪音
-  - [x] 6.1 `project_tool_output`、`ToolProjection`、`ContextAssembler` 与 `compact` 适配 `read(mode="output")` 和 `history(action="read")`
-  - [x] 6.2 `WorkingMemory` 过滤工具过渡短句与无权限盲提醒，`ToolLoopGuard` 统一英文提醒文本
-  - [x] 6.3 运行专项测试集，同步正式规格与模块设计文档
+- [x] 6. 收敛单一公开工具协议与运行反馈优化
+  - [x] 6.1 移除 `public_tools_v2`、`compact_tools` 状态开关与 `CompactGateway`，将主会话与 `SubagentRunner` 统一到 `PublicGateway`
+  - [x] 6.2 清理外置预览、摘要回查、技能工具与工具历史裁剪中的双分支提示词，统一为唯一公开工具语法
+  - [x] 6.3 `WorkingMemory` 过滤工具过渡短句与无权限盲提醒，`ToolLoopGuard` 统一英文提醒文本
+  - [x] 6.4 运行专项测试集，同步正式规格与模块设计文档
 - [ ] 7. 真实模型验收任务执行和资料引用，完成后同步正式规格并清理变更目录。

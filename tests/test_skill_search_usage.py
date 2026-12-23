@@ -77,7 +77,7 @@ def test_search_finds_the_users_private_skills_and_nobody_elses(database, run):
 
 def test_the_tool_reports_hits_and_misses_and_is_read_only(database, run):
     assert 'report-writer | Writes weekly reports' in _search(run, 'report').data
-    assert 'Load one with load_skill' in _search(run, 'report').data
+    assert 'Use skill(action="load"' in _search(run, 'report').data
     assert 'No skill you can use matches' in _search(run, 'astronomy').data
     definition = builtins().get('search_skills', 'v1').definition
     assert definition.read_only and definition.group == 'skills' and definition.risk == 'read'

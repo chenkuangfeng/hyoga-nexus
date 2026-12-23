@@ -128,9 +128,8 @@ def skills_tools():
             result = await services.skill_manage(action, arguments)
         except Exception as error:
             return _failure(error, tool='manage_skill', action=str(action))
-        public = getattr(services, "run_state", {}).get("public_tools_v2")
         guide = ""
-        if public and (action == "create" or (action == "view" and not arguments.get("path"))):
+        if action == "create" or (action == "view" and not arguments.get("path")):
             name = result["name"]
             guide = (
                 f"\nUse edit for exact replacements in /drafts/{name}/SKILL.md. "
@@ -155,11 +154,7 @@ def skills_tools():
                               f"Draft directory: /drafts/{result['name']}{copied}{pending_note}{guide}")
         if action == 'delete_draft':
             return ToolResult(f"Draft {result['name']} deleted.")
-        if public:
-            return ToolResult(f'Draft {result["name"]} updated.' + _lint(result) + guide)
-        return ToolResult(f"Draft {result['name']} updated. Files: {', '.join(result['files']) or '(none)'}.{_lint(result)}\n"
-                          f"Draft directory: /drafts/{result['name']}\n"
-                          f'Nothing is live until save_skill(name="{result["name"]}") succeeds.')
+        return ToolResult(f'Draft {result["name"]} updated.' + _lint(result) + guide)
     yield RegisteredTool(ToolDefinition('manage_skill',
         'Write or change a skill draft under /drafts/<name>/ that the user can later save as one of their private skills. '
         'Always author, edit, and test skill files directly under /drafts/<name>/ — never write skill files under /workspace. '
@@ -235,8 +230,7 @@ def skills_tools():
         if not found:
             return ToolResult('No skill you can use matches that. Try other words, or work without a skill.')
         return ToolResult('\n'.join(f'{name} | {description}' for name, description in found)
-                          + ('\nUse skill action=load.' if getattr(services, 'run_state', {}).get('public_tools_v2')
-                             else '\nLoad one with load_skill.'))
+                          + '\nUse skill(action="load", name="<skill>").')
     yield RegisteredTool(ToolDefinition('search_skills',
         'Search the skills you can use (bound to this agent, or the user\'s own private skills) by what they do. Use it '
         'when the skills list does not show one that fits, or says more exist. Returns names and descriptions; it does not '

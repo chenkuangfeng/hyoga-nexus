@@ -106,11 +106,6 @@ class NativePolicy:
     #: Only profiles the operator defined can be chosen (openspec 2026-11-07-skill-evolution, S2).
     sandbox_profile: str = ''
 
-    @property
-    def compact_tools(self) -> bool:
-        """保留现有自定义阈值和关闭延迟加载的调用协议。"""
-        return self.tool_search_min_tokens == NativePolicy.tool_search_min_tokens
-
     def __post_init__(self):
         if not isinstance(self.enabled_tools, list) or any(name not in BUILTIN_TOOL_NAMES and name not in RETIRED_TOOL_NAMES for name in self.enabled_tools) or len(set(self.enabled_tools)) != len(self.enabled_tools):
             raise ValueError('Invalid or duplicate builtin tool selection')
