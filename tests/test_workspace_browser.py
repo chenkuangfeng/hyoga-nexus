@@ -1,4 +1,4 @@
-"""Workspace browser: path safety, read-only rules, revisions and quotas."""
+"""Workspace browser: path safety, read-only rules, revisions, empty dir deletion and quotas."""
 from __future__ import annotations
 
 import os
@@ -21,45 +21,49 @@ def browser(root: Path, quota: int = 1024 * 1024) -> WorkspaceBrowser:
     return WorkspaceBrowser(root, quota_bytes=quota)
 
 
-def test_listing_shows_managed_directories_but_marks_them_read_only(workspace):
-    for name in ("sessions", "home", "skills", "data", "tmp", "project"):
+def test_listing_hides_runtime_noise_and_shows_business_dirs(workspace):
+    for name in ("sessions", "home", "skills", "tmp", ".jobs", "__pycache__", "data", "projects", "uploads"):
         (workspace / name).mkdir()
-    (workspace / "project" / "plan.txt").write_text("plan", encoding="utf-8")
+    (workspace / "projects" / "plan.txt").write_text("plan", encoding="utf-8")
+    (workspace / "home" / "cache.bin").write_bytes(b"x" * 1024)
+    (workspace / ".jobs" / "j1").write_text("pid", encoding="utf-8")
 
-    root = browser(workspace).list("/")
+    subject = browser(workspace)
+    root = subject.list("/")
     by_name = {entry.name: entry for entry in root.entries}
-    assert set(by_name) == {"sessions", "home", "skills", "data", "tmp", "project"}
-    for name in ("sessions", "home", "skills"):
-        assert by_name[name].readonly and by_name[name].readonly_reason == "managed"
-    for name in ("data", "tmp", "project"):
+    assert set(by_name) == {"data", "projects", "uploads"}
+    for name in ("data", "projects", "uploads"):
         assert not by_name[name].readonly and by_name[name].readonly_reason is None
+    # Quota counts only pure user workspace files, excluding legacy runtime or hidden noise.
+    assert subject.usage()["used"] == 4
 
-    nested = browser(workspace).list("/project")
-    assert nested.entries[0].path == "/project/plan.txt" and not nested.entries[0].readonly
+    nested = subject.list("/projects")
+    assert nested.entries[0].path == "/projects/plan.txt" and not nested.entries[0].readonly
     assert nested.parent == "/"
 
 
-def test_project_instruction_files_are_read_only_at_any_depth(workspace):
-    (workspace / "project").mkdir()
+def test_owner_can_edit_and_delete_agents_md_in_workspace_browser(workspace):
+    (workspace / "projects").mkdir()
     (workspace / "AGENTS.md").write_text("top", encoding="utf-8")
-    (workspace / "project" / "AGENTS.override.md").write_text("nested", encoding="utf-8")
+    (workspace / "projects" / "AGENTS.override.md").write_text("nested", encoding="utf-8")
 
-    top = browser(workspace).list("/")
+    subject = browser(workspace)
+    top = subject.list("/")
     agents = next(entry for entry in top.entries if entry.name == "AGENTS.md")
-    assert agents.readonly and agents.readonly_reason == "protected"
-    nested = browser(workspace).list("/project")
-    assert nested.entries[0].readonly and nested.entries[0].readonly_reason == "protected"
+    assert not agents.readonly and agents.readonly_reason is None
+    nested = subject.list("/projects")
+    assert not nested.entries[0].readonly and nested.entries[0].readonly_reason is None
 
-    with pytest.raises(SandboxError) as error:
-        browser(workspace).save("/AGENTS.md", "changed", revision=agents.revision)
-    assert error.value.code == "workspace_readonly"
+    new_rev = subject.save("/AGENTS.md", "updated by owner", revision=agents.revision)
+    assert new_rev != agents.revision
+    assert (workspace / "AGENTS.md").read_text(encoding="utf-8") == "updated by owner"
+    subject.delete("/AGENTS.md")
+    assert not (workspace / "AGENTS.md").exists()
 
 
 def test_text_read_revision_save_conflict_and_delete(workspace):
     (workspace / "notes.txt").write_text("one\ntwo\nthree\n", encoding="utf-8")
     subject = browser(workspace)
-    listing = subject.list("/")
-    entry = next(item for item in listing.entries if item.name == "notes.txt")
 
     first = subject.read("/notes.txt", max_lines=2)
     assert first.content == "one\ntwo" and first.total_lines == 3 and first.next_line == 3
@@ -80,15 +84,16 @@ def test_text_read_revision_save_conflict_and_delete(workspace):
     assert missing.value.code == "sandbox_not_found"
 
 
-def test_managed_directories_can_be_read_but_not_written_or_deleted(workspace):
+def test_managed_directories_cannot_be_written_or_deleted(workspace):
     target = workspace / "sessions" / "s1" / "outputs"
     target.mkdir(parents=True)
     (target / "report.txt").write_text("result", encoding="utf-8")
     subject = browser(workspace)
-    assert subject.read("/sessions/s1/outputs/report.txt").content == "result"
+    with pytest.raises(SandboxError) as listed:
+        subject.list("/sessions")
+    assert listed.value.code == "workspace_not_found"
     with pytest.raises(SandboxError) as write:
-        subject.save("/sessions/s1/outputs/report.txt", "x", revision=subject.read(
-            "/sessions/s1/outputs/report.txt").revision)
+        subject.save("/sessions/s1/outputs/report.txt", "x", revision="")
     assert write.value.code == "workspace_readonly"
     with pytest.raises(SandboxError) as delete:
         subject.delete("/sessions/s1/outputs/report.txt")
@@ -127,12 +132,22 @@ def test_missing_root_lists_as_empty_and_missing_child_is_not_found(tmp_path):
     subject = browser(tmp_path / "absent")
     assert subject.list("/").entries == ()
     with pytest.raises(SandboxError) as error:
-        subject.list("/project")
+        subject.list("/projects")
     assert error.value.code == "sandbox_not_found"
 
 
-def test_directories_are_never_deleted(workspace):
-    (workspace / "project").mkdir()
+def test_empty_directory_can_be_deleted_and_non_empty_is_refused(workspace):
+    empty = workspace / "empty_folder"
+    empty.mkdir()
+    non_empty = workspace / "projects"
+    non_empty.mkdir()
+    (non_empty / "main.py").write_text("print(1)\n", encoding="utf-8")
+
+    subject = browser(workspace)
+    subject.delete("/empty_folder")
+    assert not empty.exists()
+
     with pytest.raises(SandboxError) as error:
-        browser(workspace).delete("/project")
-    assert error.value.code == "workspace_is_a_directory"
+        subject.delete("/projects")
+    assert error.value.code == "workspace_directory_not_empty"
+    assert non_empty.exists()

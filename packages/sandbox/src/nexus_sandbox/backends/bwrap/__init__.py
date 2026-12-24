@@ -76,8 +76,9 @@ class BwrapBackend:
         for name in _ETC_FILES:
             args += ['--ro-bind-try', name, name]
         from nexus_core.workspace import MANAGED_DIRECTORIES
-        masks = [arg for name in sorted(MANAGED_DIRECTORIES) for arg in
-                 ("--tmpfs", f"/workspace/{name}", "--remount-ro", f"/workspace/{name}")]
+        # 运行态已物理迁出 workspace/；仅当旧目录仍残留同名项时才挂载只读遮罩，避免在干净工作空间内反向创建空挂载点目录。
+        masks = [arg for name in sorted(MANAGED_DIRECTORIES) if os.path.lexists(workspace / name)
+                 for arg in ("--tmpfs", f"/workspace/{name}", "--remount-ro", f"/workspace/{name}")]
         args += ['--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
                  '--bind', str(workspace.resolve()), '/workspace', *masks, '--bind', str(outputs.resolve()), '/outputs',
                  *(['--bind', str(drafts.resolve()), '/drafts'] if drafts is not None else []),

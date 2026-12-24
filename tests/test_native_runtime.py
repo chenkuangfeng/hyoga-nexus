@@ -623,7 +623,7 @@ def test_native_workspace_context_reaches_model_and_skips_project_rules(database
     assert run_once(database, "worker", model_factory=lambda _: model)
     prompt = model.requests[0].messages[0].content
     assert "## Workspace\n" in prompt
-    assert "/workspace/project" in prompt and "/workspace/data" in prompt and "/outputs" in prompt
+    assert "/workspace/projects" in prompt and "/workspace/data" in prompt and "/workspace/uploads" in prompt and "/outputs" in prompt
     assert "No direct file-writing tools are enabled in this turn." in prompt
     assert "MUST NOT INJECT" not in prompt and "Project rules" not in prompt and "项目参考" not in prompt
     assert str(tmp_path) not in prompt and "/drafts" not in prompt

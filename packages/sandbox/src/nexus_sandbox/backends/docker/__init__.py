@@ -88,8 +88,8 @@ class DockerBackend:
                 '--cpus', str(s.cpus), '--memory', f'{s.memory_mb}m', '--memory-swap', f'{s.memory_mb}m',
                 '--pids-limit', str(s.pids), '--user', f'{uid}:{gid}',
                 '-v', f'{workspace.resolve()}:/workspace',
-                *(arg for name in sorted(MANAGED_DIRECTORIES)
-                  for arg in ('--tmpfs', f'/workspace/{name}:ro,noexec,nosuid,nodev')), '-v', f'{outputs.resolve()}:/outputs',
+                *(arg for name in sorted(MANAGED_DIRECTORIES) if os.path.lexists(workspace / name)
+                  for arg in ('--tmpfs', f'{f"/workspace/{name}:ro,noexec,nosuid,nodev"}')), '-v', f'{outputs.resolve()}:/outputs',
                 *(['-v', f'{drafts.resolve()}:/drafts'] if drafts is not None else []),
                 *(['-v', f'{home.resolve()}:/home/sandbox'] if home is not None else []),
                 *(['-v', f'{data.resolve()}:/data'] if data is not None else []),

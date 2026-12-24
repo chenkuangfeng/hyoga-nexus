@@ -156,6 +156,16 @@ def my_skills(tenant_id: UUID, agent_id: UUID | None = Query(default=None),
     return private.run_as_member(db, principal, tenant_id, private.listing, agent_id=agent_id)
 
 
+@router.get("/tenants/{tenant_id}/my-skills/{skill_id}/files")
+def my_skill_files(tenant_id: UUID, skill_id: UUID,
+                   version: int | None = Query(default=None, ge=1),
+                   principal: Principal = Depends(get_principal),
+                   db: Session = Depends(get_database_session)) -> dict[str, Any]:
+    """只读读取本人私有技能指定或最新版本的 SKILL.md、附属文件与构建状态，供工作空间右侧栏验收。"""
+    from nexus_platform.skills import private
+    return private.run_as_member(db, principal, tenant_id, private.skill_files, skill_id, version=version)
+
+
 @router.get("/tenants/{tenant_id}/my-skills/{name}/versions")
 def my_skill_versions(tenant_id: UUID, name: str, agent_id: UUID | None = Query(default=None),
                       principal: Principal = Depends(get_principal),

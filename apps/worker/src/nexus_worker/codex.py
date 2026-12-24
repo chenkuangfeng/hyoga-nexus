@@ -84,6 +84,7 @@ def _prepare_session_workspace(context) -> _WorkspaceOutputHolder:
     layout = WorkspaceLayout(root, t_dir, u_dir)
     from nexus_sandbox.paths import check_user_layout
     check_user_layout(layout.owner)
+    layout.migrate_legacy()
     base = layout.session(s_dir)
     profile = NativePolicy(**context.budgets.get("behavior", {})).sandbox_profile
     settings = load_config().get(profile)

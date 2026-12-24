@@ -231,6 +231,13 @@ class ExecutionPreparer:
                 queued = {str(source.id) for source in session_runs
                           if source.id != run.id and source.status == "queued"}
                 rows = [row for row in rows if row["run_id"] not in queued]
+                # 只将当前轮的虚拟路径传给模型，历史引用不能自动续期。
+                for row in rows:
+                    if row["run_id"] == str(run.id) and row["runtime_metadata"].get("file_refs"):
+                        import json
+                        paths = [{"name": ref["name"], "path": ref["virtual"]}
+                                 for ref in run.config_snapshot.get("file_refs", ())]
+                        row["content"] += "\n文件引用（按授权读取） " + json.dumps(paths, ensure_ascii=False)
                 # Model branches carry original Run ids in metadata, outside this session's Run set.
                 # Load them once, then retain their source dependencies and per-attempt checks.
                 external_ids = {UUID(row['runtime_metadata']['source_run_id']) for row in rows
@@ -415,6 +422,7 @@ class ExecutionPreparer:
                     model_profile_id=str(profile.id), preparation_hits=tuple(sorted(warmed)),
                     public_progress=run.config_snapshot.get("public_progress") is True,
                     agent_id=agent_row.id,
+                    file_refs=tuple(run.config_snapshot.get("file_refs", ())),
                     workspace_dirs=(dirs.tenant, dirs.user, dirs.session),
                     automation=run.config_snapshot.get("automation"))
                 prepared = PreparedContext(context, tuple(events), repaired_history,

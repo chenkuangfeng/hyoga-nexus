@@ -47,4 +47,5 @@ class ExecutionContext:
     #: 最终授权装配结果，仅在当前 Run 内传递。
     snapshot: RunContextSnapshot | None = None
     codex_policy_digest: str = ""
+    file_refs: tuple[dict, ...] = ()
     preparation_metrics: tuple[tuple[str, float], ...] = ()

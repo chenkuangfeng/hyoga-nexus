@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 
 def create_run(session: Session, principal: Principal, tenant_id: UUID, session_id: UUID, *,
-               message: str, idempotency_key: str, channel_locale: str = '',
+               message: str, idempotency_key: str, file_refs: list[dict] | None = None, channel_locale: str = '',
                public_progress: bool = False, automation_context: dict | None = None,
                model_profile_id_override: UUID | None = None) -> tuple[RunRecord, bool]:
     """Preserve the existing mapped return and idempotent replay flag for API callers."""
@@ -23,7 +23,7 @@ def create_run(session: Session, principal: Principal, tenant_id: UUID, session_
     work = SqlAlchemyUnitOfWork(session)
     run, replayed = RunSubmissionService(work).submit(
         principal, tenant_id, session_id, message=message, idempotency_key=idempotency_key,
-        channel_locale=channel_locale, public_progress=public_progress,
+        file_refs=file_refs, channel_locale=channel_locale, public_progress=public_progress,
         automation_context=automation_context, model_profile_id_override=model_profile_id_override,
     )
     return work.runs.legacy_record(run.id), replayed

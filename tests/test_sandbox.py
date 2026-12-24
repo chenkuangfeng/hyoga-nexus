@@ -403,7 +403,12 @@ def test_bwrap_jail_has_every_isolation_flag(tmp_path):
     assert args[args.index('--cap-drop') + 1] == 'ALL'
     assert '--share-net' not in args  # network = none keeps the network namespace unshared
     readonly = {args[i + 1] for i, flag in enumerate(args) if flag == '--remount-ro'}
-    assert {'/', '/workspace/skills', '/workspace/sessions', '/workspace/tmp'} <= readonly
+    assert readonly == {'/'}  # clean workspace gets no ghost tmpfs mountpoints inside /workspace
+    # Legacy workspaces that still have a managed folder on disk remain masked read-only.
+    (tmp_path / 'w' / 'skills').mkdir(parents=True)
+    legacy_args = backend.jail_arguments(tmp_path / 'w', tmp_path / 'o', '/workspace', 'echo hi')
+    legacy_readonly = {legacy_args[i + 1] for i, flag in enumerate(legacy_args) if flag == '--remount-ro'}
+    assert {'/', '/workspace/skills'} <= legacy_readonly
     assert args[-4:] == ['--', '/bin/sh', '-c', 'echo hi']
     binds = [(args[i + 1], args[i + 2]) for i, value in enumerate(args) if value == '--bind']
     assert [dst for _, dst in binds] == ['/workspace', '/outputs']  # the only writable host directories

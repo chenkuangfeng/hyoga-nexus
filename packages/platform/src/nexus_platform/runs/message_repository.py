@@ -23,6 +23,7 @@ class SqlAlchemyRunMessageRepository:
         self.session.add(MessageRecord(
             id=new_id(), session_id=run.session_id, run_id=run.id, sequence=sequence,
             role='user', content=content, created_at=at,
+            runtime_metadata={"file_refs": run.config_snapshot["file_refs"]} if run.config_snapshot.get("file_refs") else {},
         ))
         advance(self.session, run.session_id)
 

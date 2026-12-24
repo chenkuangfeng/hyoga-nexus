@@ -341,6 +341,22 @@ export interface MySkillVersion {
   verdict: string, current: boolean, created_at: string
 }
 
+export interface MySkillFiles {
+  id: string
+  name: string
+  agent_id: string
+  agent_name: string
+  version: number
+  current_version: number | null
+  build_state: string
+  build_error: string | null
+  description: string
+  verdict: string | null
+  created_at: string
+  skill_md: string
+  files: Record<string, string>
+}
+
 function mySkillPath(tenantId: string, name: string): string {
   return `${tenantPath(tenantId)}/my-skills/${encodeURIComponent(name)}`
 }
@@ -352,6 +368,15 @@ function agentQuery(agentId?: string): string {
 export async function listMySkills(tenantId: string, agentId?: string): Promise<{ skills: MySkill[], drafts: MySkillDraft[] }> {
   const data: unknown = await get(`${tenantPath(tenantId)}/my-skills${agentQuery(agentId)}`)
   return data as { skills: MySkill[], drafts: MySkillDraft[] }
+}
+
+export async function getMySkillFiles(tenantId: string, skillId: string, version?: number): Promise<MySkillFiles> {
+  const query = version ? `?version=${encodeURIComponent(String(version))}` : ''
+  const data = await get<MySkillFiles>(`${tenantPath(tenantId)}/my-skills/${encodeURIComponent(skillId)}/files${query}`)
+  if (!data || typeof data.skill_md !== 'string' || !data.files || typeof data.files !== 'object' || Array.isArray(data.files)) {
+    throw new Error('invalid_skill_files')
+  }
+  return data
 }
 
 export async function listMySkillVersions(tenantId: string, name: string, agentId?: string): Promise<MySkillVersion[]> {

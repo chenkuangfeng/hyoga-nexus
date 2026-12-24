@@ -77,7 +77,7 @@ def test_platform_migration_upgrade_downgrade_roundtrip(tmp_path):
             "skill_activations",
         } <= tables
         assert {"model_profile_versions", "agent_versions", "agent_draft_bindings"}.isdisjoint(tables)
-        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "d76e83d910bf"
+        assert connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "e87ad051a009"
         assert _unmapped_differences(connection) == []
     engine.dispose()
 

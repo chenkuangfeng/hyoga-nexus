@@ -110,6 +110,7 @@ export interface AgentView {
 }
 
 export interface ConversationMessage {
+  file_refs?: import("./workspace-files").WorkspaceRef[]
   id: string
   run_id: string | null
   sequence: number

@@ -111,3 +111,20 @@ def test_delete_with_all_versions(api):
     assert api.get(api.base).json()['total'] == 2
     assert api.delete(f"{api.base}/{first['id']}?all_versions=true").status_code == 204
     assert api.get(api.base).json()['total'] == 0
+
+
+def test_save_workspace_copy_survives_source_cleanup(api, monkeypatch, tmp_path):
+    from test_workspace_files_api import _SandboxConfig
+    monkeypatch.setattr("nexus_api.http.workspace_files.load_sandbox_config", lambda: _SandboxConfig(tmp_path / "ws"))
+    item = make(api)
+    base = api.base.removesuffix("artifacts") + "workspace"
+    payload = {"artifact_id": item["id"], "path": "/files/report.txt"}
+    api.as_(OTHER_MEMBER)
+    assert api.post(base + "/files/save-artifact", json=payload).status_code == 404
+    api.as_(MEMBER)
+    response = api.post(base + "/files/save-artifact", json=payload)
+    assert response.is_success, response.text
+    assert api.post(base + "/files/save-artifact", json=payload).status_code == 409
+    assert api.get(base + "/overview?category=saved").json()["entries"][0]["artifact_id"] == item["id"]
+    assert api.delete(api.base + "/" + item["id"]).status_code == 204
+    assert api.get(base + "/files/download?path=/files/report.txt").content == b"hello"

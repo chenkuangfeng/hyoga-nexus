@@ -33,3 +33,16 @@ class ArtifactRecord(Base):
     storage_key: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkspaceFileRecord(Base):
+    """按本人工作区虚拟路径保存偏好和独立副本来源，不保存文件内容。"""
+    __tablename__ = "workspace_files"
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    path_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    path: Mapped[str] = mapped_column(String(1024))
+    favorite: Mapped[bool] = mapped_column(default=False)
+    visited: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    artifact_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))
+    revision: Mapped[str | None] = mapped_column(String(64))

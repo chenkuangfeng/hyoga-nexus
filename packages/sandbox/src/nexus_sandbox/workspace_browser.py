@@ -1,14 +1,14 @@
 """Read and maintain one user's shared workspace without exposing host paths.
 
-The browser reuses the sandbox path resolver (including its real-path and link checks) but
-keeps ``deny_managed`` off so the platform can show ``sessions/``, ``home/`` and ``skills/``
-in the workspace sidebar. Mutations apply the separate browser read-only rules instead:
-those three subtrees and project instruction files stay read-only, and symbolic links are
-never edited or removed through this interface.
+The browser reuses the sandbox path resolver (including its real-path and link checks) on the
+pure user ``workspace/`` root (runtime state lives in sibling ``runtime/``). Symbolic links and
+any legacy unmigrated runtime directories remain read-only, while the authenticated workspace
+owner can view, edit, organize, and delete their own files and empty directories.
 """
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import stat
 from dataclasses import dataclass
@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from nexus_core.sandbox import SandboxError
-from nexus_core.workspace import browser_readonly_path, protected_instruction_file
+from nexus_core.workspace import browser_readonly_path, hidden_workspace_entry
 
 from . import paths
 from .files import MAX_READ_BYTES, MAX_WRITE_BYTES, atomic_replace
@@ -103,9 +103,7 @@ class WorkspaceBrowser:
     def _readonly_reason(self, parts: tuple[str, ...], host: Path) -> str | None:
         if browser_readonly_path(parts):
             return 'managed'
-        if parts and protected_instruction_file(parts[-1]):
-            return 'protected'
-        if host.is_symlink():
+        if any(self.root.joinpath(*parts[:i]).is_symlink() for i in range(1, len(parts) + 1)):
             return 'symlink'
         return None
 
@@ -115,14 +113,128 @@ class WorkspaceBrowser:
         return f'{info.st_mtime_ns}:{info.st_size}'
 
     def _used_bytes(self) -> int:
+        if not self.root.exists():
+            return 0
         total = 0
-        for directory, _, names in os.walk(self.root, followlinks=False):
+        for directory, dirs, names in os.walk(self.root, followlinks=False):
+            at_root = Path(directory) == self.root
+            dirs[:] = [d for d in dirs if not hidden_workspace_entry(d, at_root=at_root)]
             for name in names:
+                if hidden_workspace_entry(name, at_root=at_root):
+                    continue
                 try:
-                    total += os.lstat(os.path.join(directory, name)).st_size
+                    info = os.lstat(os.path.join(directory, name))
+                    if not stat.S_ISLNK(info.st_mode):
+                        total += info.st_size
                 except OSError:
                     pass
         return total
+
+    def usage(self) -> dict[str, int]:
+        """统计纯用户工作空间文件实际占用，不包含运行态缓存目录。"""
+        self._host(())
+        return {"used": self._used_bytes(), "quota": self.quota_bytes}
+
+    def business_path(self, path: str, *, existing: bool = True) -> Path:
+        """只允许规范业务路径，拒绝穿越链接、内部噪音目录和保留受管目录名。"""
+        parts = _parts(path)
+        if not parts or _virtual(parts) != path or any(
+            len(part.encode()) > 255 or any(ord(c) < 32 for c in part) for part in parts
+        ):
+            raise SandboxError("workspace_path_invalid")
+        if any(hidden_workspace_entry(part, at_root=(idx == 0)) for idx, part in enumerate(parts)):
+            raise SandboxError("workspace_readonly" if paths.managed(parts) else "workspace_path_invalid")
+        host = self._host(parts, must_exist=existing)
+        if self._readonly_reason(parts, host) or paths.managed(parts):
+            raise SandboxError("workspace_readonly")
+        if existing and not host.is_file():
+            raise SandboxError("workspace_path_invalid")
+        return host
+
+    def inspect(self, path: str, revision: str = "") -> BrowserEntry:
+        """读取业务文件元数据，引用修订不一致时报错。"""
+        host = self.business_path(path)
+        info = host.stat()
+        current = f"{info.st_mtime_ns}:{info.st_size}"
+        if revision and current != revision:
+            raise SandboxError("workspace_file_conflict")
+        return BrowserEntry(host.name, path, "file", False, info.st_size,
+                            datetime.fromtimestamp(info.st_mtime, timezone.utc), current, False, None)
+
+    def search(self, name: str, offset: int, limit: int) -> list[BrowserEntry]:
+        """按业务文件名搜索，跳过内部隐藏噪音目录、链接和并发失效的文件。"""
+        self._host(())
+        if not self.root.exists():
+            return []
+        rows = []
+        needle = name.casefold()
+        for parent, dirs, files in os.walk(self.root):
+            base = Path(parent)
+            at_root = base == self.root
+            dirs[:] = sorted(d for d in dirs if not (base / d).is_symlink()
+                             and not hidden_workspace_entry(d, at_root=at_root))
+            for filename in sorted(files):
+                if hidden_workspace_entry(filename, at_root=at_root) or needle not in filename.casefold():
+                    continue
+                try:
+                    item = self.inspect("/" + (base / filename).relative_to(self.root).as_posix())
+                except (OSError, SandboxError):
+                    continue
+                if offset:
+                    offset -= 1
+                else:
+                    rows.append(item)
+                    if len(rows) == limit:
+                        return rows
+        return rows
+
+    def create(self, path: str, *, data: bytes = b"", directory: bool = False,
+               source: str = "", revision: str = "", move: bool = False) -> str:
+        """在用户租约中以不覆盖方式创建目录、发布字节或整理普通文件。"""
+        import tempfile
+        from .transfer import MAX_FILE_BYTES
+        with self._mutating():
+            target = self.business_path(path, existing=False)
+            if os.path.lexists(target):
+                raise SandboxError("workspace_file_conflict")
+            origin = None
+            if source:
+                entry = self.inspect(source, revision)
+                if not revision:
+                    raise SandboxError("workspace_revision_required")
+                origin = self.business_path(source)
+                if not move:
+                    if entry.size > MAX_FILE_BYTES:
+                        raise SandboxError("workspace_write_too_large")
+                    with os.fdopen(paths.open_regular(origin), "rb") as stream:
+                        data = stream.read(MAX_FILE_BYTES + 1)
+            if len(data) > MAX_FILE_BYTES:
+                raise SandboxError("workspace_write_too_large")
+            if data and self._used_bytes() + len(data) > self.quota_bytes:
+                raise SandboxError("workspace_quota_exceeded")
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if directory:
+                    target.mkdir()
+                    return ""
+                if move and origin:
+                    # 同一文件系统内用排他链接发布，失败时保留源文件。
+                    os.link(origin, target, follow_symlinks=False)
+                    try:
+                        origin.unlink()
+                    except OSError:
+                        target.unlink()
+                        raise
+                else:
+                    with tempfile.NamedTemporaryFile(dir=target.parent) as tmp:
+                        tmp.write(data)
+                        tmp.flush()
+                        os.link(tmp.name, target)
+            except FileExistsError as exc:
+                raise SandboxError("workspace_file_conflict") from exc
+            except OSError as exc:
+                raise SandboxError("workspace_path_invalid") from exc
+            return self._revision(target)
 
     def _bytes(self, host: Path) -> bytes:
         with os.fdopen(paths.open_regular(host, {'/workspace': self.root}), 'rb') as stream:
@@ -140,6 +252,8 @@ class WorkspaceBrowser:
     def list(self, path: str = '/', *, limit: int = MAX_LIST_ENTRIES) -> BrowserListing:
         """Entries of one directory. A missing root lists as empty; a missing child is not found."""
         parts = _parts(path)
+        if parts and hidden_workspace_entry(parts[0], at_root=True):
+            raise SandboxError('workspace_not_found')
         host = self._host(parts, must_exist=bool(parts))
         reason = self._readonly_reason(parts, host)
         if not host.exists():
@@ -148,7 +262,11 @@ class WorkspaceBrowser:
         if not host.is_dir():
             raise SandboxError('workspace_not_a_directory')
         try:
-            children = sorted(host.iterdir(), key=lambda item: (not item.is_dir(), item.name.casefold(), item.name))
+            at_root = not parts
+            children = sorted(
+                (item for item in host.iterdir() if not hidden_workspace_entry(item.name, at_root=at_root)),
+                key=lambda item: (not item.is_dir(), item.name.casefold(), item.name),
+            )
         except OSError as error:
             raise SandboxError('workspace_not_found') from error
         rows: list[BrowserEntry] = []
@@ -200,8 +318,8 @@ class WorkspaceBrowser:
     def save(self, path: str, content: str, *, revision: str | None) -> str:
         """Atomically replace a text file; ``revision`` must match what the caller read."""
         parts = _parts(path)
-        if not parts:
-            raise SandboxError('workspace_path_invalid')
+        if not parts or any(hidden_workspace_entry(part, at_root=(idx == 0)) for idx, part in enumerate(parts)):
+            raise SandboxError('workspace_readonly' if paths.managed(parts) else 'workspace_path_invalid')
         host = self._host(parts)
         reason = self._readonly_reason(parts, host)
         if reason is not None:
@@ -230,17 +348,31 @@ class WorkspaceBrowser:
         return self._revision(host)
 
     def delete(self, path: str) -> None:
-        """Delete one regular file. Directories and read-only paths are refused."""
+        """Delete one regular file or one empty directory. Non-empty directories and symlinks are refused."""
         parts = _parts(path)
-        if not parts:
-            raise SandboxError('workspace_path_invalid')
+        if not parts or any(hidden_workspace_entry(part, at_root=(idx == 0)) for idx, part in enumerate(parts)):
+            raise SandboxError('workspace_readonly' if paths.managed(parts) else 'workspace_path_invalid')
         host = self._host(parts, must_exist=True)
         reason = self._readonly_reason(parts, host)
         if reason is not None:
             raise SandboxError('workspace_readonly', reason)
-        if host.is_dir():
-            raise SandboxError('workspace_is_a_directory')
         with self._mutating():
+            try:
+                info = host.lstat()
+            except FileNotFoundError:
+                raise SandboxError('workspace_not_found') from None
+            if stat.S_ISLNK(info.st_mode):
+                raise SandboxError('workspace_readonly', 'symlink')
+            if stat.S_ISDIR(info.st_mode):
+                try:
+                    host.rmdir()
+                except FileNotFoundError:
+                    raise SandboxError('workspace_not_found') from None
+                except OSError as exc:
+                    if exc.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                        raise SandboxError('workspace_directory_not_empty') from None
+                    raise SandboxError('workspace_is_a_directory') from None
+                return
             try:
                 host.unlink()
             except FileNotFoundError:
@@ -251,6 +383,8 @@ class WorkspaceBrowser:
     def download_path(self, path: str) -> tuple[Path, str]:
         """The regular file behind ``path`` for a download response, plus its display name."""
         parts = _parts(path)
+        if parts and hidden_workspace_entry(parts[0], at_root=True):
+            raise SandboxError('workspace_not_found')
         host = self._host(parts, must_exist=True)
         if host.is_dir():
             raise SandboxError('workspace_is_a_directory')

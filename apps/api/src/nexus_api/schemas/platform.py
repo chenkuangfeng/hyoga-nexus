@@ -176,7 +176,15 @@ class SessionView(BaseModel):
     updated_at: datetime
 
 
+class FileReference(BaseModel):
+    """工作区修订或不可变登记产物，名称和实际作用域由服务端解析。"""
+    path: str = Field(default="", max_length=1000)
+    revision: str = Field(default="", max_length=64)
+    artifact_id: UUID | None = None
+
+
 class RunCreate(BaseModel):
+    file_refs: list[FileReference] = Field(default_factory=list, max_length=12)
     message: str = Field(min_length=1, max_length=100000)
 
 

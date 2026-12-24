@@ -530,8 +530,12 @@ def create_run(
     db: Session = Depends(get_database_session),
 ):
     key = (idempotency_key or str(request.state.request_id)).strip()
+    refs = []
+    if body.file_refs:
+        from .workspace_files import resolve_references
+        refs = resolve_references(db, principal, tenant_id, session_id, body.file_refs)
     row, replayed = runs.create_run(
-        db, principal, tenant_id, session_id, message=body.message, idempotency_key=key, public_progress=True
+        db, principal, tenant_id, session_id, file_refs=refs, message=body.message, idempotency_key=key, public_progress=True
     )
     request.state.idempotent_replay = replayed
     view = RunView.model_validate(row, from_attributes=True)
@@ -832,6 +836,7 @@ def conversation_history(tenant_id: UUID, session_id: UUID,
                           # Tool-call ids let trajectory pair the persisted result with its model call.
                           'tool_call_id': row.runtime_metadata.get('tool_call_id'),
                           # Knowledge citations resolved when the Run completed (openspec 2026-11-06-knowledge-base).
+                          'file_refs': row.runtime_metadata.get('file_refs', []),
                           'citations': row.runtime_metadata.get('citations', [])} for row in messages],
             'latest_run': RunView.model_validate(latest, from_attributes=True) if latest else None,
             # Set when a lost worker left this session blocked; the client offers to release it.

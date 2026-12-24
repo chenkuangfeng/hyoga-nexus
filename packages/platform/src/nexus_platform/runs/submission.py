@@ -20,7 +20,7 @@ class RunSubmissionService:
         return existing, True
 
     def submit(self, principal: Principal, tenant_id: UUID, session_id: UUID, *,
-               message: str, idempotency_key: str, channel_locale: str = '',
+               message: str, idempotency_key: str, file_refs: list[dict] | None = None, channel_locale: str = '',
                public_progress: bool = False, automation_context: dict | None = None,
                model_profile_id_override: UUID | None = None) -> tuple[Run, bool]:
         """Submit or replay after current authorization, freezing the current agent and model config.
@@ -64,7 +64,12 @@ class RunSubmissionService:
             if model.tenant_id != tenant_id:
                 raise Forbidden("Model profile is not available in this tenant")
 
-            request_hash = digest({"session_id": str(session_id), "message": message})
+            if file_refs and agent.runtime_type == "native" and not any(
+                b.kind == "tool" and b.resource_id == "read_file" for b in bindings
+            ):
+                raise Forbidden("Agent cannot read workspace files")
+            references = {"file_refs": file_refs} if file_refs else {}
+            request_hash = digest({"session_id": str(session_id), "message": message, **references})
             existing = work.runs.by_key(tenant_id, member.user_id, idempotency_key)
             if existing is not None:
                 return self._replay(existing, request_hash)
@@ -78,6 +83,7 @@ class RunSubmissionService:
                 existing_seconds = effective_budgets.get("max_seconds")
                 effective_budgets["max_seconds"] = min(existing_seconds, cap_seconds) if isinstance(existing_seconds, (int, float)) and existing_seconds > 0 else cap_seconds
             config_snapshot = {
+                **references,
                 "agent_id": str(agent.id),
                 "runtime_type": agent.runtime_type,
                 "model_profile_id": str(model.id),

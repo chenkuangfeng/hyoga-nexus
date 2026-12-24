@@ -95,16 +95,18 @@ def test_agents_share_user_resources_but_keep_session_drafts_separate(tmp_path):
     manager = SandboxManager(SandboxSettings(enabled=True, backend="local", workspace_root=str(tmp_path), allow_local=True))
     first, second = [manager.session("space", f"s{i}", user_id="user", agent_id=f"a{i}", execution_id=f"run{i}")
                      for i in (1, 2)]
-    owner = tmp_path / "tenants/space/users/user/workspace"
-    assert first.home_dir == second.home_dir == owner / "home"
-    assert first.data_dir == second.data_dir == owner / "data"
-    assert first.layout.skills("private") == second.layout.skills("private") == owner / "skills"
+    owner = tmp_path / "tenants/space/users/user"
+    ws = owner / "workspace"
+    rt = owner / "runtime"
+    assert first.home_dir == second.home_dir == rt / "home"
+    assert first.data_dir == second.data_dir == ws / "data"
+    assert first.layout.skills("private") == second.layout.skills("private") == rt / "skills"
     assert first.skills_dir != second.skills_dir
-    assert first.files.roots["/drafts"] == owner / "tmp/skills/s1"
-    assert second.files.roots["/drafts"] == owner / "tmp/skills/s2"
+    assert first.files.roots["/drafts"] == rt / "tmp/skills/s1"
+    assert second.files.roots["/drafts"] == rt / "tmp/skills/s2"
     _run(first.write_file("/drafts/demo/test.txt", "private", append=False))
     assert _run(second.list_files("/drafts", limit=10)) == []
-    assert not (owner / "agents").exists()
+    assert not (ws / "agents").exists()
 
 
 def test_lazy_session_dirs_isolated_home_and_empty_cleanup(tmp_path):
@@ -116,8 +118,10 @@ def test_lazy_session_dirs_isolated_home_and_empty_cleanup(tmp_path):
         't1', 's1', user_id='u1', agent_id='a1',
         tenant_dir='研发空间', user_dir='张三', session_dir='纯文本对话',
     )
-    user_root = root / 'tenants' / '研发空间' / 'users' / '张三' / 'workspace'
-    sessions_root = user_root / 'sessions'
+    owner_root = root / 'tenants' / '研发空间' / 'users' / '张三'
+    user_root = owner_root / 'workspace'
+    runtime_root = owner_root / 'runtime'
+    sessions_root = runtime_root / 'sessions'
 
     # Instantiating or listing a session never creates any directories on disk.
     assert not root.exists()
@@ -128,11 +132,12 @@ def test_lazy_session_dirs_isolated_home_and_empty_cleanup(tmp_path):
     # Running a command that leaves no files in workspace/outputs cleans up empty session dirs.
     res = _run(s_empty.exec('printf "%s" "$HOME"', cwd='/workspace', timeout_seconds=5))
     assert res.exit_code == 0
-    assert Path(res.stdout).resolve() == (user_root / 'home').resolve()
+    assert Path(res.stdout).resolve() == (runtime_root / 'home').resolve()
     s_empty.cleanup_empty()
     assert not (sessions_root / '纯文本对话').exists()
     assert not sessions_root.exists()
-    assert (user_root / 'home').is_dir()
+    assert (runtime_root / 'home').is_dir()
+    assert not (user_root / 'home').exists()
 
     # Writing a file materializes only the needed session directory and survives cleanup_empty().
     s_file = manager.session(

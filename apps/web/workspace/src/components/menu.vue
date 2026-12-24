@@ -191,6 +191,25 @@
             <UserMenu />
         </div>
 
+        <t-dialog
+            v-model:visible="deleteGuard.visible"
+            :header="t('workspacePanel.deleteSessionTitle', { title: deleteGuard.title })"
+            width="min(460px, 94vw)"
+            @close="resetDeleteGuard()"
+        >
+            <p style="margin: 0; line-height: 1.6; color: var(--td-text-color-secondary);">
+                {{ deleteGuard.message }}
+            </p>
+            <template #footer>
+                <t-button variant="outline" @click="resetDeleteGuard()">{{ t('workspacePanel.cancel') }}</t-button>
+                <t-button variant="outline" theme="primary" @click="goSaveBeforeDelete()">
+                    {{ t('workspacePanel.deleteSessionGoSave') }}
+                </t-button>
+                <t-button theme="danger" @click="confirmGuardedDelete()">
+                    {{ t('workspacePanel.deleteSessionConfirmAnyway') }}
+                </t-button>
+            </template>
+        </t-dialog>
     </div>
 </template>
 
@@ -199,6 +218,9 @@ import { storeToRefs } from 'pinia';
 import { onMounted, onUnmounted, watch, computed, ref, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { listSessions } from '@nexus-web/core/api/native-runs';
+import { listSessionArtifacts } from '@nexus-web/core/api/artifacts';
+import { workspaceOverview } from '@nexus-web/core/api/workspace-files';
+import { useWorkspacePanelStore } from '@/stores/workspacePanel';
 import { useChatResourcesStore } from '@nexus-web/core/stores/chatResources';
 import SessionSidebarRow from './SessionSidebarRow.vue';
 import { removeNativeSession } from './sessionMutations'
@@ -566,15 +588,39 @@ const mapSessionRow = (item: any) => ({
 });
 
 const deletingSessions = ref(new Set<string>())
+const workspacePanelStore = useWorkspacePanelStore()
+const deleteGuard = ref({
+    visible: false,
+    tenantId: '',
+    sessionId: '',
+    title: '',
+    path: '',
+    message: '',
+})
 
-async function handleSessionAction(item: { id: string; title: string }, action: string) {
-    if (action !== 'delete' || !item.id || deletingSessions.value.has(item.id)) return
-    const tenantId = authStore.effectiveTenantId
-    if (!tenantId) return
-    deletingSessions.value.add(item.id)
+function resetDeleteGuard() {
+    deleteGuard.value = { visible: false, tenantId: '', sessionId: '', title: '', path: '', message: '' }
+}
+
+function goSaveBeforeDelete() {
+    const targetPath = deleteGuard.value.path
+    resetDeleteGuard()
+    if (targetPath) gotopage(targetPath)
+    workspacePanelStore.locate()
+}
+
+async function confirmGuardedDelete() {
+    const { tenantId, sessionId } = deleteGuard.value
+    resetDeleteGuard()
+    if (tenantId && sessionId) await performSessionDeletion(tenantId, sessionId)
+}
+
+async function performSessionDeletion(tenantId: string, sessionId: string) {
+    if (deletingSessions.value.has(sessionId)) return
+    deletingSessions.value.add(sessionId)
     let pending = false
     try {
-        const complete = await removeNativeSession(tenantId, item.id)
+        const complete = await removeNativeSession(tenantId, sessionId)
         pending = !complete
         if (complete) MessagePlugin.success(t('chatHeader.deleteSuccess'))
         else MessagePlugin.info(t('chatHeader.deletePending'))
@@ -583,7 +629,58 @@ async function handleSessionAction(item: { id: string; title: string }, action: 
             && typeof error.message === 'string' ? error.message : t('chatHeader.deleteFailed')
         MessagePlugin.error(message)
     } finally {
-        if (!pending) deletingSessions.value.delete(item.id)
+        if (!pending) deletingSessions.value.delete(sessionId)
+    }
+}
+
+async function handleSessionAction(item: { id: string; title: string; path?: string }, action: string) {
+    if (action !== 'delete' || !item.id || deletingSessions.value.has(item.id)) return
+    const tenantId = authStore.effectiveTenantId
+    if (!tenantId) return
+    try {
+        const artifacts = await listSessionArtifacts(item.id)
+        const latestByKey = new Map<string, { id: string; file_name: string }>()
+        for (const art of artifacts) {
+            latestByKey.set(art.source_path || art.file_name || art.id, art)
+        }
+        const latest = [...latestByKey.values()]
+        if (!latest.length) {
+            await performSessionDeletion(tenantId, item.id)
+            return
+        }
+        const savedIds = new Set<string>()
+        let offset = 0
+        for (let page = 0; page < 4; page++) {
+            const res = await workspaceOverview('saved', '', offset)
+            for (const row of res.entries) {
+                if (row.artifact_id) savedIds.add(row.artifact_id)
+            }
+            if (!res.more) break
+            offset += res.entries.length
+        }
+        const unsaved = latest.filter(art => !savedIds.has(art.id))
+        if (!unsaved.length) {
+            await performSessionDeletion(tenantId, item.id)
+            return
+        }
+        const previewNames = unsaved.slice(0, 4).map(a => a.file_name).join('、') + (unsaved.length > 4 ? '…' : '')
+        deleteGuard.value = {
+            visible: true,
+            tenantId,
+            sessionId: item.id,
+            title: item.title || item.id,
+            path: item.path || `/platform/chat/${item.id}`,
+            message: t('workspacePanel.deleteSessionUnsaved', { count: unsaved.length, names: previewNames }),
+        }
+    } catch {
+        deleteGuard.value = {
+            visible: true,
+            tenantId,
+            sessionId: item.id,
+            title: item.title || item.id,
+            path: item.path || `/platform/chat/${item.id}`,
+            message: t('workspacePanel.deleteSessionCheckFailed'),
+        }
     }
 }
 

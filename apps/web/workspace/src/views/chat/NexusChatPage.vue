@@ -14,8 +14,9 @@
         <span data-testid="chat-welcome-title">{{ $t('createChat.title') }}</span>
       </div>
       <t-alert v-if="errorText" theme="error" :message="errorText" class="nexus-chat-alert" />
-      <div class="create-chat-composer">
-        <InputField nexus-mode data-testid="chat-composer" :auto-focus="true" :is-replying="false" :can-steer="false"
+      <div class="create-chat-composer" @dragover="dragOver" @drop.capture="dropReference">
+        <WorkspaceAttachments v-if="!compact" />
+        <InputField ref="inputFieldRef" nexus-mode data-testid="chat-composer" :auto-focus="true" :is-replying="false" :can-steer="false"
           :nexus-agents="agentOptions" :nexus-agent-id="selectedAgent ?? ''" :nexus-agent-locked="!allowAgentSelect"
           :context-usage="contextUsage"
           @update:nexus-agent-id="(id: string) => { selectedAgent = id }" @send-msg="onSendMsg" />
@@ -30,7 +31,7 @@
         <button v-for="tab in chatTabs" :key="tab.id" type="button" role="tab" class="chat-view-tab"
           :id="`chat-tab-${tab.id}`" :aria-selected="activeTab === tab.id" :aria-controls="`chat-panel-${tab.id}`"
           :tabindex="activeTab === tab.id ? 0 : -1" @click="activeTab = tab.id"
-          @keydown.right.prevent="moveChatTab(1)" @keydown.left.prevent="moveChatTab(-1)">{{ t(tab.label) }}<span v-if="tab.id === 'artifacts' && sessionArtifacts.length">{{ sessionArtifacts.length }}</span></button>
+          @keydown.right.prevent="moveChatTab(1)" @keydown.left.prevent="moveChatTab(-1)">{{ t(tab.label) }}</button>
       </nav>
       <div v-if="isAutomationSession" class="chat-topbar__automation" data-testid="automation-session-badge">
         <span v-if="displayAgentName" class="chat-topbar__agent">{{ displayAgentName }}</span>
@@ -78,6 +79,7 @@
 
             <div v-for="(row, index) in rows" :key="row.id" class="msg-item-wrapper">
               <MessageTimestamp v-if="shouldShowConversationTimestamp(rows, index)" :value="row.created_at" />
+              <WorkspaceAttachments v-if="!compact && row.role === 'user'" :history="refsByMessage.get(row.id) || []" />
               <div v-if="row.role === 'user'" class="message-row" :data-message-id="row.id">
                 <usermsg :content="row.content" :session-id="activeSessionId" :message-id="row.id"
                   :created-at="row.created_at" :embedded-mode="compact" :can-fork="canMutateMessages" :can-rewind="canMutateMessages"
@@ -93,6 +95,7 @@
                   @scroll-bottom="scrollToBottom()" @fork="handleFork"
                   @rewind="handleRewind" />
                 <KnowledgeCitations v-if="row.citations?.length" :citations="row.citations" />
+                <RunArtifactCards v-if="!compact && byMessage.has(row.id)" :items="byMessage.get(row.id)!" @locate="workspace.locate({ artifact_id: $event.id, name: $event.file_name })" />
               </div>
             </div>
 
@@ -103,7 +106,7 @@
         </div>
       </div>
       <div ref="composerElement" class="chat_composer">
-        <div class="input-container" :class="{ 'is-embedded': compact }">
+        <div class="input-container" @dragover="dragOver" @drop.capture="dropReference" :class="{ 'is-embedded': compact }">
           <transition name="scroll-btn-fade">
             <div v-show="userHasScrolledUp" class="scroll-to-bottom-btn" role="button" tabindex="0"
               :aria-label="$t('nexusChat.scrollToBottom')" data-testid="chat-scroll-bottom"
@@ -116,6 +119,7 @@
             {{ t('nativeRuns.steerReceipts', receipts) }}
             <span v-if="receipts.failed">{{ t('nativeRuns.steerUnconfirmed') }}</span>
           </div>
+          <WorkspaceAttachments v-if="!compact && !isAutomationSession" />
           <PendingPromptDock :embedded-mode="compact" />
           <div v-if="isAutomationSession" class="automation-session-notice" role="note" data-testid="automation-readonly-notice">
             <t-icon name="time" size="14px" />
@@ -141,17 +145,14 @@
     <section v-if="!compact && activeTab === 'trajectory'" id="chat-panel-trajectory" class="chat-tab-panel chat-trajectory-panel" role="tabpanel" aria-labelledby="chat-tab-trajectory">
       <ChatTrajectory :records="trajectoryRecords" :messages="messages" :events-by-run="trajectoryEvents" :loading="trajectoryLoading" :error="trajectoryError" @retry="loadSessionTrajectory(activeSessionId)" />
     </section>
-    <section v-else-if="!compact && activeTab === 'artifacts'" id="chat-panel-artifacts" class="chat-tab-panel chat-artifacts-panel" role="tabpanel" aria-labelledby="chat-tab-artifacts">
-      <NexusArtifactPanel :key="`${tenantId}:${authStore.user?.id}:${activeSessionId}`"
-        :items="sessionArtifacts" :loading="artifactsLoading" :error="artifactsError"
-        @retry="loadArtifacts(activeSessionId)" />
-    </section>
   </div>
 </template>
 
 <script setup lang="ts">
 import KnowledgeCitations from '@/components/knowledge/KnowledgeCitations.vue'
-import NexusArtifactPanel from '@/views/chat/components/NexusArtifactPanel.vue'
+import RunArtifactCards from './components/RunArtifactCards.vue'
+import WorkspaceAttachments from '@/components/workspace/WorkspaceAttachments.vue'
+import { useWorkspacePanelStore } from '@/stores/workspacePanel'
 import NexusRunActivity from '@/views/chat/components/NexusRunActivity.vue'
 import NexusRunReplies from '@/views/chat/components/NexusRunReplies.vue'
 import { partitionRunReplies, parseUtcTimestamp, runPreview, shouldHideLiveActivity } from '@/utils/nexusRunReplies'
@@ -228,12 +229,11 @@ const EVENT_READ_CONCURRENCY = 4
 const SCROLL_BOTTOM_THRESHOLD = 80
 
 const activeSessionId = computed(() => props.sessionId)
-type ChatTabId = 'conversation' | 'trajectory' | 'artifacts'
+type ChatTabId = 'conversation' | 'trajectory'
 const activeTab = ref<ChatTabId>('conversation')
 const chatTabs = [
   { id: 'conversation' as const, label: 'nexusChat.trajectory.conversation' },
   { id: 'trajectory' as const, label: 'nexusChat.trajectory.title' },
-  { id: 'artifacts' as const, label: 'nexusChat.trajectory.artifacts' },
 ]
 function moveChatTab(direction: 1 | -1) {
   const current = chatTabs.findIndex(tab => tab.id === activeTab.value)
@@ -568,6 +568,49 @@ watch(() => [activeTab.value, activeSessionId.value, run.value?.id, run.value?.s
 const sessionArtifacts = ref<ArtifactLibraryItem[]>([])
 const artifactsLoading = ref(false), artifactsError = ref(false)
 let artifactRequest = 0
+const workspace = useWorkspacePanelStore()
+const refsByMessage = computed(() => new Map(messages.value.map(m => [m.id, m.file_refs || []])))
+const byMessage = computed(() => {
+  const last = new Map(rows.value.filter(row => row.role === 'assistant').map(row => [row.run_id, row.id]))
+  const groups = new Map<string, ArtifactLibraryItem[]>()
+  for (const file of sessionArtifacts.value) {
+    const id = file.run_id && last.get(file.run_id)
+    if (id) groups.set(id, [...(groups.get(id) || []), file])
+  }
+  return groups
+})
+watch([activeSessionId, tenantId, () => authStore.user?.id], () => {
+  if (!props.compact) workspace.resetChat()
+}, { flush: 'sync' })
+watchEffect(() => {
+  if (props.compact) return
+  workspace.sessionId = activeSessionId.value
+  workspace.agentId = selectedAgent.value || ''
+  workspace.chat = !isAutomationSession.value
+  workspace.artifacts = sessionArtifacts.value
+  workspace.busy = artifactsLoading.value
+  workspace.failed = artifactsError.value
+  const refs = messages.value.flatMap(m => m.file_refs || [])
+  workspace.history = [...new Map(refs.map(r => [r.artifact_id || r.path, r])).values()]
+})
+watch(() => workspace.retry, () => { if (!props.compact) void loadArtifacts(activeSessionId.value) })
+watch(() => workspace.editRequest, () => {
+  if (!props.compact) {
+    const prompt = workspace.prefillText || t('workspacePanel.editPrompt')
+    workspace.prefillText = ''
+    inputFieldRef.value?.prefill?.(prompt)
+  }
+})
+function dragOver(event: DragEvent) {
+  if (workspace.dragged && !props.compact) event.preventDefault()
+}
+function dropReference(event: DragEvent) {
+  if (!workspace.dragged || props.compact) return
+  event.preventDefault()
+  event.stopPropagation()
+  workspace.attach(workspace.dragged)
+  workspace.dragged = null
+}
 
 async function loadArtifacts(sessionId: string) {
   const request = ++artifactRequest
@@ -643,6 +686,7 @@ async function settleRun() {
   // A new send may have presented its bubble while the previous Run's history loaded.
   pendingUsers.value = pendingUsers.value.slice(pendingCount)
   void loadRunTrajectory(current.id, activeSessionId.value)
+  if (!props.compact) workspace.changed++
   // The worker registers a Run's outputs before it finishes, so they exist by now.
   void loadArtifacts(activeSessionId.value)
 }
@@ -674,6 +718,7 @@ async function sendText(text: string) {
     return
   }
 
+  const files = props.compact ? [] : [...workspace.pending]
   const generation = ++sendGeneration
   const previousRunId = run.value?.id
   sentAt.value = Date.now()
@@ -683,16 +728,17 @@ async function sendText(text: string) {
   pendingUsers.value = [...pendingUsers.value, text]
   try {
     if (sessionId) {
-      await native.send(sessionId, text)
+      await native.send(sessionId, text, files)
     } else if (agentId) {
       const session = await createSessionApi(tenant, agentId, deriveSessionTitle(text))
       if (generation !== sendGeneration) return
       createdSessionId = session.id
       sessionAgentId.value = session.agent_id
-      await native.send(session.id, text)
+      await native.send(session.id, text, files)
       if (generation === sendGeneration) emit('session-created', session.id)
     }
     if (generation === sendGeneration && run.value && run.value.id !== previousRunId) {
+      workspace.pending = workspace.pending.filter(ref => !files.includes(ref))
       localRunOrigin.value = { runId: run.value.id, startedAt: sentAt.value }
     }
   } catch (error) {
@@ -827,7 +873,7 @@ provideNexusChatActions({
     await archiveMemoryEntry(tenantId.value, entryId)
   },
   showArtifacts() {
-    activeTab.value = 'artifacts'
+    if (!props.compact) workspace.locate()
   },
 })
 
@@ -927,6 +973,7 @@ watch(activeSessionId, (id) => {
     return
   }
   createdSessionId = ''
+  if (!props.compact) workspace.resetChat()
   native.dispose()
   sendGeneration++
   sending.value = false
@@ -971,6 +1018,7 @@ onBeforeUnmount(() => {
   sendGeneration++
   if (trajectoryTimer) clearInterval(trajectoryTimer)
   artifactRequest++
+  if (!props.compact) workspace.resetChat()
   native.dispose()
   composerObserver?.disconnect()
 })
@@ -1568,5 +1616,5 @@ defineExpose({ sendText })
 .chat-view-tab span { padding: 1px 6px; border-radius: 10px; background: var(--td-bg-color-secondarycontainer); font-size: var(--app-text-xs); }
 .chat-tab-panel { flex: 1; min-height: 0; overflow: auto; }
 .chat-trajectory-panel { width: 100%; display: flex; flex-direction: column; overflow: hidden; }
-.chat-artifacts-panel { padding: 20px clamp(16px, 4vw, 48px); box-sizing: border-box; }
+
 </style>

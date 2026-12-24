@@ -102,11 +102,13 @@ async def execute_provider(request: Execution, settings: SandboxSettings, config
     layout = WorkspaceLayout(root, tenant, user)
     from .paths import check_user_layout
     check_user_layout(layout.owner)
+    layout.migrate_legacy()
     base = layout.session(name)
     skills = root / "runtime" / "skill_views" / request.execution_id
-    if base.resolve() != base or skills.resolve() != skills:
+    if base.resolve() != base or skills.resolve() != skills or layout.workspace.resolve() != layout.workspace:
         raise SandboxError("sandbox_workspace_invalid")
     skills.mkdir(parents=True, exist_ok=True)
+    layout.workspace.mkdir(parents=True, exist_ok=True)
     base.mkdir(parents=True, exist_ok=True)
     await asyncio.to_thread(recover_shared, base, layout.workspace)
     outputs = base / "outputs"

@@ -140,15 +140,15 @@ def _workspace_hint(bound, hidden, access: str) -> str:
         return ""
     lines = [
         "## Workspace",
-        "Default shared directory is `/workspace` (shared across your sessions and agents in this space; "
-        "keep projects in `/workspace/project` or custom subfolders).",
-        "Persistent data for tasks and skills lives under `/workspace/data` (freely writable and editable; "
-        "organize custom subdirectories under `/workspace/data` as needed).",
-        "Write session deliverables intended for user download to `/outputs`.",
+        "Personal workspace root is `/workspace` (visible directly in the user's sidebar and shared across sessions and agents in this space):",
+        "- `/workspace/projects` — multi-file code and project directories",
+        "- `/workspace/data` — persistent task and skill data (`$NEXUS_DATA_DIR`, freely writable with custom subdirectories)",
+        "- `/workspace/uploads` — user-uploaded reference files",
+        "- Standalone files and custom folders may also live directly under `/workspace`.",
+        "Write final deliverables intended for user download in this turn to `/outputs`.",
     ]
     if tools and "manage_skill" in bound and "skills" not in hidden:
         lines.append("Skill drafts live under `/drafts/<name>/`; published skills are managed by the platform.")
-    lines.append("Do not access internal runtime directories (`sessions`, `home`, `skills`, `tmp`) through `/workspace`.")
     if access == "read_only":
         mode_note = "Access mode: `read_only` (do not modify files)."
     elif access == "strict":
@@ -253,6 +253,16 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
             store.context = context
             if blocks:
                 await store.save_context_blocks(blocks)
+        reader = None
+        if getattr(context, "file_refs", ()):
+            from nexus_core.workspace import WorkspaceLayout
+            from .file_references import ReferenceReader
+            root = WorkspaceLayout(workspace_root().resolve(), *context.workspace_dirs[:2]).workspace
+            reader = ReferenceReader(factory, context, root)
+            try:
+                await run_db(reader.check)
+            except Exception as exc:
+                raise RuntimeFault("workspace_reference_unavailable") from exc
         if context.runtime_type == "native" and context.workspace_dirs:
             from nexus_core.workspace import WorkspaceLayout
             root = WorkspaceLayout(workspace_root().resolve(), *context.workspace_dirs[:2]).workspace
@@ -313,6 +323,10 @@ async def execute_native(factory, task_id, worker_id, *, model_factory=None, reg
                 user_dir=dirs[1] if dirs else None,
                 session_dir=dirs[2] if dirs else None, execution_id=str(context.run_id))
             services = RunServices(store, context.progress.state, sandbox, skill_workspace=skill_workspace)
+            if reader:
+                if not sandbox or "sandbox" in hidden or not any(name == "read_file" for name, _, _ in context.bindings):
+                    raise RuntimeFault("workspace_reference_unavailable")
+                services.reference_reader = reader
             tool_access = ToolAccess(store)
             # 旧智能体仍可能保存工作笔记绑定，不再向执行网关提供该操作。
             bound = {name: version for name, version, _ in context.bindings if name != 'save_checkpoint'}

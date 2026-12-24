@@ -133,6 +133,7 @@ class SandboxManager:
         verify_paths()
 
         def prepare_mounts(env: dict[str, str]) -> None:
+            layout.migrate_legacy()
             verify_paths()
             mount_dirs = (skills, home, envs) if self.settings.backend == 'local' else (workspace, outputs, skills, home, envs, drafts)
             for directory in mount_dirs:

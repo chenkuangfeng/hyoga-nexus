@@ -242,7 +242,7 @@ _SANDBOX_ERROR_STATUS = {
     'workspace_not_a_directory': 400, 'workspace_is_a_directory': 400,
     'workspace_not_found': 404, 'sandbox_not_found': 404,
     'workspace_readonly': 403,
-    'workspace_file_conflict': 409, 'workspace_revision_required': 428,
+    'workspace_file_conflict': 409, 'workspace_directory_not_empty': 409, 'workspace_revision_required': 428,
     'workspace_file_too_large': 413, 'workspace_write_too_large': 413, 'workspace_quota_exceeded': 413,
 }
 

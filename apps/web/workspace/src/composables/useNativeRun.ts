@@ -190,12 +190,12 @@ export function useNativeRun(getTenantId: () => string | null) {
     return page.messages
   }
 
-  async function send(sessionId: string, message: string): Promise<void> {
+  async function send(sessionId: string, message: string, files?: import("@nexus-web/core/api/workspace-files").WorkspaceRef[]): Promise<void> {
     const tenantId = requireTenant()
     submitting.value = true
     const expected = generation
     try {
-      const run = await submitRun(tenantId, sessionId, message, newIdempotencyKey())
+      const run = await submitRun(tenantId, sessionId, message, newIdempotencyKey(), files)
       if (generation !== expected || getTenantId() !== tenantId) return
       stopStream()
       pendingInput.value = null

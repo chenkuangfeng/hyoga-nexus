@@ -1,4 +1,4 @@
-import { del, get, getDown, put } from '@nexus-web/core/utils/request'
+import { del, get, getDown, put, post, postUpload } from '@nexus-web/core/utils/request'
 import { useAuthStore } from '@nexus-web/core/stores/auth'
 
 /** One directory entry under the caller's own user workspace. */
@@ -152,4 +152,36 @@ export function downloadWorkspaceFile(path: string): Promise<Blob> {
 export function workspaceErrorCode(error: unknown): string {
   const payload = error as { error?: { code?: unknown } } | null
   return typeof payload?.error?.code === 'string' ? payload.error.code : ''
+}
+
+/** 引用不携带正文。产物 ID 本身已唯一标识版本。 */
+export interface WorkspaceRef { name: string; path?: string; revision?: string; artifact_id?: string }
+export type WorkspaceCategory = 'favorites' | 'recent' | 'search' | 'saved'
+export type WorkspaceAction = 'create' | 'mkdir' | 'move' | 'copy' | 'favorite' | 'visit'
+
+/** 按空间读取个人索引，服务端过滤失效路径。 */
+export async function workspaceOverview(category: WorkspaceCategory, q = '', offset = 0) {
+  const data = await get<any>(workspacePath() + '/overview?' + query({ category, q, offset }))
+  if (!Array.isArray(data.entries) || typeof data.more !== 'boolean') fail()
+  return { entries: data.entries.map((row: any) => ({ ...entry(row), artifact_id: row.artifact_id as string | undefined })), more: data.more }
+}
+
+export async function workspaceUsage() {
+  const data = await get<any>(workspacePath() + '/overview?category=usage')
+  return { used: positiveNumber(data.used), quota: positiveNumber(data.quota) }
+}
+
+export async function organizeFile(action: WorkspaceAction, path: string, source?: WorkspaceEntry, favorite?: boolean) {
+  return post<{favorite: boolean; revision: string}>(workspacePath() + '/files/actions',
+    { action, path, source: source?.path, revision: source?.revision, favorite })
+}
+
+export async function uploadWorkspaceFile(file: File, path: string) {
+  const form = new FormData()
+  form.append('file', file)
+  return entry(await postUpload(workspacePath() + '/files/upload?' + query({ path }), form))
+}
+
+export async function saveArtifactCopy(id: string, path: string) {
+  return entry(await post(workspacePath() + '/files/save-artifact', { artifact_id: id, path }))
 }

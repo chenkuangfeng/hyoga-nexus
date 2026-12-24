@@ -73,7 +73,7 @@ def versions(api):
         return [row.action for row in db.query(AuditRecord).order_by(AuditRecord.created_at)]
 
 
-def test_listing_marks_managed_directories_read_only(api):
+def test_listing_migrates_legacy_runtime_and_hides_runtime_dirs(api):
     workspace = api.workspace_of(MEMBER)
     for name in ("sessions", "home", "skills", "data", "tmp", "project"):
         (workspace / name).mkdir()
@@ -82,14 +82,18 @@ def test_listing_marks_managed_directories_read_only(api):
 
     payload = api.get(f"{api.base}/files").json()
     by_name = {entry["name"]: entry for entry in payload["entries"]}
-    assert set(by_name) == {"sessions", "home", "skills", "data", "tmp", "project", "AGENTS.md"}
-    assert by_name["sessions"]["readonly"] and by_name["sessions"]["readonly_reason"] == "managed"
-    assert by_name["home"]["readonly"] and by_name["skills"]["readonly"]
-    assert not by_name["data"]["readonly"] and not by_name["tmp"]["readonly"]
-    assert by_name["AGENTS.md"]["readonly"] and by_name["AGENTS.md"]["readonly_reason"] == "protected"
+    assert set(by_name) == {"data", "projects", "AGENTS.md"}
+    assert not by_name["data"]["readonly"] and not by_name["projects"]["readonly"]
+    assert not by_name["AGENTS.md"]["readonly"] and by_name["AGENTS.md"]["readonly_reason"] is None
 
-    nested = api.get(f"{api.base}/files", params={"path": "/project"}).json()
-    assert nested["parent"] == "/" and nested["entries"][0]["path"] == "/project/plan.txt"
+    # Legacy runtime directories were safely moved into sibling runtime/.
+    runtime_dir = workspace.parent / "runtime"
+    for name in ("sessions", "home", "skills", "tmp"):
+        assert (runtime_dir / name).is_dir()
+        assert not (workspace / name).exists()
+
+    nested = api.get(f"{api.base}/files", params={"path": "/projects"}).json()
+    assert nested["parent"] == "/" and nested["entries"][0]["path"] == "/projects/plan.txt"
 
 
 def test_read_save_conflict_delete_and_download(api):
@@ -118,21 +122,32 @@ def test_read_save_conflict_delete_and_download(api):
     assert {"workspace_file.saved", "workspace_file.deleted", "workspace_file.downloaded"} <= set(versions(api))
 
 
-def test_managed_paths_are_readable_but_never_mutable(api):
+def test_managed_paths_cannot_be_written_or_deleted(api):
     workspace = api.workspace_of(MEMBER)
+    # Pre-create runtime/sessions so legacy workspace/sessions stays in place and is still blocked.
+    (workspace.parent / "runtime" / "sessions").mkdir(parents=True, exist_ok=True)
     target = workspace / "sessions" / "s" / "outputs"
     target.mkdir(parents=True)
     (target / "report.txt").write_text("result", encoding="utf-8")
-    read = api.get(f"{api.base}/files/content", params={"path": "/sessions/s/outputs/report.txt"}).json()
-    assert read["content"] == "result" and read["readonly"] and read["readonly_reason"] == "managed"
-    assert api.get(f"{api.base}/files/download", params={"path": "/sessions/s/outputs/report.txt"}).status_code == 200
+    assert api.get(f"{api.base}/files", params={"path": "/sessions"}).status_code == 404
+    assert api.get(f"{api.base}/files/download", params={"path": "/sessions/s/outputs/report.txt"}).status_code == 404
 
     saved = api.put(f"{api.base}/files/content",
-                    json={"path": "/sessions/s/outputs/report.txt", "content": "x", "revision": read["revision"]})
+                    json={"path": "/sessions/s/outputs/report.txt", "content": "x", "revision": "1:6"})
     assert saved.status_code == 403 and saved.json()["error"]["code"] == "workspace_readonly"
     deleted = api.delete(api.base + "/files", params={"path": "/sessions/s/outputs/report.txt"})
     assert deleted.status_code == 403
     assert (target / "report.txt").read_text(encoding="utf-8") == "result"
+
+
+def test_empty_directory_delete_and_non_empty_conflict(api):
+    assert api.post(f"{api.base}/files/actions", json={"action": "mkdir", "path": "/temp_dir"}).status_code == 200
+    assert api.delete(f"{api.base}/files", params={"path": "/temp_dir"}).status_code == 204
+
+    assert api.post(f"{api.base}/files/actions", json={"action": "mkdir", "path": "/busy_dir"}).status_code == 200
+    assert api.post(f"{api.base}/files/actions", json={"action": "create", "path": "/busy_dir/a.txt"}).status_code == 200
+    conflict = api.delete(f"{api.base}/files", params={"path": "/busy_dir"})
+    assert conflict.status_code == 409 and conflict.json()["error"]["code"] == "workspace_directory_not_empty"
 
 
 def test_paths_cannot_escape_and_binary_files_are_marked(api):
@@ -166,3 +181,106 @@ def test_save_requires_a_revision(api):
     (workspace / "notes.txt").write_text("one", encoding="utf-8")
     missing = api.put(f"{api.base}/files/content", json={"path": "/notes.txt", "content": "x"})
     assert missing.status_code == 422  # Pydantic requires the field
+
+
+def test_personal_upload_organization_and_favorites(api):
+    url = api.base + "/files"
+    upload = api.post(url + "/upload", params={"path": "/uploads/a.txt"}, files={"file": ("a.txt", b"abc")})
+    assert upload.status_code == 200, upload.text
+    rev = upload.json()["revision"]
+    def action(action, path, **extra):
+        return api.post(url + "/actions", json=dict(action=action, path=path, **extra))
+    assert action("mkdir", "/projects/X").is_success
+    assert action("favorite", "/uploads/a.txt").json()["favorite"]
+    assert action("copy", "/home/x", source="/uploads/a.txt", revision=rev).status_code == 403
+    assert action("move", "/projects/X/a.txt", source="/uploads/a.txt", revision="old").status_code == 409
+    assert action("move", "/projects/X/a.txt", source="/uploads/a.txt", revision=rev).is_success
+    assert action("create", "/projects/X/a.txt").status_code == 409
+    assert action("copy", "/files/b.txt", source="/projects/X/a.txt", revision=rev).is_success
+    assert api.get(url + "/download", params={"path": "/files/b.txt"}).content == b"abc"
+    overview = api.base + "/overview?category="
+    assert api.get(overview + "favorites").json()["entries"][0]["path"] == "/projects/X/a.txt"
+    assert len(api.get(overview + "search&q=.txt").json()["entries"]) == 2
+    assert api.get(overview + "usage").json()["used"] == 6
+    api.as_(OTHER_MEMBER)
+    assert api.get(overview + "favorites").json()["entries"] == []
+    assert api.get(overview + "recent").json()["entries"] == []
+
+
+def test_organize_blocks_aliases_and_traversal(api):
+    root = api.workspace_of(MEMBER)
+    (root.parent / "runtime" / "home").mkdir(parents=True, exist_ok=True)
+    (root / "home").mkdir()
+    (root / "alias").symlink_to(root / "home", target_is_directory=True)
+    for path in ("/alias/x", "/x/../oops", "/skills/notes", "/sessions/a/x"):
+        assert api.post(api.base + "/files/actions", json={"action": "create", "path": path}).status_code in (400, 403)
+    assert not (root / "home/x").exists()
+    # Owner can create and edit AGENTS.md inside their own workspace.
+    created = api.post(api.base + "/files/actions", json={"action": "create", "path": "/AGENTS.md"})
+    assert created.status_code == 200
+
+
+def test_my_skill_files_readonly_endpoint(api):
+    from nexus_core.platform import new_id, utc_now
+    from nexus_platform.persistence.models import (
+        AgentRecord, SkillRecord, SkillVersionFileRecord, SkillVersionRecord,
+    )
+    now = utc_now()
+    with api.factory() as db, db.begin():
+        user = resolve_user(db, MEMBER)
+        agent = db.query(AgentRecord).filter_by(tenant_id=api.tenant_id).first()
+        assert agent is not None
+        agent_name = agent.name
+        skill = SkillRecord(
+            id=new_id(), tenant_id=api.tenant_id, agent_id=agent.id, name="stock-check",
+            source="private", owner_user_id=user.id, created_by=user.id, created_at=now,
+        )
+        db.add(skill)
+        db.flush()
+        version = SkillVersionRecord(
+            id=new_id(), skill_id=skill.id, tenant_id=api.tenant_id, version=1, content_hash="h1",
+            description="Check stocks", skill_md="---\nname: stock-check\n---\nBody", body="Body",
+            tools=[], trust="user", scan={"verdict": "clean"},
+            build_state="failed", build_error="missing package foo",
+            created_by=user.id, created_at=now,
+        )
+        db.add(version)
+        db.flush()
+        db.add(SkillVersionFileRecord(version_id=version.id, path="scripts/run.py", content="print('ok')\n"))
+        skill_id = skill.id
+
+    res = api.get(f"/api/v1/tenants/{api.tenant_id}/my-skills/{skill_id}/files")
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["name"] == "stock-check"
+    assert body["agent_name"] == agent_name
+    assert body["version"] == 1
+    assert body["build_state"] == "failed"
+    assert body["build_error"] == "missing package foo"
+    assert "Body" in body["skill_md"]
+    assert body["files"] == {"scripts/run.py": "print('ok')\n"}
+
+    api.as_(OTHER_MEMBER)
+    assert api.get(f"/api/v1/tenants/{api.tenant_id}/my-skills/{skill_id}/files").status_code == 404
+
+
+def test_reference_reader_allows_live_edit_for_workspace_files(api):
+    from nexus_worker.file_references import ReferenceReader
+    root = api.workspace_of(MEMBER)
+    target = root / "projects" / "app.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("v1\n", encoding="utf-8")
+    with api.factory() as db:
+        user = resolve_user(db, MEMBER)
+        user_id = user.id
+    ctx = SimpleNamespace(
+        principal=MEMBER,
+        principal_id=user_id,
+        tenant_id=api.tenant_id,
+        file_refs=({"name": "app.py", "path": "/projects/app.py", "revision": "1:3", "virtual": "/workspace/projects/app.py"},),
+    )
+    reader = ReferenceReader(api.factory, ctx, root)
+    reader.check()
+    # Modifying the file in-turn must NOT cause ReferenceReader to block read_file with a stale revision error.
+    target.write_text("v2\n", encoding="utf-8")
+    assert reader.read("/workspace/projects/app.py", 1, 50) is None

@@ -123,8 +123,13 @@ def sandbox_tools():
                                     for e in entries))
 
     async def read_file(arguments, context):
-        chunk = await sandbox_of(context).read_file(arguments['path'], start_line=arguments.get('start_line', 1),
-                                                    max_lines=arguments.get('max_lines', 200))
+        import asyncio
+        sandbox = sandbox_of(context)
+        reader = getattr(context.services, 'reference_reader', None)
+        start, limit = arguments.get('start_line', 1), arguments.get('max_lines', 200)
+        chunk = await asyncio.to_thread(reader.read, arguments['path'], start, limit) if reader else None
+        if chunk is None:
+            chunk = await sandbox.read_file(arguments['path'], start_line=start, max_lines=limit)
         last = chunk.first_line + max(chunk.text.count('\n') + 1 if chunk.text else 0, 1) - 1
         note = (f'[lines {chunk.first_line}-{last} of {chunk.total_lines}; '
                 + (f'continue with start_line={chunk.next_line}]' if chunk.next_line else 'end of file]'))

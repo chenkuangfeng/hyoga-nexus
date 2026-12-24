@@ -126,9 +126,9 @@ export async function getConversation(tenantId: string, sessionId: string): Prom
  * Submit one message as a new Run. `idempotencyKey` must be stable across retries of the same user action,
  * so a retried submit replays the original Run instead of starting a second one.
  */
-export async function submitRun(tenantId: string, sessionId: string, message: string, idempotencyKey: string): Promise<RunView> {
+export async function submitRun(tenantId: string, sessionId: string, message: string, idempotencyKey: string, files: import("./workspace-files").WorkspaceRef[] = []): Promise<RunView> {
   const data = await post<unknown>(`${tenantPath(tenantId)}/sessions/${encodeURIComponent(sessionId)}/runs`,
-    { message }, { headers: { 'Idempotency-Key': idempotencyKey } })
+    { message, ...(files.length ? { file_refs: files.map(({ path, revision, artifact_id }) => artifact_id ? { artifact_id } : { path, revision }) } : {}) }, { headers: { 'Idempotency-Key': idempotencyKey } })
   return requireValid(data, isRunView, 'run')
 }
 

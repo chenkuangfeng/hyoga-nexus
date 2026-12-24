@@ -143,7 +143,7 @@ type = "bwrap"
         capture_output=True, timeout=30, check=True,
     )
     assert decode_result(result.stdout, 100).stdout == 'ok'
-    path = tmp_path / 'shared' / 'tenants/space/users/user/workspace/sessions/session/outputs' / 'result.txt'
+    path = tmp_path / 'shared' / 'tenants/space/users/user/runtime/sessions/session/outputs' / 'result.txt'
     assert path.read_text() == 'ok'
 
 
@@ -202,7 +202,7 @@ def test_e2b_provider_transfers_only_session_and_destroys_instance(tmp_path, mon
     result = asyncio.run(providers.execute_provider(request, settings, config))
     assert result.stdout == 'ok' and killed == [True]
     assert any(path.endswith('input.tar') for path in writes)
-    assert (tmp_path / 'tenants/space/users/user/workspace/sessions/session/outputs' / 'result.txt').read_text() == 'artifact'
+    assert (tmp_path / 'tenants/space/users/user/runtime/sessions/session/outputs' / 'result.txt').read_text() == 'artifact'
 
 
 def test_shared_publication_recovers_interrupted_swap_and_rejects_managed_files(tmp_path, monkeypatch):

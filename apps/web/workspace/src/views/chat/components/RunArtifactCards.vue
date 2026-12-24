@@ -16,7 +16,8 @@ import { COLLAPSED_LIMIT, visibleArtifacts } from '@/utils/runArtifacts'
 import DocumentPreview from '@nexus-web/core/components/document-preview.vue'
 import ArtifactFileIcon from './ArtifactFileIcon.vue'
 
-const props = defineProps<{ items: ArtifactLibraryItem[] }>()
+const props = defineProps<{ items: ArtifactLibraryItem[]; sidebar?: boolean; focusId?: string }>()
+defineEmits<{ locate: [item: ArtifactLibraryItem]; save: [item: ArtifactLibraryItem]; attach: [item: ArtifactLibraryItem] }>()
 const { t } = useI18n()
 
 const expanded = ref(false)
@@ -27,7 +28,7 @@ const previewFailed = ref(false)
 const previewVisible = ref(false)
 const previewActions = ref<HTMLElement | null>(null)
 
-const view = computed(() => visibleArtifacts(props.items, expanded.value))
+const view = computed(() => visibleArtifacts(props.items, expanded.value || !!props.sidebar))
 const canCollapse = computed(() => expanded.value && props.items.length > COLLAPSED_LIMIT)
 const previewFileType = computed(() => {
   const item = previewItem.value
@@ -86,13 +87,15 @@ defineExpose({ openPreview, download, expanded, previewBlob, previewFailed, prev
 
     </div>
     <ul class="run-artifacts__list">
-      <li v-for="item in view.shown" :key="item.id" class="run-artifacts__item">
+      <li v-for="item in view.shown" :key="item.id" class="run-artifacts__item" :class="{ targeted: item.id === focusId }" :data-artifact-id="item.id">
         <ArtifactFileIcon class="run-artifacts__icon" :file-name="item.file_name" />
         <button type="button" class="run-artifacts__open" :disabled="!canPreview(item)"
           :title="canPreview(item) ? t('artifactLibrary.preview') : item.file_name" @click="openPreview(item)">
           <span class="run-artifacts__name" :title="item.file_name">{{ item.file_name }}</span>
-          <span class="run-artifacts__meta">{{ formatArtifactSize(item.file_size) }}</span>
+          <span class="run-artifacts__meta">{{ formatArtifactSize(item.file_size) }} <template v-if="sidebar">· {{ item.session_title || item.session_id }} · {{ item.created_at.slice(0,10) }}</template></span>
         </button>
+        <t-button v-if="!sidebar" size="small" variant="text" shape="square" :aria-label="t('workspacePanel.locate')" :title="t('workspacePanel.locate')" @click="$emit('locate', item)"><t-icon name="folder-open" /></t-button>
+        <slot name="actions" :item="item" />
         <t-button variant="text" shape="square" size="small" :loading="!!downloading[item.id]"
           :title="t('artifactLibrary.download')" :aria-label="`${item.file_name} · ${t('artifactLibrary.download')}`"
           @click="download(item)">
@@ -158,4 +161,5 @@ defineExpose({ openPreview, download, expanded, previewBlob, previewFailed, prev
 .run-artifacts__preview-actions { display: flex; align-items: center; }
 .run-artifacts__preview-body { height: 100%; }
 .run-artifacts__state { display: flex; align-items: center; justify-content: center; min-height: 160px; color: var(--td-text-color-secondary); }
+.targeted { outline: 2px solid var(--td-brand-color); outline-offset: -2px; }
 </style>

@@ -548,6 +548,54 @@ def listing(db: Session, tenant_id: UUID, user_id: UUID, *, agent_id: UUID | Non
     return {'skills': skills, 'drafts': drafts}
 
 
+def skill_files(db: Session, tenant_id: UUID, user_id: UUID, skill_id: UUID, *,
+                version: int | None = None) -> dict[str, Any]:
+    """只读读取本人指定私有技能版本（缺省取最新版本，覆盖构建中或失败态）的正文与附属文件。"""
+    skill = db.scalar(select(SkillRecord).where(
+        SkillRecord.id == skill_id,
+        SkillRecord.tenant_id == tenant_id,
+        SkillRecord.owner_user_id == user_id,
+    ))
+    if skill is None:
+        raise NotFound('skill_not_found')
+    if version is not None:
+        target = db.scalar(select(SkillVersionRecord).where(
+            SkillVersionRecord.skill_id == skill.id,
+            SkillVersionRecord.version == version,
+        ))
+    else:
+        target = db.scalar(select(SkillVersionRecord).where(
+            SkillVersionRecord.skill_id == skill.id,
+        ).order_by(SkillVersionRecord.version.desc()).limit(1))
+    if target is None:
+        raise NotFound('skill_version_not_found')
+    current = db.get(SkillVersionRecord, skill.current_version_id) if skill.current_version_id else None
+    agent_name = ''
+    if skill.agent_id is not None:
+        agent = db.get(AgentRecord, skill.agent_id)
+        agent_name = agent.name if agent else ''
+    file_rows = list(db.scalars(
+        select(SkillVersionFileRecord)
+        .where(SkillVersionFileRecord.version_id == target.id)
+        .order_by(SkillVersionFileRecord.path)
+    ))
+    return {
+        'id': str(skill.id),
+        'name': skill.name,
+        'agent_id': str(skill.agent_id) if skill.agent_id else '',
+        'agent_name': agent_name,
+        'version': target.version,
+        'current_version': current.version if current else None,
+        'build_state': target.build_state,
+        'build_error': target.build_error,
+        'description': target.description or '',
+        'verdict': (target.scan or {}).get('verdict') if target.scan else None,
+        'created_at': target.created_at.isoformat(),
+        'skill_md': target.skill_md,
+        'files': {row.path: row.content for row in file_rows},
+    }
+
+
 def visible_versions(db: Session, tenant_id: UUID, user_id: UUID, *, agent_id: UUID) -> dict[str, SkillVersionRecord]:
     """name -> current version of the private skills a Run of this user on ``agent_id`` may use: not archived, ready,
     not superseded."""

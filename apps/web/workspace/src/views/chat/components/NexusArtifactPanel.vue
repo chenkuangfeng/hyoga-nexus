@@ -5,10 +5,10 @@ import { useI18n } from 'vue-i18n'
 import { listArtifactLibrary, type ArtifactLibraryItem } from '@nexus-web/core/api/artifacts'
 import RunArtifactCards from './RunArtifactCards.vue'
 
-const props = defineProps<{ items: ArtifactLibraryItem[]; loading: boolean; error: boolean }>()
+const props = defineProps<{ items: ArtifactLibraryItem[]; loading: boolean; error: boolean; initial?: "session" | "all"; focusId?: string; noSession?: boolean }>()
 const emit = defineEmits<{ retry: [] }>()
 const { t } = useI18n()
-const scope = ref<'session' | 'all'>('session')
+const scope = ref<'session' | 'all'>(props.initial || 'session')
 const page = ref(1)
 const allItems = ref<ArtifactLibraryItem[]>([])
 const total = ref(0)
@@ -43,26 +43,29 @@ function retry() {
 watch([scope, page], () => {
   if (scope.value === 'all') void loadAll()
   else { request++; allLoading.value = false }
-})
+}, { immediate: true })
 onBeforeUnmount(() => { request++ })
 </script>
 
 <template>
   <div class="nexus-artifact-panel">
-    <div class="artifact-filters">
+    <div v-if="!noSession" class="artifact-filters">
       <div class="artifact-scope" role="group" :aria-label="t('chat.sandbox.artifactScope')">
         <button type="button" :aria-pressed="scope === 'session'" @click="scope = 'session'">{{ t('chat.sandbox.artifactsSession') }}</button>
         <button type="button" :aria-pressed="scope === 'all'" @click="scope = 'all'">{{ t('chat.sandbox.artifactsAll') }}</button>
       </div>
     </div>
+    <slot v-if="scope === 'session'" />
     <t-loading :loading="busy">
       <t-alert v-if="failed" theme="error" :message="t('consoleLayout.artifactFailed')">
         <template #operation><t-button variant="text" @click="retry">{{ t('common.retry') }}</t-button></template>
       </t-alert>
-      <RunArtifactCards v-else-if="visibleItems.length" :key="`${scope}:${page}`" :items="visibleItems" />
+      <RunArtifactCards v-else-if="visibleItems.length" :key="`${scope}:${page}`" :items="visibleItems" sidebar :focus-id="focusId">
+        <template #actions="{item}"><slot name="actions" :item="item" /></template>
+      </RunArtifactCards>
       <t-empty v-else-if="!busy" :description="t('consoleLayout.artifactEmpty')" />
     </t-loading>
-    <t-pagination v-if="scope === 'all' && total > 30" v-model="page" :total="total" :page-size="30" :show-page-size="false" size="small" />
+    <t-pagination v-if="scope === 'all' && total > 30" v-model="page" :total="total" :page-size="30" :show-page-size="false" size="small" simple />
   </div>
 </template>
 

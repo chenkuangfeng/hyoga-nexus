@@ -234,6 +234,7 @@ def skill_workspace_for(workspace_root: Path, *, tenant_dir: str, user_dir: str,
         layout = WorkspaceLayout(workspace_root.resolve(), tenant_dir, user_dir)
         from .paths import check_user_layout
         check_user_layout(layout.owner)
+        layout.migrate_legacy()
         path = layout.skills('private')
         base = layout.drafts(session_dir) if session_dir is not None else None
     except ValueError:
