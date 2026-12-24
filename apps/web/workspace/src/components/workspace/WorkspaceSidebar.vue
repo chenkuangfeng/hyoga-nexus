@@ -558,7 +558,7 @@ import {
   type WorkspaceListing,
   type WorkspaceRef,
 } from '@nexus-web/core/api/workspace-files'
-import { formatFileSize } from '@nexus-web/core/utils/files'
+import { formatFileSize, getFileIcon } from '@nexus-web/core/utils/files'
 import { useAuthStore } from '@nexus-web/core/stores/auth'
 import { useConfirmDelete } from '@nexus-web/core/components/settings/useConfirmDelete'
 import PanelResizeHandle from '@/components/PanelResizeHandle.vue'
@@ -897,7 +897,7 @@ async function upload(event: Event) {
 function entryIcon(entry: WorkspaceEntry): string {
   if (entry.directory) return 'folder'
   if (entry.readonly) return 'lock-on'
-  return 'file'
+  return getFileIcon(entry.name)
 }
 
 async function loadDirectory(path: string, options: { silent?: boolean } = {}) {

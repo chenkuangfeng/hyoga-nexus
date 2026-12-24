@@ -29,7 +29,7 @@ function setup(t: TestContext, api: Record<string, unknown>, confirm: (options: 
     'tdesign-vue-next': { MessagePlugin: { success() {}, error() {} } },
     '@nexus-web/core/api/workspace-files': api,
     '@nexus-web/core/stores/auth': { useAuthStore: () => auth },
-    '@nexus-web/core/utils/files': { formatFileSize: (value: number) => `${value}B` },
+    '@nexus-web/core/utils/files': { formatFileSize: (value: number) => `${value}B`, getFileIcon: () => 'file' },
     '@nexus-web/core/components/settings/useConfirmDelete': { useConfirmDelete: () => confirm },
     '@/stores/workspacePanel': {
       useWorkspacePanelStore: () => store,

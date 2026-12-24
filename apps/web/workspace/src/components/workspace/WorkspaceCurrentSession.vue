@@ -88,7 +88,7 @@
           class="ws-current__ref-row"
           @click="$emit('locateRef', refItem)"
         >
-          <t-icon name="link" size="14px" />
+          <t-icon :name="getFileIcon(refItem.name || refItem.path || '')" size="14px" />
           <span class="ws-current__name" :title="refItem.path || refItem.name">
             {{ refItem.path || refItem.name }}
           </span>
@@ -105,6 +105,7 @@ import type { ArtifactLibraryItem } from '@nexus-web/core/api/artifacts'
 import type { WorkspaceRef } from '@nexus-web/core/api/workspace-files'
 import { listMySkills, type MySkill, type MySkillDraft } from '@nexus-web/core/api/nexus-agents'
 import { useAuthStore } from '@nexus-web/core/stores/auth'
+import { getFileIcon } from '@nexus-web/core/utils/files'
 import { useWorkspacePanelStore } from '@/stores/workspacePanel'
 import RunArtifactCards from '@/views/chat/components/RunArtifactCards.vue'
 
