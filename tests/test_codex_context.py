@@ -112,3 +112,77 @@ def test_customer_prompt_uses_only_authorized_sections_once():
     assert "## AGENTS.md spec" not in automated
     assert "## Reference information" not in automated
     assert "MCP" not in automated and "project/" not in automated and "projects/" not in automated
+
+
+def test_history_seed_separates_turns_with_blank_lines():
+    plan = project_input(
+        (
+            ModelMessage("user", "第一轮问题"),
+            ModelMessage("assistant", "第一轮回答"),
+            ModelMessage("user", "第二轮问题"),
+            ModelMessage("assistant", "第二轮回答"),
+            ModelMessage("user", "当前问题"),
+        ),
+        None,
+        4096,
+        512,
+    )
+    assert "[user] 第一轮问题\n[assistant] 第一轮回答\n\n[user] 第二轮问题\n[assistant] 第二轮回答" in plan.history
+
+
+def test_codex_sync_signature_ignores_per_turn_file_refs_and_memory_recall(tmp_path):
+    from types import SimpleNamespace
+    from nexus_core.platform import new_id, utc_now
+    from nexus_platform.persistence.database import create_database_engine, session_factory
+    from nexus_platform.persistence.models import Base, RunRecord, SessionRecord, TenantRecord, UserRecord, AgentRecord
+    from nexus_platform.runs.codex_sync import signature
+
+    engine = create_database_engine(f"sqlite:///{tmp_path / 'sync.db'}")
+    Base.metadata.create_all(engine)
+    factory = session_factory(engine)
+    tid, uid, aid, sid, r1, r2 = (new_id() for _ in range(6))
+    now = utc_now()
+    with factory() as db, db.begin():
+        db.add(UserRecord(id=uid, email="u@t.test", display_name="U", created_at=now))
+        db.add(TenantRecord(id=tid, name="T", status="active", created_by=uid, created_at=now, updated_at=now))
+        db.add(AgentRecord(id=aid, tenant_id=tid, name="A", description="", runtime_type="codex",
+                           instructions="", status="active", created_by=uid, created_at=now, updated_at=now))
+        db.add(SessionRecord(id=sid, tenant_id=tid, owner_user_id=uid, agent_id=aid,
+                             runtime_type="codex", title="Chat", status="active", created_at=now, updated_at=now))
+        db.add(RunRecord(
+            id=r1, tenant_id=tid, session_id=sid, principal_id=uid, status="completed",
+            attempt=1, idempotency_key="k1", request_hash="h1", created_at=now,
+            config_snapshot={"runtime_type": "codex", "authorized_at": "t1", "file_refs": [{"path": "/uploads/a.pdf"}]},
+        ))
+        db.add(RunRecord(
+            id=r2, tenant_id=tid, session_id=sid, principal_id=uid, status="running",
+            attempt=1, idempotency_key="k2", request_hash="h2", created_at=now,
+            config_snapshot={"runtime_type": "codex", "authorized_at": "t2"},
+        ))
+
+    resident = ContextBlock("memory:resident", "memory", "system", "system_catalog", 35, "- prefer tables")
+    recall_1 = ContextBlock("memory:recall", "memory", "user", "history_prefix", 10, "- recall turn 1")
+    recall_2 = ContextBlock("memory:recall", "memory", "user", "history_prefix", 10, "- recall turn 2")
+
+    def make_ctx(run_id, blocks):
+        return SimpleNamespace(
+            run_id=run_id,
+            session_id=sid,
+            codex_policy_digest="policy-1",
+            provider="openai",
+            model_name="gpt-5",
+            handoff_id=None,
+            context_blocks=tuple(blocks),
+            messages=(),
+        )
+
+    with factory() as db:
+        sig1 = signature(db, make_ctx(r1, [resident, recall_1]), completed=True)
+        sig2 = signature(db, make_ctx(r2, [resident, recall_2]), completed=False)
+        sig_changed_resident = signature(
+            db,
+            make_ctx(r2, [ContextBlock("memory:resident", "memory", "system", "system_catalog", 35, "- changed")]),
+            completed=False,
+        )
+    assert sig1["scope"] == sig2["scope"]
+    assert sig1["scope"] != sig_changed_resident["scope"]

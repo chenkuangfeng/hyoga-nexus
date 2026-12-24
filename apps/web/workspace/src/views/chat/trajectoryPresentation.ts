@@ -115,3 +115,72 @@ export function toolDefinitions(snapshot: Record<string, unknown>): PresentedToo
       metadata: Object.fromEntries(Object.entries(tool).filter(([key]) => !['name', 'description', 'parameters'].includes(key))) }]
   })
 }
+
+const STANDARD_HTML_TAGS = new Set([
+  'a', 'abbr', 'article', 'aside', 'b', 'blockquote', 'br', 'button', 'caption', 'code', 'col', 'colgroup',
+  'dd', 'del', 'details', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4',
+  'h5', 'h6', 'header', 'hr', 'i', 'img', 'ins', 'kbd', 'li', 'main', 'mark', 'math', 'nav', 'ol', 'p', 'pre',
+  'q', 's', 'section', 'small', 'span', 'strong', 'sub', 'summary', 'sup', 'svg', 'table', 'tbody', 'td',
+  'tfoot', 'th', 'thead', 'time', 'tr', 'u', 'ul',
+])
+
+const FENCE_TOGGLE_RE = /^\s*(```+|~~~+)/
+const STANDALONE_XML_TAG_RE = /^<\/?([a-zA-Z][a-zA-Z0-9_:-]*)(?:\s[^<>]*)?\/?>$/
+const SINGLE_LINE_XML_LEAF_RE = /^<([a-zA-Z][a-zA-Z0-9_:-]*)(?:\s[^<>]*)?>([^<]*)<\/\1>$/
+
+function inlineCodeToken(raw: string): string {
+  const runs = raw.match(/`+/g)
+  const fence = '`'.repeat((runs ? Math.max(...runs.map(r => r.length)) : 0) + 1)
+  const pad = raw.startsWith('`') || raw.endsWith('`') ? ' ' : ''
+  return `${fence}${pad}${raw}${pad}${fence}`
+}
+
+/**
+ * Prevent custom prompt/context XML fences (e.g. `<prior_conversation_transcript>`,
+ * `<reference_data>`, `<user_memory>`, `<environment_context>`) from being swallowed as raw HTML
+ * blocks by marked and subsequently stripped by DOMPurify, which otherwise collapses all newlines
+ * inside the block into a single paragraph. Display-only; saved snapshots stay untouched.
+ */
+export function prepareTrajectoryMarkdown(text: string): string {
+  if (!text || !text.includes('<')) return text
+  const lines = text.split('\n')
+  const out: string[] = []
+  let activeFence = ''
+
+  for (const line of lines) {
+    const fenceMatch = FENCE_TOGGLE_RE.exec(line)
+    if (fenceMatch) {
+      const marker = fenceMatch[1]
+      if (!activeFence) {
+        activeFence = marker[0]
+      } else if (marker[0] === activeFence) {
+        activeFence = ''
+      }
+      out.push(line)
+      continue
+    }
+    if (activeFence) {
+      out.push(line)
+      continue
+    }
+
+    const trimmed = line.trim()
+    const standalone = STANDALONE_XML_TAG_RE.exec(trimmed)
+    if (standalone && !STANDARD_HTML_TAGS.has(standalone[1].toLowerCase())) {
+      if (out.length && out[out.length - 1] !== '') out.push('')
+      out.push(inlineCodeToken(trimmed))
+      out.push('')
+      continue
+    }
+
+    const leaf = SINGLE_LINE_XML_LEAF_RE.exec(trimmed)
+    if (leaf && !STANDARD_HTML_TAGS.has(leaf[1].toLowerCase())) {
+      out.push(inlineCodeToken(trimmed))
+      continue
+    }
+
+    out.push(line)
+  }
+
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}

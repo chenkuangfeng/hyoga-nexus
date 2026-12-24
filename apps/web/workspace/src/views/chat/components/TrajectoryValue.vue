@@ -2,14 +2,14 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { renderDocumentPreviewMarkdown } from '@nexus-web/core/utils/documentPreviewMarkdown'
-import { readableValue } from '../trajectoryPresentation'
+import { prepareTrajectoryMarkdown, readableValue } from '../trajectoryPresentation'
 
 /** 只读数据树；正文可选安全 Markdown，参数默认按原文展示；不改写传入值。 */
 const props = withDefaults(defineProps<{ value: unknown; parseText?: boolean; markdown?: boolean }>(), { parseText: false, markdown: false })
 const { t } = useI18n()
 const value = computed(() => props.parseText ? readableValue(props.value) : props.value)
 const markdownHtml = computed(() => props.markdown && typeof value.value === 'string'
-  ? renderDocumentPreviewMarkdown(value.value) : '')
+  ? renderDocumentPreviewMarkdown(prepareTrajectoryMarkdown(value.value)) : '')
 const fields = computed<Array<[string, unknown]> | null>(() => value.value !== null && typeof value.value === 'object' && !Array.isArray(value.value)
   ? Object.entries(value.value) : null)
 </script>

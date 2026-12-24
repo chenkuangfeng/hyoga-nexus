@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readableValue, presentedToolCalls, requestSegments, groupRequestSegments, toolDefinitions, type RequestGroup } from './trajectoryPresentation'
+import { readableValue, presentedToolCalls, requestSegments, groupRequestSegments, toolDefinitions, prepareTrajectoryMarkdown, type RequestGroup } from './trajectoryPresentation'
 
 test('structured content uses fields while literal and malformed text stays unchanged', () => {
   assert.deepEqual(readableValue('{"rows":[{"ok":false,"n":0}]}'), { rows: [{ ok: false, n: 0 }] })
@@ -80,4 +80,36 @@ test('parallel results pair by ID in reverse order; ambiguous and missing IDs re
   ])
   assert.deepEqual(segments.slice(5).map(segment => segment.kind), ['result', 'result', 'result'])
   assert.ok(segments.slice(2, 5).every(segment => segment.kind === 'call' && !segment.result))
+})
+
+test('prepareTrajectoryMarkdown isolates custom XML fences so Markdown and line breaks survive sanitization', () => {
+  const customPrompt = [
+    '## Skills',
+    'Load when needed.',
+    '<reference_data source="skills:catalog">',
+    '- skill-a: desc',
+    '- skill-b: desc',
+    '</reference_data>',
+    '',
+    '<environment_context>',
+    '  <cwd>/workspace</cwd>',
+    '  <shell>bash</shell>',
+    '</environment_context>',
+    '',
+    '```xml',
+    '<reference_data source="literal">',
+    '```',
+  ].join('\n')
+
+  const prepared = prepareTrajectoryMarkdown(customPrompt)
+  assert.match(prepared, /\n\n`<reference_data source="skills:catalog">`\n\n- skill-a: desc\n- skill-b: desc\n\n`<\/reference_data>`/)
+  assert.match(prepared, /`<environment_context>`\n\n`<cwd>\/workspace<\/cwd>`\n`<shell>bash<\/shell>`\n\n`<\/environment_context>`/)
+  assert.match(prepared, /```xml\n<reference_data source="literal">\n```/)
+
+  const transcript = '<prior_conversation_transcript>\nHistorical reference only.\n\n[user] 你好\n[assistant] 你好！\n</prior_conversation_transcript>'
+  const preparedTranscript = prepareTrajectoryMarkdown(transcript)
+  assert.equal(
+    preparedTranscript,
+    '`<prior_conversation_transcript>`\n\nHistorical reference only.\n\n[user] 你好\n[assistant] 你好！\n\n`</prior_conversation_transcript>`',
+  )
 })

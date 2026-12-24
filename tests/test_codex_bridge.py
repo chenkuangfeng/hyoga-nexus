@@ -21,6 +21,11 @@ def test_custom_tool_history_and_limit():
     assert [m.role for m in request.messages] == ["system", "system", "assistant", "tool"]
     assert json.loads(request.messages[-2].tool_calls[0].arguments) == {"input": "patch"}
     assert request.messages[-1].tool_call_id == "id"
+    multi, _ = translate({"input": [{"role": "user", "content": [
+        {"type": "input_text", "text": "Part 1"},
+        {"type": "input_text", "text": "Part 2"},
+    ]}]}, 512)
+    assert multi.messages[0].content == "Part 1\n\nPart 2"
     with pytest.raises(ValueError):
         translate({"input": [{"role": "user", "content": [{"type": "input_image"}]}]}, 512)
 

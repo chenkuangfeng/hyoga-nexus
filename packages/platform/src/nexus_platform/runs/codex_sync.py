@@ -13,12 +13,16 @@ from .context import ExecutionContext
 def signature(db: Session, context: ExecutionContext, *, completed: bool) -> dict:
     """绑定已授权来源与配置。跨分支沿用原消息标识，忽略启动失败且没有回复的请求。"""
     run = db.get(RunRecord, context.run_id)
-    config = {k: v for k, v in run.config_snapshot.items() if k != "authorized_at"}
-    # 角色提示词、语言和知识库名称只改变基础指令，可以随 thread/resume 覆盖；其余声明仍须一致。
+    # authorized_at 与当轮 file_refs 随单次提交变化，不改变会话级策略，不应触发线程重建。
+    config = {k: v for k, v in run.config_snapshot.items() if k not in ("authorized_at", "file_refs")}
+    # 角色提示词、语言和知识库名称只改变基础指令，可以随 thread/resume 覆盖；
+    # memory:recall 是按当轮 query 动态召回的用户侧参考块，每轮随输入附带，不构成重建条件；
+    # 若曾注入的记忆被归档或撤销，下方 sources（histories_allowed）仍会触发安全重建。
     prompt_sources = {"agent", "channel", "knowledge"}
+    per_turn_keys = {"memory:recall"}
     scope = context_digest([context.codex_policy_digest, config, context.provider, context.model_name, context.handoff_id,
                             [(b.key, b.digest, b.trust) for b in context.context_blocks
-                             if b.source not in prompt_sources]])
+                             if b.source not in prompt_sources and b.key not in per_turn_keys]])
     visible = {m.source_id for m in context.messages if m.source_id}
     rows = db.execute(select(MessageRecord.id, MessageRecord.sequence, MessageRecord.run_id,
                              MessageRecord.role, RunRecord.status).outerjoin(

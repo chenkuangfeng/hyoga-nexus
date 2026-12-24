@@ -74,7 +74,7 @@ def _text(parts):
         return parts
     if not isinstance(parts, list) or any(p.get("type") not in ("text", "input_text", "output_text") for p in parts):
         raise ValueError
-    return "\n".join(p["text"] for p in parts)
+    return "\n\n".join(p["text"] for p in parts)
 
 
 def translate(body: dict, limit: int, *, platform_names: set[str] | None = None) -> tuple[ModelRequest, set[str]]:

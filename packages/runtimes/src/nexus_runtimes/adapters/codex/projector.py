@@ -364,9 +364,9 @@ def _history_seed(messages: list[ModelMessage], allowance: int) -> str:
     """从最近任务向前保留完整用户轮次，工具调用与结果共同进退。"""
     if not messages:
         return ""
-    prefix = "<prior_conversation_transcript>\nHistorical reference only.\n"
+    prefix = "<prior_conversation_transcript>\nHistorical reference only.\n\n"
     suffix = "\n</prior_conversation_transcript>"
-    omitted = "[Earlier history omitted]\n"
+    omitted = "[Earlier history omitted]\n\n"
     groups: list[list[str]] = []
     for message in messages:
         if not groups or user_boundary(message):
@@ -376,7 +376,7 @@ def _history_seed(messages: list[ModelMessage], allowance: int) -> str:
     kept = []
     for i in reversed(range(len(groups))):
         group = "\n".join(groups[i])
-        cost = estimate_tokens(group + "\n")
+        cost = estimate_tokens(group + "\n\n")
         if cost + (estimate_tokens(omitted) if i else 0) > remaining:
             if remaining < estimate_tokens(omitted):
                 return ""
@@ -384,7 +384,7 @@ def _history_seed(messages: list[ModelMessage], allowance: int) -> str:
             break
         kept.append(group)
         remaining -= cost
-    return prefix + "\n".join(reversed(kept)) + suffix
+    return prefix + "\n\n".join(reversed(kept)) + suffix
 
 
 def project_input(messages: tuple[ModelMessage, ...], snapshot: RunContextSnapshot | None,
