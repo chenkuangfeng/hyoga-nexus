@@ -113,6 +113,13 @@ def test_customer_prompt_uses_only_authorized_sections_once():
     assert "## Reference information" not in automated
     assert "MCP" not in automated and "project/" not in automated and "projects/" not in automated
 
+    authoring = custom_base_instructions(
+        blocks=blocks[:2], operations=frozenset({"manage_skill", "save_skill", "skill.import"}),
+        automated=False, progress_hint=False, outputs_relative="../runtime/sessions/test/outputs", tool_access="standard",
+    )
+    assert "Skill drafts live under `skill-drafts/<name>/`" in authoring
+    assert "NEVER under `skills/`, `.codex/skills/`, or `.agents/skills/`" in authoring
+
 
 def test_history_seed_separates_turns_with_blank_lines():
     plan = project_input(

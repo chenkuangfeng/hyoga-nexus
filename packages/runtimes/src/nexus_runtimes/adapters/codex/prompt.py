@@ -75,7 +75,7 @@ def reference_fence(source: str, body: str) -> str:
     return f'<reference_data source="{safe_source}">\n{safe_body}\n</reference_data>'
 
 
-def _workspace_summary(outputs: str, automated: bool, tool_access: str) -> str:
+def _workspace_summary(outputs: str, automated: bool, tool_access: str, *, drafts: str = "") -> str:
     """复用共享 ``workspace_section``，只提供相对于真实 cwd 的输出路径。"""
     return workspace_section(
         root=".",
@@ -83,6 +83,7 @@ def _workspace_summary(outputs: str, automated: bool, tool_access: str) -> str:
         tool_access=tool_access,
         automated=automated,
         data_env="$NEXUS_DATA_DIR",
+        drafts=drafts,
         protect_root_instructions=True,
     )
 
@@ -106,9 +107,11 @@ def _platform_resources_summary(operations: frozenset[str], *, run_skill_enabled
         lines.append(f"Use Nexus MCP (`toolbox`) as needed to access authorized platform resources{detail}.")
         if operations & {"manage_skill", "save_skill", "skill.import"}:
             lines.append(
-                "For private platform skills, either use `manage_skill`/`save_skill` via `toolbox`, or author and "
-                "test files under `skill-drafts/<name>/` (`$NEXUS_SKILL_DRAFTS_DIR`) and sync/save via `toolbox` "
-                "(`save_skill` or `skill.import`); do not write platform skills into `.codex/skills/`."
+                "Skill authoring rule (overrides default skill paths): whenever the user asks to create, edit, "
+                "or test a skill—including when following `skill-creator` workflows—ALWAYS place draft files under "
+                "`skill-drafts/<name>/` (`$NEXUS_SKILL_DRAFTS_DIR/<name>/`), NEVER under `skills/`, `.codex/skills/`, "
+                "or `.agents/skills/`. After editing, call `toolbox` with `save_skill` (or `skill.import`) to sync "
+                "and publish it as a platform private skill; for simple edits you may also call `manage_skill` directly."
             )
     if run_skill_enabled:
         lines.append("Use `run_skill` when a bound skill requires sandboxed script execution.")
@@ -154,7 +157,8 @@ def custom_base_instructions(
         parts.append(AGENTS_MD_SPEC)
 
     parts.append(WORKING_GUIDELINES)
-    parts.append(_workspace_summary(outputs_relative, automated, tool_access))
+    drafts_hint = "skill-drafts/<name>/" if (not automated and (operations & {"manage_skill", "save_skill", "skill.import"})) else ""
+    parts.append(_workspace_summary(outputs_relative, automated, tool_access, drafts=drafts_hint))
 
     platform_summary = _platform_resources_summary(operations, run_skill_enabled=run_skill_enabled)
     if platform_summary:

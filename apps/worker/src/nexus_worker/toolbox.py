@@ -74,8 +74,13 @@ def snapshot(workspace: Path, path: str) -> dict:
     """逐段从目录描述符读取不可变文本快照。拒绝链接与越界，忽略测试缓存并校验草稿白名单。"""
     from nexus_sandbox.paths import managed
     parts = path.split("/")
-    if not parts or managed(parts):
+    if not parts:
         raise ValueError("path must be a readable skill directory inside the user workspace")
+    if managed(parts):
+        raise ValueError(
+            "skills/, sessions/, home/, and tmp/ are reserved directories; "
+            "place skill drafts under skill-drafts/<name>/ and retry"
+        )
     if (not hasattr(os, "O_NOFOLLOW") or len(parts) > 10 or any(
             not p or p.startswith(".") or "\\" in p or ":" in p for p in parts)):
         raise ValueError("path must be a readable skill directory inside the user workspace")
@@ -193,6 +198,10 @@ def toolbox_definition(offered: dict[str, ToolDefinition], *, skills: bool, call
     if skills:
         description += ("\nSkills: use action=\"load\" with name (and optional version/source) to read an "
                         "authorized skill; use action=\"search\" to find more.")
+    if offered.keys() & {"manage_skill", "save_skill", "skill.import"}:
+        description += ("\nSkill authoring: ALWAYS put skill draft files under skill-drafts/<name>/ "
+                        "(never skills/, .codex/skills/, or .agents/skills/) and call save_skill or "
+                        "skill.import to publish to Nexus.")
     if callable_tools:
         description += ("\nUse action=\"call\" with name and arguments. Pass request_id for writes to keep the "
                         "operation idempotent; use action=\"search\" when a nested argument needs its full JSON Schema.")
