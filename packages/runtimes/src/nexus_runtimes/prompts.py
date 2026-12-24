@@ -1,15 +1,26 @@
-"""Native 与外部执行器共用的进度要求和授权上下文选择。"""
+"""Native 与外部执行器共用的规则常量、进度要求和授权上下文选择。"""
 from __future__ import annotations
 
 from collections.abc import Iterable
 
 from nexus_core.runtime.context import ContextBlock
+from nexus_core.runtime.prompts import (
+    COMMUNICATION,
+    CORE,
+    KNOWLEDGE,
+    MEMORY,
+    PUBLIC_PROGRESS_HINT,
+    REFERENCE,
+)
 
-PUBLIC_PROGRESS_HINT = (
-    'Answer simple requests directly. For substantial multi-step tasks, briefly share your approach '
-    'or key confirmed findings in one short sentence in the user’s language, include needed tool calls '
-    'in the same response, and keep working without waiting for acknowledgment. '
-    'Do not repeat previous updates, narrate routine calls, or claim results you have not verified.'
+__all__ = (
+    "CORE",
+    "COMMUNICATION",
+    "REFERENCE",
+    "MEMORY",
+    "KNOWLEDGE",
+    "PUBLIC_PROGRESS_HINT",
+    "prompt_sections",
 )
 
 

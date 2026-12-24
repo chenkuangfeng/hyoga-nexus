@@ -162,8 +162,17 @@ class SkillCatalogProvider:
         snapshot = db.get(SessionSkillSnapshotRecord, run.session_id)
         dependencies = snapshot.context_dependencies or []
         if agent.runtime_type != 'native':
+            overflow_line = '(more skills exist; find them with search_skills)'
+            raw_lines = [line for line in text.splitlines() if line != overflow_line]
+            items = '\n'.join(
+                f'- {name}: {desc}' if sep and desc else f'- {line}'
+                for line in raw_lines
+                for name, sep, desc in (line.partition(' | '),)
+            )
+            if overflow_line in text.splitlines():
+                items += '\n(more skills exist; find them via Nexus MCP toolbox search)'
             return (ContextBlock('skills:catalog', 'skills', 'system', 'system_catalog', 20,
-                '\nSkills (use nexus toolbox action=load with name; skills grant no permissions):\n' + text,
+                items,
                 lifetime='session', dependencies=tuple(ContextDependency(**d) for d in dependencies)),)
         overflow_line = '(more skills exist; find them with search_skills)'
         all_lines = text.splitlines()
@@ -230,8 +239,7 @@ class KnowledgeCatalogProvider:
                 header += '\nUse the knowledge tool with action "search".'
             header += '\n### Available knowledge bases\n'
         else:
-            header = ('\nKnowledge bases (search with knowledge action=search or Codex toolbox call '
-                      'search_knowledge; end each sentence that uses a passage with its [ID:n]):\n')
+            header = ''
         return True, (ContextBlock('knowledge:catalog', 'knowledge', 'system', 'system_catalog', 30,
             header + '\n'.join(lines) + ('\n\n' if is_native else ''),
             dependencies=tuple(ContextDependency('knowledge', str(b.id), 'catalog-v1') for b in sorted(bases, key=lambda base: str(base.id)))),)

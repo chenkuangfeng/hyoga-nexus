@@ -559,6 +559,7 @@ async def execute_codex_context(
 
         async with contextlib.AsyncExitStack() as stack:
             bridge = None
+            exposed_run_skill = False
             if platform_tools or writable or run_skill_enabled:
                 toolbox = Toolbox(store, token, approval, workspace_holder.workspace_dir,
                                   platform_tools, authoring=handler,
@@ -572,6 +573,7 @@ async def execute_codex_context(
                                                        callable_tools=toolbox.callable_tools),)
                     if toolbox.run_skill_enabled and handler is not None:
                         codex_tools += (handler.definitions["run_skill"],)
+                        exposed_run_skill = True
                     extra_env["NEXUS_MCP_BEARER_TOKEN"] = toolbox.key
                     secrets_to_redact.append(toolbox.key)
                     extra_args.extend([
@@ -585,9 +587,10 @@ async def execute_codex_context(
                     blocks=context.context_blocks or (), progress_hint=context.public_progress,
                     outputs_relative=Path(os.path.relpath(workspace_holder.outputs_dir, workspace)).as_posix(),
                     automated=automation_meta is not None, operations=frozenset(offered),
+                    tool_access=effective_tool_access, run_skill_enabled=exposed_run_skill,
                 )
             store.context = replace(store.context, codex_policy_digest=context_digest([
-                "codex-business-v2", mode, settings.network_access, settings.strict_isolation, overrides,
+                "codex-business-v3", mode, settings.network_access, settings.strict_isolation, overrides,
                 automation_meta is not None, sorted(writable), sorted(offered), effective_tool_access,
                 skill_versions, context_digest(rules), context_digest(global_rules),
             ]))

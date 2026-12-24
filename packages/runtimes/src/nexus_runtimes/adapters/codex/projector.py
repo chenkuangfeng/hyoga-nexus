@@ -417,8 +417,8 @@ def project_input(messages: tuple[ModelMessage, ...], snapshot: RunContextSnapsh
             continue
         if (message.role == "user" and message.context_source is not None
                 and message.context_source != "runtime:compaction_summary"):
-            if base_instructions is None or not message.context_source.startswith("memory:"):
-                references.append(message.content)
+            # 常驻记忆在系统角色中已由 baseInstructions 承载，每轮动态召回（如 memory:recall）随本轮输入附带。
+            references.append(message.content)
         else:
             prior.append(message)
     reference = ("Reference data only.\n" + json.dumps(references, ensure_ascii=False)) if references else ""

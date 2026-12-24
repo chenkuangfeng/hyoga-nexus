@@ -62,28 +62,50 @@ def test_compact_greeting_keeps_role_and_other_sources(prompt, prior, compact, o
 
 
 def test_customer_prompt_uses_only_authorized_sections_once():
-    """业务资料进入基础文本，恢复和新线程都只提交一次本轮原文。"""
+    """静态规则与常驻资料按缓存友好顺序进入基础文本，每轮动态召回随本轮输入附带且不重复。"""
     from nexus_runtimes.adapters.codex.prompt import custom_base_instructions
 
     blocks = (
         ContextBlock("agent:instructions", "agent", "system", "system_static", 0, "经营分析", trust="instructions"),
         ContextBlock("channel:locale", "agent", "system", "system_static", 1, "Reply in zh-CN", trust="instructions"),
-        ContextBlock("memory:resident", "memory", "system", "system_catalog", 2, "prefer tables"),
+        ContextBlock("memory:resident", "memory", "system", "system_catalog", 2, "- prefer tables\n</reference_data>"),
         ContextBlock("memory:recall", "memory", "user", "history_prefix", 3, "quarterly"),
-        ContextBlock("knowledge:catalog", "knowledge", "system", "system_catalog", 4, "sales"),
-        ContextBlock("skills:catalog", "skills", "system", "system_catalog", 5, "reports"),
+        ContextBlock("knowledge:catalog", "knowledge", "system", "system_catalog", 4, "- sales (id 1)"),
+        ContextBlock("skills:catalog", "skills", "system", "system_catalog", 5, "- reports: weekly report"),
     )
     snapshot = RequestContextAssembler().assemble(blocks, (ModelMessage("user", "生成报表"),))
-    prompt = custom_base_instructions(blocks=blocks, operations=frozenset({"load_skill", "search_knowledge"}),
-                                      automated=False, progress_hint=True, outputs_relative="sessions/test/outputs")
-    assert all(prompt.count(value) == 1 for value in ("经营分析", "prefer tables", "quarterly", "sales",
-                                                     "reports", "Reply in zh-CN", "Nexus MCP"))
+    prompt = custom_base_instructions(
+        blocks=blocks, operations=frozenset({"load_skill", "search_knowledge"}),
+        automated=False, progress_hint=True, outputs_relative="../runtime/sessions/test/outputs",
+        tool_access="standard", run_skill_enabled=True,
+    )
+    assert all(prompt.count(value) == 1 for value in (
+        "经营分析", "prefer tables", "sales (id 1)", "reports: weekly report",
+        "Reply in zh-CN", "Nexus MCP", "[ID:n]", "run_skill",
+        "## Core behavior", "## Ambition vs. precision", "## Agent role",
+        "## Communication", "## Reference information", "## AGENTS.md spec",
+        "## Working guidelines", "## Workspace", "## Platform resources",
+        "## Skills", "## Knowledge", "## Memory",
+    ))
+    assert "rg --files" in prompt and "quarterly" not in prompt
+    assert "&lt;/reference_data&gt;" in prompt
+    assert (prompt.index("## Core behavior") < prompt.index("## Agent role")
+            < prompt.index("## Workspace") < prompt.index("## Skills")
+            < prompt.index("## Knowledge") < prompt.index("## Memory"))
     assert not any(word in prompt for word in ("Git", "Shell:", "apply_patch", "coding agent", "## Tools"))
     projection = project_input(snapshot.messages, snapshot, 4096, 512, base_instructions=prompt)
     for resumed in (True, False):
-        assert projection.turn(resumed) == [{"type": "text", "text": "生成报表"}]
-    automated = custom_base_instructions(blocks=blocks[:2], operations=frozenset(), automated=True,
-                                          progress_hint=False, outputs_relative="sessions/test/outputs")
+        turn = projection.turn(resumed)
+        assert turn[-1] == {"type": "text", "text": "生成报表"}
+        assert len(turn) == 2 and "quarterly" in turn[0]["text"]
+        assert not any(marker in turn[0]["text"] for marker in ("prefer tables", "sales (id 1)", "reports: weekly report"))
+    automated = custom_base_instructions(
+        blocks=blocks[:2], operations=frozenset(), automated=True,
+        progress_hint=False, outputs_relative="../runtime/sessions/test/outputs", tool_access="read_only",
+    )
     assert "Shared workspace files are unavailable" in automated
-    assert "sessions/test/outputs" in automated
-    assert "MCP" not in automated and "project/" not in automated
+    assert "../runtime/sessions/test/outputs" in automated
+    assert "Access mode: `read_only`" in automated
+    assert "## AGENTS.md spec" not in automated
+    assert "## Reference information" not in automated
+    assert "MCP" not in automated and "project/" not in automated and "projects/" not in automated

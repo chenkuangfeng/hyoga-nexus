@@ -36,9 +36,7 @@ Responses 直连和文件登录按 Turn 写入平台可见的基础指令、实�
 
 线程准备共用基础指令参数，策略变化时冷启动。仅提示词（角色、语言、知识库名称）变化时，在支持的 CLI 上以 `thread/resume` 携带新的 `baseInstructions` 沿用线程。严格模式核验技能路径并拒绝授权根外技能与链接逃逸。两种模式按授权通过 Worker 的 `nexus` 服务注册单个 `toolbox`，仅在存在要求平台沙箱的已绑定技能时额外注册 `run_skill`。Chat Completions 与 Anthropic Messages 接收 `mcp__nexus__toolbox` / `mcp__nexus__run_skill`。
 
-默认模式省略两个指令字段，不预载平台资料。客户定制使用 `baseInstructions`，省略 `developerInstructions`。按顺序组装客户角色、通用执行原则与进度、授权偏好与记忆、知识库、MCP 使用指引与技能索引、工作区。引用资料与指令分离。工作文件默认在当前共享目录，显式导出才写会话输出目录。自动化仅说明本次授权输出范围。
-
-两种模式复用 CLI 对项目、环境、权限与协作指令的处理。定制模板保留规划、工具使用、失败恢复与结果核验，去掉默认程序员身份及编程流程，不维护原生工具指南或改写技能路径。明确的编程请求仍可使用授权工具。
+默认模式省略两个指令字段，不预载平台资料。客户定制仅传 `baseInstructions`、省略 `developerInstructions`，与 Native 共用 `nexus_core.runtime.prompts` 核心行为、表达、参考隔离、知识库 `[ID:n]` 引用与记忆优先级规则，并融合 Codex 原生非编程通用原则（新建发挥与既有精准修改、`AGENTS.md` 目录作用域与优先级、优先 `rg` 且禁 python 倾倒大文件、写后不盲目重读、工作区文件直接引用路径不复述全文）。按静态规则 → 角色 → 表达与进度 → 参考边界 → 工作规则与工作区（含权限模式）→ MCP 与技能/知识库目录 → 常驻记忆沉底的顺序组装，保护前缀缓存；每轮动态召回 `memory:recall` 随当轮输入附带。参考块采用 `<reference_data>` 轻量围栏与指令分离，去掉默认程序员身份、Git 及编码规范，不维护版本化原生工具指南。
 
 权限仍由 `tool_access`、沙箱配置、`network_access` 与 `strict_isolation` 组合决定，不另设 Codex 权限模式。命名权限档位同时只读放行 CLI 实际可执行文件及同目录辅助程序；只列工作区时，安装在用户主目录的 CLI 无法在沙箱内重建命令进程。0.179 起的 `plan` 属于 collaboration mode，需要实验性 `experimentalApi` 能力和 `thread/settings/update`，0.163/0.178 不支持；`auto` 模型也没有稳定的 app-server 配置入口。智能体配置继续显式传递模型档案。
 
