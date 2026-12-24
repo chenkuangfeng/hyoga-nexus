@@ -15,6 +15,7 @@ from nexus_runtimes.prompts import (
     PUBLIC_PROGRESS_HINT,
     REFERENCE,
     prompt_sections,
+    workspace_section,
 )
 
 # 提炼自 Codex CLI 原生基础指令的非编程通用能力，避免替换 baseInstructions 后丢失执行手感。
@@ -75,34 +76,15 @@ def reference_fence(source: str, body: str) -> str:
 
 
 def _workspace_summary(outputs: str, automated: bool, tool_access: str) -> str:
-    """只提供相对于真实 cwd 的输出路径，避免把宿主路径写入模型请求。"""
-    destination = json.dumps(outputs, ensure_ascii=False)
-    if automated:
-        lines = [
-            "Automated run. Shared workspace files are unavailable.",
-            f"Only this session's output directory is in scope, relative to cwd: {destination}.",
-        ]
-    else:
-        lines = [
-            "Current working directory (.) is the user workspace shared across sessions and agents "
-            "in this space (visible directly in the user's sidebar, shared with Native). "
-            "Create the files the user asks for here by default:",
-            "- `projects/` — multi-file code and project directories",
-            "- `data/` — persistent task and skill data (freely writable with custom subdirectories)",
-            "- `uploads/` — user-uploaded reference files",
-            "- Standalone files and custom folders may also live directly under `.`.",
-            f"Write final deliverables intended for user export or download in this turn to {destination}; "
-            "do not treat it as the default destination for created files.",
-            "Other sessions and internal runtime directories are off limits. "
-            "Root project instruction files (`AGENTS.md`, `AGENTS.override.md`) are read-only.",
-        ]
-    if tool_access == "read_only":
-        lines.append("Access mode: `read_only` (do not modify files).")
-    elif tool_access == "strict":
-        lines.append("Access mode: `strict` (file modifications require approval).")
-    else:
-        lines.append("Access mode: `standard` (destructive actions require approval).")
-    return "\n".join(lines)
+    """复用共享 ``workspace_section``，只提供相对于真实 cwd 的输出路径。"""
+    return workspace_section(
+        root=".",
+        outputs=json.dumps(outputs, ensure_ascii=False),
+        tool_access=tool_access,
+        automated=automated,
+        data_env="$NEXUS_DATA_DIR",
+        protect_root_instructions=True,
+    )
 
 
 def _platform_resources_summary(operations: frozenset[str], *, run_skill_enabled: bool) -> str:
@@ -166,7 +148,7 @@ def custom_base_instructions(
         parts.append(AGENTS_MD_SPEC)
 
     parts.append(WORKING_GUIDELINES)
-    parts.append(f"## Workspace\n{_workspace_summary(outputs_relative, automated, tool_access)}")
+    parts.append(_workspace_summary(outputs_relative, automated, tool_access))
 
     platform_summary = _platform_resources_summary(operations, run_skill_enabled=run_skill_enabled)
     if platform_summary:

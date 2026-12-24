@@ -133,32 +133,22 @@ def admit_or_defer(factory, epoch: int, task_id, worker_id: str) -> bool:
 def _workspace_hint(bound, hidden, access: str) -> str:
     """仅描述本轮已绑定且未被部署隐藏的工作区能力，不授予工具访问权。"""
     from nexus_core.native import SANDBOX_TOOL_NAMES
+    from nexus_core.runtime.prompts import workspace_section
     tools = SANDBOX_TOOL_NAMES.intersection(bound) - {"job_wait", "job_cancel"}
     if "sandbox" in hidden:
         tools = set()
     if not tools and ("run_skill" not in bound or "skills" in hidden):
         return ""
-    lines = [
-        "## Workspace",
-        "Personal workspace root is `/workspace` (visible directly in the user's sidebar and shared across sessions and agents in this space):",
-        "- `/workspace/projects` — multi-file code and project directories",
-        "- `/workspace/data` — persistent task and skill data (`$NEXUS_DATA_DIR`, freely writable with custom subdirectories)",
-        "- `/workspace/uploads` — user-uploaded reference files",
-        "- Standalone files and custom folders may also live directly under `/workspace`.",
-        "Write final deliverables intended for user download in this turn to `/outputs`.",
-    ]
-    if tools and "manage_skill" in bound and "skills" not in hidden:
-        lines.append("Skill drafts live under `/drafts/<name>/`; published skills are managed by the platform.")
-    if access == "read_only":
-        mode_note = "Access mode: `read_only` (do not modify files)."
-    elif access == "strict":
-        mode_note = "Access mode: `strict` (file modifications require approval)."
-    elif not tools.intersection({"write_file", "edit_file", "bash", "job_start"}):
-        mode_note = "No direct file-writing tools are enabled in this turn."
-    else:
-        mode_note = "Access mode: `standard` (destructive actions require approval)."
-    lines.append(f"{mode_note} Use only the tools provided in this turn.")
-    return "\n".join(lines) + "\n\n"
+    drafts = "/drafts/<name>/" if (tools and "manage_skill" in bound and "skills" not in hidden) else ""
+    writable = bool(tools.intersection({"write_file", "edit_file", "bash", "job_start"}))
+    return workspace_section(
+        root="/workspace",
+        outputs="`/outputs`",
+        tool_access=access,
+        drafts=drafts,
+        writable=writable,
+        tools_only_note=True,
+    ) + "\n\n"
 
 
 async def execute_native(factory, task_id, worker_id, *, model_factory=None, registry_factory=None,

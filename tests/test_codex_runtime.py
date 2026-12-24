@@ -931,7 +931,7 @@ def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
     assert "Use Nexus MCP" in thread["baseInstructions"]
     assert "personality" not in thread
     assert Path(thread["cwd"]).name == "workspace"
-    assert "Current working directory (.) is the user workspace" in thread["baseInstructions"]
+    assert "Personal workspace root is current working directory (`.`)" in thread["baseInstructions"]
     assert "../runtime/sessions/" in thread["baseInstructions"]
     assert f"{session.id}/outputs" in thread["baseInstructions"]
     assert "session workspace" not in thread["baseInstructions"]
@@ -1973,7 +1973,7 @@ def test_cli_model_bridge(database, tmp_path, monkeypatch, protocol, mode):
         assert "<environment_context>" in payload
         if mode == "custom":
             assert "Write clean code inside the workspace." in payload
-            assert "Current working directory (.) is the user workspace" in payload
+            assert "Personal workspace root is current working directory (`.`)" in payload
             assert f"{session.id}/outputs" in payload
             assert "## Tools" not in requests[0]["messages"][0]["content"]
         assert "hi" in str(requests[0]["messages"])
@@ -2386,7 +2386,7 @@ def test_custom_workspace_prompt_defaults_to_shared_root():
     prompt = custom_base_instructions(blocks=(), operations=frozenset(),
                                       progress_hint=False, outputs_relative="sessions/test/outputs", automated=False)
     assert "Create the files the user asks for here by default" in prompt
-    assert "user workspace shared across sessions and agents" in prompt
+    assert "shared across sessions and agents in this space" in prompt
     assert "do not treat it as the default destination for created files" in prompt
     assert "sessions/test/outputs" in prompt
 

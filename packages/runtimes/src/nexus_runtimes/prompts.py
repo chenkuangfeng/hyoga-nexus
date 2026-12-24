@@ -11,6 +11,7 @@ from nexus_core.runtime.prompts import (
     MEMORY,
     PUBLIC_PROGRESS_HINT,
     REFERENCE,
+    workspace_section,
 )
 
 __all__ = (
@@ -20,6 +21,7 @@ __all__ = (
     "MEMORY",
     "KNOWLEDGE",
     "PUBLIC_PROGRESS_HINT",
+    "workspace_section",
     "prompt_sections",
 )
 

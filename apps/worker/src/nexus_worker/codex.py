@@ -431,6 +431,8 @@ async def execute_codex_context(
                                             automated=automation_meta is not None,
                                             cli_paths=codex_sandbox_read_paths(settings.codex_bin)))
     extra_env = {"HOME": str(user_home), "USERPROFILE": str(user_home)}
+    if automation_meta is None:
+        extra_env["NEXUS_DATA_DIR"] = str(workspace / "data")
     overrides = [
         # 外层尚不能隔离宿主技能来源与 CLI 自动记忆时，两种模式共用部署保护。
         *(f"features.{name}={'true' if enabled else 'false'}" for name, enabled in settings.feature_flags),

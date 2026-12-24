@@ -88,7 +88,7 @@ def test_customer_prompt_uses_only_authorized_sections_once():
         "## Skills", "## Knowledge", "## Memory",
     ))
     assert "rg --files" in prompt and "quarterly" not in prompt
-    assert all(item in prompt for item in ("`projects/`", "`data/`", "`uploads/`", "visible directly in the user's sidebar"))
+    assert all(item in prompt for item in ("`projects/`", "`data/`", "`uploads/`", "$NEXUS_DATA_DIR", "visible directly in the user's sidebar"))
     assert "&lt;/reference_data&gt;" in prompt
     assert (prompt.index("## Core behavior") < prompt.index("## Agent role")
             < prompt.index("## Workspace") < prompt.index("## Skills")
