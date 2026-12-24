@@ -198,6 +198,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         tool_definitions: tuple[ToolDefinition, ...] = (),
         external_trajectory_count: Callable[[], int] | None = None,
         base_instructions: str | None = None,
+        developer_instructions: str = "",
         strict_isolation: bool = False,
         mode: str = "original",
         client_factory: Callable[..., AsyncCodexAppServerClient] = AsyncCodexAppServerClient,
@@ -226,6 +227,7 @@ class CodexRuntimeAdapter(AgentRuntime):
         self._tool_definitions = tuple(tool_definitions)
         self._external_trajectory_count = external_trajectory_count
         self._base_instructions = base_instructions
+        self._developer_instructions = developer_instructions
         self._strict_isolation = strict_isolation
         self._mode = mode
         self._client_factory = client_factory
@@ -293,8 +295,9 @@ class CodexRuntimeAdapter(AgentRuntime):
                                        min(self._max_context_tokens, budget.max_context_tokens),
                                        budget.max_output_tokens,
                                        base_instructions=self._base_instructions)
-            # 原生模式不覆盖 CLI 默认；自定义模式只写 baseInstructions，不写 developerInstructions。
-            developer_instructions = ""
+            # 默认模式不覆盖 baseInstructions，仅在授权平台技能时通过 developerInstructions 补充技能指引；
+            # 客户定制模式只写 baseInstructions，省略 developerInstructions。
+            developer_instructions = self._developer_instructions
             binding = await self._session_binding.load()
             await client.start()
             await client.initialize(
@@ -333,6 +336,9 @@ class CodexRuntimeAdapter(AgentRuntime):
                 request_messages.append({"role": "system", "content": self._base_instructions,
                                          "tool_call_id": None, "tool_calls": []})
                 input_estimate += len(self._base_instructions.encode()) // 3
+            if developer_instructions:
+                request_messages.append({"role": "developer", "content": developer_instructions,
+                                         "tool_call_id": None, "tool_calls": []})
             for item in turn_input:
                 request_messages.append({
                     "role": "user",

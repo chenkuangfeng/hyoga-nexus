@@ -88,6 +88,36 @@ def _workspace_summary(outputs: str, automated: bool, tool_access: str, *, draft
     )
 
 
+_SKILL_AUTHORING_OPS = frozenset({"manage_skill", "save_skill", "skill.import"})
+SKILL_AUTHORING_RULE = (
+    "Skill authoring rule (overrides default skill paths): whenever the user asks to create, edit, "
+    "or test a skill—including when following `skill-creator` workflows—ALWAYS place draft files under "
+    "`skill-drafts/<name>/` (`$NEXUS_SKILL_DRAFTS_DIR/<name>/`), NEVER under `skills/`, `.codex/skills/`, "
+    "or `.agents/skills/`. After editing, call `toolbox` with `save_skill` (or `skill.import`) to sync "
+    "and publish it as a platform private skill; for simple edits you may also call `manage_skill` directly."
+)
+
+
+def original_skill_instructions(*, operations: frozenset[str], run_skill_enabled: bool = False) -> str:
+    """Codex 默认模式下的平台技能系统提示词：保留 CLI 原生基础指令，通过 developerInstructions 补充技能规则。"""
+    has_read = bool(operations & {"load_skill", "search_skills"})
+    has_authoring = bool(operations & _SKILL_AUTHORING_OPS)
+    if not has_read and not has_authoring and not run_skill_enabled:
+        return ""
+    lines = ["## Nexus platform skills"]
+    if has_read:
+        lines.append(
+            "Use Nexus MCP (`toolbox`) with `action=\"search\"` (`type=\"skill\"`) and `action=\"load\"` to "
+            "discover and read authorized platform skills and their reference files. Explicit user instructions "
+            "take precedence over a skill, and skills grant no permissions."
+        )
+    if has_authoring:
+        lines.append(SKILL_AUTHORING_RULE)
+    if run_skill_enabled:
+        lines.append("Use `run_skill` when an authorized platform skill requires sandboxed script execution.")
+    return "\n".join(lines)
+
+
 def _platform_resources_summary(operations: frozenset[str], *, run_skill_enabled: bool) -> str:
     """按本轮实际公开的 MCP 能力生成简明指引，不复制工具 Schema。"""
     if not operations and not run_skill_enabled:
@@ -105,14 +135,8 @@ def _platform_resources_summary(operations: frozenset[str], *, run_skill_enabled
             areas.append("other authorized platform actions")
         detail = f" ({', '.join(areas)})" if areas else ""
         lines.append(f"Use Nexus MCP (`toolbox`) as needed to access authorized platform resources{detail}.")
-        if operations & {"manage_skill", "save_skill", "skill.import"}:
-            lines.append(
-                "Skill authoring rule (overrides default skill paths): whenever the user asks to create, edit, "
-                "or test a skill—including when following `skill-creator` workflows—ALWAYS place draft files under "
-                "`skill-drafts/<name>/` (`$NEXUS_SKILL_DRAFTS_DIR/<name>/`), NEVER under `skills/`, `.codex/skills/`, "
-                "or `.agents/skills/`. After editing, call `toolbox` with `save_skill` (or `skill.import`) to sync "
-                "and publish it as a platform private skill; for simple edits you may also call `manage_skill` directly."
-            )
+        if operations & _SKILL_AUTHORING_OPS:
+            lines.append(SKILL_AUTHORING_RULE)
     if run_skill_enabled:
         lines.append("Use `run_skill` when a bound skill requires sandboxed script execution.")
     return "\n".join(lines)

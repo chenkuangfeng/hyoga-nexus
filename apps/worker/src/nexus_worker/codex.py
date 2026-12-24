@@ -44,7 +44,7 @@ from nexus_runtimes.adapters.codex import (
     codex_sandbox_read_paths,
     probe_codex_cli_sync,
 )
-from nexus_runtimes.adapters.codex.prompt import custom_base_instructions
+from nexus_runtimes.adapters.codex.prompt import custom_base_instructions, original_skill_instructions
 from nexus_sandbox import leases
 from nexus_sandbox.files import HostFileStore
 from nexus_tools.guard import scan as scan_guard_rules
@@ -580,6 +580,7 @@ async def execute_codex_context(
                     ])
             # 以网关复核后的声明为准，空目录不向模型宣称能访问平台服务。
             base_instructions = None
+            developer_instructions = ""
             if mode == "custom":
                 base_instructions = custom_base_instructions(
                     blocks=context.context_blocks or (), progress_hint=context.public_progress,
@@ -587,10 +588,15 @@ async def execute_codex_context(
                     automated=automation_meta is not None, operations=frozenset(offered),
                     tool_access=effective_tool_access, run_skill_enabled=exposed_run_skill,
                 )
+            else:
+                developer_instructions = original_skill_instructions(
+                    operations=frozenset(offered), run_skill_enabled=exposed_run_skill,
+                )
             store.context = replace(store.context, codex_policy_digest=context_digest([
                 "codex-business-v3", mode, settings.network_access, settings.strict_isolation, overrides,
                 automation_meta is not None, sorted(writable), sorted(offered), effective_tool_access,
                 skill_versions, context_digest(rules), context_digest(global_rules),
+                context_digest(developer_instructions),
             ]))
             if use_profile_cred and bridge_protocol:
                 from nexus_runtimes.adapters.codex.bridge import ModelBridge
@@ -636,6 +642,7 @@ async def execute_codex_context(
                 # 默认模式只记录平台提供的 MCP 声明，CLI 自带能力由其自行描述。
                 "tool_definitions": codex_tools,
                 "base_instructions": base_instructions,
+                "developer_instructions": developer_instructions,
                 "strict_isolation": settings.strict_isolation,
                 "mode": mode,
             }

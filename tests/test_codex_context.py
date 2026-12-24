@@ -120,6 +120,16 @@ def test_customer_prompt_uses_only_authorized_sections_once():
     assert "Skill drafts live under `skill-drafts/<name>/`" in authoring
     assert "NEVER under `skills/`, `.codex/skills/`, or `.agents/skills/`" in authoring
 
+    from nexus_runtimes.adapters.codex.prompt import original_skill_instructions
+    assert original_skill_instructions(operations=frozenset()) == ""
+    orig = original_skill_instructions(
+        operations=frozenset({"load_skill", "manage_skill", "save_skill", "skill.import"}),
+        run_skill_enabled=True,
+    )
+    assert "## Nexus platform skills" in orig
+    assert "skill-drafts/<name>/" in orig and "NEVER under `skills/`" in orig
+    assert "run_skill" in orig and "toolbox" in orig
+
 
 def test_history_seed_separates_turns_with_blank_lines():
     plan = project_input(
