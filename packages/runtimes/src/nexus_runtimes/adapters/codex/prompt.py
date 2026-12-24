@@ -93,7 +93,7 @@ def _workspace_summary(outputs: str, automated: bool, tool_access: str) -> str:
             "- Standalone files and custom folders may also live directly under `.`.",
             f"Write final deliverables intended for user export or download in this turn to {destination}; "
             "do not treat it as the default destination for created files.",
-            "Other sessions and the managed `home/`, `skills/` and `tmp/` runtime directories are off limits. "
+            "Other sessions and internal runtime directories are off limits. "
             "Root project instruction files (`AGENTS.md`, `AGENTS.override.md`) are read-only.",
         ]
     if tool_access == "read_only":

@@ -242,12 +242,9 @@ def workspace_permissions(workspace: Path, outputs: Path, home: Path, *, read_on
     命名权限档位会收窄沙箱挂载根，CLI 在沙箱内重建命令进程时仍需读取自身安装位置；
     ``cli_paths`` 只放行实际存在的可执行文件路径，不放行其所在用户目录。
     """
-    from nexus_core.workspace import MANAGED_DIRECTORIES
     access = "read" if read_only else "write"
     paths = {":minimal": "read", str(workspace): "deny" if automated else access,
              str(home / "skills"): "read"}
-    for child in MANAGED_DIRECTORIES:
-        paths[str(workspace / child)] = "deny"
     paths[str(outputs)] = access
     for path in cli_paths:
         paths[path] = "read"

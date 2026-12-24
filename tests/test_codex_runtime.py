@@ -2415,16 +2415,18 @@ def test_codex_sandbox_read_paths_include_npm_native_binary(tmp_path):
 
 
 def test_workspace_permissions_include_cli_read_paths(tmp_path):
-    """CLI 安装路径以只读放行，且不改变工作区与受管目录的授权。"""
+    """CLI 安装路径以只读放行，工作区与会话输出按白名单授权且不再生成旧目录 deny 项。"""
     from nexus_worker.codex import workspace_permissions
-    workspace, outputs, home = tmp_path / "workspace", tmp_path / "workspace" / "sessions" / "s" / "outputs", tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    outputs = tmp_path / "runtime" / "sessions" / "s" / "outputs"
+    home = tmp_path / "runtime" / ".codex"
     args = workspace_permissions(workspace, outputs, home, read_only=False, network=False,
                                  cli_paths=("/opt/codex/bin/codex",))
     config = next(arg for arg in args if arg.startswith("permissions.nexus="))
     assert '"/opt/codex/bin/codex"="read"' in config
     assert f'"{workspace}"="write"' in config
-    assert f'"{workspace / "sessions"}"="deny"' in config
     assert f'"{outputs}"="write"' in config
+    assert '="deny"' not in config
 
 
 @pytest.mark.parametrize("mode", ["original", "custom"])

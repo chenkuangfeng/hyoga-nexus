@@ -14,7 +14,7 @@ Worker 按已发布的 `budgets.codex.mode` 选择指令来源。接口、预热
 
 ### Codex 用户级状态目录
 
-用户根为 `tenants/<tenant>/users/<user>/`，其下分离纯用户业务目录 `workspace/` 与内部运行态目录 `runtime/`。`runtime/.codex/` 保存 CLI 状态，`runtime/home/` 作为 CLI 进程 `$HOME`，`runtime/sessions/<session>/outputs/` 保存会话导出产物。Native 与 Codex 共用 `workspace/`，支持 `projects/`、`data/`、`uploads/` 和自定义目录；旧版遗留在 `workspace/` 下的受管目录名（`home/`、`skills/`、`tmp/`、`sessions/`）仍由权限配置禁止模型写入。
+用户根为 `tenants/<tenant>/users/<user>/`，其下分离纯用户业务目录 `workspace/` 与内部运行态目录 `runtime/`。`runtime/.codex/` 保存 CLI 状态，`runtime/home/` 作为 CLI 进程 `$HOME`，`runtime/sessions/<session>/outputs/` 保存会话导出产物。Native 与 Codex 共用 `workspace/`，支持 `projects/`、`data/`、`uploads/` 和自定义目录；命名权限档位只按白名单放行当前 `workspace/`、`outputs/` 与只读 CLI 路径，不再为旧版目录生成 `deny` 规则。
 
 两种 Codex 模式和 Native 首次加载根项目规范或内容改变时需要用户确认。仅记录确认摘要，自动化不能代为确认。Codex 必须回报命名权限配置 `nexus`，否则终止执行。 线程恢复必须匹配平台绑定，分支直接调用 thread/fork。
 
