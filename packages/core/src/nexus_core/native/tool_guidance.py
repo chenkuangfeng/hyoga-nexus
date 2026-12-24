@@ -109,7 +109,7 @@ def annotate(name: str, schema: dict[str, Any], actions: Mapping) -> dict[str, A
         if "skill_file" in actions:
             paths.append("For skill_file use a relative resource path.")
         if "draft" in actions:
-            paths.append("For drafts use /drafts/<name>/SKILL.md or /drafts/<name>/<attachment>.")
+            paths.append("For drafts use /workspace/skill-drafts/<name>/SKILL.md or /workspace/skill-drafts/<name>/<attachment>.")
             if name == "write":
                 paths.append("The SKILL.md name must match the draft name.")
         if paths:

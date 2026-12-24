@@ -239,9 +239,13 @@ Worker MUST 在复用前验证租约、授权与凭据隔离，默认按 Run 启
 - **WHEN** Codex 通过 `toolbox(action="call")` 请求平台操作
 - **THEN** 逐次复核参数、身份、资源、风险、审批和幂等，拒绝只读写入、未知动作、任意执行与脚本转发。已授权工具的参数格式错误返回脱敏字段级提示；越权或未知动作返回 `tool_not_allowed` 并记录审计，未知写入结果不得自动重试
 
-#### Scenario: 原生创建后导入
-- **WHEN** 用户明确选择当前工作区的技能目录，通过 `toolbox(action="call")` 请求 `skill.import`
-- **THEN** 校验边界、扫描内容并生成个人草稿。确认后复核摘要再发布，拒绝路径逃逸、静默覆盖、重复写入和自动企业共享
+#### Scenario: 原生草稿同步与免审批保存
+- **WHEN** Codex 在 `skill-drafts/<name>/`（或指定工作区相对目录）创建或修改技能后，通过 `toolbox(action="call")` 请求 `save_skill` 或 `skill.import`
+- **THEN** 系统按安全白名单与 `O_NOFOLLOW` 校验读取目录（拒绝链接、越界和非法路径，忽略 `__pycache__` 与隐藏文件），执行扫描并同步至平台草稿（支持新建与更新已有私有技能），无需人工审批直接发布新版本并清理草稿目录；扫描为 `dangerous` 时拒绝保存并返回具体原因。
+
+#### Scenario: 启用 Codex 即默认开放技能工具
+- **WHEN** 部署设置 `[codex].enabled = true`（无需配置 `capabilities.isolated_skills`、`isolation.enforce` 或 `isolation.write_tenants`）
+- **THEN** 所有空间的编辑器在非只读模式下均可直接启用 Codex 平台工具中的「技能」开关，技能草稿管理、同步、保存与回滚免人工审批。
 
 
 ### Requirement: 技能资料和脚本分离

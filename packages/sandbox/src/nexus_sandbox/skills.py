@@ -109,6 +109,11 @@ def sync_draft(skills_dir: Path, name: str, files: dict[str, str] | None) -> Non
         raise SandboxError('sandbox_skill_invalid')
     if files is None:
         shutil.rmtree(target, ignore_errors=True)
+        try:
+            if base.is_dir() and not base.is_symlink() and not any(base.iterdir()):
+                base.rmdir()
+        except OSError:
+            pass
         return
     if 'SKILL.md' not in files or len(files) > MAX_FILES:
         raise SandboxError('sandbox_skill_invalid')
@@ -195,12 +200,12 @@ def read_draft(skills_dir: Path, name: str) -> dict[str, str] | None:
     if not files:
         return None
     if 'SKILL.md' not in files:
-        raise SandboxError('skill_md_missing', f'SKILL.md is required under /drafts/{name}')
+        raise SandboxError('skill_md_missing', f'SKILL.md is required under /workspace/skill-drafts/{name}')
     return files
 
 
 class SkillWorkspace:
-    """Lightweight host directory handle for user versions and one session’s drafts.
+    """Lightweight host directory handle for user versions and user-level skill drafts.
 
     Independent of any command execution backend (local, docker, bwrap, ssh, managed) and of the
     general terminal/file tool group switch. Instantiating it never creates directories on disk.
@@ -227,8 +232,8 @@ class SkillWorkspace:
 
 
 def skill_workspace_for(workspace_root: Path, *, tenant_dir: str, user_dir: str,
-                        session_dir: str | None = None) -> SkillWorkspace:
-    """无会话的后台安装仅写版本缓存，不能访问会话草稿。"""
+                        session_dir: str | None = None, include_drafts: bool = True) -> SkillWorkspace:
+    """用户技能版本缓存与工作区草稿目录（``workspace/skill-drafts/``）；``session_dir`` 仅作兼容保留。"""
     from nexus_core.workspace import WorkspaceLayout
     try:
         layout = WorkspaceLayout(workspace_root.resolve(), tenant_dir, user_dir)
@@ -236,7 +241,7 @@ def skill_workspace_for(workspace_root: Path, *, tenant_dir: str, user_dir: str,
         check_user_layout(layout.owner)
         layout.migrate_legacy()
         path = layout.skills('private')
-        base = layout.drafts(session_dir) if session_dir is not None else None
+        base = layout.drafts(session_dir) if include_drafts else None
     except ValueError:
         raise SandboxError('sandbox_session_invalid') from None
     if path.resolve() != path or (base and base.resolve() != base):

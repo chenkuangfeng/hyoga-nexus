@@ -139,7 +139,7 @@ def _workspace_hint(bound, hidden, access: str) -> str:
         tools = set()
     if not tools and ("run_skill" not in bound or "skills" in hidden):
         return ""
-    drafts = "/drafts/<name>/" if (tools and "manage_skill" in bound and "skills" not in hidden) else ""
+    drafts = "/workspace/skill-drafts/<name>/" if (tools and "manage_skill" in bound and "skills" not in hidden) else ""
     writable = bool(tools.intersection({"write_file", "edit_file", "bash", "job_start"}))
     return workspace_section(
         root="/workspace",

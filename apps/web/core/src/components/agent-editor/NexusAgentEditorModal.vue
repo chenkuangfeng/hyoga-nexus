@@ -956,8 +956,9 @@ const codexPlatformCards = computed(() => {
       ...card, selected, enabled: selected > 0,
       partial: selected > 0 && selected < card.members.length,
       selectable: card.members.some(tool => tool.enabled_in_tenant && toolCompatible(tool.name)),
-      approval: card.members.some(tool => tool.requires_approval || !!catalog.value?.codex?.writes?.includes(tool.name)
-        || (authoring.value.includes(tool.name) && (tool.name !== 'save_skill' || form.tool_access === 'strict'))),
+      approval: card.members.some(tool => card.key === 'skill'
+        ? tool.name === 'run_skill'
+        : (tool.requires_approval || !!catalog.value?.codex?.writes?.includes(tool.name))),
       danger: card.members.some(tool => tool.risk_level === 'high'),
     }
   })

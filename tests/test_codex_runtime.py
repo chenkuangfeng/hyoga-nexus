@@ -1721,19 +1721,18 @@ def test_queued_codex_run_never_migrates_implicitly(database, fake_codex_env):
     assert not state()["calls"]
 
 
-def test_codex_strict_isolation_requires_declaration(database, fake_codex_env):
-    """严格隔离未声明 isolated_skills 时拒绝启动。"""
+def test_codex_authoring_enabled_without_extra_isolation_config(database, fake_codex_env):
+    """启用 Codex 后无需 isolated_skills 或 write_tenants 配置即可正常启动。"""
     binary, _, state, _ = fake_codex_env
-    principal, tenant, _, _, session = _create_codex_stack(database)
+    principal, tenant, _, _, session = _create_codex_stack(database, tools=("manage_skill", "save_skill"))
     with database() as db:
-        run, _ = create_run(db, principal, tenant.id, session.id, message="strict", idempotency_key="strict")
-    settings = CodexSettings(enabled=True, codex_bin=str(binary), strict_isolation=True)
+        run, _ = create_run(db, principal, tenant.id, session.id, message="hello", idempotency_key="simple-codex")
+    settings = CodexSettings(enabled=True, codex_bin=str(binary))
     asyncio.run(_claim_and_run_async(database, settings))
     with database() as db:
         row = db.get(RunRecord, run.id)
-        assert row.error_code == "runtime_capability_unavailable"
-        assert row.error_details == {"reason": "codex_skills_not_verified"}
-    assert not state()["calls"]
+        assert row.status == "completed", (row.error_code, row.error_details)
+    assert state()["calls"]
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Only Linux CLI versions verified")
@@ -2154,7 +2153,7 @@ def test_codex_thread_instructions(method, base):
 
 
 def test_codex_write_scope_and_receipt(database, monkeypatch):
-    """同一调用断线重放只读回执，审批期间编辑使旧摘要失效。"""
+    """同一调用断线重放只读回执，草稿并发编辑使旧摘要失效；enabled=True 即对所有空间开放创作工具。"""
     from dataclasses import replace
     from types import SimpleNamespace
     from uuid import uuid4
@@ -2164,12 +2163,11 @@ def test_codex_write_scope_and_receipt(database, monkeypatch):
     from nexus_platform.skills import private
     from nexus_platform.skills.codex import authoring_tools, AUTHORING_TOOLS
 
-    monkeypatch.setattr("nexus_platform.skills.codex.authoring_tools", lambda *_: AUTHORING_TOOLS)
     principal, tenant, _, agent, session = _create_codex_stack(database, tools=("save_skill",))
-    settings = CodexSettings(enabled=True, strict_isolation=True, skill_write_tenants=(str(tenant.id),))
+    settings = CodexSettings(enabled=True)
     assert authoring_tools(tenant.id, settings) == AUTHORING_TOOLS
-    assert not authoring_tools(uuid4(), settings)
-    assert not authoring_tools(tenant.id, replace(settings, strict_isolation=False))
+    assert authoring_tools(uuid4(), settings) == AUTHORING_TOOLS
+    assert not authoring_tools(tenant.id, replace(settings, enabled=False))
     with database() as db:
         run, _ = create_run(db, principal, tenant.id, session.id, message="write", idempotency_key="skill-fence")
     from nexus_platform.persistence.models import NativeRunStateRecord
@@ -2180,12 +2178,10 @@ def test_codex_write_scope_and_receipt(database, monkeypatch):
         binding = db.scalar(select(ResourceBindingRecord).where(
             ResourceBindingRecord.agent_id == agent.id, ResourceBindingRecord.resource_id == "save_skill"))
         op = SkillOperation("call", "save_skill", {"name": "sample"}, binding.id)
-        db.info["skill_draft_session"] = session.id
         private.create(db, tenant.id, run.principal_id,
                        "---\nname: sample\ndescription: Example skill\n---\nOriginal.", agent_id=agent.id)
     digest, _ = asyncio.run(op.prepare(store))
     with database() as db, db.begin():
-        db.info["skill_draft_session"] = session.id
         private.patch(db, tenant.id, run.principal_id, "sample", "Original.", "Edited.", agent_id=agent.id)
     with database() as db, pytest.raises(RuntimeFault):
         replace(op, digest=digest).verify(db, db.get(RunRecord, run.id))
@@ -2194,6 +2190,102 @@ def test_codex_write_scope_and_receipt(database, monkeypatch):
     assert asyncio.run(op.prepare(store))[1] == {"version": 2}
     with pytest.raises(RuntimeFault):
         asyncio.run(replace(op, arguments={"name": "other"}).prepare(store))
+
+
+def test_codex_native_skill_drafts_sync_and_save_without_approval(database, tmp_path, monkeypatch):
+    """Codex 在 workspace/skill-drafts/<name>/ 原生创建和更新技能，免审批同步保存，并支持平台工具双入口。"""
+    from nexus_core.runtime import CancellationTokenPort
+    from nexus_platform.persistence.models import NativeRunStateRecord
+    from nexus_platform.runs.preparation import prepare_execution
+    from nexus_platform.runs.leasing import claim_next
+    from nexus_platform.runs.store import DurableRuntimeStore
+    from nexus_platform.skills import private
+    from nexus_sandbox.skills import skill_workspace_for
+    from nexus_worker.codex_skills import CodexSkillHandler
+    from nexus_worker.toolbox import Toolbox
+
+    monkeypatch.setattr("nexus_platform.skills.service.sandbox_can_build", lambda *_: True)
+    principal, tenant, _, agent, session = _create_codex_stack(
+        database, tools=("manage_skill", "save_skill", "rollback_skill", "load_skill", "read_skill_file")
+    )
+    with database() as db:
+        run, _ = create_run(db, principal, tenant.id, session.id, message="draft sync", idempotency_key="draft-sync")
+    with database() as db:
+        task = claim_next(db, "worker-test")
+    assert task is not None
+    context = prepare_execution(database, task, "worker-test")
+    assert context is not None
+    with database() as db, db.begin():
+        if db.get(NativeRunStateRecord, run.id) is None:
+            db.add(NativeRunStateRecord(run_id=run.id, progress={}))
+    store = DurableRuntimeStore(database, context, "worker-test", task)
+
+    approval_calls = []
+
+    class _NoApprovalBridge:
+        tool_access = "standard"
+
+        async def await_decision(self, *a, **kw):
+            approval_calls.append((a, kw))
+            raise AssertionError("skill authoring should not require approval")
+
+    class _NeverCancel(CancellationTokenPort):
+        def check(self) -> None:
+            return None
+
+        @property
+        def is_cancelled(self) -> bool:
+            return False
+
+    ws_root = tmp_path / "ws"
+    skill_ws = skill_workspace_for(ws_root, tenant_dir=str(tenant.id), user_dir=str(run.principal_id))
+    workspace_dir = ws_root / "tenants" / str(tenant.id) / "users" / str(run.principal_id) / "workspace"
+    handler = CodexSkillHandler(store, {"manage_skill", "save_skill", "rollback_skill"}, workspace=skill_ws)
+    toolbox = Toolbox(store, _NeverCancel(), _NoApprovalBridge(), workspace_dir,
+                      ["load_skill", "read_skill_file"], authoring=handler)
+    offered = asyncio.run(toolbox.catalog())
+
+    # 1. Codex 原生直接写 workspace/skill-drafts/alpha/，包含 __pycache__ 噪音，调用 skill.import(name="alpha", save=False) 先同步草稿
+    draft_dir = workspace_dir / "skill-drafts" / "alpha"
+    (draft_dir / "refs").mkdir(parents=True)
+    (draft_dir / "refs" / "guide.md").write_text("v1 guide\n", encoding="utf-8")
+    (draft_dir / "scripts" / "__pycache__").mkdir(parents=True)
+    (draft_dir / "scripts" / "__pycache__" / "tmp.pyc").write_bytes(b"\x00")
+    (draft_dir / "SKILL.md").write_text(
+        "---\nname: alpha\ndescription: Use when testing Codex skill drafts\n---\nStep 1.\n", encoding="utf-8"
+    )
+    synced = asyncio.run(toolbox.invoke(
+        {"action": "call", "name": "skill.import", "arguments": {"name": "alpha", "save": False}}, offered
+    ))
+    assert synced["published"] is False and synced["draft"] == "alpha" and synced["scan"]["verdict"] == "safe"
+    assert not approval_calls
+
+    # 2. 原生继续修改草稿后直接调用 save_skill(name="alpha")，自动读取磁盘最新改动、免审批保存为 v1 并清理空 skill-drafts/
+    (draft_dir / "refs" / "guide.md").write_text("v1 updated guide\n", encoding="utf-8")
+    saved_v1 = asyncio.run(toolbox.invoke(
+        {"action": "call", "name": "save_skill", "arguments": {"name": "alpha"}}, offered
+    ))
+    assert saved_v1["version"] == 1 and saved_v1["build_state"] == "ready"
+    assert not draft_dir.exists() and not (workspace_dir / "skill-drafts").exists()
+    assert not approval_calls
+
+    # 3. 平台工具 manage_skill(view) 打开已有私有技能到 skill-drafts/alpha/，再由 Codex 原生修改并用 skill.import 直接保存 v2
+    viewed = asyncio.run(toolbox.invoke(
+        {"action": "call", "name": "manage_skill", "arguments": {"action": "view", "name": "alpha"}}, offered
+    ))
+    assert viewed["copied_from_skill"] is True and (draft_dir / "refs" / "guide.md").read_text(encoding="utf-8") == "v1 updated guide\n"
+    (draft_dir / "SKILL.md").write_text(
+        "---\nname: alpha\ndescription: Use when testing Codex skill drafts\n---\nStep 2 updated.\n", encoding="utf-8"
+    )
+    saved_v2 = asyncio.run(toolbox.invoke(
+        {"action": "call", "name": "skill.import", "arguments": {"name": "alpha"}}, offered
+    ))
+    assert saved_v2["published"] is True and saved_v2["version"] == 2
+    assert not draft_dir.exists()
+    assert not approval_calls
+    with database() as db:
+        snap = private.view(db, tenant.id, run.principal_id, "alpha", agent_id=agent.id)
+        assert "Step 2 updated." in snap["content"]
 
 
 @pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires an explicit local CLI")
@@ -2266,23 +2358,15 @@ def test_codex_skill_policy_configuration(tmp_path):
     path = tmp_path / "nexus.toml"
     scope = "e3607788-4721-492e-88dd-a491beb63117"
     path.write_text('[codex]\nenabled=true\n')
-    assert codex_settings(path).skill_write_tenants == ()
+    settings = codex_settings(path)
+    assert settings.enabled is True and settings.skill_write_tenants == ()
     for invalid in ('strict_isolation="yes"', '[codex.isolation]\nwrite_tenants=["bad"]',
-                    f'[codex.isolation]\nwrite_tenants=["{scope}"]', 'instruction_mode="empty"',
+                    f'[codex.isolation]\nwrite_tenants=["{scope}"]', '[codex.capabilities]\nisolated_skills=true',
+                    '[codex.isolation]\nenforce=true', 'instruction_mode="empty"',
                     'auth_mode="auto"', 'startup_timeout_seconds=30', '[codex.features]\nmemories=true'):
         path.write_text("[codex]\n" + invalid)
         with pytest.raises(DatabaseConfigurationError):
             codex_settings(path)
-    path.write_text(f"""[codex]
-enabled=true
-[codex.capabilities]
-isolated_skills=true
-[codex.isolation]
-enforce=true
-write_tenants=["{scope}"]
-""")
-    settings = codex_settings(path)
-    assert settings.skill_write_tenants == (scope,)
 
 
 def test_codex_capability_declarations_are_config_driven(tmp_path):

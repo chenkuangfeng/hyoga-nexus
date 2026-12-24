@@ -196,17 +196,18 @@ def test_save_skill_projects_ready_version_clears_draft_and_load_skill_lists_fil
         '---\nname: ak-helper\ndescription: Run akshare analysis script\ntools: []\n---\n'
         '# Steps\nRun scripts/analyze.py to inspect stock data.\n'
     )
-    # Create draft -> mirror appears under skills/drafts/ak-helper/
+    # Create draft -> mirror appears under workspace/skill-drafts/ak-helper/
     created = call('manage_skill', action='create', skill_md=scripted_md,
                    files={'requirements.txt': '', 'scripts/analyze.py': 'print("ok")\n'})
     assert created.error_code is None
-    draft_dir = sandbox.files.roots['/drafts'] / 'ak-helper'
+    draft_dir = sandbox.draft_base / 'ak-helper'
     assert (draft_dir / 'scripts' / 'analyze.py').is_file()
 
     # Save -> draft mirror removed, hashed ready skill immediately projected, session skill snapshot cleared.
     saved = call('save_skill', name='ak-helper')
     assert saved.error_code is None and 'live now' in saved.data
     assert not draft_dir.exists()
+    assert not sandbox.draft_base.exists()
     projected_dirs = [p for p in sandbox.skills_dir.iterdir() if p.name.startswith('ak-helper@')]
     assert len(projected_dirs) == 1
     assert (projected_dirs[0] / 'scripts' / 'analyze.py').read_text(encoding='utf-8') == 'print("ok")\n'
@@ -288,35 +289,35 @@ def test_author_in_drafts_and_copy_saved_skill_to_drafts_for_edits(database, run
         tool = builtins().get(tool_name, 'v1')
         return asyncio.run(tool.handler(arguments, SimpleNamespace(services=services)))
 
-    # 1. Author a new skill directly under /drafts/direct-skill/ without touching /workspace.
+    # 1. Author a new skill directly under /workspace/skill-drafts/direct-skill/.
     md = '---\nname: direct-skill\ndescription: Authored directly in drafts\ntools: []\n---\n# Steps\nRun scripts/calc.py.\n'
-    assert call('write_file', path='/drafts/direct-skill/SKILL.md', content=md).error_code is None
-    assert call('write_file', path='/drafts/direct-skill/requirements.txt', content='').error_code is None
-    assert call('write_file', path='/drafts/direct-skill/scripts/calc.py', content='print("v1")\n').error_code is None
-    ran = call('bash', command='python3 scripts/calc.py', cwd='/drafts/direct-skill')
+    assert call('write_file', path='/workspace/skill-drafts/direct-skill/SKILL.md', content=md).error_code is None
+    assert call('write_file', path='/workspace/skill-drafts/direct-skill/requirements.txt', content='').error_code is None
+    assert call('write_file', path='/workspace/skill-drafts/direct-skill/scripts/calc.py', content='print("v1")\n').error_code is None
+    ran = call('bash', command='python3 scripts/calc.py', cwd='/workspace/skill-drafts/direct-skill')
     assert ran.error_code is None and 'v1' in ran.data
     # Simulate Python bytecode cache inside scripts/ that must be ignored on save.
-    pycache = sandbox.files.roots['/drafts'] / 'direct-skill' / 'scripts' / '__pycache__'
+    pycache = sandbox.draft_base / 'direct-skill' / 'scripts' / '__pycache__'
     pycache.mkdir(parents=True, exist_ok=True)
     (pycache / 'calc.cpython-311.pyc').write_bytes(b'\x00\x01')
-    assert sandbox.files.roots['/drafts'].is_relative_to(sandbox.layout.workspace / 'tmp/skills')
+    assert sandbox.draft_base == sandbox.layout.workspace / 'skill-drafts'
 
-    # Save directly from /drafts/direct-skill/ without needing manage_skill(create).
+    # Save directly from /workspace/skill-drafts/direct-skill/ without needing manage_skill(create).
     saved_v1 = call('save_skill', name='direct-skill')
     assert saved_v1.error_code is None and 'version 1' in saved_v1.data
-    assert not (sandbox.files.roots['/drafts'] / 'direct-skill').exists()
+    assert not (sandbox.draft_base / 'direct-skill').exists()
     assert 'print("v1")' in call('read_skill_file', name='direct-skill', path='scripts/calc.py').data
 
-    # 2. Modify the saved skill: manage_skill(view) copies it from the saved version into /drafts/direct-skill/.
+    # 2. Modify the saved skill: manage_skill(view) copies it from the saved version into /workspace/skill-drafts/direct-skill/.
     viewed = call('manage_skill', action='view', name='direct-skill')
     assert viewed.error_code is None
-    assert 'Draft directory: /drafts/direct-skill (copied from saved skill)' in viewed.data
-    assert (sandbox.files.roots['/drafts'] / 'direct-skill' / 'scripts' / 'calc.py').is_file()
+    assert 'Draft directory: /workspace/skill-drafts/direct-skill (copied from saved skill)' in viewed.data
+    assert (sandbox.draft_base / 'direct-skill' / 'scripts' / 'calc.py').is_file()
 
-    # Edit directly under /drafts/direct-skill/, test with bash, then save as version 2.
-    assert call('edit_file', path='/drafts/direct-skill/scripts/calc.py',
+    # Edit directly under /workspace/skill-drafts/direct-skill/, test with bash, then save as version 2.
+    assert call('edit_file', path='/workspace/skill-drafts/direct-skill/scripts/calc.py',
                 old='print("v1")', new='print("v2")').error_code is None
-    ran_v2 = call('bash', command='python3 scripts/calc.py', cwd='/drafts/direct-skill')
+    ran_v2 = call('bash', command='python3 scripts/calc.py', cwd='/workspace/skill-drafts/direct-skill')
     assert ran_v2.error_code is None and 'v2' in ran_v2.data
     saved_v2 = call('save_skill', name='direct-skill')
     assert saved_v2.error_code is None and 'version 2' in saved_v2.data
@@ -432,17 +433,17 @@ def test_public_authoring_roundtrip_without_creator(run):
 
     created = invoke("skill", action="create", name="my-notes", description="Notes: weekly",
                      instructions="Summarize this week.")
-    assert "/drafts/my-notes/SKILL.md" in created and 'skill(action="save"' in created
+    assert "/workspace/skill-drafts/my-notes/SKILL.md" in created and 'skill(action="save"' in created
     duplicate_target = gateway.target(ToolCall(
         "dup", "skill", json.dumps({"action": "create", "name": "my-notes",
                                     "description": "Duplicate", "instructions": "Do not overwrite."})))
     duplicate = asyncio.run(builtins().get(duplicate_target.name, "v1").handler(
         json.loads(duplicate_target.arguments), context))
     assert duplicate.error_code == "skill_draft_exists"
-    invoke("write", path="/drafts/my-notes/refs/example.md", content="Example")
+    invoke("write", path="/workspace/skill-drafts/my-notes/refs/example.md", content="Example")
     assert "version 1" in invoke("skill", action="save", name="my-notes")
     draft = invoke("skill", action="edit", name="my-notes")
     assert "Summarize this week." in draft and "refs/example.md" in draft and "Use edit" in draft
-    invoke("edit", path="/drafts/my-notes/SKILL.md", old="this week", new="this month")
+    invoke("edit", path="/workspace/skill-drafts/my-notes/SKILL.md", old="this week", new="this month")
     assert "version 2" in invoke("skill", action="save", name="my-notes")
     assert "this month" in invoke("skill", action="load", name="my-notes")

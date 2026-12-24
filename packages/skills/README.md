@@ -45,6 +45,6 @@
 
 个人技能创作整合在公开工具 `skill` 开关中，无需额外导入或绑定独立创建器；历史已导入的系统 `skill-creator` 在目录和运行时绑定中隐藏，既有版本与审计数据保留。新建 Native 智能体默认开启 `skill`（聚合 `search_skills`、`load_skill`、`manage_skill`、`save_skill`），历史智能体的部分授权保持不变，直至用户在编辑器中主动切换 `skill` 开关。
 
-在开启了创作权限的 Native 会话中，直接让智能体创建或修改个人技能：模型通过 `skill(action="create", name=..., description=..., instructions=...)` 新建草稿（拒绝覆盖同名技能或草稿），或通过 `skill(action="edit", name=...)` 打开已有私有技能的可编辑副本，按返回指引使用受限路径 `/drafts/<name>/...` 编辑正文与附件，检查完成后调用 `skill(action="save", name=...)` 保存个人版本。Codex 会话继续使用原生创建器并通过 `toolbox` 的 `skill.import` 导入草稿。未完成的草稿可在「我的技能」预览或直接保存；只有平台保存成功且构建就绪的版本才能使用。脚本需要另外绑定 `run_skill` 并配置可用档位，普通文本技能不需要脚本权限。
+在开启了创作权限的 Native 会话中，直接让智能体创建或修改个人技能：模型通过 `skill(action="create", name=..., description=..., instructions=...)` 新建草稿（拒绝覆盖同名技能或草稿），或通过 `skill(action="edit", name=...)` 打开已有私有技能的可编辑副本，按返回指引使用 `/workspace/skill-drafts/<name>/...` 编辑正文与附件，检查完成后调用 `skill(action="save", name=...)` 保存个人版本。Codex 会话既可直接用原生文件工具在 `skill-drafts/<name>/` 编写后通过 `toolbox` 的 `save_skill` / `skill.import` 同步保存，也可直接调用 `manage_skill` / `save_skill` 创建和修改，且免人工审批。未完成的草稿可在「我的技能」预览或直接保存；只有平台保存成功且构建就绪的版本才能使用。脚本需要另外绑定 `run_skill` 并配置可用档位，普通文本技能不需要脚本权限。
 
 在「我的技能」选择目标智能体，切换「在此智能体启用」。同名技能或草稿会阻止启用。修改、回退与归档作用于来源版本，所有已启用的智能体共用这一版本。停用某个智能体不删除版本。向其他用户分发时仍需走空间库流程。

@@ -111,14 +111,9 @@ class LocalExecutor:
                        env: dict[str, str] | None = None, stdin: str | None = None) -> ExecResult:
         """Run trusted argv without a shell, with timeout and cancellation cleanup."""
         from ... import paths
-        cwd_root, _ = paths.split(cwd)
-        if cwd_root == '/drafts':
-            if '/drafts' in self.roots:
-                self.roots['/drafts'].mkdir(parents=True, exist_ok=True)
-        else:
-            for root_name, root in self.roots.items():
-                if root_name != '/drafts':
-                    root.mkdir(parents=True, exist_ok=True)
+        paths.split(cwd)
+        for root in self.roots.values():
+            root.mkdir(parents=True, exist_ok=True)
         if self.home_dir is not None:
             self.home_dir.mkdir(parents=True, exist_ok=True)
         directory = paths.resolve(cwd, self.roots, must_exist=True)

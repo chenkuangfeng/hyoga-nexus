@@ -32,8 +32,18 @@ from .codex_skills import CodexSkillHandler
 
 SKILLS = {"search_skills", "load_skill", "read_skill_file"}
 BUSINESS = RUN_OPERATIONS - SKILLS
-IMPORT = {"type": "object", "properties": {"path": {"type": "string", "maxLength": 256}},
-          "required": ["path"], "additionalProperties": False}
+IMPORT = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "minLength": 1, "maxLength": 64,
+                 "description": "Skill draft name under skill-drafts/<name>/ (used when path is omitted)."},
+        "path": {"type": "string", "maxLength": 256,
+                 "description": "Workspace-relative skill directory path (defaults to skill-drafts/<name>)."},
+        "save": {"type": "boolean",
+                 "description": "Save as a private skill version after syncing (default true; false syncs draft only)."},
+    },
+    "additionalProperties": False,
+}
 AUTHORING_NAMES = {"manage_skill", "skill.import", "save_skill", "rollback_skill"}
 PERMISSION_CODES = {"tool_not_allowed", "tool_authorization_denied", "memory_disabled"}
 
@@ -55,15 +65,20 @@ class ToolboxCallError(RuntimeError):
         self.code = code
 
 
+_IMPORT_ROOT_FILES = frozenset({"SKILL.md", "requirements.txt", "package.json", "package-lock.json"})
+_IMPORT_IGNORED_DIRS = frozenset({"__pycache__"})
+_IMPORT_IGNORED_SUFFIXES = (".pyc", ".pyo")
+
+
 def snapshot(workspace: Path, path: str) -> dict:
-    """逐段从目录描述符读取不可变文本快照。缺少 nofollow 支持时关闭导入。"""
+    """逐段从目录描述符读取不可变文本快照。拒绝链接与越界，忽略测试缓存并校验草稿白名单。"""
     from nexus_sandbox.paths import managed
     parts = path.split("/")
-    if managed(parts):
-        raise ValueError
+    if not parts or managed(parts):
+        raise ValueError("path must be a readable skill directory inside the user workspace")
     if (not hasattr(os, "O_NOFOLLOW") or len(parts) > 10 or any(
             not p or p.startswith(".") or "\\" in p or ":" in p for p in parts)):
-        raise ValueError
+        raise ValueError("path must be a readable skill directory inside the user workspace")
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
     files = {}
     remaining = 512000
@@ -72,32 +87,49 @@ def snapshot(workspace: Path, path: str) -> dict:
     def collect(fd, prefix):
         nonlocal remaining, entries
         if prefix.count("/") > 8:
-            raise ValueError
+            raise ValueError("skill directory nesting is too deep")
         with os.scandir(fd) as stream:
             for entry in stream:
-                entries += 1
-                if entries > 64 or entry.name.startswith(".") or "\\" in entry.name or ":" in entry.name:
-                    raise ValueError
-                key = prefix + entry.name
+                if entry.name.startswith("."):
+                    continue
                 if entry.is_dir(follow_symlinks=False):
+                    if entry.name in _IMPORT_IGNORED_DIRS:
+                        continue
+                    entries += 1
+                    if entries > 64 or "\\" in entry.name or ":" in entry.name:
+                        raise ValueError("skill directory has too many entries or invalid names")
+                    key = prefix + entry.name
                     child = os.open(entry.name, flags, dir_fd=fd)
                     try:
                         collect(child, key + "/")
                     finally:
                         os.close(child)
                 elif entry.is_file(follow_symlinks=False):
+                    if entry.name.endswith(_IMPORT_IGNORED_SUFFIXES):
+                        continue
+                    entries += 1
+                    if entries > 64 or "\\" in entry.name or ":" in entry.name:
+                        raise ValueError("skill directory has too many entries or invalid names")
+                    key = prefix + entry.name
+                    if key not in _IMPORT_ROOT_FILES and not key.startswith(
+                        ("refs/", "scripts/", "assets/", "templates/")
+                    ):
+                        raise ValueError(
+                            f"unsupported file path {key}: allowed files are SKILL.md, requirements.txt, "
+                            "package.json, package-lock.json, or under refs/, scripts/, assets/, templates/"
+                        )
                     with os.fdopen(os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                                            dir_fd=fd), "rb") as file:
                         info = os.fstat(file.fileno())
                         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                            raise ValueError
+                            raise ValueError(f"unsupported link or special file: {key}")
                         data = file.read(remaining + 1)
                         remaining -= len(data)
                         if remaining < 0 or b"\0" in data:
-                            raise ValueError
-                        files[key] = data.decode()
+                            raise ValueError(f"file too large or binary: {key}")
+                        files[key] = data.decode("utf-8")
                 else:
-                    raise ValueError
+                    raise ValueError(f"symlinks are not allowed in skill directory: {prefix}{entry.name}")
 
     fd = os.open(workspace, flags)
     try:
@@ -109,9 +141,22 @@ def snapshot(workspace: Path, path: str) -> dict:
     finally:
         os.close(fd)
     body = files.pop("SKILL.md", "")
-    if not body or scan_skill(body, files).verdict != "safe":
-        raise ValueError
-    return {"action": "create", "name": parse_skill(body).name, "skill_md": body, "files": files}
+    if not body:
+        raise ValueError("SKILL.md is required in the skill directory")
+    parsed = parse_skill(body)
+    scan = scan_skill(body, files)
+    findings = [{"rule": f.rule, "severity": f.severity, "path": f.path, "detail": f.detail}
+                for f in scan.findings[:10]]
+    if scan.verdict == "dangerous":
+        summary = "; ".join(f"{f['path']}: {f['detail']}" for f in findings[:5]) or "dangerous content detected"
+        raise ValueError(f"skill scan rejected ({scan.verdict}): {summary}")
+    return {
+        "action": "sync",
+        "name": parsed.name,
+        "skill_md": body,
+        "files": files,
+        "_scan": {"verdict": scan.verdict, "findings": findings},
+    }
 
 
 def compact_signature(definition: ToolDefinition) -> str:
@@ -201,9 +246,11 @@ class Toolbox:
             if "manage_skill" in authoring.definitions:
                 self.authoring["skill.import"] = ToolDefinition(
                     "skill.import",
-                    "Import and save a private skill from a workspace directory" if
+                    "Sync a skill directory from skill-drafts/<name>/ (or workspace relative path) into a platform "
+                    "private skill draft and optionally save it as the next version" if
                     "save_skill" in authoring.definitions else
-                    "Import a workspace directory as a private skill draft",
+                    "Sync a skill directory from skill-drafts/<name>/ (or workspace relative path) into a platform "
+                    "private skill draft",
                     IMPORT,
                 )
             for name in ("manage_skill", "save_skill", "rollback_skill"):
@@ -294,7 +341,7 @@ class Toolbox:
                     if query.casefold() in (name + " " + desc).casefold():
                         items.append(dict(type="tool", name=name, description=desc, parameters=schema,
                                           version=d.version, source="nexus",
-                                          approval=name in RUN_WRITES or name in AUTHORING_NAMES))
+                                          approval=name in RUN_WRITES))
             if kind != "tool" and "search_skills" in offered and query:
                 await self.store.authorize("search_skills", "v1")
                 await self.store.skill_search(query, start + size + 1, catalog=items)
@@ -328,11 +375,19 @@ class Toolbox:
         if name == "skill.import" and "skill.import" in offered:
             if describe_errors(IMPORT, params):
                 raise ToolboxArgumentError(describe_errors(IMPORT, params))
+            target_path = params.get("path") or (f"skill-drafts/{params['name']}" if params.get("name") else "")
+            if not target_path:
+                raise ToolboxArgumentError("provide either `name` (under skill-drafts/<name>/) or `path`")
             try:
-                draft = await asyncio.to_thread(snapshot, self.workspace, params["path"])
-            except (ValueError, OSError):
+                draft = await asyncio.to_thread(snapshot, self.workspace, target_path)
+            except ValueError as exc:
+                raise ToolboxArgumentError(
+                    str(exc) or "path must be a readable skill directory inside the user workspace"
+                ) from None
+            except OSError:
                 raise ToolboxArgumentError(
                     "path must be a readable skill directory inside the user workspace") from None
+            scan_report = draft.pop("_scan", None)
             assert self.handler is not None
             reply = await self.handler(
                 {"threadId": str(self.store.context.run_id), "turnId": "import",
@@ -342,8 +397,10 @@ class Toolbox:
             )
             if not reply["success"]:
                 raise ToolboxArgumentError(reply["contentItems"][0]["text"])
-            if "save_skill" not in self.handler.definitions:
-                return {"draft": draft["name"], "published": False}
+            synced_report = json.loads(reply["contentItems"][0]["text"])
+            should_save = params.get("save", True) is not False
+            if not should_save or "save_skill" not in self.handler.definitions:
+                return {**synced_report, "draft": draft["name"], "scan": scan_report, "published": False}
             saved = await self.handler(
                 {"threadId": str(self.store.context.run_id), "turnId": "import-save",
                  "callId": args.get("request_id") or context_digest(draft), "tool": "save_skill",
@@ -351,10 +408,11 @@ class Toolbox:
                 self.approval, self.token, import_digest=context_digest([draft["skill_md"], draft["files"]]),
             )
             if not saved["success"]:
-                return {"draft": draft["name"], "published": False,
+                return {**synced_report, "draft": draft["name"], "scan": scan_report, "published": False,
                         "error": saved["contentItems"][0]["text"]}
             result = json.loads(saved["contentItems"][0]["text"])
-            return {**result, "published": result.get("build_state") == "ready"}
+            return {**result, "scan": scan_report,
+                    "published": result.get("build_state") == "ready" or bool(result.get("unchanged"))}
         if name in AUTHORING_NAMES and name in offered:
             return await self._invoke_authoring(name, params, args.get("request_id"))
         if name not in BUSINESS or name not in offered:

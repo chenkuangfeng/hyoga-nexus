@@ -439,8 +439,6 @@ async def execute_codex_context(
         'shell_environment_policy.exclude=["OPENAI_API_KEY","NEXUS_CODEX_API_KEY","NEXUS_MCP_BEARER_TOKEN"]',
     ]
     if settings.strict_isolation:
-        if codex_client_factory is not None or not settings.isolated_skills:
-            raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_skills_not_verified"})
         overrides.extend(["features.multi_agent=false", "features.goals=false", 'web_search="disabled"'])
     for override in overrides:
         extra_args.extend(["-c", override])
@@ -528,10 +526,11 @@ async def execute_codex_context(
                 writable.discard("run_skill")
         if writable:
             from nexus_sandbox.skills import skill_workspace_for
-            tenant_dir, user_dir, session_dir = context.workspace_dirs
-            skill_workspace = skill_workspace_for(ws_root, tenant_dir=tenant_dir, user_dir=user_dir,
-                                                  session_dir=session_dir)
+            tenant_dir, user_dir, _ = context.workspace_dirs
+            skill_workspace = skill_workspace_for(ws_root, tenant_dir=tenant_dir, user_dir=user_dir)
             handler = CodexSkillHandler(store, writable, workspace=skill_workspace)
+            if writable & {"manage_skill", "save_skill", "rollback_skill"}:
+                extra_env["NEXUS_SKILL_DRAFTS_DIR"] = str(workspace / "skill-drafts")
 
     # 将授权版本与本轮实际声明同时纳入线程恢复校验。
     skill_versions = sorted(

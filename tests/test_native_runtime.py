@@ -509,8 +509,8 @@ def test_creator_saves_completed_private_skill_without_confirmation(database):
                                   message='Create a private skill')
     body = '---\nname: notes\ndescription: Format notes\n---\nWrite a short summary.'
     model = FakeModel([
-        [call('write', json.dumps({'path': '/drafts/notes/SKILL.md', 'content': body}))],
-        [call('write', json.dumps({'path': '/drafts/notes/refs/example.md', 'content': 'Example'}))],
+        [call('write', json.dumps({'path': '/workspace/skill-drafts/notes/SKILL.md', 'content': body}))],
+        [call('write', json.dumps({'path': '/workspace/skill-drafts/notes/refs/example.md', 'content': 'Example'}))],
         [call('skill', '{"action":"save","name":"notes"}')],
         [ModelChunk('text', text='Saved')],
     ])
@@ -626,7 +626,7 @@ def test_native_workspace_context_reaches_model_and_skips_project_rules(database
     assert "/workspace/projects" in prompt and "/workspace/data" in prompt and "/workspace/uploads" in prompt and "/outputs" in prompt
     assert "No direct file-writing tools are enabled in this turn." in prompt
     assert "MUST NOT INJECT" not in prompt and "Project rules" not in prompt and "项目参考" not in prompt
-    assert str(tmp_path) not in prompt and "/drafts" not in prompt
+    assert str(tmp_path) not in prompt and "/workspace/skill-drafts" not in prompt
 
 
 def test_native_workspace_hint_respects_available_tools():
@@ -636,4 +636,4 @@ def test_native_workspace_hint_respects_available_tools():
     assert "`read_only`" in _workspace_hint({"read_file"}, set(), "read_only")
     assert "`strict`" in _workspace_hint({"write_file"}, set(), "strict")
     hint = _workspace_hint({"write_file", "manage_skill"}, set(), "standard")
-    assert "/drafts/<name>/" in hint and "/workspace/data" in hint
+    assert "/workspace/skill-drafts/<name>/" in hint and "/workspace/data" in hint

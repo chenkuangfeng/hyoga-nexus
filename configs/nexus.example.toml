@@ -288,15 +288,10 @@ fetch_max_bytes = 2000000
 fetch_max_chars = 20000
 
 [codex]
-# 启用后默认通过平台模型认证。bin 缺省在 PATH 查找，login_source 仅供文件登录。
+# 启用后默认通过平台模型认证并开放技能创作工具。bin 缺省在 PATH 查找，login_source 仅供文件登录。
 enabled = false
 # bin = "codex"
 # login_source = "/secure/codex-login"
 
-# capabilities.isolated_skills = true
 # capabilities.steer = true
-
-# enforce 要求 isolated_skills，写入和执行名单要求 enforce。
-# isolation.enforce = true
-# isolation.write_tenants = []
 # isolation.allow_command_network = false

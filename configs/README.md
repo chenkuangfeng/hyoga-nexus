@@ -49,7 +49,7 @@ url = "postgresql+psycopg://nexus:CHANGE_ME@127.0.0.1:5432/nexus"
 
 启用 Codex 后可选择默认或客户定制，两种模式共用部署安全设置，无需配置工具说明。已有 MCP 服务请避开平台使用的 `nexus` 名称。
 
-- 两种模式都按绑定开放 MCP。按所装 CLI 的验证结果在 `[codex.capabilities]` 声明 `isolated_skills` 和 `steer`。
-- `[codex.isolation]` 的 `enforce` 依赖隔离能力，`write_tenants` 依赖强制隔离。命令联网默认关闭，部署允许时用 `allow_command_network` 打开。启动超时默认 15 秒，已有智能体保留历史限制。CLI 须支持命名权限配置并回报 activePermissionProfile。
+- 两种模式都按绑定开放 MCP，启用 `[codex].enabled = true` 即默认向所有空间开放技能创作与脚本工具，无需额外配置白名单或隔离声明。可按需在 `[codex.capabilities]` 声明 `steer`，命令联网默认关闭，部署允许时用 `[codex.isolation].allow_command_network` 打开。
+- 启动超时默认 15 秒，已有智能体保留历史限制。CLI 须支持命名权限配置并回报 activePermissionProfile。
 - CLI 加固键由适配器固定。升级后用 `uv run python -m nexus_worker.codex_check` 核对启动与握手。配置示例见 [nexus.example.toml](nexus.example.toml)。
-- 两种提示词模式均通过 MCP 按授权读取技能，脚本另需显式授权、标准访问、逐次审批和通过验收的隔离沙箱。命令联网与平台网页工具分别控制。
+- 两种提示词模式均通过 MCP 按授权读取技能；技能草稿统一保存在 `workspace/skill-drafts/<name>/`，免审批同步与保存；脚本另需显式授权、标准访问、逐次审批和通过验收的隔离沙箱。命令联网与平台网页工具分别控制。

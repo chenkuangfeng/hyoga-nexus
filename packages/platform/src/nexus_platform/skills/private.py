@@ -97,10 +97,8 @@ def _taken_elsewhere(db: Session, tenant_id: UUID, name: str) -> bool:
 
 
 def draft_id(db: Session, name: str) -> str:
-    """按当前事务已授权的会话派生稳定标识，管理端用显式 ID，空值保留历史草稿。"""
-    from uuid import uuid5
-    session_id = db.info.get("skill_draft_session")
-    return str(uuid5(session_id, name)) if session_id else db.info.get("skill_draft_id", "")
+    """跨会话共享用户级草稿，新草稿统一使用空串；管理端显式指定历史 ID 时仍按 ID 定位。"""
+    return db.info.get("skill_draft_id", "")
 
 
 def _draft(db: Session, tenant_id: UUID, user_id: UUID, name: str, *, agent_id: UUID) -> SkillDraftRecord:
@@ -201,11 +199,11 @@ def view(db: Session, tenant_id: UUID, user_id: UUID, name: str, path: str | Non
 
 def sync_from_workspace(db: Session, tenant_id: UUID, user_id: UUID, name: str, files: dict[str, str],
                         viewed: set[str] | None = None, *, agent_id: UUID) -> SkillDraftRecord:
-    """Ingest a draft edited directly under ``/drafts/<name>`` into the authoritative ``skill_drafts`` row.
+    """Ingest a draft edited directly under ``/workspace/skill-drafts/<name>`` into the authoritative ``skill_drafts`` row.
 
     Creates a new draft when none exists (anchoring ``base_hash`` to the existing private skill's current version
-    when editing an existing skill copied into ``/drafts/<name>``), or updates the existing draft in place while
-    preserving its original ``base_hash`` and enforcing every draft validation rule.
+    when editing an existing skill copied into ``/workspace/skill-drafts/<name>``), or updates the existing draft in
+    place while preserving its original ``base_hash`` and enforcing every draft validation rule.
     """
     skill_md = files.get('SKILL.md')
     if not isinstance(skill_md, str) or not skill_md.strip():

@@ -173,28 +173,36 @@ class PublicGateway(AuthorizedToolGateway):
             selector = "mode" if call.name in ("schedule", "shell", "read") else "action"
             mode = "file" if call.name in ("write", "edit") else args.pop(selector)
             path = args.get("path", "")
-            if call.name in ("read", "write", "edit") and isinstance(path, str) and path.startswith("/drafts/"):
-                if "manage_skill" not in self.originals or (call.name == "read" and mode != "draft"):
-                    return None
-                match = re.fullmatch(r"/drafts/([a-z0-9-]+)/(.*)", path)
-                if not match or any(p in ("", ".", "..") for p in match[2].split("/")) or "\\" in path:
-                    return None
-                name, file = match.groups()
-                args.pop("path")
-                if call.name == "read" and not args:
-                    args = dict(action="view", name=name, path=file)
-                elif call.name == "edit" and set(args) == {"old", "new"}:
-                    args = dict(action="patch", name=name, path=file, old_string=args["old"], new_string=args["new"])
-                elif call.name == "write" and set(args) == {"content"}:
-                    if file == "SKILL.md":
-                        if not re.search(r"(?m)^name: *" + re.escape(name) + r" *$", args["content"]):
-                            return None
-                        args = dict(action="create", name=name, skill_md=args["content"])
+            if call.name in ("read", "write", "edit") and isinstance(path, str) and path.startswith("/workspace/skill-drafts/"):
+                # 有真实沙箱文件工具时直接读写工作区文件，由 RunServices 在 manage_skill / save_skill 时同步；
+                # 仅开启 skill 创作（未开文件工具）或显式 read(mode="draft") 时，转发给 manage_skill。
+                has_sandbox_file = (
+                    actions.get(mode) in self.originals
+                    and getattr(getattr(self, "services", None), "sandbox", None) is not None
+                    and not (call.name == "read" and mode == "draft")
+                )
+                if not has_sandbox_file:
+                    if "manage_skill" not in self.originals or (call.name == "read" and mode != "draft"):
+                        return None
+                    match = re.fullmatch(r"/workspace/skill-drafts/([a-z0-9-]+)/(.*)", path)
+                    if not match or any(p in ("", ".", "..") for p in match[2].split("/")) or "\\" in path:
+                        return None
+                    name, file = match.groups()
+                    args.pop("path")
+                    if call.name == "read" and not args:
+                        args = dict(action="view", name=name, path=file)
+                    elif call.name == "edit" and set(args) == {"old", "new"}:
+                        args = dict(action="patch", name=name, path=file, old_string=args["old"], new_string=args["new"])
+                    elif call.name == "write" and set(args) == {"content"}:
+                        if file == "SKILL.md":
+                            if not re.search(r"(?m)^name: *" + re.escape(name) + r" *$", args["content"]):
+                                return None
+                            args = dict(action="sync", name=name, skill_md=args["content"])
+                        else:
+                            args = dict(action="write_file", name=name, path=file, content=args["content"])
                     else:
-                        args = dict(action="write_file", name=name, path=file, content=args["content"])
-                else:
-                    return None
-                return replace(call, name="manage_skill", arguments=json.dumps(args, ensure_ascii=False))
+                        return None
+                    return replace(call, name="manage_skill", arguments=json.dumps(args, ensure_ascii=False))
             if call.name == "skill" and mode in ("create", "edit"):
                 if "manage_skill" not in self.originals or not getattr(self, "can_manage_draft", True):
                     return None

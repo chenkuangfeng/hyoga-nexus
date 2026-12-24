@@ -248,6 +248,8 @@ test('Codex 工具设置只展示平台卡片，原生工具随版本变化不�
  assert.deepEqual(Array.from(memory.members,(member:{name:string}) => member.name), ['read_memory','search_memory'])
  assert.deepEqual(Array.from(knowledge.members,(member:{name:string}) => member.name), ['read_document'])
  assert.deepEqual(Array.from(skill.members,(member:{name:string}) => member.name), ['manage_skill','save_skill','rollback_skill'])
+ assert.equal(skill.selectable, true)
+ assert.equal(skill.approval, false)
  vm.onCodexCardSwitch(memory,true)
  assert.deepEqual(Array.from(vm.form.allowed_tools).sort(),['read_memory','search_memory'])
  assert.equal(vm.codexPlatformCards.find((card:{key:string}) => card.key === 'memory').enabled,true)

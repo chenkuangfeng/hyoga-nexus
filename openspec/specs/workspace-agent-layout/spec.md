@@ -44,7 +44,7 @@
 - **THEN** 保留用户持久数据，只移除会话的空目录。
 
 ### Requirement: 私有技能与草稿按空间、智能体与用户隔离
-私有技能 MUST 按 `(tenant_id, agent_id, owner_user_id, name)` 唯一标识。草稿主键另含 draft_id，运行时按会话和技能名派生，历史草稿兼容空值，API 用零 UUID 显式选择。所有会话技能操作和索引只允许当前智能体下的本人私有技能，禁止与系统、空间技能重名。个人技能、草稿及投稿接口按 `agent_id` 定位和展示归属。
+私有技能 MUST 按 `(tenant_id, agent_id, owner_user_id, name)` 唯一标识。新草稿的 `draft_id` 默认为空串（跨会话共享同一智能体下的同名草稿），历史非空 `draft_id` 草稿仍兼容按显式 ID 选择。所有会话技能操作和索引只允许当前智能体下的本人私有技能，禁止与系统、空间技能重名。个人技能、草稿及投稿接口按 `agent_id` 定位和展示归属。
 
 #### Scenario: 两个智能体使用同名私有技能
 - **WHEN** 两个智能体使用同名私有技能
@@ -57,12 +57,12 @@ Worker MUST 将 ready 私有版本只读发布到用户根的 `workspace/skills/
 - **WHEN** 保存新的可用私有技能版本
 - **THEN** 清除当前草稿镜像，旧版本保持不可变。
 
-### Requirement: 技能草稿区 `/drafts` 独立挂载与双向同步
-沙箱 MUST 将可写 `/drafts` 映射到用户根的 `workspace/tmp/skills/<session>/`，与只读 `/skills` 分开。Docker、bwrap 与 Local 通过 `NEXUS_SKILL_DRAFTS_DIR` 暴露目录。新建和直接编辑使用 `/drafts/<name>/`，查看已有版本时复制到草稿。管理与保存前校验并同步改动，忽略临时缓存，执行扫描、审批和版本发布。保留非空草稿。
+### Requirement: 技能草稿区统一位于 `workspace/skill-drafts` 并双向同步
+系统 MUST 将个人技能草稿统一保存在 `tenants/<tenant_dir>/users/<user_dir>/workspace/skill-drafts/<name>/`，不再按会话子目录拆分，也不挂载独立的 `/drafts` 虚拟根。Native 使用 `/workspace/skill-drafts/<name>/`，Codex 使用相对路径 `skill-drafts/<name>/`，并通过 `NEXUS_SKILL_DRAFTS_DIR` 暴露该目录。新建和直接编辑统一在该目录进行，查看已有版本时复制到草稿。管理与保存前校验并同步改动，忽略临时缓存，执行安全扫描与版本发布；保存或删除草稿后清理 `<name>/` 及已清空的 `skill-drafts/` 目录。
 
-#### Scenario: 两个会话编辑同名技能草稿
-- **WHEN** 两个会话编辑同名技能草稿
-- **THEN** 文件工具只读写当前会话的镜像，保存前复核数据库草稿。
+#### Scenario: 跨会话与跨运行时编辑同名技能草稿
+- **WHEN** 用户在不同会话（Native 或 Codex）编辑同一智能体下的同名技能草稿
+- **THEN** 双方共用同一个 `workspace/skill-drafts/<name>/` 与数据库草稿记录，保存前同步磁盘改动并校验基线。
 
 ### Requirement: 技能工作区独立于执行环境与终端工具组
 - 私有技能和草稿 MUST 通过轻量的 `SkillWorkspace` 操作用户的技能目录与会话草稿目录，独立于终端工具开关。
@@ -75,7 +75,7 @@ Worker MUST 将 ready 私有版本只读发布到用户根的 `workspace/skills/
 
 ### Requirement: 自定义技能草稿支持依赖清单并构建独立环境
 - 依赖构建完成前 MUST 保留数据库草稿。版本激活仅清理内容及基线与送审摘要相符的草稿。
-- 私有技能草稿（`manage_skill` 与 `/drafts/<name>/` 双向同步）MUST 允许根目录依赖清单 `requirements.txt`、`package.json` 与 `package-lock.json`，同时继续拒绝其他非白名单根目录文件。
+- 私有技能草稿（`manage_skill` 与 `/workspace/skill-drafts/<name>/` 双向同步）MUST 允许根目录依赖清单 `requirements.txt`、`package.json` 与 `package-lock.json`，同时继续拒绝其他非白名单根目录文件。
 - 发布含 `requirements.txt` / `package.json` 的自定义技能时，MUST 执行清单预检（`requirements.txt` 禁止 `-e`/`-r`/`--index-url`/URL，`package.json` 须为合法 JSON 对象），并通过既有后台构建流水线在 `runtime/skill_envs/<profile>/` 中构建该技能版本独立的虚拟环境。
 
 #### Scenario: 技能包含依赖清单

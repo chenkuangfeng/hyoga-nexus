@@ -1246,6 +1246,7 @@ class DurableRuntimeStore:
         viewed = self.__dict__.setdefault('_viewed_drafts', set())
         required_by_action: dict[str, tuple[str, ...]] = {
             'create': ('skill_md',),
+            'sync': ('name', 'skill_md'),
             'view': ('name',),
             'patch': ('name', 'old_string', 'new_string'),
             'edit': ('name', 'skill_md'),
@@ -1276,13 +1277,16 @@ class DurableRuntimeStore:
                 require_membership(db, run.tenant_id, run.principal_id)
                 agent_id = self._run_agent_id(db, run)
                 tenant, user, name = run.tenant_id, run.principal_id, arguments.get('name', '')
-                db.info['skill_draft_session'] = run.session_id
                 if workspace_files and name and action in ('view', 'patch', 'edit', 'write_file', 'remove_file'):
                     private.sync_from_workspace(db, tenant, user, name, workspace_files, viewed, agent_id=agent_id)
                 if action == 'create':
                     out = private.create(db, tenant, user, arguments['skill_md'], arguments.get('files'), viewed,
                                          agent_id=agent_id)
                     name = out['name']
+                elif action == 'sync':
+                    merged = {'SKILL.md': arguments['skill_md'], **(arguments.get('files') or {})}
+                    synced = private.sync_from_workspace(db, tenant, user, name, merged, viewed, agent_id=agent_id)
+                    out = private._report(synced)
                 elif action == 'view':
                     out = private.view(db, tenant, user, name, arguments.get('path'), viewed, agent_id=agent_id)
                 elif action == 'patch':
@@ -1342,7 +1346,6 @@ class DurableRuntimeStore:
                     operation.verify(db, run)
                 require_membership(db, run.tenant_id, run.principal_id)
                 agent_id = self._run_agent_id(db, run)
-                db.info['skill_draft_session'] = run.session_id
                 if workspace_files:
                     private.sync_from_workspace(db, run.tenant_id, run.principal_id, name, workspace_files,
                                                 viewed, agent_id=agent_id)

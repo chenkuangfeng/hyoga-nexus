@@ -104,6 +104,12 @@ def _platform_resources_summary(operations: frozenset[str], *, run_skill_enabled
             areas.append("other authorized platform actions")
         detail = f" ({', '.join(areas)})" if areas else ""
         lines.append(f"Use Nexus MCP (`toolbox`) as needed to access authorized platform resources{detail}.")
+        if operations & {"manage_skill", "save_skill", "skill.import"}:
+            lines.append(
+                "For private platform skills, either use `manage_skill`/`save_skill` via `toolbox`, or author and "
+                "test files under `skill-drafts/<name>/` (`$NEXUS_SKILL_DRAFTS_DIR`) and sync/save via `toolbox` "
+                "(`save_skill` or `skill.import`); do not write platform skills into `.codex/skills/`."
+            )
     if run_skill_enabled:
         lines.append("Use `run_skill` when a bound skill requires sandboxed script execution.")
     return "\n".join(lines)

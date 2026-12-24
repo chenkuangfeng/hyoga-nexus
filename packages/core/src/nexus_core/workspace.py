@@ -78,13 +78,20 @@ class WorkspaceLayout:
         """CLI 独占的用户状态，不作为业务目录挂载。"""
         return self.runtime / ".codex"
 
-    def drafts(self, session: str) -> Path:
-        """会话授权的草稿视图。名称只在此视图内解析，不能指定其他会话。"""
-        return self.resource("tmp") / "skills" / segment(session)
+    @property
+    def skill_drafts(self) -> Path:
+        """用户级技能草稿目录，位于共享工作空间内，供 Native 与 Codex 跨会话共同编辑。"""
+        return self.workspace / "skill-drafts"
+
+    def drafts(self, session: str | None = None) -> Path:
+        """返回用户级技能草稿根目录（不再按会话拆分，保留可选参数兼容旧调用方）。"""
+        if session is not None:
+            segment(session)
+        return self.skill_drafts
 
     def resource(self, kind: str) -> Path:
         """按职责路由业务目录（workspace/）与运行态目录（runtime/）。"""
-        if kind in ("data", "projects", "uploads"):
+        if kind in ("data", "projects", "uploads", "skill-drafts"):
             return self.workspace / kind
         if kind in ("sessions", "home", "skills", "tmp"):
             return self.runtime / kind

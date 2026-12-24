@@ -119,7 +119,7 @@ class SandboxManager:
             if not _ID.fullmatch(execution_id):
                 raise SandboxError('sandbox_session_invalid')
             skills = layout.root / 'runtime' / 'skill_views' / execution_id
-        drafts = layout.drafts(s_dir)
+        drafts = workspace / 'skill-drafts'
         home = layout.resource('home')
         has_user_scope = user_id is not None or user_dir is not None
         data = layout.resource('data') if has_user_scope else None
@@ -135,7 +135,7 @@ class SandboxManager:
         def prepare_mounts(env: dict[str, str]) -> None:
             layout.migrate_legacy()
             verify_paths()
-            mount_dirs = (skills, home, envs) if self.settings.backend == 'local' else (workspace, outputs, skills, home, envs, drafts)
+            mount_dirs = (skills, home, envs) if self.settings.backend == 'local' else (workspace, outputs, skills, home, envs)
             for directory in mount_dirs:
                 directory.mkdir(parents=True, exist_ok=True)
             if data is not None:
@@ -159,8 +159,6 @@ class SandboxManager:
                             raise SandboxError("sandbox_workspace_invalid")
                         item.mkdir(exist_ok=True)
                 checked = [user_root, data, temporary, home, *extra]
-                if self.settings.backend != 'local':
-                    checked.append(drafts)
                 for directory in checked:
                     try:
                         mode = directory.lstat().st_mode
@@ -169,7 +167,7 @@ class SandboxManager:
                     if not stat.S_ISDIR(mode):
                         raise SandboxError('sandbox_workspace_invalid')
                 if self.settings.backend != 'local' and sys.platform.startswith('linux') and os.getuid() == 0:
-                    for directory in (data, temporary, home, drafts, *extra):
+                    for directory in (data, temporary, home, *extra):
                         descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                         try:
                             os.fchown(descriptor, 65534, 65534)

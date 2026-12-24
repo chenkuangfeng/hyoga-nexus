@@ -442,28 +442,12 @@ def codex_settings(path: Path | None = None) -> CodexSettings:
         return value.strip()
 
     check(values, "codex", {"enabled", "bin", "login_source", "capabilities", "isolation"})
-    capabilities = check(values.get("capabilities", {}), "codex.capabilities",
-                         {"isolated_skills", "steer"})
-    isolation = check(values.get("isolation", {}), "codex.isolation",
-                      {"enforce", "allow_command_network", "write_tenants"})
-    strict = flag(isolation, "enforce")
-    isolated = flag(capabilities, "isolated_skills")
-    if strict and not isolated:
-        raise DatabaseConfigurationError("[codex.isolation].enforce requires isolated_skills")
-    ids = isolation.get("write_tenants", [])
-    if not isinstance(ids, list) or any(not isinstance(item, str) for item in ids):
-        raise DatabaseConfigurationError("write_tenants must be a list of UUIDs")
-    try:
-        tenants = tuple(dict.fromkeys(str(UUID(item)) for item in ids))
-    except ValueError:
-        raise DatabaseConfigurationError("write_tenants must contain tenant UUIDs") from None
-    if tenants and not strict:
-        raise DatabaseConfigurationError("write_tenants requires [codex.isolation].enforce")
+    capabilities = check(values.get("capabilities", {}), "codex.capabilities", {"steer"})
+    isolation = check(values.get("isolation", {}), "codex.isolation", {"allow_command_network"})
     login = text(values, "login_source")
     return CodexSettings(
         enabled=flag(values, "enabled"), codex_bin=text(values, "bin", "codex"),
         auth_mode="codex_home" if login else "model_profile", codex_home=Path(login) if login else None,
-        network_access=flag(isolation, "allow_command_network"), strict_isolation=strict,
-        skill_write_tenants=tenants, isolated_skills=isolated,
+        network_access=flag(isolation, "allow_command_network"),
         steer=flag(capabilities, "steer"),
     )

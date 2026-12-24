@@ -72,8 +72,8 @@ def workspace_root() -> Path:
 
 def skill_workspace_for(tenant_id: str, *, user_id: str | None = None,
                         tenant_dir: str | None = None,
-                        user_dir: str | None = None, session_dir: str) -> SkillWorkspace:
-    """Lightweight skill & draft directory handle for one (tenant, user, session), independent of sandbox tools."""
+                        user_dir: str | None = None, session_dir: str | None = None) -> SkillWorkspace:
+    """Lightweight skill & draft directory handle for one (tenant, user), independent of sandbox tools."""
     return _build_skill_workspace(
         workspace_root(),
         tenant_dir=tenant_dir or str(tenant_id),

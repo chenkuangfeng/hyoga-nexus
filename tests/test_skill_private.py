@@ -373,16 +373,14 @@ def test_my_skill_activation_and_draft_http(database, ids):
     assert stranger.put(path, json={'enabled': False}).status_code in (403, 404)
 
 
-def test_independent_session_drafts_require_explicit_selection(database, ids):
+def test_explicit_draft_ids_still_disambiguate_legacy_duplicates(database, ids):
     from uuid import uuid4
     tenant, _, alice, agent = ids
-    keys = []
-    for content in ("first", "second"):
+    keys = [str(uuid4()), str(uuid4())]
+    for key, content in zip(keys, ("first", "second")):
         with database() as db, db.begin():
-            db.info["skill_draft_session"] = uuid4()
+            db.info["skill_draft_id"] = key
             private.create(db, tenant.id, alice, MD + content, agent_id=agent)
-            keys.append(private.draft_id(db, "my-notes"))
-    assert keys[0] != keys[1]
     with pytest.raises(Conflict, match="skill_draft_id_required"), database() as db, db.begin():
         private.preview(db, tenant.id, alice, agent, "my-notes")
     with database() as db, db.begin():
@@ -419,7 +417,7 @@ def test_explicit_legacy_draft_selection_with_same_name(database, ids):
     tenant, _, user, agent = ids
     _do(database, private.create, tenant.id, user, MD, {}, agent_id=agent)
     with database() as db, db.begin():
-        db.info["skill_draft_session"] = uuid4()
+        db.info["skill_draft_id"] = str(uuid4())
         private.create(db, tenant.id, user, MD + "new", {}, agent_id=agent)
     with database() as db:
         result = private.run_as_member(db, PRINCIPAL, tenant.id, private.preview, agent, "my-notes",

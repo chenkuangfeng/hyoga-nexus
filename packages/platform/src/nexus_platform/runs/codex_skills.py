@@ -55,7 +55,6 @@ class SkillOperation:
         draft = skill = None
         if name:
             from nexus_platform.skills.private import draft_id
-            db.info["skill_draft_session"] = run.session_id
             draft = db.get(SkillDraftRecord, (run.tenant_id, agent, run.principal_id, name, draft_id(db, name)),
                            with_for_update=True)
             skill = db.scalar(select(SkillRecord).where(

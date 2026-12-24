@@ -88,12 +88,12 @@ def test_scenario_tools_can_be_requested_by_name():
     assert g.request_tools("`unknown_tool`", state) == ()
 
 
-def test_draft_paths_are_independent_of_workspace():
+def test_draft_paths_route_to_manage_skill_without_sandbox():
     g = gateway("manage_skill")
     assert g.target(call("write", path="file", content="x")) is None
-    assert g.target(call("read", mode="draft", path="/drafts/foo/../bar")) is None
-    assert g.target(call("read", mode="draft", path="/drafts/foo/SKILL.md")).name == "manage_skill"
-    assert gateway("write_file").target(call("write", path="/drafts/foo/SKILL.md", content="x")) is None
+    assert g.target(call("read", mode="draft", path="/workspace/skill-drafts/foo/../bar")) is None
+    assert g.target(call("read", mode="draft", path="/workspace/skill-drafts/foo/SKILL.md")).name == "manage_skill"
+    assert gateway("write_file").target(call("write", path="/workspace/skill-drafts/foo/SKILL.md", content="x")) is None
 
 
 def test_skill_projection_integrity_and_permissions(tmp_path):

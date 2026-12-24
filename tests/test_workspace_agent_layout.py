@@ -91,7 +91,7 @@ def test_session_dir_uses_title_plus_id_and_stays_stable_after_rename(database):
                                    user_id=r1.owner_user_id, session_id=missing_session_id)
 
 
-def test_agents_share_user_resources_but_keep_session_drafts_separate(tmp_path):
+def test_agents_share_user_resources_and_unified_skill_drafts(tmp_path):
     manager = SandboxManager(SandboxSettings(enabled=True, backend="local", workspace_root=str(tmp_path), allow_local=True))
     first, second = [manager.session("space", f"s{i}", user_id="user", agent_id=f"a{i}", execution_id=f"run{i}")
                      for i in (1, 2)]
@@ -102,10 +102,11 @@ def test_agents_share_user_resources_but_keep_session_drafts_separate(tmp_path):
     assert first.data_dir == second.data_dir == ws / "data"
     assert first.layout.skills("private") == second.layout.skills("private") == rt / "skills"
     assert first.skills_dir != second.skills_dir
-    assert first.files.roots["/drafts"] == rt / "tmp/skills/s1"
-    assert second.files.roots["/drafts"] == rt / "tmp/skills/s2"
-    _run(first.write_file("/drafts/demo/test.txt", "private", append=False))
-    assert _run(second.list_files("/drafts", limit=10)) == []
+    assert "/drafts" not in first.files.roots
+    assert first.draft_base == second.draft_base == ws / "skill-drafts"
+    _run(first.write_file("/workspace/skill-drafts/demo/test.txt", "shared", append=False))
+    entries = _run(second.list_files("/workspace/skill-drafts/demo", limit=10))
+    assert [entry.path for entry in entries] == ["/workspace/skill-drafts/demo/test.txt"]
     assert not (ws / "agents").exists()
 
 

@@ -81,18 +81,17 @@ class BwrapBackend:
                  for arg in ("--tmpfs", f"/workspace/{name}", "--remount-ro", f"/workspace/{name}")]
         args += ['--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
                  '--bind', str(workspace.resolve()), '/workspace', *masks, '--bind', str(outputs.resolve()), '/outputs',
-                 *(['--bind', str(drafts.resolve()), '/drafts'] if drafts is not None else []),
                  *(['--bind', str(home.resolve()), '/home/sandbox'] if home is not None else []),
                  *(['--bind', str(data.resolve()), '/data'] if data is not None else []),
                  *(['--ro-bind', str(skills.resolve()), '/skills'] if skills is not None else []),
                  *(['--ro-bind', str(envs.resolve()), '/skill_envs'] if envs is not None else []),
-                 '--remount-ro', '/',  # the root is a tmpfs: only explicit workspace, output, drafts, data and tmp mounts are writable
+                 '--remount-ro', '/',  # the root is a tmpfs: only explicit workspace, output, data and tmp mounts are writable
                  # No `--clearenv`: bwrap before 0.4.1 does not know it. The environment is rebuilt anyway, because
                  # the executor starts bwrap with only PATH (`run`), so the host's variables never reach the jail.
                  '--setenv', 'PATH', _PATH, '--setenv', 'HOME', '/home/sandbox' if home is not None else '/workspace',
                  '--setenv', 'LANG', 'C.UTF-8', '--setenv', 'LC_ALL', 'C.UTF-8',
                  '--setenv', 'TMPDIR', '/data/tmp' if data is not None else '/tmp',
-                 *(['--setenv', 'NEXUS_SKILL_DRAFTS_DIR', '/drafts'] if drafts is not None else []),
+                 *(['--setenv', 'NEXUS_SKILL_DRAFTS_DIR', '/workspace/skill-drafts'] if drafts is not None else []),
                  *(['--setenv', 'NEXUS_DATA_DIR', '/data'] if data is not None else []),
                  *[flag for key in self.settings.env_passthrough if key in os.environ
                    for flag in ('--setenv', key, os.environ[key])],
@@ -122,7 +121,7 @@ class BwrapExecutor:
     envs_mount = '/skill_envs'
     outputs_path = '/outputs'
     data_mount = '/data'
-    drafts_mount = '/drafts'
+    drafts_mount = '/workspace/skill-drafts'
 
     def __init__(self, backend: BwrapBackend, workspace: Path, outputs: Path, skills: Path | None = None,
                  envs: Path | None = None, data: Path | None = None, home: Path | None = None,
@@ -133,10 +132,10 @@ class BwrapExecutor:
     async def run(self, command: str, *, cwd: str, timeout_seconds: float, output_limit: int,
                   env: dict[str, str] | None = None, stdin: str | None = None) -> ExecResult:
         from ... import paths
-        paths.split(cwd)  # only /workspace, /outputs and /drafts are valid working directories
+        paths.split(cwd)  # only /workspace and /outputs are valid working directories
         if find_binary(self.backend.binary) is None:
             raise SandboxError('sandbox_backend_unavailable', 'bwrap is not installed')
-        for directory in (self.workspace, self.outputs, *(d for d in (self.skills, self.envs, self.data, self.home, self.drafts) if d is not None)):
+        for directory in (self.workspace, self.outputs, *(d for d in (self.skills, self.envs, self.data, self.home) if d is not None)):
             directory.mkdir(parents=True, exist_ok=True)
         if self.data is not None:
             (self.data / 'tmp').mkdir(exist_ok=True)

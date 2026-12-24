@@ -24,19 +24,19 @@ class CodexSkillHandler:
         self.store = store
         descriptions = {
             "run_skill": "Run a script of an authorized Nexus skill in the approved isolated sandbox.",
-            "manage_skill": "Manage a private Nexus skill draft. Create with skill_md (YAML name and description, then Markdown). View before editing. Use tool actions only, never shell files. Drafts are not live until saved.",
-            "save_skill": "Save a scanned Nexus skill draft as a private version.",
-            "rollback_skill": "Request user approval to restore a previous private Nexus skill version.",
+            "manage_skill": "Manage a private Nexus skill draft under skill-drafts/<name>/ ($NEXUS_SKILL_DRAFTS_DIR). Create with skill_md (YAML name and description, then Markdown), or edit files directly in skill-drafts/<name>/ and save with save_skill or skill.import. Drafts are not live until saved.",
+            "save_skill": "Sync any edits under skill-drafts/<name>/ and save the scanned Nexus skill draft as a private version.",
+            "rollback_skill": "Restore a previous private Nexus skill version.",
         }
         self.definitions = {
             t.definition.name: replace(t.definition, description=descriptions[t.definition.name],
-                                       requires_approval=t.definition.name != "save_skill")
+                                       requires_approval=t.definition.name == "run_skill")
             for t in skills_tools() if t.definition.name in names and t.definition.name in descriptions
         }
         self.replies = {}
 
     async def __call__(self, params, bridge, token, *, import_digest=None):
-        """按访问策略审批并调用平台事务。相同回调返回原结果，异常不回显内部信息。"""
+        """按授权与访问策略调用平台事务。技能草稿创建、同步、保存和回滚免人工审批。"""
         tool, args = params["tool"], params.get("arguments")
         key = context_digest([params["threadId"], params["turnId"], params["callId"]])
         signature = context_digest([tool, args, import_digest])
@@ -64,36 +64,50 @@ class CodexSkillHandler:
                 return response(False, "skill_execution_already_attempted")
             if result is None:
                 operation = replace(operation, digest=digest)
-                call = ToolCall("codex_skill_" + key, tool, json.dumps(
-                    {**args, "snapshot_digest": digest}, ensure_ascii=False))
-                decision = "approved"
-                if tool != "save_skill" or bridge.tool_access != "standard":
+                if tool == "run_skill":
+                    call = ToolCall("codex_skill_" + key, tool, json.dumps(
+                        {**args, "snapshot_digest": digest}, ensure_ascii=False))
                     decision = await bridge.await_decision(call, reason="policy", risk="destructive", rules=[], token=token)
-                if decision != "approved":
-                    reply = response(False, "tool_approval_rejected")
-                    self.replies[key] = signature, reply
-                    return reply
+                    if decision != "approved":
+                        reply = response(False, "tool_approval_rejected")
+                        self.replies[key] = signature, reply
+                        return reply
                 token.check()
                 if tool == "run_skill":
                     reply = await self._execute_script(args, operation, response)
                     self.replies[key] = signature, reply
                     return reply
+                disk_files = None
+                draft_name = args.get("name") or ""
+                if self.workspace is not None and draft_name:
+                    if tool == "save_skill" and import_digest is None:
+                        disk_files = await asyncio.to_thread(self.workspace.read_draft, draft_name)
+                    elif tool == "manage_skill" and args.get("action") in (
+                        "view", "patch", "edit", "write_file", "remove_file"
+                    ):
+                        disk_files = await asyncio.to_thread(self.workspace.read_draft, draft_name)
                 if tool == "manage_skill":
-                    result = await self.store.skill_manage(args["action"], args, operation=operation)
+                    kwargs = {"workspace_files": disk_files} if disk_files is not None else {}
+                    result = await self.store.skill_manage(args["action"], args, operation=operation, **kwargs)
                 elif tool == "save_skill":
-                    result = await self.store.skill_save(args["name"], operation=operation)
+                    kwargs = {"workspace_files": disk_files} if disk_files is not None else {}
+                    result = await self.store.skill_save(args["name"], operation=operation, **kwargs)
                 else:
                     result = await self.store.skill_rollback(args["name"], args["version"], operation=operation)
                 if self.workspace is not None:
-                    # 已提交的数据库内容是权威版本，CLI 不直接挂载或导入草稿目录。
+                    # 已提交的数据库内容是权威版本，镜像与工作区 skill-drafts/<name>/ 保持双向同步。
                     name = result.get("name") or args.get("name")
                     try:
                         if tool == "manage_skill" and name:
-                            await asyncio.to_thread(self.workspace.sync_draft, name, result.get("_workspace_files"))
-                        elif tool == "save_skill" and name and result.get("_workspace_projection"):
-                            digest, files = result["_workspace_projection"]
-                            await asyncio.to_thread(self.workspace.project, name, digest, files)
-                            await asyncio.to_thread(self.workspace.sync_draft, name, None)
+                            target_files = None if args.get("action") == "delete_draft" else result.get("_workspace_files")
+                            await asyncio.to_thread(self.workspace.sync_draft, name, target_files)
+                        elif tool == "save_skill" and name:
+                            projection = result.get("_workspace_projection")
+                            if projection:
+                                proj_digest, files = projection
+                                await asyncio.to_thread(self.workspace.project, name, proj_digest, files)
+                            if projection or result.get("unchanged"):
+                                await asyncio.to_thread(self.workspace.sync_draft, name, None)
                     except (OSError, SandboxError, ValueError):
                         logging.getLogger("nexus_worker").warning("Skill mirror refresh failed", exc_info=True)
             public = {k: v for k, v in result.items() if not k.startswith("_")}

@@ -18,9 +18,9 @@ AUTHORING_TOOLS = frozenset({"manage_skill", "save_skill", "rollback_skill", "ru
 
 
 def authoring_tools(tenant_id, settings=None) -> frozenset[str]:
-    """只向明确加入灰度且启用严格隔离的租户开放动态工具，运行时还须验明 CLI。"""
+    """启用 Codex 运行时即向所有空间开放技能创作与脚本工具，由空间工具状态、访问级别与扫描规则把关。"""
     from nexus_platform.configuration import codex_settings
     settings = settings or codex_settings()
-    if settings.enabled and settings.strict_isolation and str(tenant_id) in settings.skill_write_tenants:
+    if settings.enabled:
         return AUTHORING_TOOLS
     return frozenset()

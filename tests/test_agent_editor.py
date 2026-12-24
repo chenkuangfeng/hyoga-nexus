@@ -127,17 +127,17 @@ def test_codex_editor_modes_follow_deployment(api, database, monkeypatch):
 
 
 def test_codex_authoring_without_custom_prompt_profile(api, database, monkeypatch):
-    """技能创作准入仅由部署隔离与空间名单决定，不能依赖提示词档案。"""
+    """启用 Codex 即默认向空间开放技能创作工具，无需额外配置白名单或隔离声明。"""
     from nexus_platform.configuration import CodexSettings
 
     tid, *_ = _stack(database)
-    for tenants in ((), (str(tid),)):
-        settings = CodexSettings(enabled=True, strict_isolation=True, isolated_skills=True,
-                                 skill_write_tenants=tenants)
+    for enabled in (False, True):
+        settings = CodexSettings(enabled=enabled)
         monkeypatch.setattr("nexus_platform.configuration.codex_settings", lambda: settings)
         catalog = api.get(f"/api/v1/tenants/{tid}/agent-tools").json()["codex"]
-        assert catalog["custom_mode"]
-        assert ("manage_skill" in catalog["authoring_tools"]) == bool(tenants)
+        assert catalog["custom_mode"] is enabled
+        assert ("manage_skill" in catalog["authoring_tools"]) is enabled
+        assert ("save_skill" in catalog["authoring_tools"]) is enabled
 
 
 def test_tool_catalog_lists_builtins_with_enablement(api, database):

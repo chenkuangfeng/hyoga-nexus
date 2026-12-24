@@ -115,7 +115,7 @@ class SandboxSession:
         projection.sync_draft(self.draft_base, name, files)
 
     def read_skill_draft(self, name: str) -> dict[str, str] | None:
-        """Read a draft authored or edited directly under ``/drafts/<name>``, or ``None`` when absent."""
+        """Read a draft authored or edited directly under ``/workspace/skill-drafts/<name>``, or ``None`` when absent."""
         if self.draft_base is None:
             return None
         return projection.read_draft(self.draft_base, name)

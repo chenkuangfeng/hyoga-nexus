@@ -85,8 +85,7 @@ class HostFileStore:
     def __init__(self, workspace: Path, outputs: Path, *, quota_bytes: int,
                  mutation_lock: tuple[Path, str] | None = None, drafts: Path | None = None):
         self.roots = {'/workspace': workspace, '/outputs': outputs}
-        if drafts is not None:
-            self.roots['/drafts'] = drafts
+        self.drafts = drafts
         self.quota_bytes = quota_bytes
         self.mutation_lock = mutation_lock
         #: Bumped by every completed mutation, so a reader that cached content can tell it went stale.
@@ -95,12 +94,9 @@ class HostFileStore:
     # ------------------------------------------------------------------ helpers
 
     def _used_bytes(self, scope_root: str | None = None) -> int:
-        if scope_root == '/drafts':
-            targets = [self.roots['/drafts']] if '/drafts' in self.roots else []
-        else:
-            targets = [self.roots["/workspace"]]
-            if not self.roots["/outputs"].is_relative_to(targets[0]):
-                targets.append(self.roots["/outputs"])
+        targets = [self.roots["/workspace"]]
+        if not self.roots["/outputs"].is_relative_to(targets[0]):
+            targets.append(self.roots["/outputs"])
         total = 0
         for root in targets:
             if not root.exists():

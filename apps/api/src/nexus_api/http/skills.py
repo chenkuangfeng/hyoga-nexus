@@ -201,12 +201,37 @@ def restore_my_skill(tenant_id: UUID, name: str, agent_id: UUID | None = Query(d
     return private.run_as_member(db, principal, tenant_id, private.restore, name, agent_id=agent_id)
 
 
+def _clear_disk_draft(db: Session, principal: Principal, tenant_id: UUID, name: str) -> None:
+    """管理端保存或丢弃草稿后顺手清理工作区 ``skill-drafts/<name>/``，失败不影响数据库事务。"""
+    try:
+        from pathlib import Path
+        from nexus_platform.identity.service import resolve_user
+        from nexus_platform.persistence.models import TenantRecord
+        from nexus_platform.workspace_names import ensure_tenant_dir, ensure_user_dir
+        from nexus_sandbox.settings import default_workspace_root, load_config
+        from nexus_sandbox.skills import skill_workspace_for
+        with db.begin():
+            user = resolve_user(db, principal)
+            tenant = db.get(TenantRecord, tenant_id)
+            t_dir = ensure_tenant_dir(db, tenant) if tenant is not None else str(tenant_id)
+            u_dir = ensure_user_dir(db, user)
+        try:
+            root = Path(load_config(include_policies=False).workspace_root)
+        except Exception:
+            root = Path(default_workspace_root())
+        skill_workspace_for(root, tenant_dir=t_dir, user_dir=u_dir).sync_draft(name, None)
+    except Exception:
+        pass
+
+
 @router.delete("/tenants/{tenant_id}/my-skill-drafts/{name}")
 def delete_my_skill_draft(tenant_id: UUID, name: str, agent_id: UUID | None = Query(default=None),
                           draft_id: UUID | None = Query(default=None), principal: Principal = Depends(get_principal),
                           db: Session = Depends(get_database_session)) -> dict[str, Any]:
     from nexus_platform.skills import private
-    return private.run_as_member(db, principal, tenant_id, private.delete_draft, name, agent_id=agent_id, draft_id=draft_id)
+    result = private.run_as_member(db, principal, tenant_id, private.delete_draft, name, agent_id=agent_id, draft_id=draft_id)
+    _clear_disk_draft(db, principal, tenant_id, name)
+    return result
 
 
 class SubmitRequest(BaseModel):
@@ -337,4 +362,7 @@ def confirm_draft(tenant_id: UUID, name: str, agent_id: UUID, body: ConfirmDraft
                   db: Session = Depends(get_database_session)) -> dict[str, Any]:
     """用户确认保存预览过的内容。"""
     from nexus_platform.skills import private
-    return private.run_as_member(db, principal, tenant_id, private.confirm, agent_id, name, body.digest, draft_id=draft_id)
+    result = private.run_as_member(db, principal, tenant_id, private.confirm, agent_id, name, body.digest, draft_id=draft_id)
+    if result.get("build_state") == "ready" or result.get("unchanged"):
+        _clear_disk_draft(db, principal, tenant_id, name)
+    return result

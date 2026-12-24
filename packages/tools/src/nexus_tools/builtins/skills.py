@@ -132,9 +132,9 @@ def skills_tools():
         if action == "create" or (action == "view" and not arguments.get("path")):
             name = result["name"]
             guide = (
-                f"\nUse edit for exact replacements in /drafts/{name}/SKILL.md. "
+                f"\nUse edit for exact replacements in /workspace/skill-drafts/{name}/SKILL.md. "
                 "Keep the name unchanged. Describe when to use the skill, inputs, steps and verifiable output. "
-                f"Use write for attachments under /drafts/{name}/refs/ or scripts/. "
+                f"Use write for attachments under /workspace/skill-drafts/{name}/refs/ or scripts/. "
                 "Include requirements.txt for Python or package.json for Node at the draft root. "
                 "Never include credentials. Skills do not grant permissions. "
                 f'After checking all files, use skill(action="save", name="{name}") once if available. '
@@ -151,15 +151,15 @@ def skills_tools():
                                 f"(build_state=failed, error={result.get('latest_build_error') or 'unknown'}).")
             return ToolResult(f"<draft name=\"{result['name']}\" path=\"{result['path']}\">\n{result['content']}\n</draft>\n"
                               f"Files: {', '.join(result['files']) or '(none)'}\n"
-                              f"Draft directory: /drafts/{result['name']}{copied}{pending_note}{guide}")
+                              f"Draft directory: /workspace/skill-drafts/{result['name']}{copied}{pending_note}{guide}")
         if action == 'delete_draft':
             return ToolResult(f"Draft {result['name']} deleted.")
         return ToolResult(f'Draft {result["name"]} updated.' + _lint(result) + guide)
     yield RegisteredTool(ToolDefinition('manage_skill',
-        'Write or change a skill draft under /drafts/<name>/ that the user can later save as one of their private skills. '
-        'Always author, edit, and test skill files directly under /drafts/<name>/ — never write skill files under /workspace. '
+        'Write or change a skill draft under /workspace/skill-drafts/<name>/ that the user can later save as one of their private skills. '
+        'Always author, edit, and test skill files directly under /workspace/skill-drafts/<name>/. '
         'To edit an existing private skill, call `manage_skill(action="view", name=...)` first to copy the saved skill into '
-        '/drafts/<name>/, then edit with manage_skill or write_file/edit_file under /drafts/<name>/ and test with bash(cwd="/drafts/<name>"). '
+        '/workspace/skill-drafts/<name>/, then edit with manage_skill or write_file/edit_file under /workspace/skill-drafts/<name>/ and test with bash(cwd="/workspace/skill-drafts/<name>"). '
         'Actions: create (skill_md, optional files {path: text}), view (name, optional path), patch (name, old_string, new_string, '
         'optional path or replace_all; old_string must match exactly once), edit (name, skill_md: replace SKILL.md), '
         'write_file / remove_file (name, path; paths live under refs/, scripts/, assets/, templates/, or root dependency '
@@ -172,11 +172,11 @@ def skills_tools():
         'a root package.json so the platform builds an isolated per-skill environment automatically rather than running '
         'pip/npm install inside the script. Scripts need a working execution environment, and should store persistent user/skill data under '
         '/workspace/data (or $NEXUS_DATA_DIR in scripts, organizing custom subdirectories under data as needed) '
-        'rather than inside $NEXUS_SKILL_DIR or /drafts/<name>. '
+        'rather than inside $NEXUS_SKILL_DIR or /workspace/skill-drafts/<name>. '
         'A skill grants no permissions: list the tools it needs '
         'in `tools:`. Do not write secrets into a skill. The draft is invisible to load_skill until saved.',
         {'type': 'object', 'properties': {
-            'action': {'type': 'string', 'enum': ['create', 'view', 'patch', 'edit', 'write_file', 'remove_file', 'delete_draft']},
+            'action': {'type': 'string', 'enum': ['create', 'sync', 'view', 'patch', 'edit', 'write_file', 'remove_file', 'delete_draft']},
             'name': _NAME,
             'skill_md': {'type': 'string', 'maxLength': 64000},
             'files': {'type': 'object', 'additionalProperties': {'type': 'string', 'maxLength': 64000}, 'maxProperties': 50},
@@ -201,7 +201,7 @@ def skills_tools():
         return ToolResult(f"Saved {result['skill']} as version {result['version']} (scan: {result['verdict']}). {state}"
                           f"{_lint(result)}")
     yield RegisteredTool(ToolDefinition('save_skill',
-        'Save a draft (automatically syncing any edits made directly under /drafts/<name>/) as the next version of the '
+        'Save a draft (automatically syncing any edits made directly under /workspace/skill-drafts/<name>/) as the next version of the '
         'user\'s private skill. Only accepts `name` (the version number is assigned automatically; do not pass `version`). '
         'Only the user sees a private skill; earlier versions are kept and can '
         'be restored with rollback_skill. Refused when the scan finds something dangerous or when the draft\'s base '

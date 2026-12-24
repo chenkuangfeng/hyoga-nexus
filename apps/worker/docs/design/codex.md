@@ -22,14 +22,14 @@ Worker 按已发布的 `budgets.codex.mode` 选择指令来源。接口、预热
 
 ### Codex 受控技能
 
-Worker 为每个 Run 启动带短期随机凭据的回环 HTTP 服务。CLI 的 `nexus.toolbox` 只暴露 search、load 和 call，并按本轮授权动态生成紧凑参数签名与动作枚举。参数不符合 Schema 时返回脱敏字段级提示；未知工具、未授权资源或租约失效返回 `tool_not_allowed`。定时任务管理、记忆草稿和技能导入使用逐次审批。
+Worker 为每个 Run 启动带短期随机凭据的回环 HTTP 服务。CLI 的 `nexus.toolbox` 只暴露 search、load 和 call，并按本轮授权动态生成紧凑参数签名与动作枚举。参数不符合 Schema 时返回脱敏字段级提示；未知工具、未授权资源或租约失效返回 `tool_not_allowed`。定时任务管理与记忆草稿使用逐次审批；技能草稿管理、导入同步、保存与回滚免人工审批。
 
 需要平台沙箱的技能脚本不进入原生挂载目录，仅在存在此类已绑定技能时另暴露独立的 `run_skill` 工具，按版本、脚本路径与哈希校验后交由平台沙箱执行。`toolbox.call` 禁止转发脚本或任意命令。
 
-`toolbox.load` 可按 path 读取授权清单中的参考文本。技能目录、草稿和依赖不挂入 CLI。系统技能缓存在 `runtime/skills/`，空间技能缓存在 `tenants/<tenant>/skills/`，私有技能保存在所属用户的 `workspace/skills/`。平台执行端按授权创建 `runtime/skill_views/<execution_id>/` 临时视图，脚本数据与临时文件分别使用 `data/skills/<skill_id>/` 和 `data/tmp/<execution_id>/`。
+`toolbox.load` 可按 path 读取授权清单中的参考文本。技能版本缓存与依赖不挂入 CLI；个人技能草稿统一保存在 `workspace/skill-drafts/<name>/`（并注入 `$NEXUS_SKILL_DRAFTS_DIR`），Native 与 Codex 跨会话共享，保存或删除后自动清理草稿目录。系统技能缓存在 `runtime/skills/`，空间技能缓存在 `tenants/<tenant>/skills/`，私有技能保存在所属用户的 `runtime/skills/`。平台执行端按授权创建 `runtime/skill_views/<execution_id>/` 临时视图，脚本数据与临时文件分别使用 `workspace/data/skills/<skill_id>/` 和 `runtime/tmp/runs/<execution_id>/`。
 
-`skill.import` 只读指定工作区相对目录。通过目录描述符、nofollow 和文件数量、大小限制拒绝链接与越界，扫描后提交独立的个人草稿审批。导入获准且有保存权限时自动提交同一份个人技能，复核导入文件摘要、授权和基线。未授权保存时保留草稿。配置见[部署说明](../../../../configs/README.md)。
+`skill.import` 支持传入 `name`（默认读取 `skill-drafts/<name>/`）或工作区相对目录 `path`，通过目录描述符、`O_NOFOLLOW` 和白名单/大小限制拒绝链接与越界并自动忽略 `__pycache__` 与隐藏文件。同步同时支持新建草稿、覆盖更新已有草稿与迭代已有私有技能新版本；可选 `save=false` 仅同步并返回扫描与 Lint 结果，默认 `save=true` 且有保存权限时免审批直接提交新版本。Codex 直接调用 `save_skill(name)` 也会自动同步 `skill-drafts/<name>/` 中的磁盘改动。配置见[部署说明](../../../../configs/README.md)。
 
 ### Codex 智能体配置
 
-智能体在 `budgets.codex` 中保存模式并兼容已有运行限制。Worker 重验运行快照，合并启动超时及收紧后的隔离、联网设置。创作工具和脚本授权仍按部署策略判断。默认模式只清除角色提示词，两种模式按同一授权策略接入 MCP。
+智能体在 `budgets.codex` 中保存模式并兼容已有运行限制。Worker 重验运行快照，合并启动超时及收紧后的隔离、联网设置。启用 `[codex].enabled = true` 即默认向所有空间开放技能创作与脚本工具。默认模式只清除角色提示词，两种模式按同一授权策略接入 MCP。
