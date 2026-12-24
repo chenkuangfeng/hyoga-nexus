@@ -84,7 +84,7 @@
 
             <div v-for="(row, index) in rows" :key="row.id" class="msg-item-wrapper">
               <MessageTimestamp v-if="shouldShowConversationTimestamp(rows, index)" :value="row.created_at" />
-              <WorkspaceAttachments v-if="!compact && row.role === 'user'" :history="refsByMessage.get(row.id) || []" />
+              <WorkspaceAttachments v-if="!compact && row.role === 'user'" :history="row.file_refs || []" />
               <div v-if="row.role === 'user'" class="message-row" :data-message-id="row.id">
                 <usermsg :content="row.content" :session-id="activeSessionId" :message-id="row.id"
                   :created-at="row.created_at" :embedded-mode="compact" :can-fork="canMutateMessages" :can-rewind="canMutateMessages"
@@ -217,7 +217,7 @@ import { listSessionArtifacts, type ArtifactLibraryItem } from '@nexus-web/core/
 import { getAutomationBySession } from '@nexus-web/core/api/automation'
 import { deriveSessionTitle } from '@/utils/nexusChatTitle'
 import { summarizeAskUserAnswer, type AskUserQuestion } from '@/utils/askUser'
-import { buildChatRows, runsNeedingEvents, type ChatRow, type PendingSteer } from '@/utils/nexusChatTranscript'
+import { buildChatRows, runsNeedingEvents, type ChatRow, type PendingUserEntry } from '@/utils/nexusChatTranscript'
 import { usageFromEvents, usageFromTrajectory } from '@/utils/contextUsage'
 
 const { t, te } = useI18n()
@@ -278,7 +278,7 @@ const loading = ref(false)
 const errorText = ref('')
 const agents = ref<AgentView[]>([])
 const selectedAgent = ref<string | undefined>(undefined)
-const pendingUsers = ref<(string | PendingSteer)[]>([])
+const pendingUsers = ref<PendingUserEntry[]>([])
 const sending = ref(false)
 const sentAt = ref(0)
 const localRunOrigin = ref<{ runId: string; startedAt: number }>()
@@ -580,7 +580,6 @@ const sessionArtifacts = ref<ArtifactLibraryItem[]>([])
 const artifactsLoading = ref(false), artifactsError = ref(false)
 let artifactRequest = 0
 const workspace = useWorkspacePanelStore()
-const refsByMessage = computed(() => new Map(messages.value.map(m => [m.id, m.file_refs || []])))
 const byMessage = computed(() => {
   const last = new Map(rows.value.filter(row => row.role === 'assistant').map(row => [row.run_id, row.id]))
   const groups = new Map<string, ArtifactLibraryItem[]>()
@@ -590,8 +589,10 @@ const byMessage = computed(() => {
   }
   return groups
 })
-watch([activeSessionId, tenantId, () => authStore.user?.id], () => {
-  if (!props.compact) workspace.resetChat()
+watch([activeSessionId, tenantId, () => authStore.user?.id], ([id, tenant, user], [, prevTenant, prevUser]) => {
+  if (props.compact) return
+  if (id && String(id) === createdSessionId && tenant === prevTenant && user === prevUser) return
+  workspace.resetChat()
 }, { flush: 'sync' })
 watchEffect(() => {
   if (props.compact) return
@@ -601,7 +602,10 @@ watchEffect(() => {
   workspace.artifacts = sessionArtifacts.value
   workspace.busy = artifactsLoading.value
   workspace.failed = artifactsError.value
-  const refs = messages.value.flatMap(m => m.file_refs || [])
+  const pendingRefs = pendingUsers.value.flatMap(item =>
+    typeof item === 'object' && 'file_refs' in item && item.file_refs ? item.file_refs : [],
+  )
+  const refs = [...messages.value.flatMap(m => m.file_refs || []), ...pendingRefs]
   workspace.history = [...new Map(refs.map(r => [r.artifact_id || r.path, r])).values()]
 })
 watch(() => workspace.retry, () => { if (!props.compact) void loadArtifacts(activeSessionId.value) })
@@ -802,7 +806,8 @@ async function sendText(text: string) {
   sending.value = true
   errorText.value = ''
   isFirstEnter.value = false
-  pendingUsers.value = [...pendingUsers.value, text]
+  const pendingEntry: PendingUserEntry = files.length ? { content: text, file_refs: files } : text
+  pendingUsers.value = [...pendingUsers.value, pendingEntry]
   try {
     if (sessionId) {
       await native.send(sessionId, text, files)
@@ -820,7 +825,7 @@ async function sendText(text: string) {
     }
   } catch (error) {
     if (generation !== sendGeneration) return
-    const index = pendingUsers.value.lastIndexOf(text)
+    const index = pendingUsers.value.lastIndexOf(pendingEntry)
     pendingUsers.value = pendingUsers.value.filter((_, position) => position !== index)
     errorText.value = messageOf(error, t('nativeRuns.sendError'))
     if (sessionId) MessagePlugin.error(errorText.value)

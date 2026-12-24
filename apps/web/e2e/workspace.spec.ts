@@ -962,4 +962,6 @@ test('对话框快捷上传本地文件至 /uploads 并以 file_refs 发送', as
     message: '帮我看一下文件',
     file_refs: [{ path: '/uploads/report (1).txt', revision: '100:12' }],
   })
+  // 回答过程中用户消息上方应持续右对齐显示本轮附带的文件芯片
+  await expect(page.getByTestId('chat-transcript').locator('.ws-attachments--history [data-testid="ws-attachment-chip"]')).toContainText('report (1).txt')
 })

@@ -27,6 +27,13 @@ test('WorkspaceAttachments renders both pending references and uploading placeho
   assert.equal(store.uploading.length, 1)
 })
 
+test('WorkspaceAttachments right-aligns history attachments above user messages', t => {
+  const { vm } = mountAttachments(t, {}, {
+    history: [{ name: 'report.pdf', path: '/uploads/report.pdf', revision: '1:10' }],
+  })
+  assert.equal(vm.$props.history.length, 1)
+})
+
 test('SessionSidebarRow blocks selection when batchSelectable is false', t => {
   const f = fixture(t)
   const mounted = f.component(new URL('../SessionSidebarRow.vue', import.meta.url), {

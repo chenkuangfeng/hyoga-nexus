@@ -221,3 +221,17 @@ test('runTimingFromEvents derives start timestamp and elapsed duration onto assi
     assert.equal(assistant.duration_ms, 13_000)
   }
 })
+
+test('user rows preserve file_refs both while a pending turn is running and after persistence', () => {
+  const persistedRef = { name: 'old.pdf', path: '/uploads/old.pdf', revision: '1:10' }
+  const pendingRef = { name: 'new.pdf', path: '/uploads/new.pdf', revision: '2:20' }
+  const messages: ConversationMessage[] = [
+    { ...msg('user', 'first', 'r1'), file_refs: [persistedRef] },
+    msg('assistant', 'ok', 'r1'),
+  ]
+  const live = { id: 'r2', status: 'running', events: [ev('r2', 'message.delta', { text: 'working', turn: 0 })] }
+  const rows = buildChatRows(messages, new Map(), [{ content: 'second', file_refs: [pendingRef] }], live)
+  assert.deepEqual(rows.map(row => row.role), ['user', 'assistant', 'user', 'assistant'])
+  assert.deepEqual(rows[0].role === 'user' ? rows[0].file_refs : null, [persistedRef])
+  assert.deepEqual(rows[2].role === 'user' ? rows[2].file_refs : null, [pendingRef])
+})

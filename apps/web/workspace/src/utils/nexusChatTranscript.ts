@@ -10,6 +10,7 @@
  * Pure module (no Vue, no network) so the grouping rules are unit tested.
  */
 import { TERMINAL_RUN_STATUSES, type ConversationMessage, type KnowledgeCitation, type RunEvent } from '@nexus-web/core/api/native-run-types'
+import type { WorkspaceRef } from '@nexus-web/core/api/workspace-files'
 import { toAgentEventStream, usedMemoriesFromEvents, type AgentEventStreamOptions, type AgentStreamEvent,
   type UsedMemoryRef } from './nexusAgentEvents'
 import { parseUtcTimestamp } from './nexusRunReplies'
@@ -19,6 +20,7 @@ export interface ChatUserRow {
   id: string
   content: string
   created_at: string
+  file_refs?: WorkspaceRef[]
 }
 
 /** An accepted correction keeps its receipt ID until the durable message is loaded. */
@@ -27,6 +29,14 @@ export interface PendingSteer {
   runId: string
   content: string
 }
+
+/** A newly submitted user turn before the Run settles and reloads persisted messages. */
+export interface PendingUserMessage {
+  content: string
+  file_refs?: WorkspaceRef[]
+}
+
+export type PendingUserEntry = string | PendingSteer | PendingUserMessage
 
 /** Fields read by WeKnora `botmsg`, `AgentStreamDisplay` and the prompt dock. */
 export interface ChatAssistantRow {
@@ -140,7 +150,7 @@ function assistantRow(runId: string | null, key: string, content: string, create
  * - The live Run, when not yet persisted, is appended after `pendingUsers`.
  */
 export function buildChatRows(messages: readonly ConversationMessage[],
-  eventsByRun: ReadonlyMap<string, readonly RunEvent[]>, pendingUsers: readonly (string | PendingSteer)[] = [],
+  eventsByRun: ReadonlyMap<string, readonly RunEvent[]>, pendingUsers: readonly PendingUserEntry[] = [],
   live: LiveRun | null = null, baseOptions: AgentEventStreamOptions = {}): ChatRow[] {
   const rows: ChatRow[] = []
   const lastByKey = new Map<string, number>()
@@ -168,7 +178,13 @@ export function buildChatRows(messages: readonly ConversationMessage[],
   // Emit each Run's answer once, after its last relevant persisted message.
   for (const [index, message] of messages.entries()) {
     if (message.role === 'user') {
-      rows.push({ role: 'user', id: message.id, content: message.content, created_at: message.created_at })
+      rows.push({
+        role: 'user',
+        id: message.id,
+        content: message.content,
+        created_at: message.created_at,
+        ...(message.file_refs?.length ? { file_refs: message.file_refs } : {}),
+      })
     }
     const key = message.run_id ?? message.id
     if (lastByKey.get(key) !== index) continue
@@ -187,9 +203,18 @@ export function buildChatRows(messages: readonly ConversationMessage[],
   const persistedIds = new Set(messages.map(message => message.id))
   const previews = pendingUsers.flatMap((input, index): ChatUserRow[] => {
     if (typeof input === 'string') return [{ role: 'user', id: `pending-${index}`, content: input, created_at: '' }]
-    if (input.runId !== live?.id || persistedIds.has(input.id)) return []
-    persistedIds.add(input.id)
-    return [{ role: 'user', id: input.id, content: input.content, created_at: '' }]
+    if ('runId' in input) {
+      if (input.runId !== live?.id || persistedIds.has(input.id)) return []
+      persistedIds.add(input.id)
+      return [{ role: 'user', id: input.id, content: input.content, created_at: '' }]
+    }
+    return [{
+      role: 'user',
+      id: `pending-${index}`,
+      content: input.content,
+      created_at: '',
+      ...(input.file_refs?.length ? { file_refs: input.file_refs } : {}),
+    }]
   })
 
   // Accepted corrections belong before the current Run's single evolving answer.
