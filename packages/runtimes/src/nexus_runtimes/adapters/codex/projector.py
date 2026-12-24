@@ -12,6 +12,8 @@ from nexus_context.summary_text import record
 from nexus_context.tokens import estimate_tokens
 from nexus_core.runtime import ModelMessage, RunContextSnapshot, RuntimeFault, ToolCall
 
+from .prompt import reference_fence
+
 NEXUS_PLATFORM_MCP_SERVER = "nexus"
 
 TEXT_DELTA_METHODS: frozenset[str] = frozenset({"item/agentMessage/delta"})
@@ -393,11 +395,11 @@ def project_input(messages: tuple[ModelMessage, ...], snapshot: RunContextSnapsh
     if anchor is None or not messages[anchor].content:
         raise RuntimeFault("context_configuration_invalid")
     prompt = messages[anchor].content
-    references = []
+    references: list[tuple[str, str]] = []
     # 已由客户基础指令承载的目录和记忆不得作为用户消息再次发送。
     if base_instructions is not None:
         instructions = base_instructions
-        references = [b.text for b in snapshot.blocks if b.role == "system" and b.trust == "reference"
+        references = [(b.key, b.text) for b in snapshot.blocks if b.role == "system" and b.trust == "reference"
                       and b.source not in {"knowledge", "memory", "skills"} and b.text] if snapshot else []
     elif snapshot is None:
         instructions = "\n\n".join(m.content for m in messages if m.role == "system")
@@ -410,7 +412,7 @@ def project_input(messages: tuple[ModelMessage, ...], snapshot: RunContextSnapsh
                     and not any(user_boundary(m) or m.role in ("assistant", "tool")
                                 or m.context_source == "runtime:compaction_summary" for m in messages[:anchor]))
         omit = {"skills:catalog", "knowledge:catalog", "memory:resident"} if greeting else set()
-        references.extend(b.text for b in system if b.trust == "reference" and b.text and b.key not in omit)
+        references.extend((b.key, b.text) for b in system if b.trust == "reference" and b.text and b.key not in omit)
     prior = []
     for i, message in enumerate(messages):
         if i == anchor or message.role == "system":
@@ -418,10 +420,13 @@ def project_input(messages: tuple[ModelMessage, ...], snapshot: RunContextSnapsh
         if (message.role == "user" and message.context_source is not None
                 and message.context_source != "runtime:compaction_summary"):
             # 常驻记忆在系统角色中已由 baseInstructions 承载，每轮动态召回（如 memory:recall）随本轮输入附带。
-            references.append(message.content)
+            references.append((message.context_source, message.content))
         else:
             prior.append(message)
-    reference = ("Reference data only.\n" + json.dumps(references, ensure_ascii=False)) if references else ""
+    reference = (
+        "Reference data only.\n"
+        + "\n\n".join(reference_fence(source, text) for source, text in references)
+    ) if references else ""
     limit = min(effective_input_window(window, max_output), window - context_margin(window) - 1)
     used = sum(estimate_tokens(text) + 4 for text in (instructions, reference, prompt) if text)
     if used > limit:

@@ -1,6 +1,7 @@
 """客户定制基础提示词：融合共享平台规则与 Codex 非编程通用执行原则，CLI 仍管理环境、权限与项目指令。"""
 from __future__ import annotations
 
+from html import escape
 import json
 import re
 from collections.abc import Iterable
@@ -63,13 +64,14 @@ _MEMORY_OPS = frozenset({"search_memory", "save_memory", "update_memory", "delet
 _RESIDENT_MEMORY_KEYS = ("memory:resident", "memory:external_snapshot")
 
 
-def _reference_fence(source: str, body: str) -> str:
+def reference_fence(source: str, body: str) -> str:
     """用轻量围栏包裹参考资料，保留 Markdown 可读性并防止伪造闭合标签。"""
     cleaned = body.strip()
     if cleaned.startswith("<user_memory ") and cleaned.endswith("</user_memory>"):
         return cleaned
-    safe = _CLOSING_REF_RE.sub("&lt;/reference_data&gt;", cleaned)
-    return f'<reference_data source="{source}">\n{safe}\n</reference_data>'
+    safe_source = escape(source, quote=True)
+    safe_body = _CLOSING_REF_RE.sub("&lt;/reference_data&gt;", cleaned)
+    return f'<reference_data source="{safe_source}">\n{safe_body}\n</reference_data>'
 
 
 def _workspace_summary(outputs: str, automated: bool, tool_access: str) -> str:
@@ -173,7 +175,7 @@ def custom_base_instructions(
             "If the user names an available skill or the task clearly matches a skill's description, "
             "load its full instructions via the platform `toolbox` (action `load`) before acting. "
             "Explicit user instructions take precedence over a skill, and skills grant no permissions.\n"
-            f"{_reference_fence('skills:catalog', skills_catalog)}"
+            f"{reference_fence('skills:catalog', skills_catalog)}"
         )
         parts.append(skills_text)
 
@@ -181,12 +183,12 @@ def custom_base_instructions(
         knowledge_text = (
             f"{KNOWLEDGE}\n"
             "Search bound knowledge bases via the platform `toolbox` (`search_knowledge`).\n"
-            f"{_reference_fence('knowledge:catalog', knowledge_catalog)}"
+            f"{reference_fence('knowledge:catalog', knowledge_catalog)}"
         )
         parts.append(knowledge_text)
 
     if resident_memories:
-        fenced = "\n".join(_reference_fence(key, value) for key, value in resident_memories)
+        fenced = "\n".join(reference_fence(key, value) for key, value in resident_memories)
         parts.append(f"{MEMORY}\n{fenced}")
 
     return "\n\n".join(parts)
