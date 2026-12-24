@@ -144,6 +144,7 @@ FAKE_CODEX_SCRIPT = textwrap.dedent(
     state["last_env_keys"] = sorted(os.environ.keys())
     state["last_argv"] = sys.argv[1:]
     state["home"] = str(codex_home)
+    state["user_home"] = os.environ.get("HOME", "")
     state["has_login"] = (codex_home / "auth.json").is_file()
     state["last_mcp_token"] = os.environ.get("NEXUS_MCP_BEARER_TOKEN", "")
     save_state(state)
@@ -931,6 +932,7 @@ def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
     assert "personality" not in thread
     assert Path(thread["cwd"]).name == "workspace"
     assert "Current working directory (.) is the user workspace" in thread["baseInstructions"]
+    assert "../runtime/sessions/" in thread["baseInstructions"]
     assert f"{session.id}/outputs" in thread["baseInstructions"]
     assert "session workspace" not in thread["baseInstructions"]
     assert "developerInstructions" not in thread
@@ -942,6 +944,8 @@ def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
     home = Path(custom["home"])
     assert home.parts[-4] == "users" and home.parent.name == "runtime" and home.name == ".codex"
     assert home.parent.name and home.parts[-6] == "tenants"
+    assert Path(custom["user_home"]) == home.parent / "home"
+    assert not (Path(thread["cwd"]) / "home").exists()
 
     # 客户定制保留当前用户的全局指令，指令变更后重建线程。
     (home / "AGENTS.md").write_text("global rules", encoding="utf-8")
@@ -2537,3 +2541,21 @@ def test_custom_revoked_memory_cannot_be_replayed(database, fake_codex_env):
     with database() as db:
         row = db.get(RunRecord, second.id)
         assert row.status == "completed" or row.error_code == "run_authorization_denied"
+
+
+def test_isolated_skill_accepts_runtime_home_and_rejects_escape(tmp_path):
+    """严格隔离接受 runtime/home/.agents/skills 与工作区技能，拒绝越界路径。"""
+    from nexus_runtimes.adapters.codex.adapter import isolated_skill
+
+    codex_home = tmp_path / "runtime" / ".codex"
+    user_home = tmp_path / "runtime" / "home"
+    workspace = tmp_path / "workspace"
+    in_runtime_home = user_home / ".agents" / "skills" / "demo" / "SKILL.md"
+    in_runtime_home.parent.mkdir(parents=True)
+    in_runtime_home.write_text("# demo", encoding="utf-8")
+    outside = tmp_path / "other" / "SKILL.md"
+    outside.parent.mkdir(parents=True)
+    outside.write_text("# host", encoding="utf-8")
+
+    assert isolated_skill({"path": str(in_runtime_home)}, str(codex_home), str(workspace), str(user_home))
+    assert not isolated_skill({"path": str(outside)}, str(codex_home), str(workspace), str(user_home))

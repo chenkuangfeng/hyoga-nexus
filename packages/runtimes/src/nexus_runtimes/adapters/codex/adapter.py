@@ -160,14 +160,15 @@ class _PausingApprovalBridge:
             self._clock.resume()
 
 
-def isolated_skill(skill, home, workspace):
+def isolated_skill(skill, home, workspace, user_home=None):
     """只信任已隔离的会话根和项目根，拒绝宿主目录及外链。"""
     if skill.get("enabled") is False:
         return True
     if not home or not workspace or not skill.get("path"):
         return False
     path = Path(skill["path"])
-    roots = (Path(home) / "skills", Path(workspace) / "home/.agents/skills", Path(workspace) / ".agents/skills")
+    home_root = Path(user_home) if user_home else Path(workspace) / "home"
+    roots = (Path(home) / "skills", home_root / ".agents/skills", Path(workspace) / ".agents/skills")
     return (path.is_absolute() and path.is_file() and path.resolve() == path
             and any(path.is_relative_to(root) for root in roots))
 
@@ -309,7 +310,8 @@ class CodexRuntimeAdapter(AgentRuntime):
                 entries = result.get("data") or []
                 if (len(entries) != 1 or entries[0].get("cwd") != self._workspace_cwd
                         or entries[0].get("errors") or not isinstance(entries[0].get("skills"), list)
-                        or any(not isolated_skill(skill, self._codex_home, self._workspace_cwd)
+                        or any(not isolated_skill(skill, self._codex_home, self._workspace_cwd,
+                                                  self._extra_env.get("HOME"))
                                for skill in entries[0]["skills"])):
                     raise RuntimeFault("runtime_capability_unavailable", details={"reason": "codex_skill_isolation"})
             phase = "thread"

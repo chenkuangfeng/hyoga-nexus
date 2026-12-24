@@ -421,9 +421,12 @@ async def execute_codex_context(
     rules = await confirmed_rules(store, token, workspace)
     # 仅接受当前隔离用户目录中的普通文件，原始内容由 CLI 自行发现。
     global_rules = read_rules(codex_home, codex_home)
-    user_home = workspace / "home"
-    user_home.mkdir(mode=0o700, exist_ok=True)
-    if user_home.is_symlink():
+    from nexus_core.workspace import WorkspaceLayout
+    user_home = WorkspaceLayout(ws_root, context.workspace_dirs[0], context.workspace_dirs[1]).resource("home")
+    if user_home.is_symlink() or user_home.resolve() != user_home:
+        raise RuntimeFault("runtime_unavailable")
+    user_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if user_home.is_symlink() or user_home.resolve() != user_home:
         raise RuntimeFault("runtime_unavailable")
     extra_args = sandbox_args(read_only, settings.network_access, workspace_holder.outputs_dir)
     extra_args.extend(workspace_permissions(workspace, workspace_holder.outputs_dir, codex_home,
@@ -580,7 +583,7 @@ async def execute_codex_context(
             if mode == "custom":
                 base_instructions = custom_base_instructions(
                     blocks=context.context_blocks or (), progress_hint=context.public_progress,
-                    outputs_relative=workspace_holder.outputs_dir.relative_to(workspace).as_posix(),
+                    outputs_relative=Path(os.path.relpath(workspace_holder.outputs_dir, workspace)).as_posix(),
                     automated=automation_meta is not None, operations=frozenset(offered),
                 )
             store.context = replace(store.context, codex_policy_digest=context_digest([
