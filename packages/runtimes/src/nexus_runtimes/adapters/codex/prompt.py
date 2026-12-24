@@ -85,13 +85,16 @@ def _workspace_summary(outputs: str, automated: bool, tool_access: str) -> str:
     else:
         lines = [
             "Current working directory (.) is the user workspace shared across sessions and agents "
-            "for this user in this space, including Native. Create the files the user asks for here "
-            "by default, using relative paths such as projects/, data/, uploads/ or custom folders "
-            "for persistent work.",
-            f"This session's output directory for files the user explicitly wants to export or download "
-            f"is {destination}; do not treat it as the default destination for created files.",
-            "Other sessions and the managed home/, skills/ and tmp/ runtime directories are off limits. "
-            "Root project instruction files are read-only.",
+            "in this space (visible directly in the user's sidebar, shared with Native). "
+            "Create the files the user asks for here by default:",
+            "- `projects/` — multi-file code and project directories",
+            "- `data/` — persistent task and skill data (freely writable with custom subdirectories)",
+            "- `uploads/` — user-uploaded reference files",
+            "- Standalone files and custom folders may also live directly under `.`.",
+            f"Write final deliverables intended for user export or download in this turn to {destination}; "
+            "do not treat it as the default destination for created files.",
+            "Other sessions and the managed `home/`, `skills/` and `tmp/` runtime directories are off limits. "
+            "Root project instruction files (`AGENTS.md`, `AGENTS.override.md`) are read-only.",
         ]
     if tool_access == "read_only":
         lines.append("Access mode: `read_only` (do not modify files).")
