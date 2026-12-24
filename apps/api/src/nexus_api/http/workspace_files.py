@@ -230,14 +230,17 @@ def organize(tenant_id: UUID, body: FileOperation, principal: Principal = Depend
 
 @router.post("/files/upload")
 def upload(tenant_id: UUID, file: UploadFile, path: str = Query(..., max_length=1024),
+           auto_rename: bool = Query(False),
            principal: Principal = Depends(get_principal), db: Session = Depends(get_database_session)):
-    """上传到个人业务目录，超过上限时不发布部分内容。"""
+    """上传到个人业务目录，超过上限时不发布部分内容；开启 auto_rename 时在租约内原子去重命名。"""
     browser, user = _browser(db, principal, tenant_id)
-    revision = browser.create(path, data=file.file.read(MAX_FILE_BYTES + 1))
-    index.track(db, tenant_id, user, path, revision=revision)
-    audit(db, tenant_id, user, "workspace_file.upload", "workspace_file", index.key(path), {"path": path})
+    final_path, revision = browser.create_with_path(
+        path, data=file.file.read(MAX_FILE_BYTES + 1), auto_rename=auto_rename,
+    )
+    index.track(db, tenant_id, user, final_path, revision=revision)
+    audit(db, tenant_id, user, "workspace_file.upload", "workspace_file", index.key(final_path), {"path": final_path})
     db.commit()
-    return _entry(browser.inspect(path, revision))
+    return _entry(browser.inspect(final_path, revision))
 
 
 @router.post("/files/save-artifact")

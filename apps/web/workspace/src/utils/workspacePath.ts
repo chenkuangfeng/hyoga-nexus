@@ -44,3 +44,43 @@ export function workspaceTextEditable(name: string): boolean {
   const ext = extension(name)
   return !IMAGE_EXTENSIONS.has(ext) && !BINARY_EXTENSIONS.has(ext)
 }
+
+const MAX_UPLOAD_FILENAME_BYTES = 240
+
+/**
+ * Clean a client-supplied filename for `/uploads/<name>` without losing its extension.
+ * Strips path separators, control characters, colons, and leading/trailing dots/spaces.
+ */
+export function sanitizeUploadFilename(rawName: string, fallbackTimestamp = Date.now()): string {
+  const base = (rawName || '').split(/[\\/]/).pop() || ''
+  let cleaned = base
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .replace(/[:*?"<>|]/g, '_')
+    .trim()
+    .replace(/^\.+/, '')
+    .replace(/[. ]+$/, '')
+
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    return `upload-${fallbackTimestamp}`
+  }
+
+  const encoder = new TextEncoder()
+  if (encoder.encode(cleaned).length <= MAX_UPLOAD_FILENAME_BYTES) {
+    return cleaned
+  }
+
+  const dot = cleaned.lastIndexOf('.')
+  const hasExt = dot > 0 && dot < cleaned.length - 1
+  const ext = hasExt ? cleaned.slice(dot) : ''
+  const extBytes = encoder.encode(ext).length
+  const maxStemBytes = MAX_UPLOAD_FILENAME_BYTES - (extBytes < 64 ? extBytes : 0)
+  const effectiveExt = extBytes < 64 ? ext : ''
+  let stem = effectiveExt ? cleaned.slice(0, dot) : cleaned
+
+  while (stem.length > 1 && encoder.encode(stem).length > maxStemBytes) {
+    stem = stem.slice(0, -1)
+  }
+  stem = stem.replace(/[. ]+$/, '')
+  return (stem || `upload-${fallbackTimestamp}`) + effectiveExt
+}

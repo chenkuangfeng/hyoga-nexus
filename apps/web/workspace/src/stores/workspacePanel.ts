@@ -7,8 +7,14 @@ export const WORKSPACE_PANEL_MIN_WIDTH = 280
 export const WORKSPACE_PANEL_MAX_WIDTH = 480
 export const WORKSPACE_PANEL_COLLAPSED_WIDTH = 48
 export const WORKSPACE_PANEL_NARROW_BREAKPOINT = 1100
+export const WORKSPACE_MAX_ATTACHMENTS = 12
 
 export type WorkspaceSidebarTab = 'files' | 'recent' | 'favorites' | 'artifacts' | 'skills'
+
+export interface WorkspaceUploadingItem {
+  id: string
+  name: string
+}
 
 export function clampWorkspacePanelWidth(width: number): number {
   if (!Number.isFinite(width) || width <= 0) return WORKSPACE_PANEL_DEFAULT_WIDTH
@@ -31,6 +37,7 @@ export const useWorkspacePanelStore = defineStore('workspacePanel', {
     agentId: '',
     chat: false,
     pending: [] as WorkspaceRef[],
+    uploading: [] as WorkspaceUploadingItem[],
     history: [] as WorkspaceRef[],
     artifacts: [] as ArtifactLibraryItem[],
     busy: false,
@@ -51,6 +58,10 @@ export const useWorkspacePanelStore = defineStore('workspacePanel', {
 
   getters: {
     displayWidth: (state) => state.collapsed ? WORKSPACE_PANEL_COLLAPSED_WIDTH : state.width,
+    isUploading: (state) => state.uploading.length > 0,
+    totalAttachmentCount: (state) => state.pending.length + state.uploading.length,
+    remainingAttachmentSlots: (state) =>
+      Math.max(0, WORKSPACE_MAX_ATTACHMENTS - state.pending.length - state.uploading.length),
   },
 
   actions: {
@@ -60,15 +71,28 @@ export const useWorkspacePanelStore = defineStore('workspacePanel', {
       this.agentId = ''
       this.chat = false
       this.pending = []
+      this.uploading = []
       this.history = []
       this.artifacts = []
       this.dragged = null
       this.navigation = null
       this.busy = this.failed = false
     },
+    startUpload(id: string, name: string): boolean {
+      if (!this.chat || this.pending.length + this.uploading.length >= WORKSPACE_MAX_ATTACHMENTS) return false
+      this.uploading = [...this.uploading, { id, name }]
+      return true
+    },
+    finishUpload(id: string) {
+      if (!this.uploading.some(item => item.id === id)) return
+      this.uploading = this.uploading.filter(item => item.id !== id)
+    },
     attach(file: WorkspaceRef) {
-      if (!this.chat || this.pending.length >= 12) return
-      this.pending = [...this.pending.filter(x => (x.artifact_id || x.path) !== (file.artifact_id || file.path)), file]
+      if (!this.chat) return
+      const key = file.artifact_id || file.path
+      const existing = this.pending.some(x => (x.artifact_id || x.path) === key)
+      if (!existing && this.pending.length + this.uploading.length >= WORKSPACE_MAX_ATTACHMENTS) return
+      this.pending = [...this.pending.filter(x => (x.artifact_id || x.path) !== key), file]
       if (window.innerWidth < WORKSPACE_PANEL_NARROW_BREAKPOINT) this.collapse()
     },
     requestPrefill(text = '') {

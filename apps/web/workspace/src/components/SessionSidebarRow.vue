@@ -4,12 +4,14 @@
     !batchMode && activePath === item.path ? 'submenu_item_active' : '',
     batchMode && selectedIds.includes(item.id) ? 'submenu_item_selected' : '',
     batchMode ? 'submenu_item_batch' : '',
+    batchMode && batchSelectable === false ? 'submenu_item_batch_disabled' : '',
     menuOpen ? 'submenu_item--menu-open' : '',
     showUnread ? 'submenu_item--unread' : '',
   ]" @mouseenter="emit('hover-in')" @mouseleave="emit('hover-out')"
-    @click="batchMode ? emit('toggle-select') : emit('navigate')">
-    <t-checkbox v-if="batchMode" class="batch-checkbox" :checked="selectedIds.includes(item.id)" @click.stop
-      @change="emit('toggle-select')" />
+    @click="batchMode ? (batchSelectable !== false && emit('toggle-select')) : emit('navigate')">
+    <t-checkbox v-if="batchMode" class="batch-checkbox" :checked="selectedIds.includes(item.id)"
+      :disabled="batchSelectable === false" @click.stop
+      @change="batchSelectable !== false && emit('toggle-select')" />
     <form v-if="titleEditing" class="session-title-edit" @submit.prevent="submitTitleEdit" @click.stop>
       <input ref="titleInputRef" v-model="titleDraft" class="session-title-edit__input"
         :maxlength="SESSION_TITLE_MAX_LENGTH" @keydown.esc.prevent="cancelTitleEdit" @blur="submitTitleEdit" />
@@ -92,6 +94,8 @@ type MenuMode = 'menu' | 'clear' | 'delete'
 const props = defineProps<{
   item: { id: string; path: string; title: string; is_pinned?: boolean; user_id?: string; parent_session_id?: string }
   batchMode: boolean
+  /** 批量模式下是否允许选中该会话（默认允许；非本人或删除中会话置为 false） */
+  batchSelectable?: boolean
   activePath: string
   selectedIds: string[]
   menuOptions: SessionMenuOption[]
@@ -223,6 +227,11 @@ const confirmDangerAction = (): void => {
 <style scoped lang="less">
 .submenu_item {
   position: relative;
+}
+
+.submenu_item_batch_disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .session-running-indicator {

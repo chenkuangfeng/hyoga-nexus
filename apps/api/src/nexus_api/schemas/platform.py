@@ -164,6 +164,26 @@ class SessionDeletionPending(BaseModel):
     status: Literal['deleting'] = 'deleting'
 
 
+class BatchDeleteSessionsInput(BaseModel):
+    """Batch permanent deletion request for up to 50 owned sessions in one space."""
+    session_ids: list[UUID] = Field(min_length=1, max_length=50)
+    force: bool = True
+
+
+class BatchDeleteSessionFailure(BaseModel):
+    """One session that could not be deleted during a batch request."""
+    session_id: UUID
+    code: str
+    message: str
+
+
+class BatchDeleteSessionsView(BaseModel):
+    """Per-session outcome summary for a batch deletion request."""
+    deleted: list[UUID] = Field(default_factory=list)
+    pending: list[UUID] = Field(default_factory=list)
+    failed: list[BatchDeleteSessionFailure] = Field(default_factory=list)
+
+
 class SessionView(BaseModel):
     id: UUID
     tenant_id: UUID

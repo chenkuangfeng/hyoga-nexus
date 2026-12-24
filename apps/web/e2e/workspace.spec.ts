@@ -838,3 +838,128 @@ test('Codex 运行模式可用键盘切换，两种模式共用部署限制', as
   await page.setViewportSize({ width: 390, height: 844 })
   await expect.poll(() => editor.locator('.codex-options').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
 })
+
+test('侧栏批量管理支持多选过滤、未另存产物汇总确认与批量删除', async ({ page, api }) => {
+  await api.signIn()
+  bootWorkspace(api)
+  const root = '/api/v1/tenants/a'
+  const ts = '2026-12-24T12:00:00Z'
+  let sessions = [
+    { id: 's1', tenant_id: 'a', owner_user_id: 'u', agent_id: 'agent', runtime_type: 'native', title: '可删会话一', status: 'active', created_at: ts, updated_at: ts },
+    { id: 's2', tenant_id: 'a', owner_user_id: 'u', agent_id: 'agent', runtime_type: 'native', title: '运行中会话二', status: 'active', created_at: ts, updated_at: ts },
+    { id: 's3', tenant_id: 'a', owner_user_id: 'other', agent_id: 'agent', runtime_type: 'native', title: '他人会话', status: 'active', created_at: ts, updated_at: ts },
+  ]
+  let batchPayload: { session_ids: string[]; force: boolean } | null = null
+  api.handle(request => {
+    const url = new URL(request.url())
+    const path = url.pathname
+    if (request.method() === 'GET' && path === `${root}/sessions`) return { body: sessions }
+    if (request.method() === 'GET' && path === `${root}/workspace/overview`) {
+      if (url.searchParams.get('category') === 'usage') return { body: { used: 0, quota: 1024 * 1024 } }
+      return { body: { entries: [], more: false } }
+    }
+    if (request.method() === 'GET' && path === `${root}/artifacts`) {
+      const sid = url.searchParams.get('session_id')
+      if (sid === 's1') {
+        return { body: { items: [{ id: 'art-1', file_name: 'summary.md', source_path: '/outputs/summary.md', session_id: 's1' }] } }
+      }
+      return { body: { items: [] } }
+    }
+    if (request.method() === 'POST' && path === `${root}/sessions/batch-delete`) {
+      batchPayload = request.postDataJSON()
+      sessions = sessions.filter(s => s.id !== 's1')
+      return { body: { deleted: ['s1'], pending: ['s2'], failed: [] } }
+    }
+  })
+
+  await page.goto('/platform/creatChat')
+  const toggle = page.getByTestId('session-batch-toggle')
+  await expect(toggle).toBeVisible()
+  await toggle.click()
+
+  await expect(page.getByTestId('session-batch-footer')).toBeVisible()
+  // 他人会话在批量模式下不可勾选
+  await expect(page.locator('.session-chat-row[data-session-id="s3"] input[type="checkbox"]')).toBeDisabled()
+  await page.locator('.session-chat-row[data-session-id="s1"] .submenu_item').click()
+  await page.locator('.session-chat-row[data-session-id="s2"] .submenu_item').click()
+
+  const deleteBtn = page.getByTestId('session-batch-delete-btn')
+  await expect(deleteBtn).toContainText('2')
+  await deleteBtn.click()
+
+  // 未另存产物汇总确认框展示代表文件名
+  const confirmBtn = page.getByTestId('delete-guard-confirm')
+  await expect(confirmBtn).toBeVisible()
+  await expect(page.locator('.t-dialog__body')).toContainText('summary.md')
+  await confirmBtn.click()
+
+  await expect.poll(() => batchPayload).toEqual({ session_ids: ['s1', 's2'], force: true })
+  await expect(page.locator('.session-chat-row[data-session-id="s1"]')).toHaveCount(0)
+  await expect(page.locator('.session-chat-row[data-session-id="s2"] .session-running-indicator')).toBeVisible()
+})
+
+test('对话框快捷上传本地文件至 /uploads 并以 file_refs 发送', async ({ page, api }) => {
+  await api.signIn()
+  bootWorkspace(api)
+  const root = '/api/v1/tenants/a'
+  const ts = '2026-12-24T12:00:00Z'
+  const run = {
+    id: 'r1', tenant_id: 'a', session_id: 's1', principal_id: 'u', status: 'queued',
+    attempt: 0, error_code: null, error_message: null, created_at: ts, started_at: null,
+    ended_at: null, queue_position: null, attention_required: false,
+  }
+  let uploadQuery: { path: string | null; autoRename: string | null } | null = null
+  let submittedRunBody: Record<string, unknown> | null = null
+  api.handle(request => {
+    const url = new URL(request.url())
+    const path = url.pathname
+    if (path === `${root}/agents`) return { body: [{ id: 'agent', name: 'Agent', status: 'active' }] }
+    if (path === `${root}/workspace/overview`) {
+      if (url.searchParams.get('category') === 'usage') return { body: { used: 12, quota: 1024 * 1024 } }
+      return { body: { entries: [], more: false } }
+    }
+    if (request.method() === 'POST' && path === `${root}/workspace/files/upload`) {
+      uploadQuery = { path: url.searchParams.get('path'), autoRename: url.searchParams.get('auto_rename') }
+      return { body: {
+        name: 'report (1).txt',
+        path: '/uploads/report (1).txt',
+        kind: 'file',
+        directory: false,
+        size: 12,
+        modified_at: ts,
+        revision: '100:12',
+        readonly: false,
+        readonly_reason: null,
+      } }
+    }
+    if (request.method() === 'POST' && path === `${root}/sessions`) {
+      return { status: 201, body: { id: 's1', agent_id: 'agent', title: '帮我看一下文件' } }
+    }
+    if (request.method() === 'POST' && path === `${root}/sessions/s1/runs`) {
+      submittedRunBody = request.postDataJSON()
+      return { status: 202, body: run }
+    }
+    if (path === `${root}/runs/r1`) return { body: run }
+  })
+  await page.route(`**${root}/runs/r1/events`, route => route.fulfill({ contentType: 'text/event-stream', body: '' }))
+
+  await page.goto('/platform/creatChat')
+  await expect(page.getByTestId('composer-upload-btn')).toBeVisible()
+  await page.getByTestId('composer-upload-input').setInputFiles({
+    name: 'report.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('hello report'),
+  })
+
+  await expect.poll(() => uploadQuery).toEqual({ path: '/uploads/report.txt', autoRename: 'true' })
+  await expect(page.getByTestId('ws-attachment-chip')).toContainText('report (1).txt')
+
+  const composer = page.getByTestId('chat-composer').locator('textarea')
+  await composer.fill('帮我看一下文件')
+  await composer.press('Enter')
+
+  await expect.poll(() => submittedRunBody).toEqual({
+    message: '帮我看一下文件',
+    file_refs: [{ path: '/uploads/report (1).txt', revision: '100:12' }],
+  })
+})

@@ -176,10 +176,16 @@ export async function organizeFile(action: WorkspaceAction, path: string, source
     { action, path, source: source?.path, revision: source?.revision, favorite })
 }
 
-export async function uploadWorkspaceFile(file: File, path: string) {
+export async function uploadWorkspaceFile(
+  file: File,
+  path: string,
+  options?: { autoRename?: boolean },
+): Promise<WorkspaceEntry> {
   const form = new FormData()
   form.append('file', file)
-  return entry(await postUpload(workspacePath() + '/files/upload?' + query({ path }), form))
+  const params: Record<string, string | number> = { path }
+  if (options?.autoRename) params.auto_rename = 'true'
+  return entry(await postUpload(workspacePath() + '/files/upload?' + query(params), form))
 }
 
 export async function saveArtifactCopy(id: string, path: string) {

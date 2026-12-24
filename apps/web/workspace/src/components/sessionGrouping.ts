@@ -25,6 +25,7 @@ export interface SessionForGrouping {
   description?: string
   user_id?: string
   owner_user_id?: string
+  status?: string
   parent_session_id?: string
   originalIndex?: number
 }

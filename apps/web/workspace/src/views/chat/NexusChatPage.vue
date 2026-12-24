@@ -14,12 +14,17 @@
         <span data-testid="chat-welcome-title">{{ $t('createChat.title') }}</span>
       </div>
       <t-alert v-if="errorText" theme="error" :message="errorText" class="nexus-chat-alert" />
-      <div class="create-chat-composer" @dragover="dragOver" @drop.capture="dropReference">
+      <div class="create-chat-composer" :class="{ 'is-drag-over': dragFileActive }"
+        @dragenter="dragEnter" @dragover="dragOver" @dragleave="dragLeave" @drop.capture="dropReference">
         <WorkspaceAttachments v-if="!compact" />
         <InputField ref="inputFieldRef" nexus-mode data-testid="chat-composer" :auto-focus="true" :is-replying="false" :can-steer="false"
+          :composer-locked="sending || workspace.isUploading"
+          :nexus-upload-enabled="canUploadFiles" :nexus-upload-count="workspace.totalAttachmentCount"
+          :nexus-uploading="workspace.isUploading"
           :nexus-agents="agentOptions" :nexus-agent-id="selectedAgent ?? ''" :nexus-agent-locked="!allowAgentSelect"
           :context-usage="contextUsage"
-          @update:nexus-agent-id="(id: string) => { selectedAgent = id }" @send-msg="onSendMsg" />
+          @update:nexus-agent-id="(id: string) => { selectedAgent = id }" @nexus-upload-files="onUploadFiles"
+          @send-msg="onSendMsg" />
       </div>
     </div>
   </div>
@@ -106,7 +111,8 @@
         </div>
       </div>
       <div ref="composerElement" class="chat_composer">
-        <div class="input-container" @dragover="dragOver" @drop.capture="dropReference" :class="{ 'is-embedded': compact }">
+        <div class="input-container" :class="{ 'is-embedded': compact, 'is-drag-over': dragFileActive }"
+          @dragenter="dragEnter" @dragover="dragOver" @dragleave="dragLeave" @drop.capture="dropReference">
           <transition name="scroll-btn-fade">
             <div v-show="userHasScrolledUp" class="scroll-to-bottom-btn" role="button" tabindex="0"
               :aria-label="$t('nexusChat.scrollToBottom')" data-testid="chat-scroll-bottom"
@@ -131,10 +137,13 @@
             </router-link>
           </div>
           <InputField v-else-if="isWelcome || sessionKindLoaded" ref="inputFieldRef" nexus-mode compact data-testid="chat-composer" :auto-focus="isWelcome" :is-replying="isReplying"
-            :can-steer="steerReady" :composer-locked="sending" :embedded-mode="compact"
+            :can-steer="steerReady" :composer-locked="sending || workspace.isUploading" :embedded-mode="compact"
+            :nexus-upload-enabled="canUploadFiles" :nexus-upload-count="workspace.totalAttachmentCount"
+            :nexus-uploading="workspace.isUploading"
             :nexus-agents="agentOptions" :nexus-agent-id="isWelcome ? (selectedAgent ?? '') : sessionAgentId"
             :nexus-agent-locked="!isWelcome || !allowAgentSelect" :context-usage="contextUsage"
             @update:nexus-agent-id="(id: string) => { selectedAgent = id }"
+            @nexus-upload-files="onUploadFiles"
             @send-msg="onSendMsg" @steer-msg="onSteerMsg" @stop-generation="cancelRun" />
         </div>
       </div>
@@ -152,7 +161,9 @@
 import KnowledgeCitations from '@/components/knowledge/KnowledgeCitations.vue'
 import RunArtifactCards from './components/RunArtifactCards.vue'
 import WorkspaceAttachments from '@/components/workspace/WorkspaceAttachments.vue'
-import { useWorkspacePanelStore } from '@/stores/workspacePanel'
+import { useWorkspacePanelStore, WORKSPACE_MAX_ATTACHMENTS } from '@/stores/workspacePanel'
+import { uploadWorkspaceFile, workspaceErrorCode } from '@nexus-web/core/api/workspace-files'
+import { uploadLocalFilesToChat } from '@/utils/chatFileUpload'
 import NexusRunActivity from '@/views/chat/components/NexusRunActivity.vue'
 import NexusRunReplies from '@/views/chat/components/NexusRunReplies.vue'
 import { partitionRunReplies, parseUtcTimestamp, runPreview, shouldHideLiveActivity } from '@/utils/nexusRunReplies'
@@ -601,15 +612,81 @@ watch(() => workspace.editRequest, () => {
     inputFieldRef.value?.prefill?.(prompt)
   }
 })
-function dragOver(event: DragEvent) {
-  if (workspace.dragged && !props.compact) event.preventDefault()
+const canUploadFiles = computed(() => !props.compact && !isAutomationSession.value)
+const dragFileActive = ref(false)
+let dragDepth = 0
+
+function hasDraggedLocalFiles(event: DragEvent): boolean {
+  const dt = event.dataTransfer
+  if (!dt) return false
+  if (dt.files && dt.files.length > 0) return true
+  return Array.from(dt.types || []).includes('Files')
 }
-function dropReference(event: DragEvent) {
-  if (!workspace.dragged || props.compact) return
+
+function dragEnter(event: DragEvent) {
+  if (!canUploadFiles.value) return
+  if (!workspace.dragged && !hasDraggedLocalFiles(event)) return
   event.preventDefault()
-  event.stopPropagation()
-  workspace.attach(workspace.dragged)
-  workspace.dragged = null
+  dragDepth += 1
+  dragFileActive.value = true
+}
+
+function dragOver(event: DragEvent) {
+  if (!canUploadFiles.value) return
+  if (workspace.dragged || hasDraggedLocalFiles(event)) {
+    event.preventDefault()
+  }
+}
+
+function dragLeave() {
+  if (dragDepth > 0) {
+    dragDepth -= 1
+    if (dragDepth === 0) dragFileActive.value = false
+  }
+}
+
+function uploadErrorReason(error: unknown): string {
+  const code = workspaceErrorCode(error)
+  if (code) {
+    const key = `workspacePanel.errors.${code}`
+    const translated = t(key)
+    if (translated !== key) return translated
+  }
+  return t('workspacePanel.errors.unknown')
+}
+
+async function onUploadFiles(files: File[]) {
+  if (!canUploadFiles.value || !files.length || !tenantId.value) return
+  await uploadLocalFilesToChat(files, {
+    store: workspace,
+    getScopeKey: () => `${tenantId.value || ''}:${authStore.user?.id || ''}:${activeSessionId.value}`,
+    uploadFile: (file, path, options) => uploadWorkspaceFile(file, path, options),
+    onLimitReached: () => {
+      MessagePlugin.warning(t('workspacePanel.attachmentLimitReached', { max: WORKSPACE_MAX_ATTACHMENTS }))
+    },
+    onFileError: (name, error) => {
+      MessagePlugin.error(t('workspacePanel.uploadFailedWithName', { name, reason: uploadErrorReason(error) }))
+    },
+  })
+}
+
+function dropReference(event: DragEvent) {
+  dragDepth = 0
+  dragFileActive.value = false
+  if (!canUploadFiles.value) return
+  if (workspace.dragged) {
+    event.preventDefault()
+    event.stopPropagation()
+    workspace.attach(workspace.dragged)
+    workspace.dragged = null
+    return
+  }
+  const files = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : []
+  if (files.length > 0) {
+    event.preventDefault()
+    event.stopPropagation()
+    void onUploadFiles(files)
+  }
 }
 
 async function loadArtifacts(sessionId: string) {
@@ -1513,6 +1590,18 @@ defineExpose({ sendText })
     align-items: stretch;
     gap: 8px;
     width: 100%;
+
+    &.is-drag-over {
+        outline: 2px dashed var(--td-brand-color);
+        outline-offset: 4px;
+        border-radius: var(--app-radius-lg);
+    }
+}
+
+.input-container.is-drag-over {
+    outline: 2px dashed var(--td-brand-color);
+    outline-offset: 2px;
+    border-radius: var(--app-radius-lg);
 }
 
 .project-dir-bar {

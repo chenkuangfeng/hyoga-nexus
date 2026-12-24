@@ -295,3 +295,117 @@ def test_revoked_member_reclaims_only_their_user_root(database, storage):
         assert not target.exists()
         assert not reap_member_workspace(db, tenant.id, membership.user_id)
         assert other.is_dir() and shared.is_dir()
+
+
+def test_batch_delete_mixed_states_isolation_and_bounds(database, storage):
+    from fastapi.testclient import TestClient
+    from nexus_api.dependencies.platform import get_database_session, get_principal
+    from nexus_api.main import app
+    from nexus_core.platform import TenantRole
+    from nexus_platform.agents.service import create_agent
+    from nexus_platform.models.service import create_model_profile
+    from nexus_platform.sessions.service import create_session
+    from nexus_platform.tenants.service import add_member, create_tenant
+
+    principal, tenant, running_session, running_run, _ = stack(database)
+    other_member = Principal(id="other-member", issuer="test")
+    stranger = Principal(id="stranger", issuer="test")
+    with database() as db:
+        idle_session = create_session(db, principal, tenant.id, agent_id=running_session.agent_id, title="Idle")
+        second_idle = create_session(db, principal, tenant.id, agent_id=running_session.agent_id, title="Idle 2")
+        other_membership = add_member(db, principal, tenant.id, other_member, TenantRole.CONTRIBUTOR)
+        other_tenant = create_tenant(db, principal, "Second space")
+        other_profile = create_model_profile(
+            db, principal, other_tenant.id, name="m2", provider="openai", model_name="gpt-test",
+            options={}, credential_reference_id=None,
+        )
+        other_agent = create_agent(
+            db, principal, other_tenant.id, name="Other Agent", description="",
+            runtime_type="native", instructions="", model_profile_id=other_profile.id,
+            budgets={}, bindings=[],
+        )
+        cross_session = create_session(db, principal, other_tenant.id, agent_id=other_agent.id, title="Cross tenant")
+        cross_session_id = cross_session.id
+        with db.begin():
+            row = db.get(RunRecord, running_run.id)
+            row.status = "running"
+            row.lease_owner = "worker"
+            row.lease_until = utc_now() + timedelta(seconds=60)
+            other_session = SessionRecord(
+                id=new_id(),
+                tenant_id=tenant.id,
+                owner_user_id=other_membership.user_id,
+                agent_id=running_session.agent_id,
+                runtime_type="native",
+                title="Other",
+                status="active",
+                created_at=utc_now(),
+                updated_at=utc_now(),
+            )
+            db.add(other_session)
+
+    def session_dependency():
+        with database() as db:
+            yield db
+
+    who = [principal]
+    app.dependency_overrides[get_database_session] = session_dependency
+    app.dependency_overrides[get_principal] = lambda: who[0]
+    try:
+        with TestClient(app) as client:
+            url = f"/api/v1/tenants/{tenant.id}/sessions/batch-delete"
+            missing_id = new_id()
+
+            # Validation bounds: 0 items and >50 items rejected with 422.
+            assert client.post(url, json={"session_ids": []}).status_code == 422
+            assert client.post(url, json={"session_ids": [str(new_id()) for _ in range(51)]}).status_code == 422
+
+            # Non-member rejected upfront.
+            who[0] = stranger
+            assert client.post(url, json={"session_ids": [str(idle_session.id)]}).status_code == 404
+            who[0] = principal
+
+            # force=False rejects running session into failed while deleting idle session independently.
+            non_force = client.post(url, json={
+                "session_ids": [str(second_idle.id), str(running_session.id)],
+                "force": False,
+            })
+            assert non_force.status_code == 200, non_force.text
+            nf_body = non_force.json()
+            assert nf_body["deleted"] == [str(second_idle.id)]
+            assert nf_body["pending"] == []
+            assert len(nf_body["failed"]) == 1
+            assert nf_body["failed"][0]["session_id"] == str(running_session.id)
+            assert nf_body["failed"][0]["code"] == "conflict"
+
+            # Mixed batch with duplicates, running, non-owner, cross-tenant, and missing.
+            mixed = client.post(url, json={
+                "session_ids": [
+                    str(idle_session.id),
+                    str(idle_session.id),
+                    str(running_session.id),
+                    str(other_session.id),
+                    str(cross_session_id),
+                    str(missing_id),
+                ],
+                "force": True,
+            })
+            assert mixed.status_code == 200, mixed.text
+            body = mixed.json()
+            assert body["deleted"] == [str(idle_session.id)]
+            assert body["pending"] == [str(running_session.id)]
+            assert [item["session_id"] for item in body["failed"]] == [
+                str(other_session.id),
+                str(cross_session_id),
+                str(missing_id),
+            ]
+            assert {item["code"] for item in body["failed"]} == {"session_unavailable"}
+
+        with database() as db:
+            assert db.get(SessionRecord, idle_session.id) is None
+            assert db.get(SessionRecord, second_idle.id) is None
+            assert db.get(SessionRecord, running_session.id).status == "deleting"
+            assert db.get(SessionRecord, other_session.id).status == "active"
+            assert db.get(SessionRecord, cross_session_id).status == "active"
+    finally:
+        app.dependency_overrides.clear()

@@ -37,6 +37,7 @@ import type { ContextUsage } from '@/utils/contextUsage';
 import NexusAgentSelector from '@/components/NexusAgentSelector.vue';
 import ContextUsageIndicator from '@/components/chat/ContextUsageIndicator.vue';
 import AttachmentUpload, { type AttachmentFile } from './AttachmentUpload.vue';
+import { extractClipboardFiles } from '@/utils/chatFileUpload';
 import {
   kbSatisfiesAgentRequirements,
   deriveKbFilterForAgent,
@@ -573,6 +574,21 @@ const props = defineProps({
   contextUsage: {
     type: Object as () => ContextUsage | null,
     default: null
+  },
+  /** Nexus mode: allow uploading local files directly to `/uploads/` and referencing them in chat. */
+  nexusUploadEnabled: {
+    type: Boolean,
+    default: false
+  },
+  /** Nexus mode: count of currently attached/uploading workspace references. */
+  nexusUploadCount: {
+    type: Number,
+    default: 0
+  },
+  /** Nexus mode: true while one or more files are uploading (disables sending). */
+  nexusUploading: {
+    type: Boolean,
+    default: false
   }
 });
 
@@ -2082,6 +2098,7 @@ const emit = defineEmits<{
   (e: 'send-msg', query: string, modelId: string, mentionedItems: MentionRequestItem[], imageFiles: File[], attachmentFiles: AttachmentFile[], options: SendMessageOptions): void;
   (e: 'update:modelId', modelId: string): void;
   (e: 'update:nexusAgentId', agentId: string): void;
+  (e: 'nexus-upload-files', files: File[]): void;
   (e: 'stop-generation'): void;
   (e: 'stop-confirmed'): void;
   (e: 'stop-failed'): void;
@@ -2095,12 +2112,25 @@ const emit = defineEmits<{
 
 // Nexus composer exposes only controls supported by the platform Run API.
 const nexusAgentButtonRef = ref<HTMLElement | null>(null);
+const nexusFileInputRef = ref<HTMLInputElement | null>(null);
 const showNexusAgentSelector = ref(false);
 const nexusAgentName = computed(() =>
   (props.nexusAgents as NexusAgentOption[]).find(agent => agent.id === props.nexusAgentId)?.name || t('input.agentMode'));
 const toggleNexusAgentSelector = () => {
   if (props.nexusAgentLocked) return;
   showNexusAgentSelector.value = !showNexusAgentSelector.value;
+};
+const triggerNexusFileUpload = () => {
+  if (!props.nexusUploadEnabled) return;
+  nexusFileInputRef.value?.click();
+};
+const handleNexusFileSelect = (event: Event) => {
+  const input = event.target as HTMLInputElement;
+  const files = input.files ? Array.from(input.files) : [];
+  input.value = '';
+  if (files.length > 0 && props.nexusUploadEnabled) {
+    emit('nexus-upload-files', files);
+  }
 };
 
 // options ride along with this one send only: a send that returns early (or
@@ -2110,7 +2140,7 @@ const createSession = async (
   delivery: 'inject' | 'after' = 'after',
   options: SendMessageOptions = {},
 ) => {
-  if (props.composerLocked) {
+  if (props.composerLocked || props.nexusUploading) {
     return;
   }
   if (!val.trim()) {
@@ -2540,14 +2570,22 @@ const onKeydown = (val: string, event: { e: KeyboardEvent }) => {
   const delivery = chatSubmitShortcut(event.e, props.isReplying && props.canSteer);
   if (delivery) {
     event.e.preventDefault();
-    if (props.composerLocked) return;
+    if (props.composerLocked || props.nexusUploading) return;
     if (delivery === 'inject' && props.isReplying && props.canSteer) injectCurrentInput();
     else void createSession(val, delivery);
   }
 }
 
 const onPaste = (e: ClipboardEvent) => {
-  if (props.nexusMode) return;
+  if (props.nexusMode) {
+    if (!props.nexusUploadEnabled) return;
+    const files = extractClipboardFiles(e.clipboardData);
+    if (files.length > 0) {
+      e.preventDefault();
+      emit('nexus-upload-files', files);
+    }
+    return;
+  }
   const items = e.clipboardData?.items;
   if (!items) return;
   const imageFiles: File[] = [];
@@ -2814,6 +2852,9 @@ defineExpose({
     <!-- Hidden file input for image upload -->
     <input ref="imageInputRef" type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple
       style="display:none" @change="handleImageSelect" />
+    <!-- Hidden file input for Nexus workspace quick upload -->
+    <input v-if="nexusMode && nexusUploadEnabled" ref="nexusFileInputRef" type="file" multiple
+      data-testid="composer-upload-input" style="display:none" @change="handleNexusFileSelect" />
     <!-- 队列紧贴输入框上方，不参与输入区的焦点高亮 -->
     <div v-if="queuedSteers.length" class="steer-queue" role="list" :aria-label="$t('input.steerQueueWaiting')">
       <div v-for="item in queuedSteers" :key="item.steer_id" class="steer-queue-item" role="listitem">
@@ -3010,7 +3051,7 @@ defineExpose({
 
           <slot name="controls" />
 
-          <!-- Native Runs currently accept text and an agent-bound configuration. -->
+          <!-- Native Runs accept text, workspace file references, and an agent-bound configuration. -->
           <template v-if="nexusMode">
             <button ref="nexusAgentButtonRef" type="button" class="control-btn agent-mode-btn is-custom"
               :class="{ 'is-locked': nexusAgentLocked }" data-testid="composer-agent"
@@ -3024,6 +3065,24 @@ defineExpose({
             <NexusAgentSelector :visible="showNexusAgentSelector" :anchor-el="nexusAgentButtonRef"
               :current-agent-id="nexusAgentId" :agents="(nexusAgents as NexusAgentOption[])"
               @close="showNexusAgentSelector = false" @select="(id: string) => emit('update:nexusAgentId', id)" />
+            <t-tooltip v-if="nexusUploadEnabled" placement="top" theme="light"
+              :popupProps="{ overlayClassName: 'input-field-tooltip' }">
+              <template #content>
+                <span>{{ $t('workspacePanel.uploadToChatTooltip') }}</span>
+              </template>
+              <button type="button" class="control-btn attachment-upload-btn"
+                :class="{ 'active': nexusUploadCount > 0 }"
+                data-testid="composer-upload-btn"
+                :aria-label="$t('workspacePanel.uploadToChatTooltip')"
+                @click.stop="triggerNexusFileUpload">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                  stroke-linecap="round" stroke-linejoin="round" class="control-icon">
+                  <path
+                    d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                </svg>
+                <span v-if="nexusUploadCount > 0" class="attachment-count">{{ nexusUploadCount }}</span>
+              </button>
+            </t-tooltip>
             <ContextUsageIndicator v-if="contextUsage" :usage="contextUsage" />
           </template>
 
@@ -3139,7 +3198,7 @@ defineExpose({
           </t-tooltip>
           <t-tooltip v-else :content="`${isReplying && canSteer ? $t(nexusMode ? 'input.steerCurrent' : 'input.steerAfter') : $t('input.send')} · Enter`">
             <button type="button" @click="createSession(query)" class="control-btn send-btn" data-guide="chat-send"
-              :disabled="!query.trim() || composerLocked" :class="{ 'disabled': !query.trim() || composerLocked }"
+              :disabled="!query.trim() || composerLocked || nexusUploading" :class="{ 'disabled': !query.trim() || composerLocked || nexusUploading }"
               :aria-label="isReplying && canSteer ? $t(nexusMode ? 'input.steerCurrent' : 'input.steerAfter') : $t('input.send')">
               <t-icon name="arrow-up" />
             </button>
@@ -3710,6 +3769,8 @@ const getImgSrc = (url: string) => {
   height: 28px;
   padding: 0;
   min-width: auto;
+  border: 0;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;

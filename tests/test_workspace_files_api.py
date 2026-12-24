@@ -284,3 +284,85 @@ def test_reference_reader_allows_live_edit_for_workspace_files(api):
     # Modifying the file in-turn must NOT cause ReferenceReader to block read_file with a stale revision error.
     target.write_text("v2\n", encoding="utf-8")
     assert reader.read("/workspace/projects/app.py", 1, 50) is None
+
+
+def test_upload_auto_rename_and_explicit_conflict_semantics(api):
+    url = api.base + "/files/upload"
+    first = api.post(url, params={"path": "/uploads/report.pdf"}, files={"file": ("report.pdf", b"v1")})
+    assert first.status_code == 200, first.text
+    assert first.json()["path"] == "/uploads/report.pdf"
+
+    # Explicit upload without auto_rename keeps 409 workspace_file_conflict.
+    conflict = api.post(url, params={"path": "/uploads/report.pdf"}, files={"file": ("report.pdf", b"v2")})
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "workspace_file_conflict"
+    assert api.get(api.base + "/files/download", params={"path": "/uploads/report.pdf"}).content == b"v1"
+
+    # auto_rename=true creates incremental non-colliding filenames under the lease.
+    second = api.post(
+        url,
+        params={"path": "/uploads/report.pdf", "auto_rename": "true"},
+        files={"file": ("report.pdf", b"v2")},
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["path"] == "/uploads/report (1).pdf"
+    assert second.json()["name"] == "report (1).pdf"
+    assert second.json()["size"] == 2
+
+    third = api.post(
+        url,
+        params={"path": "/uploads/report.pdf", "auto_rename": "true"},
+        files={"file": ("report.pdf", b"v3")},
+    )
+    assert third.status_code == 200, third.text
+    assert third.json()["path"] == "/uploads/report (2).pdf"
+
+    # Original file stays untouched; renamed files keep their own bytes.
+    assert api.get(api.base + "/files/download", params={"path": "/uploads/report.pdf"}).content == b"v1"
+    assert api.get(api.base + "/files/download", params={"path": "/uploads/report (1).pdf"}).content == b"v2"
+    assert api.get(api.base + "/files/download", params={"path": "/uploads/report (2).pdf"}).content == b"v3"
+
+    # Extensionless files also rename cleanly.
+    r1 = api.post(url, params={"path": "/uploads/README", "auto_rename": "true"}, files={"file": ("README", b"a")})
+    r2 = api.post(url, params={"path": "/uploads/README", "auto_rename": "true"}, files={"file": ("README", b"b")})
+    assert r1.status_code == 200 and r1.json()["path"] == "/uploads/README"
+    assert r2.status_code == 200 and r2.json()["path"] == "/uploads/README (1)"
+
+    # Managed paths and traversal are still rejected with auto_rename=true.
+    assert api.post(
+        url, params={"path": "/sessions/evil.txt", "auto_rename": "true"}, files={"file": ("evil.txt", b"x")}
+    ).status_code == 403
+    assert api.post(
+        url, params={"path": "/../evil.txt", "auto_rename": "true"}, files={"file": ("evil.txt", b"x")}
+    ).status_code == 400
+
+    # Audit log records the final persisted renamed paths.
+    with api.factory() as db:
+        upload_paths = [
+            row.metadata_json.get("path")
+            for row in db.query(AuditRecord).filter(AuditRecord.action == "workspace_file.upload").all()
+        ]
+    assert "/uploads/report (1).pdf" in upload_paths
+    assert "/uploads/report (2).pdf" in upload_paths
+
+
+def test_upload_auto_rename_concurrent_under_lease(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from nexus_sandbox import leases
+    from nexus_sandbox.workspace_browser import WorkspaceBrowser
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    lock = (tmp_path, leases.session_name("t1", "user-u1"))
+
+    def upload_one(idx: int) -> str:
+        browser = WorkspaceBrowser(root, quota_bytes=1024 * 1024, mutation_lock=lock)
+        final_path, _ = browser.create_with_path("/uploads/same.txt", data=f"body-{idx}".encode(), auto_rename=True)
+        return final_path
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        paths = list(pool.map(upload_one, range(12)))
+
+    assert len(set(paths)) == 12
+    assert "/uploads/same.txt" in paths
+    assert "/uploads/same (11).txt" in paths

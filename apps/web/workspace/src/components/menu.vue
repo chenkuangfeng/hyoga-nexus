@@ -117,13 +117,19 @@
 
             <!-- 历史会话：按来源筛选后统一按日期分组展示 -->
             <div class="submenu" v-if="!uiStore.sidebarCollapsed">
-                <!-- Stable, always-mounted source filter: reserving its row here
-                     (instead of embedding it in the first date group, which
-                     appears/disappears while a bucket loads) prevents the
-                     top-right control from jumping when switching session type. -->
-                <div v-if="showSessionSourceFilter" class="session-list-scope-header">
-                    <SessionSourceFilter inline :emphasized="sessionScopeFilterPinned" :sources="sessionSourceOptions"
-                        :current="activeSessionBucketKey" @select="switchSessionBucket" />
+                <!-- Stable, always-mounted source filter & batch-manage trigger:
+                     reserving its row here prevents top-right controls from jumping
+                     when switching session type or entering batch mode. -->
+                <div v-if="showSessionSourceFilter || showBatchManageTrigger" class="session-list-scope-header"
+                    :class="{ 'session-list-scope-header--batch': batchMode }">
+                    <SessionSourceFilter v-if="showSessionSourceFilter" inline :emphasized="sessionScopeFilterPinned"
+                        :sources="sessionSourceOptions" :current="activeSessionBucketKey" @select="switchSessionBucket" />
+                    <button v-if="showBatchManageTrigger" type="button" class="session-batch-trigger"
+                        :class="{ 'is-active': batchMode }" data-testid="session-batch-toggle"
+                        :aria-pressed="batchMode" @click="toggleBatchMode">
+                        <t-icon :name="batchMode ? 'close' : 'check-rectangle'" size="13px" />
+                        <span>{{ batchMode ? t('batchManage.done') : t('menu.batchManage') }}</span>
+                    </button>
                 </div>
                 <template v-if="sessionListBooting && !hasAnySession">
                     <div v-for="n in 4" :key="'skel-' + n" class="submenu_item_p session-chat-row">
@@ -156,19 +162,22 @@
                             </div>
                             <div v-for="subitem in group.items" :key="subitem.id"
                                 class="submenu_item_p session-chat-row" :data-session-id="subitem.id" :class="{
-                                    'session-chat-row--active': subitem.path === currentSecondpath,
+                                    'session-chat-row--active': !batchMode && subitem.path === currentSecondpath,
+                                    'session-chat-row--selected': batchMode && selectedSessionIds.includes(subitem.id),
                                     'session-chat-row--revealed': revealedSessionId === subitem.id,
                                 }">
                                 <div class="session-list-row session-list-row--flat">
                                     <div class="session-list-row__body">
-                                        <SessionSidebarRow :item="subitem" :batch-mode="false"
+                                        <SessionSidebarRow :item="subitem" :batch-mode="batchMode"
+                                            :batch-selectable="canBatchSelectSession(subitem)"
                                             :running="Boolean(sessionActivityEntries[subitem.id])"
                                             :deleting="deletingSessions.has(subitem.id) || ('status' in subitem && subitem.status === 'deleting')"
                                             :unread="Boolean(sessionUnread[subitem.id])"
-                                            :active-path="currentSecondpath" :selected-ids="[]"
+                                            :active-path="currentSecondpath" :selected-ids="selectedSessionIds"
                                             :menu-options="subitem.owner_user_id === authStore.user?.id
                                                 ? [{ content: t('chatHeader.deleteSession'), value: 'delete', theme: 'error' }] : []"
                                             @navigate="gotopage(subitem.path)"
+                                            @toggle-select="toggleSessionSelection(subitem)"
                                             @menu-click="handleSessionAction(subitem, $event.value)"
                                             @hover-in="mouseenteBotDownr(subitem.id)" @hover-out="mouseleaveBotDown" />
                                     </div>
@@ -186,6 +195,28 @@
             </div>
         </div>
 
+        <!-- 批量管理底部操作栏 -->
+        <div v-if="batchMode && !uiStore.sidebarCollapsed" class="batch-inline-footer" data-testid="session-batch-footer">
+            <div class="batch-footer-left">
+                <t-checkbox :checked="allVisibleSelected" :indeterminate="someVisibleSelected"
+                    :disabled="batchDeleting || deletableVisibleSessionIds.length === 0"
+                    @change="toggleSelectAllVisible">
+                    {{ t('batchManage.selectAll') }}
+                </t-checkbox>
+                <span class="batch-footer-count">{{ t('batchManage.selectedCount', { count: selectedSessionIds.length }) }}</span>
+            </div>
+            <div class="batch-footer-right">
+                <t-button size="small" variant="text" :disabled="batchDeleting" @click="exitBatchMode">
+                    {{ t('batchManage.cancel') }}
+                </t-button>
+                <t-button size="small" theme="danger" data-testid="session-batch-delete-btn"
+                    :loading="batchDeleting" :disabled="selectedSessionIds.length === 0 || batchDeleting"
+                    @click="startBatchDelete">
+                    {{ t('batchManage.deleteCount', { count: selectedSessionIds.length }) }}
+                </t-button>
+            </div>
+        </div>
+
         <!-- 下半部分：用户菜单 -->
         <div class="menu_bottom">
             <UserMenu />
@@ -193,7 +224,9 @@
 
         <t-dialog
             v-model:visible="deleteGuard.visible"
-            :header="t('workspacePanel.deleteSessionTitle', { title: deleteGuard.title })"
+            :header="deleteGuard.mode === 'batch'
+                ? t('batchManage.deleteConfirmTitle')
+                : t('workspacePanel.deleteSessionTitle', { title: deleteGuard.title })"
             width="min(460px, 94vw)"
             @close="resetDeleteGuard()"
         >
@@ -202,11 +235,11 @@
             </p>
             <template #footer>
                 <t-button variant="outline" @click="resetDeleteGuard()">{{ t('workspacePanel.cancel') }}</t-button>
-                <t-button variant="outline" theme="primary" @click="goSaveBeforeDelete()">
+                <t-button v-if="deleteGuard.mode === 'single'" variant="outline" theme="primary" @click="goSaveBeforeDelete()">
                     {{ t('workspacePanel.deleteSessionGoSave') }}
                 </t-button>
-                <t-button theme="danger" @click="confirmGuardedDelete()">
-                    {{ t('workspacePanel.deleteSessionConfirmAnyway') }}
+                <t-button theme="danger" data-testid="delete-guard-confirm" @click="confirmGuardedDelete()">
+                    {{ deleteGuard.confirmLabel || t('workspacePanel.deleteSessionConfirmAnyway') }}
                 </t-button>
             </template>
         </t-dialog>
@@ -217,13 +250,18 @@
 import { storeToRefs } from 'pinia';
 import { onMounted, onUnmounted, watch, computed, ref, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { listSessions } from '@nexus-web/core/api/native-runs';
+import { batchDeleteSessions, listSessions } from '@nexus-web/core/api/native-runs';
 import { listSessionArtifacts } from '@nexus-web/core/api/artifacts';
 import { workspaceOverview } from '@nexus-web/core/api/workspace-files';
 import { useWorkspacePanelStore } from '@/stores/workspacePanel';
 import { useChatResourcesStore } from '@nexus-web/core/stores/chatResources';
 import SessionSidebarRow from './SessionSidebarRow.vue';
 import { removeNativeSession } from './sessionMutations'
+import {
+    collectBatchUnsavedArtifacts,
+    executeBatchDeleteChunks,
+    isSessionBatchDeletable,
+} from './sessionBatchDelete';
 import PanelResizeHandle from './PanelResizeHandle.vue';
 import { SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from '@nexus-web/core/utils/sidebarWidth';
 import {
@@ -588,18 +626,109 @@ const mapSessionRow = (item: any) => ({
 });
 
 const deletingSessions = ref(new Set<string>())
+const batchMode = ref(false)
+const selectedSessionIds = ref<string[]>([])
+const batchDeleting = ref(false)
 const workspacePanelStore = useWorkspacePanelStore()
 const deleteGuard = ref({
     visible: false,
+    mode: 'single' as 'single' | 'batch',
     tenantId: '',
     sessionId: '',
+    sessionIds: [] as string[],
     title: '',
     path: '',
     message: '',
+    confirmLabel: '',
+})
+
+const canBatchSelectSession = (item: { id: string; owner_user_id?: string; status?: string }) =>
+    isSessionBatchDeletable(item, authStore.user?.id, deletingSessions.value)
+
+const deletableVisibleSessionIds = computed(() => {
+    const ids: string[] = []
+    for (const group of filteredGroupedSessions.value) {
+        for (const item of group.items) {
+            if (canBatchSelectSession(item)) ids.push(item.id)
+        }
+    }
+    return ids
+})
+
+const showBatchManageTrigger = computed(() =>
+    !uiStore.sidebarCollapsed && !sessionListBooting.value
+    && (batchMode.value || deletableVisibleSessionIds.value.length > 0),
+)
+
+const allVisibleSelected = computed(() =>
+    deletableVisibleSessionIds.value.length > 0
+    && deletableVisibleSessionIds.value.every(id => selectedSessionIds.value.includes(id)),
+)
+
+const someVisibleSelected = computed(() =>
+    selectedSessionIds.value.length > 0 && !allVisibleSelected.value,
+)
+
+function exitBatchMode() {
+    batchMode.value = false
+    selectedSessionIds.value = []
+}
+
+function toggleBatchMode() {
+    if (batchMode.value) exitBatchMode()
+    else {
+        batchMode.value = true
+        selectedSessionIds.value = []
+    }
+}
+
+function toggleSessionSelection(item: { id: string; owner_user_id?: string; status?: string }) {
+    if (!canBatchSelectSession(item)) return
+    if (selectedSessionIds.value.includes(item.id)) {
+        selectedSessionIds.value = selectedSessionIds.value.filter(id => id !== item.id)
+    } else {
+        selectedSessionIds.value = [...selectedSessionIds.value, item.id]
+    }
+}
+
+function toggleSelectAllVisible() {
+    if (allVisibleSelected.value) {
+        selectedSessionIds.value = []
+    } else {
+        selectedSessionIds.value = [...deletableVisibleSessionIds.value]
+    }
+}
+
+watch([() => authStore.effectiveTenantId, () => authStore.user?.id, activeSessionBucketKey], () => {
+    exitBatchMode()
+    resetDeleteGuard()
+})
+
+watch(() => uiStore.sidebarCollapsed, (collapsed) => {
+    if (collapsed) exitBatchMode()
+})
+
+watch(deletableVisibleSessionIds, (allowed) => {
+    if (!selectedSessionIds.value.length) return
+    const allowedSet = new Set(allowed)
+    const next = selectedSessionIds.value.filter(id => allowedSet.has(id))
+    if (next.length !== selectedSessionIds.value.length) {
+        selectedSessionIds.value = next
+    }
 })
 
 function resetDeleteGuard() {
-    deleteGuard.value = { visible: false, tenantId: '', sessionId: '', title: '', path: '', message: '' }
+    deleteGuard.value = {
+        visible: false,
+        mode: 'single',
+        tenantId: '',
+        sessionId: '',
+        sessionIds: [],
+        title: '',
+        path: '',
+        message: '',
+        confirmLabel: '',
+    }
 }
 
 function goSaveBeforeDelete() {
@@ -610,14 +739,19 @@ function goSaveBeforeDelete() {
 }
 
 async function confirmGuardedDelete() {
-    const { tenantId, sessionId } = deleteGuard.value
+    const { mode, tenantId, sessionId, sessionIds } = deleteGuard.value
     resetDeleteGuard()
-    if (tenantId && sessionId) await performSessionDeletion(tenantId, sessionId)
+    if (!tenantId) return
+    if (mode === 'batch') {
+        if (sessionIds.length) await performBatchSessionDeletion(tenantId, sessionIds)
+    } else if (sessionId) {
+        await performSessionDeletion(tenantId, sessionId)
+    }
 }
 
 async function performSessionDeletion(tenantId: string, sessionId: string) {
     if (deletingSessions.value.has(sessionId)) return
-    deletingSessions.value.add(sessionId)
+    deletingSessions.value = new Set(deletingSessions.value).add(sessionId)
     let pending = false
     try {
         const complete = await removeNativeSession(tenantId, sessionId)
@@ -629,7 +763,126 @@ async function performSessionDeletion(tenantId: string, sessionId: string) {
             && typeof error.message === 'string' ? error.message : t('chatHeader.deleteFailed')
         MessagePlugin.error(message)
     } finally {
-        if (!pending) deletingSessions.value.delete(sessionId)
+        if (!pending) {
+            const next = new Set(deletingSessions.value)
+            next.delete(sessionId)
+            deletingSessions.value = next
+        }
+    }
+}
+
+async function startBatchDelete() {
+    if (batchDeleting.value || !selectedSessionIds.value.length) return
+    const tenantId = authStore.effectiveTenantId
+    if (!tenantId) return
+    const allowedSet = new Set(deletableVisibleSessionIds.value)
+    const ids = selectedSessionIds.value.filter(id => allowedSet.has(id))
+    if (!ids.length) return
+
+    batchDeleting.value = true
+    try {
+        const report = await collectBatchUnsavedArtifacts(
+            ids,
+            (offset) => workspaceOverview('saved', '', offset),
+            (sessionId) => listSessionArtifacts(sessionId),
+        )
+        if (tenantId !== authStore.effectiveTenantId) return
+
+        if (report.unsavedCount > 0) {
+            const preview = report.previewNames.join('、') + (report.unsavedCount > report.previewNames.length ? '…' : '')
+            const base = t('batchManage.deleteUnsavedSummary', {
+                sessions: report.affectedSessions,
+                count: report.unsavedCount,
+                names: preview,
+            })
+            deleteGuard.value = {
+                visible: true,
+                mode: 'batch',
+                tenantId,
+                sessionId: '',
+                sessionIds: ids,
+                title: '',
+                path: '',
+                message: report.checkFailed ? `${base}${t('batchManage.deleteCheckPartialNote')}` : base,
+                confirmLabel: t('workspacePanel.deleteSessionConfirmAnyway'),
+            }
+        } else if (report.checkFailed) {
+            deleteGuard.value = {
+                visible: true,
+                mode: 'batch',
+                tenantId,
+                sessionId: '',
+                sessionIds: ids,
+                title: '',
+                path: '',
+                message: t('batchManage.deleteCheckFailed', { count: ids.length }),
+                confirmLabel: t('workspacePanel.deleteSessionConfirmAnyway'),
+            }
+        } else {
+            deleteGuard.value = {
+                visible: true,
+                mode: 'batch',
+                tenantId,
+                sessionId: '',
+                sessionIds: ids,
+                title: '',
+                path: '',
+                message: t('batchManage.deleteConfirmBody', { count: ids.length }),
+                confirmLabel: t('common.delete'),
+            }
+        }
+    } finally {
+        batchDeleting.value = false
+    }
+}
+
+async function performBatchSessionDeletion(tenantId: string, sessionIds: string[]) {
+    if (batchDeleting.value || !sessionIds.length) return
+    batchDeleting.value = true
+    const activeChatId = typeof route.params.chatid === 'string' ? route.params.chatid : ''
+    try {
+        const result = await executeBatchDeleteChunks(tenantId, sessionIds, batchDeleteSessions, true)
+        if (tenantId !== authStore.effectiveTenantId) return
+
+        if (activeChatId && result.deleted.includes(activeChatId)) {
+            workspacePanelStore.resetChat()
+        }
+        for (const id of result.deleted) {
+            notifySessionMutation({ sessionId: id, removed: true })
+        }
+        if (result.pending.length) {
+            const next = new Set(deletingSessions.value)
+            for (const id of result.pending) next.add(id)
+            deletingSessions.value = next
+        }
+        exitBatchMode()
+
+        const deletedCount = result.deleted.length
+        const pendingCount = result.pending.length
+        const failedCount = result.failed.length
+        if (failedCount === 0 && pendingCount === 0) {
+            MessagePlugin.success(t('batchManage.deleteSuccessCount', { count: deletedCount }))
+        } else if (failedCount === 0 && deletedCount === 0 && pendingCount > 0) {
+            MessagePlugin.info(t('chatHeader.deletePending'))
+        } else if (failedCount > 0) {
+            MessagePlugin.warning(t('batchManage.deleteResultSummary', {
+                deleted: deletedCount,
+                pending: pendingCount,
+                failed: failedCount,
+            }))
+        } else {
+            MessagePlugin.info(t('batchManage.deleteResultSummary', {
+                deleted: deletedCount,
+                pending: pendingCount,
+                failed: 0,
+            }))
+        }
+    } catch (error: unknown) {
+        const message = typeof error === 'object' && error !== null && 'message' in error
+            && typeof error.message === 'string' ? error.message : t('batchManage.deleteFailed')
+        MessagePlugin.error(message)
+    } finally {
+        batchDeleting.value = false
     }
 }
 
@@ -666,20 +919,26 @@ async function handleSessionAction(item: { id: string; title: string; path?: str
         const previewNames = unsaved.slice(0, 4).map(a => a.file_name).join('、') + (unsaved.length > 4 ? '…' : '')
         deleteGuard.value = {
             visible: true,
+            mode: 'single',
             tenantId,
             sessionId: item.id,
+            sessionIds: [],
             title: item.title || item.id,
             path: item.path || `/platform/chat/${item.id}`,
             message: t('workspacePanel.deleteSessionUnsaved', { count: unsaved.length, names: previewNames }),
+            confirmLabel: t('workspacePanel.deleteSessionConfirmAnyway'),
         }
     } catch {
         deleteGuard.value = {
             visible: true,
+            mode: 'single',
             tenantId,
             sessionId: item.id,
+            sessionIds: [],
             title: item.title || item.id,
             path: item.path || `/platform/chat/${item.id}`,
             message: t('workspacePanel.deleteSessionCheckFailed'),
+            confirmLabel: t('workspacePanel.deleteSessionConfirmAnyway'),
         }
     }
 }
@@ -699,12 +958,15 @@ async function refreshPendingDeletions(): Promise<void> {
         const rows = await listSessions(tenantId)
         if (tenantId !== authStore.effectiveTenantId) return
         const existing = new Set(rows.map(row => row.id))
+        const nextDeleting = new Set(deletingSessions.value)
+        let changed = false
         for (const id of pending) {
             if (!existing.has(id)) {
-                deletingSessions.value.delete(id)
+                if (nextDeleting.delete(id)) changed = true
                 notifySessionMutation({ sessionId: id, removed: true })
             }
         }
+        if (changed) deletingSessions.value = nextDeleting
     } catch {
         // Keep the pending state after transient network errors; the next tick retries.
     } finally {
@@ -885,6 +1147,7 @@ const handleSessionMutation = (event: Event) => {
         sessionBuckets.value = removeSessionFromBuckets(sessionBuckets.value, detail.sessionId);
         syncMenuStoreFromBuckets();
         if (detail.sessionId === route.params.chatid) {
+            workspacePanelStore.resetChat();
             router.push('/platform/creatChat');
         }
     }
@@ -1515,11 +1778,13 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
     // empty right side of the first header row, so it needs no reserved height.
     .session-list-scope-header {
         position: absolute;
-        top: 4px;
+        top: 2px;
         right: 8px;
         z-index: 2;
         display: flex;
+        align-items: center;
         justify-content: flex-end;
+        gap: 4px;
         max-width: calc(100% - var(--sidebar-inset-x) - 8px);
 
         :deep(.session-source-filter--inline) {
@@ -1528,6 +1793,40 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
             max-width: 100%;
             opacity: 0;
             transition: opacity var(--app-motion-fast) ease;
+        }
+    }
+
+    .session-batch-trigger {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        height: 20px;
+        padding: 0 6px;
+        border: 0;
+        border-radius: var(--app-radius-xs);
+        background: transparent;
+        color: var(--td-text-color-placeholder);
+        font-family: var(--app-font-family);
+        font-size: var(--app-text-xs);
+        line-height: 1;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background-color var(--app-motion-fast) ease, color var(--app-motion-fast) ease;
+
+        &:hover,
+        &:focus-visible {
+            background: var(--td-bg-color-container-hover);
+            color: var(--td-text-color-primary);
+            outline: none;
+        }
+
+        &:focus-visible {
+            box-shadow: 0 0 0 2px var(--td-brand-color-focus);
+        }
+
+        &.is-active {
+            color: var(--td-brand-color);
+            background: var(--td-brand-color-light);
         }
     }
 
@@ -1651,23 +1950,34 @@ const resizeSidebar = (delta: number, keyboard: boolean) => {
 .batch-inline-footer {
     flex-shrink: 0;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 12px;
+    gap: 6px;
+    padding: 8px 10px;
     border-top: 1px solid var(--td-component-stroke);
     background: var(--td-bg-color-container);
 
     .batch-footer-left {
         display: flex;
         align-items: center;
-        font-size: var(--app-text-md);
+        gap: 6px;
+        min-width: 0;
+        font-size: var(--app-text-sm);
+        color: var(--td-text-color-secondary);
+    }
+
+    .batch-footer-count {
+        font-size: var(--app-text-xs);
         color: var(--td-text-color-placeholder);
+        white-space: nowrap;
     }
 
     .batch-footer-right {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 4px;
+        margin-left: auto;
     }
 }
 

@@ -18,7 +18,7 @@ from nexus_platform.agents import service as agents
 from nexus_platform.auth import accounts
 from nexus_platform.memory import snapshots
 from nexus_platform.agents.access import can_maintain_agent, require_agent_permission, set_agent_grants, visible_agent_ids
-from nexus_platform.errors import NotFound
+from nexus_platform.errors import NotFound, PlatformError
 from nexus_platform.identity.service import require_membership, require_tenant, resolve_user
 from nexus_platform.models import service as models
 from nexus_platform.models.credentials import create_credential_reference
@@ -46,6 +46,9 @@ from nexus_platform.authz.permissions import require_api_permission
 from nexus_api.dependencies.platform import get_database_session, get_principal, get_run_channels, get_tenant_header
 from nexus_api.http.admin_routes import tenant_admin_route
 from nexus_api.schemas.platform import (
+    BatchDeleteSessionFailure,
+    BatchDeleteSessionsInput,
+    BatchDeleteSessionsView,
     InputResponse,
     SessionDeletionPending,
     AgentInput,
@@ -322,7 +325,7 @@ def list_model_profiles(
         items = []
         for profile in profiles:
             from nexus_platform.models.provider_settings import authorize_model
-            from nexus_platform.errors import NotFound
+            from nexus_platform.errors import NotFound, PlatformError
             try:
                 authorize_model(db, tenant_id, user.id, profile.id)
             except NotFound:
@@ -381,7 +384,7 @@ def list_agents(
         output = []
         for row in rows:
             from nexus_platform.models.provider_settings import authorize_model
-            from nexus_platform.errors import NotFound
+            from nexus_platform.errors import NotFound, PlatformError
             maintains = can_maintain_agent(db, tenant_id, user.id, row)
             if row.model_profile_id:
                 try:
@@ -468,6 +471,41 @@ def delete_session(tenant_id: UUID, session_id: UUID, force: bool = False,
     if delete_owned_session(db, principal, tenant_id, session_id, force=force):
         return Response(status_code=204)
     return JSONResponse(SessionDeletionPending().model_dump(), status_code=202)
+
+
+@router.post("/tenants/{tenant_id}/sessions/batch-delete", response_model=BatchDeleteSessionsView)
+def batch_delete_sessions(
+    tenant_id: UUID,
+    body: BatchDeleteSessionsInput,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_database_session),
+):
+    """Delete up to 50 owned conversations independently, returning deleted, pending, and failed ids."""
+    from nexus_platform.sessions.actions import delete_session as delete_owned_session
+
+    with read_transaction(db):
+        user = resolve_user(db, principal)
+        require_tenant(db, tenant_id)
+        require_membership(db, tenant_id, user.id)
+
+    deleted: list[UUID] = []
+    pending: list[UUID] = []
+    failed: list[BatchDeleteSessionFailure] = []
+    for session_id in dict.fromkeys(body.session_ids):
+        try:
+            if delete_owned_session(db, principal, tenant_id, session_id, force=body.force):
+                deleted.append(session_id)
+            else:
+                pending.append(session_id)
+        except PlatformError as exc:
+            if db.in_transaction():
+                db.rollback()
+            failed.append(BatchDeleteSessionFailure(
+                session_id=session_id,
+                code=exc.code,
+                message=str(exc),
+            ))
+    return BatchDeleteSessionsView(deleted=deleted, pending=pending, failed=failed)
 
 
 @router.post("/tenants/{tenant_id}/sessions/{session_id}/fork", status_code=201)
@@ -885,7 +923,7 @@ def enable_builtin(tenant_id: UUID, name: str, principal: Principal = Depends(ge
     """
     from nexus_core.platform import SYSTEM_TENANT_ID
     from nexus_tools.builtins import builtins
-    from nexus_platform.errors import NotFound
+    from nexus_platform.errors import NotFound, PlatformError
     from nexus_platform.persistence.models import TenantBuiltinDisabledRecord
     from nexus_platform.system import ensure_system_tenant, sync_builtin_tools
     tool = builtins().get(name, 'v1')

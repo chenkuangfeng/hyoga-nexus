@@ -68,6 +68,43 @@ export async function deleteSession(tenantId: string, sessionId: string): Promis
   throw new Error('Unexpected conversation deletion response')
 }
 
+export interface BatchDeleteSessionFailure {
+  session_id: string
+  code: string
+  message: string
+}
+
+export interface BatchDeleteSessionsResult {
+  deleted: string[]
+  pending: string[]
+  failed: BatchDeleteSessionFailure[]
+}
+
+/** Delete up to 50 owned conversations in one space; the server authorizes and settles each id independently. */
+export async function batchDeleteSessions(
+  tenantId: string,
+  sessionIds: string[],
+  force = true,
+): Promise<BatchDeleteSessionsResult> {
+  const data: unknown = await post(`${tenantPath(tenantId)}/sessions/batch-delete`, {
+    session_ids: sessionIds,
+    force,
+  })
+  if (!isRecord(data) || !Array.isArray(data.deleted) || !Array.isArray(data.pending) || !Array.isArray(data.failed)) {
+    throw new Error('Unexpected batch session deletion response')
+  }
+  const deleted = data.deleted.filter(isString)
+  const pending = data.pending.filter(isString)
+  const failed: BatchDeleteSessionFailure[] = []
+  for (const item of data.failed) {
+    if (!isRecord(item) || !isString(item.session_id) || !isString(item.code) || !isString(item.message)) {
+      throw new Error('Unexpected batch session deletion response')
+    }
+    failed.push({ session_id: item.session_id, code: item.code, message: item.message })
+  }
+  return { deleted, pending, failed }
+}
+
 export interface UnknownAdmission { admission_id: string; session_id: string; run_id: string; run_status: string; interrupted_at: string; safe: boolean }
 /** Sessions held by a Run whose worker disappeared; the endpoint limits non-admins to their own Runs. */
 export async function listUnknownAdmissions(tenantId: string): Promise<UnknownAdmission[]> {

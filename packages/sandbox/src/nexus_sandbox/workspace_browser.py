@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import secrets
 import stat
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -79,6 +80,20 @@ def _virtual(parts: tuple[str, ...]) -> str:
 
 def _parent(parts: tuple[str, ...]) -> str | None:
     return _virtual(parts[:-1]) if parts else None
+
+
+def _suffixed_name(name: str, tag: str) -> str:
+    """Append `` (tag)`` before the last extension while keeping the UTF-8 filename within 255 bytes."""
+    parsed = Path(name)
+    stem, suffix = parsed.stem, parsed.suffix
+    extra = f" ({tag}){suffix}"
+    max_stem_bytes = 255 - len(extra.encode("utf-8"))
+    if max_stem_bytes <= 0:
+        raise SandboxError("workspace_path_invalid")
+    raw = stem.encode("utf-8")
+    if len(raw) > max_stem_bytes:
+        stem = raw[:max_stem_bytes].decode("utf-8", "ignore")
+    return f"{stem}{extra}"
 
 
 class WorkspaceBrowser:
@@ -188,14 +203,43 @@ class WorkspaceBrowser:
                         return rows
         return rows
 
+    def _pick_unique_target(self, path: str, initial_target: Path) -> tuple[str, Path]:
+        """Resolve the first unoccupied virtual/host path under the caller's held mutation lease."""
+        if not os.path.lexists(initial_target):
+            return path, initial_target
+        parts = _parts(path)
+        parent_parts, base_name = parts[:-1], parts[-1]
+        for index in range(1, 201):
+            candidate_path = _virtual((*parent_parts, _suffixed_name(base_name, str(index))))
+            candidate_target = self.business_path(candidate_path, existing=False)
+            if not os.path.lexists(candidate_target):
+                return candidate_path, candidate_target
+        for _ in range(16):
+            candidate_path = _virtual((*parent_parts, _suffixed_name(base_name, secrets.token_hex(4))))
+            candidate_target = self.business_path(candidate_path, existing=False)
+            if not os.path.lexists(candidate_target):
+                return candidate_path, candidate_target
+        raise SandboxError("workspace_file_conflict")
+
     def create(self, path: str, *, data: bytes = b"", directory: bool = False,
-               source: str = "", revision: str = "", move: bool = False) -> str:
+               source: str = "", revision: str = "", move: bool = False,
+               auto_rename: bool = False) -> str:
         """在用户租约中以不覆盖方式创建目录、发布字节或整理普通文件。"""
+        return self.create_with_path(
+            path, data=data, directory=directory, source=source, revision=revision,
+            move=move, auto_rename=auto_rename,
+        )[1]
+
+    def create_with_path(self, path: str, *, data: bytes = b"", directory: bool = False,
+                         source: str = "", revision: str = "", move: bool = False,
+                         auto_rename: bool = False) -> tuple[str, str]:
+        """在用户租约中创建目录或发布文件，返回最终虚拟路径与修订号；auto_rename=True 时自动递增去重。"""
         import tempfile
         from .transfer import MAX_FILE_BYTES
         with self._mutating():
             target = self.business_path(path, existing=False)
-            if os.path.lexists(target):
+            final_path = path
+            if not auto_rename and os.path.lexists(target):
                 raise SandboxError("workspace_file_conflict")
             origin = None
             if source:
@@ -212,11 +256,13 @@ class WorkspaceBrowser:
                 raise SandboxError("workspace_write_too_large")
             if data and self._used_bytes() + len(data) > self.quota_bytes:
                 raise SandboxError("workspace_quota_exceeded")
+            if auto_rename:
+                final_path, target = self._pick_unique_target(path, target)
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if directory:
                     target.mkdir()
-                    return ""
+                    return final_path, ""
                 if move and origin:
                     # 同一文件系统内用排他链接发布，失败时保留源文件。
                     os.link(origin, target, follow_symlinks=False)
@@ -234,7 +280,7 @@ class WorkspaceBrowser:
                 raise SandboxError("workspace_file_conflict") from exc
             except OSError as exc:
                 raise SandboxError("workspace_path_invalid") from exc
-            return self._revision(target)
+            return final_path, self._revision(target)
 
     def _bytes(self, host: Path) -> bytes:
         with os.fdopen(paths.open_regular(host, {'/workspace': self.root}), 'rb') as stream:
