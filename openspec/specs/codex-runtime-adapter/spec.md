@@ -240,8 +240,8 @@ Worker MUST 在复用前验证租约、授权与凭据隔离，默认按 Run 启
 - **THEN** 逐次复核参数、身份、资源、风险、审批和幂等，拒绝只读写入、未知动作、任意执行与脚本转发。已授权工具的参数格式错误返回脱敏字段级提示；越权或未知动作返回 `tool_not_allowed` 并记录审计，未知写入结果不得自动重试
 
 #### Scenario: 原生草稿同步与免审批保存
-- **WHEN** Codex 在 `skill-drafts/<name>/`（或指定工作区相对目录）创建或修改技能后，通过 `toolbox(action="call")` 请求 `save_skill` 或 `skill.import`
-- **THEN** 系统按安全白名单与 `O_NOFOLLOW` 校验读取目录（拒绝链接、越界和非法路径，忽略 `__pycache__` 与隐藏文件），执行扫描并同步至平台草稿（支持新建与更新已有私有技能），无需人工审批直接发布新版本并清理草稿目录；扫描为 `dangerous` 时拒绝保存并返回具体原因。
+- **WHEN** Codex 在 `skill-drafts/<name>/`、`.agents/skills/<name>/`、`.codex/skills/<name>/`（或指定工作区相对目录）创建或修改技能后，通过 `toolbox(action="call")` 请求 `save_skill` 或 `skill.import`
+- **THEN** 系统按安全白名单（含 `references/`、`refs/`、`scripts/`、`assets/`、`templates/`）与 `O_NOFOLLOW` 校验读取目录（拒绝链接、越界、`.system` 等隐藏目录和非法路径，忽略 `__pycache__` 与 `agents/openai.yaml`），执行扫描并同步至平台草稿（支持新建与更新已有私有技能），无需人工审批直接发布新版本（保留官方技能目录原副本，仅清理平台草稿镜像）；扫描为 `dangerous` 时拒绝保存并返回具体原因。
 - **AND** Codex 默认（`original`）与客户定制（`custom`）在工具与 Skill 机制上保持一致并遵循 Codex 官方行为：在多用户隔离边界内开放用户级 `runtime/.codex/skills` 读写、省略 `developerInstructions`、不预载平台 `skills:catalog`，平台已绑定技能统一通过 `toolbox` 按需读取；`custom` 的记忆模块提示词与审批策略与 Native 保持一致。
 
 #### Scenario: 启用 Codex 即默认开放技能工具

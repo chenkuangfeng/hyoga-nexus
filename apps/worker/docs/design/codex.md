@@ -28,7 +28,7 @@ Worker 为每个 Run 启动带短期随机凭据的回环 HTTP 服务。CLI 的 
 
 `toolbox.load` 可按 path 读取授权清单中的参考文本。技能版本缓存与依赖不挂入 CLI；个人技能草稿统一保存在 `workspace/skill-drafts/<name>/`（并注入 `$NEXUS_SKILL_DRAFTS_DIR`），Native 与 Codex 跨会话共享，保存或删除后自动清理草稿目录。系统技能缓存在 `runtime/skills/`，空间技能缓存在 `tenants/<tenant>/skills/`，私有技能保存在所属用户的 `runtime/skills/`。平台执行端按授权创建 `runtime/skill_views/<execution_id>/` 临时视图，脚本数据与临时文件分别使用 `workspace/data/skills/<skill_id>/` 和 `runtime/tmp/runs/<execution_id>/`。
 
-`skill.import` 支持传入 `name`（默认读取 `skill-drafts/<name>/`）或工作区相对目录 `path`，通过目录描述符、`O_NOFOLLOW` 和白名单/大小限制拒绝链接与越界并自动忽略 `__pycache__` 与隐藏文件。同步同时支持新建草稿、覆盖更新已有草稿与迭代已有私有技能新版本；可选 `save=false` 仅同步并返回扫描与 Lint 结果，默认 `save=true` 且有保存权限时免审批直接提交新版本。Codex 直接调用 `save_skill(name)` 也会自动同步 `skill-drafts/<name>/` 中的磁盘改动。配置见[部署说明](../../../../configs/README.md)。
+`skill.import` 支持传入 `name`（依次自动查找 `skill-drafts/<name>/`、`.agents/skills/<name>/` 与 `.codex/skills/<name>/`）或显式目录 `path`（支持 `.agents/skills/<name>`、`.codex/skills/<name>` 与普通工作区相对路径），通过目录描述符、`O_NOFOLLOW` 和附件白名单（含 `references/`、`refs/`、`scripts/`、`assets/`、`templates/`，自动忽略 `__pycache__`、隐藏文件与官方展示元数据 `agents/openai.yaml`）拒绝链接与越界。同步同时支持新建草稿、覆盖更新已有草稿与迭代已有私有技能新版本，从官方技能目录导入保存后保留原目录作为可编辑副本；可选 `save=false` 仅同步并返回扫描与 Lint 结果，默认 `save=true` 且有保存权限时免审批直接提交新版本。Codex 直接调用 `save_skill(name)` 也会自动同步 `skill-drafts/<name>/` 中的磁盘改动。配置见[部署说明](../../../../configs/README.md)。
 
 ### Codex 智能体配置
 

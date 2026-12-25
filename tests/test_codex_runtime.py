@@ -2243,10 +2243,12 @@ def test_codex_native_skill_drafts_sync_and_save_without_approval(database, tmp_
 
     ws_root = tmp_path / "ws"
     skill_ws = skill_workspace_for(ws_root, tenant_dir=str(tenant.id), user_dir=str(run.principal_id))
-    workspace_dir = ws_root / "tenants" / str(tenant.id) / "users" / str(run.principal_id) / "workspace"
+    user_root = ws_root / "tenants" / str(tenant.id) / "users" / str(run.principal_id)
+    workspace_dir = user_root / "workspace"
+    codex_home = user_root / "runtime" / ".codex"
     handler = CodexSkillHandler(store, {"manage_skill", "save_skill", "rollback_skill"}, workspace=skill_ws)
     toolbox = Toolbox(store, _NeverCancel(), _NoApprovalBridge(), workspace_dir,
-                      ["load_skill", "read_skill_file"], authoring=handler)
+                      ["load_skill", "read_skill_file"], authoring=handler, codex_home=codex_home)
     offered = asyncio.run(toolbox.catalog())
 
     # 1. Codex 原生直接写 workspace/skill-drafts/alpha/，包含 __pycache__ 噪音，调用 skill.import(name="alpha", save=False) 先同步草稿
@@ -2290,6 +2292,40 @@ def test_codex_native_skill_drafts_sync_and_save_without_approval(database, tmp_
     with database() as db:
         snap = private.view(db, tenant.id, run.principal_id, "alpha", agent_id=agent.id)
         assert "Step 2 updated." in snap["content"]
+
+    # 4. Codex 官方工作区级（.agents/skills/<name>）与用户级（.codex/skills/<name>）按 name 自动发现并同步保存，原目录保留。
+    ws_native = workspace_dir / ".agents" / "skills" / "beta"
+    (ws_native / "references").mkdir(parents=True)
+    (ws_native / "agents").mkdir(parents=True)
+    (ws_native / "SKILL.md").write_text(
+        "---\nname: beta\ndescription: Workspace official skill\n---\nBeta step 1.\n", encoding="utf-8"
+    )
+    (ws_native / "references" / "spec.md").write_text("beta ref\n", encoding="utf-8")
+    (ws_native / "agents" / "openai.yaml").write_text("display_name: Beta\n", encoding="utf-8")
+    beta_v1 = asyncio.run(toolbox.invoke(
+        {"action": "call", "name": "skill.import", "arguments": {"name": "beta"}}, offered
+    ))
+    assert beta_v1["published"] is True and beta_v1["version"] == 1
+    assert (ws_native / "SKILL.md").is_file()
+
+    user_native = codex_home / "skills" / "gamma"
+    user_native.mkdir(parents=True)
+    (user_native / "SKILL.md").write_text(
+        "---\nname: gamma\ndescription: User official skill\n---\nGamma v1.\n", encoding="utf-8"
+    )
+    gamma_v1 = asyncio.run(toolbox.invoke(
+        {"action": "call", "name": "skill.import", "arguments": {"name": "gamma"}}, offered
+    ))
+    assert gamma_v1["published"] is True and gamma_v1["version"] == 1
+    (user_native / "SKILL.md").write_text(
+        "---\nname: gamma\ndescription: User official skill\n---\nGamma v2.\n", encoding="utf-8"
+    )
+    gamma_v2 = asyncio.run(toolbox.invoke(
+        {"action": "call", "name": "skill.import", "arguments": {"path": ".codex/skills/gamma"}}, offered
+    ))
+    assert gamma_v2["published"] is True and gamma_v2["version"] == 2
+    assert (user_native / "SKILL.md").is_file()
+    assert not approval_calls
 
 
 @pytest.mark.skipif(not os.getenv("NEXUS_TEST_CODEX_BIN"), reason="requires an explicit local CLI")

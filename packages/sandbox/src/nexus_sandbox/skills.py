@@ -123,7 +123,7 @@ def sync_draft(skills_dir: Path, name: str, files: dict[str, str] | None) -> Non
     total = 0
     for path, content in files.items():
         clean = _safe_relative(path)
-        if clean not in _DRAFT_ROOT_FILES and not clean.startswith(('refs/', 'scripts/', 'assets/', 'templates/')):
+        if clean not in _DRAFT_ROOT_FILES and not clean.startswith(('references/', 'refs/', 'scripts/', 'assets/', 'templates/')):
             raise SandboxError('sandbox_skill_invalid')
         data = content.encode('utf-8')
         total += len(data)
@@ -182,10 +182,10 @@ def read_draft(skills_dir: Path, name: str) -> dict[str, str] | None:
             if full.is_symlink() or not full.is_file():
                 continue
             rel = _safe_relative(full.relative_to(target).as_posix())
-            if rel not in _DRAFT_ROOT_FILES and not rel.startswith(('refs/', 'scripts/', 'assets/', 'templates/')):
+            if rel not in _DRAFT_ROOT_FILES and not rel.startswith(('references/', 'refs/', 'scripts/', 'assets/', 'templates/')):
                 raise SandboxError(
                     'skill_draft_path_not_allowed',
-                    f'{rel} must be SKILL.md, requirements.txt, package.json, package-lock.json, or under refs/, scripts/, assets/ or templates/',
+                    f'{rel} must be SKILL.md, requirements.txt, package.json, package-lock.json, or under references/, refs/, scripts/, assets/ or templates/',
                 )
             if len(files) >= MAX_FILES:
                 raise SandboxError('sandbox_skill_too_large')

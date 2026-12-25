@@ -36,9 +36,9 @@ IMPORT = {
     "type": "object",
     "properties": {
         "name": {"type": "string", "minLength": 1, "maxLength": 64,
-                 "description": "Skill draft name under skill-drafts/<name>/ (used when path is omitted)."},
+                 "description": "Skill name to sync; looks up skill-drafts/<name>/, .agents/skills/<name>/, then .codex/skills/<name>/ when path is omitted."},
         "path": {"type": "string", "maxLength": 256,
-                 "description": "Workspace-relative skill directory path (defaults to skill-drafts/<name>)."},
+                 "description": "Skill directory path (supports skill-drafts/<name>, .agents/skills/<name>, .codex/skills/<name>, or a workspace-relative directory)."},
         "save": {"type": "boolean",
                  "description": "Save as a private skill version after syncing (default true; false syncs draft only)."},
     },
@@ -68,24 +68,64 @@ class ToolboxCallError(RuntimeError):
 
 
 _IMPORT_ROOT_FILES = frozenset({"SKILL.md", "requirements.txt", "package.json", "package-lock.json"})
+_IMPORT_ATTACHMENT_DIRS = ("references/", "refs/", "scripts/", "assets/", "templates/")
 _IMPORT_IGNORED_DIRS = frozenset({"__pycache__"})
+_IMPORT_IGNORED_FILES = frozenset({"agents/openai.yaml"})
 _IMPORT_IGNORED_SUFFIXES = (".pyc", ".pyo")
 
 
-def snapshot(workspace: Path, path: str) -> dict:
-    """逐段从目录描述符读取不可变文本快照。拒绝链接与越界，忽略测试缓存并校验草稿白名单。"""
+def _safe_skill_segment(name: str) -> str:
+    if not isinstance(name, str) or not name or len(name) > 64 or name.startswith(".") or any(
+            ch in "/\\:" for ch in name):
+        raise ValueError("skill name must be a single non-hidden directory name")
+    return name
+
+
+def _resolve_import_source(workspace: Path, path: str, codex_home: Path | None = None) -> tuple[Path, list[str]]:
+    """把导入路径锚定到允许的用户隔离根目录：workspace 或当前用户的 codex_home/skills。"""
     from nexus_sandbox.paths import managed
     parts = path.split("/")
-    if not parts:
+    if not parts or any(not p or "\\" in p or ":" in p for p in parts):
         raise ValueError("path must be a readable skill directory inside the user workspace")
+    # 显式白名单支持 Codex 官方工作区级（.agents/skills/<name>）与用户级（.codex/skills/<name>）目录。
+    if len(parts) == 3 and parts[0] == ".agents" and parts[1] == "skills":
+        return workspace, [".agents", "skills", _safe_skill_segment(parts[2])]
+    if len(parts) == 3 and parts[0] == ".codex" and parts[1] == "skills":
+        if codex_home is None:
+            raise ValueError("codex user skills directory is unavailable")
+        return codex_home, ["skills", _safe_skill_segment(parts[2])]
     if managed(parts):
         raise ValueError(
             "skills/, sessions/, home/, and tmp/ are reserved directories; "
-            "place skill drafts under skill-drafts/<name>/ and retry"
+            "use skill-drafts/<name>/, .agents/skills/<name>/, or .codex/skills/<name>/"
         )
-    if (not hasattr(os, "O_NOFOLLOW") or len(parts) > 10 or any(
-            not p or p.startswith(".") or "\\" in p or ":" in p for p in parts)):
+    if len(parts) > 10 or any(p.startswith(".") for p in parts):
         raise ValueError("path must be a readable skill directory inside the user workspace")
+    return workspace, parts
+
+
+def _locate_skill_by_name(workspace: Path, name: str, codex_home: Path | None = None) -> str:
+    """按 skill-drafts -> .agents/skills -> .codex/skills 顺序定位同名技能目录。"""
+    clean = _safe_skill_segment(name)
+    candidates: list[tuple[str, Path]] = [
+        (f"skill-drafts/{clean}", workspace / "skill-drafts" / clean),
+        (f".agents/skills/{clean}", workspace / ".agents" / "skills" / clean),
+    ]
+    if codex_home is not None:
+        candidates.append((f".codex/skills/{clean}", codex_home / "skills" / clean))
+    for label, candidate in candidates:
+        if os.path.lexists(candidate) and not candidate.is_symlink() and candidate.is_dir():
+            return label
+    raise ValueError(
+        f"skill directory '{clean}' not found under skill-drafts/, .agents/skills/, or .codex/skills/"
+    )
+
+
+def snapshot(workspace: Path, path: str, *, codex_home: Path | None = None) -> dict:
+    """逐段从目录描述符读取不可变文本快照。拒绝链接与越界，兼容官方技能目录并校验附件白名单。"""
+    if not hasattr(os, "O_NOFOLLOW"):
+        raise ValueError("path must be a readable skill directory inside the user workspace")
+    root_dir, parts = _resolve_import_source(workspace, path, codex_home=codex_home)
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY
     files = {}
     remaining = 512000
@@ -114,16 +154,16 @@ def snapshot(workspace: Path, path: str) -> dict:
                 elif entry.is_file(follow_symlinks=False):
                     if entry.name.endswith(_IMPORT_IGNORED_SUFFIXES):
                         continue
+                    key = prefix + entry.name
+                    if key in _IMPORT_IGNORED_FILES:
+                        continue
                     entries += 1
                     if entries > 64 or "\\" in entry.name or ":" in entry.name:
                         raise ValueError("skill directory has too many entries or invalid names")
-                    key = prefix + entry.name
-                    if key not in _IMPORT_ROOT_FILES and not key.startswith(
-                        ("refs/", "scripts/", "assets/", "templates/")
-                    ):
+                    if key not in _IMPORT_ROOT_FILES and not key.startswith(_IMPORT_ATTACHMENT_DIRS):
                         raise ValueError(
                             f"unsupported file path {key}: allowed files are SKILL.md, requirements.txt, "
-                            "package.json, package-lock.json, or under refs/, scripts/, assets/, templates/"
+                            "package.json, package-lock.json, or under references/, refs/, scripts/, assets/, templates/"
                         )
                     with os.fdopen(os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                                            dir_fd=fd), "rb") as file:
@@ -138,7 +178,7 @@ def snapshot(workspace: Path, path: str) -> dict:
                 else:
                     raise ValueError(f"symlinks are not allowed in skill directory: {prefix}{entry.name}")
 
-    fd = os.open(workspace, flags)
+    fd = os.open(root_dir, flags)
     try:
         for part in parts:
             child = os.open(part, flags, dir_fd=fd)
@@ -238,11 +278,12 @@ class Toolbox:
     """在 Worker 生命周期内复用平台授权、调用审计和个人草稿审批。"""
 
     def __init__(self, store, token, approval, workspace, allowed, *, authoring=None,
-                 run_skill_enabled=False):
+                 run_skill_enabled=False, codex_home: Path | None = None):
         from .native import ToolAccess
         context = store.context
         self.store, self.token, self.approval = store, token, approval
         self.workspace = workspace
+        self.codex_home = codex_home
         self.key = secrets.token_urlsafe(32)
         self.allowed = set(allowed) & (BUSINESS | SKILLS)
         self.handler: CodexSkillHandler | None = authoring
@@ -253,11 +294,11 @@ class Toolbox:
             if "manage_skill" in authoring.definitions:
                 self.authoring["skill.import"] = ToolDefinition(
                     "skill.import",
-                    "Sync a skill directory from skill-drafts/<name>/ (or workspace relative path) into a platform "
-                    "private skill draft and optionally save it as the next version" if
+                    "Sync a skill directory from skill-drafts/<name>/, .agents/skills/<name>/, .codex/skills/<name>/, "
+                    "or a workspace path into a platform private skill draft and optionally save it as the next version" if
                     "save_skill" in authoring.definitions else
-                    "Sync a skill directory from skill-drafts/<name>/ (or workspace relative path) into a platform "
-                    "private skill draft",
+                    "Sync a skill directory from skill-drafts/<name>/, .agents/skills/<name>/, .codex/skills/<name>/, "
+                    "or a workspace path into a platform private skill draft",
                     IMPORT,
                 )
             for name in ("manage_skill", "save_skill", "rollback_skill"):
@@ -382,11 +423,18 @@ class Toolbox:
         if name == "skill.import" and "skill.import" in offered:
             if describe_errors(IMPORT, params):
                 raise ToolboxArgumentError(describe_errors(IMPORT, params))
-            target_path = params.get("path") or (f"skill-drafts/{params['name']}" if params.get("name") else "")
-            if not target_path:
-                raise ToolboxArgumentError("provide either `name` (under skill-drafts/<name>/) or `path`")
             try:
-                draft = await asyncio.to_thread(snapshot, self.workspace, target_path)
+                if params.get("path"):
+                    target_path = params["path"]
+                elif params.get("name"):
+                    target_path = await asyncio.to_thread(
+                        _locate_skill_by_name, self.workspace, params["name"], self.codex_home
+                    )
+                else:
+                    raise ValueError(
+                        "provide either `name` (in skill-drafts/, .agents/skills/, or .codex/skills/) or `path`"
+                    )
+                draft = await asyncio.to_thread(snapshot, self.workspace, target_path, codex_home=self.codex_home)
             except ValueError as exc:
                 raise ToolboxArgumentError(
                     str(exc) or "path must be a readable skill directory inside the user workspace"

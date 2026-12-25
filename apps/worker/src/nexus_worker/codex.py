@@ -570,7 +570,7 @@ async def execute_codex_context(
             if platform_tools or writable or run_skill_enabled:
                 toolbox = Toolbox(store, token, approval, workspace_holder.workspace_dir,
                                   platform_tools, authoring=handler,
-                                  run_skill_enabled=run_skill_enabled)
+                                  run_skill_enabled=run_skill_enabled, codex_home=codex_home)
                 offered = await toolbox.catalog()
                 if offered or toolbox.run_skill_enabled:
                     check_mcp_name(codex_home, workspace)

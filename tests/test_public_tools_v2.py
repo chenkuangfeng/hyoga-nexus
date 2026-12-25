@@ -126,12 +126,40 @@ def test_import_refuses_links_and_parent(tmp_path):
     root.mkdir()
     (root / "SKILL.md").write_text("---\nname: demo\ndescription: A safe test\n---\nSay hello.")
     assert snapshot(tmp_path, "demo")["name"] == "demo"
-    for name in ("../demo", "/demo", "demo/..", "."):
+    for name in ("../demo", "/demo", "demo/..", ".", ".agents/skills/.hidden", ".agents/other/demo",
+                 ".codex/skills/.system", ".codex/auth.json"):
         with pytest.raises(ValueError):
-            snapshot(tmp_path, name)
+            snapshot(tmp_path, name, codex_home=tmp_path / "codex_home")
     (root / "other").symlink_to(root / "SKILL.md")
     with pytest.raises(ValueError):
         snapshot(tmp_path, "demo")
+
+
+def test_import_supports_official_codex_and_agents_skill_dirs(tmp_path):
+    workspace = tmp_path / "workspace"
+    codex_home = tmp_path / "runtime" / ".codex"
+    ws_skill = workspace / ".agents" / "skills" / "ws-demo"
+    (ws_skill / "references").mkdir(parents=True)
+    (ws_skill / "agents").mkdir(parents=True)
+    (ws_skill / "SKILL.md").write_text("---\nname: ws-demo\ndescription: Workspace skill\n---\nSteps.\n")
+    (ws_skill / "references" / "notes.md").write_text("ref notes\n")
+    (ws_skill / "agents" / "openai.yaml").write_text("display_name: WS Demo\n")
+    snap_ws = snapshot(workspace, ".agents/skills/ws-demo", codex_home=codex_home)
+    assert snap_ws["name"] == "ws-demo"
+    assert snap_ws["files"] == {"references/notes.md": "ref notes\n"}
+
+    user_skill = codex_home / "skills" / "user-demo"
+    (user_skill / "scripts").mkdir(parents=True)
+    (user_skill / "SKILL.md").write_text("---\nname: user-demo\ndescription: User skill\n---\nRun.\n")
+    (user_skill / "scripts" / "run.py").write_text("print('ok')\n")
+    snap_user = snapshot(workspace, ".codex/skills/user-demo", codex_home=codex_home)
+    assert snap_user["name"] == "user-demo"
+    assert snap_user["files"] == {"scripts/run.py": "print('ok')\n"}
+
+    # agents/ 下除 openai.yaml 外的其他未授权文件仍被拒绝。
+    (ws_skill / "agents" / "extra.txt").write_text("nope")
+    with pytest.raises(ValueError, match="unsupported file path"):
+        snapshot(workspace, ".agents/skills/ws-demo", codex_home=codex_home)
 
 
 def toolbox_for_rejection():
