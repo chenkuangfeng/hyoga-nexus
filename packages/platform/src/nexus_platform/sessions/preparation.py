@@ -64,7 +64,7 @@ def refresh(db: Session, principal: Principal, tenant_id: UUID, *, session_id: U
         if memory_state(db, tenant_id=tenant_id, owner_id=user.id, agent_budgets=agent.budgets).available:
             text, entries, dependencies = build_resident_memory(db, tenant_id, user.id, agent, record_usage=False)
             payload['memory'] = {'text': text, 'entries': entries, 'dependencies': [asdict(d) for d in dependencies]}
-        if has_skill_catalog(db, agent.id):
+        if agent.runtime_type == 'native' and has_skill_catalog(db, agent.id):
             text, dependencies = build_skill_index(db, tenant_id, agent.id, user.id)
             payload['skills'] = {'text': text, 'dependencies': dependencies}
 

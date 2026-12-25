@@ -228,11 +228,11 @@ test('Native 工具偏好不带入 Codex，手选创作工具受只读模式限�
 test('Codex 工具设置只展示平台卡片，原生工具随版本变化不再列出', async t => {
  const publicTools = [
   {name:'read',tier:'base',actions:{file:'read_file'}},
-  {name:'memory',tier:'scenario',actions:{read:'read_memory',search:'search_memory'}},
+  {name:'memory',tier:'scenario',actions:{read:'read_memory',search:'search_memory',propose:'propose_memory_draft'}},
   {name:'knowledge',tier:'scenario',actions:{search:'search_knowledge',read:'read_document'}},
   {name:'skill',tier:'base',actions:{search:'search_skills',load:'load_skill'}},
  ]
- const tools = ['read_file','read_memory','search_memory','search_knowledge','read_document',
+ const tools = ['read_file','read_memory','search_memory','propose_memory_draft','search_knowledge','read_document',
   'manage_skill','save_skill','rollback_skill'].map(name => tool(name,'base'))
  const s = setup(t,{tools,publicTools,authoring:['manage_skill','save_skill','rollback_skill']})
  await flush()
@@ -245,13 +245,14 @@ test('Codex 工具设置只展示平台卡片，原生工具随版本变化不�
  const memory = vm.codexPlatformCards.find((card:{key:string}) => card.key === 'memory')
  const knowledge = vm.codexPlatformCards.find((card:{key:string}) => card.key === 'knowledge')
  const skill = vm.codexPlatformCards.find((card:{key:string}) => card.key === 'skill')
- assert.deepEqual(Array.from(memory.members,(member:{name:string}) => member.name), ['read_memory','search_memory'])
+ assert.deepEqual(Array.from(memory.members,(member:{name:string}) => member.name), ['read_memory','search_memory','propose_memory_draft'])
+ assert.equal(memory.approval, false)
  assert.deepEqual(Array.from(knowledge.members,(member:{name:string}) => member.name), ['read_document'])
  assert.deepEqual(Array.from(skill.members,(member:{name:string}) => member.name), ['manage_skill','save_skill','rollback_skill'])
  assert.equal(skill.selectable, true)
  assert.equal(skill.approval, false)
  vm.onCodexCardSwitch(memory,true)
- assert.deepEqual(Array.from(vm.form.allowed_tools).sort(),['read_memory','search_memory'])
+ assert.deepEqual(Array.from(vm.form.allowed_tools).sort(),['propose_memory_draft','read_memory','search_memory'])
  assert.equal(vm.codexPlatformCards.find((card:{key:string}) => card.key === 'memory').enabled,true)
 })
 

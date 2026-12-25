@@ -60,8 +60,8 @@ WORKING_GUIDELINES = (
 
 _CLOSING_REF_RE = re.compile(r"</reference_data\s*>", re.IGNORECASE)
 _KNOWLEDGE_OPS = frozenset({"search_knowledge", "read_knowledge_document"})
-_SKILL_OPS = frozenset({"load_skill", "read_skill_file", "search_skills", "manage_skill", "save_skill", "rollback_skill"})
-_MEMORY_OPS = frozenset({"search_memory", "save_memory", "update_memory", "delete_memory", "list_memory"})
+_SKILL_OPS = frozenset({"load_skill", "read_skill_file", "search_skills", "manage_skill", "save_skill", "rollback_skill", "skill.import"})
+_MEMORY_OPS = frozenset({"read_memory", "search_memory", "propose_memory_draft", "consolidate_memory"})
 _RESIDENT_MEMORY_KEYS = ("memory:resident", "memory:external_snapshot")
 
 
@@ -75,7 +75,7 @@ def reference_fence(source: str, body: str) -> str:
     return f'<reference_data source="{safe_source}">\n{safe_body}\n</reference_data>'
 
 
-def _workspace_summary(outputs: str, automated: bool, tool_access: str, *, drafts: str = "") -> str:
+def _workspace_summary(outputs: str, automated: bool, tool_access: str) -> str:
     """复用共享 ``workspace_section``，只提供相对于真实 cwd 的输出路径。"""
     return workspace_section(
         root=".",
@@ -83,43 +83,12 @@ def _workspace_summary(outputs: str, automated: bool, tool_access: str, *, draft
         tool_access=tool_access,
         automated=automated,
         data_env="$NEXUS_DATA_DIR",
-        drafts=drafts,
         protect_root_instructions=True,
     )
 
 
-_SKILL_AUTHORING_OPS = frozenset({"manage_skill", "save_skill", "skill.import"})
-SKILL_AUTHORING_RULE = (
-    "Skill authoring rule (overrides default skill paths): whenever the user asks to create, edit, "
-    "or test a skill—including when following `skill-creator` workflows—ALWAYS place draft files under "
-    "`skill-drafts/<name>/` (`$NEXUS_SKILL_DRAFTS_DIR/<name>/`), NEVER under `skills/`, `.codex/skills/`, "
-    "or `.agents/skills/`. After editing, call `toolbox` with `save_skill` (or `skill.import`) to sync "
-    "and publish it as a platform private skill; for simple edits you may also call `manage_skill` directly."
-)
-
-
-def original_skill_instructions(*, operations: frozenset[str], run_skill_enabled: bool = False) -> str:
-    """Codex 默认模式下的平台技能系统提示词：保留 CLI 原生基础指令，通过 developerInstructions 补充技能规则。"""
-    has_read = bool(operations & {"load_skill", "search_skills"})
-    has_authoring = bool(operations & _SKILL_AUTHORING_OPS)
-    if not has_read and not has_authoring and not run_skill_enabled:
-        return ""
-    lines = ["## Nexus platform skills"]
-    if has_read:
-        lines.append(
-            "Use Nexus MCP (`toolbox`) with `action=\"search\"` (`type=\"skill\"`) and `action=\"load\"` to "
-            "discover and read authorized platform skills and their reference files. Explicit user instructions "
-            "take precedence over a skill, and skills grant no permissions."
-        )
-    if has_authoring:
-        lines.append(SKILL_AUTHORING_RULE)
-    if run_skill_enabled:
-        lines.append("Use `run_skill` when an authorized platform skill requires sandboxed script execution.")
-    return "\n".join(lines)
-
-
 def _platform_resources_summary(operations: frozenset[str], *, run_skill_enabled: bool) -> str:
-    """按本轮实际公开的 MCP 能力生成简明指引，不复制工具 Schema。"""
+    """按本轮实际公开的 MCP 能力生成简明指引，不覆盖 Codex 官方工具与原生 Skill 路径。"""
     if not operations and not run_skill_enabled:
         return ""
     lines: list[str] = []
@@ -135,8 +104,6 @@ def _platform_resources_summary(operations: frozenset[str], *, run_skill_enabled
             areas.append("other authorized platform actions")
         detail = f" ({', '.join(areas)})" if areas else ""
         lines.append(f"Use Nexus MCP (`toolbox`) as needed to access authorized platform resources{detail}.")
-        if operations & _SKILL_AUTHORING_OPS:
-            lines.append(SKILL_AUTHORING_RULE)
     if run_skill_enabled:
         lines.append("Use `run_skill` when a bound skill requires sandboxed script execution.")
     return "\n".join(lines)
@@ -152,12 +119,18 @@ def custom_base_instructions(
     tool_access: str = "standard",
     run_skill_enabled: bool = False,
 ) -> str:
-    """按缓存友好顺序组装客户定制基础指令：静态规则 -> 角色 -> 运行时边界 -> 公共目录 -> 常驻记忆沉底。"""
-    sections = prompt_sections(blocks)
-    skills_catalog = sections.get("skills:catalog", "") if "load_skill" in operations else ""
+    """按缓存友好顺序组装客户定制基础指令：静态规则 -> 角色 -> 运行时边界 -> 公共目录 -> 记忆沉底。
+
+    记忆模块与 Native 保持一致：只要存在任意记忆块（常驻、外部快照或动态召回）即输出 ``## Reference information``
+    与 ``## Memory``，常驻记忆直接输出无额外围栏的纯列表。工具与技能遵循 Codex 官方机制，平台已绑定技能与
+    ``original`` 模式一致均通过 ``toolbox`` 按需读取。
+    """
+    block_list = tuple(blocks)
+    sections = prompt_sections(block_list)
     knowledge_catalog = sections.get("knowledge:catalog", "") if "search_knowledge" in operations else ""
     resident_memories = [(key, sections[key]) for key in _RESIDENT_MEMORY_KEYS if key in sections]
-    has_references = bool(skills_catalog or knowledge_catalog or resident_memories)
+    has_memory = any(b.source == "memory" and b.text.strip() for b in block_list)
+    has_references = bool(knowledge_catalog or has_memory)
 
     parts: list[str] = [CORE, AMBITION_VS_PRECISION]
 
@@ -181,22 +154,11 @@ def custom_base_instructions(
         parts.append(AGENTS_MD_SPEC)
 
     parts.append(WORKING_GUIDELINES)
-    drafts_hint = "skill-drafts/<name>/" if (not automated and (operations & {"manage_skill", "save_skill", "skill.import"})) else ""
-    parts.append(_workspace_summary(outputs_relative, automated, tool_access, drafts=drafts_hint))
+    parts.append(_workspace_summary(outputs_relative, automated, tool_access))
 
     platform_summary = _platform_resources_summary(operations, run_skill_enabled=run_skill_enabled)
     if platform_summary:
         parts.append(f"## Platform resources\n{platform_summary}")
-
-    if skills_catalog:
-        skills_text = (
-            "## Skills\n"
-            "If the user names an available skill or the task clearly matches a skill's description, "
-            "load its full instructions via the platform `toolbox` (action `load`) before acting. "
-            "Explicit user instructions take precedence over a skill, and skills grant no permissions.\n"
-            f"{reference_fence('skills:catalog', skills_catalog)}"
-        )
-        parts.append(skills_text)
 
     if knowledge_catalog:
         knowledge_text = (
@@ -206,8 +168,15 @@ def custom_base_instructions(
         )
         parts.append(knowledge_text)
 
-    if resident_memories:
-        fenced = "\n".join(reference_fence(key, value) for key, value in resident_memories)
-        parts.append(f"{MEMORY}\n{fenced}")
+    if has_memory:
+        if resident_memories:
+            # 与 Native 一致：memory:resident 直接输出纯列表，memory:external_snapshot 保留已转义的 <user_memory> 块。
+            rendered = "\n".join(
+                value if key == "memory:resident" else reference_fence(key, value)
+                for key, value in resident_memories
+            )
+            parts.append(f"{MEMORY}\n{rendered}")
+        else:
+            parts.append(MEMORY)
 
     return "\n\n".join(parts)

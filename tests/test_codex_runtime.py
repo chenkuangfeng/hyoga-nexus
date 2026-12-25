@@ -957,7 +957,7 @@ def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
         assert state()["last_thread_params"]["method"] == "thread/start"
     (home / "AGENTS.md").unlink()
 
-    # 默认模式不覆盖 baseInstructions，仅在授权平台技能时经 developerInstructions 补充平台技能提示词。
+    # 默认模式不覆盖 baseInstructions 与 developerInstructions，保持官方原生 Tool/Skill 机制并按授权接入 MCP。
     scenario(emit_tools=False, answer="native-ok")
     original_principal, original_tenant, _, _, original_session = _create_codex_stack(
         database, principal_id="codex-original", mode="original", tools=("load_skill", "manage_skill", "save_skill"))
@@ -968,26 +968,15 @@ def test_custom_mode_prompt_and_original_cli_defaults(database, fake_codex_env):
     asyncio.run(_claim_and_run_async(database, settings))
     original = state()
     original_thread = original["last_thread_params"]["params"]
-    assert "baseInstructions" not in original_thread
-    assert "## Nexus platform skills" in original_thread["developerInstructions"]
-    assert "skill-drafts/<name>/" in original_thread["developerInstructions"]
+    assert "baseInstructions" not in original_thread and "developerInstructions" not in original_thread
     assert "project_doc_max_bytes=0" not in original["last_argv"]
     assert any("mcp_servers.nexus" in arg for arg in original["last_argv"])
+    # 用户级 .codex/skills 在非只读模式下对官方原生 Skill 可写，且严格限定在用户隔离目录内。
+    orig_skills = str(Path(original["home"]) / "skills")
+    assert any(orig_skills in arg and "writable_roots" in arg for arg in original["last_argv"])
+    assert any(f'"{orig_skills}"="write"' in arg for arg in original["last_argv"])
     with database() as db:
         assert db.get(RunRecord, original_run.id).status == "completed"
-
-    # 未绑定平台技能工具的默认模式同时省略 baseInstructions 与 developerInstructions。
-    plain_principal, plain_tenant, _, _, plain_session = _create_codex_stack(
-        database, principal_id="codex-plain", mode="original", tools=())
-    with database() as db:
-        plain_run, _ = create_run(
-            db, plain_principal, plain_tenant.id, plain_session.id,
-            message="plain-no-skills", idempotency_key="original-plain")
-    asyncio.run(_claim_and_run_async(database, settings))
-    plain_thread = state()["last_thread_params"]["params"]
-    assert "baseInstructions" not in plain_thread and "developerInstructions" not in plain_thread
-    with database() as db:
-        assert db.get(RunRecord, plain_run.id).status == "completed"
 
 
 def test_codex_inflight_approval_session_grant_immediate_revocation_and_guard(

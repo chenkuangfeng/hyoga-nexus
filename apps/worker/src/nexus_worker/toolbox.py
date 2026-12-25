@@ -45,6 +45,8 @@ IMPORT = {
     "additionalProperties": False,
 }
 AUTHORING_NAMES = {"manage_skill", "skill.import", "save_skill", "rollback_skill"}
+# propose_memory_draft 与 Native 一致免人工审批（仅提交待审核草稿），仅真正副作用写操作要求逐次审批。
+APPROVAL_WRITES = frozenset({"schedule_manage"})
 PERMISSION_CODES = {"tool_not_allowed", "tool_authorization_denied", "memory_disabled"}
 
 
@@ -198,10 +200,6 @@ def toolbox_definition(offered: dict[str, ToolDefinition], *, skills: bool, call
     if skills:
         description += ("\nSkills: use action=\"load\" with name (and optional version/source) to read an "
                         "authorized skill; use action=\"search\" to find more.")
-    if offered.keys() & {"manage_skill", "save_skill", "skill.import"}:
-        description += ("\nSkill authoring: ALWAYS put skill draft files under skill-drafts/<name>/ "
-                        "(never skills/, .codex/skills/, or .agents/skills/) and call save_skill or "
-                        "skill.import to publish to Nexus.")
     if callable_tools:
         description += ("\nUse action=\"call\" with name and arguments. Pass request_id for writes to keep the "
                         "operation idempotent; use action=\"search\" when a nested argument needs its full JSON Schema.")
@@ -280,7 +278,7 @@ class Toolbox:
         registry = ToolRegistry()
         for name in self.allowed:
             tool = builtins().get(name, "v1")
-            if name in RUN_WRITES:
+            if name in APPROVAL_WRITES:
                 tool = replace(tool, definition=replace(tool.definition, risk="destructive",
                                 side_effects=True, requires_approval=True))
             registry.register(tool)
@@ -350,7 +348,7 @@ class Toolbox:
                     if query.casefold() in (name + " " + desc).casefold():
                         items.append(dict(type="tool", name=name, description=desc, parameters=schema,
                                           version=d.version, source="nexus",
-                                          approval=name in RUN_WRITES))
+                                          approval=name in APPROVAL_WRITES))
             if kind != "tool" and "search_skills" in offered and query:
                 await self.store.authorize("search_skills", "v1")
                 await self.store.skill_search(query, start + size + 1, catalog=items)

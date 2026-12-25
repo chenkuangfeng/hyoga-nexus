@@ -44,7 +44,7 @@ from nexus_runtimes.adapters.codex import (
     codex_sandbox_read_paths,
     probe_codex_cli_sync,
 )
-from nexus_runtimes.adapters.codex.prompt import custom_base_instructions, original_skill_instructions
+from nexus_runtimes.adapters.codex.prompt import custom_base_instructions
 from nexus_sandbox import leases
 from nexus_sandbox.files import HostFileStore
 from nexus_tools.guard import scan as scan_guard_rules
@@ -244,7 +244,7 @@ def workspace_permissions(workspace: Path, outputs: Path, home: Path, *, read_on
     """
     access = "read" if read_only else "write"
     paths = {":minimal": "read", str(workspace): "deny" if automated else access,
-             str(home / "skills"): "read"}
+             str(home / "skills"): "deny" if automated else access}
     paths[str(outputs)] = access
     for path in cli_paths:
         paths[path] = "read"
@@ -258,15 +258,18 @@ def workspace_permissions(workspace: Path, outputs: Path, home: Path, *, read_on
             "-c", f"permissions.nexus={{filesystem={{{rules}}},network={{enabled={enabled}}}}}"]
 
 
-def sandbox_args(read_only: bool, network_access: bool, outputs_dir: Path) -> list[str]:
+def sandbox_args(read_only: bool, network_access: bool, outputs_dir: Path,
+                 extra_writable_roots: Iterable[Path] = ()) -> list[str]:
     """生成启动时的沙箱覆盖项，自检与实际 Worker 使用相同的路径转义。"""
     if read_only:
         return ["-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"']
+    writable = [outputs_dir, *extra_writable_roots]
+    roots = ",".join(_toml_quote(str(path)) for path in dict.fromkeys(writable))
     return [
         "-c", 'sandbox_mode="workspace-write"',
         "-c", 'approval_policy="on-request"',
         "-c", f"sandbox_workspace_write.network_access={'true' if network_access else 'false'}",
-        "-c", f"sandbox_workspace_write.writable_roots=[{_toml_quote(str(outputs_dir))}]",
+        "-c", f"sandbox_workspace_write.writable_roots=[{roots}]",
     ]
 
 
@@ -413,6 +416,9 @@ async def execute_codex_context(
         raise RuntimeFault("runtime_not_configured")
     codex_home = user_codex_home(ws_root, context.workspace_dirs[0], context.workspace_dirs[1])
     codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    codex_skills = codex_home / "skills"
+    if not read_only and automation_meta is None:
+        codex_skills.mkdir(mode=0o700, parents=True, exist_ok=True)
     from .project_rules import confirmed_rules, read_rules
     workspace = workspace_holder.workspace_dir
     rules = await confirmed_rules(store, token, workspace)
@@ -425,7 +431,10 @@ async def execute_codex_context(
     user_home.mkdir(mode=0o700, parents=True, exist_ok=True)
     if user_home.is_symlink() or user_home.resolve() != user_home:
         raise RuntimeFault("runtime_unavailable")
-    extra_args = sandbox_args(read_only, settings.network_access, workspace_holder.outputs_dir)
+    extra_args = sandbox_args(
+        read_only, settings.network_access, workspace_holder.outputs_dir,
+        extra_writable_roots=() if (read_only or automation_meta is not None) else (codex_skills,),
+    )
     extra_args.extend(workspace_permissions(workspace, workspace_holder.outputs_dir, codex_home,
                                             read_only=read_only, network=settings.network_access,
                                             automated=automation_meta is not None,
@@ -580,7 +589,6 @@ async def execute_codex_context(
                     ])
             # 以网关复核后的声明为准，空目录不向模型宣称能访问平台服务。
             base_instructions = None
-            developer_instructions = ""
             if mode == "custom":
                 base_instructions = custom_base_instructions(
                     blocks=context.context_blocks or (), progress_hint=context.public_progress,
@@ -588,15 +596,10 @@ async def execute_codex_context(
                     automated=automation_meta is not None, operations=frozenset(offered),
                     tool_access=effective_tool_access, run_skill_enabled=exposed_run_skill,
                 )
-            else:
-                developer_instructions = original_skill_instructions(
-                    operations=frozenset(offered), run_skill_enabled=exposed_run_skill,
-                )
             store.context = replace(store.context, codex_policy_digest=context_digest([
                 "codex-business-v3", mode, settings.network_access, settings.strict_isolation, overrides,
                 automation_meta is not None, sorted(writable), sorted(offered), effective_tool_access,
                 skill_versions, context_digest(rules), context_digest(global_rules),
-                context_digest(developer_instructions),
             ]))
             if use_profile_cred and bridge_protocol:
                 from nexus_runtimes.adapters.codex.bridge import ModelBridge
@@ -642,7 +645,6 @@ async def execute_codex_context(
                 # 默认模式只记录平台提供的 MCP 声明，CLI 自带能力由其自行描述。
                 "tool_definitions": codex_tools,
                 "base_instructions": base_instructions,
-                "developer_instructions": developer_instructions,
                 "strict_isolation": settings.strict_isolation,
                 "mode": mode,
             }

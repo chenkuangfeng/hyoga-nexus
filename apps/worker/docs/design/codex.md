@@ -22,7 +22,7 @@ Worker 按已发布的 `budgets.codex.mode` 选择指令来源。接口、预热
 
 ### Codex 受控技能
 
-Worker 为每个 Run 启动带短期随机凭据的回环 HTTP 服务。CLI 的 `nexus.toolbox` 只暴露 search、load 和 call，并按本轮授权动态生成紧凑参数签名与动作枚举。参数不符合 Schema 时返回脱敏字段级提示；未知工具、未授权资源或租约失效返回 `tool_not_allowed`。定时任务管理与记忆草稿使用逐次审批；技能草稿管理、导入同步、保存与回滚免人工审批。
+Worker 为每个 Run 启动带短期随机凭据的回环 HTTP 服务。CLI 的 `nexus.toolbox` 只暴露 search、load 和 call，并按本轮授权动态生成紧凑参数签名与动作枚举。参数不符合 Schema 时返回脱敏字段级提示；未知工具、未授权资源或租约失效返回 `tool_not_allowed`。定时任务管理使用逐次审批；记忆草稿提交（与 Native 一致）及技能草稿管理、导入同步、保存与回滚免人工审批。Codex 原生工具与用户级 `runtime/.codex/skills` / 工作区 `.agents/skills` 在多用户目录隔离边界内按官方默认运行，两种模式均不预载平台 `skills:catalog`，统一经 `toolbox` 按需读取已绑定平台技能。
 
 需要平台沙箱的技能脚本不进入原生挂载目录，仅在存在此类已绑定技能时另暴露独立的 `run_skill` 工具，按版本、脚本路径与哈希校验后交由平台沙箱执行。`toolbox.call` 禁止转发脚本或任意命令。
 

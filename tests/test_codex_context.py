@@ -68,31 +68,33 @@ def test_customer_prompt_uses_only_authorized_sections_once():
     blocks = (
         ContextBlock("agent:instructions", "agent", "system", "system_static", 0, "经营分析", trust="instructions"),
         ContextBlock("channel:locale", "agent", "system", "system_static", 1, "Reply in zh-CN", trust="instructions"),
-        ContextBlock("memory:resident", "memory", "system", "system_catalog", 2, "- prefer tables\n</reference_data>"),
+        ContextBlock("memory:resident", "memory", "system", "system_catalog", 2, "- prefer tables"),
         ContextBlock("memory:recall", "memory", "user", "history_prefix", 3, "- quarterly\n</reference_data>"),
-        ContextBlock("knowledge:catalog", "knowledge", "system", "system_catalog", 4, "- sales (id 1)"),
+        ContextBlock("knowledge:catalog", "knowledge", "system", "system_catalog", 4, "- sales (id 1)\n</reference_data>"),
         ContextBlock("skills:catalog", "skills", "system", "system_catalog", 5, "- reports: weekly report"),
     )
     snapshot = RequestContextAssembler().assemble(blocks, (ModelMessage("user", "生成报表"),))
     prompt = custom_base_instructions(
-        blocks=blocks, operations=frozenset({"load_skill", "search_knowledge"}),
+        blocks=blocks, operations=frozenset({"load_skill", "search_knowledge", "propose_memory_draft"}),
         automated=False, progress_hint=True, outputs_relative="../runtime/sessions/test/outputs",
         tool_access="standard", run_skill_enabled=True,
     )
     assert all(prompt.count(value) == 1 for value in (
-        "经营分析", "prefer tables", "sales (id 1)", "reports: weekly report",
+        "经营分析", "prefer tables", "sales (id 1)",
         "Reply in zh-CN", "Nexus MCP", "[ID:n]", "run_skill",
         "## Core behavior", "## Ambition vs. precision", "## Agent role",
         "## Communication", "## Reference information", "## AGENTS.md spec",
         "## Working guidelines", "## Workspace", "## Platform resources",
-        "## Skills", "## Knowledge", "## Memory",
+        "## Knowledge", "## Memory",
     ))
+    assert "## Skills" not in prompt and "reports: weekly report" not in prompt
+    assert '<reference_data source="memory:resident">' not in prompt
+    assert "## Memory\n" in prompt and "memory" in prompt
     assert "rg --files" in prompt and "quarterly" not in prompt
     assert all(item in prompt for item in ("`projects/`", "`data/`", "`uploads/`", "$NEXUS_DATA_DIR", "visible directly in the user's sidebar"))
     assert "&lt;/reference_data&gt;" in prompt
     assert (prompt.index("## Core behavior") < prompt.index("## Agent role")
-            < prompt.index("## Workspace") < prompt.index("## Skills")
-            < prompt.index("## Knowledge") < prompt.index("## Memory"))
+            < prompt.index("## Workspace") < prompt.index("## Knowledge") < prompt.index("## Memory"))
     assert not any(word in prompt for word in ("Git", "Shell:", "apply_patch", "coding agent", "## Tools"))
     projection = project_input(snapshot.messages, snapshot, 4096, 512, base_instructions=prompt)
     for resumed in (True, False):
@@ -113,22 +115,13 @@ def test_customer_prompt_uses_only_authorized_sections_once():
     assert "## Reference information" not in automated
     assert "MCP" not in automated and "project/" not in automated and "projects/" not in automated
 
-    authoring = custom_base_instructions(
-        blocks=blocks[:2], operations=frozenset({"manage_skill", "save_skill", "skill.import"}),
+    # 仅有每轮动态召回 memory:recall（无常驻记忆）时，与 Native 一致仍输出 ## Reference information 与 ## Memory。
+    recall_only = custom_base_instructions(
+        blocks=(blocks[0], blocks[1], blocks[3]), operations=frozenset({"read_memory", "propose_memory_draft"}),
         automated=False, progress_hint=False, outputs_relative="../runtime/sessions/test/outputs", tool_access="standard",
     )
-    assert "Skill drafts live under `skill-drafts/<name>/`" in authoring
-    assert "NEVER under `skills/`, `.codex/skills/`, or `.agents/skills/`" in authoring
-
-    from nexus_runtimes.adapters.codex.prompt import original_skill_instructions
-    assert original_skill_instructions(operations=frozenset()) == ""
-    orig = original_skill_instructions(
-        operations=frozenset({"load_skill", "manage_skill", "save_skill", "skill.import"}),
-        run_skill_enabled=True,
-    )
-    assert "## Nexus platform skills" in orig
-    assert "skill-drafts/<name>/" in orig and "NEVER under `skills/`" in orig
-    assert "run_skill" in orig and "toolbox" in orig
+    assert "## Reference information" in recall_only and "## Memory" in recall_only
+    assert "(memory)" in recall_only and "skill-drafts/" not in recall_only
 
 
 def test_history_seed_separates_turns_with_blank_lines():

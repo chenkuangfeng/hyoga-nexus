@@ -242,7 +242,7 @@ Worker MUST 在复用前验证租约、授权与凭据隔离，默认按 Run 启
 #### Scenario: 原生草稿同步与免审批保存
 - **WHEN** Codex 在 `skill-drafts/<name>/`（或指定工作区相对目录）创建或修改技能后，通过 `toolbox(action="call")` 请求 `save_skill` 或 `skill.import`
 - **THEN** 系统按安全白名单与 `O_NOFOLLOW` 校验读取目录（拒绝链接、越界和非法路径，忽略 `__pycache__` 与隐藏文件），执行扫描并同步至平台草稿（支持新建与更新已有私有技能），无需人工审批直接发布新版本并清理草稿目录；扫描为 `dangerous` 时拒绝保存并返回具体原因。
-- **AND** Codex 默认（`original`）模式保留 CLI 原生 `baseInstructions`，并在本轮授权平台技能工具时经 `developerInstructions` 注入平台技能与 `skill-drafts/<name>/` 草稿提示词（未授权平台技能工具时仍省略）。
+- **AND** Codex 默认（`original`）与客户定制（`custom`）在工具与 Skill 机制上保持一致并遵循 Codex 官方行为：在多用户隔离边界内开放用户级 `runtime/.codex/skills` 读写、省略 `developerInstructions`、不预载平台 `skills:catalog`，平台已绑定技能统一通过 `toolbox` 按需读取；`custom` 的记忆模块提示词与审批策略与 Native 保持一致。
 
 #### Scenario: 启用 Codex 即默认开放技能工具
 - **WHEN** 部署设置 `[codex].enabled = true`（无需配置 `capabilities.isolated_skills`、`isolation.enforce` 或 `isolation.write_tenants`）
