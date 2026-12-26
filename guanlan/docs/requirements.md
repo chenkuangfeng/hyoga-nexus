@@ -1,6 +1,8 @@
 # 观澜股票研究需求说明
 
 本文定义观澜（`guanlan` 与 `skills/guanlan`）的功能范围、分阶段边界与硬性约束；正式行为规格与验收场景见 [OpenSpec 提案规格](../../openspec/changes/2026-12-26-guanlan-stock-research/specs/guanlan-stock-research/spec.md)。
+个人部署默认用一个 serve 实例运行 API、任务执行与调度，支持按需拆分及查看本进程各循环的状态和最近心跳。
+
 
 ## 1. 市场范围与分阶段交付
 

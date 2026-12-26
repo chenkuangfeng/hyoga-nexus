@@ -4,6 +4,9 @@ x-service: &service
     GUANLAN_DATABASE_URL: postgresql://guanlan:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/guanlan
     GUANLAN_MASTER_KEY: ${GUANLAN_MASTER_KEY:?set GUANLAN_MASTER_KEY}
     GUANLAN_SECURE_COOKIE: ${GUANLAN_SECURE_COOKIE:-false}
+    GUANLAN_WORKER_ENABLED: ${GUANLAN_WORKER_ENABLED:-true}
+    GUANLAN_SCHEDULER_ENABLED: ${GUANLAN_SCHEDULER_ENABLED:-true}
+    GUANLAN_WORKER_CONCURRENCY: ${GUANLAN_WORKER_CONCURRENCY:-1}
   depends_on:
     migrate:
       condition: service_completed_successfully
@@ -28,15 +31,9 @@ services:
         condition: service_healthy
     command: ["alembic","upgrade","head"]
   api:
+    restart: on-failure
+    stop_grace_period: 5m
     <<: *service
     ports: ["127.0.0.1:8710:8710"]
-  worker:
-    <<: *service
-    command: ["python","-m","guanlan","worker"]
-    restart: on-failure
-  scheduler:
-    <<: *service
-    command: ["python","-m","guanlan","scheduler"]
-    restart: on-failure
 volumes:
   pgdata:

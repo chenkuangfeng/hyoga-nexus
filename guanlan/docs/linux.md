@@ -38,24 +38,20 @@ sed -i 's|^GUANLAN_DATABASE_URL=.*|GUANLAN_DATABASE_URL=postgresql:///guanlan?ho
 
 ## 常驻服务
 
-从 guanlan 目录执行。以下命令创建三个系统级服务，以当前普通用户运行。已经有同名服务时先核对路径。程序从工作目录读取 .env。
+从 guanlan 目录执行。一个系统服务包含 API、Worker 和 Scheduler，以当前普通用户运行，读取工作目录的 .env。旧版三服务升级时，先停用原后台服务（`sudo systemctl disable --now guanlan-worker guanlan-scheduler`），停止 guanlan-api，备份原服务文件并核对路径，再执行以下命令更新单元。
 
 ```sh
-for role in api worker scheduler; do
-  case "$role" in
-    api) args='-m uvicorn guanlan.api:create_app --factory --host 127.0.0.1 --port 8710' ;;
-    *) args="-m guanlan $role" ;;
-  esac
-  sudo tee "/etc/systemd/system/guanlan-$role.service" >/dev/null <<UNIT
+sudo tee "/etc/systemd/system/guanlan-api.service" >/dev/null <<UNIT
 [Unit]
-Description=Guanlan $role
+Description=Guanlan
 After=network.target postgresql.service
 
 [Service]
 Type=simple
 User=$(id -un)
 WorkingDirectory=$PWD
-ExecStart=$PWD/.venv/bin/python $args
+ExecStart=$PWD/.venv/bin/python -m guanlan serve
+TimeoutStopSec=300
 Restart=on-failure
 RestartSec=5
 UMask=0077
@@ -63,13 +59,12 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target
 UNIT
-done
 sudo systemctl daemon-reload
-sudo systemctl enable --now guanlan-api guanlan-worker guanlan-scheduler
+sudo systemctl enable --now guanlan-api
 curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8710/health
 ```
 
-健康检查返回 {"status":"ok"} 仅表示 API 能访问数据库。登录后创建清单并生成计划，确认 Worker 完成任务。行情同步需服务器能通过 HTTPS 访问 proxy.finance.qq.com。每日同步默认关闭，开启后 Scheduler 在北京时间 18 时后派发。
+健康检查的顶层 status 为 ok 仅表示 API 能访问数据库。登录后创建清单并生成计划，确认 Worker 完成任务。行情同步需服务器能通过 HTTPS 访问 proxy.finance.qq.com。每日同步默认关闭，开启后 Scheduler 在北京时间 18 时后派发。
 
 在个人电脑运行以下命令并保持连接，浏览器打开 http://127.0.0.1:8710 。不需要向公网开放 8710 或 5432。
 
@@ -77,10 +72,10 @@ curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8710/h
 ssh -N -L 8710:127.0.0.1:8710 用户名@服务器地址
 ```
 
-隧道下使用 HTTP 时 GUANLAN_SECURE_COOKIE=false；通过 HTTPS 反向代理提供服务时设为 true。前端和 API 应保持同源。使用 sudo journalctl -u guanlan-api -u guanlan-worker -u guanlan-scheduler -n 80 排查失败。首页 404 先核对工作目录和 frontend/dist/index.html，再重启 API。
+隧道下使用 HTTP 时 GUANLAN_SECURE_COOKIE=false；通过 HTTPS 反向代理提供服务时设为 true。前端和 API 应保持同源。使用 sudo journalctl -u guanlan-api -n 80 排查失败。首页 404 先核对工作目录和 frontend/dist/index.html，再重启 API。
 
 ## 迁移或升级
 
-迁移已有数据时，在旧机停止三个进程并参考 [备份与恢复](../README.md#备份与恢复) 导出，安全转移备份与原 GUANLAN_MASTER_KEY。新机建空库并配置连接，在执行 alembic 前恢复。沿用原主密钥和网页登录密码，跳过 init，重新签发 MCP 令牌。仅复制代码不会携带清单、日线与凭据。
+迁移已有数据时，在旧机停止观澜服务并参考 [备份与恢复](../README.md#备份与恢复) 导出，安全转移备份与原 GUANLAN_MASTER_KEY。新机建空库并配置连接，在执行 alembic 前恢复。沿用原主密钥和网页登录密码，跳过 init，重新签发 MCP 令牌。仅复制代码不会携带清单、日线与凭据。
 
-原地升级前备份数据库和 .env，停止三个服务。保留 .env，更新代码、锁文件和前端产物，在原目录执行 .guanlan-tools 中的 uv sync --locked --no-dev、.venv/bin/alembic upgrade head，再运行 sudo systemctl restart guanlan-api guanlan-worker guanlan-scheduler。
+原地升级前备份数据库和 .env，停止 guanlan-api。保留 .env，更新代码、锁文件和前端产物，在原目录执行 .guanlan-tools 中的 uv sync --locked --no-dev、.venv/bin/alembic upgrade head，再运行 sudo systemctl restart guanlan-api。

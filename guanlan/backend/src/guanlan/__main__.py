@@ -3,7 +3,9 @@
 import argparse
 import time
 from getpass import getpass
+from pathlib import Path
 
+import uvicorn
 from cryptography.fernet import Fernet
 from pwdlib import PasswordHash
 
@@ -11,12 +13,28 @@ from . import jobs, service
 from .config import Settings
 
 
-def main():
+def main() -> None:
+    """选择单服务或独立入口。重载时仅子进程的应用工厂创建后台循环。"""
     parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "command", choices=["init", "token", "revoke", "worker", "scheduler", "key"]
-    )
-    cmd = parser.parse_args().command
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("init", "token", "revoke", "worker", "scheduler", "key"):
+        commands.add_parser(name)
+    serve = commands.add_parser("serve", help="合并启动 API、任务执行和调度")
+    serve.add_argument("--reload", action="store_true", help="监视后端源码")
+    serve.add_argument("--host", default="127.0.0.1")
+    args = parser.parse_args()
+    cmd = args.command
+    if cmd == "serve":
+        uvicorn.run(
+            "guanlan.api:create_service",
+            factory=True,
+            host=args.host,
+            port=8710,
+            workers=1,
+            reload=args.reload,
+            reload_dirs=[str(Path(__file__).parent)] if args.reload else None,
+        )
+        return
     if cmd == "key":
         print(Fernet.generate_key().decode())
         return

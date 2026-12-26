@@ -46,21 +46,41 @@ uv run python -m guanlan init
 
 ### 日常启动
 
-确保 PostgreSQL 已启动。每个终端都从仓库的 **guanlan 目录** 开始，各运行一行，按 Ctrl+C 停止。
+启动 PostgreSQL，关闭旧版独立 Worker 和 Scheduler。在 **guanlan 目录** 打开两个终端。
 
-| 终端 | 命令 |
-| --- | --- |
-| API 热重载 | `uv run uvicorn guanlan.api:create_app --factory --host 127.0.0.1 --port 8710 --reload --reload-dir backend/src` |
-| React 热更新 | `pnpm --dir frontend dev --host 127.0.0.1 --port 5173 --strictPort` |
-| Worker（执行计划和同步） | `uv run python -m guanlan worker` |
-| Scheduler（调试每日调度时启动） | `uv run python -m guanlan scheduler` |
+终端一运行后端，默认同时启动 API、一个 Worker 和一个 Scheduler。
 
-打开 http://127.0.0.1:5173 登录，添加 SH.600519 并生成采集计划。任务一直排队时检查 Worker。Vite 将 /api 转发到 8710，代理报错先访问 http://127.0.0.1:8710/health 检查 API 与数据库。开发无需构建，8710 首页可能返回 404 或旧页面。
+```sh
+uv run python -m guanlan serve --reload
+```
+
+终端二运行 React 开发服务器。
+
+```sh
+pnpm --dir frontend dev --host 127.0.0.1 --port 5173 --strictPort
+```
+
+打开 http://127.0.0.1:5173 登录，添加 SH.600519 并生成采集计划，检查任务是否完成。Vite 将 /api 转发到 8710，开发时 8710 首页可能是旧构建或返回 404。按 Ctrl+C 退出。后端源码重载和正常退出都会等待当前任务完成，长时间同步可能延迟重启。
+
+只需运行成品时，先在 frontend 执行 `pnpm build`，回到 guanlan 执行 `uv run python -m guanlan serve`，直接访问 http://127.0.0.1:8710 。修改前端后重新构建并重启。
+
+### 后台配置和排查
+
+已有 .env 无需修改。以下为默认值，要覆盖时写入 guanlan/.env 并重启。只运行一个 serve 实例。
+
+```dotenv
+GUANLAN_WORKER_ENABLED=true
+GUANLAN_SCHEDULER_ENABLED=true
+GUANLAN_WORKER_CONCURRENCY=1
+```
+
+- Worker 执行计划与同步，并发范围 1～8。Scheduler 每分钟检查一次，自动同步行情仍须在页面开启。
+- 访问 http://127.0.0.1:8710/health 。顶层 ok 表示数据库可访问。background.worker 和 scheduler 每个循环一条记录，空数组表示关闭。starting 为启动中，idle 为等待，running 为执行中，retrying 为失败后等待 5 秒重试。heartbeat 是最近轮询开始或结束的 UTC 时间，长任务期间不会刷新。
+- 任务一直排队先检查 Worker。需要单独调试时，将对应开关改为 false，重启 serve，再另开终端运行 `uv run python -m guanlan worker` 或 `uv run python -m guanlan scheduler`。旧命令 `uv run uvicorn guanlan.api:create_app --factory --port 8710` 始终只启动 API，健康检查不含后台状态。
 
 ### 断点调试
 
-- VS Code / PyCharm 打开 guanlan 目录，工作目录设为该目录，解释器选 `.venv/Scripts/python.exe`（Windows）或 `.venv/bin/python`（macOS/Linux）。先停掉对应终端进程，避免端口冲突或任务被另一进程取走。
-- API 选择 Python 模块 `uvicorn`，参数 `guanlan.api:create_app --factory --host 127.0.0.1 --port 8710`，关闭热重载方便在 `backend/src/guanlan/api.py` 命中断点。后台任务选择模块 `guanlan`，参数填 `worker` 或 `scheduler`，在 `jobs.py` 或 `sync.py` 设断点。修改后台代码后重启对应进程。
+- VS Code / PyCharm 打开 guanlan 目录，工作目录设为该目录，解释器选 `.venv/Scripts/python.exe`（Windows）或 `.venv/bin/python`（macOS/Linux）。停止终端中的后端，调试 Python 模块 `guanlan`，参数填 `serve`，不加 --reload。可在 backend/src/guanlan 下的 api.py、jobs.py、sync.py 设断点。
 - 前端在浏览器开发者工具 Sources 中打开 `frontend/src/main.tsx` 或 `Market.tsx`，在 Network 查看 /api 请求。
 
 ## 非 Docker 服务器部署
@@ -69,7 +89,7 @@ uv run python -m guanlan init
 
 ## 本机 Docker Compose
 
-在本目录运行。首次生成的 .env 包含独立数据库密码和加密主密钥，必须单独安全备份，不要重新生成覆盖。
+升级旧版时先停用原 worker、scheduler 容器，避免重复运行。新安装在本目录运行。首次生成的 .env 包含独立数据库密码和加密主密钥，必须单独安全备份，不要重新生成覆盖。
 
 ```sh
 python3 scripts/init_env.py
@@ -79,14 +99,14 @@ docker compose exec api python -m guanlan init
 
 访问 http://127.0.0.1:8710 ，用刚设置的密码登录。创建清单时输入 SH.600519、SZ.000001、BJ.920001 或 HK.00700，点击「生成采集计划」，展开已完成的任务。默认仅供本机使用。不要将开发服务直接暴露到公网。
 
-## 构建与服务令牌
+## 服务令牌
 
-在 frontend 下执行 `pnpm build`，再重启 API 即可通过 8710 访问构建产物。HTTPS 部署设置 GUANLAN_SECURE_COOKIE=true。
+HTTPS 部署设置 GUANLAN_SECURE_COOKIE=true。
 用 `uv run python -m guanlan token` 签发仅用于 /mcp 的 30 天 Bearer 令牌，仅显示一次。现有工具 get_capabilities 不读取个人信息。`uv run python -m guanlan revoke` 立即撤销所有服务令牌及登录会话。
 
 ## 同步清单行情
 
-从已有 G0 升级时先备份，再执行 `uv sync --locked`、`uv run alembic upgrade head`，按上文重新构建前端并重启三个进程。按以下步骤使用。
+从已有 G0 升级时先备份，再执行 `uv sync --locked`、`uv run alembic upgrade head`，按上文重新构建前端并重启 serve。按以下步骤使用。
 
 1. 添加清单，轻养回溯 3 年、精养 10 年，同一证券取较长窗口。代码须带市场前缀。仅校验格式，使用者应核对返回名称。
 2. 在「清单行情」点「同步日线」。此操作会向腾讯行情接口发送证券代码与日期。仅支持人民币 A 股和港币股票柜台。默认不自动联网，开启后由 Scheduler 在北京时间每天 18:00 后派发一次，关闭开关只影响后续派发。
@@ -99,6 +119,6 @@ docker compose exec api python -m guanlan init
 
 ## 验证
 
-配置 GUANLAN_TEST_URL 指向允许创建临时 schema 的专用测试库，运行 `uv run --locked pytest`。浏览器测试需先启动独立测试实例和 Worker，在 frontend 设置 GUANLAN_E2E_PASSWORD 并运行 `pnpm exec playwright install chromium`、`pnpm test`。另设 GUANLAN_LIVE_E2E=1 启用真实源用例，要求测试库预先同步含 HK.00700 的四地轻养样本。测试会写入清单和任务，勿指向日常库。
+配置 GUANLAN_TEST_URL 指向允许创建临时 schema 的专用测试库，运行 `uv run --locked pytest`。浏览器测试需先启动独立测试实例（启用内置 Worker），在 frontend 设置 GUANLAN_E2E_PASSWORD 并运行 `pnpm exec playwright install chromium`、`pnpm test`。另设 GUANLAN_LIVE_E2E=1 启用真实源用例，要求测试库预先同步含 HK.00700 的四地轻养样本。测试会写入清单和任务，勿指向日常库。
 
 参阅[需求](docs/requirements.md)与[设计](docs/design.md)。

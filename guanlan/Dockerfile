@@ -17,4 +17,4 @@ COPY migrations/ migrations/
 COPY --from=web /web/dist frontend/dist
 ENV PATH="/app/.venv/bin:$PATH"
 USER 10001
-CMD ["uvicorn","guanlan.api:create_app","--factory","--host","0.0.0.0","--port","8710"]
+CMD ["python","-m","guanlan","serve","--host","0.0.0.0"]

@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
 from . import jobs, market, service, sync
+from .background import background
 from .config import Settings
 
 
@@ -28,7 +29,12 @@ class Credential(BaseModel):
     value: SecretStr = Field(min_length=1, max_length=4096)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_service() -> FastAPI:
+    """serve 专用工厂，按环境配置启用后台组件。"""
+    return create_app(embedded=True)
+
+
+def create_app(settings: Settings | None = None, *, embedded: bool = False) -> FastAPI:
     """构建独立 API，挂载受服务令牌保护的无状态 Streamable HTTP 探针。"""
     cfg = settings or Settings()
     mcp = FastMCP("guanlan", stateless_http=True, json_response=True)
@@ -39,7 +45,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_):
-        async with mcp.session_manager.run():
+        async with mcp.session_manager.run(), background(cfg, embedded) as states:
+            app.state.background = states
             yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -87,7 +94,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def health():
         with cfg.db() as db:
             db.execute("SELECT 1 FROM owner_account")
-        return {"status": "ok"}
+        return (
+            {"status": "ok", "background": app.state.background}
+            if embedded
+            else {"status": "ok"}
+        )
 
     @app.post("/api/v1/login")
     def login(data: Login, response: Response):

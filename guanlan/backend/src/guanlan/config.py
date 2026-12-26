@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     database_url: str = Field(pattern="^postgresql://", repr=False)
     master_key: SecretStr | None = None
     secure_cookie: bool = False
+    worker_enabled: bool = True
+    scheduler_enabled: bool = True
+    worker_concurrency: int = Field(default=1, ge=1, le=8)
 
     def db(self) -> Connection:
         """返回按事务使用的连接，离开上下文自动提交或回滚。"""
