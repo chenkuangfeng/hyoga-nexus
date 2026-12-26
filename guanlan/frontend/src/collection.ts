@@ -13,6 +13,7 @@ export interface Selection extends TaskScope {
 export interface Catalog {
   names: Record<string, string>;
   public: string[];
+  event_reports?: Record<string, number>;
   groups: Record<string, string[]>;
   online_groups?: Record<string, string[]>;
   tables?: Record<string, string>;
@@ -53,7 +54,8 @@ export function ready(
   if (!plan || !catalog || !plan.datasets.length) return false;
   return plan.datasets.every((ds) => {
     const markets = catalog.options[ds]?.[plan.source] ?? [];
-    return markets.length > 0 && (plan.markets ?? []).every((m) => markets.includes(m));
+    const publicScope = plan.source !== "csv" && catalog.public.includes(ds);
+    return markets.length > 0 && (publicScope || (plan.markets ?? []).every((m) => markets.includes(m)));
   });
 }
 

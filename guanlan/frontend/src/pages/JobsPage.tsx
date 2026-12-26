@@ -116,6 +116,20 @@ export function JobsPage({
     [jobs, logFilter],
   );
 
+  // 混合计划同时展示两种范围，公共任务无需读取自选数量。
+  const scopeLabel = (task: ScheduleTask) => {
+    const plan = task.collection;
+    if (!plan) return "待配置";
+    if (plan.source === "csv") return "本地 CSV";
+    const count = plan.datasets.filter((ds) => catalog?.public.includes(ds)).length;
+    const scopes = [];
+    if (count) scopes.push("全市场");
+    if (count < plan.datasets.length) {
+      scopes.push(plan.symbols?.length ? `指定 ${plan.symbols.length} 只` : `自选 ${watchSymbols.length} 只`);
+    }
+    return `${plan.datasets.length} 项 · ${scopes.join(" + ")} · 近 ${plan.years} 年`;
+  };
+
   const scheduleColumns: ProColumns<ScheduleTask>[] = [
     {
       title: "计划任务",
@@ -126,9 +140,7 @@ export function JobsPage({
           <Space size={6} wrap>
             <Typography.Text strong>{task.name}</Typography.Text>
             <Tag>
-              {task.collection
-                ? `${task.collection.datasets.length} 项 · 自选 ${watchSymbols.length} 只 · 近 ${task.collection.years} 年`
-                : "待配置"}
+              {scopeLabel(task)}
             </Tag>
             <Tag color={task.network ? "geekblue" : "default"}>
               {catalog?.names[task.collection?.source ?? ""] ?? "分组采集"}
@@ -273,7 +285,7 @@ export function JobsPage({
                     ? "请先在「我的分析 → 我的自选」添加对应市场的股票"
                     : running
                       ? "当前任务正在运行"
-                      : "立即按我的自选与公共市场执行一次"
+                      : "按配置的采集范围执行一次"
               }
             >
               <Button

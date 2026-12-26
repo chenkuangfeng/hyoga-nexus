@@ -118,6 +118,7 @@ export function ScheduleConfigDrawer({
   );
   const isSupported = ready(plan, catalog);
 
+  const publicDatasets = datasets.filter((ds) => catalog?.public.includes(ds));
   const hasStockDataset = datasets.some((ds) => !catalog?.public?.includes(ds));
   const scopeError = catalog && !onlineChoices.length
     ? "本组暂不支持联网采集"
@@ -330,7 +331,7 @@ export function ScheduleConfigDrawer({
             validateStatus={scopeError ? "error" : undefined}
             help={
               scopeError ||
-              "市场按「我的自选」与来源支持范围自动匹配。自动择源优先使用字段更完整的可用来源。"
+              "公共数据按来源支持的市场采集，个股数据匹配我的自选。"
             }
           >
             <Select
@@ -343,36 +344,32 @@ export function ScheduleConfigDrawer({
             />
           </Form.Item>
 
-          <Alert
-            type={hasStockDataset && watchSymbols.length === 0 ? "warning" : "info"}
-            showIcon
-            style={{ marginBottom: 16 }}
-            message={
-              watchSymbols.length > 0
+          {publicDatasets.length > 0 && (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message="全市场采集，不受自选股限制"
+              description={publicDatasets.map((ds) => (
+                <div key={ds}>{ds} · {(eligible(ds) ?? []).join(" / ")}</div>
+              ))}
+            />
+          )}
+          {hasStockDataset && (
+            <Alert
+              type={watchSymbols.length ? "info" : "warning"}
+              showIcon
+              style={{ marginBottom: 16 }}
+              message={watchSymbols.length
                 ? `已自动关联「我的自选」共 ${watchSymbols.length} 只股票（覆盖 ${watchMarkets.join(" / ")}）`
-                : "「我的自选」暂未添加股票"
-            }
-            description={
-              hasStockDataset && watchSymbols.length === 0 ? (
-                <span>
-                  个股类数据集依赖自选股范围，请先前往{" "}
-                  <a
-                    href="#/watchlist"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onCancel();
-                      onGoToWatchlist();
-                    }}
-                  >
-                    我的分析 → 我的自选
-                  </a>{" "}
-                  添加关注的股票。
-                </span>
-              ) : (
-                "个股类数据自动同步自选股并按代码前缀匹配市场；公共数据（证券、日历、龙虎榜、六类池、大宗交易、利率曲线）自动覆盖所选来源支持的市场。"
-              )
-            }
-          />
+                : "暂无自选股，个股数据将跳过"}
+              description={watchSymbols.length
+                ? datasets.filter((ds) => !catalog?.public.includes(ds)).join("、")
+                : <Button type="link" onClick={() => { onCancel(); onGoToWatchlist(); }}>
+                    前往我的自选添加股票
+                  </Button>}
+            />
+          )}
 
           {datasets.length > 0 && !isSupported && (
             <Alert
@@ -444,6 +441,7 @@ export function ScheduleConfigDrawer({
                 watchSymbols={watchSymbols}
                 options={catalog?.options ?? {}}
                 publicNames={catalog?.public ?? []}
+                eventReports={catalog?.event_reports ?? {}}
               />
             )}
           </Form.Item>
@@ -458,7 +456,7 @@ export function ScheduleConfigDrawer({
               />
               <Typography.Text type="secondary">
                 {enabled
-                  ? "已启用（将按配置频率自动联网同步自选股与公共数据）"
+                  ? "已启用（按配置频率和范围自动采集）"
                   : "已停用（仅支持手动点击「立即执行」）"}
               </Typography.Text>
             </Space>
@@ -632,6 +630,7 @@ function ScopePreview({
   watchSymbols,
   options,
   publicNames,
+  eventReports,
 }: {
   source: string;
   datasets: string[];
@@ -640,6 +639,7 @@ function ScopePreview({
   watchSymbols: string[];
   options: Record<string, Record<string, string[]>>;
   publicNames: string[];
+  eventReports: Record<string, number>;
 }) {
   const end = new Date(Date.now() + 8 * 3600000);
   const daily = datasets.includes("日线") && ["auto", "tencent"].includes(source);
@@ -652,11 +652,13 @@ function ScopePreview({
   const days = Math.round((+end - +start) / 86400000) + 1;
 
   const coveredMarkets = new Set<string>();
+  const hasStocks = datasets.some((ds) => !publicNames.includes(ds));
   const requests = datasets.reduce((total, ds) => {
     const supported = options[ds]?.[source] ?? [];
     if (publicNames.includes(ds)) {
       supported.forEach((m) => coveredMarkets.add(m));
-      return total + supported.length;
+      const reports = eventReports[ds];
+      return total + (reports ? reports * Math.ceil(days / 31) : supported.length);
     }
     const matched = watchSymbols.filter((s) =>
       supported.includes(s.split(".")[0]),
@@ -673,7 +675,7 @@ function ScopePreview({
       style={{ marginTop: 12 }}
       type="info"
       showIcon
-      message={`自动匹配 ${[...coveredMarkets].join(" / ") || "无匹配市场"} · 自选 ${watchSymbols.length} 只 · ${datasets.length} 项数据集`}
+      message={`自动匹配 ${[...coveredMarkets].join(" / ") || "无匹配市场"} · ${hasStocks ? `自选 ${watchSymbols.length} 只` : "全市场"} · ${datasets.length} 项数据集`}
       description={
         <>
           <div>{datasets.join("、")}</div>
@@ -682,7 +684,7 @@ function ScopePreview({
           </div>
           <div>
             首次粗估 {requests} 次请求，按限速约 {Math.ceil((requests * 60) / rate)}{" "}
-            秒。腾讯日线按 600 天一页，其余按每市场或每只自选股一次估算，实际受分页、增量和重试影响。
+            秒。市场事件按每 31 天一段估算，腾讯日线按 600 天一页估算，实际次数受分页、增量和重试影响。
           </div>
         </>
       }

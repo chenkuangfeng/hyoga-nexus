@@ -16,8 +16,8 @@ from ..market.pacing import SourceError, cooldown, reserve
 from ..market.routing import retry_seconds
 from ..market.windows import ZONE, cutoff, start_date
 from ..service import audit
-from . import feeds
-from .catalog import SCHEMA, candidates, resolve_targets, supported
+from . import events, feeds
+from .catalog import SCHEMA, candidates, is_market_wide, resolve_targets, supported
 from .tables import (
     identity_components,
     incremental_ranges,
@@ -39,12 +39,14 @@ def enqueue(db, code, key, trigger):
     selection = config.get("collection")
     if not selection or not supported(selection):
         return None
-    watch_symbols = [
-        r["symbol"]
-        for r in db.execute(
-            "SELECT symbol FROM watchlist_item ORDER BY symbol"
-        ).fetchall()
-    ]
+    watch_symbols = []
+    if selection["source"] != "csv" and not selection.get("symbols") and any(
+        not is_market_wide(selection["source"], ds) for ds in selection["datasets"]
+    ):
+        watch_symbols = [
+            r["symbol"]
+            for r in db.execute("SELECT symbol FROM watchlist_item ORDER BY symbol").fetchall()
+        ]
     if not resolve_targets(selection, watch_symbols):
         return None
     now = datetime.now(ZONE)
@@ -164,6 +166,7 @@ def normalize(ds, market, row):
                 "event_at",
                 "ex_date",
                 "record_date",
+                "end_date",
                 "start_date",
             )
             if row.get(k)
@@ -409,6 +412,56 @@ def _advance_cursors(
         )
 
 
+def _event_windows(start: date, end: date, earliest: date | None, latest: date | None):
+    """单次最多 31 天。先更新最近数据，向前补齐时从已有边界倒推，避免水位跨过缺口。"""
+    step = timedelta(days=30)
+    day = timedelta(days=1)
+    if earliest is not None and latest is not None:
+        lo = max(start, latest - timedelta(days=7))
+        while lo <= end:
+            hi = min(end, lo + step)
+            yield lo, hi
+            lo = hi + day
+        end = min(end, earliest - day)
+    while start <= end:
+        lo = max(start, end - step)
+        yield lo, end
+        end = lo - day
+
+
+def _collect_events(cfg, task, progress, call, ds, markets, start, end, item):
+    """同水位市场共用聚合响应。每个完整日期段独立提交，异常时只重读未完成段及回看区间。"""
+    groups = {}
+    with cfg.db() as db:
+        guard(db, task, progress)
+        for market in markets:
+            bounds = _read_cursors(db, ds, market, []).get("", (None, None))
+            groups.setdefault(bounds, []).append(market)
+
+    for bounds, exchanges in groups.items():
+        for lo, hi in _event_windows(start, end, *bounds):
+            batches = {m: {} for m in exchanges}
+            for n, row in enumerate(events.collect(call, ds, exchanges, lo, hi)):
+                if n and n % 2000 == 0:
+                    with cfg.db() as db:
+                        guard(db, task, progress)
+                market = row["security_id"].split(".")[0]
+                key, business, sid, body = normalize(ds, market, row)
+                if not str(lo) <= business <= str(hi):
+                    raise ValueError("incomplete")
+                batches[market][key] = {"k": key, "d": business, "s": sid, "b": body}
+            written = 0
+            with cfg.db() as db:
+                guard(db, task, progress)
+                for market, rows in batches.items():
+                    if rows:
+                        written += store(db, task, ds, market, "eastmoney", list(rows.values()))
+                    _advance_cursors(db, ds, market, [], lo, hi)
+                guard(db, task, progress)
+            item["received"] += sum(len(rows) for rows in batches.values())
+            item["written"] += written
+
+
 class CollectionClient(httpx.Client):
     """只重放只读采集请求，重试前重新申请供应商时隙。"""
 
@@ -466,7 +519,13 @@ def run(cfg, task):
     watch_symbols = task["payload"].get("watchlist_symbols") or []
     targets = resolve_targets(plan, watch_symbols)
     parts = []
+    event_markets: dict[str, list[str]] = {}
     for ds, m, syms in targets:
+        if ds in events.REPORTS and plan["source"] in ("auto", "eastmoney"):
+            exchanges = event_markets.setdefault(ds, [])
+            exchanges.append(m)
+            if len(exchanges) > 1:
+                continue
         if (
             ds == "日线"
             and plan["source"] in ("auto", "tencent")
@@ -500,7 +559,7 @@ def run(cfg, task):
         for index, (ds, market, symbols, symbol) in enumerate(parts):
             progress = 10 + int(index * 85 / len(parts))
             item = {
-                "symbol": symbol or f"{market} · {ds}",
+                "symbol": symbol or f"{'/'.join(event_markets.get(ds, [market]))} · {ds}",
                 "mode": "collection",
                 "years": plan["years"],
                 "written": 0,
@@ -553,6 +612,12 @@ def run(cfg, task):
                 attempt = {"provider": source, "error": None}
                 item["attempts"].append(attempt)
                 try:
+                    if ds in event_markets and source == "eastmoney":
+                        _collect_events(
+                            cfg, task, progress, call, ds, event_markets[ds], start, end, item
+                        )
+                        item.pop("error", None)
+                        break
                     with cfg.db() as db:
                         guard(db, task, progress)
                         cursors = (

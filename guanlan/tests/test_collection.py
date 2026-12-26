@@ -565,3 +565,110 @@ def test_daily_network_fallback(cfg, browser, monkeypatch):
     assert len(calls) == 2 and item["retries"] == 1
     assert item["attempts"][0] == {"provider": "eastmoney", "error": "network_error"}
     assert item["attempts"][1]["provider"] == "tencent"
+
+
+def test_public_and_stock_scopes():
+    """公共任务忽略历史个股范围，混合任务只向个股数据传入代码。"""
+    from guanlan.collection.catalog import Selection, resolve_targets, supported
+
+    plan = Selection(
+        source="auto", datasets=["龙虎榜", "席位", "资金分档"],
+        symbols=[SYMBOL], markets=["SH"], years=1,
+    ).model_dump()
+    assert supported(plan)
+    assert resolve_targets(plan, []) == [
+        ("龙虎榜", "SH", []), ("龙虎榜", "SZ", []),
+        ("席位", "SH", []), ("席位", "SZ", []),
+        ("资金分档", "SH", [SYMBOL]),
+    ]
+    assert resolve_targets(dict(plan, markets=[], symbols=[]), []) == resolve_targets(plan, [])[:-1]
+    local = dict(plan, source="csv", datasets=["龙虎榜"])
+    assert resolve_targets(local, []) == [("龙虎榜", "SH", [SYMBOL])]
+
+
+def test_market_event_paging():
+    """第十一页仍应读取。区分明确无记录、缺页与无法识别的空响应。"""
+    from guanlan.collection import events
+
+    def call(url, params):
+        number = params["pageNumber"]
+        return response({"result": {"pages": 11, "count": 11, "data": [{
+            "SECURITY_CODE": "000001", "END_DATE": str(DAY), "START_DATE": "2020-01-01",
+            "HOLDER_NAME": str(number), "CHANGE_NUM": 1.25, "HOLD_RATIO": 5,
+        }]}})
+
+    rows = list(events.collect(call, "股东增减持", ["SZ"], DAY, DAY))
+    assert len(rows) == 11 and rows[-1]["holder"] == "11"
+    assert rows[0]["shares"] == "12500.00" and rows[0]["ratio_after"] == "0.05"
+    for payload in ({"result": None}, {"result": {"pages": 2, "data": []}}):
+        with pytest.raises(ValueError, match="incomplete"):
+            list(events.collect(lambda *a, data=payload, **kw: response(data), "回购", ["SH"], DAY, DAY))
+    assert not list(events.collect(
+        lambda *a, **kw: response({"result": None, "code": 9201}), "回购", ["SH"], DAY, DAY
+    ))
+
+
+def test_public_event_resume(cfg, browser, monkeypatch):
+    """空自选执行全市场回补，失败段回滚，恢复后浏览全市场或筛选单股。"""
+    from guanlan.collection import engine
+
+    plan = {
+        "source": "eastmoney", "datasets": ["股份解禁"], "years": 1,
+        "markets": ["SH"], "symbols": [SYMBOL],
+    }
+    url = "schedules/events"
+    assert browser.patch(url, json={"collection": plan}).is_success
+    monkeypatch.setattr(engine, "start_date", lambda end, years: end - timedelta(days=35))
+    monkeypatch.setattr(engine, "gate", lambda *a: None)
+    calls = []
+
+    def fetch(self, method, url, **kwargs):
+        params = kwargs["params"]
+        assert SYMBOL[3:] not in params["filter"]
+        calls.append(params["filter"])
+        req = httpx.Request(method, url)
+        day = params["filter"].split("'")[3]
+        payload = {"result": {"pages": 1, "data": [
+            {"SECURITY_CODE": code, "FREE_DATE": day, "CURRENT_FREE_SHARES": 1}
+            for code in ("600000", "000001", "920001")
+        ]}}
+        if len(calls) == 2:
+            payload["result"]["pages"] = 2
+        if len(calls) == 3:
+            payload = {"result": None}
+        return httpx.Response(200, request=req, json=payload)
+
+    monkeypatch.setattr(engine.CollectionClient, "request", fetch)
+    for i, state in enumerate(["partial", "succeeded", "succeeded"]):
+        assert browser.post(url + "/run", headers={"Idempotency-Key": str(i)}).is_success
+        assert jobs.run_one(cfg)
+        log = browser.get(url + "/logs").json()[0]
+        assert log["state"] == state, log
+        if i == 0:
+            assert log["result"][0]["error"] == "incomplete"
+            assert browser.get("datasets/股份解禁").json()["total"] == 3
+            assert len(calls) == 3
+            with cfg.db() as db:
+                cursors = db.execute("SELECT * FROM sync_cursor WHERE dataset='股份解禁'").fetchall()
+                assert len(cursors) == 3
+                assert all(not c["symbol"] and c["earliest_date"] == c["latest_date"] - timedelta(days=30)
+                           for c in cursors)
+    assert len(calls) == 6
+    data = browser.get("datasets/股份解禁").json()
+    assert data["total"] == 6 and {r["market"] for r in data["rows"]} == {"SH", "SZ", "BJ"}
+    assert browser.get("datasets/股份解禁?symbol=SZ.000001").json()["total"] == 2
+
+
+def test_market_summary_requires_complete_pages():
+    """来源收缩每页容量时继续读取，缺页不输出部分市场统计。"""
+    def call(url, params):
+        page = params["pn"]
+        return response({"data": {"total": 2, "diff": [
+            {"f12": str(page), "f2": 10, "f3": 1, "f6": 100}
+        ]}})
+
+    args = ("市场汇总", "SH", [], DAY, DAY, {})
+    summary = list(feeds.eastmoney(call, *args))
+    assert summary[0]["total"] == 2 and summary[0]["amount"] == "200"
+    with pytest.raises(ValueError, match="incomplete"):
+        list(feeds.eastmoney(lambda url, params: call(url, {"pn": 1}), *args))

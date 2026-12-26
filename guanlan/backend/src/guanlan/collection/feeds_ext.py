@@ -90,6 +90,39 @@ def _em_pages(call, url: str, params: dict, max_pages: int = 20):
         page += 1
 
 
+def _market_rows(call, host: str, fs: str, fields: str):
+    """按代码稳定排序。上游可能缩小页容量，按实际行数核对总量，避免缺页或重复统计。"""
+    total = None
+    received = 0
+    seen = set()
+    for page in range(1, 1001):
+        data = call(
+            f"https://{host}/api/qt/clist/get",
+            params={
+                "pn": page, "pz": 500, "po": 1, "np": 1, "fltt": 2, "invt": 2,
+                "fid": "f12", "fs": fs, "fields": fields,
+            },
+        ).json().get("data") or {}
+        rows = data.get("diff") or []
+        if not rows:
+            raise ValueError("incomplete")
+        if total is None:
+            total = int(data.get("total", len(rows)))
+        if int(data.get("total", total)) != total or received + len(rows) > total:
+            raise ValueError("incomplete")
+        for row in rows:
+            code = row.get("f12")
+            if code is not None:
+                if code in seen:
+                    raise ValueError("incomplete")
+                seen.add(code)
+            yield row
+        received += len(rows)
+        if received == total:
+            return
+    raise ValueError("incomplete")
+
+
 def eastmoney_ext(call, ds, market, symbols, start, end, cache):
     """东方财富扩展公开数据集适配器。"""
     now_iso = datetime.now(ZONE).isoformat()
@@ -98,21 +131,7 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
 
     if ds == "板块目录":
         for group_type, fs in (("industry", "m:90+t:2+f:!50"), ("concept", "m:90+t:3+f:!50")):
-            data = call(
-                "https://17.push2.eastmoney.com/api/qt/clist/get",
-                params={
-                    "pn": 1,
-                    "pz": 500,
-                    "po": 1,
-                    "np": 1,
-                    "fltt": 2,
-                    "invt": 2,
-                    "fid": "f3",
-                    "fs": fs,
-                    "fields": "f12,f14",
-                },
-            ).json().get("data") or {}
-            for row in data.get("diff") or []:
+            for row in _market_rows(call, "17.push2.eastmoney.com", fs, "f12,f14"):
                 yield {
                     "group_id": str(row["f12"]),
                     "valid_from": str(end),
@@ -124,21 +143,7 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
 
     if ds == "互联互通资格":
         channel, fs = CONNECT_FS[market]
-        data = call(
-            "https://33.push2.eastmoney.com/api/qt/clist/get",
-            params={
-                "pn": 1,
-                "pz": 2000,
-                "po": 1,
-                "np": 1,
-                "fltt": 2,
-                "invt": 2,
-                "fid": "f12",
-                "fs": fs,
-                "fields": "f12,f14",
-            },
-        ).json().get("data") or {}
-        for row in data.get("diff") or []:
+        for row in _market_rows(call, "33.push2.eastmoney.com", fs, "f12,f14"):
             code = str(row["f12"])
             if market == "HK" and len(code) != 5:
                 continue
@@ -186,44 +191,22 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
         fs = MARKET_LIST_FS[market]
         total = up = down = flat = suspended = 0
         amount = Decimal(0)
-        page = 1
-        while page <= 25:
-            data = call(
-                "https://push2.eastmoney.com/api/qt/clist/get",
-                params={
-                    "pn": page,
-                    "pz": 500,
-                    "po": 1,
-                    "np": 1,
-                    "fltt": 2,
-                    "invt": 2,
-                    "fid": "f12",
-                    "fs": fs,
-                    "fields": "f2,f3,f6,f12",
-                },
-            ).json().get("data") or {}
-            rows = data.get("diff") or []
-            if not rows:
-                break
-            for row in rows:
-                total += 1
-                pct = row.get("f3")
-                amt = row.get("f6")
-                if pct in (None, "-", "--") or row.get("f2") in (None, "-", "--"):
-                    suspended += 1
+        for row in _market_rows(call, "push2.eastmoney.com", fs, "f2,f3,f6,f12"):
+            total += 1
+            pct = row.get("f3")
+            amt = row.get("f6")
+            if pct in (None, "-", "--") or row.get("f2") in (None, "-", "--"):
+                suspended += 1
+            else:
+                val = Decimal(str(pct))
+                if val > 0:
+                    up += 1
+                elif val < 0:
+                    down += 1
                 else:
-                    val = Decimal(str(pct))
-                    if val > 0:
-                        up += 1
-                    elif val < 0:
-                        down += 1
-                    else:
-                        flat += 1
-                if amt not in (None, "-", "--"):
-                    amount += Decimal(str(amt))
-            if total >= int(data.get("total") or 0):
-                break
-            page += 1
+                    flat += 1
+            if amt not in (None, "-", "--"):
+                amount += Decimal(str(amt))
         yield {
             "universe_id": f"{market}_ALL",
             "trade_date": str(end),
@@ -236,56 +219,6 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
             "amount": str(amount),
             "method": "eastmoney_clist_snapshot",
         }
-        return
-
-    if ds == "席位":
-        # 先拉取日期区间内上榜事件，再按事件抓取买卖前五营业部明细。
-        where = f"(TRADE_DATE>='{start}')(TRADE_DATE<='{end}')"
-        for side, report_name in (
-            ("buy", "RPT_BILLBOARD_DAILYDETAILSBUY"),
-            ("sell", "RPT_BILLBOARD_DAILYDETAILSSELL"),
-        ):
-            ranks: dict[str, int] = {}
-            for row in _em_pages(
-                call,
-                dc_web,
-                {
-                    "reportName": report_name,
-                    "columns": "ALL",
-                    "filter": where,
-                    "pageSize": 500,
-                    "sortColumns": "TRADE_DATE,BUY" if side == "buy" else "TRADE_DATE,SELL",
-                    "sortTypes": "-1,-1",
-                    "source": "WEB",
-                    "client": "WEB",
-                },
-                max_pages=10,
-            ):
-                secucode = str(row.get("SECUCODE") or "")
-                code = str(row.get("SECURITY_CODE") or "")
-                if secucode and not secucode.endswith("." + market):
-                    continue
-                if not secucode and _market_prefix(code, market) != market:
-                    continue
-                sid = f"{market}.{code}"
-                tdate = _day(row["TRADE_DATE"])
-                reason = str(row.get("EXPLANATION") or "龙虎榜")
-                event_id = f"{sid}/{tdate}/{reason}"
-                ranks[event_id] = ranks.get(event_id, 0) + 1
-                yield {
-                    "security_id": sid,
-                    "trade_date": tdate,
-                    "event_id": event_id,
-                    "side": side,
-                    "rank": ranks[event_id],
-                    "dept_code": str(row.get("OPERATEDEPT_CODE") or ""),
-                    "dept_name": row.get("OPERATEDEPT_NAME"),
-                    "buy": row.get("BUY"),
-                    "sell": row.get("SELL"),
-                    "net": row.get("NET"),
-                    "buy_share": _ratio(row.get("TOTAL_BUYRIO")),
-                    "sell_share": _ratio(row.get("TOTAL_SELLRIO")),
-                }
         return
 
     if ds == "热榜":
@@ -571,34 +504,6 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                 }
             continue
 
-        if ds == "回购":
-            for row in _em_pages(
-                call,
-                dc_web,
-                {
-                    "reportName": "RPTA_WEB_GETHGLIST_NEW",
-                    "columns": "ALL",
-                    "filter": f'(DIM_SCODE="{code}")',
-                    "pageSize": 200,
-                    "sortColumns": "UPD",
-                    "sortTypes": "-1",
-                    "source": "WEB",
-                    "client": "WEB",
-                },
-                max_pages=5,
-            ):
-                tdate = _day(row.get("DIM_TRADEDATE") or row.get("UPDATEDATE"))
-                yield {
-                    "security_id": symbol,
-                    "document_id": f"{symbol}/{tdate}/{row.get('REPURPROGRESS') or '回购'}",
-                    "trade_date": tdate,
-                    "shares": row.get("REPURNUM"),
-                    "high": row.get("REPURPRICECAP1") or row.get("REPURPRICECAP"),
-                    "low": row.get("REPURPRICELOWER1"),
-                    "amount": row.get("REPURAMOUNT"),
-                }
-            continue
-
         if ds == "股东机构":
             for row in _em_pages(
                 call,
@@ -660,34 +565,6 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                 }
             continue
 
-        if ds == "股份解禁":
-            for row in _em_pages(
-                call,
-                dc_web,
-                {
-                    "reportName": "RPT_LIFT_STAGE",
-                    "columns": "ALL",
-                    "filter": f'(SECURITY_CODE="{code}")',
-                    "pageSize": 200,
-                    "sortColumns": "FREE_DATE",
-                    "sortTypes": "-1",
-                    "source": "WEB",
-                    "client": "WEB",
-                },
-                max_pages=5,
-            ):
-                udate = _day(row["FREE_DATE"])
-                yield {
-                    "security_id": symbol,
-                    "document_id": f"{symbol}/{udate}/{row.get('FREE_SHARES_TYPE') or '解禁'}",
-                    "unlock_date": udate,
-                    "lock_type": row.get("FREE_SHARES_TYPE"),
-                    "planned_shares": row.get("ABLE_FREE_SHARES"),
-                    "actual_shares": row.get("CURRENT_FREE_SHARES"),
-                    "ratio": _ratio(row.get("TOTAL_RATIO")),
-                }
-            continue
-
         if ds == "股份质押":
             for row in _em_pages(
                 call,
@@ -713,37 +590,6 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                     "pledge_date": pdate,
                     "shares": row.get("PF_NUM"),
                     "ratio": _ratio(row.get("PF_HOLD_RATIO")),
-                }
-            continue
-
-        if ds == "股东增减持":
-            for row in _em_pages(
-                call,
-                dc_web,
-                {
-                    "reportName": "RPT_SHARE_HOLDER_INCREASE",
-                    "columns": "ALL",
-                    "filter": f'(SECURITY_CODE="{code}")',
-                    "pageSize": 200,
-                    "sortColumns": "END_DATE",
-                    "sortTypes": "-1",
-                    "source": "WEB",
-                    "client": "WEB",
-                },
-                max_pages=5,
-            ):
-                edate = _day(row.get("END_DATE") or row.get("NOTICE_DATE"))
-                holder = str(row.get("HOLDER_NAME") or "股东")
-                yield {
-                    "security_id": symbol,
-                    "event_id": f"{symbol}/{edate}/{holder}/{row.get('CHANGE_NUM') or ''}",
-                    "holder": holder,
-                    "start_date": _day(row["START_DATE"]) if row.get("START_DATE") else edate,
-                    "end_date": edate,
-                    "side": row.get("DIRECTION"),
-                    "shares": row.get("CHANGE_NUM"),
-                    "avg_price": row.get("AVERAGE_PRICE"),
-                    "ratio_after": _ratio(row.get("AFTER_CHANGE_RATIO")),
                 }
             continue
 

@@ -565,6 +565,14 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
 
   // 4. 切换到计划任务：确认独立「实时与盘中」组存在、去掉了市场与股票范围输入、无联网源标明「暂不支持联网」
   await page.getByRole("link", { name: "计划任务" }).click();
+  const publicRow = page.getByRole("row").filter({ hasText: "基础与市场" }).first();
+  await expect(publicRow).toContainText("全市场");
+  await publicRow.getByRole("button", { name: /配置/ }).click();
+  await expect(page.getByText("全市场采集，不受自选股限制")).toBeVisible();
+  await expect(page.getByText(/已自动关联「我的自选」/)).toHaveCount(0);
+  await page.getByText("预览采集范围").click();
+  await expect(page.getByText(/自动匹配 SH \/ SZ \/ BJ \/ HK · 全市场/)).toBeVisible();
+  await page.getByRole("button", { name: /取.*消/ }).last().click();
   const rtRow = page.getByRole("row").filter({ hasText: "实时与盘中" }).first();
   await rtRow.getByRole("button", { name: /配置/ }).click();
   await expect(page.getByLabel("采集市场")).toHaveCount(0);

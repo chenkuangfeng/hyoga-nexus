@@ -119,12 +119,9 @@ INCREMENTAL_STRATEGY: dict[str, str] = {
     "预告快报": "period_upsert",
     "分部经营": "period_upsert",
     "公司行动": "period_upsert",
-    "回购": "period_upsert",
     "股东机构": "period_upsert",
     "股东户数": "period_upsert",
-    "股份解禁": "period_upsert",
     "股份质押": "period_upsert",
-    "股东增减持": "period_upsert",
 }
 
 UNIT_TO_PG_TYPE: dict[str, str] = {

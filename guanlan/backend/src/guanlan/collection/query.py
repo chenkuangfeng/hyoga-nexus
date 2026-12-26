@@ -14,8 +14,10 @@ from .catalog import (
     SCHEMA,
     SOURCES,
     available_markets,
+    is_market_wide,
     markets,
 )
+from .events import REPORTS
 from .tables import DATASET_TABLES, strategy_of, table_columns, table_name
 
 
@@ -32,6 +34,7 @@ def catalog():
     return {
         "names": SOURCES,
         "public": sorted(PUBLIC),
+        "event_reports": {ds: len(reports) for ds, reports in REPORTS.items()},
         "groups": {k: v.split() for k, v in GROUPS.items()},
         "online_groups": {
             k: [ds for ds in v.split() if available_markets("auto", ds)]
@@ -83,9 +86,12 @@ def records(
     today = datetime.now(ZONE).date()
     effective_markets = scope.get("markets") or markets(scope["source"], dataset)
     explicit_symbols = scope.get("symbols") or []
-    if explicit_symbols:
+    if is_market_wide(scope["source"], dataset):
+        effective_markets = markets(scope["source"], dataset)
+        effective_symbols = []
+    elif explicit_symbols:
         effective_symbols = explicit_symbols
-    elif dataset in PUBLIC or scope["source"] == "csv":
+    elif scope["source"] == "csv":
         effective_symbols = []
     else:
         effective_symbols = [

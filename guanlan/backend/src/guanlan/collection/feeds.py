@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from ..market.windows import ZONE
-from . import feeds_ext, hongkong
+from . import events, feeds_ext, hongkong
 from .catalog import STATEMENTS
 
 
@@ -169,7 +169,7 @@ def tencent(call, ds, market, symbols, start, end, cache):
                 "source_status": parts[40],
             }
         else:
-            def _opt(idx: int):
+            def _opt(idx: int, parts=parts):
                 return (
                     parts[idx]
                     if len(parts) > idx and parts[idx] not in ("", "-", "--")
@@ -277,7 +277,6 @@ EASTMONEY_EXT = {
     "互联互通资格",
     "指数",
     "市场汇总",
-    "席位",
     "热榜",
     "南向汇总",
     "宏观发布",
@@ -288,17 +287,17 @@ EASTMONEY_EXT = {
     "指标",
     "预告快报",
     "分部经营",
-    "回购",
     "股东机构",
     "研报预测",
-    "股份解禁",
     "股份质押",
-    "股东增减持",
 }
 
 
 def eastmoney(call, ds, market, symbols, start, end, cache):
     """行情与分档资金读取原始列；数据中心报表严格按页读取。"""
+    if ds in events.REPORTS:
+        yield from events.collect(call, ds, [market], start, end)
+        return
     if ds in EASTMONEY_EXT:
         yield from feeds_ext.eastmoney_ext(call, ds, market, symbols, start, end, cache)
         return
@@ -379,20 +378,15 @@ def eastmoney(call, ds, market, symbols, start, end, cache):
         holders = ds == "股东户数"
         col = "END_DATE" if holders else "TRADE_DATE"
         where = f"({col}>='{start}')({col}<='{end}')"
-        if ds == "大宗交易":
-            where += "(SECURITY_TYPE_WEB=1)"
         if code:
             where += f'(SECURITY_CODE="{code}")'
         page = 1
-        trade_counts = {}
         while True:
             data = call(
                 "https://datacenter-web.eastmoney.com/api/data/v1/get",
                 params={
                     "reportName": {
                         "股东户数": "RPT_HOLDERNUM_DET",
-                        "龙虎榜": "RPT_DAILYBILLBOARD_DETAILSNEW",
-                        "大宗交易": "RPT_DATA_BLOCKTRADE",
                         "利率曲线": "RPTA_WEB_RATE",
                     }[ds],
                     "columns": "ALL",
@@ -427,38 +421,6 @@ def eastmoney(call, ds, market, symbols, start, end, cache):
                         "holders": row["HOLDER_NUM"],
                         "avg_shares": row.get("AVG_HOLD_NUM"),
                         "filing_date": row.get("HOLD_NOTICE_DATE"),
-                    }
-                else:
-                    if not row["SECUCODE"].endswith("." + market):
-                        continue
-                    sid = market + "." + row["SECURITY_CODE"]
-                    if ds == "大宗交易":
-                        values = {
-                            "security_id": sid,
-                            "trade_date": day(row[col]),
-                            "price": row["DEAL_PRICE"],
-                            "shares": row["DEAL_VOLUME"],
-                            "amount": row["DEAL_AMT"],
-                            "buyer": row.get("BUYER_NAME"),
-                            "seller": row.get("SELLER_NAME"),
-                        }
-                        key = json.dumps(values, sort_keys=True)
-                        trade_counts[key] = trade_counts.get(key, 0) + 1
-                        yield {**values, "trade_id": key + "#" + str(trade_counts[key])}
-                        continue
-                    reason = row["EXPLANATION"]
-                    yield {
-                        "security_id": sid,
-                        "trade_date": day(row[col]),
-                        "event_id": f"{sid}/{day(row[col])}/{reason}",
-                        "reason": reason,
-                        "close": row["CLOSE_PRICE"],
-                        "change_pct": ratio(row["CHANGE_RATE"]),
-                        "turnover": ratio(row["TURNOVERRATE"]),
-                        "buy": row["BILLBOARD_BUY_AMT"],
-                        "sell": row["BILLBOARD_SELL_AMT"],
-                        "net": row["BILLBOARD_NET_AMT"],
-                        "amount": row["ACCUM_AMOUNT"],
                     }
             if page >= int(data["pages"]):
                 break

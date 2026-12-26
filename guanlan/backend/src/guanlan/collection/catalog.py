@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from ..service import TaskScope
+from .events import REPORTS
 
 GROUPS = {
     "realtime": "行情快照 分钟 热榜 市场汇总 汇率 交易时段状态 盘口档位 逐笔成交 集合竞价",
@@ -86,18 +87,16 @@ FEEDS = {
     "chinamoney": {"汇率": "SH SZ HK"},
 }
 PUBLIC = {
+    *REPORTS,
     "证券",
     "日历",
     "板块目录",
     "互联互通资格",
     "指数",
     "市场汇总",
-    "龙虎榜",
-    "席位",
     "六类池",
     "热榜",
     "南向汇总",
-    "大宗交易",
     "利率曲线",
     "汇率",
     "宏观发布",
@@ -144,7 +143,7 @@ class Selection(TaskScope, extra="forbid"):
         self.symbols = sorted(set(self.symbols))
         self.datasets = list(dict.fromkeys(self.datasets))
         self.markets = sorted(set(self.markets))
-        if self.symbols and any(x in self.datasets for x in ("日历", "利率曲线")):
+        if self.source == "csv" and self.symbols and any(x in self.datasets for x in ("日历", "利率曲线")):
             raise ValueError("invalid_input")
         if self.markets and any(s.split(".")[0] not in self.markets for s in self.symbols):
             raise ValueError("invalid_input")
@@ -154,7 +153,7 @@ class Selection(TaskScope, extra="forbid"):
             supported = set(markets(self.source, ds))
             if not supported:
                 raise ValueError("invalid_input")
-            if self.markets:
+            if self.markets and not is_market_wide(self.source, ds):
                 if not set(self.markets) <= supported:
                     raise ValueError("invalid_input")
                 if (
@@ -175,6 +174,11 @@ def markets(provider: str, ds: str) -> list[str]:
     return FEEDS.get(provider, {}).get(ds, "").split()
 
 
+def is_market_wide(source: str, ds: str) -> bool:
+    """联网公共数据按来源覆盖市场，CSV 的显式范围保持不变。"""
+    return source != "csv" and ds in PUBLIC
+
+
 def resolve_targets(
     selection: dict,
     watch_symbols: list[str],
@@ -191,6 +195,9 @@ def resolve_targets(
     result: list[tuple[str, str, list[str]]] = []
 
     for ds in selection["datasets"]:
+        if is_market_wide(source, ds):
+            result.extend((ds, m, []) for m in available_markets(source, ds))
+            continue
         if explicit_markets:
             for m in explicit_markets:
                 syms = [s for s in explicit_symbols if s.startswith(m + ".")]
@@ -198,7 +205,7 @@ def resolve_targets(
             continue
 
         supported = available_markets(source, ds)
-        if ds in PUBLIC or source == "csv":
+        if source == "csv":
             for m in supported:
                 result.append((ds, m, []))
         else:
@@ -230,7 +237,7 @@ def supported(selection: dict) -> bool:
     required = set(selection.get("markets") or [])
     return all(
         (allowed := available_markets(selection["source"], ds))
-        and required.issubset(allowed)
+        and (is_market_wide(selection["source"], ds) or required.issubset(allowed))
         for ds in selection["datasets"]
     )
 
