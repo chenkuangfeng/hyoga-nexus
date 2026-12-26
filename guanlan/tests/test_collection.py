@@ -613,7 +613,7 @@ def test_public_event_resume(cfg, browser, monkeypatch):
     from guanlan.collection import engine
 
     plan = {
-        "source": "eastmoney", "datasets": ["大宗交易"], "years": 1,
+        "source": "eastmoney", "datasets": ["龙虎榜"], "years": 1,
         "markets": ["SH"], "symbols": [SYMBOL],
     }
     url = "schedules/flows"
@@ -629,7 +629,12 @@ def test_public_event_resume(cfg, browser, monkeypatch):
         req = httpx.Request(method, url)
         day = params["filter"].split("'")[3]
         payload = {"result": {"pages": 1, "data": [
-            {"SECURITY_CODE": code, "TRADE_DATE": day, "DEAL_PRICE": 10, "DEAL_VOLUME": 1, "DEAL_AMT": 10}
+            {
+                "SECURITY_CODE": code, "TRADE_DATE": day, "EXPLANATION": "涨幅偏离",
+                "CLOSE_PRICE": 10, "CHANGE_RATE": 5, "TURNOVERRATE": 2,
+                "BILLBOARD_BUY_AMT": 10, "BILLBOARD_SELL_AMT": 2,
+                "BILLBOARD_NET_AMT": 8, "ACCUM_AMOUNT": 100,
+            }
             for code in ("600000", "000001", "920001")
         ]}}
         if len(calls) == 2:
@@ -646,27 +651,28 @@ def test_public_event_resume(cfg, browser, monkeypatch):
         assert log["state"] == state, log
         if i == 0:
             assert log["result"][0]["error"] == "incomplete"
-            assert browser.get("datasets/大宗交易").json()["total"] == 2
+            assert browser.get("datasets/龙虎榜").json()["total"] == 2
             assert len(calls) == 3
             with cfg.db() as db:
-                cursors = db.execute("SELECT * FROM sync_cursor WHERE dataset='大宗交易'").fetchall()
+                cursors = db.execute("SELECT * FROM sync_cursor WHERE dataset='龙虎榜'").fetchall()
                 assert len(cursors) == 2
                 assert all(not c["symbol"] and c["earliest_date"] == c["latest_date"] - timedelta(days=30)
                            for c in cursors)
     assert len(calls) == 6
-    data = browser.get("datasets/大宗交易").json()
+    data = browser.get("datasets/龙虎榜").json()
     assert data["total"] == 4 and {r["market"] for r in data["rows"]} == {"SH", "SZ"}
-    assert browser.get("datasets/大宗交易?symbol=SZ.000001").json()["total"] == 2
+    assert browser.get("datasets/龙虎榜?symbol=SZ.000001").json()["total"] == 2
 
 
-def test_stock_event_resume(cfg, browser, monkeypatch):
-    """解禁按自选过滤请求、响应和水位，分页中断后继续补采。"""
+@pytest.mark.parametrize("ds", ["股份解禁", "大宗交易"])
+def test_stock_event_resume(cfg, browser, monkeypatch, ds):
+    """个股事件按自选过滤请求、响应和水位，分页中断后继续补采。"""
     from guanlan.collection import engine
 
     plan = {
-        "source": "eastmoney", "datasets": ["股份解禁"], "years": 1,
+        "source": "eastmoney", "datasets": [ds], "years": 1,
     }
-    url = "schedules/events"
+    url = f"schedules/{OWNER[ds]}"
     assert browser.patch(url, json={"collection": plan}).is_success
     monkeypatch.setattr(engine, "start_date", lambda end, years: end - timedelta(days=35))
     monkeypatch.setattr(engine, "gate", lambda *a: None)
@@ -677,11 +683,15 @@ def test_stock_event_resume(cfg, browser, monkeypatch):
     def fetch(self, method, url, **kwargs):
         params = kwargs["params"]
         assert "(SECURITY_CODE='600519')" in params["filter"]
+        if ds == "大宗交易":
+            assert "(SECURITY_TYPE_WEB=1)" in params["filter"]
         calls.append(params["filter"])
         req = httpx.Request(method, url)
         day = params["filter"].split("'")[3]
         payload = {"result": {"pages": 1, "data": [
             {"SECURITY_CODE": code, "FREE_DATE": day, "CURRENT_FREE_SHARES": 1}
+            if ds == "股份解禁" else
+            {"SECURITY_CODE": code, "TRADE_DATE": day, "DEAL_PRICE": 10, "DEAL_VOLUME": 1, "DEAL_AMT": 10}
             for code in ("600519", "600000", "000001", "920001")
         ]}}
         if len(calls) == 2:
@@ -698,17 +708,17 @@ def test_stock_event_resume(cfg, browser, monkeypatch):
         assert log["state"] == state, log
         if i == 0:
             assert log["result"][0]["error"] == "incomplete"
-            assert browser.get("datasets/股份解禁").json()["total"] == 1
+            assert browser.get(f"datasets/{ds}").json()["total"] == 1
             assert len(calls) == 3
             with cfg.db() as db:
-                cursors = db.execute("SELECT * FROM sync_cursor WHERE dataset='股份解禁'").fetchall()
+                cursors = db.execute("SELECT * FROM sync_cursor WHERE dataset=%s", (ds,)).fetchall()
                 assert len(cursors) == 1
                 assert all(c["symbol"] == SYMBOL and c["earliest_date"] == c["latest_date"] - timedelta(days=30)
                            for c in cursors)
     assert len(calls) == 6
-    data = browser.get("datasets/股份解禁").json()
+    data = browser.get(f"datasets/{ds}").json()
     assert data["total"] == 2
-    assert browser.get("datasets/股份解禁?symbol=SH.600519").json()["total"] == 2
+    assert browser.get(f"datasets/{ds}?symbol=SH.600519").json()["total"] == 2
 
 
 def test_market_summary_requires_complete_pages():
@@ -755,7 +765,7 @@ def test_fx_group_upgrade(cfg, browser):
 
 
 @pytest.mark.parametrize("ds,column", [
-    ("回购", "DIM_SCODE"), ("股东增减持", "SECURITY_CODE"), ("股份解禁", "SECURITY_CODE"),
+    ("大宗交易", "SECURITY_CODE"), ("回购", "DIM_SCODE"), ("股东增减持", "SECURITY_CODE"), ("股份解禁", "SECURITY_CODE"),
 ])
 def test_event_stock_filter(ds, column):
     """个股事件在上游限定沪深京代码，空范围不得退化为市场请求。"""

@@ -7,6 +7,7 @@ from decimal import Decimal
 
 URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 STOCK_FILTERS = {
+    "大宗交易": "SECURITY_CODE",
     "回购": "DIM_SCODE",
     "股份解禁": "SECURITY_CODE",
     "股东增减持": "SECURITY_CODE",
