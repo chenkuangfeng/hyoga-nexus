@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-from .service import audit
+from .service import TaskScope, audit
 
 DEFAULT_TIMEZONE = "Asia/Shanghai"
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -320,7 +320,9 @@ def _enrich_task(
         "network": row["network"],
         "enabled": row["enabled"],
         "schedule_type": row["schedule_type"],
-        "schedule_config": config,
+        "schedule_config": {k:v for k,v in config.items() if k not in {"scope", "requests_per_minute"}},
+        "scope": config.get("scope"),
+        "requests_per_minute": config.get("requests_per_minute", 60) if row["network"] else None,
         "schedule_summary": describe_schedule(row["schedule_type"], config),
         "timezone": tz_name,
         "next_run_at": row["next_run_at"],
@@ -401,6 +403,8 @@ def update_task(
     db: Connection,
     code: str,
     *,
+    requests_per_minute: int | None = None,
+    scope: TaskScope | None = None,
     name: str | None = None,
     description: str | None = None,
     enabled: bool | None = None,
@@ -430,6 +434,18 @@ def update_task(
         existing["schedule_config"] if schedule_config is None else schedule_config
     )
     normalized_cfg = validate_schedule(next_type, raw_cfg)
+    # 频率编辑不能重置范围，显式空范围不得回退旧清单。
+    if scope is not None:
+        normalized_cfg["scope"] = {"symbols": sorted(set(scope.symbols)), "years": scope.years}
+    elif "scope" in existing["schedule_config"]:
+        normalized_cfg["scope"] = existing["schedule_config"]["scope"]
+
+    if existing["network"]:
+        normalized_cfg["requests_per_minute"] = (
+            requests_per_minute or existing["schedule_config"].get("requests_per_minute", 60)
+        )
+    elif requests_per_minute is not None:
+        raise ScheduleError("invalid_input")
 
     next_enabled = existing["enabled"] if enabled is None else bool(enabled)
     current = _to_utc(now or datetime.now(UTC))

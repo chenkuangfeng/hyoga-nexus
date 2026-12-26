@@ -4,6 +4,7 @@ RUN npm install -g pnpm@10.28.2
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
+COPY docs/design/collection-fields.csv /docs/design/collection-fields.csv
 RUN pnpm build
 
 FROM python:3.12-slim

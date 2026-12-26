@@ -25,6 +25,7 @@ import {
 } from "@ant-design/pro-components";
 import { useQuery } from "@tanstack/react-query";
 import { providerName } from "./providers";
+import { FieldDictionary } from "./components/FieldDictionary";
 import type { Bar, MarketSummary, PriceColorScheme, Quote } from "./types";
 
 export interface MarketProps {
@@ -389,9 +390,10 @@ export function Market({
 
   return (
     <PageContainer
-      title="清单日线行情"
-      subTitle="不复权日线。仅同步清单内股票，展示实际入库范围与每条记录来源，尚未核验交易日历缺口。"
+      title="日线行情"
+      subTitle="不复权日线。仅同步已有授权范围内的股票，展示实际入库范围与每条记录来源，尚未核验交易日历缺口。"
       extra={[
+        <FieldDictionary key="dictionary" />,
         <Button
           key="refresh"
           loading={isFetching}
@@ -414,7 +416,7 @@ export function Market({
       <div className="gl-stats-grid gl-stats-grid-3">
         <ProCard bordered>
           <Statistic
-            title="清单覆盖标的"
+            title="授权范围内标的"
             value={rows.length}
             valueStyle={{ fontVariantNumeric: "tabular-nums" }}
           />
@@ -461,7 +463,7 @@ export function Market({
         <Alert type="warning" showIcon message="行情读取失败" />
       ) : (
         <ProTable<Quote>
-          headerTitle="清单日线汇总"
+          headerTitle="日线汇总"
           rowKey="symbol"
           search={false}
           loading={isFetching}
@@ -478,7 +480,7 @@ export function Market({
             density: true,
             setting: true,
           }}
-          locale={{ emptyText: "请先在股票清单中添加证券" }}
+          locale={{ emptyText: "前往「采集管理 → 计划任务」配置日线同步范围" }}
         />
       )}
 

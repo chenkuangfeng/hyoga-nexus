@@ -13,7 +13,6 @@ import {
   ScheduleOutlined,
   StockOutlined,
   SunOutlined,
-  UnorderedListOutlined,
 } from "@ant-design/icons";
 import { ProConfigProvider, ProLayout } from "@ant-design/pro-components";
 import {
@@ -29,7 +28,6 @@ import { WorkspaceTabs } from "./components/WorkspaceTabs";
 import { Market, StockDetailPage } from "./Market";
 import { JobsPage } from "./pages/JobsPage";
 import { LoginPage } from "./pages/LoginPage";
-import { PoolsPage } from "./pages/PoolsPage";
 import { SecurityPage } from "./pages/SecurityPage";
 import {
   DEFAULT_THEME_SETTINGS,
@@ -77,7 +75,6 @@ const MENU_GROUPS: MenuGroupDef[] = [
     name: "采集管理",
     icon: <ScheduleOutlined />,
     children: [
-      { key: "/pools", title: "股票清单", icon: <UnorderedListOutlined /> },
       { key: "/jobs", title: "计划任务", icon: <HistoryOutlined /> },
     ],
   },
@@ -119,8 +116,8 @@ const PRO_LAYOUT_ROUTE = {
 const DEFAULT_OPEN_KEYS = MENU_GROUPS.map((g) => g.path);
 
 const HOME_TAB: WorkspaceTab = {
-  key: "/pools",
-  title: "股票清单",
+  key: "/market",
+  title: "行情数据",
   kind: "static",
 };
 
@@ -129,8 +126,8 @@ const TABS_STORAGE_KEY = "guanlan:open-tabs:v1";
 function parseHashKey(): TabKey | null {
   if (typeof window === "undefined") return null;
   const raw = decodeURIComponent(window.location.hash.replace(/^#/, ""));
+  if (raw === "/pools") return HOME_TAB.key;
   if (
-    raw === "/pools" ||
     raw === "/market" ||
     raw === "/jobs" ||
     raw === "/security"
@@ -158,7 +155,8 @@ function loadInitialTabs(): { tabs: WorkspaceTab[]; activeKey: TabKey } {
                 t &&
                 typeof t.key === "string" &&
                 typeof t.title === "string" &&
-                (t.kind === "static" || t.kind === "stock"),
+                ((t.kind === "static" && STATIC_MENUS.some((m) => m.key === t.key)) ||
+                  (t.kind === "stock" && t.key.startsWith("/market/"))),
             )
             .map((t) => {
               if (t.kind === "static") {
@@ -283,8 +281,8 @@ function WorkspaceShell({
         const index = prev.findIndex((t) => t.key === targetKey);
         if (index === -1) return prev;
         if (prev.length === 1) {
-          if (prev[0].key === "/pools") return prev;
-          setActiveKey("/pools");
+          if (prev[0].key === "/market") return prev;
+          setActiveKey("/market");
           return [HOME_TAB];
         }
         const next = prev.filter((t) => t.key !== targetKey);
@@ -323,7 +321,7 @@ function WorkspaceShell({
 
   const closeAllTabs = useCallback(() => {
     setTabs([HOME_TAB]);
-    setActiveKey("/pools");
+    setActiveKey("/market");
   }, []);
 
   useEffect(() => {
@@ -392,7 +390,7 @@ function WorkspaceShell({
           // 忽略本地存储异常
         }
         setTabs([HOME_TAB]);
-        setActiveKey("/pools");
+        setActiveKey("/market");
         return;
       }
       if (v.path === "jobs" || v.path === "daily-sync") {
@@ -593,7 +591,6 @@ function WorkspaceShell({
                   tabs={tabs}
                   activeKey={currentTab.key}
                   counters={{
-                    pools: data.pools.length,
                     quotes: marketCached?.rows.length,
                     jobs: data.jobs.length,
                     runningJobs,
@@ -618,17 +615,6 @@ function WorkspaceShell({
         )}
 
         <div className="gl-page-viewport">
-          {currentTab.key === "/pools" && (
-            <PoolsPage
-              pools={data.pools}
-              busy={busy}
-              refreshing={isFetching}
-              onRefresh={() => void refetch()}
-              onCreatePool={(payload) => send("pools", payload)}
-              onDeletePool={(id) => send("pools/" + id, undefined, "DELETE")}
-              onGeneratePlan={() => send("jobs")}
-            />
-          )}
 
           {currentTab.key === "/market" && (
             <Market

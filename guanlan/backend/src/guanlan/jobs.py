@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from . import schedules, sync
 from .config import Settings
-from .service import audit, preview
+from .service import audit, preview, task_inputs
 
 
 def submit(
@@ -19,7 +19,7 @@ def submit(
     trigger_type: str = "manual",
 ) -> int:
     """同键返回原任务，首次提交时冻结清单。调度和手动请求分命名空间。"""
-    payload = db.execute("SELECT mode,symbols FROM pool ORDER BY id").fetchall()
+    payload = task_inputs(db, schedule_code)
     row = db.execute(
         """INSERT INTO job(request_key,payload,schedule_code,trigger_type)
            VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
@@ -38,11 +38,11 @@ def run_schedule_now(
 ) -> int | None:
     """按计划任务编码立即手动触发一次执行；任务不存在返回 None，空清单或忙碌抛 ValueError。"""
     row = db.execute(
-        "SELECT code,kind FROM schedule_task WHERE code=%s", (code,)
+        "SELECT code,kind FROM schedule_task WHERE code=%s FOR UPDATE", (code,)
     ).fetchone()
     if not row:
         return None
-    if not db.execute("SELECT 1 FROM pool LIMIT 1").fetchone():
+    if not task_inputs(db, code):
         raise ValueError("busy_or_empty")
 
     if row["kind"] == "daily":
@@ -70,9 +70,7 @@ def run_schedule_now(
 
 
 def schedule(db: Connection, now: datetime | None = None) -> None:
-    """扫描已启用且到期的计划任务并派发执行；未创建清单时不派发。"""
-    if not db.execute("SELECT 1 FROM pool LIMIT 1").fetchone():
-        return
+    """扫描已启用且到期的计划任务并派发执行；空范围不派发。"""
     current = (
         datetime.now(UTC)
         if now is None
@@ -87,6 +85,8 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
     ).fetchall()
 
     for row in due_rows:
+        if not task_inputs(db, row["code"]):
+            continue
         tz_name = row["timezone"] or schedules.DEFAULT_TIMEZONE
         slot_local = row["next_run_at"].astimezone(ZoneInfo(tz_name))
         slot_stamp = slot_local.strftime("%Y%m%d%H%M")

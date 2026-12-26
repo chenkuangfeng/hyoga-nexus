@@ -58,7 +58,7 @@ export function LoginPage({
             登录个人工作台
           </Typography.Title>
           <Typography.Text type="secondary">
-            独立双市场股票研究、清单采集与历史日线工作台
+            独立双市场股票研究、计划任务与历史日线工作台
           </Typography.Text>
         </div>
 

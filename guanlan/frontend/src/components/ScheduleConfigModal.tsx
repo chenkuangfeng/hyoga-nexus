@@ -34,6 +34,8 @@ const CRON_PRESETS = [
 const DAILY_TIME_PRESETS = ["00:00", "08:30", "18:00", "18:30", "20:00"];
 
 export interface ScheduleUpdatePayload {
+  scope?: ScheduleTask["scope"];
+  requests_per_minute?: number;
   name: string;
   description: string;
   enabled: boolean;
@@ -63,6 +65,29 @@ export function ScheduleConfigModal({
   onPreview,
   onSave,
 }: ScheduleConfigModalProps) {
+  const [custom, setCustom] = useState(false);
+  const [codes, setCodes] = useState("");
+  const [years, setYears] = useState(3);
+  const [rate, setRate] = useState(60);
+  const symbols = useMemo(
+    () => [
+      ...new Set(
+        codes
+          .toUpperCase()
+          .split(/[\s,，;；、]+/)
+          .filter(Boolean),
+      ),
+    ],
+    [codes],
+  );
+  const invalid = symbols.find(
+    (s) => !/^(?:(SH|SZ|BJ)\.[0-9]{6}|HK\.[0-9]{5})$/.test(s),
+  );
+  const scopeError = invalid
+    ? "无效代码 " + invalid.slice(0, 24)
+    : symbols.length > 10000
+      ? "一次最多配置 10000 个代码"
+      : "";
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [enabled, setEnabled] = useState(false);
@@ -81,6 +106,10 @@ export function ScheduleConfigModal({
 
   useEffect(() => {
     if (!task) return;
+    setCustom(Boolean(task.scope));
+    setCodes(task.scope?.symbols.join(", ") ?? "");
+    setYears(task.scope?.years ?? 3);
+    setRate(task.requests_per_minute ?? 60);
     setName(task.name);
     setDescription(task.description);
     setEnabled(task.enabled);
@@ -152,7 +181,10 @@ export function ScheduleConfigModal({
 
   const handleSubmit = () => {
     if (!task || !name.trim() || previewError) return;
+    if (scopeError) return;
     onSave(task.code, {
+      ...(custom ? { scope: { symbols, years } } : {}),
+      ...(task.network ? { requests_per_minute: rate } : {}),
       name: name.trim(),
       description: description.trim(),
       enabled,
@@ -176,7 +208,7 @@ export function ScheduleConfigModal({
           key="save"
           type="primary"
           loading={busy}
-          disabled={!name.trim() || Boolean(previewError)}
+          disabled={!name.trim() || Boolean(previewError || scopeError)}
           onClick={handleSubmit}
         >
           保存配置
@@ -191,7 +223,7 @@ export function ScheduleConfigModal({
               maxLength={64}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="例如 清单日线同步"
+              placeholder="例如 日线同步"
             />
           </Form.Item>
 
@@ -205,6 +237,71 @@ export function ScheduleConfigModal({
             />
           </Form.Item>
 
+          <Form.Item
+            label={task.network ? "抓取范围" : "预览范围"}
+            validateStatus={scopeError ? "error" : undefined}
+            help={
+              scopeError ||
+              (custom
+                ? symbols.length
+                  ? `已选 ${symbols.length} 只，自动去重。仅影响本任务。`
+                  : "空范围不会派发任务。"
+                : "未单独设置，沿用已有授权（如有）。输入代码后仅使用本任务范围。")
+            }
+          >
+            <Input.TextArea
+              aria-label="证券范围"
+              rows={2}
+              value={codes}
+              placeholder="可批量粘贴 SH.600519、SZ.300750、BJ.920001、HK.00700，使用逗号或换行"
+              onChange={(e) => {
+                setCustom(true);
+                setCodes(e.target.value);
+              }}
+            />
+            <Button
+              type="link"
+              size="small"
+              onClick={() => {
+                setCustom(true);
+                setCodes("");
+              }}
+            >
+              清空范围
+            </Button>
+          </Form.Item>
+          <Form.Item
+            label="历史回溯"
+            extra="从最近可采日期向前回溯，已有数据按增量更新。"
+          >
+            <Select
+              aria-label="历史回溯"
+              value={custom ? years : undefined}
+              placeholder="输入代码后设置年数"
+              disabled={!custom}
+              options={Array.from({ length: 10 }, (_, i) => ({
+                value: i + 1,
+                label: `近 ${i + 1} 年`,
+              }))}
+              onChange={setYears}
+            />
+          </Form.Item>
+          {task.network && (
+            <Form.Item
+              label="日线来源与请求上限"
+              extra="腾讯主入口优先，沪深港可用腾讯备用入口。共享限额，限流后至少冷却 5 分钟。独立供应商待验证。"
+            >
+              <Select
+                aria-label="每分钟请求上限"
+                value={rate}
+                onChange={setRate}
+                options={[6, 12, 30, 60, 120, 200].map((n) => ({
+                  value: n,
+                  label: `每分钟最多 ${n} 次`,
+                }))}
+              />
+            </Form.Item>
+          )}
           <Form.Item label="自动定时调度">
             <Space>
               <Switch
@@ -215,7 +312,7 @@ export function ScheduleConfigModal({
               <Typography.Text type="secondary">
                 {enabled
                   ? task.network
-                    ? "已启用（将按配置频率自动联网同步清单内标的）"
+                    ? "已启用（将按配置频率自动联网同步本任务范围内的标的）"
                     : "已启用（将按配置频率自动离线生成计划预览）"
                   : "已停用（仅支持手动点击「立即执行」）"}
               </Typography.Text>
@@ -286,7 +383,9 @@ export function ScheduleConfigModal({
                     max={intervalUnit === "minutes" ? 1440 : 168}
                     precision={0}
                     value={intervalEvery}
-                    onChange={(v) => setIntervalEvery(typeof v === "number" ? v : 15)}
+                    onChange={(v) =>
+                      setIntervalEvery(typeof v === "number" ? v : 15)
+                    }
                   />
                   <Select
                     aria-label="间隔单位"
@@ -330,7 +429,9 @@ export function ScheduleConfigModal({
                 {CRON_PRESETS.map((item) => (
                   <Tag
                     key={item.expr}
-                    color={cronExpr.trim() === item.expr ? "processing" : undefined}
+                    color={
+                      cronExpr.trim() === item.expr ? "processing" : undefined
+                    }
                     style={{ cursor: "pointer" }}
                     onClick={() => setCronExpr(item.expr)}
                   >

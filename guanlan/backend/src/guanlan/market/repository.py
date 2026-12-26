@@ -5,6 +5,7 @@ from datetime import date
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
+from ..service import daily_symbols
 from .contracts import Page
 
 
@@ -38,12 +39,15 @@ def save(db: Connection, job_id: int, symbol: str, start: date, page: Page) -> i
 
 
 def summary(db: Connection) -> list[dict]:
-    """返回仍在清单中的证券及最近实收记录，未同步也保留行。"""
-    return db.execute("""
-      WITH active AS (SELECT DISTINCT jsonb_array_elements_text(symbols) AS symbol FROM pool)
+    """返回日线范围内的证券及最近实收记录，未同步也保留行。"""
+    return db.execute(
+        """
+      WITH active AS (SELECT unnest(%s::text[]) AS symbol)
       SELECT a.symbol,s.name,s.checked_at,b.day,b.closing,b.currency,b.provider,b.adjust,
              stats.first_day,stats.bars
       FROM active a LEFT JOIN daily_source s USING(symbol)
       LEFT JOIN LATERAL (SELECT * FROM daily_bar WHERE symbol=a.symbol ORDER BY day DESC,fetched_at DESC LIMIT 1) b ON true
       LEFT JOIN LATERAL (SELECT min(day) first_day,count(DISTINCT day) bars FROM daily_bar WHERE symbol=a.symbol) stats ON true
-      ORDER BY a.symbol""").fetchall()
+      ORDER BY a.symbol""",
+        (daily_symbols(db),),
+    ).fetchall()

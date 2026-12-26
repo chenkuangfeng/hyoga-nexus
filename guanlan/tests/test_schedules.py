@@ -190,3 +190,56 @@ def test_schedules_api_lifecycle(cfg):
         assert logs[0]["trigger_type"] == "manual"
         assert logs[1]["state"] == "cancelled"
         assert c.get("schedules/daily_sync/logs").json() == []
+
+
+def test_independent_scope(cfg):
+    """分别配置两个任务，无清单也能预览和排队，全程不启动联网 worker。"""
+    from guanlan import sync
+
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("login", json={"password": "test-password"}).is_success
+        daily = "schedules/daily_sync"
+        for symbols, years in [(["600519"], 3), (["HK.00700"], 0), ([], 11)]:
+            assert (
+                c.patch(
+                    daily, json={"scope": {"symbols": symbols, "years": years}}
+                ).status_code
+                == 422
+            )
+        scope = {"symbols": ["HK.00700"], "years": 5}
+        assert c.patch(daily, json={"scope": scope}).json()["scope"] == scope
+        assert (
+            c.patch(daily, json={"schedule_config": {"time": "19:00"}}).json()["scope"]
+            == scope
+        )
+        assert [x["symbol"] for x in c.get("market").json()["rows"]] == scope["symbols"]
+        plan = {"symbols": ["SH.600519"] * 2, "years": 2}
+        assert c.patch("schedules/plan_preview", json={"scope": plan}).is_success
+        assert not c.get("workspace").json()["jobs"]
+        with cfg.db() as db:
+            jobs.schedule(db, datetime(2090, 1, 1, tzinfo=UTC))
+            assert db.execute("SELECT count(*) n FROM job").fetchone()["n"] == 1
+        assert jobs.run_one(cfg)
+        assert c.get("workspace").json()["jobs"][0]["result"] == [
+            {"symbol": "SH.600519", "mode": "custom", "years": 2}
+        ]
+        assert (
+            c.post(daily + "/run", headers={"Idempotency-Key": "scoped"}).status_code
+            == 202
+        )
+        with cfg.db() as db:
+            assert sync.eligible(db, "HK.00700", 5)
+            assert not sync.eligible(db, "HK.00700", 6)
+            assert not sync.eligible(db, "SH.600519", 1)
+            assert db.execute("SELECT payload FROM job WHERE kind='daily'").fetchone()[
+                "payload"
+            ] == [{"symbol": "HK.00700", "mode": "custom", "years": 5}]
+        assert c.post(
+            "pools", json={"name": "旧", "mode": "deep", "symbols": ["HK.00700"]}
+        ).is_success
+        assert c.patch(daily, json={"scope": {"symbols": [], "years": 1}}).is_success
+        assert not c.get("market").json()["rows"]
+        assert c.get("market/HK.00700").status_code == 404
+        with cfg.db() as db:
+            assert not sync.eligible(db, "HK.00700", 5)

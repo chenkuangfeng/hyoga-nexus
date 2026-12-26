@@ -22,7 +22,7 @@ def enqueue(
     existing = db.execute("SELECT id FROM job WHERE request_key=%s", (key,)).fetchone()
     if existing:
         return existing["id"]
-    payload = service.preview(db.execute("SELECT mode,symbols FROM pool").fetchall())
+    payload = service.preview(service.task_inputs(db, schedule_code))
     if not payload:
         return None
     row = db.execute(
@@ -39,7 +39,14 @@ def enqueue(
 
 
 def eligible(db: Connection, symbol: str, years: int) -> bool:
-    """退池后失效，精养降级禁止继续长窗补采。"""
+    """每次重新核对当前授权，缩短窗口或撤销代码后旧任务不得继续。"""
+    row = db.execute(
+        "SELECT schedule_config->'scope' AS scope FROM schedule_task WHERE code='daily_sync' FOR SHARE"
+    ).fetchone()
+    if not row:
+        return False
+    if row["scope"] is not None:
+        return years <= row["scope"]["years"] and symbol in row["scope"]["symbols"]
     return bool(
         db.execute(
             """SELECT id FROM pool WHERE symbols ? %s
@@ -77,7 +84,33 @@ def authorize(
 def run(settings: Settings, task: dict) -> None:
     """逐片保存并报告每只股票的行数和错误码，已提交页在接管后可复用。"""
     to = market.cutoff(datetime.now(market.ZONE))
-    router = market.DailyRouter()
+
+    # 同一时间只有一个日线任务。任务重试或再次手动启动也必须尊重冷却。
+    def cool_down(vendor: str, seconds: float) -> None:
+        with settings.db() as db:
+            db.execute(
+                """INSERT INTO source_cooldown(vendor,retry_at)
+                VALUES (%s, now() + make_interval(secs => %s))
+                ON CONFLICT(vendor) DO UPDATE SET retry_at =
+                greatest(source_cooldown.retry_at, excluded.retry_at)""",
+                (vendor, seconds),
+            )
+
+    with settings.db() as db:
+        config = db.execute(
+            "SELECT schedule_config FROM schedule_task WHERE code='daily_sync'"
+        ).fetchone()["schedule_config"]
+        blocked = {
+            row["vendor"]
+            for row in db.execute(
+                "SELECT vendor FROM source_cooldown WHERE retry_at > now()"
+            )
+        }
+    router = market.DailyRouter(
+        requests_per_minute=config.get("requests_per_minute", 60),
+        blocked=blocked,
+        on_limit=cool_down,
+    )
     results = []
     with httpx.Client(timeout=8, follow_redirects=False) as client:
         for i, item in enumerate(task["payload"]):

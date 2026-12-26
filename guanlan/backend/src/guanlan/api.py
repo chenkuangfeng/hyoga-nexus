@@ -37,6 +37,8 @@ class SchedulePreviewRequest(BaseModel):
 
 
 class ScheduleUpdateRequest(BaseModel):
+    requests_per_minute: int | None = Field(None, strict=True, ge=6, le=200)
+    scope: service.TaskScope | None = None
     name: str | None = Field(default=None, min_length=1, max_length=64)
     description: str | None = Field(default=None, max_length=256)
     enabled: bool | None = None
@@ -166,7 +168,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
 
     @app.get("/api/v1/market")
     def quotes(db: Connection = authenticated):
-        """只读已入库的当前清单，不触发补采。"""
+        """只读已入库的当前日线范围，不触发补采。"""
         return {
             "rows": market.summary(db),
             "automatic": db.execute("SELECT daily_sync FROM owner_account").fetchone()[
@@ -176,10 +178,8 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
 
     @app.get("/api/v1/market/{symbol}")
     def history(symbol: str, db: Connection = authenticated):
-        """展示最近 90 条实际日线；清单外不通过此入口返回历史。"""
-        if not db.execute(
-            "SELECT 1 FROM pool WHERE symbols ? %s", (symbol,)
-        ).fetchone():
+        """展示最近 90 条实际日线；任务范围外不通过此入口返回历史。"""
+        if symbol not in service.daily_symbols(db):
             raise HTTPException(404, "not_in_watchlist")
         return db.execute(
             """SELECT day,opening,high,low,closing,fetched_at,provider,currency,adjust
@@ -305,6 +305,8 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             updated = schedules.update_task(
                 db,
                 code,
+                requests_per_minute=data.requests_per_minute,
+                scope=data.scope,
                 name=data.name,
                 description=data.description,
                 enabled=data.enabled,

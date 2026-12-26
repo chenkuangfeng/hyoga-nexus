@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("个人登录、清单和异步计划", async ({ page }) => {
+test("个人登录与行情首页", async ({ page }) => {
   const password = process.env.GUANLAN_E2E_PASSWORD;
   test.skip(!password, "仅在已初始化的独立测试库运行");
   const errors: string[] = [];
@@ -8,22 +8,11 @@ test("个人登录、清单和异步计划", async ({ page }) => {
   await page.goto("http://127.0.0.1:8710");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
-  await page.getByText("新建清单").click();
-  const name = "回归" + Date.now();
-  await page.getByLabel("名称").fill(name);
-  await page.getByPlaceholder(/SH.600519/).fill("SH.600519 HK.00700");
-  await page.getByRole("button", { name: /保\s*存/ }).click();
-  await expect(page.getByText(name)).toBeVisible();
+  await expect(page.getByText("日线行情", { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
-  await page.getByText("生成采集计划").click();
-  await expect(page.getByText("已完成").first()).toBeVisible({
-    timeout: 10000,
-  });
-  await page.locator(".ant-table-row-expand-icon").first().click();
-  await expect(page.getByText(/HK.00700 ·/)).toBeVisible();
   await page.getByText("退出登录").click();
   await expect(page.getByLabel("工作台密码")).toBeVisible();
   expect(errors).toEqual([]);
@@ -296,10 +285,20 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
   });
 
-  await page.goto(previewUrl!);
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("guanlan:open-tabs:v1")) {
+      localStorage.setItem("guanlan:open-tabs:v1", JSON.stringify([{ key: "/pools", kind: "static", title: "股票清单" }]));
+    }
+  });
+  await page.goto(previewUrl! + "#/pools");
   await page.getByLabel("工作台密码").fill("test-password-123");
   await page.keyboard.press("Enter");
-  await expect(page.getByText("核心观察")).toBeVisible();
+  await expect(page.getByText("股票清单", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "字段字典" }).click();
+  await page.getByLabel("检索字段").fill("exit_cash");
+  await expect(page.getByText("退市现金对价")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("日线行情", { exact: true })).toBeVisible();
 
   // 验证左侧三大分组默认展开可见，并依次通过子菜单打开多个业务 Tab
   await expect(page.getByText("采集管理", { exact: true })).toBeVisible();
@@ -318,6 +317,8 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
     .filter({ hasText: "清单日线同步" })
     .first();
   await syncRow.getByRole("button", { name: /配置/ }).click();
+  await page.getByLabel("证券范围").fill("HK.00700, SH.600519, HK.00700");
+  await expect(page.getByText(/已选 2 只/)).toBeVisible();
   await page.getByText("固定间隔", { exact: true }).click();
   await expect(page.getByText(/频率预览：每 60 分钟/)).toBeVisible();
   await page.getByText("Cron 表达式", { exact: true }).click();
@@ -325,6 +326,7 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
   await expect(page.getByText(/频率预览：Cron · 5 18 \* \* 1-5/)).toBeVisible();
   await page.getByLabel("启用自动调度").click();
   await page.getByRole("button", { name: /保存配置/ }).click();
+  await expect(syncRow.getByText("2 只 · 近 3 年")).toBeVisible();
   await expect(syncRow.getByText("Cron · 5 18 * * 1-5")).toBeVisible();
 
   await syncRow.getByRole("button", { name: /立即执行/ }).click();

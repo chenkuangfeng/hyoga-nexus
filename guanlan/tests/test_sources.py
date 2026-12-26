@@ -127,3 +127,39 @@ def test_fallback_job(cfg, monkeypatch, remove):
             assert row["state"] == "succeeded"
             assert result["attempts"][1]["provider"] == "tencent_web"
             assert bars == [{"provider": "tencent_web"}]
+
+
+def test_persistent_vendor_limit(cfg, monkeypatch):
+    """同源不同入口、不同任务共享 429，服务器要求的较长冷却优先。"""
+    from guanlan import schedules, service
+
+    pauses = []
+    monkeypatch.setattr(routing, "sleep", pauses.append)
+
+    def throttle(*args):
+        httpx.Response(
+            429,
+            headers={"Retry-After": "720"},
+            request=httpx.Request("GET", "https://example.invalid"),
+        ).raise_for_status()
+
+    monkeypatch.setattr(tencent, "primary", throttle)
+    monkeypatch.setattr(
+        tencent, "secondary", lambda *args: pytest.fail("同源备用入口不应被调用")
+    )
+    with cfg.db() as db:
+        schedules.update_task(
+            db,
+            "daily_sync",
+            scope=service.TaskScope(symbols=["HK.00700"], years=1),
+            requests_per_minute=30,
+        )
+    for key in ["manual:test1", "manual:test2"]:
+        with cfg.db() as db:
+            assert sync.enqueue(db, key)
+        assert jobs.run_one(cfg)
+    assert pauses == [2]
+    with cfg.db() as db:
+        assert db.execute(
+            "SELECT retry_at > now()+interval '10 minutes' AS ok FROM source_cooldown WHERE vendor='tencent'"
+        ).fetchone()["ok"]

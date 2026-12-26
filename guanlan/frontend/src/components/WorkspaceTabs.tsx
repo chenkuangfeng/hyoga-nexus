@@ -10,12 +10,10 @@ import {
   ReloadOutlined,
   SafetyCertificateOutlined,
   StockOutlined,
-  UnorderedListOutlined,
 } from "@ant-design/icons";
 import type { StaticTabKey, TabKey, WorkspaceTab } from "../types";
 
 export interface TabCounters {
-  pools: number;
   quotes?: number;
   jobs: number;
   runningJobs: number;
@@ -37,8 +35,6 @@ interface WorkspaceTabsProps {
 
 function getTabIcon(key: TabKey): ReactNode {
   switch (key) {
-    case "/pools":
-      return <UnorderedListOutlined />;
     case "/market":
       return <StockOutlined />;
     case "/jobs":
@@ -59,8 +55,6 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
     return tab.stockName ? `${tab.symbol} · ${tab.stockName}` : `${tab.symbol}`;
   }
   switch (tab.key as StaticTabKey) {
-    case "/pools":
-      return `${tab.title} (${counters.pools})`;
     case "/market":
       return counters.quotes !== undefined
         ? `${tab.title} (${counters.quotes})`
@@ -91,7 +85,7 @@ export function WorkspaceTabs({
   onRefresh,
 }: WorkspaceTabsProps) {
   const canCloseTab = (tab: WorkspaceTab) =>
-    tabs.length > 1 || tab.key !== "/pools";
+    tabs.length > 1 || tab.key !== "/market";
 
   const buildContextMenu = (target: WorkspaceTab): MenuProps["items"] => {
     const index = tabs.findIndex((t) => t.key === target.key);
@@ -133,7 +127,7 @@ export function WorkspaceTabs({
         key: "close-all",
         icon: <CloseCircleOutlined />,
         label: "关闭全部回首页",
-        disabled: tabs.length === 1 && tabs[0].key === "/pools",
+        disabled: tabs.length === 1 && tabs[0].key === "/market",
         onClick: () => onCloseAll(),
       },
     ];

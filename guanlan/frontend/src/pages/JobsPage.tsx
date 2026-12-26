@@ -120,6 +120,9 @@ export function JobsPage({
         <div>
           <Space size={6} wrap>
             <Typography.Text strong>{task.name}</Typography.Text>
+            <Tag>{task.scope
+              ? task.scope.symbols.length ? `${task.scope.symbols.length} 只 · 近 ${task.scope.years} 年` : "范围为空"
+              : hasPools ? "沿用已有授权" : "待配置范围"}</Tag>
             <Tag color={task.network ? "geekblue" : "default"}>
               {task.network ? "联网采集" : "本地离线"}
             </Tag>
@@ -241,16 +244,17 @@ export function JobsPage({
       align: "right",
       render: (_, task) => {
         const running = Boolean(task.active_job);
-        const disableRun = !hasPools || (task.kind === "daily" && running);
+        const hasScope = task.scope ? task.scope.symbols.length > 0 : hasPools;
+        const disableRun = !hasScope || (task.kind === "daily" && running);
         return (
           <Space size={4} wrap>
             <Tooltip
               title={
-                !hasPools
-                  ? "请先在股票清单中添加证券"
+                !hasScope
+                  ? "请在本任务配置中设置证券范围"
                   : task.kind === "daily" && running
                     ? "当前已有日线同步正在运行"
-                    : "立即按当前清单执行一次"
+                    : "立即按已有范围执行一次"
               }
             >
               <Button

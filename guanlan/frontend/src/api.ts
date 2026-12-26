@@ -14,7 +14,7 @@ export const queryClient = new QueryClient({
 });
 
 const ERROR_MESSAGES: Record<string, string> = {
-  busy_or_empty: "请先添加股票或等待当前同步结束",
+  busy_or_empty: "请设置任务范围或等待当前同步结束",
   invalid_login: "密码错误或尚未初始化账号",
   duplicate_pool: "该清单名称已存在",
   invalid_input: "请检查名称、说明和证券代码格式",
@@ -22,7 +22,7 @@ const ERROR_MESSAGES: Record<string, string> = {
     "执行频率配置无效：请检查时间格式、固定间隔下限（不少于 15 分钟）或 5 位 Cron 表达式",
   missing_master_key: "服务端未配置主密钥",
   not_active: "当前没有排队或运行中的任务",
-  not_in_watchlist: "该证券不在当前有效清单内",
+  not_in_watchlist: "该证券不在日线任务范围内",
   not_found: "请求的记录不存在或已被移除",
 };
 

@@ -28,13 +28,13 @@ def upgrade():
       schedule_type, schedule_config, timezone, next_run_at
     ) VALUES (
       'plan_preview',
-      '清单采集计划预览',
-      '离线合并当前轻养与精养清单的证券窗口，生成采集计划预览，不触发外部联网请求。',
+      '采集范围预览',
+      '离线核对本任务的证券和回溯范围，生成采集计划预览，不触发外部联网请求。',
       'preview',
       false,
       true,
       'daily',
-      '{"time":"00:00","weekdays_only":false}'::jsonb,
+      '{"time":"00:00","weekdays_only": false}'::jsonb,
       'Asia/Shanghai',
       ((now() AT TIME ZONE 'Asia/Shanghai')::date::timestamp AT TIME ZONE 'Asia/Shanghai')
     ) ON CONFLICT (code) DO NOTHING;
@@ -44,13 +44,13 @@ def upgrade():
       schedule_type, schedule_config, timezone, next_run_at
     ) VALUES (
       'daily_sync',
-      '清单日线同步',
-      '联网拉取已授权清单内沪深京港股票的不复权日线，默认关闭自动调度，需用户显式开启。',
+      '日线同步',
+      '联网拉取本任务范围内沪深京港股票的不复权日线，默认关闭自动调度，需用户显式开启。',
       'daily',
       true,
       COALESCE((SELECT daily_sync FROM owner_account LIMIT 1), false),
       'daily',
-      '{"time":"18:00","weekdays_only":false}'::jsonb,
+      '{"time":"18:00","weekdays_only": false}'::jsonb,
       'Asia/Shanghai',
       CASE
         WHEN COALESCE((SELECT daily_sync FROM owner_account LIMIT 1), false) THEN

@@ -1,8 +1,9 @@
 """清单日线按能力顺序尝试。每次网络操作前重新核验授权。"""
 
 from collections.abc import Callable
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import InvalidOperation
+from email.utils import parsedate_to_datetime
 from time import sleep
 
 import httpx
@@ -22,6 +23,20 @@ RECOVERABLE = frozenset(
         "rate_limited",
     }
 )
+
+
+def retry_seconds(value: str | None) -> float:
+    """429 至少冷却五分钟，兼容 Retry-After 秒数及 HTTP 日期。"""
+    if value:
+        try:
+            if value.isascii() and value.isdecimal():
+                return max(300, int(value))
+            return max(
+                300, (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()
+            )
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return 300
 
 
 def read_page(
@@ -47,9 +62,18 @@ def read_page(
 class DailyRouter:
     """任务级入口快照和限流状态。相同供应商的多个域名共享限流。"""
 
-    def __init__(self, sources: tuple[Source, ...] | None = None):
+    def __init__(
+        self,
+        sources: tuple[Source, ...] | None = None,
+        *,
+        requests_per_minute: int = 60,
+        blocked: set[str] | None = None,
+        on_limit: Callable[[str, float], None] | None = None,
+    ):
+        self.interval = 60 / requests_per_minute
+        self.on_limit = on_limit
         self.sources = daily_sources() if sources is None else sources
-        self.blocked: set[str] = set()
+        self.blocked = set(blocked or ())
 
     def fetch(
         self,
@@ -70,7 +94,7 @@ class DailyRouter:
                 if error == "unsupported_market":
                     error = "rate_limited"
                 continue
-            sleep(0.3)
+            sleep(self.interval)
             authorize()
             record = {
                 "provider": source.key,
@@ -87,4 +111,12 @@ class DailyRouter:
                     raise
                 if error == "rate_limited":
                     self.blocked.add(source.vendor)
+                    cause = exc.__cause__
+                    hint = (
+                        cause.response.headers.get("Retry-After")
+                        if isinstance(cause, httpx.HTTPStatusError)
+                        else None
+                    )
+                    if self.on_limit:
+                        self.on_limit(source.vendor, retry_seconds(hint))
         raise SourceError(error)
