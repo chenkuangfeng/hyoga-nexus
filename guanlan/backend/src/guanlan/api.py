@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import jobs, market, schedules, service, watchlist
 from .background import background
-from .collection import query
+from .collection import engine, query
 from .collection.catalog import Selection, supported
 from .config import Settings
 
@@ -157,7 +157,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             "watchlist_symbols": watch_symbols,
             "watchlist_markets": watchlist.list_markets(db),
             "jobs": db.execute(
-                """SELECT id,kind,schedule_code,trigger_type,created,finished_at,
+                """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,trigger_type,created,finished_at,
                           state,generation,progress,result,error
                    FROM job ORDER BY id DESC LIMIT 30"""
             ).fetchall(),
@@ -189,6 +189,14 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     ):
         """批量添加自选股，并自动纳入后续个股类采集范围。"""
         return watchlist.add_items(db, data)
+
+    @app.post("/api/v1/watchlist/items/{symbol}/collect", status_code=202)
+    def collect_stock(symbol: str, db: Connection = authenticated):
+        """提交单股联网采集，返回新建或复用的任务编号。"""
+        result = engine.enqueue_stock(db, symbol, f"stock:{uuid4()}")
+        if not result:
+            raise HTTPException(404, "not_found")
+        return result
 
     @app.patch("/api/v1/watchlist/items/{symbol}")
     def update_watchlist_item(
@@ -326,7 +334,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     def get_job(job_id: int, db: Connection = authenticated):
         """独立按 ID 查询进度，断线或任务离开最近列表后仍可读取。"""
         row = db.execute(
-            """SELECT id,kind,schedule_code,trigger_type,created,finished_at,
+            """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,trigger_type,created,finished_at,
                       state,generation,progress,result,error
                FROM job WHERE id=%s""",
             (job_id,),

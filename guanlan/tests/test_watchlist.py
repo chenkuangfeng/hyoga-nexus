@@ -456,3 +456,58 @@ def test_missing_quote_refresh(cfg, monkeypatch):
         assert items["SH.600519"]["volume"] == 10000
         assert items["SH.600519"]["amount"] == 15000000
         assert items["HK.00700"]["latest_close"] is None
+
+
+def test_collect_one_stock(cfg, monkeypatch):
+    """单股任务只冻结可联网个股项，移出重加不能继续旧任务。"""
+    from guanlan.collection import engine
+    from guanlan.collection.catalog import PUBLIC, available_markets
+
+    path = "watchlist/items/SH.600519/collect"
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        assert c.post(path).status_code == 401
+        assert c.post("login", json={"password": "test-password"}).is_success
+        assert c.post(path).status_code == 404
+        assert c.post("watchlist/items", json={"symbols": ["SH.600519", "HK.00700"]}).is_success
+        first = c.post(path)
+        assert first.status_code == 202
+        jid = first.json()["job_id"]
+        assert c.post(path).json() == {"job_id": jid, "reused": True}
+        assert c.get(f"jobs/{jid}").json()["stock_symbol"] == "SH.600519"
+        with cfg.db() as db:
+            task = jobs.claim(db)
+            assert task["id"] == jid and task["schedule_code"] is None
+            plan = task["payload"]["selection"]
+            assert plan["years"] == 10
+            assert resolve_targets(plan, ["HK.00700"]) == [
+                (ds, "SH", ["SH.600519"]) for ds in OWNER
+                if ds not in PUBLIC and "SH" in available_markets("auto", ds)
+            ]
+            engine.guard(db, task, 12)
+        assert c.delete("watchlist/items/SH.600519").is_success
+        assert c.post("watchlist/items", json={"symbols": ["SH.600519"]}).is_success
+        with cfg.db() as db, pytest.raises(engine.Stopped):
+            engine.guard(db, task, 15)
+
+        # 用空响应跑完港股队列，检查工作进程实际传给各来源的范围。
+        seen = set()
+
+        def fetch(call, ds, market, symbols, start, end, cache):
+            assert market == "HK" and symbols == ["HK.00700"]
+            seen.add(ds)
+            return []
+
+        def daily(settings, task, client, symbol, result, check, authorize):
+            assert symbol == "HK.00700"
+            seen.add("日线")
+
+        for provider in feeds.ADAPTERS:
+            monkeypatch.setitem(feeds.ADAPTERS, provider, fetch)
+        monkeypatch.setattr(engine.sync, "collect", daily)
+        hk = c.post("watchlist/items/HK.00700/collect").json()
+        assert jobs.run_one(cfg)
+        assert seen == {
+            ds for ds in OWNER if ds not in PUBLIC and "HK" in available_markets("auto", ds)
+        }
+        assert c.get(f"jobs/{hk['job_id']}").json()["progress"] == 100

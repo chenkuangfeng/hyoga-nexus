@@ -96,6 +96,7 @@ export interface SchedulePreviewResult {
 }
 
 export interface Job {
+  stock_symbol?: string | null;
   id: number;
   kind: string;
   schedule_code?: string | null;

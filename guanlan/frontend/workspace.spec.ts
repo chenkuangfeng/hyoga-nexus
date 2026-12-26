@@ -231,6 +231,9 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     if (!loggedIn) {
       return route.fulfill({ status: 401, json: { detail: "login_required" } });
     }
+    if (path === "watchlist/items/HK.00700/collect" && req.method() === "POST") {
+      return route.fulfill({ status: 202, json: { job_id: 93, reused: false } });
+    }
     if (path === "watchlist/refresh" && req.method() === "POST") {
       if (req.postData()) {
         const { symbols } = req.postDataJSON();
@@ -520,6 +523,10 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByText("数据中心", { exact: true })).toBeVisible();
   await expect(page.getByText("系统与安全", { exact: true })).toBeVisible();
   await expect(page.getByText("腾讯控股")).toBeVisible();
+  await page.getByRole("row").filter({ hasText: "腾讯控股" })
+    .getByRole("button", { name: "抓取全部" }).click();
+  await page.getByRole("button", { name: "开始抓取" }).click();
+  await expect(page.getByText(/HK.00700 已提交采集任务 #93/)).toBeVisible();
   // 顶部统计卡片已移除，列表中直接呈现当前股票最新价/涨跌幅/今开最高最低/成交量额/换手估值
   await expect(page.getByText("数据采集联动")).toHaveCount(0);
   await expect(page.getByRole("columnheader", { name: "最新价" })).toBeVisible();

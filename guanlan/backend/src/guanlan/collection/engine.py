@@ -9,6 +9,7 @@ from decimal import Decimal
 from functools import partial
 
 import httpx
+from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from .. import sync
@@ -17,7 +18,15 @@ from ..market.routing import retry_seconds
 from ..market.windows import ZONE, cutoff, start_date
 from ..service import audit
 from . import events, feeds
-from .catalog import SCHEMA, candidates, is_market_wide, resolve_targets, supported
+from .catalog import (
+    OWNER,
+    SCHEMA,
+    available_markets,
+    candidates,
+    is_market_wide,
+    resolve_targets,
+    supported,
+)
 from .tables import (
     identity_components,
     incremental_ranges,
@@ -72,8 +81,56 @@ def enqueue(db, code, key, trigger):
     return None
 
 
+def enqueue_stock(db: Connection, symbol: str, key: str) -> dict | None:
+    """锁定自选行串行提交，复用该次加入自选以来仍在执行的单股任务。"""
+    row = db.execute(
+        "SELECT market,added_at FROM watchlist_item WHERE symbol=%s FOR UPDATE", (symbol,)
+    ).fetchone()
+    if not row:
+        return None
+    added = row["added_at"].isoformat()
+    active = db.execute(
+        """SELECT id FROM job WHERE kind='collection' AND schedule_code IS NULL
+           AND state IN ('queued','running') AND payload->>'stock_symbol'=%s
+           AND payload->>'added_at'=%s""", (symbol, added)
+    ).fetchone()
+    if active:
+        return {"job_id": active["id"], "reused": True}
+
+    # 公共数据会由 resolve_targets 展开到多个市场，必须在构建范围时剔除。
+    datasets = [
+        ds for ds in OWNER
+        if not is_market_wide("auto", ds) and row["market"] in available_markets("auto", ds)
+    ]
+    now = datetime.now(ZONE)
+    payload = {
+        "stock_symbol": symbol, "added_at": added,
+        "daily_end": str(cutoff(now)), "end": str(now.date()), "rate": 60,
+        "selection": {
+            "source": "auto", "symbols": [symbol], "markets": [row["market"]],
+            "datasets": datasets, "years": 10, "retries": 1, "retry_delay": 2,
+        },
+    }
+    job = db.execute(
+        """INSERT INTO job(kind,request_key,payload,trigger_type)
+           VALUES('collection',%s,%s,'manual') RETURNING id""",
+        (key, Jsonb(payload)),
+    ).fetchone()
+    audit(db, "collection_submitted:stock")
+    return {"job_id": job["id"], "reused": False}
+
+
 def guard(db, task, progress):
     """持有计划共享锁到本次事务结束，缩小范围或调整来源时终止旧快照。"""
+    payload = task["payload"]
+    if "stock_symbol" in payload:
+        # 移出再加入也不能恢复旧授权。
+        if not db.execute(
+            "SELECT 1 FROM watchlist_item WHERE symbol=%s AND added_at=%s FOR SHARE",
+            (payload["stock_symbol"], payload["added_at"]),
+        ).fetchone() or not sync.heartbeat(db, task, progress):
+            raise Stopped
+        return
     row = db.execute(
         "SELECT schedule_config FROM schedule_task WHERE code=%s FOR SHARE",
         (task["schedule_code"],),

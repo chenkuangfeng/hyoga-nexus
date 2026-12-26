@@ -122,6 +122,22 @@ export function WatchlistPage({
     onWatchlistMutated();
   };
 
+  const collectStock = useMutation({
+    mutationFn: (symbol: string) =>
+      request<{ job_id: number; reused: boolean }>(
+        `watchlist/items/${encodeURIComponent(symbol)}/collect`,
+        "POST",
+      ),
+    onSuccess: (result, symbol) => {
+      if (!result) return;
+      message.success(
+        `${symbol} ${result.reused ? "已有采集任务" : "已提交采集任务"} #${result.job_id}，可在计划任务中查看进度`,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["workspace"] });
+    },
+    onError: (error: Error) => message.error(error.message),
+  });
+
   const refreshQuotesMutation = useMutation({
     mutationFn: (symbols?: string[]) =>
       request<{ refreshed: number; failed: string[]; refreshed_at: string }>(
@@ -553,7 +569,7 @@ export function WatchlistPage({
       title: "操作",
       key: "actions",
       fixed: "right",
-      width: 175,
+      width: 290,
       align: "right",
       render: (_, item) => (
         <Space size={4} wrap>
@@ -572,6 +588,23 @@ export function WatchlistPage({
           >
             总览
           </Button>
+          <Popconfirm
+            title={`抓取 ${item.name}（${item.symbol}）的全部数据？`}
+            description="仅采集该股支持的联网数据，按近 10 年范围增量更新。"
+            okText="开始抓取"
+            cancelText="取消"
+            disabled={collectStock.isPending}
+            onConfirm={() => collectStock.mutate(item.symbol)}
+          >
+            <Button
+              type="link"
+              size="small"
+              disabled={collectStock.isPending}
+              loading={collectStock.isPending && collectStock.variables === item.symbol}
+            >
+              抓取全部
+            </Button>
+          </Popconfirm>
           <Button
             type="link"
             size="small"
