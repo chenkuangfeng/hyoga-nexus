@@ -1009,7 +1009,7 @@ def test_bao_status_flag(flag):
             next(rows)
 
 
-def test_history_status_recovery(cfg, browser, monkeypatch):
+def test_history_status_recovery(cfg, browser, monkeypatch, tmp_path):
     """同市场两股独立推进，腾讯回退后恢复历史窗口，重复同步只重查尾段。"""
     from guanlan.collection import catalog
     from guanlan.market.windows import start_date
@@ -1026,11 +1026,12 @@ def test_history_status_recovery(cfg, browser, monkeypatch):
         calls[symbol].append((start, end))
         if (symbol == other and len(calls[symbol]) == 1) or end < calls[symbol][0][1]:
             return []
-        return [{"security_id": symbol, "trade_date": str(end), "suspended": True}]
+        return [{"security_id": symbol, "trade_date": str(end), "suspended": True, "risk_tag": "1"}]
 
     def snapshot(call, ds, market, symbols, start, end, cache):
         assert symbols == [other] and start == end - timedelta(days=7)
-        return [{"security_id": other, "trade_date": str(end), "suspended": False}]
+        return [{"security_id": other, "trade_date": str(end), "suspended": False,
+                 "limit_up": "11", "limit_down": "9", "source_status": "T"}]
 
     monkeypatch.setitem(feeds.ADAPTERS, "baostock", history)
     monkeypatch.setitem(feeds.ADAPTERS, "tencent", snapshot)
@@ -1054,6 +1055,10 @@ def test_history_status_recovery(cfg, browser, monkeypatch):
     rows = browser.get("datasets/交易状态").json()["rows"]
     assert len(rows) == 2 and all(row["body"]["suspended"] for row in rows)
 
+    for row in rows:
+        assert row["body"]["risk_tag"] == "1"
+        assert all(row["body"].get(k) is None for k in ("limit_up", "limit_down", "source_status"))
+
     # 扩大回溯年限，模拟上市前无记录，仍需同步尾段并保留原历史起点。
     plan["years"] = 2
     assert browser.patch(url, json={"collection": plan}).is_success
@@ -1067,6 +1072,28 @@ def test_history_status_recovery(cfg, browser, monkeypatch):
             "SELECT earliest_date FROM sync_cursor WHERE dataset='交易状态:baostock'"
         ).fetchall()
     assert {row["earliest_date"] for row in dates} == {full[0]}
+
+    # 固定腾讯后，同日记录不能把此前的风险标志当成腾讯字段。
+    plan.update(source="tencent", symbols=[other])
+    assert browser.patch(url, json={"collection": plan}).is_success
+    assert browser.post(url + "/run", headers={"Idempotency-Key": "fixed"}).is_success
+    assert jobs.run_one(cfg)
+    row, = browser.get("datasets/交易状态").json()["rows"]
+    assert row["provider"] == "tencent" and row["body"]["source_status"] == "T"
+    assert row["body"].get("risk_tag") is None
+
+    cfg.inbox = str(tmp_path)
+    (tmp_path / "交易状态-SH.csv").write_text(
+        "security_id,trade_date,suspended,risk_tag\n"
+        f"{other},{end},0,1\n"
+    )
+    plan.update(source="csv", markets=["SH"])
+    assert browser.patch(url, json={"collection": plan}).is_success
+    assert browser.post(url + "/run", headers={"Idempotency-Key": "patch"}).is_success
+    assert jobs.run_one(cfg)
+    row, = browser.get("datasets/交易状态").json()["rows"]
+    assert row["provider"] == "csv" and row["body"]["risk_tag"] == "1"
+    assert row["body"]["source_status"] == "T"
 
 
 def test_interrupted_master_no_write(cfg, browser, monkeypatch):

@@ -459,7 +459,7 @@ def store(db, task, ds, market, source, rows):
         ]
     )
     # 当前快照缺失字段不继承旧统计，休市记录不能沿用旧时段。
-    replace_row = ds in ("日历", "市场汇总", "六类池")
+    replace_row = ds in ("日历", "市场汇总", "六类池") or (ds == "交易状态" and source != "csv")
     values = {
         c: f'EXCLUDED."{c}"' if replace_row else f'COALESCE(EXCLUDED."{c}", "{tbl}"."{c}")'
         for c in col_names
