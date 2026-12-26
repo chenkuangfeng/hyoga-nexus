@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 
 from .. import sync
 from ..market.pacing import SourceError, cooldown, reserve
+from ..market.repository import DAILY_CONFLICT
 from ..market.routing import retry_seconds
 from ..market.windows import ZONE, cutoff, start_date
 from ..service import audit
@@ -330,11 +331,17 @@ def store_daily(db, task, market, source, rows):
                 "previous_close": b.get("previous_close"),
                 "reference_price": b.get("reference_price"),
                 "raw_volume": b.get("raw_volume"),
-                "volume_unit": b.get("volume_unit"),
+                "volume_unit": (
+                    b.get("volume_unit")
+                    if b.get("raw_volume") is not None or b.get("volume") is not None
+                    else None
+                ),
                 "volume": b.get("volume"),
                 "amount": b.get("amount"),
                 "turnover": b.get("turnover"),
-                "turnover_basis": b.get("turnover_basis"),
+                "turnover_basis": (
+                    b.get("turnover_basis") if b.get("turnover") is not None else None
+                ),
                 "change": b.get("change"),
                 "change_pct": b.get("change_pct"),
                 "amplitude": b.get("amplitude"),
@@ -360,46 +367,7 @@ def store_daily(db, task, market, source, rows):
              volume_unit text,volume numeric,amount numeric,turnover numeric,
              turnover_basis text,change numeric,change_pct numeric,amplitude numeric
            )
-           ON CONFLICT (symbol, day) DO UPDATE SET
-             fetched_at = EXCLUDED.fetched_at,
-             provider = EXCLUDED.provider,
-             currency = EXCLUDED.currency,
-             adjust = EXCLUDED.adjust,
-             opening = EXCLUDED.opening,
-             high = EXCLUDED.high,
-             low = EXCLUDED.low,
-             closing = EXCLUDED.closing,
-             previous_close = COALESCE(EXCLUDED.previous_close, daily_bar.previous_close),
-             reference_price = COALESCE(EXCLUDED.reference_price, daily_bar.reference_price),
-             raw_volume = COALESCE(EXCLUDED.raw_volume, daily_bar.raw_volume),
-             volume_unit = COALESCE(EXCLUDED.volume_unit, daily_bar.volume_unit),
-             volume = COALESCE(EXCLUDED.volume, daily_bar.volume),
-             amount = COALESCE(EXCLUDED.amount, daily_bar.amount),
-             turnover = COALESCE(EXCLUDED.turnover, daily_bar.turnover),
-             turnover_basis = COALESCE(EXCLUDED.turnover_basis, daily_bar.turnover_basis),
-             change = COALESCE(EXCLUDED.change, daily_bar.change),
-             change_pct = COALESCE(EXCLUDED.change_pct, daily_bar.change_pct),
-             amplitude = COALESCE(EXCLUDED.amplitude, daily_bar.amplitude),
-             job_id = EXCLUDED.job_id
-           WHERE (
-             daily_bar.currency,daily_bar.adjust,daily_bar.volume_unit,
-             daily_bar.opening,daily_bar.high,daily_bar.low,daily_bar.closing,
-             daily_bar.previous_close,daily_bar.reference_price,
-             daily_bar.raw_volume,daily_bar.volume,daily_bar.amount,daily_bar.turnover,
-             daily_bar.change,daily_bar.change_pct,daily_bar.amplitude
-           ) IS DISTINCT FROM (
-             EXCLUDED.currency,EXCLUDED.adjust,COALESCE(EXCLUDED.volume_unit, daily_bar.volume_unit),
-             EXCLUDED.opening,EXCLUDED.high,EXCLUDED.low,EXCLUDED.closing,
-             COALESCE(EXCLUDED.previous_close, daily_bar.previous_close),
-             COALESCE(EXCLUDED.reference_price, daily_bar.reference_price),
-             COALESCE(EXCLUDED.raw_volume, daily_bar.raw_volume),
-             COALESCE(EXCLUDED.volume, daily_bar.volume),
-             COALESCE(EXCLUDED.amount, daily_bar.amount),
-             COALESCE(EXCLUDED.turnover, daily_bar.turnover),
-             COALESCE(EXCLUDED.change, daily_bar.change),
-             COALESCE(EXCLUDED.change_pct, daily_bar.change_pct),
-             COALESCE(EXCLUDED.amplitude, daily_bar.amplitude)
-           )""",
+           """ + DAILY_CONFLICT,
         (source, task["id"], Jsonb(records)),
     )
     if min_day and not task.get("payload", {}).get("repair"):

@@ -1753,3 +1753,47 @@ def test_daily_metadata_revision(cfg, browser, monkeypatch, source):
         with cfg.db() as db:
             rows = db.execute("SELECT day,currency,adjust,volume_unit FROM daily_bar").fetchall()
             assert rows == [{"day": day, "currency": "CNY", "adjust": "none", "volume_unit": "lot_100"}]
+
+
+def test_daily_group_replacement(cfg, browser):
+    """部分重采替换整组，缺值和孤立标签不会抹去已知数据。"""
+    from guanlan.collection.engine import store_daily
+    from guanlan.market.contracts import Page
+    from guanlan.market.repository import save
+
+    plan = {"source": "eastmoney", "datasets": ["日线"], "symbols": [SYMBOL], "years": 1}
+    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    task = browser.post("schedules/prices/run", headers={"Idempotency-Key": "group"}).json()
+    day = str(DAY - timedelta(days=2))
+    prices = {"open": "5", "high": "7", "low": "4", "close": "6"}
+    with cfg.db() as db:
+        def write(**fields):
+            rows = [{"s": SYMBOL, "d": day, "b": {**prices, **fields}}]
+            return store_daily(db, task, "SH", "csv", rows)
+
+        def check(raw, unit, shares, rate, basis):
+            row = db.execute(
+                "SELECT raw_volume,volume_unit,volume,turnover,turnover_basis FROM daily_bar"
+            ).fetchone()
+            assert tuple(row.values()) == (raw, unit, shares, rate, basis)
+
+        assert write(volume_unit="share", turnover_basis="total") == 1
+        check(None, None, None, None, None)
+        assert write(raw_volume=10, volume_unit="lot_100", volume=1000,
+                     turnover=1, turnover_basis="total") == 1
+        assert write(volume_unit="share", turnover_basis="float") == 0
+        check(10, "lot_100", 1000, 1, "total")
+        assert write(turnover=1, turnover_basis="float") == 1
+        check(10, "lot_100", 1000, 1, "float")
+        assert write(volume=0, turnover=0) == 1
+        check(None, None, 0, 0, None)
+        assert write(raw_volume=12) == 1
+        check(12, None, None, 0, None)
+        row = {"day": day, "opening": "5", "closing": "6", "high": "7", "low": "4",
+               "volume": "1200", "raw_volume": "12", "volume_unit": "lot_100"}
+        page = Page("样本", [row], datetime.now(UTC), "tencent", "CNY")
+        assert save(db, task["id"], SYMBOL, None, page) == 1
+        assert save(db, task["id"], SYMBOL, None, page) == 0
+        check(12, "lot_100", 1200, 0, None)
+        assert write(volume=1200) == 1
+        check(None, None, 1200, 0, None)

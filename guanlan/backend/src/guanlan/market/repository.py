@@ -8,9 +8,66 @@ from psycopg.types.json import Jsonb
 from ..service import daily_symbols
 from .contracts import Page
 
+# 两个入口共用。只要收到数值就替换整组，不能把旧单位或旧分母附在新数值上。
+DAILY_CONFLICT = """
+    ON CONFLICT (symbol, day) DO UPDATE SET
+      fetched_at = EXCLUDED.fetched_at,
+      provider = EXCLUDED.provider,
+      currency = EXCLUDED.currency,
+      adjust = EXCLUDED.adjust,
+      opening = EXCLUDED.opening,
+      high = EXCLUDED.high,
+      low = EXCLUDED.low,
+      closing = EXCLUDED.closing,
+      previous_close = COALESCE(EXCLUDED.previous_close, daily_bar.previous_close),
+      reference_price = COALESCE(EXCLUDED.reference_price, daily_bar.reference_price),
+      raw_volume = CASE WHEN EXCLUDED.raw_volume IS NOT NULL OR EXCLUDED.volume IS NOT NULL
+                       THEN EXCLUDED.raw_volume ELSE daily_bar.raw_volume END,
+      volume_unit = CASE WHEN EXCLUDED.raw_volume IS NOT NULL OR EXCLUDED.volume IS NOT NULL
+                       THEN EXCLUDED.volume_unit ELSE daily_bar.volume_unit END,
+      volume = CASE WHEN EXCLUDED.raw_volume IS NOT NULL OR EXCLUDED.volume IS NOT NULL
+                       THEN EXCLUDED.volume ELSE daily_bar.volume END,
+      amount = COALESCE(EXCLUDED.amount, daily_bar.amount),
+      turnover = COALESCE(EXCLUDED.turnover, daily_bar.turnover),
+      turnover_basis = CASE WHEN EXCLUDED.turnover IS NOT NULL
+                       THEN EXCLUDED.turnover_basis ELSE daily_bar.turnover_basis END,
+      change = COALESCE(EXCLUDED.change, daily_bar.change),
+      change_pct = COALESCE(EXCLUDED.change_pct, daily_bar.change_pct),
+      amplitude = COALESCE(EXCLUDED.amplitude, daily_bar.amplitude),
+      job_id = EXCLUDED.job_id
+    WHERE (
+      daily_bar.currency,daily_bar.adjust,
+      daily_bar.opening,daily_bar.high,daily_bar.low,daily_bar.closing,
+      daily_bar.previous_close,daily_bar.reference_price,
+      daily_bar.amount,
+      daily_bar.change,daily_bar.change_pct,daily_bar.amplitude
+    ) IS DISTINCT FROM (
+      EXCLUDED.currency,EXCLUDED.adjust,
+      EXCLUDED.opening,EXCLUDED.high,EXCLUDED.low,EXCLUDED.closing,
+      COALESCE(EXCLUDED.previous_close, daily_bar.previous_close),
+      COALESCE(EXCLUDED.reference_price, daily_bar.reference_price),
+      COALESCE(EXCLUDED.amount, daily_bar.amount),
+      COALESCE(EXCLUDED.change, daily_bar.change),
+      COALESCE(EXCLUDED.change_pct, daily_bar.change_pct),
+      COALESCE(EXCLUDED.amplitude, daily_bar.amplitude)
+    )
+    OR (
+      (EXCLUDED.raw_volume IS NOT NULL OR EXCLUDED.volume IS NOT NULL)
+      AND (daily_bar.raw_volume, daily_bar.volume_unit, daily_bar.volume)
+          IS DISTINCT FROM (EXCLUDED.raw_volume, EXCLUDED.volume_unit, EXCLUDED.volume)
+    )
+    OR (
+      EXCLUDED.turnover IS NOT NULL
+      AND (daily_bar.turnover, daily_bar.turnover_basis)
+          IS DISTINCT FROM (EXCLUDED.turnover, EXCLUDED.turnover_basis)
+    )
+"""
 
-def save(db: Connection, job_id: int, symbol: str, start: date | None, page: Page) -> int:
-    """无版本直接覆盖写入 daily_bar（主键不含 provider），保留已有非空补充列。"""
+
+def save(
+    db: Connection, job_id: int, symbol: str, start: date | None, page: Page
+) -> int:
+    """无版本直接覆盖写入 daily_bar（主键不含 provider），成交量和换手率分别按组更新。"""
     count = db.execute(
         """
     INSERT INTO daily_bar(
@@ -31,47 +88,8 @@ def save(db: Connection, job_id: int, symbol: str, start: date | None, page: Pag
       volume numeric,amount numeric,turnover numeric,turnover_basis text,
       change numeric,change_pct numeric,amplitude numeric
     )
-    ON CONFLICT (symbol, day) DO UPDATE SET
-      fetched_at = EXCLUDED.fetched_at,
-      provider = EXCLUDED.provider,
-      currency = EXCLUDED.currency,
-      adjust = EXCLUDED.adjust,
-      opening = EXCLUDED.opening,
-      high = EXCLUDED.high,
-      low = EXCLUDED.low,
-      closing = EXCLUDED.closing,
-      previous_close = COALESCE(EXCLUDED.previous_close, daily_bar.previous_close),
-      reference_price = COALESCE(EXCLUDED.reference_price, daily_bar.reference_price),
-      raw_volume = COALESCE(EXCLUDED.raw_volume, daily_bar.raw_volume),
-      volume_unit = COALESCE(EXCLUDED.volume_unit, daily_bar.volume_unit),
-      volume = COALESCE(EXCLUDED.volume, daily_bar.volume),
-      amount = COALESCE(EXCLUDED.amount, daily_bar.amount),
-      turnover = COALESCE(EXCLUDED.turnover, daily_bar.turnover),
-      turnover_basis = COALESCE(EXCLUDED.turnover_basis, daily_bar.turnover_basis),
-      change = COALESCE(EXCLUDED.change, daily_bar.change),
-      change_pct = COALESCE(EXCLUDED.change_pct, daily_bar.change_pct),
-      amplitude = COALESCE(EXCLUDED.amplitude, daily_bar.amplitude),
-      job_id = EXCLUDED.job_id
-    WHERE (
-      daily_bar.currency,daily_bar.adjust,daily_bar.volume_unit,
-      daily_bar.opening,daily_bar.high,daily_bar.low,daily_bar.closing,
-      daily_bar.previous_close,daily_bar.reference_price,
-      daily_bar.raw_volume,daily_bar.volume,daily_bar.amount,daily_bar.turnover,
-      daily_bar.change,daily_bar.change_pct,daily_bar.amplitude
-    ) IS DISTINCT FROM (
-      EXCLUDED.currency,EXCLUDED.adjust,COALESCE(EXCLUDED.volume_unit, daily_bar.volume_unit),
-      EXCLUDED.opening,EXCLUDED.high,EXCLUDED.low,EXCLUDED.closing,
-      COALESCE(EXCLUDED.previous_close, daily_bar.previous_close),
-      COALESCE(EXCLUDED.reference_price, daily_bar.reference_price),
-      COALESCE(EXCLUDED.raw_volume, daily_bar.raw_volume),
-      COALESCE(EXCLUDED.volume, daily_bar.volume),
-      COALESCE(EXCLUDED.amount, daily_bar.amount),
-      COALESCE(EXCLUDED.turnover, daily_bar.turnover),
-      COALESCE(EXCLUDED.change, daily_bar.change),
-      COALESCE(EXCLUDED.change_pct, daily_bar.change_pct),
-      COALESCE(EXCLUDED.amplitude, daily_bar.amplitude)
-    )
-    """,
+    """
+        + DAILY_CONFLICT,
         (
             symbol,
             page.fetched_at,
