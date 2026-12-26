@@ -27,7 +27,6 @@ import { queryClient, request } from "./api";
 import { Brand, BrandLogo } from "./components/Brand";
 import { ThemeDrawer } from "./components/ThemeDrawer";
 import { WorkspaceTabs } from "./components/WorkspaceTabs";
-import { Market } from "./Market";
 import { JobsPage } from "./pages/JobsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { SecurityPage } from "./pages/SecurityPage";
@@ -42,7 +41,6 @@ import {
   useSystemDark,
 } from "./theme";
 import type {
-  MarketSummary,
   ScheduleConfig,
   SchedulePreviewResult,
   ScheduleType,
@@ -386,10 +384,6 @@ function WorkspaceShell({
           : false,
   });
 
-  const marketCached = queryClient.getQueryData<MarketSummary | null>([
-    "market",
-  ]);
-
   const mutation = useMutation({
     mutationFn: ({
       path,
@@ -615,7 +609,6 @@ function WorkspaceShell({
                   activeKey={currentTab.key}
                   counters={{
                     watchlist: watchSymbols.length,
-                    quotes: marketCached?.rows.length,
                     jobs: data.jobs.length,
                     runningJobs,
                     credentials: data.credentials.length,
@@ -649,10 +642,7 @@ function WorkspaceShell({
           )}
 
           {currentTab.key === "/datasets" && (
-            <DatasetsPage tasks={data.schedules ?? []} daily={
-              <Market read={request} primaryColor={themeSettings.primaryColor}
-                colorScheme={themeSettings.colorScheme} onOpenStockTab={openStockTab} />
-            } />
+            <DatasetsPage tasks={data.schedules ?? []} />
           )}
 
           {currentTab.key === "/jobs" && (

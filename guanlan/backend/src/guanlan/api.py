@@ -177,9 +177,11 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         return watchlist.list_watchlist(db)
 
     @app.post("/api/v1/watchlist/refresh")
-    def refresh_watchlist_quotes(db: Connection = authenticated):
-        """按用户显式触发同步自选股最新实时行情快照。"""
-        return watchlist.refresh_live_quotes(db)
+    def refresh_watchlist_quotes(
+        data: watchlist.QuoteRefreshRequest | None = None, db: Connection = authenticated
+    ):
+        """无请求体时手动刷新全部，指定代码时仅补取自选内对应快照。"""
+        return watchlist.refresh_live_quotes(db, data)
 
     @app.post("/api/v1/watchlist/items", status_code=201)
     def add_watchlist_items(

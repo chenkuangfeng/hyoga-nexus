@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   App,
   Button,
@@ -99,7 +99,7 @@ export function WatchlistPage({
   const [groupName, setGroupName] = useState("");
 
   // 每 15 秒静默刷新本地最新行情与数据覆盖，切后台自动暂停
-  const { data, isFetching, refetch } = useQuery<WatchlistResponse | null>({
+  const { data, isFetching, isError, refetch } = useQuery<WatchlistResponse | null>({
     queryKey: ["watchlist"],
     queryFn: () => request<WatchlistResponse>("watchlist"),
     refetchInterval: 15000,
@@ -123,24 +123,41 @@ export function WatchlistPage({
   };
 
   const refreshQuotesMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (symbols?: string[]) =>
       request<{ refreshed: number; failed: string[]; refreshed_at: string }>(
         "watchlist/refresh",
         "POST",
+        symbols ? { symbols } : undefined,
       ),
-    onSuccess: (res) => {
+    onSuccess: (res, symbols) => {
       if (!res) return;
       if (res.failed.length > 0) {
         message.warning(
           `已刷新 ${res.refreshed} 只最新行情，${res.failed.length} 只失败（${res.failed.slice(0, 3).join("、")}）`,
         );
-      } else {
+      } else if (!symbols) {
         message.success(`已同步 ${res.refreshed} 只自选股最新行情`);
       }
       invalidate();
     },
-    onError: (e: Error) => message.error(e.message),
+    onError: (e: Error) => message.error("行情同步失败，可手动重试。" + e.message),
   });
+
+  // 每次进入页面只为缺价证券补取一次。失败后保留手动重试，避免轮询持续外发。
+  const attempted = useRef(new Set<string>());
+  const { mutate: refreshQuotes, isPending: syncing } = refreshQuotesMutation;
+  useEffect(() => {
+    if (!data || syncing) return;
+    const missing = data.items.filter((item) => item.latest_close == null);
+    const pending = missing.filter((item) => !attempted.current.has(item.symbol)).slice(0, 10);
+    attempted.current = new Set(missing.map((item) => item.symbol).filter(
+      (symbol) => attempted.current.has(symbol),
+    ));
+    if (!pending.length) return;
+    const symbols = pending.map((item) => item.symbol);
+    symbols.forEach((symbol) => attempted.current.add(symbol));
+    refreshQuotes(symbols);
+  }, [data, syncing, refreshQuotes]);
 
   const addMutation = useMutation({
     mutationFn: (payload: {
@@ -364,7 +381,7 @@ export function WatchlistPage({
           ? `快照 ${new Date(item.quote_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
           : item.latest_day
             ? `收盘 ${item.latest_day.slice(5)}`
-            : "待同步";
+            : syncing ? "同步中" : "待同步";
         return (
           <div className="gl-tabular">
             <Typography.Text
@@ -582,14 +599,14 @@ export function WatchlistPage({
   return (
     <PageContainer
       title="我的自选"
-      subTitle="展示自选股最新行情与分组（每 15 秒自动同步最新数据），全部自选股自动纳入数据采集，点开个股看综合总览。"
+      subTitle="缺少价格时自动向腾讯获取行情，每 15 秒更新本地列表。点击股票名称查看总览。"
       extra={[
         <Button
           key="sync-quotes"
           icon={<SyncOutlined spin={refreshQuotesMutation.isPending} />}
           loading={refreshQuotesMutation.isPending}
           disabled={items.length === 0}
-          onClick={() => refreshQuotesMutation.mutate()}
+          onClick={() => refreshQuotesMutation.mutate(undefined)}
         >
           同步最新行情
         </Button>,
@@ -741,7 +758,7 @@ export function WatchlistPage({
             <Empty
               description={
                 items.length === 0
-                  ? "还没有自选股，添加后将自动加入数据获取范围"
+                  ? isError ? "自选列表读取失败，请刷新重试" : "还没有自选股，添加后将自动加入数据获取范围"
                   : "当前筛选条件下暂无股票"
               }
             >

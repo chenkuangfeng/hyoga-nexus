@@ -73,8 +73,8 @@ function download(ds: string, rows: Fact[]) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-/** 六类任务共用浏览器。切换分组时只访问本地版本，详情展示未映射原始字段。 */
-export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: React.ReactNode }) {
+/** 首次仅加载目录，选择数据集后按页读取本地记录。 */
+export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
   const { data: catalog, isError } = useCatalog();
   const groups = tasks.filter((t) => t.kind === "collection");
   const [group, setGroup] = useState("");
@@ -95,7 +95,7 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
     ...online,
     ...allGroupDatasets.filter((d) => !online.includes(d)),
   ];
-  const ds = dataset || active?.collection?.datasets[0] || datasets[0];
+  const ds = dataset;
   const fields = catalog?.fields[ds] ?? {};
   const query = new URLSearchParams({
     page: String(page),
@@ -153,7 +153,8 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
               aria-label="浏览数据集"
               showSearch
               style={{ width: 210 }}
-              value={ds}
+              placeholder="请选择数据集"
+              value={ds || undefined}
               options={datasets.map((d) => ({
                 label: online.includes(d) ? d : `${d} · 暂不支持联网`,
                 value: d,
@@ -191,6 +192,8 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
           </Space>
           {isError || result.isError ? (
             <Alert type="error" message="读取失败，请重试" />
+          ) : !ds ? (
+            <Alert type="info" showIcon message="选择数据集后查看本地记录" />
           ) : !configured ? (
             <Alert
               showIcon
@@ -203,6 +206,7 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
               }
             />
           ) : null}
+          {ds && <>
           <Space wrap>
             <Typography.Title level={5} style={{ margin: 0 }}>
               {ds}
@@ -288,9 +292,9 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
               },
             ]}
           />
+          </>}
         </Space>
       </ProCard>
-      {ds === "日线" && configured && daily}
       <Drawer
         title={ds + " · 记录详情"}
         open={Boolean(detail)}

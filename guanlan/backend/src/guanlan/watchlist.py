@@ -60,6 +60,12 @@ OVERVIEW_DATASETS: tuple[str, ...] = (
 )
 
 
+class QuoteRefreshRequest(BaseModel, extra="forbid"):
+    """仅补取指定自选股，省略整个请求体时兼容手动全量刷新。"""
+
+    symbols: list[SymbolStr] = Field(min_length=1, max_length=500)
+
+
 class WatchlistAddRequest(BaseModel, extra="forbid"):
     """批量添加自选股，并可选同时加入若干自定义分组。"""
 
@@ -173,7 +179,7 @@ def _latest_snapshots_and_valuations(
     snap_rows = db.execute(
         """SELECT DISTINCT ON (symbol)
                   symbol, business_date, provider, quote_at,
-                  last, prev_close, open, high, low, raw_volume, status, extra, updated_at
+                  last, prev_close, open, high, low, cum_volume, cum_amount, status, extra, updated_at
            FROM quote_snapshot
            WHERE symbol = ANY(%s)
            ORDER BY symbol, business_date DESC, updated_at DESC""",
@@ -201,7 +207,10 @@ def _latest_snapshots_and_valuations(
                 "open": _serialize_val(r["open"]),
                 "high": _serialize_val(r["high"]),
                 "low": _serialize_val(r["low"]),
-                "raw_volume": _serialize_val(r["raw_volume"]),
+                "volume": _serialize_val(r["cum_volume"]) if r["cum_volume"] is not None
+                else (r["extra"] or {}).get("volume"),
+                "amount": _serialize_val(r["cum_amount"]) if r["cum_amount"] is not None
+                else (r["extra"] or {}).get("amount"),
                 "status": r["status"],
             },
         }
@@ -396,9 +405,12 @@ def list_watchlist(db: Connection) -> dict:
     }
 
 
-def refresh_live_quotes(db: Connection) -> dict:
-    """按用户显式触发，批量拉取自选股最新腾讯快照并直更写入 quote_snapshot（按日覆盖最新 1 条）。"""
+def refresh_live_quotes(db: Connection, subset: QuoteRefreshRequest | None = None) -> dict:
+    """拉取当前自选范围内的腾讯快照，忽略已移除的代码，逐股返回失败清单。"""
     symbols = list_symbols(db)
+    if subset is not None:
+        requested = set(subset.symbols)
+        symbols = [s for s in symbols if s in requested]
     if not symbols:
         return {
             "refreshed": 0,
@@ -430,7 +442,7 @@ def refresh_live_quotes(db: Connection) -> dict:
                 try:
                     rows = list(
                         feeds.tencent(
-                            lambda url, **kw: client.get(url, **kw),
+                            lambda url, **kw: client.get(url, **kw).raise_for_status(),
                             "行情快照",
                             market,
                             [sym],

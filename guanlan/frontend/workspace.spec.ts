@@ -29,7 +29,6 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
   await page.goto("http://127.0.0.1:8710");
   await page.getByLabel("工作台密码").fill(process.env.GUANLAN_E2E_PASSWORD!);
   await page.keyboard.press("Enter");
-  await page.getByText("数据浏览", { exact: true }).first().click();
   await expect(page.getByText("腾讯控股")).toBeVisible();
   // 顶部统计卡片已移除，列表中直接呈现当前股票最新价/涨跌幅/今开最高最低/成交量额/换手估值
   await expect(page.getByText("数据采集联动")).toHaveCount(0);
@@ -213,6 +212,8 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     },
   ];
   let nextJobId = 102;
+  const autoQuotes: string[][] = [];
+  const records: string[] = [];
 
   await page.route("**/api/v1/**", async (route) => {
     const req = route.request();
@@ -231,6 +232,13 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       return route.fulfill({ status: 401, json: { detail: "login_required" } });
     }
     if (path === "watchlist/refresh" && req.method() === "POST") {
+      if (req.postData()) {
+        const { symbols } = req.postDataJSON();
+        autoQuotes.push(symbols);
+        for (const item of watchlistItems) {
+          if (symbols.includes(item.symbol)) item.latest_close = 1500;
+        }
+      }
       return route.fulfill({
         json: { refreshed: watchlistItems.length, failed: [], refreshed_at: "2026-12-26T07:02:00Z" },
       });
@@ -400,6 +408,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       });
     }
     if (decodeURIComponent(path).startsWith("datasets/")) {
+      records.push(decodeURIComponent(path));
       return route.fulfill({ json: { total: 0, configured: true, rows: [] } });
     }
     if (path === "workspace") {
@@ -478,6 +487,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       return route.fulfill({ json: { cancelled: [102] } });
     }
     if (path === "market") {
+      records.push(path);
       return route.fulfill({
         json: {
           automatic: false,
@@ -527,6 +537,18 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await page.getByLabel("自选股票代码").fill("SH.600519");
   await page.getByRole("button", { name: /加入自选并纳入采集/ }).click();
   await expect(page.getByText("贵州茅台")).toBeVisible();
+
+  await expect.poll(() => autoQuotes).toEqual([["SH.600519"]]);
+  await expect(page.getByRole("row").filter({ hasText: "贵州茅台" })).toContainText(/1,?500/);
+
+  await page.getByRole("link", { name: "数据浏览" }).click();
+  await expect(page.getByText("选择数据集后查看本地记录")).toBeVisible();
+  expect(records).toEqual([]);
+  await page.locator(".ant-select[aria-label='浏览数据集']").click();
+  await page.locator(".ant-select-item-option").filter({ hasText: /^日线$/ }).click();
+  await expect(page.getByText("当前条件没有已入库的记录")).toBeVisible();
+  expect(records).toEqual(["datasets/日线"]);
+  await page.getByRole("link", { name: "我的自选" }).click();
 
   // 3. 点开自选股进入个股综合总览页签
   await page

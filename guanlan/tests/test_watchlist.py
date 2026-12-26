@@ -422,3 +422,37 @@ def test_watchlist_crud_and_schedule_integration(cfg, monkeypatch):
         assert len(c.get("watchlist").json()["items"]) == 2
         assert c.delete("watchlist/items/SH.600519").is_success
         assert len(c.get("watchlist").json()["items"]) == 1
+
+
+def test_missing_quote_refresh(cfg, monkeypatch):
+    """仅补取当前自选中的指定股票，快照扩展字段在列表中可见。"""
+    calls = []
+
+    def fetch(client, url, **kwargs):
+        calls.append(url)
+        parts = [""] * 50
+        for key, value in {
+            1: "贵州茅台", 2: "600519", 3: "1500", 4: "1490", 5: "1495",
+            6: "100", 30: "20261225150000", 33: "1510", 34: "1480", 37: "1500",
+        }.items():
+            parts[key] = value
+        return httpx.Response(
+            200, request=httpx.Request("GET", url),
+            content=('v_sh600519="' + "~".join(parts) + '";').encode("gb18030"),
+        )
+
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("login", json={"password": "test-password"}).is_success
+        assert c.post("watchlist/items", json={"symbols": ["SH.600519", "HK.00700"]}).is_success
+        assert all(i["latest_close"] is None for i in c.get("watchlist").json()["items"])
+        with monkeypatch.context() as patch:
+            patch.setattr(httpx.Client, "get", fetch)
+            result = c.post("watchlist/refresh", json={"symbols": ["SH.600519", "SZ.000001"]})
+        assert result.json()["refreshed"] == 1
+        assert calls == ["https://qt.gtimg.cn/q=sh600519"]
+        items = {r["symbol"]: r for r in c.get("watchlist").json()["items"]}
+        assert items["SH.600519"]["latest_close"] == 1500
+        assert items["SH.600519"]["volume"] == 10000
+        assert items["SH.600519"]["amount"] == 15000000
+        assert items["HK.00700"]["latest_close"] is None
