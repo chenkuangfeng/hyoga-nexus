@@ -24,3 +24,16 @@
 在 guanlan 目录执行 `uv run --locked python -m guanlan.collection.check_daily`。只读请求 SH.600519、SZ.000001、HK.00700 在 2025-01-06 至 01-10 的不复权日线，输出原始行和映射结果，不访问数据库。任一市场请求失败、日期缺失或乱序、开收高低价映射不符或非正或非有限、开收价超出当日区间、量额或换手率校验失败均返回非零退出码。按沪深每手 100 股、港股按股换算，用成交均价与当日高低价交叉检查，并核对振幅、涨跌幅和换手率从百分数转换为小数，涨跌额保留价格单位。振幅不得为负，涨跌字段允许负值或零。通过仅说明样本内部一致，仍需独立来源复核单位和统计口径。
 
 加 `--save /path/to/samples` 可在校验前留存三份原始响应，文件按 `SH.600519.json` 等命名，已有文件不会覆盖。断网时用 `uv run --locked python -m guanlan.collection.check_daily --replay /path/to/samples` 逐市场回放，缺件或损坏会报告失败并继续检查其余文件。离线结果仅验证给定样本，不能据此认定当前接口可用。
+
+### 双源样本与覆盖报告
+
+在观澜目录使用新的样本目录和报告文件名。下列命令分别执行联网留存和断网对照。
+
+```bash
+uv run --locked python -m guanlan.collection.check_daily --compare --save /tmp/guanlan-days --report /tmp/guanlan-live.json
+uv run --locked python -m guanlan.collection.check_daily --compare --replay /tmp/guanlan-days --report /tmp/guanlan-replay.json
+```
+
+`--compare` 为每只证券增加一次腾讯主入口请求，样本名如 `tencent.SH.600519.json`。按交易日精确比较不复权开收高低价和换算后的股数。腾讯缺成交量也记为差异。仅适用于上述三只固定样本，不能独立证明成交额、换手率或全市场单位。
+
+`--report` 可单独使用，文件已存在时拒绝覆盖。按市场查看预期日期、各源实际日期和缺日（`missing` 为 null 表示未知），以及字段差异（`differences` 为 null 表示未比对）。缺日、差异、来源失败或报告写入失败均返回非零退出码。两源只比对共同日期，需同时查看缺口和 `ok`。
