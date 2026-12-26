@@ -1,0 +1,361 @@
+"""我的自选、自定义分组、自选驱动采集解析与个股综合总览测试。"""
+
+from datetime import date
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from guanlan import jobs, market
+from guanlan.api import create_app
+from guanlan.collection import feeds
+from guanlan.collection.catalog import (
+    FEEDS,
+    OWNER,
+    Selection,
+    approved,
+    markets,
+    resolve_targets,
+)
+from guanlan.collection.engine import normalize
+from guanlan.market import routing
+from guanlan.market.contracts import RawDaily
+from guanlan.market.providers import tencent
+from guanlan.watchlist import WatchlistAddRequest, WatchlistGroupRequest
+from pydantic import ValidationError
+
+
+def test_selection_without_markets_and_symbols():
+    """新版计划配置无需手工填写市场和股票范围，且支持自动推导目标。"""
+    plan = Selection(source="auto", datasets=["日线", "行情快照"], years=3)
+    assert plan.markets == [] and plan.symbols == []
+
+    # 联网来源下「暂不支持联网」的数据集应被拒绝
+    with pytest.raises(ValidationError):
+        Selection(source="auto", datasets=["盘口档位"], years=3)
+
+    # 扩展联网数据集（如股本、席位、研报预测、汇率等）均可直接免市场配置
+    assert Selection(source="auto", datasets=["股本", "板块目录"], years=3).markets == []
+    assert Selection(source="auto", datasets=["席位", "热榜", "两融"], years=1).markets == []
+    assert Selection(source="auto", datasets=["汇率", "宏观发布"], years=3).markets == []
+    online_count = sum(1 for ds in OWNER if markets("auto", ds))
+    offline_only = sorted(ds for ds in OWNER if not markets("auto", ds))
+    assert online_count == 45
+    assert offline_only == [
+        "交易时段状态",
+        "交易规则",
+        "交易费用",
+        "代码沿革",
+        "历史成分",
+        "成分变更",
+        "指数估值",
+        "沽空",
+        "盘口档位",
+        "逐笔成交",
+        "集合竞价",
+    ]
+    assert set(FEEDS) <= set(feeds.ADAPTERS)
+
+    # 个股数据集自动按「我的自选」推导市场与标的，公共数据集自动按支持市场推导
+    targets = resolve_targets(
+        plan.model_dump(), ["SH.600519", "HK.00700", "SZ.300750"]
+    )
+    assert targets == [
+        ("日线", "HK", ["HK.00700"]),
+        ("日线", "SH", ["SH.600519"]),
+        ("日线", "SZ", ["SZ.300750"]),
+        ("行情快照", "HK", ["HK.00700"]),
+        ("行情快照", "SH", ["SH.600519"]),
+        ("行情快照", "SZ", ["SZ.300750"]),
+    ]
+
+    # 仅支持 A 股的数据集在自选含港股时不会报错，自动仅匹配沪深自选股
+    flow_plan = Selection(source="eastmoney", datasets=["资金分档", "龙虎榜"], years=1)
+    flow_targets = resolve_targets(
+        flow_plan.model_dump(), ["SH.600519", "HK.00700"]
+    )
+    assert flow_targets == [
+        ("资金分档", "SH", ["SH.600519"]),
+        ("龙虎榜", "SH", []),
+        ("龙虎榜", "SZ", []),
+    ]
+
+    # 腾讯日线默认验收，免市场配置也可直接通过 approved 检查
+    daily_only = Selection(source="tencent", datasets=["日线"], years=3).model_dump()
+    assert approved(daily_only, "", ["SH.600519", "HK.00700"]) is True
+    assert approved(flow_plan.model_dump(), "", ["SH.600519"]) is False
+    assert (
+        approved(
+            flow_plan.model_dump(),
+            "eastmoney:资金分档:SH,eastmoney:龙虎榜:SH",
+            ["SH.600519"],
+        )
+        is True
+    )
+
+
+def test_extended_online_feeds_normalize():
+    """离线校验新增公开联网适配器的字段契约与 normalize 合法性。"""
+    day = date(2026, 12, 25)
+
+    def ok(payload):
+        return httpx.Response(200, json=payload)
+
+    # 龙虎榜席位
+    seats = list(
+        feeds.eastmoney(
+            lambda url, **k: ok(
+                {
+                    "result": {
+                        "pages": 1,
+                        "data": [
+                            {
+                                "SECUCODE": "600519.SH",
+                                "SECURITY_CODE": "600519",
+                                "TRADE_DATE": "2026-12-25 00:00:00",
+                                "EXPLANATION": "涨幅偏离值达7%",
+                                "OPERATEDEPT_CODE": "1001",
+                                "OPERATEDEPT_NAME": "机构专用",
+                                "BUY": 12000000,
+                                "SELL": 1000000,
+                                "NET": 11000000,
+                                "TOTAL_BUYRIO": 5.2,
+                            }
+                        ],
+                    }
+                }
+            ),
+            "席位",
+            "SH",
+            [],
+            day,
+            day,
+            {},
+        )
+    )
+    assert len(seats) == 2 and {s["side"] for s in seats} == {"buy", "sell"}
+    assert normalize("席位", "SH", dict(seats[0]))[1] == "2026-12-25"
+
+    # 热榜 & 板块目录 & 市场汇总 & 指数
+    hot = list(
+        feeds.eastmoney(
+            lambda url, **k: ok({"data": [{"sc": "SH600519", "rk": 1, "rc": 3}]}),
+            "热榜",
+            "SH",
+            [],
+            day,
+            day,
+            {},
+        )
+    )
+    assert normalize("热榜", "SH", dict(hot[0]))[2] == "SH.600519"
+
+    boards = list(
+        feeds.eastmoney(
+            lambda url, **k: ok({"data": {"diff": [{"f12": "BK0477", "f14": "酿酒行业"}]}}),
+            "板块目录",
+            "SH",
+            [],
+            day,
+            day,
+            {},
+        )
+    )
+    assert normalize("板块目录", "SH", dict(boards[0]))[1] == "2026-12-25"
+
+    summary = list(
+        feeds.eastmoney(
+            lambda url, **k: ok(
+                {"data": {"total": 2, "diff": [{"f2": 10, "f3": 2.5, "f6": 1000}, {"f2": 8, "f3": -1.2, "f6": 500}]}}
+            ),
+            "市场汇总",
+            "SH",
+            [],
+            day,
+            day,
+            {},
+        )
+    )
+    assert summary[0]["up"] == 1 and summary[0]["down"] == 1
+    assert normalize("市场汇总", "SH", dict(summary[0]))[1] == "2026-12-25"
+
+    idx = list(
+        feeds.eastmoney(
+            lambda url, **k: ok(
+                {"data": {"name": "上证指数", "klines": ["2026-12-25,3300,3320,3330,3290,1000,20000"]}}
+            ),
+            "指数",
+            "SH",
+            [],
+            day,
+            day,
+            {},
+        )
+    )
+    assert normalize("指数", "SH", dict(idx[0]))[1] == "2026-12-25"
+
+    # 股本 / 指标 / 研报预测 / 宏观发布 / 外汇交易中心汇率
+    eq = list(
+        feeds.eastmoney(
+            lambda url, **k: ok(
+                {"result": {"pages": 1, "data": [{"END_DATE": "2026-12-25", "TOTAL_SHARES": 1256197800}]}}
+            ),
+            "股本",
+            "SH",
+            ["SH.600519"],
+            day,
+            day,
+            {},
+        )
+    )
+    assert normalize("股本", "SH", dict(eq[0]))[1] == "2026-12-25"
+
+    ind = list(
+        feeds.eastmoney(
+            lambda url, **k: ok(
+                {"result": {"data": [{"REPORT_DATE": "2026-09-30", "ROEJQ": 24.5, "XSMLL": 91.2, "EPSJB": 48.5}]}}
+            ),
+            "指标",
+            "SH",
+            ["SH.600519"],
+            day,
+            day,
+            {},
+        )
+    )
+    assert normalize("指标", "SH", dict(ind[0]))[1] == "2026-09-30"
+
+    rep = list(
+        feeds.eastmoney(
+            lambda url, **k: ok(
+                {
+                    "data": [
+                        {
+                            "infoCode": "AP20261225001",
+                            "publishDate": "2026-12-25",
+                            "orgSName": "中信证券",
+                            "researcher": "张三",
+                            "emRatingName": "买入",
+                            "predictThisYear": "2026",
+                            "predictThisYearEps": 70.2,
+                        }
+                    ]
+                }
+            ),
+            "研报预测",
+            "SH",
+            ["SH.600519"],
+            day,
+            day,
+            {},
+        )
+    )
+    assert normalize("研报预测", "SH", dict(rep[0]))[1] == "2026-12-25"
+
+    fx = list(
+        feeds.ADAPTERS["chinamoney"](
+            lambda url, **k: ok({"records": [{"ccyPair": "USD/CNY", "midprice": "7.1850"}]}),
+            "汇率",
+            "SH",
+            [],
+            day,
+            day,
+            {},
+        )
+    )
+    assert fx[0]["base"] == "USD" and fx[0]["quote"] == "CNY"
+    assert normalize("汇率", "SH", dict(fx[0]))[0]
+
+
+def test_watchlist_request_validation():
+    req = WatchlistAddRequest(symbols=["SH.600519", "HK.00700"], group_ids=[1], note="核心")
+    assert req.symbols == ["SH.600519", "HK.00700"]
+    with pytest.raises(ValidationError):
+        WatchlistAddRequest(symbols=["600519"])
+    with pytest.raises(ValidationError):
+        WatchlistGroupRequest(name="   ")
+
+
+def test_watchlist_crud_and_schedule_integration(cfg, monkeypatch):
+    """验证自选股增删改、自定义多对多分组、自动驱动计划采集以及个股综合总览接口。"""
+
+    def fake_daily(client, symbol, start, end):
+        return RawDaily(
+            symbol,
+            "腾讯控股" if symbol == "HK.00700" else "贵州茅台",
+            "HKD" if symbol == "HK.00700" else "CNY",
+            [[end.isoformat(), "100", "105", "108", "99"]],
+        )
+
+    monkeypatch.setattr(tencent, "primary", fake_daily)
+    monkeypatch.setattr(tencent, "secondary", fake_daily)
+    monkeypatch.setattr(routing, "sleep", lambda _: None)
+
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        assert c.get("watchlist").status_code == 401
+        c.headers.update({"X-Guanlan": "1"})
+        assert c.post("login", json={"password": "test-password"}).is_success
+
+        # 新建与重命名自定义分组
+        g1 = c.post("watchlist/groups", json={"name": "核心观察"}).json()
+        g2 = c.post("watchlist/groups", json={"name": "港股科技"}).json()
+        assert c.post("watchlist/groups", json={"name": "核心观察"}).status_code == 409
+        renamed = c.patch(f"watchlist/groups/{g2['id']}", json={"name": "港股精选"}).json()
+        assert renamed["name"] == "港股精选"
+
+        # 批量添加自选股（多对多分组）
+        added = c.post(
+            "watchlist/items",
+            json={
+                "symbols": ["SH.600519", "HK.00700", "SH.600519"],
+                "group_ids": [g1["id"]],
+                "note": "长期跟踪",
+            },
+        )
+        assert added.status_code == 201 and added.json() == {"added": 2, "total": 2}
+        assert c.patch(
+            "watchlist/items/HK.00700",
+            json={"group_ids": [g1["id"], g2["id"]], "note": "互联网龙头"},
+        ).is_success
+
+        wl = c.get("watchlist").json()
+        assert len(wl["items"]) == 2
+        assert wl["markets"] == ["HK", "SH"]
+        hk_item = next(i for i in wl["items"] if i["symbol"] == "HK.00700")
+        assert hk_item["group_ids"] == [g1["id"], g2["id"]]
+
+        # 计划任务不填市场和股票范围，自动按「我的自选」同步日线
+        assert c.patch(
+            "schedules/prices",
+            json={
+                "collection": {
+                    "source": "tencent",
+                    "datasets": ["日线"],
+                    "years": 1,
+                }
+            },
+        ).is_success
+        run_resp = c.post(
+            "schedules/prices/run", headers={"Idempotency-Key": "wl-sync-1"}
+        )
+        assert run_resp.status_code == 202
+        assert jobs.run_one(cfg)
+        log = c.get("schedules/prices/logs").json()[0]
+        assert log["state"] == "succeeded" and len(log["result"]) == 2
+
+        # 个股综合总览聚合已入库日线、自选分组与覆盖统计
+        overview = c.get("analysis/stocks/HK.00700").json()
+        assert overview["item"]["name"] == "腾讯控股"
+        assert overview["item"]["in_watchlist"] is True
+        assert [g["name"] for g in overview["item"]["groups"]] == ["核心观察", "港股精选"]
+        assert overview["daily"]["summary"]["bars_count"] >= 1
+        assert any(
+            cov["dataset"] == "日线" and cov["count"] >= 1
+            for cov in overview["coverage"]
+        )
+        assert c.get("analysis/stocks/SZ.000001").status_code == 404
+
+        # 删除分组保留股票；移出自选后不再返回总览
+        assert c.delete(f"watchlist/groups/{g2['id']}").is_success
+        assert len(c.get("watchlist").json()["items"]) == 2
+        assert c.delete("watchlist/items/SH.600519").is_success
+        assert len(c.get("watchlist").json()["items"]) == 1

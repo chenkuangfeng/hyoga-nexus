@@ -14,6 +14,10 @@ def catalog(verified):
         "names": SOURCES,
         "public": sorted(PUBLIC),
         "groups": {k: v.split() for k, v in GROUPS.items()},
+        "online_groups": {
+            k: [ds for ds in v.split() if markets("auto", ds)]
+            for k, v in GROUPS.items()
+        },
         "options": {
             ds: {p: markets(p, ds) for p in SOURCES if markets(p, ds)} for ds in OWNER
         },
@@ -52,10 +56,25 @@ def records(
     if not scope or dataset not in scope["datasets"]:
         return {"total": 0, "rows": [], "configured": False}
     today = datetime.now(ZONE).date()
+    effective_markets = scope.get("markets") or markets(scope["source"], dataset)
+    explicit_symbols = scope.get("symbols") or []
+    if explicit_symbols:
+        effective_symbols = explicit_symbols
+    elif dataset in PUBLIC or scope["source"] == "csv":
+        effective_symbols = []
+    else:
+        effective_symbols = [
+            r["symbol"]
+            for r in db.execute(
+                "SELECT symbol FROM watchlist_item ORDER BY symbol"
+            ).fetchall()
+        ]
+        if not effective_symbols:
+            return {"total": 0, "rows": [], "configured": True}
     args = {
         "ds": dataset,
-        "markets": scope["markets"],
-        "symbols": scope["symbols"],
+        "markets": effective_markets,
+        "symbols": effective_symbols,
         "source": scope["source"],
         "filter": symbol.strip().upper(),
         "lo": max(lower or date.min, start_date(today, scope["years"])),

@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from ..market.windows import ZONE
-from . import hongkong
+from . import feeds_ext, hongkong
 from .catalog import STATEMENTS
 
 
@@ -44,6 +44,9 @@ def files(root, ds, market):
 
 def cninfo(call, ds, market, symbols, start, end, cache):
     """先查交易所代码与机构映射，再按公告总数逐页拉取，不下载附件。"""
+    if ds in ("文件", "风险事件"):
+        yield from feeds_ext.cninfo_ext(call, ds, market, symbols, start, end, cache)
+        return
     column = "hke" if market == "HK" else "szse"
     base = "https://www.cninfo.com.cn/new/"
     if column not in cache:
@@ -237,8 +240,36 @@ def pools(call, market, end, cache):
             }
 
 
+EASTMONEY_EXT = {
+    "板块目录",
+    "互联互通资格",
+    "指数",
+    "市场汇总",
+    "席位",
+    "热榜",
+    "南向汇总",
+    "宏观发布",
+    "股本",
+    "两融",
+    "南向持股",
+    "估值",
+    "指标",
+    "预告快报",
+    "分部经营",
+    "回购",
+    "股东机构",
+    "研报预测",
+    "股份解禁",
+    "股份质押",
+    "股东增减持",
+}
+
+
 def eastmoney(call, ds, market, symbols, start, end, cache):
     """行情与分档资金读取原始列；数据中心报表严格按页读取。"""
+    if ds in EASTMONEY_EXT:
+        yield from feeds_ext.eastmoney_ext(call, ds, market, symbols, start, end, cache)
+        return
     if market == "HK" and ds != "日线":
         for symbol in symbols:
             yield from hongkong.collect(call, ds, symbol, start, end, cache)
@@ -504,4 +535,5 @@ ADAPTERS = {
     "sina": sina,
     "ths": ths,
     "baostock": baostock,
+    "chinamoney": feeds_ext.chinamoney,
 }

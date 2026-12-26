@@ -16,7 +16,7 @@ import {
   Typography,
 } from "antd";
 import { request } from "../api";
-import { useCatalog } from "../collection";
+import { onlineDatasetsForGroup, useCatalog } from "../collection";
 import { FieldDictionary } from "../components/FieldDictionary";
 import type { ScheduleTask } from "../types";
 
@@ -82,7 +82,12 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
     groups.find((t) => t.collection?.datasets.includes("日线")) ??
     groups.find((t) => t.collection) ??
     groups[0];
-  const datasets = catalog?.groups[active?.code] ?? [];
+  const online = onlineDatasetsForGroup(active?.code, catalog);
+  const allGroupDatasets = catalog?.groups[active?.code] ?? [];
+  const datasets = [
+    ...online,
+    ...allGroupDatasets.filter((d) => !online.includes(d)),
+  ];
   const ds = dataset || active?.collection?.datasets[0] || datasets[0];
   const fields = catalog?.fields[ds] ?? {};
   const query = new URLSearchParams({
@@ -137,9 +142,12 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
             <Select
               aria-label="浏览数据集"
               showSearch
-              style={{ width: 175 }}
+              style={{ width: 210 }}
               value={ds}
-              options={datasets.map((d) => ({ label: d, value: d }))}
+              options={datasets.map((d) => ({
+                label: online.includes(d) ? d : `${d} · 暂不支持联网`,
+                value: d,
+              }))}
               onChange={(v) => {
                 setDataset(v);
                 setPage(1);
@@ -192,19 +200,24 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
               {ds}
             </Typography.Title>
             <Tag>{result.data?.total ?? 0} 条</Tag>
-            {Object.keys(catalog?.options[ds] ?? {})
-              .filter((p) => p !== "auto")
-              .map((p) => (
-                <Tag key={p} color={p === "csv" ? "default" : "blue"}>
-                  {catalog?.names[p]}
-                  {p !== "csv" &&
-                  !catalog?.verified.some((v) =>
-                    v.startsWith(p + ":" + ds + ":"),
-                  )
-                    ? " · 待验"
-                    : ""}
-                </Tag>
-              ))}
+            {Object.keys(catalog?.options[ds] ?? {}).some(
+              (p) => p !== "auto" && p !== "csv",
+            ) ? (
+              Object.keys(catalog?.options[ds] ?? {})
+                .filter((p) => p !== "auto" && p !== "csv")
+                .map((p) => (
+                  <Tag key={p} color="blue">
+                    {catalog?.names[p]}
+                    {!catalog?.verified.some((v) =>
+                      v.startsWith(p + ":" + ds + ":"),
+                    )
+                      ? " · 待验"
+                      : ""}
+                  </Tag>
+                ))
+            ) : (
+              <Tag color="default">暂不支持联网</Tag>
+            )}
             <Button disabled={!rows.length} onClick={() => download(ds, rows)}>
               导出本页 CSV
             </Button>

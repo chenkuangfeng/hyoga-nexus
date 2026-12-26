@@ -9,11 +9,13 @@ import {
   LineChartOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
+  StarOutlined,
   StockOutlined,
 } from "@ant-design/icons";
 import type { StaticTabKey, TabKey, WorkspaceTab } from "../types";
 
 export interface TabCounters {
+  watchlist?: number;
   quotes?: number;
   jobs: number;
   runningJobs: number;
@@ -35,6 +37,8 @@ interface WorkspaceTabsProps {
 
 function getTabIcon(key: TabKey): ReactNode {
   switch (key) {
+    case "/watchlist":
+      return <StarOutlined />;
     case "/datasets":
       return <StockOutlined />;
     case "/jobs":
@@ -55,6 +59,10 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
     return tab.stockName ? `${tab.symbol} · ${tab.stockName}` : `${tab.symbol}`;
   }
   switch (tab.key as StaticTabKey) {
+    case "/watchlist":
+      return counters.watchlist !== undefined
+        ? `${tab.title} (${counters.watchlist})`
+        : tab.title;
     case "/datasets":
       return counters.quotes !== undefined
         ? `${tab.title} (${counters.quotes})`
@@ -85,7 +93,7 @@ export function WorkspaceTabs({
   onRefresh,
 }: WorkspaceTabsProps) {
   const canCloseTab = (tab: WorkspaceTab) =>
-    tabs.length > 1 || tab.key !== "/datasets";
+    tabs.length > 1 || tab.key !== "/watchlist";
 
   const buildContextMenu = (target: WorkspaceTab): MenuProps["items"] => {
     const index = tabs.findIndex((t) => t.key === target.key);
@@ -127,7 +135,7 @@ export function WorkspaceTabs({
         key: "close-all",
         icon: <CloseCircleOutlined />,
         label: "关闭全部回首页",
-        disabled: tabs.length === 1 && tabs[0].key === "/datasets",
+        disabled: tabs.length === 1 && tabs[0].key === "/watchlist",
         onClick: () => onCloseAll(),
       },
     ];

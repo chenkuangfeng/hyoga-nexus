@@ -72,16 +72,16 @@ def capabilities() -> dict[str, object]:
 
 
 class TaskScope(BaseModel, extra="forbid"):
-    """按任务指定沪深京港代码和自然年窗口。空列表表示明确停采。"""
+    """按任务指定自然年窗口；证券代码留空时由「我的自选」动态提供。"""
 
     symbols: list[
         Annotated[str, Field(pattern=r"^((SH|SZ|BJ)\.[0-9]{6}|HK\.[0-9]{5})$")]
-    ] = Field(max_length=10000)
+    ] = Field(default_factory=list, max_length=10000)
     years: int = Field(strict=True, ge=1, le=10)
 
 
 def daily_symbols(db: Connection) -> list[str]:
-    """仅在行情计划授权腾讯日线时开放对应代码的图表。"""
+    """仅在行情计划授权腾讯日线时开放对应代码的图表；未显式填代码时自动读取「我的自选」。"""
     plan = (
         db.execute(
             "SELECT schedule_config FROM schedule_task WHERE code='prices' FOR SHARE"
@@ -90,5 +90,13 @@ def daily_symbols(db: Connection) -> list[str]:
         .get("collection")
     )
     if plan and "日线" in plan["datasets"] and plan["source"] in ("auto", "tencent"):
-        return plan["symbols"]
+        explicit = plan.get("symbols") or []
+        if explicit:
+            return explicit
+        return [
+            r["symbol"]
+            for r in db.execute(
+                "SELECT symbol FROM watchlist_item ORDER BY symbol"
+            ).fetchall()
+        ]
     return []

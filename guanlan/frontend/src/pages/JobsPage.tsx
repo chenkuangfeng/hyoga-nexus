@@ -1,4 +1,4 @@
-import { ready, useCatalog } from "../collection";
+import { hasExecutableTarget, ready, useCatalog } from "../collection";
 import { useMemo, useState } from "react";
 import {
   Button,
@@ -44,10 +44,12 @@ import type {
 interface JobsPageProps {
   schedules: ScheduleTask[];
   jobs: Job[];
+  watchSymbols: string[];
   busy: boolean;
   refreshing: boolean;
   read: <T = unknown>(path: string) => Promise<T | null>;
   onRefresh: () => void;
+  onGoToWatchlist: () => void;
   onUpdateSchedule: (
     code: string,
     payload: Partial<ScheduleUpdatePayload>,
@@ -69,10 +71,12 @@ interface JobsPageProps {
 export function JobsPage({
   schedules,
   jobs,
+  watchSymbols,
   busy,
   refreshing,
   read,
   onRefresh,
+  onGoToWatchlist,
   onUpdateSchedule,
   onPreviewSchedule,
   onRunSchedule,
@@ -122,7 +126,9 @@ export function JobsPage({
           <Space size={6} wrap>
             <Typography.Text strong>{task.name}</Typography.Text>
             <Tag>
-              {task.collection ? `${task.collection.datasets.length} 项 · ${task.collection.markets.join("/")} · ${task.collection.symbols.length ? task.collection.symbols.length+" 只 · " : ""}近 ${task.collection.years} 年` : "待配置"}
+              {task.collection
+                ? `${task.collection.datasets.length} 项 · 自选 ${watchSymbols.length} 只 · 近 ${task.collection.years} 年`
+                : "待配置"}
             </Tag>
             <Tag color={task.network ? "geekblue" : "default"}>
               {catalog?.names[task.collection?.source ?? ""] ?? "分组采集"}
@@ -171,7 +177,7 @@ export function JobsPage({
               busy ||
               (!task.enabled &&
                 task.kind === "collection" &&
-                !ready(task.collection, catalog))
+                !ready(task.collection, catalog, watchSymbols))
             }
             onChange={(checked) =>
               onUpdateSchedule(task.code, { enabled: checked })
@@ -250,17 +256,24 @@ export function JobsPage({
       align: "right",
       render: (_, task) => {
         const running = Boolean(task.active_job);
-        const hasScope = ready(task.collection, catalog);
-        const disableRun = !hasScope || running;
+        const isVerified = ready(task.collection, catalog, watchSymbols);
+        const hasTargets = hasExecutableTarget(
+          task.collection,
+          catalog,
+          watchSymbols,
+        );
+        const disableRun = !isVerified || !hasTargets || running;
         return (
           <Space size={4} wrap>
             <Tooltip
               title={
-                !hasScope
-                  ? "请检查市场、来源和接口验收状态"
-                  : running
-                    ? "当前任务正在运行"
-                    : "立即按已有范围执行一次"
+                !isVerified
+                  ? "请配置数据集并确认接口验收状态"
+                  : !hasTargets
+                    ? "请先在「我的分析 → 我的自选」添加对应市场的股票"
+                    : running
+                      ? "当前任务正在运行"
+                      : "立即按我的自选与公共市场执行一次"
               }
             >
               <Button
@@ -509,8 +522,10 @@ export function JobsPage({
 
       <ScheduleConfigDrawer
         task={editingTask}
+        watchSymbols={watchSymbols}
         busy={busy}
         onCancel={() => setEditingTask(null)}
+        onGoToWatchlist={onGoToWatchlist}
         onPreview={onPreviewSchedule}
         onSave={(code, payload) => {
           onUpdateSchedule(code, payload);

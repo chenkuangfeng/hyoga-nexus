@@ -61,7 +61,7 @@ export interface JobBrief {
 }
 
 export interface TaskScope {
-  symbols: string[];
+  symbols?: string[];
   years: number;
 }
 
@@ -112,8 +112,107 @@ export interface AuditEntry {
   action: string;
 }
 
+export interface WatchlistGroup {
+  id: number;
+  name: string;
+  sort_order: number;
+  count: number;
+  created_at: string;
+}
+
+export interface WatchlistItem {
+  symbol: string;
+  market: string;
+  name: string;
+  note: string;
+  added_at: string;
+  group_ids: number[];
+  latest_day: string | null;
+  first_day: string | null;
+  bars: number;
+  latest_close: number | null;
+  prev_close: number | null;
+  change_pct: number | null;
+  currency: string;
+  provider: string | null;
+  checked_at: string | null;
+  pe_ttm?: string | number | null;
+  pb?: string | number | null;
+  datasets: Record<string, number>;
+}
+
+export interface WatchlistResponse {
+  groups: WatchlistGroup[];
+  items: WatchlistItem[];
+  markets: string[];
+}
+
+export interface SecuritySuggestion {
+  symbol: string;
+  market: string;
+  name: string;
+  in_watchlist: boolean;
+}
+
+export interface CollectedFact {
+  id: number;
+  market: string;
+  symbol: string;
+  provider: string;
+  business_date: string;
+  fetched_at: string;
+  revision: number;
+  job_id: number;
+  body: Record<string, unknown>;
+}
+
+export interface StockCoverageItem {
+  dataset: string;
+  group_code: string;
+  count: number;
+  latest_date: string | null;
+  provider: string | null;
+}
+
+export interface StockOverview {
+  item: {
+    symbol: string;
+    market: string;
+    name: string;
+    note: string;
+    added_at: string | null;
+    in_watchlist: boolean;
+    group_ids: number[];
+    groups: { id: number; name: string }[];
+  };
+  daily: {
+    bars: Bar[];
+    summary: {
+      first_day: string | null;
+      latest_day: string | null;
+      bars_count: number;
+      latest_close: number | null;
+      prev_close: number | null;
+      change_pct: number | null;
+      high_90: number | null;
+      low_90: number | null;
+      currency: string;
+      providers: string[];
+      checked_at: string | null;
+    };
+  };
+  snapshot: CollectedFact | null;
+  valuation: CollectedFact[];
+  flows: Record<string, CollectedFact[]>;
+  reports: Record<string, CollectedFact[]>;
+  events: Record<string, CollectedFact[]>;
+  coverage: StockCoverageItem[];
+}
+
 export interface WorkspaceData {
   pools: Pool[];
+  watchlist_symbols?: string[];
+  watchlist_markets?: string[];
   jobs: Job[];
   schedules?: ScheduleTask[];
   credentials: string[];
@@ -150,7 +249,7 @@ export interface Bar {
 }
 
 /** 四个一级业务模块固定路由键。 */
-export type StaticTabKey = "/datasets" | "/jobs" | "/security";
+export type StaticTabKey = "/watchlist" | "/datasets" | "/jobs" | "/security";
 
 /** 个股历史日线独立动态页签路由键，格式为 `/market/SH.600519`。 */
 export type StockTabKey = `/market/${string}`;

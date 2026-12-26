@@ -17,7 +17,7 @@ from ..market.routing import retry_seconds
 from ..market.windows import ZONE, cutoff, start_date
 from ..service import audit
 from . import feeds
-from .catalog import SCHEMA, candidates
+from .catalog import SCHEMA, candidates, resolve_targets
 
 
 class Stopped(Exception):
@@ -25,7 +25,7 @@ class Stopped(Exception):
 
 
 def enqueue(db, code, key, trigger):
-    """空选择或已有在途任务时不创建第二份工作。"""
+    """空选择、无匹配自选股或已有在途任务时不创建第二份工作。"""
     row = db.execute(
         "SELECT schedule_config FROM schedule_task WHERE code=%s FOR UPDATE", (code,)
     ).fetchone()
@@ -33,10 +33,19 @@ def enqueue(db, code, key, trigger):
     selection = config.get("collection")
     if not selection:
         return None
+    watch_symbols = [
+        r["symbol"]
+        for r in db.execute(
+            "SELECT symbol FROM watchlist_item ORDER BY symbol"
+        ).fetchall()
+    ]
+    if not resolve_targets(selection, watch_symbols):
+        return None
     now = datetime.now(ZONE)
     payload = {
         "daily_end": str(cutoff(now)),
         "selection": selection,
+        "watchlist_symbols": watch_symbols,
         "rate": config["requests_per_minute"],
         "end": str(now.date()),
     }
@@ -203,27 +212,35 @@ def run(cfg, task):
             raise ValueError("rate_limited")
         return response.raise_for_status()
 
-    parts = [(d, m) for d in plan["datasets"] for m in plan["markets"]]
+    watch_symbols = task["payload"].get("watchlist_symbols") or []
+    targets = resolve_targets(plan, watch_symbols, cfg.verified_feeds)
     # 腾讯分页按证券保存，单只失败不影响同市场其他代码。
-    parts = [
-        (d, m, s)
-        for d, m in parts
-        for s in (
-            [v for v in plan["symbols"] if v.startswith(m + ".")]
-            if d == "日线"
+    parts = []
+    for ds, m, syms in targets:
+        if (
+            ds == "日线"
             and plan["source"] in ("auto", "tencent")
             and "daily_end" in task["payload"]
-            else [None]
+        ):
+            for s in syms:
+                parts.append((ds, m, [s], s))
+        else:
+            parts.append((ds, m, syms, None))
+    if not parts:
+        results.append(
+            {
+                "symbol": "watchlist",
+                "mode": "collection",
+                "years": plan["years"],
+                "written": 0,
+                "received": 0,
+                "attempts": [],
+                "error": "empty_watchlist",
+            }
         )
-    ]
     with httpx.Client(timeout=8, follow_redirects=False) as client:
-        for index, (ds, market, symbol) in enumerate(parts):
+        for index, (ds, market, symbols, symbol) in enumerate(parts):
             progress = 10 + int(index * 85 / len(parts))
-            symbols = (
-                [symbol]
-                if symbol
-                else [s for s in plan["symbols"] if s.startswith(market + ".")]
-            )
             item = {
                 "symbol": symbol or f"{market} · {ds}",
                 "mode": "collection",

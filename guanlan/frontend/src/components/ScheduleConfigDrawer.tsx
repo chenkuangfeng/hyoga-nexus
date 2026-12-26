@@ -1,12 +1,12 @@
-import { ready, useCatalog } from "../collection";
+import { onlineDatasetsForGroup, ready, useCatalog } from "../collection";
 import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Button,
+  Drawer,
   Form,
   Input,
   InputNumber,
-  Drawer,
   Segmented,
   Select,
   Space,
@@ -46,8 +46,10 @@ export interface ScheduleUpdatePayload {
 
 interface ScheduleConfigDrawerProps {
   task: ScheduleTask | null;
+  watchSymbols: string[];
   busy: boolean;
   onCancel: () => void;
+  onGoToWatchlist: () => void;
   onPreview: (payload: {
     schedule_type: ScheduleType;
     schedule_config: ScheduleConfig;
@@ -56,60 +58,72 @@ interface ScheduleConfigDrawerProps {
 }
 
 /**
- * 计划任务频率与基础属性配置抽屉。
- * 支持每日定时、固定间隔与标准 5 位 Cron 三种频率，并实时调用服务端预览未来 3 次预计触发时间。
+ * 计划任务频率与采集项配置抽屉。
+ * 股票范围与市场由「我的分析 → 我的自选」及数据集能力自动推导，仅展示可联网采集的数据来源与数据集。
  */
 export function ScheduleConfigDrawer({
   task,
+  watchSymbols,
   busy,
   onCancel,
+  onGoToWatchlist,
   onPreview,
   onSave,
 }: ScheduleConfigDrawerProps) {
   const [showScope, setShowScope] = useState(false);
-  const [codes, setCodes] = useState("");
   const [years, setYears] = useState(3);
   const [rate, setRate] = useState(60);
-  const symbols = useMemo(
-    () => [
-      ...new Set(
-        codes
-          .toUpperCase()
-          .split(/[\s,，;；、]+/)
-          .filter(Boolean),
-      ),
-    ],
-    [codes],
-  );
-  const invalid = symbols.find(
-    (s) => !/^(?:(SH|SZ|BJ)\.[0-9]{6}|HK\.[0-9]{5})$/.test(s),
-  );
   const { data: catalog } = useCatalog(Boolean(task));
   const [source, setSource] = useState("auto");
-  const [markets, setMarkets] = useState<string[]>([]);
   const [datasets, setDatasets] = useState<string[]>([]);
-  const plan = { source, markets, datasets, symbols, years };
-  const verified = ready(plan, catalog);
+
+  const allChoices = useMemo(
+    () => catalog?.groups[task?.code ?? ""] ?? [],
+    [task?.code, catalog],
+  );
+  const onlineChoices = useMemo(
+    () => onlineDatasetsForGroup(task?.code, catalog),
+    [task?.code, catalog],
+  );
   const eligible = (ds: string) => catalog?.options[ds]?.[source];
-  const choices = catalog?.groups[task?.code ?? ""] ?? [];
-  const missing =
-    source !== "csv" &&
-    datasets.some((ds) => !catalog?.public?.includes(ds)) &&
-    markets.some((m) => !symbols.some((s) => s.startsWith(m + ".")));
-  const scopeError = invalid
-    ? "无效代码 " + invalid.slice(0, 24)
-    : symbols.length > 10000
-      ? "一次最多配置 10000 个代码"
-        : !markets.length || !datasets.length
-          ? "请选择市场和数据集"
-          : symbols.some((s) => !markets.includes(s.split(".")[0]))
-            ? "证券代码不在所选市场内"
-            : symbols.length &&
-                datasets.some((d) => ["日历", "利率曲线"].includes(d))
-              ? "日历、利率曲线按市场采集，请清空代码"
-              : missing
-                ? "每个市场至少填写一个证券代码"
-                : "";
+  const datasetOptions = useMemo(() => {
+    const ordered = [
+      ...allChoices.filter((d) => Boolean(eligible(d)?.length)),
+      ...allChoices.filter(
+        (d) => !eligible(d)?.length && onlineChoices.includes(d),
+      ),
+      ...allChoices.filter((d) => !onlineChoices.includes(d)),
+    ];
+    return ordered.map((d) => {
+      const mkts = eligible(d) ?? [];
+      if (mkts.length > 0) {
+        return { label: `${d}（${mkts.join("/")}）`, value: d, disabled: false };
+      }
+      if (!onlineChoices.includes(d)) {
+        return { label: `${d} · 暂不支持联网`, value: d, disabled: true };
+      }
+      return {
+        label: `${d} · 当前来源不支持`,
+        value: d,
+        disabled: true,
+      };
+    });
+  }, [allChoices, onlineChoices, catalog, source]);
+
+  const plan = useMemo(
+    () => ({ source, datasets, years }),
+    [source, datasets, years],
+  );
+  const verified = ready(plan, catalog, watchSymbols);
+
+  const hasStockDataset = datasets.some((ds) => !catalog?.public?.includes(ds));
+  const scopeError = !datasets.length ? "请至少选择一个数据集" : "";
+
+  const watchMarkets = useMemo(
+    () => [...new Set(watchSymbols.map((s) => s.split(".")[0]).filter(Boolean))],
+    [watchSymbols],
+  );
+
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [enabled, setEnabled] = useState(false);
@@ -128,11 +142,16 @@ export function ScheduleConfigDrawer({
 
   useEffect(() => {
     if (!task) return;
-    setSource(task.collection?.source ?? "auto");
-    setMarkets(task.collection?.markets ?? []);
-    setDatasets(task.collection?.datasets ?? []);
+    const initialSource =
+      task.collection?.source && task.collection.source !== "csv"
+        ? task.collection.source
+        : "auto";
+    setSource(initialSource);
+    const savedDatasets = (task.collection?.datasets ?? []).filter((d) =>
+      onlineChoices.length ? onlineChoices.includes(d) : true,
+    );
+    setDatasets(savedDatasets);
     setShowScope(false);
-    setCodes(task.collection?.symbols.join(", ") ?? "");
     setYears(task.collection?.years ?? 3);
     setRate(task.requests_per_minute ?? 60);
     setName(task.name);
@@ -154,7 +173,7 @@ export function ScheduleConfigDrawer({
     }
     setPreview(null);
     setPreviewError(null);
-  }, [task]);
+  }, [task, onlineChoices]);
 
   const currentConfig: ScheduleConfig = useMemo(() => {
     if (scheduleType === "daily") {
@@ -205,10 +224,15 @@ export function ScheduleConfigDrawer({
   }, [task, scheduleType, currentConfig, onPreview]);
 
   const handleSubmit = () => {
-    if (!task || !name.trim() || previewError) return;
-    if (scopeError) return;
+    if (!task || !name.trim() || previewError || scopeError) return;
     onSave(task.code, {
-      collection: plan,
+      collection: {
+        source,
+        datasets,
+        markets: [],
+        symbols: [],
+        years,
+      },
       ...(task.network ? { requests_per_minute: rate } : {}),
       name: name.trim(),
       description: description.trim(),
@@ -218,6 +242,13 @@ export function ScheduleConfigDrawer({
     });
   };
 
+  const sourceOptions = Object.entries(catalog?.names ?? {})
+    .filter(
+      ([k]) =>
+        k !== "csv" && onlineChoices.some((d) => catalog?.options[d]?.[k]?.length),
+    )
+    .map(([value, label]) => ({ value, label }));
+
   return (
     <Drawer
       open={Boolean(task)}
@@ -225,24 +256,26 @@ export function ScheduleConfigDrawer({
       destroyOnHidden
       title={task ? `配置计划任务 · ${task.code}` : "配置计划任务"}
       onClose={onCancel}
-      footer={<Space style={{display:"flex",justifyContent:"flex-end"}}>
-        <Button key="cancel" onClick={onCancel}>
-          取消
-        </Button>
-        <Button
-          key="save"
-          type="primary"
-          loading={busy}
-          disabled={
-            (enabled && !verified) ||
-            !name.trim() ||
-            Boolean(previewError || scopeError)
-          }
-          onClick={handleSubmit}
-        >
-          保存配置
-        </Button>
-      </Space>}
+      footer={
+        <Space style={{ display: "flex", justifyContent: "flex-end" }}>
+          <Button key="cancel" onClick={onCancel}>
+            取消
+          </Button>
+          <Button
+            key="save"
+            type="primary"
+            loading={busy}
+            disabled={
+              (enabled && !verified) ||
+              !name.trim() ||
+              Boolean(previewError || scopeError)
+            }
+            onClick={handleSubmit}
+          >
+            保存配置
+          </Button>
+        </Space>
+      }
     >
       {task && (
         <Form layout="vertical">
@@ -262,108 +295,84 @@ export function ScheduleConfigDrawer({
               maxLength={256}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="简述该计划任务的采集范围与边界"
+              placeholder="简述该计划任务的采集内容与用途"
             />
           </Form.Item>
 
-          <>
-              <Form.Item label="数据来源" required>
-                <Select
-                  aria-label="数据来源"
-                  value={source}
-                  onChange={(v) => {
-                    setSource(v);
-                    setDatasets([]);
-                    setEnabled(false);
-                  }}
-                  options={Object.entries(catalog?.names ?? {})
-                    .filter(([k]) =>
-                      choices.some((d) => catalog?.options[d]?.[k]),
-                    )
-                    .map(([value, label]) => ({ value, label }))}
-                />
-              </Form.Item>
-              <Form.Item label="市场" required>
-                <Select
-                  mode="multiple"
-                  aria-label="采集市场"
-                  value={markets}
-                  placeholder="选择市场"
-                  onChange={(v) => {
-                    setMarkets(v);
-                    setDatasets(
-                      datasets.filter((d) =>
-                        v.every((m) => eligible(d)?.includes(m)),
-                      ),
-                    );
-                  }}
-                  options={["SH", "SZ", "BJ", "HK"].map((value, i) => ({
-                    value,
-                    label: ["沪市", "深市", "北交所", "港股"][i],
-                    disabled: !choices.some((d) =>
-                      eligible(d)?.includes(value),
-                    ),
-                  }))}
-                />
-              </Form.Item>
-              <Form.Item
-                label="数据集"
-                required
-                extra={
-                  source === "csv"
-                    ? "读取服务端 inbox 下的 数据集-市场.csv，例如 日历-SH.csv。"
-                    : "自动择源仅使用已通过市场验收的接口。"
-                }
-              >
-                <Select
-                  aria-label="采集数据集"
-                  mode="multiple"
-                  value={datasets}
-                  placeholder="可合并多项"
-                  onChange={setDatasets}
-                  options={choices.map((d) => ({
-                    label: d,
-                    value: d,
-                    disabled:
-                      !eligible(d) ||
-                      !markets.every((m) => eligible(d)?.includes(m)),
-                  }))}
-                />
-              </Form.Item>
-              {datasets.length > 0 && markets.length > 0 && !verified && (
-                <Alert
-                  type="warning"
-                  message="所选接口尚未验收，可以保存配置，暂不能启动。"
-                />
-              )}
-          </>
+          <Form.Item label="数据来源" required>
+            <Select
+              aria-label="数据来源"
+              value={source}
+              onChange={(v) => {
+                setSource(v);
+                setDatasets((prev) =>
+                  prev.filter((d) => Boolean(catalog?.options[d]?.[v]?.length)),
+                );
+                setEnabled(false);
+              }}
+              options={sourceOptions}
+            />
+          </Form.Item>
+
           <Form.Item
-            label="抓取范围"
+            label="采集数据集"
+            required
             validateStatus={scopeError ? "error" : undefined}
             help={
               scopeError ||
-              "代码留空时仅支持公共数据或所选市场本地文件。"
+              "已实现联网接口的数据集均可直接勾选，市场按「我的自选」与接口能力自动匹配；无公开联网接口的项目标记为「暂不支持联网」。"
             }
           >
-            <Input.TextArea
-              aria-label="证券范围"
-              rows={2}
-              value={codes}
-              placeholder="可批量粘贴 SH.600519、SZ.300750、BJ.920001、HK.00700，使用逗号或换行"
-              onChange={(e) => {
-                setCodes(e.target.value);
-              }}
+            <Select
+              aria-label="采集数据集"
+              mode="multiple"
+              value={datasets}
+              placeholder="可选择一项或多项"
+              onChange={setDatasets}
+              options={datasetOptions}
             />
-            <Button
-              type="link"
-              size="small"
-              onClick={() => {
-                setCodes("");
-              }}
-            >
-              清空范围
-            </Button>
           </Form.Item>
+
+          <Alert
+            type={hasStockDataset && watchSymbols.length === 0 ? "warning" : "info"}
+            showIcon
+            style={{ marginBottom: 16 }}
+            message={
+              watchSymbols.length > 0
+                ? `已自动关联「我的自选」共 ${watchSymbols.length} 只股票（覆盖 ${watchMarkets.join(" / ")}）`
+                : "「我的自选」暂未添加股票"
+            }
+            description={
+              hasStockDataset && watchSymbols.length === 0 ? (
+                <span>
+                  个股类数据集依赖自选股范围，请先前往{" "}
+                  <a
+                    href="#/watchlist"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onCancel();
+                      onGoToWatchlist();
+                    }}
+                  >
+                    我的分析 → 我的自选
+                  </a>{" "}
+                  添加关注的股票。
+                </span>
+              ) : (
+                "个股类数据自动同步自选股并按代码前缀匹配市场；公共数据（证券、日历、龙虎榜、六类池、大宗交易、利率曲线）自动覆盖所选来源支持的市场。"
+              )
+            }
+          />
+
+          {datasets.length > 0 && !verified && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message="所选数据集对应的联网接口尚未在 GUANLAN_VERIFIED_FEEDS 登记验收，可以保存配置，暂不能启用或立即执行。"
+            />
+          )}
+
           <Form.Item
             label="历史回溯"
             extra="按业务日期筛选，腾讯日线增量更新并复查近期修订。"
@@ -371,7 +380,6 @@ export function ScheduleConfigDrawer({
             <Select
               aria-label="历史回溯"
               value={years}
-              placeholder="输入代码后设置年数"
               options={Array.from({ length: 10 }, (_, i) => ({
                 value: i + 1,
                 label: `近 ${i + 1} 年`,
@@ -379,10 +387,9 @@ export function ScheduleConfigDrawer({
               onChange={setYears}
             />
           </Form.Item>
-          {task.network && source !== "csv" && (
-            <Form.Item
-              label="请求上限" extra="同一供应商共享冷却时间。"
-            >
+
+          {task.network && (
+            <Form.Item label="请求上限" extra="同一供应商共享冷却时间。">
               <Select
                 aria-label="每分钟请求上限"
                 value={rate}
@@ -394,12 +401,27 @@ export function ScheduleConfigDrawer({
               />
             </Form.Item>
           )}
+
           <Form.Item>
-            <Button disabled={!!scopeError} onClick={() => setShowScope(!showScope)}>
-              {showScope ? "收起范围" : "预览采集范围"}
+            <Button
+              disabled={Boolean(scopeError)}
+              onClick={() => setShowScope(!showScope)}
+            >
+              {showScope ? "收起范围估算" : "预览采集范围"}
             </Button>
-            {showScope && !scopeError && <ScopePreview plan={plan} rate={rate} publicNames={catalog?.public ?? []} />}
+            {showScope && !scopeError && (
+              <ScopePreview
+                source={source}
+                datasets={datasets}
+                years={years}
+                rate={rate}
+                watchSymbols={watchSymbols}
+                options={catalog?.options ?? {}}
+                publicNames={catalog?.public ?? []}
+              />
+            )}
           </Form.Item>
+
           <Form.Item label="自动定时调度">
             <Space>
               <Switch
@@ -410,9 +432,7 @@ export function ScheduleConfigDrawer({
               />
               <Typography.Text type="secondary">
                 {enabled
-                  ? task.network && source !== "csv"
-                    ? "已启用（将按配置频率自动联网同步本任务范围内的标的）"
-                    : "已启用本地文件采集"
+                  ? "已启用（将按配置频率自动联网同步自选股与公共数据）"
                   : "已停用（仅支持手动点击「立即执行」）"}
               </Typography.Text>
             </Space>
@@ -577,24 +597,69 @@ export function ScheduleConfigDrawer({
   );
 }
 
-/** 只读草稿，用上海日期及首次全量分页估算，不请求供应商。 */
-function ScopePreview({plan, rate, publicNames}: {plan: import("../collection").Selection; rate:number; publicNames:string[]}) {
-  const {source, datasets, markets, symbols, years} = plan;
-  const end = new Date(Date.now()+8*3600000);
-  const daily = datasets.includes("日线") && ["auto","tencent"].includes(source);
-  if(daily && datasets.length===1 && end.getUTCHours()<18) end.setUTCDate(end.getUTCDate()-1);
+/** 只读草稿，基于当前「我的自选」股票和上海日期估算首次全量请求，不请求供应商。 */
+function ScopePreview({
+  source,
+  datasets,
+  years,
+  rate,
+  watchSymbols,
+  options,
+  publicNames,
+}: {
+  source: string;
+  datasets: string[];
+  years: number;
+  rate: number;
+  watchSymbols: string[];
+  options: Record<string, Record<string, string[]>>;
+  publicNames: string[];
+}) {
+  const end = new Date(Date.now() + 8 * 3600000);
+  const daily = datasets.includes("日线") && ["auto", "tencent"].includes(source);
+  if (daily && datasets.length === 1 && end.getUTCHours() < 18) {
+    end.setUTCDate(end.getUTCDate() - 1);
+  }
   const start = new Date(end);
-  start.setUTCFullYear(end.getUTCFullYear()-years);
-  if(start.getUTCMonth()!==end.getUTCMonth()) start.setUTCDate(0);
-  const days = Math.round((+end - +start)/86400000)+1;
-  const requests = datasets.reduce((n,d)=>n+(publicNames.includes(d) ? markets.length :
-    symbols.length * (daily && d==="日线" ? Math.ceil(days/600) : 1)),0);
-  return <Alert style={{marginTop:12}} type="info" showIcon
-    message={`${markets.join(" / ")} · ${symbols.length ? "已选 "+symbols.length+" 只" : "按市场"} · ${datasets.length} 项`}
-    description={<>
-      <div>{datasets.join("、")}</div>
-      <div>{start.toISOString().slice(0,10)} 至 {end.toISOString().slice(0,10)}</div>
-      {source==="csv" ? "本地读取，无网络请求。" :
-        `首次粗估 ${requests} 次请求，按限速约 ${Math.ceil(requests*60/rate)} 秒。腾讯日线按 600 天一页，其余按每市场或每只一次估算，实际受分页、增量和重试影响。`}
-    </>} />;
+  start.setUTCFullYear(end.getUTCFullYear() - years);
+  if (start.getUTCMonth() !== end.getUTCMonth()) start.setUTCDate(0);
+  const days = Math.round((+end - +start) / 86400000) + 1;
+
+  const coveredMarkets = new Set<string>();
+  const requests = datasets.reduce((total, ds) => {
+    const supported = options[ds]?.[source] ?? [];
+    if (publicNames.includes(ds)) {
+      supported.forEach((m) => coveredMarkets.add(m));
+      return total + supported.length;
+    }
+    const matched = watchSymbols.filter((s) =>
+      supported.includes(s.split(".")[0]),
+    );
+    matched.forEach((s) => coveredMarkets.add(s.split(".")[0]));
+    return (
+      total +
+      matched.length * (daily && ds === "日线" ? Math.ceil(days / 600) : 1)
+    );
+  }, 0);
+
+  return (
+    <Alert
+      style={{ marginTop: 12 }}
+      type="info"
+      showIcon
+      message={`自动匹配 ${[...coveredMarkets].join(" / ") || "无匹配市场"} · 自选 ${watchSymbols.length} 只 · ${datasets.length} 项数据集`}
+      description={
+        <>
+          <div>{datasets.join("、")}</div>
+          <div>
+            {start.toISOString().slice(0, 10)} 至 {end.toISOString().slice(0, 10)}
+          </div>
+          <div>
+            首次粗估 {requests} 次请求，按限速约 {Math.ceil((requests * 60) / rate)}{" "}
+            秒。腾讯日线按 600 天一页，其余按每市场或每只自选股一次估算，实际受分页、增量和重试影响。
+          </div>
+        </>
+      }
+    />
+  );
 }

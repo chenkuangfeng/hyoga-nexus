@@ -6,12 +6,14 @@ import zhCN from "antd/locale/zh_CN";
 import {
   BgColorsOutlined,
   DatabaseOutlined,
+  FundOutlined,
   HistoryOutlined,
   KeyOutlined,
   LogoutOutlined,
   MoonOutlined,
   SafetyCertificateOutlined,
   ScheduleOutlined,
+  StarOutlined,
   SunOutlined,
 } from "@ant-design/icons";
 import { ProConfigProvider, ProLayout } from "@ant-design/pro-components";
@@ -25,10 +27,12 @@ import { queryClient, request } from "./api";
 import { Brand, BrandLogo } from "./components/Brand";
 import { ThemeDrawer } from "./components/ThemeDrawer";
 import { WorkspaceTabs } from "./components/WorkspaceTabs";
-import { Market, StockDetailPage } from "./Market";
+import { Market } from "./Market";
 import { JobsPage } from "./pages/JobsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { SecurityPage } from "./pages/SecurityPage";
+import { StockOverviewPage } from "./pages/StockOverviewPage";
+import { WatchlistPage } from "./pages/WatchlistPage";
 import {
   DEFAULT_THEME_SETTINGS,
   buildAntdTheme,
@@ -39,7 +43,6 @@ import {
 } from "./theme";
 import type {
   MarketSummary,
-  Quote,
   ScheduleConfig,
   SchedulePreviewResult,
   ScheduleType,
@@ -65,11 +68,20 @@ interface MenuGroupDef {
 
 /**
  * 左侧多级菜单分组（仅保留当前已实现功能，零占位）：
- * - 采集管理：决定采集范围与监控任务执行
+ * - 我的分析：个人自选管理、个股综合总览及后续龙虎榜等专题分析
+ * - 采集管理：配置计划任务数据集与监控任务执行（股票范围由我的自选驱动）
  * - 数据中心：统一存储与展示已采集落库的金融数据
  * - 系统与安全：数据源加密凭据与安全操作审计
  */
 const MENU_GROUPS: MenuGroupDef[] = [
+  {
+    path: "/analysis",
+    name: "我的分析",
+    icon: <FundOutlined />,
+    children: [
+      { key: "/watchlist", title: "我的自选", icon: <StarOutlined /> },
+    ],
+  },
   {
     path: "/collection",
     name: "采集管理",
@@ -116,8 +128,8 @@ const PRO_LAYOUT_ROUTE = {
 const DEFAULT_OPEN_KEYS = MENU_GROUPS.map((g) => g.path);
 
 const HOME_TAB: WorkspaceTab = {
-  key: "/datasets",
-  title: "数据浏览",
+  key: "/watchlist",
+  title: "我的自选",
   kind: "static",
 };
 
@@ -126,8 +138,9 @@ const TABS_STORAGE_KEY = "guanlan:open-tabs:v1";
 function parseHashKey(): TabKey | null {
   if (typeof window === "undefined") return null;
   const raw = decodeURIComponent(window.location.hash.replace(/^#/, ""));
-  if (raw === "/pools" || raw === "/market") return HOME_TAB.key;
+  if (raw === "/pools" || raw === "/market" || raw === "/analysis") return HOME_TAB.key;
   if (
+    raw === "/watchlist" ||
     raw === "/datasets" ||
     raw === "/jobs" ||
     raw === "/security"
@@ -252,28 +265,36 @@ function WorkspaceShell({
     setActiveKey(key);
   }, []);
 
-  const openStockTab = useCallback((quote: Quote) => {
-    const key: TabKey = `/market/${quote.symbol}`;
-    setTabs((prev) => {
-      const nextTab: WorkspaceTab = {
-        key,
-        title: quote.name ? `${quote.symbol} · ${quote.name}` : quote.symbol,
-        kind: "stock",
-        symbol: quote.symbol,
-        stockName: quote.name,
-        currency: quote.currency,
-        day: quote.day,
-      };
-      const idx = prev.findIndex((t) => t.key === key);
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = nextTab;
-        return copy;
-      }
-      return [...prev, nextTab];
-    });
-    setActiveKey(key);
-  }, []);
+  const openStockTab = useCallback(
+    (quote: {
+      symbol: string;
+      name?: string | null;
+      currency?: string | null;
+      day?: string | null;
+    }) => {
+      const key: TabKey = `/market/${quote.symbol}`;
+      setTabs((prev) => {
+        const nextTab: WorkspaceTab = {
+          key,
+          title: quote.name ? `${quote.symbol} · ${quote.name}` : quote.symbol,
+          kind: "stock",
+          symbol: quote.symbol,
+          stockName: quote.name,
+          currency: quote.currency,
+          day: quote.day,
+        };
+        const idx = prev.findIndex((t) => t.key === key);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = nextTab;
+          return copy;
+        }
+        return [...prev, nextTab];
+      });
+      setActiveKey(key);
+    },
+    [],
+  );
 
   const closeTab = useCallback(
     (targetKey: TabKey) => {
@@ -281,8 +302,8 @@ function WorkspaceShell({
         const index = prev.findIndex((t) => t.key === targetKey);
         if (index === -1) return prev;
         if (prev.length === 1) {
-          if (prev[0].key === "/datasets") return prev;
-          setActiveKey("/datasets");
+          if (prev[0].key === HOME_TAB.key) return prev;
+          setActiveKey(HOME_TAB.key);
           return [HOME_TAB];
         }
         const next = prev.filter((t) => t.key !== targetKey);
@@ -321,7 +342,7 @@ function WorkspaceShell({
 
   const closeAllTabs = useCallback(() => {
     setTabs([HOME_TAB]);
-    setActiveKey("/datasets");
+    setActiveKey(HOME_TAB.key);
   }, []);
 
   useEffect(() => {
@@ -390,10 +411,12 @@ function WorkspaceShell({
           // 忽略本地存储异常
         }
         setTabs([HOME_TAB]);
-        setActiveKey("/datasets");
+        setActiveKey(HOME_TAB.key);
         return;
       }
       void queryClient.invalidateQueries({ queryKey: ["market"] });
+      void queryClient.invalidateQueries({ queryKey: ["watchlist"] });
+      void queryClient.invalidateQueries({ queryKey: ["stock-overview"] });
       void queryClient.invalidateQueries({ queryKey: ["schedule-logs"] });
       void refetch();
     },
@@ -421,6 +444,8 @@ function WorkspaceShell({
   const refreshAll = useCallback(() => {
     void refetch();
     void queryClient.invalidateQueries({ queryKey: ["market"] });
+    void queryClient.invalidateQueries({ queryKey: ["watchlist"] });
+    void queryClient.invalidateQueries({ queryKey: ["stock-overview"] });
     void queryClient.invalidateQueries({ queryKey: ["schedule-logs"] });
   }, [refetch]);
 
@@ -467,8 +492,9 @@ function WorkspaceShell({
     ["queued", "running"].includes(j.state),
   ).length;
 
+  const watchSymbols = data.watchlist_symbols ?? [];
   const activeMenuPath: StaticTabKey = activeKey.startsWith("/market/")
-    ? "/datasets"
+    ? "/watchlist"
     : (activeKey as StaticTabKey);
 
   const currentTab = tabs.find((t) => t.key === activeKey) ?? HOME_TAB;
@@ -588,6 +614,7 @@ function WorkspaceShell({
                   tabs={tabs}
                   activeKey={currentTab.key}
                   counters={{
+                    watchlist: watchSymbols.length,
                     quotes: marketCached?.rows.length,
                     jobs: data.jobs.length,
                     runningJobs,
@@ -612,6 +639,14 @@ function WorkspaceShell({
         )}
 
         <div className="gl-page-viewport">
+          {currentTab.key === "/watchlist" && (
+            <WatchlistPage
+              colorScheme={themeSettings.colorScheme}
+              onOpenStock={openStockTab}
+              onGoToSchedules={() => openStaticTab("/jobs")}
+              onWatchlistMutated={() => void refetch()}
+            />
+          )}
 
           {currentTab.key === "/datasets" && (
             <DatasetsPage tasks={data.schedules ?? []} daily={
@@ -624,10 +659,12 @@ function WorkspaceShell({
             <JobsPage
               schedules={data.schedules ?? []}
               jobs={data.jobs}
+              watchSymbols={watchSymbols}
               busy={busy}
               refreshing={isFetching}
               read={request}
               onRefresh={() => void refetch()}
+              onGoToWatchlist={() => openStaticTab("/watchlist")}
               onUpdateSchedule={(code, payload) =>
                 send(`schedules/${code}`, payload, "PATCH")
               }
@@ -648,15 +685,14 @@ function WorkspaceShell({
           )}
 
           {currentTab.kind === "stock" && currentTab.symbol && (
-            <StockDetailPage
+            <StockOverviewPage
               symbol={currentTab.symbol}
               stockName={currentTab.stockName}
-              currency={currentTab.currency}
-              latestDay={currentTab.day}
-              read={request}
               primaryColor={themeSettings.primaryColor}
               colorScheme={themeSettings.colorScheme}
-              onBackToMarket={() => openStaticTab("/datasets")}
+              onBackToWatchlist={() => openStaticTab("/watchlist")}
+              onGoToSchedules={() => openStaticTab("/jobs")}
+              onWatchlistMutated={() => void refetch()}
             />
           )}
         </div>

@@ -217,6 +217,29 @@ body {
   margin-inline-end: 0 !important;
 }
 
+.gl-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gl-watchlist-groups-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.gl-search-suggestions {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--gl-border);
+  background: var(--gl-subtle-bg);
+}
+
 .gl-job-detail-row {
   padding: 4px 8px;
   border-radius: 6px;

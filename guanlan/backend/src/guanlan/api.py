@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
-from . import jobs, market, schedules, service
+from . import jobs, market, schedules, service, watchlist
 from .background import background
 from .collection import query
 from .collection.catalog import Selection, approved
@@ -151,8 +151,11 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
 
     @app.get("/api/v1/workspace")
     def workspace(db: Connection = authenticated):
+        watch_symbols = watchlist.list_symbols(db)
         return {
             "pools": db.execute("SELECT * FROM pool ORDER BY id DESC").fetchall(),
+            "watchlist_symbols": watch_symbols,
+            "watchlist_markets": watchlist.list_markets(db),
             "jobs": db.execute(
                 """SELECT id,kind,schedule_code,trigger_type,created,finished_at,
                           state,generation,progress,result,error
@@ -167,6 +170,84 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
                 "SELECT action,at FROM audit ORDER BY id DESC LIMIT 10"
             ).fetchall(),
         }
+
+    @app.get("/api/v1/watchlist")
+    def get_watchlist(db: Connection = authenticated):
+        """返回我的自选列表与自定义分组统计。"""
+        return watchlist.list_watchlist(db)
+
+    @app.post("/api/v1/watchlist/items", status_code=201)
+    def add_watchlist_items(
+        data: watchlist.WatchlistAddRequest, db: Connection = authenticated
+    ):
+        """批量添加自选股，并自动纳入后续个股类采集范围。"""
+        return watchlist.add_items(db, data)
+
+    @app.patch("/api/v1/watchlist/items/{symbol}")
+    def update_watchlist_item(
+        symbol: str,
+        data: watchlist.WatchlistItemUpdateRequest,
+        db: Connection = authenticated,
+    ):
+        """调整自选股分组归属、备注或自定义名称。"""
+        updated = watchlist.update_item(db, symbol, data)
+        if not updated:
+            raise HTTPException(404, "not_found")
+        return updated
+
+    @app.delete("/api/v1/watchlist/items/{symbol}")
+    def remove_watchlist_item(symbol: str, db: Connection = authenticated):
+        """将证券移出自选。"""
+        if not watchlist.remove_item(db, symbol):
+            raise HTTPException(404, "not_found")
+        return {"ok": True}
+
+    @app.post("/api/v1/watchlist/groups", status_code=201)
+    def create_watchlist_group(
+        data: watchlist.WatchlistGroupRequest, db: Connection = authenticated
+    ):
+        """新建自选自定义分组。"""
+        try:
+            return watchlist.create_group(db, data.name)
+        except watchlist.DuplicateGroupError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.patch("/api/v1/watchlist/groups/{group_id}")
+    def rename_watchlist_group(
+        group_id: int,
+        data: watchlist.WatchlistGroupRequest,
+        db: Connection = authenticated,
+    ):
+        """重命名自选自定义分组。"""
+        try:
+            updated = watchlist.rename_group(db, group_id, data.name)
+        except watchlist.DuplicateGroupError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if not updated:
+            raise HTTPException(404, "not_found")
+        return updated
+
+    @app.delete("/api/v1/watchlist/groups/{group_id}")
+    def delete_watchlist_group(group_id: int, db: Connection = authenticated):
+        """删除自定义分组（保留分组下的自选股）。"""
+        if not watchlist.delete_group(db, group_id):
+            raise HTTPException(404, "not_found")
+        return {"ok": True}
+
+    @app.get("/api/v1/watchlist/search")
+    def search_watchlist_securities(
+        q: str = "", limit: int = 20, db: Connection = authenticated
+    ):
+        """检索本地已入库的证券名录，用于添加自选时快速筛选。"""
+        return watchlist.search_securities(db, q, limit=limit)
+
+    @app.get("/api/v1/analysis/stocks/{symbol}")
+    def stock_analysis_overview(symbol: str, db: Connection = authenticated):
+        """返回单只股票基于本地已抓取多维数据的综合概览。"""
+        overview = watchlist.stock_overview(db, symbol)
+        if not overview:
+            raise HTTPException(404, "not_in_watchlist")
+        return overview
 
     @app.get("/api/v1/datasets")
     def datasets(db: Connection = authenticated):
@@ -315,7 +396,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         if (
             selection
             and updated["enabled"]
-            and not approved(selection, cfg.verified_feeds)
+            and not approved(selection, cfg.verified_feeds, watchlist.list_symbols(db))
         ):
             raise HTTPException(409, "unverified_source")
         return updated
@@ -333,7 +414,9 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
                 (code,),
             ).fetchone()
             selection = row and row["schedule_config"].get("collection")
-            if selection and not approved(selection, cfg.verified_feeds):
+            if selection and not approved(
+                selection, cfg.verified_feeds, watchlist.list_symbols(db)
+            ):
                 raise HTTPException(409, "unverified_source")
             job_id = jobs.run_schedule_now(db, code, idempotency_key)
         except ValueError as exc:
