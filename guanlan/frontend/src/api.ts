@@ -14,6 +14,7 @@ export const queryClient = new QueryClient({
 });
 
 const ERROR_MESSAGES: Record<string, string> = {
+  pools_unavailable: "请检查榜单日期、资金与榜单的来源设置及运行状态。",
   members_unavailable: "日期超出回溯范围、来源不可用或基础任务正在执行。",
   gap_unavailable: "缺口已变化、超出计划范围或任务正在执行，请刷新覆盖后重试。",
   unsupported_source:"当前来源暂不支持所选数据集或市场",

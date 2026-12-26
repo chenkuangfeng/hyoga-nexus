@@ -310,10 +310,23 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     ):
         """限定在基础计划的回溯范围内，按一个日期请求固定指数与行业名单。"""
         job_id = engine.enqueue(
-            db, "reference", f"members:{day}:{idempotency_key}", "manual", member_day=day
+            db, "reference", f"members:{day}:{idempotency_key}", "manual", snapshot=("历史成分", day)
         )
         if not job_id:
             raise HTTPException(409, "members_unavailable")
+        return {"id": job_id}
+
+    @app.post("/api/v1/limit-pools/{day}/run", status_code=202)
+    def collect_pools(
+        day: date, idempotency_key: str = Header(min_length=1, max_length=100),
+        db: Connection = authenticated,
+    ):
+        """仅按指定日期采集沪深京六类池，不展开同组其他任务。"""
+        job_id = engine.enqueue(
+            db, "flows", f"limit-pools:{day}:{idempotency_key}", "manual", snapshot=("六类池", day)
+        )
+        if not job_id:
+            raise HTTPException(409, "pools_unavailable")
         return {"id": job_id}
 
     @app.get("/api/v1/market")

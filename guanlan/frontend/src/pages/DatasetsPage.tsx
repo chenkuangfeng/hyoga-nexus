@@ -75,23 +75,25 @@ function download(ds: string, rows: Fact[]) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-/** 从已选业务日提交一次公共成分采集，切换日期时重置提示。 */
-function MemberRequest({ day }: { day: string }) {
+/** 从已选业务日提交一次公共快照采集，切换日期时重置提示。 */
+function SnapshotRequest({ day, dataset }: { day: string; dataset: string }) {
+  const pool = dataset === "六类池";
+  const label = pool ? "六类池" : "成分";
   const job = useMutation({
-    mutationFn: () => request<{ id: number }>("members/" + day + "/run", "POST"),
+    mutationFn: () => request<{ id: number }>((pool ? "limit-pools/" : "members/") + day + "/run", "POST"),
   });
   return (
     <Space wrap>
       <Popconfirm
-        title={day + " · 补采沪深指数和行业成分？"}
-        description="请求沪深 300、上证 50、中证 500 及行业分类。仅保存当日观测。"
+        title={day + (pool ? " · 补采沪深京六类池？" : " · 补采沪深指数和行业成分？")}
+        description={pool ? "采集全市场榜单，忽略证券筛选。来源日期不符时保留原记录。" : "请求沪深 300、上证 50、中证 500 及行业分类。仅保存当日观测。"}
         okText="确认补采"
         cancelText="取消"
         onConfirm={() => job.mutate()}
       >
-        <Button loading={job.isPending}>补采当日成分</Button>
+        <Button loading={job.isPending}>补采当日{label}</Button>
       </Popconfirm>
-      {job.data && <Typography.Text role="status">成分任务 #{job.data.id} 已提交，执行后请刷新</Typography.Text>}
+      {job.data && <Typography.Text role="status">{label}任务 #{job.data.id} 已提交，执行后请刷新</Typography.Text>}
       {job.isError && <Typography.Text type="danger" role="alert">{job.error.message}</Typography.Text>}
     </Space>
   );
@@ -127,7 +129,10 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
     page: String(page),
     symbol,
   });
-  if (effectiveOn) query.set("effective_on", effectiveOn);
+  if (effectiveOn && ds === "六类池") {
+    query.set("lower", effectiveOn);
+    query.set("upper", effectiveOn);
+  } else if (effectiveOn) query.set("effective_on", effectiveOn);
   if (bounds[0]) query.set("lower", bounds[0]);
   if (bounds[1]) query.set("upper", bounds[1]);
   const result = useQuery({
@@ -206,9 +211,9 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
                 setPage(1);
               }}
             />
-            {(ds === "证券" || ds === "历史成分") && (
+            {(ds === "证券" || ds === "历史成分" || ds === "六类池") && (
               <Space>
-                <label htmlFor="effective-day">生效查询日</label>
+                <label htmlFor="effective-day">{ds === "六类池" ? "榜单日期" : "生效查询日"}</label>
                 <DatePicker
                   key={ds}
                   id="effective-day"
@@ -221,9 +226,9 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
                 />
               </Space>
             )}
-            {ds === "历史成分" && effectiveOn && configured &&
+            {(ds === "历史成分" || ds === "六类池") && effectiveOn && configured &&
               active?.collection?.source !== "csv" && (
-                <MemberRequest key={effectiveOn} day={effectiveOn} />
+                <SnapshotRequest dataset={ds} key={ds + effectiveOn} day={effectiveOn} />
               )}
             <DatePicker.RangePicker
               disabled={Boolean(effectiveOn)}
@@ -241,7 +246,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
             />
             显示全部定义字段
           </Space>
-          {effectiveOn && (
+          {effectiveOn && ds !== "六类池" && (
             <Alert
               type="info"
               showIcon

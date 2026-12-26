@@ -221,7 +221,7 @@ def test_eastmoney_public_and_hk():
 
     def call(url, params):
         if "push2ex" in url:
-            return response({"data": {"tc": 1, "pool": [{"c": "600519", "p": 12300}]}})
+            return response({"rc": 0, "data": {"qdate": params["date"], "tc": 1, "pool": [{"c": "600519", "p": 12300}]}})
         if "push2his" in url:
             assert params["secid"] == "116.00700"
             return response(
@@ -1539,3 +1539,66 @@ def test_index_close_cutoff(cfg, browser, monkeypatch):
     assert jobs.run_one(cfg)
     assert set(calls) == {(m, cutoff_day) for m in ("SH", "SZ", "HK")}
     assert browser.get("datasets/指数").json()["total"] == 3
+
+
+def test_limit_pool_date_guard():
+    """逐池确认响应日、总数、唯一性和当日时间，缓存不能跨查询日。"""
+    cache = {}
+    calls = []
+    entry = {"c": "600519", "p": 12300, "fbt": 93100, "lbt": 141530,
+             "ylbc": 2, "zttj": {"days": 3, "ct": 2}}
+
+    def fetch(url, params):
+        calls.append(params["date"])
+        return response({"rc": 0, "data": {"qdate": params["date"], "tc": 1, "pool": [entry]}})
+
+    rows = list(feeds.pools(fetch, "SH", DAY, cache))
+    assert rows[0]["first_seal"].endswith("09:31:00+08:00")
+    assert rows[0]["last_seal"].endswith("14:15:30+08:00")
+    assert rows[0]["limit_stats"] == "3/2" and rows[1]["prev_streak"] == 2
+    assert not list(feeds.pools(fetch, "SZ", DAY, cache))
+    assert len(calls) == 6
+    list(feeds.pools(fetch, "SH", DAY - timedelta(days=1), cache))
+    assert len(calls) == 12
+    for change in ({"qdate": "20000101"}, {"tc": 2}, {"tc": 2, "pool": [entry, entry]}):
+        data = {"qdate": DAY.strftime("%Y%m%d"), "tc": 1, "pool": [entry], **change}
+        with pytest.raises(ValueError, match="incomplete"):
+            list(feeds.pools(lambda *a, data=data, **kw: response({"rc": 0, "data": data}), "", DAY, {}))
+
+
+def test_pool_job_atomic(cfg, browser, monkeypatch):
+    """验证按日回采不启动其他任务，错日不清旧榜，成功重采移除落榜证券。"""
+    from guanlan.collection import engine
+
+    day = DAY - timedelta(days=10)
+    plan = {"source": "auto", "datasets": ["六类池", "大宗交易"], "years": 1}
+    assert browser.patch("schedules/flows", json={"collection": plan}).is_success
+    calls = []
+    phase = "first"
+
+    def fetch(self, method, url, **kwargs):
+        assert "push2ex" in url
+        requested = kwargs["params"]["date"]
+        assert requested == day.strftime("%Y%m%d")
+        calls.append(url)
+        entries = [{"c": "600519", "p": 13500}]
+        if phase == "first":
+            entries.append({"c": "920001", "p": 10100})
+        if phase == "bad" and "getTopicDTPool" in url:
+            requested = "20000101"
+        return httpx.Response(200, request=httpx.Request(method, url), json={
+            "rc": 0, "data": {"qdate": requested, "tc": len(entries), "pool": entries}
+        })
+
+    monkeypatch.setattr(engine.CollectionClient, "request", fetch)
+    monkeypatch.setattr(engine, "gate", lambda *a: None)
+    for phase, expected, state in [("first", 12, "succeeded"), ("bad", 12, "failed"), ("correct", 6, "succeeded")]:
+        calls.clear()
+        req = browser.post(f"limit-pools/{day}/run", headers={"Idempotency-Key": phase})
+        assert req.status_code == 202 and jobs.run_one(cfg)
+        log = browser.get("schedules/flows/logs").json()[0]
+        assert log["state"] == state, log
+        assert len(calls) == 6
+        assert browser.get("datasets/六类池").json()["total"] == expected
+    with cfg.db() as db:
+        assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()

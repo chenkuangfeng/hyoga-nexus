@@ -83,6 +83,7 @@ DAILY_LATEST_DATASETS: frozenset[str] = frozenset(
         "热榜",
         "汇率",
         "市场汇总",
+        "六类池",
         "交易时段状态",
         "盘口档位",
         "集合竞价",

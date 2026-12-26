@@ -211,6 +211,8 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       latest_job: null,
     },
   ];
+  schedules.push({ ...schedules[1], code: "flows", name: "资金与榜单",
+    collection: { source: "auto", datasets: ["六类池"], markets: [], symbols: [], years: 1 } });
   let nextJobId = 102;
   const autoQuotes: string[][] = [];
   const records: string[] = [];
@@ -368,7 +370,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     if (path === "datasets") {
       return route.fulfill({
         json: {
-          public: ["日历", "证券", "历史成分", "龙虎榜"],
+          public: ["日历", "证券", "历史成分", "六类池", "龙虎榜"],
           names: {
             tencent: "腾讯",
             csv: "本地 CSV",
@@ -378,11 +380,13 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
           groups: {
             realtime: ["行情快照", "盘口档位"],
             prices: ["日线", "指数"],
+            flows: ["六类池"],
             reference: ["证券", "股本", "历史成分"],
           },
           online_groups: {
             realtime: ["行情快照"],
             prices: ["日线", "指数"],
+            flows: ["六类池"],
             reference: ["证券", "股本", "历史成分"],
           },
           tables: {
@@ -401,6 +405,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
             行情快照: { auto: ["SH", "SZ", "BJ", "HK"], tencent: ["SH", "SZ", "BJ", "HK"] },
             盘口档位: { csv: ["SH", "HK"] },
             证券: { auto: ["SH", "SZ", "BJ", "HK"], cninfo: ["SH", "SZ", "BJ", "HK"], csv: ["SH", "HK"] },
+            六类池: { auto: ["SH", "SZ", "BJ"], eastmoney: ["SH", "SZ", "BJ"] },
             历史成分: { auto: ["SH", "SZ"], baostock: ["SH", "SZ"] },
             股本: { auto: ["SH", "SZ", "BJ"], eastmoney: ["SH", "SZ", "BJ"] },
           },
@@ -420,6 +425,10 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
           ? { missing: ["2026-12-24"], unknown: 3, open_days: 1, can_repair: true }
           : null,
       } });
+    }
+    if (path === "limit-pools/2026-01-07/run" && req.method() === "POST") {
+      expect(req.headers()["idempotency-key"]).toBeTruthy();
+      return route.fulfill({ status: 202, json: { id: 121 } });
     }
     if (path === "members/2026-01-06/run" && req.method() === "POST") {
       expect(req.headers()["idempotency-key"]).toBeTruthy();
@@ -602,6 +611,18 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await page.getByRole("button", { name: "补采当日成分" }).click();
   await page.getByText("确认补采", { exact: true }).click();
   await expect(page.getByText(/成分任务 #120 已提交/)).toBeVisible();
+  await page.locator(".ant-select[aria-label='任务分组']").click();
+  await page.locator(".ant-select-item-option").filter({ hasText: /^资金与榜单$/ }).click();
+  await page.locator(".ant-select[aria-label='浏览数据集']").click();
+  await page.locator(".ant-select-item-option").filter({ hasText: /^六类池$/ }).click();
+  const poolDate = page.getByLabel("榜单日期");
+  const poolRead = page.waitForRequest(r => r.url().includes("lower=2026-01-07&upper=2026-01-07"));
+  await poolDate.fill("2026-01-07");
+  await poolDate.press("Enter");
+  await poolRead;
+  await page.getByRole("button", { name: "补采当日六类池" }).click();
+  await page.getByText("确认补采", { exact: true }).click();
+  await expect(page.getByText(/六类池任务 #121 已提交/)).toBeVisible();
   await page.getByRole("link", { name: "我的自选" }).click();
 
   // 3. 点开自选股进入个股综合总览页签

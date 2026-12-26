@@ -224,50 +224,64 @@ POOLS = {
 }
 
 
+def _seal_time(day: date, raw) -> str | None:
+    """当日封板时间是本地 HHMMSS，昨日池的时间不能套用查询日。"""
+    if raw in (None, "", "-", "--", 0, "0"):
+        return None
+    clock = datetime.strptime(str(raw).zfill(6), "%H%M%S").time()
+    return datetime.combine(day, clock, ZONE).isoformat()
+
+
 def pools(call, market, end, cache):
-    """日快照只取指定交易日，按市场拆分同一份公共响应，禁止用今天补历史。"""
+    """核实六类池日期和行数。market 为空时一次返回各市场，由事务统一替换。"""
+    requested = end.strftime("%Y%m%d")
     for label, (path, sort) in POOLS.items():
-        if path not in cache:
-            result = call(
+        key = (path, requested)
+        if key not in cache:
+            payload = call(
                 "https://push2ex.eastmoney.com/" + path,
                 params={
-                    "dpt": "wz.ztzt",
-                    "Pageindex": 0,
-                    "pagesize": 10000,
-                    "sort": sort,
-                    "date": end.strftime("%Y%m%d"),
+                    "dpt": "wz.ztzt", "Pageindex": 0, "pagesize": 10000,
+                    "sort": sort, "date": requested,
                 },
-            ).json()["data"]
+            ).json()
+            result = payload.get("data") or {}
+            rows = result.get("pool")
             if (
-                result is None
-                or len(result["pool"]) >= 10000
-                or int(result.get("tc", len(result["pool"]))) > len(result["pool"])
+                payload.get("rc") != 0 or str(result.get("qdate")) != requested
+                or not isinstance(rows, list) or len(rows) >= 10000
+                or type(result.get("tc")) is not int or result["tc"] != len(rows)
             ):
                 raise ValueError("incomplete")
-            cache[path] = result["pool"]
-        for item in cache[path]:
-            code = item["c"]
-            exchange = (
-                "SH"
-                if code.startswith("6")
-                else "SZ"
-                if code.startswith(("0", "3"))
-                else "BJ"
-            )
-            if exchange != market:
+            cache[key] = rows
+        seen = set()
+        for item in cache[key]:
+            code = item.get("c")
+            if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
+                raise ValueError("identity")
+            exchange = feeds_ext._market_prefix(code, "")
+            if not exchange:
+                raise ValueError("identity")
+            if code in seen:
+                raise ValueError("incomplete")
+            seen.add(code)
+            if market and exchange != market:
                 continue
+            price = Decimal(str(item["p"])) / 1000
+            if not price.is_finite() or price <= 0:
+                raise ValueError("invalid_bar")
+            stats = item.get("zttj") or {}
             yield {
-                "security_id": market + "." + code,
-                "pool": label,
-                "trade_date": str(end),
-                "price": str(Decimal(str(item["p"])) / 1000),
-                "change_pct": ratio(item.get("zdp")),
-                "turnover": ratio(item.get("hs")),
-                "amount": item.get("amount"),
-                "industry": item.get("hybk"),
-                "streak": item.get("lbc"),
-                "break_count": item.get("zbc"),
-                "seal_amount": item.get("fund"),
+                "security_id": f"{exchange}.{code}", "pool": label, "trade_date": str(end),
+                "price": str(price), "change_pct": ratio(item.get("zdp")),
+                "turnover": ratio(item.get("hs")), "amount": item.get("amount"),
+                "industry": item.get("hybk"), "streak": item.get("lbc"),
+                "prev_streak": item.get("ylbc"), "break_count": item.get("zbc"),
+                "seal_amount": item.get("fund"), "float_cap": item.get("ltsz"),
+                "market_cap": item.get("zsz"),
+                "first_seal": _seal_time(end, item.get("fbt")) if label in ("涨停", "炸板") else None,
+                "last_seal": _seal_time(end, item.get("lbt")) if label == "涨停" else None,
+                "limit_stats": f"{stats['days']}/{stats['ct']}" if "days" in stats and "ct" in stats else None,
                 "raw_pool": item,
             }
 

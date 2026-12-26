@@ -40,7 +40,7 @@ class Stopped(Exception):
 
 
 def enqueue(db, code, key, trigger, *, repair: tuple[str, date] | None = None,
-            member_day: date | None = None):
+            snapshot: tuple[str, date] | None = None):
     """空选择、无匹配自选股或已有在途任务时不创建第二份工作。"""
     row = db.execute(
         "SELECT schedule_config FROM schedule_task WHERE code=%s FOR UPDATE", (code,)
@@ -67,12 +67,13 @@ def enqueue(db, code, key, trigger, *, repair: tuple[str, date] | None = None,
         "rate": config["requests_per_minute"],
         "end": str(now.date()),
     }
-    if member_day:
-        if (code != "reference" or "历史成分" not in selection["datasets"]
-                or selection["source"] not in ("auto", "baostock")
-                or not start_date(now.date(), selection["years"]) <= member_day <= now.date()):
+    if snapshot:
+        dataset, requested = snapshot
+        if (OWNER.get(dataset) != code or dataset not in ("历史成分", "六类池")
+                or dataset not in selection["datasets"] or selection["source"] == "csv"
+                or not start_date(now.date(), selection["years"]) <= requested <= now.date()):
             return None
-        payload["member_day"] = str(member_day)
+        payload["snapshot"] = {"dataset": dataset, "day": str(requested)}
     if repair:
         symbol, day = repair
         if "日线" not in selection["datasets"] or selection["source"] == "csv":
@@ -458,7 +459,7 @@ def store(db, task, ds, market, source, rows):
         ]
     )
     # 当前快照缺失字段不继承旧统计，休市记录不能沿用旧时段。
-    replace_row = ds in ("日历", "市场汇总")
+    replace_row = ds in ("日历", "市场汇总", "六类池")
     values = {
         c: f'EXCLUDED."{c}"' if replace_row else f'COALESCE(EXCLUDED."{c}", "{tbl}"."{c}")'
         for c in col_names
@@ -600,16 +601,18 @@ class CollectionClient(httpx.Client):
         raise RuntimeError("invalid_retry_count")
 
 
-def _collect_members(cfg, task, progress: int, call, day: date, item: dict) -> None:
-    """按单日完整替换系统观测，任一聚合接口中断均保留原批次。"""
-    batches = {"SH": {}, "SZ": {}}
-    for row in feeds.baostock(call, "历史成分", "", [], day, day, {}):
+def _collect_snapshot(cfg, task, progress: int, call, day: date, item: dict, ds: str, source: str) -> None:
+    """整个榜单跨市场同时发布，任一接口中断保留上次完整观测。"""
+    markets = available_markets(source, ds)
+    batches = {m: {} for m in markets}
+    item.update(symbol=f"{'/'.join(markets)} · {ds}", observation_day=str(day))
+    for row in feeds.ADAPTERS[source](call, ds, "", [], day, day, {}):
         market = row["security_id"].split(".")[0]
-        key, business, sid, body = normalize("历史成分", market, row)
+        key, business, sid, body = normalize(ds, market, row)
         if business != str(day) or market not in batches or key in batches[market]:
             raise ValueError("incomplete")
         batches[market][key] = {"k": key, "d": business, "s": sid, "b": body}
-    if not all(batches.values()):
+    if not any(batches.values()) or (ds == "历史成分" and not all(batches.values())):
         raise ValueError("incomplete")
     with cfg.db() as db:
         guard(db, task, progress)
@@ -617,11 +620,11 @@ def _collect_members(cfg, task, progress: int, call, day: date, item: dict) -> N
         for market, rows in batches.items():
             # 同日更正只清除本来源不再返回的观测，不波及其他日期与人工导入。
             written += db.execute(
-                """DELETE FROM board_member_history
-                   WHERE market=%s AND business_date=%s AND provider='baostock'
-                   AND NOT (identity_key=ANY(%s))""", (market, day, list(rows))
+                f"""DELETE FROM "{table_name(ds)}"
+                    WHERE market=%s AND business_date=%s AND provider=%s
+                    AND NOT (identity_key=ANY(%s::text[]))""", (market, day, source, list(rows))
             ).rowcount
-            written += store(db, task, "历史成分", market, "baostock", list(rows.values()))
+            written += store(db, task, ds, market, source, list(rows.values()))
         guard(db, task, progress)
     item.update(received=sum(map(len, batches.values())), written=written)
 
@@ -649,9 +652,12 @@ def run(cfg, task):
 
     watch_symbols = task["payload"].get("watchlist_symbols") or []
     repair = task["payload"].get("repair")
-    member_day = task["payload"].get("member_day")
-    if member_day:
-        targets = [("历史成分", "SH", [])]
+    snapshot = task["payload"].get("snapshot")
+    if task["payload"].get("member_day"):
+        # 兼容升级前已排队的单日成分任务。
+        snapshot = {"dataset": "历史成分", "day": task["payload"]["member_day"]}
+    if snapshot:
+        targets = [(snapshot["dataset"], "SH", [])]
     elif repair:
         # 保留原计划用于 guard 对比，执行范围只取已校验的一股一天。
         stock = repair["symbol"]
@@ -661,8 +667,8 @@ def run(cfg, task):
     parts = []
     event_markets: dict[str, list[str]] = {}
     for ds, m, syms in targets:
-        # 四次成分聚合请求包含两个市场，在同一事务落库。
-        if ds == "历史成分" and plan["source"] != "csv" and m != "SH":
+        # 公共快照请求覆盖多个市场，统一提交。
+        if ds in ("历史成分", "六类池") and plan["source"] != "csv" and m != "SH":
             continue
         if ds in ("交易状态", "公司行动") and plan["source"] != "csv":
             # 逐股隔离来源切换，避免一只股票的成功推进其他股票的历史水位。
@@ -788,11 +794,9 @@ def run(cfg, task):
                 attempt = {"provider": source, "error": None}
                 item["attempts"].append(attempt)
                 try:
-                    if ds == "历史成分" and source == "baostock":
-                        day = date.fromisoformat(member_day) if member_day else end
-                        item["symbol"] = "SH/SZ · 历史成分"
-                        item["observation_day"] = str(day)
-                        _collect_members(cfg, task, progress, call, day, item)
+                    if ds in ("历史成分", "六类池") and source != "csv":
+                        day = date.fromisoformat(snapshot["day"]) if snapshot else end
+                        _collect_snapshot(cfg, task, progress, call, day, item, ds, source)
                         break
                     if ds in events.REPORTS and source == "eastmoney":
                         _collect_events(
