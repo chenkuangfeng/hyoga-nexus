@@ -1642,3 +1642,39 @@ def test_pool_job_atomic(cfg, browser, monkeypatch):
         assert browser.get("datasets/六类池").json()["total"] == expected
     with cfg.db() as db:
         assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
+
+
+@pytest.mark.parametrize("source,closing", [("eastmoney", "6"), ("eastmoney", "7"), ("auto", "7")])
+def test_duplicate_daily_window(cfg, browser, monkeypatch, source, closing):
+    """窗口内重复使整批失效，自动模式只保留备用来源的行情。"""
+    from guanlan.collection import catalog
+    from guanlan.market.contracts import RawDaily
+    from guanlan.market.providers import tencent
+
+    monkeypatch.setattr(catalog, "HAS_BAOSTOCK", False)
+    plan = {"source": source, "datasets": ["日线"], "symbols": [SYMBOL], "years": 1}
+    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+
+    def duplicate(call, ds, market, symbols, start, end, cache):
+        for day, close in [(start, "5"), (end, "6"), (end, closing)]:
+            yield {"security_id": SYMBOL, "trade_date": str(day), "adjust": "none",
+                   "open": "5", "close": close, "high": "7", "low": "4"}
+
+    def backup(client, symbol, start, end):
+        return RawDaily(symbol, "样本", "CNY", [[str(end), "10", "11", "12", "9"]])
+
+    monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", duplicate)
+    monkeypatch.setattr(tencent, "primary", backup)
+    assert browser.post("schedules/prices/run", headers={"Idempotency-Key": "dup"}).is_success
+    assert jobs.run_one(cfg)
+    log = browser.get("schedules/prices/logs").json()[0]
+    assert log["result"][0]["attempts"][0] == {"provider": "eastmoney", "error": "invalid_bar"}
+    with cfg.db() as db:
+        rows = db.execute("SELECT provider FROM daily_bar").fetchall()
+        if source == "auto":
+            assert log["state"] == "succeeded"
+            assert rows == [{"provider": "tencent"}]
+        else:
+            assert log["state"] == "failed"
+            assert not rows
+            assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()

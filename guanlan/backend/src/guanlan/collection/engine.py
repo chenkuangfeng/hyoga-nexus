@@ -863,6 +863,7 @@ def run(cfg, task):
                                 call, ds, market, win_symbols, win_start, win_end, cache
                             )
                         )
+                        seen_days: set[tuple[str, str]] = set()
                         received_in_window = False
                         for n, row in enumerate(incoming):
                             if n and n % 2000 == 0:
@@ -875,6 +876,11 @@ def run(cfg, task):
                                 or not str(win_start) <= business <= str(win_end)
                             ):
                                 continue
+                            # 与腾讯整页校验一致，避免按响应顺序任取一条冲突行情。
+                            if ds == "日线" and source != "csv":
+                                if (sid, business) in seen_days:
+                                    raise ValueError("invalid_bar")
+                                seen_days.add((sid, business))
                             if len(batch_by_key) >= 100000 and key not in batch_by_key:
                                 raise ValueError("invalid_batch")
                             received_in_window = True
