@@ -292,7 +292,7 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
           />
         </Space>
       </ProCard>
-      {ds === "日线" && configured && ["tencent", "auto"].includes(active.collection?.source ?? "") && daily}
+      {ds === "日线" && configured && daily}
       <Drawer
         title={ds + " · 记录详情"}
         open={Boolean(detail)}

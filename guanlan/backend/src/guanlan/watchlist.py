@@ -214,17 +214,6 @@ def list_watchlist(db: Connection) -> dict:
     fallback_names = _latest_collected_names(db, symbols)
     ds_counts = _collected_dataset_counts(db, symbols)
     snapshots, valuations = _latest_snapshots_and_valuations(db, symbols)
-    collected_daily: dict[str, dict] = {}
-    if symbols:
-        cd_rows = db.execute(
-            """SELECT DISTINCT ON (symbol)
-                      symbol, business_date, provider, body
-               FROM collected
-               WHERE symbol = ANY(%s) AND dataset = '日线'
-               ORDER BY symbol, business_date DESC, revision DESC, id DESC""",
-            (symbols,),
-        ).fetchall()
-        collected_daily = {r["symbol"]: r for r in cd_rows}
 
     items: list[dict] = []
     for row in raw_items:
@@ -242,20 +231,6 @@ def list_watchlist(db: Connection) -> dict:
         if latest_close is not None and prev_close and prev_close > 0:
             change_pct = round((latest_close - prev_close) / prev_close * 100, 2)
 
-        cd = collected_daily.get(sym)
-        if cd:
-            cb = cd["body"] or {}
-            if latest_close is None or (
-                latest_day is not None and cd["business_date"] > latest_day
-            ):
-                latest_day = cd["business_date"]
-                latest_close = _num(cb.get("close"))
-                provider = cd["provider"]
-            if change_pct is None and cb.get("change_pct") is not None:
-                v = _num(cb.get("change_pct"))
-                if v is not None:
-                    change_pct = round(v * 100, 2)
-
         snap = snapshots.get(sym)
         if latest_close is None and snap and snap["body"].get("last") is not None:
             try:
@@ -269,7 +244,7 @@ def list_watchlist(db: Connection) -> dict:
                 pass
 
         counts = dict(ds_counts.get(sym, {}))
-        bars = max(row["bars"] or 0, counts.get("日线", 0))
+        bars = row["bars"] or 0
         if bars > 0:
             counts["日线"] = bars
 
@@ -509,60 +484,56 @@ def _num(val):
 
 
 def merged_daily_bars(db: Connection, symbol: str, limit: int = 90) -> list[dict]:
-    """合并 daily_bar（腾讯专用表）与 collected（东财/BaoStock 日线）的最近日线记录。
-
-    同一交易日如存在多源记录，优先采用字段更完整者并用另一源补齐空缺列，保留真实来源。
-    """
+    """从专用日线表 daily_bar 读取最近日线，按交易日优先取字段更完整的来源并补齐空缺列。"""
     market = symbol.split(".")[0]
     default_currency = "HKD" if market == "HK" else "CNY"
-    direct_rows = db.execute(
-        """SELECT day, opening, high, low, closing,
-                  previous_close, raw_volume, volume_unit, volume, amount,
-                  turnover, change, change_pct, amplitude,
-                  fetched_at, provider, currency, adjust
-           FROM current_bar WHERE symbol=%s ORDER BY day DESC LIMIT %s""",
-        (symbol, limit),
-    ).fetchall()
-    collected_rows = db.execute(
-        """WITH latest AS (
-             SELECT DISTINCT ON (provider, business_date)
-                    business_date AS day, provider, fetched_at, body
-             FROM collected
-             WHERE symbol=%s AND dataset='日线'
-             ORDER BY provider, business_date DESC, revision DESC, id DESC
+    rows = db.execute(
+        """WITH latest_per_provider AS (
+             SELECT DISTINCT ON (day, provider)
+                    day, opening, high, low, closing,
+                    previous_close, reference_price, raw_volume, volume_unit, volume,
+                    amount, turnover, turnover_basis, change, change_pct, amplitude,
+                    fetched_at, provider, currency, adjust
+             FROM daily_bar
+             WHERE symbol=%s
+             ORDER BY day DESC, provider, fetched_at DESC
            )
-           SELECT day, provider, fetched_at, body
-           FROM latest
-           ORDER BY day DESC LIMIT %s""",
-        (symbol, limit * 2),
+           SELECT * FROM latest_per_provider
+           ORDER BY day DESC, fetched_at DESC
+           LIMIT %s""",
+        (symbol, limit * 3),
     ).fetchall()
 
     extra_keys = (
         "previous_close",
+        "reference_price",
         "raw_volume",
         "volume_unit",
         "volume",
         "amount",
         "turnover",
+        "turnover_basis",
         "change",
         "change_pct",
         "amplitude",
     )
 
     by_day: dict = {}
-    for r in direct_rows:
-        rec = {
+    for r in rows:
+        cand = {
             "day": r["day"],
             "opening": _num(r["opening"]),
             "high": _num(r["high"]),
             "low": _num(r["low"]),
             "closing": _num(r["closing"]),
             "previous_close": _num(r["previous_close"]),
+            "reference_price": _num(r["reference_price"]),
             "raw_volume": _num(r["raw_volume"]),
             "volume_unit": r["volume_unit"],
             "volume": _num(r["volume"]),
             "amount": _num(r["amount"]),
             "turnover": _num(r["turnover"]),
+            "turnover_basis": r["turnover_basis"],
             "change": _num(r["change"]),
             "change_pct": _num(r["change_pct"]),
             "amplitude": _num(r["amplitude"]),
@@ -571,32 +542,6 @@ def merged_daily_bars(db: Connection, symbol: str, limit: int = 90) -> list[dict
             "currency": r["currency"] or default_currency,
             "adjust": r["adjust"] or "none",
         }
-        by_day[r["day"]] = rec
-
-    for r in collected_rows:
-        b = r["body"] or {}
-        cand = {
-            "day": r["day"],
-            "opening": _num(b.get("open")),
-            "high": _num(b.get("high")),
-            "low": _num(b.get("low")),
-            "closing": _num(b.get("close")),
-            "previous_close": _num(b.get("previous_close")),
-            "raw_volume": _num(b.get("raw_volume")),
-            "volume_unit": b.get("volume_unit"),
-            "volume": _num(b.get("volume")),
-            "amount": _num(b.get("amount")),
-            "turnover": _num(b.get("turnover")),
-            "change": _num(b.get("change")),
-            "change_pct": _num(b.get("change_pct")),
-            "amplitude": _num(b.get("amplitude")),
-            "fetched_at": r["fetched_at"],
-            "provider": r["provider"],
-            "currency": b.get("currency") or default_currency,
-            "adjust": b.get("adjust") or "none",
-        }
-        if cand["closing"] is None:
-            continue
         existing = by_day.get(r["day"])
         if not existing:
             by_day[r["day"]] = cand
@@ -647,15 +592,10 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
     ).fetchone()
     bars = merged_daily_bars(db, sym, limit=90)
     bar_stats = db.execute(
-        """WITH all_days AS (
-             SELECT day FROM daily_bar WHERE symbol=%s
-             UNION
-             SELECT business_date AS day FROM collected WHERE symbol=%s AND dataset='日线'
-           )
-           SELECT min(day) AS first_day, max(day) AS latest_day,
-                  count(*)::integer AS total_bars
-           FROM all_days""",
-        (sym, sym),
+        """SELECT min(day) AS first_day, max(day) AS latest_day,
+                  count(DISTINCT day)::integer AS total_bars
+           FROM daily_bar WHERE symbol=%s""",
+        (sym,),
     ).fetchone()
 
     fallback_name = _latest_collected_names(db, [sym]).get(sym, "")

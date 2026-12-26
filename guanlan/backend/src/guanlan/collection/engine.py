@@ -174,6 +174,93 @@ def normalize(ds, market, row):
     return identity, business, sid, row
 
 
+def store_daily(db, task, market, source, rows):
+    """所有非腾讯日线（东财、BaoStock、CSV）统一写入专用结构化表 daily_bar，不进入 collected 宽表。"""
+    currency = "HKD" if market == "HK" else "CNY"
+    records = []
+    symbols = set()
+    min_day = None
+    for item in rows:
+        b = item["b"]
+        sym = item["s"]
+        d = item["d"]
+        if not sym:
+            continue
+        symbols.add(sym)
+        if min_day is None or d < min_day:
+            min_day = d
+        records.append(
+            {
+                "symbol": sym,
+                "day": d,
+                "currency": b.get("currency") or currency,
+                "adjust": b.get("adjust") or "none",
+                "opening": b["open"],
+                "high": b["high"],
+                "low": b["low"],
+                "closing": b["close"],
+                "previous_close": b.get("previous_close"),
+                "reference_price": b.get("reference_price"),
+                "raw_volume": b.get("raw_volume"),
+                "volume_unit": b.get("volume_unit"),
+                "volume": b.get("volume"),
+                "amount": b.get("amount"),
+                "turnover": b.get("turnover"),
+                "turnover_basis": b.get("turnover_basis"),
+                "change": b.get("change"),
+                "change_pct": b.get("change_pct"),
+                "amplitude": b.get("amplitude"),
+            }
+        )
+    if not records:
+        return 0
+    result = db.execute(
+        """INSERT INTO daily_bar(
+             symbol,day,fetched_at,provider,currency,adjust,
+             opening,high,low,closing,
+             previous_close,reference_price,raw_volume,volume_unit,volume,
+             amount,turnover,turnover_basis,change,change_pct,amplitude,job_id
+           )
+           SELECT r.symbol,r.day,clock_timestamp(),%s,r.currency,r.adjust,
+                  r.opening,r.high,r.low,r.closing,
+                  r.previous_close,r.reference_price,r.raw_volume,r.volume_unit,r.volume,
+                  r.amount,r.turnover,r.turnover_basis,r.change,r.change_pct,r.amplitude,%s
+           FROM jsonb_to_recordset(%s) AS r(
+             symbol text,day date,currency text,adjust text,
+             opening numeric,high numeric,low numeric,closing numeric,
+             previous_close numeric,reference_price numeric,raw_volume numeric,
+             volume_unit text,volume numeric,amount numeric,turnover numeric,
+             turnover_basis text,change numeric,change_pct numeric,amplitude numeric
+           )
+           LEFT JOIN LATERAL (
+             SELECT * FROM daily_bar
+             WHERE symbol=r.symbol AND day=r.day AND provider=%s
+             ORDER BY fetched_at DESC LIMIT 1
+           ) old ON true
+           WHERE (
+             old.opening,old.high,old.low,old.closing,
+             old.previous_close,old.reference_price,old.raw_volume,old.volume,
+             old.amount,old.turnover,old.change,old.change_pct,old.amplitude
+           ) IS DISTINCT FROM (
+             r.opening,r.high,r.low,r.closing,
+             r.previous_close,r.reference_price,r.raw_volume,r.volume,
+             r.amount,r.turnover,r.change,r.change_pct,r.amplitude
+           )""",
+        (source, task["id"], Jsonb(records), source),
+    )
+    if min_day:
+        for sym in sorted(symbols):
+            db.execute(
+                """INSERT INTO daily_source(symbol,name,checked_at,requested_from)
+                   VALUES (%s,'',clock_timestamp(),%s)
+                   ON CONFLICT (symbol) DO UPDATE
+                   SET checked_at=clock_timestamp(),
+                       requested_from=least(daily_source.requested_from,excluded.requested_from)""",
+                (sym, min_day),
+            )
+    return result.rowcount
+
+
 def store(db, task, ds, market, source, rows):
     """单组在途任务唯一，批量比较当前版本，仅追加变更（包括恢复为历史值）。"""
     result = db.execute(
@@ -353,7 +440,11 @@ def run(cfg, task):
                 try:
                     with cfg.db() as db:
                         guard(db, task, progress)
-                        written = store(db, task, ds, market, source, batch)
+                        written = (
+                            store_daily(db, task, market, source, batch)
+                            if ds == "日线"
+                            else store(db, task, ds, market, source, batch)
+                        )
                         guard(db, task, progress)
                 except Stopped:
                     stopped = True

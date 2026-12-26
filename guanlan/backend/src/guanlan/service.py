@@ -81,7 +81,7 @@ class TaskScope(BaseModel, extra="forbid"):
 
 
 def daily_symbols(db: Connection) -> list[str]:
-    """仅在行情计划授权腾讯日线时开放对应代码的图表；未显式填代码时自动读取「我的自选」。"""
+    """仅在行情计划授权日线时开放对应代码的图表；未显式填代码时自动读取「我的自选」。"""
     plan = (
         db.execute(
             "SELECT schedule_config FROM schedule_task WHERE code='prices' FOR SHARE"
@@ -89,7 +89,7 @@ def daily_symbols(db: Connection) -> list[str]:
         .fetchone()["schedule_config"]
         .get("collection")
     )
-    if plan and "日线" in plan["datasets"] and plan["source"] in ("auto", "tencent"):
+    if plan and "日线" in plan["datasets"]:
         explicit = plan.get("symbols") or []
         if explicit:
             return explicit
