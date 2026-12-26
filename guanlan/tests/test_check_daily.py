@@ -99,3 +99,50 @@ def test_replay_samples(tmp_path, monkeypatch, capsys, fault):
     assert main(["--replay", str(tmp_path)]) == int(bool(fault))
     output = capsys.readouterr().out
     assert "离线回放" in output and "HK.00700" in output
+
+
+@pytest.mark.parametrize(
+    "values,wrong_key,valid",
+    [
+        ("20,-5,-0.5", None, True),
+        ("20,0,0", None, True),
+        ("20,5,0.5", None, True),
+        ("-20,0,0", None, False),
+        ("Infinity,0,0", None, False),
+        ("20,NaN,0", None, False),
+        ("20,0,Infinity", None, False),
+        ("20,-,0", None, False),
+        ("20,5,0.5", "amplitude", False),
+        ("20,5,0.5", "change_pct", False),
+        ("20,5,0.5", "change", False),
+    ],
+)
+def test_daily_changes(monkeypatch, values, wrong_key, valid):
+    """独立模拟比例或价格单位错用，防止核验与生产转换同步出错。"""
+    from guanlan.collection import check_daily
+
+    def respond(request):
+        lines = [
+            f"2025-01-{day:02},10,10,11,9,10,10000,{values},1"
+            for day in range(6, 11)
+        ]
+        return httpx.Response(
+            200, json={"data": {"market": 1, "code": "600519", "klines": lines}}
+        )
+
+    if wrong_key:
+        original = check_daily.eastmoney
+
+        def incorrect(*args):
+            for row in original(*args):
+                row[wrong_key] = {"amplitude": "20", "change_pct": "5", "change": "0.005"}[wrong_key]
+                yield row
+
+        monkeypatch.setattr(check_daily, "eastmoney", incorrect)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        if not valid:
+            with pytest.raises((ValueError, ArithmeticError)):
+                check(client, "SH.600519")
+        else:
+            check(client, "SH.600519")

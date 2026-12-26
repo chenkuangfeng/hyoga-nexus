@@ -50,6 +50,18 @@ def check(client: httpx.Client, symbol: str, save: Path | None = None) -> None:
             and prices == tuple(Decimal(row[key]) for key in ("open", "close", "high", "low"))
         ):
             raise ValueError(f"{row['trade_date']} 开收高低价异常")
+        # 除权日的参考价可能不同于前一交易日收盘价，仅核对供应商当行口径。
+        amplitude, change_pct, change = map(Decimal, fields[7:10])
+        if not (
+            amplitude.is_finite()
+            and amplitude >= 0
+            and change_pct.is_finite()
+            and change.is_finite()
+            and amplitude / 100 == Decimal(row["amplitude"])
+            and change_pct / 100 == Decimal(row["change_pct"])
+            and change == Decimal(row["change"])
+        ):
+            raise ValueError(f"{row['trade_date']} 振幅或涨跌字段异常")
         shares = Decimal(fields[5]) * multiplier
         amount = Decimal(fields[6])
         turnover = Decimal(fields[10]) / 100
