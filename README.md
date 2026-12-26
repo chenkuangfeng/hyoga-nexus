@@ -1,6 +1,6 @@
 # Hyoga Nexus · 织枢
 
-Python 多运行时智能体平台。智能体可绑定模型、工具、技能、MCP 与知识库。Native 和 Codex 支持本地运行，真实环境验收范围见[路线图](docs/roadmap.md)。Claude Code 属于规划能力。独立的[观澜工作台](guanlan/README.md)已支持本地清单与计划预览。
+Python 多运行时智能体平台。智能体可绑定模型、工具、技能、MCP 与知识库。Native 和 Codex 支持本地运行，真实环境验收范围见[路线图](docs/roadmap.md)。Claude Code 属于规划能力。独立的[观澜工作台](guanlan/README.md)已支持清单、计划预览和腾讯不复权日线同步。
 
 ## 技术与状态
 

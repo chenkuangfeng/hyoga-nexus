@@ -4,7 +4,14 @@
 
 - backend/src/guanlan/config.py 只读取 GUANLAN_ 环境与本目录配置。api.py 在同源提供静态文件、REST 和 MCP。个人安装仅一个所有者，密码用 Argon2 存储，浏览器会话 12 小时，写请求需自定义头 X-Guanlan。probe 与 browser 令牌分域，数据库只存摘要。凭据经独立 Fernet 密钥加密。CLI 负责初始化、撤销和进程入口。
 - service.py 按市场前缀和代码归并清单，默认精养十年、轻养三年。jobs.py 在提交时冻结输入，手动 Idempotency-Key 与北京时间每日任务分开去重。调度器只在存在清单时生成计划。Worker 通过 PostgreSQL 行锁跳过正在领取的任务，30 秒租约最多三次领取。每次进度更新续租，按代次、状态和过期时间阻止旧进程覆盖接管或取消结果。短任务不执行外部写入。
-- React、Ant Design、TanStack Query 仅查询个人工作台。GET /api/v1/workspace 返回最近 30 个任务和十条审计，运行时轮询。GET /api/v1/jobs/{id} 独立查询。数据库结构只由 Alembic 管理。当前未启用远程行情、全市场采集、交易建议和长任务事件流。
+- React、Ant Design、TanStack Query 仅查询个人工作台。GET /api/v1/workspace 返回最近 30 个任务和十条审计，运行时轮询。GET /api/v1/jobs/{id} 独立查询。数据库结构只由 Alembic 管理。当前未启用全市场采集、交易建议和长任务事件流。
+
+## 清单日线
+
+- POST /api/v1/daily-sync 用 Idempotency-Key 创建联网任务，PUT 同路径以 enabled 控制定时派发。唯一部分索引限制同时仅一个排队或执行中的日线任务。GET /api/v1/market 返回当前清单与实收统计，按代码子路径查询最新版本历史。所有接口限定浏览器会话。
+- sync.py 在发请求前、写入前复核成员与档位。分页写入与心跳同事务，取消或接管后的旧代次无法提交。单个标的失败可继续其他标的，限流时停止后续请求。部分写入不回滚已完成页。
+- market.py 固定请求腾讯 newfqkline，按 600 自然日分片，按请求区间过滤源端多返回的日期，检查代码、币种、正价格及 OHLC 上下界。18 时前不采当日。仅使用 day 字段，qt 仅作最新名称、币种与标识核验。后续补两端并重查最近 7 个自然日；区间内部缺口和更早修订尚不能保证发现。
+- 迁移 002 在 PostgreSQL 追加价格变更版本，current_bar 读取各日最新版本。首次观测时间不能代替披露时刻。尚未引入完整 PIT 回放、交易日历、复权因子和 Parquet。
 
 ## 规划与边界
 

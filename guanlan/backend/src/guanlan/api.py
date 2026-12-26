@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
-from . import jobs, service
+from . import jobs, market, service, sync
 from .config import Settings
 
 
@@ -124,7 +124,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "pools": db.execute("SELECT * FROM pool ORDER BY id DESC").fetchall(),
             "jobs": db.execute(
-                "SELECT id,created,state,generation,progress,result,error FROM job ORDER BY id DESC LIMIT 30"
+                "SELECT id,kind,created,state,generation,progress,result,error FROM job ORDER BY id DESC LIMIT 30"
             ).fetchall(),
             "credentials": [
                 r["name"]
@@ -134,6 +134,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "SELECT action,at FROM audit ORDER BY id DESC LIMIT 10"
             ).fetchall(),
         }
+
+    @app.get("/api/v1/market")
+    def quotes(db: Connection = authenticated):
+        """只读已入库的当前清单，不触发补采。"""
+        return {
+            "rows": market.summary(db),
+            "automatic": db.execute("SELECT daily_sync FROM owner_account").fetchone()[
+                "daily_sync"
+            ],
+        }
+
+    @app.get("/api/v1/market/{symbol}")
+    def history(symbol: str, db: Connection = authenticated):
+        """展示最近 90 条实际日线；清单外不通过此入口返回历史。"""
+        if not db.execute(
+            "SELECT 1 FROM pool WHERE symbols ? %s", (symbol,)
+        ).fetchone():
+            raise HTTPException(404, "not_in_watchlist")
+        return db.execute(
+            """SELECT day,opening,high,low,closing,fetched_at,provider,currency,adjust
+            FROM current_bar WHERE symbol=%s ORDER BY day DESC LIMIT 90""",
+            (symbol,),
+        ).fetchall()
+
+    @app.put("/api/v1/daily-sync")
+    def configure_sync(enabled: bool, db: Connection = authenticated):
+        db.execute("UPDATE owner_account SET daily_sync=%s", (enabled,))
+        service.audit(db, "daily_enabled" if enabled else "daily_disabled")
+        return {"automatic": enabled}
+
+    @app.post("/api/v1/daily-sync", status_code=202)
+    def submit_daily(
+        idempotency_key: str = Header(min_length=1, max_length=100),
+        db: Connection = authenticated,
+    ):
+        job_id = sync.enqueue(db, "sync:manual:" + idempotency_key)
+        if not job_id:
+            raise HTTPException(409, "busy_or_empty")
+        return {"id": job_id}
 
     @app.post("/api/v1/pools")
     def pool(data: service.Pool, db: Connection = authenticated):
@@ -179,7 +218,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def get_job(job_id: int, db: Connection = authenticated):
         """独立按 ID 查询进度，断线或任务离开最近列表后仍可读取。"""
         row = db.execute(
-            "SELECT id,created,state,generation,progress,result,error FROM job WHERE id=%s",
+            "SELECT id,kind,created,state,generation,progress,result,error FROM job WHERE id=%s",
             (job_id,),
         ).fetchone()
         if not row:

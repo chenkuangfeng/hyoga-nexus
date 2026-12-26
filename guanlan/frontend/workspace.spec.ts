@@ -28,3 +28,42 @@ test("个人登录、清单和异步计划", async ({ page }) => {
   await expect(page.getByLabel("工作台密码")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("真实清单行情、增量同步与明细", async ({ page }) => {
+  test.skip(
+    !process.env.GUANLAN_LIVE_E2E || !process.env.GUANLAN_E2E_PASSWORD,
+    "只在专门准备的四地测试清单执行",
+  );
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("http://127.0.0.1:8710");
+  await page.getByLabel("工作台密码").fill(process.env.GUANLAN_E2E_PASSWORD!);
+  await page.keyboard.press("Enter");
+  await page.getByText("清单行情", { exact: true }).click();
+  await expect(page.getByText("腾讯控股")).toBeVisible();
+  const resp = page.waitForResponse((r) =>
+    r.url().endsWith("/api/v1/daily-sync"),
+  );
+  await page.getByText("同步日线", { exact: true }).click();
+  const id = (await (await resp).json()).id;
+  await expect(
+    page
+      .getByRole("row")
+      .filter({
+        has: page.getByRole("cell", { name: String(id), exact: true }),
+      })
+      .first(),
+  ).toContainText("已完成", { timeout: 35000 });
+  await page.getByText("清单行情", { exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page
+    .getByRole("row")
+    .filter({ hasText: "腾讯控股" })
+    .getByText("查看日线")
+    .click();
+  await expect(page.getByText(/最近 90 条收盘价/)).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  expect(errors).toEqual([]);
+});

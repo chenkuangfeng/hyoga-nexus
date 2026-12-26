@@ -1,8 +1,9 @@
-"""PostgreSQL 队列。任务仅生成本地采集计划，允许安全重算。"""
+"""PostgreSQL 队列。本地计划与联网日线分开派发。"""
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
+from . import sync
 from .config import Settings
 from .service import audit, preview
 
@@ -29,6 +30,9 @@ def schedule(db: Connection) -> None:
             "SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date AS day"
         ).fetchone()["day"]
         submit(db, f"daily:{day}")
+        if db.execute("""SELECT 1 FROM owner_account WHERE daily_sync
+           AND extract(hour FROM now() AT TIME ZONE 'Asia/Shanghai')>=18""").fetchone():
+            sync.enqueue(db, f"sync:auto:{day}")
 
 
 def claim(db: Connection) -> dict | None:
@@ -40,7 +44,7 @@ def claim(db: Connection) -> dict | None:
         WHERE id=(SELECT id FROM job WHERE state='queued' OR
         (state='running' AND lease_until<=now() AND generation<3)
         ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING id,generation,payload""").fetchone()
+        RETURNING id,generation,payload,kind""").fetchone()
 
 
 def publish(
@@ -71,11 +75,14 @@ def publish(
 
 
 def run_one(settings: Settings) -> bool:
-    """单次处理一个本地预览，提交与领取不共用长事务。"""
+    """单次处理一个任务，提交与领取不共用长事务。"""
     with settings.db() as db:
         task = claim(db)
     if not task:
         return False
+    if task["kind"] == "daily":
+        sync.run(settings, task)
+        return True
     with settings.db() as db:
         if not publish(db, task, 50):
             return True

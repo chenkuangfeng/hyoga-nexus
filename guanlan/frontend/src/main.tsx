@@ -21,6 +21,7 @@ import {
   UnorderedListOutlined,
   SettingOutlined,
   HistoryOutlined,
+  StockOutlined,
 } from "@ant-design/icons";
 import {
   QueryClient,
@@ -29,6 +30,7 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import "./style.css";
+import { Market } from "./Market";
 
 type Pool = {
   id: number;
@@ -38,10 +40,19 @@ type Pool = {
 };
 type Job = {
   id: number;
+  kind: string;
   created: string;
   state: string;
   progress: number;
-  result: { mode: string; symbol: string; years: number }[] | null;
+  result:
+    | {
+        mode: string;
+        symbol: string;
+        years: number;
+        written?: number;
+        error?: string;
+      }[]
+    | null;
   error: string | null;
 };
 type Data = {
@@ -55,9 +66,10 @@ const states: Record<string, string> = {
   running: "运行中",
   succeeded: "已完成",
   failed: "失败",
+  partial: "部分完成",
   cancelled: "已取消",
 };
-const titles = ["股票清单", "计划任务", "凭据与审计"];
+const titles = ["股票清单", "计划任务", "凭据与审计", "清单行情"];
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 });
@@ -69,11 +81,14 @@ async function request(path: string, method = "GET", payload?: unknown) {
     headers: {
       "Content-Type": "application/json",
       "X-Guanlan": "1",
-      ...(path === "jobs" ? { "Idempotency-Key": crypto.randomUUID() } : {}),
+      ...(path === "jobs" || path === "daily-sync"
+        ? { "Idempotency-Key": crypto.randomUUID() }
+        : {}),
     },
     body: JSON.stringify(payload),
   });
   if (r.status === 401 && path !== "login") {
+    client.removeQueries({ queryKey: ["market"] });
     client.setQueryData(["workspace"], null);
     return null;
   }
@@ -82,6 +97,7 @@ async function request(path: string, method = "GET", payload?: unknown) {
     throw new Error(
       (
         {
+          busy_or_empty: "请先添加股票或等待当前同步结束",
           invalid_login: "密码错误或尚未初始化账号",
           duplicate_pool: "该清单名称已存在",
           invalid_input: "请检查名称和证券代码格式",
@@ -143,7 +159,8 @@ function Workspace() {
         location.reload();
         return;
       }
-      if (v.path === "jobs") setPage(1);
+      if (v.path === "jobs" || v.path === "daily-sync") setPage(1);
+      void client.invalidateQueries({ queryKey: ["market"] });
       void refetch();
     },
   });
@@ -209,6 +226,7 @@ function Workspace() {
                   <UnorderedListOutlined />,
                   <HistoryOutlined />,
                   <SettingOutlined />,
+                  <StockOutlined />,
                 ][i]
               }
               onClick={() => setPage(i)}
@@ -265,7 +283,7 @@ function Workspace() {
                   生成采集计划
                 </Button>
               </header>
-              <p>仅预览去重后的采集范围，尚未接入行情源。</p>
+              <p>计划只做本地预览。到「清单行情」可同步腾讯日线。</p>
               <Table
                 scroll={{ x: 460 }}
                 pagination={false}
@@ -303,9 +321,10 @@ function Workspace() {
             </section>
           </>
         )}
+        {page === 3 && <Market read={request} send={send} busy={busy} />}
         {page === 1 && (
           <section>
-            <h2>本地采集计划</h2>
+            <h2>计划与日线同步</h2>
             <p>显示最近 30 次任务。点击展开查看提交时的清单合并结果。</p>
             <Table
               scroll={{ x: 450 }}
@@ -315,13 +334,31 @@ function Workspace() {
                 expandedRowRender: (j) =>
                   j.result?.map((s) => (
                     <p key={s.symbol}>
-                      {s.symbol} · {s.years} 年日线
+                      {s.symbol} · {s.years} 年日线{" "}
+                      {s.written != null
+                        ? " · 新增或修订 " + s.written + " 条"
+                        : ""}{" "}
+                      {(s.error &&
+                        (
+                          {
+                            rate_limited: "请求受限",
+                            network_error: "网络异常",
+                            scope_changed: "清单已变化",
+                            no_data: "该区间未返回数据",
+                          } as Record<string, string>
+                        )[s.error]) ||
+                        s.error}
                     </p>
                   )) ?? j.error,
                 rowExpandable: (j) => !!(j.result || j.error),
               }}
               columns={[
                 { title: "编号", dataIndex: "id" },
+                {
+                  title: "类型",
+                  render: (_, j) =>
+                    j.kind === "daily" ? "日线同步" : "计划预览",
+                },
                 {
                   title: "提交时间",
                   render: (_, j) => new Date(j.created).toLocaleString(),
