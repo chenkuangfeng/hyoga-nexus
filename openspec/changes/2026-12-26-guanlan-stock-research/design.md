@@ -22,7 +22,7 @@
 
 ### 3.1 TET 数据适配器与两地制度差异
 - 所有外部数据源继承 `Fetcher[Q, R]`（`transform_query` → `aextract_data` → `transform_data`），统一包装 `DataProvenance(provider, market, currency, as_of, filing_date, fetched_at, adjust, is_degraded, unverified_fields)`。
-- **证券标识与行情存储**：统一规范为 `600519.SH`、`000001.SZ`、`830799.BJ`、`00700.HK`。关系表存储证券主数据（含港股动态 `lot_size`、上市/退市/ST 状态区间）、沪深京与港交所独立交易日历、指数与行业历史成分进出表（`in_date`/`out_date`）及双时间轴（`report_period`、`filing_date`）财务指标；10 年日线、按需分钟线与复权因子 `$factor` 按标的存储为列式文件。
+- **证券标识与行情存储**：统一规范为 `600519.SH`、`000001.SZ`、`830799.BJ`/`920xxx.BJ`（北交所 920 新号段优先识别）、`00700.HK`；东财等高频域名配置带随机抖动的全局节流护栏防封 IP；对无历史版本的实时快照源在 `as_of < 市场当日` 历史复盘时直接阻断并明示原因。关系表存储证券主数据（含港股动态 `lot_size`、上市/退市/ST 状态区间）、沪深京与港交所独立交易日历、指数与行业历史成分进出表（`in_date`/`out_date`）及双时间轴（`report_period`、`filing_date`）财务指标；10 年日线、按需分钟线与复权因子 `$factor` 按标的存储为列式文件。
 - **港股特殊口径处理**：港股财报显式携带 `account_standard`（`IFRS`/`HKFRS`/`US_GAAP`）与 `report_currency`（`HKD`/`CNY`/`USD`），估值倍数计算前按对应时点汇率统一折算为交易币种 `HKD`；港股季报非强制披露，缺失季度标记 `period_not_disclosed`，禁止用 0 填充或线性插值伪造单季数据。
 
 ### 3.2 四通道公开 PDF 与研报自动采集入库
@@ -36,7 +36,7 @@
 - **确定性金融计算（`guanlan/compute`）**：
   - 所有计算函数仅接受已登记的 `[E:n]` 载荷或显式校验过的假设参数，结果生成新 `[E:m]` 并记录 `inputs` 血缘。
   - **`TA-Lib` C 内核与本土双口径技术形态层**：通过停牌安全切片（剥离停牌空行防 `NaN` 污染）与 `talib.abstract`（`lookback` + `unstable` 预热缓冲）封装 `TA-Lib>=0.6.5`；同时提供国际标准口径与国内通达信/东财 `cn_sma`/`cn_kdj`/`cn_rsi`/`BIAS` 对齐口径，以及 61 种 `CDL*` 蜡烛图初筛叠加因果前置趋势与双底/VCP 复合结构形态解释。
-  - **纯 NumPy 筹码分布 `compute_cyq`**：在 150 档价格网格上按日均价三角分布叠加筹码并以 `(1 - turnover_rate)` 逐日衰减（一字板 `high == low` 单点双倍权重），直接算出获利盘比例、平均成本及 70%/90% 筹码集中度。
+  - **纯 NumPy 筹码分布 `compute_cyq` 与四层龙虎榜游资博弈引擎**：筹码在 150 档价格网格上按日均价三角分布叠加并以 `(1 - turnover_rate)` 逐日衰减；龙虎榜维护版本化六类席位图谱库（`INSTITUTION` 机构、`NORTHBOUND` 陆股通、`TOP_HOT_MONEY` 一线游资及风格标签、`QUANT_DESK` 量化高频、`RETAIL_CAMP` 东财拉萨散户营、`SYNDICATE` 协同席位），结合同花顺涨停人工题材归因定量输出多日锁仓/砸盘状态、买席集中度独食预警、拉萨散户接盘警示及 90 日滚动席位次日溢价率；限售解禁排雷内置 2024 减持新规（破发/破净/三年分红 <30% 封锁控股股东减持路径）硬校验。
   - **估值与组合优化**：CAPM WACC 附带 A 股/港股行业折现率参考区间；多阶段 DCF 输出 `WACC × 永续增长率` 敏感性矩阵并强制执行三重自检（终值占比 >75% 告警、永续增长率 ≥ WACC 拒绝、隐含 EV 偏离市值 >30% 提示复核）；组合优化采用解析解 Ledoit-Wolf 协方差收缩与原对偶有效集受限单纯形均值方差、风险平价、HRP 与 Black-Litterman。
 - **安全 AST 因子与已发布模型（`guanlan/quant`）**：
   - 使用 `ast.parse` 白名单语法树解释 `ts_*`（19 个时序算子）、`ta_*`（基于 `TA-Lib` 按标的分组加速的非线性递推算子如 `ta_rsi`/`ta_natr`/`ta_adx`/`ta_kama`/`ta_sar`/`ta_mfi`）与 `cs_*`（5 个截面算子及行业市值中性化），拒绝一切属性访问、函数定义与 `eval()`；内置 `Alpha158`、`Alpha101`、按 `filing_date` 触发的 `PEAD` 及筹码资金复合因子。
@@ -51,4 +51,4 @@
 - **双门禁保护**：
   - `quality_gate` 拦截空报告、未完成兜底黑名单及未登记的伪造 `[E:n]`/`[ID:m]` 引用；
   - `risk_override` 由确定性 Python 规则执行：短期乖离率违纪追高（普通股 `BIAS5 > 5%`、确认龙头 `> 7%`、极端 `> 10%`）、必审风控阶段未完成、退市风险警示或关键财务证据缺失时，强制拦截/下调 `buy`/`add` 建议并注入顶栏风险警示。
-- **T+N 结算与受审进化**：Worker `guanlan_settlement` 盘后自动回填到期决策相对沪深 300 / 恒生指数的 `T+1/5/20/60` 超额收益与狙击买点/止损触发状态，更新经验贝叶斯战法权重（Beta(15,15) 先验，有界乘子 `[0.83, 1.20]`）与分析师 IC t-stat 记分卡；异常偏差样本按无后视镜偏见模板调用 `propose_memory_draft` 生成待审核经验草稿，由人工确认后生效。
+- **T+N 结算与受审进化**：Worker `guanlan_settlement` 盘后自动回填到期决策相对沪深 300 / 恒生指数的 `T+1/5/20/60` 超额收益与狙击买点/止损触发状态，输出方向准确率 `direction_accuracy`、五档评级 Alpha 单调性检验 `rating_monotonicity`（样本 `<20` 标小样本噪音警告），更新经验贝叶斯战法权重（Beta(15,15) 先验，有界乘子 `[0.83, 1.20]`）与分析师 IC t-stat 记分卡；异常偏差样本按无后视镜偏见模板调用 `propose_memory_draft` 生成待审核经验草稿，由人工确认后生效。

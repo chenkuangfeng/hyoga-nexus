@@ -9,7 +9,7 @@
 - **`guanlan` 组（只读投研与计算，`read_only=True, idempotent=True`）**：支持同回合 `parallel_reads` 并发调用，并同步向外部 Runtime `toolbox` 开放：
   1. `guanlan_market`（`resolve` 证券消歧 | `quote` 实时/快照含港股 `lot_size` | `bars` 10年日线/周月线/按需分钟线 | `calendar` 两地交易日历 | `constituents` 历史指数/行业成分股）
   2. `guanlan_fundamentals`（`statements` PIT 三大表含币种与准则 | `metrics` 核心比率与估值倍数 | `earnings` 业绩预告快报与东财/经济通 `etnet` 港股盈利预测 | `peers` 同行筛选 | `ownership` 股东/增减持/质押/解禁/港股回购 | `actions` 分红派息）
-  3. `guanlan_microstructure`（`chips` 纯 NumPy 筹码 CYQ | `capital_flow` 主力资金/南北向沪深港通/两融/港股沽空 | `dragon_tiger` A股龙虎榜与席位画像 | `limit_pool` 涨跌停 6 股池与情绪周期 | `hotspots` 板块强度与 RRG 轮动）
+  3. `guanlan_microstructure`（`chips` 纯 NumPy 筹码 CYQ | `capital_flow` 主力资金/南北向沪深港通/两融/港股沽空 | `dragon_tiger` 六类席位图谱、多日锁仓砸盘比对、独食板与拉萨接盘预警及 90 日席位滚动溢价率 | `limit_pool` 涨跌停 6 股池、同花顺涨停人工题材归因与情绪周期 | `hotspots` 板块强度与 RRG 轮动）
   4. `guanlan_events_corpus`（`announcements` 巨潮 A+HK / 披露易公告 | `research_reports` 公开研报评级与预测列表 | `investor_relations` 机构调研纪要与互动问答 | `sync_corpus` 按需经 `egress` 拉取近期财报/公告/研报 PDF 入知识库 | `macro` 中外核心宏观与汇率）
   5. `guanlan_compute`（基于 `[E:n]` 引用执行：`calc` | `technicals` 含乖离率 | `dcf` 含 WACC 与敏感性网格 | `health` 杜邦/Altman-Z/Piotroski-F | `risk` VaR/CVaR/回撤 | `portfolio_optimize` Ledoit-Wolf 均值方差/风险平价/HRP/Black-Litterman | `sniper_plan` 狙击点与纪律校验）
   6. `guanlan_quant`（`factor_compute` 安全 AST 因子与 `Alpha158`/`101`/`PEAD` | `factor_eval` IC 与分层评估 | `model_list` | `model_predict` 已发布模型只读推理）
@@ -40,9 +40,9 @@
 
 1. **16 个内置版本化技能（`skills/guanlan/*`）**：
    - 综合与战法：`stock-analysis`、`market-review`、`tactical-playbooks`（含龙头、情绪周期、缠论、波浪、VCP、缩量回踩、一阳穿三阴、海龟等 20 套 YAML 战法）、`investment-masters`（12 位大师定量+定性框架）。
-   - 估值与排雷：`dcf-valuation`（附 A/HK 行业 WACC 表）、`relative-valuation`、`earnings-analysis`、`financial-forensics`。
-   - 双市场微观与组合量化：`market-hotspots`、`dragon-tiger`、`chip-and-flow`、`announcements`、`macro-and-sector`、`portfolio-and-risk`、`quant-factor-research`、`backtesting`。
+   - 估值与排雷：`dcf-valuation`（附 A/HK 行业 WACC 表）、`relative-valuation`、`earnings-analysis`、`financial-forensics`（含 2024 减持新规破发/破净/分红硬约束解禁排雷）。
+   - 双市场微观与组合量化：`market-hotspots`、`dragon-tiger`（含六类游资/量化/拉萨席位博弈与连板接力分析）、`chip-and-flow`、`announcements`、`macro-and-sector`（含政策四级效力与脉冲/中期/结构传导框架）、`portfolio-and-risk`、`quant-factor-research`、`backtesting`。
 2. **零 Token 空跑自动化盯盘**：复用平台 `schedules` 的 `script_then_agent` 模式——先由技能预检脚本扫描自选池涨跌幅、量比、狙击位触达与新发巨潮/披露易公告，无异动直接结束；命中异动才唤醒智能体深度研判并经 `automation_deliveries` 推送至站内通知或企微/飞书/钉钉/微信。
 3. **盘后 `T+N` 结算与受审进化闭环**：
    - Worker `guanlan_settlement` 每日盘后回填已登记决策在 `T+1/5/20/60` 交易日相对沪深 300 / 恒生指数的真实复权收益、超额 Alpha 与狙击买点/止损位触发状态。
-   - 统计层以 Beta(15,15) 经验贝叶斯平滑在 `[0.83, 1.20]` 有界区间校准各战术战法权重，并以历史 IC t-stat 校准 L5 分析师权重；经验层针对显著偏差样本按反后视镜偏见模板调用 `propose_memory_draft` 生成**待审核记忆草稿**，经投研人员确认后方可入库生效。
+   - 统计层拒绝将离散评级伪造为年化夏普，严格按方向核算 **`direction_accuracy`（方向准确率：看多跑赢基准、看空跑输基准，`Hold` 不计方向）** 与 **`rating_monotonicity`（五档评级 `Buy` 至 `Sell` 平均真实 Alpha 单调递减检验，样本 `<20` 强制标注小样本噪音警告）**；同时以 Beta(15,15) 经验贝叶斯平滑在 `[0.83, 1.20]` 有界区间校准各战术战法权重，并以历史 IC t-stat 校准 L5 分析师权重。经验层针对显著偏差样本按反后视镜偏见模板调用 `propose_memory_draft` 生成**待审核记忆草稿**，经投研人员确认后方可入库生效。
