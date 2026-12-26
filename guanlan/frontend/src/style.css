@@ -1,141 +1,387 @@
-* {
+:root {
+  --gl-primary: #087c72;
+  --gl-surface: #ffffff;
+  --gl-bg: #f4f7f9;
+  --gl-border: #e3ebf0;
+  --gl-text: #162e42;
+  --gl-muted: #5b7083;
+  --gl-chart-grid: #dfe8ee;
+  --gl-subtle-bg: #f8fafc;
+}
+
+:root[data-theme="dark"] {
+  --gl-surface: #141d2b;
+  --gl-bg: #0b111b;
+  --gl-border: #243247;
+  --gl-text: #e6edf3;
+  --gl-muted: #8fa3b8;
+  --gl-chart-grid: #253449;
+  --gl-subtle-bg: #182334;
+}
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
-body,
-.ant-app {
-  background: #f4f7f9;
-  color: #162e42;
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  background: var(--gl-bg);
+  color: var(--gl-text);
 }
-main {
+
+.ant-app {
+  min-height: 100vh;
+  background: var(--gl-bg);
+  color: var(--gl-text);
+}
+
+.gl-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.gl-center {
   min-height: 100vh;
   display: grid;
   place-items: center;
-  padding: 18px;
+  padding: 20px;
 }
-.login {
-  background:
-    radial-gradient(ellipse at 10% 90%, #bdded9, transparent 55%),
-    linear-gradient(125deg, #f8fbfd, #e0ebf4);
-}
-.login section {
-  width: min(400px, 100%);
-  padding: 36px;
-  box-shadow: 0 20px 60px #164d6514;
-}
-.login h1 {
-  margin: 32px 0 24px;
-}
-strong,
-header,
-.stats {
-  display: flex;
+
+/* 品牌标识 */
+.gl-brand {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-}
-strong {
-  font-size: 22px;
+  gap: 10px;
+  color: var(--gl-text);
+  text-decoration: none;
   white-space: nowrap;
+  line-height: 1.2;
 }
-small {
-  color: #527181;
-  font-size: 12px;
-  letter-spacing: 1.6px;
+
+.gl-brand-light {
+  color: #ffffff;
 }
-.shell {
-  display: grid;
-  grid-template-columns: 230px minmax(0, 1fr);
+
+.gl-brand-logo {
+  flex-shrink: 0;
+  display: block;
+}
+
+.gl-brand-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.gl-brand-cn {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.gl-brand-en {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1.4px;
+  opacity: 0.68;
+}
+
+/* 登录页 */
+.gl-login {
+  position: relative;
   min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background:
+    radial-gradient(ellipse at 12% 88%, color-mix(in srgb, var(--gl-primary) 22%, transparent), transparent 55%),
+    linear-gradient(135deg, #f8fbfd 0%, #e4eef5 100%);
 }
-aside {
+
+.gl-login-dark {
+  background:
+    radial-gradient(ellipse at 12% 88%, color-mix(in srgb, var(--gl-primary) 28%, transparent), transparent 55%),
+    linear-gradient(135deg, #0b111b 0%, #131e30 100%);
+}
+
+.gl-login-toolbar {
+  position: fixed;
+  top: 16px;
+  right: 18px;
+  z-index: 10;
+}
+
+.gl-login-card {
+  width: min(416px, 100%);
+}
+
+.gl-login-header {
   display: flex;
   flex-direction: column;
-  padding: 28px 18px;
-  background: white;
-  border-right: 1px solid #dce6ec;
-  gap: 40px;
+  align-items: flex-start;
 }
-nav {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+
+/* ProLayout 与工作区多页签顶栏 */
+.gl-admin-root {
+  max-width: 100vw;
+  overflow-x: hidden;
 }
-nav .ant-btn {
-  height: 44px;
-  justify-content: start;
-  font-weight: 500;
-}
-nav .active {
-  background: #e1f3ef;
-  color: #08675f;
-}
-article {
-  padding: 40px 5%;
+
+.gl-admin-root .ant-pro-layout .ant-pro-layout-content {
+  padding-block: 0;
+  padding-inline: 0;
   min-width: 0;
 }
-header {
+
+.gl-workspace-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 19;
+  display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  padding: 6px 16px 0;
+  background: var(--gl-surface);
+  border-bottom: 1px solid var(--gl-border);
+  min-width: 0;
+}
+
+.gl-workspace-tabs-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.gl-inline-toolbar {
+  flex-shrink: 0;
+  padding-bottom: 6px;
+}
+
+.gl-tabs-bar .ant-tabs {
+  margin-bottom: 0;
+}
+
+.gl-tabs-bar .ant-tabs-nav {
+  margin-bottom: 0 !important;
+}
+
+.gl-tabs-bar .ant-tabs-nav::before {
+  border-bottom: none !important;
+}
+
+.gl-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+}
+
+.gl-tabs-extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 6px;
+}
+
+.gl-page-viewport {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* 统计指标与业务卡片网格 */
+.gl-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.gl-stats-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.gl-auto-sync-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.gl-symbol-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  margin-inline-end: 0 !important;
+}
+
+.gl-job-detail-row {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--gl-subtle-bg);
+}
+
+.gl-security-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 16px;
+}
+
+/* 个股日线走势面板 */
+.gl-history-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   flex-wrap: wrap;
 }
-h1 {
-  margin: 4px 0;
-  font-size: 26px;
+
+.gl-history-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--gl-subtle-bg);
+  border: 1px solid var(--gl-border);
 }
-h2 {
-  font-size: 17px;
-  margin: 12px 0;
-}
-section {
-  border: 1px solid #dfe8ec;
-  border-radius: 16px;
-  background: white;
-  padding: 24px;
-  margin-top: 22px;
-  overflow-wrap: anywhere;
-}
-p,
-.stats {
-  color: #526779;
-}
-.stats div {
-  flex: 1;
-  text-align: center;
-}
-.stats div + div {
-  border-left: 1px solid #dfe8ec;
-}
-b {
+
+.gl-history-metrics small {
   display: block;
-  font-size: 30px;
-  color: #163b49;
-  font-variant-numeric: tabular-nums;
+  color: var(--gl-muted);
+  font-size: 12px;
+  margin-bottom: 2px;
 }
-@media (max-width: 760px) {
-  .shell {
-    display: block;
+
+.gl-history-metrics strong {
+  font-size: 17px;
+}
+
+.gl-chart-box {
+  padding: 12px 10px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--gl-border);
+  background: var(--gl-surface);
+}
+
+.gl-chart-grid {
+  stroke: var(--gl-chart-grid);
+  stroke-width: 1;
+}
+
+.gl-chart-axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--gl-muted);
+  padding: 2px 6px 0;
+}
+
+/* 主题抽屉色卡与偏好项 */
+.gl-color-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.gl-color-swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--gl-border);
+  background: var(--gl-subtle-bg);
+  color: var(--gl-text);
+  cursor: pointer;
+  transition: border-color 0.2s ease, transform 0.15s ease;
+}
+
+.gl-color-swatch:hover {
+  border-color: var(--gl-primary);
+}
+
+.gl-color-swatch:focus-visible {
+  outline: 2px solid var(--gl-primary);
+  outline-offset: 2px;
+}
+
+.gl-color-swatch.active {
+  border-color: var(--gl-primary);
+  box-shadow: 0 0 0 1px var(--gl-primary);
+}
+
+.gl-color-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gl-color-name {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.gl-pref-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.gl-pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* 响应式与无障碍动效降级 */
+@media (max-width: 1024px) {
+  .gl-stats-grid,
+  .gl-stats-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  aside {
-    padding: 12px;
-    display: grid;
-    grid-template-columns: auto auto;
+  .gl-security-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .gl-workspace-topbar {
+    padding: 4px 8px 0;
+  }
+  .gl-stats-grid,
+  .gl-stats-grid-3 {
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
-    justify-content: space-between;
   }
-  nav {
-    grid-column: 1/-1;
-    grid-row: 2;
-    flex-direction: row;
-    gap: 0;
-    flex-wrap: wrap;
+  .gl-history-metrics {
+    grid-template-columns: minmax(0, 1fr);
   }
-  nav .ant-btn {
-    padding: 6px;
+  .gl-hide-xs {
+    display: none;
   }
-  article,
-  section {
-    padding: 14px;
+  .gl-admin-root .ant-pro-page-container-children-content {
+    padding-inline: 10px !important;
+    padding-block: 10px !important;
   }
-  h1 {
-    font-size: 22px;
+  .gl-admin-root .ant-page-header {
+    padding-inline: 12px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }

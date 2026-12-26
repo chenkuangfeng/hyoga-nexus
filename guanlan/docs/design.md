@@ -5,7 +5,7 @@
 - backend/src/guanlan/config.py 只读取 GUANLAN_ 环境与本目录配置。api.py 在同源提供静态文件、REST 和 MCP。个人安装仅一个所有者，密码用 Argon2 存储，浏览器会话 12 小时，写请求需自定义头 X-Guanlan。probe 与 browser 令牌分域，数据库只存摘要。凭据经独立 Fernet 密钥加密。CLI 负责初始化、撤销和进程入口。
 - background.py 由 serve 工厂的 lifespan 管理，每个循环通过 asyncio.to_thread 执行一次同步操作，线程独立使用数据库连接。轮询异常只记录异常类型并退避，正常关闭唤醒空闲循环、等待在途任务。/health 的后台状态仅覆盖当前进程，裸 create_app 保持纯 API。
 - service.py 按市场前缀和代码归并清单，默认精养十年、轻养三年。jobs.py 在提交时冻结输入，手动 Idempotency-Key 与北京时间每日任务分开去重。调度器只在存在清单时生成计划。Worker 通过 PostgreSQL 行锁跳过正在领取的任务，30 秒租约最多三次领取。每次进度更新续租，按代次、状态和过期时间阻止旧进程覆盖接管或取消结果。短任务不执行外部写入。
-- React、Ant Design、TanStack Query 仅查询个人工作台。GET /api/v1/workspace 返回最近 30 个任务和十条审计，运行时轮询。GET /api/v1/jobs/{id} 独立查询。数据库结构只由 Alembic 管理。当前未启用全市场采集、交易建议和长任务事件流。
+- React、Ant Design、`@ant-design/pro-components`、TanStack Query 仅查询个人工作台。前端采用 `ProLayout` 标准 Admin 左侧可折叠导航、`PageContainer` 与受控 `ProTable`/`ProCard`，内置可关闭多页签工作栏（支持模块页签、动态个股日线对比页签及批量关闭，URL Hash 同步）与多主题配置抽屉（浅色/深色/跟随系统、亮暗侧栏、多套金融主题色、紧凑密度与涨跌色切换，本地持久化，退出登录清理业务页签与缓存）。GET /api/v1/workspace 返回最近 30 个任务和十条审计，运行时轮询。GET /api/v1/jobs/{id} 独立查询。数据库结构只由 Alembic 管理。当前未启用全市场采集、交易建议和长任务事件流。
 
 ## 清单日线
 

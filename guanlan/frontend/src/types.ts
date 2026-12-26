@@ -1,0 +1,119 @@
+/**
+ * 观澜个人研究工作台前端共享类型定义。
+ * 将服务端持久化事实与客户端本地布局、多页签、主题偏好状态严格分离。
+ */
+
+export type PoolMode = "deep" | "light";
+
+export interface Pool {
+  id: number;
+  name: string;
+  mode: PoolMode;
+  symbols: string[];
+}
+
+export interface JobAttempt {
+  provider: string;
+  error: string | null;
+}
+
+export interface JobResultItem {
+  mode: string;
+  symbol: string;
+  years: number;
+  written?: number;
+  attempts?: JobAttempt[];
+  error?: string;
+}
+
+export interface Job {
+  id: number;
+  kind: string;
+  created: string;
+  state: string;
+  progress: number;
+  result: JobResultItem[] | null;
+  error: string | null;
+}
+
+export interface AuditEntry {
+  at: string;
+  action: string;
+}
+
+export interface WorkspaceData {
+  pools: Pool[];
+  jobs: Job[];
+  credentials: string[];
+  audit: AuditEntry[];
+}
+
+export interface Quote {
+  provider: string | null;
+  symbol: string;
+  name: string | null;
+  day: string | null;
+  first_day: string | null;
+  bars: number;
+  closing: number | null;
+  currency: string | null;
+  checked_at: string | null;
+}
+
+export interface MarketSummary {
+  rows: Quote[];
+  automatic: boolean;
+}
+
+export interface Bar {
+  provider: string;
+  day: string;
+  opening: number;
+  closing: number;
+  high: number;
+  low: number;
+  fetched_at: string;
+  currency?: string;
+  adjust?: string;
+}
+
+/** 四个一级业务模块固定路由键。 */
+export type StaticTabKey = "/pools" | "/market" | "/jobs" | "/security";
+
+/** 个股历史日线独立动态页签路由键，格式为 `/market/SH.600519`。 */
+export type StockTabKey = `/market/${string}`;
+
+export type TabKey = StaticTabKey | StockTabKey;
+
+export interface WorkspaceTab {
+  key: TabKey;
+  title: string;
+  kind: "static" | "stock";
+  /** 动态个股页签对应的带市场前缀代码。 */
+  symbol?: string;
+  stockName?: string | null;
+  currency?: string | null;
+  day?: string | null;
+}
+
+export type AppearanceMode = "light" | "dark" | "system";
+export type SiderThemeMode = "light" | "dark";
+export type AdminLayoutMode = "side" | "mix" | "top";
+export type PriceColorScheme = "cn" | "intl";
+
+export interface ThemeSettings {
+  /** 外观明暗模式：浅色、深色或跟随系统。 */
+  mode: AppearanceMode;
+  /** 浅色外观下的导航侧边栏风格：亮色侧栏或经典深色侧栏。 */
+  siderTheme: SiderThemeMode;
+  /** ProLayout 导航模式：默认标准左侧菜单 `side`。 */
+  layout: AdminLayoutMode;
+  /** 主题品牌主色（Hex）。 */
+  primaryColor: string;
+  /** 是否开启 Ant Design 紧凑高密度算法。 */
+  compact: boolean;
+  /** 是否显示顶栏下方的可关闭多页签栏。 */
+  showTabs: boolean;
+  /** 走势与涨跌配色习惯：`cn` 红涨绿跌，`intl` 绿涨红跌。 */
+  colorScheme: PriceColorScheme;
+}

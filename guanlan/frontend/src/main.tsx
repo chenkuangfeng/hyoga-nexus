@@ -1,140 +1,294 @@
-import { providerName } from "./providers";
 import { createRoot } from "react-dom/client";
-import { useState } from "react";
-import {
-  App,
-  Button,
-  ConfigProvider,
-  Form,
-  Input,
-  Modal,
-  Popconfirm,
-  Segmented,
-  Spin,
-  Table,
-  Tag,
-} from "antd";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { App, Badge, Button, ConfigProvider, Space, Spin, Tooltip } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import {
-  PlusOutlined,
-  LogoutOutlined,
-  PlayCircleOutlined,
-  UnorderedListOutlined,
-  SettingOutlined,
+  BgColorsOutlined,
   HistoryOutlined,
+  LogoutOutlined,
+  MoonOutlined,
+  SafetyCertificateOutlined,
   StockOutlined,
+  SunOutlined,
+  UnorderedListOutlined,
 } from "@ant-design/icons";
+import { ProConfigProvider, ProLayout } from "@ant-design/pro-components";
 import {
-  QueryClient,
   QueryClientProvider,
   useMutation,
   useQuery,
 } from "@tanstack/react-query";
 import "./style.css";
-import { Market } from "./Market";
+import { queryClient, request } from "./api";
+import { Brand, BrandLogo } from "./components/Brand";
+import { ThemeDrawer } from "./components/ThemeDrawer";
+import { WorkspaceTabs } from "./components/WorkspaceTabs";
+import { Market, StockDetailPage } from "./Market";
+import { JobsPage } from "./pages/JobsPage";
+import { LoginPage } from "./pages/LoginPage";
+import { PoolsPage } from "./pages/PoolsPage";
+import { SecurityPage } from "./pages/SecurityPage";
+import {
+  DEFAULT_THEME_SETTINGS,
+  buildAntdTheme,
+  buildProLayoutToken,
+  loadThemeSettings,
+  saveThemeSettings,
+  useSystemDark,
+} from "./theme";
+import type {
+  MarketSummary,
+  Quote,
+  StaticTabKey,
+  TabKey,
+  ThemeSettings,
+  WorkspaceData,
+  WorkspaceTab,
+} from "./types";
 
-type Pool = {
-  id: number;
-  name: string;
-  mode: "deep" | "light";
-  symbols: string[];
-};
-type Job = {
-  id: number;
-  kind: string;
-  created: string;
-  state: string;
-  progress: number;
-  result:
-    | {
-        mode: string;
-        symbol: string;
-        years: number;
-        written?: number;
-        attempts?: { provider: string; error: string | null }[];
-        error?: string;
-      }[]
-    | null;
-  error: string | null;
-};
-type Data = {
-  pools: Pool[];
-  jobs: Job[];
-  credentials: string[];
-  audit: { at: string; action: string }[];
-};
-const states: Record<string, string> = {
-  queued: "排队中",
-  running: "运行中",
-  succeeded: "已完成",
-  failed: "失败",
-  partial: "部分完成",
-  cancelled: "已取消",
-};
-const titles = ["股票清单", "计划任务", "凭据与审计", "清单行情"];
-const client = new QueryClient({
-  defaultOptions: { queries: { retry: false } },
-});
+const STATIC_MENUS: {
+  key: StaticTabKey;
+  title: string;
+  icon: JSX.Element;
+}[] = [
+  { key: "/pools", title: "股票清单", icon: <UnorderedListOutlined /> },
+  { key: "/market", title: "清单行情", icon: <StockOutlined /> },
+  { key: "/jobs", title: "计划任务", icon: <HistoryOutlined /> },
+  { key: "/security", title: "凭据与审计", icon: <SafetyCertificateOutlined /> },
+];
 
-/** 只向同源服务发请求。服务端会话失效后立即清除个人数据。 */
-async function request(path: string, method = "GET", payload?: unknown) {
-  const r = await fetch("/api/v1/" + path, {
-    method,
-    headers: {
-      "Content-Type": "application/json",
-      "X-Guanlan": "1",
-      ...(path === "jobs" || path === "daily-sync"
-        ? { "Idempotency-Key": crypto.randomUUID() }
-        : {}),
-    },
-    body: JSON.stringify(payload),
-  });
-  if (r.status === 401 && path !== "login") {
-    client.removeQueries({ queryKey: ["market"] });
-    client.setQueryData(["workspace"], null);
-    return null;
+const HOME_TAB: WorkspaceTab = {
+  key: "/pools",
+  title: "股票清单",
+  kind: "static",
+};
+
+const TABS_STORAGE_KEY = "guanlan:open-tabs:v1";
+
+function parseHashKey(): TabKey | null {
+  if (typeof window === "undefined") return null;
+  const raw = decodeURIComponent(window.location.hash.replace(/^#/, ""));
+  if (
+    raw === "/pools" ||
+    raw === "/market" ||
+    raw === "/jobs" ||
+    raw === "/security"
+  ) {
+    return raw;
   }
-  const body = await r.json();
-  if (!r.ok)
-    throw new Error(
-      (
-        {
-          busy_or_empty: "请先添加股票或等待当前同步结束",
-          invalid_login: "密码错误或尚未初始化账号",
-          duplicate_pool: "该清单名称已存在",
-          invalid_input: "请检查名称和证券代码格式",
-          missing_master_key: "服务端未配置主密钥",
-          not_active: "任务状态已变化",
-        } as Record<string, string>
-      )[body.detail] ?? "服务暂不可用",
-    );
-  return body;
-}
-function Brand() {
-  return (
-    <strong>
-      <svg width="38" height="38" viewBox="0 0 40 40" aria-hidden>
-        <rect width="40" height="40" rx="12" fill="#087c72" />
-        <path
-          d="M6 21Q11 12 18 19T34 15M6 28Q11 19 18 26T34 22"
-          stroke="white"
-          strokeWidth="3"
-          fill="none"
-        />
-      </svg>
-      观澜 <small>GUANLAN</small>
-    </strong>
-  );
+  if (/^\/market\/[A-Z]{2}\.[A-Z0-9]+$/.test(raw)) {
+    return raw as TabKey;
+  }
+  return null;
 }
 
-/** 个人工作台只展示真实清单和持久化任务，不填充演示行情。 */
-function Workspace() {
-  const [page, setPage] = useState(0);
-  const [modal, open] = useState("");
+function loadInitialTabs(): { tabs: WorkspaceTab[]; activeKey: TabKey } {
+  const hashKey = parseHashKey();
+  let saved: WorkspaceTab[] = [HOME_TAB];
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.localStorage.getItem(TABS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as WorkspaceTab[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const valid = parsed.filter(
+            (t) =>
+              t &&
+              typeof t.key === "string" &&
+              typeof t.title === "string" &&
+              (t.kind === "static" || t.kind === "stock"),
+          );
+          if (valid.length > 0) saved = valid;
+        }
+      }
+    } catch {
+      saved = [HOME_TAB];
+    }
+  }
+
+  if (hashKey && !saved.some((t) => t.key === hashKey)) {
+    const staticDef = STATIC_MENUS.find((m) => m.key === hashKey);
+    if (staticDef) {
+      saved = [
+        ...saved,
+        { key: staticDef.key, title: staticDef.title, kind: "static" },
+      ];
+    } else if (hashKey.startsWith("/market/")) {
+      const symbol = hashKey.slice("/market/".length);
+      saved = [...saved, { key: hashKey, title: symbol, kind: "stock", symbol }];
+    }
+  }
+
+  const activeKey =
+    hashKey && saved.some((t) => t.key === hashKey) ? hashKey : saved[0].key;
+  return { tabs: saved, activeKey };
+}
+
+/**
+ * 个人工作台主界面。
+ * 基于 ProComponents ProLayout 标准 Admin 布局，只展示真实清单和持久化任务，不填充演示行情。
+ */
+function WorkspaceShell({
+  themeSettings,
+  isDark,
+  onPatchTheme,
+  onResetTheme,
+}: {
+  themeSettings: ThemeSettings;
+  isDark: boolean;
+  onPatchTheme: (patch: Partial<ThemeSettings>) => void;
+  onResetTheme: () => void;
+}) {
+  const initialTabState = useMemo(() => loadInitialTabs(), []);
+  const [tabs, setTabs] = useState<WorkspaceTab[]>(initialTabState.tabs);
+  const [activeKey, setActiveKey] = useState<TabKey>(initialTabState.activeKey);
+  const [collapsed, setCollapsed] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true,
+  );
   const { message } = App.useApp();
-  const { data, isPending, isError, refetch } = useQuery<Data | null>({
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => setIsDesktop(window.innerWidth >= 768);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(TABS_STORAGE_KEY, JSON.stringify(tabs));
+    } catch {
+      // 忽略本地存储写入异常
+    }
+  }, [tabs]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const targetHash = `#${activeKey}`;
+    if (window.location.hash !== targetHash) {
+      window.history.replaceState(null, "", targetHash);
+    }
+  }, [activeKey]);
+
+  const openStaticTab = useCallback((key: StaticTabKey) => {
+    const def = STATIC_MENUS.find((m) => m.key === key);
+    if (!def) return;
+    setTabs((prev) =>
+      prev.some((t) => t.key === key)
+        ? prev
+        : [...prev, { key: def.key, title: def.title, kind: "static" }],
+    );
+    setActiveKey(key);
+  }, []);
+
+  const openStockTab = useCallback((quote: Quote) => {
+    const key: TabKey = `/market/${quote.symbol}`;
+    setTabs((prev) => {
+      const nextTab: WorkspaceTab = {
+        key,
+        title: quote.name ? `${quote.symbol} · ${quote.name}` : quote.symbol,
+        kind: "stock",
+        symbol: quote.symbol,
+        stockName: quote.name,
+        currency: quote.currency,
+        day: quote.day,
+      };
+      const idx = prev.findIndex((t) => t.key === key);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = nextTab;
+        return copy;
+      }
+      return [...prev, nextTab];
+    });
+    setActiveKey(key);
+  }, []);
+
+  const closeTab = useCallback(
+    (targetKey: TabKey) => {
+      setTabs((prev) => {
+        const index = prev.findIndex((t) => t.key === targetKey);
+        if (index === -1) return prev;
+        if (prev.length === 1) {
+          if (prev[0].key === "/pools") return prev;
+          setActiveKey("/pools");
+          return [HOME_TAB];
+        }
+        const next = prev.filter((t) => t.key !== targetKey);
+        if (activeKey === targetKey) {
+          const fallback = next[Math.min(index, next.length - 1)] ?? HOME_TAB;
+          setActiveKey(fallback.key);
+        }
+        return next;
+      });
+    },
+    [activeKey],
+  );
+
+  const closeOtherTabs = useCallback((keepKey: TabKey) => {
+    setTabs((prev) => {
+      const found = prev.find((t) => t.key === keepKey);
+      return found ? [found] : [HOME_TAB];
+    });
+    setActiveKey(keepKey);
+  }, []);
+
+  const closeRightTabs = useCallback(
+    (pivotKey: TabKey) => {
+      setTabs((prev) => {
+        const idx = prev.findIndex((t) => t.key === pivotKey);
+        if (idx === -1) return prev;
+        const next = prev.slice(0, idx + 1);
+        if (!next.some((t) => t.key === activeKey)) {
+          setActiveKey(pivotKey);
+        }
+        return next;
+      });
+    },
+    [activeKey],
+  );
+
+  const closeAllTabs = useCallback(() => {
+    setTabs([HOME_TAB]);
+    setActiveKey("/pools");
+  }, []);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const hashKey = parseHashKey();
+      if (!hashKey) return;
+      const staticDef = STATIC_MENUS.find((m) => m.key === hashKey);
+      if (staticDef) {
+        openStaticTab(staticDef.key);
+      } else if (hashKey.startsWith("/market/")) {
+        const symbol = hashKey.slice("/market/".length);
+        setTabs((prev) =>
+          prev.some((t) => t.key === hashKey)
+            ? prev
+            : [
+                ...prev,
+                { key: hashKey, title: symbol, kind: "stock", symbol },
+              ],
+        );
+        setActiveKey(hashKey);
+      }
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [openStaticTab]);
+
+  const {
+    data,
+    isPending,
+    isFetching,
+    isError,
+    refetch,
+  } = useQuery<WorkspaceData | null>({
     queryKey: ["workspace"],
-    queryFn: () => request("workspace"),
+    queryFn: () => request<WorkspaceData>("workspace"),
     refetchInterval: (q) =>
       q.state.data?.jobs.some((j) => ["queued", "running"].includes(j.state))
         ? 1500
@@ -142,6 +296,11 @@ function Workspace() {
           ? 30000
           : false,
   });
+
+  const marketCached = queryClient.getQueryData<MarketSummary | null>([
+    "market",
+  ]);
+
   const mutation = useMutation({
     mutationFn: ({
       path,
@@ -152,343 +311,346 @@ function Workspace() {
       body?: unknown;
       method?: string;
     }) => request(path, method || "POST", body),
-    onError: (e) => message.error(e.message),
+    onError: (e: Error) => message.error(e.message),
     onSuccess: (_, v) => {
-      open("");
       if (v.path === "logout") {
-        client.clear();
-        setPage(0);
-        location.reload();
+        queryClient.clear();
+        try {
+          window.localStorage.removeItem(TABS_STORAGE_KEY);
+          window.history.replaceState(null, "", window.location.pathname);
+        } catch {
+          // 忽略本地存储异常
+        }
+        setTabs([HOME_TAB]);
+        setActiveKey("/pools");
         return;
       }
-      if (v.path === "jobs" || v.path === "daily-sync") setPage(1);
-      void client.invalidateQueries({ queryKey: ["market"] });
+      if (v.path === "jobs" || v.path === "daily-sync") {
+        openStaticTab("/jobs");
+      }
+      void queryClient.invalidateQueries({ queryKey: ["market"] });
       void refetch();
     },
   });
+
   const busy = mutation.isPending;
-  const send = (path: string, body?: unknown, method?: string) =>
-    mutation.mutate({ path, body, method });
-  if (isPending)
+  const send = useCallback(
+    (path: string, body?: unknown, method?: string) =>
+      mutation.mutate({ path, body, method }),
+    [mutation],
+  );
+
+  const toggleDark = useCallback(() => {
+    onPatchTheme({ mode: isDark ? "light" : "dark" });
+  }, [isDark, onPatchTheme]);
+
+  const refreshAll = useCallback(() => {
+    void refetch();
+    void queryClient.invalidateQueries({ queryKey: ["market"] });
+  }, [refetch]);
+
+  if (isPending) {
     return (
-      <main>
-        <Spin />
+      <main className="gl-center">
+        <Spin size="large" />
       </main>
     );
-  if (isError)
+  }
+
+  if (isError) {
     return (
-      <main>
-        <Button onClick={() => refetch()}>连接失败，重新连接</Button>
+      <main className="gl-center">
+        <Button onClick={() => void refetch()}>连接失败，重新连接</Button>
       </main>
     );
-  if (!data)
+  }
+
+  if (!data) {
     return (
-      <main className="login">
-        <section>
-          <Brand />
-          <h1>登录个人工作台</h1>
-          <Form layout="vertical" onFinish={(v) => send("login", v)}>
-            <Form.Item
-              label="工作台密码"
-              name="password"
-              rules={[{ required: true }]}
-            >
-              <Input.Password autoComplete="current-password" size="large" />
-            </Form.Item>
-            <Button
-              loading={busy}
-              size="large"
-              block
-              type="primary"
-              htmlType="submit"
-            >
-              登录
-            </Button>
-          </Form>
-        </section>
-      </main>
+      <>
+        <LoginPage
+          busy={busy}
+          isDark={isDark}
+          themeSettings={themeSettings}
+          onToggleDark={toggleDark}
+          onOpenTheme={() => setThemeOpen(true)}
+          onLogin={(values) => send("login", values)}
+        />
+        <ThemeDrawer
+          open={themeOpen}
+          settings={themeSettings}
+          isDark={isDark}
+          onClose={() => setThemeOpen(false)}
+          onChange={onPatchTheme}
+          onReset={onResetTheme}
+        />
+      </>
     );
-  const stats = [
-    ["清单数量", data.pools.length],
-    ["精养清单", data.pools.filter((p) => p.mode === "deep").length],
-    ["覆盖股票", new Set(data.pools.flatMap((p) => p.symbols)).size],
-  ];
-  return (
-    <div className="shell">
-      <aside>
-        <Brand />
-        <nav>
-          {titles.map((t, i) => (
-            <Button
-              key={t}
-              type="text"
-              className={i === page ? "active" : ""}
-              icon={
-                [
-                  <UnorderedListOutlined />,
-                  <HistoryOutlined />,
-                  <SettingOutlined />,
-                  <StockOutlined />,
-                ][i]
-              }
-              onClick={() => setPage(i)}
-            >
-              {t}
-            </Button>
-          ))}
-        </nav>
+  }
+
+  const runningJobs = data.jobs.filter((j) =>
+    ["queued", "running"].includes(j.state),
+  ).length;
+
+  const activeMenuPath: StaticTabKey = activeKey.startsWith("/market/")
+    ? "/market"
+    : (activeKey as StaticTabKey);
+
+  const currentTab = tabs.find((t) => t.key === activeKey) ?? HOME_TAB;
+  const siderHasDarkBg = isDark || themeSettings.siderTheme === "dark";
+  // ProLayout 在 layout="side" 且桌面端（>=768px）时不渲染顶部 GlobalHeader，
+  // 此时将主题开关、主题配置与退出登录置于右侧工作区顶栏，确保页面始终仅有一处直观入口。
+  const showInlineToolbar = themeSettings.layout === "side" && isDesktop;
+
+  const renderToolbarActions = () => (
+    <Space size={4} align="center" className="gl-toolbar-actions">
+      {runningJobs > 0 && (
         <Button
-          icon={<LogoutOutlined />}
           type="text"
-          onClick={() => send("logout")}
+          size="small"
+          onClick={() => openStaticTab("/jobs")}
         >
-          退出登录
+          <Badge status="processing" text={`${runningJobs} 项运行中`} />
         </Button>
-      </aside>
-      <article>
-        <header>
-          <div>
-            <small>个人研究工作台</small>
-            <h1>{titles[page]}</h1>
-          </div>
-          {page === 0 ? (
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => open("pool")}
-            >
-              新建清单
-            </Button>
-          ) : page === 2 ? (
-            <Button onClick={() => open("key")}>保存凭据</Button>
-          ) : null}
-        </header>
-        {page === 0 && (
-          <>
-            <section className="stats">
-              {stats.map(([t, n]) => (
-                <div key={t}>
-                  {t}
-                  <b>{n}</b>
-                </div>
-              ))}
-            </section>
-            <section>
-              <header>
-                <h2>我的清单</h2>
-                <Button
-                  icon={<PlayCircleOutlined />}
-                  loading={busy}
-                  disabled={!data.pools.length}
-                  onClick={() => send("jobs")}
-                >
-                  生成采集计划
-                </Button>
-              </header>
-              <p>计划只做本地预览。到「清单行情」可同步日线。</p>
-              <Table
-                scroll={{ x: 460 }}
-                pagination={false}
-                rowKey="id"
-                dataSource={data.pools}
-                locale={{ emptyText: "新建第一份清单，添加你关注的股票" }}
-                columns={[
-                  { title: "名称", dataIndex: "name" },
-                  {
-                    title: "模板",
-                    render: (_, p) => (
-                      <Tag color={p.mode === "deep" ? "cyan" : "blue"}>
-                        {p.mode === "deep" ? "精养 · 10 年" : "轻养 · 3 年"}
-                      </Tag>
-                    ),
-                  },
-                  { title: "证券代码", render: (_, p) => p.symbols.join("、") },
-                  {
-                    title: "操作",
-                    render: (_, p) => (
-                      <Popconfirm
-                        title="删除这份清单？历史计划将保留。"
-                        onConfirm={() =>
-                          send("pools/" + p.id, undefined, "DELETE")
-                        }
-                      >
-                        <Button type="link" danger>
-                          删除
-                        </Button>
-                      </Popconfirm>
-                    ),
-                  },
-                ]}
-              />
-            </section>
-          </>
-        )}
-        {page === 3 && <Market read={request} send={send} busy={busy} />}
-        {page === 1 && (
-          <section>
-            <h2>计划与日线同步</h2>
-            <p>显示最近 30 次任务。点击展开查看提交时的清单合并结果。</p>
-            <Table
-              scroll={{ x: 450 }}
-              rowKey="id"
-              dataSource={data.jobs}
-              expandable={{
-                expandedRowRender: (j) =>
-                  j.result?.map((s) => (
-                    <p key={s.symbol}>
-                      {s.symbol} · {s.years} 年日线{" "}
-                      {s.written != null
-                        ? " · 新增或修订 " + s.written + " 条"
-                        : ""}{" "}
-                      {!!s.attempts?.length && (
-                        <small>
-                          {" "}
-                          ·{" "}
-                          {[
-                            ...new Set(
-                              s.attempts.map(
-                                (a) =>
-                                  providerName(a.provider) +
-                                  (a.error ? "（" + a.error + "）" : ""),
-                              ),
-                            ),
-                          ].join("、")}{" "}
-                        </small>
-                      )}
-                      {(s.error &&
-                        (
-                          {
-                            rate_limited: "请求受限",
-                            network_error: "网络异常",
-                            scope_changed: "清单已变化",
-                            no_data: "该区间未返回数据",
-                          } as Record<string, string>
-                        )[s.error]) ||
-                        s.error}
-                    </p>
-                  )) ?? j.error,
-                rowExpandable: (j) => !!(j.result || j.error),
-              }}
-              columns={[
-                { title: "编号", dataIndex: "id" },
-                {
-                  title: "类型",
-                  render: (_, j) =>
-                    j.kind === "daily" ? "日线同步" : "计划预览",
-                },
-                {
-                  title: "提交时间",
-                  render: (_, j) => new Date(j.created).toLocaleString(),
-                },
-                { title: "状态", render: (_, j) => states[j.state] },
-                { title: "进度", render: (_, j) => j.progress + "%" },
-                {
-                  title: "操作",
-                  render: (_, j) =>
-                    ["queued", "running"].includes(j.state) && (
-                      <Button onClick={() => send("jobs/" + j.id + "/cancel")}>
-                        取消
-                      </Button>
-                    ),
-                },
-              ]}
-            />
-          </section>
-        )}
-        {page === 2 && (
-          <section>
-            <h2>数据源凭据</h2>
-            <p>仅显示名称。保存同名凭据会替换原值。</p>
-            {data.credentials.map((n) => (
-              <Tag key={n}>{n}</Tag>
-            ))}
-            <h2>最近操作</h2>
-            {data.audit.map((a, i) => (
-              <p key={i}>
-                {new Date(a.at).toLocaleString()}　{a.action}
-              </p>
-            ))}
-          </section>
-        )}
-      </article>
-      <Modal
-        open={!!modal}
-        destroyOnHidden
-        footer={null}
-        title={modal === "pool" ? "新建清单" : "保存数据源凭据"}
-        onCancel={() => open("")}
+      )}
+      <Tooltip title={isDark ? "切换浅色模式" : "切换深色模式"}>
+        <Button
+          type="text"
+          aria-label="切换明暗主题"
+          icon={isDark ? <SunOutlined /> : <MoonOutlined />}
+          onClick={toggleDark}
+        />
+      </Tooltip>
+      <Tooltip title="多主题与布局配置">
+        <Button
+          type="text"
+          aria-label="主题配置"
+          icon={<BgColorsOutlined />}
+          onClick={() => setThemeOpen(true)}
+        >
+          <span className="gl-hide-xs">主题</span>
+        </Button>
+      </Tooltip>
+      <Button
+        type="text"
+        icon={<LogoutOutlined />}
+        onClick={() => send("logout")}
       >
-        {modal && (
-          <Form
-            key={modal}
-            layout="vertical"
-            initialValues={modal === "pool" ? { mode: "light" } : {}}
-            onFinish={(v) =>
-              modal === "pool"
-                ? send("pools", {
-                    ...v,
-                    symbols: v.symbols
-                      .trim()
-                      .toUpperCase()
-                      .split(/[\s,，、]+/),
-                  })
-                : send("credentials", v)
-            }
-          >
-            <Form.Item label="名称" name="name" rules={[{ required: true }]}>
-              <Input
-                maxLength={48}
-                placeholder={
-                  modal === "key"
-                    ? "英文、数字、下划线或短横线"
-                    : "例如 核心观察"
-                }
-              />
-            </Form.Item>
-            {modal === "pool" ? (
-              <>
-                <Form.Item label="采集模板" name="mode">
-                  <Segmented
-                    options={[
-                      { label: "轻养 · 3 年", value: "light" },
-                      { label: "精养 · 10 年", value: "deep" },
-                    ]}
-                  />
-                </Form.Item>
-                <Form.Item
-                  label="证券代码（空格或逗号分隔）"
-                  name="symbols"
-                  rules={[{ required: true }]}
-                >
-                  <Input.TextArea
-                    rows={4}
-                    placeholder="SH.600519 SZ.000001 BJ.920001 HK.00700"
-                  />
-                </Form.Item>
-              </>
-            ) : (
-              <Form.Item label="密钥" name="value" rules={[{ required: true }]}>
-                <Input.Password autoComplete="off" />
-              </Form.Item>
+        退出登录
+      </Button>
+    </Space>
+  );
+
+  return (
+    <div className="gl-admin-root">
+      <ProLayout
+        title="观澜"
+        logo={<BrandLogo primaryColor={themeSettings.primaryColor} />}
+        layout={themeSettings.layout}
+        splitMenus={false}
+        navTheme={siderHasDarkBg ? "realDark" : "light"}
+        fixSiderbar
+        fixedHeader={themeSettings.layout !== "side"}
+        siderWidth={224}
+        collapsed={collapsed}
+        onCollapse={setCollapsed}
+        token={buildProLayoutToken(themeSettings, isDark)}
+        location={{ pathname: activeMenuPath }}
+        route={{
+          path: "/",
+          routes: STATIC_MENUS.map((m) => ({
+            path: m.key,
+            name: m.title,
+            icon: m.icon,
+          })),
+        }}
+        headerTitleRender={(_, __, headerProps) => (
+          <Brand
+            primaryColor={themeSettings.primaryColor}
+            collapsed={Boolean(
+              headerProps.collapsed &&
+                themeSettings.layout === "side" &&
+                !headerProps.isMobile,
             )}
-            <Button type="primary" htmlType="submit" loading={busy}>
-              保存
-            </Button>
-          </Form>
+            lightText={
+              isDark ||
+              (themeSettings.siderTheme === "dark" &&
+                (themeSettings.layout === "side" ||
+                  themeSettings.layout === "top"))
+            }
+          />
         )}
-      </Modal>
+        menuHeaderRender={(_, __, menuProps) => (
+          <Brand
+            primaryColor={themeSettings.primaryColor}
+            collapsed={Boolean(menuProps?.collapsed && !menuProps?.isMobile)}
+            lightText={siderHasDarkBg}
+          />
+        )}
+        menuItemRender={(item, dom) => (
+          <a
+            href={`#${item.path ?? "/pools"}`}
+            onClick={(e) => {
+              e.preventDefault();
+              if (item.path) openStaticTab(item.path as StaticTabKey);
+            }}
+          >
+            {dom}
+          </a>
+        )}
+        rightContentRender={
+          showInlineToolbar ? false : () => renderToolbarActions()
+        }
+      >
+        {(themeSettings.showTabs || showInlineToolbar) && (
+          <div className="gl-workspace-topbar">
+            {themeSettings.showTabs ? (
+              <div className="gl-workspace-tabs-col">
+                <WorkspaceTabs
+                  tabs={tabs}
+                  activeKey={currentTab.key}
+                  counters={{
+                    pools: data.pools.length,
+                    quotes: marketCached?.rows.length,
+                    jobs: data.jobs.length,
+                    runningJobs,
+                    credentials: data.credentials.length,
+                  }}
+                  refreshing={isFetching}
+                  onSelect={setActiveKey}
+                  onClose={closeTab}
+                  onCloseOthers={closeOtherTabs}
+                  onCloseRight={closeRightTabs}
+                  onCloseAll={closeAllTabs}
+                  onRefresh={refreshAll}
+                />
+              </div>
+            ) : (
+              <div />
+            )}
+            {showInlineToolbar && (
+              <div className="gl-inline-toolbar">{renderToolbarActions()}</div>
+            )}
+          </div>
+        )}
+
+        <div className="gl-page-viewport">
+          {currentTab.key === "/pools" && (
+            <PoolsPage
+              pools={data.pools}
+              busy={busy}
+              refreshing={isFetching}
+              onRefresh={() => void refetch()}
+              onCreatePool={(payload) => send("pools", payload)}
+              onDeletePool={(id) => send("pools/" + id, undefined, "DELETE")}
+              onGeneratePlan={() => send("jobs")}
+            />
+          )}
+
+          {currentTab.key === "/market" && (
+            <Market
+              read={request}
+              send={send}
+              busy={busy}
+              primaryColor={themeSettings.primaryColor}
+              colorScheme={themeSettings.colorScheme}
+              onOpenStockTab={openStockTab}
+            />
+          )}
+
+          {currentTab.key === "/jobs" && (
+            <JobsPage
+              jobs={data.jobs}
+              busy={busy}
+              refreshing={isFetching}
+              onRefresh={() => void refetch()}
+              onCancelJob={(jobId) => send(`jobs/${jobId}/cancel`)}
+            />
+          )}
+
+          {currentTab.key === "/security" && (
+            <SecurityPage
+              credentials={data.credentials}
+              audit={data.audit}
+              busy={busy}
+              onSaveCredential={(payload) => send("credentials", payload)}
+            />
+          )}
+
+          {currentTab.kind === "stock" && currentTab.symbol && (
+            <StockDetailPage
+              symbol={currentTab.symbol}
+              stockName={currentTab.stockName}
+              currency={currentTab.currency}
+              latestDay={currentTab.day}
+              read={request}
+              primaryColor={themeSettings.primaryColor}
+              colorScheme={themeSettings.colorScheme}
+              onBackToMarket={() => openStaticTab("/market")}
+            />
+          )}
+        </div>
+      </ProLayout>
+
+      <ThemeDrawer
+        open={themeOpen}
+        settings={themeSettings}
+        isDark={isDark}
+        onClose={() => setThemeOpen(false)}
+        onChange={onPatchTheme}
+        onReset={onResetTheme}
+      />
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(
-  <ConfigProvider
-    locale={zhCN}
-    theme={{ token: { colorPrimary: "#087c72", borderRadius: 8 } }}
-  >
-    <QueryClientProvider client={client}>
-      <App>
-        <Workspace />
-      </App>
-    </QueryClientProvider>
-  </ConfigProvider>,
-);
+
+function RootApp() {
+  const [themeSettings, setThemeSettings] = useState<ThemeSettings>(() =>
+    loadThemeSettings(),
+  );
+  const systemDark = useSystemDark();
+  const isDark =
+    themeSettings.mode === "dark" ||
+    (themeSettings.mode === "system" && systemDark);
+
+  useEffect(() => {
+    saveThemeSettings(themeSettings);
+    document.documentElement.dataset.theme = isDark ? "dark" : "light";
+    document.documentElement.style.setProperty(
+      "--gl-primary",
+      themeSettings.primaryColor,
+    );
+  }, [themeSettings, isDark]);
+
+  const antdThemeConfig = useMemo(
+    () => buildAntdTheme(themeSettings, isDark),
+    [themeSettings, isDark],
+  );
+
+  const handlePatchTheme = useCallback((patch: Partial<ThemeSettings>) => {
+    setThemeSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleResetTheme = useCallback(() => {
+    setThemeSettings(DEFAULT_THEME_SETTINGS);
+  }, []);
+
+  return (
+    <ConfigProvider locale={zhCN} theme={antdThemeConfig}>
+      <ProConfigProvider dark={isDark}>
+        <QueryClientProvider client={queryClient}>
+          <App>
+            <WorkspaceShell
+              themeSettings={themeSettings}
+              isDark={isDark}
+              onPatchTheme={handlePatchTheme}
+              onResetTheme={handleResetTheme}
+            />
+          </App>
+        </QueryClientProvider>
+      </ProConfigProvider>
+    </ConfigProvider>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<RootApp />);

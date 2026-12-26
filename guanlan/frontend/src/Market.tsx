@@ -1,213 +1,524 @@
-import { providerName } from "./providers";
-import { useState } from "react";
-import { Button, Drawer, Switch, Table, Tag, Alert } from "antd";
-import { SyncOutlined } from "@ant-design/icons";
+import { useId, useState } from "react";
+import {
+  Alert,
+  Button,
+  Drawer,
+  Space,
+  Statistic,
+  Switch,
+  Table,
+  Tag,
+  Tooltip,
+  Typography,
+} from "antd";
+import {
+  ExportOutlined,
+  LineChartOutlined,
+  ReloadOutlined,
+  SyncOutlined,
+} from "@ant-design/icons";
+import {
+  PageContainer,
+  ProCard,
+  ProTable,
+  type ProColumns,
+} from "@ant-design/pro-components";
 import { useQuery } from "@tanstack/react-query";
+import { providerName } from "./providers";
+import type { Bar, MarketSummary, PriceColorScheme, Quote } from "./types";
 
-type Quote = {
-  provider: string | null;
-  symbol: string;
-  name: string | null;
-  day: string | null;
-  first_day: string | null;
-  bars: number;
-  closing: number | null;
-  currency: string | null;
-  checked_at: string | null;
-};
-type Bar = {
-  provider: string;
-  day: string;
-  opening: number;
-  closing: number;
-  high: number;
-  low: number;
-  fetched_at: string;
-};
-type Props = {
-  read: (path: string) => Promise<any>;
+export interface MarketProps {
+  read: <T = unknown>(path: string) => Promise<T | null>;
   send: (path: string, body?: unknown, method?: string) => void;
   busy: boolean;
-};
+  primaryColor?: string;
+  colorScheme?: PriceColorScheme;
+  onOpenStockTab?: (quote: Quote) => void;
+}
 
-function price(n: number | null, currency: string | null) {
+export function formatPrice(n: number | null | undefined, currency: string | null | undefined): string {
   return n == null ? "—" : Number(n).toFixed(currency === "HKD" ? 3 : 2);
 }
 
-/** 最近实收日线，横轴按记录排序，不为空缺交易日插值。 */
-function History({ quote, read }: { quote: Quote; read: Props["read"] }) {
-  const { data, error } = useQuery<Bar[]>({
-    queryKey: ["market", quote.symbol],
-    queryFn: () => read("market/" + quote.symbol),
+/**
+ * 个股最近实收日线面板。
+ * 横轴按实际入库记录排序，不为空缺交易日插值；既可在右侧抽屉查看，也可作为独立可关闭页签打开。
+ */
+export function StockHistoryPanel({
+  symbol,
+  currency,
+  latestDay,
+  read,
+  primaryColor = "#087c72",
+  colorScheme = "cn",
+}: {
+  symbol: string;
+  currency?: string | null;
+  latestDay?: string | null;
+  read: MarketProps["read"];
+  primaryColor?: string;
+  colorScheme?: PriceColorScheme;
+}) {
+  const gradientId = useId();
+  const { data, error, isFetching, refetch } = useQuery<Bar[] | null>({
+    queryKey: ["market", symbol],
+    queryFn: () => read<Bar[]>("market/" + symbol),
   });
-  if (error) return <Alert message="日线读取失败，请重新打开" type="warning" />;
-  if (!data?.length) return <p>{data ? "暂无记录" : "正在读取…"}</p>;
+
+  if (error) {
+    return (
+      <Alert
+        message="日线读取失败，请重新打开或刷新"
+        type="warning"
+        showIcon
+        action={
+          <Button size="small" onClick={() => void refetch()}>
+            重试
+          </Button>
+        }
+      />
+    );
+  }
+  if (!data?.length) {
+    return (
+      <Typography.Paragraph type="secondary">
+        {data ? "暂无记录" : "正在读取…"}
+      </Typography.Paragraph>
+    );
+  }
+
   const bars = [...data].reverse();
+  const resolvedCurrency = currency ?? data[0].currency ?? null;
   const values = bars.map((b) => Number(b.closing));
-  const max = Math.max(...values),
-    min = Math.min(...values);
-  const points = values
-    .map((v, i) =>
-      [
-        10 + (i * 480) / Math.max(1, values.length - 1),
-        max === min ? 80 : 144 - ((v - min) * 128) / (max - min),
-      ].join(","),
-    )
-    .join(" ");
+  const max = Math.max(...values);
+  const min = Math.min(...values);
+  const firstClose = values[0];
+  const lastClose = values[values.length - 1];
+  const diff = lastClose - firstClose;
+  const pct = firstClose > 0 ? (diff / firstClose) * 100 : 0;
+
+  const upColor = colorScheme === "cn" ? "#cf1322" : "#13855f";
+  const downColor = colorScheme === "cn" ? "#13855f" : "#cf1322";
+  const trendColor =
+    diff > 0 ? upColor : diff < 0 ? downColor : primaryColor;
+
+  const coordList = values.map((v, i) => [
+    10 + (i * 480) / Math.max(1, values.length - 1),
+    max === min ? 80 : 144 - ((v - min) * 128) / (max - min),
+  ]);
+  const points = coordList.map((pt) => pt.join(",")).join(" ");
+  const areaPath =
+    coordList.length > 1
+      ? `M ${coordList[0][0]},148 L ` +
+        coordList.map((pt) => `${pt[0]},${pt[1]}`).join(" L ") +
+        ` L ${coordList[coordList.length - 1][0]},148 Z`
+      : "";
+
   return (
-    <>
-      <p>
-        {[...new Set(bars.map((b) => providerName(b.provider)))].join("、")} ·{" "}
-        {quote.currency} · 不复权 · 最近 {bars.length} 条收盘价
-      </p>
-      <svg
-        viewBox="0 0 500 160"
-        width="100%"
-        role="img"
-        aria-label="收盘价走势，详细数据见下表"
-      >
-        {[16, 80, 144].map((y) => (
-          <path key={y} stroke="#dae6e9" d={"M10 " + y + "h480"} />
-        ))}
-        <polyline
-          points={points}
-          fill="none"
-          stroke="#087c72"
-          strokeWidth="2.5"
-        />
-      </svg>
-      <header>
-        <small>{bars[0].day}</small>
-        <small>{quote.day}</small>
-      </header>
-      <Table
+    <Space direction="vertical" size={14} style={{ width: "100%" }}>
+      <div className="gl-history-summary">
+        <Typography.Text type="secondary">
+          {[...new Set(bars.map((b) => providerName(b.provider)))].join("、")} ·{" "}
+          {resolvedCurrency ?? "—"} · 不复权 · 最近 {bars.length} 条收盘价
+        </Typography.Text>
+        <Button
+          size="small"
+          type="text"
+          icon={<ReloadOutlined spin={isFetching} />}
+          onClick={() => void refetch()}
+        >
+          刷新
+        </Button>
+      </div>
+
+      <div className="gl-history-metrics">
+        <div>
+          <small>最新收盘</small>
+          <strong className="gl-tabular">
+            {formatPrice(lastClose, resolvedCurrency)}
+          </strong>
+        </div>
+        <div>
+          <small>窗口涨跌</small>
+          <strong className="gl-tabular" style={{ color: trendColor }}>
+            {diff > 0 ? "+" : ""}
+            {pct.toFixed(2)}%
+          </strong>
+        </div>
+        <div>
+          <small>窗口最高 / 最低</small>
+          <strong className="gl-tabular">
+            {formatPrice(max, resolvedCurrency)} /{" "}
+            {formatPrice(min, resolvedCurrency)}
+          </strong>
+        </div>
+      </div>
+
+      <div className="gl-chart-box">
+        <svg
+          viewBox="0 0 500 160"
+          width="100%"
+          role="img"
+          aria-label="收盘价走势，详细数据见下表"
+        >
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={trendColor} stopOpacity="0.22" />
+              <stop offset="100%" stopColor={trendColor} stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
+          {[16, 80, 144].map((y) => (
+            <path
+              key={y}
+              className="gl-chart-grid"
+              d={"M10 " + y + "h480"}
+            />
+          ))}
+          {areaPath && <path d={areaPath} fill={`url(#${gradientId})`} />}
+          <polyline
+            points={points}
+            fill="none"
+            stroke={trendColor}
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+        </svg>
+        <div className="gl-chart-axis">
+          <small className="gl-tabular">{bars[0].day}</small>
+          <small className="gl-tabular">
+            {latestDay ?? bars[bars.length - 1].day}
+          </small>
+        </div>
+      </div>
+
+      <Table<Bar>
         size="small"
         rowKey="day"
-        scroll={{ x: 560 }}
+        scroll={{ x: 540 }}
         dataSource={data}
         pagination={{ pageSize: 10, showSizeChanger: false }}
         columns={[
-          { title: "日期", dataIndex: "day" },
+          {
+            title: "日期",
+            dataIndex: "day",
+            render: (v: string) => <span className="gl-tabular">{v}</span>,
+          },
           { title: "来源", dataIndex: "provider", render: providerName },
           ...(["opening", "high", "low", "closing"] as const).map((k, i) => ({
             title: ["开盘", "最高", "最低", "收盘"][i],
             align: "right" as const,
             dataIndex: k,
-            render: (v: number) => price(v, quote.currency),
+            render: (v: number) => (
+              <span className="gl-tabular">
+                {formatPrice(v, resolvedCurrency)}
+              </span>
+            ),
           })),
         ]}
       />
-      <p>最新一条入库时间：{new Date(data[0].fetched_at).toLocaleString()}</p>
-    </>
+
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        最新一条入库时间：{new Date(data[0].fetched_at).toLocaleString()}
+      </Typography.Text>
+    </Space>
   );
 }
 
-/** 仅展示已授权清单的本地行情，切换页面不会启动外部采集。 */
-export function Market({ read, send, busy }: Props) {
-  const [selected, select] = useState<Quote | null>(null);
-  const { data, error, isFetching, refetch } = useQuery<{
-    rows: Quote[];
-    automatic: boolean;
-  }>({ queryKey: ["market"], queryFn: () => read("market") });
+/** 独立可关闭的个股历史日线页签视图。 */
+export function StockDetailPage({
+  symbol,
+  stockName,
+  currency,
+  latestDay,
+  read,
+  primaryColor,
+  colorScheme,
+  onBackToMarket,
+}: {
+  symbol: string;
+  stockName?: string | null;
+  currency?: string | null;
+  latestDay?: string | null;
+  read: MarketProps["read"];
+  primaryColor?: string;
+  colorScheme?: PriceColorScheme;
+  onBackToMarket: () => void;
+}) {
   return (
-    <section>
-      <header>
-        <h2>清单日线</h2>
+    <PageContainer
+      title={stockName ? `${stockName}（${symbol}）` : symbol}
+      subTitle="个股本地实收不复权日线独立视图；可在顶部多页签栏并排打开多只证券对比查看。"
+      tags={currency ? <Tag>{currency}</Tag> : undefined}
+      extra={[
+        <Button key="back" onClick={onBackToMarket}>
+          返回清单行情列表
+        </Button>,
+      ]}
+    >
+      <ProCard bordered>
+        <StockHistoryPanel
+          symbol={symbol}
+          currency={currency}
+          latestDay={latestDay}
+          read={read}
+          primaryColor={primaryColor}
+          colorScheme={colorScheme}
+        />
+      </ProCard>
+    </PageContainer>
+  );
+}
+
+/** 仅展示已授权清单的本地行情，切换页签不会启动外部联网采集。 */
+export function Market({
+  read,
+  send,
+  busy,
+  primaryColor = "#087c72",
+  colorScheme = "cn",
+  onOpenStockTab,
+}: MarketProps) {
+  const [selected, select] = useState<Quote | null>(null);
+  const { data, error, isFetching, refetch } = useQuery<MarketSummary | null>({
+    queryKey: ["market"],
+    queryFn: () => read<MarketSummary>("market"),
+  });
+
+  const rows = data?.rows ?? [];
+  const syncedRows = rows.filter((r) => r.bars > 0).length;
+  const totalBars = rows.reduce((acc, r) => acc + r.bars, 0);
+
+  const columns: ProColumns<Quote>[] = [
+    {
+      title: "证券",
+      key: "security",
+      width: 170,
+      render: (_, q) => (
+        <div>
+          <Typography.Text strong>{q.name || "未同步"}</Typography.Text>
+          <br />
+          <Typography.Text type="secondary" className="gl-tabular">
+            {q.symbol}
+          </Typography.Text>
+        </div>
+      ),
+    },
+    {
+      title: "最近收盘",
+      key: "closing",
+      align: "right",
+      width: 140,
+      render: (_, q) => (
+        <div className="gl-tabular">
+          <Typography.Text strong>
+            {formatPrice(q.closing, q.currency)}
+          </Typography.Text>
+          <br />
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {providerName(q.provider)}
+          </Typography.Text>
+        </div>
+      ),
+    },
+    {
+      title: "币种",
+      dataIndex: "currency",
+      width: 90,
+      render: (_, q) => (q.currency ? <Tag>{q.currency}</Tag> : "—"),
+    },
+    {
+      title: "实收起止日",
+      key: "range",
+      width: 220,
+      render: (_, q) => (
+        <span className="gl-tabular">
+          {q.day ? `${q.first_day} 至 ${q.day}` : "—"}
+        </span>
+      ),
+    },
+    {
+      title: "条数",
+      dataIndex: "bars",
+      align: "right",
+      width: 90,
+      render: (_, q) => <span className="gl-tabular">{q.bars}</span>,
+    },
+    {
+      title: "最后核查",
+      dataIndex: "checked_at",
+      width: 180,
+      render: (_, q) => (
+        <span className="gl-tabular">
+          {q.checked_at ? new Date(q.checked_at).toLocaleString() : "—"}
+        </span>
+      ),
+    },
+    {
+      title: "明细",
+      key: "detail",
+      width: 165,
+      align: "right",
+      render: (_, q) => (
+        <Space size={4}>
+          <Button
+            type="link"
+            size="small"
+            icon={<LineChartOutlined />}
+            disabled={!q.bars}
+            onClick={() => select(q)}
+          >
+            查看日线
+          </Button>
+          {onOpenStockTab && (
+            <Tooltip title="在顶部多页签栏打开独立对比页签">
+              <Button
+                type="link"
+                size="small"
+                aria-label={`在新页签打开 ${q.symbol}`}
+                icon={<ExportOutlined />}
+                disabled={!q.bars}
+                onClick={() => onOpenStockTab(q)}
+              />
+            </Tooltip>
+          )}
+        </Space>
+      ),
+    },
+  ];
+
+  return (
+    <PageContainer
+      title="清单日线行情"
+      subTitle="不复权日线。仅同步清单内股票，展示实际入库范围与每条记录来源，尚未核验交易日历缺口。"
+      extra={[
         <Button
+          key="refresh"
+          loading={isFetching}
+          onClick={() => void refetch()}
+        >
+          刷新本地记录
+        </Button>,
+        <Button
+          key="sync"
           type="primary"
           icon={<SyncOutlined />}
-          disabled={!data?.rows.length}
+          disabled={!rows.length}
           loading={busy}
           onClick={() => send("daily-sync")}
         >
           同步日线
-        </Button>
-      </header>
-      <p>
-        不复权日线。仅同步清单内股票，显示实际记录范围，尚未核验交易日缺口。
-      </p>
-      <header>
-        <label>
-          每日 18:00 后自动同步　
-          <Switch
-            aria-label="自动同步日线"
-            checked={data?.automatic ?? false}
-            disabled={!data || busy}
-            onChange={(v) => send("daily-sync?enabled=" + v, undefined, "PUT")}
+        </Button>,
+      ]}
+    >
+      <div className="gl-stats-grid gl-stats-grid-3">
+        <ProCard bordered>
+          <Statistic
+            title="清单覆盖标的"
+            value={rows.length}
+            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
           />
-        </label>
-        <Button loading={isFetching} onClick={() => refetch()}>
-          刷新本地记录
-        </Button>
-      </header>
-      {error ? (
-        <Alert type="warning" message="行情读取失败" />
-      ) : (
-        <Table
-          style={{ marginTop: 18, fontVariantNumeric: "tabular-nums" }}
-          scroll={{ x: 780 }}
-          rowKey="symbol"
-          dataSource={data?.rows}
-          locale={{ emptyText: "请先在股票清单中添加证券" }}
-          columns={[
-            {
-              title: "证券",
-              render: (_, q) => (
-                <div>
-                  {q.name || "未同步"}
-                  <br />
-                  <small>{q.symbol}</small>
-                </div>
-              ),
-            },
-            {
-              title: "最近收盘",
-              align: "right",
-              render: (_, q) => (
-                <div>
-                  {price(q.closing, q.currency)}
-                  <br />
-                  <small>{providerName(q.provider)}</small>
-                </div>
-              ),
-            },
-            {
-              title: "币种",
-              render: (_, q) => (q.currency ? <Tag>{q.currency}</Tag> : "—"),
-            },
-            {
-              title: "实收起止日",
-              render: (_, q) => (q.day ? q.first_day + " 至 " + q.day : "—"),
-            },
-            { title: "条数", dataIndex: "bars" },
-            {
-              title: "最后核查",
-              render: (_, q) =>
-                q.checked_at ? new Date(q.checked_at).toLocaleString() : "—",
-            },
-            {
-              title: "明细",
-              render: (_, q) => (
-                <Button
-                  type="link"
-                  disabled={!q.bars}
-                  onClick={() => select(q)}
+        </ProCard>
+        <ProCard bordered>
+          <Statistic
+            title="已有本地日线标的"
+            value={syncedRows}
+            suffix={`/ ${rows.length}`}
+            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
+          />
+        </ProCard>
+        <ProCard bordered>
+          <div className="gl-auto-sync-card">
+            <div>
+              <Typography.Text type="secondary">
+                每日 18:00 后自动同步
+              </Typography.Text>
+              <div style={{ marginTop: 6 }}>
+                <Typography.Text strong>
+                  {data?.automatic ? "已启用定时派发" : "默认仅手动触发"}
+                </Typography.Text>
+                <Typography.Text
+                  type="secondary"
+                  style={{ display: "block", fontSize: 12 }}
                 >
-                  查看日线
-                </Button>
-              ),
-            },
-          ]}
+                  本地共入库 {totalBars} 条日线
+                </Typography.Text>
+              </div>
+            </div>
+            <Switch
+              aria-label="自动同步日线"
+              checked={data?.automatic ?? false}
+              disabled={!data || busy}
+              onChange={(v) =>
+                send("daily-sync?enabled=" + v, undefined, "PUT")
+              }
+            />
+          </div>
+        </ProCard>
+      </div>
+
+      {error ? (
+        <Alert type="warning" showIcon message="行情读取失败" />
+      ) : (
+        <ProTable<Quote>
+          headerTitle="清单日线汇总"
+          rowKey="symbol"
+          search={false}
+          loading={isFetching}
+          dataSource={rows}
+          columns={columns}
+          scroll={{ x: 820 }}
+          pagination={
+            rows.length > 15
+              ? { pageSize: 15, showSizeChanger: true }
+              : false
+          }
+          options={{
+            reload: () => void refetch(),
+            density: true,
+            setting: true,
+          }}
+          locale={{ emptyText: "请先在股票清单中添加证券" }}
         />
       )}
+
       <Drawer
         width={640}
-        open={!!selected}
-        title={selected?.symbol + " · " + selected?.name}
+        open={Boolean(selected)}
+        title={
+          selected
+            ? `${selected.symbol} · ${selected.name ?? "未命名证券"}`
+            : ""
+        }
         onClose={() => select(null)}
+        extra={
+          selected &&
+          onOpenStockTab && (
+            <Button
+              size="small"
+              icon={<ExportOutlined />}
+              onClick={() => {
+                const target = selected;
+                select(null);
+                onOpenStockTab(target);
+              }}
+            >
+              在独立页签打开
+            </Button>
+          )
+        }
       >
-        {selected && <History quote={selected} read={read} />}
+        {selected && (
+          <StockHistoryPanel
+            symbol={selected.symbol}
+            currency={selected.currency}
+            latestDay={selected.day}
+            read={read}
+            primaryColor={primaryColor}
+            colorScheme={colorScheme}
+          />
+        )}
       </Drawer>
-    </section>
+    </PageContainer>
   );
 }
