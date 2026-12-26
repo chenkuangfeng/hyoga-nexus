@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 [project]
 name = "hyoga-nexus"
 version = "0.1.0"
-description = "Extensible agent platform with Guanlan stock research application"
+description = "Extensible agent platform"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115,<1",
@@ -22,7 +22,6 @@ dependencies = [
     "hyoga-nexus-memory",
     "hyoga-nexus-sandbox",
     "hyoga-nexus-connectors",
-    "hyoga-nexus-guanlan",
     "python-multipart>=0.0.20,<1",
     "graphrag==3.3.0; python_version < '3.14'",
 ]
@@ -35,6 +34,7 @@ graphrag = []
 packages = ["apps/api/src/nexus_api", "apps/worker/src/nexus_worker"]
 [tool.uv.workspace]
 members = ["packages/*"]
+exclude = ["guanlan"]
 [tool.uv.sources]
 hyoga-nexus-core = { workspace = true }
 hyoga-nexus-context = { workspace = true }
@@ -47,6 +47,5 @@ hyoga-nexus-knowledge = { workspace = true }
 hyoga-nexus-memory = { workspace = true }
 hyoga-nexus-sandbox = { workspace = true }
 hyoga-nexus-connectors = { workspace = true }
-hyoga-nexus-guanlan = { workspace = true }
 [tool.pytest.ini_options]
 testpaths = ["tests"]

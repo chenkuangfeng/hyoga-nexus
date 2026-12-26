@@ -15,7 +15,7 @@
 - 第一方服务端代码使用 Python 3.11+、类型注解和清晰的异步边界。公共接口使用稳定 DTO/协议，不把数据库 ORM、HTTP 框架、队列或厂商 SDK 类型泄漏到 `core`。
 - `core` 只放跨包稳定标识、错误、事件、数据契约和协议，不依赖其他本地包、数据库、队列或 Runtime SDK。
 - `platform` 管理身份、空间、授权、资源配置、Agent 版本、Session、Run、持久化和审计；`runtimes` 执行任务。外部 Runtime 的循环由其 Adapter 驱动，不在外面再套 Native 循环。
-- `tools`、`skills`、`mcp`、`knowledge`、`sandbox` 和 `connectors` 各自守住目录职责。通用包不得导入 `guanlan`；由 API/worker 组合入口显式装配观澜扩展。
+- `tools`、`skills`、`mcp`、`knowledge`、`sandbox` 和 `connectors` 各自守住目录职责。通用包不得导入 `guanlan`；观澜独立部署，经授权服务协议集成。
 - 新依赖只在实现实际使用时加入，并固定/锁定版本。不得把参考项目的语言、完整依赖栈或部署拓扑直接引入本项目。
 
 ## 数据与持久化
@@ -52,6 +52,6 @@
 
 ## 测试与交付
 
-- 测试放在 `tests/`，按单元、集成和端到端边界组织；评估样例放在 `evals/`，股票回测放在 `packages/guanlan/src/guanlan/backtesting/`。
+- 测试放在 `tests/`，按单元、集成和端到端边界组织；评估样例放在 `evals/`，股票回测放在 `guanlan/backend/src/guanlan/backtesting/`。
 - 核心变更需覆盖参考行为和新增扩展，重点检查权限隔离、状态转换、重试/幂等、取消、故障恢复、事件顺序和秘密保护。
 - 代码验证按根目录 AGENTS.md 执行锁文件安装及相关 pytest 检查；文档变更做链接和 diff 检查。不要把空包、协议草案或模拟实现描述为已完成能力。

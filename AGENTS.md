@@ -1,6 +1,6 @@
 # 开发规范
 
-本文件是 hyoga-nexus 的仓库级工作入口。后端、Runtime、连接器和领域逻辑使用 Python 3.11+；Web 使用 Vue 3、TypeScript 和 TDesign。
+本文件是 hyoga-nexus 的仓库级工作入口。后端、Runtime、连接器和领域逻辑使用 Python 3.11+；Nexus Web 使用 Vue 3、TypeScript 和 TDesign。
 
 ## 沟通语言
 
@@ -18,9 +18,9 @@
 | `packages/platform` | 身份、空间、智能体、会话、资源、授权与审计 |
 | `packages/runtimes` | Native 执行器及外部 Runtime 适配器 |
 | `packages/tools`、`skills`、`mcp`、`knowledge`、`sandbox`、`connectors` | 各自独立的通用能力包，具体边界见目录设计 |
-| `packages/guanlan` | 观澜股票领域扩展，由应用入口组合；通用包不得导入 `guanlan` |
+| `guanlan/` | 独立 Python 与 React 个人研究工作台，见 [运行说明](guanlan/README.md)；通用包不得导入 `guanlan` |
 | `skills/` | 技能指令和资源内容；技能实现代码在 `packages/skills` |
-| `tests/`、`evals/` | 软件测试与质量评估样例；金融回测在 `packages/guanlan/src/guanlan/backtesting/` |
+| `tests/`、`evals/` | 软件测试与质量评估样例；金融回测在 `guanlan/backend/src/guanlan/backtesting/` |
 
 开始功能开发前，阅读 [总体架构](docs/architecture.md)（含目录与模块设计）和 [路线图](docs/roadmap.md) 的相关阶段。目录占位与计划不代表功能已实现。
 

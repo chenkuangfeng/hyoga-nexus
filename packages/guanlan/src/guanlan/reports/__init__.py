@@ -1,1 +1,0 @@
-"""Planned module; implementation pending."""

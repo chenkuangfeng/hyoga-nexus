@@ -1,0 +1,25 @@
+# 观澜工作台设计
+
+## 已实现的独立基础
+
+- backend/src/guanlan/config.py 只读取 GUANLAN_ 环境与本目录配置。api.py 在同源提供静态文件、REST 和 MCP。个人安装仅一个所有者，密码用 Argon2 存储，浏览器会话 12 小时，写请求需自定义头 X-Guanlan。probe 与 browser 令牌分域，数据库只存摘要。凭据经独立 Fernet 密钥加密。CLI 负责初始化、撤销和进程入口。
+- service.py 按市场前缀和代码归并清单，默认精养十年、轻养三年。jobs.py 在提交时冻结输入，手动 Idempotency-Key 与北京时间每日任务分开去重。调度器只在存在清单时生成计划。Worker 通过 PostgreSQL 行锁跳过正在领取的任务，30 秒租约最多三次领取。每次进度更新续租，按代次、状态和过期时间阻止旧进程覆盖接管或取消结果。短任务不执行外部写入。
+- React、Ant Design、TanStack Query 仅查询个人工作台。GET /api/v1/workspace 返回最近 30 个任务和十条审计，运行时轮询。GET /api/v1/jobs/{id} 独立查询。数据库结构只由 Alembic 管理。当前未启用远程行情、全市场采集、交易建议和长任务事件流。
+
+## 规划与边界
+
+观澜独立维护结构化数据、金融文档和证据。Nexus 按授权协议访问，保留技能、模型编排与记忆。完整规划见[OpenSpec](../../openspec/changes/2026-12-26-guanlan-stock-research/design.md)。以下专题供后续领域实现参考，具体服务边界与验收以增量规格为准。
+
+## 3. 专题设计索引
+
+- [双市场 PIT 数据底座与公开 PDF 语料自动采集](design/data-and-corpus.md)：TET 多源降级适配器、A 股/港股口径差异、10 年 PIT 存储及巨潮/披露易/东财/经济通公开语料安全入库流水线。
+- [零幻觉计算内核、AST 因子实验室与双引擎回测](design/compute-and-backtesting.md)：引用式估值与组合优化、纯 NumPy 筹码算法、白名单 AST 因子与已发布模型推理、A 股与港股差异化交易规则回测引擎。
+- [五档投研编排、技能矩阵与事后结算闭环](design/agent-and-skills.md)：L1–L5 自适应研究流程、质量门禁与风控一票否决、16 个内置技能（含 20 套 YAML 战法与 12 大师画像）、自动化盯盘及 `T+N` 贝叶斯/IC 记分卡进化闭环。
+
+## 4. 开源参考实现与取舍
+
+| 领域 | 参考项目与核心吸收点 | 关键工程取舍 |
+| --- | --- | --- |
+| 数据与终端分析 | **OpenBB**（TET `Fetcher[Q,R]`、RRG 轮动）、**akshare**（A/HK 全域接口与 CYQ 算法逻辑）、**FinceptTerminal**（分层 TTL 缓存、杜邦/HRP/Black-Litterman、Monte Carlo 回测检验） | 不引入第三方重型框架；将 CYQ 内嵌 JS 重写为纯 NumPy 消除 `py_mini_racer` V8 崩溃；修复巨潮港股 `hke_stock.json` 映射并保留 PDF 直链 |
+| 多智能体投研 | **TradingAgents v1/v2**（`[eN]` 证据库、引用式 `valuation`/`optimize`、多空与风控辩论、`settlement`）、**TradingAgents-CN**（筹码/板块分析师、质量门禁、防幸存者偏差策略生成）、**TradingAgents-astock**（游资追踪师、同花顺涨停人工题材归因、2024 减持新规硬校验、政策四级效力、历史复盘阻断实时快照、评级单调性统计）、**ai-hedge-fund v1/v2**（12 大师人格、`PEAD`、`Signal[-1,+1]` 合成、IC 记分卡）、**dexter**（相似度软限流、DCF 三重自检）、**daily_stock_analysis**（四象限仪表盘、20 套 YAML 战法、乖离率纪律、`risk_override`、贝叶斯战法权重） | 统一承载于 Nexus 原生 Run、并行只读子智能体、版本化技能、受审记忆与 `schedules` 底座；补齐开源项目缺失的**六类游资/量化/拉萨席位字典、多日锁仓砸盘比对、独食板风控与席位滚动溢价率** |
+| 量化与回测 | **TA-Lib `>=0.6.5`**（预编译 C 二进制指标内核、`talib.abstract` 预热期元数据、非线性递推算子与 61 种 `CDL*` 形态初筛）、**vnpy 4.0 `alpha`/`trader`**（列式向量化 `Alpha158`/`Alpha101`、`DataProxy`、`ta_function` 分组切片、`open`/`vwap` 盯市回测、`BarGenerator`）、**Qlib**（`pit.py` 双时点折叠、训练集有界 `Processor`、高仿真 `Exchange` 整手与涨跌停约束）、**Backtrader**（`talib` 元类封装、逐 Bar 订单簿含 `Bracket` 挂单、滑点与 15 项绩效归因） | 放弃 Qlib `.bin` Cython 存储；用 `ast.parse` 白名单替代 `vnpy.alpha` 的 `eval()`，禁用不受信任 `pickle`；在 `TA-Lib` 之上封装停牌安全切片、通达信/东财 `cn_sma`/`cn_kdj` 国内口径兼容与前置趋势结构形态校验，叠加 A/HK 微观交易制度 |

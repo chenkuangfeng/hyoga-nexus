@@ -1,0 +1,42 @@
+x-service: &service
+  build: .
+  environment:
+    GUANLAN_DATABASE_URL: postgresql://guanlan:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/guanlan
+    GUANLAN_MASTER_KEY: ${GUANLAN_MASTER_KEY:?set GUANLAN_MASTER_KEY}
+    GUANLAN_SECURE_COOKIE: ${GUANLAN_SECURE_COOKIE:-false}
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: guanlan
+      POSTGRES_DB: guanlan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U guanlan -d guanlan"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    <<: *service
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["alembic","upgrade","head"]
+  api:
+    <<: *service
+    ports: ["127.0.0.1:8710:8710"]
+  worker:
+    <<: *service
+    command: ["python","-m","guanlan","worker"]
+    restart: on-failure
+  scheduler:
+    <<: *service
+    command: ["python","-m","guanlan","scheduler"]
+    restart: on-failure
+volumes:
+  pgdata:

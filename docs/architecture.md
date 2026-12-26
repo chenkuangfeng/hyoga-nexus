@@ -42,7 +42,7 @@ Web / IM / API → 身份与授权 → Session / Run → Outbox → Worker
 | `knowledge` | 文档、解析、分块、索引、检索、引用 | 全 Python；不与记忆或结构化行情数据混用 |
 | `sandbox` | 执行后端接缝、工作区、租约、产物 | `local` 在 Worker 当前环境直接执行，可用于生产；隔离由独立后端或部署提供 |
 | `connectors` | 渠道消息标准化与投递 | 不复制智能体循环 |
-| `guanlan` | 股票数据、研究、回测、领域工具 | 通过公共协议注册工具和技能 |
+| `guanlan` | 个人清单与计划预览，金融数据与回测规划中 | 独立数据库、REST 与 MCP 探针 |
 
 `apps/` 是组合根：`api` 装配 HTTP，`worker` 装配后台任务与 Runtime，`web` 提供交互。领域扩展由入口显式注册。
 
@@ -69,4 +69,4 @@ Web / IM / API → 身份与授权 → Session / Run → Outbox → Worker
 | 2.13 | [模型协议、网络与凭据](../packages/platform/docs/design/credentials.md) | [`platform`](../packages/platform/docs/design.md) |
 | 2.14 | [渠道接入与投递](../packages/connectors/docs/design/delivery.md) | [`connectors`](../packages/connectors/docs/design.md) |
 | 2.15 | [Web 工作台](../apps/web/docs/design.md) | [`web`](../apps/web/docs/design.md) |
-| 2.16 | [观澜独立工作台（规划）](../openspec/changes/2026-12-26-guanlan-stock-research/design.md) | 根目录 `guanlan/`（待实施），[MCP 集成](../openspec/changes/2026-12-26-guanlan-stock-research/design/agent.md) |
+| 2.16 | [观澜独立工作台](../guanlan/docs/design.md) | [根目录独立部署](../guanlan/README.md)，[MCP 集成](../openspec/changes/2026-12-26-guanlan-stock-research/design/agent.md) |

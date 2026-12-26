@@ -1,6 +1,6 @@
 # Hyoga Nexus · 织枢
 
-Python 多运行时智能体平台。智能体可绑定模型、工具、技能、MCP 与知识库。Native 和 Codex 支持本地运行，真实环境验收范围见[路线图](docs/roadmap.md)。Claude Code 和观澜股票研究属于规划能力。
+Python 多运行时智能体平台。智能体可绑定模型、工具、技能、MCP 与知识库。Native 和 Codex 支持本地运行，真实环境验收范围见[路线图](docs/roadmap.md)。Claude Code 属于规划能力。独立的[观澜工作台](guanlan/README.md)已支持本地清单与计划预览。
 
 ## 技术与状态
 
@@ -11,7 +11,7 @@ API 负责认证、授权、会话与幂等提交，worker 通过 Outbox 和租�
 ## 目录入口
 
 - apps/：API、worker、Vue 3 + TDesign Web 前端（[Web workspace](apps/web/README.md)）。
-- packages/：[core](packages/core/README.md)、[platform](packages/platform/README.md)、[context](packages/context/README.md)、[runtimes](packages/runtimes/README.md)、[skills](packages/skills/README.md)、[tools](packages/tools/docs/design.md)、[mcp](packages/mcp/README.md)、[knowledge](packages/knowledge/README.md)、[sandbox](packages/sandbox/README.md)、[memory](packages/memory/docs/design.md)、[connectors](packages/connectors/README.md)、[guanlan](packages/guanlan/docs/design.md)。
+- packages/：[core](packages/core/README.md)、[platform](packages/platform/README.md)、[context](packages/context/README.md)、[runtimes](packages/runtimes/README.md)、[skills](packages/skills/README.md)、[tools](packages/tools/docs/design.md)、[mcp](packages/mcp/README.md)、[knowledge](packages/knowledge/README.md)、[sandbox](packages/sandbox/README.md)、[memory](packages/memory/docs/design.md)、[connectors](packages/connectors/README.md)。
 - skills/：技能指令和资源内容。
 - [configs/](configs/README.md)：部署数据库配置；migrations/、infra/：数据迁移和部署。
 - tests/：软件测试；evals/：Agent、检索、技能与股票分析质量评估预留。

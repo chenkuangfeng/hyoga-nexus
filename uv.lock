@@ -21,7 +21,6 @@ members = [
     "hyoga-nexus-connectors",
     "hyoga-nexus-context",
     "hyoga-nexus-core",
-    "hyoga-nexus-guanlan",
     "hyoga-nexus-knowledge",
     "hyoga-nexus-mcp",
     "hyoga-nexus-memory",
@@ -1566,7 +1565,6 @@ dependencies = [
     { name = "hyoga-nexus-connectors" },
     { name = "hyoga-nexus-context" },
     { name = "hyoga-nexus-core" },
-    { name = "hyoga-nexus-guanlan" },
     { name = "hyoga-nexus-knowledge" },
     { name = "hyoga-nexus-mcp" },
     { name = "hyoga-nexus-memory" },
@@ -1600,7 +1598,6 @@ requires-dist = [
     { name = "hyoga-nexus-connectors", editable = "packages/connectors" },
     { name = "hyoga-nexus-context", editable = "packages/context" },
     { name = "hyoga-nexus-core", editable = "packages/core" },
-    { name = "hyoga-nexus-guanlan", editable = "packages/guanlan" },
     { name = "hyoga-nexus-knowledge", editable = "packages/knowledge" },
     { name = "hyoga-nexus-mcp", editable = "packages/mcp" },
     { name = "hyoga-nexus-memory", editable = "packages/memory" },
@@ -1649,17 +1646,6 @@ requires-dist = [{ name = "hyoga-nexus-core", editable = "packages/core" }]
 name = "hyoga-nexus-core"
 version = "0.1.0"
 source = { editable = "packages/core" }
-
-[[package]]
-name = "hyoga-nexus-guanlan"
-version = "0.1.0"
-source = { editable = "packages/guanlan" }
-dependencies = [
-    { name = "hyoga-nexus-core" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "hyoga-nexus-core", editable = "packages/core" }]
 
 [[package]]
 name = "hyoga-nexus-knowledge"

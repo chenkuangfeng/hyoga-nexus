@@ -1,0 +1,20 @@
+FROM node:22-bookworm-slim AS web
+WORKDIR /web
+RUN npm install -g pnpm@10.28.2
+COPY frontend/package.json frontend/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY frontend/ ./
+RUN pnpm build
+
+FROM python:3.12-slim
+COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /bin/uv
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+COPY backend/ backend/
+RUN uv sync --frozen --no-dev --no-editable
+COPY alembic.ini ./
+COPY migrations/ migrations/
+COPY --from=web /web/dist frontend/dist
+ENV PATH="/app/.venv/bin:$PATH"
+USER 10001
+CMD ["uvicorn","guanlan.api:create_app","--factory","--host","0.0.0.0","--port","8710"]

@@ -4,8 +4,9 @@
 
 ## G0 独立工程
 
-- [ ] 核对并迁移占位包独有资料，解除根 pyproject 与锁文件依赖，更新 AGENTS 和导航。独立配置 Python、React、数据库迁移、Compose、登录、凭据、审计与备份恢复。仅复制 guanlan 且断开 Nexus 可启动。
-- [ ] 实现统一应用服务、REST、MCP 探针、Scheduler、Worker、租约、取消和进度。验证无权拒绝、任务接管、重复提交与恢复。
+- [x] 核对并迁移占位包独有资料，解除根 pyproject 与锁文件依赖，更新 AGENTS 和导航。独立配置 Python、React、数据库迁移、Compose 配置、登录、凭据、审计与备份恢复。仅复制 guanlan 且断开 Nexus 可启动。
+- [ ] 在可运行 Docker 的环境从空卷构建并实启 Compose，核对首次初始化和容器重启后的数据保留。
+- [x] 实现统一应用服务、REST、MCP 探针、Scheduler、Worker、租约、取消和进度。验证无权拒绝、任务接管、重复提交与恢复。
 
 ## G1 双市场数据基础
 

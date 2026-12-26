@@ -14,4 +14,4 @@
 
 独立项目替代 packages/guanlan 占位方案，迁移在 G0 实施。既有 Nexus Vue 应用、通用包和数据库不依赖观澜，历史智能体不自动获权。不接实盘或资金托管，不推定席位持仓和交易者身份。模拟盘、衍生品、美股归 G7。数据源、历史覆盖和模型阈值均待验证。
 
-见[设计](design.md)、[任务与验收](tasks.md)、[金融增量规格](specs/guanlan-stock-research/spec.md)、[Native](specs/native-compact-skills/spec.md)和[Codex](specs/codex-runtime-adapter/spec.md)。当前仅完成设计合并。
+见[设计](design.md)、[任务与验收](tasks.md)、[金融增量规格](specs/guanlan-stock-research/spec.md)、[Native](specs/native-compact-skills/spec.md)和[Codex](specs/codex-runtime-adapter/spec.md)。G0 已提供独立本机工作台和任务基础，数据库连接、加密主密钥及会话安全标志由部署方注入，业务凭据在工作台管理。
