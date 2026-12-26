@@ -29,10 +29,9 @@ import { PageContainer, ProCard } from "@ant-design/pro-components";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { queryClient, request } from "../api";
 import { useCatalog } from "../collection";
-import { formatPrice } from "../Market";
+import { DailyBarsTable, formatPrice } from "../Market";
 import { providerName } from "../providers";
 import type {
-  Bar,
   CollectedFact,
   PriceColorScheme,
   StockOverview,
@@ -547,38 +546,10 @@ export function StockOverviewPage({
                           </small>
                         </div>
                       </div>
-                      <Table<Bar>
-                        size="small"
-                        rowKey="day"
-                        scroll={{ x: 540 }}
-                        dataSource={daily.bars}
-                        pagination={{ pageSize: 10, showSizeChanger: false }}
-                        columns={[
-                          {
-                            title: "日期",
-                            dataIndex: "day",
-                            render: (v: string) => (
-                              <span className="gl-tabular">{v}</span>
-                            ),
-                          },
-                          {
-                            title: "来源",
-                            dataIndex: "provider",
-                            render: providerName,
-                          },
-                          ...(["opening", "high", "low", "closing"] as const).map(
-                            (k, i) => ({
-                              title: ["开盘", "最高", "最低", "收盘"][i],
-                              align: "right" as const,
-                              dataIndex: k,
-                              render: (v: number) => (
-                                <span className="gl-tabular">
-                                  {formatPrice(v, daily.summary.currency)}
-                                </span>
-                              ),
-                            }),
-                          ),
-                        ]}
+                      <DailyBarsTable
+                        bars={daily.bars}
+                        currency={daily.summary.currency}
+                        colorScheme={colorScheme}
                       />
                     </>
                   ) : (

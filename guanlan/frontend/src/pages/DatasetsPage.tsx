@@ -76,6 +76,7 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
   const [bounds, setBounds] = useState(["", ""]);
   const [page, setPage] = useState(1);
   const [history, setHistory] = useState(false);
+  const [showAllFields, setShowAllFields] = useState(false);
   const [detail, setDetail] = useState<Fact>();
   const active =
     groups.find((t) => t.code === group) ??
@@ -104,9 +105,13 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
       request<Page>("datasets/" + encodeURIComponent(ds) + "?" + query),
   });
   const rows = result.data?.rows ?? [];
-  const names = Object.keys(fields).filter(
-    (k) => k !== "security_id" && rows.some((r) => r.body[k] != null),
+  const allDefinedKeys = Object.keys(fields).filter(
+    (k) => k !== "security_id" && k !== "trade_date",
   );
+  const showFull = showAllFields || ds === "日线";
+  const names = showFull
+    ? allDefinedKeys
+    : allDefinedKeys.filter((k) => rows.some((r) => r.body[k] != null));
   const configured = active?.collection?.datasets.includes(ds);
   return (
     <PageContainer
@@ -180,6 +185,13 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
               aria-label="全部修订"
             />
             全部修订
+            <Switch
+              checked={showFull}
+              disabled={ds === "日线"}
+              onChange={setShowAllFields}
+              aria-label="显示全部定义字段"
+            />
+            显示全部定义字段
           </Space>
           {isError || result.isError ? (
             <Alert type="error" message="读取失败，请重试" />
@@ -244,14 +256,23 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
               ...names.map((k) => ({
                 title: fields[k][0],
                 key: k,
-                render: (_: unknown, r: Fact) => (
-                  <Typography.Text
-                    ellipsis={{ tooltip: true }}
-                    style={{ maxWidth: 180 }}
-                  >
-                    {display(r.body[k])}
-                  </Typography.Text>
-                ),
+                render: (_: unknown, r: Fact) => {
+                  const raw = r.body[k];
+                  const unit = fields[k][1];
+                  const formatted =
+                    raw != null && unit === "小数比" && Number.isFinite(Number(raw))
+                      ? `${(Number(raw) * 100).toFixed(2)}%`
+                      : display(raw);
+                  return (
+                    <Typography.Text
+                      ellipsis={{ tooltip: true }}
+                      style={{ maxWidth: 180 }}
+                      className="gl-tabular"
+                    >
+                      {formatted}
+                    </Typography.Text>
+                  );
+                },
               })),
               {
                 title: "来源",

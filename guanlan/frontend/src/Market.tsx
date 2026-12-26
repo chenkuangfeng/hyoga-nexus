@@ -36,6 +36,144 @@ export function formatPrice(n: number | null | undefined, currency: string | nul
   return n == null ? "—" : Number(n).toFixed(currency === "HKD" ? 3 : 2);
 }
 
+export function formatRatioPct(n: number | null | undefined, signed = false): string {
+  if (n == null || !Number.isFinite(Number(n))) return "—";
+  const pct = Number(n) * 100;
+  return `${signed && pct > 0 ? "+" : ""}${pct.toFixed(2)}%`;
+}
+
+export function formatCompactNumber(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(Number(n))) return "—";
+  const val = Number(n);
+  const abs = Math.abs(val);
+  if (abs >= 1e8) return `${(val / 1e8).toFixed(2)}亿`;
+  if (abs >= 1e4) return `${(val / 1e4).toFixed(2)}万`;
+  return val.toLocaleString();
+}
+
+/** 统一日线明细表，展示开高低收、昨收、涨跌额/幅、振幅、成交量、成交额与换手率。 */
+export function DailyBarsTable({
+  bars,
+  currency,
+  colorScheme = "cn",
+}: {
+  bars: Bar[];
+  currency?: string | null;
+  colorScheme?: PriceColorScheme;
+}) {
+  const upColor = colorScheme === "cn" ? "#cf1322" : "#13855f";
+  const downColor = colorScheme === "cn" ? "#13855f" : "#cf1322";
+  const signColor = (v: number | null | undefined) =>
+    v == null ? undefined : Number(v) > 0 ? upColor : Number(v) < 0 ? downColor : undefined;
+
+  return (
+    <Table<Bar>
+      size="small"
+      rowKey="day"
+      scroll={{ x: "max-content" }}
+      dataSource={bars}
+      pagination={{ pageSize: 10, showSizeChanger: false }}
+      columns={[
+        {
+          title: "交易日",
+          dataIndex: "day",
+          fixed: "left",
+          width: 108,
+          render: (v: string) => <span className="gl-tabular">{v}</span>,
+        },
+        {
+          title: "来源",
+          dataIndex: "provider",
+          width: 96,
+          render: providerName,
+        },
+        ...(["opening", "high", "low", "closing", "previous_close"] as const).map(
+          (k, i) => ({
+            title: ["开盘", "最高", "最低", "收盘", "昨收"][i],
+            align: "right" as const,
+            dataIndex: k,
+            width: 84,
+            render: (v: number | null | undefined) => (
+              <span className="gl-tabular">{formatPrice(v, currency)}</span>
+            ),
+          }),
+        ),
+        {
+          title: "涨跌额",
+          dataIndex: "change",
+          align: "right",
+          width: 84,
+          render: (v: number | null | undefined) => (
+            <span className="gl-tabular" style={{ color: signColor(v) }}>
+              {v == null ? "—" : `${Number(v) > 0 ? "+" : ""}${formatPrice(v, currency)}`}
+            </span>
+          ),
+        },
+        {
+          title: "涨跌幅",
+          dataIndex: "change_pct",
+          align: "right",
+          width: 88,
+          render: (v: number | null | undefined) => (
+            <span className="gl-tabular" style={{ color: signColor(v), fontWeight: v != null ? 500 : undefined }}>
+              {formatRatioPct(v, true)}
+            </span>
+          ),
+        },
+        {
+          title: "振幅",
+          dataIndex: "amplitude",
+          align: "right",
+          width: 80,
+          render: (v: number | null | undefined) => (
+            <span className="gl-tabular">{formatRatioPct(v)}</span>
+          ),
+        },
+        {
+          title: "成交量（股）",
+          key: "volume",
+          align: "right",
+          width: 112,
+          render: (_: unknown, r: Bar) => {
+            const val = r.volume ?? r.raw_volume;
+            return (
+              <Tooltip
+                title={
+                  val != null
+                    ? `${Number(val).toLocaleString()}${r.volume == null && r.volume_unit ? ` (${r.volume_unit})` : " 股"}`
+                    : undefined
+                }
+              >
+                <span className="gl-tabular">{formatCompactNumber(val)}</span>
+              </Tooltip>
+            );
+          },
+        },
+        {
+          title: "成交额",
+          dataIndex: "amount",
+          align: "right",
+          width: 104,
+          render: (v: number | null | undefined) => (
+            <Tooltip title={v != null ? Number(v).toLocaleString() : undefined}>
+              <span className="gl-tabular">{formatCompactNumber(v)}</span>
+            </Tooltip>
+          ),
+        },
+        {
+          title: "换手率",
+          dataIndex: "turnover",
+          align: "right",
+          width: 84,
+          render: (v: number | null | undefined) => (
+            <span className="gl-tabular">{formatRatioPct(v)}</span>
+          ),
+        },
+      ]}
+    />
+  );
+}
+
 /**
  * 个股最近实收日线面板。
  * 横轴按实际入库记录排序，不为空缺交易日插值；既可在右侧抽屉查看，也可作为独立可关闭页签打开。
@@ -188,30 +326,10 @@ export function StockHistoryPanel({
         </div>
       </div>
 
-      <Table<Bar>
-        size="small"
-        rowKey="day"
-        scroll={{ x: 540 }}
-        dataSource={data}
-        pagination={{ pageSize: 10, showSizeChanger: false }}
-        columns={[
-          {
-            title: "日期",
-            dataIndex: "day",
-            render: (v: string) => <span className="gl-tabular">{v}</span>,
-          },
-          { title: "来源", dataIndex: "provider", render: providerName },
-          ...(["opening", "high", "low", "closing"] as const).map((k, i) => ({
-            title: ["开盘", "最高", "最低", "收盘"][i],
-            align: "right" as const,
-            dataIndex: k,
-            render: (v: number) => (
-              <span className="gl-tabular">
-                {formatPrice(v, resolvedCurrency)}
-              </span>
-            ),
-          })),
-        ]}
+      <DailyBarsTable
+        bars={data}
+        currency={resolvedCurrency}
+        colorScheme={colorScheme}
       />
 
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>

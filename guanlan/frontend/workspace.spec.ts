@@ -256,6 +256,13 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
               high: 420 + idx * 0.5,
               low: 408 + idx * 0.5,
               closing: 418.2 - idx * 0.4,
+              previous_close: 415.0,
+              change: 3.2,
+              change_pct: 0.0077,
+              amplitude: 0.0289,
+              volume: 18500000,
+              amount: 7650000000,
+              turnover: 0.002,
               fetched_at: "2026-12-26T06:05:00Z",
               currency: "HKD",
             }))
@@ -464,6 +471,9 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByRole("tab", { name: /HK\.00700 · 腾讯控股/ })).toBeVisible();
   await expect(page.getByText("本地数据覆盖情况")).toBeVisible();
   await expect(page.getByText(/最近 10 条收盘价/)).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "成交量（股）" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "成交额" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "换手率" })).toBeVisible();
 
   // 4. 切换到计划任务：确认去掉了市场与股票范围输入、无联网源的项标明「暂不支持联网」
   await page.getByRole("link", { name: "计划任务" }).click();

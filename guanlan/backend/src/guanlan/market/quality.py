@@ -31,13 +31,22 @@ def normalize(
             or day in rows
         ):
             raise SourceError("invalid_bar")
-        rows[day] = {
+        item = {
             "day": day.isoformat(),
             "opening": str(opening),
             "closing": str(closing),
             "high": str(high),
             "low": str(low),
         }
+        if len(row) >= 6 and row[5] not in (None, "", "-", "--"):
+            raw_vol = Decimal(str(row[5]))
+            if not raw_vol.is_finite() or raw_vol < 0:
+                raise SourceError("invalid_bar")
+            is_hk = symbol.startswith("HK.")
+            item["raw_volume"] = str(raw_vol)
+            item["volume_unit"] = "share" if is_hk else "lot_100"
+            item["volume"] = str(raw_vol if is_hk else raw_vol * 100)
+        rows[day] = item
     if not rows:
         raise SourceError("no_data")
     return Page(

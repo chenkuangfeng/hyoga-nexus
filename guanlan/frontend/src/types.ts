@@ -243,6 +243,15 @@ export interface Bar {
   closing: number;
   high: number;
   low: number;
+  previous_close?: number | null;
+  raw_volume?: number | null;
+  volume_unit?: string | null;
+  volume?: number | null;
+  amount?: number | null;
+  turnover?: number | null;
+  change?: number | null;
+  change_pct?: number | null;
+  amplitude?: number | null;
   fetched_at: string;
   currency?: string;
   adjust?: string;

@@ -43,6 +43,21 @@ def test_contract():
                 "low": "2",
             }
         ]
+        # 六列腾讯日线保留原成交量并按市场换算为股数
+        rows[1] = ["2025-01-02", "3", "4", "5", "2", "1500"]
+        assert routing.read_page(daily_sources()[0], *args).rows == [
+            {
+                "day": "2025-01-02",
+                "opening": "3",
+                "closing": "4",
+                "high": "5",
+                "low": "2",
+                "raw_volume": "1500",
+                "volume_unit": "share",
+                "volume": "1500",
+            }
+        ]
+        rows[1] = ["2025-01-02", "3", "4", "5", "2"]
         quote[75] = "USD"
         with pytest.raises(market.SourceError, match="unsupported_currency"):
             routing.read_page(daily_sources()[0], *args)

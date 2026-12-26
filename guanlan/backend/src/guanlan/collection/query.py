@@ -94,8 +94,14 @@ def records(
         bars = """SELECT -row_number() OVER (ORDER BY b.symbol,b.day,b.fetched_at) AS id,
             b.symbol,split_part(b.symbol,'.',1) AS market,b.day AS business_date,
             b.provider,row_number() OVER (PARTITION BY b.symbol,b.day ORDER BY b.fetched_at) AS revision,
-            b.fetched_at,b.job_id,jsonb_build_object('security_id',b.symbol,'trade_date',b.day,
-            'open',b.opening,'high',b.high,'low',b.low,'close',b.closing,'adjust',b.adjust,'currency',b.currency) AS body
+            b.fetched_at,b.job_id,jsonb_strip_nulls(jsonb_build_object(
+              'security_id',b.symbol,'trade_date',b.day,
+              'open',b.opening,'high',b.high,'low',b.low,'close',b.closing,
+              'previous_close',b.previous_close,'raw_volume',b.raw_volume,
+              'volume_unit',b.volume_unit,'volume',b.volume,'amount',b.amount,
+              'turnover',b.turnover,'change',b.change,'change_pct',b.change_pct,
+              'amplitude',b.amplitude,'adjust',b.adjust,'currency',b.currency
+            )) AS body
             FROM daily_bar b WHERE b.symbol=ANY(%(symbols)s::text[])
             AND (%(filter)s='' OR b.symbol=%(filter)s) AND b.day BETWEEN %(lo)s AND %(hi)s"""
         if not history:

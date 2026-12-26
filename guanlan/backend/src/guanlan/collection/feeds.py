@@ -308,6 +308,13 @@ def eastmoney(call, ds, market, symbols, start, end, cache):
             for line in result["klines"]:
                 p = line.split(",")
                 if hist:
+                    raw_vol = p[5]
+                    is_hk = market == "HK"
+                    vol_val = (
+                        str(Decimal(str(raw_vol)) * (1 if is_hk else 100))
+                        if raw_vol not in (None, "", "-", "--")
+                        else None
+                    )
                     yield {
                         "security_id": symbol,
                         "trade_date": day(p[0]),
@@ -316,7 +323,9 @@ def eastmoney(call, ds, market, symbols, start, end, cache):
                         "close": p[2],
                         "high": p[3],
                         "low": p[4],
-                        "raw_volume": p[5],
+                        "raw_volume": raw_vol,
+                        "volume_unit": "share" if is_hk else "lot_100",
+                        "volume": vol_val,
                         "amount": p[6],
                         "amplitude": ratio(p[7]),
                         "change_pct": ratio(p[8]),
