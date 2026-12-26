@@ -1722,3 +1722,34 @@ def test_negative_daily_batch(cfg, browser, monkeypatch, tmp_path, source):
     with cfg.db() as db:
         assert not db.execute("SELECT 1 FROM daily_bar").fetchone()
         assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
+
+
+@pytest.mark.parametrize("source", ["eastmoney", "tencent"])
+def test_daily_metadata_revision(cfg, browser, monkeypatch, source):
+    """价格未变时，重采仍可逐项纠正历史口径。"""
+    from guanlan.market.contracts import RawDaily
+    from guanlan.market.providers import tencent
+
+    day = DAY - timedelta(days=2)
+    plan = {"source": source, "datasets": ["日线"], "symbols": [SYMBOL], "years": 1}
+    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+
+    def fetch(*args):
+        return [{"security_id": SYMBOL, "trade_date": str(day), "as_of": str(DAY),
+                 "adjust": "none", "open": "5", "high": "7", "low": "4", "close": "6",
+                 "raw_volume": "10", "volume_unit": "lot_100", "volume": "1000"}]
+
+    def backup(client, symbol, start, end):
+        return RawDaily(symbol, "样本", "CNY", [[str(day), "5", "6", "7", "4", "10"]])
+
+    monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", fetch)
+    monkeypatch.setattr(tencent, "primary", backup)
+    for i, change in enumerate((None, "currency='HKD'", "adjust='qfq'", "volume_unit='share'")):
+        if change:
+            with cfg.db() as db:
+                db.execute("UPDATE daily_bar SET " + change)
+        assert browser.post("schedules/prices/run", headers={"Idempotency-Key": str(i)}).is_success
+        assert jobs.run_one(cfg)
+        with cfg.db() as db:
+            rows = db.execute("SELECT day,currency,adjust,volume_unit FROM daily_bar").fetchall()
+            assert rows == [{"day": day, "currency": "CNY", "adjust": "none", "volume_unit": "lot_100"}]

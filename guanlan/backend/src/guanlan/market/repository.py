@@ -53,11 +53,13 @@ def save(db: Connection, job_id: int, symbol: str, start: date | None, page: Pag
       amplitude = COALESCE(EXCLUDED.amplitude, daily_bar.amplitude),
       job_id = EXCLUDED.job_id
     WHERE (
+      daily_bar.currency,daily_bar.adjust,daily_bar.volume_unit,
       daily_bar.opening,daily_bar.high,daily_bar.low,daily_bar.closing,
       daily_bar.previous_close,daily_bar.reference_price,
       daily_bar.raw_volume,daily_bar.volume,daily_bar.amount,daily_bar.turnover,
       daily_bar.change,daily_bar.change_pct,daily_bar.amplitude
     ) IS DISTINCT FROM (
+      EXCLUDED.currency,EXCLUDED.adjust,COALESCE(EXCLUDED.volume_unit, daily_bar.volume_unit),
       EXCLUDED.opening,EXCLUDED.high,EXCLUDED.low,EXCLUDED.closing,
       COALESCE(EXCLUDED.previous_close, daily_bar.previous_close),
       COALESCE(EXCLUDED.reference_price, daily_bar.reference_price),

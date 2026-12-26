@@ -237,6 +237,16 @@ def normalize(ds, market, row):
         if row.get("list_date") and row.get("delist_date") and row["list_date"] > row["delist_date"]:
             raise ValueError("invalid_period")
     if ds == "日线":
+        if row["adjust"] != "none":
+            raise ValueError("invalid_bar")
+        currency = "HKD" if market == "HK" else "CNY"
+        if row.get("currency", currency) != currency:
+            raise ValueError("identity")
+        # 仅核对显式给出的换算关系，缺单位时不推测每手股数。
+        multiplier = {"share": 1, "lot_100": 100}.get(row.get("volume_unit"))
+        if multiplier and "raw_volume" in row and "volume" in row:
+            if Decimal(row["raw_volume"]) * multiplier != Decimal(row["volume"]):
+                raise ValueError("invalid_bar")
         # 停牌时可为零，缺失值已按字典移除。涨跌额和涨跌幅允许为负。
         for field in ("raw_volume", "volume", "amount", "turnover", "amplitude"):
             if field in row and Decimal(row[field]) < 0:
@@ -281,6 +291,8 @@ def normalize(ds, market, row):
         raise ValueError("missing_date")
     if ds in ("证券", "历史成分"):
         raw = row["valid_from"]
+    elif ds == "日线":
+        raw = row["trade_date"]
     business = feeds.day(str(raw)[:10])
     identity = hashlib.sha256(
         json.dumps(
@@ -370,11 +382,13 @@ def store_daily(db, task, market, source, rows):
              amplitude = COALESCE(EXCLUDED.amplitude, daily_bar.amplitude),
              job_id = EXCLUDED.job_id
            WHERE (
+             daily_bar.currency,daily_bar.adjust,daily_bar.volume_unit,
              daily_bar.opening,daily_bar.high,daily_bar.low,daily_bar.closing,
              daily_bar.previous_close,daily_bar.reference_price,
              daily_bar.raw_volume,daily_bar.volume,daily_bar.amount,daily_bar.turnover,
              daily_bar.change,daily_bar.change_pct,daily_bar.amplitude
            ) IS DISTINCT FROM (
+             EXCLUDED.currency,EXCLUDED.adjust,COALESCE(EXCLUDED.volume_unit, daily_bar.volume_unit),
              EXCLUDED.opening,EXCLUDED.high,EXCLUDED.low,EXCLUDED.closing,
              COALESCE(EXCLUDED.previous_close, daily_bar.previous_close),
              COALESCE(EXCLUDED.reference_price, daily_bar.reference_price),
