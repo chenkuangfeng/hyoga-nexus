@@ -3,7 +3,30 @@
 import contextlib
 import json
 import sys
+from datetime import date
 from decimal import Decimal
+from typing import Any
+
+
+def _calendar(result: Any, market: str, start: str, end: str) -> list[dict[str, str | bool]]:
+    """收齐 SDK 各页后校验自然日闭区间，避免缺页仍以首尾日期推进水位。"""
+    first, last = date.fromisoformat(start), date.fromisoformat(end)
+    days: dict[date, bool] = {}
+    while result.error_code == "0" and result.next():
+        row = dict(zip(result.fields, result.get_row_data(), strict=True))
+        day = date.fromisoformat(row["calendar_date"])
+        flag = row["is_trading_day"]
+        if day in days or not first <= day <= last or flag not in ("0", "1"):
+            raise ValueError("invalid_calendar")
+        days[day] = flag == "1"
+    if result.error_code != "0":
+        raise ValueError("source_rejected")
+    if first > last or len(days) != (last - first).days + 1:
+        raise ValueError("incomplete_calendar")
+    return [
+        {"exchange": market, "calendar_date": day.isoformat(), "is_open": days[day]}
+        for day in sorted(days)
+    ]
 
 
 def query(bs, ds, market, symbol, start, end):
@@ -11,6 +34,8 @@ def query(bs, ds, market, symbol, start, end):
     code = symbol.lower()
     if ds == "日历":
         result = bs.query_trade_dates(start_date=start, end_date=end)
+        yield from _calendar(result, market, start, end)
+        return
     elif ds == "证券":
         result = bs.query_stock_basic(code=code)
     elif ds == "复权因子":
@@ -22,13 +47,6 @@ def query(bs, ds, market, symbol, start, end):
         )
     while result.error_code == "0" and result.next():
         r = dict(zip(result.fields, result.get_row_data(), strict=True))
-        if ds == "日历":
-            yield {
-                "exchange": market,
-                "calendar_date": r["calendar_date"],
-                "is_open": r["is_trading_day"] == "1",
-            }
-            continue
         if code and r["code"] != code:
             raise ValueError("identity")
         if ds == "证券":

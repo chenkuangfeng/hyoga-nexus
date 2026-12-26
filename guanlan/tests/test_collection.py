@@ -109,20 +109,6 @@ def test_protocols():
         row = next(func(lambda *a, data=data, **k: response(data), "利润表", *args))
         assert row["revenue"] == 100 and row["report_id"] == "SH.600519/2025-12-31"
 
-    class Sample:
-        error_code = "0"
-        fields = ("calendar_date", "is_trading_day")
-
-        def query_trade_dates(self, **kwargs):
-            return self
-
-        def next(self):
-            return True
-
-        def get_row_data(self):
-            return [str(DAY), "0"]
-
-    assert not next(bao_worker.query(Sample(), "日历", "SH", "", "", ""))["is_open"]
     assert len(OWNER) == 56
     for ds in OWNER:
         assert set(SCHEMA[ds]["keys"]) <= set(SCHEMA[ds]["fields"]) | {"adjust"}
@@ -892,3 +878,49 @@ def test_baostock_adjustment_row():
     sample.code = "sz.000001"
     with pytest.raises(ValueError, match="identity"):
         read()
+
+
+@pytest.mark.parametrize("market", ["SH", "SZ"])
+@pytest.mark.parametrize(
+    ("days", "error"),
+    [
+        ([(4, "0"), (3, "1")], None),
+        ([], "incomplete_calendar"),
+        ([(3, "1")], "incomplete_calendar"),
+        ([(3, "1"), (3, "1")], "invalid_calendar"),
+        ([(3, "1"), (5, "0")], "invalid_calendar"),
+        ([(3, "1"), (4, "")], "invalid_calendar"),
+        ([(3, "1"), (4, "2")], "invalid_calendar"),
+        ([(3, "1"), (4, "0")], "source_rejected"),
+    ],
+)
+def test_bao_calendar(market, days, error):
+    """即使首条有效，也必须等所有页通过校验才能输出。"""
+    class Sample:
+        error_code = "0"
+        fields = ("calendar_date", "is_trading_day")
+
+        def query_trade_dates(self, start_date, end_date):
+            assert (start_date, end_date) == ("2025-01-03", "2025-01-04")
+            self.rows = iter(days)
+            return self
+
+        def next(self):
+            self.row = next(self.rows, None)
+            if self.row is None and error == "source_rejected":
+                self.error_code = "1"
+            return self.row is not None
+
+        def get_row_data(self):
+            day, flag = self.row
+            return [f"2025-01-{day:02}", flag]
+
+    rows = bao_worker.query(Sample(), "日历", market, "", "2025-01-03", "2025-01-04")
+    if error:
+        with pytest.raises(ValueError, match=error):
+            next(rows)
+    else:
+        assert list(rows) == [
+            {"exchange": market, "calendar_date": "2025-01-03", "is_open": True},
+            {"exchange": market, "calendar_date": "2025-01-04", "is_open": False},
+        ]
