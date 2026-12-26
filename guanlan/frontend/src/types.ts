@@ -161,7 +161,7 @@ export interface CollectedFact {
   provider: string;
   business_date: string;
   fetched_at: string;
-  revision: number;
+  revision?: number;
   job_id: number;
   body: Record<string, unknown>;
 }

@@ -1,10 +1,10 @@
-"""按任务冻结选择，逐市场、数据集校验并提交。网络等待期间不持有事务。"""
+"""按任务冻结选择，基于 sync_cursor 增量拉取并无版本 UPSERT 写入 56 张独立业务表。"""
 
 import hashlib
 import json
 import re
 import time
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from functools import partial
 
@@ -18,6 +18,12 @@ from ..market.windows import ZONE, cutoff, start_date
 from ..service import audit
 from . import feeds
 from .catalog import SCHEMA, candidates, resolve_targets
+from .tables import (
+    identity_components,
+    incremental_ranges,
+    table_columns,
+    table_name,
+)
 
 
 class Stopped(Exception):
@@ -91,7 +97,7 @@ def gate(cfg, task, progress, source):
 
 
 def normalize(ds, market, row):
-    """按字典检查业务键和数值，保留来源独有字段。禁止重复键覆盖。"""
+    """按字典检查业务键和数值，保留来源独有字段。快照类按交易日折叠为当日唯一键。"""
     spec = SCHEMA[ds]
     sid = row.get("security_id", "")
     if row.get("exchange", market) != market:
@@ -133,7 +139,6 @@ def normalize(ds, market, row):
         o, h, l, c = (Decimal(row[k]) for k in ("open", "high", "low", "close"))
         if not 0 < l <= min(o, c) <= max(o, c) <= h:
             raise ValueError("invalid_bar")
-    # 非日期业务键（如公告 ID）需要显式标注业务日期。
     raw = next(
         (
             row[k]
@@ -169,13 +174,15 @@ def normalize(ds, market, row):
         raise ValueError("missing_date")
     business = feeds.day(str(raw)[:10])
     identity = hashlib.sha256(
-        json.dumps([sid, *[row[k] for k in spec["keys"]]], ensure_ascii=False).encode()
+        json.dumps(
+            identity_components(ds, sid, business, row), ensure_ascii=False
+        ).encode()
     ).hexdigest()
     return identity, business, sid, row
 
 
 def store_daily(db, task, market, source, rows):
-    """所有非腾讯日线（东财、BaoStock、CSV）统一写入专用结构化表 daily_bar，不进入 collected 宽表。"""
+    """非腾讯日线（东财、BaoStock、CSV）无版本直接 UPSERT 写入 daily_bar，主键不含 provider。"""
     currency = "HKD" if market == "HK" else "CNY"
     records = []
     symbols = set()
@@ -232,21 +239,45 @@ def store_daily(db, task, market, source, rows):
              volume_unit text,volume numeric,amount numeric,turnover numeric,
              turnover_basis text,change numeric,change_pct numeric,amplitude numeric
            )
-           LEFT JOIN LATERAL (
-             SELECT * FROM daily_bar
-             WHERE symbol=r.symbol AND day=r.day AND provider=%s
-             ORDER BY fetched_at DESC LIMIT 1
-           ) old ON true
+           ON CONFLICT (symbol, day) DO UPDATE SET
+             fetched_at = EXCLUDED.fetched_at,
+             provider = EXCLUDED.provider,
+             currency = EXCLUDED.currency,
+             adjust = EXCLUDED.adjust,
+             opening = EXCLUDED.opening,
+             high = EXCLUDED.high,
+             low = EXCLUDED.low,
+             closing = EXCLUDED.closing,
+             previous_close = COALESCE(EXCLUDED.previous_close, daily_bar.previous_close),
+             reference_price = COALESCE(EXCLUDED.reference_price, daily_bar.reference_price),
+             raw_volume = COALESCE(EXCLUDED.raw_volume, daily_bar.raw_volume),
+             volume_unit = COALESCE(EXCLUDED.volume_unit, daily_bar.volume_unit),
+             volume = COALESCE(EXCLUDED.volume, daily_bar.volume),
+             amount = COALESCE(EXCLUDED.amount, daily_bar.amount),
+             turnover = COALESCE(EXCLUDED.turnover, daily_bar.turnover),
+             turnover_basis = COALESCE(EXCLUDED.turnover_basis, daily_bar.turnover_basis),
+             change = COALESCE(EXCLUDED.change, daily_bar.change),
+             change_pct = COALESCE(EXCLUDED.change_pct, daily_bar.change_pct),
+             amplitude = COALESCE(EXCLUDED.amplitude, daily_bar.amplitude),
+             job_id = EXCLUDED.job_id
            WHERE (
-             old.opening,old.high,old.low,old.closing,
-             old.previous_close,old.reference_price,old.raw_volume,old.volume,
-             old.amount,old.turnover,old.change,old.change_pct,old.amplitude
+             daily_bar.opening,daily_bar.high,daily_bar.low,daily_bar.closing,
+             daily_bar.previous_close,daily_bar.reference_price,
+             daily_bar.raw_volume,daily_bar.volume,daily_bar.amount,daily_bar.turnover,
+             daily_bar.change,daily_bar.change_pct,daily_bar.amplitude
            ) IS DISTINCT FROM (
-             r.opening,r.high,r.low,r.closing,
-             r.previous_close,r.reference_price,r.raw_volume,r.volume,
-             r.amount,r.turnover,r.change,r.change_pct,r.amplitude
+             EXCLUDED.opening,EXCLUDED.high,EXCLUDED.low,EXCLUDED.closing,
+             COALESCE(EXCLUDED.previous_close, daily_bar.previous_close),
+             COALESCE(EXCLUDED.reference_price, daily_bar.reference_price),
+             COALESCE(EXCLUDED.raw_volume, daily_bar.raw_volume),
+             COALESCE(EXCLUDED.volume, daily_bar.volume),
+             COALESCE(EXCLUDED.amount, daily_bar.amount),
+             COALESCE(EXCLUDED.turnover, daily_bar.turnover),
+             COALESCE(EXCLUDED.change, daily_bar.change),
+             COALESCE(EXCLUDED.change_pct, daily_bar.change_pct),
+             COALESCE(EXCLUDED.amplitude, daily_bar.amplitude)
            )""",
-        (source, task["id"], Jsonb(records), source),
+        (source, task["id"], Jsonb(records)),
     )
     if min_day:
         for sym in sorted(symbols):
@@ -262,24 +293,124 @@ def store_daily(db, task, market, source, rows):
 
 
 def store(db, task, ds, market, source, rows):
-    """单组在途任务唯一，批量比较当前版本，仅追加变更（包括恢复为历史值）。"""
-    result = db.execute(
-        """WITH incoming AS (
-        SELECT * FROM jsonb_to_recordset(%s) AS r(k text,d date,s text,b jsonb)
+    """无版本直接 UPSERT 写入对应独立强类型业务表，主键不含 provider，内容未变不写盘。"""
+    tbl = table_name(ds)
+    cols = table_columns(ds)
+    col_names = [c for c, _ in cols]
+    col_set = set(col_names)
+
+    payload_rows = []
+    for item in rows:
+        body = item["b"]
+        rec = {
+            "_k": item["k"],
+            "_d": item["d"],
+            "_s": item["s"] or "",
+            "_extra": {k: v for k, v in body.items() if k not in col_set},
+        }
+        for col, pg_type in cols:
+            val = body.get(col)
+            if val is not None and pg_type == "bigint":
+                rec[col] = int(Decimal(str(val)))
+            else:
+                rec[col] = val
+        payload_rows.append(rec)
+
+    if not payload_rows:
+        return 0
+
+    recordset_defs = ", ".join(
+        [
+            "_k text",
+            "_d date",
+            "_s text",
+            "_extra jsonb",
+            *(f'"{c}" {t}' for c, t in cols),
+        ]
     )
-    INSERT INTO collected(dataset,market,provider,identity_key,business_date,symbol,body,revision,job_id)
-    SELECT %s,%s,%s,i.k,i.d,i.s,i.b,coalesce(old.revision,0)+1,%s
-    FROM incoming i LEFT JOIN LATERAL (
-      SELECT revision,body FROM collected WHERE dataset=%s AND market=%s AND provider=%s AND identity_key=i.k
-      ORDER BY revision DESC LIMIT 1
-    ) old ON true WHERE old.body IS DISTINCT FROM i.b""",
-        (Jsonb(rows), ds, market, source, task["id"], ds, market, source),
+    insert_cols = ", ".join(
+        [
+            "market",
+            "symbol",
+            "business_date",
+            "provider",
+            "identity_key",
+            "job_id",
+            "updated_at",
+            *(f'"{c}"' for c in col_names),
+            "extra",
+        ]
     )
+    select_cols = ", ".join(
+        [
+            "%s",
+            "r._s",
+            "r._d",
+            "%s",
+            "r._k",
+            "%s",
+            "clock_timestamp()",
+            *(f'r."{c}"' for c in col_names),
+            "COALESCE(r._extra, '{}'::jsonb)",
+        ]
+    )
+    update_assigns = [
+        "business_date = EXCLUDED.business_date",
+        "provider = EXCLUDED.provider",
+        "job_id = EXCLUDED.job_id",
+        "updated_at = EXCLUDED.updated_at",
+        *(f'"{c}" = COALESCE(EXCLUDED."{c}", "{tbl}"."{c}")' for c in col_names),
+        f'extra = "{tbl}".extra || EXCLUDED.extra',
+    ]
+    lhs_compare = ", ".join([*(f'"{tbl}"."{c}"' for c in col_names), f'"{tbl}".extra'])
+    rhs_compare = ", ".join(
+        [
+            *(f'COALESCE(EXCLUDED."{c}", "{tbl}"."{c}")' for c in col_names),
+            f'"{tbl}".extra || EXCLUDED.extra',
+        ]
+    )
+
+    sql = f"""
+        INSERT INTO "{tbl}" ({insert_cols})
+        SELECT {select_cols}
+        FROM jsonb_to_recordset(%s) AS r({recordset_defs})
+        ON CONFLICT (market, identity_key) DO UPDATE SET
+          {", ".join(update_assigns)}
+        WHERE ({lhs_compare}) IS DISTINCT FROM ({rhs_compare})
+    """
+    result = db.execute(sql, (market, source, task["id"], Jsonb(payload_rows)))
     return result.rowcount
 
 
+def _read_cursors(db, ds: str, market: str, symbols: list[str]) -> dict[str, tuple[date | None, date | None]]:
+    keys = symbols or [""]
+    rows = db.execute(
+        """SELECT symbol, earliest_date, latest_date
+           FROM sync_cursor
+           WHERE dataset=%s AND market=%s AND symbol=ANY(%s)""",
+        (ds, market, keys),
+    ).fetchall()
+    return {r["symbol"]: (r["earliest_date"], r["latest_date"]) for r in rows}
+
+
+def _advance_cursors(
+    db, ds: str, market: str, symbols: list[str], lo: date, hi: date
+) -> None:
+    keys = symbols or [""]
+    for sym in keys:
+        db.execute(
+            """INSERT INTO sync_cursor(dataset, market, symbol, earliest_date, latest_date, last_synced_at)
+               VALUES (%s, %s, %s, %s, %s, clock_timestamp())
+               ON CONFLICT (dataset, market, symbol) DO UPDATE SET
+                 earliest_date = LEAST(sync_cursor.earliest_date, EXCLUDED.earliest_date),
+                 latest_date = GREATEST(sync_cursor.latest_date, EXCLUDED.latest_date),
+                 last_synced_at = clock_timestamp()""",
+            (ds, market, sym, lo, hi),
+        )
+
+
 def run(cfg, task):
-    """一个子项失败不覆盖其他子项，冷却、拒绝与无数据均写入日志。"""
+    """一个子项失败不覆盖其他子项，按 sync_cursor 水位增量拉取并无版本直更落库。"""
     plan = task["payload"]["selection"]
     source = ""
     end = datetime.fromisoformat(task["payload"]["end"]).date()
@@ -301,7 +432,6 @@ def run(cfg, task):
 
     watch_symbols = task["payload"].get("watchlist_symbols") or []
     targets = resolve_targets(plan, watch_symbols, cfg.verified_feeds)
-    # 腾讯分页按证券保存，单只失败不影响同市场其他代码。
     parts = []
     for ds, m, syms in targets:
         if (
@@ -338,7 +468,6 @@ def run(cfg, task):
             }
             results.append(item)
             choices = candidates(plan["source"], ds, market, cfg.verified_feeds)
-            # 升级前入队的自动择源任务未授权新版腾讯路径。
             if ds == "日线" and "daily_end" not in task["payload"]:
                 choices = [v for v in choices if v != "tencent"]
             if not choices:
@@ -379,30 +508,60 @@ def run(cfg, task):
                 try:
                     with cfg.db() as db:
                         guard(db, task, progress)
-                    incoming = (
-                        feeds.files(cfg.inbox, ds, market)
-                        if source == "csv"
-                        else feeds.ADAPTERS[source](
-                            call, ds, market, symbols, start, end, cache
+                        cursors = (
+                            {}
+                            if source == "csv"
+                            else _read_cursors(db, ds, market, symbols)
                         )
-                    )
-                    batch = []
-                    seen = set()
-                    for n, row in enumerate(incoming):
-                        if n and n % 2000 == 0:
-                            with cfg.db() as db:
-                                guard(db, task, progress)
-                        key, business, sid, body = normalize(ds, market, row)
-                        if (
-                            symbols
-                            and sid not in symbols
-                            or not str(start) <= business <= str(end)
-                        ):
-                            continue
-                        if key in seen or len(seen) >= 100000:
-                            raise ValueError("invalid_batch")
-                        seen.add(key)
-                        batch.append({"k": key, "d": business, "s": sid, "b": body})
+
+                    # 按水位线为每只股/市场分组计算增量日期区间
+                    window_groups: dict[tuple[date, date], list[str]] = {}
+                    if source == "csv":
+                        window_groups[(start, end)] = symbols
+                    elif not symbols:
+                        earliest, latest = cursors.get("", (None, None))
+                        for lo, hi in incremental_ranges(ds, start, end, earliest, latest):
+                            window_groups[(lo, hi)] = []
+                    else:
+                        for sym in symbols:
+                            earliest, latest = cursors.get(sym, (None, None))
+                            for lo, hi in incremental_ranges(ds, start, end, earliest, latest):
+                                window_groups.setdefault((lo, hi), []).append(sym)
+
+                    if not window_groups:
+                        # 水位线已完整覆盖，增量跳过无需外部请求
+                        item.pop("error", None)
+                        break
+
+                    batch_by_key: dict[str, dict] = {}
+                    for (win_start, win_end), win_symbols in window_groups.items():
+                        incoming = (
+                            feeds.files(cfg.inbox, ds, market)
+                            if source == "csv"
+                            else feeds.ADAPTERS[source](
+                                call, ds, market, win_symbols, win_start, win_end, cache
+                            )
+                        )
+                        for n, row in enumerate(incoming):
+                            if n and n % 2000 == 0:
+                                with cfg.db() as db:
+                                    guard(db, task, progress)
+                            key, business, sid, body = normalize(ds, market, row)
+                            if (
+                                win_symbols
+                                and sid not in win_symbols
+                                or not str(win_start) <= business <= str(win_end)
+                            ):
+                                continue
+                            if len(batch_by_key) >= 100000 and key not in batch_by_key:
+                                raise ValueError("invalid_batch")
+                            batch_by_key[key] = {
+                                "k": key,
+                                "d": business,
+                                "s": sid,
+                                "b": body,
+                            }
+                    batch = list(batch_by_key.values())
                     if not batch:
                         raise ValueError("no_data")
                 except Stopped:
@@ -410,7 +569,6 @@ def run(cfg, task):
                     item["error"] = "scope_changed"
                     break
                 except Exception as exc:  # noqa: BLE001 -- 隔离适配器失败，绝不记录外部正文
-                    # 不将外部正文、凭据或本地路径放入日志。
                     attempt["error"] = item["error"] = (
                         str(exc)
                         if isinstance(exc, (ValueError, SourceError))
@@ -445,6 +603,11 @@ def run(cfg, task):
                             if ds == "日线"
                             else store(db, task, ds, market, source, batch)
                         )
+                        if source != "csv":
+                            for (win_start, win_end), win_symbols in window_groups.items():
+                                _advance_cursors(
+                                    db, ds, market, win_symbols, win_start, win_end
+                                )
                         guard(db, task, progress)
                 except Stopped:
                     stopped = True

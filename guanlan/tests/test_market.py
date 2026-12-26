@@ -134,12 +134,11 @@ def test_daily(cfg, monkeypatch):
             if key == "b":
                 close = "3"
         assert c.get("datasets/日线").json()["total"] == 2
-        assert c.get("datasets/日线?history=true").json()["total"] == 3
         assert c.get("market").json()["rows"][0]["bars"] == 2
         assert c.get("market/HK.00700").json()[0]["closing"] == 3
         assert c.get("market/HK.00001").status_code == 404
         with cfg.db() as db:
-            assert db.execute("SELECT count(*) n FROM daily_bar").fetchone()["n"] == 3
+            assert db.execute("SELECT count(*) n FROM daily_bar").fetchone()["n"] == 2
 
 
 @pytest.mark.parametrize("action", ["cancel", "remove", "expire"])

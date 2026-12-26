@@ -112,7 +112,7 @@ def test_schedules_api_lifecycle(cfg, tmp_path):
         assert c.post("login", json={"password": "test-password"}).is_success
 
         items = c.get("schedules").json()
-        assert len(items) == 6 and all(
+        assert len(items) == 7 and all(
             not t["enabled"] and t["kind"] == "collection" for t in items
         )
         assert (
@@ -250,6 +250,6 @@ def test_independent_scope(cfg):
             jobs.schedule(db, datetime(2090, 1, 1, tzinfo=UTC))
             assert not jobs.claim(db)
         assert c.patch(
-            "schedules/prices", json={"collection": dict(plan, datasets=["行情快照"])}
+            "schedules/prices", json={"collection": dict(plan, datasets=["指数"])}
         ).is_success
         assert c.get("market/HK.00700").status_code == 404

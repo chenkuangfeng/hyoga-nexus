@@ -10,31 +10,64 @@ from .contracts import Page
 
 
 def save(db: Connection, job_id: int, symbol: str, start: date, page: Page) -> int:
-    """页内只追加变更行；调用者在本事务持有有效任务与清单锁。"""
+    """无版本直接覆盖写入 daily_bar（主键不含 provider），保留已有非空补充列。"""
     count = db.execute(
         """
     INSERT INTO daily_bar(
       symbol,day,fetched_at,provider,currency,adjust,
       opening,high,low,closing,
-      previous_close,raw_volume,volume_unit,volume,amount,turnover,change,change_pct,amplitude,
+      previous_close,reference_price,raw_volume,volume_unit,volume,
+      amount,turnover,turnover_basis,change,change_pct,amplitude,
       job_id
     )
     SELECT %s,r.day,%s,%s,%s,'none',
            r.opening,r.high,r.low,r.closing,
-           r.previous_close,r.raw_volume,r.volume_unit,r.volume,r.amount,r.turnover,r.change,r.change_pct,r.amplitude,
+           r.previous_close,r.reference_price,r.raw_volume,r.volume_unit,r.volume,
+           r.amount,r.turnover,r.turnover_basis,r.change,r.change_pct,r.amplitude,
            %s
     FROM jsonb_to_recordset(%s) AS r(
       day date,opening numeric,closing numeric,high numeric,low numeric,
-      previous_close numeric,raw_volume numeric,volume_unit text,volume numeric,
-      amount numeric,turnover numeric,change numeric,change_pct numeric,amplitude numeric
+      previous_close numeric,reference_price numeric,raw_volume numeric,volume_unit text,
+      volume numeric,amount numeric,turnover numeric,turnover_basis text,
+      change numeric,change_pct numeric,amplitude numeric
     )
-    LEFT JOIN LATERAL (SELECT * FROM daily_bar WHERE symbol=%s AND day=r.day ORDER BY fetched_at DESC LIMIT 1) old ON true
+    ON CONFLICT (symbol, day) DO UPDATE SET
+      fetched_at = EXCLUDED.fetched_at,
+      provider = EXCLUDED.provider,
+      currency = EXCLUDED.currency,
+      adjust = EXCLUDED.adjust,
+      opening = EXCLUDED.opening,
+      high = EXCLUDED.high,
+      low = EXCLUDED.low,
+      closing = EXCLUDED.closing,
+      previous_close = COALESCE(EXCLUDED.previous_close, daily_bar.previous_close),
+      reference_price = COALESCE(EXCLUDED.reference_price, daily_bar.reference_price),
+      raw_volume = COALESCE(EXCLUDED.raw_volume, daily_bar.raw_volume),
+      volume_unit = COALESCE(EXCLUDED.volume_unit, daily_bar.volume_unit),
+      volume = COALESCE(EXCLUDED.volume, daily_bar.volume),
+      amount = COALESCE(EXCLUDED.amount, daily_bar.amount),
+      turnover = COALESCE(EXCLUDED.turnover, daily_bar.turnover),
+      turnover_basis = COALESCE(EXCLUDED.turnover_basis, daily_bar.turnover_basis),
+      change = COALESCE(EXCLUDED.change, daily_bar.change),
+      change_pct = COALESCE(EXCLUDED.change_pct, daily_bar.change_pct),
+      amplitude = COALESCE(EXCLUDED.amplitude, daily_bar.amplitude),
+      job_id = EXCLUDED.job_id
     WHERE (
-      old.opening,old.high,old.low,old.closing,
-      old.raw_volume,old.volume,old.amount,old.turnover
+      daily_bar.opening,daily_bar.high,daily_bar.low,daily_bar.closing,
+      daily_bar.previous_close,daily_bar.reference_price,
+      daily_bar.raw_volume,daily_bar.volume,daily_bar.amount,daily_bar.turnover,
+      daily_bar.change,daily_bar.change_pct,daily_bar.amplitude
     ) IS DISTINCT FROM (
-      r.opening,r.high,r.low,r.closing,
-      r.raw_volume,r.volume,r.amount,r.turnover
+      EXCLUDED.opening,EXCLUDED.high,EXCLUDED.low,EXCLUDED.closing,
+      COALESCE(EXCLUDED.previous_close, daily_bar.previous_close),
+      COALESCE(EXCLUDED.reference_price, daily_bar.reference_price),
+      COALESCE(EXCLUDED.raw_volume, daily_bar.raw_volume),
+      COALESCE(EXCLUDED.volume, daily_bar.volume),
+      COALESCE(EXCLUDED.amount, daily_bar.amount),
+      COALESCE(EXCLUDED.turnover, daily_bar.turnover),
+      COALESCE(EXCLUDED.change, daily_bar.change),
+      COALESCE(EXCLUDED.change_pct, daily_bar.change_pct),
+      COALESCE(EXCLUDED.amplitude, daily_bar.amplitude)
     )
     """,
         (
@@ -44,7 +77,6 @@ def save(db: Connection, job_id: int, symbol: str, start: date, page: Page) -> i
             page.currency,
             job_id,
             Jsonb(page.rows),
-            symbol,
         ),
     ).rowcount
     db.execute(

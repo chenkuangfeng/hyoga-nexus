@@ -357,7 +357,10 @@ def list_tasks(db: Connection, now: datetime | None = None) -> list[dict]:
                   schedule_type,schedule_config,timezone,
                   next_run_at,last_run_at,updated_at
            FROM schedule_task
-           ORDER BY array_position(ARRAY['reference','prices','flows','reports','events','macro'],code)"""
+           ORDER BY array_position(
+             ARRAY['realtime','reference','prices','flows','reports','events','macro'],
+             code
+           )"""
     ).fetchall()
     if not rows:
         return []

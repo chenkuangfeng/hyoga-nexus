@@ -116,6 +116,31 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   ];
   const schedules: any[] = [
     {
+      code: "realtime",
+      collection: {
+        source: "tencent",
+        datasets: ["行情快照"],
+        markets: [],
+        symbols: [],
+        years: 1,
+      },
+      name: "实时与盘中",
+      description: "独立高频实时快照，按日覆盖最新一条。",
+      kind: "collection",
+      network: true,
+      enabled: false,
+      schedule_type: "interval",
+      schedule_config: { every: 15, unit: "minutes" },
+      schedule_summary: "每 15 分钟",
+      timezone: "Asia/Shanghai",
+      next_run_at: null,
+      last_run_at: null,
+      updated_at: "2026-12-26T06:00:00Z",
+      next_runs: ["2026-12-26T18:00:00+08:00"],
+      active_job: null,
+      latest_job: null,
+    },
+    {
       code: "prices",
       collection: {
         source: "tencent",
@@ -318,18 +343,32 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
             auto: "自动择源",
           },
           groups: {
-            prices: ["日线", "盘口档位"],
+            realtime: ["行情快照", "盘口档位"],
+            prices: ["日线", "指数"],
             reference: ["证券", "股本"],
           },
           online_groups: {
-            prices: ["日线"],
-            reference: ["证券"],
+            realtime: ["行情快照"],
+            prices: ["日线", "指数"],
+            reference: ["证券", "股本"],
+          },
+          tables: {
+            日线: "daily_bar",
+            行情快照: "quote_snapshot",
+            证券: "security_master",
+          },
+          strategies: {
+            日线: "watermark_7d",
+            行情快照: "daily_latest",
+            证券: "master_upsert",
           },
           options: {
             日线: { auto: ["SH", "SZ", "BJ", "HK"], tencent: ["SH", "SZ", "BJ", "HK"], csv: ["SH", "HK"] },
+            指数: { auto: ["SH", "SZ", "HK"], eastmoney: ["SH", "SZ", "HK"] },
+            行情快照: { auto: ["SH", "SZ", "BJ", "HK"], tencent: ["SH", "SZ", "BJ", "HK"] },
             盘口档位: { csv: ["SH", "HK"] },
             证券: { auto: ["SH", "SZ", "BJ", "HK"], cninfo: ["SH", "SZ", "BJ", "HK"], csv: ["SH", "HK"] },
-            股本: { csv: ["SH", "HK"] },
+            股本: { auto: ["SH", "SZ", "BJ"], eastmoney: ["SH", "SZ", "BJ"] },
           },
           fields: {
             日线: { close: ["收盘", "价格", "必填"] },
@@ -475,10 +514,10 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByRole("columnheader", { name: "成交额" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "换手率" })).toBeVisible();
 
-  // 4. 切换到计划任务：确认去掉了市场与股票范围输入、无联网源的项标明「暂不支持联网」
+  // 4. 切换到计划任务：确认独立「实时与盘中」组存在、去掉了市场与股票范围输入、无联网源标明「暂不支持联网」
   await page.getByRole("link", { name: "计划任务" }).click();
-  const syncRow = page.getByRole("row").filter({ hasText: "行情与交易" }).first();
-  await syncRow.getByRole("button", { name: /配置/ }).click();
+  const rtRow = page.getByRole("row").filter({ hasText: "实时与盘中" }).first();
+  await rtRow.getByRole("button", { name: /配置/ }).click();
   await expect(page.getByLabel("采集市场")).toHaveCount(0);
   await expect(page.getByLabel("证券范围")).toHaveCount(0);
   await page.locator(".ant-select[aria-label='采集数据集']").click();

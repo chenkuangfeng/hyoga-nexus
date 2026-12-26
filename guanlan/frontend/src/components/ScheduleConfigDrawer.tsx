@@ -375,7 +375,11 @@ export function ScheduleConfigDrawer({
 
           <Form.Item
             label="历史回溯"
-            extra="按业务日期筛选，腾讯日线增量更新并复查近期修订。"
+            extra={
+              task.code === "realtime"
+                ? "实时与盘中类数据仅拉取当日并按交易日覆盖最新一条，与低频任务独立调度。"
+                : "首次同步按回溯年数补齐，日常定时按 sync_cursor 水位增量更新并直接覆盖最新值。"
+            }
           >
             <Select
               aria-label="历史回溯"

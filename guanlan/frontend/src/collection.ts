@@ -13,6 +13,8 @@ export interface Catalog {
   public: string[];
   groups: Record<string, string[]>;
   online_groups?: Record<string, string[]>;
+  tables?: Record<string, string>;
+  strategies?: Record<string, string>;
   options: Record<string, Record<string, string[]>>;
   verified: string[];
   fields: Record<string, Record<string, [string, string, string]>>;

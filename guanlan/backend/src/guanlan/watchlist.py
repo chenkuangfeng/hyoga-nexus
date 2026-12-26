@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from decimal import Decimal
+from datetime import date, datetime
 from typing import Annotated
 
 from psycopg import Connection
@@ -10,6 +12,7 @@ from psycopg.errors import UniqueViolation
 from pydantic import BaseModel, Field, StringConstraints
 
 from .collection.catalog import FEEDS, OWNER
+from .collection.tables import table_columns, table_name
 from .service import audit, daily_symbols
 
 SYMBOL_PATTERN = r"^((SH|SZ|BJ)\.[0-9]{6}|HK\.[0-9]{5})$"
@@ -110,18 +113,23 @@ def list_groups(db: Connection) -> list[dict]:
     ).fetchall()
 
 
+def _serialize_val(val):
+    if isinstance(val, Decimal):
+        return str(val)
+    if isinstance(val, (date, datetime)):
+        return val.isoformat()
+    return val
+
+
 def _latest_collected_names(db: Connection, symbols: list[str]) -> dict[str, str]:
-    """从已入库的证券名录或行情快照中补全证券名称。"""
+    """从独立表 security_master 补全证券名称。"""
     if not symbols:
         return {}
     rows = db.execute(
-        """SELECT DISTINCT ON (symbol) symbol,
-                  COALESCE(NULLIF(body->>'name', ''), NULLIF(body->>'short_name', '')) AS name
-           FROM collected
-           WHERE symbol = ANY(%s)
-             AND dataset IN ('证券', '行情快照')
-             AND COALESCE(NULLIF(body->>'name', ''), NULLIF(body->>'short_name', '')) IS NOT NULL
-           ORDER BY symbol, business_date DESC, revision DESC, id DESC""",
+        """SELECT DISTINCT ON (symbol) symbol, name
+           FROM security_master
+           WHERE symbol = ANY(%s) AND name IS NOT NULL AND name <> ''
+           ORDER BY symbol, business_date DESC, updated_at DESC""",
         (symbols,),
     ).fetchall()
     return {r["symbol"]: r["name"] for r in rows if r["name"]}
@@ -130,49 +138,67 @@ def _latest_collected_names(db: Connection, symbols: list[str]) -> dict[str, str
 def _collected_dataset_counts(
     db: Connection, symbols: list[str]
 ) -> dict[str, dict[str, int]]:
-    """统计每只自选股在 collected 表各数据集下的最新记录条数。"""
+    """汇总每只自选股在各独立业务表中的记录数（用于自选列表展示）。"""
     if not symbols:
         return {}
-    rows = db.execute(
-        """WITH latest AS (
-             SELECT DISTINCT ON (dataset, market, provider, identity_key)
-                    symbol, dataset
-             FROM collected
-             WHERE symbol = ANY(%s)
-             ORDER BY dataset, market, provider, identity_key, revision DESC
-           )
-           SELECT symbol, dataset, count(*)::integer AS n
-           FROM latest
-           GROUP BY symbol, dataset""",
-        (symbols,),
-    ).fetchall()
     counts: dict[str, dict[str, int]] = {}
-    for row in rows:
-        counts.setdefault(row["symbol"], {})[row["dataset"]] = row["n"]
+    for ds in OVERVIEW_DATASETS:
+        if ds == "日线":
+            continue
+        tbl = table_name(ds)
+        rows = db.execute(
+            f"""SELECT symbol, count(*)::integer AS n
+                FROM "{tbl}"
+                WHERE symbol = ANY(%s)
+                GROUP BY symbol""",
+            (symbols,),
+        ).fetchall()
+        for row in rows:
+            if row["n"] > 0:
+                counts.setdefault(row["symbol"], {})[ds] = row["n"]
     return counts
 
 
 def _latest_snapshots_and_valuations(
     db: Connection, symbols: list[str]
 ) -> tuple[dict[str, dict], dict[str, dict]]:
-    """读取每只自选股最新一条行情快照与估值指标（用于自选列表展示）。"""
+    """直读独立表 quote_snapshot 与 valuation_daily 的最新记录。"""
     if not symbols:
         return {}, {}
-    rows = db.execute(
-        """SELECT DISTINCT ON (symbol, dataset)
-                  symbol, dataset, business_date, provider, body
-           FROM collected
-           WHERE symbol = ANY(%s) AND dataset IN ('行情快照', '估值')
-           ORDER BY symbol, dataset, business_date DESC, revision DESC, id DESC""",
+    snap_rows = db.execute(
+        """SELECT DISTINCT ON (symbol) symbol, business_date, provider, last, extra
+           FROM quote_snapshot
+           WHERE symbol = ANY(%s)
+           ORDER BY symbol, business_date DESC, updated_at DESC""",
         (symbols,),
     ).fetchall()
-    snapshots: dict[str, dict] = {}
-    valuations: dict[str, dict] = {}
-    for row in rows:
-        if row["dataset"] == "行情快照":
-            snapshots[row["symbol"]] = row
-        elif row["dataset"] == "估值":
-            valuations[row["symbol"]] = row
+    val_rows = db.execute(
+        """SELECT DISTINCT ON (symbol) symbol, business_date, provider, pe_ttm, pb, extra
+           FROM valuation_daily
+           WHERE symbol = ANY(%s)
+           ORDER BY symbol, business_date DESC, updated_at DESC""",
+        (symbols,),
+    ).fetchall()
+    snapshots = {
+        r["symbol"]: {
+            "business_date": r["business_date"],
+            "provider": r["provider"],
+            "body": {**(r["extra"] or {}), "last": _serialize_val(r["last"])},
+        }
+        for r in snap_rows
+    }
+    valuations = {
+        r["symbol"]: {
+            "business_date": r["business_date"],
+            "provider": r["provider"],
+            "body": {
+                **(r["extra"] or {}),
+                "pe_ttm": _serialize_val(r["pe_ttm"]),
+                "pb": _serialize_val(r["pb"]),
+            },
+        }
+        for r in val_rows
+    }
     return snapshots, valuations
 
 
@@ -422,19 +448,17 @@ def delete_group(db: Connection, group_id: int) -> bool:
 
 
 def search_securities(db: Connection, query_text: str, limit: int = 20) -> list[dict]:
-    """仅检索本地已入库的证券名录与日线元数据，辅助添加自选股，不发起外部请求。"""
+    """仅检索本地独立表 security_master 与 daily_source，辅助添加自选股，不发起外部请求。"""
     q = query_text.strip()
     capped = max(1, min(limit, 50))
     pattern = f"%{q}%"
     rows = db.execute(
         """WITH directory AS (
              SELECT DISTINCT ON (symbol)
-                    symbol,
-                    market,
-                    COALESCE(NULLIF(body->>'name', ''), '') AS name
-             FROM collected
-             WHERE dataset = '证券' AND symbol <> ''
-             ORDER BY symbol, business_date DESC, revision DESC, id DESC
+                    symbol, market, COALESCE(name, '') AS name
+             FROM security_master
+             WHERE symbol <> ''
+             ORDER BY symbol, business_date DESC, updated_at DESC
            ),
            merged AS (
              SELECT symbol, market, name FROM directory
@@ -457,21 +481,38 @@ def search_securities(db: Connection, query_text: str, limit: int = 20) -> list[
 def _latest_dataset_rows(
     db: Connection, symbol: str, dataset: str, limit: int = 15
 ) -> list[dict]:
-    """按最新修订读取单只证券在指定数据集下的最新若干条记录。"""
-    return db.execute(
-        """WITH latest AS (
-             SELECT DISTINCT ON (market, provider, identity_key)
-                    id, market, symbol, provider, business_date, fetched_at, revision, job_id, body
-             FROM collected
-             WHERE symbol = %s AND dataset = %s
-             ORDER BY market, provider, identity_key, revision DESC
-           )
-           SELECT id, market, symbol, provider, business_date, fetched_at, revision, job_id, body
-           FROM latest
-           ORDER BY business_date DESC, id DESC
-           LIMIT %s""",
-        (symbol, dataset, limit),
+    """直读独立业务表中单只证券的最新若干条记录。"""
+    tbl = table_name(dataset)
+    cols = [c for c, _ in table_columns(dataset)]
+    col_sql = ", ".join(f'"{c}"' for c in cols)
+    raw = db.execute(
+        f"""SELECT id, market, symbol, provider, business_date,
+                   updated_at AS fetched_at, job_id, extra, {col_sql}
+            FROM "{tbl}"
+            WHERE symbol = %s
+            ORDER BY business_date DESC, id DESC
+            LIMIT %s""",
+        (symbol, limit),
     ).fetchall()
+    result = []
+    for r in raw:
+        body = dict(r["extra"] or {})
+        for c in cols:
+            if r[c] is not None:
+                body[c] = _serialize_val(r[c])
+        result.append(
+            {
+                "id": r["id"],
+                "market": r["market"],
+                "symbol": r["symbol"],
+                "provider": r["provider"],
+                "business_date": r["business_date"],
+                "fetched_at": r["fetched_at"],
+                "job_id": r["job_id"],
+                "body": body,
+            }
+        )
+    return result
 
 
 def _num(val):
@@ -484,43 +525,22 @@ def _num(val):
 
 
 def merged_daily_bars(db: Connection, symbol: str, limit: int = 90) -> list[dict]:
-    """从专用日线表 daily_bar 读取最近日线，按交易日优先取字段更完整的来源并补齐空缺列。"""
+    """从独立日线表 daily_bar 读取最近日线（无版本，主键 (symbol, day) 唯一）。"""
     market = symbol.split(".")[0]
     default_currency = "HKD" if market == "HK" else "CNY"
     rows = db.execute(
-        """WITH latest_per_provider AS (
-             SELECT DISTINCT ON (day, provider)
-                    day, opening, high, low, closing,
-                    previous_close, reference_price, raw_volume, volume_unit, volume,
-                    amount, turnover, turnover_basis, change, change_pct, amplitude,
-                    fetched_at, provider, currency, adjust
-             FROM daily_bar
-             WHERE symbol=%s
-             ORDER BY day DESC, provider, fetched_at DESC
-           )
-           SELECT * FROM latest_per_provider
-           ORDER BY day DESC, fetched_at DESC
+        """SELECT day, opening, high, low, closing,
+                  previous_close, reference_price, raw_volume, volume_unit, volume,
+                  amount, turnover, turnover_basis, change, change_pct, amplitude,
+                  fetched_at, provider, currency, adjust
+           FROM daily_bar
+           WHERE symbol=%s
+           ORDER BY day DESC
            LIMIT %s""",
-        (symbol, limit * 3),
+        (symbol, limit),
     ).fetchall()
-
-    extra_keys = (
-        "previous_close",
-        "reference_price",
-        "raw_volume",
-        "volume_unit",
-        "volume",
-        "amount",
-        "turnover",
-        "turnover_basis",
-        "change",
-        "change_pct",
-        "amplitude",
-    )
-
-    by_day: dict = {}
-    for r in rows:
-        cand = {
+    return [
+        {
             "day": r["day"],
             "opening": _num(r["opening"]),
             "high": _num(r["high"]),
@@ -542,22 +562,8 @@ def merged_daily_bars(db: Connection, symbol: str, limit: int = 90) -> list[dict
             "currency": r["currency"] or default_currency,
             "adjust": r["adjust"] or "none",
         }
-        existing = by_day.get(r["day"])
-        if not existing:
-            by_day[r["day"]] = cand
-        else:
-            cand_score = sum(cand[k] is not None for k in extra_keys)
-            cur_score = sum(existing[k] is not None for k in extra_keys)
-            primary, secondary = (
-                (cand, existing) if cand_score > cur_score else (existing, cand)
-            )
-            for k in extra_keys:
-                if primary[k] is None and secondary[k] is not None:
-                    primary[k] = secondary[k]
-            by_day[r["day"]] = primary
-
-    ordered = sorted(by_day.values(), key=lambda x: x["day"], reverse=True)
-    return ordered[:limit]
+        for r in rows
+    ]
 
 
 def stock_overview(db: Connection, symbol: str) -> dict | None:
@@ -651,50 +657,46 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         "公司行动": _latest_dataset_rows(db, sym, "公司行动", limit=10),
     }
 
-    # 统计每个数据集的真实覆盖
-    cov_rows = db.execute(
-        """WITH latest AS (
-             SELECT DISTINCT ON (dataset, market, provider, identity_key)
-                    dataset, business_date, provider
-             FROM collected
-             WHERE symbol = %s
-             ORDER BY dataset, market, provider, identity_key, revision DESC
-           )
-           SELECT dataset, count(*)::integer AS count,
-                  max(business_date) AS latest_date,
-                  (array_agg(provider ORDER BY business_date DESC))[1] AS provider
-           FROM latest
-           GROUP BY dataset""",
-        (sym,),
-    ).fetchall()
-    cov_map = {r["dataset"]: r for r in cov_rows}
+    # 统计每个独立业务表的真实覆盖
     market = sym.split(".")[0]
     online_datasets = {
-        ds for dmap in FEEDS.values() for ds, mkts in dmap.items() if market in mkts.split()
+        ds
+        for dmap in FEEDS.values()
+        for ds, mkts in dmap.items()
+        if market in mkts.split()
     }
     coverage = []
     for ds in OVERVIEW_DATASETS:
-        if ds not in online_datasets and ds not in cov_map and ds != "日线":
-            continue
-        if ds == "日线" and (bar_stats["total_bars"] or 0) > 0:
+        if ds == "日线":
             coverage.append(
                 {
                     "dataset": "日线",
                     "group_code": OWNER["日线"],
-                    "count": bar_stats["total_bars"],
+                    "count": bar_stats["total_bars"] or 0,
                     "latest_date": bar_stats["latest_day"],
                     "provider": providers[0] if providers else None,
                 }
             )
             continue
-        rec = cov_map.get(ds)
+        tbl = table_name(ds)
+        rec = db.execute(
+            f"""SELECT count(*)::integer AS count,
+                       max(business_date) AS latest_date,
+                       (array_agg(provider ORDER BY business_date DESC, updated_at DESC))[1] AS provider
+                FROM "{tbl}"
+                WHERE symbol = %s""",
+            (sym,),
+        ).fetchone()
+        cnt = rec["count"] if rec else 0
+        if ds not in online_datasets and cnt == 0:
+            continue
         coverage.append(
             {
                 "dataset": ds,
                 "group_code": OWNER[ds],
-                "count": rec["count"] if rec else 0,
-                "latest_date": rec["latest_date"] if rec else None,
-                "provider": rec["provider"] if rec else None,
+                "count": cnt,
+                "latest_date": rec["latest_date"] if cnt else None,
+                "provider": rec["provider"] if cnt else None,
             }
         )
 

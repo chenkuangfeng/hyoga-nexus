@@ -27,7 +27,6 @@ interface Fact {
   provider: string;
   business_date: string;
   fetched_at: string;
-  revision: number;
   job_id: number;
   body: Record<string, unknown>;
 }
@@ -36,6 +35,14 @@ interface Page {
   configured: boolean;
   rows: Fact[];
 }
+const STRATEGY_LABELS: Record<string, string> = {
+  daily_latest: "当日最新覆盖",
+  watermark_3d: "水位增量 · 回看 3 天",
+  watermark_7d: "水位增量 · 回看 7 天",
+  period_upsert: "报告期/事件直更",
+  master_upsert: "主数据变更直更",
+  calendar_once: "日历按年覆盖",
+};
 const display = (v: unknown) =>
   v == null ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v);
 
@@ -75,7 +82,6 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
   const [symbol, setSymbol] = useState("");
   const [bounds, setBounds] = useState(["", ""]);
   const [page, setPage] = useState(1);
-  const [history, setHistory] = useState(false);
   const [showAllFields, setShowAllFields] = useState(false);
   const [detail, setDetail] = useState<Fact>();
   const active =
@@ -93,7 +99,6 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
   const fields = catalog?.fields[ds] ?? {};
   const query = new URLSearchParams({
     page: String(page),
-    history: String(history),
     symbol,
   });
   if (bounds[0]) query.set("lower", bounds[0]);
@@ -116,7 +121,7 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
   return (
     <PageContainer
       title="数据浏览"
-      subTitle="按任务分组查询本地数据，保留各来源的修订历史。"
+      subTitle="按七类计划任务分组直读 56 张独立业务表（无版本直更，保留最新来源与更新时间）。"
       extra={[
         <FieldDictionary key="fields" />,
         <Button
@@ -177,15 +182,6 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
               }}
             />
             <Switch
-              checked={history}
-              onChange={(v) => {
-                setHistory(v);
-                setPage(1);
-              }}
-              aria-label="全部修订"
-            />
-            全部修订
-            <Switch
               checked={showFull}
               disabled={ds === "日线"}
               onChange={setShowAllFields}
@@ -212,6 +208,14 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
               {ds}
             </Typography.Title>
             <Tag>{result.data?.total ?? 0} 条</Tag>
+            {catalog?.tables?.[ds] && (
+              <Tag className="gl-symbol-tag">{catalog.tables[ds]}</Tag>
+            )}
+            {catalog?.strategies?.[ds] && (
+              <Tag color="cyan">
+                {STRATEGY_LABELS[catalog.strategies[ds]] ?? catalog.strategies[ds]}
+              </Tag>
+            )}
             {Object.keys(catalog?.options[ds] ?? {}).some(
               (p) => p !== "auto" && p !== "csv",
             ) ? (
@@ -278,7 +282,6 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
                 title: "来源",
                 render: (_, r) => catalog?.names[r.provider] ?? r.provider,
               },
-              { title: "修订", dataIndex: "revision" },
               {
                 title: "操作",
                 fixed: "right",
@@ -306,10 +309,10 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
             size="small"
             items={Object.entries({
               ...detail.body,
-              来源: catalog?.names[detail.provider],
-              入库时间: detail.fetched_at,
+              数据表: catalog?.tables?.[ds] ?? "—",
+              来源: catalog?.names[detail.provider] ?? detail.provider,
+              更新时间: detail.fetched_at,
               任务: detail.job_id,
-              修订: detail.revision,
             }).map(([k, v]) => ({
               key: k,
               label: fields[k]?.[0] ?? k,

@@ -167,7 +167,6 @@ def test_group_import(cfg, browser, tmp_path):
         assert log["state"] == "partial" and log["result"][0]["written"] == [1, 0, 1][i]
     current = c.get("datasets/日历").json()
     assert current["total"] == 1 and current["rows"][0]["body"]["is_open"] is False
-    assert c.get("datasets/日历?history=true").json()["total"] == 2
     assert c.patch(url, json={"enabled": True}).is_success
     with cfg.db() as db:
         jobs.schedule(db, datetime.now(UTC) + timedelta(days=3))
@@ -218,7 +217,8 @@ def test_verification_and_fallback(cfg, browser, monkeypatch):
     assert len(calls) == 2
     with cfg.db() as db:
         assert (
-            db.execute("SELECT provider FROM collected").fetchone()["provider"] == "ths"
+            db.execute("SELECT provider FROM income_statement").fetchone()["provider"]
+            == "ths"
         )
         assert (
             db.execute("SELECT vendor FROM source_cooldown").fetchone()["vendor"]
@@ -278,7 +278,7 @@ def test_upgrade_keeps_settings(cfg):
         )
     command.upgrade(config, "head")
     with cfg.db() as db:
-        assert db.execute("SELECT count(*) n FROM schedule_task").fetchone()["n"] == 6
+        assert db.execute("SELECT count(*) n FROM schedule_task").fetchone()["n"] == 7
         prices = db.execute(
             "SELECT schedule_config FROM schedule_task WHERE code='prices'"
         ).fetchone()["schedule_config"]
@@ -304,7 +304,7 @@ def test_upgrade_keeps_settings(cfg):
             db.execute(
                 "SELECT count(*) n FROM schedule_task WHERE kind='collection' AND NOT enabled"
             ).fetchone()["n"]
-            == 6
+            == 7
         )
 
 

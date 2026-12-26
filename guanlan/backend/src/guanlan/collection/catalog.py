@@ -9,12 +9,13 @@ from pydantic import Field, model_validator
 from ..service import TaskScope
 
 GROUPS = {
+    "realtime": "行情快照 热榜 市场汇总 汇率 交易时段状态 盘口档位 逐笔成交 集合竞价",
     "reference": "证券 日历 交易状态 股本 板块目录 历史成分 代码沿革 交易规则 交易费用 成分变更 互联互通资格",
-    "prices": "日线 指数 复权因子 分钟 交易时段状态 行情快照 盘口档位 逐笔成交 集合竞价",
-    "flows": "市场汇总 六类池 龙虎榜 席位 热榜 资金分档 两融 南向汇总 南向持股 沽空 大宗交易",
+    "prices": "日线 指数 复权因子 分钟",
+    "flows": "六类池 龙虎榜 席位 资金分档 两融 南向汇总 南向持股 沽空 大宗交易",
     "reports": "估值 指数估值 财报头 财报原项 利润表 资产负债表 现金流量表 指标 预告快报 分部经营",
     "events": "公司行动 事件索引 回购 股东机构 研报预测 调研 文件 股东户数 股份解禁 股份质押 股东增减持 风险事件",
-    "macro": "汇率 利率曲线 宏观发布",
+    "macro": "利率曲线 宏观发布",
 }
 OWNER = {ds: code for code, names in GROUPS.items() for ds in names.split()}
 SOURCES = {

@@ -1,15 +1,25 @@
-"""授权浏览，仅返回当前任务范围内的本地记录。"""
+"""直读 56 张独立业务表（无版本号，主键不含 provider），保持统一字典投影。"""
 
 from datetime import date, datetime
+from decimal import Decimal
 
 from fastapi import HTTPException
 
 from ..market.windows import ZONE, start_date
 from .catalog import GROUPS, OWNER, PUBLIC, SCHEMA, SOURCES, markets
+from .tables import DATASET_TABLES, strategy_of, table_columns, table_name
+
+
+def _serialize(val):
+    if isinstance(val, Decimal):
+        return str(val)
+    if isinstance(val, (date, datetime)):
+        return val.isoformat()
+    return val
 
 
 def catalog(verified):
-    """提供统一的前端选项、公示来源状态与字段标签。"""
+    """提供统一的前端选项、独立表名、增量策略、来源状态与字段标签。"""
     return {
         "names": SOURCES,
         "public": sorted(PUBLIC),
@@ -18,6 +28,8 @@ def catalog(verified):
             k: [ds for ds in v.split() if markets("auto", ds)]
             for k, v in GROUPS.items()
         },
+        "tables": DATASET_TABLES,
+        "strategies": {ds: strategy_of(ds) for ds in OWNER},
         "options": {
             ds: {p: markets(p, ds) for p in SOURCES if markets(p, ds)} for ds in OWNER
         },
@@ -34,9 +46,9 @@ def records(
     lower: date | None,
     upper: date | None,
     page: int,
-    history: bool,
+    history: bool = False,  # noqa: ARG001 -- 无版本模式保留参数兼容
 ):
-    """筛选后分页，修订视图显示全部版本。"""
+    """按任务范围分页直读对应独立强类型业务表。"""
     if (
         dataset not in OWNER
         or not 1 <= page <= 1000000
@@ -55,6 +67,7 @@ def records(
     )
     if not scope or dataset not in scope["datasets"]:
         return {"total": 0, "rows": [], "configured": False}
+
     today = datetime.now(ZONE).date()
     effective_markets = scope.get("markets") or markets(scope["source"], dataset)
     explicit_symbols = scope.get("symbols") or []
@@ -71,66 +84,107 @@ def records(
         ]
         if not effective_symbols:
             return {"total": 0, "rows": [], "configured": True}
+
     args = {
-        "ds": dataset,
         "markets": effective_markets,
         "symbols": effective_symbols,
-        "source": scope["source"],
         "filter": symbol.strip().upper(),
         "lo": max(lower or date.min, start_date(today, scope["years"])),
         "hi": min(upper or today, today),
         "offset": (page - 1) * 50,
     }
-    # 日线独立存储在专用结构化表 daily_bar，所有来源均直接从此表读取。
+
     if dataset == "日线":
-        base = """SELECT -row_number() OVER (ORDER BY b.symbol,b.day,b.provider,b.fetched_at) AS id,
-            b.symbol,split_part(b.symbol,'.',1) AS market,b.day AS business_date,
-            b.provider,row_number() OVER (PARTITION BY b.symbol,b.day,b.provider ORDER BY b.fetched_at) AS revision,
-            b.fetched_at,b.job_id,jsonb_strip_nulls(jsonb_build_object(
-              'security_id',b.symbol,'trade_date',b.day,
-              'open',b.opening,'high',b.high,'low',b.low,'close',b.closing,
-              'previous_close',b.previous_close,'reference_price',b.reference_price,
-              'raw_volume',b.raw_volume,'volume_unit',b.volume_unit,'volume',b.volume,
-              'amount',b.amount,'turnover',b.turnover,'turnover_basis',b.turnover_basis,
-              'change',b.change,'change_pct',b.change_pct,'amplitude',b.amplitude,
-              'adjust',b.adjust,'currency',b.currency
-            )) AS body
-            FROM daily_bar b
+        where = """FROM daily_bar b
             WHERE split_part(b.symbol,'.',1)=ANY(%(markets)s)
-              AND (b.provider=%(source)s OR (%(source)s='auto' AND b.provider<>'csv')
-                   OR (%(source)s='tencent' AND b.provider LIKE 'tencent%%'))
               AND (cardinality(%(symbols)s::text[])=0 OR b.symbol=ANY(%(symbols)s::text[]))
               AND (%(filter)s='' OR b.symbol=%(filter)s)
               AND b.day BETWEEN %(lo)s AND %(hi)s"""
-        if not history:
-            base = (
-                "SELECT DISTINCT ON (symbol,business_date,provider) * FROM ("
-                + base
-                + ") versions ORDER BY symbol,business_date,provider,fetched_at DESC"
-            )
-        query = f"FROM ({base}) entries"
-        total = db.execute("SELECT count(*) AS n " + query, args).fetchone()["n"]
-        rows = db.execute(
-            "SELECT id,symbol,market,business_date,provider,revision,fetched_at,job_id,body "
-            + query
-            + " ORDER BY business_date DESC,id DESC LIMIT 50 OFFSET %(offset)s",
+        total = db.execute("SELECT count(*) AS n " + where, args).fetchone()["n"]
+        raw_rows = db.execute(
+            """SELECT b.symbol, split_part(b.symbol,'.',1) AS market,
+                      b.day AS business_date, b.provider, b.fetched_at, b.job_id,
+                      b.opening, b.high, b.low, b.closing,
+                      b.previous_close, b.reference_price, b.raw_volume, b.volume_unit,
+                      b.volume, b.amount, b.turnover, b.turnover_basis,
+                      b.change, b.change_pct, b.amplitude, b.adjust, b.currency """
+            + where
+            + " ORDER BY b.day DESC, b.symbol ASC LIMIT 50 OFFSET %(offset)s",
             args,
         ).fetchall()
+        rows = []
+        for idx, r in enumerate(raw_rows, start=1):
+            body = {
+                "security_id": r["symbol"],
+                "trade_date": _serialize(r["business_date"]),
+                "open": _serialize(r["opening"]),
+                "high": _serialize(r["high"]),
+                "low": _serialize(r["low"]),
+                "close": _serialize(r["closing"]),
+                "adjust": r["adjust"],
+                "currency": r["currency"],
+            }
+            for col in (
+                "previous_close",
+                "reference_price",
+                "raw_volume",
+                "volume_unit",
+                "volume",
+                "amount",
+                "turnover",
+                "turnover_basis",
+                "change",
+                "change_pct",
+                "amplitude",
+            ):
+                if r[col] is not None:
+                    body[col] = _serialize(r[col])
+            rows.append(
+                {
+                    "id": -(args["offset"] + idx),
+                    "symbol": r["symbol"],
+                    "market": r["market"],
+                    "business_date": r["business_date"],
+                    "provider": r["provider"],
+                    "fetched_at": r["fetched_at"],
+                    "job_id": r["job_id"],
+                    "body": body,
+                }
+            )
         return {"total": total, "rows": rows, "configured": True}
 
-    query = """FROM collected c WHERE dataset=%(ds)s AND market=ANY(%(markets)s) AND (provider=%(source)s OR (%(source)s='auto' AND provider<>'csv'))
-             AND (cardinality(%(symbols)s::text[])=0 OR symbol=ANY(%(symbols)s::text[]))
-             AND (%(filter)s='' OR symbol=%(filter)s)
-             AND business_date BETWEEN %(lo)s AND %(hi)s"""
-    if not history:
-        query += """ AND NOT EXISTS (SELECT 1 FROM collected n WHERE
-             (n.dataset,n.market,n.provider,n.identity_key)=(c.dataset,c.market,c.provider,c.identity_key)
-             AND n.revision>c.revision)"""
-    total = db.execute("SELECT count(*) AS n " + query, args).fetchone()["n"]
-    rows = db.execute(
-        "SELECT id,symbol,market,business_date,provider,revision,fetched_at,job_id,body "
-        + query
-        + " ORDER BY business_date DESC,id DESC LIMIT 50 OFFSET %(offset)s",
+    tbl = table_name(dataset)
+    cols = [c for c, _ in table_columns(dataset)]
+    col_sql = ", ".join(f't."{c}"' for c in cols)
+    where = f"""FROM "{tbl}" t
+        WHERE t.market=ANY(%(markets)s)
+          AND (cardinality(%(symbols)s::text[])=0 OR t.symbol=ANY(%(symbols)s::text[]))
+          AND (%(filter)s='' OR t.symbol=%(filter)s)
+          AND t.business_date BETWEEN %(lo)s AND %(hi)s"""
+    total = db.execute("SELECT count(*) AS n " + where, args).fetchone()["n"]
+    raw_rows = db.execute(
+        f"""SELECT t.id, t.symbol, t.market, t.business_date, t.provider,
+                   t.updated_at AS fetched_at, t.job_id, t.extra, {col_sql} """
+        + where
+        + " ORDER BY t.business_date DESC, t.id DESC LIMIT 50 OFFSET %(offset)s",
         args,
     ).fetchall()
+    rows = []
+    for r in raw_rows:
+        body = dict(r["extra"] or {})
+        for c in cols:
+            if r[c] is not None:
+                body[c] = _serialize(r[c])
+        rows.append(
+            {
+                "id": r["id"],
+                "symbol": r["symbol"],
+                "market": r["market"],
+                "business_date": r["business_date"],
+                "provider": r["provider"],
+                "fetched_at": r["fetched_at"],
+                "job_id": r["job_id"],
+                "body": body,
+            }
+        )
     return {"total": total, "rows": rows, "configured": True}

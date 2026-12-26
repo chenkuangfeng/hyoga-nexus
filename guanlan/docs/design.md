@@ -4,7 +4,7 @@
 
 - backend/src/guanlan/config.py 只读取 GUANLAN_ 环境与本目录配置。api.py 在同源提供静态文件、REST 和 MCP。个人安装仅一个所有者，密码用 Argon2 存储，浏览器会话 12 小时，写请求需自定义头 X-Guanlan。probe 与 browser 令牌分域，数据库只存摘要。凭据经独立 Fernet 密钥加密。CLI 负责初始化、撤销和进程入口。
 - background.py 由 serve 工厂的 lifespan 管理，每个循环通过 asyncio.to_thread 执行一次同步操作，线程独立使用数据库连接。轮询异常只记录异常类型并退避，正常关闭唤醒空闲循环、等待在途任务。/health 的后台状态仅覆盖当前进程，裸 create_app 保持纯 API。
-- jobs.py 与 schedules.py 管理六类计划，支持每日定时、固定间隔及五位 Cron，按幂等键或定时槽位去重。Worker 通过 PostgreSQL 行锁跳过正在领取的任务，30 秒租约最多三次领取。每次进度更新续租，按代次、状态和过期时间阻止旧进程覆盖接管或取消结果。短任务不执行外部写入。
+- jobs.py 与 schedules.py 管理七类计划（独立「实时与盘中」高频组 + 六类盘后/低频组），支持每日定时、固定间隔及五位 Cron，按幂等键或定时槽位去重。Worker 通过 PostgreSQL 行锁跳过正在领取的任务，30 秒租约最多三次领取。每次进度更新续租，按代次、状态和过期时间阻止旧进程覆盖接管或取消结果。短任务不执行外部写入。
 - React、Ant Design、`@ant-design/pro-components`、TanStack Query 仅查询个人工作台。前端采用 `ProLayout` 标准 Admin 左侧多级菜单，首位为 `我的分析`（当前含 `我的自选` 及个股多维综合总览，预留龙虎榜分析等扩展），随后依次为 `采集管理`（计划任务）、`数据中心`（数据浏览和日线详情）、`系统与安全`（凭据与审计）。内置可关闭多页签工作栏与多主题配置抽屉。迁移 007 建立 `watchlist_group`、`watchlist_item` 与多对多关联表 `watchlist_item_group`；「我的自选」全部股票自动作为个股类计划任务的采集范围，计划配置移除手工市场与股票范围输入并在联网模式下隐藏仅本地 CSV 占位项。GET /api/v1/workspace 返回自选摘要、最近 30 个任务和十条审计，GET /api/v1/analysis/stocks/{symbol} 聚合单股本地多维数据。数据库结构只由 Alembic 管理。当前未启用全市场采集、交易建议和长任务事件流。
 
 ## 数据中心
@@ -18,7 +18,7 @@
 - POST /api/v1/schedules/prices/run 按已配置范围提交，PATCH /api/v1/schedules/prices 管理启停。GET /api/v1/market 返回当前日线范围与实收统计，按代码子路径查询最新版本历史。所有接口限定浏览器会话。
 - sync.py 在发请求前、写入前复核任务代码范围与最大回溯年数。分页写入与心跳同事务，取消或接管后的旧代次无法提交。单个标的失败可继续其他标的，限流时停止该供应商在本任务内的后续请求。部分写入不回滚已完成页。
 - 日线包 [market](design/daily-sources.md) 按市场选择已验证入口，按 600 自然日分片，按请求区间过滤源端多返回的日期，检查代码、币种、正价格及 OHLC 上下界。18 时前不采当日。仅使用 day 字段，qt 仅作最新名称、币种与标识核验。后续补两端并重查最近 7 个自然日；区间内部缺口和更早修订尚不能保证发现。
-- 迁移 002、008 与 009 将所有来源的日线统一收敛到专用结构化表 `daily_bar`（完整覆盖 17 项标准字段，按 `(symbol, day, provider, fetched_at)` 保留修订，不再写入 `collected` 宽表），`current_bar` 读取各日最新版本。首次观测时间不能代替披露时刻。尚未引入完整 PIT 回放、交易日历、复权因子和 Parquet。
+- 迁移 010 将 56 项数据集全部拆分为独立强类型 PostgreSQL 业务表（含 `daily_bar` 及 55 张独立表）并新增增量水位表 `sync_cursor`，移除 `collected` 宽表与 `revision` 版本管理。业务主键不含 `provider`，跨源同步直接 `UPSERT` 原地更新并保留非空补充列；`行情快照`、`热榜`、`汇率` 等实时快照按交易日覆盖当日最新一条；日频/事件类按水位线回看窗口增量拉取。首次观测时间不能代替披露时刻。尚未引入完整 PIT 回放和 Parquet。
 
 ## 规划与边界
 

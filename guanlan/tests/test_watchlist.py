@@ -10,6 +10,7 @@ from guanlan.api import create_app
 from guanlan.collection import feeds
 from guanlan.collection.catalog import (
     FEEDS,
+    GROUPS,
     OWNER,
     Selection,
     approved,
@@ -17,6 +18,11 @@ from guanlan.collection.catalog import (
     resolve_targets,
 )
 from guanlan.collection.engine import normalize
+from guanlan.collection.tables import (
+    DATASET_TABLES,
+    create_table_ddl,
+    incremental_ranges,
+)
 from guanlan.market import routing
 from guanlan.market.contracts import RawDaily
 from guanlan.market.providers import tencent
@@ -26,8 +32,24 @@ from pydantic import ValidationError
 
 def test_selection_without_markets_and_symbols():
     """新版计划配置无需手工填写市场和股票范围，且支持自动推导目标。"""
-    plan = Selection(source="auto", datasets=["日线", "行情快照"], years=3)
+    plan = Selection(source="auto", datasets=["日线", "指数"], years=3)
     assert plan.markets == [] and plan.symbols == []
+
+    # 实时类数据独立在 realtime 组，不与低频盘后组混在一起
+    assert "realtime" in GROUPS
+    assert OWNER["行情快照"] == "realtime"
+    assert OWNER["热榜"] == "realtime"
+    assert OWNER["市场汇总"] == "realtime"
+    assert OWNER["汇率"] == "realtime"
+    assert OWNER["日线"] == "prices"
+
+    # 56 张独立表映射完整且每张表可生成合法 DDL
+    assert len(DATASET_TABLES) == 56 and len(set(DATASET_TABLES.values())) == 56
+    for ds in DATASET_TABLES:
+        if ds != "日线":
+            ddl = create_table_ddl(ds)
+            assert f'CREATE TABLE IF NOT EXISTS "{DATASET_TABLES[ds]}"' in ddl
+            assert "UNIQUE (market, identity_key)" in ddl
 
     # 联网来源下「暂不支持联网」的数据集应被拒绝
     with pytest.raises(ValidationError):
@@ -35,8 +57,9 @@ def test_selection_without_markets_and_symbols():
 
     # 扩展联网数据集（如股本、席位、研报预测、汇率等）均可直接免市场配置
     assert Selection(source="auto", datasets=["股本", "板块目录"], years=3).markets == []
-    assert Selection(source="auto", datasets=["席位", "热榜", "两融"], years=1).markets == []
-    assert Selection(source="auto", datasets=["汇率", "宏观发布"], years=3).markets == []
+    assert Selection(source="auto", datasets=["席位", "两融"], years=1).markets == []
+    assert Selection(source="auto", datasets=["汇率", "热榜"], years=1).markets == []
+    assert Selection(source="auto", datasets=["宏观发布"], years=3).markets == []
     online_count = sum(1 for ds in OWNER if markets("auto", ds))
     offline_only = sorted(ds for ds in OWNER if not markets("auto", ds))
     assert online_count == 45
@@ -63,10 +86,55 @@ def test_selection_without_markets_and_symbols():
         ("日线", "HK", ["HK.00700"]),
         ("日线", "SH", ["SH.600519"]),
         ("日线", "SZ", ["SZ.300750"]),
-        ("行情快照", "HK", ["HK.00700"]),
-        ("行情快照", "SH", ["SH.600519"]),
-        ("行情快照", "SZ", ["SZ.300750"]),
+        ("指数", "HK", []),
+        ("指数", "SH", []),
+        ("指数", "SZ", []),
     ]
+
+    # 快照类（行情快照/热榜/汇率）同一天不同时间戳折叠为同一个 identity_key，每天只留最新一条
+    k1 = normalize(
+        "行情快照",
+        "SH",
+        {"security_id": "SH.600519", "quote_at": "2026-12-25T10:00:00+08:00", "last": "1500"},
+    )[0]
+    k2 = normalize(
+        "行情快照",
+        "SH",
+        {"security_id": "SH.600519", "quote_at": "2026-12-25T14:55:00+08:00", "last": "1520"},
+    )[0]
+    assert k1 == k2
+
+    fx1 = normalize(
+        "汇率",
+        "SH",
+        {"base": "USD", "quote": "CNY", "fix_at": "2026-12-25T09:30:00+08:00", "rate": "7.18"},
+    )[0]
+    fx2 = normalize(
+        "汇率",
+        "SH",
+        {"base": "USD", "quote": "CNY", "fix_at": "2026-12-25T16:30:00+08:00", "rate": "7.19"},
+    )[0]
+    assert fx1 == fx2
+
+    # 增量水位窗口策略验证
+    assert incremental_ranges(
+        "行情快照", date(2024, 1, 1), date(2026, 12, 25), date(2025, 1, 1), date(2026, 12, 24)
+    ) == [(date(2026, 12, 25), date(2026, 12, 25))]
+    assert incremental_ranges(
+        "龙虎榜", date(2025, 1, 1), date(2026, 12, 25), date(2025, 1, 1), date(2026, 12, 20)
+    ) == [(date(2026, 12, 13), date(2026, 12, 25))]
+    assert incremental_ranges(
+        "龙虎榜", date(2024, 1, 1), date(2026, 12, 25), date(2025, 1, 1), date(2026, 12, 20)
+    ) == [
+        (date(2024, 1, 1), date(2025, 1, 1)),
+        (date(2026, 12, 13), date(2026, 12, 25)),
+    ]
+    assert (
+        incremental_ranges(
+            "日历", date(2025, 1, 1), date(2026, 12, 25), date(2024, 1, 1), date(2026, 12, 31)
+        )
+        == []
+    )
 
     # 仅支持 A 股的数据集在自选含港股时不会报错，自动仅匹配沪深自选股
     flow_plan = Selection(source="eastmoney", datasets=["资金分档", "龙虎榜"], years=1)

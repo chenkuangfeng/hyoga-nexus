@@ -427,7 +427,7 @@ export function JobsPage({
   return (
     <PageContainer
       title="计划任务与执行日志"
-      subTitle="统一管理六类采集任务的调度频率（每日定时 / 固定间隔 / Cron）、启停状态、手动触发、中止运行及历史执行日志。"
+      subTitle="统一管理七类采集任务（实时高频与低频盘后分离）的调度频率、启停状态、手动触发、中止运行及历史执行日志。"
       tags={
         activeCount > 0 ? (
           <Tag color="processing">{activeCount} 个任务执行或排队中</Tag>
