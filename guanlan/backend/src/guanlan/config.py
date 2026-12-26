@@ -23,3 +23,8 @@ class Settings(BaseSettings):
     def db(self) -> Connection:
         """返回按事务使用的连接，离开上下文自动提交或回滚。"""
         return connect(self.database_url, row_factory=dict_row, connect_timeout=5)
+
+    # 订阅预算只约束新增研究需求，原有自选和公共任务沿用原配置。
+    research_budget_gb: float = Field(default=300, gt=0)
+    research_reserve_gb: float = Field(default=50, ge=0)
+    research_volume: str = "."

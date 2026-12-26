@@ -114,11 +114,11 @@ def dictionary():
         path = Path(__file__).resolve().parents[4] / "docs/design/collection-fields.csv"
     result = {}
     with path.open(encoding="utf-8-sig") as stream:
-        for _, ds, market, _, _, _, key, field, name, unit, rule in list(
+        for batch, ds, market, _, _, _, key, field, name, unit, rule in list(
             csv.reader(stream)
         )[1:]:
             item = result.setdefault(
-                ds, {"keys": key.split(","), "market": market, "fields": {}}
+                ds, {"keys": key.split(","), "market": market, "fields": {}, "batch": batch}
             )
             item["fields"][field] = [name, unit, rule]
     if set(result) - {"溯源", "覆盖"} != set(OWNER):

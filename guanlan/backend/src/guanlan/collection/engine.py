@@ -17,6 +17,8 @@ from ..market.pacing import SourceError, cooldown, reserve
 from ..market.repository import DAILY_CONFLICT
 from ..market.routing import retry_seconds
 from ..market.windows import ZONE, cutoff, start_date
+from ..research import cache as research_cache
+from ..research import planner
 from ..service import audit
 from . import calendars, coverage, events, feeds, query
 from .catalog import (
@@ -34,6 +36,7 @@ from .tables import (
     table_columns,
     table_name,
 )
+from .tet import Fetcher
 
 
 class Stopped(Exception):
@@ -155,6 +158,12 @@ def enqueue_stock(db: Connection, symbol: str, key: str) -> dict | None:
 def guard(db, task, progress):
     """持有计划共享锁到本次事务结束，缩小范围或调整来源时终止旧快照。"""
     payload = task["payload"]
+    if task.get("vendor") and not planner.allowed(db, task["vendor"]):
+        raise Stopped
+    if "research" in payload:
+        if not planner.authorized(db, payload, task["settings"]) or not sync.heartbeat(db, task, progress):
+            raise Stopped
+        return
     if "stock_symbol" in payload:
         # 移出再加入也不能恢复旧授权。
         if not db.execute(
@@ -245,9 +254,13 @@ def normalize(ds, market, row):
             raise ValueError("identity")
         # 仅核对显式给出的换算关系，缺单位时不推测每手股数。
         multiplier = {"share": 1, "lot_100": 100}.get(row.get("volume_unit"))
-        if multiplier and "raw_volume" in row and "volume" in row:
-            if Decimal(row["raw_volume"]) * multiplier != Decimal(row["volume"]):
-                raise ValueError("invalid_bar")
+        if (
+            multiplier
+            and "raw_volume" in row
+            and "volume" in row
+            and Decimal(row["raw_volume"]) * multiplier != Decimal(row["volume"])
+        ):
+            raise ValueError("invalid_bar")
         # 停牌时可为零，缺失值已按字典移除。涨跌额和涨跌幅允许为负。
         for field in ("raw_volume", "volume", "amount", "turnover", "amplitude"):
             if field in row and Decimal(row[field]) < 0:
@@ -370,7 +383,7 @@ def store_daily(db, task, market, source, rows):
            """ + DAILY_CONFLICT,
         (source, task["id"], Jsonb(records)),
     )
-    if min_day and not task.get("payload", {}).get("repair"):
+    if min_day and not task.get("payload", {}).get("repair") and "research" not in task.get("payload", {}):
         for sym in sorted(symbols):
             db.execute(
                 """INSERT INTO daily_source(symbol,name,checked_at,requested_from)
@@ -528,7 +541,7 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, st
     with cfg.db() as db:
         guard(db, task, progress)
         for market in markets:
-            bounds = _read_cursors(db, ds, market, symbols).get(stock or "", (None, None))
+            bounds = (None, None) if "research" in task["payload"] else _read_cursors(db, ds, market, symbols).get(stock or "", (None, None))
             groups.setdefault(bounds, []).append(market)
 
     for bounds, exchanges in groups.items():
@@ -549,7 +562,8 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, st
                 for market, rows in batches.items():
                     if rows:
                         written += store(db, task, ds, market, "eastmoney", list(rows.values()))
-                    _advance_cursors(db, ds, market, symbols, lo, hi)
+                    if "research" not in task["payload"]:
+                        _advance_cursors(db, ds, market, symbols, lo, hi)
                 guard(db, task, progress)
             item["received"] += sum(len(rows) for rows in batches.values())
             item["written"] += written
@@ -621,7 +635,11 @@ def run(cfg, task):
     plan = task["payload"]["selection"]
     source = ""
     end = datetime.fromisoformat(task["payload"]["end"]).date()
-    start = start_date(end, plan["years"])
+    fetcher = Fetcher(normalize)
+    research = "research" in task["payload"]
+    if research:
+        task["settings"] = cfg
+    start = date.fromisoformat(task["payload"]["start"]) if research else start_date(end, plan["years"])
     results = []
     cache = {}
 
@@ -692,10 +710,13 @@ def run(cfg, task):
 
     with CollectionClient(plan, before_retry, heartbeat) as client:
         for index, (ds, market, symbols, symbol) in enumerate(parts):
+            task.pop("vendor", None)
             progress = 10 + int(index * 85 / len(parts))
             item = {
                 "symbol": symbol or f"{'/'.join(event_markets.get(ds, [market]))} · {ds}",
                 "mode": "collection",
+                "dataset": ds,
+                "market": market,
                 "years": plan["years"],
                 "written": 0,
                 "received": 0,
@@ -727,6 +748,12 @@ def run(cfg, task):
                 continue
             stopped = False
             for source in choices:
+                with cfg.db() as db:
+                    if not planner.allowed(db, source):
+                        item["attempts"].append({"provider": source, "error": "source_disabled"})
+                        item["error"] = "source_disabled"
+                        continue
+                task["vendor"] = source
                 if source == "tencent" and ds == "日线":
                     try:
                         sync.collect(
@@ -798,7 +825,9 @@ def run(cfg, task):
 
                     # 按水位线为每只股/市场分组计算增量日期区间
                     window_groups: dict[tuple[date, date], list[str]] = {}
-                    if repair:
+                    if research:
+                        window_groups[(start, end)] = symbols
+                    elif repair:
                         day = date.fromisoformat(repair["day"])
                         window_groups[(day, day)] = symbols
                     elif source == "csv":
@@ -835,26 +864,18 @@ def run(cfg, task):
                     batch_by_key: dict[str, dict] = {}
                     completed_windows = []
                     for (win_start, win_end), win_symbols in window_groups.items():
-                        incoming = (
-                            feeds.files(cfg.inbox, ds, market)
-                            if source == "csv"
-                            else feeds.ADAPTERS[source](
-                                call, ds, market, win_symbols, win_start, win_end, cache
-                            )
-                        )
+                        window = fetcher.transform_query(source, ds, market, win_symbols, win_start, win_end)
+                        incoming = fetcher.extract_data(window, call, cfg.inbox, cache)
                         seen_days: set[tuple[str, str]] = set()
                         received_in_window = False
                         for n, row in enumerate(incoming):
                             if n and n % 2000 == 0:
                                 with cfg.db() as db:
                                     guard(db, task, progress)
-                            key, business, sid, body = normalize(ds, market, row)
-                            if (
-                                win_symbols
-                                and sid not in win_symbols
-                                or not str(win_start) <= business <= str(win_end)
-                            ):
+                            fact = fetcher.transform_data(window, row)
+                            if fact is None:
                                 continue
+                            key, business, sid, body = fact.key, fact.business, fact.symbol, fact.body
                             # 与腾讯整页校验一致，避免按响应顺序任取一条冲突行情。
                             if ds == "日线" and source != "csv":
                                 if (sid, business) in seen_days:
@@ -918,7 +939,7 @@ def run(cfg, task):
                             if ds == "日线"
                             else store(db, task, ds, market, source, batch)
                         )
-                        if source != "csv" and not repair:
+                        if source != "csv" and not repair and not research:
                             for win_start, win_end, win_symbols in completed_windows:
                                 _advance_cursors(
                                     db, cursor_dataset, market, win_symbols, win_start, win_end
@@ -947,4 +968,6 @@ def run(cfg, task):
                 "UPDATE job SET state=%s,result=%s,finished_at=now(),lease_until=NULL WHERE id=%s",
                 (state, Jsonb(results), task["id"]),
             )
+            if research and state == "succeeded":
+                research_cache.publish(db, task)
             audit(db, "collection_" + state)

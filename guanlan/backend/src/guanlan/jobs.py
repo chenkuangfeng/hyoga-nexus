@@ -74,12 +74,19 @@ def claim(db: Connection) -> dict | None:
     """并发跳过锁定行。过期任务最多尝试三次，每次领取递增代次。"""
     db.execute("""UPDATE job SET state='failed',error='lease_exhausted',lease_until=NULL,finished_at=now()
         WHERE state='running' AND generation>=3 AND lease_until<=now()""")
+    # 只串行化领取，不占用任务执行期。其他任务仍能绕过已到并发上限的研究队列。
+    may_claim_research = db.execute(
+        "SELECT pg_try_advisory_xact_lock(hashtext(current_schema()), 12004) AS acquired"
+    ).fetchone()["acquired"]
     return db.execute("""UPDATE job SET state='running',generation=generation+1,
         lease_until=now()+interval '30 seconds',progress=10
-        WHERE id=(SELECT id FROM job WHERE state='queued' OR
-        (state='running' AND lease_until<=now() AND generation<3)
+        WHERE id=(SELECT id FROM job WHERE (state='queued' OR
+        (state='running' AND lease_until<=now() AND generation<3))
+        AND (NOT (payload ? 'research') OR (%s AND
+             (SELECT count(*) FROM job WHERE state='running' AND lease_until>now()
+              AND payload ? 'research') < 4))
         ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING id,generation,payload,kind,schedule_code""").fetchone()
+        RETURNING id,generation,payload,kind,schedule_code""", (may_claim_research,)).fetchone()
 
 
 def publish(

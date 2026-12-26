@@ -435,6 +435,11 @@ def refresh_live_quotes(db: Connection, subset: QuoteRefreshRequest | None = Non
 
     refreshed = 0
     failed: list[str] = []
+    from fastapi import HTTPException
+
+    from .research.planner import allowed
+    if not allowed(db, "tencent"):
+        raise HTTPException(409, "source_disabled")
     with httpx.Client(timeout=8, follow_redirects=False) as client:
         for market, mkt_symbols in by_market.items():
             batch = []

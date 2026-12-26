@@ -9,7 +9,7 @@
 
 ## 数据中心
 
-[分组采集与数据浏览](design/grouped-collection.md)说明来源、文件格式和七类任务。参见[生效日查询、成分观测及日线补采](design/coverage.md)。浏览页默认只加载目录，选择数据集后请求记录。个股总览从自选列表打开。
+[采集与证据](design/research.md)说明订阅、动态事件、容量、版本和时点回放。[分组采集与数据浏览](design/grouped-collection.md)说明来源、文件格式和七类任务。参见[生效日查询、成分观测及日线补采](design/coverage.md)。浏览页默认只加载目录，选择数据集后请求记录。个股总览从自选列表打开。
 
 POST /api/v1/watchlist/items/{symbol}/collect 返回任务编号和复用标记。独立任务以自选行加锁去重，按代码和加入时间复核资格，自动择源，每分钟限 60 次，结果见最近执行日志。
 

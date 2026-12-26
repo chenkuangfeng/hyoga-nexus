@@ -22,6 +22,7 @@ from .background import background
 from .collection import coverage, engine, query
 from .collection.catalog import Selection, supported
 from .config import Settings
+from .research.api import router as research_router
 
 
 class Login(BaseModel):
@@ -108,6 +109,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             yield db
 
     authenticated = Depends(session, scope="function")
+    app.include_router(research_router(cfg, authenticated))
 
     @app.get("/health")
     def health():

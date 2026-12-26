@@ -4,7 +4,7 @@
 
 ## 1. OpenBB 式 TET 适配器与多源降级路由
 
-所有外部数据源实现统一的泛型 `Fetcher[Q, R]` 三段式协议：
+当前分组适配器与专用入口的边界见[采集与证据](research.md)。目标协议为统一的泛型 `Fetcher[Q, R]` 三段式协议：
 1. `transform_query(params) -> Q`：校验并标准化跨市场证券代码（`600519.SH`、`000001.SZ`、`830799.BJ`/`920xxx.BJ` 北交所新号段优先路由防误判为沪 B、`00700.HK`）、日期区间与复权口径（`none` / `qfq` / `hfq`）。
 2. `aextract_data(query, credentials) -> Raw`：经按源隔离的令牌桶限流器与随机抖动节流（如东财域名串行/低并发防封护栏）发起异步请求；商业源凭据仅通过平台短时句柄按次解析，不落日志或快照。
 3. `transform_data(query, raw) -> AnnotatedResult[R]`：映射为强类型领域 DTO，并封装不可变 `DataProvenance`：

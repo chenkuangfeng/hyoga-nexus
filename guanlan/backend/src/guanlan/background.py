@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 from . import jobs
 from .config import Settings
+from .research import planner
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,8 @@ def _tick(cfg: Settings, role: str) -> float:
     if role == "scheduler":
         with cfg.db() as db:
             jobs.schedule(db)
+        with cfg.db() as db:
+            planner.tick(db, cfg)
         return 60
     return 0 if jobs.run_one(cfg) else 1
 
