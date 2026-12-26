@@ -9,7 +9,6 @@ import {
   Popconfirm,
   Select,
   Space,
-  Statistic,
   Tag,
   Tooltip,
   Typography,
@@ -21,9 +20,9 @@ import {
   FolderOutlined,
   FundOutlined,
   PlusOutlined,
-  ScheduleOutlined,
   SearchOutlined,
   StarFilled,
+  SyncOutlined,
 } from "@ant-design/icons";
 import {
   PageContainer,
@@ -33,7 +32,11 @@ import {
 } from "@ant-design/pro-components";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { queryClient, request } from "../api";
-import { formatPrice } from "../Market";
+import {
+  formatCompactNumber,
+  formatPrice,
+  formatRatioPct,
+} from "../Market";
 import type {
   PriceColorScheme,
   SecuritySuggestion,
@@ -65,17 +68,17 @@ interface WatchlistPageProps {
 
 /**
  * 「我的分析 · 我的自选」主页面。
- * 统一维护自选股与多对多自定义分组；全部自选股自动作为个股类计划任务的采集范围，
- * 点击任意自选股即可打开基于已入库多维数据的个股综合总览页。
+ * 紧凑聚焦股票实时行情与自定义分组，自动每 15 秒静默同步本地最新数据，并支持一键拉取实时快照。
  */
 export function WatchlistPage({
   colorScheme,
   onOpenStock,
-  onGoToSchedules,
   onWatchlistMutated,
 }: WatchlistPageProps) {
   const { message } = App.useApp();
-  const [selectedGroup, setSelectedGroup] = useState<number | "all" | "ungrouped">("all");
+  const [selectedGroup, setSelectedGroup] = useState<
+    number | "all" | "ungrouped"
+  >("all");
   const [marketFilter, setMarketFilter] = useState<string>("all");
   const [keyword, setKeyword] = useState("");
 
@@ -95,9 +98,12 @@ export function WatchlistPage({
   const [editingGroup, setEditingGroup] = useState<WatchlistGroup | null>(null);
   const [groupName, setGroupName] = useState("");
 
+  // 每 15 秒静默刷新本地最新行情与数据覆盖，切后台自动暂停
   const { data, isFetching, refetch } = useQuery<WatchlistResponse | null>({
     queryKey: ["watchlist"],
     queryFn: () => request<WatchlistResponse>("watchlist"),
+    refetchInterval: 15000,
+    refetchIntervalInBackground: false,
   });
 
   const { data: suggestions } = useQuery<SecuritySuggestion[] | null>({
@@ -116,15 +122,42 @@ export function WatchlistPage({
     onWatchlistMutated();
   };
 
+  const refreshQuotesMutation = useMutation({
+    mutationFn: () =>
+      request<{ refreshed: number; failed: string[]; refreshed_at: string }>(
+        "watchlist/refresh",
+        "POST",
+      ),
+    onSuccess: (res) => {
+      if (!res) return;
+      if (res.failed.length > 0) {
+        message.warning(
+          `已刷新 ${res.refreshed} 只最新行情，${res.failed.length} 只失败（${res.failed.slice(0, 3).join("、")}）`,
+        );
+      } else {
+        message.success(`已同步 ${res.refreshed} 只自选股最新行情`);
+      }
+      invalidate();
+    },
+    onError: (e: Error) => message.error(e.message),
+  });
+
   const addMutation = useMutation({
     mutationFn: (payload: {
       symbols: string[];
       group_ids: number[];
       note: string;
-    }) => request<{ added: number; total: number }>("watchlist/items", "POST", payload),
+    }) =>
+      request<{ added: number; total: number }>(
+        "watchlist/items",
+        "POST",
+        payload,
+      ),
     onSuccess: (res) => {
       message.success(
-        res ? `已加入自选（新增 ${res.added} 只，共处理 ${res.total} 只）` : "已加入自选",
+        res
+          ? `已加入自选（新增 ${res.added} 只，共处理 ${res.total} 只）`
+          : "已加入自选",
       );
       setAddOpen(false);
       setAddInput("");
@@ -143,7 +176,12 @@ export function WatchlistPage({
     }: {
       symbol: string;
       payload: { group_ids?: number[]; note?: string; name?: string };
-    }) => request(`watchlist/items/${encodeURIComponent(symbol)}`, "PATCH", payload),
+    }) =>
+      request(
+        `watchlist/items/${encodeURIComponent(symbol)}`,
+        "PATCH",
+        payload,
+      ),
     onSuccess: () => {
       message.success("已更新自选配置");
       setEditingItem(null);
@@ -190,7 +228,11 @@ export function WatchlistPage({
   const groups = data?.groups ?? [];
   const items = data?.items ?? [];
   const groupMap = useMemo(
-    () => Object.fromEntries(groups.map((g) => [g.id, g])) as Record<number, WatchlistGroup>,
+    () =>
+      Object.fromEntries(groups.map((g) => [g.id, g])) as Record<
+        number,
+        WatchlistGroup
+      >,
     [groups],
   );
 
@@ -215,8 +257,13 @@ export function WatchlistPage({
   const filteredItems = useMemo(() => {
     const q = keyword.trim().toUpperCase();
     return items.filter((item) => {
-      if (selectedGroup === "ungrouped" && item.group_ids.length > 0) return false;
-      if (typeof selectedGroup === "number" && !item.group_ids.includes(selectedGroup)) {
+      if (selectedGroup === "ungrouped" && item.group_ids.length > 0) {
+        return false;
+      }
+      if (
+        typeof selectedGroup === "number" &&
+        !item.group_ids.includes(selectedGroup)
+      ) {
         return false;
       }
       if (marketFilter !== "all" && item.market !== marketFilter) return false;
@@ -232,13 +279,10 @@ export function WatchlistPage({
     });
   }, [items, selectedGroup, marketFilter, keyword]);
 
-  const syncedCount = useMemo(
-    () => items.filter((i) => i.bars > 0 || Object.keys(i.datasets).length > 0).length,
-    [items],
-  );
-
   const upColor = colorScheme === "cn" ? "#cf1322" : "#13855f";
   const downColor = colorScheme === "cn" ? "#13855f" : "#cf1322";
+  const signColor = (v: number | null | undefined) =>
+    v == null ? undefined : v > 0 ? upColor : v < 0 ? downColor : undefined;
 
   const openEditDrawer = (item: WatchlistItem) => {
     setEditingItem(item);
@@ -263,9 +307,13 @@ export function WatchlistPage({
     {
       title: "股票",
       key: "stock",
-      width: 200,
+      fixed: "left",
+      width: 185,
       render: (_, item) => {
-        const mk = MARKET_META[item.market] ?? { label: item.market, color: "default" };
+        const mk = MARKET_META[item.market] ?? {
+          label: item.market,
+          color: "default",
+        };
         return (
           <div>
             <Space size={6} align="center">
@@ -286,9 +334,18 @@ export function WatchlistPage({
               >
                 {item.name || item.symbol}
               </Button>
+              {item.status === "S" && (
+                <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+                  停牌
+                </Tag>
+              )}
             </Space>
             <div style={{ marginTop: 2 }}>
-              <Typography.Text type="secondary" className="gl-tabular" style={{ fontSize: 12 }}>
+              <Typography.Text
+                type="secondary"
+                className="gl-tabular"
+                style={{ fontSize: 12 }}
+              >
                 {item.symbol}
               </Typography.Text>
             </div>
@@ -297,9 +354,149 @@ export function WatchlistPage({
       },
     },
     {
+      title: "最新价",
+      key: "price",
+      align: "right",
+      width: 120,
+      sorter: (a, b) => (a.latest_close ?? -Infinity) - (b.latest_close ?? -Infinity),
+      render: (_, item) => {
+        const timeLabel = item.quote_at
+          ? `快照 ${new Date(item.quote_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+          : item.latest_day
+            ? `收盘 ${item.latest_day.slice(5)}`
+            : "待同步";
+        return (
+          <div className="gl-tabular">
+            <Typography.Text
+              strong
+              style={{
+                fontSize: 15,
+                color: signColor(item.change_pct),
+              }}
+            >
+              {formatPrice(item.latest_close, item.currency)}
+            </Typography.Text>
+            <div>
+              <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                {timeLabel}
+              </Typography.Text>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      title: "涨跌幅 / 额",
+      key: "change",
+      align: "right",
+      width: 118,
+      sorter: (a, b) => (a.change_pct ?? -Infinity) - (b.change_pct ?? -Infinity),
+      render: (_, item) => {
+        const pct = item.change_pct;
+        const chg = item.change;
+        const color = signColor(pct ?? chg);
+        return (
+          <div className="gl-tabular">
+            <Typography.Text strong style={{ color }}>
+              {pct == null ? "—" : `${pct > 0 ? "+" : ""}${pct.toFixed(2)}%`}
+            </Typography.Text>
+            <div>
+              <Typography.Text style={{ fontSize: 12, color }} type={color ? undefined : "secondary"}>
+                {chg == null
+                  ? "—"
+                  : `${chg > 0 ? "+" : ""}${formatPrice(chg, item.currency)}`}
+              </Typography.Text>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      title: "今开 / 最高 / 最低",
+      key: "ohl",
+      align: "right",
+      width: 168,
+      render: (_, item) => (
+        <div className="gl-tabular" style={{ fontSize: 12 }}>
+          <div>
+            <Typography.Text type="secondary">开 </Typography.Text>
+            <span>{formatPrice(item.open, item.currency)}</span>
+            <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
+              昨{" "}
+            </Typography.Text>
+            <span>{formatPrice(item.prev_close, item.currency)}</span>
+          </div>
+          <div>
+            <Typography.Text type="secondary">高 </Typography.Text>
+            <span>{formatPrice(item.high, item.currency)}</span>
+            <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
+              低{" "}
+            </Typography.Text>
+            <span>{formatPrice(item.low, item.currency)}</span>
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "成交量 / 成交额",
+      key: "vol_amt",
+      align: "right",
+      width: 132,
+      sorter: (a, b) => (a.amount ?? -Infinity) - (b.amount ?? -Infinity),
+      render: (_, item) => (
+        <div className="gl-tabular" style={{ fontSize: 12 }}>
+          <div>
+            <Tooltip
+              title={
+                item.volume != null
+                  ? `${Number(item.volume).toLocaleString()} 股`
+                  : undefined
+              }
+            >
+              <span>{formatCompactNumber(item.volume)}</span>
+            </Tooltip>
+          </div>
+          <div>
+            <Tooltip
+              title={
+                item.amount != null
+                  ? `${Number(item.amount).toLocaleString()} ${item.currency}`
+                  : undefined
+              }
+            >
+              <Typography.Text type="secondary">
+                {formatCompactNumber(item.amount)}
+              </Typography.Text>
+            </Tooltip>
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "换手 / 估值",
+      key: "turnover_val",
+      align: "right",
+      width: 136,
+      render: (_, item) => (
+        <div className="gl-tabular" style={{ fontSize: 12 }}>
+          <div>
+            <Typography.Text type="secondary">换 </Typography.Text>
+            <span>{formatRatioPct(item.turnover)}</span>
+          </div>
+          <div>
+            <Typography.Text type="secondary">PE/PB </Typography.Text>
+            <span>
+              {item.pe_ttm != null ? Number(item.pe_ttm).toFixed(1) : "—"} /{" "}
+              {item.pb != null ? Number(item.pb).toFixed(2) : "—"}
+            </span>
+          </div>
+        </div>
+      ),
+    },
+    {
       title: "自定义分组",
       key: "groups",
-      width: 190,
+      width: 165,
       render: (_, item) => (
         <div className="gl-chip-list">
           {item.group_ids.length > 0 ? (
@@ -320,75 +517,15 @@ export function WatchlistPage({
       ),
     },
     {
-      title: "最新价 / 涨跌",
-      key: "price",
-      align: "right",
-      width: 150,
-      render: (_, item) => {
-        const pct = item.change_pct;
-        const pctColor =
-          pct == null ? undefined : pct > 0 ? upColor : pct < 0 ? downColor : undefined;
-        return (
-          <div className="gl-tabular">
-            <Typography.Text strong>
-              {formatPrice(item.latest_close, item.currency)}
-            </Typography.Text>
-            {pct != null && (
-              <span
-                style={{
-                  marginLeft: 6,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: pctColor,
-                }}
-              >
-                {pct > 0 ? "+" : ""}
-                {pct.toFixed(2)}%
-              </span>
-            )}
-            <div>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                {item.latest_day || "待采集"}
-              </Typography.Text>
-            </div>
-          </div>
-        );
-      },
-    },
-    {
-      title: "已抓取数据",
-      key: "datasets",
-      width: 230,
-      render: (_, item) => {
-        const entries = Object.entries(item.datasets);
-        if (!entries.length) {
-          return (
-            <Tag color="default">等待计划任务抓取</Tag>
-          );
-        }
-        return (
-          <div className="gl-chip-list">
-            {entries.slice(0, 4).map(([ds, count]) => (
-              <Tag key={ds} color={ds === "日线" ? "processing" : "default"} style={{ marginInlineEnd: 0 }}>
-                {ds} {count}
-              </Tag>
-            ))}
-            {entries.length > 4 && (
-              <Tooltip title={entries.map(([d, c]) => `${d} (${c})`).join("、")}>
-                <Tag style={{ marginInlineEnd: 0 }}>+{entries.length - 4}</Tag>
-              </Tooltip>
-            )}
-          </div>
-        );
-      },
-    },
-    {
       title: "备注",
       dataIndex: "note",
-      width: 160,
+      width: 130,
       render: (_, item) =>
         item.note ? (
-          <Typography.Text ellipsis={{ tooltip: item.note }} style={{ maxWidth: 150 }}>
+          <Typography.Text
+            ellipsis={{ tooltip: item.note }}
+            style={{ maxWidth: 120 }}
+          >
             {item.note}
           </Typography.Text>
         ) : (
@@ -398,7 +535,8 @@ export function WatchlistPage({
     {
       title: "操作",
       key: "actions",
-      width: 195,
+      fixed: "right",
+      width: 175,
       align: "right",
       render: (_, item) => (
         <Space size={4} wrap>
@@ -444,8 +582,17 @@ export function WatchlistPage({
   return (
     <PageContainer
       title="我的自选"
-      subTitle="统一管理关注的沪深京港股票与自定义分组；自选中的全部股票会自动纳入计划任务的数据获取范围，点击股票查看基于已抓取数据的综合情况。"
+      subTitle="展示自选股最新行情与分组（每 15 秒自动同步最新数据），全部自选股自动纳入数据采集，点开个股看综合总览。"
       extra={[
+        <Button
+          key="sync-quotes"
+          icon={<SyncOutlined spin={refreshQuotesMutation.isPending} />}
+          loading={refreshQuotesMutation.isPending}
+          disabled={items.length === 0}
+          onClick={() => refreshQuotesMutation.mutate()}
+        >
+          同步最新行情
+        </Button>,
         <Button
           key="new-group"
           icon={<FolderAddOutlined />}
@@ -470,74 +617,7 @@ export function WatchlistPage({
         </Button>,
       ]}
     >
-      <div className="gl-stats-grid">
-        <ProCard bordered>
-          <Statistic
-            title="自选股票"
-            value={items.length}
-            suffix="只"
-            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
-          />
-          <div style={{ marginTop: 6 }}>
-            {(data?.markets ?? []).length > 0 ? (
-              <Space size={4} wrap>
-                {(data?.markets ?? []).map((m) => (
-                  <Tag key={m} color={MARKET_META[m]?.color}>
-                    {MARKET_META[m]?.label ?? m}
-                  </Tag>
-                ))}
-              </Space>
-            ) : (
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                尚未添加标的
-              </Typography.Text>
-            )}
-          </div>
-        </ProCard>
-        <ProCard bordered>
-          <Statistic
-            title="自定义分组"
-            value={groups.length}
-            suffix="个"
-            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
-          />
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            未分组 {ungroupedCount} 只
-          </Typography.Text>
-        </ProCard>
-        <ProCard bordered>
-          <Statistic
-            title="已有抓取数据"
-            value={syncedCount}
-            suffix={`/ ${items.length}`}
-            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
-          />
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            点开个股可看多维总览
-          </Typography.Text>
-        </ProCard>
-        <ProCard bordered>
-          <div className="gl-auto-sync-card">
-            <div>
-              <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-                数据采集联动
-              </Typography.Text>
-              <div style={{ marginTop: 6 }}>
-                <Tag color="success">全部自选自动纳入采集</Tag>
-              </div>
-            </div>
-            <Button
-              size="small"
-              icon={<ScheduleOutlined />}
-              onClick={onGoToSchedules}
-            >
-              计划任务
-            </Button>
-          </div>
-        </ProCard>
-      </div>
-
-      <ProCard bordered style={{ marginBottom: 16 }}>
+      <ProCard bordered style={{ marginBottom: 14 }} bodyStyle={{ padding: "12px 16px" }}>
         <div className="gl-watchlist-groups-bar">
           <div className="gl-chip-list">
             <Button
@@ -587,23 +667,37 @@ export function WatchlistPage({
               </Space.Compact>
             ))}
           </div>
+          {data?.refreshed_at && (
+            <Typography.Text
+              type="secondary"
+              className="gl-tabular"
+              style={{ fontSize: 12 }}
+            >
+              刷新于{" "}
+              {new Date(data.refreshed_at).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+              })}
+            </Typography.Text>
+          )}
         </div>
       </ProCard>
 
       <ProTable<WatchlistItem>
         headerTitle={
           selectedGroup === "all"
-            ? "全部自选股"
+            ? "自选行情列表"
             : selectedGroup === "ungrouped"
               ? "未分组自选股"
               : `分组 · ${groupMap[selectedGroup]?.name ?? ""}`
         }
         rowKey="symbol"
         search={false}
-        loading={isFetching}
+        loading={isFetching && !data}
         dataSource={filteredItems}
         columns={columns}
-        scroll={{ x: 960 }}
+        scroll={{ x: "max-content" }}
         pagination={
           filteredItems.length > 20
             ? { pageSize: 20, showSizeChanger: true }
@@ -811,7 +905,10 @@ export function WatchlistPage({
             <Form.Item label="证券代码">
               <Input value={editingItem.symbol} disabled />
             </Form.Item>
-            <Form.Item label="显示名称" extra="留空时自动使用已抓取的行情或名录名称。">
+            <Form.Item
+              label="显示名称"
+              extra="留空时自动使用已抓取的行情或名录名称。"
+            >
               <Input
                 maxLength={64}
                 value={editName}

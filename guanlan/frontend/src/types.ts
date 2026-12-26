@@ -129,11 +129,22 @@ export interface WatchlistItem {
   added_at: string;
   group_ids: number[];
   latest_day: string | null;
+  quote_at?: string | null;
+  price_source?: "snapshot" | "daily" | null;
+  status?: string | null;
   first_day: string | null;
   bars: number;
   latest_close: number | null;
   prev_close: number | null;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  change?: number | null;
   change_pct: number | null;
+  amplitude?: number | null;
+  volume?: number | null;
+  amount?: number | null;
+  turnover?: number | null;
   currency: string;
   provider: string | null;
   checked_at: string | null;
@@ -146,6 +157,7 @@ export interface WatchlistResponse {
   groups: WatchlistGroup[];
   items: WatchlistItem[];
   markets: string[];
+  refreshed_at?: string;
 }
 
 export interface SecuritySuggestion {

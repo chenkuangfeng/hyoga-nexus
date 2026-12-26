@@ -169,6 +169,29 @@ def tencent(call, ds, market, symbols, start, end, cache):
                 "source_status": parts[40],
             }
         else:
+            def _opt(idx: int):
+                return (
+                    parts[idx]
+                    if len(parts) > idx and parts[idx] not in ("", "-", "--")
+                    else None
+                )
+
+            raw_vol = _opt(6)
+            is_hk = market == "HK"
+            vol_shares = None
+            if raw_vol is not None:
+                try:
+                    vol_shares = str(Decimal(raw_vol) * (1 if is_hk else 100))
+                except Exception:  # noqa: BLE001
+                    vol_shares = None
+            raw_amt = _opt(37)
+            amt_yuan = None
+            if raw_amt is not None:
+                try:
+                    amt_yuan = str(Decimal(raw_amt) * (1 if is_hk else 10000))
+                except Exception:  # noqa: BLE001
+                    amt_yuan = None
+
             yield {
                 "security_id": symbol,
                 "quote_at": stamp.isoformat(),
@@ -179,6 +202,15 @@ def tencent(call, ds, market, symbols, start, end, cache):
                 "low": parts[34],
                 "raw_volume": parts[6],
                 "status": parts[40],
+                "name": _opt(1),
+                "change": _opt(31),
+                "change_pct": ratio(_opt(32)),
+                "volume": vol_shares,
+                "amount": amt_yuan,
+                "turnover": ratio(_opt(38)),
+                "pe_ttm": _opt(39),
+                "amplitude": ratio(_opt(43)),
+                "pb": _opt(46),
             }
 
 

@@ -31,6 +31,12 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
   await page.keyboard.press("Enter");
   await page.getByText("数据浏览", { exact: true }).first().click();
   await expect(page.getByText("腾讯控股")).toBeVisible();
+  // 顶部统计卡片已移除，列表中直接呈现当前股票最新价/涨跌幅/今开最高最低/成交量额/换手估值
+  await expect(page.getByText("数据采集联动")).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "最新价" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "今开 / 最高 / 最低" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "成交量 / 成交额" })).toBeVisible();
+  await page.getByRole("button", { name: /同步最新行情/ }).click();
   const resp = page.waitForResponse((r) =>
     r.url().endsWith("/api/v1/schedules/prices/run"),
   );
@@ -93,7 +99,18 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       bars: 90,
       latest_close: 418.2,
       prev_close: 412.0,
+      open: 413.0,
+      high: 420.5,
+      low: 411.2,
+      change: 6.2,
       change_pct: 1.5,
+      volume: 18500000,
+      amount: 7650000000,
+      turnover: 0.002,
+      pe_ttm: 18.5,
+      pb: 3.9,
+      price_source: "snapshot",
+      quote_at: "2026-12-26T06:55:00Z",
       currency: "HKD",
       provider: "tencent",
       checked_at: "2026-12-26T06:05:00Z",
@@ -212,6 +229,11 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     }
     if (!loggedIn) {
       return route.fulfill({ status: 401, json: { detail: "login_required" } });
+    }
+    if (path === "watchlist/refresh" && req.method() === "POST") {
+      return route.fulfill({
+        json: { refreshed: watchlistItems.length, failed: [], refreshed_at: "2026-12-26T07:02:00Z" },
+      });
     }
     if (path === "watchlist" && req.method() === "GET") {
       const counts = new Map<number, number>();
@@ -488,6 +510,12 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByText("数据中心", { exact: true })).toBeVisible();
   await expect(page.getByText("系统与安全", { exact: true })).toBeVisible();
   await expect(page.getByText("腾讯控股")).toBeVisible();
+  // 顶部统计卡片已移除，列表中直接呈现当前股票最新价/涨跌幅/今开最高最低/成交量额/换手估值
+  await expect(page.getByText("数据采集联动")).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "最新价" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "今开 / 最高 / 最低" })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "成交量 / 成交额" })).toBeVisible();
+  await page.getByRole("button", { name: /同步最新行情/ }).click();
 
   // 2. 新建自定义分组并批量添加自选股
   await page.getByRole("button", { name: /新建分组/ }).click();

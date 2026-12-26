@@ -176,6 +176,11 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         """返回我的自选列表与自定义分组统计。"""
         return watchlist.list_watchlist(db)
 
+    @app.post("/api/v1/watchlist/refresh")
+    def refresh_watchlist_quotes(db: Connection = authenticated):
+        """按用户显式触发同步自选股最新实时行情快照。"""
+        return watchlist.refresh_live_quotes(db)
+
     @app.post("/api/v1/watchlist/items", status_code=201)
     def add_watchlist_items(
         data: watchlist.WatchlistAddRequest, db: Connection = authenticated

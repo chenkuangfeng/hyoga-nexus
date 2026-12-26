@@ -6,13 +6,18 @@ import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
+from uuid import uuid4
 
+import httpx
 from psycopg import Connection
 from psycopg.errors import UniqueViolation
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, StringConstraints
 
+from .collection import engine, feeds
 from .collection.catalog import FEEDS, OWNER
 from .collection.tables import table_columns, table_name
+from .market.windows import ZONE
 from .service import audit, daily_symbols
 
 SYMBOL_PATTERN = r"^((SH|SZ|BJ)\.[0-9]{6}|HK\.[0-9]{5})$"
@@ -166,7 +171,9 @@ def _latest_snapshots_and_valuations(
     if not symbols:
         return {}, {}
     snap_rows = db.execute(
-        """SELECT DISTINCT ON (symbol) symbol, business_date, provider, last, extra
+        """SELECT DISTINCT ON (symbol)
+                  symbol, business_date, provider, quote_at,
+                  last, prev_close, open, high, low, raw_volume, status, extra, updated_at
            FROM quote_snapshot
            WHERE symbol = ANY(%s)
            ORDER BY symbol, business_date DESC, updated_at DESC""",
@@ -174,7 +181,7 @@ def _latest_snapshots_and_valuations(
     ).fetchall()
     val_rows = db.execute(
         """SELECT DISTINCT ON (symbol) symbol, business_date, provider,
-                  CASE WHEN upper(basis) IN ('TTM', 'TTM/MRQ') THEN pe END AS pe_ttm,
+                  CASE WHEN upper(COALESCE(basis, '')) IN ('TTM', 'TTM/MRQ', '') THEN pe END AS pe_ttm,
                   pb, extra
            FROM valuation_daily
            WHERE symbol = ANY(%s)
@@ -185,7 +192,18 @@ def _latest_snapshots_and_valuations(
         r["symbol"]: {
             "business_date": r["business_date"],
             "provider": r["provider"],
-            "body": {**(r["extra"] or {}), "last": _serialize_val(r["last"])},
+            "quote_at": r["quote_at"],
+            "updated_at": r["updated_at"],
+            "body": {
+                **(r["extra"] or {}),
+                "last": _serialize_val(r["last"]),
+                "prev_close": _serialize_val(r["prev_close"]),
+                "open": _serialize_val(r["open"]),
+                "high": _serialize_val(r["high"]),
+                "low": _serialize_val(r["low"]),
+                "raw_volume": _serialize_val(r["raw_volume"]),
+                "status": r["status"],
+            },
         }
         for r in snap_rows
     }
@@ -205,13 +223,18 @@ def _latest_snapshots_and_valuations(
 
 
 def list_watchlist(db: Connection) -> dict:
-    """返回完整自选视图：自定义分组列表 + 含最新行情与数据覆盖摘要的自选股列表。"""
+    """返回完整自选视图：自定义分组列表 + 融合最新快照、日线与估值的当前股票情况列表。"""
     groups = list_groups(db)
     raw_items = db.execute(
         """SELECT w.symbol, w.market, w.name, w.note, w.added_at,
                   ds.name AS daily_name, ds.checked_at,
                   stats.first_day, stats.bars,
-                  b1.day AS latest_day, b1.closing AS latest_close,
+                  b1.day AS latest_day, b1.opening AS bar_open, b1.high AS bar_high,
+                  b1.low AS bar_low, b1.closing AS latest_close,
+                  b1.previous_close AS bar_prev_close, b1.change AS bar_change,
+                  b1.change_pct AS bar_change_pct, b1.amplitude AS bar_amplitude,
+                  b1.volume AS bar_volume, b1.raw_volume AS bar_raw_volume,
+                  b1.amount AS bar_amount, b1.turnover AS bar_turnover,
                   b1.currency, b1.provider,
                   b2.closing AS prev_close,
                   COALESCE(
@@ -222,17 +245,19 @@ def list_watchlist(db: Connection) -> dict:
            FROM watchlist_item w
            LEFT JOIN daily_source ds ON ds.symbol = w.symbol
            LEFT JOIN LATERAL (
-             SELECT min(day) AS first_day, count(DISTINCT day)::integer AS bars
+             SELECT min(day) AS first_day, count(*)::integer AS bars
              FROM daily_bar WHERE symbol = w.symbol
            ) stats ON true
            LEFT JOIN LATERAL (
-             SELECT day, closing, currency, provider
-             FROM current_bar WHERE symbol = w.symbol
+             SELECT day, opening, high, low, closing, previous_close,
+                    change, change_pct, amplitude, volume, raw_volume,
+                    amount, turnover, currency, provider
+             FROM daily_bar WHERE symbol = w.symbol
              ORDER BY day DESC LIMIT 1
            ) b1 ON true
            LEFT JOIN LATERAL (
              SELECT closing
-             FROM current_bar WHERE symbol = w.symbol
+             FROM daily_bar WHERE symbol = w.symbol
              ORDER BY day DESC LIMIT 1 OFFSET 1
            ) b2 ON true
            ORDER BY w.added_at DESC, w.symbol ASC"""
@@ -246,30 +271,77 @@ def list_watchlist(db: Connection) -> dict:
     items: list[dict] = []
     for row in raw_items:
         sym = row["symbol"]
-        resolved_name = (
-            row["name"] or row["daily_name"] or fallback_names.get(sym) or ""
-        )
-        latest_day = row["latest_day"]
-        latest_close = (
-            float(row["latest_close"]) if row["latest_close"] is not None else None
-        )
-        prev_close = float(row["prev_close"]) if row["prev_close"] is not None else None
-        change_pct: float | None = None
-        provider = row["provider"]
-        if latest_close is not None and prev_close and prev_close > 0:
-            change_pct = round((latest_close - prev_close) / prev_close * 100, 2)
-
         snap = snapshots.get(sym)
-        if latest_close is None and snap and snap["body"].get("last") is not None:
-            try:
-                latest_close = float(snap["body"]["last"])
-            except (TypeError, ValueError):
-                pass
-        if change_pct is None and snap and snap["body"].get("pct_chg") is not None:
-            try:
-                change_pct = round(float(snap["body"]["pct_chg"]) * 100, 2)
-            except (TypeError, ValueError):
-                pass
+        sb = snap["body"] if snap else {}
+        resolved_name = (
+            row["name"]
+            or row["daily_name"]
+            or fallback_names.get(sym)
+            or (str(sb.get("name")) if sb.get("name") else "")
+        )
+
+        bar_day = row["latest_day"]
+        snap_day = snap["business_date"] if snap else None
+        use_snap = bool(
+            snap
+            and _num(sb.get("last")) is not None
+            and (bar_day is None or (snap_day is not None and snap_day >= bar_day))
+        )
+
+        if use_snap:
+            latest_price = _num(sb.get("last"))
+            prev_close = _num(sb.get("prev_close")) or _num(row["prev_close"])
+            open_price = _num(sb.get("open"))
+            high_price = _num(sb.get("high"))
+            low_price = _num(sb.get("low"))
+            change = _num(sb.get("change"))
+            if change is None and latest_price is not None and prev_close is not None:
+                change = round(latest_price - prev_close, 4)
+            snap_pct = _num(sb.get("change_pct"))
+            change_pct = (
+                round(snap_pct * 100, 2)
+                if snap_pct is not None
+                else (
+                    round((latest_price - prev_close) / prev_close * 100, 2)
+                    if latest_price is not None and prev_close and prev_close > 0
+                    else None
+                )
+            )
+            amplitude = _num(sb.get("amplitude"))
+            volume = _num(sb.get("volume")) or _num(sb.get("raw_volume"))
+            amount = _num(sb.get("amount"))
+            turnover = _num(sb.get("turnover"))
+            price_source = "snapshot"
+            latest_day = snap_day
+            quote_at = snap["quote_at"]
+            provider = snap["provider"]
+        else:
+            latest_price = _num(row["latest_close"])
+            prev_close = _num(row["bar_prev_close"]) or _num(row["prev_close"])
+            open_price = _num(row["bar_open"])
+            high_price = _num(row["bar_high"])
+            low_price = _num(row["bar_low"])
+            change = _num(row["bar_change"])
+            if change is None and latest_price is not None and prev_close is not None:
+                change = round(latest_price - prev_close, 4)
+            bar_pct = _num(row["bar_change_pct"])
+            change_pct = (
+                round(bar_pct * 100, 2)
+                if bar_pct is not None
+                else (
+                    round((latest_price - prev_close) / prev_close * 100, 2)
+                    if latest_price is not None and prev_close and prev_close > 0
+                    else None
+                )
+            )
+            amplitude = _num(row["bar_amplitude"])
+            volume = _num(row["bar_volume"]) or _num(row["bar_raw_volume"])
+            amount = _num(row["bar_amount"])
+            turnover = _num(row["bar_turnover"])
+            price_source = "daily" if latest_price is not None else None
+            latest_day = bar_day
+            quote_at = None
+            provider = row["provider"]
 
         counts = dict(ds_counts.get(sym, {}))
         bars = row["bars"] or 0
@@ -278,6 +350,8 @@ def list_watchlist(db: Connection) -> dict:
 
         val = valuations.get(sym)
         val_body = val["body"] if val else {}
+        pe_ttm = _num(val_body.get("pe_ttm")) or _num(sb.get("pe_ttm"))
+        pb = _num(val_body.get("pb")) or _num(sb.get("pb"))
 
         items.append(
             {
@@ -288,17 +362,28 @@ def list_watchlist(db: Connection) -> dict:
                 "added_at": row["added_at"],
                 "group_ids": list(row["group_ids"] or []),
                 "latest_day": latest_day,
+                "quote_at": quote_at,
+                "price_source": price_source,
+                "status": sb.get("status") if use_snap else None,
                 "first_day": row["first_day"],
                 "bars": bars,
-                "latest_close": latest_close,
+                "latest_close": latest_price,
                 "prev_close": prev_close,
+                "open": open_price,
+                "high": high_price,
+                "low": low_price,
+                "change": change,
                 "change_pct": change_pct,
+                "amplitude": amplitude,
+                "volume": volume,
+                "amount": amount,
+                "turnover": turnover,
                 "currency": row["currency"]
                 or ("HKD" if row["market"] == "HK" else "CNY"),
                 "provider": provider,
                 "checked_at": row["checked_at"],
-                "pe_ttm": val_body.get("pe_ttm"),
-                "pb": val_body.get("pb"),
+                "pe_ttm": pe_ttm,
+                "pb": pb,
                 "datasets": counts,
             }
         )
@@ -307,6 +392,88 @@ def list_watchlist(db: Connection) -> dict:
         "groups": groups,
         "items": items,
         "markets": sorted({i["market"] for i in items}),
+        "refreshed_at": datetime.now(ZONE).isoformat(),
+    }
+
+
+def refresh_live_quotes(db: Connection) -> dict:
+    """按用户显式触发，批量拉取自选股最新腾讯快照并直更写入 quote_snapshot（按日覆盖最新 1 条）。"""
+    symbols = list_symbols(db)
+    if not symbols:
+        return {
+            "refreshed": 0,
+            "failed": [],
+            "refreshed_at": datetime.now(ZONE).isoformat(),
+        }
+
+    now = datetime.now(ZONE)
+    job = db.execute(
+        """INSERT INTO job(kind, schedule_code, request_key, payload, trigger_type, state, progress)
+           VALUES ('collection', 'realtime', %s, %s, 'manual', 'running', 10)
+           RETURNING id, generation""",
+        (
+            f"watchlist:refresh:{uuid4().hex}",
+            Jsonb({"symbols": symbols, "source": "tencent", "dataset": "行情快照"}),
+        ),
+    ).fetchone()
+
+    by_market: dict[str, list[str]] = {}
+    for sym in symbols:
+        by_market.setdefault(sym.split(".")[0], []).append(sym)
+
+    refreshed = 0
+    failed: list[str] = []
+    with httpx.Client(timeout=8, follow_redirects=False) as client:
+        for market, mkt_symbols in by_market.items():
+            batch = []
+            for sym in mkt_symbols:
+                try:
+                    rows = list(
+                        feeds.tencent(
+                            lambda url, **kw: client.get(url, **kw),
+                            "行情快照",
+                            market,
+                            [sym],
+                            now.date(),
+                            now.date(),
+                            {},
+                        )
+                    )
+                    if not rows:
+                        failed.append(sym)
+                        continue
+                    key, business, sid, body = engine.normalize("行情快照", market, rows[0])
+                    batch.append({"k": key, "d": business, "s": sid, "b": body})
+                    if body.get("name"):
+                        db.execute(
+                            "UPDATE watchlist_item SET name=%s WHERE symbol=%s AND name=''",
+                            (str(body["name"])[:64], sym),
+                        )
+                except Exception:  # noqa: BLE001 -- 单股失败不阻断其余自选股刷新
+                    failed.append(sym)
+            if batch:
+                engine.store(db, job, "行情快照", market, "tencent", batch)
+                engine._advance_cursors(
+                    db, "行情快照", market, [b["s"] for b in batch], now.date(), now.date()
+                )
+                refreshed += len(batch)
+
+    state = "succeeded" if not failed else ("failed" if refreshed == 0 else "partial")
+    db.execute(
+        """UPDATE job
+           SET state=%s, progress=100, finished_at=clock_timestamp(), result=%s
+           WHERE id=%s""",
+        (
+            state,
+            Jsonb([{"symbol": "watchlist", "received": refreshed, "written": refreshed, "failed": failed}]),
+            job["id"],
+        ),
+    )
+    audit(db, "watchlist_quotes_refreshed")
+    return {
+        "refreshed": refreshed,
+        "failed": failed,
+        "refreshed_at": datetime.now(ZONE).isoformat(),
     }
 
 
