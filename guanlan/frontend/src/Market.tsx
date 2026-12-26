@@ -5,7 +5,6 @@ import {
   Drawer,
   Space,
   Statistic,
-  Switch,
   Table,
   Tag,
   Tooltip,
@@ -15,7 +14,6 @@ import {
   ExportOutlined,
   LineChartOutlined,
   ReloadOutlined,
-  SyncOutlined,
 } from "@ant-design/icons";
 import {
   PageContainer,
@@ -25,13 +23,10 @@ import {
 } from "@ant-design/pro-components";
 import { useQuery } from "@tanstack/react-query";
 import { providerName } from "./providers";
-import { FieldDictionary } from "./components/FieldDictionary";
 import type { Bar, MarketSummary, PriceColorScheme, Quote } from "./types";
 
 export interface MarketProps {
   read: <T = unknown>(path: string) => Promise<T | null>;
-  send: (path: string, body?: unknown, method?: string) => void;
-  busy: boolean;
   primaryColor?: string;
   colorScheme?: PriceColorScheme;
   onOpenStockTab?: (quote: Quote) => void;
@@ -253,7 +248,7 @@ export function StockDetailPage({
       tags={currency ? <Tag>{currency}</Tag> : undefined}
       extra={[
         <Button key="back" onClick={onBackToMarket}>
-          返回行情数据列表
+          返回数据浏览
         </Button>,
       ]}
     >
@@ -274,8 +269,6 @@ export function StockDetailPage({
 /** 仅展示已授权清单的本地行情，切换页签不会启动外部联网采集。 */
 export function Market({
   read,
-  send,
-  busy,
   primaryColor = "#087c72",
   colorScheme = "cn",
   onOpenStockTab,
@@ -389,30 +382,7 @@ export function Market({
   ];
 
   return (
-    <PageContainer
-      title="日线行情"
-      subTitle="不复权日线。仅同步已有授权范围内的股票，展示实际入库范围与每条记录来源，尚未核验交易日历缺口。"
-      extra={[
-        <FieldDictionary key="dictionary" />,
-        <Button
-          key="refresh"
-          loading={isFetching}
-          onClick={() => void refetch()}
-        >
-          刷新本地记录
-        </Button>,
-        <Button
-          key="sync"
-          type="primary"
-          icon={<SyncOutlined />}
-          disabled={!rows.length}
-          loading={busy}
-          onClick={() => send("daily-sync")}
-        >
-          同步日线
-        </Button>,
-      ]}
-    >
+    <>
       <div className="gl-stats-grid gl-stats-grid-3">
         <ProCard bordered>
           <Statistic
@@ -430,32 +400,7 @@ export function Market({
           />
         </ProCard>
         <ProCard bordered>
-          <div className="gl-auto-sync-card">
-            <div>
-              <Typography.Text type="secondary">
-                每日 18:00 后自动同步
-              </Typography.Text>
-              <div style={{ marginTop: 6 }}>
-                <Typography.Text strong>
-                  {data?.automatic ? "已启用定时派发" : "默认仅手动触发"}
-                </Typography.Text>
-                <Typography.Text
-                  type="secondary"
-                  style={{ display: "block", fontSize: 12 }}
-                >
-                  本地共入库 {totalBars} 条日线
-                </Typography.Text>
-              </div>
-            </div>
-            <Switch
-              aria-label="自动同步日线"
-              checked={data?.automatic ?? false}
-              disabled={!data || busy}
-              onChange={(v) =>
-                send("daily-sync?enabled=" + v, undefined, "PUT")
-              }
-            />
-          </div>
+          <Statistic title="本地不复权日线" value={totalBars} suffix="条" />
         </ProCard>
       </div>
 
@@ -485,7 +430,7 @@ export function Market({
       )}
 
       <Drawer
-        width={640}
+        width="min(640px, 100vw)"
         open={Boolean(selected)}
         title={
           selected
@@ -521,6 +466,6 @@ export function Market({
           />
         )}
       </Drawer>
-    </PageContainer>
+    </>
   );
 }

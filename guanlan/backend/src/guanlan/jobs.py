@@ -1,4 +1,4 @@
-"""PostgreSQL 队列。本地计划与联网日线分开派发，由统一计划任务表驱动定时调度。"""
+"""PostgreSQL 队列。由统一计划任务表驱动定时调度。"""
 
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
@@ -6,32 +6,9 @@ from zoneinfo import ZoneInfo
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-from . import schedules, sync
+from . import schedules
 from .collection import engine
 from .config import Settings
-from .service import audit, preview, task_inputs
-
-
-def submit(
-    db: Connection,
-    key: str,
-    *,
-    schedule_code: str = "plan_preview",
-    trigger_type: str = "manual",
-) -> int:
-    """同键返回原任务，首次提交时冻结清单。调度和手动请求分命名空间。"""
-    payload = task_inputs(db, schedule_code)
-    row = db.execute(
-        """INSERT INTO job(request_key,payload,schedule_code,trigger_type)
-           VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
-        (key, Jsonb(payload), schedule_code, trigger_type),
-    ).fetchone()
-    if row:
-        audit(db, "plan_submitted")
-        return row["id"]
-    return db.execute("SELECT id FROM job WHERE request_key=%s", (key,)).fetchone()[
-        "id"
-    ]
 
 
 def run_schedule_now(db: Connection, code: str, idempotency_key: str) -> int | None:
@@ -49,31 +26,7 @@ def run_schedule_now(db: Connection, code: str, idempotency_key: str) -> int | N
             raise ValueError("busy_or_empty")
         db.execute("UPDATE schedule_task SET last_run_at=now() WHERE code=%s", (code,))
         return job_id
-    if not task_inputs(db, code):
-        raise ValueError("busy_or_empty")
-
-    if row["kind"] == "daily":
-        job_id = sync.enqueue(
-            db,
-            f"sync:manual:{idempotency_key}",
-            schedule_code=code,
-            trigger_type="manual",
-        )
-        if not job_id:
-            raise ValueError("busy_or_empty")
-    else:
-        job_id = submit(
-            db,
-            f"manual:{code}:{idempotency_key}",
-            schedule_code=code,
-            trigger_type="manual",
-        )
-
-    db.execute(
-        "UPDATE schedule_task SET last_run_at=now(), updated_at=now() WHERE code=%s",
-        (code,),
-    )
-    return job_id
+    return None
 
 
 def schedule(db: Connection, now: datetime | None = None) -> None:
@@ -92,8 +45,6 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
     ).fetchall()
 
     for row in due_rows:
-        if row["kind"] != "collection" and not task_inputs(db, row["code"]):
-            continue
         tz_name = row["timezone"] or schedules.DEFAULT_TIMEZONE
         slot_local = row["next_run_at"].astimezone(ZoneInfo(tz_name))
         slot_stamp = slot_local.strftime("%Y%m%d%H%M")
@@ -104,21 +55,6 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
                 f"collection:{row['code']}:auto:{slot_stamp}",
                 "scheduled",
             )
-        elif row["kind"] == "daily":
-            sync.enqueue(
-                db,
-                f"sync:auto:{slot_stamp}",
-                schedule_code=row["code"],
-                trigger_type="scheduled",
-            )
-        else:
-            submit(
-                db,
-                f"daily:{slot_stamp}",
-                schedule_code=row["code"],
-                trigger_type="scheduled",
-            )
-
         next_at = schedules.next_runs(
             row["schedule_type"],
             row["schedule_config"],
@@ -181,21 +117,5 @@ def run_one(settings: Settings) -> bool:
         task = claim(db)
     if not task:
         return False
-    if task["kind"] == "collection":
-        engine.run(settings, task)
-        return True
-    if task["kind"] == "daily":
-        sync.run(settings, task)
-        return True
-    with settings.db() as db:
-        if not publish(db, task, 50):
-            return True
-    try:
-        result = preview(task["payload"])
-    except (TypeError, KeyError):
-        with settings.db() as db:
-            publish(db, task, 50, error="invalid_snapshot")
-    else:
-        with settings.db() as db:
-            publish(db, task, 100, result=result)
+    engine.run(settings, task)
     return True

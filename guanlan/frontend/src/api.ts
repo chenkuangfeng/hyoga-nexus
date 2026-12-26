@@ -38,8 +38,6 @@ export async function request<T = unknown>(
   payload?: unknown,
 ): Promise<T | null> {
   const needsIdempotency =
-    path === "jobs" ||
-    (path === "daily-sync" && method === "POST") ||
     (path.endsWith("/run") && method === "POST");
 
   const response = await fetch("/api/v1/" + path, {

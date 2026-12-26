@@ -12,7 +12,6 @@ import {
   MoonOutlined,
   SafetyCertificateOutlined,
   ScheduleOutlined,
-  StockOutlined,
   SunOutlined,
 } from "@ant-design/icons";
 import { ProConfigProvider, ProLayout } from "@ant-design/pro-components";
@@ -84,7 +83,6 @@ const MENU_GROUPS: MenuGroupDef[] = [
     name: "数据中心",
     icon: <DatabaseOutlined />,
     children: [
-      { key: "/market", title: "行情数据", icon: <StockOutlined /> },
       { key: "/datasets", title: "数据浏览", icon: <DatabaseOutlined /> },
     ],
   },
@@ -118,8 +116,8 @@ const PRO_LAYOUT_ROUTE = {
 const DEFAULT_OPEN_KEYS = MENU_GROUPS.map((g) => g.path);
 
 const HOME_TAB: WorkspaceTab = {
-  key: "/market",
-  title: "行情数据",
+  key: "/datasets",
+  title: "数据浏览",
   kind: "static",
 };
 
@@ -128,9 +126,8 @@ const TABS_STORAGE_KEY = "guanlan:open-tabs:v1";
 function parseHashKey(): TabKey | null {
   if (typeof window === "undefined") return null;
   const raw = decodeURIComponent(window.location.hash.replace(/^#/, ""));
-  if (raw === "/pools") return HOME_TAB.key;
+  if (raw === "/pools" || raw === "/market") return HOME_TAB.key;
   if (
-    raw === "/market" ||
     raw === "/datasets" ||
     raw === "/jobs" ||
     raw === "/security"
@@ -284,8 +281,8 @@ function WorkspaceShell({
         const index = prev.findIndex((t) => t.key === targetKey);
         if (index === -1) return prev;
         if (prev.length === 1) {
-          if (prev[0].key === "/market") return prev;
-          setActiveKey("/market");
+          if (prev[0].key === "/datasets") return prev;
+          setActiveKey("/datasets");
           return [HOME_TAB];
         }
         const next = prev.filter((t) => t.key !== targetKey);
@@ -324,7 +321,7 @@ function WorkspaceShell({
 
   const closeAllTabs = useCallback(() => {
     setTabs([HOME_TAB]);
-    setActiveKey("/market");
+    setActiveKey("/datasets");
   }, []);
 
   useEffect(() => {
@@ -393,11 +390,8 @@ function WorkspaceShell({
           // 忽略本地存储异常
         }
         setTabs([HOME_TAB]);
-        setActiveKey("/market");
+        setActiveKey("/datasets");
         return;
-      }
-      if (v.path === "jobs" || v.path === "daily-sync") {
-        openStaticTab("/jobs");
       }
       void queryClient.invalidateQueries({ queryKey: ["market"] });
       void queryClient.invalidateQueries({ queryKey: ["schedule-logs"] });
@@ -474,7 +468,7 @@ function WorkspaceShell({
   ).length;
 
   const activeMenuPath: StaticTabKey = activeKey.startsWith("/market/")
-    ? "/market"
+    ? "/datasets"
     : (activeKey as StaticTabKey);
 
   const currentTab = tabs.find((t) => t.key === activeKey) ?? HOME_TAB;
@@ -619,23 +613,17 @@ function WorkspaceShell({
 
         <div className="gl-page-viewport">
 
-          {currentTab.key === "/datasets" && <DatasetsPage tasks={data.schedules ?? []} />}
-          {currentTab.key === "/market" && (
-            <Market
-              read={request}
-              send={send}
-              busy={busy}
-              primaryColor={themeSettings.primaryColor}
-              colorScheme={themeSettings.colorScheme}
-              onOpenStockTab={openStockTab}
-            />
+          {currentTab.key === "/datasets" && (
+            <DatasetsPage tasks={data.schedules ?? []} daily={
+              <Market read={request} primaryColor={themeSettings.primaryColor}
+                colorScheme={themeSettings.colorScheme} onOpenStockTab={openStockTab} />
+            } />
           )}
 
           {currentTab.key === "/jobs" && (
             <JobsPage
               schedules={data.schedules ?? []}
               jobs={data.jobs}
-              hasPools={data.pools.length > 0}
               busy={busy}
               refreshing={isFetching}
               read={request}
@@ -668,7 +656,7 @@ function WorkspaceShell({
               read={request}
               primaryColor={themeSettings.primaryColor}
               colorScheme={themeSettings.colorScheme}
-              onBackToMarket={() => openStaticTab("/market")}
+              onBackToMarket={() => openStaticTab("/datasets")}
             />
           )}
         </div>

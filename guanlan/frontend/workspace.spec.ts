@@ -8,7 +8,7 @@ test("个人登录与行情首页", async ({ page }) => {
   await page.goto("http://127.0.0.1:8710");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
-  await expect(page.getByText("日线行情", { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name:"浏览数据集" })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
@@ -28,12 +28,13 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
   await page.goto("http://127.0.0.1:8710");
   await page.getByLabel("工作台密码").fill(process.env.GUANLAN_E2E_PASSWORD!);
   await page.keyboard.press("Enter");
-  await page.getByText("行情数据", { exact: true }).click();
+  await page.getByText("数据浏览", { exact: true }).first().click();
   await expect(page.getByText("腾讯控股")).toBeVisible();
   const resp = page.waitForResponse((r) =>
-    r.url().endsWith("/api/v1/daily-sync"),
+    r.url().endsWith("/api/v1/schedules/prices/run"),
   );
-  await page.getByText("同步日线", { exact: true }).click();
+  await page.getByText("计划任务", {exact:true}).click();
+  await page.getByRole("row").filter({hasText:"行情与交易"}).getByText("立即执行").click();
   const id = (await (await resp).json()).id;
   await expect(
     page
@@ -43,7 +44,7 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
       })
       .first(),
   ).toContainText("已完成", { timeout: 35000 });
-  await page.getByText("行情数据", { exact: true }).click();
+  await page.getByText("数据浏览", { exact: true }).first().click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page
     .getByRole("row")
@@ -76,7 +77,7 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
     {
       id: 101,
       kind: "preview",
-      schedule_code: "plan_preview",
+      schedule_code: "prices",
       trigger_type: "scheduled",
       created: "2026-12-26T06:00:00Z",
       finished_at: "2026-12-26T06:00:02Z",
@@ -88,32 +89,11 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
   ];
   const schedules: any[] = [
     {
-      code: "plan_preview",
-      name: "清单采集计划预览",
-      description: "离线合并轻养与精养清单窗口。",
-      kind: "preview",
-      network: false,
-      enabled: true,
-      schedule_type: "daily",
-      schedule_config: { time: "00:00", weekdays_only: false },
-      schedule_summary: "每天 00:00",
-      timezone: "Asia/Shanghai",
-      next_run_at: "2026-12-27T00:00:00+08:00",
-      last_run_at: "2026-12-26T06:00:00Z",
-      updated_at: "2026-12-26T06:00:00Z",
-      next_runs: [
-        "2026-12-27T00:00:00+08:00",
-        "2026-12-28T00:00:00+08:00",
-        "2026-12-29T00:00:00+08:00",
-      ],
-      active_job: null,
-      latest_job: jobs[0],
-    },
-    {
-      code: "daily_sync",
-      name: "清单日线同步",
+      code: "prices",
+      collection:{source:"tencent",datasets:["日线"],markets:["HK","SH"],symbols:["HK.00700","SH.600519"],years:3},
+      name: "行情与交易",
       description: "联网拉取已授权清单日线。",
-      kind: "daily",
+      kind: "collection",
       network: true,
       enabled: false,
       schedule_type: "daily",
@@ -132,7 +112,7 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
       latest_job: null,
     },
   ];
-  schedules.push({...schedules[1],code:"reference",kind:"collection",name:"基础与市场",
+  schedules.push({...schedules[0],code:"reference",kind:"collection",name:"基础与市场",
     description:"按组采集",collection:{source:"csv",datasets:["日历"],markets:["SH"],symbols:[],years:2}});
   let nextJobId = 102;
 
@@ -153,10 +133,11 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
       return route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ detail: "login_required" }) });
     }
     if (path === "datasets") return route.fulfill({json:{
-      public:["日历","证券"],names:{csv:"本地 CSV",cninfo:"巨潮资讯",auto:"自动择源"},groups:{reference:["日历","证券"]},
-      options:{日历:{csv:["SH"]},证券:{csv:["SH"],cninfo:["SH"],auto:["SH"]}},
-      fields:{日历:{calendar_date:["自然日","日期","键必填"],is_open:["开市","布尔","按适用性"]}},verified:[],
+      public:["日历","证券"],names:{tencent:"腾讯",csv:"本地 CSV",cninfo:"巨潮资讯",auto:"自动择源"},groups:{prices:["日线"],reference:["日历","证券"]},
+      options:{日线:{tencent:["SH","HK"]},日历:{csv:["SH"]},证券:{csv:["SH"],cninfo:["SH"],auto:["SH"]}},
+      fields:{日历:{calendar_date:["自然日","日期","键必填"],is_open:["开市","布尔","按适用性"]}},verified:["tencent:日线:HK","tencent:日线:SH"],
     }});
+    if (decodeURIComponent(path) === "datasets/日线") return route.fulfill({json:{total:0,configured:true,rows:[]}});
     if (decodeURIComponent(path) === "datasets/日历") return route.fulfill({json:{
       total:1,configured:true,rows:[{id:1,market:"SH",symbol:"",business_date:"2026-12-25",provider:"csv",revision:2,
         fetched_at:"2026-12-26T08:00:00Z",job_id:92,body:{calendar_date:"2026-12-25",is_open:true}}],
@@ -309,24 +290,26 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
   await page.getByLabel("检索字段").fill("exit_cash");
   await expect(page.getByText("退市现金对价")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByText("日线行情", { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name:"浏览数据集" })).toBeVisible();
 
   // 验证左侧三大分组默认展开可见，并依次通过子菜单打开多个业务 Tab
   await expect(page.getByText("采集管理", { exact: true })).toBeVisible();
   await expect(page.getByText("数据中心", { exact: true })).toBeVisible();
   await expect(page.getByText("系统与安全", { exact: true })).toBeVisible();
 
-  await page.getByText("行情数据", { exact: true }).click();
+  await page.getByText("数据浏览", { exact: true }).first().click();
   await expect(page.getByText("腾讯控股")).toBeVisible();
   await page.getByText("计划任务", { exact: true }).click();
-  await expect(page.getByText("清单采集计划预览").first()).toBeVisible();
-  await expect(page.getByText("清单日线同步").first()).toBeVisible();
+  await expect(page.getByText("采集范围预览",{exact:true})).toHaveCount(0);
+  await expect(page.getByText("行情与交易").first()).toBeVisible();
 
   const reference=page.getByRole("row").filter({hasText:"基础与市场"}).first();
   await reference.getByRole("button",{name:/配置/}).click();
   await expect(page.getByText(/读取服务端 inbox/)).toBeVisible();
   await page.getByRole("button",{name:/保存配置/}).click();
-  await page.getByText("数据浏览",{exact:true}).click();
+  await page.getByText("数据浏览",{exact:true}).first().click();
+  await page.locator(".ant-select[aria-label=任务分组]").click();
+  await page.locator(".ant-select-item-option").filter({hasText:"基础与市场"}).click();
   await expect(page.getByText("2026-12-25",{exact:true}).first()).toBeVisible();
   const download = page.waitForEvent("download");
   await page.getByText("导出本页 CSV").click();
@@ -335,14 +318,17 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
   await expect(page.getByText("日历 · 记录详情")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByText("计划任务",{exact:true}).click();
-  // 配置「清单日线同步」为 5 位 Cron 并启用，随后立即执行、停止并查看单项任务历史日志
+  // 配置「行情与交易」为 5 位 Cron 并启用，随后立即执行、停止并查看单项任务历史日志
   const syncRow = page
     .getByRole("row")
-    .filter({ hasText: "清单日线同步" })
+    .filter({ hasText: "行情与交易" })
     .first();
   await syncRow.getByRole("button", { name: /配置/ }).click();
   await page.getByLabel("证券范围").fill("HK.00700, SH.600519, HK.00700");
+  await expect(page.locator(".ant-drawer-right:visible").last()).toBeVisible();
+  await page.getByText("预览采集范围").click();
   await expect(page.getByText(/已选 2 只/)).toBeVisible();
+  await expect(page.getByText(/首次粗估 4 次请求/)).toBeVisible();
   await page.getByText("固定间隔", { exact: true }).click();
   await expect(page.getByText(/频率预览：每 60 分钟/)).toBeVisible();
   await page.getByText("Cron 表达式", { exact: true }).click();
@@ -350,7 +336,7 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
   await expect(page.getByText(/频率预览：Cron · 5 18 \* \* 1-5/)).toBeVisible();
   await page.getByLabel("启用自动调度").click();
   await page.getByRole("button", { name: /保存配置/ }).click();
-  await expect(syncRow.getByText("2 只 · 近 3 年")).toBeVisible();
+  await expect(syncRow.getByText(/2 只 · 近 3 年/)).toBeVisible();
   await expect(syncRow.getByText("Cron · 5 18 * * 1-5")).toBeVisible();
 
   await syncRow.getByRole("button", { name: /立即执行/ }).click();
@@ -359,14 +345,24 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
   await expect(syncRow.getByText("最近已取消")).toBeVisible();
 
   await syncRow.getByRole("button", { name: /历史日志/ }).click();
-  await expect(page.getByText("历史执行日志 · 清单日线同步")).toBeVisible();
+  await expect(page.getByText("历史执行日志 · 行情与交易")).toBeVisible();
   await page.locator(".ant-drawer-close").click();
 
   await page.getByText("凭据与审计", { exact: true }).click();
   await expect(page.getByText("tushare_pro")).toBeVisible();
 
-  // 再次通过左侧菜单切回已打开的「行情数据」Tab，并从抽屉将个股打开为独立动态页签
-  await page.getByText("行情数据", { exact: true }).click();
+  const desktop = page.viewportSize()!;
+  await page.getByText("保存凭据",{exact:true}).click();
+  await expect(page.locator(".ant-drawer-right:visible").getByText("保存数据源凭据")).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  const credential = page.getByRole("dialog", {name:"保存数据源凭据"});
+  await expect(credential).toBeVisible();
+  expect((await credential.boundingBox())!.width).toBeLessThanOrEqual(390);
+  await credential.getByRole("button", {name:/取.*消/}).click();
+  await expect(credential).toBeHidden();
+  await page.setViewportSize(desktop);
+  // 再次通过左侧菜单切回已打开的「数据浏览」Tab，并从抽屉将个股打开为独立动态页签
+  await page.getByText("数据浏览", { exact: true }).first().click();
   await page
     .getByRole("row")
     .filter({ hasText: "腾讯控股" })
@@ -392,7 +388,7 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.getByRole("tab", { name: /行情数据/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /数据浏览/ })).toBeVisible();
   await expect(page.getByText("数据中心", { exact: true })).toBeVisible();
 
   // 390px 窄屏无横向溢出且可直接退出登录并清理私有页签

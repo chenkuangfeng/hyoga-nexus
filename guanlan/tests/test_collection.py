@@ -271,11 +271,32 @@ def test_upgrade_keeps_settings(cfg):
     command.downgrade(config, "004")
     with cfg.db() as db:
         db.execute("UPDATE schedule_task SET name='原任务' WHERE code='daily_sync'")
+        db.execute("""UPDATE schedule_task SET enabled=true,schedule_config=schedule_config ||
+        '{"scope":{"years":4,"symbols":["HK.00700"]},"requests_per_minute":30}'::jsonb WHERE code='daily_sync'""")
+        db.execute(
+            """INSERT INTO job(request_key,payload,kind,schedule_code) VALUES('old','[]','daily','daily_sync')"""
+        )
     command.upgrade(config, "head")
     with cfg.db() as db:
+        assert db.execute("SELECT count(*) n FROM schedule_task").fetchone()["n"] == 6
+        prices = db.execute(
+            "SELECT schedule_config FROM schedule_task WHERE code='prices'"
+        ).fetchone()["schedule_config"]
+        assert prices["collection"] == {
+            "markets": ["HK"],
+            "symbols": ["HK.00700"],
+            "datasets": ["日线"],
+            "years": 4,
+            "source": "tencent",
+        }
+        assert prices["requests_per_minute"] == 30
+        assert db.execute("SELECT schedule_code,state FROM job").fetchone() == {
+            "schedule_code": "prices",
+            "state": "cancelled",
+        }
         assert (
             db.execute(
-                "SELECT name FROM schedule_task WHERE code='daily_sync'"
+                "SELECT name FROM retired_schedule WHERE code='daily_sync'"
             ).fetchone()["name"]
             == "原任务"
         )
@@ -375,3 +396,44 @@ def test_hk_report_currency_and_raw_items():
         and "published_at" not in rows[0]
     )
     assert rows[0]["item_code"] == "R1" and rows[0]["raw_value"] == 200
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_merge_from_server_package(cfg, configured):
+    """从 002 清单版本升级，混合窗口不扩大，已配置的新计划优先。"""
+    from alembic import command
+    from alembic.config import Config
+
+    config = Config("alembic.ini")
+    command.downgrade(config, "002")
+    with cfg.db() as db:
+        db.execute("""INSERT INTO pool(name,mode,symbols)
+            VALUES('A','deep','["SH.600519"]'),('B','light','["HK.00700"]')""")
+        db.execute("UPDATE owner_account SET daily_sync=true")
+        db.execute(
+            "INSERT INTO job(request_key,payload,kind,state) VALUES('prior','[]','preview','succeeded')"
+        )
+    if configured:
+        command.upgrade(config, "005")
+        with cfg.db() as db:
+            db.execute("""UPDATE schedule_task SET schedule_config=schedule_config ||
+              '{"collection":{"source":"csv","markets":["SH"],"symbols":[],"years":1,"datasets":["分钟"]},"requests_per_minute":12}'::jsonb
+              WHERE code='prices'""")
+    command.upgrade(config, "head")
+    with cfg.db() as db:
+        row = db.execute(
+            "SELECT enabled,schedule_config FROM schedule_task WHERE code='prices'"
+        ).fetchone()
+        plan = row["schedule_config"]["collection"]
+        assert not row["enabled"]
+        if configured:
+            assert plan["source"] == "csv" and plan["datasets"] == ["分钟"]
+        else:
+            assert plan["years"] == 3 and sorted(plan["symbols"]) == [
+                "HK.00700",
+                "SH.600519",
+            ]
+        assert db.execute("SELECT state,schedule_code FROM job").fetchone() == {
+            "state": "succeeded",
+            "schedule_code": "prices",
+        }

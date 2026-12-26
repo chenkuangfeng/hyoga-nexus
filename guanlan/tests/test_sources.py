@@ -4,7 +4,7 @@ from datetime import date
 
 import httpx
 import pytest
-from guanlan import jobs, sync
+from guanlan import jobs
 from guanlan.market import routing
 from guanlan.market.contracts import RawDaily, Source, SourceError
 from guanlan.market.providers import eastmoney, tencent
@@ -95,17 +95,16 @@ def test_terminal(monkeypatch, symbol, error):
 
 
 @pytest.mark.parametrize("remove", [False, True])
-def test_fallback_job(cfg, monkeypatch, remove):
+def test_fallback_job(cfg, monkeypatch, remove, daily_plan):
     with cfg.db() as db:
-        db.execute(
-            """INSERT INTO pool(name,mode,symbols) VALUES('关注','light','["HK.00700"]')"""
-        )
-        job = sync.enqueue(db, "case")
+        job = jobs.run_schedule_now(db, "prices", "case")
 
     def primary(*args):
         if remove:
             with cfg.db() as db:
-                db.execute("DELETE FROM pool")
+                db.execute(
+                    "UPDATE schedule_task SET schedule_config=schedule_config-'collection' WHERE code='prices'"
+                )
         raise httpx.ReadTimeout("private data")
 
     def alternate(client, symbol, start, end):
@@ -129,9 +128,9 @@ def test_fallback_job(cfg, monkeypatch, remove):
             assert bars == [{"provider": "tencent_web"}]
 
 
-def test_persistent_vendor_limit(cfg, monkeypatch):
+def test_persistent_vendor_limit(cfg, monkeypatch, daily_plan):
     """同源不同入口、不同任务共享 429，服务器要求的较长冷却优先。"""
-    from guanlan import schedules, service
+    from guanlan import schedules
 
     pauses = []
     monkeypatch.setattr(routing, "sleep", pauses.append)
@@ -150,13 +149,12 @@ def test_persistent_vendor_limit(cfg, monkeypatch):
     with cfg.db() as db:
         schedules.update_task(
             db,
-            "daily_sync",
-            scope=service.TaskScope(symbols=["HK.00700"], years=1),
+            "prices",
             requests_per_minute=30,
         )
     for key in ["manual:test1", "manual:test2"]:
         with cfg.db() as db:
-            assert sync.enqueue(db, key)
+            assert jobs.run_schedule_now(db, "prices", key)
         assert jobs.run_one(cfg)
     assert pauses == [2]
     with cfg.db() as db:

@@ -12,7 +12,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from .collection.catalog import OWNER, Selection
-from .service import TaskScope, audit
+from .service import audit
 
 DEFAULT_TIMEZONE = "Asia/Shanghai"
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
@@ -335,7 +335,6 @@ def _enrich_task(
             if k not in {"scope", "requests_per_minute", "collection"}
         },
         "collection": config.get("collection"),
-        "scope": config.get("scope"),
         "requests_per_minute": config.get("requests_per_minute", 60)
         if row["network"]
         else None,
@@ -358,7 +357,7 @@ def list_tasks(db: Connection, now: datetime | None = None) -> list[dict]:
                   schedule_type,schedule_config,timezone,
                   next_run_at,last_run_at,updated_at
            FROM schedule_task
-           ORDER BY CASE code WHEN 'plan_preview' THEN 0 WHEN 'daily_sync' THEN 1 ELSE 2 END, code"""
+           ORDER BY array_position(ARRAY['reference','prices','flows','reports','events','macro'],code)"""
     ).fetchall()
     if not rows:
         return []
@@ -421,7 +420,6 @@ def update_task(
     *,
     requests_per_minute: int | None = None,
     collection: Selection | None = None,
-    scope: TaskScope | None = None,
     name: str | None = None,
     description: str | None = None,
     enabled: bool | None = None,
@@ -451,32 +449,18 @@ def update_task(
         existing["schedule_config"] if schedule_config is None else schedule_config
     )
     normalized_cfg = validate_schedule(next_type, raw_cfg)
-    # 频率编辑不能重置范围，显式空范围不得回退旧清单。
-    if existing["kind"] == "collection":
-        if (
-            scope is not None
-            or collection
-            and any(OWNER[d] != code for d in collection.datasets)
-        ):
-            raise ScheduleError("invalid_input")
-        selection = (
-            collection.model_dump()
-            if collection
-            else existing["schedule_config"].get("collection")
-        )
-        if selection:
-            normalized_cfg["collection"] = selection
-        elif enabled:
-            raise ScheduleError("invalid_input")
-    elif collection:
+    # 仅编辑频率时保留分组范围，禁止跨组引用数据集。
+    if collection and any(OWNER[d] != code for d in collection.datasets):
         raise ScheduleError("invalid_input")
-    if scope is not None:
-        normalized_cfg["scope"] = {
-            "symbols": sorted(set(scope.symbols)),
-            "years": scope.years,
-        }
-    elif "scope" in existing["schedule_config"]:
-        normalized_cfg["scope"] = existing["schedule_config"]["scope"]
+    selection = (
+        collection.model_dump()
+        if collection
+        else existing["schedule_config"].get("collection")
+    )
+    if selection:
+        normalized_cfg["collection"] = selection
+    elif enabled:
+        raise ScheduleError("invalid_input")
 
     if existing["network"]:
         normalized_cfg["requests_per_minute"] = requests_per_minute or existing[
@@ -520,44 +504,8 @@ def update_task(
         ),
     )
 
-    if code == "daily_sync" and enabled is not None:
-        db.execute("UPDATE owner_account SET daily_sync=%s", (next_enabled,))
-        audit(db, "daily_enabled" if next_enabled else "daily_disabled")
-    else:
-        audit(db, f"schedule_updated:{code}")
-
+    audit(db, f"schedule_updated:{code}")
     return get_task(db, code, now=current)
-
-
-def sync_daily_enabled(
-    db: Connection, enabled: bool, now: datetime | None = None
-) -> dict | None:
-    """兼容旧接口 PUT /api/v1/daily-sync，同步更新账号开关与 daily_sync 计划任务。"""
-    db.execute("UPDATE owner_account SET daily_sync=%s", (enabled,))
-    existing = db.execute(
-        "SELECT schedule_type,schedule_config,timezone FROM schedule_task WHERE code='daily_sync' FOR UPDATE"
-    ).fetchone()
-    if existing:
-        current = _to_utc(now or datetime.now(UTC))
-        next_run_at = (
-            next_runs(
-                existing["schedule_type"],
-                existing["schedule_config"],
-                after=current,
-                count=1,
-                tz_name=existing["timezone"] or DEFAULT_TIMEZONE,
-            )[0]
-            if enabled
-            else None
-        )
-        db.execute(
-            """UPDATE schedule_task
-               SET enabled=%s, next_run_at=%s, updated_at=now()
-               WHERE code='daily_sync'""",
-            (enabled, next_run_at),
-        )
-    audit(db, "daily_enabled" if enabled else "daily_disabled")
-    return get_task(db, "daily_sync", now=now)
 
 
 def list_logs(db: Connection, code: str, limit: int = 30) -> list[dict] | None:

@@ -17,7 +17,8 @@ def catalog(verified):
         "options": {
             ds: {p: markets(p, ds) for p in SOURCES if markets(p, ds)} for ds in OWNER
         },
-        "verified": verified.split(",") if verified else [],
+        "verified": [f"tencent:日线:{m}" for m in markets("tencent", "日线")]
+        + (verified.split(",") if verified else []),
         "fields": {ds: SCHEMA[ds]["fields"] for ds in OWNER},
     }
 
@@ -69,6 +70,28 @@ def records(
         query += """ AND NOT EXISTS (SELECT 1 FROM collected n WHERE
              (n.dataset,n.market,n.provider,n.identity_key)=(c.dataset,c.market,c.provider,c.identity_key)
              AND n.revision>c.revision)"""
+    # 腾讯日线沿用原始修订表，查询时投影为统一字段，避免双写。
+    if dataset == "日线" and scope["source"] in ("tencent", "auto"):
+        bars = """SELECT -row_number() OVER (ORDER BY b.symbol,b.day,b.fetched_at) AS id,
+            b.symbol,split_part(b.symbol,'.',1) AS market,b.day AS business_date,
+            b.provider,row_number() OVER (PARTITION BY b.symbol,b.day ORDER BY b.fetched_at) AS revision,
+            b.fetched_at,b.job_id,jsonb_build_object('security_id',b.symbol,'trade_date',b.day,
+            'open',b.opening,'high',b.high,'low',b.low,'close',b.closing,'adjust',b.adjust,'currency',b.currency) AS body
+            FROM daily_bar b WHERE b.symbol=ANY(%(symbols)s::text[])
+            AND (%(filter)s='' OR b.symbol=%(filter)s) AND b.day BETWEEN %(lo)s AND %(hi)s"""
+        if not history:
+            bars = (
+                "SELECT DISTINCT ON (symbol,business_date) * FROM ("
+                + bars
+                + ") versions ORDER BY symbol,business_date,fetched_at DESC"
+            )
+        query = (
+            "FROM (SELECT id,symbol,market,business_date,provider,revision,fetched_at,job_id,body "
+            + query
+            + " UNION ALL ("
+            + bars
+            + ")) entries"
+        )
     total = db.execute("SELECT count(*) AS n " + query, args).fetchone()["n"]
     rows = db.execute(
         "SELECT id,symbol,market,business_date,provider,revision,fetched_at,job_id,body "

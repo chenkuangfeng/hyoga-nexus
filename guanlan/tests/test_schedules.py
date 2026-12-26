@@ -105,17 +105,25 @@ def test_cron_schedule_validation_and_next_runs():
             schedules.validate_schedule("cron", {"expression": bad_expr})
 
 
-def test_schedules_api_lifecycle(cfg):
+def test_schedules_api_lifecycle(cfg, tmp_path):
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         assert c.get("schedules").status_code == 401
         c.headers["X-Guanlan"] = "1"
         assert c.post("login", json={"password": "test-password"}).is_success
 
         items = c.get("schedules").json()
-        assert [i["code"] for i in items[:2]] == ["plan_preview", "daily_sync"]
-        assert items[0]["enabled"] is True
-        assert items[1]["enabled"] is False
-        assert len(items)==8 and all(not t["enabled"] for t in items[2:])
+        assert len(items) == 6 and all(
+            not t["enabled"] and t["kind"] == "collection" for t in items
+        )
+        assert (
+            c.patch("schedules/daily_sync", json={"enabled": True}).status_code == 404
+        )
+        assert (
+            c.post(
+                "schedules/plan_preview/run", headers={"Idempotency-Key": "retired"}
+            ).status_code
+            == 404
+        )
 
         # 频率预览校验（Cron 与非法值）
         preview = c.post(
@@ -138,11 +146,17 @@ def test_schedules_api_lifecycle(cfg):
             == 422
         )
 
-        # 修改 daily_sync 为固定间隔并启用，验证与 /market automatic 同步
         updated = c.patch(
-            "schedules/daily_sync",
+            "schedules/prices",
             json={
                 "enabled": True,
+                "collection": {
+                    "source": "tencent",
+                    "markets": ["HK"],
+                    "symbols": ["HK.00700"],
+                    "years": 3,
+                    "datasets": ["日线"],
+                },
                 "schedule_type": "interval",
                 "schedule_config": {"every": 2, "unit": "hours"},
             },
@@ -155,92 +169,87 @@ def test_schedules_api_lifecycle(cfg):
         # 空清单时立即执行返回 409
         assert (
             c.post(
-                "schedules/plan_preview/run",
+                "schedules/reference/run",
                 headers={"Idempotency-Key": "empty-run"},
             ).status_code
             == 409
         )
 
-        # 添加清单后立即执行并停止在途任务
-        c.post(
-            "pools",
-            json={"name": "观察", "mode": "light", "symbols": ["SH.600519"]},
+        cfg.inbox = str(tmp_path)
+        (tmp_path / "日历-SH.csv").write_text(
+            f"exchange,calendar_date,is_open\nSH,{datetime.now(SHANGHAI).date()},1\n"
         )
+        assert c.patch(
+            "schedules/reference",
+            json={
+                "collection": {
+                    "source": "csv",
+                    "markets": ["SH"],
+                    "symbols": [],
+                    "years": 1,
+                    "datasets": ["日历"],
+                }
+            },
+        ).is_success
         run_resp = c.post(
-            "schedules/plan_preview/run",
+            "schedules/reference/run",
             headers={"Idempotency-Key": "run-1"},
         )
         assert run_resp.status_code == 202
         job_id = run_resp.json()["id"]
 
-        stop_resp = c.post("schedules/plan_preview/stop")
+        stop_resp = c.post("schedules/reference/stop")
         assert stop_resp.is_success
         assert stop_resp.json()["cancelled"] == [job_id]
-        assert c.post("schedules/plan_preview/stop").status_code == 409
+        assert c.post("schedules/reference/stop").status_code == 409
 
         # 再次立即执行并运行完成，按计划编码查询历史日志
         run2 = c.post(
-            "schedules/plan_preview/run",
+            "schedules/reference/run",
             headers={"Idempotency-Key": "run-2"},
         )
         assert run2.status_code == 202
         assert jobs.run_one(cfg)
-        logs = c.get("schedules/plan_preview/logs").json()
+        logs = c.get("schedules/reference/logs").json()
         assert len(logs) == 2
         assert logs[0]["state"] == "succeeded"
         assert logs[0]["trigger_type"] == "manual"
         assert logs[1]["state"] == "cancelled"
-        assert c.get("schedules/daily_sync/logs").json() == []
+        assert c.get("schedules/prices/logs").json() == []
 
 
 def test_independent_scope(cfg):
-    """分别配置两个任务，无清单也能预览和排队，全程不启动联网 worker。"""
-    from guanlan import sync
-
+    """独立配置不派发，移除日线后不再授权图表。"""
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         c.headers["X-Guanlan"] = "1"
-        assert c.post("login", json={"password": "test-password"}).is_success
-        daily = "schedules/daily_sync"
+        c.post("login", json={"password": "test-password"})
+        plan = {
+            "source": "tencent",
+            "markets": ["HK"],
+            "symbols": ["HK.00700"],
+            "years": 5,
+            "datasets": ["日线"],
+        }
         for symbols, years in [(["600519"], 3), (["HK.00700"], 0), ([], 11)]:
             assert (
                 c.patch(
-                    daily, json={"scope": {"symbols": symbols, "years": years}}
+                    "schedules/prices",
+                    json={"collection": dict(plan, symbols=symbols, years=years)},
                 ).status_code
                 == 422
             )
-        scope = {"symbols": ["HK.00700"], "years": 5}
-        assert c.patch(daily, json={"scope": scope}).json()["scope"] == scope
+        assert c.patch("schedules/prices", json={"collection": plan}).is_success
         assert (
-            c.patch(daily, json={"schedule_config": {"time": "19:00"}}).json()["scope"]
-            == scope
+            c.patch(
+                "schedules/prices", json={"schedule_config": {"time": "19:00"}}
+            ).json()["collection"]
+            == plan
         )
-        assert [x["symbol"] for x in c.get("market").json()["rows"]] == scope["symbols"]
-        plan = {"symbols": ["SH.600519"] * 2, "years": 2}
-        assert c.patch("schedules/plan_preview", json={"scope": plan}).is_success
-        assert not c.get("workspace").json()["jobs"]
+        assert c.get("market").json()["rows"][0]["symbol"] == "HK.00700"
         with cfg.db() as db:
             jobs.schedule(db, datetime(2090, 1, 1, tzinfo=UTC))
-            assert db.execute("SELECT count(*) n FROM job").fetchone()["n"] == 1
-        assert jobs.run_one(cfg)
-        assert c.get("workspace").json()["jobs"][0]["result"] == [
-            {"symbol": "SH.600519", "mode": "custom", "years": 2}
-        ]
-        assert (
-            c.post(daily + "/run", headers={"Idempotency-Key": "scoped"}).status_code
-            == 202
-        )
-        with cfg.db() as db:
-            assert sync.eligible(db, "HK.00700", 5)
-            assert not sync.eligible(db, "HK.00700", 6)
-            assert not sync.eligible(db, "SH.600519", 1)
-            assert db.execute("SELECT payload FROM job WHERE kind='daily'").fetchone()[
-                "payload"
-            ] == [{"symbol": "HK.00700", "mode": "custom", "years": 5}]
-        assert c.post(
-            "pools", json={"name": "旧", "mode": "deep", "symbols": ["HK.00700"]}
+            assert not jobs.claim(db)
+        assert c.patch(
+            "schedules/prices", json={"collection": dict(plan, datasets=["行情快照"])}
         ).is_success
-        assert c.patch(daily, json={"scope": {"symbols": [], "years": 1}}).is_success
-        assert not c.get("market").json()["rows"]
         assert c.get("market/HK.00700").status_code == 404
-        with cfg.db() as db:
-            assert not sync.eligible(db, "HK.00700", 5)

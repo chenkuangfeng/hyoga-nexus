@@ -35,7 +35,7 @@ interface WorkspaceTabsProps {
 
 function getTabIcon(key: TabKey): ReactNode {
   switch (key) {
-    case "/market":
+    case "/datasets":
       return <StockOutlined />;
     case "/jobs":
       return <HistoryOutlined />;
@@ -55,11 +55,10 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
     return tab.stockName ? `${tab.symbol} · ${tab.stockName}` : `${tab.symbol}`;
   }
   switch (tab.key as StaticTabKey) {
-    case "/datasets": return tab.title + " · 本地";
-    case "/market":
+    case "/datasets":
       return counters.quotes !== undefined
         ? `${tab.title} (${counters.quotes})`
-        : `${tab.title} · 日线`;
+        : `${tab.title} · 本地`;
     case "/jobs":
       return counters.runningJobs > 0
         ? `${tab.title} (${counters.runningJobs} 运行中)`
@@ -86,7 +85,7 @@ export function WorkspaceTabs({
   onRefresh,
 }: WorkspaceTabsProps) {
   const canCloseTab = (tab: WorkspaceTab) =>
-    tabs.length > 1 || tab.key !== "/market";
+    tabs.length > 1 || tab.key !== "/datasets";
 
   const buildContextMenu = (target: WorkspaceTab): MenuProps["items"] => {
     const index = tabs.findIndex((t) => t.key === target.key);
@@ -128,7 +127,7 @@ export function WorkspaceTabs({
         key: "close-all",
         icon: <CloseCircleOutlined />,
         label: "关闭全部回首页",
-        disabled: tabs.length === 1 && tabs[0].key === "/market",
+        disabled: tabs.length === 1 && tabs[0].key === "/datasets",
         onClick: () => onCloseAll(),
       },
     ];

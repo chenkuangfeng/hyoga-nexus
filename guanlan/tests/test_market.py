@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from guanlan import jobs, market, sync
+from guanlan import jobs, market
 from guanlan.api import create_app
 from guanlan.market import routing
 from guanlan.market.contracts import RawDaily
@@ -89,26 +89,27 @@ def test_daily(cfg, monkeypatch):
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         c.headers.update({"X-Guanlan": "1", "Idempotency-Key": "a"})
         assert c.get("market").status_code == 401
-        assert c.post("daily-sync").status_code == 401
+        assert c.post("schedules/prices/run").status_code == 401
         c.post("login", json={"password": "test-password"})
-        assert c.post("daily-sync").status_code == 409
-        c.post(
-            "pools",
-            json={
-                "name": "日线",
-                "mode": "light",
-                "symbols": ["HK.00700", "SH.600519"],
-            },
-        )
+        assert c.post("schedules/prices/run").status_code == 409
+        plan = {
+            "source": "tencent",
+            "markets": ["HK", "SH"],
+            "symbols": ["HK.00700", "SH.600519"],
+            "years": 3,
+            "datasets": ["日线"],
+        }
+        assert c.patch("schedules/prices", json={"collection": plan}).is_success
         assert not c.get("market").json()["automatic"]
-        assert c.put("daily-sync?enabled=true").json()["automatic"]
         assert not calls
         for key in ["a", "b", "c"]:
             c.headers["Idempotency-Key"] = key
-            job = c.post("daily-sync").json()["id"]
-            assert c.post("daily-sync").json()["id"] == job
+            job = c.post("schedules/prices/run").json()["id"]
+            assert c.post("schedules/prices/run").json()["id"] == job
             assert (
-                c.post("daily-sync", headers={"Idempotency-Key": "busy"}).status_code
+                c.post(
+                    "schedules/prices/run", headers={"Idempotency-Key": "busy"}
+                ).status_code
                 == 409
             )
             assert jobs.run_one(cfg)
@@ -117,6 +118,8 @@ def test_daily(cfg, monkeypatch):
             assert result["result"][0]["written"] == {"a": 2, "b": 0, "c": 1}[key]
             if key == "b":
                 close = "3"
+        assert c.get("datasets/日线").json()["total"] == 2
+        assert c.get("datasets/日线?history=true").json()["total"] == 3
         assert c.get("market").json()["rows"][0]["bars"] == 2
         assert c.get("market/HK.00700").json()[0]["closing"] == 3
         assert c.get("market/HK.00001").status_code == 404
@@ -125,17 +128,16 @@ def test_daily(cfg, monkeypatch):
 
 
 @pytest.mark.parametrize("action", ["cancel", "remove", "expire"])
-def test_stop_in_flight(cfg, monkeypatch, action):
+def test_stop_in_flight(cfg, monkeypatch, action, daily_plan):
     with cfg.db() as db:
-        db.execute(
-            """INSERT INTO pool(name,mode,symbols) VALUES('关注','light','["HK.00700"]')"""
-        )
-        job = sync.enqueue(db, "test")
+        job = jobs.run_schedule_now(db, "prices", "test")
 
     def source(client, symbol, start, end):
         with cfg.db() as db:
             if action == "remove":
-                db.execute("DELETE FROM pool")
+                db.execute(
+                    "UPDATE schedule_task SET schedule_config=schedule_config-'collection' WHERE code='prices'"
+                )
             elif action == "cancel":
                 db.execute("UPDATE job SET state='cancelled'")
             else:

@@ -14,7 +14,7 @@ python3 -m venv "$HOME/.guanlan-tools"
 "$HOME/.guanlan-tools/bin/pip" install uv
 export PATH="$HOME/.guanlan-tools/bin:$PATH"
 mkdir -p "$HOME/stock"
-tar -xzf "$HOME/guanlan-linux.tar.gz" -C "$HOME/stock"
+tar -xzf "$HOME/guanlan-linux-006.tar.gz" -C "$HOME/stock"
 cd "$HOME/stock/guanlan"
 uv python install 3.12
 uv sync --locked --no-dev
@@ -64,7 +64,7 @@ sudo systemctl enable --now guanlan-api
 curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8710/health
 ```
 
-健康检查的顶层 status 为 ok 仅表示 API 能访问数据库。登录后创建清单并生成计划，确认 Worker 完成任务。行情同步需服务器能通过 HTTPS 访问主入口 proxy.finance.qq.com，沪深港备用入口为 web.ifzq.gtimg.cn。每日同步默认关闭，开启后 Scheduler 在北京时间 18 时后派发。
+健康检查的顶层 status 为 ok 仅表示 API 能访问数据库。登录后确认六类任务，按需配置和预览范围。行情同步需服务器能通过 HTTPS 访问主入口 proxy.finance.qq.com，沪深港备用入口为 web.ifzq.gtimg.cn。默认关闭自动采集，启用后按配置派发。
 
 在个人电脑运行以下命令并保持连接，浏览器打开 http://127.0.0.1:8710 。不需要向公网开放 8710 或 5432。
 
@@ -78,4 +78,35 @@ ssh -N -L 8710:127.0.0.1:8710 用户名@服务器地址
 
 迁移已有数据时，在旧机停止观澜服务并参考 [备份与恢复](../README.md#备份与恢复) 导出，安全转移备份与原 GUANLAN_MASTER_KEY。新机建空库并配置连接，在执行 alembic 前恢复。沿用原主密钥和网页登录密码，跳过 init，重新签发 MCP 令牌。仅复制代码不会携带清单、日线与凭据。
 
-原地升级前备份数据库和 .env，停止 guanlan-api。保留 .env，更新代码、锁文件和前端产物，在原目录执行 .guanlan-tools 中的 uv sync --locked --no-dev、.venv/bin/alembic upgrade head，再运行 sudo systemctl restart guanlan-api。
+### 旧版升级到 006
+
+以下适用于前述默认目录、同名用户和本机 guanlan 库。先核对服务目录及 .env 指向的实际数据库。不同部署需替换路径与备份连接。使用新版预构建包，无需在服务器编译前端。以下命令保留原服务布局，兼容旧版三个常驻服务。若有手工启动的进程请先停止。
+
+```sh
+set -eu
+umask 077
+cd "$HOME/stock/guanlan"
+test -f .env
+test -f "$HOME/guanlan-linux-006.tar.gz"
+services="guanlan-api"
+for unit in guanlan-worker guanlan-scheduler
+do
+  if systemctl is-active --quiet "$unit"
+  then
+    services="$services $unit"
+  fi
+done
+sudo systemctl stop $services
+backup=$(mktemp -d "$HOME/guanlan-backup.XXXXXX")
+cp .env "$backup/"
+PGHOST=/var/run/postgresql PGDATABASE=guanlan sh scripts/database.sh backup "$backup/guanlan.dump"
+pg_restore --list "$backup/guanlan.dump" >/dev/null
+tar -xzf "$HOME/guanlan-linux-006.tar.gz" -C "$HOME/stock"
+"$HOME/.guanlan-tools/bin/uv" sync --locked --no-dev
+.venv/bin/alembic upgrade head
+.venv/bin/alembic current
+sudo systemctl start $services
+curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8710/health
+```
+
+确认输出含 006 (head)，强制刷新浏览器。无需执行 init。迁移归档两项旧配置，取消其在途作业，日志归到行情与交易。已配置的分组不覆盖。未配置时优先迁入日线显式范围，原清单混合年限取较短窗口，超过一万只需重新配置。迁入任务保持停用。旧日线记录保留，查看前确认行情与交易已选择腾讯或自动择源、日线及对应代码。

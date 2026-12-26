@@ -6,7 +6,7 @@ from guanlan import jobs, service
 from guanlan.api import create_app
 
 
-def test_access_and_plan(cfg):
+def test_access_and_plan(cfg, local_plan):
     with TestClient(create_app(cfg)) as c:
         url = "/api/v1/"
         assert c.get(url + "workspace").status_code == 401
@@ -23,15 +23,16 @@ def test_access_and_plan(cfg):
                 json={"name": mode, "mode": mode, "symbols": ["SH.600519"]},
             ).is_success
         c.headers["Idempotency-Key"] = "abc"
-        first = c.post(url + "jobs")
-        assert first.status_code == 202 and first.json() == c.post(url + "jobs").json()
+        first = c.post(url + "schedules/reference/run")
+        assert (
+            first.status_code == 202
+            and first.json() == c.post(url + "schedules/reference/run").json()
+        )
         assert jobs.run_one(cfg)
         assert c.get(url + "jobs/" + str(first.json()["id"])).json()["progress"] == 100
         state = c.get(url + "workspace")
         assert "secret-value" not in state.text
-        assert state.json()["jobs"][0]["result"] == [
-            {"symbol": "SH.600519", "mode": "deep", "years": 10}
-        ]
+        assert state.json()["jobs"][0]["result"][0]["written"] == 1
         with cfg.db() as db:
             assert (
                 Fernet(cfg.master_key.get_secret_value()).decrypt(
@@ -43,23 +44,23 @@ def test_access_and_plan(cfg):
                 )
                 == b"secret-value"
             )
-            j = jobs.submit(db, "extra")
+            j = jobs.run_schedule_now(db, "reference", "extra")
             task = jobs.claim(db)
         assert c.post(url + f"jobs/{j}/cancel").is_success
         with cfg.db() as db:
             assert not jobs.publish(db, task, 100, [])
             jobs.schedule(db)
             jobs.schedule(db)
-            assert db.execute("SELECT count(*) AS n FROM job").fetchone()["n"] == 3
+            assert db.execute("SELECT count(*) AS n FROM job").fetchone()["n"] == 2
         c.post(url + "logout")
         assert c.get(url + "workspace").status_code == 401
 
 
-def test_lease(cfg):
+def test_lease(cfg, local_plan):
     with cfg.db() as db:
         jobs.schedule(db)
         assert not jobs.claim(db)
-        jobs.submit(db, "one")
+        jobs.run_schedule_now(db, "reference", "one")
     with cfg.db() as db:
         first = jobs.claim(db)
         with cfg.db() as concurrent:

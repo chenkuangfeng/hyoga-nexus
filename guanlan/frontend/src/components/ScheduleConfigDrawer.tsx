@@ -6,7 +6,7 @@ import {
   Form,
   Input,
   InputNumber,
-  Modal,
+  Drawer,
   Segmented,
   Select,
   Space,
@@ -36,7 +36,6 @@ const DAILY_TIME_PRESETS = ["00:00", "08:30", "18:00", "18:30", "20:00"];
 
 export interface ScheduleUpdatePayload {
   collection?: ScheduleTask["collection"];
-  scope?: ScheduleTask["scope"];
   requests_per_minute?: number;
   name: string;
   description: string;
@@ -45,7 +44,7 @@ export interface ScheduleUpdatePayload {
   schedule_config: ScheduleConfig;
 }
 
-interface ScheduleConfigModalProps {
+interface ScheduleConfigDrawerProps {
   task: ScheduleTask | null;
   busy: boolean;
   onCancel: () => void;
@@ -57,17 +56,17 @@ interface ScheduleConfigModalProps {
 }
 
 /**
- * 计划任务频率与基础属性配置弹窗。
+ * 计划任务频率与基础属性配置抽屉。
  * 支持每日定时、固定间隔与标准 5 位 Cron 三种频率，并实时调用服务端预览未来 3 次预计触发时间。
  */
-export function ScheduleConfigModal({
+export function ScheduleConfigDrawer({
   task,
   busy,
   onCancel,
   onPreview,
   onSave,
-}: ScheduleConfigModalProps) {
-  const [custom, setCustom] = useState(false);
+}: ScheduleConfigDrawerProps) {
+  const [showScope, setShowScope] = useState(false);
   const [codes, setCodes] = useState("");
   const [years, setYears] = useState(3);
   const [rate, setRate] = useState(60);
@@ -85,8 +84,7 @@ export function ScheduleConfigModal({
   const invalid = symbols.find(
     (s) => !/^(?:(SH|SZ|BJ)\.[0-9]{6}|HK\.[0-9]{5})$/.test(s),
   );
-  const grouped = task?.kind === "collection";
-  const { data: catalog } = useCatalog(grouped);
+  const { data: catalog } = useCatalog(Boolean(task));
   const [source, setSource] = useState("auto");
   const [markets, setMarkets] = useState<string[]>([]);
   const [datasets, setDatasets] = useState<string[]>([]);
@@ -102,8 +100,6 @@ export function ScheduleConfigModal({
     ? "无效代码 " + invalid.slice(0, 24)
     : symbols.length > 10000
       ? "一次最多配置 10000 个代码"
-      : !grouped
-        ? ""
         : !markets.length || !datasets.length
           ? "请选择市场和数据集"
           : symbols.some((s) => !markets.includes(s.split(".")[0]))
@@ -135,9 +131,9 @@ export function ScheduleConfigModal({
     setSource(task.collection?.source ?? "auto");
     setMarkets(task.collection?.markets ?? []);
     setDatasets(task.collection?.datasets ?? []);
-    setCustom(Boolean(task.scope || task.kind === "collection"));
-    setCodes((task.collection ?? task.scope)?.symbols.join(", ") ?? "");
-    setYears((task.collection ?? task.scope)?.years ?? 3);
+    setShowScope(false);
+    setCodes(task.collection?.symbols.join(", ") ?? "");
+    setYears(task.collection?.years ?? 3);
     setRate(task.requests_per_minute ?? 60);
     setName(task.name);
     setDescription(task.description);
@@ -212,11 +208,7 @@ export function ScheduleConfigModal({
     if (!task || !name.trim() || previewError) return;
     if (scopeError) return;
     onSave(task.code, {
-      ...(grouped
-        ? { collection: plan }
-        : custom
-          ? { scope: { symbols, years } }
-          : {}),
+      collection: plan,
       ...(task.network ? { requests_per_minute: rate } : {}),
       name: name.trim(),
       description: description.trim(),
@@ -227,30 +219,30 @@ export function ScheduleConfigModal({
   };
 
   return (
-    <Modal
+    <Drawer
       open={Boolean(task)}
-      width={560}
+      width="min(580px, 100vw)"
       destroyOnHidden
       title={task ? `配置计划任务 · ${task.code}` : "配置计划任务"}
-      onCancel={onCancel}
-      footer={[
+      onClose={onCancel}
+      footer={<Space style={{display:"flex",justifyContent:"flex-end"}}>
         <Button key="cancel" onClick={onCancel}>
           取消
-        </Button>,
+        </Button>
         <Button
           key="save"
           type="primary"
           loading={busy}
           disabled={
-            (grouped && enabled && !verified) ||
+            (enabled && !verified) ||
             !name.trim() ||
             Boolean(previewError || scopeError)
           }
           onClick={handleSubmit}
         >
           保存配置
-        </Button>,
-      ]}
+        </Button>
+      </Space>}
     >
       {task && (
         <Form layout="vertical">
@@ -260,7 +252,7 @@ export function ScheduleConfigModal({
               maxLength={64}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="例如 日线同步"
+              placeholder="例如 行情与交易"
             />
           </Form.Item>
 
@@ -274,8 +266,7 @@ export function ScheduleConfigModal({
             />
           </Form.Item>
 
-          {grouped && (
-            <>
+          <>
               <Form.Item label="数据来源" required>
                 <Select
                   aria-label="数据来源"
@@ -345,20 +336,13 @@ export function ScheduleConfigModal({
                   message="所选接口尚未验收，可以保存配置，暂不能启动。"
                 />
               )}
-            </>
-          )}
+          </>
           <Form.Item
-            label={task.network ? "抓取范围" : "预览范围"}
+            label="抓取范围"
             validateStatus={scopeError ? "error" : undefined}
             help={
               scopeError ||
-              (grouped
-                ? "代码留空时仅支持公共数据或所选市场本地文件。填写代码后仅处理匹配证券。"
-                : custom
-                  ? symbols.length
-                    ? `已选 ${symbols.length} 只，自动去重。仅影响本任务。`
-                    : "空范围不会派发任务。"
-                  : "未单独设置，沿用已有授权（如有）。输入代码后仅使用本任务范围。")
+              "代码留空时仅支持公共数据或所选市场本地文件。"
             }
           >
             <Input.TextArea
@@ -367,7 +351,6 @@ export function ScheduleConfigModal({
               value={codes}
               placeholder="可批量粘贴 SH.600519、SZ.300750、BJ.920001、HK.00700，使用逗号或换行"
               onChange={(e) => {
-                setCustom(true);
                 setCodes(e.target.value);
               }}
             />
@@ -375,7 +358,6 @@ export function ScheduleConfigModal({
               type="link"
               size="small"
               onClick={() => {
-                setCustom(true);
                 setCodes("");
               }}
             >
@@ -384,17 +366,12 @@ export function ScheduleConfigModal({
           </Form.Item>
           <Form.Item
             label="历史回溯"
-            extra={
-              grouped
-                ? "按业务日期筛选。每次重读来源可得窗口，去重并保留修订。"
-                : "从最近可采日期向前回溯，已有数据按增量更新。"
-            }
+            extra="按业务日期筛选，腾讯日线增量更新并复查近期修订。"
           >
             <Select
               aria-label="历史回溯"
-              value={custom ? years : undefined}
+              value={years}
               placeholder="输入代码后设置年数"
-              disabled={!custom}
               options={Array.from({ length: 10 }, (_, i) => ({
                 value: i + 1,
                 label: `近 ${i + 1} 年`,
@@ -402,14 +379,9 @@ export function ScheduleConfigModal({
               onChange={setYears}
             />
           </Form.Item>
-          {task.network && (!grouped || source !== "csv") && (
+          {task.network && source !== "csv" && (
             <Form.Item
-              label={grouped ? "请求上限" : "日线来源与请求上限"}
-              extra={
-                grouped
-                  ? "同一供应商共享冷却时间。"
-                  : "腾讯主入口优先，沪深港可用腾讯备用入口。共享限额，限流后至少冷却 5 分钟。独立供应商待验证。"
-              }
+              label="请求上限" extra="同一供应商共享冷却时间。"
             >
               <Select
                 aria-label="每分钟请求上限"
@@ -422,21 +394,25 @@ export function ScheduleConfigModal({
               />
             </Form.Item>
           )}
+          <Form.Item>
+            <Button disabled={!!scopeError} onClick={() => setShowScope(!showScope)}>
+              {showScope ? "收起范围" : "预览采集范围"}
+            </Button>
+            {showScope && !scopeError && <ScopePreview plan={plan} rate={rate} publicNames={catalog?.public ?? []} />}
+          </Form.Item>
           <Form.Item label="自动定时调度">
             <Space>
               <Switch
                 aria-label="启用自动调度"
-                disabled={grouped && !verified && !enabled}
+                disabled={!verified && !enabled}
                 checked={enabled}
                 onChange={setEnabled}
               />
               <Typography.Text type="secondary">
                 {enabled
-                  ? task.network && (!grouped || source !== "csv")
+                  ? task.network && source !== "csv"
                     ? "已启用（将按配置频率自动联网同步本任务范围内的标的）"
-                    : grouped
-                      ? "已启用本地文件采集"
-                      : "已启用（将按配置频率自动离线生成计划预览）"
+                    : "已启用本地文件采集"
                   : "已停用（仅支持手动点击「立即执行」）"}
               </Typography.Text>
             </Space>
@@ -597,6 +573,28 @@ export function ScheduleConfigModal({
           </div>
         </Form>
       )}
-    </Modal>
+    </Drawer>
   );
+}
+
+/** 只读草稿，用上海日期及首次全量分页估算，不请求供应商。 */
+function ScopePreview({plan, rate, publicNames}: {plan: import("../collection").Selection; rate:number; publicNames:string[]}) {
+  const {source, datasets, markets, symbols, years} = plan;
+  const end = new Date(Date.now()+8*3600000);
+  const daily = datasets.includes("日线") && ["auto","tencent"].includes(source);
+  if(daily && datasets.length===1 && end.getUTCHours()<18) end.setUTCDate(end.getUTCDate()-1);
+  const start = new Date(end);
+  start.setUTCFullYear(end.getUTCFullYear()-years);
+  if(start.getUTCMonth()!==end.getUTCMonth()) start.setUTCDate(0);
+  const days = Math.round((+end - +start)/86400000)+1;
+  const requests = datasets.reduce((n,d)=>n+(publicNames.includes(d) ? markets.length :
+    symbols.length * (daily && d==="日线" ? Math.ceil(days/600) : 1)),0);
+  return <Alert style={{marginTop:12}} type="info" showIcon
+    message={`${markets.join(" / ")} · ${symbols.length ? "已选 "+symbols.length+" 只" : "按市场"} · ${datasets.length} 项`}
+    description={<>
+      <div>{datasets.join("、")}</div>
+      <div>{start.toISOString().slice(0,10)} 至 {end.toISOString().slice(0,10)}</div>
+      {source==="csv" ? "本地读取，无网络请求。" :
+        `首次粗估 ${requests} 次请求，按限速约 ${Math.ceil(requests*60/rate)} 秒。腾讯日线按 600 天一页，其余按每市场或每只一次估算，实际受分页、增量和重试影响。`}
+    </>} />;
 }

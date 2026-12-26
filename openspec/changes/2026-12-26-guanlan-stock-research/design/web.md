@@ -4,9 +4,9 @@
 
 数据浏览（/datasets）共用分组、数据集、日期和证券筛选以及修订详情、当前页 CSV。计划任务按各来源支持范围显示市场与子集；未验收的组合只能保存停用配置。
 
-行情页的字段字典从采集 CSV 编译，支持按数据集和中英文检索。字典展示目标口径，不请求行情。
+数据浏览页的字段字典从采集 CSV 编译，支持按数据集和中英文检索。字典展示目标口径，不请求行情。
 
-前端独立 SPA，采用 `@ant-design/pro-components` 标准 Admin 布局。`ProLayout` 默认使用左侧可折叠多级分组菜单（默认首页为行情数据，旧清单链接回到行情，缓存剔除清单页签。现行分为 `采集管理`、`数据中心`、`系统与安全` 三大分组，仅挂载已实现模块，并支持折叠子菜单 `sub` 与分组标题 `group`、侧边/混合/顶部导航及深浅侧栏风格切换），顶栏右侧提供运行状态提示、数据刷新、亮暗模式快捷切换、多主题配置抽屉与退出登录。顶栏下方内置可关闭多页签栏（`editable-card`），支持点击菜单打开或激活页签、关闭单个/其他/右侧/全部页签，以及将个股日线明细在独立动态页签中并排打开对比；URL Hash 同步当前活动页签，刷新后保留工作上下文。多主题配置支持浅色、深色、跟随系统三种外观模式，多套金融工作台主题主色及紧凑表格密度，持久化于本地存储。`PageContainer` 管标题与操作，Drawer 与独立页签协同展示日线及证据。个人版无需 Node 服务、Umi、SSR 或共享 Nexus Vue 组件。
+前端独立 SPA，采用 `@ant-design/pro-components` 标准 Admin 布局。`ProLayout` 默认使用左侧可折叠多级分组菜单（默认首页为数据浏览，旧清单及行情链接回到数据浏览，缓存剔除失效页签。现行分为 `采集管理`、`数据中心`、`系统与安全` 三大分组，仅挂载已实现模块，并支持折叠子菜单 `sub` 与分组标题 `group`、侧边/混合/顶部导航及深浅侧栏风格切换），顶栏右侧提供运行状态提示、数据刷新、亮暗模式快捷切换、多主题配置抽屉与退出登录。顶栏下方内置可关闭多页签栏（`editable-card`），支持点击菜单打开或激活页签、关闭单个/其他/右侧/全部页签，以及将个股日线明细在独立动态页签中并排打开对比；URL Hash 同步当前活动页签，刷新后保留工作上下文。多主题配置支持浅色、深色、跟随系统三种外观模式，多套金融工作台主题主色及紧凑表格密度，持久化于本地存储。`PageContainer` 管标题与操作，Drawer 与独立页签协同展示日线及证据。个人版无需 Node 服务、Umi、SSR 或共享 Nexus Vue 组件。
 
 | 路由 | 页面与主要控件 |
 |---|---|
@@ -25,7 +25,7 @@
 
 ## 组件与状态所有权
 
-Vite、React、TypeScript、React Router、Ant Design、ProComponents、Ant Design Icons、CSS Modules 与 Design Token。src 下 app 入口，layouts/router、pages、components/common、financial、charts、hooks、stores、api/generated、types、utils、theme、tests。ProTable 使用受控 dataSource、loading 与分页；ProForm/DrawerForm/ModalForm 管编辑，ProList 列资料，ProCard/ProDescriptions 展示摘要与详情。
+Vite、React、TypeScript、React Router、Ant Design、ProComponents、Ant Design Icons、CSS Modules 与 Design Token。src 下 app 入口，layouts/router、pages、components/common、financial、charts、hooks、stores、api/generated、types、utils、theme、tests。ProTable 使用受控 dataSource、loading 与分页；ProForm/DrawerForm 管编辑，ProList 列资料，ProCard/ProDescriptions 展示摘要与详情。
 
 FastAPI OpenAPI → openapi-typescript → Axios 客户端。TanStack Query 独占服务端缓存、取消、分页与刷新。键含主体、市场、证券、日期、模式、快照、复权、币种与参数；切股取消旧请求，旧结果不覆盖，退出清私有缓存。URL 保存可分享的研究条件，Zustand 管主题、侧栏、偏好和临时联动。Day.js 处理日期，decimal.js 按需展示，前端不重复实现研究公式。
 
@@ -38,3 +38,5 @@ KLineChart 先验证分时、分钟、日周月、多副图、十字光标、历
 默认浅色可切深色，红涨绿跌可反转，带正负号、标签及文本。数字等宽、右对齐，万亿缩放保留原值，金额、倍数、百分比、币种及时区明确。空值显示双短线及原因。加载骨架、空结果、权限不足、部分失败、过期数据和离线各有独立状态，保留最后成功时间。键盘可走完筛选、开关抽屉与返回；正文对比度至少 4.5:1，图表提供表格替代。窄屏导航折叠、面板堆叠、表格局部滚动，触控目标约 44px。
 
 ESLint、Prettier、类型检查、Vitest、构建及 Playwright 覆盖深链刷新、市场同码、快速切股、主题、日期回放、导入失败、重复提交、任务断线、证据撤权。真实接口另测，不以模拟响应替代。
+
+工作台编辑与确认使用右侧抽屉，宽度不超过视口，关闭时取消草稿，底部操作保留。

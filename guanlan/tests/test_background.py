@@ -9,12 +9,13 @@ from guanlan import background, jobs
 from guanlan.api import create_app
 
 
-def test_schedule_and_run(cfg):
+def test_schedule_and_run(cfg, local_plan):
     cfg.worker_enabled = cfg.scheduler_enabled = True
     cfg.worker_concurrency = 1
     with cfg.db() as db:
-        db.execute("""INSERT INTO pool(name,mode,symbols)
-            VALUES ('example','light','["SH.600519"]')""")
+        db.execute(
+            "UPDATE schedule_task SET enabled=true,next_run_at=now() WHERE code='reference'"
+        )
     for _ in range(2):
         with TestClient(create_app(cfg, embedded=True)) as client:
             for _ in range(60):
@@ -33,10 +34,10 @@ def test_schedule_and_run(cfg):
                 assert len(health[role]) == 1 and health[role][0]["heartbeat"]
 
 
-def test_disabled_and_split(cfg):
+def test_disabled_and_split(cfg, local_plan):
     cfg.worker_enabled = cfg.scheduler_enabled = False
     with cfg.db() as db:
-        jobs.submit(db, "manual")
+        jobs.run_schedule_now(db, "reference", "manual")
     with TestClient(create_app(cfg, embedded=True)) as client:
         assert client.get("/health").json()["background"] == {
             "worker": [],

@@ -4,7 +4,7 @@ import {
   Empty,
   Form,
   Input,
-  Modal,
+  Drawer,
   Space,
   Table,
   Tag,
@@ -55,7 +55,7 @@ export function SecurityPage({
   busy,
   onSaveCredential,
 }: SecurityPageProps) {
-  const [modalOpen, setModalOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   return (
     <PageContainer
@@ -66,7 +66,7 @@ export function SecurityPage({
           key="save-key"
           type="primary"
           icon={<KeyOutlined />}
-          onClick={() => setModalOpen(true)}
+          onClick={() => setDrawerOpen(true)}
         >
           保存凭据
         </Button>,
@@ -150,12 +150,13 @@ export function SecurityPage({
         </ProCard>
       </div>
 
-      <Modal
-        open={modalOpen}
+      <Drawer
+        width="min(440px, 100vw)"
+        open={drawerOpen}
         destroyOnHidden
         footer={null}
         title="保存数据源凭据"
-        onCancel={() => setModalOpen(false)}
+        onClose={() => setDrawerOpen(false)}
       >
         <Form
           layout="vertical"
@@ -164,7 +165,7 @@ export function SecurityPage({
               name: values.name.trim(),
               value: values.value,
             });
-            setModalOpen(false);
+            setDrawerOpen(false);
           }}
         >
           <Form.Item
@@ -191,13 +192,13 @@ export function SecurityPage({
             <Input.Password autoComplete="off" placeholder="保存后不可回显明文" />
           </Form.Item>
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <Button onClick={() => setModalOpen(false)}>取消</Button>
+            <Button onClick={() => setDrawerOpen(false)}>取消</Button>
             <Button type="primary" htmlType="submit" loading={busy}>
               保存
             </Button>
           </div>
         </Form>
-      </Modal>
+      </Drawer>
     </PageContainer>
   );
 }

@@ -66,12 +66,11 @@ export interface TaskScope {
 }
 
 export interface ScheduleTask {
-  scope?: TaskScope | null;
   requests_per_minute?: number | null;
   code: string;
   name: string;
   description: string;
-  kind: "preview" | "daily" | "collection";
+  kind: "collection";
   collection?: import("./collection").Selection | null;
   network: boolean;
   enabled: boolean;
@@ -151,7 +150,7 @@ export interface Bar {
 }
 
 /** 四个一级业务模块固定路由键。 */
-export type StaticTabKey = "/datasets" | "/market" | "/jobs" | "/security";
+export type StaticTabKey = "/datasets" | "/jobs" | "/security";
 
 /** 个股历史日线独立动态页签路由键，格式为 `/market/SH.600519`。 */
 export type StockTabKey = `/market/${string}`;

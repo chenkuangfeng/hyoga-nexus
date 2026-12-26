@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
-from . import jobs, market, schedules, service, sync
+from . import jobs, market, schedules, service
 from .background import background
 from .collection import query
 from .collection.catalog import Selection, approved
@@ -38,10 +38,9 @@ class SchedulePreviewRequest(BaseModel):
     schedule_config: dict[str, Any]
 
 
-class ScheduleUpdateRequest(BaseModel):
+class ScheduleUpdateRequest(BaseModel, extra="forbid"):
     collection: Selection | None = None
     requests_per_minute: int | None = Field(None, strict=True, ge=6, le=200)
-    scope: service.TaskScope | None = None
     name: str | None = Field(default=None, min_length=1, max_length=64)
     description: str | None = Field(default=None, max_length=256)
     enabled: bool | None = None
@@ -190,9 +189,9 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         """只读已入库的当前日线范围，不触发补采。"""
         return {
             "rows": market.summary(db),
-            "automatic": db.execute("SELECT daily_sync FROM owner_account").fetchone()[
-                "daily_sync"
-            ],
+            "automatic": db.execute(
+                "SELECT enabled FROM schedule_task WHERE code='prices'"
+            ).fetchone()["enabled"],
         }
 
     @app.get("/api/v1/market/{symbol}")
@@ -205,21 +204,6 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             FROM current_bar WHERE symbol=%s ORDER BY day DESC LIMIT 90""",
             (symbol,),
         ).fetchall()
-
-    @app.put("/api/v1/daily-sync")
-    def configure_sync(enabled: bool, db: Connection = authenticated):
-        schedules.sync_daily_enabled(db, enabled)
-        return {"automatic": enabled}
-
-    @app.post("/api/v1/daily-sync", status_code=202)
-    def submit_daily(
-        idempotency_key: str = Header(min_length=1, max_length=100),
-        db: Connection = authenticated,
-    ):
-        job_id = sync.enqueue(db, "sync:manual:" + idempotency_key)
-        if not job_id:
-            raise HTTPException(409, "busy_or_empty")
-        return {"id": job_id}
 
     @app.post("/api/v1/pools")
     def pool(data: service.Pool, db: Connection = authenticated):
@@ -253,13 +237,6 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         )
         service.audit(db, "credential_saved")
         return {"ok": True}
-
-    @app.post("/api/v1/jobs", status_code=202)
-    def enqueue(
-        idempotency_key: str = Header(min_length=1, max_length=100),
-        db: Connection = authenticated,
-    ):
-        return {"id": jobs.submit(db, "manual:" + idempotency_key)}
 
     @app.get("/api/v1/jobs/{job_id}")
     def get_job(job_id: int, db: Connection = authenticated):
@@ -324,7 +301,6 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
                 code,
                 requests_per_minute=data.requests_per_minute,
                 collection=data.collection,
-                scope=data.scope,
                 name=data.name,
                 description=data.description,
                 enabled=data.enabled,

@@ -67,7 +67,7 @@ function download(ds: string, rows: Fact[]) {
 }
 
 /** 六类任务共用浏览器。切换分组时只访问本地版本，详情展示未映射原始字段。 */
-export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
+export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: React.ReactNode }) {
   const { data: catalog, isError } = useCatalog();
   const groups = tasks.filter((t) => t.kind === "collection");
   const [group, setGroup] = useState("");
@@ -79,6 +79,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
   const [detail, setDetail] = useState<Fact>();
   const active =
     groups.find((t) => t.code === group) ??
+    groups.find((t) => t.collection?.datasets.includes("日线")) ??
     groups.find((t) => t.collection) ??
     groups[0];
   const datasets = catalog?.groups[active?.code] ?? [];
@@ -257,6 +258,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
           />
         </Space>
       </ProCard>
+      {ds === "日线" && configured && ["tencent", "auto"].includes(active.collection?.source ?? "") && daily}
       <Drawer
         title={ds + " · 记录详情"}
         open={Boolean(detail)}

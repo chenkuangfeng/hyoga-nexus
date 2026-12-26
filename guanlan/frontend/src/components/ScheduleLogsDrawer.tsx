@@ -141,7 +141,7 @@ export function ScheduleLogsDrawer({
 
   return (
     <Drawer
-      width={760}
+      width="min(760px, 100vw)"
       open={Boolean(task)}
       title={task ? `历史执行日志 · ${task.name}` : "历史执行日志"}
       onClose={onClose}

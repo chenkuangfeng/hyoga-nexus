@@ -32,7 +32,7 @@ ALL = "SH SZ BJ HK"
 STATEMENTS = {"利润表": "benefit", "资产负债表": "debt", "现金流量表": "cash"}
 FEEDS = {
     "cninfo": {"证券": ALL, "事件索引": ALL, "调研": ALL},
-    "tencent": {"行情快照": ALL, "交易状态": "SH SZ BJ"},
+    "tencent": {"日线": ALL, "行情快照": ALL, "交易状态": "SH SZ BJ"},
     "eastmoney": {
         **dict.fromkeys([*STATEMENTS, "财报头", "财报原项", "公司行动"], "HK"),
         "日线": "SH SZ HK",
@@ -131,5 +131,9 @@ def candidates(source, ds, market, verified):
         for p in FEEDS
         if source in ("auto", p)
         and market in markets(p, ds)
-        and f"{p}:{ds}:{market}" in verified.split(",")
+        and (
+            p == "tencent"
+            and ds == "日线"
+            or f"{p}:{ds}:{market}" in verified.split(",")
+        )
     ]

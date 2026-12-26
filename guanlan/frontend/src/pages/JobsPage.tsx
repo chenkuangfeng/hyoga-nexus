@@ -24,9 +24,9 @@ import {
   type ProColumns,
 } from "@ant-design/pro-components";
 import {
-  ScheduleConfigModal,
+  ScheduleConfigDrawer,
   type ScheduleUpdatePayload,
-} from "../components/ScheduleConfigModal";
+} from "../components/ScheduleConfigDrawer";
 import {
   JOB_STATE_META,
   ScheduleLogsDrawer,
@@ -44,7 +44,6 @@ import type {
 interface JobsPageProps {
   schedules: ScheduleTask[];
   jobs: Job[];
-  hasPools: boolean;
   busy: boolean;
   refreshing: boolean;
   read: <T = unknown>(path: string) => Promise<T | null>;
@@ -70,7 +69,6 @@ interface JobsPageProps {
 export function JobsPage({
   schedules,
   jobs,
-  hasPools,
   busy,
   refreshing,
   read,
@@ -108,8 +106,7 @@ export function JobsPage({
         ? jobs
         : jobs.filter(
             (j) =>
-              (j.schedule_code ??
-                (j.kind === "daily" ? "daily_sync" : "plan_preview")) ===
+              j.schedule_code ===
               logFilter,
           ),
     [jobs, logFilter],
@@ -125,26 +122,10 @@ export function JobsPage({
           <Space size={6} wrap>
             <Typography.Text strong>{task.name}</Typography.Text>
             <Tag>
-              {task.kind === "collection"
-                ? task.collection
-                  ? task.collection.datasets.length +
-                    " 项 · " +
-                    task.collection.markets.join("/")
-                  : "待配置"
-                : task.scope
-                  ? task.scope.symbols.length
-                    ? `${task.scope.symbols.length} 只 · 近 ${task.scope.years} 年`
-                    : "范围为空"
-                  : hasPools
-                    ? "沿用已有授权"
-                    : "待配置范围"}
+              {task.collection ? `${task.collection.datasets.length} 项 · ${task.collection.markets.join("/")} · ${task.collection.symbols.length ? task.collection.symbols.length+" 只 · " : ""}近 ${task.collection.years} 年` : "待配置"}
             </Tag>
             <Tag color={task.network ? "geekblue" : "default"}>
-              {task.kind === "collection"
-                ? (catalog?.names[task.collection?.source ?? ""] ?? "分组采集")
-                : task.network
-                  ? "联网采集"
-                  : "本地离线"}
+              {catalog?.names[task.collection?.source ?? ""] ?? "分组采集"}
             </Tag>
           </Space>
           <Typography.Paragraph
@@ -269,22 +250,15 @@ export function JobsPage({
       align: "right",
       render: (_, task) => {
         const running = Boolean(task.active_job);
-        const hasScope =
-          task.kind === "collection"
-            ? ready(task.collection, catalog)
-            : task.scope
-              ? task.scope.symbols.length > 0
-              : hasPools;
-        const disableRun = !hasScope || (task.kind !== "preview" && running);
+        const hasScope = ready(task.collection, catalog);
+        const disableRun = !hasScope || running;
         return (
           <Space size={4} wrap>
             <Tooltip
               title={
                 !hasScope
-                  ? task.kind === "collection"
-                    ? "请检查市场、来源和接口验收状态"
-                    : "请在本任务配置中设置证券范围"
-                  : task.kind !== "preview" && running
+                  ? "请检查市场、来源和接口验收状态"
+                  : running
                     ? "当前任务正在运行"
                     : "立即按已有范围执行一次"
               }
@@ -345,14 +319,11 @@ export function JobsPage({
       key: "schedule_code",
       width: 160,
       render: (_, job) => {
-        const code =
-          job.schedule_code ??
-          (job.kind === "daily" ? "daily_sync" : "plan_preview");
+        const code = job.schedule_code ?? "";
         return (
           <Space size={6}>
             <span>
-              {scheduleNameMap[code] ??
-                (job.kind === "daily" ? "日线同步" : "计划预览")}
+              {job.kind === "daily" ? "历史日线" : job.kind === "preview" ? "历史预览" : scheduleNameMap[code] ?? code}
             </span>
           </Space>
         );
@@ -443,7 +414,7 @@ export function JobsPage({
   return (
     <PageContainer
       title="计划任务与执行日志"
-      subTitle="统一管理各项数据采集与预览任务的调度频率（每日定时 / 固定间隔 / Cron）、启停状态、手动触发、中止运行及历史执行日志。"
+      subTitle="统一管理六类采集任务的调度频率（每日定时 / 固定间隔 / Cron）、启停状态、手动触发、中止运行及历史执行日志。"
       tags={
         activeCount > 0 ? (
           <Tag color="processing">{activeCount} 个任务执行或排队中</Tag>
@@ -536,7 +507,7 @@ export function JobsPage({
         />
       </Space>
 
-      <ScheduleConfigModal
+      <ScheduleConfigDrawer
         task={editingTask}
         busy={busy}
         onCancel={() => setEditingTask(null)}

@@ -4,8 +4,8 @@
 
 - backend/src/guanlan/config.py 只读取 GUANLAN_ 环境与本目录配置。api.py 在同源提供静态文件、REST 和 MCP。个人安装仅一个所有者，密码用 Argon2 存储，浏览器会话 12 小时，写请求需自定义头 X-Guanlan。probe 与 browser 令牌分域，数据库只存摘要。凭据经独立 Fernet 密钥加密。CLI 负责初始化、撤销和进程入口。
 - background.py 由 serve 工厂的 lifespan 管理，每个循环通过 asyncio.to_thread 执行一次同步操作，线程独立使用数据库连接。轮询异常只记录异常类型并退避，正常关闭唤醒空闲循环、等待在途任务。/health 的后台状态仅覆盖当前进程，裸 create_app 保持纯 API。
-- service.py 按市场前缀和代码归并清单，默认精养十年、轻养三年。jobs.py 与 schedules.py 将计划调度定义（迁移 003 `schedule_task`）与历史执行日志（`job`）分离，内置清单计划预览与清单日线同步，统一支持每日定时、固定间隔（不少于 15 分钟）与标准 5 位 Cron 三种频率及未来触发预览，支持立即执行、停止在途实例与按任务查询历史日志；提交时冻结输入，手动 Idempotency-Key 与定时槽位分开去重，按任务 scope（symbols、years）派发，未设置时兼容旧清单。范围与 requests_per_minute 持久化在 schedule_config，PATCH 以独立属性传入，频率修改保留范围，显式空范围不派发。Worker 通过 PostgreSQL 行锁跳过正在领取的任务，30 秒租约最多三次领取。每次进度更新续租，按代次、状态和过期时间阻止旧进程覆盖接管或取消结果。短任务不执行外部写入。
-- React、Ant Design、`@ant-design/pro-components`、TanStack Query 仅查询个人工作台。前端采用 `ProLayout` 标准 Admin 左侧多级菜单（`采集管理` 保留计划任务、`数据中心` 含行情数据与数据浏览、`系统与安全` 含凭据与审计，支持折叠子菜单/分组标题切换）、`PageContainer` 与受控 `ProTable`/`ProCard`，内置可关闭多页签工作栏（支持模块页签、动态个股日线对比页签及批量关闭，URL Hash 同步）与多主题配置抽屉（浅色/深色/跟随系统、亮暗侧栏、多套金融主题色、紧凑密度与涨跌色切换，本地持久化，退出登录清理业务页签与缓存）。GET /api/v1/workspace 返回最近 30 个任务和十条审计，运行时轮询。GET /api/v1/jobs/{id} 独立查询。数据库结构只由 Alembic 管理。当前未启用全市场采集、交易建议和长任务事件流。
+- jobs.py 与 schedules.py 管理六类计划，支持每日定时、固定间隔及五位 Cron，按幂等键或定时槽位去重。Worker 通过 PostgreSQL 行锁跳过正在领取的任务，30 秒租约最多三次领取。每次进度更新续租，按代次、状态和过期时间阻止旧进程覆盖接管或取消结果。短任务不执行外部写入。
+- React、Ant Design、`@ant-design/pro-components`、TanStack Query 仅查询个人工作台。前端采用 `ProLayout` 标准 Admin 左侧多级菜单（`采集管理` 保留计划任务、`数据中心` 含数据浏览和日线详情、`系统与安全` 含凭据与审计，支持折叠子菜单/分组标题切换）、`PageContainer` 与受控 `ProTable`/`ProCard`，内置可关闭多页签工作栏（支持模块页签、动态个股日线对比页签及批量关闭，URL Hash 同步）与多主题配置抽屉（浅色/深色/跟随系统、亮暗侧栏、多套金融主题色、紧凑密度与涨跌色切换，本地持久化，退出登录清理业务页签与缓存）。GET /api/v1/workspace 返回最近 30 个任务和十条审计，运行时轮询。GET /api/v1/jobs/{id} 独立查询。数据库结构只由 Alembic 管理。当前未启用全市场采集、交易建议和长任务事件流。
 
 ## 数据中心
 
@@ -15,7 +15,7 @@
 
 ## 任务范围与日线
 
-- POST /api/v1/daily-sync 用 Idempotency-Key 创建联网任务，PUT 同路径以 enabled 控制定时派发。唯一部分索引限制同时仅一个排队或执行中的日线任务。GET /api/v1/market 返回当前日线范围与实收统计，按代码子路径查询最新版本历史。所有接口限定浏览器会话。
+- POST /api/v1/schedules/prices/run 按已配置范围提交，PATCH /api/v1/schedules/prices 管理启停。GET /api/v1/market 返回当前日线范围与实收统计，按代码子路径查询最新版本历史。所有接口限定浏览器会话。
 - sync.py 在发请求前、写入前复核任务代码范围与最大回溯年数。分页写入与心跳同事务，取消或接管后的旧代次无法提交。单个标的失败可继续其他标的，限流时停止该供应商在本任务内的后续请求。部分写入不回滚已完成页。
 - 日线包 [market](design/daily-sources.md) 按市场选择已验证入口，按 600 自然日分片，按请求区间过滤源端多返回的日期，检查代码、币种、正价格及 OHLC 上下界。18 时前不采当日。仅使用 day 字段，qt 仅作最新名称、币种与标识核验。后续补两端并重查最近 7 个自然日；区间内部缺口和更早修订尚不能保证发现。
 - 迁移 002 在 PostgreSQL 追加价格变更版本，current_bar 读取各日最新版本。首次观测时间不能代替披露时刻。尚未引入完整 PIT 回放、交易日历、复权因子和 Parquet。

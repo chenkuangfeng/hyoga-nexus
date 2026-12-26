@@ -49,7 +49,7 @@ export function ThemeDrawer({
   return (
     <Drawer
       title="主题与布局配置"
-      width={340}
+      width="min(340px, 100vw)"
       open={open}
       onClose={onClose}
       footer={

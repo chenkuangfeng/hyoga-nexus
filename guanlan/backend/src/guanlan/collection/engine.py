@@ -6,6 +6,7 @@ import re
 import time
 from datetime import datetime
 from decimal import Decimal
+from functools import partial
 
 import httpx
 from psycopg.types.json import Jsonb
@@ -13,7 +14,7 @@ from psycopg.types.json import Jsonb
 from .. import sync
 from ..market.pacing import SourceError, cooldown, reserve
 from ..market.routing import retry_seconds
-from ..market.windows import ZONE, start_date
+from ..market.windows import ZONE, cutoff, start_date
 from ..service import audit
 from . import feeds
 from .catalog import SCHEMA, candidates
@@ -32,10 +33,12 @@ def enqueue(db, code, key, trigger):
     selection = config.get("collection")
     if not selection:
         return None
+    now = datetime.now(ZONE)
     payload = {
+        "daily_end": str(cutoff(now)),
         "selection": selection,
         "rate": config["requests_per_minute"],
-        "end": str(datetime.now(ZONE).date()),
+        "end": str(now.date()),
     }
     job = db.execute(
         """INSERT INTO job(kind,schedule_code,request_key,payload,trigger_type)
@@ -201,12 +204,28 @@ def run(cfg, task):
         return response.raise_for_status()
 
     parts = [(d, m) for d in plan["datasets"] for m in plan["markets"]]
+    # 腾讯分页按证券保存，单只失败不影响同市场其他代码。
+    parts = [
+        (d, m, s)
+        for d, m in parts
+        for s in (
+            [v for v in plan["symbols"] if v.startswith(m + ".")]
+            if d == "日线"
+            and plan["source"] in ("auto", "tencent")
+            and "daily_end" in task["payload"]
+            else [None]
+        )
+    ]
     with httpx.Client(timeout=8, follow_redirects=False) as client:
-        for index, (ds, market) in enumerate(parts):
+        for index, (ds, market, symbol) in enumerate(parts):
             progress = 10 + int(index * 85 / len(parts))
-            symbols = [s for s in plan["symbols"] if s.startswith(market + ".")]
+            symbols = (
+                [symbol]
+                if symbol
+                else [s for s in plan["symbols"] if s.startswith(market + ".")]
+            )
             item = {
-                "symbol": f"{market} · {ds}",
+                "symbol": symbol or f"{market} · {ds}",
                 "mode": "collection",
                 "years": plan["years"],
                 "written": 0,
@@ -215,11 +234,42 @@ def run(cfg, task):
             }
             results.append(item)
             choices = candidates(plan["source"], ds, market, cfg.verified_feeds)
+            # 升级前入队的自动择源任务未授权新版腾讯路径。
+            if ds == "日线" and "daily_end" not in task["payload"]:
+                choices = [v for v in choices if v != "tencent"]
             if not choices:
                 item["error"] = "unverified_source"
                 continue
             stopped = False
             for source in choices:
+                if source == "tencent" and ds == "日线":
+                    try:
+                        sync.collect(
+                            cfg,
+                            task,
+                            client,
+                            symbol,
+                            item,
+                            partial(guard, task=task, progress=progress),
+                            partial(gate, cfg, task, progress, source),
+                        )
+                    except Stopped:
+                        item["error"] = "scope_changed"
+                        stopped = True
+                    except SourceError as exc:
+                        item["error"] = str(exc)
+                        if (
+                            str(exc)
+                            in {
+                                "rate_limited",
+                                "network_error",
+                                "no_data",
+                                "invalid_response",
+                            }
+                            and not item["received"]
+                        ):
+                            continue
+                    break
                 attempt = {"provider": source, "error": None}
                 item["attempts"].append(attempt)
                 try:
@@ -302,7 +352,7 @@ def run(cfg, task):
         "succeeded"
         if not failures
         else "failed"
-        if failures == len(results)
+        if failures == len(results) and not any(r["written"] for r in results)
         else "partial"
     )
     with cfg.db() as db:
