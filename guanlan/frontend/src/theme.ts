@@ -55,6 +55,7 @@ export const COLOR_PRESETS: ColorPreset[] = [
 export const DEFAULT_THEME_SETTINGS: ThemeSettings = {
   mode: "light",
   siderTheme: "light",
+  siderMenuType: "sub",
   layout: "side",
   primaryColor: "#087c72",
   compact: false,
@@ -80,6 +81,10 @@ export function loadThemeSettings(): ThemeSettings {
         parsed.siderTheme === "dark" || parsed.siderTheme === "light"
           ? parsed.siderTheme
           : DEFAULT_THEME_SETTINGS.siderTheme,
+      siderMenuType:
+        parsed.siderMenuType === "group" || parsed.siderMenuType === "sub"
+          ? parsed.siderMenuType
+          : DEFAULT_THEME_SETTINGS.siderMenuType,
       layout:
         parsed.layout === "side" ||
         parsed.layout === "mix" ||

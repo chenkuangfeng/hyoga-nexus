@@ -252,7 +252,7 @@ export function StockDetailPage({
       tags={currency ? <Tag>{currency}</Tag> : undefined}
       extra={[
         <Button key="back" onClick={onBackToMarket}>
-          返回清单行情列表
+          返回行情数据列表
         </Button>,
       ]}
     >

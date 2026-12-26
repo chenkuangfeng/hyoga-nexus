@@ -39,7 +39,7 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
   await page.goto("http://127.0.0.1:8710");
   await page.getByLabel("工作台密码").fill(process.env.GUANLAN_E2E_PASSWORD!);
   await page.keyboard.press("Enter");
-  await page.getByText("清单行情", { exact: true }).click();
+  await page.getByText("行情数据", { exact: true }).click();
   await expect(page.getByText("腾讯控股")).toBeVisible();
   const resp = page.waitForResponse((r) =>
     r.url().endsWith("/api/v1/daily-sync"),
@@ -54,7 +54,7 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
       })
       .first(),
   ).toContainText("已完成", { timeout: 35000 });
-  await page.getByText("清单行情", { exact: true }).click();
+  await page.getByText("行情数据", { exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page
     .getByRole("row")
@@ -169,16 +169,20 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
   await page.keyboard.press("Enter");
   await expect(page.getByText("核心观察")).toBeVisible();
 
-  // 左侧菜单依次打开多个业务 Tab，且反复点击精确菜单文本不冲突
-  await page.getByText("清单行情", { exact: true }).click();
+  // 验证左侧三大分组默认展开可见，并依次通过子菜单打开多个业务 Tab
+  await expect(page.getByText("采集管理", { exact: true })).toBeVisible();
+  await expect(page.getByText("数据中心", { exact: true })).toBeVisible();
+  await expect(page.getByText("系统与安全", { exact: true })).toBeVisible();
+
+  await page.getByText("行情数据", { exact: true }).click();
   await expect(page.getByText("腾讯控股")).toBeVisible();
   await page.getByText("计划任务", { exact: true }).click();
   await expect(page.getByText("已完成").first()).toBeVisible();
   await page.getByText("凭据与审计", { exact: true }).click();
   await expect(page.getByText("tushare_pro")).toBeVisible();
 
-  // 再次通过左侧菜单切回已打开的「清单行情」Tab，并从抽屉将个股打开为独立动态页签
-  await page.getByText("清单行情", { exact: true }).click();
+  // 再次通过左侧菜单切回已打开的「行情数据」Tab，并从抽屉将个股打开为独立动态页签
+  await page.getByText("行情数据", { exact: true }).click();
   await page
     .getByRole("row")
     .filter({ hasText: "腾讯控股" })
@@ -194,16 +198,18 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
   await page.getByLabel("关闭 凭据与审计").click();
   await expect(page.getByRole("tab", { name: /凭据与审计/ })).toHaveCount(0);
 
-  // 打开多主题配置抽屉，切换深色模式、标准蓝主题色与混合导航布局，刷新后持久保持
+  // 打开多主题配置抽屉，切换深色模式、标准蓝主题色、分组标题菜单与混合导航布局，刷新后持久保持
   await page.getByLabel("主题配置").click();
   await page.getByLabel("切换主题色为标准蓝").click();
   await page.getByText("深色", { exact: true }).click();
   await page.getByText("混合导航", { exact: true }).click();
+  await page.getByText("分组标题", { exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.getByRole("tab", { name: /清单行情/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /行情数据/ })).toBeVisible();
+  await expect(page.getByText("数据中心", { exact: true })).toBeVisible();
 
   // 390px 窄屏无横向溢出且可直接退出登录并清理私有页签
   await page.setViewportSize({ width: 390, height: 844 });

@@ -20,6 +20,7 @@ import type {
   AdminLayoutMode,
   AppearanceMode,
   PriceColorScheme,
+  SiderMenuType,
   SiderThemeMode,
   ThemeSettings,
 } from "../types";
@@ -141,6 +142,28 @@ export function ThemeDrawer({
               ]}
             />
           </div>
+        </div>
+
+        <div>
+          <Typography.Text strong>多级菜单风格</Typography.Text>
+          <Typography.Paragraph
+            type="secondary"
+            style={{ fontSize: 12, margin: "4px 0 10px" }}
+          >
+            在左侧菜单与混合导航下切换分级菜单展开形式
+          </Typography.Paragraph>
+          <Segmented
+            block
+            disabled={settings.layout === "top"}
+            value={settings.siderMenuType}
+            onChange={(val) =>
+              onChange({ siderMenuType: val as SiderMenuType })
+            }
+            options={[
+              { label: "折叠子菜单", value: "sub" },
+              { label: "分组标题", value: "group" },
+            ]}
+          />
         </div>
 
         <Divider style={{ margin: "4px 0" }} />

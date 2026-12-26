@@ -98,6 +98,7 @@ export interface WorkspaceTab {
 
 export type AppearanceMode = "light" | "dark" | "system";
 export type SiderThemeMode = "light" | "dark";
+export type SiderMenuType = "sub" | "group";
 export type AdminLayoutMode = "side" | "mix" | "top";
 export type PriceColorScheme = "cn" | "intl";
 
@@ -106,6 +107,8 @@ export interface ThemeSettings {
   mode: AppearanceMode;
   /** 浅色外观下的导航侧边栏风格：亮色侧栏或经典深色侧栏。 */
   siderTheme: SiderThemeMode;
+  /** 左侧多级菜单风格：可折叠父子菜单 `sub` 或分组标题 `group`。 */
+  siderMenuType: SiderMenuType;
   /** ProLayout 导航模式：默认标准左侧菜单 `side`。 */
   layout: AdminLayoutMode;
   /** 主题品牌主色（Hex）。 */

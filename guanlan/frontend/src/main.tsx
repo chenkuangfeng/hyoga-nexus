@@ -4,10 +4,13 @@ import { App, Badge, Button, ConfigProvider, Space, Spin, Tooltip } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import {
   BgColorsOutlined,
+  DatabaseOutlined,
   HistoryOutlined,
+  KeyOutlined,
   LogoutOutlined,
   MoonOutlined,
   SafetyCertificateOutlined,
+  ScheduleOutlined,
   StockOutlined,
   SunOutlined,
   UnorderedListOutlined,
@@ -46,16 +49,71 @@ import type {
   WorkspaceTab,
 } from "./types";
 
-const STATIC_MENUS: {
+interface MenuLeafDef {
   key: StaticTabKey;
   title: string;
   icon: JSX.Element;
-}[] = [
-  { key: "/pools", title: "股票清单", icon: <UnorderedListOutlined /> },
-  { key: "/market", title: "清单行情", icon: <StockOutlined /> },
-  { key: "/jobs", title: "计划任务", icon: <HistoryOutlined /> },
-  { key: "/security", title: "凭据与审计", icon: <SafetyCertificateOutlined /> },
+}
+
+interface MenuGroupDef {
+  path: string;
+  name: string;
+  icon: JSX.Element;
+  children: MenuLeafDef[];
+}
+
+/**
+ * 左侧多级菜单分组（仅保留当前已实现功能，零占位）：
+ * - 采集管理：决定采集范围与监控任务执行
+ * - 数据中心：统一存储与展示已采集落库的金融数据
+ * - 系统与安全：数据源加密凭据与安全操作审计
+ */
+const MENU_GROUPS: MenuGroupDef[] = [
+  {
+    path: "/collection",
+    name: "采集管理",
+    icon: <ScheduleOutlined />,
+    children: [
+      { key: "/pools", title: "股票清单", icon: <UnorderedListOutlined /> },
+      { key: "/jobs", title: "计划任务", icon: <HistoryOutlined /> },
+    ],
+  },
+  {
+    path: "/data",
+    name: "数据中心",
+    icon: <DatabaseOutlined />,
+    children: [
+      { key: "/market", title: "行情数据", icon: <StockOutlined /> },
+    ],
+  },
+  {
+    path: "/system",
+    name: "系统与安全",
+    icon: <SafetyCertificateOutlined />,
+    children: [
+      { key: "/security", title: "凭据与审计", icon: <KeyOutlined /> },
+    ],
+  },
 ];
+
+const STATIC_MENUS: MenuLeafDef[] = MENU_GROUPS.flatMap((g) => g.children);
+
+/** 稳定引用的 ProLayout 路由树，避免重渲染时触发内部菜单状态重置。 */
+const PRO_LAYOUT_ROUTE = {
+  path: "/",
+  routes: MENU_GROUPS.map((group) => ({
+    path: group.path,
+    name: group.name,
+    icon: group.icon,
+    routes: group.children.map((child) => ({
+      path: child.key,
+      name: child.title,
+      icon: child.icon,
+    })),
+  })),
+};
+
+const DEFAULT_OPEN_KEYS = MENU_GROUPS.map((g) => g.path);
 
 const HOME_TAB: WorkspaceTab = {
   key: "/pools",
@@ -91,13 +149,21 @@ function loadInitialTabs(): { tabs: WorkspaceTab[]; activeKey: TabKey } {
       if (raw) {
         const parsed = JSON.parse(raw) as WorkspaceTab[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          const valid = parsed.filter(
-            (t) =>
-              t &&
-              typeof t.key === "string" &&
-              typeof t.title === "string" &&
-              (t.kind === "static" || t.kind === "stock"),
-          );
+          const valid = parsed
+            .filter(
+              (t) =>
+                t &&
+                typeof t.key === "string" &&
+                typeof t.title === "string" &&
+                (t.kind === "static" || t.kind === "stock"),
+            )
+            .map((t) => {
+              if (t.kind === "static") {
+                const def = STATIC_MENUS.find((m) => m.key === t.key);
+                return def ? { ...t, title: def.title } : t;
+              }
+              return t;
+            });
           if (valid.length > 0) saved = valid;
         }
       }
@@ -142,6 +208,7 @@ function WorkspaceShell({
   const initialTabState = useMemo(() => loadInitialTabs(), []);
   const [tabs, setTabs] = useState<WorkspaceTab[]>(initialTabState.tabs);
   const [activeKey, setActiveKey] = useState<TabKey>(initialTabState.activeKey);
+  const [openKeys, setOpenKeys] = useState<string[]>(DEFAULT_OPEN_KEYS);
   const [collapsed, setCollapsed] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
@@ -447,6 +514,12 @@ function WorkspaceShell({
         title="观澜"
         logo={<BrandLogo primaryColor={themeSettings.primaryColor} />}
         layout={themeSettings.layout}
+        siderMenuType={themeSettings.siderMenuType}
+        menu={{ defaultOpenAll: true, autoClose: false }}
+        openKeys={openKeys}
+        onOpenChange={(keys) => {
+          if (Array.isArray(keys)) setOpenKeys(keys);
+        }}
         splitMenus={false}
         navTheme={siderHasDarkBg ? "realDark" : "light"}
         fixSiderbar
@@ -456,14 +529,7 @@ function WorkspaceShell({
         onCollapse={setCollapsed}
         token={buildProLayoutToken(themeSettings, isDark)}
         location={{ pathname: activeMenuPath }}
-        route={{
-          path: "/",
-          routes: STATIC_MENUS.map((m) => ({
-            path: m.key,
-            name: m.title,
-            icon: m.icon,
-          })),
-        }}
+        route={PRO_LAYOUT_ROUTE}
         headerTitleRender={(_, __, headerProps) => (
           <Brand
             primaryColor={themeSettings.primaryColor}
@@ -487,17 +553,21 @@ function WorkspaceShell({
             lightText={siderHasDarkBg}
           />
         )}
-        menuItemRender={(item, dom) => (
-          <a
-            href={`#${item.path ?? "/pools"}`}
-            onClick={(e) => {
-              e.preventDefault();
-              if (item.path) openStaticTab(item.path as StaticTabKey);
-            }}
-          >
-            {dom}
-          </a>
-        )}
+        menuItemRender={(item, dom) => {
+          const isLeaf = STATIC_MENUS.some((m) => m.key === item.path);
+          if (!isLeaf) return dom;
+          return (
+            <a
+              href={`#${item.path}`}
+              onClick={(e) => {
+                e.preventDefault();
+                openStaticTab(item.path as StaticTabKey);
+              }}
+            >
+              {dom}
+            </a>
+          );
+        }}
         rightContentRender={
           showInlineToolbar ? false : () => renderToolbarActions()
         }

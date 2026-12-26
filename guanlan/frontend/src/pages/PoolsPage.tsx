@@ -119,7 +119,7 @@ export function PoolsPage({
   return (
     <PageContainer
       title="股票清单管理"
-      subTitle="维护沪深京港轻养（3年）与精养（10年）股票清单；计划只做离线合并预览，前往「清单行情」可同步日线。"
+      subTitle="维护沪深京港轻养（3年）与精养（10年）股票清单；计划只做离线合并预览，前往「数据中心 → 行情数据」可同步日线。"
       extra={[
         <Button
           key="plan"
