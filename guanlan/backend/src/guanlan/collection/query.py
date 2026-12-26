@@ -114,8 +114,11 @@ def records(
     upper: date | None,
     page: int,
     history: bool = False,
+    effective_on: date | None = None,
 ):
     """按任务范围分页直读对应独立强类型业务表。"""
+    if effective_on and (dataset not in ("证券", "历史成分") or lower or upper):
+        raise HTTPException(422, "invalid_input")
     args = browse_scope(db, dataset, symbol, lower, upper, page)
     if args is None or not args["markets"]:
         return {"total": 0, "rows": [], "configured": args is not None}
@@ -187,6 +190,22 @@ def records(
           AND (cardinality(%(symbols)s::text[])=0 OR t.symbol=ANY(%(symbols)s::text[]))
           AND (%(filter)s='' OR t.symbol=%(filter)s)
           AND t.business_date BETWEEN %(lo)s AND %(hi)s"""
+    if effective_on:
+        if not args["lo"] <= effective_on <= args["hi"]:
+            return {"total": 0, "rows": [], "configured": True}
+        args["at"] = effective_on
+        keys = "t.market,t.symbol" + (",t.group_id" if dataset == "历史成分" else "")
+        # 先确定当日最后生效的记录，再判断是否已过期，避免较早版本重新出现。
+        where = f"""FROM (
+              SELECT DISTINCT ON ({keys}) t.* {where}
+              AND t.valid_from <= %(at)s
+              ORDER BY {keys}, t.valid_from DESC, t.id DESC
+            ) t WHERE (t.valid_to IS NULL OR t.valid_to > %(at)s)"""
+        if dataset == "证券":
+            where += """ AND (t.list_date IS NULL OR t.list_date <= %(at)s)
+                         AND (t.delist_date IS NULL OR t.delist_date >= %(at)s)
+                         AND (t.extra->>'observation_only' IS DISTINCT FROM 'true'
+                              OR t.valid_from = %(at)s)"""
     total = db.execute("SELECT count(*) AS n " + where, args).fetchone()["n"]
     raw_rows = db.execute(
         f"""SELECT t.id, t.symbol, t.market, t.business_date, t.provider,

@@ -82,6 +82,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
   const [dataset, setDataset] = useState("");
   const [symbol, setSymbol] = useState("");
   const [bounds, setBounds] = useState(["", ""]);
+  const [effectiveOn, setEffectiveOn] = useState("");
   const [page, setPage] = useState(1);
   const [showAllFields, setShowAllFields] = useState(false);
   const [coverage, setCoverage] = useState(false);
@@ -103,6 +104,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
     page: String(page),
     symbol,
   });
+  if (effectiveOn) query.set("effective_on", effectiveOn);
   if (bounds[0]) query.set("lower", bounds[0]);
   if (bounds[1]) query.set("upper", bounds[1]);
   const result = useQuery({
@@ -126,7 +128,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
       subTitle="按七类计划任务分组直读 56 张独立业务表（无版本直更，保留最新来源与更新时间）。"
       extra={[
         <FieldDictionary key="fields" />,
-        <Button key="coverage" disabled={!configured} onClick={() => setCoverage(true)}>数据覆盖</Button>,
+        <Button key="coverage" disabled={!configured || Boolean(effectiveOn)} onClick={() => setCoverage(true)}>数据覆盖</Button>,
         <Button
           key="refresh"
           loading={result.isFetching}
@@ -149,6 +151,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
               onChange={(v) => {
                 setGroup(v);
                 setDataset("");
+                setEffectiveOn("");
                 setPage(1);
                 setSymbol("");
               }}
@@ -165,6 +168,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
               }))}
               onChange={(v) => {
                 setDataset(v);
+                setEffectiveOn("");
                 setPage(1);
               }}
             />
@@ -179,7 +183,23 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
                 setPage(1);
               }}
             />
+            {(ds === "证券" || ds === "历史成分") && (
+              <Space>
+                <label htmlFor="effective-day">生效查询日</label>
+                <DatePicker
+                  key={ds}
+                  id="effective-day"
+                  disabled={Boolean(bounds[0])}
+                  placeholder="选择业务日"
+                  onChange={(value) => {
+                    setEffectiveOn(value?.format("YYYY-MM-DD") ?? "");
+                    setPage(1);
+                  }}
+                />
+              </Space>
+            )}
             <DatePicker.RangePicker
+              disabled={Boolean(effectiveOn)}
               style={{ maxWidth: "100%" }}
               onChange={(_, dates) => {
                 setBounds(dates);
@@ -194,6 +214,14 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
             />
             显示全部定义字段
           </Space>
+          {effectiveOn && (
+            <Alert
+              type="info"
+              showIcon
+              message={effectiveOn + " 有效记录 · 仅依据计划范围内的本地资料"}
+              description="单日观测只展示当天，缺少记录不代表当日未挂牌或不属于该组。清除生效查询日后可查看全部记录和数据覆盖。"
+            />
+          )}
           {isError || result.isError ? (
             <Alert type="error" message="读取失败，请重试" />
           ) : !ds ? (

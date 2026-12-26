@@ -276,9 +276,10 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         upper: date | None = None,
         page: int = 1,
         history: bool = False,
+        effective_on: date | None = None,
         db: Connection = authenticated,
     ):
-        return query.records(db, dataset, symbol, lower, upper, page, history)
+        return query.records(db, dataset, symbol, lower, upper, page, history, effective_on)
 
     @app.get("/api/v1/datasets/{dataset}/coverage")
     def dataset_coverage(

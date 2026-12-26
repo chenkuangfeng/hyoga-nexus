@@ -223,6 +223,11 @@ def normalize(ds, market, row):
             if not number.is_finite() or (unit == "整数" and number != int(number)):
                 raise ValueError("number")
             row[field] = str(number)
+    if ds in ("证券", "历史成分"):
+        if row.get("valid_to") and row["valid_to"] <= row["valid_from"]:
+            raise ValueError("invalid_period")
+        if row.get("list_date") and row.get("delist_date") and row["list_date"] > row["delist_date"]:
+            raise ValueError("invalid_period")
     if ds in ("分钟", "日线"):
         o, h, l, c = (Decimal(row[k]) for k in ("open", "high", "low", "close"))
         if not 0 < l <= min(o, c) <= max(o, c) <= h:
@@ -261,6 +266,8 @@ def normalize(ds, market, row):
     )
     if not raw:
         raise ValueError("missing_date")
+    if ds in ("证券", "历史成分"):
+        raw = row["valid_from"]
     business = feeds.day(str(raw)[:10])
     identity = hashlib.sha256(
         json.dumps(
@@ -834,6 +841,7 @@ def run(cfg, task):
                             "identity",
                             "missing_field",
                             "invalid_bar",
+                            "invalid_period",
                             "incomplete",
                         }
                         else "network_error"

@@ -26,16 +26,25 @@ def daily_gaps(db: Connection, scope: dict) -> dict | None:
         "market": market,
         "hi": min(scope["hi"], cutoff(datetime.now(ZONE))),
     }
-    # 只使用最近一条有挂牌边界的观测，避免把多次挂牌拼成一个区间。
-    listing = db.execute(
-        """SELECT list_date,delist_date FROM security_master
+    # 同一代码可能先后指向不同挂牌。按上市日归并观测，不能填平退市到重新上市的间隔。
+    listings = db.execute(
+        """SELECT DISTINCT ON (list_date) list_date,delist_date FROM security_master
            WHERE symbol=%(filter)s AND (list_date IS NOT NULL OR delist_date IS NOT NULL)
-           ORDER BY business_date DESC,id DESC LIMIT 1""",
+           ORDER BY list_date, business_date DESC,id DESC""",
         args,
-    ).fetchone()
-    if listing:
-        args["lo"] = max(args["lo"], listing["list_date"] or date.min)
-        args["hi"] = min(args["hi"], listing["delist_date"] or date.max)
+    ).fetchall()
+    periods = []
+    for listing in listings or [{}]:
+        lo = max(args["lo"], listing.get("list_date") or date.min)
+        hi = min(args["hi"], listing.get("delist_date") or date.max)
+        if lo <= hi:
+            periods.append((lo, hi))
+    windows: list[tuple[date, date]] = []
+    for lo, hi in sorted(periods):
+        if windows and lo <= windows[-1][1]:
+            windows[-1] = (windows[-1][0], max(hi, windows[-1][1]))
+        else:
+            windows.append((lo, hi))
     rows = db.execute(
         """SELECT c.business_date AS day,c.is_open,b.day IS NOT NULL AS present,s.suspended
            FROM trade_calendar c
@@ -45,6 +54,7 @@ def daily_gaps(db: Connection, scope: dict) -> dict | None:
            ORDER BY c.business_date DESC""",
         args,
     ).fetchall()
+    rows = [r for r in rows if any(lo <= r["day"] <= hi for lo, hi in windows)]
     missing = [
         r["day"]
         for r in rows
@@ -53,7 +63,7 @@ def daily_gaps(db: Connection, scope: dict) -> dict | None:
     known = sum(r["is_open"] is not None for r in rows)
     return {
         "missing": missing,
-        "unknown": max(0, (args["hi"] - args["lo"]).days + 1 - known),
+        "unknown": max(0, sum((hi - lo).days + 1 for lo, hi in windows) - known),
         "open_days": sum(bool(r["is_open"]) for r in rows),
         "can_repair": scope["source"] != "csv",
     }

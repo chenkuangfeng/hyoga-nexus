@@ -579,6 +579,17 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(coverage).toContainText("补采任务 #119 已提交");
   await page.keyboard.press("Escape");
   await expect(coverage).toBeHidden();
+  await page.locator(".ant-select[aria-label='任务分组']").click();
+  await page.locator(".ant-select-item-option").filter({ hasText: /^基础与市场$/ }).click();
+  await page.locator(".ant-select[aria-label='浏览数据集']").click();
+  await page.locator(".ant-select-item-option").filter({ hasText: /^证券$/ }).click();
+  const onDate = page.getByLabel("生效查询日");
+  const effectiveRequest = page.waitForRequest(r => r.url().includes("effective_on=2026-01-05"));
+  await onDate.fill("2026-01-05");
+  await onDate.press("Enter");
+  await effectiveRequest;
+  await expect(page.getByText(/2026-01-05 有效记录/)).toBeVisible();
+  await expect(page.getByRole("button", {name: "数据覆盖"})).toBeDisabled();
   await page.getByRole("link", { name: "我的自选" }).click();
 
   // 3. 点开自选股进入个股综合总览页签

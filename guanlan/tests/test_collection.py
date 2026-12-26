@@ -1190,3 +1190,59 @@ def test_gap_watchlist_revoked(cfg, browser, tmp_path, monkeypatch):
     assert jobs.run_one(cfg)
     log = browser.get("schedules/prices/logs").json()[0]
     assert log["result"][0]["error"] == "scope_changed"
+
+
+def test_effective_directory(cfg, browser, tmp_path):
+    """按业务日恢复曾用名、重新挂牌和分组权重，不能把一次观测延展成历史。"""
+    cfg.inbox = str(tmp_path)
+    days = [str(DAY - timedelta(days=20 - i)) for i in range(10)]
+    plan = {"source": "csv", "markets": ["SH"], "years": 1, "datasets": ["证券", "历史成分", "日历"]}
+    assert browser.patch("schedules/reference", json={"collection": plan}).is_success
+    (tmp_path / "证券-SH.csv").write_text(
+        "security_id,name,valid_from,valid_to,list_date,delist_date,observation_only\n"
+        f"{SYMBOL},曾用名,{days[0]},,{days[0]},{days[3]},\n"
+        f"{SYMBOL},更名后,{days[2]},{days[4]},{days[0]},{days[3]},\n"
+        f"{SYMBOL},另一发行人,{days[6]},,{days[6]},,\n"
+        f"SH.600000,仅观测,{days[2]},,,,true\n"
+    )
+    (tmp_path / "历史成分-SH.csv").write_text(
+        "security_id,group_id,valid_from,valid_to,weight\n"
+        f"{SYMBOL},A,{days[0]},,0.1\n"
+        f"{SYMBOL},A,{days[1]},{days[3]},0.2\n"
+        f"{SYMBOL},B,{days[1]},,0.3\n"
+    )
+    (tmp_path / "日历-SH.csv").write_text(
+        "exchange,calendar_date,is_open\n" + "".join(f"SH,{day},1\n" for day in days)
+    )
+    assert browser.post("schedules/reference/run", headers={"Idempotency-Key": "history"}).is_success
+    assert jobs.run_one(cfg)
+    log = browser.get("schedules/reference/logs").json()[0]
+    assert log["state"] == "succeeded", log
+
+    def snapshot(i, ds="证券"):
+        data = browser.get(f"datasets/{ds}?effective_on={days[i]}").json()
+        return [row["body"] for row in data["rows"]]
+
+    assert [r["name"] for r in snapshot(1)] == ["曾用名"]
+    assert {r["name"] for r in snapshot(2)} == {"更名后", "仅观测"}
+    assert [r["name"] for r in snapshot(3)] == ["更名后"]
+    assert not snapshot(4)
+    assert [r["name"] for r in snapshot(6)] == ["另一发行人"]
+    assert {r["group_id"]: float(r["weight"]) for r in snapshot(1, "历史成分")} == {"A": 0.2, "B": 0.3}
+    assert [r["group_id"] for r in snapshot(3, "历史成分")] == ["B"]
+    assert browser.get(f"datasets/证券?lower={days[0]}&effective_on={days[1]}").status_code == 422
+    assert browser.get(f"datasets/日线?effective_on={days[0]}").status_code == 422
+    prices = {"source": "auto", "datasets": ["日线"], "years": 1, "symbols": [SYMBOL]}
+    assert browser.patch("schedules/prices", json={"collection": prices}).is_success
+    report = browser.get(f"datasets/日线/coverage?symbol={SYMBOL}&lower={days[0]}&upper={days[-1]}").json()
+    assert report["gaps"]["missing"] == (days[:4] + days[6:])[::-1]
+    assert report["gaps"]["unknown"] == 0
+
+
+@pytest.mark.parametrize("dataset", ["证券", "历史成分"])
+def test_invalid_validity(dataset):
+    from guanlan.collection.engine import normalize
+
+    row = {"security_id": SYMBOL, "group_id": "A", "valid_from": str(DAY), "valid_to": str(DAY)}
+    with pytest.raises(ValueError, match="invalid_period"):
+        normalize(dataset, "SH", row)
