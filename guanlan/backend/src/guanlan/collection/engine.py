@@ -486,19 +486,20 @@ def _event_windows(start: date, end: date, earliest: date | None, latest: date |
         end = lo - day
 
 
-def _collect_events(cfg, task, progress, call, ds, markets, start, end, item):
+def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, stock=None):
     """同水位市场共用聚合响应。每个完整日期段独立提交，异常时只重读未完成段及回看区间。"""
+    symbols = [stock] if stock else []
     groups = {}
     with cfg.db() as db:
         guard(db, task, progress)
         for market in markets:
-            bounds = _read_cursors(db, ds, market, []).get("", (None, None))
+            bounds = _read_cursors(db, ds, market, symbols).get(stock or "", (None, None))
             groups.setdefault(bounds, []).append(market)
 
     for bounds, exchanges in groups.items():
         for lo, hi in _event_windows(start, end, *bounds):
             batches = {m: {} for m in exchanges}
-            for n, row in enumerate(events.collect(call, ds, exchanges, lo, hi)):
+            for n, row in enumerate(events.collect(call, ds, exchanges, lo, hi, stock)):
                 if n and n % 2000 == 0:
                     with cfg.db() as db:
                         guard(db, task, progress)
@@ -513,7 +514,7 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item):
                 for market, rows in batches.items():
                     if rows:
                         written += store(db, task, ds, market, "eastmoney", list(rows.values()))
-                    _advance_cursors(db, ds, market, [], lo, hi)
+                    _advance_cursors(db, ds, market, symbols, lo, hi)
                 guard(db, task, progress)
             item["received"] += sum(len(rows) for rows in batches.values())
             item["written"] += written
@@ -579,6 +580,9 @@ def run(cfg, task):
     event_markets: dict[str, list[str]] = {}
     for ds, m, syms in targets:
         if ds in events.REPORTS and plan["source"] in ("auto", "eastmoney"):
+            if ds in events.STOCK_FILTERS:
+                parts.extend((ds, m, [s], s) for s in syms)
+                continue
             exchanges = event_markets.setdefault(ds, [])
             exchanges.append(m)
             if len(exchanges) > 1:
@@ -624,6 +628,8 @@ def run(cfg, task):
                 "attempts": [],
             }
             results.append(item)
+            if ds in events.STOCK_FILTERS and symbol:
+                item["symbol"] = f"{symbol} · {ds}"
             choices = candidates(plan["source"], ds, market)
             if ds == "日线" and "daily_end" not in task["payload"]:
                 choices = [v for v in choices if v != "tencent"]
@@ -669,9 +675,10 @@ def run(cfg, task):
                 attempt = {"provider": source, "error": None}
                 item["attempts"].append(attempt)
                 try:
-                    if ds in event_markets and source == "eastmoney":
+                    if ds in events.REPORTS and source == "eastmoney":
                         _collect_events(
-                            cfg, task, progress, call, ds, event_markets[ds], start, end, item
+                            cfg, task, progress, call, ds, event_markets.get(ds, [market]),
+                            start, end, item, symbol
                         )
                         item.pop("error", None)
                         break

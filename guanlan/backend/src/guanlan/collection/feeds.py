@@ -296,7 +296,11 @@ EASTMONEY_EXT = {
 def eastmoney(call, ds, market, symbols, start, end, cache):
     """行情与分档资金读取原始列；数据中心报表严格按页读取。"""
     if ds in events.REPORTS:
-        yield from events.collect(call, ds, [market], start, end)
+        if ds in events.STOCK_FILTERS:
+            for stock in symbols:
+                yield from events.collect(call, ds, [market], start, end, stock)
+        else:
+            yield from events.collect(call, ds, [market], start, end)
         return
     if ds in EASTMONEY_EXT:
         yield from feeds_ext.eastmoney_ext(call, ds, market, symbols, start, end, cache)

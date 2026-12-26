@@ -652,21 +652,25 @@ function ScopePreview({
   const days = Math.round((+end - +start) / 86400000) + 1;
 
   const coveredMarkets = new Set<string>();
+  const matchedStocks = new Set<string>();
   const hasStocks = datasets.some((ds) => !publicNames.includes(ds));
   const requests = datasets.reduce((total, ds) => {
     const supported = options[ds]?.[source] ?? [];
+    const segments = (eventReports[ds] ?? 0) * Math.ceil(days / 31);
     if (publicNames.includes(ds)) {
       supported.forEach((m) => coveredMarkets.add(m));
-      const reports = eventReports[ds];
-      return total + (reports ? reports * Math.ceil(days / 31) : supported.length);
+      return total + (segments || supported.length);
     }
     const matched = watchSymbols.filter((s) =>
       supported.includes(s.split(".")[0]),
     );
-    matched.forEach((s) => coveredMarkets.add(s.split(".")[0]));
+    matched.forEach((s) => {
+      matchedStocks.add(s);
+      coveredMarkets.add(s.split(".")[0]);
+    });
     return (
       total +
-      matched.length * (daily && ds === "日线" ? Math.ceil(days / 600) : 1)
+      matched.length * (segments || (daily && ds === "日线" ? Math.ceil(days / 600) : 1))
     );
   }, 0);
 
@@ -675,7 +679,7 @@ function ScopePreview({
       style={{ marginTop: 12 }}
       type="info"
       showIcon
-      message={`自动匹配 ${[...coveredMarkets].join(" / ") || "无匹配市场"} · ${hasStocks ? `自选 ${watchSymbols.length} 只` : "全市场"} · ${datasets.length} 项数据集`}
+      message={`自动匹配 ${[...coveredMarkets].join(" / ") || "无匹配市场"} · ${hasStocks ? `自选 ${matchedStocks.size} 只` : "全市场"} · ${datasets.length} 项数据集`}
       description={
         <>
           <div>{datasets.join("、")}</div>
@@ -684,7 +688,7 @@ function ScopePreview({
           </div>
           <div>
             首次粗估 {requests} 次请求，按限速约 {Math.ceil((requests * 60) / rate)}{" "}
-            秒。市场事件按每 31 天一段估算，腾讯日线按 600 天一页估算，实际次数受分页、增量和重试影响。
+            秒。事件报表按每 31 天一段估算，个股事件逐股计算，腾讯日线按 600 天一页估算，实际次数受分页、增量和重试影响。
           </div>
         </>
       }

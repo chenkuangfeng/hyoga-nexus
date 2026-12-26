@@ -8,16 +8,16 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from ..service import TaskScope
-from .events import REPORTS
+from .events import REPORTS, STOCK_FILTERS
 
 GROUPS = {
-    "realtime": "行情快照 分钟 热榜 市场汇总 汇率 交易时段状态 盘口档位 逐笔成交 集合竞价",
+    "realtime": "行情快照 分钟 热榜 市场汇总 交易时段状态 盘口档位 逐笔成交 集合竞价",
     "reference": "证券 日历 交易状态 股本 板块目录 历史成分 代码沿革 交易规则 交易费用 成分变更 互联互通资格",
     "prices": "日线 指数 复权因子 分钟",
     "flows": "六类池 龙虎榜 席位 资金分档 两融 南向汇总 南向持股 沽空 大宗交易",
     "reports": "估值 指数估值 财报头 财报原项 利润表 资产负债表 现金流量表 指标 预告快报 分部经营",
     "events": "公司行动 事件索引 回购 股东机构 研报预测 调研 文件 股东户数 股份解禁 股份质押 股东增减持 风险事件",
-    "macro": "利率曲线 宏观发布",
+    "macro": "利率曲线 宏观发布 汇率",
 }
 OWNER = {ds: code for code, names in GROUPS.items() for ds in names.split()}
 OWNERS: dict[str, set[str]] = {}
@@ -87,7 +87,7 @@ FEEDS = {
     "chinamoney": {"汇率": "SH SZ HK"},
 }
 PUBLIC = {
-    *REPORTS,
+    *(REPORTS.keys() - STOCK_FILTERS.keys()),
     "证券",
     "日历",
     "板块目录",
@@ -197,6 +197,15 @@ def resolve_targets(
     for ds in selection["datasets"]:
         if is_market_wide(source, ds):
             result.extend((ds, m, []) for m in available_markets(source, ds))
+            continue
+        if ds in STOCK_FILTERS and source != "csv":
+            # 旧公共计划可能只保存市场，不能据此展开全市场或请求空代码。
+            for m in available_markets(source, ds):
+                if explicit_markets and m not in explicit_markets:
+                    continue
+                syms = [s for s in explicit_symbols or watch_symbols if s.startswith(m + ".")]
+                if syms:
+                    result.append((ds, m, syms))
             continue
         if explicit_markets:
             for m in explicit_markets:

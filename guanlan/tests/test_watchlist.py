@@ -41,7 +41,7 @@ def test_selection_without_markets_and_symbols():
     assert OWNER["行情快照"] == "realtime"
     assert OWNER["热榜"] == "realtime"
     assert OWNER["市场汇总"] == "realtime"
-    assert OWNER["汇率"] == "realtime"
+    assert OWNERS["汇率"] == {"macro"}
     assert OWNER["日线"] == "prices"
     # 「分钟」允许同时在「实时与盘中」和「日线与分钟」两边配置，由用户自主决定
     assert OWNERS["分钟"] == {"realtime", "prices"}

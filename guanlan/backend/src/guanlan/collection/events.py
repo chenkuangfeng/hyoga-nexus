@@ -1,4 +1,4 @@
-"""东财跨市场聚合事件。按日期请求，一份响应按证券所属市场拆分，禁止逐股展开。"""
+"""东财事件按日期分页。个股报表限定证券，公共榜单按市场拆分。"""
 
 import json
 from collections.abc import Iterator
@@ -6,6 +6,11 @@ from datetime import date
 from decimal import Decimal
 
 URL = "https://datacenter-web.eastmoney.com/api/data/v1/get"
+STOCK_FILTERS = {
+    "回购": "DIM_SCODE",
+    "股份解禁": "SECURITY_CODE",
+    "股东增减持": "SECURITY_CODE",
+}
 # 同一数据集可能需要读多张报表。排序字段首列同时用于日期过滤。
 REPORTS = {
     "回购": [("RPTA_WEB_GETHGLIST_NEW", "DIM_TRADEDATE,DIM_SCODE,REPURCODE")],
@@ -20,10 +25,10 @@ REPORTS = {
 }
 
 
-def _pages(call, report: str, sort: str, start: date, end: date) -> Iterator[dict]:
+def _pages(call, report: str, sort: str, start: date, end: date, stock_filter: str) -> Iterator[dict]:
     """按声明页数读完一段。空首段只接受明确的无记录响应，中途缺页拒绝整段。"""
     col = sort.split(",")[0]
-    where = f"({col}>='{start}')({col}<='{end}')"
+    where = f"({col}>='{start}')({col}<='{end}'){stock_filter}"
     if report == "RPT_DATA_BLOCKTRADE":
         where += "(SECURITY_TYPE_WEB=1)"
     page = pages = 1
@@ -90,14 +95,20 @@ def _symbol(row: dict) -> str:
 
 
 def collect(
-    call, ds: str, markets: list[str], start: date, end: date
+    call, ds: str, markets: list[str], start: date, end: date, stock: str | None = None
 ) -> Iterator[dict]:
     """逐行输出支持市场的事件，保持既有事件键和同日重复大宗交易序号。"""
+    stock_filter = ""
+    if ds in STOCK_FILTERS:
+        market, _, code = (stock or "").partition(".")
+        if market not in markets or len(code) != 6 or not code.isdecimal():
+            raise ValueError("identity")
+        stock_filter = f"({STOCK_FILTERS[ds]}='{code}')"
     for report, sort in REPORTS[ds]:
         counters: dict[str, int] = {}
-        for row in _pages(call, report, sort, start, end):
+        for row in _pages(call, report, sort, start, end, stock_filter):
             symbol = _symbol(row)
-            if symbol.split(".")[0] not in markets:
+            if (stock and symbol != stock) or symbol.split(".")[0] not in markets:
                 continue
             day = str(row[sort.split(",")[0]])[:10]
             if not str(start) <= day <= str(end):

@@ -12,7 +12,6 @@ DATASET_TABLES: dict[str, str] = {
     "行情快照": "quote_snapshot",
     "热榜": "hot_rank",
     "市场汇总": "market_summary",
-    "汇率": "fx_rate",
     "交易时段状态": "trading_session_status",
     "盘口档位": "order_book_level",
     "逐笔成交": "tick_trade",
@@ -68,7 +67,8 @@ DATASET_TABLES: dict[str, str] = {
     "股份质押": "share_pledge",
     "股东增减持": "shareholder_change",
     "风险事件": "risk_event",
-    # macro（宏观与利率）
+    # macro（宏观与汇率）
+    "汇率": "fx_rate",
     "利率曲线": "interest_rate",
     "宏观发布": "macro_release",
 }

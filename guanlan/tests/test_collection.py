@@ -597,14 +597,14 @@ def test_market_event_paging():
             "HOLDER_NAME": str(number), "CHANGE_NUM": 1.25, "HOLD_RATIO": 5,
         }]}})
 
-    rows = list(events.collect(call, "股东增减持", ["SZ"], DAY, DAY))
+    rows = list(events.collect(call, "股东增减持", ["SZ"], DAY, DAY, "SZ.000001"))
     assert len(rows) == 11 and rows[-1]["holder"] == "11"
     assert rows[0]["shares"] == "12500.00" and rows[0]["ratio_after"] == "0.05"
     for payload in ({"result": None}, {"result": {"pages": 2, "data": []}}):
         with pytest.raises(ValueError, match="incomplete"):
-            list(events.collect(lambda *a, data=payload, **kw: response(data), "回购", ["SH"], DAY, DAY))
+            list(events.collect(lambda *a, data=payload, **kw: response(data), "回购", ["SH"], DAY, DAY, SYMBOL))
     assert not list(events.collect(
-        lambda *a, **kw: response({"result": None, "code": 9201}), "回购", ["SH"], DAY, DAY
+        lambda *a, **kw: response({"result": None, "code": 9201}), "回购", ["SH"], DAY, DAY, SYMBOL
     ))
 
 
@@ -613,10 +613,10 @@ def test_public_event_resume(cfg, browser, monkeypatch):
     from guanlan.collection import engine
 
     plan = {
-        "source": "eastmoney", "datasets": ["股份解禁"], "years": 1,
+        "source": "eastmoney", "datasets": ["大宗交易"], "years": 1,
         "markets": ["SH"], "symbols": [SYMBOL],
     }
-    url = "schedules/events"
+    url = "schedules/flows"
     assert browser.patch(url, json={"collection": plan}).is_success
     monkeypatch.setattr(engine, "start_date", lambda end, years: end - timedelta(days=35))
     monkeypatch.setattr(engine, "gate", lambda *a: None)
@@ -629,7 +629,7 @@ def test_public_event_resume(cfg, browser, monkeypatch):
         req = httpx.Request(method, url)
         day = params["filter"].split("'")[3]
         payload = {"result": {"pages": 1, "data": [
-            {"SECURITY_CODE": code, "FREE_DATE": day, "CURRENT_FREE_SHARES": 1}
+            {"SECURITY_CODE": code, "TRADE_DATE": day, "DEAL_PRICE": 10, "DEAL_VOLUME": 1, "DEAL_AMT": 10}
             for code in ("600000", "000001", "920001")
         ]}}
         if len(calls) == 2:
@@ -646,17 +646,69 @@ def test_public_event_resume(cfg, browser, monkeypatch):
         assert log["state"] == state, log
         if i == 0:
             assert log["result"][0]["error"] == "incomplete"
-            assert browser.get("datasets/股份解禁").json()["total"] == 3
+            assert browser.get("datasets/大宗交易").json()["total"] == 2
             assert len(calls) == 3
             with cfg.db() as db:
-                cursors = db.execute("SELECT * FROM sync_cursor WHERE dataset='股份解禁'").fetchall()
-                assert len(cursors) == 3
+                cursors = db.execute("SELECT * FROM sync_cursor WHERE dataset='大宗交易'").fetchall()
+                assert len(cursors) == 2
                 assert all(not c["symbol"] and c["earliest_date"] == c["latest_date"] - timedelta(days=30)
                            for c in cursors)
     assert len(calls) == 6
+    data = browser.get("datasets/大宗交易").json()
+    assert data["total"] == 4 and {r["market"] for r in data["rows"]} == {"SH", "SZ"}
+    assert browser.get("datasets/大宗交易?symbol=SZ.000001").json()["total"] == 2
+
+
+def test_stock_event_resume(cfg, browser, monkeypatch):
+    """解禁按自选过滤请求、响应和水位，分页中断后继续补采。"""
+    from guanlan.collection import engine
+
+    plan = {
+        "source": "eastmoney", "datasets": ["股份解禁"], "years": 1,
+    }
+    url = "schedules/events"
+    assert browser.patch(url, json={"collection": plan}).is_success
+    monkeypatch.setattr(engine, "start_date", lambda end, years: end - timedelta(days=35))
+    monkeypatch.setattr(engine, "gate", lambda *a: None)
+    assert not browser.post(url + "/run", headers={"Idempotency-Key": "empty"}).is_success
+    assert browser.post("watchlist/items", json={"symbols": [SYMBOL, "HK.00700"]}).is_success
+    calls = []
+
+    def fetch(self, method, url, **kwargs):
+        params = kwargs["params"]
+        assert "(SECURITY_CODE='600519')" in params["filter"]
+        calls.append(params["filter"])
+        req = httpx.Request(method, url)
+        day = params["filter"].split("'")[3]
+        payload = {"result": {"pages": 1, "data": [
+            {"SECURITY_CODE": code, "FREE_DATE": day, "CURRENT_FREE_SHARES": 1}
+            for code in ("600519", "600000", "000001", "920001")
+        ]}}
+        if len(calls) == 2:
+            payload["result"]["pages"] = 2
+        if len(calls) == 3:
+            payload = {"result": None}
+        return httpx.Response(200, request=req, json=payload)
+
+    monkeypatch.setattr(engine.CollectionClient, "request", fetch)
+    for i, state in enumerate(["partial", "succeeded", "succeeded"]):
+        assert browser.post(url + "/run", headers={"Idempotency-Key": str(i)}).is_success
+        assert jobs.run_one(cfg)
+        log = browser.get(url + "/logs").json()[0]
+        assert log["state"] == state, log
+        if i == 0:
+            assert log["result"][0]["error"] == "incomplete"
+            assert browser.get("datasets/股份解禁").json()["total"] == 1
+            assert len(calls) == 3
+            with cfg.db() as db:
+                cursors = db.execute("SELECT * FROM sync_cursor WHERE dataset='股份解禁'").fetchall()
+                assert len(cursors) == 1
+                assert all(c["symbol"] == SYMBOL and c["earliest_date"] == c["latest_date"] - timedelta(days=30)
+                           for c in cursors)
+    assert len(calls) == 6
     data = browser.get("datasets/股份解禁").json()
-    assert data["total"] == 6 and {r["market"] for r in data["rows"]} == {"SH", "SZ", "BJ"}
-    assert browser.get("datasets/股份解禁?symbol=SZ.000001").json()["total"] == 2
+    assert data["total"] == 2
+    assert browser.get("datasets/股份解禁?symbol=SH.600519").json()["total"] == 2
 
 
 def test_market_summary_requires_complete_pages():
@@ -672,3 +724,54 @@ def test_market_summary_requires_complete_pages():
     assert summary[0]["total"] == 2 and summary[0]["amount"] == "200"
     with pytest.raises(ValueError, match="incomplete"):
         list(feeds.eastmoney(lambda url, params: call(url, {"pn": 1}), *args))
+
+
+def test_fx_group_upgrade(cfg, browser):
+    """已有实时任务移出汇率，保留自动择源的宏观任务及其窗口。"""
+    from alembic import command
+    from alembic.config import Config
+
+    config = Config("alembic.ini")
+    command.downgrade(config, "010")
+    with cfg.db() as db:
+        db.execute("""UPDATE schedule_task SET schedule_config=schedule_config ||
+            '{"collection":{"source":"auto","datasets":["行情快照","汇率"],"years":1}}'::jsonb
+            WHERE code='realtime'""")
+        db.execute("""UPDATE schedule_task SET schedule_config=schedule_config ||
+            '{"collection":{"source":"auto","datasets":["宏观发布"],"years":3},
+              "requests_per_minute":33}'::jsonb WHERE code='macro'""")
+    command.upgrade(config, "head")
+    with cfg.db() as db:
+        plans = {r["code"]: r["schedule_config"] for r in db.execute(
+            "SELECT code,schedule_config FROM schedule_task"
+        )}
+    assert plans["realtime"]["collection"]["datasets"] == ["行情快照"]
+    assert plans["macro"]["collection"]["datasets"] == ["宏观发布", "汇率"]
+    assert plans["macro"]["collection"]["years"] == 3
+    assert plans["macro"]["requests_per_minute"] == 33
+    selection = {"collection": {"datasets": ["汇率"], "source": "auto", "years": 1}}
+    assert browser.patch("schedules/realtime", json=selection).status_code == 422
+    assert browser.patch("schedules/macro", json=selection).is_success
+
+
+@pytest.mark.parametrize("ds,column", [
+    ("回购", "DIM_SCODE"), ("股东增减持", "SECURITY_CODE"), ("股份解禁", "SECURITY_CODE"),
+])
+def test_event_stock_filter(ds, column):
+    """个股事件在上游限定沪深京代码，空范围不得退化为市场请求。"""
+    from guanlan.collection.catalog import PUBLIC, resolve_targets
+
+    assert ds not in PUBLIC
+    plan = {"source": "auto", "datasets": [ds]}
+    assert not resolve_targets(plan, ["HK.00700"])
+    assert resolve_targets(plan, [SYMBOL, "HK.00700"]) == [(ds, "SH", [SYMBOL])]
+    filters = []
+
+    def fetch(url, params):
+        filters.append(params["filter"])
+        return response({"result": None, "code": 9201})
+
+    assert not list(feeds.eastmoney(fetch, ds, "SH", [], DAY, DAY, {}))
+    assert not filters
+    assert not list(feeds.eastmoney(fetch, ds, "SH", [SYMBOL], DAY, DAY, {}))
+    assert len(filters) == 1 and f"({column}='600519')" in filters[0]
