@@ -7,27 +7,25 @@
 借鉴 `TradingAgents v2` 与 `FinceptTerminal`，大模型不直接执行财务与统计心算，而是将已采集证据句柄（如 `[E:1]` 现金流表、`[E:2]` 历史日线）传入确定性 Python 计算工具，计算结果自动生成新证据 `[E:k]` 并记录 `inputs=["E:1", "E:2"]` 血缘：
 
 - **序列与财务比率（`expression.py`）**：同比/环比变动、TTM 四季度滚动聚合（港股半年报自动切换 H1+H2-上年H1 口径）、CAGR、相关性矩阵与基准回归 Beta。
-- **技术指标与形态（`technicals.py`，基于 `TA-Lib>=0.6.5` C 内核 + 本土增强层）**：
-  - **停牌安全切片与预热期一致性**：引入官方预编译二进制 Wheel `TA-Lib>=0.6.5,<0.7`（无需宿主机手工编译 C 库）；调用前按标的分组剥离停牌空行，仅在有效交易序列上执行 C 递推后再对齐回交易日历；通过 `talib.abstract` 自动读取 `lookback` 与 `FUNC_FLAGS_UNSTABLE`（如 EMA/RSI/ADX/SAR），强制预留预热缓冲，确保在线单次推理与 10 年全量回测数值严格一致。
-  - **国际标准与国内看盘软件双口径**：在 `TA-Lib` 标准口径（Wilder 平滑 RSI/ATR/ADX、Appel MACD）之外，补充国内通达信/同花顺/东财 `cn_sma(X, N, M)` 指数递推口径（$Y_t = \frac{M X_t + (N-M) Y_{t-1}}{N}$），提供与国内行情软件分毫不差的 `cn_kdj(9,3,3)`、`cn_rsi(6,12,24)` 及 5/10/20 日乖离率 `BIAS`、多周期 `BarGenerator` 和行业 **RRG 相对轮动图**。
-  - **两段式 K 线与结构形态引擎**：先以 `TA-Lib` 61 种 `CDL*` C 函数完成全市场微秒级蜡烛图海选初筛，再叠加 `daily_stock_analysis` 的因果前置趋势确认（如早晨之星须处下跌末端）、双底颈线突破/VCP 复合结构形态、强弱分级与中英文归因描述。
-- **纯 NumPy 日 K 筹码分布（`chips.py`）**：将东财 `CYQCalculator` 的 150 档价格网格三角分布叠加与每日 `(1 - turnover_rate)` 换手衰减逻辑（含 `high == low` 一字涨跌停双倍单点权重特例）等价实现为纯 NumPy 向量化函数，精确输出当前价**获利盘比例、平均成本、70% 与 90% 筹码集中度**，彻底消除 `py_mini_racer` V8 崩溃隐患。
+- **技术指标与形态（`technicals.py`，`TA-Lib>=0.6.5` C 内核 + 本土双口径）**：
+  - **停牌安全与预热一致**：引入预编译二进制 `TA-Lib>=0.6.5,<0.7`；按标的剥离停牌空行递推后对齐回交易日历；基于 `talib.abstract` 读取 `lookback` 与 `FUNC_FLAGS_UNSTABLE` 预留预热缓冲，保证在线推理与 10 年回测数值一致。
+  - **国际与国内双口径**：除 `TA-Lib` 标准口径外，实现通达信/东财 `cn_sma(X,N,M)` 递推口径，对齐国内看盘软件 `cn_kdj(9,3,3)`、`cn_rsi(6,12,24)`、`BIAS`、多周期 `BarGenerator` 与板块 **RRG 相对轮动图**。
+  - **两段式形态引擎**：`TA-Lib` 61 种 `CDL*` 微秒级初筛 + 因果前置趋势确认、双底颈线/VCP 结构形态、强弱分级与中英文释义。
+- **纯 NumPy 日 K 筹码分布（`chips.py`）**：将东财 `CYQCalculator` 150 档价格网格三角分布叠加与 `(1 - turnover_rate)` 换手衰减（含一字板特例）重写为纯 NumPy 向量化函数，精确输出**获利盘比例、平均成本及 70%/90% 筹码集中度**，零 V8 依赖。
 - **内在估值与同行可比（`valuation.py`）**：
-  - **CAPM WACC**：内置 A 股与港股分行业折现率与无风险利率（10 年期中债/美债或港元利率）锚定参考表。
-  - **多阶段 DCF / DDM**：输出逐年自由现金流现值表及 3×3 / 5×5 `WACC × 永续增长率` 敏感性估值网格，并强制执行 `dexter` 三重合理性校验：① 永续增长率 ≥ 折现率直接拒绝计算；② 终值占企业价值（EV）比例 >75% 附加高敏感度告警；③ 隐含 EV 偏离当前市值 >30% 提示复核增长或折现假设。
-  - **同行相对估值（`Comps`）**：按行业与相近市值筛选可比公司，统一汇率口径后计算 PE、Forward PE、PEG、PB、PS、EV/EBITDA 中位数与分位数隐含估值区间。
+  - **CAPM WACC**（附 A/HK 行业折现率参考表）与 **多阶段 DCF / DDM**（输出 `WACC × 永续增长率` 敏感性网格，强制三重自检：永续增长率 ≥ 折现率拒绝、终值占 EV >75% 告警、隐含 EV 偏离市值 >30% 提示复核）；**同行可比 `Comps`** 统一汇率后计算 PE/Forward PE/PEG/PB/PS/EV-EBITDA 分位估值区间。
 - **财务排雷、减持新规与组合风险优化（`financial_health.py`、`portfolio.py`、`risk.py`）**：
-  - 杜邦三/五因素 ROE 拆解、Altman Z-Score、Piotroski F-Score（0–9 分）、净现比、商誉减值与质押风险比；针对 A 股限售解禁额外内置 **2024《上市公司股东减持股份管理暂行办法》三条法规硬校验**（核对向后复权破发、破净及近三年现金分红是否低于年均归母净利 30%，识别控股股东/实控人减持路径被法规封锁的“假解禁抛压”）。
-  - 解析解 **Ledoit-Wolf 样本协方差收缩**（防止多资产小样本协方差奇异）、原对偶有效集**受限单纯形均值-方差优化**（单票权重上限约束）、**风险平价（Risk Parity）**、**层次风险平价（HRP）**、**Black-Litterman**（融合市场均衡收益与分析师主观观点），以及历史/参数 VaR、CVaR（Expected Shortfall）、最大回撤与恢复天数、边际风险贡献分解。
-- **龙虎榜与游资席位博弈定量引擎（`dragon_tiger/seats.py`）**：
-  - **六类版本化席位图谱库**：将上榜营业部确定性映射为 `INSTITUTION`（机构专用）、`NORTHBOUND`（陆股通专用）、`TOP_HOT_MONEY`（一线游资名录及格局接力/首板挖掘/一日游高兑现风格标签）、`QUANT_DESK`（高频量化席位，助涨助跌双向做 T）、`RETAIL_CAMP`（东财拉萨散户大本营）与 `SYNDICATE`（基于同花顺抱团榜与历史共现识别的协同席位），杜绝大模型凭记忆盲猜席位。
-  - **博弈结构与连续性指标**：定量计算买一/买五成交占比（买一 >20% 或买五 >35% 且卖盘分散触发**独食板高分歧预警**）、多日单日榜与 3 日榜联动跟踪（识别前日主买席位**锁仓、加仓、做 T 或反手清仓砸盘**）、典型阵容模式分类（`机构+游资共振` / `多路游资均衡合力` / `量化做T主导` / `主力出货+拉萨天团接盘` 高危信号），以及当次买席近 90 天滚动**次日开盘溢价率、收盘胜率与 3 日留存率**。
-- **狙击点位与作战纪律校验（`discipline.py`）**：结合均线/筹码峰支撑位与 ATR 波动率校验或测算 `ideal_buy`、`secondary_buy`、`stop_loss`、`take_profit` 及盈亏比 $R/R$，提供抗干扰价格提取器供事后结算核验。
+  - 杜邦 ROE 拆解、Altman Z-Score、Piotroski F-Score、净现比、商誉质押风险；内置 **2024 减持新规三条硬校验**（向后复权破发、破净、近三年现金分红 < 年均归母净利 30%，识别控股股东减持锁定的假解禁抛压）。
+  - 解析解 **Ledoit-Wolf 协方差收缩**、**受限单纯形均值-方差**、**风险平价**、**HRP**、**Black-Litterman** 及 VaR/CVaR、最大回撤与边际风险贡献分解。
+- **龙虎榜与游资博弈定量引擎（`dragon_tiger/seats.py`）**：
+  - **六类席位图谱库**：确定性映射 `INSTITUTION`、`NORTHBOUND`、`TOP_HOT_MONEY`（含格局接力/首板挖掘/一日游兑现风格）、`QUANT_DESK`、`RETAIL_CAMP`（东财拉萨散户营）与 `SYNDICATE`（协同席位）。
+  - **博弈结构指标**：买一 >20% / 买五 >35% **独食板预警**、单日榜与 3 日榜联动识别**锁仓/加仓/做 T/砸盘**、`机构+游资共振` 与 `主力出货+拉萨接盘` 阵容分类，以及近 90 日滚动**次日溢价率、胜率与 3 日留存率**。
+- **狙击点位与纪律校验（`discipline.py`）**：结合均线/筹码支撑与 ATR 测算校验 `ideal_buy`、`secondary_buy`、`stop_loss`、`take_profit` 及盈亏比。
 
 ## 2. 安全 AST 量化因子实验室与已发布模型推理（`guanlan/quant`）
 
-融合 `vnpy 4.0 alpha` 的列式向量化计算与 `Qlib` 的防泄漏契约：
-- **白名单 AST 因子表达式引擎**：通过 `ast.parse` 仅放行算术/比较运算符及注册算子——19 个时序算子（`ts_delay`, `ts_delta`, `ts_mean`, `ts_std`, `ts_slope`, `ts_rsquare`, `ts_resi`, `ts_corr`, `ts_cov`, `ts_rank`, `ts_quantile`, `ts_argmax`, `ts_argmin`, `ts_decay_linear` 等）、基于 `TA-Lib` 按标的分组加速的非线性递推技术算子 `ta_*`（`ta_rsi`, `ta_atr`, `ta_natr`, `ta_adx`, `ta_kama`, `ta_sar`, `ta_mfi`, `ta_cci`, `ta_aroon`, `ta_obv`, `ta_ht_trendmode`）与截面算子（`cs_rank`, `cs_mean`, `cs_std`, `cs_scale`, `cs_ind_neutralize` 行业市值中性化），严禁 `eval()` 与任意属性访问。
+融合 `vnpy 4.0 alpha` 列式向量化计算与 `Qlib` 防泄漏契约：
+- **白名单 AST 因子引擎**：`ast.parse` 仅放行算术/比较运算及注册算子——19 个 `ts_*` 时序算子、`TA-Lib` 分组加速的 `ta_*` 非线性递推算子（`ta_rsi`, `ta_atr`, `ta_natr`, `ta_adx`, `ta_kama`, `ta_sar`, `ta_mfi`, `ta_cci`, `ta_aroon`, `ta_obv`, `ta_ht_trendmode`）与 `cs_*` 截面算子（含 `cs_ind_neutralize` 行业市值中性化；当所选股票清单截面有效样本 `<30` 只时，对 `cs_*` 横截面算子返回明确样本不足提示并建议绑定行业/指数轻养池），严禁 `eval()`。
 - **内置因子包与防泄漏预处理**：开箱提供 `Alpha158`、`Alpha101`、严格基于业绩预告/快报/财报 `filing_date` 触发的 A/HK **`PEAD`（盈余公告后漂移，剔除 >45 天滞后重述）** 及筹码资金复合因子。所有 `RobustZScoreNorm` / `CSZScoreNorm` 的均值与极差统计量**仅允许在 `train_period` 区间拟合**，再变换验证集与测试集。
 - **训练与推理严格分离**：模型训练与样本外 IC / RankIC / ICIR / 分层多空检验在离线或后台作业完成，模型产物仅使用安全格式（JSON 系数、LightGBM `.txt`、ONNX + SHA-256 清单，禁用 `pickle`）。对话运行中智能体仅通过只读工具 `guanlan_quant(action="model_predict")` 调用已审核发布的模型版本，输出强制携带**预测目标、预测周期、数据截止时点、模型与特征版本号、样本外验证摘要及适用限制**。
 

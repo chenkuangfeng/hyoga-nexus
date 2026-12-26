@@ -22,7 +22,7 @@
 
 ### 3.1 TET 数据适配器与两地制度差异
 - 所有外部数据源继承 `Fetcher[Q, R]`（`transform_query` → `aextract_data` → `transform_data`），统一包装 `DataProvenance(provider, market, currency, as_of, filing_date, fetched_at, adjust, is_degraded, unverified_fields)`。
-- **证券标识与行情存储**：统一规范为 `600519.SH`、`000001.SZ`、`830799.BJ`/`920xxx.BJ`（北交所 920 新号段优先识别）、`00700.HK`；东财等高频域名配置带随机抖动的全局节流护栏防封 IP；对无历史版本的实时快照源在 `as_of < 市场当日` 历史复盘时直接阻断并明示原因。关系表存储证券主数据（含港股动态 `lot_size`、上市/退市/ST 状态区间）、沪深京与港交所独立交易日历、指数与行业历史成分进出表（`in_date`/`out_date`）及双时间轴（`report_period`、`filing_date`）财务指标；10 年日线、按需分钟线与复权因子 `$factor` 按标的存储为列式文件。
+- **分层股票清单驱动采集与懒加载**：默认不全市场漫灌拉取 8,000+ 只股票历史数据；系统仅预置轻量全市场证券代码/简称/行业/每手股数字典表与交易日历，围绕用户配置的**股票清单（`guanlan_stock_pools`）**按档位同步——`deep` 精养池同步 10 年日线、PIT 财务及近期财报/公告/调研/研报 PDF 入知识库；`light` 轻养池（如勾选的行业或宽基指数池）仅同步日线与 PIT 结构化财务供截面因子与回测使用、跳过 PDF 下载；清单外标的在对话调用时按需实时拉取（Just-in-Time）并缓存。关系表存储字典、清单、日历、历史成分进出表（`in_date`/`out_date`）及双时间轴（`report_period`、`filing_date`）财务指标；日/分钟线与复权因子 `$factor` 存列式文件。
 - **港股特殊口径处理**：港股财报显式携带 `account_standard`（`IFRS`/`HKFRS`/`US_GAAP`）与 `report_currency`（`HKD`/`CNY`/`USD`），估值倍数计算前按对应时点汇率统一折算为交易币种 `HKD`；港股季报非强制披露，缺失季度标记 `period_not_disclosed`，禁止用 0 填充或线性插值伪造单季数据。
 
 ### 3.2 四通道公开 PDF 与研报自动采集入库
