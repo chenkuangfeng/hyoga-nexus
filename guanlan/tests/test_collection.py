@@ -1246,3 +1246,60 @@ def test_invalid_validity(dataset):
     row = {"security_id": SYMBOL, "group_id": "A", "valid_from": str(DAY), "valid_to": str(DAY)}
     with pytest.raises(ValueError, match="invalid_period"):
         normalize(dataset, "SH", row)
+
+
+def test_local_exchange_sessions():
+    """固定规则核对半日、节假日、正常午休与不能推断的市场。"""
+    from guanlan.collection.calendars import exchange_days
+
+    def read(market):
+        return list(exchange_days(None, "日历", market, [], date(2025, 12, 24), date(2025, 12, 29), {}))
+
+    hk = read("HK")
+    assert len(hk) == 6 and hk[0]["half_day"] and hk[0]["sessions"] == [["09:30", "12:00"]]
+    assert all(not row["is_open"] and row["sessions"] == [] for row in hk[1:-1])
+    assert hk[-1]["prev_trade_date"] == "2025-12-24"
+    assert hk[-1]["sessions"] == [["09:30", "12:00"], ["13:00", "16:00"]]
+    assert hk[-1]["timezone"] == "Asia/Hong_Kong"
+    sh = read("SH")
+    assert sh[1]["is_open"] and sh[1]["sessions"] == [["09:30", "11:30"], ["13:00", "15:00"]]
+    with pytest.raises(ValueError, match="unsupported_source"):
+        read("BJ")
+    with pytest.raises(ValueError, match="calendar_out_of_range"):
+        list(exchange_days(None, "日历", "SH", [], date(2099, 1, 1), date(2099, 1, 2), {}))
+
+
+def test_local_calendar_recovery(cfg, browser, monkeypatch):
+    """使用真实日历库与隔离数据库，不请求外部接口。"""
+    from guanlan.collection import calendars
+
+    plan = {"source": "exchange_calendars", "datasets": ["日历"], "years": 1}
+    assert browser.patch("schedules/reference", json={"collection": plan}).is_success
+    calls = []
+
+    def fetch(call, ds, market, symbols, start, end, cache):
+        calls.append((market, start, end))
+        return calendars.exchange_days(None, ds, market, symbols, start, end, cache)
+
+    monkeypatch.setitem(feeds.ADAPTERS, "exchange_calendars", fetch)
+
+    def run(key):
+        assert browser.post("schedules/reference/run", headers={"Idempotency-Key": key}).is_success
+        assert jobs.run_one(cfg)
+        log = browser.get("schedules/reference/logs").json()[0]
+        assert log["state"] == "succeeded", log
+
+    run("first")
+    assert {m for m, _, _ in calls} == {"SH", "HK"}
+    target = calls[0][1] + timedelta(days=15)
+    calls.clear()
+    run("repeat")
+    assert not calls
+    with cfg.db() as db:
+        db.execute("DELETE FROM trade_calendar WHERE market='HK' AND calendar_date=%s", (target,))
+        db.execute("UPDATE trade_calendar SET provider='csv' WHERE market='SH' AND calendar_date=%s", (target,))
+    run("repair")
+    assert set(calls) == {("SH", target, target), ("HK", target, target)}
+    calls.clear()
+    run("done")
+    assert not calls

@@ -42,7 +42,7 @@ const STRATEGY_LABELS: Record<string, string> = {
   watermark_7d: "水位增量 · 回看 7 天",
   period_upsert: "报告期/事件直更",
   master_upsert: "主数据变更直更",
-  calendar_once: "日历按年覆盖",
+  calendar_once: "按来源补齐日历缺口",
 };
 const display = (v: unknown) =>
   v == null ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v);

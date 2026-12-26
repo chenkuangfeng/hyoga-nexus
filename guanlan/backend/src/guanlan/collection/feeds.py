@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from ..market.windows import ZONE
-from . import events, feeds_ext, hongkong
+from . import calendars, events, feeds_ext, hongkong
 from .catalog import STATEMENTS
 
 
@@ -594,5 +594,6 @@ ADAPTERS = {
     "sina": sina,
     "ths": ths,
     "baostock": baostock,
+    "exchange_calendars": calendars.exchange_days,
     "chinamoney": feeds_ext.chinamoney,
 }

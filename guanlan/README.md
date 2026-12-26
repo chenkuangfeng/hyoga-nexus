@@ -106,7 +106,7 @@ HTTPS 部署设置 GUANLAN_SECURE_COOKIE=true。
 
 ## 配置任务与同步行情
 
-[分组采集与数据浏览](docs/design/grouped-collection.md)按程序内置能力提供来源，不需要登记接口。45 项数据集有联网适配器，默认安装 BaoStock，沪深日历与复权因子可直接选择。自动调度默认关闭。
+[分组采集与数据浏览](docs/design/grouped-collection.md)按程序内置能力提供来源，不需要登记接口。45 项数据集有联网适配器，默认安装 BaoStock 和 exchange-calendars，支持沪深日历与复权因子、沪港本地交易时段及港股半日市。自动调度默认关闭。
 
 已有服务器按[升级步骤](docs/linux.md#迁移或升级)迁移到 011（汇率分组与旧计划处理见[分组采集说明](docs/design/grouped-collection.md)）。Docker 部署先备份、停止旧 API 和后台进程，再用新版源码执行 `docker compose up -d --build`，确认 migrate 成功。
 

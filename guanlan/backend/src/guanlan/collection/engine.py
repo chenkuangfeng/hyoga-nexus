@@ -17,7 +17,7 @@ from ..market.pacing import SourceError, cooldown, reserve
 from ..market.routing import retry_seconds
 from ..market.windows import ZONE, cutoff, start_date
 from ..service import audit
-from . import coverage, events, feeds, query
+from . import calendars, coverage, events, feeds, query
 from .catalog import (
     OWNER,
     SCHEMA,
@@ -450,21 +450,24 @@ def store(db, task, ds, market, source, rows):
             "COALESCE(r._extra, '{}'::jsonb)",
         ]
     )
+    # 日历切换来源时按整天替换，不能让旧时段附着在新休市记录上。
+    values = {
+        c: f'EXCLUDED."{c}"' if ds == "日历" else f'COALESCE(EXCLUDED."{c}", "{tbl}"."{c}")'
+        for c in col_names
+    }
+    values["extra"] = 'EXCLUDED.extra' if ds == "日历" else f'"{tbl}".extra || EXCLUDED.extra'
     update_assigns = [
         "business_date = EXCLUDED.business_date",
         "provider = EXCLUDED.provider",
         "job_id = EXCLUDED.job_id",
         "updated_at = EXCLUDED.updated_at",
-        *(f'"{c}" = COALESCE(EXCLUDED."{c}", "{tbl}"."{c}")' for c in col_names),
-        f'extra = "{tbl}".extra || EXCLUDED.extra',
+        *(f'"{c}" = {value}' for c, value in values.items()),
     ]
-    lhs_compare = ", ".join([*(f'"{tbl}"."{c}"' for c in col_names), f'"{tbl}".extra'])
-    rhs_compare = ", ".join(
-        [
-            *(f'COALESCE(EXCLUDED."{c}", "{tbl}"."{c}")' for c in col_names),
-            f'"{tbl}".extra || EXCLUDED.extra',
-        ]
-    )
+    lhs_compare = ", ".join(f'"{tbl}"."{c}"' for c in values)
+    rhs_compare = ", ".join(values.values())
+    if ds == "日历":
+        lhs_compare += f', "{tbl}".provider'
+        rhs_compare += ", EXCLUDED.provider"
 
     sql = f"""
         INSERT INTO "{tbl}" ({insert_cols})
@@ -754,6 +757,10 @@ def run(cfg, task):
                         break
                     with cfg.db() as db:
                         guard(db, task, progress)
+                        calendar_window = (
+                            calendars.missing_window(db, market, source, start, window_end)
+                            if ds == "日历" and source != "csv" else None
+                        )
                         cursors = (
                             {}
                             if source == "csv"
@@ -767,6 +774,9 @@ def run(cfg, task):
                         window_groups[(day, day)] = symbols
                     elif source == "csv":
                         window_groups[(start, end)] = symbols
+                    elif ds == "日历":
+                        if calendar_window:
+                            window_groups[calendar_window] = []
                     elif source == "tencent" and ds in ("行情快照", "交易状态"):
                         # 休市时返回最近交易日的快照，按真实报价日期去重。
                         window_groups[(end - timedelta(days=7), end)] = symbols
@@ -842,6 +852,7 @@ def run(cfg, task):
                             "missing_field",
                             "invalid_bar",
                             "invalid_period",
+                            "calendar_out_of_range",
                             "incomplete",
                         }
                         else "network_error"

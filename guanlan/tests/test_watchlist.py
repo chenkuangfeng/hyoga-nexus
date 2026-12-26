@@ -521,8 +521,7 @@ def test_deployed_collection_catalog(monkeypatch, installed):
     monkeypatch.setattr(catalog, "HAS_BAOSTOCK", installed)
     result = query.catalog()
     expected = {ds for ds in OWNER if markets("auto", ds)}
-    if not installed:
-        expected.remove("日历")
+    assert result["options"]["日历"]["exchange_calendars"] == ["SH", "HK"]
     assert set(result["tables"]) == set(OWNER)
     assert len(result["groups"]) == 7
     for group, datasets in result["groups"].items():

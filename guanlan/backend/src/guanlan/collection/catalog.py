@@ -31,6 +31,7 @@ SOURCES = {
     "sina": "新浪",
     "ths": "同花顺",
     "baostock": "BaoStock",
+    "exchange_calendars": "本地交易日历（沪港）",
     "cninfo": "巨潮资讯",
     "chinamoney": "外汇交易中心",
     "csv": "本地 CSV",
@@ -85,6 +86,7 @@ FEEDS = {
     "baostock": dict.fromkeys(
         ["日历", "日线", "估值", "复权因子", "交易状态", "证券"], STOCK
     ),
+    "exchange_calendars": {"日历": "SH HK"},
     "chinamoney": {"汇率": "SH SZ HK"},
 }
 PUBLIC = {
