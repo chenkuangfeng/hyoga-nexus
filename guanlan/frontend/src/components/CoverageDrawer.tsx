@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Alert,
@@ -28,6 +28,14 @@ interface Report {
   lower: string;
   upper: string;
   failures: { provider: string; count: number }[];
+  source_status?: {
+    provider: string;
+    name: string;
+    attempts: number;
+    failures: number;
+    latest: { finished_at: string; error: string | null } | null;
+    retry_at: string | null;
+  }[];
   gaps: null | {
     missing: string[];
     unknown: number;
@@ -59,7 +67,10 @@ export function CoverageDrawer({
         "datasets/" + encodeURIComponent(dataset) + "/coverage?" + params,
       ),
   });
+  const refreshButton = useRef<HTMLButtonElement>(null);
   const repair = useMutation({
+    // 确认弹层关闭后原按钮会禁用，将焦点留在抽屉内，便于继续键盘操作。
+    onSettled: () => { refreshButton.current?.focus({ preventScroll: true }); },
     mutationFn: (day: string) =>
       request<{ id: number }>(
         "market/" + encodeURIComponent(symbol) + "/repair/" + day + "/run",
@@ -76,6 +87,7 @@ export function CoverageDrawer({
       onClose={close}
       extra={
         <Button
+          ref={refreshButton}
           loading={report.isFetching}
           onClick={() => {
             repair.reset();
@@ -120,6 +132,34 @@ export function CoverageDrawer({
               <Tag>无失败记录</Tag>
             )}
           </Space>
+        )}
+        {!!data?.source_status?.length && (
+          <List
+            size="small"
+            header="来源尝试 · 仅反映任务记录，冷却由各任务共享"
+            dataSource={data.source_status}
+            renderItem={(source) => (
+              <List.Item>
+                <Space wrap>
+                  <strong>{source.name}</strong>
+                  {source.latest ? (
+                    <>
+                      <span>尝试 {source.attempts} 次，失败 {source.failures} 次</span>
+                      <Typography.Text type="secondary">
+                        最近任务 {new Date(source.latest.finished_at).toLocaleString("zh-CN")}
+                      </Typography.Text>
+                      <Tag color={source.latest.error ? "orange" : "default"}>
+                        {source.latest.error ?? "未报错"}
+                      </Tag>
+                    </>
+                  ) : <Tag>暂无尝试记录</Tag>}
+                  {source.retry_at && (
+                    <Tag color="red">冷却至 {new Date(source.retry_at).toLocaleString("zh-CN")}</Tag>
+                  )}
+                </Space>
+              </List.Item>
+            )}
+          />
         )}
         <Table<CoverageRow>
           size="small"

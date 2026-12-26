@@ -421,6 +421,12 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         lower: "2026-01-01", upper: "2026-12-25", total: 1,
         rows: [{ market: "SH", symbol: "SH.600519", records: 0, first: null, last: null, sources: null }],
         failures: [{ provider: "eastmoney", count: 2 }],
+        source_status: [
+          { provider: "eastmoney", name: "东方财富", attempts: 3, failures: 2,
+            latest: { finished_at: "2026-12-25T08:00:00Z", error: "rate_limited" },
+            retry_at: "2026-12-25T08:10:00Z" },
+          { provider: "tencent", name: "腾讯", attempts: 0, failures: 0, latest: null, retry_at: null },
+        ],
         gaps: url.searchParams.get("symbol") === "SH.600519"
           ? { missing: ["2026-12-24"], unknown: 3, open_days: 1, can_repair: true }
           : null,
@@ -586,11 +592,15 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await page.getByRole("button", { name: "数据覆盖" }).click();
   const coverage = page.getByRole("dialog").filter({ hasText: "日线 · 数据覆盖" });
   await expect(coverage).toContainText("eastmoney · 2 次");
+  await expect(coverage).toContainText("尝试 3 次，失败 2 次");
+  await expect(coverage).toContainText("冷却至");
+  await expect(coverage).toContainText("暂无尝试记录");
   await coverage.getByText("查看缺口").click();
   await expect(coverage).toContainText("缺少日历依据 3 天");
   await coverage.getByRole("button", { name: /补\s*采/ }).click();
   await page.getByText("确认补采", { exact: true }).click();
   await expect(coverage).toContainText("补采任务 #119 已提交");
+  await expect(coverage.getByRole("button", { name: "刷新覆盖" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(coverage).toBeHidden();
   await page.locator(".ant-select[aria-label='任务分组']").click();

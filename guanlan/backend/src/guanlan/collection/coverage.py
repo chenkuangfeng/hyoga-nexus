@@ -6,7 +6,7 @@ from datetime import date, datetime
 from psycopg import Connection
 
 from ..market.windows import ZONE, cutoff
-from .catalog import OWNERS
+from .catalog import FEEDS, OWNERS, SOURCES, available_markets
 from .query import browse_scope
 from .tables import table_name
 
@@ -80,9 +80,9 @@ def report(
     """按市场、证券分页汇总，保留计划内零记录证券。失败尝试按所属任务组统计。"""
     args = browse_scope(db, dataset, symbol, lower, upper, page)
     if not args:
-        return {"rows": [], "total": 0, "failures": [], "gaps": None}
+        return {"rows": [], "total": 0, "failures": [], "source_status": [], "gaps": None}
     if args["lo"] > args["hi"]:
-        return {"rows": [], "total": 0, "failures": [], "gaps": None}
+        return {"rows": [], "total": 0, "failures": [], "source_status": [], "gaps": None}
     table = table_name(dataset)
     daily = dataset == "日线"
     market = "split_part(symbol,'.',1)" if daily else "market"
@@ -106,16 +106,37 @@ def report(
         args,
     ).fetchall()
     failures = Counter()
+    attempts = Counter()
+    latest = {}
+    providers = {p for p in FEEDS if available_markets(p, dataset)}
     for job in db.execute(
-        """SELECT result FROM job WHERE schedule_code=ANY(%s) AND finished_at IS NOT NULL
+        """SELECT result,finished_at FROM job WHERE schedule_code=ANY(%s) AND finished_at IS NOT NULL
            ORDER BY finished_at DESC,id DESC LIMIT 20""",
         (sorted(OWNERS[dataset]),),
     ):
-        for item in job["result"] or []:
-            for attempt in item.get("attempts", []):
+        # 任务按结束时间倒序，组内按原执行顺序的逆序取最近一次。
+        for item in reversed(job["result"] or []):
+            for attempt in reversed(item.get("attempts", [])):
+                provider = attempt["provider"]
+                providers.add(provider)
+                attempts[provider] += 1
+                latest.setdefault(provider, {
+                    "finished_at": job["finished_at"], "error": attempt.get("error"),
+                })
                 if attempt.get("error"):
                     failures[attempt["provider"]] += 1
+    cooling = {
+        row["vendor"]: row["retry_at"]
+        for row in db.execute(
+            "SELECT vendor,retry_at FROM source_cooldown WHERE retry_at>clock_timestamp()"
+        )
+    }
     return {
+        "source_status": [
+            {"provider": p, "name": SOURCES.get(p, p), "attempts": attempts[p],
+             "failures": failures[p], "latest": latest.get(p), "retry_at": cooling.get(p)}
+            for p in sorted(providers)
+        ],
         "rows": rows,
         "total": rows[0]["total"] if rows else 0,
         "failures": [{"provider": p, "count": n} for p, n in failures.most_common()],

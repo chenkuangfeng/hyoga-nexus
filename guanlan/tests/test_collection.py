@@ -532,6 +532,8 @@ def test_daily_network_fallback(cfg, browser, monkeypatch):
     }
     assert browser.patch("schedules/prices", json={"collection": plan}).is_success
     assert browser.post("schedules/prices/run", headers={"Idempotency-Key": "fallback"}).is_success
+    before = browser.get("datasets/日线/coverage").json()["source_status"]
+    assert before and all(row["latest"] is None for row in before)
     calls = []
 
     def unavailable(self, method, url, **kwargs):
@@ -551,7 +553,18 @@ def test_daily_network_fallback(cfg, browser, monkeypatch):
     assert len(calls) == 2 and item["retries"] == 1
     assert item["attempts"][0] == {"provider": "eastmoney", "error": "network_error"}
     assert item["attempts"][1]["provider"] == "tencent"
-    assert browser.get("datasets/日线/coverage").json()["failures"] == [
+    from guanlan.market.pacing import cooldown
+
+    with cfg.db() as db:
+        cooldown(db, "eastmoney", 90)
+        cooldown(db, "tencent", -1)
+    report = browser.get("datasets/日线/coverage").json()
+    status = {row["provider"]: row for row in report["source_status"]}
+    assert status["eastmoney"]["latest"]["error"] == "network_error"
+    assert status["eastmoney"]["retry_at"] and status["eastmoney"]["failures"] == 1
+    assert status["tencent"]["attempts"] == 1 and status["tencent"]["retry_at"] is None
+    assert status["tencent"]["latest"]["error"] is None
+    assert report["failures"] == [
         {"provider": "eastmoney", "count": 1}
     ]
 
