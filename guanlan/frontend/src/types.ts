@@ -22,6 +22,7 @@ export interface JobResultItem {
   symbol: string;
   years: number;
   written?: number;
+  received?: number;
   attempts?: JobAttempt[];
   error?: string;
 }
@@ -70,7 +71,8 @@ export interface ScheduleTask {
   code: string;
   name: string;
   description: string;
-  kind: "preview" | "daily";
+  kind: "preview" | "daily" | "collection";
+  collection?: import("./collection").Selection | null;
   network: boolean;
   enabled: boolean;
   schedule_type: ScheduleType;
@@ -149,7 +151,7 @@ export interface Bar {
 }
 
 /** 四个一级业务模块固定路由键。 */
-export type StaticTabKey = "/market" | "/jobs" | "/security";
+export type StaticTabKey = "/datasets" | "/market" | "/jobs" | "/security";
 
 /** 个股历史日线独立动态页签路由键，格式为 `/market/SH.600519`。 */
 export type StockTabKey = `/market/${string}`;

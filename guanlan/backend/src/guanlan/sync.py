@@ -1,5 +1,6 @@
 """清单授权的日线任务。网络请求期间不占用事务，提交前重新核对资格。"""
 
+import time
 from datetime import datetime
 from functools import partial
 
@@ -9,6 +10,7 @@ from psycopg.types.json import Jsonb
 
 from . import market, service
 from .config import Settings
+from .market.pacing import cooldown, reserve
 
 
 def enqueue(
@@ -74,11 +76,15 @@ def authorize(
     settings: Settings, task: dict, progress: int, symbol: str, years: int
 ) -> None:
     """每次请求前单独提交续租，网络等待期间不持有数据库事务。"""
-    with settings.db() as db:
-        if not heartbeat(db, task, progress):
-            raise LeaseLost
-        if not eligible(db, symbol, years):
-            raise market.SourceError("scope_changed")
+    while True:
+        with settings.db() as db:
+            if not heartbeat(db, task, progress):
+                raise LeaseLost
+            if not eligible(db, symbol, years):
+                raise market.SourceError("scope_changed")
+            if reserve(db, "tencent", task["rate"]):
+                return
+        time.sleep(0.3)
 
 
 def run(settings: Settings, task: dict) -> None:
@@ -88,13 +94,7 @@ def run(settings: Settings, task: dict) -> None:
     # 同一时间只有一个日线任务。任务重试或再次手动启动也必须尊重冷却。
     def cool_down(vendor: str, seconds: float) -> None:
         with settings.db() as db:
-            db.execute(
-                """INSERT INTO source_cooldown(vendor,retry_at)
-                VALUES (%s, now() + make_interval(secs => %s))
-                ON CONFLICT(vendor) DO UPDATE SET retry_at =
-                greatest(source_cooldown.retry_at, excluded.retry_at)""",
-                (vendor, seconds),
-            )
+            cooldown(db, vendor, seconds)
 
     with settings.db() as db:
         config = db.execute(
@@ -106,6 +106,7 @@ def run(settings: Settings, task: dict) -> None:
                 "SELECT vendor FROM source_cooldown WHERE retry_at > now()"
             )
         }
+    task["rate"] = config.get("requests_per_minute", 60)
     router = market.DailyRouter(
         requests_per_minute=config.get("requests_per_minute", 60),
         blocked=blocked,

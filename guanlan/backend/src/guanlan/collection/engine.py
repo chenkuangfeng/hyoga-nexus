@@ -1,0 +1,314 @@
+"""按任务冻结选择，逐市场、数据集校验并提交。网络等待期间不持有事务。"""
+
+import hashlib
+import json
+import re
+import time
+from datetime import datetime
+from decimal import Decimal
+
+import httpx
+from psycopg.types.json import Jsonb
+
+from .. import sync
+from ..market.pacing import SourceError, cooldown, reserve
+from ..market.routing import retry_seconds
+from ..market.windows import ZONE, start_date
+from ..service import audit
+from . import feeds
+from .catalog import SCHEMA, candidates
+
+
+class Stopped(Exception):
+    """执行租约或范围不再有效。"""
+
+
+def enqueue(db, code, key, trigger):
+    """空选择或已有在途任务时不创建第二份工作。"""
+    row = db.execute(
+        "SELECT schedule_config FROM schedule_task WHERE code=%s FOR UPDATE", (code,)
+    ).fetchone()
+    config = row["schedule_config"]
+    selection = config.get("collection")
+    if not selection:
+        return None
+    payload = {
+        "selection": selection,
+        "rate": config["requests_per_minute"],
+        "end": str(datetime.now(ZONE).date()),
+    }
+    job = db.execute(
+        """INSERT INTO job(kind,schedule_code,request_key,payload,trigger_type)
+        VALUES('collection',%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
+        (code, key, Jsonb(payload), trigger),
+    ).fetchone()
+    if not job:
+        job = db.execute(
+            "SELECT id FROM job WHERE schedule_code=%s AND request_key=%s", (code, key)
+        ).fetchone()
+    if job:
+        audit(db, "collection_submitted:" + code)
+        return job["id"]
+    return None
+
+
+def guard(db, task, progress):
+    """持有计划共享锁到本次事务结束，缩小范围或调整来源时终止旧快照。"""
+    row = db.execute(
+        "SELECT schedule_config FROM schedule_task WHERE code=%s FOR SHARE",
+        (task["schedule_code"],),
+    ).fetchone()
+    config = row["schedule_config"]
+    if (
+        config.get("collection") != task["payload"]["selection"]
+        or config.get("requests_per_minute") != task["payload"]["rate"]
+        or not sync.heartbeat(db, task, progress)
+    ):
+        raise Stopped
+
+
+def gate(cfg, task, progress, source):
+    """跨分组串行分配供应商请求时隙，等待期间释放连接、复核取消状态。"""
+    while True:
+        with cfg.db() as db:
+            guard(db, task, progress)
+            acquired = reserve(db, source, task["payload"]["rate"])
+        if acquired:
+            return
+        time.sleep(0.5)
+
+
+def normalize(ds, market, row):
+    """按字典检查业务键和数值，保留来源独有字段。禁止重复键覆盖。"""
+    spec = SCHEMA[ds]
+    sid = row.get("security_id", "")
+    if row.get("exchange", market) != market:
+        raise ValueError("identity")
+    if any(not str(row.get(key) or "").strip() for key in spec["keys"]):
+        raise ValueError("missing_field")
+    if sid and not re.fullmatch(
+        market + (r"\.[0-9]{5}" if market == "HK" else r"\.[0-9]{6}"), sid
+    ):
+        raise ValueError("identity")
+    for field, (_, unit, rule) in spec["fields"].items():
+        value = row.get(field)
+        if value in (None, "", "--", "-"):
+            if rule in ("必填", "键必填"):
+                raise ValueError("missing_field")
+            row.pop(field, None)
+        elif unit == "日期":
+            row[field] = feeds.day(value)
+        elif unit == "带时区时间":
+            stamp = datetime.fromisoformat(value)
+            if not stamp.tzinfo:
+                raise ValueError("timezone")
+            row[field] = stamp.astimezone(ZONE).isoformat()
+        elif unit == "布尔":
+            row[field] = {"true": True, "false": False, "1": True, "0": False}[
+                str(value).lower()
+            ]
+        elif unit == "列表":
+            if isinstance(value, str):
+                row[field] = json.loads(value)
+            if not isinstance(row[field], list):
+                raise ValueError("invalid_list")
+        elif unit != "文本":
+            number = Decimal(str(value))
+            if not number.is_finite() or (unit == "整数" and number != int(number)):
+                raise ValueError("number")
+            row[field] = str(number)
+    if ds in ("分钟", "日线"):
+        o, h, l, c = (Decimal(row[k]) for k in ("open", "high", "low", "close"))
+        if not 0 < l <= min(o, c) <= max(o, c) <= h:
+            raise ValueError("invalid_bar")
+    # 非日期业务键（如公告 ID）需要显式标注业务日期。
+    raw = next(
+        (
+            row[k]
+            for k in (
+                "as_of",
+                "trade_date",
+                "calendar_date",
+                "report_period",
+                "event_date",
+                "effective_date",
+                "valid_from",
+                "as_of_date",
+                "snapshot_at",
+                "quote_at",
+                "end_at",
+                "start_at",
+                "holding_date",
+                "auction_at",
+                "vintage_at",
+                "fix_at",
+                "pledge_date",
+                "unlock_date",
+                "event_at",
+                "ex_date",
+                "record_date",
+                "start_date",
+            )
+            if row.get(k)
+        ),
+        None,
+    )
+    if not raw:
+        raise ValueError("missing_date")
+    business = feeds.day(str(raw)[:10])
+    identity = hashlib.sha256(
+        json.dumps([sid, *[row[k] for k in spec["keys"]]], ensure_ascii=False).encode()
+    ).hexdigest()
+    return identity, business, sid, row
+
+
+def store(db, task, ds, market, source, rows):
+    """单组在途任务唯一，批量比较当前版本，仅追加变更（包括恢复为历史值）。"""
+    result = db.execute(
+        """WITH incoming AS (
+        SELECT * FROM jsonb_to_recordset(%s) AS r(k text,d date,s text,b jsonb)
+    )
+    INSERT INTO collected(dataset,market,provider,identity_key,business_date,symbol,body,revision,job_id)
+    SELECT %s,%s,%s,i.k,i.d,i.s,i.b,coalesce(old.revision,0)+1,%s
+    FROM incoming i LEFT JOIN LATERAL (
+      SELECT revision,body FROM collected WHERE dataset=%s AND market=%s AND provider=%s AND identity_key=i.k
+      ORDER BY revision DESC LIMIT 1
+    ) old ON true WHERE old.body IS DISTINCT FROM i.b""",
+        (Jsonb(rows), ds, market, source, task["id"], ds, market, source),
+    )
+    return result.rowcount
+
+
+def run(cfg, task):
+    """一个子项失败不覆盖其他子项，冷却、拒绝与无数据均写入日志。"""
+    plan = task["payload"]["selection"]
+    source = ""
+    end = datetime.fromisoformat(task["payload"]["end"]).date()
+    start = start_date(end, plan["years"])
+    results = []
+    cache = {}
+
+    def call(url, **kwargs):
+        gate(cfg, task, progress, source)
+        if url is None:
+            return None
+        response = client.request("POST" if "data" in kwargs else "GET", url, **kwargs)
+        if response.status_code == 429:
+            wait = retry_seconds(response.headers.get("Retry-After"))
+            with cfg.db() as db:
+                cooldown(db, source, wait)
+            raise ValueError("rate_limited")
+        return response.raise_for_status()
+
+    parts = [(d, m) for d in plan["datasets"] for m in plan["markets"]]
+    with httpx.Client(timeout=8, follow_redirects=False) as client:
+        for index, (ds, market) in enumerate(parts):
+            progress = 10 + int(index * 85 / len(parts))
+            symbols = [s for s in plan["symbols"] if s.startswith(market + ".")]
+            item = {
+                "symbol": f"{market} · {ds}",
+                "mode": "collection",
+                "years": plan["years"],
+                "written": 0,
+                "received": 0,
+                "attempts": [],
+            }
+            results.append(item)
+            choices = candidates(plan["source"], ds, market, cfg.verified_feeds)
+            if not choices:
+                item["error"] = "unverified_source"
+                continue
+            stopped = False
+            for source in choices:
+                attempt = {"provider": source, "error": None}
+                item["attempts"].append(attempt)
+                try:
+                    with cfg.db() as db:
+                        guard(db, task, progress)
+                    incoming = (
+                        feeds.files(cfg.inbox, ds, market)
+                        if source == "csv"
+                        else feeds.ADAPTERS[source](
+                            call, ds, market, symbols, start, end, cache
+                        )
+                    )
+                    batch = []
+                    seen = set()
+                    for n, row in enumerate(incoming):
+                        if n and n % 2000 == 0:
+                            with cfg.db() as db:
+                                guard(db, task, progress)
+                        key, business, sid, body = normalize(ds, market, row)
+                        if (
+                            symbols
+                            and sid not in symbols
+                            or not str(start) <= business <= str(end)
+                        ):
+                            continue
+                        if key in seen or len(seen) >= 100000:
+                            raise ValueError("invalid_batch")
+                        seen.add(key)
+                        batch.append({"k": key, "d": business, "s": sid, "b": body})
+                    if not batch:
+                        raise ValueError("no_data")
+                except Stopped:
+                    stopped = True
+                    item["error"] = "scope_changed"
+                    break
+                except Exception as exc:  # noqa: BLE001 -- 隔离适配器失败，绝不记录外部正文
+                    # 不将外部正文、凭据或本地路径放入日志。
+                    attempt["error"] = item["error"] = (
+                        str(exc)
+                        if isinstance(exc, (ValueError, SourceError))
+                        and str(exc)
+                        in {
+                            "unverified_source",
+                            "rate_limited",
+                            "no_data",
+                            "missing_file",
+                            "invalid_batch",
+                            "missing_date",
+                            "identity",
+                            "missing_field",
+                            "invalid_bar",
+                            "incomplete",
+                        }
+                        else "network_error"
+                        if isinstance(exc, httpx.HTTPError)
+                        else "invalid_response"
+                    )
+                    if item["error"] == "identity" or (
+                        isinstance(exc, httpx.HTTPStatusError)
+                        and exc.response.status_code in (401, 403)
+                    ):
+                        break
+                    continue
+                try:
+                    with cfg.db() as db:
+                        guard(db, task, progress)
+                        written = store(db, task, ds, market, source, batch)
+                        guard(db, task, progress)
+                except Stopped:
+                    stopped = True
+                    item["error"] = "scope_changed"
+                    break
+                item.update(received=len(batch), written=written)
+                item.pop("error", None)
+                break
+            if stopped:
+                break
+    failures = sum("error" in r for r in results)
+    state = (
+        "succeeded"
+        if not failures
+        else "failed"
+        if failures == len(results)
+        else "partial"
+    )
+    with cfg.db() as db:
+        if sync.heartbeat(db, task, 100):
+            db.execute(
+                "UPDATE job SET state=%s,result=%s,finished_at=now(),lease_until=NULL WHERE id=%s",
+                (state, Jsonb(results), task["id"]),
+            )
+            audit(db, "collection_" + state)

@@ -112,9 +112,10 @@ def test_schedules_api_lifecycle(cfg):
         assert c.post("login", json={"password": "test-password"}).is_success
 
         items = c.get("schedules").json()
-        assert [i["code"] for i in items] == ["plan_preview", "daily_sync"]
+        assert [i["code"] for i in items[:2]] == ["plan_preview", "daily_sync"]
         assert items[0]["enabled"] is True
         assert items[1]["enabled"] is False
+        assert len(items)==8 and all(not t["enabled"] for t in items[2:])
 
         # 频率预览校验（Cron 与非法值）
         preview = c.post(

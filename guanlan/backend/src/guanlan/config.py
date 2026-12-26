@@ -13,6 +13,8 @@ class Settings(BaseSettings):
         env_file=".env", env_prefix="GUANLAN_", extra="ignore"
     )
     database_url: str = Field(pattern="^postgresql://", repr=False)
+    verified_feeds: str = ""
+    inbox: str = "inbox"
     master_key: SecretStr | None = None
     secure_cookie: bool = False
     worker_enabled: bool = True

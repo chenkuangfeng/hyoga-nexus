@@ -14,6 +14,7 @@ export const queryClient = new QueryClient({
 });
 
 const ERROR_MESSAGES: Record<string, string> = {
+  unverified_source:"该市场或接口尚未验收，不能启用或执行",
   busy_or_empty: "请设置任务范围或等待当前同步结束",
   invalid_login: "密码错误或尚未初始化账号",
   duplicate_pool: "该清单名称已存在",
@@ -53,6 +54,7 @@ export async function request<T = unknown>(
 
   if (response.status === 401 && path !== "login") {
     queryClient.removeQueries({ queryKey: ["market"] });
+    queryClient.removeQueries({ queryKey: ["collection"] });
     queryClient.setQueryData(["workspace"], null);
     return null;
   }

@@ -1,0 +1,118 @@
+"""东方财富港股 F10。报告期只用于报表关联，不能推断历史公开时间。"""
+
+from datetime import date
+
+URL = "https://datacenter.eastmoney.com/securities/api/data/v1/get"
+REPORTS = {"资产负债表": "BALANCE", "利润表": "INCOME", "现金流量表": "CASHFLOW"}
+
+
+def fetch_rows(call, report, columns, where, sort):
+    """按上游声明页数读取，兼容不含 pages 的单页目录。"""
+    page = 1
+    while True:
+        data = call(
+            URL,
+            params={
+                "reportName": report,
+                "columns": columns,
+                "filter": where,
+                "sortColumns": sort,
+                "sortTypes": "-1" if "," not in sort else "-1,1",
+                "source": "F10",
+                "client": "PC",
+                "pageNumber": page,
+                "pageSize": 500,
+            },
+        ).json()["result"]
+        yield from data["data"]
+        if page >= int(data.get("pages", 1)):
+            break
+        page += 1
+
+
+def collect(call, ds, symbol, start, end, cache):
+    """按财年、币种与准则保留目录和原始科目，遇到报告期歧义整批拒绝。"""
+    code = symbol.split(".")[1]
+    if ds == "公司行动":
+        for r in fetch_rows(
+            call,
+            "RPT_HKF10_MAIN_DIVBASIC",
+            "SECURITY_CODE,UPDATE_DATE,REPORT_TYPE,EX_DIVIDEND_DATE,DIVIDEND_DATE,TRANSFER_END_DATE,YEAR,PLAN_EXPLAIN,IS_BFP",
+            f'(SECURITY_CODE="{code}")(IS_BFP="0")',
+            "NOTICE_DATE,EX_DIVIDEND_DATE",
+        ):
+            if r["SECURITY_CODE"] != code:
+                raise ValueError("identity")
+            stamp = r.get("EX_DIVIDEND_DATE") or r["UPDATE_DATE"]
+            yield {
+                "security_id": symbol,
+                "event_id": f"{symbol}/{r['YEAR']}/{r['REPORT_TYPE']}/{stamp}",
+                "as_of": stamp,
+                "action_type": "分红",
+                "ex_date": r.get("EX_DIVIDEND_DATE"),
+                "pay_date": r.get("DIVIDEND_DATE"),
+                "plan": r.get("PLAN_EXPLAIN"),
+                "updated": r.get("UPDATE_DATE"),
+            }
+        return
+    where = f'(SECUCODE="{code}.HK")'
+    if symbol not in cache:
+        headers = {}
+        for packet in fetch_rows(
+            call,
+            "RPT_CUSTOM_HKSK_APPFN_CASHFLOW_SUMMARY",
+            "SECUCODE,SECURITY_CODE,SECURITY_NAME_ABBR,START_DATE,REPORT_DATE,FISCAL_YEAR,CURRENCY,ACCOUNT_STANDARD,REPORT_TYPE",
+            where,
+            "REPORT_DATE",
+        ):
+            for r in packet["REPORT_LIST"]:
+                period = date.fromisoformat(r["REPORT_DATE"][:10])
+                if not start <= period <= end:
+                    continue
+                if period in headers or r.get("SECURITY_CODE", code) != code:
+                    raise ValueError("identity")
+                headers[period] = {
+                    "security_id": symbol,
+                    "report_id": f"{symbol}/{period}",
+                    "report_period": str(period),
+                    "start_date": r.get("START_DATE"),
+                    "period": r.get("REPORT_TYPE"),
+                    "currency": r.get("CURRENCY"),
+                    "standard": r.get("ACCOUNT_STANDARD"),
+                    "fiscal_year": r.get("FISCAL_YEAR"),
+                }
+        cache[symbol] = headers
+    headers = cache[symbol]
+    if ds == "财报头":
+        yield from headers.values()
+        return
+    if not headers:
+        return
+    dates = ",".join(f"'{d}'" for d in headers)
+    for name in REPORTS if ds == "财报原项" else [ds]:
+        groups = {}
+        key = (symbol, name)
+        if key not in cache:
+            for r in fetch_rows(
+                call,
+                f"RPT_HKF10_FN_{REPORTS[name]}_PC",
+                "SECUCODE,SECURITY_CODE,REPORT_DATE,STD_ITEM_CODE,STD_ITEM_NAME,AMOUNT",
+                where + f"(REPORT_DATE in ({dates}))",
+                "REPORT_DATE,STD_ITEM_CODE",
+            ):
+                period = date.fromisoformat(r["REPORT_DATE"][:10])
+                if r["SECURITY_CODE"] != code or period not in headers:
+                    raise ValueError("identity")
+                line = {
+                    "item_code": r["STD_ITEM_CODE"],
+                    "item_name": r["STD_ITEM_NAME"],
+                    "raw_value": r["AMOUNT"],
+                }
+                groups.setdefault(period, []).append(line)
+            cache[key] = groups
+        for period, items in cache[key].items():
+            if ds == "财报原项":
+                for item in items:
+                    yield {**headers[period], "statement": name, **item}
+            else:
+                yield {**headers[period], "raw_items": items}

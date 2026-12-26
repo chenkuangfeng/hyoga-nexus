@@ -1,3 +1,4 @@
+import { ready, useCatalog } from "../collection";
 import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
@@ -34,6 +35,7 @@ const CRON_PRESETS = [
 const DAILY_TIME_PRESETS = ["00:00", "08:30", "18:00", "18:30", "20:00"];
 
 export interface ScheduleUpdatePayload {
+  collection?: ScheduleTask["collection"];
   scope?: ScheduleTask["scope"];
   requests_per_minute?: number;
   name: string;
@@ -83,11 +85,35 @@ export function ScheduleConfigModal({
   const invalid = symbols.find(
     (s) => !/^(?:(SH|SZ|BJ)\.[0-9]{6}|HK\.[0-9]{5})$/.test(s),
   );
+  const grouped = task?.kind === "collection";
+  const { data: catalog } = useCatalog(grouped);
+  const [source, setSource] = useState("auto");
+  const [markets, setMarkets] = useState<string[]>([]);
+  const [datasets, setDatasets] = useState<string[]>([]);
+  const plan = { source, markets, datasets, symbols, years };
+  const verified = ready(plan, catalog);
+  const eligible = (ds: string) => catalog?.options[ds]?.[source];
+  const choices = catalog?.groups[task?.code ?? ""] ?? [];
+  const missing =
+    source !== "csv" &&
+    datasets.some((ds) => !catalog?.public?.includes(ds)) &&
+    markets.some((m) => !symbols.some((s) => s.startsWith(m + ".")));
   const scopeError = invalid
     ? "无效代码 " + invalid.slice(0, 24)
     : symbols.length > 10000
       ? "一次最多配置 10000 个代码"
-      : "";
+      : !grouped
+        ? ""
+        : !markets.length || !datasets.length
+          ? "请选择市场和数据集"
+          : symbols.some((s) => !markets.includes(s.split(".")[0]))
+            ? "证券代码不在所选市场内"
+            : symbols.length &&
+                datasets.some((d) => ["日历", "利率曲线"].includes(d))
+              ? "日历、利率曲线按市场采集，请清空代码"
+              : missing
+                ? "每个市场至少填写一个证券代码"
+                : "";
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [enabled, setEnabled] = useState(false);
@@ -106,9 +132,12 @@ export function ScheduleConfigModal({
 
   useEffect(() => {
     if (!task) return;
-    setCustom(Boolean(task.scope));
-    setCodes(task.scope?.symbols.join(", ") ?? "");
-    setYears(task.scope?.years ?? 3);
+    setSource(task.collection?.source ?? "auto");
+    setMarkets(task.collection?.markets ?? []);
+    setDatasets(task.collection?.datasets ?? []);
+    setCustom(Boolean(task.scope || task.kind === "collection"));
+    setCodes((task.collection ?? task.scope)?.symbols.join(", ") ?? "");
+    setYears((task.collection ?? task.scope)?.years ?? 3);
     setRate(task.requests_per_minute ?? 60);
     setName(task.name);
     setDescription(task.description);
@@ -183,7 +212,11 @@ export function ScheduleConfigModal({
     if (!task || !name.trim() || previewError) return;
     if (scopeError) return;
     onSave(task.code, {
-      ...(custom ? { scope: { symbols, years } } : {}),
+      ...(grouped
+        ? { collection: plan }
+        : custom
+          ? { scope: { symbols, years } }
+          : {}),
       ...(task.network ? { requests_per_minute: rate } : {}),
       name: name.trim(),
       description: description.trim(),
@@ -208,7 +241,11 @@ export function ScheduleConfigModal({
           key="save"
           type="primary"
           loading={busy}
-          disabled={!name.trim() || Boolean(previewError || scopeError)}
+          disabled={
+            (grouped && enabled && !verified) ||
+            !name.trim() ||
+            Boolean(previewError || scopeError)
+          }
           onClick={handleSubmit}
         >
           保存配置
@@ -237,16 +274,91 @@ export function ScheduleConfigModal({
             />
           </Form.Item>
 
+          {grouped && (
+            <>
+              <Form.Item label="数据来源" required>
+                <Select
+                  aria-label="数据来源"
+                  value={source}
+                  onChange={(v) => {
+                    setSource(v);
+                    setDatasets([]);
+                    setEnabled(false);
+                  }}
+                  options={Object.entries(catalog?.names ?? {})
+                    .filter(([k]) =>
+                      choices.some((d) => catalog?.options[d]?.[k]),
+                    )
+                    .map(([value, label]) => ({ value, label }))}
+                />
+              </Form.Item>
+              <Form.Item label="市场" required>
+                <Select
+                  mode="multiple"
+                  aria-label="采集市场"
+                  value={markets}
+                  placeholder="选择市场"
+                  onChange={(v) => {
+                    setMarkets(v);
+                    setDatasets(
+                      datasets.filter((d) =>
+                        v.every((m) => eligible(d)?.includes(m)),
+                      ),
+                    );
+                  }}
+                  options={["SH", "SZ", "BJ", "HK"].map((value, i) => ({
+                    value,
+                    label: ["沪市", "深市", "北交所", "港股"][i],
+                    disabled: !choices.some((d) =>
+                      eligible(d)?.includes(value),
+                    ),
+                  }))}
+                />
+              </Form.Item>
+              <Form.Item
+                label="数据集"
+                required
+                extra={
+                  source === "csv"
+                    ? "读取服务端 inbox 下的 数据集-市场.csv，例如 日历-SH.csv。"
+                    : "自动择源仅使用已通过市场验收的接口。"
+                }
+              >
+                <Select
+                  aria-label="采集数据集"
+                  mode="multiple"
+                  value={datasets}
+                  placeholder="可合并多项"
+                  onChange={setDatasets}
+                  options={choices.map((d) => ({
+                    label: d,
+                    value: d,
+                    disabled:
+                      !eligible(d) ||
+                      !markets.every((m) => eligible(d)?.includes(m)),
+                  }))}
+                />
+              </Form.Item>
+              {datasets.length > 0 && markets.length > 0 && !verified && (
+                <Alert
+                  type="warning"
+                  message="所选接口尚未验收，可以保存配置，暂不能启动。"
+                />
+              )}
+            </>
+          )}
           <Form.Item
             label={task.network ? "抓取范围" : "预览范围"}
             validateStatus={scopeError ? "error" : undefined}
             help={
               scopeError ||
-              (custom
-                ? symbols.length
-                  ? `已选 ${symbols.length} 只，自动去重。仅影响本任务。`
-                  : "空范围不会派发任务。"
-                : "未单独设置，沿用已有授权（如有）。输入代码后仅使用本任务范围。")
+              (grouped
+                ? "代码留空时仅支持公共数据或所选市场本地文件。填写代码后仅处理匹配证券。"
+                : custom
+                  ? symbols.length
+                    ? `已选 ${symbols.length} 只，自动去重。仅影响本任务。`
+                    : "空范围不会派发任务。"
+                  : "未单独设置，沿用已有授权（如有）。输入代码后仅使用本任务范围。")
             }
           >
             <Input.TextArea
@@ -272,7 +384,11 @@ export function ScheduleConfigModal({
           </Form.Item>
           <Form.Item
             label="历史回溯"
-            extra="从最近可采日期向前回溯，已有数据按增量更新。"
+            extra={
+              grouped
+                ? "按业务日期筛选。每次重读来源可得窗口，去重并保留修订。"
+                : "从最近可采日期向前回溯，已有数据按增量更新。"
+            }
           >
             <Select
               aria-label="历史回溯"
@@ -286,10 +402,14 @@ export function ScheduleConfigModal({
               onChange={setYears}
             />
           </Form.Item>
-          {task.network && (
+          {task.network && (!grouped || source !== "csv") && (
             <Form.Item
-              label="日线来源与请求上限"
-              extra="腾讯主入口优先，沪深港可用腾讯备用入口。共享限额，限流后至少冷却 5 分钟。独立供应商待验证。"
+              label={grouped ? "请求上限" : "日线来源与请求上限"}
+              extra={
+                grouped
+                  ? "同一供应商共享冷却时间。"
+                  : "腾讯主入口优先，沪深港可用腾讯备用入口。共享限额，限流后至少冷却 5 分钟。独立供应商待验证。"
+              }
             >
               <Select
                 aria-label="每分钟请求上限"
@@ -306,14 +426,17 @@ export function ScheduleConfigModal({
             <Space>
               <Switch
                 aria-label="启用自动调度"
+                disabled={grouped && !verified && !enabled}
                 checked={enabled}
                 onChange={setEnabled}
               />
               <Typography.Text type="secondary">
                 {enabled
-                  ? task.network
+                  ? task.network && (!grouped || source !== "csv")
                     ? "已启用（将按配置频率自动联网同步本任务范围内的标的）"
-                    : "已启用（将按配置频率自动离线生成计划预览）"
+                    : grouped
+                      ? "已启用本地文件采集"
+                      : "已启用（将按配置频率自动离线生成计划预览）"
                   : "已停用（仅支持手动点击「立即执行」）"}
               </Typography.Text>
             </Space>

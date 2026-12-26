@@ -1,5 +1,7 @@
 # 观澜数据中心采集清单
 
+[六类任务、数据浏览和首批六个来源的实际覆盖](grouped-collection.md)
+
 [daily_stock_analysis 的 17 个取数入口与观澜对应关系](daily-analysis-comparison.md)
 
 [下载字段字典](collection-fields.csv) · [当前日线能力](daily-sources.md) · [五层采集窗口](../../../openspec/changes/2026-12-26-guanlan-stock-research/design/collection.md)

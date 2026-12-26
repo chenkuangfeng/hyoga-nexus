@@ -12,6 +12,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /bin/uv
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY backend/ backend/
+COPY docs/design/collection-fields.csv docs/design/collection-fields.csv
 RUN uv sync --frozen --no-dev --no-editable
 COPY alembic.ini ./
 COPY migrations/ migrations/

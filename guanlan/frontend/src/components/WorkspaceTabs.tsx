@@ -55,6 +55,7 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
     return tab.stockName ? `${tab.symbol} · ${tab.stockName}` : `${tab.symbol}`;
   }
   switch (tab.key as StaticTabKey) {
+    case "/datasets": return tab.title + " · 本地";
     case "/market":
       return counters.quotes !== undefined
         ? `${tab.title} (${counters.quotes})`

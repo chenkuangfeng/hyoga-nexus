@@ -7,6 +7,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from . import schedules, sync
+from .collection import engine
 from .config import Settings
 from .service import audit, preview, task_inputs
 
@@ -33,15 +34,21 @@ def submit(
     ]
 
 
-def run_schedule_now(
-    db: Connection, code: str, idempotency_key: str
-) -> int | None:
+def run_schedule_now(db: Connection, code: str, idempotency_key: str) -> int | None:
     """按计划任务编码立即手动触发一次执行；任务不存在返回 None，空清单或忙碌抛 ValueError。"""
     row = db.execute(
         "SELECT code,kind FROM schedule_task WHERE code=%s FOR UPDATE", (code,)
     ).fetchone()
     if not row:
         return None
+    if row["kind"] == "collection":
+        job_id = engine.enqueue(
+            db, code, f"collection:{code}:manual:{idempotency_key}", "manual"
+        )
+        if not job_id:
+            raise ValueError("busy_or_empty")
+        db.execute("UPDATE schedule_task SET last_run_at=now() WHERE code=%s", (code,))
+        return job_id
     if not task_inputs(db, code):
         raise ValueError("busy_or_empty")
 
@@ -85,12 +92,19 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
     ).fetchall()
 
     for row in due_rows:
-        if not task_inputs(db, row["code"]):
+        if row["kind"] != "collection" and not task_inputs(db, row["code"]):
             continue
         tz_name = row["timezone"] or schedules.DEFAULT_TIMEZONE
         slot_local = row["next_run_at"].astimezone(ZoneInfo(tz_name))
         slot_stamp = slot_local.strftime("%Y%m%d%H%M")
-        if row["kind"] == "daily":
+        if row["kind"] == "collection":
+            engine.enqueue(
+                db,
+                row["code"],
+                f"collection:{row['code']}:auto:{slot_stamp}",
+                "scheduled",
+            )
+        elif row["kind"] == "daily":
             sync.enqueue(
                 db,
                 f"sync:auto:{slot_stamp}",
@@ -129,7 +143,7 @@ def claim(db: Connection) -> dict | None:
         WHERE id=(SELECT id FROM job WHERE state='queued' OR
         (state='running' AND lease_until<=now() AND generation<3)
         ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING id,generation,payload,kind""").fetchone()
+        RETURNING id,generation,payload,kind,schedule_code""").fetchone()
 
 
 def publish(
@@ -167,6 +181,9 @@ def run_one(settings: Settings) -> bool:
         task = claim(db)
     if not task:
         return False
+    if task["kind"] == "collection":
+        engine.run(settings, task)
+        return True
     if task["kind"] == "daily":
         sync.run(settings, task)
         return True

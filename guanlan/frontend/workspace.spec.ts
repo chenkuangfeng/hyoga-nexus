@@ -132,6 +132,8 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
       latest_job: null,
     },
   ];
+  schedules.push({...schedules[1],code:"reference",kind:"collection",name:"基础与市场",
+    description:"按组采集",collection:{source:"csv",datasets:["日历"],markets:["SH"],symbols:[],years:2}});
   let nextJobId = 102;
 
   await page.route("**/api/v1/**", async (route) => {
@@ -150,6 +152,15 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
     if (!loggedIn) {
       return route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ detail: "login_required" }) });
     }
+    if (path === "datasets") return route.fulfill({json:{
+      public:["日历","证券"],names:{csv:"本地 CSV",cninfo:"巨潮资讯",auto:"自动择源"},groups:{reference:["日历","证券"]},
+      options:{日历:{csv:["SH"]},证券:{csv:["SH"],cninfo:["SH"],auto:["SH"]}},
+      fields:{日历:{calendar_date:["自然日","日期","键必填"],is_open:["开市","布尔","按适用性"]}},verified:[],
+    }});
+    if (decodeURIComponent(path) === "datasets/日历") return route.fulfill({json:{
+      total:1,configured:true,rows:[{id:1,market:"SH",symbol:"",business_date:"2026-12-25",provider:"csv",revision:2,
+        fetched_at:"2026-12-26T08:00:00Z",job_id:92,body:{calendar_date:"2026-12-25",is_open:true}}],
+    }});
     if (path === "workspace") {
       return route.fulfill({
         status: 200,
@@ -311,6 +322,19 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
   await expect(page.getByText("清单采集计划预览").first()).toBeVisible();
   await expect(page.getByText("清单日线同步").first()).toBeVisible();
 
+  const reference=page.getByRole("row").filter({hasText:"基础与市场"}).first();
+  await reference.getByRole("button",{name:/配置/}).click();
+  await expect(page.getByText(/读取服务端 inbox/)).toBeVisible();
+  await page.getByRole("button",{name:/保存配置/}).click();
+  await page.getByText("数据浏览",{exact:true}).click();
+  await expect(page.getByText("2026-12-25",{exact:true}).first()).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByText("导出本页 CSV").click();
+  expect((await download).suggestedFilename()).toBe("日历.csv");
+  await page.getByRole("button",{name:/详.*情/}).first().click();
+  await expect(page.getByText("日历 · 记录详情")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByText("计划任务",{exact:true}).click();
   // 配置「清单日线同步」为 5 位 Cron 并启用，随后立即执行、停止并查看单项任务历史日志
   const syncRow = page
     .getByRole("row")

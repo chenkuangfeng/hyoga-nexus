@@ -1,4 +1,13 @@
-import { Alert, Button, Drawer, Progress, Space, Table, Tag, Typography } from "antd";
+import {
+  Alert,
+  Button,
+  Drawer,
+  Progress,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from "antd";
 import { ReloadOutlined, StopOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { providerName } from "../providers";
@@ -20,6 +29,11 @@ export const JOB_STATE_META: Record<
 };
 
 const ITEM_ERROR_LABELS: Record<string, string> = {
+  missing_file: "缺少本地文件",
+  missing_date: "缺少业务日期",
+  invalid_batch: "重复业务键或超过批次上限",
+  missing_field: "缺少必填字段",
+  unverified_source: "该来源尚未验收",
   rate_limited: "请求受限",
   network_error: "网络异常",
   scope_changed: "清单已变化",
@@ -61,12 +75,18 @@ export function renderJobExpandedRow(job: Job) {
               ].join("、")
             : "";
           const errText = item.error
-            ? ITEM_ERROR_LABELS[item.error] ?? item.error
+            ? (ITEM_ERROR_LABELS[item.error] ?? item.error)
             : "";
           return (
             <div key={item.symbol} className="gl-job-detail-row">
               <Typography.Text strong>{item.symbol}</Typography.Text>
-              <span> · {item.years} 年日线</span>
+              <span>
+                {" "}
+                ·{" "}
+                {item.mode === "collection"
+                  ? "实收 " + item.received + " 条"
+                  : item.years + " 年日线"}
+              </span>
               {item.written != null && (
                 <span> · 新增或修订 {item.written} 条</span>
               )}
@@ -164,7 +184,8 @@ export function ScheduleLogsDrawer({
               pagination={{ pageSize: 10, showSizeChanger: false }}
               locale={{ emptyText: "该计划任务尚无历史执行记录" }}
               expandable={{
-                rowExpandable: (job) => Boolean(job.result?.length || job.error),
+                rowExpandable: (job) =>
+                  Boolean(job.result?.length || job.error),
                 expandedRowRender: renderJobExpandedRow,
               }}
               columns={[
@@ -172,7 +193,9 @@ export function ScheduleLogsDrawer({
                   title: "编号",
                   dataIndex: "id",
                   width: 74,
-                  render: (id: number) => <span className="gl-tabular">{id}</span>,
+                  render: (id: number) => (
+                    <span className="gl-tabular">{id}</span>
+                  ),
                 },
                 {
                   title: "触发方式",

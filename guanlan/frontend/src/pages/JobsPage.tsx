@@ -1,3 +1,4 @@
+import { ready, useCatalog } from "../collection";
 import { useMemo, useState } from "react";
 import {
   Button,
@@ -80,6 +81,9 @@ export function JobsPage({
   onStopSchedule,
   onCancelJob,
 }: JobsPageProps) {
+  const { data: catalog } = useCatalog(
+    schedules.some((s) => s.kind === "collection"),
+  );
   const [editingTask, setEditingTask] = useState<ScheduleTask | null>(null);
   const [logTask, setLogTask] = useState<ScheduleTask | null>(null);
   const [logFilter, setLogFilter] = useState<string>("all");
@@ -120,11 +124,27 @@ export function JobsPage({
         <div>
           <Space size={6} wrap>
             <Typography.Text strong>{task.name}</Typography.Text>
-            <Tag>{task.scope
-              ? task.scope.symbols.length ? `${task.scope.symbols.length} 只 · 近 ${task.scope.years} 年` : "范围为空"
-              : hasPools ? "沿用已有授权" : "待配置范围"}</Tag>
+            <Tag>
+              {task.kind === "collection"
+                ? task.collection
+                  ? task.collection.datasets.length +
+                    " 项 · " +
+                    task.collection.markets.join("/")
+                  : "待配置"
+                : task.scope
+                  ? task.scope.symbols.length
+                    ? `${task.scope.symbols.length} 只 · 近 ${task.scope.years} 年`
+                    : "范围为空"
+                  : hasPools
+                    ? "沿用已有授权"
+                    : "待配置范围"}
+            </Tag>
             <Tag color={task.network ? "geekblue" : "default"}>
-              {task.network ? "联网采集" : "本地离线"}
+              {task.kind === "collection"
+                ? (catalog?.names[task.collection?.source ?? ""] ?? "分组采集")
+                : task.network
+                  ? "联网采集"
+                  : "本地离线"}
             </Tag>
           </Space>
           <Typography.Paragraph
@@ -132,7 +152,7 @@ export function JobsPage({
             ellipsis={{ rows: 2, tooltip: task.description }}
             style={{ fontSize: 12, margin: "4px 0 0" }}
           >
-            {task.description}
+            {task.collection?.datasets.join("、") || task.description}
           </Typography.Paragraph>
         </div>
       ),
@@ -166,7 +186,12 @@ export function JobsPage({
             size="small"
             aria-label={`切换 ${task.name} 自动调度`}
             checked={task.enabled}
-            disabled={busy}
+            disabled={
+              busy ||
+              (!task.enabled &&
+                task.kind === "collection" &&
+                !ready(task.collection, catalog))
+            }
             onChange={(checked) =>
               onUpdateSchedule(task.code, { enabled: checked })
             }
@@ -244,16 +269,23 @@ export function JobsPage({
       align: "right",
       render: (_, task) => {
         const running = Boolean(task.active_job);
-        const hasScope = task.scope ? task.scope.symbols.length > 0 : hasPools;
-        const disableRun = !hasScope || (task.kind === "daily" && running);
+        const hasScope =
+          task.kind === "collection"
+            ? ready(task.collection, catalog)
+            : task.scope
+              ? task.scope.symbols.length > 0
+              : hasPools;
+        const disableRun = !hasScope || (task.kind !== "preview" && running);
         return (
           <Space size={4} wrap>
             <Tooltip
               title={
                 !hasScope
-                  ? "请在本任务配置中设置证券范围"
-                  : task.kind === "daily" && running
-                    ? "当前已有日线同步正在运行"
+                  ? task.kind === "collection"
+                    ? "请检查市场、来源和接口验收状态"
+                    : "请在本任务配置中设置证券范围"
+                  : task.kind !== "preview" && running
+                    ? "当前任务正在运行"
                     : "立即按已有范围执行一次"
               }
             >
@@ -318,7 +350,10 @@ export function JobsPage({
           (job.kind === "daily" ? "daily_sync" : "plan_preview");
         return (
           <Space size={6}>
-            <span>{scheduleNameMap[code] ?? (job.kind === "daily" ? "日线同步" : "计划预览")}</span>
+            <span>
+              {scheduleNameMap[code] ??
+                (job.kind === "daily" ? "日线同步" : "计划预览")}
+            </span>
           </Space>
         );
       },

@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
+from .collection.catalog import OWNER, Selection
 from .service import TaskScope, audit
 
 DEFAULT_TIMEZONE = "Asia/Shanghai"
@@ -93,7 +94,9 @@ def _parse_cron_expression(expression: str) -> dict[str, Any]:
     }
 
 
-def validate_schedule(schedule_type: str, schedule_config: dict[str, Any]) -> dict[str, Any]:
+def validate_schedule(
+    schedule_type: str, schedule_config: dict[str, Any]
+) -> dict[str, Any]:
     """校验并规范化调度频率配置，支持 daily / interval / cron 三种模式。"""
     if not isinstance(schedule_config, dict):
         raise ScheduleError("invalid_schedule")
@@ -134,7 +137,9 @@ def validate_schedule(schedule_type: str, schedule_config: dict[str, Any]) -> di
             raise ScheduleError("invalid_schedule")
         parsed = _parse_cron_expression(raw_expr)
         # 校验表达式在未来 4 年内确实能产生有效触发时刻（拦截如 2 月 31 日等死表达式）
-        next_runs("cron", {"expression": parsed["expression"]}, datetime.now(UTC), count=1)
+        next_runs(
+            "cron", {"expression": parsed["expression"]}, datetime.now(UTC), count=1
+        )
         return {"expression": parsed["expression"]}
 
     raise ScheduleError("invalid_schedule")
@@ -207,7 +212,9 @@ def next_runs(
                 minute,
                 tzinfo=tz,
             )
-            if candidate > local_base and (not weekdays_only or candidate.weekday() < 5):
+            if candidate > local_base and (
+                not weekdays_only or candidate.weekday() < 5
+            ):
                 results.append(candidate.astimezone(UTC))
                 if len(results) >= count:
                     return results
@@ -254,7 +261,9 @@ def next_runs(
             if cursor.hour not in spec["hours"]:
                 next_hours = [h for h in spec["hours"] if h > cursor.hour]
                 if next_hours:
-                    cursor = cursor.replace(hour=next_hours[0], minute=spec["minutes"][0])
+                    cursor = cursor.replace(
+                        hour=next_hours[0], minute=spec["minutes"][0]
+                    )
                 else:
                     cursor = (cursor + timedelta(days=1)).replace(hour=0, minute=0)
                 continue
@@ -320,9 +329,16 @@ def _enrich_task(
         "network": row["network"],
         "enabled": row["enabled"],
         "schedule_type": row["schedule_type"],
-        "schedule_config": {k:v for k,v in config.items() if k not in {"scope", "requests_per_minute"}},
+        "schedule_config": {
+            k: v
+            for k, v in config.items()
+            if k not in {"scope", "requests_per_minute", "collection"}
+        },
+        "collection": config.get("collection"),
         "scope": config.get("scope"),
-        "requests_per_minute": config.get("requests_per_minute", 60) if row["network"] else None,
+        "requests_per_minute": config.get("requests_per_minute", 60)
+        if row["network"]
+        else None,
         "schedule_summary": describe_schedule(row["schedule_type"], config),
         "timezone": tz_name,
         "next_run_at": row["next_run_at"],
@@ -404,6 +420,7 @@ def update_task(
     code: str,
     *,
     requests_per_minute: int | None = None,
+    collection: Selection | None = None,
     scope: TaskScope | None = None,
     name: str | None = None,
     description: str | None = None,
@@ -435,15 +452,36 @@ def update_task(
     )
     normalized_cfg = validate_schedule(next_type, raw_cfg)
     # 频率编辑不能重置范围，显式空范围不得回退旧清单。
+    if existing["kind"] == "collection":
+        if (
+            scope is not None
+            or collection
+            and any(OWNER[d] != code for d in collection.datasets)
+        ):
+            raise ScheduleError("invalid_input")
+        selection = (
+            collection.model_dump()
+            if collection
+            else existing["schedule_config"].get("collection")
+        )
+        if selection:
+            normalized_cfg["collection"] = selection
+        elif enabled:
+            raise ScheduleError("invalid_input")
+    elif collection:
+        raise ScheduleError("invalid_input")
     if scope is not None:
-        normalized_cfg["scope"] = {"symbols": sorted(set(scope.symbols)), "years": scope.years}
+        normalized_cfg["scope"] = {
+            "symbols": sorted(set(scope.symbols)),
+            "years": scope.years,
+        }
     elif "scope" in existing["schedule_config"]:
         normalized_cfg["scope"] = existing["schedule_config"]["scope"]
 
     if existing["network"]:
-        normalized_cfg["requests_per_minute"] = (
-            requests_per_minute or existing["schedule_config"].get("requests_per_minute", 60)
-        )
+        normalized_cfg["requests_per_minute"] = requests_per_minute or existing[
+            "schedule_config"
+        ].get("requests_per_minute", 60)
     elif requests_per_minute is not None:
         raise ScheduleError("invalid_input")
 

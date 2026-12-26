@@ -1,3 +1,4 @@
+import {DatasetsPage} from "./pages/DatasetsPage";
 import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { App, Badge, Button, ConfigProvider, Space, Spin, Tooltip } from "antd";
@@ -84,6 +85,7 @@ const MENU_GROUPS: MenuGroupDef[] = [
     icon: <DatabaseOutlined />,
     children: [
       { key: "/market", title: "行情数据", icon: <StockOutlined /> },
+      { key: "/datasets", title: "数据浏览", icon: <DatabaseOutlined /> },
     ],
   },
   {
@@ -129,6 +131,7 @@ function parseHashKey(): TabKey | null {
   if (raw === "/pools") return HOME_TAB.key;
   if (
     raw === "/market" ||
+    raw === "/datasets" ||
     raw === "/jobs" ||
     raw === "/security"
   ) {
@@ -616,6 +619,7 @@ function WorkspaceShell({
 
         <div className="gl-page-viewport">
 
+          {currentTab.key === "/datasets" && <DatasetsPage tasks={data.schedules ?? []} />}
           {currentTab.key === "/market" && (
             <Market
               read={request}

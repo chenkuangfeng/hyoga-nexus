@@ -1,7 +1,7 @@
 """同源个人工作台。浏览器与 MCP 分别使用不同用途的短期凭据。"""
 
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -19,6 +19,8 @@ from starlette.concurrency import run_in_threadpool
 
 from . import jobs, market, schedules, service, sync
 from .background import background
+from .collection import query
+from .collection.catalog import Selection, approved
 from .config import Settings
 
 
@@ -37,6 +39,7 @@ class SchedulePreviewRequest(BaseModel):
 
 
 class ScheduleUpdateRequest(BaseModel):
+    collection: Selection | None = None
     requests_per_minute: int | None = Field(None, strict=True, ge=6, le=200)
     scope: service.TaskScope | None = None
     name: str | None = Field(default=None, min_length=1, max_length=64)
@@ -166,6 +169,22 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             ).fetchall(),
         }
 
+    @app.get("/api/v1/datasets")
+    def datasets(db: Connection = authenticated):
+        return query.catalog(cfg.verified_feeds)
+
+    @app.get("/api/v1/datasets/{dataset}")
+    def dataset_records(
+        dataset: str,
+        symbol: str = "",
+        lower: date | None = None,
+        upper: date | None = None,
+        page: int = 1,
+        history: bool = False,
+        db: Connection = authenticated,
+    ):
+        return query.records(db, dataset, symbol, lower, upper, page, history)
+
     @app.get("/api/v1/market")
     def quotes(db: Connection = authenticated):
         """只读已入库的当前日线范围，不触发补采。"""
@@ -273,9 +292,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         return schedules.list_tasks(db)
 
     @app.post("/api/v1/schedules/preview")
-    def preview_schedule(
-        data: SchedulePreviewRequest, db: Connection = authenticated
-    ):
+    def preview_schedule(data: SchedulePreviewRequest, db: Connection = authenticated):
         """校验频率配置并计算未来 3 次预计执行时间（Asia/Shanghai）。"""
         try:
             normalized = schedules.validate_schedule(
@@ -306,6 +323,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
                 db,
                 code,
                 requests_per_minute=data.requests_per_minute,
+                collection=data.collection,
                 scope=data.scope,
                 name=data.name,
                 description=data.description,
@@ -317,6 +335,13 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             raise HTTPException(422, str(exc)) from exc
         if not updated:
             raise HTTPException(404, "not_found")
+        selection = updated.get("collection")
+        if (
+            selection
+            and updated["enabled"]
+            and not approved(selection, cfg.verified_feeds)
+        ):
+            raise HTTPException(409, "unverified_source")
         return updated
 
     @app.post("/api/v1/schedules/{code}/run", status_code=202)
@@ -327,6 +352,13 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     ):
         """立即手动触发指定计划任务。"""
         try:
+            row = db.execute(
+                "SELECT schedule_config FROM schedule_task WHERE code=%s FOR UPDATE",
+                (code,),
+            ).fetchone()
+            selection = row and row["schedule_config"].get("collection")
+            if selection and not approved(selection, cfg.verified_feeds):
+                raise HTTPException(409, "unverified_source")
             job_id = jobs.run_schedule_now(db, code, idempotency_key)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -345,9 +377,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         return {"cancelled": cancelled}
 
     @app.get("/api/v1/schedules/{code}/logs")
-    def schedule_logs(
-        code: str, limit: int = 30, db: Connection = authenticated
-    ):
+    def schedule_logs(code: str, limit: int = 30, db: Connection = authenticated):
         """按计划任务查看历史执行日志。"""
         rows = schedules.list_logs(db, code, limit=limit)
         if rows is None:

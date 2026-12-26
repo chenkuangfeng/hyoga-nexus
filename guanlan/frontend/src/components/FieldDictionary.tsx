@@ -37,7 +37,7 @@ export function FieldDictionary() {
       >
         <Typography.Paragraph type="secondary">
           共 {sets.length} 组、{fields.length}{" "}
-          条定义，含规划字段。当前可抓取不复权日线，候选来源及其他数据需逐项验证。
+          条定义，含规划字段。支持按组读取本地文件，联网能力以计划任务的接口验收状态为准。
         </Typography.Paragraph>
         <Space wrap style={{ marginBottom: 16 }}>
           <Select
