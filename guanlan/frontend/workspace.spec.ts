@@ -83,17 +83,67 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
       symbols: ["SH.600519", "HK.00700"],
     },
   ];
-  const jobs = [
+  const jobs: any[] = [
     {
       id: 101,
-      kind: "plan",
+      kind: "preview",
+      schedule_code: "plan_preview",
+      trigger_type: "scheduled",
       created: "2026-12-26T06:00:00Z",
+      finished_at: "2026-12-26T06:00:02Z",
       state: "succeeded",
       progress: 100,
       result: [{ mode: "deep", symbol: "HK.00700", years: 10 }],
       error: null,
     },
   ];
+  const schedules: any[] = [
+    {
+      code: "plan_preview",
+      name: "清单采集计划预览",
+      description: "离线合并轻养与精养清单窗口。",
+      kind: "preview",
+      network: false,
+      enabled: true,
+      schedule_type: "daily",
+      schedule_config: { time: "00:00", weekdays_only: false },
+      schedule_summary: "每天 00:00",
+      timezone: "Asia/Shanghai",
+      next_run_at: "2026-12-27T00:00:00+08:00",
+      last_run_at: "2026-12-26T06:00:00Z",
+      updated_at: "2026-12-26T06:00:00Z",
+      next_runs: [
+        "2026-12-27T00:00:00+08:00",
+        "2026-12-28T00:00:00+08:00",
+        "2026-12-29T00:00:00+08:00",
+      ],
+      active_job: null,
+      latest_job: jobs[0],
+    },
+    {
+      code: "daily_sync",
+      name: "清单日线同步",
+      description: "联网拉取已授权清单日线。",
+      kind: "daily",
+      network: true,
+      enabled: false,
+      schedule_type: "daily",
+      schedule_config: { time: "18:00", weekdays_only: false },
+      schedule_summary: "每天 18:00",
+      timezone: "Asia/Shanghai",
+      next_run_at: null,
+      last_run_at: null,
+      updated_at: "2026-12-26T06:00:00Z",
+      next_runs: [
+        "2026-12-26T18:00:00+08:00",
+        "2026-12-27T18:00:00+08:00",
+        "2026-12-28T18:00:00+08:00",
+      ],
+      active_job: null,
+      latest_job: null,
+    },
+  ];
+  let nextJobId = 102;
 
   await page.route("**/api/v1/**", async (route) => {
     const req = route.request();
@@ -118,9 +168,91 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
         body: JSON.stringify({
           pools,
           jobs,
+          schedules,
           credentials: ["tushare_pro"],
           audit: [{ at: "2026-12-26T06:00:00Z", action: "login" }],
         }),
+      });
+    }
+    if (path === "schedules/preview" && req.method() === "POST") {
+      const body = req.postDataJSON();
+      const summary =
+        body.schedule_type === "cron"
+          ? `Cron · ${body.schedule_config.expression}`
+          : body.schedule_type === "interval"
+            ? `每 ${body.schedule_config.every} ${body.schedule_config.unit === "hours" ? "小时" : "分钟"}`
+            : `${body.schedule_config.weekdays_only ? "工作日" : "每天"} ${body.schedule_config.time}`;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          valid: true,
+          schedule_type: body.schedule_type,
+          schedule_config: body.schedule_config,
+          schedule_summary: summary,
+          next_runs: [
+            "2026-12-28T18:05:00+08:00",
+            "2026-12-29T18:05:00+08:00",
+            "2026-12-30T18:05:00+08:00",
+          ],
+        }),
+      });
+    }
+    if (path.startsWith("schedules/") && req.method() === "PATCH") {
+      const code = path.slice("schedules/".length);
+      const body = req.postDataJSON();
+      const target = schedules.find((s) => s.code === code);
+      if (target) {
+        Object.assign(target, body);
+        if (body.schedule_type === "cron") {
+          target.schedule_summary = `Cron · ${body.schedule_config.expression}`;
+        } else if (body.schedule_type === "interval") {
+          target.schedule_summary = `每 ${body.schedule_config.every} ${body.schedule_config.unit === "hours" ? "小时" : "分钟"}`;
+        } else if (body.schedule_type === "daily") {
+          target.schedule_summary = `${body.schedule_config.weekdays_only ? "工作日" : "每天"} ${body.schedule_config.time}`;
+        }
+        target.next_run_at = target.enabled ? "2026-12-28T18:05:00+08:00" : null;
+      }
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(target) });
+    }
+    if (path.endsWith("/run") && req.method() === "POST") {
+      const code = path.split("/")[1];
+      const target = schedules.find((s) => s.code === code);
+      const job = {
+        id: nextJobId++,
+        kind: target?.kind ?? "daily",
+        schedule_code: code,
+        trigger_type: "manual",
+        created: "2026-12-26T07:10:00Z",
+        finished_at: null,
+        state: "running",
+        progress: 35,
+        result: [{ mode: "deep", symbol: "HK.00700", years: 10, written: 5 }],
+        error: null,
+      };
+      jobs.unshift(job);
+      if (target) {
+        target.active_job = job;
+        target.latest_job = job;
+      }
+      return route.fulfill({ status: 202, contentType: "application/json", body: JSON.stringify({ id: job.id }) });
+    }
+    if (path.endsWith("/stop") && req.method() === "POST") {
+      const code = path.split("/")[1];
+      const target = schedules.find((s) => s.code === code);
+      if (target?.active_job) {
+        target.active_job.state = "cancelled";
+        target.active_job.finished_at = "2026-12-26T07:10:15Z";
+        target.active_job = null;
+      }
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ cancelled: [102] }) });
+    }
+    if (path.endsWith("/logs") && req.method() === "GET") {
+      const code = path.split("/")[1];
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(jobs.filter((j) => j.schedule_code === code)),
       });
     }
     if (path === "market") {
@@ -177,7 +309,33 @@ test("ProComponents 标准 Admin 布局、多页签关闭与多主题配置", as
   await page.getByText("行情数据", { exact: true }).click();
   await expect(page.getByText("腾讯控股")).toBeVisible();
   await page.getByText("计划任务", { exact: true }).click();
-  await expect(page.getByText("已完成").first()).toBeVisible();
+  await expect(page.getByText("清单采集计划预览").first()).toBeVisible();
+  await expect(page.getByText("清单日线同步").first()).toBeVisible();
+
+  // 配置「清单日线同步」为 5 位 Cron 并启用，随后立即执行、停止并查看单项任务历史日志
+  const syncRow = page
+    .getByRole("row")
+    .filter({ hasText: "清单日线同步" })
+    .first();
+  await syncRow.getByRole("button", { name: /配置/ }).click();
+  await page.getByText("固定间隔", { exact: true }).click();
+  await expect(page.getByText(/频率预览：每 60 分钟/)).toBeVisible();
+  await page.getByText("Cron 表达式", { exact: true }).click();
+  await page.getByRole("textbox", { name: "Cron 表达式" }).fill("5 18 * * 1-5");
+  await expect(page.getByText(/频率预览：Cron · 5 18 \* \* 1-5/)).toBeVisible();
+  await page.getByLabel("启用自动调度").click();
+  await page.getByRole("button", { name: /保存配置/ }).click();
+  await expect(syncRow.getByText("Cron · 5 18 * * 1-5")).toBeVisible();
+
+  await syncRow.getByRole("button", { name: /立即执行/ }).click();
+  await expect(syncRow.getByText("运行中")).toBeVisible();
+  await syncRow.getByRole("button", { name: /停止/ }).click();
+  await expect(syncRow.getByText("最近已取消")).toBeVisible();
+
+  await syncRow.getByRole("button", { name: /历史日志/ }).click();
+  await expect(page.getByText("历史执行日志 · 清单日线同步")).toBeVisible();
+  await page.locator(".ant-drawer-close").click();
+
   await page.getByText("凭据与审计", { exact: true }).click();
   await expect(page.getByText("tushare_pro")).toBeVisible();
 

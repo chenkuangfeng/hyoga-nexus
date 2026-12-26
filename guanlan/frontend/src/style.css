@@ -223,6 +223,49 @@ body {
   background: var(--gl-subtle-bg);
 }
 
+.gl-schedule-subpanel {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--gl-border);
+  background: var(--gl-subtle-bg);
+  margin-bottom: 14px;
+}
+
+.gl-schedule-preview {
+  margin-top: 8px;
+}
+
+.gl-preview-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--gl-border);
+  background: var(--gl-subtle-bg);
+}
+
+.gl-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gl-preview-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: var(--gl-muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.gl-log-drawer-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .gl-security-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);

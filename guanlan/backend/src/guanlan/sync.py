@@ -11,7 +11,13 @@ from . import market, service
 from .config import Settings
 
 
-def enqueue(db: Connection, key: str) -> int | None:
+def enqueue(
+    db: Connection,
+    key: str,
+    *,
+    schedule_code: str = "daily_sync",
+    trigger_type: str = "manual",
+) -> int | None:
     """仅允许一个同步任务，同一请求键重放原 ID，其他并发请求返回忙。"""
     existing = db.execute("SELECT id FROM job WHERE request_key=%s", (key,)).fetchone()
     if existing:
@@ -20,9 +26,10 @@ def enqueue(db: Connection, key: str) -> int | None:
     if not payload:
         return None
     row = db.execute(
-        """INSERT INTO job(request_key,payload,kind) VALUES(%s,%s,'daily')
-                       ON CONFLICT DO NOTHING RETURNING id""",
-        (key, Jsonb(payload)),
+        """INSERT INTO job(request_key,payload,kind,schedule_code,trigger_type)
+           VALUES(%s,%s,'daily',%s,%s)
+           ON CONFLICT DO NOTHING RETURNING id""",
+        (key, Jsonb(payload), schedule_code, trigger_type),
     ).fetchone()
     if row:
         service.audit(db, "daily_submitted")
@@ -122,7 +129,7 @@ def run(settings: Settings, task: dict) -> None:
     with settings.db() as db:
         if heartbeat(db, task, 100):
             db.execute(
-                "UPDATE job SET state=%s,result=%s,lease_until=NULL WHERE id=%s",
+                "UPDATE job SET state=%s,result=%s,lease_until=NULL,finished_at=now() WHERE id=%s",
                 (state, Jsonb(results), task["id"]),
             )
             service.audit(db, "daily_" + state)

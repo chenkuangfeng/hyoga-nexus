@@ -20,10 +20,23 @@ const AUDIT_LABELS: Record<string, string> = {
   pool_created: "新建股票清单",
   pool_deleted: "删除股票清单",
   credential_saved: "保存或轮换数据源凭据",
-  job_cancelled: "取消后台任务",
-  daily_enabled: "开启每日 18:00 自动同步",
-  daily_disabled: "关闭每日自动同步",
+  plan_submitted: "提交采集计划预览",
+  daily_submitted: "提交日线同步任务",
+  daily_succeeded: "日线同步完成",
+  daily_partial: "日线同步部分完成",
+  daily_failed: "日线同步失败",
+  job_cancelled: "停止或取消后台任务",
+  daily_enabled: "开启日线自动同步调度",
+  daily_disabled: "停用日线自动同步调度",
 };
+
+function formatAuditLabel(action: string): string {
+  if (AUDIT_LABELS[action]) return AUDIT_LABELS[action];
+  if (action.startsWith("schedule_updated:")) {
+    return `更新计划任务配置（${action.slice("schedule_updated:".length)}）`;
+  }
+  return action;
+}
 
 interface SecurityPageProps {
   credentials: string[];
@@ -125,7 +138,7 @@ export function SecurityPage({
                 dataIndex: "action",
                 render: (action: string) => (
                   <Space size={8}>
-                    <span>{AUDIT_LABELS[action] ?? action}</span>
+                    <span>{formatAuditLabel(action)}</span>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                       {action}
                     </Typography.Text>

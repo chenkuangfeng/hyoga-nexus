@@ -1,76 +1,338 @@
-import { Button, Progress, Space, Tag, Typography } from "antd";
-import { StopOutlined } from "@ant-design/icons";
+import { useMemo, useState } from "react";
+import {
+  Button,
+  Progress,
+  Select,
+  Space,
+  Statistic,
+  Switch,
+  Tag,
+  Tooltip,
+  Typography,
+} from "antd";
+import {
+  HistoryOutlined,
+  PlayCircleOutlined,
+  SettingOutlined,
+  StopOutlined,
+} from "@ant-design/icons";
 import {
   PageContainer,
+  ProCard,
   ProTable,
   type ProColumns,
 } from "@ant-design/pro-components";
-import { providerName } from "../providers";
-import type { Job } from "../types";
-
-const STATE_LABELS: Record<
-  string,
-  { text: string; color: "processing" | "success" | "error" | "warning" | "default" }
-> = {
-  queued: { text: "排队中", color: "default" },
-  running: { text: "运行中", color: "processing" },
-  succeeded: { text: "已完成", color: "success" },
-  failed: { text: "失败", color: "error" },
-  partial: { text: "部分完成", color: "warning" },
-  cancelled: { text: "已取消", color: "default" },
-};
-
-const ITEM_ERROR_LABELS: Record<string, string> = {
-  rate_limited: "请求受限",
-  network_error: "网络异常",
-  scope_changed: "清单已变化",
-  no_data: "该区间未返回数据",
-};
+import {
+  ScheduleConfigModal,
+  type ScheduleUpdatePayload,
+} from "../components/ScheduleConfigModal";
+import {
+  JOB_STATE_META,
+  ScheduleLogsDrawer,
+  formatDuration,
+  renderJobExpandedRow,
+} from "../components/ScheduleLogsDrawer";
+import type {
+  Job,
+  ScheduleConfig,
+  SchedulePreviewResult,
+  ScheduleTask,
+  ScheduleType,
+} from "../types";
 
 interface JobsPageProps {
+  schedules: ScheduleTask[];
   jobs: Job[];
+  hasPools: boolean;
   busy: boolean;
   refreshing: boolean;
+  read: <T = unknown>(path: string) => Promise<T | null>;
   onRefresh: () => void;
+  onUpdateSchedule: (
+    code: string,
+    payload: Partial<ScheduleUpdatePayload>,
+  ) => void;
+  onPreviewSchedule: (payload: {
+    schedule_type: ScheduleType;
+    schedule_config: ScheduleConfig;
+  }) => Promise<SchedulePreviewResult | null>;
+  onRunSchedule: (code: string) => void;
+  onStopSchedule: (code: string) => void;
   onCancelJob: (jobId: number) => void;
 }
 
 /**
- * 计划任务与日线同步队列监控页。
- * 支持展开核对冻结输入、各证券尝试的数据源入口与实际新增/修订记录数。
+ * 统一计划任务管理页。
+ * 上半区管理各项计划调度的名称、频率配置（每日定时/固定间隔/Cron）、启停与运行状态、立即执行/停止与单任务历史日志；
+ * 下半区提供全部最近执行日志与逐股明细核查。
  */
 export function JobsPage({
+  schedules,
   jobs,
+  hasPools,
   busy,
   refreshing,
+  read,
   onRefresh,
+  onUpdateSchedule,
+  onPreviewSchedule,
+  onRunSchedule,
+  onStopSchedule,
   onCancelJob,
 }: JobsPageProps) {
+  const [editingTask, setEditingTask] = useState<ScheduleTask | null>(null);
+  const [logTask, setLogTask] = useState<ScheduleTask | null>(null);
+  const [logFilter, setLogFilter] = useState<string>("all");
+
   const activeCount = jobs.filter((j) =>
     ["queued", "running"].includes(j.state),
   ).length;
+  const enabledCount = schedules.filter((s) => s.enabled).length;
 
-  const columns: ProColumns<Job>[] = [
+  const scheduleNameMap = useMemo(
+    () =>
+      Object.fromEntries(schedules.map((s) => [s.code, s.name])) as Record<
+        string,
+        string
+      >,
+    [schedules],
+  );
+
+  const filteredJobs = useMemo(
+    () =>
+      logFilter === "all"
+        ? jobs
+        : jobs.filter(
+            (j) =>
+              (j.schedule_code ??
+                (j.kind === "daily" ? "daily_sync" : "plan_preview")) ===
+              logFilter,
+          ),
+    [jobs, logFilter],
+  );
+
+  const scheduleColumns: ProColumns<ScheduleTask>[] = [
+    {
+      title: "计划任务",
+      dataIndex: "name",
+      width: 240,
+      render: (_, task) => (
+        <div>
+          <Space size={6} wrap>
+            <Typography.Text strong>{task.name}</Typography.Text>
+            <Tag color={task.network ? "geekblue" : "default"}>
+              {task.network ? "联网采集" : "本地离线"}
+            </Tag>
+          </Space>
+          <Typography.Paragraph
+            type="secondary"
+            ellipsis={{ rows: 2, tooltip: task.description }}
+            style={{ fontSize: 12, margin: "4px 0 0" }}
+          >
+            {task.description}
+          </Typography.Paragraph>
+        </div>
+      ),
+    },
+    {
+      title: "执行频率配置",
+      key: "frequency",
+      width: 230,
+      render: (_, task) => (
+        <div>
+          <Tag color="cyan" className="gl-tabular">
+            {task.schedule_summary}
+          </Tag>
+          <div style={{ marginTop: 4 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {task.enabled && task.next_run_at
+                ? `下次触发：${new Date(task.next_run_at).toLocaleString()}`
+                : "自动调度已停用"}
+            </Typography.Text>
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: "自动调度",
+      dataIndex: "enabled",
+      width: 110,
+      render: (_, task) => (
+        <Space size={6}>
+          <Switch
+            size="small"
+            aria-label={`切换 ${task.name} 自动调度`}
+            checked={task.enabled}
+            disabled={busy}
+            onChange={(checked) =>
+              onUpdateSchedule(task.code, { enabled: checked })
+            }
+          />
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {task.enabled ? "已启用" : "已停用"}
+          </Typography.Text>
+        </Space>
+      ),
+    },
+    {
+      title: "目前状态",
+      key: "status",
+      width: 210,
+      render: (_, task) => {
+        if (task.active_job) {
+          const meta = JOB_STATE_META[task.active_job.state] ?? {
+            text: task.active_job.state,
+            color: "processing" as const,
+          };
+          return (
+            <div>
+              <Space size={6}>
+                <Tag color={meta.color}>{meta.text}</Tag>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  #{task.active_job.id}
+                </Typography.Text>
+              </Space>
+              <Progress
+                percent={task.active_job.progress}
+                size="small"
+                status="active"
+                style={{ marginTop: 2, marginBottom: 0 }}
+              />
+            </div>
+          );
+        }
+        if (task.latest_job) {
+          const meta = JOB_STATE_META[task.latest_job.state] ?? {
+            text: task.latest_job.state,
+            color: "default" as const,
+          };
+          return (
+            <div>
+              <Space size={6}>
+                <Tag color="default">空闲</Tag>
+                <Tag color={meta.color}>最近{meta.text}</Tag>
+              </Space>
+              <div style={{ marginTop: 4 }}>
+                <Typography.Text
+                  type="secondary"
+                  className="gl-tabular"
+                  style={{ fontSize: 12 }}
+                >
+                  {new Date(task.latest_job.created).toLocaleString()}
+                </Typography.Text>
+              </div>
+            </div>
+          );
+        }
+        return (
+          <Space size={6}>
+            <Tag color="default">空闲</Tag>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              尚未执行
+            </Typography.Text>
+          </Space>
+        );
+      },
+    },
+    {
+      title: "操作",
+      key: "actions",
+      width: 260,
+      align: "right",
+      render: (_, task) => {
+        const running = Boolean(task.active_job);
+        const disableRun = !hasPools || (task.kind === "daily" && running);
+        return (
+          <Space size={4} wrap>
+            <Tooltip
+              title={
+                !hasPools
+                  ? "请先在股票清单中添加证券"
+                  : task.kind === "daily" && running
+                    ? "当前已有日线同步正在运行"
+                    : "立即按当前清单执行一次"
+              }
+            >
+              <Button
+                type="link"
+                size="small"
+                icon={<PlayCircleOutlined />}
+                disabled={disableRun}
+                loading={busy}
+                onClick={() => onRunSchedule(task.code)}
+              >
+                立即执行
+              </Button>
+            </Tooltip>
+            <Button
+              type="link"
+              size="small"
+              danger
+              icon={<StopOutlined />}
+              disabled={!running}
+              loading={busy}
+              onClick={() => onStopSchedule(task.code)}
+            >
+              停止
+            </Button>
+            <Button
+              type="link"
+              size="small"
+              icon={<SettingOutlined />}
+              onClick={() => setEditingTask(task)}
+            >
+              配置
+            </Button>
+            <Button
+              type="link"
+              size="small"
+              icon={<HistoryOutlined />}
+              onClick={() => setLogTask(task)}
+            >
+              历史日志
+            </Button>
+          </Space>
+        );
+      },
+    },
+  ];
+
+  const logColumns: ProColumns<Job>[] = [
     {
       title: "编号",
       dataIndex: "id",
-      width: 88,
+      width: 82,
       render: (_, job) => <span className="gl-tabular">{job.id}</span>,
     },
     {
-      title: "类型",
-      dataIndex: "kind",
-      width: 120,
+      title: "所属计划",
+      key: "schedule_code",
+      width: 160,
+      render: (_, job) => {
+        const code =
+          job.schedule_code ??
+          (job.kind === "daily" ? "daily_sync" : "plan_preview");
+        return (
+          <Space size={6}>
+            <span>{scheduleNameMap[code] ?? (job.kind === "daily" ? "日线同步" : "计划预览")}</span>
+          </Space>
+        );
+      },
+    },
+    {
+      title: "触发方式",
+      dataIndex: "trigger_type",
+      width: 102,
       render: (_, job) => (
-        <Tag color={job.kind === "daily" ? "geekblue" : "default"}>
-          {job.kind === "daily" ? "日线同步" : "计划预览"}
+        <Tag color={job.trigger_type === "scheduled" ? "cyan" : "default"}>
+          {job.trigger_type === "scheduled" ? "定时调度" : "立即执行"}
         </Tag>
       ),
     },
     {
       title: "提交时间",
       dataIndex: "created",
-      width: 190,
+      width: 185,
       render: (_, job) => (
         <span className="gl-tabular">
           {new Date(job.created).toLocaleString()}
@@ -78,11 +340,21 @@ export function JobsPage({
       ),
     },
     {
+      title: "耗时",
+      key: "duration",
+      width: 80,
+      render: (_, job) => (
+        <span className="gl-tabular">
+          {formatDuration(job.created, job.finished_at)}
+        </span>
+      ),
+    },
+    {
       title: "状态",
       dataIndex: "state",
-      width: 110,
+      width: 100,
       render: (_, job) => {
-        const meta = STATE_LABELS[job.state] ?? {
+        const meta = JOB_STATE_META[job.state] ?? {
           text: job.state,
           color: "default" as const,
         };
@@ -92,7 +364,7 @@ export function JobsPage({
     {
       title: "进度",
       dataIndex: "progress",
-      width: 170,
+      width: 145,
       render: (_, job) => (
         <Progress
           percent={job.progress}
@@ -112,7 +384,7 @@ export function JobsPage({
     {
       title: "操作",
       key: "actions",
-      width: 100,
+      width: 90,
       align: "right",
       render: (_, job) =>
         ["queued", "running"].includes(job.state) ? (
@@ -131,78 +403,117 @@ export function JobsPage({
 
   return (
     <PageContainer
-      title="采集计划与同步任务"
-      subTitle="显示最近 30 次任务；点击左侧展开图标可核查提交时合并的证券窗口、尝试入口及错误说明。"
+      title="计划任务与执行日志"
+      subTitle="统一管理各项数据采集与预览任务的调度频率（每日定时 / 固定间隔 / Cron）、启停状态、手动触发、中止运行及历史执行日志。"
       tags={
         activeCount > 0 ? (
           <Tag color="processing">{activeCount} 个任务执行或排队中</Tag>
         ) : undefined
       }
     >
-      <ProTable<Job>
-        headerTitle="任务队列记录"
-        rowKey="id"
-        search={false}
-        loading={refreshing}
-        dataSource={jobs}
-        columns={columns}
-        scroll={{ x: 640 }}
-        pagination={{ pageSize: 10, showSizeChanger: false }}
-        options={{
-          reload: onRefresh,
-          density: true,
-          setting: true,
+      <div className="gl-stats-grid">
+        <ProCard bordered>
+          <Statistic
+            title="已注册计划任务"
+            value={schedules.length}
+            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
+          />
+        </ProCard>
+        <ProCard bordered>
+          <Statistic
+            title="已启用定时调度"
+            value={enabledCount}
+            suffix={`/ ${schedules.length}`}
+            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
+          />
+        </ProCard>
+        <ProCard bordered>
+          <Statistic
+            title="当前排队 / 运行中"
+            value={activeCount}
+            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
+          />
+        </ProCard>
+        <ProCard bordered>
+          <Statistic
+            title="最近执行日志"
+            value={jobs.length}
+            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
+          />
+        </ProCard>
+      </div>
+
+      <Space direction="vertical" size={16} style={{ width: "100%" }}>
+        <ProTable<ScheduleTask>
+          headerTitle="计划调度管理"
+          rowKey="code"
+          search={false}
+          pagination={false}
+          loading={refreshing}
+          dataSource={schedules}
+          columns={scheduleColumns}
+          scroll={{ x: 960 }}
+          options={{
+            reload: onRefresh,
+            density: true,
+            setting: true,
+          }}
+          locale={{ emptyText: "暂无已注册的计划任务" }}
+        />
+
+        <ProTable<Job>
+          headerTitle="最近执行日志"
+          rowKey="id"
+          search={false}
+          loading={refreshing}
+          dataSource={filteredJobs}
+          columns={logColumns}
+          scroll={{ x: 820 }}
+          pagination={{ pageSize: 10, showSizeChanger: false }}
+          toolBarRender={() => [
+            <Select
+              key="filter"
+              aria-label="按计划任务筛选日志"
+              size="small"
+              style={{ width: 170 }}
+              value={logFilter}
+              onChange={setLogFilter}
+              options={[
+                { label: "全部计划任务", value: "all" },
+                ...schedules.map((s) => ({ label: s.name, value: s.code })),
+              ]}
+            />,
+          ]}
+          options={{
+            reload: onRefresh,
+            density: true,
+            setting: true,
+          }}
+          expandable={{
+            rowExpandable: (job) => Boolean(job.result?.length || job.error),
+            expandedRowRender: renderJobExpandedRow,
+          }}
+          locale={{ emptyText: "暂无执行日志" }}
+        />
+      </Space>
+
+      <ScheduleConfigModal
+        task={editingTask}
+        busy={busy}
+        onCancel={() => setEditingTask(null)}
+        onPreview={onPreviewSchedule}
+        onSave={(code, payload) => {
+          onUpdateSchedule(code, payload);
+          setEditingTask(null);
         }}
-        expandable={{
-          rowExpandable: (job) => Boolean(job.result?.length || job.error),
-          expandedRowRender: (job) =>
-            job.result?.length ? (
-              <Space
-                direction="vertical"
-                size={6}
-                style={{ width: "100%", padding: "4px 0" }}
-              >
-                {job.result.map((item) => {
-                  const attemptsText = item.attempts?.length
-                    ? [
-                        ...new Set(
-                          item.attempts.map(
-                            (a) =>
-                              providerName(a.provider) +
-                              (a.error ? `（${a.error}）` : ""),
-                          ),
-                        ),
-                      ].join("、")
-                    : "";
-                  const errText = item.error
-                    ? ITEM_ERROR_LABELS[item.error] ?? item.error
-                    : "";
-                  return (
-                    <div key={item.symbol} className="gl-job-detail-row">
-                      <Typography.Text strong>{item.symbol}</Typography.Text>
-                      <span> · {item.years} 年日线</span>
-                      {item.written != null && (
-                        <span> · 新增或修订 {item.written} 条</span>
-                      )}
-                      {attemptsText && (
-                        <Typography.Text type="secondary">
-                          {" "}
-                          · {attemptsText}
-                        </Typography.Text>
-                      )}
-                      {errText && (
-                        <Tag color="warning" style={{ marginLeft: 8 }}>
-                          {errText}
-                        </Tag>
-                      )}
-                    </div>
-                  );
-                })}
-              </Space>
-            ) : (
-              <Typography.Text type="danger">{job.error}</Typography.Text>
-            ),
-        }}
+      />
+
+      <ScheduleLogsDrawer
+        task={logTask}
+        busy={busy}
+        read={read}
+        onClose={() => setLogTask(null)}
+        onCancelJob={onCancelJob}
       />
     </PageContainer>
   );

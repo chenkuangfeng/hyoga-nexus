@@ -1,7 +1,9 @@
 """同源个人工作台。浏览器与 MCP 分别使用不同用途的短期凭据。"""
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, Literal
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
@@ -15,7 +17,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
-from . import jobs, market, service, sync
+from . import jobs, market, schedules, service, sync
 from .background import background
 from .config import Settings
 
@@ -27,6 +29,19 @@ class Login(BaseModel):
 class Credential(BaseModel):
     name: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,48}$")
     value: SecretStr = Field(min_length=1, max_length=4096)
+
+
+class SchedulePreviewRequest(BaseModel):
+    schedule_type: Literal["daily", "interval", "cron"]
+    schedule_config: dict[str, Any]
+
+
+class ScheduleUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    description: str | None = Field(default=None, max_length=256)
+    enabled: bool | None = None
+    schedule_type: Literal["daily", "interval", "cron"] | None = None
+    schedule_config: dict[str, Any] | None = None
 
 
 def create_service() -> FastAPI:
@@ -135,8 +150,11 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         return {
             "pools": db.execute("SELECT * FROM pool ORDER BY id DESC").fetchall(),
             "jobs": db.execute(
-                "SELECT id,kind,created,state,generation,progress,result,error FROM job ORDER BY id DESC LIMIT 30"
+                """SELECT id,kind,schedule_code,trigger_type,created,finished_at,
+                          state,generation,progress,result,error
+                   FROM job ORDER BY id DESC LIMIT 30"""
             ).fetchall(),
+            "schedules": schedules.list_tasks(db),
             "credentials": [
                 r["name"]
                 for r in db.execute("SELECT name FROM provider_secret ORDER BY name")
@@ -171,8 +189,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
 
     @app.put("/api/v1/daily-sync")
     def configure_sync(enabled: bool, db: Connection = authenticated):
-        db.execute("UPDATE owner_account SET daily_sync=%s", (enabled,))
-        service.audit(db, "daily_enabled" if enabled else "daily_disabled")
+        schedules.sync_daily_enabled(db, enabled)
         return {"automatic": enabled}
 
     @app.post("/api/v1/daily-sync", status_code=202)
@@ -229,7 +246,9 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     def get_job(job_id: int, db: Connection = authenticated):
         """独立按 ID 查询进度，断线或任务离开最近列表后仍可读取。"""
         row = db.execute(
-            "SELECT id,kind,created,state,generation,progress,result,error FROM job WHERE id=%s",
+            """SELECT id,kind,schedule_code,trigger_type,created,finished_at,
+                      state,generation,progress,result,error
+               FROM job WHERE id=%s""",
             (job_id,),
         ).fetchone()
         if not row:
@@ -239,7 +258,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     @app.post("/api/v1/jobs/{job_id}/cancel")
     def cancel(job_id: int, db: Connection = authenticated):
         row = db.execute(
-            """UPDATE job SET state='cancelled',lease_until=NULL
+            """UPDATE job SET state='cancelled',lease_until=NULL,finished_at=now()
             WHERE id=%s AND state IN ('queued','running') RETURNING id""",
             (job_id,),
         ).fetchone()
@@ -247,6 +266,91 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             raise HTTPException(409, "not_active")
         service.audit(db, "job_cancelled")
         return row
+
+    @app.get("/api/v1/schedules")
+    def list_schedules(db: Connection = authenticated):
+        """返回所有计划任务的调度配置、运行状态与未来触发预览。"""
+        return schedules.list_tasks(db)
+
+    @app.post("/api/v1/schedules/preview")
+    def preview_schedule(
+        data: SchedulePreviewRequest, db: Connection = authenticated
+    ):
+        """校验频率配置并计算未来 3 次预计执行时间（Asia/Shanghai）。"""
+        try:
+            normalized = schedules.validate_schedule(
+                data.schedule_type, data.schedule_config
+            )
+            runs = schedules.next_runs(
+                data.schedule_type, normalized, after=datetime.now(UTC), count=3
+            )
+        except schedules.ScheduleError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {
+            "valid": True,
+            "schedule_type": data.schedule_type,
+            "schedule_config": normalized,
+            "schedule_summary": schedules.describe_schedule(
+                data.schedule_type, normalized
+            ),
+            "next_runs": [dt.isoformat() for dt in runs],
+        }
+
+    @app.patch("/api/v1/schedules/{code}")
+    def update_schedule(
+        code: str, data: ScheduleUpdateRequest, db: Connection = authenticated
+    ):
+        """更新计划任务名称、说明、启停状态或执行频率。"""
+        try:
+            updated = schedules.update_task(
+                db,
+                code,
+                name=data.name,
+                description=data.description,
+                enabled=data.enabled,
+                schedule_type=data.schedule_type,
+                schedule_config=data.schedule_config,
+            )
+        except schedules.ScheduleError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if not updated:
+            raise HTTPException(404, "not_found")
+        return updated
+
+    @app.post("/api/v1/schedules/{code}/run", status_code=202)
+    def run_schedule(
+        code: str,
+        idempotency_key: str = Header(min_length=1, max_length=100),
+        db: Connection = authenticated,
+    ):
+        """立即手动触发指定计划任务。"""
+        try:
+            job_id = jobs.run_schedule_now(db, code, idempotency_key)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if job_id is None:
+            raise HTTPException(404, "not_found")
+        return {"id": job_id}
+
+    @app.post("/api/v1/schedules/{code}/stop")
+    def stop_schedule(code: str, db: Connection = authenticated):
+        """停止指定计划任务当前所有排队或运行中的在途实例。"""
+        cancelled = schedules.stop_active(db, code)
+        if cancelled is None:
+            raise HTTPException(404, "not_found")
+        if not cancelled:
+            raise HTTPException(409, "not_active")
+        return {"cancelled": cancelled}
+
+    @app.get("/api/v1/schedules/{code}/logs")
+    def schedule_logs(
+        code: str, limit: int = 30, db: Connection = authenticated
+    ):
+        """按计划任务查看历史执行日志。"""
+        rows = schedules.list_logs(db, code, limit=limit)
+        if rows is None:
+            raise HTTPException(404, "not_found")
+        return rows
 
     frontend = Path("frontend/dist")
     if frontend.is_dir():

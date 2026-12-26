@@ -42,6 +42,9 @@ import {
 import type {
   MarketSummary,
   Quote,
+  ScheduleConfig,
+  SchedulePreviewResult,
+  ScheduleType,
   StaticTabKey,
   TabKey,
   ThemeSettings,
@@ -396,6 +399,7 @@ function WorkspaceShell({
         openStaticTab("/jobs");
       }
       void queryClient.invalidateQueries({ queryKey: ["market"] });
+      void queryClient.invalidateQueries({ queryKey: ["schedule-logs"] });
       void refetch();
     },
   });
@@ -411,9 +415,18 @@ function WorkspaceShell({
     onPatchTheme({ mode: isDark ? "light" : "dark" });
   }, [isDark, onPatchTheme]);
 
+  const previewSchedule = useCallback(
+    (payload: {
+      schedule_type: ScheduleType;
+      schedule_config: ScheduleConfig;
+    }) => request<SchedulePreviewResult>("schedules/preview", "POST", payload),
+    [],
+  );
+
   const refreshAll = useCallback(() => {
     void refetch();
     void queryClient.invalidateQueries({ queryKey: ["market"] });
+    void queryClient.invalidateQueries({ queryKey: ["schedule-logs"] });
   }, [refetch]);
 
   if (isPending) {
@@ -630,10 +643,19 @@ function WorkspaceShell({
 
           {currentTab.key === "/jobs" && (
             <JobsPage
+              schedules={data.schedules ?? []}
               jobs={data.jobs}
+              hasPools={data.pools.length > 0}
               busy={busy}
               refreshing={isFetching}
+              read={request}
               onRefresh={() => void refetch()}
+              onUpdateSchedule={(code, payload) =>
+                send(`schedules/${code}`, payload, "PATCH")
+              }
+              onPreviewSchedule={previewSchedule}
+              onRunSchedule={(code) => send(`schedules/${code}/run`, undefined, "POST")}
+              onStopSchedule={(code) => send(`schedules/${code}/stop`, undefined, "POST")}
               onCancelJob={(jobId) => send(`jobs/${jobId}/cancel`)}
             />
           )}

@@ -26,10 +26,73 @@ export interface JobResultItem {
   error?: string;
 }
 
+export type ScheduleType = "daily" | "interval" | "cron";
+
+export interface DailyScheduleConfig {
+  time: string;
+  weekdays_only: boolean;
+}
+
+export interface IntervalScheduleConfig {
+  every: number;
+  unit: "minutes" | "hours";
+}
+
+export interface CronScheduleConfig {
+  expression: string;
+}
+
+export type ScheduleConfig =
+  | DailyScheduleConfig
+  | IntervalScheduleConfig
+  | CronScheduleConfig;
+
+export interface JobBrief {
+  id: number;
+  kind: string;
+  schedule_code?: string | null;
+  trigger_type?: "manual" | "scheduled";
+  created: string;
+  finished_at?: string | null;
+  state: string;
+  progress: number;
+  error: string | null;
+}
+
+export interface ScheduleTask {
+  code: string;
+  name: string;
+  description: string;
+  kind: "preview" | "daily";
+  network: boolean;
+  enabled: boolean;
+  schedule_type: ScheduleType;
+  schedule_config: ScheduleConfig;
+  schedule_summary: string;
+  timezone: string;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  updated_at: string;
+  next_runs: string[];
+  active_job: JobBrief | null;
+  latest_job: JobBrief | null;
+}
+
+export interface SchedulePreviewResult {
+  valid: boolean;
+  schedule_type: ScheduleType;
+  schedule_config: ScheduleConfig;
+  schedule_summary: string;
+  next_runs: string[];
+}
+
 export interface Job {
   id: number;
   kind: string;
+  schedule_code?: string | null;
+  trigger_type?: "manual" | "scheduled";
   created: string;
+  finished_at?: string | null;
   state: string;
   progress: number;
   result: JobResultItem[] | null;
@@ -44,6 +107,7 @@ export interface AuditEntry {
 export interface WorkspaceData {
   pools: Pool[];
   jobs: Job[];
+  schedules?: ScheduleTask[];
   credentials: string[];
   audit: AuditEntry[];
 }

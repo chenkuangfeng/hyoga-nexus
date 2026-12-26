@@ -1,0 +1,252 @@
+import { Alert, Button, Drawer, Progress, Space, Table, Tag, Typography } from "antd";
+import { ReloadOutlined, StopOutlined } from "@ant-design/icons";
+import { useQuery } from "@tanstack/react-query";
+import { providerName } from "../providers";
+import type { Job, ScheduleTask } from "../types";
+
+export const JOB_STATE_META: Record<
+  string,
+  {
+    text: string;
+    color: "processing" | "success" | "error" | "warning" | "default";
+  }
+> = {
+  queued: { text: "排队中", color: "default" },
+  running: { text: "运行中", color: "processing" },
+  succeeded: { text: "已完成", color: "success" },
+  failed: { text: "失败", color: "error" },
+  partial: { text: "部分完成", color: "warning" },
+  cancelled: { text: "已取消", color: "default" },
+};
+
+const ITEM_ERROR_LABELS: Record<string, string> = {
+  rate_limited: "请求受限",
+  network_error: "网络异常",
+  scope_changed: "清单已变化",
+  no_data: "该区间未返回数据",
+};
+
+export function formatDuration(
+  created: string,
+  finishedAt?: string | null,
+): string {
+  if (!finishedAt) return "—";
+  const ms = new Date(finishedAt).getTime() - new Date(created).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const mins = Math.floor(seconds / 60);
+  const rem = seconds % 60;
+  return rem ? `${mins}m ${rem}s` : `${mins}m`;
+}
+
+export function renderJobExpandedRow(job: Job) {
+  if (job.result?.length) {
+    return (
+      <Space
+        direction="vertical"
+        size={6}
+        style={{ width: "100%", padding: "4px 0" }}
+      >
+        {job.result.map((item) => {
+          const attemptsText = item.attempts?.length
+            ? [
+                ...new Set(
+                  item.attempts.map(
+                    (a) =>
+                      providerName(a.provider) +
+                      (a.error ? `（${a.error}）` : ""),
+                  ),
+                ),
+              ].join("、")
+            : "";
+          const errText = item.error
+            ? ITEM_ERROR_LABELS[item.error] ?? item.error
+            : "";
+          return (
+            <div key={item.symbol} className="gl-job-detail-row">
+              <Typography.Text strong>{item.symbol}</Typography.Text>
+              <span> · {item.years} 年日线</span>
+              {item.written != null && (
+                <span> · 新增或修订 {item.written} 条</span>
+              )}
+              {attemptsText && (
+                <Typography.Text type="secondary">
+                  {" "}
+                  · {attemptsText}
+                </Typography.Text>
+              )}
+              {errText && (
+                <Tag color="warning" style={{ marginLeft: 8 }}>
+                  {errText}
+                </Tag>
+              )}
+            </div>
+          );
+        })}
+      </Space>
+    );
+  }
+  return <Typography.Text type="danger">{job.error}</Typography.Text>;
+}
+
+interface ScheduleLogsDrawerProps {
+  task: ScheduleTask | null;
+  busy: boolean;
+  read: <T = unknown>(path: string) => Promise<T | null>;
+  onClose: () => void;
+  onCancelJob: (jobId: number) => void;
+}
+
+/**
+ * 单项计划任务专属历史执行日志抽屉。
+ * 支持按计划任务拉取最近 30 条执行记录、展开逐股数据源尝试与写入明细，并直接中止在途任务。
+ */
+export function ScheduleLogsDrawer({
+  task,
+  busy,
+  read,
+  onClose,
+  onCancelJob,
+}: ScheduleLogsDrawerProps) {
+  const { data, error, isFetching, refetch } = useQuery<Job[] | null>({
+    queryKey: ["schedule-logs", task?.code],
+    enabled: Boolean(task),
+    queryFn: () => read<Job[]>(`schedules/${task!.code}/logs?limit=30`),
+    refetchInterval: (q) =>
+      q.state.data?.some((j) => ["queued", "running"].includes(j.state))
+        ? 2000
+        : false,
+  });
+
+  return (
+    <Drawer
+      width={760}
+      open={Boolean(task)}
+      title={task ? `历史执行日志 · ${task.name}` : "历史执行日志"}
+      onClose={onClose}
+      extra={
+        <Button
+          size="small"
+          icon={<ReloadOutlined spin={isFetching} />}
+          onClick={() => void refetch()}
+        >
+          刷新日志
+        </Button>
+      }
+    >
+      {task && (
+        <Space direction="vertical" size={14} style={{ width: "100%" }}>
+          <div className="gl-log-drawer-meta">
+            <Space size={8} wrap>
+              <Tag color={task.network ? "geekblue" : "default"}>
+                {task.network ? "联网采集" : "本地离线"}
+              </Tag>
+              <Tag>{task.schedule_summary}</Tag>
+              <Tag color={task.enabled ? "success" : "default"}>
+                {task.enabled ? "自动调度已启用" : "自动调度已停用"}
+              </Tag>
+            </Space>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              标识：{task.code}
+            </Typography.Text>
+          </div>
+
+          {error ? (
+            <Alert type="warning" showIcon message="历史日志读取失败" />
+          ) : (
+            <Table<Job>
+              size="small"
+              rowKey="id"
+              loading={isFetching}
+              scroll={{ x: 640 }}
+              dataSource={data ?? []}
+              pagination={{ pageSize: 10, showSizeChanger: false }}
+              locale={{ emptyText: "该计划任务尚无历史执行记录" }}
+              expandable={{
+                rowExpandable: (job) => Boolean(job.result?.length || job.error),
+                expandedRowRender: renderJobExpandedRow,
+              }}
+              columns={[
+                {
+                  title: "编号",
+                  dataIndex: "id",
+                  width: 74,
+                  render: (id: number) => <span className="gl-tabular">{id}</span>,
+                },
+                {
+                  title: "触发方式",
+                  dataIndex: "trigger_type",
+                  width: 96,
+                  render: (t?: string) => (
+                    <Tag color={t === "scheduled" ? "cyan" : "default"}>
+                      {t === "scheduled" ? "定时调度" : "立即执行"}
+                    </Tag>
+                  ),
+                },
+                {
+                  title: "开始时间",
+                  dataIndex: "created",
+                  width: 170,
+                  render: (v: string) => (
+                    <span className="gl-tabular">
+                      {new Date(v).toLocaleString()}
+                    </span>
+                  ),
+                },
+                {
+                  title: "耗时",
+                  key: "duration",
+                  width: 78,
+                  render: (_, job) => (
+                    <span className="gl-tabular">
+                      {formatDuration(job.created, job.finished_at)}
+                    </span>
+                  ),
+                },
+                {
+                  title: "状态",
+                  dataIndex: "state",
+                  width: 92,
+                  render: (state: string) => {
+                    const meta = JOB_STATE_META[state] ?? {
+                      text: state,
+                      color: "default" as const,
+                    };
+                    return <Tag color={meta.color}>{meta.text}</Tag>;
+                  },
+                },
+                {
+                  title: "进度",
+                  dataIndex: "progress",
+                  width: 115,
+                  render: (_, job) => (
+                    <Progress percent={job.progress} size="small" />
+                  ),
+                },
+                {
+                  title: "操作",
+                  key: "actions",
+                  width: 74,
+                  render: (_, job) =>
+                    ["queued", "running"].includes(job.state) ? (
+                      <Button
+                        size="small"
+                        danger
+                        type="link"
+                        icon={<StopOutlined />}
+                        loading={busy}
+                        onClick={() => onCancelJob(job.id)}
+                      >
+                        停止
+                      </Button>
+                    ) : null,
+                },
+              ]}
+            />
+          )}
+        </Space>
+      )}
+    </Drawer>
+  );
+}

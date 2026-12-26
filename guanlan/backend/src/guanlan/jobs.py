@@ -1,19 +1,29 @@
-"""PostgreSQL 队列。本地计划与联网日线分开派发。"""
+"""PostgreSQL 队列。本地计划与联网日线分开派发，由统一计划任务表驱动定时调度。"""
+
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-from . import sync
+from . import schedules, sync
 from .config import Settings
 from .service import audit, preview
 
 
-def submit(db: Connection, key: str) -> int:
+def submit(
+    db: Connection,
+    key: str,
+    *,
+    schedule_code: str = "plan_preview",
+    trigger_type: str = "manual",
+) -> int:
     """同键返回原任务，首次提交时冻结清单。调度和手动请求分命名空间。"""
     payload = db.execute("SELECT mode,symbols FROM pool ORDER BY id").fetchall()
     row = db.execute(
-        "INSERT INTO job(request_key,payload) VALUES(%s,%s) ON CONFLICT DO NOTHING RETURNING id",
-        (key, Jsonb(payload)),
+        """INSERT INTO job(request_key,payload,schedule_code,trigger_type)
+           VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
+        (key, Jsonb(payload), schedule_code, trigger_type),
     ).fetchone()
     if row:
         audit(db, "plan_submitted")
@@ -23,21 +33,96 @@ def submit(db: Connection, key: str) -> int:
     ]
 
 
-def schedule(db: Connection) -> None:
-    """北京时间每日生成一次本地预览；未创建清单时不派发。"""
-    if db.execute("SELECT 1 FROM pool LIMIT 1").fetchone():
-        day = db.execute(
-            "SELECT (now() AT TIME ZONE 'Asia/Shanghai')::date AS day"
-        ).fetchone()["day"]
-        submit(db, f"daily:{day}")
-        if db.execute("""SELECT 1 FROM owner_account WHERE daily_sync
-           AND extract(hour FROM now() AT TIME ZONE 'Asia/Shanghai')>=18""").fetchone():
-            sync.enqueue(db, f"sync:auto:{day}")
+def run_schedule_now(
+    db: Connection, code: str, idempotency_key: str
+) -> int | None:
+    """按计划任务编码立即手动触发一次执行；任务不存在返回 None，空清单或忙碌抛 ValueError。"""
+    row = db.execute(
+        "SELECT code,kind FROM schedule_task WHERE code=%s", (code,)
+    ).fetchone()
+    if not row:
+        return None
+    if not db.execute("SELECT 1 FROM pool LIMIT 1").fetchone():
+        raise ValueError("busy_or_empty")
+
+    if row["kind"] == "daily":
+        job_id = sync.enqueue(
+            db,
+            f"sync:manual:{idempotency_key}",
+            schedule_code=code,
+            trigger_type="manual",
+        )
+        if not job_id:
+            raise ValueError("busy_or_empty")
+    else:
+        job_id = submit(
+            db,
+            f"manual:{code}:{idempotency_key}",
+            schedule_code=code,
+            trigger_type="manual",
+        )
+
+    db.execute(
+        "UPDATE schedule_task SET last_run_at=now(), updated_at=now() WHERE code=%s",
+        (code,),
+    )
+    return job_id
+
+
+def schedule(db: Connection, now: datetime | None = None) -> None:
+    """扫描已启用且到期的计划任务并派发执行；未创建清单时不派发。"""
+    if not db.execute("SELECT 1 FROM pool LIMIT 1").fetchone():
+        return
+    current = (
+        datetime.now(UTC)
+        if now is None
+        else (now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC))
+    )
+    due_rows = db.execute(
+        """SELECT code,kind,schedule_type,schedule_config,timezone,next_run_at
+           FROM schedule_task
+           WHERE enabled = true AND next_run_at IS NOT NULL AND next_run_at <= %s
+           FOR UPDATE SKIP LOCKED""",
+        (current,),
+    ).fetchall()
+
+    for row in due_rows:
+        tz_name = row["timezone"] or schedules.DEFAULT_TIMEZONE
+        slot_local = row["next_run_at"].astimezone(ZoneInfo(tz_name))
+        slot_stamp = slot_local.strftime("%Y%m%d%H%M")
+        if row["kind"] == "daily":
+            sync.enqueue(
+                db,
+                f"sync:auto:{slot_stamp}",
+                schedule_code=row["code"],
+                trigger_type="scheduled",
+            )
+        else:
+            submit(
+                db,
+                f"daily:{slot_stamp}",
+                schedule_code=row["code"],
+                trigger_type="scheduled",
+            )
+
+        next_at = schedules.next_runs(
+            row["schedule_type"],
+            row["schedule_config"],
+            after=current,
+            count=1,
+            tz_name=tz_name,
+        )[0]
+        db.execute(
+            """UPDATE schedule_task
+               SET last_run_at=%s, next_run_at=%s, updated_at=now()
+               WHERE code=%s""",
+            (current, next_at, row["code"]),
+        )
 
 
 def claim(db: Connection) -> dict | None:
     """并发跳过锁定行。过期任务最多尝试三次，每次领取递增代次。"""
-    db.execute("""UPDATE job SET state='failed',error='lease_exhausted',lease_until=NULL
+    db.execute("""UPDATE job SET state='failed',error='lease_exhausted',lease_until=NULL,finished_at=now()
         WHERE state='running' AND generation>=3 AND lease_until<=now()""")
     return db.execute("""UPDATE job SET state='running',generation=generation+1,
         lease_until=now()+interval '30 seconds',progress=10
@@ -59,13 +144,15 @@ def publish(
     return bool(
         db.execute(
             """UPDATE job SET progress=%s,state=%s,result=%s,error=%s,
-      lease_until=CASE WHEN %s='running' THEN clock_timestamp()+interval '30 seconds' END
+      lease_until=CASE WHEN %s='running' THEN clock_timestamp()+interval '30 seconds' END,
+      finished_at=CASE WHEN %s='running' THEN finished_at ELSE clock_timestamp() END
       WHERE id=%s AND generation=%s AND state='running' AND lease_until>clock_timestamp()""",
             (
                 progress,
                 state,
                 Jsonb(result) if result is not None else None,
                 error,
+                state,
                 state,
                 task["id"],
                 task["generation"],
