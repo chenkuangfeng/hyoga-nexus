@@ -13,15 +13,34 @@ from guanlan.collection.check_daily import check
         ("HK.00700", 116, 1000),
     ],
 )
-@pytest.mark.parametrize("fault", ["", "duplicate", "missing", "amount", "turnover"])
-def test_daily_sample(symbol, exchange, volume, fault):
+@pytest.mark.parametrize("fault", ["", "duplicate", "missing", "amount", "turnover", "open", "close", "zero", "inf", "nan", "swap"])
+def test_daily_sample(symbol, exchange, volume, fault, monkeypatch):
+    if fault == "swap":
+        from guanlan.collection import check_daily
+
+        original = check_daily.eastmoney
+
+        def swapped(*args):
+            for row in original(*args):
+                row["open"], row["close"] = row["close"], row["open"]
+                yield row
+
+        monkeypatch.setattr(check_daily, "eastmoney", swapped)
+
     def respond(request):
         code = symbol[3:]
         assert request.url.params["secid"] == f"{exchange}.{code}"
         amount = 100 if fault == "amount" else 10000
         turnover = -1 if fault == "turnover" else 1.25
+        prices = {
+            "open": "12,10,11,9",
+            "close": "10,8,11,9",
+            "zero": "10,10,11,0",
+            "inf": "10,10,Infinity,9",
+            "nan": "NaN,10,11,9",
+        }.get(fault, "9,11,11,9")
         lines = [
-            f"2025-01-{day:02},10,10,11,9,{volume},{amount},20,0,0,{turnover}"
+            f"2025-01-{day:02},{prices},{volume},{amount},20,0,0,{turnover}"
             for day in range(6, 11)
         ]
         if fault == "duplicate":

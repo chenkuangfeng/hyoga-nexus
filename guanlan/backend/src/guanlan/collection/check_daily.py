@@ -41,6 +41,15 @@ def check(client: httpx.Client, symbol: str, save: Path | None = None) -> None:
     unit, multiplier = ("share", 1) if market == "HK" else ("lot_100", 100)
     for line, row in zip(lines, rows, strict=True):
         fields = line.split(",")
+        prices = tuple(map(Decimal, fields[1:5]))
+        opening, close, high, low = prices
+        if not (
+            all(price.is_finite() and price > 0 for price in prices)
+            and low <= opening <= high
+            and low <= close <= high
+            and prices == tuple(Decimal(row[key]) for key in ("open", "close", "high", "low"))
+        ):
+            raise ValueError(f"{row['trade_date']} 开收高低价异常")
         shares = Decimal(fields[5]) * multiplier
         amount = Decimal(fields[6])
         turnover = Decimal(fields[10]) / 100
@@ -54,7 +63,7 @@ def check(client: httpx.Client, symbol: str, save: Path | None = None) -> None:
             and amount.is_finite()
             and amount > 0
             and amount == Decimal(row["amount"])
-            and Decimal(fields[4]) <= amount / shares <= Decimal(fields[3])
+            and low <= amount / shares <= high
             and turnover.is_finite()
             and turnover >= 0
             and turnover == Decimal(row["turnover"])
