@@ -511,3 +511,23 @@ def test_collect_one_stock(cfg, monkeypatch):
             ds for ds in OWNER if ds not in PUBLIC and "HK" in available_markets("auto", ds)
         }
         assert c.get(f"jobs/{hk['job_id']}").json()["progress"] == 100
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_deployed_collection_catalog(monkeypatch, installed):
+    """验证页面实际收到的分组、来源和可执行范围，并区分可选 SDK 与内置适配器。"""
+    from guanlan.collection import catalog, query
+
+    monkeypatch.setattr(catalog, "HAS_BAOSTOCK", installed)
+    result = query.catalog()
+    expected = {ds for ds in OWNER if markets("auto", ds)}
+    if not installed:
+        expected -= {"日历", "复权因子"}
+    assert set(result["tables"]) == set(OWNER)
+    assert len(result["groups"]) == 7
+    for group, datasets in result["groups"].items():
+        assert result["online_groups"][group] == [ds for ds in datasets if ds in expected]
+    for ds, options in result["options"].items():
+        assert ("auto" in options) == (ds in expected)
+        assert ("baostock" in options) == (installed and ds in FEEDS["baostock"])
+        assert supported({"source": "auto", "datasets": [ds]}) == (ds in expected)
