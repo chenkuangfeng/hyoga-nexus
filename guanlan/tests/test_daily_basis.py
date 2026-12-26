@@ -44,3 +44,21 @@ def test_volume_mapping(unit, shares):
     normalize("日线", "SH", {**row, "volume": shares})
     with pytest.raises(ValueError, match="invalid_bar"):
         normalize("日线", "SH", {**row, "volume": "12500"})
+
+
+def test_daily_history_and_tail_do_not_overlap():
+    """新水位不足七天时，尾部回看也不能覆盖独立的历史段。"""
+    from datetime import date, timedelta
+
+    from guanlan.collection.tables import incremental_ranges
+
+    first = date(2025, 1, 10)
+    day = timedelta(days=1)
+    start, end = first - 10 * day, first + 2 * day
+    assert incremental_ranges("日线", start, end, first, first) == [
+        (start, first - day),
+        (first, end),
+    ]
+    assert incremental_ranges("日线", start, first - 3 * day, first, first) == [
+        (start, first - 3 * day)
+    ]

@@ -1797,3 +1797,54 @@ def test_daily_group_replacement(cfg, browser):
         check(12, "lot_100", 1200, 0, None)
         assert write(volume=1200) == 1
         check(None, None, 1200, 0, None)
+
+
+def test_daily_cursor_isolation(cfg, browser, monkeypatch):
+    """固定来源逐股重试，空历史段与有效尾段使用独立的水位判断。"""
+    other = "SH.600000"
+    plan = {"source": "eastmoney", "datasets": ["日线"], "years": 1,
+            "symbols": [SYMBOL, other]}
+    calls = []
+    phase = 0
+
+    def fetch(call, ds, market, symbols, start, end, cache):
+        symbol, = symbols
+        calls.append((symbol, start, end))
+        if symbol == other and phase == 0:
+            return []
+        # 模拟来源忽略截止日，历史段只给出已有边界行。
+        day = first if phase == 1 and end < first else end
+        return [{"security_id": symbol, "trade_date": str(day), "adjust": "none",
+                 "open": "5", "close": "6", "high": "7", "low": "4"}]
+
+    def run():
+        calls.clear()
+        assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+        assert browser.post("schedules/prices/run", headers={"Idempotency-Key": f"cursor-{phase}"}).is_success
+        assert jobs.run_one(cfg)
+        with cfg.db() as db:
+            rows = db.execute(
+                "SELECT symbol, earliest_date FROM sync_cursor WHERE dataset='日线'"
+            ).fetchall()
+        log = browser.get("schedules/prices/logs").json()[0]
+        return log, {row["symbol"]: row["earliest_date"] for row in rows}
+
+    monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", fetch)
+    log, dates = run()
+    assert log["state"] == "partial"
+    assert {item["symbol"]: item.get("error") for item in log["result"]} == {
+        SYMBOL: None, other: "no_data"
+    }
+    assert set(dates) == {SYMBOL}
+    first = dates[SYMBOL]
+    phase = 1
+    plan["years"] = 2
+    log, dates = run()
+    assert log["state"] == "succeeded"
+    assert dates[SYMBOL] == first and dates[other] < first
+    history = (SYMBOL, dates[other], first - timedelta(days=1))
+    assert history in calls
+    phase = 2
+    log, dates = run()
+    assert history in calls and log["state"] == "succeeded"
+    assert dates[SYMBOL] == dates[other] == history[1]

@@ -657,7 +657,7 @@ def run(cfg, task):
         # 公共快照请求覆盖多个市场，统一提交。
         if ds in ("历史成分", "六类池") and plan["source"] != "csv" and m != "SH":
             continue
-        if ds in ("交易状态", "公司行动") and plan["source"] != "csv":
+        if ds in ("交易状态", "公司行动", "日线") and plan["source"] != "csv":
             # 逐股隔离来源切换，避免一只股票的成功推进其他股票的历史水位。
             parts.extend((ds, m, [s], s) for s in syms)
             continue
@@ -669,15 +669,7 @@ def run(cfg, task):
             exchanges.append(m)
             if len(exchanges) > 1:
                 continue
-        if (
-            ds == "日线"
-            and plan["source"] in ("auto", "tencent")
-            and "daily_end" in task["payload"]
-        ):
-            for s in syms:
-                parts.append((ds, m, [s], s))
-        else:
-            parts.append((ds, m, syms, None))
+        parts.append((ds, m, syms, None))
     if not parts:
         results.append(
             {
@@ -878,7 +870,9 @@ def run(cfg, task):
                                 "b": body,
                             }
                         # 上市前的扩展窗口可能为空，不能因此丢弃有效尾段或推进空段水位。
-                        if received_in_window or ds != "交易状态" or source != "baostock":
+                        if received_in_window or not (
+                            ds == "日线" or (ds == "交易状态" and source == "baostock")
+                        ):
                             completed_windows.append((win_start, win_end, win_symbols))
                     batch = list(batch_by_key.values())
                     if not batch and not dividends:

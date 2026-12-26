@@ -203,8 +203,14 @@ def incremental_ranges(
 
     ranges: list[tuple[date, date]] = []
     if start < earliest:
-        ranges.append((start, earliest))
+        # 日线历史段独立验收，已有边界行不能证明向前扩档取到了数据。
+        if dataset == "日线":
+            ranges.append((start, min(end, earliest - timedelta(days=1))))
+        else:
+            ranges.append((start, earliest))
     tail_start = max(start, latest - timedelta(days=lookback))
+    if dataset == "日线":
+        tail_start = max(tail_start, earliest)
     if tail_start <= end:
         if ranges and ranges[-1][1] >= tail_start:
             ranges[-1] = (ranges[-1][0], end)
