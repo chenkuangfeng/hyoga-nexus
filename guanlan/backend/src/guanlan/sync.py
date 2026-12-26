@@ -1,7 +1,7 @@
 """清单授权的日线任务。网络请求期间不占用事务，提交前重新核对资格。"""
 
 from datetime import datetime
-from time import sleep
+from functools import partial
 
 import httpx
 from psycopg import Connection
@@ -52,16 +52,33 @@ def heartbeat(db: Connection, task: dict, progress: int) -> bool:
     )
 
 
+class LeaseLost(Exception):
+    """任务被取消或由其他执行者接管，旧执行者立即退出。"""
+
+
+def authorize(
+    settings: Settings, task: dict, progress: int, symbol: str, years: int
+) -> None:
+    """每次请求前单独提交续租，网络等待期间不持有数据库事务。"""
+    with settings.db() as db:
+        if not heartbeat(db, task, progress):
+            raise LeaseLost
+        if not eligible(db, symbol, years):
+            raise market.SourceError("scope_changed")
+
+
 def run(settings: Settings, task: dict) -> None:
     """逐片保存并报告每只股票的行数和错误码，已提交页在接管后可复用。"""
     to = market.cutoff(datetime.now(market.ZONE))
+    router = market.DailyRouter()
     results = []
     with httpx.Client(timeout=8, follow_redirects=False) as client:
         for i, item in enumerate(task["payload"]):
             symbol = item["symbol"]
             years = item["years"]
             progress = 10 + int(85 * i / len(task["payload"]))
-            result = {**item, "written": 0, "error": None}
+            result = {**item, "written": 0, "error": None, "attempts": []}
+            check = partial(authorize, settings, task, progress, symbol, years)
             results.append(result)
             with settings.db() as db:
                 if not heartbeat(db, task, progress):
@@ -78,15 +95,12 @@ def run(settings: Settings, task: dict) -> None:
             for lo, hi in market.windows(
                 start, to, bounds.get("requested_from"), bounds.get("latest")
             ):
-                with settings.db() as db:
-                    if not heartbeat(db, task, progress):
-                        return
-                    if not eligible(db, symbol, years):
-                        result["error"] = "scope_changed"
-                        break
                 try:
-                    sleep(0.3)
-                    page = market.fetch(client, symbol, lo, hi)
+                    page = router.fetch(
+                        client, symbol, lo, hi, check, result["attempts"]
+                    )
+                except LeaseLost:
+                    return
                 except market.SourceError as exc:
                     result["error"] = str(exc)
                     break
@@ -97,12 +111,6 @@ def run(settings: Settings, task: dict) -> None:
                         result["error"] = "scope_changed"
                         break
                     result["written"] += market.save(db, task["id"], symbol, lo, page)
-            if result["error"] == "rate_limited":
-                results.extend(
-                    {**s, "written": 0, "error": "rate_limited"}
-                    for s in task["payload"][i + 1 :]
-                )
-                break
     failed = sum(bool(r["error"]) for r in results)
     state = (
         "succeeded"

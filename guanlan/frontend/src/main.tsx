@@ -1,3 +1,4 @@
+import { providerName } from "./providers";
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import {
@@ -50,6 +51,7 @@ type Job = {
         symbol: string;
         years: number;
         written?: number;
+        attempts?: { provider: string; error: string | null }[];
         error?: string;
       }[]
     | null;
@@ -283,7 +285,7 @@ function Workspace() {
                   生成采集计划
                 </Button>
               </header>
-              <p>计划只做本地预览。到「清单行情」可同步腾讯日线。</p>
+              <p>计划只做本地预览。到「清单行情」可同步日线。</p>
               <Table
                 scroll={{ x: 460 }}
                 pagination={false}
@@ -338,6 +340,21 @@ function Workspace() {
                       {s.written != null
                         ? " · 新增或修订 " + s.written + " 条"
                         : ""}{" "}
+                      {!!s.attempts?.length && (
+                        <small>
+                          {" "}
+                          ·{" "}
+                          {[
+                            ...new Set(
+                              s.attempts.map(
+                                (a) =>
+                                  providerName(a.provider) +
+                                  (a.error ? "（" + a.error + "）" : ""),
+                              ),
+                            ),
+                          ].join("、")}{" "}
+                        </small>
+                      )}
                       {(s.error &&
                         (
                           {

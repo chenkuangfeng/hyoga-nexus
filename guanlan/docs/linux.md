@@ -64,7 +64,7 @@ sudo systemctl enable --now guanlan-api
 curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8710/health
 ```
 
-健康检查的顶层 status 为 ok 仅表示 API 能访问数据库。登录后创建清单并生成计划，确认 Worker 完成任务。行情同步需服务器能通过 HTTPS 访问 proxy.finance.qq.com。每日同步默认关闭，开启后 Scheduler 在北京时间 18 时后派发。
+健康检查的顶层 status 为 ok 仅表示 API 能访问数据库。登录后创建清单并生成计划，确认 Worker 完成任务。行情同步需服务器能通过 HTTPS 访问主入口 proxy.finance.qq.com，沪深港备用入口为 web.ifzq.gtimg.cn。每日同步默认关闭，开启后 Scheduler 在北京时间 18 时后派发。
 
 在个人电脑运行以下命令并保持连接，浏览器打开 http://127.0.0.1:8710 。不需要向公网开放 8710 或 5432。
 

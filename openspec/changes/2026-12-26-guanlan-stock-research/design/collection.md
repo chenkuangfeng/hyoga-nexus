@@ -84,3 +84,7 @@ max_concurrency = 4
 max_storage_gb = 300
 minimum_free_space_gb = 50
 ```
+
+## 日线数据源分层
+
+参考 daily_stock_analysis 的 BaseFetcher、DataFetcherManager 与 TencentFetcher。按数据品类定义最小协议，日线适配器负责固定地址和原始字段映射，统一校验不复权、证券、币种及 OHLC。注册表限定已验证市场和顺序。任务内对可恢复错误换源，限流后停用同一供应商所有入口，身份与口径异常终止。每次尝试前和落库前复核资格与租约。按页记录来源尝试，价格版本保留实际来源，相同价格不重复写入。备用入口与独立供应商分别标识。

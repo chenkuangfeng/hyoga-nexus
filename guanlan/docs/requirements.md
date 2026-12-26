@@ -2,6 +2,7 @@
 
 本文定义观澜（`guanlan` 与 `skills/guanlan`）的功能范围、分阶段边界与硬性约束；正式行为规格与验收场景见 [OpenSpec 提案规格](../../openspec/changes/2026-12-26-guanlan-stock-research/specs/guanlan-stock-research/spec.md)。
 个人部署默认用一个 serve 实例运行 API、任务执行与调度，支持按需拆分及查看本进程各循环的状态和最近心跳。
+清单日线的每次降级必须可追溯。任务显示尝试过的入口与失败原因，行情明细保留每条价格记录的来源。未验证的入口不得自动参与同步。
 
 
 ## 1. 市场范围与分阶段交付

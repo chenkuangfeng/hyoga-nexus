@@ -1,9 +1,11 @@
+import { providerName } from "./providers";
 import { useState } from "react";
 import { Button, Drawer, Switch, Table, Tag, Alert } from "antd";
 import { SyncOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 
 type Quote = {
+  provider: string | null;
   symbol: string;
   name: string | null;
   day: string | null;
@@ -14,6 +16,7 @@ type Quote = {
   checked_at: string | null;
 };
 type Bar = {
+  provider: string;
   day: string;
   opening: number;
   closing: number;
@@ -54,7 +57,8 @@ function History({ quote, read }: { quote: Quote; read: Props["read"] }) {
   return (
     <>
       <p>
-        腾讯行情 · {quote.currency} · 不复权 · 最近 {bars.length} 条收盘价
+        {[...new Set(bars.map((b) => providerName(b.provider)))].join("、")} ·{" "}
+        {quote.currency} · 不复权 · 最近 {bars.length} 条收盘价
       </p>
       <svg
         viewBox="0 0 500 160"
@@ -79,11 +83,12 @@ function History({ quote, read }: { quote: Quote; read: Props["read"] }) {
       <Table
         size="small"
         rowKey="day"
-        scroll={{ x: 450 }}
+        scroll={{ x: 560 }}
         dataSource={data}
         pagination={{ pageSize: 10, showSizeChanger: false }}
         columns={[
           { title: "日期", dataIndex: "day" },
+          { title: "来源", dataIndex: "provider", render: providerName },
           ...(["opening", "high", "low", "closing"] as const).map((k, i) => ({
             title: ["开盘", "最高", "最低", "收盘"][i],
             align: "right" as const,
@@ -119,8 +124,7 @@ export function Market({ read, send, busy }: Props) {
         </Button>
       </header>
       <p>
-        腾讯行情 ·
-        不复权。仅同步清单内股票，显示实际记录范围，尚未核验交易日缺口。
+        不复权日线。仅同步清单内股票，显示实际记录范围，尚未核验交易日缺口。
       </p>
       <header>
         <label>
@@ -159,7 +163,13 @@ export function Market({ read, send, busy }: Props) {
             {
               title: "最近收盘",
               align: "right",
-              render: (_, q) => price(q.closing, q.currency),
+              render: (_, q) => (
+                <div>
+                  {price(q.closing, q.currency)}
+                  <br />
+                  <small>{providerName(q.provider)}</small>
+                </div>
+              ),
             },
             {
               title: "币种",

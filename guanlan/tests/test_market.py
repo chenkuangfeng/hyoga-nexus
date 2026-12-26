@@ -7,6 +7,10 @@ import pytest
 from fastapi.testclient import TestClient
 from guanlan import jobs, market, sync
 from guanlan.api import create_app
+from guanlan.market import routing
+from guanlan.market.contracts import RawDaily
+from guanlan.market.providers import tencent
+from guanlan.market.registry import daily_sources
 
 
 def test_contract():
@@ -30,7 +34,7 @@ def test_contract():
 
     with httpx.Client(transport=httpx.MockTransport(source)) as client:
         args = (client, "HK.00700", date(2025, 1, 1), date(2025, 1, 2))
-        assert market.fetch(*args).rows == [
+        assert routing.read_page(daily_sources()[0], *args).rows == [
             {
                 "day": "2025-01-02",
                 "opening": "3",
@@ -41,14 +45,14 @@ def test_contract():
         ]
         quote[75] = "USD"
         with pytest.raises(market.SourceError, match="unsupported_currency"):
-            market.fetch(*args)
+            routing.read_page(daily_sources()[0], *args)
         quote[75] = "HKD"
         rows[1][3] = "2"
         with pytest.raises(market.SourceError, match="invalid_bar"):
-            market.fetch(*args)
+            routing.read_page(daily_sources()[0], *args)
         rows.clear()
         with pytest.raises(market.SourceError, match="no_data"):
-            market.fetch(*args)
+            routing.read_page(daily_sources()[0], *args)
 
 
 def test_windows():
@@ -75,22 +79,13 @@ def test_daily(cfg, monkeypatch):
         calls.append(symbol)
         if symbol == "SH.600519":
             raise market.SourceError("no_data")
-        return market.Page(
-            "腾讯控股",
-            [
-                {
-                    "day": end.isoformat(),
-                    "opening": "2",
-                    "closing": close,
-                    "high": "3",
-                    "low": "1",
-                }
-            ],
-            datetime.now(market.ZONE),
+        return RawDaily(
+            symbol, "腾讯控股", "HKD", [[end.isoformat(), "2", close, "3", "1"]]
         )
 
-    monkeypatch.setattr(market, "fetch", source)
-    monkeypatch.setattr(sync, "sleep", lambda _: None)
+    monkeypatch.setattr(tencent, "primary", source)
+    monkeypatch.setattr(tencent, "secondary", source)
+    monkeypatch.setattr(routing, "sleep", lambda _: None)
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         c.headers.update({"X-Guanlan": "1", "Idempotency-Key": "a"})
         assert c.get("market").status_code == 401
@@ -145,21 +140,10 @@ def test_stop_in_flight(cfg, monkeypatch, action):
                 db.execute("UPDATE job SET state='cancelled'")
             else:
                 db.execute("UPDATE job SET lease_until=now()-interval '1 minute'")
-        return market.Page(
-            "测试",
-            [
-                {
-                    "day": end.isoformat(),
-                    "opening": "1",
-                    "closing": "2",
-                    "high": "2",
-                    "low": "1",
-                }
-            ],
-            datetime.now(market.ZONE),
-        )
+        return RawDaily(symbol, "测试", "HKD", [[end.isoformat(), "1", "2", "2", "1"]])
 
-    monkeypatch.setattr(market, "fetch", source)
+    monkeypatch.setattr(tencent, "primary", source)
+    monkeypatch.setattr(tencent, "secondary", source)
     jobs.run_one(cfg)
     with cfg.db() as db:
         assert not db.execute("SELECT * FROM daily_bar").fetchall()

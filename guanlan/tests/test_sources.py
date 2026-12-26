@@ -1,0 +1,129 @@
+"""验证来源路由边界、候选协议和真实数据库中的来源记录。"""
+
+from datetime import date
+
+import httpx
+import pytest
+from guanlan import jobs, sync
+from guanlan.market import routing
+from guanlan.market.contracts import RawDaily, Source, SourceError
+from guanlan.market.providers import eastmoney, tencent
+from guanlan.market.registry import daily_sources
+
+DAY = date(2025, 1, 2)
+
+
+@pytest.fixture(autouse=True)
+def no_delay(monkeypatch):
+    monkeypatch.setattr(routing, "sleep", lambda _: None)
+
+
+def test_limit_and_independent_provider():
+    requests = []
+
+    def respond(req):
+        requests.append(req.url.host)
+        if req.url.host != "push2his.eastmoney.com":
+            return httpx.Response(429)
+        assert (
+            dict(req.url.params).items()
+            >= {
+                "beg": "20250102",
+                "end": "20250102",
+                "secid": "1.600519",
+                "klt": "101",
+                "fqt": "0",
+            }.items()
+        )
+        return httpx.Response(
+            200,
+            json={
+                "rc": 0,
+                "data": {
+                    "market": 1,
+                    "code": "600519",
+                    "name": "样本",
+                    "klines": ["2025-01-02,5,6,7,4"],
+                },
+            },
+        )
+
+    assert all(s.vendor != "eastmoney" for s in daily_sources())
+    candidate = Source(
+        "eastmoney", "eastmoney", frozenset({"SH", "SZ"}), eastmoney.fetch
+    )
+    router = routing.DailyRouter((*daily_sources(), candidate))
+    checks, attempts = [], []
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        for _ in range(2):
+            page = router.fetch(
+                client, "SH.600519", DAY, DAY, lambda: checks.append(1), attempts
+            )
+            assert page.provider == "eastmoney" and page.rows[0]["closing"] == "6"
+        with pytest.raises(SourceError, match="rate_limited"):
+            router.fetch(client, "HK.00700", DAY, DAY, lambda: None, attempts)
+    assert len(checks) == 3 and attempts[0]["error"] == "rate_limited"
+    assert requests == [
+        "proxy.finance.qq.com",
+        "push2his.eastmoney.com",
+        "push2his.eastmoney.com",
+    ]
+
+
+@pytest.mark.parametrize(
+    "symbol,error",
+    [
+        ("BJ.920001", "network_error"),
+        ("HK.00700", "unsupported_currency"),
+        ("SH.600519", "invalid_symbol"),
+    ],
+)
+def test_terminal(monkeypatch, symbol, error):
+    def fail(*args):
+        raise SourceError(error)
+
+    monkeypatch.setattr(tencent, "primary", fail)
+    attempts = []
+    with (
+        httpx.Client(
+            transport=httpx.MockTransport(lambda req: pytest.fail("意外请求"))
+        ) as client,
+        pytest.raises(SourceError, match=error),
+    ):
+        routing.DailyRouter().fetch(client, symbol, DAY, DAY, lambda: None, attempts)
+    assert len(attempts) == 1
+
+
+@pytest.mark.parametrize("remove", [False, True])
+def test_fallback_job(cfg, monkeypatch, remove):
+    with cfg.db() as db:
+        db.execute(
+            """INSERT INTO pool(name,mode,symbols) VALUES('关注','light','["HK.00700"]')"""
+        )
+        job = sync.enqueue(db, "case")
+
+    def primary(*args):
+        if remove:
+            with cfg.db() as db:
+                db.execute("DELETE FROM pool")
+        raise httpx.ReadTimeout("private data")
+
+    def alternate(client, symbol, start, end):
+        assert not remove
+        return RawDaily(symbol, "测试", "HKD", [[end.isoformat(), "1", "2", "3", "1"]])
+
+    monkeypatch.setattr(tencent, "primary", primary)
+    monkeypatch.setattr(tencent, "secondary", alternate)
+    assert jobs.run_one(cfg)
+    with cfg.db() as db:
+        row = db.execute("SELECT result,state FROM job WHERE id=%s", (job,)).fetchone()
+        result = row["result"][0]
+        assert "private data" not in str(result)
+        assert result["attempts"][0]["error"] == "network_error"
+        bars = db.execute("SELECT DISTINCT provider FROM daily_bar").fetchall()
+        if remove:
+            assert result["error"] == "scope_changed" and not bars
+        else:
+            assert row["state"] == "succeeded"
+            assert result["attempts"][1]["provider"] == "tencent_web"
+            assert bars == [{"provider": "tencent_web"}]
