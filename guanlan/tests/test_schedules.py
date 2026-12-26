@@ -250,6 +250,6 @@ def test_independent_scope(cfg):
             jobs.schedule(db, datetime(2090, 1, 1, tzinfo=UTC))
             assert not jobs.claim(db)
         assert c.patch(
-            "schedules/prices", json={"collection": dict(plan, datasets=["指数"])}
+            "schedules/prices", json={"collection": dict(plan, source="eastmoney", datasets=["指数"])}
         ).is_success
         assert c.get("market/HK.00700").status_code == 404

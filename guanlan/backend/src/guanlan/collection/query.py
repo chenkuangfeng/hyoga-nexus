@@ -6,7 +6,16 @@ from decimal import Decimal
 from fastapi import HTTPException
 
 from ..market.windows import ZONE, start_date
-from .catalog import GROUPS, OWNER, OWNERS, PUBLIC, SCHEMA, SOURCES, markets
+from .catalog import (
+    GROUPS,
+    OWNER,
+    OWNERS,
+    PUBLIC,
+    SCHEMA,
+    SOURCES,
+    available_markets,
+    markets,
+)
 from .tables import DATASET_TABLES, strategy_of, table_columns, table_name
 
 
@@ -18,23 +27,21 @@ def _serialize(val):
     return val
 
 
-def catalog(verified):
+def catalog():
     """提供统一的前端选项、独立表名、增量策略、来源状态与字段标签。"""
     return {
         "names": SOURCES,
         "public": sorted(PUBLIC),
         "groups": {k: v.split() for k, v in GROUPS.items()},
         "online_groups": {
-            k: [ds for ds in v.split() if markets("auto", ds)]
+            k: [ds for ds in v.split() if available_markets("auto", ds)]
             for k, v in GROUPS.items()
         },
         "tables": DATASET_TABLES,
         "strategies": {ds: strategy_of(ds) for ds in OWNER},
         "options": {
-            ds: {p: markets(p, ds) for p in SOURCES if markets(p, ds)} for ds in OWNER
+            ds: {p: available_markets(p, ds) for p in SOURCES if available_markets(p, ds)} for ds in OWNER
         },
-        "verified": [f"tencent:日线:{m}" for m in markets("tencent", "日线")]
-        + (verified.split(",") if verified else []),
         "fields": {ds: SCHEMA[ds]["fields"] for ds in OWNER},
     }
 
@@ -46,7 +53,7 @@ def records(
     lower: date | None,
     upper: date | None,
     page: int,
-    history: bool = False,  # noqa: ARG001 -- 无版本模式保留参数兼容
+    history: bool = False,
 ):
     """按任务范围分页直读对应独立强类型业务表。"""
     if (

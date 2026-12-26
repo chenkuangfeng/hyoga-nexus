@@ -177,7 +177,7 @@ export function JobsPage({
               busy ||
               (!task.enabled &&
                 task.kind === "collection" &&
-                !ready(task.collection, catalog, watchSymbols))
+                !ready(task.collection, catalog))
             }
             onChange={(checked) =>
               onUpdateSchedule(task.code, { enabled: checked })
@@ -256,19 +256,19 @@ export function JobsPage({
       align: "right",
       render: (_, task) => {
         const running = Boolean(task.active_job);
-        const isVerified = ready(task.collection, catalog, watchSymbols);
+        const isSupported = ready(task.collection, catalog);
         const hasTargets = hasExecutableTarget(
           task.collection,
           catalog,
           watchSymbols,
         );
-        const disableRun = !isVerified || !hasTargets || running;
+        const disableRun = !isSupported || !hasTargets || running;
         return (
           <Space size={4} wrap>
             <Tooltip
               title={
-                !isVerified
-                  ? "请配置数据集并确认接口验收状态"
+                !isSupported
+                  ? "请选择当前来源支持的数据集"
                   : !hasTargets
                     ? "请先在「我的分析 → 我的自选」添加对应市场的股票"
                     : running

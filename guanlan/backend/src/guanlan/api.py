@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from . import jobs, market, schedules, service, watchlist
 from .background import background
 from .collection import query
-from .collection.catalog import Selection, approved
+from .collection.catalog import Selection, supported
 from .config import Settings
 
 
@@ -251,7 +251,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
 
     @app.get("/api/v1/datasets")
     def datasets(db: Connection = authenticated):
-        return query.catalog(cfg.verified_feeds)
+        return query.catalog()
 
     @app.get("/api/v1/datasets/{dataset}")
     def dataset_records(
@@ -392,9 +392,9 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         if (
             selection
             and updated["enabled"]
-            and not approved(selection, cfg.verified_feeds, watchlist.list_symbols(db))
+            and not supported(selection)
         ):
-            raise HTTPException(409, "unverified_source")
+            raise HTTPException(409, "unsupported_source")
         return updated
 
     @app.post("/api/v1/schedules/{code}/run", status_code=202)
@@ -410,10 +410,8 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
                 (code,),
             ).fetchone()
             selection = row and row["schedule_config"].get("collection")
-            if selection and not approved(
-                selection, cfg.verified_feeds, watchlist.list_symbols(db)
-            ):
-                raise HTTPException(409, "unverified_source")
+            if selection and not supported(selection):
+                raise HTTPException(409, "unsupported_source")
             job_id = jobs.run_schedule_now(db, code, idempotency_key)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc

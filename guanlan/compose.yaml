@@ -7,7 +7,6 @@ x-service: &service
     GUANLAN_WORKER_ENABLED: ${GUANLAN_WORKER_ENABLED:-true}
     GUANLAN_SCHEDULER_ENABLED: ${GUANLAN_SCHEDULER_ENABLED:-true}
     GUANLAN_WORKER_CONCURRENCY: ${GUANLAN_WORKER_CONCURRENCY:-1}
-    GUANLAN_VERIFIED_FEEDS: ${GUANLAN_VERIFIED_FEEDS:-}
   depends_on:
     migrate:
       condition: service_completed_successfully

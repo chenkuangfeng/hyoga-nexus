@@ -1,6 +1,7 @@
 """六个适配器和分组采集闭环仅使用本地样本与隔离 PostgreSQL。"""
 
 import json
+import os
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
@@ -9,7 +10,7 @@ from fastapi.testclient import TestClient
 from guanlan import jobs
 from guanlan.api import create_app
 from guanlan.collection import bao_worker, feeds
-from guanlan.collection.catalog import OWNER, SCHEMA
+from guanlan.collection.catalog import FEEDS, OWNER, SCHEMA
 
 DAY = date.today()
 SYMBOL = "SH.600519"
@@ -178,7 +179,7 @@ def test_group_import(cfg, browser, tmp_path):
     assert c.get("datasets/日历").json()["total"] == 0
 
 
-def test_verification_and_fallback(cfg, browser, monkeypatch):
+def test_supported_sources_and_fallback(cfg, browser, monkeypatch):
     c = browser
     plan = {
         "datasets": ["利润表"],
@@ -189,10 +190,13 @@ def test_verification_and_fallback(cfg, browser, monkeypatch):
     }
     url = "schedules/reports"
     assert c.patch(url, json={"collection": plan}).is_success
-    assert c.patch(url, json={"enabled": True}).status_code == 409
-    assert c.post(url + "/run", headers={"Idempotency-Key": "a"}).status_code == 409
-    assert not c.get(url + "/logs").json()
-    cfg.verified_feeds = "sina:利润表:SH,ths:利润表:SH"
+    # 模拟旧计划指向已移除的来源，禁止定时与手动执行。
+    with monkeypatch.context() as unavailable:
+        for provider in ("sina", "ths"):
+            unavailable.delitem(FEEDS[provider], "利润表")
+        assert c.patch(url, json={"enabled": True}).status_code == 409
+        assert c.post(url + "/run", headers={"Idempotency-Key": "a"}).status_code == 409
+        assert not c.get(url + "/logs").json()
     calls = []
 
     def respond(self, method, url, **kwargs):
@@ -437,3 +441,127 @@ def test_merge_from_server_package(cfg, configured):
             "state": "succeeded",
             "schedule_code": "prices",
         }
+
+
+def test_daily_priority_and_retries(monkeypatch):
+    """已发布的东财优先，网络错误有限重试，限流和权限拒绝不重放。"""
+    from guanlan.collection import engine
+    from guanlan.collection.catalog import Selection, candidates
+
+    assert candidates("auto", "日线", "SH")[0] == "eastmoney"
+    assert candidates("auto", "日线", "HK") == ["eastmoney", "tencent"]
+    assert candidates("auto", "日线", "BJ") == ["tencent"]
+    assert candidates("tencent", "日线", "SH") == ["tencent"]
+    for invalid in ({"retries": 4}, {"retry_delay": 0}):
+        with pytest.raises(ValueError):
+            Selection(source="auto", datasets=["日线"], years=1, **invalid)
+
+    events = []
+    replies = iter([None, 503, 200, 429, 403, 401])
+
+    def respond(self, method, url, **kwargs):
+        status = next(replies)
+        if status is None:
+            raise httpx.ConnectTimeout("timeout")
+        return httpx.Response(status)
+
+    monkeypatch.setattr(httpx.Client, "request", respond)
+    monkeypatch.setattr(engine.time, "sleep", events.append)
+    with engine.CollectionClient(
+        {"retries": 2, "retry_delay": 5}, lambda: events.append("gate"), lambda: events.append("heartbeat")
+    ) as client:
+        assert [client.get("https://example.test").status_code for _ in range(4)] == [
+            200, 429, 403, 401
+        ]
+    assert events == [5, "gate", 5, "gate"]
+
+
+@pytest.mark.skipif(
+    os.getenv("GUANLAN_LIVE_E2E") != "1", reason="需要显式启用公开行情联网测试"
+)
+@pytest.mark.parametrize("code,ds", [("realtime", "行情快照"), ("reference", "交易状态")])
+def test_live_quotes(cfg, browser, code, ds):
+    """使用公开样本逐市场验证真实采集、重复入库和展示，不读取个人股票。"""
+    symbols = ["SH.600519", "SZ.000001", "BJ.920001"]
+    if ds == "行情快照":
+        symbols.append("HK.00700")
+    markets = [s[:2] for s in symbols]
+    plan = {
+        "source": "tencent", "datasets": [ds], "symbols": symbols, "markets": markets,
+        "years": 1, "retries": 1, "retry_delay": 2,
+    }
+    url = "schedules/" + code
+    assert browser.patch(url, json={"collection": plan}).json()["collection"]["retries"] == 1
+    for attempt in range(2):
+        assert browser.post(url + "/run", headers={"Idempotency-Key": str(attempt)}).is_success
+        assert jobs.run_one(cfg)
+        log = browser.get(url + "/logs").json()[0]
+        assert log["state"] == "succeeded", log["result"]
+        data = browser.get("datasets/" + ds).json()
+        assert data["total"] == len(symbols)
+        assert {r["body"]["security_id"] for r in data["rows"]} == set(symbols)
+
+
+def test_rich_daily_storage(cfg, browser, monkeypatch):
+    """模拟东财行情响应，验证自动择源、扩展字段和重复采集。"""
+    plan = {
+        "source": "auto", "datasets": ["日线"], "symbols": [SYMBOL], "markets": ["SH"],
+        "years": 1, "retries": 0, "retry_delay": 1,
+    }
+    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    day = str(DAY - timedelta(days=2))
+
+    def respond(self, method, url, **kwargs):
+        assert "push2his.eastmoney.com" in url
+        return httpx.Response(200, request=httpx.Request(method, url), json={
+            "data": {"code": "600519", "market": 1,
+                     "klines": [f"{day},5,6,7,4,100,56000,1,2,3,4"]}
+        })
+
+    from guanlan.collection.engine import CollectionClient
+
+    monkeypatch.setattr(CollectionClient, "request", respond)
+    for i in range(2):
+        assert browser.post("schedules/prices/run", headers={"Idempotency-Key": str(i)}).is_success
+        assert jobs.run_one(cfg)
+        data = browser.get("datasets/日线").json()
+        assert data["total"] == 1, browser.get("schedules/prices/logs").json()
+        row = data["rows"][0]
+        assert row["provider"] == "eastmoney"
+        assert float(row["body"]["amount"]) == 56000
+        assert float(row["body"]["turnover"]) == 0.04
+        assert float(row["body"]["volume"]) == 10000
+
+
+def test_daily_network_fallback(cfg, browser, monkeypatch):
+    """主源重试耗尽后改用腾讯，主源失败留在明细，任务整体成功。"""
+    from guanlan.collection import catalog
+    from guanlan.market.contracts import RawDaily
+    from guanlan.market.providers import tencent
+
+    monkeypatch.setattr(catalog, "HAS_BAOSTOCK", False)
+    plan = {
+        "source": "auto", "datasets": ["日线"], "symbols": [SYMBOL], "markets": ["SH"],
+        "years": 1, "retries": 1, "retry_delay": 1,
+    }
+    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    assert browser.post("schedules/prices/run", headers={"Idempotency-Key": "fallback"}).is_success
+    calls = []
+
+    def unavailable(self, method, url, **kwargs):
+        calls.append(url)
+        raise httpx.ConnectError("offline")
+
+    def backup(client, symbol, start, end):
+        return RawDaily(symbol, "贵州茅台", "CNY", [[str(end), "100", "105", "108", "99"]])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(httpx.Client, "request", unavailable)
+        patch.setattr(tencent, "primary", backup)
+        assert jobs.run_one(cfg)
+    log = browser.get("schedules/prices/logs").json()[0]
+    item = log["result"][0]
+    assert log["state"] == "succeeded", item
+    assert len(calls) == 2 and item["retries"] == 1
+    assert item["attempts"][0] == {"provider": "eastmoney", "error": "network_error"}
+    assert item["attempts"][1]["provider"] == "tencent"

@@ -72,6 +72,8 @@ export function ScheduleConfigDrawer({
 }: ScheduleConfigDrawerProps) {
   const [showScope, setShowScope] = useState(false);
   const [years, setYears] = useState(3);
+  const [retries, setRetries] = useState(1);
+  const [delay, setDelay] = useState(2);
   const [rate, setRate] = useState(60);
   const { data: catalog } = useCatalog(Boolean(task));
   const [source, setSource] = useState("auto");
@@ -114,10 +116,12 @@ export function ScheduleConfigDrawer({
     () => ({ source, datasets, years }),
     [source, datasets, years],
   );
-  const verified = ready(plan, catalog, watchSymbols);
+  const isSupported = ready(plan, catalog);
 
   const hasStockDataset = datasets.some((ds) => !catalog?.public?.includes(ds));
-  const scopeError = !datasets.length ? "请至少选择一个数据集" : "";
+  const scopeError = catalog && !onlineChoices.length
+    ? "本组暂不支持联网采集"
+    : !datasets.length ? "请至少选择一个数据集" : "";
 
   const watchMarkets = useMemo(
     () => [...new Set(watchSymbols.map((s) => s.split(".")[0]).filter(Boolean))],
@@ -153,6 +157,8 @@ export function ScheduleConfigDrawer({
     setDatasets(savedDatasets);
     setShowScope(false);
     setYears(task.collection?.years ?? 3);
+    setRetries(task.collection?.retries ?? 1);
+    setDelay(task.collection?.retry_delay ?? 2);
     setRate(task.requests_per_minute ?? 60);
     setName(task.name);
     setDescription(task.description);
@@ -229,6 +235,8 @@ export function ScheduleConfigDrawer({
       collection: {
         source,
         datasets,
+        retries,
+        retry_delay: delay,
         markets: [],
         symbols: [],
         years,
@@ -266,7 +274,7 @@ export function ScheduleConfigDrawer({
             type="primary"
             loading={busy}
             disabled={
-              (enabled && !verified) ||
+              (enabled && !isSupported) ||
               !name.trim() ||
               Boolean(previewError || scopeError)
             }
@@ -302,7 +310,9 @@ export function ScheduleConfigDrawer({
           <Form.Item label="数据来源" required>
             <Select
               aria-label="数据来源"
-              value={source}
+              value={sourceOptions.length ? source : undefined}
+              placeholder="暂无可用来源"
+              disabled={!sourceOptions.length}
               onChange={(v) => {
                 setSource(v);
                 setDatasets((prev) =>
@@ -320,7 +330,7 @@ export function ScheduleConfigDrawer({
             validateStatus={scopeError ? "error" : undefined}
             help={
               scopeError ||
-              "已实现联网接口的数据集均可直接勾选，市场按「我的自选」与接口能力自动匹配；无公开联网接口的项目标记为「暂不支持联网」。"
+              "市场按「我的自选」与来源支持范围自动匹配。自动择源优先使用字段更完整的可用来源。"
             }
           >
             <Select
@@ -364,12 +374,12 @@ export function ScheduleConfigDrawer({
             }
           />
 
-          {datasets.length > 0 && !verified && (
+          {datasets.length > 0 && !isSupported && (
             <Alert
               type="warning"
               showIcon
               style={{ marginBottom: 16 }}
-              message="所选数据集对应的联网接口尚未在 GUANLAN_VERIFIED_FEEDS 登记验收，可以保存配置，暂不能启用或立即执行。"
+              message="当前来源暂不支持所选数据集，请重新选择。"
             />
           )}
 
@@ -392,6 +402,18 @@ export function ScheduleConfigDrawer({
             />
           </Form.Item>
 
+          {task.network && (
+            <Space align="start" wrap>
+              <Form.Item label="网络异常重试">
+                <Select aria-label="网络异常重试" value={retries} onChange={setRetries}
+                  options={[0, 1, 2, 3].map((n) => ({ value: n, label: n ? n + " 次" : "不重试" }))} />
+              </Form.Item>
+              <Form.Item label="重试前等待">
+                <Select aria-label="重试前等待" disabled={!retries} value={delay} onChange={setDelay}
+                  options={[1, 2, 5, 10, 15, 30].map((n) => ({ value: n, label: n + " 秒" }))} />
+              </Form.Item>
+            </Space>
+          )}
           {task.network && (
             <Form.Item label="请求上限" extra="同一供应商共享冷却时间。">
               <Select
@@ -430,7 +452,7 @@ export function ScheduleConfigDrawer({
             <Space>
               <Switch
                 aria-label="启用自动调度"
-                disabled={!verified && !enabled}
+                disabled={!isSupported && !enabled}
                 checked={enabled}
                 onChange={setEnabled}
               />

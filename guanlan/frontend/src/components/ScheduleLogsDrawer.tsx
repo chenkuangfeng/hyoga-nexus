@@ -33,7 +33,8 @@ const ITEM_ERROR_LABELS: Record<string, string> = {
   missing_date: "缺少业务日期",
   invalid_batch: "重复业务键或超过批次上限",
   missing_field: "缺少必填字段",
-  unverified_source: "该来源尚未验收",
+  unverified_source: "当前来源暂不支持",
+  unsupported_source: "当前来源暂不支持所选数据集或市场",
   rate_limited: "请求受限",
   network_error: "网络异常",
   scope_changed: "清单已变化",
@@ -90,6 +91,7 @@ export function renderJobExpandedRow(job: Job) {
               {item.written != null && (
                 <span> · 新增或修订 {item.written} 条</span>
               )}
+              {!!item.retries && <span> · 重试 {item.retries} 次</span>}
               {attemptsText && (
                 <Typography.Text type="secondary">
                   {" "}

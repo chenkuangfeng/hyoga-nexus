@@ -1,6 +1,7 @@
 """从同一份字段字典读取业务键和单位，按来源及市场限制调度能力。"""
 
 import csv
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Literal
 
@@ -129,6 +130,8 @@ class Selection(TaskScope, extra="forbid"):
     """一次只选择一个来源；市场与代码留空时由「我的自选」与接口能力自动推导。"""
 
     source: str
+    retries: int = Field(default=1, strict=True, ge=0, le=3)
+    retry_delay: int = Field(default=2, strict=True, ge=1, le=30)
     markets: list[Literal["SH", "SZ", "BJ", "HK"]] = Field(
         default_factory=list, max_length=4
     )
@@ -175,12 +178,11 @@ def markets(provider: str, ds: str) -> list[str]:
 def resolve_targets(
     selection: dict,
     watch_symbols: list[str],
-    verified: str | None = None,
 ) -> list[tuple[str, str, list[str]]]:
     """将计划配置解析为实际执行的 (数据集, 市场, 证券列表) 切片。
 
     当配置未显式指定市场或代码时：
-    - 公共/市场级数据集自动覆盖所选来源支持的市场（优先取已验收市场）；
+    - 公共/市场级数据集自动覆盖所选来源支持的市场；
     - 个股级数据集自动取「我的自选」中落在该数据集支持市场内的全部股票。
     """
     source = selection["source"]
@@ -195,16 +197,9 @@ def resolve_targets(
                 result.append((ds, m, syms))
             continue
 
-        supported = markets(source, ds)
+        supported = available_markets(source, ds)
         if ds in PUBLIC or source == "csv":
-            if verified is not None:
-                verified_mkts = [
-                    m for m in supported if candidates(source, ds, m, verified)
-                ]
-                target_markets = verified_mkts or supported
-            else:
-                target_markets = supported
-            for m in target_markets:
+            for m in supported:
                 result.append((ds, m, []))
         else:
             effective = explicit_symbols or watch_symbols
@@ -217,48 +212,33 @@ def resolve_targets(
     return result
 
 
-def approved(
-    selection: dict,
-    verified: str,
-    watch_symbols: list[str] | None = None,
-) -> bool:
-    """每个线上接口需显式登记 source:dataset:market，禁止通配。"""
-    source = selection["source"]
-    explicit_markets = selection.get("markets") or []
-    if explicit_markets:
-        return all(
-            candidates(source, ds, m, verified)
-            for ds in selection["datasets"]
-            for m in explicit_markets
-        )
-
-    watch_mkts = sorted({s.split(".")[0] for s in (watch_symbols or [])})
-    for ds in selection["datasets"]:
-        supported = markets(source, ds)
-        if not supported:
-            return False
-        if ds not in PUBLIC and source != "csv" and watch_mkts:
-            relevant = [m for m in watch_mkts if m in supported]
-            check_markets = relevant or supported
-        else:
-            check_markets = supported
-        if not any(candidates(source, ds, m, verified) for m in check_markets):
-            return False
-    return True
+# API 和 Worker 使用相同部署依赖。网络状态只影响本次执行，不改变来源目录。
+HAS_BAOSTOCK = find_spec("baostock") is not None
 
 
-def candidates(source, ds, market, verified):
-    """自动模式仅在同一子集和市场已验收的供应商间切换。"""
-    if source == "csv":
-        return ["csv"]
-    return [
-        p
-        for p in FEEDS
-        if source in ("auto", p)
-        and market in markets(p, ds)
-        and (
-            p == "tencent"
-            and ds == "日线"
-            or f"{p}:{ds}:{market}" in verified.split(",")
-        )
-    ]
+def available_markets(source: str, ds: str) -> list[str]:
+    """从适配器协议范围排除缺失的可选 SDK，保留历史计划的读取能力。"""
+    if source == "auto":
+        return sorted({m for p in FEEDS for m in available_markets(p, ds)})
+    if source == "baostock" and not HAS_BAOSTOCK:
+        return []
+    return markets(source, ds)
+
+
+def supported(selection: dict) -> bool:
+    """旧计划允许读取和停用，启动时检查每项及所有显式市场。"""
+    required = set(selection.get("markets") or [])
+    return all(
+        (allowed := available_markets(selection["source"], ds))
+        and required.issubset(allowed)
+        for ds in selection["datasets"]
+    )
+
+
+def candidates(source: str, ds: str, market: str) -> list[str]:
+    """按供应商优先级返回该市场可执行的来源。"""
+    # 东财日线包含成交额、换手率、振幅与涨跌幅，优先于基础价格源。
+    providers = list(FEEDS) if source == "auto" else [source]
+    if source == "auto" and ds == "日线":
+        providers.sort(key=lambda p: {"eastmoney": 0, "baostock": 1}.get(p, 2))
+    return [p for p in providers if market in available_markets(p, ds)]

@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import re
-from decimal import Decimal
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Annotated
 
 from psycopg import Connection
@@ -173,7 +173,9 @@ def _latest_snapshots_and_valuations(
         (symbols,),
     ).fetchall()
     val_rows = db.execute(
-        """SELECT DISTINCT ON (symbol) symbol, business_date, provider, pe_ttm, pb, extra
+        """SELECT DISTINCT ON (symbol) symbol, business_date, provider,
+                  CASE WHEN upper(basis) IN ('TTM', 'TTM/MRQ') THEN pe END AS pe_ttm,
+                  pb, extra
            FROM valuation_daily
            WHERE symbol = ANY(%s)
            ORDER BY symbol, business_date DESC, updated_at DESC""",

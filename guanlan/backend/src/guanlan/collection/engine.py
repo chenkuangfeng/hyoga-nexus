@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 
@@ -17,7 +17,7 @@ from ..market.routing import retry_seconds
 from ..market.windows import ZONE, cutoff, start_date
 from ..service import audit
 from . import feeds
-from .catalog import SCHEMA, candidates, resolve_targets
+from .catalog import SCHEMA, candidates, resolve_targets, supported
 from .tables import (
     identity_components,
     incremental_ranges,
@@ -37,7 +37,7 @@ def enqueue(db, code, key, trigger):
     ).fetchone()
     config = row["schedule_config"]
     selection = config.get("collection")
-    if not selection:
+    if not selection or not supported(selection):
         return None
     watch_symbols = [
         r["symbol"]
@@ -409,6 +409,39 @@ def _advance_cursors(
         )
 
 
+class CollectionClient(httpx.Client):
+    """只重放只读采集请求，重试前重新申请供应商时隙。"""
+
+    def __init__(self, plan: dict, before_retry, heartbeat):
+        super().__init__(timeout=8, follow_redirects=False)
+        self.retries = plan.get("retries", 1)
+        self.delay = plan.get("retry_delay", 2)
+        self.before_retry = before_retry
+        self.heartbeat = heartbeat
+
+    def request(self, method: str, url, **kwargs) -> httpx.Response:
+        """瞬时错误可重试，限流、拒绝访问和业务响应交由来源处理。"""
+        for attempt in range(self.retries + 1):
+            try:
+                response = super().request(method, url, **kwargs)
+            except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+                if attempt == self.retries:
+                    raise
+            else:
+                if attempt == self.retries or response.status_code not in (408, 500, 502, 503, 504):
+                    return response
+                response.close()
+            # 租约只有 30 秒，长等待分段检查取消和配置变化，不持有连接。
+            remaining = self.delay
+            while remaining > 5:
+                time.sleep(5)
+                remaining -= 5
+                self.heartbeat()
+            time.sleep(remaining)
+            self.before_retry()
+        raise RuntimeError("invalid_retry_count")
+
+
 def run(cfg, task):
     """一个子项失败不覆盖其他子项，按 sync_cursor 水位增量拉取并无版本直更落库。"""
     plan = task["payload"]["selection"]
@@ -431,7 +464,7 @@ def run(cfg, task):
         return response.raise_for_status()
 
     watch_symbols = task["payload"].get("watchlist_symbols") or []
-    targets = resolve_targets(plan, watch_symbols, cfg.verified_feeds)
+    targets = resolve_targets(plan, watch_symbols)
     parts = []
     for ds, m, syms in targets:
         if (
@@ -455,7 +488,15 @@ def run(cfg, task):
                 "error": "empty_watchlist",
             }
         )
-    with httpx.Client(timeout=8, follow_redirects=False) as client:
+    def before_retry():
+        gate(cfg, task, progress, source)
+        item["retries"] = item.get("retries", 0) + 1
+
+    def heartbeat():
+        with cfg.db() as db:
+            guard(db, task, progress)
+
+    with CollectionClient(plan, before_retry, heartbeat) as client:
         for index, (ds, market, symbols, symbol) in enumerate(parts):
             progress = 10 + int(index * 85 / len(parts))
             item = {
@@ -467,11 +508,11 @@ def run(cfg, task):
                 "attempts": [],
             }
             results.append(item)
-            choices = candidates(plan["source"], ds, market, cfg.verified_feeds)
+            choices = candidates(plan["source"], ds, market)
             if ds == "日线" and "daily_end" not in task["payload"]:
                 choices = [v for v in choices if v != "tencent"]
             if not choices:
-                item["error"] = "unverified_source"
+                item["error"] = "unsupported_source"
                 continue
             stopped = False
             for source in choices:
@@ -486,6 +527,8 @@ def run(cfg, task):
                             partial(guard, task=task, progress=progress),
                             partial(gate, cfg, task, progress, source),
                         )
+                        # 备用入口成功后只在尝试明细中保留主来源的失败。
+                        item.pop("error", None)
                     except Stopped:
                         item["error"] = "scope_changed"
                         stopped = True
@@ -503,6 +546,10 @@ def run(cfg, task):
                         ):
                             continue
                     break
+                # 非腾讯日线同样遵守收盘截止时间，避免盘中数据覆盖完整日线。
+                window_end = date.fromisoformat(task["payload"]["daily_end"]) if (
+                    ds == "日线" and source != "csv" and "daily_end" in task["payload"]
+                ) else end
                 attempt = {"provider": source, "error": None}
                 item["attempts"].append(attempt)
                 try:
@@ -518,14 +565,17 @@ def run(cfg, task):
                     window_groups: dict[tuple[date, date], list[str]] = {}
                     if source == "csv":
                         window_groups[(start, end)] = symbols
+                    elif source == "tencent" and ds in ("行情快照", "交易状态"):
+                        # 休市时返回最近交易日的快照，按真实报价日期去重。
+                        window_groups[(end - timedelta(days=7), end)] = symbols
                     elif not symbols:
                         earliest, latest = cursors.get("", (None, None))
-                        for lo, hi in incremental_ranges(ds, start, end, earliest, latest):
+                        for lo, hi in incremental_ranges(ds, start, window_end, earliest, latest):
                             window_groups[(lo, hi)] = []
                     else:
                         for sym in symbols:
                             earliest, latest = cursors.get(sym, (None, None))
-                            for lo, hi in incremental_ranges(ds, start, end, earliest, latest):
+                            for lo, hi in incremental_ranges(ds, start, window_end, earliest, latest):
                                 window_groups.setdefault((lo, hi), []).append(sym)
 
                     if not window_groups:
@@ -574,7 +624,7 @@ def run(cfg, task):
                         if isinstance(exc, (ValueError, SourceError))
                         and str(exc)
                         in {
-                            "unverified_source",
+                            "unsupported_source",
                             "rate_limited",
                             "no_data",
                             "missing_file",

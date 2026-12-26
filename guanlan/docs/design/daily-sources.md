@@ -1,6 +1,6 @@
 # 日线来源接入与验证
 
-入口位于 [market 包](../../backend/src/guanlan/market/)。参考 daily_stock_analysis 的 data_provider/base.py 中 BaseFetcher 的取数、归一化和清洗顺序，以及 DataFetcherManager 的优先级与失败切换。按数据类型定义最小协议，指标计算留在分析层。腾讯备用接口参考 tencent_fetcher.py 的显式日期窗口，观澜统一请求不复权 day。东方财富映射参考 AKShare 的 stock_zh_a_hist。
+[分组任务](grouped-collection.md)负责供应商排序与重试，腾讯分页入口位于 [market 包](../../backend/src/guanlan/market/)。参考 daily_stock_analysis 的 data_provider/base.py 中 BaseFetcher 的取数、归一化和清洗顺序，以及 DataFetcherManager 的优先级与失败切换。按数据类型定义最小协议，指标计算留在分析层。腾讯备用接口参考 tencent_fetcher.py 的显式日期窗口，观澜统一请求不复权 day。东方财富映射参考 AKShare 的 stock_zh_a_hist。
 
 | 模块 | 职责 |
 |---|---|
@@ -16,5 +16,5 @@
 ## 入口与扩展
 
 - tencent 主入口覆盖沪深京港。tencent_web 备用入口只开放沪深港。两者属于同一供应商。2024-07-01 至 2026-01-30 的 SH.600519、SZ.000001、HK.00700 样本分别比对 388、388、392 条，日期和 OHLC 一致。BJ.920001 备用入口未通过核验。
-- eastmoney.py 仅是沪深 A 股候选。已用模拟响应验证字段与请求参数，尚未通过真实接口验收，运行列表不包含该供应商。
+- 东方财富日线通过 [feeds.py](../../backend/src/guanlan/collection/feeds.py) 采集沪深港 OHLC、成交量、成交额、振幅、涨跌额、涨跌幅和换手率。独立的 providers/eastmoney.py 仅为基础价格候选，不参与腾讯分页。
 - 新增来源先在 providers 实现 DailyFetcher，在 tests/test_sources.py 覆盖异常、限流、错码和退池。逐市场用获准样本核对币种、交易日期、复权口径、价格、分页边界和出站权限，再加入注册表、更新前端来源名及部署说明。若窗口上限低于 600 自然日，先适配分页并逐次复核权限。复权、分钟线及财务数据需独立定义契约。

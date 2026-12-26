@@ -456,7 +456,7 @@ def update_task(
     if collection and any(code not in OWNERS[d] for d in collection.datasets):
         raise ScheduleError("invalid_input")
     selection = (
-        collection.model_dump()
+        collection.model_dump(exclude={"retries", "retry_delay"} - collection.model_fields_set)
         if collection
         else existing["schedule_config"].get("collection")
     )

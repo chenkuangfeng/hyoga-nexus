@@ -185,7 +185,7 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
     if ds == "市场汇总":
         fs = MARKET_LIST_FS[market]
         total = up = down = flat = suspended = 0
-        amount = Decimal("0")
+        amount = Decimal(0)
         page = 1
         while page <= 25:
             data = call(
@@ -475,9 +475,10 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                 yield {
                     "security_id": symbol,
                     "trade_date": _day(row["TRADE_DATE"]),
-                    "pe_ttm": row.get("PE_TTM"),
+                    "basis": "TTM/MRQ",
+                    "pe": row.get("PE_TTM"),
                     "pb": row.get("PB_MRQ"),
-                    "ps_ttm": row.get("PS_TTM"),
+                    "ps": row.get("PS_TTM"),
                     "pcf_ttm": row.get("PCF_OCF_TTM"),
                     "market_cap": row.get("TOTAL_MARKET_CAP"),
                 }
@@ -837,8 +838,15 @@ def chinamoney(call, ds, market, symbols, start, end, cache):
         if "/" not in pair:
             continue
         base, quote = pair.split("/", 1)
-        rate = row.get("midprice") or row.get("bidPrc") or row.get("askPrc")
-        if rate in (None, "", "-", "--"):
+        # 中间价缺失时仅使用双边报价的均值，避免把单边报价当作中间价。
+        rate = row.get("midprice")
+        missing = (None, "", "-", "--", "---")
+        if rate in missing:
+            bid, ask = row.get("bidPrc"), row.get("askPrc")
+            if bid in missing or ask in missing:
+                continue
+            rate = str((Decimal(str(bid)) + Decimal(str(ask))) / 2)
+        if Decimal(str(rate)) <= 0:
             continue
         yield {
             "base": base.strip(),

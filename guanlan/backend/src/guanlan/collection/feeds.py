@@ -18,7 +18,7 @@ from .catalog import STATEMENTS
 
 def day(value):
     """接受源端紧凑或 ISO 日期，不以采集日补空值。"""
-    return date.fromisoformat(str(value).split(" ")[0][:10]).isoformat()
+    return date.fromisoformat(str(value).split(" ")[0][:10].replace("/", "-")).isoformat()
 
 
 def ratio(value):
@@ -373,6 +373,8 @@ def eastmoney(call, ds, market, symbols, start, end, cache):
                     "client": "WEB",
                 },
             ).json()["result"]
+            if data is None:
+                raise ValueError("no_data")
             for row in data["data"]:
                 if ds == "利率曲线":
                     for field in ["LPR1Y", "LPR5Y"]:

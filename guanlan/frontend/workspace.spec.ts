@@ -374,7 +374,6 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
             日线: { close: ["收盘", "价格", "必填"] },
             证券: { name: ["名称", "文本", "必填"] },
           },
-          verified: ["tencent:日线:HK", "tencent:日线:SH", "tencent:日线:SZ", "tencent:日线:BJ"],
         },
       });
     }
@@ -520,6 +519,8 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await rtRow.getByRole("button", { name: /配置/ }).click();
   await expect(page.getByLabel("采集市场")).toHaveCount(0);
   await expect(page.getByLabel("证券范围")).toHaveCount(0);
+  await expect(page.getByLabel("网络异常重试").first()).toBeVisible();
+  await expect(page.getByLabel("重试前等待").first()).toBeVisible();
   await page.locator(".ant-select[aria-label='采集数据集']").click();
   await expect(page.getByText("盘口档位 · 暂不支持联网")).toBeVisible();
   await page.keyboard.press("Escape");

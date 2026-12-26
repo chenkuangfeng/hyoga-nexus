@@ -6,6 +6,8 @@ export interface Selection extends TaskScope {
   datasets: string[];
   markets?: string[];
   source: string;
+  retries?: number;
+  retry_delay?: number;
 }
 
 export interface Catalog {
@@ -16,11 +18,10 @@ export interface Catalog {
   tables?: Record<string, string>;
   strategies?: Record<string, string>;
   options: Record<string, Record<string, string[]>>;
-  verified: string[];
   fields: Record<string, Record<string, [string, string, string]>>;
 }
 
-/** 只读接口返回来源能力与验收范围，不发起外部探测。 */
+/** 只读接口返回来源能力，不发起外部探测。 */
 export function useCatalog(enabled = true) {
   return useQuery({
     queryKey: ["datasets"],
@@ -44,52 +45,15 @@ export function onlineDatasetsForGroup(
   );
 }
 
-/**
- * 判断计划配置在当前验收白名单下是否允许启用或运行。
- * 兼容旧版显式指定市场与新版自动推导市场（由「我的自选」或公共市场决定）。
- */
+/** 按目录检查来源和旧计划显式市场，自选股匹配由 hasExecutableTarget 处理。 */
 export function ready(
   plan?: Selection | null,
   catalog?: Catalog | null,
-  watchSymbols?: string[],
 ): boolean {
   if (!plan || !catalog || !plan.datasets.length) return false;
-  const explicitMarkets = plan.markets ?? [];
-  if (explicitMarkets.length > 0) {
-    return plan.datasets.every((ds) =>
-      explicitMarkets.every((m) =>
-        Object.entries(catalog.options[ds] ?? {}).some(
-          ([p, markets]) =>
-            markets.includes(m) &&
-            (p === plan.source ||
-              (plan.source === "auto" && !["auto", "csv"].includes(p))) &&
-            (p === "csv" || catalog.verified.includes([p, ds, m].join(":"))),
-        ),
-      ),
-    );
-  }
-
-  const watchMarkets = [
-    ...new Set((watchSymbols ?? []).map((s) => s.split(".")[0]).filter(Boolean)),
-  ];
   return plan.datasets.every((ds) => {
-    const supported = catalog.options[ds]?.[plan.source] ?? [];
-    if (!supported.length) return false;
-    const isPublic = catalog.public.includes(ds);
-    const checkMarkets =
-      !isPublic && plan.source !== "csv" && watchMarkets.length > 0
-        ? supported.filter((m) => watchMarkets.includes(m))
-        : supported;
-    const targetMarkets = checkMarkets.length > 0 ? checkMarkets : supported;
-    return targetMarkets.some((m) =>
-      Object.entries(catalog.options[ds] ?? {}).some(
-        ([p, markets]) =>
-          markets.includes(m) &&
-          (p === plan.source ||
-            (plan.source === "auto" && !["auto", "csv"].includes(p))) &&
-          (p === "csv" || catalog.verified.includes([p, ds, m].join(":"))),
-      ),
-    );
+    const markets = catalog.options[ds]?.[plan.source] ?? [];
+    return markets.length > 0 && (plan.markets ?? []).every((m) => markets.includes(m));
   });
 }
 

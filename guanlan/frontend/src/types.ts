@@ -23,6 +23,7 @@ export interface JobResultItem {
   years: number;
   written?: number;
   received?: number;
+  retries?: number;
   attempts?: JobAttempt[];
   error?: string;
 }

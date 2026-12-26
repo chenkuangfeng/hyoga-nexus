@@ -5,7 +5,7 @@ from datetime import date
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from guanlan import jobs, market
+from guanlan import jobs
 from guanlan.api import create_app
 from guanlan.collection import feeds
 from guanlan.collection.catalog import (
@@ -14,9 +14,9 @@ from guanlan.collection.catalog import (
     OWNER,
     OWNERS,
     Selection,
-    approved,
     markets,
     resolve_targets,
+    supported,
 )
 from guanlan.collection.engine import normalize
 from guanlan.collection.tables import (
@@ -82,6 +82,7 @@ def test_selection_without_markets_and_symbols():
     assert set(FEEDS) <= set(feeds.ADAPTERS)
 
     # 个股数据集自动按「我的自选」推导市场与标的，公共数据集自动按支持市场推导
+    assert supported(plan.model_dump())
     targets = resolve_targets(
         plan.model_dump(), ["SH.600519", "HK.00700", "SZ.300750"]
     )
@@ -150,18 +151,9 @@ def test_selection_without_markets_and_symbols():
         ("龙虎榜", "SZ", []),
     ]
 
-    # 腾讯日线默认验收，免市场配置也可直接通过 approved 检查
-    daily_only = Selection(source="tencent", datasets=["日线"], years=3).model_dump()
-    assert approved(daily_only, "", ["SH.600519", "HK.00700"]) is True
-    assert approved(flow_plan.model_dump(), "", ["SH.600519"]) is False
-    assert (
-        approved(
-            flow_plan.model_dump(),
-            "eastmoney:资金分档:SH,eastmoney:龙虎榜:SH",
-            ["SH.600519"],
-        )
-        is True
-    )
+    assert supported(Selection(source="tencent", datasets=["日线"], years=3).model_dump())
+    assert supported(flow_plan.model_dump())
+    assert not supported(dict(flow_plan.model_dump(), markets=["HK"]))
 
 
 def test_extended_online_feeds_normalize():

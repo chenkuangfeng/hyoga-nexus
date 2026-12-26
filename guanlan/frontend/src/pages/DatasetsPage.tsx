@@ -224,11 +224,6 @@ export function DatasetsPage({ tasks, daily }: { tasks: ScheduleTask[]; daily: R
                 .map((p) => (
                   <Tag key={p} color="blue">
                     {catalog?.names[p]}
-                    {!catalog?.verified.some((v) =>
-                      v.startsWith(p + ":" + ds + ":"),
-                    )
-                      ? " · 待验"
-                      : ""}
                   </Tag>
                 ))
             ) : (

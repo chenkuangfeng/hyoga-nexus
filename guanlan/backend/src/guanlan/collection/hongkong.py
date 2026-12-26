@@ -71,6 +71,8 @@ def collect(call, ds, symbol, start, end, cache):
                     continue
                 if period in headers or r.get("SECURITY_CODE", code) != code:
                     raise ValueError("identity")
+                # FISCAL_YEAR 也可能是财年结束月日，例如 12-31，不能直接写整数列。
+                fiscal = str(r.get("FISCAL_YEAR") or "")
                 headers[period] = {
                     "security_id": symbol,
                     "report_id": f"{symbol}/{period}",
@@ -79,7 +81,8 @@ def collect(call, ds, symbol, start, end, cache):
                     "period": r.get("REPORT_TYPE"),
                     "currency": r.get("CURRENCY"),
                     "standard": r.get("ACCOUNT_STANDARD"),
-                    "fiscal_year": r.get("FISCAL_YEAR"),
+                    "fiscal_year": int(fiscal) if len(fiscal) == 4 and fiscal.isdecimal() else None,
+                    "fiscal_year_raw": fiscal,
                 }
         cache[symbol] = headers
     headers = cache[symbol]
