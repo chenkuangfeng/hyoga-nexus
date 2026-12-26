@@ -581,6 +581,8 @@ def baostock(call, ds, market, symbols, start, end, cache):
         # 子进程识别到证券错配时保留错误类型，阻止自动切源。
         if proc.returncode == 42:
             raise ValueError("identity")
+        if proc.returncode == 43:
+            raise ValueError("incomplete")
         proc.check_returncode()
         yield from json.loads(proc.stdout)
 

@@ -1050,3 +1050,27 @@ def test_history_status_recovery(cfg, browser, monkeypatch):
             "SELECT earliest_date FROM sync_cursor WHERE dataset='交易状态:baostock'"
         ).fetchall()
     assert {row["earliest_date"] for row in dates} == {full[0]}
+
+
+def test_interrupted_master_no_write(cfg, browser, monkeypatch):
+    """模拟 SDK 子进程报告缺页，验证前页不能入库或推进市场水位。"""
+    import subprocess
+
+    from guanlan.collection import engine
+
+    def interrupted(args, **kwargs):
+        return subprocess.CompletedProcess(args, 43, stdout="[]")
+
+    monkeypatch.setattr(feeds.subprocess, "run", interrupted)
+    monkeypatch.setattr(engine, "gate", lambda *a: None)
+    url = "schedules/reference"
+    plan = {"source": "baostock", "datasets": ["证券"], "years": 1}
+    assert browser.patch(url, json={"collection": plan}).is_success
+    assert browser.post(url + "/run", headers={"Idempotency-Key": "master"}).is_success
+    assert jobs.run_one(cfg)
+    log = browser.get(url + "/logs").json()[0]
+    assert log["state"] == "failed"
+    assert [item["error"] for item in log["result"]] == ["incomplete", "incomplete"]
+    with cfg.db() as db:
+        assert not db.execute("SELECT 1 FROM security_master").fetchone()
+        assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()

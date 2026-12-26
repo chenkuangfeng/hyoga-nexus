@@ -3,24 +3,37 @@
 import contextlib
 import json
 import sys
+from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 from typing import Any
+
+
+def _rows(result: Any) -> Iterator[dict[str, str]]:
+    """遍历 SDK 游标，区分明确的空尾页和续页无响应。调用方须收齐再提交。"""
+    while result.error_code == "0" and result.next():
+        yield dict(zip(result.fields, result.get_row_data(), strict=True))
+    if result.error_code != "0":
+        raise ValueError("source_rejected")
+    page = getattr(result, "data", None)
+    if page:
+        from baostock.common.contants import BAOSTOCK_PER_PAGE_COUNT
+
+        # ResultData.next 仅在等于页容量时请求下一页。续页断线会保留旧页和成功码。
+        if len(page) == BAOSTOCK_PER_PAGE_COUNT and result.cur_row_num >= len(page):
+            raise ValueError("incomplete")
 
 
 def _calendar(result: Any, market: str, start: str, end: str) -> list[dict[str, str | bool]]:
     """收齐 SDK 各页后校验自然日闭区间，避免缺页仍以首尾日期推进水位。"""
     first, last = date.fromisoformat(start), date.fromisoformat(end)
     days: dict[date, bool] = {}
-    while result.error_code == "0" and result.next():
-        row = dict(zip(result.fields, result.get_row_data(), strict=True))
+    for row in _rows(result):
         day = date.fromisoformat(row["calendar_date"])
         flag = row["is_trading_day"]
         if day in days or not first <= day <= last or flag not in ("0", "1"):
             raise ValueError("invalid_calendar")
         days[day] = flag == "1"
-    if result.error_code != "0":
-        raise ValueError("source_rejected")
     if first > last or len(days) != (last - first).days + 1:
         raise ValueError("incomplete_calendar")
     return [
@@ -30,7 +43,7 @@ def _calendar(result: Any, market: str, start: str, end: str) -> list[dict[str, 
 
 
 def query(bs, ds, market, symbol, start, end):
-    """仅使用不复权日线，停牌日不伪造价格。"""
+    """按数据集生成标准记录。子进程完整消费生成器后才向父进程返回结果。"""
     code = symbol.lower()
     if ds == "日历":
         result = bs.query_trade_dates(start_date=start, end_date=end)
@@ -47,20 +60,23 @@ def query(bs, ds, market, symbol, start, end):
         result = bs.query_history_k_data_plus(
             code, fields, start_date=start, end_date=end, frequency="d", adjustflag="3"
         )
-    while result.error_code == "0" and result.next():
-        r = dict(zip(result.fields, result.get_row_data(), strict=True))
+    for r in _rows(result):
         if code and r["code"] != code:
             raise ValueError("identity")
         if ds == "证券":
             if r["code"].startswith(market.lower() + ".") and r["type"] == "1":
+                listed = date.fromisoformat(r["ipoDate"]) if r["ipoDate"] else None
+                delisted = date.fromisoformat(r["outDate"]) if r["outDate"] else None
+                if listed and delisted and listed > delisted:
+                    raise ValueError("invalid_listing_dates")
                 yield {
                     "security_id": r["code"].upper(),
                     "exchange": market,
                     "code": r["code"][3:],
                     "name": r["code_name"],
                     "valid_from": end,
-                    "list_date": r["ipoDate"],
-                    "delist_date": r["outDate"],
+                    "list_date": listed.isoformat() if listed else None,
+                    "delist_date": delisted.isoformat() if delisted else None,
                     "status": r["status"],
                     "observation_only": True,
                 }
@@ -110,8 +126,6 @@ def query(bs, ds, market, symbol, start, end):
                     for k in ("open", "high", "low", "close", "volume", "amount")
                 },
             )
-    if result.error_code != "0":
-        raise ValueError("source_rejected")
 
 
 if __name__ == "__main__":
@@ -126,6 +140,8 @@ if __name__ == "__main__":
             except ValueError as exc:
                 if str(exc) == "identity":
                     raise SystemExit(42) from exc
+                if str(exc) == "incomplete":
+                    raise SystemExit(43) from exc
                 raise
         finally:
             bs.logout()
