@@ -790,7 +790,7 @@ def test_adjust_factor_catalog_and_prices():
         assert catalog.candidates("baostock", "复权因子", market) == ["baostock"]
         assert len([
             ds for ds in OWNER if ds not in catalog.PUBLIC and market in choices["options"][ds].get("auto", [])
-        ]) == 27
+        ]) == 28
 
     prices = {0: ["2024-01-02,10,10", "2024-01-03,10,11"], 2: ["2024-01-03,10,33", "2024-01-02,10,20"]}
     code = "000001"
@@ -1303,3 +1303,81 @@ def test_local_calendar_recovery(cfg, browser, monkeypatch):
     calls.clear()
     run("done")
     assert not calls
+
+
+def test_bao_dividend_units():
+    """验证年度协议、每股字段、空值、范围与重复事件约束。"""
+    from guanlan.collection.catalog import candidates
+
+    class Sample:
+        error_code = "0"
+        fields = ("code", "dividOperateDate", "dividRegistDate", "dividPayDate",
+                  "dividCashPsBeforeTax", "dividStocksPs", "dividReserveToStockPs", "dividCashStock")
+
+        def query_dividend_data(self, code, year, yearType):
+            assert (code, year, yearType) == ("sz.000001", "2025", "operate")
+            return self
+
+        def next(self):
+            return bool(self.rows)
+
+        def get_row_data(self):
+            return self.rows.pop(0)
+
+    def read(*rows):
+        sample = Sample()
+        sample.rows = list(rows)
+        return list(bao_worker.query(sample, "公司行动", "SZ", "SZ.000001", "2025-01-01", "2025-06-30"))
+
+    assert candidates("auto", "公司行动", "HK") == ["eastmoney"]
+    assert candidates("auto", "公司行动", "SH") == ["baostock"]
+    assert candidates("auto", "公司行动", "BJ") == []
+    row = ["sz.000001", "2025-06-30", "2025-06-27", "2025-06-30", "0.515", "", "0.1", "10转1派5.15元"]
+    event, = read(row, [row[0], "2025-07-01", *row[2:]])
+    assert event["cash_per_share"] == "0.515" and event["transfer_ratio"] == "0.1"
+    assert "bonus_ratio" not in event and event["plan"] == row[-1]
+    assert read() == []
+    with pytest.raises(ValueError, match="identity"):
+        read(["sh.600519", *row[1:]])
+    with pytest.raises(ValueError, match="incomplete"):
+        read(row, row)
+    for value in ("NaN", "-1", "Infinity"):
+        with pytest.raises(ValueError, match="invalid_dividend"):
+            read([*row[:4], value, *row[5:]])
+
+
+def test_bao_dividend_years(cfg, browser, monkeypatch):
+    """跨年中断整股拒收，成功空年和其他证券独立推进。"""
+    from guanlan.collection.tables import table_name
+
+    symbols = [SYMBOL, "SH.600000", "SH.600001"]
+    plan = {"source": "baostock", "datasets": ["公司行动"], "years": 1, "symbols": symbols}
+    assert browser.patch("schedules/events", json={"collection": plan}).is_success
+    calls = {symbol: [] for symbol in symbols}
+
+    def fetch(call, ds, market, members, start, end, cache):
+        symbol, = members
+        calls[symbol].append((start, end))
+        if symbol == symbols[1]:
+            return []
+        if symbol == symbols[2] and len(calls[symbol]) == 2:
+            raise ValueError("incomplete")
+        return [{"security_id": symbol, "event_id": str(end), "ex_date": str(end),
+                 "record_date": str(end - timedelta(days=1)), "cash_per_share": "0.515"}]
+
+    monkeypatch.setitem(feeds.ADAPTERS, "baostock", fetch)
+    assert browser.post("schedules/events/run", headers={"Idempotency-Key": "dividend"}).is_success
+    assert jobs.run_one(cfg)
+    log = browser.get("schedules/events/logs").json()[0]
+    assert log["state"] == "partial", log
+    for ranges in calls.values():
+        assert len(ranges) == 2
+        assert all(lo.year == hi.year for lo, hi in ranges)
+        assert ranges[0][1] + timedelta(days=1) == ranges[1][0]
+    with cfg.db() as db:
+        cursors = db.execute("SELECT symbol FROM sync_cursor WHERE dataset='公司行动'").fetchall()
+        assert {r["symbol"] for r in cursors} == set(symbols[:2])
+        actual = db.execute(f'SELECT symbol,business_date,ex_date FROM "{table_name("公司行动")}"').fetchall()
+        assert len(actual) == 2 and all(
+            r["symbol"] == SYMBOL and r["business_date"] == r["ex_date"] for r in actual
+        )

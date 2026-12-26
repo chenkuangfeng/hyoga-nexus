@@ -84,7 +84,7 @@ FEEDS = {
     "sina": {"分钟": STOCK, **dict.fromkeys(STATEMENTS, STOCK)},
     "ths": dict.fromkeys(STATEMENTS, STOCK),
     "baostock": dict.fromkeys(
-        ["日历", "日线", "估值", "复权因子", "交易状态", "证券"], STOCK
+        ["日历", "日线", "估值", "复权因子", "交易状态", "证券", "公司行动"], STOCK
     ),
     "exchange_calendars": {"日历": "SH HK"},
     "chinamoney": {"汇率": "SH SZ HK"},

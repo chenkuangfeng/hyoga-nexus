@@ -42,9 +42,53 @@ def _calendar(result: Any, market: str, start: str, end: str) -> list[dict[str, 
     ]
 
 
+def _dividends(bs: Any, symbol: str, first: date, last: date) -> Iterator[dict]:
+    """按除权年份查询一只股票，保留每股税前金额和方案原文，缺项不补零。"""
+    if first.year != last.year or first > last or not symbol.startswith(("SH.", "SZ.")):
+        raise ValueError("invalid_period")
+    result = bs.query_dividend_data(code=symbol.lower(), year=str(first.year), yearType="operate")
+    seen = set()
+    for r in _rows(result):
+        if r["code"] != symbol.lower():
+            raise ValueError("identity")
+        day = date.fromisoformat(r["dividOperateDate"])
+        if day.year != first.year or day in seen:
+            raise ValueError("incomplete")
+        seen.add(day)
+        if not first <= day <= last:
+            continue
+        event = {
+            "security_id": symbol,
+            "event_id": f"{symbol}/dividend/{day}",
+            "action_type": "分红送转",
+            "stage": "已除权除息",
+            "ex_date": str(day),
+            "record_date": r.get("dividRegistDate"),
+            "pay_date": r.get("dividPayDate"),
+            "plan": r.get("dividCashStock"),
+            "plan_announcement": r.get("dividPlanAnnounceDate"),
+            "stock_market_date": r.get("dividStockMarketDate"),
+        }
+        for field, source in (
+            ("cash_per_share", "dividCashPsBeforeTax"),
+            ("bonus_ratio", "dividStocksPs"),
+            ("transfer_ratio", "dividReserveToStockPs"),
+        ):
+            raw = r[source]
+            if raw not in (None, "", "-", "--"):
+                value = Decimal(raw)
+                if not value.is_finite() or value < 0:
+                    raise ValueError("invalid_dividend")
+                event[field] = str(value)
+        yield event
+
+
 def query(bs, ds, market, symbol, start, end):
     """按数据集生成标准记录。子进程完整消费生成器后才向父进程返回结果。"""
     code = symbol.lower()
+    if ds == "公司行动":
+        yield from _dividends(bs, symbol, date.fromisoformat(start), date.fromisoformat(end))
+        return
     if ds == "日历":
         result = bs.query_trade_dates(start_date=start, end_date=end)
         yield from _calendar(result, market, start, end)

@@ -624,7 +624,7 @@ def run(cfg, task):
     parts = []
     event_markets: dict[str, list[str]] = {}
     for ds, m, syms in targets:
-        if ds == "交易状态" and plan["source"] != "csv":
+        if ds in ("交易状态", "公司行动") and plan["source"] != "csv":
             # 逐股隔离来源切换，避免一只股票的成功推进其他股票的历史水位。
             parts.extend((ds, m, [s], s) for s in syms)
             continue
@@ -692,7 +692,7 @@ def run(cfg, task):
                 except Stopped:
                     item["error"] = "scope_changed"
                     break
-            if ds in events.STOCK_FILTERS and symbol:
+            if (ds in events.STOCK_FILTERS or ds == "公司行动") and symbol:
                 item["symbol"] = f"{symbol} · {ds}"
             choices = candidates(plan["source"], ds, market)
             if ds == "日线" and "daily_end" not in task["payload"]:
@@ -795,6 +795,14 @@ def run(cfg, task):
                         item.pop("error", None)
                         break
 
+                    dividends = ds == "公司行动" and source == "baostock"
+                    if dividends:
+                        # SDK 只支持整年查询。各年度各走一次出站授权，读完后逐股提交。
+                        window_groups = {
+                            (max(lo, date(year, 1, 1)), min(hi, date(year, 12, 31))): members
+                            for (lo, hi), members in window_groups.items()
+                            for year in range(lo.year, hi.year + 1)
+                        }
                     batch_by_key: dict[str, dict] = {}
                     completed_windows = []
                     for (win_start, win_end), win_symbols in window_groups.items():
@@ -830,7 +838,7 @@ def run(cfg, task):
                         if received_in_window or ds != "交易状态" or source != "baostock":
                             completed_windows.append((win_start, win_end, win_symbols))
                     batch = list(batch_by_key.values())
-                    if not batch:
+                    if not batch and not dividends:
                         raise ValueError("no_data")
                 except Stopped:
                     stopped = True
