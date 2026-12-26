@@ -23,7 +23,7 @@
 hot_money/ 下 domain 定义事件，providers 与 ingestion 分离原始采集和清洗，registry 管标签，analytics 负责统计，research 负责回放和案例，alerts 负责提醒，repository/service/schemas 供 REST 与 MCP 共用。
 
 - hm_seats、hm_seat_aliases、hm_traders、hm_trader_seats 存营业部、历史别名、研究标签及多对多关联。用源代码映射稳定 ID，名称匹配仅生成候选。关联带来源、有效区间、录入时间、置信等级、版本和审核人。机构专用、互联互通、知名游资、量化、散户集中营业部、协同候选六类可多选，允许未知。昵称、拉萨地区或营业部名称均不足以认定个人、账户性质或合谋。
-- hm_billboards 保存交易所、证券、起止日、窗口类型、原因集合、披露时间和原文版本。hm_billboard_entries 保存源行 ID、方向、排名、席位、买入、卖出、净额和成交比例。盘后逐市场拉清单，再按证券、日期、原因及窗口取两侧明细，逐页校验总数。历史目标 5–10 年，按年/月断点回补，缺日列在覆盖日历。港股入口显示不适用。
+- hm_billboards 保存交易所、证券、起止日、窗口类型、原因集合、披露时间和原文版本。hm_billboard_entries 保存源行 ID、方向、排名、席位、买入、卖出、净额和成交比例。盘后逐市场拉清单，再按证券、日期、原因及窗口取两侧明细，逐页校验总数。仅榜单披露历史目标 5–10 年，按年/月断点回补，缺日列在覆盖日历。港股入口显示不适用。仅命中[动态池规则](collection.md)或存在独立授权需求才补个股行情。风格和后续表现标注有行情子样本的筛选偏差。
 - hm_seat_daily_stats、hm_style_profiles、hm_cooccurrences、hm_event_returns 分开保存当时特征与后验结果。hm_research_cases、hm_watchlists、hm_alert_rules、hm_alert_events 归个人。所有派生表包含版本、快照和算法标识，迟到更正重算受影响窗口，历史报告保持原快照。
 
 ### 去重与对账验收例
