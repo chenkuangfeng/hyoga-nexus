@@ -236,6 +236,11 @@ def normalize(ds, market, row):
             raise ValueError("invalid_period")
         if row.get("list_date") and row.get("delist_date") and row["list_date"] > row["delist_date"]:
             raise ValueError("invalid_period")
+    if ds == "日线":
+        # 停牌时可为零，缺失值已按字典移除。涨跌额和涨跌幅允许为负。
+        for field in ("raw_volume", "volume", "amount", "turnover", "amplitude"):
+            if field in row and Decimal(row[field]) < 0:
+                raise ValueError("invalid_bar")
     if ds in ("分钟", "日线") or (ds == "指数" and {"open", "high", "low", "close"} <= row.keys()):
         o, h, l, c = (Decimal(row[k]) for k in ("open", "high", "low", "close"))
         if not 0 < l <= min(o, c) <= max(o, c) <= h:

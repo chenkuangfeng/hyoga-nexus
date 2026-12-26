@@ -1678,3 +1678,47 @@ def test_duplicate_daily_window(cfg, browser, monkeypatch, source, closing):
             assert log["state"] == "failed"
             assert not rows
             assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
+
+
+@pytest.mark.parametrize("field", ["raw_volume", "volume", "amount", "turnover", "amplitude"])
+def test_daily_nonnegative_fields(field):
+    """可选量额缺失不补零，负涨跌字段不影响非负检查。"""
+    from guanlan.collection.engine import normalize
+
+    bar = {"security_id": SYMBOL, "trade_date": str(DAY), "adjust": "none",
+           "open": "6", "close": "5", "high": "7", "low": "4",
+           "change": "-1", "change_pct": "-0.16"}
+    for value in ("0", "1.25", "--"):
+        body = normalize("日线", "SH", {**bar, field: value})[3]
+        assert body.get(field) == (None if value == "--" else value)
+    with pytest.raises(ValueError, match="invalid_bar"):
+        normalize("日线", "SH", {**bar, field: "-0.001"})
+
+
+@pytest.mark.parametrize("source", ["eastmoney", "csv"])
+def test_negative_daily_batch(cfg, browser, monkeypatch, tmp_path, source):
+    """同批第二行异常，第一行也不能提交或推进日线水位。"""
+    cfg.inbox = str(tmp_path)
+    plan = {"source": source, "datasets": ["日线"], "symbols": [SYMBOL],
+            "markets": ["SH"], "years": 1}
+    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    rows = [{"security_id": SYMBOL, "trade_date": str(DAY - timedelta(days=i)),
+             "adjust": "none", "open": "5", "close": "6", "high": "7", "low": "4",
+             "amount": amount} for i, amount in [(3, "100"), (2, "-1")]]
+    if source == "csv":
+        import csv
+
+        with (tmp_path / "日线-SH.csv").open("w", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+    else:
+        monkeypatch.setitem(feeds.ADAPTERS, source, lambda *_: rows)
+    assert browser.post("schedules/prices/run", headers={"Idempotency-Key": "negative"}).is_success
+    assert jobs.run_one(cfg)
+    log = browser.get("schedules/prices/logs").json()[0]
+    assert log["state"] == "failed"
+    assert log["result"][0]["error"] == "invalid_bar"
+    with cfg.db() as db:
+        assert not db.execute("SELECT 1 FROM daily_bar").fetchone()
+        assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
