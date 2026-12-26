@@ -1,0 +1,115 @@
+"""按浏览权限核对实际入库范围。只读本地业务表，不从请求水位推测完整性。"""
+
+from collections import Counter
+from datetime import date, datetime
+
+from psycopg import Connection
+
+from ..market.windows import ZONE, cutoff
+from .catalog import OWNERS
+from .query import browse_scope
+from .tables import table_name
+
+
+def daily_gaps(db: Connection, scope: dict) -> dict | None:
+    """仅核对范围内单股。日历缺失单列，停牌资料不全时只能识别疑似缺口。"""
+    symbol = scope["filter"]
+    market = symbol.partition(".")[0]
+    if (
+        not symbol
+        or market not in scope["markets"]
+        or (scope["symbols"] and symbol not in scope["symbols"])
+    ):
+        return None
+    args = {
+        **scope,
+        "market": market,
+        "hi": min(scope["hi"], cutoff(datetime.now(ZONE))),
+    }
+    # 只使用最近一条有挂牌边界的观测，避免把多次挂牌拼成一个区间。
+    listing = db.execute(
+        """SELECT list_date,delist_date FROM security_master
+           WHERE symbol=%(filter)s AND (list_date IS NOT NULL OR delist_date IS NOT NULL)
+           ORDER BY business_date DESC,id DESC LIMIT 1""",
+        args,
+    ).fetchone()
+    if listing:
+        args["lo"] = max(args["lo"], listing["list_date"] or date.min)
+        args["hi"] = min(args["hi"], listing["delist_date"] or date.max)
+    rows = db.execute(
+        """SELECT c.business_date AS day,c.is_open,b.day IS NOT NULL AS present,s.suspended
+           FROM trade_calendar c
+           LEFT JOIN daily_bar b ON b.symbol=%(filter)s AND b.day=c.business_date
+           LEFT JOIN security_status s ON s.symbol=%(filter)s AND s.business_date=c.business_date
+           WHERE c.market=%(market)s AND c.business_date BETWEEN %(lo)s AND %(hi)s
+           ORDER BY c.business_date DESC""",
+        args,
+    ).fetchall()
+    missing = [
+        r["day"]
+        for r in rows
+        if r["is_open"] and not r["present"] and not r["suspended"]
+    ]
+    known = sum(r["is_open"] is not None for r in rows)
+    return {
+        "missing": missing,
+        "unknown": max(0, (args["hi"] - args["lo"]).days + 1 - known),
+        "open_days": sum(bool(r["is_open"]) for r in rows),
+        "can_repair": scope["source"] != "csv",
+    }
+
+
+def report(
+    db: Connection,
+    dataset: str,
+    symbol: str,
+    lower: date | None,
+    upper: date | None,
+    page: int,
+) -> dict:
+    """按市场、证券分页汇总，保留计划内零记录证券。失败尝试按所属任务组统计。"""
+    args = browse_scope(db, dataset, symbol, lower, upper, page)
+    if not args:
+        return {"rows": [], "total": 0, "failures": [], "gaps": None}
+    if args["lo"] > args["hi"]:
+        return {"rows": [], "total": 0, "failures": [], "gaps": None}
+    table = table_name(dataset)
+    daily = dataset == "日线"
+    market = "split_part(symbol,'.',1)" if daily else "market"
+    day = "day" if daily else "business_date"
+    # 表名由字典白名单决定。公共表按实收主体展示，不展开证券字典。
+    rows = db.execute(
+        f"""WITH facts AS (
+              SELECT {market} AS market,symbol,{day} AS day,provider FROM "{table}"
+              WHERE {market}=ANY(%(markets)s) AND {day} BETWEEN %(lo)s AND %(hi)s
+              AND (cardinality(%(symbols)s::text[])=0 OR symbol=ANY(%(symbols)s::text[]))
+              AND (%(filter)s='' OR symbol=%(filter)s)
+              UNION ALL
+              SELECT split_part(s,'.',1),s,NULL,NULL FROM unnest(%(symbols)s::text[]) s
+              WHERE split_part(s,'.',1)=ANY(%(markets)s) AND (%(filter)s='' OR s=%(filter)s)
+            )
+            SELECT market,symbol,min(day) AS first,max(day) AS last,count(day) AS records,
+                   array_agg(DISTINCT provider) FILTER (WHERE provider IS NOT NULL) AS sources,
+                   count(*) OVER() AS total
+            FROM facts GROUP BY market,symbol ORDER BY count(day),market,symbol
+            LIMIT 50 OFFSET %(offset)s""",
+        args,
+    ).fetchall()
+    failures = Counter()
+    for job in db.execute(
+        """SELECT result FROM job WHERE schedule_code=ANY(%s) AND finished_at IS NOT NULL
+           ORDER BY finished_at DESC,id DESC LIMIT 20""",
+        (sorted(OWNERS[dataset]),),
+    ):
+        for item in job["result"] or []:
+            for attempt in item.get("attempts", []):
+                if attempt.get("error"):
+                    failures[attempt["provider"]] += 1
+    return {
+        "rows": rows,
+        "total": rows[0]["total"] if rows else 0,
+        "failures": [{"provider": p, "count": n} for p, n in failures.most_common()],
+        "gaps": daily_gaps(db, args) if daily and args["filter"] else None,
+        "lower": args["lo"],
+        "upper": args["hi"],
+    }

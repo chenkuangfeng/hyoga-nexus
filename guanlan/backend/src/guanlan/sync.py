@@ -46,11 +46,14 @@ def collect(settings, task, client, symbol, result, check, authorize):
         requests_per_minute=task["payload"]["rate"], blocked=blocked, on_limit=cool_down
     )
     start = market.start_date(to, result["years"])
-    for lo, hi in market.windows(
-        start, to, bounds.get("requested_from"), bounds.get("latest")
-    ):
+    repair = task["payload"].get("repair")
+    intervals = market.windows(start, to, bounds.get("requested_from"), bounds.get("latest"))
+    if repair:
+        day = datetime.fromisoformat(repair["day"]).date()
+        intervals = [(day, day)]
+    for lo, hi in intervals:
         page = router.fetch(client, symbol, lo, hi, authorize, result["attempts"])
         with settings.db() as db:
             check(db)
-            result["written"] += market.save(db, task["id"], symbol, lo, page)
+            result["written"] += market.save(db, task["id"], symbol, None if repair else lo, page)
             result["received"] += len(page.rows)

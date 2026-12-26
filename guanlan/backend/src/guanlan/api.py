@@ -19,7 +19,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import jobs, market, schedules, service, watchlist
 from .background import background
-from .collection import engine, query
+from .collection import coverage, engine, query
 from .collection.catalog import Selection, supported
 from .config import Settings
 
@@ -279,6 +279,28 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         db: Connection = authenticated,
     ):
         return query.records(db, dataset, symbol, lower, upper, page, history)
+
+    @app.get("/api/v1/datasets/{dataset}/coverage")
+    def dataset_coverage(
+        dataset: str, symbol: str = "", lower: date | None = None, upper: date | None = None,
+        page: int = 1, db: Connection = authenticated,
+    ):
+        """按数据浏览范围返回本地实收分布和单股日线疑似缺口。"""
+        return coverage.report(db, dataset, symbol, lower, upper, page)
+
+    @app.post("/api/v1/market/{symbol}/repair/{day}/run", status_code=202)
+    def repair_daily(
+        symbol: str, day: date, idempotency_key: str = Header(min_length=1, max_length=100),
+        db: Connection = authenticated,
+    ):
+        """仅提交计划范围内的单日缺口，重复请求复用同一任务。"""
+        job_id = engine.enqueue(
+            db, "prices", f"repair:{symbol}:{day}:{idempotency_key}", "manual",
+            repair=(symbol, day),
+        )
+        if not job_id:
+            raise HTTPException(409, "gap_unavailable")
+        return {"id": job_id}
 
     @app.get("/api/v1/market")
     def quotes(db: Connection = authenticated):

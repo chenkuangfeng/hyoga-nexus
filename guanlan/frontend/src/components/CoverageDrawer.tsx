@@ -1,0 +1,239 @@
+import { useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import {
+  Alert,
+  Button,
+  Drawer,
+  List,
+  Popconfirm,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from "antd";
+import { request } from "../api";
+
+interface CoverageRow {
+  market: string;
+  symbol: string;
+  records: number;
+  first: string | null;
+  last: string | null;
+  sources: string[] | null;
+}
+
+interface Report {
+  rows: CoverageRow[];
+  total: number;
+  lower: string;
+  upper: string;
+  failures: { provider: string; count: number }[];
+  gaps: null | {
+    missing: string[];
+    unknown: number;
+    open_days: number;
+    can_repair: boolean;
+  };
+}
+
+/** 按当前浏览条件查询实收范围，仅在用户确认后派发单日补采。 */
+export function CoverageDrawer({
+  dataset,
+  filters,
+  close,
+}: {
+  dataset: string;
+  filters: string;
+  close: () => void;
+}) {
+  const [selected, select] = useState("");
+  const [page, setPage] = useState(1);
+  const params = new URLSearchParams(filters);
+  params.set("page", String(selected ? 1 : page));
+  if (selected) params.set("symbol", selected);
+  const symbol = (params.get("symbol") || "").trim().toUpperCase();
+  const report = useQuery({
+    queryKey: ["collection", "coverage", dataset, params.toString()],
+    queryFn: () =>
+      request<Report>(
+        "datasets/" + encodeURIComponent(dataset) + "/coverage?" + params,
+      ),
+  });
+  const repair = useMutation({
+    mutationFn: (day: string) =>
+      request<{ id: number }>(
+        "market/" + encodeURIComponent(symbol) + "/repair/" + day + "/run",
+        "POST",
+      ),
+  });
+  const data = report.data;
+  const gaps = data?.gaps;
+  return (
+    <Drawer
+      open
+      title={dataset + " · 数据覆盖"}
+      width="min(760px, 100vw)"
+      onClose={close}
+      extra={
+        <Button
+          loading={report.isFetching}
+          onClick={() => {
+            repair.reset();
+            void report.refetch();
+          }}
+        >
+          刷新覆盖
+        </Button>
+      }
+    >
+      <Space direction="vertical" size={16} style={{ width: "100%" }}>
+        {report.isError && (
+          <Alert showIcon type="error" message="覆盖查询失败，请刷新重试" />
+        )}
+        {selected && (
+          <Button
+            onClick={() => {
+              select("");
+              repair.reset();
+            }}
+          >
+            返回覆盖列表
+          </Button>
+        )}
+        {data?.lower && (
+          <Typography.Text type="secondary">
+            查询区间　{data.lower} 至 {data.upper} · 按实际入库记录统计
+          </Typography.Text>
+        )}
+        {data && (
+          <Space wrap>
+            <Typography.Text>
+              所属任务组近 20 次执行的来源失败次数
+            </Typography.Text>
+            {data.failures.length ? (
+              data.failures.map((f) => (
+                <Tag key={f.provider} color="orange">
+                  {f.provider} · {f.count} 次
+                </Tag>
+              ))
+            ) : (
+              <Tag>无失败记录</Tag>
+            )}
+          </Space>
+        )}
+        <Table<CoverageRow>
+          size="small"
+          loading={report.isFetching}
+          dataSource={data?.rows || []}
+          rowKey={(r) => r.market + ":" + r.symbol}
+          scroll={{ x: 610 }}
+          locale={{ emptyText: "当前范围没有可展示的覆盖记录" }}
+          pagination={{
+            current: selected ? 1 : page,
+            pageSize: 50,
+            total: data?.total ?? 0,
+            showSizeChanger: false,
+            hideOnSinglePage: true,
+            onChange: setPage,
+          }}
+          columns={[
+            { title: "市场", dataIndex: "market" },
+            {
+              title: "证券",
+              dataIndex: "symbol",
+              render: (value: string) => value || "市场公共",
+            },
+            { title: "实收条数", dataIndex: "records", align: "right" },
+            { title: "首日", dataIndex: "first", render: (v) => v ?? "—" },
+            { title: "末日", dataIndex: "last", render: (v) => v ?? "—" },
+            { title: "来源", render: (_, r) => r.sources?.join("、") || "—" },
+            ...(dataset === "日线" && !symbol
+              ? [
+                  {
+                    title: "核对",
+                    render: (_: unknown, r: CoverageRow) => (
+                      <Button
+                        type="link"
+                        size="small"
+                        onClick={() => select(r.symbol)}
+                      >
+                        查看缺口
+                      </Button>
+                    ),
+                  },
+                ]
+              : []),
+          ]}
+        />
+        {gaps && (
+          <>
+            <Alert
+              showIcon
+              type={gaps.unknown || gaps.missing.length ? "warning" : "info"}
+              message={
+                symbol +
+                " · 已知开市 " +
+                gaps.open_days +
+                " 天 · 疑似缺口 " +
+                gaps.missing.length +
+                " 天"
+              }
+              description={
+                "缺少日历依据 " +
+                gaps.unknown +
+                " 天。仅核对截至上海时间 18 时已收盘的开市日，排除已知停牌和挂牌范围外日期。资料不全时请先核实。"
+              }
+            />
+            {repair.isError && (
+              <Alert type="error" showIcon message={repair.error.message} />
+            )}
+            {repair.data && (
+              <Alert
+                type="success"
+                showIcon
+                message={"补采任务 #" + repair.data.id + " 已提交"}
+                description="请在计划任务中查看执行结果，完成后刷新覆盖。"
+              />
+            )}
+            {gaps.missing.length > 0 && (
+              <List
+                dataSource={gaps.missing}
+                pagination={{
+                  pageSize: 10,
+                  hideOnSinglePage: true,
+                  showSizeChanger: false,
+                }}
+                renderItem={(day) => (
+                  <List.Item>
+                    <Typography.Text>{day}</Typography.Text>
+                    {gaps.can_repair ? (
+                      <Popconfirm
+                        title={"补采 " + symbol + " 在 " + day + " 的日线？"}
+                        description="沿用行情计划的来源和限速，仅请求这一天。"
+                        okText="确认补采"
+                        cancelText="取消"
+                        onConfirm={() => repair.mutate(day)}
+                      >
+                        <Button
+                          disabled={
+                            repair.isPending ||
+                            (repair.isSuccess && repair.variables === day)
+                          }
+                          size="small"
+                        >
+                          补采
+                        </Button>
+                      </Popconfirm>
+                    ) : (
+                      <Tag>请通过 CSV 补录</Tag>
+                    )}
+                  </List.Item>
+                )}
+              />
+            )}
+          </>
+        )}
+      </Space>
+    </Drawer>
+  );
+}

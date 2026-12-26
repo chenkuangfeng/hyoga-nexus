@@ -9,7 +9,7 @@ from ..service import daily_symbols
 from .contracts import Page
 
 
-def save(db: Connection, job_id: int, symbol: str, start: date, page: Page) -> int:
+def save(db: Connection, job_id: int, symbol: str, start: date | None, page: Page) -> int:
     """无版本直接覆盖写入 daily_bar（主键不含 provider），保留已有非空补充列。"""
     count = db.execute(
         """
@@ -79,6 +79,9 @@ def save(db: Connection, job_id: int, symbol: str, start: date, page: Page) -> i
             Jsonb(page.rows),
         ),
     ).rowcount
+    # 定点补采只写事实，不声明此前整段历史已请求。
+    if start is None:
+        return count
     db.execute(
         """INSERT INTO daily_source VALUES (%s,%s,%s,%s) ON CONFLICT(symbol) DO UPDATE
       SET name=excluded.name,checked_at=excluded.checked_at,

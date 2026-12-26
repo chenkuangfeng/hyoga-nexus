@@ -14,6 +14,7 @@ export const queryClient = new QueryClient({
 });
 
 const ERROR_MESSAGES: Record<string, string> = {
+  gap_unavailable: "缺口已变化、超出计划范围或任务正在执行，请刷新覆盖后重试。",
   unsupported_source:"当前来源暂不支持所选数据集或市场",
   busy_or_empty: "请设置任务范围或等待当前同步结束",
   invalid_login: "密码错误或尚未初始化账号",

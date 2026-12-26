@@ -17,6 +17,7 @@ import {
 } from "antd";
 import { request } from "../api";
 import { onlineDatasetsForGroup, useCatalog } from "../collection";
+import { CoverageDrawer } from "../components/CoverageDrawer";
 import { FieldDictionary } from "../components/FieldDictionary";
 import type { ScheduleTask } from "../types";
 
@@ -83,6 +84,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
   const [bounds, setBounds] = useState(["", ""]);
   const [page, setPage] = useState(1);
   const [showAllFields, setShowAllFields] = useState(false);
+  const [coverage, setCoverage] = useState(false);
   const [detail, setDetail] = useState<Fact>();
   const active =
     groups.find((t) => t.code === group) ??
@@ -124,6 +126,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
       subTitle="按七类计划任务分组直读 56 张独立业务表（无版本直更，保留最新来源与更新时间）。"
       extra={[
         <FieldDictionary key="fields" />,
+        <Button key="coverage" disabled={!configured} onClick={() => setCoverage(true)}>数据覆盖</Button>,
         <Button
           key="refresh"
           loading={result.isFetching}
@@ -134,6 +137,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
         </Button>,
       ]}
     >
+      {coverage && configured && <CoverageDrawer dataset={ds} filters={query.toString()} close={() => setCoverage(false)} />}
       <ProCard>
         <Space direction="vertical" size={16} style={{ width: "100%" }}>
           <Space wrap>

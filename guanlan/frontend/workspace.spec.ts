@@ -410,6 +410,20 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         },
       });
     }
+    if (decodeURIComponent(path) === "datasets/日线/coverage") {
+      return route.fulfill({ json: {
+        lower: "2026-01-01", upper: "2026-12-25", total: 1,
+        rows: [{ market: "SH", symbol: "SH.600519", records: 0, first: null, last: null, sources: null }],
+        failures: [{ provider: "eastmoney", count: 2 }],
+        gaps: url.searchParams.get("symbol") === "SH.600519"
+          ? { missing: ["2026-12-24"], unknown: 3, open_days: 1, can_repair: true }
+          : null,
+      } });
+    }
+    if (path === "market/SH.600519/repair/2026-12-24/run" && req.method() === "POST") {
+      expect(req.headers()["idempotency-key"]).toBeTruthy();
+      return route.fulfill({ status: 202, json: { id: 119 } });
+    }
     if (decodeURIComponent(path).startsWith("datasets/")) {
       records.push(decodeURIComponent(path));
       return route.fulfill({ json: { total: 0, configured: true, rows: [] } });
@@ -555,6 +569,16 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await page.locator(".ant-select-item-option").filter({ hasText: /^日线$/ }).click();
   await expect(page.getByText("当前条件没有已入库的记录")).toBeVisible();
   expect(records).toEqual(["datasets/日线"]);
+  await page.getByRole("button", { name: "数据覆盖" }).click();
+  const coverage = page.getByRole("dialog").filter({ hasText: "日线 · 数据覆盖" });
+  await expect(coverage).toContainText("eastmoney · 2 次");
+  await coverage.getByText("查看缺口").click();
+  await expect(coverage).toContainText("缺少日历依据 3 天");
+  await coverage.getByRole("button", { name: /补\s*采/ }).click();
+  await page.getByText("确认补采", { exact: true }).click();
+  await expect(coverage).toContainText("补采任务 #119 已提交");
+  await page.keyboard.press("Escape");
+  await expect(coverage).toBeHidden();
   await page.getByRole("link", { name: "我的自选" }).click();
 
   // 3. 点开自选股进入个股综合总览页签

@@ -551,6 +551,9 @@ def test_daily_network_fallback(cfg, browser, monkeypatch):
     assert len(calls) == 2 and item["retries"] == 1
     assert item["attempts"][0] == {"provider": "eastmoney", "error": "network_error"}
     assert item["attempts"][1]["provider"] == "tencent"
+    assert browser.get("datasets/日线/coverage").json()["failures"] == [
+        {"provider": "eastmoney", "count": 1}
+    ]
 
 
 def test_public_and_stock_scopes():
@@ -1074,3 +1077,116 @@ def test_interrupted_master_no_write(cfg, browser, monkeypatch):
     with cfg.db() as db:
         assert not db.execute("SELECT 1 FROM security_master").fetchone()
         assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
+
+
+@pytest.mark.parametrize("source", ["eastmoney", "tencent"])
+def test_coverage_repair(cfg, browser, tmp_path, monkeypatch, source):
+    """日历区分休市、停牌和未知日期，单日补采不扩展常规水位。"""
+    from guanlan.market.contracts import RawDaily
+    from guanlan.market.providers import tencent
+
+    cfg.inbox = str(tmp_path)
+    day = DAY - timedelta(days=7)
+    days = [str(day + timedelta(days=i)) for i in range(5)]
+    plan = {"source": "csv", "markets": ["SH"], "years": 1, "datasets": ["日历"]}
+    assert browser.patch("schedules/reference", json={"collection": plan}).is_success
+    (tmp_path / "日历-SH.csv").write_text(
+        "exchange,calendar_date,is_open\n" +
+        "".join(f"SH,{d},{int(i != 1)}\n" for i, d in enumerate(days[:4]))
+    )
+    job = browser.post("schedules/reference/run", headers={"Idempotency-Key": "calendar"}).json()
+    assert jobs.run_one(cfg)
+    assert browser.get("datasets/日历/coverage").json()["rows"][0]["records"] == 4
+    with cfg.db() as db:
+        db.execute(
+            """INSERT INTO security_status(market,symbol,business_date,provider,identity_key,
+               job_id,security_id,trade_date,suspended)
+               VALUES ('SH',%s,%s,'csv','test',%s,%s,%s,true)""",
+            (SYMBOL, days[2], job["id"], SYMBOL, days[2]),
+        )
+    plan = {"source": source, "datasets": ["日线"], "years": 1, "symbols": [SYMBOL]}
+    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    url = f"datasets/日线/coverage?symbol={SYMBOL}&lower={days[0]}&upper={days[4]}"
+    report = browser.get(url).json()
+    assert report["rows"][0]["records"] == 0
+    assert report["gaps"]["missing"] == [days[3], days[0]]
+    assert report["gaps"]["unknown"] == 1
+    assert browser.get(url.replace(SYMBOL, "SH.600000")).json()["gaps"] is None
+
+    def submit(d, symbol=SYMBOL, key="once"):
+        return browser.post(f"market/{symbol}/repair/{d}/run", headers={"Idempotency-Key": key})
+
+    for d in (days[1], days[2], days[4]):
+        assert submit(d).status_code == 409
+    assert submit(days[0], "SH.600000").status_code == 409
+    task = submit(days[0])
+    assert task.status_code == 202 and submit(days[0]).json() == task.json()
+    calls = []
+
+    def fetch(call, ds, market, symbols, start, end, cache):
+        calls.append((symbols, start, end))
+        return [{"security_id": SYMBOL, "trade_date": str(start), "adjust": "none",
+                 "open": "5", "close": "6", "high": "7", "low": "4"}]
+
+    def backup(client, symbol, start, end):
+        calls.append(([symbol], start, end))
+        return RawDaily(symbol, "样本", "CNY", [[str(start), "5", "6", "7", "4"]])
+
+    monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", fetch)
+    monkeypatch.setattr(tencent, "primary", backup)
+    assert jobs.run_one(cfg)
+    assert calls == [([SYMBOL], day, day)]
+    after = browser.get(url).json()
+    assert after["gaps"]["missing"] == [days[3]]
+    assert after["rows"][0]["first"] == days[0]
+    assert submit(days[0], key="again").status_code == 409
+    with cfg.db() as db:
+        assert not db.execute("SELECT 1 FROM sync_cursor WHERE dataset='日线'").fetchone()
+        assert not db.execute("SELECT 1 FROM daily_source").fetchone()
+    assert submit(days[3]).is_success
+    # 入队后补入的退市信息应阻止已失效的请求。
+    with cfg.db() as db:
+        db.execute(
+            """INSERT INTO security_master(market,symbol,business_date,provider,identity_key,
+               job_id,security_id,valid_from,list_date,delist_date)
+               VALUES ('SH',%s,%s,'csv','master',%s,%s,%s,%s,%s)""",
+            (SYMBOL, DAY, job["id"], SYMBOL, DAY, days[0], days[2]),
+        )
+    assert browser.get(url).json()["gaps"]["missing"] == []
+    assert jobs.run_one(cfg)
+    log = browser.get("schedules/prices/logs").json()[0]
+    assert log["result"][0]["skipped"] == "gap_unavailable"
+    with cfg.db() as db:
+        db.execute("DELETE FROM security_master WHERE identity_key='master'")
+    assert submit(days[3], key="changed").is_success
+    plan["symbols"] = ["SH.600000"]
+    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    assert jobs.run_one(cfg)
+    assert len(calls) == 1
+
+
+def test_gap_watchlist_revoked(cfg, browser, tmp_path, monkeypatch):
+    """空自选不泄露范围，日历未知不臆测，退池后重加入不恢复排队授权。"""
+    cfg.inbox = str(tmp_path)
+    plan = {"source": "eastmoney", "datasets": ["日线"], "years": 1}
+    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    day = DAY - timedelta(days=8)
+    url = f"datasets/日线/coverage?symbol={SYMBOL}&lower={day}&upper={day}"
+    assert browser.get(url).json()["gaps"] is None
+    assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
+    gaps = browser.get(url).json()["gaps"]
+    assert gaps["unknown"] == 1 and gaps["missing"] == []
+    (tmp_path / "日历-SH.csv").write_text(f"exchange,calendar_date,is_open\nSH,{day},1\n")
+    calendar = {"source": "csv", "markets": ["SH"], "years": 1, "datasets": ["日历"]}
+    assert browser.patch("schedules/reference", json={"collection": calendar}).is_success
+    assert browser.post("schedules/reference/run", headers={"Idempotency-Key": "dates"}).is_success
+    assert jobs.run_one(cfg)
+    assert browser.post(
+        f"market/{SYMBOL}/repair/{day}/run", headers={"Idempotency-Key": "repair"}
+    ).is_success
+    assert browser.delete(f"watchlist/items/{SYMBOL}").is_success
+    assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
+    monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", lambda *a: pytest.fail("unexpected request"))
+    assert jobs.run_one(cfg)
+    log = browser.get("schedules/prices/logs").json()[0]
+    assert log["result"][0]["error"] == "scope_changed"

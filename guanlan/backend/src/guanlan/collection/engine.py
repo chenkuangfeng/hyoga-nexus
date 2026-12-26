@@ -17,7 +17,7 @@ from ..market.pacing import SourceError, cooldown, reserve
 from ..market.routing import retry_seconds
 from ..market.windows import ZONE, cutoff, start_date
 from ..service import audit
-from . import events, feeds
+from . import coverage, events, feeds, query
 from .catalog import (
     OWNER,
     SCHEMA,
@@ -39,7 +39,7 @@ class Stopped(Exception):
     """执行租约或范围不再有效。"""
 
 
-def enqueue(db, code, key, trigger):
+def enqueue(db, code, key, trigger, *, repair: tuple[str, date] | None = None):
     """空选择、无匹配自选股或已有在途任务时不创建第二份工作。"""
     row = db.execute(
         "SELECT schedule_config FROM schedule_task WHERE code=%s FOR UPDATE", (code,)
@@ -66,6 +66,29 @@ def enqueue(db, code, key, trigger):
         "rate": config["requests_per_minute"],
         "end": str(now.date()),
     }
+    if repair:
+        symbol, day = repair
+        if "日线" not in selection["datasets"] or selection["source"] == "csv":
+            return None
+        scope = query.browse_scope(db, "日线", symbol, day, day, 1)
+        if not scope or symbol != scope["filter"] or symbol not in scope["symbols"]:
+            return None
+        previous = db.execute(
+            "SELECT id FROM job WHERE schedule_code=%s AND request_key=%s", (code, key)
+        ).fetchone()
+        if previous:
+            return previous["id"]
+        gaps = coverage.daily_gaps(db, scope)
+        if not gaps or day not in gaps["missing"]:
+            return None
+        payload["repair"] = {"symbol": symbol, "day": str(day)}
+        if not selection.get("symbols"):
+            member = db.execute(
+                "SELECT added_at FROM watchlist_item WHERE symbol=%s FOR SHARE", (symbol,)
+            ).fetchone()
+            if not member:
+                return None
+            payload["repair"]["added_at"] = member["added_at"].isoformat()
     job = db.execute(
         """INSERT INTO job(kind,schedule_code,request_key,payload,trigger_type)
         VALUES('collection',%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
@@ -136,6 +159,12 @@ def guard(db, task, progress):
         (task["schedule_code"],),
     ).fetchone()
     config = row["schedule_config"]
+    repair = payload.get("repair")
+    if repair and repair.get("added_at") and not db.execute(
+        "SELECT 1 FROM watchlist_item WHERE symbol=%s AND added_at=%s FOR SHARE",
+        (repair["symbol"], repair["added_at"]),
+    ).fetchone():
+        raise Stopped
     if (
         config.get("collection") != task["payload"]["selection"]
         or config.get("requests_per_minute") != task["payload"]["rate"]
@@ -339,7 +368,7 @@ def store_daily(db, task, market, source, rows):
            )""",
         (source, task["id"], Jsonb(records)),
     )
-    if min_day:
+    if min_day and not task.get("payload", {}).get("repair"):
         for sym in sorted(symbols):
             db.execute(
                 """INSERT INTO daily_source(symbol,name,checked_at,requested_from)
@@ -575,7 +604,13 @@ def run(cfg, task):
         return response.raise_for_status()
 
     watch_symbols = task["payload"].get("watchlist_symbols") or []
-    targets = resolve_targets(plan, watch_symbols)
+    repair = task["payload"].get("repair")
+    if repair:
+        # 保留原计划用于 guard 对比，执行范围只取已校验的一股一天。
+        stock = repair["symbol"]
+        targets = [("日线", stock.split(".")[0], [stock])]
+    else:
+        targets = resolve_targets(plan, watch_symbols)
     parts = []
     event_markets: dict[str, list[str]] = {}
     for ds, m, syms in targets:
@@ -632,6 +667,21 @@ def run(cfg, task):
                 "attempts": [],
             }
             results.append(item)
+            if repair:
+                # 排队期间可能已被其他任务补齐，或日历、停牌及挂牌资料已有修订。
+                day = date.fromisoformat(repair["day"])
+                item["repair_day"] = repair["day"]
+                try:
+                    with cfg.db() as db:
+                        guard(db, task, progress)
+                        scope = query.browse_scope(db, ds, repair["symbol"], day, day, 1)
+                        gaps = coverage.daily_gaps(db, scope) if scope else None
+                        if not gaps or day not in gaps["missing"]:
+                            item["skipped"] = "gap_unavailable"
+                            continue
+                except Stopped:
+                    item["error"] = "scope_changed"
+                    break
             if ds in events.STOCK_FILTERS and symbol:
                 item["symbol"] = f"{symbol} · {ds}"
             choices = candidates(plan["source"], ds, market)
@@ -705,7 +755,10 @@ def run(cfg, task):
 
                     # 按水位线为每只股/市场分组计算增量日期区间
                     window_groups: dict[tuple[date, date], list[str]] = {}
-                    if source == "csv":
+                    if repair:
+                        day = date.fromisoformat(repair["day"])
+                        window_groups[(day, day)] = symbols
+                    elif source == "csv":
                         window_groups[(start, end)] = symbols
                     elif source == "tencent" and ds in ("行情快照", "交易状态"):
                         # 休市时返回最近交易日的快照，按真实报价日期去重。
@@ -801,7 +854,7 @@ def run(cfg, task):
                             if ds == "日线"
                             else store(db, task, ds, market, source, batch)
                         )
-                        if source != "csv":
+                        if source != "csv" and not repair:
                             for win_start, win_end, win_symbols in completed_windows:
                                 _advance_cursors(
                                     db, cursor_dataset, market, win_symbols, win_start, win_end

@@ -49,16 +49,8 @@ def catalog():
     }
 
 
-def records(
-    db,
-    dataset: str,
-    symbol: str,
-    lower: date | None,
-    upper: date | None,
-    page: int,
-    history: bool = False,
-):
-    """按任务范围分页直读对应独立强类型业务表。"""
+def browse_scope(db, dataset: str, symbol: str, lower: date | None, upper: date | None, page: int):
+    """统一限制记录、覆盖和补采可见的任务范围。空自选不能退化为无条件查询。"""
     if (
         dataset not in OWNER
         or not 1 <= page <= 1000000
@@ -81,7 +73,7 @@ def records(
         None,
     )
     if not scope:
-        return {"total": 0, "rows": [], "configured": False}
+        return None
 
     today = datetime.now(ZONE).date()
     effective_markets = scope.get("markets") or markets(scope["source"], dataset)
@@ -101,9 +93,10 @@ def records(
             ).fetchall()
         ]
         if not effective_symbols:
-            return {"total": 0, "rows": [], "configured": True}
+            effective_markets = []
 
-    args = {
+    return {
+        "source": scope["source"],
         "markets": effective_markets,
         "symbols": effective_symbols,
         "filter": symbol.strip().upper(),
@@ -111,6 +104,21 @@ def records(
         "hi": min(upper or today, today),
         "offset": (page - 1) * 50,
     }
+
+
+def records(
+    db,
+    dataset: str,
+    symbol: str,
+    lower: date | None,
+    upper: date | None,
+    page: int,
+    history: bool = False,
+):
+    """按任务范围分页直读对应独立强类型业务表。"""
+    args = browse_scope(db, dataset, symbol, lower, upper, page)
+    if args is None or not args["markets"]:
+        return {"total": 0, "rows": [], "configured": args is not None}
 
     if dataset == "日线":
         where = """FROM daily_bar b
