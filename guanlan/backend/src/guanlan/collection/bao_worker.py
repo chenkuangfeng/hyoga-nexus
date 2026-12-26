@@ -39,6 +39,8 @@ def query(bs, ds, market, symbol, start, end):
     elif ds == "证券":
         result = bs.query_stock_basic(code=code)
     elif ds == "复权因子":
+        factor_dates: set[date] = set()
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
         result = bs.query_adjust_factor(code=code, start_date=start, end_date=end)
     else:
         fields = "date,code,open,high,low,close,preclose,volume,amount,turn,tradestatus,isST,peTTM,pbMRQ,psTTM"
@@ -63,12 +65,17 @@ def query(bs, ds, market, symbol, start, end):
                     "observation_only": True,
                 }
         elif ds == "复权因子":
+            # 除权事件无需连续，但同日多行会在入库时相互覆盖。
+            event = date.fromisoformat(r["dividOperateDate"])
+            if not first <= event <= last or event in factor_dates:
+                raise ValueError("invalid_factor_date")
+            factor_dates.add(event)
             factor = Decimal(r["backAdjustFactor"])
             if not factor.is_finite() or factor <= 0:
                 raise ValueError("invalid_factor")
             yield {
                 "security_id": symbol,
-                "trade_date": r["dividOperateDate"],
+                "trade_date": event.isoformat(),
                 "method": "back",
                 "factor": r["backAdjustFactor"],
                 "base_date": end,

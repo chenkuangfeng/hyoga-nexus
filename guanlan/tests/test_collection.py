@@ -813,15 +813,20 @@ def test_adjust_factor_catalog_and_prices():
         read()
 
 
-def test_adjust_factor_fallback(cfg, browser, monkeypatch):
-    """模拟 SDK 超时，核对实际入库的后备比值与原始日线隔离。"""
+@pytest.mark.parametrize("failure", ["timeout", "invalid_factor_date"])
+def test_adjust_factor_fallback(cfg, browser, monkeypatch, failure):
+    """模拟 SDK 超时或子进程拒收异常日期，验证后备水位与正式因子隔离。"""
+    import subprocess
+
     from guanlan.collection import engine
 
     plan = {"source": "auto", "datasets": ["复权因子"], "years": 1, "symbols": [SYMBOL]}
     assert browser.patch("schedules/prices", json={"collection": plan}).is_success
 
-    def timeout(*args):
-        raise TimeoutError
+    def reject(*args):
+        if failure == "timeout":
+            raise TimeoutError
+        raise subprocess.CalledProcessError(1, "bao_worker.py")
 
     def fetch(self, method, url, **kwargs):
         params = kwargs["params"]
@@ -830,7 +835,7 @@ def test_adjust_factor_fallback(cfg, browser, monkeypatch):
             "data": {"code": "600519", "market": 1, "klines": [f"{DAY},10,{price}"]}
         })
 
-    monkeypatch.setitem(feeds.ADAPTERS, "baostock", timeout)
+    monkeypatch.setitem(feeds.ADAPTERS, "baostock", reject)
     monkeypatch.setattr(engine.CollectionClient, "request", fetch)
     monkeypatch.setattr(engine, "gate", lambda *a: None)
     assert browser.post("schedules/prices/run", headers={"Idempotency-Key": "factor"}).is_success
@@ -924,3 +929,39 @@ def test_bao_calendar(market, days, error):
             {"exchange": market, "calendar_date": "2025-01-03", "is_open": True},
             {"exchange": market, "calendar_date": "2025-01-04", "is_open": False},
         ]
+
+
+@pytest.mark.parametrize("market", ["SH", "SZ"])
+@pytest.mark.parametrize(
+    "second",
+    ["2024-01-01", "2024-01-03", "2023-12-31", "2024-01-04", "2024-02-30", ""],
+)
+def test_bao_factor_dates(market, second):
+    """乱序、稀疏的两端事件有效，第二行异常时子进程无法生成完整结果。"""
+    symbol = "SH.600519" if market == "SH" else "SZ.000001"
+
+    class Sample:
+        error_code = "0"
+        fields = ("code", "dividOperateDate", "backAdjustFactor")
+
+        def query_adjust_factor(self, code, start_date, end_date):
+            assert code == symbol.lower()
+            assert (start_date, end_date) == ("2024-01-01", "2024-01-03")
+            self.rows = iter([("2024-01-03", "2"), (second, "1")])
+            return self
+
+        def next(self):
+            self.row = next(self.rows, None)
+            return self.row is not None
+
+        def get_row_data(self):
+            return [symbol.lower(), *self.row]
+
+    rows = bao_worker.query(Sample(), "复权因子", market, symbol, "2024-01-01", "2024-01-03")
+    if second == "2024-01-01":
+        assert [(r["trade_date"], r["factor"]) for r in rows] == [
+            ("2024-01-03", "2"), ("2024-01-01", "1")
+        ]
+    else:
+        with pytest.raises(ValueError):
+            list(rows)
