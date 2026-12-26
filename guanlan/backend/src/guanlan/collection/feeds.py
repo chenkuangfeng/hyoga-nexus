@@ -293,8 +293,52 @@ EASTMONEY_EXT = {
 }
 
 
+def _close_ratios(call, market: str, symbol: str, start: date, end: date):
+    """用同股同日两种收盘价估算后复权比值，保留舍入误差与正式因子的区别。"""
+    exchange = {"SH": 1, "SZ": 0}[market]
+    code = symbol.split(".")[1]
+
+    def closes(adjust: int) -> dict[str, Decimal]:
+        data = call(
+            "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+            params={
+                "secid": f"{exchange}.{code}", "beg": start.strftime("%Y%m%d"),
+                "end": end.strftime("%Y%m%d"), "klt": 101, "fqt": adjust, "lmt": 10000,
+                "fields1": "f1,f2,f3,f4,f5,f6", "fields2": "f51,f52,f53",
+            },
+        ).json()["data"]
+        if data["code"] != code or int(data["market"]) != exchange:
+            raise ValueError("identity")
+        prices = {}
+        for line in data["klines"]:
+            fields = line.split(",")
+            stamp = day(fields[0])
+            if not str(start) <= stamp <= str(end):
+                continue
+            price = Decimal(fields[2])
+            if stamp in prices or not price.is_finite() or price <= 0:
+                raise ValueError("invalid_bar")
+            prices[stamp] = price
+        return prices
+
+    raw = closes(0)
+    adjusted = closes(2)
+    if raw.keys() != adjusted.keys():
+        raise ValueError("incomplete")
+    for stamp, price in raw.items():
+        yield {
+            "security_id": symbol, "trade_date": stamp, "base_date": str(end),
+            "method": "back_close_ratio", "factor": str(adjusted[stamp] / price),
+            "dividend_policy": "东财后复权收盘价比值（估算）",
+        }
+
+
 def eastmoney(call, ds, market, symbols, start, end, cache):
     """行情与分档资金读取原始列；数据中心报表严格按页读取。"""
+    if ds == "复权因子":
+        for symbol in symbols:
+            yield from _close_ratios(call, market, symbol, start, end)
+        return
     if ds in events.REPORTS:
         if ds in events.STOCK_FILTERS:
             for stock in symbols:
@@ -532,8 +576,12 @@ def baostock(call, ds, market, symbols, start, end, cache):
             capture_output=True,
             text=True,
             timeout=15,
-            check=True,
+            check=False,
         )
+        # 子进程识别到证券错配时保留错误类型，阻止自动切源。
+        if proc.returncode == 42:
+            raise ValueError("identity")
+        proc.check_returncode()
         yield from json.loads(proc.stdout)
 
 

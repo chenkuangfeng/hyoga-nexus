@@ -672,6 +672,12 @@ def run(cfg, task):
                 window_end = date.fromisoformat(task["payload"]["daily_end"]) if (
                     ds == "日线" and source != "csv" and "daily_end" in task["payload"]
                 ) else end
+                # 估算比值不能推进正式因子的水位，否则主源恢复后会跳过缺口。
+                cursor_dataset = (
+                    "复权因子:back_close_ratio"
+                    if ds == "复权因子" and source == "eastmoney"
+                    else ds
+                )
                 attempt = {"provider": source, "error": None}
                 item["attempts"].append(attempt)
                 try:
@@ -687,7 +693,7 @@ def run(cfg, task):
                         cursors = (
                             {}
                             if source == "csv"
-                            else _read_cursors(db, ds, market, symbols)
+                            else _read_cursors(db, cursor_dataset, market, symbols)
                         )
 
                     # 按水位线为每只股/市场分组计算增量日期区间
@@ -785,7 +791,7 @@ def run(cfg, task):
                         if source != "csv":
                             for (win_start, win_end), win_symbols in window_groups.items():
                                 _advance_cursors(
-                                    db, ds, market, win_symbols, win_start, win_end
+                                    db, cursor_dataset, market, win_symbols, win_start, win_end
                                 )
                         guard(db, task, progress)
                 except Stopped:

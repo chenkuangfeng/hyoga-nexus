@@ -522,7 +522,7 @@ def test_deployed_collection_catalog(monkeypatch, installed):
     result = query.catalog()
     expected = {ds for ds in OWNER if markets("auto", ds)}
     if not installed:
-        expected -= {"日历", "复权因子"}
+        expected.remove("日历")
     assert set(result["tables"]) == set(OWNER)
     assert len(result["groups"]) == 7
     for group, datasets in result["groups"].items():

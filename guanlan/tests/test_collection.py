@@ -785,3 +785,110 @@ def test_event_stock_filter(ds, column):
     assert not filters
     assert not list(feeds.eastmoney(fetch, ds, "SH", [SYMBOL], DAY, DAY, {}))
     assert len(filters) == 1 and f"({column}='600519')" in filters[0]
+
+
+def test_adjust_factor_catalog_and_prices():
+    """默认 SDK、前端可选来源、回退优先级和同日配对一致。"""
+    from guanlan.collection import catalog, query
+
+    assert catalog.HAS_BAOSTOCK
+    choices = query.catalog()
+    assert "日历" in choices["online_groups"]["reference"]
+    assert "复权因子" in choices["online_groups"]["prices"]
+    assert len(set().union(*choices["online_groups"].values())) == 45
+    for market in ("SH", "SZ"):
+        assert catalog.candidates("auto", "复权因子", market) == ["baostock", "eastmoney"]
+        assert catalog.candidates("baostock", "复权因子", market) == ["baostock"]
+        assert len([
+            ds for ds in OWNER if ds not in catalog.PUBLIC and market in choices["options"][ds].get("auto", [])
+        ]) == 27
+
+    prices = {0: ["2024-01-02,10,10", "2024-01-03,10,11"], 2: ["2024-01-03,10,33", "2024-01-02,10,20"]}
+    code = "000001"
+
+    def call(url, params):
+        assert params["secid"] == "0.000001"
+        return response({"data": {"market": 0, "code": code, "klines": prices[params["fqt"]]}})
+
+    def read():
+        return list(feeds.eastmoney(
+            call, "复权因子", "SZ", ["SZ.000001"], date(2024, 1, 2), date(2024, 1, 3), {}
+        ))
+
+    assert [row["factor"] for row in read()] == ["2", "3"]
+    prices[2].pop()
+    with pytest.raises(ValueError, match="incomplete"):
+        read()
+    prices[0][0] = "2024-01-02,10,0"
+    with pytest.raises(ValueError, match="invalid_bar"):
+        read()
+    code = "000002"
+    with pytest.raises(ValueError, match="identity"):
+        read()
+
+
+def test_adjust_factor_fallback(cfg, browser, monkeypatch):
+    """模拟 SDK 超时，核对实际入库的后备比值与原始日线隔离。"""
+    from guanlan.collection import engine
+
+    plan = {"source": "auto", "datasets": ["复权因子"], "years": 1, "symbols": [SYMBOL]}
+    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+
+    def timeout(*args):
+        raise TimeoutError
+
+    def fetch(self, method, url, **kwargs):
+        params = kwargs["params"]
+        price = 20 if params["fqt"] == 2 else 10
+        return httpx.Response(200, request=httpx.Request(method, url), json={
+            "data": {"code": "600519", "market": 1, "klines": [f"{DAY},10,{price}"]}
+        })
+
+    monkeypatch.setitem(feeds.ADAPTERS, "baostock", timeout)
+    monkeypatch.setattr(engine.CollectionClient, "request", fetch)
+    monkeypatch.setattr(engine, "gate", lambda *a: None)
+    assert browser.post("schedules/prices/run", headers={"Idempotency-Key": "factor"}).is_success
+    assert jobs.run_one(cfg)
+    log = browser.get("schedules/prices/logs").json()[0]
+    assert log["state"] == "succeeded", log
+    assert [a["provider"] for a in log["result"][0]["attempts"]] == ["baostock", "eastmoney"]
+    row = browser.get("datasets/复权因子").json()["rows"][0]
+    assert row["body"]["method"] == "back_close_ratio" and float(row["body"]["factor"]) == 2
+    with cfg.db() as db:
+        assert not db.execute("SELECT 1 FROM daily_bar").fetchone()
+        assert db.execute("SELECT dataset FROM sync_cursor").fetchall() == [
+            {"dataset": "复权因子:back_close_ratio"}
+        ]
+
+
+def test_baostock_adjustment_row():
+    """验证正式后复权因子的字段、证券校验及正值约束。"""
+    class Sample:
+        error_code = "0"
+        fields = ("code", "dividOperateDate", "backAdjustFactor")
+        code = "sh.600519"
+        factor = "1.3456"
+
+        def query_adjust_factor(self, **kwargs):
+            assert kwargs["code"] == "sh.600519"
+            return self
+
+        def next(self):
+            return True
+
+        def get_row_data(self):
+            return [self.code, "2024-01-02", self.factor]
+
+    sample = Sample()
+
+    def read():
+        return next(bao_worker.query(sample, "复权因子", "SH", SYMBOL, "2024-01-01", "2024-01-03"))
+
+    row = read()
+    assert row["method"] == "back" and row["factor"] == sample.factor
+    sample.factor = "0"
+    with pytest.raises(ValueError, match="invalid_factor"):
+        read()
+    sample.code = "sz.000001"
+    with pytest.raises(ValueError, match="identity"):
+        read()

@@ -1,8 +1,9 @@
-"""BaoStock 只读查询子进程，使用部署方安装的可选 SDK。"""
+"""BaoStock 只读查询子进程，使用默认安装的 SDK。"""
 
 import contextlib
 import json
 import sys
+from decimal import Decimal
 
 
 def query(bs, ds, market, symbol, start, end):
@@ -44,6 +45,9 @@ def query(bs, ds, market, symbol, start, end):
                     "observation_only": True,
                 }
         elif ds == "复权因子":
+            factor = Decimal(r["backAdjustFactor"])
+            if not factor.is_finite() or factor <= 0:
+                raise ValueError("invalid_factor")
             yield {
                 "security_id": symbol,
                 "trade_date": r["dividOperateDate"],
@@ -90,7 +94,12 @@ if __name__ == "__main__":
         if bs.login().error_code != "0":
             raise RuntimeError("login_failed")
         try:
-            rows = list(query(bs, *json.load(sys.stdin)))
+            try:
+                rows = list(query(bs, *json.load(sys.stdin)))
+            except ValueError as exc:
+                if str(exc) == "identity":
+                    raise SystemExit(42) from exc
+                raise
         finally:
             bs.logout()
     print(json.dumps(rows))

@@ -52,6 +52,7 @@ FEEDS = {
         **dict.fromkeys([*STATEMENTS, "财报头", "财报原项", "公司行动"], "HK"),
         "日线": "SH SZ HK",
         "指数": "SH SZ HK",
+        "复权因子": STOCK,
         "股本": ASHARE,
         "板块目录": STOCK,
         "互联互通资格": "SH SZ HK",
@@ -233,7 +234,7 @@ HAS_BAOSTOCK = find_spec("baostock") is not None
 
 
 def available_markets(source: str, ds: str) -> list[str]:
-    """从适配器协议范围排除缺失的可选 SDK，保留历史计划的读取能力。"""
+    """从适配器协议范围排除缺失的 SDK，保留历史计划的读取能力。"""
     if source == "auto":
         return sorted({m for p in FEEDS for m in available_markets(p, ds)})
     if source == "baostock" and not HAS_BAOSTOCK:
@@ -257,4 +258,6 @@ def candidates(source: str, ds: str, market: str) -> list[str]:
     providers = list(FEEDS) if source == "auto" else [source]
     if source == "auto" and ds == "日线":
         providers.sort(key=lambda p: {"eastmoney": 0, "baostock": 1}.get(p, 2))
+    if source == "auto" and ds == "复权因子":
+        providers.sort(key=lambda p: p != "baostock")
     return [p for p in providers if market in available_markets(p, ds)]
