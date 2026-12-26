@@ -1848,3 +1848,29 @@ def test_daily_cursor_isolation(cfg, browser, monkeypatch):
     log, dates = run()
     assert history in calls and log["state"] == "succeeded"
     assert dates[SYMBOL] == dates[other] == history[1]
+
+
+def test_calendar_coverage_ranges(cfg, browser, tmp_path):
+    """已知休市计入覆盖，未知标记与相邻空白合并，零记录市场保留。"""
+    cfg.inbox = str(tmp_path)
+    plan = {"source": "csv", "markets": ["SH", "HK"], "years": 1, "datasets": ["日历"]}
+    assert browser.patch("schedules/reference", json={"collection": plan}).is_success
+    days = [str(DAY - timedelta(days=i)) for i in range(9, 1, -1)]
+    (tmp_path / "日历-SH.csv").write_text(
+        "exchange,calendar_date,is_open\n"
+        f"SH,{days[1]},1\nSH,{days[2]},0\nSH,{days[3]},\nSH,{days[5]},1\n"
+    )
+    assert browser.post("schedules/reference/run", headers={"Idempotency-Key": "cal"}).is_success
+    assert jobs.run_one(cfg)
+    url = f"datasets/日历/coverage?lower={days[0]}&upper={days[-1]}"
+    report = browser.get(url).json()
+    assert report["total"] == 2
+    hk, sh = report["rows"]
+    assert hk["market"] == "HK" and hk["records"] == 0
+    assert hk["unknown_days"] == 8 and hk["missing_ranges"] == [[days[0], days[-1]]]
+    assert sh["market"] == "SH" and sh["records"] == 4
+    assert (sh["open_days"], sh["closed_days"], sh["unknown_days"]) == (2, 1, 5)
+    assert sh["missing_ranges"] == [[days[0], days[0]], [days[3], days[4]], [days[6], days[7]]]
+    assert browser.get(url + "&symbol=SH.600519").json()["rows"] == []
+    narrowed = browser.get(f"datasets/日历/coverage?lower={days[1]}&upper={days[2]}").json()
+    assert narrowed["rows"][1]["missing_ranges"] == []

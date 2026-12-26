@@ -17,9 +17,43 @@ interface CoverageRow {
   market: string;
   symbol: string;
   records: number;
+  open_days?: number;
+  closed_days?: number;
+  unknown_days?: number;
+  missing_ranges?: [string, string][];
   first: string | null;
   last: string | null;
   sources: string[] | null;
+}
+
+function CalendarCoverage({ row }: { row: CoverageRow }) {
+  if (!row.missing_ranges) return "—";
+  return (
+    <>
+      <div>
+        开市 {row.open_days} 天 · 休市 {row.closed_days} 天
+      </div>
+      {row.missing_ranges.length ? (
+        <details>
+          <summary
+            style={{ cursor: "pointer" }}
+            aria-label={row.market + " 日历缺口"}
+          >
+            未知 {row.unknown_days} 天 · {row.missing_ranges.length} 段
+          </summary>
+          <ul style={{ paddingLeft: 18, maxHeight: 180, overflowY: "auto" }}>
+            {row.missing_ranges.map(([start, end]) => (
+              <li key={start}>
+                {start === end ? start : start + " 至 " + end}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : (
+        <Typography.Text type="success">区间完整</Typography.Text>
+      )}
+    </>
+  );
 }
 
 interface Report {
@@ -70,7 +104,9 @@ export function CoverageDrawer({
   const refreshButton = useRef<HTMLButtonElement>(null);
   const repair = useMutation({
     // 确认弹层关闭后原按钮会禁用，将焦点留在抽屉内，便于继续键盘操作。
-    onSettled: () => { refreshButton.current?.focus({ preventScroll: true }); },
+    onSettled: () => {
+      refreshButton.current?.focus({ preventScroll: true });
+    },
     mutationFn: (day: string) =>
       request<{ id: number }>(
         "market/" + encodeURIComponent(symbol) + "/repair/" + day + "/run",
@@ -144,17 +180,26 @@ export function CoverageDrawer({
                   <strong>{source.name}</strong>
                   {source.latest ? (
                     <>
-                      <span>尝试 {source.attempts} 次，失败 {source.failures} 次</span>
+                      <span>
+                        尝试 {source.attempts} 次，失败 {source.failures} 次
+                      </span>
                       <Typography.Text type="secondary">
-                        最近任务 {new Date(source.latest.finished_at).toLocaleString("zh-CN")}
+                        最近任务{" "}
+                        {new Date(source.latest.finished_at).toLocaleString(
+                          "zh-CN",
+                        )}
                       </Typography.Text>
                       <Tag color={source.latest.error ? "orange" : "default"}>
                         {source.latest.error ?? "未报错"}
                       </Tag>
                     </>
-                  ) : <Tag>暂无尝试记录</Tag>}
+                  ) : (
+                    <Tag>暂无尝试记录</Tag>
+                  )}
                   {source.retry_at && (
-                    <Tag color="red">冷却至 {new Date(source.retry_at).toLocaleString("zh-CN")}</Tag>
+                    <Tag color="red">
+                      冷却至 {new Date(source.retry_at).toLocaleString("zh-CN")}
+                    </Tag>
                   )}
                 </Space>
               </List.Item>
@@ -179,9 +224,13 @@ export function CoverageDrawer({
           columns={[
             { title: "市场", dataIndex: "market" },
             {
-              title: "证券",
-              dataIndex: "symbol",
-              render: (value: string) => value || "市场公共",
+              title: dataset === "日历" ? "自然日覆盖" : "证券",
+              render: (_, row) =>
+                dataset === "日历" ? (
+                  <CalendarCoverage row={row} />
+                ) : (
+                  row.symbol || "市场公共"
+                ),
             },
             { title: "实收条数", dataIndex: "records", align: "right" },
             { title: "首日", dataIndex: "first", render: (v) => v ?? "—" },

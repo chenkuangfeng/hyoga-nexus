@@ -1,7 +1,7 @@
 """按浏览权限核对实际入库范围。只读本地业务表，不从请求水位推测完整性。"""
 
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from psycopg import Connection
 
@@ -69,6 +69,41 @@ def daily_gaps(db: Connection, scope: dict) -> dict | None:
     }
 
 
+def _calendar_rows(db: Connection, args: dict) -> list[dict]:
+    """按自然日核对本地日历。没有开休市标记的记录计入实收，但不能证明覆盖。"""
+    if args["filter"] or args["symbols"] or args["offset"]:
+        return []
+    rows = db.execute(
+        """SELECT m.market, '' AS symbol, count(c.calendar_date) AS records,
+                  min(c.calendar_date) AS first, max(c.calendar_date) AS last,
+                  array_agg(DISTINCT c.provider) FILTER (WHERE c.provider IS NOT NULL) AS sources,
+                  array_agg(DISTINCT c.calendar_date ORDER BY c.calendar_date)
+                      FILTER (WHERE c.is_open IS NOT NULL) AS known,
+                  count(DISTINCT c.calendar_date) FILTER (WHERE c.is_open) AS open_days,
+                  count(*) OVER() AS total
+           FROM unnest(%(markets)s::text[]) AS m(market)
+           LEFT JOIN trade_calendar c ON c.market=m.market
+             AND c.calendar_date BETWEEN %(lo)s AND %(hi)s
+           GROUP BY m.market ORDER BY records, m.market""",
+        args,
+    ).fetchall()
+    step = timedelta(days=1)
+    for row in rows:
+        known = row.pop("known") or []
+        cursor = args["lo"]
+        ranges = []
+        for day in known:
+            if cursor < day:
+                ranges.append([cursor, day - step])
+            cursor = day + step
+        if cursor <= args["hi"]:
+            ranges.append([cursor, args["hi"]])
+        row["closed_days"] = len(known) - row["open_days"]
+        row["unknown_days"] = (args["hi"] - args["lo"]).days + 1 - len(known)
+        row["missing_ranges"] = ranges
+    return rows
+
+
 def report(
     db: Connection,
     dataset: str,
@@ -88,23 +123,26 @@ def report(
     market = "split_part(symbol,'.',1)" if daily else "market"
     day = "day" if daily else "business_date"
     # 表名由字典白名单决定。公共表按实收主体展示，不展开证券字典。
-    rows = db.execute(
-        f"""WITH facts AS (
-              SELECT {market} AS market,symbol,{day} AS day,provider FROM "{table}"
-              WHERE {market}=ANY(%(markets)s) AND {day} BETWEEN %(lo)s AND %(hi)s
-              AND (cardinality(%(symbols)s::text[])=0 OR symbol=ANY(%(symbols)s::text[]))
-              AND (%(filter)s='' OR symbol=%(filter)s)
-              UNION ALL
-              SELECT split_part(s,'.',1),s,NULL,NULL FROM unnest(%(symbols)s::text[]) s
-              WHERE split_part(s,'.',1)=ANY(%(markets)s) AND (%(filter)s='' OR s=%(filter)s)
-            )
-            SELECT market,symbol,min(day) AS first,max(day) AS last,count(day) AS records,
-                   array_agg(DISTINCT provider) FILTER (WHERE provider IS NOT NULL) AS sources,
-                   count(*) OVER() AS total
-            FROM facts GROUP BY market,symbol ORDER BY count(day),market,symbol
-            LIMIT 50 OFFSET %(offset)s""",
-        args,
-    ).fetchall()
+    if dataset == "日历":
+        rows = _calendar_rows(db, args)
+    else:
+        rows = db.execute(
+            f"""WITH facts AS (
+                  SELECT {market} AS market,symbol,{day} AS day,provider FROM "{table}"
+                  WHERE {market}=ANY(%(markets)s) AND {day} BETWEEN %(lo)s AND %(hi)s
+                  AND (cardinality(%(symbols)s::text[])=0 OR symbol=ANY(%(symbols)s::text[]))
+                  AND (%(filter)s='' OR symbol=%(filter)s)
+                  UNION ALL
+                  SELECT split_part(s,'.',1),s,NULL,NULL FROM unnest(%(symbols)s::text[]) s
+                  WHERE split_part(s,'.',1)=ANY(%(markets)s) AND (%(filter)s='' OR s=%(filter)s)
+                )
+                SELECT market,symbol,min(day) AS first,max(day) AS last,count(day) AS records,
+                       array_agg(DISTINCT provider) FILTER (WHERE provider IS NOT NULL) AS sources,
+                       count(*) OVER() AS total
+                FROM facts GROUP BY market,symbol ORDER BY count(day),market,symbol
+                LIMIT 50 OFFSET %(offset)s""",
+            args,
+        ).fetchall()
     failures = Counter()
     attempts = Counter()
     latest = {}

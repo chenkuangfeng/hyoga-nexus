@@ -189,7 +189,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       code: "reference",
       collection: {
         source: "auto",
-        datasets: ["证券", "历史成分"],
+        datasets: ["证券", "历史成分", "日历"],
         markets: [],
         symbols: [],
         years: 1,
@@ -381,13 +381,13 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
             realtime: ["行情快照", "盘口档位"],
             prices: ["日线", "指数"],
             flows: ["六类池"],
-            reference: ["证券", "股本", "历史成分"],
+            reference: ["证券", "股本", "历史成分", "日历"],
           },
           online_groups: {
             realtime: ["行情快照"],
             prices: ["日线", "指数"],
             flows: ["六类池"],
-            reference: ["证券", "股本", "历史成分"],
+            reference: ["证券", "股本", "历史成分", "日历"],
           },
           tables: {
             日线: "daily_bar",
@@ -400,6 +400,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
             证券: "master_upsert",
           },
           options: {
+            日历: { auto: ["HK"], csv: ["HK"] },
             日线: { auto: ["SH", "SZ", "BJ", "HK"], tencent: ["SH", "SZ", "BJ", "HK"], csv: ["SH", "HK"] },
             指数: { auto: ["SH", "SZ", "HK"], eastmoney: ["SH", "SZ", "HK"] },
             行情快照: { auto: ["SH", "SZ", "BJ", "HK"], tencent: ["SH", "SZ", "BJ", "HK"] },
@@ -410,11 +411,19 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
             股本: { auto: ["SH", "SZ", "BJ"], eastmoney: ["SH", "SZ", "BJ"] },
           },
           fields: {
+            日历: { calendar_date: ["自然日", "日期", "键必填"] },
             日线: { close: ["收盘", "价格", "必填"] },
             证券: { name: ["名称", "文本", "必填"] },
           },
         },
       });
+    }
+    if (decodeURIComponent(path) === "datasets/日历/coverage") {
+      return route.fulfill({ json: {
+        lower: "2026-01-01", upper: "2026-01-03", total: 1, failures: [],
+        rows: [{ market: "HK", symbol: "", records: 0, first: null, last: null, sources: null,
+          open_days: 0, closed_days: 0, unknown_days: 3, missing_ranges: [["2026-01-01", "2026-01-03"]] }],
+      } });
     }
     if (decodeURIComponent(path) === "datasets/日线/coverage") {
       return route.fulfill({ json: {
@@ -605,6 +614,16 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(coverage).toBeHidden();
   await page.locator(".ant-select[aria-label='任务分组']").click();
   await page.locator(".ant-select-item-option").filter({ hasText: /^基础与市场$/ }).click();
+  await page.locator(".ant-select[aria-label='浏览数据集']").click();
+  await page.locator(".ant-select-item-option").filter({ hasText: /^日历$/ }).click();
+  await page.getByRole("button", { name: "数据覆盖" }).click();
+  const calendar = page.getByRole("dialog").filter({ hasText: "日历 · 数据覆盖" });
+  const toggle = calendar.getByLabel("HK 日历缺口");
+  await expect(toggle).toContainText("未知 3 天 · 1 段");
+  await toggle.press("Enter");
+  await expect(calendar.getByRole("listitem").filter({ hasText: "2026-01-01 至 2026-01-03" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(calendar).toBeHidden();
   await page.locator(".ant-select[aria-label='浏览数据集']").click();
   await page.locator(".ant-select-item-option").filter({ hasText: /^证券$/ }).click();
   const onDate = page.getByLabel("生效查询日");
