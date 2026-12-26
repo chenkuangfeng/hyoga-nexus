@@ -45,3 +45,38 @@ def test_daily_sample(symbol, exchange, volume, fault):
                 check(client, symbol)
         else:
             check(client, symbol)
+
+
+@pytest.mark.parametrize("fault", ["", "missing", "broken", "identity", "invalid"])
+def test_replay_samples(tmp_path, monkeypatch, capsys, fault):
+    """回放复用生产解析，即便缺文件也禁止外发请求。"""
+    from guanlan.collection.check_daily import main
+
+    def respond(self, request):
+        market, code = request.url.params["secid"].split(".")
+        volume = 1000 if market == "116" else 10
+        return httpx.Response(200, json={"data": {
+            "code": code, "market": int(market),
+            "klines": [f"2025-01-{d:02},10,10,11,9,{volume},10000,20,0,0,1" for d in range(6, 11)],
+        }})
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", respond)
+    assert main(["--save", str(tmp_path)]) == 0
+    path = tmp_path / "SH.600519.json"
+    original = path.read_bytes()
+    if fault == "missing":
+        path.unlink()
+    elif fault == "broken":
+        path.write_bytes(b"{")
+    elif fault == "identity":
+        path.write_bytes(original.replace(b"600519", b"600518"))
+    elif fault == "invalid":
+        path.write_bytes(b'{"data":{"klines":[null]}}')
+    else:
+        assert main(["--save", str(tmp_path)]) == 1
+        assert path.read_bytes() == original
+    capsys.readouterr()
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda *_: pytest.fail("unexpected HTTP"))
+    assert main(["--replay", str(tmp_path)]) == int(bool(fault))
+    output = capsys.readouterr().out
+    assert "离线回放" in output and "HK.00700" in output
