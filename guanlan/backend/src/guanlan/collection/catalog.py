@@ -9,7 +9,7 @@ from pydantic import Field, model_validator
 from ..service import TaskScope
 
 GROUPS = {
-    "realtime": "行情快照 热榜 市场汇总 汇率 交易时段状态 盘口档位 逐笔成交 集合竞价",
+    "realtime": "行情快照 分钟 热榜 市场汇总 汇率 交易时段状态 盘口档位 逐笔成交 集合竞价",
     "reference": "证券 日历 交易状态 股本 板块目录 历史成分 代码沿革 交易规则 交易费用 成分变更 互联互通资格",
     "prices": "日线 指数 复权因子 分钟",
     "flows": "六类池 龙虎榜 席位 资金分档 两融 南向汇总 南向持股 沽空 大宗交易",
@@ -18,6 +18,10 @@ GROUPS = {
     "macro": "利率曲线 宏观发布",
 }
 OWNER = {ds: code for code, names in GROUPS.items() for ds in names.split()}
+OWNERS: dict[str, set[str]] = {}
+for _code, _names in GROUPS.items():
+    for _ds in _names.split():
+        OWNERS.setdefault(_ds, set()).add(_code)
 SOURCES = {
     "auto": "自动择源",
     "tencent": "腾讯",

@@ -12,6 +12,7 @@ from guanlan.collection.catalog import (
     FEEDS,
     GROUPS,
     OWNER,
+    OWNERS,
     Selection,
     approved,
     markets,
@@ -42,6 +43,8 @@ def test_selection_without_markets_and_symbols():
     assert OWNER["市场汇总"] == "realtime"
     assert OWNER["汇率"] == "realtime"
     assert OWNER["日线"] == "prices"
+    # 「分钟」允许同时在「实时与盘中」和「日线与分钟」两边配置，由用户自主决定
+    assert OWNERS["分钟"] == {"realtime", "prices"}
 
     # 56 张独立表映射完整且每张表可生成合法 DDL
     assert len(DATASET_TABLES) == 56 and len(set(DATASET_TABLES.values())) == 56

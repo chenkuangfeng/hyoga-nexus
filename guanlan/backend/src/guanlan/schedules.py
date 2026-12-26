@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-from .collection.catalog import OWNER, Selection
+from .collection.catalog import OWNERS, Selection
 from .service import audit
 
 DEFAULT_TIMEZONE = "Asia/Shanghai"
@@ -452,8 +452,8 @@ def update_task(
         existing["schedule_config"] if schedule_config is None else schedule_config
     )
     normalized_cfg = validate_schedule(next_type, raw_cfg)
-    # 仅编辑频率时保留分组范围，禁止跨组引用数据集。
-    if collection and any(OWNER[d] != code for d in collection.datasets):
+    # 仅编辑频率时保留分组范围，禁止跨组引用未授权数据集（允许跨组共享如「分钟」）。
+    if collection and any(code not in OWNERS[d] for d in collection.datasets):
         raise ScheduleError("invalid_input")
     selection = (
         collection.model_dump()

@@ -6,7 +6,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 
 from ..market.windows import ZONE, start_date
-from .catalog import GROUPS, OWNER, PUBLIC, SCHEMA, SOURCES, markets
+from .catalog import GROUPS, OWNER, OWNERS, PUBLIC, SCHEMA, SOURCES, markets
 from .tables import DATASET_TABLES, strategy_of, table_columns, table_name
 
 
@@ -57,15 +57,20 @@ def records(
         and lower > upper
     ):
         raise HTTPException(422, "invalid_input")
-    scope = (
-        db.execute(
-            "SELECT schedule_config FROM schedule_task WHERE code=%s FOR SHARE",
-            (OWNER[dataset],),
-        )
-        .fetchone()["schedule_config"]
-        .get("collection")
+    rows_cfg = db.execute(
+        "SELECT schedule_config FROM schedule_task WHERE code=ANY(%s) FOR SHARE",
+        (sorted(OWNERS[dataset]),),
+    ).fetchall()
+    scope = next(
+        (
+            r["schedule_config"].get("collection")
+            for r in rows_cfg
+            if r["schedule_config"].get("collection")
+            and dataset in r["schedule_config"]["collection"]["datasets"]
+        ),
+        None,
     )
-    if not scope or dataset not in scope["datasets"]:
+    if not scope:
         return {"total": 0, "rows": [], "configured": False}
 
     today = datetime.now(ZONE).date()
