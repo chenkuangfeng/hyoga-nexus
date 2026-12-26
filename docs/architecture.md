@@ -69,4 +69,4 @@ Web / IM / API → 身份与授权 → Session / Run → Outbox → Worker
 | 2.13 | [模型协议、网络与凭据](../packages/platform/docs/design/credentials.md) | [`platform`](../packages/platform/docs/design.md) |
 | 2.14 | [渠道接入与投递](../packages/connectors/docs/design/delivery.md) | [`connectors`](../packages/connectors/docs/design.md) |
 | 2.15 | [Web 工作台](../apps/web/docs/design.md) | [`web`](../apps/web/docs/design.md) |
-| 2.16 | [观澜股票研究（规划）](../packages/guanlan/docs/design.md) | [`guanlan`](../packages/guanlan/docs/design.md) |
+| 2.16 | [观澜独立工作台（规划）](../openspec/changes/2026-12-26-guanlan-stock-research/design.md) | 根目录 `guanlan/`（待实施），[MCP 集成](../openspec/changes/2026-12-26-guanlan-stock-research/design/agent.md) |

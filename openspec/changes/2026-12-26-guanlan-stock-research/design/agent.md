@@ -19,7 +19,7 @@
 
 ## MCP 目录
 
-沿用原八类能力作为分组，服务按用途和权限投影，基础目录控制在约 15–25 个工具，游资扩展按绑定启用。以下为操作名，避免同一能力重复注册。读取只使用就绪数据；需要回补则显式提交同步。纯计算可记录系统审计与不可变结果缓存，不产生用户业务写入。
+沿用原八类能力作为分组，服务按用途和权限投影，基础目录控制在约 15–25 个工具，情绪、热点、复盘和游资扩展按绑定启用。以下为操作名，避免同一能力重复注册。读取只使用就绪数据；需要回补则显式提交同步。纯计算可记录系统审计与不可变结果缓存，不产生用户业务写入。
 
 | 范围 | 操作 |
 |---|---|
@@ -28,7 +28,10 @@
 | documents.read | search_disclosures、read_document、get_evidence，含调研、公告、研报和问答 |
 | analytics.compute | calculate、technical_analysis、valuation、screen_stocks、portfolio_analysis、evaluate_risk |
 | quant.read / backtest.read | factor_analysis、模型目录及推理、DSL 校验、get_job、get_backtest_result、get_scorecard |
-| hot_money.read | get_dragon_tiger_board、get_stock_seat_history、search_traders、get_trader_profile、get_trader_activity、analyze_trading_style、get_seat_relationships、analyze_seat_structure、get_theme_rotation、study_seat_events、get_hot_money_alerts、get_hot_money_evidence |
+| sentiment.read | get_market_sentiment、get_sentiment_history、get_sentiment_cycle、get_limit_ladder、get_board_promotion、get_profit_effect（含亏钱效应） |
+| hotspots.read | get_hot_themes、get_theme_profile、get_stock_hotspots、get_stock_attribution、get_event_calendar；get_theme_rotation 与游资共用一个注册，按授权投影字段 |
+| review.read | get_daily_review，按日期和快照读取授权的复盘版本 |
+| hot_money.read | get_dragon_tiger_board、get_stock_seat_history、search_traders、get_trader_profile、get_trader_activity、analyze_trading_style、get_seat_relationships、analyze_seat_structure、study_seat_events、get_hot_money_alerts、get_hot_money_evidence |
 | 独立写范围 | snapshot.create、sync.submit、backtest.submit 对应 submit_backtest、prediction.write 对应 record_prediction、watchlist.write。admin.manage 默认仅管理界面，长事件研究另走作业提交 |
 
 Nexus 使用持久化通用引用映射，将远端 ID 映射到 [E:n]，平台文本 [ID:n] 同时校验。父子调用以 Run、调用 ID 和证据 ID 原子去重分配，恢复仅加载已提交映射，取消后不发布。跨会话重新鉴权并重建短号。Nexus 展示详情链接，再增加带 schema_version 的通用指标、表格、图表、四象限决策卡、风险横幅、回测曲线和证据抽屉。复杂交互跳回观澜。个人资料、企业内部文档、方法论与受审记忆留在 Nexus。
