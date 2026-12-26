@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from ..market.windows import ZONE
-from . import calendars, events, feeds_ext, hongkong
+from . import bao_worker, calendars, events, feeds_ext, hongkong
 from .catalog import STATEMENTS
 
 
@@ -567,7 +567,8 @@ def ths(call, ds, market, symbols, start, end, cache):
 
 def baostock(call, ds, market, symbols, start, end, cache):
     """隔离 SDK 全局登录态，超时终止子进程。每个查询固定函数与参数。"""
-    for symbol in symbols or [""]:
+    targets = bao_worker.MEMBERS if ds == "历史成分" else symbols or [""]
+    for symbol in targets:
         call(None)
         query = json.dumps([ds, market, symbol, str(start), str(end)])
         proc = subprocess.run(

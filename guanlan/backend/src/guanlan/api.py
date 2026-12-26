@@ -303,6 +303,19 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             raise HTTPException(409, "gap_unavailable")
         return {"id": job_id}
 
+    @app.post("/api/v1/members/{day}/run", status_code=202)
+    def collect_members(
+        day: date, idempotency_key: str = Header(min_length=1, max_length=100),
+        db: Connection = authenticated,
+    ):
+        """限定在基础计划的回溯范围内，按一个日期请求固定指数与行业名单。"""
+        job_id = engine.enqueue(
+            db, "reference", f"members:{day}:{idempotency_key}", "manual", member_day=day
+        )
+        if not job_id:
+            raise HTTPException(409, "members_unavailable")
+        return {"id": job_id}
+
     @app.get("/api/v1/market")
     def quotes(db: Connection = authenticated):
         """只读已入库的当前日线范围，不触发补采。"""

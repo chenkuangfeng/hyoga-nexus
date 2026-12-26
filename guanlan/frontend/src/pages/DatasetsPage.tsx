@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { PageContainer, ProCard } from "@ant-design/pro-components";
 import {
   Alert,
@@ -8,6 +8,7 @@ import {
   Descriptions,
   Drawer,
   Input,
+  Popconfirm,
   Select,
   Space,
   Switch,
@@ -72,6 +73,28 @@ function download(ds: string, rows: Fact[]) {
   link.download = ds + ".csv";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+/** 从已选业务日提交一次公共成分采集，切换日期时重置提示。 */
+function MemberRequest({ day }: { day: string }) {
+  const job = useMutation({
+    mutationFn: () => request<{ id: number }>("members/" + day + "/run", "POST"),
+  });
+  return (
+    <Space wrap>
+      <Popconfirm
+        title={day + " · 补采沪深指数和行业成分？"}
+        description="请求沪深 300、上证 50、中证 500 及行业分类。仅保存当日观测。"
+        okText="确认补采"
+        cancelText="取消"
+        onConfirm={() => job.mutate()}
+      >
+        <Button loading={job.isPending}>补采当日成分</Button>
+      </Popconfirm>
+      {job.data && <Typography.Text role="status">成分任务 #{job.data.id} 已提交，执行后请刷新</Typography.Text>}
+      {job.isError && <Typography.Text type="danger" role="alert">{job.error.message}</Typography.Text>}
+    </Space>
+  );
 }
 
 /** 首次仅加载目录，选择数据集后按页读取本地记录。 */
@@ -198,6 +221,10 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
                 />
               </Space>
             )}
+            {ds === "历史成分" && effectiveOn && configured &&
+              active?.collection?.source !== "csv" && (
+                <MemberRequest key={effectiveOn} day={effectiveOn} />
+              )}
             <DatePicker.RangePicker
               disabled={Boolean(effectiveOn)}
               style={{ maxWidth: "100%" }}

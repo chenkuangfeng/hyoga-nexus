@@ -2,9 +2,10 @@
 
 import contextlib
 import json
+import re
 import sys
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -83,9 +84,63 @@ def _dividends(bs: Any, symbol: str, first: date, last: date) -> Iterator[dict]:
         yield event
 
 
+# 固定聚合查询白名单。SDK 在隔离进程内执行，父进程逐次分配请求时隙。
+MEMBERS = {
+    "SH.000300": ("query_hs300_stocks", 300),
+    "SH.000016": ("query_sz50_stocks", 50),
+    "SH.000905": ("query_zz500_stocks", 500),
+    "industry": ("query_stock_industry", None),
+}
+
+
+def _members(bs: Any, group: str, day: date) -> Iterator[dict]:
+    """按请求日生成单日观测，来源更新日不等于真实纳入日。"""
+    method, expected = MEMBERS[group]
+    result = getattr(bs, method)(date=str(day))
+    seen = set()
+    emitted = 0
+    for r in _rows(result):
+        symbol = r["code"].upper()
+        if not re.fullmatch(r"(SH|SZ|BJ)\.[0-9]{6}", symbol):
+            raise ValueError("identity")
+        updated = date.fromisoformat(r["updateDate"])
+        if updated > day:
+            raise ValueError("incomplete")
+        taxonomy = "指数"
+        group_id = group
+        if group == "industry":
+            industry = r["industry"].strip()
+            taxonomy = r["industryClassification"].strip()
+            if not industry or not taxonomy:
+                continue
+            group_id = f"{taxonomy}:{industry}"
+        key = (symbol, taxonomy)
+        if key in seen:
+            raise ValueError("incomplete")
+        seen.add(key)
+        if symbol.startswith("BJ."):
+            continue
+        emitted += 1
+        yield {
+            "group_id": f"baostock:{group_id}",
+            "security_id": symbol,
+            "valid_from": str(day),
+            "valid_to": str(day + timedelta(days=1)),
+            "observation_only": True,
+            "source_updated": str(updated),
+            "taxonomy": taxonomy,
+            "member_name": r.get("code_name"),
+        }
+    if not emitted or (expected and len(seen) != expected):
+        raise ValueError("incomplete")
+
+
 def query(bs, ds, market, symbol, start, end):
     """按数据集生成标准记录。子进程完整消费生成器后才向父进程返回结果。"""
     code = symbol.lower()
+    if ds == "历史成分":
+        yield from _members(bs, symbol, date.fromisoformat(end))
+        return
     if ds == "公司行动":
         yield from _dividends(bs, symbol, date.fromisoformat(start), date.fromisoformat(end))
         return

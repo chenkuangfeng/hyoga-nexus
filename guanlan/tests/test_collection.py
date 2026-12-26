@@ -784,7 +784,7 @@ def test_adjust_factor_catalog_and_prices():
     choices = query.catalog()
     assert "日历" in choices["online_groups"]["reference"]
     assert "复权因子" in choices["online_groups"]["prices"]
-    assert len(set().union(*choices["online_groups"].values())) == 45
+    assert len(set().union(*choices["online_groups"].values())) == 46
     for market in ("SH", "SZ"):
         assert catalog.candidates("auto", "复权因子", market) == ["baostock", "eastmoney"]
         assert catalog.candidates("baostock", "复权因子", market) == ["baostock"]
@@ -1381,3 +1381,87 @@ def test_bao_dividend_years(cfg, browser, monkeypatch):
         assert len(actual) == 2 and all(
             r["symbol"] == SYMBOL and r["business_date"] == r["ex_date"] for r in actual
         )
+
+
+def test_member_snapshot_guard():
+    """指定指数按名单条数、证券唯一性与来源更新日约束验收。"""
+    class Sample:
+        error_code = "0"
+        fields = ("code", "code_name", "updateDate", "industryClassification", "industry")
+
+        def query_hs300_stocks(self, date):
+            assert date == "2025-02-05"
+            return self
+
+        query_stock_industry = query_hs300_stocks
+
+        def next(self):
+            return bool(self.rows)
+
+        def get_row_data(self):
+            return self.rows.pop()
+
+    def read(group, *rows):
+        sample = Sample()
+        sample.rows = list(rows)
+        return list(bao_worker.query(sample, "历史成分", "", group, "2025-02-05", "2025-02-05"))
+
+    row = ["sz.000001", "样本", "2025-01-03", "标准 A", "银行"]
+    with pytest.raises(ValueError, match="incomplete"):
+        read("SH.000300", row)
+    with pytest.raises(ValueError, match="incomplete"):
+        read("industry", row, row)
+    with pytest.raises(ValueError, match="incomplete"):
+        read("industry", [*row[:2], "2025-02-06", *row[3:]])
+    with pytest.raises(ValueError, match="identity"):
+        read("industry", ["hk.00700", *row[1:]])
+    groups = read("industry", row, [*row[:3], "标准 B", "银行"])
+    assert len({r["group_id"] for r in groups}) == 2
+    assert all(r["valid_to"] == "2025-02-06" and r["source_updated"] == row[2] for r in groups)
+
+
+def test_member_snapshot_job(cfg, browser, monkeypatch):
+    """无自选、范围限制、逐次授权、跨市场原子性与单日查询。"""
+    import subprocess
+
+    from guanlan.collection import engine
+
+    day = DAY - timedelta(days=15)
+    path = f"members/{day}/run"
+    headers = {"Idempotency-Key": "members"}
+    assert browser.post(path, headers=headers).status_code == 409
+    plan = {"source": "auto", "datasets": ["历史成分", "日历"], "years": 1}
+    assert browser.patch("schedules/reference", json={"collection": plan}).is_success
+    assert browser.post(f"members/{day - timedelta(days=400)}/run", headers=headers).status_code == 409
+    assert browser.post(f"members/{DAY + timedelta(days=2)}/run", headers=headers).status_code == 409
+    calls = []
+    gates = []
+    fail = False
+
+    def fetch(args, **kwargs):
+        ds, _market, group, start, end = json.loads(kwargs["input"])
+        assert ds == "历史成分" and start == end == str(day)
+        calls.append(group)
+        if fail and group == "industry":
+            return subprocess.CompletedProcess(args, 43)
+        rows = [{"security_id": s, "group_id": "baostock:" + group, "valid_from": start,
+                 "valid_to": str(day + timedelta(days=1)), "source_updated": start}
+                for s in [SYMBOL, "SZ.000001"]]
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps(rows))
+
+    monkeypatch.setattr(feeds.subprocess, "run", fetch)
+    monkeypatch.setattr(engine, "gate", lambda *args: gates.append(args[-1]))
+    first = browser.post(path, headers=headers)
+    assert first.status_code == 202 and browser.post(path, headers=headers).json() == first.json()
+    assert jobs.run_one(cfg)
+    log = browser.get("schedules/reference/logs").json()[0]
+    assert log["state"] == "succeeded", log
+    assert calls == list(bao_worker.MEMBERS) and gates == ["baostock"] * 4
+    url = "datasets/历史成分?effective_on="
+    assert browser.get(url + str(day)).json()["total"] == 8
+    assert browser.get(url + str(day + timedelta(days=1))).json()["total"] == 0
+    fail = True
+    assert browser.post(path, headers={"Idempotency-Key": "interrupted"}).is_success
+    assert jobs.run_one(cfg)
+    assert browser.get("schedules/reference/logs").json()[0]["state"] == "failed"
+    assert browser.get(url + str(day)).json()["total"] == 8

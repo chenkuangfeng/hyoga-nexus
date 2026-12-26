@@ -65,13 +65,12 @@ def test_selection_without_markets_and_symbols():
     assert Selection(source="auto", datasets=["宏观发布"], years=3).markets == []
     online_count = sum(1 for ds in OWNER if markets("auto", ds))
     offline_only = sorted(ds for ds in OWNER if not markets("auto", ds))
-    assert online_count == 45
+    assert online_count == 46
     assert offline_only == [
         "交易时段状态",
         "交易规则",
         "交易费用",
         "代码沿革",
-        "历史成分",
         "成分变更",
         "指数估值",
         "沽空",
@@ -521,6 +520,8 @@ def test_deployed_collection_catalog(monkeypatch, installed):
     monkeypatch.setattr(catalog, "HAS_BAOSTOCK", installed)
     result = query.catalog()
     expected = {ds for ds in OWNER if markets("auto", ds)}
+    if not installed:
+        expected.remove("历史成分")
     assert result["options"]["日历"]["exchange_calendars"] == ["SH", "HK"]
     assert set(result["tables"]) == set(OWNER)
     assert len(result["groups"]) == 7

@@ -188,8 +188,8 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     {
       code: "reference",
       collection: {
-        source: "cninfo",
-        datasets: ["证券"],
+        source: "auto",
+        datasets: ["证券", "历史成分"],
         markets: [],
         symbols: [],
         years: 1,
@@ -368,7 +368,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     if (path === "datasets") {
       return route.fulfill({
         json: {
-          public: ["日历", "证券", "龙虎榜"],
+          public: ["日历", "证券", "历史成分", "龙虎榜"],
           names: {
             tencent: "腾讯",
             csv: "本地 CSV",
@@ -378,12 +378,12 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
           groups: {
             realtime: ["行情快照", "盘口档位"],
             prices: ["日线", "指数"],
-            reference: ["证券", "股本"],
+            reference: ["证券", "股本", "历史成分"],
           },
           online_groups: {
             realtime: ["行情快照"],
             prices: ["日线", "指数"],
-            reference: ["证券", "股本"],
+            reference: ["证券", "股本", "历史成分"],
           },
           tables: {
             日线: "daily_bar",
@@ -401,6 +401,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
             行情快照: { auto: ["SH", "SZ", "BJ", "HK"], tencent: ["SH", "SZ", "BJ", "HK"] },
             盘口档位: { csv: ["SH", "HK"] },
             证券: { auto: ["SH", "SZ", "BJ", "HK"], cninfo: ["SH", "SZ", "BJ", "HK"], csv: ["SH", "HK"] },
+            历史成分: { auto: ["SH", "SZ"], baostock: ["SH", "SZ"] },
             股本: { auto: ["SH", "SZ", "BJ"], eastmoney: ["SH", "SZ", "BJ"] },
           },
           fields: {
@@ -419,6 +420,10 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
           ? { missing: ["2026-12-24"], unknown: 3, open_days: 1, can_repair: true }
           : null,
       } });
+    }
+    if (path === "members/2026-01-06/run" && req.method() === "POST") {
+      expect(req.headers()["idempotency-key"]).toBeTruthy();
+      return route.fulfill({ status: 202, json: { id: 120 } });
     }
     if (path === "market/SH.600519/repair/2026-12-24/run" && req.method() === "POST") {
       expect(req.headers()["idempotency-key"]).toBeTruthy();
@@ -590,6 +595,13 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await effectiveRequest;
   await expect(page.getByText(/2026-01-05 有效记录/)).toBeVisible();
   await expect(page.getByRole("button", {name: "数据覆盖"})).toBeDisabled();
+  await page.locator(".ant-select[aria-label='浏览数据集']").click();
+  await page.locator(".ant-select-item-option").filter({ hasText: /^历史成分$/ }).click();
+  await onDate.fill("2026-01-06");
+  await onDate.press("Enter");
+  await page.getByRole("button", { name: "补采当日成分" }).click();
+  await page.getByText("确认补采", { exact: true }).click();
+  await expect(page.getByText(/成分任务 #120 已提交/)).toBeVisible();
   await page.getByRole("link", { name: "我的自选" }).click();
 
   // 3. 点开自选股进入个股综合总览页签
