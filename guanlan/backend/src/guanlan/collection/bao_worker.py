@@ -81,6 +81,8 @@ def query(bs, ds, market, symbol, start, end):
                 "base_date": end,
             }
         elif ds == "交易状态":
+            if r["tradestatus"] not in ("0", "1"):
+                raise ValueError("invalid_status")
             yield {
                 "security_id": symbol,
                 "trade_date": r["date"],

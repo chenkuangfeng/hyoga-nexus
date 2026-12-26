@@ -579,6 +579,10 @@ def run(cfg, task):
     parts = []
     event_markets: dict[str, list[str]] = {}
     for ds, m, syms in targets:
+        if ds == "交易状态" and plan["source"] != "csv":
+            # 逐股隔离来源切换，避免一只股票的成功推进其他股票的历史水位。
+            parts.extend((ds, m, [s], s) for s in syms)
+            continue
         if ds in events.REPORTS and plan["source"] in ("auto", "eastmoney"):
             if ds in events.STOCK_FILTERS:
                 parts.extend((ds, m, [s], s) for s in syms)
@@ -678,6 +682,9 @@ def run(cfg, task):
                     if ds == "复权因子" and source == "eastmoney"
                     else ds
                 )
+                # 旧交易状态水位混有腾讯快照，不能证明已请求历史区间。
+                if ds == "交易状态" and source == "baostock":
+                    cursor_dataset = "交易状态:baostock"
                 attempt = {"provider": source, "error": None}
                 item["attempts"].append(attempt)
                 try:
@@ -719,6 +726,7 @@ def run(cfg, task):
                         break
 
                     batch_by_key: dict[str, dict] = {}
+                    completed_windows = []
                     for (win_start, win_end), win_symbols in window_groups.items():
                         incoming = (
                             feeds.files(cfg.inbox, ds, market)
@@ -727,6 +735,7 @@ def run(cfg, task):
                                 call, ds, market, win_symbols, win_start, win_end, cache
                             )
                         )
+                        received_in_window = False
                         for n, row in enumerate(incoming):
                             if n and n % 2000 == 0:
                                 with cfg.db() as db:
@@ -740,12 +749,16 @@ def run(cfg, task):
                                 continue
                             if len(batch_by_key) >= 100000 and key not in batch_by_key:
                                 raise ValueError("invalid_batch")
+                            received_in_window = True
                             batch_by_key[key] = {
                                 "k": key,
                                 "d": business,
                                 "s": sid,
                                 "b": body,
                             }
+                        # 上市前的扩展窗口可能为空，不能因此丢弃有效尾段或推进空段水位。
+                        if received_in_window or ds != "交易状态" or source != "baostock":
+                            completed_windows.append((win_start, win_end, win_symbols))
                     batch = list(batch_by_key.values())
                     if not batch:
                         raise ValueError("no_data")
@@ -789,7 +802,7 @@ def run(cfg, task):
                             else store(db, task, ds, market, source, batch)
                         )
                         if source != "csv":
-                            for (win_start, win_end), win_symbols in window_groups.items():
+                            for win_start, win_end, win_symbols in completed_windows:
                                 _advance_cursors(
                                     db, cursor_dataset, market, win_symbols, win_start, win_end
                                 )

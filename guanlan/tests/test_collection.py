@@ -965,3 +965,88 @@ def test_bao_factor_dates(market, second):
     else:
         with pytest.raises(ValueError):
             list(rows)
+
+
+@pytest.mark.parametrize("flag", ["0", "1", "", "2"])
+def test_bao_status_flag(flag):
+    """停牌、交易和无法判断三种情况不能混用。"""
+    class Sample:
+        error_code = "0"
+        fields = ("code", "date", "tradestatus", "isST")
+
+        def query_history_k_data_plus(self, code, fields, **kwargs):
+            assert code == SYMBOL.lower() and "tradestatus" in fields
+            return self
+
+        def next(self):
+            return True
+
+        def get_row_data(self):
+            return [SYMBOL.lower(), "2025-01-03", flag, "0"]
+
+    rows = bao_worker.query(Sample(), "交易状态", "SH", SYMBOL, "2025-01-01", "2025-01-03")
+    if flag in ("0", "1"):
+        assert next(rows)["suspended"] is (flag == "0")
+    else:
+        with pytest.raises(ValueError, match="invalid_status"):
+            next(rows)
+
+
+def test_history_status_recovery(cfg, browser, monkeypatch):
+    """同市场两股独立推进，腾讯回退后恢复历史窗口，重复同步只重查尾段。"""
+    from guanlan.collection import catalog
+    from guanlan.market.windows import start_date
+
+    monkeypatch.setattr(catalog, "HAS_BAOSTOCK", True)
+    assert catalog.candidates("auto", "交易状态", "BJ") == ["tencent"]
+    assert catalog.candidates("auto", "交易状态", "SZ") == ["baostock", "tencent"]
+    assert catalog.candidates("tencent", "交易状态", "SH") == ["tencent"]
+    other = "SH.600000"
+    calls = {SYMBOL: [], other: []}
+
+    def history(call, ds, market, symbols, start, end, cache):
+        symbol, = symbols
+        calls[symbol].append((start, end))
+        if (symbol == other and len(calls[symbol]) == 1) or end < calls[symbol][0][1]:
+            return []
+        return [{"security_id": symbol, "trade_date": str(end), "suspended": True}]
+
+    def snapshot(call, ds, market, symbols, start, end, cache):
+        assert symbols == [other] and start == end - timedelta(days=7)
+        return [{"security_id": other, "trade_date": str(end), "suspended": False}]
+
+    monkeypatch.setitem(feeds.ADAPTERS, "baostock", history)
+    monkeypatch.setitem(feeds.ADAPTERS, "tencent", snapshot)
+    url = "schedules/reference"
+    plan = {"source": "auto", "datasets": ["交易状态"], "symbols": [SYMBOL, other], "years": 1}
+    assert browser.patch(url, json={"collection": plan}).is_success
+    for attempt in range(2):
+        assert browser.post(url + "/run", headers={"Idempotency-Key": str(attempt)}).is_success
+        assert jobs.run_one(cfg)
+        log = browser.get(url + "/logs").json()[0]
+        assert log["state"] == "succeeded", log
+        with cfg.db() as db:
+            recorded = db.execute(
+                "SELECT symbol FROM sync_cursor WHERE dataset='交易状态:baostock'"
+            ).fetchall()
+        assert {row["symbol"] for row in recorded} == ({SYMBOL} if not attempt else set(calls))
+    end = calls[SYMBOL][0][1]
+    full = (start_date(end, 1), end)
+    assert calls[SYMBOL] == [full, (end - timedelta(days=7), end)]
+    assert calls[other] == [full, full]
+    rows = browser.get("datasets/交易状态").json()["rows"]
+    assert len(rows) == 2 and all(row["body"]["suspended"] for row in rows)
+
+    # 扩大回溯年限，模拟上市前无记录，仍需同步尾段并保留原历史起点。
+    plan["years"] = 2
+    assert browser.patch(url, json={"collection": plan}).is_success
+    assert browser.post(url + "/run", headers={"Idempotency-Key": "expand"}).is_success
+    assert jobs.run_one(cfg)
+    assert browser.get(url + "/logs").json()[0]["state"] == "succeeded"
+    for windows in calls.values():
+        assert windows[2:] == [(start_date(end, 2), full[0]), (end - timedelta(days=7), end)]
+    with cfg.db() as db:
+        dates = db.execute(
+            "SELECT earliest_date FROM sync_cursor WHERE dataset='交易状态:baostock'"
+        ).fetchall()
+    assert {row["earliest_date"] for row in dates} == {full[0]}

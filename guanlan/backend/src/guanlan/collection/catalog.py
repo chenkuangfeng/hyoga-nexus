@@ -258,6 +258,6 @@ def candidates(source: str, ds: str, market: str) -> list[str]:
     providers = list(FEEDS) if source == "auto" else [source]
     if source == "auto" and ds == "日线":
         providers.sort(key=lambda p: {"eastmoney": 0, "baostock": 1}.get(p, 2))
-    if source == "auto" and ds == "复权因子":
+    if source == "auto" and ds in ("复权因子", "交易状态"):
         providers.sort(key=lambda p: p != "baostock")
     return [p for p in providers if market in available_markets(p, ds)]
