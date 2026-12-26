@@ -23,13 +23,13 @@
 - [ ] P3.1 完成平台接缝 1：在 `tool_groups.py` 与 `tool_gates.py` 新增默认关闭的 `guanlan` 与 `guanlan_lab` 工具组及 `guanlan_datasource_not_ready` 门控事实。
 - [ ] P3.2 完成平台接缝 2：扩展 `collab.py` 与 `subagent.py`，支持纯只读借出工具集下的 `task`（`delegate_task`）同回合 `parallel` 并发调度，以及父子 Run 安全共享 `RunServices` 中的结构化金融证据账本 `[E:n]`（消息流仍隔离，Token 计入父级）。
 - [ ] P3.3 完成平台接缝 3：扩展 `apps/worker/src/nexus_worker/toolbox.py` 支持由组合根注入只读领域工具（`source="domain", read_only=True`），使 Codex（及后续 Claude Code）智能体按运行授权发现和调用观澜只读工具，验证通用包零 `guanlan` 导入。
-- [ ] P3.4 实现 `guanlan.compute` 确定性金融计算内核：安全 AST 序列计算 `calc`、多周期 `BarGenerator` 与技术指标/乖离率 `BIAS`、纯 NumPy 重写的 150 档三角衰减日 K 筹码分布 `CYQ`（对比东财筹码数值一致性且无 V8 依赖）、板块 RRG 相对轮动坐标。
+- [ ] P3.4 锁定 `TA-Lib>=0.6.5,<0.7` 预编译二进制依赖并实现 `guanlan.compute` 核心指标形态与筹码计算：安全 AST 序列计算 `calc`、多周期 `BarGenerator`、`TA-Lib` 停牌安全切片与 `talib.abstract` 预热缓冲封装、国际标准与国内通达信/东财 `cn_sma`/`cn_kdj`/`BIAS` 双口径、61 种 `CDL*` 形态初筛叠加因果前置趋势与双底/VCP 结构形态解释、纯 NumPy 150 档三角衰减日 K 筹码分布 `CYQ`（零 V8 依赖）及板块 RRG 相对轮动坐标。
 - [ ] P3.5 实现估值、财务体检与组合风险计算：CAPM WACC（含 A/HK 行业锚定表）、多阶段 DCF + 敏感性网格 + 三重合理性自检、同行相对估值 `Comps`、杜邦分解/Altman-Z/Piotroski-F、解析解 Ledoit-Wolf 收缩协方差 + 受限单纯形均值方差/风险平价/HRP/Black-Litterman 组合优化、VaR/CVaR 及狙击点位提取校验器。
 - [ ] P3.6 注册阶段一 8 个正交领域工具（`guanlan` 组 6 个只读并行工具 + `guanlan_lab` 组 2 个回测与决策工具），对阶段二预留的 `derivatives` 与 `paper_*` 动作稳定返回 `capability_planned`，完成 `ToolGateway` 实时鉴权、大输出 Spill 与审计测试。
 
 ## P4 安全 AST 量化因子实验室与 A股/港股双引擎回测（路线图 10.6）
 
-- [ ] P4.1 实现 `ast.parse` 白名单算子引擎（19 个 `ts_*` 时序算子 + 5 个 `cs_*` 截面算子 + 行业市值中性化，拒绝一切 `eval` 注入），内置 `Alpha158`、`Alpha101`、按 `filing_date` 触发的 A/HK `PEAD` 盈余漂移因子及筹码资金复合因子。
+- [ ] P4.1 实现 `ast.parse` 白名单算子引擎（19 个 `ts_*` 时序算子 + 基于 `TA-Lib` 按标的分组加速的 `ta_*` 非线性递推算子族如 `ta_rsi`/`ta_natr`/`ta_adx`/`ta_kama`/`ta_sar`/`ta_mfi` + 5 个 `cs_*` 截面算子 + `cs_ind_neutralize` 行业市值中性化，拒绝一切 `eval` 注入），内置 `Alpha158`、`Alpha101`、按 `filing_date` 触发的 A/HK `PEAD` 盈余漂移因子及筹码资金复合因子。
 - [ ] P4.2 实现仅在 `train_period` 拟合统计量的防泄漏 `Processor`、单因子 IC/RankIC/ICIR/五分位分层收益评估器，以及禁用 `pickle` 的版本化量化模型注册表与带验证摘要/适用限制的只读推理工具。
 - [ ] P4.3 实现 `MarketRules` 两地微观交易规则：基于 `$factor` 还原真实成交价处理 A 股（100股/科创200股+1股整手、T+1 锁仓、主板10%/双创20%/北交30%/ST 5% 涨跌停封板不可买卖、2023-08-28 前后分段单边印花税与最低 5 元佣金）与港股（T+0、每只股票独立 `lot_size` 整手、双边 0.1% 印花税向上取整至 1 港元及各项征费、多币种折算）、停复牌冻结与退市最后交易日公允清算。
 - [ ] P4.4 实现单股/精选池事件驱动回测引擎（`Market`/`Limit`/`Stop`/`Bracket` 止盈止损挂单、极值截断滑点、成交量占比容量上限）及策略参数/DSL L2 语义与 L3 试运行自修正校验（强制拦截静态股票池长期回测幸存者偏差与通道突破未来函数）。

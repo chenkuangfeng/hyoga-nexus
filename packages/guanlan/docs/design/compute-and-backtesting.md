@@ -7,7 +7,10 @@
 借鉴 `TradingAgents v2` 与 `FinceptTerminal`，大模型不直接执行财务与统计心算，而是将已采集证据句柄（如 `[E:1]` 现金流表、`[E:2]` 历史日线）传入确定性 Python 计算工具，计算结果自动生成新证据 `[E:k]` 并记录 `inputs=["E:1", "E:2"]` 血缘：
 
 - **序列与财务比率（`expression.py`）**：同比/环比变动、TTM 四季度滚动聚合（港股半年报自动切换 H1+H2-上年H1 口径）、CAGR、相关性矩阵与基准回归 Beta。
-- **技术指标与形态（`technicals.py`）**：多周期 K 线合成（`BarGenerator`）、均线多空排列判定、MACD 背离、RSI/KDJ/BOLL/ATR、5/10/20 日乖离率 `BIAS`、经典 K 线形态及行业/概念 **RRG 相对轮动图**（RS-Ratio / RS-Momentum 四象限）。
+- **技术指标与形态（`technicals.py`，基于 `TA-Lib>=0.6.5` C 内核 + 本土增强层）**：
+  - **停牌安全切片与预热期一致性**：引入官方预编译二进制 Wheel `TA-Lib>=0.6.5,<0.7`（无需宿主机手工编译 C 库）；调用前按标的分组剥离停牌空行，仅在有效交易序列上执行 C 递推后再对齐回交易日历；通过 `talib.abstract` 自动读取 `lookback` 与 `FUNC_FLAGS_UNSTABLE`（如 EMA/RSI/ADX/SAR），强制预留预热缓冲，确保在线单次推理与 10 年全量回测数值严格一致。
+  - **国际标准与国内看盘软件双口径**：在 `TA-Lib` 标准口径（Wilder 平滑 RSI/ATR/ADX、Appel MACD）之外，补充国内通达信/同花顺/东财 `cn_sma(X, N, M)` 指数递推口径（$Y_t = \frac{M X_t + (N-M) Y_{t-1}}{N}$），提供与国内行情软件分毫不差的 `cn_kdj(9,3,3)`、`cn_rsi(6,12,24)` 及 5/10/20 日乖离率 `BIAS`、多周期 `BarGenerator` 和行业 **RRG 相对轮动图**。
+  - **两段式 K 线与结构形态引擎**：先以 `TA-Lib` 61 种 `CDL*` C 函数完成全市场微秒级蜡烛图海选初筛，再叠加 `daily_stock_analysis` 的因果前置趋势确认（如早晨之星须处下跌末端）、双底颈线突破/VCP 复合结构形态、强弱分级与中英文归因描述。
 - **纯 NumPy 日 K 筹码分布（`chips.py`）**：将东财 `CYQCalculator` 的 150 档价格网格三角分布叠加与每日 `(1 - turnover_rate)` 换手衰减逻辑（含 `high == low` 一字涨跌停双倍单点权重特例）等价实现为纯 NumPy 向量化函数，精确输出当前价**获利盘比例、平均成本、70% 与 90% 筹码集中度**，彻底消除 `py_mini_racer` V8 崩溃隐患。
 - **内在估值与同行可比（`valuation.py`）**：
   - **CAPM WACC**：内置 A 股与港股分行业折现率与无风险利率（10 年期中债/美债或港元利率）锚定参考表。
@@ -21,7 +24,7 @@
 ## 2. 安全 AST 量化因子实验室与已发布模型推理（`guanlan/quant`）
 
 融合 `vnpy 4.0 alpha` 的列式向量化计算与 `Qlib` 的防泄漏契约：
-- **白名单 AST 因子表达式引擎**：通过 `ast.parse` 仅放行算术/比较运算符及注册算子——19 个时序算子（`ts_delay`, `ts_delta`, `ts_mean`, `ts_std`, `ts_slope`, `ts_rsquare`, `ts_resi`, `ts_corr`, `ts_cov`, `ts_rank`, `ts_quantile`, `ts_argmax`, `ts_argmin`, `ts_decay_linear` 等）与截面算子（`cs_rank`, `cs_mean`, `cs_std`, `cs_scale`, `cs_ind_neutralize` 行业市值中性化），严禁 `eval()` 与任意属性访问。
+- **白名单 AST 因子表达式引擎**：通过 `ast.parse` 仅放行算术/比较运算符及注册算子——19 个时序算子（`ts_delay`, `ts_delta`, `ts_mean`, `ts_std`, `ts_slope`, `ts_rsquare`, `ts_resi`, `ts_corr`, `ts_cov`, `ts_rank`, `ts_quantile`, `ts_argmax`, `ts_argmin`, `ts_decay_linear` 等）、基于 `TA-Lib` 按标的分组加速的非线性递推技术算子 `ta_*`（`ta_rsi`, `ta_atr`, `ta_natr`, `ta_adx`, `ta_kama`, `ta_sar`, `ta_mfi`, `ta_cci`, `ta_aroon`, `ta_obv`, `ta_ht_trendmode`）与截面算子（`cs_rank`, `cs_mean`, `cs_std`, `cs_scale`, `cs_ind_neutralize` 行业市值中性化），严禁 `eval()` 与任意属性访问。
 - **内置因子包与防泄漏预处理**：开箱提供 `Alpha158`、`Alpha101`、严格基于业绩预告/快报/财报 `filing_date` 触发的 A/HK **`PEAD`（盈余公告后漂移，剔除 >45 天滞后重述）** 及筹码资金复合因子。所有 `RobustZScoreNorm` / `CSZScoreNorm` 的均值与极差统计量**仅允许在 `train_period` 区间拟合**，再变换验证集与测试集。
 - **训练与推理严格分离**：模型训练与样本外 IC / RankIC / ICIR / 分层多空检验在离线或后台作业完成，模型产物仅使用安全格式（JSON 系数、LightGBM `.txt`、ONNX + SHA-256 清单，禁用 `pickle`）。对话运行中智能体仅通过只读工具 `guanlan_quant(action="model_predict")` 调用已审核发布的模型版本，输出强制携带**预测目标、预测周期、数据截止时点、模型与特征版本号、样本外验证摘要及适用限制**。
 

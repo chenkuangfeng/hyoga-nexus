@@ -2,7 +2,7 @@
 
 ## 1. 模块边界与组合根装配
 
-- **单向依赖规则**：`packages/guanlan` 仅依赖 `hyoga-nexus-core` 及锁定的科学计算/数据解析库（`numpy`、`pandas`、`pydantic`、`httpx`、`pypdf`、`beautifulsoup4`，可选 `polars`/`scipy` 加速）；`core`、`platform`、`tools`、`skills`、`mcp`、`knowledge`、`memory`、`runtimes` 不得导入 `guanlan`。
+- **单向依赖规则**：`packages/guanlan` 仅依赖 `hyoga-nexus-core` 及锁定的科学计算/数据解析库（`numpy`、`pandas`、`TA-Lib>=0.6.5,<0.7` 预编译二进制 Wheel、`pydantic`、`httpx`、`pypdf`、`beautifulsoup4`，可选 `polars`/`scipy` 加速）；`core`、`platform`、`tools`、`skills`、`mcp`、`knowledge`、`memory`、`runtimes` 不得导入 `guanlan`。
 - **组合根注入**：
   - `apps/api` 注册 `/api/v1/tenants/{id}/guanlan/*` 管理与只读查询端点（数据源凭据与连通性探测、自选池语料同步状态、已发布量化模型目录、回测记录与决策结算记分卡）。
   - `apps/worker` 在启动时构建进程级 `ToolRegistry`（合并 `nexus_tools.builtins()` 与 `guanlan.tools.register_guanlan_tools()`），向 `background_jobs` 注册 `guanlan_sync`（行情财务与公开 PDF 语料增量采集）、`guanlan_backtest`（长周期全截面回测）和 `guanlan_settlement`（盘后 T+N 决策回填结算）作业处理器，并将已授权只读领域工具注入 Native `PublicGateway` 与外部 Runtime `toolbox` MCP。
@@ -35,10 +35,11 @@
 
 - **确定性金融计算（`guanlan/compute`）**：
   - 所有计算函数仅接受已登记的 `[E:n]` 载荷或显式校验过的假设参数，结果生成新 `[E:m]` 并记录 `inputs` 血缘。
+  - **`TA-Lib` C 内核与本土双口径技术形态层**：通过停牌安全切片（剥离停牌空行防 `NaN` 污染）与 `talib.abstract`（`lookback` + `unstable` 预热缓冲）封装 `TA-Lib>=0.6.5`；同时提供国际标准口径与国内通达信/东财 `cn_sma`/`cn_kdj`/`cn_rsi`/`BIAS` 对齐口径，以及 61 种 `CDL*` 蜡烛图初筛叠加因果前置趋势与双底/VCP 复合结构形态解释。
   - **纯 NumPy 筹码分布 `compute_cyq`**：在 150 档价格网格上按日均价三角分布叠加筹码并以 `(1 - turnover_rate)` 逐日衰减（一字板 `high == low` 单点双倍权重），直接算出获利盘比例、平均成本及 70%/90% 筹码集中度。
   - **估值与组合优化**：CAPM WACC 附带 A 股/港股行业折现率参考区间；多阶段 DCF 输出 `WACC × 永续增长率` 敏感性矩阵并强制执行三重自检（终值占比 >75% 告警、永续增长率 ≥ WACC 拒绝、隐含 EV 偏离市值 >30% 提示复核）；组合优化采用解析解 Ledoit-Wolf 协方差收缩与原对偶有效集受限单纯形均值方差、风险平价、HRP 与 Black-Litterman。
 - **安全 AST 因子与已发布模型（`guanlan/quant`）**：
-  - 使用 `ast.parse` 白名单语法树解释 `ts_*`（19 个时序算子）与 `cs_*`（5 个截面算子及行业市值中性化），拒绝一切属性访问、函数定义与 `eval()`；内置 `Alpha158`、`Alpha101`、按 `filing_date` 触发的 `PEAD` 及筹码资金复合因子。
+  - 使用 `ast.parse` 白名单语法树解释 `ts_*`（19 个时序算子）、`ta_*`（基于 `TA-Lib` 按标的分组加速的非线性递推算子如 `ta_rsi`/`ta_natr`/`ta_adx`/`ta_kama`/`ta_sar`/`ta_mfi`）与 `cs_*`（5 个截面算子及行业市值中性化），拒绝一切属性访问、函数定义与 `eval()`；内置 `Alpha158`、`Alpha101`、按 `filing_date` 触发的 `PEAD` 及筹码资金复合因子。
   - 预处理 `Processor` 严格仅在 `train_period` 拟合统计量；模型权重仅允许 JSON / LightGBM `.txt` / ONNX + SHA-256 校验，禁止 `pickle`；推理工具必须一并返回预测目标、周期、样本外 IC/RankIC 验证摘要与适用限制。
 - **A股/港股双引擎回测（`guanlan/backtesting`）**：
   - 共用 `MarketRules`：信号基于复权价，下单股数通过 `$factor` 还原不复权真实价后按 A 股（100股/科创200股+1股）或港股（标的 `lot_size`）取整；强制校验 A 股 T+1 锁仓、涨跌停封板不可买卖、停牌冻结、退市最后交易日公允清算、A 股历史分段单边印花税（2023-08-28 分界）+ 最低 5 元佣金，以及港股 T+0、双边 0.1% 印花税（向上取整至 1 港元）与各项交易征费。
