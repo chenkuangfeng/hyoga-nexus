@@ -1,6 +1,6 @@
 """我的自选、自定义分组、自选驱动采集解析与个股综合总览测试。"""
 
-from datetime import date
+from datetime import UTC, date, datetime
 
 import httpx
 import pytest
@@ -227,7 +227,8 @@ def test_extended_online_feeds_normalize():
     summary = list(
         feeds.eastmoney(
             lambda url, **k: ok(
-                {"data": {"total": 2, "diff": [{"f2": 10, "f3": 2.5, "f6": 1000}, {"f2": 8, "f3": -1.2, "f6": 500}]}}
+                {"data": {"total": 2, "diff": [{"f12": "600001", "f124": int(datetime(2026, 12, 25, tzinfo=UTC).timestamp()), "f2": 10, "f3": 2.5, "f6": 1000},
+                {"f12": "600002", "f124": int(datetime(2026, 12, 25, tzinfo=UTC).timestamp()), "f2": 8, "f3": -1.2, "f6": 500}]}}
             ),
             "市场汇总",
             "SH",
@@ -243,7 +244,7 @@ def test_extended_online_feeds_normalize():
     idx = list(
         feeds.eastmoney(
             lambda url, **k: ok(
-                {"data": {"name": "上证指数", "klines": ["2026-12-25,3300,3320,3330,3290,1000,20000"]}}
+                {"data": {"code": k["params"]["secid"].split(".")[1], "market": 1, "klines": ["2026-12-25,3300,3320,3330,3290,1000,20000"]}}
             ),
             "指数",
             "SH",

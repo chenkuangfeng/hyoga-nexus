@@ -715,7 +715,8 @@ def test_market_summary_requires_complete_pages():
     def call(url, params):
         page = params["pn"]
         return response({"data": {"total": 2, "diff": [
-            {"f12": str(page), "f2": 10, "f3": 1, "f6": 100}
+            {"f12": f"60000{page}", "f2": 10, "f3": 1, "f6": 100,
+             "f124": int(datetime.combine(DAY, datetime.min.time(), UTC).timestamp())}
         ]}})
 
     args = ("市场汇总", "SH", [], DAY, DAY, {})
@@ -1465,3 +1466,76 @@ def test_member_snapshot_job(cfg, browser, monkeypatch):
     assert jobs.run_one(cfg)
     assert browser.get("schedules/reference/logs").json()[0]["state"] == "failed"
     assert browser.get(url + str(day)).json()["total"] == 8
+
+
+def test_breadth_partial_amount_and_stale_quotes():
+    """跨日旧报价和缺字段计入未知，不能伪造停牌或完整成交额。"""
+    stamp = int(datetime.combine(DAY, datetime.min.time(), UTC).timestamp())
+    rows = [
+        {"f12": "00700", "f124": stamp, "f2": 12, "f3": 0, "f6": "100.50"},
+        {"f12": "00001", "f124": stamp, "f2": "-", "f3": "-", "f6": "-"},
+        {"f12": "00002", "f124": stamp - 86400, "f2": 5, "f3": 2, "f6": 999},
+    ]
+
+    def read():
+        def call(url, params):
+            assert "f124" in params["fields"]
+            return response({"data": {"total": len(rows), "diff": rows}})
+        return next(feeds.eastmoney(call, "市场汇总", "HK", [], DAY, DAY, {}))
+
+    result = read()
+    assert result["total"] == 3 and result["flat"] == 1 and result["unknown"] == 2
+    assert not result.get("suspended") and result["amount"] is None
+    assert result["known_amount"] == "100.50" and result["amount_count"] == 1
+    rows[0]["f12"] = "600519"
+    with pytest.raises(ValueError, match="identity"):
+        read()
+    rows.pop(0)
+    with pytest.raises(ValueError, match="no_data"):
+        read()
+
+
+@pytest.mark.parametrize("fault", ["identity", "duplicate", "empty", "invalid_bar"])
+def test_index_rejects_invalid_series(fault):
+    """后一个基准失败时不能把已收到的部分基准当成完整市场。"""
+    from guanlan.collection.engine import normalize
+
+    def call(url, params):
+        market, code = params["secid"].split(".")
+        lines = [f"{DAY},4,5,6,3,100,200"]
+        if code == "399006":
+            if fault == "identity":
+                market = "1"
+            elif fault == "duplicate":
+                lines *= 2
+            elif fault == "empty":
+                lines.clear()
+            else:
+                lines = [f"{DAY},4,8,6,3,100,200"]
+        return response({"data": {"code": code, "market": market, "klines": lines}})
+
+    expected = {"empty": "incomplete", "duplicate": "invalid_bar"}.get(fault, fault)
+    with pytest.raises(ValueError, match=expected):
+        for row in feeds.eastmoney(call, "指数", "SZ", [], DAY, DAY, {}):
+            normalize("指数", "SZ", row)
+
+
+def test_index_close_cutoff(cfg, browser, monkeypatch):
+    """公开指数也遵守冻结的收盘截止日，不随执行时间改变。"""
+    plan = {"source": "eastmoney", "datasets": ["指数"], "years": 1}
+    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    result = browser.post("schedules/prices/run", headers={"Idempotency-Key": "indices"}).json()
+    cutoff_day = DAY - timedelta(days=2)
+    with cfg.db() as db:
+        db.execute("UPDATE job SET payload=jsonb_set(payload,'{daily_end}',to_jsonb(%s::text)) WHERE id=%s",
+                   (str(cutoff_day), result["id"]))
+    calls = []
+
+    def index(call, ds, market, symbols, start, end, cache):
+        calls.append((market, end))
+        return [{"index_id": market, "trade_date": str(end), "close": 5}]
+
+    monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", index)
+    assert jobs.run_one(cfg)
+    assert set(calls) == {(m, cutoff_day) for m in ("SH", "SZ", "HK")}
+    assert browser.get("datasets/指数").json()["total"] == 3

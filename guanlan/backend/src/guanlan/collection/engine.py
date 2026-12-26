@@ -235,7 +235,7 @@ def normalize(ds, market, row):
             raise ValueError("invalid_period")
         if row.get("list_date") and row.get("delist_date") and row["list_date"] > row["delist_date"]:
             raise ValueError("invalid_period")
-    if ds in ("分钟", "日线"):
+    if ds in ("分钟", "日线") or (ds == "指数" and {"open", "high", "low", "close"} <= row.keys()):
         o, h, l, c = (Decimal(row[k]) for k in ("open", "high", "low", "close"))
         if not 0 < l <= min(o, c) <= max(o, c) <= h:
             raise ValueError("invalid_bar")
@@ -457,12 +457,13 @@ def store(db, task, ds, market, source, rows):
             "COALESCE(r._extra, '{}'::jsonb)",
         ]
     )
-    # 日历切换来源时按整天替换，不能让旧时段附着在新休市记录上。
+    # 当前快照缺失字段不继承旧统计，休市记录不能沿用旧时段。
+    replace_row = ds in ("日历", "市场汇总")
     values = {
-        c: f'EXCLUDED."{c}"' if ds == "日历" else f'COALESCE(EXCLUDED."{c}", "{tbl}"."{c}")'
+        c: f'EXCLUDED."{c}"' if replace_row else f'COALESCE(EXCLUDED."{c}", "{tbl}"."{c}")'
         for c in col_names
     }
-    values["extra"] = 'EXCLUDED.extra' if ds == "日历" else f'"{tbl}".extra || EXCLUDED.extra'
+    values["extra"] = 'EXCLUDED.extra' if replace_row else f'"{tbl}".extra || EXCLUDED.extra'
     update_assigns = [
         "business_date = EXCLUDED.business_date",
         "provider = EXCLUDED.provider",
@@ -472,7 +473,7 @@ def store(db, task, ds, market, source, rows):
     ]
     lhs_compare = ", ".join(f'"{tbl}"."{c}"' for c in values)
     rhs_compare = ", ".join(values.values())
-    if ds == "日历":
+    if replace_row:
         lhs_compare += f', "{tbl}".provider'
         rhs_compare += ", EXCLUDED.provider"
 
@@ -773,7 +774,7 @@ def run(cfg, task):
                     break
                 # 非腾讯日线同样遵守收盘截止时间，避免盘中数据覆盖完整日线。
                 window_end = date.fromisoformat(task["payload"]["daily_end"]) if (
-                    ds == "日线" and source != "csv" and "daily_end" in task["payload"]
+                    ds in ("日线", "指数") and source != "csv" and "daily_end" in task["payload"]
                 ) else end
                 # 估算比值不能推进正式因子的水位，否则主源恢复后会跳过缺口。
                 cursor_dataset = (

@@ -104,7 +104,7 @@ def _market_rows(call, host: str, fs: str, fields: str):
             },
         ).json().get("data") or {}
         rows = data.get("diff") or []
-        if not rows:
+        if not rows or ("f124" in fields and "total" not in data):
             raise ValueError("incomplete")
         if total is None:
             total = int(data.get("total", len(rows)))
@@ -121,6 +121,48 @@ def _market_rows(call, host: str, fs: str, fields: str):
         if received == total:
             return
     raise ValueError("incomplete")
+
+
+def _market_summary(call, market: str, end) -> dict:
+    """核对当日全量行情。未报价不能推定停牌，部分金额不能当作全市场成交额。"""
+    total = up = down = flat = unknown = amounts = 0
+    subtotal = Decimal(0)
+    empty = (None, "", "-", "--")
+    for row in _market_rows(call, "push2.eastmoney.com", MARKET_LIST_FS[market], "f2,f3,f6,f12,f124"):
+        code = str(row.get("f12", ""))
+        if (not re.fullmatch(r"[0-9]{5}" if market == "HK" else r"[0-9]{6}", code)
+                or _market_prefix(code, "") != market):
+            raise ValueError("identity")
+        total += 1
+        stamp = row.get("f124")
+        if stamp in empty or datetime.fromtimestamp(int(stamp), ZONE).date() != end:
+            unknown += 1
+            continue
+        price, pct, amount = row.get("f2"), row.get("f3"), row.get("f6")
+        if price in empty or pct in empty:
+            unknown += 1
+        else:
+            value, change = Decimal(str(price)), Decimal(str(pct))
+            if not value.is_finite() or value <= 0 or not change.is_finite():
+                raise ValueError("invalid_bar")
+            up += change > 0
+            down += change < 0
+            flat += change == 0
+        if amount not in empty:
+            money = Decimal(str(amount))
+            if not money.is_finite() or money < 0:
+                raise ValueError("invalid_bar")
+            subtotal += money
+            amounts += 1
+    if unknown == total:
+        raise ValueError("no_data")
+    return {
+        "universe_id": f"{market}_ALL", "trade_date": str(end),
+        "total": total, "up": up, "down": down, "flat": flat, "unknown": unknown,
+        "amount": str(subtotal) if amounts == total else None,
+        "amount_count": amounts, "known_amount": str(subtotal) if amounts else None,
+        "method": "eastmoney_clist_snapshot",
+    }
 
 
 def eastmoney_ext(call, ds, market, symbols, start, end, cache):
@@ -172,8 +214,21 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                     "fields2": "f51,f52,f53,f54,f55,f56,f57",
                 },
             ).json().get("data") or {}
-            for line in result.get("klines") or []:
+            if not result.get("klines"):
+                raise ValueError("incomplete")
+            if f"{result.get('market')}.{result.get('code')}" != secid:
+                raise ValueError("identity")
+            dates = set()
+            for line in result["klines"]:
                 p = line.split(",")
+                stamp = _day(p[0])
+                if len(p) < 5 or any(v in ("", "-", "--") for v in p[1:5]):
+                    raise ValueError("invalid_bar")
+                if not str(start) <= stamp <= str(end):
+                    continue
+                if stamp in dates:
+                    raise ValueError("invalid_bar")
+                dates.add(stamp)
                 yield {
                     "index_id": index_id,
                     "trade_date": _day(p[0]),
@@ -185,40 +240,13 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                     "low": p[4],
                     "amount": p[6] if len(p) > 6 else None,
                 }
+            if not dates:
+                raise ValueError("incomplete")
+
         return
 
     if ds == "市场汇总":
-        fs = MARKET_LIST_FS[market]
-        total = up = down = flat = suspended = 0
-        amount = Decimal(0)
-        for row in _market_rows(call, "push2.eastmoney.com", fs, "f2,f3,f6,f12"):
-            total += 1
-            pct = row.get("f3")
-            amt = row.get("f6")
-            if pct in (None, "-", "--") or row.get("f2") in (None, "-", "--"):
-                suspended += 1
-            else:
-                val = Decimal(str(pct))
-                if val > 0:
-                    up += 1
-                elif val < 0:
-                    down += 1
-                else:
-                    flat += 1
-            if amt not in (None, "-", "--"):
-                amount += Decimal(str(amt))
-        yield {
-            "universe_id": f"{market}_ALL",
-            "trade_date": str(end),
-            "total": total,
-            "up": up,
-            "down": down,
-            "flat": flat,
-            "suspended": suspended,
-            "unknown": 0,
-            "amount": str(amount),
-            "method": "eastmoney_clist_snapshot",
-        }
+        yield _market_summary(call, market, end)
         return
 
     if ds == "热榜":
