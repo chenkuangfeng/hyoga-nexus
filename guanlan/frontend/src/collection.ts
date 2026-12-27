@@ -3,6 +3,7 @@ import { request } from "./api";
 import type { TaskScope } from "./types";
 
 export interface Selection extends TaskScope {
+  exchanges?: string[];
   datasets: string[];
   targets?: Record<string, string[]>;
   markets?: string[];

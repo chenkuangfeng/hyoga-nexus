@@ -57,7 +57,15 @@ def catalog():
     }
 
 
-def browse_scope(db, dataset: str, symbol: str, lower: date | None, upper: date | None, page: int):
+def browse_scope(
+    db,
+    dataset: str,
+    symbol: str,
+    lower: date | None,
+    upper: date | None,
+    page: int,
+    universe=False,
+):
     """统一限制记录、覆盖和补采可见的任务范围。空自选不能退化为无条件查询。"""
     if (
         dataset not in OWNER
@@ -69,7 +77,13 @@ def browse_scope(db, dataset: str, symbol: str, lower: date | None, upper: date 
         raise HTTPException(422, "invalid_input")
     rows_cfg = db.execute(
         "SELECT schedule_config FROM schedule_task WHERE code=ANY(%s) FOR SHARE",
-        (sorted(OWNERS[dataset]),),
+        (
+            sorted(
+                OWNERS[dataset] & {"universe"}
+                if universe
+                else OWNERS[dataset] - {"universe"}
+            ),
+        ),
     ).fetchall()
     scope = next(
         (
@@ -86,7 +100,18 @@ def browse_scope(db, dataset: str, symbol: str, lower: date | None, upper: date 
     today = datetime.now(ZONE).date()
     effective_markets = scope.get("markets") or markets(scope["source"], dataset)
     explicit_symbols = scope.get("symbols") or []
-    if is_market_wide(scope["source"], dataset):
+    if universe:
+        effective_markets = [m for m in scope["exchanges"] if m in effective_markets]
+        effective_symbols = [
+            r["symbol"]
+            for r in db.execute(
+                "SELECT symbol FROM a_share WHERE market=ANY(%s) ORDER BY symbol",
+                (effective_markets,),
+            )
+        ]
+        if not effective_symbols:
+            effective_markets = []
+    elif is_market_wide(scope["source"], dataset):
         effective_markets = markets(scope["source"], dataset)
         effective_symbols = []
     elif explicit_symbols:
@@ -125,11 +150,12 @@ def records(
     page: int,
     history: bool = False,
     effective_on: date | None = None,
+    universe: bool = False,
 ):
     """按任务范围分页直读对应独立强类型业务表。"""
     if effective_on and (dataset not in ("证券", "历史成分") or lower or upper):
         raise HTTPException(422, "invalid_input")
-    args = browse_scope(db, dataset, symbol, lower, upper, page)
+    args = browse_scope(db, dataset, symbol, lower, upper, page, universe)
     if args is None or not args["markets"]:
         return {"total": 0, "rows": [], "configured": args is not None}
 

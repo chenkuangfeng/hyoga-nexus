@@ -225,6 +225,7 @@ class Group(BaseModel, extra="forbid"):
 class Screen(BaseModel, extra="forbid"):
     """同类范围取并集，不同范围取交集。"""
 
+    universe: bool = False
     markets: list[Literal["SH", "SZ", "BJ", "HK"]] = Field(
         default_factory=list, max_length=4
     )

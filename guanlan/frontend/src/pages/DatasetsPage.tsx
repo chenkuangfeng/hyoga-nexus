@@ -126,6 +126,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
   const ds = dataset;
   const fields = catalog?.fields[ds] ?? {};
   const query = new URLSearchParams({
+    ...(active?.code === "universe" ? { universe: "true" } : {}),
     page: String(page),
     symbol,
   });

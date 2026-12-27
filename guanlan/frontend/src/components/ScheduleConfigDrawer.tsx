@@ -64,7 +64,7 @@ interface ScheduleConfigDrawerProps {
 
 /**
  * 计划任务频率与采集项配置抽屉。
- * 股票范围与市场由「我的分析 → 我的自选」及数据集能力自动推导，仅展示可联网采集的数据来源与数据集。
+ * 全市场计划限定交易所，自选计划从「我的自选」推导范围，仅展示可联网采集的数据来源与数据集。
  */
 export function ScheduleConfigDrawer({
   task,
@@ -76,6 +76,8 @@ export function ScheduleConfigDrawer({
   onSave,
 }: ScheduleConfigDrawerProps) {
   const [showScope, setShowScope] = useState(false);
+  const wide = task?.code === "universe";
+  const [exchanges, setExchanges] = useState<string[]>([]);
   const [years, setYears] = useState(3);
   const [retries, setRetries] = useState(1);
   const [delay, setDelay] = useState(2);
@@ -142,7 +144,10 @@ export function ScheduleConfigDrawer({
     return !values.length || values.length > 20 || values.some((v) =>
       ["index", "fund", "bond"].includes(kind) ? !/^[0-9]{6}$/.test(v) : !v.trim() || v.length > 32);
   });
-  const scopeError = invalidKind ? "请填写 1 至 20 个" + targetLabels[invalidKind] + "，代码为六位数字" : catalog && !onlineChoices.length
+  const scopeError = wide && (!exchanges.length || !datasets.includes("日线") ||
+    exchanges.some(m => !catalog?.options["日线"]?.[source]?.includes(m)) ||
+    datasets.some(ds => !exchanges.some(m => catalog?.options[ds]?.[source]?.includes(m))))
+    ? "请选择日线和来源支持的市场，每个数据集至少匹配一个市场" : invalidKind ? "请填写 1 至 20 个" + targetLabels[invalidKind] + "，代码为六位数字" : catalog && !onlineChoices.length
     ? "本组暂不支持联网采集"
     : !datasets.length ? "请至少选择一个数据集" : "";
 
@@ -177,10 +182,11 @@ export function ScheduleConfigDrawer({
     const savedDatasets = (task.collection?.datasets ?? []).filter((d) =>
       onlineChoices.length ? onlineChoices.includes(d) : true,
     );
-    setDatasets(savedDatasets);
+    setDatasets(wide && !savedDatasets.length ? ["日线"] : savedDatasets);
+    setExchanges(task.collection?.exchanges ?? ["SH","SZ","BJ"]);
     setTargets(task.collection?.targets ?? {});
     setShowScope(false);
-    setYears(task.collection?.years ?? 3);
+    setYears(task.collection?.years ?? (wide ? 5 : 3));
     setRetries(task.collection?.retries ?? 1);
     setDelay(task.collection?.retry_delay ?? 2);
     setRate(task.requests_per_minute ?? 60);
@@ -262,6 +268,7 @@ export function ScheduleConfigDrawer({
         ...(kinds.length ? { targets: effectiveTargets } : {}),
         retries,
         retry_delay: delay,
+        ...(wide ? { exchanges } : {}),
         markets: [],
         symbols: [],
         years,
@@ -370,7 +377,7 @@ export function ScheduleConfigDrawer({
             validateStatus={scopeError ? "error" : undefined}
             help={
               scopeError ||
-              "公共数据按来源支持的市场采集，个股数据匹配我的自选。"
+              (wide ? "复权因子仅采集来源支持的市场。" : "公共数据按来源支持的市场采集，个股数据匹配我的自选。")
             }
           >
             <Select
@@ -424,7 +431,11 @@ export function ScheduleConfigDrawer({
               ))}
             />
           )}
-          {hasStockDataset && (
+          {wide && <Form.Item label="全市场范围" required extra="先在基础与市场采集证券名录、交易日历。北交所需导入本地日历。日常只更新已确认开市的截止日。">
+            <Select mode="multiple" aria-label="全市场范围" value={exchanges} onChange={setExchanges}
+              options={["沪市 A 股","深市 A 股","北交所"].map((label,i)=>({label,value:["SH","SZ","BJ"][i]}))}/>
+          </Form.Item>}
+          {!wide && hasStockDataset && (
             <Alert
               type={watchSymbols.length ? "info" : "warning"}
               showIcon
@@ -452,7 +463,7 @@ export function ScheduleConfigDrawer({
           <Form.Item
             label="历史回溯"
             extra={
-              task.code === "realtime"
+              wide ? "历史回溯仅用于手动初始化及续采。启用定时调度不会自动回填历史。" : task.code === "realtime"
                 ? "实时与盘中类数据仅拉取当日并按交易日覆盖最新一条，与低频任务独立调度。"
                 : "首次同步按回溯年数补齐，日常定时按 sync_cursor 水位增量更新并直接覆盖最新值。"
             }
@@ -494,7 +505,7 @@ export function ScheduleConfigDrawer({
             </Form.Item>
           )}
 
-          <Form.Item>
+          {!wide && <Form.Item>
             <Button
               disabled={Boolean(scopeError)}
               onClick={() => setShowScope(!showScope)}
@@ -515,7 +526,7 @@ export function ScheduleConfigDrawer({
                 eventReports={catalog?.event_reports ?? {}}
               />
             )}
-          </Form.Item>
+          </Form.Item>}
 
           <Form.Item label="自动定时调度">
             <Space>

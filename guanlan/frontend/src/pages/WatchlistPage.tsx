@@ -155,7 +155,7 @@ export function WatchlistPage({
   const [selection, setSelection] = useState<string[] | null>(null);
   const catalogQuery = useCatalog(Boolean(syncItem));
   const catalog = catalogQuery.data;
-  const options = catalog && syncItem ? schedules.map(({ code, name }) => {
+  const options = catalog && syncItem ? schedules.filter(t => t.code !== "universe").map(({ code, name }) => {
     const datasets = catalog.groups[code] ?? [];
     const individual = datasets.filter((ds) => !catalog.public.includes(ds));
     const available = individual.filter((ds) => catalog.auto_routes?.[ds]?.[syncItem.market]?.length);
@@ -1187,7 +1187,7 @@ export function WatchlistPage({
         onOk={() => purgeTarget && purge.mutate(purgeTarget)}
       >
         <Alert type="warning" showIcon message="此操作无法撤销"
-          description="将清空该股的归档、备注、分组关联、历史行情、财务与其他采集记录、研究修订及同步进度。全市场任务以后仍可能重新采集公开数据。" />
+          description="将清除归档、备注、个人分组和专属采集数据。已纳入全市场计划的共享名录、日线、复权因子和交易状态会保留。" />
       </Modal>
       <Modal
         title={`同步数据 · ${syncItem?.name ?? ""} ${syncItem?.symbol ?? ""}`}

@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import jobs, market, purge, schedules, service, watchlist
 from .background import background
-from .collection import coverage, engine, query
+from .collection import coverage, engine, query, universe
 from .collection.catalog import Selection, supported
 from .config import Settings
 from .research.api import router as research_router
@@ -313,17 +313,25 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         page: int = 1,
         history: bool = False,
         effective_on: date | None = None,
+        universe: bool = False,
         db: Connection = authenticated,
     ):
-        return query.records(db, dataset, symbol, lower, upper, page, history, effective_on)
+        return query.records(
+            db, dataset, symbol, lower, upper, page, history, effective_on, universe
+        )
 
     @app.get("/api/v1/datasets/{dataset}/coverage")
     def dataset_coverage(
-        dataset: str, symbol: str = "", lower: date | None = None, upper: date | None = None,
-        page: int = 1, db: Connection = authenticated,
+        dataset: str,
+        symbol: str = "",
+        lower: date | None = None,
+        upper: date | None = None,
+        page: int = 1,
+        universe: bool = False,
+        db: Connection = authenticated,
     ):
         """按数据浏览范围返回本地实收分布和单股日线疑似缺口。"""
-        return coverage.report(db, dataset, symbol, lower, upper, page)
+        return coverage.report(db, dataset, symbol, lower, upper, page, universe)
 
     @app.post("/api/v1/market/{symbol}/repair/{day}/run", status_code=202)
     def repair_daily(
@@ -479,9 +487,22 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             raise HTTPException(409, "unsupported_source")
         return updated
 
+    @app.get("/api/v1/market-coverage")
+    def market_coverage(db: Connection = authenticated):
+        """只读共享日线实收率及含索引的物理容量。"""
+        end = market.cutoff(datetime.now(market.ZONE))
+        return {
+            "end": end,
+            "markets": universe.status(db, ["SH", "SZ", "BJ"], end),
+            **db.execute(
+                "SELECT pg_size_pretty(pg_total_relation_size('daily_bar')) AS bars,pg_size_pretty(pg_database_size(current_database())) AS database"
+            ).fetchone(),
+        }
+
     @app.post("/api/v1/schedules/{code}/run", status_code=202)
     def run_schedule(
         code: str,
+        initialize: bool = False,
         idempotency_key: str = Header(min_length=1, max_length=100),
         db: Connection = authenticated,
     ):
@@ -494,7 +515,9 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             selection = row and row["schedule_config"].get("collection")
             if selection and not supported(selection):
                 raise HTTPException(409, "unsupported_source")
-            job_id = jobs.run_schedule_now(db, code, idempotency_key)
+            job_id = jobs.run_schedule_now(
+                db, code, idempotency_key, initialize=initialize
+            )
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         if job_id is None:

@@ -65,7 +65,7 @@ def daily_gaps(db: Connection, scope: dict) -> dict | None:
         "missing": missing,
         "unknown": max(0, sum((hi - lo).days + 1 for lo, hi in windows) - known),
         "open_days": sum(bool(r["is_open"]) for r in rows),
-        "can_repair": scope["source"] != "csv",
+        "can_repair": scope["source"] != "csv" and not scope.get("universe"),
     }
 
 
@@ -111,9 +111,12 @@ def report(
     lower: date | None,
     upper: date | None,
     page: int,
+    universe: bool = False,
 ) -> dict:
     """按市场、证券分页汇总，保留计划内零记录证券。失败尝试按所属任务组统计。"""
-    args = browse_scope(db, dataset, symbol, lower, upper, page)
+    args = browse_scope(db, dataset, symbol, lower, upper, page, universe)
+    if universe and args:
+        args["universe"] = True
     if not args:
         return {"rows": [], "total": 0, "failures": [], "source_status": [], "gaps": None}
     if args["lo"] > args["hi"]:
@@ -152,7 +155,13 @@ def report(
     for job in db.execute(
         """SELECT result,finished_at FROM job WHERE schedule_code=ANY(%s) AND finished_at IS NOT NULL
            ORDER BY finished_at DESC,id DESC LIMIT 20""",
-        (sorted(OWNERS[dataset]),),
+        (
+            sorted(
+                OWNERS[dataset] & {"universe"}
+                if universe
+                else OWNERS[dataset] - {"universe"}
+            ),
+        ),
     ):
         # 任务按结束时间倒序，组内按原执行顺序的逆序取最近一次。
         for item in reversed(job["result"] or []):

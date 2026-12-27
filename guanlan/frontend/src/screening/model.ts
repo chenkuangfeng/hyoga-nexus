@@ -38,6 +38,7 @@ export interface Block {
   rules: Rule[];
 }
 export interface Screen {
+  universe?: boolean;
   groups: number[];
   markets: string[];
   boards: string[];

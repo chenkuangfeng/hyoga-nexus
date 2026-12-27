@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from ..service import audit
-from ..watchlist import SymbolStr, list_groups
+from ..watchlist import SymbolStr, WatchlistAddRequest, add_items, list_groups
 from .catalog import METRICS, Name, Screen
 from .engine import board_members, run
 
@@ -21,8 +21,9 @@ class Strategy(BaseModel, extra="forbid"):
 
 
 class AddMembers(BaseModel, extra="forbid"):
-    """既有股票与目标分组，所有代码必须仍在自选中。"""
+    """默认要求股票仍在自选中，全市场模式允许从本地名录添加。"""
 
+    universe: bool = False
     group_id: int = Field(gt=0, le=2**63 - 1)
     symbols: list[SymbolStr] = Field(min_length=1, max_length=10000)
 
@@ -66,7 +67,15 @@ def router(authenticated):
             "SELECT symbol FROM watchlist_item WHERE symbol=ANY(%s) FOR KEY SHARE",
             (sorted(symbols),),
         ).fetchall()
-        if len(rows) != len(symbols):
+        if data.universe:
+            missing = sorted(symbols - {r["symbol"] for r in rows})
+            if missing and db.execute(
+                "SELECT count(*) AS n FROM a_share WHERE symbol=ANY(%s)", (missing,)
+            ).fetchone()["n"] != len(missing):
+                raise HTTPException(409, "screen_scope_changed")
+            for i in range(0, len(missing), 500):
+                add_items(db, WatchlistAddRequest(symbols=missing[i : i + 500]))
+        elif len(rows) != len(symbols):
             raise HTTPException(409, "screen_scope_changed")
         count = db.execute(
             """INSERT INTO watchlist_item_group(symbol,group_id)

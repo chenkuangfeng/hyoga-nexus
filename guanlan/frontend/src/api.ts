@@ -55,7 +55,7 @@ export async function request<T = unknown>(
   payload?: unknown,
 ): Promise<T | null> {
   const needsIdempotency =
-    (path.endsWith("/run") && method === "POST");
+    (path.split("?")[0].endsWith("/run") && method === "POST");
 
   const response = await fetch("/api/v1/" + path, {
     method,

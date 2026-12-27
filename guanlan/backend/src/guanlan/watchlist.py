@@ -870,7 +870,11 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         (sym, sym),
     ).fetchone()
     authorized_symbols = set(daily_symbols(db))
-    if not item_row and sym not in authorized_symbols:
+    if (
+        not item_row
+        and sym not in authorized_symbols
+        and not db.execute("SELECT 1 FROM a_share WHERE symbol=%s", (sym,)).fetchone()
+    ):
         return None
 
     groups: list[dict] = []

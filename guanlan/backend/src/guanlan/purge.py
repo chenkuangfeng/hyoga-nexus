@@ -90,11 +90,45 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
         return False
     _clean_legacy_scopes(db, symbol)
     dedicated = _clean_jobs(db, symbol)
+    shared = (
+        db.execute("SELECT FROM shared_security WHERE symbol=%s", (symbol,)).fetchone()
+        is not None
+    )
+    protected = (
+        {
+            "security_master",
+            "daily_bar",
+            "adjust_factor",
+            "daily_source",
+            "security_status",
+        }
+        if shared
+        else set()
+    )
     # 业务表的删除触发器也写研究修订，必须最后清理修订，不能先删后留副本。
     for table in (*DATASET_TABLES.values(), "daily_source", "sync_cursor", "research_hit", "technical_score", "score_progress"):
+        if table in protected:
+            continue
+        if shared and table == "sync_cursor":
+            db.execute(
+                "DELETE FROM sync_cursor WHERE symbol=%s AND dataset NOT IN ('日线','复权因子','复权因子:back_close_ratio')",
+                (symbol,),
+            )
+            continue
         db.execute(sql.SQL("DELETE FROM {} WHERE symbol=%s").format(sql.Identifier(table)), (symbol,))
     db.execute("DELETE FROM research_revision WHERE symbol=%s", (symbol,))
     # 先释放业务表的 job_id 外键，再移除专属任务。
-    db.execute("DELETE FROM job WHERE id=ANY(%s)", (dedicated,))
+    if dedicated and shared:
+        for table in protected - {"daily_source"}:
+            refs = db.execute(
+                sql.SQL("SELECT DISTINCT job_id FROM {} WHERE symbol=%s").format(
+                    sql.Identifier(table)
+                ),
+                (symbol,),
+            )
+            keep = {r["job_id"] for r in refs}
+            dedicated = [j for j in dedicated if j not in keep]
+    if dedicated:
+        db.execute("DELETE FROM job WHERE id=ANY(%s)", (dedicated,))
     audit(db, "watchlist_purged")
     return True

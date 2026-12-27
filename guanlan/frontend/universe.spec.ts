@@ -1,0 +1,32 @@
+import { expect, test } from "@playwright/test";
+
+/** 使用无 Worker 的独立实例和至少一条沪深京证券名录，禁止派发实际采集。 */
+test("全市场计划配置、覆盖检查与本地选股", async ({ page }) => {
+  const url = process.env.GUANLAN_UNIVERSE_E2E_URL;
+  const password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需全市场独立测试库");
+  const submissions: string[] = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/schedules/universe/run"))
+      submissions.push(req.url());
+  });
+  await page.route("**/api/v1/watchlist/refresh", (route) => route.abort());
+  await page.goto(url + "/#/jobs");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("全市场日线覆盖")).toBeVisible();
+  const row = page.locator('tr[data-row-key="universe"]');
+  await row.getByRole("button", { name: /配\s*置/ }).click();
+  await expect(page.getByLabel("全市场范围").first()).toBeAttached();
+  await page.getByRole("button", { name: "保存配置" }).click();
+  await expect(row.getByText("初始化 / 续采")).toBeEnabled();
+  await page.goto(url + "/#/screening");
+  await page.getByLabel("选股范围").first().click({ force: true });
+  await page
+    .locator(".ant-select-item-option-content")
+    .filter({ hasText: "全市场 A 股" })
+    .click();
+  await page.getByRole("button", { name: "执行筛选" }).click();
+  await expect(page.getByText(/全市场 A 股内共 [1-9]/)).toBeVisible();
+  expect(submissions).toEqual([]);
+});

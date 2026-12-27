@@ -11,7 +11,9 @@ from .collection import engine
 from .config import Settings
 
 
-def run_schedule_now(db: Connection, code: str, idempotency_key: str) -> int | None:
+def run_schedule_now(
+    db: Connection, code: str, idempotency_key: str, *, initialize=False
+) -> int | None:
     """按计划任务编码立即手动触发一次执行；任务不存在返回 None，空清单或忙碌抛 ValueError。"""
     row = db.execute(
         "SELECT code,kind FROM schedule_task WHERE code=%s FOR UPDATE", (code,)
@@ -20,7 +22,13 @@ def run_schedule_now(db: Connection, code: str, idempotency_key: str) -> int | N
         return None
     if row["kind"] == "collection":
         job_id = engine.enqueue(
-            db, code, f"collection:{code}:manual:{idempotency_key}", "manual"
+            db,
+            code,
+            f"collection:{code}:"
+            + ("initialize:" if initialize else "manual:")
+            + idempotency_key,
+            "manual",
+            initialize=initialize,
         )
         if not job_id:
             raise ValueError("busy_or_empty")
@@ -40,6 +48,7 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
         """SELECT code,kind,schedule_type,schedule_config,timezone,next_run_at
            FROM schedule_task
            WHERE enabled = true AND next_run_at IS NOT NULL AND next_run_at <= %s
+           ORDER BY CASE code WHEN 'reference' THEN 1 WHEN 'universe' THEN 2 WHEN 'prices' THEN 3 ELSE 4 END
            FOR UPDATE SKIP LOCKED""",
         (current,),
     ).fetchall()
@@ -48,12 +57,22 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
         tz_name = row["timezone"] or schedules.DEFAULT_TIMEZONE
         slot_local = row["next_run_at"].astimezone(ZoneInfo(tz_name))
         slot_stamp = slot_local.strftime("%Y%m%d%H%M")
+        # 前置行情仍在执行时保留到期槽位，下一轮继续检查。
+        if (
+            row["code"] in ("prices", "flows", "universe")
+            and db.execute(
+                """SELECT 1 FROM job WHERE schedule_code=%s AND state IN ('queued','running')""",
+                ("reference" if row["code"] == "universe" else "universe",),
+            ).fetchone()
+        ):
+            continue
         if row["kind"] == "collection":
             engine.enqueue(
                 db,
                 row["code"],
                 f"collection:{row['code']}:auto:{slot_stamp}",
                 "scheduled",
+                now=current.astimezone(ZoneInfo(schedules.DEFAULT_TIMEZONE)),
             )
         next_at = schedules.next_runs(
             row["schedule_type"],
@@ -76,8 +95,12 @@ def claim(db: Connection) -> dict | None:
         WHERE state='running' AND generation>=3 AND lease_until<=now()""")
     return db.execute("""UPDATE job SET state='running',generation=generation+1,
         lease_until=now()+interval '30 seconds',progress=10
-        WHERE id=(SELECT id FROM job WHERE (state='queued' OR
+        WHERE id=(SELECT id FROM job q WHERE (state='queued' OR
         (state='running' AND lease_until<=now() AND generation<3))
+        AND NOT EXISTS (
+          SELECT 1 FROM job prior WHERE prior.id<q.id AND prior.state IN ('queued','running')
+          AND ((q.schedule_code='universe' AND prior.payload->'selection'->'datasets' ?| ARRAY['日线','复权因子'])
+            OR (prior.schedule_code='universe' AND q.payload->'selection'->'datasets' ?| ARRAY['日线','复权因子','技术指标','筹码分布'])))
         ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
         RETURNING id,generation,payload,kind,schedule_code""").fetchone()
 
@@ -125,4 +148,7 @@ def score_after_close(settings: Settings) -> None:
     """分钟轮询单独提交，评分失败不能回滚已派发的采集任务。"""
     from .scoring.store import automatic_scores
     with settings.db() as db:
-        automatic_scores(db)
+        if not db.execute(
+            "SELECT 1 FROM job WHERE schedule_code IN ('universe','prices') AND state IN ('queued','running')"
+        ).fetchone():
+            automatic_scores(db)

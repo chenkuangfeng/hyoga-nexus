@@ -15,6 +15,7 @@ from .public_catalog import DATASETS, DEFAULTS
 GROUPS = {
     "realtime": "行情快照 分钟 热榜 热门题材榜 市场汇总 交易时段状态 盘口档位 逐笔成交 集合竞价",
     "reference": "证券 日历 交易状态 股本 板块目录 历史成分 代码沿革 交易规则 交易费用 成分变更 互联互通资格",
+    "universe": "日线 复权因子",
     "prices": "日线 指数 复权因子 分钟 技术指标",
     "flows": "六类池 龙虎榜 席位 资金分档 两融 南向汇总 南向持股 沽空 大宗交易 筹码分布 题材龙头",
     "reports": "估值 指数估值 财报头 财报原项 利润表 资产负债表 现金流量表 指标 预告快报 分部经营",
@@ -147,6 +148,9 @@ class Selection(TaskScope, extra="forbid"):
     """一次只选择一个来源；市场与代码留空时由「我的自选」与接口能力自动推导。"""
 
     source: str
+    exchanges: list[Literal["SH", "SZ", "BJ"]] = Field(
+        default_factory=list, max_length=3
+    )
     targets: dict[str, list[str]] = Field(default_factory=dict)
     retries: int = Field(default=1, strict=True, ge=0, le=3)
     retry_delay: int = Field(default=2, strict=True, ge=1, le=30)

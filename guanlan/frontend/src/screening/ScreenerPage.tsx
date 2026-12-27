@@ -131,7 +131,10 @@ export function ScreenerPage({
       </div>
       <Card>
         <div className="sc-flex">
-          <strong>自选范围</strong>
+          <strong>选股范围</strong>
+          <Select aria-label="选股范围" value={spec.universe ? "market" : "watch"}
+            options={[{value:"watch",label:"我的自选"},{value:"market",label:"全市场 A 股"}]}
+            onChange={v=>change({...spec,universe:v==="market",groups:[],markets:[]})}/>
           <small>
             {current ? "编辑中 · " + current.name : "仅使用本地数据"} ·
             各市场最新日线
@@ -140,8 +143,9 @@ export function ScreenerPage({
         <div className="sc-scope">
           <Select
             {...multiple}
+            disabled={spec.universe}
             aria-label="自选分组"
-            placeholder="全部自选分组（含未分组）"
+            placeholder={spec.universe ? "按本地证券名录筛选" : "全部自选分组（含未分组）"}
             value={spec.groups}
             options={data.groups.map((g) => ({ label: g.name, value: g.id }))}
             onChange={(groups) => change({ ...spec, groups })}
@@ -151,7 +155,7 @@ export function ScreenerPage({
             aria-label="市场"
             placeholder="全部市场"
             value={spec.markets}
-            options={Object.entries(markets).map(([value, label]) => ({
+            options={Object.entries(markets).filter(([m])=> !spec.universe || m!=="HK").map(([value, label]) => ({
               value,
               label,
             }))}
@@ -189,11 +193,12 @@ export function ScreenerPage({
         <Conditions spec={spec} metrics={data.metrics} change={change} />
         <p>
           百分比填 5 表示
-          5%。日数按本地已有的市场日线日期计算。排名仅比较同市场范围内数据有效的自选股。
+          5%。日数按本地已有的市场日线日期计算。排名仅比较同市场范围内数据有效的股票。
         </p>
       </Card>
       {result?.spec === spec ? (
         <Results
+          universe={spec.universe}
           data={result.data}
           catalog={data}
           refresh={() => refetch()}

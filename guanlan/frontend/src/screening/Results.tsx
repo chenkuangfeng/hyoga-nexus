@@ -12,11 +12,13 @@ import {
 
 /** 只导出当前状态的全部行。切换状态时清空勾选，避免跨页误操作。 */
 export function Results({
+  universe,
   data,
   catalog,
   open,
   refresh,
 }: {
+  universe?: boolean;
   data: Result;
   catalog: Catalog;
   open: (row: ResultRow) => void;
@@ -37,7 +39,7 @@ export function Results({
       const res = await request<{ added: number }>(
         "screening/members",
         "POST",
-        { group_id: group, symbols: selected },
+        { group_id: group, symbols: selected, universe },
       );
       if (res) {
         message.success("已新增 " + res.added + " 只，已在组内的股票自动跳过");
@@ -54,7 +56,7 @@ export function Results({
   return (
     <Card>
       <div className="sc-flex">
-        <strong>筛选结果 · 自选范围内共 {data.rows.length} 只</strong>
+        <strong>筛选结果 · {universe ? "全市场 A 股" : "自选范围"}内共 {data.rows.length} 只</strong>
         <small>
           {Object.entries(data.dates)
             .map(([m, d]) => markets[m] + " " + (d ?? "暂无日线"))
@@ -91,7 +93,7 @@ export function Results({
           loading={busy}
           onClick={append}
         >
-          加入分组 ({selected.length})
+          {universe ? "加入自选及分组" : "加入分组"} ({selected.length})
         </Button>
         <Button
           disabled={!rows.length}
@@ -109,7 +111,7 @@ export function Results({
         locale={{
           emptyText: data.rows.length
             ? "暂无" + states[status] + "的股票"
-            : "范围内没有自选股，请调整范围",
+            : universe ? "没有匹配的证券，请检查本地名录和选股范围" : "范围内没有自选股，请调整范围",
         }}
         rowSelection={{
           selectedRowKeys: selected,

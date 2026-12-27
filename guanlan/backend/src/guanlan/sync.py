@@ -48,6 +48,8 @@ def collect(settings, task, client, symbol, result, check, authorize):
     start = market.start_date(to, result["years"])
     repair = task["payload"].get("repair")
     intervals = market.windows(start, to, bounds.get("requested_from"), bounds.get("latest"))
+    if "daily_ranges" in task:
+        intervals = task["daily_ranges"]
     if repair:
         day = datetime.fromisoformat(repair["day"]).date()
         intervals = [(day, day)]

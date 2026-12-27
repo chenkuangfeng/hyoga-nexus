@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-from .collection.catalog import OWNERS, Selection
+from .collection.catalog import OWNERS, Selection, available_markets
 from .service import audit
 
 DEFAULT_TIMEZONE = "Asia/Shanghai"
@@ -358,7 +358,7 @@ def list_tasks(db: Connection, now: datetime | None = None) -> list[dict]:
                   next_run_at,last_run_at,updated_at
            FROM schedule_task
            ORDER BY array_position(
-             ARRAY['realtime','reference','prices','flows','reports','events','macro','boards','media','funds','cross'],
+             ARRAY['realtime','reference','universe','prices','flows','reports','events','macro','boards','media','funds','cross'],
              code
            )"""
     ).fetchall()
@@ -455,8 +455,34 @@ def update_task(
     # 仅编辑频率时保留分组范围，禁止跨组引用未授权数据集（允许跨组共享如「分钟」）。
     if collection and any(code not in OWNERS[d] for d in collection.datasets):
         raise ScheduleError("invalid_input")
+    if collection and code == "universe":
+        if (
+            not collection.exchanges
+            or collection.symbols
+            or collection.markets
+            or collection.targets
+            or collection.source == "csv"
+            or "日线" not in collection.datasets
+            or len(set(collection.exchanges)) != len(collection.exchanges)
+            or any(
+                m not in available_markets(collection.source, "日线")
+                for m in collection.exchanges
+            )
+            or any(
+                not set(collection.exchanges).intersection(
+                    available_markets(collection.source, d)
+                )
+                for d in collection.datasets
+            )
+        ):
+            raise ScheduleError("invalid_input")
+    elif collection and collection.exchanges:
+        raise ScheduleError("invalid_input")
     selection = (
-        collection.model_dump(exclude={"retries", "retry_delay", "targets"} - collection.model_fields_set)
+        collection.model_dump(
+            exclude={"retries", "retry_delay", "targets", "exchanges"}
+            - collection.model_fields_set
+        )
         if collection
         else existing["schedule_config"].get("collection")
     )

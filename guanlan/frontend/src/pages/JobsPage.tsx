@@ -1,3 +1,5 @@
+import { MarketCoverage } from "../components/MarketCoverage";
+import { Popconfirm } from "antd";
 import { JobPoller, JobProgress } from "../components/JobProgress";
 import { SourceManager } from "../components/SourceManager";
 import { hasExecutableTarget, ready, useCatalog } from "../collection";
@@ -61,7 +63,7 @@ interface JobsPageProps {
     schedule_type: ScheduleType;
     schedule_config: ScheduleConfig;
   }) => Promise<SchedulePreviewResult | null>;
-  onRunSchedule: (code: string) => void;
+  onRunSchedule: (code: string, initialize?: boolean) => void;
   onStopSchedule: (code: string) => void;
   onCancelJob: (jobId: number) => void;
 }
@@ -123,6 +125,7 @@ export function JobsPage({
   // 混合计划同时展示两种范围，公共任务无需读取自选数量。
   const scopeLabel = (task: ScheduleTask) => {
     const plan = task.collection;
+    if (plan?.exchanges) return `${plan.exchanges.join(" / ")} · 近 ${plan.years} 年`;
     if (!plan) return "待配置";
     if (plan.source === "csv") return "本地 CSV";
     const count = plan.datasets.filter((ds) => catalog?.public.includes(ds)).length;
@@ -268,7 +271,7 @@ export function JobsPage({
       render: (_, task) => {
         const running = Boolean(task.active_job);
         const isSupported = ready(task.collection, catalog);
-        const hasTargets = hasExecutableTarget(
+        const hasTargets = task.code === "universe" || hasExecutableTarget(
           task.collection,
           catalog,
           watchSymbols,
@@ -295,9 +298,14 @@ export function JobsPage({
                 loading={pendingPath === `schedules/${task.code}/run`}
                 onClick={() => onRunSchedule(task.code)}
               >
-                立即执行
+                {task.code === "universe" ? "更新当日" : "立即执行"}
               </Button>
             </Tooltip>
+            {task.code === "universe" && <Popconfirm title={`按名录补齐近 ${task.collection?.years ?? 5} 年行情？`}
+              description="将逐股联网，可能耗时较长。停止后再次初始化可继续补齐。"
+              okText="开始补齐" cancelText="取消" onConfirm={()=>onRunSchedule(task.code,true)}>
+              <Button type="link" size="small" disabled={busy || disableRun}>初始化 / 续采</Button>
+            </Popconfirm>}
             <Button
               type="link"
               size="small"
@@ -307,7 +315,7 @@ export function JobsPage({
               loading={pendingPath === `schedules/${task.code}/stop`}
               onClick={() => onStopSchedule(task.code)}
             >
-              停止
+              {task.code === "universe" ? "暂停" : "停止"}
             </Button>
             <Button
               type="link"
@@ -428,6 +436,7 @@ export function JobsPage({
       <Drawer title="来源管理" width="min(680px, 100vw)" open={sourcesOpen} onClose={() => setSourcesOpen(false)}>
         {sourcesOpen && <SourceManager names={catalog?.names} />}
       </Drawer>
+      {!logsOnly && <MarketCoverage />}
       {!logsOnly ? (
         <ProTable<ScheduleTask>
           headerTitle="计划调度管理"

@@ -69,7 +69,7 @@ interface MenuGroupDef {
 /**
  * 左侧多级菜单分组（仅保留当前已实现功能，零占位）：
  * - 我的分析：个人自选管理、个股综合总览及后续龙虎榜等专题分析
- * - 采集管理：配置计划任务数据集与监控任务执行（股票范围由我的自选驱动）
+ * - 采集管理：配置计划任务数据集与监控任务执行（全市场行情与自选任务分开配置）
  * - 数据中心：统一存储与展示已采集落库的金融数据
  * - 系统与安全：数据源加密凭据与安全操作审计
  */
@@ -675,7 +675,7 @@ function WorkspaceShell({
                 send(`schedules/${code}`, payload, "PATCH")
               }
               onPreviewSchedule={previewSchedule}
-              onRunSchedule={(code) => send(`schedules/${code}/run`, undefined, "POST")}
+              onRunSchedule={(code, initialize) => send(`schedules/${code}/run${initialize ? "?initialize=true" : ""}`, undefined, "POST")}
               onStopSchedule={(code) => send(`schedules/${code}/stop`, undefined, "POST")}
               onCancelJob={(jobId) => send(`jobs/${jobId}/cancel`)}
             />

@@ -19,7 +19,7 @@ from ..market.routing import retry_seconds
 from ..market.windows import ZONE, cutoff, start_date
 from ..research import sources
 from ..service import audit
-from . import calendars, coverage, events, feeds, indicators, query
+from . import calendars, coverage, events, feeds, indicators, query, universe
 from .catalog import (
     DERIVED,
     OWNER,
@@ -45,8 +45,17 @@ class Stopped(Exception):
     """执行租约或范围不再有效。"""
 
 
-def enqueue(db, code, key, trigger, *, repair: tuple[str, date] | None = None,
-            snapshot: tuple[str, date] | None = None):
+def enqueue(
+    db,
+    code,
+    key,
+    trigger,
+    *,
+    repair: tuple[str, date] | None = None,
+    snapshot: tuple[str, date] | None = None,
+    initialize=False,
+    now=None,
+):
     """空选择、无匹配自选股或已有在途任务时不创建第二份工作。"""
     row = db.execute(
         "SELECT schedule_config FROM schedule_task WHERE code=%s FOR UPDATE", (code,)
@@ -55,9 +64,20 @@ def enqueue(db, code, key, trigger, *, repair: tuple[str, date] | None = None,
     selection = config.get("collection")
     if not selection or not supported(selection):
         return None
+    now = now or datetime.now(ZONE)
+    if initialize and (code != "universe" or trigger != "manual"):
+        return None
     watch_symbols = []
-    if selection["source"] != "csv" and not selection.get("symbols") and any(
-        not is_market_wide(selection["source"], ds) for ds in selection["datasets"]
+    if code == "universe":
+        watch_symbols = universe.targets(db, selection, cutoff(now), initialize)
+        if not watch_symbols:
+            return None
+    elif (
+        selection["source"] != "csv"
+        and not selection.get("symbols")
+        and any(
+            not is_market_wide(selection["source"], ds) for ds in selection["datasets"]
+        )
     ):
         watch_symbols = [
             r["symbol"]
@@ -65,7 +85,6 @@ def enqueue(db, code, key, trigger, *, repair: tuple[str, date] | None = None,
         ]
     if not resolve_targets(selection, watch_symbols):
         return None
-    now = datetime.now(ZONE)
     payload = {
         "daily_end": str(cutoff(now)),
         "selection": selection,
@@ -73,6 +92,11 @@ def enqueue(db, code, key, trigger, *, repair: tuple[str, date] | None = None,
         "rate": config["requests_per_minute"],
         "end": str(now.date()),
     }
+    if code == "universe":
+        payload["market_symbols"] = payload.pop("watchlist_symbols")
+        payload["initialize"] = initialize
+        payload["end"] = payload["daily_end"]
+
     if snapshot:
         dataset, requested = snapshot
         if (OWNER.get(dataset) != code or dataset not in ("历史成分", "六类池")
@@ -108,6 +132,11 @@ def enqueue(db, code, key, trigger, *, repair: tuple[str, date] | None = None,
         VALUES('collection',%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
         (code, key, Jsonb(payload), trigger),
     ).fetchone()
+    if job and code == "universe":
+        db.execute(
+            "INSERT INTO shared_security SELECT unnest(%s::text[]) ON CONFLICT DO NOTHING",
+            (watch_symbols,),
+        )
     if not job:
         job = db.execute(
             "SELECT id FROM job WHERE schedule_code=%s AND request_key=%s", (code, key)
@@ -138,7 +167,11 @@ def enqueue_stock(
         if not is_market_wide("auto", ds) and row["market"] in available_markets("auto", ds)
     ]
     if groups is not None:
-        if not groups or not groups.issubset({group for ds in datasets for group in OWNERS[ds]}):
+        if (
+            not groups
+            or "universe" in groups
+            or not groups.issubset({group for ds in datasets for group in OWNERS[ds]})
+        ):
             raise ValueError("invalid_stock_groups")
         datasets = [ds for ds in datasets if OWNERS[ds] & groups]
     active = db.execute(
@@ -663,7 +696,13 @@ def run(cfg, task):
             raise ValueError("rate_limited")
         return response.raise_for_status()
 
-    watch_symbols = task["payload"].get("watchlist_symbols") or []
+    wide = task.get("schedule_code") == "universe"
+    watch_symbols = (
+        task["payload"].get("market_symbols" if wide else "watchlist_symbols") or []
+    )
+    initialize = task["payload"].get("initialize", False)
+    if wide and not initialize:
+        start = end
     repair = task["payload"].get("repair")
     snapshot = task["payload"].get("snapshot")
     if task["payload"].get("member_day"):
@@ -688,7 +727,9 @@ def run(cfg, task):
         # 同一市场的部分股票有数据，不能让其余股票跳过备用源或推进空水位。
         if plan["source"] == "auto" and syms and len(candidates("auto", ds, m)) > 1:
             isolate = True
-        if (isolate or ds in DERIVED or ds in ("交易状态", "公司行动", "日线")) and plan["source"] != "csv":
+        if (
+            wide or isolate or ds in DERIVED or ds in ("交易状态", "公司行动", "日线")
+        ) and plan["source"] != "csv":
             # 逐股隔离来源切换，避免一只股票的成功推进其他股票的历史水位。
             parts.extend((ds, m, [s], s) for s in syms)
             continue
@@ -737,6 +778,31 @@ def run(cfg, task):
                 "attempts": [],
             }
             results.append(item)
+            task.pop("daily_ranges", None)
+            if symbol and ds == "日线" and not repair and plan["source"] != "csv":
+                with cfg.db() as db:
+                    shared = (
+                        wide
+                        or db.execute(
+                            "SELECT 1 FROM shared_security WHERE symbol=%s", (symbol,)
+                        ).fetchone()
+                    )
+                    if shared:
+                        task["daily_ranges"] = universe.missing(
+                            db,
+                            symbol,
+                            date.fromisoformat(task["payload"]["daily_end"]),
+                            plan["years"],
+                            initialize if wide else True,
+                        )
+                        if not task["daily_ranges"]:
+                            item["skipped"] = "covered"
+                            try:
+                                guard(db, task, progress)
+                            except Stopped:
+                                item["error"] = "scope_changed"
+                                break
+                            continue
             if repair:
                 # 排队期间可能已被其他任务补齐，或日历、停牌及挂牌资料已有修订。
                 day = date.fromisoformat(repair["day"])
@@ -839,7 +905,11 @@ def run(cfg, task):
 
                     # 按水位线为每只股/市场分组计算增量日期区间
                     window_groups: dict[tuple[date, date], list[str]] = {}
-                    if repair:
+                    if "daily_ranges" in task:
+                        window_groups = {
+                            interval: symbols for interval in task["daily_ranges"]
+                        }
+                    elif repair:
                         day = date.fromisoformat(repair["day"])
                         window_groups[(day, day)] = symbols
                     elif source in ("local", "csv"):
@@ -857,6 +927,14 @@ def run(cfg, task):
                     else:
                         for sym in symbols:
                             earliest, latest = cursors.get(sym, (None, None))
+                            if (
+                                wide
+                                and earliest
+                                and earliest <= start
+                                and latest
+                                and latest >= window_end
+                            ):
+                                continue
                             for lo, hi in incremental_ranges(ds, start, window_end, earliest, latest):
                                 window_groups.setdefault((lo, hi), []).append(sym)
 

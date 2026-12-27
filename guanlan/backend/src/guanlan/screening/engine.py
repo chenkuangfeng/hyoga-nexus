@@ -8,6 +8,7 @@ from operator import eq, ge, gt, le, lt
 
 from psycopg import Connection
 
+from ..collection.indicators import technical
 from ..collection.tables import table_name
 from ..market.windows import ZONE
 from ..watchlist import _latest_collected_names
@@ -73,7 +74,7 @@ def evaluate(
 
 
 def board_members(db: Connection) -> dict[str, set[str]]:
-    """仅匹配自选与本地最新成分交集，公开板块的六位代码不匹配港股。"""
+    """匹配自选或本地 A 股名录与最新成分的交集，公开板块的六位代码不匹配港股。"""
     result = defaultdict(set)
     for ds in ("行业成员", "概念成员", "指数成分权重"):
         for r in db.execute(
@@ -82,7 +83,7 @@ def board_members(db: Connection) -> dict[str, set[str]]:
           WHERE business_date<=%s GROUP BY subject)
           SELECT DISTINCT t.subject,w.symbol FROM "{table_name(ds)}" t
           JOIN recent r ON t.subject=r.subject AND t.business_date=r.day
-          JOIN watchlist_item w ON w.market<>'HK' AND split_part(w.symbol,'.',2)=
+          JOIN (SELECT symbol,market FROM watchlist_item UNION SELECT symbol,market FROM a_share) w ON w.market<>'HK' AND split_part(w.symbol,'.',2)=
             CASE WHEN t.record_id ~ '^[0-9]{{1,6}}$' THEN lpad(t.record_id,6,'0') END""",
             (datetime.now(ZONE).date(),),
         ):
@@ -132,11 +133,35 @@ def _load(db, dataset, fields, symbols, days):
             yield symbol, key, values or [None], dates[0] if dates else None
 
 
+def _technical(db, fields, symbols, days):
+    """按股票分批预热递推指标，均线和布林带只需要窗口前 19 条日线。"""
+    rolling = all(k.startswith(("ma5", "ma10", "ma20", "boll")) for k in fields)
+    for i in range(0, len(symbols), 64):
+        batch = symbols[i : i + 64]
+        bars = defaultdict(list)
+        for row in db.execute(
+            """SELECT s AS symbol,b.* FROM unnest(%s::text[]) s
+            CROSS JOIN LATERAL (SELECT day,closing::float8,high::float8,low::float8
+            FROM daily_bar WHERE symbol=s AND day<=%s AND adjust='none'
+            ORDER BY day DESC LIMIT %s) b ORDER BY s,day""",
+            (batch, days[0], len(days) + 19 if rolling else None),
+        ):
+            bars[row["symbol"]].append(row)
+        for symbol in batch:
+            seq = bars[symbol]
+            values = {
+                b["day"]: v for b, v in zip(seq, technical(seq)) if b["day"] >= days[-1]
+            }
+            for key in fields:
+                yield symbol, key, [values.get(d, {}).get(key) for d in days], days[0]
+
+
 def run(db: Connection, spec: Screen) -> dict:
-    """按市场取自选股共同的本地日线日期轴，排名只比较同市场有值的候选。"""
+    """按市场取当前基础股票池共同的本地日线日期轴，排名只比较同市场有值的候选。"""
     today = datetime.now(ZONE).date()
+    source = "a_share" if spec.universe else "watchlist_item"
     universe = db.execute(
-        """SELECT w.symbol,w.market,w.name FROM watchlist_item w
+        f"""SELECT w.symbol,w.market,w.name FROM {source} w
       WHERE (cardinality(%s::bigint[])=0 OR EXISTS(SELECT FROM watchlist_item_group m
       WHERE m.symbol=w.symbol AND m.group_id=ANY(%s))) ORDER BY w.symbol""",
         (spec.groups, spec.groups),
@@ -170,7 +195,7 @@ def run(db: Connection, spec: Screen) -> dict:
         days = [
             r["day"]
             for r in db.execute(
-                """SELECT DISTINCT b.day FROM daily_bar b JOIN watchlist_item w USING(symbol)
+                f"""SELECT DISTINCT b.day FROM daily_bar b JOIN {source} w USING(symbol)
             WHERE w.market=%s AND b.day<=%s AND b.adjust='none' ORDER BY b.day DESC LIMIT %s""",
                 (market, today, depth),
             )
@@ -180,9 +205,12 @@ def run(db: Connection, spec: Screen) -> dict:
         dates = defaultdict(dict)
         if days:
             for dataset, keys in datasets.items():
-                for symbol, key, values, stamp in _load(
-                    db, dataset, keys, symbols, days
-                ):
+                loaded = (
+                    _technical(db, keys, symbols, days)
+                    if spec.universe and dataset == "技术指标"
+                    else _load(db, dataset, keys, symbols, days)
+                )
+                for symbol, key, values, stamp in loaded:
                     series[symbol][key] = values
                     if values[0] is not None:
                         dates[symbol][key] = stamp
