@@ -134,3 +134,28 @@ test("指标历史复用完整预热，截取窗口不改变过去读数", () =>
     true,
   );
 });
+
+import { indicators } from "./src/pages/trend";
+test("副图共用周期，MACD 第 34 期就绪，成交额缺口保留", () => {
+  const bars = Array.from({ length: 36 }, (_, i) => ({
+    day: new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10),
+    opening: 10,
+    closing: i === 35 ? 12 : 10,
+    high: 12,
+    low: 10,
+    amount: 50,
+  }));
+  const history = indicators(bars, 36);
+  expect(history[32].macd).toBeNull();
+  expect(history[33].macd).toEqual({ dif: 0, dea: 0, bar: 0 });
+  const dif = 4 / 13 - 4 / 27;
+  expect(history[35].macd?.dif).toBeCloseTo(dif);
+  expect(history[35].macd?.dea).toBeCloseTo(dif / 5);
+  expect(history[35].macd?.bar).toBeCloseTo(1.6 * dif);
+  expect(
+    aggregate([...bars].reverse(), "月K").map((row) => row.amount),
+  ).toEqual([1550, 250]);
+  expect(
+    aggregate([{ ...bars[1], amount: null }, bars[0]], "周K")[0].amount,
+  ).toBeNull();
+});

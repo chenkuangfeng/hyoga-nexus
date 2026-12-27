@@ -31,7 +31,7 @@ export function measureTrend(closes: number[]) {
 
 export type Candle = Pick<
   Bar,
-  "day" | "opening" | "high" | "low" | "closing" | "volume"
+  "day" | "opening" | "high" | "low" | "closing" | "volume" | "amount"
 >;
 export function numeric(v: unknown) {
   if (typeof v !== "number" && (typeof v !== "string" || !v.trim()))
@@ -47,7 +47,7 @@ export function display(v: unknown) {
   );
 }
 
-/** 倒序日线按自然周（周一开始）或自然月合并，返回正序。缺量不按零处理。 */
+/** 倒序日线按自然周（周一开始）或自然月合并，返回正序。缺失的量、额分别保留为空。 */
 export function aggregate(bars: Candle[], period: string) {
   const result: Candle[] = [];
   let last = "";
@@ -70,6 +70,8 @@ export function aggregate(bars: Candle[], period: string) {
     row.closing = b.closing;
     row.high = Math.max(row.high, b.high);
     row.low = Math.min(row.low, b.low);
+    row.amount =
+      row.amount == null || b.amount == null ? null : row.amount + b.amount;
     row.volume =
       row.volume == null || b.volume == null ? null : row.volume + b.volume;
   }
@@ -97,8 +99,9 @@ export function intraday(rows: CollectedFact[]): Candle[] {
       day,
       closing,
       opening: numeric(body.open ?? body.opening) ?? closing,
-      high: closing,
-      low: closing,
+      high: numeric(body.high) ?? closing,
+      low: numeric(body.low) ?? closing,
+      amount: numeric(body.amount),
       volume: numeric(body.volume),
     });
   }
@@ -110,10 +113,12 @@ export function average(rows: Candle[], i: number, n: number) {
   return rows.slice(i + 1 - n, i + 1).reduce((a, b) => a + b.closing, 0) / n;
 }
 
-/** 日线倒序输入。Wilder RSI 用前 14 个变化初始化，KDJ 从首个完整九日窗口开始。 */
-export function analyze(bars: Bar[]) {
-  const rows = [...bars].reverse();
-  const trend = measureTrend(bars.map((b) => b.closing));
+/** 正序输入，先对完整历史递推，再保留可见部分。MACD 采用首价初始化的 EMA12、26 及信号线 EMA9。 */
+export function indicators(rows: Candle[], limit: number) {
+  let fast = 0,
+    slow = 0,
+    dif = 0,
+    dea = 0;
   let gain = 0,
     loss = 0,
     k = 50,
@@ -125,6 +130,7 @@ export function analyze(bars: Bar[]) {
     day: rows[i].day,
     close: rows[i].closing,
     rsi: valid < 15 ? null : gain + loss ? (100 * gain) / (gain + loss) : 50,
+    macd: valid >= 34 ? { dif, dea, bar: 2 * (dif - dea) } : null,
     kdj: ranges >= 9 ? { k, d, j: 3 * k - 2 * d } : null,
     ma: [5, 10, 20, 60].map((n) => ({
       n,
@@ -132,13 +138,17 @@ export function analyze(bars: Bar[]) {
     })),
   });
   const history: ReturnType<typeof read>[] = [];
-  function advance(b: Bar, i: number) {
+  function advance(b: Candle, i: number) {
     if (!Number.isFinite(b.closing) || b.closing <= 0) {
       valid = ranges = gain = loss = 0;
       k = d = 50;
       return;
     }
     valid++;
+    fast = valid === 1 ? b.closing : fast + (2 * (b.closing - fast)) / 13;
+    slow = valid === 1 ? b.closing : slow + (2 * (b.closing - slow)) / 27;
+    dif = fast - slow;
+    dea = valid === 1 ? 0 : dea + (dif - dea) / 5;
     if (valid > 1) {
       const delta = b.closing - rows[i - 1].closing;
       gain = (valid > 15 ? (gain * 13) / 14 : gain) + Math.max(delta, 0) / 14;
@@ -162,8 +172,15 @@ export function analyze(bars: Bar[]) {
   }
   rows.forEach((b, i) => {
     advance(b, i);
-    if (i >= rows.length - 60) history.push(read(i));
+    if (i >= rows.length - limit) history.push(read(i));
   });
+  return history;
+}
+
+/** 评分固定使用倒序日线，图表切换周期不改变评分。 */
+export function analyze(bars: Bar[]) {
+  const trend = measureTrend(bars.map((b) => b.closing));
+  const history = indicators([...bars].reverse(), 60);
   const latest = history.at(-1);
   const rsi = latest?.rsi ?? null;
   let total = 0,

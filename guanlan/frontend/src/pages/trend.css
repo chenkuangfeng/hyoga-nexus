@@ -19,13 +19,11 @@
 }
 .gl-stock-focus small,
 .gl-fact small,
-.gl-legend,
 .gl-metrics {
   font-size: 13px;
   color: var(--gl-muted);
 }
 .gl-line,
-.gl-legend,
 .gl-score {
   display: flex;
   align-items: center;
@@ -75,11 +73,7 @@
 .gl-stock-coverage summary {
   cursor: pointer;
 }
-.gl-legend {
-  justify-content: flex-start;
-  gap: 14px;
-  margin: 4px 0;
-}
+
 .gl-quotes {
   width: 100%;
   display: block;
@@ -152,15 +146,15 @@
   .gl-metrics > div {
     display: flex;
     align-items: baseline;
-    justify-content: space-between;
-    gap: 4px;
+    justify-content: flex-start;
+    gap: 8px;
     flex-wrap: wrap;
   }
   .gl-metrics strong {
     font-size: 14px;
   }
   .gl-quotes {
-    height: clamp(236px, calc(100dvh - 472px), 400px);
+    height: clamp(280px, calc(100dvh - 440px), 520px);
   }
   .gl-score > div:last-child {
     line-height: 1.6;
@@ -171,13 +165,12 @@
     padding: 8px 14px;
   }
   .gl-quotes {
-    font-size: 15px;
+    font-size: 16px;
   }
   .gl-price strong {
     font-size: 25px;
   }
   .gl-stock-focus small,
-  .gl-legend,
   .gl-metrics {
     font-size: 12px;
   }
@@ -203,31 +196,56 @@
 .gl-indicators .gl-line:first-child strong {
   font-size: 16px;
 }
-.gl-indicators svg,
-.gl-indicator-empty {
-  display: block;
-  width: 100%;
-  height: clamp(54px, calc(30dvh - 159px), 112px);
-  margin: 4px 0 6px;
-  background: linear-gradient(
-    transparent,
-    color-mix(in srgb, var(--gl-muted) 5%, transparent)
-  );
-  touch-action: pan-y;
-}
-.gl-indicator-empty {
-  display: grid;
-  place-items: center;
+.gl-chart-date {
+  font-weight: 600;
   color: var(--gl-muted);
 }
-.gl-ma-grid {
+.gl-readings {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px 10px;
+  grid-template-columns: repeat(4, 1fr) 1.5fr 1.4fr;
+  gap: 8px;
+  margin: 6px 0 4px;
+  font-size: 13px;
 }
-.gl-ma-grid span {
+.gl-readings span {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.gl-readings small {
+  white-space: nowrap;
+}
+.gl-study-row {
+  padding: clamp(4px, calc(2vh - 10px), 14px) 0;
+  border-bottom: 1px solid var(--gl-border);
+  margin-bottom: 4px;
+}
+.gl-study-numbers {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  gap: 4px;
   flex-wrap: wrap;
+  margin-top: 3px;
+  font-size: 13px;
+}
+.gl-ma-value {
+  display: grid;
+  grid-template-columns: 24% 1fr auto;
+  padding: clamp(2px, calc(1.5vh - 8px), 10px) 0;
+  font-size: 13px;
+}
+@media (max-width: 1250px) {
+  .gl-readings {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .gl-readings {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .gl-quotes {
+    height: 320px;
+    font-size: 20px;
+  }
 }

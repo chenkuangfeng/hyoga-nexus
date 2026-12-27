@@ -359,7 +359,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
               change_pct: 0.0077,
               amplitude: 0.0289,
               volume: 18500000,
-              amount: 7650000000,
+              amount: 7650000000 - (idx % 10) * 100000000,
               turnover: 0.002,
               fetched_at: "2026-12-26T06:05:00Z",
               currency: "HKD",
@@ -782,15 +782,20 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByText("本地数据覆盖情况")).toBeVisible();
   await expect(page.getByText("综合评分")).toBeVisible();
   await expect(page.getByText(/最近 90 期/)).toBeVisible();
-  const indicators = page.getByRole("group", { name: /技术指标，左右键/ });
-  for (const name of ["KDJ", "RSI14", "均线"]) {
-    await expect(indicators.getByRole("img", { name: name + "日线走势" })).toBeVisible();
+  const indicators = page.locator(".gl-indicators");
+  const chart = page.locator(".gl-quotes");
+  for (const name of ["KDJ", "RSI14", "MACD"]) {
+    await expect(chart.locator(`g[aria-label="${name}走势"]`)).toBeVisible();
+    await expect(indicators).toContainText(name);
   }
   await expect(indicators).toContainText("MA60");
-  await indicators.press("ArrowLeft");
-  await expect(indicators).toContainText("日线 · 2026-12-23");
-  await indicators.press("ArrowRight");
-  await expect(indicators).toContainText("日线 · 2026-12-24");
+  await expect(indicators.locator("svg")).toHaveCount(0);
+  await expect(page.locator(".gl-readings")).toContainText("76.50亿");
+  await chart.press("ArrowLeft");
+  await expect(indicators).toContainText("日K · 2026-12-23");
+  await expect(page.locator(".gl-readings")).toContainText("75.50亿");
+  await chart.press("ArrowRight");
+  await expect(indicators).toContainText("日K · 2026-12-24");
   await expect(page.getByText(/数据日期 2026-12-25 · 快照/)).toBeVisible();
   await expect(page.locator(".gl-price strong")).toHaveText("421.800");
   await expect(page.getByText("营业收入（元）", { exact: true })).toBeVisible();
@@ -812,6 +817,8 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await page.getByRole("tab", { name: "经营业绩" }).click();
   for (const period of ["周K", "月K", "分时", "日K"]) {
     await page.getByText(period, { exact: true }).click();
+    if (period === "周K") await expect(page.locator(".gl-readings")).toContainText("300.00亿");
+    if (period === "月K") await expect(page.locator(".gl-readings")).toContainText("1740.00亿");
     if (period === "分时")
       await expect(page.getByText(/暂无本地分时/)).toBeVisible();
     else

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Empty, Progress, Segmented } from "antd";
 import { ProCard } from "@ant-design/pro-components";
 import type { StockOverview, CollectedFact } from "../types";
@@ -6,7 +6,7 @@ import { formatPrice, formatRatioPct } from "../Market";
 import {
   aggregate,
   analyze,
-  average,
+  indicators,
   display,
   intraday,
   numeric,
@@ -27,11 +27,16 @@ function PriceChart({ data }: { data: StockOverview }) {
   const [period, setPeriod] = useState("日K");
   const [cursor, select] = useState<number>();
   const minute = period === "分时";
-  const rows = minute
-    ? intraday(data.minutes ?? [])
-    : aggregate(data.daily.bars, period);
+  const rows = useMemo(
+    () =>
+      minute
+        ? intraday(data.minutes ?? [])
+        : aggregate(data.daily.bars, period),
+    [data, period, minute],
+  );
   const points = rows.slice(minute ? 0 : -90);
   const count = points.length;
+  const history = useMemo(() => indicators(rows, count), [rows, count]);
   const index = Math.min(cursor ?? count - 1, count - 1);
   const active = points[index];
   const price = (n: number | null) =>
@@ -41,7 +46,7 @@ function PriceChart({ data }: { data: StockOverview }) {
     : periods.map((n, j) => ({
         name: "MA" + n,
         color: colors[j],
-        values: points.map((_, i) => average(rows, rows.length - count + i, n)),
+        values: points.map((_, i) => history[i].ma[j].value),
       }));
   const values = [
     ...points.flatMap((b) => [b.high, b.low]),
@@ -51,184 +56,199 @@ function PriceChart({ data }: { data: StockOverview }) {
     low = Math.min(...values);
   const volume = Math.max(1, ...points.map((b) => b.volume ?? 0));
   const y = (n: number) =>
-    high === low ? 110 : 12 + (196 * (high - n)) / (high - low);
+    high === low ? 85 : 12 + (146 * (high - n)) / (high - low);
   const dx = 620 / count,
     x = (i: number) => 64 + dx * (i + 0.5);
   const w = Math.min(18, dx * 0.67);
   return (
     <>
-      <div className="gl-line">
-        <strong>行情走势</strong>
-        <Segmented
-          options={["分时", "日K", "周K", "月K"]}
-          value={period}
-          onChange={(v) => {
-            setPeriod(v);
-            select(undefined);
-          }}
-        />
-      </div>
-      {!active ? (
-        <Empty
-          description={
-            minute ? "暂无本地分时记录，请同步分钟数据" : "暂无本地日线"
-          }
-        />
-      ) : values.some((v) => !Number.isFinite(v) || v <= 0) ? (
-        <Empty description="价格数据不完整" />
-      ) : (
-        <>
-          <div className="gl-legend">
-            {minute && data.minutes?.[0]?.business_date} {active.day}　
-            {minute
-              ? "价格 " + price(active.closing)
-              : "开 " +
-                price(active.opening) +
-                "　高 " +
-                price(active.high) +
-                "　低 " +
-                price(active.low) +
-                "　收 " +
-                price(active.closing)}
-            　量 {display(active.volume)}
-            {minute && data.item.market === "HK" ? "（原值）" : " 股"}
-          </div>
-          <div className="gl-legend">
-            {lines.map((l) => (
-              <b key={l.name} style={{ color: l.color }}>
-                {l.name} {price(l.values[index])}
-              </b>
-            ))}
-          </div>
-          <svg
-            className="gl-quotes"
-            viewBox="0 0 700 322"
-            preserveAspectRatio="none"
-            role="img"
-            aria-label={period + "价格与成交量，左右键查看各期"}
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
-                e.preventDefault();
+      <ProCard bordered>
+        <div className="gl-line">
+          <strong>行情走势</strong>
+          <span className="gl-chart-date">
+            {minute && data.minutes?.[0]?.business_date} {active?.day}
+          </span>
+          <Segmented
+            options={["分时", "日K", "周K", "月K"]}
+            value={period}
+            onChange={(v) => {
+              setPeriod(v);
+              select(undefined);
+            }}
+          />
+        </div>
+        {!active ? (
+          <Empty
+            description={
+              minute ? "暂无本地分时记录，请同步分钟数据" : "暂无本地日线"
+            }
+          />
+        ) : values.some((v) => !Number.isFinite(v) || v <= 0) ? (
+          <Empty description="价格数据不完整" />
+        ) : (
+          <>
+            <div className="gl-readings">
+              {[
+                ["开", price(active.opening)],
+                ["高", price(active.high)],
+                ["低", price(active.low)],
+                ["收", price(active.closing)],
+                [
+                  "成交量",
+                  display(active.volume) +
+                    (minute && data.item.market === "HK" ? "" : " 股"),
+                ],
+                ["成交额", display(active.amount)],
+              ].map(([key, value]) => (
+                <span key={key}>
+                  <small>{key}</small>
+                  <b>{value}</b>
+                </span>
+              ))}
+            </div>
+            <svg
+              className="gl-quotes"
+              viewBox="0 0 700 422"
+              preserveAspectRatio="none"
+              role="img"
+              aria-label={period + "价格与成交量，左右键查看各期"}
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
+                  e.preventDefault();
+                  select(
+                    Math.max(
+                      0,
+                      Math.min(
+                        count - 1,
+                        index + (e.key === "ArrowLeft" ? -1 : 1),
+                      ),
+                    ),
+                  );
+                }
+              }}
+              onPointerMove={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
                 select(
                   Math.max(
                     0,
                     Math.min(
                       count - 1,
-                      index + (e.key === "ArrowLeft" ? -1 : 1),
+                      Math.floor(
+                        (((e.clientX - r.left) * 700) / r.width - 64) / dx,
+                      ),
                     ),
                   ),
                 );
-              }
-            }}
-            onPointerMove={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              select(
-                Math.max(
-                  0,
-                  Math.min(
-                    count - 1,
-                    Math.floor(
-                      (((e.clientX - r.left) * 700) / r.width - 64) / dx,
-                    ),
-                  ),
-                ),
-              );
-            }}
-            onPointerLeave={() => select(undefined)}
-          >
-            {[0, 1, 2, 3, 4].map((i) => (
-              <g key={i}>
-                <path d={`M64 ${12 + i * 49}H684`} stroke="var(--gl-border)" />
-                <text x="60" y={16 + i * 49} textAnchor="end">
-                  {price(high - ((high - low) * i) / 4)}
-                </text>
-              </g>
-            ))}
-            <text y="239">成交量</text>
-            <text y="258">
-              {points.some((b) => b.volume != null) ? display(volume) : "暂无"}
-            </text>
-            {points.map((b, i) => {
-              const color = tone(
-                b.closing - (minute && i ? points[i - 1].closing : b.opening),
-              );
-              const v = ((b.volume ?? 0) * 64) / volume;
-              return (
-                <g key={i} fill={color}>
-                  {!minute && (
-                    <>
-                      <path
-                        stroke={color}
-                        d={`M${x(i)} ${y(b.high)}V${y(b.low)}`}
-                      />
-                      <rect
-                        x={x(i) - w / 2}
-                        width={w}
-                        y={y(Math.max(b.opening, b.closing))}
-                        height={Math.max(
-                          1.4,
-                          Math.abs(y(b.opening) - y(b.closing)),
-                        )}
-                      />
-                    </>
-                  )}
-                  <rect
-                    x={x(i) - w / 2}
-                    width={w}
-                    y={294 - v}
-                    height={v}
-                    opacity=".78"
+              }}
+              onPointerLeave={() => select(undefined)}
+            >
+              {[0, 1, 2, 3, 4].map((i) => (
+                <g key={i}>
+                  <path
+                    d={`M64 ${12 + i * 36.5}H684`}
+                    stroke="var(--gl-border)"
                   />
-                  {(i === 0 ||
-                    i === count - 1 ||
-                    (i % Math.ceil(count / 5) === 0 &&
-                      count - 1 - i >= count / 9)) && (
-                    <text
-                      x={x(i)}
-                      textAnchor={i === count - 1 ? "end" : "middle"}
-                      y="315"
-                    >
-                      {minute ? b.day : b.day.slice(2)}
-                    </text>
-                  )}
+                  <text x="60" y={16 + i * 36.5} textAnchor="end">
+                    {price(high - ((high - low) * i) / 4)}
+                  </text>
                 </g>
-              );
-            })}
-            {lines.map((l) => (
-              <polyline
-                key={l.name}
-                points={l.values
-                  .map((v, i) => (v == null ? "" : x(i) + "," + y(v)))
-                  .join(" ")}
-                fill="none"
-                stroke={l.color}
-                strokeWidth="1.8"
+              ))}
+              <text y="188">成交量</text>
+              <text y="207">
+                {points.some((b) => b.volume != null)
+                  ? display(volume)
+                  : "暂无"}
+              </text>
+              {points.map((b, i) => {
+                const color = tone(
+                  b.closing - (minute && i ? points[i - 1].closing : b.opening),
+                );
+                const v = ((b.volume ?? 0) * 39) / volume;
+                return (
+                  <g key={i} fill={color}>
+                    {!minute && (
+                      <>
+                        <path
+                          stroke={color}
+                          d={`M${x(i)} ${y(b.high)}V${y(b.low)}`}
+                        />
+                        <rect
+                          x={x(i) - w / 2}
+                          width={w}
+                          y={y(Math.max(b.opening, b.closing))}
+                          height={Math.max(
+                            1.4,
+                            Math.abs(y(b.opening) - y(b.closing)),
+                          )}
+                        />
+                      </>
+                    )}
+                    <rect
+                      x={x(i) - w / 2}
+                      width={w}
+                      y={211 - v}
+                      height={v}
+                      opacity=".78"
+                    />
+                    {(i === 0 ||
+                      i === count - 1 ||
+                      (i % Math.ceil(count / 5) === 0 &&
+                        count - 1 - i >= count / 9)) && (
+                      <text
+                        x={x(i)}
+                        textAnchor={i === count - 1 ? "end" : "middle"}
+                        y="418"
+                      >
+                        {minute ? b.day : b.day.slice(2)}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+              <StudyPlots history={history} x={x} width={w} index={index} />
+              {lines.map((l) => (
+                <polyline
+                  key={l.name}
+                  points={l.values
+                    .map((v, i) => (v == null ? "" : x(i) + "," + y(v)))
+                    .join(" ")}
+                  fill="none"
+                  stroke={l.color}
+                  strokeWidth="1.8"
+                />
+              ))}
+              <path
+                d={`M${x(index)} 5V399`}
+                stroke="currentColor"
+                opacity=".4"
+                strokeDasharray="4 4"
               />
-            ))}
-            <path
-              d={`M${x(index)} 5V295`}
-              stroke="currentColor"
-              opacity=".4"
-              strokeDasharray="4 4"
-            />
-            <circle
-              cx={x(index)}
-              cy={y(active.closing)}
-              r="3"
-              fill="currentColor"
-            />
-          </svg>
-          <small>
-            {minute
-              ? "按本地采样点展示"
-              : "最近 " +
-                count +
-                " 期 · 不复权 · 均线按所选周期计算" +
-                (period === "日K" ? "" : " · 首尾周期可能不完整")}
-          </small>
-        </>
-      )}
+              <circle
+                cx={x(index)}
+                cy={y(active.closing)}
+                r="3"
+                fill="currentColor"
+              />
+            </svg>
+            <small>
+              {minute
+                ? "按本地采样点展示"
+                : "最近 " +
+                  count +
+                  " 期 · 不复权 · 均线按所选周期计算" +
+                  (period === "日K" ? "" : " · 首尾周期可能不完整")}
+            </small>
+          </>
+        )}
+      </ProCard>
+      <ProCard bordered>
+        <IndicatorValues
+          point={history[index]}
+          currency={data.daily.summary.currency}
+          period={period}
+        />
+      </ProCard>
     </>
   );
 }
@@ -279,7 +299,7 @@ export function TrendPanel({
     quote?.change ??
     (quote?.closing != null && prev ? quote.closing - prev : null);
   const pct = quote?.change_pct ?? (diff != null && prev ? diff / prev : null);
-  const { score, trend, volume, rsi, history } = analyze(bars);
+  const { score, trend, volume, rsi } = analyze(bars);
   const metrics = [
     ["今开", price(quote?.opening)],
     ["昨收", price(prev)],
@@ -375,12 +395,7 @@ export function TrendPanel({
           期上涨日成交量占比，平盘量计半。回撤按收盘价从此前峰值的最大跌幅计算。除权除息会影响结果，分数不代表未来涨幅。
         </details>
       </ProCard>
-      <ProCard bordered>
-        <PriceChart data={data} />
-      </ProCard>
-      <ProCard bordered>
-        <IndicatorCharts history={history} currency={s.currency} />
-      </ProCard>
+      <PriceChart data={data} />
     </div>
   );
 }
@@ -461,186 +476,236 @@ export function FactChart({
   );
 }
 
-type IndicatorHistory = ReturnType<typeof analyze>["history"];
+type History = ReturnType<typeof indicators>;
+type Series = (number | null)[];
 
-/** 三图共用日线索引。空值切断路径，避免跨越缺失记录连线。 */
-function IndicatorCharts({
+/** 所有副图直接使用主图的横坐标与游标，仅按指标独立映射纵轴。 */
+function StudyPlots({
   history,
-  currency,
+  x,
+  width,
+  index,
 }: {
-  history: IndicatorHistory;
-  currency: string;
+  history: History;
+  x: (i: number) => number;
+  width: number;
+  index: number;
 }) {
-  const [cursor, setCursor] = useState<number>();
-  const end = history.length - 1;
-  const index = Math.min(cursor ?? end, end);
-  const point = history[index];
-  if (!point)
-    return (
-      <>
-        <strong>技术指标</strong>
-        <Empty description="暂无日线数据" />
-      </>
-    );
-  const x = (i: number) => (end ? 4 + (312 * i) / end : 316);
-  const signal = (n: number | null) => (
-    <b style={{ color: tone(n) }}>
-      {n == null ? "—" : Math.abs(n) < 1e-8 ? "中性" : n > 0 ? "看涨" : "看跌"}
-    </b>
-  );
-  function chart(
+  function plot(
     name: string,
-    series: (number | null)[][],
-    need: number,
-    levels: number[] = [],
+    top: number,
+    series: Series[],
+    levels: number[],
+    needed: number,
+    bars?: Series,
   ) {
-    const values = series.flat().filter((v): v is number => v != null);
-    if (!values.length)
-      return <div className="gl-indicator-empty">需至少 {need} 条有效日线</div>;
+    const values = [...series.flat(), ...(bars ?? [])].filter(
+      (v): v is number => v != null,
+    );
     const high = Math.max(...values, ...levels),
       low = Math.min(...values, ...levels);
     const y = (v: number) =>
-      high === low ? 32 : 5 + (54 * (high - v)) / (high - low);
+      top + 6 + (high === low ? 24 : (48 * (high - v)) / (high - low));
     return (
-      <svg
-        role="img"
-        aria-label={name + "日线走势"}
-        viewBox="0 0 320 64"
-        preserveAspectRatio="none"
-        onPointerMove={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setCursor(
-            Math.max(
-              0,
-              Math.min(
-                end,
-                Math.round(
-                  ((((e.clientX - r.left) * 320) / r.width - 4) * end) / 312,
-                ),
-              ),
-            ),
-          );
-        }}
-      >
-        {levels
-          .filter((v) => v !== 0 && v !== 100)
-          .map((v) => (
-            <path
-              key={v}
-              stroke="currentColor"
-              opacity=".22"
-              strokeDasharray="3 3"
-              d={`M0 ${y(v)}H320`}
-            />
-          ))}
-        <path
-          stroke="currentColor"
-          opacity=".35"
-          strokeDasharray="3 3"
-          d={`M${x(index)} 0V64`}
-        />
-        {series.map((line, j) => {
-          const color =
-            series.length === 1 ? "#188f99" : (colors[j] ?? "currentColor");
-          const selected = line[index];
-          return (
-            <g key={j} fill={color}>
+      <g role="img" aria-label={name + "走势"}>
+        <path d={`M0 ${top}H684`} stroke="var(--gl-border)" />
+        <text y={top + 34}>{name}</text>
+        {!values.length ? (
+          <text x="300" y={top + 34}>
+            需 {needed} 期数据
+          </text>
+        ) : (
+          <>
+            {levels.map((v) => (
               <path
-                stroke={color}
-                fill="none"
-                strokeWidth={1.7}
-                strokeLinecap="round"
-                vectorEffect="non-scaling-stroke"
-                d={line
-                  .map((v, i) =>
-                    v == null
-                      ? ""
-                      : `${line[i - 1] == null ? "M" : "L"}${x(i)} ${y(v)}`,
-                  )
-                  .join(" ")}
+                key={v}
+                stroke="currentColor"
+                strokeOpacity=".22"
+                strokeDasharray={v === 0 ? "" : "4 4"}
+                d={`M64 ${y(v)}H684`}
               />
-              {selected != null && (
-                <circle cx={x(index)} cy={y(selected)} r="2.8" />
-              )}
-            </g>
-          );
-        })}
-      </svg>
+            ))}
+            {bars?.map((v, i) =>
+              v == null ? null : (
+                <rect
+                  key={i}
+                  x={x(i) - width / 2}
+                  width={width}
+                  y={Math.min(y(v), y(0))}
+                  height={Math.abs(y(v) - y(0))}
+                  fill={tone(v)}
+                  opacity=".75"
+                />
+              ),
+            )}
+            {series.map((line, j) => {
+              const color = series.length === 1 ? colors[2] : colors[j];
+              const selected = line[index];
+              return (
+                <g key={j}>
+                  <path
+                    d={line
+                      .map((v, i) =>
+                        v == null
+                          ? ""
+                          : `${line[i - 1] == null ? "M" : "L"}${x(i)} ${y(v)}`,
+                      )
+                      .join(" ")}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth="1.5"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  {selected != null && (
+                    <circle
+                      cx={x(index)}
+                      cy={y(selected)}
+                      r="2.6"
+                      fill={color}
+                    />
+                  )}
+                </g>
+              );
+            })}
+          </>
+        )}
+      </g>
     );
   }
-  const { kdj, rsi, ma } = point;
   return (
-    <div
-      className="gl-indicators"
-      tabIndex={0}
-      role="group"
-      aria-label="技术指标，左右键切换交易日"
-      onPointerLeave={() => setCursor(undefined)}
-      onBlur={() => setCursor(undefined)}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-          e.preventDefault();
-          setCursor(
-            Math.max(
-              0,
-              Math.min(end, index + (e.key === "ArrowLeft" ? -1 : 1)),
-            ),
-          );
-        }
-      }}
-    >
+    <>
+      {plot(
+        "KDJ",
+        216,
+        (["k", "d", "j"] as const).map((k) =>
+          history.map((p) => p.kdj?.[k] ?? null),
+        ),
+        [20, 80],
+        9,
+      )}
+      {plot(
+        "RSI14",
+        277,
+        [history.map((p) => p.rsi)],
+        [0, 30, 50, 70, 100],
+        15,
+      )}
+      {plot(
+        "MACD",
+        338,
+        (["dif", "dea"] as const).map((k) =>
+          history.map((p) => p.macd?.[k] ?? null),
+        ),
+        [0],
+        34,
+        history.map((p) => p.macd?.bar ?? null),
+      )}
+    </>
+  );
+}
+
+/** 右栏逐项对照当前周期，数值颜色与左图线条对应，方向另以文字标明。 */
+function IndicatorValues({
+  point,
+  currency,
+  period,
+}: {
+  point?: History[number];
+  currency: string;
+  period: string;
+}) {
+  if (!point) return <Empty description="暂无对应周期指标" />;
+  const { kdj, rsi, ma, macd } = point;
+  const signal = (value: number | null) => (
+    <b style={{ color: tone(value) }}>
+      {value == null
+        ? "—"
+        : Math.abs(value) < 1e-8
+          ? "中性"
+          : value > 0
+            ? "看涨"
+            : "看跌"}
+    </b>
+  );
+  function row(
+    label: string,
+    values: [string, number | undefined][],
+    direction: number | null,
+    rule: string,
+  ) {
+    return (
+      <div className="gl-study-row" title={rule}>
+        <div className="gl-line">
+          <strong>{label}</strong>
+          {signal(direction)}
+        </div>
+        <div className="gl-study-numbers">
+          {values.map(([key, value], j) => (
+            <span key={key}>
+              <b
+                style={{
+                  color:
+                    label === "RSI14"
+                      ? colors[2]
+                      : key === "柱"
+                        ? tone(value ?? null)
+                        : colors[j],
+                }}
+              >
+                {key}
+              </b>{" "}
+              {display(value)}
+            </span>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="gl-indicators">
       <div className="gl-line">
         <strong>技术指标</strong>
-        <small>日线 · {point.day}</small>
+        <small>
+          {period} · {point.day}
+        </small>
       </div>
-      <div className="gl-line" title="K 高于 D 看涨，低于 D 看跌">
-        <strong>KDJ</strong>
-        {(["k", "d", "j"] as const).map((key, j) => (
-          <span key={key} style={{ color: colors[j] }}>
-            {key.toUpperCase()} {display(kdj?.[key])}
-          </span>
-        ))}
-        {signal(kdj ? kdj.k - kdj.d : null)}
-      </div>
-      {chart(
-        "KDJ",
-        (["k", "d", "j"] as const).map((key) =>
-          history.map((p) => p.kdj?.[key] ?? null),
-        ),
-        9,
-        [20, 80],
-      )}
-      <div className="gl-line">
-        <strong>RSI14　{display(rsi)}</strong>
-        <small>参考线 30 / 50 / 70</small>
-        {signal(rsi == null ? null : rsi - 50)}
-      </div>
-      {chart("RSI14", [history.map((p) => p.rsi)], 15, [0, 30, 50, 70, 100])}
-      <div className="gl-line">
-        <strong>均线 MA</strong>
-        <span>收盘 {formatPrice(point.close, currency)}</span>
-      </div>
-      <div className="gl-ma-grid">
-        {ma.map(({ n, value }, j) => (
-          <span key={n} title="收盘高于均线看涨，低于均线看跌">
-            <b style={{ color: colors[j] }}>MA{n}</b>{" "}
-            {formatPrice(value, currency)}{" "}
-            {signal(value == null ? null : point.close - value)}
-          </span>
-        ))}
-      </div>
-      {chart(
-        "均线",
+      {row(
+        "KDJ（9,3,3）",
         [
-          ...ma.map((_, j) => history.map((p) => p.ma[j].value)),
-          history.map((p) => (p.close > 0 ? p.close : null)),
+          ["K", kdj?.k],
+          ["D", kdj?.d],
+          ["J", kdj?.j],
         ],
-        5,
+        kdj ? kdj.k - kdj.d : null,
+        "K 与 D 比较",
+      )}
+      {row(
+        "RSI14",
+        [["RSI", rsi ?? undefined]],
+        rsi == null ? null : rsi - 50,
+        "RSI 与 50 比较",
+      )}
+      {row(
+        "MACD（12,26,9）",
+        [
+          ["DIF", macd?.dif],
+          ["DEA", macd?.dea],
+          ["柱", macd?.bar],
+        ],
+        macd?.bar ?? null,
+        "柱值为 DIF 与 DEA 差值的两倍",
       )}
       <div className="gl-line">
-        <small>{history[0].day}</small>
-        <small>{history[end].day}</small>
+        <strong>移动平均线</strong>
+        <small>收盘 {formatPrice(point.close, currency)}</small>
       </div>
+      {ma.map(({ n, value }, j) => (
+        <div className="gl-ma-value" key={n}>
+          <b style={{ color: colors[j] }}>MA{n}</b>
+          <span>{formatPrice(value, currency)}</span>
+          {signal(value == null ? null : point.close - value)}
+        </div>
+      ))}
     </div>
   );
 }
