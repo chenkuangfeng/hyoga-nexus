@@ -49,4 +49,4 @@ uv run --locked python -m guanlan.collection.check_daily --compare --replay /tmp
 
 在观澜目录运行 `uv run --locked python -m guanlan.research.samples <样本目录>`。目录中需有 `tencent.SH.600519.json`、`tencent.SZ.000001.json`、`tencent.BJ.920001.json` 和 `tencent.HK.00700.json` 原始响应。命令离线复用日线解析与质量检查，输出文件摘要、字段顺序、币种、归一化记录和缺日。任一市场缺文件、解析失败、缺日或缺量时退出码非零。
 
-四地样本已覆盖 2025-01-06 至 2025-01-10 各五个交易日。成交量单位仍需独立源交叉核对，成交额、换手率及完整历史覆盖待验。字段级实收范围见[采集与证据](research.md)的 P0 导出。
+四地样本已覆盖 2025-01-06 至 2025-01-10 各五个交易日。成交量单位仍需独立源交叉核对，成交额、换手率及完整历史覆盖待验。字段级实收范围见[来源管理和质量报告](research.md)的 P0 导出。

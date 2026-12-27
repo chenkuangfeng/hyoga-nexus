@@ -17,11 +17,8 @@ def test_access_and_plan(cfg, local_plan):
         assert c.post(
             url + "credentials", json={"name": "test", "value": "secret-value"}
         ).is_success
-        for mode in ["deep", "light"]:
-            assert c.post(
-                url + "pools",
-                json={"name": mode, "mode": mode, "symbols": ["SH.600519"]},
-            ).is_success
+        assert c.post(url + "pools", json={}).status_code == 404
+        assert "pools" not in c.get(url + "workspace").json()
         c.headers["Idempotency-Key"] = "abc"
         first = c.post(url + "schedules/reference/run")
         assert (

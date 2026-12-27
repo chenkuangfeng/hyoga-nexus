@@ -3,15 +3,6 @@
  * 将服务端持久化事实与客户端本地布局、多页签、主题偏好状态严格分离。
  */
 
-export type PoolMode = "deep" | "light";
-
-export interface Pool {
-  id: number;
-  name: string;
-  mode: PoolMode;
-  symbols: string[];
-}
-
 export interface JobAttempt {
   provider: string;
   error: string | null;
@@ -224,7 +215,6 @@ export interface StockOverview {
 }
 
 export interface WorkspaceData {
-  pools: Pool[];
   watchlist_symbols?: string[];
   watchlist_markets?: string[];
   jobs: Job[];
@@ -272,7 +262,7 @@ export interface Bar {
 }
 
 /** 四个一级业务模块固定路由键。 */
-export type StaticTabKey = "/research" | "/watchlist" | "/datasets" | "/jobs" | "/security";
+export type StaticTabKey = "/watchlist" | "/datasets" | "/jobs" | "/security";
 
 /** 个股历史日线独立动态页签路由键，格式为 `/market/SH.600519`。 */
 export type StockTabKey = `/market/${string}`;

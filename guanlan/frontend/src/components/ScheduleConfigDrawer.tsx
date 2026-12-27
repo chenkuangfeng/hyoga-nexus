@@ -99,6 +99,13 @@ export function ScheduleConfigDrawer({
     return ordered.map((d) => {
       const mkts = eligible(d) ?? [];
       if (mkts.length > 0) {
+        if (source !== "csv" && ["技术指标", "筹码分布"].includes(d)) {
+          const input = d === "筹码分布" ? "本地日线与换手率估算" : "本地日线计算";
+          return { label: d + "（" + input + "）", value: d, disabled: false };
+        }
+        if (source !== "csv" && ["热门题材榜", "题材龙头"].includes(d)) {
+          return { label: d + "（A 股概念板块涨幅排名）", value: d, disabled: false };
+        }
         return { label: `${d}（${mkts.join("/")}）`, value: d, disabled: false };
       }
       if (!onlineChoices.includes(d)) {
@@ -344,6 +351,16 @@ export function ScheduleConfigDrawer({
             />
           </Form.Item>
 
+          {source !== "csv" && datasets.some((ds) => ["技术指标", "筹码分布"].includes(ds)) && (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message={datasets.includes("筹码分布")
+                ? "筹码按最近 120 条本地日线与换手率估算，请在日线更新后执行。"
+                : "技术指标使用本地不复权日线。可同时勾选日线，先更新再计算。"}
+            />
+          )}
           {publicDatasets.length > 0 && (
             <Alert
               type="info"
@@ -351,7 +368,7 @@ export function ScheduleConfigDrawer({
               style={{ marginBottom: 16 }}
               message="全市场采集，不受自选股限制"
               description={publicDatasets.map((ds) => (
-                <div key={ds}>{ds} · {(eligible(ds) ?? []).join(" / ")}</div>
+                <div key={ds}>{ds} · {["热门题材榜", "题材龙头"].includes(ds) ? "A 股概念板块" : (eligible(ds) ?? []).join(" / ")}</div>
               ))}
             />
           )}
@@ -668,6 +685,7 @@ function ScopePreview({
       matchedStocks.add(s);
       coveredMarkets.add(s.split(".")[0]);
     });
+    if (source !== "csv" && ["技术指标", "筹码分布"].includes(ds)) return total;
     return (
       total +
       matched.length * (segments || (daily && ds === "日线" ? Math.ceil(days / 600) : 1))

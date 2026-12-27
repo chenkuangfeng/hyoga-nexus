@@ -1,7 +1,9 @@
+import { SourceManager } from "../components/SourceManager";
 import { hasExecutableTarget, ready, useCatalog } from "../collection";
 import { useMemo, useState } from "react";
 import {
   Button,
+  Drawer,
   Progress,
   Select,
   Space,
@@ -86,6 +88,7 @@ export function JobsPage({
   const { data: catalog } = useCatalog(
     schedules.some((s) => s.kind === "collection"),
   );
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<ScheduleTask | null>(null);
   const [logTask, setLogTask] = useState<ScheduleTask | null>(null);
   const [logFilter, setLogFilter] = useState<string>("all");
@@ -440,6 +443,7 @@ export function JobsPage({
   return (
     <PageContainer
       title="计划任务与执行日志"
+      extra={[<Button key="sources" onClick={() => setSourcesOpen(true)}>来源管理</Button>]}
       subTitle="统一管理七类采集任务（实时高频与低频盘后分离）的调度频率、启停状态、手动触发、中止运行及历史执行日志。"
       tags={
         activeCount > 0 ? (
@@ -447,6 +451,9 @@ export function JobsPage({
         ) : undefined
       }
     >
+      <Drawer title="来源管理" width="min(680px, 100vw)" open={sourcesOpen} onClose={() => setSourcesOpen(false)}>
+        {sourcesOpen && <SourceManager />}
+      </Drawer>
       <div className="gl-stats-grid">
         <ProCard bordered>
           <Statistic

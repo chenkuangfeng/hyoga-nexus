@@ -14,7 +14,7 @@ from ..market.providers import tencent
 from ..market.quality import normalize
 from ..market.routing import retry_seconds
 from ..market.windows import ZONE, cutoff
-from .planner import allowed
+from .sources import allowed
 
 SAMPLES = {
     "tencent": "日线",

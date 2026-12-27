@@ -437,7 +437,7 @@ def refresh_live_quotes(db: Connection, subset: QuoteRefreshRequest | None = Non
     failed: list[str] = []
     from fastapi import HTTPException
 
-    from .research.planner import allowed
+    from .research.sources import allowed
     if not allowed(db, "tencent"):
         raise HTTPException(409, "source_disabled")
     with httpx.Client(timeout=8, follow_redirects=False) as client:

@@ -109,7 +109,7 @@ def test_protocols():
         row = next(func(lambda *a, data=data, **k: response(data), "利润表", *args))
         assert row["revenue"] == 100 and row["report_id"] == "SH.600519/2025-12-31"
 
-    assert len(OWNER) == 56
+    assert len(OWNER) == 60
     for ds in OWNER:
         assert set(SCHEMA[ds]["keys"]) <= set(SCHEMA[ds]["fields"]) | {"adjust"}
 
@@ -299,7 +299,7 @@ def test_upgrade_keeps_settings(cfg):
 
 
 def test_all_dictionary_keys(cfg, browser, tmp_path):
-    """所有 56 项用最小 CSV 经过计划、队列、落库和授权查询。"""
+    """所有 60 项用最小 CSV 经过计划、队列、落库和授权查询。"""
     import csv
 
     cfg.inbox = str(tmp_path)
@@ -798,13 +798,13 @@ def test_adjust_factor_catalog_and_prices():
     choices = query.catalog()
     assert "日历" in choices["online_groups"]["reference"]
     assert "复权因子" in choices["online_groups"]["prices"]
-    assert len(set().union(*choices["online_groups"].values())) == 46
+    assert len(set().union(*choices["online_groups"].values())) == 50
     for market in ("SH", "SZ"):
         assert catalog.candidates("auto", "复权因子", market) == ["baostock", "eastmoney"]
         assert catalog.candidates("baostock", "复权因子", market) == ["baostock"]
         assert len([
             ds for ds in OWNER if ds not in catalog.PUBLIC and market in choices["options"][ds].get("auto", [])
-        ]) == 28
+        ]) == 30
 
     prices = {0: ["2024-01-02,10,10", "2024-01-03,10,11"], 2: ["2024-01-03,10,33", "2024-01-02,10,20"]}
     code = "000001"
@@ -1874,3 +1874,91 @@ def test_calendar_coverage_ranges(cfg, browser, tmp_path):
     assert browser.get(url + "&symbol=SH.600519").json()["rows"] == []
     narrowed = browser.get(f"datasets/日历/coverage?lower={days[1]}&upper={days[2]}").json()
     assert narrowed["rows"][1]["missing_ranges"] == []
+
+
+def test_grouped_indicators(cfg, browser, monkeypatch):
+    """日线在指标之前执行，筹码复用本地输入；两个公共榜单仅访问板块。"""
+    from guanlan.market.windows import ZONE
+
+    def fetch(call, ds, market, symbols, start, end, cache):
+        assert ds == "日线" and symbols == [SYMBOL]
+        for i in range(40):
+            yield {
+                "security_id": SYMBOL,
+                "trade_date": str(end - timedelta(days=39 - i)),
+                "adjust": "none",
+                "open": 10 + i,
+                "low": 9 + i,
+                "high": 11 + i,
+                "close": 10 + i,
+                "turnover": "0.1",
+            }
+
+    def run(group, datasets):
+        path = "schedules/" + group
+        plan = {"source": "eastmoney", "datasets": datasets, "years": 1}
+        assert browser.patch(path, json={"collection": plan}).is_success
+        assert browser.post(
+            path + "/run", headers={"Idempotency-Key": datasets[0].encode().hex()}
+        ).is_success
+        assert jobs.run_one(cfg)
+        last = browser.get(path + "/logs").json()[0]
+        assert last["state"] == "succeeded", last
+
+    today = datetime.now(ZONE)
+    rows = [
+        {
+            "f12": code,
+            "f14": "板块",
+            "f3": change,
+            "f128": "甲",
+            "f136": 9,
+            "f124": int(today.timestamp()),
+            "f104": 7,
+            "f105": 4,
+        }
+        for code, change in [("BK1", 2), ("BK2", 5)]
+    ]
+
+    def request(self, method, url, **kwargs):
+        assert kwargs["params"]["fs"] == "m:90+t:3+f:!50"
+        return httpx.Response(
+            200,
+            json={"data": {"total": 2, "diff": rows}},
+            request=httpx.Request(method, url),
+        )
+
+    from guanlan.collection.engine import CollectionClient
+
+    monkeypatch.setattr(CollectionClient, "request", request)
+    run("realtime", ["热门题材榜"])
+    run("flows", ["题材龙头"])
+    for dataset in ("热门题材榜", "题材龙头"):
+        records = browser.get("datasets/" + dataset).json()["rows"]
+        assert [r["body"]["theme_id"] for r in records] == ["BK2", "BK1"]
+    assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
+    monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", fetch)
+    run("prices", ["技术指标", "日线"])
+    run("flows", ["筹码分布"])
+    with cfg.db() as db:
+        for table in ("theme_rank", "theme_leader"):
+            assert (
+                db.execute(
+                    f"SELECT theme_id FROM {table} WHERE heat_rank=1"
+                ).fetchone()["theme_id"]
+                == "BK2"
+            )
+        latest = db.execute(
+            "SELECT * FROM technical_daily ORDER BY trade_date DESC LIMIT 1"
+        ).fetchone()
+        assert (
+            latest["ma5"] == 47
+            and latest["boll_mid"] == 39.5
+            and latest["rsi14"] == 100
+        )
+        assert latest["macd"] is not None and latest["k"] > 50
+        chip = db.execute(
+            "SELECT * FROM chip_daily ORDER BY trade_date DESC LIMIT 1"
+        ).fetchone()
+        assert chip["sample_days"] == 40 and 0 < chip["profit_ratio"] < 1
+        assert not db.execute("SELECT 1 FROM research_revision").fetchone()

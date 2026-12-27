@@ -6,19 +6,7 @@ from typing import Annotated, Literal
 
 from psycopg import Connection
 from pwdlib import PasswordHash
-from pydantic import BaseModel, Field, StringConstraints
-
-
-class Pool(BaseModel):
-    """证券标识带市场，避免跨市场同码合并。仅做格式验证。"""
-
-    name: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=48)
-    ]
-    mode: Literal["deep", "light"]
-    symbols: list[
-        Annotated[str, Field(pattern=r"^((SH|SZ|BJ)\.[0-9]{6}|HK\.[0-9]{5})$")]
-    ] = Field(min_length=1, max_length=1000)
+from pydantic import BaseModel, Field
 
 
 def audit(db: Connection, action: str) -> None:

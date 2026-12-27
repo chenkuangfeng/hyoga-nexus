@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from psycopg import Connection
 
 from ..market.windows import ZONE, cutoff
-from .catalog import FEEDS, OWNERS, SOURCES, available_markets
+from .catalog import DERIVED, FEEDS, OWNERS, SOURCES, available_markets
 from .query import browse_scope
 from .tables import table_name
 
@@ -146,7 +146,7 @@ def report(
     failures = Counter()
     attempts = Counter()
     latest = {}
-    providers = {p for p in FEEDS if available_markets(p, dataset)}
+    providers = {"local"} if dataset in DERIVED else {p for p in FEEDS if available_markets(p, dataset)}
     for job in db.execute(
         """SELECT result,finished_at FROM job WHERE schedule_code=ANY(%s) AND finished_at IS NOT NULL
            ORDER BY finished_at DESC,id DESC LIMIT 20""",

@@ -457,10 +457,12 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       records.push(decodeURIComponent(path));
       return route.fulfill({ json: { total: 0, configured: true, rows: [] } });
     }
+    if (path === "research") {
+      return route.fulfill({json: {options: {disabled: []}, health: {eastmoney: {attempts: 1, failed: 0}}}});
+    }
     if (path === "workspace") {
       return route.fulfill({
         json: {
-          pools: [],
           watchlist_symbols: watchlistItems.map((i) => i.symbol),
           watchlist_markets: [...new Set(watchlistItems.map((i) => i.market))].sort(),
           jobs,
@@ -592,6 +594,8 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByRole("row").filter({ hasText: "贵州茅台" })).toContainText(/1,?500/);
 
   await page.getByRole("link", { name: "数据浏览" }).click();
+  await expect(page.getByRole("link", { name: "导出质量报告" })).toHaveAttribute("href", "/api/v1/research/quality.csv");
+  await expect(page.getByRole("link", { name: "采集与证据" })).toHaveCount(0);
   await expect(page.getByText("选择数据集后查看本地记录")).toBeVisible();
   expect(records).toEqual([]);
   await page.locator(".ant-select[aria-label='浏览数据集']").click();
@@ -669,6 +673,9 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
 
   // 4. 切换到计划任务：确认独立「实时与盘中」组存在、去掉了市场与股票范围输入、无联网源标明「暂不支持联网」
   await page.getByRole("link", { name: "计划任务" }).click();
+  await page.getByRole("button", { name: "来源管理" }).click();
+  await expect(page.getByRole("dialog").getByText("eastmoney")).toBeVisible();
+  await page.keyboard.press("Escape");
   const publicRow = page.getByRole("row").filter({ hasText: "基础与市场" }).first();
   await expect(publicRow).toContainText("全市场");
   await publicRow.getByRole("button", { name: /配置/ }).click();
@@ -699,31 +706,4 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await page.getByText("退出登录").click();
   await expect(page.getByLabel("工作台密码")).toBeVisible();
   expect(errors).toEqual([]);
-});
-
-test("研究订阅预估、授权、离线探测与撤回", async ({ page }) => {
-  const url=process.env.GUANLAN_RESEARCH_TEST_URL;
-  const password=process.env.GUANLAN_E2E_PASSWORD;
-  test.skip(!url||!password,"只对独立临时库执行");
-  await page.goto(url!);
-  await page.getByLabel("工作台密码").fill(password!);
-  await page.keyboard.press("Enter");
-  await page.getByRole("link",{name:"采集与证据"}).click();
-  const name="本地验收"+Date.now();
-  await page.getByLabel("订阅名称").fill(name);
-  await page.getByLabel("订阅证券代码").fill("SH.600519");
-  await page.getByRole("button",{name:"预估缺口"}).click();
-  await expect(page.getByText(/1 只证券 ·/)).toBeVisible();
-  await page.getByRole("button",{name:"保存授权"}).click();
-  await page.getByRole("button",{name:/确.*定/}).last().click();
-  await expect(page.getByText(name,{exact:true})).toBeVisible();
-  await page.getByRole("tab",{name:"来源健康"}).click();
-  await page.getByRole("listitem").filter({hasText:"exchange_calendars"}).getByRole("button",{name:/探.*测/}).click();
-  await expect(page.getByText(/探测结果 · ok/)).toBeVisible({timeout:15000});
-  await page.getByRole("tab",{name:"分层订阅"}).click();
-  await page.getByRole("listitem").filter({hasText:name}).getByRole("button",{name:/撤.*回/}).click();
-  await page.getByRole("button",{name:/确.*定/}).last().click();
-  await expect(page.getByText(name,{exact:true})).toHaveCount(0);
-  await page.setViewportSize({width:390,height:844});
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

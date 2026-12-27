@@ -13,7 +13,6 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.fastmcp import FastMCP
 from psycopg import Connection
-from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
@@ -109,7 +108,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             yield db
 
     authenticated = Depends(session, scope="function")
-    app.include_router(research_router(cfg, authenticated))
+    app.include_router(research_router(authenticated))
 
     @app.get("/health")
     def health():
@@ -155,7 +154,6 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     def workspace(db: Connection = authenticated):
         watch_symbols = watchlist.list_symbols(db)
         return {
-            "pools": db.execute("SELECT * FROM pool ORDER BY id DESC").fetchall(),
             "watchlist_symbols": watch_symbols,
             "watchlist_markets": watchlist.list_markets(db),
             "jobs": db.execute(
@@ -347,24 +345,6 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         if symbol not in service.daily_symbols(db):
             raise HTTPException(404, "not_in_watchlist")
         return watchlist.merged_daily_bars(db, symbol, limit=90)
-
-    @app.post("/api/v1/pools")
-    def pool(data: service.Pool, db: Connection = authenticated):
-        row = db.execute(
-            "INSERT INTO pool(name,mode,symbols) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id",
-            (data.name, data.mode, Jsonb(sorted(set(data.symbols)))),
-        ).fetchone()
-        if not row:
-            raise HTTPException(409, "duplicate_pool")
-        service.audit(db, "pool_created")
-        return row
-
-    @app.delete("/api/v1/pools/{pool_id}")
-    def remove(pool_id: int, db: Connection = authenticated):
-        if not db.execute("DELETE FROM pool WHERE id=%s", (pool_id,)).rowcount:
-            raise HTTPException(404, "not_found")
-        service.audit(db, "pool_deleted")
-        return {"ok": True}
 
     @app.post("/api/v1/credentials")
     def credential(data: Credential, db: Connection = authenticated):

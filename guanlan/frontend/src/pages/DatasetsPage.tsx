@@ -153,8 +153,9 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
   return (
     <PageContainer
       title="数据浏览"
-      subTitle="按七类计划任务分组直读 56 张独立业务表（无版本直更，保留最新来源与更新时间）。"
+      subTitle="质量报告按七组计划统计各市场 P0 基础字段，不受当前筛选影响。"
       extra={[
+        <Button key="quality" href="/api/v1/research/quality.csv">导出质量报告</Button>,
         <FieldDictionary key="fields" />,
         <Button key="coverage" disabled={!configured || Boolean(effectiveOn)} onClick={() => setCoverage(true)}>数据覆盖</Button>,
         <Button

@@ -67,6 +67,9 @@ def upgrade():
     END $$;
     """)
     for dataset, table in DATASET_TABLES.items():
+        # 既有 011 库尚无 013 引入的指标表，不能提前安装触发器。
+        if dataset in ("技术指标", "筹码分布", "热门题材榜", "题材龙头"):
+            continue
         # 升级时的当前值只证明升级时可见，不能倒签成原交易日已入库。
         op.execute(f"""
         CREATE TRIGGER research_capture AFTER INSERT OR UPDATE OR DELETE ON "{table}"

@@ -24,7 +24,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   unsupported_source:"当前来源暂不支持所选数据集或市场",
   busy_or_empty: "请设置任务范围或等待当前同步结束",
   invalid_login: "密码错误或尚未初始化账号",
-  duplicate_pool: "该清单名称已存在",
   invalid_input: "请检查名称、说明和证券代码格式",
   invalid_schedule:
     "执行频率配置无效：请检查时间格式、固定间隔下限（不少于 15 分钟）或 5 位 Cron 表达式",

@@ -11,7 +11,6 @@ from pwdlib import PasswordHash
 
 from . import jobs, service
 from .config import Settings
-from .research import planner
 
 
 def main() -> None:
@@ -48,8 +47,6 @@ def main() -> None:
             else:
                 with cfg.db() as db:
                     jobs.schedule(db)
-                with cfg.db() as db:
-                    planner.tick(db, cfg)
                 time.sleep(60)
     with cfg.db() as db:
         if cmd == "init":

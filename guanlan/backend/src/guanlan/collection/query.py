@@ -1,4 +1,4 @@
-"""直读 56 张独立业务表（无版本号，主键不含 provider），保持统一字典投影。"""
+"""直读 60 张独立业务表（无版本号，主键不含 provider），保持统一字典投影。"""
 
 from datetime import date, datetime
 from decimal import Decimal
@@ -207,11 +207,12 @@ def records(
                          AND (t.extra->>'observation_only' IS DISTINCT FROM 'true'
                               OR t.valid_from = %(at)s)"""
     total = db.execute("SELECT count(*) AS n " + where, args).fetchone()["n"]
+    order = "t.heat_rank ASC NULLS LAST, " if dataset in ("热门题材榜", "题材龙头") else ""
     raw_rows = db.execute(
         f"""SELECT t.id, t.symbol, t.market, t.business_date, t.provider,
                    t.updated_at AS fetched_at, t.job_id, t.extra, {col_sql} """
         + where
-        + " ORDER BY t.business_date DESC, t.id DESC LIMIT 50 OFFSET %(offset)s",
+        + f" ORDER BY t.business_date DESC, {order}t.id DESC LIMIT 50 OFFSET %(offset)s",
         args,
     ).fetchall()
     rows = []

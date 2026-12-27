@@ -1,4 +1,4 @@
-"""按任务冻结选择，基于 sync_cursor 增量拉取并无版本 UPSERT 写入 56 张独立业务表。"""
+"""按任务冻结选择，基于 sync_cursor 增量拉取并无版本 UPSERT 写入 60 张独立业务表。"""
 
 import hashlib
 import json
@@ -17,11 +17,11 @@ from ..market.pacing import SourceError, cooldown, reserve
 from ..market.repository import DAILY_CONFLICT
 from ..market.routing import retry_seconds
 from ..market.windows import ZONE, cutoff, start_date
-from ..research import cache as research_cache
-from ..research import planner
+from ..research import sources
 from ..service import audit
-from . import calendars, coverage, events, feeds, query
+from . import calendars, coverage, events, feeds, indicators, query
 from .catalog import (
+    DERIVED,
     OWNER,
     SCHEMA,
     available_markets,
@@ -158,12 +158,8 @@ def enqueue_stock(db: Connection, symbol: str, key: str) -> dict | None:
 def guard(db, task, progress):
     """持有计划共享锁到本次事务结束，缩小范围或调整来源时终止旧快照。"""
     payload = task["payload"]
-    if task.get("vendor") and not planner.allowed(db, task["vendor"]):
+    if task.get("vendor") and not sources.allowed(db, task["vendor"]):
         raise Stopped
-    if "research" in payload:
-        if not planner.authorized(db, payload, task["settings"]) or not sync.heartbeat(db, task, progress):
-            raise Stopped
-        return
     if "stock_symbol" in payload:
         # 移出再加入也不能恢复旧授权。
         if not db.execute(
@@ -383,7 +379,7 @@ def store_daily(db, task, market, source, rows):
            """ + DAILY_CONFLICT,
         (source, task["id"], Jsonb(records)),
     )
-    if min_day and not task.get("payload", {}).get("repair") and "research" not in task.get("payload", {}):
+    if min_day and not task.get("payload", {}).get("repair"):
         for sym in sorted(symbols):
             db.execute(
                 """INSERT INTO daily_source(symbol,name,checked_at,requested_from)
@@ -459,7 +455,9 @@ def store(db, task, ds, market, source, rows):
         ]
     )
     # 当前快照缺失字段不继承旧统计，休市记录不能沿用旧时段。
-    replace_row = ds in ("日历", "市场汇总", "六类池") or (ds == "交易状态" and source != "csv")
+    replace_row = ds in ("日历", "市场汇总", "六类池") or (
+        source != "csv" and (ds in DERIVED or ds in ("交易状态", "热门题材榜", "题材龙头"))
+    )
     values = {
         c: f'EXCLUDED."{c}"' if replace_row else f'COALESCE(EXCLUDED."{c}", "{tbl}"."{c}")'
         for c in col_names
@@ -541,7 +539,7 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, st
     with cfg.db() as db:
         guard(db, task, progress)
         for market in markets:
-            bounds = (None, None) if "research" in task["payload"] else _read_cursors(db, ds, market, symbols).get(stock or "", (None, None))
+            bounds = _read_cursors(db, ds, market, symbols).get(stock or "", (None, None))
             groups.setdefault(bounds, []).append(market)
 
     for bounds, exchanges in groups.items():
@@ -562,8 +560,7 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, st
                 for market, rows in batches.items():
                     if rows:
                         written += store(db, task, ds, market, "eastmoney", list(rows.values()))
-                    if "research" not in task["payload"]:
-                        _advance_cursors(db, ds, market, symbols, lo, hi)
+                    _advance_cursors(db, ds, market, symbols, lo, hi)
                 guard(db, task, progress)
             item["received"] += sum(len(rows) for rows in batches.values())
             item["written"] += written
@@ -636,10 +633,7 @@ def run(cfg, task):
     source = ""
     end = datetime.fromisoformat(task["payload"]["end"]).date()
     fetcher = Fetcher(normalize)
-    research = "research" in task["payload"]
-    if research:
-        task["settings"] = cfg
-    start = date.fromisoformat(task["payload"]["start"]) if research else start_date(end, plan["years"])
+    start = start_date(end, plan["years"])
     results = []
     cache = {}
 
@@ -671,11 +665,12 @@ def run(cfg, task):
         targets = resolve_targets(plan, watch_symbols)
     parts = []
     event_markets: dict[str, list[str]] = {}
-    for ds, m, syms in targets:
+    # 同一计划先完成日线，再按证券分别计算，避免缺失输入被其他股票掩盖。
+    for ds, m, syms in sorted(targets, key=lambda t: t[0] in DERIVED):
         # 公共快照请求覆盖多个市场，统一提交。
         if ds in ("历史成分", "六类池") and plan["source"] != "csv" and m != "SH":
             continue
-        if ds in ("交易状态", "公司行动", "日线") and plan["source"] != "csv":
+        if (ds in DERIVED or ds in ("交易状态", "公司行动", "日线")) and plan["source"] != "csv":
             # 逐股隔离来源切换，避免一只股票的成功推进其他股票的历史水位。
             parts.extend((ds, m, [s], s) for s in syms)
             continue
@@ -749,7 +744,7 @@ def run(cfg, task):
             stopped = False
             for source in choices:
                 with cfg.db() as db:
-                    if not planner.allowed(db, source):
+                    if not sources.allowed(db, source):
                         item["attempts"].append({"provider": source, "error": "source_disabled"})
                         item["error"] = "source_disabled"
                         continue
@@ -786,7 +781,7 @@ def run(cfg, task):
                     break
                 # 非腾讯日线同样遵守收盘截止时间，避免盘中数据覆盖完整日线。
                 window_end = date.fromisoformat(task["payload"]["daily_end"]) if (
-                    ds in ("日线", "指数") and source != "csv" and "daily_end" in task["payload"]
+                    (ds in DERIVED or ds in ("日线", "指数")) and source != "csv" and "daily_end" in task["payload"]
                 ) else end
                 # 估算比值不能推进正式因子的水位，否则主源恢复后会跳过缺口。
                 cursor_dataset = (
@@ -819,18 +814,16 @@ def run(cfg, task):
                         )
                         cursors = (
                             {}
-                            if source == "csv"
+                            if source in ("local", "csv")
                             else _read_cursors(db, cursor_dataset, market, symbols)
                         )
 
                     # 按水位线为每只股/市场分组计算增量日期区间
                     window_groups: dict[tuple[date, date], list[str]] = {}
-                    if research:
-                        window_groups[(start, end)] = symbols
-                    elif repair:
+                    if repair:
                         day = date.fromisoformat(repair["day"])
                         window_groups[(day, day)] = symbols
-                    elif source == "csv":
+                    elif source in ("local", "csv"):
                         window_groups[(start, end)] = symbols
                     elif ds == "日历":
                         if calendar_window:
@@ -865,7 +858,12 @@ def run(cfg, task):
                     completed_windows = []
                     for (win_start, win_end), win_symbols in window_groups.items():
                         window = fetcher.transform_query(source, ds, market, win_symbols, win_start, win_end)
-                        incoming = fetcher.extract_data(window, call, cfg.inbox, cache)
+                        if source == "local":
+                            with cfg.db() as db:
+                                guard(db, task, progress)
+                                incoming = indicators.derive(db, window)
+                        else:
+                            incoming = fetcher.extract_data(window, call, cfg.inbox, cache)
                         seen_days: set[tuple[str, str]] = set()
                         received_in_window = False
                         for n, row in enumerate(incoming):
@@ -939,7 +937,7 @@ def run(cfg, task):
                             if ds == "日线"
                             else store(db, task, ds, market, source, batch)
                         )
-                        if source != "csv" and not repair and not research:
+                        if source not in ("local", "csv") and not repair:
                             for win_start, win_end, win_symbols in completed_windows:
                                 _advance_cursors(
                                     db, cursor_dataset, market, win_symbols, win_start, win_end
@@ -968,6 +966,4 @@ def run(cfg, task):
                 "UPDATE job SET state=%s,result=%s,finished_at=now(),lease_until=NULL WHERE id=%s",
                 (state, Jsonb(results), task["id"]),
             )
-            if research and state == "succeeded":
-                research_cache.publish(db, task)
             audit(db, "collection_" + state)

@@ -46,8 +46,8 @@ def test_selection_without_markets_and_symbols():
     # 「分钟」允许同时在「实时与盘中」和「日线与分钟」两边配置，由用户自主决定
     assert OWNERS["分钟"] == {"realtime", "prices"}
 
-    # 56 张独立表映射完整且每张表可生成合法 DDL
-    assert len(DATASET_TABLES) == 56 and len(set(DATASET_TABLES.values())) == 56
+    # 60 张独立表映射完整且每张表可生成合法 DDL
+    assert len(DATASET_TABLES) == 60 and len(set(DATASET_TABLES.values())) == 60
     for ds in DATASET_TABLES:
         if ds != "日线":
             ddl = create_table_ddl(ds)
@@ -65,7 +65,7 @@ def test_selection_without_markets_and_symbols():
     assert Selection(source="auto", datasets=["宏观发布"], years=3).markets == []
     online_count = sum(1 for ds in OWNER if markets("auto", ds))
     offline_only = sorted(ds for ds in OWNER if not markets("auto", ds))
-    assert online_count == 46
+    assert online_count == 50
     assert offline_only == [
         "交易时段状态",
         "交易规则",
@@ -461,7 +461,7 @@ def test_missing_quote_refresh(cfg, monkeypatch):
 def test_collect_one_stock(cfg, monkeypatch):
     """单股任务只冻结可联网个股项，移出重加不能继续旧任务。"""
     from guanlan.collection import engine
-    from guanlan.collection.catalog import PUBLIC, available_markets
+    from guanlan.collection.catalog import DERIVED, PUBLIC, available_markets
 
     path = "watchlist/items/SH.600519/collect"
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
@@ -508,7 +508,7 @@ def test_collect_one_stock(cfg, monkeypatch):
         hk = c.post("watchlist/items/HK.00700/collect").json()
         assert jobs.run_one(cfg)
         assert seen == {
-            ds for ds in OWNER if ds not in PUBLIC and "HK" in available_markets("auto", ds)
+            ds for ds in OWNER if ds not in PUBLIC | DERIVED and "HK" in available_markets("auto", ds)
         }
         assert c.get(f"jobs/{hk['job_id']}").json()["progress"] == 100
 
@@ -530,5 +530,6 @@ def test_deployed_collection_catalog(monkeypatch, installed):
         assert result["online_groups"][group] == [ds for ds in datasets if ds in expected]
     for ds, options in result["options"].items():
         assert ("auto" in options) == (ds in expected)
-        assert ("baostock" in options) == (installed and ds in FEEDS["baostock"])
+        capability = "日线" if ds in catalog.DERIVED else ds
+        assert ("baostock" in options) == (installed and capability in FEEDS["baostock"])
         assert supported({"source": "auto", "datasets": [ds]}) == (ds in expected)

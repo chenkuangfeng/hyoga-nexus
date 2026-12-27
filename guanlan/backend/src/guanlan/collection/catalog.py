@@ -11,10 +11,10 @@ from ..service import TaskScope
 from .events import REPORTS, STOCK_FILTERS
 
 GROUPS = {
-    "realtime": "行情快照 分钟 热榜 市场汇总 交易时段状态 盘口档位 逐笔成交 集合竞价",
+    "realtime": "行情快照 分钟 热榜 热门题材榜 市场汇总 交易时段状态 盘口档位 逐笔成交 集合竞价",
     "reference": "证券 日历 交易状态 股本 板块目录 历史成分 代码沿革 交易规则 交易费用 成分变更 互联互通资格",
-    "prices": "日线 指数 复权因子 分钟",
-    "flows": "六类池 龙虎榜 席位 资金分档 两融 南向汇总 南向持股 沽空 大宗交易",
+    "prices": "日线 指数 复权因子 分钟 技术指标",
+    "flows": "六类池 龙虎榜 席位 资金分档 两融 南向汇总 南向持股 沽空 大宗交易 筹码分布 题材龙头",
     "reports": "估值 指数估值 财报头 财报原项 利润表 资产负债表 现金流量表 指标 预告快报 分部经营",
     "events": "公司行动 事件索引 回购 股东机构 研报预测 调研 文件 股东户数 股份解禁 股份质押 股东增减持 风险事件",
     "macro": "利率曲线 宏观发布 汇率",
@@ -62,6 +62,8 @@ FEEDS = {
         "龙虎榜": STOCK,
         "席位": STOCK,
         "热榜": ASHARE,
+        "热门题材榜": "SH",
+        "题材龙头": "SH",
         "资金分档": STOCK,
         "两融": STOCK,
         "南向汇总": "HK",
@@ -89,7 +91,10 @@ FEEDS = {
     "exchange_calendars": {"日历": "SH HK"},
     "chinamoney": {"汇率": "SH SZ HK"},
 }
+DERIVED = {"技术指标", "筹码分布"}
 PUBLIC = {
+    "热门题材榜",
+    "题材龙头",
     *(REPORTS.keys() - STOCK_FILTERS.keys()),
     "证券",
     "日历",
@@ -171,6 +176,10 @@ class Selection(TaskScope, extra="forbid"):
 
 def markets(provider: str, ds: str) -> list[str]:
     """本地文件也按数据字典区分 A 股和港股特有项目。"""
+    if ds in DERIVED and provider == "local":
+        return ALL.split()
+    if ds in DERIVED and provider in FEEDS:
+        return FEEDS[provider].get("日线", "").split()
     if provider == "auto":
         return sorted({m for p in FEEDS for m in markets(p, ds)})
     if provider == "csv":
@@ -257,6 +266,8 @@ def supported(selection: dict) -> bool:
 
 def candidates(source: str, ds: str, market: str) -> list[str]:
     """按供应商优先级返回该市场可执行的来源。"""
+    if ds in DERIVED and source != "csv":
+        return ["local"] if market in available_markets(source, ds) else []
     # 东财日线包含成交额、换手率、振幅与涨跌幅，优先于基础价格源。
     providers = list(FEEDS) if source == "auto" else [source]
     if source == "auto" and ds == "日线":

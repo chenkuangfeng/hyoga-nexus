@@ -1,4 +1,3 @@
-import { ResearchPage } from "./pages/ResearchPage";
 import {DatasetsPage} from "./pages/DatasetsPage";
 import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -95,7 +94,6 @@ const MENU_GROUPS: MenuGroupDef[] = [
     icon: <DatabaseOutlined />,
     children: [
       { key: "/datasets", title: "数据浏览", icon: <DatabaseOutlined /> },
-      { key: "/research", title: "采集与证据", icon: <DatabaseOutlined /> },
     ],
   },
   {
@@ -138,11 +136,10 @@ const TABS_STORAGE_KEY = "guanlan:open-tabs:v1";
 function parseHashKey(): TabKey | null {
   if (typeof window === "undefined") return null;
   const raw = decodeURIComponent(window.location.hash.replace(/^#/, ""));
-  if (raw === "/pools" || raw === "/market" || raw === "/analysis") return HOME_TAB.key;
+  if (raw === "/market" || raw === "/analysis") return HOME_TAB.key;
   if (
     raw === "/watchlist" ||
     raw === "/datasets" ||
-    raw === "/research" ||
     raw === "/jobs" ||
     raw === "/security"
   ) {
@@ -644,7 +641,6 @@ function WorkspaceShell({
             />
           )}
 
-          {currentTab.key === "/research" && <ResearchPage />}
           {currentTab.key === "/datasets" && (
             <DatasetsPage tasks={data.schedules ?? []} />
           )}

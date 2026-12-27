@@ -171,6 +171,38 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
     dc_web = "https://datacenter-web.eastmoney.com/api/data/v1/get"
     dc_sec = "https://datacenter.eastmoney.com/securities/api/data/v1/get"
 
+    if ds in ("热门题材榜", "题材龙头"):
+        # 沪深京共用一份概念板块行情，按上游行情日期过滤休市日的过期快照。
+        rows = _market_rows(
+            call,
+            "17.push2.eastmoney.com",
+            "m:90+t:3+f:!50",
+            "f12,f14,f3,f104,f105,f128,f136,f124",
+        )
+        ranked = sorted(
+            (
+                r
+                for r in rows
+                if _ratio(r.get("f3")) is not None
+                and datetime.fromtimestamp(int(r["f124"]), ZONE).date() == end
+            ),
+            key=lambda r: (-Decimal(str(r["f3"])), r["f12"]),
+        )
+        for rank, row in enumerate(ranked, 1):
+            fact = {
+                "theme_id": row["f12"],
+                "theme_name": row["f14"],
+                "trade_date": str(end),
+                "heat_rank": rank,
+                "change_ratio": _ratio(row["f3"]),
+            }
+            if ds == "热门题材榜":
+                yield dict(fact, rising=row.get("f104"), falling=row.get("f105"))
+            elif row.get("f128") not in (None, "", "-", "--"):
+                yield dict(
+                    fact, leader=row["f128"], leader_change=_ratio(row.get("f136"))
+                )
+        return
     if ds == "板块目录":
         for group_type, fs in (("industry", "m:90+t:2+f:!50"), ("concept", "m:90+t:3+f:!50")):
             for row in _market_rows(call, "17.push2.eastmoney.com", fs, "f12,f14"):

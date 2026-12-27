@@ -39,7 +39,6 @@ function getTabIcon(key: TabKey): ReactNode {
   switch (key) {
     case "/watchlist":
       return <StarOutlined />;
-    case "/research":
     case "/datasets":
       return <StockOutlined />;
     case "/jobs":
@@ -64,8 +63,6 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
       return counters.watchlist !== undefined
         ? `${tab.title} (${counters.watchlist})`
         : tab.title;
-    case "/research":
-      return tab.title;
     case "/datasets":
       return counters.quotes !== undefined
         ? `${tab.title} (${counters.quotes})`

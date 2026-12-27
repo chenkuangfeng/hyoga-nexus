@@ -25,7 +25,7 @@
 ## 2. 安全 AST 量化因子实验室与已发布模型推理（`guanlan/quant`）
 
 融合 `vnpy 4.0 alpha` 列式向量化计算与 `Qlib` 防泄漏契约：
-- **白名单 AST 因子引擎**：`ast.parse` 仅放行算术/比较运算及注册算子——19 个 `ts_*` 时序算子、`TA-Lib` 分组加速的 `ta_*` 非线性递推算子（`ta_rsi`, `ta_atr`, `ta_natr`, `ta_adx`, `ta_kama`, `ta_sar`, `ta_mfi`, `ta_cci`, `ta_aroon`, `ta_obv`, `ta_ht_trendmode`）与 `cs_*` 截面算子（含 `cs_ind_neutralize` 行业市值中性化；当所选股票清单截面有效样本 `<30` 只时，对 `cs_*` 横截面算子返回明确样本不足提示并建议绑定行业/指数轻养池），严禁 `eval()`。
+- **白名单 AST 因子引擎**：`ast.parse` 仅放行算术/比较运算及注册算子——19 个 `ts_*` 时序算子、`TA-Lib` 分组加速的 `ta_*` 非线性递推算子（`ta_rsi`, `ta_atr`, `ta_natr`, `ta_adx`, `ta_kama`, `ta_sar`, `ta_mfi`, `ta_cci`, `ta_aroon`, `ta_obv`, `ta_ht_trendmode`）与 `cs_*` 截面算子（含 `cs_ind_neutralize` 行业市值中性化；当所选股票清单截面有效样本 `<30` 只时，对 `cs_*` 横截面算子返回明确样本不足提示并建议扩大自选样本），严禁 `eval()`。
 - **内置因子包与防泄漏预处理**：开箱提供 `Alpha158`、`Alpha101`、严格基于业绩预告/快报/财报 `filing_date` 触发的 A/HK **`PEAD`（盈余公告后漂移，剔除 >45 天滞后重述）** 及筹码资金复合因子。所有 `RobustZScoreNorm` / `CSZScoreNorm` 的均值与极差统计量**仅允许在 `train_period` 区间拟合**，再变换验证集与测试集。
 - **训练与推理严格分离**：模型训练与样本外 IC / RankIC / ICIR / 分层多空检验在离线或后台作业完成，模型产物仅使用安全格式（JSON 系数、LightGBM `.txt`、ONNX + SHA-256 清单，禁用 `pickle`）。对话运行中智能体仅通过只读工具 `guanlan_quant(action="model_predict")` 调用已审核发布的模型版本，输出强制携带**预测目标、预测周期、数据截止时点、模型与特征版本号、样本外验证摘要及适用限制**。
 

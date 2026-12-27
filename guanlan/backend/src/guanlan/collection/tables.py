@@ -1,4 +1,4 @@
-"""56 项数据集的独立 PostgreSQL 表注册中心、字段类型映射与增量水位策略。"""
+"""60 项数据集的独立 PostgreSQL 表注册中心、字段类型映射与增量水位策略。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,10 @@ from .catalog import OWNER, SCHEMA
 
 # 数据集中文名 -> 独立 PostgreSQL 表名（全部为静态白名单标识符）。
 DATASET_TABLES: dict[str, str] = {
+    "技术指标": "technical_daily",
+    "筹码分布": "chip_daily",
+    "热门题材榜": "theme_rank",
+    "题材龙头": "theme_leader",
     # realtime（实时与盘中，独立高频组）
     "行情快照": "quote_snapshot",
     "热榜": "hot_rank",
@@ -81,6 +85,8 @@ DAILY_LATEST_DATASETS: frozenset[str] = frozenset(
     {
         "行情快照",
         "热榜",
+        "热门题材榜",
+        "题材龙头",
         "汇率",
         "市场汇总",
         "六类池",
