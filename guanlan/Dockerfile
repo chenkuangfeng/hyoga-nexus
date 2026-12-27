@@ -18,5 +18,6 @@ COPY alembic.ini ./
 COPY migrations/ migrations/
 COPY --from=web /web/dist frontend/dist
 ENV PATH="/app/.venv/bin:$PATH"
+RUN mkdir -p /app/data/warehouse && chown 10001 /app/data/warehouse
 USER 10001
 CMD ["python","-m","guanlan","serve","--host","0.0.0.0"]

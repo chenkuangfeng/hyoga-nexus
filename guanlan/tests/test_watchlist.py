@@ -571,6 +571,10 @@ def test_collect_one_stock(cfg, monkeypatch):
             monkeypatch.setitem(feeds.ADAPTERS, provider, fetch)
         monkeypatch.setattr(engine.sync, "collect", daily)
         hk = c.post("watchlist/items/HK.00700/collect").json()
+        # 手动领取的旧任务尚未发布终态，重叠数据集必须等它释放后才能采集。
+        with cfg.db() as db:
+            assert jobs.claim(db) is None
+            assert jobs.publish(db, task, 100, error="scope_changed")
         assert jobs.run_one(cfg)
         assert seen == {
             ds for ds in OWNER if ds not in PUBLIC | DERIVED and "HK" in available_markets("auto", ds)

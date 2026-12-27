@@ -97,7 +97,7 @@ def save(
             page.currency,
             job_id,
             Jsonb(page.rows),
-        ),
+        ), symbols={symbol}, dates={r["day"] for r in page.rows},
     ).rowcount
     # 定点补采只写事实，不声明此前整段历史已请求。
     if start is None:

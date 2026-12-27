@@ -60,7 +60,7 @@ def missing(db, symbol: str, end: date, years: int, initialize: bool):
         found = db.execute(
             """SELECT 1 FROM daily_bar WHERE symbol=%s AND day=%s AND adjust='none'
             UNION ALL SELECT 1 FROM security_status WHERE symbol=%s AND business_date=%s AND suspended""",
-            (symbol, end, symbol, end),
+            (symbol, end, symbol, end), symbols={symbol},
         ).fetchone()
         return [] if found else [(end, end)]
     start = start_date(end, years)
@@ -68,7 +68,7 @@ def missing(db, symbol: str, end: date, years: int, initialize: bool):
         """SELECT min(day) AS lo,max(day) AS hi,
         (SELECT list_date FROM a_share WHERE symbol=%s) AS listed
         FROM daily_bar WHERE symbol=%s AND adjust='none' AND day BETWEEN %s AND %s""",
-        (symbol, symbol, start, end),
+        (symbol, symbol, start, end), symbols={symbol},
     ).fetchone()
     start = max(start, bounds["listed"] or start)
     rows = db.execute(
@@ -77,7 +77,7 @@ def missing(db, symbol: str, end: date, years: int, initialize: bool):
         LEFT JOIN daily_bar b ON b.symbol=%s AND b.day=c.business_date AND b.adjust='none'
         LEFT JOIN security_status s ON s.symbol=%s AND s.business_date=c.business_date
         WHERE c.market=%s AND c.business_date BETWEEN %s AND %s""",
-        (symbol, symbol, symbol[:2], start, end),
+        (symbol, symbol, symbol[:2], start, end), symbols={symbol},
     )
     calendar = {r["day"]: r for r in rows}
     ranges = []

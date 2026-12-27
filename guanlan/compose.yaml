@@ -1,5 +1,7 @@
 x-service: &service
   build: .
+  volumes:
+    - warehouse:/app/data/warehouse
   environment:
     GUANLAN_DATABASE_URL: postgresql://guanlan:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/guanlan
     GUANLAN_MASTER_KEY: ${GUANLAN_MASTER_KEY:?set GUANLAN_MASTER_KEY}
@@ -33,9 +35,11 @@ services:
   api:
     volumes:
       - ./inbox:/app/inbox:ro
+      - warehouse:/app/data/warehouse
     restart: on-failure
     stop_grace_period: 5m
     <<: *service
     ports: ["127.0.0.1:8710:8710"]
 volumes:
   pgdata:
+  warehouse:

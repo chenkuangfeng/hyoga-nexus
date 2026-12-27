@@ -12,7 +12,8 @@ from pwdlib import PasswordHash
 
 
 @pytest.fixture()
-def cfg(monkeypatch):
+def cfg(monkeypatch, tmp_path):
+    monkeypatch.setenv("GUANLAN_WAREHOUSE_DIR", str(tmp_path / "warehouse"))
     url = os.getenv("GUANLAN_TEST_URL")
     if not url:
         pytest.skip("请指定 GUANLAN_TEST_URL 独立测试库")

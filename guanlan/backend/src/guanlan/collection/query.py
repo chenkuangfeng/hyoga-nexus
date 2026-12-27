@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from fastapi import HTTPException
 
+from .. import warehouse
 from ..market.windows import ZONE, start_date
 from .catalog import (
     GROUPS,
@@ -166,24 +167,28 @@ def records(
     if args is None or not args["markets"]:
         return {"total": 0, "rows": [], "configured": args is not None}
 
+    result = warehouse.page(db, table_name(dataset), args)
     if dataset == "日线":
-        where = """FROM daily_bar b
-            WHERE split_part(b.symbol,'.',1)=ANY(%(markets)s)
-              AND (cardinality(%(symbols)s::text[])=0 OR b.symbol=ANY(%(symbols)s::text[]))
-              AND (%(filter)s='' OR b.symbol=%(filter)s)
-              AND b.day BETWEEN %(lo)s AND %(hi)s"""
-        total = db.execute("SELECT count(*) AS n " + where, args).fetchone()["n"]
-        raw_rows = db.execute(
-            """SELECT b.symbol, split_part(b.symbol,'.',1) AS market,
-                      b.day AS business_date, b.provider, b.fetched_at, b.job_id,
-                      b.opening, b.high, b.low, b.closing,
-                      b.previous_close, b.reference_price, b.raw_volume, b.volume_unit,
-                      b.volume, b.amount, b.turnover, b.turnover_basis,
-                      b.change, b.change_pct, b.amplitude, b.adjust, b.currency """
-            + where
-            + " ORDER BY b.day DESC, b.symbol ASC LIMIT 50 OFFSET %(offset)s",
-            args,
-        ).fetchall()
+        if result is None:
+            where = """FROM daily_bar b
+                WHERE split_part(b.symbol,'.',1)=ANY(%(markets)s)
+                  AND (cardinality(%(symbols)s::text[])=0 OR b.symbol=ANY(%(symbols)s::text[]))
+                  AND (%(filter)s='' OR b.symbol=%(filter)s)
+                  AND b.day BETWEEN %(lo)s AND %(hi)s"""
+            total = db.execute("SELECT count(*) AS n " + where, args).fetchone()["n"]
+            raw_rows = db.execute(
+                """SELECT b.symbol, split_part(b.symbol,'.',1) AS market,
+                          b.day AS business_date, b.provider, b.fetched_at, b.job_id,
+                          b.opening, b.high, b.low, b.closing,
+                          b.previous_close, b.reference_price, b.raw_volume, b.volume_unit,
+                          b.volume, b.amount, b.turnover, b.turnover_basis,
+                          b.change, b.change_pct, b.amplitude, b.adjust, b.currency """
+                + where
+                + " ORDER BY b.day DESC, b.symbol ASC LIMIT 50 OFFSET %(offset)s",
+                args,
+            ).fetchall()
+        else:
+            total, raw_rows = result
         rows = []
         for idx, r in enumerate(raw_rows, start=1):
             body = {
@@ -251,15 +256,18 @@ def records(
                          AND (t.delist_date IS NULL OR t.delist_date >= %(at)s)
                          AND (t.extra->>'observation_only' IS DISTINCT FROM 'true'
                               OR t.valid_from = %(at)s)"""
-    total = db.execute("SELECT count(*) AS n " + where, args).fetchone()["n"]
-    order = "t.heat_rank ASC NULLS LAST, " if dataset in ("热门题材榜", "题材龙头") else ""
-    raw_rows = db.execute(
-        f"""SELECT t.id, t.symbol, t.market, t.business_date, t.provider,
-                   t.updated_at AS fetched_at, t.job_id, t.extra, {col_sql} """
-        + where
-        + f" ORDER BY t.business_date DESC, {order}t.id DESC LIMIT 50 OFFSET %(offset)s",
-        args,
-    ).fetchall()
+    if result is None:
+        total = db.execute("SELECT count(*) AS n " + where, args).fetchone()["n"]
+        order = "t.heat_rank ASC NULLS LAST, " if dataset in ("热门题材榜", "题材龙头") else ""
+        raw_rows = db.execute(
+            f"""SELECT t.id, t.symbol, t.market, t.business_date, t.provider,
+                       t.updated_at AS fetched_at, t.job_id, t.extra, {col_sql} """
+            + where
+            + f" ORDER BY t.business_date DESC, {order}t.id DESC LIMIT 50 OFFSET %(offset)s",
+            args,
+        ).fetchall()
+    else:
+        total, raw_rows = result
     rows = []
     for r in raw_rows:
         body = dict(r["extra"] or {})

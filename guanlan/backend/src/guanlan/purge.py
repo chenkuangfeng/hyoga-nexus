@@ -134,7 +134,7 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
                 ),
             )
             continue
-        db.execute(sql.SQL("DELETE FROM {} WHERE symbol=%s").format(sql.Identifier(table)), (symbol,))
+        db.execute(sql.SQL("DELETE FROM {} WHERE symbol=%s").format(sql.Identifier(table)), (symbol,), symbols={symbol})
     db.execute("DELETE FROM research_revision WHERE symbol=%s", (symbol,))
     # 先释放业务表的 job_id 外键，再移除专属任务。
     if dedicated and shared:

@@ -17,7 +17,7 @@ def main() -> None:
     """选择单服务或独立入口。重载时仅子进程的应用工厂创建后台循环。"""
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("init", "token", "revoke", "worker", "scheduler", "key"):
+    for name in ("init", "token", "revoke", "worker", "scheduler", "key", "vacuum-parquet"):
         commands.add_parser(name)
     serve = commands.add_parser("serve", help="合并启动 API、任务执行和调度")
     serve.add_argument("--reload", action="store_true", help="监视后端源码")
@@ -39,6 +39,12 @@ def main() -> None:
         print(Fernet.generate_key().decode())
         return
     cfg = Settings()
+    if cmd == "vacuum-parquet":
+        from .warehouse import vacuum
+
+        with cfg.db() as db:
+            print(vacuum(db))
+        return
     if cmd in ("worker", "scheduler"):
         while True:
             if cmd == "worker":

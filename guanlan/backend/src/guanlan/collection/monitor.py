@@ -5,6 +5,7 @@ from datetime import datetime
 from fastapi import HTTPException
 
 from ..market.windows import ZONE, cutoff
+from ..warehouse import TABLES
 from . import coverage, query
 from .tables import DATASET_TABLES
 
@@ -28,7 +29,7 @@ def daily(db, universe, keyword, page, symbol, lower, upper):
                 """SELECT day,provider,opening,closing,high,low,previous_close,volume,raw_volume,
                       amount,turnover,change,change_pct,amplitude,currency,fetched_at
                FROM daily_bar WHERE symbol=%s AND day BETWEEN %s AND %s ORDER BY day DESC""",
-                (symbol, scope["lo"], scope["hi"]),
+                (symbol, scope["lo"], scope["hi"]), symbols={symbol},
             ).fetchall()
         }
     names = "a_share" if universe else "watchlist_item"
@@ -48,7 +49,7 @@ def daily(db, universe, keyword, page, symbol, lower, upper):
             db.execute(
                 """SELECT count(*) AS records,min(day) AS first,max(day) AS last
                FROM daily_bar WHERE symbol=%s AND day BETWEEN %s AND %s""",
-                (code, scope["lo"], scope["hi"]),
+                (code, scope["lo"], scope["hi"]), symbols={code},
             ).fetchone()
         )
     return {
@@ -64,10 +65,10 @@ def daily(db, universe, keyword, page, symbol, lower, upper):
 def report(db):
     """返回表容量、累计变更和最近三十个已结束任务的执行汇总。表名仅来自内置白名单。"""
     series = []
-    for ds, table in DATASET_TABLES.items():
-        day, stamp = (
-            ("day", "fetched_at") if ds == "日线" else ("business_date", "updated_at")
-        )
+    for table in DATASET_TABLES.values():
+        if table in TABLES:
+            continue
+        day, stamp = "business_date", "updated_at"
         series.append(
             f"""SELECT '{table}' AS tab,max({day}) AS latest,max({stamp}) AS modified FROM "{table}" """
         )
@@ -77,7 +78,11 @@ def report(db):
         + " UNION ALL ".join(series)
         + """) d
         JOIN pg_stat_user_tables s ON s.relname=d.tab AND s.schemaname=current_schema()
-        ORDER BY bytes DESC"""
+        UNION ALL
+        SELECT tab,max(latest),max(modified),coalesce(sum(bytes),0)::bigint,
+               max(p.inserted),max(p.updated)
+        FROM unnest(%s::text[]) tab JOIN parquet_stats p ON p.dataset=tab LEFT JOIN parquet_file f ON f.dataset=tab GROUP BY tab
+        ORDER BY bytes DESC""", (sorted(TABLES),)
     ).fetchall()
     names = {table: ds for ds, table in DATASET_TABLES.items()}
     recent = db.execute("""WITH jobs AS (

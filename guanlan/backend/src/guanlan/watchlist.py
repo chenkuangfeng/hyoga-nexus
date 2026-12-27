@@ -162,7 +162,7 @@ def _collected_dataset_counts(
                 FROM "{tbl}"
                 WHERE symbol = ANY(%s)
                 GROUP BY symbol""",
-            (symbols,),
+            (symbols,), symbols=set(symbols),
         ).fetchall()
         for row in rows:
             if row["n"] > 0:
@@ -269,7 +269,8 @@ def list_watchlist(db: Connection) -> dict:
              FROM daily_bar WHERE symbol = w.symbol
              ORDER BY day DESC LIMIT 1 OFFSET 1
            ) b2 ON true
-           ORDER BY w.added_at DESC, w.symbol ASC"""
+           ORDER BY w.added_at DESC, w.symbol ASC""",
+        symbols={r["symbol"] for r in db.execute("SELECT symbol FROM watchlist_item")},
     ).fetchall()
 
     symbols = [r["symbol"] for r in raw_items]
@@ -727,7 +728,7 @@ def _latest_dataset_rows(
             WHERE {predicate}
             ORDER BY {order}
             LIMIT %s""",
-        (key, limit),
+        (key, limit), symbols={symbol},
     ).fetchall()
     result = []
     for r in raw:
@@ -772,7 +773,7 @@ def merged_daily_bars(db: Connection, symbol: str, limit: int = 90) -> list[dict
            WHERE symbol=%s
            ORDER BY day DESC
            LIMIT %s""",
-        (symbol, limit),
+        (symbol, limit), symbols={symbol},
     ).fetchall()
     return [
         {
@@ -897,7 +898,7 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         """SELECT min(day) AS first_day, max(day) AS latest_day,
                   count(DISTINCT day)::integer AS total_bars
            FROM daily_bar WHERE symbol=%s""",
-        (sym,),
+        (sym,), symbols={sym},
     ).fetchone()
 
     fallback_name = _latest_collected_names(db, [sym]).get(sym, "")
@@ -991,7 +992,7 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
                        (array_agg(provider ORDER BY business_date DESC, updated_at DESC))[1] AS provider
                 FROM "{tbl}"
                 WHERE symbol = %s""",
-            (sym,),
+            (sym,), symbols={sym},
         ).fetchone()
         cnt = rec["count"] if rec else 0
         if ds not in online_datasets and cnt == 0:

@@ -1,4 +1,4 @@
-"""数据集的独立 PostgreSQL 表注册中心、字段类型映射与增量水位策略。"""
+"""数据集的逻辑关系注册中心、字段类型映射与增量水位策略。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from .catalog import OWNER, SCHEMA
 from .public_catalog import DATASETS, TABLES
 
-# 数据集中文名 -> 独立 PostgreSQL 表名（全部为静态白名单标识符）。
+# 数据集中文名 -> 逻辑表名（全部为静态白名单标识符）。
 DATASET_TABLES: dict[str, str] = {
     **TABLES,
     "技术指标": "technical_daily",
@@ -151,7 +151,7 @@ UNIT_TO_PG_TYPE: dict[str, str] = {
 
 
 def table_name(dataset: str) -> str:
-    """返回数据集对应的独立 PostgreSQL 表名（白名单校验）。"""
+    """返回数据集对应的逻辑表名（白名单校验）。"""
     return DATASET_TABLES[dataset]
 
 

@@ -38,7 +38,7 @@ def collect(settings, task, client, symbol, result, check, authorize):
             db.execute(
                 """SELECT requested_from,(SELECT max(day) FROM daily_bar WHERE symbol=%s) latest
                            FROM daily_source WHERE symbol=%s""",
-                (symbol, symbol),
+                (symbol, symbol), symbols={symbol},
             ).fetchone()
             or {}
         )

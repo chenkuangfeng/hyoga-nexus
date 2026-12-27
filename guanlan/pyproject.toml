@@ -16,6 +16,8 @@ dependencies = [
  "baostock==0.9.4",
  "exchange-calendars==4.13.4",
  "akshare==1.19.3",
+ "duckdb>=1.4,<2",
+ "pytz>=2026.6",
 ]
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.12"]

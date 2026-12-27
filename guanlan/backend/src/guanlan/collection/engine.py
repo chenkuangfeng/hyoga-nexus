@@ -458,7 +458,7 @@ def store_daily(db, task, market, source, rows):
              turnover_basis text,change numeric,change_pct numeric,amplitude numeric
            )
            """ + DAILY_CONFLICT,
-        (source, task["id"], Jsonb(records)),
+        (source, task["id"], Jsonb(records)), symbols=symbols, dates={r["day"] for r in records},
     )
     if min_day and not task.get("payload", {}).get("repair"):
         for sym in sorted(symbols):
@@ -565,7 +565,7 @@ def store(db, task, ds, market, source, rows):
           {", ".join(update_assigns)}
         WHERE ({lhs_compare}) IS DISTINCT FROM ({rhs_compare})
     """
-    result = db.execute(sql, (market, source, task["id"], Jsonb(payload_rows)))
+    result = db.execute(sql, (market, source, task["id"], Jsonb(payload_rows)), symbols={r["_s"] for r in payload_rows}, dates={r["_d"] for r in payload_rows})
     return result.rowcount
 
 

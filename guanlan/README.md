@@ -4,7 +4,7 @@
 
 「我的分析」提供[策略选股与策略管理](docs/design/screening.md)，「数据中心」提供[数据监控与日线数据](docs/design/coverage.md)和数据浏览。
 
-[来源管理和质量报告](docs/design/research.md)分别位于计划任务与数据浏览。升级前停止旧服务并备份，再运行 `uv run alembic upgrade head`。迁移 014 保留自选、既有计划及历史记录，新增四组默认停用的计划。迁移 015 新增条件选股策略表，016 新增自选归档表，017 新增[技术指标综合评分](docs/design/scoring.md)的规则、成绩与增量进度表。
+[来源管理和质量报告](docs/design/research.md)分别位于计划任务与数据浏览。升级前停止旧服务并备份，再运行 `uv run alembic upgrade head`。迁移 020 将[十项行情和指标](docs/design/warehouse.md)导出到本地 Parquet。升级前须确认运行账号可写仓库目录，有足够空间容纳旧库、导出文件和临时数据。
 
 ## 在另一台 PC 上从源码调试
 
@@ -114,7 +114,7 @@ HTTPS 部署设置 GUANLAN_SECURE_COOKIE=true。
 
 [分组采集与数据浏览](docs/design/grouped-collection.md)按程序内置能力提供来源，不需要登记接口。十二组计划提供 93 项来源采集和两项本地计算，默认安装 AKShare、BaoStock 和 exchange-calendars，支持沪深日历与复权因子、沪港本地交易时段及港股半日市。自动调度默认关闭。
 
-已有服务器按[升级步骤](docs/linux.md#迁移或升级)迁移到 017（汇率分组与旧计划处理见[分组采集说明](docs/design/grouped-collection.md)）。Docker 部署先备份、停止旧 API 和后台进程，再用新版源码执行 `docker compose up -d --build`，确认 migrate 成功。
+已有服务器按[升级步骤](docs/linux.md#迁移或升级)迁移到 020（汇率分组与旧计划处理见[分组采集说明](docs/design/grouped-collection.md)）。Docker 部署先备份、停止旧 API 和后台进程，再用新版源码执行 `docker compose up -d --build`，确认 migrate 成功。
 
 在「我的分析 → [条件选股](docs/design/screening.md)」从自选中筛选，支持保存条件、导出结果和批量加入已有分组。
 
@@ -125,7 +125,9 @@ HTTPS 部署设置 GUANLAN_SECURE_COOKIE=true。
 
 ## 备份与恢复
 
-使用兼容的 PostgreSQL 客户端并配置 PGHOST、PGPORT、PGUSER、PGDATABASE 和密码文件。运行 `scripts/database.sh backup /安全目录/guanlan.dump`。切换 PGDATABASE 到新建空库后运行 `scripts/database.sh restore /安全目录/guanlan.dump`，核对数据库地址和原主密钥再启动。备份包含个人材料和加密凭据，不包含会话或服务令牌。Compose 内可用 `docker compose exec -T db pg_dump -U guanlan -Fc --exclude-table-data=access_key guanlan > guanlan.dump` 导出至受保护的新文件。
+先停止 API、采集和调度。准备 PostgreSQL 客户端与 Python 3，配置 PGHOST、PGPORT、PGUSER、PGDATABASE 和密码文件。使用自定义仓库目录时还要在 shell 导出 GUANLAN_WAREHOUSE_DIR。执行 `scripts/database.sh backup /安全目录/guanlan.dump`，将 dump 与同名的 `.dump.parquet/` 目录一起保管。仅备份数据库会丢失行情文件。
+
+恢复时指定空数据库和新的仓库目录，运行 `scripts/database.sh restore /安全目录/guanlan.dump`，核对数据库地址、仓库路径和原主密钥再启动。备份含个人材料和加密凭据，不含会话和服务令牌。Compose 部署需同时备份和恢复 warehouse 卷，见[文件仓库](docs/design/warehouse.md)。
 
 ## 验证
 

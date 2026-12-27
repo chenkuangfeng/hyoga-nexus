@@ -52,7 +52,7 @@ def daily_gaps(db: Connection, scope: dict) -> dict | None:
            LEFT JOIN security_status s ON s.symbol=%(filter)s AND s.business_date=c.business_date
            WHERE c.market=%(market)s AND c.business_date BETWEEN %(lo)s AND %(hi)s
            ORDER BY c.business_date DESC""",
-        args,
+        args, symbols={args["filter"]},
     ).fetchall()
     rows = [r for r in rows if any(lo <= r["day"] <= hi for lo, hi in windows)]
     missing = [

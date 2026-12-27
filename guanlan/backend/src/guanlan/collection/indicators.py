@@ -118,7 +118,7 @@ def derive(db: Connection, window: Window):
         """SELECT day, opening::float8, high::float8, low::float8,
         closing::float8, turnover::float8 FROM daily_bar
         WHERE symbol=%s AND day<=%s AND adjust='none' ORDER BY day""",
-        (symbol, window.end),
+        (symbol, window.end), symbols={symbol},
     ).fetchall()
     compute = technical if window.dataset == "技术指标" else chips
     return (

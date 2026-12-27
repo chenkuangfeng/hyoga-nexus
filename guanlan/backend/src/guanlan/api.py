@@ -537,7 +537,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             "end": end,
             "markets": universe.status(db, ["SH", "SZ", "BJ"], end),
             **db.execute(
-                "SELECT pg_size_pretty(pg_total_relation_size('daily_bar')) AS bars,pg_size_pretty(pg_database_size(current_database())) AS database"
+                "SELECT pg_size_pretty((SELECT coalesce(sum(bytes),0)::bigint FROM parquet_file WHERE dataset='daily_bar')) AS bars,pg_size_pretty(pg_database_size(current_database())) AS database"
             ).fetchone(),
         }
 
