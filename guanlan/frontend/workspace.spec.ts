@@ -560,6 +560,8 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         { dataset: "实时行情", phase: null, unit: "批", total: 3, success: 1, skipped: 0,
           failed: 0, seconds: 2, current: "SH.600519", provider: "tencent",
           issues: [{ provider: "tencent", reason: "retry", count: 2 }] },
+        { dataset: "交易状态", phase: null, unit: "只", total: 100, success: 0,
+          skipped: 42, restored: 42, failed: 0, seconds: 0, issues: [] },
       ], progress: finishJob ? 100 : progressReads > 1 ? 68 : 35 } });
     }
     if (path === "workspace") {
@@ -953,6 +955,9 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await history.locator(".ant-table-row-expand-icon-collapsed").first().click();
   await expect(history.getByText(/正在处理 实时行情/)).toBeVisible();
   await expect(history.getByText("1 / 3 批")).toBeVisible();
+  const statusRow = history.getByRole("row").filter({ hasText: "已覆盖 42" }).last();
+  await expect(statusRow.getByText("42 / 100 只")).toBeVisible();
+  await expect(statusRow.getByText("58", { exact: true })).toBeVisible();
   await history.locator(".ant-table-row-expand-icon-collapsed").first().click();
   await expect(history.getByText(/请求重试 × 2/)).toBeVisible();
   const historyStart = progressReads;

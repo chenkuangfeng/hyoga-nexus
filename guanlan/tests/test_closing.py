@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from decimal import Decimal
+from threading import Barrier
 
 import httpx
 import pytest
@@ -192,17 +193,35 @@ def test_status_and_identity(cfg, monkeypatch):
 
 
 def test_paused_initialization_keeps_status(cfg, monkeypatch):
-    """首股提交后取消，模拟在途第二股回包。续采只取未落盘两股。"""
+    """首股提交后取消在途批次，续采先发布覆盖基数，再并发取未落盘两股。"""
+    phase = "pause"
+    overlap = Barrier(2, timeout=10)
+    snapshots = []
+    commits = []
+    store = engine.store
+
+    def record(db, task, ds, market, source, rows, **kwargs):
+        if ds == "交易状态":
+            commits.append({row["s"] for row in rows})
+        return store(db, task, ds, market, source, rows, **kwargs)
+
+    monkeypatch.setattr(engine, "store", record)
     calls = []
 
     def fetch(q, *args):
         assert q.dataset == "交易状态"
         symbol = q.symbols[0]
         calls.append(symbol)
-        if len(calls) == 2:
+        if phase == "pause" and symbol == "SH.600002":
             with cfg.db() as db:
                 assert schedules.stop_active(db, "universe")
-        if len(calls) > 4:
+        if phase == "resume":
+            overlap.wait()
+            with cfg.db() as db:
+                snapshots.append(db.execute(
+                    "SELECT progress,dataset_progress FROM job WHERE request_key='resume'"
+                ).fetchone())
+        if phase == "holes":
             assert q.start == q.end == DAY.replace(day=7)
         yield {
             "security_id": symbol,
@@ -235,13 +254,22 @@ def test_paused_initialization_keeps_status(cfg, monkeypatch):
         assert engine.enqueue(
             db, "universe", "resume", "manual", initialize=True, now=NOW
         )
+    phase = "resume"
+    calls.clear()
     assert jobs.run_one(cfg)
+    assert len(snapshots) == 2
+    for snapshot in snapshots:
+        assert snapshot["progress"] == 16
+        row = snapshot["dataset_progress"][0]
+        assert row["restored"] == row["skipped"] == 1
+        assert row["success"] == 0 and row["batch_size"] == 2
+    assert commits == [{"SH.600001"}, {"SH.600002", "SH.600003"}]
     with cfg.db() as db:
         summary = db.execute(
             "SELECT dataset_progress FROM job WHERE request_key='resume'"
         ).fetchone()["dataset_progress"][0]
         assert summary["skipped"] == 1 and summary["success"] == 2
-        assert calls == ["SH.600001", "SH.600002", "SH.600002", "SH.600003"]
+        assert sorted(calls) == ["SH.600002", "SH.600003"]
         assert (
             closing.covered_status(db, ["SH.600001"], "tencent", DAY, DAY, False)
             == set()
@@ -256,8 +284,10 @@ def test_paused_initialization_keeps_status(cfg, monkeypatch):
         assert engine.enqueue(
             db, "universe", "holes", "manual", initialize=True, now=NOW
         )
+    phase = "holes"
+    calls.clear()
     assert jobs.run_one(cfg)
-    assert len(calls) == 7
+    assert sorted(calls) == ["SH.600001", "SH.600002", "SH.600003"]
     with cfg.db() as db:
         assert (
             db.execute("SELECT state FROM job WHERE request_key='holes'").fetchone()[
@@ -268,3 +298,38 @@ def test_paused_initialization_keeps_status(cfg, monkeypatch):
         assert closing.covered_status(
             db, ["SH.600001"], "baostock", DAY.replace(day=2), DAY, True
         ) == {"SH.600001"}
+
+
+@pytest.mark.parametrize("failure", ["identity", "network_error"])
+def test_initial_status_isolates_failure(cfg, monkeypatch, failure):
+    """批内错股和拒绝访问不切换来源，不给失败证券写水位，成功同伴仍可提交。"""
+    monkeypatch.setattr(engine.universe, "missing", lambda *_: [])
+    authorized = []
+
+    def fetch(q, call, *args):
+        call(None)
+        symbol = q.symbols[0]
+        authorized.append(symbol)
+        if symbol == "SH.600002" and failure == "network_error":
+            httpx.Response(403, request=httpx.Request("GET", "https://example.invalid")).raise_for_status()
+        yield {
+            "security_id": "SH.600001" if symbol == "SH.600002" else symbol,
+            "trade_date": str(q.end),
+            "suspended": False,
+            "risk_tag": "0",
+        }
+
+    monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
+    with cfg.db() as db:
+        prepare(db, "auto", ["交易状态", "日线"])
+        assert engine.enqueue(db, "universe", "identity", "manual", initialize=True, now=NOW)
+    assert jobs.run_one(cfg)
+    with cfg.db() as db:
+        job = db.execute("SELECT * FROM job WHERE request_key='identity'").fetchone()
+        assert sorted(authorized) == ["SH.600001", "SH.600002", "SH.600003"]
+        assert job["state"] == "partial"
+        assert job["result"][1]["error"] == failure
+        assert len(job["result"][1]["attempts"]) == 1
+        assert {r["symbol"] for r in db.execute(
+            "SELECT symbol FROM sync_cursor WHERE dataset='交易状态:baostock'"
+        )} == {"SH.600001", "SH.600003"}

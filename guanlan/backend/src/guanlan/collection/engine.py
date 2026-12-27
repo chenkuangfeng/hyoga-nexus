@@ -4,9 +4,11 @@ import hashlib
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
+from threading import Lock
 
 import httpx
 from psycopg import Connection
@@ -869,6 +871,147 @@ def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring):
     return outcomes
 
 
+def _adapter_error(exc: Exception) -> str:
+    """串行和并发请求共用错误白名单，不在任务结果暴露外部正文。"""
+    return (
+        str(exc)
+        if isinstance(exc, (ValueError, SourceError))
+        and str(exc)
+        in {
+            "unsupported_source",
+            "rate_limited",
+            "no_data",
+            "missing_file",
+            "invalid_batch",
+            "missing_date",
+            "identity",
+            "missing_field",
+            "invalid_bar",
+            "invalid_period",
+            "calendar_out_of_range",
+            "incomplete",
+        }
+        else "network_error"
+        if isinstance(
+            exc, (httpx.HTTPError, ConnectionError, TimeoutError)
+        )
+        else "invalid_response"
+    )
+
+
+STATUS_WORKERS = 4
+
+
+def _prepare_status(cfg, task, parts, source, start, end, missing):
+    """按市场预检整个状态阶段。仅重排状态项，其他数据集的冻结索引不变。"""
+    covered, pending, batches = [], [], {}
+    row = task["dataset_tracker"].rows["交易状态", None]
+    offset = 0
+    while offset < len(parts) and parts[offset][0] == "交易状态":
+        stop = closing.block_end(parts, offset, len(parts))
+        block = parts[offset:stop]
+        preferred = candidates(source, "交易状态", block[0][1])
+        with cfg.db() as db:
+            row.update(checking=offset, restored=len(covered), skipped=len(covered))
+            guard(db, task, int(len(covered) * 100 / len(parts)))
+            done = closing.covered_status(
+                db, [p[3] for p in block], preferred[0], start, end, True, missing=missing,
+            ) if preferred else set()
+        for part in block:
+            (covered if part[3] in done else pending).append(part)
+        offset = stop
+    # 预检阶段的临时计数由逐股明细接管，避免重复结算。
+    row.pop("checking")
+    row.update(restored=len(covered), skipped=0)
+    parts[:offset] = covered + pending
+    index = len(covered)
+    while index < offset:
+        market = parts[index][1]
+        stop = index + 1
+        while stop < offset and parts[stop][1] == market:
+            stop += 1
+        if candidates(source, "交易状态", market)[:1] == ["baostock"]:
+            # 冷启动先提交首股，尽早验证来源并提供可恢复的第一笔进度。
+            first = index + int(not covered)
+            for pos in range(first, stop, STATUS_WORKERS):
+                members = [p[3] for p in parts[pos:min(stop, pos + STATUS_WORKERS)]]
+                if len(members) > 1:
+                    batches[pos] = members
+        index = stop
+    return len(covered), batches
+
+
+def _status_batch(cfg, task, progress, fetcher, members, start, end, missing):
+    """隔离 SDK 登录态，串行领取时隙。主线程在同一事务提交有效事实和窗口。"""
+    market = members[0][:2]
+    ds, source = "交易状态", "baostock"
+    cursor = "交易状态:baostock"
+    with cfg.db() as db:
+        guard(db, task, progress)
+        cursors = _read_cursors(db, cursor, market, members)
+    lock = Lock()
+
+    def authorize(_):
+        # 心跳快照有可变状态，仅在授权时互斥，SDK 子进程可重叠运行。
+        with lock:
+            gate(cfg, task, progress, source)
+
+    def collect(symbol):
+        rows, windows = {}, []
+        ranges = missing.get(symbol) or incremental_ranges(
+            ds, start, end, *cursors.get(symbol, (None, None))
+        )
+        try:
+            for lo, hi in ranges:
+                q = fetcher.transform_query(source, ds, market, [symbol], lo, hi)
+                received = False
+                for row in fetcher.extract_data(q, authorize, cfg.inbox, {}):
+                    if row.get("security_id") != symbol:
+                        raise ValueError("identity")
+                    fact = fetcher.transform_data(q, row)
+                    if fact is not None:
+                        received = True
+                        rows[fact.key] = {"k": fact.key, "d": fact.business, "s": symbol, "b": fact.body}
+                if received:
+                    windows.append((lo, hi))
+            if not rows:
+                raise ValueError("no_data")
+        except Stopped:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- 单股适配器异常不能丢失同批其他证券
+            return [], [], exc
+        return list(rows.values()), windows, None
+
+    outcomes, records, advances = {}, [], {}
+    with ThreadPoolExecutor(max_workers=STATUS_WORKERS) as pool:
+        for symbol, (rows, windows, exc) in zip(members, pool.map(collect, members), strict=True):
+            error = _adapter_error(exc) if exc is not None else None
+            result = outcomes[symbol] = {
+                "attempts": [{"provider": source, "error": error, "batch": True}]
+            }
+            if error:
+                # 仅保留可切源失败的尝试记录，让主循环沿用原有腾讯回退。
+                forbidden = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403)
+                if forbidden or error == "identity" or task["payload"]["selection"]["source"] != "auto":
+                    result["error"] = error
+                continue
+            result["received"] = len(rows)
+            records.extend(rows)
+            for window in windows:
+                advances.setdefault(window, []).append(symbol)
+    if records:
+        changes = {}
+        with cfg.db() as db:
+            guard(db, task, progress)
+            store(db, task, ds, market, source, records, changes=changes)
+            for (lo, hi), symbols in advances.items():
+                _advance_cursors(db, cursor, market, symbols, lo, hi)
+            guard(db, task, progress)
+        for symbol, result in outcomes.items():
+            result["written"] = changes.get(symbol, 0)
+    return outcomes
+
+
 def run(cfg, task):
     """一个子项失败不覆盖其他子项，按 sync_cursor 水位增量拉取并无版本直更落库。"""
     plan = task["payload"]["selection"]
@@ -993,6 +1136,16 @@ def run(cfg, task):
                 return
             completed = checkpoint.prepare(db, task)
     tracker = task["dataset_tracker"] = DatasetProgress(parts, history_index, recurring, scheduled_days)
+    status_missing = {}
+    restoring = wide and initialize and plan["source"] != "csv" and ("交易状态", None) in tracker.rows
+    restored, status_batches = 0, {}
+    if restoring:
+        try:
+            restored, status_batches = _prepare_status(
+                cfg, task, parts, plan["source"], start, end, status_missing,
+            )
+        except Stopped:
+            return
     batches = {}
     if wide and not initialize and not repair and not batch_repairs and not snapshot:
         # 稀疏项不属于批量白名单，历史轮保留原有缺口区间。
@@ -1002,7 +1155,6 @@ def run(cfg, task):
     )
     status_until = 0
     status_done = set()
-    status_missing = {}
     offline_batches = set()
     # 只删去有同范围事务提交证明的当日项；缺失项仍在原索引处按股回退。
     if completed and wide:
@@ -1026,7 +1178,7 @@ def run(cfg, task):
                 repair = task["payload"]["repair"] = batch_repairs[index]
             task.pop("vendor", None)
             task["dataset"] = ds
-            progress = 10 + int(index * 85 / len(parts))
+            progress = int(index * 100 / len(parts)) if restoring else 10 + int(index * 85 / len(parts))
             item = {
                 "symbol": symbol or f"{'/'.join(event_markets.get(ds, [market]))} · {ds}",
                 "mode": "collection",
@@ -1051,6 +1203,17 @@ def run(cfg, task):
                 cache["targets"] = {universe.MEMBERS[ds]: batch_names}
                 item["symbol"] = f"{ds} · {batch_names[0]} 等 {len(batch_names)} 项"
             tracker.begin(index, item)
+            if index < restored:
+                item["skipped"] = "covered"
+                continue
+            if restoring and index == restored:
+                tracker.next_update = 0
+                try:
+                    with cfg.db() as db:
+                        guard(db, task, progress)
+                except Stopped:
+                    item["error"] = "scope_changed"
+                    break
             task.pop("daily_ranges", None)
             task["resume_key"] = checkpoint.unit(
                 task, ds, market, symbol, member_batches.get(index), item.get("phase"),
@@ -1082,7 +1245,24 @@ def run(cfg, task):
                 if symbol in history_covered:
                     item["skipped"] = "covered"
                     continue
-            if ds == "交易状态" and resume_status and not historical:
+            if index in status_batches:
+                with cfg.db() as db:
+                    allowed = sources.allowed(db, "baostock", ds)
+                if allowed:
+                    task["vendor"] = "baostock"
+                    tracker.row["batch_size"] = len(status_batches[index])
+                    tracker.next_update = 0
+                    try:
+                        outcomes = _status_batch(
+                            cfg, task, progress, fetcher, status_batches[index], start, end, status_missing,
+                        )
+                    except Stopped:
+                        item["error"] = "scope_changed"
+                        break
+                    finally:
+                        tracker.row.pop("batch_size")
+                        task.pop("vendor", None)
+            if ds == "交易状态" and resume_status and not historical and not restoring:
                 if index >= status_until:
                     status_until = closing.block_end(parts, index, history_index)
                     members = [p[3] for p in parts[index:status_until]]
@@ -1208,6 +1388,8 @@ def run(cfg, task):
                     break
                 continue
             choices = candidates(plan["source"], ds, market)
+            if restoring and ds == "交易状态" and item["attempts"]:
+                choices = choices[1:]
             if historical and ds == "交易状态":
                 choices = [v for v in choices if v == "baostock"]
             if ds == "日线" and "daily_end" not in task["payload"]:
@@ -1485,30 +1667,7 @@ def run(cfg, task):
                     item["error"] = "scope_changed"
                     break
                 except Exception as exc:  # noqa: BLE001 -- 隔离适配器失败，绝不记录外部正文
-                    attempt["error"] = item["error"] = (
-                        str(exc)
-                        if isinstance(exc, (ValueError, SourceError))
-                        and str(exc)
-                        in {
-                            "unsupported_source",
-                            "rate_limited",
-                            "no_data",
-                            "missing_file",
-                            "invalid_batch",
-                            "missing_date",
-                            "identity",
-                            "missing_field",
-                            "invalid_bar",
-                            "invalid_period",
-                            "calendar_out_of_range",
-                            "incomplete",
-                        }
-                        else "network_error"
-                        if isinstance(
-                            exc, (httpx.HTTPError, ConnectionError, TimeoutError)
-                        )
-                        else "invalid_response"
-                    )
+                    attempt["error"] = item["error"] = _adapter_error(exc)
                     if item["error"] == "identity" or (
                         isinstance(exc, httpx.HTTPStatusError)
                         and exc.response.status_code in (401, 403)

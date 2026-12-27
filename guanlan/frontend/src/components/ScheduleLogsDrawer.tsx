@@ -111,14 +111,20 @@ function ExecutionDetails({ job }: { job: Job }) {
   const running = (live?.state ?? job.state) === "running";
   const active = running && rows?.find(row => row.current);
   const completed = active && active.success + active.skipped + active.failed;
-  const rate = active && completed && active.seconds > 0 ? completed / active.seconds : 0;
+  const processed = active && completed ? completed - (active.restored ?? 0) : 0;
+  const rate = active && active.seconds > 0 ? processed / active.seconds : 0;
+  const checking = running && rows?.find(row => row.checking != null);
   if (!rows?.length) {
     return job.result?.length || job.error ? <ResultItems job={job} /> : <span>等待采集进度…</span>;
   }
   return (
     <Space direction="vertical" style={{ width: "100%" }}>
+      {checking && <Typography.Text strong>
+        正在核对{checking.dataset}历史覆盖 · {checking.checking} / {checking.total} 只
+      </Typography.Text>}
       {active && <Typography.Text strong>
         正在处理 {active.dataset} · {active.current}
+        {active.batch_size && <> 等 {active.batch_size} 只并发采集</>}
         {active.provider && " · " + providerName(active.provider)}
         {rate > 0 && completed && <> · {rate.toFixed(2)} {active.unit}/秒 · 本阶段预计剩余 {Math.ceil((active.total - completed) / rate)} 秒</>}
       </Typography.Text>}
@@ -134,13 +140,16 @@ function ExecutionDetails({ job }: { job: Job }) {
           { title: "状态", render: (_, row) => {
             const done = row.success + row.skipped + row.failed;
             if (done === row.total) return row.failed ? <Tag color="warning">有失败</Tag> : "已完成";
+            if (row.checking != null && running) return "核对中";
             if (active === row) return <Tag color="processing">运行中</Tag>;
             return running ? "等待中" : "未完成";
           }},
           { title: "已处理 / 总数", render: (_, row) =>
             (row.success + row.skipped + row.failed) + " / " + row.total + " " + row.unit },
           { title: "成功", dataIndex: "success" },
-          { title: "跳过", dataIndex: "skipped" },
+          { title: "跳过", render: (_, row) => row.restored == null ? row.skipped :
+            <>已覆盖 {row.restored}{row.skipped > row.restored && <> · 其他 {row.skipped - row.restored}</>}</> },
+          { title: "剩余", render: (_, row) => row.total - row.success - row.skipped - row.failed },
           { title: "失败", dataIndex: "failed" },
           { title: "耗时", render: (_, row) => row.seconds < 60 ? row.seconds + "s" :
             Math.floor(row.seconds / 60) + "m " + Math.floor(row.seconds % 60) + "s" },

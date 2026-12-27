@@ -327,6 +327,10 @@ export interface DatasetProgress {
   success: number;
   failed: number;
   skipped: number;
+  /** 初始化已覆盖数，包含在 skipped 内。 */
+  restored?: number;
+  checking?: number;
+  batch_size?: number;
   seconds: number;
   current?: string;
   provider?: string | null;
