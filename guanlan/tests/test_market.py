@@ -138,7 +138,12 @@ def test_daily(cfg, monkeypatch):
         assert c.get("market/HK.00700").json()[0]["closing"] == 3
         assert c.get("market/HK.00001").status_code == 404
         with cfg.db() as db:
-            assert db.execute("SELECT count(*) n FROM daily_bar").fetchone()["n"] == 2
+            assert (
+                db.facts("daily_bar", "SELECT count(*) n FROM daily_bar").fetchone()[
+                    "n"
+                ]
+                == 2
+            )
 
 
 @pytest.mark.parametrize("action", ["cancel", "remove", "expire"])
@@ -162,7 +167,7 @@ def test_stop_in_flight(cfg, monkeypatch, action, daily_plan):
     monkeypatch.setattr(tencent, "secondary", source)
     jobs.run_one(cfg)
     with cfg.db() as db:
-        assert not db.execute("SELECT * FROM daily_bar").fetchall()
+        assert not db.facts("daily_bar", "SELECT * FROM daily_bar").fetchall()
         assert (
             db.execute("SELECT state FROM job WHERE id=%s", (job,)).fetchone()["state"]
             == {"cancel": "cancelled", "remove": "failed", "expire": "running"}[action]

@@ -1,10 +1,14 @@
 """将十项业务表转成空结构模板和事务文件清单。"""
 
+import os
+from hashlib import file_digest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from alembic import op
 from guanlan.config import Settings
-from guanlan.warehouse import TABLES, fields, publish, restore
+from guanlan.warehouse import TABLES, engine, fields
 from psycopg.rows import dict_row
 
 revision = "020"
@@ -67,4 +71,110 @@ def downgrade():
             restore(cur, root, table, [r["file_id"] for r in cur.fetchall()])
     op.execute(
         "DROP FUNCTION parquet_changed(); DROP TABLE parquet_stats,parquet_file,parquet_store"
+    )
+
+
+def restore(cur, root: Path, table: str, files: list[str]) -> int:
+    """只读取清单中的不可变文件。通过 CSV COPY 保留 NULL、空串、JSON 与时区。"""
+    if not files:
+        return 0
+    with TemporaryDirectory() as tmp, engine() as con:
+        csv = Path(tmp) / "rows.csv"
+        paths = [str(root / table / f"{key}.parquet") for key in files]
+        con.read_parquet(paths, hive_partitioning=False).write_csv(
+            str(csv), header=False
+        )
+        with (
+            csv.open("rb") as stream,
+            cur.copy(f'COPY "{table}" FROM STDIN (FORMAT csv)') as copy,
+        ):
+            while chunk := stream.read(1024 * 1024):
+                copy.write(chunk)
+        return cur.rowcount
+
+
+def publish(
+    cur, root: Path, table: str, symbol: str, period, previous: str | None
+) -> None:
+    """替换一个分区。旧版本不匹配时拒绝提交，避免并发补采相互覆盖。"""
+    day, stamp, unit = fields(table)
+    args = (table, symbol, period)
+    if previous:
+        cur.execute(
+            """DELETE FROM parquet_file WHERE dataset=%s AND symbol=%s AND period=%s
+                       AND file_id=%s""",
+            (*args, previous),
+        )
+        if cur.rowcount != 1:
+            raise RuntimeError("parquet_partition_changed")
+    where = f"""symbol=%s AND {day}>=%s AND {day}<%s::date + interval '1 {unit}'"""
+    params = (symbol, period, period)
+    cur.execute(
+        f'SELECT count(*) n,max({day}) latest,max({stamp}) modified FROM "{table}" WHERE {where}',
+        params,
+    )
+    stats = cur.fetchone()
+    if not stats["n"]:
+        return
+    directory = root / table
+    directory.mkdir(parents=True, exist_ok=True)
+    key = uuid4().hex
+    final = directory / f"{key}.parquet"
+    with TemporaryDirectory(dir=directory) as tmp, engine() as con:
+        csv = Path(tmp) / "rows.csv"
+        part = Path(tmp) / "part.parquet"
+        with (
+            csv.open("wb") as stream,
+            cur.copy(
+                f'COPY (SELECT * FROM "{table}" WHERE {where} ORDER BY {day}) TO STDOUT (FORMAT csv, HEADER)',
+                params,
+            ) as copy,
+        ):
+            for block in copy:
+                stream.write(block)
+        cur.execute(
+            """SELECT attname,typname FROM pg_attribute JOIN pg_type ON atttypid=pg_type.oid
+                       WHERE attrelid=%s::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum""",
+            (table,),
+        )
+        # PostgreSQL numeric 没有精度上限，按原始十进制文本往返，避免 DOUBLE 舍入。
+        types = {
+            r["attname"]: {
+                "int8": "BIGINT",
+                "date": "DATE",
+                "timestamptz": "TIMESTAMPTZ",
+            }.get(r["typname"], "VARCHAR")
+            for r in cur.fetchall()
+        }
+        con.read_csv(
+            str(csv),
+            header=True,
+            columns=types,
+            auto_detect=False,
+            allow_quoted_nulls=False,
+        ).write_parquet(str(part), compression="zstd")
+        if con.read_parquet(str(part)).count("*").fetchone()[0] != stats["n"]:
+            raise RuntimeError("parquet_row_count_mismatch")
+        with part.open("rb+") as f:
+            os.fsync(f.fileno())
+            checksum = file_digest(f, "sha256").hexdigest()
+        part.replace(final)
+        if os.name == "posix":
+            fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    cur.execute(
+        """INSERT INTO parquet_file(dataset,symbol,period,file_id,records,bytes,latest,modified,checksum)
+                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (
+            *args,
+            key,
+            stats["n"],
+            final.stat().st_size,
+            stats["latest"],
+            stats["modified"],
+            checksum,
+        ),
     )

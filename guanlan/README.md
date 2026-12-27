@@ -4,7 +4,7 @@
 
 「我的分析」提供[策略选股与策略管理](docs/design/screening.md)，「数据中心」提供[数据监控与日线数据](docs/design/coverage.md)和数据浏览。
 
-[来源管理和质量报告](docs/design/research.md)分别位于计划任务与数据浏览。升级前停止旧服务并备份，再运行 `uv run alembic upgrade head`。迁移 020 将[十项行情和指标](docs/design/warehouse.md)导出到本地 Parquet。升级前须确认运行账号可写仓库目录，有足够空间容纳旧库、导出文件和临时数据。
+[来源管理和质量报告](docs/design/research.md)分别位于计划任务与数据浏览。升级前停止旧服务并备份，再运行 `uv run alembic upgrade head`。迁移 020 导出[十项行情和指标](docs/design/warehouse.md)到本地 Parquet，021 删除空模板与旧日线视图。若模板被误写，升级将中止并保留数据。升级前须确认运行账号可写仓库目录，有足够空间容纳旧库、导出文件和临时数据。
 
 ## 在另一台 PC 上从源码调试
 
@@ -114,7 +114,7 @@ HTTPS 部署设置 GUANLAN_SECURE_COOKIE=true。
 
 [分组采集与数据浏览](docs/design/grouped-collection.md)按程序内置能力提供来源，不需要登记接口。十二组计划提供 93 项来源采集和两项本地计算，默认安装 AKShare、BaoStock 和 exchange-calendars，支持沪深日历与复权因子、沪港本地交易时段及港股半日市。自动调度默认关闭。
 
-已有服务器按[升级步骤](docs/linux.md#迁移或升级)迁移到 020（汇率分组与旧计划处理见[分组采集说明](docs/design/grouped-collection.md)）。Docker 部署先备份、停止旧 API 和后台进程，再用新版源码执行 `docker compose up -d --build`，确认 migrate 成功。
+已有服务器按[升级步骤](docs/linux.md#迁移或升级)迁移到 021（汇率分组与旧计划处理见[分组采集说明](docs/design/grouped-collection.md)）。Docker 部署先备份、停止旧 API 和后台进程，再用新版源码执行 `docker compose up -d --build`，确认 migrate 成功。
 
 在「我的分析 → [条件选股](docs/design/screening.md)」从自选中筛选，支持保存条件、导出结果和批量加入已有分组。
 

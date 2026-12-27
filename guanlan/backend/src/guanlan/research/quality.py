@@ -43,11 +43,12 @@ def matrix(db):
                 columns = ",".join(
                     f'count("{col}") AS "{key}"' for key, col in fields.items()
                 )
-                counts = db.execute(
+                counts = db.facts(
+                    table,
                     f"""SELECT count(*) AS records,min({day}) AS first,max({day}) AS last,
                        string_agg(DISTINCT provider,'|' ORDER BY provider) AS sources,{columns}
                        FROM "{table}" WHERE {exchange}=%(market)s AND {day} BETWEEN %(lo)s AND %(hi)s
-                       AND (cardinality(%(symbols)s::text[])=0 OR symbol=ANY(%(symbols)s::text[]))""",
+                       AND (coalesce(array_length(%(symbols)s::text[],1),0)=0 OR symbol=ANY(%(symbols)s::text[]))""",
                     {**scope, "market": market},
                 ).fetchone()
                 for k in ("records", "first", "last", "sources"):

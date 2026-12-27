@@ -111,19 +111,35 @@ def search(db, version, rules: Rules, q: Search, end: date):
             r["symbol"]: unpack(r, version)
             for r in ranked(db, version, day, day, q.symbols, q.details)
         }
-    for row in db.execute(
-        """SELECT w.symbol,w.name,b.day,s.suspended FROM watchlist_item w
-        LEFT JOIN daily_bar b ON w.symbol=b.symbol AND b.day=%s
+    members = db.execute(
+        """SELECT w.symbol,w.name,s.suspended FROM watchlist_item w
         LEFT JOIN security_status s ON s.symbol=w.symbol AND s.business_date=%s
         WHERE (%s::text[] IS NULL OR w.symbol=ANY(%s)) ORDER BY w.symbol""",
-        (day, day, q.symbols, q.symbols),
-    ):
+        (day, q.symbols, q.symbols),
+    ).fetchall()
+    symbols = [r["symbol"] for r in members]
+    present = (
+        {
+            r["symbol"]
+            for r in db.facts(
+                "daily_bar",
+                "SELECT symbol FROM daily_bar WHERE day=? AND symbol=ANY(?)",
+                (day, symbols),
+                symbols=symbols,
+                lo=day,
+                hi=day,
+            )
+        }
+        if day
+        else set()
+    )
+    for row in members:
         if row["symbol"] not in items:
             status = (
                 "suspended"
                 if row["suspended"]
                 else "missing"
-                if day and not row["day"]
+                if day and row["symbol"] not in present
                 else "pending"
             )
             items[row["symbol"]] = (

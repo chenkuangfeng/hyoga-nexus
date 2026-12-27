@@ -1,6 +1,8 @@
 """本地策略、字段投影、时间窗口与自选隔离回归。"""
+from datetime import date
 
 import pytest
+from fact_seed import bars
 from fastapi.testclient import TestClient
 from guanlan.api import create_app
 from guanlan.screening.catalog import METRICS, Rule
@@ -37,21 +39,28 @@ def seed(db):
         INSERT INTO watchlist_group(name) VALUES ('关注'),('命中');
         INSERT INTO watchlist_item_group VALUES('SH.600001',1);
         INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','fixture','{}','succeeded');
-        INSERT INTO daily_bar(symbol,day,fetched_at,provider,currency,adjust,opening,high,low,closing,job_id,turnover,volume)
-        SELECT s,d,now(),'csv','CNY','none',10,32,5,CASE WHEN s='SH.600002' THEN 8 WHEN d='2026-01-08' THEN 30 ELSE 12 END,1,0.06,100
-        FROM unnest(ARRAY['SH.600001','SH.600002','SH.600004']) s
-        CROSS JOIN generate_series('2026-01-05'::date,'2026-01-08'::date,interval '1 day') d;
         INSERT INTO security_master(market,symbol,business_date,provider,identity_key,job_id,name,list_date)
         SELECT 'SH',s,'2026-01-05','csv',s,1,n,'2025-01-01'
         FROM (VALUES ('SH.600001','甲'),('SH.600002','乙'),('SH.600003','丙')) v(s,n);
-        INSERT INTO daily_bar(symbol,day,fetched_at,provider,currency,adjust,opening,high,low,closing,job_id,turnover,volume)
-        SELECT 'SH.600001',d,now(),'csv','CNY','none',10,32,5,12,1,0.06,100
-        FROM generate_series('2025-12-30'::date,'2026-01-04'::date,interval '1 day') d;
         INSERT INTO financial_indicator(market,symbol,business_date,provider,identity_key,job_id,roe)
         VALUES ('SH','SH.600001','2025-12-31','csv','a',1,0.15),
                ('SH','SH.600001','2026-03-31','csv','b',1,0.01);
         INSERT INTO public_stock_board_industry_cons_em(market,business_date,provider,identity_key,job_id,subject,record_id)
         VALUES ('SH','2026-01-08','csv','a',1,'银行','600001')""")
+
+    for symbol in ("SH.600001", "SH.600002", "SH.600004"):
+        bars(
+            db,
+            symbol,
+            date(2026, 1, 5),
+            4,
+            turnover="0.06",
+            volume=100,
+            closing=lambda i, symbol=symbol: (
+                8 if symbol == "SH.600002" else 30 if i == 3 else 12
+            ),
+        )
+    bars(db, "SH.600001", date(2025, 12, 30), 6, turnover="0.06", volume=100)
 
 
 def test_local_screen(cfg):

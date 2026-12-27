@@ -14,11 +14,11 @@ from psycopg.types.json import Jsonb
 
 from .. import sync
 from ..market.pacing import SourceError, cooldown, reserve
-from ..market.repository import DAILY_CONFLICT
 from ..market.routing import retry_seconds
 from ..market.windows import ZONE, cutoff, start_date
 from ..research import sources
 from ..service import audit
+from ..warehouse import TABLES as PARQUET_TABLES
 from . import calendars, coverage, events, feeds, indicators, query, universe
 from .catalog import (
     DERIVED,
@@ -394,7 +394,7 @@ def normalize(ds, market, row):
 
 
 def store_daily(db, task, market, source, rows):
-    """非腾讯日线（东财、BaoStock、CSV）无版本直接 UPSERT 写入 daily_bar，主键不含 provider。"""
+    """非腾讯日线（东财、BaoStock、CSV）按分区合并到 Parquet，主键不含 provider。"""
     currency = "HKD" if market == "HK" else "CNY"
     records = []
     symbols = set()
@@ -439,26 +439,8 @@ def store_daily(db, task, market, source, rows):
         )
     if not records:
         return 0
-    result = db.execute(
-        """INSERT INTO daily_bar(
-             symbol,day,fetched_at,provider,currency,adjust,
-             opening,high,low,closing,
-             previous_close,reference_price,raw_volume,volume_unit,volume,
-             amount,turnover,turnover_basis,change,change_pct,amplitude,job_id
-           )
-           SELECT r.symbol,r.day,clock_timestamp(),%s,r.currency,r.adjust,
-                  r.opening,r.high,r.low,r.closing,
-                  r.previous_close,r.reference_price,r.raw_volume,r.volume_unit,r.volume,
-                  r.amount,r.turnover,r.turnover_basis,r.change,r.change_pct,r.amplitude,%s
-           FROM jsonb_to_recordset(%s) AS r(
-             symbol text,day date,currency text,adjust text,
-             opening numeric,high numeric,low numeric,closing numeric,
-             previous_close numeric,reference_price numeric,raw_volume numeric,
-             volume_unit text,volume numeric,amount numeric,turnover numeric,
-             turnover_basis text,change numeric,change_pct numeric,amplitude numeric
-           )
-           """ + DAILY_CONFLICT,
-        (source, task["id"], Jsonb(records)), symbols=symbols, dates={r["day"] for r in records},
+    written = db.merge(
+        "daily_bar", [{**r, "provider": source, "job_id": task["id"]} for r in records]
     )
     if min_day and not task.get("payload", {}).get("repair"):
         for sym in sorted(symbols):
@@ -470,7 +452,7 @@ def store_daily(db, task, market, source, rows):
                        requested_from=least(daily_source.requested_from,excluded.requested_from)""",
                 (sym, min_day),
             )
-    return result.rowcount
+    return written
 
 
 def store(db, task, ds, market, source, rows):
@@ -499,6 +481,25 @@ def store(db, task, ds, market, source, rows):
 
     if not payload_rows:
         return 0
+
+    if tbl in PARQUET_TABLES:
+        return db.merge(
+            tbl,
+            [
+                {
+                    "symbol": r["_s"],
+                    "business_date": r["_d"],
+                    "identity_key": r["_k"],
+                    "market": market,
+                    "job_id": task["id"],
+                    "provider": source,
+                    "extra": r["_extra"],
+                    **{k: r.get(k) for k in col_names},
+                }
+                for r in payload_rows
+            ],
+            replace=source != "csv" and ds in DERIVED,
+        )
 
     recordset_defs = ", ".join(
         [
@@ -565,7 +566,7 @@ def store(db, task, ds, market, source, rows):
           {", ".join(update_assigns)}
         WHERE ({lhs_compare}) IS DISTINCT FROM ({rhs_compare})
     """
-    result = db.execute(sql, (market, source, task["id"], Jsonb(payload_rows)), symbols={r["_s"] for r in payload_rows}, dates={r["_d"] for r in payload_rows})
+    result = db.execute(sql, (market, source, task["id"], Jsonb(payload_rows)))
     return result.rowcount
 
 

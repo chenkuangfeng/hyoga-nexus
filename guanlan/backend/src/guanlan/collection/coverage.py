@@ -45,15 +45,27 @@ def daily_gaps(db: Connection, scope: dict) -> dict | None:
             windows[-1] = (windows[-1][0], max(hi, windows[-1][1]))
         else:
             windows.append((lo, hi))
+    present = {
+        r["day"]
+        for r in db.facts(
+            "daily_bar",
+            "SELECT day FROM daily_bar WHERE symbol=? AND day BETWEEN ? AND ?",
+            (symbol, args["lo"], args["hi"]),
+            symbols={symbol},
+            lo=args["lo"],
+            hi=args["hi"],
+        )
+    }
     rows = db.execute(
-        """SELECT c.business_date AS day,c.is_open,b.day IS NOT NULL AS present,s.suspended
+        """SELECT c.business_date AS day,c.is_open,s.suspended
            FROM trade_calendar c
-           LEFT JOIN daily_bar b ON b.symbol=%(filter)s AND b.day=c.business_date
            LEFT JOIN security_status s ON s.symbol=%(filter)s AND s.business_date=c.business_date
            WHERE c.market=%(market)s AND c.business_date BETWEEN %(lo)s AND %(hi)s
            ORDER BY c.business_date DESC""",
-        args, symbols={args["filter"]},
+        args,
     ).fetchall()
+    for row in rows:
+        row["present"] = row["day"] in present
     rows = [r for r in rows if any(lo <= r["day"] <= hi for lo, hi in windows)]
     missing = [
         r["day"]
@@ -131,15 +143,16 @@ def report(
     if dataset == "日历":
         rows = _calendar_rows(db, args)
     else:
-        rows = db.execute(
+        rows = db.facts(
+            table,
             f"""WITH facts AS (
                   SELECT {market} AS market,symbol,{day} AS day,provider FROM "{table}"
                   WHERE {market}=ANY(%(markets)s) AND {day} BETWEEN %(lo)s AND %(hi)s
-                  AND (cardinality(%(symbols)s::text[])=0 OR symbol=ANY(%(symbols)s::text[]))
+                  AND (coalesce(array_length(%(symbols)s::text[],1),0)=0 OR symbol=ANY(%(symbols)s::text[]))
                   AND (%(filter)s='' OR symbol=%(filter)s)
                   {subjects}
                   UNION ALL
-                  SELECT split_part(s,'.',1),s,NULL,NULL FROM unnest(%(symbols)s::text[]) s
+                  SELECT split_part(s,'.',1),s,NULL,NULL FROM unnest(%(symbols)s::text[]) a(s)
                   WHERE split_part(s,'.',1)=ANY(%(markets)s) AND (%(filter)s='' OR s=%(filter)s)
                 )
                 SELECT market,symbol,min(day) AS first,max(day) AS last,count(day) AS records,
@@ -148,6 +161,9 @@ def report(
                 FROM facts GROUP BY market,symbol ORDER BY count(day),market,symbol
                 LIMIT 50 OFFSET %(offset)s""",
             args,
+            symbols=args["symbols"] or None,
+            lo=args["lo"],
+            hi=args["hi"],
         ).fetchall()
     failures = Counter()
     attempts = Counter()

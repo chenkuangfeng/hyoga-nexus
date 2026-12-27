@@ -1,7 +1,7 @@
 """评分的独立 PostgreSQL 集成验证。"""
-
 from datetime import date, datetime, timedelta
 
+from fact_seed import bars, revise
 from fastapi.testclient import TestClient
 from guanlan.api import create_app
 from guanlan.backtesting import score_samples
@@ -12,10 +12,24 @@ from guanlan.scoring.store import automatic_scores, calculate
 START = date(2025, 1, 1)
 
 
-def seed(db, n=90):
+def seed(db, n=90, legacy=False):
     db.execute("""INSERT INTO watchlist_item(symbol,market,name,note) VALUES
        ('SH.600001','SH','甲',''),('SH.600002','SH','乙',''),('SH.600003','SH','丙','');
        INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','bars','{}','succeeded')""")
+    if not legacy:
+        for symbol in ("SH.600001", "SH.600002", "SH.600003"):
+            bars(
+                db,
+                symbol,
+                START,
+                min(n, 60) if symbol == "SH.600003" else n,
+                high=20,
+                closing=lambda i, symbol=symbol: (
+                    (1800 - 5 * i if symbol == "SH.600002" else 1000 + 5 * i) / 100
+                ),
+                volume=lambda i: 100 + i,
+            )
+        return
     db.execute(
         """INSERT INTO daily_bar(symbol,day,fetched_at,provider,currency,adjust,
            opening,high,low,closing,volume,job_id)
@@ -135,8 +149,9 @@ def test_incremental_matches_replay(cfg):
             ).fetchall()
         )
     with cfg.db() as db:
-        db.execute(
-            "UPDATE daily_bar SET closing=7,fetched_at=clock_timestamp() WHERE day='2025-03-20' AND symbol='SH.600001'"
+        revise(
+            db,
+            "UPDATE daily_bar SET closing=7,fetched_at=now() WHERE day='2025-03-20' AND symbol='SH.600001'",
         )
     with cfg.db() as db:
         assert (
@@ -178,7 +193,7 @@ def test_upgrade_existing_and_repeated(cfg):
     conf = Config("alembic.ini")
     command.downgrade(conf, "016")
     with cfg.db() as db:
-        seed(db, 65)
+        seed(db, 65, legacy=True)
     command.upgrade(conf, "head")
     with cfg.db() as db:
         assert calculate(db, "v1", Rules(), date(2025, 3, 6))["days"] == 190
@@ -201,8 +216,11 @@ def test_trade_gap_and_ties(cfg):
 
     with cfg.db() as db:
         seed(db, 90)
-        db.execute("""UPDATE daily_bar a SET closing=b.closing FROM daily_bar b WHERE
-           a.day=b.day AND a.symbol='SH.600002' AND b.symbol='SH.600001'""")
+        revise(
+            db,
+            """UPDATE daily_bar a SET closing=b.closing FROM daily_bar b WHERE
+           a.day=b.day AND a.symbol='SH.600002' AND b.symbol='SH.600001'""",
+        )
         db.execute("""INSERT INTO trade_calendar(market,business_date,provider,identity_key,job_id,is_open)
           VALUES ('SH','2025-04-01','csv','t',1,true)""")
         calculate(db, "v1", Rules(), date(2025, 4, 1))

@@ -637,3 +637,8 @@ Nexus 投研技能与编排层 MUST 支持 L1 快照、L2 四象限实战纪律�
 #### Scenario: 事务失败
 - **WHEN** 文件生成或数据库提交失败
 - **THEN** 原清单和采集水位保持一致，未引用文件不可见
+
+#### Scenario: 禁止通过 PostgreSQL 访问十项文件数据
+- **WHEN** 升级并执行查询、采集和清理
+- **THEN** PostgreSQL 无对应业务表、模板、临时表及 current_bar 视图，普通 SQL 误用旧表名失败，服务通过 DuckDB 读写文件
+- **AND** 若发现模板有记录，升级中止并保留数据

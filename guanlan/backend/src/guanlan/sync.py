@@ -36,12 +36,19 @@ def collect(settings, task, client, symbol, result, check, authorize):
         }
         bounds = (
             db.execute(
-                """SELECT requested_from,(SELECT max(day) FROM daily_bar WHERE symbol=%s) latest
-                           FROM daily_source WHERE symbol=%s""",
-                (symbol, symbol), symbols={symbol},
+                "SELECT requested_from FROM daily_source WHERE symbol=%s", (symbol,)
             ).fetchone()
             or {}
         )
+        if bounds:
+            bounds.update(
+                db.facts(
+                    "daily_bar",
+                    "SELECT max(day) AS latest FROM daily_bar WHERE symbol=?",
+                    (symbol,),
+                    symbols={symbol},
+                ).fetchone()
+            )
     router = market.DailyRouter(
         requests_per_minute=task["payload"]["rate"], blocked=blocked, on_limit=cool_down
     )

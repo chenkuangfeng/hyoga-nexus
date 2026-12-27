@@ -399,7 +399,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
 
     @app.get("/api/v1/market/{symbol}")
     def history(symbol: str, db: Connection = authenticated):
-        """展示最近 90 条实际日线（合并 daily_bar 与 collected 日线字段）；任务范围外不通过此入口返回历史。"""
+        """展示最近 90 条实际日线（读取本地 Parquet）；任务范围外不通过此入口返回历史。"""
         if symbol not in service.daily_symbols(db):
             raise HTTPException(404, "not_in_watchlist")
         return watchlist.merged_daily_bars(db, symbol, limit=90)

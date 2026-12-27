@@ -169,26 +169,7 @@ def records(
 
     result = warehouse.page(db, table_name(dataset), args)
     if dataset == "日线":
-        if result is None:
-            where = """FROM daily_bar b
-                WHERE split_part(b.symbol,'.',1)=ANY(%(markets)s)
-                  AND (cardinality(%(symbols)s::text[])=0 OR b.symbol=ANY(%(symbols)s::text[]))
-                  AND (%(filter)s='' OR b.symbol=%(filter)s)
-                  AND b.day BETWEEN %(lo)s AND %(hi)s"""
-            total = db.execute("SELECT count(*) AS n " + where, args).fetchone()["n"]
-            raw_rows = db.execute(
-                """SELECT b.symbol, split_part(b.symbol,'.',1) AS market,
-                          b.day AS business_date, b.provider, b.fetched_at, b.job_id,
-                          b.opening, b.high, b.low, b.closing,
-                          b.previous_close, b.reference_price, b.raw_volume, b.volume_unit,
-                          b.volume, b.amount, b.turnover, b.turnover_basis,
-                          b.change, b.change_pct, b.amplitude, b.adjust, b.currency """
-                + where
-                + " ORDER BY b.day DESC, b.symbol ASC LIMIT 50 OFFSET %(offset)s",
-                args,
-            ).fetchall()
-        else:
-            total, raw_rows = result
+        total, raw_rows = result
         rows = []
         for idx, r in enumerate(raw_rows, start=1):
             body = {

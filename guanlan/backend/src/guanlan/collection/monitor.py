@@ -25,11 +25,13 @@ def daily(db, universe, keyword, page, symbol, lower, upper):
         if symbol not in scope["symbols"] or symbol[:2] not in scope["markets"]:
             raise HTTPException(409, "scope_changed")
         return {
-            "bars": db.execute(
+            "bars": db.facts(
+                "daily_bar",
                 """SELECT day,provider,opening,closing,high,low,previous_close,volume,raw_volume,
                       amount,turnover,change,change_pct,amplitude,currency,fetched_at
                FROM daily_bar WHERE symbol=%s AND day BETWEEN %s AND %s ORDER BY day DESC""",
-                (symbol, scope["lo"], scope["hi"]), symbols={symbol},
+                (symbol, scope["lo"], scope["hi"]),
+                symbols={symbol},
             ).fetchall()
         }
     names = "a_share" if universe else "watchlist_item"
@@ -46,10 +48,12 @@ def daily(db, universe, keyword, page, symbol, lower, upper):
         row.update(gaps)
         row["can_repair"] = scope["source"] != "csv"
         row.update(
-            db.execute(
+            db.facts(
+                "daily_bar",
                 """SELECT count(*) AS records,min(day) AS first,max(day) AS last
                FROM daily_bar WHERE symbol=%s AND day BETWEEN %s AND %s""",
-                (code, scope["lo"], scope["hi"]), symbols={code},
+                (code, scope["lo"], scope["hi"]),
+                symbols={code},
             ).fetchone()
         )
     return {

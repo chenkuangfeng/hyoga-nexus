@@ -37,7 +37,7 @@ def targets(db, selection, end, initialize):
 
 def status(db, exchanges, end):
     """逐市场报告最近已确认交易日的实收率，未知日历与空名录不显示为完整。"""
-    return db.execute(
+    rows = db.execute(
         """WITH days AS (
           SELECT m AS market,max(business_date) FILTER(WHERE is_open) AS day,
                  bool_or(business_date=%s AND is_open IS NOT NULL) AS known
@@ -45,41 +45,61 @@ def status(db, exchanges, end):
           GROUP BY m)
         SELECT d.market,d.day,d.known,count(a.symbol) AS total,
           count(a.symbol) FILTER (WHERE NOT coalesce(s.suspended,false)) AS expected,
-          count(b.symbol) FILTER (WHERE NOT coalesce(s.suspended,false)) AS received
+          array_agg(a.symbol) FILTER (WHERE a.symbol IS NOT NULL AND NOT coalesce(s.suspended,false)) AS eligible
         FROM days d LEFT JOIN a_share a ON a.market=d.market AND (a.list_date IS NULL OR a.list_date<=d.day)
         LEFT JOIN security_status s ON s.symbol=a.symbol AND s.business_date=d.day
-        LEFT JOIN daily_bar b ON b.symbol=a.symbol AND b.day=d.day AND b.adjust='none'
         GROUP BY d.market,d.day,d.known ORDER BY d.market""",
         (end, exchanges, end),
     ).fetchall()
+    for r in rows:
+        symbols = r.pop("eligible") or []
+        r["received"] = (
+            db.facts(
+                "daily_bar",
+                "SELECT count(*) AS n FROM daily_bar WHERE day=? AND symbol=ANY(?) AND adjust='none'",
+                (r["day"], symbols),
+                symbols=symbols,
+                lo=r["day"],
+                hi=r["day"],
+            )[0]["n"]
+            if symbols and r["day"]
+            else 0
+        )
+    return rows
 
 
 def missing(db, symbol: str, end: date, years: int, initialize: bool):
     """按实际日线和日历算缺口。无日历的历史允许首次回填，已覆盖区间按已知开市日补洞。"""
+    start = start_date(end, years) if initialize else end
+    days = {
+        r["day"]
+        for r in db.facts(
+            "daily_bar",
+            "SELECT day FROM daily_bar WHERE symbol=? AND adjust='none' AND day BETWEEN ? AND ?",
+            (symbol, start, end),
+            symbols={symbol},
+            lo=start,
+            hi=end,
+        )
+    }
     if not initialize:
-        found = db.execute(
-            """SELECT 1 FROM daily_bar WHERE symbol=%s AND day=%s AND adjust='none'
-            UNION ALL SELECT 1 FROM security_status WHERE symbol=%s AND business_date=%s AND suspended""",
-            (symbol, end, symbol, end), symbols={symbol},
+        suspended = db.execute(
+            "SELECT 1 FROM security_status WHERE symbol=%s AND business_date=%s AND suspended",
+            (symbol, end),
         ).fetchone()
-        return [] if found else [(end, end)]
-    start = start_date(end, years)
-    bounds = db.execute(
-        """SELECT min(day) AS lo,max(day) AS hi,
-        (SELECT list_date FROM a_share WHERE symbol=%s) AS listed
-        FROM daily_bar WHERE symbol=%s AND adjust='none' AND day BETWEEN %s AND %s""",
-        (symbol, symbol, start, end), symbols={symbol},
+        return [] if days or suspended else [(end, end)]
+    listing = db.execute(
+        "SELECT list_date FROM a_share WHERE symbol=%s", (symbol,)
     ).fetchone()
-    start = max(start, bounds["listed"] or start)
+    start = max(start, (listing or {}).get("list_date") or start)
+    bounds = {"lo": min(days, default=None), "hi": max(days, default=None)}
     rows = db.execute(
-        """SELECT c.business_date AS day,c.is_open,b.day IS NOT NULL AS present,
-        coalesce(s.suspended,false) AS suspended FROM trade_calendar c
-        LEFT JOIN daily_bar b ON b.symbol=%s AND b.day=c.business_date AND b.adjust='none'
+        """SELECT c.business_date AS day,c.is_open,s.suspended FROM trade_calendar c
         LEFT JOIN security_status s ON s.symbol=%s AND s.business_date=c.business_date
         WHERE c.market=%s AND c.business_date BETWEEN %s AND %s""",
-        (symbol, symbol, symbol[:2], start, end), symbols={symbol},
+        (symbol, symbol[:2], start, end),
     )
-    calendar = {r["day"]: r for r in rows}
+    calendar = {r["day"]: {**r, "present": r["day"] in days} for r in rows}
     ranges = []
     # 休市日可跨过，不把已有交易日合并进补采窗口。每页少于腾讯 640 行上限。
     contiguous = False
@@ -151,25 +171,26 @@ def recent_gaps(db, dataset: str, symbol: str, end: date):
     table = table_name(dataset)
     column = "day" if dataset == "日线" else "business_date"
     # 表名来自内置白名单。按实际业务日判断，防止首尾水位掩盖中间断档。
+    facts = db.facts(
+        table,
+        f"""SELECT min({column}) AS first_day,
+        array_agg({column}) FILTER (WHERE {column}>=%s) AS days FROM "{table}" WHERE symbol=%s AND {column}<=%s""",
+        (end - timedelta(days=13), symbol, end),
+        symbols={symbol},
+        hi=end,
+    ).fetchone()
+    start = max(end - timedelta(days=13), facts["first_day"] or end)
     rows = db.execute(
-        f"""WITH first_seen AS (
-            SELECT min({column}) AS first_day FROM {table}
-            WHERE symbol=%s AND {column}<=%s
-        )
-        SELECT c.business_date AS day,
-            EXISTS (SELECT FROM {table} b WHERE b.symbol=%s AND b.{column}=c.business_date)
-            OR (%s AND EXISTS (SELECT FROM security_status s WHERE s.symbol=%s
-                AND s.business_date=c.business_date AND s.suspended)) AS covered
-        FROM trade_calendar c CROSS JOIN first_seen f
-        WHERE c.market=%s AND c.is_open
-          AND c.business_date BETWEEN greatest(%s::date-13,coalesce(f.first_day,%s)) AND %s
+        """SELECT c.business_date AS day, (%s AND EXISTS(SELECT FROM security_status s
+        WHERE s.symbol=%s AND s.business_date=c.business_date AND s.suspended)) AS covered
+        FROM trade_calendar c WHERE c.market=%s AND c.is_open AND c.business_date BETWEEN %s AND %s
         ORDER BY c.business_date""",
-        (symbol, end, symbol, dataset != "交易状态", symbol, symbol[:2], end, end, end),
+        (dataset != "交易状态", symbol, symbol[:2], start, end),
     )
     ranges = []
     for row in rows:
         day = row["day"]
-        if row["covered"]:
+        if row["covered"] or day in (facts["days"] or []):
             continue
         if ranges and ranges[-1][1] + timedelta(days=1) == day:
             ranges[-1] = (ranges[-1][0], day)

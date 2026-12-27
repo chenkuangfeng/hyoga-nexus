@@ -3,7 +3,7 @@
 import json
 import logging
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -30,9 +30,8 @@ def _inputs(db, symbols, version, end, rebuild):
     saved = (
         db.execute(
             """
-        SELECT p.symbol,p.day,p.state FROM score_progress p
+        SELECT p.symbol,p.day,p.state,p.checked_at FROM score_progress p
         WHERE p.version=%s AND p.symbol=ANY(%s) AND p.day<=%s
-        AND NOT EXISTS (SELECT FROM daily_bar b WHERE b.symbol=p.symbol AND b.day<=p.day AND b.fetched_at>p.checked_at)
         AND NOT EXISTS (SELECT FROM security_status s WHERE s.symbol=p.symbol AND s.business_date<=p.day AND s.updated_at>p.checked_at)
         AND NOT EXISTS (SELECT FROM trade_calendar c WHERE c.market=split_part(p.symbol,'.',1)
                          AND c.business_date<=p.day AND c.updated_at>p.checked_at)
@@ -43,32 +42,65 @@ def _inputs(db, symbols, version, end, rebuild):
         else []
     )
     states = {row["symbol"]: row for row in saved}
-    start = [states.get(s, {}).get("day") for s in symbols]
-    # 日历已覆盖时识别缺口；日历缺失时仅承认实际存在的交易记录。
-    records = db.execute(
-        """
-      WITH scope AS (
-        SELECT t.*,split_part(t.symbol,'.',1) AS market,
-          (SELECT min(day) FROM daily_bar WHERE symbol=t.symbol AND day<=%(end)s) AS first
-        FROM unnest(%(symbols)s::text[],%(start)s::date[]) t(symbol,prev)),
-      dates AS (
-        SELECT b.symbol,b.day FROM scope w JOIN daily_bar b USING(symbol)
-          WHERE b.day<=%(end)s AND (w.prev IS NULL OR b.day>w.prev)
-        UNION SELECT w.symbol,c.business_date FROM scope w JOIN trade_calendar c USING(market)
-          WHERE c.is_open AND c.business_date BETWEEN w.first AND %(end)s AND (w.prev IS NULL OR c.business_date>w.prev)
-        UNION SELECT w.symbol,s.business_date FROM scope w JOIN security_status s USING(symbol)
-          WHERE s.suspended AND s.business_date BETWEEN w.first AND %(end)s AND (w.prev IS NULL OR s.business_date>w.prev))
-      SELECT d.symbol,d.day,b.adjust,b.opening::float8,b.high::float8,b.low::float8,
-             b.closing::float8,b.volume::float8,s.suspended
-      FROM dates d LEFT JOIN daily_bar b USING(symbol,day)
-      LEFT JOIN security_status s ON s.symbol=d.symbol AND s.business_date=d.day
-      ORDER BY d.symbol,d.day
-    """,
-        {"symbols": symbols, "start": start, "end": end},
+    # 只把当前批次的状态边界传入 DuckDB，历史行情不经 PostgreSQL。
+    records = db.facts(
+        "daily_bar",
+        """WITH scope AS (
+      SELECT unnest(?::VARCHAR[]) AS symbol,unnest(?::DATE[]) AS prev,unnest(?::TIMESTAMPTZ[]) AS checked),
+      bars AS (SELECT b.*,w.prev,min(b.day) OVER (PARTITION BY b.symbol) AS first_day,
+        bool_or(b.day<=w.prev AND b.fetched_at>w.checked) OVER (PARTITION BY b.symbol) AS revised
+        FROM daily_bar b JOIN scope w USING(symbol) WHERE b.day<=?)
+      SELECT symbol,day,first_day,revised,adjust,opening::DOUBLE AS opening,high::DOUBLE AS high,
+        low::DOUBLE AS low,closing::DOUBLE AS closing,volume::DOUBLE AS volume
+      FROM bars WHERE prev IS NULL OR revised OR day>prev OR day=first_day""",
+        (
+            symbols,
+            [states.get(s, {}).get("day") for s in symbols],
+            [states.get(s, {}).get("checked_at") for s in symbols],
+            end,
+        ),
+        symbols=symbols,
+        hi=end,
     )
+    bars = defaultdict(dict)
+    for r in records:
+        if r["revised"]:
+            states.pop(r["symbol"], None)
+        bars[r["symbol"]][r["day"]] = r
     grouped = defaultdict(list)
-    for row in records:
-        grouped[row["symbol"]].append(row)
+    for symbol, history in bars.items():
+        start = min(history)
+        if symbol in states:
+            start = max(start, states[symbol]["day"] + timedelta(days=1))
+        if start > end:
+            continue
+        dates = {day for day in history if day >= start}
+        dates.update(
+            r["business_date"]
+            for r in db.execute(
+                """SELECT business_date FROM trade_calendar
+          WHERE market=%s AND is_open AND business_date BETWEEN %s AND %s""",
+                (symbol.split(".")[0], start, end),
+            )
+        )
+        status = {
+            r["business_date"]: r["suspended"]
+            for r in db.execute(
+                """SELECT business_date,suspended FROM security_status
+          WHERE symbol=%s AND business_date BETWEEN %s AND %s""",
+                (symbol, start, end),
+            )
+        }
+        dates.update(d for d, suspended in status.items() if suspended)
+        grouped[symbol] = [
+            {
+                **history.get(d, {}),
+                "symbol": symbol,
+                "day": d,
+                "suspended": status.get(d),
+            }
+            for d in sorted(dates)
+        ]
     return states, grouped
 
 
@@ -132,21 +164,37 @@ def calculate(
         raise ValueError("outside_watchlist")
     if automatic:
         # 收盘任务仅处理首算、新日线或存在历史修订的标的。限制单次扫描，下一轮继续。
+        watched = [r["symbol"] for r in db.execute("SELECT symbol FROM watchlist_item")]
+        updated = db.facts(
+            "daily_bar",
+            """SELECT symbol,max(day) AS latest,max(fetched_at) AS modified
+             FROM daily_bar WHERE symbol=ANY(?) AND day<=? GROUP BY symbol""",
+            (watched, end),
+            symbols=watched,
+            hi=end,
+        )
         pool = [
             r["symbol"]
             for r in db.execute(
                 """
           SELECT w.symbol FROM watchlist_item w LEFT JOIN score_progress p ON p.symbol=w.symbol AND p.version=%s
+          LEFT JOIN unnest(%s::text[],%s::date[],%s::timestamptz[]) b(symbol,latest,modified) ON b.symbol=w.symbol
           WHERE (
-            EXISTS (SELECT FROM daily_bar b WHERE b.symbol=w.symbol AND b.day<=%s
-              AND (p.day IS NULL OR b.day>p.day OR b.fetched_at>p.checked_at))
+            (b.latest IS NOT NULL AND (p.day IS NULL OR b.latest>p.day OR b.modified>p.checked_at))
             OR EXISTS (SELECT FROM security_status s WHERE s.symbol=w.symbol AND s.business_date<=%s
               AND (s.business_date>p.day OR s.updated_at>p.checked_at) AND (s.suspended OR s.business_date<=p.day))
             OR EXISTS (SELECT FROM trade_calendar c WHERE c.market=w.market AND c.business_date<=%s
               AND (c.business_date>p.day OR c.updated_at>p.checked_at) AND (c.is_open OR c.business_date<=p.day)))
           ORDER BY p.checked_at NULLS FIRST,w.symbol LIMIT 25 FOR SHARE OF w SKIP LOCKED
         """,
-                (version, end, end, end),
+                (
+                    version,
+                    [r["symbol"] for r in updated],
+                    [r["latest"] for r in updated],
+                    [r["modified"] for r in updated],
+                    end,
+                    end,
+                ),
             )
         ]
     counts = {"processed": 0, "days": 0, "errors": [], "ruleVersion": version}

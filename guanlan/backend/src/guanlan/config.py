@@ -1,11 +1,14 @@
 """独立部署配置。数据库地址不使用 Nexus 或 libpq 默认连接。"""
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from psycopg import Connection
 from psycopg.rows import dict_row
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+if TYPE_CHECKING:
+    from .warehouse import WarehouseConnection
 
 
 class Settings(BaseSettings):
@@ -23,7 +26,7 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True
     worker_concurrency: int = Field(default=1, ge=1, le=8)
 
-    def db(self) -> Connection:
+    def db(self) -> "WarehouseConnection":
         """返回按事务使用的连接，离开上下文自动提交或回滚。"""
         from .warehouse import WarehouseConnection
 

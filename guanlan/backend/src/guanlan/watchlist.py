@@ -157,12 +157,14 @@ def _collected_dataset_counts(
         if ds == "日线":
             continue
         tbl = table_name(ds)
-        rows = db.execute(
+        rows = db.facts(
+            tbl,
             f"""SELECT symbol, count(*)::integer AS n
                 FROM "{tbl}"
                 WHERE symbol = ANY(%s)
                 GROUP BY symbol""",
-            (symbols,), symbols=set(symbols),
+            (symbols,),
+            symbols=set(symbols),
         ).fetchall()
         for row in rows:
             if row["n"] > 0:
@@ -237,15 +239,6 @@ def list_watchlist(db: Connection) -> dict:
     raw_items = db.execute(
         """SELECT w.symbol, w.market, w.name, w.note, w.added_at,
                   ds.name AS daily_name, ds.checked_at,
-                  stats.first_day, stats.bars,
-                  b1.day AS latest_day, b1.opening AS bar_open, b1.high AS bar_high,
-                  b1.low AS bar_low, b1.closing AS latest_close,
-                  b1.previous_close AS bar_prev_close, b1.change AS bar_change,
-                  b1.change_pct AS bar_change_pct, b1.amplitude AS bar_amplitude,
-                  b1.volume AS bar_volume, b1.raw_volume AS bar_raw_volume,
-                  b1.amount AS bar_amount, b1.turnover AS bar_turnover,
-                  b1.currency, b1.provider,
-                  b2.closing AS prev_close,
                   COALESCE(
                     (SELECT array_agg(m.group_id ORDER BY m.group_id)
                      FROM watchlist_item_group m WHERE m.symbol = w.symbol),
@@ -253,27 +246,42 @@ def list_watchlist(db: Connection) -> dict:
                   ) AS group_ids
            FROM watchlist_item w
            LEFT JOIN daily_source ds ON ds.symbol = w.symbol
-           LEFT JOIN LATERAL (
-             SELECT min(day) AS first_day, count(*)::integer AS bars
-             FROM daily_bar WHERE symbol = w.symbol
-           ) stats ON true
-           LEFT JOIN LATERAL (
-             SELECT day, opening, high, low, closing, previous_close,
-                    change, change_pct, amplitude, volume, raw_volume,
-                    amount, turnover, currency, provider
-             FROM daily_bar WHERE symbol = w.symbol
-             ORDER BY day DESC LIMIT 1
-           ) b1 ON true
-           LEFT JOIN LATERAL (
-             SELECT closing
-             FROM daily_bar WHERE symbol = w.symbol
-             ORDER BY day DESC LIMIT 1 OFFSET 1
-           ) b2 ON true
-           ORDER BY w.added_at DESC, w.symbol ASC""",
-        symbols={r["symbol"] for r in db.execute("SELECT symbol FROM watchlist_item")},
+           ORDER BY w.added_at DESC, w.symbol ASC"""
     ).fetchall()
+    from .market.repository import latest
 
     symbols = [r["symbol"] for r in raw_items]
+    summaries = latest(db, symbols)
+    for item in raw_items:
+        bar = summaries[item["symbol"]]
+        item.update(
+            {
+                k: bar[k]
+                for k in ("bars", "first_day", "currency", "provider", "prev_close")
+            }
+        )
+        item.update(
+            bar_prev_close=bar["previous_close"],
+            latest_day=bar["day"],
+            latest_close=bar["closing"],
+            bar_open=bar["opening"],
+        )
+        item.update(
+            {
+                "bar_" + k: bar[k]
+                for k in (
+                    "high",
+                    "low",
+                    "change",
+                    "change_pct",
+                    "amplitude",
+                    "volume",
+                    "raw_volume",
+                    "amount",
+                    "turnover",
+                )
+            }
+        )
     fallback_names = _latest_collected_names(db, symbols)
     ds_counts = _collected_dataset_counts(db, symbols)
     snapshots, valuations = _latest_snapshots_and_valuations(db, symbols)
@@ -515,13 +523,16 @@ def _lock_symbol(db: Connection, symbol: str) -> None:
 
 def list_archived(db: Connection) -> list[dict]:
     """按移出时间返回归档与本地日线截至日期，不触发联网。"""
-    return db.execute(
-        """SELECT a.symbol, a.name, a.note, a.added_at, a.archived_at,
-                  (SELECT max(day) FROM daily_bar WHERE symbol=a.symbol) AS latest_day,
+    rows = db.execute("""SELECT a.symbol,a.name,a.note,a.added_at,a.archived_at,
                   ARRAY(SELECT name FROM watchlist_group WHERE id=ANY(a.group_ids)
                         ORDER BY sort_order, id) AS groups
-           FROM watchlist_archive a ORDER BY archived_at DESC, symbol"""
-    ).fetchall()
+           FROM watchlist_archive a ORDER BY archived_at DESC, symbol""").fetchall()
+    from .market.repository import latest
+
+    bars = latest(db, [r["symbol"] for r in rows])
+    for r in rows:
+        r["latest_day"] = bars[r["symbol"]]["day"]
+    return rows
 
 
 def add_items(db: Connection, data: WatchlistAddRequest) -> dict:
@@ -721,14 +732,16 @@ def _latest_dataset_rows(
         order = "end_at DESC, id DESC"
     elif dataset == "港股分钟":
         order = "business_date DESC, record_id DESC"
-    raw = db.execute(
+    raw = db.facts(
+        tbl,
         f"""SELECT id, market, symbol, provider, business_date,
                    updated_at AS fetched_at, job_id, extra, {col_sql}
             FROM "{tbl}"
             WHERE {predicate}
             ORDER BY {order}
             LIMIT %s""",
-        (key, limit), symbols={symbol},
+        (key, limit),
+        symbols={symbol},
     ).fetchall()
     result = []
     for r in raw:
@@ -761,10 +774,11 @@ def _num(val):
 
 
 def merged_daily_bars(db: Connection, symbol: str, limit: int = 90) -> list[dict]:
-    """从独立日线表 daily_bar 读取最近日线（无版本，主键 (symbol, day) 唯一）。"""
+    """从 Parquet 读取最近日线（无版本，主键 (symbol, day) 唯一）。"""
     market = symbol.split(".")[0]
     default_currency = "HKD" if market == "HK" else "CNY"
-    rows = db.execute(
+    rows = db.facts(
+        "daily_bar",
         """SELECT day, opening, high, low, closing,
                   previous_close, reference_price, raw_volume, volume_unit, volume,
                   amount, turnover, turnover_basis, change, change_pct, amplitude,
@@ -773,7 +787,8 @@ def merged_daily_bars(db: Connection, symbol: str, limit: int = 90) -> list[dict
            WHERE symbol=%s
            ORDER BY day DESC
            LIMIT %s""",
-        (symbol, limit), symbols={symbol},
+        (symbol, limit),
+        symbols={symbol},
     ).fetchall()
     return [
         {
@@ -894,11 +909,13 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         (sym,),
     ).fetchone()
     bars = merged_daily_bars(db, sym, limit=750)
-    bar_stats = db.execute(
+    bar_stats = db.facts(
+        "daily_bar",
         """SELECT min(day) AS first_day, max(day) AS latest_day,
                   count(DISTINCT day)::integer AS total_bars
            FROM daily_bar WHERE symbol=%s""",
-        (sym,), symbols={sym},
+        (sym,),
+        symbols={sym},
     ).fetchone()
 
     fallback_name = _latest_collected_names(db, [sym]).get(sym, "")
@@ -986,13 +1003,15 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
             )
             continue
         tbl = table_name(ds)
-        rec = db.execute(
+        rec = db.facts(
+            tbl,
             f"""SELECT count(*)::integer AS count,
                        max(business_date) AS latest_date,
                        (array_agg(provider ORDER BY business_date DESC, updated_at DESC))[1] AS provider
                 FROM "{tbl}"
                 WHERE symbol = %s""",
-            (sym,), symbols={sym},
+            (sym,),
+            symbols={sym},
         ).fetchone()
         cnt = rec["count"] if rec else 0
         if ds not in online_datasets and cnt == 0:

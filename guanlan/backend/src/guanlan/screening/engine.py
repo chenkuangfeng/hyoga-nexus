@@ -8,7 +8,7 @@ from operator import eq, ge, gt, le, lt
 
 from psycopg import Connection
 
-from ..collection.indicators import chips, technical
+from ..collection.indicators import series as indicator_series
 from ..collection.tables import table_name
 from ..market.windows import ZONE
 from ..watchlist import _latest_collected_names
@@ -115,7 +115,7 @@ def _load(db, dataset, fields, symbols, days):
             f"SELECT DISTINCT ON(symbol) * FROM ({sql}) result ORDER BY symbol,day DESC"
         )
     rows = defaultdict(dict)
-    for r in db.execute(sql, params):
+    for r in db.facts(table_name(dataset), sql, params, symbols=symbols, hi=days[0]):
         rows[r["symbol"]][r["day"]] = r
     for symbol in symbols:
         records = rows[symbol]
@@ -126,7 +126,7 @@ def _load(db, dataset, fields, symbols, days):
             for day in dates:
                 val = records.get(day, {}).get(key)
                 values.append(
-                    float(val * factor)
+                    float(Decimal(val) * factor)
                     if val is not None and Decimal(val).is_finite()
                     else None
                 )
@@ -140,28 +140,20 @@ def _derived(db, dataset, fields, symbols, days):
     limit = len(days) + 119 if chip else len(days) + 19 if rolling else None
     for i in range(0, len(symbols), 64):
         batch = symbols[i : i + 64]
-        bars = defaultdict(list)
-        for row in db.execute(
-            """SELECT s AS symbol,b.* FROM unnest(%s::text[]) s
-            CROSS JOIN LATERAL (SELECT day,closing::float8,high::float8,low::float8,opening::float8,turnover::float8
-            FROM daily_bar WHERE symbol=s AND day<=%s AND adjust='none'
-            ORDER BY day DESC LIMIT %s) b ORDER BY s,day""",
-            (batch, days[0], limit),
-        ):
-            bars[row["symbol"]].append(row)
+        results = defaultdict(dict)
+        for row in indicator_series(db, batch, dataset, days[-1], days[0], limit):
+            results[row["symbol"]][row["point"]["day"]] = row["point"]
         for symbol in batch:
-            seq = bars[symbol]
-            computed = chips(seq, output_from=days[-1]) if chip else technical(seq)
-            values = {
-                b["day"]: v for b, v in zip(seq, computed) if b["day"] >= days[-1]
-            }
+            values = results[symbol]
             for key in fields:
                 factor = 100 if METRICS[key].unit == "%" else 1
                 yield (
                     symbol,
                     key,
                     [
-                        values[d][key] * factor if key in values.get(d, {}) else None
+                        values[d][key] * factor
+                        if values.get(d, {}).get(key) is not None
+                        else None
                         for d in days
                     ],
                     days[0],
@@ -257,12 +249,19 @@ def run(db: Connection, spec: Screen) -> dict:
     for market, candidates in markets.items():
         symbols = [r["symbol"] for r in candidates]
         names = _latest_collected_names(db, symbols)
+        listed = [
+            r["symbol"]
+            for r in db.execute("SELECT symbol FROM a_share WHERE market=%s", (market,))
+        ]
         days = [
             r["day"]
-            for r in db.execute(
-                """SELECT DISTINCT b.day FROM daily_bar b JOIN a_share w USING(symbol)
-            WHERE w.market=%s AND b.day<=%s AND b.adjust='none' ORDER BY b.day DESC LIMIT %s""",
-                (market, today, depth),
+            for r in db.facts(
+                "daily_bar",
+                """SELECT DISTINCT day FROM daily_bar WHERE symbol=ANY(?) AND day<=?
+            AND adjust='none' ORDER BY day DESC LIMIT ?""",
+                (listed, today, depth),
+                symbols=listed,
+                hi=today,
             )
         ]
         cutoffs[market] = days[0] if days else None

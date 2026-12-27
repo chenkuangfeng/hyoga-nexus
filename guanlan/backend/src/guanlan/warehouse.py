@@ -1,19 +1,21 @@
 """十项 Parquet 事实数据。事务内按需装载，清单与任务、水位一起提交。"""
 
+import json
 import os
 import re
 from contextlib import contextmanager
-from datetime import date
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from hashlib import file_digest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 import duckdb
-from psycopg import Connection, sql
+from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
-from .collection.tables import DATASET_TABLES
+from .collection.tables import DATASET_TABLES, table_columns
 
 DATASETS = frozenset(
     [
@@ -30,11 +32,6 @@ DATASETS = frozenset(
     ]
 )
 TABLES = {DATASET_TABLES[name] for name in DATASETS}
-# 仅匹配内部 SQL 的关系位置，防止列名、统计标签、index_daily_bar 被误识别。
-_RELATION = re.compile(
-    r'\b(?:from|join|into|update|truncate)\s+"?(' + "|".join(TABLES) + r")\b",
-    re.IGNORECASE,
-)
 
 
 def fields(table: str) -> tuple[str, str, str]:
@@ -50,7 +47,7 @@ def fields(table: str) -> tuple[str, str, str]:
 
 @contextmanager
 def engine():
-    """每次操作独立的内存引擎，禁止隐式网络扩展。"""
+    """每个仓库事务使用独立内存引擎，禁止隐式网络扩展。"""
     with duckdb.connect(
         config={
             "threads": 2,
@@ -62,86 +59,150 @@ def engine():
         yield con
 
 
-def restore(cur, root: Path, table: str, files: list[str]) -> int:
-    """只读取清单中的不可变文件。通过 CSV COPY 保留 NULL、空串、JSON 与时区。"""
-    if not files:
-        return 0
-    with TemporaryDirectory() as tmp, engine() as con:
-        csv = Path(tmp) / "rows.csv"
-        paths = [str(root / table / f"{key}.parquet") for key in files]
-        con.read_parquet(paths, hive_partitioning=False).write_csv(
-            str(csv), header=False
-        )
-        with (
-            csv.open("rb") as stream,
-            cur.copy(f'COPY "{table}" FROM STDIN (FORMAT csv)') as copy,
-        ):
-            while chunk := stream.read(1024 * 1024):
-                copy.write(chunk)
-        return cur.rowcount
+# 与历史 Parquet 文件保持相同物理类型。不限精度的小数按十进制字符串往返。
+DAILY = dict.fromkeys(
+    [
+        "symbol",
+        "day",
+        "fetched_at",
+        "provider",
+        "currency",
+        "adjust",
+        "opening",
+        "high",
+        "low",
+        "closing",
+        "job_id",
+        "previous_close",
+        "raw_volume",
+        "volume_unit",
+        "volume",
+        "amount",
+        "turnover",
+        "change",
+        "change_pct",
+        "amplitude",
+        "reference_price",
+        "turnover_basis",
+    ],
+    "numeric",
+)
+DAILY.update(
+    dict.fromkeys(
+        ["symbol", "provider", "currency", "adjust", "volume_unit", "turnover_basis"],
+        "text",
+    )
+)
+DAILY.update(day="date", fetched_at="timestamptz", job_id="bigint")
+COLUMNS = {
+    DATASET_TABLES[name]: DAILY
+    if name == "日线"
+    else {
+        "id": "bigint",
+        "market": "text",
+        "symbol": "text",
+        "business_date": "date",
+        "provider": "text",
+        "identity_key": "text",
+        "job_id": "bigint",
+        "updated_at": "timestamptz",
+        **dict(table_columns(name)),
+        "extra": "jsonb",
+    }
+    for name in DATASETS
+}
+TYPES = {
+    "bigint": "BIGINT",
+    "date": "DATE",
+    "timestamptz": "TIMESTAMPTZ",
+    "boolean": "BOOLEAN",
+}
+
+
+def _supplement(old: str, new: str) -> str:
+    """保持原 jsonb 顶层合并语义，显式空值不删除键。"""
+    return _value(json.loads(old) | json.loads(new), "jsonb")
+
+
+def _value(value, kind):
+    if value is None:
+        return None
+    if kind == "numeric":
+        num = Decimal(str(value))
+        if not num.is_finite():
+            raise ValueError("non_finite_number")
+        return format(num, "f")
+    if kind == "jsonb":
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    return value
+
+
+class Rows(list):
+    """已经取完的 DuckDB 结果，可在下一次查询后继续消费。"""
+
+    def fetchone(self):
+        return self[0] if self else None
+
+    def fetchall(self):
+        return list(self)
+
+
+def _bind(statement, params):
+    """内部查询共用的位置与命名占位符转为 DuckDB 参数，值永不插入 SQL。"""
+    if isinstance(params, dict):
+        args = []
+
+        def replace(match):
+            args.append(params[match[1]])
+            return "?"
+
+        return re.sub(r"%\((\w+)\)s", replace, statement), args
+    return statement.replace("%s", "?"), params or []
+
+
+def _period(table: str, day: str | date) -> date:
+    day = date.fromisoformat(day) if isinstance(day, str) else day
+    return day.replace(day=1, month=1 if fields(table)[2] == "year" else day.month)
 
 
 def publish(
-    cur, root: Path, table: str, symbol: str, period, previous: str | None
+    db: "WarehouseConnection",
+    table: str,
+    symbol: str,
+    period: date,
+    previous: str | None,
 ) -> None:
-    """替换一个分区。旧版本不匹配时拒绝提交，避免并发补采相互覆盖。"""
+    """DuckDB 直接写压缩分区，清单以旧文件 ID 做乐观并发检查。"""
     day, stamp, unit = fields(table)
     args = (table, symbol, period)
-    if previous:
-        cur.execute(
+    if (
+        previous
+        and db.execute(
             """DELETE FROM parquet_file WHERE dataset=%s AND symbol=%s AND period=%s
-                       AND file_id=%s""",
+                         AND file_id=%s""",
             (*args, previous),
-        )
-        if cur.rowcount != 1:
-            raise RuntimeError("parquet_partition_changed")
-    where = f"""symbol=%s AND {day}>=%s AND {day}<%s::date + interval '1 {unit}'"""
-    params = (symbol, period, period)
-    cur.execute(
-        f'SELECT count(*) n,max({day}) latest,max({stamp}) modified FROM "{table}" WHERE {where}',
-        params,
-    )
-    stats = cur.fetchone()
-    if not stats["n"]:
+        ).rowcount
+        != 1
+    ):
+        raise RuntimeError("parquet_partition_changed")
+    con = db._duck
+    source = f"""FROM "work_{table}" WHERE symbol=? AND {day}>=? AND {day}<? + interval '1 {unit}'"""
+    params = [symbol, period, period]
+    count, latest, modified = con.execute(
+        f"SELECT count(*),max({day}),max({stamp}) " + source, params
+    ).fetchone()
+    if not count:
         return
-    directory = root / table
+    directory = db._root / table
     directory.mkdir(parents=True, exist_ok=True)
     key = uuid4().hex
     final = directory / f"{key}.parquet"
-    with TemporaryDirectory(dir=directory) as tmp, engine() as con:
-        csv = Path(tmp) / "rows.csv"
+    with TemporaryDirectory(dir=directory) as tmp:
         part = Path(tmp) / "part.parquet"
-        with (
-            csv.open("wb") as stream,
-            cur.copy(
-                f'COPY (SELECT * FROM "{table}" WHERE {where} ORDER BY {day}) TO STDOUT (FORMAT csv, HEADER)',
-                params,
-            ) as copy,
-        ):
-            for block in copy:
-                stream.write(block)
-        cur.execute(
-            """SELECT attname,typname FROM pg_attribute JOIN pg_type ON atttypid=pg_type.oid
-                       WHERE attrelid=%s::regclass AND attnum>0 AND NOT attisdropped ORDER BY attnum""",
-            (table,),
+        con.sql(f"SELECT * {source} ORDER BY {day}", params=params).write_parquet(
+            str(part), compression="zstd"
         )
-        # PostgreSQL numeric 没有精度上限，按原始十进制文本往返，避免 DOUBLE 舍入。
-        types = {
-            r["attname"]: {
-                "int8": "BIGINT",
-                "date": "DATE",
-                "timestamptz": "TIMESTAMPTZ",
-            }.get(r["typname"], "VARCHAR")
-            for r in cur.fetchall()
-        }
-        con.read_csv(
-            str(csv),
-            header=True,
-            columns=types,
-            auto_detect=False,
-            allow_quoted_nulls=False,
-        ).write_parquet(str(part), compression="zstd")
-        if con.read_parquet(str(part)).count("*").fetchone()[0] != stats["n"]:
+        if con.read_parquet(str(part)).count("*").fetchone()[0] != count:
             raise RuntimeError("parquet_row_count_mismatch")
         with part.open("rb+") as f:
             os.fsync(f.fileno())
@@ -153,206 +214,300 @@ def publish(
                 os.fsync(fd)
             finally:
                 os.close(fd)
-    cur.execute(
+    db.execute(
         """INSERT INTO parquet_file(dataset,symbol,period,file_id,records,bytes,latest,modified,checksum)
                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-        (
-            *args,
-            key,
-            stats["n"],
-            final.stat().st_size,
-            stats["latest"],
-            stats["modified"],
-            checksum,
-        ),
+        (*args, key, count, final.stat().st_size, latest, modified, checksum),
     )
 
 
 class WarehouseConnection(Connection):
-    """每个连接对应一个业务事务。临时关系复用现有约束、UPSERT 和跨表查询。"""
+    """普通 execute 只通 PostgreSQL。显式 facts 与 merge 使用事务私有 DuckDB。"""
 
     warehouse: Path
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._duck = None
         self._versions = {}
-        self._hydrated = {}
-        self._loaded = {}
-        self._root = None
+        self._dirty = set()
+        self._counts = {}
+        self._work = set()
 
-    def _prepare(
-        self, table: str, symbols: set[str] | None, dates: set[str] | None
-    ) -> None:
-        if table in self._loaded and self._loaded[table] is None:
-            return
-        with self.cursor() as cur:
-            if self._root is None:
-                cur.execute("SELECT to_regclass('parquet_store') AS store")
-                if not cur.fetchone()["store"]:
-                    return
-                cur.execute(
-                    "SELECT id,pg_advisory_xact_lock_shared(7020,'parquet_store'::regclass::int) FROM parquet_store"
-                )
-                self._root = self.warehouse / cur.fetchone()["id"]
-                cur.execute("""CREATE TEMP TABLE changed_partition(
-                    dataset text,symbol text,period date,PRIMARY KEY(dataset,symbol,period)) ON COMMIT DROP""")
-            if table not in self._loaded:
-                cur.execute(
-                    f'CREATE TEMP TABLE "{table}" (LIKE "template_{table}" INCLUDING ALL) ON COMMIT DROP'
-                )
-                day, _, unit = fields(table)
-                cur.execute(f"""CREATE TRIGGER track_changes AFTER INSERT OR UPDATE OR DELETE ON "{table}"
-                    FOR EACH ROW EXECUTE FUNCTION parquet_changed('{day}','{unit}')""")
-                self._loaded[table] = set()
-            loaded = self._loaded[table]
-            if symbols is not None and symbols <= loaded:
-                return
-            # 批量写入只需要包含待更新交易日的分区，后续跨期读取再补足其余文件。
-            periods = None
-            if dates:
-                annual = fields(table)[2] == "year"
-                periods = list(
-                    {
-                        date.fromisoformat(
-                            str(d)[:7] + "-01" if not annual else str(d)[:4] + "-01-01"
-                        )
-                        for d in dates
-                    }
-                )
-            cur.execute(
-                """SELECT symbol,period,file_id,records FROM parquet_file WHERE dataset=%s
-                           AND NOT(symbol=ANY(%s)) AND (%s::text[] IS NULL OR symbol=ANY(%s))
-                           AND (%s::date[] IS NULL OR period=ANY(%s::date[]))""",
-                (
-                    table,
-                    list(loaded),
-                    list(symbols) if symbols else None,
-                    list(symbols or []),
-                    periods,
-                    periods,
-                ),
+    def _open(self) -> duckdb.DuckDBPyConnection:
+        if self._duck is None:
+            row = self.execute(
+                "SELECT id,pg_advisory_xact_lock_shared(7020,'parquet_store'::regclass::int) FROM parquet_store"
+            ).fetchone()
+            self._root = self.warehouse / row["id"]
+            self._context = engine()
+            self._duck = self._context.__enter__()
+            self._duck.create_function("supplement", _supplement)
+            from .collection.indicators import register_indicators
+
+            register_indicators(self._duck)
+        return self._duck
+
+    def _relation(
+        self, table, symbols=None, periods=None, *, write=False, lo=None, hi=None
+    ):
+        """读路径只创建 DuckDB 视图。写路径只物化涉及的分区，后续读取合并事务内改动。"""
+        columns = COLUMNS[table]
+        con = self._open()
+        if table not in self._work:
+            ddl = ",".join(
+                f'"{k}" {TYPES.get(t, "VARCHAR")}' for k, t in columns.items()
             )
-            rows = [
-                r
-                for r in cur.fetchall()
-                if (table, r["symbol"], r["period"]) not in self._versions
+            con.execute(f'CREATE TABLE "work_{table}" ({ddl})')
+            self._work.add(table)
+        where = ["dataset=%s"]
+        args = [table]
+        for name, values in (("symbol", symbols), ("period", periods)):
+            if values is not None:
+                where.append(f"{name}=ANY(%s)")
+                args.append(list(values))
+        if lo:
+            where.append("latest>=%s")
+            args.append(lo)
+        if hi:
+            where.append("period<=%s")
+            args.append(hi)
+        files = self.execute(
+            "SELECT symbol,period,file_id,records FROM parquet_file WHERE "
+            + " AND ".join(where),
+            args,
+        )
+        pending = {}
+        total = 0
+        for r in files:
+            key = (table, r["symbol"], r["period"])
+            if key not in self._versions:
+                pending[key] = r["file_id"]
+                total += r["records"]
+        if pending:
+            paths = [
+                str(self._root / table / f"{key}.parquet") for key in pending.values()
             ]
-            if rows:
-                cur.execute(f'ALTER TABLE "{table}" DISABLE TRIGGER track_changes')
-                n = restore(cur, self._root, table, [r["file_id"] for r in rows])
-                if n != sum(r["records"] for r in rows):
+            con.read_parquet(paths, hive_partitioning=False).create_view(
+                "disk_rows", replace=True
+            )
+        if write:
+            if pending:
+                n = con.execute(
+                    f'INSERT INTO "work_{table}" BY NAME SELECT * FROM disk_rows'
+                ).fetchone()[0]
+                if n != total:
                     raise RuntimeError("parquet_row_count_mismatch")
-                cur.execute(f'ALTER TABLE "{table}" ENABLE TRIGGER track_changes')
-                self._hydrated[table] = self._hydrated.get(table, 0) + n
-                for r in rows:
-                    self._versions[table, r["symbol"], r["period"]] = r["file_id"]
-            if periods is None:
-                self._loaded[table] = None if symbols is None else loaded | symbols
+                self._versions.update(pending)
+        else:
+            union = " UNION ALL BY NAME SELECT * FROM disk_rows" if pending else ""
+            con.execute(
+                f'CREATE OR REPLACE VIEW "{table}" AS SELECT * FROM "work_{table}"'
+                + union
+            )
+        return con
 
-    def execute(
+    def facts(
         self,
-        query,
+        table: str,
+        statement: str,
         params=None,
         *,
-        prepare=None,
-        binary=False,
         symbols=None,
-        dates=None,
+        lo: date | None = None,
+        hi: date | None = None,
     ):
-        """未声明证券范围的关联查询装载完整关系，采集入口可明确限定本批证券。"""
-        statement = (
-            query.as_string(self) if isinstance(query, sql.Composable) else query
+        """单数据集白名单查询。跨存储关联在调用方按授权范围组合，返回字典行。"""
+        if table not in TABLES:
+            return self.execute(statement, params)
+        con = self._relation(table, symbols, lo=lo, hi=hi)
+        sql, values = _bind(statement, params)
+        result = con.execute(sql, values)
+        names = [col[0] for col in result.description]
+        rows = Rows(dict(zip(names, r, strict=True)) for r in result.fetchall())
+        for row in rows:
+            for name, val in row.items():
+                if isinstance(val, str):
+                    kind = COLUMNS[table].get(name)
+                    if kind == "numeric":
+                        row[name] = Decimal(val)
+                    elif kind == "jsonb":
+                        row[name] = json.loads(val)
+        return rows
+
+    def _mark(self, table, rows):
+        counts = self._counts.setdefault(table, [0, 0])
+        for action, symbol, day in rows:
+            key = (table, symbol, _period(table, day))
+            self._versions.setdefault(key, None)
+            self._dirty.add(key)
+            if action != "DELETE":
+                counts[action == "UPDATE"] += 1
+
+    def remove(self, table: str, symbol: str) -> None:
+        """删除单股全部分区，其他股票及共享范围由调用方保护。"""
+        con = self._relation(table, {symbol}, write=True)
+        day = fields(table)[0]
+        rows = con.execute(
+            f"""DELETE FROM "work_{table}" WHERE symbol=? RETURNING 'DELETE',symbol,{day}""",
+            [symbol],
+        ).fetchall()
+        self._mark(table, rows)
+
+    def merge(self, table: str, rows: list[dict], *, replace: bool = False) -> int:
+        """按日线或通用业务键合并批次。重复业务键取批内最后值，未改变的行不发布。"""
+        if not rows:
+            return 0
+        cols = COLUMNS[table]
+        day, stamp, _ = fields(table)
+        daily = table == "daily_bar"
+        keys = ("symbol", "day") if daily else ("market", "identity_key")
+        unique = {tuple(r[k] for k in keys): r for r in rows}
+        rows = [dict(r) for r in unique.values()]
+        # 关系表移除后显式保留来源任务引用与日线约束。
+        jobs = {r["job_id"] for r in rows}
+        refs = self.execute(
+            "SELECT id FROM job WHERE id=ANY(%s) FOR KEY SHARE", (list(jobs),)
         )
-        if isinstance(statement, str):
-            for table in set(_RELATION.findall(statement)):
-                self._prepare(table.lower(), symbols, dates)
-        return super().execute(query, params, prepare=prepare, binary=binary)
+        if {r["id"] for r in refs} != jobs:
+            raise ValueError("unknown_job")
+        for r in rows:
+            if any(r.get(k) is None for k in (*keys, day, "provider", "symbol")):
+                raise ValueError("invalid_fact_key")
+            if daily:
+                low, opening, closing, high = (
+                    Decimal(str(r[k])) for k in ("low", "opening", "closing", "high")
+                )
+                if not (
+                    0 < low <= min(opening, closing) <= max(opening, closing) <= high
+                    and r.get("currency")
+                    and r.get("adjust")
+                ):
+                    raise ValueError("invalid_bar")
+            else:
+                r.setdefault("extra", {})
+        con = self._relation(
+            table,
+            {r["symbol"] for r in rows},
+            {_period(table, r[day]) for r in rows},
+            write=True,
+        )
+        if not daily:
+            ids = self.execute(
+                "SELECT nextval('parquet_record_id') AS id FROM generate_series(1,%s)",
+                (len(rows),),
+            )
+            for r, ident in zip(rows, ids, strict=True):
+                r["id"] = ident["id"]
+        now = datetime.now(UTC)
+        for r in rows:
+            r.setdefault(stamp, now)
+        arrays = []
+        select = []
+        for k, kind in cols.items():
+            vals = [_value(r.get(k), kind) for r in rows]
+            arrays.append(vals)
+            select.append(f'unnest(?::{TYPES.get(kind, "VARCHAR")}[]) AS "{k}"')
+        # 数值与单位、换手与分母必须成组覆盖，缺失的可选字段沿用已有值。
+        updates = {}
+        comparisons = []
+        for k in cols:
+            if k in (*keys, "id"):
+                continue
+            new, old = f'n."{k}"', f'o."{k}"'
+            value = f"coalesce({new},{old})"
+            if daily and k in ("volume", "volume_unit", "raw_volume"):
+                value = f"CASE WHEN n.volume IS NOT NULL OR n.raw_volume IS NOT NULL THEN {new} ELSE {old} END"
+            elif daily and k in ("turnover", "turnover_basis"):
+                value = f"CASE WHEN n.turnover IS NOT NULL THEN {new} ELSE {old} END"
+            elif k == "extra":
+                value = new if replace else "supplement(o.extra,n.extra)"
+            elif replace or k in (stamp, "job_id", "provider"):
+                value = new
+            updates[k] = value
+            if k not in (stamp, "job_id", "provider") or (replace and k == "provider"):
+                comparisons.append(f"({value}) IS DISTINCT FROM {old}")
+        join = " AND ".join(f'o."{k}"=n."{k}"' for k in keys)
+        assign = ",".join(f'"{k}"={v}' for k, v in updates.items())
+        query = f"""MERGE INTO "work_{table}" o USING (SELECT {",".join(select)}) n ON {join}
+            WHEN MATCHED AND ({" OR ".join(comparisons)}) THEN UPDATE SET {assign}
+            WHEN NOT MATCHED THEN INSERT BY NAME
+            RETURNING merge_action,symbol,{day}"""
+        changed = con.execute(query, arrays).fetchall()
+        self._mark(table, changed)
+        return len(changed)
 
     def commit(self) -> None:
-        """先生成文件并切换清单，再提交事务；失败的文件不参与后续读取。"""
+        """文件先于清单发布，冲突或写盘失败时回滚任务、水位及清单。"""
         try:
-            if self._root and self.info.transaction_status == TransactionStatus.INTRANS:
-                with self.cursor() as cur:
-                    cur.execute(
-                        "SELECT * FROM changed_partition ORDER BY dataset,symbol,period"
+            if self.info.transaction_status == TransactionStatus.INTRANS:
+                for key in sorted(self._dirty):
+                    publish(self, *key, self._versions[key])
+                for table, (ins, upd) in sorted(self._counts.items()):
+                    self.execute(
+                        "UPDATE parquet_stats SET inserted=inserted+%s,updated=updated+%s WHERE dataset=%s",
+                        (ins, upd, table),
                     )
-                    changes = cur.fetchall()
-                    for r in changes:
-                        key = (r["dataset"], r["symbol"], r["period"])
-                        publish(cur, self._root, *key, self._versions.get(key))
-                    # 事务表的 COPY 载入量从插入统计中扣除，只累计业务变更。
-                    for table in sorted({r["dataset"] for r in changes}):
-                        cur.execute(
-                            """INSERT INTO parquet_stats(dataset,inserted,updated)
-                            SELECT %s,n_tup_ins-%s,n_tup_upd FROM pg_stat_xact_user_tables
-                            WHERE relid=%s::regclass ON CONFLICT(dataset) DO UPDATE SET
-                            inserted=parquet_stats.inserted+excluded.inserted,
-                            updated=parquet_stats.updated+excluded.updated""",
-                            (table, self._hydrated.get(table, 0), table),
-                        )
             super().commit()
         except Exception:
             self.rollback()
             raise
-        self._reset()
+        finally:
+            self._reset()
 
     def rollback(self) -> None:
-        """丢弃事务私有视图与旧分区版本。"""
-        super().rollback()
-        self._reset()
+        """释放本次事务未发布的文件数据。"""
+        try:
+            super().rollback()
+        finally:
+            self._reset()
 
     def _reset(self):
+        if self._duck is not None:
+            self._context.__exit__(None, None, None)
+            self._duck = None
         self._versions.clear()
-        self._loaded.clear()
-        self._hydrated.clear()
-        self._root = None
+        self._dirty.clear()
+        self._counts.clear()
+        self._work.clear()
 
 
 def page(
     db: WarehouseConnection, table: str, scope: dict
 ) -> tuple[int, list[dict]] | None:
-    """清单按授权证券、日期剪枝，DuckDB 只返回当前页。已装载时沿用事务内最新值。"""
-    if table not in TABLES or table in db._loaded:
+    """只扫描可见分区，按市场、对象和日期分页。"""
+    if table not in TABLES:
         return None
-    import json
-
-    row = db.execute(
-        "SELECT id,pg_advisory_xact_lock_shared(7020,'parquet_store'::regclass::int) FROM parquet_store"
-    ).fetchone()
-    root = db.warehouse / row["id"] / table
-    files = db.execute(
-        """SELECT file_id FROM parquet_file WHERE dataset=%(table)s
-        AND period<=%(hi)s AND latest>=%(lo)s
-        AND (cardinality(%(symbols)s::text[])=0 OR symbol=ANY(%(symbols)s::text[]))
-        AND (%(filter)s='' OR symbol=%(filter)s)""",
-        {**scope, "table": table},
-    )
-    paths = [str(root / (r["file_id"] + ".parquet")) for r in files]
-    if not paths:
-        return 0, []
     day = fields(table)[0]
     daily = table == "daily_bar"
     market = "split_part(symbol,'.',1)" if daily else "market"
-    where = f"FROM facts WHERE {market}=ANY(?) AND {day} BETWEEN ? AND ?"
-    params = [scope["markets"], scope["lo"], scope["hi"]]
+    where = f'FROM "{table}" WHERE {market}=ANY(?) AND {day} BETWEEN ? AND ?'
+    args = [scope["markets"], scope["lo"], scope["hi"]]
+    symbols = scope["symbols"]
+    if symbols:
+        where += " AND symbol=ANY(?)"
+        args.append(symbols)
+    if scope["filter"]:
+        where += " AND symbol=?"
+        args.append(scope["filter"])
+        symbols = [scope["filter"]]
     if scope["subjects"]:
         where += " AND subject=ANY(?)"
-        params.append(scope["subjects"])
+        args.append(scope["subjects"])
     order = "symbol" if daily else "id DESC"
-    with engine() as con:
-        con.read_parquet(paths, hive_partitioning=False).create_view("facts")
-        count = con.execute("SELECT count(*) " + where, params).fetchone()[0]
-        result = con.execute(
-            f"SELECT * {where} ORDER BY {day} DESC,{order} LIMIT 50 OFFSET ?",
-            [*params, scope["offset"]],
-        )
-        names = [c[0] for c in result.description]
-        rows = [dict(zip(names, values, strict=True)) for values in result.fetchall()]
+    limits = {"symbols": symbols or None, "lo": scope["lo"], "hi": scope["hi"]}
+    count = db.facts(table, "SELECT count(*) AS n " + where, args, **limits)[0]["n"]
+    rows = db.facts(
+        table,
+        f"SELECT * {where} ORDER BY {day} DESC,{order} LIMIT 50 OFFSET ?",
+        [*args, scope["offset"]],
+        **limits,
+    )
     for r in rows:
         if daily:
             r.update(market=r["symbol"].split(".")[0], business_date=r["day"])
         else:
-            r.update(extra=json.loads(r["extra"]), fetched_at=r["updated_at"])
+            r.update(fetched_at=r["updated_at"])
     return count, rows
 
 

@@ -13,12 +13,13 @@ def advance(state: dict, bars: list[dict], params: Params) -> dict:
     """对最后一条有效日线递推一次。调用方保留足够的滚动窗口和独立股票状态。"""
     n = state["count"] = state.get("count", 0) + 1
     close = bars[-1]["closing"]
-    row = {}
-    for period in params.ma:
+    # 批量历史读取时均线和布林带已经由 DuckDB 窗口算出。单步评分沿用自定义参数。
+    row = bars[-1].get("rolling", {}).copy()
+    for period in () if "rolling" in bars[-1] else params.ma:
         if n >= period:
             row[f"ma{period}"] = fmean(b["closing"] for b in bars[-period:])
     period, multiple = params.boll
-    if n >= period:
+    if "rolling" not in bars[-1] and n >= period:
         values = [b["closing"] for b in bars[-period:]]
         mid = fmean(values)
         width = multiple * sqrt(fmean((x - mid) ** 2 for x in values))
@@ -111,18 +112,93 @@ def chips(bars: list[dict], *, output_from=None):
         }
 
 
+def register_indicators(con):
+    """按证券调用同一递推内核。DuckDB 只向业务层返回请求窗口的指标行。"""
+    from .tables import table_columns
+
+    def register(name, dataset, compute):
+        columns = {
+            k: ("BIGINT" if kind == "bigint" else "DOUBLE")
+            for k, kind in table_columns(dataset)
+            if k not in ("security_id", "trade_date")
+        }
+
+        def evaluate(bars, start):
+            if dataset == "技术指标":
+                for b in bars:
+                    b["rolling"] = {
+                        k: b[k] for k in ("ma5", "ma10", "ma20") if b[k] is not None
+                    }
+                    if b["ma20"] is not None:
+                        mid = b["ma20"]
+                        width = b["width"]
+                        b["rolling"].update(
+                            boll_mid=mid, boll_upper=mid + width, boll_lower=mid - width
+                        )
+                values = compute(bars)
+            else:
+                values = compute(bars, output_from=start)
+            return [
+                {"day": bar["day"], **{k: row.get(k) for k in columns}}
+                for bar, row in zip(bars, values, strict=True)
+                if bar["day"] >= start and row
+            ]
+
+        con.create_function(
+            name,
+            evaluate,
+            [
+                "STRUCT(day DATE, opening DOUBLE, high DOUBLE, low DOUBLE, closing DOUBLE, turnover DOUBLE, ma5 DOUBLE, ma10 DOUBLE, ma20 DOUBLE, width DOUBLE)[]",
+                "DATE",
+            ],
+            "STRUCT(day DATE,"
+            + ",".join(f"{k} {t}" for k, t in columns.items())
+            + ")[]",
+        )
+
+    register("technical_series", "技术指标", technical)
+    register("chip_series", "筹码分布", chips)
+
+
+def series(db, symbols, dataset, start, end, limit=None):
+    """DuckDB 按证券预热，MA 与布林带仅取截至当日的完整窗口，递推指标按日正序计算。"""
+    func = "technical_series" if dataset == "技术指标" else "chip_series"
+    return db.facts(
+        "daily_bar",
+        f"""
+        WITH bars AS (
+          SELECT symbol,day,opening::DOUBLE AS opening,high::DOUBLE AS high,low::DOUBLE AS low,
+                 closing::DOUBLE AS closing,turnover::DOUBLE AS turnover FROM daily_bar
+          WHERE symbol=ANY(?) AND day<=? AND adjust='none'
+          QUALIFY row_number() OVER (PARTITION BY symbol ORDER BY day DESC)<=?),
+        rolling AS (
+          SELECT *,CASE WHEN count(*) OVER w5=5 THEN avg(closing) OVER w5 END AS ma5,
+                 CASE WHEN count(*) OVER w10=10 THEN avg(closing) OVER w10 END AS ma10,
+                 CASE WHEN count(*) OVER w20=20 THEN avg(closing) OVER w20 END AS ma20,
+                 2*stddev_pop(closing) OVER w20 AS width
+          FROM bars WINDOW
+            w5 AS (PARTITION BY symbol ORDER BY day ROWS BETWEEN 4 PRECEDING AND CURRENT ROW),
+            w10 AS (PARTITION BY symbol ORDER BY day ROWS BETWEEN 9 PRECEDING AND CURRENT ROW),
+            w20 AS (PARTITION BY symbol ORDER BY day ROWS BETWEEN 19 PRECEDING AND CURRENT ROW))
+        SELECT * FROM (SELECT symbol,unnest({func}(list(struct_pack(day,opening,high,low,closing,turnover,ma5,ma10,ma20,width)
+               ORDER BY day),?)) AS point FROM rolling GROUP BY symbol) grouped ORDER BY symbol,point.day
+        """,
+        (symbols, end, limit or 2147483647, start),
+        symbols=symbols,
+        hi=end,
+    )
+
+
 def derive(db: Connection, window: Window):
     """取单个自选股截至窗口末日的日线预热，返回窗口内有有效指标的行。"""
     (symbol,) = window.symbols
-    bars = db.execute(
-        """SELECT day, opening::float8, high::float8, low::float8,
-        closing::float8, turnover::float8 FROM daily_bar
-        WHERE symbol=%s AND day<=%s AND adjust='none' ORDER BY day""",
-        (symbol, window.end), symbols={symbol},
-    ).fetchall()
-    compute = technical if window.dataset == "技术指标" else chips
+    # 在调用方释放数据库连接前完成查询，迭代时只投影已取回的结果。
+    points = series(db, [symbol], window.dataset, window.start, window.end)
     return (
-        dict(security_id=symbol, trade_date=str(bar["day"]), **values)
-        for bar, values in zip(bars, compute(bars))
-        if values and bar["day"] >= window.start
+        {
+            "security_id": symbol,
+            "trade_date": str(point["day"]),
+            **{k: v for k, v in point.items() if k != "day" and v is not None},
+        }
+        for point in (row["point"] for row in points)
     )

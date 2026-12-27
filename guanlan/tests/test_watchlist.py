@@ -466,7 +466,9 @@ def test_watchlist_crud_and_schedule_integration(cfg, monkeypatch):
         assert c.get("analysis/stocks/HK.00700").json()["daily"]["summary"]["bars_count"]
         with cfg.db() as db:
             for table in ("daily_bar", "daily_source", "sync_cursor", "research_revision"):
-                assert not db.execute(f"SELECT FROM {table} WHERE symbol='SH.600519'").fetchone()
+                assert not db.facts(
+                    table, f"SELECT 1 FROM {table} WHERE symbol='SH.600519'"
+                ).fetchone()
             assert not db.execute("SELECT FROM job WHERE id=%s", (jid,)).fetchone()
             assert not db.execute(
                 "SELECT FROM job WHERE payload::text LIKE '%SH.600519%' OR result::text LIKE '%SH.600519%'"

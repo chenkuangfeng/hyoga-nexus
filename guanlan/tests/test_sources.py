@@ -119,7 +119,9 @@ def test_fallback_job(cfg, monkeypatch, remove, daily_plan):
         result = row["result"][0]
         assert "private data" not in str(result)
         assert result["attempts"][0]["error"] == "network_error"
-        bars = db.execute("SELECT DISTINCT provider FROM daily_bar").fetchall()
+        bars = db.facts(
+            "daily_bar", "SELECT DISTINCT provider FROM daily_bar"
+        ).fetchall()
         if remove:
             assert result["error"] == "scope_changed" and not bars
         else:

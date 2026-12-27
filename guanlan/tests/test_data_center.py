@@ -1,5 +1,5 @@
 """隔离测试日线可见范围、监控和批量补缺。"""
-
+from fact_seed import revise
 from fastapi.testclient import TestClient
 from guanlan import jobs, schedules
 from guanlan.api import create_app
@@ -78,7 +78,8 @@ def test_batch_rechecks_watchlist(cfg, monkeypatch):
 
     with cfg.db() as db:
         seed_market(db)
-        db.execute("""DELETE FROM daily_bar WHERE day='2026-01-08';
+        revise(db, "DELETE FROM daily_bar WHERE day='2026-01-08'")
+        db.execute("""
              INSERT INTO watchlist_item(symbol,market,name)
              VALUES ('SH.600004','SH','甲'),('SH.600005','SH','乙')""")
         schedules.update_task(

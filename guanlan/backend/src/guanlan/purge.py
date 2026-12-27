@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 
 from .collection.tables import DATASET_TABLES
 from .service import audit
+from .warehouse import TABLES
 from .watchlist import _lock_symbol
 
 
@@ -134,16 +135,22 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
                 ),
             )
             continue
-        db.execute(sql.SQL("DELETE FROM {} WHERE symbol=%s").format(sql.Identifier(table)), (symbol,), symbols={symbol})
+        if table in TABLES:
+            db.remove(table, symbol)
+        else:
+            db.execute(
+                sql.SQL("DELETE FROM {} WHERE symbol=%s").format(sql.Identifier(table)),
+                (symbol,),
+            )
     db.execute("DELETE FROM research_revision WHERE symbol=%s", (symbol,))
     # 先释放业务表的 job_id 外键，再移除专属任务。
     if dedicated and shared:
         for table in protected - {"daily_source"}:
-            refs = db.execute(
-                sql.SQL("SELECT DISTINCT job_id FROM {} WHERE symbol=%s").format(
-                    sql.Identifier(table)
-                ),
+            refs = db.facts(
+                table,
+                f'SELECT DISTINCT job_id FROM "{table}" WHERE symbol=%s',
                 (symbol,),
+                symbols={symbol},
             )
             keep = {r["job_id"] for r in refs}
             dedicated = [j for j in dedicated if j not in keep]

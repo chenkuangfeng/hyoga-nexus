@@ -1,7 +1,7 @@
 """隔离数据库校验全市场范围、行情复用和显式回填。"""
-
 from datetime import date, datetime
 
+from fact_seed import bars, revise
 from fastapi.testclient import TestClient
 from guanlan import jobs, purge, watchlist
 from guanlan.api import create_app
@@ -19,10 +19,8 @@ def seed_market(db):
                ('SH','SH.600005','2026-01-05','csv','b',1,'缺数','2026-01-02'),
                ('SH','SH.900001','2026-01-05','csv','c',1,'非A股','2026-01-02');
         INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
-        VALUES ('SH','2026-01-08','2026-01-08','csv','a',1,true);
-        INSERT INTO daily_bar(symbol,day,fetched_at,provider,currency,adjust,opening,high,low,closing,job_id)
-        SELECT 'SH.600004',d,now(),'csv','CNY','none',10,32,5,12,1
-        FROM generate_series('2026-01-02'::date,'2026-01-08'::date,interval '1 day') d""")
+        VALUES ('SH','2026-01-08','2026-01-08','csv','a',1,true)""")
+    bars(db, "SH.600004", date(2026, 1, 2), 7)
 
 
 def test_universe(cfg, monkeypatch):
@@ -68,7 +66,10 @@ def test_universe(cfg, monkeypatch):
         watchlist.remove_item(db, "SH.600004")
         archive = db.execute("SELECT archived_at FROM watchlist_archive").fetchone()
         assert purge.purge_archive(db, "SH.600004", archive["archived_at"])
-        assert db.execute("SELECT count(*) n FROM daily_bar").fetchone()["n"] == 7
+        assert (
+            db.facts("daily_bar", "SELECT count(*) n FROM daily_bar").fetchone()["n"]
+            == 7
+        )
         assert not engine.enqueue(
             db,
             "universe",
@@ -168,7 +169,7 @@ def test_extended_market_inputs(cfg, monkeypatch):
     monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
     with cfg.db() as db:
         seed_market(db)
-        db.execute("UPDATE daily_bar SET turnover=0.10")
+        revise(db, "UPDATE daily_bar SET turnover=0.10")
         plan = Selection(
             source="auto",
             exchanges=["SH"],
@@ -289,9 +290,12 @@ def test_recent_gaps(cfg):
         db.execute("""INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
             SELECT 'SH',d,d,'csv',d::text,1,true FROM generate_series(
             '2026-01-04'::date,'2026-01-07'::date,interval '1 day') d;
-            DELETE FROM daily_bar WHERE day BETWEEN '2026-01-03' AND '2026-01-06';
+
             INSERT INTO security_status(market,symbol,business_date,provider,identity_key,job_id,suspended)
             VALUES ('SH','SH.600004','2026-01-04','csv','s',1,true)""")
+        revise(
+            db, "DELETE FROM daily_bar WHERE day BETWEEN '2026-01-03' AND '2026-01-06'"
+        )
         assert universe.recent_gaps(db, "日线", "SH.600004", DAY) == [
             (date(2026, 1, 5), date(2026, 1, 6))
         ]
@@ -348,7 +352,12 @@ def test_minute_overlap(cfg, monkeypatch):
     assert jobs.run_one(cfg)
     assert calls == ["分钟", "分钟"]
     with cfg.db() as db:
-        assert db.execute("SELECT count(*) AS n FROM minute_bar").fetchone()["n"] == 1
+        assert (
+            db.facts("minute_bar", "SELECT count(*) AS n FROM minute_bar").fetchone()[
+                "n"
+            ]
+            == 1
+        )
 
 
 def test_latest_period_requests():

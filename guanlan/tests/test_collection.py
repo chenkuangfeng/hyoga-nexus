@@ -1,11 +1,11 @@
 """六个适配器和分组采集闭环仅使用本地样本与隔离 PostgreSQL。"""
-
 import json
 import os
 from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
+from fact_seed import revise
 from fastapi.testclient import TestClient
 from guanlan import jobs
 from guanlan.api import create_app
@@ -863,7 +863,7 @@ def test_adjust_factor_fallback(cfg, browser, monkeypatch, failure):
     row = browser.get("datasets/复权因子").json()["rows"][0]
     assert row["body"]["method"] == "back_close_ratio" and float(row["body"]["factor"]) == 2
     with cfg.db() as db:
-        assert not db.execute("SELECT 1 FROM daily_bar").fetchone()
+        assert not db.facts("daily_bar", "SELECT 1 FROM daily_bar").fetchone()
         assert db.execute("SELECT dataset FROM sync_cursor").fetchall() == [
             {"dataset": "复权因子:back_close_ratio"}
         ]
@@ -1670,7 +1670,7 @@ def test_duplicate_daily_window(cfg, browser, monkeypatch, source, closing):
     log = browser.get("schedules/prices/logs").json()[0]
     assert log["result"][0]["attempts"][0] == {"provider": "eastmoney", "error": "invalid_bar"}
     with cfg.db() as db:
-        rows = db.execute("SELECT provider FROM daily_bar").fetchall()
+        rows = db.facts("daily_bar", "SELECT provider FROM daily_bar").fetchall()
         if source == "auto":
             assert log["state"] == "succeeded"
             assert rows == [{"provider": "tencent"}]
@@ -1720,7 +1720,7 @@ def test_negative_daily_batch(cfg, browser, monkeypatch, tmp_path, source):
     assert log["state"] == "failed"
     assert log["result"][0]["error"] == "invalid_bar"
     with cfg.db() as db:
-        assert not db.execute("SELECT 1 FROM daily_bar").fetchone()
+        assert not db.facts("daily_bar", "SELECT 1 FROM daily_bar").fetchone()
         assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
 
 
@@ -1747,11 +1747,13 @@ def test_daily_metadata_revision(cfg, browser, monkeypatch, source):
     for i, change in enumerate((None, "currency='HKD'", "adjust='qfq'", "volume_unit='share'")):
         if change:
             with cfg.db() as db:
-                db.execute("UPDATE daily_bar SET " + change)
+                revise(db, "UPDATE daily_bar SET " + change)
         assert browser.post("schedules/prices/run", headers={"Idempotency-Key": str(i)}).is_success
         assert jobs.run_one(cfg)
         with cfg.db() as db:
-            rows = db.execute("SELECT day,currency,adjust,volume_unit FROM daily_bar").fetchall()
+            rows = db.facts(
+                "daily_bar", "SELECT day,currency,adjust,volume_unit FROM daily_bar"
+            ).fetchall()
             assert rows == [{"day": day, "currency": "CNY", "adjust": "none", "volume_unit": "lot_100"}]
 
 
@@ -1772,8 +1774,9 @@ def test_daily_group_replacement(cfg, browser):
             return store_daily(db, task, "SH", "csv", rows)
 
         def check(raw, unit, shares, rate, basis):
-            row = db.execute(
-                "SELECT raw_volume,volume_unit,volume,turnover,turnover_basis FROM daily_bar"
+            row = db.facts(
+                "daily_bar",
+                "SELECT raw_volume,volume_unit,volume,turnover,turnover_basis FROM daily_bar",
             ).fetchone()
             assert tuple(row.values()) == (raw, unit, shares, rate, basis)
 
@@ -1948,8 +1951,9 @@ def test_grouped_indicators(cfg, browser, monkeypatch):
                 ).fetchone()["theme_id"]
                 == "BK2"
             )
-        latest = db.execute(
-            "SELECT * FROM technical_daily ORDER BY trade_date DESC LIMIT 1"
+        latest = db.facts(
+            "technical_daily",
+            "SELECT * FROM technical_daily ORDER BY trade_date DESC LIMIT 1",
         ).fetchone()
         assert (
             latest["ma5"] == 47
@@ -1957,8 +1961,8 @@ def test_grouped_indicators(cfg, browser, monkeypatch):
             and latest["rsi14"] == 100
         )
         assert latest["macd"] is not None and latest["k"] > 50
-        chip = db.execute(
-            "SELECT * FROM chip_daily ORDER BY trade_date DESC LIMIT 1"
+        chip = db.facts(
+            "chip_daily", "SELECT * FROM chip_daily ORDER BY trade_date DESC LIMIT 1"
         ).fetchone()
         assert chip["sample_days"] == 40 and 0 < chip["profit_ratio"] < 1
         assert not db.execute("SELECT 1 FROM research_revision").fetchone()
