@@ -75,7 +75,6 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
         : `${tab.title} · 本地`;
     case "/jobs":
       return tab.title;
-    case "/daily":
     case "/monitor":
     case "/screening":
       return tab.title;

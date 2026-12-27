@@ -187,7 +187,12 @@ class StockSyncConflict(Exception):
 
 
 def enqueue_stock(
-    db: Connection, symbol: str, key: str, groups: set[str] | None = None
+    db: Connection,
+    symbol: str,
+    key: str,
+    groups: set[str] | None = None,
+    *,
+    dataset: str | None = None,
 ) -> dict | None:
     """锁定自选行，默认全量。无效分组抛 ValueError，在途范围不同抛 StockSyncConflict。"""
     row = db.execute(
@@ -201,6 +206,11 @@ def enqueue_stock(
         ds for ds in OWNER
         if not is_market_wide("auto", ds) and row["market"] in available_markets("auto", ds)
     ]
+    if dataset is not None:
+        # 监控只允许用户确认的一项，不能隐式扩大到整个采集分组。
+        if groups is not None or dataset not in datasets:
+            raise ValueError("invalid_input")
+        datasets = [dataset]
     if groups is not None:
         if (
             not groups

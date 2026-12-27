@@ -1,4 +1,4 @@
-import { DailyPage, MonitorPage } from "./pages/DataCenter";
+import { MonitorPage } from "./pages/DataCenter";
 import { ScreenerPage } from "./screening/ScreenerPage";
 import {DatasetsPage} from "./pages/DatasetsPage";
 import { createRoot } from "react-dom/client";
@@ -6,7 +6,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { App, Badge, Button, ConfigProvider, Space, Spin, Tooltip } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import {
-  LineChartOutlined,
   DashboardOutlined,
   BgColorsOutlined,
   DatabaseOutlined,
@@ -101,7 +100,6 @@ const MENU_GROUPS: MenuGroupDef[] = [
     icon: <DatabaseOutlined />,
     children: [
       { key: "/monitor", title: "数据监控", icon: <DashboardOutlined /> },
-      { key: "/daily", title: "日线数据", icon: <LineChartOutlined /> },
       { key: "/datasets", title: "数据浏览", icon: <DatabaseOutlined /> },
     ],
   },
@@ -150,7 +148,6 @@ function parseHashKey(): TabKey | null {
     raw === "/watchlist" ||
     raw === "/screening" ||
     raw === "/monitor" ||
-    raw === "/daily" ||
     raw === "/datasets" ||
     raw === "/jobs" ||
     raw === "/tasks" ||
@@ -665,8 +662,7 @@ function WorkspaceShell({
             </div>
           )}
 
-          {currentTab.key === "/monitor" && <MonitorPage navigate={openStaticTab} />}
-          {currentTab.key === "/daily" && <DailyPage navigate={openStaticTab} colorScheme={themeSettings.colorScheme} />}
+          {currentTab.key === "/monitor" && <MonitorPage navigate={openStaticTab} colorScheme={themeSettings.colorScheme} />}
 
           {currentTab.key === "/datasets" && (
             <DatasetsPage tasks={data.schedules ?? []} />

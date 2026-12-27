@@ -7,7 +7,15 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from cryptography.fernet import Fernet
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+)
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,7 +26,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import jobs, market, purge, schedules, service, watchlist
 from .background import background
-from .collection import coverage, engine, monitor, query, universe
+from .collection import coverage, engine, monitor, quality, query, universe
 from .collection.catalog import Selection, supported
 from .config import Settings
 from .research.api import router as research_router
@@ -37,6 +45,13 @@ class GapBatch(BaseModel):
     """一次只允许一个计划内至多一百个缺口。"""
 
     items: list[GapItem] = Field(min_length=1, max_length=100)
+
+
+class QualityRepair(BaseModel, extra="forbid"):
+    """在当前自选和已配置监控范围内修复单个数据集。"""
+
+    symbol: watchlist.SymbolStr
+    dataset: Literal["技术指标", "估值", "资金分档", "复权因子", "股本", "指标"]
 
 
 class StockSyncRequest(BaseModel):
@@ -505,13 +520,75 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         """按业务表汇总本地数据与采集表现。"""
         return monitor.report(db)
 
+    @app.get("/api/v1/monitor/quality")
+    def monitor_quality(
+        market: str = "",
+        watch: bool = False,
+        sector: str = "",
+        db: Connection = authenticated,
+    ):
+        """质量快照与任务执行状态，读取不会触发联网。"""
+        return quality.overview(db, market, watch, sector)
+
+    @app.post("/api/v1/monitor/check", status_code=202)
+    def check_quality(
+        background_tasks: BackgroundTasks, db: Connection = authenticated
+    ):
+        """仅在后台核对本地数据。已有检查时由数据库会话锁合并。"""
+        background_tasks.add_task(quality.scan, cfg, True)
+        return {"accepted": True}
+
+    @app.post("/api/v1/monitor/repair/run", status_code=202)
+    def repair_quality(
+        item: QualityRepair,
+        db: Connection = authenticated,
+    ):
+        """复用自选单股队列。只执行指定数据集，仍需在执行时复核自选成员。"""
+        scope = quality.scope_for(db)
+        if not scope or item.symbol not in scope["limits"][item.dataset]:
+            raise HTTPException(409, "scope_changed")
+        try:
+            result = engine.enqueue_stock(
+                db, item.symbol, f"quality:{uuid4()}", dataset=item.dataset
+            )
+        except ValueError as exc:
+            raise HTTPException(422, "unsupported_source") from exc
+        except engine.StockSyncConflict as exc:
+            raise HTTPException(409, "stock_sync_conflict") from exc
+        if not result:
+            raise HTTPException(409, "scope_changed")
+        return result
+
     @app.get("/api/v1/daily-data")
     def daily_data(
-        keyword: str = "", page: int = 1, symbol: str = "",
-        lower: date | None = None, upper: date | None = None, db: Connection = authenticated,
+        keyword: str = "",
+        page: int = 1,
+        symbol: str = "",
+        market: str = "",
+        watch: bool = False,
+        issue: str = "",
+        worst: bool = False,
+        sector: str = "",
+        hit: date | None = None,
+        lower: date | None = None,
+        upper: date | None = None,
+        db: Connection = authenticated,
     ):
         """按计划与本地名录核对日线，指定证券时返回日线明细。"""
-        return monitor.daily(db, keyword, page, symbol, lower, upper)
+        return monitor.daily(
+            db,
+            keyword,
+            page,
+            symbol,
+            lower,
+            upper,
+            market,
+            watch,
+            issue,
+            worst,
+            sector,
+            hit,
+        )
 
     @app.post("/api/v1/daily-data/repair/run", status_code=202)
     def repair_batch(

@@ -45,6 +45,13 @@ def main() -> None:
         with cfg.db() as db:
             print(vacuum(db))
         return
+    if cmd == "scheduler":
+        # 单独部署时也在独立线程做本地质量检查，不拖延调度心跳。
+        from threading import Thread
+
+        from .background import quality_loop
+
+        Thread(target=quality_loop, args=(cfg,), daemon=True).start()
     if cmd in ("worker", "scheduler"):
         while True:
             if cmd == "worker":
