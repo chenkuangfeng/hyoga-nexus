@@ -1,0 +1,50 @@
+.gl-stock-focus {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.gl-stock-focus > * {
+  min-width: 0;
+}
+.gl-trend {
+  display: grid;
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.gl-trend-head,
+.gl-trend-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.gl-trend-metrics {
+  padding: 12px 0;
+  border-block: 1px solid var(--gl-border);
+  color: var(--gl-muted);
+}
+.gl-trend-metrics > div {
+  flex: 1;
+}
+.gl-trend-metrics strong,
+.gl-trend-head strong {
+  display: block;
+  color: var(--gl-text);
+  font-size: 19px;
+}
+.gl-stock-focus summary,
+.gl-stock-coverage summary {
+  cursor: pointer;
+}
+.gl-stock-coverage {
+  margin: 0 0 16px;
+}
+.gl-stock-coverage summary {
+  padding-block: 8px;
+}
+@media (min-width: 1280px) {
+  .gl-stock-focus {
+    grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr);
+  }
+}
