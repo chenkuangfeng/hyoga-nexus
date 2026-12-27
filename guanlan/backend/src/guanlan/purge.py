@@ -93,7 +93,6 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
     ).rowcount:
         return False
     db.execute("DELETE FROM security_quality_summary WHERE symbol=%s", (symbol,))
-    db.execute("DELETE FROM collection_checkpoint WHERE symbol=%s", (symbol,))
     _clean_legacy_scopes(db, symbol)
     dedicated = _clean_jobs(db, symbol)
     extra = [

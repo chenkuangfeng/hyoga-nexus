@@ -22,7 +22,6 @@ from ..service import audit
 from ..warehouse import TABLES as PARQUET_TABLES
 from . import (
     calendars,
-    checkpoint,
     closing,
     coverage,
     events,
@@ -804,7 +803,7 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, st
         (exchanges, lo, hi) for bounds, exchanges in groups.items()
         for lo, hi in _event_windows(start, end, *bounds)
     ]
-    for index, (exchanges, lo, hi) in enumerate(segments):
+    for exchanges, lo, hi in segments:
         batches = {m: {} for m in exchanges}
         for n, row in enumerate(events.collect(call, ds, exchanges, lo, hi, stock)):
             if n and n % 2000 == 0:
@@ -822,8 +821,6 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, st
                 if rows:
                     written += store(db, task, ds, market, "eastmoney", list(rows.values()))
                 _advance_cursors(db, ds, market, symbols, lo, hi)
-            if index == len(segments) - 1:
-                checkpoint.save(db, task, "eastmoney", stock)
             guard(db, task, progress)
         item["received"] += sum(len(rows) for rows in batches.values())
         item["written"] += written
@@ -886,7 +883,6 @@ def _collect_snapshot(cfg, task, progress: int, call, day: date, item: dict, ds:
                     AND NOT (identity_key=ANY(%s::text[]))""", (market, day, source, list(rows))
             ).rowcount
             written += store(db, task, ds, market, source, list(rows.values()))
-        checkpoint.save(db, task, source, None)
         guard(db, task, progress)
     item.update(received=sum(map(len, batches.values())), written=written)
 
@@ -959,9 +955,6 @@ def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring):
                     _advance_cursors(db, ds, market, symbols, business, business)
             else:
                 _advance_cursors(db, ds, market, list(valid), end, end)
-            if task.get("resume_key"):
-                for code in valid:
-                    checkpoint.save(db, task, source, code, checkpoint.unit(task, ds, market, code, None, None))
             guard(db, task, progress)
         for symbol, rows in valid.items():
             outcomes[symbol] = {
@@ -1295,14 +1288,7 @@ def run(cfg, task):
         with cfg.db() as db:
             guard(db, task, progress)
 
-    completed = {}
     policies = task["payload"].get("stock_policies", {})
-    if ((task.get("schedule_code") or (policies and not force))
-            and not (repair or batch_repairs or snapshot or quotes) and plan["source"] != "csv"):
-        with cfg.db() as db:
-            if not sync.heartbeat(db, task, 10):
-                return
-            completed = checkpoint.prepare(db, task)
     tracker = task["dataset_tracker"] = DatasetProgress(parts, history_index, recurring, scheduled_days)
     status_missing = {}
     restoring = wide and initialize and plan["source"] != "csv" and ("交易状态", None) in tracker.rows
@@ -1324,18 +1310,6 @@ def run(cfg, task):
     status_until = 0
     status_done = set()
     offline_batches = set()
-    # 只删去有同范围事务提交证明的当日项；缺失项仍在原索引处按股回退。
-    if completed and wide:
-        for offset, members in list(batches.items()):
-            ds, market = parts[offset][:2]
-            if ds not in ("估值", "资金分档") or recurring:
-                continue
-            remaining = [s for s in members if not completed.get(
-                checkpoint.unit(task, ds, market, s, None, None)
-            )]
-            del batches[offset]
-            if len(remaining) > 1:
-                batches[offset + members.index(remaining[0])] = remaining
     history_until = history_index
     history_covered = set()
     outcomes = {}
@@ -1392,20 +1366,6 @@ def run(cfg, task):
                     item["error"] = "scope_changed"
                     break
             task.pop("daily_ranges", None)
-            task["resume_key"] = checkpoint.unit(
-                task, ds, market, symbol, member_batches.get(index), item.get("phase"),
-            )
-            prior = completed.get(task["resume_key"])
-            if prior and prior in candidates(plan["source"], ds, market):
-                try:
-                    with cfg.db() as db:
-                        guard(db, task, progress)
-                        if sources.allowed(db, prior, ds):
-                            item["skipped"] = "committed"
-                            continue
-                except Stopped:
-                    item["error"] = "scope_changed"
-                    break
             if historical:
                 if index >= history_until:
                     history_until = closing.block_end(parts, index, len(parts))
@@ -1700,7 +1660,6 @@ def run(cfg, task):
                                 'WHERE symbol=%s AND business_date BETWEEN %s AND %s',
                                 (symbol, start, window_end),
                             ).fetchone()["day"]
-                        cache["public_pending"] = set()
                         cache["observed"] = {}
                         cache["public_starts"] = {}
                         cache["requested"] = {}
@@ -1887,10 +1846,6 @@ def run(cfg, task):
                                 )
                         if cache["public_starts"]:
                             feeds.public.record_starts(db, ds, market, cache["public_starts"])
-                        if not item.get("failed") and not cache["public_pending"] and (
-                            ds in DATASETS or len(completed_windows) == len(window_groups)
-                        ):
-                            checkpoint.save(db, task, source, symbol)
                         guard(db, task, progress)
                 except Stopped:
                     stopped = True
@@ -1921,6 +1876,4 @@ def run(cfg, task):
                 "UPDATE job SET state=%s,result=%s,finished_at=now(),lease_until=NULL WHERE id=%s",
                 (state, Jsonb(results), task["id"]),
             )
-            if state == "succeeded":
-                checkpoint.finish(db, task)
             audit(db, "collection_" + state)

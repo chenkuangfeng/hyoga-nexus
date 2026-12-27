@@ -1,11 +1,11 @@
-"""所有计划的策略覆盖、已交付单元恢复和来源请求裁剪，仅使用隔离数据。"""
+"""所有计划的策略覆盖、中断后按水位恢复和来源请求裁剪，仅使用隔离数据。"""
 
 from datetime import date, datetime, timedelta
 
 import pytest
 from fact_seed import bars
 from guanlan import jobs, schedules
-from guanlan.collection import checkpoint, engine, feeds_ext, public
+from guanlan.collection import engine, feeds_ext, public
 from guanlan.collection.catalog import GROUPS, OWNER, Selection
 from guanlan.collection.tables import INCREMENTAL_STRATEGY, incremental_ranges
 from guanlan.collection.tet import Fetcher
@@ -27,15 +27,6 @@ def run(cfg, code, key, now=NOW):
 def test_every_plan_has_incremental_policy():
     assert len(GROUPS) == 13 and len(OWNER) == 105
     assert set(INCREMENTAL_STRATEGY) == set(OWNER)
-    for code, names in GROUPS.items():
-        for ds in names.split():
-            task = {"schedule_code": code, "resume_scope": "test"}
-            key = checkpoint.unit(task, ds, "SH", A, None, None)
-            if ds in checkpoint.LIVE or ds in {"技术指标", "筹码分布", "日历"}:
-                assert key is None
-            if key:
-                assert key != checkpoint.unit(task, ds, "SH", B, None, None)
-    assert {"分钟", "行情快照", "港股分钟", "汇率", "盘口快照"} <= checkpoint.LIVE
     for ds, strategy in INCREMENTAL_STRATEGY.items():
         if strategy == "period_upsert":
             old = date(2021, 1, 1)
@@ -50,12 +41,13 @@ def test_every_plan_has_incremental_policy():
 
 
 @pytest.mark.parametrize("change", ["resume", "source", "date", "years"])
-def test_fixed_stock_checkpoint(cfg, monkeypatch, change):
-    calls = []
+def test_fixed_stock_cursor(cfg, monkeypatch, change):
+    calls, starts = [], []
 
     def fetch(q, *_):
         (symbol,) = q.symbols
         calls.append(symbol)
+        starts.append(q.start)
         if len(calls) == 2:
             with cfg.db() as db:
                 assert schedules.stop_active(db, "reports")
@@ -72,9 +64,6 @@ def test_fixed_stock_checkpoint(cfg, monkeypatch, change):
         schedules.update_task(db, "reports", collection=plan)
     assert run(cfg, "reports", "pause")["state"] == "cancelled"
     with cfg.db() as db:
-        assert [
-            r["symbol"] for r in db.execute("SELECT symbol FROM collection_checkpoint")
-        ] == [A]
         assert [r["symbol"] for r in db.execute("SELECT symbol FROM sync_cursor")] == [
             A
         ]
@@ -86,14 +75,10 @@ def test_fixed_stock_checkpoint(cfg, monkeypatch, change):
     job = run(cfg, "reports", "resume", NOW + timedelta(days=int(change == "date")))
     assert job["state"] == "succeeded", job["result"]
     # 扩档的首股分历史前段和近期修订两次请求，未提交的次股从完整范围开始。
-    expected = {"resume": [B], "years": [A, A, B]}
+    expected = {"years": [A, A, B]}
     assert calls[2:] == expected.get(change, [A, B])
-    with cfg.db() as db:
-        assert not db.execute("SELECT 1 FROM collection_checkpoint").fetchone()
     if change == "resume":
-        assert job["dataset_progress"][0]["skipped"] == 1
-        assert run(cfg, "reports", "refresh")["state"] == "succeeded"
-        assert calls[-2:] == [A, B]
+        assert starts[2] > starts[0] and starts[3] == starts[1]
 
 
 def test_public_periods_and_targets():
@@ -153,9 +138,9 @@ def test_board_resume(cfg, monkeypatch):
     assert run(cfg, "boards", "pause", now)["state"] == "cancelled"
     resumed = run(cfg, "boards", "resume", now)
     assert resumed["state"] == "succeeded", resumed["result"]
-    assert resumed["dataset_progress"][0]["skipped"] == 1
-    assert batches[1] == batches[2] and batches[0] not in batches[2:]
-    assert [len(b) for b in batches] == [10, 10, 10, 1]
+    # 成员为完整快照，重新观测全部批次。
+    assert batches[:2] == batches[2:4]
+    assert [len(b) for b in batches] == [10, 10, 10, 10, 1]
 
 
 def test_chips_skip_and_revision(cfg):

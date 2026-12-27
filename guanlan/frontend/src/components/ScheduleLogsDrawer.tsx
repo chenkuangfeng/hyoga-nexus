@@ -32,7 +32,6 @@ export const JOB_STATE_META: Record<
 };
 
 const SKIP_LABELS: Record<string, string> = {
-  committed: "上次已提交，续采跳过",
   covered: "已覆盖或无需补采",
   gap_unavailable: "当前无可补采缺口",
   no_new_bars: "没有新增日线",

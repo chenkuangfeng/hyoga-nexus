@@ -284,7 +284,6 @@ def extract(
     jobs = list(requests_for(
         name, symbols, start, end, cache.get("targets", {}), cache.get("observed"), cache.get("requested")
     ))
-    cache["public_pending"] = set(range(len(jobs)))
     if not jobs:
         return
     for i, row in sdk(call, name, [kw for _, _, kw in jobs]):
@@ -301,7 +300,6 @@ def extract(
             starts[subject] = min(lo, starts.get(subject, lo))
         if spec.scope == "fund" and actual.year != int(params["date"]):
             continue
-        cache["public_pending"].discard(i)
         yield mapped
 
 def record_starts(db, name: str, market: str, starts: dict) -> None:

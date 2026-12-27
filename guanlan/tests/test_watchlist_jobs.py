@@ -85,7 +85,7 @@ def test_quote_guard(cfg, monkeypatch, action):
 
 
 def test_stock_plan_resume(cfg, monkeypatch):
-    """两个来源使用不同窗口和频率，中途取消后保留前一组提交，强刷不读断点。"""
+    """两个来源使用不同窗口和频率，中途取消后保留前一组提交，强刷重新采集。"""
     seen, slots = [], []
     with cfg.db() as db:
         watchlist.add_items(db, watchlist.WatchlistAddRequest(symbols=[STOCK]))
@@ -118,8 +118,7 @@ def test_stock_plan_resume(cfg, monkeypatch):
             job = db.execute("SELECT * FROM job WHERE id=%s", (jid,)).fetchone()
             assert job["state"] == ("cancelled" if key == "pause" else "succeeded"), job["result"]
             if key == "resume":
-                assert job["result"][0]["skipped"] == "committed"
-                assert not db.execute("SELECT 1 FROM collection_checkpoint WHERE symbol=%s", (STOCK,)).fetchone()
+                assert job["result"][0]["skipped"] == "covered"
     assert slots == [("baostock", 23), ("eastmoney", 48), ("eastmoney", 48),
                      ("baostock", 23), ("eastmoney", 48)]
     for provider, first, last in seen:
