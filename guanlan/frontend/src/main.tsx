@@ -377,7 +377,7 @@ function WorkspaceShell({
     queryKey: ["workspace"],
     queryFn: () => request<WorkspaceData>("workspace"),
     refetchInterval: (q) =>
-      q.state.data?.jobs.some((j) => ["queued", "running"].includes(j.state))
+      activeKey !== "/jobs" && q.state.data?.jobs.some((j) => ["queued", "running"].includes(j.state))
         ? 1500
         : q.state.data
           ? 30000
@@ -451,7 +451,7 @@ function WorkspaceShell({
     );
   }
 
-  if (isError) {
+  if (isError && !data) {
     return (
       <main className="gl-center">
         <Button onClick={() => void refetch()}>连接失败，重新连接</Button>
@@ -613,7 +613,7 @@ function WorkspaceShell({
                     runningJobs,
                     credentials: data.credentials.length,
                   }}
-                  refreshing={isFetching}
+                  refreshing={isFetching && activeKey !== "/jobs"}
                   onSelect={setActiveKey}
                   onClose={closeTab}
                   onCloseOthers={closeOtherTabs}
@@ -651,7 +651,7 @@ function WorkspaceShell({
               jobs={data.jobs}
               watchSymbols={watchSymbols}
               busy={busy}
-              refreshing={isFetching}
+              pendingPath={busy ? mutation.variables?.path : undefined}
               read={request}
               onRefresh={() => void refetch()}
               onGoToWatchlist={() => openStaticTab("/watchlist")}

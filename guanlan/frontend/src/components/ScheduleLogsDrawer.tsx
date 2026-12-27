@@ -2,7 +2,6 @@ import {
   Alert,
   Button,
   Drawer,
-  Progress,
   Space,
   Table,
   Tag,
@@ -10,6 +9,7 @@ import {
 } from "antd";
 import { ReloadOutlined, StopOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
+import { JobProgress } from "./JobProgress";
 import { providerName } from "../providers";
 import type { Job, ScheduleTask } from "../types";
 
@@ -114,7 +114,7 @@ export function renderJobExpandedRow(job: Job) {
 
 interface ScheduleLogsDrawerProps {
   task: ScheduleTask | null;
-  busy: boolean;
+  pendingPath?: string;
   read: <T = unknown>(path: string) => Promise<T | null>;
   onClose: () => void;
   onCancelJob: (jobId: number) => void;
@@ -126,17 +126,20 @@ interface ScheduleLogsDrawerProps {
  */
 export function ScheduleLogsDrawer({
   task,
-  busy,
+  pendingPath,
   read,
   onClose,
   onCancelJob,
 }: ScheduleLogsDrawerProps) {
-  const { data, error, isFetching, refetch } = useQuery<Job[] | null>({
+  const { data, error, isLoading, refetch } = useQuery<Job[] | null>({
     queryKey: ["schedule-logs", task?.code],
     enabled: Boolean(task),
     queryFn: () => read<Job[]>(`schedules/${task!.code}/logs?limit=30`),
+    // 当前计划已有进度轮询。仅当日志先于工作台发现其他活动任务时补查。
     refetchInterval: (q) =>
-      q.state.data?.some((j) => ["queued", "running"].includes(j.state))
+      q.state.data?.some((j) =>
+        j.id !== task?.active_job?.id && ["queued", "running"].includes(j.state)
+      )
         ? 2000
         : false,
   });
@@ -150,7 +153,7 @@ export function ScheduleLogsDrawer({
       extra={
         <Button
           size="small"
-          icon={<ReloadOutlined spin={isFetching} />}
+          icon={<ReloadOutlined spin={isLoading} />}
           onClick={() => void refetch()}
         >
           刷新日志
@@ -174,13 +177,13 @@ export function ScheduleLogsDrawer({
             </Typography.Text>
           </div>
 
-          {error ? (
+          {error && !data ? (
             <Alert type="warning" showIcon message="历史日志读取失败" />
           ) : (
             <Table<Job>
               size="small"
               rowKey="id"
-              loading={isFetching}
+              loading={isLoading}
               scroll={{ x: 640 }}
               dataSource={data ?? []}
               pagination={{ pageSize: 10, showSizeChanger: false }}
@@ -246,7 +249,7 @@ export function ScheduleLogsDrawer({
                   dataIndex: "progress",
                   width: 115,
                   render: (_, job) => (
-                    <Progress percent={job.progress} size="small" />
+                    <JobProgress job={job} />
                   ),
                 },
                 {
@@ -260,7 +263,8 @@ export function ScheduleLogsDrawer({
                         danger
                         type="link"
                         icon={<StopOutlined />}
-                        loading={busy}
+                        disabled={Boolean(pendingPath)}
+                        loading={pendingPath === `jobs/${job.id}/cancel`}
                         onClick={() => onCancelJob(job.id)}
                       >
                         停止

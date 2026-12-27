@@ -1,10 +1,10 @@
+import { JobPoller, JobProgress } from "../components/JobProgress";
 import { SourceManager } from "../components/SourceManager";
 import { hasExecutableTarget, ready, useCatalog } from "../collection";
 import { useMemo, useState } from "react";
 import {
   Button,
   Drawer,
-  Progress,
   Select,
   Space,
   Statistic,
@@ -37,6 +37,7 @@ import {
 } from "../components/ScheduleLogsDrawer";
 import type {
   Job,
+  JobBrief,
   ScheduleConfig,
   SchedulePreviewResult,
   ScheduleTask,
@@ -48,7 +49,7 @@ interface JobsPageProps {
   jobs: Job[];
   watchSymbols: string[];
   busy: boolean;
-  refreshing: boolean;
+  pendingPath?: string;
   read: <T = unknown>(path: string) => Promise<T | null>;
   onRefresh: () => void;
   onGoToWatchlist: () => void;
@@ -75,7 +76,7 @@ export function JobsPage({
   jobs,
   watchSymbols,
   busy,
-  refreshing,
+  pendingPath,
   read,
   onRefresh,
   onGoToWatchlist,
@@ -93,9 +94,15 @@ export function JobsPage({
   const [logTask, setLogTask] = useState<ScheduleTask | null>(null);
   const [logFilter, setLogFilter] = useState<string>("all");
 
-  const activeCount = jobs.filter((j) =>
-    ["queued", "running"].includes(j.state),
-  ).length;
+  // 最近日志只有 30 条，长任务还可能仅出现在计划的 active_job 中。
+  const active = new Map<number, JobBrief>();
+  for (const task of schedules) {
+    if (task.active_job) active.set(task.active_job.id, task.active_job);
+  }
+  for (const job of jobs) {
+    if (["queued", "running"].includes(job.state)) active.set(job.id, job);
+  }
+  const activeCount = active.size;
   const enabledCount = schedules.filter((s) => s.enabled).length;
 
   const scheduleNameMap = useMemo(
@@ -222,12 +229,7 @@ export function JobsPage({
                   #{task.active_job.id}
                 </Typography.Text>
               </Space>
-              <Progress
-                percent={task.active_job.progress}
-                size="small"
-                status="active"
-                style={{ marginTop: 2, marginBottom: 0 }}
-              />
+              <JobProgress job={task.active_job} compact />
             </div>
           );
         }
@@ -295,8 +297,8 @@ export function JobsPage({
                 type="link"
                 size="small"
                 icon={<PlayCircleOutlined />}
-                disabled={disableRun}
-                loading={busy}
+                disabled={busy || disableRun}
+                loading={pendingPath === `schedules/${task.code}/run`}
                 onClick={() => onRunSchedule(task.code)}
               >
                 立即执行
@@ -307,8 +309,8 @@ export function JobsPage({
               size="small"
               danger
               icon={<StopOutlined />}
-              disabled={!running}
-              loading={busy}
+              disabled={busy || !running}
+              loading={pendingPath === `schedules/${task.code}/stop`}
               onClick={() => onStopSchedule(task.code)}
             >
               停止
@@ -405,19 +407,7 @@ export function JobsPage({
       dataIndex: "progress",
       width: 145,
       render: (_, job) => (
-        <Progress
-          percent={job.progress}
-          size="small"
-          status={
-            job.state === "failed"
-              ? "exception"
-              : job.state === "succeeded"
-                ? "success"
-                : ["queued", "running"].includes(job.state)
-                  ? "active"
-                  : "normal"
-          }
-        />
+        <JobProgress job={job} />
       ),
     },
     {
@@ -431,7 +421,8 @@ export function JobsPage({
             size="small"
             danger
             icon={<StopOutlined />}
-            loading={busy}
+            disabled={busy}
+            loading={pendingPath === `jobs/${job.id}/cancel`}
             onClick={() => onCancelJob(job.id)}
           >
             取消
@@ -451,6 +442,7 @@ export function JobsPage({
         ) : undefined
       }
     >
+      {Array.from(active.values(), (job) => <JobPoller key={job.id} job={job} />)}
       <Drawer title="来源管理" width="min(680px, 100vw)" open={sourcesOpen} onClose={() => setSourcesOpen(false)}>
         {sourcesOpen && <SourceManager names={catalog?.names} />}
       </Drawer>
@@ -492,7 +484,6 @@ export function JobsPage({
           rowKey="code"
           search={false}
           pagination={false}
-          loading={refreshing}
           dataSource={schedules}
           columns={scheduleColumns}
           scroll={{ x: 960 }}
@@ -508,7 +499,6 @@ export function JobsPage({
           headerTitle="最近执行日志"
           rowKey="id"
           search={false}
-          loading={refreshing}
           dataSource={filteredJobs}
           columns={logColumns}
           scroll={{ x: 820 }}
@@ -554,8 +544,8 @@ export function JobsPage({
       />
 
       <ScheduleLogsDrawer
-        task={logTask}
-        busy={busy}
+        task={schedules.find((task) => task.code === logTask?.code) ?? null}
+        pendingPath={pendingPath}
         read={read}
         onClose={() => setLogTask(null)}
         onCancelJob={onCancelJob}

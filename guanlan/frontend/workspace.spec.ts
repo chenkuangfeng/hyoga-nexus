@@ -217,6 +217,10 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     collection: { source: "auto", datasets: ["行业日线"], markets: [], symbols: [], years: 1 } };
   schedules.push(boards);
   let nextJobId = 102;
+  let workspaceReads = 0;
+  let progressReads = 0;
+  let historyReads = 0;
+  let finishJob = false;
   const autoQuotes: string[][] = [];
   const records: string[] = [];
 
@@ -469,7 +473,23 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     if (path === "research") {
       return route.fulfill({json: {options: {disabled: []}, health: {eastmoney: {attempts: 1, failed: 0}, baostock: {attempts: 0, failed: 0}}}});
     }
+    if (path === "schedules/realtime/logs") {
+      historyReads++;
+      return route.fulfill({ json: jobs.filter((job) => job.schedule_code === "realtime") });
+    }
+    if (/^jobs\/[0-9]+$/.test(path)) {
+      const job = jobs.find((j) => j.id === Number(path.split("/")[1]));
+      if (!job) return route.fulfill({ status: 404, json: { detail: "not_found" } });
+      progressReads++;
+      if (finishJob) {
+        job.state = "succeeded";
+        job.progress = 100;
+        schedules.find((s) => s.code === job.schedule_code).active_job = null;
+      }
+      return route.fulfill({ json: { ...job, progress: finishJob ? 100 : progressReads > 1 ? 68 : 35 } });
+    }
     if (path === "workspace") {
+      workspaceReads++;
       return route.fulfill({
         json: {
           watchlist_symbols: watchlistItems.map((i) => i.symbol),
@@ -704,7 +724,26 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByText(/自动匹配 SH \/ SZ \/ BJ \/ HK · 全市场/)).toBeVisible();
   await page.getByRole("button", { name: /取.*消/ }).last().click();
   const rtRow = page.getByRole("row").filter({ hasText: "实时与盘中" }).first();
+  await rtRow.getByRole("button", { name: "立即执行" }).click();
+  await expect(rtRow).toContainText("运行中");
+  const beforePoll = workspaceReads;
   await rtRow.getByRole("button", { name: /配置/ }).click();
+  await expect(rtRow.locator('[role="progressbar"]')).toHaveAttribute("aria-valuenow", "68", { timeout: 10000 });
+  expect(workspaceReads).toBe(beforePoll);
+  await expect(page.locator(".ant-table-wrapper .ant-spin-spinning")).toHaveCount(0);
+  await expect(page.getByLabel("采集数据集").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await rtRow.getByRole("button", { name: "历史日志" }).click();
+  const history = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
+  await expect(history.locator('[role="progressbar"]')).toHaveAttribute("aria-valuenow", "68");
+  const historyStart = progressReads;
+  await expect.poll(() => progressReads, { timeout: 8000 }).toBeGreaterThan(historyStart + 1);
+  expect(historyReads).toBe(1);
+  await page.keyboard.press("Escape");
+  await rtRow.getByRole("button", { name: /配置/ }).click();
+  finishJob = true;
+  await expect(rtRow).toContainText("最近已完成", { timeout: 10000 });
+  await expect(page.getByLabel("采集数据集").first()).toBeVisible();
   await expect(page.getByLabel("采集市场")).toHaveCount(0);
   await expect(page.getByLabel("证券范围")).toHaveCount(0);
   await expect(page.getByLabel("网络异常重试").first()).toBeVisible();

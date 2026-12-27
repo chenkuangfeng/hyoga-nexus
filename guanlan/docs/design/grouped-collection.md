@@ -93,6 +93,8 @@ BaoStock 沪深日历按请求闭区间核对每个自然日，状态仅接受 0
 
 ## 执行与查询
 
+计划任务页按任务 ID 每 1.5 秒查询排队和运行进度，计划表、最近日志与历史日志抽屉共享读数。状态切换时静默更新列表，工作台每 30 秒同步一次以发现其他入口的新任务。
+
 - [collection](../../backend/src/guanlan/collection/) 的 catalog.py 读取字段字典，feeds.py、hongkong.py 和 bao_worker.py 转换来源，engine.py 负责执行和增量写入，query.py 只读本地。参考 daily_stock_analysis 的请求调度、AKShare 的东财报表、巨潮分页、新浪财报及同花顺矩阵解析。控制流程保持在观澜内部。
 - PATCH /api/v1/schedules/{code} 的 collection 包含 source、markets、datasets、symbols、years、retries（0–3，默认 1）、retry_delay（1–30 秒，默认 2）。GET /api/v1/datasets 返回分组与来源能力，GET /api/v1/datasets/{dataset} 支持 symbol、lower、upper、page、history，页长 50。只允许已登录的浏览器会话。
 - 自动择源按同市场和数据集筛选，日线按东财、BaoStock、腾讯排序，失败后重新获取整个子项。权限拒绝、证券错配不换源。同一供应商共享请求间隔和 429 冷却。网络异常及 HTTP 408、500、502、503、504 按计划等待后重试，每次重新核对租约和请求时隙。固定来源不会自动换源。来源无数据或历史不足不得视作完整覆盖。
