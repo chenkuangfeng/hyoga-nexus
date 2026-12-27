@@ -256,8 +256,9 @@ def calculate(
     symbols: list[str] | None = None,
     rebuild: bool = False,
     automatic: bool = False,
+    technical_counts: dict | None = None,
 ) -> dict:
-    """手动限自选，自动包含共享日线，各版本共享技术指标写锁。单股无效输入不污染其他股票。"""
+    """手动限自选，自动包含共享日线，各版本共享技术指标写锁。可选 technical_counts 接收实际指标行数。"""
     if not db.execute(
         "SELECT pg_try_advisory_xact_lock(hashtext('guanlan.score'),hashtext('technical_daily')) AS ok"
     ).fetchone()["ok"]:
@@ -325,7 +326,10 @@ def calculate(
             progress.append({"symbol": symbol, "day": batch[-1]["day"], "state": state})
             counts["processed"] += 1
             counts["days"] += len(batch)
-        db.merge("technical_daily", points, replace=True)
+        written = db.merge("technical_daily", points, replace=True)
+        if technical_counts is not None:
+            technical_counts["received"] += len(points)
+            technical_counts["written"] += written
         _save(db, version, results, progress)
     return counts
 

@@ -91,11 +91,11 @@ export function ScheduleConfigDrawer({
   const [datasets, setDatasets] = useState<string[]>([]);
 
   const allChoices = useMemo(
-    () => (catalog?.groups[task?.code ?? ""] ?? []).filter(d => d !== "技术指标"),
+    () => catalog?.groups[task?.code ?? ""] ?? [],
     [task?.code, catalog],
   );
   const onlineChoices = useMemo(
-    () => onlineDatasetsForGroup(task?.code, catalog).filter(d => d !== "技术指标"),
+    () => onlineDatasetsForGroup(task?.code, catalog),
     [task?.code, catalog],
   );
   const eligible = (ds: string) => catalog?.options[ds]?.[source];
@@ -110,8 +110,8 @@ export function ScheduleConfigDrawer({
     return ordered.map((d) => {
       const mkts = eligible(d) ?? [];
       if (mkts.length > 0) {
-        if (source !== "csv" && d === "筹码分布") {
-          const input = "本地日线与换手率估算";
+        if (source !== "csv" && ["技术指标", "筹码分布"].includes(d)) {
+          const input = d === "技术指标" ? "本地日线计算" : "本地日线与换手率估算";
           return { label: d + "（" + input + "）", value: d, disabled: false };
         }
         if (source !== "csv" && ["热门题材榜", "题材龙头"].includes(d)) {
@@ -186,7 +186,7 @@ export function ScheduleConfigDrawer({
         : "auto";
     setSource(initialSource);
     const savedDatasets = (task.collection?.datasets ?? []).filter((d) =>
-      d !== "技术指标" && (!onlineChoices.length || onlineChoices.includes(d)),
+      !onlineChoices.length || onlineChoices.includes(d),
     );
     setDatasets(wide && !savedDatasets.length ? [requiredDataset] : savedDatasets);
     setExchanges(task.collection?.exchanges ?? ["SH","SZ","BJ"]);
@@ -434,7 +434,10 @@ export function ScheduleConfigDrawer({
               message="筹码按最近 120 条本地日线与换手率估算，请在日线更新后执行。"
             />
           )}
-          {(task.code === "prices" || task.code === "universe") && (
+          {task.code === "prices" && source !== "csv" && (
+            <Alert type="info" showIcon message="勾选技术指标后，本次任务会用自选股本地日线计算指标和评分。同时勾选日线时先更新日线。" />
+          )}
+          {task.code === "universe" && (
             <Alert type="info" showIcon message="技术指标和评分由后台根据本地日线自动计算，无需单独配置。" />
           )}
           {publicDatasets.length > 0 && (
@@ -774,7 +777,7 @@ function ScopePreview({
       matchedStocks.add(s);
       coveredMarkets.add(s.split(".")[0]);
     });
-    if (source !== "csv" && ds === "筹码分布") return total;
+    if (source !== "csv" && ["技术指标", "筹码分布"].includes(ds)) return total;
     return (
       total +
       matched.length * (segments || (daily && ds === "日线" ? Math.ceil(days / 600) : 1))

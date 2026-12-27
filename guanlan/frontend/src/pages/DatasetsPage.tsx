@@ -121,7 +121,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
   const allGroupDatasets = catalog?.groups[active?.code] ?? [];
   const datasets = [
     ...online,
-    ...(active?.code === "universe" || active?.code === "prices" ? ["技术指标"] : []),
+    ...(active?.code === "universe" ? ["技术指标"] : []),
     ...allGroupDatasets.filter((d) => !online.includes(d)),
   ];
   const ds = dataset;
@@ -151,7 +151,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
   const names = showFull
     ? allDefinedKeys
     : allDefinedKeys.filter((k) => rows.some((r) => r.body[k] != null));
-  const configured = active?.collection?.datasets.includes(ds === "技术指标" ? "日线" : ds);
+  const configured = active?.collection?.datasets.some(d => d === ds || (ds === "技术指标" && d === "日线"));
   return (
     <PageContainer
       title="数据浏览"

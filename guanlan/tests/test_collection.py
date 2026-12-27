@@ -299,7 +299,7 @@ def test_upgrade_keeps_settings(cfg):
 
 
 def test_all_dictionary_keys(cfg, browser, tmp_path):
-    """验证全部字典键，计划可选项用最小 CSV 经过队列、落库和授权查询。"""
+    """所有 105 项用最小 CSV 经过计划、队列、落库和授权查询。"""
     import csv
 
     cfg.inbox = str(tmp_path)
@@ -324,8 +324,6 @@ def test_all_dictionary_keys(cfg, browser, tmp_path):
         if ds == "分钟":
             row.update(open=1, close=1, low=1, high=1)
         assert normalize(ds, market, row)[1] == str(DAY)
-        if ds == "技术指标":
-            continue
         groups.setdefault((OWNER[ds], market), []).append(ds)
         with (tmp_path / f"{ds}-{market}.csv").open(
             "w", encoding="utf-8-sig", newline=""
@@ -800,8 +798,7 @@ def test_adjust_factor_catalog_and_prices():
     choices = query.catalog()
     assert "日历" in choices["online_groups"]["reference"]
     assert "复权因子" in choices["online_groups"]["prices"]
-    assert len(set().union(*choices["online_groups"].values())) == 94
-    assert "技术指标" not in choices["groups"]["prices"]
+    assert len(set().union(*choices["online_groups"].values())) == 95
     for market in ("SH", "SZ"):
         assert catalog.candidates("auto", "复权因子", market) == ["baostock", "eastmoney"]
         assert catalog.candidates("baostock", "复权因子", market) == ["baostock"]
@@ -1893,7 +1890,7 @@ def test_calendar_coverage_ranges(cfg, browser, tmp_path):
 
 
 def test_grouped_indicators(cfg, browser, monkeypatch):
-    """日线在指标之前执行，筹码复用本地输入；两个公共榜单仅访问板块。"""
+    """日线在指标之前执行，评分和指标同步可见，筹码复用本地输入。"""
     from guanlan.market.windows import ZONE
 
     def fetch(call, ds, market, symbols, start, end, cache):
@@ -1955,10 +1952,10 @@ def test_grouped_indicators(cfg, browser, monkeypatch):
         assert [r["body"]["theme_id"] for r in records] == ["BK2", "BK1"]
     assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
     monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", fetch)
-    run("prices", ["日线"])
-    from guanlan.scoring.store import automatic_scores
+    run("prices", ["技术指标", "日线"])
+    assert browser.get("datasets/技术指标").json()["total"] == 36
     with cfg.db() as db:
-        automatic_scores(db, today)
+        assert db.facts("technical_score", "SELECT count(*) n FROM technical_score")[0]["n"] == 40
     run("flows", ["筹码分布"])
     with cfg.db() as db:
         for table in ("theme_rank", "theme_leader"):
@@ -2062,3 +2059,65 @@ def test_auto_disabled_and_empty_backup(cfg, browser, monkeypatch):
     assert calls == [[SYMBOL], [SYMBOL]]
     with cfg.db() as db:
         assert not db.execute("SELECT 1 FROM sync_cursor WHERE dataset='估值'").fetchone()
+
+
+def test_watchlist_only_technicals(cfg, browser, monkeypatch):
+    """仅勾选技术指标时，使用已有自选日线，无需等待全市场或外部请求。"""
+    from fact_seed import bars
+    from guanlan.market.windows import ZONE, cutoff
+
+    def reject(*args, **kwargs):
+        raise AssertionError("unexpected network request")
+
+    assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
+    end = cutoff(datetime.now(ZONE))
+    with cfg.db() as db:
+        job = db.execute(
+            "INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','bars','{}','succeeded') RETURNING id"
+        ).fetchone()
+        bars(db, SYMBOL, end - timedelta(days=69), 70, volume=100, job_id=job["id"])
+    plan = {"source": "auto", "datasets": ["技术指标"], "years": 1}
+    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    monkeypatch.setattr("guanlan.collection.engine.CollectionClient.request", reject)
+    assert browser.post(
+        "schedules/prices/run", headers={"Idempotency-Key": "only-indicators"}
+    ).is_success
+    assert jobs.run_one(cfg)
+    log = browser.get("schedules/prices/logs").json()[0]
+    assert log["state"] == "succeeded"
+    assert log["result"][0]["written"] == 66
+    assert browser.get("datasets/技术指标").json()["total"] == 66
+    with cfg.db() as db:
+        assert db.facts(
+            "technical_score", "SELECT total FROM technical_score WHERE day=?", (end,)
+        ).fetchone()["total"] is not None
+
+
+def test_stock_price_sync_technicals(cfg, browser, monkeypatch):
+    """单股同步行情组可在其他供应商缺数据时完成日线和指标，无需计划授权。"""
+    from guanlan.collection.tet import Fetcher
+
+    def fetch(window, *args):
+        if window.dataset != "日线":
+            return
+        for i in range(40):
+            yield {
+                "security_id": SYMBOL, "trade_date": str(window.end - timedelta(days=39 - i)),
+                "adjust": "none", "open": 10 + i, "low": 9 + i, "high": 11 + i,
+                "close": 10 + i, "volume": 100,
+            }
+
+    monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
+    assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
+    task = browser.post("watchlist/items/" + SYMBOL + "/collect", json={"groups": ["prices"]})
+    assert task.status_code == 202
+    assert jobs.run_one(cfg)
+    with cfg.db() as db:
+        results = db.execute(
+            "SELECT result FROM job WHERE id=%s", (task.json()["job_id"],)
+        ).fetchone()["result"]
+        technical = next(r for r in results if r["dataset"] == "技术指标")
+        assert technical["written"] == 36
+        assert db.facts(
+            "technical_daily", "SELECT max(ma5::DOUBLE) AS ma FROM technical_daily"
+        ).fetchone()["ma"] == 47

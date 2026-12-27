@@ -210,8 +210,7 @@ def enqueue_stock(
     # 公共数据会由 resolve_targets 展开到多个市场，必须在构建范围时剔除。
     datasets = [
         ds for ds in OWNER
-        if (ds != "技术指标" or dataset == ds)
-        and not is_market_wide("auto", ds) and row["market"] in available_markets("auto", ds)
+        if not is_market_wide("auto", ds) and row["market"] in available_markets("auto", ds)
     ]
     if dataset is not None:
         # 监控只允许用户确认的一项，不能隐式扩大到整个采集分组。
@@ -245,6 +244,8 @@ def enqueue_stock(
             "datasets": datasets, "years": 10, "retries": 1, "retry_delay": 2,
         },
     }
+    if dataset == "技术指标":
+        payload["rebuild_technical"] = True
     job = db.execute(
         """INSERT INTO job(kind,request_key,payload,trigger_type)
            VALUES('collection',%s,%s,'manual') RETURNING id""",
@@ -923,27 +924,33 @@ def run(cfg, task):
                     break
             if (ds in events.STOCK_FILTERS or ds == "公司行动") and symbol:
                 item["symbol"] = f"{symbol} · {ds}"
-            if ds == "技术指标" and task["payload"].get("stock_symbol"):
-                # 监控页保留单股重算入口，统一使用评分的停牌、缺口与预热口径。
+            if ds == "技术指标" and plan["source"] != "csv":
+                # 派生项排在日线之后，任务完成前提交该股指标，不必等待全市场轮询。
+                # 只有监控页显式重算才强制回放，普通同步沿用递推状态。
                 from ..scoring.config import Rules
                 from ..scoring.store import calculate, version_row
 
                 try:
                     with cfg.db() as db:
                         guard(db, task, progress)
+                        if not symbol or not db.execute(
+                            "SELECT 1 FROM watchlist_item WHERE symbol=%s FOR SHARE", (symbol,)
+                        ).fetchone():
+                            raise Stopped
                         active = version_row(db)
                         outcome = calculate(
                             db, active["version"], Rules.model_validate(active["config"]),
-                            date.fromisoformat(task["payload"]["daily_end"]), [symbol], rebuild=True,
+                            date.fromisoformat(task["payload"]["daily_end"]), [symbol],
+                            rebuild=task["payload"].get("rebuild_technical", False),
+                            technical_counts=item,
                         )
                         guard(db, task, progress)
                     if outcome.get("busy"):
                         item["error"] = "score_busy"
                     elif outcome["errors"]:
                         item["error"] = "invalid_bar"
-                    else:
-                        item["received"] = outcome["days"]
-                        item["written"] = outcome["days"]
+                    elif not outcome["days"]:
+                        item["skipped"] = "no_new_bars"
                 except Stopped:
                     item["error"] = "scope_changed"
                     break

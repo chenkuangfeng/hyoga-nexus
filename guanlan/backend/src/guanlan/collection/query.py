@@ -34,10 +34,6 @@ def _serialize(val):
 
 def catalog():
     """提供统一的前端选项、独立表名、增量策略、来源状态与字段标签。"""
-    selectable = {
-        code: [ds for ds in names.split() if ds != "技术指标"]
-        for code, names in GROUPS.items()
-    }
     return {
         "names": SOURCES,
         "auto_routes": {
@@ -48,10 +44,10 @@ def catalog():
         "target_kinds": {n: s.scope for n, s in DATASETS.items() if s.scope in DEFAULTS},
         "public": sorted(PUBLIC),
         "event_reports": {ds: len(reports) for ds, reports in REPORTS.items()},
-        "groups": selectable,
+        "groups": {k: v.split() for k, v in GROUPS.items()},
         "online_groups": {
-            k: [ds for ds in v if available_markets("auto", ds)]
-            for k, v in selectable.items()
+            k: [ds for ds in v.split() if available_markets("auto", ds)]
+            for k, v in GROUPS.items()
         },
         "tables": DATASET_TABLES,
         "strategies": {ds: strategy_of(ds) for ds in OWNER},
@@ -80,9 +76,6 @@ def browse_scope(
         and lower > upper
     ):
         raise HTTPException(422, "invalid_input")
-    # 技术指标跟随日线的授权范围和回溯年限，无需独立配置。
-    if dataset == "技术指标":
-        return browse_scope(db, "日线", symbol, lower, upper, page, universe)
     rows_cfg = db.execute(
         "SELECT schedule_config FROM schedule_task WHERE code=ANY(%s) FOR SHARE",
         (
@@ -102,6 +95,9 @@ def browse_scope(
         ),
         None,
     )
+    if not scope and dataset == "技术指标":
+        # 自选计划可单独配置指标，未配置时仍能按日线范围查看后台自动计算的结果。
+        return browse_scope(db, "日线", symbol, lower, upper, page, universe)
     if not scope:
         return None
 

@@ -317,7 +317,7 @@ def test_shared_technicals(cfg):
 
 
 def test_technical_upgrade(cfg):
-    """旧混合计划保留日线，纯指标计划停用，不隐式增加网络采集。"""
+    """混合计划和纯指标计划保留原配置及启用状态。"""
     from alembic import command
     from alembic.config import Config
     from psycopg.types.json import Jsonb
@@ -335,11 +335,8 @@ def test_technical_upgrade(cfg):
             row = db.execute(
                 "SELECT enabled,schedule_config FROM schedule_task WHERE code='prices'"
             ).fetchone()
-            assert row["enabled"] == ("日线" in datasets)
-            if row["enabled"]:
-                assert row["schedule_config"]["collection"]["datasets"] == ["日线"]
-            else:
-                assert "collection" not in row["schedule_config"]
+            assert row["enabled"]
+            assert row["schedule_config"]["collection"]["datasets"] == datasets
 
 
 def test_market_scores_continue_after_batch(cfg):

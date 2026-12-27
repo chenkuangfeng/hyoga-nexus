@@ -4,7 +4,7 @@
 
 「我的分析」提供[策略选股](docs/design/screening.md)，「数据中心」提供[股票信息](docs/design/grouped-collection.md#股票信息与全市场快照)、[数据监控](docs/design/coverage.md)和数据浏览。
 
-[来源管理和质量报告](docs/design/research.md)分别位于计划任务与数据浏览。升级前停止旧服务并备份，再运行 `uv run alembic upgrade head`。迁移 020 导出[十项行情和指标](docs/design/warehouse.md)到本地 Parquet，021 删除空模板与旧日线视图，模板非空则中止。022 每股只保留最新行情快照，回退无法恢复已删除的旧快照，需使用升级前的备份。024 将每日估值、交易状态和技术评分（含最新记录）写入同一文件仓库，校验后删除 PostgreSQL 原表。027 移除计划中的技术指标，纯指标计划停用，原有评分和指标保留并由后台分批回放。升级前须确认运行账号可写仓库目录，有足够空间容纳旧库、导出文件和临时数据。
+[来源管理和质量报告](docs/design/research.md)分别位于计划任务与数据浏览。升级前停止旧服务并备份，再运行 `uv run alembic upgrade head`。迁移 020 导出[十项行情和指标](docs/design/warehouse.md)到本地 Parquet，021 删除空模板与旧日线视图，模板非空则中止。022 每股只保留最新行情快照，回退无法恢复已删除的旧快照，需使用升级前的备份。024 将每日估值、交易状态和技术评分（含最新记录）写入同一文件仓库，校验后删除 PostgreSQL 原表。027 保留原有计划配置和成绩，后台分批回放以补齐技术指标。升级前须确认运行账号可写仓库目录，有足够空间容纳旧库、导出文件和临时数据。
 
 ## 在另一台 PC 上从源码调试
 
@@ -112,7 +112,7 @@ HTTPS 部署设置 GUANLAN_SECURE_COOKIE=true。
 
 升级到迁移 019 后，先在「基础与市场」采集证券、日历和板块目录，再配置[全市场行情](docs/design/grouped-collection.md#全市场行情)。首次回填点击「初始化 / 续采」，启用调度只更新交易日。按需勾选交易状态、估值、股本、指标和资金分档。要按板块筛选，可在「板块与指数」勾选行业成员或概念成员并开启「全部目录成员」。条件选股切换至「全市场 A 股」即可使用本地名录。
 
-[分组采集与数据浏览](docs/design/grouped-collection.md)按程序内置能力提供来源，不需要登记接口。十三组计划提供 93 项来源采集和本地筹码计算，技术指标由评分服务自动计算，默认安装 AKShare、BaoStock 和 exchange-calendars，支持沪深日历与复权因子、沪港本地交易时段及港股半日市。自动调度默认关闭。
+[分组采集与数据浏览](docs/design/grouped-collection.md)按程序内置能力提供来源，不需要登记接口。十三组计划提供 93 项来源采集和两项本地计算，自选技术指标与全市场自动计算共用评分服务，默认安装 AKShare、BaoStock 和 exchange-calendars，支持沪深日历与复权因子、沪港本地交易时段及港股半日市。自动调度默认关闭。
 
 已有服务器按[升级步骤](docs/linux.md#迁移或升级)迁移到 021（汇率分组与旧计划处理见[分组采集说明](docs/design/grouped-collection.md)）。Docker 部署先备份、停止旧 API 和后台进程，再用新版源码执行 `docker compose up -d --build`，确认 migrate 成功。
 
