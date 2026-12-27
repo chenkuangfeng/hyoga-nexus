@@ -132,7 +132,11 @@ def test_daily(cfg, monkeypatch):
             assert result["state"] == "partial"
             assert result["result"][0]["written"] == {"a": 2, "b": 0, "c": 1}[key]
             if key == "b":
+                # 同配置的部分完成任务复用已提交港股。变更配置后才能重新核对修订。
+                assert result["result"][0]["skipped"] == "committed"
                 close = "3"
+                plan["retries"] = 0
+                assert c.patch("schedules/prices", json={"collection": plan}).is_success
         assert c.get("datasets/日线").json()["total"] == 2
         assert c.get("market").json()["rows"][0]["bars"] == 2
         assert c.get("market/HK.00700").json()[0]["closing"] == 3

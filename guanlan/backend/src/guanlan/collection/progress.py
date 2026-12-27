@@ -59,21 +59,26 @@ class DatasetProgress:
             else "success"
         )
         row[status] += 1
-        errors = [
-            (a["provider"], a["error"]) for a in item["attempts"] if a.get("error")
-        ]
-        if item.get("error") and (not errors or errors[-1][1] != item["error"]):
-            errors.append((None, item["error"]))
+        errors = [a for a in item["attempts"] if a.get("error")]
+        if item.get("error") and (not errors or errors[-1]["error"] != item["error"]):
+            errors.append({"error": item["error"]})
         if errors and status == "success":
-            errors.append((None, "recovered"))
+            errors.append({"error": "recovered"})
         if item.get("retries"):
-            errors.append((None, "retry"))
-        for provider, reason in errors:
+            errors.append({"error": "retry"})
+        for attempt in errors:
+            provider, reason = attempt.get("provider"), attempt["error"]
             key = (provider, reason)
             issue = row["issues"].setdefault(
                 key, {"provider": provider, "reason": reason, "count": 0}
             )
             issue["count"] += item["retries"] if reason == "retry" else 1
+            if row["unit"] == "只" and reason not in ("retry", "recovered"):
+                # 同一股票可有多个独立窗口。保留失败区间，不保存上游响应或异常正文。
+                detail = {"symbol": item["symbol"], "failed": status == "failed"}
+                if attempt.get("start"):
+                    detail.update(start=attempt["start"], end=attempt.get("end"))
+                issue.setdefault("details", []).append(detail)
 
     def snapshot(self, vendor: str | None) -> list | None:
         """首次和收尾强制发布，运行中最多每两秒随心跳发布一次。"""

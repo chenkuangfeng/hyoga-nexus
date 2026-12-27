@@ -123,10 +123,11 @@ function ExecutionDetails({ job }: { job: Job }) {
         正在核对{checking.dataset}历史覆盖 · {checking.checking} / {checking.total} 只
       </Typography.Text>}
       {active && <Typography.Text strong>
-        正在处理 {active.dataset} · {active.current}
-        {active.batch_size && <> 等 {active.batch_size} 只并发采集</>}
+        正在处理 {active.dataset} · {active.status_day
+          ? <>{active.status_day} · 本日待补 {active.batch_size} 只 · 已覆盖 {active.days_done} / {active.days_total} 个交易日</>
+          : active.current}
         {active.provider && " · " + providerName(active.provider)}
-        {rate > 0 && completed && <> · {rate.toFixed(2)} {active.unit}/秒 · 本阶段预计剩余 {Math.ceil((active.total - completed) / rate)} 秒</>}
+        {!active.status_day && rate > 0 && completed && <> · {rate.toFixed(2)} {active.unit}/秒 · 本阶段预计剩余 {Math.ceil((active.total - completed) / rate)} 秒</>}
       </Typography.Text>}
       <Table<DatasetProgress>
         size="small"
@@ -157,10 +158,8 @@ function ExecutionDetails({ job }: { job: Job }) {
         expandable={{
           rowExpandable: row => Boolean(row.issues.length),
           expandedRowRender: row => row.issues.map(issue =>
-            <div key={issue.provider + ":" + issue.reason}>
-              {issue.provider && providerName(issue.provider) + " · "}
-              {ITEM_ERROR_LABELS[issue.reason] ?? issue.reason} × {issue.count}
-            </div>),
+            <IssueDetails key={issue.provider + ":" + issue.reason} issue={issue} />
+          ),
         }}
       />
       {job.error && <Typography.Text type="danger">{job.error}</Typography.Text>}
@@ -169,6 +168,32 @@ function ExecutionDetails({ job }: { job: Job }) {
         <ResultItems job={job} />
       </details>}
     </Space>
+  );
+}
+
+/** 运行中随摘要更新，单次只渲染一页。旧任务没有逐次明细时保留原统计。 */
+function IssueDetails({ issue }: { issue: DatasetProgress["issues"][number] }) {
+  const [page, setPage] = useState(1);
+  const size = 20;
+  const details = issue.details ?? [];
+  const failed = new Set(details.filter(d => d.failed).map(d => d.symbol));
+  const current = Math.min(page, Math.max(1, Math.ceil(details.length / size)));
+  return (
+    <div style={{ paddingBlock: 4 }}>
+      {issue.provider && providerName(issue.provider) + " · "}
+      {ITEM_ERROR_LABELS[issue.reason] ?? issue.reason} × {issue.count}
+      {details.length > 0 && <>
+        <Typography.Text strong> · 最终失败 {failed.size} 只</Typography.Text>
+        <Pagination hideOnSinglePage showSizeChanger={false} size="small"
+          current={current} pageSize={size} total={details.length} onChange={setPage} />
+        {details.slice((current - 1) * size, current * size).map((d, index) => (
+          <div key={index}>
+            <Tag color={d.failed ? "warning" : "success"}>{d.failed ? "失败" : "已恢复"}</Tag>
+            {d.symbol}{d.start && " · " + d.start}{d.end && d.end !== d.start && " 至 " + d.end}
+          </div>
+        ))}
+      </>}
+    </div>
   );
 }
 
@@ -204,7 +229,8 @@ function ResultItems({ job }: { job: Job }) {
                   item.attempts.map(
                     (a) =>
                       providerName(a.provider) +
-                      (a.error ? `（${a.error}）` : ""),
+                      (a.error ? `（${ITEM_ERROR_LABELS[a.error] ?? a.error}）` : "") +
+                      (a.error && a.start ? ` ${a.start} 至 ${a.end ?? a.start}` : ""),
                   ),
                 ),
               ].join("、")

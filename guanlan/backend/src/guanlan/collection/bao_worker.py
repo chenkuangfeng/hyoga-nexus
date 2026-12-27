@@ -137,6 +137,29 @@ def _members(bs: Any, group: str, day: date) -> Iterator[dict]:
 
 def query(bs, ds, market, symbol, start, end):
     """按数据集生成标准记录。子进程完整消费生成器后才向父进程返回结果。"""
+    if ds == "全市场交易状态":
+        # query_all_stock 含指数和非目标证券，主进程再核对冻结范围。
+        if start != end or symbol:
+            raise ValueError("invalid_period")
+        date.fromisoformat(start)
+        seen = set()
+        result = bs.query_all_stock(day=start)
+        if result.error_code == "0" and result.day != start:
+            raise ValueError("identity")
+        for row in _rows(result):
+            code = row["code"].upper()
+            if not re.fullmatch(r"(SH|SZ)[.][0-9]{6}", code):
+                continue
+            if code in seen:
+                raise ValueError("identity")
+            seen.add(code)
+            if row["tradeStatus"] in ("0", "1"):
+                yield {
+                    "security_id": code,
+                    "trade_date": start,
+                    "suspended": row["tradeStatus"] == "0",
+                }
+        return
     code = symbol.lower()
     if ds == "历史成分":
         yield from _members(bs, symbol, date.fromisoformat(end))

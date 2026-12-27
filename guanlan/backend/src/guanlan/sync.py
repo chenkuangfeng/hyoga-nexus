@@ -70,12 +70,23 @@ def collect(settings, task, client, symbol, result, check, authorize):
         intervals = [(day, day)]
     # 只有整股所有分页都成功后才可跳过该股，中途退出由日线已有水位续接。
     intervals = list(intervals)
+    empty_window = False
     for index, (lo, hi) in enumerate(intervals):
-        page = router.fetch(client, symbol, lo, hi, authorize, result["attempts"])
+        try:
+            page = router.fetch(client, symbol, lo, hi, authorize, result["attempts"])
+        except market.SourceError as exc:
+            # 两个入口均无可用记录时，其他日期仍可独立入库。不能把缺页当作完成。
+            if (str(exc) != "no_data" or task.get("schedule_code") != "universe"
+                    or not task["payload"].get("initialize")):
+                raise
+            empty_window = True
+            continue
         with settings.db() as db:
             check(db)
             result["written"] += market.save(db, task["id"], symbol, None if repair else lo, page)
             result["received"] += len(page.rows)
-            if task.get("resume_key") and index == len(intervals) - 1 and result["received"]:
+            if not empty_window and task.get("resume_key") and index == len(intervals) - 1 and result["received"]:
                 from .collection import checkpoint
                 checkpoint.save(db, task, "tencent", symbol)
+    if empty_window:
+        raise market.SourceError("no_data")

@@ -2,7 +2,6 @@
 
 from datetime import datetime
 from decimal import Decimal
-from threading import Barrier
 
 import httpx
 import pytest
@@ -193,143 +192,148 @@ def test_status_and_identity(cfg, monkeypatch):
 
 
 def test_paused_initialization_keeps_status(cfg, monkeypatch):
-    """首股提交后取消在途批次，续采先发布覆盖基数，再并发取未落盘两股。"""
-    phase = "pause"
-    overlap = Barrier(2, timeout=10)
-    snapshots = []
-    commits = []
-    store = engine.store
-
-    def record(db, task, ds, market, source, rows, **kwargs):
-        if ds == "交易状态":
-            commits.append({row["s"] for row in rows})
-        return store(db, task, ds, market, source, rows, **kwargs)
-
-    monkeypatch.setattr(engine, "store", record)
+    """同一开市日只出站一次，第二日取消后重跑只请求该日。"""
     calls = []
+    first = DAY.replace(day=7)
 
-    def fetch(q, *args):
-        assert q.dataset == "交易状态"
-        symbol = q.symbols[0]
-        calls.append(symbol)
-        if phase == "pause" and symbol == "SH.600002":
+    def fetch(call, ds, market, symbols, start, end, cache):
+        assert ds == "全市场交易状态" and not symbols and start == end
+        call(None)
+        calls.append(start)
+        if len(calls) == 2:
             with cfg.db() as db:
                 assert schedules.stop_active(db, "universe")
-        if phase == "resume":
-            overlap.wait()
-            with cfg.db() as db:
-                snapshots.append(db.execute(
-                    "SELECT progress,dataset_progress FROM job WHERE request_key='resume'"
-                ).fetchone())
-        if phase == "holes":
-            assert q.start == q.end == DAY.replace(day=7)
-        yield {
-            "security_id": symbol,
-            "trade_date": str(q.end),
-            "suspended": True,
-            "risk_tag": "0",
-        }
+        for code in [*CODES, "600099"]:
+            yield {"security_id": "SH." + code, "trade_date": str(start), "suspended": True}
 
-    monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
+    monkeypatch.setattr(engine.feeds, "baostock", fetch)
+    monkeypatch.setattr(engine.universe, "missing", lambda *_: [])
     with cfg.db() as db:
         prepare(db, "baostock", ["交易状态", "日线"])
-        # 补齐样本中的休市日，避免日线初始化对未知日历另行请求。
         db.execute("""INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
-            SELECT 'SH',d,d,'csv',d::text,1,false FROM generate_series(
+            SELECT 'SH',d,d,'csv',d::text,1,d='2026-01-07' FROM generate_series(
                 '2026-01-02'::date,'2026-01-07'::date,'1 day'::interval) d""")
-        assert engine.enqueue(
-            db, "universe", "pause", "manual", initialize=True, now=NOW
-        )
+        assert engine.enqueue(db, "universe", "pause", "manual", initialize=True, now=NOW)
     assert jobs.run_one(cfg)
     with cfg.db() as db:
-        assert (
-            db.execute("SELECT state FROM job WHERE request_key='pause'").fetchone()[
-                "state"
-            ]
-            == "cancelled"
-        )
-        assert list(
-            db.facts("security_status", "SELECT symbol FROM security_status")
-        ) == [{"symbol": "SH.600001"}]
-        assert engine.enqueue(
-            db, "universe", "resume", "manual", initialize=True, now=NOW
-        )
-    phase = "resume"
-    calls.clear()
+        assert db.execute("SELECT state FROM job WHERE request_key='pause'").fetchone()["state"] == "cancelled"
+        assert {(r["symbol"], r["business_date"]) for r in db.facts(
+            "security_status", "SELECT symbol,business_date FROM security_status"
+        )} == {("SH." + code, first) for code in CODES}
+        assert engine.enqueue(db, "universe", "resume", "manual", initialize=True, now=NOW)
     assert jobs.run_one(cfg)
-    assert len(snapshots) == 2
-    for snapshot in snapshots:
-        assert snapshot["progress"] == 16
-        row = snapshot["dataset_progress"][0]
-        assert row["restored"] == row["skipped"] == 1
-        assert row["success"] == 0 and row["batch_size"] == 2
-    assert commits == [{"SH.600001"}, {"SH.600002", "SH.600003"}]
+    assert calls == [first, DAY, DAY]
     with cfg.db() as db:
-        summary = db.execute(
-            "SELECT dataset_progress FROM job WHERE request_key='resume'"
-        ).fetchone()["dataset_progress"][0]
-        assert summary["skipped"] == 1 and summary["success"] == 2
-        assert sorted(calls) == ["SH.600002", "SH.600003"]
-        assert (
-            closing.covered_status(db, ["SH.600001"], "tencent", DAY, DAY, False)
-            == set()
-        )
-        assert closing.covered_status(
-            db, ["SH.600001"], "baostock", DAY, DAY, False
-        ) == {"SH.600001"}
-        db.execute("UPDATE trade_calendar SET is_open=true WHERE business_date='2026-01-07'")
-        assert not closing.covered_status(
-            db, ["SH.600001"], "baostock", DAY.replace(day=2), DAY, True
-        )
-        assert engine.enqueue(
-            db, "universe", "holes", "manual", initialize=True, now=NOW
-        )
-    phase = "holes"
-    calls.clear()
+        job = db.execute("SELECT * FROM job WHERE request_key='resume'").fetchone()
+        assert job["state"] == "succeeded"
+        assert job["dataset_progress"][0]["success"] == 3
+        assert engine.enqueue(db, "universe", "covered", "manual", initialize=True, now=NOW)
     assert jobs.run_one(cfg)
-    assert sorted(calls) == ["SH.600001", "SH.600002", "SH.600003"]
+    assert calls == [first, DAY, DAY]
     with cfg.db() as db:
-        assert (
-            db.execute("SELECT state FROM job WHERE request_key='holes'").fetchone()[
-                "state"
-            ]
-            == "succeeded"
-        )
-        assert closing.covered_status(
-            db, ["SH.600001"], "baostock", DAY.replace(day=2), DAY, True
-        ) == {"SH.600001"}
+        job = db.execute("SELECT * FROM job WHERE request_key='covered'").fetchone()
+        assert job["dataset_progress"][0]["restored"] == 3
+        db.execute("UPDATE trade_calendar SET is_open=true WHERE business_date='2026-01-06'")
+        assert engine.enqueue(db, "universe", "holes", "manual", initialize=True, now=NOW)
+    assert jobs.run_one(cfg)
+    assert calls == [first, DAY, DAY, DAY.replace(day=6)]
 
 
-@pytest.mark.parametrize("failure", ["identity", "network_error"])
-def test_initial_status_isolates_failure(cfg, monkeypatch, failure):
-    """批内错股和拒绝访问不切换来源，不给失败证券写水位，成功同伴仍可提交。"""
+def test_initial_tencent_batch(cfg, monkeypatch):
+    """初始化固定腾讯也合并代码，缺项不再展开逐只重试。"""
+    calls = []
+
+    def request(self, method, url, **kwargs):
+        calls.append(url)
+        fields = [""] * 50
+        fields[1], fields[2], fields[30], fields[40] = "样本", "600001", "20260108150000", "S"
+        fields[47], fields[48] = "11", "9"
+        return httpx.Response(200, content=f'v_sh600001="{"~".join(fields)}";'.encode("gb18030"),
+                              request=httpx.Request(method, url))
+
+    monkeypatch.setattr(engine.CollectionClient, "request", request)
     monkeypatch.setattr(engine.universe, "missing", lambda *_: [])
-    authorized = []
-
-    def fetch(q, call, *args):
-        call(None)
-        symbol = q.symbols[0]
-        authorized.append(symbol)
-        if symbol == "SH.600002" and failure == "network_error":
-            httpx.Response(403, request=httpx.Request("GET", "https://example.invalid")).raise_for_status()
-        yield {
-            "security_id": "SH.600001" if symbol == "SH.600002" else symbol,
-            "trade_date": str(q.end),
-            "suspended": False,
-            "risk_tag": "0",
-        }
-
-    monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
     with cfg.db() as db:
-        prepare(db, "auto", ["交易状态", "日线"])
-        assert engine.enqueue(db, "universe", "identity", "manual", initialize=True, now=NOW)
+        prepare(db, "tencent", ["交易状态", "日线"])
+        assert engine.enqueue(db, "universe", "init", "manual", initialize=True, now=NOW)
+    assert jobs.run_one(cfg)
+    assert calls == ["https://qt.gtimg.cn/q=sh600001,sh600002,sh600003"]
+    with cfg.db() as db:
+        row = db.execute("SELECT dataset_progress FROM job WHERE request_key='init'").fetchone()
+        assert row["dataset_progress"][0]["success"] == 1
+        assert row["dataset_progress"][0]["failed"] == 2
+
+
+def test_tencent_empty_window_keeps_later_bars(cfg, monkeypatch):
+    """早期空页不能挡住后续日线，运行摘要可定位双入口失败和备用恢复。"""
+    from guanlan.market import routing
+    from guanlan.market.contracts import RawDaily
+    from guanlan.market.providers import tencent
+
+    first = DAY.replace(day=6)
+
+    def fetch(client, symbol, start, end):
+        rows = [] if start == first else [[str(end), "1", "1", "1", "1"]]
+        return RawDaily(symbol, "样本", "CNY", rows)
+
+    def alternate(client, symbol, start, end):
+        return fetch(client, symbol, end if symbol.endswith("1") else DAY, end)
+
+    monkeypatch.setattr(tencent, "primary", fetch)
+    monkeypatch.setattr(tencent, "secondary", alternate)
+    monkeypatch.setattr(routing, "sleep", lambda _: None)
+    monkeypatch.setattr(engine, "reserve", lambda *_: True)
+    monkeypatch.setattr(engine.universe, "missing", lambda *_: [(first, first), (DAY, DAY)])
+    with cfg.db() as db:
+        prepare(db, "tencent", ["日线"])
+        assert engine.enqueue(db, "universe", "daily", "manual", initialize=True, now=NOW)
     assert jobs.run_one(cfg)
     with cfg.db() as db:
-        job = db.execute("SELECT * FROM job WHERE request_key='identity'").fetchone()
-        assert sorted(authorized) == ["SH.600001", "SH.600002", "SH.600003"]
+        job = db.execute("SELECT * FROM job WHERE request_key='daily'").fetchone()
         assert job["state"] == "partial"
-        assert job["result"][1]["error"] == failure
-        assert len(job["result"][1]["attempts"]) == 1
-        assert {r["symbol"] for r in db.execute(
-            "SELECT symbol FROM sync_cursor WHERE dataset='交易状态:baostock'"
-        )} == {"SH.600001", "SH.600003"}
+        row = job["dataset_progress"][0]
+        assert row["failed"] == 1 and row["success"] == 2
+        issue = next(i for i in row["issues"] if i["provider"] == "tencent")
+        assert issue["count"] == 3 and issue["reason"] == "no_data"
+        assert issue["details"] == [
+            {"symbol": "SH." + code, "failed": code.endswith("1"), "start": str(first), "end": str(first)}
+            for code in CODES
+        ]
+        assert db.facts("daily_bar", "SELECT count(*) n FROM daily_bar").fetchone()["n"] == 5
+
+
+def test_shared_status_day_and_missing_calendar(cfg, monkeypatch):
+    """两市共享一次全市场查询。状态补齐的日历和停牌证据也用于日线。"""
+    calls = []
+
+    def fetch(call, ds, market, symbols, start, end, cache):
+        call(None)
+        if ds == "日历":
+            for number in range(start.day, end.day + 1):
+                day = start.replace(day=number)
+                yield {"calendar_date": str(day), "is_open": day == DAY}
+            return
+        assert ds == "全市场交易状态"
+        calls.append((start, end))
+        for symbol in ["SZ.000001", *["SH." + code for code in CODES]]:
+            yield {"security_id": symbol, "trade_date": str(start), "suspended": True}
+
+    monkeypatch.setattr(engine.feeds, "baostock", fetch)
+    monkeypatch.setattr(engine, "reserve", lambda *_: True)
+    with cfg.db() as db:
+        prepare(db, "baostock", ["交易状态", "日线"])
+        db.execute("""INSERT INTO security_master(market,symbol,business_date,provider,identity_key,job_id,name,list_date)
+            VALUES ('SZ','SZ.000001','2026-01-05','csv','sz',1,'深市样本','2026-01-02')""")
+        schedules.update_task(
+            db, "universe", collection=Selection(
+                source="baostock", exchanges=["SH", "SZ"], years=1, datasets=["交易状态", "日线"]
+            ),
+        )
+        assert engine.enqueue(db, "universe", "both", "manual", initialize=True, now=NOW)
+    assert jobs.run_one(cfg)
+    assert calls == [(DAY, DAY)]
+    with cfg.db() as db:
+        job = db.execute("SELECT * FROM job WHERE request_key='both'").fetchone()
+        assert job["state"] == "succeeded", job["result"]
+        assert job["dataset_progress"][1]["skipped"] == 4
+        assert db.facts("security_status", "SELECT count(*) n FROM security_status").fetchone()["n"] == 4

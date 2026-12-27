@@ -89,7 +89,10 @@ def status(db, exchanges, end):
     return rows
 
 
-def missing(db, symbol: str, end: date, years: int, initialize: bool):
+def missing(
+    db, symbol: str, end: date, years: int, initialize: bool,
+    verified_calendar: dict[date, bool] | None = None,
+):
     """按实际日线和日历算缺口。无日历的历史允许首次回填，已覆盖区间按已知开市日补洞。"""
     start = start_date(end, years) if initialize else end
     days = {
@@ -111,24 +114,28 @@ def missing(db, symbol: str, end: date, years: int, initialize: bool):
     ).fetchone()
     start = max(start, (listing or {}).get("list_date") or start)
     bounds = {"lo": min(days, default=None), "hi": max(days, default=None)}
-    rows = db.execute(
-        """SELECT c.business_date AS day,c.is_open FROM trade_calendar c
-        WHERE c.market=%s AND c.business_date BETWEEN %s AND %s""",
-        (symbol[:2], start, end),
-    )
-    calendar = {r["day"]: {**r, "present": r["day"] in days} for r in rows}
+    calendar = verified_calendar
+    if calendar is None:
+        calendar = {
+            r["day"]: r["is_open"]
+            for r in db.execute(
+                """SELECT c.business_date AS day,c.is_open FROM trade_calendar c
+                   WHERE c.market=%s AND c.business_date BETWEEN %s AND %s""",
+                (symbol[:2], start, end),
+            )
+        }
     ranges = []
     # 休市日可跨过，不把已有交易日合并进补采窗口。每页少于腾讯 640 行上限。
     contiguous = False
     for i in range((end - start).days + 1):
         day = start + timedelta(days=i)
-        r = calendar.get(day)
-        if r and (r["present"] or (symbol, day) in suspended):
+        opened = calendar.get(day)
+        if day in days or (symbol, day) in suspended:
             contiguous = False
             continue
-        if r and r["is_open"] is False:
+        if opened is False:
             continue
-        if not r or r["is_open"] is None:
+        if opened is None:
             if bounds["lo"] and bounds["lo"] <= day <= bounds["hi"]:
                 contiguous = False
                 continue

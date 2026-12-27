@@ -71,3 +71,24 @@ def test_listing_dates(monkeypatch):
 def test_interrupted_page(monkeypatch):
     with pytest.raises(ValueError, match="incomplete"):
         list(master(monkeypatch, [STOCK, ["sz.000001", *STOCK[1:]]], None))
+
+
+def test_status_by_day():
+    """SDK 一次按日期返回多只证券，不调用单股 K 线接口。"""
+    calls = []
+
+    def query_all_stock(day):
+        calls.append(day)
+        result = resultset.ResultData()
+        result.error_code = "0"
+        result.day = day
+        result.fields = ["code", "tradeStatus", "code_name"]
+        result.data = [["sh.600001", "1", "甲"], ["sz.000002", "0", "乙"]]
+        return result
+
+    sdk = SimpleNamespace(query_all_stock=query_all_stock)
+    rows = list(bao_worker.query(sdk, "全市场交易状态", "", "", END, END))
+    assert calls == [END]
+    assert [(r["security_id"], r["suspended"]) for r in rows] == [
+        ("SH.600001", False), ("SZ.000002", True)
+    ]

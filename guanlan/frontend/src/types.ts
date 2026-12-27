@@ -4,6 +4,8 @@
  */
 
 export interface JobAttempt {
+  start?: string;
+  end?: string;
   provider: string;
   error: string | null;
 }
@@ -331,8 +333,16 @@ export interface DatasetProgress {
   restored?: number;
   checking?: number;
   batch_size?: number;
+  status_day?: string;
+  days_done?: number;
+  days_total?: number;
   seconds: number;
   current?: string;
   provider?: string | null;
-  issues: { provider: string | null; reason: string; count: number }[];
+  issues: {
+    provider: string | null;
+    reason: string;
+    count: number;
+    details?: { symbol: string; failed: boolean; start?: string; end?: string }[];
+  }[];
 }

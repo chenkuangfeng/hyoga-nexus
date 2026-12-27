@@ -559,7 +559,11 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       return route.fulfill({ json: { ...job, dataset_progress: [
         { dataset: "实时行情", phase: null, unit: "批", total: 3, success: 1, skipped: 0,
           failed: 0, seconds: 2, current: "SH.600519", provider: "tencent",
-          issues: [{ provider: "tencent", reason: "retry", count: 2 }] },
+          issues: [{ provider: "tencent", reason: "retry", count: 2 },
+            { provider: "tencent", reason: "no_data", count: 2, details: [
+              { symbol: "SH.600001", failed: true, start: "2026-01-05", end: "2026-01-08" },
+              { symbol: "SH.600002", failed: false },
+            ] }] },
         { dataset: "交易状态", phase: null, unit: "只", total: 100, success: 0,
           skipped: 42, restored: 42, failed: 0, seconds: 0, issues: [] },
       ], progress: finishJob ? 100 : progressReads > 1 ? 68 : 35 } });
@@ -960,6 +964,9 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(statusRow.getByText("58", { exact: true })).toBeVisible();
   await history.locator(".ant-table-row-expand-icon-collapsed").first().click();
   await expect(history.getByText(/请求重试 × 2/)).toBeVisible();
+  await expect(history.getByText("· 最终失败 1 只")).toBeVisible();
+  await expect(history.getByText(/SH.600001 · 2026-01-05 至 2026-01-08/)).toBeVisible();
+  await expect(history.getByText("已恢复", { exact: true })).toBeVisible();
   const historyStart = progressReads;
   await expect.poll(() => progressReads, { timeout: 8000 }).toBeGreaterThan(historyStart + 1);
   expect(historyReads).toBe(1);
