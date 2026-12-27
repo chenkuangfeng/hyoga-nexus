@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 
 from ..market.windows import ZONE
 from .catalog import SCHEMA
-from .public_catalog import DATASETS, DEFAULTS
+from .public_catalog import DATASETS, DEFAULTS, TABLES
 
 
 def sdk(call: Callable, name: str, params: list[dict]) -> Iterator[tuple[int, dict]]:
@@ -76,11 +76,47 @@ def sdk(call: Callable, name: str, params: list[dict]) -> Iterator[tuple[int, di
                 proc.kill()
 
 
+RANGED = {"行业日线", "概念日线", "互联互通机构统计", "港股分钟"}
+
+
+def observed_days(db, name: str, market: str, symbols: list, start: date, end: date, targets: dict) -> dict:
+    """按目标读取实收日期。只对支持日期参数的入口裁剪历史，新增对象独立回填。"""
+    scope = DATASETS[name].scope
+    if name not in RANGED and scope not in ("fund", "quarter"):
+        return {}
+    subjects = symbols if scope == "stock" else targets.get(scope, DEFAULTS.get(scope, [name]))
+    rows = db.facts(
+        TABLES[name],
+        f"""SELECT subject,array_agg(DISTINCT business_date) AS days FROM "{TABLES[name]}"
+            WHERE market=%s AND subject=ANY(%s) AND business_date BETWEEN %s AND %s GROUP BY subject""",
+        (market, subjects, start, end), symbols=symbols or None, lo=start, hi=end,
+    )
+    return {row["subject"]: set(row["days"]) for row in rows}
+
+
+def _ranges(start, end, days, lookback, requested_from):
+    """新增历史与尾部修订分别查询，避免为补历史重读已覆盖的中段。"""
+    if not days:
+        return [(start, end)]
+    # 上市前、板块创建前可能长期无记录。请求边界仅用于避免重复拉空段，不能代替实收日期。
+    first = min(min(days), requested_from or end)
+    tail = max(start, max(days) - timedelta(days=lookback))
+    if tail <= first:
+        return [(start, end)]
+    ranges = [(tail, end)]
+    if first > start:
+        ranges.insert(0, (start, first - timedelta(days=1)))
+    return ranges
+
+
 def requests_for(
-    name: str, symbols: list[str], start: date, end: date, targets: dict
+    name: str, symbols: list[str], start: date, end: date, targets: dict, observed: dict | None = None,
+    requested: dict | None = None,
 ) -> Iterator[tuple[str, date, dict]]:
     """按自选或配置的板块、指数、基金、转债展开，日期参数不采用 SDK 示例日期。"""
     scope = DATASETS[name].scope
+
+    observed = observed or {}
 
     def fmt(d: date) -> str:
         return d.strftime("%Y%m%d")
@@ -95,7 +131,8 @@ def requests_for(
         for year in range(start.year, end.year + 1):
             for month in (3, 6, 9, 12):
                 d = date(year, month, calendar.monthrange(year, month)[1])
-                if start <= d <= end:
+                # 季末专题可能延后发布，缺期一直补查，最近两季保留修订。
+                if start <= d <= end and (d not in observed.get(name, ()) or (end - d).days < 185):
                     yield name, d, {"date": fmt(d)}
         return
     subjects = (
@@ -107,16 +144,25 @@ def requests_for(
             kw["symbol"] = subject.split(".")[1]
         elif scope in DEFAULTS:
             kw["symbol"] = subject
+        days = observed.get(subject, set())
         if scope == "fund":
             for year in range(start.year, end.year + 1):
+                # 年度查询内任一季度缺失都不能用其他季度代替。
+                if year < end.year - 1 and all(
+                    date(year, m, calendar.monthrange(year, m)[1]) in days for m in (3, 6, 9, 12)
+                ):
+                    continue
                 yield subject, end, dict(kw, date=str(year))
             continue
-        if name in ("行业日线", "概念日线", "互联互通机构统计"):
-            kw.update(start_date=fmt(start), end_date=fmt(end))
-        if name == "港股分钟":
-            kw.update(
-                period="5", start_date=f"{start} 09:00:00", end_date=f"{end} 16:10:00"
-            )
+        if name in RANGED:
+            minute = name == "港股分钟"
+            for lo, hi in _ranges(start, end, days, 3 if minute else 7, (requested or {}).get(subject)):
+                if minute:
+                    params = dict(kw, period="5", start_date=f"{lo} 09:00:00", end_date=f"{hi} 16:10:00")
+                else:
+                    params = dict(kw, start_date=fmt(lo), end_date=fmt(hi))
+                yield subject, hi, params
+            continue
         if name == "盘前分钟":
             kw.update(start_time="09:15:00", end_time="09:25:00")
         if name == "个股投票":
@@ -235,9 +281,36 @@ def extract(
         and end != datetime.now(ZONE).date()
     ):
         raise ValueError("invalid_period")
-    jobs = list(requests_for(name, symbols, start, end, cache.get("targets", {})))
+    jobs = list(requests_for(
+        name, symbols, start, end, cache.get("targets", {}), cache.get("observed"), cache.get("requested")
+    ))
+    cache["public_pending"] = set(range(len(jobs)))
     if not jobs:
         return
     for i, row in sdk(call, name, [kw for _, _, kw in jobs]):
-        subject, day, _ = jobs[i]
-        yield map_row(name, subject, day, row)
+        subject, day, params = jobs[i]
+        mapped = map_row(name, subject, day, row)
+        actual = date.fromisoformat(mapped["trade_date"])
+        if not start <= actual <= end:
+            continue
+        if name in RANGED:
+            lo = date.fromisoformat(params["start_date"].split()[0])
+            if not lo <= actual <= day:
+                continue
+            starts = cache.setdefault("public_starts", {})
+            starts[subject] = min(lo, starts.get(subject, lo))
+        if spec.scope == "fund" and actual.year != int(params["date"]):
+            continue
+        cache["public_pending"].discard(i)
+        yield mapped
+
+def record_starts(db, name: str, market: str, starts: dict) -> None:
+    """只记录有有效实收的目标请求起点。写入与该次数据提交共用事务。"""
+    for subject, lo in sorted(starts.items()):
+        db.execute(
+            """INSERT INTO sync_cursor(dataset, market, symbol, requested_from)
+               VALUES (%s,%s,%s,%s) ON CONFLICT (dataset, market, symbol)
+               DO UPDATE SET requested_from=least(sync_cursor.requested_from,excluded.requested_from),
+                             last_synced_at=clock_timestamp()""",
+            (name,market,subject,lo),
+        )

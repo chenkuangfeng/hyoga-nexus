@@ -68,9 +68,14 @@ def collect(settings, task, client, symbol, result, check, authorize):
     if repair:
         day = datetime.fromisoformat(repair["day"]).date()
         intervals = [(day, day)]
-    for lo, hi in intervals:
+    # 只有整股所有分页都成功后才可跳过该股，中途退出由日线已有水位续接。
+    intervals = list(intervals)
+    for index, (lo, hi) in enumerate(intervals):
         page = router.fetch(client, symbol, lo, hi, authorize, result["attempts"])
         with settings.db() as db:
             check(db)
             result["written"] += market.save(db, task["id"], symbol, None if repair else lo, page)
             result["received"] += len(page.rows)
+            if task.get("resume_key") and index == len(intervals) - 1 and result["received"]:
+                from .collection import checkpoint
+                checkpoint.save(db, task, "tencent", symbol)

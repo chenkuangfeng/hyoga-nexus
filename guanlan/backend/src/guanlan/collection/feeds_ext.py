@@ -83,7 +83,12 @@ def _em_pages(call, url: str, params: dict, max_pages: int = 20):
         payload = {**params, "pageNumber": page}
         res = call(url, params=payload).json().get("result")
         if not res or not res.get("data"):
+            if page > 1:
+                raise ValueError("incomplete")
             break
+        # 仅取最新一期时允许主动截断。历史请求不能把未读取的后续页标为已完成。
+        if max_pages > 1 and int(res.get("pages") or 1) > max_pages:
+            raise ValueError("incomplete")
         yield from res["data"]
         if page >= int(res.get("pages") or 1):
             break
@@ -344,6 +349,7 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                 {
                     "reportName": report_name,
                     "columns": "ALL",
+                    "filter": f"({date_col}>='{start}')({date_col}<='{end}')",
                     "pageSize": 200,
                     "sortColumns": date_col,
                     "sortTypes": "-1",
@@ -585,7 +591,7 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                 {
                     "reportName": "RPT_F10_EH_HOLDERS",
                     "columns": "ALL",
-                    "filter": f'(SECUCODE="{secucode}")',
+                    "filter": f'(SECUCODE="{secucode}")(END_DATE>=\'{start}\')(END_DATE<=\'{end}\')',
                     "pageSize": 200,
                     "sortColumns": "END_DATE,HOLDER_RANK",
                     "sortTypes": "-1,1",

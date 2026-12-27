@@ -31,6 +31,13 @@ export const JOB_STATE_META: Record<
   cancelled: { text: "已取消", color: "default" },
 };
 
+const SKIP_LABELS: Record<string, string> = {
+  committed: "上次已提交，续采跳过",
+  covered: "已覆盖或无需补采",
+  gap_unavailable: "当前无可补采缺口",
+  no_new_bars: "没有新增日线",
+};
+
 const ITEM_ERROR_LABELS: Record<string, string> = {
   recovered: "异常后恢复",
   retry: "请求重试",
@@ -202,11 +209,13 @@ function ResultItems({ job }: { job: Job }) {
               <span>
                 {" "}
                 ·{" "}
-                {item.mode === "collection"
-                  ? "实收 " + (item.received ?? "—") + " 条"
-                  : item.years + " 年日线"}
+                {item.skipped
+                  ? SKIP_LABELS[item.skipped] ?? "已跳过"
+                  : item.mode === "collection"
+                    ? "实收 " + (item.received ?? "—") + " 条"
+                    : item.years + " 年日线"}
               </span>
-              {item.written != null && (
+              {!item.skipped && item.written != null && (
                 <span> · 新增或修订 {item.written} 条</span>
               )}
               {!!item.retries && <span> · 重试 {item.retries} 次</span>}

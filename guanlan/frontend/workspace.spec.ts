@@ -130,6 +130,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       state: "partial",
       progress: 100,
       result: [
+        { mode: "collection", symbol: "SH.600001", dataset: "日线", skipped: "committed", written: 0 },
         { mode: "collection", symbol: "HK.00700", dataset: "日线", error: "network_error", received: 0 },
         { mode: "collection", symbol: "SH.600519", dataset: "日线", error: "no_data", received: 0 },
         { mode: "collection", symbol: "HK.00700", dataset: "复权因子", error: "no_data", received: 0 },
@@ -915,6 +916,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   const priceLogs = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
   await expect(priceLogs.getByText(summary, { exact: true })).toBeVisible();
   await priceLogs.locator(".ant-table-row-expand-icon").click();
+  await expect(priceLogs.getByText(/上次已提交，续采跳过/)).toBeVisible();
   await expect(priceLogs.locator(".gl-job-detail-row").filter({ hasText: "HK.00700 · 日线" })).toContainText("网络异常");
   await page.keyboard.press("Escape");
   const boardRow = page.getByRole("row").filter({ hasText: "板块与指数" }).first();

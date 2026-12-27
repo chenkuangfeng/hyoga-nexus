@@ -11,6 +11,7 @@ export interface JobAttempt {
 export interface JobResultItem {
   dataset?: string;
   mode: string;
+  skipped?: string;
   symbol: string;
   years: number;
   written?: number;

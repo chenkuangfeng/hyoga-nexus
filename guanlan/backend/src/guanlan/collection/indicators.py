@@ -202,3 +202,28 @@ def derive(db: Connection, window: Window):
         }
         for point in (row["point"] for row in points)
     )
+
+
+def chip_ranges(db: Connection, symbol: str, start, end) -> list:
+    """按日线修订时间和缺失交易日定位重算起点。保留原始历史作预热，防止成本分布断层。"""
+    cursor = db.execute(
+        """SELECT last_synced_at FROM sync_cursor
+           WHERE dataset='筹码分布' AND market=%s AND symbol=%s""", (symbol[:2], symbol),
+    ).fetchone()
+    if not cursor:
+        return [(start, end)]
+    present = {
+        row["business_date"] for row in db.facts(
+            "chip_daily", "SELECT business_date FROM chip_daily WHERE symbol=? AND business_date BETWEEN ? AND ?",
+            (symbol, start, end), symbols={symbol}, lo=start, hi=end,
+        )
+    }
+    if not present:
+        return [(start, end)]
+    first = db.facts(
+        "daily_bar",
+        """SELECT min(day) AS day FROM daily_bar WHERE symbol=? AND adjust='none' AND day<=?
+           AND (fetched_at>=? OR (day>=? AND turnover::DOUBLE>0 AND NOT (day=ANY(?))))""",
+        (symbol, end, cursor["last_synced_at"], start, list(present)), symbols={symbol}, hi=end,
+    ).fetchone()["day"]
+    return [(max(first, start), end)] if first else []
