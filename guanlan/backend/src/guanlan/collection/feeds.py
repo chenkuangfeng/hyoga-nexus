@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from ..market.windows import ZONE
-from . import bao_worker, calendars, events, feeds_ext, hongkong
+from . import bao_worker, calendars, events, feeds_ext, hongkong, public
 from .catalog import STATEMENTS
 
 
@@ -605,6 +605,8 @@ def baostock(call, ds, market, symbols, start, end, cache):
 
 
 ADAPTERS = {
+    "akshare": public.extract,
+    "csindex": public.extract,
     "tencent": tencent,
     "cninfo": cninfo,
     "eastmoney": eastmoney,

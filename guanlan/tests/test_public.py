@@ -1,0 +1,153 @@
+"""公开来源的 SDK 参数、交易日、任务范围与授权浏览回归。"""
+
+import inspect
+from datetime import date, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+from guanlan import jobs
+from guanlan.api import create_app
+from guanlan.collection import public
+from guanlan.collection.catalog import OWNER, PUBLIC, SCHEMA, Selection, markets
+from guanlan.collection.engine import normalize
+from guanlan.collection.public_catalog import DATASETS
+from guanlan.market.windows import ZONE
+
+DAY = date(2026, 6, 30)
+
+
+def test_catalog_sdk_contract():
+    """全部入口均可绑定锁定版 SDK，字典与投影名称一一对应。"""
+    import akshare
+
+    assert len(DATASETS) == 45
+    for name, spec in DATASETS.items():
+        assert OWNER[name] == spec.group
+        assert (name in PUBLIC) == (spec.scope != "stock")
+        assert set(spec.markets.split()) == set(markets("auto", name))
+        assert (
+            tuple(v[0] for v in SCHEMA[name]["fields"].values() if v[2] == "来源原值")
+            == spec.columns
+        )
+        market = spec.markets.split()[0]
+        symbol = market + (".00700" if market == "HK" else ".600519")
+        if spec.scope != "notice":
+            fn = getattr(akshare, spec.function)
+            requests = list(public.requests_for(name, [symbol], DAY, DAY, {}))
+            assert requests
+            for _, _, kwargs in requests:
+                inspect.signature(fn).bind(**kwargs)
+        row = dict.fromkeys(spec.columns, 1)
+        if spec.dimension not in ("-", "*"):
+            row[spec.dimension] = "1"
+        if spec.day != "-":
+            row[spec.day] = {"月份": "202606", "季度": "2026年2季度"}.get(
+                spec.day, DAY.isoformat()
+            )
+        fact = public.map_row(name, symbol if spec.scope == "stock" else name, DAY, row)
+        assert normalize(name, market, fact)[1] == DAY.isoformat(), name
+
+
+def test_isolated_sdk(tmp_path, monkeypatch):
+    """使用 SDK 替身验证管道限流握手和输出，禁止真实联网。"""
+    (tmp_path / "akshare.py").write_text("""
+import pandas as pd
+import requests
+def stock_news_em(symbol):
+    def offline(self,request,**kwargs):
+        response=requests.Response()
+        response.status_code=200
+        response._content=b"{}"
+        return response
+    requests.adapters.HTTPAdapter.send=offline
+    requests.get("https://offline.invalid")
+    return pd.DataFrame([{"关键词":symbol,"发布时间":"2026-06-30"}])
+""")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    gates = []
+    rows = list(public.sdk(gates.append, "个股新闻", [{"symbol": "600519"}]))
+    assert rows == [[0, {"关键词": "600519", "发布时间": "2026-06-30"}]]
+    assert gates == [None]
+
+
+def test_public_scope():
+    """不同交易时刻独立，禁止混入其他证券，基金代码必须是六位数字。"""
+    with pytest.raises(ValueError):
+        Selection(source="auto", datasets=["基金股票组合"], targets={"fund": ["bad"]})
+    with pytest.raises(ValueError, match="identity"):
+        public.map_row(
+            "深市互动问答",
+            "SZ.000001",
+            DAY,
+            {
+                "股票代码": "000002",
+                "问题编号": "2",
+                "提问时间": str(DAY),
+                "问题": "测试",
+            },
+        )
+    keys = []
+    for minute in ("09:15", "09:16"):
+        row = public.map_row(
+            "盘前分钟", "SH.600519", DAY, {"时间": f"{DAY} {minute}", "开盘": 1}
+        )
+        keys.append(normalize("盘前分钟", "SH", row)[0])
+    assert len(set(keys)) == 2
+
+
+def test_public_schedule(cfg, monkeypatch):
+    """计划范围驱动真实队列、写入与浏览，同一板块日期重复运行幂等。"""
+
+    def sdk(call, name, params):
+        assert name == "行业日线"
+        assert [p["symbol"] for p in params] == ["电池", "银行"]
+        for i in range(2):
+            yield (
+                i,
+                {
+                    "日期": str(datetime.now(ZONE).date()),
+                    "收盘": 12.34,
+                    "额外字段": "原值",
+                },
+            )
+
+    monkeypatch.setattr(public, "sdk", sdk)
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as client:
+        client.headers["X-Guanlan"] = "1"
+        assert client.post("login", json={"password": "test-password"}).is_success
+        path = "schedules/boards"
+        plan = {
+            "source": "auto",
+            "datasets": ["行业日线"],
+            "years": 1,
+            "targets": {"industry": ["电池", "银行"]},
+        }
+        assert client.patch(path, json={"collection": plan}).is_success
+        for i in range(2):
+            assert client.post(
+                path + "/run", headers={"Idempotency-Key": str(i)}
+            ).is_success
+            assert jobs.run_one(cfg)
+            log = client.get(path + "/logs").json()[0]
+            assert log["state"] == "succeeded", log
+            result = client.get("datasets/行业日线").json()
+            assert result["total"] == 2
+            assert result["rows"][0]["body"]["closing"] == "12.34"
+        plan["targets"]["industry"] = ["银行"]
+        assert client.patch(path, json={"collection": plan}).is_success
+        result = client.get("datasets/行业日线").json()
+        assert result["total"] == 1 and result["rows"][0]["body"]["subject"] == "银行"
+
+        coverage = client.get("datasets/行业日线/coverage").json()
+        assert coverage["rows"][0]["records"] == 1
+        assert client.put(
+            "research/options", json={"disabled": ["eastmoney"]}
+        ).is_success
+        assert client.post(
+            path + "/run", headers={"Idempotency-Key": "disabled"}
+        ).is_success
+        assert jobs.run_one(cfg)
+        assert (
+            client.get(path + "/logs").json()[0]["result"][0]["error"]
+            == "source_disabled"
+        )

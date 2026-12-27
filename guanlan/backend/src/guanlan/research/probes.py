@@ -17,6 +17,8 @@ from ..market.windows import ZONE, cutoff
 from .sources import allowed
 
 SAMPLES = {
+    "akshare": "个股新闻",
+    "csindex": "中证调样公告",
     "tencent": "日线",
     "eastmoney": "日线",
     "baostock": "日历",
@@ -34,7 +36,7 @@ def probe(db, provider):
 
     if provider not in SAMPLES:
         raise HTTPException(422, "invalid_input")
-    if not allowed(db, provider):
+    if not allowed(db, provider, SAMPLES[provider]):
         raise HTTPException(409, "source_disabled")
     cached = db.execute(
         """SELECT result FROM research_probe WHERE provider=%s
@@ -74,14 +76,14 @@ def probe(db, provider):
                     call,
                     ds,
                     "SH",
-                    [symbol] if ds not in ("日历", "汇率") else [],
+                    [symbol] if ds not in ("日历", "汇率", "中证调样公告") else [],
                     start,
                     end,
                     {},
                 )
                 for row in rows:
                     _, day, sid, _ = engine.normalize(ds, "SH", row)
-                    if ds not in ("日历", "汇率") and sid != symbol:
+                    if ds not in ("日历", "汇率", "中证调样公告") and sid != symbol:
                         raise ValueError("identity")
                     if ds == "日线" and not str(start) <= day <= str(end):
                         continue

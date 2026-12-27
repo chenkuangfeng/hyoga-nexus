@@ -1,4 +1,4 @@
-"""直读 60 张独立业务表（无版本号，主键不含 provider），保持统一字典投影。"""
+"""直读独立业务表（无版本号，主键不含 provider），保持统一字典投影。"""
 
 from datetime import date, datetime
 from decimal import Decimal
@@ -18,6 +18,7 @@ from .catalog import (
     markets,
 )
 from .events import REPORTS
+from .public_catalog import DATASETS, DEFAULTS
 from .tables import DATASET_TABLES, strategy_of, table_columns, table_name
 
 
@@ -33,6 +34,8 @@ def catalog():
     """提供统一的前端选项、独立表名、增量策略、来源状态与字段标签。"""
     return {
         "names": SOURCES,
+        "target_defaults": DEFAULTS,
+        "target_kinds": {n: s.scope for n, s in DATASETS.items() if s.scope in DEFAULTS},
         "public": sorted(PUBLIC),
         "event_reports": {ds: len(reports) for ds, reports in REPORTS.items()},
         "groups": {k: v.split() for k, v in GROUPS.items()},
@@ -97,6 +100,8 @@ def browse_scope(db, dataset: str, symbol: str, lower: date | None, upper: date 
 
     return {
         "source": scope["source"],
+        "subjects": (scope.get("targets", {}).get(DATASETS[dataset].scope, DEFAULTS.get(DATASETS[dataset].scope))
+                     if dataset in DATASETS and scope["source"] != "csv" else None),
         "markets": effective_markets,
         "symbols": effective_symbols,
         "filter": symbol.strip().upper(),
@@ -190,6 +195,8 @@ def records(
           AND (cardinality(%(symbols)s::text[])=0 OR t.symbol=ANY(%(symbols)s::text[]))
           AND (%(filter)s='' OR t.symbol=%(filter)s)
           AND t.business_date BETWEEN %(lo)s AND %(hi)s"""
+    if args["subjects"]:
+        where += " AND t.subject=ANY(%(subjects)s)"
     if effective_on:
         if not args["lo"] <= effective_on <= args["hi"]:
             return {"total": 0, "rows": [], "configured": True}

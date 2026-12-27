@@ -4,6 +4,7 @@ import type { TaskScope } from "./types";
 
 export interface Selection extends TaskScope {
   datasets: string[];
+  targets?: Record<string, string[]>;
   markets?: string[];
   source: string;
   retries?: number;
@@ -11,6 +12,8 @@ export interface Selection extends TaskScope {
 }
 
 export interface Catalog {
+  target_defaults?: Record<string, string[]>;
+  target_kinds?: Record<string, string>;
   names: Record<string, string>;
   public: string[];
   event_reports?: Record<string, number>;

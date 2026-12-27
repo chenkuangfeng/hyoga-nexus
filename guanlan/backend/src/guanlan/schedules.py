@@ -358,7 +358,7 @@ def list_tasks(db: Connection, now: datetime | None = None) -> list[dict]:
                   next_run_at,last_run_at,updated_at
            FROM schedule_task
            ORDER BY array_position(
-             ARRAY['realtime','reference','prices','flows','reports','events','macro'],
+             ARRAY['realtime','reference','prices','flows','reports','events','macro','boards','media','funds','cross'],
              code
            )"""
     ).fetchall()
@@ -456,7 +456,7 @@ def update_task(
     if collection and any(code not in OWNERS[d] for d in collection.datasets):
         raise ScheduleError("invalid_input")
     selection = (
-        collection.model_dump(exclude={"retries", "retry_delay"} - collection.model_fields_set)
+        collection.model_dump(exclude={"retries", "retry_delay", "targets"} - collection.model_fields_set)
         if collection
         else existing["schedule_config"].get("collection")
     )

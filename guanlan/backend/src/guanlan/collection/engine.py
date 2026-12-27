@@ -1,4 +1,4 @@
-"""按任务冻结选择，基于 sync_cursor 增量拉取并无版本 UPSERT 写入 60 张独立业务表。"""
+"""按任务冻结选择，基于 sync_cursor 增量拉取并无版本 UPSERT 写入独立业务表。"""
 
 import hashlib
 import json
@@ -30,6 +30,7 @@ from .catalog import (
     resolve_targets,
     supported,
 )
+from .public_catalog import DATASETS
 from .tables import (
     identity_components,
     incremental_ranges,
@@ -158,7 +159,7 @@ def enqueue_stock(db: Connection, symbol: str, key: str) -> dict | None:
 def guard(db, task, progress):
     """持有计划共享锁到本次事务结束，缩小范围或调整来源时终止旧快照。"""
     payload = task["payload"]
-    if task.get("vendor") and not sources.allowed(db, task["vendor"]):
+    if task.get("vendor") and not sources.allowed(db, task["vendor"], task.get("dataset")):
         raise Stopped
     if "stock_symbol" in payload:
         # 移出再加入也不能恢复旧授权。
@@ -635,7 +636,7 @@ def run(cfg, task):
     fetcher = Fetcher(normalize)
     start = start_date(end, plan["years"])
     results = []
-    cache = {}
+    cache = {"targets": plan.get("targets", {})}
 
     def call(url, **kwargs):
         gate(cfg, task, progress, source)
@@ -670,7 +671,8 @@ def run(cfg, task):
         # 公共快照请求覆盖多个市场，统一提交。
         if ds in ("历史成分", "六类池") and plan["source"] != "csv" and m != "SH":
             continue
-        if (ds in DERIVED or ds in ("交易状态", "公司行动", "日线")) and plan["source"] != "csv":
+        isolate = ds in DATASETS and DATASETS[ds].scope == "stock"
+        if (isolate or ds in DERIVED or ds in ("交易状态", "公司行动", "日线")) and plan["source"] != "csv":
             # 逐股隔离来源切换，避免一只股票的成功推进其他股票的历史水位。
             parts.extend((ds, m, [s], s) for s in syms)
             continue
@@ -706,6 +708,7 @@ def run(cfg, task):
     with CollectionClient(plan, before_retry, heartbeat) as client:
         for index, (ds, market, symbols, symbol) in enumerate(parts):
             task.pop("vendor", None)
+            task["dataset"] = ds
             progress = 10 + int(index * 85 / len(parts))
             item = {
                 "symbol": symbol or f"{'/'.join(event_markets.get(ds, [market]))} · {ds}",
@@ -744,7 +747,7 @@ def run(cfg, task):
             stopped = False
             for source in choices:
                 with cfg.db() as db:
-                    if not sources.allowed(db, source):
+                    if not sources.allowed(db, source, ds):
                         item["attempts"].append({"provider": source, "error": "source_disabled"})
                         item["error"] = "source_disabled"
                         continue
@@ -889,6 +892,9 @@ def run(cfg, task):
                                 "b": body,
                             }
                         # 上市前的扩展窗口可能为空，不能因此丢弃有效尾段或推进空段水位。
+                        # 公开源返回的行只证明对应业务日，不以请求起止日期推断历史已齐。
+                        if ds in DATASETS:
+                            continue
                         if received_in_window or not (
                             ds == "日线" or (ds == "交易状态" and source == "baostock")
                         ):
@@ -920,7 +926,7 @@ def run(cfg, task):
                             "incomplete",
                         }
                         else "network_error"
-                        if isinstance(exc, httpx.HTTPError)
+                        if isinstance(exc, (httpx.HTTPError, ConnectionError, TimeoutError))
                         else "invalid_response"
                     )
                     if item["error"] == "identity" or (

@@ -1,13 +1,15 @@
-"""60 项数据集的独立 PostgreSQL 表注册中心、字段类型映射与增量水位策略。"""
+"""数据集的独立 PostgreSQL 表注册中心、字段类型映射与增量水位策略。"""
 
 from __future__ import annotations
 
 from datetime import date, timedelta
 
 from .catalog import OWNER, SCHEMA
+from .public_catalog import DATASETS, TABLES
 
 # 数据集中文名 -> 独立 PostgreSQL 表名（全部为静态白名单标识符）。
 DATASET_TABLES: dict[str, str] = {
+    **TABLES,
     "技术指标": "technical_daily",
     "筹码分布": "chip_daily",
     "热门题材榜": "theme_rank",
@@ -83,6 +85,7 @@ if set(DATASET_TABLES) != set(OWNER) or len(set(DATASET_TABLES.values())) != len
 # 按交易日只保留当日最新一条的快照数据集（计算 identity_key 时用日期替代精确时间戳）。
 DAILY_LATEST_DATASETS: frozenset[str] = frozenset(
     {
+        *(n for n, s in DATASETS.items() if s.day == "-" and s.scope not in ("quarter", "daily")),
         "行情快照",
         "热榜",
         "热门题材榜",
@@ -104,6 +107,7 @@ DAILY_LATEST_DATASETS: frozenset[str] = frozenset(
 # - master_upsert: 主数据字典，全量变更 UPSERT
 # - calendar_once: 交易日历，水位已覆盖截止日时直接跳过
 INCREMENTAL_STRATEGY: dict[str, str] = {
+    **dict.fromkeys(DATASETS, "period_upsert"),
     **dict.fromkeys(DAILY_LATEST_DATASETS, "daily_latest"),
     "分钟": "watermark_3d",
     "逐笔成交": "watermark_3d",
@@ -226,7 +230,7 @@ def incremental_ranges(
 
 
 def create_table_ddl(dataset: str) -> str:
-    """为除 daily_bar 外的 55 张独立业务表生成标准 DDL（无版本号，业务主键不含 provider）。"""
+    """为除 daily_bar 外的独立业务表生成标准 DDL（无版本号，业务主键不含 provider）。"""
     tbl = table_name(dataset)
     cols_sql = ",\n      ".join(f'"{col}" {pg_type}' for col, pg_type in table_columns(dataset))
     return f"""

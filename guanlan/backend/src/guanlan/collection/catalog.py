@@ -1,6 +1,7 @@
 """从同一份字段字典读取业务键和单位，按来源及市场限制调度能力。"""
 
 import csv
+import re
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Literal
@@ -9,6 +10,7 @@ from pydantic import Field, model_validator
 
 from ..service import TaskScope
 from .events import REPORTS, STOCK_FILTERS
+from .public_catalog import DATASETS, DEFAULTS
 
 GROUPS = {
     "realtime": "行情快照 分钟 热榜 热门题材榜 市场汇总 交易时段状态 盘口档位 逐笔成交 集合竞价",
@@ -19,6 +21,8 @@ GROUPS = {
     "events": "公司行动 事件索引 回购 股东机构 研报预测 调研 文件 股东户数 股份解禁 股份质押 股东增减持 风险事件",
     "macro": "利率曲线 宏观发布 汇率",
 }
+for _name, _item in DATASETS.items():
+    GROUPS[_item.group] = (GROUPS.get(_item.group, "") + " " + _name).strip()
 OWNER = {ds: code for code, names in GROUPS.items() for ds in names.split()}
 OWNERS: dict[str, set[str]] = {}
 for _code, _names in GROUPS.items():
@@ -26,6 +30,8 @@ for _code, _names in GROUPS.items():
         OWNERS.setdefault(_ds, set()).add(_code)
 SOURCES = {
     "auto": "自动择源",
+    "akshare": "AKShare 公开数据",
+    "csindex": "中证指数",
     "tencent": "腾讯",
     "eastmoney": "东方财富",
     "sina": "新浪",
@@ -41,6 +47,8 @@ ASHARE = "SH SZ BJ"
 ALL = "SH SZ BJ HK"
 STATEMENTS = {"利润表": "benefit", "资产负债表": "debt", "现金流量表": "cash"}
 FEEDS = {
+    "akshare": {n: spec.markets for n, spec in DATASETS.items() if spec.scope != "notice"},
+    "csindex": {"中证调样公告": "SH"},
     "cninfo": {
         "证券": ALL,
         "事件索引": ALL,
@@ -93,6 +101,7 @@ FEEDS = {
 }
 DERIVED = {"技术指标", "筹码分布"}
 PUBLIC = {
+    *(n for n, spec in DATASETS.items() if spec.scope != "stock"),
     "热门题材榜",
     "题材龙头",
     *(REPORTS.keys() - STOCK_FILTERS.keys()),
@@ -138,6 +147,7 @@ class Selection(TaskScope, extra="forbid"):
     """一次只选择一个来源；市场与代码留空时由「我的自选」与接口能力自动推导。"""
 
     source: str
+    targets: dict[str, list[str]] = Field(default_factory=dict)
     retries: int = Field(default=1, strict=True, ge=0, le=3)
     retry_delay: int = Field(default=2, strict=True, ge=1, le=30)
     markets: list[Literal["SH", "SZ", "BJ", "HK"]] = Field(
@@ -147,6 +157,13 @@ class Selection(TaskScope, extra="forbid"):
 
     @model_validator(mode="after")
     def check(self):
+        for kind, items in self.targets.items():
+            pattern = r"[0-9]{6}" if kind in ("index", "fund", "bond") else r"[一-鿿a-zA-Z0-9 +&()（）.-]{1,32}"
+            if kind not in DEFAULTS or not 1 <= len(items) <= 20 or any(
+                not t.strip() or not re.fullmatch(pattern, t) for t in items
+            ):
+                raise ValueError("invalid_input")
+            self.targets[kind] = list(dict.fromkeys(t.strip() for t in items))
         if self.source not in SOURCES:
             raise ValueError("invalid_input")
         self.symbols = sorted(set(self.symbols))

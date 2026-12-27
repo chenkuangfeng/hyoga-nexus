@@ -109,7 +109,7 @@ def test_protocols():
         row = next(func(lambda *a, data=data, **k: response(data), "利润表", *args))
         assert row["revenue"] == 100 and row["report_id"] == "SH.600519/2025-12-31"
 
-    assert len(OWNER) == 60
+    assert len(OWNER) == 105
     for ds in OWNER:
         assert set(SCHEMA[ds]["keys"]) <= set(SCHEMA[ds]["fields"]) | {"adjust"}
 
@@ -268,7 +268,7 @@ def test_upgrade_keeps_settings(cfg):
         )
     command.upgrade(config, "head")
     with cfg.db() as db:
-        assert db.execute("SELECT count(*) n FROM schedule_task").fetchone()["n"] == 7
+        assert db.execute("SELECT count(*) n FROM schedule_task").fetchone()["n"] == 11
         prices = db.execute(
             "SELECT schedule_config FROM schedule_task WHERE code='prices'"
         ).fetchone()["schedule_config"]
@@ -294,12 +294,12 @@ def test_upgrade_keeps_settings(cfg):
             db.execute(
                 "SELECT count(*) n FROM schedule_task WHERE kind='collection' AND NOT enabled"
             ).fetchone()["n"]
-            == 7
+            == 11
         )
 
 
 def test_all_dictionary_keys(cfg, browser, tmp_path):
-    """所有 60 项用最小 CSV 经过计划、队列、落库和授权查询。"""
+    """所有 105 项用最小 CSV 经过计划、队列、落库和授权查询。"""
     import csv
 
     cfg.inbox = str(tmp_path)
@@ -798,13 +798,13 @@ def test_adjust_factor_catalog_and_prices():
     choices = query.catalog()
     assert "日历" in choices["online_groups"]["reference"]
     assert "复权因子" in choices["online_groups"]["prices"]
-    assert len(set().union(*choices["online_groups"].values())) == 50
+    assert len(set().union(*choices["online_groups"].values())) == 95
     for market in ("SH", "SZ"):
         assert catalog.candidates("auto", "复权因子", market) == ["baostock", "eastmoney"]
         assert catalog.candidates("baostock", "复权因子", market) == ["baostock"]
         assert len([
             ds for ds in OWNER if ds not in catalog.PUBLIC and market in choices["options"][ds].get("auto", [])
-        ]) == 30
+        ]) == 37
 
     prices = {0: ["2024-01-02,10,10", "2024-01-03,10,11"], 2: ["2024-01-03,10,33", "2024-01-02,10,20"]}
     code = "000001"

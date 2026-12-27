@@ -1,6 +1,7 @@
 """统一七组计划，保留旧配置和历史事实供离线归档。"""
 
 from alembic import op
+from guanlan.collection.public_catalog import TABLES
 from guanlan.collection.tables import DATASET_TABLES, create_table_ddl
 
 revision = "013"
@@ -26,6 +27,8 @@ def upgrade():
     for dataset in ("技术指标", "筹码分布", "热门题材榜", "题材龙头"):
         op.execute(create_table_ddl(dataset))
     for table in DATASET_TABLES.values():
+        if table in TABLES.values():
+            continue
         op.execute(f'DROP TRIGGER IF EXISTS research_capture ON "{table}"')
 
 
@@ -39,7 +42,7 @@ def downgrade():
             WHERE payload ? 'research';
     """)
     for dataset, table in DATASET_TABLES.items():
-        if dataset in ("技术指标", "筹码分布", "热门题材榜", "题材龙头"):
+        if dataset in TABLES or dataset in ("技术指标", "筹码分布", "热门题材榜", "题材龙头"):
             continue
         op.execute(f"""
             CREATE TRIGGER research_capture AFTER INSERT OR UPDATE OR DELETE ON "{table}"

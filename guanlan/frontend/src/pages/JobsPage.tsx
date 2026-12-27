@@ -444,7 +444,7 @@ export function JobsPage({
     <PageContainer
       title="计划任务与执行日志"
       extra={[<Button key="sources" onClick={() => setSourcesOpen(true)}>来源管理</Button>]}
-      subTitle="统一管理七类采集任务（实时高频与低频盘后分离）的调度频率、启停状态、手动触发、中止运行及历史执行日志。"
+      subTitle="管理各组采集计划的调度频率和启停状态，可手动运行、停止任务或查看历史日志。"
       tags={
         activeCount > 0 ? (
           <Tag color="processing">{activeCount} 个任务执行或排队中</Tag>

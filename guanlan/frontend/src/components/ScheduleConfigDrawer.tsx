@@ -25,6 +25,11 @@ import type {
   ScheduleType,
 } from "../types";
 
+const targetLabels: Record<string, string> = {
+  industry: "行业名称", concept: "概念名称", index: "中证指数代码",
+  pb: "指数名称（市净率）", fund: "基金代码", bond: "可转债代码",
+};
+
 const CRON_PRESETS = [
   { label: "工作日 18:05", expr: "5 18 * * 1-5" },
   { label: "每天 00:00", expr: "0 0 * * *" },
@@ -77,6 +82,7 @@ export function ScheduleConfigDrawer({
   const [rate, setRate] = useState(60);
   const { data: catalog } = useCatalog(Boolean(task));
   const [source, setSource] = useState("auto");
+  const [targets, setTargets] = useState<Record<string, string[]>>({});
   const [datasets, setDatasets] = useState<string[]>([]);
 
   const allChoices = useMemo(
@@ -127,7 +133,16 @@ export function ScheduleConfigDrawer({
 
   const publicDatasets = datasets.filter((ds) => catalog?.public.includes(ds));
   const hasStockDataset = datasets.some((ds) => !catalog?.public?.includes(ds));
-  const scopeError = catalog && !onlineChoices.length
+  const kinds = [...new Set(datasets.flatMap((ds) => catalog?.target_kinds?.[ds] ?? []))];
+  const effectiveTargets = Object.fromEntries(kinds.map((kind) => [
+    kind, targets[kind] ?? catalog?.target_defaults?.[kind] ?? [],
+  ]));
+  const invalidKind = kinds.find((kind) => {
+    const values = effectiveTargets[kind];
+    return !values.length || values.length > 20 || values.some((v) =>
+      ["index", "fund", "bond"].includes(kind) ? !/^[0-9]{6}$/.test(v) : !v.trim() || v.length > 32);
+  });
+  const scopeError = invalidKind ? "请填写 1 至 20 个" + targetLabels[invalidKind] + "，代码为六位数字" : catalog && !onlineChoices.length
     ? "本组暂不支持联网采集"
     : !datasets.length ? "请至少选择一个数据集" : "";
 
@@ -163,6 +178,7 @@ export function ScheduleConfigDrawer({
       onlineChoices.length ? onlineChoices.includes(d) : true,
     );
     setDatasets(savedDatasets);
+    setTargets(task.collection?.targets ?? {});
     setShowScope(false);
     setYears(task.collection?.years ?? 3);
     setRetries(task.collection?.retries ?? 1);
@@ -243,6 +259,7 @@ export function ScheduleConfigDrawer({
       collection: {
         source,
         datasets,
+        ...(kinds.length ? { targets: effectiveTargets } : {}),
         retries,
         retry_delay: delay,
         markets: [],
@@ -351,6 +368,16 @@ export function ScheduleConfigDrawer({
             />
           </Form.Item>
 
+          {kinds.map((kind) => (
+            <Form.Item key={kind} label={targetLabels[kind]} extra="回车添加，最多 20 项。仅采集已选对象。">
+              <Select mode="tags" aria-label={targetLabels[kind]} tokenSeparators={["，", ","]}
+                value={effectiveTargets[kind]} maxCount={20}
+                onChange={(values: string[]) => setTargets((prev) => ({ ...prev, [kind]: values }))} />
+            </Form.Item>
+          ))}
+          {datasets.some((ds) => catalog?.options[ds]?.akshare || catalog?.options[ds]?.csindex) && (
+            <Alert type="info" showIcon message="公开来源按实际返回范围保存。快照不补历史，分时明细不保证逐笔完整。北交所两融、沪市 ETF 份额和行业市盈率仅请求最近工作日。" />
+          )}
           {source !== "csv" && datasets.some((ds) => ["技术指标", "筹码分布"].includes(ds)) && (
             <Alert
               type="info"
@@ -366,9 +393,9 @@ export function ScheduleConfigDrawer({
               type="info"
               showIcon
               style={{ marginBottom: 16 }}
-              message="全市场采集，不受自选股限制"
+              message={kinds.length ? "公共数据按下列对象采集，不受自选股限制" : "全市场采集，不受自选股限制"}
               description={publicDatasets.map((ds) => (
-                <div key={ds}>{ds} · {["热门题材榜", "题材龙头"].includes(ds) ? "A 股概念板块" : (eligible(ds) ?? []).join(" / ")}</div>
+                <div key={ds}>{ds} · {catalog?.target_kinds?.[ds] ? effectiveTargets[catalog.target_kinds[ds]]?.join("、") : ["热门题材榜", "题材龙头"].includes(ds) ? "A 股概念板块" : (eligible(ds) ?? []).join(" / ")}</div>
               ))}
             />
           )}
@@ -458,6 +485,8 @@ export function ScheduleConfigDrawer({
                 watchSymbols={watchSymbols}
                 options={catalog?.options ?? {}}
                 publicNames={catalog?.public ?? []}
+                targets={effectiveTargets}
+                targetKinds={catalog?.target_kinds ?? {}}
                 eventReports={catalog?.event_reports ?? {}}
               />
             )}
@@ -647,6 +676,7 @@ function ScopePreview({
   watchSymbols,
   options,
   publicNames,
+  targets, targetKinds,
   eventReports,
 }: {
   source: string;
@@ -656,6 +686,8 @@ function ScopePreview({
   watchSymbols: string[];
   options: Record<string, Record<string, string[]>>;
   publicNames: string[];
+  targets: Record<string, string[]>;
+  targetKinds: Record<string, string>;
   eventReports: Record<string, number>;
 }) {
   const end = new Date(Date.now() + 8 * 3600000);
@@ -676,6 +708,10 @@ function ScopePreview({
     const segments = (eventReports[ds] ?? 0) * Math.ceil(days / 31);
     if (publicNames.includes(ds)) {
       supported.forEach((m) => coveredMarkets.add(m));
+      const kind = targetKinds[ds];
+      const count = targets[kind]?.length;
+      if (count) return total + count * (kind === "fund" ? years + 1 : 1);
+      if (["商誉减值专题", "商誉减值预期专题"].includes(ds)) return total + years * 4;
       return total + (segments || supported.length);
     }
     const matched = watchSymbols.filter((s) =>
@@ -697,7 +733,7 @@ function ScopePreview({
       style={{ marginTop: 12 }}
       type="info"
       showIcon
-      message={`自动匹配 ${[...coveredMarkets].join(" / ") || "无匹配市场"} · ${hasStocks ? `自选 ${matchedStocks.size} 只` : "全市场"} · ${datasets.length} 项数据集`}
+      message={`自动匹配 ${[...coveredMarkets].join(" / ") || "无匹配市场"} · ${hasStocks ? `自选 ${matchedStocks.size} 只` : Object.keys(targets).length ? "按指定对象" : "全市场"} · ${datasets.length} 项数据集`}
       description={
         <>
           <div>{datasets.join("、")}</div>

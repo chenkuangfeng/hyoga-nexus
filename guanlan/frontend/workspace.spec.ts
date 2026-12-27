@@ -213,6 +213,9 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   ];
   schedules.push({ ...schedules[1], code: "flows", name: "资金与榜单",
     collection: { source: "auto", datasets: ["六类池"], markets: [], symbols: [], years: 1 } });
+  const boards = { ...schedules[1], code: "boards", name: "板块与指数",
+    collection: { source: "auto", datasets: ["行业日线"], markets: [], symbols: [], years: 1 } };
+  schedules.push(boards);
   let nextJobId = 102;
   const autoQuotes: string[][] = [];
   const records: string[] = [];
@@ -370,7 +373,9 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     if (path === "datasets") {
       return route.fulfill({
         json: {
-          public: ["日历", "证券", "历史成分", "六类池", "龙虎榜"],
+          target_defaults: { industry: ["半导体"] },
+          target_kinds: { 行业日线: "industry" },
+          public: ["行业日线", "日历", "证券", "历史成分", "六类池", "龙虎榜"],
           names: {
             eastmoney: "东方财富",
             tencent: "腾讯",
@@ -381,12 +386,14 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
           groups: {
             realtime: ["行情快照", "盘口档位"],
             prices: ["日线", "指数"],
+            boards: ["行业日线"],
             flows: ["六类池"],
             reference: ["证券", "股本", "历史成分", "日历"],
           },
           online_groups: {
             realtime: ["行情快照"],
             prices: ["日线", "指数"],
+            boards: ["行业日线"],
             flows: ["六类池"],
             reference: ["证券", "股本", "历史成分", "日历"],
           },
@@ -401,6 +408,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
             证券: "master_upsert",
           },
           options: {
+            行业日线: { auto: ["SH"], akshare: ["SH"] },
             日历: { auto: ["HK"], csv: ["HK"] },
             日线: { auto: ["SH", "SZ", "BJ", "HK"], tencent: ["SH", "SZ", "BJ", "HK"], csv: ["SH", "HK"] },
             指数: { auto: ["SH", "SZ", "HK"], eastmoney: ["SH", "SZ", "HK"] },
@@ -679,6 +687,14 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByRole("dialog").getByText("eastmoney")).toBeVisible();
   await expect(page.getByRole("dialog").getByText("证券宝", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
+  const boardRow = page.getByRole("row").filter({ hasText: "板块与指数" }).first();
+  await boardRow.getByRole("button", { name: /配置/ }).click();
+  await expect(page.getByText("行业日线 · 半导体", { exact: true })).toBeVisible();
+  await page.locator(".ant-select[aria-label='行业名称'] input").fill("银行");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /保存配置/ }).click();
+  await expect.poll(() => boards.collection.targets).toEqual({ industry: ["半导体", "银行"] });
   const publicRow = page.getByRole("row").filter({ hasText: "基础与市场" }).first();
   await expect(publicRow).toContainText("全市场");
   await publicRow.getByRole("button", { name: /配置/ }).click();

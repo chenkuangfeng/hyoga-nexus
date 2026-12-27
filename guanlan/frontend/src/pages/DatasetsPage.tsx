@@ -153,7 +153,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
   return (
     <PageContainer
       title="数据浏览"
-      subTitle="质量报告按七组计划统计各市场 P0 基础字段，不受当前筛选影响。"
+      subTitle="质量报告按已配置的计划统计各市场 P0 基础字段，不受当前筛选影响。"
       extra={[
         <Button key="quality" href="/api/v1/research/quality.csv">导出质量报告</Button>,
         <FieldDictionary key="fields" />,

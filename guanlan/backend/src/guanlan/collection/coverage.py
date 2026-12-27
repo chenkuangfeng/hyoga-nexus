@@ -122,6 +122,7 @@ def report(
     daily = dataset == "日线"
     market = "split_part(symbol,'.',1)" if daily else "market"
     day = "day" if daily else "business_date"
+    subjects = "AND subject=ANY(%(subjects)s)" if args["subjects"] else ""
     # 表名由字典白名单决定。公共表按实收主体展示，不展开证券字典。
     if dataset == "日历":
         rows = _calendar_rows(db, args)
@@ -132,6 +133,7 @@ def report(
                   WHERE {market}=ANY(%(markets)s) AND {day} BETWEEN %(lo)s AND %(hi)s
                   AND (cardinality(%(symbols)s::text[])=0 OR symbol=ANY(%(symbols)s::text[]))
                   AND (%(filter)s='' OR symbol=%(filter)s)
+                  {subjects}
                   UNION ALL
                   SELECT split_part(s,'.',1),s,NULL,NULL FROM unnest(%(symbols)s::text[]) s
                   WHERE split_part(s,'.',1)=ANY(%(markets)s) AND (%(filter)s='' OR s=%(filter)s)

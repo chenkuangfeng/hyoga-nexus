@@ -1,6 +1,7 @@
 """独立研究需求、事件、来源策略与不可变观测记录。"""
 
 from alembic import op
+from guanlan.collection.public_catalog import TABLES
 from guanlan.collection.tables import DATASET_TABLES
 
 revision = "012"
@@ -68,7 +69,7 @@ def upgrade():
     """)
     for dataset, table in DATASET_TABLES.items():
         # 既有 011 库尚无 013 引入的指标表，不能提前安装触发器。
-        if dataset in ("技术指标", "筹码分布", "热门题材榜", "题材龙头"):
+        if dataset in TABLES or dataset in ("技术指标", "筹码分布", "热门题材榜", "题材龙头"):
             continue
         # 升级时的当前值只证明升级时可见，不能倒签成原交易日已入库。
         op.execute(f"""
