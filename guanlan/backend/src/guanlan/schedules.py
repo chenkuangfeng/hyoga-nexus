@@ -565,7 +565,7 @@ def list_logs(db: Connection, code: str, limit: int = 30) -> list[dict] | None:
     capped = max(1, min(limit, 100))
     return db.execute(
         """SELECT id,kind,schedule_code,trigger_type,created,finished_at,
-                  state,generation,progress,result,error
+                  state,generation,progress,dataset_progress,result,error
            FROM job
            WHERE schedule_code=%s
            ORDER BY id DESC LIMIT %s""",

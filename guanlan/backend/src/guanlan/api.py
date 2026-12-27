@@ -197,7 +197,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             "watchlist_markets": watchlist.list_markets(db),
             "jobs": db.execute(
                 """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,trigger_type,created,finished_at,
-                          state,generation,progress,result,error
+                          state,generation,progress,dataset_progress,result,error
                    FROM job ORDER BY id DESC LIMIT 30"""
             ).fetchall(),
             "schedules": schedules.list_tasks(db),
@@ -445,7 +445,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         """独立按 ID 查询进度，断线或任务离开最近列表后仍可读取。"""
         row = db.execute(
             """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,trigger_type,created,finished_at,
-                      state,generation,progress,result,error
+                      state,generation,progress,dataset_progress,result,error
                FROM job WHERE id=%s""",
             (job_id,),
         ).fetchone()

@@ -5,12 +5,12 @@ import { queryClient, request } from "../api";
 import type { Job, JobBrief } from "../types";
 
 /** 计划和日志可能同时展示同一任务。轮询独立于分页及列显隐，单元格只订阅读数。 */
-function useProgress(id: number, enabled: boolean) {
+export function useProgress(id: number, enabled: boolean) {
   return useQuery({
     queryKey: ["collection", "job-progress", id],
     queryFn: async () => {
       const job = await request<Job>(`jobs/${id}`);
-      return job && { state: job.state, progress: job.progress };
+      return job && { state: job.state, progress: job.progress, dataset_progress: job.dataset_progress };
     },
     enabled,
     refetchInterval: (query) => {

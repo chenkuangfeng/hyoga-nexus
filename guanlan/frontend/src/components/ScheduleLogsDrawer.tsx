@@ -1,4 +1,7 @@
+import { useState } from "react";
 import {
+  Pagination,
+  Checkbox,
   Alert,
   Button,
   Drawer,
@@ -9,9 +12,9 @@ import {
 } from "antd";
 import { ReloadOutlined, StopOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
-import { JobProgress } from "./JobProgress";
+import { JobProgress, useProgress } from "./JobProgress";
 import { providerName } from "../providers";
-import type { Job, JobResultItem, ScheduleTask } from "../types";
+import type { DatasetProgress, Job, JobResultItem, ScheduleTask } from "../types";
 
 export const JOB_STATE_META: Record<
   string,
@@ -29,6 +32,8 @@ export const JOB_STATE_META: Record<
 };
 
 const ITEM_ERROR_LABELS: Record<string, string> = {
+  recovered: "异常后恢复",
+  retry: "请求重试",
   missing_file: "缺少本地文件",
   missing_date: "缺少业务日期",
   invalid_batch: "重复业务键或超过批次上限",
@@ -81,7 +86,82 @@ export function JobLogStatus({ job }: { job: Job }) {
   );
 }
 
+/** 排队期间也可保持展开，轮询收到首份快照后自动显示。 */
+export function hasJobDetails(job: Job) {
+  return Boolean(job.result?.length || job.error || job.dataset_progress?.length ||
+    job.state === "running" || job.state === "queued");
+}
+
 export function renderJobExpandedRow(job: Job) {
+  return <ExecutionDetails job={job} />;
+}
+
+/** 复用任务级轮询，已结束和历史作业以列表快照为准。 */
+function ExecutionDetails({ job }: { job: Job }) {
+  const { data } = useProgress(job.id, false);
+  const live = ["queued", "running"].includes(job.state) ? data : null;
+  const rows = live?.dataset_progress ?? job.dataset_progress;
+  const running = (live?.state ?? job.state) === "running";
+  const active = running && rows?.find(row => row.current);
+  const completed = active && active.success + active.skipped + active.failed;
+  const rate = active && completed && active.seconds > 0 ? completed / active.seconds : 0;
+  if (!rows?.length) {
+    return job.result?.length || job.error ? <ResultItems job={job} /> : <span>等待采集进度…</span>;
+  }
+  return (
+    <Space direction="vertical" style={{ width: "100%" }}>
+      {active && <Typography.Text strong>
+        正在处理 {active.dataset} · {active.current}
+        {active.provider && " · " + providerName(active.provider)}
+        {rate > 0 && completed && <> · {rate.toFixed(2)} {active.unit}/秒 · 本阶段预计剩余 {Math.ceil((active.total - completed) / rate)} 秒</>}
+      </Typography.Text>}
+      <Table<DatasetProgress>
+        size="small"
+        rowKey={row => row.dataset + ":" + row.phase}
+        pagination={false}
+        scroll={{ x: 630 }}
+        dataSource={rows}
+        columns={[
+          { title: "数据集", dataIndex: "dataset", render: (_, row) =>
+            row.dataset + (row.phase === "current" ? "（当日）" : row.phase === "history" ? "（历史维护）" : "") },
+          { title: "状态", render: (_, row) => {
+            const done = row.success + row.skipped + row.failed;
+            if (done === row.total) return row.failed ? <Tag color="warning">有失败</Tag> : "已完成";
+            if (active === row) return <Tag color="processing">运行中</Tag>;
+            return running ? "等待中" : "未完成";
+          }},
+          { title: "已处理 / 总数", render: (_, row) =>
+            (row.success + row.skipped + row.failed) + " / " + row.total + " " + row.unit },
+          { title: "成功", dataIndex: "success" },
+          { title: "跳过", dataIndex: "skipped" },
+          { title: "失败", dataIndex: "failed" },
+          { title: "耗时", render: (_, row) => row.seconds < 60 ? row.seconds + "s" :
+            Math.floor(row.seconds / 60) + "m " + Math.floor(row.seconds % 60) + "s" },
+        ]}
+        expandable={{
+          rowExpandable: row => Boolean(row.issues.length),
+          expandedRowRender: row => row.issues.map(issue =>
+            <div key={issue.provider + ":" + issue.reason}>
+              {issue.provider && providerName(issue.provider) + " · "}
+              {ITEM_ERROR_LABELS[issue.reason] ?? issue.reason} × {issue.count}
+            </div>),
+        }}
+      />
+      {job.error && <Typography.Text type="danger">{job.error}</Typography.Text>}
+      {!!job.result?.length && <details>
+        <summary style={{ cursor: "pointer" }}>采集结果（{job.result.length} 项）</summary>
+        <ResultItems job={job} />
+      </details>}
+    </Space>
+  );
+}
+
+function ResultItems({ job }: { job: Job }) {
+  const [page, setPage] = useState(1);
+  const [onlyFailed, setOnlyFailed] = useState(false);
+  const size = 30;
+  const items = job.result ?? [];
+  const visible = onlyFailed ? items.filter(item => item.error) : items;
   if (job.result?.length) {
     return (
       <Space
@@ -89,7 +169,15 @@ export function renderJobExpandedRow(job: Job) {
         size={6}
         style={{ width: "100%", padding: "4px 0" }}
       >
-        {job.result.map((item, index) => {
+        {items.some(item => item.error) && (
+          <Checkbox checked={onlyFailed} onChange={event => {
+            setOnlyFailed(event.target.checked);
+            setPage(1);
+          }}>只看失败项</Checkbox>
+        )}
+        <Pagination hideOnSinglePage showSizeChanger={false} size="small" current={page}
+          pageSize={size} total={visible.length} onChange={setPage} />
+        {visible.slice((page - 1) * size, page * size).map((item, index) => {
           const name = datasetName(item);
           const label = name && !item.symbol.endsWith(" · " + name)
             ? item.symbol + " · " + name
@@ -219,8 +307,7 @@ export function ScheduleLogsDrawer({
               pagination={{ pageSize: 10, showSizeChanger: false }}
               locale={{ emptyText: "该计划任务尚无历史执行记录" }}
               expandable={{
-                rowExpandable: (job) =>
-                  Boolean(job.result?.length || job.error),
+                rowExpandable: hasJobDetails,
                 expandedRowRender: renderJobExpandedRow,
               }}
               columns={[

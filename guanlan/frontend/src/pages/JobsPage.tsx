@@ -34,6 +34,7 @@ import {
   JobLogStatus,
   ScheduleLogsDrawer,
   formatDuration,
+  hasJobDetails,
   renderJobExpandedRow,
 } from "../components/ScheduleLogsDrawer";
 import type {
@@ -484,7 +485,7 @@ export function JobsPage({
             setting: true,
           }}
           expandable={{
-            rowExpandable: (job) => Boolean(job.result?.length || job.error),
+            rowExpandable: hasJobDetails,
             expandedRowRender: renderJobExpandedRow,
           }}
           locale={{ emptyText: "暂无执行日志" }}

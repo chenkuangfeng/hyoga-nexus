@@ -555,7 +555,11 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         job.progress = 100;
         schedules.find((s) => s.code === job.schedule_code).active_job = null;
       }
-      return route.fulfill({ json: { ...job, progress: finishJob ? 100 : progressReads > 1 ? 68 : 35 } });
+      return route.fulfill({ json: { ...job, dataset_progress: [
+        { dataset: "实时行情", phase: null, unit: "批", total: 3, success: 1, skipped: 0,
+          failed: 0, seconds: 2, current: "SH.600519", provider: "tencent",
+          issues: [{ provider: "tencent", reason: "retry", count: 2 }] },
+      ], progress: finishJob ? 100 : progressReads > 1 ? 68 : 35 } });
     }
     if (path === "workspace") {
       workspaceReads++;
@@ -944,6 +948,11 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await rtRow.getByRole("button", { name: "历史日志" }).click();
   const history = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
   await expect(history.locator('[role="progressbar"]')).toHaveAttribute("aria-valuenow", "68");
+  await history.locator(".ant-table-row-expand-icon-collapsed").first().click();
+  await expect(history.getByText(/正在处理 实时行情/)).toBeVisible();
+  await expect(history.getByText("1 / 3 批")).toBeVisible();
+  await history.locator(".ant-table-row-expand-icon-collapsed").first().click();
+  await expect(history.getByText(/请求重试 × 2/)).toBeVisible();
   const historyStart = progressReads;
   await expect.poll(() => progressReads, { timeout: 8000 }).toBeGreaterThan(historyStart + 1);
   expect(historyReads).toBe(1);

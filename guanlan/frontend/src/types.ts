@@ -88,6 +88,7 @@ export interface SchedulePreviewResult {
 }
 
 export interface Job {
+  dataset_progress?: DatasetProgress[] | null;
   stock_symbol?: string | null;
   id: number;
   kind: string;
@@ -314,4 +315,19 @@ export interface ThemeSettings {
   showTabs: boolean;
   /** 走势与涨跌配色习惯：`cn` 红涨绿跌，`intl` 绿涨红跌。 */
   colorScheme: PriceColorScheme;
+}
+
+/** 已冻结的执行项按数据集和阶段分组，批次不折算成股票数量。 */
+export interface DatasetProgress {
+  dataset: string;
+  phase: "current" | "history" | null;
+  unit: string;
+  total: number;
+  success: number;
+  failed: number;
+  skipped: number;
+  seconds: number;
+  current?: string;
+  provider?: string | null;
+  issues: { provider: string | null; reason: string; count: number }[];
 }

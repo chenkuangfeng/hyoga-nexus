@@ -33,6 +33,7 @@ from .catalog import (
     resolve_targets,
     supported,
 )
+from .progress import DatasetProgress
 from .public_catalog import DATASETS
 from .tables import (
     identity_components,
@@ -894,6 +895,7 @@ def run(cfg, task):
         with cfg.db() as db:
             guard(db, task, progress)
 
+    tracker = task["dataset_tracker"] = DatasetProgress(parts, history_index, recurring, scheduled_days)
     with CollectionClient(plan, before_retry, heartbeat) as client:
         for index, (ds, market, symbols, symbol) in enumerate(parts):
             if batch_repairs:
@@ -925,6 +927,7 @@ def run(cfg, task):
                 batch_names = member_batches[index]
                 cache["targets"] = {universe.MEMBERS[ds]: batch_names}
                 item["symbol"] = f"{ds} · {batch_names[0]} 等 {len(batch_names)} 项"
+            tracker.begin(index, item)
             task.pop("daily_ranges", None)
             if symbol and ds == "日线" and not repair and plan["source"] != "csv":
                 with cfg.db() as db:
@@ -1311,6 +1314,7 @@ def run(cfg, task):
                 break
             if stopped:
                 break
+    tracker.finish()
     failures = sum("error" in r for r in results)
     state = (
         "succeeded"

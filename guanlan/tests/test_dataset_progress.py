@@ -1,0 +1,59 @@
+"""采集摘要与租约隔离，使用本地任务和可控时钟。"""
+
+from guanlan import jobs, sync
+from guanlan.collection import progress
+from guanlan.collection.progress import DatasetProgress
+
+
+def test_summary(monkeypatch):
+    now = 0
+    monkeypatch.setattr(progress, "monotonic", lambda: now)
+    part = ("日线", "SH", ["SH.600519"], "SH.600519")
+    tracker = DatasetProgress([part, part, part, part], 3, True, {"日线"})
+    attempt = {"provider": "eastmoney", "error": "network_error"}
+    tracker.begin(
+        0, {"symbol": part[-1], "attempts": [attempt, {"provider": "tencent"}]}
+    )
+    current, history = tracker.snapshot("tencent")
+    assert current["current"] == part[-1] and current["total"] == 3
+    assert history["phase"] == "history" and history["total"] == 1
+    now = 1
+    tracker.begin(1, {"symbol": part[-1], "skipped": "covered", "attempts": []})
+    assert tracker.snapshot(None) is None
+    now = 2
+    tracker.begin(
+        2, {"symbol": part[-1], "attempts": [attempt], "error": "network_error"}
+    )
+    assert tracker.snapshot("eastmoney")[0]["skipped"] == 1
+    tracker.finish()
+    row = tracker.snapshot(None)[0]
+    assert row["failed"] == row["success"] == row["skipped"] == 1
+    assert row["seconds"] == 2 and "current" not in row
+    assert row["issues"][0]["count"] == 2
+
+
+def test_snapshot_lease(cfg, local_plan):
+    with cfg.db() as db:
+        jobs.run_schedule_now(db, "reference", "snapshot")
+        first = jobs.claim(db)
+        tracker = first["dataset_tracker"] = DatasetProgress(
+            [("日历", "SH", [], None)], 1, False, set()
+        )
+        tracker.begin(0, {"symbol": "SH · 日历", "attempts": []})
+        assert sync.heartbeat(db, first, 20)
+    with cfg.db() as db:
+        row = db.execute("SELECT dataset_progress FROM job").fetchone()[
+            "dataset_progress"
+        ][0]
+        assert row["current"] == "SH · 日历" and row["unit"] == "批"
+        db.execute("UPDATE job SET lease_until=now()-interval '1 minute'")
+        second = jobs.claim(db)
+        tracker.finish()
+        assert not sync.heartbeat(db, first, 100)
+        assert second["generation"] == 2
+        assert (
+            db.execute("SELECT dataset_progress FROM job").fetchone()[
+                "dataset_progress"
+            ]
+            is None
+        )

@@ -98,7 +98,7 @@ def claim(db: Connection) -> dict | None:
         return None
     db.execute("""UPDATE job SET state='failed',error='lease_exhausted',lease_until=NULL,finished_at=now()
         WHERE state='running' AND generation>=3 AND lease_until<=now()""")
-    return db.execute("""UPDATE job SET state='running',generation=generation+1,
+    return db.execute("""UPDATE job SET state='running',generation=generation+1,dataset_progress=NULL,
         lease_until=now()+interval '30 seconds',progress=10
         WHERE id=(SELECT id FROM job q WHERE (state='queued' OR
         (state='running' AND lease_until<=now() AND generation<3))

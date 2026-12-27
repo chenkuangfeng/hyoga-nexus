@@ -3,17 +3,20 @@
 from datetime import datetime
 
 from psycopg import Connection
+from psycopg.types.json import Jsonb
 
 from . import market
 from .market.pacing import cooldown
 
 
 def heartbeat(db: Connection, task: dict, progress: int) -> bool:
+    tracker = task.get("dataset_tracker")
+    snapshot = tracker.snapshot(task.get("vendor")) if tracker else None
     return bool(
         db.execute(
-            """UPDATE job SET progress=%s,lease_until=clock_timestamp()+interval '30 seconds'
+            """UPDATE job SET progress=%s,dataset_progress=COALESCE(%s,dataset_progress),lease_until=clock_timestamp()+interval '30 seconds'
       WHERE id=%s AND state='running' AND generation=%s AND lease_until>clock_timestamp()""",
-            (progress, task["id"], task["generation"]),
+            (progress, Jsonb(snapshot) if snapshot is not None else None, task["id"], task["generation"]),
         ).rowcount
     )
 

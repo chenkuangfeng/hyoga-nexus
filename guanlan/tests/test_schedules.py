@@ -214,6 +214,10 @@ def test_schedules_api_lifecycle(cfg, tmp_path):
         assert len(logs) == 2
         assert logs[0]["state"] == "succeeded"
         assert logs[0]["trigger_type"] == "manual"
+        summary = logs[0]["dataset_progress"]
+        assert summary[0]["dataset"] == "日历" and summary[0]["success"] == 1
+        assert c.get(f"jobs/{logs[0]['id']}").json()["dataset_progress"] == summary
+        assert c.get("workspace").json()["jobs"][0]["dataset_progress"] == summary
         assert logs[1]["state"] == "cancelled"
         assert c.get("schedules/prices/logs").json() == []
 
