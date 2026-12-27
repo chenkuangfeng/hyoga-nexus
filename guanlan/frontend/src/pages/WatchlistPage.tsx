@@ -7,6 +7,7 @@ import {
   Modal,
   Button,
   Drawer,
+  Dropdown,
   Empty,
   Form,
   Input,
@@ -23,6 +24,7 @@ import {
   FolderAddOutlined,
   FolderOutlined,
   FundOutlined,
+  EllipsisOutlined,
   PlusOutlined,
   SearchOutlined,
   StarFilled,
@@ -95,7 +97,8 @@ export function WatchlistPage({
   onWatchlistMutated,
   onPurged,
 }: WatchlistPageProps) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
+  const [menuGroup, setMenuGroup] = useState<number | null>(null);
   const [archived, setArchived] = useState(false);
   const archive = useQuery({
     queryKey: ["watchlist", "archived"],
@@ -824,34 +827,67 @@ export function WatchlistPage({
               未分组 ({ungroupedCount})
             </Button>
             {groups.map((g) => (
-              <Space.Compact key={g.id} size="small">
+              <Space.Compact key={g.id} size="small" className="gl-group-chip">
                 <Button
                   type={selectedGroup === g.id ? "primary" : "default"}
                   icon={<FolderOutlined />}
-                  onClick={() => setSelectedGroup(g.id)}
+                  onClick={() => {
+                    setMenuGroup(null);
+                    setSelectedGroup(g.id);
+                  }}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    setMenuGroup(g.id);
+                  }}
                 >
                   {g.name} ({g.count})
                 </Button>
-                <Tooltip title={`重命名分组「${g.name}」`}>
-                  <Button
-                    aria-label={`重命名分组 ${g.name}`}
-                    icon={<EditOutlined />}
-                    onClick={() => openGroupDrawer(g)}
-                  />
-                </Tooltip>
-                <Popconfirm
-                  title={`删除分组「${g.name}」？`}
-                  description="不会删除分组中的自选股，股票仍保留在「全部自选」。"
-                  okText="删除"
-                  cancelText="取消"
-                  onConfirm={() => deleteGroupMutation.mutate(g.id)}
+                <Dropdown
+                  trigger={["click"]}
+                  autoFocus
+                  open={menuGroup === g.id}
+                  onOpenChange={(open) => setMenuGroup(open ? g.id : null)}
+                  menu={{
+                    items: [
+                      { key: "rename", icon: <EditOutlined />, label: "重命名" },
+                      { type: "divider" },
+                      { key: "delete", icon: <DeleteOutlined />, label: "删除分组", danger: true },
+                    ],
+                    onClick: ({ key }) => {
+                      setMenuGroup(null);
+                      if (key === "rename") openGroupDrawer(g);
+                      if (key === "delete") {
+                        modal.confirm({
+                          title: "确认删除分组？",
+                          content: (
+                            <>
+                              <p>「{g.name}」包含 {g.count} 只股票。</p>
+                              股票仍保留在「全部自选」中，其他分组和历史数据不受影响。
+                            </>
+                          ),
+                          autoFocusButton: "cancel",
+                          cancelText: "取消",
+                          okText: "确认删除",
+                          okButtonProps: { danger: true },
+                          onOk: () => deleteGroupMutation.mutateAsync(g.id),
+                        });
+                      }
+                    },
+                  }}
                 >
                   <Button
-                    aria-label={`删除分组 ${g.name}`}
-                    danger
-                    icon={<DeleteOutlined />}
+                    className="gl-group-more"
+                    type={selectedGroup === g.id ? "primary" : "default"}
+                    aria-label={g.name + "更多操作"}
+                    aria-haspopup="menu"
+                    aria-expanded={menuGroup === g.id}
+                    icon={<EllipsisOutlined />}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      setMenuGroup(g.id);
+                    }}
                   />
-                </Popconfirm>
+                </Dropdown>
               </Space.Compact>
             ))}
           </div>

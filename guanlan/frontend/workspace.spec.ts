@@ -295,6 +295,9 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         },
       });
     }
+    if (path === "market-coverage") {
+      return route.fulfill({ json: { database: "test", bars: "0", end: "2026-12-24", markets: [] } });
+    }
     if (path === "watchlist/groups" && req.method() === "POST") {
       const body = req.postDataJSON();
       const created = {
@@ -709,6 +712,28 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByText("暂无已归档的股票")).toBeVisible();
   await page.getByRole("tab", { name: "当前自选" }).click();
   await expect(page.getByRole("row").filter({ hasText: "腾讯控股" })).toBeVisible();
+
+  const group = page.getByRole("button", { name: /核心观察 \(1\)/ });
+  const more = page.getByRole("button", { name: "核心观察更多操作" });
+  await page.mouse.move(0, 0);
+  await expect(more.locator(".anticon")).toHaveCSS("opacity", "0");
+  const beforeHover = await group.boundingBox();
+  await group.hover();
+  await expect(more.locator(".anticon")).toHaveCSS("opacity", "1");
+  expect(await group.boundingBox()).toEqual(beforeHover);
+  await group.click({ button: "right" });
+  await page.getByRole("menuitem", { name: /删除分组/ }).click();
+  const confirmGroup = page.getByRole("dialog");
+  await expect(confirmGroup).toContainText("「核心观察」包含 1 只股票");
+  await expect(confirmGroup.getByRole("button", { name: /取.*消/ })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(confirmGroup).toHaveCount(0);
+  await more.focus();
+  await more.press("Enter");
+  await page.getByRole("menuitem", { name: /重命名/ }).click();
+  await expect(page.getByLabel("自定义分组名称")).toHaveValue("核心观察");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 
   // 2. 新建自定义分组并批量添加自选股
   await page.getByRole("button", { name: /新建分组/ }).click();

@@ -451,3 +451,21 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 保留菜单按钮宽度，使分组在悬停前后位置不变。触屏始终展示入口。 */
+.gl-group-chip .gl-group-more.ant-btn {
+  width: 30px;
+}
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .gl-group-chip:not(:hover):not(:focus-within) .gl-group-more[aria-expanded="false"] .anticon {
+    opacity: 0;
+  }
+}
+@media (any-pointer: coarse) {
+  .gl-chip-list .ant-btn {
+    min-height: 40px;
+  }
+  .gl-group-chip .gl-group-more.ant-btn {
+    width: 40px;
+  }
+}
