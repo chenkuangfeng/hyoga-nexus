@@ -32,3 +32,21 @@ def test_boards():
     assert result["unclassified"] == 1
     assert boards(rows[:1])["touched"] is None
     assert boards([*rows, dict(rows[0], pool="炸板")])["seal_ratio"] is None
+
+
+def test_fixed_groups():
+    from guanlan.sentiment.promotion import promotions
+
+    before = [
+        {"security_id": f"SH.{i:06}", "streak": 2, "pool": "涨停", "provider": "csv"}
+        for i in range(10)
+    ]
+    today = [dict(row, streak=3, change_pct=0.1) for row in before[:3]]
+    today.extend(dict(row, pool="炸板", change_pct=-0.03) for row in before[3:8])
+    today.append(dict(today[0], security_id="SZ.000001"))
+    result = promotions(before, today)[0]
+    assert result["rate"] == 3 / 8 and result["excluded"] == 2
+    assert result["broken"] == 5 and result["median"] == -0.03
+    assert result["positive"] == 3 / 8 and result["samples"] == 8
+    assert promotions(before, [])[0]["rate"] is None
+    assert promotions(before, [today[0], dict(today[0], pool="炸板")])[0]["valid"] == 0

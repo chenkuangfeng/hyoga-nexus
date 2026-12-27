@@ -2296,3 +2296,27 @@ def test_sentiment_summary(cfg, browser, tmp_path):
     assert browser.get(f"sentiment/{DAY}?market=SZ").json()["breadth"] is None
     yesterday = DAY - timedelta(days=1)
     assert browser.get(f"sentiment/{yesterday}?market=SH").json()["breadth"] is None
+
+
+def test_sentiment_previous_session(cfg, browser, tmp_path):
+    """逐日开市标记跨过休市，缺少中间日时不跨缺口。"""
+    cfg.inbox = str(tmp_path)
+    prior, closed = DAY - timedelta(days=2), DAY - timedelta(days=1)
+    for group, dataset, content in [
+        ("reference", "日历", f"exchange,calendar_date,is_open\nSH,{prior},1\nSH,{closed},0\nSH,{DAY},1\n"),
+        ("flows", "六类池", f"security_id,trade_date,pool,streak,change_pct\nSH.600001,{prior},涨停,2,0.1\nSH.600001,{DAY},涨停,3,0.1\n"),
+    ]:
+        plan = {"datasets": [dataset], "source": "csv", "years": 1, "markets": ["SH"]}
+        url = "schedules/" + group
+        assert browser.patch(url, json={"collection": plan}).is_success
+        (tmp_path / f"{dataset}-SH.csv").write_text(content)
+        assert browser.post(url + "/run", headers={"Idempotency-Key": group}).is_success
+        assert jobs.run_one(cfg)
+    path = f"sentiment/{DAY}?market=SH"
+    result = browser.get(path).json()["progress"]
+    assert result["previous"] == str(prior), result
+    assert result["groups"][0]["rate"] == 1
+    assert browser.get(f"sentiment/{closed}?market=SH").json()["progress"]["gap"] == "当日休市"
+    with cfg.db() as db:
+        db.execute("DELETE FROM trade_calendar WHERE business_date=%s", (closed,))
+    assert not browser.get(path).json()["progress"]["groups"]

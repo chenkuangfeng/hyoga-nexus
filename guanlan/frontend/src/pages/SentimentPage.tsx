@@ -28,7 +28,34 @@ type Entry = {
   amount: number | null;
   provider: string;
 };
+type Member = {
+  symbol: string;
+  status: string;
+  reason: string | null;
+  change_pct: number | null;
+  source: string;
+  provider: string | null;
+  evidence: string | null;
+};
+type Group = {
+  level: number;
+  members: Member[];
+  valid: number;
+  advanced: number;
+  broken: number;
+  excluded: number;
+  rate: number | null;
+  samples: number;
+  average: number | null;
+  median: number | null;
+  positive: number | null;
+};
 type Snapshot = {
+  progress: {
+    previous: string | null;
+    groups: Group[];
+    gap: string | null;
+  } | null;
   version: string;
   breadth: {
     up: number | null;
@@ -68,7 +95,7 @@ export function SentimentPage({ active }: { active: boolean }) {
   const [day, setDay] = useState(today);
   const [market, setMarket] = useState("SH");
   const query = useQuery({
-    queryKey: ["sentiment", "lightweight", "1", market, day],
+    queryKey: ["sentiment", "lightweight", "2", market, day],
     queryFn: () => request<Snapshot>(`sentiment/${day}?market=${market}`),
     enabled: active && !!day && day <= today,
   });
@@ -80,7 +107,7 @@ export function SentimentPage({ active }: { active: boolean }) {
         <Typography.Title level={4} style={{ margin: 0 }}>
           市场情绪
         </Typography.Title>
-        <Tag>轻量 · 本地数据 v{query.data?.version ?? "1"}</Tag>
+        <Tag>轻量 · 本地数据 v{query.data?.version ?? "2"}</Tag>
         <Select
           aria-label="交易所"
           options={markets}
@@ -141,6 +168,9 @@ export function SentimentPage({ active }: { active: boolean }) {
               "当日无可见市场汇总，请检查实时与盘中计划或切换交易日。"
             )}
           </Card>
+          {query.data.progress && (
+            <PromotionCard progress={query.data.progress} key={market + day} />
+          )}
           {boards ? (
             <Card title="涨停与炸板">
               <Row gutter={16}>
@@ -221,5 +251,80 @@ export function SentimentPage({ active }: { active: boolean }) {
         </>
       )}
     </Flex>
+  );
+}
+
+/** 展开到逐股证据，区分晋级分母与涨跌幅样本。 */
+function PromotionCard({
+  progress,
+}: {
+  progress: NonNullable<Snapshot["progress"]>;
+}) {
+  return (
+    <Card
+      title="昨日涨停股表现"
+      extra={progress.previous && <Tag>前交易日 {progress.previous}</Tag>}
+    >
+      {progress.gap ? (
+        <Alert type="info" message={progress.gap} />
+      ) : (
+        <>
+          <Table<Group>
+            size="small"
+            rowKey="level"
+            dataSource={progress.groups}
+            pagination={false}
+            scroll={{ x: 980 }}
+            expandable={{
+              expandedRowRender: (group) => (
+                <Table<Member>
+                  rowKey="symbol"
+                  size="small"
+                  dataSource={group.members}
+                  pagination={{ pageSize: 10, showSizeChanger: false }}
+                  columns={[
+                    { title: "证券", dataIndex: "symbol" },
+                    { title: "昨日来源", dataIndex: "source" },
+                    { title: "判定", dataIndex: "status" },
+                    {
+                      title: "当日涨跌幅",
+                      dataIndex: "change_pct",
+                      render: percent,
+                    },
+                    {
+                      title: "依据",
+                      render: (_, m) =>
+                        m.reason ?? [m.evidence, m.provider].join(" · "),
+                    },
+                  ]}
+                />
+              ),
+            }}
+            columns={[
+              {
+                title: "梯队",
+                dataIndex: "level",
+                render: (n: number) => (n ? n + " 进 " + (n + 1) : "未知"),
+              },
+              { title: "昨日", render: (_, g) => g.members.length },
+              {
+                title: "晋级 / 有效",
+                render: (_, g) => g.advanced + " / " + g.valid,
+              },
+              { title: "晋级率", dataIndex: "rate", render: percent },
+              { title: "断板", dataIndex: "broken" },
+              { title: "排除", dataIndex: "excluded" },
+              { title: "收益样本", dataIndex: "samples" },
+              { title: "平均涨跌", dataIndex: "average", render: percent },
+              { title: "涨跌中位数", dataIndex: "median", render: percent },
+              { title: "正收益率", dataIndex: "positive", render: percent },
+            ]}
+          />
+          <Typography.Text type="secondary">
+            按前交易日涨停池固定分组。晋级率只统计可判定证券，收益另需有效涨跌幅。展开梯队查看判定依据和排除原因。
+          </Typography.Text>
+        </>
+      )}
+    </Card>
   );
 }

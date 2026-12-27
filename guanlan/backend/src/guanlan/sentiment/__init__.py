@@ -1,27 +1,30 @@
 """轻量情绪只消费交易所当日汇总及公共榜单，不读取自选行情。"""
 
 from collections import Counter
-from datetime import date
+from datetime import date, timedelta
 
 from psycopg import Connection
 
 from ..collection.query import browse_scope
 from ..collection.tables import table_name
+from .promotion import promotions
 
 POOLS = ("涨停", "炸板", "跌停", "昨日涨停", "强势", "次新")
 
 
-def _rows(db: Connection, dataset: str, market: str, day: date) -> list[dict]:
-    """沿用数据中心计划范围，一次读取单日全部榜单，避免分页截断。"""
-    scope = browse_scope(db, dataset, "", day, day, 1)
+def _rows(
+    db: Connection, dataset: str, market: str, day: date, *, lookback: int = 0
+) -> list[dict]:
+    """沿用数据中心计划范围，一次读取指定窗口全部记录，避免分页截断。"""
+    scope = browse_scope(db, dataset, "", day - timedelta(days=lookback), day, 1)
     if not scope or market not in scope["markets"] or scope["lo"] > scope["hi"]:
         return []
     return db.execute(
         f"""SELECT * FROM "{table_name(dataset)}"
-            WHERE market=%s AND business_date=%s
+            WHERE market=%s AND business_date BETWEEN %s AND %s
             AND (cardinality(%s::text[])=0 OR symbol=ANY(%s))
             ORDER BY id DESC""",
-        (market, day, scope["symbols"], scope["symbols"]),
+        (market, scope["lo"], scope["hi"], scope["symbols"], scope["symbols"]),
     ).fetchall()
 
 
@@ -90,6 +93,43 @@ def boards(rows: list[dict]) -> dict:
     }
 
 
+def _progress(db: Connection, market: str, day: date, rows: list[dict]) -> dict:
+    """日历不明或休市时不跨日猜测，前日榜单仍受计划可见范围限制。"""
+    calendar = {
+        row["business_date"]: row for row in _rows(db, "日历", market, day, lookback=31)
+    }
+    today = calendar.get(day)
+    prior = today and today["prev_trade_date"]
+    if today and today["is_open"] and prior is None:
+        # 部分来源只有逐日开市标记，必须从当日连续回溯，禁止跳过未知日期。
+        cursor = day - timedelta(days=1)
+        while cursor in calendar and calendar[cursor]["is_open"] is False:
+            cursor -= timedelta(days=1)
+        if cursor in calendar and calendar[cursor]["is_open"]:
+            prior = cursor
+    previous = None
+    groups = []
+    if not today or today["is_open"] is None:
+        gap = "缺少当日交易日历"
+    elif not today["is_open"]:
+        gap = "当日休市"
+    elif (
+        not prior
+        or prior >= day
+        or any(
+            (prior < d < day and row["is_open"])
+            or (d == prior and row["is_open"] is False)
+            for d, row in calendar.items()
+        )
+    ):
+        gap = "缺少有效的前交易日"
+    else:
+        previous = prior
+        groups = promotions(_rows(db, "六类池", market, prior), rows)
+        gap = None if groups else "缺少前交易日涨停池"
+    return {"previous": previous, "groups": groups, "gap": gap}
+
+
 def snapshot(db: Connection, market: str, day: date) -> dict:
     """按交易所和日期返回本地轻量快照，排除非全市场样本的自定义汇总。"""
     summary = next(
@@ -100,11 +140,13 @@ def snapshot(db: Connection, market: str, day: date) -> dict:
         ),
         None,
     )
+    rows = [] if market == "HK" else _rows(db, "六类池", market, day)
     return {
         "market": market,
         "day": day,
         "mode": "lightweight",
-        "version": "1",
+        "version": "2",
         "breadth": breadth(summary) if summary else None,
-        "boards": None if market == "HK" else boards(_rows(db, "六类池", market, day)),
+        "boards": None if market == "HK" else boards(rows),
+        "progress": None if market == "HK" else _progress(db, market, day, rows),
     }
