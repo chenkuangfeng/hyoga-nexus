@@ -76,7 +76,9 @@ export function ScheduleConfigDrawer({
   onSave,
 }: ScheduleConfigDrawerProps) {
   const [showScope, setShowScope] = useState(false);
-  const wide = task?.code === "universe";
+  const quotes = task?.code === "quotes";
+  const wide = quotes || task?.code === "universe";
+  const requiredDataset = quotes ? "行情快照" : "日线";
   const [exchanges, setExchanges] = useState<string[]>([]);
   const [years, setYears] = useState(3);
   const [retries, setRetries] = useState(1);
@@ -148,10 +150,10 @@ export function ScheduleConfigDrawer({
     return !values.length || values.length > 20 || values.some((v) =>
       ["index", "fund", "bond"].includes(kind) ? !/^[0-9]{6}$/.test(v) : !v.trim() || v.length > 32);
   });
-  const scopeError = wide && (!exchanges.length || !datasets.includes("日线") ||
-    exchanges.some(m => !catalog?.options["日线"]?.[source]?.includes(m)) ||
+  const scopeError = wide && (!exchanges.length || !datasets.includes(requiredDataset) ||
+    exchanges.some(m => !catalog?.options[requiredDataset]?.[source]?.includes(m)) ||
     datasets.some(ds => !exchanges.some(m => catalog?.options[ds]?.[source]?.includes(m))))
-    ? "请选择日线和来源支持的市场，每个数据集至少匹配一个市场" : invalidKind ? "请填写 1 至 20 个" + targetLabels[invalidKind] + "，代码为六位数字" : catalog && !onlineChoices.length
+    ? "请选择" + requiredDataset + "和来源支持的市场，每个数据集至少匹配一个市场" : invalidKind ? "请填写 1 至 20 个" + targetLabels[invalidKind] + "，代码为六位数字" : catalog && !onlineChoices.length
     ? "本组暂不支持联网采集"
     : !datasets.length ? "请至少选择一个数据集" : "";
 
@@ -186,12 +188,12 @@ export function ScheduleConfigDrawer({
     const savedDatasets = (task.collection?.datasets ?? []).filter((d) =>
       onlineChoices.length ? onlineChoices.includes(d) : true,
     );
-    setDatasets(wide && !savedDatasets.length ? ["日线"] : savedDatasets);
+    setDatasets(wide && !savedDatasets.length ? [requiredDataset] : savedDatasets);
     setExchanges(task.collection?.exchanges ?? ["SH","SZ","BJ"]);
     setAllMembers(task.collection?.all_members ?? false);
     setTargets(task.collection?.targets ?? {});
     setShowScope(false);
-    setYears(task.collection?.years ?? (wide ? 5 : 3));
+    setYears(quotes ? 1 : task.collection?.years ?? (wide ? 5 : 3));
     setRetries(task.collection?.retries ?? 1);
     setDelay(task.collection?.retry_delay ?? 2);
     setRate(task.requests_per_minute ?? 60);
@@ -383,7 +385,7 @@ export function ScheduleConfigDrawer({
             validateStatus={scopeError ? "error" : undefined}
             help={
               scopeError ||
-              (wide ? "估值含市值，指标为财务核心指标，资金分档为个股资金流。各项仅采集来源支持的市场。" : "公共数据按来源支持的市场采集，个股数据匹配我的自选。")
+              (quotes ? "按本地 A 股名录向腾讯批量请求，每批最多 50 只。每股仅保留最新报价。" : wide ? "估值含市值，指标为财务核心指标，资金分档为个股资金流。各项仅采集来源支持的市场。" : "公共数据按来源支持的市场采集，个股数据匹配我的自选。")
             }
           >
             <Select
@@ -445,7 +447,7 @@ export function ScheduleConfigDrawer({
               ))}
             />
           )}
-          {wide && <Form.Item label="全市场范围" required extra="先在基础与市场采集证券名录、交易日历。北交所需导入本地日历。截止日确认开市后才执行日常更新。">
+          {wide && <Form.Item label="全市场范围" required extra={quotes ? "请先采集名录和日历。自动刷新仅在已知开市日 09:30–11:30、13:00–15:05 执行。手动执行可取最近报价。" : "先在基础与市场采集证券名录、交易日历。北交所需导入本地日历。截止日确认开市后才执行日常更新。"}>
             <Select mode="multiple" aria-label="全市场范围" value={exchanges} onChange={setExchanges}
               options={["沪市 A 股","深市 A 股","北交所"].map((label,i)=>({label,value:["SH","SZ","BJ"][i]}))}/>
           </Form.Item>}
@@ -474,7 +476,7 @@ export function ScheduleConfigDrawer({
             />
           )}
 
-          <Form.Item
+          {!quotes && <Form.Item
             label="历史回溯"
             extra={
               wide ? "手动初始化及续采使用回溯年数。定时任务对已有日线检查近 14 个自然日内的交易日缺口，首次仅取截止日。" : task.code === "realtime"
@@ -491,7 +493,7 @@ export function ScheduleConfigDrawer({
               }))}
               onChange={setYears}
             />
-          </Form.Item>
+          </Form.Item>}
 
           {task.network && (
             <Space align="start" wrap>

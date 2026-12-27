@@ -176,9 +176,9 @@ def report(
            ORDER BY finished_at DESC,id DESC LIMIT 20""",
         (
             sorted(
-                OWNERS[dataset] & {"universe"}
+                OWNERS[dataset] & {"universe", "quotes"}
                 if universe
-                else OWNERS[dataset] - {"universe"}
+                else OWNERS[dataset] - {"universe", "quotes"}
             ),
         ),
     ):

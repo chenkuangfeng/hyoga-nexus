@@ -125,6 +125,7 @@ export function JobsPage({
   // 混合计划同时展示两种范围，公共任务无需读取自选数量。
   const scopeLabel = (task: ScheduleTask) => {
     const plan = task.collection;
+    if (task.code === "quotes" && plan?.exchanges) return plan.exchanges.join(" / ") + " · 最新报价";
     if (plan?.all_members) return "成员按全部本地目录采集";
     if (plan?.exchanges) return `${plan.exchanges.join(" / ")} · 近 ${plan.years} 年`;
     if (!plan) return "待配置";
@@ -272,7 +273,7 @@ export function JobsPage({
       render: (_, task) => {
         const running = Boolean(task.active_job);
         const isSupported = ready(task.collection, catalog);
-        const hasTargets = task.code === "universe" || hasExecutableTarget(
+        const hasTargets = task.code === "quotes" || task.code === "universe" || hasExecutableTarget(
           task.collection,
           catalog,
           watchSymbols,

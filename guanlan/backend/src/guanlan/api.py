@@ -24,7 +24,7 @@ from psycopg import Connection
 from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
-from . import jobs, market, purge, schedules, service, watchlist
+from . import jobs, market, purge, schedules, service, stocks, watchlist
 from .background import background
 from .collection import coverage, engine, monitor, quality, query, universe
 from .collection.catalog import Selection, supported
@@ -208,6 +208,11 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
                 "SELECT action,at FROM audit ORDER BY id DESC LIMIT 10"
             ).fetchall(),
         }
+
+    @app.post("/api/v1/stocks/search")
+    def search_stocks(data: stocks.StockQuery, db: Connection = authenticated):
+        """按本地 A 股名录查询最新报价和分类，不触发外部请求。"""
+        return stocks.search(db, data)
 
     @app.get("/api/v1/watchlist")
     def get_watchlist(db: Connection = authenticated):

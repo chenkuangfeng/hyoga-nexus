@@ -112,7 +112,7 @@ def test_schedules_api_lifecycle(cfg, tmp_path):
         assert c.post("login", json={"password": "test-password"}).is_success
 
         items = c.get("schedules").json()
-        assert len(items) == 12 and all(
+        assert len(items) == 13 and all(
             not t["enabled"] and t["kind"] == "collection" for t in items
         )
         assert (

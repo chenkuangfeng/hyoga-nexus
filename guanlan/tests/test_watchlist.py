@@ -608,7 +608,7 @@ def test_deployed_collection_catalog(monkeypatch, installed):
         expected.remove("历史成分")
     assert result["options"]["日历"]["exchange_calendars"] == ["SH", "HK"]
     assert set(result["tables"]) == set(OWNER)
-    assert len(result["groups"]) == 12
+    assert len(result["groups"]) == 13
     for group, datasets in result["groups"].items():
         assert result["online_groups"][group] == [ds for ds in datasets if ds in expected]
     for ds, options in result["options"].items():

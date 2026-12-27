@@ -80,9 +80,9 @@ def browse_scope(
         "SELECT schedule_config FROM schedule_task WHERE code=ANY(%s) FOR SHARE",
         (
             sorted(
-                OWNERS[dataset] & {"universe"}
+                OWNERS[dataset] & {"universe", "quotes"}
                 if universe
-                else OWNERS[dataset] - {"universe"}
+                else OWNERS[dataset] - {"universe", "quotes"}
             ),
         ),
     ).fetchall()

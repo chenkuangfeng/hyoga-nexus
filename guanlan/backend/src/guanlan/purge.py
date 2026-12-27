@@ -94,45 +94,27 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
     db.execute("DELETE FROM security_quality_summary WHERE symbol=%s", (symbol,))
     _clean_legacy_scopes(db, symbol)
     dedicated = _clean_jobs(db, symbol)
-    shared = (
-        db.execute("SELECT FROM shared_security WHERE symbol=%s", (symbol,)).fetchone()
-        is not None
-    )
-    protected = (
-        {
-            "security_master",
-            "daily_bar",
-            "adjust_factor",
-            "security_status",
-        }
-        if shared
-        else set()
-    )
     extra = [
         row["dataset"]
         for row in db.execute(
             "SELECT dataset FROM shared_dataset WHERE symbol=%s", (symbol,)
         )
     ]
-    protected.update(DATASET_TABLES[ds] for ds in extra)
+    # 快照计划只共享行情和名录，不能让个人日线、交易状态随之永久保留。
+    protected = {DATASET_TABLES[ds] for ds in extra}
+    if extra:
+        protected.add("security_master")
+    if "日线" in extra:
+        protected.update({"adjust_factor", "security_status"})
+        extra.extend(["复权因子", "复权因子:back_close_ratio", "交易状态", "交易状态:baostock"])
     # 业务表的删除触发器也写研究修订，必须最后清理修订，不能先删后留副本。
     for table in (*DATASET_TABLES.values(), "sync_cursor", "research_hit", "technical_score", "score_progress"):
         if table in protected:
             continue
-        if shared and table == "sync_cursor":
+        if extra and table == "sync_cursor":
             db.execute(
                 "DELETE FROM sync_cursor WHERE symbol=%s AND dataset <> ALL(%s)",
-                (
-                    symbol,
-                    [
-                        "日线",
-                        "复权因子",
-                        "复权因子:back_close_ratio",
-                        "交易状态",
-                        "交易状态:baostock",
-                        *extra,
-                    ],
-                ),
+                (symbol, extra),
             )
             continue
         if table in TABLES:
@@ -144,7 +126,7 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
             )
     db.execute("DELETE FROM research_revision WHERE symbol=%s", (symbol,))
     # 先释放业务表的 job_id 外键，再移除专属任务。
-    if dedicated and shared:
+    if dedicated and extra:
         for table in protected:
             refs = db.facts(
                 table,

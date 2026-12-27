@@ -268,7 +268,7 @@ def test_upgrade_keeps_settings(cfg):
         )
     command.upgrade(config, "head")
     with cfg.db() as db:
-        assert db.execute("SELECT count(*) n FROM schedule_task").fetchone()["n"] == 12
+        assert db.execute("SELECT count(*) n FROM schedule_task").fetchone()["n"] == 13
         prices = db.execute(
             "SELECT schedule_config FROM schedule_task WHERE code='prices'"
         ).fetchone()["schedule_config"]
@@ -294,7 +294,7 @@ def test_upgrade_keeps_settings(cfg):
             db.execute(
                 "SELECT count(*) n FROM schedule_task WHERE kind='collection' AND NOT enabled"
             ).fetchone()["n"]
-            == 12
+            == 13
         )
 
 

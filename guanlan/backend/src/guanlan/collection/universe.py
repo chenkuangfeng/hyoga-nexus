@@ -7,6 +7,22 @@ from .catalog import available_markets
 from .status import suspensions
 
 
+def quote_targets(db, exchanges, now, scheduled):
+    """按名录冻结最新报价范围，午休、休市和日历未知时不自动出站。"""
+    minute = now.hour * 60 + now.minute
+    if scheduled and not (570 <= minute <= 690 or 780 <= minute <= 905):
+        return []
+    return [
+        r["symbol"]
+        for r in db.execute(
+            """SELECT a.symbol FROM a_share a WHERE a.market=ANY(%s)
+        AND (%s OR EXISTS (SELECT FROM trade_calendar c WHERE c.market=a.market
+          AND c.business_date=%s AND c.is_open)) ORDER BY a.symbol""",
+            (exchanges, not scheduled, now.date()),
+        )
+    ]
+
+
 def targets(db, selection, end, initialize):
     """按来源能力和市场冻结执行对象，日常任务排除休市、未知日及已知停牌。"""
     rows = db.execute(
@@ -127,7 +143,7 @@ def missing(db, symbol: str, end: date, years: int, initialize: bool):
 
 
 MEMBERS = {"行业成员": "industry", "概念成员": "concept"}
-EXTRAS = {"估值", "股本", "指标", "资金分档"}
+EXTRAS = {"日线", "行情快照", "估值", "股本", "指标", "资金分档"}
 
 
 def directory(db, selection, end):

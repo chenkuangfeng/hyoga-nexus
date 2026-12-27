@@ -64,6 +64,7 @@ export interface Quality {
 }
 export const groups: Record<string, string> = {
   universe: "全市场行情",
+  quotes: "全市场快照",
   realtime: "实时与盘中",
   reference: "基础与市场",
   prices: "行情与交易",

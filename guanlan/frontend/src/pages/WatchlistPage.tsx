@@ -146,6 +146,7 @@ export function WatchlistPage({
   });
 
   const invalidate = () => {
+    void queryClient.invalidateQueries({queryKey:["stocks"]});
     void queryClient.invalidateQueries({ queryKey: ["watchlist"] });
     void queryClient.invalidateQueries({ queryKey: ["market"] });
     void queryClient.invalidateQueries({ queryKey: ["stock-overview"] });
@@ -158,7 +159,7 @@ export function WatchlistPage({
   const [selection, setSelection] = useState<string[] | null>(null);
   const catalogQuery = useCatalog(Boolean(syncItem));
   const catalog = catalogQuery.data;
-  const options = catalog && syncItem ? schedules.filter(t => t.code !== "universe").map(({ code, name }) => {
+  const options = catalog && syncItem ? schedules.filter(t => t.code !== "universe" && t.code !== "quotes").map(({ code, name }) => {
     const datasets = catalog.groups[code] ?? [];
     const individual = datasets.filter((ds) => !catalog.public.includes(ds));
     const available = individual.filter((ds) => catalog.auto_routes?.[ds]?.[syncItem.market]?.length);

@@ -358,7 +358,7 @@ def list_tasks(db: Connection, now: datetime | None = None) -> list[dict]:
                   next_run_at,last_run_at,updated_at
            FROM schedule_task
            ORDER BY array_position(
-             ARRAY['realtime','reference','universe','prices','flows','reports','events','macro','boards','media','funds','cross'],
+             ARRAY['realtime','quotes','reference','universe','prices','flows','reports','events','macro','boards','media','funds','cross'],
              code
            )"""
     ).fetchall()
@@ -465,7 +465,18 @@ def update_task(
         )
     ):
         raise ScheduleError("invalid_input")
-    if collection and code == "universe":
+    if collection and code == "quotes":
+        if (
+            collection.datasets != ["行情快照"]
+            or collection.source not in ("auto", "tencent")
+            or not collection.exchanges
+            or len(set(collection.exchanges)) != len(collection.exchanges)
+            or collection.symbols
+            or collection.markets
+            or collection.targets
+        ):
+            raise ScheduleError("invalid_input")
+    elif collection and code == "universe":
         if (
             not collection.exchanges
             or collection.symbols

@@ -4,12 +4,12 @@
 
 - backend/src/guanlan/config.py 只读取 GUANLAN_ 环境与本目录配置。api.py 在同源提供静态文件、REST 和 MCP。个人安装仅一个所有者，密码用 Argon2 存储，浏览器会话 12 小时，写请求需自定义头 X-Guanlan。probe 与 browser 令牌分域，数据库只存摘要。凭据经独立 Fernet 密钥加密。CLI 负责初始化、撤销和进程入口。
 - background.py 由 serve 工厂的 lifespan 管理，每个循环通过 asyncio.to_thread 执行一次同步操作，线程独立使用数据库连接。轮询异常只记录异常类型并退避，正常关闭唤醒空闲循环、等待在途任务。/health 的后台状态仅覆盖当前进程，裸 create_app 保持纯 API。
-- jobs.py 与 schedules.py 管理十二类计划（独立「实时与盘中」高频组 + 十一类盘后/低频组），支持每日定时、固定间隔及五位 Cron，按幂等键或定时槽位去重。Worker 通过 PostgreSQL 行锁跳过正在领取的任务，30 秒租约最多三次领取。每次进度更新续租，按代次、状态和过期时间阻止旧进程覆盖接管或取消结果。短任务不执行外部写入。
-- React、Ant Design、`@ant-design/pro-components`、TanStack Query 仅查询个人工作台。前端采用 `ProLayout` 标准 Admin 左侧多级菜单，首位为 `我的分析`（当前含 `我的自选`、[策略选股](design/screening.md)及个股多维综合总览，预留龙虎榜分析等扩展），随后依次为 `采集管理`（计划任务、任务中心）、`数据中心`（数据监控和数据浏览）、`系统与安全`（凭据与审计）。内置可关闭多页签工作栏与多主题配置抽屉。迁移 007 建立 `watchlist_group`、`watchlist_item` 与多对多关联表 `watchlist_item_group`；「我的自选」全部股票自动作为个股类计划任务的采集范围，自选计划自动匹配范围并在联网模式下隐藏仅本地 CSV 占位项。GET /api/v1/workspace 返回自选摘要、最近 30 个任务和十条审计，GET /api/v1/analysis/stocks/{symbol} 聚合单股本地多维数据。数据库结构只由 Alembic 管理。全市场行情独立授权，首次历史回填须手动触发。当前未启用交易建议和长任务事件流。
+- jobs.py 与 schedules.py 管理十三类计划（含独立的全市场快照和实时与盘中任务），支持每日定时、固定间隔及五位 Cron，按幂等键或定时槽位去重。Worker 通过 PostgreSQL 行锁跳过正在领取的任务，30 秒租约最多三次领取。每次进度更新续租，按代次、状态和过期时间阻止旧进程覆盖接管或取消结果。短任务不执行外部写入。
+- React、Ant Design、`@ant-design/pro-components`、TanStack Query 仅查询个人工作台。前端采用 `ProLayout` 标准 Admin 左侧多级菜单，首位为 `我的分析`（当前含 `我的自选`、[策略选股](design/screening.md)及个股多维综合总览，预留龙虎榜分析等扩展），随后依次为 `采集管理`（计划任务、任务中心）、`数据中心`（股票信息、数据监控和数据浏览）、`系统与安全`（凭据与审计）。内置可关闭多页签工作栏与多主题配置抽屉。迁移 007 建立 `watchlist_group`、`watchlist_item` 与多对多关联表 `watchlist_item_group`；「我的自选」全部股票自动作为个股类计划任务的采集范围，自选计划自动匹配范围并在联网模式下隐藏仅本地 CSV 占位项。GET /api/v1/workspace 返回自选摘要、最近 30 个任务和十条审计，GET /api/v1/analysis/stocks/{symbol} 聚合单股本地多维数据。数据库结构只由 Alembic 管理。全市场行情独立授权，首次历史回填须手动触发。当前未启用交易建议和长任务事件流。
 
 ## 数据中心
 
-[来源管理和质量报告](design/research.md)说明来源开关、探测和质量导出。[分组采集与数据浏览](design/grouped-collection.md)说明来源、文件格式和十二类任务。参见[生效日查询、成分观测及日线补采](design/coverage.md)。浏览页默认只加载目录，选择数据集后请求记录。个股总览从自选列表打开。
+[来源管理和质量报告](design/research.md)说明来源开关、探测和质量导出。[分组采集与数据浏览](design/grouped-collection.md)说明来源、文件格式和十三类任务。参见[生效日查询、成分观测及日线补采](design/coverage.md)。浏览页默认只加载目录，选择数据集后请求记录。个股总览从自选列表打开。
 
 POST /api/v1/watchlist/items/{symbol}/collect 返回任务编号和复用标记。单股同步弹框按全部计划展示，公共或不适用分组禁选。按 OWNERS 合并所选分组并去重。独立任务以自选行加锁去重，按代码和加入时间复核资格，自动择源，每分钟限 60 次，结果见最近执行日志。
 
@@ -47,7 +47,7 @@ POST /api/v1/watchlist/items/{symbol}/collect 返回任务编号和复用标记�
 ## 自选归档
 迁移 016 新增 watchlist_archive。DELETE /api/v1/watchlist/items/{symbol} 在同一事务保存关注信息并移除当前记录。GET /api/v1/watchlist/archived 仅读本地库。撤销、恢复和重新添加共用 POST /api/v1/watchlist/items，非空新备注覆盖旧备注，新分组与仍有效的原分组合并。按代码加事务锁保护并发移动。恢复生成新的加入时间，旧任务仍按原加入时间校验。降级前须恢复所有归档。
 
-DELETE /api/v1/watchlist/archived/{symbol} 要求传入原始 archived_at 查询参数。purge.py 校验归档版本和任务状态，冲突返回 409。已纳入共享范围的证券保留名录、日线、交易状态、复权因子、迁移 019 登记的共享扩展数据集及对应来源、水位和必要作业引用。其余按代码清理注册业务表、来源、水位、研究命中和修订，删除专属作业，从共享任务中去掉对应明细。旧计划如果只显式指定这一只股票，清空范围并停用以免扩大采集范围。后续公共采集仍可能写入该证券。
+DELETE /api/v1/watchlist/archived/{symbol} 要求传入原始 archived_at 查询参数。purge.py 校验归档版本和任务状态，冲突返回 409。已纳入全市场日线范围的证券保留名录、日线、交易状态、复权因子、迁移 019 登记的共享扩展数据集及对应来源、水位和必要作业引用。全市场快照计划独立保护名录和报价。其余按代码清理注册业务表、来源、水位、研究命中和修订，删除专属作业，从共享任务中去掉对应明细。旧计划如果只显式指定这一只股票，清空范围并停用以免扩大采集范围。后续公共采集仍可能写入该证券。
 
 ## 个股总览
 

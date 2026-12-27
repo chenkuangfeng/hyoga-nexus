@@ -146,72 +146,98 @@ def cninfo(call, ds, market, symbols, start, end, cache):
             page += 1
 
 
+QUOTE_BATCH_SIZE = 50
+
+
 def tencent(call, ds, market, symbols, start, end, cache):
-    """读取逐证券快照，港股成交量单位与沪深京分开，统一为股和元。"""
-    for symbol in symbols:
-        key = symbol.lower().replace(".", "")
-        text = call("https://qt.gtimg.cn/q=" + key).content.decode("gb18030")
-        if not text.startswith(f'v_{key}="'):
-            raise ValueError("identity")
-        parts = text.split('"')[1].split("~")
-        if parts[2] != key[2:]:
-            raise ValueError("identity")
-        stamp = datetime.strptime(
-            parts[30], "%Y/%m/%d %H:%M:%S" if market == "HK" else "%Y%m%d%H%M%S"
-        ).replace(tzinfo=ZONE)
-        if ds == "交易状态":
-            yield {
-                "security_id": symbol,
-                "trade_date": str(stamp.date()),
-                "suspended": parts[40] == "S",
-                "limit_up": parts[47],
-                "limit_down": parts[48],
-                "source_status": parts[40],
-                "quote_name": parts[1].strip(),
-            }
-        else:
-            def _opt(idx: int, parts=parts):
-                return (
-                    parts[idx]
-                    if len(parts) > idx and parts[idx] not in ("", "-", "--")
-                    else None
-                )
+    """行情按最多 50 只批量获取，按响应代码映射，缺项由任务层报告。"""
+    size = QUOTE_BATCH_SIZE if ds == "行情快照" and market != "HK" else 1
+    for offset in range(0, len(symbols), size):
+        keys = {
+            sym.lower().replace(".", ""): sym for sym in symbols[offset : offset + size]
+        }
+        text = call("https://qt.gtimg.cn/q=" + ",".join(keys)).content.decode("gb18030")
+        for line in text.splitlines():
+            if not line.strip() or line.startswith("v_pv_none="):
+                continue
+            match = re.fullmatch(r'v_([a-z]+[0-9]+)="([^"]*)";?', line.strip())
+            if not match or match[1] not in keys:
+                raise ValueError("identity")
+            key = match[1]
+            symbol = keys.pop(key)
+            parts = match[2].split("~")
+            if not match[2]:
+                continue
+            if len(parts) < 41 or parts[2] != key[2:]:
+                raise ValueError("identity")
+            yield _quote_row(parts, symbol, market, ds)
 
-            raw_vol = _opt(6)
-            is_hk = market == "HK"
-            vol_shares = None
-            if raw_vol is not None:
-                try:
-                    vol_shares = str(Decimal(raw_vol) * (1 if is_hk else 100))
-                except Exception:  # noqa: BLE001
-                    vol_shares = None
-            raw_amt = _opt(37)
-            amt_yuan = None
-            if raw_amt is not None:
-                try:
-                    amt_yuan = str(Decimal(raw_amt) * (1 if is_hk else 10000))
-                except Exception:  # noqa: BLE001
-                    amt_yuan = None
 
-            yield {
-                "security_id": symbol,
-                "quote_at": stamp.isoformat(),
-                "last": parts[3],
-                "prev_close": parts[4],
-                "open": parts[5],
-                "high": parts[33],
-                "low": parts[34],
-                "status": parts[40],
-                "name": _opt(1),
-                "change": _opt(31),
-                "change_pct": ratio(_opt(32)),
-                "cum_volume": vol_shares,
-                "cum_amount": amt_yuan,
-                "turnover": ratio(_opt(38)),
-                "pe_ttm": _opt(39),
-                "amplitude": ratio(_opt(43)),
-                "pb": _opt(46),
-            }
+def _quote_row(parts, symbol, market, ds):
+    """解析单股原始字段。沪深京流通市值和总市值由亿元转换为元。"""
+    stamp = datetime.strptime(
+        parts[30], "%Y/%m/%d %H:%M:%S" if market == "HK" else "%Y%m%d%H%M%S"
+    ).replace(tzinfo=ZONE)
+    if ds == "交易状态":
+        return {
+            "security_id": symbol,
+            "trade_date": str(stamp.date()),
+            "suspended": parts[40] == "S",
+            "limit_up": parts[47],
+            "limit_down": parts[48],
+            "source_status": parts[40],
+            "quote_name": parts[1].strip(),
+        }
+    else:
+
+        def _opt(idx: int, parts=parts):
+            return (
+                parts[idx]
+                if len(parts) > idx and parts[idx] not in ("", "-", "--")
+                else None
+            )
+
+        raw_vol = _opt(6)
+        is_hk = market == "HK"
+        vol_shares = None
+        if raw_vol is not None:
+            try:
+                vol_shares = str(Decimal(raw_vol) * (1 if is_hk else 100))
+            except Exception:  # noqa: BLE001
+                vol_shares = None
+        raw_amt = _opt(37)
+        amt_yuan = None
+        if raw_amt is not None:
+            try:
+                amt_yuan = str(Decimal(raw_amt) * (1 if is_hk else 10000))
+            except Exception:  # noqa: BLE001
+                amt_yuan = None
+        return {
+            "security_id": symbol,
+            "quote_at": stamp.isoformat(),
+            "last": parts[3],
+            "prev_close": parts[4],
+            "open": parts[5],
+            "high": parts[33],
+            "low": parts[34],
+            "status": parts[40],
+            "name": _opt(1),
+            "change": _opt(31),
+            "change_pct": ratio(_opt(32)),
+            "cum_volume": vol_shares,
+            "cum_amount": amt_yuan,
+            "turnover": ratio(_opt(38)),
+            "pe_ttm": _opt(39),
+            "amplitude": ratio(_opt(43)),
+            "pb": _opt(46),
+            **{
+                field: str(Decimal(parts[idx]) * 100000000)
+                for field, idx in (("float_cap", 44), ("market_cap", 45))
+                if not is_hk
+                and _opt(idx)
+                and re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", parts[idx])
+            },
+        }
 
 
 POOLS = {

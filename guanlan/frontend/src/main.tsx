@@ -1,3 +1,4 @@
+import { StocksPage } from "./pages/StocksPage";
 import { MonitorPage } from "./pages/DataCenter";
 import { ScreenerPage } from "./screening/ScreenerPage";
 import {DatasetsPage} from "./pages/DatasetsPage";
@@ -99,6 +100,7 @@ const MENU_GROUPS: MenuGroupDef[] = [
     name: "数据中心",
     icon: <DatabaseOutlined />,
     children: [
+      { key: "/stocks", title: "股票信息", icon: <FundOutlined /> },
       { key: "/monitor", title: "数据监控", icon: <DashboardOutlined /> },
       { key: "/datasets", title: "数据浏览", icon: <DatabaseOutlined /> },
     ],
@@ -147,6 +149,7 @@ function parseHashKey(): TabKey | null {
   if (
     raw === "/watchlist" ||
     raw === "/screening" ||
+    raw === "/stocks" ||
     raw === "/monitor" ||
     raw === "/datasets" ||
     raw === "/jobs" ||
@@ -420,6 +423,7 @@ function WorkspaceShell({
       }
       void queryClient.invalidateQueries({ queryKey: ["market"] });
       void queryClient.invalidateQueries({ queryKey: ["watchlist"] });
+      void queryClient.invalidateQueries({ queryKey: ["stocks"] });
       void queryClient.invalidateQueries({ queryKey: ["stock-overview"] });
       void queryClient.invalidateQueries({ queryKey: ["schedule-logs"] });
       void refetch();
@@ -449,6 +453,7 @@ function WorkspaceShell({
     void refetch();
     void queryClient.invalidateQueries({ queryKey: ["market"] });
     void queryClient.invalidateQueries({ queryKey: ["watchlist"] });
+    void queryClient.invalidateQueries({ queryKey: ["stocks"] });
     void queryClient.invalidateQueries({ queryKey: ["stock-overview"] });
     void queryClient.invalidateQueries({ queryKey: ["schedule-logs"] });
   }, [refetch]);
@@ -662,6 +667,11 @@ function WorkspaceShell({
             </div>
           )}
 
+          {tabs.some((tab) => tab.key === "/stocks") && (
+            <div hidden={currentTab.key !== "/stocks"}>
+              <StocksPage active={currentTab.key === "/stocks"} colorScheme={themeSettings.colorScheme} onOpenStock={openStockTab} onJobs={() => openStaticTab("/jobs")} />
+            </div>
+          )}
           {currentTab.key === "/monitor" && <MonitorPage navigate={openStaticTab} colorScheme={themeSettings.colorScheme} />}
 
           {currentTab.key === "/datasets" && (

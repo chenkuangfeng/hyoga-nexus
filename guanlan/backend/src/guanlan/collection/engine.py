@@ -100,6 +100,8 @@ def enqueue(
             for day in days:
                 frozen.append({"symbol": stock, "day": str(day),
                                "added_at": member["added_at"].isoformat() if member else None})
+    elif code == "quotes":
+        watch_symbols = universe.quote_targets(db, selection["exchanges"], now, trigger == "scheduled")
     elif code == "universe":
         watch_symbols = universe.targets(db, selection, cutoff(now), initialize)
         if not watch_symbols:
@@ -124,6 +126,8 @@ def enqueue(
         "rate": config["requests_per_minute"],
         "end": str(now.date()),
     }
+    if code == "quotes":
+        payload["market_symbols"] = payload.pop("watchlist_symbols")
     if code == "universe":
         payload["market_symbols"] = payload.pop("watchlist_symbols")
         payload["initialize"] = initialize
@@ -170,7 +174,7 @@ def enqueue(
         VALUES('collection',%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id""",
         (code, key, Jsonb(payload), trigger),
     ).fetchone()
-    if job and code == "universe":
+    if job and code in ("universe", "quotes"):
         universe.register_shared(db, selection, watch_symbols)
     if not job:
         job = db.execute(
@@ -214,7 +218,7 @@ def enqueue_stock(
     if groups is not None:
         if (
             not groups
-            or "universe" in groups
+            or groups.intersection({"universe", "quotes"})
             or not groups.issubset({group for ds in datasets for group in OWNERS[ds]})
         ):
             raise ValueError("invalid_stock_groups")
@@ -743,8 +747,9 @@ def run(cfg, task):
         return response.raise_for_status()
 
     wide = task.get("schedule_code") == "universe"
+    quotes = task.get("schedule_code") == "quotes"
     watch_symbols = (
-        task["payload"].get("market_symbols" if wide else "watchlist_symbols") or []
+        task["payload"].get("market_symbols" if wide or quotes else "watchlist_symbols") or []
     )
     initialize = task["payload"].get("initialize", False)
     recurring = wide and not initialize and task.get("trigger_type") == "scheduled"
@@ -775,6 +780,10 @@ def run(cfg, task):
         targets,
         key=lambda t: -1 if wide and t[0] == "交易状态" else int(t[0] in DERIVED),
     ):
+        if quotes:
+            for offset in range(0, len(syms), feeds.QUOTE_BATCH_SIZE):
+                parts.append((ds, m, syms[offset : offset + feeds.QUOTE_BATCH_SIZE], None))
+            continue
         if ds in task["payload"].get("member_targets", {}):
             names = task["payload"]["member_targets"][ds]
             for i in range(0, len(names), 10):
@@ -841,6 +850,8 @@ def run(cfg, task):
                 "received": 0,
                 "attempts": [],
             }
+            if quotes:
+                item["symbol"] = f"{market} · {symbols[0]} 等 {len(symbols)} 只"
             results.append(item)
             cache["targets"] = plan.get("targets", {})
             if index in member_batches:
@@ -853,7 +864,7 @@ def run(cfg, task):
                     shared = (
                         wide
                         or db.execute(
-                            "SELECT 1 FROM shared_security WHERE symbol=%s", (symbol,)
+                            "SELECT 1 FROM shared_dataset WHERE symbol=%s AND dataset='日线'", (symbol,)
                         ).fetchone()
                     )
                     if shared:
@@ -1118,6 +1129,19 @@ def run(cfg, task):
                     if latest_only and batch:
                         latest_day = max(r["d"] for r in batch)
                         batch = [r for r in batch if r["d"] == latest_day]
+                    if ds == "行情快照" and source == "tencent":
+                        # 只记录响应中实收的证券与业务日，不把回看区间当成历史覆盖。
+                        observed_days: dict[date, list[str]] = {}
+                        for record in batch:
+                            observed_days.setdefault(
+                                date.fromisoformat(record["d"]), []
+                            ).append(record["s"])
+                        completed_windows = [
+                            (day, day, codes) for day, codes in observed_days.items()
+                        ]
+                        missing = sorted(set(symbols) - {r["s"] for r in batch})
+                        if missing:
+                            item["failed"] = missing
                     if not batch and not dividends:
                         raise ValueError("no_data")
                 except Stopped:
@@ -1144,7 +1168,9 @@ def run(cfg, task):
                             "incomplete",
                         }
                         else "network_error"
-                        if isinstance(exc, (httpx.HTTPError, ConnectionError, TimeoutError))
+                        if isinstance(
+                            exc, (httpx.HTTPError, ConnectionError, TimeoutError)
+                        )
                         else "invalid_response"
                     )
                     if item["error"] == "identity" or (
@@ -1175,7 +1201,10 @@ def run(cfg, task):
                     item["error"] = "scope_changed"
                     break
                 item.update(received=len(batch), written=written)
-                item.pop("error", None)
+                if ds == "行情快照" and item.get("failed"):
+                    item["error"] = "incomplete"
+                else:
+                    item.pop("error", None)
                 break
             if stopped:
                 break
