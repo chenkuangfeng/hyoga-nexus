@@ -561,7 +561,7 @@ def test_collect_one_stock(cfg, monkeypatch):
             assert plan["years"] == 10
             assert resolve_targets(plan, ["HK.00700"]) == [
                 (ds, "SH", ["SH.600519"]) for ds in OWNER
-                if ds not in PUBLIC and "SH" in available_markets("auto", ds)
+                if ds not in PUBLIC | {"技术指标"} and "SH" in available_markets("auto", ds)
             ]
             engine.guard(db, task, 12)
         assert c.delete("watchlist/items/SH.600519").is_success
@@ -634,7 +634,7 @@ def test_sync_selected_group(cfg, selected):
         with cfg.db() as db:
             assert jobs.claim(db)["payload"]["selection"]["datasets"] == [
                 ds for ds in OWNER
-                if OWNERS[ds].intersection(selected) and ds not in PUBLIC and "SH" in available_markets("auto", ds)
+                if OWNERS[ds].intersection(selected) and ds not in PUBLIC | {"技术指标"} and "SH" in available_markets("auto", ds)
             ]
 
 

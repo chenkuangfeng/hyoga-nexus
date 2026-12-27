@@ -167,10 +167,10 @@ def test_failure_isolation_and_suspension(cfg, monkeypatch):
 
     advance = store.step
 
-    def fail_one(state, bar, r):
+    def fail_one(state, bar, r, **kwargs):
         if bar["symbol"] == "SH.600002":
             raise ArithmeticError
-        return advance(state, bar, r)
+        return advance(state, bar, r, **kwargs)
 
     monkeypatch.setattr(store, "step", fail_one)
     with cfg.db() as db:
@@ -282,3 +282,84 @@ def test_status_revision_replays_one_symbol(cfg):
         ).fetchone() == {"total": None, "status": "suspended"}
     with cfg.db() as db:
         assert automatic_scores(db, now)["processed"] == 0
+
+
+def test_shared_technicals(cfg):
+    """共享股与自选去重，默认值不受自定义评分参数影响，排名仍只含自选股。"""
+    from guanlan.scoring.query import ranked
+
+    now = datetime(2025, 3, 31, 19, tzinfo=ZONE)
+    with cfg.db() as db:
+        seed(db)
+        db.execute("""INSERT INTO shared_security VALUES ('SH.600001'),('SH.600004');
+            INSERT INTO shared_dataset SELECT symbol,'日线' FROM shared_security""")
+        bars(db, "SH.600004", START, 90, volume=100, closing=lambda i: 10 + i / 10)
+    with cfg.db() as db:
+        assert automatic_scores(db, now)["processed"] == 4
+        row = db.facts(
+            "technical_daily",
+            "SELECT count(*) n, max(ma5) ma FROM technical_daily WHERE symbol='SH.600004'",
+        ).fetchone()
+        assert row["n"] == 86 and float(row["ma"]) == 18.7
+        assert {r["symbol"] for r in ranked(db, "v1", now.date(), now.date())} == {
+            "SH.600001",
+            "SH.600002",
+        }
+    with cfg.db() as db:
+        assert automatic_scores(db, now)["processed"] == 0
+        custom = Rules(ma=(3, 8, 15, 45), rsi=7)
+        calculate(db, "v1", custom, now.date(), ["SH.600001"], rebuild=True)
+        row = db.facts(
+            "technical_daily",
+            "SELECT ma5,rsi14 FROM technical_daily WHERE symbol='SH.600001' ORDER BY trade_date DESC LIMIT 1",
+        ).fetchone()
+        assert float(row["ma5"]) == 14.35 and row["rsi14"] == 100
+
+
+def test_technical_upgrade(cfg):
+    """旧混合计划保留日线，纯指标计划停用，不隐式增加网络采集。"""
+    from alembic import command
+    from alembic.config import Config
+    from psycopg.types.json import Jsonb
+
+    config = Config("alembic.ini")
+    for datasets in (["日线", "技术指标"], ["技术指标"]):
+        command.downgrade(config, "026")
+        with cfg.db() as db:
+            db.execute(
+                "UPDATE schedule_task SET enabled=true,schedule_config=%s WHERE code='prices'",
+                (Jsonb({"collection": {"source": "auto", "datasets": datasets}}),),
+            )
+        command.upgrade(config, "head")
+        with cfg.db() as db:
+            row = db.execute(
+                "SELECT enabled,schedule_config FROM schedule_task WHERE code='prices'"
+            ).fetchone()
+            assert row["enabled"] == ("日线" in datasets)
+            if row["enabled"]:
+                assert row["schedule_config"]["collection"]["datasets"] == ["日线"]
+            else:
+                assert "collection" not in row["schedule_config"]
+
+
+def test_market_scores_continue_after_batch(cfg):
+    """超过单轮上限后只处理剩余证券，快照登记不扩大行情计算范围。"""
+    now = datetime(2025, 1, 6, 19, tzinfo=ZONE)
+    with cfg.db() as db:
+        db.execute("""INSERT INTO job(kind,request_key,payload,state)
+            VALUES ('collection','market','{}','succeeded');
+            INSERT INTO shared_security SELECT 'SH.'||i FROM generate_series(600001,600027) i;
+            INSERT INTO shared_dataset SELECT symbol,'日线' FROM shared_security
+                WHERE symbol!='SH.600027'""")
+        for i in range(600001, 600028):
+            bars(db, f"SH.{i}", START, 6, volume=100)
+    for expected in (25, 1, 0):
+        with cfg.db() as db:
+            assert automatic_scores(db, now)["processed"] == expected
+    with cfg.db() as db:
+        assert db.facts(
+            "technical_daily", "SELECT count(DISTINCT symbol) n FROM technical_daily"
+        ).fetchone()["n"] == 26
+        assert not db.execute(
+            "SELECT FROM score_progress WHERE symbol='SH.600027'"
+        ).fetchone()

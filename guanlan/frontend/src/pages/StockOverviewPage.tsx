@@ -1,3 +1,4 @@
+import { datasetLabel } from "../collection";
 import { numeric } from "./trend";
 import { FinancialPanel } from "./FinancialPanel";
 import { FactChart, TrendPanel } from "./TrendPanel";
@@ -106,7 +107,7 @@ function FactSection({
       <ProCard title={title} bordered size="small">
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={`暂未抓取「${dataset}」数据`}
+          description={`暂未抓取「${datasetLabel(dataset)}」数据`}
         >
           <Button
             size="small"
@@ -506,11 +507,11 @@ export function StockOverviewPage({
         <div className="gl-chip-list">
           {coverage.map((c) => (
             <Tag
-              key={c.dataset}
+              key={datasetLabel(c.dataset)}
               color={c.count > 0 ? "success" : "default"}
               style={{ marginInlineEnd: 0 }}
             >
-              {c.dataset}
+              {datasetLabel(c.dataset)}
               {c.count > 0 ? ` · ${c.count} 条` : " · 未抓取"}
             </Tag>
           ))}

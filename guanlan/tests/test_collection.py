@@ -299,7 +299,7 @@ def test_upgrade_keeps_settings(cfg):
 
 
 def test_all_dictionary_keys(cfg, browser, tmp_path):
-    """所有 105 项用最小 CSV 经过计划、队列、落库和授权查询。"""
+    """验证全部字典键，计划可选项用最小 CSV 经过队列、落库和授权查询。"""
     import csv
 
     cfg.inbox = str(tmp_path)
@@ -324,6 +324,8 @@ def test_all_dictionary_keys(cfg, browser, tmp_path):
         if ds == "分钟":
             row.update(open=1, close=1, low=1, high=1)
         assert normalize(ds, market, row)[1] == str(DAY)
+        if ds == "技术指标":
+            continue
         groups.setdefault((OWNER[ds], market), []).append(ds)
         with (tmp_path / f"{ds}-{market}.csv").open(
             "w", encoding="utf-8-sig", newline=""
@@ -798,7 +800,8 @@ def test_adjust_factor_catalog_and_prices():
     choices = query.catalog()
     assert "日历" in choices["online_groups"]["reference"]
     assert "复权因子" in choices["online_groups"]["prices"]
-    assert len(set().union(*choices["online_groups"].values())) == 95
+    assert len(set().union(*choices["online_groups"].values())) == 94
+    assert "技术指标" not in choices["groups"]["prices"]
     for market in ("SH", "SZ"):
         assert catalog.candidates("auto", "复权因子", market) == ["baostock", "eastmoney"]
         assert catalog.candidates("baostock", "复权因子", market) == ["baostock"]
@@ -1904,6 +1907,7 @@ def test_grouped_indicators(cfg, browser, monkeypatch):
                 "low": 9 + i,
                 "high": 11 + i,
                 "close": 10 + i,
+                "volume": 100,
                 "turnover": "0.1",
             }
 
@@ -1951,7 +1955,10 @@ def test_grouped_indicators(cfg, browser, monkeypatch):
         assert [r["body"]["theme_id"] for r in records] == ["BK2", "BK1"]
     assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
     monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", fetch)
-    run("prices", ["技术指标", "日线"])
+    run("prices", ["日线"])
+    from guanlan.scoring.store import automatic_scores
+    with cfg.db() as db:
+        automatic_scores(db, today)
     run("flows", ["筹码分布"])
     with cfg.db() as db:
         for table in ("theme_rank", "theme_leader"):

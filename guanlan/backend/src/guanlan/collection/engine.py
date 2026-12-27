@@ -210,7 +210,8 @@ def enqueue_stock(
     # 公共数据会由 resolve_targets 展开到多个市场，必须在构建范围时剔除。
     datasets = [
         ds for ds in OWNER
-        if not is_market_wide("auto", ds) and row["market"] in available_markets("auto", ds)
+        if (ds != "技术指标" or dataset == ds)
+        and not is_market_wide("auto", ds) and row["market"] in available_markets("auto", ds)
     ]
     if dataset is not None:
         # 监控只允许用户确认的一项，不能隐式扩大到整个采集分组。
@@ -922,6 +923,31 @@ def run(cfg, task):
                     break
             if (ds in events.STOCK_FILTERS or ds == "公司行动") and symbol:
                 item["symbol"] = f"{symbol} · {ds}"
+            if ds == "技术指标" and task["payload"].get("stock_symbol"):
+                # 监控页保留单股重算入口，统一使用评分的停牌、缺口与预热口径。
+                from ..scoring.config import Rules
+                from ..scoring.store import calculate, version_row
+
+                try:
+                    with cfg.db() as db:
+                        guard(db, task, progress)
+                        active = version_row(db)
+                        outcome = calculate(
+                            db, active["version"], Rules.model_validate(active["config"]),
+                            date.fromisoformat(task["payload"]["daily_end"]), [symbol], rebuild=True,
+                        )
+                        guard(db, task, progress)
+                    if outcome.get("busy"):
+                        item["error"] = "score_busy"
+                    elif outcome["errors"]:
+                        item["error"] = "invalid_bar"
+                    else:
+                        item["received"] = outcome["days"]
+                        item["written"] = outcome["days"]
+                except Stopped:
+                    item["error"] = "scope_changed"
+                    break
+                continue
             choices = candidates(plan["source"], ds, market)
             if historical and ds == "交易状态":
                 choices = [v for v in choices if v == "baostock"]

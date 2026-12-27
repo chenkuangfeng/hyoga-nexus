@@ -1,3 +1,4 @@
+import { datasetLabel } from "../collection";
 import { useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -118,7 +119,7 @@ export function CoverageDrawer({
   return (
     <Drawer
       open
-      title={dataset + " · 数据覆盖"}
+      title={datasetLabel(dataset) + " · 数据覆盖"}
       width="min(760px, 100vw)"
       onClose={close}
       extra={

@@ -1,4 +1,4 @@
-import { onlineDatasetsForGroup, ready, useCatalog } from "../collection";
+import { datasetLabel, onlineDatasetsForGroup, ready, useCatalog } from "../collection";
 import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
@@ -91,11 +91,11 @@ export function ScheduleConfigDrawer({
   const [datasets, setDatasets] = useState<string[]>([]);
 
   const allChoices = useMemo(
-    () => catalog?.groups[task?.code ?? ""] ?? [],
+    () => (catalog?.groups[task?.code ?? ""] ?? []).filter(d => d !== "技术指标"),
     [task?.code, catalog],
   );
   const onlineChoices = useMemo(
-    () => onlineDatasetsForGroup(task?.code, catalog),
+    () => onlineDatasetsForGroup(task?.code, catalog).filter(d => d !== "技术指标"),
     [task?.code, catalog],
   );
   const eligible = (ds: string) => catalog?.options[ds]?.[source];
@@ -110,20 +110,20 @@ export function ScheduleConfigDrawer({
     return ordered.map((d) => {
       const mkts = eligible(d) ?? [];
       if (mkts.length > 0) {
-        if (source !== "csv" && ["技术指标", "筹码分布"].includes(d)) {
-          const input = d === "筹码分布" ? "本地日线与换手率估算" : "本地日线计算";
+        if (source !== "csv" && d === "筹码分布") {
+          const input = "本地日线与换手率估算";
           return { label: d + "（" + input + "）", value: d, disabled: false };
         }
         if (source !== "csv" && ["热门题材榜", "题材龙头"].includes(d)) {
           return { label: d + "（A 股概念板块涨幅排名）", value: d, disabled: false };
         }
-        return { label: `${d}（${mkts.join("/")}）`, value: d, disabled: false };
+        return { label: `${datasetLabel(d)}（${mkts.join("/")}）`, value: d, disabled: false };
       }
       if (!onlineChoices.includes(d)) {
-        return { label: `${d} · 暂不支持联网`, value: d, disabled: true };
+        return { label: `${datasetLabel(d)} · 暂不支持联网`, value: d, disabled: true };
       }
       return {
-        label: `${d} · 当前来源不支持`,
+        label: `${datasetLabel(d)} · 当前来源不支持`,
         value: d,
         disabled: true,
       };
@@ -186,7 +186,7 @@ export function ScheduleConfigDrawer({
         : "auto";
     setSource(initialSource);
     const savedDatasets = (task.collection?.datasets ?? []).filter((d) =>
-      onlineChoices.length ? onlineChoices.includes(d) : true,
+      d !== "技术指标" && (!onlineChoices.length || onlineChoices.includes(d)),
     );
     setDatasets(wide && !savedDatasets.length ? [requiredDataset] : savedDatasets);
     setExchanges(task.collection?.exchanges ?? ["SH","SZ","BJ"]);
@@ -301,7 +301,7 @@ export function ScheduleConfigDrawer({
       groups.set(chain, [...(groups.get(chain) ?? []), market]);
     }
     return Array.from(groups, ([chain, markets]) => (
-      <div key={ds + chain}>{ds} · {markets.join("/")} · {chain}</div>
+      <div key={ds + chain}>{datasetLabel(ds)} · {markets.join("/")} · {chain}</div>
     ));
   });
 
@@ -385,7 +385,7 @@ export function ScheduleConfigDrawer({
             validateStatus={scopeError ? "error" : undefined}
             help={
               scopeError ||
-              (quotes ? "按本地 A 股名录向腾讯批量请求，每批最多 50 只。每股仅保留最新报价。" : wide ? "估值含市值，指标为财务核心指标，资金分档为个股资金流。各项仅采集来源支持的市场。" : "公共数据按来源支持的市场采集，个股数据匹配我的自选。")
+              (quotes ? "按本地 A 股名录向腾讯批量请求，每批最多 50 只。每股仅保留最新报价。" : wide ? "估值含市值，财务指标含 ROE、净利率等，资金分档为个股资金流。各项仅采集来源支持的市场。" : "公共数据按来源支持的市场采集，个股数据匹配我的自选。")
             }
           >
             <Select
@@ -426,15 +426,16 @@ export function ScheduleConfigDrawer({
           {datasets.some((ds) => catalog?.options[ds]?.akshare || catalog?.options[ds]?.csindex) && (
             <Alert type="info" showIcon message="公开来源按实际返回范围保存。快照不补历史，分时明细不保证逐笔完整。北交所两融、沪市 ETF 份额和行业市盈率仅请求最近工作日。" />
           )}
-          {source !== "csv" && datasets.some((ds) => ["技术指标", "筹码分布"].includes(ds)) && (
+          {source !== "csv" && datasets.includes("筹码分布") && (
             <Alert
               type="info"
               showIcon
               style={{ marginBottom: 16 }}
-              message={datasets.includes("筹码分布")
-                ? "筹码按最近 120 条本地日线与换手率估算，请在日线更新后执行。"
-                : "技术指标使用本地不复权日线。可同时勾选日线，先更新再计算。"}
+              message="筹码按最近 120 条本地日线与换手率估算，请在日线更新后执行。"
             />
+          )}
+          {(task.code === "prices" || task.code === "universe") && (
+            <Alert type="info" showIcon message="技术指标和评分由后台根据本地日线自动计算，无需单独配置。" />
           )}
           {publicDatasets.length > 0 && (
             <Alert
@@ -443,7 +444,7 @@ export function ScheduleConfigDrawer({
               style={{ marginBottom: 16 }}
               message={kinds.length ? "公共数据按下列对象采集，不受自选股限制" : "全市场采集，不受自选股限制"}
               description={publicDatasets.map((ds) => (
-                <div key={ds}>{ds} · {expanded && isMember(ds) ? "全部本地目录" : catalog?.target_kinds?.[ds] ? effectiveTargets[catalog.target_kinds[ds]]?.join("、") : ["热门题材榜", "题材龙头"].includes(ds) ? "A 股概念板块" : (eligible(ds) ?? []).join(" / ")}</div>
+                <div key={ds}>{datasetLabel(ds)} · {expanded && isMember(ds) ? "全部本地目录" : catalog?.target_kinds?.[ds] ? effectiveTargets[catalog.target_kinds[ds]]?.join("、") : ["热门题材榜", "题材龙头"].includes(ds) ? "A 股概念板块" : (eligible(ds) ?? []).join(" / ")}</div>
               ))}
             />
           )}
@@ -460,7 +461,7 @@ export function ScheduleConfigDrawer({
                 ? `已自动关联「我的自选」共 ${watchSymbols.length} 只股票（覆盖 ${watchMarkets.join(" / ")}）`
                 : "暂无自选股，个股数据将跳过"}
               description={watchSymbols.length
-                ? datasets.filter((ds) => !catalog?.public.includes(ds)).join("、")
+                ? datasets.filter((ds) => !catalog?.public.includes(ds)).map(datasetLabel).join("、")
                 : <Button type="link" onClick={() => { onCancel(); onGoToWatchlist(); }}>
                     前往我的自选添加股票
                   </Button>}
@@ -773,7 +774,7 @@ function ScopePreview({
       matchedStocks.add(s);
       coveredMarkets.add(s.split(".")[0]);
     });
-    if (source !== "csv" && ["技术指标", "筹码分布"].includes(ds)) return total;
+    if (source !== "csv" && ds === "筹码分布") return total;
     return (
       total +
       matched.length * (segments || (daily && ds === "日线" ? Math.ceil(days / 600) : 1))
@@ -788,7 +789,7 @@ function ScopePreview({
       message={`自动匹配 ${[...coveredMarkets].join(" / ") || "无匹配市场"} · ${hasStocks ? `自选 ${matchedStocks.size} 只` : Object.keys(targets).length ? "按指定对象" : "全市场"} · ${datasets.length} 项数据集`}
       description={
         <>
-          <div>{datasets.join("、")}</div>
+          <div>{datasets.map(datasetLabel).join("、")}</div>
           <div>
             {start.toISOString().slice(0, 10)} 至 {end.toISOString().slice(0, 10)}
           </div>

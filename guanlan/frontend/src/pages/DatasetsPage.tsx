@@ -17,7 +17,7 @@ import {
   Typography,
 } from "antd";
 import { request } from "../api";
-import { onlineDatasetsForGroup, useCatalog } from "../collection";
+import { datasetLabel, onlineDatasetsForGroup, useCatalog } from "../collection";
 import { CoverageDrawer } from "../components/CoverageDrawer";
 import { FieldDictionary } from "../components/FieldDictionary";
 import type { ScheduleTask } from "../types";
@@ -121,6 +121,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
   const allGroupDatasets = catalog?.groups[active?.code] ?? [];
   const datasets = [
     ...online,
+    ...(active?.code === "universe" || active?.code === "prices" ? ["技术指标"] : []),
     ...allGroupDatasets.filter((d) => !online.includes(d)),
   ];
   const ds = dataset;
@@ -150,7 +151,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
   const names = showFull
     ? allDefinedKeys
     : allDefinedKeys.filter((k) => rows.some((r) => r.body[k] != null));
-  const configured = active?.collection?.datasets.includes(ds);
+  const configured = active?.collection?.datasets.includes(ds === "技术指标" ? "日线" : ds);
   return (
     <PageContainer
       title="数据浏览"
@@ -193,7 +194,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
               placeholder="请选择数据集"
               value={ds || undefined}
               options={datasets.map((d) => ({
-                label: online.includes(d) ? d : `${d} · 暂不支持联网`,
+                label: d === "技术指标" ? "技术指标（本地计算）" : online.includes(d) ? datasetLabel(d) : `${datasetLabel(d)} · 暂不支持联网`,
                 value: d,
               }))}
               onChange={(v) => {
@@ -275,7 +276,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
           {ds && <>
           <Space wrap>
             <Typography.Title level={5} style={{ margin: 0 }}>
-              {ds}
+              {datasetLabel(ds)}
             </Typography.Title>
             <Tag>{result.data?.total ?? 0} 条</Tag>
             {catalog?.tables?.[ds] && (
@@ -362,7 +363,7 @@ export function DatasetsPage({ tasks }: { tasks: ScheduleTask[] }) {
         </Space>
       </ProCard>
       <Drawer
-        title={ds + " · 记录详情"}
+        title={datasetLabel(ds) + " · 记录详情"}
         open={Boolean(detail)}
         onClose={() => setDetail(undefined)}
         width="min(560px, 100vw)"

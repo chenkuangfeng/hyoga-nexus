@@ -130,7 +130,7 @@ def test_quality_drilldown(cfg):
         schedules.update_task(
             db,
             "prices",
-            collection=Selection(source="auto", datasets=["日线", "技术指标"], years=5),
+            collection=Selection(source="auto", datasets=["日线"], years=5),
         )
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         c.headers["X-Guanlan"] = "1"
@@ -146,7 +146,7 @@ def test_quality_drilldown(cfg):
         assert c.get("daily-data?sector=无此行业").json()["total"] == 0
         assert c.get("daily-data?issue=日线&hit=2000-01-01").status_code == 422
         assert data["fields"]["成交额"][:2] == [0, 2]
-        assert data["fields"]["MA20"] == [0, 0, 0, 1]
+        assert data["fields"]["MA20"] == [0, 1, 0, 1]
         assert data["fields"]["PE"][:2] == [0, 2]
         assert data["unknown"] > 0 and len(data["history"]) == 1
         assert c.get("monitor/quality?watch=true").json()["total"] == 1

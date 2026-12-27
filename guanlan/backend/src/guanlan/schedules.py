@@ -453,7 +453,7 @@ def update_task(
     )
     normalized_cfg = validate_schedule(next_type, raw_cfg)
     # 仅编辑频率时保留分组范围，禁止跨组引用未授权数据集（允许跨组共享如「分钟」）。
-    if collection and any(code not in OWNERS[d] for d in collection.datasets):
+    if collection and any(d == "技术指标" or code not in OWNERS[d] for d in collection.datasets):
         raise ScheduleError("invalid_input")
     if (
         collection

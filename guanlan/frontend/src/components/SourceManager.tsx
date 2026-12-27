@@ -1,3 +1,4 @@
+import { datasetLabel } from "../collection";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Card, List, Space, Tag } from "antd";
 import { request } from "../api";
@@ -85,7 +86,7 @@ export function SourceManager({ names }: { names?: Record<string, string> }) {
               </Button>
               {h.probe && (
                 <Tag>
-                  {h.probe.dataset} · {h.probe.status} · {dateText(h.probe.at)}
+                  {datasetLabel(h.probe.dataset)} · {h.probe.status} · {dateText(h.probe.at)}
                 </Tag>
               )}
               {data.options.disabled.includes(name) && <Tag>已停用</Tag>}

@@ -369,13 +369,17 @@ class WarehouseConnection(Connection):
             if action != "DELETE":
                 counts[action == "UPDATE"] += 1
 
-    def remove(self, table: str, symbol: str) -> None:
-        """删除单股全部分区，其他股票及共享范围由调用方保护。"""
+    def pending_symbols(self, *tables: str) -> set[str]:
+        """返回本事务尚未发布到文件清单的证券，供增量候选筛选使用。"""
+        return {symbol for table, symbol, _ in self._dirty if table in tables}
+
+    def remove(self, table: str, symbol: str, *, through: date | None = None) -> None:
+        """删除单股截至指定日的记录，省略日期时删除全部。"""
         con = self._relation(table, {symbol}, write=True)
         day = fields(table)[0]
         rows = con.execute(
-            f"""DELETE FROM "work_{table}" WHERE symbol=? RETURNING 'DELETE',symbol,{day}""",
-            [symbol],
+            f"""DELETE FROM "work_{table}" WHERE symbol=? AND {day}<=? RETURNING 'DELETE',symbol,{day}""",
+            [symbol, through or date.max],
         ).fetchall()
         self._mark(table, rows)
 

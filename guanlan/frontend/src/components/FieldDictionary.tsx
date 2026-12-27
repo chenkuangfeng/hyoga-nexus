@@ -1,3 +1,4 @@
+import { datasetLabel } from "../collection";
 import { useState } from "react";
 import { Button, Drawer, Input, Select, Space, Table, Typography } from "antd";
 import csv from "../../../docs/design/collection-fields.csv?raw";
@@ -11,6 +12,7 @@ const [headers, ...fields] = csv
       (match[1] ?? match[2]).replaceAll('""', '"'),
     ),
   );
+for (const row of fields) row[1] = datasetLabel(row[1]);
 const sets = [...new Set(fields.map((row) => row[1]))].sort((a, b) =>
   a.localeCompare(b, "zh"),
 );

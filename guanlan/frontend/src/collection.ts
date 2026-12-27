@@ -82,3 +82,8 @@ export function hasExecutableTarget(
     return supported.some((m) => watchMarkets.has(m));
   });
 }
+
+/** 保留接口数据集键，区分财务指标和本地技术指标。 */
+export function datasetLabel(dataset: string): string {
+  return dataset === "指标" ? "财务指标" : dataset;
+}

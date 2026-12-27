@@ -1,4 +1,4 @@
-"""同版本串行推进，按股票分块读取、按批提交 UPSERT，严格限制行情截止日。"""
+"""共享指标写入串行推进，按股票分块读取、按批提交 UPSERT，严格限制行情截止日。"""
 
 import json
 import logging
@@ -9,7 +9,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from ..market.windows import ZONE, cutoff
-from .config import Rules
+from .config import Params, Rules
 from .engine import step
 
 log = logging.getLogger(__name__)
@@ -72,7 +72,7 @@ def _inputs(db, symbols, version, end, rebuild):
       bars AS (SELECT b.*,w.prev,min(b.day) OVER (PARTITION BY b.symbol) AS first_day,
         bool_or(b.day<=w.prev AND b.fetched_at>w.checked) OVER (PARTITION BY b.symbol) AS revised
         FROM daily_bar b JOIN scope w USING(symbol) WHERE b.day<=?)
-      SELECT symbol,day,first_day,revised,adjust,opening::DOUBLE AS opening,high::DOUBLE AS high,
+      SELECT symbol,day,job_id,first_day,revised,adjust,opening::DOUBLE AS opening,high::DOUBLE AS high,
         low::DOUBLE AS low,closing::DOUBLE AS closing,volume::DOUBLE AS volume
       FROM bars WHERE prev IS NULL OR revised OR day>prev OR day=first_day""",
         (
@@ -130,6 +130,31 @@ def _inputs(db, symbols, version, end, rebuild):
     return states, grouped
 
 
+def _point(symbol, bar, values):
+    """复用技术指标业务键，来源任务追溯到当日日线。"""
+    from ..collection.engine import normalize
+
+    market = symbol.split(".")[0]
+    key, day, _, body = normalize(
+        "技术指标",
+        market,
+        {
+            "security_id": symbol,
+            "trade_date": str(bar["day"]),
+            **values,
+        },
+    )
+    return dict(
+        body,
+        symbol=symbol,
+        market=market,
+        business_date=day,
+        provider="local",
+        job_id=bar["job_id"],
+        identity_key=key,
+    )
+
+
 def _save(db, version, results, progress):
     """一次写入一批 JSON 记录。未改变的历史行不刷新时间。"""
     for offset in range(0, len(results), 500):
@@ -149,6 +174,80 @@ def _save(db, version, results, progress):
         )
 
 
+def _automatic_pool(db, version, end):
+    """用分区清单缩小候选范围，仅打开候选文件核实截止日前的变更。"""
+    pending = list(db.pending_symbols("daily_bar", "security_status"))
+    candidates = db.execute(
+        """WITH scope AS (
+          SELECT symbol FROM watchlist_item
+          UNION SELECT symbol FROM shared_dataset WHERE dataset='日线'
+        )
+        SELECT w.symbol,p.day,p.checked_at FROM scope w
+        LEFT JOIN score_progress p ON p.symbol=w.symbol AND p.version=%s
+        WHERE w.symbol=ANY(%s) OR EXISTS (
+          SELECT FROM parquet_file f WHERE f.symbol=w.symbol AND f.dataset='daily_bar'
+          AND f.period<=%s AND (p.day IS NULL OR f.latest>p.day OR f.modified>p.checked_at))
+        OR (p.day IS NOT NULL AND (
+          EXISTS (SELECT FROM parquet_file f WHERE f.symbol=w.symbol AND f.dataset='security_status'
+             AND f.period<=%s AND (f.latest>p.day OR f.modified>p.checked_at))
+          OR EXISTS (SELECT FROM trade_calendar c WHERE c.market=split_part(w.symbol,'.',1)
+             AND c.business_date<=%s AND (c.business_date>p.day OR c.updated_at>p.checked_at)
+             AND (c.is_open OR c.business_date<=p.day))))
+        ORDER BY p.checked_at NULLS FIRST,w.symbol""",
+        (version, pending, end, end, end),
+    ).fetchall()
+    pool = []
+    for offset in range(0, len(candidates), 25):
+        chunk = candidates[offset : offset + 25]
+        symbols = [r["symbol"] for r in chunk]
+        # 文件最大日期可能晚于截止日，不能让这些证券长期占用批次名额。
+        changed = _changed_status(db, [r for r in chunk if r["day"]], end)
+        updated = db.facts(
+            "daily_bar",
+            """SELECT symbol,max(day) AS latest,max(fetched_at) AS modified
+             FROM daily_bar WHERE symbol=ANY(?) AND day<=? GROUP BY symbol""",
+            (symbols, end),
+            symbols=symbols,
+            hi=end,
+        )
+        eligible = db.execute(
+            """SELECT b.symbol FROM unnest(%s::text[],%s::date[],%s::timestamptz[]) b(symbol,latest,modified)
+               LEFT JOIN score_progress p ON p.symbol=b.symbol AND p.version=%s
+               WHERE p.day IS NULL OR b.latest>p.day OR b.modified>p.checked_at OR b.symbol=ANY(%s)
+                  OR EXISTS (SELECT FROM trade_calendar c WHERE c.market=split_part(b.symbol,'.',1)
+                    AND c.business_date<=%s AND (c.business_date>p.day OR c.updated_at>p.checked_at)
+                    AND (c.is_open OR c.business_date<=p.day))""",
+            (
+                [r["symbol"] for r in updated],
+                [r["latest"] for r in updated],
+                [r["modified"] for r in updated],
+                version,
+                list(changed),
+                end,
+            ),
+        )
+        selected = {r["symbol"] for r in eligible}
+        pool.extend(s for s in symbols if s in selected)
+        if len(pool) >= 25:
+            break
+    # 个人清理和移出自选期间不写回已失去授权的证券。
+    locked = {
+        r["symbol"]
+        for r in db.execute(
+            "SELECT symbol FROM watchlist_item WHERE symbol=ANY(%s) FOR SHARE SKIP LOCKED",
+            (pool[:25],),
+        )
+    }
+    locked.update(
+        r["symbol"]
+        for r in db.execute(
+            "SELECT symbol FROM shared_dataset WHERE dataset='日线' AND symbol=ANY(%s)",
+            (pool[:25],),
+        )
+    )
+    return [s for s in pool[:25] if s in locked]
+
+
 def calculate(
     db: Connection,
     version: str,
@@ -158,10 +257,9 @@ def calculate(
     rebuild: bool = False,
     automatic: bool = False,
 ) -> dict:
-    """自选池批量增量或回放至 end，同版本互斥。单股无效输入不污染其他股票。"""
+    """手动限自选，自动包含共享日线，各版本共享技术指标写锁。单股无效输入不污染其他股票。"""
     if not db.execute(
-        "SELECT pg_try_advisory_xact_lock(hashtext('guanlan.score'),hashtext(%s)) AS ok",
-        (version,),
+        "SELECT pg_try_advisory_xact_lock(hashtext('guanlan.score'),hashtext('technical_daily')) AS ok"
     ).fetchone()["ok"]:
         return {"busy": True}
     pool = (
@@ -182,58 +280,29 @@ def calculate(
     if symbols and set(symbols) - set(pool):
         raise ValueError("outside_watchlist")
     if automatic:
-        # 收盘任务仅处理首算、新日线或存在历史修订的标的。限制单次扫描，下一轮继续。
-        watched = [r["symbol"] for r in db.execute("SELECT symbol FROM watchlist_item")]
-        saved = db.execute(
-            "SELECT symbol,day,checked_at FROM score_progress WHERE version=%s AND symbol=ANY(%s)",
-            (version, watched),
-        ).fetchall()
-        changed = _changed_status(db, saved, end)
-        updated = db.facts(
-            "daily_bar",
-            """SELECT symbol,max(day) AS latest,max(fetched_at) AS modified
-             FROM daily_bar WHERE symbol=ANY(?) AND day<=? GROUP BY symbol""",
-            (watched, end),
-            symbols=watched,
-            hi=end,
-        )
-        pool = [
-            r["symbol"]
-            for r in db.execute(
-                """
-          SELECT w.symbol FROM watchlist_item w LEFT JOIN score_progress p ON p.symbol=w.symbol AND p.version=%s
-          LEFT JOIN unnest(%s::text[],%s::date[],%s::timestamptz[]) b(symbol,latest,modified) ON b.symbol=w.symbol
-          WHERE (
-            (b.latest IS NOT NULL AND (p.day IS NULL OR b.latest>p.day OR b.modified>p.checked_at))
-            OR w.symbol=ANY(%s)
-            OR EXISTS (SELECT FROM trade_calendar c WHERE c.market=w.market AND c.business_date<=%s
-              AND (c.business_date>p.day OR c.updated_at>p.checked_at) AND (c.is_open OR c.business_date<=p.day)))
-          ORDER BY p.checked_at NULLS FIRST,w.symbol LIMIT 25 FOR SHARE OF w SKIP LOCKED
-        """,
-                (
-                    version,
-                    [r["symbol"] for r in updated],
-                    [r["latest"] for r in updated],
-                    [r["modified"] for r in updated],
-                    list(changed),
-                    end,
-                ),
-            )
-        ]
+        pool = _automatic_pool(db, version, end)
+    standard = Params()
+    if all(
+        getattr(rules, name) == getattr(standard, name) for name in Params.model_fields
+    ):
+        standard = None
     counts = {"processed": 0, "days": 0, "errors": [], "ruleVersion": version}
     for i in range(0, len(pool), 6):
         chunk = pool[i : i + 6]
         states, grouped = _inputs(db, chunk, version, end, rebuild)
-        results, progress = [], []
+        results, progress, points = [], [], []
         for symbol in chunk:
             bars = grouped[symbol]
             if not bars:
                 continue
             state = states.get(symbol, {}).get("state", {})
-            batch = []
+            batch, technical = [], []
             try:
                 for bar in bars:
-                    result = step(state, bar, rules)
+                    values = {}
+                    result = step(state, bar, rules, standard=standard, output=values)
+                    if values:
+                        technical.append(_point(symbol, bar, values))
                     batch.append(
                         {
                             "symbol": symbol,
@@ -248,10 +317,15 @@ def calculate(
                 log.warning("评分失败 %s %s", symbol, type(exc).__name__)
                 counts["errors"].append(symbol)
                 continue
+            if symbol not in states:
+                # 历史修订可能让旧指标失效。仅替换本次回放范围，保留截止日以后的数据。
+                db.remove("technical_daily", symbol, through=end)
+            points.extend(technical)
             results.extend(batch)
             progress.append({"symbol": symbol, "day": batch[-1]["day"], "state": state})
             counts["processed"] += 1
             counts["days"] += len(batch)
+        db.merge("technical_daily", points, replace=True)
         _save(db, version, results, progress)
     return counts
 

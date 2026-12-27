@@ -1,3 +1,4 @@
+import { datasetLabel } from "../collection";
 import { useState } from "react";
 import {
   Alert,
@@ -511,7 +512,7 @@ export function Storage({
             .slice(0, 10)
             .map((r) => (
               <div className="qm-bar" key={r.dataset}>
-                <span>{r.dataset}</span>
+                <span>{datasetLabel(r.dataset)}</span>
                 <Progress
                   percent={total ? (100 * r.bytes) / total : 0}
                   showInfo={false}
@@ -677,18 +678,19 @@ export function StockQuality({
                 ds === "行情快照"
                   ? "刷新当前股票快照？"
                   : ds === "技术指标"
-                    ? "根据本地日线重算技术指标？"
-                    : "重新同步当前股票的" + ds + "？"
+                    ? "根据本地日线重算技术指标和当前版本评分？"
+                    : "重新同步当前股票的" + datasetLabel(ds) + "？"
               }
               description={
                 ds === "行情快照"
                   ? symbol
+                  : ds === "技术指标" ? symbol + " · 使用已收盘的本地历史日线。"
                   : symbol + " · 按单股任务近十年范围执行，不限当前筛选日期。"
               }
               onConfirm={() => refresh.mutate(ds)}
             >
               <Button disabled={refresh.isPending}>
-                {ds === "技术指标" ? "重算技术指标" : "同步" + ds}
+                {ds === "技术指标" ? "重算技术指标" : "同步" + datasetLabel(ds)}
               </Button>
             </Popconfirm>
           ))}

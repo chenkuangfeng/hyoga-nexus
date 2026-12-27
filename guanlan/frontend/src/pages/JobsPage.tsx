@@ -2,7 +2,7 @@ import { MarketCoverage } from "../components/MarketCoverage";
 import { Popconfirm } from "antd";
 import { JobPoller, JobProgress } from "../components/JobProgress";
 import { SourceManager } from "../components/SourceManager";
-import { hasExecutableTarget, ready, useCatalog } from "../collection";
+import { datasetLabel, hasExecutableTarget, ready, useCatalog } from "../collection";
 import { useMemo, useState } from "react";
 import {
   Button,
@@ -160,7 +160,7 @@ export function JobsPage({
             ellipsis={{ rows: 2, tooltip: task.description }}
             style={{ fontSize: 12, margin: "4px 0 0" }}
           >
-            {task.collection?.datasets.join("、") || task.description}
+            {task.collection?.datasets.map(datasetLabel).join("、") || task.description}
           </Typography.Paragraph>
         </div>
       ),
