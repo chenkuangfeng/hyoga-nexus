@@ -497,6 +497,10 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                     "security_id": symbol,
                     "report_period": _day(row["REPORT_DATE"]),
                     "basis": str(row.get("REPORT_TYPE") or "报告期"),
+                    # 金额为元，同比为百分数，扩展字段随指标记录一并保存。
+                    "parent_profit": row.get("PARENTNETPROFIT"),
+                    "adjusted_profit": row.get("KCFJCXSYJLR"),
+                    "adjusted_profit_yoy": _ratio(row.get("KCFJCXSYJLRTZ")),
                     "roe": _ratio(row.get("ROEJQ")),
                     "roa": _ratio(row.get("ZZCJLL")),
                     "gross_margin": _ratio(row.get("XSMLL")),

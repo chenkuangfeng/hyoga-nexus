@@ -695,7 +695,6 @@ function WorkspaceShell({
               symbol={currentTab.symbol}
               stockName={currentTab.stockName}
               primaryColor={themeSettings.primaryColor}
-              colorScheme={themeSettings.colorScheme}
               onBackToWatchlist={() => openStaticTab("/watchlist")}
               onGoToSchedules={() => openStaticTab("/jobs")}
               onWatchlistMutated={() => void refetch()}

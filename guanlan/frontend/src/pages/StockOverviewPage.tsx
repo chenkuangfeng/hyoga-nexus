@@ -5,7 +5,6 @@ import {
   Alert,
   App,
   Button,
-  Descriptions,
   Drawer,
   Empty,
   Form,
@@ -30,14 +29,8 @@ import { PageContainer, ProCard } from "@ant-design/pro-components";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { queryClient, request } from "../api";
 import { useCatalog } from "../collection";
-import { DailyBarsTable } from "../Market";
 import { providerName } from "../providers";
-import type {
-  CollectedFact,
-  PriceColorScheme,
-  StockOverview,
-  WatchlistResponse,
-} from "../types";
+import type { CollectedFact, StockOverview, WatchlistResponse } from "../types";
 
 const MARKET_NAMES: Record<string, string> = {
   SH: "沪市",
@@ -165,7 +158,6 @@ export function StockOverviewPage({
   symbol,
   stockName,
   primaryColor = "#087c72",
-  colorScheme = "cn",
   onBackToWatchlist,
   onGoToSchedules,
   onWatchlistMutated,
@@ -173,7 +165,6 @@ export function StockOverviewPage({
   symbol: string;
   stockName?: string | null;
   primaryColor?: string;
-  colorScheme?: PriceColorScheme;
   onBackToWatchlist: () => void;
   onGoToSchedules: () => void;
   onWatchlistMutated: () => void;
@@ -282,8 +273,7 @@ export function StockOverviewPage({
     );
   }
 
-  const { item, daily, snapshot, valuation, flows, reports, events, coverage } =
-    data;
+  const { item, daily, valuation, flows, reports, events, coverage } = data;
   const resolvedName = item.name || stockName || symbol;
   const coveredCount = coverage.filter((c) => c.count > 0).length;
   const providerNames = catalog?.names ?? {};
@@ -438,7 +428,6 @@ export function StockOverviewPage({
                 />
               ),
             },
-            topic("板块行业", ["行业成员", "概念成员", "证券"]),
             topic("公告", ["事件索引", "公司行动", "风险事件"]),
             topic("新闻", ["个股新闻"]),
             topic(
@@ -470,56 +459,6 @@ export function StockOverviewPage({
               [["股东户数", "holders", "股东户数（户）"]],
             ),
             topic("研报调研", ["研报预测", "调研"]),
-            {
-              key: "price",
-              label: `行情明细 (${daily.bars.length})`,
-              children: (
-                <Space direction="vertical" size={16} style={{ width: "100%" }}>
-                  {snapshot && (
-                    <ProCard title="最新行情快照" bordered size="small">
-                      <Descriptions
-                        size="small"
-                        column={{ xs: 1, sm: 2, md: 4 }}
-                        items={Object.entries(snapshot.body)
-                          .filter(
-                            ([k]) => k !== "security_id" && k !== "exchange",
-                          )
-                          .slice(0, 12)
-                          .map(([k, v]) => ({
-                            key: k,
-                            label: fieldsMap["行情快照"]?.[k]?.[0] ?? k,
-                            children: (
-                              <span className="gl-tabular">
-                                {displayVal(v)}
-                              </span>
-                            ),
-                          }))}
-                      />
-                    </ProCard>
-                  )}
-
-                  {daily.bars.length ? (
-                    <>
-                      <DailyBarsTable
-                        bars={daily.bars}
-                        currency={daily.summary.currency}
-                        colorScheme={colorScheme}
-                      />
-                    </>
-                  ) : (
-                    <Empty description="暂无该股票的本地日线记录">
-                      <Button
-                        type="primary"
-                        icon={<ScheduleOutlined />}
-                        onClick={onGoToSchedules}
-                      >
-                        前往计划任务同步「行情与交易」
-                      </Button>
-                    </Empty>
-                  )}
-                </Space>
-              ),
-            },
           ]}
         />
       </ProCard>

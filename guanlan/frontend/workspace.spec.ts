@@ -401,7 +401,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
               id: i + 1, provider: "csv", business_date: date,
               body: { report_period: date, period: i === 3 ? "年报" : "季报", revenue: 230000000 - i * 10000000, net_income: 30000000 - i * 8000000 },
             })),
-            指标: [{id:7,provider:"csv",business_date:"2025-12-31",body:{period:"年报",roe:0.1234}}],
+            指标: [{id:7,provider:"csv",business_date:"2025-12-31",body:{period:"年报",roe:0.1234,parent_profit:6000000,adjusted_profit:4500000,adjusted_profit_yoy:-0.125}}],
             资产负债表: [], 现金流量表: [], 财报头: [],
           },
           events: { 股东户数: [], 事件索引: [], 调研: [], 公司行动: [] },
@@ -793,6 +793,10 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   )).toBe(true);
   await page.getByRole("tab", { name: "年度", exact: true }).click();
   await expect(page.locator(".gl-finance .gl-fact").first().locator("b")).toHaveText("2.00亿");
+  const financialCharts = page.locator(".gl-finance:visible .gl-fact");
+  await expect(financialCharts.filter({ hasText: "扣非归母净利润（元）" })).toContainText("450.00万");
+  await expect(financialCharts.filter({ hasText: "归母与扣非差额" })).toContainText("150.00万");
+  await expect(financialCharts.filter({ hasText: "扣非归母净利润同比" })).toContainText("-12.50%");
   await page.getByRole("tab", { name: "盈利能力" }).click();
   await expect(page.locator(".gl-finance:visible")).toContainText("12.34%");
   await page.getByRole("tab", { name: "季度", exact: true }).click();
@@ -804,10 +808,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     else
       await expect(page.getByRole("img", { name: period + "价格与成交量" })).toBeVisible();
   }
-  await page.getByRole("tab", { name: /行情明细/ }).click();
-  await expect(page.getByRole("columnheader", { name: "成交量（股）" })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "成交额" })).toBeVisible();
-  await expect(page.getByRole("columnheader", { name: "换手率" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /行情明细|板块行业/ })).toHaveCount(0);
 
   // 4. 切换到计划任务：确认独立「实时与盘中」组存在、去掉了市场与股票范围输入、无联网源标明「暂不支持联网」
   await page.getByRole("link", { name: "任务中心" }).click();

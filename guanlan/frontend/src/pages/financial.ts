@@ -1,3 +1,4 @@
+import { numeric } from "./trend";
 import type { CollectedFact } from "../types";
 
 /** 以报告期为准。年度优先使用报表标记，缺失时仅对内地股票采用自然年末。 */
@@ -39,6 +40,41 @@ export function financialRows(
     byDate.set(date, { ...row, body: { ...body, report_period: date } });
   }
   return [...byDate.values()]
+    .sort((a, b) =>
+      String(b.body.report_period).localeCompare(String(a.body.report_period)),
+    )
+    .slice(0, 6);
+}
+
+/** 同期优先保留含两项利润的整条记录，避免跨来源相减，零利润也是有效披露。 */
+export function profitComparison(
+  income: CollectedFact[],
+  indicators: CollectedFact[],
+) {
+  const byPeriod = new Map<string, CollectedFact>();
+  for (const row of [...income, ...indicators]) {
+    const date = String(row.body.report_period);
+    const parent = numeric(row.body.parent_profit),
+      adjusted = numeric(row.body.adjusted_profit);
+    if (parent == null && adjusted == null) continue;
+    const old = byPeriod.get(date);
+    if (
+      old &&
+      (old.body.profit_gap != null ||
+        adjusted == null ||
+        (parent == null && numeric(old.body.adjusted_profit) != null))
+    )
+      continue;
+    byPeriod.set(date, {
+      ...row,
+      body: {
+        ...row.body,
+        profit_gap:
+          parent != null && adjusted != null ? parent - adjusted : null,
+      },
+    });
+  }
+  return [...byPeriod.values()]
     .sort((a, b) =>
       String(b.body.report_period).localeCompare(String(a.body.report_period)),
     )

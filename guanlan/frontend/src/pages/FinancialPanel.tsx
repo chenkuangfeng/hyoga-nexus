@@ -3,13 +3,16 @@ import { Tabs, Empty } from "antd";
 import type { StockOverview } from "../types";
 import { FactChart } from "./TrendPanel";
 import { numeric } from "./trend";
-import { financialRows } from "./financial";
+import { financialRows, profitComparison } from "./financial";
 
 const groups: Record<string, [string, string, string, boolean?][]> = {
   经营业绩: [
     ["利润表", "revenue", "营业收入（元）"],
     ["利润表", "net_income", "净利润（元）"],
-    ["利润表", "parent_profit", "归母净利润（元）"],
+    ["利润对照", "parent_profit", "归母净利润（元）"],
+    ["利润对照", "adjusted_profit", "扣非归母净利润（元）"],
+    ["利润对照", "profit_gap", "归母与扣非差额（元）"],
+    ["指标", "adjusted_profit_yoy", "扣非归母净利润同比", true],
     ["指标", "eps", "每股收益（元）"],
     ["指标", "revenue_yoy", "营收同比", true],
     ["指标", "profit_yoy", "归母净利同比", true],
@@ -45,14 +48,20 @@ export function FinancialPanel({
   const [period, setPeriod] = useState("季度");
   const [group, setGroup] = useState<string>();
   const { reports, item } = data;
+  const selectRows = (name: string) =>
+    financialRows(
+      reports[name] ?? [],
+      reports["财报头"] ?? [],
+      period === "年度",
+      item.market,
+    );
+  const comparison = profitComparison(selectRows("利润表"), selectRows("指标"));
+  const hasAdjusted = comparison.some(
+    (r) => numeric(r.body.adjusted_profit) != null,
+  );
   const charts = Object.entries(groups).map(([key, fields]) => {
     const figures = fields.flatMap(([dataset, field, title, ratio]) => {
-      const rows = financialRows(
-        reports[dataset] ?? [],
-        reports["财报头"] ?? [],
-        period === "年度",
-        item.market,
-      );
+      const rows = dataset === "利润对照" ? comparison : selectRows(dataset);
       return rows.some((r) => numeric(r.body[field]) != null)
         ? [
             <FactChart
@@ -70,13 +79,24 @@ export function FinancialPanel({
       key,
       label: key,
       available: figures.length > 0,
-      children: figures.length ? (
-        <div className="gl-charts gl-finance">{figures}</div>
-      ) : (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={`暂无${period}${key}数据`}
-        />
+      children: (
+        <>
+          {key === "经营业绩" && (
+            <p className="gl-profit-note">
+              {hasAdjusted
+                ? "扣非归母净利润已剔除非经常性损益。差额为同一记录的归母净利润减去扣非归母净利润。"
+                : "本地暂无该周期的扣非归母净利润，请核对财务指标或利润表披露情况。"}
+            </p>
+          )}
+          {figures.length ? (
+            <div className="gl-charts gl-finance">{figures}</div>
+          ) : (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={`暂无${period}${key}数据`}
+            />
+          )}
+        </>
       ),
     };
   });

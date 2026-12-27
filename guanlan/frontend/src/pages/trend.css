@@ -204,3 +204,8 @@
     margin-bottom: 6px;
   }
 }
+.gl-profit-note {
+  color: var(--gl-muted);
+  font-size: 13px;
+  margin: 0 0 12px;
+}

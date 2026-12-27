@@ -275,7 +275,7 @@ def test_extended_online_feeds_normalize():
     ind = list(
         feeds.eastmoney(
             lambda url, **k: ok(
-                {"result": {"data": [{"REPORT_DATE": "2026-09-30", "ROEJQ": 24.5, "XSMLL": 91.2, "EPSJB": 48.5}]}}
+                {"result": {"data": [{"REPORT_DATE": "2026-09-30", "ROEJQ": 24.5, "XSMLL": 91.2, "EPSJB": 48.5, "PARENTNETPROFIT": 200, "KCFJCXSYJLR": 180, "KCFJCXSYJLRTZ": -2.5}]}}
             ),
             "指标",
             "SH",
@@ -285,6 +285,9 @@ def test_extended_online_feeds_normalize():
             {},
         )
     )
+    assert ind[0]["parent_profit"] == 200
+    assert ind[0]["adjusted_profit"] == 180
+    assert ind[0]["adjusted_profit_yoy"] == "-0.025"
     assert normalize("指标", "SH", dict(ind[0]))[1] == "2026-09-30"
 
     rep = list(

@@ -72,7 +72,7 @@ test("分时使用交易所时间并按时序排列", () => {
   ).toEqual(["09:35", "10:20"]);
 });
 
-import { financialRows } from "./src/pages/financial";
+import { financialRows, profitComparison } from "./src/pages/financial";
 
 test("年度按财报期间识别，支持非自然年港股并排除中报", () => {
   const rows = ["2025-12-31", "2025-03-31", "2025-03-31"].map((date) => ({
@@ -90,4 +90,20 @@ test("年度按财报期间识别，支持非自然年港股并排除中报", ()
     financialRows(rows, [], true, "SH").map((r) => r.business_date),
   ).toEqual(["2025-12-31"]);
   expect(financialRows(rows, headers, false, "HK")).toHaveLength(2);
+});
+
+test("扣非比较保留零值，不跨记录计算差额", () => {
+  const income = [
+    { body: { report_period: "2025-12-31", parent_profit: 100 } },
+  ] as CollectedFact[];
+  const metrics = [
+    { body: { report_period: "2025-12-31", adjusted_profit: 0 } },
+  ] as CollectedFact[];
+  expect(profitComparison(income, metrics)[0].body).toMatchObject({
+    adjusted_profit: 0,
+    profit_gap: null,
+  });
+  expect(profitComparison(income, [])[0].body.adjusted_profit).toBeUndefined();
+  metrics[0].body.parent_profit = -12;
+  expect(profitComparison(income, metrics)[0].body.profit_gap).toBe(-12);
 });
