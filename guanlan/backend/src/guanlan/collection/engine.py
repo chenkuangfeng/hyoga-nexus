@@ -672,6 +672,9 @@ def run(cfg, task):
         if ds in ("历史成分", "六类池") and plan["source"] != "csv" and m != "SH":
             continue
         isolate = ds in DATASETS and DATASETS[ds].scope == "stock"
+        # 同一市场的部分股票有数据，不能让其余股票跳过备用源或推进空水位。
+        if plan["source"] == "auto" and syms and len(candidates("auto", ds, m)) > 1:
+            isolate = True
         if (isolate or ds in DERIVED or ds in ("交易状态", "公司行动", "日线")) and plan["source"] != "csv":
             # 逐股隔离来源切换，避免一只股票的成功推进其他股票的历史水位。
             parts.extend((ds, m, [s], s) for s in syms)

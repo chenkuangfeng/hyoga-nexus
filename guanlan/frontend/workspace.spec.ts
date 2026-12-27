@@ -377,10 +377,16 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     if (path === "datasets") {
       return route.fulfill({
         json: {
+          auto_routes: {
+            行业日线: { SH: ["akshare"] },
+            证券: { SH: ["cninfo", "baostock"], SZ: ["cninfo", "baostock"] },
+          },
           target_defaults: { industry: ["半导体"] },
           target_kinds: { 行业日线: "industry" },
           public: ["行业日线", "日历", "证券", "历史成分", "六类池", "龙虎榜"],
           names: {
+            akshare: "AKShare 公开数据",
+            baostock: "BaoStock",
             eastmoney: "东方财富",
             tencent: "腾讯",
             csv: "本地 CSV",
@@ -709,6 +715,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await page.keyboard.press("Escape");
   const boardRow = page.getByRole("row").filter({ hasText: "板块与指数" }).first();
   await boardRow.getByRole("button", { name: /配置/ }).click();
+  await expect(page.getByText("行业日线 · SH · AKShare 公开数据（无备用源）")).toBeVisible();
   await expect(page.getByText("行业日线 · 半导体", { exact: true })).toBeVisible();
   await page.locator(".ant-select[aria-label='行业名称'] input").fill("银行");
   await page.keyboard.press("Enter");
@@ -718,6 +725,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   const publicRow = page.getByRole("row").filter({ hasText: "基础与市场" }).first();
   await expect(publicRow).toContainText("全市场");
   await publicRow.getByRole("button", { name: /配置/ }).click();
+  await expect(page.getByText("证券 · SH/SZ · 巨潮资讯 → BaoStock")).toBeVisible();
   await expect(page.getByText("全市场采集，不受自选股限制")).toBeVisible();
   await expect(page.getByText(/已自动关联「我的自选」/)).toHaveCount(0);
   await page.getByText("预览采集范围").click();

@@ -12,6 +12,7 @@ export interface Selection extends TaskScope {
 }
 
 export interface Catalog {
+  auto_routes?: Record<string, Record<string, string[]>>;
   target_defaults?: Record<string, string[]>;
   target_kinds?: Record<string, string>;
   names: Record<string, string>;

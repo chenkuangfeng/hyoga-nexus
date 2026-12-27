@@ -1962,3 +1962,82 @@ def test_grouped_indicators(cfg, browser, monkeypatch):
         ).fetchone()
         assert chip["sample_days"] == 40 and 0 < chip["profit_ratio"] < 1
         assert not db.execute("SELECT 1 FROM research_revision").fetchone()
+
+
+def test_auto_fallback_per_symbol(cfg, browser, monkeypatch):
+    """主源只返回同市场第一只股票时，另一只股票必须单独回退。"""
+    stocks = [SYMBOL, "SH.600000"]
+    calls = []
+
+    def primary(call, ds, market, symbols, start, end, cache):
+        calls.append(("eastmoney", symbols))
+        if SYMBOL in symbols:
+            yield {"security_id": SYMBOL, "trade_date": str(end), "basis": "ttm", "pe": 20}
+
+    def backup(call, ds, market, symbols, start, end, cache):
+        calls.append(("baostock", symbols))
+        for stock in symbols:
+            yield {"security_id": stock, "trade_date": str(end), "basis": "ttm", "pe": 10}
+
+    monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", primary)
+    monkeypatch.setitem(feeds.ADAPTERS, "baostock", backup)
+    plan = {"source": "auto", "markets": ["SH"], "symbols": stocks, "datasets": ["估值"], "years": 1}
+    path = "schedules/reports"
+    assert browser.patch(path, json={"collection": plan}).is_success
+    assert browser.post(path + "/run", headers={"Idempotency-Key": "mixed"}).is_success
+    assert jobs.run_one(cfg)
+    rows = browser.get("datasets/估值").json()["rows"]
+    assert {r["symbol"]: r["provider"] for r in rows} == {SYMBOL: "eastmoney", stocks[1]: "baostock"}
+    assert [syms for provider, syms in calls if provider == "baostock"] == [[stocks[1]]]
+    log = browser.get(path + "/logs").json()[0]
+    assert log["state"] == "succeeded"
+    assert next(r for r in log["result"] if r["symbol"] == stocks[1])["attempts"] == [
+        {"provider": "eastmoney", "error": "no_data"}, {"provider": "baostock", "error": None}
+    ]
+
+
+def test_auto_routes_follow_execution(monkeypatch):
+    """配置候选顺序跟随 SDK 可用性，单源及本地派生项不虚构备用入口。"""
+    from guanlan.collection import catalog, query
+
+    monkeypatch.setattr(catalog, "HAS_BAOSTOCK", True)
+    routes = query.catalog()["auto_routes"]
+    assert routes["日线"]["SH"] == ["eastmoney", "baostock", "tencent"]
+    assert routes["日线"]["BJ"] == ["tencent"]
+    assert routes["行业日线"]["SH"] == ["akshare"]
+    assert routes["技术指标"]["SH"] == ["local"]
+    monkeypatch.setattr(catalog, "HAS_BAOSTOCK", False)
+    assert query.catalog()["auto_routes"]["日线"]["SH"] == ["eastmoney", "tencent"]
+
+
+def test_auto_disabled_and_empty_backup(cfg, browser, monkeypatch):
+    """固定来源不回退，停用主源后备用无数据不写水位。"""
+    calls = []
+
+    def empty(call, ds, market, symbols, start, end, cache):
+        calls.append(symbols)
+        return []
+
+    monkeypatch.setitem(feeds.ADAPTERS, "eastmoney", empty)
+    monkeypatch.setitem(feeds.ADAPTERS, "baostock", empty)
+    path = "schedules/reports"
+    for source in ("eastmoney", "auto"):
+        if source == "auto":
+            assert browser.put("research/options", json={"disabled": ["eastmoney"]}).is_success
+        plan = {"source": source, "symbols": [SYMBOL], "datasets": ["估值"], "years": 1}
+        assert browser.patch(path, json={"collection": plan}).is_success
+        assert browser.post(path + "/run", headers={"Idempotency-Key": source}).is_success
+        assert jobs.run_one(cfg)
+        log = browser.get(path + "/logs").json()[0]
+        assert log["state"] == "failed"
+        attempts = log["result"][0]["attempts"]
+        if source == "auto":
+            assert attempts == [
+                {"provider": "eastmoney", "error": "source_disabled"},
+                {"provider": "baostock", "error": "no_data"},
+            ]
+        else:
+            assert attempts == [{"provider": "eastmoney", "error": "no_data"}]
+    assert calls == [[SYMBOL], [SYMBOL]]
+    with cfg.db() as db:
+        assert not db.execute("SELECT 1 FROM sync_cursor WHERE dataset='估值'").fetchone()

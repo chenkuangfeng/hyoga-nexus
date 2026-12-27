@@ -14,6 +14,7 @@ from .catalog import (
     SCHEMA,
     SOURCES,
     available_markets,
+    candidates,
     is_market_wide,
     markets,
 )
@@ -34,6 +35,10 @@ def catalog():
     """提供统一的前端选项、独立表名、增量策略、来源状态与字段标签。"""
     return {
         "names": SOURCES,
+        "auto_routes": {
+            ds: {m: candidates("auto", ds, m) for m in available_markets("auto", ds)}
+            for ds in OWNER
+        },
         "target_defaults": DEFAULTS,
         "target_kinds": {n: s.scope for n, s in DATASETS.items() if s.scope in DEFAULTS},
         "public": sorted(PUBLIC),

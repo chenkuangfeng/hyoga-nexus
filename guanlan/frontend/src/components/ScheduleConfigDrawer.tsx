@@ -275,6 +275,21 @@ export function ScheduleConfigDrawer({
     });
   };
 
+  // 合并顺序完全相同的市场，候选顺序由后端与执行器共用。
+  const routes = source !== "auto" ? [] : datasets.flatMap((ds) => {
+    const groups = new Map<string, string[]>();
+    for (const [market, providers] of Object.entries(catalog?.auto_routes?.[ds] ?? {})) {
+      if (!providers.length) continue;
+      const chain = providers[0] === "local" ? "本地计算" :
+        providers.map((key) => catalog?.names[key] ?? key).join(" → ") +
+          (providers.length === 1 ? "（无备用源）" : "");
+      groups.set(chain, [...(groups.get(chain) ?? []), market]);
+    }
+    return Array.from(groups, ([chain, markets]) => (
+      <div key={ds + chain}>{ds} · {markets.join("/")} · {chain}</div>
+    ));
+  });
+
   const sourceOptions = Object.entries(catalog?.names ?? {})
     .filter(
       ([k]) =>
@@ -368,6 +383,16 @@ export function ScheduleConfigDrawer({
             />
           </Form.Item>
 
+          {routes.length > 0 && (
+            <Alert type="info" showIcon style={{ marginBottom: 16 }}
+              message="自动择源顺序"
+              description={<>
+                {routes}
+                <Typography.Text type="secondary">
+                  按市场列出候选来源。执行时跳过已停用或冷却中的来源，实际尝试见历史日志。
+                </Typography.Text>
+              </>} />
+          )}
           {kinds.map((kind) => (
             <Form.Item key={kind} label={targetLabels[kind]} extra="回车添加，最多 20 项。仅采集已选对象。">
               <Select mode="tags" aria-label={targetLabels[kind]} tokenSeparators={["，", ","]}
