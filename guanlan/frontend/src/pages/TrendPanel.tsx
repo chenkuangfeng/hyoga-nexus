@@ -279,22 +279,7 @@ export function TrendPanel({
     quote?.change ??
     (quote?.closing != null && prev ? quote.closing - prev : null);
   const pct = quote?.change_pct ?? (diff != null && prev ? diff / prev : null);
-  const { score, trend, volume, rsi, kdj, ma } = analyze(bars);
-  const signal = (label: string, value: string, n: number | null) => (
-    <div className="gl-line gl-signal" key={label}>
-      <strong>{label}</strong>
-      <span>{value}</span>
-      <b style={{ color: tone(n) }}>
-        {n == null
-          ? "待补齐"
-          : Math.abs(n) < 1e-8
-            ? "中性"
-            : n > 0
-              ? "看涨"
-              : "看跌"}
-      </b>
-    </div>
-  );
+  const { score, trend, volume, rsi, history } = analyze(bars);
   const metrics = [
     ["今开", price(quote?.opening)],
     ["昨收", price(prev)],
@@ -394,29 +379,7 @@ export function TrendPanel({
         <PriceChart data={data} />
       </ProCard>
       <ProCard bordered>
-        <div className="gl-line">
-          <strong>技术指标</strong>
-          <small>日线 · {b?.day ?? "—"}</small>
-        </div>
-        {signal(
-          "KDJ",
-          kdj
-            ? `K ${display(kdj.k)}　D ${display(kdj.d)}　J ${display(kdj.j)}`
-            : "—",
-          kdj ? kdj.k - kdj.d : null,
-        )}
-        {signal("RSI14", display(rsi), rsi == null ? null : rsi - 50)}
-        {ma.map(({ n, value }) =>
-          signal(
-            "MA" + n,
-            price(value),
-            value == null ? null : b.closing - value,
-          ),
-        )}
-        <small>
-          KDJ（9,3,3）比较 K 与 D，RSI 比较
-          50，均线比较收盘价与均值。相等为中性。
-        </small>
+        <IndicatorCharts history={history} currency={s.currency} />
       </ProCard>
     </div>
   );
@@ -493,6 +456,190 @@ export function FactChart({
             </small>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+type IndicatorHistory = ReturnType<typeof analyze>["history"];
+
+/** 三图共用日线索引。空值切断路径，避免跨越缺失记录连线。 */
+function IndicatorCharts({
+  history,
+  currency,
+}: {
+  history: IndicatorHistory;
+  currency: string;
+}) {
+  const [cursor, setCursor] = useState<number>();
+  const end = history.length - 1;
+  const index = Math.min(cursor ?? end, end);
+  const point = history[index];
+  if (!point)
+    return (
+      <>
+        <strong>技术指标</strong>
+        <Empty description="暂无日线数据" />
+      </>
+    );
+  const x = (i: number) => (end ? 4 + (312 * i) / end : 316);
+  const signal = (n: number | null) => (
+    <b style={{ color: tone(n) }}>
+      {n == null ? "—" : Math.abs(n) < 1e-8 ? "中性" : n > 0 ? "看涨" : "看跌"}
+    </b>
+  );
+  function chart(
+    name: string,
+    series: (number | null)[][],
+    need: number,
+    levels: number[] = [],
+  ) {
+    const values = series.flat().filter((v): v is number => v != null);
+    if (!values.length)
+      return <div className="gl-indicator-empty">需至少 {need} 条有效日线</div>;
+    const high = Math.max(...values, ...levels),
+      low = Math.min(...values, ...levels);
+    const y = (v: number) =>
+      high === low ? 32 : 5 + (54 * (high - v)) / (high - low);
+    return (
+      <svg
+        role="img"
+        aria-label={name + "日线走势"}
+        viewBox="0 0 320 64"
+        preserveAspectRatio="none"
+        onPointerMove={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setCursor(
+            Math.max(
+              0,
+              Math.min(
+                end,
+                Math.round(
+                  ((((e.clientX - r.left) * 320) / r.width - 4) * end) / 312,
+                ),
+              ),
+            ),
+          );
+        }}
+      >
+        {levels
+          .filter((v) => v !== 0 && v !== 100)
+          .map((v) => (
+            <path
+              key={v}
+              stroke="currentColor"
+              opacity=".22"
+              strokeDasharray="3 3"
+              d={`M0 ${y(v)}H320`}
+            />
+          ))}
+        <path
+          stroke="currentColor"
+          opacity=".35"
+          strokeDasharray="3 3"
+          d={`M${x(index)} 0V64`}
+        />
+        {series.map((line, j) => {
+          const color =
+            series.length === 1 ? "#188f99" : (colors[j] ?? "currentColor");
+          const selected = line[index];
+          return (
+            <g key={j} fill={color}>
+              <path
+                stroke={color}
+                fill="none"
+                strokeWidth={1.7}
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+                d={line
+                  .map((v, i) =>
+                    v == null
+                      ? ""
+                      : `${line[i - 1] == null ? "M" : "L"}${x(i)} ${y(v)}`,
+                  )
+                  .join(" ")}
+              />
+              {selected != null && (
+                <circle cx={x(index)} cy={y(selected)} r="2.8" />
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    );
+  }
+  const { kdj, rsi, ma } = point;
+  return (
+    <div
+      className="gl-indicators"
+      tabIndex={0}
+      role="group"
+      aria-label="技术指标，左右键切换交易日"
+      onPointerLeave={() => setCursor(undefined)}
+      onBlur={() => setCursor(undefined)}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          setCursor(
+            Math.max(
+              0,
+              Math.min(end, index + (e.key === "ArrowLeft" ? -1 : 1)),
+            ),
+          );
+        }
+      }}
+    >
+      <div className="gl-line">
+        <strong>技术指标</strong>
+        <small>日线 · {point.day}</small>
+      </div>
+      <div className="gl-line" title="K 高于 D 看涨，低于 D 看跌">
+        <strong>KDJ</strong>
+        {(["k", "d", "j"] as const).map((key, j) => (
+          <span key={key} style={{ color: colors[j] }}>
+            {key.toUpperCase()} {display(kdj?.[key])}
+          </span>
+        ))}
+        {signal(kdj ? kdj.k - kdj.d : null)}
+      </div>
+      {chart(
+        "KDJ",
+        (["k", "d", "j"] as const).map((key) =>
+          history.map((p) => p.kdj?.[key] ?? null),
+        ),
+        9,
+        [20, 80],
+      )}
+      <div className="gl-line">
+        <strong>RSI14　{display(rsi)}</strong>
+        <small>参考线 30 / 50 / 70</small>
+        {signal(rsi == null ? null : rsi - 50)}
+      </div>
+      {chart("RSI14", [history.map((p) => p.rsi)], 15, [0, 30, 50, 70, 100])}
+      <div className="gl-line">
+        <strong>均线 MA</strong>
+        <span>收盘 {formatPrice(point.close, currency)}</span>
+      </div>
+      <div className="gl-ma-grid">
+        {ma.map(({ n, value }, j) => (
+          <span key={n} title="收盘高于均线看涨，低于均线看跌">
+            <b style={{ color: colors[j] }}>MA{n}</b>{" "}
+            {formatPrice(value, currency)}{" "}
+            {signal(value == null ? null : point.close - value)}
+          </span>
+        ))}
+      </div>
+      {chart(
+        "均线",
+        [
+          ...ma.map((_, j) => history.map((p) => p.ma[j].value)),
+          history.map((p) => (p.close > 0 ? p.close : null)),
+        ],
+        5,
+      )}
+      <div className="gl-line">
+        <small>{history[0].day}</small>
+        <small>{history[end].day}</small>
       </div>
     </div>
   );

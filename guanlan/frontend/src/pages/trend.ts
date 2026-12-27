@@ -120,7 +120,19 @@ export function analyze(bars: Bar[]) {
     d = 50,
     valid = 0,
     ranges = 0;
-  rows.forEach((b, i) => {
+  // 用完整历史预热递推指标，截取窗口只影响绘图。
+  const read = (i: number) => ({
+    day: rows[i].day,
+    close: rows[i].closing,
+    rsi: valid < 15 ? null : gain + loss ? (100 * gain) / (gain + loss) : 50,
+    kdj: ranges >= 9 ? { k, d, j: 3 * k - 2 * d } : null,
+    ma: [5, 10, 20, 60].map((n) => ({
+      n,
+      value: valid >= n ? average(rows, i, n) : null,
+    })),
+  });
+  const history: ReturnType<typeof read>[] = [];
+  function advance(b: Bar, i: number) {
     if (!Number.isFinite(b.closing) || b.closing <= 0) {
       valid = ranges = gain = loss = 0;
       k = d = 50;
@@ -147,9 +159,13 @@ export function analyze(bars: Bar[]) {
         3;
       d = (2 * d + k) / 3;
     }
+  }
+  rows.forEach((b, i) => {
+    advance(b, i);
+    if (i >= rows.length - 60) history.push(read(i));
   });
-  const rsi =
-    valid < 15 ? null : gain + loss ? (100 * gain) / (gain + loss) : 50;
+  const latest = history.at(-1);
+  const rsi = latest?.rsi ?? null;
   let total = 0,
     bull = 0;
   if (trend)
@@ -172,10 +188,8 @@ export function analyze(bars: Bar[]) {
     rsi,
     volume,
     score,
-    kdj: ranges >= 9 ? { k, d, j: 3 * k - 2 * d } : null,
-    ma: [5, 10, 20, 60].map((n) => ({
-      n,
-      value: valid >= n ? average(rows, rows.length - 1, n) : null,
-    })),
+    history,
+    kdj: latest?.kdj ?? null,
+    ma: latest?.ma ?? [],
   };
 }

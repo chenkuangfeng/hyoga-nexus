@@ -107,3 +107,30 @@ test("扣非比较保留零值，不跨记录计算差额", () => {
   metrics[0].body.parent_profit = -12;
   expect(profitComparison(income, metrics)[0].body.profit_gap).toBe(-12);
 });
+
+test("指标历史复用完整预热，截取窗口不改变过去读数", () => {
+  const bars = Array.from({ length: 119 }, (_, i) => ({
+    day: String(119 - i),
+    closing: 100 + Math.sin(i),
+    high: 102,
+    low: 98,
+    volume: 100,
+  })) as Bar[];
+  const result = analyze(bars);
+  expect(result.history).toHaveLength(60);
+  expect(result.history[0].ma[3].value).not.toBeNull();
+  const past = analyze(bars.slice(59));
+  expect(result.history[0]).toMatchObject({
+    kdj: past.kdj,
+    rsi: past.rsi,
+    ma: past.ma,
+  });
+  expect(result.history.at(-1)).toMatchObject({
+    rsi: result.rsi,
+    kdj: result.kdj,
+    ma: result.ma,
+  });
+  expect(analyze(bars.slice(0, 14)).history.every((p) => p.rsi == null)).toBe(
+    true,
+  );
+});

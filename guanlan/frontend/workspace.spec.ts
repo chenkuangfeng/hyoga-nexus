@@ -347,12 +347,12 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       if (!item) return route.fulfill({ status: 404, json: { detail: "not_in_watchlist" } });
       const bars =
         sym === "HK.00700"
-          ? Array.from({ length: 10 }, (_, idx) => ({
+          ? Array.from({ length: 120 }, (_, idx) => ({
               provider: "tencent",
-              day: `2026-12-${String(24 - idx).padStart(2, "0")}`,
-              opening: 410 + idx * 0.5,
-              high: 420 + idx * 0.5,
-              low: 408 + idx * 0.5,
+              day: new Date(Date.UTC(2026, 11, 24 - idx)).toISOString().slice(0, 10),
+              opening: 417 - idx * 0.4,
+              high: 420 - idx * 0.4,
+              low: 408 - idx * 0.4,
               closing: 418.2 - idx * 0.4,
               previous_close: 415.0,
               change: 3.2,
@@ -781,7 +781,16 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByRole("tab", { name: /HK\.00700 · 腾讯控股/ })).toBeVisible();
   await expect(page.getByText("本地数据覆盖情况")).toBeVisible();
   await expect(page.getByText("综合评分")).toBeVisible();
-  await expect(page.getByText(/最近 10 期/)).toBeVisible();
+  await expect(page.getByText(/最近 90 期/)).toBeVisible();
+  const indicators = page.getByRole("group", { name: /技术指标，左右键/ });
+  for (const name of ["KDJ", "RSI14", "均线"]) {
+    await expect(indicators.getByRole("img", { name: name + "日线走势" })).toBeVisible();
+  }
+  await expect(indicators).toContainText("MA60");
+  await indicators.press("ArrowLeft");
+  await expect(indicators).toContainText("日线 · 2026-12-23");
+  await indicators.press("ArrowRight");
+  await expect(indicators).toContainText("日线 · 2026-12-24");
   await expect(page.getByText(/数据日期 2026-12-25 · 快照/)).toBeVisible();
   await expect(page.locator(".gl-price strong")).toHaveText("421.800");
   await expect(page.getByText("营业收入（元）", { exact: true })).toBeVisible();

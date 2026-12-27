@@ -75,17 +75,6 @@
 .gl-stock-coverage summary {
   cursor: pointer;
 }
-.gl-signal {
-  padding: clamp(7px, 1.2vh, 14px) 0;
-  border-bottom: 1px solid var(--gl-border);
-  font-size: 13px;
-}
-.gl-signal > strong {
-  font-size: 14px;
-}
-.gl-signal:last-of-type {
-  margin-bottom: 14px;
-}
 .gl-legend {
   justify-content: flex-start;
   gap: 14px;
@@ -176,10 +165,6 @@
   .gl-score > div:last-child {
     line-height: 1.6;
   }
-  .gl-stock-focus .gl-signal {
-    flex-wrap: nowrap;
-    gap: 3px;
-  }
 }
 @media (min-width: 1051px) and (max-height: 800px) {
   .gl-stock-focus .ant-pro-card-body {
@@ -193,19 +178,56 @@
   }
   .gl-stock-focus small,
   .gl-legend,
-  .gl-metrics,
-  .gl-signal {
+  .gl-metrics {
     font-size: 12px;
-  }
-  .gl-signal {
-    padding: 7px 0;
-  }
-  .gl-signal:last-of-type {
-    margin-bottom: 6px;
   }
 }
 .gl-profit-note {
   color: var(--gl-muted);
   font-size: 13px;
   margin: 0 0 12px;
+}
+.gl-indicators {
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.gl-indicators .gl-line > strong {
+  font-size: 14px;
+}
+.gl-indicators .gl-line:first-child {
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--gl-border);
+  margin-bottom: 4px;
+}
+.gl-indicators .gl-line:first-child strong {
+  font-size: 16px;
+}
+.gl-indicators svg,
+.gl-indicator-empty {
+  display: block;
+  width: 100%;
+  height: clamp(54px, calc(30dvh - 159px), 112px);
+  margin: 4px 0 6px;
+  background: linear-gradient(
+    transparent,
+    color-mix(in srgb, var(--gl-muted) 5%, transparent)
+  );
+  touch-action: pan-y;
+}
+.gl-indicator-empty {
+  display: grid;
+  place-items: center;
+  color: var(--gl-muted);
+}
+.gl-ma-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 10px;
+}
+.gl-ma-grid span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
 }
