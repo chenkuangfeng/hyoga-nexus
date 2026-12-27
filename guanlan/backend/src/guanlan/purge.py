@@ -35,6 +35,8 @@ def _clean_jobs(db: Connection, symbol: str) -> list[int]:
                 or payload.get("symbols") == [symbol] and payload.get("dataset") == "行情快照"):
             dedicated.append(row["id"])
             continue
+        if "repairs" in payload and "market_symbols" not in payload:
+            payload["repairs"] = [r for r in payload["repairs"] if r["symbol"] != symbol]
         for scope in (payload, payload.get("selection", {})):
             for key in ("symbols", "watchlist_symbols"):
                 if symbol in (scope.get(key) or []):

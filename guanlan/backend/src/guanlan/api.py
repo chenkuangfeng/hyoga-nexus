@@ -18,12 +18,26 @@ from starlette.concurrency import run_in_threadpool
 
 from . import jobs, market, purge, schedules, service, watchlist
 from .background import background
-from .collection import coverage, engine, query, universe
+from .collection import coverage, engine, monitor, query, universe
 from .collection.catalog import Selection, supported
 from .config import Settings
 from .research.api import router as research_router
 from .scoring.api import router as scoring_router
 from .screening.api import router as screening_router
+
+
+class GapItem(BaseModel):
+    """明确指定单个证券和交易日。"""
+
+    symbol: str = Field(pattern=r"^(SH|SZ|BJ|HK)\.[0-9]{5,6}$")
+    day: date
+
+
+class GapBatch(BaseModel):
+    """一次只允许一个计划内至多一百个缺口。"""
+
+    universe: bool = False
+    items: list[GapItem] = Field(min_length=1, max_length=100)
 
 
 class StockSyncRequest(BaseModel):
@@ -486,6 +500,34 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         ):
             raise HTTPException(409, "unsupported_source")
         return updated
+
+    @app.get("/api/v1/monitor")
+    def monitor_tables(db: Connection = authenticated):
+        """按业务表汇总本地数据与采集表现。"""
+        return monitor.report(db)
+
+    @app.get("/api/v1/daily-data")
+    def daily_data(
+        universe: bool = False, keyword: str = "", page: int = 1, symbol: str = "",
+        lower: date | None = None, upper: date | None = None, db: Connection = authenticated,
+    ):
+        """按计划与本地名录核对日线，指定证券时返回日线明细。"""
+        return monitor.daily(db, universe, keyword, page, symbol, lower, upper)
+
+    @app.post("/api/v1/daily-data/repair/run", status_code=202)
+    def repair_batch(
+        batch: GapBatch, idempotency_key: str = Header(min_length=1, max_length=100),
+        db: Connection = authenticated,
+    ):
+        """原子校验整批缺口，重试使用相同幂等键。"""
+        code = "universe" if batch.universe else "prices"
+        pairs = sorted({(item.symbol, item.day) for item in batch.items})
+        job_id = engine.enqueue(
+            db, code, f"gaps:{code}:{idempotency_key}", "manual", repairs=pairs,
+        )
+        if not job_id:
+            raise HTTPException(409, "gap_unavailable")
+        return {"id": job_id}
 
     @app.get("/api/v1/market-coverage")
     def market_coverage(db: Connection = authenticated):

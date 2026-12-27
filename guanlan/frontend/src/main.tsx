@@ -1,3 +1,4 @@
+import { DailyPage, MonitorPage } from "./pages/DataCenter";
 import { ScreenerPage } from "./screening/ScreenerPage";
 import {DatasetsPage} from "./pages/DatasetsPage";
 import { createRoot } from "react-dom/client";
@@ -5,6 +6,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { App, Badge, Button, ConfigProvider, Space, Spin, Tooltip } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import {
+  LineChartOutlined,
+  DashboardOutlined,
+  ProfileOutlined,
   BgColorsOutlined,
   DatabaseOutlined,
   FundOutlined,
@@ -80,7 +84,8 @@ const MENU_GROUPS: MenuGroupDef[] = [
     icon: <FundOutlined />,
     children: [
       { key: "/watchlist", title: "我的自选", icon: <StarOutlined /> },
-      { key: "/screening", title: "条件选股", icon: <FilterOutlined /> },
+      { key: "/screening", title: "策略选股", icon: <FilterOutlined /> },
+      { key: "/strategies", title: "策略管理", icon: <ProfileOutlined /> },
     ],
   },
   {
@@ -97,6 +102,8 @@ const MENU_GROUPS: MenuGroupDef[] = [
     name: "数据中心",
     icon: <DatabaseOutlined />,
     children: [
+      { key: "/monitor", title: "数据监控", icon: <DashboardOutlined /> },
+      { key: "/daily", title: "日线数据", icon: <LineChartOutlined /> },
       { key: "/datasets", title: "数据浏览", icon: <DatabaseOutlined /> },
     ],
   },
@@ -144,6 +151,9 @@ function parseHashKey(): TabKey | null {
   if (
     raw === "/watchlist" ||
     raw === "/screening" ||
+    raw === "/strategies" ||
+    raw === "/monitor" ||
+    raw === "/daily" ||
     raw === "/datasets" ||
     raw === "/jobs" ||
     raw === "/tasks" ||
@@ -649,11 +659,16 @@ function WorkspaceShell({
             />
           )}
 
-          {tabs.some((tab) => tab.key === "/screening") && (
-            <div hidden={currentTab.key !== "/screening"}>
-              <ScreenerPage active={currentTab.key === "/screening"} onOpenStock={openStockTab} />
+          {tabs.some((tab) => ["/screening", "/strategies"].includes(tab.key)) && (
+            <div hidden={!["/screening", "/strategies"].includes(currentTab.key)}>
+              <ScreenerPage active={["/screening", "/strategies"].includes(currentTab.key)}
+                managing={currentTab.key === "/strategies"} openScreen={() => openStaticTab("/screening")}
+                onOpenStock={openStockTab} />
             </div>
           )}
+
+          {currentTab.key === "/monitor" && <MonitorPage navigate={openStaticTab} />}
+          {currentTab.key === "/daily" && <DailyPage navigate={openStaticTab} colorScheme={themeSettings.colorScheme} />}
 
           {currentTab.key === "/datasets" && (
             <DatasetsPage tasks={data.schedules ?? []} />

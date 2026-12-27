@@ -53,6 +53,7 @@ export function MarketCoverage() {
                 {m.day && m.expected
                   ? `${m.received}/${m.expected}（${((100 * m.received) / m.expected).toFixed(1)}%）`
                   : "暂无覆盖率"}
+                {m.day && m.expected > m.received && " · 缺 " + (m.expected - m.received) + " 只"}
                 {!m.known && " · 截止日日历缺失"}
               </Tag>
             ))}

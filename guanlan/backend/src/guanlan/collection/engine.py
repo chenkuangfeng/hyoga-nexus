@@ -52,6 +52,7 @@ def enqueue(
     trigger,
     *,
     repair: tuple[str, date] | None = None,
+    repairs: list[tuple[str, date]] | None = None,
     snapshot: tuple[str, date] | None = None,
     initialize=False,
     now=None,
@@ -68,7 +69,37 @@ def enqueue(
     if initialize and (code != "universe" or trigger != "manual"):
         return None
     watch_symbols = []
-    if code == "universe":
+    if repairs:
+        if selection["source"] == "csv" or "日线" not in selection["datasets"]:
+            return None
+        previous = db.execute(
+            "SELECT id FROM job WHERE schedule_code=%s AND request_key=%s", (code, key)
+        ).fetchone()
+        if previous:
+            return previous["id"]
+        watch_symbols = sorted({stock for stock, _ in repairs})
+        frozen = []
+        scope = query.browse_scope(db, "日线", "", None, None, 1, code == "universe")
+        if not scope:
+            return None
+        for stock in watch_symbols:
+            if stock not in scope["symbols"] or stock[:2] not in scope["markets"]:
+                return None
+            member = None
+            if code != "universe":
+                member = db.execute(
+                    "SELECT added_at FROM watchlist_item WHERE symbol=%s FOR SHARE", (stock,)
+                ).fetchone()
+                if not member:
+                    return None
+            days = [day for sym, day in repairs if sym == stock]
+            gaps = coverage.daily_gaps(db, {**scope, "filter": stock})
+            if not gaps or not set(days).issubset(gaps["missing"]):
+                return None
+            for day in days:
+                frozen.append({"symbol": stock, "day": str(day),
+                               "added_at": member["added_at"].isoformat() if member else None})
+    elif code == "universe":
         watch_symbols = universe.targets(db, selection, cutoff(now), initialize)
         if not watch_symbols:
             return None
@@ -97,6 +128,8 @@ def enqueue(
         payload["initialize"] = initialize
         payload["end"] = payload["daily_end"]
 
+    if repairs:
+        payload["repairs"] = frozen
     if selection.get("all_members"):
         payload["member_targets"] = universe.directory(db, selection, now.date())
         if not payload["member_targets"]:
@@ -710,7 +743,10 @@ def run(cfg, task):
     if task["payload"].get("member_day"):
         # 兼容升级前已排队的单日成分任务。
         snapshot = {"dataset": "历史成分", "day": task["payload"]["member_day"]}
-    if snapshot:
+    batch_repairs = task["payload"].get("repairs")
+    if batch_repairs:
+        targets = [("日线", r["symbol"][:2], [r["symbol"]]) for r in batch_repairs]
+    elif snapshot:
         targets = [(snapshot["dataset"], "SH", [])]
     elif repair:
         # 保留原计划用于 guard 对比，执行范围只取已校验的一股一天。
@@ -777,6 +813,9 @@ def run(cfg, task):
 
     with CollectionClient(plan, before_retry, heartbeat) as client:
         for index, (ds, market, symbols, symbol) in enumerate(parts):
+            if batch_repairs:
+                # 任务内按单日复用修复路径，数据库中的冻结列表保持不变。
+                repair = task["payload"]["repair"] = batch_repairs[index]
             task.pop("vendor", None)
             task["dataset"] = ds
             progress = 10 + int(index * 85 / len(parts))
@@ -830,7 +869,9 @@ def run(cfg, task):
                 try:
                     with cfg.db() as db:
                         guard(db, task, progress)
-                        scope = query.browse_scope(db, ds, repair["symbol"], day, day, 1)
+                        scope = query.browse_scope(db, ds, repair["symbol"], day, day, 1, wide)
+                        if batch_repairs and (not scope or symbol not in scope["symbols"]):
+                            raise Stopped
                         gaps = coverage.daily_gaps(db, scope) if scope else None
                         if not gaps or day not in gaps["missing"]:
                             item["skipped"] = "gap_unavailable"
