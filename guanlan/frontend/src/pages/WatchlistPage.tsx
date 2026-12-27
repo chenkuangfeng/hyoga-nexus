@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   App,
+  Checkbox,
+  Modal,
   Button,
   Drawer,
   Empty,
@@ -31,6 +33,7 @@ import {
   type ProColumns,
 } from "@ant-design/pro-components";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useCatalog } from "../collection";
 import { queryClient, request } from "../api";
 import {
   formatCompactNumber,
@@ -39,6 +42,7 @@ import {
 } from "../Market";
 import type {
   PriceColorScheme,
+  ScheduleTask,
   SecuritySuggestion,
   WatchlistGroup,
   WatchlistItem,
@@ -55,6 +59,7 @@ const MARKET_META: Record<string, { label: string; color: string }> = {
 const SYMBOL_RE = /^(?:(SH|SZ|BJ)\.[0-9]{6}|HK\.[0-9]{5})$/;
 
 interface WatchlistPageProps {
+  schedules: ScheduleTask[];
   colorScheme: PriceColorScheme;
   onOpenStock: (item: {
     symbol: string;
@@ -71,6 +76,7 @@ interface WatchlistPageProps {
  * 紧凑聚焦股票实时行情与自定义分组，自动每 15 秒静默同步本地最新数据，并支持一键拉取实时快照。
  */
 export function WatchlistPage({
+  schedules,
   colorScheme,
   onOpenStock,
   onWatchlistMutated,
@@ -122,16 +128,31 @@ export function WatchlistPage({
     onWatchlistMutated();
   };
 
+  const [syncItem, setSyncItem] = useState<WatchlistItem | null>(null);
+  // null 表示默认全选，目录异步加载完成前不提交空范围。
+  const [selection, setSelection] = useState<string[] | null>(null);
+  const catalogQuery = useCatalog(Boolean(syncItem));
+  const catalog = catalogQuery.data;
+  const options = schedules
+    .filter(({ code }) => syncItem && catalog?.groups[code]?.some(
+      (ds) => !catalog.public.includes(ds) && catalog.auto_routes?.[ds]?.[syncItem.market]?.length,
+    ))
+    .map(({ code, name }) => ({ value: code, label: name }));
+  const codes = options.map(({ value }) => value);
+  const selected = codes.filter((code) => selection === null || selection.includes(code));
+
   const collectStock = useMutation({
-    mutationFn: (symbol: string) =>
+    mutationFn: ({ symbol, groups }: { symbol: string; groups: string[] }) =>
       request<{ job_id: number; reused: boolean }>(
         `watchlist/items/${encodeURIComponent(symbol)}/collect`,
         "POST",
+        { groups },
       ),
-    onSuccess: (result, symbol) => {
+    onSuccess: (result, { symbol }) => {
+      setSyncItem(null);
       if (!result) return;
       message.success(
-        `${symbol} ${result.reused ? "已有采集任务" : "已提交采集任务"} #${result.job_id}，可在计划任务中查看进度`,
+        `${symbol} ${result.reused ? "已有采集任务" : "已提交采集任务"} #${result.job_id}，可在任务中心查看进度`,
       );
       void queryClient.invalidateQueries({ queryKey: ["workspace"] });
     },
@@ -588,23 +609,17 @@ export function WatchlistPage({
           >
             总览
           </Button>
-          <Popconfirm
-            title={`抓取 ${item.name}（${item.symbol}）的全部数据？`}
-            description="仅采集该股支持的联网数据，按近 10 年范围增量更新。"
-            okText="开始抓取"
-            cancelText="取消"
+          <Button
+            type="link"
+            size="small"
             disabled={collectStock.isPending}
-            onConfirm={() => collectStock.mutate(item.symbol)}
+            onClick={() => {
+              setSelection(null);
+              setSyncItem(item);
+            }}
           >
-            <Button
-              type="link"
-              size="small"
-              disabled={collectStock.isPending}
-              loading={collectStock.isPending && collectStock.variables === item.symbol}
-            >
-              抓取全部
-            </Button>
-          </Popconfirm>
+            同步数据
+          </Button>
           <Button
             type="link"
             size="small"
@@ -1036,6 +1051,41 @@ export function WatchlistPage({
           </Form.Item>
         </Form>
       </Drawer>
+      <Modal
+        title={`同步数据 · ${syncItem?.name ?? ""} ${syncItem?.symbol ?? ""}`}
+        open={Boolean(syncItem)}
+        okText="开始同步"
+        cancelText="取消"
+        confirmLoading={collectStock.isPending}
+        okButtonProps={{ disabled: !selected.length }}
+        onCancel={() => !collectStock.isPending && setSyncItem(null)}
+        onOk={() => syncItem && collectStock.mutate({ symbol: syncItem.symbol, groups: selected })}
+      >
+        <Typography.Paragraph type="secondary">
+          按近 10 年范围增量更新，仅同步该股支持的联网个股数据。
+        </Typography.Paragraph>
+        {codes.length ? (
+          <Space direction="vertical" size="middle">
+            <Checkbox
+              checked={selected.length === codes.length}
+              indeterminate={selected.length > 0 && selected.length < codes.length}
+              disabled={collectStock.isPending}
+              onChange={(e) => setSelection(e.target.checked ? null : [])}
+            >
+              全选（{selected.length}/{codes.length}）
+            </Checkbox>
+            <Checkbox.Group
+              style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 12 }}
+              options={options}
+              value={selected}
+              disabled={collectStock.isPending}
+              onChange={setSelection}
+            />
+          </Space>
+        ) : catalogQuery.isError ? (
+          <Button onClick={() => void catalogQuery.refetch()}>分组加载失败，点击重试</Button>
+        ) : catalogQuery.isPending ? "正在加载分组…" : "暂无可同步的分组"}
+      </Modal>
     </PageContainer>
   );
 }

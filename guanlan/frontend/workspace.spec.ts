@@ -46,6 +46,7 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
     .getByText("立即执行")
     .click();
   const id = (await (await resp).json()).id;
+  await page.getByRole("link", { name: "任务中心" }).click();
   await expect(
     page
       .getByRole("row")
@@ -384,6 +385,8 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       return route.fulfill({
         json: {
           auto_routes: {
+            日线: { HK: ["tencent"] },
+            行情快照: { HK: ["tencent"] },
             行业日线: { SH: ["akshare"] },
             证券: { SH: ["cninfo", "baostock"], SZ: ["cninfo", "baostock"] },
           },
@@ -613,8 +616,16 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByText("系统与安全", { exact: true })).toBeVisible();
   await expect(page.getByText("腾讯控股")).toBeVisible();
   await page.getByRole("row").filter({ hasText: "腾讯控股" })
-    .getByRole("button", { name: "抓取全部" }).click();
-  await page.getByRole("button", { name: "开始抓取" }).click();
+    .getByRole("button", { name: "同步数据" }).click();
+  const syncDialog = page.getByRole("dialog");
+  const all = syncDialog.getByRole("checkbox", { name: /全选/ });
+  await expect(all).toBeChecked();
+  await all.uncheck();
+  await expect(syncDialog.getByRole("button", { name: "开始同步" })).toBeDisabled();
+  await syncDialog.getByRole("checkbox", { name: "行情与交易" }).check();
+  const submitted = page.waitForRequest((req) => req.url().endsWith("/collect"));
+  await syncDialog.getByRole("button", { name: "开始同步" }).click();
+  expect((await submitted).postDataJSON()).toEqual({ groups: ["prices"] });
   await expect(page.getByText(/HK.00700 已提交采集任务 #93/)).toBeVisible();
   // 顶部统计卡片已移除，列表中直接呈现当前股票最新价/涨跌幅/今开最高最低/成交量额/换手估值
   await expect(page.getByText("数据采集联动")).toHaveCount(0);
@@ -716,14 +727,18 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByRole("columnheader", { name: "换手率" })).toBeVisible();
 
   // 4. 切换到计划任务：确认独立「实时与盘中」组存在、去掉了市场与股票范围输入、无联网源标明「暂不支持联网」
+  await page.getByRole("link", { name: "任务中心" }).click();
+  await expect(page.getByText("最近执行日志")).toBeVisible();
+  const summary = "失败指标：日线、复权因子";
+  await expect(page.getByText(summary, { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "计划任务" }).click();
+  await expect(page.getByText("最近执行日志")).toHaveCount(0);
+  await expect(page.getByText("已注册计划任务")).toHaveCount(0);
   await page.getByRole("button", { name: "来源管理" }).click();
   await expect(page.getByRole("dialog").getByText("东方财富", { exact: true })).toBeVisible();
   await expect(page.getByRole("dialog").getByText("eastmoney")).toBeVisible();
   await expect(page.getByRole("dialog").getByText("证券宝", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
-  const summary = "失败指标：日线、复权因子";
-  await expect(page.getByText(summary, { exact: true })).toBeVisible();
   const pricesRow = page.getByRole("row").filter({ hasText: "行情与交易" }).first();
   await pricesRow.getByRole("button", { name: "历史日志" }).click();
   const priceLogs = page.getByRole("dialog").filter({ hasText: "历史执行日志" });

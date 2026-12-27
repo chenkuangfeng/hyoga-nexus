@@ -85,7 +85,8 @@ const MENU_GROUPS: MenuGroupDef[] = [
     name: "采集管理",
     icon: <ScheduleOutlined />,
     children: [
-      { key: "/jobs", title: "计划任务", icon: <HistoryOutlined /> },
+      { key: "/jobs", title: "计划任务", icon: <ScheduleOutlined /> },
+      { key: "/tasks", title: "任务中心", icon: <HistoryOutlined /> },
     ],
   },
   {
@@ -141,6 +142,7 @@ function parseHashKey(): TabKey | null {
     raw === "/watchlist" ||
     raw === "/datasets" ||
     raw === "/jobs" ||
+    raw === "/tasks" ||
     raw === "/security"
   ) {
     return raw;
@@ -377,7 +379,7 @@ function WorkspaceShell({
     queryKey: ["workspace"],
     queryFn: () => request<WorkspaceData>("workspace"),
     refetchInterval: (q) =>
-      activeKey !== "/jobs" && q.state.data?.jobs.some((j) => ["queued", "running"].includes(j.state))
+      activeKey !== "/jobs" && activeKey !== "/tasks" && q.state.data?.jobs.some((j) => ["queued", "running"].includes(j.state))
         ? 1500
         : q.state.data
           ? 30000
@@ -503,7 +505,7 @@ function WorkspaceShell({
         <Button
           type="text"
           size="small"
-          onClick={() => openStaticTab("/jobs")}
+          onClick={() => openStaticTab("/tasks")}
         >
           <Badge status="processing" text={`${runningJobs} 项运行中`} />
         </Button>
@@ -613,7 +615,7 @@ function WorkspaceShell({
                     runningJobs,
                     credentials: data.credentials.length,
                   }}
-                  refreshing={isFetching && activeKey !== "/jobs"}
+                  refreshing={isFetching && activeKey !== "/jobs" && activeKey !== "/tasks"}
                   onSelect={setActiveKey}
                   onClose={closeTab}
                   onCloseOthers={closeOtherTabs}
@@ -634,6 +636,7 @@ function WorkspaceShell({
         <div className="gl-page-viewport">
           {currentTab.key === "/watchlist" && (
             <WatchlistPage
+              schedules={data.schedules ?? []}
               colorScheme={themeSettings.colorScheme}
               onOpenStock={openStockTab}
               onGoToSchedules={() => openStaticTab("/jobs")}
@@ -645,8 +648,10 @@ function WorkspaceShell({
             <DatasetsPage tasks={data.schedules ?? []} />
           )}
 
-          {currentTab.key === "/jobs" && (
+          {(currentTab.key === "/jobs" || currentTab.key === "/tasks") && (
             <JobsPage
+              key={currentTab.key}
+              logsOnly={currentTab.key === "/tasks"}
               schedules={data.schedules ?? []}
               jobs={data.jobs}
               watchSymbols={watchSymbols}

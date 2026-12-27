@@ -6,6 +6,7 @@ import {
   ColumnWidthOutlined,
   DownOutlined,
   HistoryOutlined,
+  ScheduleOutlined,
   LineChartOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
@@ -42,6 +43,8 @@ function getTabIcon(key: TabKey): ReactNode {
     case "/datasets":
       return <StockOutlined />;
     case "/jobs":
+      return <ScheduleOutlined />;
+    case "/tasks":
       return <HistoryOutlined />;
     case "/security":
       return <SafetyCertificateOutlined />;
@@ -68,6 +71,8 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
         ? `${tab.title} (${counters.quotes})`
         : `${tab.title} · 本地`;
     case "/jobs":
+      return tab.title;
+    case "/tasks":
       return counters.runningJobs > 0
         ? `${tab.title} (${counters.runningJobs} 运行中)`
         : `${tab.title} (${counters.jobs})`;

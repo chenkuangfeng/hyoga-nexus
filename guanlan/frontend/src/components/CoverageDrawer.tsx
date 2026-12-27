@@ -281,7 +281,7 @@ export function CoverageDrawer({
                 type="success"
                 showIcon
                 message={"补采任务 #" + repair.data.id + " 已提交"}
-                description="请在计划任务中查看执行结果，完成后刷新覆盖。"
+                description="请在任务中心查看执行结果，完成后刷新覆盖。"
               />
             )}
             {gaps.missing.length > 0 && (

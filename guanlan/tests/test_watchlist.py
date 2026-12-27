@@ -470,10 +470,13 @@ def test_collect_one_stock(cfg, monkeypatch):
         assert c.post("login", json={"password": "test-password"}).is_success
         assert c.post(path).status_code == 404
         assert c.post("watchlist/items", json={"symbols": ["SH.600519", "HK.00700"]}).is_success
+        assert c.post(path, json={"groups": []}).status_code == 422
+        assert c.post(path, json={"groups": ["unknown"]}).status_code == 422
         first = c.post(path)
         assert first.status_code == 202
         jid = first.json()["job_id"]
         assert c.post(path).json() == {"job_id": jid, "reused": True}
+        assert c.post(path, json={"groups": ["prices"]}).status_code == 409
         assert c.get(f"jobs/{jid}").json()["stock_symbol"] == "SH.600519"
         with cfg.db() as db:
             task = jobs.claim(db)
@@ -533,3 +536,22 @@ def test_deployed_collection_catalog(monkeypatch, installed):
         capability = "日线" if ds in catalog.DERIVED else ds
         assert ("baostock" in options) == (installed and capability in FEEDS["baostock"])
         assert supported({"source": "auto", "datasets": [ds]}) == (ds in expected)
+
+
+def test_sync_selected_group(cfg):
+    """仅所选分组的本市场个股数据进入队列。"""
+    from guanlan.collection.catalog import PUBLIC, available_markets
+
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("login", json={"password": "test-password"}).is_success
+        assert c.post("watchlist/items", json={"symbols": ["SH.600519"]}).is_success
+        path = "watchlist/items/SH.600519/collect"
+        request = {"groups": ["prices"]}
+        assert c.post(path, json=request).status_code == 202
+        assert c.post(path, json=request).json()["reused"]
+        with cfg.db() as db:
+            assert jobs.claim(db)["payload"]["selection"]["datasets"] == [
+                ds for ds, group in OWNER.items()
+                if group == "prices" and ds not in PUBLIC and "SH" in available_markets("auto", ds)
+            ]

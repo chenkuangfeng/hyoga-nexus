@@ -7,7 +7,6 @@ import {
   Drawer,
   Select,
   Space,
-  Statistic,
   Switch,
   Tag,
   Tooltip,
@@ -21,7 +20,6 @@ import {
 } from "@ant-design/icons";
 import {
   PageContainer,
-  ProCard,
   ProTable,
   type ProColumns,
 } from "@ant-design/pro-components";
@@ -46,6 +44,7 @@ import type {
 } from "../types";
 
 interface JobsPageProps {
+  logsOnly: boolean;
   schedules: ScheduleTask[];
   jobs: Job[];
   watchSymbols: string[];
@@ -67,12 +66,9 @@ interface JobsPageProps {
   onCancelJob: (jobId: number) => void;
 }
 
-/**
- * 统一计划任务管理页。
- * 上半区管理各项计划调度的名称、频率配置（每日定时/固定间隔/Cron）、启停与运行状态、立即执行/停止与单任务历史日志；
- * 下半区提供全部最近执行日志与逐股明细核查。
- */
+/** 计划任务与任务中心共用进度轮询，每个页签只呈现对应表格。 */
 export function JobsPage({
+  logsOnly,
   schedules,
   jobs,
   watchSymbols,
@@ -103,9 +99,6 @@ export function JobsPage({
   for (const job of jobs) {
     if (["queued", "running"].includes(job.state)) active.set(job.id, job);
   }
-  const activeCount = active.size;
-  const enabledCount = schedules.filter((s) => s.enabled).length;
-
   const scheduleNameMap = useMemo(
     () =>
       Object.fromEntries(schedules.map((s) => [s.code, s.name])) as Record<
@@ -428,52 +421,14 @@ export function JobsPage({
 
   return (
     <PageContainer
-      title="计划任务与执行日志"
-      extra={[<Button key="sources" onClick={() => setSourcesOpen(true)}>来源管理</Button>]}
-      subTitle="管理各组采集计划的调度频率和启停状态，可手动运行、停止任务或查看历史日志。"
-      tags={
-        activeCount > 0 ? (
-          <Tag color="processing">{activeCount} 个任务执行或排队中</Tag>
-        ) : undefined
-      }
+      title={logsOnly ? "任务中心" : "计划任务"}
+      extra={logsOnly ? undefined : [<Button key="sources" onClick={() => setSourcesOpen(true)}>来源管理</Button>]}
     >
       {Array.from(active.values(), (job) => <JobPoller key={job.id} job={job} />)}
       <Drawer title="来源管理" width="min(680px, 100vw)" open={sourcesOpen} onClose={() => setSourcesOpen(false)}>
         {sourcesOpen && <SourceManager names={catalog?.names} />}
       </Drawer>
-      <div className="gl-stats-grid">
-        <ProCard bordered>
-          <Statistic
-            title="已注册计划任务"
-            value={schedules.length}
-            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
-          />
-        </ProCard>
-        <ProCard bordered>
-          <Statistic
-            title="已启用定时调度"
-            value={enabledCount}
-            suffix={`/ ${schedules.length}`}
-            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
-          />
-        </ProCard>
-        <ProCard bordered>
-          <Statistic
-            title="当前排队 / 运行中"
-            value={activeCount}
-            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
-          />
-        </ProCard>
-        <ProCard bordered>
-          <Statistic
-            title="最近执行日志"
-            value={jobs.length}
-            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
-          />
-        </ProCard>
-      </div>
-
-      <Space direction="vertical" size={16} style={{ width: "100%" }}>
+      {!logsOnly ? (
         <ProTable<ScheduleTask>
           headerTitle="计划调度管理"
           rowKey="code"
@@ -489,7 +444,7 @@ export function JobsPage({
           }}
           locale={{ emptyText: "暂无已注册的计划任务" }}
         />
-
+      ) : (
         <ProTable<Job>
           headerTitle="最近执行日志"
           rowKey="id"
@@ -523,7 +478,7 @@ export function JobsPage({
           }}
           locale={{ emptyText: "暂无执行日志" }}
         />
-      </Space>
+      )}
 
       <ScheduleConfigDrawer
         task={editingTask}

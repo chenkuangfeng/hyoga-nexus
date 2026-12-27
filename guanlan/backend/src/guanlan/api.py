@@ -24,6 +24,12 @@ from .config import Settings
 from .research.api import router as research_router
 
 
+class StockSyncRequest(BaseModel):
+    """明确选择采集分组，旧客户端可省略整个请求体。"""
+
+    groups: list[str] = Field(min_length=1)
+
+
 class Login(BaseModel):
     password: SecretStr = Field(max_length=256)
 
@@ -191,9 +197,18 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         return watchlist.add_items(db, data)
 
     @app.post("/api/v1/watchlist/items/{symbol}/collect", status_code=202)
-    def collect_stock(symbol: str, db: Connection = authenticated):
+    def collect_stock(
+        symbol: str, data: StockSyncRequest | None = None, db: Connection = authenticated
+    ):
         """提交单股联网采集，返回新建或复用的任务编号。"""
-        result = engine.enqueue_stock(db, symbol, f"stock:{uuid4()}")
+        try:
+            result = engine.enqueue_stock(
+                db, symbol, f"stock:{uuid4()}", set(data.groups) if data else None
+            )
+        except ValueError as exc:
+            raise HTTPException(422, "invalid_stock_groups") from exc
+        except engine.StockSyncConflict as exc:
+            raise HTTPException(409, "stock_sync_conflict") from exc
         if not result:
             raise HTTPException(404, "not_found")
         return result

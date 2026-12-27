@@ -117,27 +117,39 @@ def enqueue(db, code, key, trigger, *, repair: tuple[str, date] | None = None,
     return None
 
 
-def enqueue_stock(db: Connection, symbol: str, key: str) -> dict | None:
-    """锁定自选行串行提交，复用该次加入自选以来仍在执行的单股任务。"""
+class StockSyncConflict(Exception):
+    """同一自选股已有不同范围的在途任务。"""
+
+
+def enqueue_stock(
+    db: Connection, symbol: str, key: str, groups: set[str] | None = None
+) -> dict | None:
+    """锁定自选行，默认全量。无效分组抛 ValueError，在途范围不同抛 StockSyncConflict。"""
     row = db.execute(
         "SELECT market,added_at FROM watchlist_item WHERE symbol=%s FOR UPDATE", (symbol,)
     ).fetchone()
     if not row:
         return None
     added = row["added_at"].isoformat()
-    active = db.execute(
-        """SELECT id FROM job WHERE kind='collection' AND schedule_code IS NULL
-           AND state IN ('queued','running') AND payload->>'stock_symbol'=%s
-           AND payload->>'added_at'=%s""", (symbol, added)
-    ).fetchone()
-    if active:
-        return {"job_id": active["id"], "reused": True}
-
     # 公共数据会由 resolve_targets 展开到多个市场，必须在构建范围时剔除。
     datasets = [
         ds for ds in OWNER
         if not is_market_wide("auto", ds) and row["market"] in available_markets("auto", ds)
     ]
+    if groups is not None:
+        if not groups or not groups.issubset({OWNER[ds] for ds in datasets}):
+            raise ValueError("invalid_stock_groups")
+        datasets = [ds for ds in datasets if OWNER[ds] in groups]
+    active = db.execute(
+        """SELECT id, payload->'selection'->'datasets' AS datasets FROM job WHERE kind='collection' AND schedule_code IS NULL
+           AND state IN ('queued','running') AND payload->>'stock_symbol'=%s
+           AND payload->>'added_at'=%s""", (symbol, added)
+    ).fetchone()
+    if active:
+        if set(active["datasets"]) != set(datasets):
+            raise StockSyncConflict
+        return {"job_id": active["id"], "reused": True}
+
     now = datetime.now(ZONE)
     payload = {
         "stock_symbol": symbol, "added_at": added,

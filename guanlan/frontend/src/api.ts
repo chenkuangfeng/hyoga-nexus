@@ -14,6 +14,8 @@ export const queryClient = new QueryClient({
 });
 
 const ERROR_MESSAGES: Record<string, string> = {
+  invalid_stock_groups: "采集分组不可用，请刷新后重试",
+  stock_sync_conflict: "该股正在同步其他分组，请在任务中心查看进度，结束后重试",
   scope_changed: "授权范围已变化，请重新选择有效区间",
   no_historical_snapshot: "该实时来源不支持历史回放",
   source_disabled: "该来源已停用",
