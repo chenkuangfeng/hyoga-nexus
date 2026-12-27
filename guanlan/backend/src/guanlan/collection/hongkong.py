@@ -56,7 +56,9 @@ def collect(call, ds, symbol, start, end, cache):
             }
         return
     where = f'(SECUCODE="{code}.HK")'
-    if symbol not in cache:
+    # 单股不同报表的增量区间可能不同，不能沿用另一窗口过滤后的报告期。
+    window = (symbol, start, end)
+    if window not in cache:
         headers = {}
         for packet in fetch_rows(
             call,
@@ -84,8 +86,8 @@ def collect(call, ds, symbol, start, end, cache):
                     "fiscal_year": int(fiscal) if len(fiscal) == 4 and fiscal.isdecimal() else None,
                     "fiscal_year_raw": fiscal,
                 }
-        cache[symbol] = headers
-    headers = cache[symbol]
+        cache[window] = headers
+    headers = cache[window]
     if ds == "财报头":
         yield from headers.values()
         return
@@ -94,7 +96,7 @@ def collect(call, ds, symbol, start, end, cache):
     dates = ",".join(f"'{d}'" for d in headers)
     for name in REPORTS if ds == "财报原项" else [ds]:
         groups = {}
-        key = (symbol, name)
+        key = (window, name)
         if key not in cache:
             for r in fetch_rows(
                 call,

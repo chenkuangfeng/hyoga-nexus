@@ -57,7 +57,11 @@ def collect(settings, task, client, symbol, result, check, authorize):
     repair = task["payload"].get("repair")
     intervals = market.windows(start, to, bounds.get("requested_from"), bounds.get("latest"))
     if "daily_ranges" in task:
-        intervals = task["daily_ranges"]
+        # 单股首次采集缺少日历时可能给出完整历史区间，腾讯每页最多 640 行。
+        intervals = (
+            page for lo, hi in task["daily_ranges"]
+            for page in market.windows(lo, hi, None, None)
+        )
     if repair:
         day = datetime.fromisoformat(repair["day"]).date()
         intervals = [(day, day)]

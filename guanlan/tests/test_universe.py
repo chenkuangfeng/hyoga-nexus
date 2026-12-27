@@ -462,3 +462,29 @@ def test_universe_history_priority(cfg, monkeypatch):
             calls.clear()
         else:
             assert not calls
+
+
+def test_single_stock_without_calendar_and_sparse_extension(cfg):
+    """港股无日历时使用边界水位。共享股本扩档与追补均不请求中间已覆盖区间。"""
+    lo, hi = date(2020, 1, 1), date(2026, 1, 1)
+    with cfg.db() as db:
+        seed_market(db)
+        stock = "HK.00700"
+        assert universe.scheduled_gaps(db, "日线", stock, lo, hi, single=True) == [(lo, hi)]
+        bars(db, stock, date(2022, 3, 1), 10)
+        engine._advance_cursors(db, "日线", "HK", [stock], lo, hi)
+        assert universe.scheduled_gaps(db, "日线", stock, lo, hi, single=True) == []
+        assert universe.scheduled_gaps(
+            db, "日线", stock, lo, hi, single=True, force=True
+        ) == [(lo, hi)]
+        db.execute("""INSERT INTO share_capital
+            (market,symbol,business_date,provider,identity_key,job_id,total_shares)
+            VALUES ('SH','SH.600004','2022-03-01','csv','a',1,100),
+                   ('SH','SH.600004','2025-03-01','csv','b',1,200)""")
+        cursor = (date(2022, 1, 1), date(2025, 12, 31))
+        assert universe.sparse_ranges(db, "股本", "SH.600004", lo, hi, cursor) == [
+            (lo, date(2022, 3, 1)), (date(2025, 3, 1), hi)
+        ]
+        assert universe.sparse_ranges(db, "复权因子", "SH.600004", lo, hi, cursor) == [
+            (lo, date(2021, 12, 31)), (hi, hi)
+        ]

@@ -548,6 +548,14 @@ def test_collect_one_stock(cfg, monkeypatch):
         assert c.post("watchlist/items", json={"symbols": ["SH.600519", "HK.00700"]}).is_success
         assert c.post(path, json={"groups": []}).status_code == 422
         assert c.post(path, json={"groups": ["unknown"]}).status_code == 422
+        for code, names in GROUPS.items():
+            if code in ("universe", "quotes"):
+                continue
+            configured = [ds for ds in names.split() if available_markets("auto", ds)]
+            if configured:
+                assert c.patch("schedules/" + code, json={"collection": {
+                    "source": "auto", "datasets": configured, "years": 1,
+                }}).is_success, code
         first = c.post(path)
         assert first.status_code == 202
         jid = first.json()["job_id"]
@@ -621,7 +629,7 @@ def test_deployed_collection_catalog(monkeypatch, installed):
 @pytest.mark.parametrize("selected", [["realtime"], ["prices"], ["realtime", "prices"]])
 def test_sync_selected_group(cfg, selected):
     """仅所选分组的本市场个股数据进入队列。"""
-    from guanlan.collection.catalog import PUBLIC, available_markets
+    from guanlan.collection import engine
 
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         c.headers["X-Guanlan"] = "1"
@@ -629,13 +637,26 @@ def test_sync_selected_group(cfg, selected):
         assert c.post("watchlist/items", json={"symbols": ["SH.600519"]}).is_success
         path = "watchlist/items/SH.600519/collect"
         request = {"groups": selected}
+        for code, datasets in (("prices", ["日线", "分钟"]), ("realtime", ["分钟", "行情快照"])):
+            assert c.patch("schedules/" + code, json={"collection": {
+                "source": "auto", "datasets": datasets, "years": 1,
+            }}).is_success
         assert c.post(path, json=request).status_code == 202
         assert c.post(path, json=request).json()["reused"]
+        assert c.post(path, json={**request, "force": True}).status_code == 409
         with cfg.db() as db:
-            assert jobs.claim(db)["payload"]["selection"]["datasets"] == [
-                ds for ds in OWNER
-                if OWNERS[ds].intersection(selected) and ds not in PUBLIC and "SH" in available_markets("auto", ds)
-            ]
+            task = jobs.claim(db)
+            datasets = task["payload"]["selection"]["datasets"]
+            assert datasets.count("分钟") == 1
+            assert ("日线" in datasets) == ("prices" in selected)
+            assert ("行情快照" in datasets) == ("realtime" in selected)
+            assert len(datasets) == len(selected) + 1
+        for code in selected:
+            assert c.patch("schedules/" + code, json={"collection": {
+                "source": "auto", "datasets": ["日线" if code == "prices" else "行情快照"], "years": 1,
+            }}).is_success
+        with cfg.db() as db, pytest.raises(engine.Stopped):
+            engine.guard(db, task, 10)
 
 
 def test_stock_heat_latest_membership_and_ranks(cfg):

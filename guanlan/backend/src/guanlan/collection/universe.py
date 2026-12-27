@@ -181,14 +181,29 @@ def register_shared(db, selection, symbols):
         )
 
 
-def scheduled_gaps(db, dataset: str, symbol: str, start: date, end: date):
-    """从已确认开市日中扣除实收和停牌，已有记录和未知日历均切断窗口。"""
+def scheduled_gaps(
+    db, dataset: str, symbol: str, start: date, end: date, *, single=False, force=False
+):
+    """按上市日、日历、实收和停牌切分区间。单股无日历可扩展边界，强制时忽略实收。"""
     from .tables import table_name
 
     table = table_name(dataset)
     column = "day" if dataset == "日线" else "business_date"
     condition = " AND adjust='none'" if dataset == "日线" else ""
-    days = {
+    if single:
+        # 自选包含港股及尚未同步到本地名录的证券。
+        listing = db.execute(
+            """SELECT list_date FROM security_master WHERE symbol=%s AND business_date<=%s
+               ORDER BY business_date DESC,updated_at DESC,id DESC LIMIT 1""", (symbol, end)
+        ).fetchone()
+    else:
+        listing = db.execute("SELECT list_date FROM a_share WHERE symbol=%s", (symbol,)).fetchone()
+        if not listing:
+            return []
+    start = max(start, (listing or {}).get("list_date") or start)
+    if start > end:
+        return []
+    days = set() if force else {
         row["day"]
         for row in db.facts(
             table,
@@ -200,13 +215,26 @@ def scheduled_gaps(db, dataset: str, symbol: str, start: date, end: date):
     }
     halted = suspensions(db, [symbol], start, end) if dataset != "交易状态" else set()
     rows = db.execute(
-        """SELECT c.business_date AS day, c.is_open
-        FROM trade_calendar c JOIN a_share a ON a.market=c.market
-        WHERE a.symbol=%s AND c.business_date BETWEEN %s AND %s
-          AND (a.list_date IS NULL OR c.business_date>=a.list_date)
-        ORDER BY c.business_date""",
-        (symbol, start, end),
-    )
+        """SELECT business_date AS day,is_open FROM trade_calendar
+           WHERE market=%s AND business_date BETWEEN %s AND %s ORDER BY business_date""",
+        (symbol[:2], start, end),
+    ).fetchall()
+    if single and not any(row["is_open"] is not None for row in rows):
+        # 无日历仍允许用户首次手动取数。之后只扩展实收边界，内部缺口待日历补齐。
+        if not days:
+            return [(start, end)]
+        # 无日历时，已请求区间可避免反复请求上市前和休市日；日历到齐后仍按实收查漏。
+        key = "交易状态:baostock" if dataset == "交易状态" else dataset
+        cursor = db.execute(
+            """SELECT earliest_date,latest_date,requested_from FROM sync_cursor
+               WHERE dataset=%s AND market=%s AND symbol=%s""", (key, symbol[:2], symbol)
+        ).fetchone() or {}
+        first = min(min(days), cursor.get("earliest_date") or end, cursor.get("requested_from") or end)
+        last = max(max(days), cursor.get("latest_date") or start)
+        return [(lo, hi) for lo, hi in (
+            (start, first - timedelta(days=1)),
+            (last + timedelta(days=1), end),
+        ) if lo <= hi]
     ranges = []
     previous = None
     contiguous = False
@@ -232,17 +260,27 @@ def sparse_ranges(db, dataset, symbol, start, end, cursor):
     from .tables import table_name
 
     first, last = cursor
-    if not first or not last or first > start:
-        # 扩大年限时重新核对历史，避免空的前段反复请求。
+    if not first or not last or first > end or last < start:
         return [(start, end)]
-    if last >= end:
+    if first <= start and last >= end:
         return []
     if dataset == "复权因子":
-        return [(max(start, last + timedelta(days=1)), end)]
+        # 仅按该来源水位扩展，不能混用正式因子与估算值。
+        return [(lo, hi) for lo, hi in (
+            (start, first - timedelta(days=1)), (last + timedelta(days=1), end)
+        ) if lo <= hi]
     table = table_name(dataset)
-    anchor = db.execute(
-        f'SELECT max(business_date) AS day FROM "{table}" '
+    anchors = db.execute(
+        f'SELECT min(business_date) AS lo,max(business_date) AS hi FROM "{table}" '
         'WHERE symbol=%s AND business_date BETWEEN %s AND %s',
-        (symbol, start, last),
-    ).fetchone()["day"]
-    return [(anchor or start, end)]
+        (symbol, max(start, first), min(last, end)),
+    ).fetchone()
+    if not anchors["lo"] or anchors["lo"] == anchors["hi"] and first > start and last < end:
+        return [(start, end)]
+    # 扩档只取到原有首期，尾部从最近一期开始刷新，避免重拉中间已覆盖年度。
+    ranges = []
+    if first > start:
+        ranges.append((start, anchors["lo"]))
+    if last < end:
+        ranges.append((anchors["hi"], end))
+    return ranges

@@ -58,6 +58,7 @@ class StockSyncRequest(BaseModel):
     """明确选择采集分组，旧客户端可省略整个请求体。"""
 
     groups: list[str] = Field(min_length=1)
+    force: bool = Field(default=False, strict=True)
 
 
 class Login(BaseModel):
@@ -257,7 +258,8 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         """提交单股联网采集，返回新建或复用的任务编号。"""
         try:
             result = engine.enqueue_stock(
-                db, symbol, f"stock:{uuid4()}", set(data.groups) if data else None
+                db, symbol, f"stock:{uuid4()}", set(data.groups) if data else None,
+                force=data.force if data else False,
             )
         except ValueError as exc:
             raise HTTPException(422, "invalid_stock_groups") from exc

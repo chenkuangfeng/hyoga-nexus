@@ -37,7 +37,7 @@ import {
   type ProColumns,
 } from "@ant-design/pro-components";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useCatalog } from "../collection";
+import { datasetLabel, useCatalog } from "../collection";
 import { queryClient, request } from "../api";
 import {
   formatCompactNumber,
@@ -154,35 +154,47 @@ export function WatchlistPage({
     onWatchlistMutated();
   };
 
+  const [forceRefresh, setForceRefresh] = useState(false);
   const [syncItem, setSyncItem] = useState<WatchlistItem | null>(null);
   // null 表示默认全选，目录异步加载完成前不提交空范围。
   const [selection, setSelection] = useState<string[] | null>(null);
   const catalogQuery = useCatalog(Boolean(syncItem));
   const catalog = catalogQuery.data;
-  const options = catalog && syncItem ? schedules.filter(t => t.code !== "universe" && t.code !== "quotes").map(({ code, name }) => {
-    const datasets = catalog.groups[code] ?? [];
-    const individual = datasets.filter((ds) => !catalog.public.includes(ds));
-    const available = individual.filter((ds) => catalog.auto_routes?.[ds]?.[syncItem.market]?.length);
-    const hint = !datasets.length ? "暂无数据集"
-      : !individual.length ? "仅全市场或公共数据"
-      : !available.length ? "该市场暂无个股来源" : "";
-    return {
-      value: code,
-      disabled: !available.length || undefined,
-      label: <span>{name}{hint && <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
-        {hint}
-      </Typography.Text>}</span>,
-    };
-  }) : [];
+  // 先按所属计划过滤，再合并所选项目。目录中可用的项目不一定已获配置。
+  const options = catalog && syncItem ? schedules
+    .filter(t => t.code !== "universe" && t.code !== "quotes")
+    .map(({ code, name, collection: plan }) => {
+      const applicable = plan && plan.source !== "csv"
+        && (!plan.markets?.length || plan.markets.includes(syncItem.market))
+        && (!plan.symbols?.length || plan.symbols.includes(syncItem.symbol));
+      const available = applicable ? plan.datasets.filter(ds =>
+        catalog.groups[code]?.includes(ds) && !catalog.public.includes(ds)
+        && catalog.options[ds]?.[plan.source]?.includes(syncItem.market)
+        && catalog.auto_routes?.[ds]?.[syncItem.market]?.length
+      ) : [];
+      const hint = !plan ? "计划未配置" : !available.length ? "暂无适用的个股项目" : "";
+      return {
+        value: code,
+        available,
+        disabled: !available.length || undefined,
+        label: <span>{name}{hint && <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+          {hint}
+        </Typography.Text>}</span>,
+      };
+    }) : [];
   const codes = options.filter((option) => !option.disabled).map(({ value }) => value);
   const selected = codes.filter((code) => selection === null || selection.includes(code));
 
+  const syncDatasets = [...new Set(options
+    .filter(option => selected.includes(option.value))
+    .flatMap(option => option.available))];
+
   const collectStock = useMutation({
-    mutationFn: ({ symbol, groups }: { symbol: string; groups: string[] }) =>
+    mutationFn: ({ symbol, groups, force }: { symbol: string; groups: string[]; force: boolean }) =>
       request<{ job_id: number; reused: boolean }>(
         `watchlist/items/${encodeURIComponent(symbol)}/collect`,
         "POST",
-        { groups },
+        force ? { groups, force } : { groups },
       ),
     onSuccess: (result, { symbol }) => {
       setSyncItem(null);
@@ -696,6 +708,7 @@ export function WatchlistPage({
             disabled={collectStock.isPending}
             onClick={() => {
               setSelection(null);
+              setForceRefresh(false);
               setSyncItem(item);
             }}
           >
@@ -1227,15 +1240,15 @@ export function WatchlistPage({
       <Modal
         title={`同步数据 · ${syncItem?.name ?? ""} ${syncItem?.symbol ?? ""}`}
         open={Boolean(syncItem)}
-        okText="开始同步"
+        okText={forceRefresh ? "开始强制刷新" : "开始同步"}
         cancelText="取消"
         confirmLoading={collectStock.isPending}
         okButtonProps={{ disabled: !selected.length }}
         onCancel={() => !collectStock.isPending && setSyncItem(null)}
-        onOk={() => syncItem && collectStock.mutate({ symbol: syncItem.symbol, groups: selected })}
+        onOk={() => syncItem && collectStock.mutate({ symbol: syncItem.symbol, groups: selected, force: forceRefresh })}
       >
         <Typography.Paragraph type="secondary">
-          按近 10 年增量更新，仅同步该股可用数据。公共数据请在计划任务中同步。
+          只同步计划已勾选且适用于该股的项目。默认按近 10 年增量更新，跨组重复项目只执行一次。
         </Typography.Paragraph>
         {options.length ? (
           <Space direction="vertical" size="middle">
@@ -1254,6 +1267,16 @@ export function WatchlistPage({
               disabled={collectStock.isPending}
               onChange={setSelection}
             />
+            <Typography.Text type="secondary">
+              本次同步 {syncDatasets.length} 项{syncDatasets.length ? " · " + syncDatasets.map(datasetLabel).join("、") : ""}
+            </Typography.Text>
+            <Checkbox checked={forceRefresh} disabled={collectStock.isPending}
+              onChange={e => setForceRefresh(e.target.checked)}>
+              强制刷新所选项目
+            </Checkbox>
+            {forceRefresh && <Typography.Text type="warning">
+              将重新请求所选项目的可用历史，所选技术指标会重新计算，耗时可能较长。
+            </Typography.Text>}
           </Space>
         ) : catalogQuery.isError ? (
           <Button onClick={() => void catalogQuery.refetch()}>分组加载失败，点击重试</Button>

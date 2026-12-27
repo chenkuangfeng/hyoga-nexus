@@ -676,6 +676,8 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await all.uncheck();
   await expect(syncDialog.getByRole("button", { name: "开始同步" })).toBeDisabled();
   await syncDialog.getByRole("checkbox", { name: "行情与交易" }).check();
+  await expect(syncDialog.getByText("本次同步 1 项 · 日线")).toBeVisible();
+  await expect(syncDialog.getByRole("checkbox", { name: "强制刷新所选项目" })).not.toBeChecked();
   const submitted = page.waitForRequest((req) => req.url().endsWith("/collect"));
   await syncDialog.getByRole("button", { name: "开始同步" }).click();
   expect((await submitted).postDataJSON()).toEqual({ groups: ["prices"] });

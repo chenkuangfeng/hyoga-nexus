@@ -26,6 +26,7 @@ from .catalog import (
     OWNER,
     OWNERS,
     SCHEMA,
+    STATEMENTS,
     available_markets,
     candidates,
     is_market_wide,
@@ -192,6 +193,35 @@ class StockSyncConflict(Exception):
     """同一自选股已有不同范围的在途任务。"""
 
 
+def _stock_groups(db, symbol: str, groups: set[str] | None) -> dict[str, set[str]]:
+    """逐组核对已保存的个股项目。定时开关不改变手动范围，公共和 CSV 项不外推。"""
+    result = {}
+    market = symbol.split(".")[0]
+    for row in db.execute(
+        """SELECT code,schedule_config->'collection' AS plan FROM schedule_task
+           WHERE kind='collection' AND code NOT IN ('universe','quotes')
+           AND (%s::text[] IS NULL OR code=ANY(%s)) ORDER BY code FOR SHARE""",
+        (sorted(groups) if groups is not None else None,) * 2,
+    ):
+        plan = row["plan"]
+        if not plan or plan["source"] == "csv":
+            continue
+        if plan.get("markets") and market not in plan["markets"]:
+            continue
+        if plan.get("symbols") and symbol not in plan["symbols"]:
+            continue
+        selected = {
+            ds for ds in plan["datasets"]
+            if row["code"] in OWNERS.get(ds, ())
+            and not is_market_wide("auto", ds)
+            and market in available_markets(plan["source"], ds)
+            and market in available_markets("auto", ds)
+        }
+        if selected:
+            result[row["code"]] = selected
+    return result
+
+
 def enqueue_stock(
     db: Connection,
     symbol: str,
@@ -199,52 +229,55 @@ def enqueue_stock(
     groups: set[str] | None = None,
     *,
     dataset: str | None = None,
+    force: bool = False,
 ) -> dict | None:
-    """锁定自选行，默认全量。无效分组抛 ValueError，在途范围不同抛 StockSyncConflict。"""
+    """按自选成员、数据集和刷新模式复用任务，范围或模式不一致时抛 StockSyncConflict。"""
     row = db.execute(
         "SELECT market,added_at FROM watchlist_item WHERE symbol=%s FOR UPDATE", (symbol,)
     ).fetchone()
     if not row:
         return None
     added = row["added_at"].isoformat()
-    # 公共数据会由 resolve_targets 展开到多个市场，必须在构建范围时剔除。
-    datasets = [
-        ds for ds in OWNER
-        if not is_market_wide("auto", ds) and row["market"] in available_markets("auto", ds)
-    ]
     if dataset is not None:
-        # 监控只允许用户确认的一项，不能隐式扩大到整个采集分组。
-        if groups is not None or dataset not in datasets:
+        # 监控修复的授权由质量检查范围单独核验，仅允许指定项。
+        if (groups is not None or dataset not in OWNER or is_market_wide("auto", dataset)
+                or row["market"] not in available_markets("auto", dataset)):
             raise ValueError("invalid_input")
         datasets = [dataset]
-    if groups is not None:
-        if (
-            not groups
-            or groups.intersection({"universe", "quotes"})
-            or not groups.issubset({group for ds in datasets for group in OWNERS[ds]})
-        ):
+        force = True
+    else:
+        configured = _stock_groups(db, symbol, groups)
+        if not configured or (groups is not None and set(configured) != groups):
             raise ValueError("invalid_stock_groups")
-        datasets = [ds for ds in datasets if OWNERS[ds] & groups]
+        # 在各组内过滤之后再取并集，按目录顺序冻结，避免分钟等共享项目重复派发。
+        selected = set().union(*configured.values())
+        datasets = [ds for ds in OWNER if ds in selected]
     active = db.execute(
-        """SELECT id, payload->'selection'->'datasets' AS datasets FROM job WHERE kind='collection' AND schedule_code IS NULL
+        """SELECT id, payload->'selection'->'datasets' AS datasets,
+           COALESCE((payload->>'force')::boolean,false) AS force
+           FROM job WHERE kind='collection' AND schedule_code IS NULL
            AND state IN ('queued','running') AND payload->>'stock_symbol'=%s
            AND payload->>'added_at'=%s""", (symbol, added)
     ).fetchone()
     if active:
-        if set(active["datasets"]) != set(datasets):
+        if active["force"] != force or set(active["datasets"]) != set(datasets):
             raise StockSyncConflict
         return {"job_id": active["id"], "reused": True}
 
     now = datetime.now(ZONE)
     payload = {
-        "stock_symbol": symbol, "added_at": added,
+        "stock_symbol": symbol, "added_at": added, "force": force,
         "daily_end": str(cutoff(now)), "end": str(now.date()), "rate": 60,
         "selection": {
             "source": "auto", "symbols": [symbol], "markets": [row["market"]],
             "datasets": datasets, "years": 10, "retries": 1, "retry_delay": 2,
         },
     }
-    if dataset == "技术指标":
+    if dataset is None:
+        payload["stock_groups"] = sorted(configured)
+    else:
+        payload["quality_repair"] = dataset
+    if force and "技术指标" in datasets:
         payload["rebuild_technical"] = True
     job = db.execute(
         """INSERT INTO job(kind,request_key,payload,trigger_type)
@@ -261,6 +294,12 @@ def guard(db, task, progress):
     if task.get("vendor") and not sources.allowed(db, task["vendor"], task.get("dataset")):
         raise Stopped
     if "stock_symbol" in payload:
+        # 只允许继续执行冻结范围。计划新增项目不追加入队任务，撤销后停止出站及写入。
+        if not payload.get("quality_repair"):
+            codes = payload.get("stock_groups")
+            allowed = _stock_groups(db, payload["stock_symbol"], set(codes) if codes else None)
+            if not set(payload["selection"]["datasets"]).issubset(set().union(*allowed.values())):
+                raise Stopped
         # 移出再加入也不能恢复旧授权。
         if not db.execute(
             "SELECT 1 FROM watchlist_item WHERE symbol=%s AND added_at=%s FOR SHARE",
@@ -640,7 +679,9 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, st
     with cfg.db() as db:
         guard(db, task, progress)
         for market in markets:
-            bounds = _read_cursors(db, ds, market, symbols).get(stock or "", (None, None))
+            bounds = (None, None) if task["payload"].get("force") else _read_cursors(
+                db, ds, market, symbols
+            ).get(stock or "", (None, None))
             groups.setdefault(bounds, []).append(market)
 
     for bounds, exchanges in groups.items():
@@ -752,6 +793,12 @@ def run(cfg, task):
 
     wide = task.get("schedule_code") == "universe"
     quotes = task.get("schedule_code") == "quotes"
+    single = bool(task["payload"].get("stock_symbol"))
+    force = single and task["payload"].get("force", False)
+    if single:
+        # 单股与全市场的收盘数据使用相同的截止日。盘中快照仍使用执行日期。
+        gap_end = date.fromisoformat(task["payload"]["daily_end"])
+        gap_start = start_date(gap_end, plan["years"])
     watch_symbols = (
         task["payload"].get("market_symbols" if wide or quotes else "watchlist_symbols") or []
     )
@@ -782,7 +829,7 @@ def run(cfg, task):
     member_batches = {}
     for ds, m, syms in sorted(
         targets,
-        key=lambda t: -1 if wide and t[0] == "交易状态" else int(t[0] in DERIVED),
+        key=lambda t: -1 if (wide or single) and t[0] == "交易状态" else int(t[0] in DERIVED),
     ):
         if quotes:
             for offset in range(0, len(syms), feeds.QUOTE_BATCH_SIZE):
@@ -802,7 +849,7 @@ def run(cfg, task):
         if plan["source"] == "auto" and syms and len(candidates("auto", ds, m)) > 1:
             isolate = True
         if (
-            wide or isolate or ds == "分钟" or ds in DERIVED or ds in ("交易状态", "公司行动", "日线")
+            wide or single or isolate or ds == "分钟" or ds in DERIVED or ds in ("交易状态", "公司行动", "日线")
         ) and plan["source"] != "csv":
             # 逐股隔离来源切换，避免一只股票的成功推进其他股票的历史水位。
             parts.extend((ds, m, [s], s) for s in syms)
@@ -882,15 +929,15 @@ def run(cfg, task):
             if symbol and ds == "日线" and not repair and plan["source"] != "csv":
                 with cfg.db() as db:
                     shared = (
-                        wide
+                        single or wide
                         or db.execute(
                             "SELECT 1 FROM shared_dataset WHERE symbol=%s AND dataset='日线'", (symbol,)
                         ).fetchone()
                     )
                     if shared:
                         task["daily_ranges"] = universe.scheduled_gaps(
-                            db, ds, symbol, gap_start, gap_end
-                        ) if recurring else universe.missing(
+                            db, ds, symbol, gap_start, gap_end, single=single, force=force,
+                        ) if recurring or single else universe.missing(
                             db,
                             symbol,
                             date.fromisoformat(task["payload"]["daily_end"]),
@@ -1040,23 +1087,28 @@ def run(cfg, task):
                         )
                         cursors = (
                             {}
-                            if source in ("local", "csv")
+                            if force or source in ("local", "csv")
                             else _read_cursors(db, cursor_dataset, market, symbols)
                         )
 
                         gaps = None
-                        if recurring and (ds in ("估值", "资金分档") or (
+                        if (recurring or single) and (ds in ("估值", "资金分档") or (
                             ds == "交易状态" and source == "baostock"
                         )):
-                            gaps = universe.scheduled_gaps(db, ds, symbol, gap_start, gap_end)
-                        if recurring and ds in ("复权因子", "股本", "指标"):
+                            gaps = universe.scheduled_gaps(
+                                db, ds, symbol, gap_start, gap_end, single=single, force=force,
+                            )
+                        if (recurring or single) and ds in (
+                            "复权因子", "股本", "指标", "财报头", "财报原项", "预告快报", "分部经营", *STATEMENTS,
+                        ):
+                            limit = gap_end if single and ds in ("复权因子", "股本", "指标") else end
                             gaps = universe.sparse_ranges(
-                                db, ds, symbol, start_date(end, plan["years"]), end,
+                                db, ds, symbol, start_date(limit, plan["years"]), limit,
                                 cursors.get(symbol, (None, None)),
                             )
                         # 仅复用排队之后完成且覆盖本次区间的请求，不能按日期跳过盘中刷新。
                         if (
-                            ds == "分钟" and source == "sina" and task.get("created")
+                            not force and ds == "分钟" and source == "sina" and task.get("created")
                             and db.execute(
                                 """SELECT 1 FROM sync_cursor WHERE dataset='分钟' AND market=%s
                                    AND symbol=%s AND earliest_date<=%s AND latest_date>=%s
@@ -1069,7 +1121,7 @@ def run(cfg, task):
                     # 按水位线为每只股/市场分组计算增量日期区间
                     window_groups: dict[tuple[date, date], list[str]] = {}
                     cache["latest_only"] = latest_only
-                    cache["period_window"] = recurring and ds in ("股本", "指标")
+                    cache["period_window"] = (recurring or single) and ds in ("股本", "指标")
                     if "daily_ranges" in task:
                         window_groups = {
                             interval: symbols for interval in task["daily_ranges"]

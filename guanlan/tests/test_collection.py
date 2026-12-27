@@ -2094,7 +2094,7 @@ def test_watchlist_only_technicals(cfg, browser, monkeypatch):
 
 
 def test_stock_price_sync_technicals(cfg, browser, monkeypatch):
-    """单股同步行情组可在其他供应商缺数据时完成日线和指标，无需计划授权。"""
+    """单股只同步计划中勾选的日线和指标，不带入未勾选的分钟线。"""
     from guanlan.collection.tet import Fetcher
 
     def fetch(window, *args):
@@ -2109,6 +2109,10 @@ def test_stock_price_sync_technicals(cfg, browser, monkeypatch):
 
     monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
     assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
+    for group, datasets in (("prices", ["日线", "技术指标"]), ("realtime", ["分钟"])):
+        assert browser.patch("schedules/" + group, json={"collection": {
+            "source": "auto", "datasets": datasets, "years": 3,
+        }}).is_success
     task = browser.post("watchlist/items/" + SYMBOL + "/collect", json={"groups": ["prices"]})
     assert task.status_code == 202
     assert jobs.run_one(cfg)
@@ -2116,8 +2120,76 @@ def test_stock_price_sync_technicals(cfg, browser, monkeypatch):
         results = db.execute(
             "SELECT result FROM job WHERE id=%s", (task.json()["job_id"],)
         ).fetchone()["result"]
+        assert [r["dataset"] for r in results] == ["日线", "技术指标"]
         technical = next(r for r in results if r["dataset"] == "技术指标")
         assert technical["written"] == 36
         assert db.facts(
             "technical_daily", "SELECT max(ma5::DOUBLE) AS ma FROM technical_daily"
         ).fetchone()["ma"] == 47
+
+
+def test_single_incremental_and_force(cfg, browser, monkeypatch):
+    """只补共享日线中间的漏日。低频同日跳过，强制刷新重读已覆盖记录。"""
+    from fact_seed import bars
+    from guanlan.collection.tet import Fetcher
+    from guanlan.market.windows import ZONE, cutoff
+
+    end = cutoff(datetime.now(ZONE))
+    first, gap = end - timedelta(days=2), end - timedelta(days=1)
+    calls = []
+
+    def fetch(q, *args):
+        calls.append((q.dataset, q.start, q.end))
+        if q.dataset == "日线":
+            for day in (first, gap, end):
+                if q.start <= day <= q.end:
+                    yield {"security_id": SYMBOL, "trade_date": str(day), "adjust": "none",
+                           "open": 10, "low": 8, "high": 18, "close": 16, "volume": 100}
+        elif q.dataset == "股本":
+            yield {"security_id": SYMBOL, "effective_date": str(first),
+                   "total_shares": 100, "tradable_shares": 80}
+        elif q.dataset == "指标":
+            yield {"security_id": SYMBOL, "report_period": str(first), "basis": "年报", "roe": 0.12}
+        else:
+            raise AssertionError(q)
+
+    monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
+    assert browser.post("watchlist/items", json={"symbols": [SYMBOL]}).is_success
+    for code, ds in (("prices", "日线"), ("reports", "指标"), ("reference", "股本")):
+        assert browser.patch("schedules/" + code, json={"collection": {
+            "source": "auto", "datasets": [ds], "years": 5,
+        }}).is_success
+    with cfg.db() as db:
+        job = db.execute(
+            "INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','seed','{}','succeeded') RETURNING id"
+        ).fetchone()
+        db.execute("INSERT INTO shared_security VALUES (%s)", (SYMBOL,))
+        db.execute("INSERT INTO shared_dataset VALUES (%s,'日线')", (SYMBOL,))
+        for day in (first, gap, end):
+            db.execute("""INSERT INTO trade_calendar
+                (market,business_date,calendar_date,provider,identity_key,job_id,is_open)
+                VALUES ('SH',%s,%s,'csv',%s,%s,true)""", (day, day, str(day), job["id"]))
+        for day in (first, end):
+            bars(db, SYMBOL, day, 1, volume=100, job_id=job["id"])
+
+    path = "watchlist/items/" + SYMBOL + "/collect"
+    for step, force in enumerate((False, False, True)):
+        calls.clear()
+        request = {"groups": ["prices", "reports", "reference"], "force": force}
+        resp = browser.post(path, json=request)
+        assert resp.status_code == 202, resp.text
+        assert jobs.run_one(cfg)
+        with cfg.db() as db:
+            result = db.execute("SELECT state,result FROM job WHERE id=%s",
+                                (resp.json()["job_id"],)).fetchone()
+            assert result["state"] == "succeeded", result
+            rows = db.facts("daily_bar", "SELECT day,closing FROM daily_bar ORDER BY day")
+            assert [int(r["closing"]) for r in rows] == ([16]*3 if force else [12, 16, 12])
+        if force:
+            assert ("日线", first, end) in calls
+            assert sorted(q[0] for q in calls) == ["指标", "日线", "股本"]
+        elif step == 0:
+            assert ("日线", gap, gap) in calls
+            assert len(calls) == 3
+        else:
+            assert not calls
