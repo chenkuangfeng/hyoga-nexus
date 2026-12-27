@@ -142,3 +142,37 @@ def register_shared(db, selection, symbols):
             WHERE split_part(s,'.',1)=ANY(%s) ON CONFLICT DO NOTHING""",
             (ds, symbols, markets),
         )
+
+
+def recent_gaps(db, dataset: str, symbol: str, end: date):
+    """定时更新只补近两周已开始采集的序列。首次采集限截止日，未知日不猜测。"""
+    from .tables import table_name
+
+    table = table_name(dataset)
+    column = "day" if dataset == "日线" else "business_date"
+    # 表名来自内置白名单。按实际业务日判断，防止首尾水位掩盖中间断档。
+    rows = db.execute(
+        f"""WITH first_seen AS (
+            SELECT min({column}) AS first_day FROM {table}
+            WHERE symbol=%s AND {column}<=%s
+        )
+        SELECT c.business_date AS day,
+            EXISTS (SELECT FROM {table} b WHERE b.symbol=%s AND b.{column}=c.business_date)
+            OR (%s AND EXISTS (SELECT FROM security_status s WHERE s.symbol=%s
+                AND s.business_date=c.business_date AND s.suspended)) AS covered
+        FROM trade_calendar c CROSS JOIN first_seen f
+        WHERE c.market=%s AND c.is_open
+          AND c.business_date BETWEEN greatest(%s::date-13,coalesce(f.first_day,%s)) AND %s
+        ORDER BY c.business_date""",
+        (symbol, end, symbol, dataset != "交易状态", symbol, symbol[:2], end, end, end),
+    )
+    ranges = []
+    for row in rows:
+        day = row["day"]
+        if row["covered"]:
+            continue
+        if ranges and ranges[-1][1] + timedelta(days=1) == day:
+            ranges[-1] = (ranges[-1][0], day)
+        else:
+            ranges.append((day, day))
+    return ranges

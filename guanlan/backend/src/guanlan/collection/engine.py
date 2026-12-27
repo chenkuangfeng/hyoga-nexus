@@ -702,6 +702,7 @@ def run(cfg, task):
         task["payload"].get("market_symbols" if wide else "watchlist_symbols") or []
     )
     initialize = task["payload"].get("initialize", False)
+    recurring = wide and not initialize and task.get("trigger_type") == "scheduled"
     if wide and not initialize:
         start = end
     repair = task["payload"].get("repair")
@@ -740,7 +741,7 @@ def run(cfg, task):
         if plan["source"] == "auto" and syms and len(candidates("auto", ds, m)) > 1:
             isolate = True
         if (
-            wide or isolate or ds in DERIVED or ds in ("交易状态", "公司行动", "日线")
+            wide or isolate or ds == "分钟" or ds in DERIVED or ds in ("交易状态", "公司行动", "日线")
         ) and plan["source"] != "csv":
             # 逐股隔离来源切换，避免一只股票的成功推进其他股票的历史水位。
             parts.extend((ds, m, [s], s) for s in syms)
@@ -805,7 +806,9 @@ def run(cfg, task):
                         ).fetchone()
                     )
                     if shared:
-                        task["daily_ranges"] = universe.missing(
+                        task["daily_ranges"] = universe.recent_gaps(
+                            db, ds, symbol, end
+                        ) if recurring else universe.missing(
                             db,
                             symbol,
                             date.fromisoformat(task["payload"]["daily_end"]),
@@ -894,6 +897,10 @@ def run(cfg, task):
                 # 旧交易状态水位混有腾讯快照，不能证明已请求历史区间。
                 if ds == "交易状态" and source == "baostock":
                     cursor_dataset = "交易状态:baostock"
+                latest_only = wide and not initialize and ds in ("股本", "指标")
+                if latest_only:
+                    # 仅保存最新一期的检查不能证明历史报告期已覆盖。
+                    cursor_dataset = f"{ds}:latest:{source}"
                 attempt = {"provider": source, "error": None}
                 item["attempts"].append(attempt)
                 try:
@@ -920,12 +927,34 @@ def run(cfg, task):
                             else _read_cursors(db, cursor_dataset, market, symbols)
                         )
 
+                        gaps = None
+                        if recurring and (ds in ("估值", "资金分档") or (
+                            ds == "交易状态" and source == "baostock"
+                        )):
+                            gaps = universe.recent_gaps(db, ds, symbol, end)
+                        if recurring and latest_only and cursors.get(symbol, (None, None))[1] == end:
+                            gaps = []
+                        # 仅复用排队之后完成且覆盖本次区间的请求，不能按日期跳过盘中刷新。
+                        if (
+                            ds == "分钟" and source == "sina" and task.get("created")
+                            and db.execute(
+                                """SELECT 1 FROM sync_cursor WHERE dataset='分钟' AND market=%s
+                                   AND symbol=%s AND earliest_date<=%s AND latest_date>=%s
+                                   AND last_synced_at>=%s""",
+                                (market, symbol, start, window_end, task["created"]),
+                            ).fetchone()
+                        ):
+                            gaps = []
+
                     # 按水位线为每只股/市场分组计算增量日期区间
                     window_groups: dict[tuple[date, date], list[str]] = {}
+                    cache["latest_only"] = latest_only
                     if "daily_ranges" in task:
                         window_groups = {
                             interval: symbols for interval in task["daily_ranges"]
                         }
+                    elif gaps is not None:
+                        window_groups = {interval: symbols for interval in gaps}
                     elif repair:
                         day = date.fromisoformat(repair["day"])
                         window_groups[(day, day)] = symbols
@@ -943,6 +972,12 @@ def run(cfg, task):
                     elif source == "tencent" and ds in ("行情快照", "交易状态"):
                         # 休市时返回最近交易日的快照，按真实报价日期去重。
                         window_groups[(end - timedelta(days=7), end)] = symbols
+                    elif recurring and ds == "复权因子":
+                        # 除权事件稀疏，不能把没有事件的开市日当作每日缺口。
+                        _, last = cursors.get(symbol, (None, None))
+                        if not last or last < end:
+                            lo = max(end - timedelta(days=13), last + timedelta(days=1)) if last else end
+                            window_groups[(lo, end)] = symbols
                     elif not symbols:
                         earliest, latest = cursors.get("", (None, None))
                         for lo, hi in incremental_ranges(ds, start, window_end, earliest, latest):
@@ -962,7 +997,7 @@ def run(cfg, task):
                                 window_groups.setdefault((lo, hi), []).append(sym)
 
                     if not window_groups:
-                        # 水位线已完整覆盖，增量跳过无需外部请求
+                        item["skipped"] = "covered"
                         item.pop("error", None)
                         break
 
@@ -1023,7 +1058,7 @@ def run(cfg, task):
                         ):
                             completed_windows.append((win_start, win_end, win_symbols))
                     batch = list(batch_by_key.values())
-                    if wide and not initialize and ds in ("股本", "指标") and batch:
+                    if latest_only and batch:
                         latest_day = max(r["d"] for r in batch)
                         batch = [r for r in batch if r["d"] == latest_day]
                     if not batch and not dividends:
@@ -1072,11 +1107,10 @@ def run(cfg, task):
                         if (
                             source not in ("local", "csv")
                             and not repair
-                            and not (wide and ds in ("股本", "指标"))
                         ):
                             for win_start, win_end, win_symbols in completed_windows:
                                 _advance_cursors(
-                                    db, cursor_dataset, market, win_symbols, win_start, win_end
+                                    db, cursor_dataset, market, win_symbols, end if latest_only else win_start, win_end
                                 )
                         guard(db, task, progress)
                 except Stopped:

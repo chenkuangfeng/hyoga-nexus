@@ -536,9 +536,11 @@ def sina(call, ds, market, symbols, start, end, cache):
         key = symbol.lower().replace(".", "")
         base = "https://quotes.sina.cn/cn/api/"
         if ds == "分钟":
+            # 新浪只返回最近 N 根。按请求起点到实际今天估算，留足每天 48 根及集合竞价。
+            days = max(1, (datetime.now(ZONE).date() - start).days + 1)
             text = call(
                 base + "jsonp_v2.php/=/CN_MarketDataService.getKLineData",
-                params={"symbol": key, "scale": 5, "ma": "no", "datalen": 1970},
+                params={"symbol": key, "scale": 5, "ma": "no", "datalen": min(1970, 50 * days)},
             ).text
             for row in json.loads(text.split("=(", 1)[1].split(");", 1)[0]):
                 stamp = datetime.fromisoformat(row["day"]).replace(tzinfo=ZONE)

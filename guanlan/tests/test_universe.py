@@ -135,7 +135,11 @@ def test_extended_market_inputs(cfg, monkeypatch):
     from guanlan.screening.catalog import Screen
     from guanlan.screening.engine import run
 
+    periods = []
+
     def fetch(q, *args):
+        if q.dataset in ("股本", "指标"):
+            periods.append(q.dataset)
         sym = q.symbols[0]
         base = {"security_id": sym, "trade_date": str(DAY)}
         if q.dataset == "交易状态":
@@ -187,6 +191,23 @@ def test_extended_market_inputs(cfg, monkeypatch):
         ).fetchone()
         assert job["state"] == "succeeded", job["result"]
         assert db.execute("SELECT count(*) n FROM share_capital").fetchone()["n"] == 2
+        assert len(periods) == 4
+        assert engine.enqueue(
+            db,
+            "universe",
+            "same-day",
+            "scheduled",
+            now=datetime(2026, 1, 8, 20, tzinfo=ZONE),
+        )
+    assert jobs.run_one(cfg)
+    assert len(periods) == 4
+    with cfg.db() as db:
+        assert (
+            db.execute("SELECT state FROM job WHERE request_key='same-day'").fetchone()[
+                "state"
+            ]
+            == "succeeded"
+        )
         db.execute("""INSERT INTO share_capital(market,symbol,business_date,provider,identity_key,job_id,total_shares,tradable_shares)
              VALUES('SH','SH.600004','2026-01-09','csv','future',1,800,500)""")
         expected = {
@@ -261,3 +282,100 @@ def test_board_directory(cfg, monkeypatch):
     with cfg.db() as db:
         assert query.records(db, "行业成员", "", None, None, 1)["total"] == 21
         assert query.records(db, "概念成员", "", None, None, 1)["total"] == 1
+
+
+def test_recent_gaps(cfg):
+    """实收首尾之间存在空洞，未知、停牌和已有日期均不重抓。"""
+    with cfg.db() as db:
+        seed_market(db)
+        db.execute("""INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
+            SELECT 'SH',d,d,'csv',d::text,1,true FROM generate_series(
+            '2026-01-04'::date,'2026-01-07'::date,interval '1 day') d;
+            DELETE FROM daily_bar WHERE day BETWEEN '2026-01-03' AND '2026-01-06';
+            INSERT INTO security_status(market,symbol,business_date,provider,identity_key,job_id,suspended)
+            VALUES ('SH','SH.600004','2026-01-04','csv','s',1,true)""")
+        assert universe.recent_gaps(db, "日线", "SH.600004", DAY) == [
+            (date(2026, 1, 5), date(2026, 1, 6))
+        ]
+        assert universe.recent_gaps(db, "日线", "SH.600005", DAY) == [(DAY, DAY)]
+
+
+def test_minute_overlap(cfg, monkeypatch):
+    """两个 Worker 不能同时领取重叠分钟计划，排队复用成功结果，下次刷新仍访问来源。"""
+    from guanlan import schedules
+    from guanlan.collection.catalog import Selection
+    from guanlan.collection.tet import Fetcher
+
+    calls = []
+
+    def fetch(q, *args):
+        calls.append(q.dataset)
+        yield {
+            "security_id": "SH.600004",
+            "interval": "5m",
+            "end_at": "2026-01-08T10:00:00+08:00",
+            "open": 10,
+            "high": 11,
+            "low": 9,
+            "close": 10,
+            "volume": 100,
+        }
+
+    monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
+    now = datetime(2026, 1, 8, 10, 1, tzinfo=ZONE)
+    with cfg.db() as db:
+        db.execute(
+            "INSERT INTO watchlist_item(symbol,market,name) VALUES ('SH.600004','SH','样本')"
+        )
+        for code in ("prices", "realtime"):
+            schedules.update_task(
+                db,
+                code,
+                collection=Selection(source="sina", datasets=["分钟"], years=1),
+            )
+            assert engine.enqueue(db, code, code, "scheduled", now=now)
+    with cfg.db() as db:
+        first = jobs.claim(db)
+        with cfg.db() as other:
+            assert jobs.claim(other) is None
+    with cfg.db() as db:
+        assert jobs.claim(db) is None
+    engine.run(cfg, first)
+    assert jobs.run_one(cfg)
+    with cfg.db() as db:
+        results = db.execute("SELECT state,result FROM job ORDER BY id").fetchall()
+        assert all(r["state"] == "succeeded" for r in results), results
+        assert results[-1]["result"][0]["skipped"] == "covered"
+        assert engine.enqueue(db, "realtime", "refresh", "scheduled", now=now)
+    assert jobs.run_one(cfg)
+    assert calls == ["分钟", "分钟"]
+    with cfg.db() as db:
+        assert db.execute("SELECT count(*) AS n FROM minute_bar").fetchone()["n"] == 1
+
+
+def test_latest_period_requests():
+    """日常股本和财务按截止日降序只取一条，初始化保留历史容量。"""
+    import httpx
+    from guanlan.collection.feeds_ext import eastmoney_ext
+
+    requests = []
+
+    def call(url, params):
+        requests.append(params)
+        return httpx.Response(200, json={"result": {"data": []}})
+
+    for dataset, key, size in [("股本", "pageSize", 500), ("指标", "ps", 200)]:
+        for latest in (True, False):
+            list(
+                eastmoney_ext(
+                    call,
+                    dataset,
+                    "SH",
+                    ["SH.600004"],
+                    DAY,
+                    DAY,
+                    {"latest_only": latest},
+                )
+            )
+            assert requests[-1][key] == (1 if latest else size)
+            assert (str(DAY) in requests[-1]["filter"]) == latest

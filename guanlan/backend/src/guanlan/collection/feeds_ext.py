@@ -373,20 +373,23 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
         secucode = _secucode(symbol)
 
         if ds == "股本":
+            # 日常全市场只取截止日前最新一期，历史初始化沿用完整分页。
+            latest = cache.get("latest_only", False)
+            cutoff = f"(END_DATE<='{end}')" if latest else ""
             for row in _em_pages(
                 call,
                 dc_sec,
                 {
                     "reportName": "RPT_F10_EH_EQUITY",
                     "columns": "SECUCODE,SECURITY_CODE,END_DATE,TOTAL_SHARES,UNLIMITED_SHARES,FREE_SHARES,CHANGE_REASON",
-                    "filter": f'(SECUCODE="{secucode}")',
-                    "pageSize": 500,
+                    "filter": f'(SECUCODE="{secucode}")' + cutoff,
+                    "pageSize": 1 if latest else 500,
                     "sortColumns": "END_DATE",
                     "sortTypes": "-1",
                     "source": "HSF10",
                     "client": "PC",
                 },
-                max_pages=5,
+                max_pages=1 if latest else 5,
             ):
                 yield {
                     "security_id": symbol,
@@ -478,14 +481,17 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
             continue
 
         if ds == "指标":
+            # 日常全市场只取截止日前最新一期，历史初始化沿用完整分页。
+            latest = cache.get("latest_only", False)
+            cutoff = f"(REPORT_DATE<='{end}')" if latest else ""
             res = call(
                 "https://datacenter.eastmoney.com/securities/api/data/get",
                 params={
                     "type": "RPT_F10_FINANCE_MAINFINADATA",
                     "sty": "APP_F10_MAINFINADATA",
-                    "filter": f'(SECUCODE="{secucode}")',
+                    "filter": f'(SECUCODE="{secucode}")' + cutoff,
                     "p": 1,
-                    "ps": 200,
+                    "ps": 1 if latest else 200,
                     "sr": -1,
                     "st": "REPORT_DATE",
                     "source": "HSF10",

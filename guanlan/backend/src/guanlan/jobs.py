@@ -91,6 +91,11 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
 
 def claim(db: Connection) -> dict | None:
     """并发跳过锁定行。过期任务最多尝试三次，每次领取递增代次。"""
+    # 仅串行化领取事务，避免不同事务逆序提交入队时两个 Worker 各自看到不同候选。
+    if not db.execute(
+        "SELECT pg_try_advisory_xact_lock(7019, 'job'::regclass::int) AS acquired"
+    ).fetchone()["acquired"]:
+        return None
     db.execute("""UPDATE job SET state='failed',error='lease_exhausted',lease_until=NULL,finished_at=now()
         WHERE state='running' AND generation>=3 AND lease_until<=now()""")
     return db.execute("""UPDATE job SET state='running',generation=generation+1,
@@ -98,11 +103,15 @@ def claim(db: Connection) -> dict | None:
         WHERE id=(SELECT id FROM job q WHERE (state='queued' OR
         (state='running' AND lease_until<=now() AND generation<3))
         AND NOT EXISTS (
-          SELECT 1 FROM job prior WHERE prior.id<q.id AND prior.state IN ('queued','running')
-          AND ((q.schedule_code='universe' AND prior.payload->'selection'->'datasets' ?| ARRAY['日线','复权因子','交易状态','股本','估值','指标','资金分档'])
-            OR (prior.schedule_code='universe' AND q.payload->'selection'->'datasets' ?| ARRAY['日线','复权因子','技术指标','筹码分布','交易状态','股本','估值','指标','资金分档'])))
+          SELECT 1 FROM job prior
+          WHERE prior.id <> q.id AND prior.state IN ('queued','running')
+            AND (prior.state='running' OR (prior.id<q.id AND q.state='queued'))
+            AND (prior.payload #> '{selection,datasets}' ?|
+                 ARRAY(SELECT jsonb_array_elements_text(q.payload #> '{selection,datasets}'))
+              OR (prior.schedule_code='universe'
+                  AND q.payload #> '{selection,datasets}' ?| ARRAY['技术指标','筹码分布'])))
         ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING id,generation,payload,kind,schedule_code""").fetchone()
+        RETURNING id,generation,payload,kind,schedule_code,trigger_type,created""").fetchone()
 
 
 def publish(

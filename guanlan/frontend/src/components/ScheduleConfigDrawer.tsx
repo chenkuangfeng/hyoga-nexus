@@ -445,7 +445,7 @@ export function ScheduleConfigDrawer({
               ))}
             />
           )}
-          {wide && <Form.Item label="全市场范围" required extra="先在基础与市场采集证券名录、交易日历。北交所需导入本地日历。日常只更新已确认开市的截止日。">
+          {wide && <Form.Item label="全市场范围" required extra="先在基础与市场采集证券名录、交易日历。北交所需导入本地日历。截止日确认开市后才执行日常更新。">
             <Select mode="multiple" aria-label="全市场范围" value={exchanges} onChange={setExchanges}
               options={["沪市 A 股","深市 A 股","北交所"].map((label,i)=>({label,value:["SH","SZ","BJ"][i]}))}/>
           </Form.Item>}
@@ -477,9 +477,9 @@ export function ScheduleConfigDrawer({
           <Form.Item
             label="历史回溯"
             extra={
-              wide ? "历史回溯仅用于手动初始化及续采。启用定时调度不会自动回填历史。" : task.code === "realtime"
-                ? "实时与盘中类数据仅拉取当日并按交易日覆盖最新一条，与低频任务独立调度。"
-                : "首次同步按回溯年数补齐，日常定时按 sync_cursor 水位增量更新并直接覆盖最新值。"
+              wide ? "手动初始化及续采使用回溯年数。定时任务对已有日线检查近 14 个自然日内的交易日缺口，首次仅取截止日。" : task.code === "realtime"
+                ? "快照保留当日最新值。五分钟线与「行情与交易」共用数据，同时排队时可复用已成功的采集结果。"
+                : "首次按回溯年数请求，实际范围取决于来源。后续按数据类型补缺、回查或刷新，重叠数据集排队执行。"
             }
           >
             <Select
