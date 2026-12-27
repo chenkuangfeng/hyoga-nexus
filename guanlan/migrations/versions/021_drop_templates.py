@@ -2,7 +2,7 @@
 
 from alembic import op
 from guanlan.collection.tables import DATASET_TABLES, create_table_ddl
-from guanlan.warehouse import DATASETS
+from guanlan.warehouse import INITIAL_DATASETS as DATASETS
 
 revision = "021"
 down_revision = "020"

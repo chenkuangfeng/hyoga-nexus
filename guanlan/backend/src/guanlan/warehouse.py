@@ -1,4 +1,4 @@
-"""十项 Parquet 事实数据。事务内按需装载，清单与任务、水位一起提交。"""
+"""十三项 Parquet 事实数据。事务内按需装载，清单与任务、水位一起提交。"""
 
 import json
 import os
@@ -17,7 +17,7 @@ from psycopg.pq import TransactionStatus
 
 from .collection.tables import DATASET_TABLES, table_columns
 
-DATASETS = frozenset(
+INITIAL_DATASETS = frozenset(
     [
         "日线",
         "分钟",
@@ -31,17 +31,23 @@ DATASETS = frozenset(
         "筹码分布",
     ]
 )
-TABLES = {DATASET_TABLES[name] for name in DATASETS}
+DATASETS = INITIAL_DATASETS | {"估值", "交易状态"}
+TABLES = {DATASET_TABLES[name] for name in DATASETS} | {"technical_score"}
 
 
 def fields(table: str) -> tuple[str, str, str]:
     """日线和日频衍生数据按年，盘中数据按月。"""
+    if table == "technical_score":
+        return "day", "updated_at", "year"
     if table == "daily_bar":
         return "day", "fetched_at", "year"
     return (
         "business_date",
         "updated_at",
-        "year" if table in {"technical_daily", "chip_daily"} else "month",
+        "year"
+        if table
+        in {"technical_daily", "chip_daily", "security_status", "valuation_daily"}
+        else "month",
     )
 
 
@@ -111,7 +117,16 @@ COLUMNS = {
     }
     for name in DATASETS
 }
+COLUMNS["technical_score"] = {
+    "symbol": "text",
+    "day": "date",
+    "version": "text",
+    "total": "double precision",
+    "result": "jsonb",
+    "updated_at": "timestamptz",
+}
 TYPES = {
+    "double precision": "DOUBLE",
     "bigint": "BIGINT",
     "date": "DATE",
     "timestamptz": "TIMESTAMPTZ",
@@ -335,6 +350,16 @@ class WarehouseConnection(Connection):
                         row[name] = json.loads(val)
         return rows
 
+    def stream_facts(self, table: str, statement: str, params, *, lo: date, hi: date):
+        """按批读取文件中的原生列，供回测流式消费，调用者在事务内遍历。"""
+        if table not in TABLES:
+            raise ValueError("unknown_file_dataset")
+        relation = self._relation(table, lo=lo, hi=hi).sql(statement, params=params)
+        names = relation.columns
+        while batch := relation.fetchmany(1024):
+            for values in batch:
+                yield dict(zip(names, values, strict=True))
+
     def _mark(self, table, rows):
         counts = self._counts.setdefault(table, [0, 0])
         for action, symbol, day in rows:
@@ -362,16 +387,35 @@ class WarehouseConnection(Connection):
         day, stamp, _ = fields(table)
         daily = table == "daily_bar"
         keys = ("symbol", "day") if daily else ("market", "identity_key")
+        score = table == "technical_score"
+        if score:
+            keys = ("symbol", "version", "day")
+            replace = True
         unique = {tuple(r[k] for k in keys): r for r in rows}
         rows = [dict(r) for r in unique.values()]
         # 关系表移除后显式保留来源任务引用与日线约束。
-        jobs = {r["job_id"] for r in rows}
-        refs = self.execute(
-            "SELECT id FROM job WHERE id=ANY(%s) FOR KEY SHARE", (list(jobs),)
-        )
-        if {r["id"] for r in refs} != jobs:
-            raise ValueError("unknown_job")
+        if score:
+            versions = {r["version"] for r in rows}
+            refs = self.execute(
+                "SELECT version FROM score_rule WHERE version=ANY(%s) FOR KEY SHARE",
+                (list(versions),),
+            )
+            if {r["version"] for r in refs} != versions:
+                raise ValueError("unknown_score_rule")
+        else:
+            jobs = {r["job_id"] for r in rows}
+            refs = self.execute(
+                "SELECT id FROM job WHERE id=ANY(%s) FOR KEY SHARE", (list(jobs),)
+            )
+            if {r["id"] for r in refs} != jobs:
+                raise ValueError("unknown_job")
         for r in rows:
+            if score:
+                if any(r.get(k) is None for k in (*keys, "result")) or (
+                    r.get("total") is not None and not 0 <= r["total"] <= 100
+                ):
+                    raise ValueError("invalid_score")
+                continue
             if any(r.get(k) is None for k in (*keys, day, "provider", "symbol")):
                 raise ValueError("invalid_fact_key")
             if daily:
@@ -392,7 +436,7 @@ class WarehouseConnection(Connection):
             {_period(table, r[day]) for r in rows},
             write=True,
         )
-        if not daily:
+        if not daily and not score:
             ids = self.execute(
                 "SELECT nextval('parquet_record_id') AS id FROM generate_series(1,%s)",
                 (len(rows),),

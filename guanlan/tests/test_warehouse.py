@@ -39,13 +39,13 @@ def assert_no_relations(db):
 
 
 def test_all_datasets(cfg):
-    assert len(warehouse.TABLES) == 10
+    assert len(warehouse.TABLES) == 13
     assert not {"行情快照", "盘口快照"} & warehouse.DATASETS
-    assert len(set(DATASET_TABLES) - warehouse.DATASETS) == 95
+    assert len(set(DATASET_TABLES) - warehouse.DATASETS) == 93
     extra = {"text": '多行\n,"', "empty": ""}
     with cfg.db() as db:
         daily(db)
-        for table in warehouse.TABLES - {"daily_bar"}:
+        for table in warehouse.TABLES - {"daily_bar", "technical_score"}:
             db.merge(
                 table,
                 [
@@ -61,9 +61,9 @@ def test_all_datasets(cfg):
                 ],
             )
         assert_no_relations(db)
-    assert len(list(cfg.warehouse_dir.rglob("*.parquet"))) == 10
+    assert len(list(cfg.warehouse_dir.rglob("*.parquet"))) == 12
     with cfg.db() as db:
-        for table in warehouse.TABLES:
+        for table in warehouse.TABLES - {"technical_score"}:
             assert warehouse.page(db, table, {**SCOPE, "symbols": ["SH.600002"]}) == (
                 0,
                 [],
@@ -81,7 +81,7 @@ def test_all_datasets(cfg):
         assert_no_relations(db)
     with cfg.db() as db:
         assert not db.execute("SELECT FROM parquet_file").fetchone()
-        assert warehouse.vacuum(db) == 10
+        assert warehouse.vacuum(db) == 12
 
 
 def test_failure_and_conflict(cfg, monkeypatch):
@@ -290,3 +290,103 @@ def test_duckdb_indicator_windows(cfg):
                 for key, value in expected.items():
                     assert row["point"][key] == pytest.approx(value)
         assert_no_relations(db)
+
+
+def test_history_upgrade(cfg):
+    """含历史数据的三表升级、增量写入和回退均保留类型及评分版本。"""
+    from alembic import command
+    from alembic.config import Config
+
+    config = Config("alembic.ini")
+    command.downgrade(config, "023")
+    with cfg.db() as db:
+        db.execute("""INSERT INTO job(kind,request_key,payload,state)
+            VALUES ('collection','sample','{}','succeeded');
+            INSERT INTO valuation_daily(market,symbol,business_date,provider,identity_key,job_id,pe)
+            VALUES ('SH','SH.600001','2026-01-02','csv','a',1,12.1234567890123456789);
+            INSERT INTO security_status(market,symbol,business_date,provider,identity_key,job_id,suspended)
+            VALUES ('SH','SH.600001','2026-01-02','csv','b',1,true);
+            INSERT INTO technical_score(symbol,day,version,total,result)
+            VALUES ('SH.600001','2026-01-02','v1',80.5,'{"label":"测试"}'),
+                   ('SH.600001','2025-01-02','v1',NULL,'{}')""")
+    command.upgrade(config, "head")
+    with cfg.db() as db:
+        assert_no_relations(db)
+        assert db.facts("valuation_daily", "SELECT pe FROM valuation_daily")[0][
+            "pe"
+        ] == Decimal("12.1234567890123456789")
+        assert (
+            db.facts("security_status", "SELECT suspended FROM security_status")[0][
+                "suspended"
+            ]
+            is True
+        )
+        assert db.facts(
+            "technical_score",
+            "SELECT total,result FROM technical_score ORDER BY day DESC",
+        )[0] == {"total": 80.5, "result": {"label": "测试"}}
+        db.execute("INSERT INTO score_rule(version,config) VALUES ('v2','{}')")
+        db.merge(
+            "technical_score",
+            [
+                {
+                    "symbol": CODE,
+                    "day": DAY,
+                    "version": "v2",
+                    "total": 72,
+                    "result": {"score": 72},
+                }
+            ],
+        )
+    command.downgrade(config, "023")
+    with cfg.db() as db:
+        assert (
+            db.execute("SELECT count(*) AS n FROM technical_score").fetchone()["n"] == 3
+        )
+        assert (
+            db.execute("SELECT suspended FROM security_status").fetchone()["suspended"]
+            is True
+        )
+        assert db.execute("SELECT pe FROM valuation_daily").fetchone()["pe"] == Decimal(
+            "12.1234567890123456789"
+        )
+
+
+def test_history_export_failure(cfg, monkeypatch):
+    """最后一张表导出失败也必须保留已有表和数据。"""
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    config = Config("alembic.ini")
+    command.downgrade(config, "023")
+    with cfg.db() as db:
+        db.execute("""INSERT INTO job(kind,request_key,payload,state)
+            VALUES ('collection','sample','{}','succeeded');
+            INSERT INTO valuation_daily(market,symbol,business_date,provider,identity_key,job_id,pe)
+            VALUES ('SH','SH.600001','2026-01-02','csv','a',1,12);
+            INSERT INTO technical_score(symbol,day,version,total,result)
+            VALUES ('SH.600001','2026-01-02','v1',80.5,'{}')""")
+    replace = Path.replace
+
+    def fail_score(path, target):
+        if target.parent.name == "technical_score":
+            raise OSError("score_disk_full")
+        return replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", fail_score)
+    with pytest.raises(OSError, match="score_disk_full"):
+        command.upgrade(config, "head")
+    with cfg.db() as db:
+        assert db.execute("SELECT pe FROM valuation_daily").fetchone()["pe"] == 12
+        assert (
+            db.execute("SELECT total FROM technical_score").fetchone()["total"] == 80.5
+        )
+        assert not db.execute("SELECT FROM parquet_file").fetchone()
+        assert (
+            db.execute("SELECT version_num FROM alembic_version").fetchone()[
+                "version_num"
+            ]
+            == "023"
+        )

@@ -1,4 +1,5 @@
 """隔离数据库校验全市场范围、行情复用和显式回填。"""
+
 from datetime import date, datetime
 
 from fact_seed import bars, revise
@@ -231,9 +232,9 @@ def test_extended_market_inputs(cfg, monkeypatch):
         assert row["status"] == "hit"
         assert row["estimated"] == ["float_cap"]
         assert {k: row["values"][k] for k in expected} == expected
-        db.execute("UPDATE security_status SET risk_tag=NULL WHERE symbol='SH.600004'")
+        revise(db, "UPDATE security_status SET risk_tag=NULL WHERE symbol='SH.600004'")
         assert run(db, spec)["rows"][0]["status"] == "missing"
-        db.execute("UPDATE security_status SET risk_tag='1' WHERE symbol='SH.600004'")
+        revise(db, "UPDATE security_status SET risk_tag='1' WHERE symbol='SH.600004'")
         assert not run(db, spec)["rows"]
         watchlist.add_items(db, watchlist.WatchlistAddRequest(symbols=["SH.600004"]))
         watchlist.remove_item(db, "SH.600004")
@@ -241,8 +242,8 @@ def test_extended_market_inputs(cfg, monkeypatch):
             "archived_at"
         ]
         assert purge.purge_archive(db, "SH.600004", stamp)
-        assert db.execute(
-            "SELECT 1 FROM valuation_daily WHERE symbol='SH.600004'"
+        assert db.facts(
+            "valuation_daily", "SELECT 1 FROM valuation_daily WHERE symbol='SH.600004'"
         ).fetchone()
 
 
@@ -291,8 +292,21 @@ def test_recent_gaps(cfg):
             SELECT 'SH',d,d,'csv',d::text,1,true FROM generate_series(
             '2026-01-04'::date,'2026-01-07'::date,interval '1 day') d;
 
-            INSERT INTO security_status(market,symbol,business_date,provider,identity_key,job_id,suspended)
-            VALUES ('SH','SH.600004','2026-01-04','csv','s',1,true)""")
+            """)
+        db.merge(
+            "security_status",
+            [
+                {
+                    "market": "SH",
+                    "symbol": "SH.600004",
+                    "business_date": "2026-01-04",
+                    "provider": "csv",
+                    "identity_key": "s",
+                    "job_id": 1,
+                    "suspended": True,
+                }
+            ],
+        )
         revise(
             db, "DELETE FROM daily_bar WHERE day BETWEEN '2026-01-03' AND '2026-01-06'"
         )

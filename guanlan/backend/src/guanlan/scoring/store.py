@@ -25,6 +25,28 @@ def version_row(db: Connection, version: str | None = None):
     ).fetchone()
 
 
+def _changed_status(db, saved, end):
+    """区分需要全量回放的历史修订和只需推进的新停牌日。"""
+    if not saved:
+        return {}
+    symbols = [r["symbol"] for r in saved]
+    return {
+        r["symbol"]: r["revised"]
+        for r in db.facts(
+            "security_status",
+            """WITH scope AS (SELECT unnest(?::VARCHAR[]) AS symbol,unnest(?::DATE[]) AS prev,
+           unnest(?::TIMESTAMPTZ[]) AS checked)
+        SELECT symbol,bool_or(business_date<=prev) AS revised
+        FROM security_status JOIN scope USING(symbol)
+        WHERE business_date<=? AND ((business_date<=prev AND updated_at>checked)
+        OR (business_date>prev AND suspended)) GROUP BY symbol""",
+            (symbols, [r["day"] for r in saved], [r["checked_at"] for r in saved], end),
+            symbols=symbols,
+            hi=end,
+        )
+    }
+
+
 def _inputs(db, symbols, version, end, rebuild):
     # 每只股票独立起点。历史修订或指定更早的日期必须放弃后来的递推状态。
     saved = (
@@ -32,7 +54,6 @@ def _inputs(db, symbols, version, end, rebuild):
             """
         SELECT p.symbol,p.day,p.state,p.checked_at FROM score_progress p
         WHERE p.version=%s AND p.symbol=ANY(%s) AND p.day<=%s
-        AND NOT EXISTS (SELECT FROM security_status s WHERE s.symbol=p.symbol AND s.business_date<=p.day AND s.updated_at>p.checked_at)
         AND NOT EXISTS (SELECT FROM trade_calendar c WHERE c.market=split_part(p.symbol,'.',1)
                          AND c.business_date<=p.day AND c.updated_at>p.checked_at)
     """,
@@ -41,7 +62,8 @@ def _inputs(db, symbols, version, end, rebuild):
         if not rebuild
         else []
     )
-    states = {row["symbol"]: row for row in saved}
+    changed = _changed_status(db, saved, end)
+    states = {row["symbol"]: row for row in saved if not changed.get(row["symbol"])}
     # 只把当前批次的状态边界传入 DuckDB，历史行情不经 PostgreSQL。
     records = db.facts(
         "daily_bar",
@@ -85,10 +107,14 @@ def _inputs(db, symbols, version, end, rebuild):
         )
         status = {
             r["business_date"]: r["suspended"]
-            for r in db.execute(
+            for r in db.facts(
+                "security_status",
                 """SELECT business_date,suspended FROM security_status
           WHERE symbol=%s AND business_date BETWEEN %s AND %s""",
                 (symbol, start, end),
+                symbols=[symbol],
+                lo=start,
+                hi=end,
             )
         }
         dates.update(d for d, suspended in status.items() if suspended)
@@ -107,16 +133,9 @@ def _inputs(db, symbols, version, end, rebuild):
 def _save(db, version, results, progress):
     """一次写入一批 JSON 记录。未改变的历史行不刷新时间。"""
     for offset in range(0, len(results), 500):
-        db.execute(
-            """
-            INSERT INTO technical_score(symbol,version,day,total,result)
-            SELECT symbol,%s,day,total,result FROM jsonb_to_recordset(%s)
-            AS t(symbol text,day date,total float8,result jsonb)
-            ON CONFLICT(symbol,version,day) DO UPDATE SET
-                total=excluded.total,result=excluded.result,updated_at=now()
-            WHERE technical_score.result IS DISTINCT FROM excluded.result
-        """,
-            (version, Jsonb(results[offset : offset + 500])),
+        db.merge(
+            "technical_score",
+            [dict(r, version=version) for r in results[offset : offset + 500]],
         )
     if progress:
         db.execute(
@@ -165,6 +184,11 @@ def calculate(
     if automatic:
         # 收盘任务仅处理首算、新日线或存在历史修订的标的。限制单次扫描，下一轮继续。
         watched = [r["symbol"] for r in db.execute("SELECT symbol FROM watchlist_item")]
+        saved = db.execute(
+            "SELECT symbol,day,checked_at FROM score_progress WHERE version=%s AND symbol=ANY(%s)",
+            (version, watched),
+        ).fetchall()
+        changed = _changed_status(db, saved, end)
         updated = db.facts(
             "daily_bar",
             """SELECT symbol,max(day) AS latest,max(fetched_at) AS modified
@@ -181,8 +205,7 @@ def calculate(
           LEFT JOIN unnest(%s::text[],%s::date[],%s::timestamptz[]) b(symbol,latest,modified) ON b.symbol=w.symbol
           WHERE (
             (b.latest IS NOT NULL AND (p.day IS NULL OR b.latest>p.day OR b.modified>p.checked_at))
-            OR EXISTS (SELECT FROM security_status s WHERE s.symbol=w.symbol AND s.business_date<=%s
-              AND (s.business_date>p.day OR s.updated_at>p.checked_at) AND (s.suspended OR s.business_date<=p.day))
+            OR w.symbol=ANY(%s)
             OR EXISTS (SELECT FROM trade_calendar c WHERE c.market=w.market AND c.business_date<=%s
               AND (c.business_date>p.day OR c.updated_at>p.checked_at) AND (c.is_open OR c.business_date<=p.day)))
           ORDER BY p.checked_at NULLS FIRST,w.symbol LIMIT 25 FOR SHARE OF w SKIP LOCKED
@@ -192,7 +215,7 @@ def calculate(
                     [r["symbol"] for r in updated],
                     [r["latest"] for r in updated],
                     [r["modified"] for r in updated],
-                    end,
+                    list(changed),
                     end,
                 ),
             )

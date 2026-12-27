@@ -119,10 +119,13 @@ def router(authenticated):
             is None
         ):
             raise HTTPException(404, "not_in_watchlist")
-        first = db.execute(
+        first = db.facts(
+            "technical_score",
             """SELECT min(day) AS day FROM (SELECT day FROM technical_score
            WHERE symbol=%s AND version=%s AND day<=%s ORDER BY day DESC LIMIT %s) t""",
             (symbol, version, end, limit),
+            symbols=[symbol],
+            hi=end,
         ).fetchone()["day"]
         rows = ranked(db, version, first, end, [symbol]) if first else []
         return {"ruleVersion": version, "items": [unpack(row, version) for row in rows]}

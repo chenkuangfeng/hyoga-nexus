@@ -27,10 +27,12 @@ def bars(db, symbol, start, n, **values):
 
 def revise(db, statement):
     """模拟上游修订和人为缺口，只编辑 DuckDB 隔离样本。"""
-    con = db._relation("daily_bar", write=True)
+    table = "security_status" if "security_status" in statement else "daily_bar"
+    day = "business_date" if table == "security_status" else "day"
+    con = db._relation(table, write=True)
     action = statement.split()[0]
     changed = con.execute(
-        statement.replace("daily_bar", "work_daily_bar")
-        + f" RETURNING '{action}',symbol,day"
+        statement.replace(table, "work_" + table)
+        + f" RETURNING '{action}',symbol,{day}"
     ).fetchall()
-    db._mark("daily_bar", changed)
+    db._mark(table, changed)

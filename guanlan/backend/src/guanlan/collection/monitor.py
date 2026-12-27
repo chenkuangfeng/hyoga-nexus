@@ -80,7 +80,7 @@ def report(db):
         SELECT tab,max(latest),max(modified),coalesce(sum(bytes),0)::bigint,
                max(p.inserted),max(p.updated)
         FROM unnest(%s::text[]) tab JOIN parquet_stats p ON p.dataset=tab LEFT JOIN parquet_file f ON f.dataset=tab GROUP BY tab
-        ORDER BY bytes DESC""", (sorted(TABLES),)
+        ORDER BY bytes DESC""", (sorted(TABLES - {"technical_score"}),)
     ).fetchall()
     names = {table: ds for ds, table in DATASET_TABLES.items()}
     recent = db.execute("""WITH jobs AS (

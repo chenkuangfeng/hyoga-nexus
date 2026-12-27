@@ -8,6 +8,7 @@ from psycopg import Connection
 from ..market.windows import ZONE, cutoff
 from .catalog import DERIVED, FEEDS, OWNERS, SOURCES, available_markets
 from .query import browse_scope
+from .status import suspensions
 from .tables import table_name
 
 
@@ -57,14 +58,15 @@ def daily_gaps(db: Connection, scope: dict) -> dict | None:
         )
     }
     rows = db.execute(
-        """SELECT c.business_date AS day,c.is_open,s.suspended
+        """SELECT c.business_date AS day,c.is_open
            FROM trade_calendar c
-           LEFT JOIN security_status s ON s.symbol=%(filter)s AND s.business_date=c.business_date
            WHERE c.market=%(market)s AND c.business_date BETWEEN %(lo)s AND %(hi)s
            ORDER BY c.business_date DESC""",
         args,
     ).fetchall()
+    halted = suspensions(db, [symbol], args["lo"], args["hi"])
     for row in rows:
+        row["suspended"] = (symbol, row["day"]) in halted
         row["present"] = row["day"] in present
     rows = [r for r in rows if any(lo <= r["day"] <= hi for lo, hi in windows)]
     missing = [

@@ -2,20 +2,26 @@
 
 from datetime import date
 
-from psycopg import Connection
+from ..warehouse import WarehouseConnection
 
 HORIZONS = (1, 3, 5, 10, 20)
 
 
 def score_samples(
-    db: Connection, version: str, start: date, end: date, lower: float, upper: float
+    db: WarehouseConnection,
+    version: str,
+    start: date,
+    end: date,
+    lower: float,
+    upper: float,
 ):
     """流式提供闭区间分数样本，供后续收益、胜率、回撤与样本数统计。"""
-    with db.cursor(name="score_samples") as cursor:
-        cursor.execute(
-            """SELECT symbol,day,total FROM technical_score
-          WHERE version=%s AND day BETWEEN %s AND %s AND total BETWEEN %s AND %s
-          ORDER BY symbol,day""",
-            (version, start, end, lower, upper),
-        )
-        yield from cursor
+    yield from db.stream_facts(
+        "technical_score",
+        """SELECT symbol,day,total FROM technical_score
+        WHERE version=? AND day BETWEEN ? AND ? AND total BETWEEN ? AND ?
+        ORDER BY symbol,day""",
+        (version, start, end, lower, upper),
+        lo=start,
+        hi=end,
+    )

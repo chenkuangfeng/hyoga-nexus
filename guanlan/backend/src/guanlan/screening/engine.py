@@ -165,14 +165,18 @@ def _eligibility(db, spec, symbols, day):
     if not (spec.exclude_st or spec.exclude_suspended):
         return dict.fromkeys(symbols, True)
     status = dict.fromkeys(symbols)
-    for row in db.execute(
+    for row in db.facts(
+        "security_status",
         """SELECT symbol,suspended,
         CASE WHEN upper(trim(risk_tag)) IN ('1','ST','*ST','SST','S*ST') THEN true
              WHEN upper(trim(risk_tag)) IN ('0','NORMAL','正常') THEN false
              WHEN provider='tencent' AND nullif(trim(extra->>'quote_name'),'') NOT IN ('-','--')
-                THEN upper(trim(extra->>'quote_name')) ~ '^S?[*]?ST'
+                THEN regexp_matches(upper(trim(extra->>'quote_name')), '^S?[*]?ST')
         END AS st FROM security_status WHERE symbol=ANY(%s) AND business_date=%s""",
         (symbols, day),
+        symbols=symbols,
+        lo=day,
+        hi=day,
     ):
         flags = [
             row[key]

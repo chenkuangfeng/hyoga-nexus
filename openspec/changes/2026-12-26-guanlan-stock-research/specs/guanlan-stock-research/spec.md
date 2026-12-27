@@ -634,8 +634,8 @@ Nexus 投研技能与编排层 MUST 支持 L1 快照、L2 四象限实战纪律�
 - **WHEN** 确认补采单股或多股已知缺口
 - **THEN** 只派发指定证券日期，排队期间已补齐的日期跳过，范围变化后不得继续。
 
-### Requirement: 十项行情与指标使用 Parquet
-系统 SHALL 按数据底座设计仅将指定十项持久化到 Parquet，其余业务数据仍由 PostgreSQL 管理。
+### Requirement: 十三项行情与指标使用 Parquet
+系统 SHALL 按数据底座设计仅将指定十三项持久化到 Parquet，其余业务数据仍由 PostgreSQL 管理。
 
 #### Scenario: 增量发布
 - **WHEN** 采集成功并提交
@@ -645,7 +645,11 @@ Nexus 投研技能与编排层 MUST 支持 L1 快照、L2 四象限实战纪律�
 - **WHEN** 文件生成或数据库提交失败
 - **THEN** 原清单和采集水位保持一致，未引用文件不可见
 
-#### Scenario: 禁止通过 PostgreSQL 访问十项文件数据
+#### Scenario: 禁止通过 PostgreSQL 访问十三项文件数据
 - **WHEN** 升级并执行查询、采集和清理
 - **THEN** PostgreSQL 无对应业务表、模板、临时表及 current_bar 视图，普通 SQL 误用旧表名失败，服务通过 DuckDB 读写文件
 - **AND** 若发现模板有记录，升级中止并保留数据
+
+#### Scenario: 迁移估值、交易状态和技术评分
+- **WHEN** 升级包含历史记录的 023 数据库
+- **THEN** 逐证券按年导出并核对行数后删除三张表，保留评分版本、递推进度、停牌过滤和历史排名，失败时回滚清单及删表操作

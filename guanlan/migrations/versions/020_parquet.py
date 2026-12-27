@@ -1,15 +1,19 @@
 """将十项业务表转成空结构模板和事务文件清单。"""
 
 import os
+from contextlib import nullcontext
 from hashlib import file_digest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from alembic import op
+from guanlan.collection.tables import DATASET_TABLES
 from guanlan.config import Settings
-from guanlan.warehouse import TABLES, engine, fields
+from guanlan.warehouse import INITIAL_DATASETS, engine, fields
 from psycopg.rows import dict_row
+
+TABLES = {DATASET_TABLES[name] for name in INITIAL_DATASETS}
 
 revision = "020"
 down_revision = "019"
@@ -94,7 +98,13 @@ def restore(cur, root: Path, table: str, files: list[str]) -> int:
 
 
 def publish(
-    cur, root: Path, table: str, symbol: str, period, previous: str | None
+    cur,
+    root: Path,
+    table: str,
+    symbol: str,
+    period,
+    previous: str | None,
+    connection=None,
 ) -> None:
     """替换一个分区。旧版本不匹配时拒绝提交，避免并发补采相互覆盖。"""
     day, stamp, unit = fields(table)
@@ -120,7 +130,10 @@ def publish(
     directory.mkdir(parents=True, exist_ok=True)
     key = uuid4().hex
     final = directory / f"{key}.parquet"
-    with TemporaryDirectory(dir=directory) as tmp, engine() as con:
+    with (
+        TemporaryDirectory(dir=directory) as tmp,
+        nullcontext(connection) if connection is not None else engine() as con,
+    ):
         csv = Path(tmp) / "rows.csv"
         part = Path(tmp) / "part.parquet"
         with (
@@ -141,6 +154,8 @@ def publish(
         types = {
             r["attname"]: {
                 "int8": "BIGINT",
+                "bool": "BOOLEAN",
+                "float8": "DOUBLE",
                 "date": "DATE",
                 "timestamptz": "TIMESTAMPTZ",
             }.get(r["typname"], "VARCHAR")

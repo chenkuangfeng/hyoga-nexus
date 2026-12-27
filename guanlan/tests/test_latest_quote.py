@@ -71,8 +71,20 @@ def test_no_quote_fallback(cfg):
             "INSERT INTO watchlist_item(symbol,market,alias) VALUES ('SH.600519','SH','甲')"
         )
         bars(db, CODE, date(2026, 1, 8), 1, high=11, low=9, closing=10)
-        db.execute("""INSERT INTO valuation_daily
-            (market,symbol,business_date,provider,identity_key,job_id,pe,pb)
-            VALUES ('SH','SH.600519','2026-01-08','csv','a',1,12,3)""")
+        db.merge(
+            "valuation_daily",
+            [
+                {
+                    "market": "SH",
+                    "symbol": CODE,
+                    "business_date": "2026-01-08",
+                    "provider": "csv",
+                    "identity_key": "a",
+                    "job_id": 1,
+                    "pe": 12,
+                    "pb": 3,
+                }
+            ],
+        )
         (item,) = list_watchlist(db)["items"]
         assert item["latest_close"] is item["pe_ttm"] is item["pb"] is None

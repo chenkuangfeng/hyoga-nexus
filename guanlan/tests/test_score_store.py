@@ -1,4 +1,5 @@
 """评分的独立 PostgreSQL 集成验证。"""
+
 from datetime import date, datetime, timedelta
 
 from fact_seed import bars, revise
@@ -138,14 +139,16 @@ def test_incremental_matches_replay(cfg):
         )
     with cfg.db() as db:
         assert automatic_scores(db, datetime(2025, 3, 21, 18, tzinfo=ZONE))["days"] == 2
-        before = db.execute(
-            "SELECT symbol,day,result FROM technical_score ORDER BY 1,2"
+        before = db.facts(
+            "technical_score",
+            "SELECT symbol,day,result FROM technical_score ORDER BY 1,2",
         ).fetchall()
         calculate(db, "v1", Rules(), date(2025, 3, 21), rebuild=True)
         assert (
             before
-            == db.execute(
-                "SELECT symbol,day,result FROM technical_score ORDER BY 1,2"
+            == db.facts(
+                "technical_score",
+                "SELECT symbol,day,result FROM technical_score ORDER BY 1,2",
             ).fetchall()
         )
     with cfg.db() as db:
@@ -172,14 +175,27 @@ def test_failure_isolation_and_suspension(cfg, monkeypatch):
     monkeypatch.setattr(store, "step", fail_one)
     with cfg.db() as db:
         seed(db)
-        db.execute("""INSERT INTO security_status(market,symbol,business_date,provider,identity_key,job_id,suspended)
-          VALUES('SH','SH.600001','2025-03-31','csv','s',1,true)""")
+        db.merge(
+            "security_status",
+            [
+                {
+                    "market": "SH",
+                    "symbol": "SH.600001",
+                    "business_date": "2025-03-31",
+                    "provider": "csv",
+                    "identity_key": "s",
+                    "job_id": 1,
+                    "suspended": True,
+                }
+            ],
+        )
         result = calculate(db, "v1", Rules(), date(2025, 3, 31))
         assert result["errors"] == ["SH.600002"]
         assert result["processed"] == 2
         assert (
-            db.execute(
-                "SELECT result->>'status' AS s FROM technical_score WHERE day='2025-03-31'"
+            db.facts(
+                "technical_score",
+                "SELECT result->>'status' AS s FROM technical_score WHERE day='2025-03-31'",
             ).fetchone()["s"]
             == "suspended"
         )
@@ -204,8 +220,9 @@ def test_upgrade_existing_and_repeated(cfg):
     with cfg.db() as db:
         assert db.execute("SELECT count(*) n FROM score_rule").fetchone()["n"] == 2
         assert (
-            db.execute(
-                "SELECT count(*) n FROM technical_score WHERE total IS NOT NULL"
+            db.facts(
+                "technical_score",
+                "SELECT count(*) n FROM technical_score WHERE total IS NOT NULL",
             ).fetchone()["n"]
             == 2
         )
@@ -232,3 +249,36 @@ def test_trade_gap_and_ties(cfg):
             (1, 100),
             (1, 100),
         ]
+
+
+def test_status_revision_replays_one_symbol(cfg):
+    """历史停牌修订触发单股重放，下一轮不重复处理。"""
+    now = datetime(2025, 3, 21, 19, tzinfo=ZONE)
+    with cfg.db() as db:
+        seed(db)
+        automatic_scores(db, now)
+    with cfg.db() as db:
+        db.merge(
+            "security_status",
+            [
+                {
+                    "market": "SH",
+                    "symbol": "SH.600001",
+                    "business_date": "2025-03-20",
+                    "provider": "csv",
+                    "identity_key": "s",
+                    "job_id": 1,
+                    "suspended": True,
+                }
+            ],
+        )
+    with cfg.db() as db:
+        result = automatic_scores(db, now)
+        assert (result["processed"], result["days"]) == (1, 80)
+        assert db.facts(
+            "technical_score",
+            """SELECT total,result->>'status' AS status FROM technical_score
+            WHERE symbol='SH.600001' AND day='2025-03-20'""",
+        ).fetchone() == {"total": None, "status": "suspended"}
+    with cfg.db() as db:
+        assert automatic_scores(db, now)["processed"] == 0

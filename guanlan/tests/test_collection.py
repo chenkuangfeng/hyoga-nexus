@@ -1139,11 +1139,21 @@ def test_coverage_repair(cfg, browser, tmp_path, monkeypatch, source):
     assert jobs.run_one(cfg)
     assert browser.get("datasets/日历/coverage").json()["rows"][0]["records"] == 4
     with cfg.db() as db:
-        db.execute(
-            """INSERT INTO security_status(market,symbol,business_date,provider,identity_key,
-               job_id,security_id,trade_date,suspended)
-               VALUES ('SH',%s,%s,'csv','test',%s,%s,%s,true)""",
-            (SYMBOL, days[2], job["id"], SYMBOL, days[2]),
+        db.merge(
+            "security_status",
+            [
+                {
+                    "market": "SH",
+                    "symbol": SYMBOL,
+                    "business_date": days[2],
+                    "provider": "csv",
+                    "identity_key": "test",
+                    "job_id": job["id"],
+                    "security_id": SYMBOL,
+                    "trade_date": days[2],
+                    "suspended": True,
+                }
+            ],
         )
     plan = {"source": source, "datasets": ["日线"], "years": 1, "symbols": [SYMBOL]}
     assert browser.patch("schedules/prices", json={"collection": plan}).is_success

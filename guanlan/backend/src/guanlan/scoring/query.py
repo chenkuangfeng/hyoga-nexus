@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from ..collection.status import suspensions
 from ..watchlist import SymbolStr
 from .config import Rules
 from .engine import empty
@@ -65,24 +66,49 @@ class Search(Selection):
 
 def ranked(db, version, first, end, symbols=None, details=True):
     """同分同名次；百分位为不高于本股的有效股票占比，最高为 100。"""
-    projection = "s.result" if details else "s.result - 'scoreDetails' - 'riskDetails'"
-    return db.execute(
-        f"""
+    names = {
+        r["symbol"]: r["name"]
+        for r in db.execute("""
+        SELECT w.symbol,coalesce(nullif(w.alias,''),m.name,'') AS name
+        FROM watchlist_item w LEFT JOIN security_directory m USING(symbol)""")
+    }
+    pool = list(names)
+    # 排名窗口只读取分数，单股历史查询避免排序整个自选池的 JSON 明细。
+    rows = db.facts(
+        "technical_score",
+        """
         WITH pool AS (
-          SELECT t.symbol,t.day,t.total,coalesce(nullif(w.alias,''),m.name,'') AS name,
-            rank() OVER (PARTITION BY t.day ORDER BY t.total DESC NULLS LAST) AS place,
-            count(t.total) OVER (PARTITION BY t.day) AS n
-          FROM technical_score t JOIN watchlist_item w USING(symbol)
-          LEFT JOIN security_directory m USING(symbol)
-          WHERE t.version=%s AND t.day BETWEEN %s AND %s)
-        SELECT p.symbol,p.name,p.day,{projection} AS result,
-          CASE WHEN p.total IS NOT NULL THEN place END AS rank,
-          CASE WHEN p.total IS NOT NULL THEN 100.0*(n-place+1)::float8/nullif(n,0) END AS percentile
-        FROM pool p JOIN technical_score s ON p.symbol=s.symbol AND p.day=s.day AND s.version=%s
-        WHERE (%s::text[] IS NULL OR p.symbol=ANY(%s)) ORDER BY p.day DESC,p.symbol
+          SELECT symbol,day,total,
+            rank() OVER (PARTITION BY day ORDER BY total DESC NULLS LAST) AS place,
+            count(total) OVER (PARTITION BY day) AS n
+          FROM technical_score
+          WHERE version=? AND day BETWEEN ? AND ? AND symbol=ANY(?))
+        SELECT symbol,day,result,
+          CASE WHEN pool.total IS NOT NULL THEN place END AS rank,
+          CASE WHEN pool.total IS NOT NULL THEN 100.0*(n-place+1)/nullif(n,0) END AS percentile
+        FROM pool JOIN technical_score USING(symbol,day)
+        WHERE version=? AND day BETWEEN ? AND ? AND symbol=ANY(?) ORDER BY day DESC,symbol
     """,
-        (version, first, end, version, symbols, symbols),
-    ).fetchall()
+        (
+            version,
+            first,
+            end,
+            pool,
+            version,
+            first,
+            end,
+            symbols if symbols is not None else pool,
+        ),
+        symbols=pool,
+        lo=first,
+        hi=end,
+    )
+    for row in rows:
+        row["name"] = names[row["symbol"]]
+        if not details:
+            row["result"].pop("scoreDetails", None)
+            row["result"].pop("riskDetails", None)
+    return rows
 
 
 def unpack(row, version):
@@ -98,28 +124,30 @@ def unpack(row, version):
 
 def search(db, version, rules: Rules, q: Search, end: date):
     """按日批量返回，未入库项保留状态与空分值，支持多字段组合范围。"""
+    members = db.execute(
+        """SELECT w.symbol,coalesce(nullif(w.alias,''),m.name,'') AS name FROM watchlist_item w
+        LEFT JOIN security_directory m ON m.symbol=w.symbol
+        WHERE (%s::text[] IS NULL OR w.symbol=ANY(%s)) ORDER BY w.symbol""",
+        (q.symbols, q.symbols),
+    ).fetchall()
+    symbols = [r["symbol"] for r in members]
     day = (
         q.tradeDate
-        or db.execute(
-            """SELECT max(day) AS day FROM technical_score JOIN watchlist_item USING(symbol)
-         WHERE version=%s AND day<=%s AND (%s::text[] IS NULL OR symbol=ANY(%s))""",
-            (version, end, q.symbols, q.symbols),
+        or db.facts(
+            "technical_score",
+            "SELECT max(day) AS day FROM technical_score WHERE version=? AND day<=? AND symbol=ANY(?)",
+            (version, end, symbols),
+            symbols=symbols,
+            hi=end,
         ).fetchone()["day"]
     )
+    halted = suspensions(db, symbols, day, day)
     items = {}
     if day:
         items = {
             r["symbol"]: unpack(r, version)
             for r in ranked(db, version, day, day, q.symbols, q.details)
         }
-    members = db.execute(
-        """SELECT w.symbol,coalesce(nullif(w.alias,''),m.name,'') AS name,s.suspended FROM watchlist_item w
-        LEFT JOIN security_directory m ON m.symbol=w.symbol
-        LEFT JOIN security_status s ON s.symbol=w.symbol AND s.business_date=%s
-        WHERE (%s::text[] IS NULL OR w.symbol=ANY(%s)) ORDER BY w.symbol""",
-        (day, q.symbols, q.symbols),
-    ).fetchall()
-    symbols = [r["symbol"] for r in members]
     present = (
         {
             r["symbol"]
@@ -139,7 +167,7 @@ def search(db, version, rules: Rules, q: Search, end: date):
         if row["symbol"] not in items:
             status = (
                 "suspended"
-                if row["suspended"]
+                if (row["symbol"], day) in halted
                 else "missing"
                 if day and row["symbol"] not in present
                 else "pending"

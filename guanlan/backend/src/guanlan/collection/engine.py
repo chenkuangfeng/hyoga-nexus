@@ -495,7 +495,7 @@ def store(db, task, ds, market, source, rows):
                 }
                 for r in payload_rows
             ],
-            replace=source != "csv" and ds in DERIVED,
+            replace=source != "csv" and (ds in DERIVED or ds == "交易状态"),
         )
 
     recordset_defs = ", ".join(
@@ -535,7 +535,7 @@ def store(db, task, ds, market, source, rows):
     )
     # 当前快照缺失字段不继承旧统计，休市记录不能沿用旧时段。
     replace_row = ds in ("行情快照", "日历", "市场汇总", "六类池") or (
-        source != "csv" and (ds in DERIVED or ds in ("交易状态", "热门题材榜", "题材龙头"))
+        source != "csv" and (ds in DERIVED or ds in ("热门题材榜", "题材龙头"))
     )
     values = {
         c: f'EXCLUDED."{c}"' if replace_row else f'COALESCE(EXCLUDED."{c}", "{tbl}"."{c}")'
