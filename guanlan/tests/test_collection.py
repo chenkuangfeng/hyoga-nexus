@@ -1650,6 +1650,13 @@ def test_pool_job_atomic(cfg, browser, monkeypatch):
         assert log["state"] == state, log
         assert len(calls) == 6
         assert browser.get("datasets/六类池").json()["total"] == expected
+        report = browser.get(f"sentiment/{day}?market=SH").json()
+        assert report["boards"]["pools"]["涨停"][0]["security_id"] == "SH.600519"
+        assert report["boards"]["seal_ratio"] is None
+        assert browser.get(f"sentiment/{day}?market=HK").json()["boards"] is None
+        assert browser.get(f"sentiment/{day}?market=SZ").json()["boards"]["pools"]["涨停"] == []
+        assert browser.get(f"sentiment/{day}?market=US").status_code == 422
+        assert len(calls) == 6
     with cfg.db() as db:
         assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
 
@@ -2271,3 +2278,21 @@ def test_licensed_errors(provider):
     ]:
         with pytest.raises(ValueError, match=f"^{error}$"):
             list(daily(lambda *a, data=payload, **kw: response(data), "日线", "SH", [SYMBOL], DAY, DAY, cache))
+
+
+def test_sentiment_summary(cfg, browser, tmp_path):
+    """汇总仅在所属交易所和日期可见，切换后不能沿用上一份数据。"""
+    cfg.inbox = str(tmp_path)
+    plan = {"datasets": ["市场汇总"], "source": "csv", "years": 1, "markets": ["SH"]}
+    url = "schedules/realtime"
+    assert browser.patch(url, json={"collection": plan}).is_success
+    (tmp_path / "市场汇总-SH.csv").write_text(
+        f"universe_id,trade_date,total,up,flat,down,amount\nSH_ALL,{DAY},6,3,1,1,200\n"
+    )
+    assert browser.post(url + "/run", headers={"Idempotency-Key": "breadth"}).is_success
+    assert jobs.run_one(cfg)
+    result = browser.get(f"sentiment/{DAY}?market=SH").json()["breadth"]
+    assert result and result["up_ratio"] == 0.6, browser.get(url + "/logs").json()
+    assert browser.get(f"sentiment/{DAY}?market=SZ").json()["breadth"] is None
+    yesterday = DAY - timedelta(days=1)
+    assert browser.get(f"sentiment/{yesterday}?market=SH").json()["breadth"] is None

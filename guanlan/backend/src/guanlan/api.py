@@ -31,6 +31,7 @@ from .collection.catalog import Selection, supported
 from .config import Settings
 from .research.api import router as research_router
 from .scoring.api import router as scoring_router
+from .sentiment import snapshot as sentiment_snapshot
 from .screening.api import router as screening_router
 
 
@@ -148,6 +149,11 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     app.include_router(research_router(authenticated, cfg))
     app.include_router(screening_router(authenticated))
     app.include_router(scoring_router(authenticated))
+
+    @app.get("/api/v1/sentiment/{day}")
+    def sentiment(day: date, market: Literal["SH", "SZ", "BJ", "HK"], db: Connection = authenticated):
+        """读取指定交易所单日轻量情绪，不启动采集任务。"""
+        return sentiment_snapshot(db, market, day)
 
     @app.get("/health")
     def health():

@@ -279,7 +279,7 @@ export interface Bar {
 }
 
 /** 四个一级业务模块固定路由键。 */
-export type StaticTabKey = "/stocks" | "/watchlist" | "/screening" | "/monitor" | "/datasets" | "/jobs" | "/tasks" | "/security";
+export type StaticTabKey = "/stocks" | "/watchlist" | "/sentiment" | "/screening" | "/monitor" | "/datasets" | "/jobs" | "/tasks" | "/security";
 
 /** 个股历史日线独立动态页签路由键，格式为 `/market/SH.600519`。 */
 export type StockTabKey = `/market/${string}`;

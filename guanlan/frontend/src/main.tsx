@@ -1,3 +1,4 @@
+import { SentimentPage } from "./pages/SentimentPage";
 import { StocksPage } from "./pages/StocksPage";
 import { MonitorPage } from "./pages/DataCenter";
 import { ScreenerPage } from "./screening/ScreenerPage";
@@ -84,6 +85,7 @@ const MENU_GROUPS: MenuGroupDef[] = [
     children: [
       { key: "/watchlist", title: "我的自选", icon: <StarOutlined /> },
       { key: "/screening", title: "策略选股", icon: <FilterOutlined /> },
+      { key: "/sentiment", title: "市场情绪", icon: <DashboardOutlined /> },
     ],
   },
   {
@@ -149,6 +151,7 @@ function parseHashKey(): TabKey | null {
   if (
     raw === "/watchlist" ||
     raw === "/screening" ||
+    raw === "/sentiment" ||
     raw === "/stocks" ||
     raw === "/monitor" ||
     raw === "/datasets" ||
@@ -422,6 +425,7 @@ function WorkspaceShell({
         return;
       }
       void queryClient.invalidateQueries({ queryKey: ["market"] });
+    void queryClient.invalidateQueries({ queryKey: ["sentiment"] });
       void queryClient.invalidateQueries({ queryKey: ["watchlist"] });
       void queryClient.invalidateQueries({ queryKey: ["stocks"] });
       void queryClient.invalidateQueries({ queryKey: ["stock-overview"] });
@@ -452,6 +456,7 @@ function WorkspaceShell({
   const refreshAll = useCallback(() => {
     void refetch();
     void queryClient.invalidateQueries({ queryKey: ["market"] });
+    void queryClient.invalidateQueries({ queryKey: ["sentiment"] });
     void queryClient.invalidateQueries({ queryKey: ["watchlist"] });
     void queryClient.invalidateQueries({ queryKey: ["stocks"] });
     void queryClient.invalidateQueries({ queryKey: ["stock-overview"] });
@@ -658,6 +663,11 @@ function WorkspaceShell({
             />
           )}
 
+          {tabs.some((tab) => tab.key === "/sentiment") && (
+            <div hidden={currentTab.key !== "/sentiment"}>
+              <SentimentPage active={currentTab.key === "/sentiment"} />
+            </div>
+          )}
           {tabs.some((tab) => tab.key === "/screening") && (
             <div hidden={currentTab.key !== "/screening"}>
               <ScreenerPage
