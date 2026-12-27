@@ -67,7 +67,7 @@ function Condition({
   const number = (key: "value" | "upper", label: string) => (
     <InputNumber
       aria-label={label}
-      style={{ width: 108 }}
+      style={{ width: 84 }}
       value={r[key]}
       onChange={(v) => change({ [key]: v ?? 0 })}
       min={r.op === "top" || r.op === "multiple" ? 0.01 : undefined}
@@ -78,7 +78,7 @@ function Condition({
     <>
       <Select
         aria-label="筛选指标"
-        style={{ width: 175 }}
+        className="sc-metric"
         showSearch
         optionFilterProp="label"
         value={r.field}
@@ -87,7 +87,7 @@ function Condition({
       />
       <Select
         aria-label="比较方式"
-        style={{ width: r.op === "multiple" ? 188 : 135 }}
+        className={r.op === "multiple" ? "sc-wide" : undefined}
         value={r.op}
         options={ops.map(([value, label]) => ({ value, label }))}
         onChange={(op: Op) =>
@@ -106,13 +106,17 @@ function Condition({
         <Select
           aria-label="对比指标"
           value={r.other}
-          style={{ width: 148 }}
+
           options={peers.map((x) => ({ value: x.key, label: x.label }))}
           onChange={(other) => change({ other })}
         />
       ) : (
         !["high", "low"].includes(r.op) && (
-          <Space size={6} wrap>
+          <Space
+            className={r.op === "between" ? "sc-wide" : undefined}
+            size={4}
+            wrap
+          >
             {number("value", "比较值")}
             {r.op === "between" && <>至 {number("upper", "区间上限")}</>}
             {r.op === "top" ? "%" : r.op === "multiple" ? "倍" : m.unit}
@@ -120,7 +124,7 @@ function Condition({
         )
       )}
       {m.daily && r.op !== "top" && (
-        <Space size={5}>
+        <Space className="sc-wide" size={5}>
           {windows.includes(r.op) ? (
             r.op === "multiple" ? (
               "前"
@@ -193,10 +197,12 @@ export function Conditions({
             blocks: blocks.map((v, k) => (k === i ? { rules, logic } : v)),
           });
         return (
-          <div key={i} className="sc-block">
+          <details open key={i}>
+            <summary>
+              条件组 {i + 1} · {b.rules.length} 项
+            </summary>
             <div className="sc-flex">
               <Space wrap>
-                <strong>条件组 {i + 1}</strong>
                 <LogicSelect
                   label={"组内关系" + (i + 1)}
                   value={b.logic}
@@ -221,16 +227,15 @@ export function Conditions({
             {b.rules.map((r, j) => (
               <div className="sc-rule" key={j}>
                 <span className="sc-num">{j + 1}</span>
-                <Space wrap size={8}>
-                  <Condition
-                    r={r}
-                    metrics={metrics}
-                    onChange={(next) =>
-                      update(b.rules.map((v, k) => (k === j ? next : v)))
-                    }
-                  />
-                </Space>
+                <Condition
+                  r={r}
+                  metrics={metrics}
+                  onChange={(next) =>
+                    update(b.rules.map((v, k) => (k === j ? next : v)))
+                  }
+                />
                 <Button
+                  className="sc-delete"
                   type="text"
                   aria-label={"删除条件" + (j + 1)}
                   disabled={b.rules.length === 1}
@@ -247,7 +252,7 @@ export function Conditions({
             >
               添加条件
             </Button>
-          </div>
+          </details>
         );
       })}
       <Button

@@ -25,12 +25,6 @@
   flex-wrap: wrap;
   overflow-wrap: anywhere;
 }
-.sc-scope {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin: 14px 0;
-}
 .sc-block {
   background: var(--gl-subtle-bg);
   border: 1px solid var(--gl-border);
@@ -40,9 +34,9 @@
 }
 .sc-rule {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   padding: 12px 0;
   border-bottom: 1px solid var(--gl-border);
 }
@@ -62,14 +56,225 @@
   .sc-block {
     padding: 10px;
   }
-  .sc-scope {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .sc-rule {
-    gap: 5px;
-  }
   .sc-rule .ant-space {
     flex-wrap: wrap;
     max-width: 100%;
+  }
+}
+
+.sc-workbench {
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 16px;
+  box-sizing: border-box;
+}
+.sc-workbench h2 {
+  font-size: 19px;
+}
+.sc-split,
+.sc-filters,
+.sc-output {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.sc-split aside {
+  flex: none;
+  min-height: 0;
+}
+.sc-filters,
+.sc-output {
+  flex-direction: column;
+  border: 1px solid var(--gl-border);
+  background: var(--gl-surface);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.sc-filters {
+  height: 100%;
+  box-sizing: border-box;
+}
+.sc-grip {
+  width: 12px;
+  cursor: col-resize;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.sc-grip::after {
+  content: "";
+  width: 4px;
+  height: 40px;
+  background: var(--gl-border);
+  border-radius: 4px;
+}
+.sc-grip:hover::after,
+.sc-grip:focus-visible::after {
+  background: var(--gl-primary);
+}
+.sc-controls {
+  flex: 1;
+  overflow: auto;
+  padding: 0 14px 14px;
+  scrollbar-width: thin;
+}
+.sc-controls details {
+  border-bottom: 1px solid var(--gl-border);
+  margin-bottom: 6px;
+}
+.sc-controls details[open] {
+  padding-bottom: 12px;
+}
+.sc-controls summary {
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 40px;
+}
+.sc-controls summary::marker {
+  color: var(--gl-muted);
+}
+.sc-controls small {
+  display: block;
+  font-size: 12px;
+  margin-top: 8px;
+  color: var(--gl-muted);
+}
+.sc-scope,
+.sc-presets {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sc-presets {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+}
+.sc-presets button {
+  padding-inline: 4px;
+}
+.sc-controls > .sc-flex {
+  padding: 8px 0 2px;
+}
+.sc-rule .sc-metric {
+  grid-column: 1/-1;
+  grid-row: 1;
+  margin: 0 32px 0 22px;
+}
+.sc-rule .sc-num,
+.sc-rule .sc-delete {
+  grid-row: 1;
+  grid-column: 1;
+}
+.sc-rule .sc-delete {
+  grid-column: 2;
+  justify-self: end;
+}
+.sc-rule .sc-wide {
+  grid-column: 1/-1;
+}
+.sc-rule .ant-select {
+  min-width: 0;
+}
+.sc-filters footer {
+  display: flex;
+  gap: 8px;
+  padding: 12px;
+  border-top: 1px solid var(--gl-border);
+}
+.sc-filters footer .ant-btn-primary {
+  flex: 1;
+}
+.sc-output {
+  flex: 1;
+  padding: 0 14px 10px;
+  overflow: auto;
+}
+.sc-summary {
+  padding: 12px 0 6px;
+}
+.sc-summary [role="status"] {
+  color: var(--gl-primary);
+  font-weight: 600;
+}
+.sc-blank {
+  margin: auto;
+}
+.sc-tools {
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.sc-tools > small {
+  order: 1;
+  flex-basis: 100%;
+}
+.sc-tools .ant-tabs-nav {
+  margin: 0;
+}
+.sc-tools .ant-tabs-tab {
+  padding: 8px 0;
+}
+.sc-tools .ant-tabs-tab + .ant-tabs-tab {
+  margin-left: 16px;
+}
+.sc-grid {
+  flex: 1;
+  min-height: 145px;
+  overflow: hidden;
+}
+.sc-grid
+  :is(
+    .ant-table-wrapper,
+    .ant-spin-nested-loading,
+    .ant-spin-container,
+    .ant-table,
+    .ant-table-container
+  ) {
+  height: 100%;
+}
+.sc-grid .ant-table-container {
+  display: flex;
+  flex-direction: column;
+}
+.sc-grid .ant-table-body {
+  min-height: 0;
+  flex: 1;
+}
+.sc-grid .ant-table-header {
+  flex: none;
+}
+.sc-grid .ant-table-cell {
+  white-space: nowrap;
+}
+.sc-grid .ant-table-cell:last-child {
+  white-space: normal;
+}
+.sc-grid .ant-table-tbody .ant-table-cell {
+  padding-block: 5px;
+}
+.sc-output > .ant-pagination {
+  margin-top: 8px;
+  justify-content: flex-end;
+}
+@media (max-width: 760px) {
+  .sc-workbench {
+    padding: 8px;
+  }
+  .sc-workbench > .sc-flex > .ant-space {
+    gap: 4px !important;
+  }
+  .sc-workbench > .sc-flex .ant-select {
+    max-width: 38vw;
+  }
+  .sc-workbench > .sc-flex button,
+  .sc-tools button {
+    padding-inline: 6px;
+  }
+  .sc-output {
+    padding-inline: 8px;
+  }
+  .sc-tools .ant-tabs-tab + .ant-tabs-tab {
+    margin-left: 10px;
   }
 }

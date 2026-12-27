@@ -15,7 +15,28 @@ test("条件选股、数据不足、加入分组与策略复用", async ({ page 
     page.getByRole("button", { name, exact: true });
   await expect(page.getByText("选股范围 · 全市场 A 股")).toBeVisible();
   await expect(page.getByLabel("自选分组")).toHaveCount(0);
+  const grip = page.getByRole("separator", { name: "调整条件栏宽度" });
+  await expect(grip).toHaveAttribute("aria-valuenow", "320");
+  await grip.press("ArrowRight");
+  await expect(grip).toHaveAttribute("aria-valuenow", "330");
+  const rect = (await grip.boundingBox())!;
+  await page.mouse.move(rect.x + 6, rect.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + 36, rect.y + 30);
+  await page.mouse.up();
+  await expect(grip).toHaveAttribute("aria-valuenow", "360");
   await button("执行筛选").click();
+  await expect(page.getByText(/甲 SH.600001/)).toBeVisible();
+  const stale = page.getByText("条件已修改，待重新筛选");
+  await page.getByLabel("排除 ST").check();
+  await expect(stale).toBeVisible();
+  await button("收起条件").click();
+  await expect(grip).toHaveCount(0);
+  await expect(page.getByText(/甲 SH.600001/)).toBeVisible();
+  await button("筛选条件").click();
+  await expect(grip).toHaveAttribute("aria-valuenow", "360");
+  await page.getByLabel("排除 ST").uncheck();
+  await expect(stale).toHaveCount(0);
   await expect(page.getByText(/甲 SH.600001/)).toBeVisible();
   await page.getByRole("tab", { name: "数据不足 (2)" }).click();
   await expect(page.getByText("缺少市场最新日线")).toBeVisible();
@@ -54,5 +75,13 @@ test("条件选股、数据不足、加入分组与策略复用", async ({ page 
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
     .toBeLessThanOrEqual(390);
+  await button("筛选条件").click();
+  const drawer = page.getByRole("dialog", { name: "筛选条件" });
+  await expect(drawer).toBeVisible();
+  await drawer.getByText("快捷条件").click();
+  await expect(drawer.getByText("放量突破")).toBeHidden();
+  await drawer.getByRole("button", { name: "执行筛选" }).click();
+  await expect(drawer).toBeHidden();
+  await expect(page.getByText(/甲 SH.600001/)).toBeVisible();
   expect(errors).toEqual([]);
 });

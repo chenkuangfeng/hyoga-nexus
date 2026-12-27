@@ -1,4 +1,4 @@
-import { App, Button, Card, Select, Space, Table, Tabs } from "antd";
+import { App, Button, Pagination, Select, Space, Table, Tabs } from "antd";
 import { useState } from "react";
 import { queryClient, request } from "../api";
 import {
@@ -22,6 +22,8 @@ export function Results({
   open: (row: ResultRow) => void;
   refresh: () => void;
 }) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [status, setStatus] = useState<ResultRow["status"]>("hit");
   const [selected, select] = useState<string[]>([]);
   const [group, setGroup] = useState<number>();
@@ -52,112 +54,136 @@ export function Results({
     }
   }
   return (
-    <Card>
-      <div className="sc-flex">
-        <strong>筛选结果 · 范围内共 {data.rows.length} 只</strong>
+    <>
+      <div className="sc-flex sc-tools">
         <small>
           {Object.entries(data.dates)
             .map(([m, d]) => markets[m] + " " + (d ?? "暂无日线"))
             .join("　")}
         </small>
-      </div>
-      <Tabs
-        activeKey={status}
-        onChange={(v) => {
-          setStatus(v as ResultRow["status"]);
-          select([]);
-        }}
-        items={Object.entries(states).map(([key, label]) => ({
-          key,
-          label:
-            label +
-            " (" +
-            data.rows.filter((r) => r.status === key).length +
-            ")",
-        }))}
-      />
-      <Space wrap style={{ marginBottom: 14 }}>
-        <Select
-          aria-label="目标分组"
-          placeholder="选择目标分组"
-          style={{ width: 170 }}
-          value={group}
-          options={catalog.groups.map((g) => ({ label: g.name, value: g.id }))}
-          onChange={setGroup}
-          notFoundContent="请先在我的自选创建分组"
-        />
-        <Button
-          disabled={!selected.length || !group}
-          loading={busy}
-          onClick={append}
-        >
-          加入自选及分组 ({selected.length})
-        </Button>
-        <Button
-          disabled={!rows.length}
-          onClick={() => exportRows(rows, fields, status)}
-        >
-          导出 CSV
-        </Button>
-      </Space>
-      <Table<ResultRow>
-        rowKey="symbol"
-        size="small"
-        dataSource={rows}
-        scroll={{ x: "max-content" }}
-        pagination={{ defaultPageSize: 20, hideOnSinglePage: true }}
-        locale={{
-          emptyText: data.rows.length
-            ? "暂无" + states[status] + "的股票"
-            : "没有匹配的证券，请检查本地名录和选股范围",
-        }}
-        rowSelection={{
-          selectedRowKeys: selected,
-          onChange: (keys) => select(keys.map(String)),
-        }}
-        columns={[
-          {
-            title: "股票",
-            fixed: "left",
-            sorter: (a, b) => a.symbol.localeCompare(b.symbol),
-            render: (_, r) => (
-              <Button type="link" onClick={() => open(r)}>
-                {r.name} {r.symbol}
-              </Button>
-            ),
-          },
-          {
-            title: "基准日",
-            dataIndex: "day",
-            render: (d) => d ?? "—",
-            sorter: (a, b) => (a.day ?? "").localeCompare(b.day ?? ""),
-          },
-          ...fields.map(({ key, label, unit, daily }) => ({
+        <Tabs
+          activeKey={status}
+          onChange={(v) => {
+            setPage(1);
+            setStatus(v as ResultRow["status"]);
+            select([]);
+          }}
+          items={Object.entries(states).map(([key, label]) => ({
             key,
-            title: label + (unit ? " (" + unit + ")" : ""),
-            align: "right" as const,
-            sorter: (a: ResultRow, b: ResultRow) =>
-              (a.values[key] ?? -Infinity) - (b.values[key] ?? -Infinity),
-            render: (_: unknown, r: ResultRow) => (
-              <>
-                {r.values[key]?.toLocaleString("zh-CN", {
-                  maximumFractionDigits: 6,
-                }) ?? "—"}
-                {r.estimated?.includes(key) && <small title="以当日不复权收盘价和当时已生效的股本推算">（推算）</small>}
-                {!daily && (
-                  <small style={{ display: "block" }}>{r.dates[key]}</small>
-                )}
-              </>
-            ),
-          })),
-          {
-            title: "缺失说明",
-            render: (_, r) => (
-              <div style={{ maxWidth: 300 }}>{r.missing.join("；") || "—"}</div>
-            ),
-          },
-        ]}
+            label:
+              label +
+              " (" +
+              data.rows.filter((r) => r.status === key).length +
+              ")",
+          }))}
+        />
+        <Space wrap size={6}>
+          <Select
+            aria-label="目标分组"
+            placeholder="选择目标分组"
+            style={{ width: 132 }}
+            value={group}
+            options={catalog.groups.map((g) => ({
+              label: g.name,
+              value: g.id,
+            }))}
+            onChange={setGroup}
+            notFoundContent="请先在我的自选创建分组"
+          />
+          <Button
+            disabled={!selected.length || !group}
+            loading={busy}
+            onClick={append}
+          >
+            加入自选及分组 ({selected.length})
+          </Button>
+          <Button
+            disabled={!rows.length}
+            onClick={() => exportRows(rows, fields, status)}
+          >
+            导出 CSV
+          </Button>
+        </Space>
+      </div>
+      <div className="sc-grid">
+        <Table<ResultRow>
+          rowKey="symbol"
+          size="small"
+          dataSource={rows}
+          scroll={{ x: "max-content", y: "100%" }}
+          pagination={{ current: page, pageSize, position: ["none", "none"] }}
+          locale={{
+            emptyText: data.rows.length
+              ? "暂无" + states[status] + "的股票"
+              : "没有匹配的证券，请检查本地名录和选股范围",
+          }}
+          rowSelection={{
+            selectedRowKeys: selected,
+            onChange: (keys) => select(keys.map(String)),
+          }}
+          columns={[
+            {
+              title: "股票",
+              fixed: "left",
+              width: 164,
+              sorter: (a, b) => a.symbol.localeCompare(b.symbol),
+              render: (_, r) => (
+                <Button size="small" type="link" onClick={() => open(r)}>
+                  {r.name} {r.symbol}
+                </Button>
+              ),
+            },
+            {
+              title: "基准日",
+              dataIndex: "day",
+              render: (d) => d ?? "—",
+              sorter: (a, b) => (a.day ?? "").localeCompare(b.day ?? ""),
+            },
+            ...fields.map(({ key, label, unit, daily }) => ({
+              key,
+              title: label + (unit ? " (" + unit + ")" : ""),
+              align: "right" as const,
+              sorter: (a: ResultRow, b: ResultRow) =>
+                (a.values[key] ?? -Infinity) - (b.values[key] ?? -Infinity),
+              render: (_: unknown, r: ResultRow) => (
+                <>
+                  {r.values[key]?.toLocaleString("zh-CN", {
+                    maximumFractionDigits: 6,
+                  }) ?? "—"}
+                  {r.estimated?.includes(key) && (
+                    <small title="以当日不复权收盘价和当时已生效的股本推算">
+                      （推算）
+                    </small>
+                  )}
+                  {!daily && (
+                    <small style={{ display: "block" }}>{r.dates[key]}</small>
+                  )}
+                </>
+              ),
+            })),
+            {
+              title: "缺失说明",
+              render: (_, r) => (
+                <div style={{ maxWidth: 300 }}>
+                  {r.missing.join("；") || "—"}
+                </div>
+              ),
+            },
+          ]}
+        />
+      </div>
+      <Pagination
+        size="small"
+        hideOnSinglePage
+        showSizeChanger
+        current={page}
+        pageSize={pageSize}
+        total={rows.length}
+        onChange={(p, size) => {
+          setPage(p);
+          setPageSize(size);
+        }}
       />
-    </Card>
+    </>
   );
 }
