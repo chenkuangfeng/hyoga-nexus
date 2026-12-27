@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   App,
+  Tabs,
+  Alert,
   Checkbox,
   Modal,
   Button,
@@ -58,6 +60,16 @@ const MARKET_META: Record<string, { label: string; color: string }> = {
 
 const SYMBOL_RE = /^(?:(SH|SZ|BJ)\.[0-9]{6}|HK\.[0-9]{5})$/;
 
+interface ArchivedStock {
+  symbol: string;
+  name: string;
+  note: string;
+  groups: string[];
+  added_at: string;
+  archived_at: string;
+  latest_day: string | null;
+}
+
 interface WatchlistPageProps {
   schedules: ScheduleTask[];
   colorScheme: PriceColorScheme;
@@ -82,6 +94,12 @@ export function WatchlistPage({
   onWatchlistMutated,
 }: WatchlistPageProps) {
   const { message } = App.useApp();
+  const [archived, setArchived] = useState(false);
+  const archive = useQuery({
+    queryKey: ["watchlist", "archived"],
+    queryFn: () => request<ArchivedStock[]>("watchlist/archived"),
+    enabled: archived,
+  });
   const [selectedGroup, setSelectedGroup] = useState<
     number | "all" | "ungrouped"
   >("all");
@@ -108,6 +126,7 @@ export function WatchlistPage({
   const { data, isFetching, isError, refetch } = useQuery<WatchlistResponse | null>({
     queryKey: ["watchlist"],
     queryFn: () => request<WatchlistResponse>("watchlist"),
+    enabled: !archived,
     refetchInterval: 15000,
     refetchIntervalInBackground: false,
   });
@@ -125,6 +144,7 @@ export function WatchlistPage({
     void queryClient.invalidateQueries({ queryKey: ["watchlist"] });
     void queryClient.invalidateQueries({ queryKey: ["market"] });
     void queryClient.invalidateQueries({ queryKey: ["stock-overview"] });
+    void queryClient.invalidateQueries({ queryKey: ["watchlist-search"] });
     onWatchlistMutated();
   };
 
@@ -184,7 +204,7 @@ export function WatchlistPage({
   const attempted = useRef(new Set<string>());
   const { mutate: refreshQuotes, isPending: syncing } = refreshQuotesMutation;
   useEffect(() => {
-    if (!data || syncing) return;
+    if (archived || !data || syncing) return;
     const missing = data.items.filter((item) => item.latest_close == null);
     const pending = missing.filter((item) => !attempted.current.has(item.symbol)).slice(0, 10);
     attempted.current = new Set(missing.map((item) => item.symbol).filter(
@@ -194,7 +214,7 @@ export function WatchlistPage({
     const symbols = pending.map((item) => item.symbol);
     symbols.forEach((symbol) => attempted.current.add(symbol));
     refreshQuotes(symbols);
-  }, [data, syncing, refreshQuotes]);
+  }, [archived, data, syncing, refreshQuotes]);
 
   const addMutation = useMutation({
     mutationFn: (payload: {
@@ -244,11 +264,32 @@ export function WatchlistPage({
     onError: (e: Error) => message.error(e.message),
   });
 
+  const restore = useMutation({
+    mutationFn: (symbol: string) =>
+      request("watchlist/items", "POST", { symbols: [symbol] }),
+    onSuccess: (_, symbol) => {
+      message.destroy(`archive-${symbol}`);
+      message.success(`${symbol} 已恢复自选`);
+      invalidate();
+    },
+    onError: (e: Error) => message.error(e.message),
+  });
+
   const removeItemMutation = useMutation({
     mutationFn: (symbol: string) =>
       request(`watchlist/items/${encodeURIComponent(symbol)}`, "DELETE"),
-    onSuccess: () => {
-      message.success("已移出自选");
+    onSuccess: (_, symbol) => {
+      message.success({
+        key: `archive-${symbol}`,
+        duration: 8,
+        content: <Space>
+          {symbol} 已移出自选
+          <Button type="link" size="small" onClick={() => {
+            message.destroy(`archive-${symbol}`);
+            restore.mutate(symbol);
+          }}>撤销</Button>
+        </Space>,
+      });
       invalidate();
     },
     onError: (e: Error) => message.error(e.message),
@@ -630,7 +671,7 @@ export function WatchlistPage({
           </Button>
           <Popconfirm
             title={`确认将 ${item.name || item.symbol} 移出自选？`}
-            description="移出后该股票将不再随计划任务自动抓取，已入库的历史数据会继续保留。"
+            description="将停止自选自动采集，保留历史数据、备注和分组。可在「已归档」中恢复。"
             okText="确认移出"
             cancelText="取消"
             onConfirm={() => removeItemMutation.mutate(item.symbol)}
@@ -647,8 +688,8 @@ export function WatchlistPage({
   return (
     <PageContainer
       title="我的自选"
-      subTitle="缺少价格时自动向腾讯获取行情，每 15 秒更新本地列表。点击股票名称查看总览。"
-      extra={[
+      subTitle={archived ? "仅展示本地记录，恢复自选后重新纳入自动采集。" : "缺少价格时自动向腾讯获取行情，每 15 秒更新本地列表。点击股票名称查看总览。"}
+      extra={archived ? [] : [
         <Button
           key="sync-quotes"
           icon={<SyncOutlined spin={refreshQuotesMutation.isPending} />}
@@ -682,6 +723,48 @@ export function WatchlistPage({
         </Button>,
       ]}
     >
+      <Tabs
+        activeKey={archived ? "archived" : "current"}
+        onChange={(key) => setArchived(key === "archived")}
+        items={[{ key: "current", label: "当前自选" }, { key: "archived", label: "已归档" }]}
+      />
+      {archived ? (
+        archive.isError ? (
+          <Alert type="error" message="归档读取失败" action={
+            <Button onClick={() => void archive.refetch()}>重试</Button>
+          } />
+        ) : (
+          <ProTable<ArchivedStock>
+            key="archive"
+            rowKey="symbol"
+            search={false}
+            options={false}
+            loading={archive.isLoading}
+            dataSource={archive.data ?? []}
+            scroll={{ x: "max-content" }}
+            locale={{ emptyText: "暂无已归档的股票" }}
+            columns={[
+              { title: "股票", render: (_, row) => (
+                <Button type="link" onClick={() => onOpenStock({ ...row, day: row.latest_day })}>
+                  {row.name} {row.symbol}
+                </Button>
+              ) },
+              { title: "分组", render: (_, row) => row.groups.join("、") || "—" },
+              { title: "备注", dataIndex: "note", width: 220, ellipsis: true },
+              { title: "加入时间", dataIndex: "added_at", valueType: "dateTime" },
+              { title: "移出时间", dataIndex: "archived_at", valueType: "dateTime" },
+              { title: "日线截至", dataIndex: "latest_day" },
+              { title: "操作", fixed: "right", render: (_, row) => (
+                <Space>
+                  <Button type="link" onClick={() => onOpenStock({ ...row, day: row.latest_day })}>总览</Button>
+                  <Button loading={restore.isPending && restore.variables === row.symbol}
+                    onClick={() => restore.mutate(row.symbol)}>恢复自选</Button>
+                </Space>
+              ) },
+            ]}
+          />
+        )
+      ) : <>
       <ProCard bordered style={{ marginBottom: 14 }} bodyStyle={{ padding: "12px 16px" }}>
         <div className="gl-watchlist-groups-bar">
           <div className="gl-chip-list">
@@ -823,6 +906,8 @@ export function WatchlistPage({
           ),
         }}
       />
+
+      </>}
 
       {/* 添加自选股右侧抽屉 */}
       <Drawer

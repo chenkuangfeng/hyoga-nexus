@@ -184,6 +184,11 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         """返回我的自选列表与自定义分组统计。"""
         return watchlist.list_watchlist(db)
 
+    @app.get("/api/v1/watchlist/archived")
+    def archived_watchlist(db: Connection = authenticated):
+        """返回已归档自选及本地日线日期。"""
+        return watchlist.list_archived(db)
+
     @app.post("/api/v1/watchlist/refresh")
     def refresh_watchlist_quotes(
         data: watchlist.QuoteRefreshRequest | None = None, db: Connection = authenticated

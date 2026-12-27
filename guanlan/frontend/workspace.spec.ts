@@ -86,6 +86,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       created_at: "2026-12-26T06:00:00Z",
     },
   ];
+  let archivedStock: any;
   const watchlistItems: any[] = [
     {
       symbol: "HK.00700",
@@ -247,6 +248,15 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     if (!loggedIn) {
       return route.fulfill({ status: 401, json: { detail: "login_required" } });
     }
+    if (path === "watchlist/items/HK.00700" && req.method() === "DELETE") {
+      archivedStock = watchlistItems.splice(watchlistItems.findIndex(i => i.symbol === "HK.00700"), 1)[0];
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (path === "watchlist/archived") {
+      return route.fulfill({ json: archivedStock ? [{
+        ...archivedStock, archived_at: "2026-12-27T01:00:00Z", groups: ["核心观察"],
+      }] : [] });
+    }
     if (path === "watchlist/items/HK.00700/collect" && req.method() === "POST") {
       return route.fulfill({ status: 202, json: { job_id: 93, reused: false } });
     }
@@ -293,6 +303,12 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       const body = req.postDataJSON();
       let added = 0;
       for (const sym of body.symbols as string[]) {
+        if (archivedStock?.symbol === sym) {
+          watchlistItems.unshift(archivedStock);
+          archivedStock = null;
+          added++;
+          continue;
+        }
         if (!watchlistItems.some((i) => i.symbol === sym)) {
           watchlistItems.unshift({
             symbol: sym,
@@ -633,6 +649,23 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByRole("columnheader", { name: "今开 / 最高 / 最低" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "成交量 / 成交额" })).toBeVisible();
   await page.getByRole("button", { name: /同步最新行情/ }).click();
+
+  const remove = async () => {
+    await page.getByRole("row").filter({ hasText: "腾讯控股" })
+      .getByRole("button", { name: /移\s*出/ }).click();
+    await page.getByRole("button", { name: "确认移出" }).click();
+    await expect(page.getByRole("row").filter({ hasText: "腾讯控股" })).toHaveCount(0);
+  };
+  await remove();
+  await page.getByRole("button", { name: /撤\s*销/ }).click();
+  await expect(page.getByRole("row").filter({ hasText: "腾讯控股" })).toBeVisible();
+  await remove();
+  await page.getByRole("tab", { name: "已归档" }).click();
+  await expect(page.getByText("核心港股")).toBeVisible();
+  await page.getByRole("button", { name: "恢复自选" }).click();
+  await expect(page.getByText("暂无已归档的股票")).toBeVisible();
+  await page.getByRole("tab", { name: "当前自选" }).click();
+  await expect(page.getByRole("row").filter({ hasText: "腾讯控股" })).toBeVisible();
 
   // 2. 新建自定义分组并批量添加自选股
   await page.getByRole("button", { name: /新建分组/ }).click();

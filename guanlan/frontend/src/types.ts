@@ -187,6 +187,7 @@ export interface StockOverview {
     name: string;
     note: string;
     added_at: string | null;
+    archived_at?: string | null;
     in_watchlist: boolean;
     group_ids: number[];
     groups: { id: number; name: string }[];

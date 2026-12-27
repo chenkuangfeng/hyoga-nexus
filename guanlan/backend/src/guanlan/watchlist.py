@@ -505,6 +505,22 @@ def _valid_group_ids(db: Connection, group_ids: list[int]) -> list[int]:
     return [gid for gid in unique if gid in existing]
 
 
+def _lock_symbol(db: Connection, symbol: str) -> None:
+    """同一证券跨表移动时即使目标行尚不存在也要互斥。"""
+    db.execute("SELECT pg_advisory_xact_lock(7315, hashtext(%s))", (symbol,))
+
+
+def list_archived(db: Connection) -> list[dict]:
+    """按移出时间返回归档与本地日线截至日期，不触发联网。"""
+    return db.execute(
+        """SELECT a.symbol, a.name, a.note, a.added_at, a.archived_at,
+                  (SELECT max(day) FROM daily_bar WHERE symbol=a.symbol) AS latest_day,
+                  ARRAY(SELECT name FROM watchlist_group WHERE id=ANY(a.group_ids)
+                        ORDER BY sort_order, id) AS groups
+           FROM watchlist_archive a ORDER BY archived_at DESC, symbol"""
+    ).fetchall()
+
+
 def add_items(db: Connection, data: WatchlistAddRequest) -> dict:
     """批量添加或更新自选股，并绑定指定的自定义分组。"""
     symbols = list(dict.fromkeys(s.strip().upper() for s in data.symbols))
@@ -519,9 +535,20 @@ def add_items(db: Connection, data: WatchlistAddRequest) -> dict:
     }
     note = data.note.strip()
     added = 0
-    for sym in symbols:
+    # 固定批量加锁顺序，避免两批重叠代码反向等待。
+    for sym in sorted(symbols):
+        _lock_symbol(db, sym)
+        archived = db.execute(
+            "DELETE FROM watchlist_archive WHERE symbol=%s RETURNING name, note, group_ids",
+            (sym,),
+        ).fetchone()
+        groups = valid_groups
+        saved_note = note
+        if archived:
+            saved_note = note or archived["note"]
+            groups = _valid_group_ids(db, valid_groups + archived["group_ids"])
         market = sym.split(".")[0]
-        name = daily_names.get(sym) or known_names.get(sym) or ""
+        name = (archived and archived["name"]) or daily_names.get(sym) or known_names.get(sym) or ""
         res = db.execute(
             """INSERT INTO watchlist_item(symbol, market, name, note)
                VALUES(%s, %s, %s, %s)
@@ -529,11 +556,11 @@ def add_items(db: Connection, data: WatchlistAddRequest) -> dict:
                SET note = CASE WHEN %s <> '' THEN %s ELSE watchlist_item.note END,
                    name = CASE WHEN watchlist_item.name = '' AND %s <> '' THEN %s ELSE watchlist_item.name END
                RETURNING (xmax = 0) AS inserted""",
-            (sym, market, name, note, note, note, name, name),
+            (sym, market, name, saved_note, note, note, name, name),
         ).fetchone()
         if res and res["inserted"]:
             added += 1
-        for gid in valid_groups:
+        for gid in groups:
             db.execute(
                 """INSERT INTO watchlist_item_group(symbol, group_id)
                    VALUES(%s, %s) ON CONFLICT DO NOTHING""",
@@ -574,11 +601,22 @@ def update_item(
 
 
 def remove_item(db: Connection, symbol: str) -> bool:
-    """将证券移出自选（级联清理分组关系，不删除已入库历史数据）。"""
+    """先锁定当前行并保存关注信息，再级联清理当前分组关系。"""
     sym = symbol.strip().upper()
-    deleted = db.execute(
-        "DELETE FROM watchlist_item WHERE symbol=%s", (sym,)
-    ).rowcount
+    _lock_symbol(db, sym)
+    if not db.execute(
+        "SELECT 1 FROM watchlist_item WHERE symbol=%s FOR UPDATE", (sym,)
+    ).fetchone():
+        return False
+    db.execute(
+        """INSERT INTO watchlist_archive(symbol,market,name,note,added_at,group_ids)
+           SELECT symbol,market,name,note,added_at,
+                  ARRAY(SELECT group_id FROM watchlist_item_group
+                        WHERE symbol=%s ORDER BY group_id)
+           FROM watchlist_item WHERE symbol=%s""",
+        (sym, sym),
+    )
+    deleted = db.execute("DELETE FROM watchlist_item WHERE symbol=%s", (sym,)).rowcount
     if deleted:
         audit(db, "watchlist_removed")
         return True
@@ -759,9 +797,12 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         return None
 
     item_row = db.execute(
-        """SELECT symbol, market, name, note, added_at
-           FROM watchlist_item WHERE symbol=%s""",
-        (sym,),
+        """SELECT symbol, market, name, note, added_at, NULL::timestamptz AS archived_at,
+                  NULL::bigint[] AS group_ids FROM watchlist_item WHERE symbol=%s
+           UNION ALL
+           SELECT symbol, market, name, note, added_at, archived_at, group_ids
+           FROM watchlist_archive WHERE symbol=%s""",
+        (sym, sym),
     ).fetchone()
     authorized_symbols = set(daily_symbols(db))
     if not item_row and sym not in authorized_symbols:
@@ -772,10 +813,10 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         groups = db.execute(
             """SELECT g.id, g.name
                FROM watchlist_group g
-               JOIN watchlist_item_group m ON m.group_id = g.id
-               WHERE m.symbol = %s
+               WHERE g.id = ANY(%s::bigint[]) OR g.id IN
+                     (SELECT group_id FROM watchlist_item_group WHERE symbol=%s)
                ORDER BY g.sort_order ASC, g.id ASC""",
-            (sym,),
+            (item_row["group_ids"], sym),
         ).fetchall()
 
     daily_source_row = db.execute(
@@ -893,7 +934,8 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
             "name": resolved_name,
             "note": item_row["note"] if item_row else "",
             "added_at": item_row["added_at"] if item_row else None,
-            "in_watchlist": bool(item_row),
+            "archived_at": item_row["archived_at"] if item_row else None,
+            "in_watchlist": bool(item_row and not item_row["archived_at"]),
             "group_ids": [g["id"] for g in groups],
             "groups": groups,
         },

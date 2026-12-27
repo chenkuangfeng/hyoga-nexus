@@ -346,7 +346,7 @@ export function StockOverviewPage({
             loading={addWatchlistMutation.isPending}
             onClick={() => addWatchlistMutation.mutate()}
           >
-            加入我的自选
+            {item.archived_at ? "恢复自选" : "加入我的自选"}
           </Button>
         ),
         <Button key="schedules" icon={<ScheduleOutlined />} onClick={onGoToSchedules}>
@@ -357,6 +357,11 @@ export function StockOverviewPage({
         </Button>,
       ]}
     >
+      {item.archived_at && (
+        <Alert showIcon type="info" style={{ marginBottom: 16 }}
+          message={`已归档 · 停止自选自动采集 · ${daily.summary.latest_day ? "本地日线截至 " + daily.summary.latest_day : "暂无本地日线"}`}
+        />
+      )}
       <div className="gl-stats-grid">
         <ProCard bordered>
           <Statistic

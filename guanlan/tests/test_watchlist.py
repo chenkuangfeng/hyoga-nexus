@@ -417,11 +417,30 @@ def test_watchlist_crud_and_schedule_integration(cfg, monkeypatch):
         )
         assert c.get("analysis/stocks/SZ.000001").status_code == 404
 
-        # 删除分组保留股票；移出自选后不再返回总览
+        # 删除分组保留股票；移出后仍可查看本地总览
         assert c.delete(f"watchlist/groups/{g2['id']}").is_success
         assert len(c.get("watchlist").json()["items"]) == 2
         assert c.delete("watchlist/items/SH.600519").is_success
         assert len(c.get("watchlist").json()["items"]) == 1
+        archived = c.get("watchlist/archived").json()
+        assert len(archived) == 1 and archived[0]["groups"] == ["核心观察"]
+        assert archived[0]["note"] == "长期跟踪"
+        assert archived[0]["latest_day"]
+        item = c.get("analysis/stocks/SH.600519").json()["item"]
+        assert item["archived_at"] and not item["in_watchlist"]
+        assert item["group_ids"] == [g1["id"]]
+        assert c.post("watchlist/items/SH.600519/collect").status_code == 404
+        assert c.delete("watchlist/items/SH.600519").status_code == 404
+        payload = {"symbols": ["SH.600519"]}
+        assert c.post("watchlist/items", json=payload).json()["added"] == 1
+        assert c.get("watchlist/archived").json() == []
+        restored = c.get("analysis/stocks/SH.600519").json()["item"]
+        assert restored["in_watchlist"] and not restored["archived_at"]
+        assert restored["group_ids"] == [g1["id"]] and restored["note"] == "长期跟踪"
+        assert c.delete("watchlist/items/SH.600519").is_success
+        assert c.delete(f"watchlist/groups/{g1['id']}").is_success
+        assert c.post("watchlist/items", json=payload).is_success
+        assert c.get("analysis/stocks/SH.600519").json()["item"]["group_ids"] == []
 
 
 def test_missing_quote_refresh(cfg, monkeypatch):
