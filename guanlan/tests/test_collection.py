@@ -2193,3 +2193,81 @@ def test_single_incremental_and_force(cfg, browser, monkeypatch):
             assert len(calls) == 3
         else:
             assert not calls
+
+
+@pytest.mark.parametrize("provider", ["ifind", "tushare_pro"])
+def test_licensed_daily(cfg, browser, monkeypatch, provider):
+    """凭据加密、手动探测、计划取数和停用均走独立库与替身接口。"""
+    from guanlan.collection.catalog import candidates
+
+    assert provider not in candidates("auto", "日线", "SH")
+    assert candidates(provider, "日线", "HK") == []
+    assert browser.post("research/probe/" + provider).json()["status"] == "credential_missing"
+    day = str(DAY - timedelta(days=2))
+    calls = []
+
+    def respond(self, request, **kwargs):
+        if request.url.host == "testserver":
+            return original(self, request, **kwargs)
+        calls.append(request.url.host)
+        assert request.method == "POST"
+        body = json.loads(request.content)
+        if provider == "ifind":
+            assert request.url.host == "quantapi.51ifind.com"
+            if request.url.path.endswith("/get_access_token"):
+                assert request.headers["refresh_token"] == "sample-secret"
+                return httpx.Response(200, request=request, json={"data": {"access_token": "short-token"}})
+            assert request.headers["access_token"] == "short-token"
+            assert body["codes"] == "600519.SH" and body["functionpara"]["CPS"] == "1"
+            data = {"errorcode": 0, "tables": [{"thscode": "600519.SH", "time": [day],
+                    "table": {"open": [5], "high": [7], "low": [4], "close": [6],
+                              "volume": [10000], "amount": [56000]}}]}
+        else:
+            assert request.url.host == "api.tushare.pro"
+            assert body["token"] == "sample-secret" and body["params"]["ts_code"] == "600519.SH"
+            data = {"code": 0, "data": {"fields": body["fields"].split(","),
+                    "items": [["600519.SH", day.replace("-", ""), 5, 7, 4, 6, 100, 56]]}}
+        return httpx.Response(200, request=request, json=data)
+
+    original = httpx.Client.send
+    monkeypatch.setattr(httpx.Client, "send", respond)
+    secret = {"name": provider, "value": "sample-secret"}
+    assert browser.post("credentials", json=secret).is_success
+    assert not calls
+    report = browser.get("research")
+    assert report.json()["licensed"][provider]["configured"]
+    assert "sample-secret" not in report.text
+    with cfg.db() as db:
+        assert b"sample-secret" not in bytes(db.execute("SELECT encrypted FROM provider_secret").fetchone()["encrypted"])
+        db.execute("DELETE FROM collection_pace")
+    assert browser.post("research/probe/" + provider).json()["status"] == "ok"
+    assert len(calls) == (2 if provider == "ifind" else 1)
+    plan = {"source": provider, "datasets": ["日线"], "symbols": [SYMBOL], "markets": ["SH"], "years": 1}
+    assert browser.patch("schedules/prices", json={"collection": plan}).is_success
+    assert browser.post("schedules/prices/run", headers={"Idempotency-Key": provider}).is_success
+    assert jobs.run_one(cfg)
+    rows = browser.get("datasets/日线").json()["rows"]
+    assert rows, browser.get("schedules/prices/logs").json()
+    assert rows[0]["provider"] == provider
+    assert float(rows[0]["body"]["amount"]) == 56000
+    assert float(rows[0]["body"]["volume"]) == 10000
+    assert "sample-secret" not in browser.get("workspace").text
+    assert browser.post("credentials", json={**secret, "value": "replacement"}).is_success
+    assert not browser.get("research").json()["health"][provider].get("probe")
+    assert browser.put("research/options", json={"disabled": [provider]}).is_success
+    assert browser.post("research/probe/" + provider).status_code == 409
+
+
+@pytest.mark.parametrize("provider", ["ifind", "tushare_pro"])
+def test_licensed_errors(provider):
+    """平台拒绝不得暴露响应正文；跨证券返回不能冒充当前股票。"""
+    from guanlan.collection.licensed import daily
+
+    cache = {"provider": provider, "token": "sample", "access": "sample"}
+    for payload, error in [
+        ({"code": -1, "errorcode": -1, "msg": "private"}, "source_rejected"),
+        ({"code": 0, "errorcode": 0, "tables": [{"thscode": "000001.SZ"}],
+          "data": {"fields": ["ts_code"], "items": [["000001.SZ"]]}}, "identity"),
+    ]:
+        with pytest.raises(ValueError, match=f"^{error}$"):
+            list(daily(lambda *a, data=payload, **kw: response(data), "日线", "SH", [SYMBOL], DAY, DAY, cache))

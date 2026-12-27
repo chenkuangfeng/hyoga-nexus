@@ -5,6 +5,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
+from ..collection import licensed
 from ..collection.catalog import FEEDS
 from ..service import audit
 from . import probes, quality
@@ -16,7 +17,7 @@ class Options(BaseModel, extra="forbid"):
     disabled: list[str]
 
 
-def router(authenticated):
+def router(authenticated, cfg):
     """共享工作台身份、写请求校验和事务范围。"""
     api = APIRouter(prefix="/api/v1/research")
 
@@ -27,13 +28,18 @@ def router(authenticated):
                 "options"
             ],
         }
+        configured = {r["name"] for r in db.execute("SELECT name FROM provider_secret")}
+        view["licensed"] = {
+            name: {"configured": name in configured, "can_save": bool(cfg.master_key)}
+            for name in licensed.NAMES
+        }
         view["health"] = health(db)
         return view
 
     @api.post("/probe/{provider}")
     def probe(provider: str, db: Connection = authenticated):
         audit(db, "research_probe")
-        return probes.probe(db, provider)
+        return probes.probe(db, provider, cfg)
 
     @api.put("/options")
     def options(data: Options, db: Connection = authenticated):

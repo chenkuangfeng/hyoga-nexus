@@ -7,7 +7,7 @@ import httpx
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
-from ..collection import feeds
+from ..collection import feeds, licensed
 from ..market import SourceError
 from ..market.pacing import cooldown, reserve
 from ..market.providers import tencent
@@ -17,6 +17,7 @@ from ..market.windows import ZONE, cutoff
 from .sources import allowed
 
 SAMPLES = {
+    **dict.fromkeys(licensed.NAMES, "日线"),
     "akshare": "个股新闻",
     "csindex": "中证调样公告",
     "tencent": "日线",
@@ -30,8 +31,8 @@ SAMPLES = {
 }
 
 
-def probe(db, provider):
-    """每源只允许一次底层请求。正缓存五分钟，负缓存一分钟，429 沿用共享冷却。"""
+def probe(db, provider, cfg):
+    """每源仅一次样本请求，iFinD 另需一次令牌兑换。正缓存五分钟，负缓存一分钟，429 沿用共享冷却。"""
     from ..collection import engine
 
     if provider not in SAMPLES:
@@ -55,16 +56,22 @@ def probe(db, provider):
         if not reserve(db, provider, 60):
             return {**result, "status": "waiting"}
         with httpx.Client(timeout=8, follow_redirects=False) as client:
-            called = False
+            cache = {}
+            if provider in licensed.NAMES:
+                try:
+                    cache.update(provider=provider, token=licensed.credential(db, cfg, provider))
+                except ValueError as exc:
+                    raise SourceError(str(exc)) from None
+            remaining = 2 if provider == "ifind" else 1
 
             def call(url, **kwargs):
-                nonlocal called
-                if called:
+                nonlocal remaining
+                if not remaining:
                     raise ValueError("probe_budget")
-                called = True
+                remaining -= 1
                 if url:
                     return client.request(
-                        "POST" if "data" in kwargs else "GET", url, **kwargs
+                        "POST" if "data" in kwargs or "json" in kwargs else "GET", url, **kwargs
                     ).raise_for_status()
 
             if provider == "tencent":
@@ -79,7 +86,7 @@ def probe(db, provider):
                     [symbol] if ds not in ("日历", "汇率", "中证调样公告") else [],
                     start,
                     end,
-                    {},
+                    cache,
                 )
                 for row in rows:
                     _, day, sid, _ = engine.normalize(ds, "SH", row)
@@ -101,6 +108,8 @@ def probe(db, provider):
         result["status"] = "network_error"
     except SourceError as exc:
         result["status"] = str(exc)
+    except ValueError as exc:
+        result["status"] = str(exc) if str(exc) in {"credential_invalid", "source_rejected"} else "invalid_response"
     except Exception:  # noqa: BLE001 -- 不将第三方响应或进程输出写入审计
         result["status"] = "invalid_response"
     db.execute(

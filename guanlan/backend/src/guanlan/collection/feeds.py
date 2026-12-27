@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 
 from ..market.providers.bse import quote_symbol
 from ..market.windows import ZONE
-from . import bao_worker, calendars, events, feeds_ext, hongkong, public
+from . import bao_worker, calendars, events, feeds_ext, hongkong, licensed, public
 from .catalog import STATEMENTS
 
 
@@ -641,6 +641,7 @@ def baostock(call, ds, market, symbols, start, end, cache):
 
 
 ADAPTERS = {
+    **dict.fromkeys(licensed.NAMES, licensed.daily),
     "akshare": public.extract,
     "csindex": public.extract,
     "tencent": tencent,

@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import Field, model_validator
 
 from ..service import TaskScope
+from . import licensed
 from .events import REPORTS, STOCK_FILTERS
 from .public_catalog import DATASETS, DEFAULTS
 
@@ -39,6 +40,7 @@ SOURCES = {
     "eastmoney": "东方财富",
     "sina": "新浪",
     "ths": "同花顺",
+    **licensed.NAMES,
     "baostock": "BaoStock",
     "exchange_calendars": "本地交易日历（沪港）",
     "cninfo": "巨潮资讯",
@@ -50,6 +52,7 @@ ASHARE = "SH SZ BJ"
 ALL = "SH SZ BJ HK"
 STATEMENTS = {"利润表": "benefit", "资产负债表": "debt", "现金流量表": "cash"}
 FEEDS = {
+    **{name: {"日线": STOCK} for name in licensed.NAMES},
     "akshare": {n: spec.markets for n, spec in DATASETS.items() if spec.scope != "notice"},
     "csindex": {"中证调样公告": "SH"},
     "cninfo": {
@@ -293,7 +296,7 @@ def candidates(source: str, ds: str, market: str) -> list[str]:
     if ds in DERIVED and source != "csv":
         return ["local"] if market in available_markets(source, ds) else []
     # 东财日线包含成交额、换手率、振幅与涨跌幅，优先于基础价格源。
-    providers = list(FEEDS) if source == "auto" else [source]
+    providers = [p for p in FEEDS if p not in licensed.NAMES] if source == "auto" else [source]
     if source == "auto" and ds == "日线":
         providers.sort(key=lambda p: {"eastmoney": 0, "baostock": 1}.get(p, 2))
     if source == "auto" and ds in ("复权因子", "交易状态"):

@@ -1,3 +1,4 @@
+import { useSources } from "./SourceManager";
 import { datasetLabel, onlineDatasetsForGroup, ready, useCatalog } from "../collection";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -85,6 +86,7 @@ export function ScheduleConfigDrawer({
   const [delay, setDelay] = useState(2);
   const [rate, setRate] = useState(60);
   const { data: catalog } = useCatalog(Boolean(task));
+  const { data: sources } = useSources(Boolean(task));
   const [source, setSource] = useState("auto");
   const [allMembers, setAllMembers] = useState(false);
   const [targets, setTargets] = useState<Record<string, string[]>>({});
@@ -150,12 +152,16 @@ export function ScheduleConfigDrawer({
     return !values.length || values.length > 20 || values.some((v) =>
       ["index", "fund", "bond"].includes(kind) ? !/^[0-9]{6}$/.test(v) : !v.trim() || v.length > 32);
   });
-  const scopeError = wide && (!exchanges.length || !datasets.includes(requiredDataset) ||
+  const account = sources?.licensed?.[source];
+  const accountError = !account ? "" : sources?.options.disabled.includes(source)
+    ? "该平台已停用，请在来源管理中启用"
+    : !account.can_save || !account.configured ? "请先在来源管理中配置平台凭据" : "";
+  const scopeError = accountError || (wide && (!exchanges.length || !datasets.includes(requiredDataset) ||
     exchanges.some(m => !catalog?.options[requiredDataset]?.[source]?.includes(m)) ||
     datasets.some(ds => !exchanges.some(m => catalog?.options[ds]?.[source]?.includes(m))))
     ? "请选择" + requiredDataset + "和来源支持的市场，每个数据集至少匹配一个市场" : invalidKind ? "请填写 1 至 20 个" + targetLabels[invalidKind] + "，代码为六位数字" : catalog && !onlineChoices.length
     ? "本组暂不支持联网采集"
-    : !datasets.length ? "请至少选择一个数据集" : "";
+    : !datasets.length ? "请至少选择一个数据集" : "");
 
   const watchMarkets = useMemo(
     () => [...new Set(watchSymbols.map((s) => s.split(".")[0]).filter(Boolean))],
@@ -310,7 +316,12 @@ export function ScheduleConfigDrawer({
       ([k]) =>
         k !== "csv" && onlineChoices.some((d) => catalog?.options[d]?.[k]?.length),
     )
-    .map(([value, label]) => ({ value, label }));
+    .map(([value, label]) => {
+      const platform = sources?.licensed?.[value];
+      const status = sources?.options.disabled.includes(value) ? "已停用"
+        : platform?.configured && platform.can_save ? "已配置" : "未配置";
+      return { value, label: platform ? `${label} · ${status}` : label };
+    });
 
   return (
     <Drawer
@@ -379,6 +390,9 @@ export function ScheduleConfigDrawer({
             />
           </Form.Item>
 
+          {account && <Alert showIcon type="warning" style={{marginBottom: 16}}
+            message="授权平台仅提供沪深 A 股不复权日线"
+            description="执行、重试和历史补采可能消耗平台额度。请核对采集范围、回溯年限和账号限速。"/>}
           <Form.Item
             label="采集数据集"
             required

@@ -27,6 +27,7 @@ from . import (
     events,
     feeds,
     indicators,
+    licensed,
     query,
     universe,
 )
@@ -971,6 +972,7 @@ def _adapter_error(exc: Exception) -> str:
         if isinstance(exc, (ValueError, SourceError))
         and str(exc)
         in {
+            "credential_missing", "credential_invalid", "source_rejected",
             "unsupported_source",
             "rate_limited",
             "no_data",
@@ -1180,12 +1182,14 @@ def run(cfg, task):
     start = start_date(end, plan["years"])
     results = []
     cache = {"targets": plan.get("targets", {})}
+    # 凭据只在本次执行中复用，不进入任务载荷、进度或通用适配器缓存。
+    auth = {}
 
     def call(url, **kwargs):
         gate(cfg, task, progress, source)
         if url is None:
             return None
-        response = client.request("POST" if "data" in kwargs else "GET", url, **kwargs)
+        response = client.request("POST" if "data" in kwargs or "json" in kwargs else "GET", url, **kwargs)
         if response.status_code == 429:
             wait = retry_seconds(response.headers.get("Retry-After"))
             with cfg.db() as db:
@@ -1756,7 +1760,12 @@ def run(cfg, task):
                                 guard(db, task, progress)
                                 incoming = indicators.derive(db, window)
                         else:
-                            incoming = fetcher.extract_data(window, call, cfg.inbox, cache)
+                            if source in licensed.NAMES and not auth:
+                                with cfg.db() as db:
+                                    auth.update(provider=source, token=licensed.credential(db, cfg, source))
+                            incoming = fetcher.extract_data(
+                                window, call, cfg.inbox, auth if source in licensed.NAMES else cache
+                            )
                         seen_days: set[tuple[str, str]] = set()
                         received_in_window = False
                         for n, row in enumerate(incoming):

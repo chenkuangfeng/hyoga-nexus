@@ -26,7 +26,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import jobs, market, purge, schedules, service, stocks, watchlist
 from .background import background
-from .collection import coverage, engine, monitor, quality, query, universe
+from .collection import coverage, engine, licensed, monitor, quality, query, universe
 from .collection.catalog import Selection, supported
 from .config import Settings
 from .research.api import router as research_router
@@ -145,7 +145,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             yield db
 
     authenticated = Depends(session, scope="function")
-    app.include_router(research_router(authenticated))
+    app.include_router(research_router(authenticated, cfg))
     app.include_router(screening_router(authenticated))
     app.include_router(scoring_router(authenticated))
 
@@ -440,6 +440,8 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
           ON CONFLICT(name) DO UPDATE SET encrypted=excluded.encrypted""",
             (data.name, encrypted),
         )
+        if data.name in licensed.NAMES:
+            db.execute("DELETE FROM research_probe WHERE provider=%s", (data.name,))
         service.audit(db, "credential_saved")
         return {"ok": True}
 

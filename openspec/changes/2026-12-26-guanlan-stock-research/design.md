@@ -184,3 +184,6 @@ POST /api/v1/watchlist/refresh 返回 202 和 job_id，空范围不派发。按�
 
 ## 自选评分与执行计划
 按证券代码关联 scores/query 当前版本最近评分日的综合分，分组筛选后分页前排序。仅数据中心挂载 MarketCoverage。
+
+## 授权来源设计
+固定 HTTPS 接口，复用 provider_secret 加密存储、来源开关、出站守卫和日线校验。iFinD 按任务换取访问令牌，Tushare 直接使用 Token。探测限一只样本，iFinD 另需一次鉴权。凭据轮换清除探测缓存。自动路由排除授权源，密钥和上游正文不进入日志或响应。

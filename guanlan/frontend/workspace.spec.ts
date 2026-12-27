@@ -88,6 +88,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   ];
   let archivedStock: any;
   let purged = false;
+  let configured = false;
   const watchlistItems: any[] = [
     {
       symbol: "HK.00700",
@@ -449,6 +450,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
           target_kinds: { 行业日线: "industry" },
           public: ["行业日线", "日历", "证券", "历史成分", "六类池", "龙虎榜"],
           names: {
+            ifind: "同花顺 iFinD", tushare_pro: "Tushare Pro",
             akshare: "AKShare 公开数据",
             baostock: "BaoStock",
             eastmoney: "东方财富",
@@ -484,7 +486,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
           options: {
             行业日线: { auto: ["SH"], akshare: ["SH"] },
             日历: { auto: ["HK"], csv: ["HK"] },
-            日线: { auto: ["SH", "SZ", "BJ", "HK"], tencent: ["SH", "SZ", "BJ", "HK"], csv: ["SH", "HK"] },
+            日线: { ifind: ["SH", "SZ"], tushare_pro: ["SH", "SZ"], auto: ["SH", "SZ", "BJ", "HK"], tencent: ["SH", "SZ", "BJ", "HK"], csv: ["SH", "HK"] },
             指数: { auto: ["SH", "SZ", "HK"], eastmoney: ["SH", "SZ", "HK"] },
             行情快照: { auto: ["SH", "SZ", "BJ", "HK"], tencent: ["SH", "SZ", "BJ", "HK"] },
             盘口档位: { csv: ["SH", "HK"] },
@@ -540,8 +542,14 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       records.push(decodeURIComponent(path));
       return route.fulfill({ json: { total: 0, configured: true, rows: [] } });
     }
+    if (path === "credentials") {
+      configured = req.postDataJSON().name === "ifind" && req.postDataJSON().value === "mock-refresh";
+      return route.fulfill({json:{ok:true}});
+    }
     if (path === "research") {
-      return route.fulfill({json: {options: {disabled: []}, health: {eastmoney: {attempts: 1, failed: 0}, baostock: {attempts: 0, failed: 0}}}});
+      return route.fulfill({json: {options: {disabled: []},
+        licensed: {ifind: {configured,can_save:true}, tushare_pro: {configured:true,can_save:true}},
+        health: {ifind:{attempts:0,failed:0},tushare_pro:{attempts:0,failed:0},eastmoney: {attempts: 1, failed: 0}, baostock: {attempts: 0, failed: 0}}}});
     }
     if (path === "schedules/prices/logs") {
       return route.fulfill({ json: jobs.filter((job) => job.schedule_code === "prices") });
@@ -924,11 +932,24 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByText("全市场日线覆盖")).toHaveCount(0);
   await expect(page.getByText("已注册计划任务")).toHaveCount(0);
   await page.getByRole("button", { name: "来源管理" }).click();
+  const manager = page.getByRole("dialog", {name:"来源管理"});
+  await manager.getByRole("button", {name:"配置凭据"}).click();
+  await page.getByLabel("refresh_token").fill("mock-refresh");
+  await page.getByRole("button", {name:"加密保存"}).click();
+  await expect(manager.getByText("已配置", {exact:true})).toHaveCount(2);
+  await manager.getByLabel("搜索来源").fill("证券宝");
+  await expect(manager.getByText("Tushare Pro")).toHaveCount(0);
+  await manager.getByLabel("搜索来源").clear();
   await expect(page.getByRole("dialog").getByText("东方财富", { exact: true })).toBeVisible();
   await expect(page.getByRole("dialog").getByText("eastmoney")).toBeVisible();
   await expect(page.getByRole("dialog").getByText("证券宝", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   const pricesRow = page.getByRole("row").filter({ hasText: "行情与交易" }).first();
+  await pricesRow.getByRole("button", { name: /配置/ }).click();
+  await page.locator(".ant-select[aria-label='数据来源']").click();
+  await page.locator(".ant-select-item-option").filter({hasText:"同花顺 iFinD · 已配置"}).click();
+  await expect(page.getByText("授权平台仅提供沪深 A 股不复权日线")).toBeVisible();
+  await page.getByRole("button", { name: /取.*消/ }).last().click();
   await pricesRow.getByRole("button", { name: "历史日志" }).click();
   const priceLogs = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
   await expect(priceLogs.getByText(summary, { exact: true })).toBeVisible();
