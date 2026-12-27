@@ -264,7 +264,7 @@ export function TrendPanel({
     v = valuation[0]?.body,
     info = events["证券"]?.[0]?.body;
   const price = (n?: number | null) => formatPrice(n, s.currency);
-  // 和自选列表采用同一快照优先级，跨日时不混用上一交易日的量价。
+  // 详情对比快照与日线日期，跨日时不混用上一交易日的量价。
   const snapshot = data.snapshot;
   const snap =
     snapshot &&
@@ -282,8 +282,8 @@ export function TrendPanel({
         change_pct: numeric(snap.change_pct),
         turnover: numeric(snap.turnover),
         amplitude: numeric(snap.amplitude),
-        volume: numeric(snap.volume ?? snap.cum_volume),
-        amount: numeric(snap.amount ?? snap.cum_amount),
+        volume: numeric(snap.cum_volume),
+        amount: numeric(snap.cum_amount),
       }
     : b;
   const prev = snap

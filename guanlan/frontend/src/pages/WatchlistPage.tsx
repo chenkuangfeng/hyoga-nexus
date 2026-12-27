@@ -497,10 +497,8 @@ export function WatchlistPage({
       sorter: (a, b) => (a.latest_close ?? -Infinity) - (b.latest_close ?? -Infinity),
       render: (_, item) => {
         const timeLabel = item.quote_at
-          ? `快照 ${new Date(item.quote_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-          : item.latest_day
-            ? `收盘 ${item.latest_day.slice(5)}`
-            : syncing ? "同步中" : "待同步";
+          ? `${item.latest_day?.slice(5)} ${new Date(item.quote_at).toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit" })}`
+          : syncing ? "同步中" : "待同步";
         return (
           <div className="gl-tabular">
             <Typography.Text

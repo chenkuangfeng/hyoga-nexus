@@ -82,7 +82,7 @@ DATASET_TABLES: dict[str, str] = {
 if set(DATASET_TABLES) != set(OWNER) or len(set(DATASET_TABLES.values())) != len(OWNER):
     raise RuntimeError("dataset_tables_mismatch")
 
-# 按交易日只保留当日最新一条的快照数据集（计算 identity_key 时用日期替代精确时间戳）。
+# 仅拉当日的数据集，保留粒度由 identity_components 决定。
 DAILY_LATEST_DATASETS: frozenset[str] = frozenset(
     {
         *(n for n, s in DATASETS.items() if s.day == "-" and s.scope not in ("quarter", "daily")),
@@ -100,7 +100,7 @@ DAILY_LATEST_DATASETS: frozenset[str] = frozenset(
 )
 
 # 各数据集的增量更新策略：
-# - daily_latest : 实时/当日快照，仅拉当日并按交易日覆盖最新 1 条
+# - daily_latest : 实时/当日快照，仅拉当日
 # - watermark_3d : 高频时序（分钟/逐笔），按水位线回看 3 天增量
 # - watermark_7d : 日频时序/榜单/公告，按水位线回看 7 天增量，回溯年数扩大时自动补齐前段
 # - period_upsert: 财报/股东/低频事件，直接拉最新窗口做 UPSERT
@@ -170,9 +170,9 @@ def table_columns(dataset: str) -> list[tuple[str, str]]:
 
 
 def identity_components(dataset: str, symbol: str, business_date: str, row: dict) -> list:
-    """构造无 provider 的稳定业务主键分量；快照类按交易日折叠，每天仅留最新 1 条。"""
+    """构造无 provider 的稳定业务主键分量；行情快照跨日按证券唯一。"""
     if dataset == "行情快照":
-        return [symbol, business_date]
+        return [symbol]
     if dataset == "热榜":
         return [row.get("list_id"), business_date, row.get("rank")]
     if dataset == "汇率":

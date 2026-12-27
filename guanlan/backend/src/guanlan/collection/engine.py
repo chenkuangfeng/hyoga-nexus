@@ -280,7 +280,13 @@ def gate(cfg, task, progress, source):
 
 
 def normalize(ds, market, row):
-    """按字典检查业务键和数值，保留来源独有字段。快照类按交易日折叠为当日唯一键。"""
+    """按字典检查业务键和数值，保留来源独有字段。行情快照统一使用股和元。"""
+    if ds == "行情快照":
+        for alias in ("volume", "amount"):
+            value = row.pop(alias, None)
+            if value is not None:
+                row.setdefault("cum_" + alias, value)
+        row.pop("raw_volume", None)
     spec = SCHEMA[ds]
     sid = row.get("security_id", "")
     if row.get("exchange", market) != market:
@@ -537,7 +543,7 @@ def store(db, task, ds, market, source, rows):
         ]
     )
     # 当前快照缺失字段不继承旧统计，休市记录不能沿用旧时段。
-    replace_row = ds in ("日历", "市场汇总", "六类池") or (
+    replace_row = ds in ("行情快照", "日历", "市场汇总", "六类池") or (
         source != "csv" and (ds in DERIVED or ds in ("交易状态", "热门题材榜", "题材龙头"))
     )
     values = {
@@ -558,13 +564,17 @@ def store(db, task, ds, market, source, rows):
         lhs_compare += f', "{tbl}".provider'
         rhs_compare += ", EXCLUDED.provider"
 
+    # 同时到达的任务由数据库在行锁内比较报价时间，允许同一时刻更正。
+    freshness = ""
+    if ds == "行情快照":
+        freshness = 'AND EXCLUDED.quote_at >= quote_snapshot.quote_at'
     sql = f"""
         INSERT INTO "{tbl}" ({insert_cols})
         SELECT {select_cols}
         FROM jsonb_to_recordset(%s) AS r({recordset_defs})
         ON CONFLICT (market, identity_key) DO UPDATE SET
           {", ".join(update_assigns)}
-        WHERE ({lhs_compare}) IS DISTINCT FROM ({rhs_compare})
+        WHERE ({lhs_compare}) IS DISTINCT FROM ({rhs_compare}) {freshness}
     """
     result = db.execute(sql, (market, source, task["id"], Jsonb(payload_rows)))
     return result.rowcount
@@ -1079,6 +1089,10 @@ def run(cfg, task):
                             if len(batch_by_key) >= 100000 and key not in batch_by_key:
                                 raise ValueError("invalid_batch")
                             received_in_window = True
+                            if ds == "行情快照" and key in batch_by_key:
+                                previous = batch_by_key[key]["b"]["quote_at"]
+                                if datetime.fromisoformat(previous) > datetime.fromisoformat(body["quote_at"]):
+                                    continue
                             batch_by_key[key] = {
                                 "k": key,
                                 "d": business,

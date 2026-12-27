@@ -123,10 +123,8 @@ export interface WatchlistItem {
   group_ids: number[];
   latest_day: string | null;
   quote_at?: string | null;
-  price_source?: "snapshot" | "daily" | null;
+  price_source?: "snapshot" | null;
   status?: string | null;
-  first_day: string | null;
-  bars: number;
   latest_close: number | null;
   prev_close: number | null;
   open?: number | null;
@@ -143,7 +141,6 @@ export interface WatchlistItem {
   checked_at: string | null;
   pe_ttm?: string | number | null;
   pb?: string | number | null;
-  datasets: Record<string, number>;
 }
 
 export interface WatchlistResponse {

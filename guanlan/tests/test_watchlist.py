@@ -94,7 +94,7 @@ def test_selection_without_markets_and_symbols():
         ("指数", "SZ", []),
     ]
 
-    # 快照类（行情快照/热榜/汇率）同一天不同时间戳折叠为同一个 identity_key，每天只留最新一条
+    # 行情快照跨日使用同一业务键，汇率仍按日折叠
     k1 = normalize(
         "行情快照",
         "SH",
@@ -103,7 +103,7 @@ def test_selection_without_markets_and_symbols():
     k2 = normalize(
         "行情快照",
         "SH",
-        {"security_id": "SH.600519", "quote_at": "2026-12-25T14:55:00+08:00", "last": "1520"},
+        {"security_id": "SH.600519", "quote_at": "2026-12-26T14:55:00+08:00", "last": "1520"},
     )[0]
     assert k1 == k2
 
@@ -476,7 +476,7 @@ def test_watchlist_crud_and_schedule_integration(cfg, monkeypatch):
 
 
 def test_missing_quote_refresh(cfg, monkeypatch):
-    """仅补取当前自选中的指定股票，快照扩展字段在列表中可见。"""
+    """仅补取当前自选中的指定股票，快照独立字段在列表中可见。"""
     calls = []
 
     def fetch(client, url, **kwargs):
@@ -485,6 +485,7 @@ def test_missing_quote_refresh(cfg, monkeypatch):
         for key, value in {
             1: "贵州茅台", 2: "600519", 3: "1500", 4: "1490", 5: "1495",
             6: "100", 30: "20261225150000", 33: "1510", 34: "1480", 37: "1500",
+            31: "10", 32: "0.67", 38: "2", 39: "18", 43: "3", 46: "1.2",
         }.items():
             parts[key] = value
         return httpx.Response(
@@ -506,6 +507,12 @@ def test_missing_quote_refresh(cfg, monkeypatch):
         assert items["SH.600519"]["latest_close"] == 1500
         assert items["SH.600519"]["volume"] == 10000
         assert items["SH.600519"]["amount"] == 15000000
+        quote = items["SH.600519"]
+        assert quote["pe_ttm"] == 18 and quote["pb"] == 1.2
+        assert quote["change_pct"] == 0.67 and quote["change"] == 10
+        assert quote["turnover"] == 0.02 and quote["amplitude"] == 0.03
+        with cfg.db() as db:
+            assert db.execute("SELECT extra FROM quote_snapshot").fetchone()["extra"] == {}
         assert items["HK.00700"]["latest_close"] is None
 
         # 快照有独立任务外键，清理后同一股票重新加入不得复用旧快照或旧备注。

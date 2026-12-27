@@ -147,7 +147,7 @@ def cninfo(call, ds, market, symbols, start, end, cache):
 
 
 def tencent(call, ds, market, symbols, start, end, cache):
-    """读取逐证券快照，港股成交量单位与沪深京分开，原始量不强行换算。"""
+    """读取逐证券快照，港股成交量单位与沪深京分开，统一为股和元。"""
     for symbol in symbols:
         key = symbol.lower().replace(".", "")
         text = call("https://qt.gtimg.cn/q=" + key).content.decode("gb18030")
@@ -201,13 +201,12 @@ def tencent(call, ds, market, symbols, start, end, cache):
                 "open": parts[5],
                 "high": parts[33],
                 "low": parts[34],
-                "raw_volume": parts[6],
                 "status": parts[40],
                 "name": _opt(1),
                 "change": _opt(31),
                 "change_pct": ratio(_opt(32)),
-                "volume": vol_shares,
-                "amount": amt_yuan,
+                "cum_volume": vol_shares,
+                "cum_amount": amt_yuan,
                 "turnover": ratio(_opt(38)),
                 "pe_ttm": _opt(39),
                 "amplitude": ratio(_opt(43)),

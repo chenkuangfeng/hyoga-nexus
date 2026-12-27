@@ -146,265 +146,32 @@ def _latest_collected_names(db: Connection, symbols: list[str]) -> dict[str, str
     return {r["symbol"]: r["name"] for r in rows if r["name"]}
 
 
-def _collected_dataset_counts(
-    db: Connection, symbols: list[str]
-) -> dict[str, dict[str, int]]:
-    """汇总每只自选股在各独立业务表中的记录数（用于自选列表展示）。"""
-    if not symbols:
-        return {}
-    counts: dict[str, dict[str, int]] = {}
-    for ds in OVERVIEW_DATASETS:
-        if ds == "日线":
-            continue
-        tbl = table_name(ds)
-        rows = db.facts(
-            tbl,
-            f"""SELECT symbol, count(*)::integer AS n
-                FROM "{tbl}"
-                WHERE symbol = ANY(%s)
-                GROUP BY symbol""",
-            (symbols,),
-            symbols=set(symbols),
-        ).fetchall()
-        for row in rows:
-            if row["n"] > 0:
-                counts.setdefault(row["symbol"], {})[ds] = row["n"]
-    return counts
-
-
-def _latest_snapshots_and_valuations(
-    db: Connection, symbols: list[str]
-) -> tuple[dict[str, dict], dict[str, dict]]:
-    """直读独立表 quote_snapshot 与 valuation_daily 的最新记录。"""
-    if not symbols:
-        return {}, {}
-    snap_rows = db.execute(
-        """SELECT DISTINCT ON (symbol)
-                  symbol, business_date, provider, quote_at,
-                  last, prev_close, open, high, low, cum_volume, cum_amount, status, extra, updated_at
-           FROM quote_snapshot
-           WHERE symbol = ANY(%s)
-           ORDER BY symbol, business_date DESC, updated_at DESC""",
-        (symbols,),
-    ).fetchall()
-    val_rows = db.execute(
-        """SELECT DISTINCT ON (symbol) symbol, business_date, provider,
-                  CASE WHEN upper(COALESCE(basis, '')) IN ('TTM', 'TTM/MRQ', '') THEN pe END AS pe_ttm,
-                  pb, extra
-           FROM valuation_daily
-           WHERE symbol = ANY(%s)
-           ORDER BY symbol, business_date DESC, updated_at DESC""",
-        (symbols,),
-    ).fetchall()
-    snapshots = {
-        r["symbol"]: {
-            "business_date": r["business_date"],
-            "provider": r["provider"],
-            "quote_at": r["quote_at"],
-            "updated_at": r["updated_at"],
-            "body": {
-                **(r["extra"] or {}),
-                "last": _serialize_val(r["last"]),
-                "prev_close": _serialize_val(r["prev_close"]),
-                "open": _serialize_val(r["open"]),
-                "high": _serialize_val(r["high"]),
-                "low": _serialize_val(r["low"]),
-                "volume": _serialize_val(r["cum_volume"]) if r["cum_volume"] is not None
-                else (r["extra"] or {}).get("volume"),
-                "amount": _serialize_val(r["cum_amount"]) if r["cum_amount"] is not None
-                else (r["extra"] or {}).get("amount"),
-                "status": r["status"],
-            },
-        }
-        for r in snap_rows
-    }
-    valuations = {
-        r["symbol"]: {
-            "business_date": r["business_date"],
-            "provider": r["provider"],
-            "body": {
-                **(r["extra"] or {}),
-                "pe_ttm": _serialize_val(r["pe_ttm"]),
-                "pb": _serialize_val(r["pb"]),
-            },
-        }
-        for r in val_rows
-    }
-    return snapshots, valuations
-
-
 def list_watchlist(db: Connection) -> dict:
-    """返回完整自选视图：自定义分组列表 + 融合最新快照、日线与估值的当前股票情况列表。"""
+    """读取自选基本信息与唯一快照。无报价时保留证券，行情和估值缺值保持为空。"""
     groups = list_groups(db)
-    raw_items = db.execute(
-        """SELECT w.symbol, w.market, w.name, w.note, w.added_at,
-                  ds.name AS daily_name, ds.checked_at,
-                  COALESCE(
-                    (SELECT array_agg(m.group_id ORDER BY m.group_id)
-                     FROM watchlist_item_group m WHERE m.symbol = w.symbol),
-                    ARRAY[]::bigint[]
-                  ) AS group_ids
+    items = db.execute(
+        """SELECT w.symbol, w.market, w.note, w.added_at,
+                  coalesce(nullif(w.name, ''), q.name, '') AS name,
+                  q.updated_at AS checked_at,
+                  ARRAY(SELECT group_id FROM watchlist_item_group
+                        WHERE symbol = w.symbol ORDER BY group_id) AS group_ids,
+                  q.business_date AS latest_day, q.quote_at, q.provider, q.status,
+                  CASE WHEN q.id IS NOT NULL THEN 'snapshot' END AS price_source,
+                  CASE WHEN w.market = 'HK' THEN 'HKD' ELSE 'CNY' END AS currency,
+                  q.last AS latest_close, q.prev_close, q.open, q.high, q.low, q.change,
+                  q.change_pct * 100 AS change_pct, q.amplitude, q.turnover,
+                  q.cum_volume AS volume, q.cum_amount AS amount, q.pe_ttm, q.pb
            FROM watchlist_item w
-           LEFT JOIN daily_source ds ON ds.symbol = w.symbol
+           LEFT JOIN quote_snapshot q ON q.market = w.market AND q.symbol = w.symbol
            ORDER BY w.added_at DESC, w.symbol ASC"""
     ).fetchall()
-    from .market.repository import latest
-
-    symbols = [r["symbol"] for r in raw_items]
-    summaries = latest(db, symbols)
-    for item in raw_items:
-        bar = summaries[item["symbol"]]
-        item.update(
-            {
-                k: bar[k]
-                for k in ("bars", "first_day", "currency", "provider", "prev_close")
-            }
-        )
-        item.update(
-            bar_prev_close=bar["previous_close"],
-            latest_day=bar["day"],
-            latest_close=bar["closing"],
-            bar_open=bar["opening"],
-        )
-        item.update(
-            {
-                "bar_" + k: bar[k]
-                for k in (
-                    "high",
-                    "low",
-                    "change",
-                    "change_pct",
-                    "amplitude",
-                    "volume",
-                    "raw_volume",
-                    "amount",
-                    "turnover",
-                )
-            }
-        )
-    fallback_names = _latest_collected_names(db, symbols)
-    ds_counts = _collected_dataset_counts(db, symbols)
-    snapshots, valuations = _latest_snapshots_and_valuations(db, symbols)
-
-    items: list[dict] = []
-    for row in raw_items:
-        sym = row["symbol"]
-        snap = snapshots.get(sym)
-        sb = snap["body"] if snap else {}
-        resolved_name = (
-            row["name"]
-            or row["daily_name"]
-            or fallback_names.get(sym)
-            or (str(sb.get("name")) if sb.get("name") else "")
-        )
-
-        bar_day = row["latest_day"]
-        snap_day = snap["business_date"] if snap else None
-        use_snap = bool(
-            snap
-            and _num(sb.get("last")) is not None
-            and (bar_day is None or (snap_day is not None and snap_day >= bar_day))
-        )
-
-        if use_snap:
-            latest_price = _num(sb.get("last"))
-            prev_close = _num(sb.get("prev_close")) or _num(row["prev_close"])
-            open_price = _num(sb.get("open"))
-            high_price = _num(sb.get("high"))
-            low_price = _num(sb.get("low"))
-            change = _num(sb.get("change"))
-            if change is None and latest_price is not None and prev_close is not None:
-                change = round(latest_price - prev_close, 4)
-            snap_pct = _num(sb.get("change_pct"))
-            change_pct = (
-                round(snap_pct * 100, 2)
-                if snap_pct is not None
-                else (
-                    round((latest_price - prev_close) / prev_close * 100, 2)
-                    if latest_price is not None and prev_close and prev_close > 0
-                    else None
-                )
-            )
-            amplitude = _num(sb.get("amplitude"))
-            volume = _num(sb.get("volume")) or _num(sb.get("raw_volume"))
-            amount = _num(sb.get("amount"))
-            turnover = _num(sb.get("turnover"))
-            price_source = "snapshot"
-            latest_day = snap_day
-            quote_at = snap["quote_at"]
-            provider = snap["provider"]
-        else:
-            latest_price = _num(row["latest_close"])
-            prev_close = _num(row["bar_prev_close"]) or _num(row["prev_close"])
-            open_price = _num(row["bar_open"])
-            high_price = _num(row["bar_high"])
-            low_price = _num(row["bar_low"])
-            change = _num(row["bar_change"])
-            if change is None and latest_price is not None and prev_close is not None:
-                change = round(latest_price - prev_close, 4)
-            bar_pct = _num(row["bar_change_pct"])
-            change_pct = (
-                round(bar_pct * 100, 2)
-                if bar_pct is not None
-                else (
-                    round((latest_price - prev_close) / prev_close * 100, 2)
-                    if latest_price is not None and prev_close and prev_close > 0
-                    else None
-                )
-            )
-            amplitude = _num(row["bar_amplitude"])
-            volume = _num(row["bar_volume"]) or _num(row["bar_raw_volume"])
-            amount = _num(row["bar_amount"])
-            turnover = _num(row["bar_turnover"])
-            price_source = "daily" if latest_price is not None else None
-            latest_day = bar_day
-            quote_at = None
-            provider = row["provider"]
-
-        counts = dict(ds_counts.get(sym, {}))
-        bars = row["bars"] or 0
-        if bars > 0:
-            counts["日线"] = bars
-
-        val = valuations.get(sym)
-        val_body = val["body"] if val else {}
-        pe_ttm = _num(val_body.get("pe_ttm")) or _num(sb.get("pe_ttm"))
-        pb = _num(val_body.get("pb")) or _num(sb.get("pb"))
-
-        items.append(
-            {
-                "symbol": sym,
-                "market": row["market"],
-                "name": resolved_name,
-                "note": row["note"],
-                "added_at": row["added_at"],
-                "group_ids": list(row["group_ids"] or []),
-                "latest_day": latest_day,
-                "quote_at": quote_at,
-                "price_source": price_source,
-                "status": sb.get("status") if use_snap else None,
-                "first_day": row["first_day"],
-                "bars": bars,
-                "latest_close": latest_price,
-                "prev_close": prev_close,
-                "open": open_price,
-                "high": high_price,
-                "low": low_price,
-                "change": change,
-                "change_pct": change_pct,
-                "amplitude": amplitude,
-                "volume": volume,
-                "amount": amount,
-                "turnover": turnover,
-                "currency": row["currency"]
-                or ("HKD" if row["market"] == "HK" else "CNY"),
-                "provider": provider,
-                "checked_at": row["checked_at"],
-                "pe_ttm": pe_ttm,
-                "pb": pb,
-                "datasets": counts,
-            }
-        )
+    fallback = _latest_collected_names(db, [i["symbol"] for i in items if not i["name"]])
+    for item in items:
+        if not item["name"]:
+            item["name"] = fallback.get(item["symbol"], "")
+        for key, value in item.items():
+            if isinstance(value, Decimal):
+                item[key] = float(value)
 
     return {
         "groups": groups,

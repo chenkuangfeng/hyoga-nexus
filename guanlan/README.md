@@ -4,7 +4,7 @@
 
 「我的分析」提供[策略选股与策略管理](docs/design/screening.md)，「数据中心」提供[数据监控与日线数据](docs/design/coverage.md)和数据浏览。
 
-[来源管理和质量报告](docs/design/research.md)分别位于计划任务与数据浏览。升级前停止旧服务并备份，再运行 `uv run alembic upgrade head`。迁移 020 导出[十项行情和指标](docs/design/warehouse.md)到本地 Parquet，021 删除空模板与旧日线视图。若模板被误写，升级将中止并保留数据。升级前须确认运行账号可写仓库目录，有足够空间容纳旧库、导出文件和临时数据。
+[来源管理和质量报告](docs/design/research.md)分别位于计划任务与数据浏览。升级前停止旧服务并备份，再运行 `uv run alembic upgrade head`。迁移 020 导出[十项行情和指标](docs/design/warehouse.md)到本地 Parquet，021 删除空模板与旧日线视图，模板非空则中止。022 每股只保留最新行情快照，回退无法恢复已删除的旧快照，需使用升级前的备份。升级前须确认运行账号可写仓库目录，有足够空间容纳旧库、导出文件和临时数据。
 
 ## 在另一台 PC 上从源码调试
 

@@ -434,6 +434,13 @@ P1,行情快照,双,按需,盘中,行情商,"security_id,quote_at",cum_amount,�
 P1,行情快照,双,按需,盘中,行情商,"security_id,quote_at",volume_ratio,量比,十进制,按适用性
 P1,行情快照,双,按需,盘中,行情商,"security_id,quote_at",delay_seconds,延时秒数,整数,按适用性
 P1,行情快照,双,按需,盘中,行情商,"security_id,quote_at",status,行情状态,文本,按适用性
+P1,行情快照,双,按需,盘中,行情商,"security_id,quote_at",name,证券名称,文本,按适用性
+P1,行情快照,双,按需,盘中,行情商,"security_id,quote_at",change,涨跌额,元/股,按适用性
+P1,行情快照,双,按需,盘中,行情商,"security_id,quote_at",change_pct,涨跌幅,十进制,按适用性
+P1,行情快照,双,按需,盘中,行情商,"security_id,quote_at",turnover,换手率,十进制,按适用性
+P1,行情快照,双,按需,盘中,行情商,"security_id,quote_at",pe_ttm,滚动市盈率,十进制,按适用性
+P1,行情快照,双,按需,盘中,行情商,"security_id,quote_at",pb,市净率,十进制,按适用性
+P1,行情快照,双,按需,盘中,行情商,"security_id,quote_at",amplitude,振幅,十进制,按适用性
 P1,指数估值,双,公共,日,指数商,"index_id,trade_date,method",index_id,指数,文本,键必填
 P1,指数估值,双,公共,日,指数商,"index_id,trade_date,method",trade_date,交易日,日期,键必填
 P1,指数估值,双,公共,日,指数商,"index_id,trade_date,method",method,加权方法,文本,键必填
