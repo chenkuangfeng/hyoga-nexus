@@ -11,6 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlencode
 
+from ..market.providers.bse import quote_symbol
 from ..market.windows import ZONE
 from . import bao_worker, calendars, events, feeds_ext, hongkong, public
 from .catalog import STATEMENTS
@@ -153,9 +154,11 @@ def tencent(call, ds, market, symbols, start, end, cache):
     """行情按最多 50 只批量获取，按响应代码映射，缺项由任务层报告。"""
     size = QUOTE_BATCH_SIZE if ds in ("行情快照", "交易状态") and market != "HK" else 1
     for offset in range(0, len(symbols), size):
-        keys = {
-            sym.lower().replace(".", ""): sym for sym in symbols[offset : offset + size]
-        }
+        # 同一批可能同时包含北交所新旧代码。按出站代码验明身份后分发给原请求。
+        keys: dict[str, list[str]] = {}
+        for sym in symbols[offset : offset + size]:
+            key = quote_symbol(sym).lower().replace(".", "")
+            keys.setdefault(key, []).append(sym)
         text = call("https://qt.gtimg.cn/q=" + ",".join(keys)).content.decode("gb18030")
         for line in text.splitlines():
             if not line.strip() or line.startswith("v_pv_none="):
@@ -164,13 +167,14 @@ def tencent(call, ds, market, symbols, start, end, cache):
             if not match or match[1] not in keys:
                 raise ValueError("identity")
             key = match[1]
-            symbol = keys.pop(key)
+            targets = keys.pop(key)
             parts = match[2].split("~")
             if not match[2]:
                 continue
             if len(parts) < 41 or parts[2] != key[2:]:
                 raise ValueError("identity")
-            yield _quote_row(parts, symbol, market, ds)
+            for symbol in targets:
+                yield _quote_row(parts, symbol, market, ds)
 
 
 def _quote_row(parts, symbol, market, ds):

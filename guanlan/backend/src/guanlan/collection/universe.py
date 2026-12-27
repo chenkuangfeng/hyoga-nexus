@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 
+from ..market.providers.bse import history_start
 from ..market.windows import start_date
 from .catalog import available_markets
 from .status import suspensions
@@ -112,7 +113,7 @@ def missing(
     listing = db.execute(
         "SELECT list_date FROM a_share WHERE symbol=%s", (symbol,)
     ).fetchone()
-    start = max(start, (listing or {}).get("list_date") or start)
+    start = history_start(symbol, max(start, (listing or {}).get("list_date") or start))
     bounds = {"lo": min(days, default=None), "hi": max(days, default=None)}
     calendar = verified_calendar
     if calendar is None:
@@ -208,6 +209,8 @@ def scheduled_gaps(
         if not listing:
             return []
     start = max(start, (listing or {}).get("list_date") or start)
+    if dataset == "日线":
+        start = history_start(symbol, start)
     if start > end:
         return []
     days = set() if force else {

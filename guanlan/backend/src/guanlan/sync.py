@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 
 from . import market
 from .market.pacing import cooldown
+from .market.providers.bse import history_start
 
 
 def heartbeat(db: Connection, task: dict, progress: int) -> bool:
@@ -56,7 +57,7 @@ def collect(settings, task, client, symbol, result, check, authorize):
     router = market.DailyRouter(
         requests_per_minute=task["payload"]["rate"], blocked=blocked, on_limit=cool_down
     )
-    start = market.start_date(to, result["years"])
+    start = history_start(symbol, market.start_date(to, result["years"]))
     repair = task["payload"].get("repair")
     intervals = market.windows(start, to, bounds.get("requested_from"), bounds.get("latest"))
     if "daily_ranges" in task:

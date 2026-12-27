@@ -6,6 +6,7 @@ from functools import partial
 import httpx
 
 from ..contracts import RawDaily, SourceError
+from .bse import quote_symbol
 
 PRIMARY = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
 SECONDARY = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
@@ -14,7 +15,7 @@ SECONDARY = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
 def _fetch(
     url: str, client: httpx.Client, symbol: str, start: date, end: date
 ) -> RawDaily:
-    market, code = symbol.split(".")
+    market, code = quote_symbol(symbol).split(".")
     key = market.lower() + code
     response = client.get(url, params={"param": f"{key},day,{start},{end},640,"})
     obj = response.raise_for_status().json()
