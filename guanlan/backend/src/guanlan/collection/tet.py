@@ -60,6 +60,10 @@ class Fetcher:
         q: Window, call: Callable, inbox: str, cache: dict
     ) -> Iterable[dict]:
         """所有请求经过调用方提供的出站守卫，本地文件只读固定目录。"""
+        if cache.get("closing_batch"):
+            from .closing import extract
+
+            return extract(q, call)
         if q.provider == "csv":
             return feeds.files(inbox, q.dataset, q.market)
         return feeds.ADAPTERS[q.provider](

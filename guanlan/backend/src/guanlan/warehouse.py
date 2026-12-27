@@ -383,8 +383,8 @@ class WarehouseConnection(Connection):
         ).fetchall()
         self._mark(table, rows)
 
-    def merge(self, table: str, rows: list[dict], *, replace: bool = False) -> int:
-        """按日线或通用业务键合并批次。重复业务键取批内最后值，未改变的行不发布。"""
+    def merge(self, table: str, rows: list[dict], *, replace: bool = False, changes: dict | None = None) -> int:
+        """按日线或通用业务键合并批次。重复业务键取批内最后值，未改变的行不发布。changes 可按证券累计实写行数。"""
         if not rows:
             return 0
         cols = COLUMNS[table]
@@ -482,6 +482,9 @@ class WarehouseConnection(Connection):
             WHEN NOT MATCHED THEN INSERT BY NAME
             RETURNING merge_action,symbol,{day}"""
         changed = con.execute(query, arrays).fetchall()
+        if changes is not None:
+            for _, symbol, _ in changed:
+                changes[symbol] = changes.get(symbol, 0) + 1
         self._mark(table, changed)
         return len(changed)
 

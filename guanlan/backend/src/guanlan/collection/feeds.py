@@ -151,7 +151,7 @@ QUOTE_BATCH_SIZE = 50
 
 def tencent(call, ds, market, symbols, start, end, cache):
     """行情按最多 50 只批量获取，按响应代码映射，缺项由任务层报告。"""
-    size = QUOTE_BATCH_SIZE if ds == "行情快照" and market != "HK" else 1
+    size = QUOTE_BATCH_SIZE if ds in ("行情快照", "交易状态") and market != "HK" else 1
     for offset in range(0, len(symbols), size):
         keys = {
             sym.lower().replace(".", ""): sym for sym in symbols[offset : offset + size]

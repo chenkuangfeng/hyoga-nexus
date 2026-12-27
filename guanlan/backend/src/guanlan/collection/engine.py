@@ -20,7 +20,7 @@ from ..market.windows import ZONE, cutoff, start_date
 from ..research import sources
 from ..service import audit
 from ..warehouse import TABLES as PARQUET_TABLES
-from . import calendars, coverage, events, feeds, indicators, query, universe
+from . import calendars, closing, coverage, events, feeds, indicators, query, universe
 from .catalog import (
     DERIVED,
     OWNER,
@@ -136,6 +136,14 @@ def enqueue(
         payload["market_symbols"] = payload.pop("watchlist_symbols")
         payload["initialize"] = initialize
         payload["end"] = payload["daily_end"]
+        if "交易状态" in selection["datasets"] and not initialize and trigger == "manual":
+            previous = db.execute(
+                """SELECT state,payload->>'end' AS cutoff FROM job
+                   WHERE schedule_code='universe' AND payload->'selection'->'datasets' ? '交易状态'
+                   ORDER BY id DESC LIMIT 1"""
+            ).fetchone()
+            if previous and previous["state"] == "cancelled" and previous["cutoff"] == payload["end"]:
+                payload["resume_status"] = True
 
     if repairs:
         payload["repairs"] = frozen
@@ -458,7 +466,7 @@ def normalize(ds, market, row):
     return identity, business, sid, row
 
 
-def store_daily(db, task, market, source, rows):
+def store_daily(db, task, market, source, rows, *, changes=None):
     """非腾讯日线（东财、BaoStock、CSV）按分区合并到 Parquet，主键不含 provider。"""
     currency = "HKD" if market == "HK" else "CNY"
     records = []
@@ -502,7 +510,7 @@ def store_daily(db, task, market, source, rows):
     if not records:
         return 0
     written = db.merge(
-        "daily_bar", [{**r, "provider": source, "job_id": task["id"]} for r in records]
+        "daily_bar", [{**r, "provider": source, "job_id": task["id"]} for r in records], changes=changes
     )
     if not task.get("payload", {}).get("repair"):
         for sym, day in sorted(first_days.items()):
@@ -510,7 +518,7 @@ def store_daily(db, task, market, source, rows):
     return written
 
 
-def store(db, task, ds, market, source, rows):
+def store(db, task, ds, market, source, rows, *, changes=None):
     """无版本直接 UPSERT 写入对应独立强类型业务表，主键不含 provider，内容未变不写盘。"""
     tbl = table_name(ds)
     cols = table_columns(ds)
@@ -553,6 +561,7 @@ def store(db, task, ds, market, source, rows):
                 }
                 for r in payload_rows
             ],
+            changes=changes,
             replace=source != "csv" and (ds in DERIVED or ds == "交易状态"),
         )
 
@@ -625,7 +634,12 @@ def store(db, task, ds, market, source, rows):
           {", ".join(update_assigns)}
         WHERE ({lhs_compare}) IS DISTINCT FROM ({rhs_compare}) {freshness}
     """
+    if changes is not None:
+        sql += " RETURNING symbol"
     result = db.execute(sql, (market, source, task["id"], Jsonb(payload_rows)))
+    if changes is not None:
+        for fact in result:
+            changes[fact["symbol"]] = changes.get(fact["symbol"], 0) + 1
     return result.rowcount
 
 
@@ -644,16 +658,15 @@ def _advance_cursors(
     db, ds: str, market: str, symbols: list[str], lo: date, hi: date
 ) -> None:
     keys = symbols or [""]
-    for sym in keys:
-        db.execute(
-            """INSERT INTO sync_cursor(dataset, market, symbol, earliest_date, latest_date, last_synced_at)
-               VALUES (%s, %s, %s, %s, %s, clock_timestamp())
+    db.execute(
+        """INSERT INTO sync_cursor(dataset, market, symbol, earliest_date, latest_date, last_synced_at)
+               SELECT %s, %s, code, %s, %s, clock_timestamp() FROM unnest(%s::text[]) AS t(code)
                ON CONFLICT (dataset, market, symbol) DO UPDATE SET
                  earliest_date = LEAST(sync_cursor.earliest_date, EXCLUDED.earliest_date),
                  latest_date = GREATEST(sync_cursor.latest_date, EXCLUDED.latest_date),
                  last_synced_at = clock_timestamp()""",
-            (ds, market, sym, lo, hi),
-        )
+        (ds, market, lo, hi, sorted(set(keys))),
+    )
 
 
 def _event_windows(start: date, end: date, earliest: date | None, latest: date | None):
@@ -768,6 +781,72 @@ def _collect_snapshot(cfg, task, progress: int, call, day: date, item: dict, ds:
             written += store(db, task, ds, market, source, list(rows.values()))
         guard(db, task, progress)
     item.update(received=sum(map(len, batches.values())), written=written)
+
+
+def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring):
+    """每批只提交已校验的证券，返回逐股结果。空缺交回原循环，不推进水位。"""
+    ds = task["dataset"]
+    source = task["vendor"]
+    market = members[0][:2]
+    with cfg.db() as db:
+        guard(db, task, progress)
+        wanted = closing.needed(db, ds, members, end, recurring)
+    outcomes = {s: {"skipped": "covered"} for s in members if s not in wanted}
+    if len(wanted) < 2:
+        return outcomes
+    window = fetcher.transform_query(source, ds, market, wanted, end, end)
+    accepted = {}
+    invalid = set()
+    try:
+        for row in fetcher.extract_data(window, call, cfg.inbox, {"closing_batch": True}):
+            symbol = row.get("security_id")
+            if symbol not in wanted:
+                raise ValueError("identity")
+            try:
+                fact = fetcher.transform_data(window, row)
+            except (ArithmeticError, KeyError, TypeError, ValueError):
+                invalid.add(symbol)
+                continue
+            if fact is not None:
+                accepted.setdefault(symbol, []).append(
+                    {"k": fact.key, "d": fact.business, "s": symbol, "b": fact.body}
+                )
+    except (ValueError, KeyError, IndexError, TypeError, ArithmeticError, httpx.HTTPError, SourceError) as exc:
+        # 身份冲突和权限拒绝沿用原策略，禁止通过备用入口绕过。
+        forbidden = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403)
+        reason = "network_error" if isinstance(exc, httpx.HTTPError) else "invalid_response"
+        if str(exc) in {"identity", "rate_limited"}:
+            reason = str(exc)
+        for symbol in wanted:
+            outcomes[symbol] = {"attempts": [{"provider": source, "error": reason, "batch": True}]}
+            if forbidden or reason == "identity":
+                outcomes[symbol]["error"] = reason
+        return outcomes
+    valid = {}
+    for symbol in wanted:
+        rows = accepted.get(symbol, [])
+        expected = 5 if ds == "资金分档" else 1
+        if symbol in invalid or len(rows) != expected or len({r["k"] for r in rows}) != expected:
+            outcomes[symbol] = {"attempts": [{"provider": source, "error": "incomplete", "batch": True}]}
+        else:
+            valid[symbol] = rows
+    if valid:
+        batch = [row for rows in valid.values() for row in rows]
+        changes = {}
+        with cfg.db() as db:
+            guard(db, task, progress)
+            if ds == "日线":
+                store_daily(db, task, market, source, batch, changes=changes)
+            else:
+                store(db, task, ds, market, source, batch, changes=changes)
+            _advance_cursors(db, ds, market, list(valid), end, end)
+            guard(db, task, progress)
+        for symbol, rows in valid.items():
+            outcomes[symbol] = {
+                "received": len(rows), "written": changes.get(symbol, 0),
+                "attempts": [{"provider": source, "error": None, "batch": True}],
+            }
+    return outcomes
 
 
 def run(cfg, task):
@@ -896,6 +975,20 @@ def run(cfg, task):
             guard(db, task, progress)
 
     tracker = task["dataset_tracker"] = DatasetProgress(parts, history_index, recurring, scheduled_days)
+    batches = {}
+    if wide and not initialize and not repair and not batch_repairs and not snapshot:
+        # 稀疏项不属于批量白名单，历史轮保留原有缺口区间。
+        batches = closing.groups(parts, plan["source"], history_index)
+    resume_status = wide and (
+        initialize or recurring or task["payload"].get("resume_status") or task.get("generation", 1) > 1
+    )
+    status_until = 0
+    status_done = set()
+    status_missing = {}
+    offline_batches = set()
+    history_until = history_index
+    history_covered = set()
+    outcomes = {}
     with CollectionClient(plan, before_retry, heartbeat) as client:
         for index, (ds, market, symbols, symbol) in enumerate(parts):
             if batch_repairs:
@@ -929,6 +1022,71 @@ def run(cfg, task):
                 item["symbol"] = f"{ds} · {batch_names[0]} 等 {len(batch_names)} 项"
             tracker.begin(index, item)
             task.pop("daily_ranges", None)
+            if historical:
+                if index >= history_until:
+                    history_until = closing.block_end(parts, index, len(parts))
+                    members = [part[3] for part in parts[index:history_until]]
+                    try:
+                        with cfg.db() as db:
+                            guard(db, task, progress)
+                            history_covered = closing.covered_history(
+                                db, ds, members, gap_start, gap_end,
+                            ) if len(members) > 1 else set()
+                    except Stopped:
+                        item["error"] = "scope_changed"
+                        break
+                if symbol in history_covered:
+                    item["skipped"] = "covered"
+                    continue
+            if ds == "交易状态" and resume_status and not historical:
+                if index >= status_until:
+                    status_until = closing.block_end(parts, index, history_index)
+                    members = [p[3] for p in parts[index:status_until]]
+                    status_missing.clear()
+                    preferred = candidates(plan["source"], ds, market)
+                    try:
+                        with cfg.db() as db:
+                            guard(db, task, progress)
+                            status_done = closing.covered_status(
+                                db, members, preferred[0], start, end, initialize, missing=status_missing,
+                            ) if preferred else set()
+                    except Stopped:
+                        item["error"] = "scope_changed"
+                        break
+                    if index in batches:
+                        # 只在首只尚未完成的证券处发送一次批量请求。
+                        pending = [s for s in batches.pop(index) if s not in status_done]
+                        if len(pending) > 1:
+                            batches[index + members.index(pending[0])] = pending
+                if symbol in status_done:
+                    item["skipped"] = "covered"
+                    continue
+            if index in batches and (ds, market) not in offline_batches:
+                source = closing.PROVIDERS[ds]
+                with cfg.db() as db:
+                    allowed = sources.allowed(db, source, ds)
+                if allowed:
+                    task["vendor"] = source
+                    try:
+                        outcomes = _closing_batch(
+                            cfg, task, progress, fetcher, call, batches[index], end, recurring,
+                        )
+                        # 整批网络失败后，本轮同市场同数据集不再反复等待批量入口超时。
+                        if any(
+                            r.get("attempts") and r["attempts"][0]["error"] == "network_error"
+                            and "error" not in r for r in outcomes.values()
+                        ):
+                            offline_batches.add((ds, market))
+                    except Stopped:
+                        item["error"] = "scope_changed"
+                        break
+                    finally:
+                        task.pop("vendor", None)
+            if symbol in outcomes:
+                outcome = outcomes.pop(symbol)
+                item.update(outcome)
+                if "received" in outcome or "skipped" in outcome or "error" in outcome:
+                    continue
             if symbol and ds == "日线" and not repair and plan["source"] != "csv":
                 with cfg.db() as db:
                     shared = (
@@ -1095,6 +1253,8 @@ def run(cfg, task):
                         )
 
                         gaps = None
+                        if initialize and ds == "交易状态" and source == "baostock":
+                            gaps = status_missing.get(symbol)
                         if (recurring or single) and (ds in ("估值", "资金分档") or (
                             ds == "交易状态" and source == "baostock"
                         )):
