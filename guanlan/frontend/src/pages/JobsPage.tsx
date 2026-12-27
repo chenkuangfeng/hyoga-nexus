@@ -452,7 +452,7 @@ export function JobsPage({
       }
     >
       <Drawer title="来源管理" width="min(680px, 100vw)" open={sourcesOpen} onClose={() => setSourcesOpen(false)}>
-        {sourcesOpen && <SourceManager />}
+        {sourcesOpen && <SourceManager names={catalog?.names} />}
       </Drawer>
       <div className="gl-stats-grid">
         <ProCard bordered>

@@ -372,6 +372,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         json: {
           public: ["日历", "证券", "历史成分", "六类池", "龙虎榜"],
           names: {
+            eastmoney: "东方财富",
             tencent: "腾讯",
             csv: "本地 CSV",
             cninfo: "巨潮资讯",
@@ -458,7 +459,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       return route.fulfill({ json: { total: 0, configured: true, rows: [] } });
     }
     if (path === "research") {
-      return route.fulfill({json: {options: {disabled: []}, health: {eastmoney: {attempts: 1, failed: 0}}}});
+      return route.fulfill({json: {options: {disabled: []}, health: {eastmoney: {attempts: 1, failed: 0}, baostock: {attempts: 0, failed: 0}}}});
     }
     if (path === "workspace") {
       return route.fulfill({
@@ -674,7 +675,9 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   // 4. 切换到计划任务：确认独立「实时与盘中」组存在、去掉了市场与股票范围输入、无联网源标明「暂不支持联网」
   await page.getByRole("link", { name: "计划任务" }).click();
   await page.getByRole("button", { name: "来源管理" }).click();
+  await expect(page.getByRole("dialog").getByText("东方财富", { exact: true })).toBeVisible();
   await expect(page.getByRole("dialog").getByText("eastmoney")).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("证券宝", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   const publicRow = page.getByRole("row").filter({ hasText: "基础与市场" }).first();
   await expect(publicRow).toContainText("全市场");

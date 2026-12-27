@@ -22,7 +22,7 @@ export type Dashboard = {
 const dateText = (v: string) => new Date(v).toLocaleString("zh-CN");
 
 /** 打开抽屉仅查看已记录健康状态，手动探测才会联网。 */
-export function SourceManager() {
+export function SourceManager({ names }: { names?: Record<string, string> }) {
   const report = useQuery({
     queryKey: ["collection", "research"],
     queryFn: () => request<Dashboard>("research"),
@@ -41,6 +41,7 @@ export function SourceManager() {
     onSuccess: () => report.refetch(),
   });
   const data = report.data;
+  const labels: Record<string, string> = { ...names, baostock: "证券宝" };
   if (!data)
     return report.isError ? (
       <Alert type="error" message={report.error.message} />
@@ -56,7 +57,8 @@ export function SourceManager() {
         renderItem={([name, h]) => (
           <List.Item>
             <Space wrap>
-              <strong>{name}</strong>
+              <strong>{labels[name] ?? name}</strong>
+              {labels[name] && labels[name] !== name && <Tag>{name}</Tag>}
               <Button
                 size="small"
                 disabled={act.isPending || data.options.disabled.includes(name)}
