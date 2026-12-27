@@ -442,6 +442,31 @@ def test_watchlist_crud_and_schedule_integration(cfg, monkeypatch):
         assert c.post("watchlist/items", json=payload).is_success
         assert c.get("analysis/stocks/SH.600519").json()["item"]["group_ids"] == []
 
+        # 当前自选、旧归档页面均不允许清除新一代数据。
+        path = "watchlist/archived/SH.600519"
+        old = {"archived_at": archived[0]["archived_at"]}
+        assert c.delete(path, params=old).status_code == 409
+        jid = c.post("watchlist/items/SH.600519/collect").json()["job_id"]
+        assert c.delete("watchlist/items/SH.600519").is_success
+        current = {"archived_at": c.get("watchlist/archived").json()[0]["archived_at"]}
+        assert c.delete(path, params=old).status_code == 409
+        assert c.delete(path, params=current).json()["detail"] == "archive_busy"
+        assert c.get("analysis/stocks/SH.600519").json()["daily"]["summary"]["bars_count"]
+        with cfg.db() as db:
+            db.execute("UPDATE job SET state='cancelled' WHERE id=%s", (jid,))
+        assert c.delete(path, params=current).is_success
+        assert c.delete(path, params=current).status_code == 409
+        assert c.get("analysis/stocks/SH.600519").status_code == 404
+        assert c.get("watchlist/archived").json() == []
+        assert c.get("analysis/stocks/HK.00700").json()["daily"]["summary"]["bars_count"]
+        with cfg.db() as db:
+            for table in ("daily_bar", "daily_source", "sync_cursor", "research_revision"):
+                assert not db.execute(f"SELECT FROM {table} WHERE symbol='SH.600519'").fetchone()
+            assert not db.execute("SELECT FROM job WHERE id=%s", (jid,)).fetchone()
+            assert not db.execute(
+                "SELECT FROM job WHERE payload::text LIKE '%SH.600519%' OR result::text LIKE '%SH.600519%'"
+            ).fetchone()
+
 
 def test_missing_quote_refresh(cfg, monkeypatch):
     """仅补取当前自选中的指定股票，快照扩展字段在列表中可见。"""
@@ -475,6 +500,19 @@ def test_missing_quote_refresh(cfg, monkeypatch):
         assert items["SH.600519"]["volume"] == 10000
         assert items["SH.600519"]["amount"] == 15000000
         assert items["HK.00700"]["latest_close"] is None
+
+        # 快照有独立任务外键，清理后同一股票重新加入不得复用旧快照或旧备注。
+        assert c.delete("watchlist/items/SH.600519").is_success
+        archived = c.get("watchlist/archived").json()[0]
+        assert c.delete(
+            "watchlist/archived/SH.600519", params={"archived_at": archived["archived_at"]}
+        ).is_success
+        with cfg.db() as db:
+            assert not db.execute("SELECT 1 FROM quote_snapshot").fetchone()
+            assert not db.execute("SELECT 1 FROM job WHERE payload ? 'symbols'").fetchone()
+        assert c.post("watchlist/items", json={"symbols": ["SH.600519"]}).is_success
+        fresh = next(i for i in c.get("watchlist").json()["items"] if i["symbol"] == "SH.600519")
+        assert fresh["latest_close"] is None and not fresh["note"] and not fresh["group_ids"]
 
 
 def test_collect_one_stock(cfg, monkeypatch):
@@ -557,7 +595,8 @@ def test_deployed_collection_catalog(monkeypatch, installed):
         assert supported({"source": "auto", "datasets": [ds]}) == (ds in expected)
 
 
-def test_sync_selected_group(cfg):
+@pytest.mark.parametrize("selected", [["realtime"], ["prices"], ["realtime", "prices"]])
+def test_sync_selected_group(cfg, selected):
     """仅所选分组的本市场个股数据进入队列。"""
     from guanlan.collection.catalog import PUBLIC, available_markets
 
@@ -566,11 +605,11 @@ def test_sync_selected_group(cfg):
         assert c.post("login", json={"password": "test-password"}).is_success
         assert c.post("watchlist/items", json={"symbols": ["SH.600519"]}).is_success
         path = "watchlist/items/SH.600519/collect"
-        request = {"groups": ["prices"]}
+        request = {"groups": selected}
         assert c.post(path, json=request).status_code == 202
         assert c.post(path, json=request).json()["reused"]
         with cfg.db() as db:
             assert jobs.claim(db)["payload"]["selection"]["datasets"] == [
-                ds for ds, group in OWNER.items()
-                if group == "prices" and ds not in PUBLIC and "SH" in available_markets("auto", ds)
+                ds for ds in OWNER
+                if OWNERS[ds].intersection(selected) and ds not in PUBLIC and "SH" in available_markets("auto", ds)
             ]

@@ -16,7 +16,7 @@ from psycopg import Connection
 from pydantic import BaseModel, Field, SecretStr
 from starlette.concurrency import run_in_threadpool
 
-from . import jobs, market, schedules, service, watchlist
+from . import jobs, market, purge, schedules, service, watchlist
 from .background import background
 from .collection import coverage, engine, query
 from .collection.catalog import Selection, supported
@@ -188,6 +188,18 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     def archived_watchlist(db: Connection = authenticated):
         """返回已归档自选及本地日线日期。"""
         return watchlist.list_archived(db)
+
+    @app.delete("/api/v1/watchlist/archived/{symbol}")
+    def purge_archived_stock(symbol: watchlist.SymbolStr, archived_at: datetime, db: Connection = authenticated):
+        """永久清理匹配该次移出的股票，旧页面不能删除新归档。"""
+        if archived_at.tzinfo is None:
+            raise HTTPException(422, "invalid_input")
+        try:
+            if not purge.purge_archive(db, symbol, archived_at):
+                raise HTTPException(409, "archive_changed")
+        except purge.ArchiveBusy as exc:
+            raise HTTPException(409, "archive_busy") from exc
+        return {"ok": True}
 
     @app.post("/api/v1/watchlist/refresh")
     def refresh_watchlist_quotes(

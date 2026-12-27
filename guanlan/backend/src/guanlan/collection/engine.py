@@ -23,6 +23,7 @@ from . import calendars, coverage, events, feeds, indicators, query
 from .catalog import (
     DERIVED,
     OWNER,
+    OWNERS,
     SCHEMA,
     available_markets,
     candidates,
@@ -60,7 +61,7 @@ def enqueue(db, code, key, trigger, *, repair: tuple[str, date] | None = None,
     ):
         watch_symbols = [
             r["symbol"]
-            for r in db.execute("SELECT symbol FROM watchlist_item ORDER BY symbol").fetchall()
+            for r in db.execute("SELECT symbol FROM watchlist_item ORDER BY symbol FOR SHARE").fetchall()
         ]
     if not resolve_targets(selection, watch_symbols):
         return None
@@ -137,9 +138,9 @@ def enqueue_stock(
         if not is_market_wide("auto", ds) and row["market"] in available_markets("auto", ds)
     ]
     if groups is not None:
-        if not groups or not groups.issubset({OWNER[ds] for ds in datasets}):
+        if not groups or not groups.issubset({group for ds in datasets for group in OWNERS[ds]}):
             raise ValueError("invalid_stock_groups")
-        datasets = [ds for ds in datasets if OWNER[ds] in groups]
+        datasets = [ds for ds in datasets if OWNERS[ds] & groups]
     active = db.execute(
         """SELECT id, payload->'selection'->'datasets' AS datasets FROM job WHERE kind='collection' AND schedule_code IS NULL
            AND state IN ('queued','running') AND payload->>'stock_symbol'=%s

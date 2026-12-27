@@ -14,6 +14,8 @@ export const queryClient = new QueryClient({
 });
 
 const ERROR_MESSAGES: Record<string, string> = {
+  archive_busy: "该股票仍有采集任务，请在任务中心取消或等待结束后重试",
+  archive_changed: "归档已变化，未删除数据。请刷新列表后重试",
   screen_duplicate: "策略名称已存在，请换一个名称",
   screen_scope_changed: "股票或分组已移除，请刷新后重试",
   invalid_stock_groups: "采集分组不可用，请刷新后重试",

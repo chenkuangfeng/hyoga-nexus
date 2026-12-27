@@ -81,6 +81,7 @@ interface WatchlistPageProps {
   }) => void;
   onGoToSchedules: () => void;
   onWatchlistMutated: () => void;
+  onPurged: (symbol: string) => void;
 }
 
 /**
@@ -92,6 +93,7 @@ export function WatchlistPage({
   colorScheme,
   onOpenStock,
   onWatchlistMutated,
+  onPurged,
 }: WatchlistPageProps) {
   const { message } = App.useApp();
   const [archived, setArchived] = useState(false);
@@ -153,12 +155,22 @@ export function WatchlistPage({
   const [selection, setSelection] = useState<string[] | null>(null);
   const catalogQuery = useCatalog(Boolean(syncItem));
   const catalog = catalogQuery.data;
-  const options = schedules
-    .filter(({ code }) => syncItem && catalog?.groups[code]?.some(
-      (ds) => !catalog.public.includes(ds) && catalog.auto_routes?.[ds]?.[syncItem.market]?.length,
-    ))
-    .map(({ code, name }) => ({ value: code, label: name }));
-  const codes = options.map(({ value }) => value);
+  const options = catalog && syncItem ? schedules.map(({ code, name }) => {
+    const datasets = catalog.groups[code] ?? [];
+    const individual = datasets.filter((ds) => !catalog.public.includes(ds));
+    const available = individual.filter((ds) => catalog.auto_routes?.[ds]?.[syncItem.market]?.length);
+    const hint = !datasets.length ? "暂无数据集"
+      : !individual.length ? "仅全市场或公共数据"
+      : !available.length ? "该市场暂无个股来源" : "";
+    return {
+      value: code,
+      disabled: !available.length || undefined,
+      label: <span>{name}{hint && <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>
+        {hint}
+      </Typography.Text>}</span>,
+    };
+  }) : [];
+  const codes = options.filter((option) => !option.disabled).map(({ value }) => value);
   const selected = codes.filter((code) => selection === null || selection.includes(code));
 
   const collectStock = useMutation({
@@ -262,6 +274,32 @@ export function WatchlistPage({
       invalidate();
     },
     onError: (e: Error) => message.error(e.message),
+  });
+
+  const [purgeTarget, setPurgeTarget] = useState<ArchivedStock | null>(null);
+  const purge = useMutation({
+    mutationFn: (row: ArchivedStock) => request(
+      `watchlist/archived/${encodeURIComponent(row.symbol)}?archived_at=${encodeURIComponent(row.archived_at)}`,
+      "DELETE",
+    ),
+    onSuccess: (result, row) => {
+      if (!result) return;
+      message.destroy(`archive-${row.symbol}`);
+      message.success(`${row.symbol} 的本地股票数据已彻底删除`);
+      onPurged(row.symbol);
+      setPurgeTarget(null);
+      for (const key of ["stock-overview", "market"]) {
+        queryClient.removeQueries({ queryKey: [key, row.symbol] });
+      }
+      queryClient.removeQueries({ queryKey: ["collection"], type: "inactive" });
+      void queryClient.invalidateQueries({ queryKey: ["schedule-logs"] });
+      invalidate();
+    },
+    onError: (e: Error) => {
+      message.error(e.message);
+      setPurgeTarget(null);
+      invalidate();
+    },
   });
 
   const restore = useMutation({
@@ -759,6 +797,8 @@ export function WatchlistPage({
                   <Button type="link" onClick={() => onOpenStock({ ...row, day: row.latest_day })}>总览</Button>
                   <Button loading={restore.isPending && restore.variables === row.symbol}
                     onClick={() => restore.mutate(row.symbol)}>恢复自选</Button>
+                  <Button danger type="link" disabled={restore.isPending}
+                    onClick={() => setPurgeTarget(row)}>彻底删除</Button>
                 </Space>
               ) },
             ]}
@@ -1137,6 +1177,19 @@ export function WatchlistPage({
         </Form>
       </Drawer>
       <Modal
+        title={`彻底删除 ${purgeTarget?.name ?? ""} ${purgeTarget?.symbol ?? ""}？`}
+        open={Boolean(purgeTarget)}
+        cancelText="取消"
+        okText="确认彻底删除"
+        okButtonProps={{ danger: true }}
+        confirmLoading={purge.isPending}
+        onCancel={() => !purge.isPending && setPurgeTarget(null)}
+        onOk={() => purgeTarget && purge.mutate(purgeTarget)}
+      >
+        <Alert type="warning" showIcon message="此操作无法撤销"
+          description="将清空该股的归档、备注、分组关联、历史行情、财务与其他采集记录、研究修订及同步进度。全市场任务以后仍可能重新采集公开数据。" />
+      </Modal>
+      <Modal
         title={`同步数据 · ${syncItem?.name ?? ""} ${syncItem?.symbol ?? ""}`}
         open={Boolean(syncItem)}
         okText="开始同步"
@@ -1147,14 +1200,14 @@ export function WatchlistPage({
         onOk={() => syncItem && collectStock.mutate({ symbol: syncItem.symbol, groups: selected })}
       >
         <Typography.Paragraph type="secondary">
-          按近 10 年范围增量更新，仅同步该股支持的联网个股数据。
+          按近 10 年增量更新，仅同步该股可用数据。公共数据请在计划任务中同步。
         </Typography.Paragraph>
-        {codes.length ? (
+        {options.length ? (
           <Space direction="vertical" size="middle">
             <Checkbox
-              checked={selected.length === codes.length}
+              checked={codes.length > 0 && selected.length === codes.length}
               indeterminate={selected.length > 0 && selected.length < codes.length}
-              disabled={collectStock.isPending}
+              disabled={!codes.length || collectStock.isPending}
               onChange={(e) => setSelection(e.target.checked ? null : [])}
             >
               全选（{selected.length}/{codes.length}）

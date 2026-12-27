@@ -87,6 +87,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     },
   ];
   let archivedStock: any;
+  let purged = false;
   const watchlistItems: any[] = [
     {
       symbol: "HK.00700",
@@ -252,10 +253,17 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       archivedStock = watchlistItems.splice(watchlistItems.findIndex(i => i.symbol === "HK.00700"), 1)[0];
       return route.fulfill({ json: { ok: true } });
     }
+    if (path === "watchlist/archived/SH.600000" && req.method() === "DELETE") {
+      expect(url.searchParams.get("archived_at")).toBe("2026-12-27T01:00:00Z");
+      purged = true;
+      return route.fulfill({ json: { ok: true } });
+    }
     if (path === "watchlist/archived") {
       return route.fulfill({ json: archivedStock ? [{
         ...archivedStock, archived_at: "2026-12-27T01:00:00Z", groups: ["核心观察"],
-      }] : [] });
+      }] : purged ? [] : [{
+        symbol: "SH.600000", name: "浦发银行", groups: [], archived_at: "2026-12-27T01:00:00Z",
+      }] });
     }
     if (path === "watchlist/items/HK.00700/collect" && req.method() === "POST") {
       return route.fulfill({ status: 202, json: { job_id: 93, reused: false } });
@@ -635,6 +643,8 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     .getByRole("button", { name: "同步数据" }).click();
   const syncDialog = page.getByRole("dialog");
   const all = syncDialog.getByRole("checkbox", { name: /全选/ });
+  await expect(syncDialog.getByRole("checkbox", { name: /板块与指数/ })).toBeDisabled();
+  await expect(syncDialog.getByRole("checkbox", { name: /资金与榜单/ })).toBeDisabled();
   await expect(all).toBeChecked();
   await all.uncheck();
   await expect(syncDialog.getByRole("button", { name: "开始同步" })).toBeDisabled();
@@ -663,6 +673,15 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await page.getByRole("tab", { name: "已归档" }).click();
   await expect(page.getByText("核心港股")).toBeVisible();
   await page.getByRole("button", { name: "恢复自选" }).click();
+  await expect(page.getByRole("row").filter({ hasText: "浦发银行" })).toBeVisible();
+  const purgeButton = page.getByRole("button", { name: "彻底删除", exact: true });
+  await purgeButton.click();
+  await expect(page.getByText("此操作无法撤销")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: /取\s*消/ }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(purged).toBe(false);
+  await purgeButton.click();
+  await page.getByRole("button", { name: "确认彻底删除" }).click();
   await expect(page.getByText("暂无已归档的股票")).toBeVisible();
   await page.getByRole("tab", { name: "当前自选" }).click();
   await expect(page.getByRole("row").filter({ hasText: "腾讯控股" })).toBeVisible();

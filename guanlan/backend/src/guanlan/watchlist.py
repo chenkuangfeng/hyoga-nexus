@@ -407,10 +407,12 @@ def list_watchlist(db: Connection) -> dict:
 
 def refresh_live_quotes(db: Connection, subset: QuoteRefreshRequest | None = None) -> dict:
     """拉取当前自选范围内的腾讯快照，忽略已移除的代码，逐股返回失败清单。"""
-    symbols = list_symbols(db)
-    if subset is not None:
-        requested = set(subset.symbols)
-        symbols = [s for s in symbols if s in requested]
+    # 与移出互斥，防止同步请求在清理后写回。仅锁定本次请求范围。
+    symbols = [row["symbol"] for row in db.execute(
+        """SELECT symbol FROM watchlist_item
+           WHERE %s OR symbol=ANY(%s::text[]) ORDER BY symbol FOR UPDATE""",
+        (subset is None, subset.symbols if subset else []),
+    ).fetchall()]
     if not symbols:
         return {
             "refreshed": 0,

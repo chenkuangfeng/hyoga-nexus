@@ -640,6 +640,7 @@ function WorkspaceShell({
         <div className="gl-page-viewport">
           {currentTab.key === "/watchlist" && (
             <WatchlistPage
+              onPurged={(symbol) => closeTab(`/market/${symbol}`)}
               schedules={data.schedules ?? []}
               colorScheme={themeSettings.colorScheme}
               onOpenStock={openStockTab}
