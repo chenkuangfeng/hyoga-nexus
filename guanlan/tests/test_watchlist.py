@@ -618,3 +618,43 @@ def test_sync_selected_group(cfg, selected):
                 ds for ds in OWNER
                 if OWNERS[ds].intersection(selected) and ds not in PUBLIC and "SH" in available_markets("auto", ds)
             ]
+
+
+def test_stock_heat_latest_membership_and_ranks(cfg):
+    """分市场读取最新榜，不把旧成分、旧名次或缺榜当作当前名次。"""
+    from guanlan.watchlist import _stock_heat
+
+    with cfg.db() as db:
+        assert _stock_heat(db, "SZ.000001")["popularity"] is None
+        db.execute("""
+            INSERT INTO job(kind,request_key,payload,state)
+            VALUES ('collection','heat','{}','succeeded');
+            INSERT INTO public_stock_board_concept_cons_em
+                (market,business_date,provider,identity_key,job_id,subject,record_id) VALUES
+                ('SH','2026-01-01','csv','a',1,'旧概念','000001'),
+                ('SH','2026-01-02','csv','b',1,'旧概念','000002'),
+                ('SH','2026-01-01','csv','c',1,'银行科技','1'),
+                ('SH','2026-01-02','csv','d',1,'BK001','000001'),
+                ('SH','2026-01-02','csv','e',1,'无排名','000001');
+            INSERT INTO theme_rank
+                (market,business_date,provider,identity_key,job_id,theme_id,theme_name,heat_rank) VALUES
+                ('SH','2026-01-01','csv','a',1,'BK002','无排名',1),
+                ('SH','2026-01-02','csv','b',1,'BK001','数字金融',2),
+                ('SH','2026-01-02','csv','c',1,'BK003','银行科技',8);
+            INSERT INTO hot_rank
+                (market,business_date,provider,identity_key,job_id,list_id,snapshot_at,object_id,rank) VALUES
+                ('SZ','2026-01-01','csv','a',1,'eastmoney_hot_SZ','2026-01-01 12:00+08','SZ.000001',9),
+                ('SZ','2026-01-01','csv','b',1,'eastmoney_hot_SZ','2026-01-01 13:00+08','SZ.000002',1);
+            INSERT INTO public_stock_hk_hot_rank_em
+                (market,business_date,provider,identity_key,job_id,record_id,rank)
+                VALUES ('HK','2026-01-01','csv','a',1,'00001',5)
+        """)
+        result = _stock_heat(db, "SZ.000001")
+        assert result["popularity"]["rank"] is None
+        assert _stock_heat(db, "SZ.000002")["popularity"]["rank"] == 1
+        assert [(c["name"], c["rank"]) for c in result["concepts"]] == [
+            ("数字金融", 2), ("银行科技", 8), ("无排名", None)
+        ]
+        hk = _stock_heat(db, "HK.00001")
+        assert hk["popularity"]["rank"] == 5
+        assert hk["concepts"] == []

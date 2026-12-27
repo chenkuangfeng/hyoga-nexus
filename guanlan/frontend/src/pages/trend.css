@@ -249,3 +249,61 @@
     font-size: 20px;
   }
 }
+.gl-heat {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding: 2px 0;
+  background: transparent;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--gl-muted);
+}
+.gl-heat b {
+  color: var(--gl-text);
+}
+.gl-heat-names {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gl-heat > b {
+  margin-left: auto;
+  color: var(--ant-color-primary, #087c72);
+}
+.gl-heat:hover > b {
+  text-decoration: underline;
+}
+.gl-heat-list {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.gl-heat-list td,
+.gl-heat-list th {
+  padding: 7px 2px;
+  text-align: right;
+  border-bottom: 1px solid var(--gl-border);
+  white-space: nowrap;
+}
+.gl-heat-list td:first-child,
+.gl-heat-list th:first-child {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .gl-heat {
+    flex-wrap: wrap;
+    gap: 3px 8px;
+  }
+  .gl-heat-names {
+    order: 3;
+    width: 100%;
+  }
+}

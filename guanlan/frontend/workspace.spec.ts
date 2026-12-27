@@ -367,6 +367,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
           : [];
       return route.fulfill({
         json: {
+          heat: {popularity: {day:"2026-12-24",rank:7},theme_day:null,concepts:[]},
           item: {
             symbol: item.symbol,
             market: item.market,
@@ -800,6 +801,12 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.locator(".gl-price strong")).toHaveText("421.800");
   await expect(page.getByText("营业收入（元）", { exact: true })).toBeVisible();
   await expect(page.locator(".gl-fact").first()).toContainText("2.30亿");
+  const heat = page.getByRole("button", { name: "查看个股人气与概念热度排行" });
+  await expect(heat).toContainText("第 7 名");
+  await heat.click();
+  await expect(page.getByRole("dialog")).toContainText("港股人气榜");
+  await page.getByRole("dialog").locator(".ant-modal-close").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   const panel = page.locator(".gl-stock-focus");
   expect(await panel.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
   expect(await page.locator(".gl-finance .gl-fact").evaluateAll(cards =>

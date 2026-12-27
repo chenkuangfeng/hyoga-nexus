@@ -181,6 +181,16 @@ export interface StockCoverageItem {
 }
 
 export interface StockOverview {
+  heat?: {
+    popularity: { day: string | null; rank: number | null } | null;
+    theme_day: string | null;
+    concepts: {
+      name: string;
+      member_day: string;
+      rank: number | null;
+      change_ratio: number | null;
+    }[];
+  };
   minutes?: CollectedFact[];
   item: {
     symbol: string;

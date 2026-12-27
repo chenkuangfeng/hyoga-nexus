@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Empty, Progress, Segmented } from "antd";
+import { Empty, Modal, Progress, Segmented } from "antd";
 import { ProCard } from "@ant-design/pro-components";
 import type { StockOverview, CollectedFact } from "../types";
 import { formatPrice, formatRatioPct } from "../Market";
@@ -329,6 +329,7 @@ export function TrendPanel({
             · {s.currency}
           </small>
         </div>
+        <StockHeat data={data} />
         <div className="gl-metrics">
           {metrics.map(([label, value]) => (
             <div key={label}>
@@ -707,5 +708,111 @@ function IndicatorValues({
         </div>
       ))}
     </div>
+  );
+}
+
+/** 基本信息只占一行，展开核对人气榜与概念涨幅榜各自的观测日期。 */
+function StockHeat({ data }: { data: StockOverview }) {
+  const [open, setOpen] = useState(false);
+  const { item, heat } = data;
+  const hk = item.market === "HK";
+  const popularity = heat?.popularity;
+  const concepts = heat?.concepts ?? [];
+  const position =
+    popularity?.rank != null
+      ? `第 ${popularity.rank} 名`
+      : popularity?.day
+        ? "未上榜"
+        : "暂无数据";
+  const summary = concepts
+    .slice(0, 3)
+    .map((c) => c.name + (c.rank == null ? "" : " #" + c.rank))
+    .join("　");
+  return (
+    <>
+      <button
+        type="button"
+        className="gl-heat"
+        onClick={() => setOpen(true)}
+        aria-label="查看个股人气与概念热度排行"
+      >
+        <span>
+          个股人气 <b>{position}</b>
+        </span>
+        {!hk && (
+          <span className="gl-heat-names">
+            所属概念　{summary || "暂无本地记录"}
+          </span>
+        )}
+        <b>
+          {!hk && concepts.length > 3
+            ? `全部 ${concepts.length} 个`
+            : "热度排行"}{" "}
+          ›
+        </b>
+      </button>
+      <Modal
+        open={open}
+        onCancel={() => setOpen(false)}
+        footer={null}
+        title={item.name + " · 热度排行"}
+        width={540}
+      >
+        <div className="gl-line">
+          <strong>
+            {hk ? "港股人气榜" : "A 股人气榜"} · {position}
+          </strong>
+          <small>{popularity?.day ?? "暂无榜单日期"}</small>
+        </div>
+        <p>
+          东方财富人气榜前 100 名，按本地最新榜单匹配。
+          {!popularity?.day &&
+            "请在「实时与盘中」同步" + (hk ? "港股人气榜" : "热榜") + "。"}
+        </p>
+        {hk ? (
+          <p>港股暂未接入所属概念数据。</p>
+        ) : (
+          <>
+            <div className="gl-line">
+              <strong>所属概念 · 涨幅排行</strong>
+              <small>{heat?.theme_day ?? "暂无题材榜"}</small>
+            </div>
+            <p>
+              排名按当日全部上榜概念的涨幅排序。仅列出「板块与指数」已采集的概念成员。
+              {!heat?.theme_day && "请在「实时与盘中」同步热门题材榜。"}
+            </p>
+            {concepts.length ? (
+              <table className="gl-heat-list">
+                <thead>
+                  <tr>
+                    <th>概念</th>
+                    <th>排名</th>
+                    <th>涨跌幅</th>
+                    <th>成分日期</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {concepts.map((c) => (
+                    <tr key={c.name}>
+                      <td>{c.name}</td>
+                      <td>{c.rank ?? "—"}</td>
+                      <td style={{ color: tone(c.change_ratio) }}>
+                        {formatRatioPct(c.change_ratio, true)}
+                      </td>
+                      <td>{c.member_day}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="本地最新概念成员中未匹配到该股"
+              />
+            )}
+          </>
+        )}
+      </Modal>
+    </>
   );
 }

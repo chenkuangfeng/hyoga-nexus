@@ -801,6 +801,60 @@ def merged_daily_bars(db: Connection, symbol: str, limit: int = 90) -> list[dict
     ]
 
 
+def _stock_heat(db: Connection, symbol: str) -> dict:
+    """仅查询已授权标的的本地榜单。先选最新全榜，再匹配证券，避免沿用旧排名。"""
+    market, code = symbol.split(".")
+    today = datetime.now(ZONE).date()
+    if market == "HK":
+        rank = db.execute(
+            """WITH latest AS (
+                   SELECT max(business_date) AS day FROM public_stock_hk_hot_rank_em
+                   WHERE business_date <= %s)
+               SELECT latest.day, r.rank FROM latest
+               LEFT JOIN public_stock_hk_hot_rank_em r ON r.business_date = latest.day
+                 AND r.record_id ~ '^[0-9]{1,5}$' AND lpad(r.record_id,5,'0') = %s
+               ORDER BY r.updated_at DESC LIMIT 1""",
+            (today, code),
+        ).fetchone()
+        return {"popularity": rank, "theme_day": None, "concepts": []}
+
+    rank = db.execute(
+        """WITH latest AS (
+               SELECT business_date AS day, snapshot_at, list_id FROM hot_rank
+               WHERE list_id = %s AND business_date <= %s
+               ORDER BY business_date DESC, snapshot_at DESC LIMIT 1)
+           SELECT latest.day, r.rank FROM latest
+           LEFT JOIN hot_rank r ON r.list_id = latest.list_id
+             AND r.business_date = latest.day AND r.snapshot_at = latest.snapshot_at
+             AND r.object_id = %s LIMIT 1""",
+        (f"eastmoney_hot_{market}", today, symbol),
+    ).fetchone()
+    day = db.execute(
+        "SELECT max(business_date) AS day FROM theme_rank WHERE business_date <= %s",
+        (today,),
+    ).fetchone()["day"]
+    # 每个概念独立更新，不能用所有概念的最大日期，也不能先按股票过滤再取最新。
+    concepts = db.execute(
+        """WITH recent AS (
+               SELECT subject, max(business_date) AS day
+               FROM public_stock_board_concept_cons_em
+               WHERE business_date <= %s GROUP BY subject),
+           memberships AS (
+               SELECT DISTINCT r.subject, r.day FROM recent r
+               JOIN public_stock_board_concept_cons_em m
+                 ON m.subject = r.subject AND m.business_date = r.day
+               WHERE m.record_id ~ '^[0-9]{1,6}$' AND lpad(m.record_id,6,'0') = %s)
+           SELECT coalesce(t.theme_name, m.subject) AS name, max(m.day) AS member_day,
+                  t.heat_rank AS rank, t.change_ratio
+           FROM memberships m LEFT JOIN theme_rank t
+             ON t.business_date = %s AND m.subject IN (t.theme_id,t.theme_name)
+           GROUP BY 1, t.heat_rank, t.change_ratio
+           ORDER BY t.heat_rank NULLS LAST, 1""",
+        (today, code, day),
+    ).fetchall()
+    return {"popularity": rank, "theme_day": day, "concepts": concepts}
+
+
 def stock_overview(db: Connection, symbol: str) -> dict | None:
     """汇总单只股票的全部已抓取本地数据，供「我的分析」个股总览页展示。"""
     sym = symbol.strip().upper()
@@ -980,6 +1034,7 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
             },
         },
         "minutes": minutes,
+        "heat": _stock_heat(db, sym),
         "snapshot": snapshot_rows[0] if snapshot_rows else None,
         "valuation": valuation_rows,
         "flows": flows,
