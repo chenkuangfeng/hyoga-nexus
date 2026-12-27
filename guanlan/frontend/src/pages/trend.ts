@@ -1,34 +1,5 @@
 import type { Bar, CollectedFact } from "../types";
 
-/** 按日期倒序输入本地收盘价。固定窗口内缺值时拒绝跨缺口拼接。 */
-export function measureTrend(closes: number[]) {
-  const prices = closes.slice(0, 21).reverse();
-  if (prices.length < 21 || prices.some((p) => !Number.isFinite(p) || p <= 0))
-    return null;
-  let peak = prices[0],
-    drawdown = 0,
-    distance = 0,
-    rises = 0,
-    falls = 0;
-  for (let i = 1; i < prices.length; i++) {
-    const delta = prices[i] - prices[i - 1];
-    distance += Math.abs(delta);
-    if (delta > 0) rises++;
-    if (delta < 0) falls++;
-    // 仅与此前峰值比较，避免把先低后高误判为回撤。
-    peak = Math.max(peak, prices[i]);
-    drawdown = Math.max(drawdown, (peak - prices[i]) / peak);
-  }
-  const net = prices[20] - prices[0];
-  return {
-    score: distance ? Math.round(50 + (50 * net) / distance) : 50,
-    change: net / prices[0],
-    drawdown,
-    rises,
-    falls,
-  };
-}
-
 export type Candle = Pick<
   Bar,
   "day" | "opening" | "high" | "low" | "closing" | "volume" | "amount"
@@ -175,38 +146,4 @@ export function indicators(rows: Candle[], limit: number) {
     if (i >= rows.length - limit) history.push(read(i));
   });
   return history;
-}
-
-/** 评分固定使用倒序日线，图表切换周期不改变评分。 */
-export function analyze(bars: Bar[]) {
-  const trend = measureTrend(bars.map((b) => b.closing));
-  const history = indicators([...bars].reverse(), 60);
-  const latest = history.at(-1);
-  const rsi = latest?.rsi ?? null;
-  let total = 0,
-    bull = 0;
-  if (trend)
-    for (let i = 0; i < 20; i++) {
-      const v = bars[i].volume;
-      if (v == null || !Number.isFinite(v) || v < 0) {
-        total = 0;
-        break;
-      }
-      total += v;
-      bull += (v * (1 + Math.sign(bars[i].closing - bars[i + 1].closing))) / 2;
-    }
-  const volume = total ? (bull / total) * 100 : null;
-  const score =
-    trend && volume != null && rsi != null
-      ? Math.round(0.4 * trend.score + 0.3 * rsi + 0.3 * volume)
-      : null;
-  return {
-    trend,
-    rsi,
-    volume,
-    score,
-    history,
-    kdj: latest?.kdj ?? null,
-    ma: latest?.ma ?? [],
-  };
 }

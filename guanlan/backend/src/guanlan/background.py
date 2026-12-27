@@ -17,6 +17,7 @@ def _tick(cfg: Settings, role: str) -> float:
     if role == "scheduler":
         with cfg.db() as db:
             jobs.schedule(db)
+        jobs.score_after_close(cfg)
         return 60
     return 0 if jobs.run_one(cfg) else 1
 

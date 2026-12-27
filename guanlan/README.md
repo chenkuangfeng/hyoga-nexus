@@ -2,7 +2,7 @@
 
 独立的个人研究工作台。当前可以登录、保存加密凭据、按任务配置证券和回溯年数、生成本地采集计划、查看任务进度和审计。支持沪深京港指定范围的腾讯不复权日线同步。计划预览始终离线，不执行交易。无需 Nexus 或模型密钥。
 
-[来源管理和质量报告](docs/design/research.md)分别位于计划任务与数据浏览。升级前停止旧服务并备份，再运行 `uv run alembic upgrade head`。迁移 014 保留自选、既有计划及历史记录，新增四组默认停用的计划。迁移 015 新增条件选股策略表，016 新增自选归档表。
+[来源管理和质量报告](docs/design/research.md)分别位于计划任务与数据浏览。升级前停止旧服务并备份，再运行 `uv run alembic upgrade head`。迁移 014 保留自选、既有计划及历史记录，新增四组默认停用的计划。迁移 015 新增条件选股策略表，016 新增自选归档表，017 新增[技术指标综合评分](docs/design/scoring.md)的规则、成绩与增量进度表。
 
 ## 在另一台 PC 上从源码调试
 
@@ -110,7 +110,7 @@ HTTPS 部署设置 GUANLAN_SECURE_COOKIE=true。
 
 [分组采集与数据浏览](docs/design/grouped-collection.md)按程序内置能力提供来源，不需要登记接口。十一组计划提供 93 项来源采集和两项本地计算，默认安装 AKShare、BaoStock 和 exchange-calendars，支持沪深日历与复权因子、沪港本地交易时段及港股半日市。自动调度默认关闭。
 
-已有服务器按[升级步骤](docs/linux.md#迁移或升级)迁移到 016（汇率分组与旧计划处理见[分组采集说明](docs/design/grouped-collection.md)）。Docker 部署先备份、停止旧 API 和后台进程，再用新版源码执行 `docker compose up -d --build`，确认 migrate 成功。
+已有服务器按[升级步骤](docs/linux.md#迁移或升级)迁移到 017（汇率分组与旧计划处理见[分组采集说明](docs/design/grouped-collection.md)）。Docker 部署先备份、停止旧 API 和后台进程，再用新版源码执行 `docker compose up -d --build`，确认 migrate 成功。
 
 在「我的分析 → [条件选股](docs/design/screening.md)」从自选中筛选，支持保存条件、导出结果和批量加入已有分组。
 

@@ -5,47 +5,63 @@ from statistics import fmean
 
 from psycopg import Connection
 
+from ..scoring.config import Params
 from .tet import Window
 
 
+def advance(state: dict, bars: list[dict], params: Params) -> dict:
+    """对最后一条有效日线递推一次。调用方保留足够的滚动窗口和独立股票状态。"""
+    n = state["count"] = state.get("count", 0) + 1
+    close = bars[-1]["closing"]
+    row = {}
+    for period in params.ma:
+        if n >= period:
+            row[f"ma{period}"] = fmean(b["closing"] for b in bars[-period:])
+    period, multiple = params.boll
+    if n >= period:
+        values = [b["closing"] for b in bars[-period:]]
+        mid = fmean(values)
+        width = multiple * sqrt(fmean((x - mid) ** 2 for x in values))
+        row.update(boll_upper=mid + width, boll_mid=mid, boll_lower=mid - width)
+    fast, slow, signal = params.macd
+    for key, span in (("fast", fast), ("slow", slow)):
+        old = state.get(key, close)
+        state[key] = old + (close - old) * 2 / (span + 1)
+    dif = state["fast"] - state["slow"]
+    dea = state.get("dea", 0)
+    state["dea"] = dea = dea + (dif - dea) * 2 / (signal + 1)
+    if n >= slow + signal - 1:
+        row.update(dif=dif, dea=dea, macd=params.macd_multiplier * (dif - dea))
+    period, ks, ds = params.kdj
+    if n >= period:
+        recent = bars[-period:]
+        low = min(b["low"] for b in recent)
+        high = max(b["high"] for b in recent)
+        rsv = 100 * (close - low) / (high - low) if high > low else params.kdj_flat
+        state["k"] = k = ((ks - 1) * state.get("k", params.kdj_initial) + rsv) / ks
+        state["d"] = d = ((ds - 1) * state.get("d", params.kdj_initial) + k) / ds
+        row.update(k=k, d=d, j=3 * k - 2 * d)
+    if n > 1:
+        delta = close - bars[-2]["closing"]
+        for key, value in (("gain", max(delta, 0)), ("loss", max(-delta, 0))):
+            old = state.get(key, 0)
+            state[key] = old + (value - old) / min(n - 1, params.rsi)
+        if n > params.rsi:
+            total = state["gain"] + state["loss"]
+            row["rsi"] = 100 * state["gain"] / total if total else params.rsi_flat
+    return row
+
+
 def technical(bars: list[dict]):
-    """按可用样本输出 MA、MACD、KDJ、Wilder RSI 和总体标准差布林带。"""
-    closes = []
-    k = d = 50.0
-    gain = loss = dea = 0.0
-    for i, bar in enumerate(bars):
-        c = bar["closing"]
-        closes.append(c)
-        row = {}
-        for period in (5, 10, 20):
-            if len(closes) >= period:
-                row[f"ma{period}"] = fmean(closes[-period:])
-        if i >= 19:
-            mid = row["ma20"]
-            width = 2 * sqrt(fmean((x - mid) ** 2 for x in closes[-20:]))
-            row.update(boll_upper=mid + width, boll_mid=mid, boll_lower=mid - width)
-        if not i:
-            fast = slow = c
-        fast += (c - fast) * 2 / 13
-        slow += (c - slow) * 2 / 27
-        dif = fast - slow
-        dea += (dif - dea) * 2 / 10
-        if i >= 33:
-            row.update(dif=dif, dea=dea, macd=2 * (dif - dea))
-        if i >= 8:
-            recent = bars[i - 8 : i + 1]
-            low = min(b["low"] for b in recent)
-            high = max(b["high"] for b in recent)
-            rsv = 100 * (c - low) / (high - low) if high > low else 50.0
-            k = (2 * k + rsv) / 3
-            d = (2 * d + k) / 3
-            row.update(k=k, d=d, j=3 * k - 2 * d)
-        if i:
-            delta = c - closes[-2]
-            gain += (max(delta, 0) - gain) / min(i, 14)
-            loss += (max(-delta, 0) - loss) / min(i, 14)
-            if i >= 14 and gain + loss:
-                row["rsi14"] = 100 * gain / (gain + loss)
+    """保留采集表原有输出契约，包括全平时不写入 RSI。"""
+    state = {}
+    params = Params()
+    for i in range(len(bars)):
+        row = advance(state, bars[max(0, i - 59) : i + 1], params)
+        row.pop("ma60", None)
+        rsi = row.pop("rsi", None)
+        if rsi is not None and state["gain"] + state["loss"]:
+            row["rsi14"] = rsi
         yield row
 
 

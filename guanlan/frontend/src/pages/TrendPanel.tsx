@@ -1,16 +1,10 @@
+import { ScorePanel } from "./ScorePanel";
 import { useMemo, useState } from "react";
-import { Empty, Modal, Progress, Segmented } from "antd";
+import { Empty, Modal, Segmented } from "antd";
 import { ProCard } from "@ant-design/pro-components";
 import type { StockOverview, CollectedFact } from "../types";
 import { formatPrice, formatRatioPct } from "../Market";
-import {
-  aggregate,
-  analyze,
-  indicators,
-  display,
-  intraday,
-  numeric,
-} from "./trend";
+import { aggregate, indicators, display, intraday, numeric } from "./trend";
 import "./trend.css";
 
 const tone = (n: number | null) =>
@@ -299,7 +293,7 @@ export function TrendPanel({
     quote?.change ??
     (quote?.closing != null && prev ? quote.closing - prev : null);
   const pct = quote?.change_pct ?? (diff != null && prev ? diff / prev : null);
-  const { score, trend, volume, rsi } = analyze(bars);
+
   const metrics = [
     ["今开", price(quote?.opening)],
     ["昨收", price(prev)],
@@ -347,54 +341,7 @@ export function TrendPanel({
         </small>
       </ProCard>
       <ProCard bordered>
-        <div className="gl-line">
-          <strong>综合评分</strong>
-          <small>日线技术面 · 满分 100</small>
-        </div>
-        <div className="gl-score">
-          <Progress
-            type="circle"
-            size={70}
-            percent={score ?? 0}
-            strokeColor={color}
-            format={() => <b>{score ?? "—"}</b>}
-          />
-          <div>
-            {(
-              [
-                ["价格趋势", 40, trend?.score],
-                ["RSI 动量", 30, rsi],
-                ["量能方向", 30, volume],
-              ] as const
-            ).map(([name, weight, n]) => (
-              <div className="gl-line" key={name}>
-                <small>
-                  {name} · {weight}%
-                </small>
-                <b>{n == null ? "—" : Math.round(n)}</b>
-              </div>
-            ))}
-          </div>
-        </div>
-        {trend ? (
-          <small>
-            {bars[20].day} 至 {b.day}
-            <br />
-            区间涨跌 {formatRatioPct(trend.change, true)}　最大回撤{" "}
-            {formatRatioPct(trend.drawdown)}
-          </small>
-        ) : (
-          <small>暂不评分，需连续 21 条有效日线，当前 {bars.length} 条。</small>
-        )}
-        {trend && volume == null && (
-          <small>成交量缺失或合计为零，暂不评分。</small>
-        )}
-        <details>
-          <summary>评分怎么算？</summary>按上方权重加总取整。趋势分为 50 加 50
-          乘近 20 期净价差与绝对价差总和之比，全平记 50。动量使用日线
-          RSI14，量能为近 20
-          期上涨日成交量占比，平盘量计半。回撤按收盘价从此前峰值的最大跌幅计算。除权除息会影响结果，分数不代表未来涨幅。
-        </details>
+        <ScorePanel item={data.item} color={color} />
       </ProCard>
       <PriceChart data={data} />
     </div>

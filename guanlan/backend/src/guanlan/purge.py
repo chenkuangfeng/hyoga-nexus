@@ -91,7 +91,7 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
     _clean_legacy_scopes(db, symbol)
     dedicated = _clean_jobs(db, symbol)
     # 业务表的删除触发器也写研究修订，必须最后清理修订，不能先删后留副本。
-    for table in (*DATASET_TABLES.values(), "daily_source", "sync_cursor", "research_hit"):
+    for table in (*DATASET_TABLES.values(), "daily_source", "sync_cursor", "research_hit", "technical_score", "score_progress"):
         db.execute(sql.SQL("DELETE FROM {} WHERE symbol=%s").format(sql.Identifier(table)), (symbol,))
     db.execute("DELETE FROM research_revision WHERE symbol=%s", (symbol,))
     # 先释放业务表的 job_id 外键，再移除专属任务。

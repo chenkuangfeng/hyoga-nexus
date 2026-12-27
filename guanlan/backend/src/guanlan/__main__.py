@@ -47,6 +47,7 @@ def main() -> None:
             else:
                 with cfg.db() as db:
                     jobs.schedule(db)
+                jobs.score_after_close(cfg)
                 time.sleep(60)
     with cfg.db() as db:
         if cmd == "init":

@@ -119,3 +119,10 @@ def run_one(settings: Settings) -> bool:
         return False
     engine.run(settings, task)
     return True
+
+
+def score_after_close(settings: Settings) -> None:
+    """分钟轮询单独提交，评分失败不能回滚已派发的采集任务。"""
+    from .scoring.store import automatic_scores
+    with settings.db() as db:
+        automatic_scores(db)

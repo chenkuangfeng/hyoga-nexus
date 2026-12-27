@@ -341,6 +341,16 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       }
       return route.fulfill({ status: 201, json: { added, total: body.symbols.length } });
     }
+    if (path.startsWith("scores/")) {
+      if(path==="scores/rules") return route.fulfill({json:[{version:"v1",active:true,config:{}}]});
+      return route.fulfill({json:{ruleVersion:"v1",tradeDate:"2026-12-24",items:[{
+        stockCode:"HK.00700",stockName:"腾讯控股",tradeDate:"2026-12-24",ruleVersion:"v1",status:"ok",totalScore:82,baseScore:86,riskScore:4,
+        rank:1,percentile:100,maScore:25,macdScore:20,volScore:15,rsiScore:11,kdjScore:7,bollScore:8,
+        scoreChange1d:2,scoreChange5d:6,grade:"A",gradeName:"强势",trendLabel:"持续走强",
+        scoreDetails:[{indicator:"ma",condition:"收盘 > MA5",matched:true,score:3,maxScore:3,values:{收盘:420}}],
+        riskDetails:[{reason:"短期乖离",points:4,deduction:4,values:{乖离:0.1},note:""}]
+      }]}})
+    }
     if (path.startsWith("analysis/stocks/")) {
       const sym = decodeURIComponent(path.slice("analysis/stocks/".length));
       const item = watchlistItems.find((i) => i.symbol === sym);
@@ -781,7 +791,18 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     .click();
   await expect(page.getByRole("tab", { name: /HK\.00700 · 腾讯控股/ })).toBeVisible();
   await expect(page.getByText("本地数据覆盖情况")).toBeVisible();
-  await expect(page.getByText("综合评分")).toBeVisible();
+  await expect(page.getByText("技术指标综合评分", {exact:true})).toBeVisible();
+  await expect(page.locator(".gl-technical-score")).toContainText("82.00");
+  await page.getByRole("button",{name:"明细与排名"}).click();
+  const scoring=page.getByRole("dialog");
+  await expect(scoring).toContainText("短期乖离");
+  await expect(scoring).toContainText("收盘 > MA5");
+  await scoring.getByRole("tab",{name:"历史趋势"}).click();
+  await expect(scoring.locator(".gl-score-history")).toBeVisible();
+  await scoring.getByRole("tab",{name:"自选排名"}).click();
+  await expect(scoring.getByText("腾讯控股 HK.00700")).toBeVisible();
+  await scoring.locator(".ant-drawer-close").click();
+  await expect(scoring).toHaveCount(0);
   await expect(page.getByText(/最近 90 期/)).toBeVisible();
   const indicators = page.locator(".gl-indicators");
   const chart = page.locator(".gl-quotes");

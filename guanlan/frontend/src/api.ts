@@ -14,6 +14,11 @@ export const queryClient = new QueryClient({
 });
 
 const ERROR_MESSAGES: Record<string, string> = {
+  score_busy:"该版本正在计算，请稍后重试",
+  score_version_missing:"评分版本不存在",
+  score_version_exists:"版本已存在，请另选版本号",
+  score_day_not_closed:"所选日期尚未收盘入库",
+  outside_watchlist:"仅可计算自选股票",
   archive_busy: "该股票仍有采集任务，请在任务中心取消或等待结束后重试",
   archive_changed: "归档已变化，未删除数据。请刷新列表后重试",
   screen_duplicate: "策略名称已存在，请换一个名称",

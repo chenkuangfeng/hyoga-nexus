@@ -1,32 +1,8 @@
 import { test, expect } from "@playwright/test";
-import { measureTrend } from "./src/pages/trend";
-
-test("趋势分只使用最近 21 条有效收盘价", () => {
-  const up = Array.from({ length: 21 }, (_, i) => 21 - i);
-  expect(measureTrend([...up, 900])).toMatchObject({
-    score: 100,
-    rises: 20,
-    drawdown: 0,
-  });
-  expect(measureTrend(up.reverse())).toMatchObject({ score: 0, falls: 20 });
-  expect(measureTrend(Array(21).fill(10))).toMatchObject({
-    score: 50,
-    change: 0,
-  });
-  expect(measureTrend(up.slice(1))).toBeNull();
-  expect(measureTrend([0, ...up])).toBeNull();
-  expect(measureTrend([NaN, ...up])).toBeNull();
-});
-
-test("回撤按先高后低计算，反弹不抹去历史跌幅", () => {
-  const trend = measureTrend([15, 10, 20, ...Array(18).fill(10)]);
-  expect(trend).toMatchObject({ score: 60, change: 0.5, drawdown: 0.5 });
-});
-
-import { aggregate, analyze, intraday } from "./src/pages/trend";
+import { aggregate, intraday } from "./src/pages/trend";
 import type { Bar, CollectedFact } from "./src/types";
 
-test("日线综合分与指标预热、平盘及缺量", () => {
+test("日线图表预热、平盘及周期合并", () => {
   const bars = Array.from({ length: 21 }, (_, i) => ({
     day: "2026-12-" + String(21 - i).padStart(2, "0"),
     opening: 21 - i,
@@ -38,17 +14,13 @@ test("日线综合分与指标预热、平盘及缺量", () => {
     fetched_at: "",
     currency: "CNY",
   })) as Bar[];
-  expect(analyze(bars)).toMatchObject({ score: 100, rsi: 100, volume: 100 });
-  expect(analyze([...bars].reverse()).score).toBe(0);
-  expect(analyze(Array(21).fill(bars[0]))).toMatchObject({
-    score: 50,
+  expect(indicators([...bars].reverse(), 60).at(-1)?.rsi).toBe(100);
+  expect(indicators(bars, 60).at(-1)?.rsi).toBe(0);
+  expect(indicators(Array(21).fill(bars[0]), 60).at(-1)).toMatchObject({
     kdj: { k: 50, d: 50, j: 50 },
     rsi: 50,
   });
-  expect(analyze(bars.slice(0, 8)).kdj).toBeNull();
-  expect(
-    analyze([{ ...bars[0], volume: null }, ...bars.slice(1)]).score,
-  ).toBeNull();
+  expect(indicators(bars.slice(0, 8), 60).at(-1)?.kdj).toBeNull();
   expect(aggregate(bars, "周K").at(-2)).toMatchObject({
     opening: 14,
     closing: 20,
@@ -116,21 +88,11 @@ test("指标历史复用完整预热，截取窗口不改变过去读数", () =>
     low: 98,
     volume: 100,
   })) as Bar[];
-  const result = analyze(bars);
-  expect(result.history).toHaveLength(60);
-  expect(result.history[0].ma[3].value).not.toBeNull();
-  const past = analyze(bars.slice(59));
-  expect(result.history[0]).toMatchObject({
-    kdj: past.kdj,
-    rsi: past.rsi,
-    ma: past.ma,
-  });
-  expect(result.history.at(-1)).toMatchObject({
-    rsi: result.rsi,
-    kdj: result.kdj,
-    ma: result.ma,
-  });
-  expect(analyze(bars.slice(0, 14)).history.every((p) => p.rsi == null)).toBe(
+  const history = indicators(bars, 60);
+  expect(history).toHaveLength(60);
+  expect(history[0].ma[3].value).not.toBeNull();
+  expect(history[0]).toEqual(indicators(bars.slice(0, 60), 60).at(-1));
+  expect(indicators(bars.slice(0, 14), 60).every((p) => p.rsi == null)).toBe(
     true,
   );
 });

@@ -1,0 +1,48 @@
+.gl-technical-score {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.gl-technical-score .gl-score {
+  gap: 12px;
+}
+.gl-technical-score .gl-score strong {
+  font-size: 14px;
+}
+.gl-score-parts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px 10px;
+  margin-bottom: 5px;
+  font-size: 12px;
+  color: var(--gl-muted);
+}
+.gl-score-parts span {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.gl-score-parts b {
+  color: var(--gl-text);
+}
+.gl-rule-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--gl-border);
+  padding: 8px 0;
+}
+.gl-rule-row small {
+  color: var(--gl-muted);
+}
+.gl-rule-row b {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.gl-score-history {
+  width: 100%;
+  color: #148d80;
+}
+.gl-score-history circle {
+  cursor: pointer;
+}
