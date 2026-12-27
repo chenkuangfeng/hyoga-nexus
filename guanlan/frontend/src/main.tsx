@@ -8,7 +8,6 @@ import zhCN from "antd/locale/zh_CN";
 import {
   LineChartOutlined,
   DashboardOutlined,
-  ProfileOutlined,
   BgColorsOutlined,
   DatabaseOutlined,
   FundOutlined,
@@ -85,7 +84,6 @@ const MENU_GROUPS: MenuGroupDef[] = [
     children: [
       { key: "/watchlist", title: "我的自选", icon: <StarOutlined /> },
       { key: "/screening", title: "策略选股", icon: <FilterOutlined /> },
-      { key: "/strategies", title: "策略管理", icon: <ProfileOutlined /> },
     ],
   },
   {
@@ -151,7 +149,6 @@ function parseHashKey(): TabKey | null {
   if (
     raw === "/watchlist" ||
     raw === "/screening" ||
-    raw === "/strategies" ||
     raw === "/monitor" ||
     raw === "/daily" ||
     raw === "/datasets" ||
@@ -659,11 +656,12 @@ function WorkspaceShell({
             />
           )}
 
-          {tabs.some((tab) => ["/screening", "/strategies"].includes(tab.key)) && (
-            <div hidden={!["/screening", "/strategies"].includes(currentTab.key)}>
-              <ScreenerPage active={["/screening", "/strategies"].includes(currentTab.key)}
-                managing={currentTab.key === "/strategies"} openScreen={() => openStaticTab("/screening")}
-                onOpenStock={openStockTab} />
+          {tabs.some((tab) => tab.key === "/screening") && (
+            <div hidden={currentTab.key !== "/screening"}>
+              <ScreenerPage
+                active={currentTab.key === "/screening"}
+                onOpenStock={openStockTab}
+              />
             </div>
           )}
 

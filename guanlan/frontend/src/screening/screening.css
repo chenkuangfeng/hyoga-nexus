@@ -1,21 +1,19 @@
 .sc-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-  padding: 20px;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 16px;
+  box-sizing: border-box;
   min-width: 0;
 }
-.sc-page h2,
-.sc-page p {
+.sc-page h2 {
   margin: 0;
+  font-size: 19px;
 }
-.sc-page small,
-.sc-page p {
+.sc-page small {
   font-size: 13px;
   color: var(--gl-muted);
-}
-.sc-page p {
-  margin-top: 14px;
 }
 .sc-flex {
   display: flex;
@@ -52,7 +50,6 @@
   .sc-page {
     padding: 8px;
   }
-  .sc-page .ant-card-body,
   .sc-block {
     padding: 10px;
   }
@@ -62,15 +59,6 @@
   }
 }
 
-.sc-workbench {
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 10px;
-  padding: 12px 16px;
-  box-sizing: border-box;
-}
-.sc-workbench h2 {
-  font-size: 19px;
-}
 .sc-split,
 .sc-filters,
 .sc-output {
@@ -258,16 +246,13 @@
   justify-content: flex-end;
 }
 @media (max-width: 760px) {
-  .sc-workbench {
-    padding: 8px;
-  }
-  .sc-workbench > .sc-flex > .ant-space {
+  .sc-page > .sc-flex > .ant-space {
     gap: 4px !important;
   }
-  .sc-workbench > .sc-flex .ant-select {
+  .sc-page > .sc-flex .ant-select {
     max-width: 38vw;
   }
-  .sc-workbench > .sc-flex button,
+  .sc-page > .sc-flex button,
   .sc-tools button {
     padding-inline: 6px;
   }

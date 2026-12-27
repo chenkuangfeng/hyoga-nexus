@@ -2,7 +2,6 @@ import {
   App,
   Alert,
   Button,
-  Card,
   Checkbox,
   Drawer,
   Empty,
@@ -48,13 +47,9 @@ function criteriaKey(spec: Screen) {
 /** 保留跨股票页签的编辑状态。保留成功请求的条件快照，避免把旧结果当作新筛选。 */
 export function ScreenerPage({
   active,
-  managing,
-  openScreen,
   onOpenStock,
 }: {
   active: boolean;
-  managing: boolean;
-  openScreen: () => void;
   onOpenStock: (row: ResultRow) => void;
 }) {
   const { message } = App.useApp();
@@ -79,7 +74,7 @@ export function ScreenerPage({
   // 工作台可切换顶栏、页签和侧导航，按实际剩余空间布局。
   useLayoutEffect(() => {
     const node = area.current;
-    if (!active || managing || !node) return;
+    if (!active || !node) return;
     function measure() {
       if (!node) return;
       const rect = node.getBoundingClientRect();
@@ -97,10 +92,10 @@ export function ScreenerPage({
       observer.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [active, managing, !!data, !!error]);
+  }, [active, !!data, !!error]);
   function reveal() {
     setFolded(false);
-    setMobileOpen(managing || compact);
+    setMobileOpen(compact);
   }
   function resize(value: number) {
     setWidth(Math.min(440, Math.max(290, value)));
@@ -283,7 +278,6 @@ export function ScreenerPage({
               type="primary"
               disabled={busy}
               onClick={() => {
-                openScreen();
                 apply(s.spec, s);
                 void run(s.spec);
               }}
@@ -292,7 +286,6 @@ export function ScreenerPage({
             </Button>
             <Button
               onClick={() => {
-                openScreen();
                 apply(s.spec, s);
                 reveal();
               }}
@@ -328,181 +321,154 @@ export function ScreenerPage({
     </>
   );
   return (
-    <div ref={area} className={managing ? "sc-page" : "sc-page sc-workbench"}>
-      {managing ? (
-        <>
-          <div className="sc-flex">
-            <h2>策略管理</h2>
-            <Button
-              type="primary"
-              onClick={() => {
-                apply(initial());
+    <div ref={area} className="sc-page">
+      <div className="sc-flex">
+        <Space>
+          <h2>策略选股</h2>
+          <Button
+            icon={compact || folded ? <FilterOutlined /> : <MenuFoldOutlined />}
+            aria-label={compact || folded ? "筛选条件" : "收起条件"}
+            aria-expanded={compact ? mobileOpen : !folded}
+            onClick={() => (compact ? setMobileOpen(true) : setFolded(!folded))}
+          >
+            {compact || folded ? "筛选条件" : "收起条件"}
+          </Button>
+        </Space>
+        <Space wrap>
+          <Select
+            aria-label="选择策略"
+            placeholder="选择已保存策略"
+            style={{ width: 180 }}
+            value={current?.id}
+            options={data.strategies.map((s) => ({
+              label: s.name,
+              value: s.id,
+            }))}
+            onChange={(value) => {
+              const strategy = data.strategies.find((s) => s.id === value);
+              if (strategy) {
+                apply(strategy.spec, strategy);
                 reveal();
-                openScreen();
-              }}
-            >
-              新建策略
-            </Button>
-          </div>
-          <Card title={`已保存策略 · ${data.strategies.length}`}>
-            {strategyList}
-          </Card>
-        </>
-      ) : (
-        <>
-          <div className="sc-flex">
-            <Space>
-              <h2>策略选股</h2>
-              <Button
-                icon={
-                  compact || folded ? <FilterOutlined /> : <MenuFoldOutlined />
+              }
+            }}
+          />
+          <Button onClick={() => show("list")}>我的策略</Button>
+          <Button
+            onClick={() => {
+              rename(current?.name ?? "");
+              show("save");
+            }}
+          >
+            保存策略
+          </Button>
+        </Space>
+      </div>
+      <div className="sc-split">
+        {compact ? (
+          <Drawer
+            title="筛选条件"
+            placement="left"
+            width="min(360px, 100vw)"
+            styles={{ body: { padding: 0 } }}
+            open={active && mobileOpen}
+            onClose={() => setMobileOpen(false)}
+          >
+            {filters}
+          </Drawer>
+        ) : (
+          <>
+            <aside hidden={folded} style={{ width }}>
+              {filters}
+            </aside>
+            {!folded && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="调整条件栏宽度"
+                aria-valuemin={290}
+                aria-valuemax={440}
+                aria-valuenow={width}
+                tabIndex={0}
+                className="sc-grip"
+                onPointerDown={(e) =>
+                  e.currentTarget.setPointerCapture(e.pointerId)
                 }
-                aria-label={compact || folded ? "筛选条件" : "收起条件"}
-                aria-expanded={compact ? mobileOpen : !folded}
-                onClick={() =>
-                  compact ? setMobileOpen(true) : setFolded(!folded)
-                }
-              >
-                {compact || folded ? "筛选条件" : "收起条件"}
-              </Button>
-            </Space>
-            <Space wrap>
-              <Select
-                aria-label="选择策略"
-                placeholder="选择已保存策略"
-                style={{ width: 180 }}
-                value={current?.id}
-                options={data.strategies.map((s) => ({
-                  label: s.name,
-                  value: s.id,
-                }))}
-                onChange={(value) => {
-                  const strategy = data.strategies.find((s) => s.id === value);
-                  if (strategy) {
-                    apply(strategy.spec, strategy);
-                    reveal();
+                onPointerMove={(e) => {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId))
+                    resize(
+                      e.clientX -
+                        e.currentTarget.parentElement!.getBoundingClientRect()
+                          .left -
+                        6,
+                    );
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    resize(width + (e.key === "ArrowLeft" ? -10 : 10));
                   }
                 }}
               />
-              <Button onClick={() => show("list")}>我的策略</Button>
-              <Button
-                onClick={() => {
-                  rename(current?.name ?? "");
-                  show("save");
-                }}
-              >
-                保存策略
-              </Button>
-            </Space>
-          </div>
-          <div className="sc-split">
-            {compact ? (
-              <Drawer
-                title="筛选条件"
-                placement="left"
-                width="min(360px, 100vw)"
-                styles={{ body: { padding: 0 } }}
-                open={active && mobileOpen}
-                onClose={() => setMobileOpen(false)}
-              >
-                {filters}
-              </Drawer>
-            ) : (
-              <>
-                <aside hidden={folded} style={{ width }}>
-                  {filters}
-                </aside>
-                {!folded && (
-                  <div
-                    role="separator"
-                    aria-orientation="vertical"
-                    aria-label="调整条件栏宽度"
-                    aria-valuemin={290}
-                    aria-valuemax={440}
-                    aria-valuenow={width}
-                    tabIndex={0}
-                    className="sc-grip"
-                    onPointerDown={(e) =>
-                      e.currentTarget.setPointerCapture(e.pointerId)
-                    }
-                    onPointerMove={(e) => {
-                      if (e.currentTarget.hasPointerCapture(e.pointerId))
-                        resize(
-                          e.clientX -
-                            e.currentTarget.parentElement!.getBoundingClientRect()
-                              .left -
-                            6,
-                        );
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-                        e.preventDefault();
-                        resize(width + (e.key === "ArrowLeft" ? -10 : 10));
-                      }
-                    }}
-                  />
-                )}
-              </>
             )}
-            <section
-              className="sc-output"
-              aria-label="筛选结果"
-              aria-busy={running}
-            >
-              <div className="sc-flex sc-summary">
-                <strong>
-                  {result
-                    ? "筛选结果 · " + result.data.rows.length + " 只"
-                    : "筛选结果"}
-                </strong>
-                <small>
-                  {current
-                    ? "编辑中 · " + current.name
-                    : "仅使用本地数据 · 各市场最新日线"}
-                </small>
-                {running ? (
-                  <Spin size="small" />
-                ) : changed ? (
-                  <span role="status">条件已修改，待重新筛选</span>
-                ) : null}
-              </div>
-              {result ? (
-                <Results
-                  key={result.revision}
-                  data={result.data}
-                  catalog={data}
-                  refresh={() => refetch()}
-                  open={onOpenStock}
-                />
-              ) : (
-                <div className="sc-blank">
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={
-                      running
-                        ? "正在筛选股票…"
-                        : "执行筛选后，可查看命中、未命中和数据不足的股票"
-                    }
-                  >
-                    {(compact || folded) && (
-                      <Button
-                        type="primary"
-                        disabled={busy}
-                        onClick={() => run(spec)}
-                      >
-                        执行筛选
-                      </Button>
-                    )}
-                  </Empty>
-                </div>
-              )}
-            </section>
+          </>
+        )}
+        <section
+          className="sc-output"
+          aria-label="筛选结果"
+          aria-busy={running}
+        >
+          <div className="sc-flex sc-summary">
+            <strong>
+              {result
+                ? "筛选结果 · " + result.data.rows.length + " 只"
+                : "筛选结果"}
+            </strong>
+            <small>
+              {current
+                ? "编辑中 · " + current.name
+                : "仅使用本地数据 · 各市场最新日线"}
+            </small>
+            {running ? (
+              <Spin size="small" />
+            ) : changed ? (
+              <span role="status">条件已修改，待重新筛选</span>
+            ) : null}
           </div>
-        </>
-      )}
+          {result ? (
+            <Results
+              key={result.revision}
+              data={result.data}
+              catalog={data}
+              refresh={() => refetch()}
+              open={onOpenStock}
+            />
+          ) : (
+            <div className="sc-blank">
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description={
+                  running
+                    ? "正在筛选股票…"
+                    : "执行筛选后，可查看命中、未命中和数据不足的股票"
+                }
+              >
+                {(compact || folded) && (
+                  <Button
+                    type="primary"
+                    disabled={busy}
+                    onClick={() => run(spec)}
+                  >
+                    执行筛选
+                  </Button>
+                )}
+              </Empty>
+            </div>
+          )}
+        </section>
+      </div>
       <Drawer
         title={drawer === "list" ? "我的策略" : "保存策略"}
-        open={active && !!drawer && (!managing || drawer === "save")}
+        open={active && !!drawer}
         onClose={() => show(undefined)}
         width={440}
       >

@@ -1,31 +1,18 @@
 import { test, expect } from "@playwright/test";
 
 /** 专用无 Worker 数据库，含三只自选、沪市名录和已配置的日线计划。 */
-test("策略管理、监控和日线核查", async ({ page }) => {
+test("数据监控和日线核查", async ({ page }) => {
   const url = process.env.GUANLAN_CENTER_E2E_URL;
   const password = process.env.GUANLAN_E2E_PASSWORD;
   test.skip(!url || !password, "需要独立数据中心样本库");
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.route("**/api/v1/watchlist/refresh", (r) => r.abort());
-  await page.goto(url + "/#/strategies");
+  await page.goto(url + "/#/monitor");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
-  await button("新建策略").click();
-  await button("保存策略").click();
-  const title = "核查" + Date.now();
-  await page.getByLabel("策略名称").fill(title);
-  await button("确认保存").click();
-  await expect(
-    page.getByText("编辑中 · " + title, { exact: false }),
-  ).toBeVisible();
-  await page.goto(url + "/#/strategies");
-  const block = page.locator(".sc-block").filter({ hasText: title });
-  await block.getByRole("button", { name: /运\s*行/ }).click();
-  await expect(page.getByText(/甲 SH.600001/)).toBeVisible();
-  await page.goto(url + "/#/monitor");
   await expect(page.getByText("全市场日线覆盖")).toBeVisible();
   await page.getByLabel("搜索数据集").fill("日线");
   await expect(page.locator('tr[data-row-key="日线"]')).toBeVisible();

@@ -77,7 +77,6 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
       return tab.title;
     case "/daily":
     case "/monitor":
-    case "/strategies":
     case "/screening":
       return tab.title;
     case "/tasks":
