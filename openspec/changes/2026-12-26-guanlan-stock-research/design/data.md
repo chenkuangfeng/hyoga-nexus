@@ -4,6 +4,8 @@
 
 guanlan/ 内有 pyproject.toml、uv.lock、alembic.ini、migrations、configs、.env.example、docker-compose.yml、infra、scripts、tests、docs。backend/src/guanlan 内分 api、mcp、auth、scheduler、worker、providers、ingestion、storage 及业务模块。frontend 自带 pnpm 锁文件。前端静态资源和 API 同源，独立端口，默认仅监听回环。Python 3.12、FastAPI、Pydantic、SQLAlchemy 2、Alembic、HTTPX、官方 MCP SDK。REST 与 MCP 共同调用应用服务，不互调 HTTP，不导入任何 Nexus 包。
 
+日线数据页的列表、明细与补采固定使用全市场行情计划和 a_share 名录。
+
 PostgreSQL 独立数据库存身份、授权、配置、主数据、财务修订、事件、证据索引和作业。日线、分钟、港股分钟、盘前分钟、逐笔成交、分时成交明细、盘口档位、集合竞价、技术指标、筹码分布按证券和日期分区写 Parquet。其余 95 项含复权因子与两种快照留在 PostgreSQL。Python 字段契约生成 DuckDB 关系。DuckDB 直接扫描文件，按业务键合并受影响分区。跨库查询按证券与日期组合两侧结果。PostgreSQL 不创建对应业务关系，普通 SQL 不自动转发。迁移先确认模板为空，再删除模板和旧视图，回退恢复空结构。原始响应、PDF、大型载荷按内容哈希落本地，留 S3 兼容接口。写入临时分区 → 校验行数与摘要 → 原子发布文件 → 数据库事务切换 manifest。失败不发布清单。清理命令排他等待在途事务结束后回收无引用文件。备份以同一清单导出数据库、文件与版本，密钥单独保管，恢复到空库后复算样本。
 
 个人账号独立初始化，浏览器安全会话、写请求防跨站伪造，服务令牌按主体、范围、有效期和撤销状态检查。数据源凭据加密保存，主密钥独立注入，日志、导出和审计不含密钥。身份从凭据解析，禁止请求参数自选所有者。跨设备访问需配置受保护的传输。公开数据缓存与私有清单、案例、文档权限分离。

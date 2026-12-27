@@ -36,7 +36,6 @@ class GapItem(BaseModel):
 class GapBatch(BaseModel):
     """一次只允许一个计划内至多一百个缺口。"""
 
-    universe: bool = False
     items: list[GapItem] = Field(min_length=1, max_length=100)
 
 
@@ -508,11 +507,11 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
 
     @app.get("/api/v1/daily-data")
     def daily_data(
-        universe: bool = False, keyword: str = "", page: int = 1, symbol: str = "",
+        keyword: str = "", page: int = 1, symbol: str = "",
         lower: date | None = None, upper: date | None = None, db: Connection = authenticated,
     ):
         """按计划与本地名录核对日线，指定证券时返回日线明细。"""
-        return monitor.daily(db, universe, keyword, page, symbol, lower, upper)
+        return monitor.daily(db, keyword, page, symbol, lower, upper)
 
     @app.post("/api/v1/daily-data/repair/run", status_code=202)
     def repair_batch(
@@ -520,10 +519,9 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         db: Connection = authenticated,
     ):
         """原子校验整批缺口，重试使用相同幂等键。"""
-        code = "universe" if batch.universe else "prices"
         pairs = sorted({(item.symbol, item.day) for item in batch.items})
         job_id = engine.enqueue(
-            db, code, f"gaps:{code}:{idempotency_key}", "manual", repairs=pairs,
+            db, "universe", f"gaps:universe:{idempotency_key}", "manual", repairs=pairs,
         )
         if not job_id:
             raise HTTPException(409, "gap_unavailable")

@@ -10,7 +10,7 @@ from test_universe import DAY, seed_market
 def test_data_center(cfg, monkeypatch):
     with cfg.db() as db:
         seed_market(db)
-        db.execute("""INSERT INTO watchlist_item(symbol,market,name) VALUES ('SH.600005','SH','缺数');
+        db.execute("""INSERT INTO watchlist_item(symbol,market,name) VALUES ('SH.600006','SH','仅自选');
             INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
             VALUES ('SH','2026-01-07','2026-01-07','csv','b',1,true)""")
         for code in ("universe", "prices"):
@@ -39,11 +39,9 @@ def test_data_center(cfg, monkeypatch):
             next(row for row in report if row["dataset"] == "日线")["latest"]
             == "2026-01-08"
         )
-        assert c.get("daily-data?universe=true").json()["total"] == 2
-        assert c.get("daily-data?symbol=SH.600004").status_code == 409
-        assert (
-            len(c.get("daily-data?universe=true&symbol=SH.600004").json()["bars"]) == 7
-        )
+        assert c.get("daily-data").json()["total"] == 2
+        assert c.get("daily-data?universe=false&symbol=SH.600006").status_code == 409
+        assert len(c.get("daily-data?symbol=SH.600004").json()["bars"]) == 7
         (row,) = c.get("daily-data?keyword=缺").json()["rows"]
         assert row["expected"] == 2 and len(row["missing"]) == 2
         c.headers["Idempotency-Key"] = "batch"
@@ -65,9 +63,8 @@ def test_data_center(cfg, monkeypatch):
             )
         assert jobs.run_one(cfg)
         assert calls == [("SH.600005", "2026-01-08")]
-        assert (
-            c.post(path, json={"universe": True, "items": items[:1]}).status_code == 202
-        )
+        c.headers["Idempotency-Key"] = "second"
+        assert c.post(path, json={"items": items[:1]}).status_code == 202
         assert jobs.run_one(cfg)
         assert calls == [("SH.600005", "2026-01-08")] * 2
 

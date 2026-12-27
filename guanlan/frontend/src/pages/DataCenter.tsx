@@ -204,7 +204,6 @@ export function DailyPage({
   navigate,
   colorScheme,
 }: Navigation & { colorScheme: PriceColorScheme }) {
-  const [wide, scope] = useState(false);
   const [keyword, search] = useState("");
   const [dates, range] = useState<string[]>([]);
   const [page, go] = useState(1);
@@ -212,7 +211,6 @@ export function DailyPage({
   const [detail, open] = useState<Row>();
   const [pending, confirm] = useState<Gap[]>([]);
   const params = new URLSearchParams({
-    universe: String(wide),
     keyword,
     page: String(page),
   });
@@ -235,7 +233,6 @@ export function DailyPage({
   const repair = useMutation({
     mutationFn: (items: Gap[]) =>
       request<{ id: number }>("daily-data/repair/run", "POST", {
-        universe: wide,
         items,
       }),
     onSuccess: () => {
@@ -283,14 +280,6 @@ export function DailyPage({
     >
       <Card>
         <Space wrap style={{ marginBottom: 16 }}>
-          <Segmented
-            value={wide ? "全市场 A 股" : "我的自选"}
-            options={["我的自选", "全市场 A 股"]}
-            onChange={(v) => {
-              scope(v === "全市场 A 股");
-              reset();
-            }}
-          />
           <Input.Search
             allowClear
             aria-label="股票代码或名称"
@@ -329,11 +318,7 @@ export function DailyPage({
         {data && !data.configured ? (
           <Alert
             type="info"
-            message={
-              "请先在「" +
-              (wide ? "全市场行情" : "行情与交易") +
-              "」计划中配置日线。"
-            }
+            message="请先在「全市场行情」计划中配置日线。"
             action={<Button onClick={() => navigate("/jobs")}>配置计划</Button>}
           />
         ) : (

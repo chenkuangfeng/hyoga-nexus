@@ -10,17 +10,12 @@ from . import coverage, query
 from .tables import DATASET_TABLES
 
 
-def daily(db, universe, keyword, page, symbol, lower, upper):
+def daily(db, keyword, page, symbol, lower, upper):
     """分页核对已授权证券。明细只接受范围内的单一代码，空范围不展开。"""
-    scope = query.browse_scope(db, "日线", symbol, lower, upper, page, universe)
+    scope = query.browse_scope(db, "日线", symbol, lower, upper, page, universe=True)
     if not scope:
         return {"rows": [], "total": 0, "configured": False}
     scope["hi"] = min(scope["hi"], cutoff(datetime.now(ZONE)))
-    if not universe:
-        watch = {r["symbol"] for r in db.execute("SELECT symbol FROM watchlist_item")}
-        scope["symbols"] = sorted(
-            watch.intersection(scope["symbols"]) if scope["symbols"] else watch
-        )
     if symbol:
         if symbol not in scope["symbols"] or symbol[:2] not in scope["markets"]:
             raise HTTPException(409, "scope_changed")
@@ -34,9 +29,8 @@ def daily(db, universe, keyword, page, symbol, lower, upper):
                 symbols={symbol},
             ).fetchall()
         }
-    names = "a_share" if universe else "watchlist_item"
     rows = db.execute(
-        f"""SELECT symbol,name,count(*) OVER() AS total FROM {names}
+        """SELECT symbol,name,count(*) OVER() AS total FROM a_share
             WHERE symbol=ANY(%s) AND market=ANY(%s)
             AND strpos(lower(symbol || ' ' || coalesce(name,'')),lower(%s))>0
             ORDER BY symbol LIMIT 20 OFFSET %s""",
