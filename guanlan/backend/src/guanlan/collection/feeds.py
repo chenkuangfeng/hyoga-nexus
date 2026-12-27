@@ -167,6 +167,7 @@ def tencent(call, ds, market, symbols, start, end, cache):
                 "limit_up": parts[47],
                 "limit_down": parts[48],
                 "source_status": parts[40],
+                "quote_name": parts[1].strip(),
             }
         else:
             def _opt(idx: int, parts=parts):

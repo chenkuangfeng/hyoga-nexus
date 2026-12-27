@@ -39,6 +39,8 @@ export interface Block {
 }
 export interface Screen {
   universe?: boolean;
+  exclude_st?: boolean;
+  exclude_suspended?: boolean;
   groups: number[];
   markets: string[];
   boards: string[];
@@ -65,6 +67,7 @@ export interface ResultRow {
   status: "hit" | "miss" | "missing";
   values: Record<string, number | null>;
   dates: Record<string, string>;
+  estimated?: string[];
   missing: string[];
 }
 export interface Result {
@@ -127,6 +130,7 @@ export function exportRows(
         m.label + "（" + m.unit + "）",
         m.label + "日期",
       ]),
+      "推算字段",
       "缺失原因",
     ],
     ...rows.map((r) => [
@@ -135,6 +139,7 @@ export function exportRows(
       r.day,
       states[r.status],
       ...fields.flatMap((m) => [r.values[m.key], r.dates[m.key]]),
+      fields.filter(m => r.estimated?.includes(m.key)).map(m=>m.label).join("、"),
       r.missing.join("；"),
     ]),
   ];

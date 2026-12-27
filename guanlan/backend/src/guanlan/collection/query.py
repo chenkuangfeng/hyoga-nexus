@@ -130,8 +130,15 @@ def browse_scope(
 
     return {
         "source": scope["source"],
-        "subjects": (scope.get("targets", {}).get(DATASETS[dataset].scope, DEFAULTS.get(DATASETS[dataset].scope))
-                     if dataset in DATASETS and scope["source"] != "csv" else None),
+        "subjects": (
+            scope.get("targets", {}).get(
+                DATASETS[dataset].scope, DEFAULTS.get(DATASETS[dataset].scope)
+            )
+            if dataset in DATASETS
+            and scope["source"] != "csv"
+            and not (scope.get("all_members") and dataset in ("行业成员", "概念成员"))
+            else None
+        ),
         "markets": effective_markets,
         "symbols": effective_symbols,
         "filter": symbol.strip().upper(),

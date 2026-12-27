@@ -97,6 +97,10 @@ def enqueue(
         payload["initialize"] = initialize
         payload["end"] = payload["daily_end"]
 
+    if selection.get("all_members"):
+        payload["member_targets"] = universe.directory(db, selection, now.date())
+        if not payload["member_targets"]:
+            return None
     if snapshot:
         dataset, requested = snapshot
         if (OWNER.get(dataset) != code or dataset not in ("历史成分", "六类池")
@@ -133,10 +137,7 @@ def enqueue(
         (code, key, Jsonb(payload), trigger),
     ).fetchone()
     if job and code == "universe":
-        db.execute(
-            "INSERT INTO shared_security SELECT unnest(%s::text[]) ON CONFLICT DO NOTHING",
-            (watch_symbols,),
-        )
+        universe.register_shared(db, selection, watch_symbols)
     if not job:
         job = db.execute(
             "SELECT id FROM job WHERE schedule_code=%s AND request_key=%s", (code, key)
@@ -719,7 +720,18 @@ def run(cfg, task):
     parts = []
     event_markets: dict[str, list[str]] = {}
     # 同一计划先完成日线，再按证券分别计算，避免缺失输入被其他股票掩盖。
-    for ds, m, syms in sorted(targets, key=lambda t: t[0] in DERIVED):
+    # 先取得当日停牌状态，再决定是否需要日线。成员按小批次独立提交。
+    member_batches = {}
+    for ds, m, syms in sorted(
+        targets,
+        key=lambda t: -1 if wide and t[0] == "交易状态" else int(t[0] in DERIVED),
+    ):
+        if ds in task["payload"].get("member_targets", {}):
+            names = task["payload"]["member_targets"][ds]
+            for i in range(0, len(names), 10):
+                member_batches[len(parts)] = names[i : i + 10]
+                parts.append((ds, m, [], None))
+            continue
         # 公共快照请求覆盖多个市场，统一提交。
         if ds in ("历史成分", "六类池") and plan["source"] != "csv" and m != "SH":
             continue
@@ -778,6 +790,11 @@ def run(cfg, task):
                 "attempts": [],
             }
             results.append(item)
+            cache["targets"] = plan.get("targets", {})
+            if index in member_batches:
+                batch_names = member_batches[index]
+                cache["targets"] = {universe.MEMBERS[ds]: batch_names}
+                item["symbol"] = f"{ds} · {batch_names[0]} 等 {len(batch_names)} 项"
             task.pop("daily_ranges", None)
             if symbol and ds == "日线" and not repair and plan["source"] != "csv":
                 with cfg.db() as db:
@@ -914,6 +931,12 @@ def run(cfg, task):
                         window_groups[(day, day)] = symbols
                     elif source in ("local", "csv"):
                         window_groups[(start, end)] = symbols
+                    elif index in member_batches:
+                        window_groups[(end, end)] = []
+                    elif wide and ds in ("股本", "指标"):
+                        # 生效日和报告期通常早于采集日。日常更新只接收最近一条，
+                        # 避免把历史全量带入日常任务。
+                        window_groups[(start_date(end, plan["years"]), end)] = symbols
                     elif ds == "日历":
                         if calendar_window:
                             window_groups[calendar_window] = []
@@ -987,6 +1010,12 @@ def run(cfg, task):
                             }
                         # 上市前的扩展窗口可能为空，不能因此丢弃有效尾段或推进空段水位。
                         # 公开源返回的行只证明对应业务日，不以请求起止日期推断历史已齐。
+                        if index in member_batches:
+                            observed = {
+                                fact["b"]["subject"] for fact in batch_by_key.values()
+                            }
+                            if observed != set(member_batches[index]):
+                                raise ValueError("incomplete")
                         if ds in DATASETS:
                             continue
                         if received_in_window or not (
@@ -994,6 +1023,9 @@ def run(cfg, task):
                         ):
                             completed_windows.append((win_start, win_end, win_symbols))
                     batch = list(batch_by_key.values())
+                    if wide and not initialize and ds in ("股本", "指标") and batch:
+                        latest_day = max(r["d"] for r in batch)
+                        batch = [r for r in batch if r["d"] == latest_day]
                     if not batch and not dividends:
                         raise ValueError("no_data")
                 except Stopped:
@@ -1037,7 +1069,11 @@ def run(cfg, task):
                             if ds == "日线"
                             else store(db, task, ds, market, source, batch)
                         )
-                        if source not in ("local", "csv") and not repair:
+                        if (
+                            source not in ("local", "csv")
+                            and not repair
+                            and not (wide and ds in ("股本", "指标"))
+                        ):
                             for win_start, win_end, win_symbols in completed_windows:
                                 _advance_cursors(
                                     db, cursor_dataset, market, win_symbols, win_start, win_end

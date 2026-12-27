@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Drawer,
   Empty,
   Input,
@@ -171,6 +172,11 @@ export function ScreenerPage({
             onChange={(boards) => change({ ...spec, boards })}
           />
         </div>
+        <Space wrap>
+          <Checkbox checked={!!spec.exclude_st} onChange={e=>change({...spec,exclude_st:e.target.checked})}>排除 ST</Checkbox>
+          <Checkbox checked={!!spec.exclude_suspended} onChange={e=>change({...spec,exclude_suspended:e.target.checked})}>排除停牌</Checkbox>
+          {(spec.exclude_st || spec.exclude_suspended) && <small>按基准日判断，缺少状态的股票列入数据不足。</small>}
+        </Space>
         <Space wrap>
           <small>快捷条件</small>
           {Object.entries(preset).map(([title, rules]) => (

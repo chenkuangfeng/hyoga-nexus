@@ -125,6 +125,7 @@ export function JobsPage({
   // 混合计划同时展示两种范围，公共任务无需读取自选数量。
   const scopeLabel = (task: ScheduleTask) => {
     const plan = task.collection;
+    if (plan?.all_members) return "成员按全部本地目录采集";
     if (plan?.exchanges) return `${plan.exchanges.join(" / ")} · 近 ${plan.years} 年`;
     if (!plan) return "待配置";
     if (plan.source === "csv") return "本地 CSV";

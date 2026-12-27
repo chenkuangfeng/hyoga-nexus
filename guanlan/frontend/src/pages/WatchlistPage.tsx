@@ -1187,7 +1187,7 @@ export function WatchlistPage({
         onOk={() => purgeTarget && purge.mutate(purgeTarget)}
       >
         <Alert type="warning" showIcon message="此操作无法撤销"
-          description="将清除归档、备注、个人分组和专属采集数据。已纳入全市场计划的共享名录、日线、复权因子和交易状态会保留。" />
+          description="将清除归档、备注、个人分组和专属采集数据。已纳入全市场计划的共享行情、股本、估值、财务指标和资金数据会保留。" />
       </Modal>
       <Modal
         title={`同步数据 · ${syncItem?.name ?? ""} ${syncItem?.symbol ?? ""}`}

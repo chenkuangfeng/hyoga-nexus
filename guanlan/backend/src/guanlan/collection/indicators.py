@@ -65,7 +65,7 @@ def technical(bars: list[dict]):
         yield row
 
 
-def chips(bars: list[dict]):
+def chips(bars: list[dict], *, output_from=None):
     """以每日四价均值近似成交成本，按换手率衰减。缺失换手时重新积累样本。"""
     costs = []
     for bar in bars:
@@ -77,6 +77,10 @@ def chips(bars: list[dict]):
         price = fmean(bar[key] for key in ("opening", "high", "low", "closing"))
         costs.append((price, min(rate, 1.0)))
         costs = costs[-120:]
+        # 预热期仅累积成本，避免全市场单日筛选反复计算历史分位。
+        if output_from and bar["day"] < output_from:
+            yield {}
+            continue
         remaining = 1.0
         weights = []
         for price, rate in reversed(costs):

@@ -59,10 +59,10 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
         slot_stamp = slot_local.strftime("%Y%m%d%H%M")
         # 前置行情仍在执行时保留到期槽位，下一轮继续检查。
         if (
-            row["code"] in ("prices", "flows", "universe")
+            row["code"] in ("prices", "flows", "universe", "boards")
             and db.execute(
                 """SELECT 1 FROM job WHERE schedule_code=%s AND state IN ('queued','running')""",
-                ("reference" if row["code"] == "universe" else "universe",),
+                ("reference" if row["code"] in ("universe", "boards") else "universe",),
             ).fetchone()
         ):
             continue
@@ -99,8 +99,8 @@ def claim(db: Connection) -> dict | None:
         (state='running' AND lease_until<=now() AND generation<3))
         AND NOT EXISTS (
           SELECT 1 FROM job prior WHERE prior.id<q.id AND prior.state IN ('queued','running')
-          AND ((q.schedule_code='universe' AND prior.payload->'selection'->'datasets' ?| ARRAY['日线','复权因子'])
-            OR (prior.schedule_code='universe' AND q.payload->'selection'->'datasets' ?| ARRAY['日线','复权因子','技术指标','筹码分布'])))
+          AND ((q.schedule_code='universe' AND prior.payload->'selection'->'datasets' ?| ARRAY['日线','复权因子','交易状态','股本','估值','指标','资金分档'])
+            OR (prior.schedule_code='universe' AND q.payload->'selection'->'datasets' ?| ARRAY['日线','复权因子','技术指标','筹码分布','交易状态','股本','估值','指标','资金分档'])))
         ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
         RETURNING id,generation,payload,kind,schedule_code""").fetchone()
 

@@ -85,7 +85,18 @@ register(
         "ps": ("市销率", "倍"),
         "dividend_yield": ("股息率", "%"),
         "market_cap": ("总市值", "元"),
+        "float_cap": ("流通市值", "元"),
     },
+)
+register(
+    "估值",
+    "股本",
+    {
+        "total_shares": ("总股本", "股"),
+        "tradable_shares": ("流通股本", "股"),
+        "free_float": ("自由流通股本", "股"),
+    },
+    daily=False,
 )
 register(
     "财务",
@@ -226,6 +237,8 @@ class Screen(BaseModel, extra="forbid"):
     """同类范围取并集，不同范围取交集。"""
 
     universe: bool = False
+    exclude_st: bool = False
+    exclude_suspended: bool = False
     markets: list[Literal["SH", "SZ", "BJ", "HK"]] = Field(
         default_factory=list, max_length=4
     )

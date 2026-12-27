@@ -84,6 +84,7 @@ export function ScheduleConfigDrawer({
   const [rate, setRate] = useState(60);
   const { data: catalog } = useCatalog(Boolean(task));
   const [source, setSource] = useState("auto");
+  const [allMembers, setAllMembers] = useState(false);
   const [targets, setTargets] = useState<Record<string, string[]>>({});
   const [datasets, setDatasets] = useState<string[]>([]);
 
@@ -135,7 +136,10 @@ export function ScheduleConfigDrawer({
 
   const publicDatasets = datasets.filter((ds) => catalog?.public.includes(ds));
   const hasStockDataset = datasets.some((ds) => !catalog?.public?.includes(ds));
-  const kinds = [...new Set(datasets.flatMap((ds) => catalog?.target_kinds?.[ds] ?? []))];
+  const isMember = (d: string) => d === "行业成员" || d === "概念成员";
+  const canExpand = task?.code === "boards" && datasets.some(isMember);
+  const expanded = canExpand && allMembers;
+  const kinds = [...new Set(datasets.filter(ds => !expanded || !isMember(ds)).flatMap((ds) => catalog?.target_kinds?.[ds] ?? []))];
   const effectiveTargets = Object.fromEntries(kinds.map((kind) => [
     kind, targets[kind] ?? catalog?.target_defaults?.[kind] ?? [],
   ]));
@@ -184,6 +188,7 @@ export function ScheduleConfigDrawer({
     );
     setDatasets(wide && !savedDatasets.length ? ["日线"] : savedDatasets);
     setExchanges(task.collection?.exchanges ?? ["SH","SZ","BJ"]);
+    setAllMembers(task.collection?.all_members ?? false);
     setTargets(task.collection?.targets ?? {});
     setShowScope(false);
     setYears(task.collection?.years ?? (wide ? 5 : 3));
@@ -269,6 +274,7 @@ export function ScheduleConfigDrawer({
         retries,
         retry_delay: delay,
         ...(wide ? { exchanges } : {}),
+        ...(expanded ? { all_members: true } : {}),
         markets: [],
         symbols: [],
         years,
@@ -377,7 +383,7 @@ export function ScheduleConfigDrawer({
             validateStatus={scopeError ? "error" : undefined}
             help={
               scopeError ||
-              (wide ? "复权因子仅采集来源支持的市场。" : "公共数据按来源支持的市场采集，个股数据匹配我的自选。")
+              (wide ? "估值含市值，指标为财务核心指标，资金分档为个股资金流。各项仅采集来源支持的市场。" : "公共数据按来源支持的市场采集，个股数据匹配我的自选。")
             }
           >
             <Select
@@ -399,6 +405,14 @@ export function ScheduleConfigDrawer({
                   按市场列出候选来源。执行时跳过已停用或冷却中的来源，实际尝试见历史日志。
                 </Typography.Text>
               </>} />
+          )}
+          {canExpand && (
+            <Form.Item label="成员采集范围" extra="开启后，已选的行业成员、概念成员按本地最新板块目录分批采集。先在基础与市场采集板块目录。板块日线和资金仍按指定名称采集。">
+              <Space>
+                <Switch aria-label="全部目录成员" checked={allMembers} onChange={setAllMembers}/>
+                {expanded ? "全部目录成员" : "指定板块成员"}
+              </Space>
+            </Form.Item>
           )}
           {kinds.map((kind) => (
             <Form.Item key={kind} label={targetLabels[kind]} extra="回车添加，最多 20 项。仅采集已选对象。">
@@ -427,7 +441,7 @@ export function ScheduleConfigDrawer({
               style={{ marginBottom: 16 }}
               message={kinds.length ? "公共数据按下列对象采集，不受自选股限制" : "全市场采集，不受自选股限制"}
               description={publicDatasets.map((ds) => (
-                <div key={ds}>{ds} · {catalog?.target_kinds?.[ds] ? effectiveTargets[catalog.target_kinds[ds]]?.join("、") : ["热门题材榜", "题材龙头"].includes(ds) ? "A 股概念板块" : (eligible(ds) ?? []).join(" / ")}</div>
+                <div key={ds}>{ds} · {expanded && isMember(ds) ? "全部本地目录" : catalog?.target_kinds?.[ds] ? effectiveTargets[catalog.target_kinds[ds]]?.join("、") : ["热门题材榜", "题材龙头"].includes(ds) ? "A 股概念板块" : (eligible(ds) ?? []).join(" / ")}</div>
               ))}
             />
           )}
@@ -505,7 +519,7 @@ export function ScheduleConfigDrawer({
             </Form.Item>
           )}
 
-          {!wide && <Form.Item>
+          {!wide && !expanded && <Form.Item>
             <Button
               disabled={Boolean(scopeError)}
               onClick={() => setShowScope(!showScope)}

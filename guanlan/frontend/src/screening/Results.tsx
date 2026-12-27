@@ -145,6 +145,7 @@ export function Results({
                 {r.values[key]?.toLocaleString("zh-CN", {
                   maximumFractionDigits: 6,
                 }) ?? "—"}
+                {r.estimated?.includes(key) && <small title="以当日不复权收盘价和当时已生效的股本推算">（推算）</small>}
                 {!daily && (
                   <small style={{ display: "block" }}>{r.dates[key]}</small>
                 )}

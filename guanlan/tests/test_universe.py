@@ -125,3 +125,139 @@ def test_overlap_and_browse(cfg):
         assert not jobs.claim(db)
         assert jobs.publish(db, task, 100, [])
         assert jobs.claim(db)["id"] == prices
+
+
+def test_extended_market_inputs(cfg, monkeypatch):
+    """冻结沪市名录，用离线源检查状态优先、历史股本、估值、资金、财务及共享保护。"""
+    from guanlan import schedules
+    from guanlan.collection.catalog import Selection
+    from guanlan.collection.tet import Fetcher
+    from guanlan.screening.catalog import Screen
+    from guanlan.screening.engine import run
+
+    def fetch(q, *args):
+        sym = q.symbols[0]
+        base = {"security_id": sym, "trade_date": str(DAY)}
+        if q.dataset == "交易状态":
+            yield {**base, "risk_tag": "0", "suspended": sym.endswith("5")}
+        elif q.dataset == "股本":
+            for day, shares in [("2025-01-01", 20), ("2026-01-02", 100)]:
+                yield {
+                    "security_id": sym,
+                    "effective_date": day,
+                    "total_shares": shares,
+                    "tradable_shares": 60,
+                }
+        elif q.dataset == "估值":
+            yield {**base, "basis": "TTM/MRQ", "pe": 9, "market_cap": 999}
+        elif q.dataset == "指标":
+            yield {
+                "security_id": sym,
+                "report_period": "2025-12-31",
+                "basis": "年报",
+                "roe": 0.13,
+            }
+        elif q.dataset == "资金分档":
+            yield {**base, "bucket": "主力", "net": 100}
+        else:
+            raise AssertionError(q)
+
+    monkeypatch.setattr(Fetcher, "extract_data", staticmethod(fetch))
+    with cfg.db() as db:
+        seed_market(db)
+        db.execute("UPDATE daily_bar SET turnover=0.10")
+        plan = Selection(
+            source="auto",
+            exchanges=["SH"],
+            years=5,
+            datasets=["日线", "股本", "估值", "交易状态", "资金分档", "指标"],
+        )
+        schedules.update_task(db, "universe", collection=plan)
+        assert engine.enqueue(
+            db,
+            "universe",
+            "extra",
+            "scheduled",
+            now=datetime(2026, 1, 8, 19, tzinfo=ZONE),
+        )
+    assert jobs.run_one(cfg)
+    with cfg.db() as db:
+        job = db.execute(
+            "SELECT result,state FROM job WHERE request_key='extra'"
+        ).fetchone()
+        assert job["state"] == "succeeded", job["result"]
+        assert db.execute("SELECT count(*) n FROM share_capital").fetchone()["n"] == 2
+        db.execute("""INSERT INTO share_capital(market,symbol,business_date,provider,identity_key,job_id,total_shares,tradable_shares)
+             VALUES('SH','SH.600004','2026-01-09','csv','future',1,800,500)""")
+        expected = {
+            "float_cap": 720,
+            "market_cap": 999,
+            "total_shares": 100,
+            "tradable_shares": 60,
+            "pe": 9,
+            "roe": 13,
+            "main_net": 100,
+            "average_cost": 14.75,
+        }
+        spec = Screen(
+            universe=True,
+            exclude_st=True,
+            exclude_suspended=True,
+            blocks=[
+                {"rules": [{"field": k, "op": "gt", "value": 0} for k in expected]}
+            ],
+        )
+        (row,) = run(db, spec)["rows"]
+        assert row["status"] == "hit"
+        assert row["estimated"] == ["float_cap"]
+        assert {k: row["values"][k] for k in expected} == expected
+        db.execute("UPDATE security_status SET risk_tag=NULL WHERE symbol='SH.600004'")
+        assert run(db, spec)["rows"][0]["status"] == "missing"
+        db.execute("UPDATE security_status SET risk_tag='1' WHERE symbol='SH.600004'")
+        assert not run(db, spec)["rows"]
+        watchlist.add_items(db, watchlist.WatchlistAddRequest(symbols=["SH.600004"]))
+        watchlist.remove_item(db, "SH.600004")
+        stamp = db.execute("SELECT archived_at FROM watchlist_archive").fetchone()[
+            "archived_at"
+        ]
+        assert purge.purge_archive(db, "SH.600004", stamp)
+        assert db.execute(
+            "SELECT 1 FROM valuation_daily WHERE symbol='SH.600004'"
+        ).fetchone()
+
+
+def test_board_directory(cfg, monkeypatch):
+    """全目录成员突破手工 20 项限制，按批次写入，目录为空不能使用示例。"""
+    from guanlan import schedules
+    from guanlan.collection import public, query
+    from guanlan.collection.catalog import Selection
+
+    calls = []
+
+    def sdk(call, name, params):
+        calls.append((name, len(params)))
+        for i in range(len(params)):
+            yield i, {"名称": "样本", "代码": "600004"}
+
+    monkeypatch.setattr(public, "sdk", sdk)
+    with cfg.db() as db:
+        seed_market(db)
+        plan = Selection(
+            source="auto", years=1, datasets=["行业成员", "概念成员"], all_members=True
+        )
+        schedules.update_task(db, "boards", collection=plan)
+        assert not engine.enqueue(db, "boards", "empty", "manual")
+        db.execute("""INSERT INTO board_catalog(market,business_date,provider,identity_key,job_id,name,group_type)
+        SELECT 'SH',current_date-1,'csv',i::text,1,'板块'||i,CASE WHEN i=22 THEN 'concept' ELSE 'industry' END
+        FROM generate_series(1,22) i""")
+        assert engine.enqueue(db, "boards", "all", "manual")
+    assert jobs.run_one(cfg)
+    assert calls == [
+        ("行业成员", 10),
+        ("行业成员", 10),
+        ("行业成员", 1),
+        ("概念成员", 1),
+    ]
+    with cfg.db() as db:
+        assert query.records(db, "行业成员", "", None, None, 1)["total"] == 21
+        assert query.records(db, "概念成员", "", None, None, 1)["total"] == 1

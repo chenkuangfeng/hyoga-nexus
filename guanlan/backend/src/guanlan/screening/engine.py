@@ -8,7 +8,7 @@ from operator import eq, ge, gt, le, lt
 
 from psycopg import Connection
 
-from ..collection.indicators import technical
+from ..collection.indicators import chips, technical
 from ..collection.tables import table_name
 from ..market.windows import ZONE
 from ..watchlist import _latest_collected_names
@@ -133,27 +133,96 @@ def _load(db, dataset, fields, symbols, days):
             yield symbol, key, values or [None], dates[0] if dates else None
 
 
-def _technical(db, fields, symbols, days):
+def _derived(db, dataset, fields, symbols, days):
     """按股票分批预热递推指标，均线和布林带只需要窗口前 19 条日线。"""
     rolling = all(k.startswith(("ma5", "ma10", "ma20", "boll")) for k in fields)
+    chip = dataset == "筹码分布"
+    limit = len(days) + 119 if chip else len(days) + 19 if rolling else None
     for i in range(0, len(symbols), 64):
         batch = symbols[i : i + 64]
         bars = defaultdict(list)
         for row in db.execute(
             """SELECT s AS symbol,b.* FROM unnest(%s::text[]) s
-            CROSS JOIN LATERAL (SELECT day,closing::float8,high::float8,low::float8
+            CROSS JOIN LATERAL (SELECT day,closing::float8,high::float8,low::float8,opening::float8,turnover::float8
             FROM daily_bar WHERE symbol=s AND day<=%s AND adjust='none'
             ORDER BY day DESC LIMIT %s) b ORDER BY s,day""",
-            (batch, days[0], len(days) + 19 if rolling else None),
+            (batch, days[0], limit),
         ):
             bars[row["symbol"]].append(row)
         for symbol in batch:
             seq = bars[symbol]
+            computed = chips(seq, output_from=days[-1]) if chip else technical(seq)
             values = {
-                b["day"]: v for b, v in zip(seq, technical(seq)) if b["day"] >= days[-1]
+                b["day"]: v for b, v in zip(seq, computed) if b["day"] >= days[-1]
             }
             for key in fields:
-                yield symbol, key, [values.get(d, {}).get(key) for d in days], days[0]
+                factor = 100 if METRICS[key].unit == "%" else 1
+                yield (
+                    symbol,
+                    key,
+                    [
+                        values[d][key] * factor if key in values.get(d, {}) else None
+                        for d in days
+                    ],
+                    days[0],
+                )
+
+
+def _eligibility(db, spec, symbols, day):
+    """只按基准日状态排除；无明确标记时用同日腾讯简称识别 ST，缺资料保留为未知。"""
+    if not (spec.exclude_st or spec.exclude_suspended):
+        return dict.fromkeys(symbols, True)
+    status = dict.fromkeys(symbols)
+    for row in db.execute(
+        """SELECT symbol,suspended,
+        CASE WHEN upper(trim(risk_tag)) IN ('1','ST','*ST','SST','S*ST') THEN true
+             WHEN upper(trim(risk_tag)) IN ('0','NORMAL','正常') THEN false
+             WHEN provider='tencent' AND nullif(trim(extra->>'quote_name'),'') NOT IN ('-','--')
+                THEN upper(trim(extra->>'quote_name')) ~ '^S?[*]?ST'
+        END AS st FROM security_status WHERE symbol=ANY(%s) AND business_date=%s""",
+        (symbols, day),
+    ):
+        flags = [
+            row[key]
+            for key, enabled in (
+                ("st", spec.exclude_st),
+                ("suspended", spec.exclude_suspended),
+            )
+            if enabled
+        ]
+        status[row["symbol"]] = (
+            False if True in flags else None if None in flags else True
+        )
+    return status
+
+
+def _fill_caps(db, fields, symbols, days, series, dates, estimated):
+    """来源市值优先。缺失时按各日实际不复权收盘和当时已生效的股数推算。"""
+    keys = {"market_cap": "total_shares", "float_cap": "tradable_shares"}
+    wanted = keys.keys() & set(fields)
+    if not wanted:
+        return
+    history = defaultdict(list)
+    for row in db.execute(
+        """SELECT symbol,business_date,total_shares,tradable_shares
+        FROM share_capital WHERE symbol=ANY(%s) AND business_date<=%s ORDER BY symbol,business_date,id""",
+        (symbols, days[0]),
+    ):
+        history[row["symbol"]].append(row)
+    for symbol, records in history.items():
+        for i, day in enumerate(days):
+            while records and records[-1]["business_date"] > day:
+                records.pop()
+            if not records:
+                break
+            close = series[symbol]["close"][i]
+            for key in wanted:
+                shares = records[-1][keys[key]]
+                if close and shares and shares > 0 and series[symbol][key][i] is None:
+                    series[symbol][key][i] = close * float(shares)
+                    if i == 0:
+                        dates[symbol][key] = day
+                        estimated[symbol].append(key)
 
 
 def run(db: Connection, spec: Screen) -> dict:
@@ -201,19 +270,27 @@ def run(db: Connection, spec: Screen) -> dict:
             )
         ]
         cutoffs[market] = days[0] if days else None
+        eligibility = (
+            _eligibility(db, spec, symbols, days[0])
+            if days
+            else dict.fromkeys(symbols, True)
+        )
+        symbols = [s for s in symbols if eligibility[s] is True]
         series = defaultdict(dict)
+        estimated = defaultdict(list)
         dates = defaultdict(dict)
-        if days:
+        if days and symbols:
             for dataset, keys in datasets.items():
                 loaded = (
-                    _technical(db, keys, symbols, days)
-                    if spec.universe and dataset == "技术指标"
+                    _derived(db, dataset, keys, symbols, days)
+                    if spec.universe and dataset in ("技术指标", "筹码分布")
                     else _load(db, dataset, keys, symbols, days)
                 )
                 for symbol, key, values, stamp in loaded:
                     series[symbol][key] = values
                     if values[0] is not None:
                         dates[symbol][key] = stamp
+            _fill_caps(db, fields, symbols, days, series, dates, estimated)
         ranks = {}
         for key in {r.field for r in rules if r.op == "top"}:
             valid = sorted(
@@ -231,10 +308,14 @@ def run(db: Connection, spec: Screen) -> dict:
             }
         for item in candidates:
             symbol = item["symbol"]
+            if eligibility[symbol] is False:
+                continue
             data = series[symbol]
             missing = []
             verdict = None
-            if not days or data["close"][0] is None:
+            if eligibility[symbol] is None:
+                missing.append("缺少基准日 ST 或停牌状态")
+            elif not days or data["close"][0] is None:
                 missing.append("缺少市场最新日线" if days else "市场暂无日线")
             else:
                 blocks = []
@@ -265,6 +346,7 @@ def run(db: Connection, spec: Screen) -> dict:
                     "missing": list(dict.fromkeys(missing)),
                     "values": {k: v[0] for k, v in data.items()},
                     "dates": dates[symbol],
+                    "estimated": sorted(estimated[symbol]),
                 }
             )
     return {"rows": result, "fields": fields, "dates": cutoffs}

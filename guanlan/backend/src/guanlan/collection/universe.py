@@ -13,10 +13,16 @@ def targets(db, selection, end, initialize):
            WHERE market=ANY(%s) AND (%s OR (
              EXISTS (SELECT FROM trade_calendar c WHERE c.market=a.market
                      AND c.business_date=%s AND c.is_open)
-             AND NOT EXISTS (SELECT FROM security_status s WHERE s.symbol=a.symbol
-                     AND s.business_date=%s AND s.suspended)))
+             AND (%s OR NOT EXISTS (SELECT FROM security_status s WHERE s.symbol=a.symbol
+                     AND s.business_date=%s AND s.suspended))))
            ORDER BY a.symbol""",
-        (selection["exchanges"], initialize, end, end),
+        (
+            selection["exchanges"],
+            initialize,
+            end,
+            "交易状态" in selection["datasets"],
+            end,
+        ),
     ).fetchall()
     symbols = [
         r["symbol"]
@@ -52,8 +58,9 @@ def missing(db, symbol: str, end: date, years: int, initialize: bool):
     """按实际日线和日历算缺口。无日历的历史允许首次回填，已覆盖区间按已知开市日补洞。"""
     if not initialize:
         found = db.execute(
-            "SELECT 1 FROM daily_bar WHERE symbol=%s AND day=%s AND adjust='none'",
-            (symbol, end),
+            """SELECT 1 FROM daily_bar WHERE symbol=%s AND day=%s AND adjust='none'
+            UNION ALL SELECT 1 FROM security_status WHERE symbol=%s AND business_date=%s AND suspended""",
+            (symbol, end, symbol, end),
         ).fetchone()
         return [] if found else [(end, end)]
     start = start_date(end, years)
@@ -96,3 +103,42 @@ def missing(db, symbol: str, end: date, years: int, initialize: bool):
             ranges.append((day, day))
         contiguous = True
     return ranges
+
+
+MEMBERS = {"行业成员": "industry", "概念成员": "concept"}
+EXTRAS = {"估值", "股本", "指标", "资金分档"}
+
+
+def directory(db, selection, end):
+    """按所选成员类别冻结最新观测日的板块名称，任一类别缺目录时拒绝派发。"""
+    result = {}
+    for dataset, kind in MEMBERS.items():
+        if dataset not in selection["datasets"]:
+            continue
+        rows = db.execute(
+            """SELECT DISTINCT name FROM board_catalog WHERE group_type=%s
+               AND business_date=(SELECT max(business_date) FROM board_catalog
+                   WHERE group_type=%s AND business_date<=%s)
+               AND nullif(trim(name),'') IS NOT NULL ORDER BY name""",
+            (kind, kind, end),
+        )
+        names = [r["name"] for r in rows]
+        if not names:
+            return {}
+        result[dataset] = names
+    return result
+
+
+def register_shared(db, selection, symbols):
+    """只保护所选来源支持的证券及数据集，未选择的自选专属数据仍可清理。"""
+    db.execute(
+        "INSERT INTO shared_security SELECT unnest(%s::text[]) ON CONFLICT DO NOTHING",
+        (symbols,),
+    )
+    for ds in EXTRAS.intersection(selection["datasets"]):
+        markets = available_markets(selection["source"], ds)
+        db.execute(
+            """INSERT INTO shared_dataset SELECT s,%s FROM unnest(%s::text[]) s
+            WHERE split_part(s,'.',1)=ANY(%s) ON CONFLICT DO NOTHING""",
+            (ds, symbols, markets),
+        )

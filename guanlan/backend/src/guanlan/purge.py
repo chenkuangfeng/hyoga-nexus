@@ -105,14 +105,31 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
         if shared
         else set()
     )
+    extra = [
+        row["dataset"]
+        for row in db.execute(
+            "SELECT dataset FROM shared_dataset WHERE symbol=%s", (symbol,)
+        )
+    ]
+    protected.update(DATASET_TABLES[ds] for ds in extra)
     # 业务表的删除触发器也写研究修订，必须最后清理修订，不能先删后留副本。
     for table in (*DATASET_TABLES.values(), "daily_source", "sync_cursor", "research_hit", "technical_score", "score_progress"):
         if table in protected:
             continue
         if shared and table == "sync_cursor":
             db.execute(
-                "DELETE FROM sync_cursor WHERE symbol=%s AND dataset NOT IN ('日线','复权因子','复权因子:back_close_ratio')",
-                (symbol,),
+                "DELETE FROM sync_cursor WHERE symbol=%s AND dataset <> ALL(%s)",
+                (
+                    symbol,
+                    [
+                        "日线",
+                        "复权因子",
+                        "复权因子:back_close_ratio",
+                        "交易状态",
+                        "交易状态:baostock",
+                        *extra,
+                    ],
+                ),
             )
             continue
         db.execute(sql.SQL("DELETE FROM {} WHERE symbol=%s").format(sql.Identifier(table)), (symbol,))
