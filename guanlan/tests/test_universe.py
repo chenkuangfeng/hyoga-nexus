@@ -53,8 +53,7 @@ def test_universe(cfg, monkeypatch):
             ]["market_symbols"] == ["SH.600004", "SH.600005"]
         assert c.post("schedules/universe/stop").is_success
         spec = {"blocks": [{"rules": [{"field": "ma5", "op": "gt", "value": 10}]}]}
-        assert not c.post("screening/run", json=spec).json()["rows"]
-        rows = c.post("screening/run", json={**spec, "universe": True}).json()["rows"]
+        rows = c.post("screening/run", json=spec).json()["rows"]
         assert {r["symbol"]: r["status"] for r in rows} == {
             "SH.600004": "hit",
             "SH.600005": "missing",
@@ -63,7 +62,7 @@ def test_universe(cfg, monkeypatch):
             db.execute("INSERT INTO watchlist_group(name) VALUES ('入选')")
         assert c.post(
             "screening/members",
-            json={"universe": True, "symbols": ["SH.600004"], "group_id": 1},
+            json={"symbols": ["SH.600004"], "group_id": 1},
         ).is_success
     with cfg.db() as db:
         watchlist.remove_item(db, "SH.600004")
@@ -221,7 +220,6 @@ def test_extended_market_inputs(cfg, monkeypatch):
             "average_cost": 14.75,
         }
         spec = Screen(
-            universe=True,
             exclude_st=True,
             exclude_suspended=True,
             blocks=[

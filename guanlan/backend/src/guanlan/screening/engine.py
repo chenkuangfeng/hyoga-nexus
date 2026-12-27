@@ -1,4 +1,4 @@
-"""按市场日期对齐只读本地事实，以三值逻辑判断自选证券。"""
+"""按市场日期对齐只读本地事实，以三值逻辑判断 A 股证券。"""
 
 from collections import defaultdict
 from datetime import datetime
@@ -74,7 +74,7 @@ def evaluate(
 
 
 def board_members(db: Connection) -> dict[str, set[str]]:
-    """匹配自选或本地 A 股名录与最新成分的交集，公开板块的六位代码不匹配港股。"""
+    """匹配本地 A 股名录与最新成分的交集，公开板块的六位代码不匹配港股。"""
     result = defaultdict(set)
     for ds in ("行业成员", "概念成员", "指数成分权重"):
         for r in db.execute(
@@ -83,7 +83,7 @@ def board_members(db: Connection) -> dict[str, set[str]]:
           WHERE business_date<=%s GROUP BY subject)
           SELECT DISTINCT t.subject,w.symbol FROM "{table_name(ds)}" t
           JOIN recent r ON t.subject=r.subject AND t.business_date=r.day
-          JOIN (SELECT symbol,market FROM watchlist_item UNION SELECT symbol,market FROM a_share) w ON w.market<>'HK' AND split_part(w.symbol,'.',2)=
+          JOIN a_share w ON split_part(w.symbol,'.',2)=
             CASE WHEN t.record_id ~ '^[0-9]{{1,6}}$' THEN lpad(t.record_id,6,'0') END""",
             (datetime.now(ZONE).date(),),
         ):
@@ -228,12 +228,8 @@ def _fill_caps(db, fields, symbols, days, series, dates, estimated):
 def run(db: Connection, spec: Screen) -> dict:
     """按市场取当前基础股票池共同的本地日线日期轴，排名只比较同市场有值的候选。"""
     today = datetime.now(ZONE).date()
-    source = "a_share" if spec.universe else "watchlist_item"
     universe = db.execute(
-        f"""SELECT w.symbol,w.market,w.name FROM {source} w
-      WHERE (cardinality(%s::bigint[])=0 OR EXISTS(SELECT FROM watchlist_item_group m
-      WHERE m.symbol=w.symbol AND m.group_id=ANY(%s))) ORDER BY w.symbol""",
-        (spec.groups, spec.groups),
+        "SELECT symbol,market,name FROM a_share ORDER BY symbol"
     ).fetchall()
     boards = board_members(db) if spec.boards else {}
     allowed = set().union(*(boards.get(k, set()) for k in spec.boards))
@@ -264,7 +260,7 @@ def run(db: Connection, spec: Screen) -> dict:
         days = [
             r["day"]
             for r in db.execute(
-                f"""SELECT DISTINCT b.day FROM daily_bar b JOIN {source} w USING(symbol)
+                """SELECT DISTINCT b.day FROM daily_bar b JOIN a_share w USING(symbol)
             WHERE w.market=%s AND b.day<=%s AND b.adjust='none' ORDER BY b.day DESC LIMIT %s""",
                 (market, today, depth),
             )
@@ -283,7 +279,7 @@ def run(db: Connection, spec: Screen) -> dict:
             for dataset, keys in datasets.items():
                 loaded = (
                     _derived(db, dataset, keys, symbols, days)
-                    if spec.universe and dataset in ("技术指标", "筹码分布")
+                    if dataset in ("技术指标", "筹码分布")
                     else _load(db, dataset, keys, symbols, days)
                 )
                 for symbol, key, values, stamp in loaded:

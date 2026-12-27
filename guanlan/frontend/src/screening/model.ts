@@ -38,10 +38,8 @@ export interface Block {
   rules: Rule[];
 }
 export interface Screen {
-  universe?: boolean;
   exclude_st?: boolean;
   exclude_suspended?: boolean;
-  groups: number[];
   markets: string[];
   boards: string[];
   logic: Logic;
@@ -96,7 +94,6 @@ export const preset: Record<string, Rule[]> = {
 };
 export const initial = (): Screen => ({
   markets: [],
-  groups: [],
   boards: [],
   logic: "all",
   blocks: [{ logic: "all", rules: preset["KDJ 金叉"] }],
@@ -106,7 +103,6 @@ export const markets: Record<string, string> = {
   SH: "沪市",
   SZ: "深市",
   BJ: "北交所",
-  HK: "港股",
 };
 
 /** 用户文本作为普通单元格写入，避免表格软件执行公式。 */

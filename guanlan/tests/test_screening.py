@@ -31,19 +31,22 @@ def test_expressions():
 
 
 def seed(db):
-    """造三只自选与一只池外股票，前两只分别命中与未命中，第三只缺日线。"""
+    """造三只名录股票与一只名录外自选股，前两只分别命中与未命中，第三只缺日线。"""
     db.execute("""INSERT INTO watchlist_item(symbol,market,name,note) VALUES
-        ('SH.600001','SH','甲','保留'),('SH.600002','SH','乙',''),('SH.600003','SH','丙','');
+        ('SH.600001','SH','甲','保留'),('SH.600002','SH','乙',''),('SH.600004','SH','池外','');
         INSERT INTO watchlist_group(name) VALUES ('关注'),('命中');
         INSERT INTO watchlist_item_group VALUES('SH.600001',1);
         INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','fixture','{}','succeeded');
         INSERT INTO daily_bar(symbol,day,fetched_at,provider,currency,adjust,opening,high,low,closing,job_id,turnover,volume)
-        SELECT s,d,now(),'csv','CNY','none',10,32,5,CASE WHEN s='SH.600002' THEN 8 ELSE 12 END,1,0.06,100
+        SELECT s,d,now(),'csv','CNY','none',10,32,5,CASE WHEN s='SH.600002' THEN 8 WHEN d='2026-01-08' THEN 30 ELSE 12 END,1,0.06,100
         FROM unnest(ARRAY['SH.600001','SH.600002','SH.600004']) s
         CROSS JOIN generate_series('2026-01-05'::date,'2026-01-08'::date,interval '1 day') d;
-        INSERT INTO technical_daily(market,symbol,business_date,provider,identity_key,job_id,k,d,j)
-        VALUES ('SH','SH.600001','2026-01-07','local','a',1,10,15,0),
-               ('SH','SH.600001','2026-01-08','local','b',1,24,20,32);
+        INSERT INTO security_master(market,symbol,business_date,provider,identity_key,job_id,name,list_date)
+        SELECT 'SH',s,'2026-01-05','csv',s,1,n,'2025-01-01'
+        FROM (VALUES ('SH.600001','甲'),('SH.600002','乙'),('SH.600003','丙')) v(s,n);
+        INSERT INTO daily_bar(symbol,day,fetched_at,provider,currency,adjust,opening,high,low,closing,job_id,turnover,volume)
+        SELECT 'SH.600001',d,now(),'csv','CNY','none',10,32,5,12,1,0.06,100
+        FROM generate_series('2025-12-30'::date,'2026-01-04'::date,interval '1 day') d;
         INSERT INTO financial_indicator(market,symbol,business_date,provider,identity_key,job_id,roe)
         VALUES ('SH','SH.600001','2025-12-31','csv','a',1,0.15),
                ('SH','SH.600001','2026-03-31','csv','b',1,0.01);
@@ -71,18 +74,21 @@ def test_local_screen(cfg):
 
         rows = run([{"field": "close", "op": "top", "value": 50}])
         assert [r["status"] for r in rows] == ["hit", "miss", "missing"]
-        assert rows[0]["values"]["close"] == 12
+        assert rows[0]["values"]["close"] == 30
         rules = [
             {"field": "k", "op": "cross_up", "other": "d"},
             {"field": "roe", "op": "ge", "value": 15},
         ]
-        rows = run(rules, groups=[1], boards=["行业成员 · 银行"])
+        rows = run(rules, boards=["行业成员 · 银行"])
         assert (
             len(rows) == 1
             and rows[0]["status"] == "hit"
             and rows[0]["dates"]["roe"] == "2025-12-31"
         )
-        assert not run(rules, markets=["HK"])
+        assert not run(rules, markets=["BJ"])
+        for scope in ({"markets": ["HK"]}, {"groups": [1]}, {"universe": False}):
+            resp = c.post(path + "/run", json={"blocks": [{"rules": rules}], **scope})
+            assert resp.status_code == 422
         assert run(rules)[1]["status"] == "missing"
         keys = list(METRICS)
         for i in range(0, len(keys), 12):

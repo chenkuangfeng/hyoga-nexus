@@ -13,6 +13,8 @@ test("条件选股、数据不足、加入分组与策略复用", async ({ page 
   await page.keyboard.press("Enter");
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
+  await expect(page.getByText("选股范围 · 全市场 A 股")).toBeVisible();
+  await expect(page.getByLabel("自选分组")).toHaveCount(0);
   await button("执行筛选").click();
   await expect(page.getByText(/甲 SH.600001/)).toBeVisible();
   await page.getByRole("tab", { name: "数据不足 (2)" }).click();
@@ -28,8 +30,8 @@ test("条件选股、数据不足、加入分组与策略复用", async ({ page 
     .filter({ hasText: "命中" })
     .first()
     .click();
-  await button("加入分组 (1)").click();
-  await expect(button("加入分组 (0)")).toBeVisible();
+  await button("加入自选及分组 (1)").click();
+  await expect(button("加入自选及分组 (0)")).toBeVisible();
   await button("保存策略").click();
   const title = "交叉" + Date.now();
   await page.getByLabel("策略名称").fill(title);

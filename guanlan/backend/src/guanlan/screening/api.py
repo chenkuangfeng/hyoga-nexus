@@ -21,9 +21,7 @@ class Strategy(BaseModel, extra="forbid"):
 
 
 class AddMembers(BaseModel, extra="forbid"):
-    """默认要求股票仍在自选中，全市场模式允许从本地名录添加。"""
-
-    universe: bool = False
+    """将名录内的股票加入自选及目标分组。"""
     group_id: int = Field(gt=0, le=2**63 - 1)
     symbols: list[SymbolStr] = Field(min_length=1, max_length=10000)
 
@@ -67,16 +65,13 @@ def router(authenticated):
             "SELECT symbol FROM watchlist_item WHERE symbol=ANY(%s) FOR KEY SHARE",
             (sorted(symbols),),
         ).fetchall()
-        if data.universe:
-            missing = sorted(symbols - {r["symbol"] for r in rows})
-            if missing and db.execute(
-                "SELECT count(*) AS n FROM a_share WHERE symbol=ANY(%s)", (missing,)
-            ).fetchone()["n"] != len(missing):
-                raise HTTPException(409, "screen_scope_changed")
-            for i in range(0, len(missing), 500):
-                add_items(db, WatchlistAddRequest(symbols=missing[i : i + 500]))
-        elif len(rows) != len(symbols):
+        if db.execute(
+            "SELECT count(*) AS n FROM a_share WHERE symbol=ANY(%s)", (sorted(symbols),)
+        ).fetchone()["n"] != len(symbols):
             raise HTTPException(409, "screen_scope_changed")
+        missing = sorted(symbols - {r["symbol"] for r in rows})
+        for i in range(0, len(missing), 500):
+            add_items(db, WatchlistAddRequest(symbols=missing[i : i + 500]))
         count = db.execute(
             """INSERT INTO watchlist_item_group(symbol,group_id)
            SELECT unnest(%s::text[]),%s ON CONFLICT DO NOTHING""",

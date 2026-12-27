@@ -236,14 +236,10 @@ class Group(BaseModel, extra="forbid"):
 class Screen(BaseModel, extra="forbid"):
     """同类范围取并集，不同范围取交集。"""
 
-    universe: bool = False
     exclude_st: bool = False
     exclude_suspended: bool = False
-    markets: list[Literal["SH", "SZ", "BJ", "HK"]] = Field(
-        default_factory=list, max_length=4
-    )
-    groups: list[Annotated[int, Field(gt=0, le=2**63 - 1, strict=True)]] = Field(
-        default_factory=list, max_length=50
+    markets: list[Literal["SH", "SZ", "BJ"]] = Field(
+        default_factory=list, max_length=3
     )
     boards: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
         default_factory=list, max_length=50
