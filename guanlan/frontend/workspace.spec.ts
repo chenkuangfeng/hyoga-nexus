@@ -393,10 +393,10 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
               checked_at: item.checked_at,
             },
           },
-          snapshot: null,
+          snapshot: {id:1,business_date:"2026-12-25",body:{last:"421.8",prev_close:"418.2",turnover:"0.006"}},
           valuation: [],
           flows: { 资金分档: [], 龙虎榜: [], 大宗交易: [] },
-          reports: { 利润表: [], 资产负债表: [], 现金流量表: [], 财报头: [] },
+          reports: { 利润表: [{id:2,provider:"csv",business_date:"2026-09-30",body:{revenue:"230000000",net_income:"30000000"}}], 资产负债表: [], 现金流量表: [], 财报头: [] },
           events: { 股东户数: [], 事件索引: [], 调研: [], 公司行动: [] },
           coverage: [
             { dataset: "日线", group_code: "prices", count: bars.length, latest_date: bars[0]?.day ?? null, provider: "tencent" },
@@ -773,7 +773,20 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     .click();
   await expect(page.getByRole("tab", { name: /HK\.00700 · 腾讯控股/ })).toBeVisible();
   await expect(page.getByText("本地数据覆盖情况")).toBeVisible();
-  await expect(page.getByText(/最近 10 条收盘价/)).toBeVisible();
+  await expect(page.getByText("综合评分")).toBeVisible();
+  await expect(page.getByText(/最近 10 期/)).toBeVisible();
+  await expect(page.getByText(/数据日期 2026-12-25 · 快照/)).toBeVisible();
+  await expect(page.locator(".gl-price strong")).toHaveText("421.800");
+  await expect(page.getByText("营业收入（元）", { exact: true })).toBeVisible();
+  await expect(page.locator(".gl-fact").first()).toContainText("2.30亿");
+  for (const period of ["周K", "月K", "分时", "日K"]) {
+    await page.getByText(period, { exact: true }).click();
+    if (period === "分时")
+      await expect(page.getByText(/暂无本地分时/)).toBeVisible();
+    else
+      await expect(page.getByRole("img", { name: period + "价格与成交量" })).toBeVisible();
+  }
+  await page.getByRole("tab", { name: /行情明细/ }).click();
   await expect(page.getByRole("columnheader", { name: "成交量（股）" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "成交额" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "换手率" })).toBeVisible();

@@ -1,5 +1,5 @@
-import { TrendPanel } from "./TrendPanel";
-import { useId, useMemo, useState } from "react";
+import { FactChart, TrendPanel } from "./TrendPanel";
+import { useState } from "react";
 import {
   Alert,
   App,
@@ -9,11 +9,9 @@ import {
   Empty,
   Form,
   Input,
-  Segmented,
   Select,
   Space,
   Spin,
-  Statistic,
   Table,
   Tabs,
   Tag,
@@ -31,7 +29,7 @@ import { PageContainer, ProCard } from "@ant-design/pro-components";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { queryClient, request } from "../api";
 import { useCatalog } from "../collection";
-import { DailyBarsTable, formatPrice } from "../Market";
+import { DailyBarsTable } from "../Market";
 import { providerName } from "../providers";
 import type {
   CollectedFact,
@@ -179,8 +177,6 @@ export function StockOverviewPage({
   onGoToSchedules: () => void;
   onWatchlistMutated: () => void;
 }) {
-  const [windowSize, setWindowSize] = useState(21);
-  const gradientId = useId();
   const { message } = App.useApp();
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState("");
@@ -236,34 +232,6 @@ export function StockOverviewPage({
     onError: (e: Error) => message.error(e.message),
   });
 
-  const upColor = colorScheme === "cn" ? "#cf1322" : "#13855f";
-  const downColor = colorScheme === "cn" ? "#13855f" : "#cf1322";
-
-  const chartData = useMemo(() => {
-    const bars = data?.daily.bars.slice(0, windowSize) ?? [];
-    if (!bars.length) return null;
-    const ordered = [...bars].reverse();
-    const values = ordered.map((b) => Number(b.closing));
-    if (values.some((v) => !Number.isFinite(v) || v <= 0)) return null;
-    const max = Math.max(...values);
-    const min = Math.min(...values);
-    const diff = values[values.length - 1] - values[0];
-    const pct = values[0] > 0 ? (diff / values[0]) * 100 : 0;
-    const trendColor = diff > 0 ? upColor : diff < 0 ? downColor : primaryColor;
-    const coords = values.map((v, i) => [
-      10 + (i * 480) / Math.max(1, values.length - 1),
-      max === min ? 80 : 144 - ((v - min) * 128) / (max - min),
-    ]);
-    const points = coords.map((pt) => pt.join(",")).join(" ");
-    const areaPath =
-      coords.length > 1
-        ? `M ${coords[0][0]},148 L ` +
-          coords.map((pt) => `${pt[0]},${pt[1]}`).join(" L ") +
-          ` L ${coords[coords.length - 1][0]},148 Z`
-        : "";
-    return { ordered, last: coords[coords.length - 1], diff, pct, trendColor, points, areaPath };
-  }, [data, upColor, downColor, primaryColor, windowSize]);
-
   if (isPending) {
     return (
       <PageContainer title={stockName ? `${stockName}（${symbol}）` : symbol}>
@@ -317,18 +285,58 @@ export function StockOverviewPage({
     data;
   const resolvedName = item.name || stockName || symbol;
   const coveredCount = coverage.filter((c) => c.count > 0).length;
-  const latestVal = valuation[0]?.body;
-  const pct = daily.summary.change_pct;
-  const pctColor =
-    pct == null
-      ? undefined
-      : pct > 0
-        ? upColor
-        : pct < 0
-          ? downColor
-          : undefined;
   const providerNames = catalog?.names ?? {};
   const fieldsMap = catalog?.fields ?? {};
+
+  const sources: Record<string, CollectedFact[]> = {
+    ...flows,
+    ...reports,
+    ...events,
+    估值: valuation,
+  };
+  function topic(label: string, names: string[], charts: string[][] = []) {
+    const available = names.filter((name) => sources[name]?.length);
+    return {
+      key: label,
+      label,
+      children: (
+        <>
+          <div className="gl-charts">
+            {charts.map(([dataset, field, title, bucket]) => (
+              <FactChart
+                key={title}
+                title={title}
+                rows={(sources[dataset] ?? []).filter(
+                  (r) => !bucket || r.body.bucket === bucket,
+                )}
+                field={field}
+              />
+            ))}
+          </div>
+          {available.length ? (
+            available.map((name) => (
+              <FactSection
+                key={name}
+                title={name}
+                dataset={name}
+                rows={sources[name]}
+                fields={fieldsMap[name] ?? {}}
+                providerNames={providerNames}
+                onGoToSchedules={onGoToSchedules}
+              />
+            ))
+          ) : (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={"暂无本地" + label + "数据"}
+            >
+              <Button onClick={onGoToSchedules}>查看计划任务</Button>
+            </Empty>
+          )}
+        </>
+      ),
+    };
+  }
 
   const openEditDrawer = () => {
     setEditName(item.name);
@@ -399,189 +407,62 @@ export function StockOverviewPage({
           message={`已归档 · 停止自选自动采集 · ${daily.summary.latest_day ? "本地日线截至 " + daily.summary.latest_day : "暂无本地日线"}`}
         />
       )}
-      <div className="gl-stats-grid gl-stats-grid-3">
-        <ProCard bordered>
-          <Statistic
-            title="最新收盘价"
-            value={
-              daily.summary.latest_close != null
-                ? formatPrice(
-                    daily.summary.latest_close,
-                    daily.summary.currency,
-                  )
-                : "—"
-            }
-            suffix={
-              pct != null ? (
-                <span
-                  style={{ fontSize: 13, fontWeight: 600, color: pctColor }}
-                >
-                  {pct > 0 ? "+" : ""}
-                  {pct.toFixed(2)}%
-                </span>
-              ) : undefined
-            }
-            valueStyle={{ fontVariantNumeric: "tabular-nums" }}
-          />
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {daily.summary.latest_day
-              ? `交易日 ${daily.summary.latest_day}`
-              : "尚未抓取日线"}
-          </Typography.Text>
-        </ProCard>
-        <ProCard bordered>
-          <Statistic
-            title="区间最高 / 最低"
-            value={
-              daily.summary.high_90 != null
-                ? `${formatPrice(daily.summary.high_90, daily.summary.currency)} / ${formatPrice(daily.summary.low_90, daily.summary.currency)}`
-                : "—"
-            }
-            valueStyle={{ fontSize: 18, fontVariantNumeric: "tabular-nums" }}
-          />
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            近 {daily.bars.length} 条 · 共 {daily.summary.bars_count} 条
-            {daily.summary.first_day ? `（自 ${daily.summary.first_day}）` : ""}
-          </Typography.Text>
-        </ProCard>
-        <ProCard bordered>
-          <Statistic
-            title="最新估值（PE-TTM / PB）"
-            value={
-              latestVal
-                ? `${displayVal(latestVal.pe_ttm)} / ${displayVal(latestVal.pb)}`
-                : "—"
-            }
-            valueStyle={{ fontSize: 18, fontVariantNumeric: "tabular-nums" }}
-          />
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {valuation[0]?.business_date
-              ? `估值日期 ${valuation[0].business_date}`
-              : "未抓取估值数据"}
-          </Typography.Text>
-        </ProCard>
-      </div>
-      <div className="gl-stock-focus">
-        <ProCard bordered>
-          <div className="gl-history-summary" style={{ marginBottom: 12 }}>
-            <strong>收盘走势</strong>
-            <Segmented
-              aria-label="走势范围"
-              value={windowSize}
-              onChange={setWindowSize}
-              options={[
-                { label: "近 5 期", value: 6 },
-                { label: "近 20 期", value: 21 },
-                { label: "近 90 条", value: 90 },
-              ]}
-            />
-          </div>
-          {chartData ? (
-            <>
-              <div className="gl-history-summary">
-                <Typography.Text type="secondary">
-                  {daily.summary.providers.map(providerName).join("、")} ·{" "}
-                  {daily.summary.currency} · 不复权 · 最近{" "}
-                  {chartData.ordered.length} 条收盘价
-                </Typography.Text>
-                <Typography.Text
-                  strong
-                  className="gl-tabular"
-                  style={{ color: chartData.trendColor }}
-                >
-                  区间涨跌：{chartData.diff > 0 ? "+" : ""}
-                  {chartData.pct.toFixed(2)}%
-                </Typography.Text>
-              </div>
-              <div className="gl-chart-box">
-                <svg
-                  viewBox="0 0 500 160"
-                  width="100%"
-                  role="img"
-                  aria-label="收盘价走势，详细数据见下表"
-                >
-                  <defs>
-                    <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                      <stop
-                        offset="0%"
-                        stopColor={chartData.trendColor}
-                        stopOpacity="0.22"
-                      />
-                      <stop
-                        offset="100%"
-                        stopColor={chartData.trendColor}
-                        stopOpacity="0.01"
-                      />
-                    </linearGradient>
-                  </defs>
-                  {[16, 80, 144].map((y) => (
-                    <path
-                      key={y}
-                      className="gl-chart-grid"
-                      d={"M10 " + y + "h480"}
-                    />
-                  ))}
-                  <circle
-                    cx={chartData.last[0]}
-                    cy={chartData.last[1]}
-                    r="4"
-                    fill={chartData.trendColor}
-                  />
-                  {chartData.areaPath && (
-                    <path d={chartData.areaPath} fill={`url(#${gradientId})`} />
-                  )}
-                  <polyline
-                    points={chartData.points}
-                    fill="none"
-                    stroke={chartData.trendColor}
-                    strokeWidth="2.4"
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                  />
-                </svg>
-                <div className="gl-chart-axis">
-                  <small className="gl-tabular">
-                    {chartData.ordered[0].day}
-                  </small>
-                  <small className="gl-tabular">
-                    {chartData.ordered[chartData.ordered.length - 1].day}
-                  </small>
-                </div>
-              </div>
-            </>
-          ) : (
-            <Empty description="暂无有效收盘走势" />
-          )}
-        </ProCard>
-        <ProCard bordered>
-          <TrendPanel bars={daily.bars} color={primaryColor} />
-        </ProCard>
-      </div>
-      <details className="gl-stock-coverage">
-        <summary>
-          <span>本地数据覆盖情况</span> · {coveredCount} / {coverage.length} 项{" "}
-          {daily.summary.checked_at &&
-            " · 最近更新 " +
-              new Date(daily.summary.checked_at).toLocaleString()}
-        </summary>
-        <div className="gl-chip-list">
-          {coverage.map((c) => (
-            <Tag
-              key={c.dataset}
-              color={c.count > 0 ? "success" : "default"}
-              style={{ marginInlineEnd: 0 }}
-            >
-              {c.dataset}
-              {c.count > 0 ? ` · ${c.count} 条` : " · 未抓取"}
-            </Tag>
-          ))}
-        </div>
-      </details>
 
+      <TrendPanel key={symbol} data={data} color={primaryColor} />
       <ProCard bordered>
         <Tabs
-          defaultActiveKey="price"
           items={[
+            topic(
+              "财务",
+              [
+                "指标",
+                "利润表",
+                "资产负债表",
+                "现金流量表",
+                "预告快报",
+                "分部经营",
+                "财报头",
+                "估值",
+              ],
+              [
+                ["利润表", "revenue", "营业收入（元）"],
+                ["利润表", "net_income", "净利润（元）"],
+                ["指标", "eps", "每股收益（元）"],
+                ["估值", "pe", "市盈率（倍）"],
+              ],
+            ),
+            topic("板块行业", ["行业成员", "概念成员", "证券"]),
+            topic("公告", ["事件索引", "公司行动", "风险事件"]),
+            topic("新闻", ["个股新闻"]),
+            topic(
+              "龙虎榜",
+              ["龙虎榜", "席位"],
+              [["龙虎榜", "net", "上榜净买入（元）"]],
+            ),
+            topic(
+              "资金",
+              ["资金分档", "两融", "南向持股", "大宗交易"],
+              ["主力", "超大单", "大单", "中单", "小单"].map((name) => [
+                "资金分档",
+                "net",
+                name + "净流入（元）",
+                name,
+              ]),
+            ),
+            topic(
+              "股东情况",
+              [
+                "股东户数",
+                "股东机构",
+                "股东增减持",
+                "股份解禁",
+                "股份质押",
+                "回购",
+                "股本",
+              ],
+              [["股东户数", "holders", "股东户数（户）"]],
+            ),
+            topic("研报调研", ["研报预测", "调研"]),
             {
               key: "price",
               label: `行情明细 (${daily.bars.length})`,
@@ -632,206 +513,29 @@ export function StockOverviewPage({
                 </Space>
               ),
             },
-            {
-              key: "flows",
-              label: `资金与榜单 (${Object.values(flows).reduce((a, b) => a + b.length, 0)})`,
-              children: (
-                <Space direction="vertical" size={14} style={{ width: "100%" }}>
-                  <FactSection
-                    title="资金分档"
-                    dataset="资金分档"
-                    rows={flows["资金分档"] ?? []}
-                    fields={fieldsMap["资金分档"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="龙虎榜记录"
-                    dataset="龙虎榜"
-                    rows={flows["龙虎榜"] ?? []}
-                    fields={fieldsMap["龙虎榜"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="龙虎榜席位明细"
-                    dataset="席位"
-                    rows={flows["席位"] ?? []}
-                    fields={fieldsMap["席位"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title={item.market === "HK" ? "南向持股" : "融资融券"}
-                    dataset={item.market === "HK" ? "南向持股" : "两融"}
-                    rows={
-                      flows[item.market === "HK" ? "南向持股" : "两融"] ?? []
-                    }
-                    fields={
-                      fieldsMap[item.market === "HK" ? "南向持股" : "两融"] ??
-                      {}
-                    }
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="大宗交易"
-                    dataset="大宗交易"
-                    rows={flows["大宗交易"] ?? []}
-                    fields={fieldsMap["大宗交易"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                </Space>
-              ),
-            },
-            {
-              key: "reports",
-              label: `财务与估值 (${valuation.length + Object.values(reports).reduce((a, b) => a + b.length, 0)})`,
-              children: (
-                <Space direction="vertical" size={14} style={{ width: "100%" }}>
-                  <FactSection
-                    title="估值记录"
-                    dataset="估值"
-                    rows={valuation}
-                    fields={fieldsMap["估值"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="核心财务指标"
-                    dataset="指标"
-                    rows={reports["指标"] ?? []}
-                    fields={fieldsMap["指标"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="业绩预告与快报"
-                    dataset="预告快报"
-                    rows={reports["预告快报"] ?? []}
-                    fields={fieldsMap["预告快报"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="利润表"
-                    dataset="利润表"
-                    rows={reports["利润表"] ?? []}
-                    fields={fieldsMap["利润表"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="资产负债表"
-                    dataset="资产负债表"
-                    rows={reports["资产负债表"] ?? []}
-                    fields={fieldsMap["资产负债表"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="现金流量表"
-                    dataset="现金流量表"
-                    rows={reports["现金流量表"] ?? []}
-                    fields={fieldsMap["现金流量表"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="主营构成（分部经营）"
-                    dataset="分部经营"
-                    rows={reports["分部经营"] ?? []}
-                    fields={fieldsMap["分部经营"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                </Space>
-              ),
-            },
-            {
-              key: "events",
-              label: `股东与事件 (${Object.values(events).reduce((a, b) => a + b.length, 0)})`,
-              children: (
-                <Space direction="vertical" size={14} style={{ width: "100%" }}>
-                  <FactSection
-                    title="券商研报与盈利预测"
-                    dataset="研报预测"
-                    rows={events["研报预测"] ?? []}
-                    fields={fieldsMap["研报预测"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="十大股东与机构持股"
-                    dataset="股东机构"
-                    rows={events["股东机构"] ?? []}
-                    fields={fieldsMap["股东机构"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="股东户数"
-                    dataset="股东户数"
-                    rows={events["股东户数"] ?? []}
-                    fields={fieldsMap["股东户数"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="公告与事件索引"
-                    dataset="事件索引"
-                    rows={events["事件索引"] ?? []}
-                    fields={fieldsMap["事件索引"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="机构调研"
-                    dataset="调研"
-                    rows={events["调研"] ?? []}
-                    fields={fieldsMap["调研"] ?? {}}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="股份回购 / 解禁 / 质押 / 增减持"
-                    dataset="回购"
-                    rows={[
-                      ...(events["回购"] ?? []),
-                      ...(events["股份解禁"] ?? []),
-                      ...(events["股份质押"] ?? []),
-                      ...(events["股东增减持"] ?? []),
-                    ]}
-                    fields={{
-                      ...(fieldsMap["回购"] ?? {}),
-                      ...(fieldsMap["股份解禁"] ?? {}),
-                      ...(fieldsMap["股份质押"] ?? {}),
-                      ...(fieldsMap["股东增减持"] ?? {}),
-                    }}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                  <FactSection
-                    title="风险事件与公司行动"
-                    dataset="风险事件"
-                    rows={[
-                      ...(events["风险事件"] ?? []),
-                      ...(events["公司行动"] ?? []),
-                    ]}
-                    fields={{
-                      ...(fieldsMap["风险事件"] ?? {}),
-                      ...(fieldsMap["公司行动"] ?? {}),
-                    }}
-                    providerNames={providerNames}
-                    onGoToSchedules={onGoToSchedules}
-                  />
-                </Space>
-              ),
-            },
           ]}
         />
       </ProCard>
+      <details className="gl-stock-coverage">
+        <summary>
+          <span>本地数据覆盖情况</span> · {coveredCount} / {coverage.length} 项{" "}
+          {daily.summary.checked_at &&
+            " · 最近更新 " +
+              new Date(daily.summary.checked_at).toLocaleString()}
+        </summary>
+        <div className="gl-chip-list">
+          {coverage.map((c) => (
+            <Tag
+              key={c.dataset}
+              color={c.count > 0 ? "success" : "default"}
+              style={{ marginInlineEnd: 0 }}
+            >
+              {c.dataset}
+              {c.count > 0 ? ` · ${c.count} 条` : " · 未抓取"}
+            </Tag>
+          ))}
+        </div>
+      </details>
 
       <Drawer
         title={`分组与备注 · ${resolvedName}`}

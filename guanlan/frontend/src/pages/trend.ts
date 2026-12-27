@@ -1,3 +1,5 @@
+import type { Bar, CollectedFact } from "../types";
+
 /** 按日期倒序输入本地收盘价。固定窗口内缺值时拒绝跨缺口拼接。 */
 export function measureTrend(closes: number[]) {
   const prices = closes.slice(0, 21).reverse();
@@ -24,5 +26,156 @@ export function measureTrend(closes: number[]) {
     drawdown,
     rises,
     falls,
+  };
+}
+
+export type Candle = Pick<
+  Bar,
+  "day" | "opening" | "high" | "low" | "closing" | "volume"
+>;
+export function numeric(v: unknown) {
+  if (typeof v !== "number" && (typeof v !== "string" || !v.trim()))
+    return null;
+  return Number.isFinite(Number(v)) ? Number(v) : null;
+}
+export function display(v: unknown) {
+  const n = numeric(v);
+  if (n == null) return "—";
+  const scale = Math.abs(n) >= 1e8 ? 1e8 : Math.abs(n) >= 1e4 ? 1e4 : 1;
+  return (
+    (n / scale).toFixed(2) + (scale === 1 ? "" : scale === 1e4 ? "万" : "亿")
+  );
+}
+
+/** 倒序日线按自然周（周一开始）或自然月合并，返回正序。缺量不按零处理。 */
+export function aggregate(bars: Candle[], period: string) {
+  const result: Candle[] = [];
+  let last = "";
+  for (const b of [...bars].reverse()) {
+    const date = new Date(b.day);
+    date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+    const key =
+      period === "周K"
+        ? date.toISOString().slice(0, 10)
+        : period === "月K"
+          ? b.day.slice(0, 7)
+          : b.day;
+    if (key !== last) {
+      result.push({ ...b });
+      last = key;
+      continue;
+    }
+    const row = result[result.length - 1];
+    row.day = b.day;
+    row.closing = b.closing;
+    row.high = Math.max(row.high, b.high);
+    row.low = Math.min(row.low, b.low);
+    row.volume =
+      row.volume == null || b.volume == null ? null : row.volume + b.volume;
+  }
+  return result;
+}
+
+/** 分时只展示实采时点，统一到交易所时区，不以日线插值。 */
+export function intraday(rows: CollectedFact[]): Candle[] {
+  const points = new Map<string, Candle>();
+  const clock = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  for (const { body } of rows) {
+    const stamp = String(body.end_at ?? body.record_id);
+    const day =
+      /(?:Z|[+-]\d\d:\d\d)$/.test(stamp) && Number.isFinite(Date.parse(stamp))
+        ? clock.format(new Date(stamp))
+        : stamp.match(/\d\d:\d\d/)?.[0];
+    const closing = numeric(body.close ?? body.closing);
+    if (!day || !closing || closing < 0 || points.has(day)) continue;
+    points.set(day, {
+      day,
+      closing,
+      opening: numeric(body.open ?? body.opening) ?? closing,
+      high: closing,
+      low: closing,
+      volume: numeric(body.volume),
+    });
+  }
+  return [...points.values()].sort((a, b) => a.day.localeCompare(b.day));
+}
+
+export function average(rows: Candle[], i: number, n: number) {
+  if (i + 1 < n) return null;
+  return rows.slice(i + 1 - n, i + 1).reduce((a, b) => a + b.closing, 0) / n;
+}
+
+/** 日线倒序输入。Wilder RSI 用前 14 个变化初始化，KDJ 从首个完整九日窗口开始。 */
+export function analyze(bars: Bar[]) {
+  const rows = [...bars].reverse();
+  const trend = measureTrend(bars.map((b) => b.closing));
+  let gain = 0,
+    loss = 0,
+    k = 50,
+    d = 50,
+    valid = 0,
+    ranges = 0;
+  rows.forEach((b, i) => {
+    if (!Number.isFinite(b.closing) || b.closing <= 0) {
+      valid = ranges = gain = loss = 0;
+      k = d = 50;
+      return;
+    }
+    valid++;
+    if (valid > 1) {
+      const delta = b.closing - rows[i - 1].closing;
+      gain = (valid > 15 ? (gain * 13) / 14 : gain) + Math.max(delta, 0) / 14;
+      loss = (valid > 15 ? (loss * 13) / 14 : loss) + Math.max(-delta, 0) / 14;
+    }
+    if (!(b.low > 0 && b.high >= b.closing && b.low <= b.closing)) {
+      ranges = 0;
+      k = d = 50;
+      return;
+    }
+    if (++ranges >= 9) {
+      const window = rows.slice(i - 8, i + 1);
+      const high = Math.max(...window.map((r) => r.high)),
+        low = Math.min(...window.map((r) => r.low));
+      k =
+        (2 * k +
+          (high === low ? 50 : (100 * (b.closing - low)) / (high - low))) /
+        3;
+      d = (2 * d + k) / 3;
+    }
+  });
+  const rsi =
+    valid < 15 ? null : gain + loss ? (100 * gain) / (gain + loss) : 50;
+  let total = 0,
+    bull = 0;
+  if (trend)
+    for (let i = 0; i < 20; i++) {
+      const v = bars[i].volume;
+      if (v == null || !Number.isFinite(v) || v < 0) {
+        total = 0;
+        break;
+      }
+      total += v;
+      bull += (v * (1 + Math.sign(bars[i].closing - bars[i + 1].closing))) / 2;
+    }
+  const volume = total ? (bull / total) * 100 : null;
+  const score =
+    trend && volume != null && rsi != null
+      ? Math.round(0.4 * trend.score + 0.3 * rsi + 0.3 * volume)
+      : null;
+  return {
+    trend,
+    rsi,
+    volume,
+    score,
+    kdj: ranges >= 9 ? { k, d, j: 3 * k - 2 * d } : null,
+    ma: [5, 10, 20, 60].map((n) => ({
+      n,
+      value: valid >= n ? average(rows, rows.length - 1, n) : null,
+    })),
   };
 }

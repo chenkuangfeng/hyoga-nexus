@@ -181,6 +181,7 @@ export interface StockCoverageItem {
 }
 
 export interface StockOverview {
+  minutes?: CollectedFact[];
   item: {
     symbol: string;
     market: string;

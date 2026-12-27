@@ -711,14 +711,23 @@ def _latest_dataset_rows(
     tbl = table_name(dataset)
     cols = [c for c, _ in table_columns(dataset)]
     col_sql = ", ".join(f'"{c}"' for c in cols)
+    # 公开板块表按板块采集，成员代码保存在 record_id，不能按证券列过滤。
+    predicate, key = "symbol = %s", symbol
+    order = "business_date DESC, id DESC"
+    if dataset in ("行业成员", "概念成员"):
+        predicate, key = "record_id = %s", symbol.split(".")[1]
+    elif dataset == "分钟":
+        order = "end_at DESC, id DESC"
+    elif dataset == "港股分钟":
+        order = "business_date DESC, record_id DESC"
     raw = db.execute(
         f"""SELECT id, market, symbol, provider, business_date,
                    updated_at AS fetched_at, job_id, extra, {col_sql}
             FROM "{tbl}"
-            WHERE symbol = %s
-            ORDER BY business_date DESC, id DESC
+            WHERE {predicate}
+            ORDER BY {order}
             LIMIT %s""",
-        (symbol, limit),
+        (key, limit),
     ).fetchall()
     result = []
     for r in raw:
@@ -825,7 +834,7 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         "SELECT name, checked_at, requested_from FROM daily_source WHERE symbol=%s",
         (sym,),
     ).fetchone()
-    bars = merged_daily_bars(db, sym, limit=90)
+    bars = merged_daily_bars(db, sym, limit=750)
     bar_stats = db.execute(
         """SELECT min(day) AS first_day, max(day) AS latest_day,
                   count(DISTINCT day)::integer AS total_bars
@@ -847,8 +856,8 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         if latest_close is not None and prev_close and prev_close > 0
         else None
     )
-    high_90 = max((float(b["high"]) for b in bars), default=None)
-    low_90 = min((float(b["low"]) for b in bars), default=None)
+    high_90 = max((float(b["high"]) for b in bars[:90]), default=None)
+    low_90 = min((float(b["low"]) for b in bars[:90]), default=None)
     providers = list(dict.fromkeys(b["provider"] for b in bars))
 
     snapshot_rows = _latest_dataset_rows(db, sym, "行情快照", limit=1)
@@ -872,6 +881,8 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         "财报头": _latest_dataset_rows(db, sym, "财报头", limit=8),
     }
     events = {
+        "证券": _latest_dataset_rows(db, sym, "证券", limit=1),
+        "个股新闻": _latest_dataset_rows(db, sym, "个股新闻"),
         "研报预测": _latest_dataset_rows(db, sym, "研报预测", limit=12),
         "股东机构": _latest_dataset_rows(db, sym, "股东机构", limit=15),
         "股东户数": _latest_dataset_rows(db, sym, "股东户数", limit=10),
@@ -885,6 +896,14 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         "股本": _latest_dataset_rows(db, sym, "股本", limit=10),
         "公司行动": _latest_dataset_rows(db, sym, "公司行动", limit=10),
     }
+
+    minute_dataset = "港股分钟" if sym.startswith("HK.") else "分钟"
+    minutes = _latest_dataset_rows(db, sym, minute_dataset, limit=480)
+    if minutes:
+        minutes = [r for r in minutes if r["business_date"] == minutes[0]["business_date"]]
+    if not sym.startswith("HK."):
+        for dataset in ("行业成员", "概念成员"):
+            events[dataset] = _latest_dataset_rows(db, sym, dataset, limit=80)
 
     # 统计每个独立业务表的真实覆盖
     market = sym.split(".")[0]
@@ -960,6 +979,7 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
                 else None,
             },
         },
+        "minutes": minutes,
         "snapshot": snapshot_rows[0] if snapshot_rows else None,
         "valuation": valuation_rows,
         "flows": flows,

@@ -407,6 +407,8 @@ def test_watchlist_crud_and_schedule_integration(cfg, monkeypatch):
 
         # 个股综合总览聚合已入库日线、自选分组与覆盖统计
         overview = c.get("analysis/stocks/HK.00700").json()
+        assert overview["minutes"] == []
+        assert "个股新闻" in overview["events"]
         assert overview["item"]["name"] == "腾讯控股"
         assert overview["item"]["in_watchlist"] is True
         assert [g["name"] for g in overview["item"]["groups"]] == ["核心观察", "港股精选"]

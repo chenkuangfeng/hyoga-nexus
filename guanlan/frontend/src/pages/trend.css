@@ -1,50 +1,136 @@
-.gl-stock-focus {
+.gl-stock-focus,
+.gl-charts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
   gap: 16px;
   margin-bottom: 16px;
+  grid-template-columns: minmax(0, 1.85fr) minmax(330px, 1fr);
+}
+.gl-stock-focus,
+.gl-fact {
+  --rise: #cf3345;
+  --fall: #236ed4;
+  color: var(--gl-text);
 }
 .gl-stock-focus > * {
   min-width: 0;
 }
-.gl-trend {
-  display: grid;
-  gap: 14px;
-  font-variant-numeric: tabular-nums;
+.gl-stock-focus .ant-pro-card-body {
+  padding: 18px 20px;
 }
-.gl-trend-head,
-.gl-trend-metrics {
+.gl-stock-focus small,
+.gl-fact small,
+.gl-legend,
+.gl-metrics {
+  font-size: 13px;
+  color: var(--gl-muted);
+}
+.gl-line,
+.gl-legend,
+.gl-score {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 16px;
+  justify-content: space-between;
+  gap: 6px;
 }
-.gl-trend-metrics {
+.gl-line > strong {
+  font-size: 16px;
+}
+.gl-price {
+  font-weight: 600;
+  font-size: 16px;
+}
+.gl-price strong {
+  font-size: 30px;
+  margin-right: 12px;
+}
+.gl-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin: 12px 0;
   padding: 12px 0;
   border-block: 1px solid var(--gl-border);
-  color: var(--gl-muted);
 }
-.gl-trend-metrics > div {
-  flex: 1;
-}
-.gl-trend-metrics strong,
-.gl-trend-head strong {
+.gl-metrics strong {
   display: block;
   color: var(--gl-text);
-  font-size: 19px;
+  font-size: 15px;
+}
+.gl-score {
+  gap: 22px;
+  margin: 16px 0;
+}
+.gl-score > div:last-child {
+  flex: 1;
+  line-height: 2;
+}
+.gl-stock-focus details,
+.gl-stock-coverage {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--gl-muted);
 }
 .gl-stock-focus summary,
 .gl-stock-coverage summary {
   cursor: pointer;
 }
-.gl-stock-coverage {
-  margin: 0 0 16px;
+.gl-signal {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--gl-border);
+  font-size: 13px;
 }
-.gl-stock-coverage summary {
-  padding-block: 8px;
+.gl-signal > strong {
+  font-size: 14px;
 }
-@media (min-width: 1280px) {
+.gl-signal:last-of-type {
+  margin-bottom: 14px;
+}
+.gl-legend {
+  justify-content: flex-start;
+  gap: 14px;
+  margin: 10px 0;
+}
+.gl-quotes {
+  width: 100%;
+  display: block;
+  font-size: 13px;
+}
+.gl-quotes text {
+  fill: var(--gl-muted);
+}
+.gl-charts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+}
+.gl-fact {
+  overflow: auto;
+  border: 1px solid var(--gl-border);
+  border-radius: 8px;
+  padding: 14px;
+}
+.gl-fact > div {
+  display: flex;
+  margin-top: 14px;
+  text-align: center;
+  font-size: 12px;
+}
+.gl-fact > div > div {
+  flex: 1;
+  min-width: 84px;
+}
+@media (max-width: 1050px) {
   .gl-stock-focus {
-    grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 580px) {
+  .gl-metrics {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .gl-stock-focus .ant-pro-card-body {
+    padding: 12px;
+  }
+  .gl-score {
+    gap: 10px;
   }
 }
