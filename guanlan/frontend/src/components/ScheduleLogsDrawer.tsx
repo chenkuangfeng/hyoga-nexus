@@ -11,7 +11,7 @@ import { ReloadOutlined, StopOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { JobProgress } from "./JobProgress";
 import { providerName } from "../providers";
-import type { Job, ScheduleTask } from "../types";
+import type { Job, JobResultItem, ScheduleTask } from "../types";
 
 export const JOB_STATE_META: Record<
   string,
@@ -55,6 +55,32 @@ export function formatDuration(
   return rem ? `${mins}m ${rem}s` : `${mins}m`;
 }
 
+/** 兼容历史记录中已拼入“市场 · 指标”的标签；纯证券代码不能推断指标。 */
+function datasetName(item: JobResultItem) {
+  return item.dataset?.trim() || item.symbol?.split(" · ")[1]?.trim();
+}
+
+/** 两处日志共用最终失败项，换源成功的尝试只在明细展示。 */
+export function JobLogStatus({ job }: { job: Job }) {
+  const meta = JOB_STATE_META[job.state] ?? { text: job.state, color: "default" };
+  const failed = new Set<string>();
+  for (const item of job.result ?? []) {
+    if (!item.error) continue;
+    const name = datasetName(item);
+    if (name) failed.add(name);
+  }
+  return (
+    <>
+      <Tag color={meta.color}>{meta.text}</Tag>
+      {failed.size > 0 && (
+        <div style={{ marginTop: 4, whiteSpace: "normal", overflowWrap: "anywhere" }}>
+          <Typography.Text type="danger">失败指标：{[...failed].join("、")}</Typography.Text>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function renderJobExpandedRow(job: Job) {
   if (job.result?.length) {
     return (
@@ -63,7 +89,11 @@ export function renderJobExpandedRow(job: Job) {
         size={6}
         style={{ width: "100%", padding: "4px 0" }}
       >
-        {job.result.map((item) => {
+        {job.result.map((item, index) => {
+          const name = datasetName(item);
+          const label = name && !item.symbol.endsWith(" · " + name)
+            ? item.symbol + " · " + name
+            : item.symbol;
           const attemptsText = item.attempts?.length
             ? [
                 ...new Set(
@@ -79,13 +109,13 @@ export function renderJobExpandedRow(job: Job) {
             ? (ITEM_ERROR_LABELS[item.error] ?? item.error)
             : "";
           return (
-            <div key={item.symbol} className="gl-job-detail-row">
-              <Typography.Text strong>{item.symbol}</Typography.Text>
+            <div key={label + ":" + index} className="gl-job-detail-row">
+              <Typography.Text strong>{label}</Typography.Text>
               <span>
                 {" "}
                 ·{" "}
                 {item.mode === "collection"
-                  ? "实收 " + item.received + " 条"
+                  ? "实收 " + (item.received ?? "—") + " 条"
                   : item.years + " 年日线"}
               </span>
               {item.written != null && (
@@ -184,7 +214,7 @@ export function ScheduleLogsDrawer({
               size="small"
               rowKey="id"
               loading={isLoading}
-              scroll={{ x: 640 }}
+              scroll={{ x: 820 }}
               dataSource={data ?? []}
               pagination={{ pageSize: 10, showSizeChanger: false }}
               locale={{ emptyText: "该计划任务尚无历史执行记录" }}
@@ -235,14 +265,8 @@ export function ScheduleLogsDrawer({
                 {
                   title: "状态",
                   dataIndex: "state",
-                  width: 92,
-                  render: (state: string) => {
-                    const meta = JOB_STATE_META[state] ?? {
-                      text: state,
-                      color: "default" as const,
-                    };
-                    return <Tag color={meta.color}>{meta.text}</Tag>;
-                  },
+                  width: 180,
+                  render: (_, job) => <JobLogStatus job={job} />,
                 },
                 {
                   title: "进度",

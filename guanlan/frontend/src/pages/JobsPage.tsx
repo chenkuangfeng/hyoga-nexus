@@ -31,6 +31,7 @@ import {
 } from "../components/ScheduleConfigDrawer";
 import {
   JOB_STATE_META,
+  JobLogStatus,
   ScheduleLogsDrawer,
   formatDuration,
   renderJobExpandedRow,
@@ -393,14 +394,8 @@ export function JobsPage({
     {
       title: "状态",
       dataIndex: "state",
-      width: 100,
-      render: (_, job) => {
-        const meta = JOB_STATE_META[job.state] ?? {
-          text: job.state,
-          color: "default" as const,
-        };
-        return <Tag color={meta.color}>{meta.text}</Tag>;
-      },
+      width: 200,
+      render: (_, job) => <JobLogStatus job={job} />,
     },
     {
       title: "进度",
@@ -501,7 +496,7 @@ export function JobsPage({
           search={false}
           dataSource={filteredJobs}
           columns={logColumns}
-          scroll={{ x: 820 }}
+          scroll={{ x: 960 }}
           pagination={{ pageSize: 10, showSizeChanger: false }}
           toolBarRender={() => [
             <Select

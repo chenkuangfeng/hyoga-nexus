@@ -9,6 +9,7 @@ export interface JobAttempt {
 }
 
 export interface JobResultItem {
+  dataset?: string;
   mode: string;
   symbol: string;
   years: number;

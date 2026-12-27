@@ -124,9 +124,15 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       trigger_type: "scheduled",
       created: "2026-12-26T06:00:00Z",
       finished_at: "2026-12-26T06:00:02Z",
-      state: "succeeded",
+      state: "partial",
       progress: 100,
-      result: [{ mode: "collection", symbol: "HK.00700", years: 3, written: 5 }],
+      result: [
+        { mode: "collection", symbol: "HK.00700", dataset: "日线", error: "network_error", received: 0 },
+        { mode: "collection", symbol: "SH.600519", dataset: "日线", error: "no_data", received: 0 },
+        { mode: "collection", symbol: "HK.00700", dataset: "复权因子", error: "no_data", received: 0 },
+        { mode: "collection", symbol: "HK.00700", dataset: "分钟", received: 5,
+          attempts: [{ provider: "eastmoney", error: "no_data" }, { provider: "tencent" }] },
+      ],
       error: null,
     },
   ];
@@ -479,6 +485,9 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     if (path === "research") {
       return route.fulfill({json: {options: {disabled: []}, health: {eastmoney: {attempts: 1, failed: 0}, baostock: {attempts: 0, failed: 0}}}});
     }
+    if (path === "schedules/prices/logs") {
+      return route.fulfill({ json: jobs.filter((job) => job.schedule_code === "prices") });
+    }
     if (path === "schedules/realtime/logs") {
       historyReads++;
       return route.fulfill({ json: jobs.filter((job) => job.schedule_code === "realtime") });
@@ -712,6 +721,15 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByRole("dialog").getByText("东方财富", { exact: true })).toBeVisible();
   await expect(page.getByRole("dialog").getByText("eastmoney")).toBeVisible();
   await expect(page.getByRole("dialog").getByText("证券宝", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  const summary = "失败指标：日线、复权因子";
+  await expect(page.getByText(summary, { exact: true })).toBeVisible();
+  const pricesRow = page.getByRole("row").filter({ hasText: "行情与交易" }).first();
+  await pricesRow.getByRole("button", { name: "历史日志" }).click();
+  const priceLogs = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
+  await expect(priceLogs.getByText(summary, { exact: true })).toBeVisible();
+  await priceLogs.locator(".ant-table-row-expand-icon").click();
+  await expect(priceLogs.locator(".gl-job-detail-row").filter({ hasText: "HK.00700 · 日线" })).toContainText("网络异常");
   await page.keyboard.press("Escape");
   const boardRow = page.getByRole("row").filter({ hasText: "板块与指数" }).first();
   await boardRow.getByRole("button", { name: /配置/ }).click();
