@@ -260,6 +260,9 @@ function ResultItems({ job }: { job: Job }) {
                   · {attemptsText}
                 </Typography.Text>
               )}
+              {!!item.failed?.length && <Typography.Text type="danger">
+                {" · 未获取 " + item.failed.join("、")}
+              </Typography.Text>}
               {errText && (
                 <Tag color="warning" style={{ marginLeft: 8 }}>
                   {errText}

@@ -278,8 +278,11 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         }
       }
       return route.fulfill({
-        json: { refreshed: watchlistItems.length, failed: [], refreshed_at: "2026-12-26T07:02:00Z" },
+        status: 202, json: { job_id: 994, reused: false },
       });
+    }
+    if (path === "jobs/994") {
+      return route.fulfill({ json: { id: 994, state: "succeeded", progress: 100 } });
     }
     if (path === "watchlist" && req.method() === "GET") {
       const counts = new Map<number, number>();
@@ -688,6 +691,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(syncDialog.getByRole("button", { name: "开始同步" })).toBeDisabled();
   await syncDialog.getByRole("checkbox", { name: "行情与交易" }).check();
   await expect(syncDialog.getByText("本次同步 1 项 · 日线")).toBeVisible();
+  await expect(syncDialog.getByText(/行情与交易 · 腾讯行情 · 3 年/)).toBeVisible();
   await expect(syncDialog.getByRole("checkbox", { name: "强制刷新所选项目" })).not.toBeChecked();
   const submitted = page.waitForRequest((req) => req.url().endsWith("/collect"));
   await syncDialog.getByRole("button", { name: "开始同步" }).click();
@@ -700,6 +704,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByRole("columnheader", { name: "成交量 / 成交额" })).toBeVisible();
   await page.getByRole("button", { name: /同步最新行情/ }).click();
 
+  await expect(page.getByText("自选股最新行情已同步")).toBeVisible();
   const remove = async () => {
     await page.getByRole("row").filter({ hasText: "腾讯控股" })
       .getByRole("button", { name: /移\s*出/ }).click();

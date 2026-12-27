@@ -23,9 +23,14 @@ def prepare(db, task: dict) -> dict[str, str]:
     """只读取同一计划、同一截止日和配置的中断记录。调用方已取得当前代次的作业锁。"""
     payload = task["payload"]
     code = task["schedule_code"]
+    if payload.get("stock_policies"):
+        # 单股任务没有 schedule_code，独立命名空间避免清理同组计划或其他证券的断点。
+        code = "stock:" + payload["stock_symbol"]
+    task["resume_code"] = code
     scope = _key(
         [
             payload["selection"],
+            *([payload["stock_policies"], payload["added_at"]] if "stock_policies" in payload else []),
             payload["end"],
             payload.get("daily_end"),
             payload.get("initialize", False),
@@ -76,7 +81,7 @@ def save(
            VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (schedule_code,unit_key)
            DO UPDATE SET job_id=excluded.job_id,provider=excluded.provider,scope=excluded.scope""",
         (
-            task["schedule_code"],
+            task["resume_code"],
             task["resume_scope"],
             key,
             symbol or "",
@@ -91,5 +96,5 @@ def finish(db, task: dict) -> None:
     if "resume_scope" in task:
         db.execute(
             "DELETE FROM collection_checkpoint WHERE schedule_code=%s",
-            (task["schedule_code"],),
+            (task["resume_code"],),
         )

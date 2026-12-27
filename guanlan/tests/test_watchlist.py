@@ -484,7 +484,7 @@ def test_missing_quote_refresh(cfg, monkeypatch):
     """仅补取当前自选中的指定股票，快照独立字段在列表中可见。"""
     calls = []
 
-    def fetch(client, url, **kwargs):
+    def fetch(client, method, url, **kwargs):
         calls.append(url)
         parts = [""] * 50
         for key, value in {
@@ -504,9 +504,12 @@ def test_missing_quote_refresh(cfg, monkeypatch):
         assert c.post("watchlist/items", json={"symbols": ["SH.600519", "HK.00700"]}).is_success
         assert all(i["latest_close"] is None for i in c.get("watchlist").json()["items"])
         with monkeypatch.context() as patch:
-            patch.setattr(httpx.Client, "get", fetch)
+            from guanlan.collection.engine import CollectionClient
+            patch.setattr(CollectionClient, "request", fetch)
             result = c.post("watchlist/refresh", json={"symbols": ["SH.600519", "SZ.000001"]})
-        assert result.json()["refreshed"] == 1
+            assert result.status_code == 202 and not calls
+            assert jobs.run_one(cfg)
+        assert c.get(f"jobs/{result.json()['job_id']}").json()["state"] == "succeeded"
         assert calls == ["https://qt.gtimg.cn/q=sh600519"]
         items = {r["symbol"]: r for r in c.get("watchlist").json()["items"]}
         assert items["SH.600519"]["latest_close"] == 1500
@@ -566,7 +569,7 @@ def test_collect_one_stock(cfg, monkeypatch):
             task = jobs.claim(db)
             assert task["id"] == jid and task["schedule_code"] is None
             plan = task["payload"]["selection"]
-            assert plan["years"] == 10
+            assert plan["years"] == 1
             assert resolve_targets(plan, ["HK.00700"]) == [
                 (ds, "SH", ["SH.600519"]) for ds in OWNER
                 if ds not in PUBLIC and "SH" in available_markets("auto", ds)

@@ -354,6 +354,7 @@ export function JobsPage({
       key: "schedule_code",
       width: 160,
       render: (_, job) => {
+        if (job.watchlist_refresh) return "自选行情刷新";
         if (job.stock_symbol) return `单股采集 · ${job.stock_symbol}`;
         const code = job.schedule_code ?? "";
         return (

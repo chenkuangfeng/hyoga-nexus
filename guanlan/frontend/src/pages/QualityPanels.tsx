@@ -542,7 +542,7 @@ export function StockQuality({
   const fields = Object.keys(data.metrics);
   const refresh = useMutation({
     mutationFn: (dataset: string) =>
-      request<{ job_id?: number; refreshed?: number }>(
+      request<{ job_id: number | null }>(
         dataset === "行情快照" ? "watchlist/refresh" : "monitor/repair/run",
         "POST",
         dataset === "行情快照" ? { symbols: [symbol] } : { symbol, dataset },
@@ -705,9 +705,7 @@ export function StockQuality({
               ? "任务 #" +
                 refresh.data.job_id +
                 " 已提交，完成后重新检查本地数据。"
-              : refresh.data.refreshed
-                ? "已刷新行情"
-                : "快照未刷新，请检查来源"
+              : "当前没有可刷新的自选股"
           }
         />
       )}

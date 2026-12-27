@@ -20,6 +20,7 @@ export interface JobResultItem {
   received?: number;
   retries?: number;
   attempts?: JobAttempt[];
+  failed?: string[];
   error?: string;
 }
 
@@ -93,6 +94,7 @@ export interface SchedulePreviewResult {
 export interface Job {
   dataset_progress?: DatasetProgress[] | null;
   stock_symbol?: string | null;
+  watchlist_refresh?: boolean;
   id: number;
   kind: string;
   schedule_code?: string | null;

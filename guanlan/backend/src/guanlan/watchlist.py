@@ -6,15 +6,11 @@ import re
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated
-from uuid import uuid4
 
-import httpx
 from psycopg import Connection
 from psycopg.errors import UniqueViolation
-from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, StringConstraints
 
-from .collection import engine, feeds
 from .collection.catalog import FEEDS, OWNER
 from .collection.tables import table_columns, table_name
 from .market.windows import ZONE
@@ -172,92 +168,6 @@ def list_watchlist(db: Connection) -> dict:
         "groups": groups,
         "items": items,
         "markets": sorted({i["market"] for i in items}),
-        "refreshed_at": datetime.now(ZONE).isoformat(),
-    }
-
-
-def refresh_live_quotes(db: Connection, subset: QuoteRefreshRequest | None = None) -> dict:
-    """拉取当前自选范围内的腾讯快照，忽略已移除的代码，逐股返回失败清单。"""
-    # 与移出互斥，防止同步请求在清理后写回。仅锁定本次请求范围。
-    symbols = [row["symbol"] for row in db.execute(
-        """SELECT symbol FROM watchlist_item
-           WHERE %s OR symbol=ANY(%s::text[]) ORDER BY symbol FOR UPDATE""",
-        (subset is None, subset.symbols if subset else []),
-    ).fetchall()]
-    if not symbols:
-        return {
-            "refreshed": 0,
-            "failed": [],
-            "refreshed_at": datetime.now(ZONE).isoformat(),
-        }
-
-    now = datetime.now(ZONE)
-    job = db.execute(
-        """INSERT INTO job(kind, schedule_code, request_key, payload, trigger_type, state, progress)
-           VALUES ('collection', 'realtime', %s, %s, 'manual', 'running', 10)
-           RETURNING id, generation""",
-        (
-            f"watchlist:refresh:{uuid4().hex}",
-            Jsonb({"symbols": symbols, "source": "tencent", "dataset": "行情快照"}),
-        ),
-    ).fetchone()
-
-    by_market: dict[str, list[str]] = {}
-    for sym in symbols:
-        by_market.setdefault(sym.split(".")[0], []).append(sym)
-
-    refreshed = 0
-    failed: list[str] = []
-    from fastapi import HTTPException
-
-    from .research.sources import allowed
-    if not allowed(db, "tencent"):
-        raise HTTPException(409, "source_disabled")
-    with httpx.Client(timeout=8, follow_redirects=False) as client:
-        for market, mkt_symbols in by_market.items():
-            batch = []
-            for sym in mkt_symbols:
-                try:
-                    rows = list(
-                        feeds.tencent(
-                            lambda url, **kw: client.get(url, **kw).raise_for_status(),
-                            "行情快照",
-                            market,
-                            [sym],
-                            now.date(),
-                            now.date(),
-                            {},
-                        )
-                    )
-                    if not rows:
-                        failed.append(sym)
-                        continue
-                    key, business, sid, body = engine.normalize("行情快照", market, rows[0])
-                    batch.append({"k": key, "d": business, "s": sid, "b": body})
-                except Exception:  # noqa: BLE001 -- 单股失败不阻断其余自选股刷新
-                    failed.append(sym)
-            if batch:
-                engine.store(db, job, "行情快照", market, "tencent", batch)
-                engine._advance_cursors(
-                    db, "行情快照", market, [b["s"] for b in batch], now.date(), now.date()
-                )
-                refreshed += len(batch)
-
-    state = "succeeded" if not failed else ("failed" if refreshed == 0 else "partial")
-    db.execute(
-        """UPDATE job
-           SET state=%s, progress=100, finished_at=clock_timestamp(), result=%s
-           WHERE id=%s""",
-        (
-            state,
-            Jsonb([{"symbol": "watchlist", "received": refreshed, "written": refreshed, "failed": failed}]),
-            job["id"],
-        ),
-    )
-    audit(db, "watchlist_quotes_refreshed")
-    return {
-        "refreshed": refreshed,
-        "failed": failed,
         "refreshed_at": datetime.now(ZONE).isoformat(),
     }
 

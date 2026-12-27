@@ -196,7 +196,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             "watchlist_symbols": watch_symbols,
             "watchlist_markets": watchlist.list_markets(db),
             "jobs": db.execute(
-                """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,trigger_type,created,finished_at,
+                """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,payload ? 'quote_members' AS watchlist_refresh,trigger_type,created,finished_at,
                           state,generation,progress,dataset_progress,result,error
                    FROM job ORDER BY id DESC LIMIT 30"""
             ).fetchall(),
@@ -237,12 +237,15 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             raise HTTPException(409, "archive_busy") from exc
         return {"ok": True}
 
-    @app.post("/api/v1/watchlist/refresh")
+    @app.post("/api/v1/watchlist/refresh", status_code=202)
     def refresh_watchlist_quotes(
         data: watchlist.QuoteRefreshRequest | None = None, db: Connection = authenticated
     ):
         """无请求体时手动刷新全部，指定代码时仅补取自选内对应快照。"""
-        return watchlist.refresh_live_quotes(db, data)
+        from .research import sources
+        if not sources.allowed(db, "tencent"):
+            raise HTTPException(409, "source_disabled")
+        return engine.enqueue_quotes(db, data.symbols if data else None, f"watchlist:refresh:{uuid4().hex}")
 
     @app.post("/api/v1/watchlist/items", status_code=201)
     def add_watchlist_items(
@@ -444,7 +447,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     def get_job(job_id: int, db: Connection = authenticated):
         """独立按 ID 查询进度，断线或任务离开最近列表后仍可读取。"""
         row = db.execute(
-            """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,trigger_type,created,finished_at,
+            """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,payload ? 'quote_members' AS watchlist_refresh,trigger_type,created,finished_at,
                       state,generation,progress,dataset_progress,result,error
                FROM job WHERE id=%s""",
             (job_id,),

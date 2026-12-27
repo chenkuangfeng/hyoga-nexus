@@ -38,6 +38,8 @@ import {
 } from "@ant-design/pro-components";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { datasetLabel, useCatalog } from "../collection";
+import { useProgress } from "../components/JobProgress";
+import { providerName } from "../providers";
 import { queryClient, request } from "../api";
 import {
   formatCompactNumber,
@@ -207,34 +209,52 @@ export function WatchlistPage({
     onError: (error: Error) => message.error(error.message),
   });
 
+  const [quoteTask, setQuoteTask] = useState<{ id: number; manual: boolean } | null>(null);
+  const quoteProgress = useProgress(quoteTask?.id ?? 0, Boolean(quoteTask));
   const refreshQuotesMutation = useMutation({
     mutationFn: (symbols?: string[]) =>
-      request<{ refreshed: number; failed: string[]; refreshed_at: string }>(
-        "watchlist/refresh",
-        "POST",
-        symbols ? { symbols } : undefined,
+      request<{ job_id: number | null; reused: boolean }>(
+        "watchlist/refresh", "POST", symbols ? { symbols } : undefined,
       ),
     onSuccess: (res, symbols) => {
-      if (!res) return;
-      if (res.failed.length > 0) {
-        message.warning(
-          `已刷新 ${res.refreshed} 只最新行情，${res.failed.length} 只失败（${res.failed.slice(0, 3).join("、")}）`,
-        );
-      } else if (!symbols) {
-        message.success(`已同步 ${res.refreshed} 只自选股最新行情`);
+      if (!res?.job_id) {
+        if (!symbols) message.info("当前没有可刷新的自选股");
+        return;
       }
-      invalidate();
+      setQuoteTask({ id: res.job_id, manual: !symbols });
+      void queryClient.invalidateQueries({ queryKey: ["workspace"] });
     },
     onError: (e: Error) => message.error("行情同步失败，可手动重试。" + e.message),
   });
 
+  // 与任务中心订阅同一个查询，收到终态后才刷新本地价格。
+  useEffect(() => {
+    if (!quoteTask) return;
+    const state = quoteProgress.data?.state;
+    if (quoteProgress.isError) {
+      message.warning(`无法读取行情任务 #${quoteTask.id} 的进度，请在任务中心查看`);
+      setQuoteTask(null);
+      return;
+    }
+    if (!state || state === "queued" || state === "running") return;
+    if (state === "succeeded") {
+      if (quoteTask.manual) message.success("自选股最新行情已同步");
+    } else {
+      const label = state === "partial" ? "部分完成" : state === "cancelled" ? "已取消" : "失败";
+      message.warning(`行情任务 #${quoteTask.id} ${label}，详情见任务中心`);
+    }
+    setQuoteTask(null);
+    invalidate();
+  }, [quoteTask, quoteProgress.data?.state, quoteProgress.isError]);
+
   // 每次进入页面只为缺价证券补取一次。失败后保留手动重试，避免轮询持续外发。
   const attempted = useRef(new Set<string>());
-  const { mutate: refreshQuotes, isPending: syncing } = refreshQuotesMutation;
+  const { mutate: refreshQuotes } = refreshQuotesMutation;
+  const syncing = refreshQuotesMutation.isPending || Boolean(quoteTask);
   useEffect(() => {
     if (archived || !data || syncing) return;
     const missing = data.items.filter((item) => item.latest_close == null);
-    const pending = missing.filter((item) => !attempted.current.has(item.symbol)).slice(0, 10);
+    const pending = missing.filter((item) => !attempted.current.has(item.symbol)).slice(0, 50);
     attempted.current = new Set(missing.map((item) => item.symbol).filter(
       (symbol) => attempted.current.has(symbol),
     ));
@@ -745,12 +765,13 @@ export function WatchlistPage({
       extra={archived ? [] : [
         <Button
           key="sync-quotes"
-          icon={<SyncOutlined spin={refreshQuotesMutation.isPending} />}
-          loading={refreshQuotesMutation.isPending}
+          icon={<SyncOutlined spin={syncing} />}
+          loading={syncing}
           disabled={items.length === 0}
           onClick={() => refreshQuotesMutation.mutate(undefined)}
         >
-          同步最新行情
+          {quoteTask ? (quoteProgress.data?.state === "running"
+            ? `同步行情 ${quoteProgress.data.progress}%` : "行情排队中") : "同步最新行情"}
         </Button>,
         <Button
           key="new-group"
@@ -1248,7 +1269,7 @@ export function WatchlistPage({
         onOk={() => syncItem && collectStock.mutate({ symbol: syncItem.symbol, groups: selected, force: forceRefresh })}
       >
         <Typography.Paragraph type="secondary">
-          只同步计划已勾选且适用于该股的项目。默认按近 10 年增量更新，跨组重复项目只执行一次。
+          按所选计划的来源、年限、频率和重试设置同步。跨组重复项目优先使用主计划，只执行一次。
         </Typography.Paragraph>
         {options.length ? (
           <Space direction="vertical" size="middle">
@@ -1270,6 +1291,12 @@ export function WatchlistPage({
             <Typography.Text type="secondary">
               本次同步 {syncDatasets.length} 项{syncDatasets.length ? " · " + syncDatasets.map(datasetLabel).join("、") : ""}
             </Typography.Text>
+            {schedules.filter(t => selected.includes(t.code) && t.collection).map(t => (
+              <Typography.Text type="secondary" key={t.code} style={{ display: "block" }}>
+                {t.name} · {t.collection!.source === "auto" ? "自动择源" : providerName(t.collection!.source)}
+                {" · "}{t.collection!.years} 年 · 每分钟 {t.requests_per_minute ?? 60} 次 · 重试 {t.collection!.retries ?? 1} 次
+              </Typography.Text>
+            ))}
             <Checkbox checked={forceRefresh} disabled={collectStock.isPending}
               onChange={e => setForceRefresh(e.target.checked)}>
               强制刷新所选项目

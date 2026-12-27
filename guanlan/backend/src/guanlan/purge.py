@@ -38,6 +38,7 @@ def _clean_jobs(db: Connection, symbol: str) -> list[int]:
             continue
         if "repairs" in payload and "market_symbols" not in payload:
             payload["repairs"] = [r for r in payload["repairs"] if r["symbol"] != symbol]
+        payload.get("quote_members", {}).pop(symbol, None)
         for scope in (payload, payload.get("selection", {})):
             for key in ("symbols", "watchlist_symbols"):
                 if symbol in (scope.get(key) or []):
