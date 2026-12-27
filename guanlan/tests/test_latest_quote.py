@@ -68,7 +68,7 @@ def test_no_quote_fallback(cfg):
         db.execute("""INSERT INTO job(kind,request_key,payload,state)
                       VALUES ('collection','sample','{}','succeeded')""")
         db.execute(
-            "INSERT INTO watchlist_item(symbol,market,name) VALUES ('SH.600519','SH','甲')"
+            "INSERT INTO watchlist_item(symbol,market,alias) VALUES ('SH.600519','SH','甲')"
         )
         bars(db, CODE, date(2026, 1, 8), 1, high=11, low=9, closing=10)
         db.execute("""INSERT INTO valuation_daily

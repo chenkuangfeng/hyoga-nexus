@@ -408,6 +408,11 @@ def test_watchlist_crud_and_schedule_integration(cfg, monkeypatch):
         log = c.get("schedules/prices/logs").json()[0]
         assert log["state"] == "succeeded" and len(log["result"]) == 2
 
+        # 行情源名称不能替代证券主表。名录到达后自选和详情自动读取。
+        with cfg.db() as db:
+            db.execute("""INSERT INTO security_master
+                (market,symbol,business_date,provider,identity_key,job_id,name)
+                VALUES ('HK','HK.00700',current_date,'csv','hk',%s,'腾讯控股')""", (log["id"],))
         # 个股综合总览聚合已入库日线、自选分组与覆盖统计
         overview = c.get("analysis/stocks/HK.00700").json()
         assert overview["minutes"] == []
@@ -465,7 +470,7 @@ def test_watchlist_crud_and_schedule_integration(cfg, monkeypatch):
         assert c.get("watchlist/archived").json() == []
         assert c.get("analysis/stocks/HK.00700").json()["daily"]["summary"]["bars_count"]
         with cfg.db() as db:
-            for table in ("daily_bar", "daily_source", "sync_cursor", "research_revision"):
+            for table in ("daily_bar", "sync_cursor", "research_revision"):
                 assert not db.facts(
                     table, f"SELECT 1 FROM {table} WHERE symbol='SH.600519'"
                 ).fetchone()

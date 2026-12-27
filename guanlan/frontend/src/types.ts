@@ -115,6 +115,7 @@ export interface WatchlistGroup {
 }
 
 export interface WatchlistItem {
+  alias: string;
   symbol: string;
   market: string;
   name: string;

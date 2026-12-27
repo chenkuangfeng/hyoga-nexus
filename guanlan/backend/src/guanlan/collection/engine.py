@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 
 from .. import sync
 from ..market.pacing import SourceError, cooldown, reserve
+from ..market.repository import record_request
 from ..market.routing import retry_seconds
 from ..market.windows import ZONE, cutoff, start_date
 from ..research import sources
@@ -403,17 +404,14 @@ def store_daily(db, task, market, source, rows):
     """非腾讯日线（东财、BaoStock、CSV）按分区合并到 Parquet，主键不含 provider。"""
     currency = "HKD" if market == "HK" else "CNY"
     records = []
-    symbols = set()
-    min_day = None
+    first_days = {}
     for item in rows:
         b = item["b"]
         sym = item["s"]
         d = item["d"]
         if not sym:
             continue
-        symbols.add(sym)
-        if min_day is None or d < min_day:
-            min_day = d
+        first_days[sym] = min(first_days.get(sym, d), d)
         records.append(
             {
                 "symbol": sym,
@@ -448,16 +446,9 @@ def store_daily(db, task, market, source, rows):
     written = db.merge(
         "daily_bar", [{**r, "provider": source, "job_id": task["id"]} for r in records]
     )
-    if min_day and not task.get("payload", {}).get("repair"):
-        for sym in sorted(symbols):
-            db.execute(
-                """INSERT INTO daily_source(symbol,name,checked_at,requested_from)
-                   VALUES (%s,'',clock_timestamp(),%s)
-                   ON CONFLICT (symbol) DO UPDATE
-                   SET checked_at=clock_timestamp(),
-                       requested_from=least(daily_source.requested_from,excluded.requested_from)""",
-                (sym, min_day),
-            )
+    if not task.get("payload", {}).get("repair"):
+        for sym, day in sorted(first_days.items()):
+            record_request(db, sym, day)
     return written
 
 

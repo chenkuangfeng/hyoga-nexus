@@ -103,7 +103,7 @@ def test_overlap_and_browse(cfg):
     with cfg.db() as db:
         seed_market(db)
         db.execute(
-            "INSERT INTO watchlist_item(symbol,market,name) VALUES ('SH.600005','SH','缺数')"
+            "INSERT INTO watchlist_item(symbol,market,alias) VALUES ('SH.600005','SH','缺数')"
         )
         for code in ("universe", "prices"):
             plan = Selection(
@@ -327,7 +327,7 @@ def test_minute_overlap(cfg, monkeypatch):
     now = datetime(2026, 1, 8, 10, 1, tzinfo=ZONE)
     with cfg.db() as db:
         db.execute(
-            "INSERT INTO watchlist_item(symbol,market,name) VALUES ('SH.600004','SH','样本')"
+            "INSERT INTO watchlist_item(symbol,market,alias) VALUES ('SH.600004','SH','样本')"
         )
         for code in ("prices", "realtime"):
             schedules.update_task(

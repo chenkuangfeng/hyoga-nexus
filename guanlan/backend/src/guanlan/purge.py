@@ -102,7 +102,6 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
             "security_master",
             "daily_bar",
             "adjust_factor",
-            "daily_source",
             "security_status",
         }
         if shared
@@ -116,7 +115,7 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
     ]
     protected.update(DATASET_TABLES[ds] for ds in extra)
     # 业务表的删除触发器也写研究修订，必须最后清理修订，不能先删后留副本。
-    for table in (*DATASET_TABLES.values(), "daily_source", "sync_cursor", "research_hit", "technical_score", "score_progress"):
+    for table in (*DATASET_TABLES.values(), "sync_cursor", "research_hit", "technical_score", "score_progress"):
         if table in protected:
             continue
         if shared and table == "sync_cursor":
@@ -145,7 +144,7 @@ def purge_archive(db: Connection, symbol: str, archived_at: datetime) -> bool:
     db.execute("DELETE FROM research_revision WHERE symbol=%s", (symbol,))
     # 先释放业务表的 job_id 外键，再移除专属任务。
     if dedicated and shared:
-        for table in protected - {"daily_source"}:
+        for table in protected:
             refs = db.facts(
                 table,
                 f'SELECT DISTINCT job_id FROM "{table}" WHERE symbol=%s',

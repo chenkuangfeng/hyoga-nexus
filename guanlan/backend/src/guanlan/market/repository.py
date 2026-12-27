@@ -8,6 +8,18 @@ from ..service import daily_symbols
 from .contracts import Page
 
 
+def record_request(db: Connection, symbol: str, start: date, checked_at=None) -> None:
+    """更新日线请求起点，不推断整个请求区间已覆盖或改写其他来源的增量范围。"""
+    db.execute(
+        """INSERT INTO sync_cursor(dataset,market,symbol,requested_from,last_synced_at)
+           VALUES ('日线',%s,%s,%s,coalesce(%s,clock_timestamp()))
+           ON CONFLICT(dataset,market,symbol) DO UPDATE SET
+             requested_from=least(sync_cursor.requested_from,excluded.requested_from),
+             last_synced_at=greatest(sync_cursor.last_synced_at,excluded.last_synced_at)""",
+        (symbol.split(".")[0], symbol, start, checked_at),
+    )
+
+
 def save(
     db: Connection, job_id: int, symbol: str, start: date | None, page: Page
 ) -> int:
@@ -30,12 +42,7 @@ def save(
     # 定点补采只写事实，不声明此前整段历史已请求。
     if start is None:
         return count
-    db.execute(
-        """INSERT INTO daily_source VALUES (%s,%s,%s,%s) ON CONFLICT(symbol) DO UPDATE
-      SET name=excluded.name,checked_at=excluded.checked_at,
-      requested_from=least(daily_source.requested_from,excluded.requested_from)""",
-        (symbol, page.name, page.fetched_at, start),
-    )
+    record_request(db, symbol, start, page.fetched_at)
     return count
 
 
@@ -43,8 +50,11 @@ def summary(db: Connection) -> list[dict]:
     """返回日线范围内的证券及最近实收记录，未同步也保留行。"""
     symbols = daily_symbols(db)
     sources = db.execute(
-        """SELECT a.symbol,s.name,s.checked_at FROM unnest(%s::text[]) a(symbol)
-                            LEFT JOIN daily_source s USING(symbol) ORDER BY a.symbol""",
+        """SELECT a.symbol,m.name,c.last_synced_at AS checked_at
+           FROM unnest(%s::text[]) a(symbol)
+           LEFT JOIN security_directory m USING(symbol)
+           LEFT JOIN sync_cursor c ON c.dataset='日线' AND c.symbol=a.symbol
+             AND c.market=split_part(a.symbol,'.',1) ORDER BY a.symbol""",
         (symbols,),
     )
     bars = latest(db, symbols)

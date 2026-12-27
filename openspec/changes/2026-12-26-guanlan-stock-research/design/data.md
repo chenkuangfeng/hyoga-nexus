@@ -4,6 +4,8 @@
 
 guanlan/ 内有 pyproject.toml、uv.lock、alembic.ini、migrations、configs、.env.example、docker-compose.yml、infra、scripts、tests、docs。backend/src/guanlan 内分 api、mcp、auth、scheduler、worker、providers、ingestion、storage 及业务模块。frontend 自带 pnpm 锁文件。前端静态资源和 API 同源，独立端口，默认仅监听回环。Python 3.12、FastAPI、Pydantic、SQLAlchemy 2、Alembic、HTTPX、官方 MCP SDK。REST 与 MCP 共同调用应用服务，不互调 HTTP，不导入任何 Nexus 包。
 
+sync_cursor 的日线记录用 requested_from 保存历史请求起点，last_synced_at 保存最近同步时间。实际最新交易日查询 Parquet，定点补采不推进水位。security_directory 视图按证券取 security_master 截至当日最新记录。展示优先个人别名，缺少主数据时允许仅按代码使用。
+
 quote_snapshot 按市场和证券唯一，按报价时间整行更新。升级保留报价时间最新的记录，时间相同时按更新时间、ID 决定。常用行情字段独立存储，extra 仅存来源扩展。列表移除历史覆盖统计，个股详情保留。
 
 日线数据页的列表、明细与补采固定使用全市场行情计划和 a_share 名录。

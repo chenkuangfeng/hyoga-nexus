@@ -13,8 +13,8 @@ START = date(2025, 1, 1)
 
 
 def seed(db, n=90, legacy=False):
-    db.execute("""INSERT INTO watchlist_item(symbol,market,name,note) VALUES
-       ('SH.600001','SH','甲',''),('SH.600002','SH','乙',''),('SH.600003','SH','丙','');
+    db.execute("""INSERT INTO watchlist_item(symbol,market,note) VALUES
+       ('SH.600001','SH',''),('SH.600002','SH',''),('SH.600003','SH','');
        INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','bars','{}','succeeded')""")
     if not legacy:
         for symbol in ("SH.600001", "SH.600002", "SH.600003"):

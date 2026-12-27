@@ -1183,7 +1183,7 @@ def test_coverage_repair(cfg, browser, tmp_path, monkeypatch, source):
     assert submit(days[0], key="again").status_code == 409
     with cfg.db() as db:
         assert not db.execute("SELECT 1 FROM sync_cursor WHERE dataset='日线'").fetchone()
-        assert not db.execute("SELECT 1 FROM daily_source").fetchone()
+        assert db.execute("SELECT to_regclass('daily_source') AS old").fetchone()["old"] is None
     assert submit(days[3]).is_success
     # 入队后补入的退市信息应阻止已失效的请求。
     with cfg.db() as db:

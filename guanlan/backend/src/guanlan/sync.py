@@ -36,7 +36,8 @@ def collect(settings, task, client, symbol, result, check, authorize):
         }
         bounds = (
             db.execute(
-                "SELECT requested_from FROM daily_source WHERE symbol=%s", (symbol,)
+                """SELECT requested_from FROM sync_cursor
+                   WHERE dataset='日线' AND market=%s AND symbol=%s""", (symbol.split(".")[0], symbol)
             ).fetchone()
             or {}
         )

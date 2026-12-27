@@ -422,7 +422,7 @@ export function WatchlistPage({
 
   const openEditDrawer = (item: WatchlistItem) => {
     setEditingItem(item);
-    setEditName(item.name);
+    setEditName(item.alias);
     setEditGroupIds(item.group_ids);
     setEditNote(item.note);
   };
@@ -1013,7 +1013,7 @@ export function WatchlistPage({
         <Form layout="vertical">
           <Form.Item
             label="从本地已采集名录快速查找"
-            extra="若已同步过「基础与市场 → 证券」名录或日线，可按名称/代码点选。"
+            extra="同步证券名录后可按名称或代码搜索。只有日线记录时可按代码搜索。"
           >
             <Input
               allowClear
@@ -1130,8 +1130,8 @@ export function WatchlistPage({
               <Input value={editingItem.symbol} disabled />
             </Form.Item>
             <Form.Item
-              label="显示名称"
-              extra="留空时自动使用已抓取的行情或名录名称。"
+              label="个人别名"
+              extra="留空时使用证券主表名称，未同步名录时显示代码。"
             >
               <Input
                 maxLength={64}

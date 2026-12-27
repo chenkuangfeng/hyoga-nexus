@@ -69,10 +69,11 @@ def ranked(db, version, first, end, symbols=None, details=True):
     return db.execute(
         f"""
         WITH pool AS (
-          SELECT t.symbol,t.day,t.total,w.name,
+          SELECT t.symbol,t.day,t.total,coalesce(nullif(w.alias,''),m.name,'') AS name,
             rank() OVER (PARTITION BY t.day ORDER BY t.total DESC NULLS LAST) AS place,
             count(t.total) OVER (PARTITION BY t.day) AS n
           FROM technical_score t JOIN watchlist_item w USING(symbol)
+          LEFT JOIN security_directory m USING(symbol)
           WHERE t.version=%s AND t.day BETWEEN %s AND %s)
         SELECT p.symbol,p.name,p.day,{projection} AS result,
           CASE WHEN p.total IS NOT NULL THEN place END AS rank,
@@ -112,7 +113,8 @@ def search(db, version, rules: Rules, q: Search, end: date):
             for r in ranked(db, version, day, day, q.symbols, q.details)
         }
     members = db.execute(
-        """SELECT w.symbol,w.name,s.suspended FROM watchlist_item w
+        """SELECT w.symbol,coalesce(nullif(w.alias,''),m.name,'') AS name,s.suspended FROM watchlist_item w
+        LEFT JOIN security_directory m ON m.symbol=w.symbol
         LEFT JOIN security_status s ON s.symbol=w.symbol AND s.business_date=%s
         WHERE (%s::text[] IS NULL OR w.symbol=ANY(%s)) ORDER BY w.symbol""",
         (day, q.symbols, q.symbols),

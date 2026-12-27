@@ -34,7 +34,7 @@ def test_expressions():
 
 def seed(db):
     """造三只名录股票与一只名录外自选股，前两只分别命中与未命中，第三只缺日线。"""
-    db.execute("""INSERT INTO watchlist_item(symbol,market,name,note) VALUES
+    db.execute("""INSERT INTO watchlist_item(symbol,market,alias,note) VALUES
         ('SH.600001','SH','甲','保留'),('SH.600002','SH','乙',''),('SH.600004','SH','池外','');
         INSERT INTO watchlist_group(name) VALUES ('关注'),('命中');
         INSERT INTO watchlist_item_group VALUES('SH.600001',1);

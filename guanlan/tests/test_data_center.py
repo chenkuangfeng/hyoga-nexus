@@ -10,7 +10,7 @@ from test_universe import DAY, seed_market
 def test_data_center(cfg, monkeypatch):
     with cfg.db() as db:
         seed_market(db)
-        db.execute("""INSERT INTO watchlist_item(symbol,market,name) VALUES ('SH.600006','SH','仅自选');
+        db.execute("""INSERT INTO watchlist_item(symbol,market,alias) VALUES ('SH.600006','SH','仅自选');
             INSERT INTO trade_calendar(market,business_date,calendar_date,provider,identity_key,job_id,is_open)
             VALUES ('SH','2026-01-07','2026-01-07','csv','b',1,true)""")
         for code in ("universe", "prices"):
@@ -77,7 +77,7 @@ def test_batch_rechecks_watchlist(cfg, monkeypatch):
         seed_market(db)
         revise(db, "DELETE FROM daily_bar WHERE day='2026-01-08'")
         db.execute("""
-             INSERT INTO watchlist_item(symbol,market,name)
+             INSERT INTO watchlist_item(symbol,market,alias)
              VALUES ('SH.600004','SH','甲'),('SH.600005','SH','乙')""")
         schedules.update_task(
             db,
