@@ -1,3 +1,4 @@
+import { ScreenerPage } from "./screening/ScreenerPage";
 import {DatasetsPage} from "./pages/DatasetsPage";
 import { createRoot } from "react-dom/client";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -7,6 +8,7 @@ import {
   BgColorsOutlined,
   DatabaseOutlined,
   FundOutlined,
+  FilterOutlined,
   HistoryOutlined,
   KeyOutlined,
   LogoutOutlined,
@@ -78,6 +80,7 @@ const MENU_GROUPS: MenuGroupDef[] = [
     icon: <FundOutlined />,
     children: [
       { key: "/watchlist", title: "我的自选", icon: <StarOutlined /> },
+      { key: "/screening", title: "条件选股", icon: <FilterOutlined /> },
     ],
   },
   {
@@ -140,6 +143,7 @@ function parseHashKey(): TabKey | null {
   if (raw === "/market" || raw === "/analysis") return HOME_TAB.key;
   if (
     raw === "/watchlist" ||
+    raw === "/screening" ||
     raw === "/datasets" ||
     raw === "/jobs" ||
     raw === "/tasks" ||
@@ -642,6 +646,12 @@ function WorkspaceShell({
               onGoToSchedules={() => openStaticTab("/jobs")}
               onWatchlistMutated={() => void refetch()}
             />
+          )}
+
+          {tabs.some((tab) => tab.key === "/screening") && (
+            <div hidden={currentTab.key !== "/screening"}>
+              <ScreenerPage active={currentTab.key === "/screening"} onOpenStock={openStockTab} />
+            </div>
           )}
 
           {currentTab.key === "/datasets" && (

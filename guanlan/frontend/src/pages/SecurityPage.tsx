@@ -15,6 +15,10 @@ import { PageContainer, ProCard } from "@ant-design/pro-components";
 import type { AuditEntry } from "../types";
 
 const AUDIT_LABELS: Record<string, string> = {
+  screen_group_added: "将筛选结果加入分组",
+  screen_created: "保存选股策略",
+  screen_updated: "修改选股策略",
+  screen_deleted: "删除选股策略",
   login: "登录工作台",
   logout: "退出登录",
   pool_created: "新建股票清单",

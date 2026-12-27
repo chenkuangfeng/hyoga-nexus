@@ -22,6 +22,7 @@ from .collection import coverage, engine, query
 from .collection.catalog import Selection, supported
 from .config import Settings
 from .research.api import router as research_router
+from .screening.api import router as screening_router
 
 
 class StockSyncRequest(BaseModel):
@@ -115,6 +116,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
 
     authenticated = Depends(session, scope="function")
     app.include_router(research_router(authenticated))
+    app.include_router(screening_router(authenticated))
 
     @app.get("/health")
     def health():

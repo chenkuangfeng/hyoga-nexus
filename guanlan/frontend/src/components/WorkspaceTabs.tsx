@@ -3,6 +3,7 @@ import { Button, Dropdown, Tabs, Tooltip, type MenuProps } from "antd";
 import {
   CloseCircleOutlined,
   CloseOutlined,
+  FilterOutlined,
   ColumnWidthOutlined,
   DownOutlined,
   HistoryOutlined,
@@ -40,6 +41,8 @@ function getTabIcon(key: TabKey): ReactNode {
   switch (key) {
     case "/watchlist":
       return <StarOutlined />;
+    case "/screening":
+      return <FilterOutlined />;
     case "/datasets":
       return <StockOutlined />;
     case "/jobs":
@@ -71,6 +74,8 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
         ? `${tab.title} (${counters.quotes})`
         : `${tab.title} · 本地`;
     case "/jobs":
+      return tab.title;
+    case "/screening":
       return tab.title;
     case "/tasks":
       return counters.runningJobs > 0

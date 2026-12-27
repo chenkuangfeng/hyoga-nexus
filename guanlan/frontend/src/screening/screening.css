@@ -1,0 +1,75 @@
+.sc-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: 20px;
+  min-width: 0;
+}
+.sc-page h2,
+.sc-page p {
+  margin: 0;
+}
+.sc-page small,
+.sc-page p {
+  font-size: 13px;
+  color: var(--gl-muted);
+}
+.sc-page p {
+  margin-top: 14px;
+}
+.sc-flex {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.sc-scope {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.sc-block {
+  background: var(--gl-subtle-bg);
+  border: 1px solid var(--gl-border);
+  border-radius: 10px;
+  padding: 14px;
+  margin: 12px 0;
+}
+.sc-rule {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--gl-border);
+}
+.sc-num {
+  color: var(--gl-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.sc-page .ant-table {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  .sc-page {
+    padding: 8px;
+  }
+  .sc-page .ant-card-body,
+  .sc-block {
+    padding: 10px;
+  }
+  .sc-scope {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sc-rule {
+    gap: 5px;
+  }
+  .sc-rule .ant-space {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+}

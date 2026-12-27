@@ -14,6 +14,8 @@ export const queryClient = new QueryClient({
 });
 
 const ERROR_MESSAGES: Record<string, string> = {
+  screen_duplicate: "策略名称已存在，请换一个名称",
+  screen_scope_changed: "股票或分组已移除，请刷新后重试",
   invalid_stock_groups: "采集分组不可用，请刷新后重试",
   stock_sync_conflict: "该股正在同步其他分组，请在任务中心查看进度，结束后重试",
   scope_changed: "授权范围已变化，请重新选择有效区间",
