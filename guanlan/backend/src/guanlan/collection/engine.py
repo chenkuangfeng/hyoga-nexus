@@ -742,6 +742,14 @@ def store(db, task, ds, market, source, rows, *, changes=None):
     if changes is not None:
         for fact in result:
             changes[fact["symbol"]] = changes.get(fact["symbol"], 0) + 1
+    if result.rowcount and ds in ("市场汇总", "六类池", "席位", "龙虎榜", "热门题材榜", "热榜", "事件索引"):
+        # 与行情同一事务入队，历史回补只刷新已有的复盘，避免初次导入生成数年报告。
+        dates = sorted({str(item["d"]) for item in rows})
+        db.execute("""INSERT INTO review_pending (market,day)
+            SELECT %s,d FROM unnest(%s::date[]) d WHERE d >= (now() AT TIME ZONE 'Asia/Shanghai')::date-7
+              OR EXISTS (SELECT FROM review_snapshot WHERE market=%s AND day=d AND scope='lightweight')
+            ORDER BY d ON CONFLICT(market,day) DO UPDATE SET updated_at=clock_timestamp()""",
+            (market,dates,market))
     return result.rowcount
 
 

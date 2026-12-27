@@ -1,3 +1,4 @@
+import { ReviewPage } from "./review/ReviewPage";
 import { SentimentPage } from "./pages/SentimentPage";
 import { StocksPage } from "./pages/StocksPage";
 import { MonitorPage } from "./pages/DataCenter";
@@ -86,6 +87,7 @@ const MENU_GROUPS: MenuGroupDef[] = [
       { key: "/watchlist", title: "我的自选", icon: <StarOutlined /> },
       { key: "/screening", title: "策略选股", icon: <FilterOutlined /> },
       { key: "/sentiment", title: "市场情绪", icon: <DashboardOutlined /> },
+      { key: "/reviews", title: "盘后复盘", icon: <HistoryOutlined /> },
     ],
   },
   {
@@ -152,6 +154,7 @@ function parseHashKey(): TabKey | null {
     raw === "/watchlist" ||
     raw === "/screening" ||
     raw === "/sentiment" ||
+    raw === "/reviews" ||
     raw === "/stocks" ||
     raw === "/monitor" ||
     raw === "/datasets" ||
@@ -425,7 +428,8 @@ function WorkspaceShell({
         return;
       }
       void queryClient.invalidateQueries({ queryKey: ["market"] });
-    void queryClient.invalidateQueries({ queryKey: ["sentiment"] });
+      void queryClient.invalidateQueries({ queryKey: ["sentiment"] });
+      void queryClient.invalidateQueries({ queryKey: ["reviews"] });
       void queryClient.invalidateQueries({ queryKey: ["watchlist"] });
       void queryClient.invalidateQueries({ queryKey: ["stocks"] });
       void queryClient.invalidateQueries({ queryKey: ["stock-overview"] });
@@ -457,6 +461,7 @@ function WorkspaceShell({
     void refetch();
     void queryClient.invalidateQueries({ queryKey: ["market"] });
     void queryClient.invalidateQueries({ queryKey: ["sentiment"] });
+    void queryClient.invalidateQueries({ queryKey: ["reviews"] });
     void queryClient.invalidateQueries({ queryKey: ["watchlist"] });
     void queryClient.invalidateQueries({ queryKey: ["stocks"] });
     void queryClient.invalidateQueries({ queryKey: ["stock-overview"] });
@@ -663,6 +668,11 @@ function WorkspaceShell({
             />
           )}
 
+          {tabs.some((tab) => tab.key === "/reviews") && (
+            <div hidden={currentTab.key !== "/reviews"}>
+              <ReviewPage active={currentTab.key === "/reviews"} />
+            </div>
+          )}
           {tabs.some((tab) => tab.key === "/sentiment") && (
             <div hidden={currentTab.key !== "/sentiment"}>
               <SentimentPage active={currentTab.key === "/sentiment"} />

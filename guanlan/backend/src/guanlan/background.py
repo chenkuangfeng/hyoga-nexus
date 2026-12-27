@@ -18,6 +18,9 @@ def _tick(cfg: Settings, role: str) -> float:
         from .collection.quality import scan
 
         scan(cfg)
+        from .review.automatic import after_close
+
+        after_close(cfg)
         return 60
     if role == "scheduler":
         with cfg.db() as db:

@@ -579,8 +579,8 @@ def test_public_and_stock_scopes():
     ).model_dump()
     assert supported(plan)
     assert resolve_targets(plan, []) == [
-        ("龙虎榜", "SH", []), ("龙虎榜", "SZ", []),
-        ("席位", "SH", []), ("席位", "SZ", []),
+        ("龙虎榜", "BJ", []), ("龙虎榜", "SH", []), ("龙虎榜", "SZ", []),
+        ("席位", "BJ", []), ("席位", "SH", []), ("席位", "SZ", []),
         ("资金分档", "SH", [SYMBOL]),
     ]
     assert resolve_targets(dict(plan, markets=[], symbols=[]), []) == resolve_targets(plan, [])[:-1]
@@ -653,16 +653,16 @@ def test_public_event_resume(cfg, browser, monkeypatch):
         assert log["state"] == state, log
         if i == 0:
             assert log["result"][0]["error"] == "incomplete"
-            assert browser.get("datasets/龙虎榜").json()["total"] == 2
+            assert browser.get("datasets/龙虎榜").json()["total"] == 3
             assert len(calls) == 3
             with cfg.db() as db:
                 cursors = db.execute("SELECT * FROM sync_cursor WHERE dataset='龙虎榜'").fetchall()
-                assert len(cursors) == 2
+                assert len(cursors) == 3
                 assert all(not c["symbol"] and c["earliest_date"] == c["latest_date"] - timedelta(days=30)
                            for c in cursors)
     assert len(calls) == 6
     data = browser.get("datasets/龙虎榜").json()
-    assert data["total"] == 4 and {r["market"] for r in data["rows"]} == {"SH", "SZ"}
+    assert data["total"] == 6 and {r["market"] for r in data["rows"]} == {"SH", "SZ", "BJ"}
     assert browser.get("datasets/龙虎榜?symbol=SZ.000001").json()["total"] == 2
 
 
@@ -2303,8 +2303,16 @@ def test_sentiment_previous_session(cfg, browser, tmp_path):
     cfg.inbox = str(tmp_path)
     prior, closed = DAY - timedelta(days=2), DAY - timedelta(days=1)
     for group, dataset, content in [
-        ("reference", "日历", f"exchange,calendar_date,is_open\nSH,{prior},1\nSH,{closed},0\nSH,{DAY},1\n"),
-        ("flows", "六类池", f"security_id,trade_date,pool,streak,change_pct\nSH.600001,{prior},涨停,2,0.1\nSH.600001,{DAY},涨停,3,0.1\n"),
+        (
+            "reference",
+            "日历",
+            f"exchange,calendar_date,is_open\nSH,{prior},1\nSH,{closed},0\nSH,{DAY},1\n",
+        ),
+        (
+            "flows",
+            "六类池",
+            f"security_id,trade_date,pool,streak,change_pct\nSH.600001,{prior},涨停,2,0.1\nSH.600001,{DAY},涨停,3,0.1\n",
+        ),
     ]:
         plan = {"datasets": [dataset], "source": "csv", "years": 1, "markets": ["SH"]}
         url = "schedules/" + group
@@ -2316,7 +2324,195 @@ def test_sentiment_previous_session(cfg, browser, tmp_path):
     result = browser.get(path).json()["progress"]
     assert result["previous"] == str(prior), result
     assert result["groups"][0]["rate"] == 1
-    assert browser.get(f"sentiment/{closed}?market=SH").json()["progress"]["gap"] == "当日休市"
+    assert (
+        browser.get(f"sentiment/{closed}?market=SH").json()["progress"]["gap"]
+        == "当日休市"
+    )
     with cfg.db() as db:
         db.execute("DELETE FROM trade_calendar WHERE business_date=%s", (closed,))
     assert not browser.get(path).json()["progress"]["groups"]
+
+
+def test_review_history(cfg, browser):
+    """空库不隐式采集，重复冻结幂等，完整市场在证据不足时拒绝发布。"""
+    spec = {"market": "SH", "day": str(DAY)}
+    first = browser.post("reviews/generate", json=spec)
+    assert first.is_success, first.text
+    report = first.json()
+    assert report["id"] and report["payload"]["gaps"]
+    assert browser.post("reviews/generate", json=spec).json() == report
+    assert browser.get("reviews/" + str(report["id"])).json() == report
+    assert (
+        browser.post("reviews/generate", json=dict(spec, mode="full")).json()["id"]
+        is None
+    )
+    assert (
+        browser.post("reviews/generate", json=dict(spec, mode="pool")).status_code
+        == 422
+    )
+    other = browser.post(
+        "reviews/generate", json=dict(spec, mode="pool", symbols=[SYMBOL])
+    ).json()
+    assert other["id"] != report["id"]
+    assert other["payload"]["budget"]["missing"] == [SYMBOL]
+    assert (
+        browser.post("reviews/generate", json=dict(spec, market="HK")).json()[
+            "payload"
+        ]["seats"]
+        == []
+    )
+    assert browser.post(
+        "reviews/records", json={"kind": "watch", "label": "A"}
+    ).is_success
+    assert browser.get("reviews").json()["records"][0]["label"] == "A"
+    assert browser.post("reviews/cases/55/reveal").status_code == 404
+    with cfg.db() as db:
+        assert not db.execute("SELECT 1 FROM job").fetchone()
+
+
+def test_review_revisions(cfg, browser, tmp_path):
+    """当日榜单迟到后能追溯原版；提醒、双侧净额与判断揭晓各自幂等。"""
+    cfg.inbox = str(tmp_path)
+    spec = {"day": str(DAY), "market": "SH"}
+    earlier = browser.post("reviews/generate", json=spec).json()
+    assert browser.post(
+        "reviews/records", json={"kind": "watch", "label": "A", "threshold": 10}
+    ).is_success
+    files = {
+        "六类池": f"security_id,trade_date,pool,streak,change_pct,amount\n{SYMBOL},{DAY},涨停,1,0.1,100\n",
+        "龙虎榜": f"security_id,trade_date,event_id,reason,amount\n{SYMBOL},{DAY},event,换手,1000000000\n",
+        "席位": f"security_id,trade_date,event_id,side,rank,dept_code,dept_name,buy,sell\n{SYMBOL},{DAY},event,buy,1,A,样本,85000000,32000000\n{SYMBOL},{DAY},event,sell,3,A,样本,85000000,32000000\n",
+    }
+    for ds, content in files.items():
+        (tmp_path / f"{ds}-SH.csv").write_text(content)
+    plan = {"datasets": list(files), "source": "csv", "years": 1, "markets": ["SH"]}
+    assert browser.patch("schedules/flows", json={"collection": plan}).is_success
+    assert browser.post(
+        "schedules/flows/run", headers={"Idempotency-Key": "sample"}
+    ).is_success
+    assert jobs.run_one(cfg)
+    result = browser.post("reviews/generate", json=spec).json()
+    assert result["id"] != earlier["id"]
+    assert browser.get("reviews/" + str(earlier["id"])).json() == earlier
+    frozen = browser.get(f"reviews/{result['id']}").json()
+    assert browser.post("reviews/generate", json=frozen["payload"]["spec"]).json() == frozen
+    seats = result["payload"]["seats"]
+    assert len(seats) == 1 and seats[0]["net"] == 53000000, browser.get(
+        "schedules/flows/logs"
+    ).json()
+    assert len(result["payload"]["profiles"][0]["styles"]) == 13
+    assert browser.post("reviews/generate", json=spec).json() == result
+    assert len(browser.get("reviews").json()["alerts"]) == 1
+    from guanlan.review.automatic import after_close
+
+    after_close(cfg, datetime.now(UTC) + timedelta(days=1))
+    assert len(browser.get("reviews").json()["versions"]) == 2
+    with cfg.db() as db:
+        assert not db.execute("SELECT * FROM review_pending").fetchone()
+    path = f"reviews/{result['id']}/cases"
+    assert (
+        browser.post(
+            path, json={"judgment": "样本外", "symbols": ["SH.600001"]}
+        ).status_code
+        == 422
+    )
+    case = browser.post(
+        path, json={"judgment": "观察次日分歧", "symbols": [SYMBOL]}
+    ).json()
+    assert "outcome" not in browser.get("reviews").json()["cases"][0]
+    reveal = f"reviews/cases/{case['id']}/reveal"
+    out = browser.post(reveal).json()
+    assert len(out["samples"]) == 4 and all(r["gain"] is None for r in out["samples"])
+    assert browser.post(reveal).json() == out
+
+
+def test_review_market_window(cfg, browser, tmp_path):
+    """60 个交易日中途换股。旧股不能消失，新股在纳入前不能占分母。"""
+    cfg.inbox = str(tmp_path)
+    days = [DAY - timedelta(days=i) for i in reversed(range(60))]
+    pairs = [(SYMBOL if i >= 30 else "SH.600001", d) for i, d in enumerate(days)]
+    data = {
+        "reference": {
+            "日历": "exchange,calendar_date,is_open\n"
+            + "".join(f"SH,{d},1\n" for d in days),
+            "证券": f"security_id,valid_from,valid_to\nSH.600001,{days[0]},{days[30]}\n{SYMBOL},{days[30]},\n",
+            "交易状态": "security_id,trade_date,suspended\n"
+            + "".join(f"{s},{d},0\n" for s, d in pairs),
+        },
+        "realtime": {
+            "市场汇总": "universe_id,trade_date,total,up,flat,down\n"
+            + "".join(f"SH_ALL,{d},1,1,0,0\n" for d in days)
+        },
+        "prices": {
+            "日线": "security_id,trade_date,open,high,low,close,adjust,volume,change_pct,amount\n"
+            + "".join(f"{s},{d},10,11,9,10,none,100,0.01,1000\n" for s, d in pairs)
+        },
+    }
+    for code, files in data.items():
+        for ds, content in files.items():
+            (tmp_path / f"{ds}-SH.csv").write_text(content)
+        plan = {"source": "csv", "datasets": list(files), "markets": ["SH"], "years": 1}
+        url = "schedules/" + code
+        assert browser.patch(url, json={"collection": plan}).is_success
+        assert browser.post(url + "/run", headers={"Idempotency-Key": code}).is_success
+        assert jobs.run_one(cfg)
+        log = browser.get(url + "/logs").json()[0]
+        assert log["state"] == "succeeded", log
+    spec = {"market": "SH", "day": str(DAY), "mode": "full"}
+    result = browser.post("reviews/generate", json=spec).json()
+    report = result["payload"]
+    assert result["id"], report
+    assert report["budget"]["valid"] == report["budget"]["expected"] == 1
+    assert report["trend"][0]["samples"] == 1 and report["trend"][1]["samples"] == 0
+    assert all(row["valid"] == 1 for row in report["cycle"]["history"])
+    with cfg.db() as db:
+        db.execute(
+            "UPDATE market_summary SET total=2 WHERE business_date=%s", (days[0],)
+        )
+    assert browser.post("reviews/generate", json=spec).json()["id"] is None
+
+
+def test_review_event_cutoff(browser, cfg):
+    """延期、撤销以实际登记时刻为边界，生成新版本不能改写原快照。"""
+    from guanlan.review.api import records
+    from guanlan.review.metrics import WEIGHTS
+
+    spec = {"market": "SH", "day": str(DAY)}
+    body = {
+        "kind": "event",
+        "label": "发布会",
+        "scheduled": str(DAY + timedelta(days=7)),
+        "symbol": SYMBOL,
+    }
+    row_id = browser.post("reviews/records", json=body).json()["id"]
+    with cfg.db() as db:
+        db.execute(
+            "UPDATE review_record SET created_at=created_at-interval '1 day' WHERE id=%s",
+            (row_id,),
+        )
+    first = browser.post("reviews/generate", json=spec).json()
+    assert first["payload"]["calendar"][0]["status"] == "预计"
+    for status in ("延期", "取消"):
+        assert browser.post(
+            "reviews/records", json=dict(body, status=status)
+        ).is_success
+        revised = browser.post("reviews/generate", json=spec).json()
+        assert revised["id"] != first["id"]
+        assert revised["payload"]["calendar"][0]["status"] == status
+    with cfg.db() as db:
+        assert records(db, DAY - timedelta(days=1))[0]["status"] == "预计"
+    assert browser.get(f"reviews/{first['id']}").json() == first
+    assert (
+        browser.post(
+            "reviews/generate", json=dict(spec, weights={"广度": 1})
+        ).status_code
+        == 422
+    )
+    custom = browser.post(
+        "reviews/generate", json=dict(spec, weights={**WEIGHTS, "广度": 25})
+    ).json()
+    assert custom["id"] != revised["id"]
+    assert (
+        browser.post("reviews/generate", json=revised["payload"]["spec"]).json()
+        == revised
+    )

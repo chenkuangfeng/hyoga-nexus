@@ -70,6 +70,8 @@ export async function request<T = unknown>(
   if (response.status === 401 && path !== "login") {
     queryClient.removeQueries({ queryKey: ["market"] });
     queryClient.removeQueries({ queryKey: ["collection"] });
+    queryClient.removeQueries({ queryKey: ["reviews"] });
+    queryClient.removeQueries({ queryKey: ["sentiment"] });
     queryClient.setQueryData(["workspace"], null);
     return null;
   }
