@@ -1,4 +1,3 @@
-import { MarketCoverage } from "../components/MarketCoverage";
 import { Popconfirm } from "antd";
 import { JobPoller, JobProgress } from "../components/JobProgress";
 import { SourceManager } from "../components/SourceManager";
@@ -440,7 +439,6 @@ export function JobsPage({
       <Drawer title="来源管理" width="min(680px, 100vw)" open={sourcesOpen} onClose={() => setSourcesOpen(false)}>
         {sourcesOpen && <SourceManager names={catalog?.names} />}
       </Drawer>
-      {!logsOnly && <MarketCoverage />}
       {!logsOnly ? (
         <ProTable<ScheduleTask>
           headerTitle="计划调度管理"

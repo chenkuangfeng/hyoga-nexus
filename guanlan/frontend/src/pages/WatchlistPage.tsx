@@ -88,6 +88,8 @@ interface WatchlistPageProps {
   onPurged: (symbol: string) => void;
 }
 
+type WatchlistRow = WatchlistItem & { technicalScore: number | null };
+
 /**
  * 「我的分析 · 我的自选」主页面。
  * 紧凑聚焦股票实时行情与自定义分组，自动每 15 秒静默同步本地最新数据，并支持一键拉取实时快照。
@@ -396,6 +398,22 @@ export function WatchlistPage({
 
   const groups = data?.groups ?? [];
   const items = data?.items ?? [];
+  // 与自选排名共用同一评分日，避免逐股读取历史或混用不同日期。
+  const scores = useQuery({
+    queryKey: ["scores", "watchlist", items.map((item) => item.symbol)],
+    enabled: !archived && items.length > 0,
+    refetchInterval: 60000,
+    queryFn: async () => {
+      const result = await request<{
+        tradeDate: string | null;
+        items: { stockCode: string; totalScore: number | null }[];
+      }>("scores/query", "POST", { details: false, limit: 10000 });
+      return {
+        day: result?.tradeDate,
+        bySymbol: new Map(result?.items.map((row) => [row.stockCode, row.totalScore])),
+      };
+    },
+  });
   const groupMap = useMemo(
     () =>
       Object.fromEntries(groups.map((g) => [g.id, g])) as Record<
@@ -445,8 +463,11 @@ export function WatchlistPage({
         return false;
       }
       return true;
-    });
-  }, [items, selectedGroup, marketFilter, keyword]);
+    }).map((item) => ({
+      ...item,
+      technicalScore: scores.data?.bySymbol.get(item.symbol) ?? null,
+    }));
+  }, [items, selectedGroup, marketFilter, keyword, scores.data]);
 
   const upColor = colorScheme === "cn" ? "#cf1322" : "#13855f";
   const downColor = colorScheme === "cn" ? "#13855f" : "#cf1322";
@@ -472,7 +493,7 @@ export function WatchlistPage({
     setAddInput([...current].join(", "));
   };
 
-  const columns: ProColumns<WatchlistItem>[] = [
+  const columns: ProColumns<WatchlistRow>[] = [
     {
       title: "股票",
       key: "stock",
@@ -521,6 +542,20 @@ export function WatchlistPage({
           </div>
         );
       },
+    },
+    {
+      title: "技术评估分",
+      key: "technicalScore",
+      tooltip: scores.data?.day ? `评分日期 ${scores.data.day}` : "当前版本最近评分日的技术综合分",
+      align: "right",
+      width: 150,
+      defaultSortOrder: "descend",
+      sorter: (a, b) => (a.technicalScore ?? -1) - (b.technicalScore ?? -1),
+      render: (_, item) => (
+        <span className="gl-tabular">
+          {item.technicalScore?.toFixed(2) ?? "—"}
+        </span>
+      ),
     },
     {
       title: "最新价",
@@ -941,7 +976,7 @@ export function WatchlistPage({
         </div>
       </ProCard>
 
-      <ProTable<WatchlistItem>
+      <ProTable<WatchlistRow>
         headerTitle={
           selectedGroup === "all"
             ? "自选行情列表"

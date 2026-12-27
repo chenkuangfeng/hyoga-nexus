@@ -764,6 +764,10 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await page.getByRole("button", { name: /加入自选并纳入采集/ }).click();
   await expect(page.getByText("贵州茅台")).toBeVisible();
 
+  const rankedRows = page.locator("tbody tr[data-row-key]");
+  await expect(rankedRows.first()).toContainText("腾讯控股");
+  await expect(rankedRows.first()).toContainText("82.00");
+  await expect(rankedRows.nth(1)).toContainText("贵州茅台");
   await expect.poll(() => autoQuotes).toEqual([["SH.600519"]]);
   await expect(page.getByRole("row").filter({ hasText: "贵州茅台" })).toContainText(/1,?500/);
 
@@ -916,6 +920,8 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByText(summary, { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "计划任务" }).click();
   await expect(page.getByText("最近执行日志")).toHaveCount(0);
+  await expect(page.getByText("计划调度管理")).toBeVisible();
+  await expect(page.getByText("全市场日线覆盖")).toHaveCount(0);
   await expect(page.getByText("已注册计划任务")).toHaveCount(0);
   await page.getByRole("button", { name: "来源管理" }).click();
   await expect(page.getByRole("dialog").getByText("东方财富", { exact: true })).toBeVisible();
