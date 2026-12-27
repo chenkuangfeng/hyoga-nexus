@@ -872,13 +872,13 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
         "大宗交易": _latest_dataset_rows(db, sym, "大宗交易", limit=15),
     }
     reports = {
-        "指标": _latest_dataset_rows(db, sym, "指标", limit=8),
+        "指标": _latest_dataset_rows(db, sym, "指标", limit=24),
         "预告快报": _latest_dataset_rows(db, sym, "预告快报", limit=8),
-        "利润表": _latest_dataset_rows(db, sym, "利润表", limit=8),
-        "资产负债表": _latest_dataset_rows(db, sym, "资产负债表", limit=8),
-        "现金流量表": _latest_dataset_rows(db, sym, "现金流量表", limit=8),
+        "利润表": _latest_dataset_rows(db, sym, "利润表", limit=24),
+        "资产负债表": _latest_dataset_rows(db, sym, "资产负债表", limit=24),
+        "现金流量表": _latest_dataset_rows(db, sym, "现金流量表", limit=24),
         "分部经营": _latest_dataset_rows(db, sym, "分部经营", limit=10),
-        "财报头": _latest_dataset_rows(db, sym, "财报头", limit=8),
+        "财报头": _latest_dataset_rows(db, sym, "财报头", limit=24),
     }
     events = {
         "证券": _latest_dataset_rows(db, sym, "证券", limit=1),

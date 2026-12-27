@@ -71,3 +71,23 @@ test("分时使用交易所时间并按时序排列", () => {
     ] as CollectedFact[]).map((p) => p.day),
   ).toEqual(["09:35", "10:20"]);
 });
+
+import { financialRows } from "./src/pages/financial";
+
+test("年度按财报期间识别，支持非自然年港股并排除中报", () => {
+  const rows = ["2025-12-31", "2025-03-31", "2025-03-31"].map((date) => ({
+    business_date: date,
+    body: { report_period: date },
+  })) as CollectedFact[];
+  const headers = [
+    { body: { report_period: "2025-03-31", period: "年报" } },
+    { body: { report_period: "2025-12-31", period: "中报" } },
+  ] as CollectedFact[];
+  expect(
+    financialRows(rows, headers, true, "HK").map((r) => r.business_date),
+  ).toEqual(["2025-03-31"]);
+  expect(
+    financialRows(rows, [], true, "SH").map((r) => r.business_date),
+  ).toEqual(["2025-12-31"]);
+  expect(financialRows(rows, headers, false, "HK")).toHaveLength(2);
+});

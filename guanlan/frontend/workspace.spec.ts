@@ -396,7 +396,14 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
           snapshot: {id:1,business_date:"2026-12-25",body:{last:"421.8",prev_close:"418.2",turnover:"0.006"}},
           valuation: [],
           flows: { 资金分档: [], 龙虎榜: [], 大宗交易: [] },
-          reports: { 利润表: [{id:2,provider:"csv",business_date:"2026-09-30",body:{revenue:"230000000",net_income:"30000000"}}], 资产负债表: [], 现金流量表: [], 财报头: [] },
+          reports: {
+            利润表: ["2026-09-30","2026-06-30","2026-03-31","2025-12-31","2025-09-30","2025-06-30"].map((date, i) => ({
+              id: i + 1, provider: "csv", business_date: date,
+              body: { report_period: date, period: i === 3 ? "年报" : "季报", revenue: 230000000 - i * 10000000, net_income: 30000000 - i * 8000000 },
+            })),
+            指标: [{id:7,provider:"csv",business_date:"2025-12-31",body:{period:"年报",roe:0.1234}}],
+            资产负债表: [], 现金流量表: [], 财报头: [],
+          },
           events: { 股东户数: [], 事件索引: [], 调研: [], 公司行动: [] },
           coverage: [
             { dataset: "日线", group_code: "prices", count: bars.length, latest_date: bars[0]?.day ?? null, provider: "tencent" },
@@ -779,6 +786,17 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.locator(".gl-price strong")).toHaveText("421.800");
   await expect(page.getByText("营业收入（元）", { exact: true })).toBeVisible();
   await expect(page.locator(".gl-fact").first()).toContainText("2.30亿");
+  const panel = page.locator(".gl-stock-focus");
+  expect(await panel.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+  expect(await page.locator(".gl-finance .gl-fact").evaluateAll(cards =>
+    cards.every(c => c.scrollWidth <= c.clientWidth && c.scrollHeight <= c.clientHeight)
+  )).toBe(true);
+  await page.getByRole("tab", { name: "年度", exact: true }).click();
+  await expect(page.locator(".gl-finance .gl-fact").first().locator("b")).toHaveText("2.00亿");
+  await page.getByRole("tab", { name: "盈利能力" }).click();
+  await expect(page.locator(".gl-finance:visible")).toContainText("12.34%");
+  await page.getByRole("tab", { name: "季度", exact: true }).click();
+  await page.getByRole("tab", { name: "经营业绩" }).click();
   for (const period of ["周K", "月K", "分时", "日K"]) {
     await page.getByText(period, { exact: true }).click();
     if (period === "分时")

@@ -1,3 +1,4 @@
+import { FinancialPanel } from "./FinancialPanel";
 import { FactChart, TrendPanel } from "./TrendPanel";
 import { useState } from "react";
 import {
@@ -412,25 +413,31 @@ export function StockOverviewPage({
       <ProCard bordered>
         <Tabs
           items={[
-            topic(
-              "财务",
-              [
-                "指标",
-                "利润表",
-                "资产负债表",
-                "现金流量表",
-                "预告快报",
-                "分部经营",
-                "财报头",
-                "估值",
-              ],
-              [
-                ["利润表", "revenue", "营业收入（元）"],
-                ["利润表", "net_income", "净利润（元）"],
-                ["指标", "eps", "每股收益（元）"],
-                ["估值", "pe", "市盈率（倍）"],
-              ],
-            ),
+            {
+              key: "财务",
+              label: "财务",
+              children: (
+                <FinancialPanel
+                  data={data}
+                  details={
+                    topic(
+                      "财务",
+                      [
+                        "指标",
+                        "利润表",
+                        "资产负债表",
+                        "现金流量表",
+                        "预告快报",
+                        "分部经营",
+                        "财报头",
+                        "估值",
+                      ],
+                      [["估值", "pe", "市盈率（倍）"]],
+                    ).children
+                  }
+                />
+              ),
+            },
             topic("板块行业", ["行业成员", "概念成员", "证券"]),
             topic("公告", ["事件索引", "公司行动", "风险事件"]),
             topic("新闻", ["个股新闻"]),

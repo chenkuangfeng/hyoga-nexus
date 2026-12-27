@@ -103,6 +103,7 @@ function PriceChart({ data }: { data: StockOverview }) {
           <svg
             className="gl-quotes"
             viewBox="0 0 700 322"
+            preserveAspectRatio="none"
             role="img"
             aria-label={period + "价格与成交量，左右键查看各期"}
             tabIndex={0}
@@ -347,7 +348,7 @@ export function TrendPanel({
         <div className="gl-score">
           <Progress
             type="circle"
-            size={92}
+            size={70}
             percent={score ?? 0}
             strokeColor={color}
             format={() => <b>{score ?? "—"}</b>}
@@ -426,10 +427,14 @@ export function FactChart({
   rows,
   field,
   title,
+  ratio,
+  period,
 }: {
   rows: CollectedFact[];
   field: string;
   title: string;
+  ratio?: boolean;
+  period?: string;
 }) {
   const items = rows
     .slice()
@@ -456,7 +461,9 @@ export function FactChart({
       <div>
         {items.map(({ value, date, id }) => (
           <div key={id}>
-            <b>{display(value)}</b>
+            <b title={String(value)}>
+              {ratio ? formatRatioPct(value) : display(value)}
+            </b>
             <div style={{ position: "relative", height: 110 }}>
               <div
                 style={{
@@ -477,7 +484,13 @@ export function FactChart({
                 }}
               />
             </div>
-            <small>{date}</small>
+            <small title={date}>
+              {period === "年度"
+                ? date.slice(0, 4)
+                : period
+                  ? date.slice(2, 7).replace("-", "/")
+                  : date}
+            </small>
           </div>
         ))}
       </div>

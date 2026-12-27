@@ -1,7 +1,7 @@
 .gl-stock-focus,
 .gl-charts {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   margin-bottom: 16px;
   grid-template-columns: minmax(0, 1.85fr) minmax(330px, 1fr);
 }
@@ -15,7 +15,7 @@
   min-width: 0;
 }
 .gl-stock-focus .ant-pro-card-body {
-  padding: 18px 20px;
+  padding: 10px 16px;
 }
 .gl-stock-focus small,
 .gl-fact small,
@@ -47,9 +47,9 @@
 .gl-metrics {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
-  margin: 12px 0;
-  padding: 12px 0;
+  gap: 4px 16px;
+  margin: 5px 0;
+  padding: 6px 0;
   border-block: 1px solid var(--gl-border);
 }
 .gl-metrics strong {
@@ -59,15 +59,15 @@
 }
 .gl-score {
   gap: 22px;
-  margin: 16px 0;
+  margin: 5px 0;
 }
 .gl-score > div:last-child {
   flex: 1;
-  line-height: 2;
+  line-height: 1.65;
 }
 .gl-stock-focus details,
 .gl-stock-coverage {
-  margin-top: 10px;
+  margin-top: 3px;
   font-size: 13px;
   color: var(--gl-muted);
 }
@@ -76,7 +76,7 @@
   cursor: pointer;
 }
 .gl-signal {
-  padding: 14px 0;
+  padding: clamp(7px, 1.2vh, 14px) 0;
   border-bottom: 1px solid var(--gl-border);
   font-size: 13px;
 }
@@ -89,7 +89,7 @@
 .gl-legend {
   justify-content: flex-start;
   gap: 14px;
-  margin: 10px 0;
+  margin: 4px 0;
 }
 .gl-quotes {
   width: 100%;
@@ -103,7 +103,7 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
 }
 .gl-fact {
-  overflow: auto;
+  min-width: 0;
   border: 1px solid var(--gl-border);
   border-radius: 8px;
   padding: 14px;
@@ -116,7 +116,8 @@
 }
 .gl-fact > div > div {
   flex: 1;
-  min-width: 84px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 1050px) {
   .gl-stock-focus {
@@ -132,5 +133,74 @@
   }
   .gl-score {
     gap: 10px;
+  }
+}
+
+.gl-finance {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+}
+.gl-finance .gl-fact {
+  container-type: inline-size;
+  padding: 12px;
+}
+.gl-finance .gl-fact b {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  min-height: 32px;
+}
+.gl-finance .gl-fact small {
+  font-size: 12px;
+}
+@container (max-width:390px) {
+  .gl-finance .gl-fact > div {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 12px;
+  }
+}
+@media (min-width: 1051px) {
+  .gl-metrics > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .gl-metrics strong {
+    font-size: 14px;
+  }
+  .gl-quotes {
+    height: clamp(236px, calc(100dvh - 472px), 400px);
+  }
+  .gl-score > div:last-child {
+    line-height: 1.6;
+  }
+  .gl-stock-focus .gl-signal {
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
+}
+@media (min-width: 1051px) and (max-height: 800px) {
+  .gl-stock-focus .ant-pro-card-body {
+    padding: 8px 14px;
+  }
+  .gl-quotes {
+    font-size: 15px;
+  }
+  .gl-price strong {
+    font-size: 25px;
+  }
+  .gl-stock-focus small,
+  .gl-legend,
+  .gl-metrics,
+  .gl-signal {
+    font-size: 12px;
+  }
+  .gl-signal {
+    padding: 7px 0;
+  }
+  .gl-signal:last-of-type {
+    margin-bottom: 6px;
   }
 }
