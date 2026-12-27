@@ -373,9 +373,11 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
         secucode = _secucode(symbol)
 
         if ds == "股本":
-            # 日常全市场只取截止日前最新一期，历史初始化沿用完整分页。
+            # 手动更新仅取最新一期，定时补采按历史水位限制返回区间。
             latest = cache.get("latest_only", False)
             cutoff = f"(END_DATE<='{end}')" if latest else ""
+            if cache.get("period_window"):
+                cutoff = f"(END_DATE>='{start}')(END_DATE<='{end}')"
             for row in _em_pages(
                 call,
                 dc_sec,
@@ -481,9 +483,11 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
             continue
 
         if ds == "指标":
-            # 日常全市场只取截止日前最新一期，历史初始化沿用完整分页。
+            # 手动更新仅取最新一期，定时补采按历史水位限制返回区间。
             latest = cache.get("latest_only", False)
             cutoff = f"(REPORT_DATE<='{end}')" if latest else ""
+            if cache.get("period_window"):
+                cutoff = f"(REPORT_DATE>='{start}')(REPORT_DATE<='{end}')"
             res = call(
                 "https://datacenter.eastmoney.com/securities/api/data/get",
                 params={

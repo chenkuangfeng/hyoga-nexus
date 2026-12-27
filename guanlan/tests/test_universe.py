@@ -191,7 +191,7 @@ def test_extended_market_inputs(cfg, monkeypatch):
             "SELECT result,state FROM job WHERE request_key='extra'"
         ).fetchone()
         assert job["state"] == "succeeded", job["result"]
-        assert db.execute("SELECT count(*) n FROM share_capital").fetchone()["n"] == 2
+        assert db.execute("SELECT count(*) n FROM share_capital").fetchone()["n"] == 4
         assert len(periods) == 4
         assert engine.enqueue(
             db,
@@ -284,7 +284,7 @@ def test_board_directory(cfg, monkeypatch):
         assert query.records(db, "概念成员", "", None, None, 1)["total"] == 1
 
 
-def test_recent_gaps(cfg):
+def test_scheduled_gaps(cfg):
     """实收首尾之间存在空洞，未知、停牌和已有日期均不重抓。"""
     with cfg.db() as db:
         seed_market(db)
@@ -310,10 +310,12 @@ def test_recent_gaps(cfg):
         revise(
             db, "DELETE FROM daily_bar WHERE day BETWEEN '2026-01-03' AND '2026-01-06'"
         )
-        assert universe.recent_gaps(db, "日线", "SH.600004", DAY) == [
+        assert universe.scheduled_gaps(db, "日线", "SH.600004", date(2025, 1, 8), DAY) == [
             (date(2026, 1, 5), date(2026, 1, 6))
         ]
-        assert universe.recent_gaps(db, "日线", "SH.600005", DAY) == [(DAY, DAY)]
+        assert universe.scheduled_gaps(db, "日线", "SH.600005", date(2025, 1, 8), DAY) == [
+            (date(2026, 1, 4), DAY)
+        ]
 
 
 def test_minute_overlap(cfg, monkeypatch):
@@ -375,7 +377,7 @@ def test_minute_overlap(cfg, monkeypatch):
 
 
 def test_latest_period_requests():
-    """日常股本和财务按截止日降序只取一条，初始化保留历史容量。"""
+    """手动更新只取一条，初始化保留历史容量，定时请求传递水位范围。"""
     import httpx
     from guanlan.collection.feeds_ext import eastmoney_ext
 
@@ -400,3 +402,63 @@ def test_latest_period_requests():
             )
             assert requests[-1][key] == (1 if latest else size)
             assert (str(DAY) in requests[-1]["filter"]) == latest
+
+        list(eastmoney_ext(
+            call, dataset, "SH", ["SH.600004"], date(2025, 1, 1), DAY,
+            {"period_window": True},
+        ))
+        assert "2025-01-01" in requests[-1]["filter"]
+        assert str(DAY) in requests[-1]["filter"]
+
+
+def test_universe_history_priority(cfg, monkeypatch):
+    """首次也补超过两周的历史，截止日停牌仅跳过当天，手动更新不补历史。"""
+    from guanlan import schedules
+    from guanlan.collection.catalog import Selection
+
+    old = date(2025, 11, 3)
+    with cfg.db() as db:
+        seed_market(db)
+        db.execute("UPDATE security_master SET list_date='2025-10-01'")
+        db.execute("""INSERT INTO trade_calendar
+            (market,business_date,calendar_date,provider,identity_key,job_id,is_open)
+            SELECT 'SH',d,d,'csv',d::text,1,true FROM unnest(
+            ARRAY['2024-12-03','2025-09-30','2025-11-03']::date[]) d""")
+        db.merge("security_status", [{
+            "market": "SH", "symbol": "SH.600004", "business_date": DAY,
+            "provider": "csv", "identity_key": "halt", "job_id": 1, "suspended": True,
+        }])
+        schedules.update_task(db, "universe", collection=Selection(
+            source="tencent", exchanges=["SH"], years=1, datasets=["日线"],
+        ))
+        assert universe.scheduled_gaps(db, "交易状态", "SH.600005", old, DAY) == [
+            (old, old), (DAY, DAY)
+        ]
+        for dataset in ("估值", "资金分档"):
+            assert universe.scheduled_gaps(db, dataset, "SH.600004", old, DAY) == [(old, old)]
+        assert universe.sparse_ranges(
+            db, "复权因子", "SH.600005", date(2025, 1, 8), DAY,
+            (date(2025, 1, 1), old),
+        ) == [(date(2025, 11, 4), DAY)]
+
+    calls = []
+
+    def collect(cfg, task, client, symbol, *args):
+        calls.append((symbol, task["daily_ranges"]))
+
+    monkeypatch.setattr("guanlan.sync.collect", collect)
+    for trigger in ("scheduled", "manual"):
+        with cfg.db() as db:
+            assert engine.enqueue(
+                db, "universe", trigger, trigger, now=datetime(2026, 1, 8, 19, tzinfo=ZONE)
+            )
+        assert jobs.run_one(cfg)
+        assert calls.pop(0) == ("SH.600005", [(DAY, DAY)])
+        if trigger == "scheduled":
+            assert calls == [
+                ("SH.600004", [(old, old)]),
+                ("SH.600005", [(old, old)]),
+            ]
+            calls.clear()
+        else:
+            assert not calls

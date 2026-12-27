@@ -23,8 +23,8 @@ def quote_targets(db, exchanges, now, scheduled):
     ]
 
 
-def targets(db, selection, end, initialize):
-    """按来源能力和市场冻结执行对象，日常任务排除休市、未知日及已知停牌。"""
+def targets(db, selection, end, initialize, *, scheduled=False):
+    """按来源能力和市场冻结执行对象，定时保留当日停牌股以补历史，仍要求市场开市。"""
     rows = db.execute(
         """SELECT a.symbol,a.market FROM a_share a
            WHERE market=ANY(%s) AND (%s OR (
@@ -40,7 +40,7 @@ def targets(db, selection, end, initialize):
     ).fetchall()
     halted = (
         set()
-        if initialize or "交易状态" in selection["datasets"]
+        if initialize or scheduled or "交易状态" in selection["datasets"]
         else suspensions(db, [r["symbol"] for r in rows], end, end)
     )
     symbols = [
@@ -181,36 +181,68 @@ def register_shared(db, selection, symbols):
         )
 
 
-def recent_gaps(db, dataset: str, symbol: str, end: date):
-    """定时更新只补近两周已开始采集的序列。首次采集限截止日，未知日不猜测。"""
+def scheduled_gaps(db, dataset: str, symbol: str, start: date, end: date):
+    """从已确认开市日中扣除实收和停牌，已有记录和未知日历均切断窗口。"""
     from .tables import table_name
 
     table = table_name(dataset)
     column = "day" if dataset == "日线" else "business_date"
-    # 表名来自内置白名单。按实际业务日判断，防止首尾水位掩盖中间断档。
-    facts = db.facts(
-        table,
-        f"""SELECT min({column}) AS first_day,
-        array_agg({column}) FILTER (WHERE {column}>=%s) AS days FROM "{table}" WHERE symbol=%s AND {column}<=%s""",
-        (end - timedelta(days=13), symbol, end),
-        symbols={symbol},
-        hi=end,
-    ).fetchone()
-    start = max(end - timedelta(days=13), facts["first_day"] or end)
+    condition = " AND adjust='none'" if dataset == "日线" else ""
+    days = {
+        row["day"]
+        for row in db.facts(
+            table,
+            f'SELECT DISTINCT {column} AS day FROM "{table}" WHERE symbol=%s '
+            f'AND {column} BETWEEN %s AND %s{condition}',
+            (symbol, start, end),
+            symbols={symbol}, lo=start, hi=end,
+        )
+    }
     halted = suspensions(db, [symbol], start, end) if dataset != "交易状态" else set()
     rows = db.execute(
-        """SELECT c.business_date AS day
-        FROM trade_calendar c WHERE c.market=%s AND c.is_open AND c.business_date BETWEEN %s AND %s
+        """SELECT c.business_date AS day, c.is_open
+        FROM trade_calendar c JOIN a_share a ON a.market=c.market
+        WHERE a.symbol=%s AND c.business_date BETWEEN %s AND %s
+          AND (a.list_date IS NULL OR c.business_date>=a.list_date)
         ORDER BY c.business_date""",
-        (symbol[:2], start, end),
+        (symbol, start, end),
     )
     ranges = []
+    previous = None
+    contiguous = False
     for row in rows:
         day = row["day"]
-        if (symbol, day) in halted or day in (facts["days"] or []):
-            continue
-        if ranges and ranges[-1][1] + timedelta(days=1) == day:
-            ranges[-1] = (ranges[-1][0], day)
-        else:
-            ranges.append((day, day))
+        if previous is None or (day - previous).days != 1:
+            contiguous = False
+        previous = day
+        if day in days or (symbol, day) in halted or row["is_open"] is None:
+            contiguous = False
+        elif row["is_open"]:
+            # 可跨已确认休市日，控制腾讯单页在 640 行以内。
+            if contiguous and (day - ranges[-1][0]).days < 600:
+                ranges[-1] = (ranges[-1][0], day)
+            else:
+                ranges.append((day, day))
+            contiguous = True
     return ranges
+
+
+def sparse_ranges(db, dataset, symbol, start, end, cursor):
+    """稀疏数据按请求水位补两端。低频数据保留最后一期以覆盖延迟披露。"""
+    from .tables import table_name
+
+    first, last = cursor
+    if not first or not last or first > start:
+        # 扩大年限时重新核对历史，避免空的前段反复请求。
+        return [(start, end)]
+    if last >= end:
+        return []
+    if dataset == "复权因子":
+        return [(max(start, last + timedelta(days=1)), end)]
+    table = table_name(dataset)
+    anchor = db.execute(
+        f'SELECT max(business_date) AS day FROM "{table}" '
+        'WHERE symbol=%s AND business_date BETWEEN %s AND %s',
+        (symbol, start, last),
+    ).fetchone()["day"]
+    return [(anchor or start, end)]

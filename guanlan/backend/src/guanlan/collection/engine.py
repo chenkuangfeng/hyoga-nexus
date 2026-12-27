@@ -103,7 +103,9 @@ def enqueue(
     elif code == "quotes":
         watch_symbols = universe.quote_targets(db, selection["exchanges"], now, trigger == "scheduled")
     elif code == "universe":
-        watch_symbols = universe.targets(db, selection, cutoff(now), initialize)
+        watch_symbols = universe.targets(
+            db, selection, cutoff(now), initialize, scheduled=trigger == "scheduled"
+        )
         if not watch_symbols:
             return None
     elif (
@@ -812,6 +814,17 @@ def run(cfg, task):
             if len(exchanges) > 1:
                 continue
         parts.append((ds, m, syms, None))
+    # 先全市场更新截止日，再处理稀疏事件及历史。两轮独立提交，历史失败不回滚最新行情。
+    scheduled_days = {"日线", "估值", "资金分档", "交易状态"}
+    history_index = len(parts)
+    if recurring:
+        current = [part for part in parts if part[0] in scheduled_days]
+        sparse = [part for part in parts if part[0] not in scheduled_days]
+        history = [
+            part for part in current
+            if part[0] != "交易状态" or "baostock" in candidates(plan["source"], part[0], part[1])
+        ]
+        parts = current + sparse + history
     if not parts:
         results.append(
             {
@@ -850,6 +863,11 @@ def run(cfg, task):
                 "received": 0,
                 "attempts": [],
             }
+            historical = recurring and index >= history_index
+            if recurring:
+                item["phase"] = "history" if historical or ds not in scheduled_days else "current"
+                gap_start = start_date(end, plan["years"]) if historical else end
+                gap_end = end - timedelta(days=1) if historical else end
             if quotes:
                 item["symbol"] = f"{market} · {symbols[0]} 等 {len(symbols)} 只"
             results.append(item)
@@ -868,8 +886,8 @@ def run(cfg, task):
                         ).fetchone()
                     )
                     if shared:
-                        task["daily_ranges"] = universe.recent_gaps(
-                            db, ds, symbol, end
+                        task["daily_ranges"] = universe.scheduled_gaps(
+                            db, ds, symbol, gap_start, gap_end
                         ) if recurring else universe.missing(
                             db,
                             symbol,
@@ -905,6 +923,8 @@ def run(cfg, task):
             if (ds in events.STOCK_FILTERS or ds == "公司行动") and symbol:
                 item["symbol"] = f"{symbol} · {ds}"
             choices = candidates(plan["source"], ds, market)
+            if historical and ds == "交易状态":
+                choices = [v for v in choices if v == "baostock"]
             if ds == "日线" and "daily_end" not in task["payload"]:
                 choices = [v for v in choices if v != "tencent"]
             if not choices:
@@ -961,7 +981,7 @@ def run(cfg, task):
                 # 旧交易状态水位混有腾讯快照，不能证明已请求历史区间。
                 if ds == "交易状态" and source == "baostock":
                     cursor_dataset = "交易状态:baostock"
-                latest_only = wide and not initialize and ds in ("股本", "指标")
+                latest_only = wide and not initialize and not recurring and ds in ("股本", "指标")
                 if latest_only:
                     # 仅保存最新一期的检查不能证明历史报告期已覆盖。
                     cursor_dataset = f"{ds}:latest:{source}"
@@ -995,9 +1015,12 @@ def run(cfg, task):
                         if recurring and (ds in ("估值", "资金分档") or (
                             ds == "交易状态" and source == "baostock"
                         )):
-                            gaps = universe.recent_gaps(db, ds, symbol, end)
-                        if recurring and latest_only and cursors.get(symbol, (None, None))[1] == end:
-                            gaps = []
+                            gaps = universe.scheduled_gaps(db, ds, symbol, gap_start, gap_end)
+                        if recurring and ds in ("复权因子", "股本", "指标"):
+                            gaps = universe.sparse_ranges(
+                                db, ds, symbol, start_date(end, plan["years"]), end,
+                                cursors.get(symbol, (None, None)),
+                            )
                         # 仅复用排队之后完成且覆盖本次区间的请求，不能按日期跳过盘中刷新。
                         if (
                             ds == "分钟" and source == "sina" and task.get("created")
@@ -1013,6 +1036,7 @@ def run(cfg, task):
                     # 按水位线为每只股/市场分组计算增量日期区间
                     window_groups: dict[tuple[date, date], list[str]] = {}
                     cache["latest_only"] = latest_only
+                    cache["period_window"] = recurring and ds in ("股本", "指标")
                     if "daily_ranges" in task:
                         window_groups = {
                             interval: symbols for interval in task["daily_ranges"]
@@ -1036,12 +1060,6 @@ def run(cfg, task):
                     elif source == "tencent" and ds in ("行情快照", "交易状态"):
                         # 休市时返回最近交易日的快照，按真实报价日期去重。
                         window_groups[(end - timedelta(days=7), end)] = symbols
-                    elif recurring and ds == "复权因子":
-                        # 除权事件稀疏，不能把没有事件的开市日当作每日缺口。
-                        _, last = cursors.get(symbol, (None, None))
-                        if not last or last < end:
-                            lo = max(end - timedelta(days=13), last + timedelta(days=1)) if last else end
-                            window_groups[(lo, end)] = symbols
                     elif not symbols:
                         earliest, latest = cursors.get("", (None, None))
                         for lo, hi in incremental_ranges(ds, start, window_end, earliest, latest):
