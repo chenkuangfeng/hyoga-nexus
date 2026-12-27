@@ -355,12 +355,14 @@ export function FactChart({
   title,
   ratio,
   period,
+  compactDate,
 }: {
   rows: CollectedFact[];
   field: string;
   title: string;
   ratio?: boolean;
   period?: string;
+  compactDate?: boolean;
 }) {
   const items = rows
     .slice()
@@ -415,7 +417,7 @@ export function FactChart({
                 ? date.slice(0, 4)
                 : period
                   ? date.slice(2, 7).replace("-", "/")
-                  : date}
+                  : compactDate ? date.slice(5) : date}
             </small>
           </div>
         ))}

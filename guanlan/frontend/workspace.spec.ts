@@ -406,7 +406,13 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
           },
           snapshot: {id:1,business_date:"2026-12-25",body:{last:"421.8",prev_close:"418.2",turnover:"0.006"}},
           valuation: [],
-          flows: { 资金分档: [], 龙虎榜: [], 大宗交易: [] },
+          flows: {
+            资金分档: [], 龙虎榜: [], 大宗交易: [],
+            南向持股: ["沪", "深"].map((channel, i) => ({
+              id: i + 1, provider: "csv", business_date: "2026-12-24",
+              body: { channel, holding: 10000000 + i, ratio: i ? 0 : 0.1234 },
+            })),
+          },
           reports: {
             利润表: ["2026-09-30","2026-06-30","2026-03-31","2025-12-31","2025-09-30","2025-06-30"].map((date, i) => ({
               id: i + 1, provider: "csv", business_date: date,
@@ -853,6 +859,12 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       await expect(page.getByRole("img", { name: period + "价格与成交量" })).toBeVisible();
   }
   await expect(page.getByRole("tab", { name: /行情明细|板块行业/ })).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "资金", exact: true }).click();
+  const capital = page.locator(".gl-capital .gl-fact");
+  await expect(capital).toHaveCount(4);
+  await expect(capital.filter({ hasText: "南向持股占比 · 沪" })).toContainText("12.34%");
+  await expect(capital.filter({ hasText: "南向持股占比 · 深" })).toContainText("0.00%");
 
   // 4. 切换到计划任务：确认独立「实时与盘中」组存在、去掉了市场与股票范围输入、无联网源标明「暂不支持联网」
   await page.getByRole("link", { name: "任务中心" }).click();

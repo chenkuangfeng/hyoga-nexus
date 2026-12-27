@@ -1,3 +1,4 @@
+import { numeric } from "./trend";
 import { FinancialPanel } from "./FinancialPanel";
 import { FactChart, TrendPanel } from "./TrendPanel";
 import { useState } from "react";
@@ -41,6 +42,49 @@ const MARKET_NAMES: Record<string, string> = {
 
 const displayVal = (v: unknown) =>
   v == null ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v);
+
+/** 各来源独立绘图。接口按日期倒序返回，取最近五条有效观测，保留逐笔和分通道口径。 */
+function CapitalCharts({ flows }: { flows: StockOverview["flows"] }) {
+  const charts: React.ReactElement[] = [];
+  function add(rows: CollectedFact[], field: string, title: string, ratio = false) {
+    const recent = rows.filter((r) => numeric(r.body[field]) != null).slice(0, 5);
+    if (recent.length) {
+      charts.push(
+        <FactChart key={title} title={title} rows={recent} field={field} ratio={ratio} compactDate />,
+      );
+    }
+  }
+  for (const name of ["主力", "超大单", "大单", "中单", "小单"]) {
+    const rows = (flows.资金分档 ?? []).filter((r) => r.body.bucket === name);
+    if (rows.some((r) => numeric(r.body.net) != null)) {
+      add(rows, "net", name + "净流入（元）");
+    } else {
+      add(rows, "net_ratio", name + "净占比", true);
+    }
+  }
+  const margin = flows.两融 ?? [];
+  add(margin, "total", "两融余额（元）");
+  add(margin, "margin_balance", "融资余额（元）");
+  add(margin, "margin_buy", "融资买入（元）");
+  add(margin, "short_balance", "融券余量（股）");
+  add(margin, "short_sale", "融券卖出（股）");
+  const south = flows.南向持股 ?? [];
+  for (const channel of new Set(south.map((r) => r.body.channel))) {
+    const rows = south.filter((r) => r.body.channel === channel);
+    const suffix = channel && channel !== "SOUTH" ? " · " + String(channel) : "";
+    add(rows, "holding", "南向持股（股）" + suffix);
+    add(rows, "ratio", "南向持股占比" + suffix, true);
+  }
+  const trades = flows.大宗交易 ?? [];
+  add(trades, "amount", "大宗交易单笔成交额（元）");
+  add(trades, "shares", "大宗交易单笔成交量（股）");
+  add(trades, "price", "大宗交易成交价（元/股）");
+  return charts.length ? (
+    <div className="gl-charts gl-capital">{charts}</div>
+  ) : (
+    <Alert type="info" showIcon message="本地资金记录缺少可绘图的数值，请核对下方明细。" />
+  );
+}
 
 function FactSection({
   title,
@@ -292,14 +336,13 @@ export function StockOverviewPage({
       label,
       children: (
         <>
+          {label === "资金" && available.length > 0 && <CapitalCharts flows={flows} />}
           <div className="gl-charts">
-            {charts.map(([dataset, field, title, bucket]) => (
+            {charts.map(([dataset, field, title]) => (
               <FactChart
                 key={title}
                 title={title}
-                rows={(sources[dataset] ?? []).filter(
-                  (r) => !bucket || r.body.bucket === bucket,
-                )}
+                rows={sources[dataset] ?? []}
                 field={field}
               />
             ))}
@@ -435,16 +478,7 @@ export function StockOverviewPage({
               ["龙虎榜", "席位"],
               [["龙虎榜", "net", "上榜净买入（元）"]],
             ),
-            topic(
-              "资金",
-              ["资金分档", "两融", "南向持股", "大宗交易"],
-              ["主力", "超大单", "大单", "中单", "小单"].map((name) => [
-                "资金分档",
-                "net",
-                name + "净流入（元）",
-                name,
-              ]),
-            ),
+            topic("资金", ["资金分档", "两融", "南向持股", "大宗交易"]),
             topic(
               "股东情况",
               [
