@@ -38,16 +38,21 @@ deploy_remote() {
       echo "观澜悬空镜像清理失败" >&2
   }
   prune_images
-  remote_docker load
-  [[ $(remote_docker image inspect -f '{{.Id}}' "$image") == "$2" ]] || exit 1
+  if [[ $2 != reuse ]]; then
+    remote_docker load
+  fi
+  [[ $2 == reuse || $(remote_docker image inspect -f '{{.Id}}' "$image") == "$2" ]] || exit 1
   mkdir -p -m 755 inbox
   opts=(--env-file "$PWD/.env" --add-host host.docker.internal:host-gateway
-        -v guanlan-prod_warehouse:/app/data/warehouse -v "$PWD/inbox:/app/inbox:ro")
+        --mount type=bind,src=/home/data/guanlan/warehouse,dst=/app/data/warehouse -v "$PWD/inbox:/app/inbox:ro")
   remote_docker run --rm "${opts[@]}" "$image" python -c '
+from tempfile import TemporaryFile
 from cryptography.fernet import Fernet
 from guanlan.config import Settings
 cfg = Settings()
 Fernet(cfg.master_key.get_secret_value())
+with TemporaryFile(dir=cfg.warehouse_dir):
+    pass
 with cfg.db() as db:
     db.execute("SELECT 1")'
   if [[ -n $old ]]; then
@@ -57,9 +62,11 @@ with cfg.db() as db:
   if [[ -n $old ]]; then
     remote_docker rm "$old"
   fi
+  ports=(-p 127.0.0.1:8710:8710)
+  if [[ $1 != 127.0.0.1 ]]; then ports+=(-p "$1:8710:8710"); fi
   remote_docker run -d --name "$name" --restart unless-stopped --stop-timeout 300 \
     --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
-    -p "$1:8710:8710" "${opts[@]}" "$image"
+    "${ports[@]}" "${opts[@]}" "$image"
   for attempt in {1..30}; do
     if remote_docker exec "$name" python -c '
 import json, urllib.request
@@ -98,12 +105,17 @@ run_remote() {
 
 platform=$(run_remote check </dev/null)
 [[ $platform =~ ^linux/[a-z0-9_]+$ ]] || { echo "无法识别远端架构 $platform" >&2; exit 1; }
-image=guanlan-app:production
-git -C .. archive "$commit:guanlan" |
-  docker buildx build --platform "$platform" --load --label guanlan.deployment=production -t "$image" -
-image_id=$(docker image inspect -f '{{.Id}}' "$image")
-[[ $image_id =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
-docker save "$image" | gzip -1 | run_remote "$bind" "$image_id"
+if [[ ${GUANLAN_REUSE_IMAGE:-0} == 1 ]]; then
+  echo "复用服务器现有镜像 guanlan-app:production"
+  run_remote "$bind" reuse </dev/null
+else
+  image=guanlan-app:production
+  git -C .. archive "$commit:guanlan" |
+    docker buildx build --platform "$platform" --load --label guanlan.deployment=production -t "$image" -
+  image_id=$(docker image inspect -f '{{.Id}}' "$image")
+  [[ $image_id =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+  docker save "$image" | gzip -1 | run_remote "$bind" "$image_id"
+fi
 echo "首次部署请初始化账号：ssh -t -p $port $target sudo docker exec -it guanlan-app python -m guanlan init"
 if [[ $bind == 127.0.0.1 ]]; then
   echo "建立隧道后访问 http://127.0.0.1:18710"

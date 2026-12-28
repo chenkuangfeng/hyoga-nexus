@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 
-@pytest.mark.parametrize("failure", ["", "migration", "config", "health"])
+@pytest.mark.parametrize("failure", ["", "migration", "config", "health", "reuse"])
 def test_remote_deployment(tmp_path, failure):
     """验证压缩流传输、远端提权、失败时停止后续动作以及清理范围。"""
     prod = tmp_path / "guanlan-prod"
@@ -40,7 +40,7 @@ esac
         stub.write_text("#!/bin/bash\nset -euo pipefail\n" + body)
         stub.chmod(0o755)
     result = subprocess.run(
-        ["bash", "scripts/deploy.sh"],
+        ["bash", "scripts/deploy.sh", "--lan"],
         check=False,
         cwd=Path(__file__).resolve().parents[1],
         env={
@@ -49,26 +49,30 @@ esac
             "PATH": f"{tmp_path}:{os.environ['PATH']}",
             "FAILURE": failure,
             "GUANLAN_SSH_TARGET": "test@localhost",
+            "GUANLAN_REUSE_IMAGE": "1" if failure == "reuse" else "0",
         },
         timeout=20,
     )
-    assert (result.returncode != 0) == bool(failure)
+    failed = failure not in ("", "reuse")
+    assert (result.returncode != 0) == failed
     log = (tmp_path / "events").read_text() if (tmp_path / "events").exists() else ""
     if failure == "config":
         assert not log
         return
-    assert (
-        log.index("load\n")
-        < log.index("SELECT 1")
-        < log.index("stop -t 300")
-        < log.index("alembic")
-    )
+    if failure == "reuse":
+        assert "load\n" not in log and "buildx" not in log
+    else:
+        assert log.index("load\n") < log.index("SELECT 1")
+    assert "type=bind,src=/home/data/guanlan/warehouse,dst=/app/data/warehouse" in log
+    assert "guanlan-prod_warehouse:" not in log
+    assert log.index("SELECT 1") < log.index("stop -t 300") < log.index("alembic")
     assert "volume prune" not in log and "system prune" not in log
     assert log.count("image prune -f --filter label=guanlan.deployment=production") == (
-        1 if failure else 2
+        1 if failed else 2
     )
     if failure == "migration":
         assert "rm previous" not in log and "run -d" not in log
     else:
         assert log.count("run -d") == 1
         assert "--log-opt max-file=3" in log
+        assert "-p 127.0.0.1:8710:8710 -p 192.168.10.88:8710:8710" in log
