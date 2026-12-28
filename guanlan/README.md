@@ -93,7 +93,7 @@ GUANLAN_WORKER_CONCURRENCY=1
 
 ## 远程 Docker 发布
 
-在仓库根目录执行 `./guanlan/scripts/deploy.sh`。服务器要求、登录和空间占用见[通过 SSH 发布观澜](docs/deploy.md)。
+本机构建单镜像，服务器复用外部 PostgreSQL。先配置远端 .env 和 sudo，再在仓库根目录执行 `./guanlan/scripts/deploy.sh`。详见[通过 SSH 发布观澜](docs/deploy.md)。
 
 ## 本机 Docker Compose
 
@@ -118,7 +118,7 @@ HTTPS 部署设置 GUANLAN_SECURE_COOKIE=true。
 
 [分组采集与数据浏览](docs/design/grouped-collection.md)按程序内置能力提供来源，不需要登记接口。十三组计划提供 93 项来源采集和两项本地计算，自选技术指标与全市场自动计算共用评分服务，默认安装 AKShare、BaoStock 和 exchange-calendars，支持沪深日历与复权因子、沪港本地交易时段及港股半日市。自动调度默认关闭。
 
-已有服务器按[升级步骤](docs/linux.md#迁移或升级)迁移到最新版本（汇率分组与旧计划处理见[分组采集说明](docs/design/grouped-collection.md)）。Docker 部署先备份、停止旧 API 和后台进程，再用新版源码执行 `docker compose up -d --build`，确认 migrate 成功。
+已有服务器按[升级步骤](docs/linux.md#迁移或升级)迁移到最新版本（汇率分组与旧计划处理见[分组采集说明](docs/design/grouped-collection.md)）。本机 Compose 部署先备份、停止旧 API 和后台进程，再用新版源码执行 `docker compose up -d --build`，确认 migrate 成功。
 
 在「我的分析 → [条件选股](docs/design/screening.md)」从自选中筛选，支持保存条件、导出结果和批量加入已有分组。
 

@@ -13,7 +13,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY backend/ backend/
 COPY docs/design/collection-fields.csv docs/design/collection-fields.csv
-RUN uv sync --frozen --no-dev --no-editable
+RUN uv sync --no-cache --frozen --no-dev --no-editable
 COPY alembic.ini ./
 COPY migrations/ migrations/
 COPY --from=web /web/dist frontend/dist

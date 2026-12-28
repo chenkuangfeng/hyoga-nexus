@@ -1,81 +1,79 @@
 #!/usr/bin/env bash
-# 从本机发送已提交的观澜源码。远端使用固定项目名，使不同发布目录复用同一组卷。
+# 仅本机构建。远端脚本通过命令参数传递，标准输入留给压缩镜像。
 set -euo pipefail
 
 deploy_remote() {
+  set -euo pipefail
   umask 077
-  export GUANLAN_BIND_IP=$1
   cd "$HOME/guanlan-prod"
-  [[ $2 =~ ^release\.[a-zA-Z0-9]+$ && -f $2/.deploy-managed && ! -L $2 ]] || exit 2
-  release=$PWD/$2
-  builder=
-  # 清理本次失败的上传。已切换到 current 的目录需保留以便排查启动故障。
-  cleanup_release() {
-    if [[ -n $builder ]]; then
-      docker buildx rm "$builder" || echo "请检查构建器 $builder" >&2
-    fi
-    if [[ ! $release -ef $HOME/guanlan-prod/current ]]; then
-      rm -rf -- "$release"
-    fi
-  }
-  trap cleanup_release EXIT
   exec 9>.deploy.lock
   flock -n 9 || { echo "已有发布正在执行" >&2; exit 1; }
-  previous=$(readlink current || true)
-  mkdir -p inbox
-  docker compose version
-  volumes=$(docker volume ls --format '{{.Name}}')
-  if [[ ! -f .env ]]; then
-    if grep -Eq '^guanlan-prod_(pgdata|warehouse)$' <<<"$volumes"; then
-      echo "已有数据卷，请先恢复 ~/guanlan-prod/.env" >&2
+  grep -q '^GUANLAN_DATABASE_URL=postgresql://' .env &&
+    grep -q '^GUANLAN_MASTER_KEY=.' .env || {
+      echo "请在 ~/guanlan-prod/.env 配置生产数据库和主密钥" >&2
       exit 1
-    fi
-    python3 "$release/scripts/init_env.py"
+    }
+  remote_docker() { sudo -n docker "$@"; }
+  remote_docker info >/dev/null
+  name=guanlan-app
+  image=guanlan-app:production
+  label=guanlan.deployment
+  old=$(remote_docker ps -aq --filter "name=^/${name}$")
+  if [[ -n $old ]]; then
+    [[ $(remote_docker inspect -f '{{index .Config.Labels "guanlan.deployment"}}' "$old") == production ]] ||
+      { echo "同名容器不属于本脚本" >&2; exit 1; }
   fi
-  cd "$release"
-  ln -s ../inbox inbox
-  ln -s ../.env .env
-  compose() { docker compose -p guanlan-prod -f compose.yaml "$@"; }
-  compose config -q
-  # 独立构建器随发布销毁，避免清理共用 Docker 主机上其他项目的缓存。
-  builder=$(docker buildx create --driver docker-container)
-  docker buildx build --builder "$builder" --load --label guanlan.ssh-project=guanlan-prod \
-    -t guanlan-prod-api:latest -t guanlan-prod-migrate:latest .
-  docker buildx rm "$builder"
-  builder=
-  compose up -d --wait --no-recreate db
-  compose stop api
-  compose up -d --no-build --force-recreate --no-deps migrate
-  migration=$(compose ps -aq migrate)
-  [[ $(docker wait "$migration") == 0 ]] || { compose logs migrate; exit 1; }
-  compose up -d --no-build --no-deps --force-recreate api
-  ln -sfnT "$release" ../current
-  # 只删除脚本标记的上一版；旧版脚本创建的目录或个人目录保持原样。
-  if [[ ${previous##*/} =~ ^release\.[a-zA-Z0-9]+$ &&
-        ${previous%/*} == "$HOME/guanlan-prod" && $previous != "$release" &&
-        ! -L $previous && -f $previous/.deploy-managed ]]; then
-    rm -rf -- "$previous"
+  if [[ -n $(remote_docker ps -q --filter label=com.docker.compose.project=guanlan-prod --filter label=com.docker.compose.service=api) ]]; then
+    echo "请先停用旧版 Compose API" >&2
+    exit 1
   fi
-  docker image prune -f --filter 'label=guanlan.ssh-project=guanlan-prod' || echo "旧镜像清理失败" >&2
+  if [[ $1 == check ]]; then
+    remote_docker version --format '{{.Server.Os}}/{{.Server.Arch}}'
+    return
+  fi
+
+  # 旧容器在新镜像加载和数据库连通性检查期间继续运行。
+  prune_images() {
+    remote_docker image prune -f --filter "label=$label=production" ||
+      echo "观澜悬空镜像清理失败" >&2
+  }
+  prune_images
+  remote_docker load
+  [[ $(remote_docker image inspect -f '{{.Id}}' "$image") == "$2" ]] || exit 1
+  mkdir -p -m 755 inbox
+  opts=(--env-file "$PWD/.env" --add-host host.docker.internal:host-gateway
+        -v guanlan-prod_warehouse:/app/data/warehouse -v "$PWD/inbox:/app/inbox:ro")
+  remote_docker run --rm "${opts[@]}" "$image" python -c '
+from cryptography.fernet import Fernet
+from guanlan.config import Settings
+cfg = Settings()
+Fernet(cfg.master_key.get_secret_value())
+with cfg.db() as db:
+    db.execute("SELECT 1")'
+  if [[ -n $old ]]; then
+    remote_docker stop -t 300 "$old"
+  fi
+  remote_docker run --rm "${opts[@]}" "$image" alembic upgrade head
+  if [[ -n $old ]]; then
+    remote_docker rm "$old"
+  fi
+  remote_docker run -d --name "$name" --restart unless-stopped --stop-timeout 300 \
+    --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
+    -p "$1:8710:8710" "${opts[@]}" "$image"
   for attempt in {1..30}; do
-    if compose exec -T api python -c 'import json,urllib.request; assert json.load(urllib.request.urlopen("http://127.0.0.1:8710/health",timeout=3))["status"]=="ok"' 2>/dev/null; then
-      owners=$(compose exec -T db psql -U guanlan -d guanlan -Atc 'SELECT count(*) FROM owner_account')
-      if [[ $owners == 0 ]]; then
-        compose exec api python -m guanlan init
-      fi
-      echo "观澜已启动，监听 $GUANLAN_BIND_IP:8710"
+    if remote_docker exec "$name" python -c '
+import json, urllib.request
+with urllib.request.urlopen("http://127.0.0.1:8710/health", timeout=3) as response:
+    raise SystemExit(json.load(response)["status"] != "ok")' 2>/dev/null; then
+      prune_images
+      echo "观澜已启动，监听 $1:8710"
       return
     fi
     sleep 2
   done
-  compose logs --tail 30 api >&2
+  remote_docker logs --tail 30 "$name" >&2
   exit 1
 }
-
-if [[ ${1:-} == --remote ]]; then
-  deploy_remote "$2" "$3"
-  exit
-fi
 
 target=${GUANLAN_SSH_TARGET:-192.168.10.88}
 port=${GUANLAN_SSH_PORT:-22}
@@ -91,20 +89,22 @@ esac
 cd "$(dirname "$0")/.."
 commit=$(git rev-parse HEAD)
 echo "发布 $commit 到 $target"
-release=$(git -C .. archive "$commit:guanlan" | ssh -p "$port" "$target" '
-  set -eu
-  umask 077
-  mkdir -p ~/guanlan-prod
-  cd ~/guanlan-prod
-  dir=$(mktemp -d release.XXXXXXXX)
-  if tar -xf - -C "$dir" && touch "$dir/.deploy-managed"; then
-    echo "$dir"
-  else
-    rm -rf -- "$dir"
-    exit 1
-  fi')
-[[ $release =~ ^release\.[a-zA-Z0-9]+$ ]] || exit 1
-ssh -t -p "$port" "$target" "cd ~/guanlan-prod/$release && bash scripts/deploy.sh --remote $bind $release"
+# 用单引号保护远端 Bash 函数内容，避免 SSH 登录 shell 展开变量。
+run_remote() {
+  local script
+  script="$(declare -f deploy_remote)"$'\n''deploy_remote "$@"'
+  ssh -p "$port" "$target" "bash -c '${script//\'/\'\\\'\'}' deploy $*"
+}
+
+platform=$(run_remote check </dev/null)
+[[ $platform =~ ^linux/[a-z0-9_]+$ ]] || { echo "无法识别远端架构 $platform" >&2; exit 1; }
+image=guanlan-app:production
+git -C .. archive "$commit:guanlan" |
+  docker buildx build --platform "$platform" --load --label guanlan.deployment=production -t "$image" -
+image_id=$(docker image inspect -f '{{.Id}}' "$image")
+[[ $image_id =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+docker save "$image" | gzip -1 | run_remote "$bind" "$image_id"
+echo "首次部署请初始化账号：ssh -t -p $port $target sudo docker exec -it guanlan-app python -m guanlan init"
 if [[ $bind == 127.0.0.1 ]]; then
   echo "建立隧道后访问 http://127.0.0.1:18710"
   echo "ssh -p $port -N -L 18710:127.0.0.1:8710 $target"
