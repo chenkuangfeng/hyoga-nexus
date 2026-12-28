@@ -103,7 +103,7 @@
 - [x] 10.1 G0–G1 独立工程与数据基础。用户后续按[数据中心采集字段与来源](../guanlan/docs/design/collection-plan.md)逐市场自验真实源、授权、历史覆盖和缺口。
 - [x] 10.2 G2.1–G2.3 [市场情绪](../guanlan/docs/design/research.md#轻量市场情绪)与[盘后复盘](../guanlan/docs/design/review.md)接入三种统计范围、热点和个股逻辑、龙虎榜及席位档案。隔离样本已验证，未实测全 A 历史覆盖。
 - [x] 10.3 G2.4–G2.6 周期、题材角色、共现图谱、事件日历、历史回放、联合筛选及事件研究已通过本地专项验证。订单成交模拟归 G5。
-- [ ] 10.4 G3 [历史基本面](../guanlan/docs/design/research.md#历史基本面)与估值分位已通过隔离样本验证。[个股原文库](../guanlan/docs/design/data-and-corpus.md#3-个股原文库)已验证按篇授权、PDF 解析、版本引用及撤权。[日线技术分析](../guanlan/docs/design/technicals.md)已验证预热、形态、筹码和断档处理。[财务体检与估值](../guanlan/docs/design/valuation.md)已验证年度分解、指定同行比较、DCF 与快照回看。待核验真实源及完成问答、组合风险与选股增强。
+- [ ] 10.4 G3 [历史基本面](../guanlan/docs/design/research.md#历史基本面)与估值分位已通过隔离样本验证。[个股原文库](../guanlan/docs/design/data-and-corpus.md#3-个股原文库)已验证按篇授权、PDF 解析、版本引用及撤权。[日线技术分析](../guanlan/docs/design/technicals.md)已验证预热、形态、筹码和断档处理。[财务体检与估值](../guanlan/docs/design/valuation.md)已验证年度分解、指定同行比较、DCF 与快照回看。[历史选股与等权风险](../guanlan/docs/design/screening.md#历史筛选和等权风险)已通过隔离验证。待核验真实源及完成问答、组合优化和多周期结构。
 - [ ] 10.5 G4–G6 授权 MCP、五档投研、自动化、组合量化、双回测及受审评价。
 - [ ] 10.6 G7 模拟盘、衍生品、美股等独立验收，未开放返回 `capability_planned`。
 - **门禁**：独立工作台不依赖 Nexus；平台集成依赖 6–9。验证真实主备源、缺失降级、历史截断、复盘重现、授权撤销、引用追溯及回测可成交性。

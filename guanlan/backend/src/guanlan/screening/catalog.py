@@ -1,6 +1,7 @@
 """对外只接受目录键，列名与计算表达式全部由服务端定义。"""
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
@@ -237,6 +238,7 @@ class Group(BaseModel, extra="forbid"):
 class Screen(BaseModel, extra="forbid"):
     """同类范围取并集，不同范围取交集。"""
 
+    as_of: date | None = None
     exclude_st: bool = False
     exclude_suspended: bool = False
     markets: list[Literal["SH", "SZ", "BJ"]] = Field(

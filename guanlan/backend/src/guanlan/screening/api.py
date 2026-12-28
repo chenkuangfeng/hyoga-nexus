@@ -10,6 +10,7 @@ from ..service import audit
 from ..watchlist import SymbolStr, WatchlistAddRequest, add_items, list_groups
 from .catalog import METRICS, Name, Screen
 from .engine import board_members, run
+from .risk import Basket, analyze
 
 
 class Strategy(BaseModel, extra="forbid"):
@@ -50,6 +51,10 @@ def router(authenticated):
             ).fetchall(),
         }
 
+    @api.post("/risk")
+    def risk(body: Basket, db: Connection = authenticated):
+        return analyze(db, body)
+
     @api.post("/run")
     def screen(spec: Screen, db: Connection = authenticated):
         return run(db, spec)
@@ -85,7 +90,7 @@ def router(authenticated):
         try:
             row = db.execute(
                 "INSERT INTO screen_strategy(name,pinned,spec) VALUES(%s,%s,%s) RETURNING *",
-                (data.name, data.pinned, Jsonb(data.spec.model_dump())),
+                (data.name, data.pinned, Jsonb(data.spec.model_dump(mode="json"))),
             ).fetchone()
         except UniqueViolation as exc:
             raise HTTPException(409, "screen_duplicate") from exc
@@ -101,7 +106,7 @@ def router(authenticated):
         try:
             row = db.execute(
                 "UPDATE screen_strategy SET name=%s,pinned=%s,spec=%s,updated_at=now() WHERE id=%s RETURNING *",
-                (data.name, data.pinned, Jsonb(data.spec.model_dump()), identifier),
+                (data.name, data.pinned, Jsonb(data.spec.model_dump(mode="json")), identifier),
             ).fetchone()
         except UniqueViolation as exc:
             raise HTTPException(409, "screen_duplicate") from exc

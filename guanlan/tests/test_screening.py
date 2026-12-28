@@ -134,3 +134,32 @@ def test_local_screen(cfg):
                 == "保留"
             )
             assert db.execute("SELECT count(*) n FROM job").fetchone()["n"] == 1
+
+
+def test_basket_history(cfg):
+    with cfg.db() as db:
+        seed(db)
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("login", json={"password": "test-password"}).is_success
+        spec = {"as_of": "2026-01-07", "blocks": [{"rules": [{"field":"close","op":"gt","value":10}]}]}
+        assert c.post("screening/run",json=spec).json()["rows"][0]["values"]["close"] == 12
+        assert not c.post("screening/run",json=dict(spec,boards=["行业成员 · 银行"])).json()["rows"]
+        body = {"as_of":"2026-01-08","symbols":["SH.600001","SH.600002"]}
+        r = c.post("screening/risk",json=body).json()
+        assert r["samples"] == 3 and r["sectors"] == {"银行":1,"未知":1}
+        assert c.post("screening/risk",json=dict(body,symbols=["SH.600001"]*2)).status_code==422
+
+
+def test_basket_metrics():
+    from guanlan.screening.risk import metrics
+
+    prices = [[100,100]] + [[80,100] for _ in range(22)]
+    r = metrics(prices)
+    assert r["drawdown"] == pytest.approx(.1)
+    assert r["correlations"][0][1] is None
+    assert sum(r["contributions"]) == pytest.approx(1)
+    prices[4][0] = None
+    r = metrics(prices)
+    assert r["samples"] == 20 and r["drawdown"] is None
+    assert r["cvar"] >= r["var"]

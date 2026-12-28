@@ -1,3 +1,4 @@
+import { BasketTools } from "./BasketTools";
 import { App, Button, Pagination, Select, Space, Table, Tabs } from "antd";
 import { useState } from "react";
 import { queryClient, request } from "../api";
@@ -6,6 +7,7 @@ import {
   markets,
   states,
   type Catalog,
+  type Screen,
   type Result,
   type ResultRow,
 } from "./model";
@@ -13,11 +15,13 @@ import {
 /** 只导出当前状态的全部行。切换状态时清空勾选，避免跨页误操作。 */
 export function Results({
   data,
+  spec,
   catalog,
   open,
   refresh,
 }: {
   data: Result;
+  spec: Screen;
   catalog: Catalog;
   open: (row: ResultRow) => void;
   refresh: () => void;
@@ -78,6 +82,7 @@ export function Results({
           }))}
         />
         <Space wrap size={6}>
+          <BasketTools symbols={selected} data={data} spec={spec} />
           <Select
             aria-label="目标分组"
             placeholder="选择目标分组"

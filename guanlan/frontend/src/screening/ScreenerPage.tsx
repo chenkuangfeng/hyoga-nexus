@@ -33,6 +33,7 @@ import "./screening.css";
 function criteriaKey(spec: Screen) {
   return hashKey([
     {
+      as_of: null,
       exclude_st: false,
       exclude_suspended: false,
       ...spec,
@@ -174,6 +175,20 @@ export function ScreenerPage({
         <details open>
           <summary>选股范围 · 全市场 A 股</summary>
           <div className="sc-scope">
+            <label>
+              业务截止日（留空取最新）
+              <Input
+                type="date"
+                aria-label="业务截止日"
+                value={spec.as_of ?? ""}
+                onChange={(e) =>
+                  change({ ...spec, as_of: e.target.value || null })
+                }
+              />
+            </label>
+            {spec.as_of && (
+              <small>使用当前名录和可能修订的数据，不能用于时点回测。</small>
+            )}
             <Select
               {...multiple}
               aria-label="市场"
@@ -438,6 +453,7 @@ export function ScreenerPage({
             <Results
               key={result.revision}
               data={result.data}
+              spec={result.spec}
               catalog={data}
               refresh={() => refetch()}
               open={onOpenStock}

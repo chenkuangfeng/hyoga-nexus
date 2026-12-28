@@ -1,7 +1,7 @@
 """按市场日期对齐只读本地事实，以三值逻辑判断 A 股证券。"""
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from math import ceil
 from operator import eq, ge, gt, le, lt
@@ -73,7 +73,7 @@ def evaluate(
     return combine(rule.mode, [check(i) for i in range(n)])
 
 
-def board_members(db: Connection) -> dict[str, set[str]]:
+def board_members(db: Connection, cutoff: date | None = None) -> dict[str, set[str]]:
     """匹配本地 A 股名录与最新成分的交集，公开板块的六位代码不匹配港股。"""
     result = defaultdict(set)
     for ds in ("行业成员", "概念成员", "指数成分权重"):
@@ -85,7 +85,7 @@ def board_members(db: Connection) -> dict[str, set[str]]:
           JOIN recent r ON t.subject=r.subject AND t.business_date=r.day
           JOIN a_share w ON split_part(w.symbol,'.',2)=
             CASE WHEN t.record_id ~ '^[0-9]{{1,6}}$' THEN lpad(t.record_id,6,'0') END""",
-            (datetime.now(ZONE).date(),),
+            (cutoff or datetime.now(ZONE).date(),),
         ):
             result[ds + " · " + r["subject"]].add(r["symbol"])
     return result
@@ -224,10 +224,11 @@ def _fill_caps(db, fields, symbols, days, series, dates, estimated):
 def run(db: Connection, spec: Screen) -> dict:
     """按市场取当前基础股票池共同的本地日线日期轴，排名只比较同市场有值的候选。"""
     today = datetime.now(ZONE).date()
+    today = min(today, spec.as_of or today)
     universe = db.execute(
         "SELECT symbol,market,name FROM a_share ORDER BY symbol"
     ).fetchall()
-    boards = board_members(db) if spec.boards else {}
+    boards = board_members(db, today) if spec.boards else {}
     allowed = set().union(*(boards.get(k, set()) for k in spec.boards))
     markets = defaultdict(list)
     for r in universe:

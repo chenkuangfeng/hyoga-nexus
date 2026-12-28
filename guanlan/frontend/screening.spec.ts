@@ -40,6 +40,13 @@ test("条件选股、数据不足、加入分组与策略复用", async ({ page 
   await expect(page.getByText(/甲 SH.600001/)).toBeVisible();
   await page.getByRole("tab", { name: "数据不足 (2)" }).click();
   await expect(page.getByText("缺少市场最新日线")).toBeVisible();
+  const snapshot = page.waitForEvent("download");
+  await button("导出快照").click();
+  expect((await snapshot).suggestedFilename()).toContain("选股快照");
+  await page.locator(".sc-page .ant-table-thead").getByRole("checkbox").check();
+  await page.getByRole("button", { name: /组合风险/ }).click();
+  await expect(page.getByText(/共同收益不足/)).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByRole("tab", { name: "命中 (1)", exact: true }).click();
   await page
     .getByRole("row", { name: /甲 SH.600001/ })

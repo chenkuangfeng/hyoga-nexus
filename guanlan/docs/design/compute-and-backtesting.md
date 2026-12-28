@@ -10,7 +10,7 @@
 - [个股日线技术分析](technicals.md)已接入 TA-Lib 标准指标、国内指标、日 K 初筛和结构突破确认。多周期板块轮动、背离及缠论结构仍在规划中。
 - [筹码分布](technicals.md#成本估算)在个股、采集和选股共用 NumPy 按日换手衰减算法。
 - [年度财务体检与估值](valuation.md)提供杜邦、Altman Z、Piotroski F、指定同行比较、CAPM WACC 和五年 DCF 估值快照。DDM、行业折现率参考表及减持条件自动核验待实现。
-- **组合风险优化规划**：
+- [等权组合历史风险](screening.md#历史筛选和等权风险)已接入。组合优化规划：
   - 解析解 **Ledoit-Wolf 协方差收缩**、**受限单纯形均值-方差**、**风险平价**、**HRP**、**Black-Litterman** 及 VaR/CVaR、最大回撤与边际风险贡献分解。
 - **龙虎榜与游资博弈定量引擎（`dragon_tiger/seats.py`）**：
   - **六类席位图谱库**：确定性映射 `INSTITUTION`、`NORTHBOUND`、`TOP_HOT_MONEY`（含格局接力/首板挖掘/一日游兑现风格）、`QUANT_DESK`、`RETAIL_CAMP`（东财拉萨散户营）与 `SYNDICATE`（协同席位）。

@@ -38,6 +38,7 @@ export interface Block {
   rules: Rule[];
 }
 export interface Screen {
+  as_of?: string | null;
   exclude_st?: boolean;
   exclude_suspended?: boolean;
   markets: string[];
