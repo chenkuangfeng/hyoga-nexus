@@ -23,7 +23,7 @@ FIELDS = {
         "minority",
         "cash",
     ),
-    "利润表": ("net_income", "revenue", "cost", "ebit"),
+    "利润表": ("net_income", "revenue", "gross_profit", "cost", "ebit"),
     "现金流量表": ("operating", "capex", "fcff", "equity_issued"),
 }
 MULTIPLES = ("pe", "pb", "ps", "forward_pe", "peg", "ev_ebitda")
@@ -182,6 +182,8 @@ def health(years: list[dict], market_cap: float | None, manufacturing: bool) -> 
         ) / c["assets"] + 0.6 * market_cap / c["liabilities"]
 
     def margin(row):
+        if row.get("gross_profit") is not None:
+            return _ratio(row["gross_profit"], row.get("revenue"))
         cost = _ratio(row.get("cost"), row.get("revenue"))
         return 1 - cost if cost is not None else None
 

@@ -52,6 +52,9 @@ def test_models():
     years = [{"values": r} for r in (current, prior, {"assets": 90})]
     result = health(years, 200, True)
     assert result["f"] == 9
+    current["gross_profit"] = 0
+    assert health(years, 200, True)["tests"]["毛利率改善"] is False
+    current.pop("gross_profit")
     assert result["dupont"]["roe"] == pytest.approx(0.24)
     assert result["z"] == pytest.approx(
         (1.2 * 30 + 1.4 * 15 + 3.3 * 16 + 130) / 120 + 0.6 * 200 / 60

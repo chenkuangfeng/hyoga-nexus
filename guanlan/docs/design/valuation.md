@@ -8,7 +8,7 @@
 
 - [杜邦分解](https://corporatefinanceinstitute.com/resources/accounting/dupont-analysis/)使用合并净利润率、营业收入除以平均总资产、平均总资产除以平均权益。平均数取年初与年末均值。无有效分母时不输出该项。
 - [Altman Z](https://www.nasa.gov/wp-content/uploads/2023/06/lmi-report-ns106t1-0.pdf#page=41)仅在用户确认上市制造业后启用。按营运资本、留存收益、息税前利润、营业收入各自占总资产比例加权，系数依次为 1.2、1.4、3.3、1，再加同币种最近可见股权市值与账面总负债之比的 0.6 倍。低于 1.81 提示复核。
-- [Piotroski F](https://www.ivey.uwo.ca/media/3775523/value_investing_the_use_of_historical_financial_statement_information.pdf)检查 ROA 与经营现金流为正、ROA 改善、经营现金流高于净利润、长期有息负债占平均总资产比重下降、流动比率上升、未发行普通股、毛利率与资产周转率改善。ROA 和周转率以期初资产为分母。缺项不计总分。
+- [Piotroski F](https://www.ivey.uwo.ca/media/3775523/value_investing_the_use_of_historical_financial_statement_information.pdf)检查 ROA 与经营现金流为正、ROA 改善、经营现金流高于净利润、长期有息负债占平均总资产比重下降、流动比率上升、未发行普通股、毛利率与资产周转率改善。ROA 和周转率以期初资产为分母。毛利率优先用披露毛利除以收入，缺毛利时取 1 减营业成本率。缺项不计总分。
 - 财务提示覆盖亏损、经营净现金流为负、净现比低于 1、非正权益及商誉超过权益 30%。30% 是本工具的提示阈值。列示最近至多五条质押事件，不推断当前质押余额或违规。
 - 可在对应 CSV 三表补充 retained_earnings、long_term_debt、ebit、equity_issued（普通股发行金额，无发行时显式填 0）、fcff、net_debt 等扩展字段。币种用 currency，准则用 standard，实际披露日用 filing_date。缺失的发行额、债务和少数股东权益不能假定为零。
 

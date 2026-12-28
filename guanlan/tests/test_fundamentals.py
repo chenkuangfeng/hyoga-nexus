@@ -116,3 +116,30 @@ def test_history_across_stores(cfg):
         assert not snapshot(
             db, "HK.00700", datetime.fromisoformat("2024-08-11").date()
         )["history"]
+
+
+def test_hk_report_aliases():
+    def mapped(name, values):
+        return accounts(
+            name, [{"item_name": k, "raw_value": v} for k, v in values.items()]
+        )
+
+    assert mapped("利润表", {"毛利": 0, "除税后溢利": 10, "股东应占溢利": 8}) == {
+        "gross_profit": "0",
+        "net_income": "10",
+        "parent_profit": "8",
+    }
+    assert mapped("资产负债表", {"少数股东权益": 2, "保留溢利(累计亏损)": -3}) == {
+        "minority": "2",
+        "retained_earnings": "-3",
+    }
+    assert mapped(
+        "现金流量表",
+        {
+            "融资前现金净额": 13,
+            "经营业务现金净额": 23,
+            "投资业务现金净额": -10,
+            "融资业务现金净额": 4,
+        },
+    ) == {"operating": "23", "investing": "-10", "financing": "4"}
+    assert mapped("利润表", {"除税后溢利": 10, "年内溢利": 12}) == {}

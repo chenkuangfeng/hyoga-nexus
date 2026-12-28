@@ -117,6 +117,7 @@ const fields: Record<string, string> = {
   goodwill: "商誉",
   long_term_debt: "长期有息负债",
   cost: "营业成本",
+  gross_profit: "毛利",
   net_income: "净利润",
   operating: "经营现金流",
   fcff: "企业自由现金流",
