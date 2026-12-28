@@ -189,3 +189,29 @@ def test_status_refresh(cfg):
         rows = list(derive(db, window))
         assert rows[1]["missing"] == "unavailable" and "average_cost" not in rows[1]
         assert rows[-1]["sample_days"] == 3
+
+
+def test_confirmed_periods_and_gap():
+    from guanlan.research.technicals import periods
+
+    rows = [candle(p,date.fromisoformat(day)) for p,day in enumerate(
+        ["2025-12-23","2025-12-29","2026-01-02","2026-01-05","2026-02-02"],1)]
+    _,week,month = periods(rows)
+    assert week["samples"] == 2
+    assert month["opening"] == 3 and month["closing"] == 4
+    assert month["volume"] == 20 and month["confirmed"] == date(2026,2,2)
+    assert periods(rows[:-1])[1]["closing"] == 3
+    assert periods(rows[:-1])[2]["samples"] == 0
+    rows[2]["status"] = "gap"
+    assert analyze(rows)["periods"][1]["samples"] == 0
+
+
+def test_divergence_confirmation():
+    from guanlan.research.technicals import divergence
+
+    close = np.array([*range(1,18),12,13,14,18,17,16],dtype=float)
+    days = list(range(len(close)))
+    assert not divergence(close[:-1],days[:-1])
+    signal = divergence(close,days)[0]
+    assert (signal["first"],signal["second"]) == (16,20)
+    assert signal["rsi"][0] > signal["rsi"][1]

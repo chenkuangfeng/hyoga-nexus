@@ -311,6 +311,7 @@ def analyze(timeline: list[dict]) -> dict:
         **result,
         "close": float(data["close"][-1]),
         "providers": sorted({r["provider"] for r in rows}),
+        "periods": periods(rows) if isinstance(rows[-1]["day"], date) else [],
         "standard": standard(data),
         "domestic": domestic(data),
         "patterns": patterns(data, [r["day"] for r in rows]),
@@ -325,3 +326,90 @@ def snapshot(db, symbol: str, as_of: date) -> dict:
         "as_of": as_of,
         **analyze(aligned(db, [symbol], as_of).get(symbol, [])),
     }
+
+
+def divergence(close: np.ndarray, days: list) -> list[dict]:
+    """仅报告本期刚确认的收盘价与 RSI14 背离，最多向前寻找 60 期。"""
+    if len(close) < 20:
+        return []
+    rsi = talib.RSI(close, timeperiod=14)
+    b = len(close) - 3
+    for sign, label in ((1, "顶"), (-1, "底")):
+        x = sign * close
+
+        def pivot(i, x=x):
+            return x[i] > max(x[i - 2 : i]) and x[i] > max(x[i + 1 : i + 3])
+
+        if not pivot(b):
+            continue
+        a = next((i for i in range(b - 1, max(13, b - 61), -1) if pivot(i)), None)
+        if a is not None and x[b] > x[a] and sign * (rsi[b] - rsi[a]) < 0:
+            return [
+                {
+                    "name": f"RSI14 {label}背离",
+                    "first": days[a],
+                    "second": days[b],
+                    "prices": [float(close[a]), float(close[b])],
+                    "rsi": [float(rsi[a]), float(rsi[b])],
+                }
+            ]
+    return []
+
+
+def periods(rows: list[dict]) -> list[dict]:
+    """连续有效日 K 转为已确认周月 K。首组可能截断，尾组尚无后续交易证据。"""
+    from itertools import groupby
+
+    result = []
+    for label, key in (
+        ("日", None),
+        ("周", lambda r: r["day"].isocalendar()[:2]),
+        ("月", lambda r: (r["day"].year, r["day"].month)),
+    ):
+        bars = rows
+        confirmed = rows[-1]["day"]
+        if key:
+            groups = [list(g) for _, g in groupby(rows, key)]
+            confirmed = groups[-1][0]["day"]
+            bars = [
+                {
+                    "day": g[-1]["day"],
+                    "opening": g[0]["opening"],
+                    "closing": g[-1]["closing"],
+                    "high": max(r["high"] for r in g),
+                    "low": min(r["low"] for r in g),
+                    "volume": sum(r["volume"] for r in g)
+                    if all(r["volume"] is not None for r in g)
+                    else None,
+                }
+                for g in groups[1:-1]
+            ]
+        if not bars:
+            result.append({"period": label, "samples": 0, "signals": []})
+            continue
+        days = [r["day"] for r in bars]
+        series = {
+            k: np.array([r[field] for r in bars], dtype=float)
+            for k, field in (
+                ("close", "closing"),
+                ("high", "high"),
+                ("low", "low"),
+                ("volume", "volume"),
+            )
+        }
+        signals = structures(series)
+        for signal in signals:
+            signal["name"] = signal["name"].replace("20 日", f"20 {label}")
+        result.append(
+            {
+                "period": label,
+                "samples": len(bars),
+                "confirmed": confirmed,
+                **{
+                    k: bars[-1][k]
+                    for k in ("day", "opening", "high", "low", "closing", "volume")
+                },
+                "signals": signals + divergence(series["close"], days),
+            }
+        )
+    return result

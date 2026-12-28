@@ -376,6 +376,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       return route.fulfill({json: {
         day, status:day==="2024-02-01"?"gap":"ok",samples:60,providers:["csv"],close:12,library:"0.6.8",pattern_count:61,
         standard:{RSI:{period:14,values:{real:73.5}}},domestic:{k:75,d:60,j:105,rsi6:66,bias6:1.2},
+        periods:[{period:"周",samples:23,day,confirmed:day,closing:12,signals:[{name:"20 周新高突破",level:11}]}],
         patterns:[{day,code:"DOUBLE_BOTTOM",name:"双底颈线突破",level:11,confirmed:true}],
         chips:{prices:[10,11,12,13],weights:[0.2,0.4,0.3,0.1],profit_ratio:0.6,average_cost:11.3,cost_low:10,cost_high:13,cost_low70:10,cost_high70:12,concentration:0.13,concentration70:0.09,sample_days:60,algorithm:"cyq150-v1"}
       }});
@@ -979,6 +980,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByText(/每股估算敏感性/)).toBeVisible();
   await page.getByRole("tab", { name: "技术分析", exact:true }).click();
   await expect(page.getByRole("img",{name:/筹码价格分布/})).toBeVisible();
+  await expect(page.getByText(/20 周新高突破/)).toBeVisible();
   await expect(page.getByText(/双底颈线突破/)).toBeVisible();
   await page.getByLabel("查看筹码价档").press("End");
   await expect(page.getByText(/价格 13.000 · 占比 10.00%/)).toBeVisible();

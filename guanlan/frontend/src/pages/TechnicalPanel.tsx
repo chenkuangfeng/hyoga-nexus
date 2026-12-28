@@ -28,7 +28,23 @@ type Pattern = {
   level?: number;
   signal?: number;
 };
+type Period = {
+  period: string;
+  samples: number;
+  day?: string;
+  confirmed?: string;
+  closing?: number;
+  signals: {
+    name: string;
+    level?: number;
+    first?: string;
+    second?: string;
+    prices?: number[];
+    rsi?: number[];
+  }[];
+};
 type Study = {
+  periods: Period[];
   day: string | null;
   status: string;
   last_gap: string | null;
@@ -342,6 +358,53 @@ export function TechnicalPanel({
             不稳定指标额外预热一个周期。标准 MACD 柱值为 DIF −
             DEA，主图国内口径取两倍。
           </small>
+          <strong>日周月结构确认</strong>
+          <small>
+            周月线跳过首个可能不完整的周期，以下一周期首个有效交易日确认。背离等待右侧两根收盘确认。
+          </small>
+          <Table<Period>
+            size="small"
+            rowKey="period"
+            pagination={false}
+            scroll={{ x: 650 }}
+            dataSource={data.periods}
+            columns={[
+              {
+                title: "周期",
+                render: (_, r) => r.period + "线 · " + r.samples + " 根",
+              },
+              { title: "末日", render: (_, r) => r.day ?? "—" },
+              { title: "确认日", render: (_, r) => r.confirmed ?? "—" },
+              {
+                title: "收盘",
+                render: (_, r) =>
+                  r.closing == null ? "—" : formatPrice(r.closing, currency),
+              },
+              {
+                title: "本期信号",
+                render: (_, r) =>
+                  r.signals.length
+                    ? r.signals.map((s) => (
+                        <div key={s.name}>
+                          {s.name}{" "}
+                          {s.level != null && formatPrice(s.level, currency)}
+                          {s.first && (
+                            <div>
+                              {s.first} → {s.second}
+                              <br />
+                              收盘 {s.prices?.map(value).join(" → ")}
+                              <br />
+                              RSI {s.rsi?.map(value).join(" → ")}
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    : r.samples
+                      ? "暂无确认"
+                      : "缺已确认周期",
+              },
+            ]}
+          />
           <strong>日 K 形态 · 最近 20 个有效日</strong>
           <small>
             扫描 {data.pattern_count} 种烛线形态。部分反转组合核验前置 5
