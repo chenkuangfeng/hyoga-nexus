@@ -29,6 +29,23 @@ type Pattern = {
   signal?: number;
 };
 type Period = {
+  strokes?: {
+    count: number;
+    candidate?: {
+      day: string;
+      sign: number;
+      price: number;
+      seen: string;
+    } | null;
+    zone?: { low: number; high: number; confirmed: string } | null;
+    recent: {
+      start: string;
+      end: string;
+      first: number;
+      last: number;
+      confirmed: string;
+    }[];
+  };
   period: string;
   samples: number;
   day?: string;
@@ -405,6 +422,43 @@ export function TechnicalPanel({
               },
             ]}
           />
+          <strong>缠论笔结构 · 最近三笔</strong>
+          <small>
+            只用已确认笔计算重叠区。出现下一反向分型并满足间距后才确认前笔，末端候选仍可能变化。
+          </small>
+          {data.periods?.map(
+            ({ period, strokes: s }) =>
+              s && (
+                <details key={period}>
+                  <summary style={{ cursor: "pointer", paddingBlock: 10 }}>
+                    {period}线 · 已确认 {s.count} 笔 ·{" "}
+                    {s.zone
+                      ? "三笔重叠 " +
+                        formatPrice(s.zone.low, currency) +
+                        " – " +
+                        formatPrice(s.zone.high, currency) +
+                        "（" +
+                        s.zone.confirmed +
+                        " 确认）"
+                      : "暂无三笔重叠"}
+                  </summary>
+                  {s.recent.map((b) => (
+                    <p key={b.end}>
+                      {b.start} {formatPrice(b.first, currency)} → {b.end}{" "}
+                      {formatPrice(b.last, currency)} · {b.confirmed} 确认
+                    </p>
+                  ))}
+                  {s.candidate && (
+                    <small>
+                      候选{s.candidate.sign > 0 ? "顶" : "底"}分型 ·{" "}
+                      {s.candidate.day}{" "}
+                      {formatPrice(s.candidate.price, currency)} ·{" "}
+                      {s.candidate.seen} 可见
+                    </small>
+                  )}
+                </details>
+              ),
+          )}
           <strong>日 K 形态 · 最近 20 个有效日</strong>
           <small>
             扫描 {data.pattern_count} 种烛线形态。部分反转组合核验前置 5

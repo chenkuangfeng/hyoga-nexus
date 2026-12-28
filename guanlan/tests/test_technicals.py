@@ -215,3 +215,22 @@ def test_divergence_confirmation():
     signal = divergence(close,days)[0]
     assert (signal["first"],signal["second"]) == (16,20)
     assert signal["rsi"][0] > signal["rsi"][1]
+
+
+def test_stroke_evidence():
+    from guanlan.research.strokes import analyze_strokes
+
+    prices = [7,6,7,8,9,10,9,8,7,6,7,8,9,11,10,9,8,7,8,9]
+    rows = [dict(candle(p,i),confirmed=i+1) for i,p in enumerate(prices)]
+    assert analyze_strokes(rows[:-1])["count"] == 2
+    r = analyze_strokes(rows)
+    assert r["zone"] == {"low":6,"high":10,"confirmed":20}
+    assert r["recent"][-1]["end"] == 13
+    assert r["candidate"]["day"] == 17
+    # 新低替换末端候选，不回写此前笔和中枢。
+    later = analyze_strokes(rows+[candle(5,20),candle(6,21),candle(7,22)])
+    assert later["candidate"]["price"] == 5
+    assert later["recent"] == r["recent"]
+    assert later["zone"] == r["zone"]
+    included = rows[:6]+[dict(candle(10),high=10,low=9)]+rows[6:]
+    assert analyze_strokes(included)["recent"] == r["recent"]

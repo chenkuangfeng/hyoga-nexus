@@ -7,6 +7,7 @@ import talib
 from talib import abstract
 
 from ..collection.chips import aligned, distribution
+from .strokes import analyze_strokes
 
 STANDARD = {
     "SMA": 20,
@@ -374,6 +375,7 @@ def periods(rows: list[dict]) -> list[dict]:
             bars = [
                 {
                     "day": g[-1]["day"],
+                    "confirmed": groups[i+1][0]["day"],
                     "opening": g[0]["opening"],
                     "closing": g[-1]["closing"],
                     "high": max(r["high"] for r in g),
@@ -382,7 +384,7 @@ def periods(rows: list[dict]) -> list[dict]:
                     if all(r["volume"] is not None for r in g)
                     else None,
                 }
-                for g in groups[1:-1]
+                for i, g in enumerate(groups[1:-1], 1)
             ]
         if not bars:
             result.append({"period": label, "samples": 0, "signals": []})
@@ -409,6 +411,7 @@ def periods(rows: list[dict]) -> list[dict]:
                     k: bars[-1][k]
                     for k in ("day", "opening", "high", "low", "closing", "volume")
                 },
+                "strokes": analyze_strokes(bars),
                 "signals": signals + divergence(series["close"], days),
             }
         )
