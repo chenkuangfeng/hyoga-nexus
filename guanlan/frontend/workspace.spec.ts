@@ -359,6 +359,14 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         riskDetails:[{reason:"短期乖离",points:4,deduction:4,values:{乖离:0.1},note:""}]
       }]}})
     }
+    if (path === "research/fundamentals/HK.00700") {
+      const missing = url.searchParams.has("report_period");
+      return route.fulfill({json:{
+        status:missing?"period_not_disclosed":"available",currency:"HKD",
+        reports:{利润表:missing?[]:[{id:1,business_date:"2024-06-30",provider:"csv",body:{currency:"CNY",standard:"HKFRS",revenue:200},conversion:{method:"observed_mean",rate:"1.2",samples:2,amounts:{revenue:"240"}}}]},
+        valuation:{pe:{value:"10",samples:20,percentile:55}},history:[],events:{}
+      }});
+    }
     if (path.startsWith("analysis/stocks/")) {
       const sym = decodeURIComponent(path.slice("analysis/stocks/".length));
       const item = watchlistItems.find((i) => i.symbol === sym);
@@ -902,6 +910,11 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(financialCharts.filter({ hasText: "扣非归母净利润同比" })).toContainText("-12.50%");
   await page.getByRole("tab", { name: "盈利能力" }).click();
   await expect(page.locator(".gl-finance:visible")).toContainText("12.34%");
+  await page.getByRole("tab", { name: "历史基本面" }).click();
+  await expect(page.getByText(/期间实收日均汇率/)).toBeVisible();
+  await expect(page.getByText(/PE 10 · 分位 55%/)).toBeVisible();
+  await page.getByLabel("报告期（可选）").fill("2024-03-31");
+  await expect(page.getByText(/本地未见该期披露/)).toBeVisible();
   await page.getByRole("tab", { name: "季度", exact: true }).click();
   await page.getByRole("tab", { name: "经营业绩" }).click();
   for (const period of ["周K", "月K", "分时", "日K"]) {

@@ -139,7 +139,7 @@ def test_selection_without_markets_and_symbols():
         == []
     )
 
-    # 仅支持 A 股的数据集在自选含港股时不会报错，自动仅匹配沪深自选股
+    # 资金分档按内地自选匹配，公共龙虎榜覆盖沪深京
     flow_plan = Selection(source="eastmoney", datasets=["资金分档", "龙虎榜"], years=1)
     flow_targets = resolve_targets(
         flow_plan.model_dump(), ["SH.600519", "HK.00700"]
@@ -148,6 +148,7 @@ def test_selection_without_markets_and_symbols():
         ("资金分档", "SH", ["SH.600519"]),
         ("龙虎榜", "SH", []),
         ("龙虎榜", "SZ", []),
+        ("龙虎榜", "BJ", []),
     ]
 
     assert supported(Selection(source="tencent", datasets=["日线"], years=3).model_dump())

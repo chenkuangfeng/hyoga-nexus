@@ -386,6 +386,8 @@ def test_hk_report_currency_and_raw_items():
         and "published_at" not in rows[0]
     )
     assert rows[0]["item_code"] == "R1" and rows[0]["raw_value"] == 200
+    income = next(feeds.eastmoney(call, "利润表", "HK", ["HK.00700"], DAY, DAY, {}))
+    assert income["revenue"] == "200" and income["raw_items"][0]["item_code"] == "R1"
 
 
 @pytest.mark.parametrize("configured", [False, True])

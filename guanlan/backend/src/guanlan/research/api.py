@@ -1,5 +1,7 @@
 """工作台会话限定的来源管理与质量检查接口。"""
 
+from datetime import date, datetime
+
 from fastapi import APIRouter, HTTPException, Response
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -7,8 +9,10 @@ from pydantic import BaseModel
 
 from ..collection import licensed
 from ..collection.catalog import FEEDS
+from ..market.windows import ZONE
 from ..service import audit
-from . import probes, quality
+from ..watchlist import SymbolStr
+from . import fundamentals, probes, quality
 
 
 class Options(BaseModel, extra="forbid"):
@@ -20,6 +24,20 @@ class Options(BaseModel, extra="forbid"):
 def router(authenticated, cfg):
     """共享工作台身份、写请求校验和事务范围。"""
     api = APIRouter(prefix="/api/v1/research")
+
+    @api.get("/fundamentals/{symbol}")
+    def snapshot(
+        symbol: SymbolStr,
+        as_of: date,
+        report_period: date | None = None,
+        db: Connection = authenticated,
+    ):
+        """按上海日终查询本地基本面，拒绝未来日期。"""
+        if as_of > datetime.now(ZONE).date() or (
+            report_period and report_period > as_of
+        ):
+            raise HTTPException(422, "invalid_input")
+        return fundamentals.snapshot(db, symbol, as_of, report_period)
 
     @api.get("")
     def dashboard(db: Connection = authenticated):

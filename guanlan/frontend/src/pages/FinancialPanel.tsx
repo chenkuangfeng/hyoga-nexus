@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Tabs, Empty } from "antd";
 import type { StockOverview } from "../types";
+import { Fundamentals } from "./Fundamentals";
 import { FactChart } from "./TrendPanel";
 import { numeric } from "./trend";
 import { financialRows, profitComparison } from "./financial";
@@ -41,9 +42,11 @@ const groups: Record<string, [string, string, string, boolean?][]> = {
 export function FinancialPanel({
   data,
   details,
+  fields,
 }: {
   data: StockOverview;
   details: ReactNode;
+  fields: Record<string, Record<string, [string, string, string]>>;
 }) {
   const [period, setPeriod] = useState("季度");
   const [group, setGroup] = useState<string>();
@@ -108,12 +111,12 @@ export function FinancialPanel({
           size="small"
           activeKey={period}
           onChange={setPeriod}
-          items={["季度", "年度", "财务明细"].map((key) => ({
+          items={["季度", "年度", "财务明细", "历史基本面"].map((key) => ({
             key,
             label: key,
           }))}
         />
-        {period !== "财务明细" && (
+        {(period === "季度" || period === "年度") && (
           <small>
             {period === "年度"
               ? "仅显示已识别的年度报告"
@@ -122,7 +125,9 @@ export function FinancialPanel({
           </small>
         )}
       </div>
-      {period === "财务明细" ? (
+      {period === "历史基本面" ? (
+        <Fundamentals symbol={item.symbol} fields={fields} />
+      ) : period === "财务明细" ? (
         details
       ) : (
         <Tabs

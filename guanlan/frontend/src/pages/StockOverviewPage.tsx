@@ -452,6 +452,7 @@ export function StockOverviewPage({
               label: "财务",
               children: (
                 <FinancialPanel
+                  fields={fieldsMap}
                   data={data}
                   details={
                     topic(

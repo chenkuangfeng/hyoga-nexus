@@ -83,7 +83,9 @@ def collect(call, ds, symbol, start, end, cache):
                     "period": r.get("REPORT_TYPE"),
                     "currency": r.get("CURRENCY"),
                     "standard": r.get("ACCOUNT_STANDARD"),
-                    "fiscal_year": int(fiscal) if len(fiscal) == 4 and fiscal.isdecimal() else None,
+                    "fiscal_year": int(fiscal)
+                    if len(fiscal) == 4 and fiscal.isdecimal()
+                    else None,
                     "fiscal_year_raw": fiscal,
                 }
         cache[window] = headers
@@ -120,4 +122,58 @@ def collect(call, ds, symbol, start, end, cache):
                 for item in items:
                     yield {**headers[period], "statement": name, **item}
             else:
-                yield {**headers[period], "raw_items": items}
+                yield {**headers[period], "raw_items": items, **accounts(ds, items)}
+
+
+# 仅映射含义明确的同表科目，保留源数据，避免将归母利润当成合并净利润。
+ALIASES = {
+    "利润表": {
+        "收入": "revenue",
+        "营业额": "revenue",
+        "营业收入": "revenue",
+        "收益": "revenue",
+        "经营溢利": "operating_profit",
+        "除税前溢利": "pretax",
+        "年内溢利": "net_income",
+        "期内溢利": "net_income",
+        "股东应占溢利": "parent_profit",
+        "本公司拥有人应占溢利": "parent_profit",
+    },
+    "资产负债表": {
+        "资产总值": "assets",
+        "总资产": "assets",
+        "资产总额": "assets",
+        "总负债": "liabilities",
+        "负债总额": "liabilities",
+        "负债总值": "liabilities",
+        "权益总额": "equity",
+        "总权益": "equity",
+        "现金及现金等价物": "cash",
+    },
+    "现金流量表": {
+        "经营活动所得现金净额": "operating",
+        "经营活动产生的现金流量净额": "operating",
+        "投资活动产生的现金流量净额": "investing",
+        "融资活动产生的现金流量净额": "financing",
+        "筹资活动产生的现金流量净额": "financing",
+    },
+}
+
+
+def accounts(dataset: str, items: list) -> dict:
+    """只提升唯一数值，陌生科目、重复冲突和非数值保留在原项中。"""
+    from decimal import Decimal, InvalidOperation
+
+    values = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        key = ALIASES.get(dataset, {}).get(item.get("item_name"))
+        if key:
+            try:
+                value = Decimal(str(item.get("raw_value")))
+            except InvalidOperation:
+                continue
+            if value.is_finite():
+                values.setdefault(key, set()).add(value)
+    return {k: str(next(iter(v))) for k, v in values.items() if len(v) == 1}

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Annotated
 
@@ -11,6 +11,7 @@ from psycopg import Connection
 from psycopg.errors import UniqueViolation
 from pydantic import BaseModel, Field, StringConstraints
 
+from .collection import hongkong
 from .collection.catalog import FEEDS, OWNER
 from .collection.tables import table_columns, table_name
 from .market.windows import ZONE
@@ -369,7 +370,8 @@ def search_securities(db: Connection, query_text: str, limit: int = 20) -> list[
 
 
 def _latest_dataset_rows(
-    db: Connection, symbol: str, dataset: str, limit: int = 15
+    db: Connection, symbol: str, dataset: str, limit: int = 15, *,
+    as_of: date | None = None, report_period: date | None = None,
 ) -> list[dict]:
     """直读独立业务表中单只证券的最新若干条记录。"""
     tbl = table_name(dataset)
@@ -384,6 +386,13 @@ def _latest_dataset_rows(
         order = "end_at DESC, id DESC"
     elif dataset == "港股分钟":
         order = "business_date DESC, record_id DESC"
+    params = [key]
+    if as_of:
+        predicate += " AND business_date <= %s AND updated_at < %s"
+        params.extend([as_of, datetime.combine(as_of + timedelta(days=1), time.min, ZONE)])
+    if report_period:
+        predicate += " AND business_date = %s"
+        params.append(report_period)
     raw = db.facts(
         tbl,
         f"""SELECT id, market, symbol, provider, business_date,
@@ -392,12 +401,14 @@ def _latest_dataset_rows(
             WHERE {predicate}
             ORDER BY {order}
             LIMIT %s""",
-        (key, limit),
+        (*params, limit),
         symbols={symbol},
     ).fetchall()
     result = []
     for r in raw:
         body = dict(r["extra"] or {})
+        if symbol.startswith("HK.") and dataset in hongkong.REPORTS:
+            body = {**hongkong.accounts(dataset, body.get("raw_items") or []), **body}
         for c in cols:
             if r[c] is not None:
                 body[c] = _serialize_val(r[c])

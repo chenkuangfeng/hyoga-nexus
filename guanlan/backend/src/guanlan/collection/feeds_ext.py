@@ -512,6 +512,7 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                 yield {
                     "security_id": symbol,
                     "report_period": _day(row["REPORT_DATE"]),
+                    "filing_date": row.get("NOTICE_DATE"),
                     "basis": str(row.get("REPORT_TYPE") or "报告期"),
                     # 金额为元，同比为百分数，扩展字段随指标记录一并保存。
                     "parent_profit": row.get("PARENTNETPROFIT"),
@@ -554,6 +555,8 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                         "security_id": symbol,
                         "document_id": f"{symbol}/{rdate}/{kind}/{metric}",
                         "metric": metric,
+                        "filing_date": row.get("NOTICE_DATE"),
+                        "source_updated_at": row.get("UPDATE_DATE"),
                         "report_period": rdate,
                         "type": str(row.get("PREDICT_TYPE") or kind),
                         "lower": row.get("PREDICT_AMT_LOWER"),
@@ -603,6 +606,7 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                 yield {
                     "security_id": symbol,
                     "report_period": _day(row["END_DATE"]),
+                    "filing_date": row.get("NOTICE_DATE"),
                     "list_type": "top10",
                     "rank": int(row["HOLDER_RANK"]),
                     "holder": row.get("HOLDER_NAME"),
