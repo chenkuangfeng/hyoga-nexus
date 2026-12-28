@@ -249,10 +249,11 @@ def notices(call: Callable) -> Iterator[dict]:
         for item in doc["data"]:
             yield {
                 "id": item["id"],
-                "标题": item["title"],
+                "标题": re.sub(r"</?b>", "", item.get("title") or item["headline"]),
                 "公告日期": item.get("publishDate")
                 or item.get("date")
-                or item.get("publishTime"),
+                or item.get("publishTime")
+                or item.get("itemDate"),
                 "公告": item,
             }
         if page * 50 >= int(doc["total"]):
@@ -286,8 +287,23 @@ def extract(
     ))
     if not jobs:
         return
+    if name in {"北交所两融汇总", "北交所两融明细"}:
+        # 日报可能晚于收盘发布。仅空表补查一次，不能把连接失败视作休市。
+        subject, day, params = jobs[0]
+        received = False
+        for _, row in sdk(call, name, [params]):
+            received = True
+            yield map_row(name, subject, day, row)
+        if received:
+            return
+        jobs = list(requests_for(name, symbols, start, day - timedelta(days=1), {}))
+        if not jobs:
+            return
     for i, row in sdk(call, name, [kw for _, _, kw in jobs]):
         subject, day, params = jobs[i]
+        # 未上会的申请没有业务日期，不能用抓取日替代，也不应丢弃整批历史。
+        if name == "IPO审核进度" and row["上会日期"] is None and row.get("审核状态") == "未上会":
+            continue
         mapped = map_row(name, subject, day, row)
         actual = date.fromisoformat(mapped["trade_date"])
         if not start <= actual <= end:

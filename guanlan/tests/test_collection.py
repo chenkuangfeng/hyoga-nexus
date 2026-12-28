@@ -686,7 +686,7 @@ def test_stock_event_resume(cfg, browser, monkeypatch, ds):
 
     def fetch(self, method, url, **kwargs):
         params = kwargs["params"]
-        assert "(SECURITY_CODE='600519')" in params["filter"]
+        assert '(SECURITY_CODE="600519")' in params["filter"]
         if ds == "大宗交易":
             assert "(SECURITY_TYPE_WEB=1)" in params["filter"]
         calls.append(params["filter"])
@@ -789,7 +789,7 @@ def test_event_stock_filter(ds, column):
     assert not list(feeds.eastmoney(fetch, ds, "SH", [], DAY, DAY, {}))
     assert not filters
     assert not list(feeds.eastmoney(fetch, ds, "SH", [SYMBOL], DAY, DAY, {}))
-    assert len(filters) == 1 and f"({column}='600519')" in filters[0]
+    assert len(filters) == 1 and f'({column}="600519")' in filters[0]
 
 
 def test_adjust_factor_catalog_and_prices():
@@ -1601,6 +1601,7 @@ def test_limit_pool_date_guard():
              "ylbc": 2, "zttj": {"days": 3, "ct": 2}}
 
     def fetch(url, params):
+        assert params["ut"] == "7eea3edcaed734bea9cbfc24409ed989"
         calls.append(params["date"])
         return response({"rc": 0, "data": {"qdate": params["date"], "tc": 1, "pool": [entry]}})
 

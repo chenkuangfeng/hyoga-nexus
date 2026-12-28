@@ -151,3 +151,84 @@ def test_public_schedule(cfg, monkeypatch):
             client.get(path + "/logs").json()[0]["result"][0]["error"]
             == "source_disabled"
         )
+
+
+def test_notice_fields_and_pending_ipo(monkeypatch):
+    """兼容中证检索高亮及旧字段，未上会的空日期不能冲掉已上会记录。"""
+    from types import SimpleNamespace
+
+    items = [
+        {"id": 1, "headline": "<b>关于调整沪深300</b>等指数", "itemDate": "2026-06-01"},
+        {"id": 2, "title": "调样公告", "publishDate": "2026-06-02"},
+    ]
+    result = SimpleNamespace(json=lambda: {"total": 2, "data": items})
+    notices = list(public.notices(lambda *a, **kw: result))
+    assert notices[0]["标题"] == "关于调整沪深300等指数"
+    assert [row["公告日期"] for row in notices] == ["2026-06-01", "2026-06-02"]
+    rows = [
+        (0, {"上会日期": None, "审核状态": "未上会"}),
+        (0, {"上会日期": str(DAY), "企业名称": "测试", "审核状态": "通过"}),
+    ]
+    monkeypatch.setattr(public, "sdk", lambda *args: rows)
+    facts = list(public.extract(None, "IPO审核进度", "SH", [], DAY, DAY, {}))
+    assert [f["record_id"] for f in facts] == ["测试"]
+
+
+def test_sdk_empty_period_and_excel(tmp_path, monkeypatch):
+    """首个空期允许继续，非首响应缺页必须失败，Excel 字节流在子进程读取。"""
+    (tmp_path / "akshare.py").write_text("""
+from io import BytesIO
+import pandas as pd
+import requests
+
+def offline(self, request, **kwargs):
+    response = requests.Response()
+    response.status_code = 200
+    response.url = request.url
+    response._content = (b'{"code":9201,"result":null}' if "empty" in request.url
+                         else b'{"code":0,"result":{"pages":1}}')
+    return response
+
+requests.adapters.HTTPAdapter.send = offline
+
+def stock_sy_jz_em(date):
+    url = "https://datacenter-web.eastmoney.com/api/data/v1/get?date="
+    requests.get(url + date).json()["result"]["pages"]
+    if date == "broken":
+        requests.get(url + "empty").json()["result"]["pages"]
+    return pd.DataFrame([{"period": date}])
+
+def fund_etf_scale_szse():
+    buf = BytesIO()
+    pd.DataFrame([{"code": 123}]).to_excel(buf, index=False, engine="openpyxl")
+    return pd.read_excel(buf.getvalue(), engine="openpyxl")
+""")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    gates = []
+    params = [{"date": "empty"}, {"date": "valid"}]
+    assert list(public.sdk(gates.append, "商誉减值专题", params)) == [[1, {"period": "valid"}]]
+    assert gates == [None, None]
+    with pytest.raises(ValueError, match="invalid_response"):
+        list(public.sdk(gates.append, "商誉减值专题", [{"date": "broken"}]))
+    assert list(public.sdk(gates.append, "深市ETF份额", [{}])) == [[0, {"code": 123}]]
+
+
+@pytest.mark.parametrize("name", ["北交所两融汇总", "北交所两融明细"])
+def test_margin_empty_monday(monkeypatch, name):
+    """周一无数据时允许查询上周五，单日修复不能跨出请求区间。"""
+    calls = []
+
+    def sdk(call, dataset, params):
+        calls.append(params[0]["date"])
+        if calls[-1] == "20261225":
+            yield 0, {"证券代码": "920001", "融资余额": 100}
+
+    monkeypatch.setattr(public, "sdk", sdk)
+    monday = date(2026, 12, 28)
+    friday = date(2026, 12, 25)
+    rows = list(public.extract(None, name, "BJ", [], friday, monday, {}))
+    assert [row["trade_date"] for row in rows] == [str(friday)]
+    assert calls == ["20261228", "20261225"]
+    calls.clear()
+    assert not list(public.extract(None, name, "BJ", [], monday, monday, {}))
+    assert calls == ["20261228"]

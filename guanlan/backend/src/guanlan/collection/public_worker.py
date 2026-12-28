@@ -4,13 +4,20 @@ import json
 import sys
 from contextlib import redirect_stdout
 from functools import wraps
+from io import BytesIO
 
 from .public_catalog import DATASETS
+
+
+class EmptyReport(Exception):
+    """东财明确声明报告无记录，仅结束当前查询。"""
 
 
 def main() -> None:
     """仅接受目录内的数据集和参数，标准输出专用于协议，异常交由父进程脱敏。"""
     wire = sys.stdout
+    name = ""
+    report_seen = False
 
     def send(message):
         print(json.dumps(message, ensure_ascii=False), file=wire, flush=True)
@@ -18,6 +25,7 @@ def main() -> None:
     def gated(fn):
         @wraps(fn)
         def request(*args, **kwargs):
+            nonlocal report_seen
             send("gate")
             if sys.stdin.readline() != "ok\n":
                 raise RuntimeError("cancelled")
@@ -30,6 +38,18 @@ def main() -> None:
             if getattr(response, "status_code", None) == 429:
                 send("rate_limited")
                 raise ValueError("rate_limited")
+            # SDK 会直接索引 result.pages。只有首次报告响应明确为空才可跳过，
+            # 分页中断必须继续按异常处理，不能将残缺报表发布为成功。
+            if (
+                name in {"商誉减值专题", "商誉减值预期专题", "北向板块排行"}
+                and not report_seen
+                and response.url.startswith("https://datacenter-web.eastmoney.com/api/data/v1/get?")
+                and response.status_code == 200
+            ):
+                report_seen = True
+                payload = response.json()
+                if str(payload.get("code")) == "9201" and payload.get("result") is None:
+                    raise EmptyReport
             return response
 
         return request
@@ -47,9 +67,23 @@ def main() -> None:
 
         name, params = json.loads(sys.stdin.readline())
         spec = DATASETS[name]
+        if name == "深市ETF份额":
+            # 锁定版 SDK 传递原始 xlsx 字节，pandas 3 要求文件对象。仅适配本次子进程。
+            import pandas as pd
+
+            read_excel = pd.read_excel
+
+            def read_workbook(source, *args, **kwargs):
+                return read_excel(BytesIO(source) if isinstance(source, bytes) else source, *args, **kwargs)
+
+            pd.read_excel = read_workbook
         fn = getattr(akshare, spec.function)
         for i, kw in enumerate(params):
-            frame = fn(**kw)
+            report_seen = False
+            try:
+                frame = fn(**kw)
+            except EmptyReport:
+                continue
             if len(frame) > 100000:
                 raise ValueError("invalid_batch")
             for row in json.loads(

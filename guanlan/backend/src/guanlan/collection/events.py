@@ -104,7 +104,7 @@ def collect(
         market, _, code = (stock or "").partition(".")
         if market not in markets or len(code) != 6 or not code.isdecimal():
             raise ValueError("identity")
-        stock_filter = f"({STOCK_FILTERS[ds]}='{code}')"
+        stock_filter = f'({STOCK_FILTERS[ds]}="{code}")'
     for report, sort in REPORTS[ds]:
         counters: dict[str, int] = {}
         for row in _pages(call, report, sort, start, end, stock_filter):
