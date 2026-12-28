@@ -62,6 +62,7 @@ register(
         "profit_ratio": ("获利比例", "%"),
         "average_cost": ("平均成本", "元"),
         "concentration": ("90% 集中度", "%"),
+        "concentration70": ("70% 集中度", "%"),
     },
 )
 register(

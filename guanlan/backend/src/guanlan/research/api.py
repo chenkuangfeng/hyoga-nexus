@@ -13,7 +13,7 @@ from ..collection.catalog import FEEDS
 from ..market.windows import ZONE
 from ..service import audit
 from ..watchlist import SymbolStr
-from . import documents, fundamentals, probes, quality
+from . import documents, fundamentals, probes, quality, technicals
 
 VersionId = Annotated[int, Path(gt=0, lt=2**63)]
 
@@ -73,6 +73,15 @@ def router(authenticated, cfg):
     def revoke(symbol: SymbolStr, version: VersionId, db: Connection = authenticated):
         documents.revoke(db, symbol, version)
         return {"ok": True}
+
+    @api.get("/technicals/{symbol}")
+    def daily_technicals(
+        symbol: SymbolStr, as_of: date, db: Connection = authenticated
+    ):
+        """单股日 K 本地分析，禁止未来截止日。"""
+        if as_of > datetime.now(ZONE).date():
+            raise HTTPException(422, "invalid_input")
+        return technicals.snapshot(db, symbol, as_of)
 
     @api.get("/fundamentals/{symbol}")
     def snapshot(

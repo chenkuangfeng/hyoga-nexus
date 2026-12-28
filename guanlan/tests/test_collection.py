@@ -1988,6 +1988,8 @@ def test_grouped_indicators(cfg, browser, monkeypatch):
             "chip_daily", "SELECT * FROM chip_daily ORDER BY trade_date DESC LIMIT 1"
         ).fetchone()
         assert chip["sample_days"] == 40 and 0 < chip["profit_ratio"] < 1
+        assert chip["extra"]["algorithm"] == "cyq150-v1"
+        assert chip["extra"]["concentration70"] <= float(chip["concentration"])
         assert not db.execute("SELECT 1 FROM research_revision").fetchone()
 
 

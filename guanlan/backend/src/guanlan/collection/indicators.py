@@ -6,6 +6,7 @@ from statistics import fmean
 from psycopg import Connection
 
 from ..scoring.config import Params
+from .chips import VERSION, aligned, chips
 from .tet import Window
 
 
@@ -66,106 +67,67 @@ def technical(bars: list[dict]):
         yield row
 
 
-def chips(bars: list[dict], *, output_from=None):
-    """以每日四价均值近似成交成本，按换手率衰减。缺失换手时重新积累样本。"""
-    costs = []
-    for bar in bars:
-        rate = bar["turnover"]
-        if rate is None or rate < 0:
-            costs.clear()
-            yield {}
-            continue
-        price = fmean(bar[key] for key in ("opening", "high", "low", "closing"))
-        costs.append((price, min(rate, 1.0)))
-        costs = costs[-120:]
-        # 预热期仅累积成本，避免全市场单日筛选反复计算历史分位。
-        if output_from and bar["day"] < output_from:
-            yield {}
-            continue
-        remaining = 1.0
-        weights = []
-        for price, rate in reversed(costs):
-            weights.append((price, remaining * rate))
-            remaining *= 1 - rate
-        total = sum(w for _, w in weights)
-        if total <= 0:
-            yield {}
-            continue
-        weights.sort()
-
-        def quantile(q, weights=weights, total=total):
-            accum = 0.0
-            for price, weight in weights:
-                accum += weight
-                if accum >= total * q:
-                    return price
-            return weights[-1][0]
-
-        lo, hi = quantile(0.05), quantile(0.95)
-        yield {
-            "sample_days": len(costs),
-            "cost_low": lo,
-            "cost_high": hi,
-            "average_cost": sum(p * w for p, w in weights) / total,
-            "concentration": (hi - lo) / (hi + lo),
-            "profit_ratio": sum(w for p, w in weights if p < bar["closing"]) / total,
-        }
-
-
 def register_indicators(con):
     """按证券调用同一递推内核。DuckDB 只向业务层返回请求窗口的指标行。"""
     from .tables import table_columns
 
-    def register(name, dataset, compute):
-        columns = {
-            k: ("BIGINT" if kind == "bigint" else "DOUBLE")
-            for k, kind in table_columns(dataset)
-            if k not in ("security_id", "trade_date")
-        }
+    columns = {
+        k: ("BIGINT" if kind == "bigint" else "DOUBLE")
+        for k, kind in table_columns("技术指标")
+        if k not in ("security_id", "trade_date")
+    }
 
-        def evaluate(bars, start):
-            if dataset == "技术指标":
-                for b in bars:
-                    b["rolling"] = {
-                        k: b[k] for k in ("ma5", "ma10", "ma20") if b[k] is not None
-                    }
-                    if b["ma20"] is not None:
-                        mid = b["ma20"]
-                        width = b["width"]
-                        b["rolling"].update(
-                            boll_mid=mid, boll_upper=mid + width, boll_lower=mid - width
-                        )
-                values = compute(bars)
-            else:
-                values = compute(bars, output_from=start)
-            return [
-                {"day": bar["day"], **{k: row.get(k) for k in columns}}
-                for bar, row in zip(bars, values, strict=True)
-                if bar["day"] >= start and row
-            ]
+    def evaluate(bars, start):
+        for b in bars:
+            b["rolling"] = {
+                k: b[k] for k in ("ma5", "ma10", "ma20") if b[k] is not None
+            }
+            if b["ma20"] is not None:
+                mid = b["ma20"]
+                width = b["width"]
+                b["rolling"].update(
+                    boll_mid=mid, boll_upper=mid + width, boll_lower=mid - width
+                )
+        values = technical(bars)
+        return [
+            {"day": bar["day"], **{k: row.get(k) for k in columns}}
+            for bar, row in zip(bars, values, strict=True)
+            if bar["day"] >= start and row
+        ]
 
-        con.create_function(
-            name,
-            evaluate,
-            [
-                "STRUCT(day DATE, opening DOUBLE, high DOUBLE, low DOUBLE, closing DOUBLE, turnover DOUBLE, ma5 DOUBLE, ma10 DOUBLE, ma20 DOUBLE, width DOUBLE)[]",
-                "DATE",
-            ],
-            "STRUCT(day DATE,"
-            + ",".join(f"{k} {t}" for k, t in columns.items())
-            + ")[]",
-        )
-
-    register("technical_series", "技术指标", technical)
-    register("chip_series", "筹码分布", chips)
+    con.create_function(
+        "technical_series",
+        evaluate,
+        [
+            "STRUCT(day DATE, opening DOUBLE, high DOUBLE, low DOUBLE, closing DOUBLE, turnover DOUBLE, ma5 DOUBLE, ma10 DOUBLE, ma20 DOUBLE, width DOUBLE)[]",
+            "DATE",
+        ],
+        "STRUCT(day DATE," + ",".join(f"{k} {t}" for k, t in columns.items()) + ")[]",
+    )
 
 
 def series(db, symbols, dataset, start, end, limit=None):
     """DuckDB 按证券预热，MA 与布林带仅取截至当日的完整窗口，递推指标按日正序计算。"""
-    func = "technical_series" if dataset == "技术指标" else "chip_series"
+    if dataset == "筹码分布":
+        histories = aligned(db, symbols, end, limit)
+        # 停牌不能挤占 120 个有效日，边界截断时补齐受影响标的的历史。
+        if limit:
+            retry = [
+                s
+                for s, bars in histories.items()
+                if len(bars) >= limit and any(r["status"] == "suspended" for r in bars)
+            ]
+            if retry:
+                histories.update(aligned(db, retry, end))
+        return [
+            {"symbol": symbol, "point": {"day": bar["day"], **point}}
+            for symbol, bars in sorted(histories.items())
+            for bar, point in zip(bars, chips(bars, output_from=start), strict=True)
+            if point
+        ]
     return db.facts(
         "daily_bar",
-        f"""
+        """
         WITH bars AS (
           SELECT symbol,day,opening::DOUBLE AS opening,high::DOUBLE AS high,low::DOUBLE AS low,
                  closing::DOUBLE AS closing,turnover::DOUBLE AS turnover FROM daily_bar
@@ -180,7 +142,7 @@ def series(db, symbols, dataset, start, end, limit=None):
             w5 AS (PARTITION BY symbol ORDER BY day ROWS BETWEEN 4 PRECEDING AND CURRENT ROW),
             w10 AS (PARTITION BY symbol ORDER BY day ROWS BETWEEN 9 PRECEDING AND CURRENT ROW),
             w20 AS (PARTITION BY symbol ORDER BY day ROWS BETWEEN 19 PRECEDING AND CURRENT ROW))
-        SELECT * FROM (SELECT symbol,unnest({func}(list(struct_pack(day,opening,high,low,closing,turnover,ma5,ma10,ma20,width)
+        SELECT * FROM (SELECT symbol,unnest(technical_series(list(struct_pack(day,opening,high,low,closing,turnover,ma5,ma10,ma20,width)
                ORDER BY day),?)) AS point FROM rolling GROUP BY symbol) grouped ORDER BY symbol,point.day
         """,
         (symbols, end, limit or 2147483647, start),
@@ -194,6 +156,30 @@ def derive(db: Connection, window: Window):
     (symbol,) = window.symbols
     # 在调用方释放数据库连接前完成查询，迭代时只投影已取回的结果。
     points = series(db, [symbol], window.dataset, window.start, window.end)
+    if window.dataset == "筹码分布":
+        # 历史状态修订使原有记录失效时，用显式缺失标记替换旧值，避免继续展示旧成本。
+        valid = {r["point"]["day"] for r in points}
+        prior = db.facts(
+            "chip_daily",
+            """SELECT business_date FROM chip_daily
+            WHERE symbol=? AND provider='local' AND business_date BETWEEN ? AND ?""",
+            (symbol, window.start, window.end),
+            symbols={symbol},
+            lo=window.start,
+            hi=window.end,
+        )
+        points.extend(
+            {
+                "point": {
+                    "day": r["business_date"],
+                    "algorithm": VERSION,
+                    "missing": "unavailable",
+                }
+            }
+            for r in prior
+            if r["business_date"] not in valid
+        )
+        points.sort(key=lambda r: r["point"]["day"])
     return (
         {
             "security_id": symbol,
@@ -208,15 +194,22 @@ def chip_ranges(db: Connection, symbol: str, start, end) -> list:
     """按日线修订时间和缺失交易日定位重算起点。保留原始历史作预热，防止成本分布断层。"""
     cursor = db.execute(
         """SELECT last_synced_at FROM sync_cursor
-           WHERE dataset='筹码分布' AND market=%s AND symbol=%s""", (symbol[:2], symbol),
+           WHERE dataset='筹码分布' AND market=%s AND symbol=%s""",
+        (symbol[:2], symbol),
     ).fetchone()
     if not cursor:
         return [(start, end)]
     present = {
-        row["business_date"] for row in db.facts(
-            "chip_daily", "SELECT business_date FROM chip_daily WHERE symbol=? AND business_date BETWEEN ? AND ?",
-            (symbol, start, end), symbols={symbol}, lo=start, hi=end,
+        row["business_date"]
+        for row in db.facts(
+            "chip_daily",
+            "SELECT business_date,extra FROM chip_daily WHERE symbol=? AND business_date BETWEEN ? AND ?",
+            (symbol, start, end),
+            symbols={symbol},
+            lo=start,
+            hi=end,
         )
+        if (row["extra"] or {}).get("algorithm") == VERSION
     }
     if not present:
         return [(start, end)]
@@ -224,6 +217,23 @@ def chip_ranges(db: Connection, symbol: str, start, end) -> list:
         "daily_bar",
         """SELECT min(day) AS day FROM daily_bar WHERE symbol=? AND adjust='none' AND day<=?
            AND (fetched_at>=? OR (day>=? AND turnover::DOUBLE>0 AND NOT (day=ANY(?))))""",
-        (symbol, end, cursor["last_synced_at"], start, list(present)), symbols={symbol}, hi=end,
+        (symbol, end, cursor["last_synced_at"], start, list(present)),
+        symbols={symbol},
+        hi=end,
     ).fetchone()["day"]
-    return [(max(first, start), end)] if first else []
+    # 开市日历补录和停牌修订也会改变有效日序列，即使日线本身没有更新。
+    calendar = db.execute(
+        """SELECT min(business_date) AS day FROM trade_calendar
+        WHERE market=%s AND business_date<=%s AND updated_at>=%s""",
+        (symbol[:2], end, cursor["last_synced_at"]),
+    ).fetchone()["day"]
+    status = db.facts(
+        "security_status",
+        """SELECT min(business_date) AS day FROM security_status
+        WHERE symbol=? AND business_date<=? AND updated_at>=?""",
+        (symbol, end, cursor["last_synced_at"]),
+        symbols={symbol},
+        hi=end,
+    ).fetchone()["day"]
+    changed = [d for d in (first, calendar, status) if d]
+    return [(max(min(changed), start), end)] if changed else []

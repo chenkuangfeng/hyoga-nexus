@@ -57,7 +57,7 @@ DELETE /api/v1/watchlist/archived/{symbol} 要求传入原始 archived_at 查询
 
 第二行按 vnpy BarGenerator 的首开末收、极值及累加规则合并最多 750 条日线，展示最近 90 期，分时取最近有记录的一天。周月量额分别累加，缺项不估算。价格、成交量、KDJ、RSI14 和 MACD 副图共用交易序号。指向主副图或聚焦后按左右键切换日期，右栏同步显示所选周期的数值、MA5/10/20/60 和红涨蓝跌方向。
 
-指标使用完整可用历史预热。RSI 参考 Backtrader 的 Wilder 平滑，平盘取 50。参考 daily_stock_analysis，KDJ 用九期 RSV 和 1/3 递推，K、D 初始为 50。MACD 以首价初始化 EMA12、26，DIF 为两者差，DEA 为 DIF 的 EMA9，第 34 期起展示，柱值为两倍 DIF 与 DEA 之差。方向分别比较 K 与 D、RSI 与 50、DIF 与 DEA、收盘与均线。
+个股页的[技术分析](design/technicals.md)提供指定截止日的不复权日线分析。行情主图指标使用完整可用历史预热。RSI 参考 Backtrader 的 Wilder 平滑，平盘取 50。参考 daily_stock_analysis，KDJ 用九期 RSV 和 1/3 递推，K、D 初始为 50。MACD 以首价初始化 EMA12、26，DIF 为两者差，DEA 为 DIF 的 EMA9，第 34 期起展示，柱值为两倍 DIF 与 DEA 之差。方向分别比较 K 与 D、RSI 与 50、DIF 与 DEA、收盘与均线。
 
 财务区通过季度、年度、财务明细及[历史基本面](design/research.md#历史基本面)页签切换，指标图分经营业绩、盈利能力、资产负债和现金流。单股读取最近 24 条财报记录，图表按报告期去重并展示最近 6 期。季度展示原披露口径，累计值不做单季差分。年度优先使用年度标记或财年截止日，缺少标记时仅内地股票按自然年末识别。
 
