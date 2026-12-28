@@ -49,3 +49,39 @@ test("盘后复盘、披露下钻、选股、保存判断与揭晓", async ({ pa
   ).toBeLessThanOrEqual(390);
   expect(errors).toEqual([]);
 });
+
+/** 模拟代理纯文本错误和数据库缺表，最终以真实隔离库目录验证恢复。 */
+test("复盘目录错误提示和只读重试", async ({ page }) => {
+  const url = process.env.GUANLAN_REVIEW_URL;
+  const password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需要隔离测试站点");
+  let attempts = 0;
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("/api/v1/reviews") && request.method() !== "GET")
+      writes.push(request.url());
+  });
+  await page.route("**/api/v1/reviews", (route) => {
+    attempts++;
+    if (attempts === 1)
+      return route.fulfill({ status: 500, body: "private server error" });
+    if (attempts === 2)
+      return route.fulfill({
+        status: 503,
+        headers: { "X-Request-Id": "a".repeat(32) },
+        json: { detail: "review_schema_unavailable" },
+      });
+    return route.continue();
+  });
+  await page.goto(url + "/#/reviews");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  const retry = page.getByRole("button", { name: "重新加载" });
+  await expect(page.getByText(/HTTP 500/)).toBeVisible();
+  await expect(page.getByText("private server error")).toHaveCount(0);
+  await retry.click();
+  await expect(page.getByText(/HTTP 503.*029.*请求编号/)).toBeVisible();
+  await retry.click();
+  await expect(page.getByRole("button", { name: "生成复盘" })).toBeVisible();
+  expect(writes).toEqual([]);
+});

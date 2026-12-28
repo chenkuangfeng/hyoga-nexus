@@ -2520,3 +2520,17 @@ def test_review_event_cutoff(browser, cfg):
         browser.post("reviews/generate", json=revised["payload"]["spec"]).json()
         == revised
     )
+
+
+def test_review_directory_recovery(cfg, browser):
+    """用隔离 schema 临时改名模拟缺表，恢复后同一会话可重试。"""
+    assert browser.get("reviews").json()["versions"] == []
+    with cfg.db() as db:
+        db.execute("ALTER TABLE review_snapshot RENAME TO unavailable_snapshot")
+    response = browser.get("reviews")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "review_schema_unavailable"}
+    assert response.headers["X-Request-Id"]
+    with cfg.db() as db:
+        db.execute("ALTER TABLE unavailable_snapshot RENAME TO review_snapshot")
+    assert browser.get("reviews").json()["versions"] == []
