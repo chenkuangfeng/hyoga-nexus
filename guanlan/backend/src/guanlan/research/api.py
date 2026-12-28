@@ -13,7 +13,7 @@ from ..collection.catalog import FEEDS
 from ..market.windows import ZONE
 from ..service import audit
 from ..watchlist import SymbolStr
-from . import documents, fundamentals, probes, quality, technicals
+from . import documents, fundamentals, probes, quality, technicals, valuation
 
 VersionId = Annotated[int, Path(gt=0, lt=2**63)]
 
@@ -73,6 +73,20 @@ def router(authenticated, cfg):
     def revoke(symbol: SymbolStr, version: VersionId, db: Connection = authenticated):
         documents.revoke(db, symbol, version)
         return {"ok": True}
+
+    @api.post("/valuation/{symbol}")
+    def evaluate(
+        symbol: SymbolStr, data: valuation.Request, db: Connection = authenticated
+    ):
+        return valuation.evaluate(db, symbol, data)
+
+    @api.get("/valuation/{symbol}")
+    def saved(symbol: SymbolStr, db: Connection = authenticated):
+        return valuation.history(db, symbol)
+
+    @api.get("/valuation/{symbol}/{version}")
+    def replay(symbol: SymbolStr, version: VersionId, db: Connection = authenticated):
+        return valuation.replay(db, symbol, version)
 
     @api.get("/technicals/{symbol}")
     def daily_technicals(

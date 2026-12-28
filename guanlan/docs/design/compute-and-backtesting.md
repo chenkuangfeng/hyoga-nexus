@@ -9,10 +9,8 @@
 - **序列与财务比率（`expression.py`）**：同比/环比变动、TTM 四季度滚动聚合（港股半年报自动切换 H1+H2-上年H1 口径）、CAGR、相关性矩阵与基准回归 Beta。
 - [个股日线技术分析](technicals.md)已接入 TA-Lib 标准指标、国内指标、日 K 初筛和结构突破确认。多周期板块轮动、背离及缠论结构仍在规划中。
 - [筹码分布](technicals.md#成本估算)在个股、采集和选股共用 NumPy 按日换手衰减算法。
-- **内在估值与同行可比（`valuation.py`）**：
-  - **CAPM WACC**（附 A/HK 行业折现率参考表）与 **多阶段 DCF / DDM**（输出 `WACC × 永续增长率` 敏感性网格，强制三重自检：永续增长率 ≥ 折现率拒绝、终值占 EV >75% 告警、隐含 EV 偏离市值 >30% 提示复核）；**同行可比 `Comps`** 统一汇率后计算 PE/Forward PE/PEG/PB/PS/EV-EBITDA 分位估值区间。
-- **财务排雷、减持新规与组合风险优化（`financial_health.py`、`portfolio.py`、`risk.py`）**：
-  - 杜邦 ROE 拆解、Altman Z-Score、Piotroski F-Score、净现比、商誉质押风险；内置 **2024 减持新规三条硬校验**（向后复权破发、破净、近三年现金分红 < 年均归母净利 30%，识别控股股东减持锁定的假解禁抛压）。
+- [年度财务体检与估值](valuation.md)提供杜邦、Altman Z、Piotroski F、指定同行比较、CAPM WACC 和五年 DCF 估值快照。DDM、行业折现率参考表及减持条件自动核验待实现。
+- **组合风险优化规划**：
   - 解析解 **Ledoit-Wolf 协方差收缩**、**受限单纯形均值-方差**、**风险平价**、**HRP**、**Black-Litterman** 及 VaR/CVaR、最大回撤与边际风险贡献分解。
 - **龙虎榜与游资博弈定量引擎（`dragon_tiger/seats.py`）**：
   - **六类席位图谱库**：确定性映射 `INSTITUTION`、`NORTHBOUND`、`TOP_HOT_MONEY`（含格局接力/首板挖掘/一日游兑现风格）、`QUANT_DESK`、`RETAIL_CAMP`（东财拉萨散户营）与 `SYNDICATE`（协同席位）。
