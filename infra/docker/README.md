@@ -1,23 +1,29 @@
 # 本地 Docker 依赖
 
-`compose.local.yml` 提供本地开发用的 PostgreSQL 17 与 Redis 7，供 `configs/nexus.toml` 把数据库和 Run 事件通道切换为类生产配置。容器只监听 `127.0.0.1`，账号与密码仅用于本机，不能直接用于共享或生产部署。
+`compose.local.yml` 提供本地开发用的 PostgreSQL 17 与 Redis 7。PostgreSQL 首次初始化会执行 `init/01-guanlan.sql`，为观澜创建独立角色和库；已有 `postgres-data` 卷不会重复执行，需要时手工运行等价 SQL。容器只监听 `127.0.0.1`，账号与密码仅用于本机，不能直接用于共享或生产部署。
 
 ## 服务
 
 | 服务 | 地址 | 说明 |
 | --- | --- | --- |
-| PostgreSQL | `127.0.0.1:5432` | 库、用户、密码默认均为 `nexus`，数据在 `postgres-data` 卷 |
+| PostgreSQL | `127.0.0.1:5432` | `nexus`、`guanlan` 两个独立数据库共用一个容器，数据在 `postgres-data` 卷 |
 | Redis | `127.0.0.1:6379` | 开启 AOF 且不淘汰键，数据在 `redis-data` 卷 |
 
-对应的 `configs/nexus.toml`：
+对应配置：
 
 ```toml
+# configs/nexus.toml：主项目使用 nexus 库
 [database]
 url = "postgresql+psycopg://nexus:nexus@127.0.0.1:5432/nexus"
 
 [run_events]
 backend = "redis"
 redis_url = "redis://127.0.0.1:6379/0"
+```
+
+```dotenv
+# guanlan/.env：观澜使用 guanlan 库
+GUANLAN_DATABASE_URL=postgresql://guanlan:guanlan@127.0.0.1:5432/guanlan
 ```
 
 `[deployment].mode` 保持 `embedded` 时，API 进程同时运行 worker，只需要启动一个 API 进程；如果改成 `split`，还要单独运行 `uv run python -m nexus_worker`。
@@ -39,10 +45,15 @@ sudo docker compose -f infra/docker/compose.local.yml down
 sudo docker compose -f infra/docker/compose.local.yml down -v
 ```
 
-容器就绪后升级数据库：
+容器就绪后分别升级两个数据库：
 
 ```bash
+# 主项目（仓库根目录）
 uv run alembic -c alembic.ini upgrade head
+
+# 观澜（guanlan 目录）
+cd guanlan
+uv run alembic upgrade head
 ```
 
 希望免 `sudo` 管理容器时，可以让管理员把当前用户加入 `docker` 组并重新登录（Docker 守护进程启动参数已带 `--group docker`，但该组尚未创建）：
