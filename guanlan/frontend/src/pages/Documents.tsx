@@ -161,7 +161,17 @@ export function Documents({ symbol }: { symbol: string }) {
         />
       )}
       <Tabs
+        defaultActiveKey="library"
         items={[
+          ...(/^(SH|SZ)\./.test(symbol)
+            ? [
+                {
+                  key: "interactions",
+                  label: "互动问答",
+                  children: <Interactions symbol={symbol} today={today} />,
+                },
+              ]
+            : []),
           {
             key: "library",
             label: `已入库（${versions.length}）`,
@@ -366,6 +376,106 @@ export function Documents({ symbol }: { symbol: string }) {
             ))}
           </div>
         )}
+    </Space>
+  );
+}
+
+type Interaction = {
+  id: number;
+  provider: string;
+  asked: string;
+  question: string;
+  answer: string | null;
+  stamp: string | null;
+  fetched_at: string;
+};
+
+/** 只在打开问答页签时查询，沿用原文库来源停用和退出时的缓存清理。 */
+function Interactions({ symbol, today }: { symbol: string; today: string }) {
+  const [day, setDay] = useState(today);
+  const [term, setTerm] = useState("");
+  const { data, isFetching, error } = useQuery({
+    queryKey: ["documents", symbol, "interactions", day],
+    queryFn: () =>
+      request<Interaction[]>(
+        "research/interactions/" + encodeURIComponent(symbol) + "?as_of=" + day,
+      ),
+    enabled: !!day && day <= today,
+    gcTime: 0,
+  });
+  const q = term.trim().toLowerCase();
+  const rows = (data ?? []).filter((r) =>
+    [r.question, r.answer].some((t) => t?.toLowerCase().includes(q)),
+  );
+  const timeLabel = symbol.startsWith("SH.") ? "回答时间" : "更新时间";
+  return (
+    <Space direction="vertical" style={{ width: "100%" }}>
+      <Space wrap>
+        <label>
+          问答截止日{" "}
+          <Input
+            type="date"
+            value={day}
+            max={today}
+            onChange={(e) => setDay(e.target.value)}
+            style={{ width: 160 }}
+          />
+        </label>
+        <Input
+          aria-label="搜索互动问答"
+          allowClear
+          placeholder="搜索问题或回答"
+          value={term}
+          onChange={(e) => setTerm(e.target.value)}
+        />
+      </Space>
+      <small>
+        本地最近 200 条提问，按入库时间和业务日期过滤。未能核实{timeLabel}
+        或超出截止日时隐藏回答。
+        {symbol.startsWith("SZ.") && "更新时间并非首次答复时间。"}
+      </small>
+      {!day || day > today ? (
+        <Alert type="warning" message="请选择不晚于今天的截止日" />
+      ) : error ? (
+        <Alert type="error" message={error.message} />
+      ) : (
+        <Table<Interaction>
+          loading={isFetching}
+          size="small"
+          rowKey="id"
+          dataSource={rows}
+          pagination={{ pageSize: 5, showSizeChanger: false }}
+          locale={{
+            emptyText: "未找到可见问答，请检查新闻与互动采集及来源设置",
+          }}
+          columns={[
+            {
+              title: "提问与答复",
+              render: (_, r) => (
+                <div
+                  style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
+                >
+                  <small>
+                    {r.asked} 提问 · {r.provider} #{r.id} · 入库{" "}
+                    {new Date(r.fetched_at).toLocaleString("zh-CN", {
+                      timeZone: "Asia/Shanghai",
+                    })}
+                  </small>
+                  <p>
+                    <strong>{r.question}</strong>
+                  </p>
+                  {r.stamp && (
+                    <small>
+                      {timeLabel} {r.stamp}
+                    </small>
+                  )}
+                  <p>{r.answer || "截止日无可见答复"}</p>
+                </div>
+              ),
+            },
+          ]}
+        />
+      )}
     </Space>
   );
 }

@@ -34,6 +34,10 @@ def router(authenticated, cfg):
     """共享工作台身份、写请求校验和事务范围。"""
     api = APIRouter(prefix="/api/v1/research")
 
+    @api.get("/interactions/{symbol}")
+    def questions(symbol: SymbolStr, as_of: date, db: Connection = authenticated):
+        return documents.interactions(db, symbol, as_of)
+
     @api.get("/documents/{symbol}")
     def library(symbol: SymbolStr, db: Connection = authenticated):
         return {

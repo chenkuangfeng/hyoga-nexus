@@ -248,3 +248,44 @@ def search(
         row["citation"] = f"[ID:{row['id']}.{row['page_no']}.{row['part']}]"
         groups[row["side"]].append(row)
     return groups
+
+
+def interactions(db, symbol: str, as_of: date) -> list[dict]:
+    """读取最近 200 条本地问题。回答按来源时间裁剪，不将原始提问者身份交给客户端。"""
+    market = symbol.split(".")[0]
+    if market not in ("SH", "SZ"):
+        return []
+    if as_of > datetime.now(ZONE).date():
+        raise HTTPException(422, "future_date")
+    sh = market == "SH"
+    dataset = "沪市互动问答" if sh else "深市互动问答"
+    allowed = {}
+    items = []
+    for row in _latest_dataset_rows(db, symbol, dataset, 200, as_of=as_of):
+        provider = row["provider"]
+        if provider not in allowed:
+            allowed[provider] = sources.allowed(db, provider, dataset)
+        body = row["body"]
+        if not allowed[provider] or not body.get("question"):
+            continue
+        stamp = body.get("replied_time" if sh else "updated_time")
+        answer = body.get("reply" if sh else "answer")
+        try:
+            t = datetime.fromisoformat(str(stamp).strip().replace("/", "-"))
+            if t.tzinfo:
+                t = t.astimezone(ZONE)
+            visible = row["business_date"] <= t.date() <= as_of
+        except (ValueError, OverflowError):
+            visible = False
+        items.append(
+            {
+                "id": row["id"],
+                "provider": provider,
+                "asked": row["business_date"],
+                "question": body["question"],
+                "answer": answer if visible else None,
+                "stamp": stamp if visible else None,
+                "fetched_at": row["fetched_at"],
+            }
+        )
+    return items

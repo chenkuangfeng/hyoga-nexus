@@ -176,3 +176,33 @@ def test_pinned_connection(monkeypatch):
     with pytest.raises(ValueError, match="pdf_address"):
         pdf_io.download(url)
     assert connect.call_count == 1
+
+
+def test_interactions(cfg):
+    with cfg.db() as db:
+        db.execute("""INSERT INTO job(request_key,payload,kind) VALUES ('qa','{}','collection');
+        INSERT INTO public_stock_sns_sseinfo(market,symbol,business_date,provider,identity_key,job_id,subject,record_id,question,reply,replied_time,updated_at)
+        SELECT 'SH',s,'2025-01-01','akshare',k,1,s,k,k,'答复',t,d::timestamptz
+        FROM (VALUES ('SH.600001','问题','2025-01-03','2025-01-03'),
+                     ('SH.600002','其他股票','2025-01-02','2025-01-02'),
+                     ('SH.600001','迟到','2025-01-02','2025-02-01'),
+                     ('SH.600001','未来','2025-02-01','2025-01-03'),
+                     ('SH.600001','无日期','未知','2025-01-03')) v(s,k,t,d);
+        INSERT INTO public_stock_irm_cninfo(market,symbol,business_date,provider,identity_key,job_id,subject,record_id,question,answer,updated_time,updated_at)
+        VALUES ('SZ','SZ.000001','2025-01-01','akshare','sz',1,'SZ.000001','1','产能','一万吨','2025-01-02 15:36:00','2025-01-03')""")
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        path = "research/interactions/"
+        day = "?as_of=2025-01-04"
+        assert c.get(path + "SH.600001" + day).status_code == 401
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("login", json={"password": "test-password"}).is_success
+        rows = c.get(path + "SH.600001" + day).json()
+        assert {r["question"]: r["answer"] for r in rows} == {
+            "问题": "答复",
+            "未来": None,
+            "无日期": None,
+        }
+        assert c.get(path + "SZ.000001" + day).json()[0]["answer"] == "一万吨"
+        assert c.put("research/options", json={"disabled": ["cninfo"]}).is_success
+        assert not c.get(path + "SZ.000001" + day).json()
+        assert c.get(path + "SH.600001" + day).json()

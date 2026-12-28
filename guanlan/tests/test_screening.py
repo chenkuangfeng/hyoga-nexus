@@ -42,6 +42,8 @@ def seed(db):
         INSERT INTO security_master(market,symbol,business_date,provider,identity_key,job_id,name,list_date)
         SELECT 'SH',s,'2026-01-05','csv',s,1,n,'2025-01-01'
         FROM (VALUES ('SH.600001','甲'),('SH.600002','乙'),('SH.600003','丙')) v(s,n);
+        INSERT INTO public_stock_sns_sseinfo(market,symbol,business_date,provider,identity_key,job_id,subject,record_id,question,reply,replied_time)
+        VALUES ('SH','SH.600001','2026-01-05','akshare','qa',1,'SH.600001','1','项目进展如何','项目处于验收阶段','2026-01-06');
         INSERT INTO financial_indicator(market,symbol,business_date,provider,identity_key,job_id,roe)
         VALUES ('SH','SH.600001','2025-12-31','csv','a',1,0.15),
                ('SH','SH.600001','2026-03-31','csv','b',1,0.01);
