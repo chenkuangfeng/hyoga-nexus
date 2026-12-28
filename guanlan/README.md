@@ -93,7 +93,7 @@ GUANLAN_WORKER_CONCURRENCY=1
 
 ## 远程 Docker 发布
 
-在仓库根目录执行 `./guanlan/scripts/deploy.sh`。服务器要求、登录和备份见[通过 SSH 发布观澜](docs/deploy.md)。
+在仓库根目录执行 `./guanlan/scripts/deploy.sh`。服务器要求、登录和空间占用见[通过 SSH 发布观澜](docs/deploy.md)。
 
 ## 本机 Docker Compose
 
