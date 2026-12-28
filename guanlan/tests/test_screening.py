@@ -32,7 +32,7 @@ def test_expressions():
             Rule(**params)
 
 
-def seed(db):
+def seed(db, *, portfolio=False):
     """造三只名录股票与一只名录外自选股，前两只分别命中与未命中，第三只缺日线。"""
     db.execute("""INSERT INTO watchlist_item(symbol,market,alias,note) VALUES
         ('SH.600001','SH','甲','保留'),('SH.600002','SH','乙',''),('SH.600004','SH','池外','');
@@ -54,8 +54,8 @@ def seed(db):
         bars(
             db,
             symbol,
-            date(2026, 1, 5),
-            4,
+            date(2026, 1, 8) if portfolio and symbol == "SH.600002" else date(2026, 1, 5),
+            1 if portfolio and symbol == "SH.600002" else 4,
             turnover="0.06",
             volume=100,
             closing=lambda i, symbol=symbol: (
@@ -63,6 +63,12 @@ def seed(db):
             ),
         )
     bars(db, "SH.600001", date(2025, 12, 30), 6, turnover="0.06", volume=100)
+    if not portfolio:
+        return
+    # 组合使用独立的共同历史段，乙缺少前一日，仍不能判定交叉。
+    for n in (2, 3):
+        bars(db, f"SH.60000{n}", date(2025, 11, 1), 30, volume=100,
+             closing=lambda i, n=n: 12 + (i * n) % 7)
 
 
 def test_local_screen(cfg):

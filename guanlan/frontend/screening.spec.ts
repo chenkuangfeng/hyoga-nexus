@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-/** 仅在 tests/test_screening.py 的 seed 数据与专用账号上运行。 */
+/** 仅在 tests/test_screening.py 的 seed(db, portfolio=True) 数据与专用账号上运行。 */
 test("条件选股、数据不足、加入分组与策略复用", async ({ page }) => {
   const url = process.env.GUANLAN_SCREEN_E2E_URL;
   const password = process.env.GUANLAN_E2E_PASSWORD;
@@ -45,7 +45,11 @@ test("条件选股、数据不足、加入分组与策略复用", async ({ page 
   expect((await snapshot).suggestedFilename()).toContain("选股快照");
   await page.locator(".sc-page .ant-table-thead").getByRole("checkbox").check();
   await page.getByRole("button", { name: /组合风险/ }).click();
-  await expect(page.getByText(/共同收益不足/)).toBeVisible();
+  await button("比较模型").click();
+  await expect(page.getByText("风险平价投影", {exact:true})).toBeVisible();
+  await page.getByRole("spinbutton", {name:/单股上限/}).fill("30");
+  await button("比较模型").click();
+  await expect(page.getByText(/单股上限合计低于/)).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("tab", { name: "命中 (1)", exact: true }).click();
   await page

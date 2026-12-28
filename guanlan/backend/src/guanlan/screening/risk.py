@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from ..market.windows import ZONE
 from ..watchlist import SymbolStr
 from .engine import _load, board_members
+from .optimization import Limits, compare
 
 
 class Basket(BaseModel, extra="forbid"):
@@ -18,9 +19,10 @@ class Basket(BaseModel, extra="forbid"):
     symbols: list[SymbolStr] = Field(min_length=2, max_length=20)
     as_of: date
     window: int = Field(default=120, ge=20, le=250)
+    limits: Limits | None = None
 
 
-def metrics(prices):
+def metrics(prices, *, limits=None, symbols=None, sectors=None):
     """按时间升序处理日期×证券矩阵。缺口两侧剔除，至少 20 个共同收益。"""
     p = np.asarray(prices, dtype=float)
     valid = (np.isfinite(p) & (p > 0)).all(axis=1)
@@ -29,6 +31,8 @@ def metrics(prices):
     out = {"samples": len(returns), "intervals": len(pairs)}
     if len(returns) < 20:
         return out
+    if limits:
+        out["comparison"] = compare(returns, symbols, sectors, limits)
     daily = returns.mean(axis=1)
     loss = -daily
     threshold = np.quantile(loss, 0.95)
@@ -91,14 +95,21 @@ def analyze(db, body: Basket):
         values[::-1] for _, _, values, _ in _load(db, "日线", ["close"], symbols, days)
     ]
     boards = board_members(db, days[0])
-    sectors = Counter()
+    sectors = []
     for symbol in symbols:
         labels = [
             k.split(" · ", 1)[1]
             for k, v in boards.items()
             if k.startswith("行业成员 · ") and symbol in v
         ]
-        sectors[labels[0] if len(labels) == 1 else "多行业" if labels else "未知"] += 1
+        sectors.append(
+            labels[0] if len(labels) == 1 else "多行业" if labels else "未知"
+        )
     return dict(
-        metrics(np.array(prices).T), start=days[-1], end=days[0], sectors=sectors
+        metrics(
+            np.array(prices).T, limits=body.limits, symbols=symbols, sectors=sectors
+        ),
+        start=days[-1],
+        end=days[0],
+        sectors=Counter(sectors),
     )
