@@ -2520,3 +2520,19 @@ def test_review_event_cutoff(browser, cfg):
         browser.post("reviews/generate", json=revised["payload"]["spec"]).json()
         == revised
     )
+
+
+def test_review_legacy_upgrade(cfg, browser):
+    """旧采集断点版 029 已登记版本号，但没有复盘表。"""
+    from alembic import command
+    from alembic.config import Config
+
+    config = Config("alembic.ini")
+    command.downgrade(config, "028")
+    command.stamp(config, "029")
+    command.upgrade(config, "head")
+    assert browser.get("reviews").json()["versions"] == []
+    assert browser.post("reviews/records", json={"kind": "watch", "label": "A"}).is_success
+    command.downgrade(config, "031")
+    command.upgrade(config, "head")
+    assert browser.get("reviews").json()["records"][0]["label"] == "A"
