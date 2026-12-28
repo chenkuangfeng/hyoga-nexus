@@ -40,6 +40,15 @@ type Version = Item & {
 };
 type Hit = {
   citation: string;
+  location?: {
+    line: number;
+    section?: string;
+    unit?: string;
+    column?: number;
+    header?: string;
+    header_line?: number;
+    row?: string;
+  } | null;
   title: string;
   page_no: number;
   part: number;
@@ -356,6 +365,25 @@ export function Documents({ symbol }: { symbol: string }) {
                         {hit.title}
                       </a>{" "}
                       · 第 {hit.page_no} 页 · 第 {hit.part} 块
+                      {hit.location && (
+                        <div>
+                          <small>
+                            提取文本第 {hit.location.line} 行
+                            {hit.location.section &&
+                              " · " + hit.location.section}
+                            {hit.location.unit &&
+                              " · 单位提示 " + hit.location.unit}
+                            {hit.location.column && (
+                              <>
+                                <br />
+                                表头第 {hit.location.header_line} 行 · 第{" "}
+                                {hit.location.column} 列（{hit.location.header}
+                                ） · 行首 {hit.location.row}
+                              </>
+                            )}
+                          </small>
+                        </div>
+                      )}
                       <Typography.Paragraph
                         style={{
                           whiteSpace: "pre-wrap",

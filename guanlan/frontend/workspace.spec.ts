@@ -394,7 +394,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       }
       if (path.endsWith("/search")) {
         expect(url.searchParams.get("q")).toBe("营收");
-        return route.fulfill({json:{positive:[],risk:[{id:1,page_no:2,part:1,title:"示例年报",passage:"营收下降风险",citation:"[ID:1.2.1]"}],match:[]}});
+        return route.fulfill({json:{positive:[],risk:[{id:1,page_no:2,part:1,title:"示例年报",passage:"营收下降风险",citation:"[ID:1.2.1]",location:{line:5,section:"第二节 经营风险",unit:"万元",column:1,header:"项目",header_line:4,row:"营收"}}],match:[]}});
       }
       return route.fulfill({json:{candidates:[candidate],versions:savedDocument?[{...candidate,id:1,digest:"abc",enabled:true,pages:2,status:"ready",created_at:"2025-01-02"}]:[]}});
     }
@@ -996,6 +996,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await page.getByLabel("原文关键词").fill("营收");
   await page.getByLabel("原文关键词").press("Enter");
   await expect(page.getByText("营收下降风险")).toBeVisible();
+  await expect(page.getByText(/表头第 4 行 · 第 1 列/)).toBeVisible();
   await expect(page.getByText("[ID:1.2.1]")).toBeVisible();
   await page.getByRole("button", { name: /撤\s*权/ }).click();
   await page.getByRole("button", { name: "撤销并删除" }).click();

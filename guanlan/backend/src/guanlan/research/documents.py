@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from ..market.windows import ZONE
 from ..service import audit
 from ..watchlist import _latest_dataset_rows, _lock_symbol
-from . import pdf_io, sources
+from . import locations, pdf_io, sources
 
 HOSTS = {
     "cninfo": "static.cninfo.com.cn",
@@ -243,6 +243,8 @@ def search(
     ) SELECT * FROM ranked WHERE rank<=10 ORDER BY side,rank""",
         (symbol, allowed, as_of, version, version, page, page, part, query.strip()),
     )
+    rows = rows.fetchall()
+    locations.annotate(db, symbol, rows, query.strip())
     groups = {"positive": [], "risk": [], "match": []}
     for row in rows:
         row["citation"] = f"[ID:{row['id']}.{row['page_no']}.{row['part']}]"

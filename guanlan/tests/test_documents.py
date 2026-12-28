@@ -121,6 +121,7 @@ def test_document_lifecycle(cfg, monkeypatch):
         results = c.get(search).json()
         assert results["positive"][0]["citation"] == f"[ID:{first}.1.1]"
         assert results["risk"][0]["page_no"] == 2
+        assert results["risk"][0]["location"] == {"line": 1}
         monkeypatch.setattr(pdf_io, "download", lambda url: b"revised")
         assert c.post(path, json=token).json()["id"] != first
         assert not c.get(search).json()["match"]
@@ -206,3 +207,30 @@ def test_interactions(cfg):
         assert c.put("research/options", json={"disabled": ["cninfo"]}).is_success
         assert not c.get(path + "SZ.000001" + day).json()
         assert c.get(path + "SH.600001" + day).json()
+
+
+def test_pdf_positions():
+    from guanlan.research.locations import locate, restore
+
+    text = "第一章 业务\n单位：万元\n项目|今年|上年\n营收|156|105\n成本|110|89"
+    page = "x" * 715 + "\n" + text + "\n" + "y" * 900
+    blocks = [
+        {"part": i + 1, "passage": page[j : j + 800]}
+        for i, j in enumerate(range(0, len(page) - 80, 720))
+    ]
+    assert restore(blocks) == page
+    pos = locate(page, 2, blocks[1]["passage"], "156")
+    assert pos == {
+        "line": 5,
+        "section": "第一章 业务",
+        "unit": "万元",
+        "header_line": 4,
+        "column": 2,
+        "header": "今年",
+        "row": "营收",
+    }
+    assert "column" not in locate(text + "|90", 1, text, "156")
+    assert "column" not in locate(text, 1, text, "")
+    assert restore(blocks[1:]) is None
+    blocks[1]["passage"] = "损坏"
+    assert restore(blocks) is None
