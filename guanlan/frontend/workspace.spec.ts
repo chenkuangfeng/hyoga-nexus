@@ -235,6 +235,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   const autoQuotes: string[][] = [];
   const records: string[] = [];
   let savedDocument = false;
+  let scenario: any = null;
 
   await page.route("**/api/v1/**", async (route) => {
     const req = route.request();
@@ -359,6 +360,16 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         scoreDetails:[{indicator:"ma",condition:"收盘 > MA5",matched:true,score:3,maxScore:3,values:{收盘:420}}],
         riskDetails:[{reason:"短期乖离",points:4,deduction:4,values:{乖离:0.1},note:""}]
       }]}})
+    }
+    if (path.startsWith("research/valuation/HK.00700")) {
+      if (req.method()==="GET" && !path.endsWith("/7")) return route.fulfill({json:scenario?[{id:7,as_of:scenario.as_of,per_share:"8"}]:[]});
+      const inputs=req.method()==="POST"?req.postDataJSON():scenario;
+      const data={inputs,currency:"HKD",annuals:[{day:"2024-12-31",currency:"HKD",provider:"csv",standard:"HKFRS",values:{},sources:{}}],health:{dupont:{roe:0.24},tests:{"流动比率提高":null},risks:[],z_missing:[],f:null},pledges:[],market_day:"2025-01-01",comparison:{day:"2025-01-01",basis:"TTM",rows:[{symbol:"HK.00700",metrics:{pe:11}}],stats:{pe:{n:1,median:10,percentile:1}}}};
+      if(!inputs.scenario)return route.fulfill({json:data});
+      expect(inputs.scenario.wacc).toBe(0.1);
+      scenario=inputs;
+      const grid=[.09,.1,.11].map(wacc=>({wacc,cells:[-.01,0,.01].map(terminal=>({terminal,per_share:"8"}))}));
+      return route.fulfill({json:{...data,id:7,dcf:{model:"fcff-fade-5-v1",wacc:.1,rows:[],grid,per_share:"8",enterprise:"1000",equity:"800",notes:[]}}});
     }
     if (path === "research/technicals/HK.00700") {
       const day = url.searchParams.get("as_of");
@@ -955,6 +966,17 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   }
   await expect(page.getByRole("tab", { name: /行情明细|板块行业/ })).toHaveCount(0);
 
+  await page.getByRole("tab", { name: "财务体检与估值" }).click();
+  await expect(page.getByText(/杜邦分解.*24.00%/)).toBeVisible();
+  await page.getByRole("tab", { name:"同行对比" }).click();
+  await expect(page.getByText(/目标分位 100.00%/)).toBeVisible();
+  await page.getByRole("tab", { name:"DCF 估值" }).click();
+  for (const [name,v] of [["基期 FCFF","100"],["总股本（股）","100"],["净债务","150"],["少数股东权益","50"],["首年增长率 (%)","0"],["永续增长率 (%)","0"],["WACC (%)","10"]]) {
+    await page.getByRole("spinbutton",{name}).fill(v, {timeout: 8000});
+  }
+  await page.getByRole("button",{name:"计算并保存情景"}).click();
+  await expect(page.getByText(/估值快照 #7/)).toBeVisible();
+  await expect(page.getByText(/每股估算敏感性/)).toBeVisible();
   await page.getByRole("tab", { name: "技术分析", exact:true }).click();
   await expect(page.getByRole("img",{name:/筹码价格分布/})).toBeVisible();
   await expect(page.getByText(/双底颈线突破/)).toBeVisible();

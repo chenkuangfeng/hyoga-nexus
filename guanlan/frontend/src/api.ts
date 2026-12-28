@@ -14,6 +14,9 @@ export const queryClient = new QueryClient({
 });
 
 const ERROR_MESSAGES: Record<string, string> = {
+  valuation_missing: "该估值快照不存在",
+  terminal_growth: "永续增长率必须低于 WACC，请核对两项假设",
+  discount_method: "请选择一种折现率计算方式，WACC 应大于 0 且不超过 100%",
   document_changed: "索引已变化或来源已停用，请刷新候选列表",
   document_unavailable: "原文不可用，请检查来源、文件格式及大小限制",
   score_busy:"该版本正在计算，请稍后重试",

@@ -676,6 +676,7 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                     "event_id": f"{symbol}/{pdate}/{holder}/{row.get('PF_NUM') or ''}",
                     "holder": holder,
                     "pledge_date": pdate,
+                    "filing_date": row.get("NOTICE_DATE"),
                     "shares": row.get("PF_NUM"),
                     "ratio": _ratio(row.get("PF_HOLD_RATIO")),
                 }
