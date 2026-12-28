@@ -7,11 +7,8 @@
 借鉴 `TradingAgents v2` 与 `FinceptTerminal`，大模型不直接执行财务与统计心算，而是将已采集证据句柄（如 `[E:1]` 现金流表、`[E:2]` 历史日线）传入确定性 Python 计算工具，计算结果自动生成新证据 `[E:k]` 并记录 `inputs=["E:1", "E:2"]` 血缘：
 
 - **序列与财务比率（`expression.py`）**：同比/环比变动、TTM 四季度滚动聚合（港股半年报自动切换 H1+H2-上年H1 口径）、CAGR、相关性矩阵与基准回归 Beta。
-- **技术指标与形态（`technicals.py`，`TA-Lib>=0.6.5` C 内核 + 本土双口径）**：
-  - **停牌安全与预热一致**：引入预编译二进制 `TA-Lib>=0.6.5,<0.7`；按标的剥离停牌空行递推后对齐回交易日历；基于 `talib.abstract` 读取 `lookback` 与 `FUNC_FLAGS_UNSTABLE` 预留预热缓冲，保证在线推理与 10 年回测数值一致。
-  - **国际与国内双口径**：除 `TA-Lib` 标准口径外，实现通达信/东财 `cn_sma(X,N,M)` 递推口径，对齐国内看盘软件 `cn_kdj(9,3,3)`、`cn_rsi(6,12,24)`、`BIAS`、多周期 `BarGenerator` 与板块 **RRG 相对轮动图**。
-  - **两段式形态引擎**：`TA-Lib` 61 种 `CDL*` 微秒级初筛 + 因果前置趋势确认、双底颈线/VCP 结构形态、强弱分级与中英文释义。
-- **纯 NumPy 日 K 筹码分布（`chips.py`）**：将东财 `CYQCalculator` 150 档价格网格三角分布叠加与 `(1 - turnover_rate)` 换手衰减（含一字板特例）重写为纯 NumPy 向量化函数，精确输出**获利盘比例、平均成本及 70%/90% 筹码集中度**，零 V8 依赖。
+- [个股日线技术分析](technicals.md)已接入 TA-Lib 标准指标、国内指标、日 K 初筛和结构突破确认。多周期板块轮动、背离及缠论结构仍在规划中。
+- [筹码分布](technicals.md#成本估算)在个股、采集和选股共用 NumPy 按日换手衰减算法。
 - **内在估值与同行可比（`valuation.py`）**：
   - **CAPM WACC**（附 A/HK 行业折现率参考表）与 **多阶段 DCF / DDM**（输出 `WACC × 永续增长率` 敏感性网格，强制三重自检：永续增长率 ≥ 折现率拒绝、终值占 EV >75% 告警、隐含 EV 偏离市值 >30% 提示复核）；**同行可比 `Comps`** 统一汇率后计算 PE/Forward PE/PEG/PB/PS/EV-EBITDA 分位估值区间。
 - **财务排雷、减持新规与组合风险优化（`financial_health.py`、`portfolio.py`、`risk.py`）**：
