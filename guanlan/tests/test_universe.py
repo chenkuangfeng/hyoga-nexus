@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 
+import pytest
 from fact_seed import bars, revise
 from fastapi.testclient import TestClient
 from guanlan import jobs, purge, watchlist
@@ -219,7 +220,8 @@ def test_extended_market_inputs(cfg, monkeypatch):
             "pe": 9,
             "roe": 13,
             "main_net": 100,
-            "average_cost": 14.75,
+            # 三角分布的均值为 (最低 + 最高 + 众数) / 3，允许网格积分误差。
+            "average_cost": pytest.approx((5 + 32 + 14.75) / 3, abs=1e-5),
         }
         spec = Screen(
             exclude_st=True,

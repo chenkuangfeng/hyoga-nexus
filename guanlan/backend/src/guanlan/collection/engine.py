@@ -29,6 +29,8 @@ from . import (
     indicators,
     licensed,
     query,
+    recovery,
+    reliability,
     universe,
 )
 from .catalog import (
@@ -69,6 +71,8 @@ def enqueue(
     repairs: list[tuple[str, date]] | None = None,
     snapshot: tuple[str, date] | None = None,
     initialize=False,
+    retry_from=None,
+    fill=None,
     now=None,
 ):
     """空选择、无匹配自选股或已有在途任务时不创建第二份工作。"""
@@ -79,6 +83,22 @@ def enqueue(
     selection = config.get("collection")
     if not selection or not supported(selection):
         return None
+    if fill is not None:
+        if (fill not in selection["datasets"] or initialize or trigger != "manual"
+                or retry_from is not None or repair or repairs or snapshot):
+            raise ValueError("invalid_input")
+        initialize = code == "universe"
+    retry = None
+    if retry_from is not None:
+        if initialize or trigger != "manual" or repair or repairs or snapshot:
+            return None
+        existing = db.execute("SELECT id FROM job WHERE schedule_code=%s AND request_key=%s", (code, key)).fetchone()
+        if existing:
+            return existing["id"]
+        retry = recovery.retry_scope(db, code, retry_from, selection)
+        if not retry:
+            raise ValueError("retry_unavailable")
+        initialize = retry["initialize"]
     now = now or datetime.now(ZONE)
     if initialize and (code != "universe" or trigger != "manual"):
         return None
@@ -132,7 +152,8 @@ def enqueue(
             r["symbol"]
             for r in db.execute("SELECT symbol FROM watchlist_item ORDER BY symbol FOR SHARE").fetchall()
         ]
-    if not resolve_targets(selection, watch_symbols):
+    targets = recovery.restrict(resolve_targets(selection, watch_symbols), retry)
+    if not targets or (fill and not any(ds == fill for ds, _, _ in targets)):
         return None
     payload = {
         "daily_end": str(cutoff(now)),
@@ -158,10 +179,27 @@ def enqueue(
 
     if repairs:
         payload["repairs"] = frozen
-    if selection.get("all_members"):
-        payload["member_targets"] = universe.directory(db, selection, now.date())
+    if fill:
+        payload["fill"] = fill
+    if (fill or retry) and payload.get("watchlist_symbols"):
+        selected = sorted({s for ds, _, group in targets if not fill or ds == fill for s in group})
+        payload["recovery_members"] = {
+            r["symbol"]: r["added_at"].isoformat()
+            for r in db.execute("SELECT symbol,added_at FROM watchlist_item WHERE symbol=ANY(%s)", (selected,))
+        }
+    members = [ds for ds, _, _ in targets if ds in universe.MEMBERS and (not fill or ds == fill)]
+    if selection.get("all_members") and members:
+        payload["member_targets"] = universe.directory(db, {**selection, "datasets": members}, now.date())
         if not payload["member_targets"]:
             return None
+    if retry:
+        payload["retry"] = retry
+        for ds, names in payload.get("member_targets", {}).items():
+            if ds in retry["scope"]:
+                failed = set(retry["scope"][ds].get("SH", []))
+                payload["member_targets"][ds] = [n for n in names if n in failed]
+                if not payload["member_targets"][ds]:
+                    raise ValueError("retry_unavailable")
     if snapshot:
         dataset, requested = snapshot
         if (OWNER.get(dataset) != code or dataset not in ("历史成分", "六类池")
@@ -386,6 +424,16 @@ def guard(db, task, progress):
     payload = task["payload"]
     if task.get("vendor") and not sources.allowed(db, task["vendor"], task.get("dataset")):
         raise Stopped
+    if members := payload.get("recovery_members"):
+        batch = task.get("recovery_batch", list(members))
+        current = db.execute(
+            "SELECT symbol,added_at FROM watchlist_item WHERE symbol=ANY(%s) ORDER BY symbol FOR SHARE",
+            (batch,),
+        ).fetchall()
+        if len(current) != len(batch) or any(
+            members.get(r["symbol"]) != r["added_at"].isoformat() for r in current
+        ):
+            raise Stopped
     if "quote_members" in payload:
         options = _quote_options(db)
         members = payload["quote_members"]
@@ -442,7 +490,10 @@ def gate(cfg, task, progress, source):
     while True:
         with cfg.db() as db:
             guard(db, task, progress)
-            acquired = reserve(db, source, task["payload"]["rate"])
+            rate = task["payload"]["rate"]
+            if "backoff" in task:
+                rate = task["backoff"].rate(source, task["dataset"], rate)
+            acquired = reserve(db, source, rate)
         if acquired:
             return
         time.sleep(0.5)
@@ -858,7 +909,7 @@ class CollectionClient(httpx.Client):
                     return response
                 response.close()
             # 租约只有 30 秒，长等待分段检查取消和配置变化，不持有连接。
-            remaining = self.delay
+            remaining = min(60, self.delay * 2**attempt)
             while remaining > 5:
                 time.sleep(5)
                 remaining -= 5
@@ -1184,6 +1235,11 @@ def _status_history(cfg, task, progress, masks, start):
 def run(cfg, task):
     """一个子项失败不覆盖其他子项，按 sync_cursor 水位增量拉取并无版本直更落库。"""
     plan = task["payload"]["selection"]
+    retry = task["payload"].get("retry")
+    backoff = task["backoff"] = reliability.Backoff()
+    if not reliability.has_space(cfg):
+        reliability.stop_for_space(cfg, task)
+        return
     source = ""
     end = datetime.fromisoformat(task["payload"]["end"]).date()
     fetcher = Fetcher(normalize)
@@ -1217,7 +1273,14 @@ def run(cfg, task):
         task["payload"].get("market_symbols" if wide or quotes else "watchlist_symbols") or []
     )
     initialize = task["payload"].get("initialize", False)
-    recurring = wide and not initialize and task.get("trigger_type") == "scheduled"
+    recurring = wide and not initialize and (
+        task.get("trigger_type") == "scheduled" or bool(retry and retry["recurring"])
+    )
+    if wide and task["payload"].get("fill"):
+        gap_start, gap_end = start, end
+    if task["payload"].get("fill") == "日线" and not wide:
+        gap_end = date.fromisoformat(task["payload"]["daily_end"])
+        gap_start = start_date(gap_end, plan["years"])
     if wide and not initialize:
         start = end
     repair = task["payload"].get("repair")
@@ -1235,7 +1298,9 @@ def run(cfg, task):
         stock = repair["symbol"]
         targets = [("日线", stock.split(".")[0], [stock])]
     else:
-        targets = resolve_targets(plan, watch_symbols)
+        targets = recovery.restrict(resolve_targets(plan, watch_symbols), retry)
+        if fill := task["payload"].get("fill"):
+            targets = [t for t in targets if t[0] == fill]
     parts = []
     event_markets: dict[str, list[str]] = {}
     # 同一计划先完成日线，再按证券分别计算，避免缺失输入被其他股票掩盖。
@@ -1279,6 +1344,11 @@ def run(cfg, task):
             part for part in current
             if part[0] != "交易状态" or "baostock" in candidates(plan["source"], part[0], part[1])
         ]
+        if retry:
+            phases = retry.get("phases", {})
+            current = [p for p in current if phases.get(p[0], {}).get(p[3]) != "history"]
+            history = [p for p in history if phases.get(p[0], {}).get(p[3]) != "current"]
+            history_index = len(current) + len(sparse)
         parts = current + sparse + history
     if not parts:
         results.append(
@@ -1327,11 +1397,16 @@ def run(cfg, task):
     outcomes = {}
     with CollectionClient(plan, before_retry, heartbeat) as client:
         for index, (ds, market, symbols, symbol) in enumerate(parts):
+            if index and index % 50 == 0 and not reliability.has_space(cfg):
+                reliability.stop_for_space(cfg, task)
+                return
             if batch_repairs:
                 # 任务内按单日复用修复路径，数据库中的冻结列表保持不变。
                 repair = task["payload"]["repair"] = batch_repairs[index]
             task.pop("vendor", None)
             task["dataset"] = ds
+            if task["payload"].get("recovery_members"):
+                task["recovery_batch"] = symbols
             if "quote_members" in task["payload"]:
                 task["quote_batch"] = symbols
             if policies:
@@ -1358,11 +1433,12 @@ def run(cfg, task):
                 gap_start = start_date(end, plan["years"]) if historical else end
                 gap_end = end - timedelta(days=1) if historical else end
             if ds == "行情快照" and not symbol and symbols and plan["source"] != "csv":
+                item["requested_symbols"] = symbols
                 item["symbol"] = f"{market} · {symbols[0]} 等 {len(symbols)} 只"
             results.append(item)
             cache["targets"] = plan.get("targets", {})
             if index in member_batches:
-                batch_names = member_batches[index]
+                batch_names = item["members"] = member_batches[index]
                 cache["targets"] = {universe.MEMBERS[ds]: batch_names}
                 item["symbol"] = f"{ds} · {batch_names[0]} 等 {len(batch_names)} 项"
             tracker.begin(index, item)
@@ -1482,15 +1558,15 @@ def run(cfg, task):
             if symbol and ds == "日线" and not repair and plan["source"] != "csv":
                 with cfg.db() as db:
                     shared = (
-                        single or wide
+                        single or wide or bool(task["payload"].get("fill"))
                         or db.execute(
                             "SELECT 1 FROM shared_dataset WHERE symbol=%s AND dataset='日线'", (symbol,)
                         ).fetchone()
                     )
                     if shared:
                         task["daily_ranges"] = universe.scheduled_gaps(
-                            db, ds, symbol, gap_start, gap_end, single=single, force=force,
-                        ) if recurring or single else universe.missing(
+                            db, ds, symbol, gap_start, gap_end, single=not wide, force=force,
+                        ) if recurring or single or (not wide and task["payload"].get("fill")) else universe.missing(
                             db,
                             symbol,
                             date.fromisoformat(task["payload"]["daily_end"]),
@@ -1557,6 +1633,9 @@ def run(cfg, task):
                     break
                 continue
             choices = candidates(plan["source"], ds, market)
+            # 全目录任务冻结东财分类，禁止用其他分类的同名板块补齐。
+            if index in member_batches:
+                choices = [v for v in choices if v == "akshare"]
             if historical and ds == "交易状态":
                 choices = [v for v in choices if v == "baostock"]
             if ds == "日线" and "daily_end" not in task["payload"]:
@@ -1566,6 +1645,10 @@ def run(cfg, task):
                 continue
             stopped = False
             for source in choices:
+                if backoff.blocked(source, ds):
+                    item["attempts"].append({"provider": source, "error": "circuit_open"})
+                    item["error"] = "circuit_open"
+                    continue
                 with cfg.db() as db:
                     if not sources.allowed(db, source, ds):
                         item["attempts"].append({"provider": source, "error": "source_disabled"})
@@ -1583,6 +1666,7 @@ def run(cfg, task):
                             partial(guard, task=task, progress=progress),
                             partial(gate, cfg, task, progress, source),
                         )
+                        backoff.record(source, ds, None)
                         # 备用入口成功后只在尝试明细中保留主来源的失败。
                         item.pop("error", None)
                     except Stopped:
@@ -1590,6 +1674,7 @@ def run(cfg, task):
                         stopped = True
                     except SourceError as exc:
                         item["error"] = str(exc)
+                        backoff.record(source, ds, str(exc))
                         if (
                             str(exc)
                             in {
@@ -1650,13 +1735,13 @@ def run(cfg, task):
                             gaps = indicators.chip_ranges(db, symbol, start, window_end)
                         if initialize and ds == "交易状态" and source == "baostock":
                             gaps = status_missing.get(symbol)
-                        if (recurring or single) and (ds in ("估值", "资金分档") or (
+                        if (recurring or single or (wide and task["payload"].get("fill"))) and (ds in ("估值", "资金分档") or (
                             ds == "交易状态" and source == "baostock"
                         )):
                             gaps = universe.scheduled_gaps(
                                 db, ds, symbol, gap_start, gap_end, single=single, force=force,
                             )
-                        if (recurring or single) and ds in (
+                        if (recurring or single or (wide and task["payload"].get("fill"))) and ds in (
                             "复权因子", "股本", "指标", "财报头", "财报原项", "预告快报", "分部经营", *STATEMENTS,
                         ):
                             limit = gap_end if single and ds in ("复权因子", "股本", "指标") else end
@@ -1723,7 +1808,7 @@ def run(cfg, task):
                     elif ds == "日历":
                         if calendar_window:
                             window_groups[calendar_window] = []
-                    elif source == "tencent" and ds in ("行情快照", "交易状态"):
+                    elif (source in ("tencent", "sina") and ds == "行情快照") or (source == "tencent" and ds == "交易状态"):
                         # 休市时返回最近交易日的快照，按真实报价日期去重。
                         window_groups[(end - timedelta(days=7), end)] = symbols
                     elif not symbols:
@@ -1818,7 +1903,7 @@ def run(cfg, task):
                     if latest_only and batch:
                         latest_day = max(r["d"] for r in batch)
                         batch = [r for r in batch if r["d"] == latest_day]
-                    if ds == "行情快照" and source == "tencent":
+                    if ds == "行情快照" and source in ("tencent", "sina"):
                         # 只记录响应中实收的证券与业务日，不把回看区间当成历史覆盖。
                         observed_days: dict[date, list[str]] = {}
                         for record in batch:
@@ -1839,7 +1924,11 @@ def run(cfg, task):
                     break
                 except Exception as exc:  # noqa: BLE001 -- 隔离适配器失败，绝不记录外部正文
                     attempt["error"] = item["error"] = _adapter_error(exc)
-                    if item["error"] == "identity" or (
+                    backoff.record(source, ds, item["error"])
+                    if source == "akshare" and item["error"] == "rate_limited":
+                        with cfg.db() as db:
+                            cooldown(db, source, retry_seconds(None))
+                    if item["error"] in {"identity", "source_rejected"} or (
                         isinstance(exc, httpx.HTTPStatusError)
                         and exc.response.status_code in (401, 403)
                     ):
@@ -1868,6 +1957,7 @@ def run(cfg, task):
                     stopped = True
                     item["error"] = "scope_changed"
                     break
+                backoff.record(source, ds, None)
                 item.update(received=len(batch), written=written)
                 if ds == "行情快照" and item.get("failed"):
                     item["error"] = "incomplete"

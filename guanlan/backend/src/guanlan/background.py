@@ -23,8 +23,12 @@ def _tick(cfg: Settings, role: str) -> float:
         after_close(cfg)
         return 60
     if role == "scheduler":
+        from .collection.reliability import compact
+
         with cfg.db() as db:
             jobs.schedule(db)
+        with cfg.db() as db:
+            compact(db, cfg.job_detail_days)
         jobs.score_after_close(cfg)
         return 60
     return 0 if jobs.run_one(cfg) else 1

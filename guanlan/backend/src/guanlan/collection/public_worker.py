@@ -35,6 +35,9 @@ def main() -> None:
             except (OSError, curl.exceptions.RequestException):
                 send("network_error")
                 raise
+            if getattr(response, "status_code", None) in (401, 403):
+                send("source_rejected")
+                raise ValueError("source_rejected")
             if getattr(response, "status_code", None) == 429:
                 send("rate_limited")
                 raise ValueError("rate_limited")
@@ -66,7 +69,11 @@ def main() -> None:
         import akshare
 
         name, params = json.loads(sys.stdin.readline())
-        spec = DATASETS[name]
+        alternate = {
+            "ths:行业日线": "stock_board_industry_index_ths",
+            "ths:概念日线": "stock_board_concept_index_ths",
+        }
+        function = alternate[name] if name in alternate else DATASETS[name].function
         if name == "深市ETF份额":
             # 锁定版 SDK 传递原始 xlsx 字节，pandas 3 要求文件对象。仅适配本次子进程。
             import pandas as pd
@@ -77,7 +84,7 @@ def main() -> None:
                 return read_excel(BytesIO(source) if isinstance(source, bytes) else source, *args, **kwargs)
 
             pd.read_excel = read_workbook
-        fn = getattr(akshare, spec.function)
+        fn = getattr(akshare, function)
         for i, kw in enumerate(params):
             report_seen = False
             try:

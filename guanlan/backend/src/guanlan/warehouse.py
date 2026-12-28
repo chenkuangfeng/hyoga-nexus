@@ -57,6 +57,7 @@ def engine():
     with duckdb.connect(
         config={
             "threads": 2,
+            "memory_limit": os.environ.get("GUANLAN_DUCKDB_MEMORY", "512MB"),
             "autoload_known_extensions": False,
             "autoinstall_known_extensions": False,
         }

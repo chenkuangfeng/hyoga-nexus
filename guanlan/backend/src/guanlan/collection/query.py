@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from .. import warehouse
 from ..market.windows import ZONE, start_date
+from .boards import subjects
 from .catalog import (
     GROUPS,
     OWNER,
@@ -134,15 +135,7 @@ def browse_scope(
 
     return {
         "source": scope["source"],
-        "subjects": (
-            scope.get("targets", {}).get(
-                DATASETS[dataset].scope, DEFAULTS.get(DATASETS[dataset].scope)
-            )
-            if dataset in DATASETS
-            and scope["source"] != "csv"
-            and not (scope.get("all_members") and dataset in ("行业成员", "概念成员"))
-            else None
-        ),
+        "subjects": subjects(dataset, scope),
         "markets": effective_markets,
         "symbols": effective_symbols,
         "filter": symbol.strip().upper(),

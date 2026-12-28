@@ -461,7 +461,7 @@ def test_daily_priority_and_retries(monkeypatch):
         assert [client.get("https://example.test").status_code for _ in range(4)] == [
             200, 429, 403, 401
         ]
-    assert events == [5, "gate", 5, "gate"]
+    assert events == [5, "gate", 5, "heartbeat", 5, "gate"]
 
 
 @pytest.mark.skipif(
@@ -2032,12 +2032,12 @@ def test_auto_routes_follow_execution(monkeypatch):
 
     monkeypatch.setattr(catalog, "HAS_BAOSTOCK", True)
     routes = query.catalog()["auto_routes"]
-    assert routes["日线"]["SH"] == ["eastmoney", "baostock", "tencent"]
+    assert routes["日线"]["SH"] == ["eastmoney", "baostock", "tencent", "sina"]
     assert routes["日线"]["BJ"] == ["tencent"]
-    assert routes["行业日线"]["SH"] == ["akshare"]
+    assert routes["行业日线"]["SH"] == ["akshare", "ths"]
     assert routes["技术指标"]["SH"] == ["local"]
     monkeypatch.setattr(catalog, "HAS_BAOSTOCK", False)
-    assert query.catalog()["auto_routes"]["日线"]["SH"] == ["eastmoney", "tencent"]
+    assert query.catalog()["auto_routes"]["日线"]["SH"] == ["eastmoney", "tencent", "sina"]
 
 
 def test_auto_disabled_and_empty_backup(cfg, browser, monkeypatch):

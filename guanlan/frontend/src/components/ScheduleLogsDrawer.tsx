@@ -37,7 +37,12 @@ const SKIP_LABELS: Record<string, string> = {
   no_new_bars: "没有新增日线",
 };
 
-const ITEM_ERROR_LABELS: Record<string, string> = {
+export const ITEM_ERROR_LABELS: Record<string, string> = {
+  circuit_open: "连续网络故障，入口暂时停用",
+  capacity: "仓库剩余空间不足",
+  invalid_response: "来源返回格式异常",
+  incomplete: "数据不完整",
+  identity: "证券身份不匹配",
   recovered: "异常后恢复",
   retry: "请求重试",
   missing_file: "缺少本地文件",
@@ -54,6 +59,7 @@ const ITEM_ERROR_LABELS: Record<string, string> = {
   network_error: "网络异常",
   scope_changed: "清单已变化",
   no_data: "该区间未返回数据",
+  closed_day: "执行截止日休市，区间未返回数据",
 };
 
 export function formatDuration(

@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True
     worker_concurrency: int = Field(default=1, ge=1, le=8)
 
+    min_free_mb: int = Field(default=512, ge=0)
+    job_detail_days: int = Field(default=90, ge=0)
+
     def db(self) -> "WarehouseConnection":
         """返回按事务使用的连接，离开上下文自动提交或回滚。"""
         from .warehouse import WarehouseConnection

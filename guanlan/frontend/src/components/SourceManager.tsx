@@ -47,7 +47,7 @@ const platforms: Record<string, { field: string; url: string; help: string }> =
       help: "登录 Tushare 后，在个人主页复制接口 Token，确认账号已开通 daily 权限。",
     },
   };
-const statuses: Record<string, string> = {
+export const statuses: Record<string, string> = {
   ok: "探测成功",
   waiting: "请求繁忙，请稍后再试",
   rate_limited: "请求受限，请稍后再试",

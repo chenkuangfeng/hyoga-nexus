@@ -33,6 +33,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   scope_changed: "授权范围已变化，请重新选择有效区间",
   no_historical_snapshot: "该实时来源不支持历史回放",
   source_disabled: "该来源已停用",
+  retry_unavailable: "上次执行或计划范围已变化，请刷新诊断",
   capacity: "容量不足，请检查磁盘保留量和在途预留",
   pools_unavailable: "请检查榜单日期、资金与榜单的来源设置及运行状态。",
   members_unavailable: "日期超出回溯范围、来源不可用或基础任务正在执行。",
@@ -84,7 +85,7 @@ export async function request<T = unknown>(
     headers: {
       "Content-Type": "application/json",
       "X-Guanlan": "1",
-      ...(needsIdempotency ? { "Idempotency-Key": crypto.randomUUID() } : {}),
+      ...(needsIdempotency ? { "Idempotency-Key": crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("") } : {}),
     },
     body: payload !== undefined ? JSON.stringify(payload) : undefined,
   });

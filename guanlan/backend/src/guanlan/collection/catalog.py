@@ -97,8 +97,8 @@ FEEDS = {
         "利率曲线": STOCK,
         "宏观发布": STOCK,
     },
-    "sina": {"分钟": STOCK, **dict.fromkeys(STATEMENTS, STOCK)},
-    "ths": dict.fromkeys(STATEMENTS, STOCK),
+    "sina": {"行业成员": "SH", "概念成员": "SH", "盘口快照": STOCK, "行情快照": STOCK, "日线": STOCK, "分钟": STOCK, **dict.fromkeys(STATEMENTS, STOCK)},
+    "ths": {"行业日线": "SH", "概念日线": "SH", **dict.fromkeys(STATEMENTS, STOCK)},
     "baostock": dict.fromkeys(
         ["日历", "日线", "估值", "复权因子", "交易状态", "证券", "公司行动", "历史成分"], STOCK
     ),

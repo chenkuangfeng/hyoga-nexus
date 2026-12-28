@@ -1,3 +1,4 @@
+import { ScheduleDiagnostics } from "../components/ScheduleDiagnostics";
 import { Popconfirm } from "antd";
 import { JobPoller, JobProgress } from "../components/JobProgress";
 import { SourceManager } from "../components/SourceManager";
@@ -90,6 +91,7 @@ export function JobsPage({
   );
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<ScheduleTask | null>(null);
+  const [inspecting, setInspecting] = useState("");
   const [logTask, setLogTask] = useState<ScheduleTask | null>(null);
   const [logFilter, setLogFilter] = useState<string>("all");
 
@@ -243,6 +245,15 @@ export function JobsPage({
                 <Tag color="default">空闲</Tag>
                 <Tag color={meta.color}>最近{meta.text}</Tag>
               </Space>
+              {task.outcome && (() => {
+                const {ok, empty, failed, pending} = task.outcome;
+                const total = ok + empty + failed + pending;
+                return total > 0 && <Tooltip title="本次执行按数据集统计，成功包含已覆盖项，部分失败按失败计">
+                  <div style={{fontSize: 12, marginTop: 5}}>
+                    成功 {ok}/{total} · 失败 {failed} · 无数据 {empty} · {Math.round(ok*100/total)}%
+                  </div>
+                </Tooltip>;
+              })()}
               <div style={{ marginTop: 4 }}>
                 <Typography.Text
                   type="secondary"
@@ -303,6 +314,7 @@ export function JobsPage({
                 {task.code === "universe" ? "更新当日" : "立即执行"}
               </Button>
             </Tooltip>
+            <Button type="link" size="small" onClick={() => setInspecting(task.code)}>采集诊断</Button>
             {task.code === "universe" && <Popconfirm title={`按名录补齐近 ${task.collection?.years ?? 5} 年行情？`}
               description="将逐股联网，可能耗时较长。停止后再次初始化可继续补齐。"
               okText="开始补齐" cancelText="取消" onConfirm={()=>onRunSchedule(task.code,true)}>
@@ -491,6 +503,13 @@ export function JobsPage({
         />
       )}
 
+      {inspecting && <ScheduleDiagnostics
+        key={inspecting}
+        task={schedules.find(t=>t.code===inspecting)}
+        names={catalog?.names ?? {}}
+        onRefresh={onRefresh}
+        onClose={()=>setInspecting("")}
+      />}
       <ScheduleConfigDrawer
         task={editingTask}
         watchSymbols={watchSymbols}

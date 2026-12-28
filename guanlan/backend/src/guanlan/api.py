@@ -636,10 +636,22 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             ).fetchone(),
         }
 
+    @app.get("/api/v1/schedules/{code}/diagnostics")
+    def diagnostics(code: str, db: Connection = authenticated):
+        """按计划读取最近执行明细，诊断期间不访问行情源。"""
+        from .collection.recovery import diagnose
+
+        result = diagnose(db, code)
+        if result is None:
+            raise HTTPException(404, "not_found")
+        return result
+
     @app.post("/api/v1/schedules/{code}/run", status_code=202)
     def run_schedule(
         code: str,
         initialize: bool = False,
+        retry_from: int | None = None,
+        fill: str | None = None,
         idempotency_key: str = Header(min_length=1, max_length=100),
         db: Connection = authenticated,
     ):
@@ -653,7 +665,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
             if selection and not supported(selection):
                 raise HTTPException(409, "unsupported_source")
             job_id = jobs.run_schedule_now(
-                db, code, idempotency_key, initialize=initialize
+                db, code, idempotency_key, initialize=initialize, retry_from=retry_from, fill=fill
             )
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc

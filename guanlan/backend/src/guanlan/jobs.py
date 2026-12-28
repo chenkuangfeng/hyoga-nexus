@@ -12,7 +12,7 @@ from .config import Settings
 
 
 def run_schedule_now(
-    db: Connection, code: str, idempotency_key: str, *, initialize=False
+    db: Connection, code: str, idempotency_key: str, *, initialize=False, retry_from=None, fill=None
 ) -> int | None:
     """按计划任务编码立即手动触发一次执行；任务不存在返回 None，空清单或忙碌抛 ValueError。"""
     row = db.execute(
@@ -25,10 +25,10 @@ def run_schedule_now(
             db,
             code,
             f"collection:{code}:"
-            + ("initialize:" if initialize else "manual:")
+            + (f"fill:{fill}:" if fill else f"retry:{retry_from}:" if retry_from is not None else "initialize:" if initialize else "manual:")
             + idempotency_key,
             "manual",
-            initialize=initialize,
+            initialize=initialize, retry_from=retry_from, fill=fill,
         )
         if not job_id:
             raise ValueError("busy_or_empty")

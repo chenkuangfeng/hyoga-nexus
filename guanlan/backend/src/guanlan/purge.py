@@ -40,6 +40,10 @@ def _clean_jobs(db: Connection, symbol: str) -> list[int]:
         if "repairs" in payload and "market_symbols" not in payload:
             payload["repairs"] = [r for r in payload["repairs"] if r["symbol"] != symbol]
         payload.get("quote_members", {}).pop(symbol, None)
+        payload.get("recovery_members", {}).pop(symbol, None)
+        for markets in payload.get("retry", {}).get("scope", {}).values():
+            for market, values in markets.items():
+                markets[market] = [s for s in values if s != symbol]
         for scope in (payload, payload.get("selection", {})):
             for key in ("symbols", "watchlist_symbols"):
                 if symbol in (scope.get(key) or []):
@@ -52,6 +56,8 @@ def _clean_jobs(db: Connection, symbol: str) -> list[int]:
                 or str(item.get("symbol", "")).split(" · ")[0] != symbol
             ]
             for item in result:
+                if isinstance(item, dict) and "requested_symbols" in item:
+                    item["requested_symbols"] = [s for s in item["requested_symbols"] if s != symbol]
                 if isinstance(item, dict) and isinstance(item.get("failed"), list):
                     item["failed"] = [s for s in item["failed"] if s != symbol]
         db.execute(

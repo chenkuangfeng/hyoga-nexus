@@ -141,7 +141,7 @@ def test_public_schedule(cfg, monkeypatch):
         coverage = client.get("datasets/行业日线/coverage").json()
         assert coverage["rows"][0]["records"] == 1
         assert client.put(
-            "research/options", json={"disabled": ["eastmoney"]}
+            "research/options", json={"disabled": ["eastmoney", "ths"]}
         ).is_success
         assert client.post(
             path + "/run", headers={"Idempotency-Key": "disabled"}

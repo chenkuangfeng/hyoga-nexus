@@ -10,6 +10,8 @@ def allowed(db, source: str, dataset: str | None = None) -> bool:
         .fetchone()["options"]
         .get("disabled", [])
     )
+    if source == "ths" and dataset in ("行业日线", "概念日线") and "akshare" in disabled:
+        return False
     if source in disabled:
         return False
     if source == "akshare" and dataset in DATASETS:

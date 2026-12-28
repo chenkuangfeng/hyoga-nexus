@@ -63,6 +63,8 @@ def sdk(call: Callable, name: str, params: list[dict]) -> Iterator[tuple[int, di
                     return
                 if msg == "network_error":
                     raise ConnectionError
+                if msg == "source_rejected":
+                    raise ValueError("source_rejected")
                 if msg == "rate_limited":
                     raise ValueError("rate_limited")
                 if msg == "gate":

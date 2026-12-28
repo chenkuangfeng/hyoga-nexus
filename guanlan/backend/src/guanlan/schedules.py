@@ -302,6 +302,36 @@ def _serialize_job_brief(row: dict | None) -> dict | None:
     }
 
 
+def _legacy_progress(db, jobs):
+    """旧任务没有分组进度，只聚合各计划最后一次的终态明细。"""
+    missing = {j["id"]: j for j in jobs if j and not j["dataset_progress"]
+               and j["state"] in ("partial", "failed", "succeeded")}
+    if not missing:
+        return
+    for row in db.execute(
+        """SELECT j.id,i->>'dataset' dataset,count(*) total,
+           count(*) FILTER (WHERE i->>'error' IS NULL) success,0 AS skipped,
+           count(i->>'error') failed,count(*) FILTER (WHERE i->>'error'='no_data') AS empty
+           FROM job j CROSS JOIN LATERAL jsonb_array_elements(j.result) i
+           WHERE j.id=ANY(%s) AND i ? 'dataset' GROUP BY 1,2""", (list(missing),)
+    ):
+        job = missing[row["id"]]
+        if not job["dataset_progress"]:
+            job["dataset_progress"] = []
+        job["dataset_progress"].append(row)
+
+
+def _outcome(progress):
+    """以数据集计数，合并同一数据集的当日与历史轮次，空返回与失败分列。"""
+    groups = {}
+    for row in progress:
+        empty = row.get("empty", 0)
+        rank = (3 if row["failed"] > empty else 2 if empty else
+                0 if row["success"] + row["skipped"] == row["total"] else 1)
+        groups[row["dataset"]] = max(groups.get(row["dataset"], 0), rank)
+    return {key: list(groups.values()).count(i) for i, key in enumerate(("ok", "pending", "empty", "failed"))}
+
+
 def _enrich_task(
     row: dict,
     active_job: dict | None,
@@ -346,6 +376,7 @@ def _enrich_task(
         "next_runs": preview_runs,
         "active_job": _serialize_job_brief(active_job),
         "latest_job": _serialize_job_brief(latest_job),
+        "outcome": _outcome((latest_job or {}).get("dataset_progress") or []),
     }
 
 
@@ -374,12 +405,13 @@ def list_tasks(db: Connection, now: datetime | None = None) -> list[dict]:
     ).fetchall()
     latest_rows = db.execute(
         """SELECT DISTINCT ON (schedule_code)
-                  id,kind,schedule_code,trigger_type,created,finished_at,state,progress,error
+                  id,kind,schedule_code,trigger_type,created,finished_at,state,progress,error,dataset_progress
            FROM job
            WHERE schedule_code IS NOT NULL
            ORDER BY schedule_code, id DESC"""
     ).fetchall()
 
+    _legacy_progress(db, latest_rows)
     active_map = {r["schedule_code"]: r for r in active_rows}
     latest_map = {r["schedule_code"]: r for r in latest_rows}
     return [
@@ -408,12 +440,13 @@ def get_task(db: Connection, code: str, now: datetime | None = None) -> dict | N
         (code,),
     ).fetchone()
     latest = db.execute(
-        """SELECT id,kind,schedule_code,trigger_type,created,finished_at,state,progress,error
+        """SELECT id,kind,schedule_code,trigger_type,created,finished_at,state,progress,error,dataset_progress
            FROM job
            WHERE schedule_code=%s
            ORDER BY id DESC LIMIT 1""",
         (code,),
     ).fetchone()
+    _legacy_progress(db, [latest])
     return _enrich_task(row, active, latest, current)
 
 

@@ -59,6 +59,8 @@ class DatasetProgress:
             else "success"
         )
         row[status] += 1
+        if item.get("error") == "no_data":
+            row["empty"] = row.get("empty", 0) + 1
         errors = [a for a in item["attempts"] if a.get("error")]
         if item.get("error") and (not errors or errors[-1]["error"] != item["error"]):
             errors.append({"error": item["error"]})

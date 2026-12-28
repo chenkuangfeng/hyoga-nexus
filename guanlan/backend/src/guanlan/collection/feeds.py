@@ -13,7 +13,16 @@ from urllib.parse import urlencode
 
 from ..market.providers.bse import quote_symbol
 from ..market.windows import ZONE
-from . import bao_worker, calendars, events, feeds_ext, hongkong, licensed, public
+from . import (
+    bao_worker,
+    boards,
+    calendars,
+    events,
+    feeds_ext,
+    hongkong,
+    licensed,
+    public,
+)
 from .catalog import STATEMENTS
 
 
@@ -573,11 +582,70 @@ def statement(symbol, period, pairs, **metadata):
     return result
 
 
+def _sina_quotes(call, symbols, *, depth=False):
+    """按响应变量核对沪深代码，成交量为股、成交额为元，空记录留给缺项检查。"""
+    codes = {s.lower().replace(".", ""): s for s in symbols}
+    if not codes:
+        return
+    response = call("https://hq.sinajs.cn/list=" + ",".join(codes),
+                    headers={"Referer": "https://finance.sina.com.cn/"})
+    for line in response.content.decode("gb18030").splitlines():
+        if not line.strip():
+            continue
+        match = re.fullmatch(r'var hq_str_([a-z]{2}[0-9]{6})="([^"]*)";?', line.strip())
+        if not match or match[1] not in codes:
+            raise ValueError("identity")
+        symbol = codes.pop(match[1])
+        if not match[2]:
+            continue
+        fields = match[2].split(",")
+        stamp = datetime.fromisoformat(fields[30] + "T" + fields[31]).replace(tzinfo=ZONE)
+        if depth:
+            for side, offset in (("buy", 10), ("sell", 20)):
+                for level in range(5):
+                    volume, price = fields[offset + 2*level:offset + 2*level + 2]
+                    for suffix, value in (("", price), ("_vol", volume)):
+                        yield public.map_row("盘口快照", symbol, stamp.date(), {
+                            "item": f"{side}_{level+1}{suffix}", "value": value, "报价时间": stamp.isoformat(),
+                        })
+            continue
+        if Decimal(fields[3]) <= 0:
+            continue
+        yield {
+            "security_id": symbol, "quote_at": stamp.isoformat(), "name": fields[0],
+            "open": fields[1], "prev_close": fields[2], "last": fields[3],
+            "high": fields[4], "low": fields[5], "cum_volume": fields[8], "cum_amount": fields[9],
+        }
+
+
 def sina(call, ds, market, symbols, start, end, cache):
-    """新浪五分钟线仅读取 JSONP 数据段，不执行脚本。三表独立保留披露日。"""
+    """沪深快照与不复权日线备用入口。JSONP 只解析数组，三表独立保留披露日。"""
+    if ds in ("行业成员", "概念成员"):
+        yield from boards.members(call, ds, end, cache)
+        return
+    if ds in ("行情快照", "盘口快照"):
+        yield from _sina_quotes(call, symbols, depth=ds == "盘口快照")
+        return
     for symbol in symbols:
         key = symbol.lower().replace(".", "")
         base = "https://quotes.sina.cn/cn/api/"
+        if ds == "日线":
+            # 接口只能按最新 N 条返回，达到上限且未覆盖起点不能推进历史水位。
+            length = min(1970, max(2, (datetime.now(ZONE).date() - start).days + 2))
+            text = call(
+                base + "jsonp_v2.php/=/CN_MarketDataService.getKLineData",
+                params={"symbol": key, "scale": 240, "ma": "no", "datalen": length},
+            ).text
+            rows = json.loads(text.split("=(", 1)[1].split(");", 1)[0])
+            if len(rows) >= 1970 and min(day(r["day"]) for r in rows) > str(start):
+                raise ValueError("incomplete")
+            for row in rows:
+                trade_day = day(row["day"])
+                if str(start) <= trade_day <= str(end):
+                    yield dict(security_id=symbol, trade_date=trade_day, adjust="none",
+                               volume_unit="share", raw_volume=row["volume"],
+                               **{k: row[k] for k in ("open", "high", "low", "close", "volume")})
+            continue
         if ds == "分钟":
             # 新浪只返回最近 N 根。按请求起点到实际今天估算，留足每天 48 根及集合竞价。
             days = max(1, (datetime.now(ZONE).date() - start).days + 1)
@@ -618,7 +686,10 @@ def sina(call, ds, market, symbols, start, end, cache):
 
 
 def ths(call, ds, market, symbols, start, end, cache):
-    """同花顺财务矩阵按报告期转行，列数不符时拒绝整批。"""
+    """同花顺板块按独立主体保存，财务矩阵按报告期转行。"""
+    if ds in ("行业日线", "概念日线"):
+        yield from boards.history(call, ds, start, end, cache)
+        return
     for symbol in symbols:
         code = symbol.split(".")[1]
         data = json.loads(

@@ -63,6 +63,7 @@ export interface TaskScope {
 }
 
 export interface ScheduleTask {
+  outcome?: {ok: number; pending: number; failed: number; empty: number};
   requests_per_minute?: number | null;
   code: string;
   name: string;
