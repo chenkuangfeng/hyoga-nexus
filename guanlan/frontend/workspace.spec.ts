@@ -234,6 +234,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   let finishJob = false;
   const autoQuotes: string[][] = [];
   const records: string[] = [];
+  let savedDocument = false;
 
   await page.route("**/api/v1/**", async (route) => {
     const req = route.request();
@@ -358,6 +359,23 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         scoreDetails:[{indicator:"ma",condition:"收盘 > MA5",matched:true,score:3,maxScore:3,values:{收盘:420}}],
         riskDetails:[{reason:"短期乖离",points:4,deduction:4,values:{乖离:0.1},note:""}]
       }]}})
+    }
+    if (path.startsWith("research/documents/HK.00700")) {
+      const candidate = {token:"confirmed",provider:"cninfo",source_id:"123",published:"2025-01-01",metadata:{title:"示例年报",url:"https://static.cninfo.com.cn/123.pdf",dataset:"文件"}};
+      if (req.method() === "POST") {
+        expect(req.postDataJSON()).toEqual({token:"confirmed"});
+        savedDocument=true;
+        return route.fulfill({json:{id:1}});
+      }
+      if (req.method() === "DELETE") {
+        savedDocument=false;
+        return route.fulfill({json:{ok:true}});
+      }
+      if (path.endsWith("/search")) {
+        expect(url.searchParams.get("q")).toBe("营收");
+        return route.fulfill({json:{positive:[],risk:[{id:1,page_no:2,part:1,title:"示例年报",passage:"营收下降风险",citation:"[ID:1.2.1]"}],match:[]}});
+      }
+      return route.fulfill({json:{candidates:[candidate],versions:savedDocument?[{...candidate,id:1,digest:"abc",enabled:true,pages:2,status:"ready",created_at:"2025-01-02"}]:[]}});
     }
     if (path === "research/fundamentals/HK.00700") {
       const missing = url.searchParams.has("report_period");
@@ -928,6 +946,19 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   }
   await expect(page.getByRole("tab", { name: /行情明细|板块行业/ })).toHaveCount(0);
 
+  await page.getByRole("tab", { name: "原文库" }).click();
+  await page.getByRole("tab", { name: /候选原文/ }).click();
+  await page.getByRole("button", { name: "采集 PDF" }).click();
+  await page.getByRole("button", { name: "授权并采集" }).click();
+  await page.getByRole("tab", { name: "已入库（1）" }).click();
+  await page.getByLabel("原文关键词").fill("营收");
+  await page.getByLabel("原文关键词").press("Enter");
+  await expect(page.getByText("营收下降风险")).toBeVisible();
+  await expect(page.getByText("[ID:1.2.1]")).toBeVisible();
+  await page.getByRole("button", { name: /撤\s*权/ }).click();
+  await page.getByRole("button", { name: "撤销并删除" }).click();
+  await expect(page.getByRole("tab", { name: "已入库（0）" })).toBeVisible();
+  await expect(page.getByText("营收下降风险")).toHaveCount(0);
   await page.getByRole("tab", { name: "资金", exact: true }).click();
   const capital = page.locator(".gl-capital .gl-fact");
   await expect(capital).toHaveCount(4);

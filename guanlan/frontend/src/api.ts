@@ -14,6 +14,8 @@ export const queryClient = new QueryClient({
 });
 
 const ERROR_MESSAGES: Record<string, string> = {
+  document_changed: "索引已变化或来源已停用，请刷新候选列表",
+  document_unavailable: "原文不可用，请检查来源、文件格式及大小限制",
   score_busy:"该版本正在计算，请稍后重试",
   score_version_missing:"评分版本不存在",
   score_version_exists:"版本已存在，请另选版本号",
@@ -71,6 +73,7 @@ export async function request<T = unknown>(
     queryClient.removeQueries({ queryKey: ["market"] });
     queryClient.removeQueries({ queryKey: ["collection"] });
     queryClient.removeQueries({ queryKey: ["reviews"] });
+    queryClient.removeQueries({ queryKey: ["documents"] });
     queryClient.removeQueries({ queryKey: ["sentiment"] });
     queryClient.setQueryData(["workspace"], null);
     return null;

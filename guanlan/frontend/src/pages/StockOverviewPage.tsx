@@ -1,3 +1,4 @@
+import { Documents } from "./Documents";
 import { datasetLabel } from "../collection";
 import { numeric } from "./trend";
 import { FinancialPanel } from "./FinancialPanel";
@@ -474,6 +475,7 @@ export function StockOverviewPage({
               ),
             },
             topic("公告", ["事件索引", "公司行动", "风险事件"]),
+            { key: "原文库", label: "原文库", children: <Documents key={symbol} symbol={symbol} /> },
             topic("新闻", ["个股新闻"]),
             topic(
               "龙虎榜",

@@ -19,6 +19,7 @@ dependencies = [
  "duckdb>=1.4,<2",
  "pytz>=2026.6",
  "pypinyin>=0.53,<1",
+ "pypdf>=6.10,<7",
 ]
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.12"]

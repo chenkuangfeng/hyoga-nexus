@@ -32,7 +32,7 @@ POST /api/v1/watchlist/items/{symbol}/collect 返回任务编号和复用标记�
 
 ## 3. 专题设计索引
 
-- [双市场 PIT 数据底座与公开 PDF 语料自动采集](design/data-and-corpus.md)：TET 多源降级适配器、A 股/港股口径差异、10 年 PIT 存储及巨潮/披露易/东财/经济通公开语料安全入库流水线。
+- [双市场 PIT 数据底座与公开 PDF 语料自动采集](design/data-and-corpus.md)：TET 多源降级适配器、A 股/港股口径差异、10 年 PIT 存储及个股 PDF 授权采集、版本管理及页内证据检索。
 - [零幻觉计算内核、AST 因子实验室与双引擎回测](design/compute-and-backtesting.md)：引用式估值与组合优化、纯 NumPy 筹码算法、白名单 AST 因子与已发布模型推理、A 股与港股差异化交易规则回测引擎。
 - [五档投研编排、技能矩阵与事后结算闭环](design/agent-and-skills.md)：L1–L5 自适应研究流程、质量门禁与风控一票否决、16 个内置技能（含 20 套 YAML 战法与 12 大师画像）、自动化盯盘及 `T+N` 贝叶斯/IC 记分卡进化闭环。
 

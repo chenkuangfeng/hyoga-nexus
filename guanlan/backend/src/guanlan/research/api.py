@@ -1,18 +1,27 @@
 """工作台会话限定的来源管理与质量检查接口。"""
 
 from datetime import date, datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Response
 from psycopg import Connection
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..collection import licensed
 from ..collection.catalog import FEEDS
 from ..market.windows import ZONE
 from ..service import audit
 from ..watchlist import SymbolStr
-from . import fundamentals, probes, quality
+from . import documents, fundamentals, probes, quality
+
+VersionId = Annotated[int, Path(gt=0, lt=2**63)]
+
+
+class DocumentGrant(BaseModel, extra="forbid"):
+    """仅接受服务端签发的单篇索引摘要。"""
+
+    token: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class Options(BaseModel, extra="forbid"):
@@ -24,6 +33,46 @@ class Options(BaseModel, extra="forbid"):
 def router(authenticated, cfg):
     """共享工作台身份、写请求校验和事务范围。"""
     api = APIRouter(prefix="/api/v1/research")
+
+    @api.get("/documents/{symbol}")
+    def library(symbol: SymbolStr, db: Connection = authenticated):
+        return {
+            "candidates": documents.candidates(db, symbol),
+            "versions": documents.versions(db, symbol),
+        }
+
+    @api.post("/documents/{symbol}")
+    def acquire(
+        symbol: SymbolStr, grant: DocumentGrant, db: Connection = authenticated
+    ):
+        return documents.collect(db, symbol, grant.token)
+
+    @api.get("/documents/{symbol}/search")
+    def evidence(
+        symbol: SymbolStr,
+        as_of: date,
+        q: str = Query(min_length=1, max_length=100),
+        version: int | None = Query(None, gt=0, lt=2**63),
+        db: Connection = authenticated,
+    ):
+        return documents.search(db, symbol, as_of, q, version)
+
+    @api.get("/documents/{symbol}/{version}")
+    def original(symbol: SymbolStr, version: VersionId, db: Connection = authenticated):
+        return Response(
+            documents.original(db, symbol, version),
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{symbol}-{version}.pdf"',
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "sandbox",
+            },
+        )
+
+    @api.delete("/documents/{symbol}/{version}")
+    def revoke(symbol: SymbolStr, version: VersionId, db: Connection = authenticated):
+        documents.revoke(db, symbol, version)
+        return {"ok": True}
 
     @api.get("/fundamentals/{symbol}")
     def snapshot(

@@ -4,7 +4,7 @@
 
 「我的分析」提供[策略选股](docs/design/screening.md)、[市场情绪](docs/design/research.md#轻量市场情绪)及[盘后复盘](docs/design/review.md)，「数据中心」提供[股票信息](docs/design/grouped-collection.md#股票信息与全市场快照)、[数据监控](docs/design/coverage.md)和数据浏览。
 
-[来源管理和质量报告](docs/design/research.md)分别位于计划任务与数据浏览。升级前停止旧服务并备份，再运行 `uv run alembic upgrade head`。迁移 020 导出[十项行情和指标](docs/design/warehouse.md)到本地 Parquet，021 删除空模板与旧日线视图，模板非空则中止。022 每股只保留最新行情快照，回退无法恢复已删除的旧快照，需使用升级前的备份。024 将每日估值、交易状态和技术评分（含最新记录）写入同一文件仓库，校验后删除 PostgreSQL 原表。027 保留原有计划配置和成绩，后台分批回放以补齐技术指标。028 为任务增加[数据集执行摘要](docs/design/grouped-collection.md#执行与查询)。029 新增复盘快照、个人研究记录、案例和提醒。各组按[实收和采集水位](docs/design/incremental-collection.md)续采。升级前须确认运行账号可写仓库目录，有足够空间容纳旧库、导出文件和临时数据。
+[来源管理和质量报告](docs/design/research.md)分别位于计划任务与数据浏览。升级前停止旧服务并备份，再运行 `uv run alembic upgrade head`。迁移 020 导出[十项行情和指标](docs/design/warehouse.md)到本地 Parquet，021 删除空模板与旧日线视图，模板非空则中止。022 每股只保留最新行情快照，回退无法恢复已删除的旧快照，需使用升级前的备份。024 将每日估值、交易状态和技术评分（含最新记录）写入同一文件仓库，校验后删除 PostgreSQL 原表。027 保留原有计划配置和成绩，后台分批回放以补齐技术指标。028 为任务增加[数据集执行摘要](docs/design/grouped-collection.md#执行与查询)。029 新增复盘快照、个人研究记录、案例和提醒。030 新增[个股原文库](docs/design/data-and-corpus.md#3-个股原文库)，按篇授权下载的 PDF 和正文随 PostgreSQL 备份。各组按[实收和采集水位](docs/design/incremental-collection.md)续采。升级前须确认运行账号可写仓库目录，有足够空间容纳旧库、导出文件和临时数据。
 
 ## 在另一台 PC 上从源码调试
 

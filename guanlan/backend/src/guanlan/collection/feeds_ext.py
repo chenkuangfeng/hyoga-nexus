@@ -635,11 +635,15 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
             ).json()
             for row in res.get("data") or []:
                 info_code = str(row.get("infoCode") or "")
-                pdate = _day(row.get("publishDate") or end)
+                if str(row.get("stockCode") or code) != code or not row.get("publishDate"):
+                    continue
+                pdate = _day(row["publishDate"])
                 fy = int(str(row.get("predictThisYear") or pdate[:4])[:4])
                 yield {
                     "security_id": symbol,
                     "report_id": info_code or f"{symbol}/{pdate}/{row.get('title','')[:24]}",
+                    "title": row.get("title"),
+                    "published_at": row["publishDate"],
                     "fiscal_year": fy,
                     "as_of": pdate,
                     "institution": row.get("orgSName"),
@@ -719,6 +723,8 @@ def cninfo_ext(call, ds, market, symbols, start, end, cache):
             },
         ).json()
         for item in result.get("announcements") or []:
+            if item.get("secCode", code) != code or item.get("orgId", org) != org:
+                raise ValueError("identity")
             doc = str(item["announcementId"])
             title = re.sub("<[^>]+>", "", html.unescape(item["announcementTitle"]))
             stamp = datetime.fromtimestamp(int(item["announcementTime"]) / 1000, ZONE)

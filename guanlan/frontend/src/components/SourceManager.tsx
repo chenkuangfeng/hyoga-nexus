@@ -83,7 +83,8 @@ export function SourceManager({ names }: { names?: Record<string, string> }) {
       disabled
         ? request("research/options", "PUT", { disabled })
         : request<{ status: string }>("research/probe/" + name, "POST"),
-    onSuccess: async (result) => {
+    onSuccess: async (result, variables) => {
+      if (variables.disabled) await queryClient.invalidateQueries({ queryKey: ["documents"] });
       if (
         result &&
         typeof result === "object" &&
