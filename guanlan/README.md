@@ -91,6 +91,10 @@ GUANLAN_WORKER_CONCURRENCY=1
 
 参阅 [Linux 单机部署](docs/linux.md)，包含数据库配置、账号初始化、systemd 常驻服务、SSH 访问和迁移。
 
+## 远程 Docker 发布
+
+在仓库根目录执行 `./guanlan/scripts/deploy.sh`。服务器要求、登录和备份见[通过 SSH 发布观澜](docs/deploy.md)。
+
 ## 本机 Docker Compose
 
 升级旧版时先停用原 worker、scheduler 容器，避免重复运行。新安装在本目录运行。首次生成的 .env 包含独立数据库密码和加密主密钥，必须单独安全备份，不要重新生成覆盖。
