@@ -11,6 +11,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from fastapi.encoders import jsonable_encoder
 from psycopg import Connection
+from psycopg.errors import UndefinedColumn, UndefinedTable
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, model_validator
 
@@ -266,22 +267,26 @@ def router(authenticated):
 
     @api.get("")
     def index(db: Connection = authenticated):
-        return {
-            "symbols": list_symbols(db),
-            "weights": WEIGHTS,
-            "stock_weights": STOCK,
-            "theme_weights": THEME,
-            "records": records(db, datetime.now(ZONE).date()),
-            "versions": db.execute(
-                """SELECT id,market,day,scope,created_at,payload->'spec'->'symbols' AS symbols FROM review_snapshot ORDER BY id DESC LIMIT 200"""
-            ).fetchall(),
-            "cases": db.execute(
-                "SELECT id,snapshot_id,judgment,symbols,criteria,revealed_at FROM review_case ORDER BY id DESC LIMIT 200"
-            ).fetchall(),
-            "alerts": db.execute(
-                "SELECT * FROM review_alert ORDER BY id DESC LIMIT 100"
-            ).fetchall(),
-        }
+        """缺表或缺列时提示核对迁移，保持事务回滚，不将异常当成空目录。"""
+        try:
+            return {
+                "symbols": list_symbols(db),
+                "weights": WEIGHTS,
+                "stock_weights": STOCK,
+                "theme_weights": THEME,
+                "records": records(db, datetime.now(ZONE).date()),
+                "versions": db.execute(
+                    """SELECT id,market,day,scope,created_at,payload->'spec'->'symbols' AS symbols FROM review_snapshot ORDER BY id DESC LIMIT 200"""
+                ).fetchall(),
+                "cases": db.execute(
+                    "SELECT id,snapshot_id,judgment,symbols,criteria,revealed_at FROM review_case ORDER BY id DESC LIMIT 200"
+                ).fetchall(),
+                "alerts": db.execute(
+                    "SELECT * FROM review_alert ORDER BY id DESC LIMIT 100"
+                ).fetchall(),
+            }
+        except (UndefinedTable, UndefinedColumn) as exc:
+            raise HTTPException(503, "review_schema_unavailable") from exc
 
     @api.post("/records")
     def save(data: Record, db: Connection = authenticated):

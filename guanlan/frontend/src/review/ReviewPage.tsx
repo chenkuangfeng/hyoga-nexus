@@ -143,12 +143,25 @@ export function ReviewPage({ active }: { active: boolean }) {
       message.success("已保存");
     });
   }
-  if (!data)
+  if (!data && index.isError)
     return (
-      <Card loading={index.isLoading}>
-        {index.isError ? "复盘目录读取失败" : "正在载入"}
-      </Card>
+      <Alert
+        type="error"
+        showIcon
+        message="复盘目录读取失败"
+        description={
+          index.error instanceof TypeError
+            ? "无法连接复盘接口，请检查网络和观澜 API 服务。"
+            : index.error.message
+        }
+        action={
+          <Button loading={index.isFetching} onClick={() => void index.refetch()}>
+            重新加载
+          </Button>
+        }
+      />
     );
+  if (!data) return <Card loading>正在载入</Card>;
   const id = snapshot?.id,
     r = snapshot?.payload;
   const patch = (next: Partial<Scope>) => setSpec({ ...spec, ...next });

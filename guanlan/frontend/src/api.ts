@@ -49,6 +49,23 @@ const ERROR_MESSAGES: Record<string, string> = {
   not_found: "请求的记录不存在或已被移除",
 };
 
+/** 目录出错时只暴露状态、已知错误含义和服务端请求编号，不透传响应正文。 */
+function reviewDirectoryError(response: Response, code?: string) {
+  const id = response.headers.get("X-Request-Id");
+  const reason =
+    code === "review_schema_unavailable"
+      ? "复盘所需的表或字段不可用。请核对观澜数据库连接和迁移版本（复盘表始于 029）。"
+      : response.status === 404
+        ? "没有找到复盘接口，请核对前后端版本和代理地址。"
+        : response.ok
+          ? "接口未返回有效 JSON，请检查 /api 代理配置。"
+          : "请查看观澜 API 日志。若没有对应请求，请检查前端代理和后端连接。";
+  return new Error(
+    `GET /api/v1/reviews · HTTP ${response.status} · ${reason}` +
+      (id && /^[a-f0-9]{32}$/.test(id) ? " 请求编号 " + id : ""),
+  );
+}
+
 /**
  * 只向同源 `/api/v1/` 服务发起请求。
  * 自动附加 `X-Guanlan` 防跨站请求伪造头及任务提交幂等键；
@@ -82,9 +99,13 @@ export async function request<T = unknown>(
     return null;
   }
 
-  const body = (await response.json()) as { detail?: string } & T;
+  const body = (await response.json().catch((error) => {
+    if (path === "reviews") throw reviewDirectoryError(response);
+    throw error;
+  })) as { detail?: string } & T;
   if (!response.ok) {
     const detail = typeof body?.detail === "string" ? body.detail : "";
+    if (path === "reviews") throw reviewDirectoryError(response, detail);
     throw new Error(ERROR_MESSAGES[detail] ?? "服务暂不可用");
   }
   return body;
