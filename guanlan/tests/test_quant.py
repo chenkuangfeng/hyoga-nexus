@@ -80,3 +80,52 @@ def test_quant(cfg):
             assert rec["state"] == "done", rec
             if kind == "optimize":
                 assert len(rec["result"]["trials"]) == 3
+
+
+def sample_panel(n=240):
+    """特征中人为注入可学习的持续收益，验证时间切分与方向。"""
+    dates = pd.date_range("2023-01-01", periods=n).date
+    cols = [f"SH.6{i:05}" for i in range(32)]
+    rng = np.random.default_rng(42)
+    r = rng.normal(0.001, 0.002, (n, 32)) + np.linspace(-0.005, 0.005, 32)
+    close = pd.DataFrame(10 * np.cumprod(1 + r, axis=0), index=dates, columns=cols)
+    f = {
+        "open": close.shift().fillna(10),
+        "high": close * 1.02,
+        "low": close * 0.98,
+        "close": close,
+        "vwap": close * 0.99,
+        "volume": close * 10000,
+    }
+    raw = {**f, "amount": close * 1e8, "turnover": close * 0 + 0.04}
+    return f, raw, close.rolling(21).count() == 21
+
+
+def test_market(cfg):
+    import pytest
+
+    pytest.importorskip("lightgbm")
+    from guanlan.quant.training import install, market, read_model
+    from guanlan.selection.engine import Rules
+
+    inputs = sample_panel()
+    with cfg.db() as db:
+        result, artifact, history = market(db, inputs, Rules())
+        assert result["passed"] and len(result["folds"]) == 3
+        for segment in result["folds"]:
+            assert (
+                pd.Timestamp(segment["start"]) - pd.Timestamp(segment["through"])
+            ).days > 5
+        db.execute(
+            "INSERT INTO quant_experiment(request,state,result) VALUES('{}','done','{\"passed\":true}')"
+        )
+        install(db, 1, "market", inputs[0]["close"].index[-1], artifact, history)
+        assert (
+            read_model(db.execute("SELECT * FROM quant_model").fetchone()) == artifact
+        )
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("login", json={"password": "test-password"}).is_success
+        assert c.post("quant/models/1/release?enabled=true").is_success
+        assert c.get("quant").json()["models"][0]["active"]
+        assert c.post("quant/models/1/release?enabled=false").is_success

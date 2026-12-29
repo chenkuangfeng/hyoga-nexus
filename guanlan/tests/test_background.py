@@ -57,6 +57,8 @@ def test_drain_and_retry(cfg, monkeypatch):
     finished = []
 
     def tick(*args):
+        if args[1] == "quant":
+            return 60
         started.wait()
         if not release.wait(4):
             raise RuntimeError
@@ -74,6 +76,8 @@ def test_drain_and_retry(cfg, monkeypatch):
         attempts = []
 
         def flaky(*args):
+            if args[1] == "quant":
+                return 60
             attempts.append(1)
             if len(attempts) == 1:
                 raise RuntimeError

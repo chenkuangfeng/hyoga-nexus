@@ -2,6 +2,7 @@
 
 import logging
 
+from ..quant.models import fit_model, infer, project, training_days
 from .factors import NAMES
 from .lab import diagnostics
 
@@ -12,10 +13,9 @@ def predict(train: list, today: list, omit: str = "") -> dict:
     dates = sorted({r["day"] for r in train})
     if len(dates) < 65 or len(train) < 300:
         return {**fallback, "reason": "双模型至少需要 65 个样本日、300 条结算"}
+    allowed = set(training_days(dates, len(dates) - 20, "dragon"))
     fit = [
-        r
-        for r in train
-        if r["day"] < dates[-22] and r.get("exit", r["day"]) < dates[-20]
+        r for r in train if r["day"] in allowed and r.get("exit", r["day"]) < dates[-20]
     ]
     calibration = [r for r in train if r["day"] >= dates[-20]]
     if (
@@ -55,49 +55,29 @@ def _fit(fit: list, calibration: list, today: list, columns: list) -> tuple:
     from sklearn.linear_model import LogisticRegression
 
     def matrix(rows):
-        return np.array([r["features"] for r in rows], dtype=float)[:, columns]
+        return project([r["features"] for r in rows], columns)
 
     x = matrix(fit)
     y = np.array([r["profit"] for r in fit])
-    opts = {
-        "n_estimators": 48,
-        "max_depth": 4,
-        "verbosity": -1,
-        "n_jobs": 1,
-        "random_state": 42,
-    }
-    first = lgb.LGBMClassifier(**opts).fit(x, y > 0).booster_
-    second = cb.CatBoostClassifier(
-        iterations=48,
-        depth=4,
-        thread_count=1,
-        verbose=False,
-        allow_writing_files=False,
-        random_seed=42,
-    ).fit(x, y > 0)
+    first = fit_model(x, y > 0, binary=True)
+    second = fit_model(x, y > 0, algo="CatBoost", binary=True)
 
     def raw(a):
-        return (
-            (
-                first.predict(a, num_threads=1)
-                + second.predict_proba(a, thread_count=1)[:, 1]
-            )
-            / 2
-        ).reshape(-1, 1)
+        return ((infer(first, a) + infer(second, a)) / 2).reshape(-1, 1)
 
     cal = LogisticRegression().fit(
         raw(matrix(calibration)), [r["profit"] > 0 for r in calibration]
     )
     z = matrix(today)
     win = cal.predict_proba(raw(z))[:, 1]
-    gain = lgb.LGBMRegressor(**opts).fit(x, y).booster_.predict(z, num_threads=1)
+    gain = infer(fit_model(x, y), z)
     risk = (
-        lgb.LGBMClassifier(**opts).fit(x, y <= -5).booster_.predict(z, num_threads=1)
+        infer(fit_model(x, y <= -5, binary=True), z)
         if len(set(y <= -5)) == 2
         else np.full(len(z), float(np.mean(y <= -5)))
     )
-    single = first.predict(z, num_threads=1)
-    cat = second.predict_proba(z, thread_count=1)[:, 1]
+    single = infer(first, z)
+    cat = infer(second, z)
     importance = np.mean(
         abs(
             first.predict(matrix(calibration), pred_contrib=True, num_threads=1)[:, :-1]

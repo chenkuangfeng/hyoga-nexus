@@ -55,6 +55,15 @@ type Run = { id: number; day: string; bj: boolean };
 type Detail = {
   day: string;
   report: {
+    prediction?: {
+      error?: string;
+      model?: number;
+      through?: string;
+      values?: Record<
+        string,
+        { base: number; total: number; correction?: number }
+      >;
+    };
     pool: Candidate[];
     counts: Record<string, number>;
     rules: Rules;
@@ -239,6 +248,19 @@ export function SelectionPage({
                 ? "对比同参数上期 " + data.prior.day
                 : "暂无同参数上期"}
             </Typography.Text>
+            {r.prediction && (
+              <Alert
+                type={r.prediction.error ? "warning" : "info"}
+                message={
+                  r.prediction.error ||
+                  "旁路预测 #" +
+                    r.prediction.model +
+                    " · 数据截至 " +
+                    r.prediction.through +
+                    " · T+5 同池超额收益，不参与规则排序"
+                }
+              />
+            )}
             <Tabs
               activeKey={tab}
               onChange={setTab}
@@ -359,6 +381,12 @@ export function SelectionPage({
                   },
                   { title: "涨幅", render: (_, x) => pct(x.change) },
                   { title: "量比", render: (_, x) => x.ratio.toFixed(2) },
+                  {
+                    title: "预测超额",
+                    hidden: !r.prediction?.values || tab === "removed",
+                    render: (_, x) =>
+                      pct(r.prediction?.values?.[x.symbol]?.total),
+                  },
                   {
                     title: "状态",
                     render: (_, x) =>

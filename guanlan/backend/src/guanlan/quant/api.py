@@ -19,7 +19,7 @@ from .factors import registry
 class Experiment(BaseModel, extra="forbid"):
     """区间按所选市场共同交易日计，结束日不可超出已收盘范围。"""
 
-    kind: Literal["factor", "replay", "optimize"]
+    kind: Literal["factor", "replay", "optimize", "market"]
     days: int = Field(120, ge=45, le=1260)
     end: date | None = None
     factor: str = Field("ROC20", max_length=80)
@@ -32,6 +32,10 @@ def calculate(db, req, rules, job):
     from .research import experiment, factor_report
 
     inputs = panel(db, req.end, rules, req.days)
+    if req.kind == "market":
+        from .training import market
+
+        return market(db, inputs, rules)
     if req.kind == "factor":
         return factor_report(inputs, req.factor)
     return experiment(db, inputs, rules, req.kind == "optimize", req.cost)
@@ -69,6 +73,24 @@ def tick(cfg):
         except Exception:
             logging.getLogger(__name__).exception("量化任务失败 %s", row["id"])
             error = "研究失败，请按任务编号检查服务日志"
+        if not guard.execute(
+            "SELECT id FROM quant_experiment WHERE id=%s AND state='running' FOR UPDATE",
+            (row["id"],),
+        ).fetchone():
+            return True
+        if isinstance(result, tuple):
+            from .training import install
+
+            result, artifact, history = result
+            params = row["request"]["params"]
+            install(
+                guard,
+                row["id"],
+                "market",
+                date.fromisoformat(params["end"]),
+                artifact,
+                history,
+            )
         guard.execute(
             """UPDATE quant_experiment SET state=%s,finished_at=now(),result=%s,error=%s
             WHERE id=%s AND state='running'""",
@@ -86,7 +108,12 @@ def router(authenticated, cfg):
         rows = db.execute(
             "SELECT id,state,created_at,request,error FROM quant_experiment ORDER BY id DESC LIMIT 100"
         ).fetchall()
-        return {"factors": registry(), "jobs": rows}
+        from .models import TASKS
+
+        models = db.execute(
+            """SELECT id,scope,parent,through,active FROM quant_model ORDER BY active DESC,id DESC LIMIT 300"""
+        ).fetchall()
+        return {"factors": registry(), "jobs": rows, "models": models, "tasks": TASKS}
 
     @api.post("/runs", status_code=202)
     def submit(body: Experiment, db: Connection = authenticated):
@@ -129,5 +156,40 @@ def router(authenticated, cfg):
             raise HTTPException(409, "quant_finished")
         audit(db, "quant.cancel")
         return row
+
+    @api.post("/models/{job}/release")
+    def release(job: int, enabled: bool, db: Connection = authenticated):
+        """显式切换版本，必须通过独立实验检查；原版本与审核轨迹保留。"""
+        db.execute("SELECT pg_advisory_xact_lock(7043,'quant_model'::regclass::int)")
+        row = db.execute(
+            """SELECT m.*,e.result FROM quant_model m JOIN quant_experiment e USING(id)
+            WHERE m.id=%s FOR UPDATE""",
+            (job,),
+        ).fetchone()
+        if not row or (enabled and not row["result"].get("passed")):
+            raise HTTPException(409, "quant_review")
+        if (
+            enabled
+            and row["parent"]
+            and not db.execute(
+                "SELECT id FROM quant_model WHERE id=%s AND active", (row["parent"],)
+            ).fetchone()
+        ):
+            raise HTTPException(409, "quant_review")
+        if row["active"] != enabled:
+            if row["scope"] == "market":
+                db.execute("UPDATE quant_model SET active=false WHERE active")
+            else:
+                db.execute(
+                    "UPDATE quant_model SET active=false WHERE scope=%s AND active",
+                    (row["scope"],),
+                )
+            db.execute("UPDATE quant_model SET active=%s WHERE id=%s", (enabled, job))
+            db.execute(
+                "INSERT INTO quant_release(model_id,enabled) VALUES(%s,%s)",
+                (job, enabled),
+            )
+            audit(db, "quant.release")
+        return {"active": enabled}
 
     return api

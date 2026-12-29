@@ -18,7 +18,12 @@ import {
   Typography,
 } from "antd";
 import { request } from "../api";
-const types = { factor: "因子分析", replay: "历史回测", optimize: "策略优化" };
+const types = {
+  market: "通用模型训练",
+  factor: "因子分析",
+  replay: "历史回测",
+  optimize: "策略优化",
+};
 type Kind = keyof typeof types;
 type Factor = { group: string; formula: string };
 type Job = {
@@ -56,7 +61,35 @@ type Trial = {
   stress: number;
   regimes: Record<string, number>;
 };
+type Model = {
+  id: number;
+  scope: string;
+  parent?: number;
+  through: string;
+  active: boolean;
+};
+type Task = {
+  title: string;
+  algorithm: string;
+  horizon: number;
+  target: string;
+};
+type Fold = {
+  start: string;
+  end: string;
+  through: string;
+  rank_ic: number;
+  signals: number;
+  rule: number;
+  model: number;
+  market: number;
+};
 type Result = {
+  passed: boolean;
+  count: number;
+  folds: Fold[];
+  target: string;
+  importance: Record<string, number>;
   days: number;
   coverage: number;
   ic: number;
@@ -84,6 +117,49 @@ function Output({ job }: { job: Job & { result: Result } }) {
   if (job.error) return <Alert type="warning" message={job.error} />;
   if (!r)
     return <Alert message={states[job.state] + " · 请确认 Worker 已运行"} />;
+  if (p.kind === "market")
+    return (
+      <Flex vertical gap={12}>
+        <Alert
+          type={r.passed ? "success" : "warning"}
+          message={
+            r.passed
+              ? "可审核启用旁路预测，规则清单保持不变"
+              : "各折评估不足或平均 Rank IC 非正，未通过"
+          }
+          description={
+            r.target + " · " + r.count + " 个样本 · " + r.days + " 日"
+          }
+        />
+        <Table<Fold>
+          size="small"
+          rowKey="start"
+          dataSource={r.folds}
+          pagination={false}
+          scroll={{ x: 800 }}
+          columns={[
+            { title: "训练至", dataIndex: "through" },
+            { title: "样本外", render: (_, x) => x.start + " 至 " + x.end },
+            { title: "Rank IC", render: (_, x) => fmt(x.rank_ic, false) },
+            { title: "候选日期", dataIndex: "signals" },
+            ...(["rule", "model", "market"] as const).map((k, i) => ({
+              title: ["规则超额", "候选模型超额", "全池直排超额"][i],
+              render: (_: unknown, x: Fold) => fmt(x[k]),
+            })),
+          ]}
+        />
+        <div>
+          特征分裂次数{" "}
+          {Object.entries(r.importance)
+            .sort((a, b) => b[1] - a[1])
+            .map(([k, v]) => (
+              <Tag key={k}>
+                {k} · {v}
+              </Tag>
+            ))}
+        </div>
+      </Flex>
+    );
   if (p.kind === "factor")
     return (
       <Descriptions
@@ -190,7 +266,12 @@ export function QuantPage() {
   const dir = useQuery({
     queryKey: ["quant"],
     queryFn: () =>
-      request<{ jobs: Job[]; factors: Record<string, Factor> }>("quant"),
+      request<{
+        jobs: Job[];
+        models: Model[];
+        tasks: Record<string, Task>;
+        factors: Record<string, Factor>;
+      }>("quant"),
     refetchInterval: (q) =>
       q.state.data?.jobs.some((x) => ["running", "queued"].includes(x.state))
         ? 5000
@@ -215,6 +296,15 @@ export function QuantPage() {
     },
     onError: (e) => message.error(e.message),
   });
+  const release = useMutation({
+    mutationFn: (x: Model) =>
+      request("quant/models/" + x.id + "/release?enabled=" + !x.active, "POST"),
+    onSuccess: () => {
+      dir.refetch();
+      message.success("模型状态已更新");
+    },
+    onError: (e) => message.error(e.message),
+  });
   const all = Object.entries(dir.data?.factors ?? {}).map(([id, x]) => ({
     id,
     ...x,
@@ -234,10 +324,65 @@ export function QuantPage() {
           onChange={setTab}
           items={[
             { key: "run", label: "研究任务" },
+            { key: "models", label: "模型管理" },
             { key: "lib", label: "因子实验室 · " + all.length },
           ]}
         />
-        {tab === "lib" ? (
+        {tab === "models" ? (
+          <Flex vertical gap={12}>
+            <Table<Task>
+              size="small"
+              dataSource={Object.values(dir.data?.tasks ?? {})}
+              rowKey="title"
+              pagination={false}
+              columns={[
+                { title: "任务", dataIndex: "title" },
+                { title: "算法", dataIndex: "algorithm" },
+                { title: "周期", render: (_, x) => "T+" + x.horizon },
+                { title: "目标", dataIndex: "target" },
+              ]}
+            />
+            <Alert message="龙虎榜由游资分析管理。通用预测仅供对照，切换版本会停用旧版个股修正。" />
+            <Table<Model>
+              rowKey="id"
+              size="small"
+              dataSource={dir.data?.models}
+              columns={[
+                { title: "版本", render: (_, x) => "#" + x.id },
+                {
+                  title: "范围",
+                  render: (_, x) => (x.scope === "market" ? "全市场" : x.scope),
+                },
+                { title: "训练数据截至", dataIndex: "through" },
+                {
+                  title: "状态",
+                  render: (_, x) => (x.active ? "已启用" : "未启用"),
+                },
+                {
+                  title: "操作",
+                  render: (_, x) => (
+                    <Space>
+                      <Button
+                        onClick={() => {
+                          setSelected(x.id);
+                          setTab("run");
+                        }}
+                      >
+                        报告
+                      </Button>
+                      <Button
+                        disabled={release.isPending}
+                        onClick={() => release.mutate(x)}
+                      >
+                        {x.active ? "停用" : "审核启用"}
+                      </Button>
+                    </Space>
+                  ),
+                },
+              ]}
+            />
+          </Flex>
+        ) : tab === "lib" ? (
           <Flex vertical gap={12}>
             <Input.Search
               placeholder="搜索编号、来源或公式"
@@ -316,7 +461,7 @@ export function QuantPage() {
                       .map((x) => ({ value: x.id }))}
                   />
                 </Form.Item>
-              ) : (
+              ) : kind === "market" ? null : (
                 <Form.Item name="cost" label="单边基点">
                   <InputNumber min={0} max={500} />
                 </Form.Item>
