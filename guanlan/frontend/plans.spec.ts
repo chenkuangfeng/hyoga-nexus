@@ -74,3 +74,57 @@ test("分组管理、动态范围预览与两项研究计划", async ({ page }) 
   expect((await response).ok()).toBeTruthy();
   expect(errors).toEqual([]);
 });
+
+/** 清除演示库在页面上的旧 CSV 选择，仅拦截保存请求验证首次配置。 */
+test("基础数据按目录采集或指定名称，指数显示中文并提交代码", async ({
+  page,
+}) => {
+  const url = process.env.GUANLAN_DRAGON_URL;
+  const password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需独立研究测试库");
+  test.setTimeout(60000);
+  await page.route("**/api/v1/watchlist/refresh", (r) => r.abort());
+  await page.route("**/api/v1/workspace", async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const json = await response.json();
+    for (const task of json.schedules) task.collection = null;
+    await route.fulfill({ json });
+  });
+  await page.route("**/api/v1/plans/base", (r) =>
+    r.fulfill({ json: { ok: true } }),
+  );
+  await page.goto(url + "/#/jobs");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await page
+    .locator('tr[data-row-key="base"]')
+    .getByRole("button", { name: /配\s*置/ })
+    .click();
+  const drawer = page.getByRole("dialog", { name: /基础数据/ });
+  const all = drawer.getByRole("checkbox", { name: "全部目录成员" });
+  await expect(all).toBeChecked();
+  await expect(
+    drawer.getByRole("checkbox", { name: "板块目录" }),
+  ).toBeChecked();
+  await expect(drawer.getByRole("combobox", { name: "industry对象" })).toHaveCount(0);
+  await expect(drawer.getByText(/沪深300 · 000300/).first()).toBeVisible();
+  await all.uncheck();
+  await expect(drawer.getByRole("combobox", { name: "industry对象" })).toBeVisible();
+  await expect(drawer.getByRole("combobox", { name: "concept对象" })).toBeVisible();
+  await all.check();
+  await drawer.locator('.ant-select[aria-label="指数选择"]').click();
+  await page
+    .locator(".ant-select-item-option")
+    .filter({ hasText: "中证1000" })
+    .click();
+  await page.keyboard.press("Escape");
+  const req = page.waitForRequest(
+    (r) => r.url().endsWith("/plans/base") && r.method() === "PUT",
+  );
+  await drawer.getByRole("button", { name: "保存配置" }).click();
+  const parts = (await req).postDataJSON().parts;
+  expect(parts.boards.targets.index).toContain("000852");
+  expect(parts.boards.all_members).toBe(true);
+  expect(parts.reference.datasets).toContain("板块目录");
+});

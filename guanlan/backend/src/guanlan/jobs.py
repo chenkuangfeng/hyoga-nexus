@@ -1,13 +1,13 @@
 """PostgreSQL 队列。由统一计划任务表驱动定时调度。"""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from . import schedules
-from .collection import engine, plans, pools
+from .collection import engine, plans, pools, universe
 from .config import Settings
 
 
@@ -126,10 +126,13 @@ def claim(db: Connection) -> dict | None:
         return None
     db.execute("""UPDATE job SET state='failed',error='lease_exhausted',lease_until=NULL,finished_at=now()
         WHERE state='running' AND generation>=3 AND lease_until<=now()""")
-    return db.execute("""UPDATE job SET state='running',generation=generation+1,dataset_progress=NULL,
+    task = db.execute("""UPDATE job SET state='running',generation=generation+1,dataset_progress=NULL,
         lease_until=now()+interval '30 seconds',progress=10
         WHERE id=(SELECT id FROM job q WHERE (state='queued' OR
         (state='running' AND lease_until<=now() AND generation<3))
+        AND NOT EXISTS (
+          SELECT 1 FROM job parent WHERE parent.id=(q.payload->>'directory_job')::bigint
+            AND parent.state IN ('queued','running'))
         AND NOT EXISTS (
           SELECT 1 FROM job prior
           WHERE prior.id <> q.id AND prior.state IN ('queued','running')
@@ -140,6 +143,41 @@ def claim(db: Connection) -> dict | None:
                   AND q.payload #> '{selection,datasets}' ?| ARRAY['技术指标','筹码分布'])))
         ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
         RETURNING id,generation,payload,kind,schedule_code,trigger_type,created""").fetchone()
+
+    if (
+        task
+        and task["payload"].get("directory_job")
+        and "member_targets" not in task["payload"]
+    ):
+        _freeze_members(db, task)
+    return task
+
+
+def _freeze_members(db: Connection, task: dict) -> None:
+    """在首次领取时固定同批目录结果。租约接管复用原名单，目录失败不回退到示例。"""
+    payload = task["payload"]
+    parent = db.execute(
+        "SELECT state,result FROM job WHERE id=%s AND schedule_code='reference'",
+        (payload["directory_job"],),
+    ).fetchone()
+    records = (
+        [r for r in (parent["result"] or []) if r.get("dataset") == "板块目录"]
+        if parent
+        else []
+    )
+    ready = (
+        parent
+        and parent["state"] in ("succeeded", "partial")
+        and records
+        and not any(r.get("error") for r in records)
+    )
+    members = [ds for ds in payload["selection"]["datasets"] if ds in universe.MEMBERS]
+    end = date.fromisoformat(payload["end"])
+    payload["member_targets"] = {
+        ds: universe.directory(db, {"datasets": [ds]}, end).get(ds, []) if ready else []
+        for ds in members
+    }
+    db.execute("UPDATE job SET payload=%s WHERE id=%s", (Jsonb(payload), task["id"]))
 
 
 def publish(

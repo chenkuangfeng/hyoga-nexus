@@ -46,6 +46,7 @@ export const ITEM_ERROR_LABELS: Record<string, string> = {
   identity: "证券身份不匹配",
   recovered: "异常后恢复",
   retry: "请求重试",
+  directory_unavailable: "板块目录未就绪，请检查目录采集后重新执行基础数据",
   missing_file: "缺少本地文件",
   missing_date: "缺少业务日期",
   invalid_batch: "重复业务键或超过批次上限",

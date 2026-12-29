@@ -77,6 +77,15 @@ type Draft = Rule & {
   wide: boolean;
   legacy: boolean;
 };
+const members = ["行业成员", "概念成员"];
+const indices: Record<string, string> = {
+  "000300": "沪深300",
+  "000905": "中证500",
+  "000016": "上证50",
+  "000852": "中证1000",
+  "000903": "中证100",
+  "000906": "中证800",
+};
 const opts = (values: string[]) =>
   values.map((value) => ({ value, label: value }));
 const time = (value?: string) =>
@@ -126,7 +135,12 @@ export function Configure({
     Object.assign({}, ...row.tasks.map((t) => t.collection?.targets ?? {})),
   );
   const [allMembers, setMembers] = useState(
-    row.tasks.some((t) => t.collection?.all_members),
+    row.tasks.find(
+      (t) =>
+        t.code === "boards" &&
+        t.collection?.datasets.some((ds) => members.includes(ds)),
+    )?.collection?.all_members ??
+      !row.selected.some((ds) => members.includes(ds)),
   );
   const [exchanges, setExchanges] = useState(
     row.tasks.find((t) => t.collection?.exchanges?.length)?.collection
@@ -188,9 +202,20 @@ export function Configure({
       ),
     );
   }
-  const selected = items.filter((i) => i.enabled);
+  const base = plan.code === "base";
+  const hasMembers =
+    base && items.some((i) => i.enabled && members.includes(i.ds));
+  const fullDirectory = hasMembers && allMembers;
+  const needsDirectory = (i: Draft) =>
+    fullDirectory && i.ds === "板块目录" && selectable(i);
+  const selected = items.filter((i) => i.enabled || needsDirectory(i));
+  const kinds = [
+    ...new Set(selected.flatMap((r) => catalog.target_kinds?.[r.ds] ?? [])),
+  ].filter((k) => !fullDirectory || !["industry", "concept"].includes(k));
+  const values = (k: string) =>
+    targets[k] ?? catalog.target_defaults?.[k] ?? [];
   const available = items.filter(selectable);
-  const checked = available.filter((item) => item.enabled).length;
+  const checked = available.filter((item) => selected.includes(item)).length;
   const parts: Record<string, Selection> = {};
   for (const task of row.tasks) {
     const rows = selected.filter((i) => i.owner === task.code);
@@ -246,24 +271,26 @@ export function Configure({
   });
   const wide = selected.some((r) => r.wide);
   const invalid =
-    enabled && !selected.length
-      ? "启用前请勾选数据集"
-      : wide && !exchanges.length
-        ? "请指定交易所"
-        : parts.universe && !parts.universe.datasets.includes("日线")
-          ? "全市场行情需同时选择日线"
-          : selected.some(
-                (r) =>
-                  (r.scope === "stocks" && !r.stocks?.length) ||
-                  (r.scope === "board" && !r.board?.trim()),
-              )
-            ? "请填写指定股票或板块"
+    base && kinds.some((k) => !values(k).length)
+      ? "请选择指数或填写指定板块名称，也可以取消对应数据集"
+      : enabled && !selected.length
+        ? "启用前请勾选数据集"
+        : wide && !exchanges.length
+          ? "请指定交易所"
+          : parts.universe && !parts.universe.datasets.includes("日线")
+            ? "全市场行情需同时选择日线"
             : selected.some(
                   (r) =>
-                    !r.legacy && !catalog.options[r.ds]?.[r.source!]?.length,
+                    (r.scope === "stocks" && !r.stocks?.length) ||
+                    (r.scope === "board" && !r.board?.trim()),
                 )
-              ? "所选来源不支持当前数据集"
-              : "";
+              ? "请填写指定股票或板块"
+              : selected.some(
+                    (r) =>
+                      !r.legacy && !catalog.options[r.ds]?.[r.source!]?.length,
+                  )
+                ? "所选来源不支持当前数据集"
+                : "";
   return (
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
       <Flex gap={12} align="center" wrap>
@@ -452,8 +479,8 @@ export function Configure({
             render: (_, r) => (
               <Checkbox
                 aria-label={(r.wide ? "全市场" : "") + r.ds}
-                checked={r.enabled}
-                disabled={!r.enabled && !selectable(r)}
+                checked={selected.includes(r)}
+                disabled={needsDirectory(r) || (!r.enabled && !selectable(r))}
                 onChange={(e) => change(r, { enabled: e.target.checked })}
               />
             ),
@@ -480,7 +507,21 @@ export function Configure({
               ) : r.legacy ? (
                 "保留原指定范围"
               ) : catalog.public.includes(r.ds) ? (
-                "公共数据"
+                base ? (
+                  members.includes(r.ds) ? (
+                    allMembers ? (
+                      "全部目录成员"
+                    ) : (
+                      "指定板块"
+                    )
+                  ) : r.ds === "指数成分权重" ? (
+                    "指定指数"
+                  ) : (
+                    "公共数据 · 全量"
+                  )
+                ) : (
+                  "公共数据"
+                )
               ) : (
                 <Space direction="vertical" style={{ width: "100%" }}>
                   <Select
@@ -526,7 +567,7 @@ export function Configure({
             render: (_, r) => (
               <Select
                 style={{ width: "100%" }}
-                disabled={!r.enabled || r.legacy}
+                disabled={!selected.includes(r) || r.legacy}
                 aria-label={r.ds + "来源"}
                 value={r.source}
                 options={Object.keys(catalog.options[r.ds] ?? {})
@@ -559,7 +600,7 @@ export function Configure({
                 <InputNumber
                   style={{ width: 74 }}
                   value={r.years}
-                  disabled={!r.enabled || r.legacy}
+                  disabled={!selected.includes(r) || r.legacy}
                   min={1}
                   max={10}
                   precision={0}
@@ -576,17 +617,24 @@ export function Configure({
           description="采集和重试可能消耗平台额度，请在来源管理中核对凭据和限速。"
         />
       )}
-      {selected.some((r) => ["行业成员", "概念成员"].includes(r.ds)) && (
-        <Checkbox
-          checked={allMembers}
-          onChange={(e) => setMembers(e.target.checked)}
-        >
-          全部目录成员
-        </Checkbox>
+      {hasMembers && (
+        <Space direction="vertical" size={2}>
+          <Checkbox
+            checked={allMembers}
+            onChange={(e) => setMembers(e.target.checked)}
+          >
+            全部目录成员
+          </Checkbox>
+          <Typography.Text type="secondary">
+            {allMembers
+              ? selected.some((i) => i.ds === "板块目录")
+                ? "先更新板块目录，再分批采集所选类别的成员，不同步成员个股行情。"
+                : "使用本地已采集的板块目录，请先确认目录可用。"
+              : "仅采集指定板块，输入目录中的完整名称并按回车。"}
+          </Typography.Text>
+        </Space>
       )}
-      {[
-        ...new Set(selected.flatMap((r) => catalog.target_kinds?.[r.ds] ?? [])),
-      ].map((k) => (
+      {kinds.map((k) => (
         <div key={k}>
           {(
             {
@@ -594,15 +642,36 @@ export function Configure({
               concept: "概念名称",
               fund: "基金代码",
               bond: "转债代码",
-              index: "指数代码",
+              index: "指数（可多选）",
               pb: "指数名称",
             } as Record<string, string>
           )[k] ?? k}
           <Select
-            mode="tags"
-            aria-label={k + "对象"}
+            mode={k === "index" ? "multiple" : "tags"}
+            aria-label={k === "index" ? "指数选择" : k + "对象"}
             style={{ width: "100%" }}
-            value={targets[k] ?? catalog.target_defaults?.[k]}
+            maxCount={20}
+            showSearch
+            optionFilterProp={k === "index" ? "label" : "value"}
+            options={
+              k === "index"
+                ? [
+                    ...new Set([
+                      ...Object.keys(indices),
+                      ...(catalog.target_defaults?.index ?? []),
+                      ...row.tasks.flatMap(
+                        (t) => t.collection?.targets?.index ?? [],
+                      ),
+                    ]),
+                  ].map((value) => ({
+                    value,
+                    label: indices[value]
+                      ? indices[value] + " · " + value
+                      : value,
+                  }))
+                : undefined
+            }
+            value={values(k)}
             onChange={(v) => setTargets({ ...targets, [k]: v })}
           />
         </div>

@@ -1086,7 +1086,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect.poll(()=>boards.collection.targets).toEqual({industry:["半导体","银行"]});
   const publicRow=page.locator('tr[data-row-key="base"]');
   await publicRow.getByRole("button",{name:/配\s*置/}).click();
-  await expect(page.getByText("公共数据",{exact:true}).first()).toBeVisible();
+  await expect(page.getByText("公共数据 · 全量",{exact:true}).first()).toBeVisible();
   await page.getByText("预览采集范围").click();
   await expect(page.getByText(/证券 · SH 巨潮资讯 → BaoStock/)).toBeVisible();
   await expect(page.getByText(/证券 · 0 股/)).toBeVisible();

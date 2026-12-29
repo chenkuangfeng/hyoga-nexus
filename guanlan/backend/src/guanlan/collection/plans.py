@@ -199,7 +199,10 @@ def dispatch(db, code, key, now, *, manual=False, special=None, initialize=False
     ).fetchone():
         return None
     ids = []
-    for o in sorted(parts, key=lambda o: (o not in ("universe", "flows"), o)):
+    directory_job = None
+    for o in sorted(
+        parts, key=lambda o: (o not in ("universe", "flows", "reference"), o)
+    ):
         job = engine.enqueue(
             db,
             o,
@@ -209,7 +212,10 @@ def dispatch(db, code, key, now, *, manual=False, special=None, initialize=False
             only=parts[o],
             plan_code=code,
             initialize=initialize,
+            directory_job=directory_job if o == "boards" else None,
         )
+        if o == "reference" and "板块目录" in parts[o]:
+            directory_job = job
         if job:
             ids.append(job)
     if ids:

@@ -251,3 +251,51 @@ def test_watchlist_plan_selection(cfg):
             task = jobs.claim(db)
             assert task["payload"]["selection"]["datasets"] == ["日线"]
             assert task["payload"]["stock_policies"]["日线"]["years"] == 4
+
+
+def test_directory_precedes_members(cfg):
+    """同批目录未完成不能领取成员；失败时不能用旧目录或样例。"""
+    from guanlan import schedules
+    from guanlan.collection import engine
+    from guanlan.collection.catalog import Selection
+    from guanlan.collection.plans import dispatch
+
+    with cfg.db() as db:
+        for owner, dataset in (("reference", "板块目录"), ("boards", "行业成员")):
+            schedules.update_task(
+                db,
+                owner,
+                collection=Selection(
+                    source="auto",
+                    years=1,
+                    datasets=[dataset],
+                    all_members=owner == "boards",
+                ),
+            )
+        now = datetime.now(ZONE)
+        ids = dispatch(db, "base", "initial", now, manual=True)
+        assert len(ids) == 2
+        parent = jobs.claim(db)
+        assert parent["schedule_code"] == "reference"
+        assert jobs.claim(db) is None
+        db.execute(
+            """INSERT INTO board_catalog(market,business_date,provider,identity_key,job_id,name,group_type)
+            VALUES('SH',%s,'eastmoney','board',%s,'银行','industry')""",
+            (now.date(), parent["id"]),
+        )
+        assert jobs.publish(db, parent, 100, [{"dataset": "板块目录", "written": 1}])
+        child = jobs.claim(db)
+        assert child["payload"]["member_targets"] == {"行业成员": ["银行"]}
+        assert jobs.publish(db, child, 100, [])
+        dispatch(db, "base", "failed", now, manual=True)
+        parent = jobs.claim(db)
+        assert jobs.publish(db, parent, 100, error="network_error")
+        failed = jobs.claim(db)
+        assert failed["payload"]["member_targets"] == {"行业成员": []}
+    engine.run(cfg, failed)
+    with cfg.db() as db:
+        row = db.execute(
+            "SELECT state,result FROM job WHERE id=%s", (failed["id"],)
+        ).fetchone()
+        assert row["state"] == "failed"
+        assert row["result"][0]["error"] == "directory_unavailable"

@@ -78,6 +78,7 @@ def enqueue(
     follow=None,
     only=None,
     plan_code=None,
+    directory_job=None,
 ):
     """空选择、无匹配自选股或已有在途任务时不创建第二份工作。"""
     row = db.execute(
@@ -221,7 +222,10 @@ def enqueue(
             for r in db.execute("SELECT symbol,added_at FROM watchlist_item WHERE symbol=ANY(%s)", (selected,))
         }
     members = [ds for ds, _, _ in targets if ds in universe.MEMBERS and (not fill or ds == fill)]
-    if selection.get("all_members") and members:
+    if selection.get("all_members") and members and directory_job:
+        # 首次同步时本地目录可能为空，由领取事务在前置任务完成后冻结名称。
+        payload["directory_job"] = directory_job
+    elif selection.get("all_members") and members:
         payload["member_targets"] = universe.directory(db, {**selection, "datasets": members}, now.date())
         if not payload["member_targets"]:
             return None
@@ -1426,6 +1430,12 @@ def run(cfg, task):
             continue
         if ds in task["payload"].get("member_targets", {}):
             names = task["payload"]["member_targets"][ds]
+            if not names:
+                results.append({
+                    "symbol": f"{m} · {ds}", "dataset": ds, "market": m,
+                    "mode": "collection", "years": plan["years"], "written": 0,
+                    "received": 0, "attempts": [], "error": "directory_unavailable",
+                })
             for i in range(0, len(names), 10):
                 member_batches[len(parts)] = names[i : i + 10]
                 parts.append((ds, m, [], None))
@@ -1461,7 +1471,7 @@ def run(cfg, task):
             history = [p for p in history if phases.get(p[0], {}).get(p[3]) != "current"]
             history_index = len(current) + len(sparse)
         parts = current + sparse + history
-    if not parts:
+    if not parts and not results:
         results.append(
             {
                 "symbol": "watchlist",
