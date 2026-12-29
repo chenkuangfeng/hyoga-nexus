@@ -355,6 +355,10 @@ class PoolWindows(BaseModel, extra="forbid"):
 def register(app, authenticated):
     """计划统一保存、执行与停止。底层执行明细沿用任务中心。"""
 
+    from . import diagnostics
+
+    diagnostics.register(app, authenticated)
+
     @app.get("/api/v1/global-settings/pools")
     def read_windows(db=authenticated):
         """读取全局上榜与精选交易日数。"""

@@ -86,7 +86,7 @@ export function GlobalSettingsPage() {
               ))}
             </Space>
             <Typography.Paragraph type="secondary">
-              待结算股票单独勾选，不受精选天数限制。历史浏览、日线补齐及各项回溯年限保持不变。
+              待结算股票单独勾选，不受精选天数限制。补齐使用同一股票池，历史浏览及各项回溯年限保持不变。
             </Typography.Paragraph>
             <Button type="primary" htmlType="submit" loading={save.isPending}>
               保存全局配置

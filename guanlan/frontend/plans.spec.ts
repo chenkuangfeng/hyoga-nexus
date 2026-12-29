@@ -52,8 +52,13 @@ test("分组管理、动态范围预览与两项研究计划", async ({ page }) 
   await expect(
     optionsList.filter({ hasText: /指定股票|指定板块/ }),
   ).toHaveCount(0);
-  await optionsList.filter({ hasText: /^龙虎榜$/ }).click();
-  await optionsList.filter({ hasText: /^每日精选$/ }).click();
+  for (const label of ["龙虎榜", "每日精选"]) {
+    const option = optionsList.filter({
+      hasText: new RegExp("^" + label + "$"),
+    });
+    if ((await option.getAttribute("aria-selected")) !== "true")
+      await option.click();
+  }
   await dialog.getByText("采集范围", { exact: true }).first().click();
   await expect(dialog.getByLabel(/交易日数/)).toHaveCount(0);
   await expect(dialog.getByText(/采集管理 → 全局配置/)).toBeVisible();
@@ -146,6 +151,23 @@ test("基础数据按目录采集或指定名称，指数显示中文并提交�
       .filter({ hasText: "概念成员" })
       .getByRole("combobox", { name: "concept对象" }),
   ).toBeVisible();
+  for (const [kind, example] of [
+    ["industry", "银行"],
+    ["concept", "人工智能"],
+  ]) {
+    const input = drawer.getByRole("combobox", { name: kind + "对象" }).first();
+    await input.click();
+    await expect(
+      page.locator(".ant-select-item-option:visible").first(),
+    ).toBeVisible();
+    await input.fill(example);
+    await page
+      .locator(".ant-select-item-option:visible")
+      .filter({ hasText: example })
+      .first()
+      .click();
+    await page.keyboard.press("Escape");
+  }
   await all.check();
   await drawer
     .getByRole("row")
@@ -212,6 +234,11 @@ test("六个计划的指标逐项唯一，全市场与个股只提交一种范�
     if (code === "live" || code === "close") {
       const name = code === "live" ? "行情快照" : "日线";
       expect(names).toContain(name);
+      const stock = drawer.locator(
+        '.ant-select[aria-label="' + name + '范围"]',
+      );
+      for (const pool of ["我的自选", "龙虎榜", "每日精选"])
+        await expect(stock).toContainText(pool);
       await drawer
         .locator('.ant-select[aria-label="' + name + '范围"]')
         .click();
@@ -334,4 +361,22 @@ test("采集管理全局配置统一保存交易日数", async ({ page }) => {
   await page.getByRole("button", { name: "保存全局配置" }).click();
   expect((await req).postDataJSON()).toEqual({ dragon_days: 5, pick_days: 3 });
   await expect(page.getByText(/已保存，下次解析/)).toBeVisible();
+});
+
+test("检查数据直接展示计划明细及补齐范围", async ({ page }) => {
+  const url = process.env.GUANLAN_DRAGON_URL,
+    password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需独立研究测试库");
+  await page.route("**/api/v1/watchlist/refresh", (r) => r.abort());
+  await page.goto(url + "/#/jobs");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await page.locator('tr[data-row-key="close"]').getByText("检查数据").click();
+  const dialog = page.getByRole("dialog", { name: /收盘行情.*检查数据/ });
+  await expect(
+    dialog.getByRole("columnheader", { name: "配置范围" }),
+  ).toBeVisible();
+  await expect(dialog.getByText("日线", { exact: true })).toHaveCount(1);
+  await expect(dialog.getByText("分钟", { exact: true })).toHaveCount(0);
+  await expect(dialog.getByText("补齐缺失数据").first()).toBeVisible();
 });

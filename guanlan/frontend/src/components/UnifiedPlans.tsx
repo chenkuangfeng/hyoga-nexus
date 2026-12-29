@@ -143,7 +143,7 @@ export function UnifiedPlans({
   tasks: ScheduleTask[];
   catalog?: Catalog | null;
   refresh: () => void;
-  inspect: (code: string) => void;
+  inspect: (clock: Clock) => void;
   history: (task: Clock) => void;
 }) {
   const { message } = App.useApp();
@@ -464,11 +464,7 @@ export function UnifiedPlans({
                   <Button
                     type="link"
                     size="small"
-                    onClick={() =>
-                      r.tasks.length === 1
-                        ? inspect(r.tasks[0].code)
-                        : show({ code: r.code, action: "检查数据" })
-                    }
+                    onClick={() => inspect(r.clock!)}
                   >
                     检查数据
                   </Button>
@@ -523,40 +519,15 @@ export function UnifiedPlans({
               save={(v) => act(current, "", v)}
             />
           ))}
-        {current && view?.action !== "配置" && (
+        {current?.study && view?.action !== "配置" && (
           <Space direction="vertical" style={{ width: "100%" }}>
-            {current.study
-              ? logs(current).length
-                ? logs(current).map((l) => (
-                    <div key={l.market + l.slot}>
-                      {l.slot} · {l.market} · {l.state} · {l.detail}
-                    </div>
-                  ))
-                : "暂无执行日志"
-              : current.tasks.map((t) => (
-                  <Flex key={t.code} justify="space-between" align="center">
-                    <div>
-                      {t.name}
-                      <div>
-                        <Typography.Text type="secondary">
-                          {t.collection?.datasets
-                            .filter((ds) =>
-                              current.clock!.owners[t.code].includes(ds),
-                            )
-                            .join("、") || "暂无已选项目"}
-                        </Typography.Text>
-                      </div>
-                    </div>
-                    <Button
-                      onClick={() => {
-                        show(undefined);
-                        inspect(t.code);
-                      }}
-                    >
-                      {view?.action}
-                    </Button>
-                  </Flex>
-                ))}
+            {logs(current).length
+              ? logs(current).map((l) => (
+                  <div key={l.market + l.slot}>
+                    {l.slot} · {l.market} · {l.state} · {l.detail}
+                  </div>
+                ))
+              : "暂无执行日志"}
           </Space>
         )}
       </Drawer>

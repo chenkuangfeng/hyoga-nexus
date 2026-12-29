@@ -359,7 +359,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
 
     @app.get("/api/v1/datasets")
     def datasets(db: Connection = authenticated):
-        return query.catalog()
+        return query.catalog(db)
 
     @app.get("/api/v1/datasets/{dataset}")
     def dataset_records(

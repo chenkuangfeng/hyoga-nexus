@@ -1,7 +1,7 @@
 """仅解析本地授权范围，不触发外部数据请求。"""
 
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date
 
 from ..market.windows import start_date
 from .catalog import PUBLIC, resolve_targets
@@ -118,19 +118,6 @@ def events(db, end, lower=None, dragon_days=None, pick_days=None, pending=True):
     return listed, picks
 
 
-def windows(days, lo, hi):
-    """前 90 自然日供技术指标预热，后 30 日覆盖跟踪期，合并相邻窗口。"""
-    result = []
-    for day in sorted(days):
-        a, b = max(lo, day - timedelta(days=90)), min(hi, day + timedelta(days=30))
-        if a > b:
-            continue
-        if result and a <= result[-1][1] + timedelta(days=1):
-            a = result.pop()[0]
-        result.append((a, b))
-    return result
-
-
 def board(db, rule, end):
     """用本地最近成员快照与 A 股名录匹配证券，空快照不回落到自选。"""
     table = table_name(rule["kind"])
@@ -151,8 +138,8 @@ def board(db, rule, end):
     }
 
 
-def resolve(db, plan, watch, end, *, fill=None, browse=False, shared=None):
-    """解析数据集目标及日线历史窗口。无规则时完全沿用旧计划。"""
+def resolve(db, plan, watch, end, *, browse=False, shared=None):
+    """正常执行和补齐共用当前名单，仅数据浏览允许查询历史名单。无规则时完全沿用旧计划。"""
     rules = plan.get("rules", {})
     if not rules:
         return resolve_targets(plan, watch), {}
@@ -176,16 +163,11 @@ def resolve(db, plan, watch, end, *, fill=None, browse=False, shared=None):
             symbols.update(board(db, rule, end))
         if dragon_days or pick_days or pending:
             lo = start_date(end, rule.get("years") or plan["years"])
-            history = fill == ds == "日线" and dragon_days > 0
-            lower = lo if browse or history else None
+            lower = lo if browse else None
             key = (lower, dragon_days, pick_days, pending)
             if key not in cache:
                 cache[key] = events(db, end, *key)
             listed, picks = cache[key]
-            if history:
-                for symbol, days in listed.items():
-                    if symbol not in symbols and symbol not in picks:
-                        ranges[symbol] = windows(days, lo, end)
             dynamic = set(listed) | picks
             symbols.update(dynamic)
         if shared is not None and scope in ("stocks", "board"):

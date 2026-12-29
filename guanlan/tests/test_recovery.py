@@ -55,7 +55,8 @@ def test_sina_quotes_and_daily():
     assert engine.normalize("日线", "SH", fact)[3]["volume"] == "100"
 
 
-def test_recovery(cfg, monkeypatch):
+@pytest.mark.parametrize("unified", [False, True])
+def test_recovery(cfg, monkeypatch, unified):
     """同一市场只重试失败证券，拒绝陈旧基次、越界数据集和重复派发。"""
     path = "schedules/realtime"
     today = datetime.now(ZONE).date()
@@ -101,9 +102,14 @@ def test_recovery(cfg, monkeypatch):
 
         query = f"retry_from={jid}"
         assert post("fill=日线", "bad").status_code == 409
-        response = post(query, "retry")
+        if unified:
+            diagnosis = "plans/live/diagnostics"
+            snapshot = c.get(diagnosis).json()["snapshot"]
+            response = c.post(diagnosis + "?retry=true", headers={"Idempotency-Key":"retry"},json=snapshot)
+        else:
+            response = post(query, "retry")
+            assert post(query, "retry").json() == response.json()
         assert response.status_code == 202, response.text
-        assert post(query, "retry").json() == response.json()
         assert jobs.run_one(cfg)
         assert len(calls) == 3 and calls[-1] == ("SH.600519",)
         assert post(query, "changed").status_code == 409

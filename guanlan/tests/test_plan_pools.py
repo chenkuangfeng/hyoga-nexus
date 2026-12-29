@@ -16,10 +16,6 @@ from test_dragon import seed
 
 
 def test_bounds():
-    day = datetime.now(ZONE).date()
-    assert pools.windows(
-        [day, day - timedelta(days=3)], day - timedelta(days=200), day
-    ) == [(day - timedelta(days=93), day)]
     for rule in [
         {"scope": "stocks"},
         {"scope": "stocks", "stocks": ["bad"]},
@@ -74,14 +70,11 @@ def test_dynamic(cfg, monkeypatch):
             == 1
         )
         job = engine.enqueue(db, "prices", "test-day", "manual", fill="日线", now=now)
-        assert (
-            len(
-                db.execute("SELECT payload FROM job WHERE id=%s", (job,)).fetchone()[
-                    "payload"
-                ]["windows"]["SH.600001"]
-            )
-            == 1
-        )
+        payload = db.execute("SELECT payload FROM job WHERE id=%s", (job,)).fetchone()[
+            "payload"
+        ]
+        assert "windows" not in payload
+        assert payload["resolved"] == [["日线", "SH", ["SH.600001"]]]
     assert jobs.run_one(cfg)
     with cfg.db() as db:
         result = db.execute("SELECT result FROM job WHERE id=%s", (job,)).fetchone()[
@@ -265,3 +258,57 @@ def test_global_windows(cfg):
         for invalid in [0, -1, 1.5, True]:
             assert c.put(path, json={**values, "pick_days": invalid}).is_client_error
         assert c.get(path).json() == values
+
+
+def test_plan_diagnostics_fill(cfg):
+    day = datetime.now(ZONE).date()
+    with cfg.db() as db:
+        seed(db, day)
+        for age in (0, 7):
+            db.execute(
+                "INSERT INTO dragon_report(market,day,edition,payload) VALUES('SH',%s,'18:00',%s)",
+                (
+                    day - timedelta(days=age),
+                    Jsonb({"selected": [{"symbol": f"SH.{600010 + age}"}]}),
+                ),
+            )
+        schedules.update_task(
+            db,
+            "prices",
+            collection=Selection(
+                source="auto",
+                years=3,
+                datasets=["日线", "分钟"],
+                rules={
+                    "日线": {"scope": "mix", "pools": ["dragon", "picks"], "years": 1}
+                },
+            ),
+            enabled=True,
+        )
+    path = "plans/close/diagnostics"
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers.update({"X-Guanlan": "1", "Idempotency-Key": "fill-daily"})
+        assert c.get(path).status_code == 401
+        assert c.post("login", json={"password": "test-password"}).is_success
+        report = c.get(path).json()
+        rows = report["rows"]
+        snapshot = report["snapshot"]
+        assert not any(r["dataset"] == "分钟" for r in rows)
+        daily = next(r for r in rows if r["dataset"] == "日线")
+        assert daily["scope"] == "龙虎榜近 5 个交易日 + 每日精选近 5 个交易日 · 1 年"
+        assert (
+            c.post(path + "?fill=分钟&owner=prices", json=snapshot).status_code == 409
+        )
+        assert (
+            c.post(path + "?fill=日线&owner=universe", json=snapshot).status_code == 409
+        )
+        assert c.post(path + "?fill=日线&owner=prices", json={}).status_code == 409
+        result = c.post(path + "?fill=日线&owner=prices", json=snapshot)
+        assert result.status_code == 202, result.text
+        with cfg.db() as db:
+            payload = db.execute(
+                "SELECT payload FROM job WHERE id=%s", (result.json()["ids"][0],)
+            ).fetchone()["payload"]
+            assert payload["plan_code"] == "close"
+            assert payload["selection"]["datasets"] == ["日线"]
+            assert payload["resolved"] == [["日线", "SH", ["SH.600001", "SH.600010"]]]

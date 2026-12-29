@@ -106,7 +106,7 @@ def enqueue(
         existing = db.execute("SELECT id FROM job WHERE schedule_code=%s AND request_key=%s", (code, key)).fetchone()
         if existing:
             return existing["id"]
-        retry = recovery.retry_scope(db, code, retry_from, selection)
+        retry = recovery.retry_scope(db, code, retry_from, authorization)
         if not retry:
             raise ValueError("retry_unavailable")
         initialize = retry["initialize"]
@@ -167,8 +167,8 @@ def enqueue(
         ]
     fill = fill or (retry or {}).get("fill")
     shared = {}
-    targets, ranges = pools.resolve(
-        db, selection, watch_symbols, now.date(), fill=fill, shared=shared
+    targets, _ = pools.resolve(
+        db, selection, watch_symbols, now.date(), shared=shared
     )
     if follow:
         targets = [
@@ -192,10 +192,6 @@ def enqueue(
         payload["plan_code"]=plan_code
     if selection.get("rules"):
         payload["resolved"] = [t for t in targets if not fill or t[0] == fill]
-        if ranges:
-            payload["windows"] = {
-                s: [[str(a), str(b)] for a, b in pairs] for s, pairs in ranges.items()
-            }
     if code == "quotes":
         payload["market_symbols"] = payload.pop("watchlist_symbols")
     if code == "universe":

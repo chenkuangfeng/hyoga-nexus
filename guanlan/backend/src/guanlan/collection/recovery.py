@@ -28,7 +28,7 @@ def diagnose(db, code: str) -> dict | None:
         ]
     providers = defaultdict(set)
     for name, market, _ in (
-        pools.resolve(db, plan, symbols, datetime.now(ZONE).date(), fill="日线")[0]
+        pools.resolve(db, plan, symbols, datetime.now(ZONE).date())[0]
         if names
         else []
     ):

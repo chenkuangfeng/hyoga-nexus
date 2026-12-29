@@ -14,7 +14,7 @@ import {
 import { useState } from "react";
 import { queryClient, request } from "../api";
 import { datasetLabel } from "../collection";
-import type { ScheduleTask } from "../types";
+import type { Clock } from "./ScheduleConfigDrawer";
 import { ITEM_ERROR_LABELS } from "./ScheduleLogsDrawer";
 import { statuses } from "./SourceManager";
 
@@ -27,6 +27,10 @@ const labels = {
   no_target: ["无匹配对象", "default"],
 };
 type Row = {
+  scope: string;
+  owner: string;
+  wide: boolean;
+  base: number | null;
   dataset: string;
   status: keyof typeof labels;
   last_success: string | null;
@@ -39,8 +43,15 @@ type Row = {
   errors: Record<string, number>;
 };
 type Report = {
-  limits?: {day: string|null; up:number; down:number; total:number; known:number} | null;
-  base: number | null;
+  limits?: {
+    day: string | null;
+    up: number;
+    down: number;
+    total: number;
+    known: number;
+  } | null;
+  snapshot: Record<string, unknown>;
+  active: boolean;
   retryable: boolean;
   error: string | null;
   rows: Row[];
@@ -53,24 +64,18 @@ export function ScheduleDiagnostics({
   onRefresh,
   onClose,
 }: {
-  task?: ScheduleTask;
+  task: Clock;
   names: Record<string, string>;
   onRefresh: () => void;
   onClose: () => void;
 }) {
   const { message } = App.useApp();
   const [health, setHealth] = useState<Record<string, string>>({});
-  const path = "schedules/" + task?.code;
+  const path = "plans/" + task.code + "/diagnostics";
   const report = useQuery({
-    queryKey: [
-      "diagnostics",
-      task?.code,
-      task?.latest_job?.id,
-      task?.latest_job?.state,
-      task?.updated_at,
-    ],
-    enabled: !!task,
-    queryFn: () => request<Report>(path + "/diagnostics"),
+    queryKey: ["diagnostics", task.code, task.revision],
+    queryFn: () => request<Report>(path),
+    staleTime: 0,
   });
   const data = report.data;
   const sources = Array.from(
@@ -105,10 +110,10 @@ export function ScheduleDiagnostics({
   });
   const run = useMutation({
     mutationFn: (query: string) =>
-      request<{ id: number }>(path + "/run?" + query, "POST"),
+      request<{ ids: number[] }>(path + "?" + query, "POST", data?.snapshot),
     onSuccess: (result) => {
       if (result) {
-        message.success("已提交任务 #" + result.id);
+        message.success("已提交任务 #" + result.ids.join("、#"));
         onRefresh();
         onClose();
       }
@@ -118,13 +123,14 @@ export function ScheduleDiagnostics({
       void report.refetch();
     },
   });
-  const busy = run.isPending || !!task?.active_job || probe.isPending;
+  const busy =
+    run.isPending || !!data?.active || report.isFetching || probe.isPending;
   const retryable =
     data?.retryable && data.rows.some((r) => r.failed + r.empty > 0);
   return (
     <Drawer
-      title={task?.name + " · 采集诊断"}
-      open={!!task}
+      title={task.name + " · 检查数据"}
+      open
       onClose={onClose}
       width="min(960px, 100vw)"
     >
@@ -144,7 +150,7 @@ export function ScheduleDiagnostics({
             title="重试最近任务中的失败和无数据项？"
             description="按当前授权重新核对对象和时间范围。"
             disabled={busy || !retryable}
-            onConfirm={() => run.mutate("retry_from=" + data?.base)}
+            onConfirm={() => run.mutate("retry=true")}
           >
             <Button type="primary" disabled={busy || !retryable}>
               仅重试失败项
@@ -180,22 +186,28 @@ export function ScheduleDiagnostics({
             message={ITEM_ERROR_LABELS[data.error] ?? data.error}
           />
         )}
-        {task?.active_job && (
+        {data?.active && (
           <Alert
             type="info"
             message="有任务正在执行，以下展示上一次已结束的任务。"
           />
         )}
         {data?.limits && (
-          <Alert type="info" message={data.limits.day && data.limits.known ?
-            `${data.limits.day} 本地收盘涨停 ${data.limits.up} 只，跌停 ${data.limits.down} 只。可核验 ${data.limits.known}/${data.limits.total} 只，仅供参考，不计入六类池覆盖。` :
-            "本地缺少可匹配的开市日、日线或有效涨跌停价，暂无法核验收盘涨跌停。"} />
+          <Alert
+            type="info"
+            message={
+              data.limits.day && data.limits.known
+                ? `${data.limits.day} 本地收盘涨停 ${data.limits.up} 只，跌停 ${data.limits.down} 只。可核验 ${data.limits.known}/${data.limits.total} 只，仅供参考，不计入六类池覆盖。`
+                : "本地缺少可匹配的开市日、日线或有效涨跌停价，暂无法核验收盘涨跌停。"
+            }
+          />
         )}
         <Table<Row>
           rowKey="dataset"
           size="small"
           pagination={false}
           scroll={{ x: 800 }}
+          locale={{ emptyText: "本计划尚未配置数据集" }}
           dataSource={data?.rows}
           loading={report.isLoading}
           columns={[
@@ -212,10 +224,12 @@ export function ScheduleDiagnostics({
                 </>
               ),
             },
+            { title: "配置范围", dataIndex: "scope", width: 220 },
             {
-              title: data?.base ? "任务 #" + data.base : "执行状态",
+              title: "执行状态",
               render: (_, r) => (
                 <>
+                  {r.base && <div>任务 #{r.base}</div>}
                   <Tag color={labels[r.status][1]}>{labels[r.status][0]}</Tag>
                   {Object.entries(r.errors).map(([key, count]) => (
                     <div key={key}>
@@ -253,16 +267,19 @@ export function ScheduleDiagnostics({
                 <Popconfirm
                   title={"补齐" + datasetLabel(r.dataset) + "？"}
                   description={
-                    (task?.code === "universe"
-                      ? "将按全市场名录执行，可能耗时较长。"
-                      : "") +
-                    (r.dataset==="日线" && ["dragon","union"].includes(task?.collection?.rules?.["日线"]?.scope??"")
-                      ? "将扩展到计划年限内的历史上榜股，合并上榜前 90 天至后 30 天窗口。自选并集中的自选股及精选股按计划年限补齐。"
-                      : "按计划窗口补缺或刷新快照，不支持增量的来源可能重查。")
+                    r.scope +
+                    "。" +
+                    (r.wide ? "将采集所选交易所全部股票，可能耗时较长。" : "") +
+                    "按当前配置补缺或刷新快照。"
                   }
                   disabled={busy || !r.sources.length}
                   onConfirm={() =>
-                    run.mutate("fill=" + encodeURIComponent(r.dataset))
+                    run.mutate(
+                      "fill=" +
+                        encodeURIComponent(r.dataset) +
+                        "&owner=" +
+                        r.owner,
+                    )
                   }
                 >
                   <Button

@@ -292,6 +292,9 @@ def test_directory_precedes_members(cfg):
             VALUES('SH',%s,'eastmoney','board',%s,'银行','industry')""",
             (now.date(), parent["id"]),
         )
+        from guanlan.collection import query
+
+        assert "银行" in query.catalog(db)["target_choices"]["industry"]
         assert jobs.publish(db, parent, 100, [{"dataset": "板块目录", "written": 1}])
         child = jobs.claim(db)
         assert child["payload"]["member_targets"] == {"行业成员": ["银行"]}

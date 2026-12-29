@@ -50,7 +50,7 @@ export function JobsPage({
     schedules.some((s) => s.kind === "collection"),
   );
   const [sourcesOpen, setSourcesOpen] = useState(false);
-  const [inspecting, setInspecting] = useState("");
+  const [inspecting, setInspecting] = useState<Clock>();
   const [logTask, setLogTask] = useState<Clock | null>(null);
   const [logFilter, setLogFilter] = useState<string>("all");
 
@@ -293,11 +293,11 @@ export function JobsPage({
 
       {inspecting && (
         <ScheduleDiagnostics
-          key={inspecting}
-          task={schedules.find((t) => t.code === inspecting)}
+          key={inspecting.code}
+          task={inspecting}
           names={catalog?.names ?? {}}
           onRefresh={onRefresh}
-          onClose={() => setInspecting("")}
+          onClose={() => setInspecting(undefined)}
         />
       )}
       <ScheduleLogsDrawer

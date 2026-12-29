@@ -33,9 +33,17 @@ def _serialize(val):
     return val
 
 
-def catalog():
+def catalog(db=None):
     """提供统一的前端选项、独立表名、增量策略、来源状态与字段标签。"""
+    from . import universe
     from .pools import layer
+
+    choices = {}
+    if db is not None:
+        # 两类目录可能在不同日期更新，缺少一类不影响另一类。
+        end = datetime.now(ZONE).date()
+        for name, kind in universe.MEMBERS.items():
+            choices[kind] = universe.directory(db, {"datasets": [name]}, end).get(name, [])
 
     return {
         "layers": {ds: layer(ds) for ds in OWNER},
@@ -45,6 +53,7 @@ def catalog():
             for ds in OWNER
         },
         "target_defaults": DEFAULTS,
+        "target_choices": choices,
         "target_kinds": {
             n: s.scope for n, s in DATASETS.items() if s.scope in DEFAULTS
         },

@@ -26,6 +26,21 @@ import {
   type Rule,
 } from "./PlanRules";
 import { useSources } from "./SourceManager";
+// 本地目录尚未采集时仅供挑选，不能当作已授权的采集目标。
+const examples: Record<string, string[]> = {
+  industry:
+    "半导体 银行 证券 保险 多元金融 电子元件 消费电子 光学光电子 通信设备 通信服务 计算机设备 软件开发 互联网服务 游戏 文化传媒 汽车整车 汽车零部件 电池 光伏设备 风电设备 电网设备 通用设备 专用设备 工程机械 航天航空 船舶制造 钢铁 煤炭行业 石油行业 有色金属 贵金属 小金属 能源金属 化学制品 化学原料 农药兽药 化学制药 中药 医疗器械 医疗服务 生物制品 医药商业 食品饮料 酿酒行业 农牧饲渔 家电行业 商业百货 旅游酒店 物流 航运港口 航空机场 房地产开发 工程建设 装修建材 电力行业 燃气 环保行业".split(
+      " ",
+    ),
+  concept:
+    "绿色电力 人工智能 算力概念 数据中心 云计算 大数据 数据要素 东数西算 国产芯片 芯片概念 存储芯片 光刻机 液冷概念 CPO概念 机器人概念 人形机器人 工业母机 工业互联网 物联网 网络安全 信创 华为概念 鸿蒙概念 消费电子概念 虚拟现实 商业航天 卫星导航 低空经济 无人机 军工 新能源汽车 无人驾驶 汽车芯片 充电桩 锂电池 固态电池 钠离子电池 储能 氢能源 光伏概念 风能 核能核电 特高压 智能电网 碳中和 稀土永磁 黄金概念 小金属概念 创新药 医疗美容 中药概念 养老概念 白酒 电商概念 跨境电商 一带一路 国企改革 西部大开发".split(
+      " ",
+    ),
+};
+const defaultStockRule: Rule = {
+  scope: "mix",
+  pools: ["watch", "dragon", "picks"],
+};
 export type Clock = {
   code: string;
   name: string;
@@ -191,7 +206,14 @@ export function Configure({
                 : undefined) ||
               "auto",
             years: rule?.years || old?.years || (wide ? 5 : 3),
-            ...poolDraft(rule),
+            ...poolDraft(
+              !legacy &&
+                !wide &&
+                !catalog.public.includes(ds) &&
+                !old?.datasets.includes(ds)
+                ? defaultStockRule
+                : rule,
+            ),
           };
         });
     });
@@ -314,6 +336,8 @@ export function Configure({
       (ds) => ds !== r.ds && catalog.target_kinds?.[ds] === k,
     );
     const member = base && members.includes(r.ds);
+    const directory = catalog.target_choices?.[k];
+    const choices = directory?.length ? directory : examples[k];
     return (
       <div style={{ display: "grid", gap: 4, minWidth: 0 }}>
         {member && (
@@ -328,7 +352,14 @@ export function Configure({
         )}
         {(!member || !allMembers) && (
           <>
-            <Typography.Text type="secondary">{label} · 可多选</Typography.Text>
+            <Typography.Text type="secondary">
+              {label} ·{" "}
+              {choices
+                ? (directory?.length ? "本地目录" : "参考名称") +
+                  choices.length +
+                  " 项，最多选 20 项"
+                : "可多选"}
+            </Typography.Text>
             <Select
               mode={k === "index" ? "multiple" : "tags"}
               aria-label={k === "index" ? "指数选择" : k + "对象"}
@@ -336,7 +367,11 @@ export function Configure({
               maxCount={20}
               disabled={!r.enabled}
               placeholder={
-                k === "index" ? "选择指数" : "输入" + label + "后按回车"
+                k === "index"
+                  ? "选择指数"
+                  : choices
+                    ? "搜索或输入名称后按回车"
+                    : "输入" + label + "后按回车"
               }
               status={r.enabled && !values(k).length ? "error" : undefined}
               showSearch
@@ -357,7 +392,7 @@ export function Configure({
                         ? indices[value] + " · " + value
                         : value,
                     }))
-                  : undefined
+                  : choices?.map((value) => ({ value, label: value }))
               }
               value={values(k)}
               onChange={(v) => setTargets({ ...targets, [k]: v })}
@@ -620,6 +655,32 @@ export function Configure({
           全选可用项
         </Checkbox>
         <strong>已选 {new Set(selected.map((i) => i.ds)).size} 项</strong>
+        {selected.some(
+          (i) =>
+            !i.wide &&
+            !i.legacy &&
+            !catalog.public.includes(i.ds) &&
+            ["watch", "inherit"].includes(i.scope ?? "inherit"),
+        ) && (
+          <Button
+            size="small"
+            onClick={() =>
+              setItems(
+                items.map((i) =>
+                  i.enabled &&
+                  !i.wide &&
+                  !i.legacy &&
+                  !catalog.public.includes(i.ds) &&
+                  ["watch", "inherit"].includes(i.scope ?? "inherit")
+                    ? { ...i, ...defaultStockRule }
+                    : i,
+                ),
+              )
+            }
+          >
+            仅自选项加入龙虎榜和每日精选
+          </Button>
+        )}
         <Input.Search
           placeholder="查找数据集"
           allowClear
