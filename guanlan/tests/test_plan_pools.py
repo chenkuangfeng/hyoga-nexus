@@ -130,3 +130,52 @@ def test_research_plans(cfg):
         assert len(logs) == 3 and all(
             r["code"] == "evaluation" and r["state"] == "完成" for r in logs
         )
+
+
+def test_daily_restart_failure_isolation(cfg, local_plan):
+    """18:15 后启动，补充版和结算失败不撤销主版，下一分钟仅重试缺版。"""
+    from guanlan.dragon.plans import run_due
+    from guanlan.dragon.service import publish, refresh
+
+    now = datetime.now(ZONE).replace(hour=19, minute=1)
+    with cfg.db() as db:
+        assert engine.enqueue(db, "reference", "calendar", "manual")
+    assert jobs.run_one(cfg)
+    calls = []
+
+    def fail_supplement(source, edition):
+        calls.append(edition)
+        publish(source, edition)
+        if edition == "18:15":
+            source.db.execute("SELECT 1/0")
+
+    def fail_refresh(source, after):
+        raise ValueError("private detail")
+
+    run_due(cfg, now, fail_supplement, fail_refresh)
+    with cfg.db() as db:
+        row = db.execute(
+            "SELECT state,detail FROM dragon_run WHERE market='SH'"
+        ).fetchone()
+        assert row["state"] == "失败"
+        assert "发布 18:15 · DivisionByZero" in row["detail"]
+        assert "竞价与结算 · ValueError" in row["detail"]
+        assert "private detail" not in row["detail"]
+        assert [
+            r["edition"] for r in db.execute("SELECT edition FROM dragon_report")
+        ] == ["18:00"]
+
+    def retry(source, edition):
+        calls.append(edition)
+        publish(source, edition)
+
+    run_due(cfg, now + timedelta(minutes=1), retry, refresh)
+    assert calls == ["18:00", "18:15", "18:15"]
+    with cfg.db() as db:
+        assert db.execute("SELECT count(*) n FROM dragon_report").fetchone()["n"] == 2
+        assert (
+            db.execute("SELECT state FROM dragon_run WHERE market='SH'").fetchone()[
+                "state"
+            ]
+            == "完成"
+        )

@@ -2,6 +2,7 @@
 
 import logging
 from datetime import time
+from traceback import walk_tb
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
@@ -86,6 +87,54 @@ def evaluate(db, market, now, options):
     return str(day) + " · " + (result["reason"] or "滚动验证完成")
 
 
+def _failure(key, stage, exc):
+    """记录失败阶段，界面仅展示应用内位置，不写入 SQL、路径或原始业务数据。"""
+    location = ""
+    for frame, line in walk_tb(exc.__traceback__):
+        module = frame.f_globals.get("__name__", "")
+        if module.startswith("guanlan."):
+            location = (
+                f" · {module.removeprefix('guanlan.')}.{frame.f_code.co_name}:{line}"
+            )
+    detail = f"{stage} · {type(exc).__name__}{location}"
+    logger.exception("研究任务失败 %s %s", key, detail)
+    return detail
+
+
+def _daily(db, key, now, editions, publish, refresh):
+    """市场锁内逐步补跑。单个保存点失败时仍可发布其他版本、结算旧报告。"""
+    _, _, market = key
+    source = Source(db, market, now.date())
+    if not source.open:
+        return "完成", "休市或缺日历"
+    after = now.hour >= 18
+    failures = []
+    if after:
+        saved = {
+            r["edition"]
+            for r in db.execute(
+                "SELECT edition FROM dragon_report WHERE day=%s AND market=%s",
+                (now.date(), market),
+            )
+        }
+        for edition in editions:
+            if edition in saved:
+                continue
+            try:
+                with db.transaction():
+                    publish(source, edition)
+            except Exception as exc:  # noqa: BLE001 -- 由 _failure 记录堆栈，隔离后台任务故障。
+                failures.append(_failure(key, f"发布 {edition}", exc))
+    try:
+        with db.transaction():
+            refresh(source, after)
+    except Exception as exc:  # noqa: BLE001 -- 由 _failure 记录堆栈，隔离后台任务故障。
+        failures.append(_failure(key, "竞价与结算" if after else "竞价回填", exc))
+    if failures:
+        return "失败", "；".join(failures)
+    return "完成", "已检查报告及结算" if after else "已检查竞价"
+
+
 def run_due(cfg, now, publish, refresh, manual=None):
     """按交易日和版次幂等发布，晚到结算仍每十五分钟重查。"""
     with cfg.db() as db:
@@ -144,25 +193,12 @@ def run_due(cfg, now, publish, refresh, manual=None):
                             if detail is None:
                                 continue
                         else:
-                            source = Source(db, market, now.date())
-                            detail = "休市或缺日历"
-                            if source.open:
-                                if after:
-                                    saved = {
-                                        r["edition"]
-                                        for r in db.execute(
-                                            "SELECT edition FROM dragon_report WHERE day=%s AND market=%s",
-                                            (now.date(), market),
-                                        )
-                                    }
-                                    for edition in editions:
-                                        if edition not in saved:
-                                            publish(source, edition)
-                                refresh(source, after)
-                                detail = "已检查报告及结算" if after else "已检查竞价"
-                except Exception as exc:
-                    logger.exception("研究任务失败 %s", key)
-                    state, detail = "失败", type(exc).__name__
+                            state, detail = _daily(
+                                db, key, now, editions, publish, refresh
+                            )
+                except Exception as exc:  # noqa: BLE001 -- 由 _failure 记录堆栈，隔离后台任务故障。
+                    stage = "模型评估" if code == "evaluation" else "读取日历与报告"
+                    state, detail = "失败", _failure(key, stage, exc)
                 db.execute(
                     """INSERT INTO dragon_run(code,slot,market,state,detail) VALUES(%s,%s,%s,%s,%s)
                     ON CONFLICT(code,slot,market) DO UPDATE SET state=excluded.state,detail=excluded.detail,updated_at=now()""",
