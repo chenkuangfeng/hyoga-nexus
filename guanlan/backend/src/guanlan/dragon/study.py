@@ -186,7 +186,12 @@ def walk(
         train,
         results,
         candidates,
-        sorted(profiles, key=lambda r: (r["n"] >= 20, r["gain"], r["n"]), reverse=True),
+        # 尚无可结算样本的席位保留在末尾，空收益不参与数值排名。
+        sorted(
+            profiles,
+            key=lambda r: (r["n"] >= 20, r["gain"] is not None, r["gain"], r["n"]),
+            reverse=True,
+        ),
         sorted(edges, key=lambda r: -r["n"]),
     )
 

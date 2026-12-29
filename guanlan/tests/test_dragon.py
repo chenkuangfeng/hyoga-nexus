@@ -14,6 +14,33 @@ from guanlan.dragon.study import walk
 from guanlan.market.windows import ZONE
 
 
+def test_walk_unsettled_seats_sort_after_losses():
+    """新席位与已结算亏损席位同榜时，缺失收益不当作零收益。"""
+    days = [1, 2, 3]
+    events = {
+        (d, "S"): {
+            "buyers": {str(d): "席位"},
+            "net": 10,
+            "amount": 100,
+            "turnover": 0.2,
+            "change_pct": 0.1,
+        }
+        for d in days
+    }
+    bars = {
+        ("S", d): {"opening": 10, "closing": 10, "high": 12, "low": 9, "volume": 10}
+        for d in days
+    }
+    _, _, _, profiles, _ = walk(
+        days, events, bars, defaultdict(Counter), defaultdict(dict), defaultdict(list)
+    )
+    assert [(r["code"], r["gain"]) for r in profiles] == [
+        ("1", -0.25),
+        ("2", None),
+        ("3", None),
+    ]
+
+
 def test_walk():
     days = list(range(6))
     events = {
