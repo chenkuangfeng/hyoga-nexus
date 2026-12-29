@@ -1,3 +1,4 @@
+import { GlobalSettingsPage } from "./pages/GlobalSettingsPage";
 import { DragonPage } from "./pages/DragonPage";
 import { ReviewPage } from "./review/ReviewPage";
 import { SentimentPage } from "./pages/SentimentPage";
@@ -21,6 +22,7 @@ import {
   MoonOutlined,
   SafetyCertificateOutlined,
   ScheduleOutlined,
+  SettingOutlined,
   StarOutlined,
   SunOutlined,
 } from "@ant-design/icons";
@@ -106,6 +108,7 @@ const MENU_GROUPS: MenuGroupDef[] = [
     icon: <ScheduleOutlined />,
     children: [
       { key: "/jobs", title: "计划任务", icon: <ScheduleOutlined /> },
+      { key: "/global-settings", title: "全局配置", icon: <SettingOutlined /> },
       { key: "/tasks", title: "任务中心", icon: <HistoryOutlined /> },
     ],
   },
@@ -172,6 +175,7 @@ function parseHashKey(): TabKey | null {
     raw === "/monitor" ||
     raw === "/datasets" ||
     raw === "/jobs" ||
+    raw === "/global-settings" ||
     raw === "/tasks" ||
     raw === "/security"
   ) {
@@ -710,6 +714,7 @@ function WorkspaceShell({
             <DatasetsPage tasks={data.schedules ?? []} />
           )}
 
+          {currentTab.key === "/global-settings" && <GlobalSettingsPage />}
           {(currentTab.key === "/jobs" || currentTab.key === "/tasks") && (
             <JobsPage
               key={currentTab.key}

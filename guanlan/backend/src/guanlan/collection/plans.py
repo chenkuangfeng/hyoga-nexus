@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from .. import schedules
 from ..market.windows import ZONE
 from ..service import audit
-from . import engine
+from . import engine, pools
 from .catalog import GROUPS, Selection, supported
 from .tables import table_name
 
@@ -345,8 +345,30 @@ def recent_jobs(db, code=None):
     return rows
 
 
+class PoolWindows(BaseModel, extra="forbid"):
+    """全局股票池窗口按正整数交易日保存。"""
+
+    dragon_days: int = Field(strict=True, ge=1, le=2147483647)
+    pick_days: int = Field(strict=True, ge=1, le=2147483647)
+
+
 def register(app, authenticated):
     """计划统一保存、执行与停止。底层执行明细沿用任务中心。"""
+
+    @app.get("/api/v1/global-settings/pools")
+    def read_windows(db=authenticated):
+        """读取全局上榜与精选交易日数。"""
+        return pools.settings(db)
+
+    @app.put("/api/v1/global-settings/pools")
+    def save_windows(data: PoolWindows, db=authenticated):
+        """原子更新两个窗口，不触发采集或改写在途任务。"""
+        db.execute(
+            "UPDATE collection_settings SET dragon_days=%s,pick_days=%s",
+            (data.dragon_days, data.pick_days),
+        )
+        audit(db, "pool_windows_updated")
+        return data
 
     @app.get("/api/v1/plans/{code}/logs")
     def logs(code: str, db=authenticated):

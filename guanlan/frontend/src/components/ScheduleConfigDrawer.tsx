@@ -20,7 +20,6 @@ import { type Catalog, type Selection, datasetLabel } from "../collection";
 import { type ScheduleTask } from "../types";
 import {
   Estimate,
-  PoolFields,
   poolDraft,
   poolOptions,
   type Pool,
@@ -94,8 +93,6 @@ const indices: Record<string, string> = {
   "000903": "中证100",
   "000906": "中证800",
 };
-const opts = (values: string[]) =>
-  values.map((value) => ({ value, label: value }));
 const time = (value?: string) =>
   value
     ? new Date(value).toLocaleString("zh-CN", {
@@ -422,8 +419,6 @@ export function Configure({
             ...(r.scope === "mix"
               ? {
                   pools: r.pools,
-                  dragon_days: r.pools?.includes("dragon") ? r.dragon_days : 5,
-                  pick_days: r.pools?.includes("picks") ? r.pick_days : 5,
                 }
               : {}),
             years: r.years,
@@ -448,13 +443,9 @@ export function Configure({
       }),
   });
   const wide = selected.some((r) => r.wide);
-  const invalidMix = (r: Draft) =>
-    r.scope === "mix" &&
-    (!r.pools?.length ||
-      (r.pools.includes("dragon") && !r.dragon_days) ||
-      (r.pools.includes("picks") && !r.pick_days));
+  const invalidMix = (r: Draft) => r.scope === "mix" && !r.pools?.length;
   const invalid = selected.some(invalidMix)
-    ? "请至少勾选一个股票池，并填写正整数交易日数"
+    ? "请至少勾选一个股票池"
     : kinds.some((k) => !values(k).length)
       ? "请填写对应行的采集对象，或取消勾选该数据集"
       : enabled && !selected.length
@@ -555,13 +546,25 @@ export function Configure({
       {wide && (
         <Alert
           type="warning"
-          message="全市场项目共用来源、年限及交易所，可能产生大量请求"
+          message={
+            <>
+              以下项目采集所选交易所的全部股票，可能产生大量请求
+              <br />
+              {selected
+                .filter((i) => i.wide)
+                .map((i) => datasetLabel(i.ds))
+                .join("、")}
+              。修改其中一项的数据源或年限会同步到其他全市场项，个股项不受影响。
+            </>
+          }
           description={
             <Select
               aria-label="全市场范围"
               mode="multiple"
               style={{ width: "100%" }}
-              options={opts(["SH", "SZ", "BJ"])}
+              options={["上海（SH）", "深圳（SZ）", "北京（BJ）"].map(
+                (label, i) => ({ label, value: ["SH", "SZ", "BJ"][i] }),
+              )}
               value={exchanges}
               onChange={setExchanges}
             />
@@ -577,7 +580,7 @@ export function Configure({
               mode="multiple"
               aria-label="全市场日线附加项"
               style={{ width: "100%" }}
-              placeholder="仅在需要全市场覆盖时选择"
+              placeholder="留空则不额外采集股本、财务指标或资金分档"
               value={extras.filter((i) => i.enabled).map((i) => i.ds)}
               options={extras.map((i) => ({
                 value: i.ds,
@@ -675,11 +678,6 @@ export function Configure({
                   {scopePicker(r)}
                   {r.scope === "mix" && r.enabled && (
                     <>
-                      <PoolFields
-                        name={r.ds}
-                        rule={r}
-                        onChange={(patch) => change(r, patch)}
-                      />
                       <Button
                         type="link"
                         size="small"
@@ -762,7 +760,8 @@ export function Configure({
         />
       )}
       <Typography.Text type="secondary">
-        采集范围可多选，按各市场交易日合并去重。全市场与个股范围互斥。待结算不受精选天数限制，按需勾选。年限单独控制历史数据回溯。时间均为北京时间。
+        龙虎榜和每日精选天数在「采集管理 →
+        全局配置」统一设置。采集范围可多选，合并去重。全市场与个股范围互斥。待结算不受精选天数限制，按需勾选。年限单独控制历史数据回溯。时间均为北京时间。
       </Typography.Text>
       {invalid && <Alert type="warning" message={invalid} />}
       <Space>

@@ -8,6 +8,7 @@ import {
   DownOutlined,
   HistoryOutlined,
   ScheduleOutlined,
+  SettingOutlined,
   LineChartOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
@@ -55,6 +56,8 @@ function getTabIcon(key: TabKey): ReactNode {
       return <StockOutlined />;
     case "/jobs":
       return <ScheduleOutlined />;
+    case "/global-settings":
+      return <SettingOutlined />;
     case "/tasks":
       return <HistoryOutlined />;
     case "/security":
@@ -93,6 +96,7 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
     case "/reviews":
     case "/sentiment":
     case "/screening":
+    case "/global-settings":
       return tab.title;
     case "/tasks":
       return counters.runningJobs > 0

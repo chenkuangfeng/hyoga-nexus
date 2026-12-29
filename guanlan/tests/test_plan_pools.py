@@ -43,7 +43,7 @@ def test_dynamic(cfg, monkeypatch):
     day = now.date()
     with cfg.db() as db:
         seed(db, day)
-        assert len(pools.events(db, day)[0]["SH.600001"]) == 20
+        assert len(pools.events(db, day)[0]["SH.600001"]) == 5
         plan = Selection(
             source="auto",
             datasets=["技术指标", "日线"],
@@ -105,12 +105,12 @@ def test_dynamic(cfg, monkeypatch):
                     Jsonb([]) if settled else None,
                 ),
             )
-        assert pools.events(db, day)[1] == {"SH.600009", "SH.600030"}
+        assert pools.events(db, day)[1] == {"SH.600030"}
         plan.rules["日线"].scope = "union"
         groups, _ = pools.resolve(
             db, plan.model_dump(), ["SH.600001", "SH.600002"], day
         )
-        assert groups[-1][2] == ["SH.600001", "SH.600002", "SH.600009", "SH.600030"]
+        assert groups[-1][2] == ["SH.600001", "SH.600002", "SH.600030"]
         plan.rules["日线"].scope = "board"
         plan.rules["日线"].board = "空板块"
         groups, _ = pools.resolve(db, plan.model_dump(), ["SH.600001"], day)
@@ -227,14 +227,20 @@ def test_independent_pool_windows(cfg):
         targets, _ = pools.resolve(db, plan.model_dump(), watch, day)
         assert targets == [
             ("日线", "SH", ["SH.600001", "SH.600002", "SH.600010", "SH.600015"]),
-            ("技术指标", "SH", ["SH.600010"]),
+            ("技术指标", "SH", ["SH.600010", "SH.600015"]),
         ]
         assert pools.events(db, day, None, 0, 0, True) == (
             {},
             {"SH.600010", "SH.600016"},
         )
         assert pools.events(db, day, None, 5, 0, False)[1] == set()
-        assert pools.estimate(db, plan.model_dump(), day)["技术指标"]["stocks"] == 1
+        assert "pick_days" not in plan.model_dump()["rules"]["技术指标"]
+        db.execute("UPDATE collection_settings SET dragon_days=3,pick_days=2")
+        assert len(pools.events(db, day)[0]["SH.600001"]) == 3
+        legacy = plan.model_dump()
+        legacy["rules"]["技术指标"]["pick_days"] = 10
+        assert pools.estimate(db, legacy, day)["技术指标"]["stocks"] == 1
+        assert pools.estimate(db, legacy, day)["日线"]["stocks"] == 2
         schedules.update_task(db, "prices", collection=plan, enabled=True)
         pools.follow_today(db, now)
         job = db.execute(
@@ -244,3 +250,18 @@ def test_independent_pool_windows(cfg):
             ["日线", "SH", ["SH.600001", "SH.600010"]],
             ["技术指标", "SH", ["SH.600010"]],
         ]
+
+
+def test_global_windows(cfg):
+    path = "global-settings/pools"
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        values = {"dragon_days": 8, "pick_days": 3}
+        assert c.get(path).status_code == 401
+        assert c.put(path, json=values).status_code == 401
+        assert c.post("login", json={"password": "test-password"}).is_success
+        assert c.get(path).json() == {"dragon_days": 5, "pick_days": 5}
+        assert c.put(path, json=values).is_success
+        for invalid in [0, -1, 1.5, True]:
+            assert c.put(path, json={**values, "pick_days": invalid}).is_client_error
+        assert c.get(path).json() == values

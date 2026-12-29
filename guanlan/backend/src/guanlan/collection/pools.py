@@ -37,27 +37,38 @@ def layer(ds):
     return 3
 
 
-def pool_options(rule):
+def settings(db):
+    """按当前事务读取全局窗口，不跨任务缓存。"""
+    return db.execute("SELECT dragon_days,pick_days FROM collection_settings").fetchone()
+
+
+def pool_options(rule, windows):
     """返回上榜天数、精选天数、待结算、自选。旧枚举维持原授权范围。"""
     scope = rule.get("scope", "inherit")
     if scope == "mix":
         pools = rule["pools"]
         return (
-            rule.get("dragon_days", 5) if "dragon" in pools else 0,
-            rule.get("pick_days", 5) if "picks" in pools else 0,
+            windows["dragon_days"] if "dragon" in pools else 0,
+            windows["pick_days"] if "picks" in pools else 0,
             "pending" in pools,
             "watch" in pools,
         )
     return (
-        20 if scope in ("dragon", "union") else 0,
-        10 if scope in ("dragon", "union", "picks") else 0,
+        windows["dragon_days"] if scope in ("dragon", "union") else 0,
+        windows["pick_days"] if scope in ("dragon", "union", "picks") else 0,
         scope in ("dragon", "union", "picks"),
         scope in ("watch", "union"),
     )
 
 
-def events(db, end, lower=None, dragon_days=20, pick_days=10, pending=True):
+def events(db, end, lower=None, dragon_days=None, pick_days=None, pending=True):
     """按各市场最近 N 个开市日取名单，缺日历只认当日。历史查询显式传入起点。"""
+    if dragon_days is None or pick_days is None:
+        config = settings(db)
+        if dragon_days is None:
+            dragon_days = config["dragon_days"]
+        if pick_days is None:
+            pick_days = config["pick_days"]
     starts = {}
     if lower is None and (dragon_days or pick_days):
         for row in db.execute(
@@ -148,6 +159,7 @@ def resolve(db, plan, watch, end, *, fill=None, browse=False, shared=None):
     output = []
     ranges = {}
     cache = {}
+    config = settings(db)
     for ds in plan["datasets"]:
         rule = rules.get(ds, {})
         scope = rule.get("scope", "inherit")
@@ -155,7 +167,7 @@ def resolve(db, plan, watch, end, *, fill=None, browse=False, shared=None):
         if scope == "inherit":
             output.extend(resolve_targets(sub, watch))
             continue
-        dragon_days, pick_days, pending, include_watch = pool_options(rule)
+        dragon_days, pick_days, pending, include_watch = pool_options(rule, config)
         symbols = set(watch) if include_watch else set()
         dynamic = set()
         if scope == "stocks":
@@ -219,13 +231,14 @@ def follow_today(db, now, managed=None):
             unsettled.update(stocks)
     if not today and not picks:
         return
+    config = settings(db)
     for row in plans:
         plan = row["plan"]
         targets = {}
         for ds, rule in plan["rules"].items():
             if not managed.get(category(row["code"], ds), row["enabled"]):
                 continue
-            dragon_days, pick_days, pending, _ = pool_options(rule)
+            dragon_days, pick_days, pending, _ = pool_options(rule, config)
             if dragon_days or pick_days or pending:
                 targets[ds] = sorted(
                     (today if dragon_days else set())

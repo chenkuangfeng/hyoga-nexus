@@ -55,22 +55,17 @@ test("分组管理、动态范围预览与两项研究计划", async ({ page }) 
   await optionsList.filter({ hasText: /^龙虎榜$/ }).click();
   await optionsList.filter({ hasText: /^每日精选$/ }).click();
   await dialog.getByText("采集范围", { exact: true }).first().click();
-  await expect(dialog.getByLabel("事件索引龙虎榜交易日数")).toHaveValue("5");
-  const pickDays = dialog.getByLabel("事件索引每日精选交易日数");
-  await expect(pickDays).toHaveValue("5");
-  await pickDays.fill("3");
-  await pickDays.blur();
+  await expect(dialog.getByLabel(/交易日数/)).toHaveCount(0);
+  await expect(dialog.getByText(/采集管理 → 全局配置/)).toBeVisible();
   const estimate = page.waitForRequest(
     (r) =>
       r.url().endsWith("schedules/estimate") &&
-      r.postDataJSON().rules?.["事件索引"]?.pick_days === 3,
+      r.postDataJSON().rules?.["事件索引"]?.pools.includes("picks"),
   );
   await page.getByText("预览采集范围").click();
   expect((await estimate).postDataJSON().rules["事件索引"]).toMatchObject({
     scope: "mix",
     pools: ["watch", "dragon", "picks"],
-    dragon_days: 5,
-    pick_days: 3,
   });
   await expect(page.getByText(/事件索引.*水位覆盖/).first()).toBeVisible();
   await page.keyboard.press("Escape");
@@ -242,7 +237,7 @@ test("六个计划的指标逐项唯一，全市场与个股只提交一种范�
   }
 });
 
-test("旧组合保留交易日窗口，重复范围行内多选后统一保存", async ({ page }) => {
+test("旧组合使用全局窗口，重复范围行内多选后统一保存", async ({ page }) => {
   const url = process.env.GUANLAN_DRAGON_URL;
   const password = process.env.GUANLAN_E2E_PASSWORD;
   test.skip(!url || !password, "需独立研究测试库");
@@ -281,12 +276,7 @@ test("旧组合保留交易日窗口，重复范围行内多选后统一保存",
     .getByRole("button", { name: /配\s*置/ })
     .click();
   const dialog = page.getByRole("dialog");
-  await expect(
-    dialog.getByLabel("分钟龙虎榜交易日数", { exact: true }),
-  ).toHaveValue("20");
-  await expect(
-    dialog.getByLabel("分钟每日精选交易日数", { exact: true }),
-  ).toHaveValue("10");
+  await expect(dialog.getByLabel(/交易日数/)).toHaveCount(0);
   await expect(
     dialog.locator('.ant-select[aria-label="盘中间隔"]'),
   ).toContainText("5 分钟");
@@ -304,8 +294,6 @@ test("旧组合保留交易日窗口，重复范围行内多选后统一保存",
       .click();
   }
   await dialog.getByText("采集范围", { exact: true }).first().click();
-  await expect(dialog.getByLabel("行情快照龙虎榜交易日数")).toHaveValue("5");
-  await expect(dialog.getByLabel("行情快照每日精选交易日数")).toHaveValue("5");
   const req = page.waitForRequest(
     (r) => r.url().endsWith("/plans/live") && r.method() === "PUT",
   );
@@ -315,8 +303,6 @@ test("旧组合保留交易日窗口，重复范围行内多选后统一保存",
   expect(parts.realtime.rules["行情快照"]).toMatchObject({
     scope: "mix",
     pools: ["watch", "dragon", "picks"],
-    dragon_days: 5,
-    pick_days: 5,
   });
   expect(parts.realtime.rules["分钟"].pools).toEqual([
     "watch",
@@ -324,4 +310,28 @@ test("旧组合保留交易日窗口，重复范围行内多选后统一保存",
     "picks",
     "pending",
   ]);
+});
+
+test("采集管理全局配置统一保存交易日数", async ({ page }) => {
+  const url = process.env.GUANLAN_DRAGON_URL,
+    password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需独立研究测试库");
+  await page.route("**/api/v1/watchlist/refresh", (r) => r.abort());
+  await page.route("**/api/v1/global-settings/pools", (r) =>
+    r.request().method() === "PUT"
+      ? r.fulfill({ json: r.request().postDataJSON() })
+      : r.continue(),
+  );
+  await page.goto(url + "/#/jobs");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await page.getByRole("link", { name: "全局配置" }).click();
+  await expect(page.getByLabel("龙虎榜交易日数")).toHaveValue("5");
+  await page.getByLabel("每日精选交易日数").fill("3");
+  const req = page.waitForRequest(
+    (r) => r.url().endsWith("/global-settings/pools") && r.method() === "PUT",
+  );
+  await page.getByRole("button", { name: "保存全局配置" }).click();
+  expect((await req).postDataJSON()).toEqual({ dragon_days: 5, pick_days: 3 });
+  await expect(page.getByText(/已保存，下次解析/)).toBeVisible();
 });
