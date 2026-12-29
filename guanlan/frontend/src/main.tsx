@@ -1,3 +1,4 @@
+import {SelectionPage} from "./pages/SelectionPage";
 import { GlobalSettingsPage } from "./pages/GlobalSettingsPage";
 import { DragonPage } from "./pages/DragonPage";
 import { ReviewPage } from "./review/ReviewPage";
@@ -85,6 +86,7 @@ const MENU_GROUPS: MenuGroupDef[] = [
     icon: <FundOutlined />,
     children: [
       { key: "/watchlist", title: "我的自选", icon: <StarOutlined /> },
+      { key: "/selection", title: "智能选股", icon: <FundOutlined /> },
       { key: "/screening", title: "策略选股", icon: <FilterOutlined /> },
       { key: "/sentiment", title: "市场情绪", icon: <DashboardOutlined /> },
       { key: "/reviews", title: "盘后复盘", icon: <HistoryOutlined /> },
@@ -167,6 +169,7 @@ function parseHashKey(): TabKey | null {
   if (raw === "/market" || raw === "/analysis") return HOME_TAB.key;
   if (
     raw === "/watchlist" ||
+    raw === "/selection" ||
     raw === "/screening" ||
     raw === "/sentiment" ||
     raw === "/reviews" ||
@@ -694,6 +697,7 @@ function WorkspaceShell({
               <SentimentPage active={currentTab.key === "/sentiment"} />
             </div>
           )}
+          {tabs.some((tab) => tab.key === "/selection") && <div hidden={currentTab.key !== "/selection"}><SelectionPage active={currentTab.key === "/selection"} onOpenStock={openStockTab} /></div>}
           {tabs.some((tab) => tab.key === "/screening") && (
             <div hidden={currentTab.key !== "/screening"}>
               <ScreenerPage

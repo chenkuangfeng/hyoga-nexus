@@ -14,6 +14,11 @@ logger = logging.getLogger(__name__)
 
 def _tick(cfg: Settings, role: str) -> float:
     """在线程内完成一次事务或任务，返回下次轮询前等待的秒数。"""
+    if role == "selection":
+        from .selection.api import tick
+
+        tick(cfg)
+        return 60
     if role == "quality":
         from .collection.quality import scan
 
@@ -71,6 +76,7 @@ async def background(cfg: Settings, enabled: bool) -> AsyncIterator[dict]:
         if enabled:
             if cfg.scheduler_enabled:
                 group.create_task(_poll(cfg, "quality", stop, {}), name="quality")
+                group.create_task(_poll(cfg, "selection", stop, {}), name="selection")
             counts = {
                 "worker": cfg.worker_concurrency if cfg.worker_enabled else 0,
                 "scheduler": int(cfg.scheduler_enabled),
