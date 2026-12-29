@@ -66,7 +66,11 @@ def router(authenticated):
         state = db.execute("SELECT * FROM selection_settings").fetchone()
         runs = db.execute("""SELECT id,day,created_at,report->'rules'->'include_bj' bj
             FROM selection_run ORDER BY day DESC,id DESC""").fetchall()
-        return {"rules": Rules(**state["spec"]), "error": state["diagnostic"], "runs": runs}
+        return {
+            "rules": Rules(**state["spec"]),
+            "error": state["diagnostic"],
+            "runs": runs,
+        }
 
     @api.put("/settings")
     def settings(body: Rules, db: Connection = authenticated):

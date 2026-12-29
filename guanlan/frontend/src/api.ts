@@ -96,6 +96,7 @@ export async function request<T = unknown>(
     queryClient.removeQueries({ queryKey: ["reviews"] });
     queryClient.removeQueries({ queryKey: ["dragon"] });
     queryClient.removeQueries({ queryKey: ["selection"] });
+    queryClient.removeQueries({ queryKey: ["quant"] });
     queryClient.removeQueries({ queryKey: ["documents"] });
     queryClient.removeQueries({ queryKey: ["sentiment"] });
     queryClient.setQueryData(["workspace"], null);

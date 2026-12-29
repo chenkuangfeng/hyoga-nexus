@@ -46,9 +46,9 @@ def test_rules():
     assert len(pool) == 100 and sum(not r["excluded"] for r in pool) == 2
 
 
-def seed(db, day):
+def seed(db, day, history=20):
     """三市场32只，两个风险样本，其余在同一未分类行业。"""
-    start = day - timedelta(days=20)
+    start = day - timedelta(days=history)
     db.execute(
         "INSERT INTO job(kind,request_key,payload,state) VALUES ('collection','fixture','{}','succeeded')"
     )
@@ -82,7 +82,7 @@ def seed(db, day):
             db,
             symbol,
             start,
-            41,
+            history + 21,
             high=lambda i: 10 if i < 20 else 11,
             closing=lambda i: 10 if i < 20 else 10.5,
             previous_close=lambda i: 10 if i <= 20 else 10.5,

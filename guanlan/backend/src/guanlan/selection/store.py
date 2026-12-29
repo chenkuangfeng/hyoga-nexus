@@ -18,7 +18,7 @@ class Gap(Exception):
     """必需输入不足，调用方应保留上次成功报告并允许补齐后重试。"""
 
 
-def calendar(db, end, include_bj=True):
+def calendar(db, end, include_bj=True, size=21):
     """所选市场交易日须一致，拒绝使用行情最新日倒推应发布日期。"""
     markets = MARKETS if include_bj else {"SH", "SZ"}
     rows = db.execute(
@@ -26,7 +26,7 @@ def calendar(db, end, include_bj=True):
         bool_and(is_open) opened,bool_or(is_open) any_open FROM trade_calendar
         WHERE market=ANY(%s) AND business_date BETWEEN %s AND %s
         GROUP BY business_date ORDER BY business_date DESC""",
-        (sorted(markets), end - timedelta(days=90), end),
+        (sorted(markets), end - timedelta(days=size * 2 + 60), end),
     ).fetchall()
     days = []
     for offset, row in enumerate(rows):
@@ -36,9 +36,9 @@ def calendar(db, end, include_bj=True):
             raise Gap(f"{row['business_date']} 所选市场日历不齐或冲突")
         if row["opened"]:
             days.append(row["business_date"])
-        if len(days) == 21:
+        if len(days) == size:
             return days[::-1]
-    raise Gap("请补齐所选市场最近 21 个开市日的交易日历")
+    raise Gap(f"请补齐所选市场最近 {size} 个开市日的交易日历")
 
 
 def bars(db, symbols, days):
@@ -48,7 +48,7 @@ def bars(db, symbols, days):
         for row in db.facts(
             "daily_bar",
             """SELECT symbol,day,closing::DOUBLE closing,
-          opening::DOUBLE opening, high::DOUBLE high,volume::DOUBLE volume,
+          opening::DOUBLE opening, low::DOUBLE low,high::DOUBLE high,volume::DOUBLE volume,
           amount::DOUBLE amount,turnover::DOUBLE turnover,previous_close::DOUBLE previous_close,
           reference_price::DOUBLE reference_price,change_pct::DOUBLE change_pct
           FROM daily_bar WHERE symbol=ANY(?) AND day=ANY(?) AND adjust='none'""",

@@ -75,10 +75,15 @@ def evaluate(rows, rules):
     high = max(r[1] for r in values[:-1])
     ratio = today["volume"] / fmean(r["volume"] for r in rows[-6:-1])
     change = price / close[-2] - 1
-    distance = price / ma - 1
     turn = today["turnover"]
     if rules.breakout and turn is None:
         return "缺换手率", {}
+    return score(rules, price, ma, prev, high, ratio, change, turn, amount)
+
+
+def score(rules, price, ma, prev, high, ratio, change, turn, amount):
+    """日常与历史实验共用同一判定，避免策略在回放时漂移。"""
+    distance = price / ma - 1
     scores = {}
     if (
         rules.breakout
@@ -97,7 +102,7 @@ def evaluate(rows, rules):
     if (
         rules.pullback
         and ma > prev
-        and close[-1] < close[-2]
+        and change < 0
         and abs(distance) <= 0.03
         and ratio <= rules.shrink
     ):
@@ -143,6 +148,11 @@ def rank(hits, rules):
         (r for r in hits if min(r["ranks"].values()) <= 50),
         key=lambda r: (min(r["ranks"].values()), -r["amount"], r["symbol"]),
     )
+    return diversify(pool, rules)
+
+
+def diversify(pool, rules):
+    """所有排名实验共用行业和风险限制。"""
     sectors = Counter()
     selected = 0
     for r in pool:

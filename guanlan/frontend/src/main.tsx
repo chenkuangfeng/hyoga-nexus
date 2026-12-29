@@ -1,3 +1,4 @@
+import {QuantPage} from "./pages/QuantPage";
 import {SelectionPage} from "./pages/SelectionPage";
 import { GlobalSettingsPage } from "./pages/GlobalSettingsPage";
 import { DragonPage } from "./pages/DragonPage";
@@ -105,6 +106,10 @@ const MENU_GROUPS: MenuGroupDef[] = [
     ],
   },
   {
+    path: "/lab", name: "量化研究", icon: <FundOutlined />,
+    children: [{key:"/quant",title:"研究工作台",icon:<FundOutlined />}],
+  },
+  {
     path: "/collection",
     name: "采集管理",
     icon: <ScheduleOutlined />,
@@ -169,6 +174,7 @@ function parseHashKey(): TabKey | null {
   if (raw === "/market" || raw === "/analysis") return HOME_TAB.key;
   if (
     raw === "/watchlist" ||
+    raw === "/quant" ||
     raw === "/selection" ||
     raw === "/screening" ||
     raw === "/sentiment" ||
@@ -697,6 +703,7 @@ function WorkspaceShell({
               <SentimentPage active={currentTab.key === "/sentiment"} />
             </div>
           )}
+          {currentTab.key === "/quant" && <QuantPage/>}
           {tabs.some((tab) => tab.key === "/selection") && <div hidden={currentTab.key !== "/selection"}><SelectionPage active={currentTab.key === "/selection"} onOpenStock={openStockTab} /></div>}
           {tabs.some((tab) => tab.key === "/screening") && (
             <div hidden={currentTab.key !== "/screening"}>

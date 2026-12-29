@@ -14,6 +14,10 @@ logger = logging.getLogger(__name__)
 
 def _tick(cfg: Settings, role: str) -> float:
     """在线程内完成一次事务或任务，返回下次轮询前等待的秒数。"""
+    if role == "quant":
+        from .quant.api import tick
+
+        return 1 if tick(cfg) else 10
     if role == "selection":
         from .selection.api import tick
 
@@ -42,9 +46,9 @@ def _tick(cfg: Settings, role: str) -> float:
     return 0 if jobs.run_one(cfg) else 1
 
 
-def quality_loop(cfg: Settings) -> None:
+def quality_loop(cfg: Settings, role: str = "quality") -> None:
     """独立 scheduler 与合并服务共用相同的重试及互斥逻辑。"""
-    asyncio.run(_poll(cfg, "quality", asyncio.Event(), {}))
+    asyncio.run(_poll(cfg, role, asyncio.Event(), {}))
 
 
 async def _poll(cfg: Settings, role: str, stop: asyncio.Event, state: dict) -> None:
@@ -77,6 +81,8 @@ async def background(cfg: Settings, enabled: bool) -> AsyncIterator[dict]:
             if cfg.scheduler_enabled:
                 group.create_task(_poll(cfg, "quality", stop, {}), name="quality")
                 group.create_task(_poll(cfg, "selection", stop, {}), name="selection")
+            if cfg.worker_enabled:
+                group.create_task(_poll(cfg, "quant", stop, {}), name="quant")
             counts = {
                 "worker": cfg.worker_concurrency if cfg.worker_enabled else 0,
                 "scheduler": int(cfg.scheduler_enabled),

@@ -50,6 +50,7 @@ function getTabIcon(key: TabKey): ReactNode {
     case "/reviews":
     case "/sentiment":
       return <LineChartOutlined />;
+    case "/quant":
     case "/selection":
     case "/screening":
       return <FilterOutlined />;
@@ -96,6 +97,7 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
     case "/hot-money/lab":
     case "/reviews":
     case "/sentiment":
+    case "/quant":
     case "/selection":
     case "/screening":
     case "/global-settings":

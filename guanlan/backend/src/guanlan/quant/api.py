@@ -1,0 +1,133 @@
+"""单机量化队列。事务锁与结果条件写入防止多实例重复发布。"""
+
+import logging
+from datetime import date, datetime
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException
+from psycopg import Connection
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field
+
+from ..market.windows import ZONE, cutoff
+from ..selection.engine import Rules
+from ..selection.store import Gap
+from ..service import audit
+from .factors import registry
+
+
+class Experiment(BaseModel, extra="forbid"):
+    """区间按所选市场共同交易日计，结束日不可超出已收盘范围。"""
+
+    kind: Literal["factor", "replay", "optimize"]
+    days: int = Field(120, ge=45, le=1260)
+    end: date | None = None
+    factor: str = Field("ROC20", max_length=80)
+    cost: float = Field(10, ge=0, le=500)
+
+
+def calculate(db, req, rules, job):
+    """历史任务与每日清单共享数据口径，独立保存结果。"""
+    from .data import panel
+    from .research import experiment, factor_report
+
+    inputs = panel(db, req.end, rules, req.days)
+    if req.kind == "factor":
+        return factor_report(inputs, req.factor)
+    return experiment(db, inputs, rules, req.kind == "optimize", req.cost)
+
+
+def tick(cfg):
+    """保持会话级互斥直至任务结束。重启优先恢复已领取且无持有者的任务。"""
+    with cfg.db() as guard:
+        if not guard.execute(
+            "SELECT pg_try_advisory_lock(7042,'quant_experiment'::regclass::int) ok"
+        ).fetchone()["ok"]:
+            return False
+        with cfg.db() as db:
+            row = db.execute("""UPDATE quant_experiment SET state='running' WHERE id=(
+                SELECT id FROM quant_experiment WHERE state IN ('queued','running') ORDER BY id LIMIT 1 FOR UPDATE)
+                RETURNING id,request""").fetchone()
+        if not row:
+            return False
+        error = None
+        result = None
+        try:
+            with cfg.db() as db:
+                db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                result = calculate(
+                    db,
+                    Experiment(**row["request"]["params"]),
+                    Rules(**row["request"]["rules"]),
+                    row["id"],
+                )
+        except Gap as exc:
+            error = str(exc)
+        except (ImportError, OSError):
+            error = "缺少研究依赖或运行环境不可用，请检查 prediction 依赖和日志"
+            logging.getLogger(__name__).exception("量化运行环境异常")
+        except Exception:
+            logging.getLogger(__name__).exception("量化任务失败 %s", row["id"])
+            error = "研究失败，请按任务编号检查服务日志"
+        guard.execute(
+            """UPDATE quant_experiment SET state=%s,finished_at=now(),result=%s,error=%s
+            WHERE id=%s AND state='running'""",
+            ("error" if error else "done", Jsonb(result), error, row["id"]),
+        )
+    return True
+
+
+def router(authenticated, cfg):
+    """复用个人工作台会话，实验只读本地行情。"""
+    api = APIRouter(prefix="/api/v1/quant")
+
+    @api.get("")
+    def directory(db: Connection = authenticated):
+        rows = db.execute(
+            "SELECT id,state,created_at,request,error FROM quant_experiment ORDER BY id DESC LIMIT 100"
+        ).fetchall()
+        return {"factors": registry(), "jobs": rows}
+
+    @api.post("/runs", status_code=202)
+    def submit(body: Experiment, db: Connection = authenticated):
+        end = cutoff(datetime.now(ZONE))
+        if (
+            body.end
+            and body.end > end
+            or body.factor not in registry()
+            or body.factor.startswith("dragon.")
+        ):
+            raise HTTPException(422, "invalid_input")
+        body.end = body.end or end
+        rules = Rules(
+            **db.execute("SELECT spec FROM selection_settings").fetchone()["spec"]
+        )
+        data = {"params": body.model_dump(mode="json"), "rules": rules.model_dump()}
+        audit(db, "quant.create")
+        return db.execute(
+            "INSERT INTO quant_experiment(request) VALUES(%s) RETURNING id",
+            (Jsonb(data),),
+        ).fetchone()
+
+    @api.get("/runs/{job}")
+    def read(job: int, db: Connection = authenticated):
+        row = db.execute(
+            "SELECT * FROM quant_experiment WHERE id=%s", (job,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "quant_missing")
+        return row
+
+    @api.post("/runs/{job}/cancel")
+    def cancel(job: int, db: Connection = authenticated):
+        row = db.execute(
+            """UPDATE quant_experiment SET state='cancelled',finished_at=now()
+          WHERE id=%s AND state IN ('queued','running') RETURNING id""",
+            (job,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(409, "quant_finished")
+        audit(db, "quant.cancel")
+        return row
+
+    return api

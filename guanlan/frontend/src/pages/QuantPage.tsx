@@ -1,0 +1,412 @@
+import { useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Descriptions,
+  Flex,
+  Form,
+  Input,
+  InputNumber,
+  Select,
+  Space,
+  Table,
+  Tabs,
+  Tag,
+  Typography,
+} from "antd";
+import { request } from "../api";
+const types = { factor: "因子分析", replay: "历史回测", optimize: "策略优化" };
+type Kind = keyof typeof types;
+type Factor = { group: string; formula: string };
+type Job = {
+  id: number;
+  state: "running" | "queued" | "done" | "cancelled" | "error";
+  error: string;
+  request: {
+    params: {
+      kind: Kind;
+      end: string;
+      days: number;
+      factor: string;
+      cost: number;
+    };
+    rules: { include_bj: boolean };
+  };
+};
+type Metric = {
+  count: number;
+  win: number;
+  net: number;
+  mean: number;
+  random95: number;
+  excess: number;
+  drawdown: number;
+  missing: number;
+  blocked: number;
+  invalid_exit: boolean;
+  curve: { day: string; nav: number; picked: number }[];
+};
+type Trial = {
+  rules: { volume_ratio: number; shrink: number };
+  development: Metric;
+  test?: Metric;
+  stress: number;
+  regimes: Record<string, number>;
+};
+type Result = {
+  days: number;
+  coverage: number;
+  ic: number;
+  rank_ic: number;
+  icir: number;
+  layers: number[];
+  periods: number[];
+  best: number;
+  trials: Trial[];
+  test_start: string;
+};
+const fmt = (x: number, pct = true) =>
+  x == null ? "—" : pct ? (x * 100).toFixed(2) + "%" : x.toFixed(4);
+const states = {
+  queued: "排队",
+  running: "运行中",
+  done: "已完成",
+  cancelled: "已取消",
+  error: "未完成",
+};
+/** 研究结果按任务冻结，策略搜索与独立测试分栏呈现。 */
+function Output({ job }: { job: Job & { result: Result } }) {
+  const r = job.result,
+    p = job.request.params;
+  if (job.error) return <Alert type="warning" message={job.error} />;
+  if (!r)
+    return <Alert message={states[job.state] + " · 请确认 Worker 已运行"} />;
+  if (p.kind === "factor")
+    return (
+      <Descriptions
+        column={{ xs: 1, md: 2 }}
+        bordered
+        size="small"
+        items={[
+          ["研究因子", p.factor],
+          ["有效日期", r.days],
+          ["样本覆盖", fmt(r.coverage)],
+          ["IC", fmt(r.ic, false)],
+          ["Rank IC", fmt(r.rank_ic, false)],
+          ["ICIR", fmt(r.icir, false)],
+          ["低至高五组收益", r.layers.map((x) => fmt(x)).join(" / ")],
+          [
+            "前中后三段 Rank IC",
+            r.periods.map((x) => fmt(x, false)).join(" / "),
+          ],
+        ].map(([label, children]) => ({ label, children }))}
+      />
+    );
+  const best = r.trials[r.best];
+  return (
+    <Flex vertical gap={12}>
+      <Alert
+        message={
+          "测试段从 " +
+          r.test_start +
+          " 开始 · 仅比较基线和开发段入围参数 · 单边成本 " +
+          p.cost +
+          " 基点"
+        }
+        description="历史重建使用当前可见修订。T+5 观察收益未扣费。模拟组合每五日调仓，缺成交边界时不确认买入，无法退出时净值不可用。"
+      />
+      <Table<Trial>
+        rowKey={(x) => String(r.trials.indexOf(x))}
+        size="small"
+        scroll={{ x: 960 }}
+        dataSource={r.trials}
+        pagination={false}
+        columns={[
+          {
+            title: "参数",
+            render: (_, x, i) => (
+              <>
+                {i === 0 ? "基线" : "实验 " + i}{" "}
+                {i === r.best && <Tag>入围</Tag>} {x.rules.volume_ratio} /{" "}
+                {x.rules.shrink}
+              </>
+            ),
+          },
+          { title: "开发段超额", render: (_, x) => fmt(x.development.excess) },
+          { title: "测试样本", render: (_, x) => x.test?.count ?? "—" },
+          { title: "胜率", render: (_, x) => (x.test ? fmt(x.test.win) : "—") },
+          {
+            title: "均收益",
+            render: (_, x) => (x.test ? fmt(x.test.mean) : "—"),
+          },
+          {
+            title: "随机对照 P95",
+            render: (_, x) => (x.test ? fmt(x.test.random95) : "—"),
+          },
+          {
+            title: "等权组合净收益",
+            render: (_, x) => (x.test ? fmt(x.test.net) : "—"),
+          },
+          {
+            title: "最大回撤",
+            render: (_, x) => (x.test ? fmt(x.test.drawdown) : "—"),
+          },
+          { title: "双倍成本", render: (_, x) => fmt(x.stress) },
+        ]}
+      />
+      {best.test && (
+        <Typography.Text>
+          测试段超额 · 上涨期 {fmt(best.regimes.上涨)} / 走弱期{" "}
+          {fmt(best.regimes.走弱)} · 缺失 {best.test.missing} · 未确认买入{" "}
+          {best.test.blocked} {best.test.invalid_exit && " · 无法退出"}
+        </Typography.Text>
+      )}
+      {best.test && (
+        <Table
+          size="small"
+          rowKey="day"
+          dataSource={best.test.curve}
+          columns={[
+            { title: "信号日", dataIndex: "day" },
+            { title: "入选数量", dataIndex: "picked" },
+            { title: "期末净值", render: (_, x) => fmt(x.nav, false) },
+          ]}
+        />
+      )}
+    </Flex>
+  );
+}
+/** 仅提交本地后台实验，选取历史任务可查看原参数与结果。 */
+export function QuantPage() {
+  const [selected, setSelected] = useState<number>();
+  const [search, setSearch] = useState("");
+  const [kind, setKind] = useState<Kind>("factor");
+  const [factor, setFactor] = useState("ROC20");
+  const [tab, setTab] = useState("run");
+  const { message } = App.useApp();
+  const dir = useQuery({
+    queryKey: ["quant"],
+    queryFn: () =>
+      request<{ jobs: Job[]; factors: Record<string, Factor> }>("quant"),
+    refetchInterval: (q) =>
+      q.state.data?.jobs.some((x) => ["running", "queued"].includes(x.state))
+        ? 5000
+        : 30000,
+  });
+  const job = dir.data?.jobs.find((j) => j.id === selected);
+  const result = useQuery({
+    queryKey: ["quant", selected, job?.state],
+    enabled: !!selected,
+    queryFn: () => request<Job & { result: Result }>("quant/runs/" + selected),
+  });
+  const submit = useMutation({
+    mutationFn: (values: object) =>
+      request<{ id: number }>("quant/runs", "POST", {
+        ...values,
+        kind,
+        factor,
+      }),
+    onSuccess: (x) => {
+      setSelected(x?.id);
+      dir.refetch();
+    },
+    onError: (e) => message.error(e.message),
+  });
+  const all = Object.entries(dir.data?.factors ?? {}).map(([id, x]) => ({
+    id,
+    ...x,
+  }));
+  return (
+    <Flex vertical gap={12}>
+      <Card
+        size="small"
+        title="量化研究"
+        extra={<Button onClick={() => dir.refetch()}>刷新</Button>}
+      >
+        {(dir.error || result.error) && (
+          <Alert type="error" message="研究记录读取失败" />
+        )}
+        <Tabs
+          activeKey={tab}
+          onChange={setTab}
+          items={[
+            { key: "run", label: "研究任务" },
+            { key: "lib", label: "因子实验室 · " + all.length },
+          ]}
+        />
+        {tab === "lib" ? (
+          <Flex vertical gap={12}>
+            <Input.Search
+              placeholder="搜索编号、来源或公式"
+              allowClear
+              onChange={(e) => setSearch(e.target.value.toLowerCase())}
+            />
+            <Table
+              size="small"
+              rowKey="id"
+              dataSource={all.filter((x) =>
+                [x.group, x.formula, x.id]
+                  .join(" ")
+                  .toLowerCase()
+                  .includes(search),
+              )}
+              scroll={{ x: 750 }}
+              columns={[
+                { title: "因子", dataIndex: "id", width: 190 },
+                { title: "来源", dataIndex: "group", width: 210 },
+                { title: "公式与指标", dataIndex: "formula" },
+                {
+                  title: "操作",
+                  width: 110,
+                  render: (_, x) =>
+                    x.id.startsWith("dragon.") ? (
+                      <a href="#/hot-money/lab">龙虎榜实验</a>
+                    ) : (
+                      <Button
+                        type="link"
+                        onClick={() => {
+                          setKind("factor");
+                          setFactor(x.id);
+                          setTab("run");
+                        }}
+                      >
+                        研究
+                      </Button>
+                    ),
+                },
+              ]}
+            />
+          </Flex>
+        ) : (
+          <Flex vertical gap={12}>
+            <Typography.Text type="secondary">
+              沿用智能选股的市场与策略配置。研究结果不自动改变每日清单。
+            </Typography.Text>
+            <Form
+              layout="inline"
+              initialValues={{ days: 120, cost: 10 }}
+              onFinish={(values) =>
+                submit.mutate({ ...values, end: values.end || null })
+              }
+              style={{ rowGap: 12 }}
+            >
+              <Form.Item label="实验">
+                <Select
+                  style={{ width: 160 }}
+                  value={kind}
+                  onChange={setKind}
+                  options={Object.entries(types).map(([value, label]) => ({
+                    value,
+                    label,
+                  }))}
+                />
+              </Form.Item>
+              {kind === "factor" ? (
+                <Form.Item label="因子">
+                  <Select
+                    showSearch
+                    style={{ width: 200 }}
+                    value={factor}
+                    onChange={setFactor}
+                    options={all
+                      .filter((x) => !x.id.startsWith("dragon."))
+                      .map((x) => ({ value: x.id }))}
+                  />
+                </Form.Item>
+              ) : (
+                <Form.Item name="cost" label="单边基点">
+                  <InputNumber min={0} max={500} />
+                </Form.Item>
+              )}
+              <Form.Item name="days" label="交易日">
+                <InputNumber precision={0} min={45} max={1260} />
+              </Form.Item>
+              <Form.Item name="end" label="截至">
+                <Input type="date" />
+              </Form.Item>
+              <Button
+                type="primary"
+                htmlType="submit"
+                loading={submit.isPending}
+              >
+                提交实验
+              </Button>
+            </Form>
+            <Table<Job>
+              rowKey="id"
+              size="small"
+              loading={dir.isLoading}
+              pagination={{ pageSize: 5 }}
+              scroll={{ x: 650 }}
+              dataSource={dir.data?.jobs}
+              columns={[
+                {
+                  title: "任务",
+                  render: (_, x) => (
+                    <Button type="link" onClick={() => setSelected(x.id)}>
+                      #{x.id} {types[x.request.params.kind]}
+                    </Button>
+                  ),
+                },
+                {
+                  title: "范围",
+                  render: (_, x) =>
+                    x.request.rules.include_bj ? "沪深京" : "沪深",
+                },
+                {
+                  title: "截至",
+                  render: (_, x) =>
+                    x.request.params.end +
+                    " · " +
+                    x.request.params.days +
+                    " 日",
+                },
+                {
+                  title: "状态",
+                  render: (_, x) => (
+                    <Tag
+                      color={
+                        x.error
+                          ? "warning"
+                          : x.state === "done"
+                            ? "success"
+                            : "default"
+                      }
+                    >
+                      {states[x.state]}
+                    </Tag>
+                  ),
+                },
+                {
+                  title: "操作",
+                  render: (_, x) =>
+                    ["queued", "running"].includes(x.state) ? (
+                      <Button
+                        onClick={() =>
+                          request("quant/runs/" + x.id + "/cancel", "POST")
+                            .then(() => dir.refetch())
+                            .catch((e) => message.error(e.message))
+                        }
+                      >
+                        取消
+                      </Button>
+                    ) : (
+                      <Button onClick={() => setSelected(x.id)}>查看</Button>
+                    ),
+                },
+              ]}
+            />
+          </Flex>
+        )}
+      </Card>
+      {tab === "run" && selected && (
+        <Card title={"研究结果 #" + selected} loading={result.isLoading}>
+          {result.data && <Output job={result.data} />}
+        </Card>
+      )}
+    </Flex>
+  );
+}
