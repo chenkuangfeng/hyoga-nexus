@@ -6,6 +6,8 @@
 
 [来源管理和质量报告](docs/design/research.md)分别位于计划任务与数据浏览。升级前停止旧服务并备份，再运行 `uv run alembic upgrade head`。迁移 020 导出[十项行情和指标](docs/design/warehouse.md)到本地 Parquet，021 删除空模板与旧日线视图，模板非空则中止。022 每股只保留最新行情快照，回退无法恢复已删除的旧快照，需使用升级前的备份。024 将每日估值、交易状态和技术评分（含最新记录）写入同一文件仓库，校验后删除 PostgreSQL 原表。027 保留原有计划配置和成绩，后台分批回放以补齐技术指标。028 为任务增加[数据集执行摘要](docs/design/grouped-collection.md#执行与查询)。029 新增复盘快照、个人研究记录、案例和提醒。030 新增[个股原文库](docs/design/data-and-corpus.md#3-个股原文库)，按篇授权下载的 PDF 和正文随 PostgreSQL 备份。031 新增[估值情景快照](docs/design/valuation.md)。033 新增龙虎榜研究快照和席位标注，034 增加[因子实验记录](docs/design/dragon-lab.md)。036 增加统一计划和席位关注，首次保存对应计划后接管原调度。037 新增全局股票池窗口，升级后全部计划统一使用上榜和精选各近 5 个交易日，在「采集管理 → 全局配置」调整。各组按[实收和采集水位](docs/design/incremental-collection.md)续采，支持[采集诊断和失败重试](docs/design/collection-recovery.md)。升级前须确认运行账号可写仓库目录，有足够空间容纳旧库、导出文件和临时数据。
 
+迁移 038～040 增加智能选股、研究队列与模型版本。启用模型训练时在本目录执行 `uv sync --locked --extra prediction`，按上文升级数据库，构建前端后用 `uv run --extra prediction python -m guanlan serve` 启动并保持 Worker 开启。训练和自动选股需单独触发或启用。
+
 ## 在另一台 PC 上从源码调试
 
 Windows PowerShell、macOS 和 Linux 均可使用以下命令。先安装 Git、uv、PostgreSQL（含 psql，启动本地服务）、Node.js 22 和 pnpm 10。无需 Docker 或启动 Nexus。已有仓库直接进入 `guanlan`，其余情况执行：

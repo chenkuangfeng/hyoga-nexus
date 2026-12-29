@@ -1,5 +1,7 @@
 # 选股实验、组合与任务实现
 
+以下为 G5 目标与验收设计。当前研究版范围见[选股说明](../../../../guanlan/docs/design/selection.md)与[量化说明](../../../../guanlan/docs/design/quant.md)。严格时点数据、完整订单撮合与真实市场覆盖仍待验收。
+
 适用于[智能选股方案](quant-selection.md)的各阶段。
 
 ## 1. 用数据检验信号

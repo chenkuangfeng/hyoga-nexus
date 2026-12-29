@@ -5,7 +5,7 @@ import logging
 import numpy as np
 import pandas as pd
 
-from ..selection.engine import adjusted
+from ..selection.engine import Rules, adjusted, diversify
 from ..selection.store import Gap, bars
 from .factors import BASE
 from .models import infer, project
@@ -71,7 +71,25 @@ def predict(db, days, report):
                 r["symbol"]: {"base": float(s), "total": float(s)}
                 for r, s in zip(report["pool"], scores, strict=True)
             }
+            from .personal import apply
+
+            apply(db, version["id"], values)
+            # 在副本上施加相同的风控和行业限制，分数相同时保留原始顺序。
+            rules = Rules.model_validate(report["rules"])
+            groups = {
+                "rule": [r["symbol"] for r in report["pool"] if not r["excluded"]]
+            }
+            for key in ("base", "total"):
+                ranked = sorted(
+                    (dict(r) for r in report["pool"]),
+                    key=lambda r: values[r["symbol"]][key],
+                    reverse=True,
+                )
+                groups[key] = [
+                    r["symbol"] for r in diversify(ranked, rules) if not r["excluded"]
+                ]
             return {
+                "groups": groups,
                 "model": version["id"],
                 "through": str(version["through"]),
                 "values": values,

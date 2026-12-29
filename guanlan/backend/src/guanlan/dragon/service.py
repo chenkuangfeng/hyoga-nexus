@@ -4,7 +4,6 @@ import json
 from datetime import date, datetime, time
 from typing import Literal
 
-import httpx
 from fastapi import APIRouter, HTTPException
 from fastapi.encoders import jsonable_encoder
 from psycopg import Connection
@@ -260,19 +259,12 @@ def router(authenticated, cfg: Settings) -> APIRouter:
             {k: x[k] for k in ("symbol", "factors", "estimate", "neighbors", "style")}
             for x in items
         ]
-        try:
-            with httpx.Client(trust_env=False, timeout=60) as client:
-                res = client.post(
-                    "http://127.0.0.1:11434/api/generate",
-                    json={
-                        "model": cfg.dragon_model,
-                        "stream": False,
-                        "prompt": "用中文逐股概述研究依据、历史样本局限和风险。仅引用给定数值，不建议交易。win、gain、risk 单位为百分数，risk 为亏损至少5%的比例。"
-                        + json.dumps(facts, ensure_ascii=False),
-                    },
-                )
-                return res.raise_for_status().json()["response"]
-        except (httpx.HTTPError, KeyError, ValueError) as exc:
-            raise HTTPException(502, "本机模型不可用") from exc
+        from ..quant.assistant import local
+
+        return local(
+            cfg.dragon_model,
+            "用中文逐股概述研究依据、历史样本局限和风险。仅引用给定数值，不建议交易。win、gain、risk 单位为百分数，risk 为亏损至少5%的比例。"
+            + json.dumps(facts, ensure_ascii=False),
+        )
 
     return api

@@ -59,6 +59,7 @@ type Detail = {
       error?: string;
       model?: number;
       through?: string;
+      groups?: Record<string, string[]>;
       values?: Record<
         string,
         { base: number; total: number; correction?: number }
@@ -102,6 +103,11 @@ export function SelectionPage({
   onOpenStock: (r: Candidate) => void;
 }) {
   const { message } = App.useApp();
+  const explain = useMutation({
+    mutationFn: (run: number) =>
+      request<{ text: string }>("quant/explain/" + run, "POST"),
+    onError: (e) => message.error(e.message),
+  });
   const [id, setId] = useState<number>();
   const [tab, setTab] = useState("picks");
   const [open, setOpen] = useState(false);
@@ -180,6 +186,13 @@ export function SelectionPage({
               选股设置
             </Button>
             <Button
+              loading={explain.isPending}
+              disabled={!current || !picks.length}
+              onClick={() => current && explain.mutate(current)}
+            >
+              本机 AI 解读
+            </Button>
+            <Button
               type="primary"
               loading={run.isPending}
               disabled={!dir.data || save.isPending}
@@ -190,6 +203,16 @@ export function SelectionPage({
           </Space>
         </Flex>
       </Card>
+      {explain.data && explain.variables === current && (
+        <Card
+          title="本机模型解读 · 仅依据本版选股数据"
+          extra={<Button onClick={() => explain.reset()}>收起</Button>}
+        >
+          <Typography.Paragraph style={{ whiteSpace: "pre-wrap" }}>
+            {explain.data.text}
+          </Typography.Paragraph>
+        </Card>
+      )}
       {error && (
         <Alert
           type="error"
@@ -306,6 +329,46 @@ export function SelectionPage({
             ) : tab === "returns" ? (
               <>
                 <Alert message="观察收益按次日开盘至第 N 个交易日收盘计算，未扣成本，不代表可成交收益。缺行情显示缺失。" />
+                {r.prediction?.groups && (
+                  <Table
+                    size="small"
+                    pagination={false}
+                    rowKey="key"
+                    scroll={{ x: 720 }}
+                    dataSource={Object.entries(r.prediction.groups).map(
+                      ([key, symbols]) => ({ key, symbols }),
+                    )}
+                    columns={[
+                      {
+                        title: "同日等权对照",
+                        render: (_, x) => (
+                          <span title={x.symbols.join("、")}>
+                            {x.key === "rule"
+                              ? "规则"
+                              : x.key === "base"
+                                ? "通用"
+                                : "通用 + 个股修正"}{" "}
+                            · {x.symbols.length} 只
+                          </span>
+                        ),
+                      },
+                      ...[1, 3, 5, 10, 20].map((n) => ({
+                        title: "T+" + n,
+                        render: (_: unknown, x: { symbols: string[] }) => {
+                          const t = data.outcomes.find((o) => o.horizon === n);
+                          if (!t) return "待结算";
+                          const a = x.symbols
+                            .map((s) => t.returns[s])
+                            .filter((v): v is number => v != null);
+                          if (!a.length) return "—";
+                          return a.length === x.symbols.length
+                            ? pct(a.reduce((sum, v) => sum + v, 0) / a.length)
+                            : "缺失 · 有效 " + a.length;
+                        },
+                      })),
+                    ]}
+                  />
+                )}
                 <Table
                   rowKey="symbol"
                   scroll={{ x: 720 }}

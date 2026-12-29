@@ -129,3 +129,97 @@ def test_market(cfg):
         assert c.post("quant/models/1/release?enabled=true").is_success
         assert c.get("quant").json()["models"][0]["active"]
         assert c.post("quant/models/1/release?enabled=false").is_success
+
+
+def test_personal_and_draft(cfg, monkeypatch):
+    import pytest
+
+    pytest.importorskip("lightgbm")
+    from guanlan.quant import assistant
+    from guanlan.quant.personal import train
+    from guanlan.quant.training import install, market
+    from guanlan.selection.engine import Rules
+    from guanlan.selection.store import Gap
+
+    with pytest.raises(Gap):
+        train([])
+    symbol = "SH.600003"
+    day = cutoff(datetime.now(ZONE))
+    with cfg.db() as db:
+        seed(db, day)
+        inputs = sample_panel()
+        _, artifact, _ = market(db, inputs, Rules())
+        db.execute(
+            "INSERT INTO quant_experiment(request,state,result) VALUES('{}','done','{\"passed\":true}')"
+        )
+        history = [
+            [i, str(d), v, v * 2]
+            for i, (d, v) in enumerate(
+                zip(
+                    inputs[0]["close"].index,
+                    np.random.default_rng(21).normal(0, 0.01, 240),
+                    strict=True,
+                )
+            )
+        ]
+        install(
+            db, 1, "market", inputs[0]["close"].index[-1], artifact, {symbol: history}
+        )
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("login", json={"password": "test-password"}).is_success
+
+        def submit():
+            return c.post("quant/runs", json={"kind": "personal", "symbol": symbol})
+
+        assert submit().status_code == 409
+        assert c.post("quant/models/1/release?enabled=true").is_success
+        job = submit().json()["id"]
+        assert tick(cfg)
+        report = c.get(f"quant/runs/{job}").json()
+        assert report["result"]["passed"], report
+        assert c.post(f"quant/models/{job}/release?enabled=true").is_success
+        selected = c.post("selection/run").json()["id"]
+        pred = c.get(f"selection/{selected}").json()["report"]["prediction"]
+        assert set(pred["groups"]) == {"rule", "base", "total"}
+        assert all(len(g) == 2 for g in pred["groups"].values())
+        assert pred["values"][symbol]["personal"] == job, pred
+        profile = c.get(f"quant/stocks/{symbol}").json()
+        assert (
+            profile["records"][0]["prediction"]["base"]
+            == pred["values"][symbol]["base"]
+        )
+        assert c.post("quant/models/1/release?enabled=false").is_success
+        assert not c.get(f"quant/stocks/{symbol}").json()["models"]
+        assert c.post(f"quant/models/{job}/release?enabled=true").status_code == 409
+        assert c.post("quant/draft", json={"idea": "优化回调"}).status_code == 409
+        monkeypatch.setattr(assistant, "local", lambda *a: '{"automatic":true}')
+        assert c.post("quant/draft", json={"idea": "优化回调"}).status_code == 502
+        monkeypatch.setattr(assistant, "local", lambda *a: '{"volume_ratio":3.1}')
+        assert (
+            c.post("quant/draft", json={"idea": "优化突破"}).json()["rules"][
+                "volume_ratio"
+            ]
+            == 3.1
+        )
+        assert c.get("selection").json()["rules"]["volume_ratio"] == 2
+
+
+def test_abandoned_job(cfg, monkeypatch):
+    """无锁遗留任务可重新领取，异常报告不能阻塞后续任务。"""
+    from guanlan.quant import api
+
+    with cfg.db() as db:
+        db.execute(
+            """INSERT INTO quant_experiment(request,state)
+            SELECT '{"params":{"kind":"factor"},"rules":{}}',state
+            FROM unnest(ARRAY['running','queued']) state"""
+        )
+    results = iter([{"bad": object()}, {"count": 1}])
+    monkeypatch.setattr(api, "calculate", lambda *args: next(results))
+    assert tick(cfg) and tick(cfg) and not tick(cfg)
+    with cfg.db() as db:
+        assert [
+            r["state"]
+            for r in db.execute("SELECT state FROM quant_experiment ORDER BY id")
+        ] == ["error", "done"]

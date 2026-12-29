@@ -1,3 +1,4 @@
+import { ResidualReport, type PersonalResult } from "./PersonalQuant";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -20,6 +21,7 @@ import {
 import { request } from "../api";
 const types = {
   market: "通用模型训练",
+  personal: "个股修正",
   factor: "因子分析",
   replay: "历史回测",
   optimize: "策略优化",
@@ -55,6 +57,7 @@ type Metric = {
   curve: { day: string; nav: number; picked: number }[];
 };
 type Trial = {
+  passed: boolean;
   rules: { volume_ratio: number; shrink: number };
   development: Metric;
   test?: Metric;
@@ -84,7 +87,7 @@ type Fold = {
   model: number;
   market: number;
 };
-type Result = {
+type Result = PersonalResult & {
   passed: boolean;
   count: number;
   folds: Fold[];
@@ -117,6 +120,7 @@ function Output({ job }: { job: Job & { result: Result } }) {
   if (job.error) return <Alert type="warning" message={job.error} />;
   if (!r)
     return <Alert message={states[job.state] + " · 请确认 Worker 已运行"} />;
+  if (p.kind === "personal") return <ResidualReport data={r} />;
   if (p.kind === "market")
     return (
       <Flex vertical gap={12}>
@@ -258,6 +262,7 @@ function Output({ job }: { job: Job & { result: Result } }) {
 /** 仅提交本地后台实验，选取历史任务可查看原参数与结果。 */
 export function QuantPage() {
   const [selected, setSelected] = useState<number>();
+  const [idea, setIdea] = useState("");
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState<Kind>("factor");
   const [factor, setFactor] = useState("ROC20");
@@ -267,6 +272,7 @@ export function QuantPage() {
     queryKey: ["quant"],
     queryFn: () =>
       request<{
+        ai: boolean;
         jobs: Job[];
         models: Model[];
         tasks: Record<string, Task>;
@@ -303,6 +309,28 @@ export function QuantPage() {
       dir.refetch();
       message.success("模型状态已更新");
     },
+    onError: (e) => message.error(e.message),
+  });
+  const draft = useMutation({
+    mutationFn: () =>
+      request<{
+        rules: {
+          breakout: boolean;
+          pullback: boolean;
+          volume_ratio: number;
+          shrink: number;
+          amount: number;
+        };
+      }>("quant/draft", "POST", {
+        idea,
+        source: result.data?.result?.trials ? selected : null,
+      }),
+    onSuccess: () => setKind("optimize"),
+    onError: (e) => message.error(e.message),
+  });
+  const adopt = useMutation({
+    mutationFn: () => request("quant/runs/" + selected + "/adopt", "POST"),
+    onSuccess: () => message.success("已应用到下次选股"),
     onError: (e) => message.error(e.message),
   });
   const all = Object.entries(dir.data?.factors ?? {}).map(([id, x]) => ({
@@ -427,6 +455,46 @@ export function QuantPage() {
           </Flex>
         ) : (
           <Flex vertical gap={12}>
+            {dir.data?.ai ? (
+              <Space.Compact block>
+                <Input
+                  value={idea}
+                  onChange={(e) => setIdea(e.target.value)}
+                  maxLength={800}
+                  placeholder={
+                    result.data?.result?.trials
+                      ? "结合当前实验的开发段提出优化设想"
+                      : "输入研究设想，生成双策略实验草稿"
+                  }
+                />
+                <Button
+                  disabled={idea.trim().length < 2}
+                  loading={draft.isPending}
+                  onClick={() => draft.mutate()}
+                >
+                  本机 AI 生成草稿
+                </Button>
+              </Space.Compact>
+            ) : null}
+            {draft.data && (
+              <Alert
+                type="info"
+                message={
+                  "实验草稿 · " +
+                  (draft.data.rules.breakout
+                    ? "突破量比 ≥ " + draft.data.rules.volume_ratio
+                    : "") +
+                  " " +
+                  (draft.data.rules.pullback
+                    ? "回调量比 ≤ " + draft.data.rules.shrink
+                    : "") +
+                  " · 成交额 ≥ " +
+                  draft.data.rules.amount +
+                  " 万元。仅用于回测和优化。"
+                }
+                action={<Button onClick={() => draft.reset()}>清除</Button>}
+              />
+            )}
             <Typography.Text type="secondary">
               沿用智能选股的市场与策略配置。研究结果不自动改变每日清单。
             </Typography.Text>
@@ -434,7 +502,13 @@ export function QuantPage() {
               layout="inline"
               initialValues={{ days: 120, cost: 10 }}
               onFinish={(values) =>
-                submit.mutate({ ...values, end: values.end || null })
+                submit.mutate({
+                  ...values,
+                  draft_rules: ["replay", "optimize"].includes(kind)
+                    ? draft.data?.rules
+                    : undefined,
+                  end: values.end || null,
+                })
               }
               style={{ rowGap: 12 }}
             >
@@ -443,10 +517,12 @@ export function QuantPage() {
                   style={{ width: 160 }}
                   value={kind}
                   onChange={setKind}
-                  options={Object.entries(types).map(([value, label]) => ({
-                    value,
-                    label,
-                  }))}
+                  options={Object.entries(types)
+                    .filter(([k]) => k !== "personal")
+                    .map(([value, label]) => ({
+                      value,
+                      label,
+                    }))}
                 />
               </Form.Item>
               {kind === "factor" ? (
@@ -550,6 +626,17 @@ export function QuantPage() {
       {tab === "run" && selected && (
         <Card title={"研究结果 #" + selected} loading={result.isLoading}>
           {result.data && <Output job={result.data} />}
+          {result.data?.result?.trials && (
+            <Button
+              disabled={
+                !result.data.result.trials[result.data.result.best].passed
+              }
+              loading={adopt.isPending}
+              onClick={() => adopt.mutate()}
+            >
+              审核并应用入围参数
+            </Button>
+          )}
         </Card>
       )}
     </Flex>

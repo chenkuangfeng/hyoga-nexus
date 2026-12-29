@@ -13,24 +13,31 @@ from ..market.windows import ZONE, cutoff
 from ..selection.engine import Rules
 from ..selection.store import Gap
 from ..service import audit
+from .assistant import Idea, adopt, draft, explain
 from .factors import registry
 
 
 class Experiment(BaseModel, extra="forbid"):
     """区间按所选市场共同交易日计，结束日不可超出已收盘范围。"""
 
-    kind: Literal["factor", "replay", "optimize", "market"]
+    kind: Literal["factor", "replay", "optimize", "market", "personal"]
+    symbol: str | None = Field(None, pattern=r"^(SH|SZ|BJ)\.[0-9]{6}$")
+    draft_rules: Rules | None = None
     days: int = Field(120, ge=45, le=1260)
     end: date | None = None
     factor: str = Field("ROC20", max_length=80)
     cost: float = Field(10, ge=0, le=500)
 
 
-def calculate(db, req, rules, job):
+def calculate(db, req, rules, parent):
     """历史任务与每日清单共享数据口径，独立保存结果。"""
     from .data import panel
     from .research import experiment, factor_report
 
+    if req.kind == "personal":
+        from .personal import fit_personal
+
+        return fit_personal(db, parent, req.symbol)
     inputs = panel(db, req.end, rules, req.days)
     if req.kind == "market":
         from .training import market
@@ -63,7 +70,7 @@ def tick(cfg):
                     db,
                     Experiment(**row["request"]["params"]),
                     Rules(**row["request"]["rules"]),
-                    row["id"],
+                    row["request"].get("parent"),
                 )
         except Gap as exc:
             error = str(exc)
@@ -78,24 +85,35 @@ def tick(cfg):
             (row["id"],),
         ).fetchone():
             return True
-        if isinstance(result, tuple):
-            from .training import install
+        # 模型、逐股记录和报告一起提交。写入失败回滚到保存点，避免坏任务反复阻塞队列。
+        try:
+            with guard.transaction():
+                if isinstance(result, tuple):
+                    from .training import install
 
-            result, artifact, history = result
-            params = row["request"]["params"]
-            install(
-                guard,
-                row["id"],
-                "market",
-                date.fromisoformat(params["end"]),
-                artifact,
-                history,
+                    result, artifact, history = result
+                    params = row["request"]["params"]
+                    install(
+                        guard,
+                        row["id"],
+                        params.get("symbol") or "market",
+                        date.fromisoformat(params["end"]),
+                        artifact,
+                        history,
+                        row["request"].get("parent"),
+                    )
+                guard.execute(
+                    """UPDATE quant_experiment SET state=%s,finished_at=clock_timestamp(),result=%s,error=%s
+                    WHERE id=%s AND state='running'""",
+                    ("error" if error else "done", Jsonb(result), error, row["id"]),
+                )
+        except Exception:
+            logging.getLogger(__name__).exception("研究结果保存失败 %s", row["id"])
+            guard.execute(
+                """UPDATE quant_experiment SET state='error',finished_at=clock_timestamp(),
+                error='研究结果保存失败，请检查服务日志' WHERE id=%s AND state='running'""",
+                (row["id"],),
             )
-        guard.execute(
-            """UPDATE quant_experiment SET state=%s,finished_at=now(),result=%s,error=%s
-            WHERE id=%s AND state='running'""",
-            ("error" if error else "done", Jsonb(result), error, row["id"]),
-        )
     return True
 
 
@@ -113,7 +131,13 @@ def router(authenticated, cfg):
         models = db.execute(
             """SELECT id,scope,parent,through,active FROM quant_model ORDER BY active DESC,id DESC LIMIT 300"""
         ).fetchall()
-        return {"factors": registry(), "jobs": rows, "models": models, "tasks": TASKS}
+        return {
+            "ai": bool(cfg.dragon_model),
+            "factors": registry(),
+            "jobs": rows,
+            "models": models,
+            "tasks": TASKS,
+        }
 
     @api.post("/runs", status_code=202)
     def submit(body: Experiment, db: Connection = authenticated):
@@ -129,7 +153,24 @@ def router(authenticated, cfg):
         rules = Rules(
             **db.execute("SELECT spec FROM selection_settings").fetchone()["spec"]
         )
+        if body.draft_rules:
+            if (
+                body.kind not in ("replay", "optimize")
+                or body.draft_rules.include_bj != rules.include_bj
+            ):
+                raise HTTPException(409, "quant_review")
+            rules = body.draft_rules
         data = {"params": body.model_dump(mode="json"), "rules": rules.model_dump()}
+        if body.kind == "personal":
+            parent = db.execute(
+                "SELECT id,through FROM quant_model WHERE active AND scope='market' FOR SHARE"
+            ).fetchone()
+            if not body.symbol or not parent:
+                raise HTTPException(409, "quant_parent")
+            data["parent"] = parent["id"]
+            data["params"]["end"] = str(parent["through"])
+        elif body.symbol:
+            raise HTTPException(422, "invalid_input")
         audit(db, "quant.create")
         return db.execute(
             "INSERT INTO quant_experiment(request) VALUES(%s) RETURNING id",
@@ -191,5 +232,23 @@ def router(authenticated, cfg):
             )
             audit(db, "quant.release")
         return {"active": enabled}
+
+    @api.get("/stocks/{symbol}")
+    def stock(symbol: str, db: Connection = authenticated):
+        from .personal import profile
+
+        return profile(db, symbol)
+
+    @api.post("/draft")
+    def propose(body: Idea, db: Connection = authenticated):
+        return draft(db, cfg.dragon_model, body)
+
+    @api.post("/explain/{run}")
+    def interpret(run: int, db: Connection = authenticated):
+        return explain(db, cfg.dragon_model, run)
+
+    @api.post("/runs/{job}/adopt")
+    def apply_rules(job: int, db: Connection = authenticated):
+        return adopt(db, job)
 
     return api

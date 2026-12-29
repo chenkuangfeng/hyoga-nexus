@@ -248,6 +248,15 @@ def experiment(db, panel, rules, optimize, cost):
         if i in (0, best):
             bounds = execution(db, panel, test)
             output["test"] = compare(test, observed, spec.limit, cost, bounds)
+            t = output["test"]
+            output["passed"] = bool(
+                t["days"] >= 20
+                and t["mean"] > max(0, t["random95"])
+                and t["net"] is not None
+                and t["net"] > 0
+                and not t["missing"]
+                and all(x is not None and x > 0 for x in t["segments"])
+            )
             output["stress"] = compare(test, observed, spec.limit, 2 * cost, bounds)[
                 "net"
             ]

@@ -70,6 +70,12 @@ def _qlib():
 
 
 QLIB = _qlib()
+ALPHA360 = {
+    "A360." + k.upper() + str(i): (f"ts_delay({k},{i})" if i else k)
+    + ("/(volume+1e-12)" if k == "volume" else "/close")
+    for k in ("open", "close", "high", "low", "vwap", "volume")
+    for i in range(60)
+}
 BASE = (
     "KMID",
     "KLEN",
@@ -207,7 +213,11 @@ def _read(node, fields):
 def registry():
     """事件专属特征引用龙虎榜原编号，避免混入全市场训练。"""
     items = {}
-    for group, source in (("Qlib Alpha158", QLIB), ("vn.py Alpha101", ALPHA101)):
+    for group, source in (
+        ("Qlib Alpha158", QLIB),
+        ("Qlib Alpha360", ALPHA360),
+        ("vn.py Alpha101", ALPHA101),
+    ):
         for key, expr in source.items():
             items[key] = {"group": group, "formula": expr}
     for fn in talib.get_functions():
@@ -251,6 +261,6 @@ def compute(key, fields):
                         dtype=float,
                     )
         else:
-            formula = QLIB.get(key) or ALPHA101[key]
+            formula = QLIB.get(key) or ALPHA360.get(key) or ALPHA101[key]
             out = _read(ast.parse(formula, mode="eval").body, fields)
         return out.replace([np.inf, -np.inf], np.nan)

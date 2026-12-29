@@ -133,7 +133,7 @@ def install(db, job, scope, through, artifact, history, parent=None):
         with db.cursor() as cur:
             cur.executemany(
                 "INSERT INTO quant_oos VALUES(%s,%s,%s)",
-                [(job, s, Jsonb(rows)) for s, rows in history.items()],
+                ((job, s, Jsonb(rows)) for s, rows in history.items()),
             )
 
 
