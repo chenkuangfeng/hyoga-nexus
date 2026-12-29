@@ -283,8 +283,64 @@ def schedule(db, now):
     }
 
 
+def recent_jobs(db, code=None):
+    """先匹配计划再截取最近 30 条。旧任务可跨计划，工作台始终只返回一次。"""
+    where = ""
+    args = []
+    if code is not None:
+        # 使用执行时的选择，不能按现在的计划配置推断历史归属。
+        clauses = []
+        for owner, datasets in members(code).items():
+            clauses.append(
+                "(schedule_code=%s AND (payload->'selection'->'datasets' ?| %s "
+                "OR (coalesce(jsonb_array_length(payload->'selection'->'datasets'),0)=0 AND %s)))"
+            )
+            args.extend([owner, datasets, DEFAULT[owner] == code])
+        where = (
+            " WHERE payload->>'plan_code'=%s OR (payload->>'plan_code' IS NULL "
+            "AND NOT payload ? 'quote_members' AND payload->>'stock_symbol' IS NULL AND ("
+            + " OR ".join(clauses)
+            + "))"
+        )
+        args.insert(0, code)
+    rows = db.execute(
+        """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,
+        payload ? 'quote_members' AS watchlist_refresh,trigger_type,created,finished_at,
+        state,generation,progress,dataset_progress,result,error,
+        payload->>'plan_code' AS plan_code,payload->'selection'->'datasets' AS datasets
+        FROM job"""
+        + where
+        + " ORDER BY id DESC LIMIT 30",
+        args,
+    ).fetchall()
+    for row in rows:
+        owner = row["schedule_code"]
+        plan = row.pop("plan_code")
+        datasets = row.pop("datasets") or []
+        if plan:
+            row["plan_codes"] = [plan]
+        elif (
+            owner in DEFAULT
+            and not row["watchlist_refresh"]
+            and not row["stock_symbol"]
+        ):
+            row["plan_codes"] = list(
+                dict.fromkeys(category(owner, d) for d in datasets)
+            ) or [DEFAULT[owner]]
+        else:
+            row["plan_codes"] = []
+    return rows
+
+
 def register(app, authenticated):
     """计划统一保存、执行与停止。底层执行明细沿用任务中心。"""
+
+    @app.get("/api/v1/plans/{code}/logs")
+    def logs(code: str, db=authenticated):
+        """返回统一计划的执行明细，保留原任务编号用于进度及取消。"""
+        if code not in NAMES:
+            raise HTTPException(404, "not_found")
+        return recent_jobs(db, code)
 
     @app.get("/api/v1/plans")
     def index(db=authenticated):

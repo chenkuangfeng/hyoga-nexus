@@ -29,7 +29,7 @@ export function JobPoller({ job }: { job: JobBrief }) {
     void queryClient.invalidateQueries({ queryKey: ["workspace"] });
     if (job.schedule_code) {
       void queryClient.invalidateQueries({
-        queryKey: ["schedule-logs", job.schedule_code],
+        queryKey: ["schedule-logs"],
       });
     }
   }, [data?.state, job.state, job.schedule_code]);

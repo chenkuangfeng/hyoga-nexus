@@ -46,7 +46,7 @@ const time = (value?: string) =>
         hour12: false,
       })
     : "";
-const studyName = (code: string) =>
+export const studyName = (code: string) =>
   code === "daily" ? "龙虎榜每日研究" : "龙虎榜模型评估";
 
 function StudySettings({
@@ -131,7 +131,7 @@ export function UnifiedPlans({
   catalog?: Catalog | null;
   refresh: () => void;
   inspect: (code: string) => void;
-  history: (task: ScheduleTask) => void;
+  history: (task: Clock) => void;
 }) {
   const { message } = App.useApp();
   const clocks = useQuery({
@@ -430,8 +430,8 @@ export function UnifiedPlans({
                   type="link"
                   size="small"
                   onClick={() =>
-                    r.tasks.length === 1
-                      ? history(r.tasks[0])
+                    r.clock
+                      ? history(r.clock)
                       : show({ code: r.code, action: "历史日志" })
                   }
                 >
@@ -537,8 +537,7 @@ export function UnifiedPlans({
                     <Button
                       onClick={() => {
                         show(undefined);
-                        if (view?.action === "历史日志") history(t);
-                        else inspect(t.code);
+                        inspect(t.code);
                       }}
                     >
                       {view?.action}

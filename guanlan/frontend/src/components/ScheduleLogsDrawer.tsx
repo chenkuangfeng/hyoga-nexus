@@ -1,3 +1,4 @@
+import type { Clock } from "./ScheduleConfigDrawer";
 import { useState } from "react";
 import {
   Pagination,
@@ -14,7 +15,7 @@ import { ReloadOutlined, StopOutlined } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
 import { JobProgress, useProgress } from "./JobProgress";
 import { providerName } from "../providers";
-import type { DatasetProgress, Job, JobResultItem, ScheduleTask } from "../types";
+import type { DatasetProgress, Job, JobResultItem } from "../types";
 
 export const JOB_STATE_META: Record<
   string,
@@ -287,7 +288,7 @@ function ResultItems({ job }: { job: Job }) {
 }
 
 interface ScheduleLogsDrawerProps {
-  task: ScheduleTask | null;
+  task: Clock | null;
   pendingPath?: string;
   read: <T = unknown>(path: string) => Promise<T | null>;
   onClose: () => void;
@@ -308,11 +309,11 @@ export function ScheduleLogsDrawer({
   const { data, error, isLoading, refetch } = useQuery<Job[] | null>({
     queryKey: ["schedule-logs", task?.code],
     enabled: Boolean(task),
-    queryFn: () => read<Job[]>(`schedules/${task!.code}/logs?limit=30`),
+    queryFn: () => read<Job[]>(`plans/${task!.code}/logs`),
     // 当前计划已有进度轮询。仅当日志先于工作台发现其他活动任务时补查。
     refetchInterval: (q) =>
       q.state.data?.some((j) =>
-        j.id !== task?.active_job?.id && ["queued", "running"].includes(j.state)
+        !task?.active.some((a) => a.id === j.id) && ["queued", "running"].includes(j.state)
       )
         ? 2000
         : false,
@@ -338,17 +339,12 @@ export function ScheduleLogsDrawer({
         <Space direction="vertical" size={14} style={{ width: "100%" }}>
           <div className="gl-log-drawer-meta">
             <Space size={8} wrap>
-              <Tag color={task.network ? "geekblue" : "default"}>
-                {task.network ? "联网采集" : "本地离线"}
-              </Tag>
-              <Tag>{task.schedule_summary}</Tag>
-              <Tag color={task.enabled ? "success" : "default"}>
+              <Tag color="geekblue">采集计划</Tag>
+              {task.managed && <Tag>{task.summary}</Tag>}
+              {task.managed && <Tag color={task.enabled ? "success" : "default"}>
                 {task.enabled ? "自动调度已启用" : "自动调度已停用"}
-              </Tag>
+              </Tag>}
             </Space>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              标识：{task.code}
-            </Typography.Text>
           </div>
 
           {error && !data ? (

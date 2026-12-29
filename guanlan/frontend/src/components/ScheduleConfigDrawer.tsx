@@ -57,6 +57,7 @@ export type Research = {
     code: string;
     market: string;
     slot: string;
+    updated_at: string;
     state: string;
     detail: string;
   }[];

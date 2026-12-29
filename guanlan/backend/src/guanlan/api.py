@@ -207,11 +207,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         return {
             "watchlist_symbols": watch_symbols,
             "watchlist_markets": watchlist.list_markets(db),
-            "jobs": db.execute(
-                """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,payload ? 'quote_members' AS watchlist_refresh,trigger_type,created,finished_at,
-                          state,generation,progress,dataset_progress,result,error
-                   FROM job ORDER BY id DESC LIMIT 30"""
-            ).fetchall(),
+            "jobs": plans.recent_jobs(db),
             "schedules": schedules.list_tasks(db),
             "credentials": [
                 r["name"]

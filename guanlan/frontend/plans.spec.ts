@@ -62,5 +62,15 @@ test("分组管理、动态范围预览与两项研究计划", async ({ page }) 
     .getByText("查看研究")
     .click();
   await expect(page).toHaveURL(/#\/hot-money\/lab$/);
+  await page.getByRole("link", { name: "任务中心" }).click();
+  await page.locator('.ant-select[aria-label="按计划任务筛选日志"]').click();
+  const options = page.locator(".ant-select-item-option");
+  await expect(options).toHaveCount(9);
+  await expect(options.filter({ hasText: "龙虎榜每日研究" })).toHaveCount(1);
+  const response = page.waitForResponse((r) =>
+    r.url().endsWith("/plans/close/logs"),
+  );
+  await options.filter({ hasText: "收盘行情" }).click();
+  expect((await response).ok()).toBeTruthy();
   expect(errors).toEqual([]);
 });

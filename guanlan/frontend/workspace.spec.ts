@@ -125,6 +125,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       id: 101,
       kind: "collection",
       schedule_code: "prices",
+      plan_codes: ["close"],
       trigger_type: "scheduled",
       created: "2026-12-26T06:00:00Z",
       finished_at: "2026-12-26T06:00:02Z",
@@ -598,10 +599,10 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         licensed: {ifind: {configured,can_save:true}, tushare_pro: {configured:true,can_save:true}},
         health: {ifind:{attempts:0,failed:0},tushare_pro:{attempts:0,failed:0},eastmoney: {attempts: 1, failed: 0}, baostock: {attempts: 0, failed: 0}}}});
     }
-    if (path === "schedules/prices/logs") {
+    if (path === "plans/close/logs") {
       return route.fulfill({ json: jobs.filter((job) => job.schedule_code === "prices") });
     }
-    if (path === "schedules/realtime/logs") {
+    if (path === "plans/live/logs") {
       historyReads++;
       return route.fulfill({ json: jobs.filter((job) => job.schedule_code === "realtime") });
     }
@@ -1032,6 +1033,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   // 4. 切换到计划任务：确认独立「实时与盘中」组存在、去掉了市场与股票范围输入、无联网源标明「暂不支持联网」
   await page.getByRole("link", { name: "任务中心" }).click();
   await expect(page.getByText("最近执行日志")).toBeVisible();
+  await expect(page.getByText("收盘行情",{exact:true}).first()).toBeVisible();
   const summary = "失败指标：日线、复权因子";
   await expect(page.getByText(summary, { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "计划任务" }).click();
@@ -1059,7 +1061,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByText("授权平台仅提供沪深 A 股不复权日线")).toBeVisible();
   await page.keyboard.press("Escape");
   await pricesRow.getByRole("button",{name:"历史日志"}).click();
-  await page.getByRole("dialog").getByRole("button",{name:"历史日志"}).first().click();
+  await expect(page.getByText("历史执行日志 · 收盘行情")).toBeVisible();
   const priceLogs = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
   await expect(priceLogs.getByText(summary, { exact: true })).toBeVisible();
   await priceLogs.locator(".ant-table-row-expand-icon").click();

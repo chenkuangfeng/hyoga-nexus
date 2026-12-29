@@ -93,6 +93,8 @@ export interface SchedulePreviewResult {
 }
 
 export interface Job {
+  plan_codes?: string[];
+  research?: { market: string; slot: string; detail: string };
   dataset_progress?: DatasetProgress[] | null;
   stock_symbol?: string | null;
   watchlist_refresh?: boolean;

@@ -74,6 +74,11 @@ def test_plan_api(cfg):
                 ["行业资金历史"],
             ]
             assert "行业成员" in payloads[-1]["authorization"]["datasets"]
+        logs = c.get("plans/capital/logs").json()
+        assert [r["id"] for r in logs] == sorted(result.json()["ids"], reverse=True)
+        assert all(r["plan_codes"] == ["capital"] for r in logs)
+        assert c.get("plans/base/logs").json() == []
+        assert c.get("plans/boards/logs").status_code == 404
         assert c.post("plans/capital/stop").is_success
         now = datetime(2026, 12, 29, 17, 1, tzinfo=ZONE)
         with cfg.db() as db:
@@ -109,6 +114,21 @@ def test_plan_api(cfg):
                     ["六类池"]
                 ]
                 db.execute("UPDATE job SET state='cancelled' WHERE state='queued'")
+
+        # 原板块任务同时采集成员与资金，归入两个计划，全部日志仅出现一次。
+        with cfg.db() as db:
+            db.execute(
+                """UPDATE job SET payload=jsonb_set(payload-'plan_code',
+                '{selection,datasets}', '["行业成员","行业资金历史"]')
+                WHERE schedule_code='boards' AND id=%s""",
+                (logs[0]["id"],),
+            )
+        records = c.get("plans/base/logs").json()
+        assert len(records) == 1
+        assert records[0]["plan_codes"] == ["base", "capital"]
+        workspace = c.get("workspace").json()["jobs"]
+        assert [r for r in workspace if r["id"] == logs[0]["id"]] == records
+        assert c.get("plans/close/logs").json() == []
 
 
 def test_legacy_and_auction(cfg):

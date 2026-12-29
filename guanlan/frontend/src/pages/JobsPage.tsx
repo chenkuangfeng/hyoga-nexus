@@ -1,11 +1,14 @@
-import { UnifiedPlans } from "../components/UnifiedPlans";
+import { useQuery } from "@tanstack/react-query";
+import { request } from "../api";
+import type { Clock, Research } from "../components/ScheduleConfigDrawer";
+import { UnifiedPlans, studyName } from "../components/UnifiedPlans";
 import { ScheduleDiagnostics } from "../components/ScheduleDiagnostics";
 
 import { JobPoller, JobProgress } from "../components/JobProgress";
 import { SourceManager } from "../components/SourceManager";
 import { useCatalog } from "../collection";
-import { useMemo, useState } from "react";
-import { Button, Drawer, Select, Space, Tag } from "antd";
+import { useState } from "react";
+import { Button, Drawer, Select, Tag } from "antd";
 import { StopOutlined } from "@ant-design/icons";
 import {
   PageContainer,
@@ -48,7 +51,7 @@ export function JobsPage({
   );
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [inspecting, setInspecting] = useState("");
-  const [logTask, setLogTask] = useState<ScheduleTask | null>(null);
+  const [logTask, setLogTask] = useState<Clock | null>(null);
   const [logFilter, setLogFilter] = useState<string>("all");
 
   // 最近日志只有 30 条，长任务还可能仅出现在计划的 active_job 中。
@@ -59,29 +62,62 @@ export function JobsPage({
   for (const job of jobs) {
     if (["queued", "running"].includes(job.state)) active.set(job.id, job);
   }
-  const scheduleNameMap = useMemo(
-    () =>
-      Object.fromEntries(schedules.map((s) => [s.code, s.name])) as Record<
-        string,
-        string
-      >,
-    [schedules],
-  );
-
-  const filteredJobs = useMemo(
-    () =>
-      logFilter === "all"
-        ? jobs
-        : jobs.filter((j) => j.schedule_code === logFilter),
-    [jobs, logFilter],
-  );
+  const { data: clocks = [] } = useQuery({
+    queryKey: ["collection", "plans"],
+    queryFn: () => request<Clock[]>("plans"),
+    enabled: logsOnly,
+  });
+  const studies = useQuery({
+    queryKey: ["dragon", "plans"],
+    queryFn: () => request<Research>("dragon/plans"),
+    enabled: logsOnly,
+    refetchInterval: 30000,
+  });
+  const options = [
+    ...(clocks ?? []).map((c) => ({ value: c.code, label: c.name })),
+    ...(studies.data?.plans ?? []).map((s) => ({
+      value: s.code,
+      label: studyName(s.code),
+    })),
+  ];
+  const names = new Map(options.map((o) => [o.value, o.label]));
+  // 按计划查库再截取最近记录，避免低频计划被其他计划的日志挤出。
+  const byPlan = useQuery({
+    queryKey: ["schedule-logs", logFilter],
+    queryFn: () => request<Job[]>(`plans/${logFilter}/logs`),
+    enabled: logsOnly && !!clocks?.some((c) => c.code === logFilter),
+    refetchInterval: 10000,
+  });
+  const research: Job[] = (studies.data?.logs ?? []).map((log, i) => ({
+    id: -1 - i,
+    kind: "research",
+    plan_codes: [log.code],
+    research: log,
+    created: log.updated_at,
+    finished_at: log.updated_at,
+    trigger_type: log.slot.includes("手动") ? "manual" : "scheduled",
+    state: log.state === "完成" ? "succeeded" : "failed",
+    progress: 100,
+    error: null,
+    result: null,
+  }));
+  const filteredJobs =
+    logFilter === "all"
+      ? [...jobs, ...research]
+          .sort((a, b) => Date.parse(b.created) - Date.parse(a.created))
+          .slice(0, 30)
+      : clocks?.some((c) => c.code === logFilter)
+        ? (byPlan.data ?? [])
+        : research.filter((j) => j.plan_codes?.includes(logFilter));
 
   const logColumns: ProColumns<Job>[] = [
     {
-      title: "编号",
+      title: "编号 / 市场",
       dataIndex: "id",
       width: 82,
-      render: (_, job) => <span className="gl-tabular">{job.id}</span>,
+      render: (_, job) => (
+        <span className="gl-tabular">{job.research?.market ?? job.id}</span>
+      ),
     },
     {
       title: "所属计划",
@@ -90,17 +126,16 @@ export function JobsPage({
       render: (_, job) => {
         if (job.watchlist_refresh) return "自选行情刷新";
         if (job.stock_symbol) return `单股采集 · ${job.stock_symbol}`;
-        const code = job.schedule_code ?? "";
         return (
-          <Space size={6}>
-            <span>
-              {job.kind === "daily"
-                ? "历史日线"
-                : job.kind === "preview"
-                  ? "历史预览"
-                  : (scheduleNameMap[code] ?? code)}
-            </span>
-          </Space>
+          job.plan_codes
+            ?.map((code) => names.get(code))
+            .filter(Boolean)
+            .join("、") ||
+          (job.kind === "daily"
+            ? "历史日线"
+            : job.kind === "preview"
+              ? "历史预览"
+              : "独立任务")
         );
       },
     },
@@ -115,7 +150,7 @@ export function JobsPage({
       ),
     },
     {
-      title: "提交时间",
+      title: "记录时间",
       dataIndex: "created",
       width: 185,
       render: (_, job) => (
@@ -130,7 +165,7 @@ export function JobsPage({
       width: 80,
       render: (_, job) => (
         <span className="gl-tabular">
-          {formatDuration(job.created, job.finished_at)}
+          {job.research ? "—" : formatDuration(job.created, job.finished_at)}
         </span>
       ),
     },
@@ -138,13 +173,20 @@ export function JobsPage({
       title: "状态",
       dataIndex: "state",
       width: 200,
-      render: (_, job) => <JobLogStatus job={job} />,
+      render: (_, job) =>
+        job.research ? (
+          <Tag color={job.state === "succeeded" ? "success" : "error"}>
+            {job.state === "succeeded" ? "完成" : "失败"}
+          </Tag>
+        ) : (
+          <JobLogStatus job={job} />
+        ),
     },
     {
       title: "进度",
       dataIndex: "progress",
       width: 145,
-      render: (_, job) => <JobProgress job={job} />,
+      render: (_, job) => job.research?.detail ?? <JobProgress job={job} />,
     },
     {
       title: "操作",
@@ -202,7 +244,16 @@ export function JobsPage({
       ) : (
         <ProTable<Job>
           headerTitle="最近执行日志"
-          rowKey="id"
+          rowKey={(job) =>
+            job.research
+              ? [
+                  job.plan_codes?.[0],
+                  job.research.market,
+                  job.research.slot,
+                ].join("/")
+              : job.id
+          }
+          loading={byPlan.isFetching && !byPlan.data}
           search={false}
           dataSource={filteredJobs}
           columns={logColumns}
@@ -216,14 +267,16 @@ export function JobsPage({
               style={{ width: 170 }}
               value={logFilter}
               onChange={setLogFilter}
-              options={[
-                { label: "全部计划任务", value: "all" },
-                ...schedules.map((s) => ({ label: s.name, value: s.code })),
-              ]}
+              options={[{ label: "全部计划任务", value: "all" }, ...options]}
             />,
           ]}
           options={{
-            reload: onRefresh,
+            reload: () => {
+              onRefresh();
+              void studies.refetch();
+              if (clocks?.some((c) => c.code === logFilter))
+                void byPlan.refetch();
+            },
             density: true,
             setting: true,
           }}
@@ -245,7 +298,7 @@ export function JobsPage({
         />
       )}
       <ScheduleLogsDrawer
-        task={schedules.find((task) => task.code === logTask?.code) ?? null}
+        task={clocks?.find((c) => c.code === logTask?.code) ?? logTask}
         pendingPath={pendingPath}
         read={read}
         onClose={() => setLogTask(null)}
