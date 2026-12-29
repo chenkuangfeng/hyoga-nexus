@@ -136,3 +136,53 @@ def test_legacy_and_auction(cfg):
         schedule(db, now.replace(minute=30))
         rows = db.execute("SELECT payload FROM job WHERE state='queued'").fetchall()
         assert [r["payload"]["selection"]["datasets"] for r in rows] == [["市场汇总"]]
+
+
+def test_default_plan_selection(cfg):
+    """六个时钟全选联网项目后可依次保存，不启动采集。"""
+    from guanlan.collection.catalog import available_markets
+
+    times = {
+        "base": "07:00",
+        "live": "*/5 9-11,13-15 * * 1-5",
+        "close": "16:00",
+        "capital": "17:00",
+        "finance": "20:00",
+        "other": "21:00",
+    }
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("login", json={"password": "test-password"}).is_success
+        for plan in c.get("plans").json():
+            config = plan["config"]
+            assert config.get("time", config.get("expression")) == times[plan["code"]]
+            parts = {}
+            for owner, names in plan["owners"].items():
+                datasets = [
+                    d
+                    for d in names
+                    if available_markets("auto", d) and (owner, d) != ("prices", "分钟")
+                ]
+                if not datasets:
+                    continue
+                part = {"source": "auto", "years": 3, "datasets": datasets}
+                if owner in ("quotes", "universe"):
+                    part["exchanges"] = ["SH", "SZ", "BJ"]
+                else:
+                    part["rules"] = {
+                        d: {"scope": "inherit", "source": "auto", "years": 3}
+                        for d in datasets
+                    }
+                parts[owner] = part
+            result = c.put(
+                "plans/" + plan["code"],
+                json={
+                    "enabled": False,
+                    "revision": 0,
+                    "parts": parts,
+                    "schedule_type": plan["schedule_type"],
+                    "config": config,
+                },
+            )
+            assert result.is_success, (plan["code"], result.text)
+        assert all(p["managed"] and not p["enabled"] for p in c.get("plans").json())

@@ -272,7 +272,11 @@ export function UnifiedPlans({
               <>
                 <Typography.Text strong>{r.name}</Typography.Text>{" "}
                 <Tag color={r.study ? "purple" : "blue"}>
-                  {r.study ? "智能分析" : r.selected.length + " 项"}
+                  {r.study
+                    ? "智能分析"
+                    : r.clock && !r.clock.managed && !r.selected.length
+                      ? "默认全选"
+                      : r.selected.length + " 项"}
                 </Tag>
                 <Typography.Paragraph
                   type="secondary"
@@ -284,7 +288,9 @@ export function UnifiedPlans({
                       ? "每日预测、竞价回填与收益验证"
                       : "滚动验证、因子消融与模型对比"
                     : r.selected.map(datasetLabel).join("、") ||
-                      "尚未选择数据集"}
+                      (r.clock?.managed
+                        ? "尚未选择数据集"
+                        : "配置时预选全部可用项，保存后生效")}
                 </Typography.Paragraph>
               </>
             ),
@@ -335,7 +341,7 @@ export function UnifiedPlans({
                   aria-label={r.name + "自动调度"}
                   checked={enabled}
                   loading={pending === r.code}
-                  disabled={!r.study && !r.selected.length}
+                  disabled={!!r.clock?.managed && !r.selected.length}
                   onChange={(v) => {
                     if (v && r.clock && !r.clock.managed)
                       show({ code: r.code, action: "配置", enable: true });

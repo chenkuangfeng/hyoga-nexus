@@ -131,6 +131,10 @@ export function Configure({
     row.tasks.find((t) => t.collection?.exchanges?.length)?.collection
       ?.exchanges ?? ["SH", "SZ", "BJ"],
   );
+  // 只有空白草稿使用预设，用户明确清空后也应保留空选择。
+  const initial = !plan.managed && !row.selected.length;
+  const selectable = (r: Pick<Draft, "legacy" | "ds">) =>
+    !r.legacy && !!catalog.options[r.ds]?.auto?.length;
   const [items, setItems] = useState<Draft[]>(() =>
     row.tasks.flatMap((t) => {
       const old = t.collection,
@@ -156,7 +160,9 @@ export function Configure({
             ds,
             wide,
             legacy,
-            enabled: !!old?.datasets.includes(ds),
+            enabled:
+              !!old?.datasets.includes(ds) ||
+              (initial && selectable({ legacy, ds })),
             ...rule,
             source:
               rule?.source ||
@@ -182,6 +188,8 @@ export function Configure({
     );
   }
   const selected = items.filter((i) => i.enabled);
+  const available = items.filter(selectable);
+  const checked = available.filter((item) => item.enabled).length;
   const parts: Record<string, Selection> = {};
   for (const task of row.tasks) {
     const rows = selected.filter((i) => i.owner === task.code);
@@ -407,6 +415,21 @@ export function Configure({
         />
       )}
       <Flex justify="space-between" align="center">
+        <Checkbox
+          checked={checked > 0 && checked === available.length}
+          indeterminate={checked > 0 && checked < available.length}
+          disabled={!available.length}
+          onChange={(event) => {
+            const enabled = event.target.checked;
+            setItems(
+              items.map((item) =>
+                selectable(item) ? { ...item, enabled } : item,
+              ),
+            );
+          }}
+        >
+          全选可用项
+        </Checkbox>
         <strong>已选 {selected.length} 项</strong>
         <Input.Search
           placeholder="查找数据集"
@@ -429,10 +452,7 @@ export function Configure({
               <Checkbox
                 aria-label={(r.wide ? "全市场" : "") + r.ds}
                 checked={r.enabled}
-                disabled={
-                  !r.enabled &&
-                  (!catalog.options[r.ds]?.auto?.length || r.legacy)
-                }
+                disabled={!r.enabled && !selectable(r)}
                 onChange={(e) => change(r, { enabled: e.target.checked })}
               />
             ),

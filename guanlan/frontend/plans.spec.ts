@@ -22,6 +22,25 @@ test("分组管理、动态范围预览与两项研究计划", async ({ page }) 
   await expect(
     page.getByRole("checkbox", { name: "全市场日线", exact: true }),
   ).not.toBeChecked();
+  await expect(page.getByLabel("执行时间")).toHaveValue("16:00");
+  const all = page.getByRole("checkbox", { name: "全选可用项" });
+  await all.check();
+  await expect(
+    page.getByRole("checkbox", { name: "全市场日线", exact: true }),
+  ).toBeChecked();
+  await page.keyboard.press("Escape");
+  // 演示库其他计划保留 CSV 导入记录，宏观计划为空白草稿。
+  await page
+    .locator('tr[data-row-key="other"]')
+    .getByRole("button", { name: /配\s*置/ })
+    .click();
+  await expect(page.getByLabel("执行时间")).toHaveValue("21:00");
+  await expect(all).toBeChecked();
+  await expect(page.getByLabel("自动定时调度")).not.toBeChecked();
+  await all.uncheck();
+  await expect(page.getByText("已选 0 项")).toBeVisible();
+  await all.check();
+  await expect(page.getByRole("button", { name: "保存配置" })).toBeEnabled();
   await page.keyboard.press("Escape");
   await page
     .locator('tr[data-row-key="finance"]')
