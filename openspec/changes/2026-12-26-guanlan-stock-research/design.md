@@ -12,7 +12,7 @@
 | [市场情绪、热点与复盘](design/market.md) | 统计口径、周期、热点、事件、联合分析与每日复盘 |
 | [游资分析](design/radar.md) | 席位、风格、图谱、题材联动、案例和事件研究 |
 | [金融研究与量化](design/research.md) | 公告、估值、技术、组合、因子与回测 |
-| [全市场智能选股与量化验证](design/quant-selection.md) | G5 每日清单、因子检验、模拟组合与版本发布 |
+| [全市场智能选股与量化验证](design/quant-selection.md) | G5 候选池、通用预测、个股修正与[验证实现](design/quant-validation.md) |
 | [React 工作台](design/web.md) | 页面、状态归属、金融图表与交互 |
 | [智能体与接口](design/agent.md) | 服务契约、授权、技能、风控和评价 |
 | [源码依据](design/sources.md) | 参考版本和取舍 |
