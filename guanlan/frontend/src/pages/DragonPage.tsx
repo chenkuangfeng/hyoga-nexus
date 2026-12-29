@@ -1,0 +1,570 @@
+import { useState } from "react";
+import {
+  Alert,
+  Button,
+  Card,
+  DatePicker,
+  Empty,
+  Flex,
+  Form,
+  InputNumber,
+  Input,
+  Select,
+  Space,
+  Tabs,
+  Tag,
+  Typography,
+} from "antd";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { request } from "../api";
+import { Grid, show } from "../review/shared";
+
+type Row = Record<string, unknown>;
+type Entry = { day: string; edition: string; settlement: Row[] | null };
+type Directory = { rows: Entry[]; performance: Row[]; llm: boolean };
+type PickRow = {
+  symbol: string;
+  scenarios: Row[];
+  cases: Row[];
+  drivers?: Row;
+  factors: Row;
+  neighbors: Row;
+};
+type Snapshot = {
+  auction?: Record<string, { gap: number; scenario: Row }>;
+  settlement?: Row[];
+  payload: {
+    day: string;
+    market: string;
+    warnings: string[];
+    selected: PickRow[];
+    model: {
+      name: string;
+      reason?: string;
+      fit?: number;
+      calibration?: number;
+    };
+    profiles: { name: string; code: string; styles: Row; n: number }[];
+    seats: Row[];
+    edges: Edge[];
+    coverage: Record<string, Row>;
+    counts: Row;
+    backtest: Row[];
+  };
+};
+type Edge = { left: string; right: string; n: number };
+const measures = {
+  n: "有效样本",
+  win: "盈利率（%）",
+  gain: "均值（%）",
+  risk: "亏损≥5%（%）",
+};
+const settled = {
+  symbol: "股票",
+  status: "结算状态",
+  gap: "开盘涨幅（%）",
+  profit: "净收益（%）",
+};
+const pairs = (row: Row) =>
+  Object.entries(row).map(([k, v]) => (
+    <Tag key={k}>
+      {k} {show(v)}
+    </Tag>
+  ));
+
+/** 仅绘制最常见的六组共买，完整统计见下表。 */
+function Network({ edges }: { edges: Edge[] }) {
+  const top = edges.slice(0, 6);
+  const nodes = [...new Set(top.flatMap((e) => [e.left, e.right]))];
+  const point = (s: string) => {
+    const angle = (nodes.indexOf(s) * 2 * Math.PI) / nodes.length;
+    return { x: 400 + 205 * Math.cos(angle), y: 185 + 146 * Math.sin(angle) };
+  };
+  return (
+    <>
+      {top.length > 0 && (
+        <div style={{ overflowX: "auto" }}>
+          <svg
+            viewBox="0 0 800 370"
+            style={{ minWidth: 720, maxWidth: 960, width: "100%" }}
+            role="img"
+            aria-label="共买次数最多的六组席位，线宽代表样本数"
+          >
+            {top.map((e, i) => (
+              <line
+                key={i}
+                x1={point(e.left).x}
+                y1={point(e.left).y}
+                x2={point(e.right).x}
+                y2={point(e.right).y}
+                stroke="#4385c5"
+                opacity=".65"
+                strokeWidth={1 + (5 * e.n) / top[0].n}
+              >
+                <title>{e.n} 次</title>
+              </line>
+            ))}
+            {nodes.map((s) => (
+              <g key={s} transform={`translate(${point(s).x} ${point(s).y})`}>
+                <circle r="6" fill="#4385c5" />
+                <text
+                  y="-12"
+                  fill="currentColor"
+                  textAnchor="middle"
+                  fontSize="12"
+                >
+                  {s.slice(-15)}
+                  <title>{s}</title>
+                </text>
+              </g>
+            ))}
+          </svg>
+        </div>
+      )}
+      <Grid
+        rows={edges}
+        fields={{ left: "席位一", right: "席位二", ...measures }}
+      />
+    </>
+  );
+}
+
+type Alias = {
+  code: string;
+  label: string;
+  evidence: string;
+  since: string;
+  until_day: string;
+  confidence: number;
+};
+function Annotation({
+  code,
+  day,
+  alias,
+  reload,
+}: {
+  code: string;
+  day: string;
+  alias?: Alias;
+  reload: () => void;
+}) {
+  const save = useMutation({
+    mutationFn: (values: Alias) =>
+      request("dragon/alias", "PUT", { ...values, code }),
+    onSuccess: reload,
+  });
+  return (
+    <Form
+      layout="inline"
+      initialValues={
+        alias
+          ? {
+              label: alias.label,
+              since: alias.since,
+              until_day: alias.until_day,
+              evidence: alias.evidence,
+              confidence: alias.confidence,
+            }
+          : { since: day, until_day: day, confidence: 50 }
+      }
+      onFinish={(v) => save.mutate(v)}
+    >
+      <Form.Item name="label" label="研究别名" rules={[{ required: true }]}>
+        <Input maxLength={60} />
+      </Form.Item>
+      <Form.Item name="evidence" label="依据" rules={[{ required: true }]}>
+        <Input maxLength={300} />
+      </Form.Item>
+      <Form.Item
+        name="confidence"
+        label="置信度（%）"
+        rules={[{ required: true }]}
+      >
+        <InputNumber precision={0} min={0} max={100} />
+      </Form.Item>
+      <Form.Item name="since" label="起始" rules={[{ required: true }]}>
+        <Input type="date" />
+      </Form.Item>
+      <Form.Item name="until_day" label="截至" rules={[{ required: true }]}>
+        <Input type="date" />
+      </Form.Item>
+      <Button htmlType="submit" loading={save.isPending}>
+        保存标注
+      </Button>
+      {save.isSuccess && <Tag color="green">已保存</Tag>}
+      {save.isError && <Tag color="red">保存失败，请核对日期</Tag>}
+    </Form>
+  );
+}
+
+function Report({
+  snapshot,
+  replay,
+  query,
+  llm,
+}: {
+  snapshot: Snapshot;
+  replay: boolean;
+  query: string;
+  llm: boolean;
+}) {
+  const d = snapshot.payload;
+  const aliases = useQuery({
+    queryKey: ["dragon", "aliases", d.day],
+    queryFn: () =>
+      request<Record<string, Alias>>("dragon/aliases?day=" + d.day),
+  });
+  const dictionary = aliases.data ?? {};
+  const [search, setSearch] = useState("");
+  const explain = useMutation({
+    mutationFn: () => request<string>("dragon/explain?" + query, "POST"),
+  });
+  return (
+    <Space direction="vertical" style={{ width: "100%" }} size="middle">
+      <Flex wrap gap={8}>
+        <Tag color={replay ? "gold" : "blue"}>
+          {replay ? "历史回放 · 含后续修订" : "已发布"}
+        </Tag>
+        <strong>
+          {d.market} · {d.day}
+        </strong>
+        <Tag>{d.model.name}</Tag>
+        {d.model.reason}
+        {d.model.fit &&
+          `训练 ${d.model.fit} 条 · 校准 ${d.model.calibration} 条`}
+      </Flex>
+      {d.warnings.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          message="暂停精选"
+          description={d.warnings.join(" · ")}
+        />
+      )}
+      <Tabs
+        items={[
+          {
+            key: "selected",
+            label: "每日精选",
+            children: (
+              <>
+                <Typography.Paragraph type="secondary">
+                  T+1 开盘至 T+2 收盘，假设往返成本 0.25%。
+                  {d.model.fit
+                    ? "盈利概率经过校准，尾部风险为模型估计。"
+                    : "数值为近邻历史统计，未经概率校准。"}
+                  仅供研究。
+                </Typography.Paragraph>
+                <Grid
+                  rows={d.selected}
+                  fields={{
+                    symbol: "股票",
+                    theme: "题材 / 行业",
+                    style: "形态",
+                    buyers: "净买席位",
+                    "estimate.win": "盈利（%）",
+                    "estimate.gain": "净收益（%）",
+                    "estimate.risk": "亏损≥5%（%）",
+                    score: "规则分",
+                  }}
+                  expand={(x) => (
+                    <Space direction="vertical" style={{ width: "100%" }}>
+                      <strong>因子原值 · 比例以小数表示</strong>
+                      <Flex wrap gap={6}>
+                        {pairs(x.factors)}
+                      </Flex>
+                      {x.drivers && (
+                        <div>LightGBM 对数几率贡献 {pairs(x.drivers)}</div>
+                      )}
+                      <div>
+                        近邻样本 {show(x.neighbors.n)} 条 · 盈利率{" "}
+                        {show(x.neighbors.win)}%
+                      </div>
+                      {snapshot.auction?.[x.symbol] && (
+                        <div>
+                          竞价涨幅 {snapshot.auction[x.symbol].gap}% ·
+                          区间历史均值{" "}
+                          {show(snapshot.auction[x.symbol].scenario.gain)}%
+                        </div>
+                      )}
+                      <Grid
+                        rows={x.scenarios}
+                        fields={{ label: "开盘情景", ...measures }}
+                      />
+                      <Grid
+                        rows={x.cases}
+                        fields={{
+                          day: "相似日期",
+                          symbol: "股票",
+                          style: "形态",
+                          gap: "开盘涨幅（%）",
+                          profit: "净收益（%）",
+                        }}
+                      />
+                    </Space>
+                  )}
+                />
+                {llm && !replay && d.selected.length > 0 && (
+                  <>
+                    <Button
+                      onClick={() => explain.mutate()}
+                      loading={explain.isPending}
+                    >
+                      本机模型解读
+                    </Button>
+                    {explain.isError && (
+                      <Alert type="error" message="本机模型不可用" />
+                    )}
+                    <p style={{ whiteSpace: "pre-wrap" }}>{explain.data}</p>
+                  </>
+                )}
+                {snapshot.settlement && (
+                  <Grid rows={snapshot.settlement} fields={settled} />
+                )}
+              </>
+            ),
+          },
+          {
+            key: "seats",
+            label: "龙虎榜复盘",
+            children: (
+              <Grid
+                rows={d.seats}
+                fields={{
+                  symbol: "股票",
+                  window: "窗口",
+                  name: "营业部",
+                  buy: "买入",
+                  sell: "卖出",
+                  net: "净额",
+                  reasons: "原因",
+                  conflict: "金额冲突",
+                }}
+              />
+            ),
+          },
+          {
+            key: "profiles",
+            label: "席位档案与排名",
+            children: (
+              <>
+                <Input.Search
+                  style={{ maxWidth: 360 }}
+                  placeholder="搜索营业部或席位代码"
+                  allowClear
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                <p>
+                  按可核验席位统计，满 20
+                  条按平均收益排序。别名为当前研究标注，不参与历史计算。展开可编辑，起始日相同会更新标注。
+                </p>
+                <Grid
+                  rows={d.profiles
+                    .filter((r) =>
+                      (
+                        r.name +
+                        r.code +
+                        (dictionary[r.code]?.label ?? "")
+                      ).includes(search),
+                    )
+                    .map((r) => ({
+                      ...r,
+                      alias: dictionary[r.code]?.label,
+                      rank: r.n >= 20 ? "入榜" : "观察",
+                    }))}
+                  fields={{
+                    rank: "状态",
+                    alias: "研究别名",
+                    name: "营业部",
+                    code: "代码",
+                    ...measures,
+                    "recent.win": "近20次盈利率（%）",
+                  }}
+                  expand={(r) => (
+                    <>
+                      <div>形态分布 {pairs(r.styles)}</div>
+                      <Annotation
+                        key={r.code}
+                        code={r.code}
+                        day={d.day}
+                        alias={dictionary[r.code]}
+                        reload={() => void aliases.refetch()}
+                      />
+                    </>
+                  )}
+                />
+              </>
+            ),
+          },
+          {
+            key: "graph",
+            label: "共买关系",
+            children: (
+              <>
+                <p>连线表示共同披露净买入，不能据此推断交易协作。</p>
+                <Network edges={d.edges} />
+              </>
+            ),
+          },
+          {
+            key: "test",
+            label: "策略回放",
+            children: (
+              <>
+                <p>
+                  逐日规则排序，最多 311 个连续交易日。受限样本不计入均值。
+                  {pairs(d.counts)}
+                </p>
+                <Grid
+                  rows={d.backtest}
+                  fields={{ group: "分组", ...measures }}
+                />
+              </>
+            ),
+          },
+          {
+            key: "quality",
+            label: "数据覆盖",
+            children: (
+              <Grid
+                rows={Object.entries(d.coverage).map(([name, r]) => ({
+                  name,
+                  ...r,
+                }))}
+                fields={{
+                  name: "数据集",
+                  count: "行数",
+                  from: "起始",
+                  to: "截止",
+                  providers: "来源",
+                }}
+              />
+            ),
+          },
+        ]}
+      />
+    </Space>
+  );
+}
+
+/** 选择已发布版本或按日期只读回放。 */
+export function DragonPage({ active }: { active: boolean }) {
+  const [market, setMarket] = useState("SH");
+  return (
+    <Card
+      title="龙虎榜研究"
+      extra={
+        <Select
+          value={market}
+          onChange={setMarket}
+          options={["SH", "SZ", "BJ"].map((value, i) => ({
+            value,
+            label: ["沪市", "深市", "北交所"][i],
+          }))}
+        />
+      }
+    >
+      <MarketView key={market} active={active} market={market} />
+    </Card>
+  );
+}
+function MarketView({ market, active }: { market: string; active: boolean }) {
+  const [choice, setChoice] = useState("");
+  const directory = useQuery({
+    queryKey: ["dragon", market],
+    enabled: active,
+    queryFn: () => request<Directory>("dragon?market=" + market),
+  });
+  const rows = directory.data?.rows ?? [];
+  const key = (r: Entry) => r.day + " " + r.edition;
+  const value = choice || (rows[0] ? key(rows[0]) : "");
+  const [day, edition] = value.split(" ");
+  const query = new URLSearchParams({ market, day, edition }).toString();
+  const result = useQuery({
+    queryKey: ["dragon", query],
+    enabled: active && !!value,
+    queryFn: () => request<Snapshot>("dragon/report?" + query),
+    retry: false,
+  });
+  return (
+    <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+      <Flex gap={10} wrap>
+        <Select
+          style={{ minWidth: 224 }}
+          placeholder="选择已发布报告"
+          value={edition === "replay" ? undefined : value || undefined}
+          options={rows.map((r) => ({ value: key(r), label: key(r) }))}
+          onChange={setChoice}
+        />
+        <DatePicker
+          placeholder="选择日期回放"
+          value={null}
+          onChange={(_, value) => value && setChoice(value + " replay")}
+        />
+        <Button
+          loading={directory.isFetching || result.isFetching}
+          onClick={() => {
+            void directory.refetch();
+            if (value) void result.refetch();
+          }}
+        >
+          刷新
+        </Button>
+      </Flex>
+      {(result.error || directory.error) && (
+        <Alert
+          type="error"
+          message="读取失败，请检查迁移、服务和日期是否已到 18 点"
+        />
+      )}
+      {!value && !directory.isFetching && (
+        <Empty description="尚无报告。请在计划任务配置日历、龙虎榜、席位、六类池和日线，或选择历史日期回放。" />
+      )}
+      {result.data && (
+        <Report
+          key={query}
+          snapshot={result.data}
+          replay={edition === "replay"}
+          query={query}
+          llm={!!directory.data?.llm}
+        />
+      )}
+      {rows.length > 0 && (
+        <>
+          <Typography.Title level={5}>发布记录与验证</Typography.Title>
+          <Grid
+            rows={directory.data?.performance ?? []}
+            fields={{
+              group: "版本与方法",
+              ...measures,
+              excluded: "排除数",
+              brier: "Brier 分数",
+            }}
+          />
+          <Grid
+            rows={rows}
+            fields={{
+              day: "交易日",
+              edition: "版本",
+              model: "方法",
+              n: "入选",
+              warnings: "缺口",
+            }}
+            action={(r) => (
+              <Button type="link" onClick={() => setChoice(key(r))}>
+                查看
+              </Button>
+            )}
+            expand={(r) =>
+              r.settlement ? (
+                <Grid rows={r.settlement} fields={settled} />
+              ) : (
+                "无结算记录"
+              )
+            }
+          />
+        </>
+      )}
+    </Space>
+  );
+}

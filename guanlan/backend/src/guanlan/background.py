@@ -21,6 +21,9 @@ def _tick(cfg: Settings, role: str) -> float:
         from .review.automatic import after_close
 
         after_close(cfg)
+        from .dragon.service import tick
+
+        tick(cfg)
         return 60
     if role == "scheduler":
         from .collection.reliability import compact

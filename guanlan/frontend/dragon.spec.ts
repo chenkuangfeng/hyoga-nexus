@@ -1,0 +1,38 @@
+import { expect, test } from "@playwright/test";
+
+/** 配合 test_dragon.seed 的隔离库快照，验证发布版和历史回放。 */
+test("龙虎榜研究与相似案例", async ({ page }) => {
+  const url = process.env.GUANLAN_DRAGON_URL;
+  const password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需要龙虎榜隔离样本");
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(url + "/#/dragon");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("样本题材", { exact: true })).toBeVisible();
+  await page.locator(".ant-table-row-expand-icon").first().click();
+  await expect(
+    page.getByRole("columnheader", { name: "相似日期", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "共买关系" }).click();
+  await expect(page.getByRole("img", { name: /共买次数/ })).toBeVisible();
+  await page.getByRole("tab", { name: "席位档案与排名" }).click();
+  await page.getByPlaceholder("搜索营业部或席位代码").fill("样本A");
+  await expect(
+    page.getByRole("cell", { name: "样本A", exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("tabpanel", { name: "席位档案与排名" })
+    .getByRole("button", { name: "展开行" })
+    .first()
+    .click();
+  await page.getByRole("textbox", { name: /研究别名/ }).fill("示例标签");
+  await page.getByRole("textbox", { name: /依据/ }).fill("隔离测试");
+  await page.getByRole("button", { name: "保存标注" }).click();
+  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
+  await page.getByPlaceholder("选择日期回放").click();
+  await page.locator(".ant-picker-cell-in-view").first().click();
+  await expect(page.getByText(/历史回放 · 含后续修订/)).toBeVisible();
+  expect(errors).toEqual([]);
+});

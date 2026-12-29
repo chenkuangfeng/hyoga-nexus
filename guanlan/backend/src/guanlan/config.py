@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     secure_cookie: bool = False
     worker_enabled: bool = True
     scheduler_enabled: bool = True
+    dragon_model: str = ""
     worker_concurrency: int = Field(default=1, ge=1, le=8)
 
     min_free_mb: int = Field(default=512, ge=0)

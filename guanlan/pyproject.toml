@@ -23,6 +23,13 @@ dependencies = [
  "ta-lib>=0.6.5,<0.7",
  "numpy>=2,<3",
 ]
+
+[project.optional-dependencies]
+prediction = [
+    "catboost>=1.2.10",
+    "lightgbm>=4.7.0",
+    "scikit-learn>=1.10.0",
+]
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.12"]
 [build-system]

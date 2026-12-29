@@ -30,6 +30,7 @@ from .collection import coverage, engine, licensed, monitor, quality, query, uni
 from .collection.catalog import Selection, supported
 from .config import Settings
 from .research.api import router as research_router
+from .dragon.service import router as dragon_router
 from .review.api import router as review_router
 from .scoring.api import router as scoring_router
 from .screening.api import router as screening_router
@@ -149,6 +150,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     authenticated = Depends(session, scope="function")
     app.include_router(research_router(authenticated, cfg))
     app.include_router(review_router(authenticated))
+    app.include_router(dragon_router(authenticated, cfg))
     app.include_router(screening_router(authenticated))
     app.include_router(scoring_router(authenticated))
 

@@ -41,6 +41,7 @@ function getTabIcon(key: TabKey): ReactNode {
   switch (key) {
     case "/watchlist":
       return <StarOutlined />;
+    case "/dragon":
     case "/reviews":
     case "/sentiment":
       return <LineChartOutlined />;
@@ -80,6 +81,7 @@ function formatTabLabel(tab: WorkspaceTab, counters: TabCounters): string {
       return tab.title;
     case "/monitor":
     case "/stocks":
+    case "/dragon":
     case "/reviews":
     case "/sentiment":
     case "/screening":

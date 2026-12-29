@@ -1,3 +1,4 @@
+import { DragonPage } from "./pages/DragonPage";
 import { ReviewPage } from "./review/ReviewPage";
 import { SentimentPage } from "./pages/SentimentPage";
 import { StocksPage } from "./pages/StocksPage";
@@ -88,6 +89,7 @@ const MENU_GROUPS: MenuGroupDef[] = [
       { key: "/screening", title: "策略选股", icon: <FilterOutlined /> },
       { key: "/sentiment", title: "市场情绪", icon: <DashboardOutlined /> },
       { key: "/reviews", title: "盘后复盘", icon: <HistoryOutlined /> },
+      { key: "/dragon", title: "龙虎榜研究", icon: <FundOutlined /> },
     ],
   },
   {
@@ -155,6 +157,7 @@ function parseHashKey(): TabKey | null {
     raw === "/screening" ||
     raw === "/sentiment" ||
     raw === "/reviews" ||
+    raw === "/dragon" ||
     raw === "/stocks" ||
     raw === "/monitor" ||
     raw === "/datasets" ||
@@ -430,6 +433,7 @@ function WorkspaceShell({
       void queryClient.invalidateQueries({ queryKey: ["market"] });
       void queryClient.invalidateQueries({ queryKey: ["sentiment"] });
       void queryClient.invalidateQueries({ queryKey: ["reviews"] });
+      void queryClient.invalidateQueries({ queryKey: ["dragon"] });
       void queryClient.invalidateQueries({ queryKey: ["watchlist"] });
       void queryClient.invalidateQueries({ queryKey: ["stocks"] });
       void queryClient.invalidateQueries({ queryKey: ["stock-overview"] });
@@ -462,6 +466,7 @@ function WorkspaceShell({
     void queryClient.invalidateQueries({ queryKey: ["market"] });
     void queryClient.invalidateQueries({ queryKey: ["sentiment"] });
     void queryClient.invalidateQueries({ queryKey: ["reviews"] });
+    void queryClient.invalidateQueries({ queryKey: ["dragon"] });
     void queryClient.invalidateQueries({ queryKey: ["watchlist"] });
     void queryClient.invalidateQueries({ queryKey: ["stocks"] });
     void queryClient.invalidateQueries({ queryKey: ["stock-overview"] });
@@ -668,6 +673,11 @@ function WorkspaceShell({
             />
           )}
 
+          {tabs.some((tab) => tab.key === "/dragon") && (
+            <div hidden={currentTab.key !== "/dragon"}>
+              <DragonPage active={currentTab.key === "/dragon"} />
+            </div>
+          )}
           {tabs.some((tab) => tab.key === "/reviews") && (
             <div hidden={currentTab.key !== "/reviews"}>
               <ReviewPage active={currentTab.key === "/reviews"} />
