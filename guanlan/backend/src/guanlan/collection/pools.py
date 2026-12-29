@@ -145,14 +145,16 @@ def resolve(db, plan, watch, end, *, fill=None, browse=False, shared=None):
     return output, ranges
 
 
-def follow_today(db, now):
+def follow_today(db, now, managed=None):
     """仅在已启用动态计划存在时检查增量。忙碌计划下轮再试，同日同一批不重复排队。"""
     import hashlib
 
     from .engine import enqueue
+    from .plans import category
 
-    plans = db.execute("""SELECT code,schedule_config->'collection' plan FROM schedule_task
-        WHERE enabled AND schedule_config->'collection'->'rules' IS NOT NULL
+    managed = managed or {}
+    plans = db.execute("""SELECT code,enabled,schedule_config->'collection' plan FROM schedule_task
+        WHERE schedule_config->'collection'->'rules' IS NOT NULL
         AND NOT EXISTS(SELECT FROM job WHERE schedule_code=code AND state IN ('queued','running'))
         ORDER BY code FOR UPDATE SKIP LOCKED""").fetchall()
     if not plans:
@@ -179,7 +181,9 @@ def follow_today(db, now):
         plan = row["plan"]
         targets = {}
         for ds, rule in plan["rules"].items():
-            if rule["scope"] in ("dragon", "union", "picks"):
+            if managed.get(category(row["code"], ds), row["enabled"]) and rule[
+                "scope"
+            ] in ("dragon", "union", "picks"):
                 targets[ds] = sorted(
                     picks if rule["scope"] == "picks" else today | picks
                 )
@@ -190,10 +194,6 @@ def follow_today(db, now):
             f"pool:{code}:{now.date()}:"
             + hashlib.sha256(repr(targets).encode()).hexdigest()[:20]
         )
-        if db.execute(
-            "SELECT 1 FROM job WHERE schedule_code=%s AND request_key=%s", (code, key)
-        ).fetchone():
-            continue
         for prev in db.execute(
             """SELECT payload->'resolved' targets FROM job
             WHERE schedule_code=%s AND payload->>'end'=%s AND payload ? 'resolved'
@@ -203,8 +203,22 @@ def follow_today(db, now):
             for ds, _, stocks in prev["targets"]:
                 if ds in targets:
                     targets[ds] = sorted(set(targets[ds]) - set(stocks))
-        if any(targets.values()):
-            enqueue(db, code, key, "scheduled", now=now, follow=targets)
+        for group in sorted({category(code, d) for d, v in targets.items() if v}):
+            narrowed = {
+                d: v for d, v in targets.items() if v and category(code, d) == group
+            }
+            if enqueue(
+                db,
+                code,
+                key + ":" + group,
+                "scheduled",
+                now=now,
+                follow=narrowed,
+                only=list(narrowed),
+                plan_code=group,
+            ):
+                # 同一执行器只允许一个在途任务。余下项目在下一轮扣除历史范围后继续。
+                break
 
 
 def estimate(db, plan, end):

@@ -1,0 +1,420 @@
+"""六个采集时钟共用原来的采集执行器与逐数据集访问范围。"""
+
+from datetime import datetime
+from typing import Literal
+
+from fastapi import Header, HTTPException
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field
+
+from .. import schedules
+from ..market.windows import ZONE
+from ..service import audit
+from . import engine
+from .catalog import GROUPS, Selection, supported
+from .tables import table_name
+
+NAMES = {
+    "base": "基础数据",
+    "live": "实时行情",
+    "close": "收盘行情",
+    "capital": "资金流向与市场情绪",
+    "finance": "财务与公司事件",
+    "other": "宏观与其他市场",
+}
+DEFAULT = {
+    "reference": "base",
+    "quotes": "live",
+    "realtime": "live",
+    "universe": "close",
+    "prices": "close",
+    "boards": "close",
+    "flows": "capital",
+    "reports": "finance",
+    "events": "finance",
+    "media": "finance",
+    "macro": "other",
+    "cross": "other",
+    "funds": "other",
+}
+MOVES = {
+    "base": "行业成员 概念成员 指数成分权重 中证调样公告",
+    "live": "分钟 港股分钟",
+    "close": "交易状态 估值 指数估值 筹码分布",
+    "capital": "行业资金历史 概念资金历史 个股投票 机构参与度",
+}
+DESTINATION = {name: code for code, names in MOVES.items() for name in names.split()}
+
+
+def category(owner, ds):
+    """全市场行情按同一个收盘批次更新，避免破坏状态、增量和复权的顺序。"""
+    return (
+        DEFAULT[owner] if owner == "universe" else DESTINATION.get(ds, DEFAULT[owner])
+    )
+
+
+def members(code):
+    """目录按原执行器分片，每个执行器的数据集仅归属于一个时钟。"""
+    return {
+        o: ds
+        for o, names in GROUPS.items()
+        if (ds := [d for d in names.split() if category(o, d) == code])
+    }
+
+
+class Change(BaseModel, extra="forbid"):
+    """parts 仅含本计划的选择。省略时仅修改时钟，不改数据授权。"""
+
+    revision: int
+    enabled: bool
+    schedule_type: Literal["daily", "interval", "cron"]
+    config: dict
+    parts: dict[str, Selection] | None = None
+    rate: int | None = Field(default=None, ge=6, le=200)
+
+
+def apply_parts(db, code, data):
+    """分片合并保留同执行器中属于其他计划的项目及原来源和窗口。"""
+    allowed = members(code)
+    if set(data.parts) - set(allowed):
+        raise ValueError("invalid_input")
+    rows = db.execute(
+        """SELECT code,schedule_config FROM schedule_task
+        WHERE code=ANY(%s) ORDER BY code FOR UPDATE""",
+        (list(allowed),),
+    ).fetchall()
+    for row in rows:
+        owner = row["code"]
+        cfg = row["schedule_config"]
+        old = cfg.get("collection") or {}
+        incoming = data.parts.get(owner)
+        keep = [ds for ds in old.get("datasets", []) if ds not in allowed[owner]]
+        if not incoming and len(keep) == len(old.get("datasets", [])):
+            continue
+        if incoming and not set(incoming.datasets) <= set(allowed[owner]):
+            raise ValueError("invalid_input")
+        if db.execute(
+            "SELECT 1 FROM job WHERE schedule_code=%s AND state IN ('queued','running')",
+            (owner,),
+        ).fetchone():
+            raise HTTPException(409, "busy_or_empty")
+        if not incoming and not keep:
+            db.execute(
+                """UPDATE schedule_task SET enabled=false,next_run_at=NULL,
+                schedule_config=schedule_config-'collection',updated_at=now() WHERE code=%s""",
+                (owner,),
+            )
+            continue
+        part = incoming.model_dump(exclude_unset=True) if incoming else {}
+        if keep:
+            if incoming and any(
+                old.get(k, []) != part.get(k, []) for k in ("symbols", "markets")
+            ):
+                raise ValueError("invalid_input")
+            if (
+                incoming
+                and "csv" in (old["source"], incoming.source)
+                and old["source"] != incoming.source
+            ):
+                raise ValueError("invalid_input")
+            rules = {d: r for d, r in old.get("rules", {}).items() if d in keep}
+            rules.update(part.get("rules", {}))
+            raw = {**old, "datasets": keep + part.get("datasets", []), "rules": rules}
+            if incoming:
+                if (
+                    old["source"] != "csv"
+                    and not old.get("symbols")
+                    and not old.get("markets")
+                ):
+                    raw["source"] = "auto"
+                    for ds in raw["datasets"]:
+                        defaults = old if ds in keep else part
+                        rule = rules.setdefault(ds, {})
+                        rule["source"] = rule.get("source") or defaults["source"]
+                        rule["years"] = rule.get("years") or defaults["years"]
+                elif old["source"] != incoming.source or old["years"] != incoming.years:
+                    raise ValueError("invalid_input")
+                raw["targets"] = {**old.get("targets", {}), **part.get("targets", {})}
+                if "行业成员" in allowed[owner]:
+                    raw["all_members"] = incoming.all_members
+            if not set(raw["datasets"]) & {"行业成员", "概念成员"}:
+                raw["all_members"] = False
+            incoming = Selection.model_validate(raw)
+        if not supported(incoming.model_dump()):
+            raise ValueError("unsupported_source")
+        schedules.update_task(
+            db, owner, collection=incoming, requests_per_minute=data.rate
+        )
+
+
+def selected(db, code):
+    """以当前授权为上界；空数据集不会形成全量请求。"""
+    options = members(code)
+    ret = {}
+    for row in db.execute(
+        "SELECT code,schedule_config FROM schedule_task WHERE code=ANY(%s)",
+        (list(options),),
+    ):
+        o = row["code"]
+        selection = row["schedule_config"].get("collection") or {}
+        ds = [d for d in selection.get("datasets", []) if d in options[o]]
+        if ds:
+            ret[o] = ds
+    return ret
+
+
+def dispatch(db, code, key, now, *, manual=False, special=None, initialize=False):
+    """同一触发只冻结勾选的项目。手动执行遇忙整批回滚，定时等待空闲后再派发。"""
+    parts = selected(db, code)
+    if initialize:
+        parts = {k: v for k, v in parts.items() if k == "universe"}
+    elif special:
+        parts = {
+            k: keep
+            for k, v in parts.items()
+            if (keep := [d for d in v if d in special])
+        }
+    elif code == "live" and not manual:
+        parts = {
+            k: keep
+            for k, v in parts.items()
+            if (keep := [d for d in v if d != "集合竞价"])
+        }
+    token = f"plan:{code}:{key}"
+    previous = db.execute(
+        "SELECT id FROM job WHERE payload->>'plan_code'=%s AND request_key=ANY(%s) ORDER BY id",
+        (code, [token + ":" + o for o in parts]),
+    ).fetchall()
+    if previous:
+        return [r["id"] for r in previous]
+    # 共用执行器按稳定顺序加锁，保证不同计划同时触发时不会互相覆盖。
+    db.execute(
+        "SELECT code FROM schedule_task WHERE code=ANY(%s) ORDER BY code FOR UPDATE",
+        (list(parts),),
+    ).fetchall()
+    if db.execute(
+        """SELECT 1 FROM job WHERE schedule_code=ANY(%s)
+        AND state IN ('queued','running')""",
+        (list(parts),),
+    ).fetchone():
+        return None
+    ids = []
+    for o in sorted(parts, key=lambda o: (o not in ("universe", "flows"), o)):
+        job = engine.enqueue(
+            db,
+            o,
+            token + ":" + o,
+            "manual" if manual else "scheduled",
+            now=now,
+            only=parts[o],
+            plan_code=code,
+            initialize=initialize,
+        )
+        if job:
+            ids.append(job)
+    if ids:
+        db.execute(
+            "UPDATE collection_plan SET last_run_at=%s WHERE code=%s", (now, code)
+        )
+    return ids
+
+
+def schedule(db, now):
+    """到期计划按上海时间派发。竞价、榜单补查独立去重，避免重跑同计划其他项目。"""
+    rows = db.execute(
+        "SELECT * FROM collection_plan WHERE managed ORDER BY code FOR UPDATE SKIP LOCKED"
+    ).fetchall()
+    minute = now.hour * 60 + now.minute
+    trading = now.weekday() < 5
+    if rows and trading:
+        calendar = db.execute(
+            "SELECT bool_or(is_open) AS opened FROM trade_calendar WHERE business_date=%s AND market IN ('SH','SZ','BJ')",
+            (now.date(),),
+        ).fetchone()
+        trading = calendar["opened"] is not False
+    for row in rows:
+        if not row["enabled"]:
+            continue
+        code = row["code"]
+        due = row["next_run_at"]
+        if due and due <= now:
+            run = code != "live" or (
+                trading and (570 <= minute <= 690 or 780 <= minute <= 900)
+            )
+            if code in ("capital", "close") and not trading:
+                run = False
+            if run and dispatch(db, code, str(int(due.timestamp())), now) is None:
+                continue
+            next_at = schedules.next_runs(
+                row["schedule_type"], row["config"], after=now, count=1
+            )[0]
+            db.execute(
+                "UPDATE collection_plan SET next_run_at=%s WHERE code=%s",
+                (next_at, code),
+            )
+        if not trading:
+            continue
+        if code == "live" and 565 <= minute < 570:
+            stamp, extra = "auction", {"集合竞价"}
+        elif code == "capital" and 1050 <= minute < 1080:
+            stamp = "1730" if minute < 1070 else "1750"
+            extra = {"龙虎榜", "席位", "六类池"}
+        else:
+            continue
+        slot = f"{now.date()}:{stamp}"
+        if slot == row["extra_slot"]:
+            continue
+        if code == "capital":
+            extra = {
+                d
+                for d in extra
+                if not db.execute(
+                    f'SELECT 1 FROM "{table_name(d)}" WHERE business_date=%s LIMIT 1',
+                    (now.date(),),
+                ).fetchone()
+            }
+        if not extra or dispatch(db, code, slot, now, special=extra) is not None:
+            db.execute(
+                "UPDATE collection_plan SET extra_slot=%s WHERE code=%s", (slot, code)
+            )
+    return {
+        r["code"]: r["enabled"]
+        for r in db.execute("SELECT code,enabled FROM collection_plan WHERE managed")
+    }
+
+
+def register(app, authenticated):
+    """计划统一保存、执行与停止。底层执行明细沿用任务中心。"""
+
+    @app.get("/api/v1/plans")
+    def index(db=authenticated):
+        rows = {r["code"]: r for r in db.execute("SELECT * FROM collection_plan")}
+        active = db.execute("""SELECT id,schedule_code,state,progress,created,finished_at,
+            payload->>'plan_code' AS plan_code,payload->'selection'->'datasets' AS datasets
+            FROM job WHERE schedule_code IS NOT NULL AND state IN ('queued','running') ORDER BY id""").fetchall()
+        for code, title in NAMES.items():
+            row = rows[code]
+            row.update(
+                name=title,
+                owners=members(code),
+                summary=schedules.describe_schedule(
+                    row["schedule_type"], row["config"]
+                ),
+            )
+            row["active"] = [
+                j
+                for j in active
+                if j["plan_code"] == code
+                or (
+                    not j["plan_code"]
+                    and j["schedule_code"] in row["owners"]
+                    and any(
+                        d in row["owners"][j["schedule_code"]]
+                        for d in j["datasets"] or []
+                    )
+                )
+            ]
+            # 同一事务派发的子任务共享触发键前缀。不能用最后完成的一项掩盖其他失败。
+            row["last"] = db.execute(
+                """WITH latest AS (
+                SELECT regexp_replace(request_key, ':[^:]+$', '') AS batch FROM job
+                WHERE payload->>'plan_code'=%s ORDER BY id DESC LIMIT 1)
+                SELECT max(id) AS id, min(created) AS created,max(finished_at) AS finished_at,
+                  CASE WHEN count(distinct state)=1 THEN min(state)
+                       ELSE 'partial' END AS state FROM job,latest
+                WHERE payload->>'plan_code'=%s AND regexp_replace(request_key, ':[^:]+$', '')=latest.batch
+                GROUP BY latest.batch""",
+                (code, code),
+            ).fetchone()
+        return [rows[k] for k in NAMES]
+
+    @app.put("/api/v1/plans/{code}")
+    def save(code: str, data: Change, db=authenticated):
+        row = db.execute(
+            "SELECT * FROM collection_plan WHERE code=%s FOR UPDATE", (code,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "not_found")
+        if row["revision"] != data.revision:
+            raise HTTPException(409, "scope_changed")
+        try:
+            timing = schedules.validate_schedule(data.schedule_type, data.config)
+            if data.parts is not None:
+                apply_parts(db, code, data)
+            if data.enabled and not selected(db, code):
+                raise ValueError("invalid_input")
+            at = (
+                schedules.next_runs(
+                    data.schedule_type, timing, after=datetime.now(ZONE), count=1
+                )[0]
+                if data.enabled
+                else None
+            )
+        except ValueError as exc:
+            raise HTTPException(422, "invalid_input") from exc
+        db.execute(
+            """UPDATE collection_plan SET managed=true,enabled=%s,config=%s,schedule_type=%s,
+            next_run_at=%s,revision=revision+1 WHERE code=%s""",
+            (data.enabled, Jsonb(timing), data.schedule_type, at, code),
+        )
+        managed_codes = {
+            r["code"]
+            for r in db.execute("SELECT code FROM collection_plan WHERE managed")
+        }
+        # 仍有未接管项目时只保留这些项目的原时钟。
+        db.execute(
+            """UPDATE schedule_task SET enabled=false,next_run_at=NULL
+            WHERE enabled AND code=ANY(%s)""",
+            (
+                [
+                    r["code"]
+                    for r in db.execute(
+                        "SELECT code,schedule_config FROM schedule_task WHERE enabled"
+                    )
+                    if r["code"] in members(code)
+                    and all(
+                        category(r["code"], d) in managed_codes
+                        for d in (r["schedule_config"].get("collection") or {}).get(
+                            "datasets", []
+                        )
+                    )
+                ],
+            ),
+        )
+        audit(db, "plan_updated:" + code)
+        return {"ok": True}
+
+    @app.post("/api/v1/plans/{code}/run")
+    def run(
+        code: str,
+        initialize: bool = False,
+        idempotency_key: str = Header(min_length=1, max_length=100),
+        db=authenticated,
+    ):
+        if not db.execute(
+            "SELECT 1 FROM collection_plan WHERE code=%s FOR UPDATE", (code,)
+        ).fetchone():
+            raise HTTPException(404, "not_found")
+        ids = dispatch(
+            db,
+            code,
+            "manual:" + idempotency_key,
+            datetime.now(ZONE),
+            manual=True,
+            initialize=initialize,
+        )
+        if not ids:
+            raise HTTPException(409, "busy_or_empty")
+        return {"ids": ids}
+
+    @app.post("/api/v1/plans/{code}/stop")
+    def stop(code: str, db=authenticated):
+        rows = db.execute(
+            """UPDATE job SET state='cancelled',lease_until=NULL,finished_at=now()
+            WHERE payload->>'plan_code'=%s AND state IN ('queued','running') RETURNING id""",
+            (code,),
+        ).fetchall()
+        if not rows:
+            raise HTTPException(409, "not_active")
+        audit(db, "job_cancelled")
+        return {"ids": [r["id"] for r in rows]}

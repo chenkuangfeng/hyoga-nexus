@@ -14,37 +14,34 @@ test("分组管理、动态范围预览与两项研究计划", async ({ page }) 
   await page.keyboard.press("Enter");
   await expect(page.getByText("龙虎榜模型评估", { exact: true })).toBeVisible();
   await expect(page.getByText("龙虎榜每日研究", { exact: true })).toBeVisible();
+  await expect(page.locator("tbody tr[data-row-key]")).toHaveCount(8);
   await page
-    .locator(".ant-collapse-header")
-    .getByText("行情与技术指标", { exact: true })
-    .click();
-  await expect(page.locator('tr[data-row-key="universe"]')).toBeVisible();
-  await page
-    .locator('tr[data-row-key="prices"]')
+    .locator('tr[data-row-key="close"]')
     .getByRole("button", { name: /配\s*置/ })
     .click();
-  await expect(page.getByLabel("采集数据集").first()).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "全市场日线", exact: true }),
+  ).not.toBeChecked();
   await page.keyboard.press("Escape");
   await page
-    .locator(".ant-collapse-header")
-    .getByText("基本面与事件", { exact: true })
-    .click();
-  await page
-    .locator('tr[data-row-key="events"]')
+    .locator('tr[data-row-key="finance"]')
     .getByRole("button", { name: /配\s*置/ })
     .click();
-  await page.locator('.ant-select[aria-label="采集数据集"]').click();
-  await page
-    .locator(".ant-select-item-option:not(.ant-select-item-option-disabled)")
-    .first()
-    .click();
-  await page.keyboard.press("Escape");
-  await page.locator('.ant-select[aria-label$="范围"]').first().click();
+  const dialog = page.getByRole("dialog", { name: /财务与公司事件/ });
+  const item = dialog.getByRole("checkbox", { name: "事件索引", exact: true });
+  if (!(await item.isChecked())) await item.check();
+  await dialog.locator('.ant-select[aria-label="事件索引范围"]').click();
   await page
     .locator(".ant-select-item-option")
     .filter({ hasText: "自选＋龙虎榜" })
     .click();
   await page.getByText("预览采集范围").click();
-  await expect(page.getByText(/水位覆盖/)).toBeVisible();
+  await expect(page.getByText(/事件索引.*水位覆盖/).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page
+    .locator('tr[data-row-key="evaluation"]')
+    .getByText("查看研究")
+    .click();
+  await expect(page).toHaveURL(/#\/hot-money\/lab$/);
   expect(errors).toEqual([]);
 });

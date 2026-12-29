@@ -40,7 +40,7 @@ def diagnose(db, code: str) -> dict | None:
             )
         )
     history = db.execute(
-        """SELECT id,state,finished_at,error,payload->>'end' AS run_day,payload->'selection' AS plan,
+        """SELECT id,state,finished_at,error,payload->>'end' AS run_day,coalesce(payload->'authorization',payload->'selection') AS plan,
            payload ?| ARRAY['repair','repairs','snapshot','member_day'] AS targeted
            FROM job WHERE schedule_code=%s AND state NOT IN ('queued','running')
            ORDER BY id DESC LIMIT 30""",
@@ -136,7 +136,7 @@ def retry_scope(db, code, base, plan):
     if not job or job["id"] != base or job["state"] not in ("partial", "failed"):
         return None
     payload = job["payload"]
-    if plan != payload["selection"] or any(
+    if plan != payload.get("authorization",payload["selection"]) or any(
         k in payload for k in ("repair", "repairs", "snapshot", "member_day")
     ):
         return None

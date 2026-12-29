@@ -76,6 +76,8 @@ def enqueue(
     fill=None,
     now=None,
     follow=None,
+    only=None,
+    plan_code=None,
 ):
     """空选择、无匹配自选股或已有在途任务时不创建第二份工作。"""
     row = db.execute(
@@ -83,6 +85,12 @@ def enqueue(
     ).fetchone()
     config = row["schedule_config"]
     selection = config.get("collection")
+    authorization=selection
+    if selection and only is not None:
+        subset=[ds for ds in selection["datasets"] if ds in only]
+        if not subset:
+            return None
+        selection={**selection,"datasets":subset}
     if not selection or not supported(selection):
         return None
     if fill is not None:
@@ -177,6 +185,10 @@ def enqueue(
         "rate": config["requests_per_minute"],
         "end": str(now.date()),
     }
+    if only is not None:
+        payload["authorization"]=authorization
+    if plan_code:
+        payload["plan_code"]=plan_code
     if selection.get("rules"):
         payload["resolved"] = [t for t in targets if not fill or t[0] == fill]
         if ranges:
@@ -536,7 +548,7 @@ def guard(db, task, progress):
     ).fetchone():
         raise Stopped
     if (
-        config.get("collection") != task["payload"]["selection"]
+        config.get("collection") != payload.get("authorization",payload["selection"])
         or config.get("requests_per_minute") != task["payload"]["rate"]
         or not sync.heartbeat(db, task, progress)
     ):

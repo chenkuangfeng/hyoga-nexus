@@ -7,12 +7,18 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from . import schedules
-from .collection import engine, pools
+from .collection import engine, plans, pools
 from .config import Settings
 
 
 def run_schedule_now(
-    db: Connection, code: str, idempotency_key: str, *, initialize=False, retry_from=None, fill=None
+    db: Connection,
+    code: str,
+    idempotency_key: str,
+    *,
+    initialize=False,
+    retry_from=None,
+    fill=None,
 ) -> int | None:
     """按计划任务编码立即手动触发一次执行；任务不存在返回 None，空清单或忙碌抛 ValueError。"""
     row = db.execute(
@@ -25,10 +31,20 @@ def run_schedule_now(
             db,
             code,
             f"collection:{code}:"
-            + (f"fill:{fill}:" if fill else f"retry:{retry_from}:" if retry_from is not None else "initialize:" if initialize else "manual:")
+            + (
+                f"fill:{fill}:"
+                if fill
+                else f"retry:{retry_from}:"
+                if retry_from is not None
+                else "initialize:"
+                if initialize
+                else "manual:"
+            )
             + idempotency_key,
             "manual",
-            initialize=initialize, retry_from=retry_from, fill=fill,
+            initialize=initialize,
+            retry_from=retry_from,
+            fill=fill,
         )
         if not job_id:
             raise ValueError("busy_or_empty")
@@ -44,6 +60,8 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
         if now is None
         else (now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC))
     )
+    local = current.astimezone(ZoneInfo(schedules.DEFAULT_TIMEZONE))
+    managed = plans.schedule(db, local)
     due_rows = db.execute(
         """SELECT code,kind,schedule_type,schedule_config,timezone,next_run_at
            FROM schedule_task
@@ -67,12 +85,20 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
         ):
             continue
         if row["kind"] == "collection":
+            remaining = [
+                d
+                for d in row["schedule_config"]
+                .get("collection", {})
+                .get("datasets", [])
+                if plans.category(row["code"], d) not in managed
+            ]
             engine.enqueue(
                 db,
                 row["code"],
                 f"collection:{row['code']}:auto:{slot_stamp}",
                 "scheduled",
-                now=current.astimezone(ZoneInfo(schedules.DEFAULT_TIMEZONE)),
+                now=local,
+                only=remaining if managed else None,
             )
         next_at = schedules.next_runs(
             row["schedule_type"],
@@ -88,7 +114,7 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
             (current, next_at, row["code"]),
         )
 
-    pools.follow_today(db, current.astimezone(ZoneInfo(schedules.DEFAULT_TIMEZONE)))
+    pools.follow_today(db, local, managed)
 
 
 def claim(db: Connection) -> dict | None:
@@ -158,6 +184,7 @@ def run_one(settings: Settings) -> bool:
 def score_after_close(settings: Settings) -> None:
     """分钟轮询单独提交，评分失败不能回滚已派发的采集任务。"""
     from .scoring.store import automatic_scores
+
     with settings.db() as db:
         if not db.execute(
             "SELECT 1 FROM job WHERE schedule_code IN ('universe','prices') AND state IN ('queued','running')"

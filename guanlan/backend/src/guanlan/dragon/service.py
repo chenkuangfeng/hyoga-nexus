@@ -106,6 +106,12 @@ def performance(rows: list) -> list:
     return result
 
 
+class Follow(BaseModel, extra="forbid"):
+    """工作台关注的公开席位代码，不参与预测与排名。"""
+    code: str=Field(min_length=1,max_length=100)
+    enabled:bool
+
+
 class Alias(BaseModel):
     """用户研究标注，只作为带来源的显示层，永不合并席位样本。"""
 
@@ -124,7 +130,21 @@ def router(authenticated, cfg: Settings) -> APIRouter:
 
     from .plans import register
 
-    register(api, authenticated)
+    register(api, authenticated,cfg)
+
+    @api.get("/following")
+    def following(db:Connection=authenticated):
+        """关注与样本期独立，历史上暂缺的席位仍能取消。"""
+        return [r["code"] for r in db.execute("SELECT code FROM dragon_follow ORDER BY added_at DESC")]
+
+    @api.put("/following")
+    def set_follow(data:Follow,db:Connection=authenticated):
+        """只保存席位代码，不推断个人真实身份。"""
+        if data.enabled:
+            db.execute("INSERT INTO dragon_follow(code) VALUES(%s) ON CONFLICT DO NOTHING",(data.code,))
+        else:
+            db.execute("DELETE FROM dragon_follow WHERE code=%s",(data.code,))
+        return {"ok":True}
 
     @api.post("/experiments")
     def experiment(

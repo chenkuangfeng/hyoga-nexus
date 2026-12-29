@@ -1,0 +1,138 @@
+"""隔离数据库验证合并后的时钟、原计划授权及执行切片。"""
+
+from datetime import datetime, timedelta
+
+from fastapi.testclient import TestClient
+from guanlan import jobs
+from guanlan.api import create_app
+from guanlan.collection.catalog import GROUPS
+from guanlan.collection.plans import NAMES, members
+from guanlan.market.windows import ZONE
+
+
+def test_directory():
+    for owner, ds in GROUPS.items():
+        assert sorted(
+            d for group in NAMES for d in members(group).get(owner, [])
+        ) == sorted(ds.split())
+
+
+def test_plan_api(cfg):
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        assert c.get("plans").status_code == 401
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("login", json={"password": "test-password"}).is_success
+        assert len(c.get("plans").json()) == 6
+        for flag in (True, False):
+            assert c.put(
+                "dragon/following", json={"code": "A", "enabled": flag}
+            ).is_success
+            assert c.get("dragon/following").json() == (["A"] if flag else [])
+        assert c.post("dragon/plans/daily/run").is_success
+
+        def save(code, parts, enabled=True, revision=0):
+            return c.put(
+                "plans/" + code,
+                json={
+                    "enabled": enabled,
+                    "revision": revision,
+                    "parts": parts,
+                    "schedule_type": "daily",
+                    "config": {"time": "17:00"},
+                },
+            )
+
+        def part(ds):
+            return {"source": "auto", "datasets": [ds], "years": 2}
+
+        assert (
+            save(
+                "capital", {"flows": part("六类池"), "realtime": part("热榜")}
+            ).status_code
+            == 422
+        )
+        assert save(
+            "capital", {"flows": part("六类池"), "boards": part("行业资金历史")}
+        ).is_success
+        assert save("capital", {}).status_code == 409
+        assert save("base", {"boards": part("行业成员")}, False).is_success
+        current = c.get("plans").json()
+        assert [x["code"] for x in current if x["enabled"]] == ["capital"]
+        result = c.post("plans/capital/run", headers={"Idempotency-Key": "test-run"})
+        assert result.is_success, result.text
+        assert len(result.json()["ids"]) == 2
+        assert (
+            c.post("plans/capital/run", headers={"Idempotency-Key": "test-run"}).json()
+            == result.json()
+        )
+        with cfg.db() as db:
+            payloads = [
+                r["payload"] for r in db.execute("SELECT payload FROM job ORDER BY id")
+            ]
+            assert [p["selection"]["datasets"] for p in payloads] == [
+                ["六类池"],
+                ["行业资金历史"],
+            ]
+            assert "行业成员" in payloads[-1]["authorization"]["datasets"]
+        assert c.post("plans/capital/stop").is_success
+        now = datetime(2026, 12, 29, 17, 1, tzinfo=ZONE)
+        with cfg.db() as db:
+            db.execute(
+                "UPDATE collection_plan SET next_run_at=%s WHERE code='capital'",
+                (now - timedelta(minutes=1),),
+            )
+            jobs.schedule(db, now)
+            jobs.schedule(db, now)
+            assert (
+                db.execute(
+                    "SELECT count(*) n FROM job WHERE state='queued'"
+                ).fetchone()["n"]
+                == 2
+            )
+        assert (
+            len(
+                next(r for r in c.get("plans").json() if r["code"] == "capital")[
+                    "active"
+                ]
+            )
+            == 2
+        )
+        assert c.post("plans/capital/stop").is_success
+        with cfg.db() as db:
+            for minute in (30, 50):
+                jobs.schedule(db, now.replace(minute=minute))
+                jobs.schedule(db, now.replace(minute=minute))
+                rows = db.execute(
+                    "SELECT payload FROM job WHERE state='queued'"
+                ).fetchall()
+                assert [r["payload"]["selection"]["datasets"] for r in rows] == [
+                    ["六类池"]
+                ]
+                db.execute("UPDATE job SET state='cancelled' WHERE state='queued'")
+
+
+def test_legacy_and_auction(cfg):
+    from guanlan import schedules
+    from guanlan.collection.catalog import Selection
+    from guanlan.collection.plans import schedule
+
+    now = datetime(2026, 12, 29, 9, 25, tzinfo=ZONE)
+    with cfg.db() as db:
+        scheduled = Selection(
+            source="csv", datasets=["集合竞价", "市场汇总"], markets=["SH"], years=1
+        )
+        schedules.update_task(db, "realtime", enabled=True, collection=scheduled)
+        db.execute(
+            "UPDATE collection_plan SET enabled=true,managed=true,next_run_at=%s WHERE code='live'",
+            (now,),
+        )
+        db.execute(
+            "UPDATE schedule_task SET next_run_at=%s WHERE code='realtime'", (now,)
+        )
+        jobs.schedule(db, now)
+        rows = db.execute("SELECT payload FROM job WHERE state='queued'").fetchall()
+        assert [r["payload"]["selection"]["datasets"] for r in rows] == [["集合竞价"]]
+        db.execute("UPDATE job SET state='cancelled'")
+        schedule(db, now.replace(minute=30))
+        rows = db.execute("SELECT payload FROM job WHERE state='queued'").fetchall()
+        assert [r["payload"]["selection"]["datasets"] for r in rows] == [["市场汇总"]]

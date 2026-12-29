@@ -150,6 +150,8 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     authenticated = Depends(session, scope="function")
     app.include_router(research_router(authenticated, cfg))
     app.include_router(review_router(authenticated))
+    from .collection import plans
+    plans.register(app,authenticated)
     app.include_router(dragon_router(authenticated, cfg))
     app.include_router(screening_router(authenticated))
     app.include_router(scoring_router(authenticated))
@@ -427,7 +429,9 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         return {
             "rows": market.summary(db),
             "automatic": db.execute(
-                "SELECT enabled FROM schedule_task WHERE code='prices'"
+                """SELECT CASE WHEN p.managed THEN p.enabled AND coalesce(s.schedule_config->'collection'->'datasets' ? '日线',false)
+                    ELSE s.enabled END AS enabled FROM schedule_task s CROSS JOIN collection_plan p
+                    WHERE s.code='prices' AND p.code='close'"""
             ).fetchone()["enabled"],
         }
 

@@ -49,9 +49,6 @@ import {
   useSystemDark,
 } from "./theme";
 import type {
-  ScheduleConfig,
-  SchedulePreviewResult,
-  ScheduleType,
   StaticTabKey,
   TabKey,
   ThemeSettings,
@@ -89,7 +86,18 @@ const MENU_GROUPS: MenuGroupDef[] = [
       { key: "/screening", title: "策略选股", icon: <FilterOutlined /> },
       { key: "/sentiment", title: "市场情绪", icon: <DashboardOutlined /> },
       { key: "/reviews", title: "盘后复盘", icon: <HistoryOutlined /> },
-      { key: "/dragon", title: "龙虎榜研究", icon: <FundOutlined /> },
+    ],
+  },
+  {
+    path: "/radar",
+    name: "游资雷达",
+    icon: <FundOutlined />,
+    children: [
+      { key: "/hot-money", title: "每日精选", icon: <StarOutlined /> },
+      { key: "/hot-money/boards", title: "龙虎榜复盘", icon: <DashboardOutlined /> },
+      { key: "/hot-money/profiles", title: "游资档案", icon: <FundOutlined /> },
+      { key: "/hot-money/history", title: "历史回测", icon: <HistoryOutlined /> },
+      { key: "/hot-money/lab", title: "因子实验室", icon: <FilterOutlined /> },
     ],
   },
   {
@@ -151,13 +159,15 @@ const TABS_STORAGE_KEY = "guanlan:open-tabs:v1";
 function parseHashKey(): TabKey | null {
   if (typeof window === "undefined") return null;
   const raw = decodeURIComponent(window.location.hash.replace(/^#/, ""));
+  if(raw==="/dragon")return "/hot-money";
+  if(raw.startsWith("/hot-money") && STATIC_MENUS.some(t=>t.key===raw))return raw as StaticTabKey;
   if (raw === "/market" || raw === "/analysis") return HOME_TAB.key;
   if (
     raw === "/watchlist" ||
     raw === "/screening" ||
     raw === "/sentiment" ||
     raw === "/reviews" ||
-    raw === "/dragon" ||
+
     raw === "/stocks" ||
     raw === "/monitor" ||
     raw === "/datasets" ||
@@ -453,15 +463,8 @@ function WorkspaceShell({
     onPatchTheme({ mode: isDark ? "light" : "dark" });
   }, [isDark, onPatchTheme]);
 
-  const previewSchedule = useCallback(
-    (payload: {
-      schedule_type: ScheduleType;
-      schedule_config: ScheduleConfig;
-    }) => request<SchedulePreviewResult>("schedules/preview", "POST", payload),
-    [],
-  );
-
   const refreshAll = useCallback(() => {
+    void queryClient.invalidateQueries({queryKey:["collection","plans"]});
     void refetch();
     void queryClient.invalidateQueries({ queryKey: ["market"] });
     void queryClient.invalidateQueries({ queryKey: ["sentiment"] });
@@ -673,9 +676,9 @@ function WorkspaceShell({
             />
           )}
 
-          {tabs.some((tab) => tab.key === "/dragon") && (
-            <div hidden={currentTab.key !== "/dragon"}>
-              <DragonPage active={currentTab.key === "/dragon"} />
+          {tabs.some((tab) => tab.key.startsWith("/hot-money")) && (
+            <div hidden={!currentTab.key.startsWith("/hot-money")}>
+              <DragonPage active={currentTab.key.startsWith("/hot-money")} section={currentTab.key.split("/")[2]??"selected"} />
             </div>
           )}
           {tabs.some((tab) => tab.key === "/reviews") && (
@@ -714,18 +717,10 @@ function WorkspaceShell({
               logsOnly={currentTab.key === "/tasks"}
               schedules={data.schedules ?? []}
               jobs={data.jobs}
-              watchSymbols={watchSymbols}
               busy={busy}
               pendingPath={busy ? mutation.variables?.path : undefined}
               read={request}
               onRefresh={() => void refetch()}
-              onGoToWatchlist={() => openStaticTab("/watchlist")}
-              onUpdateSchedule={(code, payload) =>
-                send(`schedules/${code}`, payload, "PATCH")
-              }
-              onPreviewSchedule={previewSchedule}
-              onRunSchedule={(code, initialize) => send(`schedules/${code}/run${initialize ? "?initialize=true" : ""}`, undefined, "POST")}
-              onStopSchedule={(code) => send(`schedules/${code}/stop`, undefined, "POST")}
               onCancelJob={(jobId) => send(`jobs/${jobId}/cancel`)}
             />
           )}

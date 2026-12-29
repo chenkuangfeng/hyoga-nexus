@@ -265,7 +265,8 @@ def load(source: Source, at: datetime | None = None) -> tuple:
         pools,
         themes,
         finance,
-        [r for r in seats if r["day"] == source.day],
+        [{**r,"theme":themes[source.day].get(r["symbol"],(None,None))[0]}
+         for r in seats if r["day"] == source.day],
         sorted(set(missing)),
         context,
         daily,

@@ -37,16 +37,15 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
   await expect(page.getByRole("columnheader", { name: "成交量 / 成交额" })).toBeVisible();
   await page.getByRole("button", { name: /同步最新行情/ }).click();
   const resp = page.waitForResponse((r) =>
-    r.url().endsWith("/api/v1/schedules/prices/run"),
+    r.url().endsWith("/api/v1/plans/close/run"),
   );
   await page.getByText("计划任务", { exact: true }).click();
-  await page.locator(".ant-collapse-header").getByText("行情与技术指标",{exact:true}).click();
   await page
     .getByRole("row")
-    .filter({ hasText: "行情与交易" })
+    .filter({ hasText: "收盘行情" })
     .getByText("立即执行")
     .click();
-  const id = (await (await resp).json()).id;
+  const id = (await (await resp).json()).ids[0];
   await page.getByRole("link", { name: "任务中心" }).click();
   await expect(
     page
@@ -640,8 +639,27 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         },
       });
     }
+    if(path==="plans"){
+      const plans=[
+        ["base","基础数据",{reference:["证券","日历","历史成分"]}],
+        ["close","收盘行情",{prices:["日线","指数"],boards:["行业日线"]}],
+        ["live","实时行情",{realtime:["行情快照","盘口档位"]}]
+      ].map(([code,name,owners])=>{
+        const matching=schedules.filter(t=>Object.keys(owners).includes(t.code));
+        return {code,name,owners,revision:0,enabled:false,managed:true,schedule_type:"daily",config:{time:"17:00"},summary:"每天 17:00",
+          active:matching.filter(t=>t.active_job).map(t=>({...t.active_job,plan_code:code})),last:matching.find(t=>t.latest_job)?.latest_job}
+      })
+      return route.fulfill({json:plans})
+    }
+    if(path.startsWith("plans/")&&req.method()==="PUT"){
+      for(const [code,part] of Object.entries(req.postDataJSON().parts??{})){
+        const target=schedules.find(t=>t.code===code)
+        if(target)target.collection=part
+      }
+      return route.fulfill({json:{ok:true}})
+    }
     if (path === "dragon/plans") return route.fulfill({json:{plans:[],logs:[],groups:{}}});
-    if (path === "schedules/estimate") return route.fulfill({json:{}});
+    if (path === "schedules/estimate") return route.fulfill({json:Object.fromEntries(req.postDataJSON().datasets.map((ds:string)=>[ds,{stocks:ds==="行情快照"?2:0,covered:0,requests:2,added:2}]))});
     if (path === "schedules/preview" && req.method() === "POST") {
       const body = req.postDataJSON();
       const summary =
@@ -674,7 +692,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
       return route.fulfill({ json: target });
     }
     if (path.endsWith("/run") && req.method() === "POST") {
-      const code = path.split("/")[1];
+      const code = path==="plans/live/run"?"realtime":path.split("/")[1];
       const target = schedules.find((s) => s.code === code);
       const job = {
         id: nextJobId++,
@@ -1018,7 +1036,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByText(summary, { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "计划任务" }).click();
   await expect(page.getByText("最近执行日志")).toHaveCount(0);
-  await expect(page.getByText("基础与行情",{exact:true})).toBeVisible();
+  await expect(page.getByText("计划调度管理",{exact:true})).toBeVisible();
   await expect(page.getByText("全市场日线覆盖")).toHaveCount(0);
   await expect(page.getByText("已注册计划任务")).toHaveCount(0);
   await page.getByRole("button", { name: "来源管理" }).click();
@@ -1034,50 +1052,42 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByRole("dialog").getByText("eastmoney")).toBeVisible();
   await expect(page.getByRole("dialog").getByText("证券宝", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.locator(".ant-collapse-header").getByText("行情与技术指标",{exact:true}).click();
-  const pricesRow = page.getByRole("row").filter({ hasText: "行情与交易" }).first();
-  await pricesRow.getByRole("button", { name: /配置/ }).click();
-  await page.locator(".ant-select[aria-label='数据来源']").click();
-  await page.locator(".ant-select-item-option").filter({hasText:"同花顺 iFinD · 已配置"}).click();
+  const pricesRow=page.locator('tr[data-row-key="close"]');
+  await pricesRow.getByRole("button",{name:/配\s*置/}).click();
+  await page.locator(".ant-select[aria-label='日线来源']").click();
+  await page.locator(".ant-select-item-option").filter({hasText:"同花顺 iFinD"}).click();
   await expect(page.getByText("授权平台仅提供沪深 A 股不复权日线")).toBeVisible();
-  await page.getByRole("button", { name: /取.*消/ }).last().click();
-  await pricesRow.getByRole("button", { name: "历史日志" }).click();
+  await page.keyboard.press("Escape");
+  await pricesRow.getByRole("button",{name:"历史日志"}).click();
+  await page.getByRole("dialog").getByRole("button",{name:"历史日志"}).first().click();
   const priceLogs = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
   await expect(priceLogs.getByText(summary, { exact: true })).toBeVisible();
   await priceLogs.locator(".ant-table-row-expand-icon").click();
   await expect(priceLogs.getByText(/已覆盖或无需补采/)).toBeVisible();
   await expect(priceLogs.locator(".gl-job-detail-row").filter({ hasText: "HK.00700 · 日线" })).toContainText("网络异常");
   await page.keyboard.press("Escape");
-  await page.locator(".ant-collapse-header").getByText("宏观与板块",{exact:true}).click();
-  const boardRow = page.getByRole("row").filter({ hasText: "板块与指数" }).first();
-  await boardRow.getByRole("button", { name: /配置/ }).click();
-  await expect(page.getByText("行业日线 · SH · AKShare 公开数据（无备用源）")).toBeVisible();
-  await expect(page.getByText("行业日线 · 半导体", { exact: true })).toBeVisible();
-  await page.locator(".ant-select[aria-label='行业名称'] input").fill("银行");
+  await pricesRow.getByRole("button",{name:/配\s*置/}).click();
+  await page.locator(".ant-select[aria-label='industry对象'] input").fill("银行");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: /保存配置/ }).click();
-  await expect.poll(() => boards.collection.targets).toEqual({ industry: ["半导体", "银行"] });
-  await page.locator(".ant-collapse-header").getByText("基础数据",{exact:true}).click();
-  const publicRow = page.getByRole("row").filter({ hasText: "基础与市场" }).first();
-  await expect(publicRow).toContainText("全市场");
-  await publicRow.getByRole("button", { name: /配置/ }).click();
-  await expect(page.getByText("证券 · SH/SZ · 巨潮资讯 → BaoStock")).toBeVisible();
-  await expect(page.getByText("全市场采集，不受自选股限制")).toBeVisible();
-  await expect(page.getByText(/已自动关联「我的自选」/)).toHaveCount(0);
+  await page.getByRole("button",{name:/保存配置/}).click();
+  await expect.poll(()=>boards.collection.targets).toEqual({industry:["半导体","银行"]});
+  const publicRow=page.locator('tr[data-row-key="base"]');
+  await publicRow.getByRole("button",{name:/配\s*置/}).click();
+  await expect(page.getByText("公共数据",{exact:true}).first()).toBeVisible();
   await page.getByText("预览采集范围").click();
-  await expect(page.getByText(/自动匹配 SH \/ SZ \/ BJ \/ HK · 全市场/)).toBeVisible();
-  await page.getByRole("button", { name: /取.*消/ }).last().click();
-  await page.locator(".ant-collapse-header").getByText("实时行情",{exact:true}).click();
-  const rtRow = page.getByRole("row").filter({ hasText: "实时与盘中" }).first();
+  await expect(page.getByText(/证券 · SH 巨潮资讯 → BaoStock/)).toBeVisible();
+  await expect(page.getByText(/证券 · 0 股/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  const rtRow=page.locator('tr[data-row-key="live"]');
   await rtRow.getByRole("button", { name: "立即执行" }).click();
   await expect(rtRow).toContainText("运行中");
   const beforePoll = workspaceReads;
-  await rtRow.getByRole("button", { name: /配置/ }).click();
+  await rtRow.getByRole("button", { name: /配\s*置/ }).click();
   await expect(rtRow.locator('[role="progressbar"]')).toHaveAttribute("aria-valuenow", "68", { timeout: 10000 });
   expect(workspaceReads).toBe(beforePoll);
   await expect(page.locator(".ant-table-wrapper .ant-spin-spinning")).toHaveCount(0);
-  await expect(page.getByLabel("采集数据集").first()).toBeVisible();
+  await expect(page.getByPlaceholder("查找数据集")).toBeVisible();
   await page.keyboard.press("Escape");
   await rtRow.getByRole("button", { name: "历史日志" }).click();
   const history = page.getByRole("dialog").filter({ hasText: "历史执行日志" });
@@ -1097,21 +1107,20 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect.poll(() => progressReads, { timeout: 8000 }).toBeGreaterThan(historyStart + 1);
   expect(historyReads).toBe(1);
   await page.keyboard.press("Escape");
-  await rtRow.getByRole("button", { name: /配置/ }).click();
+  await rtRow.getByRole("button", { name: /配\s*置/ }).click();
   finishJob = true;
-  await expect(rtRow).toContainText("最近已完成", { timeout: 10000 });
-  await expect(page.getByLabel("采集数据集").first()).toBeVisible();
+  await expect(rtRow).toContainText("已完成", { timeout: 10000 });
+  await expect(page.getByPlaceholder("查找数据集")).toBeVisible();
   await expect(page.getByLabel("采集市场")).toHaveCount(0);
   await expect(page.getByLabel("证券范围")).toHaveCount(0);
   await expect(page.getByLabel("网络异常重试").first()).toBeVisible();
   await expect(page.getByLabel("重试前等待").first()).toBeVisible();
-  await page.locator(".ant-select[aria-label='采集数据集']").click();
-  await expect(page.getByText("盘口档位 · 暂不支持联网")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByText(/已自动关联「我的自选」共 2 只股票/)).toBeVisible();
+  await expect(page.getByRole("checkbox",{name:"盘口档位"})).toBeDisabled();
+  await expect(page.getByText("暂不支持联网",{exact:true})).toBeVisible();
   await page.getByText("预览采集范围").click();
-  await expect(page.getByText(/自动匹配 SH \/ HK · 自选 2 只/)).toBeVisible();
-  await page.getByRole("button", { name: /保存配置/ }).click();
+  await expect(page.getByText(/行情快照 · 2 股/)).toBeVisible();
+  await page.getByRole("button",{name:/保存配置/}).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 
   // 5. 窄屏无横向溢出且可正常退出
   await page.setViewportSize({ width: 390, height: 844 });

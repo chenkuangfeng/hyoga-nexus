@@ -25,7 +25,7 @@ class Options(BaseModel, extra="forbid"):
     omit: str = "A"
 
 
-def register(api, authenticated):
+def register(api, authenticated, cfg):
     """挂载登录后可访问的计划和近期日志。"""
 
     @api.get("/plans")
@@ -38,6 +38,19 @@ def register(api, authenticated):
             "logs": db.execute("""SELECT * FROM (SELECT *,row_number() OVER(
             PARTITION BY code ORDER BY updated_at DESC) n FROM dragon_run) r WHERE n<=9 ORDER BY updated_at DESC""").fetchall(),
         }
+
+    @api.post("/plans/{code}/run")
+    def manual(code: str, db=authenticated):
+        """按当前时间执行一次，盘中不提前生成收盘预测。"""
+        from datetime import datetime
+
+        from ..market.windows import ZONE
+        from .service import publish, refresh
+
+        if code not in ("daily", "evaluation"):
+            raise HTTPException(404, "not_found")
+        run_due(cfg, datetime.now(ZONE), publish, refresh, manual=code)
+        return {"ok": True}
 
     @api.put("/plans/{code}")
     def save(code: str, data: Options, db=authenticated):
@@ -73,18 +86,21 @@ def evaluate(db, market, now, options):
     return str(day) + " · " + (result["reason"] or "滚动验证完成")
 
 
-def run_due(cfg, now, publish, refresh):
+def run_due(cfg, now, publish, refresh, manual=None):
     """按交易日和版次幂等发布，晚到结算仍每十五分钟重查。"""
     with cfg.db() as db:
         plans = db.execute(
-            "SELECT * FROM dragon_schedule WHERE enabled ORDER BY code"
+            "SELECT * FROM dragon_schedule WHERE (enabled AND %s::text IS NULL) OR code=%s ORDER BY code",
+            (manual, manual),
         ).fetchall()
     for plan in plans:
         code, opt = plan["code"], plan["options"]
         after = now.hour >= 18
         if code == "daily":
-            if not after and not (
-                opt["auction"] and time(9, 25) <= now.time() < time(9, 31)
+            if (
+                not manual
+                and not after
+                and not (opt["auction"] and time(9, 25) <= now.time() < time(9, 31))
             ):
                 continue
             editions = ["18:00"]
@@ -92,12 +108,17 @@ def run_due(cfg, now, publish, refresh):
                 editions.append("18:15")
             phase = editions[-1] if after else "竞价"
         else:
-            if now.weekday() != opt["weekday"] or now.time() < time.fromisoformat(
-                opt["at"]
+            if not manual and (
+                now.weekday() != opt["weekday"]
+                or now.time() < time.fromisoformat(opt["at"])
             ):
                 continue
             phase = opt["at"]
-        slot = f"{now.date()} {phase}"
+        slot = (
+            f"{now.date()} {phase}"
+            if not manual
+            else now.strftime("%Y-%m-%d %H:%M:%S 手动")
+        )
         for market in ("SH", "SZ", "BJ"):
             with cfg.db() as db:
                 if not db.execute(

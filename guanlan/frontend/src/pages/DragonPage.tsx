@@ -198,13 +198,73 @@ function Annotation({
   );
 }
 
+const sections: Record<string, { title: string; tabs: string[] }> = {
+  selected: { title: "每日精选", tabs: ["selected"] },
+  boards: {
+    title: "龙虎榜复盘",
+    tabs: ["seats", "activity", "stocks", "themes", "quality"],
+  },
+  profiles: { title: "游资档案", tabs: ["profiles", "favorites", "graph"] },
+  history: { title: "历史回测", tabs: ["test", "examples"] },
+  lab: { title: "因子实验室", tabs: ["lab"] },
+};
+
+/** 单日榜按可核验席位净额汇总，排除区间榜和冲突记录。 */
+function movements(seats: Row[], by: "name" | "symbol" | "theme") {
+  const groups = new Map<
+    string,
+    {
+      label: string;
+      buy: number;
+      sell: number;
+      net: number;
+      stocks: Set<string>;
+      rows: Row[];
+    }
+  >();
+  for (const r of seats) {
+    if (
+      r.window !== "单日" ||
+      r.conflict ||
+      r.net == null ||
+      !r[by] ||
+      (by === "name" && !r.code)
+    )
+      continue;
+    const key = String(by === "name" ? r.code : r[by]);
+    const g = groups.get(key) ?? {
+      label: String(r[by]),
+      buy: 0,
+      sell: 0,
+      net: 0,
+      stocks: new Set<string>(),
+      rows: [] as Row[],
+    };
+    g.buy += Number(r.buy);
+    g.sell += Number(r.sell);
+    g.net += Number(r.net);
+    g.stocks.add(String(r.symbol));
+    g.rows.push(r);
+    groups.set(key, g);
+  }
+  return [...groups.values()]
+    .sort((a, b) => b.net - a.net)
+    .map((r) => ({
+      ...r,
+      count: r.stocks.size,
+      net: Number(r.net.toFixed(2)),
+    }));
+}
+
 function Report({
+  section,
   snapshot,
   replay,
   query,
   llm,
 }: {
   snapshot: Snapshot;
+  section: string;
   replay: boolean;
   query: string;
   llm: boolean;
@@ -217,6 +277,20 @@ function Report({
   });
   const dictionary = aliases.data ?? {};
   const [search, setSearch] = useState("");
+  const following = useQuery({
+    queryKey: ["dragon", "following"],
+    queryFn: () => request<string[]>("dragon/following"),
+  });
+  const favorites = following.data ?? [];
+  const follow = useMutation({
+    mutationFn: (code: string) =>
+      request("dragon/following", "PUT", {
+        code,
+        enabled: !favorites.includes(code),
+      }),
+    onSuccess: () => void following.refetch(),
+  });
+  const [symbol, setSymbol] = useState("");
   const explain = useMutation({
     mutationFn: () => request<string>("dragon/explain?" + query, "POST"),
   });
@@ -243,6 +317,10 @@ function Report({
         />
       )}
       <Tabs
+        key={section}
+        tabBarStyle={
+          sections[section].tabs.length === 1 ? { display: "none" } : undefined
+        }
         items={[
           {
             key: "selected",
@@ -329,18 +407,93 @@ function Report({
             key: "seats",
             label: "龙虎榜复盘",
             children: (
+              <>
+                <Select
+                  style={{ minWidth: 200, marginBottom: 12 }}
+                  allowClear
+                  showSearch
+                  placeholder="筛选股票"
+                  value={symbol || undefined}
+                  options={[
+                    ...new Set(d.seats.map((r) => String(r.symbol))),
+                  ].map((value) => ({ value }))}
+                  onChange={(v) => setSymbol(v ?? "")}
+                />
+                <Grid
+                  rows={d.seats.filter((r) => !symbol || r.symbol === symbol)}
+                  expand={(r) => (
+                    <Grid
+                      rows={(r.details as Row[]) ?? []}
+                      fields={{
+                        event_id: "披露编号",
+                        side: "方向",
+                        rank: "排名",
+                        provider: "来源",
+                      }}
+                    />
+                  )}
+                  fields={{
+                    symbol: "股票",
+                    window: "窗口",
+                    name: "营业部",
+                    buy: "买入",
+                    sell: "卖出",
+                    net: "净额",
+                    reasons: "原因",
+                    conflict: "金额冲突",
+                  }}
+                />
+              </>
+            ),
+          },
+          ...(["name", "symbol", "theme"] as const).map((by, i) => ({
+            key: ["activity", "stocks", "themes"][i],
+            label: ["游资动向", "个股资金博弈", "题材与资金流向"][i],
+            children: (
+              <>
+                <Typography.Paragraph type="secondary">
+                  仅汇总单日榜中金额完整且无冲突的披露席位。游资动向只统计有代码的席位，题材仅含已匹配记录。
+                </Typography.Paragraph>
+                <Grid
+                  rows={movements(d.seats, by)}
+                  fields={{
+                    label: ["营业部", "股票", "题材"][i],
+                    count: "股票数",
+                    buy: "买入",
+                    sell: "卖出",
+                    net: "净额",
+                  }}
+                  expand={(g) => (
+                    <Grid
+                      rows={g.rows}
+                      fields={{
+                        symbol: "股票",
+                        name: "席位",
+                        buy: "买入",
+                        sell: "卖出",
+                        net: "净额",
+                      }}
+                    />
+                  )}
+                />
+              </>
+            ),
+          })),
+          {
+            key: "favorites",
+            label: "我的关注",
+            children: (
               <Grid
-                rows={d.seats}
-                fields={{
-                  symbol: "股票",
-                  window: "窗口",
-                  name: "营业部",
-                  buy: "买入",
-                  sell: "卖出",
-                  net: "净额",
-                  reasons: "原因",
-                  conflict: "金额冲突",
-                }}
+                rows={favorites.map((code) => ({
+                  ...d.profiles.find((r) => r.code === code),
+                  code,
+                }))}
+                fields={{ code: "席位代码", name: "营业部", ...measures }}
+                action={(r) => (
+                  <Button type="link" onClick={() => follow.mutate(r.code)}>
+                    取消关注
+                  </Button>
+                )}
               />
             ),
           },
@@ -381,6 +534,15 @@ function Report({
                     ...measures,
                     "recent.win": "近20次盈利率（%）",
                   }}
+                  action={(r) => (
+                    <Button
+                      type="link"
+                      loading={follow.isPending && follow.variables === r.code}
+                      onClick={() => follow.mutate(r.code)}
+                    >
+                      {favorites.includes(r.code) ? "取消关注" : "关注"}
+                    </Button>
+                  )}
                   expand={(r) => (
                     <>
                       <div>形态分布 {pairs(r.styles)}</div>
@@ -424,6 +586,24 @@ function Report({
             ),
           },
           {
+            key: "examples",
+            label: "相似案例",
+            children: (
+              <Grid
+                rows={d.selected.flatMap((r) =>
+                  r.cases.map((c) => ({ ...c, target: r.symbol })),
+                )}
+                fields={{
+                  target: "入选股票",
+                  day: "相似日期",
+                  symbol: "样本股票",
+                  style: "形态",
+                  profit: "净收益（%）",
+                }}
+              />
+            ),
+          },
+          {
             key: "lab",
             label: "因子研究实验室",
             children: <FactorLab snapshot={d} />,
@@ -447,18 +627,24 @@ function Report({
               />
             ),
           },
-        ]}
+        ].filter((item) => sections[section].tabs.includes(item.key))}
       />
     </Space>
   );
 }
 
 /** 选择已发布版本或按日期只读回放。 */
-export function DragonPage({ active }: { active: boolean }) {
+export function DragonPage({
+  active,
+  section,
+}: {
+  active: boolean;
+  section: string;
+}) {
   const [market, setMarket] = useState("SH");
   return (
     <Card
-      title="龙虎榜研究"
+      title={sections[section]?.title ?? "游资雷达"}
       extra={
         <Select
           value={market}
@@ -470,11 +656,24 @@ export function DragonPage({ active }: { active: boolean }) {
         />
       }
     >
-      <MarketView key={market} active={active} market={market} />
+      <MarketView
+        key={market}
+        active={active}
+        market={market}
+        section={sections[section] ? section : "selected"}
+      />
     </Card>
   );
 }
-function MarketView({ market, active }: { market: string; active: boolean }) {
+function MarketView({
+  market,
+  active,
+  section,
+}: {
+  market: string;
+  active: boolean;
+  section: string;
+}) {
   const [choice, setChoice] = useState("");
   const directory = useQuery({
     queryKey: ["dragon", market],
@@ -529,13 +728,14 @@ function MarketView({ market, active }: { market: string; active: boolean }) {
       {result.data && (
         <Report
           key={query}
+          section={section}
           snapshot={result.data}
           replay={edition === "replay"}
           query={query}
           llm={!!directory.data?.llm}
         />
       )}
-      {rows.length > 0 && (
+      {["selected", "history"].includes(section) && rows.length > 0 && (
         <>
           <Typography.Title level={5}>发布记录与验证</Typography.Title>
           <Grid
