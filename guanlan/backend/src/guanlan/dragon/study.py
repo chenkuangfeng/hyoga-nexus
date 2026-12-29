@@ -7,8 +7,10 @@ from statistics import mean
 
 from ..review.source import Source
 from .data import bucket, load, outcome
+from .factors import NAMES, FactorBook
 
-FEATURES = [
+FEATURES = NAMES
+BASELINE = [
     "净买占比",
     "涨幅",
     "换手",
@@ -38,12 +40,19 @@ def stats(rows: list) -> dict:
 
 
 def walk(
-    days: list, events: dict, bars: dict, pools: dict, themes: dict, finance: dict
+    days: list,
+    events: dict,
+    bars: dict,
+    pools: dict,
+    themes: dict,
+    finance: dict,
+    context: dict | None = None,
 ) -> tuple:
     """每个股票日只计一次。历史分数在当日固定，标签单独排队。"""
     daily = defaultdict(list)
     for (d, s), e in events.items():
         daily[d].append((s, e))
+    book = FactorBook(days, bars, daily, pools, themes, context or {})
     history = defaultdict(list)
     pending = defaultdict(list)
     pairs = defaultdict(list)
@@ -51,6 +60,8 @@ def walk(
     train = []
     results = []
     for i, d in enumerate(days):
+        book.release(pending[i], i)
+        market = book.market(i)
         for row in pending[i]:
             results.append(row)
             if "profit" not in row:
@@ -138,15 +149,22 @@ def walk(
                 "x": x,
                 "score": score,
             }
-            if not close or not (bars[s, d]["volume"] or 0) > 0 or ratio <= 0:
+            if not close or not (bars[s, d]["volume"] or 0) > 0:
                 continue
+            row.update(i=i, eligible=ratio > 0 and bool(codes))
+            row["features"] = book.compute(row, e, f, market)
             candidates.append(row)
+        book.observe(candidates)
         candidates.sort(key=lambda r: -r["score"])
         for rank, row in enumerate(candidates, 1):
             row["rank"] = rank
             if i + 2 < len(days):
                 pending[i + 2].append(
-                    {**row, **outcome(bars, row["symbol"], days[i : i + 3])}
+                    {
+                        **row,
+                        "exit": days[i + 2],
+                        **outcome(bars, row["symbol"], days[i : i + 3]),
+                    }
                 )
     profiles = []
     for code, seq in history.items():
@@ -175,17 +193,27 @@ def walk(
 
 def vector(row: dict) -> list:
     """距离按比例特征及压缩后的计数计算。"""
-    return [(v or 0) / (5 if i in (5, 6, 11) else 1) for i, v in enumerate(row["x"])]
+    return [
+        (v or 0) / (5 if name in ("题材涨停数", "连板数", "买方数") else 1)
+        for name, v in zip(BASELINE, row["x"], strict=True)
+    ]
 
 
 def research(source: Source, at=None) -> dict:
     """返回可持久化的研究截面。历史统计始终与真实发布分开。"""
+    from .lab import analyze
     from .models import predict
 
-    events, bars, pools, themes, finance, seats, missing = load(source, at)
-    train, results, today, profiles, edges = walk(
-        source.days, events, bars, pools, themes, finance
+    events, bars, pools, themes, finance, seats, missing, context, daily, branches = (
+        load(source, at)
     )
+    train, results, today, profiles, edges = walk(
+        source.days, events, bars, pools, themes, finance, context
+    )
+
+    universe = today
+    today = [r for r in universe if r["eligible"]]
+    baseline = [r for r in train if r["eligible"]]
     warnings = []
     if at and any(r["updated_at"] > at for r in source.read("日历")):
         warnings.append("研究窗口内有日历在截止后修订")
@@ -195,13 +223,16 @@ def research(source: Source, at=None) -> dict:
         warnings.append("缺少当日席位或榜单")
     if missing:
         warnings.append("席位双侧缺失：" + "、".join(missing))
+    if daily[0]["conflicts"] or daily[0]["orphan"]:
+        warnings.append("存在冲突金额或未匹配席位")
     if not today:
         warnings.append("无符合条件的单日净买样本，请检查日线覆盖")
-    if len(train) < 30:
-        warnings.append("已结算样本不足 30 条")
+    if len(baseline) < 30:
+        warnings.append("净买已结算样本不足 30 条")
     if not pools[source.day]["涨停"] and not pools[source.day]["跌停"]:
         warnings.append("缺少当日六类池")
     model = predict(train, today) if not warnings else {"name": "暂停"}
+    lab = analyze(train, model)
     selected = []
     for item in (
         [] if warnings else sorted(today, key=lambda x: -x.get("priority", x["score"]))
@@ -209,11 +240,12 @@ def research(source: Source, at=None) -> dict:
         if len(selected) >= 5:
             break
         target = vector(item)
-        near = sorted(train, key=lambda r: dist(target, vector(r)))[:80]
+        near = sorted(baseline, key=lambda r: dist(target, vector(r)))[:80]
         base = stats(near)
         estimate = item.get("estimate", base)
         if estimate["gain"] <= 0 or estimate["win"] < 50 or estimate["risk"] > 25:
             continue
+        item.pop("single", None)
         item.update(
             estimate=estimate,
             neighbors=base,
@@ -225,7 +257,7 @@ def research(source: Source, at=None) -> dict:
                 dict(label=label, **stats([r for r in near if bucket(r["gap"]) == i]))
                 for i, label in enumerate(BANDS)
             ],
-            factors=dict(zip(FEATURES, item["x"], strict=True)),
+            factors=dict(zip(FEATURES, item["features"], strict=True)),
         )
         selected.append(item)
     # 较长持有期只用于事后比较，绝不回填到训练特征。
@@ -248,8 +280,16 @@ def research(source: Source, at=None) -> dict:
             samples.append({"profit": 100 * (exit_price / entry - 1) - 0.25})
         comparisons.append(dict(group=f"延长至 T+{horizon}", **stats(samples)))
     return {
+        "version": "dragon-2",
         "day": source.day,
         "market": source.market,
+        "daily": daily,
+        "branches": branches,
+        "lab": lab,
+        "observations": [
+            {"symbol": r["symbol"], "eligible": r["eligible"], "values": r["features"]}
+            for r in universe
+        ],
         "warnings": warnings,
         "coverage": source.coverage,
         "model": model,
@@ -261,7 +301,9 @@ def research(source: Source, at=None) -> dict:
         "backtest": [
             dict(group=label, **stats([r for r in train if test(r)]))
             for label, test in [
-                ("全部合格", lambda r: True),
+                ("全部可结算", lambda r: True),
+                ("净卖出", lambda r: r["net"] < 0),
+                ("净买可选", lambda r: r["eligible"]),
                 ("规则前一", lambda r: r["rank"] == 1),
                 ("规则前三", lambda r: r["rank"] <= 3),
                 ("规则前五", lambda r: r["rank"] <= 5),

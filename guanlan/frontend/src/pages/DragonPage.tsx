@@ -1,3 +1,4 @@
+import { FactorLab, type LabSnapshot } from "./FactorLab";
 import { useState } from "react";
 import {
   Alert,
@@ -33,7 +34,7 @@ type PickRow = {
 type Snapshot = {
   auction?: Record<string, { gap: number; scenario: Row }>;
   settlement?: Row[];
-  payload: {
+  payload: LabSnapshot & {
     day: string;
     market: string;
     warnings: string[];
@@ -421,6 +422,11 @@ function Report({
                 />
               </>
             ),
+          },
+          {
+            key: "lab",
+            label: "因子研究实验室",
+            children: <FactorLab snapshot={d} />,
           },
           {
             key: "quality",

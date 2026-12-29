@@ -54,11 +54,11 @@ def test_models():
         {
             "day": i // 5,
             "profit": float(i % 13 - 6),
-            "x": [i % 7, i % 3, None, *([0.1] * 9)],
+            "features": [i % 7, i % 3, None, *([0.1] * 147)],
         }
         for i in range(400)
     ]
-    today = [{"x": rows[0]["x"]}]
+    today = [{"features": rows[0]["features"]}]
     info = predict(rows, today)
     assert info["fit"] == 290 and info["calibration"] == 100
     assert today[0]["drivers"] and 0 <= today[0]["estimate"]["win"] <= 100
@@ -213,6 +213,14 @@ def test_roundtrip(cfg):
         assert not report["warnings"], report["coverage"]
         assert report["selected"][0]["factors"]["ROE"] == 0.12
         assert report["edges"][0]["n"] == 38
+        assert (
+            len(report["lab"]["factors"])
+            == len(report["observations"][0]["values"])
+            == 150
+        )
+        assert len(report["branches"]) == 2 and report["branches"][0]["n"] == 40
+        assert report["daily"][0]["bars"] == report["daily"][0]["usable"] == 1
+        assert report["daily"][0]["rows"] == 2 and report["daily"][0]["incomplete"] == 0
         db.execute(
             "INSERT INTO dragon_report(market,day,edition,payload) VALUES('SH',%s,'18:00',%s)",
             (t, Jsonb(jsonable_encoder(report))),

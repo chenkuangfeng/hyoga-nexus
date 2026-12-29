@@ -24,7 +24,7 @@ def publish(source: Source, edition: str) -> None:
     """按固定截止点冻结；重复轮询不能覆盖任何旧结果。"""
     at = datetime.combine(source.day, time.fromisoformat(edition), ZONE)
     report = research(source, at)
-    report.update(version="dragon-1", cutoff=at)
+    report.update(cutoff=at)
     source.db.execute(
         """INSERT INTO dragon_report(market,day,edition,payload)
         VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
@@ -145,6 +145,39 @@ class Alias(BaseModel):
 def router(authenticated, cfg: Settings) -> APIRouter:
     """个人登录后可回放或读取已发布报告；模型解释仅连接本机。"""
     api = APIRouter(prefix="/api/v1/dragon")
+
+    @api.post("/experiments")
+    def experiment(
+        market: Market, day: date, omit: str, db: Connection = authenticated
+    ):
+        """每次仅运行一个因子或组，事务锁阻止重复并发训练。"""
+        from .experiments import run
+        from .factors import CATALOG, GROUPS
+
+        if day > cutoff(datetime.now(ZONE)) or omit not in {
+            *GROUPS,
+            *(c["id"] for c in CATALOG),
+        }:
+            raise HTTPException(422, "invalid_input")
+        if not db.execute("SELECT pg_try_advisory_xact_lock(7023,1) AS ok").fetchone()[
+            "ok"
+        ]:
+            raise HTTPException(409, "训练中")
+        result = run(Source(db, market, day), omit)
+        return db.execute(
+            """INSERT INTO dragon_experiment(market,day,result)
+          VALUES(%s,%s,%s) RETURNING id,created_at,result""",
+            (market, day, Jsonb(jsonable_encoder(result))),
+        ).fetchone()
+
+    @api.get("/experiments")
+    def history(market: Market, day: date, db: Connection = authenticated):
+        """返回当前研究日最近二十次实验，历史报告不联动修改。"""
+        return db.execute(
+            """SELECT id,created_at,result FROM dragon_experiment
+             WHERE market=%s AND day=%s ORDER BY id DESC LIMIT 20""",
+            (market, day),
+        ).fetchall()
 
     @api.put("/alias")
     def annotate(data: Alias, db: Connection = authenticated):

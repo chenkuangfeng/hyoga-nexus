@@ -189,6 +189,7 @@ def collect(
                     "sell": row["BILLBOARD_SELL_AMT"],
                     "net": row["BILLBOARD_NET_AMT"],
                     "amount": row["ACCUM_AMOUNT"],
+                    "float_cap": row.get("FREE_MARKET_CAP"),
                 }
 
 
