@@ -1,3 +1,4 @@
+import { frequencyLabel } from "./PlanTiming";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ProTable } from "@ant-design/pro-components";
@@ -63,7 +64,7 @@ function StudySettings({
     <Space direction="vertical" size="large">
       {plan.code === "daily" ? (
         <>
-          <strong>18:00 发布每日精选，收盘后核对到期收益</strong>
+          <strong>交易日固定 18:00 发布每日精选，收盘后核对到期收益</strong>
           <Checkbox
             checked={o.auction}
             onChange={(e) => set({ ...o, auction: e.target.checked })}
@@ -82,15 +83,27 @@ function StudySettings({
           <Space>
             每周
             <Select
+              aria-label="评估星期"
               value={o.weekday}
               options={days}
               onChange={(weekday) => set({ ...o, weekday })}
             />
             <Input
               type="time"
+              aria-label="评估时间"
               value={o.at}
               onChange={(e) => set({ ...o, at: e.target.value })}
             />
+          </Space>
+          <Space>
+            {[5, 6].map((weekday) => (
+              <Button
+                key={weekday}
+                onClick={() => set({ ...o, weekday, at: "02:00" })}
+              >
+                {days[weekday].label} 02:00
+              </Button>
+            ))}
           </Space>
           <Space>
             消融因子组
@@ -310,7 +323,7 @@ export function UnifiedPlans({
                     </>
                   ) : (
                     <>
-                      <Tag color="cyan">{r.clock.summary}</Tag>
+                      <Tag color="cyan">{frequencyLabel(r.clock)}</Tag>
                       <div>
                         {r.clock.next_run_at &&
                           "下次 " + time(r.clock.next_run_at)}

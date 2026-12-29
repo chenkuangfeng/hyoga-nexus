@@ -29,7 +29,7 @@ test("全市场计划配置与本地选股", async ({ page }) => {
     .click();
   const drawer = page.getByRole("dialog", { name: /基础数据/ });
   await drawer.getByRole("checkbox", { name: "行业成员", exact: true }).check();
-  await drawer.getByRole("checkbox", { name: "全部目录成员" }).check();
+  await drawer.getByRole("checkbox", { name: "行业成员全部目录成员" }).check();
   const saved = page.waitForResponse(
     (r) => r.url().endsWith("/plans/base") && r.request().method() === "PUT",
   );

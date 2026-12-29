@@ -37,36 +37,73 @@ def layer(ds):
     return 3
 
 
-def events(db, end, lower=None):
-    """逐市场按交易日计数。日历缺失时仍纳入当天上榜及待结算记录。"""
+def pool_options(rule):
+    """返回上榜天数、精选天数、待结算、自选。旧枚举维持原授权范围。"""
+    scope = rule.get("scope", "inherit")
+    if scope == "mix":
+        pools = rule["pools"]
+        return (
+            rule.get("dragon_days", 5) if "dragon" in pools else 0,
+            rule.get("pick_days", 5) if "picks" in pools else 0,
+            "pending" in pools,
+            "watch" in pools,
+        )
+    return (
+        20 if scope in ("dragon", "union") else 0,
+        10 if scope in ("dragon", "union", "picks") else 0,
+        scope in ("dragon", "union", "picks"),
+        scope in ("watch", "union"),
+    )
+
+
+def events(db, end, lower=None, dragon_days=20, pick_days=10, pending=True):
+    """按各市场最近 N 个开市日取名单，缺日历只认当日。历史查询显式传入起点。"""
     starts = {}
-    for row in db.execute(
-        """SELECT market,array_agg(business_date ORDER BY business_date DESC) days
-        FROM trade_calendar WHERE is_open AND business_date BETWEEN %s AND %s GROUP BY market""",
-        (end - timedelta(days=90), end),
-    ):
-        starts[row["market"]] = row["days"]
+    if lower is None and (dragon_days or pick_days):
+        for row in db.execute(
+            """SELECT market,array_agg(business_date ORDER BY business_date DESC) days
+            FROM (SELECT market,business_date,row_number() OVER (
+                PARTITION BY market ORDER BY business_date DESC) AS n
+                FROM trade_calendar WHERE is_open AND business_date<=%s) calendar
+            WHERE n<=%s GROUP BY market""",
+            (end, max(dragon_days, pick_days)),
+        ):
+            starts[row["market"]] = row["days"]
 
-    def since(m, n):
-        days = starts.get(m, [])
-        return lower or (days[min(n, len(days)) - 1] if days else end)
+    # 只计实际开市日，防止休市日的错误披露混进窗口。
+    windows_by_market = {
+        (market, count): set(days[:count])
+        for market, days in starts.items()
+        for count in (dragon_days, pick_days)
+    }
 
+    def within(market, day, count):
+        if lower is not None:
+            return day >= lower
+        dates = windows_by_market.get((market, count))
+        return day in dates if dates else day == end
+
+    earliest = lower or min((days[-1] for days in starts.values()), default=end)
     listed = defaultdict(list)
-    for row in db.execute(
-        """SELECT DISTINCT market,security_id,business_date FROM lhb_event
-        WHERE business_date BETWEEN %s AND %s ORDER BY business_date""",
-        (lower or end - timedelta(days=90), end),
-    ):
-        if row["business_date"] >= since(row["market"], 20):
-            listed[row["security_id"]].append(row["business_date"])
+    if dragon_days:
+        for row in db.execute(
+            """SELECT DISTINCT market,security_id,business_date FROM lhb_event
+            WHERE business_date BETWEEN %s AND %s ORDER BY business_date""",
+            (earliest, end),
+        ):
+            if within(row["market"], row["business_date"], dragon_days):
+                listed[row["security_id"]].append(row["business_date"])
     picks = set()
-    for row in db.execute(
-        """SELECT market,day,settlement IS NULL pending,payload->'selected' items
-        FROM dragon_report WHERE day<=%s AND (settlement IS NULL OR day>=%s)""",
-        (end, lower or end - timedelta(days=90)),
-    ):
-        if row["pending"] or row["day"] >= since(row["market"], 10):
-            picks.update(x["symbol"] for x in row["items"])
+    if pick_days or pending:
+        for row in db.execute(
+            """SELECT market,day,settlement IS NULL pending,payload->'selected' items
+            FROM dragon_report WHERE day<=%s AND ((%s AND settlement IS NULL) OR (%s AND day>=%s))""",
+            (end, pending, bool(pick_days), earliest),
+        ):
+            if (pending and row["pending"]) or (
+                pick_days and within(row["market"], row["day"], pick_days)
+            ):
+                picks.update(x["symbol"] for x in row["items"])
     return listed, picks
 
 
@@ -118,27 +155,31 @@ def resolve(db, plan, watch, end, *, fill=None, browse=False, shared=None):
         if scope == "inherit":
             output.extend(resolve_targets(sub, watch))
             continue
-        symbols = set(watch) if scope in ("watch", "union") else set()
+        dragon_days, pick_days, pending, include_watch = pool_options(rule)
+        symbols = set(watch) if include_watch else set()
+        dynamic = set()
         if scope == "stocks":
             symbols.update(rule["stocks"])
         if scope == "board":
             symbols.update(board(db, rule, end))
-        if scope in ("dragon", "union", "picks"):
+        if dragon_days or pick_days or pending:
             lo = start_date(end, rule.get("years") or plan["years"])
-            history = fill == ds == "日线" and scope != "picks"
-            key = lo if browse or history else None
+            history = fill == ds == "日线" and dragon_days > 0
+            lower = lo if browse or history else None
+            key = (lower, dragon_days, pick_days, pending)
             if key not in cache:
-                cache[key] = events(db, end, key)
+                cache[key] = events(db, end, *key)
             listed, picks = cache[key]
-            if scope != "picks":
-                if history:
-                    for symbol, days in listed.items():
-                        if symbol not in symbols and symbol not in picks:
-                            ranges[symbol] = windows(days, lo, end)
-                symbols.update(listed)
-            symbols.update(picks)
-        if shared is not None and scope not in ("watch", "inherit"):
-            shared[ds] = (set(listed) | picks) if scope == "union" else symbols
+            if history:
+                for symbol, days in listed.items():
+                    if symbol not in symbols and symbol not in picks:
+                        ranges[symbol] = windows(days, lo, end)
+            dynamic = set(listed) | picks
+            symbols.update(dynamic)
+        if shared is not None and scope in ("stocks", "board"):
+            shared[ds] = symbols
+        elif shared is not None and dynamic:
+            shared[ds] = dynamic
         output.extend(
             resolve_targets({**sub, "symbols": sorted(symbols), "markets": []}, [])
         )
@@ -167,25 +208,29 @@ def follow_today(db, now, managed=None):
             (now.date(),),
         )
     }
-    picks = {
-        item["symbol"]
-        for row in db.execute(
-            "SELECT payload->'selected' items FROM dragon_report WHERE day=%s",
-            (now.date(),),
-        )
-        for item in row["items"]
-    }
+    picks, unsettled = set(), set()
+    for report in db.execute(
+        "SELECT payload->'selected' items,settlement IS NULL pending FROM dragon_report WHERE day=%s",
+        (now.date(),),
+    ):
+        stocks = {item["symbol"] for item in report["items"]}
+        picks.update(stocks)
+        if report["pending"]:
+            unsettled.update(stocks)
     if not today and not picks:
         return
     for row in plans:
         plan = row["plan"]
         targets = {}
         for ds, rule in plan["rules"].items():
-            if managed.get(category(row["code"], ds), row["enabled"]) and rule[
-                "scope"
-            ] in ("dragon", "union", "picks"):
+            if not managed.get(category(row["code"], ds), row["enabled"]):
+                continue
+            dragon_days, pick_days, pending, _ = pool_options(rule)
+            if dragon_days or pick_days or pending:
                 targets[ds] = sorted(
-                    picks if rule["scope"] == "picks" else today | picks
+                    (today if dragon_days else set())
+                    | (picks if pick_days else set())
+                    | (unsettled if pending else set())
                 )
         if not any(targets.values()):
             continue

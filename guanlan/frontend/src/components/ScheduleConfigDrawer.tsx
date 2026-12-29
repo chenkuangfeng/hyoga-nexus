@@ -1,3 +1,4 @@
+import { PlanTiming } from "./PlanTiming";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -17,7 +18,14 @@ import {
 import { request } from "../api";
 import { type Catalog, type Selection, datasetLabel } from "../collection";
 import { type ScheduleTask } from "../types";
-import { Estimate, scopes, type Rule } from "./PlanRules";
+import {
+  Estimate,
+  PoolFields,
+  poolDraft,
+  poolOptions,
+  type Pool,
+  type Rule,
+} from "./PlanRules";
 import { useSources } from "./SourceManager";
 export type Clock = {
   code: string;
@@ -150,8 +158,8 @@ export function Configure({
   const initial = !plan.managed && !row.selected.length;
   const selectable = (r: Pick<Draft, "legacy" | "ds">) =>
     !r.legacy && !!catalog.options[r.ds]?.auto?.length;
-  const [items, setItems] = useState<Draft[]>(() =>
-    row.tasks.flatMap((t) => {
+  const [items, setItems] = useState<Draft[]>(() => {
+    const drafts: Draft[] = row.tasks.flatMap((t) => {
       const old = t.collection,
         wide = ["quotes", "universe"].includes(t.code);
       return plan.owners[t.code]
@@ -186,11 +194,18 @@ export function Configure({
                 : undefined) ||
               "auto",
             years: rule?.years || old?.years || (wide ? 5 : 3),
-            scope: rule?.scope || "inherit",
+            ...poolDraft(rule),
           };
         });
-    }),
-  );
+    });
+    // 历史双范围只形成一行。已有全市场优先，同范围分钟线优先实时执行器。
+    const chosen = new Map<string, Draft>();
+    for (const d of drafts.filter((i) => i.enabled)) {
+      const prior = chosen.get(d.ds);
+      if (!prior || d.wide || d.owner === "realtime") chosen.set(d.ds, d);
+    }
+    return drafts.map((d) => ({ ...d, enabled: chosen.get(d.ds) === d }));
+  });
   // 目录保留执行器边界。界面按数据集归并，避免全选时同时启动全市场和逐股任务。
   const variants = new Map<string, Draft[]>();
   for (const item of items) {
@@ -205,53 +220,60 @@ export function Configure({
   const rows = groups
     .filter((g) => !extras.includes(g[0]))
     .map((g) => g.find((i) => i.enabled) ?? g.find((i) => !i.wide) ?? g[0]);
-  const conflicts = groups.filter((g) => g.filter((i) => i.enabled).length > 1);
-  function switchOwner(target: Draft, scope?: string) {
-    setItems(
-      items.map((i) =>
-        i.ds !== target.ds
-          ? i
-          : {
-              ...i,
-              enabled: i === target,
-              scope: i === target && scope ? scope : i.scope,
-            },
-      ),
-    );
-  }
   function scopePicker(r: Draft) {
     const group = variants.get(r.ds)!;
     const wide = group.find((i) => i.wide);
-    const stock = group.find((i) => !i.wide);
+    const stock = !r.wide ? r : group.find((i) => !i.wide);
     if (!stock || (r.legacy && !wide))
       return r.wide ? "全市场" : "保留原指定范围";
-    const options = stock.legacy
-      ? [{ label: "保留原指定范围", value: "legacy", disabled: !stock.enabled }]
-      : Object.entries(scopes)
-          .filter(([k]) => k !== "watch")
-          .map(([value, label]) => ({ value, label }));
+    const custom = ["stocks", "board"].includes(r.scope ?? "");
+    const options = stock.legacy ? [] : poolOptions;
+    const value = r.wide
+      ? ["wide"]
+      : r.legacy || custom
+        ? ["original"]
+        : (r.pools ?? []);
     return (
-      <Select
+      <Select<string[]>
+        mode="multiple"
         aria-label={r.ds + "范围"}
+        placeholder="选择股票池"
         style={{ width: "100%" }}
         disabled={!r.enabled && !wide}
-        value={
-          r.wide
-            ? "wide"
-            : r.legacy
-              ? "legacy"
-              : r.scope === "watch"
-                ? "inherit"
-                : r.scope
+        value={value}
+        showSearch={false}
+        labelRender={({ value, label }) =>
+          value === "original" ? "原有范围" : label
         }
         options={
-          wide ? [...options, { label: "全市场", value: "wide" }] : options
+          wide ? [...options, { value: "wide", label: "全市场" }] : options
         }
-        onChange={(scope) =>
-          scope === "wide" && wide
-            ? switchOwner(wide)
-            : switchOwner(stock, scope === "legacy" ? undefined : scope)
-        }
+        onChange={(values) => {
+          // 全市场与个股共用一个指标，最后选择的模式生效，避免同批重复派发。
+          const all = wide && values.at(-1) === "wide" ? wide : undefined;
+          const pools = values.filter((v): v is Pool =>
+            poolOptions.some((o) => o.value === v),
+          );
+          if (!all && stock.legacy) return;
+          const target = all ?? stock;
+          setItems(
+            items.map((i) => {
+              if (i.ds !== r.ds) return i;
+              if (i !== target) return { ...i, enabled: false };
+              return all
+                ? { ...i, enabled: true }
+                : {
+                    ...i,
+                    enabled: true,
+                    pools,
+                    scope:
+                      pools.length === 1 && pools[0] === "watch"
+                        ? "inherit"
+                        : "mix",
+                  };
+            }),
+          );
+        }}
       />
     );
   }
@@ -278,6 +300,91 @@ export function Configure({
   ].filter((k) => !fullDirectory || !["industry", "concept"].includes(k));
   const values = (k: string) =>
     targets[k] ?? catalog.target_defaults?.[k] ?? [];
+  // 目标按执行器与类别共享。行内显示具体联动项，保存协议仍使用原来的 targets。
+  function targetPicker(r: Draft, k: string) {
+    const label: string =
+      (
+        {
+          index: "指数",
+          industry: "行业名称",
+          concept: "概念名称",
+          fund: "基金代码",
+          bond: "转债代码",
+          pb: "指数名称",
+        } as Record<string, string>
+      )[k] ?? k;
+    const linked = Object.keys(catalog.target_kinds ?? {}).filter(
+      (ds) => ds !== r.ds && catalog.target_kinds?.[ds] === k,
+    );
+    const member = base && members.includes(r.ds);
+    return (
+      <div style={{ display: "grid", gap: 4, minWidth: 0 }}>
+        {member && (
+          <Checkbox
+            aria-label={r.ds + "全部目录成员"}
+            checked={allMembers}
+            disabled={!r.enabled}
+            onChange={(e) => setMembers(e.target.checked)}
+          >
+            全部目录成员
+          </Checkbox>
+        )}
+        {(!member || !allMembers) && (
+          <>
+            <Typography.Text type="secondary">{label} · 可多选</Typography.Text>
+            <Select
+              mode={k === "index" ? "multiple" : "tags"}
+              aria-label={k === "index" ? "指数选择" : k + "对象"}
+              style={{ width: "100%" }}
+              maxCount={20}
+              disabled={!r.enabled}
+              placeholder={
+                k === "index" ? "选择指数" : "输入" + label + "后按回车"
+              }
+              status={r.enabled && !values(k).length ? "error" : undefined}
+              showSearch
+              optionFilterProp={k === "index" ? "label" : "value"}
+              options={
+                k === "index"
+                  ? [
+                      ...new Set([
+                        ...Object.keys(indices),
+                        ...(catalog.target_defaults?.index ?? []),
+                        ...row.tasks.flatMap(
+                          (t) => t.collection?.targets?.index ?? [],
+                        ),
+                      ]),
+                    ].map((value) => ({
+                      value,
+                      label: indices[value]
+                        ? indices[value] + " · " + value
+                        : value,
+                    }))
+                  : undefined
+              }
+              value={values(k)}
+              onChange={(v) => setTargets({ ...targets, [k]: v })}
+            />
+          </>
+        )}
+        {member && (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            行业与概念共用此开关
+            {allMembers
+              ? selected.some((i) => i.ds === "板块目录")
+                ? "，先更新目录再采成员"
+                : "，使用本地目录"
+              : ""}
+          </Typography.Text>
+        )}
+        {linked.length > 0 && (!member || !allMembers) && (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            与{linked.map(datasetLabel).join("、")}共用名单
+          </Typography.Text>
+        )}
+      </div>
+    );
+  }
   const available = rows.filter(selectable);
   const checked = available.filter((item) => selected.includes(item)).length;
   const parts: Record<string, Selection> = {};
@@ -312,6 +419,13 @@ export function Configure({
           r.ds,
           {
             scope: r.scope,
+            ...(r.scope === "mix"
+              ? {
+                  pools: r.pools,
+                  dragon_days: r.pools?.includes("dragon") ? r.dragon_days : 5,
+                  pick_days: r.pools?.includes("picks") ? r.pick_days : 5,
+                }
+              : {}),
             years: r.years,
             source: r.source,
             stocks: r.scope === "stocks" ? r.stocks : [],
@@ -326,7 +440,7 @@ export function Configure({
   }
   const timing = useQuery({
     queryKey: ["collection", "schedule-preview", kind, config],
-    enabled: preview,
+    retry: false,
     queryFn: () =>
       request<{ next_runs: string[] }>("schedules/preview", "POST", {
         schedule_type: kind,
@@ -334,10 +448,15 @@ export function Configure({
       }),
   });
   const wide = selected.some((r) => r.wide);
-  const invalid = conflicts.length
-    ? "请为原先重复配置的指标选择要保留的范围"
-    : base && kinds.some((k) => !values(k).length)
-      ? "请选择指数或填写指定板块名称，也可以取消对应数据集"
+  const invalidMix = (r: Draft) =>
+    r.scope === "mix" &&
+    (!r.pools?.length ||
+      (r.pools.includes("dragon") && !r.dragon_days) ||
+      (r.pools.includes("picks") && !r.pick_days));
+  const invalid = selected.some(invalidMix)
+    ? "请至少勾选一个股票池，并填写正整数交易日数"
+    : kinds.some((k) => !values(k).length)
+      ? "请填写对应行的采集对象，或取消勾选该数据集"
       : enabled && !selected.length
         ? "启用前请勾选数据集"
         : wide && !exchanges.length
@@ -346,16 +465,10 @@ export function Configure({
             ? "全市场行情需同时选择日线"
             : selected.some(
                   (r) =>
-                    (r.scope === "stocks" && !r.stocks?.length) ||
-                    (r.scope === "board" && !r.board?.trim()),
+                    !r.legacy && !catalog.options[r.ds]?.[r.source!]?.length,
                 )
-              ? "请填写指定股票或板块"
-              : selected.some(
-                    (r) =>
-                      !r.legacy && !catalog.options[r.ds]?.[r.source!]?.length,
-                  )
-                ? "所选来源不支持当前数据集"
-                : "";
+              ? "所选来源不支持当前数据集"
+              : "";
   return (
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
       <Flex gap={12} align="center" wrap>
@@ -365,69 +478,24 @@ export function Configure({
           aria-label="自动定时调度"
         />{" "}
         自动调度
-        <Select
-          aria-label="频率类型"
-          value={kind}
-          options={[
-            { value: "daily", label: "每日" },
-            { value: "interval", label: "间隔" },
-            { value: "cron", label: "Cron" },
-          ]}
-          onChange={(v) => {
-            setKind(v);
-            setConfig(
-              v === plan.schedule_type
-                ? plan.config
-                : v === "daily"
-                  ? { time: "17:00", weekdays_only: true }
-                  : v === "interval"
-                    ? { every: 30, unit: "minutes" }
-                    : { expression: "0 17 * * 1-5" },
-            );
-          }}
-        />
-        {kind === "daily" ? (
-          <>
-            <Input
-              type="time"
-              aria-label="执行时间"
-              style={{ width: 140 }}
-              value={config.time}
-              onChange={(e) => setConfig({ ...config, time: e.target.value })}
-            />
-            <Checkbox
-              checked={config.weekdays_only}
-              onChange={(e) =>
-                setConfig({ ...config, weekdays_only: e.target.checked })
-              }
-            >
-              仅周一至周五
-            </Checkbox>
-          </>
-        ) : kind === "cron" ? (
-          <Input
-            aria-label="Cron 表达式"
-            value={config.expression}
-            style={{ width: 220 }}
-            onChange={(e) => setConfig({ expression: e.target.value })}
-          />
-        ) : (
-          <>
-            <InputNumber
-              min={config.unit === "hours" ? 1 : 15}
-              value={config.every}
-              onChange={(v) => setConfig({ ...config, every: v ?? 30 })}
-            />
-            <Select
-              value={config.unit}
-              options={[
-                { value: "minutes", label: "分钟" },
-                { value: "hours", label: "小时" },
-              ]}
-              onChange={(unit) => setConfig({ ...config, unit })}
-            />
-          </>
-        )}
+      </Flex>
+      <PlanTiming
+        plan={plan}
+        onChange={(k, c) => {
+          setKind(k);
+          setConfig(c);
+        }}
+      />
+      {timing.data && (
+        <Typography.Text type="secondary">
+          预计触发（北京时间） · {timing.data.next_runs.map(time).join(" / ")}
+        </Typography.Text>
+      )}
+      {timing.isError && (
+        <Alert type="warning" message="请核对调度时间或表达式" />
+      )}
+      <Flex gap={8} wrap align="center">
+        请求限速
         <InputNumber
           min={6}
           max={200}
@@ -461,14 +529,7 @@ export function Configure({
         />
         秒
       </Flex>
-      {preview && timing.data && (
-        <Typography.Text type="secondary">
-          接下来三次 · {timing.data.next_runs.map(time).join(" / ")}
-        </Typography.Text>
-      )}
-      {preview && timing.isError && (
-        <Alert type="warning" message="请核对调度时间或表达式" />
-      )}
+
       {!plan.managed && row.tasks.some((t) => t.enabled) && (
         <Alert
           type="warning"
@@ -491,32 +552,6 @@ export function Configure({
           message="17:30、17:50 检查当日龙虎榜、席位、六类池，仅补采已选的缺失项目。"
         />
       )}
-      {conflicts.map((group) => (
-        <Alert
-          key={group[0].ds}
-          type="warning"
-          message={
-            datasetLabel(group[0].ds) + " 已保存多个范围，请选择要保留的一项"
-          }
-          description={
-            <Space wrap>
-              {group
-                .filter((i) => i.enabled)
-                .map((i) => (
-                  <Button key={i.owner} onClick={() => switchOwner(i)}>
-                    {i.wide
-                      ? "全市场"
-                      : i.legacy
-                        ? "原指定范围"
-                        : scopes[i.scope ?? "inherit"]}{" "}
-                    · {row.tasks.find((t) => t.code === i.owner)?.name} ·{" "}
-                    {catalog.names[i.source!]} · {i.years} 年
-                  </Button>
-                ))}
-            </Space>
-          }
-        />
-      ))}
       {wide && (
         <Alert
           type="warning"
@@ -623,52 +658,49 @@ export function Configure({
           },
           {
             title: "采集范围",
-            width: 243,
+            width: 270,
             render: (_, r) =>
               r.wide || r.legacy ? (
                 scopePicker(r)
+              ) : catalog.target_kinds?.[r.ds] ? (
+                targetPicker(r, catalog.target_kinds[r.ds])
               ) : catalog.public.includes(r.ds) ? (
                 base ? (
-                  members.includes(r.ds) ? (
-                    allMembers ? (
-                      "全部目录成员"
-                    ) : (
-                      "指定板块"
-                    )
-                  ) : r.ds === "指数成分权重" ? (
-                    "指定指数"
-                  ) : (
-                    "公共数据 · 全量"
-                  )
+                  "公共数据 · 全量"
                 ) : (
                   "公共数据"
                 )
               ) : (
                 <Space direction="vertical" style={{ width: "100%" }}>
                   {scopePicker(r)}
-                  {r.scope === "stocks" && (
-                    <Select
-                      mode="tags"
-                      placeholder="SH.600000"
-                      style={{ width: "100%" }}
-                      value={r.stocks}
-                      tokenSeparators={[" ", ",", "，"]}
-                      onChange={(stocks) => change(r, { stocks })}
-                    />
-                  )}
-                  {r.scope === "board" && (
-                    <Space.Compact>
-                      <Select
-                        value={r.kind ?? "行业成员"}
-                        options={opts(["行业成员", "概念成员"])}
-                        onChange={(kind) => change(r, { kind })}
+                  {r.scope === "mix" && r.enabled && (
+                    <>
+                      <PoolFields
+                        name={r.ds}
+                        rule={r}
+                        onChange={(patch) => change(r, patch)}
                       />
-                      <Input
-                        value={r.board}
-                        placeholder="板块名"
-                        onChange={(e) => change(r, { board: e.target.value })}
-                      />
-                    </Space.Compact>
+                      <Button
+                        type="link"
+                        size="small"
+                        disabled={!!invalidMix(r)}
+                        onClick={() =>
+                          setItems(
+                            items.map((item) =>
+                              item.enabled &&
+                              !item.wide &&
+                              !item.legacy &&
+                              !catalog.public.includes(item.ds) &&
+                              !["board", "stocks"].includes(item.scope ?? "")
+                                ? { ...item, ...poolDraft(r) }
+                                : item,
+                            ),
+                          )
+                        }
+                      >
+                        应用到本计划其他个股项
+                      </Button>
+                    </>
                   )}
                 </Space>
               ),
@@ -729,68 +761,8 @@ export function Configure({
           description="采集和重试可能消耗平台额度，请在来源管理中核对凭据和限速。"
         />
       )}
-      {hasMembers && (
-        <Space direction="vertical" size={2}>
-          <Checkbox
-            checked={allMembers}
-            onChange={(e) => setMembers(e.target.checked)}
-          >
-            全部目录成员
-          </Checkbox>
-          <Typography.Text type="secondary">
-            {allMembers
-              ? selected.some((i) => i.ds === "板块目录")
-                ? "先更新板块目录，再分批采集所选类别的成员，不同步成员个股行情。"
-                : "使用本地已采集的板块目录，请先确认目录可用。"
-              : "仅采集指定板块，输入目录中的完整名称并按回车。"}
-          </Typography.Text>
-        </Space>
-      )}
-      {kinds.map((k) => (
-        <div key={k}>
-          {(
-            {
-              industry: "行业名称",
-              concept: "概念名称",
-              fund: "基金代码",
-              bond: "转债代码",
-              index: "指数（可多选）",
-              pb: "指数名称",
-            } as Record<string, string>
-          )[k] ?? k}
-          <Select
-            mode={k === "index" ? "multiple" : "tags"}
-            aria-label={k === "index" ? "指数选择" : k + "对象"}
-            style={{ width: "100%" }}
-            maxCount={20}
-            showSearch
-            optionFilterProp={k === "index" ? "label" : "value"}
-            options={
-              k === "index"
-                ? [
-                    ...new Set([
-                      ...Object.keys(indices),
-                      ...(catalog.target_defaults?.index ?? []),
-                      ...row.tasks.flatMap(
-                        (t) => t.collection?.targets?.index ?? [],
-                      ),
-                    ]),
-                  ].map((value) => ({
-                    value,
-                    label: indices[value]
-                      ? indices[value] + " · " + value
-                      : value,
-                  }))
-                : undefined
-            }
-            value={values(k)}
-            onChange={(v) => setTargets({ ...targets, [k]: v })}
-          />
-        </div>
-      ))}
       <Typography.Text type="secondary">
-        龙虎榜含近 20 个交易日上榜股、近 10
-        个交易日精选及待结算股票。时间均为北京时间。
+        采集范围可多选，按各市场交易日合并去重。全市场与个股范围互斥。待结算不受精选天数限制，按需勾选。年限单独控制历史数据回溯。时间均为北京时间。
       </Typography.Text>
       {invalid && <Alert type="warning" message={invalid} />}
       <Space>
@@ -803,7 +775,12 @@ export function Configure({
         <Button
           loading={pending}
           type="primary"
-          disabled={!!invalid}
+          disabled={
+            !!invalid ||
+            timing.isError ||
+            (kind === "cron" && !config.expression?.trim()) ||
+            (kind === "daily" && !config.time)
+          }
           onClick={() =>
             save({
               enabled,
@@ -820,7 +797,7 @@ export function Configure({
       </Space>
       {preview &&
         selected
-          .filter((r) => !conflicts.length && r.source === "auto")
+          .filter((r) => r.source === "auto")
           .map((r) => (
             <div key={r.owner + r.ds}>
               {datasetLabel(r.ds)} ·{" "}

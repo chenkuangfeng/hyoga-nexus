@@ -25,6 +25,10 @@ def test_bounds():
         {"scope": "stocks", "stocks": ["bad"]},
         {"scope": "board"},
         {"scope": "all"},
+        {"scope": "mix"},
+        {"scope": "mix", "pools": ["dragon", "dragon"]},
+        {"scope": "mix", "pools": ["picks"], "pick_days": 0},
+        {"scope": "mix", "pools": ["dragon"], "dragon_days": -1},
     ]:
         with pytest.raises(ValidationError):
             Selection(source="auto", datasets=["日线"], years=1, rules={"日线": rule})
@@ -179,3 +183,64 @@ def test_daily_restart_failure_isolation(cfg, local_plan):
             ]
             == "完成"
         )
+
+
+def test_independent_pool_windows(cfg):
+    """跨休市日验证两个窗口独立、去重、可选的未结算跟踪和定时补采。"""
+    now = datetime.now(ZONE).replace(hour=18, minute=20)
+    day = now.date()
+    with cfg.db() as db:
+        seed(db, day)
+        db.execute(
+            "UPDATE trade_calendar SET is_open=false WHERE business_date=%s",
+            (day - timedelta(days=2),),
+        )
+        for age, settled in [(0, False), (5, True), (6, False)]:
+            db.execute(
+                """INSERT INTO dragon_report(market,day,edition,payload,settlement)
+                 VALUES('SH',%s,'18:00',%s,%s)""",
+                (
+                    day - timedelta(days=age),
+                    Jsonb({"selected": [{"symbol": f"SH.{600010 + age}"}]}),
+                    Jsonb([]) if settled else None,
+                ),
+            )
+        listed, picks = pools.events(db, day, None, 5, 5, False)
+        assert len(listed["SH.600001"]) == 5
+        assert min(listed["SH.600001"]) == day - timedelta(days=5)
+        assert picks == {"SH.600010", "SH.600015"}
+        plan = Selection(
+            source="auto",
+            years=3,
+            datasets=["日线", "技术指标"],
+            rules={
+                "日线": {
+                    "scope": "mix",
+                    "pools": ["watch", "dragon", "picks"],
+                    "dragon_days": 5,
+                    "pick_days": 5,
+                },
+                "技术指标": {"scope": "mix", "pools": ["picks"], "pick_days": 2},
+            },
+        )
+        watch = ["SH.600001", "SH.600002", "SH.600010"]
+        targets, _ = pools.resolve(db, plan.model_dump(), watch, day)
+        assert targets == [
+            ("日线", "SH", ["SH.600001", "SH.600002", "SH.600010", "SH.600015"]),
+            ("技术指标", "SH", ["SH.600010"]),
+        ]
+        assert pools.events(db, day, None, 0, 0, True) == (
+            {},
+            {"SH.600010", "SH.600016"},
+        )
+        assert pools.events(db, day, None, 5, 0, False)[1] == set()
+        assert pools.estimate(db, plan.model_dump(), day)["技术指标"]["stocks"] == 1
+        schedules.update_task(db, "prices", collection=plan, enabled=True)
+        pools.follow_today(db, now)
+        job = db.execute(
+            "SELECT payload FROM job WHERE schedule_code='prices'"
+        ).fetchone()
+        assert job["payload"]["resolved"] == [
+            ["日线", "SH", ["SH.600001", "SH.600010"]],
+            ["技术指标", "SH", ["SH.600010"]],
+        ]

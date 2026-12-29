@@ -48,11 +48,30 @@ test("分组管理、动态范围预览与两项研究计划", async ({ page }) 
   const item = dialog.getByRole("checkbox", { name: "事件索引", exact: true });
   if (!(await item.isChecked())) await item.check();
   await dialog.locator('.ant-select[aria-label="事件索引范围"]').click();
-  await page
-    .locator(".ant-select-item-option")
-    .filter({ hasText: "自选＋龙虎榜" })
-    .click();
+  const optionsList = page.locator(".ant-select-item-option:visible");
+  await expect(
+    optionsList.filter({ hasText: /指定股票|指定板块/ }),
+  ).toHaveCount(0);
+  await optionsList.filter({ hasText: /^龙虎榜$/ }).click();
+  await optionsList.filter({ hasText: /^每日精选$/ }).click();
+  await dialog.getByText("采集范围", { exact: true }).first().click();
+  await expect(dialog.getByLabel("事件索引龙虎榜交易日数")).toHaveValue("5");
+  const pickDays = dialog.getByLabel("事件索引每日精选交易日数");
+  await expect(pickDays).toHaveValue("5");
+  await pickDays.fill("3");
+  await pickDays.blur();
+  const estimate = page.waitForRequest(
+    (r) =>
+      r.url().endsWith("schedules/estimate") &&
+      r.postDataJSON().rules?.["事件索引"]?.pick_days === 3,
+  );
   await page.getByText("预览采集范围").click();
+  expect((await estimate).postDataJSON().rules["事件索引"]).toMatchObject({
+    scope: "mix",
+    pools: ["watch", "dragon", "picks"],
+    dragon_days: 5,
+    pick_days: 3,
+  });
   await expect(page.getByText(/事件索引.*水位覆盖/).first()).toBeVisible();
   await page.keyboard.press("Escape");
   await page
@@ -100,24 +119,44 @@ test("基础数据按目录采集或指定名称，指数显示中文并提交�
     .getByRole("button", { name: /配\s*置/ })
     .click();
   const drawer = page.getByRole("dialog", { name: /基础数据/ });
-  const all = drawer.getByRole("checkbox", { name: "全部目录成员" });
+  await drawer.getByText("固定间隔", { exact: true }).click();
+  await drawer.getByRole("button", { name: "2小时" }).click();
+  await expect(drawer.getByLabel("间隔数值")).toHaveValue("2");
+  await drawer.getByText("每周指定日", { exact: true }).click();
+  await drawer.getByRole("checkbox", { name: "周三" }).check();
+  await drawer.getByLabel("执行时间").fill("08:15");
+  await expect(drawer.getByText(/预计触发/)).toBeVisible();
+  const all = drawer.getByRole("checkbox", { name: "行业成员全部目录成员" });
   await expect(all).toBeChecked();
   await expect(
     drawer.getByRole("checkbox", { name: "板块目录" }),
   ).toBeChecked();
   await expect(
-    drawer.getByRole("combobox", { name: "industry对象" }),
+    drawer
+      .getByRole("row")
+      .filter({ hasText: "行业成员" })
+      .getByRole("combobox", { name: "industry对象" }),
   ).toHaveCount(0);
   await expect(drawer.getByText(/沪深300 · 000300/).first()).toBeVisible();
   await all.uncheck();
   await expect(
-    drawer.getByRole("combobox", { name: "industry对象" }),
+    drawer
+      .getByRole("row")
+      .filter({ hasText: "行业成员" })
+      .getByRole("combobox", { name: "industry对象" }),
   ).toBeVisible();
   await expect(
-    drawer.getByRole("combobox", { name: "concept对象" }),
+    drawer
+      .getByRole("row")
+      .filter({ hasText: "概念成员" })
+      .getByRole("combobox", { name: "concept对象" }),
   ).toBeVisible();
   await all.check();
-  await drawer.locator('.ant-select[aria-label="指数选择"]').click();
+  await drawer
+    .getByRole("row")
+    .filter({ hasText: "指数成分权重" })
+    .locator('.ant-select[aria-label="指数选择"]')
+    .click();
   await page
     .locator(".ant-select-item-option")
     .filter({ hasText: "中证1000" })
@@ -127,7 +166,12 @@ test("基础数据按目录采集或指定名称，指数显示中文并提交�
     (r) => r.url().endsWith("/plans/base") && r.method() === "PUT",
   );
   await drawer.getByRole("button", { name: "保存配置" }).click();
-  const parts = (await req).postDataJSON().parts;
+  const body = (await req).postDataJSON();
+  expect(body).toMatchObject({
+    schedule_type: "cron",
+    config: { expression: "15 8 * * 1,3" },
+  });
+  const parts = body.parts;
   expect(parts.boards.targets.index).toContain("000852");
   expect(parts.boards.all_members).toBe(true);
   expect(parts.reference.datasets).toContain("板块目录");
@@ -196,4 +240,88 @@ test("六个计划的指标逐项唯一，全市场与个股只提交一种范�
     } else await page.keyboard.press("Escape");
     await expect(drawer).toHaveCount(0);
   }
+});
+
+test("旧组合保留交易日窗口，重复范围行内多选后统一保存", async ({ page }) => {
+  const url = process.env.GUANLAN_DRAGON_URL;
+  const password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需独立研究测试库");
+  test.setTimeout(60000);
+  await page.route("**/api/v1/watchlist/refresh", (r) => r.abort());
+  await page.route("**/api/v1/workspace", async (route) => {
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    const json = await response.json();
+    for (const t of json.schedules) {
+      if (t.code === "realtime")
+        t.collection = {
+          datasets: ["行情快照", "分钟"],
+          source: "auto",
+          years: 3,
+          rules: { 分钟: { scope: "union" } },
+        };
+      if (t.code === "quotes")
+        t.collection = {
+          datasets: ["行情快照"],
+          source: "auto",
+          years: 1,
+          exchanges: ["SH", "SZ"],
+        };
+    }
+    await route.fulfill({ json });
+  });
+  await page.route("**/api/v1/plans/live", (r) =>
+    r.fulfill({ json: { ok: true } }),
+  );
+  await page.goto(url + "/#/jobs");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await page
+    .locator('tr[data-row-key="live"]')
+    .getByRole("button", { name: /配\s*置/ })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByLabel("分钟龙虎榜交易日数", { exact: true }),
+  ).toHaveValue("20");
+  await expect(
+    dialog.getByLabel("分钟每日精选交易日数", { exact: true }),
+  ).toHaveValue("10");
+  await expect(
+    dialog.locator('.ant-select[aria-label="盘中间隔"]'),
+  ).toContainText("5 分钟");
+  await expect(dialog.getByText(/请选择要保留|已保存多个范围/)).toHaveCount(0);
+  await dialog.locator('.ant-select[aria-label="行情快照范围"]').click();
+  for (const label of ["我的自选", "龙虎榜", "每日精选"]) {
+    if (
+      label === "龙虎榜" &&
+      !(await page.locator(".ant-select-item-option:visible").count())
+    )
+      await dialog.locator('.ant-select[aria-label="行情快照范围"]').click();
+    await page
+      .locator(".ant-select-item-option:visible")
+      .filter({ hasText: new RegExp("^" + label + "$") })
+      .click();
+  }
+  await dialog.getByText("采集范围", { exact: true }).first().click();
+  await expect(dialog.getByLabel("行情快照龙虎榜交易日数")).toHaveValue("5");
+  await expect(dialog.getByLabel("行情快照每日精选交易日数")).toHaveValue("5");
+  const req = page.waitForRequest(
+    (r) => r.url().endsWith("/plans/live") && r.method() === "PUT",
+  );
+  await dialog.getByRole("button", { name: "保存配置" }).click();
+  const parts = (await req).postDataJSON().parts;
+  expect(parts.quotes).toBeUndefined();
+  expect(parts.realtime.rules["行情快照"]).toMatchObject({
+    scope: "mix",
+    pools: ["watch", "dragon", "picks"],
+    dragon_days: 5,
+    pick_days: 5,
+  });
+  expect(parts.realtime.rules["分钟"].pools).toEqual([
+    "watch",
+    "dragon",
+    "picks",
+    "pending",
+  ]);
 });
