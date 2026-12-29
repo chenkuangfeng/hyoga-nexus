@@ -60,7 +60,8 @@ class QualityRepair(BaseModel, extra="forbid"):
 class StockSyncRequest(BaseModel):
     """明确选择采集分组，旧客户端可省略整个请求体。"""
 
-    groups: list[str] = Field(min_length=1)
+    groups: list[str] | None = Field(default=None, min_length=1)
+    plans: list[str] | None = Field(default=None, min_length=1)
     force: bool = Field(default=False, strict=True)
 
 
@@ -262,14 +263,24 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         """批量添加自选股，并自动纳入后续个股类采集范围。"""
         return watchlist.add_items(db, data)
 
+    @app.get("/api/v1/watchlist/items/{symbol}/plans")
+    def stock_plans(symbol: str, db: Connection = authenticated):
+        """只读预览自选股可用的六项计划及每项生效的采集参数。"""
+        if not db.execute("SELECT 1 FROM watchlist_item WHERE symbol=%s", (symbol,)).fetchone():
+            raise HTTPException(404, "not_found")
+        return list(engine.stock_plans(db, symbol).values())
+
     @app.post("/api/v1/watchlist/items/{symbol}/collect", status_code=202)
     def collect_stock(
         symbol: str, data: StockSyncRequest | None = None, db: Connection = authenticated
     ):
         """提交单股联网采集，返回新建或复用的任务编号。"""
         try:
+            if data and bool(data.groups) == bool(data.plans):
+                raise ValueError("invalid_stock_groups")
             result = engine.enqueue_stock(
-                db, symbol, f"stock:{uuid4()}", set(data.groups) if data else None,
+                db, symbol, f"stock:{uuid4()}", set(data.groups) if data and data.groups else None,
+                plan_codes=set(data.plans) if data and data.plans else None,
                 force=data.force if data else False,
             )
         except ValueError as exc:

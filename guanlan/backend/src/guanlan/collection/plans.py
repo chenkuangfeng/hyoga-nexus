@@ -297,16 +297,17 @@ def recent_jobs(db, code=None):
             )
             args.extend([owner, datasets, DEFAULT[owner] == code])
         where = (
-            " WHERE payload->>'plan_code'=%s OR (payload->>'plan_code' IS NULL "
+            " WHERE payload->>'plan_code'=%s OR payload->'stock_plans' ? %s OR (payload->>'plan_code' IS NULL "
             "AND NOT payload ? 'quote_members' AND payload->>'stock_symbol' IS NULL AND ("
             + " OR ".join(clauses)
             + "))"
         )
-        args.insert(0, code)
+        args[:0] = [code, code]
     rows = db.execute(
         """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,
         payload ? 'quote_members' AS watchlist_refresh,trigger_type,created,finished_at,
         state,generation,progress,dataset_progress,result,error,
+        payload->'stock_plans' AS stock_plans,
         payload->>'plan_code' AS plan_code,payload->'selection'->'datasets' AS datasets
         FROM job"""
         + where
@@ -317,7 +318,10 @@ def recent_jobs(db, code=None):
         owner = row["schedule_code"]
         plan = row.pop("plan_code")
         datasets = row.pop("datasets") or []
-        if plan:
+        stock = row.pop("stock_plans")
+        if stock:
+            row["plan_codes"] = stock
+        elif plan:
             row["plan_codes"] = [plan]
         elif (
             owner in DEFAULT

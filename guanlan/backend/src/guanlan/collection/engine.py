@@ -354,6 +354,25 @@ def _stock_groups(db, symbol: str, groups: set[str] | None) -> dict[str, dict]:
     return result
 
 
+def stock_plans(db, symbol: str, configured: dict | None = None) -> dict:
+    """把已授权单股项目映射到统一计划，预览和提交使用同一份逐项规则。"""
+    from .plans import NAMES, category
+
+    if configured is None:
+        configured = _stock_groups(db, symbol, None)
+    plans = {code: {"code": code, "name": name, "items": []} for code, name in NAMES.items()}
+    policies = _stock_policies(configured)
+    for ds in OWNER:
+        if ds in policies:
+            policy = policies[ds]
+            code = category(policy["group"], ds)
+            plans[code]["items"].append({
+                "dataset": ds, "source": policy["source"], "years": policy["years"],
+                "rate": policy["rate"], "retries": policy["retries"],
+            })
+    return plans
+
+
 def _stock_policies(groups: dict[str, dict]) -> dict[str, dict]:
     """跨组仅执行一次。优先目录所属组，再按稳定的组代码顺序选取。"""
     policies = {}
@@ -417,6 +436,7 @@ def enqueue_stock(
     groups: set[str] | None = None,
     *,
     dataset: str | None = None,
+    plan_codes: set[str] | None = None,
     force: bool = False,
 ) -> dict | None:
     """按自选成员、数据集和刷新模式复用任务，范围或模式不一致时抛 StockSyncConflict。"""
@@ -436,6 +456,20 @@ def enqueue_stock(
         force = True
     else:
         configured = _stock_groups(db, symbol, groups)
+        if plan_codes is not None:
+            options = stock_plans(db, symbol, configured)
+            if groups is not None or not plan_codes or any(
+                code not in options or not options[code]["items"] for code in plan_codes
+            ):
+                raise ValueError("invalid_stock_groups")
+            # 一个执行器可能服务不同时间的计划，只冻结本次勾选的数据集。
+            selected = {
+                item["dataset"] for code in plan_codes for item in options[code]["items"]
+            }
+            configured = {
+                owner: {ds: policy for ds, policy in items.items() if ds in selected}
+                for owner, items in configured.items() if selected.intersection(items)
+            }
         if not configured or (groups is not None and set(configured) != groups):
             raise ValueError("invalid_stock_groups")
         # 在各组内过滤之后再取并集，按目录顺序冻结，避免分钟等共享项目重复派发。
@@ -464,6 +498,8 @@ def enqueue_stock(
         },
     }
     if dataset is None:
+        if plan_codes:
+            payload["stock_plans"] = sorted(plan_codes)
         payload["stock_groups"] = sorted(configured)
         payload["stock_policies"] = policies
         # 总选择供目标解析和队列互斥。执行时每个数据集都使用自己冻结的参数。

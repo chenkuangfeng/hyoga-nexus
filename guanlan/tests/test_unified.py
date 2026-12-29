@@ -206,3 +206,48 @@ def test_default_plan_selection(cfg):
             )
             assert result.is_success, (plan["code"], result.text)
         assert all(p["managed"] and not p["enabled"] for p in c.get("plans").json())
+
+
+def test_watchlist_plan_selection(cfg):
+    """同一执行器中仅提交选中计划的单股项目，日志按计划可查。"""
+    path = "watchlist/items/SH.600519"
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        assert c.get(path + "/plans").status_code == 401
+        assert c.post("login", json={"password": "test-password"}).is_success
+        assert c.get(path + "/plans").status_code == 404
+        assert c.post("watchlist/items", json={"symbols": ["SH.600519"]}).is_success
+        assert c.patch(
+            "schedules/prices",
+            json={
+                "collection": {
+                    "source": "auto",
+                    "datasets": ["日线", "分钟"],
+                    "years": 1,
+                    "rules": {"日线": {"years": 4, "source": "eastmoney"}},
+                }
+            },
+        ).is_success
+        rows = c.get(path + "/plans").json()
+        assert [p["name"] for p in rows] == list(NAMES.values())
+        assert rows[1]["items"][0]["dataset"] == "分钟"
+        daily = rows[2]["items"][0]
+        assert (
+            daily["dataset"] == "日线"
+            and daily["source"] == "eastmoney"
+            and daily["years"] == 4
+        )
+        for data in (
+            {"plans": ["daily"]},
+            {"plans": ["base"]},
+            {"plans": ["close"], "groups": ["prices"]},
+        ):
+            assert c.post(path + "/collect", json=data).status_code == 422
+        result = c.post(path + "/collect", json={"plans": ["close"]})
+        assert result.status_code == 202
+        assert c.get("plans/live/logs").json() == []
+        assert c.get("plans/close/logs").json()[0]["plan_codes"] == ["close"]
+        with cfg.db() as db:
+            task = jobs.claim(db)
+            assert task["payload"]["selection"]["datasets"] == ["日线"]
+            assert task["payload"]["stock_policies"]["日线"]["years"] == 4

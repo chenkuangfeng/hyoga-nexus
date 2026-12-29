@@ -125,7 +125,10 @@ export function JobsPage({
       width: 160,
       render: (_, job) => {
         if (job.watchlist_refresh) return "自选行情刷新";
-        if (job.stock_symbol) return `单股采集 · ${job.stock_symbol}`;
+        if (job.stock_symbol) {
+          const plans = job.plan_codes?.map(code => names.get(code)).filter(Boolean).join("、");
+          return `${plans || "单股采集"} · ${job.stock_symbol}`;
+        }
         return (
           job.plan_codes
             ?.map((code) => names.get(code))

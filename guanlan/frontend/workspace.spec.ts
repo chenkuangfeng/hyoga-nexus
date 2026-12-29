@@ -270,6 +270,16 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         symbol: "SH.600000", name: "浦发银行", groups: [], archived_at: "2026-12-27T01:00:00Z",
       }] });
     }
+    if (path === "watchlist/items/HK.00700/plans") {
+      return route.fulfill({json:[
+        {code:"base",name:"基础数据",items:[]},
+        {code:"live",name:"实时行情",items:[{dataset:"行情快照", source:"auto",years:1,rate:60,retries:1}]},
+        {code:"close",name:"收盘行情",items:[{dataset:"日线", source:"tencent",years:3,rate:60,retries:1}]},
+        {code:"capital",name:"资金流向与市场情绪",items:[]},
+        {code:"finance",name:"财务与公司事件",items:[]},
+        {code:"other",name:"宏观与其他市场",items:[]},
+      ]});
+    }
     if (path === "watchlist/items/HK.00700/collect" && req.method() === "POST") {
       return route.fulfill({ status: 202, json: { job_id: 93, reused: false } });
     }
@@ -761,18 +771,18 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
     .getByRole("button", { name: "同步数据" }).click();
   const syncDialog = page.getByRole("dialog");
   const all = syncDialog.getByRole("checkbox", { name: /全选/ });
-  await expect(syncDialog.getByRole("checkbox", { name: /板块与指数/ })).toBeDisabled();
-  await expect(syncDialog.getByRole("checkbox", { name: /资金与榜单/ })).toBeDisabled();
+  await expect(syncDialog.getByRole("checkbox", { name: /基础数据/ })).toBeDisabled();
+  await expect(syncDialog.getByRole("checkbox", { name: /资金流向与市场情绪/ })).toBeDisabled();
   await expect(all).toBeChecked();
   await all.uncheck();
   await expect(syncDialog.getByRole("button", { name: "开始同步" })).toBeDisabled();
-  await syncDialog.getByRole("checkbox", { name: "行情与交易" }).check();
+  await syncDialog.getByRole("checkbox", { name: "收盘行情" }).check();
   await expect(syncDialog.getByText("本次同步 1 项 · 日线")).toBeVisible();
-  await expect(syncDialog.getByText(/行情与交易 · 腾讯行情 · 3 年/)).toBeVisible();
+  await expect(syncDialog.getByText(/收盘行情 · 腾讯行情 · 3 年/)).toBeVisible();
   await expect(syncDialog.getByRole("checkbox", { name: "强制刷新所选项目" })).not.toBeChecked();
   const submitted = page.waitForRequest((req) => req.url().endsWith("/collect"));
   await syncDialog.getByRole("button", { name: "开始同步" }).click();
-  expect((await submitted).postDataJSON()).toEqual({ groups: ["prices"] });
+  expect((await submitted).postDataJSON()).toEqual({ plans: ["close"] });
   await expect(page.getByText(/HK.00700 已提交采集任务 #93/)).toBeVisible();
   // 顶部统计卡片已移除，列表中直接呈现当前股票最新价/涨跌幅/今开最高最低/成交量额/换手估值
   await expect(page.getByText("数据采集联动")).toHaveCount(0);
