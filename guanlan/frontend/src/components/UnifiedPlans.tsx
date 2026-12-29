@@ -164,7 +164,7 @@ export function UnifiedPlans({
       name: clock.name,
       clock,
       tasks: matching,
-      selected,
+      selected: [...new Set(selected)],
     };
   });
   for (const study of studies.data?.plans ?? [])

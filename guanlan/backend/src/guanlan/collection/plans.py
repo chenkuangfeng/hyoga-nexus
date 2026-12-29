@@ -76,6 +76,9 @@ class Change(BaseModel, extra="forbid"):
 def apply_parts(db, code, data):
     """分片合并保留同执行器中属于其他计划的项目及原来源和窗口。"""
     allowed = members(code)
+    datasets = [ds for part in data.parts.values() for ds in part.datasets]
+    if len(datasets) != len(set(datasets)):
+        raise ValueError("invalid_input")
     if set(data.parts) - set(allowed):
         raise ValueError("invalid_input")
     rows = db.execute(

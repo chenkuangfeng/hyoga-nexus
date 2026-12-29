@@ -15,7 +15,11 @@ test("全市场计划配置与本地选股", async ({ page }) => {
   await page.keyboard.press("Enter");
   const row = page.locator('tr[data-row-key="close"]');
   await row.getByRole("button", { name: /配\s*置/ }).click();
-  await page.getByRole("checkbox", { name: "全市场日线", exact: true }).check();
+  await page.locator('.ant-select[aria-label="日线范围"]').click();
+  await page
+    .locator(".ant-select-item-option")
+    .filter({ hasText: /^全市场$/ })
+    .click();
   await expect(page.getByLabel("全市场范围").first()).toBeAttached();
   await page.getByRole("button", { name: "保存配置" }).click();
   await expect(row.getByText("初始化 / 续采")).toBeEnabled();

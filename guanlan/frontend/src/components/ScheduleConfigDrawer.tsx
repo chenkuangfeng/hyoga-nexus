@@ -177,7 +177,7 @@ export function Configure({
             legacy,
             enabled:
               !!old?.datasets.includes(ds) ||
-              (initial && selectable({ legacy, ds })),
+              (initial && !wide && selectable({ legacy, ds })),
             ...rule,
             source:
               rule?.source ||
@@ -191,6 +191,70 @@ export function Configure({
         });
     }),
   );
+  // 目录保留执行器边界。界面按数据集归并，避免全选时同时启动全市场和逐股任务。
+  const variants = new Map<string, Draft[]>();
+  for (const item of items) {
+    const group = variants.get(item.ds) ?? [];
+    group.push(item);
+    variants.set(item.ds, group);
+  }
+  const groups = Array.from(variants.values());
+  const extras = groups
+    .filter((g) => g.length === 1 && g[0].owner === "universe")
+    .flat();
+  const rows = groups
+    .filter((g) => !extras.includes(g[0]))
+    .map((g) => g.find((i) => i.enabled) ?? g.find((i) => !i.wide) ?? g[0]);
+  const conflicts = groups.filter((g) => g.filter((i) => i.enabled).length > 1);
+  function switchOwner(target: Draft, scope?: string) {
+    setItems(
+      items.map((i) =>
+        i.ds !== target.ds
+          ? i
+          : {
+              ...i,
+              enabled: i === target,
+              scope: i === target && scope ? scope : i.scope,
+            },
+      ),
+    );
+  }
+  function scopePicker(r: Draft) {
+    const group = variants.get(r.ds)!;
+    const wide = group.find((i) => i.wide);
+    const stock = group.find((i) => !i.wide);
+    if (!stock || (r.legacy && !wide))
+      return r.wide ? "全市场" : "保留原指定范围";
+    const options = stock.legacy
+      ? [{ label: "保留原指定范围", value: "legacy", disabled: !stock.enabled }]
+      : Object.entries(scopes)
+          .filter(([k]) => k !== "watch")
+          .map(([value, label]) => ({ value, label }));
+    return (
+      <Select
+        aria-label={r.ds + "范围"}
+        style={{ width: "100%" }}
+        disabled={!r.enabled && !wide}
+        value={
+          r.wide
+            ? "wide"
+            : r.legacy
+              ? "legacy"
+              : r.scope === "watch"
+                ? "inherit"
+                : r.scope
+        }
+        options={
+          wide ? [...options, { label: "全市场", value: "wide" }] : options
+        }
+        onChange={(scope) =>
+          scope === "wide" && wide
+            ? switchOwner(wide)
+            : switchOwner(stock, scope === "legacy" ? undefined : scope)
+        }
+      />
+    );
+  }
   function change(r: Draft, patch: Partial<Draft>) {
     setItems(
       items.map((x) =>
@@ -214,7 +278,7 @@ export function Configure({
   ].filter((k) => !fullDirectory || !["industry", "concept"].includes(k));
   const values = (k: string) =>
     targets[k] ?? catalog.target_defaults?.[k] ?? [];
-  const available = items.filter(selectable);
+  const available = rows.filter(selectable);
   const checked = available.filter((item) => selected.includes(item)).length;
   const parts: Record<string, Selection> = {};
   for (const task of row.tasks) {
@@ -270,8 +334,9 @@ export function Configure({
       }),
   });
   const wide = selected.some((r) => r.wide);
-  const invalid =
-    base && kinds.some((k) => !values(k).length)
+  const invalid = conflicts.length
+    ? "请为原先重复配置的指标选择要保留的范围"
+    : base && kinds.some((k) => !values(k).length)
       ? "请选择指数或填写指定板块名称，也可以取消对应数据集"
       : enabled && !selected.length
         ? "启用前请勾选数据集"
@@ -426,6 +491,32 @@ export function Configure({
           message="17:30、17:50 检查当日龙虎榜、席位、六类池，仅补采已选的缺失项目。"
         />
       )}
+      {conflicts.map((group) => (
+        <Alert
+          key={group[0].ds}
+          type="warning"
+          message={
+            datasetLabel(group[0].ds) + " 已保存多个范围，请选择要保留的一项"
+          }
+          description={
+            <Space wrap>
+              {group
+                .filter((i) => i.enabled)
+                .map((i) => (
+                  <Button key={i.owner} onClick={() => switchOwner(i)}>
+                    {i.wide
+                      ? "全市场"
+                      : i.legacy
+                        ? "原指定范围"
+                        : scopes[i.scope ?? "inherit"]}{" "}
+                    · {row.tasks.find((t) => t.code === i.owner)?.name} ·{" "}
+                    {catalog.names[i.source!]} · {i.years} 年
+                  </Button>
+                ))}
+            </Space>
+          }
+        />
+      ))}
       {wide && (
         <Alert
           type="warning"
@@ -442,6 +533,36 @@ export function Configure({
           }
         />
       )}
+      {extras.length > 0 &&
+        (parts.universe?.datasets.includes("日线") ||
+          extras.some((i) => i.enabled)) && (
+          <Space direction="vertical" style={{ width: "100%" }}>
+            <Typography.Text>全市场日线附加项（可选）</Typography.Text>
+            <Select
+              mode="multiple"
+              aria-label="全市场日线附加项"
+              style={{ width: "100%" }}
+              placeholder="仅在需要全市场覆盖时选择"
+              value={extras.filter((i) => i.enabled).map((i) => i.ds)}
+              options={extras.map((i) => ({
+                value: i.ds,
+                label: datasetLabel(i.ds),
+              }))}
+              onChange={(ds: string[]) =>
+                setItems(
+                  items.map((i) =>
+                    extras.includes(i)
+                      ? { ...i, enabled: ds.includes(i.ds) }
+                      : i,
+                  ),
+                )
+              }
+            />
+            <Typography.Text type="secondary">
+              股本、财务指标、资金分档的个股范围分别在基础数据、财务与公司事件、资金流向与市场情绪中配置。选择附加项会额外采集全市场。
+            </Typography.Text>
+          </Space>
+        )}
       <Flex justify="space-between" align="center">
         <Checkbox
           checked={checked > 0 && checked === available.length}
@@ -451,14 +572,16 @@ export function Configure({
             const enabled = event.target.checked;
             setItems(
               items.map((item) =>
-                selectable(item) ? { ...item, enabled } : item,
+                selectable(item) && (!enabled || available.includes(item))
+                  ? { ...item, enabled }
+                  : item,
               ),
             );
           }}
         >
           全选可用项
         </Checkbox>
-        <strong>已选 {selected.length} 项</strong>
+        <strong>已选 {new Set(selected.map((i) => i.ds)).size} 项</strong>
         <Input.Search
           placeholder="查找数据集"
           allowClear
@@ -471,14 +594,14 @@ export function Configure({
         pagination={false}
         scroll={{ x: 765, y: 410 }}
         rowKey={(r) => r.owner + r.ds}
-        dataSource={items.filter((r) => datasetLabel(r.ds).includes(search))}
+        dataSource={rows.filter((r) => datasetLabel(r.ds).includes(search))}
         columns={[
           {
             title: "启用",
             width: 60,
             render: (_, r) => (
               <Checkbox
-                aria-label={(r.wide ? "全市场" : "") + r.ds}
+                aria-label={r.ds}
                 checked={selected.includes(r)}
                 disabled={needsDirectory(r) || (!r.enabled && !selectable(r))}
                 onChange={(e) => change(r, { enabled: e.target.checked })}
@@ -502,10 +625,8 @@ export function Configure({
             title: "采集范围",
             width: 243,
             render: (_, r) =>
-              r.wide ? (
-                "全市场"
-              ) : r.legacy ? (
-                "保留原指定范围"
+              r.wide || r.legacy ? (
+                scopePicker(r)
               ) : catalog.public.includes(r.ds) ? (
                 base ? (
                   members.includes(r.ds) ? (
@@ -524,16 +645,7 @@ export function Configure({
                 )
               ) : (
                 <Space direction="vertical" style={{ width: "100%" }}>
-                  <Select
-                    aria-label={r.ds + "范围"}
-                    style={{ width: "100%" }}
-                    disabled={!r.enabled}
-                    value={r.scope === "watch" ? "inherit" : r.scope}
-                    options={Object.entries(scopes)
-                      .filter(([k]) => k !== "watch")
-                      .map(([value, label]) => ({ value, label }))}
-                    onChange={(scope) => change(r, { scope })}
-                  />
+                  {scopePicker(r)}
                   {r.scope === "stocks" && (
                     <Select
                       mode="tags"
@@ -708,7 +820,7 @@ export function Configure({
       </Space>
       {preview &&
         selected
-          .filter((r) => r.source === "auto")
+          .filter((r) => !conflicts.length && r.source === "auto")
           .map((r) => (
             <div key={r.owner + r.ds}>
               {datasetLabel(r.ds)} ·{" "}

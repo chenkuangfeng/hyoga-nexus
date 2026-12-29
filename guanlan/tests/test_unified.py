@@ -55,6 +55,16 @@ def test_plan_api(cfg):
             "capital", {"flows": part("六类池"), "boards": part("行业资金历史")}
         ).is_success
         assert save("capital", {}).status_code == 409
+        assert (
+            save(
+                "live",
+                {
+                    "realtime": part("行情快照"),
+                    "quotes": {**part("行情快照"), "exchanges": ["SH"]},
+                },
+            ).status_code
+            == 422
+        )
         assert save("base", {"boards": part("行业成员")}, False).is_success
         current = c.get("plans").json()
         assert [x["code"] for x in current if x["enabled"]] == ["capital"]
@@ -178,6 +188,8 @@ def test_default_plan_selection(cfg):
             assert config.get("time", config.get("expression")) == times[plan["code"]]
             parts = {}
             for owner, names in plan["owners"].items():
+                if owner in ("quotes", "universe"):
+                    continue
                 datasets = [
                     d
                     for d in names
@@ -186,13 +198,10 @@ def test_default_plan_selection(cfg):
                 if not datasets:
                     continue
                 part = {"source": "auto", "years": 3, "datasets": datasets}
-                if owner in ("quotes", "universe"):
-                    part["exchanges"] = ["SH", "SZ", "BJ"]
-                else:
-                    part["rules"] = {
-                        d: {"scope": "inherit", "source": "auto", "years": 3}
-                        for d in datasets
-                    }
+                part["rules"] = {
+                    d: {"scope": "inherit", "source": "auto", "years": 3}
+                    for d in datasets
+                }
                 parts[owner] = part
             result = c.put(
                 "plans/" + plan["code"],
