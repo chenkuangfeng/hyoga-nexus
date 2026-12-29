@@ -90,7 +90,7 @@ const MENU_GROUPS: MenuGroupDef[] = [
   },
   {
     path: "/radar",
-    name: "游资雷达",
+    name: "游资分析",
     icon: <FundOutlined />,
     children: [
       { key: "/hot-money", title: "每日精选", icon: <StarOutlined /> },

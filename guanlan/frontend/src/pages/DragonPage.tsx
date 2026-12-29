@@ -644,7 +644,7 @@ export function DragonPage({
   const [market, setMarket] = useState("SH");
   return (
     <Card
-      title={sections[section]?.title ?? "游资雷达"}
+      title={sections[section]?.title ?? "游资分析"}
       extra={
         <Select
           value={market}
