@@ -40,6 +40,7 @@ test("真实清单行情、增量同步与明细", async ({ page }) => {
     r.url().endsWith("/api/v1/schedules/prices/run"),
   );
   await page.getByText("计划任务", { exact: true }).click();
+  await page.locator(".ant-collapse-header").getByText("行情与技术指标",{exact:true}).click();
   await page
     .getByRole("row")
     .filter({ hasText: "行情与交易" })
@@ -639,6 +640,8 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
         },
       });
     }
+    if (path === "dragon/plans") return route.fulfill({json:{plans:[],logs:[],groups:{}}});
+    if (path === "schedules/estimate") return route.fulfill({json:{}});
     if (path === "schedules/preview" && req.method() === "POST") {
       const body = req.postDataJSON();
       const summary =
@@ -1015,7 +1018,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByText(summary, { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "计划任务" }).click();
   await expect(page.getByText("最近执行日志")).toHaveCount(0);
-  await expect(page.getByText("计划调度管理")).toBeVisible();
+  await expect(page.getByText("基础与行情",{exact:true})).toBeVisible();
   await expect(page.getByText("全市场日线覆盖")).toHaveCount(0);
   await expect(page.getByText("已注册计划任务")).toHaveCount(0);
   await page.getByRole("button", { name: "来源管理" }).click();
@@ -1031,6 +1034,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(page.getByRole("dialog").getByText("eastmoney")).toBeVisible();
   await expect(page.getByRole("dialog").getByText("证券宝", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
+  await page.locator(".ant-collapse-header").getByText("行情与技术指标",{exact:true}).click();
   const pricesRow = page.getByRole("row").filter({ hasText: "行情与交易" }).first();
   await pricesRow.getByRole("button", { name: /配置/ }).click();
   await page.locator(".ant-select[aria-label='数据来源']").click();
@@ -1044,6 +1048,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await expect(priceLogs.getByText(/已覆盖或无需补采/)).toBeVisible();
   await expect(priceLogs.locator(".gl-job-detail-row").filter({ hasText: "HK.00700 · 日线" })).toContainText("网络异常");
   await page.keyboard.press("Escape");
+  await page.locator(".ant-collapse-header").getByText("宏观与板块",{exact:true}).click();
   const boardRow = page.getByRole("row").filter({ hasText: "板块与指数" }).first();
   await boardRow.getByRole("button", { name: /配置/ }).click();
   await expect(page.getByText("行业日线 · SH · AKShare 公开数据（无备用源）")).toBeVisible();
@@ -1053,6 +1058,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: /保存配置/ }).click();
   await expect.poll(() => boards.collection.targets).toEqual({ industry: ["半导体", "银行"] });
+  await page.locator(".ant-collapse-header").getByText("基础数据",{exact:true}).click();
   const publicRow = page.getByRole("row").filter({ hasText: "基础与市场" }).first();
   await expect(publicRow).toContainText("全市场");
   await publicRow.getByRole("button", { name: /配置/ }).click();
@@ -1062,6 +1068,7 @@ test("我的分析自选分组、个股总览与去范围计划任务回归", as
   await page.getByText("预览采集范围").click();
   await expect(page.getByText(/自动匹配 SH \/ SZ \/ BJ \/ HK · 全市场/)).toBeVisible();
   await page.getByRole("button", { name: /取.*消/ }).last().click();
+  await page.locator(".ant-collapse-header").getByText("实时行情",{exact:true}).click();
   const rtRow = page.getByRole("row").filter({ hasText: "实时与盘中" }).first();
   await rtRow.getByRole("button", { name: "立即执行" }).click();
   await expect(rtRow).toContainText("运行中");

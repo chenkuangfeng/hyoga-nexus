@@ -6,7 +6,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from ..service import TaskScope
 from . import licensed
@@ -149,9 +149,23 @@ def dictionary():
 SCHEMA = dictionary()
 
 
-class Selection(TaskScope, extra="forbid"):
-    """一次只选择一个来源；市场与代码留空时由「我的自选」与接口能力自动推导。"""
+class Rule(BaseModel, extra="forbid"):
+    """数据集局部覆盖，空值继承计划默认值。"""
 
+    scope: Literal[
+        "inherit", "watch", "dragon", "union", "picks", "stocks", "board"
+    ] = "inherit"
+    years: int | None = Field(default=None, strict=True, ge=1, le=10)
+    source: str | None = None
+    kind: Literal["行业成员", "概念成员"] = "行业成员"
+    board: str = Field(default="", max_length=32)
+    stocks: list[str] = Field(default_factory=list, max_length=500)
+
+
+class Selection(TaskScope, extra="forbid"):
+    """计划默认来源、回溯期与分项策略。未指定范围的个股项目沿用自选。"""
+
+    rules: dict[str, Rule] = Field(default_factory=dict)
     source: str
     exchanges: list[Literal["SH", "SZ", "BJ"]] = Field(
         default_factory=list, max_length=3
@@ -167,6 +181,24 @@ class Selection(TaskScope, extra="forbid"):
 
     @model_validator(mode="after")
     def check(self):
+        for ds, rule in self.rules.items():
+            provider = rule.source or self.source
+            if (
+                ds not in self.datasets
+                or ds not in OWNER
+                or self.source == "csv"
+                or provider == "csv"
+                or self.exchanges
+                or self.symbols
+                or self.markets
+                or provider not in SOURCES
+                or not available_markets(provider, ds)
+                or (ds in PUBLIC and rule.scope != "inherit")
+                or (rule.scope == "board" and not rule.board.strip())
+                or (rule.scope == "stocks" and not rule.stocks)
+            ):
+                raise ValueError("invalid_input")
+            TaskScope(years=1, symbols=rule.stocks)
         for kind, items in self.targets.items():
             pattern = r"[0-9]{6}" if kind in ("index", "fund", "bond") else r"[一-鿿a-zA-Z0-9 +&()（）.-]{1,32}"
             if kind not in DEFAULTS or not 1 <= len(items) <= 20 or any(
@@ -285,7 +317,13 @@ def supported(selection: dict) -> bool:
     """旧计划允许读取和停用，启动时检查每项及所有显式市场。"""
     required = set(selection.get("markets") or [])
     return all(
-        (allowed := available_markets(selection["source"], ds))
+        (
+            allowed := available_markets(
+                selection.get("rules", {}).get(ds, {}).get("source")
+                or selection["source"],
+                ds,
+            )
+        )
         and (is_market_wide(selection["source"], ds) or required.issubset(allowed))
         for ds in selection["datasets"]
     )

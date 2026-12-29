@@ -1,8 +1,11 @@
 """按计划执行结果诊断与恢复。只使用服务器保存的范围，不接受客户端传入证券。"""
 
 from collections import Counter, defaultdict
+from datetime import datetime
 
-from .catalog import candidates, resolve_targets
+from ..market.windows import ZONE
+from . import pools
+from .catalog import candidates
 
 
 def diagnose(db, code: str) -> dict | None:
@@ -24,8 +27,18 @@ def diagnose(db, code: str) -> dict | None:
             )
         ]
     providers = defaultdict(set)
-    for name, market, _ in resolve_targets(plan, symbols) if names else []:
-        providers[name].update(candidates(plan["source"], name, market))
+    for name, market, _ in (
+        pools.resolve(db, plan, symbols, datetime.now(ZONE).date(), fill="日线")[0]
+        if names
+        else []
+    ):
+        providers[name].update(
+            candidates(
+                plan.get("rules", {}).get(name, {}).get("source") or plan["source"],
+                name,
+                market,
+            )
+        )
     history = db.execute(
         """SELECT id,state,finished_at,error,payload->>'end' AS run_day,payload->'selection' AS plan,
            payload ?| ARRAY['repair','repairs','snapshot','member_day'] AS targeted
@@ -162,6 +175,7 @@ def retry_scope(db, code, base, plan):
         return None
     return {
         "base": base,
+        "fill": payload.get("fill"),
         "phases": dict(phases),
         "initialize": bool(payload.get("initialize")),
         "recurring": code == "universe"

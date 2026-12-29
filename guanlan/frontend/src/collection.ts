@@ -3,6 +3,7 @@ import { request } from "./api";
 import type { TaskScope } from "./types";
 
 export interface Selection extends TaskScope {
+  rules?: import("./components/PlanRules").Rules;
   all_members?: boolean;
   exchanges?: string[];
   datasets: string[];
@@ -14,6 +15,7 @@ export interface Selection extends TaskScope {
 }
 
 export interface Catalog {
+  layers?: Record<string,number>;
   auto_routes?: Record<string, Record<string, string[]>>;
   target_defaults?: Record<string, string[]>;
   target_kinds?: Record<string, string>;
@@ -78,6 +80,7 @@ export function hasExecutableTarget(
   );
   return plan.datasets.some((ds) => {
     if (catalog.public.includes(ds) || plan.source === "csv") return true;
+    if (plan.rules?.[ds]?.scope && !["inherit","watch"].includes(plan.rules[ds].scope!)) return true;
     const supported = catalog.options[ds]?.[plan.source] ?? [];
     return supported.some((m) => watchMarkets.has(m));
   });

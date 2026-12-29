@@ -256,7 +256,9 @@ export function ScheduleDiagnostics({
                     (task?.code === "universe"
                       ? "将按全市场名录执行，可能耗时较长。"
                       : "") +
-                    "按计划窗口补缺或刷新快照，不支持增量的来源可能重查。"
+                    (r.dataset==="日线" && ["dragon","union"].includes(task?.collection?.rules?.["日线"]?.scope??"")
+                      ? "将扩展到计划年限内的历史上榜股，合并上榜前 90 天至后 30 天窗口。自选并集中的自选股及精选股按计划年限补齐。"
+                      : "按计划窗口补缺或刷新快照，不支持增量的来源可能重查。")
                   }
                   disabled={busy || !r.sources.length}
                   onConfirm={() =>

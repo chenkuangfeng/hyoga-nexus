@@ -29,8 +29,8 @@ from .background import background
 from .collection import coverage, engine, licensed, monitor, quality, query, universe
 from .collection.catalog import Selection, supported
 from .config import Settings
-from .research.api import router as research_router
 from .dragon.service import router as dragon_router
+from .research.api import router as research_router
 from .review.api import router as review_router
 from .scoring.api import router as scoring_router
 from .screening.api import router as screening_router
@@ -484,6 +484,13 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     def list_schedules(db: Connection = authenticated):
         """返回所有计划任务的调度配置、运行状态与未来触发预览。"""
         return schedules.list_tasks(db)
+
+    @app.post("/api/v1/schedules/estimate")
+    def estimate_scope(data: Selection, db: Connection = authenticated):
+        """只读取本地授权范围与水位，不创建任务。"""
+        from .collection.pools import estimate
+
+        return estimate(db, data.model_dump(), datetime.now(market.ZONE).date())
 
     @app.post("/api/v1/schedules/preview")
     def preview_schedule(data: SchedulePreviewRequest, db: Connection = authenticated):

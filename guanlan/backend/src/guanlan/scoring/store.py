@@ -257,6 +257,7 @@ def calculate(
     rebuild: bool = False,
     automatic: bool = False,
     technical_counts: dict | None = None,
+    authorized: set[str] | None = None,
 ) -> dict:
     """手动限自选，自动包含共享日线，各版本共享技术指标写锁。可选 technical_counts 接收实际指标行数。"""
     if not db.execute(
@@ -278,6 +279,9 @@ def calculate(
         if not automatic
         else []
     )
+    # 计划执行器已核对配置快照，授权仅覆盖当前技术指标切片。
+    if authorized is not None and symbols and not automatic:
+        pool = sorted(set(symbols) & authorized)
     if symbols and set(symbols) - set(pool):
         raise ValueError("outside_watchlist")
     if automatic:

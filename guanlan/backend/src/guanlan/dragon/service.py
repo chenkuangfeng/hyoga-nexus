@@ -75,33 +75,9 @@ def refresh(source: Source, after: bool) -> None:
 def tick(cfg: Settings, now: datetime | None = None) -> None:
     """北京时间每分钟检查发布时点，缺失主版本允许独立补充。"""
     now = (now or datetime.now(ZONE)).astimezone(ZONE)
-    if not (time(9, 25) <= now.time() < time(9, 31) or now.hour >= 18):
-        return
-    for market in ("SH", "SZ", "BJ"):
-        with cfg.db() as db:
-            if not db.execute(
-                "SELECT pg_try_advisory_xact_lock(7022,hashtext(%s)) AS ok", (market,)
-            ).fetchone()["ok"]:
-                continue
-            editions = {
-                r["edition"]
-                for r in db.execute(
-                    "SELECT edition FROM dragon_report WHERE day=%s AND market=%s",
-                    (now.date(), market),
-                )
-            }
-            if "18:15" in editions and now.minute % 15:
-                continue
-            source = Source(db, market, now.date())
-            if not source.open:
-                continue
-            if now.hour >= 18:
-                for edition in ("18:00", "18:15"):
-                    if edition not in editions and now.time() >= time.fromisoformat(
-                        edition
-                    ):
-                        publish(source, edition)
-            refresh(source, now.hour >= 18)
+    from .plans import run_due
+
+    run_due(cfg, now, publish, refresh)
 
 
 def performance(rows: list) -> list:
@@ -145,6 +121,10 @@ class Alias(BaseModel):
 def router(authenticated, cfg: Settings) -> APIRouter:
     """个人登录后可回放或读取已发布报告；模型解释仅连接本机。"""
     api = APIRouter(prefix="/api/v1/dragon")
+
+    from .plans import register
+
+    register(api, authenticated)
 
     @api.post("/experiments")
     def experiment(

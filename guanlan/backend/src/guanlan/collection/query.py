@@ -35,14 +35,19 @@ def _serialize(val):
 
 def catalog():
     """提供统一的前端选项、独立表名、增量策略、来源状态与字段标签。"""
+    from .pools import layer
+
     return {
+        "layers": {ds: layer(ds) for ds in OWNER},
         "names": SOURCES,
         "auto_routes": {
             ds: {m: candidates("auto", ds, m) for m in available_markets("auto", ds)}
             for ds in OWNER
         },
         "target_defaults": DEFAULTS,
-        "target_kinds": {n: s.scope for n, s in DATASETS.items() if s.scope in DEFAULTS},
+        "target_kinds": {
+            n: s.scope for n, s in DATASETS.items() if s.scope in DEFAULTS
+        },
         "public": sorted(PUBLIC),
         "event_reports": {ds: len(reports) for ds, reports in REPORTS.items()},
         "groups": {k: v.split() for k, v in GROUPS.items()},
@@ -53,7 +58,10 @@ def catalog():
         "tables": DATASET_TABLES,
         "strategies": {ds: strategy_of(ds) for ds in OWNER},
         "options": {
-            ds: {p: available_markets(p, ds) for p in SOURCES if available_markets(p, ds)} for ds in OWNER
+            ds: {
+                p: available_markets(p, ds) for p in SOURCES if available_markets(p, ds)
+            }
+            for ds in OWNER
         },
         "fields": {ds: SCHEMA[ds]["fields"] for ds in OWNER},
     }
@@ -103,6 +111,13 @@ def browse_scope(
         return None
 
     today = datetime.now(ZONE).date()
+    rule = scope.get("rules", {}).get(dataset, {})
+    if rule:
+        scope = {
+            **scope,
+            "source": rule.get("source") or scope["source"],
+            "years": rule.get("years") or scope["years"],
+        }
     effective_markets = scope.get("markets") or markets(scope["source"], dataset)
     explicit_symbols = scope.get("symbols") or []
     if universe:
@@ -119,6 +134,15 @@ def browse_scope(
     elif is_market_wide(scope["source"], dataset):
         effective_markets = markets(scope["source"], dataset)
         effective_symbols = []
+    elif rule.get("scope", "inherit") != "inherit":
+        from .pools import resolve
+
+        watch = [r["symbol"] for r in db.execute("SELECT symbol FROM watchlist_item")]
+        targets, _ = resolve(
+            db, {**scope, "datasets": [dataset]}, watch, today, browse=True
+        )
+        effective_symbols = [s for _, _, group in targets for s in group]
+        effective_markets = [m for _, m, _ in targets]
     elif explicit_symbols:
         effective_symbols = explicit_symbols
     elif scope["source"] == "csv":

@@ -1,5 +1,6 @@
+import {ResearchPlans,scopes as ruleLabels} from "../components/PlanRules";
 import { ScheduleDiagnostics } from "../components/ScheduleDiagnostics";
-import { Popconfirm } from "antd";
+import { Collapse, Popconfirm } from "antd";
 import { JobPoller, JobProgress } from "../components/JobProgress";
 import { SourceManager } from "../components/SourceManager";
 import { datasetLabel, hasExecutableTarget, ready, useCatalog } from "../collection";
@@ -132,6 +133,11 @@ export function JobsPage({
     if (plan?.exchanges) return `${plan.exchanges.join(" / ")} · 近 ${plan.years} 年`;
     if (!plan) return "待配置";
     if (plan.source === "csv") return "本地 CSV";
+    if (plan.rules && Object.keys(plan.rules).length) {
+      const labels = plan.datasets.map(ds => catalog?.public.includes(ds)
+        ? "公共数据" : ruleLabels[plan.rules?.[ds]?.scope ?? "inherit"]);
+      return "分项配置 · " + [...new Set(labels)].join(" / ");
+    }
     const count = plan.datasets.filter((ds) => catalog?.public.includes(ds)).length;
     const scopes = [];
     if (count) scopes.push("全市场");
@@ -452,21 +458,72 @@ export function JobsPage({
         {sourcesOpen && <SourceManager names={catalog?.names} />}
       </Drawer>
       {!logsOnly ? (
-        <ProTable<ScheduleTask>
-          headerTitle="计划调度管理"
-          rowKey="code"
-          search={false}
-          pagination={false}
-          dataSource={schedules}
-          columns={scheduleColumns}
-          scroll={{ x: 960 }}
-          options={{
-            reload: onRefresh,
-            density: true,
-            setting: true,
-          }}
-          locale={{ emptyText: "暂无已注册的计划任务" }}
-        />
+        <Space direction="vertical" style={{ width: "100%" }} size="middle">
+          {[
+            {
+              name: "基础与行情",
+              groups: [
+                ["基础数据", "reference"],
+                ["实时行情", "quotes", "realtime"],
+                ["行情与技术指标", "universe", "prices"],
+              ],
+            },
+            {
+              name: "研究数据",
+              groups: [
+                ["资金与榜单", "flows"],
+                ["基本面与事件", "reports", "events", "media"],
+                ["宏观与板块", "macro", "boards"],
+                ["基金与跨市场", "funds", "cross"],
+              ],
+            },
+          ].map((section) => (
+            <div key={section.name}>
+              <Typography.Title level={5}>{section.name}</Typography.Title>
+              <Collapse
+                items={section.groups.map(([title, ...codes]) => {
+                  const rows = schedules.filter((t) => codes.includes(t.code));
+                  return {
+                    key: title,
+                    label: (
+                      <Space wrap>
+                        <strong>{title}</strong>
+                        <Tag>
+                          {rows.filter((r) => r.enabled).length} / {rows.length} 启用
+                        </Tag>
+                        <Typography.Text type="secondary">
+                          {rows.map((r) => r.name).join(" · ")}
+                        </Typography.Text>
+                        {rows.some((r) => r.active_job) && (
+                          <Tag color="processing">执行中</Tag>
+                        )}
+                      </Space>
+                    ),
+                    children: (
+                      <ProTable<ScheduleTask>
+                        headerTitle={title}
+                        rowKey="code"
+                        search={false}
+                        pagination={false}
+                        dataSource={rows}
+                        columns={scheduleColumns}
+                        scroll={{ x: 960 }}
+                        options={{
+                          reload: onRefresh,
+                          density: true,
+                          setting: true,
+                        }}
+                        locale={{ emptyText: "暂无已注册的计划任务" }}
+                      />
+                    ),
+                  };
+                })}
+              />
+            </div>
+          ))}
+          <Typography.Title level={5}>智能分析</Typography.Title>
+          <ResearchPlans />
+        </Space>
       ) : (
         <ProTable<Job>
           headerTitle="最近执行日志"

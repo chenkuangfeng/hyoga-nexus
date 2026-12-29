@@ -7,7 +7,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from . import schedules
-from .collection import engine
+from .collection import engine, pools
 from .config import Settings
 
 
@@ -87,6 +87,8 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
                WHERE code=%s""",
             (current, next_at, row["code"]),
         )
+
+    pools.follow_today(db, current.astimezone(ZoneInfo(schedules.DEFAULT_TIMEZONE)))
 
 
 def claim(db: Connection) -> dict | None:

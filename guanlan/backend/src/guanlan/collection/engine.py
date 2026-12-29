@@ -28,6 +28,7 @@ from . import (
     feeds,
     indicators,
     licensed,
+    pools,
     query,
     recovery,
     reliability,
@@ -74,6 +75,7 @@ def enqueue(
     retry_from=None,
     fill=None,
     now=None,
+    follow=None,
 ):
     """空选择、无匹配自选股或已有在途任务时不创建第二份工作。"""
     row = db.execute(
@@ -102,6 +104,8 @@ def enqueue(
     now = now or datetime.now(ZONE)
     if initialize and (code != "universe" or trigger != "manual"):
         return None
+    # 收盘后允许已授权计划在研究发布前取得当天行情。
+    close_day = now.date() if now.hour >= 16 else cutoff(now)
     watch_symbols = []
     if repairs:
         if selection["source"] == "csv" or "日线" not in selection["datasets"]:
@@ -137,7 +141,7 @@ def enqueue(
         watch_symbols = universe.quote_targets(db, selection["exchanges"], now, trigger == "scheduled")
     elif code == "universe":
         watch_symbols = universe.targets(
-            db, selection, cutoff(now), initialize, scheduled=trigger == "scheduled"
+            db, selection, close_day, initialize, scheduled=trigger == "scheduled"
         )
         if not watch_symbols:
             return None
@@ -152,16 +156,33 @@ def enqueue(
             r["symbol"]
             for r in db.execute("SELECT symbol FROM watchlist_item ORDER BY symbol FOR SHARE").fetchall()
         ]
-    targets = recovery.restrict(resolve_targets(selection, watch_symbols), retry)
+    fill = fill or (retry or {}).get("fill")
+    shared = {}
+    targets, ranges = pools.resolve(
+        db, selection, watch_symbols, now.date(), fill=fill, shared=shared
+    )
+    if follow:
+        targets = [
+            (ds, m, matched)
+            for ds, m, group in targets
+            if (matched := sorted(set(group).intersection(follow.get(ds, []))))
+        ]
+    targets = recovery.restrict(targets, retry)
     if not targets or (fill and not any(ds == fill for ds, _, _ in targets)):
         return None
     payload = {
-        "daily_end": str(cutoff(now)),
+        "daily_end": str(close_day),
         "selection": selection,
         "watchlist_symbols": watch_symbols,
         "rate": config["requests_per_minute"],
         "end": str(now.date()),
     }
+    if selection.get("rules"):
+        payload["resolved"] = [t for t in targets if not fill or t[0] == fill]
+        if ranges:
+            payload["windows"] = {
+                s: [[str(a), str(b)] for a, b in pairs] for s, pairs in ranges.items()
+            }
     if code == "quotes":
         payload["market_symbols"] = payload.pop("watchlist_symbols")
     if code == "universe":
@@ -237,6 +258,18 @@ def enqueue(
     ).fetchone()
     if job and code in ("universe", "quotes"):
         universe.register_shared(db, selection, watch_symbols)
+    if job and payload.get("resolved"):
+        for ds, _, group in targets:
+            group = sorted(shared.get(ds, set()).intersection(group))
+            if group and (not fill or ds == fill):
+                db.execute(
+                    "INSERT INTO shared_security SELECT unnest(%s::text[]) ON CONFLICT DO NOTHING",
+                    (group,),
+                )
+                db.execute(
+                    "INSERT INTO shared_dataset SELECT unnest(%s::text[]),%s ON CONFLICT DO NOTHING",
+                    (group, ds),
+                )
     if not job:
         job = db.execute(
             "SELECT id FROM job WHERE schedule_code=%s AND request_key=%s", (code, key)
@@ -270,10 +303,14 @@ def _stock_groups(db, symbol: str, groups: set[str] | None) -> dict[str, dict]:
         if plan.get("symbols") and symbol not in plan["symbols"]:
             continue
         selected = {
-            ds for ds in plan["datasets"]
+            ds
+            for ds in plan["datasets"]
             if row["code"] in OWNERS.get(ds, ())
             and not is_market_wide("auto", ds)
-            and market in available_markets(plan["source"], ds)
+            and market
+            in available_markets(
+                plan.get("rules", {}).get(ds, {}).get("source") or plan["source"], ds
+            )
             and market in available_markets("auto", ds)
         }
         if selected:
@@ -282,7 +319,26 @@ def _stock_groups(db, symbol: str, groups: set[str] | None) -> dict[str, dict]:
                 "rate": row["rate"] or 60, "retries": plan.get("retries", 1),
                 "retry_delay": plan.get("retry_delay", 2),
             }
-            result[row["code"]] = dict.fromkeys(selected, policy)
+            if plan.get("rules"):
+                selected &= {
+                    ds
+                    for ds, _, group in pools.resolve(
+                        db, plan, [symbol], datetime.now(ZONE).date()
+                    )[0]
+                    if symbol in group
+                }
+            if selected:
+                result[row["code"]] = {
+                    ds: {
+                        **policy,
+                        **{
+                            k: v
+                            for k, v in plan.get("rules", {}).get(ds, {}).items()
+                            if k in ("source", "years") and v
+                        },
+                    }
+                    for ds in selected
+                }
     return result
 
 
@@ -426,6 +482,8 @@ def guard(db, task, progress):
         raise Stopped
     if members := payload.get("recovery_members"):
         batch = task.get("recovery_batch", list(members))
+        if payload.get("resolved"):
+            batch = [s for s in batch if s in members]
         current = db.execute(
             "SELECT symbol,added_at FROM watchlist_item WHERE symbol=ANY(%s) ORDER BY symbol FOR SHARE",
             (batch,),
@@ -1298,7 +1356,10 @@ def run(cfg, task):
         stock = repair["symbol"]
         targets = [("日线", stock.split(".")[0], [stock])]
     else:
-        targets = recovery.restrict(resolve_targets(plan, watch_symbols), retry)
+        if "resolved" in task["payload"]:
+            targets = task["payload"]["resolved"]
+        else:
+            targets = recovery.restrict(resolve_targets(plan, watch_symbols), retry)
         if fill := task["payload"].get("fill"):
             targets = [t for t in targets if t[0] == fill]
     parts = []
@@ -1328,7 +1389,9 @@ def run(cfg, task):
             # 固定来源也须逐股确认；其他股票有返回不能替缺失证券推进水位。
             parts.extend((ds, m, [s], s) for s in syms)
             continue
-        if ds in events.REPORTS and plan["source"] in ("auto", "eastmoney"):
+        if ds in events.REPORTS and (
+            plan.get("rules", {}).get(ds, {}).get("source") or plan["source"]
+        ) in ("auto", "eastmoney"):
             exchanges = event_markets.setdefault(ds, [])
             exchanges.append(m)
             if len(exchanges) > 1:
@@ -1409,6 +1472,17 @@ def run(cfg, task):
                 task["recovery_batch"] = symbols
             if "quote_members" in task["payload"]:
                 task["quote_batch"] = symbols
+            if task["payload"].get("resolved"):
+                original = task["payload"]["selection"]
+                rule = original["rules"].get(ds, {})
+                plan = {
+                    **original,
+                    "source": rule.get("source") or original["source"],
+                    "years": rule.get("years") or original["years"],
+                }
+                start = start_date(end, plan["years"])
+                gap_end = date.fromisoformat(task["payload"]["daily_end"])
+                gap_start = start_date(gap_end, plan["years"])
             if policies:
                 policy = policies[ds]
                 plan = {**task["payload"]["selection"], **policy}
@@ -1558,30 +1632,67 @@ def run(cfg, task):
             if symbol and ds == "日线" and not repair and plan["source"] != "csv":
                 with cfg.db() as db:
                     shared = (
-                        single or wide or bool(task["payload"].get("fill"))
+                        single
+                        or wide
+                        or bool(
+                            task["payload"].get("fill")
+                            or task["payload"].get("resolved")
+                        )
                         or db.execute(
-                            "SELECT 1 FROM shared_dataset WHERE symbol=%s AND dataset='日线'", (symbol,)
+                            "SELECT 1 FROM shared_dataset WHERE symbol=%s AND dataset='日线'",
+                            (symbol,),
                         ).fetchone()
                     )
-                    if shared:
-                        task["daily_ranges"] = universe.scheduled_gaps(
-                            db, ds, symbol, gap_start, gap_end, single=not wide, force=force,
-                        ) if recurring or single or (not wide and task["payload"].get("fill")) else universe.missing(
-                            db,
-                            symbol,
-                            date.fromisoformat(task["payload"]["daily_end"]),
-                            plan["years"],
-                            initialize if wide else True,
-                            task.get("status_calendars", {}).get(market),
+                    if ds_windows := task["payload"].get("windows", {}).get(symbol):
+                        task["daily_ranges"] = [
+                            interval
+                            for a, b in ds_windows
+                            for interval in universe.scheduled_gaps(
+                                db,
+                                ds,
+                                symbol,
+                                date.fromisoformat(a),
+                                min(gap_end, date.fromisoformat(b)),
+                                single=True,
+                            )
+                        ]
+                    elif shared:
+                        task["daily_ranges"] = (
+                            universe.scheduled_gaps(
+                                db,
+                                ds,
+                                symbol,
+                                gap_start,
+                                gap_end,
+                                single=not wide,
+                                force=force,
+                            )
+                            if recurring
+                            or single
+                            or (
+                                not wide
+                                and (
+                                    task["payload"].get("fill")
+                                    or task["payload"].get("resolved")
+                                )
+                            )
+                            else universe.missing(
+                                db,
+                                symbol,
+                                date.fromisoformat(task["payload"]["daily_end"]),
+                                plan["years"],
+                                initialize if wide else True,
+                                task.get("status_calendars", {}).get(market),
+                            )
                         )
-                        if not task["daily_ranges"]:
-                            item["skipped"] = "covered"
-                            try:
-                                guard(db, task, progress)
-                            except Stopped:
-                                item["error"] = "scope_changed"
-                                break
-                            continue
+                    if shared and not task["daily_ranges"]:
+                        item["skipped"] = "covered"
+                        try:
+                            guard(db, task, progress)
+                        except Stopped:
+                            item["error"] = "scope_changed"
+                            break
+                        continue
             if repair:
                 # 排队期间可能已被其他任务补齐，或日历、停牌及挂牌资料已有修订。
                 day = date.fromisoformat(repair["day"])
@@ -1610,16 +1721,27 @@ def run(cfg, task):
                 try:
                     with cfg.db() as db:
                         guard(db, task, progress)
-                        if not symbol or not db.execute(
-                            "SELECT 1 FROM watchlist_item WHERE symbol=%s FOR SHARE", (symbol,)
-                        ).fetchone():
+                        custom_pool = plan.get("rules", {}).get(ds, {}).get(
+                            "scope", "inherit"
+                        ) not in ("watch", "inherit")
+                        if not symbol or (
+                            not custom_pool
+                            and not db.execute(
+                                "SELECT 1 FROM watchlist_item WHERE symbol=%s FOR SHARE",
+                                (symbol,),
+                            ).fetchone()
+                        ):
                             raise Stopped
                         active = version_row(db)
                         outcome = calculate(
-                            db, active["version"], Rules.model_validate(active["config"]),
-                            date.fromisoformat(task["payload"]["daily_end"]), [symbol],
+                            db,
+                            active["version"],
+                            Rules.model_validate(active["config"]),
+                            date.fromisoformat(task["payload"]["daily_end"]),
+                            [symbol],
                             rebuild=task["payload"].get("rebuild_technical", False),
                             technical_counts=item,
+                            authorized=set(symbols) if custom_pool else None,
                         )
                         guard(db, task, progress)
                     if outcome.get("busy"):

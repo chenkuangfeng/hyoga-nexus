@@ -1,3 +1,4 @@
+import {Estimate, PlanRules, type Rules} from "./PlanRules";
 import { useSources } from "./SourceManager";
 import { datasetLabel, onlineDatasetsForGroup, ready, useCatalog } from "../collection";
 import { useEffect, useMemo, useState } from "react";
@@ -132,6 +133,10 @@ export function ScheduleConfigDrawer({
     });
   }, [allChoices, onlineChoices, catalog, source]);
 
+  const [rules,setRules]=useState<Rules>({});
+  const custom = !wide && !task?.collection?.symbols?.length && !task?.collection?.markets?.length;
+  const activeRules = Object.fromEntries(Object.entries(rules).filter(([ds])=>custom && datasets.includes(ds)));
+  const customized=Object.keys(activeRules).length>0;
   const plan = useMemo(
     () => ({ source, datasets, years }),
     [source, datasets, years],
@@ -156,7 +161,8 @@ export function ScheduleConfigDrawer({
   const accountError = !account ? "" : sources?.options.disabled.includes(source)
     ? "该平台已停用，请在来源管理中启用"
     : !account.can_save || !account.configured ? "请先在来源管理中配置平台凭据" : "";
-  const scopeError = accountError || (wide && (!exchanges.length || !datasets.includes(requiredDataset) ||
+  const badRule=Object.values(activeRules).some(r=>r.scope==="board"?!r.board?.trim():r.scope==="stocks"&&(!r.stocks?.length||r.stocks.some(s=>!/^((SH|SZ|BJ)\.\d{6}|HK\.\d{5})$/.test(s))));
+  const scopeError = (badRule?"请填写板块名称或有效股票代码":"") || accountError || (wide && (!exchanges.length || !datasets.includes(requiredDataset) ||
     exchanges.some(m => !catalog?.options[requiredDataset]?.[source]?.includes(m)) ||
     datasets.some(ds => !exchanges.some(m => catalog?.options[ds]?.[source]?.includes(m))))
     ? "请选择" + requiredDataset + "和来源支持的市场，每个数据集至少匹配一个市场" : invalidKind ? "请填写 1 至 20 个" + targetLabels[invalidKind] + "，代码为六位数字" : catalog && !onlineChoices.length
@@ -191,6 +197,7 @@ export function ScheduleConfigDrawer({
         ? task.collection.source
         : "auto";
     setSource(initialSource);
+    setRules(task.collection?.rules??{});
     const savedDatasets = (task.collection?.datasets ?? []).filter((d) =>
       !onlineChoices.length || onlineChoices.includes(d),
     );
@@ -283,8 +290,9 @@ export function ScheduleConfigDrawer({
         retry_delay: delay,
         ...(wide ? { exchanges } : {}),
         ...(expanded ? { all_members: true } : {}),
-        markets: [],
-        symbols: [],
+        ...(customized?{rules:activeRules}:{}),
+        markets: task.collection?.markets??[],
+        symbols: task.collection?.symbols??[],
         years,
       },
       ...(task.network ? { requests_per_minute: rate } : {}),
@@ -297,7 +305,7 @@ export function ScheduleConfigDrawer({
   };
 
   // 合并顺序完全相同的市场，候选顺序由后端与执行器共用。
-  const routes = source !== "auto" ? [] : datasets.flatMap((ds) => {
+  const routes = datasets.filter(ds=>(activeRules[ds]?.source || source)==="auto").flatMap((ds) => {
     const groups = new Map<string, string[]>();
     for (const [market, providers] of Object.entries(catalog?.auto_routes?.[ds] ?? {})) {
       if (!providers.length) continue;
@@ -399,7 +407,7 @@ export function ScheduleConfigDrawer({
             validateStatus={scopeError ? "error" : undefined}
             help={
               scopeError ||
-              (quotes ? "按本地 A 股名录向腾讯批量请求，每批最多 50 只。每股仅保留最新报价。" : wide ? "估值含市值，财务指标含 ROE、净利率等，资金分档为个股资金流。各项仅采集来源支持的市场。" : "公共数据按来源支持的市场采集，个股数据匹配我的自选。")
+              (quotes ? "按本地 A 股名录向腾讯批量请求，每批最多 50 只。每股仅保留最新报价。" : wide ? "估值含市值，财务指标含 ROE、净利率等，资金分档为个股资金流。各项仅采集来源支持的市场。" : "公共数据按来源支持的市场采集，个股数据默认匹配我的自选。")
             }
           >
             <Select
@@ -469,7 +477,8 @@ export function ScheduleConfigDrawer({
             <Select mode="multiple" aria-label="全市场范围" value={exchanges} onChange={setExchanges}
               options={["沪市 A 股","深市 A 股","北交所"].map((label,i)=>({label,value:["SH","SZ","BJ"][i]}))}/>
           </Form.Item>}
-          {!wide && hasStockDataset && (
+          {custom && catalog && datasets.length>0 && <PlanRules catalog={catalog} plan={{...plan,rules:activeRules}} change={setRules}/>}
+          {custom && !customized && hasStockDataset && (
             <Alert
               type={watchSymbols.length ? "info" : "warning"}
               showIcon
@@ -539,14 +548,15 @@ export function ScheduleConfigDrawer({
             </Form.Item>
           )}
 
-          {!wide && !expanded && <Form.Item>
+          {!expanded && <Form.Item>
             <Button
               disabled={Boolean(scopeError)}
               onClick={() => setShowScope(!showScope)}
             >
               {showScope ? "收起范围估算" : "预览采集范围"}
             </Button>
-            {showScope && !scopeError && (
+            {showScope && !scopeError && <Estimate plan={{...plan,...(wide?{exchanges}:{}),rules:activeRules,symbols:task.collection?.symbols,markets:task.collection?.markets}} rate={rate}/>}
+            {showScope && !scopeError && !customized && !wide && (
               <ScopePreview
                 source={source}
                 datasets={datasets}
@@ -762,7 +772,7 @@ function ScopePreview({
 }) {
   const end = new Date(Date.now() + 8 * 3600000);
   const daily = datasets.includes("日线") && ["auto", "tencent"].includes(source);
-  if (daily && datasets.length === 1 && end.getUTCHours() < 18) {
+  if (daily && datasets.length === 1 && end.getUTCHours() < 16) {
     end.setUTCDate(end.getUTCDate() - 1);
   }
   const start = new Date(end);
