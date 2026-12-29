@@ -18,9 +18,9 @@ class Gap(Exception):
     """必需输入不足，调用方应保留上次成功报告并允许补齐后重试。"""
 
 
-    markets = MARKETS if include_bj else {"SH", "SZ"}
 def calendar(db, end, include_bj=True):
     """所选市场交易日须一致，拒绝使用行情最新日倒推应发布日期。"""
+    markets = MARKETS if include_bj else {"SH", "SZ"}
     rows = db.execute(
         """SELECT business_date, array_agg(DISTINCT market) markets,
         bool_and(is_open) opened,bool_or(is_open) any_open FROM trade_calendar
