@@ -136,6 +136,7 @@ def test_personal_and_draft(cfg, monkeypatch):
 
     pytest.importorskip("lightgbm")
     from guanlan.quant import assistant
+    from guanlan.quant.factors import BASE
     from guanlan.quant.personal import train
     from guanlan.quant.training import install, market
     from guanlan.selection.engine import Rules
@@ -153,7 +154,7 @@ def test_personal_and_draft(cfg, monkeypatch):
             "INSERT INTO quant_experiment(request,state,result) VALUES('{}','done','{\"passed\":true}')"
         )
         history = [
-            [i, str(d), v, v * 2]
+            [i, str(d), 0.0, v, [v * 3] * len(BASE)]
             for i, (d, v) in enumerate(
                 zip(
                     inputs[0]["close"].index,
@@ -223,3 +224,45 @@ def test_abandoned_job(cfg, monkeypatch):
             r["state"]
             for r in db.execute("SELECT state FROM quant_experiment ORDER BY id")
         ] == ["error", "done"]
+
+
+def test_personal_direct_history():
+    """通用预测变化不能改变个股拟合，旧版样本须重训。"""
+    import pytest
+
+    pytest.importorskip("lightgbm")
+    from guanlan.quant.factors import BASE
+    from guanlan.quant.personal import train
+    from guanlan.selection.store import Gap
+
+    rows = [
+        [i, str(i), None if i < 80 else 0.0, (i % 2) * 0.02, [i % 2] * len(BASE)]
+        for i in range(160)
+    ]
+    with pytest.raises(Gap, match="重新训练"):
+        train([r[:4] for r in rows])
+    report, model, _ = train(rows)
+    assert report["passed"]
+    for r in rows:
+        r[2] = 0.03
+    assert train(rows)[1] == model
+
+
+def test_personal_legacy_fallback():
+    """旧版即使仍标记启用，也不能参与当日预测。"""
+    import pytest
+
+    pytest.importorskip("lightgbm")
+    from guanlan.quant.personal import apply
+    from guanlan.quant.training import digest
+
+    artifact = {"contract": "ridge-v1"}
+
+    class Database:
+        def execute(self, query, params):
+            return [{"scope": "A", "artifact": artifact, "digest": digest(artifact)}]
+
+    values = {"A": {"base": 0.01, "total": 0.01}}
+    apply(Database(), 1, values, {})
+    assert values["A"]["total"] == 0.01
+    assert "warning" in values["A"]

@@ -1,47 +1,46 @@
-"""按证券验证历史预测偏差。只使用通用模型已结算的逐折未见样本。"""
+"""从单股历史量价直接预测五日超额收益，通用分仅作验证对照与回退。"""
 
 from statistics import fmean
 
 import numpy as np
 
 from ..selection.store import Gap
+from .factors import BASE
 from .models import fit_model, infer, project, training_days
 from .training import read_model
 
-
-def inputs(predictions):
-    """只使用当时可见的通用预估及其幅度。"""
-    return project([[v, abs(v)] for v in predictions])
+CONTRACT = "personal-excess-5-v2"
 
 
 def train(rows):
-    """用保留的末段比较零修正、固定偏差与 Ridge。验收按非重叠交易日抽样。"""
+    """按时间切分单股样本，隔离跨段标签，在非重叠窗口比较三种预测。"""
+    if any(len(r) != 5 or len(r[4]) != len(BASE) for r in rows):
+        raise Gap("缺少个股历史特征，请重新训练并启用通用模型")
     if len(rows) < 120:
-        raise Gap(f"样本外已结算 {len(rows)} 条，个股修正至少需要 120 条")
+        raise Gap(f"个股已结算 {len(rows)} 条，至少需要 120 条")
     split = int(0.7 * len(rows))
     development = training_days(rows, split, "personal")
     test = []
     for row in rows[split:]:
-        if not test or row[0] - test[-1][0] >= 5:
+        if row[2] is not None and (not test or row[0] - test[-1][0] >= 5):
             test.append(row)
     if len(test) < 8:
         raise Gap("非重叠验证窗口不足 8 个")
-    train_y = np.array([x[3] - x[2] for x in development])
-    x = inputs(r[2] for r in development)
-    center = x.mean(axis=0)
-    std = x.std(axis=0).clip(0.0001)
-    model = fit_model((x - center) / std, train_y, algo="Ridge")
-    residual = np.array([x[3] - x[2] for x in test])
-    z = (inputs(r[2] for r in test) - center) / std
-    yhat = infer(model, z)
-    base = float(np.abs(residual).mean())
-    constant = float(np.abs(residual - train_y.mean()).mean())
-    error = float(np.abs(residual - yhat).mean())
-    improvement = np.abs(residual) - np.abs(residual - yhat)
+    train_y = np.array([r[3] for r in development])
+    model = fit_model(project([r[4] for r in development]), train_y)
+    actual = np.array([r[3] for r in test])
+    yhat = infer(model, project([r[4] for r in test]))
+    baseline = np.abs(actual - np.array([r[2] for r in test]))
+    errors = np.abs(actual - yhat)
+    base = float(baseline.mean())
+    constant = float(np.abs(actual - train_y.mean()).mean())
+    error = float(errors.mean())
+    improvement = baseline - errors
     segments = [float(np.mean(part)) for part in np.array_split(improvement, 2)]
     passed = error < min(base, constant) and min(segments) > 0
     result = {
         "task": "personal",
+        "contract": CONTRACT,
         "count": len(rows),
         "test_count": len(test),
         "start": test[0][1],
@@ -51,16 +50,14 @@ def train(rows):
         "segments": segments,
         "passed": passed,
         "history": [
-            {"day": r[1], "actual": r[3], "base": r[2], "total": r[2] + float(delta)}
-            for r, delta in zip(test, yhat, strict=True)
+            {"day": r[1], "actual": r[3], "base": r[2], "total": float(score)}
+            for r, score in zip(test, yhat, strict=True)
         ],
     }
     artifact = {
-        "contract": "ridge-v1",
-        "center": center.tolist(),
-        "scale": std.tolist(),
-        "coef": model.coef_.tolist(),
-        "intercept": float(model.intercept_),
+        "contract": CONTRACT,
+        "features": list(BASE),
+        "model": model.model_to_string(),
     }
     return result, artifact, {}
 
@@ -72,12 +69,14 @@ def fit_personal(db, parent, symbol):
         (parent, symbol),
     ).fetchone()
     if not row:
-        raise Gap("该证券没有对应版本的通用模型样本外预测")
+        raise Gap("该证券没有已结算的历史样本")
     return train(row["samples"])
 
 
-def apply(db, parent, values):
-    """单股修正损坏不得影响其余股票。未启用时沿用通用分。"""
+def apply(db, parent, values, features):
+    """按代码匹配当日特征，单股失败保留通用分。"""
+    import lightgbm as lgb
+
     for row in db.execute(
         "SELECT * FROM quant_model WHERE parent=%s AND scope=ANY(%s) AND active",
         (parent, list(values)),
@@ -85,18 +84,18 @@ def apply(db, parent, values):
         item = values[row["scope"]]
         try:
             params = read_model(row)
-            if params["contract"] != "ridge-v1":
-                raise Gap("修正版本不兼容")
-            z = (inputs([item["base"]])[0] - params["center"]) / params["scale"]
-            correction = float(z @ params["coef"] + params["intercept"])
-            if not np.isfinite(correction):
-                raise Gap("修正结果缺失")
+            if params["contract"] != CONTRACT or params["features"] != list(BASE):
+                raise Gap("个股版本不兼容")
+            model = lgb.Booster(model_str=params["model"])
+            score = float(infer(model, project([features[row["scope"]]]))[0])
+            if not np.isfinite(score):
+                raise Gap("个股结果缺失")
             item.update(
-                correction=correction,
-                total=item["base"] + correction,
+                correction=score - item["base"],
+                total=score,
                 personal=row["id"],
             )
-        except (Gap, ValueError, KeyError, TypeError):
+        except (Gap, ValueError, KeyError, TypeError, lgb.basic.LightGBMError):
             item["warning"] = "修正不可用，保留通用预测"
 
 

@@ -16,6 +16,7 @@ const pct = (v?: number | null) =>
   v == null ? "—" : (v * 100).toFixed(2) + "%";
 type Sample = { day: string; actual: number; base: number; total: number };
 export type PersonalResult = {
+  contract?: string;
   count: number;
   test_count: number;
   start: string;
@@ -50,16 +51,18 @@ type Profile = {
     { count: number; settled: number; mean: number; win: number }
   >;
 };
-/** 通用误差、均值修正和 Ridge 使用同一组独立观测。 */
-export function ResidualReport({ data }: { data: PersonalResult }) {
+/** 按版本区分历史报告中的比较基准。 */
+export function PersonalReport({ data }: { data: PersonalResult }) {
+  const direct = data.contract === "personal-excess-5-v2";
+  const benchmark = direct ? "个股历史均值" : "固定偏差";
   return (
     <Flex vertical gap={12}>
       <Alert
         type={data.passed ? "success" : "warning"}
         message={
           data.passed
-            ? "通过修正实验，可在模型管理中审核"
-            : "修正未稳定优于通用预测及固定偏差"
+            ? direct ? "通过个股实验，可在模型管理中审核" : "历史版本，请重新训练"
+            : "未稳定优于通用预测及" + benchmark
         }
         description={
           "历史样本 " +
@@ -72,8 +75,8 @@ export function ResidualReport({ data }: { data: PersonalResult }) {
         }
       />
       <Typography.Text>
-        平均绝对误差 · 通用 {pct(data.base)} / 固定偏差 {pct(data.constant)} /
-        个股修正 {pct(data.error)}
+        平均绝对误差 · 通用 {pct(data.base)} / {benchmark} {pct(data.constant)} /
+        个股预测 {pct(data.error)}
       </Typography.Text>
       <Table
         rowKey="day"
@@ -90,7 +93,7 @@ export function ResidualReport({ data }: { data: PersonalResult }) {
     </Flex>
   );
 }
-/** 从当前证券按需申请训练。个股只读取已启用父版本的样本外记录。 */
+/** 从当前证券按需申请训练。个股只读取已启用父版本的历史量价样本。 */
 export function PersonalQuant({ symbol }: { symbol: string }) {
   const { message } = App.useApp();
   const profile = useQuery({
@@ -122,23 +125,24 @@ export function PersonalQuant({ symbol }: { symbol: string }) {
       >
         <Space wrap>
           <Tag>{market ? "通用模型 #" + market.id : "无通用模型"}</Tag>
-          <Tag>{personal ? "个股修正 #" + personal.id : "未启用修正"}</Tag>
+          <Tag>{personal ? "个股模型 #" + personal.id : "未启用个股模型"}</Tag>
           <Button
             type="primary"
             disabled={!market || busy}
             loading={submit.isPending}
             onClick={() => submit.mutate()}
           >
-            训练个股修正
+            训练个股模型
           </Button>
           <a href="#/quant">模型管理</a>
         </Space>
+        <Typography.Text type="secondary">用该股历史量价训练 LightGBM，预测未来五日同池超额收益。修正值为个股预测与通用预测之差。</Typography.Text>
         {profile.error ? (
           <Alert type="error" message={profile.error.message} />
         ) : !market ? (
           <Alert
             type="info"
-            message="请先在量化研究中训练并审核通用模型。建议使用至少 300 个交易日，为个股留出足够的样本外记录。"
+            message="请先在量化研究中训练并审核通用模型。建议使用至少 300 个交易日，为个股留出足够的历史量价样本。"
           />
         ) : null}
         {latest && (
@@ -151,7 +155,7 @@ export function PersonalQuant({ symbol }: { symbol: string }) {
                   ? "已取消"
                   : (latest.error ?? "已完成")}
             </Typography.Paragraph>
-            {latest.result && <ResidualReport data={latest.result} />}
+            {latest.result && <PersonalReport data={latest.result} />}
           </>
         )}
       </Card>

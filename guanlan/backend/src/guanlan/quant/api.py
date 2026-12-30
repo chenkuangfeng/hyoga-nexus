@@ -207,6 +207,15 @@ def router(authenticated, cfg):
             WHERE m.id=%s FOR UPDATE""",
             (job,),
         ).fetchone()
+        from .personal import CONTRACT
+
+        if (
+            enabled
+            and row
+            and row["parent"]
+            and row["artifact"].get("contract") != CONTRACT
+        ):
+            raise HTTPException(409, "quant_review")
         if not row or (enabled and not row["result"].get("passed")):
             raise HTTPException(409, "quant_review")
         if (

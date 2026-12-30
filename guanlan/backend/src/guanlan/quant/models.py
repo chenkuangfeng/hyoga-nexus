@@ -18,7 +18,7 @@ class Task:
 TASKS = {
     "dragon": Task("龙虎榜", 2, "盈利概率、收益及尾部风险", "LightGBM + CatBoost"),
     "market": Task("通用模型", 5, "同池等权超额收益", "LightGBM"),
-    "personal": Task("个股修正", 5, "通用模型样本外残差", "Ridge"),
+    "personal": Task("个股模型", 5, "单股五日同池超额收益", "LightGBM"),
 }
 
 
@@ -50,10 +50,6 @@ def fit_model(x, y, *, algo="LightGBM", binary=False):
             allow_writing_files=False,
             random_seed=42,
         ).fit(x, y)
-    if algo == "Ridge":
-        from sklearn.linear_model import Ridge
-
-        return Ridge(alpha=20.0).fit(x, y)
     if algo != "LightGBM":
         raise ValueError("未知学习器")
     from lightgbm import LGBMClassifier, LGBMRegressor

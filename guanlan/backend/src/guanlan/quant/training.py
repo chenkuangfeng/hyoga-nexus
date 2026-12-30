@@ -94,13 +94,19 @@ def market(db, inputs, rules):
         "contract": "excess-5-v1",
         "rules": rules.model_dump(exclude={"automatic"}),
     }
-    # 仅保存逐折未参与该次拟合的历史预测，便于个股修正复用，无需重训全市场。
+    # 冻结各股有效历史。早期没有样本外预测的日期只供个股拟合。
     history = {}
     for j, symbol in enumerate(labels.columns):
-        ids = np.flatnonzero(np.isfinite(predictions[:, j]) & good[:, j])
+        ids = np.flatnonzero(good[:, j])
         if len(ids):
             history[symbol] = [
-                [int(i), str(dates[i]), float(predictions[i, j]), float(y[i, j])]
+                [
+                    int(i),
+                    str(dates[i]),
+                    number(predictions[i, j]),
+                    float(y[i, j]),
+                    x[i, j].tolist(),
+                ]
                 for i in ids
             ]
     passed = (

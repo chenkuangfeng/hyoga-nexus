@@ -1,4 +1,4 @@
-import { ResidualReport, type PersonalResult } from "./PersonalQuant";
+import { PersonalReport, type PersonalResult } from "./PersonalQuant";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -120,7 +120,7 @@ function Output({ job }: { job: Job & { result: Result } }) {
   if (job.error) return <Alert type="warning" message={job.error} />;
   if (!r)
     return <Alert message={states[job.state] + " · 请确认 Worker 已运行"} />;
-  if (p.kind === "personal") return <ResidualReport data={r} />;
+  if (p.kind === "personal") return <PersonalReport data={r} />;
   if (p.kind === "market")
     return (
       <Flex vertical gap={12}>

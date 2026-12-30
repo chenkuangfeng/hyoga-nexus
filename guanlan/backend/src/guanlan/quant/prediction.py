@@ -73,7 +73,7 @@ def predict(db, days, report):
             }
             from .personal import apply
 
-            apply(db, version["id"], values)
+            apply(db, version["id"], values, dict(zip(values, x, strict=True)))
             # 在副本上施加相同的风控和行业限制，分数相同时保留原始顺序。
             rules = Rules.model_validate(report["rules"])
             groups = {
