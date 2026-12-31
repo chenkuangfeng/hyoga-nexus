@@ -83,11 +83,19 @@ test("游资资料单入口与席位看板", async ({ page }) => {
     .getByRole("button", { name: "SH.600001", exact: true })
     .first()
     .click();
-  const detail = page.getByRole("dialog", { name: /席位与资金结构/ });
+  await expect(page.getByText("规则综合分", {exact:false})).toBeVisible();
+  await page.getByRole("tab",{name:"游资龙虎榜"}).click();
+  const detail = page.locator(".stock-evidence");
   await expect(detail.getByText(/买入席位 · 原始披露/)).toBeVisible();
   await expect(detail.getByText(/卖出席位 · 原始披露/)).toBeVisible();
   await expect(detail.getByText("最大席位买入占比")).toBeVisible();
   await expect(detail.getByText(/无法判断是否离场/)).toBeVisible();
+  for (const name of ["行情技术","资金流向","量化分析","财务估值","市场情绪","综合评分","AI投研","资讯公告","决策总览"]) {
+    await page.locator(".stock-study").getByRole("tab",{name,exact:true}).click();
+    await expect(page.locator(".stock-study").getByRole("tab",{name,exact:true})).toHaveAttribute("aria-selected","true");
+  }
+  await page.getByText("返回游资看板").click();
+  await expect(panel).toBeVisible();
 });
 
 /** 只改写隔离样例的最新一日，核对减仓提示和历史日期切换。 */
@@ -110,7 +118,9 @@ test("游资资料后续净卖不推断清仓", async ({ page }) => {
   await page.keyboard.press("Enter");
   await page.locator('tr[data-row-key="A"]').click();
   await page.getByText("后续净卖", { exact: true }).click();
-  const detail = page.getByRole("dialog", { name: /席位与资金结构/ });
+  await expect(page.getByText("规则综合分", {exact:false})).toBeVisible();
+  await page.getByRole("tab",{name:"游资龙虎榜"}).click();
+  const detail = page.locator(".stock-evidence");
   await expect(detail.getByText(/存在减仓迹象/)).toBeVisible();
   await expect(detail.getByText(/无法确认清仓/)).toBeVisible();
   await expect(detail.getByText("50.0%", { exact: true })).toBeVisible();

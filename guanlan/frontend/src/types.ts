@@ -189,6 +189,7 @@ export interface StockCoverageItem {
 }
 
 export interface StockOverview {
+  research?: import("./features/stock/decision").Research;
   heat?: {
     popularity: { day: string | null; rank: number | null } | null;
     theme_day: string | null;

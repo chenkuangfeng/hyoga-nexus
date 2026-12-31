@@ -5,6 +5,7 @@ import {Picks} from "./features/picks/Picks";
 import {Smart} from "./features/selection/Smart";
 
 import { GlobalSettingsPage } from "./pages/GlobalSettingsPage";
+import {origins} from "./features/stock/origin";
 import { ProfilesPage } from "./features/dragon/Dashboard";
 import { ReviewPage } from "./review/ReviewPage";
 import { SentimentPage } from "./pages/SentimentPage";
@@ -278,6 +279,7 @@ function WorkspaceShell({
       currency?: string | null;
       day?: string | null;
     }) => {
+      origins.delete(quote.symbol);
       const key: TabKey = `/market/${quote.symbol}`;
       setTabs((prev) => {
         const nextTab: WorkspaceTab = {
@@ -304,6 +306,7 @@ function WorkspaceShell({
 
   const closeTab = useCallback(
     (targetKey: TabKey) => {
+      if(targetKey.startsWith("/market/")) origins.delete(targetKey.slice(8));
       setTabs((prev) => {
         const index = prev.findIndex((t) => t.key === targetKey);
         if (index === -1) return prev;
@@ -405,6 +408,7 @@ function WorkspaceShell({
     onError: (e: Error) => message.error(e.message),
     onSuccess: (_, v) => {
       if (v.path === "logout") {
+        origins.clear();
         queryClient.clear();
         try {
           window.localStorage.removeItem(TABS_STORAGE_KEY);

@@ -1,0 +1,109 @@
+.stock-study {
+  --rise: #cf3345;
+  --fall: #129e76;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.stock-strip,
+.stock-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  border: 1px solid var(--gl-border);
+  border-radius: 12px;
+}
+.stock-strip {
+  position: sticky;
+  top: 0;
+  background: var(--gl-surface);
+  color: var(--gl-text);
+  z-index: 4;
+}
+.stock-hero {
+  background: linear-gradient(110deg, #10354a, #125c63);
+  color: #fff;
+  padding: 22px 26px;
+}
+.stock-hero b {
+  font-size: 36px;
+  line-height: 1.3;
+}
+.stock-bars {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 18px 26px;
+  flex: 1 1 530px;
+}
+.stock-bars button {
+  cursor: pointer;
+  background: none;
+  color: #d2efef;
+  text-align: left;
+  border: none;
+  padding: 0;
+}
+.stock-bars button:hover {
+  color: white;
+  text-decoration: underline;
+}
+.stock-bars strong {
+  float: right;
+  color: white;
+}
+.stock-bars i,
+.stock-bars span {
+  display: block;
+  height: 5px;
+  border-radius: 6px;
+  background: #ffffff30;
+  margin-top: 8px;
+}
+.stock-bars span {
+  background: #56ddc7;
+}
+.stock-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(310px, 1fr);
+  gap: 14px;
+}
+.stock-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-content: start;
+}
+.stock-study summary {
+  cursor: pointer;
+  padding: 10px;
+}
+.stock-study .gl-line button,
+.stock-study select {
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--gl-border);
+  border-radius: 6px;
+  padding: 4px;
+  cursor: pointer;
+}
+.stock-study :fullscreen {
+  overflow: auto;
+}
+@container (max-width:900px) {
+  .stock-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width:540px) {
+  .stock-bars {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .stock-strip {
+    position: static;
+  }
+  .stock-study .ant-table-content {
+    overflow: auto;
+  }
+}

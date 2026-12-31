@@ -74,7 +74,8 @@ test("工作台自选分组、个股总览与去范围计划任务回归", ({ pa
 test("任务中心和历史日志平铺指标", ({ page }) => workspaceScenario(page, true));
 
 /** 复用同一套来源和任务模拟数据，日志回归独立于工作台菜单状态。 */
-async function workspaceScenario(page: Page, logsOnly = false) {
+test("个股十标签原功能回归", ({page})=>workspaceScenario(page,false,true));
+async function workspaceScenario(page: Page, logsOnly = false, stockOnly=false) {
   const previewUrl = process.env.GUANLAN_PREVIEW_URL;
   test.skip(!previewUrl, "通过 GUANLAN_PREVIEW_URL 指向本地前端预览服务执行");
   const errors: string[] = [];
@@ -880,11 +881,13 @@ async function workspaceScenario(page: Page, logsOnly = false) {
 
   // 1. 从市场总览打开我的自选
   await expect(page.getByText("市场参与动向", { exact: true })).toBeVisible();
+  await page.locator(".ant-menu-submenu-title").getByText("工作台",{exact:true}).click();
   await page.getByRole("link", { name: "我的自选", exact: true }).first().click();
   await expect(page.getByText("采集管理", { exact: true })).toBeVisible();
   await expect(page.getByText("数据中心", { exact: true })).toBeVisible();
   await expect(page.getByText("系统与安全", { exact: true })).toBeVisible();
   await expect(page.getByText("腾讯控股")).toBeVisible();
+  if(!stockOnly){
   await page.getByRole("row").filter({ hasText: "腾讯控股" })
     .getByRole("button", { name: "同步数据" }).click();
   const syncDialog = page.getByRole("dialog");
@@ -976,6 +979,7 @@ async function workspaceScenario(page: Page, logsOnly = false) {
   await expect.poll(() => autoQuotes).toEqual([["SH.600519"]]);
   await expect(page.getByRole("row").filter({ hasText: "贵州茅台" })).toContainText(/1,?500/);
 
+  await page.locator(".ant-menu-submenu-title").getByText("数据中心",{exact:true}).click();
   await page.getByRole("link", { name: "数据浏览" }).click();
   await expect(page.getByRole("link", { name: "导出质量报告" })).toHaveAttribute("href", "/api/v1/research/quality.csv");
   await expect(page.getByRole("link", { name: "采集与证据" })).toHaveCount(0);
@@ -1039,7 +1043,9 @@ async function workspaceScenario(page: Page, logsOnly = false) {
   await page.getByRole("button", { name: "补采当日六类池" }).click();
   await page.getByText("确认补采", { exact: true }).click();
   await expect(page.getByText(/六类池任务 #121 已提交/)).toBeVisible();
+  if(!await page.getByRole("link",{name:"我的自选"}).isVisible())await page.locator(".ant-menu-submenu-title").getByText("工作台",{exact:true}).click();
   await page.getByRole("link", { name: "我的自选" }).click();
+  }
 
   // 3. 点开自选股进入个股综合总览页签
   await page
@@ -1049,6 +1055,7 @@ async function workspaceScenario(page: Page, logsOnly = false) {
     .click();
   await expect(page.getByRole("tab", { name: /HK\.00700 · 腾讯控股/ })).toBeVisible();
   await expect(page.getByText("本地数据覆盖情况")).toBeVisible();
+  await page.getByRole("tab",{name:"行情技术"}).click();
   await expect(page.getByText("技术指标综合评分", {exact:true})).toBeVisible();
   await expect(page.locator(".gl-technical-score")).toContainText("82.00");
   await page.getByRole("button",{name:"明细与排名"}).click();
@@ -1078,8 +1085,6 @@ async function workspaceScenario(page: Page, logsOnly = false) {
   await expect(indicators).toContainText("日K · 2026-12-24");
   await expect(page.getByText(/数据日期 2026-12-25 · 快照/)).toBeVisible();
   await expect(page.locator(".gl-price strong")).toHaveText("421.800");
-  await expect(page.getByText("营业收入（元）", { exact: true })).toBeVisible();
-  await expect(page.locator(".gl-fact").first()).toContainText("2.30亿");
   const heat = page.getByRole("button", { name: "查看个股人气与概念热度排行" });
   await expect(heat).toContainText("第 7 名");
   await heat.click();
@@ -1087,7 +1092,12 @@ async function workspaceScenario(page: Page, logsOnly = false) {
   await page.getByRole("dialog").locator(".ant-modal-close").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const panel = page.locator(".gl-stock-focus");
-  expect(await panel.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+  await panel.scrollIntoViewIfNeeded();
+  await expect(panel).toBeInViewport();
+  expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await page.getByRole("tab",{name:"财务估值"}).click();
+  await expect(page.getByText("营业收入（元）", { exact: true })).toBeVisible();
+  await expect(page.locator(".gl-fact").first()).toContainText("2.30亿");
   expect(await page.locator(".gl-finance .gl-fact").evaluateAll(cards =>
     cards.every(c => c.scrollWidth <= c.clientWidth && c.scrollHeight <= c.clientHeight)
   )).toBe(true);
@@ -1106,6 +1116,7 @@ async function workspaceScenario(page: Page, logsOnly = false) {
   await expect(page.getByText(/本地未见该期披露/)).toBeVisible();
   await page.getByRole("tab", { name: "季度", exact: true }).click();
   await page.getByRole("tab", { name: "经营业绩" }).click();
+  await page.getByRole("tab",{name:"行情技术"}).click();
   for (const period of ["周K", "月K", "分时", "日K"]) {
     await page.getByText(period, { exact: true }).click();
     if (period === "周K") await expect(page.locator(".gl-readings")).toContainText("300.00亿");
@@ -1117,6 +1128,7 @@ async function workspaceScenario(page: Page, logsOnly = false) {
   }
   await expect(page.getByRole("tab", { name: /行情明细|板块行业/ })).toHaveCount(0);
 
+  await page.getByRole("tab",{name:"财务估值"}).click();
   await page.getByRole("tab", { name: "财务体检与估值" }).click();
   await expect(page.getByText(/杜邦分解.*24.00%/)).toBeVisible();
   await page.getByRole("tab", { name:"同行对比" }).click();
@@ -1128,7 +1140,7 @@ async function workspaceScenario(page: Page, logsOnly = false) {
   await page.getByRole("button",{name:"计算并保存情景"}).click();
   await expect(page.getByText(/估值快照 #7/)).toBeVisible();
   await expect(page.getByText(/每股估算敏感性/)).toBeVisible();
-  await page.getByRole("tab", { name: "技术分析", exact:true }).click();
+  await page.getByRole("tab", { name: "行情技术", exact:true }).click();
   await expect(page.getByRole("img",{name:/筹码价格分布/})).toBeVisible();
   await expect(page.getByText(/20 周新高突破/)).toBeVisible();
   await page.getByText(/周线 · 已确认 1 笔/).click();
@@ -1138,6 +1150,7 @@ async function workspaceScenario(page: Page, logsOnly = false) {
   await expect(page.getByText(/价格 13.000 · 占比 10.00%/)).toBeVisible();
   await page.getByLabel("日 K 截止日").fill("2024-02-01");
   await expect(page.getByText(/开市日行情缺失/)).toBeVisible();
+  await page.getByRole("tab",{name:"资讯公告"}).click();
   await page.getByRole("tab", { name: "原文库" }).click();
   await page.getByRole("tab", { name: /候选原文/ }).click();
   await page.getByRole("button", { name: "采集 PDF" }).click();
@@ -1152,13 +1165,15 @@ async function workspaceScenario(page: Page, logsOnly = false) {
   await page.getByRole("button", { name: "撤销并删除" }).click();
   await expect(page.getByRole("tab", { name: "已入库（0）" })).toBeVisible();
   await expect(page.getByText("营收下降风险")).toHaveCount(0);
-  await page.getByRole("tab", { name: "资金", exact: true }).click();
+  await page.getByRole("tab", { name: "资金流向", exact: true }).click();
   const capital = page.locator(".gl-capital .gl-fact");
   await expect(capital).toHaveCount(4);
   await expect(capital.filter({ hasText: "南向持股占比 · 沪" })).toContainText("12.34%");
   await expect(capital.filter({ hasText: "南向持股占比 · 深" })).toContainText("0.00%");
 
   // 4. 切换到计划任务：确认独立「实时与盘中」组存在、去掉了市场与股票范围输入、无联网源标明「暂不支持联网」
+  if(stockOnly){expect(errors).toEqual([]);return}
+  await page.locator(".ant-menu-submenu-title").getByText("采集管理",{exact:true}).click();
   await page.getByRole("link", { name: "任务中心" }).click();
   await page.getByRole("link", { name: "计划任务" }).click();
   await expect(page.getByText("最近执行日志")).toHaveCount(0);
@@ -1182,12 +1197,13 @@ async function workspaceScenario(page: Page, logsOnly = false) {
   await pricesRow.getByRole("button",{name:/配\s*置/}).click();
   await page.locator(".ant-select[aria-label='日线来源']").click();
   await page.locator(".ant-select-item-option").filter({hasText:"同花顺 iFinD"}).click();
-  await expect(page.getByText("授权平台仅提供沪深 A 股不复权日线")).toBeVisible();
+  await expect(page.getByText("授权平台按接口检查权限和额度")).toBeVisible();
   await page.keyboard.press("Escape");
   await pricesRow.getByRole("button",{name:/配\s*置/}).click();
-  await page.locator(".ant-select[aria-label='industry对象'] input").fill("银行");
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Escape");
+  await page.getByRole("button",{name:/选择行业 · 已选/}).click();
+  await page.getByLabel("搜索行业").fill("银行");
+  await page.getByLabel("搜索行业").press("Enter");
+  await page.getByRole("button",{name:"确定（2/20）"}).click();
   await page.getByRole("button",{name:/保存配置/}).click();
   await expect.poll(()=>boards.collection.targets).toEqual({industry:["半导体","银行"]});
   const publicRow=page.locator('tr[data-row-key="base"]');

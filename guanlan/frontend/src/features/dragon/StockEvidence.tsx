@@ -2,7 +2,6 @@ import {
   Alert,
   Button,
   Card,
-  Drawer,
   Flex,
   Select,
   Statistic,
@@ -117,13 +116,11 @@ export function StockEvidence({
   history,
   market,
   end,
-  close,
 }: {
   entry: RecordSeat;
   history: RecordSeat[];
   market: string;
   end: string;
-  close: () => void;
 }) {
   const [day, setDay] = useState(entry.day);
   const query = usePanel("seats", market, day, 1, true);
@@ -148,14 +145,11 @@ export function StockEvidence({
         : "买卖持平";
   const name = data?.stocks?.find((s) => s.symbol === symbol)?.name;
   return (
-    <Drawer
-      open
-      width="min(940px,96vw)"
+    <Card
+      className="stock-evidence"
       title={
         "席位与资金结构 · " + (name || entry.stock_name || "") + " " + symbol
       }
-      onClose={close}
-      extra={<a href={"#/market/" + symbol}>个股详情</a>}
     >
       <Flex vertical gap={14}>
         <Alert
@@ -264,9 +258,11 @@ export function StockEvidence({
                     title: "营业部",
                     render: (_, r) => (
                       <>
-                        {r.code === entry.code && (
+                        {r.code && r.code === entry.code && (
                           <Tag color="blue">当前席位</Tag>
                         )}
+                        {r.name?.includes("机构专用") && <Tag>机构</Tag>}
+                        {r.name?.includes("量化") && <Tag>名称含量化</Tag>}
                         {r.name || "未披露"}
                       </>
                     ),
@@ -288,6 +284,6 @@ export function StockEvidence({
           </Card>
         )}
       </Flex>
-    </Drawer>
+    </Card>
   );
 }

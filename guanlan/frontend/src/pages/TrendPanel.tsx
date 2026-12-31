@@ -17,7 +17,18 @@ const colors = ["#d68612", "#9770dc", "#079a91", "#bc598c"];
 const periods = [5, 10, 20, 60];
 
 /** 量价图按相同的交易序号定位，均线预热保留可视窗口之前的历史。 */
-function PriceChart({ data }: { data: StockOverview }) {
+export function PriceChart({
+  data,
+  events = [],
+}: {
+  data: StockOverview;
+  events?: string[];
+}) {
+  const [span, zoom] = useState(90);
+  const [adjust, setAdjust] = useState(false);
+  const [study, setStudy] = useState("全部副图");
+  const scales = data.research?.scales;
+  const useScale = adjust && !!scales?.length;
   const [period, setPeriod] = useState("日K");
   const [cursor, select] = useState<number>();
   const minute = period === "分时";
@@ -25,10 +36,24 @@ function PriceChart({ data }: { data: StockOverview }) {
     () =>
       minute
         ? intraday(data.minutes ?? [])
-        : aggregate(data.daily.bars, period),
-    [data, period, minute],
+        : aggregate(
+            useScale
+              ? scales!.map((factor, i) => {
+                  const b = data.daily.bars[i];
+                  return {
+                    ...b,
+                    opening: b.opening * factor,
+                    closing: b.closing * factor,
+                    high: b.high * factor,
+                    low: b.low * factor,
+                  };
+                })
+              : data.daily.bars,
+            period,
+          ),
+    [data, period, minute, useScale, scales],
   );
-  const points = rows.slice(minute ? 0 : -90);
+  const points = rows.slice(minute ? 0 : -span);
   const count = points.length;
   const history = useMemo(() => indicators(rows, count), [rows, count]);
   const index = Math.min(cursor ?? count - 1, count - 1);
@@ -59,6 +84,52 @@ function PriceChart({ data }: { data: StockOverview }) {
       <ProCard bordered>
         <div className="gl-line">
           <strong>行情走势</strong>
+          {!minute && (
+            <select
+              aria-label="可视周期"
+              value={span}
+              onChange={(e) => {
+                zoom(Number(e.target.value));
+                select(undefined);
+              }}
+            >
+              {[30, 60, 90, 180, 360].map((n) => (
+                <option key={n} value={n}>
+                  {n} 期
+                </option>
+              ))}
+            </select>
+          )}
+          {!minute && (
+            <button
+              disabled={!scales?.length}
+              title="按交易日链接参考价，数据不连续时截至缺口"
+              onClick={() => {
+                setAdjust(!adjust);
+                select(undefined);
+              }}
+            >
+              {useScale ? "前复权" : "不复权"}
+            </button>
+          )}
+          <select
+            aria-label="技术副图"
+            value={study}
+            onChange={(e) => setStudy(e.target.value)}
+          >
+            {["全部副图", "KDJ", "RSI14", "MACD"].map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+          <button
+            onClick={(e) =>
+              document.fullscreenElement
+                ? document.exitFullscreen()
+                : e.currentTarget.closest(".ant-pro-card")?.requestFullscreen()
+            }
+          >
+            全屏
+          </button>
           <span className="gl-chart-date">
             {minute && data.minutes?.[0]?.business_date} {active?.day}
           </span>
@@ -102,7 +173,7 @@ function PriceChart({ data }: { data: StockOverview }) {
             </div>
             <svg
               className="gl-quotes"
-              viewBox="0 0 700 422"
+              viewBox={study === "全部副图" ? "0 0 700 422" : "0 0 700 285"}
               preserveAspectRatio="none"
               role="img"
               aria-label={period + "价格与成交量，左右键查看各期"}
@@ -161,6 +232,11 @@ function PriceChart({ data }: { data: StockOverview }) {
                 const v = ((b.volume ?? 0) * 39) / volume;
                 return (
                   <g key={i} fill={color}>
+                    {period === "日K" && events.includes(b.day) && (
+                      <circle cx={x(i)} cy={167} r={3} fill="#e99b24">
+                        <title>{b.day} 龙虎榜披露</title>
+                      </circle>
+                    )}
                     {!minute && (
                       <>
                         <path
@@ -200,7 +276,13 @@ function PriceChart({ data }: { data: StockOverview }) {
                   </g>
                 );
               })}
-              <StudyPlots history={history} x={x} width={w} index={index} />
+              <StudyPlots
+                study={study}
+                history={history}
+                x={x}
+                width={w}
+                index={index}
+              />
               {lines.map((l) => (
                 <polyline
                   key={l.name}
@@ -230,7 +312,9 @@ function PriceChart({ data }: { data: StockOverview }) {
                 ? "按本地采样点展示"
                 : "最近 " +
                   count +
-                  " 期 · 不复权 · 均线按所选周期计算" +
+                  " 期 · " +
+                  (useScale ? "参考价前复权" : "不复权") +
+                  " · 均线按所选周期计算" +
                   (period === "日K" ? "" : " · 首尾周期可能不完整")}
             </small>
           </>
@@ -417,7 +501,9 @@ export function FactChart({
                 ? date.slice(0, 4)
                 : period
                   ? date.slice(2, 7).replace("-", "/")
-                  : compactDate ? date.slice(5) : date}
+                  : compactDate
+                    ? date.slice(5)
+                    : date}
             </small>
           </div>
         ))}
@@ -431,11 +517,13 @@ type Series = (number | null)[];
 
 /** 所有副图直接使用主图的横坐标与游标，仅按指标独立映射纵轴。 */
 function StudyPlots({
+  study,
   history,
   x,
   width,
   index,
 }: {
+  study: string;
   history: History;
   x: (i: number) => number;
   width: number;
@@ -524,32 +612,35 @@ function StudyPlots({
   }
   return (
     <>
-      {plot(
-        "KDJ",
-        216,
-        (["k", "d", "j"] as const).map((k) =>
-          history.map((p) => p.kdj?.[k] ?? null),
-        ),
-        [20, 80],
-        9,
-      )}
-      {plot(
-        "RSI14",
-        277,
-        [history.map((p) => p.rsi)],
-        [0, 30, 50, 70, 100],
-        15,
-      )}
-      {plot(
-        "MACD",
-        338,
-        (["dif", "dea"] as const).map((k) =>
-          history.map((p) => p.macd?.[k] ?? null),
-        ),
-        [0],
-        34,
-        history.map((p) => p.macd?.bar ?? null),
-      )}
+      {(study === "全部副图" || study === "KDJ") &&
+        plot(
+          "KDJ",
+          216,
+          (["k", "d", "j"] as const).map((k) =>
+            history.map((p) => p.kdj?.[k] ?? null),
+          ),
+          [20, 80],
+          9,
+        )}
+      {(study === "全部副图" || study === "RSI14") &&
+        plot(
+          "RSI14",
+          study === "全部副图" ? 277 : 216,
+          [history.map((p) => p.rsi)],
+          [0, 30, 50, 70, 100],
+          15,
+        )}
+      {(study === "全部副图" || study === "MACD") &&
+        plot(
+          "MACD",
+          study === "全部副图" ? 338 : 216,
+          (["dif", "dea"] as const).map((k) =>
+            history.map((p) => p.macd?.[k] ?? null),
+          ),
+          [0],
+          34,
+          history.map((p) => p.macd?.bar ?? null),
+        )}
     </>
   );
 }

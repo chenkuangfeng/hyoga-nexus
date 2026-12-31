@@ -373,6 +373,14 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         overview = watchlist.stock_overview(db, symbol)
         if not overview:
             raise HTTPException(404, "not_in_watchlist")
+        from .overview.research import price_scales, research
+
+        day = overview["daily"]["summary"]["latest_day"]
+        if day:
+            overview["research"] = research(db, symbol.upper(), day)
+            overview["research"]["scales"] = price_scales(
+                db, symbol.upper(), overview["daily"]["bars"]
+            )
         return overview
 
     @app.get("/api/v1/datasets")

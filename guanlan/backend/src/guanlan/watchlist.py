@@ -552,6 +552,7 @@ def stock_overview(db: Connection, symbol: str) -> dict | None:
     if (
         not item_row
         and sym not in authorized_symbols
+        and not db.execute("SELECT 1 FROM lhb_event WHERE security_id=%s LIMIT 1", (sym,)).fetchone()
         and not db.execute("SELECT 1 FROM a_share WHERE symbol=%s", (sym,)).fetchone()
     ):
         return None

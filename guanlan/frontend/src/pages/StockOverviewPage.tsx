@@ -4,7 +4,8 @@ import { Documents } from "./Documents";
 import { datasetLabel } from "../collection";
 import { numeric } from "./trend";
 import { FinancialPanel } from "./FinancialPanel";
-import { FactChart, TrendPanel } from "./TrendPanel";
+import {Workspace} from "../features/stock/Workspace";
+import { FactChart } from "./TrendPanel";
 import { useState } from "react";
 import {
   Alert,
@@ -18,7 +19,7 @@ import {
   Space,
   Spin,
   Table,
-  Tabs,
+
   Tag,
   Typography,
 } from "antd";
@@ -303,7 +304,7 @@ export function StockOverviewPage({
           description="请确认该股票已加入「我的自选」，或点击重试。"
           action={
             <Space>
-              <Button size="small" onClick={() => void refetch()}>
+              <Button size="small" onClick={() => {void refetch(); void queryClient.invalidateQueries({queryKey:["workbench","overview"]})}}>
                 重试
               </Button>
               <Button
@@ -402,7 +403,7 @@ export function StockOverviewPage({
         <Button
           key="refresh"
           icon={<ReloadOutlined spin={isFetching} />}
-          onClick={() => void refetch()}
+          onClick={() => {void refetch(); void queryClient.invalidateQueries({queryKey:["workbench","overview"]})}}
         >
           刷新
         </Button>,
@@ -446,10 +447,7 @@ export function StockOverviewPage({
         />
       )}
 
-      <TrendPanel key={symbol} data={data} color={primaryColor} />
-      <ProCard bordered>
-        <Tabs
-          items={[
+      <Workspace key={symbol} data={data} color={primaryColor} panels={[
             {
               key: "财务",
               label: "财务",
@@ -501,9 +499,7 @@ export function StockOverviewPage({
               [["股东户数", "holders", "股东户数（户）"]],
             ),
             topic("研报调研", ["研报预测", "调研"]),
-          ]}
-        />
-      </ProCard>
+          ]}/>
       <details className="gl-stock-coverage">
         <summary>
           <span>本地数据覆盖情况</span> · {coveredCount} / {coverage.length} 项{" "}

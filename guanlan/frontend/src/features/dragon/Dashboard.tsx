@@ -19,10 +19,13 @@ import {
 import { usePanel, type Seat, type RecordSeat } from "../overview/data";
 import { Bars, sums } from "../shared/Charts";
 
-import { amount, RecentBuys, StockEvidence } from "./StockEvidence";
+import { returning, clearReturn, visitStock } from "../stock/origin";
+import { useEffect } from "react";
+import { amount, RecentBuys } from "./StockEvidence";
 /** 单一游资资料入口，切换市场时清空上一个市场的选中席位。 */
 export function ProfilesPage() {
-  const [market, setMarket] = useState("SH");
+  const [market, setMarket] = useState(returning?.market ?? "SH");
+  useEffect(clearReturn, []);
   return (
     <Card
       title="游资资料"
@@ -44,14 +47,17 @@ export function ProfilesPage() {
 }
 
 function Directory({ market }: { market: string }) {
-  const [day, onDay] = useState(""),
-    [window, setWindow] = useState(20),
-    [code, setCode] = useState<string>(),
-    [side, setSide] = useState("全部"),
-    [entry, setEntry] = useState<RecordSeat>(),
+  const [day, onDay] = useState(returning?.end ?? ""),
+    [window, setWindow] = useState(returning?.window ?? 20),
+    [code, setCode] = useState<string | undefined>(
+      returning?.code ?? undefined,
+    ),
+    [side, setSide] = useState(returning?.side ?? "全部"),
     [rows, setRows] = useState<Seat[]>(),
-    [search, setSearch] = useState(""),
-    [mode, modeChange] = useState("全部席位");
+    [search, setSearch] = useState(returning?.search ?? ""),
+    [mode, modeChange] = useState(returning?.mode ?? "全部席位");
+  const setEntry = (r: RecordSeat) =>
+    visitStock(r, { market, end: stamp, window, search, mode, side });
   const query = usePanel("profiles", market, day, window, true);
   const data = query.data,
     all = data?.seats ?? [],
@@ -156,14 +162,11 @@ function Directory({ market }: { market: string }) {
         },
         {
           title: "证券",
-          render: (_, r) =>
-            r.code === code ? (
-              <Button type="link" onClick={() => setEntry(r)}>
-                {r.symbol}
-              </Button>
-            ) : (
-              <a href={"#/market/" + r.symbol}>{r.symbol}</a>
-            ),
+          render: (_, r) => (
+            <Button type="link" onClick={() => setEntry(r)}>
+              {r.symbol}
+            </Button>
+          ),
         },
         { title: "营业部", render: (_, r) => r.name + " " + (r.label ?? "") },
         { title: "买入（万）", render: (_, r) => amount(r.buy) },
@@ -532,15 +535,6 @@ function Directory({ market }: { market: string }) {
       >
         {table(rows ?? [])}
       </Drawer>
-      {entry && (
-        <StockEvidence
-          entry={entry}
-          history={history}
-          market={market}
-          end={stamp}
-          close={() => setEntry(undefined)}
-        />
-      )}
     </Flex>
   );
 }
