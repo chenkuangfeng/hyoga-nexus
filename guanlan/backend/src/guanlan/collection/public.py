@@ -339,7 +339,10 @@ def extract(
             return
     # 锁定版 SDK 每个新进程都会重新请求 72 页目录。仅在同一任务复用代码映射。
     options = {"directory": cache.setdefault("sse_directory", {})} if name == "沪市互动问答" else {}
-    for i, row in sdk(call, name, [kw for _, _, kw in jobs], **options):
+    # 只替换出站参数，入库主体和查缺水位仍按计划中的名称关联。
+    codes = cache.get("board_codes", {}).get(spec.scope, {})
+    params = [dict(kw, symbol=codes[subject]) if subject in codes else kw for subject, _, kw in jobs]
+    for i, row in sdk(call, name, params, **options):
         subject, day, params = jobs[i]
         # 未上会的申请没有业务日期，不能用抓取日替代，也不应丢弃整批历史。
         if name == "IPO审核进度" and row["上会日期"] is None and row.get("审核状态") == "未上会":

@@ -253,15 +253,9 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                 )
         return
     if ds == "板块目录":
-        for group_type, fs in (("industry", "m:90+t:2+f:!50"), ("concept", "m:90+t:3+f:!50")):
-            for row in _market_rows(call, "17.push2.eastmoney.com", fs, "f12,f14"):
-                yield {
-                    "group_id": str(row["f12"]),
-                    "valid_from": str(end),
-                    "taxonomy": "eastmoney",
-                    "group_type": group_type,
-                    "name": row.get("f14"),
-                }
+        from . import board_directory
+
+        yield from board_directory.fetch(call, _market_rows, end, cache)
         return
 
     if ds == "互联互通资格":

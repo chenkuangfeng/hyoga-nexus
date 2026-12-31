@@ -2376,6 +2376,13 @@ def run(cfg, task):
                         cache["observed"] = {}
                         cache["public_starts"] = {}
                         cache["requested"] = {}
+                        if ds in universe.BOARD_KINDS and source == "akshare":
+                            from . import board_directory
+
+                            kind = universe.BOARD_KINDS[ds]
+                            directories = cache.setdefault("board_codes", {})
+                            if kind not in directories:
+                                directories[kind] = board_directory.codes(db, kind, end)
                         if ds in DATASETS and source == "akshare" and not force:
                             cache["observed"] = feeds.public.observed_days(
                                 db, ds, market, symbols, start, window_end, cache["targets"]

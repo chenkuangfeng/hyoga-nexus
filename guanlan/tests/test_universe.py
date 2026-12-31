@@ -514,8 +514,8 @@ def test_board_scope_per_dataset(cfg, monkeypatch):
             source="auto", years=1, datasets=["行业日线", "概念日线"],
             all_boards=["行业日线"], targets={"concept": ["人工智能"]},
         ))
-        db.execute("""INSERT INTO board_catalog(market,business_date,provider,identity_key,job_id,name,group_type)
-            SELECT 'SH',current_date-1,'eastmoney',i::text,1,'板块'||i,'industry'
+        db.execute("""INSERT INTO board_catalog(market,business_date,provider,identity_key,job_id,name,group_type,taxonomy,group_id)
+            SELECT 'SH',current_date-1,'eastmoney',i::text,1,'板块'||i,'industry','eastmoney','BK'||(1000+i)::text
             FROM generate_series(1,11) i""")
         db.execute("""INSERT INTO board_catalog(market,business_date,provider,identity_key,job_id,name,group_type,taxonomy)
             VALUES ('SH',current_date,'csv','other',1,'不同分类','industry','other')""")
@@ -526,6 +526,7 @@ def test_board_scope_per_dataset(cfg, monkeypatch):
         assert row["state"] == "succeeded", row["result"]
     assert [len(names) for _, names in calls] == [10, 1, 1]
     assert calls[-1] == ("概念日线", ["人工智能"])
+    assert {code for _, batch in calls[:2] for code in batch} == {f"BK{1000+i}" for i in range(1, 12)}
 
 
 def test_board_plans_keep_independent_directory_scopes(cfg):

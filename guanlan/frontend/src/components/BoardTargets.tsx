@@ -33,7 +33,7 @@ export function BoardTargets(p: Props) {
   const options = [...new Set([...names, ...draft])].filter((n) =>
     n.toLowerCase().includes(key.toLowerCase()),
   );
-  const valid = /^[一-鿿a-zA-Z0-9 +&()（）.-]{1,32}$/.test(key);
+  const valid = /^[一-鿿a-zA-Z0-9Ⅰ-Ⅻ +&()（）._/-]{1,32}$/.test(key);
   function toggle(name: string) {
     setDraft((old) =>
       old.includes(name)
@@ -151,7 +151,7 @@ export function BoardTargets(p: Props) {
                 disabled={
                   !draft.includes(n) &&
                   (draft.length >= 20 ||
-                    !/^[一-鿿a-zA-Z0-9 +&()（）.-]{1,32}$/.test(n))
+                    !/^[一-鿿a-zA-Z0-9Ⅰ-Ⅻ +&()（）._/-]{1,32}$/.test(n))
                 }
                 onChange={() => toggle(n)}
               >

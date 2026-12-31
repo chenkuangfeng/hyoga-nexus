@@ -94,6 +94,17 @@ def main() -> None:
                 return read_excel(BytesIO(source) if isinstance(source, bytes) else source, *args, **kwargs)
 
             pd.read_excel = read_workbook
+        if name in ("行业资金历史", "概念资金历史"):
+            # 锁定版资金接口只接受名称，在隔离进程内为已核实的代码省去目录请求。
+            from akshare.stock import stock_fund_em
+
+            lookup = ("_get_stock_sector_fund_flow_summary_code" if name == "行业资金历史"
+                      else "_get_stock_concept_fund_flow_summary_code")
+            original = getattr(stock_fund_em, lookup)
+            known = {kw["symbol"]: kw["symbol"] for kw in params if kw["symbol"].startswith("BK")}
+            if known:
+                mapping = known if len(known) == len({kw["symbol"] for kw in params}) else {**original(), **known}
+                setattr(stock_fund_em, lookup, lambda: mapping)
         fn = getattr(akshare, function)
         for i, kw in enumerate(params):
             report_seen = False

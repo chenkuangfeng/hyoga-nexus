@@ -219,6 +219,8 @@ class Selection(TaskScope, extra="forbid"):
             TaskScope(years=1, symbols=rule.stocks)
         for kind, items in self.targets.items():
             pattern = r"[0-9]{6}" if kind in ("index", "fund", "bond") else r"[一-鿿a-zA-Z0-9 +&()（）.-]{1,32}"
+            if kind in ("industry", "concept"):
+                pattern = r"[一-鿿a-zA-Z0-9Ⅰ-Ⅻ +&()（）._/-]{1,32}"
             if kind not in DEFAULTS or not 1 <= len(items) <= 20 or any(
                 not t.strip() or not re.fullmatch(pattern, t) for t in items
             ):
