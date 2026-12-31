@@ -13,6 +13,8 @@ from test_selection import seed
 
 
 def test_library():
+    for item in registry().values():
+        assert any("一" <= char <= "龥" for char in item["description"])
     assert len(QLIB) == 158 and len(ALPHA101) == 82
     x = pd.DataFrame(np.random.default_rng(12).uniform(10, 11, (280, 31)))
     f = {
@@ -67,6 +69,17 @@ def test_quant(cfg):
         assert c.get("quant").status_code == 401
         c.headers["X-Guanlan"] = "1"
         assert c.post("login", json={"password": "test-password"}).is_success
+        dataset = {
+            "name": "测试样本",
+            "days": 180,
+            "rules": {},
+            "learning": {"features": ["ROC5"]},
+        }
+        ids = [c.post("quant/datasets", json=dataset).json()["id"] for _ in range(2)]
+        assert ids[0] != ids[1]
+        assert [row["id"] for row in c.get("quant").json()["datasets"]][:2] == ids[::-1]
+        dataset["learning"]["features"] = ["dragon.A01"]
+        assert c.post("quant/datasets", json=dataset).status_code == 422
         for kind in ("factor", "optimize", "replay"):
             req = c.post(
                 "quant/runs",

@@ -10,6 +10,7 @@ import talib
 from talib import abstract
 
 from ..dragon.factors import CATALOG
+from .descriptions import describe
 from .expressions import ALPHA101
 from .supplement import EXTRA
 
@@ -235,6 +236,8 @@ def registry():
             "group": "龙虎榜 · " + row["category"],
             "formula": row["name"],
         }
+    for key, item in items.items():
+        item["description"] = describe(key, item["formula"])
     return items
 
 

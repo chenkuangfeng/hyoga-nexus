@@ -186,7 +186,11 @@ export function Output({ job }: { job: Job & { result: Result } }) {
         items={[
           [
             "研究因子",
-            r.event ? p.factor + " + " + r.event + " · 上榜样本 T+2" : p.factor,
+            r.event
+              ? (p.event_factor ? p.factor + " + " : "") +
+                r.event +
+                " · 上榜样本 T+2"
+              : p.factor,
           ],
           ...(r.single
             ? [

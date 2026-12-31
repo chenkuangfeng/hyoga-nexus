@@ -21,6 +21,10 @@ def calculate(db, req, rules, parent):
         from .personal import fit_personal
 
         return fit_personal(db, parent, req.symbol)
+    if req.kind == "factor" and req.factor.startswith("dragon."):
+        from .event_panel import report
+
+        return report(db, None, req)
     inputs = panel(db, req.end, rules, req.days)
     from .supplement import supplement
 

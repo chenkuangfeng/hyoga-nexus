@@ -53,7 +53,8 @@ test("工作台、研究导航与批量评分", async ({ page }) => {
   await menu("回测报告");
   await menu("因子实验室");
   await expect(page.getByText("联合检验", { exact: false })).toBeVisible();
-  await page.getByRole("tab", { name: "龙虎榜事件" }).click();
+  await page.getByText("因子检验", { exact: true }).first().click();
+  await page.getByText("历史样本分析", { exact: true }).click();
   await expect(page.getByText("选择已发布报告")).toBeVisible();
   await group("游资分析");
   await menu("龙虎榜总览");

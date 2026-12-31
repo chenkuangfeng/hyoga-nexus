@@ -88,6 +88,7 @@ def test_joint_factor():
         ]
     )
     rows.loc[0, "event"] = None
+    assert evaluate(rows.drop(columns="common"), None, "dragon.A01")["single"] is None
     result = evaluate(rows, "ROC20", "dragon.A01")
     assert result["days"] == 5 and result["rank_ic"] == 1
     assert result["coverage"] == 29 / 30

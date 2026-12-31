@@ -10,7 +10,7 @@ from .configuration import Experiment, Recipe, Rules
 def freeze(db, body):
     """服务端从版本库展开快照，拒绝客户端替换模型或市场范围。"""
     row = db.execute(
-        "SELECT body FROM quant_recipe WHERE id=%s AND kind<>'因子组合'",
+        "SELECT body FROM quant_recipe WHERE id=%s AND kind NOT IN ('因子组合','数据集')",
         (body.recipe_id,),
     ).fetchone()
     if not row:
@@ -57,7 +57,7 @@ def register(api, authenticated):
     @api.post("/recipes/{version}/subscribe")
     def subscribe(version: int, enabled: bool, db: Connection = authenticated):
         row = db.execute(
-            "UPDATE quant_recipe SET automatic=%s WHERE id=%s AND kind<>'因子组合' RETURNING id",
+            "UPDATE quant_recipe SET automatic=%s WHERE id=%s AND kind NOT IN ('因子组合','数据集') RETURNING id",
             (enabled, version),
         ).fetchone()
         if not row:

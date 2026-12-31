@@ -1,16 +1,11 @@
 import { useState } from "react";
 import { Button, Checkbox, Flex, Input, Select, Table, Typography } from "antd";
 
-type Entry = { id: string; group: string; formula: string };
+import type { FactorInfo } from "./FactorLabels";
+type Entry = FactorInfo & { id: string };
 const storage = "guanlan:factor-favorites";
 /** 因子目录只保存本机收藏编号。选择事件特征时不将非事件股票补零。 */
-export function FactorDirectory({
-  items,
-  study,
-}: {
-  items: Entry[];
-  study: (key: string) => void;
-}) {
+export function FactorDirectory({ items }: { items: Entry[] }) {
   const [favorites, setFavorites] = useState<string[]>(() => {
     try {
       const value = JSON.parse(localStorage.getItem(storage) ?? "[]");
@@ -26,14 +21,17 @@ export function FactorDirectory({
     (r) =>
       (!group || r.group === group) &&
       (!only || favorites.includes(r.id)) &&
-      [r.id, r.group, r.formula].join(" ").toLowerCase().includes(search),
+      [r.id, r.group, r.formula, r.description]
+        .join(" ")
+        .toLowerCase()
+        .includes(search),
   );
   return (
     <Flex vertical gap={12}>
       <Flex wrap gap={12} align="center">
         <Input.Search
           style={{ maxWidth: 320 }}
-          placeholder="搜索编号、来源或公式"
+          placeholder="搜索中文说明、编号、来源或公式"
           allowClear
           onChange={(e) => setSearch(e.target.value.toLowerCase())}
         />
@@ -57,14 +55,21 @@ export function FactorDirectory({
         size="small"
         rowKey="id"
         dataSource={visible}
-        scroll={{ x: 800 }}
+        scroll={{ x: 1100 }}
         columns={[
           { title: "因子", dataIndex: "id", width: 172 },
           { title: "来源", dataIndex: "group", width: 196 },
-          { title: "公式与指标", dataIndex: "formula" },
+          { title: "中文说明", dataIndex: "description", width: 365 },
+          {
+            title: "公式与指标",
+            dataIndex: "formula",
+            render: (t: string) => (
+              <span style={{ overflowWrap: "anywhere" }}>{t}</span>
+            ),
+          },
           {
             title: "操作",
-            width: 180,
+            width: 100,
             render: (_, r) => (
               <Flex align="center">
                 <Button
@@ -80,20 +85,6 @@ export function FactorDirectory({
                 >
                   {favorites.includes(r.id) ? "取消收藏" : "收藏"}
                 </Button>
-                {r.id.startsWith("dragon.") ? (
-                  <a
-                    href="#/quant/event"
-                    onClick={() =>
-                      sessionStorage.setItem("gl.factor", r.id.slice(7))
-                    }
-                  >
-                    龙虎榜实验
-                  </a>
-                ) : (
-                  <Button type="link" onClick={() => study(r.id)}>
-                    研究
-                  </Button>
-                )}
               </Flex>
             ),
           },

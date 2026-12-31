@@ -26,35 +26,71 @@ class Segments(BaseModel, extra="forbid"):
         return self
 
 
-class Learning(BaseModel, extra="forbid"):
-    """系列用于版本切换，学习器参数不改变信号单位。"""
+class Handler(BaseModel, extra="forbid"):
+    """数据集列、标签、截面处理和分段，不含模型参数。"""
 
-    series: str = Field("通用", pattern=r"^[\w-]{1,32}$")
     features: list[str] = Field(
         default_factory=lambda: list(BASE), min_length=1, max_length=360
     )
     horizon: int = Field(5, ge=1, le=60)
     target: Literal["excess", "return", "up"] = "excess"
-    algorithm: Literal["LightGBM", "Ridge", "CatBoost", "XGBoost"] = "LightGBM"
     transform: Literal["原始", "MAD", "标准化", "行业中性", "市值中性"] = "原始"
     missing: Literal["剔除", "截面中位数"] = "剔除"
-    max_age: int = Field(0, ge=0, le=3650)
     segments: Segments | None = None
+    folds: int = Field(3, ge=2, le=5)
+    train_pct: int = Field(50, ge=40, le=80)
+
+    @model_validator(mode="after")
+    def validate_columns(self):
+        """拒绝事件特征和重复列。"""
+        if len(set(self.features)) != len(self.features) or any(
+            k.startswith("dragon.") or k not in registry() for k in self.features
+        ):
+            raise ValueError("无效或重复的通用因子")
+        return self
+
+
+class Universe(BaseModel, extra="forbid"):
+    """日线样本市场及流动性要求。"""
+
+    include_bj: bool = False
+    amount: int = Field(10000, ge=0, le=10000000)
+
+
+class Dataset(BaseModel, extra="forbid"):
+    """冻结数据选择定义，不复制本地行情。"""
+
+    name: str = Field(min_length=1, max_length=48, pattern=r"\S")
+    rules: Universe
+    days: int = Field(ge=85, le=1260)
+    end: date | None = None
+    learning: Handler
+
+    @model_validator(mode="after")
+    def validate_segments(self):
+        if (
+            self.end
+            and self.learning.segments
+            and self.end < self.learning.segments.test[1]
+        ):
+            raise ValueError("测试区间超出截止日")
+        return self
+
+
+class Learning(Handler):
+    """系列用于版本切换，学习器参数不改变信号单位。"""
+
+    series: str = Field("通用", pattern=r"^[\w-]{1,32}$")
+    algorithm: Literal["LightGBM", "Ridge", "CatBoost", "XGBoost"] = "LightGBM"
+    max_age: int = Field(0, ge=0, le=3650)
     learning_rate: float = Field(0.1, gt=0, le=1)
     num_leaves: int = Field(31, ge=2, le=256)
     trees: int = Field(48, ge=5, le=500)
     depth: int = Field(4, ge=2, le=12)
     alpha: float = Field(1, gt=0, le=100000)
-    folds: int = Field(3, ge=2, le=5)
-    train_pct: int = Field(50, ge=40, le=80)
 
     @model_validator(mode="after")
     def check(self):
-        """拒绝事件特征、重复列和回归器输出伪概率。"""
-        if len(set(self.features)) != len(self.features) or any(
-            k.startswith("dragon.") or k not in registry() for k in self.features
-        ):
-            raise ValueError("无效或重复的通用因子")
         if self.target == "up" and self.algorithm == "Ridge":
             raise ValueError("上涨概率需要分类器")
         return self

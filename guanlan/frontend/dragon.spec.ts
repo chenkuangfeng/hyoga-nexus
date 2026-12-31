@@ -40,11 +40,13 @@ test("龙虎榜研究与相似案例", async ({ page }) => {
   await page.getByRole("textbox", { name: /依据/ }).fill("隔离测试");
   await page.getByRole("button", { name: "保存标注" }).click();
   await expect(page.getByText("已保存", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "回测中心" }).click();
-  await page.getByRole("tab", { name: "龙虎榜事件" }).click();
-  await expect(page.getByText(/逐日规则排序/)).toBeVisible();
-  await page.getByRole("link", { name: "因子实验室" }).click();
-  await page.getByRole("tab", { name: "龙虎榜事件" }).click();
+  await page.goto(url + "/#/quant/backtests");
+  await page.getByRole("combobox", { name: "研究方式" }).press("Enter");
+  await page.getByText("历史样本回放", { exact: true }).click();
+  await expect(page.getByText("历史版本验证")).toBeVisible();
+  await page.goto(url + "/#/quant/lab");
+  await page.getByRole("combobox", { name: "研究方式" }).press("Enter");
+  await page.getByText("历史样本分析", { exact: true }).click();
   await expect(page.getByText("候选因子", { exact: true })).toBeVisible();
   await page.getByPlaceholder("编号或名称").fill("C19");
   await expect(
@@ -68,6 +70,6 @@ test("龙虎榜研究与相似案例", async ({ page }) => {
   await expect(page.getByText(/有效训练或测试数据不足/)).toBeVisible();
   await page.getByPlaceholder("选择日期回放").click();
   await page.locator(".ant-picker-cell-in-view").first().click();
-  await expect(page.getByText(/历史回放 · 含后续修订/)).toBeVisible();
+  await expect(page.getByText(/回放 · 含后续修订/)).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -1,3 +1,4 @@
+import { useFactorLabel } from "./FactorLabels";
 import {
   App,
   Button,
@@ -60,6 +61,7 @@ function Conditions({
   onChange?: (v: Rule) => void;
   depth?: number;
 }) {
+  const label = useFactorLabel();
   const change = (p: Rule) => onChange?.({ ...value, ...p });
   if (!value.children)
     return (
@@ -68,7 +70,9 @@ function Conditions({
           showSearch
           style={{ width: 155 }}
           value={value.field}
-          options={opts(fields)}
+          optionFilterProp="label"
+          popupMatchSelectWidth={460}
+          options={fields.map(label)}
           onChange={(field) => change({ field })}
         />
         <Select
@@ -88,7 +92,9 @@ function Conditions({
             style={{ width: 155 }}
             showSearch
             value={value.value}
-            options={opts(fields)}
+            optionFilterProp="label"
+            popupMatchSelectWidth={460}
+            options={fields.map(label)}
             onChange={(v) => change({ value: v })}
           />
         ) : (
@@ -168,21 +174,8 @@ export function Library({
   subscription?: boolean;
 }) {
   const { message } = App.useApp();
-  const go = (id: number, key: string) => {
-    sessionStorage.setItem("quant." + key, String(id));
-    location.hash = "/quant/" + key;
-  };
   return (
     <Flex vertical gap={10}>
-      {!subscription && (
-        <Button
-          type="primary"
-          href="#/quant/editor"
-          style={{ alignSelf: "flex-start" }}
-        >
-          新建策略
-        </Button>
-      )}
       <Table
         rowKey="id"
         size="small"
@@ -199,39 +192,38 @@ export function Library({
                 ? r.body.interval + " 日"
                 : r.body.cadence,
           },
-          {
-            title: "盘后选股",
-            render: (_, r) => (
-              <Switch
-                checked={r.automatic}
-                onChange={(v) =>
-                  request(
-                    "quant/recipes/" + r.id + "/subscribe?enabled=" + v,
-                    "POST",
-                  )
-                    .then(refresh)
-                    .catch((e) => message.error(e.message))
-                }
-              />
-            ),
-          },
-          {
-            title: "操作",
-            render: (_, r) => (
-              <Space wrap>
-                {Object.entries({
-                  editor: "编辑",
-                  newtest: "回测",
-                  search: "优化",
-                  pick: "选股",
-                }).map(([k, v]) => (
-                  <Button key={k} size="small" onClick={() => go(r.id, k)}>
-                    {v}
-                  </Button>
-                ))}
-              </Space>
-            ),
-          },
+          ...(subscription
+            ? [
+                {
+                  title: "盘后选股",
+                  render: (_: unknown, r: Recipe) => (
+                    <Switch
+                      checked={r.automatic}
+                      onChange={(v) =>
+                        request(
+                          "quant/recipes/" + r.id + "/subscribe?enabled=" + v,
+                          "POST",
+                        )
+                          .then(refresh)
+                          .catch((e) => message.error(e.message))
+                      }
+                    />
+                  ),
+                },
+              ]
+            : [
+                {
+                  title: "版本配置",
+                  render: (_: unknown, r: Recipe) => (
+                    <details>
+                      <summary>查看配置</summary>
+                      <pre style={{ whiteSpace: "pre-wrap" }}>
+                        {JSON.stringify(r.body, null, 2)}
+                      </pre>
+                    </details>
+                  ),
+                },
+              ]),
         ]}
       />
     </Flex>
@@ -254,13 +246,7 @@ export function Editor({
   const [form] = Form.useForm();
   const { message } = App.useApp();
   const [busy, setBusy] = useState(false);
-  const [id] = useState(() => {
-    if (sets) return;
-    const key = "quant.editor",
-      v = sessionStorage.getItem(key);
-    sessionStorage.removeItem(key);
-    return Number(v);
-  });
+  const label = useFactorLabel();
   const factors = keys.filter((k) => !k.startsWith("dragon."));
   const fields = [
     "close",
@@ -280,7 +266,7 @@ export function Editor({
   const cadence = Form.useWatch("cadence", form);
   const kind = Form.useWatch("kind", form);
   const source = rows.filter((x) => (x.kind === "因子组合") === sets);
-  const initial = source.find((x) => x.id === id)?.body ?? {
+  const initial = {
     kind: sets ? "因子组合" : "规则",
     entry: empty(),
     exit: empty(),
@@ -364,7 +350,9 @@ export function Editor({
             <Select
               mode="multiple"
               maxCount={360}
-              options={opts(factors)}
+              optionFilterProp="label"
+              optionLabelProp="value"
+              options={factors.map(label)}
               allowClear
             />
           </Form.Item>
@@ -452,12 +440,7 @@ export function Editor({
                             showSearch
                             optionFilterProp="label"
                             options={[
-                              ...(kind === "模型"
-                                ? []
-                                : fields.map((value) => ({
-                                    label: value,
-                                    value,
-                                  }))),
+                              ...(kind === "模型" ? [] : fields.map(label)),
                               ...(["模型", "混合"].includes(kind)
                                 ? models
                                     .filter((m) => !m.parent)

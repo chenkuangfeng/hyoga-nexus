@@ -14,20 +14,23 @@ from .factors import compute
 
 def report(db, inputs, req):
     """等权合成日内平均秩。保留原事件 T+2 标签，市场级特征不进入截面。"""
-    fields, _, eligible = inputs
-    common = compute(req.factor, fields).where(eligible)
+    event = req.event_factor or req.factor
+    if inputs is not None:
+        fields, _, eligible = inputs
+        common = compute(req.factor, fields).where(eligible)
     source = Source(db, req.event_market, req.end)
     events, bars, pools, themes, finance, _, _, context, *_ = load(source)
     train, *_ = walk(source.days, events, bars, pools, themes, finance, context)
-    ix = next(
-        i for i, r in enumerate(CATALOG) if "dragon." + r["id"] == req.event_factor
-    )
+    days = set(common.index if inputs is not None else source.days[-req.days :])
+    ix = next(i for i, r in enumerate(CATALOG) if "dragon." + r["id"] == event)
     rows = [
         (r["day"], r["symbol"], r["features"][ix], r["profit"] / 100)
         for r in train
-        if r["day"] in common.index and r["eligible"]
+        if r["day"] in days and r["eligible"]
     ]
     frame = pd.DataFrame(rows, columns=["day", "symbol", "event", "target"])
+    if inputs is None:
+        return evaluate(frame, None, event)
     frame["common"] = [common.at[d, s] if s in common else None for d, s, _, _ in rows]
     return evaluate(frame, req.factor, req.event_factor)
 
@@ -37,9 +40,12 @@ def evaluate(frame, common, event):
     valid = frame.dropna().copy()
     valid = valid[valid.groupby("day").symbol.transform("size") >= 5].copy()
     if valid.empty:
-        raise Gap("联合实验需要同日不少于五个已结算且因子齐全的上榜样本")
-    ranks = valid.groupby("day")[["common", "event"]].rank(pct=True)
-    valid["combined"] = ranks.mean(axis=1)
+        raise Gap("事件检验需要同日不少于五个已结算且因子齐全的上榜样本")
+    if common:
+        ranks = valid.groupby("day")[["common", "event"]].rank(pct=True)
+        valid["combined"] = ranks.mean(axis=1)
+    else:
+        valid["combined"] = valid["event"]
     grouped = valid.groupby("day")
 
     def daily(column, rank=True):
@@ -55,18 +61,20 @@ def evaluate(frame, common, event):
 
     ic = daily("combined")
     if not ic.count():
-        raise Gap("组合因子没有有效的日截面变异")
+        raise Gap("因子没有有效的日截面变异")
     group = np.ceil(grouped.combined.rank(pct=True) * 5)
     layers = valid.groupby(["day", group]).target.mean().groupby(level=1).mean()
     return {
-        "factor": common,
+        "factor": common or event,
         "event": event,
         "days": int(ic.count()),
         "coverage": len(valid) / len(frame),
         "ic": number(daily("combined", False).mean()),
         "rank_ic": number(ic.mean()),
         "icir": number(ic.mean() / ic.std()) if ic.std() > 0 else None,
-        "single": [number(daily(k).mean()) for k in ("common", "event")],
+        "single": [number(daily(k).mean()) for k in ("common", "event")]
+        if common
+        else None,
         "layers": [number(layers.get(i)) for i in range(1, 6)],
         "periods": [
             number(x.mean()) for x in np.array_split(ic.to_numpy(), 3) if len(x)

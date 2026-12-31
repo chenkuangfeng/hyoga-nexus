@@ -1,3 +1,4 @@
+import { useFactorLabel } from "./FactorLabels";
 import { useQueryClient } from "@tanstack/react-query";
 import { option, type Recipe } from "./Recipes";
 import { Alert, Button, Card, Flex, Form, Input, Select, Space } from "antd";
@@ -5,15 +6,18 @@ import { number, required } from "./Fields";
 /** 训练参数和固定分段共同使用当前实验表单。 */
 export function TrainingFields({
   base,
+  dataset = false,
   keys,
   fixed,
   setFixed,
 }: {
   base: string[];
+  dataset?: boolean;
   keys: string[];
   fixed: boolean;
   setFixed: (v: boolean) => void;
 }) {
+  const label = useFactorLabel();
   const form = Form.useFormInstance();
   const sets =
     useQueryClient()
@@ -74,13 +78,13 @@ export function TrainingFields({
         >
           <Select
             mode="multiple"
+            optionFilterProp="label"
+            optionLabelProp="value"
             showSearch
             allowClear
             maxTagCount={6}
             maxCount={360}
-            options={keys
-              .filter((k) => !k.startsWith("dragon."))
-              .map((value) => ({ value }))}
+            options={keys.filter((k) => !k.startsWith("dragon.")).map(label)}
           />
         </Form.Item>
         <Flex gap={18} wrap>
@@ -119,55 +123,67 @@ export function TrainingFields({
           {number("次日开盘至 T+N 收盘", ["learning", "horizon"], 1, 60)}
         </Flex>
       </Card>
-      <Card size="small" title="学习器 · task.model">
-        <Flex gap={18} wrap>
-          <Form.Item
-            label="模型系列"
-            name={["learning", "series"]}
-            rules={[
-              {
-                required: true,
-                pattern: /^[\p{L}\p{N}_-]{1,32}$/u,
-                message: "使用中英文、数字、下划线或短横线",
-              },
-            ]}
-          >
-            <Input maxLength={32} />
-          </Form.Item>
-          <Form.Item label="算法" name={["learning", "algorithm"]}>
-            <Select
-              style={{ width: 150 }}
-              options={["LightGBM", "Ridge", "CatBoost", "XGBoost"].map(
-                (value) => ({ value }),
-              )}
-              onChange={(v) => {
-                if (
-                  v === "Ridge" &&
-                  form.getFieldValue(["learning", "target"]) === "up"
-                )
-                  form.setFieldValue(["learning", "target"], "excess");
-              }}
-            />
-          </Form.Item>
-          {algorithm === "Ridge" ? (
-            number("正则强度", ["learning", "alpha"], 0.001, 100000, 0.1)
-          ) : (
-            <>
-              {number(
-                "学习率 learning_rate",
-                ["learning", "learning_rate"],
-                0.001,
-                1,
-                0.01,
-              )}
-              {algorithm === "LightGBM" &&
-                number("叶节点 num_leaves", ["learning", "num_leaves"], 2, 256)}
-              {number("树数量 num_boost_round", ["learning", "trees"], 5, 500)}
-              {number("最大深度 max_depth", ["learning", "depth"], 2, 12)}
-            </>
-          )}
-        </Flex>
-      </Card>
+      {!dataset && (
+        <Card size="small" title="学习器 · task.model">
+          <Flex gap={18} wrap>
+            <Form.Item
+              label="模型系列"
+              name={["learning", "series"]}
+              rules={[
+                {
+                  required: true,
+                  pattern: /^[\p{L}\p{N}_-]{1,32}$/u,
+                  message: "使用中英文、数字、下划线或短横线",
+                },
+              ]}
+            >
+              <Input maxLength={32} />
+            </Form.Item>
+            <Form.Item label="算法" name={["learning", "algorithm"]}>
+              <Select
+                style={{ width: 150 }}
+                options={["LightGBM", "Ridge", "CatBoost", "XGBoost"].map(
+                  (value) => ({ value }),
+                )}
+                onChange={(v) => {
+                  if (
+                    v === "Ridge" &&
+                    form.getFieldValue(["learning", "target"]) === "up"
+                  )
+                    form.setFieldValue(["learning", "target"], "excess");
+                }}
+              />
+            </Form.Item>
+            {algorithm === "Ridge" ? (
+              number("正则强度", ["learning", "alpha"], 0.001, 100000, 0.1)
+            ) : (
+              <>
+                {number(
+                  "学习率 learning_rate",
+                  ["learning", "learning_rate"],
+                  0.001,
+                  1,
+                  0.01,
+                )}
+                {algorithm === "LightGBM" &&
+                  number(
+                    "叶节点 num_leaves",
+                    ["learning", "num_leaves"],
+                    2,
+                    256,
+                  )}
+                {number(
+                  "树数量 num_boost_round",
+                  ["learning", "trees"],
+                  5,
+                  500,
+                )}
+                {number("最大深度 max_depth", ["learning", "depth"], 2, 12)}
+              </>
+            )}
+          </Flex>
+        </Card>
+      )}
       <Card
         size="small"
         title="样本分段 · dataset.kwargs.segments"
@@ -212,10 +228,13 @@ export function TrainingFields({
               {number("验证折数", ["learning", "folds"], 2, 5)}
             </>
           )}
-          {number("评估前 K 名", ["rules", "limit"], 1, 50)}
-          {number("模型有效天数 · 0 不限", ["learning", "max_age"], 0, 3650)}
+          {!dataset && number("评估前 K 名", ["rules", "limit"], 1, 50)}
+          {!dataset &&
+            number("模型有效天数 · 0 不限", ["learning", "max_age"], 0, 3650)}
         </Flex>
-        <Alert message="SignalRecord 保存样本外信号，SigAnaRecord 评估 Rank IC。各段剔除重叠标签。至少 60 个有效交易日，每日 30 只。自动重训只生成候选版本。" />
+        {!dataset && (
+          <Alert message="SignalRecord 保存样本外信号，SigAnaRecord 评估 Rank IC。各段剔除重叠标签。至少 60 个有效交易日，每日 30 只。自动重训只生成候选版本。" />
+        )}
       </Card>
     </>
   );

@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from ..market.windows import ZONE, cutoff
 from ..service import audit
-from .configuration import Experiment, Learning
+from .configuration import Dataset, Experiment, Learning
 from .factors import BASE, registry
 from .signals import contract
 
@@ -32,7 +32,10 @@ def router(authenticated):
         return {
             "factors": registry(),
             "recipes": db.execute(
-                "SELECT * FROM quant_recipe ORDER BY id DESC"
+                "SELECT * FROM quant_recipe WHERE kind<>'数据集' ORDER BY id DESC"
+            ).fetchall(),
+            "datasets": db.execute(
+                "SELECT id,name,body FROM quant_recipe WHERE kind='数据集' ORDER BY id DESC"
             ).fetchall(),
             "jobs": rows,
             "models": models,
@@ -41,6 +44,17 @@ def router(authenticated):
             "scenes": db.execute("SELECT * FROM quant_scene ORDER BY name").fetchall(),
         }
 
+    @api.post("/datasets", status_code=201)
+    def dataset(body: Dataset, db: Connection = authenticated):
+        """同名定义追加版本，既有实验保留完整输入。"""
+        if body.end and body.end > cutoff(datetime.now(ZONE)):
+            raise HTTPException(422, "invalid_input")
+        audit(db, "quant.dataset")
+        return db.execute(
+            "INSERT INTO quant_recipe(name,kind,body) VALUES(%s,'数据集',%s) RETURNING id",
+            (body.name, Jsonb(body.model_dump(mode="json"))),
+        ).fetchone()
+
     @api.post("/runs", status_code=202)
     def submit(body: Experiment, db: Connection = authenticated):
         end = cutoff(datetime.now(ZONE))
@@ -48,7 +62,16 @@ def router(authenticated):
             body.end
             and body.end > end
             or body.factor not in registry()
-            or body.factor.startswith("dragon.")
+            or (
+                body.factor.startswith("dragon.")
+                and (
+                    body.kind != "factor"
+                    or body.factor.startswith("dragon.F")
+                    or body.days > 310
+                    or body.event_factor is not None
+                    or body.peer is not None
+                )
+            )
             or (
                 body.event_factor is not None
                 and (
@@ -71,6 +94,14 @@ def router(authenticated):
         elif body.recipe is not None:
             raise HTTPException(422, "invalid_input")
         rules = body.rules.model_copy(update={"automatic": False})
+        if body.factor.startswith("dragon."):
+            rules = rules.model_copy(
+                update={"include_bj": body.event_market == "BJ", "amount": 0}
+            )
+        if body.event_factor or body.factor.startswith("dragon."):
+            body.horizon = 2
+            body.groups = 5
+            body.preprocess = "原始"
         if body.event_factor and body.event_market == "BJ" and not rules.include_bj:
             raise HTTPException(422, "invalid_input")
         if body.kind in ("signal", "portfolio"):

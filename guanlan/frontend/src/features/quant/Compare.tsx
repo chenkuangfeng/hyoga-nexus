@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button, Flex, Select, Table } from "antd";
+import { Alert, Typography, Flex, Select, Table } from "antd";
 import { useQueries } from "@tanstack/react-query";
 import { request } from "../../api";
 
@@ -146,31 +146,11 @@ export function Compare({ jobs }: { jobs: Job[] }) {
             {
               title: "操作",
               render: (_, r) => (
-                <Button
-                  onClick={() => {
-                    if (
-                      ["strategy", "search"].includes(r.request.params.kind)
-                    ) {
-                      const page =
-                        r.request.params.kind === "search"
-                          ? "search"
-                          : "newtest";
-                      sessionStorage.setItem(
-                        "quant.replay." + page,
-                        JSON.stringify(r.request.params),
-                      );
-                      location.hash = "/quant/" + page;
-                      return;
-                    }
-                    sessionStorage.setItem(
-                      "gl.quant.copy",
-                      JSON.stringify(r.request.params),
-                    );
-                    location.hash = "/quant";
-                  }}
+                <Typography.Text
+                  copyable={{ text: JSON.stringify(r.request.params, null, 2) }}
                 >
                   复制参数
-                </Button>
+                </Typography.Text>
               ),
             },
           ]}

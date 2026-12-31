@@ -9,7 +9,7 @@ import {
   Space,
   Switch,
 } from "antd";
-import { useState } from "react";
+
 import { number, required } from "./Fields";
 import { option, type Recipe } from "./Recipes";
 
@@ -41,41 +41,6 @@ export function StrategyRun({
 }) {
   const pick = page === "pick",
     search = page === "search";
-  const [initial] = useState(() => {
-    const key = "quant." + page,
-      id = sessionStorage.getItem(key);
-    sessionStorage.removeItem(key);
-    return id ? Number(id) : undefined;
-  });
-  const [copy] = useState(() => {
-    const key = "quant.replay." + page,
-      raw = sessionStorage.getItem(key);
-    sessionStorage.removeItem(key);
-    if (!raw) return {};
-    try {
-      const { recipe_id, end, days, cost, close_cost, account, execution } =
-        JSON.parse(raw);
-      const entries = Object.entries(
-        search ? execution.search : execution.overrides,
-      );
-      return {
-        recipe_id,
-        end,
-        days,
-        cost,
-        close_cost,
-        account,
-        execution,
-        items: entries.map(([key, v]) =>
-          search
-            ? { key, values: (v as number[]).map(String) }
-            : { key, value: v },
-        ),
-      };
-    } catch {
-      return {};
-    }
-  });
   const available = rows.filter((x) => x.kind !== "因子组合");
   const [form] = Form.useForm();
   const selected = Form.useWatch("recipe_id", form);
@@ -84,13 +49,12 @@ export function StrategyRun({
     Form.useWatch(["execution", "historic_tax"], form) === false;
   const fine = Form.useWatch(["execution", "engine"], form) === "精细";
   if (!available.length)
-    return <Alert message={<a href="#/quant/editor">先创建一个策略版本</a>} />;
+    return <Alert message={"请先在策略编辑器保存策略版本"} />;
   return (
     <Form
       form={form}
       layout="vertical"
       initialValues={{
-        recipe_id: initial,
         days: 300,
         cost: 3,
         close_cost: 3,
@@ -107,7 +71,6 @@ export function StrategyRun({
           holdout: 30,
         },
         items: search ? [{ key: "topk", values: ["5", "10", "20"] }] : [],
-        ...copy,
       }}
       onFinish={({ items, execution, ...v }) =>
         submit({

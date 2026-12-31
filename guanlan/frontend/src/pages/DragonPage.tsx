@@ -1,6 +1,6 @@
 import {Annotation,type Alias} from "../features/dragon/Annotation";
 import { Dashboard } from "../features/dragon/Dashboard";
-import { FactorLab, type LabSnapshot } from "./FactorLab";
+import { type LabSnapshot } from "./FactorLab";
 import { useState } from "react";
 import {
   Alert,
@@ -137,8 +137,6 @@ const sections: Record<string, { title: string; tabs: string[] }> = {
     tabs: ["seats", "activity", "stocks", "themes", "quality"],
   },
   profiles: { title: "游资看板", tabs: ["profiles", "favorites", "graph"] },
-  history: { title: "历史回测", tabs: ["test", "examples"] },
-  lab: { title: "因子实验室", tabs: ["lab"] },
 };
 
 /** 单日榜按可核验席位净额汇总，排除区间榜和冲突记录。 */
@@ -502,45 +500,6 @@ function Report({
             ),
           },
           {
-            key: "test",
-            label: "策略回放",
-            children: (
-              <>
-                <p>
-                  逐日规则排序，最多 311 个连续交易日。受限样本不计入均值。
-                  {pairs(d.counts)}
-                </p>
-                <Grid
-                  rows={d.backtest}
-                  fields={{ group: "分组", ...measures }}
-                />
-              </>
-            ),
-          },
-          {
-            key: "examples",
-            label: "相似案例",
-            children: (
-              <Grid
-                rows={d.selected.flatMap((r) =>
-                  r.cases.map((c) => ({ ...c, target: r.symbol })),
-                )}
-                fields={{
-                  target: "入选股票",
-                  day: "相似日期",
-                  symbol: "样本股票",
-                  style: "形态",
-                  profit: "净收益（%）",
-                }}
-              />
-            ),
-          },
-          {
-            key: "lab",
-            label: "因子研究实验室",
-            children: <FactorLab snapshot={d} />,
-          },
-          {
             key: "quality",
             label: "数据覆盖",
             children: (
@@ -671,7 +630,7 @@ function MarketView({
           llm={!!directory.data?.llm}
         />
       )}
-      {["selected", "history"].includes(section) && rows.length > 0 && (
+      {section==="selected" && rows.length > 0 && (
         <>
           <Typography.Title level={5}>发布记录与验证</Typography.Title>
           <Grid

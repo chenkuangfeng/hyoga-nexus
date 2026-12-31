@@ -19,7 +19,7 @@ test("量化方案独立保存和提交", async ({ page }) => {
   await page.getByText("保存或更新同名方案").click();
   await expect(page.getByText("训练方案已保存")).toBeVisible();
   await page.reload();
-  await page.getByRole("combobox").first().click();
+  await page.getByRole("combobox", { name: "载入方案" }).press("Enter");
   await page.getByText("短线测试", { exact: true }).last().click();
   await expect(page.getByLabel("历史交易日")).toHaveValue("180");
   await page.getByText("编辑 workflow.yaml").click();
@@ -102,6 +102,8 @@ test("组合配置与绩效报告", async ({ page }) => {
   await yaml.fill(config.replace("n_drop: 2", "n_drop: 3"));
   await page.getByRole("button", { name: "应用到表单" }).click();
   await expect(page.getByLabel("每日最多替换 n_drop")).toHaveValue("3");
+  await expect(page.getByRole("button", { name: /#81/ })).toHaveCount(0);
+  await page.goto(url + "/#/quant/reports");
   await page.getByRole("button", { name: /#81/ }).click();
   await expect(page.getByRole("img", { name: "每日净值" })).toBeVisible();
   await page.getByRole("tab", { name: "参数对比" }).click();
@@ -113,7 +115,7 @@ test("组合配置与绩效报告", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("默认收起并从策略库发起回测", async ({ page }) => {
+test("默认收起，策略库和新建回测独立", async ({ page }) => {
   const url = process.env.GUANLAN_QUANT_E2E_URL,
     password = process.env.GUANLAN_E2E_PASSWORD;
   test.skip(!url || !password, "需要隔离研究库");
@@ -122,7 +124,8 @@ test("默认收起并从策略库发起回测", async ({ page }) => {
   await page.goto(url + "/#/quant");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
-  await expect(page.getByText("最近实验").first()).toBeVisible();
+  await expect(page.getByText("已启用模型").first()).toBeVisible();
+  await expect(page.locator(".ant-steps")).toHaveCount(0);
   await expect(page.locator(".ant-menu-submenu-open")).toHaveCount(0);
   await page.getByText("量化研究", { exact: true }).first().click();
   await page.getByText("策略研究", { exact: true }).first().click();
@@ -134,8 +137,16 @@ test("默认收起并从策略库发起回测", async ({ page }) => {
   await expect(page.getByText(/已保存版本/)).toBeVisible();
   await page.getByText("策略库", { exact: true }).first().click();
   const row = page.getByRole("row").filter({ hasText: name });
-  await row.getByRole("button", { name: /回\s*测/ }).click();
-  await expect(page.getByText(new RegExp(name)).first()).toBeVisible();
+  await expect(row).toBeVisible();
+  await expect(row.getByRole("button", { name: /回\s*测/ })).toHaveCount(0);
+  await page.goto(url + "/#/quant/newtest");
+  await page.getByLabel("策略版本").click();
+  await page
+    .locator(".ant-select-item-option-content")
+    .filter({ hasText: name })
+    .first()
+    .click();
+  await expect(page.getByText(new RegExp(name)).last()).toBeVisible();
   const response = page.waitForResponse(
     (r) => r.url().endsWith("/quant/runs") && r.request().method() === "POST",
   );
@@ -155,7 +166,7 @@ test("历史策略报告、成交图和版本对比", async ({ page }) => {
   );
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(url + "/#/quant/compare");
+  await page.goto(url + "/#/quant/reports");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
   await page
@@ -174,6 +185,7 @@ test("历史策略报告、成交图和版本对比", async ({ page }) => {
     await page.getByRole("tab", { name: label, exact: true }).click();
   }
   await expect(page.getByRole("img", { name: "个股交易日线" })).toBeVisible();
+  await page.goto(url + "/#/quant/compare");
   await page.getByRole("combobox").first().click();
   for (const id of [1, 2])
     await page
@@ -182,8 +194,57 @@ test("历史策略报告、成交图和版本对比", async ({ page }) => {
       .first()
       .click();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "复制参数" })).toHaveCount(2);
-  await page.getByRole("button", { name: "复制参数" }).first().click();
-  await expect(page.getByLabel("历史交易日（含预热）")).toHaveValue("50");
+  await expect(page.getByText("复制参数", { exact: true })).toHaveCount(2);
+  await expect(page.getByRole("button", { name: /#1 策略回测/ })).toHaveCount(
+    0,
+  );
+  expect(errors).toEqual([]);
+});
+
+test("数据集版本、中文释义与标准研究入口", async ({ page }) => {
+  test.setTimeout(60000);
+  const url = process.env.GUANLAN_QUANT_E2E_URL,
+    password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需要隔离研究库");
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(url + "/#/quant/datasets");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  const name = "样本集" + Date.now();
+  await page.getByLabel("数据集名称").fill(name);
+  await expect(page.getByText("学习器 · task.model")).toHaveCount(0);
+  await page.getByLabel("历史交易日").fill("225");
+  const saved = page.waitForResponse((r) =>
+    r.url().endsWith("/quant/datasets"),
+  );
+  await page.getByRole("button", { name: "保存数据集版本" }).click();
+  const res = await saved;
+  expect(res.status(), await res.text()).toBe(201);
+  await expect(page.getByText(new RegExp(name)).last()).toBeVisible();
+  await page.goto(url + "/#/quant/training");
+  await page.getByLabel("模型系列").fill("独立模型");
+  await page.getByRole("combobox", { name: "载入数据集" }).press("Enter");
+  await page
+    .locator(".ant-select-item-option-content")
+    .filter({ hasText: name })
+    .first()
+    .click();
+  await expect(page.getByLabel("历史交易日")).toHaveValue("225");
+  await expect(page.getByLabel("模型系列")).toHaveValue("独立模型");
+  await page.goto(url + "/#/quant/factors");
+  await page
+    .getByPlaceholder("搜索中文说明、编号、来源或公式")
+    .fill("20 个交易日前的收盘价除以今日收盘价，比值");
+  await expect(
+    page.getByRole("cell", { name: "ROC20", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("龙虎榜实验", { exact: true })).toHaveCount(0);
+  await page.goto(url + "/#/quant/lab");
+  await expect(page.getByText(/联合检验/).first()).toBeVisible();
+  await expect(page.getByRole("tab", { name: "龙虎榜事件" })).toHaveCount(0);
+  await page.getByRole("combobox").first().press("Enter");
+  await page.getByText("历史样本分析", { exact: true }).click();
+  await expect(page.getByText("选择已发布报告")).toBeVisible();
   expect(errors).toEqual([]);
 });

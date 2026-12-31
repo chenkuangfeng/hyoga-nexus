@@ -1,5 +1,5 @@
-import {groups} from "./features/quant/modules";
-import {Research,modules} from "./features/quant/Research";
+import {groups,modules} from "./features/quant/modules";
+import {QuantPage} from "./features/quant/QuantPage";
 import {Overview} from "./features/overview/Overview";
 import {Picks} from "./features/picks/Picks";
 import {Smart} from "./features/selection/Smart";
@@ -119,8 +119,7 @@ const MENU_GROUPS:MenuGroupDef[]=[
 ];
 
 const STATIC_MENUS: MenuLeafDef[] = [...MENU_GROUPS.flatMap((g) => g.children),
- {key:"/sentiment",title:"市场情绪",icon:<FundOutlined/>},{key:"/reviews",title:"盘后复盘",icon:<HistoryOutlined/>},{key:"/screening",title:"策略筛选",icon:<FilterOutlined/>},
- {key:"/quant/history",title:"回测中心 · 龙虎榜",icon:<HistoryOutlined/>},{key:"/quant/event",title:"因子实验室 · 龙虎榜",icon:<FundOutlined/>}];
+ {key:"/sentiment",title:"市场情绪",icon:<FundOutlined/>},{key:"/reviews",title:"盘后复盘",icon:<HistoryOutlined/>},{key:"/screening",title:"策略筛选",icon:<FilterOutlined/>}];
 
 /** 稳定引用的 ProLayout 路由树，避免重渲染时触发内部菜单状态重置。 */
 const PRO_LAYOUT_ROUTE = {
@@ -662,7 +661,7 @@ function WorkspaceShell({
           {tabs.some(t=>t.key==="/overview")&&<div hidden={activeKey!=="/overview"}><Overview active={activeKey==="/overview"}/></div>}
           {activeKey==="/picks"&&<Picks/>}
           {(activeKey==="/hot-money/boards"||activeKey==="/hot-money/profiles")&&<DragonPage active section={activeKey.split("/")[2]}/>}
-          {(activeKey==="/quant"||activeKey.startsWith("/quant/"))&&<Research key={activeKey} page={activeKey.split("/")[2]??"home"}/>}
+          {(activeKey==="/quant"||activeKey.startsWith("/quant/"))&&<QuantPage key={activeKey} page={activeKey.split("/")[2]??"home"}/>}
           {tabs.some((tab) => tab.key === "/reviews") && (
             <div hidden={currentTab.key !== "/reviews"}>
               <ReviewPage key={sessionStorage.getItem("gl.overview/reviews")??"default"} active={currentTab.key === "/reviews"} />

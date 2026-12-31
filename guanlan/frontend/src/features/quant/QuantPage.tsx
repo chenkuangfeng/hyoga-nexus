@@ -1,3 +1,6 @@
+import type { Dataset } from "./Datasets";
+import type { FactorInfo } from "./FactorLabels";
+import { SampleReport } from "./SampleReport";
 import { Library, Editor, type Recipe } from "./Recipes";
 import { StrategyRun } from "./StrategyRun";
 import { modules as headings } from "./modules";
@@ -13,15 +16,14 @@ import {
   Flex,
   Space,
   Table,
-  Tabs,
+  Select,
   Tag,
-  Steps,
   Statistic,
 } from "antd";
 import { request } from "../../api";
 import { Experiment, types, type Kind, type Plan } from "./Experiment";
 import { Scenes, series, target, type Model, type Scene } from "./Signals";
-type Factor = { group: string; formula: string };
+
 import { Output, states, type Job, type Result } from "./Output";
 /** 仅提交本地后台实验，选取历史任务可查看原参数与结果。 */
 export function QuantPage({ page = "home" }: { page?: string }) {
@@ -32,26 +34,29 @@ export function QuantPage({ page = "home" }: { page?: string }) {
     evaluation: "market",
     backtests: "portfolio",
     training: "market",
+    datasets: "market",
     models: "market",
     signals: "signal",
   };
   const [selected, setSelected] = useState<number>();
 
-  const [copy] = useState<Partial<Job["request"]["params"]>>(() => {
-    if (page !== "home") return {};
-    try {
-      const saved = sessionStorage.getItem("gl.quant.copy");
-      sessionStorage.removeItem("gl.quant.copy");
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
-  const [kind, setKind] = useState<Kind>(copy.kind ?? preset[page] ?? "factor");
-  const [factor, setFactor] = useState(copy.factor ?? "ROC20");
-  const [tab, setTab] = useState(
-    page === "factors" ? "lib" : page === "models" ? "models" : "run",
-  );
+  const [kind, setKind] = useState<Kind>(preset[page] ?? "factor");
+  const [archive, setArchive] = useState(false);
+  const kinds: Record<string, Kind[]> = {
+    training: ["market", "personal"],
+    backtests: ["portfolio", "replay", "optimize"],
+    lab: ["factor"],
+    signals: ["signal"],
+    datasets: ["market"],
+  };
+  const reports = [
+    "recent",
+    "running",
+    "evaluation",
+    "tasks",
+    "reports",
+    "records",
+  ].includes(page);
   const { message } = App.useApp();
   const dir = useQuery({
     queryKey: ["quant"],
@@ -63,7 +68,8 @@ export function QuantPage({ page = "home" }: { page?: string }) {
         base: string[];
         plans: Plan[];
         scenes: Scene[];
-        factors: Record<string, Factor>;
+        factors: Record<string, FactorInfo>;
+        datasets?: Dataset[];
       }>("quant"),
     refetchInterval: (q) =>
       q.state.data?.jobs.some((x) => ["running", "queued"].includes(x.state))
@@ -120,9 +126,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
     if (page === "evaluation") return type === "market" || type === "personal";
     if (page === "records") return type === "signal" || type === "pick";
     if (page === "running") return ["running", "queued"].includes(j.state);
-    return (
-      ["home", "recent"].includes(page) || type === kind || j.id === selected
-    );
+    return page === "recent";
   };
   return (
     <Flex vertical gap={12}>
@@ -155,25 +159,10 @@ export function QuantPage({ page = "home" }: { page?: string }) {
                 value={dir.data?.scenes.length ?? 0}
               />
             </Flex>
-            <Steps
-              current={-1}
-              size="small"
-              items={Object.entries({
-                lab: "检验因子",
-                training: "训练模型（可选）",
-                editor: "创建策略",
-                newtest: "策略回测",
-                models: "审核模型（可选）",
-                pick: "策略选股",
-                scenes: "订阅场景",
-              }).map(([key, t]) => ({
-                title: <a href={"#/quant/" + key}>{t}</a>,
-              }))}
-            />
-            <strong>{copy.kind ? "复制实验" : "最近实验"}</strong>
           </Flex>
         )}
-        {!dir.data ? null : page === "editor" || page === "sets" ? (
+        {!dir.data || page === "home" ? null : page === "editor" ||
+          page === "sets" ? (
           <Editor
             rows={rows}
             keys={Object.keys(dir.data.factors)}
@@ -194,7 +183,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
               refresh={() => dir.refetch()}
             />
           </Flex>
-        ) : tab === "models" ? (
+        ) : page === "models" ? (
           <Flex vertical gap={12}>
             <Alert message="同系列仅启用一个版本。更换父模型会停用其个股模型。其他系列独立运行。" />
             <Table<Model>
@@ -234,14 +223,6 @@ export function QuantPage({ page = "home" }: { page?: string }) {
                   render: (_, x) => (
                     <Space>
                       <Button
-                        onClick={() => {
-                          setSelected(x.id);
-                          setTab("run");
-                        }}
-                      >
-                        报告
-                      </Button>
-                      <Button
                         disabled={release.isPending}
                         onClick={() => release.mutate(x)}
                       >
@@ -253,70 +234,67 @@ export function QuantPage({ page = "home" }: { page?: string }) {
               ]}
             />
           </Flex>
-        ) : tab === "lib" ? (
-          <FactorDirectory
-            items={all}
-            study={(key) => {
-              setKind("factor");
-              setFactor(key);
-              setTab("run");
-            }}
-          />
+        ) : page === "factors" ? (
+          <FactorDirectory items={all} />
         ) : (
           <Flex vertical gap={12}>
-            {page === "models" && (
-              <Button onClick={() => setTab("models")}>返回模型列表</Button>
+            {["training", "backtests", "lab"].includes(page) && (
+              <Flex gap={12} align="center">
+                <span>
+                  {page === "training"
+                    ? "训练类型"
+                    : page === "lab"
+                      ? "研究方式"
+                      : "回测方式"}
+                </span>
+                <Select
+                  aria-label="研究方式"
+                  style={{ width: 225 }}
+                  value={archive ? "archive" : kind}
+                  onChange={(v) => {
+                    setSelected(undefined);
+                    setArchive(v === "archive");
+                    if (v !== "archive") setKind(v as Kind);
+                  }}
+                  options={[
+                    ...kinds[page].map((value) => ({
+                      value,
+                      label: types[value],
+                    })),
+                    ...(page === "training"
+                      ? []
+                      : [
+                          {
+                            value: "archive",
+                            label:
+                              page === "lab" ? "历史样本分析" : "历史样本回放",
+                          },
+                        ]),
+                  ]}
+                />
+              </Flex>
             )}
-            {page === "factors" && (
-              <Button onClick={() => setTab("lib")}>返回因子库</Button>
+            {archive ? (
+              <SampleReport lab={page === "lab"} />
+            ) : (
+              kinds[page] && (
+                <Experiment
+                  key={kind}
+                  datasets={dir.data.datasets}
+                  dataset={page === "datasets"}
+                  kind={kind}
+                  models={dir.data.models}
+                  plans={dir.data.plans}
+                  base={dir.data.base}
+                  keys={Object.keys(dir.data.factors)}
+                  factor="ROC20"
+                  initial={{}}
+                  pending={submit.isPending}
+                  submit={(v) => submit.mutate(v)}
+                  refresh={() => dir.refetch()}
+                />
+              )
             )}
-            {dir.data &&
-              (page !== "home" || copy.kind) &&
-              [
-                "home",
-                "training",
-                "signals",
-                "backtests",
-                "lab",
-                "factors",
-              ].includes(page) && (
-                <>
-                  <Tabs
-                    activeKey={kind}
-                    onChange={(v) => setKind(v as Kind)}
-                    items={Object.entries(types)
-                      .filter(
-                        ([k]) =>
-                          (page === "home" &&
-                            !["strategy", "pick", "search"].includes(k)) ||
-                          (
-                            {
-                              training: ["market", "personal"],
-                              signals: ["signal"],
-                              backtests: ["portfolio", "replay", "optimize"],
-
-                              lab: ["factor"],
-                              factors: ["factor"],
-                            } as Record<string, string[]>
-                          )[page]?.includes(k),
-                      )
-                      .map(([key, label]) => ({ key, label }))}
-                  />
-                  <Experiment
-                    key={kind + factor}
-                    kind={kind}
-                    models={dir.data.models}
-                    plans={dir.data.plans}
-                    base={dir.data.base}
-                    keys={Object.keys(dir.data.factors)}
-                    factor={factor}
-                    initial={copy.kind === kind ? copy : {}}
-                    pending={submit.isPending}
-                    submit={(v) => submit.mutate(v)}
-                    refresh={() => dir.refetch()}
-                  />
-                </>
-              )}
             {["newtest", "pick", "search"].includes(page) && (
               <StrategyRun
                 page={page}
@@ -325,92 +303,99 @@ export function QuantPage({ page = "home" }: { page?: string }) {
                 pending={submit.isPending}
               />
             )}
-            {["compare", "evaluation", "recent"].includes(page) && (
+            {["compare", "evaluation"].includes(page) && (
               <Compare jobs={dir.data.jobs.filter(filtering)} />
             )}
-            <Table<Job>
-              rowKey="id"
-              size="small"
-              loading={dir.isLoading}
-              pagination={{ pageSize: 5 }}
-              scroll={{ x: 650 }}
-              dataSource={dir.data.jobs.filter(filtering)}
-              columns={[
-                {
-                  title: "任务",
-                  render: (_, x) => (
-                    <Button type="link" onClick={() => setSelected(x.id)}>
-                      #{x.id} {types[x.request.params.kind]}
-                    </Button>
-                  ),
-                },
-                {
-                  title: "研究对象",
-                  render: (_, x) => {
-                    const p = x.request.params;
-                    if (p.recipe) return p.recipe.name + " #" + p.recipe_id;
-                    return p.kind === "market"
-                      ? p.learning.series
-                      : (p.symbol ??
-                          (p.version
-                            ? "#" + p.version
-                            : p.kind === "factor"
-                              ? p.factor
-                              : "双策略"));
+            {reports && (
+              <Table<Job>
+                rowKey="id"
+                size="small"
+                loading={dir.isLoading}
+                pagination={{ pageSize: 5 }}
+                scroll={{ x: 650 }}
+                dataSource={dir.data.jobs.filter(filtering)}
+                columns={[
+                  {
+                    title: "任务",
+                    render: (_, x) => (
+                      <Button type="link" onClick={() => setSelected(x.id)}>
+                        #{x.id} {types[x.request.params.kind]}
+                      </Button>
+                    ),
                   },
-                },
-                {
-                  title: "范围",
-                  render: (_, x) =>
-                    x.request.rules.include_bj ? "沪深京" : "沪深",
-                },
-                {
-                  title: "截至",
-                  render: (_, x) =>
-                    x.request.params.end +
-                    " · " +
-                    x.request.params.days +
-                    " 日",
-                },
-                {
-                  title: "状态",
-                  render: (_, x) => (
-                    <Tag
-                      color={
-                        x.error
-                          ? "warning"
-                          : x.state === "done"
-                            ? "success"
-                            : "default"
-                      }
-                    >
-                      {states[x.state]}
-                    </Tag>
-                  ),
-                },
-                {
-                  title: "操作",
-                  render: (_, x) =>
-                    ["queued", "running"].includes(x.state) ? (
-                      <Button
-                        onClick={() =>
-                          request("quant/runs/" + x.id + "/cancel", "POST")
-                            .then(() => dir.refetch())
-                            .catch((e) => message.error(e.message))
+                  {
+                    title: "研究对象",
+                    render: (_, x) => {
+                      const p = x.request.params;
+                      if (p.recipe) return p.recipe.name + " #" + p.recipe_id;
+                      return p.kind === "market"
+                        ? p.learning.series
+                        : (p.symbol ??
+                            (p.version
+                              ? "#" + p.version
+                              : p.kind === "factor"
+                                ? p.factor
+                                : "双策略"));
+                    },
+                  },
+                  {
+                    title: "范围",
+                    render: (_, x) =>
+                      x.request.params.event_factor ||
+                      x.request.params.factor?.startsWith("dragon.")
+                        ? x.request.params.event_market
+                        : x.request.rules.include_bj
+                          ? "沪深京"
+                          : "沪深",
+                  },
+                  {
+                    title: "截至",
+                    render: (_, x) =>
+                      x.request.params.end +
+                      " · " +
+                      x.request.params.days +
+                      " 日",
+                  },
+                  {
+                    title: "状态",
+                    render: (_, x) => (
+                      <Tag
+                        color={
+                          x.error
+                            ? "warning"
+                            : x.state === "done"
+                              ? "success"
+                              : "default"
                         }
                       >
-                        取消
-                      </Button>
-                    ) : (
-                      <Button onClick={() => setSelected(x.id)}>查看</Button>
+                        {states[x.state]}
+                      </Tag>
                     ),
-                },
-              ]}
-            />
+                  },
+                  {
+                    title: "操作",
+                    render: (_, x) =>
+                      ["queued", "running"].includes(x.state) ? (
+                        <Button
+                          onClick={() =>
+                            request("quant/runs/" + x.id + "/cancel", "POST")
+                              .then(() => dir.refetch())
+                              .catch((e) => message.error(e.message))
+                          }
+                        >
+                          取消
+                        </Button>
+                      ) : (
+                        <Button onClick={() => setSelected(x.id)}>查看</Button>
+                      ),
+                  },
+                ]}
+              />
+            )}
           </Flex>
         )}
       </Card>
-      {tab === "run" && selected && (
+      {selected && (
         <Card title={"研究结果 #" + selected} loading={result.isLoading}>
           {result.data && <Output job={result.data} />}
           {result.data && (

@@ -4,7 +4,12 @@ export const groups = [
   ["因子研究", { factors: "因子中心", lab: "因子实验室", sets: "因子组合" }],
   [
     "模型研究",
-    { training: "模型训练", models: "模型中心", evaluation: "预测评估" },
+    {
+      datasets: "数据集",
+      training: "模型训练",
+      models: "模型中心",
+      evaluation: "预测评估",
+    },
   ],
   [
     "策略研究",

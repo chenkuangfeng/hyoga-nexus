@@ -312,7 +312,7 @@ function History({ d }: { d: LabSnapshot }) {
 /** 展示报告内已冻结的因子数据；旧版本可按交易日另行回放。 */
 export function FactorLab({ snapshot: d }: { snapshot: LabSnapshot }) {
   const [group, setGroup] = useState("");
-  const [keyword, setKeyword] = useState(()=>{const id=sessionStorage.getItem("gl.factor");sessionStorage.removeItem("gl.factor");return id??""});
+  const [keyword, setKeyword] = useState("");
   const [symbol, setSymbol] = useState<string>();
   const [state, setState] = useState("");
   const lab = d.lab;

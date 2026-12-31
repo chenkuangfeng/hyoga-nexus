@@ -1,3 +1,5 @@
+import { useFactorLabel } from "./FactorLabels";
+import { DatasetPicker, type Dataset } from "./Datasets";
 import { number, required } from "./Fields";
 import { TrainingFields } from "./TrainingFields";
 import {
@@ -38,6 +40,8 @@ export type Plan = {
   params: Record<string, unknown>;
 };
 type Props = {
+  dataset?: boolean;
+  datasets?: Dataset[];
   kind: Kind;
   models: Model[];
   plans: Plan[];
@@ -51,6 +55,8 @@ type Props = {
 };
 /** 数据集、学习器和组合参数各自成组，切换任务重新挂载，避免隐藏参数串入下一次实验。 */
 export function Experiment({
+  dataset = false,
+  datasets = [],
   kind,
   base,
   keys,
@@ -62,10 +68,15 @@ export function Experiment({
   refresh,
   factor,
 }: Props) {
+  const label = useFactorLabel();
   const [fixed, setFixed] = useState(
     !!(initial as { learning?: { segments?: object } }).learning?.segments,
   );
   const [form] = Form.useForm();
+  const primary = Form.useWatch("factor", form);
+  const single = kind === "factor" && primary?.startsWith("dragon.");
+  const extra = Form.useWatch("event_factor", form);
+  const event = single || extra;
   const { message } = App.useApp();
   const [name, setName] = useState("");
   const [interval, setIntervalDays] = useState(0);
@@ -85,6 +96,15 @@ export function Experiment({
       ),
     onSuccess: () => {
       message.success("训练方案已保存");
+      refresh();
+    },
+    onError: (e) => message.error(e.message),
+  });
+  const createDataset = useMutation({
+    mutationFn: (values: object) =>
+      request<{ id: number }>("quant/datasets", "POST", values),
+    onSuccess: (r) => {
+      message.success("数据集已保存 #" + r?.id);
       refresh();
     },
     onError: (e) => message.error(e.message),
@@ -135,10 +155,15 @@ export function Experiment({
       layout="vertical"
       form={form}
       initialValues={defaults}
-      onFinish={(v) => submit({ ...v, end: v.end || null })}
+      onFinish={(v) =>
+        (dataset ? createDataset.mutate : submit)({ ...v, end: v.end || null })
+      }
     >
       <Flex vertical gap={12}>
-        {train && (
+        {dataset && (
+          <DatasetPicker editing items={datasets} onLoad={setFixed} />
+        )}
+        {train && !dataset && (
           <Flex wrap gap={8} align="center">
             <Select
               style={{ width: 260 }}
@@ -199,25 +224,52 @@ export function Experiment({
           </Flex>
         )}
         {input && (
-          <Card size="small" title="数据集 · DatasetH / handler">
-            <Flex gap={18} wrap>
-              <Form.Item
-                name={["rules", "include_bj"]}
-                label="沪深 A 股"
-                valuePropName="checked"
-              >
-                <Switch
-                  checkedChildren="含北交所"
-                  unCheckedChildren="不含北交所"
+          <Card
+            size="small"
+            title={
+              dataset ? "股票池与历史窗口" : train ? "训练样本" : "样本范围"
+            }
+            extra={
+              train && !dataset && datasets.length ? (
+                <DatasetPicker
+                  editing={false}
+                  items={datasets}
+                  onLoad={(v) => {
+                    setFixed(v);
+                    if (v) setIntervalDays(0);
+                  }}
                 />
-              </Form.Item>
+              ) : null
+            }
+          >
+            <Flex gap={18} wrap>
+              {!single && (
+                <>
+                  {" "}
+                  <Form.Item
+                    name={["rules", "include_bj"]}
+                    label="沪深 A 股"
+                    valuePropName="checked"
+                  >
+                    <Switch
+                      checkedChildren="含北交所"
+                      unCheckedChildren="不含北交所"
+                    />
+                  </Form.Item>
+                  {number(
+                    "20 日均成交额下限（万元）",
+                    ["rules", "amount"],
+                    0,
+                    10000000,
+                  )}
+                </>
+              )}{" "}
               {number(
-                "20 日均成交额下限（万元）",
-                ["rules", "amount"],
-                0,
-                10000000,
+                "历史交易日",
+                "days",
+                train ? 85 : 45,
+                event ? 310 : 1260,
               )}
-              {number("历史交易日", "days", train ? 85 : 45, 1260)}
               <Form.Item name="end" label="截至 · 留空取最新收盘日">
                 <Input type="date" />
               </Form.Item>
@@ -226,6 +278,7 @@ export function Experiment({
         )}
         {train && (
           <TrainingFields
+            dataset={dataset}
             keys={keys}
             base={base}
             fixed={fixed}
@@ -237,57 +290,88 @@ export function Experiment({
         )}
         {kind === "factor" && (
           <Flex gap={16} wrap>
-            {number("通用预测周期", "horizon", 1, 60)}
-            {number("分层组数", "groups", 2, 20)}
-            <Form.Item name="preprocess" label="通用因子处理">
+            {event ? (
+              <Alert
+                message={
+                  single
+                    ? "仅使用已结算上榜样本，T+2 收益，固定五组，最多 310 日。"
+                    : "按已结算上榜样本检验 T+2 收益，固定五组，通用与事件因子等权合成。"
+                }
+              />
+            ) : (
+              <>
+                {number("通用预测周期", "horizon", 1, 60)}
+                {number("分层组数", "groups", 2, 20)}
+                <Form.Item name="preprocess" label="通用因子处理">
+                  <Select
+                    style={{ width: 140 }}
+                    options={[
+                      "原始",
+                      "MAD",
+                      "标准化",
+                      "行业中性",
+                      "市值中性",
+                    ].map((value) => ({
+                      value,
+                    }))}
+                  />
+                </Form.Item>
+                <Form.Item name="peer" label="相关性对照">
+                  <Select
+                    allowClear
+                    showSearch
+                    optionFilterProp="label"
+                    popupMatchSelectWidth={470}
+                    style={{ width: 170 }}
+                    options={keys
+                      .filter((k) => !k.startsWith("dragon."))
+                      .map(label)}
+                  />
+                </Form.Item>
+              </>
+            )}
+            <Form.Item name="factor" label="研究因子" rules={required}>
               <Select
-                style={{ width: 140 }}
-                options={["原始", "MAD", "标准化", "行业中性", "市值中性"].map(
-                  (value) => ({
+                showSearch
+                optionFilterProp="label"
+                popupMatchSelectWidth={470}
+                style={{ width: 310 }}
+                onChange={() => form.setFieldValue("event_factor", undefined)}
+                options={keys
+                  .filter((k) => !k.startsWith("dragon.F"))
+                  .map(label)}
+              />
+            </Form.Item>
+            {!single && (
+              <Form.Item
+                name="event_factor"
+                label="联合检验 · 可选龙虎榜因子（最多 310 日）"
+              >
+                <Select
+                  showSearch
+                  optionFilterProp="label"
+                  popupMatchSelectWidth={470}
+                  allowClear
+                  style={{ width: 280 }}
+                  options={keys
+                    .filter(
+                      (k) =>
+                        k.startsWith("dragon.") && !k.startsWith("dragon.F"),
+                    )
+                    .map(label)}
+                />
+              </Form.Item>
+            )}
+            {event && (
+              <Form.Item label="事件市场" name="event_market">
+                <Select
+                  options={["SH", "SZ", "BJ"].map((value, i) => ({
                     value,
-                  }),
-                )}
-              />
-            </Form.Item>
-            <Form.Item name="peer" label="相关性对照">
-              <Select
-                allowClear
-                showSearch
-                style={{ width: 170 }}
-                options={keys
-                  .filter((k) => !k.startsWith("dragon."))
-                  .map((value) => ({ value }))}
-              />
-            </Form.Item>
-            <Form.Item name="factor" label="通用因子" rules={required}>
-              <Select
-                showSearch
-                style={{ width: 210 }}
-                options={keys
-                  .filter((k) => !k.startsWith("dragon."))
-                  .map((value) => ({ value }))}
-              />
-            </Form.Item>
-            <Form.Item
-              name="event_factor"
-              label="联合检验 · 可选龙虎榜因子（最多 310 日）"
-            >
-              <Select
-                showSearch
-                allowClear
-                style={{ width: 280 }}
-                options={keys
-                  .filter(
-                    (k) => k.startsWith("dragon.") && !k.startsWith("dragon.F"),
-                  )
-                  .map((value) => ({ value }))}
-              />
-            </Form.Item>
-            <Form.Item label="事件市场" name="event_market">
-              <Select
-                options={["SH", "SZ", "BJ"].map((value) => ({ value }))}
-              />
-            </Form.Item>
+                    label: ["沪市", "深市", "北交所"][i],
+                  }))}
+                />
+              </Form.Item>
+            )}
           </Flex>
         )}
         {!input && (
@@ -399,8 +483,12 @@ export function Experiment({
           </Card>
         )}
         <div>
-          <Button type="primary" loading={pending} htmlType="submit">
-            提交实验 · {types[kind]}
+          <Button
+            type="primary"
+            loading={pending || createDataset.isPending}
+            htmlType="submit"
+          >
+            {dataset ? "保存数据集版本" : "提交实验 · " + types[kind]}
           </Button>
         </div>
       </Flex>
