@@ -32,16 +32,74 @@ deploy_remote() {
     return
   fi
 
+  # 仅管理明确启用策略的 NAS。备份清单最后发布，散件不计入保留数。
+  retention=0
+  if [[ -f .retain-releases && -n $old ]]; then
+    retention=1
+    stamp=$(date +%Y%m%d%H%M%S)
+    backup="pre-$3-$stamp"
+    previous=$(remote_docker inspect -f '{{.Image}}' "$old")
+    [[ $previous =~ ^sha256:[0-9a-f]{64}$ && $3 =~ ^[0-9a-f]{8}$ ]]
+    # 仅适用于 install-pg.sh 部署，避免误备份其他数据库。
+    grep -Eq '^GUANLAN_DATABASE_URL=postgresql://guanlan:[^@]+@host[.]docker[.]internal:15432/guanlan$' .env
+    [[ $(remote_docker port guanlan-pg 5432/tcp) == *:15432 ]]
+    for ext in dump tar sha256; do
+      [[ ! -e $backup.$ext && ! -L $backup.$ext ]] || exit 1
+    done
+  fi
+
+  backup_release() (
+    set -euo pipefail
+    tmp=$(mktemp -d .backup.XXXXXXXX)
+    trap 'rm -f -- "$tmp/db" "$tmp/warehouse" "$tmp/sums"; rmdir "$tmp"' EXIT
+    remote_docker exec guanlan-pg pg_dump -U guanlan -Fc --no-owner --exclude-table-data=access_key guanlan > "$tmp/db"
+    remote_docker exec -i guanlan-pg pg_restore -f /dev/null < "$tmp/db"
+    remote_docker run --rm --network none --mount type=bind,src=/home/data/guanlan/warehouse,dst=/data,readonly \
+      --entrypoint tar "$previous" -C /data -cf - . > "$tmp/warehouse"
+    tar tf "$tmp/warehouse" >/dev/null
+    mv "$tmp/db" "$backup.dump"
+    mv "$tmp/warehouse" "$backup.tar"
+    sha256sum "$backup.dump" "$backup.tar" > "$tmp/sums"
+    mv "$tmp/sums" "$backup.sha256"
+    echo "备份完成 $backup"
+  )
+
+  rotate_releases() {
+    local file base tag count=0
+    # 按文件名末尾的时间戳倒序。只允许清单精确对应本组的两个普通文件。
+    for file in $(printf '%s\n' pre-*.sha256 | grep -E '^pre-[0-9a-f]{8}-[0-9]{14}\.sha256$' | sort -t- -k3,3r); do
+      base=${file%.sha256}
+      [[ -f $file && ! -L $file && -f $base.dump && ! -L $base.dump && -f $base.tar && ! -L $base.tar ]] || continue
+      [[ $(sha256sum "$base.dump" "$base.tar") == "$(cat "$file")" ]] || {
+        echo "保留校验异常的备份 $base" >&2
+        continue
+      }
+      count=$((count + 1))
+      if ((count > 3)) && [[ $base != "$backup" ]]; then
+        rm -- "$base.dump" "$base.tar" "$file" || echo "备份清理失败 $base" >&2
+      fi
+    done
+    [[ -n ${rollback:-} ]] || return 0
+    while read -r tag; do
+      [[ $tag =~ ^guanlan-app:before-[0-9a-f]{8}(-[0-9]{14})?$ && $tag != "$rollback" ]] || continue
+      remote_docker image rm "$tag" || echo "保留未能清理的镜像 $tag" >&2
+    done < <(remote_docker image ls --filter "label=$label=production" --format '{{.Repository}}:{{.Tag}}')
+  }
+
   # 旧容器在新镜像加载和数据库连通性检查期间继续运行。
   prune_images() {
     remote_docker image prune -f --filter "label=$label=production" ||
       echo "观澜悬空镜像清理失败" >&2
   }
-  prune_images
   if [[ $2 != reuse ]]; then
     remote_docker load
   fi
-  [[ $2 == reuse || $(remote_docker image inspect -f '{{.Id}}' "$image") == "$2" ]] || exit 1
+  current=$(remote_docker image inspect -f '{{.Id}}' "$image")
+  [[ $2 == reuse || $current == "$2" || $current == "$4" ]] || exit 1
+  if ((retention)) && [[ $previous != "$current" ]]; then
+    rollback="guanlan-app:before-$3-$stamp"
+    remote_docker tag "$previous" "$rollback"
+  fi
   mkdir -p -m 755 inbox
   opts=(--env-file "$PWD/.env" --add-host host.docker.internal:host-gateway
         --mount type=bind,src=/home/data/guanlan/warehouse,dst=/app/data/warehouse -v "$PWD/inbox:/app/inbox:ro")
@@ -57,6 +115,12 @@ with cfg.db() as db:
     db.execute("SELECT 1")'
   if [[ -n $old ]]; then
     remote_docker stop -t 300 "$old"
+    if ((retention)); then
+      # 单独执行以保留 errexit，只有迁移前的备份失败才安全重启旧服务。
+      trap 'remote_docker start "$old" || true' EXIT
+      backup_release
+      trap - EXIT
+    fi
   fi
   remote_docker run --rm "${opts[@]}" "$image" alembic upgrade head
   if [[ -n $old ]]; then
@@ -72,6 +136,7 @@ with cfg.db() as db:
 import json, urllib.request
 with urllib.request.urlopen("http://127.0.0.1:8710/health", timeout=3) as response:
     raise SystemExit(json.load(response)["status"] != "ok")' 2>/dev/null; then
+      if ((retention)); then rotate_releases; fi
       prune_images
       echo "观澜已启动，监听 $1:8710"
       return
@@ -107,14 +172,19 @@ platform=$(run_remote check </dev/null)
 [[ $platform =~ ^linux/[a-z0-9_]+$ ]] || { echo "无法识别远端架构 $platform" >&2; exit 1; }
 if [[ ${GUANLAN_REUSE_IMAGE:-0} == 1 ]]; then
   echo "复用服务器现有镜像 guanlan-app:production"
-  run_remote "$bind" reuse </dev/null
+  run_remote "$bind" reuse "${commit:0:8}" reuse </dev/null
 else
   image=guanlan-app:production
+  metadata=$(mktemp)
+  trap 'rm -f "$metadata"' EXIT
   git -C .. archive "$commit:guanlan" |
-    docker buildx build --platform "$platform" --load --label guanlan.deployment=production -t "$image" -
+    docker buildx build --platform "$platform" --load --metadata-file "$metadata" --label guanlan.deployment=production -t "$image" -
   image_id=$(docker image inspect -f '{{.Id}}' "$image")
   [[ $image_id =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
-  docker save "$image" | gzip -1 | run_remote "$bind" "$image_id"
+  # 旧版 Docker load 报告配置摘要，新版可能报告清单摘要。
+  config_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["containerimage.config.digest"])' "$metadata")
+  [[ $config_id =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+  docker save "$image" | gzip -1 | run_remote "$bind" "$image_id" "${commit:0:8}" "$config_id"
 fi
 echo "首次部署请初始化账号：ssh -t -p $port $target sudo docker exec -it guanlan-app python -m guanlan init"
 if [[ $bind == 127.0.0.1 ]]; then

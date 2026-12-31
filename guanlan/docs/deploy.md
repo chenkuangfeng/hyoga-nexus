@@ -1,6 +1,6 @@
 # 通过 SSH 发布观澜
 
-本机用 Bash、Git、gzip、SSH 和 Docker Buildx 构建当前 HEAD 的观澜镜像。服务器只需 Linux、Bash、flock 和 Docker，常驻一个 `guanlan-app` 容器，包含页面、API、Worker 和调度器。数据库使用已安装的 PostgreSQL。
+本机用 Python 3、Bash、Git、gzip、SSH 和 Docker Buildx 构建当前 HEAD 的观澜镜像。服务器只需 Linux、Bash、flock 和 Docker，常驻一个 `guanlan-app` 容器，包含页面、API、Worker 和调度器。数据库使用已安装的 PostgreSQL。
 
 ## 首次配置
 
@@ -50,11 +50,16 @@ ssh -t -p "$GUANLAN_SSH_PORT" "$GUANLAN_SSH_TARGET" sudo docker exec -it guanlan
 
 按提示建立 SSH 隧道并访问 http://127.0.0.1:18710 。可信局域网可用 `GUANLAN_LAN_IP=192.168.10.88 ./guanlan/scripts/deploy.sh --lan` 指定服务器监听地址，端口 8710。HTTP 无加密，优先使用隧道。
 
-更新重复发布命令。只需重建应用容器时可执行 `GUANLAN_REUSE_IMAGE=1 ./guanlan/scripts/deploy.sh --lan`，复用服务器镜像并同时监听局域网和本机地址。新镜像加载并确认数据库可连接后，停止旧容器，临时容器执行迁移，再启动应用并检查健康。**不备份，不自动回滚**。迁移失败时旧服务保持停止，排除故障后重新发布。
+更新重复发布命令。只需重建应用容器时可执行 `GUANLAN_REUSE_IMAGE=1 ./guanlan/scripts/deploy.sh --lan`，复用服务器镜像并同时监听局域网和本机地址。新镜像加载并确认数据库可连接后，停止旧容器，临时容器执行迁移，再启动应用并检查健康。默认不备份。启用下述策略后，备份失败会重启旧容器并中止升级。迁移失败时旧服务保持停止，排除故障后重新发布。
 
 ## 空间管理
 
-服务器无需保存源码和镜像压缩包，加载时仍需容纳新旧镜像和 Docker 解压临时空间。发布前和健康检查成功后仅清理带 `guanlan.deployment=production` 标签的悬空镜像。临时容器退出即删除，应用日志按 10 MB 轮转，最多 3 个文件。保留 `/home/data/guanlan` 数据目录、`~/guanlan-prod/inbox` 导入目录和配置，业务数据仍会增长。
+服务器无需保存源码和镜像压缩包，加载时仍需容纳新旧镜像和 Docker 解压临时空间。健康检查成功后清理带 `guanlan.deployment=production` 标签的悬空镜像。临时容器退出即删除，应用日志按 10 MB 轮转，最多 3 个文件。保留 `/home/data/guanlan` 数据目录、`~/guanlan-prod/inbox` 导入目录和配置，业务数据仍会增长。
+
+使用同机 `guanlan-pg`（15432 端口、guanlan 用户与库名）的 NAS，在服务器执行 `touch ~/guanlan-prod/.retain-releases` 启用发布轮换。移除此标志可停用。通过本仓库脚本发布时生效，不需要定时任务。
+
+- 升级先停旧服务，在 `~/guanlan-prod/` 生成 `pre-提交短号-时间戳` 同名的 PostgreSQL 自定义格式 `.dump`（排除 access_key 内容）和行情目录 `.tar`。读取检查后生成 `.sha256`。主密钥另行保管。恢复时先核对校验清单，数据库用 pg_restore 恢复到空库，行情包解到空仓库目录，保持 UID 10001 可读写。
+- 新服务健康检查成功后，保留 production 和最近的不同版本回滚镜像，仅轮换带生产标签的 `guanlan-app:before-提交短号[-时间戳]`。保留最近三组校验通过的备份，跳过散件、无校验清单和校验异常的文件。升级失败时不轮换，迁移后不自动回滚。
 
 在服务器检查日志和占用。
 
