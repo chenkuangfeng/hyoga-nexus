@@ -9,7 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from ..service import TaskScope
-from . import licensed
+from . import licensed, tushare
 from .events import REPORTS, STOCK_FILTERS
 from .public_catalog import DATASETS, DEFAULTS
 
@@ -52,7 +52,8 @@ ASHARE = "SH SZ BJ"
 ALL = "SH SZ BJ HK"
 STATEMENTS = {"利润表": "benefit", "资产负债表": "debt", "现金流量表": "cash"}
 FEEDS = {
-    **{name: {"日线": STOCK} for name in licensed.NAMES},
+    "ifind": {"日线": STOCK},
+    "tushare_pro": tushare.MARKETS,
     "akshare": {n: spec.markets for n, spec in DATASETS.items() if spec.scope != "notice"},
     "csindex": {"中证调样公告": "SH"},
     "cninfo": {
@@ -248,7 +249,7 @@ def markets(provider: str, ds: str) -> list[str]:
     if ds in DERIVED and provider in FEEDS:
         return FEEDS[provider].get("日线", "").split()
     if provider == "auto":
-        return sorted({m for p in FEEDS for m in markets(p, ds)})
+        return sorted({m for p in FEEDS if p not in licensed.NAMES for m in markets(p, ds)})
     if provider == "csv":
         return {"A": "SH SZ BJ", "港": "HK"}.get(SCHEMA[ds]["market"], ALL).split()
     return FEEDS.get(provider, {}).get(ds, "").split()
@@ -315,7 +316,7 @@ HAS_BAOSTOCK = find_spec("baostock") is not None
 def available_markets(source: str, ds: str) -> list[str]:
     """从适配器协议范围排除缺失的 SDK，保留历史计划的读取能力。"""
     if source == "auto":
-        return sorted({m for p in FEEDS for m in available_markets(p, ds)})
+        return sorted({m for p in FEEDS if p not in licensed.NAMES for m in available_markets(p, ds)})
     if source == "baostock" and not HAS_BAOSTOCK:
         return []
     return markets(source, ds)

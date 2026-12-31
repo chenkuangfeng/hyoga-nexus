@@ -816,8 +816,8 @@ export function Configure({
       {selected.some((r) => r.source && sources?.licensed?.[r.source]) && (
         <Alert
           type="warning"
-          message="授权平台仅提供沪深 A 股不复权日线"
-          description="采集和重试可能消耗平台额度，请在来源管理中核对凭据和限速。"
+          message="授权平台按接口检查权限和额度"
+          description="Tushare 部分接口每小时仅能请求一次。建议先选一只股票验证，采集和重试都会使用额度。"
         />
       )}
       <Typography.Text type="secondary">

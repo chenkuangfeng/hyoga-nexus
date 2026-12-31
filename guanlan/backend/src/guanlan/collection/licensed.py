@@ -1,9 +1,10 @@
-"""授权源沪深不复权日线。仅固定 HTTPS 地址接收凭据，任务结束即释放令牌。"""
+"""授权平台采集。仅固定 HTTPS 地址接收凭据，任务结束即释放令牌。"""
 
 from datetime import timedelta
-from decimal import Decimal
 
 from cryptography.fernet import Fernet, InvalidToken
+
+from . import tushare
 
 NAMES = {"ifind": "同花顺 iFinD", "tushare_pro": "Tushare Pro"}
 IFIND = "https://quantapi.51ifind.com/api/v1/"
@@ -65,43 +66,13 @@ def _ifind(call, cache, code, start, end):
             )
 
 
-def _tushare(call, cache, code, start, end):
-    """daily 成交量由手换算成股，成交额由千元换算成元。"""
-    result = call(
-        "https://api.tushare.pro",
-        json={
-            "api_name": "daily",
-            "token": cache["token"],
-            "params": {
-                "ts_code": code,
-                "start_date": start.strftime("%Y%m%d"),
-                "end_date": end.strftime("%Y%m%d"),
-            },
-            "fields": "ts_code,trade_date,open,high,low,close,vol,amount",
-        },
-    ).json()
-    if result["code"] != 0:
-        raise ValueError("source_rejected")
-    data = result["data"]
-    for values in data["items"]:
-        row = dict(zip(data["fields"], values, strict=True))
-        if row["ts_code"] != code:
-            raise ValueError("identity")
-        yield {
-            **{k: row[k] for k in PRICES},
-            "trade_date": row["trade_date"],
-            "raw_volume": row["vol"],
-            "volume_unit": "lot_100",
-            "volume": str(Decimal(str(row["vol"])) * 100),
-            "amount": str(Decimal(str(row["amount"])) * 1000),
-        }
-
-
 def daily(call, ds, market, symbols, start, end, cache):
     """按证券分窗取数，限定单次跨度，逐行交由公共校验和存储流程处理。"""
-    if ds != "日线" or market not in ("SH", "SZ"):
+    if cache["provider"] == "tushare_pro":
+        yield from tushare.extract(call, ds, market, symbols, start, end, cache)
+        return
+    if cache["provider"] != "ifind" or ds != "日线" or market not in ("SH", "SZ"):
         raise ValueError("unsupported_source")
-    fetch = {"ifind": _ifind, "tushare_pro": _tushare}[cache["provider"]]
     for symbol in symbols:
         exchange, code = symbol.split(".")
         if exchange != market:
@@ -109,6 +80,6 @@ def daily(call, ds, market, symbols, start, end, cache):
         first = start
         while first <= end:
             last = min(first + timedelta(days=3650), end)
-            for row in fetch(call, cache, f"{code}.{market}", first, last):
+            for row in _ifind(call, cache, f"{code}.{market}", first, last):
                 yield {**row, "security_id": symbol, "adjust": "none"}
             first = last + timedelta(days=1)

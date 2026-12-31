@@ -8,7 +8,7 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from ..collection import licensed
+from ..collection import licensed, tushare
 from ..collection.catalog import FEEDS
 from ..market.windows import ZONE
 from ..service import audit
@@ -177,6 +177,10 @@ def health(db):
     for item in db.execute("SELECT * FROM source_cooldown WHERE retry_at>now()"):
         if item["vendor"] in status:
             status[item["vendor"]]["retry_at"] = item["retry_at"]
+        elif item["vendor"].startswith("tushare_pro:"):
+            api = item["vendor"].split(":", 1)[1]
+            if api in tushare.APIS.values():
+                status["tushare_pro"].setdefault("cooldowns", {})[api] = item["retry_at"]
     for item in db.execute("SELECT * FROM research_probe"):
         if item["provider"] in status:
             status[item["provider"]]["probe"] = {

@@ -32,6 +32,7 @@ from . import (
     query,
     recovery,
     reliability,
+    tushare,
     universe,
 )
 from .catalog import (
@@ -599,7 +600,9 @@ def gate(cfg, task, progress, source):
             rate = task["payload"]["rate"]
             if "backoff" in task:
                 rate = task["backoff"].rate(source, task["dataset"], rate)
-            acquired = reserve(db, source, rate)
+            if source == "tushare_pro":
+                rate = min(rate, 50)
+            acquired = reserve(db, tushare.pace_key(source, task.get("dataset")), rate)
         if acquired:
             return
         time.sleep(0.5)
@@ -992,6 +995,38 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, st
         item["written"] += written
 
 
+def _tushare_indices(cfg, task, progress, call, market, start, end, item, auth):
+    """指数逐代码提交。按上次覆盖截止日从旧到新补齐，避免小时限额总耗在同一代码。"""
+    cursor = "指数:tushare_pro"
+    codes = [code for _, code, _ in tushare.CORE_INDICES[market]]
+    with cfg.db() as db:
+        guard(db, task, progress)
+        bounds = _read_cursors(db, cursor, market, codes)
+    codes.sort(key=lambda code: bounds.get(code, (None, None))[1] or date.min)
+    for code in codes:
+        earliest, latest = bounds.get(code, (None, None))
+        if earliest and earliest <= start and latest and latest >= end:
+            continue
+        # 一次请求覆盖扩档缺口和最近七天。空响应、无最新数据均不能推进到请求截止日。
+        lo = start if not earliest or earliest > start or not latest else max(start, latest - timedelta(days=7))
+        batch = []
+        for row in tushare.extract(call, "指数", market, [code], lo, end, auth):
+            key, day, sid, body = normalize("指数", market, row)
+            batch.append({"k": key, "d": day, "s": sid, "b": body})
+        if not batch:
+            raise ValueError("incomplete")
+        received_end = max(date.fromisoformat(r["d"]) for r in batch)
+        with cfg.db() as db:
+            guard(db, task, progress)
+            written = store(db, task, "指数", market, "tushare_pro", batch)
+            _advance_cursors(db, cursor, market, [code], lo, received_end)
+            guard(db, task, progress)
+        item["received"] += len(batch)
+        item["written"] += written
+    if not item["received"]:
+        item["skipped"] = "covered"
+
+
 class CollectionClient(httpx.Client):
     """只重放只读采集请求，重试前重新申请供应商时隙。"""
 
@@ -1365,7 +1400,7 @@ def run(cfg, task):
         if response.status_code == 429:
             wait = retry_seconds(response.headers.get("Retry-After"))
             with cfg.db() as db:
-                cooldown(db, source, wait)
+                cooldown(db, tushare.pace_key(source, task["dataset"]), wait)
             raise ValueError("rate_limited")
         return response.raise_for_status()
 
@@ -1884,6 +1919,8 @@ def run(cfg, task):
                     if ds == "复权因子" and source == "eastmoney"
                     else ds
                 )
+                if ds == "复权因子" and source == "tushare_pro":
+                    cursor_dataset = "复权因子:tushare_adj_factor"
                 # 旧交易状态水位混有腾讯快照，不能证明已请求历史区间。
                 if ds == "交易状态" and source == "baostock":
                     cursor_dataset = "交易状态:baostock"
@@ -1894,6 +1931,14 @@ def run(cfg, task):
                 attempt = {"provider": source, "error": None}
                 item["attempts"].append(attempt)
                 try:
+                    if source in licensed.NAMES and source not in auth:
+                        with cfg.db() as db:
+                            auth[source] = {"provider": source, "token": licensed.credential(db, cfg, source)}
+                    if source == "tushare_pro" and ds == "指数":
+                        _tushare_indices(cfg, task, progress, call, market, start, window_end, item, auth[source])
+                        backoff.record(source, ds, None)
+                        item.pop("error", None)
+                        break
                     if ds in ("历史成分", "六类池") and source != "csv":
                         day = date.fromisoformat(snapshot["day"]) if snapshot else end
                         _collect_snapshot(cfg, task, progress, call, day, item, ds, source)
@@ -2043,11 +2088,8 @@ def run(cfg, task):
                                 guard(db, task, progress)
                                 incoming = indicators.derive(db, window)
                         else:
-                            if source in licensed.NAMES and not auth:
-                                with cfg.db() as db:
-                                    auth.update(provider=source, token=licensed.credential(db, cfg, source))
                             incoming = fetcher.extract_data(
-                                window, call, cfg.inbox, auth if source in licensed.NAMES else cache
+                                window, call, cfg.inbox, auth[source] if source in licensed.NAMES else cache
                             )
                         seen_days: set[tuple[str, str]] = set()
                         received_in_window = False
@@ -2121,6 +2163,11 @@ def run(cfg, task):
                 except Exception as exc:  # noqa: BLE001 -- 隔离适配器失败，绝不记录外部正文
                     attempt["error"] = item["error"] = _adapter_error(exc)
                     backoff.record(source, ds, item["error"])
+                    if isinstance(exc, tushare.Limited):
+                        with cfg.db() as db:
+                            cooldown(db, tushare.pace_key(source, ds), exc.seconds)
+                    if source == "tushare_pro" and item["error"] == "source_rejected":
+                        backoff.rejected.add((source, ds))
                     if (source, ds, item["error"]) == ("akshare", "个股投票", "source_rejected"):
                         backoff.rejected.add((source, ds))
                     if source == "akshare" and item["error"] == "rate_limited":

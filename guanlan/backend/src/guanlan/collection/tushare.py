@@ -1,0 +1,249 @@
+"""Tushare Pro 显式来源。只向固定 HTTPS 地址提交凭据，所有请求经任务守卫。"""
+
+from datetime import date, timedelta
+from decimal import Decimal
+
+from .feeds_ext import CORE_INDICES
+
+APIS = {
+    "日线": "daily",
+    "证券": "stock_basic",
+    "日历": "trade_cal",
+    "估值": "daily_basic",
+    "复权因子": "adj_factor",
+    "股东户数": "stk_holdernumber",
+    "指数": "index_daily",
+}
+MARKETS = {ds: "SH SZ" if ds in {"日历", "指数"} else "SH SZ BJ" for ds in APIS}
+FIELDS = {
+    "日线": "ts_code,trade_date,open,high,low,close,vol,amount",
+    "证券": "ts_code,symbol,name,market,exchange,list_date,list_status",
+    "日历": "exchange,cal_date,is_open,pretrade_date",
+    "估值": "ts_code,trade_date,pe_ttm,pb,ps_ttm,dv_ttm,total_mv,circ_mv",
+    "复权因子": "ts_code,trade_date,adj_factor",
+    "股东户数": "ts_code,ann_date,end_date,holder_num",
+    "指数": "ts_code,trade_date,open,high,low,close,pre_close,amount",
+}
+EXCHANGES = {"SH": "SSE", "SZ": "SZSE", "BJ": "BSE"}
+
+
+class Limited(ValueError):
+    """仅保留冷却秒数，不携带平台正文。"""
+
+    def __init__(self, seconds: int):
+        super().__init__("rate_limited")
+        self.seconds = seconds
+
+
+def pace_key(provider: str, dataset: str) -> str:
+    """日线沿用原有探测时隙，额外接口分别记账。"""
+    if provider == "tushare_pro" and dataset in APIS and dataset != "日线":
+        return f"{provider}:{APIS[dataset]}"
+    return provider
+
+
+def _query(call, token, ds, params):
+    result = call(
+        "https://api.tushare.pro",
+        json={
+            "api_name": APIS[ds],
+            "token": token,
+            "params": params,
+            "fields": FIELDS[ds],
+        },
+    ).json()
+    if result["code"] != 0:
+        msg = str(result.get("msg", ""))
+        # 同一个 40203 既用于权限不足也用于频次限制，不能按状态码统一判定。
+        if any(
+            word in msg
+            for word in ("频率超限", "频次超限", "每分钟最多访问", "访问频率过高")
+        ):
+            raise Limited(
+                86400 if "天" in msg or "/日" in msg else 3600 if "小时" in msg else 60
+            )
+        raise ValueError("source_rejected")
+    data = result["data"]
+    if data.get("has_more"):
+        raise ValueError("incomplete")
+    fields = data["fields"]
+    if len(set(fields)) != len(fields):
+        raise ValueError("invalid_response")
+    for values in data["items"]:
+        row = dict(zip(fields, values, strict=True))
+        if "ts_code" in params and row["ts_code"] != params["ts_code"]:
+            raise ValueError("identity")
+        yield row
+
+
+def _scaled(value, multiplier):
+    return None if value is None else str(Decimal(str(value)) * multiplier)
+
+
+def _day(value):
+    return date.fromisoformat(value).isoformat()
+
+
+def _stock(ds, symbol, row, end):
+    """仅投影字典字段，区分公告日、截止日及不同供应商的因子基准。"""
+    if ds == "股东户数":
+        return {
+            "security_id": symbol,
+            "as_of_date": _day(row["end_date"]),
+            "holders": row["holder_num"],
+            "filing_date": _day(row["ann_date"]),
+        }
+    base = {"security_id": symbol, "trade_date": _day(row["trade_date"])}
+    if ds == "估值":
+        return dict(
+            **base,
+            basis="TTM/MRQ",
+            pe=row["pe_ttm"],
+            pb=row["pb"],
+            ps=row["ps_ttm"],
+            dividend_yield=_scaled(row["dv_ttm"], Decimal("0.01")),
+            market_cap=_scaled(row["total_mv"], 10000),
+            float_cap=_scaled(row["circ_mv"], 10000),
+        )
+    if ds == "复权因子":
+        factor = Decimal(str(row["adj_factor"]))
+        if not factor.is_finite() or factor <= 0:
+            raise ValueError("invalid_response")
+        return dict(
+            **base, method="tushare_adj_factor", base_date=str(end), factor=str(factor)
+        )
+    return dict(
+        **base,
+        open=row["open"],
+        high=row["high"],
+        low=row["low"],
+        close=row["close"],
+        raw_volume=row["vol"],
+        volume_unit="lot_100",
+        volume=_scaled(row["vol"], 100),
+        amount=_scaled(row["amount"], 1000),
+        adjust="none",
+    )
+
+
+def extract(call, ds, market, symbols, start, end, cache):
+    """按市场和证券取数，拒绝越界身份、截断页、重复交易日和不完整日历。"""
+    if market not in MARKETS.get(ds, "").split() or start > end:
+        raise ValueError("unsupported_source")
+    if any(
+        not s.startswith(market + ".") or len(s) != 9 or not s[3:].isdigit()
+        for s in symbols
+    ):
+        raise ValueError("identity")
+    token = cache["token"]
+    exchange = EXCHANGES[market]
+    if ds == "证券":
+        seen = set()
+        for row in _query(call, token, ds, {"exchange": exchange, "list_status": "L"}):
+            code = row["symbol"]
+            if (
+                row["exchange"] != exchange
+                or row["ts_code"] != f"{code}.{market}"
+                or row["list_status"] != "L"
+                or code in seen
+            ):
+                raise ValueError("identity")
+            seen.add(code)
+            yield {
+                "security_id": f"{market}.{code}",
+                "code": code,
+                "exchange": market,
+                "name": row["name"],
+                "board": row["market"],
+                "list_date": _day(row["list_date"]),
+                "valid_from": str(end),
+                "status": "L",
+                "observation_only": True,
+            }
+        return
+    if ds == "股东户数":
+        # 该接口的日期过滤是公告日。按代码获取并按截止日筛选，保留最新已披露版本。
+        for symbol in symbols:
+            current = {}
+            for row in _query(call, token, ds, {"ts_code": symbol[3:] + "." + market}):
+                item = _stock(ds, symbol, row, end)
+                day = item["as_of_date"]
+                if (
+                    str(start) <= day <= str(end)
+                    and item["filing_date"] <= str(end)
+                    and (
+                        day not in current
+                        or item["filing_date"] > current[day]["filing_date"]
+                    )
+                ):
+                    current[day] = item
+            yield from current.values()
+        return
+    first = start
+    while first <= end:
+        last = min(first + timedelta(days=3650), end)
+        params = {
+            "start_date": first.strftime("%Y%m%d"),
+            "end_date": last.strftime("%Y%m%d"),
+        }
+        if ds == "日历":
+            seen = set()
+            for row in _query(call, token, ds, dict(params, exchange=exchange)):
+                day = date.fromisoformat(row["cal_date"])
+                if (
+                    row["exchange"] != exchange
+                    or not first <= day <= last
+                    or day in seen
+                ):
+                    raise ValueError("identity")
+                if str(row["is_open"]) not in ("0", "1"):
+                    raise ValueError("invalid_response")
+                seen.add(day)
+                yield {
+                    "exchange": market,
+                    "calendar_date": str(day),
+                    "is_open": str(row["is_open"]) == "1",
+                    "timezone": "Asia/Shanghai",
+                    "prev_trade_date": _day(row["pretrade_date"])
+                    if row.get("pretrade_date")
+                    else None,
+                }
+            if len(seen) != (last - first).days + 1:
+                raise ValueError("incomplete")
+        else:
+            targets = (
+                [
+                    (sid, name)
+                    for _, sid, name in CORE_INDICES[market]
+                    if not symbols or sid in symbols
+                ]
+                if ds == "指数"
+                else [(s, None) for s in symbols]
+            )
+            for symbol, name in targets:
+                seen = set()
+                for row in _query(
+                    call, token, ds, dict(params, ts_code=symbol[3:] + "." + market)
+                ):
+                    day = date.fromisoformat(row["trade_date"])
+                    if day in seen or not first <= day <= last:
+                        raise ValueError("invalid_period")
+                    seen.add(day)
+                    if ds == "指数":
+                        yield {
+                            "index_id": symbol,
+                            "name": name,
+                            "trade_date": str(day),
+                            "return_type": "price",
+                            "open": row["open"],
+                            "close": row["close"],
+                            "high": row["high"],
+                            "low": row["low"],
+                            "prev_close": row["pre_close"],
+                            "amount": _scaled(row["amount"], 1000),
+                        }
+                    else:
+                        yield _stock(ds, symbol, row, end)
+                if ds == "指数" and not seen:
+                    raise ValueError("incomplete")
+        first = last + timedelta(days=1)

@@ -7,7 +7,7 @@ import httpx
 from fastapi import HTTPException
 from psycopg.types.json import Jsonb
 
-from ..collection import feeds, licensed
+from ..collection import feeds, licensed, tushare
 from ..market import SourceError
 from ..market.pacing import cooldown, reserve
 from ..market.providers import tencent
@@ -53,7 +53,7 @@ def probe(db, provider, cfg):
     start = end - timedelta(days=9)
     result = {"dataset": ds, "status": "no_data", "cached": False, "market": "SH"}
     try:
-        if not reserve(db, provider, 60):
+        if not reserve(db, provider, 50 if provider == "tushare_pro" else 60):
             return {**result, "status": "waiting"}
         with httpx.Client(timeout=8, follow_redirects=False) as client:
             cache = {}
@@ -108,6 +108,9 @@ def probe(db, provider, cfg):
         result["status"] = "network_error"
     except SourceError as exc:
         result["status"] = str(exc)
+    except tushare.Limited as exc:
+        cooldown(db, provider, exc.seconds)
+        result["status"] = "rate_limited"
     except ValueError as exc:
         result["status"] = str(exc) if str(exc) in {"credential_invalid", "source_rejected"} else "invalid_response"
     except Exception:  # noqa: BLE001 -- 不将第三方响应或进程输出写入审计

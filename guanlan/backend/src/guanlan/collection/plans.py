@@ -228,6 +228,35 @@ def dispatch(db, code, key, now, *, manual=False, special=None, initialize=False
     return ids
 
 
+def _legacy_boards(db, now, stamp):
+    """仅补旧资金时钟已选择的缺榜项。接管、停用和并发领取均不能越过原计划。"""
+    plan = db.execute(
+        "SELECT managed FROM collection_plan WHERE code='capital' FOR UPDATE SKIP LOCKED"
+    ).fetchone()
+    if not plan or plan["managed"]:
+        return
+    row = db.execute(
+        "SELECT schedule_config FROM schedule_task WHERE code='flows' AND enabled FOR UPDATE SKIP LOCKED"
+    ).fetchone()
+    if not row:
+        return
+    selection = row["schedule_config"].get("collection") or {}
+    key = f"collection:flows:boards:{now.date()}:{stamp}"
+    if selection.get("source") == "csv" or db.execute(
+        """SELECT 1 FROM job WHERE schedule_code='flows'
+           AND (request_key=%s OR state IN ('queued','running')) LIMIT 1""", (key,)
+    ).fetchone():
+        return
+    missing = [
+        ds for ds in ("龙虎榜", "席位") if ds in selection.get("datasets", [])
+        and not db.execute(
+            f'SELECT 1 FROM "{table_name(ds)}" WHERE business_date=%s LIMIT 1', (now.date(),)
+        ).fetchone()
+    ]
+    if missing:
+        engine.enqueue(db, "flows", key, "scheduled", now=now, only=missing)
+
+
 def schedule(db, now):
     """到期计划按上海时间派发。竞价、榜单补查独立去重，避免重跑同计划其他项目。"""
     rows = db.execute(
@@ -235,12 +264,14 @@ def schedule(db, now):
     ).fetchall()
     minute = now.hour * 60 + now.minute
     trading = now.weekday() < 5
-    if rows and trading:
+    if trading and (rows or 1050 <= minute < 1080):
         calendar = db.execute(
             "SELECT bool_or(is_open) AS opened FROM trade_calendar WHERE business_date=%s AND market IN ('SH','SZ','BJ')",
             (now.date(),),
         ).fetchone()
         trading = calendar["opened"] is not False
+    if trading and 1050 <= minute < 1080:
+        _legacy_boards(db, now, "1730" if minute < 1070 else "1750")
     for row in rows:
         if not row["enabled"]:
             continue

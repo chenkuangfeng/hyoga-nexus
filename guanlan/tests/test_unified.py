@@ -311,3 +311,32 @@ def test_directory_precedes_members(cfg):
         ).fetchone()
         assert row["state"] == "failed"
         assert row["result"][0]["error"] == "directory_unavailable"
+
+
+def test_legacy_board_slots(cfg):
+    """旧资金计划仅补选中且缺失的榜单，停用或交给统一计划后不再派发。"""
+    from guanlan import schedules
+    from guanlan.collection.catalog import Selection
+    from guanlan.collection.plans import schedule
+
+    now = datetime(2026, 12, 30, 17, 30, tzinfo=ZONE)
+    with cfg.db() as db:
+        schedules.update_task(db, "flows", enabled=True, collection=Selection(
+            source="eastmoney", datasets=["龙虎榜", "席位", "资金分档"], years=1,
+        ))
+        db.execute("UPDATE collection_plan SET managed=false, enabled=false WHERE code='capital'")
+        schedule(db, now)
+        job = db.execute("SELECT payload FROM job WHERE schedule_code='flows'").fetchone()
+        assert job["payload"]["selection"]["datasets"] == ["龙虎榜", "席位"]
+        db.execute("UPDATE job SET state='cancelled'")
+        schedule(db, now)
+        later = now.replace(minute=50)
+        db.execute("UPDATE schedule_task SET enabled=false WHERE code='flows'")
+        schedule(db, later)
+        db.execute("UPDATE schedule_task SET enabled=true WHERE code='flows'")
+        db.execute("UPDATE collection_plan SET managed=true WHERE code='capital'")
+        schedule(db, later)
+        assert db.execute("SELECT count(*) n FROM job WHERE schedule_code='flows'").fetchone()["n"] == 1
+        db.execute("UPDATE collection_plan SET managed=false WHERE code='capital'")
+        schedule(db, later)
+        assert db.execute("SELECT count(*) n FROM job WHERE schedule_code='flows'").fetchone()["n"] == 2

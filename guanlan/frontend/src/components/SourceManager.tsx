@@ -23,6 +23,7 @@ export type Dashboard = {
       failed: number;
       last: { at: string; error: string | null } | null;
       retry_at?: string;
+      cooldowns?: Record<string, string>;
       probe?: {
         status: string;
         dataset: string;
@@ -44,7 +45,7 @@ const platforms: Record<string, { field: string; url: string; help: string }> =
     tushare_pro: {
       field: "Token",
       url: "https://tushare.pro/user/token",
-      help: "登录 Tushare 后，在个人主页复制接口 Token，确认账号已开通 daily 权限。",
+      help: "复制个人主页的 Token。各接口权限与限频独立，日线探测成功仅代表 daily 可用。",
     },
   };
 export const statuses: Record<string, string> = {
@@ -154,6 +155,9 @@ export function SourceManager({ names }: { names?: Record<string, string> }) {
                 {account.configured ? "已配置" : "未配置"}
               </Tag>
             )}
+            {Object.entries(h.cooldowns ?? {}).map(([api, at]) => (
+              <Tag key={api} color="orange">{api} 冷却至 {dateText(at)}</Tag>
+            ))}
             {h.retry_at && (
               <Tag color="orange">冷却至 {dateText(h.retry_at)}</Tag>
             )}
@@ -237,12 +241,12 @@ export function SourceManager({ names }: { names?: Record<string, string> }) {
       {act.isError && <Alert type="error" message={act.error.message} />}
       {!!paid.length && (
         <>
-          <strong>授权平台 · 沪深 A 股不复权日线</strong>
+          <strong>授权平台</strong>
           <Alert
             showIcon
             type="info"
             message="保存凭据后，在计划配置的「数据来源」中选择平台。自动择源不会调用授权平台。"
-            description="探测使用贵州茅台近 10 天的日线，可能消耗额度。探测成功仅代表该样本可用。"
+            description="iFinD 支持沪深日线。Tushare 支持沪深京日线、证券、估值、复权因子、股东户数及沪深日历和指数。探测仅验证贵州茅台近 10 天的日线，会使用接口额度。"
           />
           {paid.map(card)}
         </>
