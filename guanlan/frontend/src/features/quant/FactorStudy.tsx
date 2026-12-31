@@ -1,3 +1,4 @@
+import { UniverseFields } from "./UniverseFields";
 import {
   Button,
   Flex,
@@ -70,6 +71,7 @@ export function FactorStudy({
           submit({ ...v, set_id: version, end: v.end || null });
         }}
       >
+        <UniverseFields research={diagnostic ? "diagnostic" : "factor"} />
         <Form.Item
           label={diagnostic ? "待检查特征" : "研究因子（最多12列）"}
           name={["learning", "features"]}

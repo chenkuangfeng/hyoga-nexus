@@ -1,5 +1,6 @@
 import { App, Button, Table, Tag } from "antd";
 import { request } from "../../api";
+import { poolLabel } from "./UniverseFields";
 import { states, type Job } from "./Output";
 import { types } from "./Experiment";
 /** 各类实验共用任务列表。过滤和翻页仅作用于当前列表。 */
@@ -52,12 +53,17 @@ export function JobList({
         {
           title: "范围",
           render: (_, x) =>
-            x.request.params.event_factor ||
-            x.request.params.factor?.startsWith("dragon.")
-              ? x.request.params.event_market
-              : x.request.rules?.include_bj
-                ? "沪深京"
-                : "沪深",
+            [
+              x.request.pool && poolLabel(x.request.pool),
+              x.request.params.event_factor ||
+              x.request.params.factor?.startsWith("dragon.")
+                ? x.request.params.event_market
+                : x.request.rules?.include_bj
+                  ? "沪深京"
+                  : "沪深",
+            ]
+              .filter(Boolean)
+              .join(" · "),
         },
         {
           title: "截至",

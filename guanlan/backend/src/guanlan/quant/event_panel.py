@@ -12,7 +12,7 @@ from ..selection.store import Gap
 from .factors import compute
 
 
-def report(db, inputs, req):
+def report(db, inputs, req, frozen=None):
     """等权合成日内平均秩。保留原事件 T+2 标签，市场级特征不进入截面。"""
     event = req.event_factor or req.factor
     if inputs is not None:
@@ -30,6 +30,26 @@ def report(db, inputs, req):
     ]
     frame = pd.DataFrame(rows, columns=["day", "symbol", "event", "target"])
     if inputs is None:
+        from .batch import base_pool
+        from .configuration import Pool
+
+        scope = Pool(**frozen) if frozen else req.pool
+        if scope and not frame.empty and (scope.scope != "all" or scope.age):
+            # 事件样本本身已有交易资格。只在额外要求上市天数时读取日线面板。
+            selected = pd.DataFrame(
+                True,
+                index=sorted(frame.day.unique()),
+                columns=sorted(frame.symbol.unique()),
+            )
+            raw = {}
+            if scope.age:
+                from ..backtesting.data import panel
+
+                raw["age"] = panel(db, req.end, req.rules, req.days)[1][
+                    "age"
+                ].reindex_like(selected)
+            selected = base_pool(db, ({}, raw, selected), scope)
+            frame = frame.loc[[selected.at[d, s] for d, s, _, _ in rows]]
         return evaluate(frame, None, event)
     frame["common"] = [common.at[d, s] if s in common else None for d, s, _, _ in rows]
     return evaluate(frame, req.factor, req.event_factor)

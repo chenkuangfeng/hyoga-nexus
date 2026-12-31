@@ -231,6 +231,7 @@ export function Library({
 }
 /** 因子集合与策略版本均只追加，载入不会改写旧任务。 */
 export function Editor({
+  templates = [],
   recipe,
   draft,
   keys,
@@ -240,6 +241,7 @@ export function Editor({
 }: {
   recipe?: Recipe;
   draft?: Partial<Body>;
+  templates?: Body[];
   keys: string[];
   models: Model[];
   sets: boolean;
@@ -248,6 +250,8 @@ export function Editor({
   const [form] = Form.useForm();
   const { message } = App.useApp();
   const [busy, setBusy] = useState(false);
+  const [selected, select] = useState<string>();
+  const template = templates.find((t) => t.name === selected);
   const label = useFactorLabel();
   const factors = keys.filter((k) => !k.startsWith("dragon."));
   const fields = [
@@ -325,6 +329,37 @@ export function Editor({
       }}
     >
       <Flex vertical gap={12}>
+        {!sets && !recipe && templates.length > 0 && (
+          <Card size="small" title="常用选股策略">
+            <Flex gap={12} wrap align="center">
+              <Select
+                aria-label="选股模板"
+                placeholder="选择策略查看说明"
+                style={{ width: 205 }}
+                options={opts(templates.map((t) => t.name))}
+                value={selected}
+                onChange={select}
+              />
+              <Button
+                disabled={!template}
+                onClick={() => {
+                  if (template) {
+                    form.resetFields();
+                    form.setFieldsValue(structuredClone(template));
+                  }
+                }}
+              >
+                载入模板并覆盖草稿
+              </Button>
+            </Flex>
+            {template && (
+              <p>
+                {template.scenario} 持仓上限 {template.topk} 只，每{" "}
+                {template.interval} 个交易日调仓。
+              </p>
+            )}
+          </Card>
+        )}
         <Flex gap={14} wrap align="center">
           <Form.Item
             label={sets ? "组合名称" : "策略名称"}

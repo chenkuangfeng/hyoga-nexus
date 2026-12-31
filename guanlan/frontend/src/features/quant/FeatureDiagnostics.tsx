@@ -76,7 +76,7 @@ export function FeatureDiagnostics() {
       const snapshot = JSON.stringify(form.getFieldsValue());
       const job = await request<{ id: number }>("quant/runs", "POST", {
         kind: "diagnostic",
-        diagnostic_pool: pool,
+        pool,
         learning,
         rules,
         days,

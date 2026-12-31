@@ -14,6 +14,7 @@ export type Job = {
   error: string;
   request: {
     origin?: string;
+    pool?: import("./UniverseFields").Pool;
     params: {
       kind: Kind;
       recipe?: { name: string };

@@ -1,3 +1,4 @@
+import { UniverseFields } from "./UniverseFields";
 import { useFactorLabel } from "./FactorLabels";
 import { DatasetFields } from "./Datasets";
 import { number, required } from "./Fields";
@@ -137,6 +138,9 @@ export function Experiment({
     >
       <Flex vertical gap={12}>
         {dataset && <DatasetFields />}
+        {kind === "factor" && (
+          <UniverseFields research={event ? "event" : "factor"} />
+        )}
         {input && (
           <Card
             size="small"

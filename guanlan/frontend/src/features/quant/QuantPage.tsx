@@ -88,6 +88,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
         jobs: Job[];
         checks?: Record<string, Check>;
         recipes?: Recipe[];
+        strategy_templates?: Recipe["body"][];
         models: Model[];
         base: string[];
 
@@ -364,6 +365,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
           <CustomFeature standalone initial={panel.factor} add={refresh} />
         ) : view === "sets" || view === "strategies" ? (
           <Editor
+            templates={data.strategy_templates}
             draft={panel.draft}
             recipe={panel.recipe}
             keys={keys}

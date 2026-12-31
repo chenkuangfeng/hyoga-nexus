@@ -24,10 +24,18 @@ def calculate(db, req, rules, parent, request=None, progress=None):
     if req.kind == "factor" and req.factor.startswith("dragon."):
         from .event_panel import report
 
-        return report(db, None, req)
+        return report(db, None, req, (request or {}).get("pool"))
     inputs = panel(db, req.end, rules, req.days)
     from .supplement import supplement
 
+    if req.kind in ("factor", "diagnostic", "study", "monitor", "mine"):
+        from .batch import base_pool
+        from .configuration import Pool
+
+        # 保留完整价格序列作预热，只在样本日限制截面与标签。
+        pool = Pool(**request["pool"]) if request and request.get("pool") else req.pool
+        if pool:
+            inputs = (*inputs[:2], base_pool(db, inputs, pool))
     if req.kind in ("market", "signal", "diagnostic", "study", "monitor", "mine"):
         supplement(
             db,
@@ -51,11 +59,6 @@ def calculate(db, req, rules, parent, request=None, progress=None):
         from .study import analyze
 
         return analyze(inputs, req)
-    if req.kind == "diagnostic" and request and request.get("pool"):
-        from .batch import base_pool
-        from .configuration import Pool
-
-        inputs = (inputs[0], inputs[1], base_pool(db, inputs, Pool(**request["pool"])))
     if req.kind == "diagnostic":
         from .diagnostics import diagnose
 

@@ -11,6 +11,7 @@ from ..service import audit
 from .configuration import Dataset, Experiment, Learning
 from .factors import BASE, known, registry
 from .signals import contract
+from .templates import TEMPLATES
 from .universe import freeze_pool
 
 
@@ -36,6 +37,7 @@ def router(authenticated):
             """SELECT id,scope,parent,through,active,artifact->'learning' learning FROM quant_model ORDER BY active DESC,id DESC LIMIT 300"""
         ).fetchall()
         return {
+            "strategy_templates": TEMPLATES,
             # 仅单因子全段检验可直接并列显示，排除联合检验与分段挖掘。
             "checks": {
                 r["factor"]: r
@@ -104,7 +106,8 @@ def router(authenticated):
     @api.post("/runs", status_code=202)
     def submit(body: Experiment, db: Connection = authenticated):
         if body.learning.batch is not None or (
-            body.diagnostic_pool and body.kind != "diagnostic"
+            body.pool
+            and body.kind not in ("factor", "diagnostic", "study", "monitor", "mine")
         ):
             raise HTTPException(422, "invalid_input")
         end = cutoff(datetime.now(ZONE))
@@ -179,8 +182,8 @@ def router(authenticated):
             rules = rules.model_copy(update=source["artifact"]["universe"])
         body.rules = rules
         data = {"params": body.model_dump(mode="json"), "rules": rules.model_dump()}
-        if body.diagnostic_pool:
-            data["pool"] = freeze_pool(db, body.diagnostic_pool).model_dump()
+        if body.pool:
+            data["pool"] = freeze_pool(db, body.pool).model_dump()
         if body.kind == "personal":
             parent = db.execute(
                 """SELECT id,through,artifact FROM quant_model WHERE active AND parent IS NULL

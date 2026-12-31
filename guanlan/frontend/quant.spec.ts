@@ -161,6 +161,13 @@ test("默认收起，策略库和新建回测独立", async ({ page }) => {
   await page.getByText("策略库", { exact: true }).first().click();
   await page.getByRole("button", { name: "新建策略", exact: true }).click();
   const name = "回放" + Date.now();
+  await page.getByRole("combobox", { name: "选股模板" }).press("Enter");
+  await page
+    .locator(".ant-select-item-option-content")
+    .filter({ hasText: "低波动动量" })
+    .click();
+  await page.getByRole("button", { name: "载入模板并覆盖草稿" }).click();
+  await expect(page.getByLabel("策略名称")).toHaveValue("低波动动量");
   await page.getByLabel("策略名称").fill(name);
   await page.getByText("添加条件", { exact: true }).first().click();
   await page.getByText("保存为新版本").click();
@@ -477,6 +484,12 @@ test("因子治理、候选消融与研究菜单", async ({ page }) => {
     .filter({ hasText: "候选挖掘" })
     .click();
   await expect(page.getByText("在 Nexus 对话创建")).toBeVisible();
+  await page.getByLabel("股票范围").press("Enter");
+  await page
+    .locator(".ant-select-item-option-content")
+    .filter({ hasText: "龙虎榜" })
+    .click();
+  await page.getByLabel("最近交易日数").fill("9");
   const picker = page.getByRole("button", { name: "选择特征" });
   await picker.click();
   await page
@@ -528,6 +541,10 @@ test("因子治理、候选消融与研究菜单", async ({ page }) => {
   const response = await posted;
   expect(response.status(), await response.text()).toBe(202);
   expect(response.request().postDataJSON().kind).toBe("mine");
+  expect(response.request().postDataJSON().pool).toMatchObject({
+    scope: "dragon",
+    dragon_days: 9,
+  });
   await page
     .getByRole("button", {
       name: new RegExp("#" + (await response.json()).id + " 候选挖掘"),

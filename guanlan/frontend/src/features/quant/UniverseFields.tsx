@@ -71,7 +71,9 @@ function normalize(values: string[]) {
 }
 
 /** 单选来源，切换时清除旧条件，避免隐藏字段影响预览。 */
-export function UniverseFields() {
+export function UniverseFields({
+  research,
+}: { research?: "factor" | "event" | "diagnostic" } = {}) {
   const form = Form.useFormInstance();
   const scope = Form.useWatch(["pool", "scope"], form) as Pool["scope"];
   const { data, isError, isLoading } = useQuery({
@@ -144,13 +146,15 @@ export function UniverseFields() {
                 style={{ width: 245 }}
               />
             </Form.Item>
-            <Form.Item
-              label="保存时固定为指定股票"
-              name={["pool", "fixed"]}
-              valuePropName="checked"
-            >
-              <Switch />
-            </Form.Item>
+            {!research && (
+              <Form.Item
+                label="保存时固定为指定股票"
+                name={["pool", "fixed"]}
+                valuePropName="checked"
+              >
+                <Switch />
+              </Form.Item>
+            )}
           </>
         )}
         {scope === "symbols" && (
@@ -222,13 +226,22 @@ export function UniverseFields() {
         {scope === "dragon"
           ? "每个样本日按市场向前滚动，含当天，休市日不计，重复上榜只算一次。需采集交易日历和龙虎榜。"
           : scope === "watch"
-            ? "默认每次入队读取自选。固定后保存为证券清单。当前自选用于历史研究可能引入选择偏差。"
-            : scope === "symbols"
+            ? research
+              ? "入队时固定当前自选名单，用于历史研究可能引入选择偏差。"
+              : "默认每次入队读取自选。固定后保存为证券清单。当前自选用于历史研究可能引入选择偏差。"
+            : !research && scope === "symbols"
               ? "单股训练建议选择绝对收益或涨跌方向，单股相对自身的超额收益为零。"
               : scope === "all"
                 ? "按下方市场和流动性条件筛选。"
                 : "同类成分取并集，仅使用样本日已观测到的成分。"}
       </Typography.Paragraph>
+      {research && research !== "diagnostic" && (
+        <Typography.Paragraph type="secondary">
+          {research === "event"
+            ? "只检验所选市场当日上榜且已结算的样本，每日至少 5 只。"
+            : "截面检验要求同日有效样本至少 30 只。小范围研究可改用特征诊断。"}
+        </Typography.Paragraph>
+      )}
     </>
   );
 }
