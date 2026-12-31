@@ -2213,7 +2213,7 @@ def test_licensed_daily(cfg, browser, monkeypatch, provider):
     from guanlan.collection.catalog import candidates
 
     assert provider not in candidates("auto", "日线", "SH")
-    assert candidates(provider, "日线", "HK") == []
+    assert candidates(provider, "日线", "HK") == ([provider] if provider == "tushare_pro" else [])
     assert browser.post("research/probe/" + provider).json()["status"] == "credential_missing"
     day = str(DAY - timedelta(days=2))
     calls = []

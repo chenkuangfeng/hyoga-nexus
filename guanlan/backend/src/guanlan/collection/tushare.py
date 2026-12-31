@@ -1,5 +1,6 @@
-"""Tushare Pro 显式来源。只向固定 HTTPS 地址提交凭据，所有请求经任务守卫。"""
+"""Tushare Pro 按接口取数与自动择源。只向固定 HTTPS 地址提交凭据，所有请求经任务守卫。"""
 
+import re
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -15,6 +16,29 @@ APIS = {
     "指数": "index_daily",
 }
 MARKETS = {ds: "SH SZ" if ds in {"日历", "指数"} else "SH SZ BJ" for ds in APIS}
+MARKETS["日线"] += " HK"
+BULK = {"日线", "估值", "复权因子"}
+PROVIDER = "tushare_pro"
+
+
+def enabled(db):
+    """仅检查是否配置且未停用。预览与诊断不读取凭据内容。"""
+    if db is None:
+        return False
+    return bool(
+        db.execute(
+            """SELECT 1 FROM provider_secret, collection_sources
+           WHERE name=%s AND NOT (COALESCE(options->'disabled','[]'::jsonb) ? %s)""",
+            (PROVIDER, PROVIDER),
+        ).fetchone()
+    )
+
+
+def interface(dataset, market):
+    """港股日线有独立的额度和成交单位。"""
+    return "hk_daily" if dataset == "日线" and market == "HK" else APIS.get(dataset)
+
+
 FIELDS = {
     "日线": "ts_code,trade_date,open,high,low,close,vol,amount",
     "证券": "ts_code,symbol,name,market,exchange,list_date,list_status",
@@ -35,18 +59,19 @@ class Limited(ValueError):
         self.seconds = seconds
 
 
-def pace_key(provider: str, dataset: str) -> str:
+def pace_key(provider: str, dataset: str, market=None) -> str:
     """日线沿用原有探测时隙，额外接口分别记账。"""
-    if provider == "tushare_pro" and dataset in APIS and dataset != "日线":
-        return f"{provider}:{APIS[dataset]}"
+    api = interface(dataset, market)
+    if provider == PROVIDER and api and api != "daily":
+        return f"{provider}:{api}"
     return provider
 
 
-def _query(call, token, ds, params):
+def _query(call, token, ds, params, market=None):
     result = call(
         "https://api.tushare.pro",
         json={
-            "api_name": APIS[ds],
+            "api_name": interface(ds, market),
             "token": token,
             "params": params,
             "fields": FIELDS[ds],
@@ -112,6 +137,7 @@ def _stock(ds, symbol, row, end):
         return dict(
             **base, method="tushare_adj_factor", base_date=str(end), factor=str(factor)
         )
+    hk = symbol.startswith("HK.")
     return dict(
         **base,
         open=row["open"],
@@ -119,11 +145,33 @@ def _stock(ds, symbol, row, end):
         low=row["low"],
         close=row["close"],
         raw_volume=row["vol"],
-        volume_unit="lot_100",
-        volume=_scaled(row["vol"], 100),
-        amount=_scaled(row["amount"], 1000),
+        volume_unit="share" if hk else "lot_100",
+        volume=_scaled(row["vol"], 1 if hk else 100),
+        amount=_scaled(row["amount"], 1 if hk else 1000),
         adjust="none",
     )
+
+
+def snapshot(call, token, ds, day):
+    """一次读取沪深京同日截面。只在任务内缓存，由执行器逐批选出授权证券。"""
+    if ds not in BULK:
+        raise ValueError("unsupported_source")
+    rows = {}
+    for row in _query(call, token, ds, {"trade_date": day.strftime("%Y%m%d")}):
+        code = row["ts_code"]
+        if not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", code) or _day(
+            row["trade_date"]
+        ) != str(day):
+            raise ValueError("identity")
+        symbol = code[-2:] + "." + code[:6]
+        if symbol in rows:
+            raise ValueError("identity")
+        try:
+            rows[symbol] = _stock(ds, symbol, row, day)
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            # 坏行与缺行一样由该股的备用来源补齐。禁止重复代码覆盖前一行。
+            rows[symbol] = None
+    return rows
 
 
 def extract(call, ds, market, symbols, start, end, cache):
@@ -131,12 +179,14 @@ def extract(call, ds, market, symbols, start, end, cache):
     if market not in MARKETS.get(ds, "").split() or start > end:
         raise ValueError("unsupported_source")
     if any(
-        not s.startswith(market + ".") or len(s) != 9 or not s[3:].isdigit()
+        not s.startswith(market + ".")
+        or len(s) != (8 if market == "HK" else 9)
+        or not s[3:].isdigit()
         for s in symbols
     ):
         raise ValueError("identity")
     token = cache["token"]
-    exchange = EXCHANGES[market]
+    exchange = EXCHANGES.get(market)
     if ds == "证券":
         seen = set()
         for row in _query(call, token, ds, {"exchange": exchange, "list_status": "L"}):
@@ -181,7 +231,7 @@ def extract(call, ds, market, symbols, start, end, cache):
         return
     first = start
     while first <= end:
-        last = min(first + timedelta(days=3650), end)
+        last = min(first + timedelta(days=3653 if ds == "日线" else 3650), end)
         params = {
             "start_date": first.strftime("%Y%m%d"),
             "end_date": last.strftime("%Y%m%d"),
@@ -223,7 +273,11 @@ def extract(call, ds, market, symbols, start, end, cache):
             for symbol, name in targets:
                 seen = set()
                 for row in _query(
-                    call, token, ds, dict(params, ts_code=symbol[3:] + "." + market)
+                    call,
+                    token,
+                    ds,
+                    dict(params, ts_code=symbol[3:] + "." + market),
+                    market,
                 ):
                     day = date.fromisoformat(row["trade_date"])
                     if day in seen or not first <= day <= last:

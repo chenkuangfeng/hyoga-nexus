@@ -179,7 +179,7 @@ def health(db):
             status[item["vendor"]]["retry_at"] = item["retry_at"]
         elif item["vendor"].startswith("tushare_pro:"):
             api = item["vendor"].split(":", 1)[1]
-            if api in tushare.APIS.values():
+            if api in tushare.APIS.values() or api == "hk_daily":
                 status["tushare_pro"].setdefault("cooldowns", {})[api] = item["retry_at"]
     for item in db.execute("SELECT * FROM research_probe"):
         if item["provider"] in status:

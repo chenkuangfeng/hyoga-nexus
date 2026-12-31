@@ -150,10 +150,51 @@ def missing(
     return ranges
 
 
+def daily_holes(db, symbol, windows, batch):
+    """查找来源响应中的已知开市缺口，剔除本地实收、停牌、上市前和授权窗口外的日期。"""
+    first, last = min(lo for lo, _ in windows), max(hi for _, hi in windows)
+    received = {date.fromisoformat(r["d"]) for r in batch}
+    calendar = {
+        r["day"]: r["is_open"] for r in db.execute(
+            """SELECT business_date AS day,is_open FROM trade_calendar
+               WHERE market=%s AND business_date BETWEEN %s AND %s""",
+            (symbol[:2], first, last),
+        )
+    }
+    if not any(opened and d not in received for d, opened in calendar.items()):
+        return []
+    existing = {r["day"] for r in db.facts(
+        "daily_bar", "SELECT day FROM daily_bar WHERE symbol=? AND adjust='none' AND day BETWEEN ? AND ?",
+        (symbol, first, last), symbols={symbol}, lo=first, hi=last,
+    )}
+    halted = suspensions(db, [symbol], first, last)
+    listing = db.execute(
+        """SELECT list_date FROM security_master WHERE symbol=%s AND business_date<=%s
+           AND list_date IS NOT NULL ORDER BY business_date DESC LIMIT 1""", (symbol, last),
+    ).fetchone()
+    lower = (listing or {}).get("list_date") or first
+    gaps = []
+    # 连续缺口允许跨已确认的休市日，避免一整段缺失被拆成每周一次请求。
+    for lo, hi in sorted(windows):
+        contiguous = False
+        for i in range((hi - lo).days + 1):
+            day = lo + timedelta(days=i)
+            if (day < lower or day in existing or day in received
+                    or (symbol, day) in halted or calendar.get(day) is None):
+                contiguous = False
+            elif calendar[day]:
+                if contiguous:
+                    gaps[-1] = (gaps[-1][0], day)
+                else:
+                    gaps.append((day, day))
+                contiguous = True
+    return gaps
+
+
 def daily_pages(ranges, source):
-    """东财上限一万行，BaoStock SDK 内部分页。其他来源沿用每页 600 自然日。"""
+    """东财上限一万行，BaoStock 与 Tushare 内部分页。其他来源沿用每页 600 自然日。"""
     for start, end in ranges:
-        if source in ("eastmoney", "baostock"):
+        if source in ("eastmoney", "baostock", "tushare_pro"):
             yield start, end
             continue
         while start <= end:

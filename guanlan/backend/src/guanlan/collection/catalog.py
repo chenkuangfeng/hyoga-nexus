@@ -338,7 +338,7 @@ def supported(selection: dict) -> bool:
     )
 
 
-def candidates(source: str, ds: str, market: str) -> list[str]:
+def candidates(source: str, ds: str, market: str, *, prefer_tushare=False) -> list[str]:
     """按供应商优先级返回该市场可执行的来源。"""
     if ds in DERIVED and source != "csv":
         return ["local"] if market in available_markets(source, ds) else []
@@ -348,4 +348,6 @@ def candidates(source: str, ds: str, market: str) -> list[str]:
         providers.sort(key=lambda p: {"eastmoney": 0, "baostock": 1}.get(p, 2))
     if source == "auto" and ds in ("复权因子", "交易状态"):
         providers.sort(key=lambda p: p != "baostock")
+    if source == "auto" and prefer_tushare and ds in tushare.APIS:
+        providers.insert(0, tushare.PROVIDER)
     return [p for p in providers if market in available_markets(p, ds)]

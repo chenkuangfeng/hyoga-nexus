@@ -813,11 +813,15 @@ export function Configure({
           },
         ]}
       />
-      {selected.some((r) => r.source && sources?.licensed?.[r.source]) && (
+      {selected.some((r) =>
+        r.source === "auto"
+          ? Object.values(catalog.auto_routes?.[r.ds] ?? {}).some((route) => route.includes("tushare_pro"))
+          : r.source && sources?.licensed?.[r.source],
+      ) && (
         <Alert
           type="warning"
           message="授权平台按接口检查权限和额度"
-          description="Tushare 部分接口每小时仅能请求一次。建议先选一只股票验证，采集和重试都会使用额度。"
+          description="自动择源优先使用已配置并启用的 Tushare，缺数时尝试备用来源。手工指定平台仅使用该平台。部分接口每小时仅能请求一次。"
         />
       )}
       <Typography.Text type="secondary">

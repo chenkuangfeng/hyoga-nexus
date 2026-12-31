@@ -35,10 +35,11 @@ def _serialize(val):
 
 def catalog(db=None):
     """提供统一的前端选项、独立表名、增量策略、来源状态与字段标签。"""
-    from . import universe
+    from . import tushare, universe
     from .pools import layer
 
     choices = {}
+    preferred = tushare.enabled(db)
     if db is not None:
         # 两类目录可能在不同日期更新，缺少一类不影响另一类。
         end = datetime.now(ZONE).date()
@@ -49,7 +50,7 @@ def catalog(db=None):
         "layers": {ds: layer(ds) for ds in OWNER},
         "names": SOURCES,
         "auto_routes": {
-            ds: {m: candidates("auto", ds, m) for m in available_markets("auto", ds)}
+            ds: {m: candidates("auto", ds, m, prefer_tushare=preferred) for m in available_markets("auto", ds)}
             for ds in OWNER
         },
         "target_defaults": DEFAULTS,

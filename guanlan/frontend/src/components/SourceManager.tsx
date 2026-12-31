@@ -85,7 +85,12 @@ export function SourceManager({ names }: { names?: Record<string, string> }) {
         ? request("research/options", "PUT", { disabled })
         : request<{ status: string }>("research/probe/" + name, "POST"),
     onSuccess: async (result, variables) => {
-      if (variables.disabled) await queryClient.invalidateQueries({ queryKey: ["documents"] });
+      if (variables.disabled) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["documents"] }),
+          queryClient.invalidateQueries({ queryKey: ["datasets"] }),
+        ]);
+      }
       if (
         result &&
         typeof result === "object" &&
@@ -123,6 +128,7 @@ export function SourceManager({ names }: { names?: Record<string, string> }) {
       await Promise.all([
         report.refetch(),
         queryClient.invalidateQueries({ queryKey: ["workspace"] }),
+        queryClient.invalidateQueries({ queryKey: ["datasets"] }),
       ]);
     } catch (e) {
       message.error((e as Error).message);
@@ -245,8 +251,8 @@ export function SourceManager({ names }: { names?: Record<string, string> }) {
           <Alert
             showIcon
             type="info"
-            message="保存凭据后，在计划配置的「数据来源」中选择平台。自动择源不会调用授权平台。"
-            description="iFinD 支持沪深日线。Tushare 支持沪深京日线、证券、估值、复权因子、股东户数及沪深日历和指数。探测仅验证贵州茅台近 10 天的日线，会使用接口额度。"
+            message="自动择源优先使用已配置并启用的 Tushare Pro，会消耗接口额度。iFinD 需手工指定。"
+            description="iFinD 支持沪深日线。Tushare 支持沪深京及港股日线、A 股证券名录、估值、复权因子、股东户数及沪深日历和指数。自动计划遇到限频、无权限或缺数时尝试备用来源。探测仅验证贵州茅台近 10 天的日线，会使用接口额度。"
           />
           {paid.map(card)}
         </>

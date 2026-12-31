@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 
 from ..market.windows import ZONE
-from . import pools
+from . import pools, tushare
 from .catalog import candidates
 
 
@@ -27,6 +27,7 @@ def diagnose(db, code: str) -> dict | None:
             )
         ]
     providers = defaultdict(set)
+    preferred = tushare.enabled(db)
     for name, market, _ in (
         pools.resolve(db, plan, symbols, datetime.now(ZONE).date())[0]
         if names
@@ -37,6 +38,7 @@ def diagnose(db, code: str) -> dict | None:
                 plan.get("rules", {}).get(name, {}).get("source") or plan["source"],
                 name,
                 market,
+                prefer_tushare=preferred,
             )
         )
     history = db.execute(

@@ -602,7 +602,7 @@ def gate(cfg, task, progress, source):
                 rate = task["backoff"].rate(source, task["dataset"], rate)
             if source == "tushare_pro":
                 rate = min(rate, 50)
-            acquired = reserve(db, tushare.pace_key(source, task.get("dataset")), rate)
+            acquired = reserve(db, tushare.pace_key(source, task.get("dataset"), task.get("market")), rate)
         if acquired:
             return
         time.sleep(0.5)
@@ -1088,7 +1088,7 @@ def _collect_snapshot(cfg, task, progress: int, call, day: date, item: dict, ds:
     item.update(received=sum(map(len, batches.values())), written=written)
 
 
-def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring):
+def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring, *, snapshot_rows=None):
     """每批只提交已校验的证券，返回逐股结果。空缺交回原循环，不推进水位。"""
     ds = task["dataset"]
     source = task["vendor"]
@@ -1097,7 +1097,7 @@ def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring):
         guard(db, task, progress)
         wanted = closing.needed(db, ds, members, end, recurring)
     outcomes = {s: {"skipped": "covered"} for s in members if s not in wanted}
-    if len(wanted) < 2 and not task["payload"].get("initialize"):
+    if not wanted or (snapshot_rows is None and len(wanted) < 2 and not task["payload"].get("initialize")):
         return outcomes
     snapshot = ds == "交易状态" and task["payload"].get("initialize")
     window = fetcher.transform_query(
@@ -1106,7 +1106,12 @@ def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring):
     accepted = {}
     invalid = set()
     try:
-        for row in fetcher.extract_data(window, call, cfg.inbox, {"closing_batch": True}):
+        incoming = (
+            (snapshot_rows[s] for s in wanted if snapshot_rows.get(s))
+            if snapshot_rows is not None
+            else fetcher.extract_data(window, call, cfg.inbox, {"closing_batch": True})
+        )
+        for row in incoming:
             symbol = row.get("security_id")
             if symbol not in wanted:
                 raise ValueError("identity")
@@ -1155,7 +1160,8 @@ def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring):
                 for business, symbols in by_day.items():
                     _advance_cursors(db, ds, market, symbols, business, business)
             else:
-                _advance_cursors(db, ds, market, list(valid), end, end)
+                cursor = "复权因子:tushare_adj_factor" if ds == "复权因子" and source == tushare.PROVIDER else ds
+                _advance_cursors(db, cursor, market, list(valid), end, end)
             guard(db, task, progress)
         for symbol, rows in valid.items():
             outcomes[symbol] = {
@@ -1163,6 +1169,32 @@ def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring):
                 "attempts": [{"provider": source, "error": None, "batch": True}],
             }
     return outcomes
+
+
+def _preferred_close(cfg, task, progress, fetcher, call, members, end, recurring, snapshots):
+    """同任务跨交易所复用一个日期响应。失败也缓存，避免按批重复消耗额度。"""
+    ds = task["dataset"]
+    provider = tushare.PROVIDER
+    key = ds, end
+    if key not in snapshots:
+        try:
+            with cfg.db() as db:
+                guard(db, task, progress)
+                token = licensed.credential(db, cfg, provider)
+            snapshots[key] = tushare.snapshot(call, token, ds, end)
+        except Stopped:
+            raise
+        except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, httpx.HTTPError, SourceError) as exc:
+            if isinstance(exc, tushare.Limited):
+                with cfg.db() as db:
+                    cooldown(db, tushare.pace_key(provider, ds), exc.seconds)
+            snapshots[key] = _adapter_error(exc)
+    rows = snapshots[key]
+    if isinstance(rows, str):
+        return {s: {"attempts": [{"provider": provider, "error": rows, "batch": True}],
+                    **({"error": rows} if rows == "identity" else {})} for s in members}
+    return _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring,
+                          snapshot_rows=rows)
 
 
 def _adapter_error(exc: Exception) -> str:
@@ -1400,7 +1432,7 @@ def run(cfg, task):
         if response.status_code == 429:
             wait = retry_seconds(response.headers.get("Retry-After"))
             with cfg.db() as db:
-                cooldown(db, tushare.pace_key(source, task["dataset"]), wait)
+                cooldown(db, tushare.pace_key(source, task["dataset"], task.get("market")), wait)
             raise ValueError("rate_limited")
         return response.raise_for_status()
 
@@ -1549,6 +1581,14 @@ def run(cfg, task):
     history_until = history_index
     history_covered = set()
     outcomes = {}
+    snapshots = {}
+    # 自选估值和复权因子常只有每小时一次额度，先跨市场取得当日，再补历史。
+    multis = {ds for ds in ("估值", "复权因子") if sum(
+        1 for part in parts[:history_index] if part[0] == ds and part[3]
+    ) > 1}
+    ts_unavailable = {}
+    with cfg.db() as db:
+        configured = tushare.enabled(db)
     with CollectionClient(plan, before_retry, heartbeat) as client:
         for index, (ds, market, symbols, symbol) in enumerate(parts):
             if index and index % 50 == 0 and not reliability.has_space(cfg):
@@ -1559,6 +1599,7 @@ def run(cfg, task):
                 repair = task["payload"]["repair"] = batch_repairs[index]
             task.pop("vendor", None)
             task["dataset"] = ds
+            task["market"] = market
             if task["payload"].get("recovery_members"):
                 task["recovery_batch"] = symbols
             if "quote_members" in task["payload"]:
@@ -1593,6 +1634,16 @@ def run(cfg, task):
                 "attempts": [],
             }
             historical = recurring and index >= history_index
+            api = tushare.interface(ds, market)
+            prefer = (
+                configured and plan["source"] == "auto" and api
+                and market in tushare.MARKETS[ds].split() and time.monotonic() >= ts_unavailable.get(api, 0)
+            )
+            bulk = (
+                prefer and wide and not initialize and not historical and not repair
+                and not batch_repairs and not snapshot and ds in tushare.BULK
+                and not (recurring and ds == "复权因子")
+            )
             if recurring:
                 item["phase"] = "history" if historical or ds not in scheduled_days else "current"
                 gap_start = start_date(end, plan["years"]) if historical else end
@@ -1694,6 +1745,26 @@ def run(cfg, task):
                 if symbol in status_done:
                     item["skipped"] = "covered"
                     continue
+            if bulk and symbol not in outcomes:
+                # 原有东财批次仅补缺，其他交易所也使用同一份 Tushare 截面。
+                stop = closing.block_end(parts, index, history_index)
+                members = [p[3] for p in parts[index:stop]]
+                source = task["vendor"] = tushare.PROVIDER
+                try:
+                    outcomes = _preferred_close(
+                        cfg, task, progress, fetcher, call, members, end, recurring, snapshots,
+                    )
+                except Stopped:
+                    item["error"] = "scope_changed"
+                    break
+                finally:
+                    task.pop("vendor", None)
+                missing = [s for s in members if set(outcomes[s]) == {"attempts"}]
+                if index in batches:
+                    if len(missing) >= 2:
+                        batches[index] = missing
+                    else:
+                        batches.pop(index)
             if index in batches and (ds, market) not in offline_batches:
                 source = closing.PROVIDERS[ds]
                 with cfg.db() as db:
@@ -1701,13 +1772,17 @@ def run(cfg, task):
                 if allowed:
                     task["vendor"] = source
                     try:
-                        outcomes = _closing_batch(
+                        secondary = _closing_batch(
                             cfg, task, progress, fetcher, call, batches[index], end, recurring,
                         )
+                        for member, result in secondary.items():
+                            if bulk:
+                                result["attempts"] = outcomes[member]["attempts"] + result.get("attempts", [])
+                            outcomes[member] = result
                         # 整批网络失败后，本轮同市场同数据集不再反复等待批量入口超时。
                         if any(
-                            r.get("attempts") and r["attempts"][0]["error"] == "network_error"
-                            and "error" not in r for r in outcomes.values()
+                            r.get("attempts") and r["attempts"][-1]["error"] == "network_error"
+                            and "error" not in r for r in secondary.values()
                         ):
                             offline_batches.add((ds, market))
                     except Stopped:
@@ -1715,6 +1790,28 @@ def run(cfg, task):
                         break
                     finally:
                         task.pop("vendor", None)
+            # 逐股授权仍按当前项复核，避免使用一个自选成员的授权提交其他成员。
+            supplement = (
+                prefer and ds in multis and not single and not historical and not bulk
+                and not initialize and not repair and not batch_repairs
+                and not task["payload"].get("fill")
+            )
+            cutoff_stored = False
+            if supplement:
+                source = task["vendor"] = tushare.PROVIDER
+                try:
+                    outcome = _preferred_close(
+                        cfg, task, progress, fetcher, call, [symbol], end, False, snapshots,
+                    )[symbol]
+                except Stopped:
+                    item["error"] = "scope_changed"
+                    break
+                finally:
+                    task.pop("vendor", None)
+                item.update(outcome)
+                if "error" in outcome:
+                    continue
+                cutoff_stored = bool(outcome.get("received"))
             if symbol in outcomes:
                 outcome = outcomes.pop(symbol)
                 item.update(outcome)
@@ -1863,6 +1960,8 @@ def run(cfg, task):
             if adaptive_daily:
                 primary = choices[0]
                 choices = backoff.daily_order(market, choices)
+            if prefer and not bulk and not supplement:
+                choices = [tushare.PROVIDER, *choices]
             stopped = False
             for source in choices:
                 if (source, ds) in backoff.rejected:
@@ -1885,6 +1984,7 @@ def run(cfg, task):
                         continue
                 task["vendor"] = source
                 if source == "tencent" and ds == "日线":
+                    before_page = item["received"]
                     try:
                         sync.collect(
                             cfg,
@@ -1912,7 +2012,7 @@ def run(cfg, task):
                                 "no_data",
                                 "invalid_response",
                             }
-                            and not item["received"]
+                            and item["received"] == before_page
                         ):
                             continue
                     break
@@ -1920,6 +2020,9 @@ def run(cfg, task):
                 window_end = date.fromisoformat(task["payload"]["daily_end"]) if (
                     (ds in DERIVED or ds in ("日线", "指数")) and source != "csv" and "daily_end" in task["payload"]
                 ) else end
+                if cutoff_stored:
+                    # 已有授权截面时，历史来源不能覆盖刚写入的当日事实。
+                    window_end -= timedelta(days=1)
                 # 估算比值不能推进正式因子的水位，否则主源恢复后会跳过缺口。
                 cursor_dataset = (
                     "复权因子:back_close_ratio"
@@ -2071,8 +2174,14 @@ def run(cfg, task):
                             ):
                                 window_groups.setdefault((lo, hi), []).append(sym)
 
+                    if cutoff_stored:
+                        window_groups = {
+                            (lo, min(hi, window_end)): group
+                            for (lo, hi), group in window_groups.items() if lo <= window_end
+                        }
                     if not window_groups:
-                        item["skipped"] = "covered"
+                        if not item["received"]:
+                            item["skipped"] = "covered"
                         item.pop("error", None)
                         break
 
@@ -2173,7 +2282,16 @@ def run(cfg, task):
                     backoff.record(source, ds, item["error"])
                     if isinstance(exc, tushare.Limited):
                         with cfg.db() as db:
-                            cooldown(db, tushare.pace_key(source, ds), exc.seconds)
+                            cooldown(db, tushare.pace_key(source, ds, market), exc.seconds)
+                    if source == tushare.PROVIDER and prefer:
+                        if item["error"] == "rate_limited":
+                            # 长任务在冷却结束后仍可恢复主源；实际出站再核对共享时隙。
+                            delay = exc.seconds if isinstance(exc, tushare.Limited) else 60
+                            ts_unavailable[api] = time.monotonic() + delay
+                        elif item["error"] in {"source_rejected", "credential_missing", "credential_invalid"}:
+                            ts_unavailable[api] = float("inf")
+                        if item["error"] != "identity":
+                            continue
                     if source == "tushare_pro" and item["error"] == "source_rejected":
                         backoff.rejected.add((source, ds))
                     if (source, ds, item["error"]) == ("akshare", "个股投票", "source_rejected"):
@@ -2211,7 +2329,18 @@ def run(cfg, task):
                     item["error"] = "scope_changed"
                     break
                 backoff.record(source, ds, None)
-                item.update(received=len(batch), written=written)
+                item["received"] += len(batch)
+                item["written"] += written
+                if prefer and source == tushare.PROVIDER and ds == "日线" and not repair:
+                    # 仅补主源未返回且本地日历确认开市的缺口，保留已提交记录。
+                    with cfg.db() as db:
+                        remaining = universe.daily_holes(
+                            db, symbol, window_groups, batch,
+                        )
+                    if remaining:
+                        task["daily_ranges"] = remaining
+                        attempt["error"] = item["error"] = "incomplete"
+                        continue
                 if ds == "行情快照" and item.get("failed"):
                     item["error"] = "incomplete"
                 else:
@@ -2219,7 +2348,7 @@ def run(cfg, task):
                 break
             if stopped:
                 break
-            if adaptive_daily and item["received"] and not item.get("error"):
+            if adaptive_daily and source != tushare.PROVIDER and item["received"] and not item.get("error"):
                 if source == primary:
                     backoff.daily_backup.pop(market, None)
                 else:
