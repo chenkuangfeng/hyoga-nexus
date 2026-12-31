@@ -6,6 +6,7 @@ import { datasetLabel, type Selection } from "../collection";
 export type Pool = "watch" | "dragon" | "picks" | "pending";
 export type Rule = {
   pools?: Pool[];
+  dragon_days?: number;
   scope?: string;
   years?: number;
   source?: string;
@@ -20,16 +21,17 @@ export const poolOptions = [
   { value: "picks", label: "每日精选" },
   { value: "pending", label: "待结算" },
 ];
-/** 旧的龙虎榜包含精选和待结算。展开时保留原有授权，时间窗口统一由全局配置决定。 */
+/** 旧的龙虎榜包含精选和待结算。展开时保留原有授权，上榜天数随规则保存。 */
 export function poolDraft(rule?: Rule): Rule {
   const scope = rule?.scope;
   if (scope === "dragon" || scope === "union" || scope === "picks") {
     const pools: Pool[] = ["picks", "pending"];
     if (scope !== "picks") pools.unshift("dragon");
     if (scope === "union") pools.unshift("watch");
-    return { scope: "mix", pools };
+    return { scope: "mix", pools, dragon_days: rule?.dragon_days };
   }
   return {
+    dragon_days: rule?.dragon_days,
     scope: scope || "inherit",
     pools: scope === "mix" ? rule?.pools : ["watch"],
   };

@@ -13,7 +13,8 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { request } from "../../api";
-import { ModelEditor, modes, scopes, type Definition } from "./ModelEditor";
+import { poolLabel } from "./UniverseFields";
+import { ModelEditor, modes, type Definition } from "./ModelEditor";
 import { states, type Job } from "./Output";
 import type { Dataset } from "./Datasets";
 
@@ -272,8 +273,13 @@ export function ModelList({
               render: (_, r) => modes[r.params.learning.batch.mode],
             },
             {
-              title: "训练范围",
-              render: (_, r) => scopes[r.params.learning.batch.scope],
+              title: "数据集范围",
+              render: (_, r) =>
+                poolLabel(
+                  datasets.find(
+                    (d) => d.id === r.params.learning.batch.dataset_id,
+                  )?.body.pool,
+                ),
             },
             {
               title: "训练频率",

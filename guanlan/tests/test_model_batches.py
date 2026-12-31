@@ -30,6 +30,7 @@ def test_batch(cfg, monkeypatch, mode):
                 "rules": {},
                 "days": 240,
                 "end": str(dates[-1]),
+                "pool": {"scope": "symbols", "symbols": names[:4] + ["SH.688888"]},
                 "learning": {"features": ["ROC5", "MA20"], "target": "return"},
             },
         ).json()["id"]
@@ -39,8 +40,6 @@ def test_batch(cfg, monkeypatch, mode):
             "batch": {
                 "dataset_id": dataset,
                 "mode": mode,
-                "scope": "symbols",
-                "values": names[:4] + ["SH.688888"],
             },
         }
         q = c.post("quant/definitions?train=true", json=body)
@@ -99,7 +98,7 @@ def test_batch(cfg, monkeypatch, mode):
         record = c.get("quant").json()["datasets"][0]
         assert record["preview_state"] == "done"
         preview = c.get("quant/runs/" + str(record["preview_id"])).json()["result"]
-        assert preview["preview_summary"]["stocks"] == 32
+        assert preview["preview_summary"]["stocks"] == 4
         assert len(preview["rows"][0]["quantiles"]) == 3
 
 
@@ -116,6 +115,7 @@ def test_schedule_freezes_dynamic_watchlist(cfg):
             "quant/datasets",
             json={
                 "name": "滚动",
+                "pool": {"scope": "watch"},
                 "rules": {},
                 "days": 240,
                 "learning": {"features": ["ROC5"], "target": "return"},
@@ -125,7 +125,7 @@ def test_schedule_freezes_dynamic_watchlist(cfg):
             "name": "watch",
             "interval": 2,
             "algorithm": "Ridge",
-            "batch": {"dataset_id": dataset, "mode": "stock", "scope": "watch"},
+            "batch": {"dataset_id": dataset, "mode": "stock"},
         }
         assert c.post("quant/definitions", json=body).is_success
         with cfg.db() as db:
@@ -156,5 +156,91 @@ def test_schedule_freezes_dynamic_watchlist(cfg):
                 "SELECT request FROM quant_experiment ORDER BY id"
             ).fetchall()
             assert [
-                r["request"]["params"]["learning"]["batch"]["values"] for r in rows
+                r["request"]["params"]["learning"]["batch"]["pool"]["symbols"]
+                for r in rows
             ] == [["SH.600000"], ["SZ.000001"]]
+
+
+def test_dragon_universe(cfg):
+    """窗口跨休市及无事件交易日，首日含此前上榜者且不得提前纳入后续事件。"""
+    from datetime import date, timedelta
+
+    import pandas as pd
+    from guanlan.quant.batch import base_pool
+    from guanlan.quant.configuration import Pool
+    from test_dragon import seed
+
+    end = date(2025, 1, 10)
+    dates = [end - timedelta(days=i) for i in [4, 2, 1, 0]]
+    frame = pd.DataFrame(True, index=dates, columns=["SH.600001", "SZ.000001"])
+    with cfg.db() as db:
+        seed(db, end)
+        db.execute(
+            "UPDATE trade_calendar SET is_open=false WHERE business_date=%s",
+            (end - timedelta(days=3),),
+        )
+        db.execute(
+            "DELETE FROM lhb_event WHERE business_date NOT IN (%s,%s)", (dates[0], end)
+        )
+        for n, expected in [
+            (1, [True, False, False, True]),
+            (2, [True, True, False, True]),
+        ]:
+            out = base_pool(db, ({}, {}, frame), Pool(scope="dragon", dragon_days=n))
+            assert out.iloc[:, 0].tolist() == expected
+            assert not out.iloc[:, 1].any()
+        assert base_pool(
+            db, ({}, {}, frame.iloc[1:]), Pool(scope="dragon", dragon_days=2)
+        ).iloc[0, 0]
+
+
+def test_universe_options(cfg):
+    """检查本地目录、空分组保护、固定名单及模型禁止二次覆盖。"""
+    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("login", json={"password": "test-password"}).is_success
+        with cfg.db() as db:
+            group = db.execute(
+                "INSERT INTO watchlist_group(name,sort_order) VALUES ('样本',1) RETURNING id"
+            ).fetchone()["id"]
+        assert {"label": "样本", "value": group} in c.get("quant/universes").json()[
+            "groups"
+        ]
+        body = {
+            "name": "分组",
+            "learning": {"features": ["ROC5"]},
+            "rules": {},
+            "days": 180,
+            "pool": {"scope": "watch", "groups": [group], "fixed": True},
+        }
+        assert c.post("quant/datasets", json=body).status_code == 422
+        with cfg.db() as db:
+            db.execute(
+                "INSERT INTO watchlist_item(symbol,market) VALUES ('SH.600000','SH'),('SH.600001','SH')"
+            )
+            db.execute(
+                "INSERT INTO watchlist_item_group(symbol,group_id) VALUES ('SH.600001',%s)",
+                (group,),
+            )
+        version = c.post("quant/datasets", json=body).json()["id"]
+        assert c.get("quant").json()["datasets"][0]["body"]["pool"]["symbols"] == [
+            "SH.600001"
+        ]
+        assert (
+            c.post(
+                "quant/definitions",
+                json={
+                    "name": "范围",
+                    "batch": {"dataset_id": version, "scope": "watch"},
+                },
+            ).status_code
+            == 422
+        )
+        for days in (0, 251, True):
+            assert (
+                c.post(
+                    "quant/datasets",
+                    json={**body, "pool": {"scope": "dragon", "dragon_days": days}},
+                ).status_code
+                == 422
+            )

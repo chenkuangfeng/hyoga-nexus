@@ -39,7 +39,7 @@ def layer(ds):
 
 def settings(db):
     """按当前事务读取全局窗口，不跨任务缓存。"""
-    return db.execute("SELECT dragon_days,pick_days FROM collection_settings").fetchone()
+    return db.execute("SELECT pick_days FROM collection_settings").fetchone()
 
 
 def pool_options(rule, windows):
@@ -48,13 +48,13 @@ def pool_options(rule, windows):
     if scope == "mix":
         pools = rule["pools"]
         return (
-            windows["dragon_days"] if "dragon" in pools else 0,
+            rule.get("dragon_days", 5) if "dragon" in pools else 0,
             windows["pick_days"] if "picks" in pools else 0,
             "pending" in pools,
             "watch" in pools,
         )
     return (
-        windows["dragon_days"] if scope in ("dragon", "union") else 0,
+        rule.get("dragon_days", 5) if scope in ("dragon", "union") else 0,
         windows["pick_days"] if scope in ("dragon", "union", "picks") else 0,
         scope in ("dragon", "union", "picks"),
         scope in ("watch", "union"),
@@ -66,7 +66,7 @@ def events(db, end, lower=None, dragon_days=None, pick_days=None, pending=True):
     if dragon_days is None or pick_days is None:
         config = settings(db)
         if dragon_days is None:
-            dragon_days = config["dragon_days"]
+            dragon_days = 5
         if pick_days is None:
             pick_days = config["pick_days"]
     starts = {}

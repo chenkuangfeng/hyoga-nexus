@@ -51,34 +51,55 @@ class Handler(BaseModel, extra="forbid"):
 
 
 class Pool(BaseModel, extra="forbid"):
-    """数据集限定基础池，模型只可继续取交集。"""
+    """单选来源，同类成员合并，再应用市场和样本条件。"""
 
+    scope: Literal[
+        "all", "watch", "symbols", "index", "industry", "concept", "dragon"
+    ] = "all"
+    groups: list[int] = Field(default_factory=list, max_length=100)
+    fixed: bool = False
+    subjects: list[str] = Field(default_factory=list, max_length=100)
     indices: list[Literal["000300", "000905", "000016"]] = Field(
         default_factory=list, max_length=3
     )
     symbols: list[str] = Field(default_factory=list, max_length=6000)
+    dragon_days: int = Field(default=5, strict=True, ge=1, le=250)
     age: int = Field(0, ge=0, le=10000)
 
     @model_validator(mode="after")
     def codes(self):
         import re
 
+        for active, items in [
+            (self.scope == "index", self.indices),
+            (self.scope == "symbols", self.symbols),
+            (self.scope in ("industry", "concept"), self.subjects),
+        ]:
+            if active != bool(items):
+                raise ValueError("股票范围与所选成员不匹配")
+        if self.scope != "watch" and (self.groups or self.fixed):
+            raise ValueError("分组仅适用于自选股")
+        if any(not x.strip() or len(x) > 100 for x in self.subjects):
+            raise ValueError("成分名称无效")
         if any(not re.fullmatch(r"(SH|SZ|BJ)\.\d{6}", s) for s in self.symbols):
             raise ValueError("请使用 SH.600000 格式")
+        self.symbols = list(dict.fromkeys(self.symbols))
         return self
 
 
-class Batch(BaseModel, extra="forbid"):
-    """保留训练范围的来源及执行时自选股快照。"""
+class ModelOptions(BaseModel, extra="forbid"):
+    """模型配置只允许选择数据集和训练方式。"""
 
     dataset_id: int = Field(gt=0)
     mode: Literal["unified", "stock", "industry"] = "unified"
-    scope: Literal["all", "watch", "symbols", "industry", "concept"] = "all"
-    values: list[str] = Field(default_factory=list, max_length=6000)
-    pool: Pool = Field(default_factory=Pool)
     description: str = Field("", max_length=200)
     skip_short: bool = True
-    follow_watch: bool = True
+
+
+class Batch(ModelOptions):
+    """服务端展开的数据集范围。"""
+
+    pool: Pool = Field(default_factory=Pool)
 
 
 class Universe(BaseModel, extra="forbid"):

@@ -436,7 +436,6 @@ def recent_jobs(db, code=None, days=7):
 class PoolWindows(BaseModel, extra="forbid"):
     """全局股票池窗口按正整数交易日保存。"""
 
-    dragon_days: int = Field(strict=True, ge=1, le=2147483647)
     pick_days: int = Field(strict=True, ge=1, le=2147483647)
 
 
@@ -449,15 +448,15 @@ def register(app, authenticated, days=7):
 
     @app.get("/api/v1/global-settings/pools")
     def read_windows(db=authenticated):
-        """读取全局上榜与精选交易日数。"""
+        """读取全局精选交易日数。"""
         return pools.settings(db)
 
     @app.put("/api/v1/global-settings/pools")
     def save_windows(data: PoolWindows, db=authenticated):
-        """原子更新两个窗口，不触发采集或改写在途任务。"""
+        """原子更新精选窗口，不触发采集或改写在途任务。"""
         db.execute(
-            "UPDATE collection_settings SET dragon_days=%s,pick_days=%s",
-            (data.dragon_days, data.pick_days),
+            "UPDATE collection_settings SET pick_days=%s",
+            (data.pick_days,),
         )
         audit(db, "pool_windows_updated")
         return data

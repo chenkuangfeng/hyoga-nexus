@@ -1,3 +1,4 @@
+import { poolLabel } from "./UniverseFields";
 import { useState } from "react";
 import {
   Alert,
@@ -23,21 +24,11 @@ export const modes = {
   stock: "按股票训练",
   industry: "按行业训练",
 };
-export const scopes = {
-  all: "跟随数据集",
-  watch: "我的自选股",
-  symbols: "指定股票",
-  industry: "指定行业",
-  concept: "指定概念板块",
-};
 type Batch = {
   mode: keyof typeof modes;
-  scope: keyof typeof scopes;
   dataset_id: number;
   description: string;
-  values: string[];
   skip_short: boolean;
-  follow_watch: boolean;
 };
 export type Definition = {
   name: string;
@@ -72,7 +63,6 @@ export function ModelEditor({
   const { message } = App.useApp();
   const id = Form.useWatch(["batch", "dataset_id"], form);
   const data = datasets.find((d) => d.id === id)?.body;
-  const scope = Form.useWatch(["batch", "scope"], form);
   const algorithm = Form.useWatch("algorithm", form);
   const interval = Form.useWatch("interval", form);
   const fixed = !!(data?.end || data?.learning.segments);
@@ -89,10 +79,7 @@ export function ModelEditor({
     batch: {
       dataset_id: dataset?.id,
       mode: "unified",
-      scope: "all",
-      values: [],
       skip_short: true,
-      follow_watch: true,
     },
     ...item?.params.learning,
   };
@@ -107,7 +94,6 @@ export function ModelEditor({
         {
           ...v,
           interval: fixed ? 0 : v.interval,
-          batch: { ...v.batch, values: v.batch.values ?? [] },
         },
       );
       message.success(train ? "模型已保存，训练已入队" : "模型已保存");
@@ -168,10 +154,7 @@ export function ModelEditor({
         <Alert
           message={[
             data.rules.include_bj ? "沪深京" : "沪深",
-            ...(data.pool?.indices ?? []),
-            ...(data.pool?.symbols.length
-              ? [data.pool.symbols.length + " 只指定证券"]
-              : []),
+            poolLabel(data.pool),
             data.days + " 个交易日",
             data.learning.features.length + " 个特征",
             "T+" + data.learning.horizon + " " + target(data.learning.target),
@@ -207,22 +190,6 @@ export function ModelEditor({
         <Form.Item label="训练方式" name={["batch", "mode"]}>
           <Select style={{ width: 165 }} options={options(modes)} />
         </Form.Item>
-        <Form.Item label="训练范围" name={["batch", "scope"]}>
-          <Select
-            style={{ width: 175 }}
-            options={options(scopes)}
-            onChange={() => form.setFieldValue(["batch", "values"], [])}
-          />
-        </Form.Item>
-        {scope === "watch" && (
-          <Form.Item
-            label="每次训练同步新增和移除的自选股"
-            name={["batch", "follow_watch"]}
-            valuePropName="checked"
-          >
-            <Switch />
-          </Form.Item>
-        )}
         <Form.Item
           label="跳过样本不足的组"
           name={["batch", "skip_short"]}
@@ -231,23 +198,6 @@ export function ModelEditor({
           <Switch />
         </Form.Item>
       </Flex>
-      {scope && scope !== "watch" && scope !== "all" && (
-        <Form.Item
-          name={["batch", "values"]}
-          label={scope === "symbols" ? "证券代码" : "成分名称"}
-          rules={required}
-        >
-          <Select
-            mode="tags"
-            tokenSeparators={[" ", ",", "，", "\n"]}
-            placeholder={
-              scope === "symbols"
-                ? "SH.600000、SZ.000001，空格分隔"
-                : "输入本地成分表名称后按回车"
-            }
-          />
-        </Form.Item>
-      )}
       <Form.Item name={["batch", "description"]} label="模型说明">
         <Input maxLength={200} />
       </Form.Item>

@@ -12,8 +12,12 @@ test("六项采集计划与动态范围预览", async ({ page }) => {
   await page.goto(url + "/#/jobs");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
-  await expect(page.getByText("龙虎榜模型评估", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("龙虎榜每日研究", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("龙虎榜模型评估", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(page.getByText("龙虎榜每日研究", { exact: true })).toHaveCount(
+    0,
+  );
   await expect(page.locator("tbody tr[data-row-key]")).toHaveCount(6);
   await page
     .locator('tr[data-row-key="close"]')
@@ -60,7 +64,7 @@ test("六项采集计划与动态范围预览", async ({ page }) => {
       await option.click();
   }
   await dialog.getByText("采集范围", { exact: true }).first().click();
-  await expect(dialog.getByLabel(/交易日数/)).toHaveCount(0);
+  await expect(dialog.getByLabel("事件索引龙虎榜交易日数")).toHaveValue("5");
   await expect(dialog.getByText(/采集管理 → 全局配置/)).toBeVisible();
   const estimate = page.waitForRequest(
     (r) =>
@@ -259,7 +263,7 @@ test("六个计划的指标逐项唯一，全市场与个股只提交一种范�
   }
 });
 
-test("旧组合使用全局窗口，重复范围行内多选后统一保存", async ({ page }) => {
+test("组合独立设置上榜窗口，重复范围行内多选后统一保存", async ({ page }) => {
   const url = process.env.GUANLAN_DRAGON_URL;
   const password = process.env.GUANLAN_E2E_PASSWORD;
   test.skip(!url || !password, "需独立研究测试库");
@@ -298,7 +302,7 @@ test("旧组合使用全局窗口，重复范围行内多选后统一保存", as
     .getByRole("button", { name: /配\s*置/ })
     .click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByLabel(/交易日数/)).toHaveCount(0);
+  await dialog.getByLabel("分钟龙虎榜交易日数", { exact: true }).fill("8");
   await expect(
     dialog.locator('.ant-select[aria-label="盘中间隔"]'),
   ).toContainText("5 分钟");
@@ -326,12 +330,14 @@ test("旧组合使用全局窗口，重复范围行内多选后统一保存", as
     scope: "mix",
     pools: ["watch", "dragon", "picks"],
   });
+  expect(parts.realtime.rules["分钟"].dragon_days).toBe(8);
   expect(parts.realtime.rules["分钟"].pools).toEqual([
     "watch",
     "dragon",
     "picks",
     "pending",
   ]);
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("采集管理全局配置统一保存交易日数", async ({ page }) => {
@@ -347,14 +353,15 @@ test("采集管理全局配置统一保存交易日数", async ({ page }) => {
   await page.goto(url + "/#/jobs");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
+  await page.getByText("采集管理", { exact: true }).first().click();
   await page.getByRole("link", { name: "全局配置" }).click();
-  await expect(page.getByLabel("龙虎榜交易日数")).toHaveValue("5");
+  await expect(page.getByLabel("龙虎榜交易日数")).toHaveCount(0);
   await page.getByLabel("每日精选交易日数").fill("3");
   const req = page.waitForRequest(
     (r) => r.url().endsWith("/global-settings/pools") && r.method() === "PUT",
   );
   await page.getByRole("button", { name: "保存全局配置" }).click();
-  expect((await req).postDataJSON()).toEqual({ dragon_days: 5, pick_days: 3 });
+  expect((await req).postDataJSON()).toEqual({ pick_days: 3 });
   await expect(page.getByText(/已保存，下次解析/)).toBeVisible();
 });
 

@@ -159,8 +159,7 @@ class Rule(BaseModel, extra="forbid"):
     pools: list[Literal["watch", "dragon", "picks", "pending"]] = Field(
         default_factory=list, max_length=4
     )
-    # 兼容旧任务快照，重新保存时移除已经由全局配置接管的天数。
-    dragon_days: int = Field(default=5, strict=True, ge=1, exclude=True)
+    dragon_days: int = Field(default=5, strict=True, ge=1, le=2147483647)
     pick_days: int = Field(default=5, strict=True, ge=1, exclude=True)
     years: int | None = Field(default=None, strict=True, ge=1, le=10)
     source: str | None = None

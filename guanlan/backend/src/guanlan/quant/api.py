@@ -11,6 +11,7 @@ from ..service import audit
 from .configuration import Dataset, Experiment, Learning
 from .factors import BASE, known, registry
 from .signals import contract
+from .universe import freeze_pool
 
 
 def router(authenticated):
@@ -66,11 +67,34 @@ def router(authenticated):
             "scenes": db.execute("SELECT * FROM quant_scene ORDER BY name").fetchall(),
         }
 
+    @api.get("/universes")
+    def universes(db: Connection = authenticated):
+        """可选自选分组和本地已采集的成分名称。"""
+        return {
+            "groups": db.execute(
+                "SELECT id AS value,name AS label FROM watchlist_group ORDER BY sort_order,id"
+            ).fetchall(),
+            "industry": [
+                r["subject"]
+                for r in db.execute(
+                    "SELECT DISTINCT subject FROM public_stock_board_industry_cons_em ORDER BY subject"
+                )
+            ],
+            "concept": [
+                r["subject"]
+                for r in db.execute(
+                    "SELECT DISTINCT subject FROM public_stock_board_concept_cons_em ORDER BY subject"
+                )
+            ],
+        }
+
     @api.post("/datasets", status_code=201)
     def dataset(body: Dataset, db: Connection = authenticated):
         """同名定义追加版本，既有实验保留完整输入。"""
         if body.end and body.end > cutoff(datetime.now(ZONE)):
             raise HTTPException(422, "invalid_input")
+        if body.pool.fixed:
+            body.pool = freeze_pool(db, body.pool)
         audit(db, "quant.dataset")
         return db.execute(
             "INSERT INTO quant_recipe(name,kind,body) VALUES(%s,'数据集',%s) RETURNING id",
@@ -156,7 +180,7 @@ def router(authenticated):
         body.rules = rules
         data = {"params": body.model_dump(mode="json"), "rules": rules.model_dump()}
         if body.diagnostic_pool:
-            data["pool"] = body.diagnostic_pool.model_dump()
+            data["pool"] = freeze_pool(db, body.diagnostic_pool).model_dump()
         if body.kind == "personal":
             parent = db.execute(
                 """SELECT id,through,artifact FROM quant_model WHERE active AND parent IS NULL

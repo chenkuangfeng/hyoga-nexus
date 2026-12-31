@@ -22,7 +22,15 @@ def schedule(db, day):
                 (markets, plan["next_run"], day, len(markets)),
             ).fetchone()
             if count["n"] >= plan["interval_days"] and count["last"] == day:
-                enqueue(db, plan, day)
+                from fastapi import HTTPException
+
+                try:
+                    enqueue(db, plan, day)
+                except HTTPException as exc:
+                    if exc.status_code != 422:
+                        raise
+                    # 自选为空时保留到期状态，后续调度重新解析。
+                    continue
                 db.execute(
                     "UPDATE quant_plan SET next_run=%s WHERE name=%s",
                     (day, plan["name"]),

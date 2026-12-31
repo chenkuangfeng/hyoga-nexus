@@ -159,8 +159,8 @@ def test_independent_pool_windows(cfg):
         )
         assert pools.events(db, day, None, 5, 0, False)[1] == set()
         assert "pick_days" not in plan.model_dump()["rules"]["技术指标"]
-        db.execute("UPDATE collection_settings SET dragon_days=3,pick_days=2")
-        assert len(pools.events(db, day)[0]["SH.600001"]) == 3
+        db.execute("UPDATE collection_settings SET pick_days=2")
+        assert len(pools.events(db, day, dragon_days=3)[0]["SH.600001"]) == 3
         legacy = plan.model_dump()
         legacy["rules"]["技术指标"]["pick_days"] = 10
         assert pools.estimate(db, legacy, day)["技术指标"]["stocks"] == 1
@@ -180,11 +180,12 @@ def test_global_windows(cfg):
     path = "global-settings/pools"
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
         c.headers["X-Guanlan"] = "1"
-        values = {"dragon_days": 8, "pick_days": 3}
+        values = {"pick_days": 3}
         assert c.get(path).status_code == 401
         assert c.put(path, json=values).status_code == 401
         assert c.post("login", json={"password": "test-password"}).is_success
-        assert c.get(path).json() == {"dragon_days": 5, "pick_days": 5}
+        assert c.get(path).json() == {"pick_days": 5}
+        assert c.put(path, json={**values, "dragon_days": 8}).status_code == 422
         assert c.put(path, json=values).is_success
         for invalid in [0, -1, 1.5, True]:
             assert c.put(path, json={**values, "pick_days": invalid}).is_client_error

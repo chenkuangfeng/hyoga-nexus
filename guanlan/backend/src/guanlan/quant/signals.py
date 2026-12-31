@@ -18,10 +18,6 @@ def contract(artifact):
             {
                 "dataset_id": spec.batch.dataset_id,
                 "mode": spec.batch.mode,
-                "scope": spec.batch.scope,
-                "members": spec.batch.values
-                if spec.batch.scope != "watch" or not spec.batch.follow_watch
-                else None,
             }
             if spec.batch
             else {}

@@ -13,12 +13,26 @@ from .learner import export_model, fit, score
 from .segments import splits
 from .supplement import members
 from .training import features, read_model
+from .universe import dragon_mask, freeze_pool
 
 
 def base_pool(db, inputs, pool):
-    """数据集股票池确定截面处理和超额收益的基准，模型筛选不能改变基准。"""
+    """数据集股票池确定截面处理和超额收益的基准，分组不改变基准。"""
     _, raw, eligible = inputs
+    pool = freeze_pool(db, pool)
     out = eligible.copy()
+    if pool.scope == "dragon":
+        out &= dragon_mask(db, out, pool.dragon_days)
+    if pool.scope == "concept":
+        members(db, out, pool.subjects, True)
+    if pool.scope == "industry":
+        from .ranking import industries
+
+        snapshots = industries(db, out.index)
+        for d in out.index:
+            out.loc[d] &= [
+                snapshots[d].get(s[3:]) in pool.subjects for s in out.columns
+            ]
     if pool.age:
         out &= raw["age"] >= pool.age
     if pool.indices:
@@ -33,25 +47,19 @@ def partitions(db, base, batch):
     from .ranking import industries
 
     pool = base.copy()
-    if batch.scope in ("symbols", "watch"):
-        pool.loc[:, ~pool.columns.isin(batch.values)] = False
-    if batch.scope == "concept":
-        members(db, pool, batch.values, True)
     labels = None
-    if batch.scope == "industry" or batch.mode == "industry":
+    if batch.mode == "industry":
         snapshots = industries(db, pool.index)
         labels = pd.DataFrame(
             [[snapshots[d].get(s[3:]) for s in pool.columns] for d in pool.index],
             index=pool.index,
             columns=pool.columns,
         )
-        pool &= (
-            labels.isin(batch.values) if batch.scope == "industry" else labels.notna()
-        )
+        pool &= labels.notna()
     if batch.mode == "stock":
         expected = (
-            batch.values
-            if batch.scope in ("symbols", "watch")
+            batch.pool.symbols
+            if batch.pool.symbols
             else pool.columns[pool.any()].tolist()
         )
         for key in dict.fromkeys(expected):

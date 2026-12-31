@@ -10,14 +10,15 @@ from pydantic import BaseModel, Field
 
 from ..market.windows import ZONE, cutoff
 from ..service import audit
-from .configuration import Batch, Dataset, Experiment, Learning, Pool
+from .configuration import Dataset, Experiment, Learning, ModelOptions
+from .universe import freeze_pool
 
 
 class Definition(BaseModel, extra="forbid"):
     """不接受可覆盖标签或分段的客户端训练快照。"""
 
     name: str = Field(pattern=r"^[\w-]{1,32}$")
-    batch: Batch
+    batch: ModelOptions
     algorithm: Literal["LightGBM", "Ridge", "CatBoost", "XGBoost"] = "LightGBM"
     interval: int = Field(0, ge=0, le=365)
     learning_rate: float = 0.1
@@ -38,33 +39,17 @@ def dataset(db, version):
     return Dataset(**row["body"])
 
 
-def watch(db):
-    """按稳定顺序冻结自选名单，使重复训练可核对范围。"""
-    return [
-        r["symbol"]
-        for r in db.execute("SELECT symbol FROM watchlist_item ORDER BY symbol")
-    ]
-
-
 def resolve(db, definition):
     """展开不可变数据集，拒绝无范围的指定选项与固定样本的周期重训。"""
     batch = definition.batch
     data = dataset(db, batch.dataset_id)
     if definition.interval and (data.end or data.learning.segments):
         raise ValueError("定期训练需要滚动数据集和最新收盘日")
-    batch.pool = data.pool
-    if batch.scope in ("watch", "all"):
-        batch.values = []
-    elif not batch.values or any(not x.strip() or len(x) > 100 for x in batch.values):
-        raise ValueError("请选择训练范围")
-    if batch.scope == "symbols":
-        Pool(symbols=batch.values)
-    if batch.scope in ("industry", "concept") and len(batch.values) > 100:
-        raise ValueError("行业或板块过多")
     learning = Learning(
         series=definition.name,
         **data.learning.model_dump(),
-        **definition.model_dump(exclude={"name", "interval"}),
+        batch={**batch.model_dump(), "pool": data.pool},
+        **definition.model_dump(exclude={"name", "interval", "batch"}),
     )
     return Experiment(
         kind="market",
@@ -80,8 +65,7 @@ def enqueue(db, plan, day):
     spec = Experiment(**plan["params"])
     spec.end = spec.end or day
     batch = spec.learning.batch
-    if batch.scope == "watch" and batch.follow_watch:
-        batch.values = watch(db)
+    batch.pool = freeze_pool(db, batch.pool)
     body = spec.model_dump(mode="json")
     return db.execute(
         "INSERT INTO quant_experiment(request) VALUES(%s) RETURNING id",
@@ -122,11 +106,6 @@ def register(api, authenticated):
             spec = resolve(db, body)
         except ValueError:
             raise HTTPException(422, "invalid_input") from None
-        batch = spec.learning.batch
-        if batch.scope == "watch" and not batch.follow_watch:
-            batch.values = watch(db)
-            if not batch.values:
-                raise HTTPException(422, "invalid_input")
         params = spec.model_dump(mode="json")
         day = cutoff(datetime.now(ZONE))
         due = day if body.interval else None
@@ -178,7 +157,7 @@ def register(api, authenticated):
                         "params": params,
                         "rules": params["rules"],
                         "dataset": version,
-                        "pool": data.pool.model_dump(),
+                        "pool": freeze_pool(db, data.pool).model_dump(),
                     }
                 ),
             ),

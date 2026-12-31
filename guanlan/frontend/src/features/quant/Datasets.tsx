@@ -2,18 +2,8 @@ import { useState } from "react";
 import { request } from "../../api";
 import { ModelEditor } from "./ModelEditor";
 import { target } from "./Signals";
-import {
-  App,
-  Drawer,
-  Flex,
-  Space,
-  InputNumber,
-  Button,
-  Form,
-  Input,
-  Select,
-  Table,
-} from "antd";
+import { App, Drawer, Flex, Space, Button, Form, Input, Table } from "antd";
+import { UniverseFields, poolLabel, type Pool } from "./UniverseFields";
 import { required } from "./Fields";
 
 export type Dataset = {
@@ -26,7 +16,7 @@ export type Dataset = {
     name: string;
     days: number;
     description?: string;
-    pool?: { indices: string[]; symbols: string[]; age: number };
+    pool?: Pool;
     end?: string;
     rules: { include_bj: boolean; amount: number };
     learning: {
@@ -49,32 +39,7 @@ export function DatasetFields() {
           <Input maxLength={200} style={{ width: 340 }} />
         </Form.Item>
       </Flex>
-      <Flex gap={16} wrap>
-        <Form.Item name={["pool", "indices"]} label="指数成分">
-          <Select
-            mode="multiple"
-            allowClear
-            style={{ width: 220 }}
-            placeholder="不限"
-            options={[
-              { value: "000300", label: "沪深300" },
-              { value: "000905", label: "中证500" },
-              { value: "000016", label: "上证50" },
-            ]}
-          />
-        </Form.Item>
-        <Form.Item name={["pool", "symbols"]} label="指定证券 · 留空不限">
-          <Select
-            mode="tags"
-            tokenSeparators={[",", "，", " "]}
-            style={{ width: 310 }}
-            placeholder="SH.600000，按回车添加"
-          />
-        </Form.Item>
-        <Form.Item name={["pool", "age"]} label="最低上市天数" initialValue={0}>
-          <InputNumber min={0} max={10000} precision={0} />
-        </Form.Item>
-      </Flex>
+      <UniverseFields />
     </>
   );
 }
@@ -124,10 +89,7 @@ export function DatasetList({
             title: "样本限制",
             render: (_, r) =>
               [
-                ...(r.body.pool?.indices ?? []),
-                r.body.pool?.symbols.length
-                  ? r.body.pool.symbols.length + " 只"
-                  : "",
+                poolLabel(r.body.pool),
                 r.body.pool?.age ? "上市 " + r.body.pool.age + " 日" : "",
               ]
                 .filter(Boolean)

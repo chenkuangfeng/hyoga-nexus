@@ -230,47 +230,64 @@ export function Configure({
         ? ["original"]
         : (r.pools ?? []);
     return (
-      <Select<string[]>
-        mode="multiple"
-        aria-label={r.ds + "范围"}
-        placeholder="选择股票池"
-        style={{ width: "100%" }}
-        disabled={!r.enabled && !wide}
-        value={value}
-        showSearch={false}
-        labelRender={({ value, label }) =>
-          value === "original" ? "原有范围" : label
-        }
-        options={
-          wide ? [...options, { value: "wide", label: "全市场" }] : options
-        }
-        onChange={(values) => {
-          // 全市场与个股共用一个指标，最后选择的模式生效，避免同批重复派发。
-          const all = wide && values.at(-1) === "wide" ? wide : undefined;
-          const pools = values.filter((v): v is Pool =>
-            poolOptions.some((o) => o.value === v),
-          );
-          if (!all && stock.legacy) return;
-          const target = all ?? stock;
-          setItems(
-            items.map((i) => {
-              if (i.ds !== r.ds) return i;
-              if (i !== target) return { ...i, enabled: false };
-              return all
-                ? { ...i, enabled: true }
-                : {
-                    ...i,
-                    enabled: true,
-                    pools,
-                    scope:
-                      pools.length === 1 && pools[0] === "watch"
-                        ? "inherit"
-                        : "mix",
-                  };
-            }),
-          );
-        }}
-      />
+      <>
+        {" "}
+        <Select<string[]>
+          mode="multiple"
+          aria-label={r.ds + "范围"}
+          placeholder="选择股票池"
+          style={{ width: "100%" }}
+          disabled={!r.enabled && !wide}
+          value={value}
+          showSearch={false}
+          labelRender={({ value, label }) =>
+            value === "original" ? "原有范围" : label
+          }
+          options={
+            wide ? [...options, { value: "wide", label: "全市场" }] : options
+          }
+          onChange={(values) => {
+            // 全市场与个股共用一个指标，最后选择的模式生效，避免同批重复派发。
+            const all = wide && values.at(-1) === "wide" ? wide : undefined;
+            const pools = values.filter((v): v is Pool =>
+              poolOptions.some((o) => o.value === v),
+            );
+            if (!all && stock.legacy) return;
+            const target = all ?? stock;
+            setItems(
+              items.map((i) => {
+                if (i.ds !== r.ds) return i;
+                if (i !== target) return { ...i, enabled: false };
+                return all
+                  ? { ...i, enabled: true }
+                  : {
+                      ...i,
+                      enabled: true,
+                      pools,
+                      scope:
+                        pools.length === 1 && pools[0] === "watch"
+                          ? "inherit"
+                          : "mix",
+                    };
+              }),
+            );
+          }}
+        />
+        {r.enabled && value.includes("dragon") && (
+          <InputNumber
+            aria-label={r.ds + "龙虎榜交易日数"}
+            prefix="龙虎榜近"
+            suffix="个交易日"
+            min={1}
+            max={2147483647}
+            precision={0}
+            disabled={!r.enabled}
+            value={r.dragon_days ?? 5}
+            onChange={(v) => change(r, { dragon_days: v ?? 5 })}
+            style={{ width: "100%" }}
+          />
+        )}
+      </>
     );
   }
   function change(r: Draft, patch: Partial<Draft>) {
@@ -431,6 +448,9 @@ export function Configure({
             ...(r.scope === "mix"
               ? {
                   pools: r.pools,
+                  dragon_days: r.pools?.includes("dragon")
+                    ? (r.dragon_days ?? 5)
+                    : undefined,
                 }
               : {}),
             years: r.years,
@@ -804,7 +824,7 @@ export function Configure({
         />
       )}
       <Typography.Text type="secondary">
-        龙虎榜和每日精选天数在「采集管理 →
+        龙虎榜天数按项目设置，每日精选天数在「采集管理 →
         全局配置」统一设置。采集范围可多选，合并去重。全市场与个股范围互斥。待结算不受精选天数限制，按需勾选。年限单独控制历史数据回溯。时间均为北京时间。
       </Typography.Text>
       {invalid && <Alert type="warning" message={invalid} />}

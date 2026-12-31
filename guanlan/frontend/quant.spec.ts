@@ -13,6 +13,13 @@ test("数据集关联、分组模型编辑和训练", async ({ page }) => {
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "新建数据集" }).click();
   await page.getByLabel("数据集名称").fill(name);
+  await page.getByLabel("股票范围").press("Enter");
+  await page
+    .locator(".ant-select-item-option-content")
+    .filter({ hasText: "指定股票" })
+    .click();
+  await page.getByLabel("证券代码").fill("SH.600000");
+  await page.getByLabel("证券代码").press("Enter");
   await page.getByLabel("历史交易日").fill("180");
   await page.getByRole("button", { name: "保存数据集版本" }).click();
   const row = page.getByRole("row").filter({ hasText: name });
@@ -23,13 +30,7 @@ test("数据集关联、分组模型编辑和训练", async ({ page }) => {
     .locator(".ant-select-item-option-content")
     .filter({ hasText: "按股票训练" })
     .click();
-  await page.getByLabel("训练范围").press("Enter");
-  await page
-    .locator(".ant-select-item-option-content")
-    .filter({ hasText: "指定股票" })
-    .click();
-  await page.getByLabel("证券代码").fill("SH.600000");
-  await page.getByLabel("证券代码").press("Enter");
+  await expect(page.getByLabel("训练范围")).toHaveCount(0);
   await page.getByRole("button", { name: /^保\s*存$/ }).click();
   await expect(page.getByText("模型已保存")).toBeVisible();
   await page.goto(url + "/#/quant/models");
@@ -670,4 +671,27 @@ test("目录跨搜索选列，创建数据集和组合", async ({ page }) => {
   await page.getByRole("button", { name: "创建组合" }).click();
   await expect(drawer.getByLabel("ROC5 权重")).toHaveValue("1");
   await expect(drawer.getByLabel("MA20 权重")).toHaveValue("1");
+});
+
+test("龙虎榜窗口保存在数据集版本", async ({ page }) => {
+  const url = process.env.GUANLAN_QUANT_E2E_URL,
+    password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需要隔离研究库");
+  await page.goto(url + "/#/quant/datasets");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "新建数据集" }).click();
+  const name = "上榜" + Date.now();
+  await page.getByLabel("数据集名称").fill(name);
+  await page.getByLabel("股票范围").press("Enter");
+  await page
+    .locator(".ant-select-item-option-content")
+    .filter({ hasText: "龙虎榜" })
+    .click();
+  await expect(page.getByLabel("最近交易日数")).toHaveValue("5");
+  await page.getByLabel("最近交易日数").fill("7");
+  await page.getByRole("button", { name: "保存数据集版本" }).click();
+  await expect(page.getByRole("row").filter({ hasText: name })).toContainText(
+    "龙虎榜 · 近 7 个交易日",
+  );
 });
