@@ -81,6 +81,9 @@ def collect(settings, task, client, symbol, result, check, authorize):
             if (str(exc) != "no_data" or task.get("schedule_code") != "universe"
                     or not task["payload"].get("initialize")):
                 raise
+            # 连续两页无实收时保留剩余区间给其他来源。
+            if empty_window and not result["received"] and "daily_first" in task["payload"]:
+                raise
             empty_window = True
             continue
         with settings.db() as db:

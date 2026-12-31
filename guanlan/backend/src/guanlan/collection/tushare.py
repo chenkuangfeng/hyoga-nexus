@@ -67,14 +67,14 @@ def pace_key(provider: str, dataset: str, market=None) -> str:
     return provider
 
 
-def _query(call, token, ds, params, market=None):
+def _query(call, token, ds, params, market=None, *, lifetime=False):
     result = call(
         "https://api.tushare.pro",
         json={
             "api_name": interface(ds, market),
             "token": token,
             "params": params,
-            "fields": FIELDS[ds],
+            "fields": FIELDS[ds] + (",delist_date" if lifetime else ""),
         },
     ).json()
     if result["code"] != 0:

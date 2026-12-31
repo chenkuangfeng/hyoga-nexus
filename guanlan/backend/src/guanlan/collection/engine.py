@@ -24,6 +24,7 @@ from . import (
     calendars,
     closing,
     coverage,
+    daily_history,
     events,
     feeds,
     indicators,
@@ -211,6 +212,13 @@ def enqueue(
     if code == "universe":
         payload["market_symbols"] = payload.pop("watchlist_symbols")
         payload["initialize"] = initialize
+        if "日线" in selection["datasets"] and len(watch_symbols) >= daily_history.MINIMUM:
+            # 冻结优先级，防止实收变化导致恢复时错过未执行的证券。
+            present = {r["symbol"] for r in db.execute(
+                "SELECT DISTINCT symbol FROM parquet_file WHERE dataset='daily_bar' AND symbol=ANY(%s)",
+                (watch_symbols,),
+            )}
+            payload["daily_first"] = [s for s in watch_symbols if s not in present]
         payload["end"] = payload["daily_end"]
         if "交易状态" in selection["datasets"] and not initialize and trigger == "manual":
             previous = db.execute(
@@ -788,8 +796,17 @@ def store_daily(db, task, market, source, rows, *, changes=None):
         "daily_bar", [{**r, "provider": source, "job_id": task["id"]} for r in records], changes=changes
     )
     if not task.get("payload", {}).get("repair"):
-        for sym, day in sorted(first_days.items()):
-            record_request(db, sym, day)
+        if len(first_days) > 1:
+            # 只记实收首日，不把请求跨过的未返回日期标为覆盖。
+            db.execute("""INSERT INTO sync_cursor(dataset,market,symbol,requested_from,last_synced_at)
+                       SELECT '日线',left(s,2),s,d,clock_timestamp()
+                       FROM unnest(%s::text[],%s::date[]) AS t(s,d) ORDER BY s
+                       ON CONFLICT(dataset,market,symbol) DO UPDATE SET
+                       requested_from=least(sync_cursor.requested_from,excluded.requested_from),
+                       last_synced_at=excluded.last_synced_at""",(list(first_days),list(first_days.values())))
+        else:
+            for sym, day in first_days.items():
+                record_request(db, sym, day)
     return written
 
 
@@ -1582,6 +1599,13 @@ def run(cfg, task):
             history = [p for p in history if phases.get(p[0], {}).get(p[3]) != "current"]
             history_index = len(current) + len(sparse)
         parts = current + sparse + history
+    if wide and task["payload"].get("daily_first") and not repair and not batch_repairs:
+        fresh = set(task["payload"]["daily_first"])
+        for left,right in ((0,history_index),(history_index,len(parts))):
+            slots=[i for i in range(left,right) if parts[i][0]=="日线"]
+            ordered=sorted((parts[i] for i in slots),key=lambda part:part[3] not in fresh)
+            for slot,part in zip(slots,ordered,strict=True):
+                parts[slot]=part
     if not parts and not results:
         results.append(
             {
@@ -1630,6 +1654,13 @@ def run(cfg, task):
     offline_batches = set()
     history_until = history_index
     history_covered = set()
+    daily_plan = None
+    daily_indices = [i for i,p in enumerate(parts) if p[0]=="日线" and p[3]
+                     and (initialize or i>=history_index) and i>=checkpoint]
+    fast_start = daily_indices[0] if (
+        wide and len(daily_indices)>=daily_history.MINIMUM and not force and not retry
+        and plan["source"]=="auto" and mode!="incremental" and "日线" not in task["payload"].get("revisions",{})
+    ) else None
     outcomes = {}
     snapshots = {}
     # 自选估值和复权因子常只有每小时一次额度，先跨市场取得当日，再补历史。
@@ -1761,7 +1792,45 @@ def run(cfg, task):
                             tracker.row.pop(key, None)
                 item.update(phase_status[historical].pop(symbol, {"skipped": "covered"}))
                 continue
-            if historical:
+            if index == fast_start:
+                source = tushare.PROVIDER
+                try:
+                    token = None
+                    if configured:
+                        with cfg.db() as db:
+                            guard(db,task,progress)
+                            try:
+                                token = licensed.credential(db,cfg,source)
+                            except ValueError:
+                                pass
+                    daily_first = gap_start if historical else start
+                    daily_last = gap_end if historical else end
+                    daily_plan = daily_history.prepare(
+                        cfg,task,progress,call,token,[parts[i][3] for i in daily_indices],
+                        daily_first,daily_last,guard,normalize,store_daily,
+                    )
+                    tracker.next_update=0
+                except Stopped:
+                    return
+                except ValueError as exc:
+                    if str(exc)!="identity":
+                        raise
+                    item["error"]="identity"
+                    break
+            planned = daily_plan is not None and ds=="日线" and symbol in daily_plan[0]
+            if planned:
+                needs,open_days,changes,received,attempted=daily_plan
+                if received[symbol]:
+                    item.update(written=changes[symbol],received=received[symbol])
+                    item["attempts"].append({"provider":tushare.PROVIDER,"batch":True,"error":None})
+                if not needs[symbol]:
+                    if not received[symbol]:
+                        item["skipped"]="covered"
+                    continue
+                if not (needs[symbol] & ~attempted):
+                    prefer=False
+                task["daily_ranges"]=daily_history.ranges(needs[symbol],daily_first,open_days[market])
+            if historical and not planned:
                 if index >= history_until:
                     history_until = closing.block_end(parts, index, len(parts), size=250)
                     members = [part[3] for part in parts[index:history_until]]
@@ -1909,7 +1978,7 @@ def run(cfg, task):
                 item.update(outcome)
                 if "received" in outcome or "skipped" in outcome or "error" in outcome:
                     continue
-            if symbol and ds == "日线" and not repair and plan["source"] != "csv":
+            if not planned and symbol and ds == "日线" and not repair and plan["source"] != "csv":
                 with cfg.db() as db:
                     shared = (
                         bool(mode)
@@ -2063,6 +2132,11 @@ def run(cfg, task):
                 choices = [tushare.PROVIDER, *choices]
             stopped = False
             for source in choices:
+                if planned and len({a["provider"] for a in item["attempts"]
+                                    if a.get("error")=="no_data"}) >= 2:
+                    # 多个来源均返回空时保留缺口，不再用相同窗口轮询所有候选。
+                    item["error"]="no_data"
+                    break
                 if (source, ds) in backoff.rejected:
                     item["attempts"].append({"provider": source, "error": "source_rejected"})
                     item["error"] = "source_rejected"

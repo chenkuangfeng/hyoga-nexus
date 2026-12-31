@@ -78,6 +78,9 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
         # 前置行情仍在执行时保留到期槽位，下一轮继续检查。
         if (
             row["code"] in ("prices", "flows", "universe", "boards")
+            and (row["code"] != "flows" or {"筹码分布","资金分档"}.intersection(
+                (row["schedule_config"].get("collection") or {}).get("datasets",[])
+            ))
             and db.execute(
                 """SELECT 1 FROM job WHERE schedule_code=%s AND state IN ('queued','running')""",
                 ("reference" if row["code"] in ("universe", "boards") else "universe",),
@@ -141,7 +144,10 @@ def claim(db: Connection) -> dict | None:
                  ARRAY(SELECT jsonb_array_elements_text(q.payload #> '{selection,datasets}'))
               OR (prior.schedule_code='universe'
                   AND q.payload #> '{selection,datasets}' ?| ARRAY['技术指标','筹码分布'])))
-        ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+        ORDER BY CASE WHEN q.schedule_code='flows'
+            AND q.payload #> '{selection,datasets}' ?| ARRAY['龙虎榜','席位']
+            AND EXISTS(SELECT FROM job h WHERE h.state='running' AND h.schedule_code='universe')
+            THEN 0 ELSE 1 END, id LIMIT 1 FOR UPDATE SKIP LOCKED)
         RETURNING id,generation,payload,kind,schedule_code,trigger_type,created,
         CASE WHEN payload ? 'plan_code' THEN completed_units END AS saved_unit""").fetchone()
 
