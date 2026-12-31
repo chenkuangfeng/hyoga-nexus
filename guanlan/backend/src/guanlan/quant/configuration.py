@@ -129,6 +129,7 @@ class Experiment(BaseModel, extra="forbid"):
             raise ValueError("每次对比或消融最多 12 列")
         return self
 
+    set_id: int | None = Field(None, gt=0)
     recipe_id: int | None = Field(None, gt=0)
     recipe: Recipe | None = None
     execution: Execution = Field(default_factory=Execution)

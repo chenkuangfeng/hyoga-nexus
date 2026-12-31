@@ -24,9 +24,10 @@ import {
   type Directory,
 } from "./featureCatalog";
 import "./features.css";
+type Suggested = { field: string; weight: number }[];
 type Props = {
   value?: string[];
-  onChange?: (keys: string[]) => void;
+  onChange?: (keys: string[], suggested?: Suggested) => void;
   limit?: number;
   compact?: boolean;
   id?: string;
@@ -71,8 +72,8 @@ export function FeaturePicker({
           {...{ features, data, draft, limit }}
           update={setDraft}
           close={() => setDraft(null)}
-          confirm={() => {
-            onChange?.(draft);
+          confirm={(suggested) => {
+            onChange?.(draft, suggested);
             setDraft(null);
           }}
         />
@@ -95,8 +96,9 @@ function Chooser({
   limit: number;
   update: (v: string[]) => void;
   close: () => void;
-  confirm: () => void;
+  confirm: (suggested: Suggested) => void;
 }) {
+  const [suggested, suggest] = useState<Suggested>([]);
   const [category, setCategory] = useState("全部"),
     [search, setSearch] = useState(""),
     [mode, setMode] = useState("列表"),
@@ -144,7 +146,7 @@ function Chooser({
   const scope = mode === "周期矩阵" ? matrix : visible;
   const [page, setPage] = useState(1);
   const current = Math.min(page, Math.max(1, Math.ceil(visible.length / 30)));
-  function change(keys: string[], action: string) {
+  function change(keys: string[], action: string, template = false) {
     const next = mergeKeys(draft, keys, action);
     if (next.length > limit && next.length >= draft.length) {
       message.warning(
@@ -156,6 +158,30 @@ function Chooser({
       );
       return;
     }
+    const source =
+      template &&
+      data.recipes?.find(
+        (r) => r.kind === "因子组合" && r.body.features === keys,
+      );
+    const applied =
+      source && action !== "排除"
+        ? keys
+            .filter((k) => action === "替换" || !draft.includes(k))
+            .map(
+              (field) =>
+                source.body.weights?.find((w) => w.field === field) ?? {
+                  field,
+                  weight: 1,
+                },
+            )
+        : [];
+    suggest([
+      ...applied,
+      ...suggested.filter(
+        (w) =>
+          next.includes(w.field) && !applied.some((a) => a.field === w.field),
+      ),
+    ]);
     update(next);
   }
   async function save() {
@@ -180,7 +206,7 @@ function Chooser({
       title="选择特征"
       open
       onCancel={close}
-      onOk={confirm}
+      onOk={() => confirm(suggested)}
       width={1190}
       centered
       okText="确认选择"
@@ -202,7 +228,7 @@ function Chooser({
           onChange={setPreset}
         />
         {["替换", "追加", "排除"].map((m) => (
-          <Button key={m} onClick={() => change(selected.keys, m)}>
+          <Button key={m} onClick={() => change(selected.keys, m, true)}>
             {m}
           </Button>
         ))}
@@ -356,7 +382,14 @@ function Chooser({
             <strong>
               已选 {draft.length} / {limit}
             </strong>
-            <Button size="small" type="link" onClick={() => update([])}>
+            <Button
+              size="small"
+              type="link"
+              onClick={() => {
+                suggest([]);
+                update([]);
+              }}
+            >
               清空
             </Button>
           </Flex>

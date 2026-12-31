@@ -1,3 +1,4 @@
+import { SetFields } from "./FactorSets";
 import { FeaturePicker } from "./FeaturePicker";
 import { useFactorLabel } from "./FactorLabels";
 import {
@@ -29,6 +30,7 @@ type Rule = {
 type Body = {
   name: string;
   kind: string;
+  scenario?: string;
   features: string[];
   weights: { field: string; weight: number }[];
   entry: Rule;
@@ -230,12 +232,14 @@ export function Library({
 /** 因子集合与策略版本均只追加，载入不会改写旧任务。 */
 export function Editor({
   recipe,
+  draft,
   keys,
   models,
   sets,
   refresh,
 }: {
   recipe?: Recipe;
+  draft?: Partial<Body>;
   keys: string[];
   models: Model[];
   sets: boolean;
@@ -296,8 +300,15 @@ export function Editor({
     <Form
       form={form}
       layout="vertical"
-      initialValues={recipe?.body ?? initial}
+      initialValues={recipe?.body ?? { ...initial, ...draft }}
       onFinish={async (v) => {
+        if (
+          sets &&
+          v.weights?.some((w: Body["weights"][number]) => !w.weight)
+        ) {
+          message.error("权重不能为零，请移除不使用的因子");
+          return;
+        }
         setBusy(true);
         try {
           const r = await request<{ id: number }>("quant/recipes", "POST", {
@@ -333,13 +344,7 @@ export function Editor({
           )}
         </Flex>
         {sets ? (
-          <Form.Item
-            label="因子列表 · 训练时按此顺序载入"
-            name="features"
-            rules={required}
-          >
-            <FeaturePicker />
-          </Form.Item>
+          <SetFields />
         ) : (
           <>
             <Card size="small" title="股票池 · 自动排除风险标记和停牌证券">
@@ -398,11 +403,12 @@ export function Editor({
                     value={weights
                       .filter((w) => factors.includes(w?.field))
                       .map((w) => w.field)}
-                    onChange={(ids) =>
+                    onChange={(ids, suggested) =>
                       form.setFieldValue("weights", [
                         ...kept,
                         ...ids.map(
                           (field) =>
+                            suggested?.find((w) => w.field === field) ??
                             weights.find((w) => w?.field === field) ?? {
                               field,
                               weight: 1,

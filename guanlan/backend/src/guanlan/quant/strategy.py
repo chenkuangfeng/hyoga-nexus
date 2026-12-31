@@ -54,6 +54,7 @@ class Recipe(BaseModel, extra="forbid", allow_inf_nan=False):
 
     name: str = Field(min_length=1, max_length=48, pattern=r"\S")
     kind: Literal["因子组合", "规则", "多因子", "模型", "混合"]
+    scenario: str = Field("", max_length=120)
     features: list[str] = Field(default_factory=list, max_length=360)
     include_bj: bool = False
     amount: int = Field(0, ge=0, le=10000000)
@@ -90,8 +91,11 @@ class Recipe(BaseModel, extra="forbid", allow_inf_nan=False):
     def check(self):
         if self.kind == "因子组合":
             if (
-                self.weights
-                or not self.features
+                not self.features
+                or any(
+                    not w.weight or w.field not in self.features for w in self.weights
+                )
+                or len({w.field for w in self.weights}) != len(self.weights)
                 or len(set(self.features)) != len(self.features)
                 or any(not known(k) or k.startswith("dragon.") for k in self.features)
             ):

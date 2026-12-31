@@ -37,6 +37,7 @@ export function JobList({
           title: "研究对象",
           render: (_, x) => {
             const p = x.request.params;
+            if (p.set_id) return "因子组合 #" + p.set_id;
             if (p.recipe) return p.recipe.name + " #" + p.recipe_id;
             return p.kind === "market"
               ? p.learning?.series

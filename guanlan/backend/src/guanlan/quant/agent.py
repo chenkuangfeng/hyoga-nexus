@@ -13,6 +13,17 @@ from ..market.windows import ZONE, cutoff
 from .configuration import Experiment, Learning
 from .custom import Custom, catalog, preview, save_definition
 from .factors import registry
+from .recipes import validate_set
+from .strategy import Recipe, Weight
+
+
+class PortfolioDraft(BaseModel, extra="forbid"):
+    """限制智能体只能提交通用特征模板，不能传入策略或自动订阅字段。"""
+
+    name: str = Field(min_length=1, max_length=48)
+    scenario: str = Field(min_length=1, max_length=120, pattern=r"\S")
+    features: list[str] = Field(min_length=1, max_length=360)
+    weights: list[Weight] = Field(default_factory=list, max_length=60)
 
 
 class Draft(BaseModel, extra="forbid"):
@@ -45,9 +56,10 @@ class Draft(BaseModel, extra="forbid"):
 class Study(BaseModel, extra="forbid"):
     """唯一请求号对应同一份研究参数，禁止通过研究工具执行交易或发布模型。"""
 
+    set_id: int | None = Field(None, gt=0)
     request_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     features: list[str] = Field(min_length=1, max_length=12)
-    mode: Literal["study", "mine", "monitor"] = "study"
+    mode: Literal["study", "mine", "monitor", "diagnostic"] = "study"
     days: int = Field(300, ge=85, le=756)
     horizon: int = Field(5, ge=1, le=60)
     end: date | None = None
@@ -58,7 +70,9 @@ def enqueue(db, owner, spec: Study):
     now = cutoff(datetime.now(ZONE))
     if spec.end and spec.end > now:
         raise ValueError("截止日不可晚于已收盘日期")
-    params = spec.model_dump(mode="json")
+    params = spec.model_dump(
+        mode="json", exclude={"set_id"} if spec.set_id is None else set()
+    )
     db.execute("SELECT pg_advisory_xact_lock(7349183)")
     old = db.execute(
         "SELECT job,parameters FROM quant_agent_job WHERE owner_digest=%s AND request_id=%s",
@@ -78,11 +92,17 @@ def enqueue(db, owner, spec: Study):
         raise ValueError("已有四个待完成研究任务")
     body = Experiment(
         kind=spec.mode,
-        learning=Learning(features=spec.features),
+        set_id=spec.set_id,
+        learning=Learning(
+            features=spec.features,
+            horizon=spec.horizon if spec.mode == "diagnostic" else 5,
+        ),
         days=spec.days,
         end=spec.end or now,
         horizon=spec.horizon,
     )
+    if spec.set_id is not None:
+        validate_set(db, body)
     request = {
         "origin": "nexus",
         "params": body.model_dump(mode="json"),
@@ -157,7 +177,7 @@ def server(cfg):
         )
     )
     def research_factors(ctx: Context, study: Study) -> dict[str, object]:
-        """提交本地研究任务。study 为对比，mine 为候选消融，monitor 为近期监控。"""
+        """提交本地研究任务。study 为对比，mine 为候选消融，monitor 为近期监控，diagnostic 检查相关性和缺失。"""
         with cfg.db() as db:
             return enqueue(db, owner(ctx, db), study)
 
@@ -173,6 +193,16 @@ def server(cfg):
             ).fetchone()
             if not row:
                 raise ValueError("无可访问的研究任务")
+            if row["parameters"]["mode"] == "diagnostic" and row["result"]:
+                # 仅传回汇总和相关系数，不暴露末三行逐股观测或证券标识。
+                summary = row["result"]
+                row["result"] = {
+                    k: summary[k] for k in ("start", "end", "sample", "matrix")
+                }
+                row["result"]["rows"] = [
+                    {k: v for k, v in r.items() if k != "preview"}
+                    for r in summary["rows"]
+                ]
             return row
 
     @mcp.tool(
@@ -193,5 +223,36 @@ def server(cfg):
                 "id": save_definition(db, candidate, retry=True),
                 "saved": True,
             }
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=False,
+            destructiveHint=False,
+            idempotentHint=True,
+            openWorldHint=False,
+        )
+    )
+    def create_factor_set(ctx: Context, candidate: PortfolioDraft) -> dict[str, object]:
+        """明确授权后保存有序因子组合。可指定非零权重，未指定项在策略中默认 1。返回 set_id。"""
+        with cfg.db() as db:
+            owner(ctx, db)
+            spec = Recipe(kind="因子组合", **candidate.model_dump())
+            available = registry() | catalog(db)
+            if any(key not in available for key in spec.features):
+                raise ValueError("请先保存未注册的自定义因子")
+            body = Jsonb(spec.model_dump())
+            db.execute("SELECT pg_advisory_xact_lock(7349184)")
+            existing = db.execute(
+                "SELECT id FROM quant_recipe WHERE kind='因子组合' AND body=%s ORDER BY id DESC LIMIT 1",
+                (body,),
+            ).fetchone()
+            if existing:
+                return {"set_id": existing["id"], "reused": True}
+            row = db.execute(
+                "INSERT INTO quant_recipe(name,kind,body) VALUES(%s,'因子组合',%s) RETURNING id",
+                (spec.name, body),
+            ).fetchone()
+            service.audit(db, "quant.agent.create_set")
+            return {"set_id": row["id"], "reused": False}
 
     return mcp

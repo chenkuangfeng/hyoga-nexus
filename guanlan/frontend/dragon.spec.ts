@@ -43,7 +43,8 @@ test("龙虎榜研究与相似案例", async ({ page }) => {
   await page.goto(url + "/#/quant/backtests");
   await page.getByText("历史样本回放", { exact: true }).click();
   await expect(page.getByText("历史版本验证")).toBeVisible();
-  await page.goto(url + "/#/quant/lab");
+  await page.goto(url + "/#/quant/factors");
+  await page.getByText("分析记录", { exact: true }).click();
   await page.getByText("历史样本分析", { exact: true }).click();
   await expect(page.getByText("候选因子", { exact: true })).toBeVisible();
   await page.getByPlaceholder("编号或名称").fill("C19");

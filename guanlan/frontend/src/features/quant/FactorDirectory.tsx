@@ -3,16 +3,33 @@ import { useState } from "react";
 import { Button, Checkbox, Flex, Input, Select, Table, Typography } from "antd";
 
 import type { FactorInfo } from "./FactorLabels";
+export type Check = {
+  id: number;
+  ic: number | null;
+  icir: number | null;
+  as_of: string;
+};
 type Entry = FactorInfo & { id: string };
 const storage = "guanlan:factor-favorites";
 /** 因子目录只保存本机收藏编号。选择事件特征时不将非事件股票补零。 */
 export function FactorDirectory({
   items,
+  checks,
+  show,
+  analyze,
+  create,
+  dataset,
   edit,
 }: {
   edit: (r: Entry) => void;
   items: Entry[];
+  checks?: Record<string, Check>;
+  show: (id: number) => void;
+  analyze: (keys: string[]) => void;
+  create: (keys: string[]) => void;
+  dataset: (keys: string[]) => void;
 }) {
+  const [selected, select] = useState<string[]>([]);
   const [favorites, setFavorites] = useState<string[]>(() => {
     try {
       const value = JSON.parse(localStorage.getItem(storage) ?? "[]");
@@ -72,13 +89,54 @@ export function FactorDirectory({
         </Checkbox>
         <Typography.Text type="secondary">{visible.length} 项</Typography.Text>
       </Flex>
+      {selected.length > 0 && (
+        <Flex gap={8} wrap align="center">
+          已选 {selected.length} 项
+          <Button onClick={() => analyze(selected)}>
+            {selected.length > 12 ? "特征诊断" : "批量分析"}
+          </Button>
+          <Button onClick={() => create(selected)}>创建组合</Button>
+          <Button onClick={() => dataset(selected)}>加入数据集</Button>
+          <Button onClick={() => select([])}>清空选择</Button>
+        </Flex>
+      )}
       <Table<Entry>
+        rowSelection={{
+          selectedRowKeys: selected,
+          preserveSelectedRowKeys: true,
+          onChange: (ids) => select(ids.map(String)),
+          getCheckboxProps: (r) => ({
+            disabled:
+              r.id.startsWith("dragon.") ||
+              (selected.length >= 360 && !selected.includes(r.id)),
+          }),
+          hideSelectAll: true,
+        }}
         size="small"
         rowKey="id"
         dataSource={visible}
-        scroll={{ x: 1100 }}
+        scroll={{ x: 1470 }}
         columns={[
           { title: "因子", dataIndex: "id", render: shortName, width: 172 },
+          {
+            title: "最近检验 · Rank IC / ICIR",
+            width: 200,
+            render: (_, r) => {
+              const check = checks?.[r.id];
+              return check ? (
+                <Button
+                  type="link"
+                  title={"截至 " + check.as_of + " · 查看检验口径"}
+                  onClick={() => show(check.id)}
+                >
+                  {check.ic?.toFixed(3) ?? "—"} /{" "}
+                  {check.icir?.toFixed(3) ?? "—"}
+                </Button>
+              ) : (
+                "—"
+              );
+            },
+          },
           { title: "来源", dataIndex: "group", width: 196 },
           {
             title: "质量与依赖",
@@ -101,9 +159,19 @@ export function FactorDirectory({
           },
           {
             title: "操作",
-            width: 144,
+            width: 210,
+            fixed: "right",
             render: (_, r) => (
               <Flex align="center">
+                {!r.id.startsWith("dragon.F") && (
+                  <Button
+                    size="small"
+                    type="link"
+                    onClick={() => analyze([r.id])}
+                  >
+                    分析
+                  </Button>
+                )}
                 {r.id.startsWith("X.") && (
                   <Button type="link" size="small" onClick={() => edit(r)}>
                     编辑

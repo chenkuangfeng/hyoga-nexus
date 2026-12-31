@@ -284,7 +284,8 @@ test("数据集版本、中文释义与标准研究入口", async ({ page }) => 
     page.getByRole("cell", { name: "ROC20", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("龙虎榜实验", { exact: true })).toHaveCount(0);
-  await page.goto(url + "/#/quant/lab");
+  await page.goto(url + "/#/quant/factors");
+  await page.getByText("分析记录", { exact: true }).click();
   await page.getByRole("button", { name: "新建实验", exact: true }).click();
   await expect(page.getByText(/联合检验/).first()).toBeVisible();
   await expect(page.getByRole("tab", { name: "龙虎榜事件" })).toHaveCount(0);
@@ -443,7 +444,8 @@ test("因子治理、候选消融与研究菜单", async ({ page }) => {
     .getByPlaceholder("搜索中文说明、编号、来源或公式")
     .fill("A360.CLOSE20");
   await expect(page.getByText("同义 ROC20", { exact: true })).toBeVisible();
-  await page.goto(url + "/#/quant/lab");
+  await page.goto(url + "/#/quant/factors");
+  await page.getByText("分析记录", { exact: true }).click();
   await page.getByRole("button", { name: "新建实验", exact: true }).click();
   await page.getByRole("combobox", { name: "研究方式" }).press("Enter");
   await page
@@ -576,4 +578,73 @@ test("信号中心从列表编辑订阅，取消后新建使用默认值", async
   await page.getByRole("button", { name: "新建订阅" }).click();
   await expect(drawer.getByRole("textbox")).toHaveValue("");
   await expect(drawer.getByRole("spinbutton")).toHaveValue("10");
+});
+
+test("组合模板保存权重、分析关联和策略复用", async ({ page }) => {
+  test.setTimeout(60000);
+  const url = process.env.GUANLAN_QUANT_E2E_URL,
+    password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需要隔离研究库");
+  const name = "趋势组合" + Date.now();
+  await page.goto(url + "/#/quant/factors");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await page.getByText("因子组合", { exact: true }).click();
+  await page.getByRole("button", { name: /趋势突破/ }).click();
+  await page.getByLabel("组合名称").fill(name);
+  await page.getByLabel("RSV20 权重").fill("-3");
+  await page.getByLabel("RSV20 权重").blur();
+  const save = page.waitForResponse((r) => r.url().endsWith("/quant/recipes"));
+  await page.getByText("保存为新版本").click();
+  const response = await save;
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const id = (await response.json()).id;
+  const row = page.getByRole("row").filter({ hasText: name });
+  await expect(row).toContainText("观察区间高位");
+  await row.getByRole("button", { name: /^分\s*析$/ }).click();
+  const job = page.waitForResponse((r) => r.url().endsWith("/quant/runs"));
+  await page.getByRole("button", { name: "运行候选消融" }).click();
+  const run = await job;
+  expect(run.status(), await run.text()).toBe(202);
+  expect(run.request().postDataJSON().set_id).toBe(id);
+  await page.getByText("因子组合", { exact: true }).click();
+  await row.getByRole("button", { name: "分析记录" }).click();
+  await expect(page.getByRole("dialog")).toContainText("因子组合 #" + id);
+  await page.goto(url + "/#/quant/strategies");
+  await page.getByRole("button", { name: "新建策略" }).click();
+  await page.getByRole("button", { name: "批量选特征" }).click();
+  await page.getByRole("combobox", { name: "特征模板" }).fill(name);
+  await page
+    .locator(".ant-select-item-option-content")
+    .filter({ hasText: name })
+    .click();
+  await page.getByRole("button", { name: /替\s*换/ }).click();
+  await page.getByRole("button", { name: "确认选择" }).click();
+  await expect(page.locator("#weights_0_weight")).toHaveValue("-3");
+});
+
+test("目录跨搜索选列，创建数据集和组合", async ({ page }) => {
+  const url = process.env.GUANLAN_QUANT_E2E_URL,
+    password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需要隔离研究库");
+  await page.goto(url + "/#/quant/factors");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  for (const key of ["ROC5", "MA20"]) {
+    await page.getByPlaceholder("搜索中文说明、编号、来源或公式").fill(key);
+    await page
+      .getByRole("row")
+      .filter({ has: page.getByRole("cell", { name: key, exact: true }) })
+      .getByRole("checkbox")
+      .check();
+  }
+  await page.getByRole("button", { name: "加入数据集" }).click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.getByRole("button", { name: "选择特征" })).toContainText(
+    "2/360",
+  );
+  await drawer.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.getByRole("button", { name: "创建组合" }).click();
+  await expect(drawer.getByLabel("ROC5 权重")).toHaveValue("1");
+  await expect(drawer.getByLabel("MA20 权重")).toHaveValue("1");
 });

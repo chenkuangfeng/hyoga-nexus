@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 工作台 | 市场总览、我的自选、每日精选、智能选股 | /overview、/watchlist、/picks、/selection |
 | 游资分析 | 龙虎榜总览、游资看板 | 沿用 boards、profiles |
-| 量化研究 | 研究任务、因子中心、因子实验室、数据集、模型中心、策略库、回测中心、信号中心 | /quant 及其子路由 |
+| 量化研究 | 研究任务、因子中心、数据集、模型中心、策略库、回测中心、信号中心 | /quant 及其子路由 |
 | 采集管理、数据中心、系统与安全 | 现有菜单与顺序 | 保持原路由 |
 
 无指定地址登录进入市场总览。取消「我的分析」分组，不设市场分析和选股中心。Hash 旧地址 /sentiment、/reviews 打开对应总览详情，/screening 直达智能选股的策略模式，/dragon、/hot-money 打开每日精选。迁移本地页签并去重，保留有效市场、日期、版本和个股上下文，直接访问旧链接优先于默认页。
@@ -42,3 +42,5 @@
 - GitHub [Plotly Dash 示例](https://github.com/plotly/dash-sample-apps/blob/main/apps/dash-oil-and-gas/app.py#L400-L409) 将选点映射到时间筛选，观澜改用交易日和证券稳定键。[Apache ECharts 矩形树图](https://github.com/apache/echarts-examples/blob/gh-pages/public/examples/ts/treemap-disk.ts) 按层级呈现路径与数值，适合板块到成分股。两个模式分别用于跨图联动与层级下钻，沿用 React 和现有组件栈。
 
 量化页用页内视图筛选相关列表，按记录打开抽屉。关闭销毁表单，保存成功刷新列表，历史任务只读。
+
+组合沿用 quant_recipe 版本，权重和场景保存在 JSON。服务端核对分析列并冻结组合版本，关联任务报告。训练只取列，策略显式应用权重。龙虎榜使用单事件检验。研究令牌只可保存合规的通用组合。

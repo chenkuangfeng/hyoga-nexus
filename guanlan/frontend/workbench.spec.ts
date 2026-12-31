@@ -49,7 +49,8 @@ test("工作台、研究导航与批量评分", async ({ page }) => {
   await page.getByRole("button", { name: "收藏", exact: true }).first().click();
   await page.getByText("只看收藏", { exact: true }).click();
   await menu("回测中心");
-  await menu("因子实验室");
+  await menu("因子中心");
+  await page.getByText("分析记录", { exact: true }).click();
   await page.getByRole("button", { name: "新建实验" }).click();
   await expect(page.getByText("联合检验", { exact: false })).toBeVisible();
   await page.keyboard.press("Escape");

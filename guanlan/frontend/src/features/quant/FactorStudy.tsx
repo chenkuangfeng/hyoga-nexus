@@ -21,10 +21,14 @@ const prompts = [
 /** 对话由已绑定技能的 Nexus 智能体承接，浏览器使用个人会话查看或复验候选。 */
 export function FactorStudy({
   page,
+  features,
+  version,
   submit,
   pending,
 }: {
   page: string;
+  features?: string[];
+  version?: number;
   submit: (values: object) => void;
   pending: boolean;
 }) {
@@ -51,7 +55,10 @@ export function FactorStudy({
       <Form
         layout="vertical"
         initialValues={{
-          learning: { features: ["ROC5", "ROC20", "MA20"], train_pct: 60 },
+          learning: {
+            features: features ?? ["ROC5", "ROC20", "MA20"],
+            train_pct: 60,
+          },
           rules: { amount: 10000, include_bj: false },
           days: 300,
           horizon: 5,
@@ -60,7 +67,7 @@ export function FactorStudy({
           if (diagnostic) {
             v.learning.horizon = v.horizon;
           }
-          submit({ ...v, end: v.end || null });
+          submit({ ...v, set_id: version, end: v.end || null });
         }}
       >
         <Form.Item
@@ -68,7 +75,11 @@ export function FactorStudy({
           name={["learning", "features"]}
           rules={required}
         >
-          <FeaturePicker limit={diagnostic ? 360 : 12} />
+          {version ? (
+            <LockedColumns />
+          ) : (
+            <FeaturePicker limit={diagnostic ? 360 : 12} />
+          )}
         </Form.Item>
         <Flex wrap gap={12}>
           {number("历史交易日", "days", 85, 1260)}
@@ -105,6 +116,13 @@ export function FactorStudy({
     </Flex>
   );
 }
+function LockedColumns({ value = [] }: { value?: string[] }) {
+  return (
+    <Typography.Paragraph ellipsis={{ rows: 3, expandable: true }}>
+      {value.map(shortName).join("、")}
+    </Typography.Paragraph>
+  );
+}
 type Period = {
   n: number;
   coverage: number | null;
@@ -131,6 +149,7 @@ export type StudyData = {
   boundary: string;
   through: string;
   horizon: number;
+  weighted?: Period;
   combination?: number;
 };
 const fmt = (n?: number | null) => (n == null ? "—" : n.toFixed(4));
@@ -148,6 +167,13 @@ export function StudyReport({ data, mode }: { data: StudyData; mode: string }) {
         尝试 {data.tried} 项 · {b}从 {data.boundary} 起 · 截止 {data.through} ·
         T+1 开盘至 T+{data.horizon} 收盘
       </Typography.Text>
+      {data.weighted && (
+        <Typography.Text strong>
+          组合原始权重 · {b} Rank IC {fmt(data.weighted.ic)} · ICIR{" "}
+          {fmt(data.weighted.icir)} · 高低组收益差 {pct(data.weighted.spread)} ·
+          有效 {data.weighted.n} 日
+        </Typography.Text>
+      )}
       {mine && (
         <Typography.Text>
           开发段决定方向，按同一组样本计算留出段等权秩组合 Rank IC{" "}

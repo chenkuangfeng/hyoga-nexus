@@ -104,6 +104,17 @@ def analyze(inputs, req):
         "horizon": h,
         "rows": rows,
     }
+    if req.set_id and req.recipe:
+        # 版本权重在提交前已确定，保留用户方向，与开发段定向的候选消融单独报告。
+        weights = {w.field: w.weight for w in req.recipe.weights}
+        score = sum(
+            cache[ALIASES.get(key, key)].iloc[test].rank(axis=1, pct=True)
+            * weights.get(key, 1)
+            for key in keys
+        )
+        summary["weighted"] = summarize(
+            req.recipe.name, score, y.iloc[test], pool.iloc[test]
+        )
     if req.kind == "mine" and len(candidates) > 1:
         sample = y.iloc[test]
         common = sample.notna()

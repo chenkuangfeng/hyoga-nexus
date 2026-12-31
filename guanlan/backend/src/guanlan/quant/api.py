@@ -33,6 +33,19 @@ def router(authenticated):
             """SELECT id,scope,parent,through,active,artifact->'learning' learning FROM quant_model ORDER BY active DESC,id DESC LIMIT 300"""
         ).fetchall()
         return {
+            # 仅单因子全段检验可直接并列显示，排除联合检验与分段挖掘。
+            "checks": {
+                r["factor"]: r
+                for r in db.execute(
+                    """SELECT DISTINCT ON (request->'params'->>'factor')
+                    request->'params'->>'factor' AS factor,id,
+                    request->'params'->>'end' AS as_of, result->'rank_ic' AS ic,
+                    result->'icir' AS icir
+                FROM quant_experiment WHERE state='done' AND request->'params'->>'kind'='factor'
+                    AND request->'params'->>'event_factor' IS NULL AND result ? 'rank_ic'
+                ORDER BY request->'params'->>'factor',id DESC"""
+                ).fetchall()
+            },
             "factors": registry() | custom.catalog(db),
             "recipes": db.execute(
                 "SELECT * FROM quant_recipe WHERE kind NOT IN ('数据集','自定义特征') ORDER BY id DESC"
@@ -87,12 +100,21 @@ def router(authenticated):
             )
         ):
             raise HTTPException(422, "invalid_input")
+        if body.set_id is not None:
+            if body.recipe is not None:
+                raise HTTPException(422, "invalid_input")
+            from .recipes import validate_set
+
+            try:
+                validate_set(db, body)
+            except ValueError:
+                raise HTTPException(422, "invalid_input") from None
         body.end = body.end or end
         if body.peer and (not known(body.peer) or body.peer.startswith("dragon.")):
             raise HTTPException(422, "invalid_input")
         if body.kind in ("strategy", "pick", "search"):
             freeze(db, body)
-        elif body.recipe is not None:
+        elif body.recipe is not None and body.set_id is None:
             raise HTTPException(422, "invalid_input")
         rules = body.rules.model_copy(update={"automatic": False})
         if body.factor.startswith("dragon."):

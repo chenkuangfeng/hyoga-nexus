@@ -16,6 +16,7 @@ export type Job = {
       kind: Kind;
       recipe?: { name: string };
       recipe_id?: number;
+      set_id?: number;
       account?: number;
       execution?: object;
       horizon?: number;

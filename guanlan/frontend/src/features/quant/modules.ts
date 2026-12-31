@@ -2,7 +2,6 @@
 export const modules: Record<string, string> = {
   home: "研究任务",
   factors: "因子中心",
-  lab: "因子实验室",
   datasets: "数据集",
   models: "模型中心",
   strategies: "策略库",

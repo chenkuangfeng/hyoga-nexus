@@ -117,7 +117,7 @@ function StudySettings({
             />
           </Space>
           <Typography.Text type="secondary">
-            按最近收盘交易日进行滚动验证，结果在因子实验室查看。
+            按最近收盘交易日进行滚动验证，结果在因子中心的分析记录查看。
           </Typography.Text>
         </>
       )}
@@ -455,7 +455,7 @@ export function UnifiedPlans({
                     type="link"
                     size="small"
                     href={
-                      r.code === "daily" ? "#/hot-money" : "#/quant/lab"
+                      r.code === "daily" ? "#/hot-money" : "#/quant/factors"
                     }
                   >
                     查看研究

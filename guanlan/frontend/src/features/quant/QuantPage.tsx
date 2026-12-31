@@ -1,3 +1,4 @@
+import { SetList, SetHistory } from "./FactorSets";
 import { FactorStudy } from "./FactorStudy";
 import { ModelList } from "./ModelList";
 import type { FactorInfo } from "./FactorLabels";
@@ -5,7 +6,7 @@ import { SampleReport } from "./SampleReport";
 import { Library, Editor, type Recipe } from "./Recipes";
 import { StrategyRun } from "./StrategyRun";
 import { modules as headings } from "./modules";
-import { FactorDirectory } from "./FactorDirectory";
+import { FactorDirectory, type Check } from "./FactorDirectory";
 import { Compare } from "./Compare";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -31,7 +32,7 @@ import { DatasetList, type Dataset } from "./Datasets";
 import { CustomFeature } from "./CustomFeature";
 
 const views: Record<string, Record<string, string>> = {
-  factors: { factors: "因子目录", sets: "因子组合" },
+  factors: { factors: "因子目录", sets: "因子组合", lab: "分析记录" },
   models: { models: "模型版本", training: "训练任务", plans: "训练方案" },
   strategies: { strategies: "策略版本", search: "参数优化" },
   signals: {
@@ -41,7 +42,7 @@ const views: Record<string, Record<string, string>> = {
   },
 };
 const kinds: Record<string, Kind[]> = {
-  lab: ["factor", "study", "diagnostic", "mine", "monitor"],
+  factors: ["factor", "study", "diagnostic", "mine", "monitor"],
   models: ["market", "personal"],
   strategies: ["search"],
   backtests: ["strategy", "portfolio", "replay", "optimize"],
@@ -62,7 +63,9 @@ const actions: Record<string, string> = {
 };
 type Panel = {
   title: string;
-  mode: "form" | "report" | "compare" | "sample";
+  mode: "form" | "report" | "compare" | "sample" | "history" | "dataset";
+  draft?: Partial<Recipe["body"]>;
+  features?: string[];
   id?: number;
   recipe?: Recipe;
   dataset?: Dataset;
@@ -89,6 +92,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
     queryFn: () =>
       request<{
         jobs: Job[];
+        checks?: Record<string, Check>;
         recipes?: Recipe[];
         models: Model[];
         base: string[];
@@ -120,9 +124,11 @@ export function QuantPage({ page = "home" }: { page?: string }) {
       setView(
         page === "models"
           ? "training"
-          : page === "strategies"
-            ? "search"
-            : page,
+          : page === "factors"
+            ? "lab"
+            : page === "strategies"
+              ? "search"
+              : page,
       );
       setRevision((n) => n + 1);
       dir.refetch();
@@ -155,9 +161,34 @@ export function QuantPage({ page = "home" }: { page?: string }) {
   const jobs = data.jobs.filter(
     (j) => page === "home" || kinds[page]?.includes(j.request.params.kind),
   );
-  const sample = page === "lab" ? "历史样本分析" : "历史样本回放";
+  const sample = page === "factors" ? "历史样本分析" : "历史样本回放";
   const compare = page === "models" ? "预测评估" : "回测对比";
-  const options = kinds[page] ?? [];
+  function analyze(features: string[], recipe?: Recipe) {
+    setView("lab");
+    setKind(
+      features.length > 12
+        ? "diagnostic"
+        : recipe
+          ? "mine"
+          : features.length === 1
+            ? "factor"
+            : "study",
+    );
+    open({
+      mode: "form",
+      features,
+      recipe,
+      title: recipe ? "分析 · " + recipe.name + " #" + recipe.id : "分析因子",
+    });
+  }
+  const options =
+    panel?.features?.length && panel.features.length > 12
+      ? ["diagnostic" as Kind]
+      : panel?.recipe && view === "lab"
+        ? kinds.factors.filter((k) => k !== "factor")
+        : panel?.features?.[0]?.startsWith("dragon.")
+          ? ["factor" as Kind]
+          : (kinds[page] ?? []);
   const run = {
     pending: submit.isPending,
     submit: (v: object) => submit.mutate(v),
@@ -187,7 +218,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
             <Button onClick={() => dir.refetch()} loading={dir.isFetching}>
               刷新
             </Button>
-            {["lab", "backtests"].includes(page) && (
+            {["lab", "backtests"].includes(view) && (
               <Button onClick={() => open({ mode: "sample", title: sample })}>
                 {sample}
               </Button>
@@ -245,34 +276,41 @@ export function QuantPage({ page = "home" }: { page?: string }) {
         ) : view === "factors" ? (
           <FactorDirectory
             items={all}
+            show={show}
+            checks={data.checks}
+            analyze={analyze}
+            create={(features) => {
+              setView("sets");
+              form({ draft: { features }, title: "新建组合" });
+            }}
+            dataset={(features) => {
+              setKind("market");
+              open({ mode: "dataset", title: "新建数据集", features });
+            }}
             edit={(factor) =>
               form({ factor, title: "编辑因子 · 另存为新编号" })
             }
           />
         ) : view === "sets" ? (
-          <Table
-            rowKey="id"
-            dataSource={rows.filter((r) => r.kind === "因子组合")}
-            columns={[
-              { title: "组合版本", render: (_, r) => r.name + " #" + r.id },
-              { title: "因子数", render: (_, r) => r.body.features.length },
-              {
-                title: "因子预览",
-                render: (_, r) => r.body.features.slice(0, 5).join("、"),
-              },
-              {
-                title: "操作",
-                render: (_, recipe) => (
-                  <Button
-                    onClick={() =>
-                      form({ recipe, title: "编辑组合 · 保存为新版本" })
-                    }
-                  >
-                    编辑
-                  </Button>
-                ),
-              },
-            ]}
+          <SetList
+            rows={rows}
+            factors={data.factors}
+            edit={(draft, recipe) =>
+              form({
+                draft,
+                recipe,
+                title: recipe ? "编辑组合 · 保存为新版本" : "从模板新建组合",
+              })
+            }
+            analyze={(r) => analyze(r.body.features, r)}
+            event={(k) => analyze([k])}
+            history={(recipe) =>
+              open({
+                mode: "history",
+                title: recipe.name + " #" + recipe.id + " · 分析记录",
+                recipe,
+              })
+            }
           />
         ) : view === "strategies" || view === "subscriptions" ? (
           <Library
@@ -299,13 +337,33 @@ export function QuantPage({ page = "home" }: { page?: string }) {
         )}
       </Flex>
       <Drawer
-        width={view === "factors" ? 560 : "min(1100px, 96vw)"}
+        width={
+          view === "factors" && panel?.mode === "form"
+            ? 560
+            : "min(1100px, 96vw)"
+        }
         title={panel?.title}
         open={!!panel}
         destroyOnHidden
         onClose={close}
       >
-        {panel?.mode === "report" ? (
+        {panel?.mode === "history" && panel.recipe ? (
+          <SetHistory version={panel.recipe.id} show={show} />
+        ) : panel?.mode === "dataset" ? (
+          <Experiment
+            dataset
+            datasets={data.datasets}
+            kind="market"
+            models={data.models}
+            plans={data.plans}
+            base={panel.features ?? []}
+            keys={keys}
+            factor="ROC20"
+            initial={{}}
+            {...run}
+            refresh={refresh}
+          />
+        ) : panel?.mode === "report" ? (
           <Card loading={result.isLoading}>
             {result.error && <Alert type="error" message="报告读取失败" />}
             {result.data && (
@@ -321,7 +379,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
             )}
           </Card>
         ) : panel?.mode === "sample" ? (
-          <SampleReport lab={page === "lab"} />
+          <SampleReport lab={page === "factors"} />
         ) : panel?.mode === "compare" ? (
           <Compare
             jobs={data.jobs.filter(
@@ -335,6 +393,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
           <CustomFeature standalone initial={panel.factor} add={refresh} />
         ) : view === "sets" || view === "strategies" ? (
           <Editor
+            draft={panel.draft}
             recipe={panel.recipe}
             keys={keys}
             sets={view === "sets"}
@@ -366,7 +425,13 @@ export function QuantPage({ page = "home" }: { page?: string }) {
                 {...run}
               />
             ) : ["study", "diagnostic", "mine", "monitor"].includes(kind) ? (
-              <FactorStudy key={kind} page={kind} {...run} />
+              <FactorStudy
+                features={panel.features}
+                version={panel.recipe?.id}
+                key={kind}
+                page={kind}
+                {...run}
+              />
             ) : (
               <Experiment
                 key={kind}
@@ -378,7 +443,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
                 plan={panel.plan}
                 base={data.base}
                 keys={keys}
-                factor="ROC20"
+                factor={panel.features?.[0] ?? "ROC20"}
                 initial={panel.dataset?.body ?? panel.plan?.params ?? {}}
                 {...run}
                 refresh={refresh}

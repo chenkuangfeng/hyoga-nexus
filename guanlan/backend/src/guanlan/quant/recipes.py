@@ -33,9 +33,32 @@ def freeze(db, body):
     )
 
 
+def validate_set(db, body: Experiment) -> None:
+    """任务只可关联列和顺序完全一致的组合版本，原始分析不代替加权策略回测。"""
+    row = db.execute(
+        "SELECT body FROM quant_recipe WHERE id=%s AND kind='因子组合'", (body.set_id,)
+    ).fetchone()
+    if (
+        body.kind not in {"study", "mine", "monitor", "diagnostic"}
+        or not row
+        or row["body"]["features"] != body.learning.features
+    ):
+        raise ValueError("分析列与组合版本不匹配")
+    body.recipe = Recipe(**row["body"])
+
+
 def register(api, authenticated):
     """只新增版本，订阅开关单独管理。"""
     from psycopg import Connection
+
+    @api.get("/sets/{version}/runs")
+    def history(version: int, db: Connection = authenticated):
+        """按冻结版本查找任务，避免全局最近一百条记录挤掉历史分析。"""
+        return db.execute(
+            """SELECT id,state,created_at,request,error FROM quant_experiment
+            WHERE request->'params'->>'set_id'=%s ORDER BY id DESC""",
+            (str(version),),
+        ).fetchall()
 
     @api.post("/recipes")
     def save(body: Recipe, db: Connection = authenticated):

@@ -91,6 +91,58 @@ def test_agent(cfg, monkeypatch):
             result("factor_catalog", {"query": "FlowLag5"})["items"][0]["key"]
             == preview["key"]
         )
+        draft = {
+            "candidate": {
+                "name": "短线",
+                "scenario": "资金与趋势",
+                "features": ["ROC5", "MA20"],
+                "weights": [{"field": "ROC5", "weight": -2}],
+            }
+        }
+        version = result("create_factor_set", draft)["set_id"]
+        assert result("create_factor_set", draft) == {"set_id": version, "reused": True}
+        assert call("create_factor_set", draft, browser).status_code == 401
+        for bad in (["MA20"], ["ROC5", "ROC5"], ["dragon.A01"]):
+            invalid = {"candidate": {**draft["candidate"], "features": bad}}
+            assert call("create_factor_set", invalid).json()["result"]["isError"]
+        params = {
+            "study": {
+                "request_id": "set",
+                "set_id": version,
+                "features": ["MA20", "ROC5"],
+            }
+        }
+        assert call("research_factors", params).json()["result"]["isError"]
+        params["study"]["features"].reverse()
+        saved = result("research_factors", params)
+        assert tick(cfg)
+        weighted = result("factor_result", {"job_id": saved["id"]})["result"][
+            "weighted"
+        ]
+        assert "ic" in weighted and "icir" in weighted
+        params["study"].update(request_id="diagnose", mode="diagnostic", horizon=3)
+        diagnostic = result("research_factors", params)
+        assert tick(cfg)
+        report = result("factor_result", {"job_id": diagnostic["id"]})
+        assert report["state"] == "done", report
+        assert "labels" not in report["result"]
+        assert "preview" not in report["result"]["rows"][0]
+        assert len(report["result"]["matrix"]) == 2
+        c.headers["X-Guanlan"] = "1"
+        assert c.post("/api/v1/login", json={"password": "test-password"}).is_success
+        runs = c.get(f"/api/v1/quant/sets/{version}/runs").json()
+        assert [r["id"] for r in runs] == [diagnostic["id"], saved["id"]]
+        assert (
+            c.post(
+                "/api/v1/quant/runs",
+                json={
+                    "kind": "study",
+                    "set_id": version,
+                    "learning": {"features": ["ROC5"]},
+                },
+            ).status_code
+            == 422
+        )
         with cfg.db() as db:
             db.execute("DELETE FROM access_key")
         assert call("factor_catalog", {}).status_code == 401
