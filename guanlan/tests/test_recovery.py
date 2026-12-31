@@ -236,3 +236,36 @@ def test_recovery_scope_revoked(cfg):
     task = {"payload": {"recovery_members": {"SH.600001": "old"}}}
     with cfg.db() as db, pytest.raises(engine.Stopped):
         engine.guard(db, task, 0)
+
+
+def test_wait_once_renews_and_stops(monkeypatch):
+    now = 0
+    beats = []
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(reliability, "monotonic", lambda: now)
+    monkeypatch.setattr(reliability, "sleep", sleep)
+    state = reliability.Backoff()
+    key = ("cninfo", "事件索引")
+    for _ in range(3):
+        state.record(*key, "network_error")
+    state.wait_once(*key, lambda: beats.append(now))
+    assert beats == list(range(5, 61, 5))
+    assert not state.blocked(*key)
+    state.record(*key, "network_error")
+    state.wait_once(*key, lambda: pytest.fail("不应再次等待"))
+    assert state.blocked(*key)
+
+    other = ("eastmoney", "资金分档")
+    for _ in range(3):
+        state.record(*other, "network_error")
+
+    def cancel():
+        raise engine.Stopped()
+
+    with pytest.raises(engine.Stopped):
+        state.wait_once(*other, cancel)
+    assert now == 65

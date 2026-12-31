@@ -72,7 +72,9 @@ def diagnose(db, code: str) -> dict | None:
         # 由数据库聚合，避免将数万条逐股明细发送到前端。
         for r in db.execute(
             """SELECT j.id, i->>'dataset' AS name, i->>'error' AS error,i->>'market' AS market,
-               count(*) FILTER (WHERE i->>'error' IS NULL AND i ? 'skipped') AS skipped,
+               count(*) FILTER (WHERE i->>'error' IS NULL AND i ? 'skipped'
+                   AND i->>'skipped' <> 'confirmed_empty') AS skipped,
+               count(*) FILTER (WHERE i->>'skipped' = 'confirmed_empty') AS confirmed_empty,
                count(*) FILTER (WHERE i->>'error' IS NOT NULL OR NOT i ? 'skipped') AS n,
                sum(coalesce((i->>'received')::bigint,0)) AS received
                FROM job j CROSS JOIN LATERAL jsonb_array_elements(j.result) i
@@ -89,6 +91,7 @@ def diagnose(db, code: str) -> dict | None:
                 continue
             row["received"] += r["received"]
             row["skipped"] += r["skipped"]
+            row["empty"] += r["confirmed_empty"]
             if r["error"]:
                 reason = r["error"]
                 if (

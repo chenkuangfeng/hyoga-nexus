@@ -68,7 +68,17 @@ def main() -> None:
         urllib.request.urlopen = gated(urllib.request.urlopen)
         import akshare
 
-        name, params = json.loads(sys.stdin.readline())
+        name, params, *extra = json.loads(sys.stdin.readline())
+        if name == "沪市互动问答" and extra:
+            from importlib import import_module
+
+            module = import_module("akshare.stock_feature.stock_sns_sseinfo")
+            directory = extra[0]
+            if not directory:
+                directory = module._fetch_stock_uid()
+                send({"sse_directory": directory})
+            # 此进程只服务当前 SDK 调用，不改写安装目录和其他任务。
+            module._fetch_stock_uid = lambda: directory
         alternate = {
             "ths:行业日线": "stock_board_industry_index_ths",
             "ths:概念日线": "stock_board_concept_index_ths",

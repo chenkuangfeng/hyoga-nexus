@@ -36,6 +36,7 @@ const SKIP_LABELS: Record<string, string> = {
   covered: "已覆盖或无需补采",
   gap_unavailable: "当前无可补采缺口",
   no_new_bars: "没有新增日线",
+  confirmed_empty: "来源已确认该区间无相关记录",
 };
 
 export const ITEM_ERROR_LABELS: Record<string, string> = {

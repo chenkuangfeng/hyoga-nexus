@@ -232,3 +232,30 @@ def test_margin_empty_monday(monkeypatch, name):
     calls.clear()
     assert not list(public.extract(None, name, "BJ", [], monday, monday, {}))
     assert calls == ["20261228"]
+
+
+def test_sse_chinese_dates_and_directory(tmp_path, monkeypatch):
+    """隔离进程首次读取目录，下一只股票从任务内复用，原始时间仍可追查。"""
+    root = tmp_path / "akshare"
+    sub = root / "stock_feature"
+    sub.mkdir(parents=True)
+    (root / "__init__.py").write_text("from .stock_feature.stock_sns_sseinfo import stock_sns_sseinfo")
+    (sub / "stock_sns_sseinfo.py").write_text("""
+from pathlib import Path
+import pandas as pd
+
+def _fetch_stock_uid():
+    Path(__file__).with_suffix(".seen").touch(exist_ok=False)
+    return {"600006": "181", "600000": "65"}
+
+def stock_sns_sseinfo(symbol):
+    return pd.DataFrame([{"股票代码": symbol, "问题": _fetch_stock_uid()[symbol],
+                          "问题时间": "2026年06月17日 16:42", "回答时间": "2026年06月24日 10:43"}])
+""")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    cache = {}
+    for code in ("600006", "600000"):
+        row, = public.extract(None, "沪市互动问答", "SH", ["SH." + code], DAY.replace(day=1), DAY, cache)
+        assert row["trade_date"] == "2026-06-17"
+        assert row["replied_time"] == "2026-06-24T10:43"
+        assert row["original"]["回答时间"] == "2026年06月24日 10:43"

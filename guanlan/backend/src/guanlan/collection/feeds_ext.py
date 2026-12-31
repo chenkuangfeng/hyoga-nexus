@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import html
 import re
 from datetime import datetime
 from decimal import Decimal
@@ -76,12 +75,18 @@ def _market_prefix(code: str, fallback: str = "SH") -> str:
     return fallback
 
 
-def _em_pages(call, url: str, params: dict, max_pages: int = 20):
+def _em_pages(call, url: str, params: dict, max_pages: int = 20, *, empty_cache=None):
     """通用东方财富数据中心分页拉取器。"""
     page = 1
     while page <= max_pages:
         payload = {**params, "pageNumber": page}
-        res = call(url, params=payload).json().get("result")
+        body = call(url, params=payload).json()
+        res = body.get("result")
+        if empty_cache is not None and page == 1 and not res:
+            if str(body.get("code")) == "9201" and "result" in body and res is None:
+                empty_cache["confirmed_empty"] = True
+                return
+            raise ValueError("invalid_response")
         if not res or not res.get("data"):
             if page > 1:
                 raise ValueError("incomplete")
@@ -168,6 +173,45 @@ def _market_summary(call, market: str, end) -> dict:
         "amount_count": amounts, "known_amount": str(subtotal) if amounts else None,
         "method": "eastmoney_clist_snapshot",
     }
+
+
+def _report_rows(call, code, start, end, cache):
+    """按研报总数读完查询区间。缺页、重复和跨股结果不得推进水位。"""
+    expected = None
+    seen = set()
+    for page in range(1, 101):
+        res = call(
+            "https://reportapi.eastmoney.com/report/list",
+            params={
+                "industryCode": "*", "pageSize": 100, "industry": "*", "rating": "*",
+                "ratingChange": "*", "beginTime": str(start), "endTime": str(end),
+                "pageNo": page, "qType": 0, "code": code,
+            },
+        ).json()
+        rows = res.get("data")
+        if not rows:
+            if page == 1 and res.get("hits") == 0 and rows == [] and cache is not None:
+                cache["confirmed_empty"] = True
+                return
+            raise ValueError("incomplete" if page > 1 else "invalid_response")
+        total = int(res.get("hits", len(rows)))
+        if expected is None:
+            expected = total
+        if total != expected or len(seen) + len(rows) > total:
+            raise ValueError("incomplete")
+        for row in rows:
+            if str(row.get("stockCode") or code) != code:
+                raise ValueError("identity")
+            if not row.get("publishDate"):
+                raise ValueError("missing_field")
+            key = row.get("infoCode") or (row["publishDate"], row.get("title"))
+            if key in seen:
+                raise ValueError("incomplete")
+            seen.add(key)
+            yield row
+        if len(seen) == total:
+            return
+    raise ValueError("incomplete")
 
 
 def eastmoney_ext(call, ds, market, symbols, start, end, cache):
@@ -618,25 +662,8 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
             continue
 
         if ds == "研报预测":
-            res = call(
-                "https://reportapi.eastmoney.com/report/list",
-                params={
-                    "industryCode": "*",
-                    "pageSize": 100,
-                    "industry": "*",
-                    "rating": "*",
-                    "ratingChange": "*",
-                    "beginTime": str(start),
-                    "endTime": str(end),
-                    "pageNo": 1,
-                    "qType": 0,
-                    "code": code,
-                },
-            ).json()
-            for row in res.get("data") or []:
+            for row in _report_rows(call, code, start, end, cache if len(symbols) == 1 else None):
                 info_code = str(row.get("infoCode") or "")
-                if str(row.get("stockCode") or code) != code or not row.get("publishDate"):
-                    continue
                 pdate = _day(row["publishDate"])
                 fy = int(str(row.get("predictThisYear") or pdate[:4])[:4])
                 yield {
@@ -668,6 +695,7 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
                     "client": "WEB",
                 },
                 max_pages=5,
+                empty_cache=cache if len(symbols) == 1 else None,
             ):
                 pdate = _day(row.get("PF_START_DATE") or row.get("NOTICE_DATE"))
                 holder = str(row.get("HOLDER_NAME") or "股东")
@@ -683,84 +711,35 @@ def eastmoney_ext(call, ds, market, symbols, start, end, cache):
             continue
 
 
-def cninfo_ext(call, ds, market, symbols, start, end, cache):
-    """巨潮资讯扩展：PDF 文档索引（文件）与风险警示公告筛选（风险事件）。"""
-    column = "hke" if market == "HK" else "szse"
-    base = "https://www.cninfo.com.cn/new/"
-    if column not in cache:
-        cache[column] = call(base + f"data/{column}_stock.json").json()["stockList"]
-    directory = {}
-    for row in cache[column]:
-        code = row["code"]
-        if row.get("category") != ("港股" if column == "hke" else "A股"):
-            continue
-        prefix = (
-            "HK"
-            if column == "hke"
-            else "SH"
-            if code.startswith("6")
-            else "SZ"
-            if code.startswith(("0", "3"))
-            else "BJ"
-        )
-        if market == prefix:
-            directory[f"{prefix}.{code}"] = row
-
-    for symbol in symbols:
-        if symbol not in directory:
-            continue
-        row = directory[symbol]
-        code, org = row["code"], row["orgId"]
-        result = call(
-            base + "hisAnnouncement/query",
-            data={
-                "pageNum": 1,
-                "pageSize": 30,
-                "column": column,
-                "tabName": "fulltext",
-                "stock": f"{code},{org}",
-                "seDate": f"{start}~{end}",
-                "isHLtitle": "false",
-            },
-        ).json()
-        for item in result.get("announcements") or []:
-            if item.get("secCode", code) != code or item.get("orgId", org) != org:
-                raise ValueError("identity")
-            doc = str(item["announcementId"])
-            title = re.sub("<[^>]+>", "", html.unescape(item["announcementTitle"]))
-            stamp = datetime.fromtimestamp(int(item["announcementTime"]) / 1000, ZONE)
-            attachment = item.get("adjunctUrl") or ""
-            pdf_url = (
-                "https://static.cninfo.com.cn/" + attachment
-                if re.fullmatch(r"[\w/-]+\.pdf", attachment, re.IGNORECASE)
-                else None
-            )
-            if ds == "文件":
-                if not pdf_url:
-                    continue
-                yield {
-                    "security_id": symbol,
-                    "document_id": doc,
-                    "content_hash": hashlib.sha256(pdf_url.encode()).hexdigest()[:32],
-                    "as_of": stamp.date().isoformat(),
-                    "title": title,
-                    "category": item.get("announcementType") or "公告PDF",
-                    "publisher": "巨潮资讯",
-                    "url": pdf_url,
-                    "parse_status": "indexed",
-                }
-            elif ds == "风险事件":
-                matched = next((kw for kw in RISK_KEYWORDS if kw in title), None)
-                if not matched:
-                    continue
-                yield {
-                    "security_id": symbol,
-                    "event_id": f"{symbol}/{doc}",
-                    "category": matched,
-                    "event_at": stamp.isoformat(),
-                    "status": "disclosed",
-                    "document_id": doc,
-                }
+def announcement(ds: str, row: dict) -> dict | None:
+    """从通过巨潮身份校验的公告生成文件索引或风险事件，未命中则跳过。"""
+    symbol, doc = row["security_id"], row["document_id"]
+    if ds == "文件":
+        url = row["attachment_url"]
+        if not url:
+            return None
+        return {
+            "security_id": symbol,
+            "document_id": doc,
+            "content_hash": hashlib.sha256(url.encode()).hexdigest()[:32],
+            "as_of": row["event_date"],
+            "title": row["title"],
+            "category": row["category"] or "公告PDF",
+            "publisher": "巨潮资讯",
+            "url": url,
+            "parse_status": "indexed",
+        }
+    matched = next((kw for kw in RISK_KEYWORDS if kw in row["title"]), None)
+    if not matched:
+        return None
+    return {
+        "security_id": symbol,
+        "event_id": f"{symbol}/{doc}",
+        "category": matched,
+        "event_at": row["published_at"],
+        "status": "disclosed",
+        "document_id": doc,
+    }
 
 
 def chinamoney(call, ds, market, symbols, start, end, cache):

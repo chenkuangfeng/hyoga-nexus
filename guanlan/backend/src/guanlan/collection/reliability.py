@@ -2,7 +2,7 @@
 
 import shutil
 from collections import defaultdict
-from time import monotonic
+from time import monotonic, sleep
 
 
 class Backoff:
@@ -11,6 +11,18 @@ class Backoff:
     def __init__(self):
         self.failures = defaultdict(int)
         self.until = {}
+        self.waited = set()
+        self.rejected = set()
+
+    def wait_once(self, source, dataset, heartbeat):
+        """最后候选只等待一次恢复。等待中每五秒复核任务，异常交由调用方处理。"""
+        key = source, dataset
+        if key in self.waited or not self.blocked(source, dataset):
+            return
+        self.waited.add(key)
+        while (remaining := self.until[key] - monotonic()) > 0:
+            sleep(min(5, remaining))
+            heartbeat()
 
     def blocked(self, source, dataset):
         return self.until.get((source, dataset), 0) > monotonic()

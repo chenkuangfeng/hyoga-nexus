@@ -147,7 +147,7 @@ export function ScheduleDiagnostics({
             检测数据源
           </Button>
           <Popconfirm
-            title="重试最近任务中的失败和无数据项？"
+            title="重试最近任务的失败项？来源已确认无记录的项目会跳过。"
             description="按当前授权重新核对对象和时间范围。"
             disabled={busy || !retryable}
             onConfirm={() => run.mutate("retry=true")}

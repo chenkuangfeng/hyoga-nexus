@@ -15,7 +15,7 @@ from .catalog import SCHEMA
 from .public_catalog import DATASETS, DEFAULTS, TABLES
 
 
-def sdk(call: Callable, name: str, params: list[dict]) -> Iterator[tuple[int, dict]]:
+def sdk(call: Callable, name: str, params: list[dict], *, directory=None) -> Iterator[tuple[int, dict]]:
     """逐行读取隔离进程；每次 HTTP 申请都按任务授权与限速，取消或超时回收子进程。"""
     cmd = [sys.executable, "-m", "guanlan.collection.public_worker"]
     env = {
@@ -45,7 +45,10 @@ def sdk(call: Callable, name: str, params: list[dict]) -> Iterator[tuple[int, di
         env=env,
     ) as proc:
         try:
-            proc.stdin.write((json.dumps([name, params]) + "\n").encode())
+            request = [name, params]
+            if directory is not None:
+                request.append(directory)
+            proc.stdin.write((json.dumps(request) + "\n").encode())
             proc.stdin.flush()
             pending = b""
             while True:
@@ -59,6 +62,9 @@ def sdk(call: Callable, name: str, params: list[dict]) -> Iterator[tuple[int, di
                     continue
                 raw, pending = pending.split(b"\n", 1)
                 msg = json.loads(raw)
+                if isinstance(msg, dict) and directory is not None:
+                    directory.update(msg["sse_directory"])
+                    continue
                 if msg == "done":
                     return
                 if msg == "network_error":
@@ -188,12 +194,24 @@ def business_day(field: str, raw: str) -> date:
     return date.fromisoformat(raw[:10].replace("/", "-"))
 
 
+def _sse_time(raw: str) -> str:
+    """只转换明确的年月日，无法确定年份的时间不推断为当年。"""
+    if re.fullmatch(r"\d{4}年\d{1,2}月\d{1,2}日 \d{1,2}:\d{2}", raw):
+        return datetime.strptime(raw, "%Y年%m月%d日 %H:%M").isoformat(timespec="minutes")
+    return raw
+
+
 def map_row(name: str, subject: str, observed: date, row: dict) -> dict:
     """构造稳定业务键并投影常用列；不猜测来源金额、占比或复权方式。"""
     spec = DATASETS[name]
     if not any(k in row for k in spec.columns):
         raise ValueError("missing_field")
-    day = observed if spec.day == "-" else business_day(spec.day, str(row[spec.day]))
+    if name == "沪市互动问答":
+        # 原始时间保留在 original 和业务键中，投影供按时点读取的研究页使用。
+        asked = _sse_time(str(row["问题时间"]))
+        day = business_day(spec.day, asked)
+    else:
+        day = observed if spec.day == "-" else business_day(spec.day, str(row[spec.day]))
     dimension = spec.dimension
     if dimension == "*":
         key = (
@@ -228,6 +246,8 @@ def map_row(name: str, subject: str, observed: date, row: dict) -> dict:
         value = str(row[column]).strip()
         if unit == "十进制":
             value = value.replace(",", "").removesuffix("%")
+        if name == "沪市互动问答" and column == "回答时间":
+            value = _sse_time(value)
         result[field] = value
     return result
 
@@ -301,7 +321,9 @@ def extract(
         jobs = list(requests_for(name, symbols, start, day - timedelta(days=1), {}))
         if not jobs:
             return
-    for i, row in sdk(call, name, [kw for _, _, kw in jobs]):
+    # 锁定版 SDK 每个新进程都会重新请求 72 页目录。仅在同一任务复用代码映射。
+    options = {"directory": cache.setdefault("sse_directory", {})} if name == "沪市互动问答" else {}
+    for i, row in sdk(call, name, [kw for _, _, kw in jobs], **options):
         subject, day, params = jobs[i]
         # 未上会的申请没有业务日期，不能用抓取日替代，也不应丢弃整批历史。
         if name == "IPO审核进度" and row["上会日期"] is None and row.get("审核状态") == "未上会":

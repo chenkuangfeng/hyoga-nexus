@@ -2573,3 +2573,96 @@ def test_tencent_quote_pb_by_market(symbol, stamp, field46, expected):
     normalize("行情快照", market, row)
     assert row["last"] == "1"
     assert row.get("pb") == expected
+
+
+@pytest.mark.parametrize("dataset", ["风险事件", "文件"])
+def test_cninfo_full_pages(dataset):
+    def call(url, **kwargs):
+        assert kwargs["headers"]["Referer"] == "https://www.cninfo.com.cn/"
+        if url.endswith(".json"):
+            return response({"stockList": [{"code": "600519", "category": "A股", "orgId": "x"}]})
+        page = kwargs["data"]["pageNum"]
+        return response({"totalAnnouncement": 2, "announcements": [{
+            "announcementId": page, "secCode": "600519", "announcementTime": 1704067200000,
+            "announcementTitle": "公告" if page == 1 else "处罚公告",
+            "adjunctUrl": "" if page == 1 else "final/2024/doc.pdf",
+        }]})
+
+    cache = {}
+    rows = list(feeds.cninfo(call, dataset, "SH", [SYMBOL], DAY, DAY, cache))
+    assert len(rows) == 1 and rows[0]["document_id"] == "2"
+    assert not cache.get("confirmed_empty")
+
+
+def test_confirmed_empty_jobs(cfg, browser, monkeypatch):
+    plan = {"datasets": ["研报预测", "股份质押", "调研", "风险事件"], "markets": ["SH"],
+            "source": "auto", "years": 1, "symbols": [SYMBOL]}
+    assert browser.patch("schedules/events", json={"collection": plan}).is_success
+
+    def respond(self, method, url, **kwargs):
+        if url.endswith(".json"):
+            data = {"stockList": [{"code": "600519", "category": "A股", "orgId": "x"}]}
+        elif "cninfo" in url:
+            data = {"totalAnnouncement": 0, "announcements": None}
+        elif "reportapi" in url:
+            data = {"hits": 0, "data": []}
+        else:
+            data = {"code": 9201, "result": None}
+        return httpx.Response(200, request=httpx.Request(method, url), json=data)
+
+    monkeypatch.setattr(httpx.Client, "request", respond)
+    with cfg.db() as db:
+        assert jobs.run_schedule_now(db, "events", "empty")
+    assert jobs.run_one(cfg)
+    with cfg.db() as db:
+        job = db.execute("SELECT state,result FROM job ORDER BY id DESC LIMIT 1").fetchone()
+        assert job["state"] == "succeeded", job["result"]
+        assert len(job["result"]) == 4
+        assert all(row["skipped"] == "confirmed_empty" for row in job["result"])
+        assert not db.execute("SELECT 1 FROM sync_cursor").fetchone()
+
+
+@pytest.mark.parametrize("dataset", ["股份质押", "研报预测"])
+def test_invalid_empty_response(dataset):
+    cache = {}
+    with pytest.raises(ValueError, match="invalid_response"):
+        list(feeds.eastmoney(lambda *a, **kw: response({"error": "bad"}), dataset,
+                             "SH", [SYMBOL], DAY, DAY, cache))
+    assert not cache.get("confirmed_empty")
+
+
+def test_report_pages_and_incomplete():
+    def call(url, params):
+        page = params["pageNo"]
+        return response({"hits": 2, "data": [{
+            "stockCode": "600519", "infoCode": str(page), "publishDate": str(DAY),
+        }]})
+
+    args = ("研报预测", "SH", [SYMBOL], DAY, DAY, {})
+    assert [row["report_id"] for row in feeds.eastmoney(call, *args)] == ["1", "2"]
+    with pytest.raises(ValueError, match="incomplete"):
+        list(feeds.eastmoney(lambda url, params: call(url, {"pageNo": 1}), *args))
+
+
+def test_vote_rejection_scoped_to_job(cfg, browser, monkeypatch):
+    """一次明确拒绝阻止同一任务重复出站，新任务重新探测。"""
+    plan = {"datasets": ["个股投票"], "markets": ["SH"], "source": "akshare",
+            "years": 1, "symbols": [SYMBOL, "SH.600000"]}
+    assert browser.patch("schedules/media", json={"collection": plan}).is_success
+    calls = []
+
+    def denied(*args):
+        calls.append(1)
+        raise ValueError("source_rejected")
+
+    monkeypatch.setitem(feeds.ADAPTERS, "akshare", denied)
+    for count in (1, 2):
+        with cfg.db() as db:
+            assert jobs.run_schedule_now(db, "media", f"vote-{count}")
+        assert jobs.run_one(cfg)
+        with cfg.db() as db:
+            job = db.execute("SELECT state,result FROM job ORDER BY id DESC LIMIT 1").fetchone()
+            assert job["state"] == "failed"
+            assert len(job["result"]) == 2
+            assert all(row["error"] == "source_rejected" for row in job["result"])
+        assert len(calls) == count

@@ -54,13 +54,11 @@ def files(root, ds, market):
 
 def cninfo(call, ds, market, symbols, start, end, cache):
     """先查交易所代码与机构映射，再按公告总数逐页拉取，不下载附件。"""
-    if ds in ("文件", "风险事件"):
-        yield from feeds_ext.cninfo_ext(call, ds, market, symbols, start, end, cache)
-        return
+    headers = {"User-Agent": "Guanlan/1.0", "Referer": "https://www.cninfo.com.cn/"}
     column = "hke" if market == "HK" else "szse"
     base = "https://www.cninfo.com.cn/new/"
     if column not in cache:
-        cache[column] = call(base + f"data/{column}_stock.json").json()["stockList"]
+        cache[column] = call(base + f"data/{column}_stock.json", headers=headers).json()["stockList"]
     directory = {}
     for row in cache[column]:
         code = row["code"]
@@ -94,9 +92,12 @@ def cninfo(call, ds, market, symbols, start, end, cache):
             continue
         page = 1
         seen = set()
+        matched = False
+        expected = None
         while True:
             result = call(
                 base + "hisAnnouncement/query",
+                headers=headers,
                 data={
                     "pageNum": page,
                     "pageSize": 30,
@@ -109,7 +110,11 @@ def cninfo(call, ds, market, symbols, start, end, cache):
             ).json()
             total = int(result["totalAnnouncement"])
             rows = result["announcements"] or []
-            if not rows and len(seen) < total:
+            if expected is None:
+                expected = total
+            if total != expected or len(seen) + len(rows) > total or (
+                not rows and (len(seen) < total or result.get("hasMore"))
+            ):
                 raise ValueError("incomplete")
             for item in rows:
                 doc = str(item["announcementId"])
@@ -136,7 +141,7 @@ def cninfo(call, ds, market, symbols, start, end, cache):
                     )
                 )
                 attachment = item.get("adjunctUrl") or ""
-                yield {
+                record = {
                     "security_id": symbol,
                     "document_id": doc,
                     "title": re.sub(
@@ -151,7 +156,17 @@ def cninfo(call, ds, market, symbols, start, end, cache):
                     if re.fullmatch(r"[\w/-]+\.pdf", attachment, re.IGNORECASE)
                     else None,
                 }
-            if len(seen) >= total:
+                if ds in ("文件", "风险事件"):
+                    record = feeds_ext.announcement(ds, record)
+                    if record is None:
+                        continue
+                matched = True
+                yield record
+            if len(seen) == total:
+                if result.get("hasMore"):
+                    raise ValueError("incomplete")
+                if len(symbols) == 1 and not matched and ds in ("调研", "风险事件"):
+                    cache["confirmed_empty"] = True
                 break
             page += 1
 

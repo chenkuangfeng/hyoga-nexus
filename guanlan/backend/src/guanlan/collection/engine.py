@@ -1132,6 +1132,8 @@ def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring):
 
 def _adapter_error(exc: Exception) -> str:
     """批量和单股请求共用错误白名单，不在任务结果暴露外部正文。"""
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 403):
+        return "source_rejected"
     return (
         str(exc)
         if isinstance(exc, (ValueError, SourceError))
@@ -1821,6 +1823,15 @@ def run(cfg, task):
                 continue
             stopped = False
             for source in choices:
+                if (source, ds) in backoff.rejected:
+                    item["attempts"].append({"provider": source, "error": "source_rejected"})
+                    item["error"] = "source_rejected"
+                    break
+                if source == choices[-1]:
+                    try:
+                        backoff.wait_once(source, ds, heartbeat)
+                    except Stopped:
+                        return
                 if backoff.blocked(source, ds):
                     item["attempts"].append({"provider": source, "error": "circuit_open"})
                     item["error"] = "circuit_open"
@@ -2022,7 +2033,10 @@ def run(cfg, task):
                         }
                     batch_by_key: dict[str, dict] = {}
                     completed_windows = []
+                    # 每个窗口独立确认。任意窗口缺乏明确证据时保留原有 no_data。
+                    all_empty = True
                     for (win_start, win_end), win_symbols in window_groups.items():
+                        cache.pop("confirmed_empty", None)
                         window = fetcher.transform_query(source, ds, market, win_symbols, win_start, win_end)
                         if source == "local":
                             with cfg.db() as db:
@@ -2063,6 +2077,7 @@ def run(cfg, task):
                                 "s": sid,
                                 "b": body,
                             }
+                        all_empty &= cache.pop("confirmed_empty", False)
                         # 上市前的扩展窗口可能为空，不能因此丢弃有效尾段或推进空段水位。
                         # 公开源返回的行只证明对应业务日，不以请求起止日期推断历史已齐。
                         if index in member_batches:
@@ -2093,6 +2108,11 @@ def run(cfg, task):
                         if missing:
                             item["failed"] = missing
                     if not batch and not dividends:
+                        if all_empty:
+                            item.pop("error", None)
+                            item["skipped"] = "confirmed_empty"
+                            backoff.record(source, ds, None)
+                            break
                         raise ValueError("no_data")
                 except Stopped:
                     stopped = True
@@ -2101,6 +2121,8 @@ def run(cfg, task):
                 except Exception as exc:  # noqa: BLE001 -- 隔离适配器失败，绝不记录外部正文
                     attempt["error"] = item["error"] = _adapter_error(exc)
                     backoff.record(source, ds, item["error"])
+                    if (source, ds, item["error"]) == ("akshare", "个股投票", "source_rejected"):
+                        backoff.rejected.add((source, ds))
                     if source == "akshare" and item["error"] == "rate_limited":
                         with cfg.db() as db:
                             cooldown(db, source, retry_seconds(None))
