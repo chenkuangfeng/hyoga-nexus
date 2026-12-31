@@ -1034,7 +1034,10 @@ def test_history_status_recovery(cfg, browser, monkeypatch, tmp_path):
 
     def snapshot(call, ds, market, symbols, start, end, cache):
         assert symbols == [other] and start == end - timedelta(days=7)
-        return [{"security_id": other, "trade_date": str(end), "suspended": False,
+        # 盘前执行时快照查询上界为今天，报价日期应与本用例的历史收盘日一致。
+        quote_day = calls[other][0][1]
+        assert start <= quote_day <= end
+        return [{"security_id": other, "trade_date": str(quote_day), "suspended": False,
                  "limit_up": "11", "limit_down": "9", "source_status": "T"}]
 
     monkeypatch.setitem(feeds.ADAPTERS, "baostock", history)
@@ -1105,14 +1108,16 @@ def test_history_status_recovery(cfg, browser, monkeypatch, tmp_path):
 
 def test_interrupted_master_no_write(cfg, browser, monkeypatch):
     """模拟 SDK 子进程报告缺页，验证前页不能入库或推进市场水位。"""
-    import subprocess
+    from unittest.mock import MagicMock
 
     from guanlan.collection import engine
 
-    def interrupted(args, **kwargs):
-        return subprocess.CompletedProcess(args, 43, stdout="[]")
-
-    monkeypatch.setattr(feeds.subprocess, "run", interrupted)
+    # 开启心跳时证券名录通过 Popen 读取。模拟子进程，避免测试访问真实来源。
+    process = MagicMock()
+    child = process.return_value.__enter__.return_value
+    child.returncode = 43
+    child.communicate.return_value = ("[]", "")
+    monkeypatch.setattr(feeds.subprocess, "Popen", process)
     monkeypatch.setattr(engine, "gate", lambda *a: None)
     url = "schedules/reference"
     plan = {"source": "baostock", "datasets": ["证券"], "years": 1}
@@ -1329,8 +1334,17 @@ def test_local_exchange_sessions():
 
 def test_local_calendar_recovery(cfg, browser, monkeypatch):
     """使用真实日历库与隔离数据库，不请求外部接口。"""
-    from guanlan.collection import calendars
+    from guanlan.collection import calendars, engine
+    from guanlan.market.windows import ZONE
 
+    # 测试已知交易日的缺口恢复。越界保护由 test_local_exchange_sessions 单独验证。
+    enqueue = engine.enqueue
+
+    def enqueue_sample(*args, **kwargs):
+        kwargs["now"] = datetime(2026, 1, 8, 19, tzinfo=ZONE)
+        return enqueue(*args, **kwargs)
+
+    monkeypatch.setattr(engine, "enqueue", enqueue_sample)
     plan = {"source": "exchange_calendars", "datasets": ["日历"], "years": 1}
     assert browser.patch("schedules/reference", json={"collection": plan}).is_success
     calls = []
@@ -1345,7 +1359,7 @@ def test_local_calendar_recovery(cfg, browser, monkeypatch):
         assert browser.post("schedules/reference/run", headers={"Idempotency-Key": key}).is_success
         assert jobs.run_one(cfg)
         log = browser.get("schedules/reference/logs").json()[0]
-        assert log["state"] == "succeeded", log
+        assert log["state"] == "succeeded", (calls, log["result"])
 
     run("first")
     assert {m for m, _, _ in calls} == {"SH", "HK"}

@@ -145,7 +145,6 @@ def retry_scope(db, code, base, plan):
         k in payload for k in ("repair", "repairs", "snapshot", "member_day")
     ):
         return None
-    phases = defaultdict(dict)
     scope = defaultdict(lambda: defaultdict(set))
     for item in job["result"] or payload.get("retry_targets", []):
         ds = item.get("dataset")
@@ -155,11 +154,6 @@ def retry_scope(db, code, base, plan):
         if not market or not item.get("symbol"):
             continue
         key = item["symbol"].split(" · ")[0]
-        if code == "universe" and item.get("phase") in ("current", "history"):
-            # 同股两轮都失败时两轮均重放，旧日志无阶段标记仍按水位续采。
-            prior = phases[ds].setdefault(key, item["phase"])
-            if prior != item["phase"]:
-                phases[ds][key] = "both"
         if (
             "/" in key
             and market in key.split("/")
@@ -185,7 +179,6 @@ def retry_scope(db, code, base, plan):
         "end": payload["end"],
         "daily_end": payload["daily_end"],
         "fill": payload.get("fill"),
-        "phases": dict(phases),
         "initialize": bool(payload.get("initialize")),
         "recurring": code == "universe"
         and (

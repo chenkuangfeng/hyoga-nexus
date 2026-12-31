@@ -6,9 +6,7 @@ from time import monotonic
 class DatasetProgress:
     """每个领取代次独立计数。执行项可以是证券、市场或来源批次。"""
 
-    def __init__(
-        self, parts: list, history_index: int, recurring: bool, daily: set[str]
-    ):
+    def __init__(self, parts: list):
         self.checkpoint = 0
         self.rows = {}
         self.keys = []
@@ -17,19 +15,14 @@ class DatasetProgress:
         self.pending = {}
         self.item = None
         self.next_update = 0.0
-        for i, (dataset, _, _, symbol) in enumerate(parts):
-            phase = None
-            if recurring:
-                phase = (
-                    "current" if i < history_index and dataset in daily else "history"
-                )
-            key = (dataset, phase)
+        for dataset, _, _, symbol in parts:
+            key = (dataset, None)
             self.keys.append(key)
             row = self.rows.setdefault(
                 key,
                 {
                     "dataset": dataset,
-                    "phase": phase,
+                    "phase": None,
                     "total": 0,
                     "success": 0,
                     "skipped": 0,

@@ -100,6 +100,8 @@ def test_batch_end_to_end(cfg, monkeypatch):
     with cfg.db() as db:
         prepare(db, "eastmoney", ["日线", "估值", "资金分档"])
     first = execute(cfg, "first", "scheduled")
+    assert len(first["result"]) == 9
+    assert [row["total"] for row in first["dataset_progress"]] == [3, 3, 3]
     assert len(calls) == 3
     assert sum(r["written"] for r in first["result"]) == 21
     with cfg.db() as db:

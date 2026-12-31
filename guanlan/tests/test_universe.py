@@ -455,15 +455,14 @@ def test_universe_history_priority(cfg, monkeypatch):
                 db, "universe", trigger, trigger, now=datetime(2026, 1, 8, 19, tzinfo=ZONE)
             )
         assert jobs.run_one(cfg)
-        assert calls.pop(0) == ("SH.600005", [(DAY, DAY)])
         if trigger == "scheduled":
             assert calls == [
                 ("SH.600004", [(old, old)]),
-                ("SH.600005", [(old, old)]),
+                ("SH.600005", [(old, old), (DAY, DAY)]),
             ]
             calls.clear()
         else:
-            assert not calls
+            assert calls == [("SH.600005", [(DAY, DAY)])]
 
 
 def test_single_stock_without_calendar_and_sparse_extension(cfg):

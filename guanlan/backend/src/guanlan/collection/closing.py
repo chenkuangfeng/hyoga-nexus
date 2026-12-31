@@ -196,8 +196,8 @@ def extract(q, call):
             yield from records
 
 
-def covered_history(db, ds, symbols, start, end, *, incremental=False, calendar=None):
-    """仅筛出无需请求的证券。有洞的仍走原分段逻辑，不改变窗口和回退。"""
+def covered_history(db, ds, symbols, start, end, *, incremental=False, calendar=None, cutoff_only=None):
+    """批查完整覆盖的证券，并将仅缺截止日的证券加入 cutoff_only。"""
     market = symbols[0][:2]
     trading = {
         r["business_date"]
@@ -215,7 +215,7 @@ def covered_history(db, ds, symbols, start, end, *, incremental=False, calendar=
     column = "day" if ds == "日线" else "business_date"
     condition = " AND adjust='none'" if ds == "日线" else ""
     if incremental:
-        # 截止日已单独处理。没有旧基线时由历史补齐建档，避免一次更新展开多年。
+        # 兼容旧增量任务，首次无基线时仍需采集。
         last = {
             r["symbol"]: r["latest"]
             for r in db.facts(
@@ -226,7 +226,9 @@ def covered_history(db, ds, symbols, start, end, *, incremental=False, calendar=
             )
         }
         cutoff = max(trading)
-        return {symbol for symbol in symbols if last.get(symbol, cutoff) >= cutoff}
+        if cutoff_only is not None and cutoff == end:
+            cutoff_only.update(s for s in symbols if {d for d in trading if s not in last or d > last[s]} == {end})
+        return {symbol for symbol in symbols if symbol in last and last[symbol] >= cutoff}
     listings = {
         r["symbol"]: r["listed"]
         for r in db.execute(
@@ -249,14 +251,16 @@ def covered_history(db, ds, symbols, start, end, *, incremental=False, calendar=
     if ds != "交易状态":
         for symbol, day in suspensions(db, symbols, start, end):
             received.setdefault(symbol, set()).add(day)
-    return {
-        symbol
-        for symbol in symbols
-        if symbol in listings
-        and not any(
-            day >= listings[symbol] for day in trading - received.get(symbol, set())
-        )
-    }
+    covered = set()
+    for symbol in symbols:
+        if symbol not in listings:
+            continue
+        missing = {day for day in trading - received.get(symbol, set()) if day >= listings[symbol]}
+        if not missing:
+            covered.add(symbol)
+        elif cutoff_only is not None and missing == {end}:
+            cutoff_only.add(symbol)
+    return covered
 
 
 def covered_status(db, symbols, source, start, end, initialize, *, missing=None):

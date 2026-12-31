@@ -3,13 +3,15 @@
 from datetime import timedelta
 
 import httpx
+import pytest
 from guanlan import jobs
 from guanlan.collection import daily_history, engine
 from test_closing import CODES, DAY, NOW, prepare
 from test_tushare import configure
 
 
-def test_history_slices(cfg, monkeypatch):
+@pytest.mark.parametrize("legacy", [True, False])
+def test_history_slices(cfg, monkeypatch, legacy):
     """三只股票重叠日期每个交易日只请求一次，重复初始化不再请求行情。"""
     configure(cfg)
     monkeypatch.setattr(daily_history, "MINIMUM", 2)
@@ -42,7 +44,7 @@ def test_history_slices(cfg, monkeypatch):
     for i in range(2):
         with cfg.db() as db:
             jid = engine.enqueue(
-                db, "universe", f"test-{i}", "manual", initialize=True, now=NOW
+                db, "universe", f"test-{i}", "manual", initialize=legacy, operation=None if legacy else "history", now=NOW
             )
         assert jobs.run_one(cfg)
         with cfg.db() as db:
@@ -50,6 +52,7 @@ def test_history_slices(cfg, monkeypatch):
                 "SELECT state,result FROM job WHERE id=%s", (jid,)
             ).fetchone()
             assert job["state"] == "succeeded", job
+            assert len(job["result"]) == 3
             assert sum(it["received"] for it in job["result"]) == (5 if not i else 0)
             assert (
                 db.facts("daily_bar", "SELECT count(*) n FROM daily_bar").fetchone()[

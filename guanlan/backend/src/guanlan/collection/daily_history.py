@@ -155,6 +155,9 @@ def prepare(
             needs.update(
                 masks(db, members[i : i + BLOCK], first, end, listings, calendars)
             )
+    for symbol in task.get("close_skips", {}):
+        if symbol in needs:
+            needs[symbol] &= ~(1 << (end - first).days)
     row.pop("checking", None)
     changes, received = Counter(), Counter()
     attempted = 0

@@ -9,14 +9,14 @@ def test_summary(monkeypatch):
     now = 0
     monkeypatch.setattr(progress, "monotonic", lambda: now)
     part = ("日线", "SH", ["SH.600519"], "SH.600519")
-    tracker = DatasetProgress([part, part, part, part], 3, True, {"日线"})
+    tracker = DatasetProgress([part, part, part])
     attempt = {"provider": "eastmoney", "error": "network_error"}
     tracker.begin(
         0, {"symbol": part[-1], "attempts": [attempt, {"provider": "tencent"}]}
     )
-    current, history = tracker.snapshot("tencent")
+    current, = tracker.snapshot("tencent")
     assert current["current"] == part[-1] and current["total"] == 3
-    assert history["phase"] == "history" and history["total"] == 1
+    assert current["phase"] is None
     now = 1
     tracker.begin(1, {"symbol": part[-1], "skipped": "covered", "attempts": []})
     assert tracker.snapshot(None) is None
@@ -37,7 +37,7 @@ def test_snapshot_lease(cfg, local_plan):
         jobs.run_schedule_now(db, "reference", "snapshot")
         first = jobs.claim(db)
         tracker = first["dataset_tracker"] = DatasetProgress(
-            [("日历", "SH", [], None)], 1, False, set()
+            [("日历", "SH", [], None)]
         )
         tracker.begin(0, {"symbol": "SH · 日历", "attempts": []})
         assert sync.heartbeat(db, first, 20)
@@ -60,13 +60,13 @@ def test_snapshot_lease(cfg, local_plan):
 
 
 def test_recover_noncontiguous_units():
-    """失败位置和同名指标的另一阶段均不得被已完成区间覆盖。"""
+    """失败位置和未执行位置均不得被已完成区间覆盖。"""
     parts = [("日线", "SH", [], "SH.600001")] * 6
-    tracker = DatasetProgress(parts, 3, True, {"日线"})
+    tracker = DatasetProgress(parts)
     for index in range(3):
         tracker.begin(index, {"symbol": "SH.600001", "attempts": [], "error": "no_data" if index == 1 else None})
     tracker.finish()
-    restored = DatasetProgress(parts, 3, True, {"日线"})
+    restored = DatasetProgress(parts)
     restored.restore(tracker.snapshot(None))
     assert restored.carried == {0, 2}
     restored.begin(1, {"symbol": "SH.600001", "attempts": []})
@@ -78,7 +78,7 @@ def test_recover_noncontiguous_units():
 
 def test_metric_steps_and_writes():
     """步骤随真实出站与入库切换，结果只统计已结算单元。"""
-    tracker = DatasetProgress([("日线", "SH", [], "SH.600519")], 1, False, set())
+    tracker = DatasetProgress([("日线", "SH", [], "SH.600519")])
     item = {"symbol": "SH.600519", "attempts": [], "written": 3}
     tracker.begin(0, item)
     assert tracker.snapshot(None)[0]["step"] == "check"

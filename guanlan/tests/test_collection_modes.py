@@ -226,7 +226,7 @@ def test_plan_window(cfg):
 
 
 def test_status_by_day(cfg, monkeypatch):
-    """收盘优先，三只股票的同日状态只请求一次，重复补齐不再调用行情接口。"""
+    """统一查缺，三只股票的同日状态只请求一次，重复补齐不再调用行情接口。"""
     calls = []
     prior = DAY - timedelta(days=1)
 
@@ -262,7 +262,9 @@ def test_status_by_day(cfg, monkeypatch):
         with cfg.db() as db:
             job = db.execute("select * from job where id=%s", (ids[0],)).fetchone()
             assert job["state"] == "succeeded", job["result"]
-    assert calls == [DAY, prior]
+            assert [(r["dataset"], r["total"]) for r in job["dataset_progress"]] == [("交易状态", 3), ("日线", 3)]
+            assert len(job["result"]) == 6
+    assert calls == [prior, DAY]
 
 
 def test_every_plan_default_scope(cfg):
@@ -337,8 +339,7 @@ def test_daily_resume_frozen_priority(cfg):
     with cfg.db() as db:
         prepare(db, "auto", ["日线"])
         job, = plans.dispatch(db, "close", "initial", NOW, manual=True)
-        rows = [{"dataset": "日线", "phase": phase, "unit": "只", "total": 3}
-                for phase in ("current", "history")]
+        rows = [{"dataset": "日线", "phase": None, "unit": "只", "total": 3}]
         db.execute("""UPDATE job SET state='cancelled',finished_at=now(),completed_units=2,
                    dataset_progress=%s, payload=payload||'{"daily_first":["SH.600003","SH.600002"]}'
                    WHERE id=%s""", (Jsonb(rows), job))
@@ -346,7 +347,7 @@ def test_daily_resume_frozen_priority(cfg):
         task = jobs.claim(db)
         assert task["id"] == next_job
         assert task["payload"]["daily_first"] == ["SH.600003", "SH.600002"]
-        assert [row["restored"] for row in task["resume_progress"]] == [2, 0]
+        assert [row["restored"] for row in task["resume_progress"]] == [2]
 
 
 def test_resume_catalog(cfg):
@@ -367,3 +368,54 @@ def test_resume_catalog(cfg):
             retain = modes.replayable(ds) and ds not in {"分钟", "港股分钟", "逐笔成交", "技术指标", "筹码分布"}
             assert row["completed_spans"] == ([[0, 1], [2, 3]] if retain else []), ds
         assert modes.interrupted(db, "universe", dict(payload, resolved=["SH.600002"])) == (None, 0)
+
+
+@pytest.mark.parametrize("source", ["auto", "eastmoney"])
+def test_unified_mixed_daily_windows(cfg, monkeypatch, source):
+    """同批有连续缺口的股票只取一次区间，其余仅缺当天的仍共用批量请求。"""
+    intervals, batches = [], []
+    monkeypatch.setattr(engine.daily_history, "MINIMUM", 2)
+
+    def request(self, method, url, **kwargs):
+        params = kwargs["params"]
+        intervals.append((params["secid"], params["beg"], params["end"]))
+        data = {"code": "600002", "market": 1, "klines": [
+            f"2026-01-{day},10,11,12,10,80,85000,20,10,1,1" for day in ("07", "08")
+        ]}
+        return httpx.Response(200, request=httpx.Request(method, url), json={"data": data})
+
+    def batch(cfg, task, progress, fetcher, call, members, end, recurring):
+        batches.append((members, end))
+        return {s: {"received": 1} for s in members}
+
+    monkeypatch.setattr(engine.CollectionClient, "request", request)
+    monkeypatch.setattr(engine, "_closing_batch", batch)
+    with cfg.db() as db:
+        prepare(db, source, ["日线"])
+        db.execute("""INSERT INTO trade_calendar
+            (market,business_date,calendar_date,provider,identity_key,job_id,is_open)
+            VALUES ('SH','2026-01-07','2026-01-07','csv','prior',1,true)""")
+        db.execute("UPDATE security_master SET list_date='2026-01-08' WHERE symbol!='SH.600002'")
+        job, = plans.dispatch(db, "close", "mixed", NOW, manual=True)
+    assert jobs.run_one(cfg)
+    with cfg.db() as db:
+        result = db.execute("SELECT * FROM job WHERE id=%s", (job,)).fetchone()
+        assert len(result["result"]) == 3, result["result"]
+        assert result["dataset_progress"][0]["total"] == 3
+    assert result["state"] == "succeeded", result["result"]
+    assert intervals == [("1.600002", "20260107", "20260108")]
+    assert batches == [(["SH.600001", "SH.600003"], DAY)]
+
+
+def test_legacy_daily_progress_is_rechecked(cfg):
+    """旧任务完成当日轮不代表已覆盖历史，不继承旧序号。"""
+    with cfg.db() as db:
+        prepare(db, "auto", ["日线"])
+        job, = plans.dispatch(db, "close", "old", NOW, manual=True)
+        db.execute("""UPDATE job SET state='cancelled',finished_at=now(),completed_units=3,
+                   dataset_progress='[{"dataset":"日线","phase":"current","unit":"只","total":3}]',
+                   payload=payload-'unified_window' WHERE id=%s""", (job,))
+        next_job, = plans.dispatch(db, "close", "new", NOW, manual=True)
+        task = jobs.claim(db)
+        assert task["id"] == next_job
+        assert not task.get("resume_progress")
