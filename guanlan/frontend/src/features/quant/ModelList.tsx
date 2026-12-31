@@ -1,10 +1,10 @@
+import { ModuleTabs } from "./ModuleTabs";
 import {
   Alert,
   App,
   Button,
   Drawer,
   Flex,
-  Segmented,
   Select,
   Space,
   Table,
@@ -224,118 +224,125 @@ export function ModelList({
   );
   return (
     <Flex vertical gap={14}>
-      <Flex justify="space-between" wrap gap={12}>
-        <Segmented
-          options={["模型列表", "训练记录", "模型对比"]}
-          value={view}
-          onChange={setView}
-        />
-        <Space>
-          <Button onClick={() => refresh()}>刷新</Button>
-          <Button type="primary" onClick={() => edit({})}>
-            新建模型
-          </Button>
-        </Space>
-      </Flex>
-      {query.error && <Alert type="error" message="读取模型失败" />}
-      {view === "模型对比" ? (
-        <Comparison runs={runs} />
-      ) : view === "训练记录" ? (
-        history(runs)
-      ) : (
-        <Table
-          rowKey="name"
-          size="small"
-          loading={query.isLoading}
-          scroll={{ x: 1000 }}
-          dataSource={query.data?.items ?? []}
-          columns={[
-            {
-              title: "模型名称",
-              render: (_, r) => (
-                <Button type="link" onClick={() => select(r)}>
-                  {r.name}
-                </Button>
-              ),
-            },
-            {
-              title: "数据集版本",
-              render: (_, r) => {
-                const id = r.params.learning.batch.dataset_id;
-                return (
-                  (datasets.find((d) => d.id === id)?.name ?? "") + " #" + id
-                );
-              },
-            },
-            { title: "算法", render: (_, r) => r.params.learning.algorithm },
-            {
-              title: "训练方式",
-              render: (_, r) => modes[r.params.learning.batch.mode],
-            },
-            {
-              title: "数据集范围",
-              render: (_, r) =>
-                poolLabel(
-                  datasets.find(
-                    (d) => d.id === r.params.learning.batch.dataset_id,
-                  )?.body.pool,
-                ),
-            },
-            {
-              title: "训练频率",
-              render: (_, r) =>
-                r.interval_days
-                  ? "每 " + r.interval_days + " 个交易日"
-                  : "手动",
-            },
-            {
-              title: "最近训练",
-              render: (_, r) => {
-                const last = versions(r)[0];
-                return last
-                  ? states[last.state] + " · " + status(last)
-                  : "尚未训练";
-              },
-            },
-            {
-              title: "最近 Rank IC / MAE",
-              render: (_, r) => {
-                const last = versions(r).find((v) => v.completed);
-                return last
-                  ? value(last.rank_ic) + " / " + value(last.mae)
-                  : "—";
-              },
-            },
-            {
-              title: "启用版本",
-              render: (_, r) => {
-                const active = versions(r).find((v) => v.active);
-                return active ? "#" + active.id : "—";
-              },
-            },
-            {
-              title: "操作",
-              render: (_, r) => (
-                <Space>
-                  <Button onClick={() => select(r)}>详情</Button>
-                  <Button onClick={() => edit({ item: r })}>编辑</Button>
-                  <Button
-                    disabled={busy}
-                    onClick={() =>
-                      action(
-                        "definitions/" + encodeURIComponent(r.name) + "/train",
-                        true,
-                      )
-                    }
-                  >
-                    训练
+      <ModuleTabs
+        labels={{
+          模型列表: "模型列表",
+          训练记录: "训练记录",
+          模型对比: "模型对比",
+        }}
+        active={view}
+        onChange={setView}
+        actions={
+          <Space>
+            <Button onClick={() => refresh()}>刷新</Button>
+            <Button type="primary" onClick={() => edit({})}>
+              新建模型
+            </Button>
+          </Space>
+        }
+      >
+        {query.error && <Alert type="error" message="读取模型失败" />}
+        {view === "模型对比" ? (
+          <Comparison runs={runs} />
+        ) : view === "训练记录" ? (
+          history(runs)
+        ) : (
+          <Table
+            rowKey="name"
+            size="small"
+            loading={query.isLoading}
+            scroll={{ x: 1000 }}
+            dataSource={query.data?.items ?? []}
+            columns={[
+              {
+                title: "模型名称",
+                render: (_, r) => (
+                  <Button type="link" onClick={() => select(r)}>
+                    {r.name}
                   </Button>
-                </Space>
-              ),
-            },
-          ]}
-        />
-      )}
+                ),
+              },
+              {
+                title: "数据集版本",
+                render: (_, r) => {
+                  const id = r.params.learning.batch.dataset_id;
+                  return (
+                    (datasets.find((d) => d.id === id)?.name ?? "") + " #" + id
+                  );
+                },
+              },
+              { title: "算法", render: (_, r) => r.params.learning.algorithm },
+              {
+                title: "训练方式",
+                render: (_, r) => modes[r.params.learning.batch.mode],
+              },
+              {
+                title: "数据集范围",
+                render: (_, r) =>
+                  poolLabel(
+                    datasets.find(
+                      (d) => d.id === r.params.learning.batch.dataset_id,
+                    )?.body.pool,
+                  ),
+              },
+              {
+                title: "训练频率",
+                render: (_, r) =>
+                  r.interval_days
+                    ? "每 " + r.interval_days + " 个交易日"
+                    : "手动",
+              },
+              {
+                title: "最近训练",
+                render: (_, r) => {
+                  const last = versions(r)[0];
+                  return last
+                    ? states[last.state] + " · " + status(last)
+                    : "尚未训练";
+                },
+              },
+              {
+                title: "最近 Rank IC / MAE",
+                render: (_, r) => {
+                  const last = versions(r).find((v) => v.completed);
+                  return last
+                    ? value(last.rank_ic) + " / " + value(last.mae)
+                    : "—";
+                },
+              },
+              {
+                title: "启用版本",
+                render: (_, r) => {
+                  const active = versions(r).find((v) => v.active);
+                  return active ? "#" + active.id : "—";
+                },
+              },
+              {
+                title: "操作",
+                render: (_, r) => (
+                  <Space>
+                    <Button onClick={() => select(r)}>详情</Button>
+                    <Button onClick={() => edit({ item: r })}>编辑</Button>
+                    <Button
+                      disabled={busy}
+                      onClick={() =>
+                        action(
+                          "definitions/" +
+                            encodeURIComponent(r.name) +
+                            "/train",
+                          true,
+                        )
+                      }
+                    >
+                      训练
+                    </Button>
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        )}
+      </ModuleTabs>
       <Drawer
         destroyOnHidden
         width="min(930px,96vw)"

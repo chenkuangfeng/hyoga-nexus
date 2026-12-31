@@ -34,6 +34,8 @@ test("数据集关联、分组模型编辑和训练", async ({ page }) => {
   await page.getByRole("button", { name: /^保\s*存$/ }).click();
   await expect(page.getByText("模型已保存")).toBeVisible();
   await page.goto(url + "/#/quant/models");
+  await page.getByRole("tab", { name: "模型对比" }).click();
+  await page.getByRole("tab", { name: "模型列表" }).click();
   await row.getByRole("button", { name: /编\s*辑/ }).click();
   await expect(page.getByText(/180 个交易日/)).toBeVisible();
   await expect(page.getByLabel("历史交易日")).toHaveCount(0);
@@ -159,6 +161,9 @@ test("默认收起，策略库和新建回测独立", async ({ page }) => {
   await expect(page.locator(".ant-menu-submenu-open")).toHaveCount(0);
   await page.getByText("量化研究", { exact: true }).first().click();
   await page.getByText("策略库", { exact: true }).first().click();
+  await page.getByRole("tab", { name: "参数优化" }).click();
+  await expect(page.getByRole("button", { name: "新建优化" })).toBeVisible();
+  await page.getByRole("tab", { name: "策略版本" }).click();
   await page.getByRole("button", { name: "新建策略", exact: true }).click();
   const name = "回放" + Date.now();
   await page.getByRole("combobox", { name: "选股模板" }).press("Enter");
@@ -316,7 +321,7 @@ test("数据集版本、中文释义与标准研究入口", async ({ page }) => 
   ).toBeVisible();
   await expect(page.getByText("龙虎榜实验", { exact: true })).toHaveCount(0);
   await page.goto(url + "/#/quant/factors");
-  await page.getByText("分析记录", { exact: true }).click();
+  await page.getByRole("tab", { name: "分析记录", exact: true }).click();
   await page.getByRole("button", { name: "新建实验", exact: true }).click();
   await expect(page.getByText(/联合检验/).first()).toBeVisible();
   await expect(page.getByRole("tab", { name: "龙虎榜事件" })).toHaveCount(0);
@@ -351,10 +356,10 @@ test("特征选择草稿、周期矩阵、公式和诊断任务", async ({ page 
   await expect(page.getByText("已选 20 / 360")).toBeVisible();
   await button(/^排\s*除$/).click();
   await expect(page.getByText("已选 0 / 360")).toBeVisible();
-  await button(/周期矩阵/).click();
+  await page.getByRole("tab", { name: "周期矩阵" }).click();
   await page.getByRole("checkbox", { name: "ROC整行", exact: true }).check();
   await expect(page.getByText("已选 5 / 360")).toBeVisible();
-  await button(/自定义公式/).click();
+  await page.getByRole("tab", { name: "自定义公式" }).click();
   const code = "Q" + Date.now();
   await page.getByLabel("特征编号").fill(code);
   await page.getByLabel("中文说明").fill("实体收益");
@@ -476,7 +481,7 @@ test("因子治理、候选消融与研究菜单", async ({ page }) => {
     .fill("A360.CLOSE20");
   await expect(page.getByText("同义 ROC20", { exact: true })).toBeVisible();
   await page.goto(url + "/#/quant/factors");
-  await page.getByText("分析记录", { exact: true }).click();
+  await page.getByRole("tab", { name: "分析记录", exact: true }).click();
   await page.getByRole("button", { name: "新建实验", exact: true }).click();
   await page.getByRole("combobox", { name: "研究方式" }).press("Enter");
   await page
@@ -604,7 +609,7 @@ test("信号中心从列表编辑订阅，取消后新建使用默认值", async
   await page.goto(url + "/#/quant/signals");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
-  await page.getByText("模型订阅", { exact: true }).click();
+  await page.getByRole("tab", { name: "模型订阅", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page
     .getByRole("row")
@@ -630,7 +635,7 @@ test("组合模板保存权重、分析关联和策略复用", async ({ page }) 
   await page.goto(url + "/#/quant/factors");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
-  await page.getByText("因子组合", { exact: true }).click();
+  await page.getByRole("tab", { name: "因子组合", exact: true }).click();
   await page.getByRole("button", { name: /趋势突破/ }).click();
   await page.getByLabel("组合名称").fill(name);
   await page.getByLabel("RSV20 权重").fill("-3");
@@ -648,7 +653,7 @@ test("组合模板保存权重、分析关联和策略复用", async ({ page }) 
   const run = await job;
   expect(run.status(), await run.text()).toBe(202);
   expect(run.request().postDataJSON().set_id).toBe(id);
-  await page.getByText("因子组合", { exact: true }).click();
+  await page.getByRole("tab", { name: "因子组合", exact: true }).click();
   await row.getByRole("button", { name: "分析记录" }).click();
   await expect(page.getByRole("dialog")).toContainText("因子组合 #" + id);
   await page.goto(url + "/#/quant/strategies");

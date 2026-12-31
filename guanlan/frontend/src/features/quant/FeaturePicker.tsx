@@ -1,3 +1,4 @@
+import { ModuleTabs } from "./ModuleTabs";
 import { useState } from "react";
 import {
   App,
@@ -265,117 +266,116 @@ function Chooser({
           ))}
         </nav>
         <section>
-          <Flex gap={5} wrap>
-            {["列表", "周期矩阵", "自定义公式"].map((m) => (
-              <Button
-                key={m}
-                size="small"
-                type={mode === m ? "primary" : "default"}
-                onClick={() => setMode(m)}
-              >
-                {m}
-              </Button>
-            ))}
-          </Flex>
-          {mode === "自定义公式" ? (
-            <CustomFeature
-              add={(k) => {
-                change([k], "追加");
-                setCategory("自定义");
-                setSearch("");
-                setPage(1);
-                setMode("列表");
-              }}
-            />
-          ) : (
-            <>
-              <Flex gap={6} wrap align="center">
-                <small>{scope.length} 项</small>
-                {["全选", "反选", "移除"].map((m, i) => (
-                  <Button
-                    type="link"
+          <ModuleTabs
+            className="ft-tabs"
+            labels={{
+              列表: "列表",
+              周期矩阵: "周期矩阵",
+              自定义公式: "自定义公式",
+            }}
+            active={mode}
+            onChange={setMode}
+          >
+            {mode === "自定义公式" ? (
+              <CustomFeature
+                add={(k) => {
+                  change([k], "追加");
+                  setCategory("自定义");
+                  setSearch("");
+                  setPage(1);
+                  setMode("列表");
+                }}
+              />
+            ) : (
+              <>
+                <Flex gap={6} wrap align="center">
+                  <small>{scope.length} 项</small>
+                  {["全选", "反选", "移除"].map((m, i) => (
+                    <Button
+                      type="link"
+                      size="small"
+                      key={m}
+                      onClick={() =>
+                        change(
+                          scope.map((x) => x.id),
+                          ["追加", "反选", "排除"][i],
+                        )
+                      }
+                    >
+                      {m}
+                    </Button>
+                  ))}
+                </Flex>
+                {mode === "列表" && visible.length > 30 && (
+                  <Pagination
                     size="small"
-                    key={m}
-                    onClick={() =>
-                      change(
-                        scope.map((x) => x.id),
-                        ["追加", "反选", "排除"][i],
-                      )
-                    }
-                  >
-                    {m}
-                  </Button>
-                ))}
-              </Flex>
-              {mode === "列表" && visible.length > 30 && (
-                <Pagination
-                  size="small"
-                  showSizeChanger={false}
-                  total={visible.length}
-                  current={current}
-                  pageSize={30}
-                  onChange={setPage}
-                />
-              )}
-              <div className="ft-scroll">
-                {!scope.length ? (
-                  <Typography.Text type="secondary">
-                    {mode === "周期矩阵"
-                      ? "当前分类没有可展开的周期，请切换到列表或其他分类。"
-                      : "没有匹配的特征"}
-                  </Typography.Text>
-                ) : mode === "周期矩阵" ? (
-                  [false, true].map((lag) => {
-                    const rows = matrix.filter(
-                      (x) => (x.category === "历史量价") === lag,
-                    );
-                    return rows.length ? (
-                      <FeatureMatrix
-                        key={String(lag)}
-                        items={rows}
-                        chosen={chosen}
-                        change={change}
-                      />
-                    ) : null;
-                  })
-                ) : (
-                  visible.slice((current - 1) * 30, current * 30).map((x) => (
-                    <div className="ft-line" key={x.id}>
-                      <Checkbox
-                        checked={chosen.has(x.id)}
-                        onChange={(e) =>
-                          change([x.id], e.target.checked ? "追加" : "排除")
-                        }
-                      >
-                        <strong>{shortName(x.id)}</strong> · {x.description}
-                        <small>
-                          {x.group} ·{" "}
-                          {x.alias
-                            ? "同义 " + x.alias + " · "
-                            : x.warning
-                              ? x.warning + " · "
-                              : ""}
-                          {x.formula}
-                        </small>
-                      </Checkbox>
-                      <Button
-                        type="text"
-                        aria-label={"收藏 " + x.id}
-                        aria-pressed={stars.includes(x.id)}
-                        onClick={() => {
-                          const a = mergeKeys(stars, [x.id], "反选");
-                          setStars(a);
-                          localStorage.setItem(storage, JSON.stringify(a));
-                        }}
-                      >
-                        {stars.includes(x.id) ? "★" : "☆"}
-                      </Button>
-                    </div>
-                  ))
+                    showSizeChanger={false}
+                    total={visible.length}
+                    current={current}
+                    pageSize={30}
+                    onChange={setPage}
+                  />
                 )}
-              </div>
-            </>
-          )}
+                <div className="ft-scroll">
+                  {!scope.length ? (
+                    <Typography.Text type="secondary">
+                      {mode === "周期矩阵"
+                        ? "当前分类没有可展开的周期，请切换到列表或其他分类。"
+                        : "没有匹配的特征"}
+                    </Typography.Text>
+                  ) : mode === "周期矩阵" ? (
+                    [false, true].map((lag) => {
+                      const rows = matrix.filter(
+                        (x) => (x.category === "历史量价") === lag,
+                      );
+                      return rows.length ? (
+                        <FeatureMatrix
+                          key={String(lag)}
+                          items={rows}
+                          chosen={chosen}
+                          change={change}
+                        />
+                      ) : null;
+                    })
+                  ) : (
+                    visible.slice((current - 1) * 30, current * 30).map((x) => (
+                      <div className="ft-line" key={x.id}>
+                        <Checkbox
+                          checked={chosen.has(x.id)}
+                          onChange={(e) =>
+                            change([x.id], e.target.checked ? "追加" : "排除")
+                          }
+                        >
+                          <strong>{shortName(x.id)}</strong> · {x.description}
+                          <small>
+                            {x.group} ·{" "}
+                            {x.alias
+                              ? "同义 " + x.alias + " · "
+                              : x.warning
+                                ? x.warning + " · "
+                                : ""}
+                            {x.formula}
+                          </small>
+                        </Checkbox>
+                        <Button
+                          type="text"
+                          aria-label={"收藏 " + x.id}
+                          aria-pressed={stars.includes(x.id)}
+                          onClick={() => {
+                            const a = mergeKeys(stars, [x.id], "反选");
+                            setStars(a);
+                            localStorage.setItem(storage, JSON.stringify(a));
+                          }}
+                        >
+                          {stars.includes(x.id) ? "★" : "☆"}
+                        </Button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+          </ModuleTabs>
         </section>
         <section>
           <Flex align="center" justify="space-between">

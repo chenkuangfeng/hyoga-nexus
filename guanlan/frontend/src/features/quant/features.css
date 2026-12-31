@@ -103,3 +103,16 @@
     max-height: 48vh;
   }
 }
+.ft-tabs,
+.ft-tabs .ant-tabs-content-holder,
+.ft-tabs .ant-tabs-content,
+.ft-tabs .ant-tabs-tabpane-active {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.ft-tabs .ant-tabs-tabpane-active {
+  gap: 10px;
+  overflow: auto;
+}
