@@ -142,7 +142,8 @@ def claim(db: Connection) -> dict | None:
               OR (prior.schedule_code='universe'
                   AND q.payload #> '{selection,datasets}' ?| ARRAY['技术指标','筹码分布'])))
         ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-        RETURNING id,generation,payload,kind,schedule_code,trigger_type,created""").fetchone()
+        RETURNING id,generation,payload,kind,schedule_code,trigger_type,created,
+        CASE WHEN payload ? 'plan_code' THEN completed_units END AS saved_unit""").fetchone()
 
     if (
         task

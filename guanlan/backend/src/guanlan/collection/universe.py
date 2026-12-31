@@ -243,7 +243,7 @@ def register_shared(db, selection, symbols):
 
 
 def scheduled_gaps(
-    db, dataset: str, symbol: str, start: date, end: date, *, single=False, force=False
+    db, dataset: str, symbol: str, start: date, end: date, *, single=False, force=False, incremental=False, revision=0, calendar=None
 ):
     """按上市日、日历、实收和停牌切分区间。单股无日历可扩展边界，强制时忽略实收。"""
     from .tables import table_name
@@ -251,17 +251,18 @@ def scheduled_gaps(
     table = table_name(dataset)
     column = "day" if dataset == "日线" else "business_date"
     condition = " AND adjust='none'" if dataset == "日线" else ""
-    if single:
-        # 自选包含港股及尚未同步到本地名录的证券。
-        listing = db.execute(
-            """SELECT list_date FROM security_master WHERE symbol=%s AND business_date<=%s
-               ORDER BY business_date DESC,updated_at DESC,id DESC LIMIT 1""", (symbol, end)
-        ).fetchone()
-    else:
-        listing = db.execute("SELECT list_date FROM a_share WHERE symbol=%s", (symbol,)).fetchone()
-        if not listing:
+    listing = db.execute(
+        """SELECT list_date,delist_date FROM security_master WHERE symbol=%s AND business_date<=%s
+           ORDER BY business_date DESC,updated_at DESC,id DESC LIMIT 1""", (symbol, end)
+    ).fetchone()
+    if not single:
+        active = db.execute("SELECT list_date FROM a_share WHERE symbol=%s", (symbol,)).fetchone()
+        if not active:
             return []
+        listing = listing or active
     start = max(start, (listing or {}).get("list_date") or start)
+    if (listing or {}).get("delist_date"):
+        end = min(end, listing["delist_date"] - timedelta(days=1))
     if dataset == "日线":
         start = history_start(symbol, start)
     if start > end:
@@ -276,12 +277,21 @@ def scheduled_gaps(
             symbols={symbol}, lo=start, hi=end,
         )
     }
+    if incremental and days:
+        start = max(start, max(days) + timedelta(days=1-revision))
+        if start > end:
+            return []
+        if revision:
+            days.clear()
     halted = suspensions(db, [symbol], start, end) if dataset != "交易状态" else set()
     rows = db.execute(
         """SELECT business_date AS day,is_open FROM trade_calendar
            WHERE market=%s AND business_date BETWEEN %s AND %s ORDER BY business_date""",
         (symbol[:2], start, end),
     ).fetchall()
+    if calendar:
+        # 状态阶段可能临时补查了本地日历尚未收录的交易日。
+        rows = [{"day": day, "is_open": calendar[day]} for day in sorted(calendar) if start <= day <= end]
     if single and not any(row["is_open"] is not None for row in rows):
         # 无日历仍允许用户首次手动取数。之后只扩展实收边界，内部缺口待日历补齐。
         if not days:
@@ -292,7 +302,7 @@ def scheduled_gaps(
             """SELECT earliest_date,latest_date,requested_from FROM sync_cursor
                WHERE dataset=%s AND market=%s AND symbol=%s""", (key, symbol[:2], symbol)
         ).fetchone() or {}
-        first = min(min(days), cursor.get("earliest_date") or end, cursor.get("requested_from") or end)
+        first = start if incremental else min(min(days), cursor.get("earliest_date") or end, cursor.get("requested_from") or end)
         last = max(max(days), cursor.get("latest_date") or start)
         return [(lo, hi) for lo, hi in (
             (start, first - timedelta(days=1)),

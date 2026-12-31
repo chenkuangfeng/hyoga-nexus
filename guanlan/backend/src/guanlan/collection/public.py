@@ -119,7 +119,7 @@ def _ranges(start, end, days, lookback, requested_from):
 
 def requests_for(
     name: str, symbols: list[str], start: date, end: date, targets: dict, observed: dict | None = None,
-    requested: dict | None = None,
+    requested: dict | None = None, mode=None, revision=0,
 ) -> Iterator[tuple[str, date, dict]]:
     """按自选或配置的板块、指数、基金、转债展开，日期参数不采用 SDK 示例日期。"""
     scope = DATASETS[name].scope
@@ -140,7 +140,10 @@ def requests_for(
             for month in (3, 6, 9, 12):
                 d = date(year, month, calendar.monthrange(year, month)[1])
                 # 季末专题可能延后发布，缺期一直补查，最近两季保留修订。
-                if start <= d <= end and (d not in observed.get(name, ()) or (end - d).days < 185):
+                seen = observed.get(name, set())
+                if mode == "incremental" and seen and d <= max(seen) - timedelta(days=revision):
+                    continue
+                if start <= d <= end and (d not in seen or (end - d).days < (revision if mode else 185)):
                     yield name, d, {"date": fmt(d)}
         return
     subjects = (
@@ -156,15 +159,25 @@ def requests_for(
         if scope == "fund":
             for year in range(start.year, end.year + 1):
                 # 年度查询内任一季度缺失都不能用其他季度代替。
-                if year < end.year - 1 and all(
-                    date(year, m, calendar.monthrange(year, m)[1]) in days for m in (3, 6, 9, 12)
-                ):
+                quarters = [date(year, m, calendar.monthrange(year, m)[1]) for m in (3, 6, 9, 12)]
+                if mode:
+                    tail = max(days, default=date.min) + timedelta(days=1-revision) if days else start
+                    if not any(start <= d <= end and (d >= tail if mode == "incremental" else d not in days)
+                               for d in quarters):
+                        continue
+                elif year < end.year - 1 and all(d in days for d in quarters):
                     continue
                 yield subject, end, dict(kw, date=str(year))
             continue
         if name in RANGED:
             minute = name == "港股分钟"
-            for lo, hi in _ranges(start, end, days, 3 if minute else 7, (requested or {}).get(subject)):
+            first = (requested or {}).get(subject)
+            if mode and days:
+                from .modes import windows
+                intervals = windows(mode, start, end, min(min(days), first or end), max(days), revision)
+            else:
+                intervals = _ranges(start, end, days, 3 if minute else 7, first)
+            for lo, hi in intervals:
                 if minute:
                     params = dict(kw, period="5", start_date=f"{lo} 09:00:00", end_date=f"{hi} 16:10:00")
                 else:
@@ -305,9 +318,12 @@ def extract(
     ):
         raise ValueError("invalid_period")
     jobs = list(requests_for(
-        name, symbols, start, end, cache.get("targets", {}), cache.get("observed"), cache.get("requested")
+        name, symbols, start, end, cache.get("targets", {}), cache.get("observed"), cache.get("requested"),
+        cache.get("operation"), cache.get("revision", 0),
     ))
     if not jobs:
+        if cache.get("operation") in ("incremental", "history"):
+            cache["covered"] = cache["confirmed_empty"] = True
         return
     if name in {"北交所两融汇总", "北交所两融明细"}:
         # 日报可能晚于收盘发布。仅空表补查一次，不能把连接失败视作休市。

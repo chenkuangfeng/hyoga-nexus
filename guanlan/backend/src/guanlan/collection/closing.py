@@ -195,7 +195,7 @@ def extract(q, call):
             yield from records
 
 
-def covered_history(db, ds, symbols, start, end):
+def covered_history(db, ds, symbols, start, end, *, incremental=False, calendar=None):
     """仅筛出无需请求的证券。有洞的仍走原分段逻辑，不改变窗口和回退。"""
     market = symbols[0][:2]
     trading = {
@@ -206,8 +206,26 @@ def covered_history(db, ds, symbols, start, end):
             (market, start, end),
         )
     }
+    if calendar:
+        trading.update(day for day, opened in calendar.items() if opened and start <= day <= end)
     if not trading:
         return set(symbols)
+    table = table_name(ds)
+    column = "day" if ds == "日线" else "business_date"
+    condition = " AND adjust='none'" if ds == "日线" else ""
+    if incremental:
+        # 截止日已单独处理。没有旧基线时由历史补齐建档，避免一次更新展开多年。
+        last = {
+            r["symbol"]: r["latest"]
+            for r in db.facts(
+                table,
+                f'SELECT symbol,max({column}) AS latest FROM "{table}" WHERE symbol=ANY(%s) '
+                f"AND {column} BETWEEN %s AND %s{condition} GROUP BY symbol",
+                (symbols, start, end), symbols=symbols, lo=start, hi=end,
+            )
+        }
+        cutoff = max(trading)
+        return {symbol for symbol in symbols if last.get(symbol, cutoff) >= cutoff}
     listings = {
         r["symbol"]: r["listed"]
         for r in db.execute(
@@ -215,9 +233,6 @@ def covered_history(db, ds, symbols, start, end):
             (start, symbols),
         )
     }
-    table = table_name(ds)
-    column = "day" if ds == "日线" else "business_date"
-    condition = " AND adjust='none'" if ds == "日线" else ""
     received = {
         r["symbol"]: set(r["days"])
         for r in db.facts(
@@ -302,9 +317,9 @@ def covered_status(db, symbols, source, start, end, initialize, *, missing=None)
     return done
 
 
-def block_end(parts, index, limit):
+def block_end(parts, index, limit, *, size=None):
     """同阶段连续执行项的右开边界，与定向批次按相同长度切分。"""
     stop = index + 1
-    while stop < min(limit, index + SIZE) and parts[stop][:2] == parts[index][:2]:
+    while stop < min(limit, index + (size or SIZE)) and parts[stop][:2] == parts[index][:2]:
         stop += 1
     return stop

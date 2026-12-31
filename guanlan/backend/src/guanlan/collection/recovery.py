@@ -180,12 +180,16 @@ def retry_scope(db, code, base, plan):
         return None
     return {
         "base": base,
+        "operation": payload.get("operation"),
+        "revisions": payload.get("revisions", {}),
+        "end": payload["end"],
+        "daily_end": payload["daily_end"],
         "fill": payload.get("fill"),
         "phases": dict(phases),
         "initialize": bool(payload.get("initialize")),
         "recurring": code == "universe"
         and (
-            job["trigger_type"] == "scheduled"
+            job["trigger_type"] == "scheduled" or payload.get("scheduled_resume", False)
             or payload.get("retry", {}).get("recurring", False)
         ),
         "scope": {

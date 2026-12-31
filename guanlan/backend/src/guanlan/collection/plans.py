@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from .. import schedules
 from ..market.windows import ZONE
 from ..service import audit
-from . import engine, pools
+from . import engine, modes, pools
 from .catalog import GROUPS, Selection, supported
 from .tables import table_name
 
@@ -70,6 +70,7 @@ class Change(BaseModel, extra="forbid"):
     schedule_type: Literal["daily", "interval", "cron"]
     config: dict
     parts: dict[str, Selection] | None = None
+    revisions: dict[str, modes.RevisionDays] | None = None
     rate: int | None = Field(default=None, ge=6, le=200)
 
 
@@ -166,7 +167,9 @@ def selected(db, code):
     return ret
 
 
-def dispatch(db, code, key, now, *, manual=False, special=None, initialize=False):
+def dispatch(
+    db, code, key, now, *, manual=False, special=None, initialize=False, operation=None
+):
     """同一触发只冻结勾选的项目。手动执行遇忙整批回滚，定时等待空闲后再派发。"""
     parts = selected(db, code)
     if initialize:
@@ -190,6 +193,14 @@ def dispatch(db, code, key, now, *, manual=False, special=None, initialize=False
     ).fetchall()
     if previous:
         return [r["id"] for r in previous]
+    revisions = operation.revisions if operation else {}
+    if not manual:
+        revisions = db.execute(
+            "SELECT revisions FROM collection_plan WHERE code=%s", (code,)
+        ).fetchone()["revisions"]
+    previous_jobs = {}
+    if operation:
+        parts, previous_jobs = modes.scope(db, code, parts, operation)
     # 共用执行器按稳定顺序加锁，保证不同计划同时触发时不会互相覆盖。
     db.execute(
         "SELECT code FROM schedule_task WHERE code=ANY(%s) ORDER BY code FOR UPDATE",
@@ -206,6 +217,14 @@ def dispatch(db, code, key, now, *, manual=False, special=None, initialize=False
     for o in sorted(
         parts, key=lambda o: (o not in ("universe", "flows", "reference"), o)
     ):
+        old = previous_jobs.get(o)
+        mode = (
+            old["payload"].get("operation")
+            if old
+            else operation.mode
+            if operation
+            else None
+        )
         job = engine.enqueue(
             db,
             o,
@@ -214,9 +233,20 @@ def dispatch(db, code, key, now, *, manual=False, special=None, initialize=False
             now=now,
             only=parts[o],
             plan_code=code,
-            initialize=initialize,
+            initialize=(
+                old["payload"].get("initialize", False)
+                if old
+                else initialize or (mode == "force" and o == "universe")
+            ),
+            operation=mode,
+            original_cutoff=old["payload"]["daily_end"] if old else None,
+            revisions={d: revisions[d] for d in parts[o] if d in revisions},
             directory_job=directory_job if o == "boards" else None,
         )
+        if old:
+            if not job:
+                raise HTTPException(409, "scope_changed")
+            modes.restore(db, job, old)
         if o == "reference" and "板块目录" in parts[o]:
             directory_job = job
         if job:
@@ -242,15 +272,22 @@ def _legacy_boards(db, now, stamp):
         return
     selection = row["schedule_config"].get("collection") or {}
     key = f"collection:flows:boards:{now.date()}:{stamp}"
-    if selection.get("source") == "csv" or db.execute(
-        """SELECT 1 FROM job WHERE schedule_code='flows'
-           AND (request_key=%s OR state IN ('queued','running')) LIMIT 1""", (key,)
-    ).fetchone():
+    if (
+        selection.get("source") == "csv"
+        or db.execute(
+            """SELECT 1 FROM job WHERE schedule_code='flows'
+           AND (request_key=%s OR state IN ('queued','running')) LIMIT 1""",
+            (key,),
+        ).fetchone()
+    ):
         return
     missing = [
-        ds for ds in ("龙虎榜", "席位") if ds in selection.get("datasets", [])
+        ds
+        for ds in ("龙虎榜", "席位")
+        if ds in selection.get("datasets", [])
         and not db.execute(
-            f'SELECT 1 FROM "{table_name(ds)}" WHERE business_date=%s LIMIT 1', (now.date(),)
+            f'SELECT 1 FROM "{table_name(ds)}" WHERE business_date=%s LIMIT 1',
+            (now.date(),),
         ).fetchone()
     ]
     if missing:
@@ -467,7 +504,12 @@ def register(app, authenticated):
             timing = schedules.validate_schedule(data.schedule_type, data.config)
             if data.parts is not None:
                 apply_parts(db, code, data)
-            if data.enabled and not selected(db, code):
+            allowed = {ds for group in selected(db, code).values() for ds in group}
+            if data.revisions is not None and set(data.revisions) - allowed:
+                raise ValueError("invalid_input")
+            revisions = row["revisions"] if data.revisions is None else data.revisions
+            revisions = {d: n for d, n in revisions.items() if d in allowed}
+            if data.enabled and not allowed:
                 raise ValueError("invalid_input")
             at = (
                 schedules.next_runs(
@@ -480,8 +522,15 @@ def register(app, authenticated):
             raise HTTPException(422, "invalid_input") from exc
         db.execute(
             """UPDATE collection_plan SET managed=true,enabled=%s,config=%s,schedule_type=%s,
-            next_run_at=%s,revision=revision+1 WHERE code=%s""",
-            (data.enabled, Jsonb(timing), data.schedule_type, at, code),
+            next_run_at=%s,revisions=%s,revision=revision+1 WHERE code=%s""",
+            (
+                data.enabled,
+                Jsonb(timing),
+                data.schedule_type,
+                at,
+                Jsonb(revisions),
+                code,
+            ),
         )
         managed_codes = {
             r["code"]
@@ -514,6 +563,7 @@ def register(app, authenticated):
     def run(
         code: str,
         initialize: bool = False,
+        operation: modes.Operation | None = None,
         idempotency_key: str = Header(min_length=1, max_length=100),
         db=authenticated,
     ):
@@ -521,6 +571,8 @@ def register(app, authenticated):
             "SELECT 1 FROM collection_plan WHERE code=%s FOR UPDATE", (code,)
         ).fetchone():
             raise HTTPException(404, "not_found")
+        if operation and initialize:
+            raise HTTPException(422, "invalid_input")
         ids = dispatch(
             db,
             code,
@@ -528,6 +580,7 @@ def register(app, authenticated):
             datetime.now(ZONE),
             manual=True,
             initialize=initialize,
+            operation=operation,
         )
         if not ids:
             raise HTTPException(409, "busy_or_empty")

@@ -28,6 +28,7 @@ from . import (
     feeds,
     indicators,
     licensed,
+    modes,
     pools,
     query,
     recovery,
@@ -80,6 +81,9 @@ def enqueue(
     only=None,
     plan_code=None,
     directory_job=None,
+    operation=None,
+    revisions=None,
+    original_cutoff=None,
 ):
     """空选择、无匹配自选股或已有在途任务时不创建第二份工作。"""
     row = db.execute(
@@ -111,11 +115,16 @@ def enqueue(
         if not retry:
             raise ValueError("retry_unavailable")
         initialize = retry["initialize"]
+        operation, revisions = retry["operation"], retry["revisions"]
     now = now or datetime.now(ZONE)
     if initialize and (code != "universe" or trigger != "manual"):
         return None
     # 收盘后允许已授权计划在研究发布前取得当天行情。
     close_day = now.date() if now.hour >= 16 else cutoff(now)
+    if original_cutoff:
+        close_day = date.fromisoformat(original_cutoff)
+    if retry and (operation or revisions):
+        close_day = date.fromisoformat(retry["daily_end"])
     watch_symbols = []
     if repairs:
         if selection["source"] == "csv" or "日线" not in selection["datasets"]:
@@ -151,7 +160,7 @@ def enqueue(
         watch_symbols = universe.quote_targets(db, selection["exchanges"], now, trigger == "scheduled")
     elif code == "universe":
         watch_symbols = universe.targets(
-            db, selection, close_day, initialize, scheduled=trigger == "scheduled"
+            db, selection, close_day, initialize or operation == "history", scheduled=trigger == "scheduled"
         )
         if not watch_symbols:
             return None
@@ -189,6 +198,10 @@ def enqueue(
     }
     if only is not None:
         payload["authorization"]=authorization
+    if retry and (operation or revisions):
+        payload["end"] = retry["end"]
+    if operation or revisions:
+        payload.update(operation=operation, revisions=revisions or {}, force=operation == "force")
     if plan_code:
         payload["plan_code"]=plan_code
     if selection.get("rules"):
@@ -929,26 +942,32 @@ def _advance_cursors(
 ) -> None:
     keys = symbols or [""]
     db.execute(
-        """INSERT INTO sync_cursor(dataset, market, symbol, earliest_date, latest_date, last_synced_at)
-               SELECT %s, %s, code, %s, %s, clock_timestamp() FROM unnest(%s::text[]) AS t(code)
+        """INSERT INTO sync_cursor(dataset, market, symbol, earliest_date, latest_date, last_synced_at, covered_dates)
+               SELECT %s, %s, code, %s, %s, clock_timestamp(), datemultirange(daterange(%s,%s,'[]')) FROM unnest(%s::text[]) AS t(code)
                ON CONFLICT (dataset, market, symbol) DO UPDATE SET
+                 covered_dates = coalesce(sync_cursor.covered_dates,
+                     CASE WHEN sync_cursor.earliest_date IS NOT NULL AND sync_cursor.latest_date IS NOT NULL
+                       THEN datemultirange(daterange(sync_cursor.earliest_date,sync_cursor.latest_date,'[]'))
+                       ELSE '{}'::datemultirange END) + excluded.covered_dates,
                  earliest_date = LEAST(sync_cursor.earliest_date, EXCLUDED.earliest_date),
                  latest_date = GREATEST(sync_cursor.latest_date, EXCLUDED.latest_date),
                  last_synced_at = clock_timestamp()""",
-        (ds, market, lo, hi, sorted(set(keys))),
+        (ds, market, lo, hi, lo, hi, sorted(set(keys))),
     )
 
 
-def _event_windows(start: date, end: date, earliest: date | None, latest: date | None):
+def _event_windows(start: date, end: date, earliest: date | None, latest: date | None, mode=None, revision=0):
     """单次最多 31 天。先更新最近数据，向前补齐时从已有边界倒推，避免水位跨过缺口。"""
     step = timedelta(days=30)
     day = timedelta(days=1)
     if earliest is not None and latest is not None:
-        lo = max(start, latest - timedelta(days=7))
+        lo = max(start, latest + timedelta(days=1-revision if mode else -7))
         while lo <= end:
             hi = min(end, lo + step)
             yield lo, hi
             lo = hi + day
+        if mode == "incremental":
+            return
         end = min(end, earliest - day)
     while start <= end:
         lo = max(start, end - step)
@@ -963,6 +982,11 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, st
     with cfg.db() as db:
         guard(db, task, progress)
         for market in markets:
+            if task.get("window_mode") == "history":
+                missing = modes.missing(db, ds, market, symbols, start, end)
+                for lo, hi in missing.get(stock or "", [(start, end)]):
+                    groups.setdefault((lo, hi), []).append(market)
+                continue
             bounds = (None, None) if task["payload"].get("force") else _read_cursors(
                 db, ds, market, symbols
             ).get(stock or "", (None, None))
@@ -970,7 +994,11 @@ def _collect_events(cfg, task, progress, call, ds, markets, start, end, item, st
 
     segments = [
         (exchanges, lo, hi) for bounds, exchanges in groups.items()
-        for lo, hi in _event_windows(start, end, *bounds)
+        for lo, hi in (
+            _event_windows(*bounds, None, None) if task.get("window_mode") == "history"
+            else _event_windows(start, end, *bounds, task.get("window_mode"),
+                                task["payload"].get("revisions", {}).get(ds, 0))
+        )
     ]
     for exchanges, lo, hi in segments:
         batches = {m: {} for m in exchanges}
@@ -1001,16 +1029,26 @@ def _tushare_indices(cfg, task, progress, call, market, start, end, item, auth):
     codes = [code for _, code, _ in tushare.CORE_INDICES[market]]
     with cfg.db() as db:
         guard(db, task, progress)
-        bounds = _read_cursors(db, cursor, market, codes)
+        bounds = {} if task["payload"].get("force") else _read_cursors(db, cursor, market, codes)
+        missing = modes.missing(db, cursor, market, codes, start, end) if task.get("window_mode") == "history" else {}
     codes.sort(key=lambda code: bounds.get(code, (None, None))[1] or date.min)
+    windows = []
+    mode = task.get("window_mode")
     for code in codes:
         earliest, latest = bounds.get(code, (None, None))
+        if mode:
+            revision = task["payload"].get("revisions", {}).get("指数", 0)
+            intervals = missing.get(code, modes.windows(mode, start, end, earliest, latest, revision))
+            windows.extend((code, lo, hi) for lo, hi in intervals)
+            continue
         if earliest and earliest <= start and latest and latest >= end:
             continue
         # 一次请求覆盖扩档缺口和最近七天。空响应、无最新数据均不能推进到请求截止日。
         lo = start if not earliest or earliest > start or not latest else max(start, latest - timedelta(days=7))
+        windows.append((code, lo, end))
+    for code, lo, hi in windows:
         batch = []
-        for row in tushare.extract(call, "指数", market, [code], lo, end, auth):
+        for row in tushare.extract(call, "指数", market, [code], lo, hi, auth):
             key, day, sid, body = normalize("指数", market, row)
             batch.append({"k": key, "d": day, "s": sid, "b": body})
         if not batch:
@@ -1176,6 +1214,11 @@ def _preferred_close(cfg, task, progress, fetcher, call, members, end, recurring
     ds = task["dataset"]
     provider = tushare.PROVIDER
     key = ds, end
+    if recurring and ds in ("日线","估值","资金分档"):
+        with cfg.db() as db:
+            guard(db, task, progress)
+            if not closing.needed(db, ds, members, end, True):
+                return {s: {"attempts": [], "skipped": "covered"} for s in members}
     if key not in snapshots:
         try:
             with cfg.db() as db:
@@ -1259,10 +1302,10 @@ def _status_days(cfg, task, market, members, start, end):
     return listings, sorted(day for day, opened in calendar.items() if opened)
 
 
-def _prepare_status(cfg, task, parts, source, start, end):
+def _prepare_status(cfg, task, parts, source, start, end, *, phase=None):
     """冻结沪深待补日期位图，按同一交易日合并两个市场。腾讯只处理快照。"""
     covered, pending, batches, masks, errors = [], [], {}, {}, {}
-    row = task["dataset_tracker"].rows["交易状态", None]
+    row = task["dataset_tracker"].rows["交易状态", phase]
     all_days = 0
     offset = 0
     while offset < len(parts) and parts[offset][0] == "交易状态":
@@ -1439,7 +1482,9 @@ def run(cfg, task):
     wide = task.get("schedule_code") == "universe"
     quotes = task.get("schedule_code") == "quotes"
     single = bool(task["payload"].get("stock_symbol"))
-    force = single and task["payload"].get("force", False)
+    mode = task["payload"].get("operation")
+    force = (single or mode == "force") and task["payload"].get("force", False)
+    checkpoint = max(task["payload"].get("checkpoint", 0), task.get("saved_unit") or 0)
     if single:
         # 单股与全市场的收盘数据使用相同的截止日。盘中快照仍使用执行日期。
         gap_end = date.fromisoformat(task["payload"]["daily_end"])
@@ -1449,14 +1494,15 @@ def run(cfg, task):
     )
     initialize = task["payload"].get("initialize", False)
     recurring = wide and not initialize and (
-        task.get("trigger_type") == "scheduled" or bool(retry and retry["recurring"])
+        mode in ("history", "incremental") or task["payload"].get("scheduled_resume")
+        or task.get("trigger_type") == "scheduled" or bool(retry and retry["recurring"])
     )
     if wide and task["payload"].get("fill"):
         gap_start, gap_end = start, end
     if task["payload"].get("fill") == "日线" and not wide:
         gap_end = date.fromisoformat(task["payload"]["daily_end"])
         gap_start = start_date(gap_end, plan["years"])
-    if wide and not initialize:
+    if wide and not initialize and not mode:
         start = end
     repair = task["payload"].get("repair")
     snapshot = task["payload"].get("snapshot")
@@ -1559,9 +1605,12 @@ def run(cfg, task):
     policies = task["payload"].get("stock_policies", {})
     tracker = task["dataset_tracker"] = DatasetProgress(parts, history_index, recurring, scheduled_days)
     status_missing = {}
-    restoring = wide and initialize and plan["source"] != "csv" and ("交易状态", None) in tracker.rows
+    restoring = wide and initialize and not force and plan["source"] != "csv" and ("交易状态", None) in tracker.rows
     restored, status_batches, status_masks, status_errors = 0, {}, {}, {}
     if restoring:
+        # 旧初始化按实收重排状态前缀，前缀内的序号无法跨轮复用。
+        if checkpoint <= tracker.rows["交易状态", None]["total"]:
+            checkpoint = 0
         try:
             restored, status_batches, status_masks, status_errors = _prepare_status(
                 cfg, task, parts, plan["source"], start, end,
@@ -1572,10 +1621,11 @@ def run(cfg, task):
     if wide and not initialize and not repair and not batch_repairs and not snapshot:
         # 稀疏项不属于批量白名单，历史轮保留原有缺口区间。
         batches = closing.groups(parts, plan["source"], history_index)
-    resume_status = wide and (
+    resume_status = wide and not force and (
         initialize or recurring or task["payload"].get("resume_status") or task.get("generation", 1) > 1
     )
     status_until = 0
+    phase_status = {}
     status_done = set()
     offline_batches = set()
     history_until = history_index
@@ -1599,6 +1649,14 @@ def run(cfg, task):
                 repair = task["payload"]["repair"] = batch_repairs[index]
             task.pop("vendor", None)
             task["dataset"] = ds
+            overrides = task["payload"].get("revisions", {})
+            mode = task["payload"].get("operation") or ("incremental" if ds in overrides else None)
+            task["window_mode"] = mode
+            revision = overrides.get(ds, 0)
+            # 分钟及逐笔水位精度为日，当日仍会产生新记录。
+            if mode == "incremental" and ds in ("分钟", "港股分钟", "逐笔成交"):
+                revision = max(1, revision)
+            cache.update(operation=mode, revision=revision)
             task["market"] = market
             if task["payload"].get("recovery_members"):
                 task["recovery_batch"] = symbols
@@ -1642,12 +1700,22 @@ def run(cfg, task):
             bulk = (
                 prefer and wide and not initialize and not historical and not repair
                 and not batch_repairs and not snapshot and ds in tushare.BULK
-                and not (recurring and ds == "复权因子")
+                and not revision and not (recurring and ds == "复权因子")
             )
+            if wide and recurring:
+                start = start_date(end, plan["years"]) if mode else end
+            if mode:
+                gap_end = date.fromisoformat(task["payload"]["daily_end"])
+                gap_start = start_date(gap_end, plan["years"])
             if recurring:
                 item["phase"] = "history" if historical or ds not in scheduled_days else "current"
                 gap_start = start_date(end, plan["years"]) if historical else end
                 gap_end = end - timedelta(days=1) if historical else end
+                if revision and ds in scheduled_days:
+                    # 截止日单独刷新，历史阶段只处理其余回看日。
+                    if historical:
+                        gap_start = max(gap_start, end - timedelta(days=revision-1))
+                    revision = max(0, revision - int(historical))
             if ds == "行情快照" and not symbol and symbols and plan["source"] != "csv":
                 item["requested_symbols"] = symbols
                 item["symbol"] = f"{market} · {symbols[0]} 等 {len(symbols)} 只"
@@ -1658,7 +1726,7 @@ def run(cfg, task):
                 cache["targets"] = {universe.MEMBERS[ds]: batch_names}
                 item["symbol"] = f"{ds} · {batch_names[0]} 等 {len(batch_names)} 项"
             tracker.begin(index, item)
-            if index < restored:
+            if index < max(restored, checkpoint):
                 item["skipped"] = "covered"
                 continue
             if restoring and index == restored:
@@ -1670,16 +1738,40 @@ def run(cfg, task):
                     item["error"] = "scope_changed"
                     break
             task.pop("daily_ranges", None)
+            if (recurring and mode == "history" and ds == "交易状态"
+                    and candidates(plan["source"], ds, market)[:1] == ["baostock"]):
+                # 两轮分别核对实收，按日期共用沪深响应。仅在副本上重排，保持续采序号稳定。
+                if historical not in phase_status:
+                    group = [p for p in parts[index:len(parts) if historical else history_index]
+                             if p[0] == ds and candidates(plan["source"], ds, p[1])[:1] == ["baostock"]]
+                    try:
+                        _, _, masks, errors = _prepare_status(
+                            cfg, task, group, "baostock", gap_start, gap_end, phase=item["phase"],
+                        )
+                        task["vendor"] = "baostock"
+                        completed = _status_history(cfg, task, progress, masks, gap_start) if masks else {}
+                        for stock, error in errors.items():
+                            completed[stock] = {"error": error, "attempts": [{"provider": "baostock", "error": error}]}
+                        phase_status[historical] = completed
+                    except Stopped:
+                        return
+                    finally:
+                        task.pop("vendor", None)
+                        for key in ("batch_size", "status_day", "days_done", "days_total"):
+                            tracker.row.pop(key, None)
+                item.update(phase_status[historical].pop(symbol, {"skipped": "covered"}))
+                continue
             if historical:
                 if index >= history_until:
-                    history_until = closing.block_end(parts, index, len(parts))
+                    history_until = closing.block_end(parts, index, len(parts), size=250)
                     members = [part[3] for part in parts[index:history_until]]
                     try:
                         with cfg.db() as db:
                             guard(db, task, progress)
                             history_covered = closing.covered_history(
-                                db, ds, members, gap_start, gap_end,
-                            ) if len(members) > 1 else set()
+                                db, ds, members, gap_start, gap_end, incremental=mode == "incremental",
+                                calendar=task.get("status_calendars", {}).get(market) if ds == "日线" else None,
+                            ) if not revision and (len(members) > 1 or mode) else set()
                     except Stopped:
                         item["error"] = "scope_changed"
                         break
@@ -1722,7 +1814,7 @@ def run(cfg, task):
                     break
                 finally:
                     task.pop("vendor", None)
-            if ds == "交易状态" and resume_status and not historical and not restoring:
+            if ds == "交易状态" and resume_status and not historical and not restoring and not revision:
                 if index >= status_until:
                     status_until = closing.block_end(parts, index, history_index)
                     members = [p[3] for p in parts[index:status_until]]
@@ -1765,7 +1857,7 @@ def run(cfg, task):
                         batches[index] = missing
                     else:
                         batches.pop(index)
-            if index in batches and (ds, market) not in offline_batches:
+            if not revision and index in batches and (ds, market) not in offline_batches:
                 source = closing.PROVIDERS[ds]
                 with cfg.db() as db:
                     allowed = sources.allowed(db, source, ds)
@@ -1792,7 +1884,7 @@ def run(cfg, task):
                         task.pop("vendor", None)
             # 逐股授权仍按当前项复核，避免使用一个自选成员的授权提交其他成员。
             supplement = (
-                prefer and ds in multis and not single and not historical and not bulk
+                not mode and prefer and ds in multis and not single and not historical and not bulk
                 and not initialize and not repair and not batch_repairs
                 and not task["payload"].get("fill")
             )
@@ -1820,7 +1912,8 @@ def run(cfg, task):
             if symbol and ds == "日线" and not repair and plan["source"] != "csv":
                 with cfg.db() as db:
                     shared = (
-                        single
+                        bool(mode)
+                        or single
                         or wide
                         or bool(
                             task["payload"].get("fill")
@@ -1844,6 +1937,12 @@ def run(cfg, task):
                                 single=True,
                             )
                         ]
+                    elif (mode == "history" and wide and historical
+                          and market in task.get("status_calendars", {})):
+                        task["daily_ranges"] = universe.scheduled_gaps(
+                            db, ds, symbol, gap_start, gap_end,
+                            calendar=task["status_calendars"][market],
+                        )
                     elif shared:
                         task["daily_ranges"] = (
                             universe.scheduled_gaps(
@@ -1853,9 +1952,9 @@ def run(cfg, task):
                                 gap_start,
                                 gap_end,
                                 single=not wide,
-                                force=force,
+                                force=force, incremental=mode == "incremental", revision=revision,
                             )
-                            if recurring
+                            if mode or recurring
                             or single
                             or (
                                 not wide
@@ -1902,7 +2001,7 @@ def run(cfg, task):
                 item["symbol"] = f"{symbol} · {ds}"
             if ds == "技术指标" and plan["source"] != "csv":
                 # 派生项排在日线之后，任务完成前提交该股指标，不必等待全市场轮询。
-                # 只有监控页显式重算才强制回放，普通同步沿用递推状态。
+                # 显式强刷重放，普通同步沿用递推状态。
                 from ..scoring.config import Rules
                 from ..scoring.store import calculate, version_row
 
@@ -1927,7 +2026,7 @@ def run(cfg, task):
                             Rules.model_validate(active["config"]),
                             date.fromisoformat(task["payload"]["daily_end"]),
                             [symbol],
-                            rebuild=task["payload"].get("rebuild_technical", False),
+                            rebuild=force or task["payload"].get("rebuild_technical", False),
                             technical_counts=item,
                             authorized=set(symbols) if custom_pool else None,
                         )
@@ -2063,7 +2162,7 @@ def run(cfg, task):
                     with cfg.db() as db:
                         guard(db, task, progress)
                         calendar_window = (
-                            calendars.missing_window(db, market, source, start, window_end)
+                            ((start, window_end) if force else calendars.missing_window(db, market, source, start, window_end))
                             if ds == "日历" and source != "csv" else None
                         )
                         cursors = (
@@ -2072,18 +2171,24 @@ def run(cfg, task):
                             else _read_cursors(db, cursor_dataset, market, symbols)
                         )
 
+                        missing = {}
+                        if (mode == "history" and cursors and start <= window_end
+                                and strategy_of(ds) in ("watermark_7d", "watermark_3d", "period_upsert")
+                                and ds not in ("日线", "估值", "交易状态", "资金分档")):
+                            missing = modes.missing(db, cursor_dataset, market, symbols, start, window_end)
                         gaps = None
                         if source == "local" and ds == "筹码分布" and not force:
                             gaps = indicators.chip_ranges(db, symbol, start, window_end)
                         if initialize and ds == "交易状态" and source == "baostock":
                             gaps = status_missing.get(symbol)
-                        if (recurring or single or (wide and task["payload"].get("fill"))) and (ds in ("估值", "资金分档") or (
+                        if (mode and symbol or recurring or single or (wide and task["payload"].get("fill"))) and (ds in ("估值", "资金分档") or (
                             ds == "交易状态" and source == "baostock"
                         )):
                             gaps = universe.scheduled_gaps(
-                                db, ds, symbol, gap_start, gap_end, single=single, force=force,
+                                db, ds, symbol, gap_start, gap_end, single=not wide, force=force,
+                                incremental=mode == "incremental", revision=revision,
                             )
-                        if (recurring or single or (wide and task["payload"].get("fill"))) and ds in (
+                        if not mode and (recurring or single or (wide and task["payload"].get("fill"))) and ds in (
                             "复权因子", "股本", "指标", "财报头", "财报原项", "预告快报", "分部经营", *STATEMENTS,
                         ):
                             limit = gap_end if single and ds in ("复权因子", "股本", "指标") else end
@@ -2092,7 +2197,7 @@ def run(cfg, task):
                                 cursors.get(symbol, (None, None)),
                             )
                         last_observed = None
-                        if (strategy_of(ds) == "period_upsert" and symbol and symbol in cursors
+                        if (not mode and strategy_of(ds) == "period_upsert" and symbol and symbol in cursors
                                 and gaps is None and not latest_only):
                             last_observed = db.execute(
                                 f'SELECT max(business_date) AS day FROM "{table_name(ds)}" '
@@ -2154,6 +2259,16 @@ def run(cfg, task):
                     elif (source in ("tencent", "sina") and ds == "行情快照") or (source == "tencent" and ds == "交易状态"):
                         # 休市时返回最近交易日的快照，按真实报价日期去重。
                         window_groups[(end - timedelta(days=7), end)] = symbols
+                    elif mode in ("history", "incremental") and strategy_of(ds) in (
+                        "watermark_7d", "watermark_3d", "period_upsert",
+                    ):
+                        for sym in symbols or [""]:
+                            bounds = cursors.get(sym, (None, None))
+                            intervals = missing.get(sym, modes.windows(mode, start, window_end, *bounds, revision))
+                            for interval in intervals:
+                                group = window_groups.setdefault(interval, [])
+                                if sym:
+                                    group.append(sym)
                     elif not symbols:
                         earliest, latest = cursors.get("", (None, None))
                         for lo, hi in incremental_ranges(ds, start, window_end, earliest, latest):
@@ -2196,6 +2311,7 @@ def run(cfg, task):
                     batch_by_key: dict[str, dict] = {}
                     completed_windows = []
                     # 每个窗口独立确认。任意窗口缺乏明确证据时保留原有 no_data。
+                    cache.pop("covered", None)
                     all_empty = True
                     for (win_start, win_end), win_symbols in window_groups.items():
                         cache.pop("confirmed_empty", None)
@@ -2269,7 +2385,7 @@ def run(cfg, task):
                     if not batch and not dividends:
                         if all_empty:
                             item.pop("error", None)
-                            item["skipped"] = "confirmed_empty"
+                            item["skipped"] = "covered" if cache.pop("covered", False) else "confirmed_empty"
                             backoff.record(source, ds, None)
                             break
                         raise ValueError("no_data")

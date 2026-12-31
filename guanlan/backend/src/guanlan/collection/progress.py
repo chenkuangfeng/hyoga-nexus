@@ -9,6 +9,7 @@ class DatasetProgress:
     def __init__(
         self, parts: list, history_index: int, recurring: bool, daily: set[str]
     ):
+        self.checkpoint = 0
         self.rows = {}
         self.keys = []
         self.item = None
@@ -40,6 +41,7 @@ class DatasetProgress:
     def begin(self, index: int, item: dict) -> None:
         """切换时结算上一项，覆盖主循环中提前 continue 的路径。"""
         self.finish()
+        self.index = index
         self.row = self.rows[self.keys[index]]
         self.item = item
         self.started = monotonic()
@@ -58,6 +60,9 @@ class DatasetProgress:
             if item.get("skipped")
             else "success"
         )
+        # 只跨过连续完成的单元，失败或中断后依靠实收再查缺。
+        if status != "failed" and self.index == self.checkpoint:
+            self.checkpoint += 1
         row[status] += 1
         if item.get("error") == "no_data":
             row["empty"] = row.get("empty", 0) + 1
