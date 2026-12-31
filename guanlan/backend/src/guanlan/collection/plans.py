@@ -11,7 +11,7 @@ from .. import schedules
 from ..market.windows import ZONE
 from ..service import audit
 from . import engine, modes, pools
-from .catalog import GROUPS, Selection, supported
+from .catalog import GROUPS, OWNER, Selection, supported
 from .tables import table_name
 
 NAMES = {
@@ -391,7 +391,7 @@ def recent_jobs(db, code=None, days=7):
         SELECT id,batch_id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,
         payload ? 'quote_members' AS watchlist_refresh,trigger_type,created,finished_at,
         state,generation,progress,dataset_progress,result,error,
-        payload->'stock_plans' AS stock_plans,
+        payload->'stock_plans' AS stock_plans,payload->'stock_policies' AS stock_policies,
         payload->>'plan_code' AS plan_code,payload->'selection'->'datasets' AS datasets
         FROM job JOIN recent USING(id) WHERE pos<=30 ORDER BY id DESC""",
         args,
@@ -401,6 +401,7 @@ def recent_jobs(db, code=None, days=7):
         plan = row.pop("plan_code")
         datasets = row.pop("datasets") or []
         stock = row.pop("stock_plans")
+        policies = row.pop("stock_policies") or {}
         if stock:
             row["plan_codes"] = stock
         elif plan:
@@ -415,6 +416,20 @@ def recent_jobs(db, code=None, days=7):
             ) or [DEFAULT[owner]]
         else:
             row["plan_codes"] = []
+        # 自选同步可以同时执行多个计划。按提交时的逐项来源组归属，不能按整单展示。
+        if len(row["plan_codes"]) > 1:
+            mapping = {}
+            for ds in datasets:
+                group = policies.get(ds, {}).get("group") or owner or OWNER.get(ds)
+                if group in DEFAULT:
+                    mapping[ds] = category(group, ds)
+            if code:
+                mapping = {ds: plan for ds, plan in mapping.items() if plan == code}
+                row["plan_codes"] = [code]
+                for field in ("dataset_progress", "result"):
+                    if row[field]:
+                        row[field] = [item for item in row[field] if item.get("dataset") in mapping]
+            row["dataset_plans"] = mapping
     return rows
 
 

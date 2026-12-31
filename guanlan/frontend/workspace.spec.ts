@@ -147,6 +147,11 @@ async function workspaceScenario(page: Page, logsOnly = false) {
       error: null,
     },
   ];
+  if (logsOnly) jobs.push({
+    ...jobs[0], id: 99, schedule_code: null, plan_codes: ["base", "finance"],
+    dataset_plans: { "股本": "base", "利润表": "finance" },
+    result: [{dataset: "股本", symbol: "SH.600001"}, {dataset: "利润表", symbol: "SH.600001", error: "no_data"}],
+  });
   const schedules: any[] = [
     {
       code: "realtime",
@@ -622,7 +627,9 @@ async function workspaceScenario(page: Page, logsOnly = false) {
     }
     if (path === "plans/live/logs") {
       historyReads++;
-      return route.fulfill({ json: jobs.filter((job) => job.schedule_code === "realtime") });
+      return route.fulfill({ json: jobs.filter((job) => job.schedule_code === "realtime").map(job => ({
+        ...job, plan_codes: ["live"], dataset_plans: { "实时行情": "live", "交易状态": "live" }
+      })) });
     }
     if (/^jobs\/[0-9]+$/.test(path)) {
       const job = jobs.find((j) => j.id === Number(path.split("/")[1]));
@@ -634,6 +641,7 @@ async function workspaceScenario(page: Page, logsOnly = false) {
         schedules.find((s) => s.code === job.schedule_code).active_job = null;
       }
       return route.fulfill({ json: { ...job, dataset_progress: [
+        { dataset: "利润表", phase: null, total: 1, success: 0, failed: 1, skipped: 0, seconds: 1, issues: [] },
         { dataset: "实时行情", phase: null, unit: "批", total: 3, success: 1, skipped: 0,
           failed: 0, seconds: 2, current: "SH.600519", provider: "tencent",
           issues: [{ provider: "tencent", reason: "retry", count: 2 },
@@ -777,6 +785,10 @@ async function workspaceScenario(page: Page, logsOnly = false) {
     for (const metric of ["日线", "复权因子", "分钟"]) {
       await expect(page.getByRole("cell", {name: metric, exact: true})).toHaveCount(1);
     }
+    const capitalRow = page.getByRole("row").filter({hasText: "股本"});
+    await expect(capitalRow).toContainText("基础数据");
+    await expect(capitalRow).not.toContainText("finance");
+    await expect(page.getByRole("row").filter({hasText: "利润表"})).not.toContainText("基础数据");
     await expect(page.locator(".ant-table-row-expand-icon")).toHaveCount(0);
     await page.goto(previewUrl! + "/#/jobs");
     const pricesRow = page.locator('tr[data-row-key="close"]');
@@ -796,7 +808,7 @@ async function workspaceScenario(page: Page, logsOnly = false) {
     await expect(history.getByRole("row").filter({hasText:"交易状态"})).toContainText("42");
     await expect(history.getByText(/请求重试 × 2/)).toBeVisible();
     await expect(history.locator('[role="progressbar"], .ant-table-row-expand-icon')).toHaveCount(0);
-    await expect(history.getByText(/全市场行情|板块数据|指标进度|采集明细/)).toHaveCount(0);
+    await expect(history.getByText(/全市场行情|板块数据|指标进度|采集明细|利润表/)).toHaveCount(0);
     const historyStart = progressReads;
     await expect.poll(() => progressReads, { timeout: 8000 }).toBeGreaterThan(historyStart + 1);
     expect(historyReads).toBe(1);

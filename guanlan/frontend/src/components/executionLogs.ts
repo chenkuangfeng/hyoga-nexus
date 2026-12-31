@@ -93,10 +93,21 @@ export function useLogRows(jobs: Job[]) {
     const metrics = progress?.length
       ? datasetRows(progress)
       : legacyMetrics(job);
-    return (metrics.length ? metrics : [undefined]).map((metric, i) => ({
-      job,
-      metric,
-      first: i === 0,
-    }));
+    // 单任务轮询返回全部指标，仍须沿用列表接口给出的计划范围。
+    const visible =
+      job.dataset_plans && job.plan_codes?.length === 1
+        ? metrics.filter(
+            (metric) =>
+              job.dataset_plans?.[metric.dataset] === job.plan_codes?.[0],
+          )
+        : metrics;
+    return (visible.length ? visible : [undefined]).map((metric, i) => {
+      const plan = metric && job.dataset_plans?.[metric.dataset];
+      return {
+        job: plan ? { ...job, plan_codes: [plan] } : job,
+        metric,
+        first: i === 0,
+      };
+    });
   });
 }

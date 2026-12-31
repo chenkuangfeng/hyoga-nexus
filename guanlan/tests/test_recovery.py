@@ -321,3 +321,29 @@ def test_plan_log_window(cfg):
             {"dataset": "日线", "market": "SH", "symbol": "SH.600519", "error": True}
         ]
         assert all(r["result"] for r in plans.recent_jobs(db))
+
+
+def test_stock_log_plan_scope(cfg):
+    """单股跨计划任务在全局仅出现一次，按计划查询只返回所属指标及异常。"""
+    from guanlan.collection import plans
+    from psycopg.types.json import Jsonb
+
+    groups = {"股本": "reference", "利润表": "reports", "估值": "reports"}
+    payload = {"stock_plans": ["base", "finance", "close"], "stock_symbol": "SH.600519",
+               "selection": {"datasets": list(groups)},
+               "stock_policies": {ds: {"group": group} for ds, group in groups.items()}}
+    items = [{"dataset": ds, "error": "no_data" if ds == "利润表" else None} for ds in groups]
+    with cfg.db() as db:
+        db.execute("""INSERT INTO job(kind,request_key,payload,state,dataset_progress,result)
+                    VALUES ('collection','mixed',%s,'partial',%s,%s)""",
+                   (Jsonb(payload), Jsonb(items), Jsonb(items)))
+        row, = plans.recent_jobs(db)
+        assert row["dataset_plans"] == {"股本": "base", "利润表": "finance", "估值": "close"}
+        assert "stock_policies" not in row
+        for item in items:
+            ds = item["dataset"]
+            code = row["dataset_plans"][ds]
+            scoped, = plans.recent_jobs(db, code)
+            assert scoped["plan_codes"] == [code]
+            assert scoped["dataset_plans"] == {ds: code}
+            assert scoped["dataset_progress"] == scoped["result"] == [item]

@@ -95,6 +95,7 @@ export interface SchedulePreviewResult {
 export interface Job {
   batch_id?: number;
   plan_codes?: string[];
+  dataset_plans?: Record<string, string>;
   research?: { market: string; slot: string; detail: string };
   dataset_progress?: DatasetProgress[] | null;
   stock_symbol?: string | null;
