@@ -45,7 +45,7 @@ export function Activity({
               key={name}
               loading={seats.isLoading}
               title={name + "动向 · 净额（万元）"}
-              extra={<a href="#/hot-money/profiles">游资看板</a>}
+              extra={<a href="#/hot-money/profiles">游资资料</a>}
             >
               <Bars
                 signed

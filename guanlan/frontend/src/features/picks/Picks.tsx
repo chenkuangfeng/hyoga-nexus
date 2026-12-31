@@ -58,7 +58,7 @@ export function Picks() {
         </Flex>
       </Card>
       {tab === "龙虎榜原始报告" ? (
-        <DragonPage section="selected" active />
+        <DragonPage active />
       ) : (
         <>
           {q.error && <Alert message={q.error.message} />}

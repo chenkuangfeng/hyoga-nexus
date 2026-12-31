@@ -138,12 +138,12 @@ class Source:
             rows.sort(key=lambda r: (r["day"], r["symbol"]))
         return rows
 
-    def bars(self, symbols, full=False):
+    def bars(self, symbols, full=False, *, start=None):
         """只使用非停牌且有成交的原始行情，收益优先取来源提供的同口径涨幅。"""
         result = defaultdict(dict)
         previous = dict(zip(self.days[1:], self.days[:-1], strict=True))
         fields = "opening,closing,high,low,volume,amount,turnover,previous_close,reference_price,change_pct"
-        for r in self.facts("日线", symbols, self.days[-61:][0], fields, full=full):
+        for r in self.facts("日线", symbols, start or self.days[-61:][0], fields, full=full):
             if not (r["volume"] or 0) > 0 or r["day"] not in self.days:
                 continue
             ref = r["reference_price"] or r["previous_close"]

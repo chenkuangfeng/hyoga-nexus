@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "../../api";
 import { Annotation, type Alias } from "./Annotation";
-import { Board, amount } from "./Board";
+import { Performance, fiveDay, percent } from "./Performance";
 import { useState } from "react";
 import {
   Alert,
@@ -10,6 +10,7 @@ import {
   Drawer,
   Flex,
   Input,
+  Select,
   Segmented,
   Statistic,
   Table,
@@ -18,26 +19,44 @@ import {
 import { usePanel, type Seat, type RecordSeat } from "../overview/data";
 import { Bars, sums } from "../shared/Charts";
 
-/** 交易日窗口直接读取披露，独立于历史研究发布是否成功。 */
-export function Dashboard({
-  market,
-  profile,
-}: {
-  market: string;
-  profile: boolean;
-}) {
+import { amount, RecentBuys, StockEvidence } from "./StockEvidence";
+/** 单一游资资料入口，切换市场时清空上一个市场的选中席位。 */
+export function ProfilesPage() {
+  const [market, setMarket] = useState("SH");
+  return (
+    <Card
+      title="游资资料"
+      extra={
+        <Select
+          aria-label="市场"
+          value={market}
+          onChange={setMarket}
+          options={["SH", "SZ", "BJ"].map((value, i) => ({
+            value,
+            label: ["沪市", "深市", "北交所"][i],
+          }))}
+        />
+      }
+    >
+      <Directory key={market} market={market} />
+    </Card>
+  );
+}
+
+function Directory({ market }: { market: string }) {
   const [day, onDay] = useState(""),
     [window, setWindow] = useState(20),
     [code, setCode] = useState<string>(),
     [side, setSide] = useState("全部"),
+    [entry, setEntry] = useState<RecordSeat>(),
     [rows, setRows] = useState<Seat[]>(),
     [search, setSearch] = useState(""),
     [mode, modeChange] = useState("全部席位");
-  const query = usePanel("seats", market, day, window, true);
+  const query = usePanel("profiles", market, day, window, true);
   const data = query.data,
     all = data?.seats ?? [],
     profiles = data?.profiles ?? [];
-  const stamp = day || data?.latest || "";
+  const stamp = day || data?.day || "";
   const client = useQueryClient();
   const following = useQuery({
     queryKey: ["dragon", "following"],
@@ -56,7 +75,10 @@ export function Dashboard({
     <Button
       size="small"
       disabled={!following.data || follow.isPending}
-      onClick={() => follow.mutate(key)}
+      onClick={(e) => {
+        e.stopPropagation();
+        follow.mutate(key);
+      }}
     >
       {favorites.includes(key) ? "取消关注" : "+ 关注"}
     </Button>
@@ -82,9 +104,7 @@ export function Dashboard({
     setRows(undefined);
     setCode(undefined);
   };
-  const matches = code
-    ? all.filter((r) => r.code === current)
-    : all.filter((r) => r.day === (day || data?.latest));
+  const matches = current ? all.filter((r) => r.code === current) : [];
   const sampled = history.filter((r) => r.streak != null);
   const common = new Set(
     matches.filter((r) => r.net > 0).map((r) => r.day + r.symbol),
@@ -93,7 +113,7 @@ export function Dashboard({
     (r) =>
       r.code && r.code !== current && r.net > 0 && common.has(r.day + r.symbol),
   );
-  const visible = (code ? history : matches).filter(
+  const visible = history.filter(
     (r) =>
       side === "全部" ||
       (side === "净买"
@@ -136,7 +156,14 @@ export function Dashboard({
         },
         {
           title: "证券",
-          render: (_, r) => <a href={"#/market/" + r.symbol}>{r.symbol}</a>,
+          render: (_, r) =>
+            r.code === code ? (
+              <Button type="link" onClick={() => setEntry(r)}>
+                {r.symbol}
+              </Button>
+            ) : (
+              <a href={"#/market/" + r.symbol}>{r.symbol}</a>
+            ),
         },
         { title: "营业部", render: (_, r) => r.name + " " + (r.label ?? "") },
         { title: "买入（万）", render: (_, r) => amount(r.buy) },
@@ -148,11 +175,7 @@ export function Dashboard({
   );
   const details = (
     <>
-      <Card
-        size="small"
-        loading={query.isLoading}
-        title={code ? (matches[0]?.name ?? "席位概览") : "单日榜 · 可核验披露"}
-      >
+      <Card size="small" loading={query.isLoading} title="可核验资金 · 万元">
         <div className="gl-stats">
           {Object.entries({
             涉及股票: stocks.length,
@@ -160,7 +183,7 @@ export function Dashboard({
             "买入（万）": matches.reduce((n, r) => n + r.buy, 0) / 1e4,
             "卖出（万）": matches.reduce((n, r) => n + r.sell, 0) / 1e4,
             "净额（万）": matches.reduce((n, r) => n + r.net, 0) / 1e4,
-            机构披露: matches.filter((r) => r.name.includes("机构专用")).length,
+            净买次数: active?.buys ?? 0,
           }).map(([title, v]) => (
             <Statistic
               key={title}
@@ -175,25 +198,16 @@ export function Dashboard({
           <Bars
             signed
             points={sums(
-              code ? matches : all,
+              matches,
               (r) => r.day,
               (r) => r.net / 1e4,
             )
               .sort((a, b) => a.label.localeCompare(b.label))
               .slice(-7)}
-            onPick={(p) =>
-              setRows((code ? matches : all).filter((r) => r.day === p.label))
-            }
+            onPick={(p) => setRows(matches.filter((r) => r.day === p.label))}
           />
         </Card>
         {chart("个股资金博弈", (r) => r.symbol)}
-        {code
-          ? chart("近期参与原因 · 首项", (r) => r.reasons[0] || "其他")
-          : chart(
-              "活跃营业部",
-              (r) => r.name,
-              matches.filter((r) => !!r.code),
-            )}
         <Card size="small" title="上榜原因 · 按股票去重">
           <Bars
             points={[...new Set(matches.flatMap((r) => r.reasons))]
@@ -266,16 +280,14 @@ export function Dashboard({
     <Flex vertical gap={12}>
       <Flex align="center" wrap gap={12}>
         <Input
-          aria-label="上榜日期"
+          aria-label="截至日期"
           type="date"
           style={{ width: 165 }}
           value={day}
           onChange={(e) => changeDay(e.target.value)}
         />
-        <Button onClick={() => changeDay("")}>最新披露</Button>
-        <Tag>
-          {profile && data ? data.start + " 至 " + data.day : stamp || "无披露"}
-        </Tag>
+        <Button onClick={() => changeDay("")}>最新交易日</Button>
+        <Tag>{data ? data.start + " 至 " + data.day : stamp || "无披露"}</Tag>
         <Segmented
           value={window}
           onChange={(v) => {
@@ -287,25 +299,20 @@ export function Dashboard({
             value,
           }))}
         />
-        {profile && (
-          <>
-            <Button
-              type="primary"
-              loading={query.isFetching}
-              onClick={() => {
-                setRows(undefined);
-                void query.refetch();
-              }}
-            >
-              重新量化
-            </Button>
-            <Button disabled>AI 评判 · 待接入</Button>
-            {data && (
-              <small>
-                计算于 {new Date(query.dataUpdatedAt).toLocaleTimeString()}
-              </small>
-            )}
-          </>
+        <Button
+          type="primary"
+          loading={query.isFetching}
+          onClick={() => {
+            setRows(undefined);
+            void query.refetch();
+          }}
+        >
+          刷新资料
+        </Button>
+        {data && (
+          <small>
+            计算于 {new Date(query.dataUpdatedAt).toLocaleTimeString()}
+          </small>
         )}
       </Flex>
       {(following.error || follow.error) && (
@@ -331,99 +338,130 @@ export function Dashboard({
           }
         />
       )}
-      {!profile && data && (
-        <Board
-          key={stamp}
-          data={data}
-          day={stamp}
-          open={setCode}
-          onDay={changeDay}
-        />
-      )}
-      {profile && (
-        <Card size="small" title="游资分析 · 单日榜" loading={query.isLoading}>
-          <Flex wrap gap={12}>
-            <Segmented
-              options={["全部席位", "我的关注"]}
-              value={mode}
-              onChange={modeChange}
-            />
-            <Input
-              allowClear
-              placeholder="搜索席位、别名或代码"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              style={{ width: 250 }}
-            />
-          </Flex>
-          <p>
-            按席位代码统计，不能确认个人身份。活跃分满分 100，活跃日占比 50
-            分，覆盖 10 股得满 30 分，20 条记录得满 20
-            分，均按比例计分。仅代表披露活跃程度。
-          </p>
-          <Table
-            key={mode + search}
-            size="small"
-            rowKey="code"
-            dataSource={listed}
-            pagination={{ pageSize: 10, showSizeChanger: false }}
-            scroll={{ x: 790 }}
-            columns={[
-              {
-                title: "游资 / 席位",
-                render: (_, r) => (
-                  <a onClick={() => setCode(r.code)}>
-                    {r.label && <Tag color="blue">{r.label}</Tag>}
-                    {r.name} · {r.code}
-                  </a>
-                ),
-              },
-              {
-                title: "活跃分",
-                sorter: (a, b) => a.score - b.score,
-                render: (_, r) => <b style={{ color: "#3375cc" }}>{r.score}</b>,
-              },
-              {
-                title: "交易风格",
-                render: (_, r) => (
-                  <>
-                    <Tag>{r.direction}</Tag>
-                    {r.styles.map((t) => (
-                      <Tag color="blue" key={t}>
-                        {t}
-                      </Tag>
-                    ))}
-                  </>
-                ),
-              },
-              { title: "活跃日", dataIndex: "active" },
-              { title: "股票", dataIndex: "stocks" },
-              { title: "记录", dataIndex: "count" },
-              {
-                title: "净买 / 可核验",
-                render: (_, r) => r.buys + " / " + r.known,
-              },
-              { title: "最近上榜", dataIndex: "day" },
-              { title: "关注", render: (_, r) => star(r.code) },
-            ]}
+      <Card size="small" title="席位档案" loading={query.isLoading}>
+        <Flex wrap gap={12}>
+          <Segmented
+            options={["全部席位", "我的关注"]}
+            value={mode}
+            onChange={modeChange}
           />
-          {mode === "我的关注" &&
-            favorites
-              .filter(
-                (k) =>
-                  !profiles.some((r) => r.code === k) && k.includes(search),
-              )
-              .map((k) => (
-                <p key={k}>
-                  {k} · 窗口无单日样本 {star(k)}
-                </p>
-              ))}
-        </Card>
-      )}
+          <Input
+            allowClear
+            placeholder="搜索网名、营业部或席位代码"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ width: 250 }}
+          />
+        </Flex>
+        <p>
+          网名来自人工标注，营业部不等同于个人。胜率为净买后 5
+          个交易日股价上涨的样本比例。活跃分满分 100，活跃日占比 50 分，覆盖 10
+          股得满 30 分，20 条记录得满 20 分，均按比例计分。仅代表披露活跃程度。
+        </p>
+        <Table
+          key={mode + search}
+          size="small"
+          rowKey="code"
+          dataSource={listed}
+          pagination={{ pageSize: 10, showSizeChanger: false }}
+          scroll={{ x: 1210 }}
+          onRow={(r) => ({
+            onClick: () => {
+              setSide("全部");
+              setCode(r.code);
+            },
+            style: { cursor: "pointer" },
+          })}
+          columns={[
+            {
+              title: "游资网名",
+              fixed: "left",
+              width: 135,
+              render: (_, r) => (
+                <Button
+                  type="link"
+                  style={{
+                    padding: 0,
+                    maxWidth: "100%",
+                    whiteSpace: "normal",
+                    height: "auto",
+                  }}
+                >
+                  {r.label || "待标注"}
+                </Button>
+              ),
+            },
+            {
+              title: "所属营业部",
+              width: 215,
+              render: (_, r) => (
+                <div>
+                  {r.name}
+                  <br />
+                  <small>{r.code}</small>
+                </div>
+              ),
+            },
+            {
+              title: "5 日胜率",
+              sorter: (a, b) =>
+                (fiveDay(a)?.positive ?? -1) - (fiveDay(b)?.positive ?? -1),
+              render: (_, r) => (
+                <>
+                  {percent(fiveDay(r)?.positive)}
+                  <br />
+                  <small>{fiveDay(r)?.samples ?? 0} 个样本</small>
+                </>
+              ),
+            },
+            {
+              title: "游资评分",
+              sorter: (a, b) => a.score - b.score,
+              render: (_, r) => <b style={{ color: "#3375cc" }}>{r.score}</b>,
+            },
+            {
+              title: "游资风格",
+              render: (_, r) => (
+                <>
+                  <Tag>{r.direction}</Tag>
+                  {r.styles.map((t) => (
+                    <Tag color="blue" key={t}>
+                      {t}
+                    </Tag>
+                  ))}
+                </>
+              ),
+            },
+            { title: "活跃日", dataIndex: "active" },
+            { title: "股票", dataIndex: "stocks" },
+            { title: "记录", dataIndex: "count" },
+            {
+              title: "净买 / 可核验",
+              render: (_, r) => r.buys + " / " + r.known,
+            },
+            { title: "最近上榜", dataIndex: "day" },
+            { title: "关注", render: (_, r) => star(r.code) },
+          ]}
+        />
+        {mode === "我的关注" &&
+          favorites
+            .filter(
+              (k) => !profiles.some((r) => r.code === k) && k.includes(search),
+            )
+            .map((k) => (
+              <p key={k}>
+                {k} · 窗口无单日样本 {star(k)}
+              </p>
+            ))}
+      </Card>
       <Drawer
         width={910}
         open={!!code}
-        title={active?.name || code}
+        title={
+          active
+            ? [active.label || "待标注", active.name, active.code].join(" · ")
+            : code
+        }
         onClose={() => setCode(undefined)}
         extra={code && star(code)}
       >
@@ -445,18 +483,19 @@ export function Dashboard({
                   可核验 {active?.known ?? 0} / {active?.count ?? 0}
                 </Tag>
               </Flex>
-              <p>
+              <details>
+                <summary>风格判定依据</summary>
                 至少 3 条可核验记录，净买或净卖占比达到 65%
                 时标记偏向。净买且匹配涨停板型 {active?.boards ?? 0} 条，至少 3
                 条且同一板型达到 65% 才标记偏好。至少 5
                 条记录时，重复参与比例（1 − 股票数 / 记录数）达到 40%
                 标记重复参与，至多 10% 标记多股分散。金额单位为万元。
-              </p>
+              </details>
 
               {aliases.data && (
                 <details>
                   <summary>
-                    研究别名 · {aliases.data[code]?.label || "添加标注"}
+                    网名与标注依据 · {aliases.data[code]?.label || "添加标注"}
                   </summary>
                   <Annotation
                     key={code + stamp}
@@ -474,10 +513,17 @@ export function Dashboard({
               )}
             </>
           )}
-          {active ? details : <p>当前窗口无可评分的单日记录。</p>}
+          {active ? (
+            <>
+              <RecentBuys history={history} open={setEntry} />
+              <Performance profile={active} />
+              {details}
+            </>
+          ) : (
+            <p>当前窗口无可评分的单日记录。</p>
+          )}
         </Flex>
       </Drawer>
-      {!profile && !code && details}
       <Drawer
         width={850}
         open={!!rows}
@@ -486,6 +532,15 @@ export function Dashboard({
       >
         {table(rows ?? [])}
       </Drawer>
+      {entry && (
+        <StockEvidence
+          entry={entry}
+          history={history}
+          market={market}
+          end={stamp}
+          close={() => setEntry(undefined)}
+        />
+      )}
     </Flex>
   );
 }

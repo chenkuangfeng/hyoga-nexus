@@ -3,7 +3,7 @@
 from collections import defaultdict
 from datetime import date
 
-from ..review.seats import disclosures, is_interval
+from ..review.seats import disclosures, is_interval, performance
 
 
 def profiles(records, days):
@@ -65,7 +65,7 @@ def profiles(records, days):
     return sorted(result, key=lambda r: (-r["score"], r["code"]))
 
 
-def snapshot(source, start, requested=None):
+def snapshot(source, start, requested=None, *, with_performance=False):
     """按代码和日期区间解析人工标注，保留原始证据及缺口。"""
     events = source.read("龙虎榜", start=start)
     entries = source.read("席位", start=start)
@@ -139,6 +139,9 @@ def snapshot(source, start, requested=None):
                 },
                 label=alias.get("label"),
                 evidence=alias.get("evidence"),
+                stock_name=((item.get("extra") or {}).get("raw_pool") or {}).get(
+                    "name"
+                ),
                 theme=item.get("reason") or item.get("industry"),
                 streak=item.get("streak"),
                 turnover=item.get("turnover"),
@@ -146,6 +149,33 @@ def snapshot(source, start, requested=None):
             )
         )
     latest = max((r["business_date"] for r in events), default=None)
+    if with_performance:
+        # 资料页单独批量查询净买标的，市场总览无需扫描日线。
+        days = [d for d in source.days if d >= start]
+        positions = {d: i for i, d in enumerate(days)}
+        groups = defaultdict(list)
+        for r in result:
+            if r["code"] and r["net"] > 0:
+                groups[r["code"]].append(r)
+        symbols = {r["symbol"] for rows in groups.values() for r in rows}
+        bars = source.bars(symbols, full=True, start=start)
+        items = profiles(result + partial, len(days))
+        for item in items:
+            code = item["code"]
+            current = next(
+                (a for a in labels[code] if a["since"] <= source.day <= a["until_day"]),
+                {},
+            )
+            item["label"] = current.get("label")
+            item["performance"] = performance(groups[code], days, bars, positions)
+        return {
+            "profiles": items,
+            "seats": result,
+            "partial": partial,
+            "days": len(days),
+            "latest": latest,
+            "pool_days": len({day for day, _ in pools}),
+        }
     # 原始名次和净额分开。即使无法确认另一侧金额，仍可查看该方向的实际披露。
     selected = requested or latest
     reasons = {
@@ -183,9 +213,15 @@ def snapshot(source, start, requested=None):
         values = changes[symbol]
         stock["change"] = next(iter(values)) if len(values) == 1 else None
     days = len([d for d in source.days if d >= start])
+    intervals = {
+        e["event_id"]
+        for e in events
+        if e["business_date"] == selected and is_interval(e, e["reason"])
+    }
     rankings = [
         {
             "event": r["event_id"],
+            "interval": r["event_id"] in intervals,
             "symbol": r["symbol"],
             "reason": reasons[r["event_id"]],
             "side": r["side"],

@@ -21,7 +21,7 @@ def router(authenticated):
         market: Literal["SH", "SZ", "BJ"] = "SH",
         day: date | None = None,
         section: Literal[
-            "market", "seats", "capital", "holders", "index", "members"
+            "market", "seats", "profiles", "capital", "holders", "index", "members"
         ] = "market",
         subject: str = "",
         window: Literal["1", "5", "20", "60", "120", "250"] = "20",
@@ -39,7 +39,11 @@ def router(authenticated):
         start = source.days[-int(window) :][0]
 
         def read(ds, fields, lo=start):
-            return source.read(ds, fields="business_date AS stamp," + fields, start=lo)
+            return source.read(
+                ds,
+                fields="business_date,provider,business_date AS stamp," + fields,
+                start=lo,
+            )
 
         data = {}
         if section == "market":
@@ -60,8 +64,8 @@ def router(authenticated):
             ]
         elif section == "capital":
             data["flows"] = read("资金分档", "security_id,bucket,net", source.day)
-        elif section == "seats":
-            data = snapshot(source, start, day)
+        elif section in ("seats", "profiles"):
+            data = snapshot(source, start, day, with_performance=section == "profiles")
         elif section == "index":
             data["indexes"] = read("指数", "index_id,name,close,prev_close,amount")
             if market != "BJ":
@@ -100,7 +104,7 @@ def router(authenticated):
             data["holders"] = []
             for r in read(
                 "股东机构",
-                "security_id,holder,shares,change,report_period,extra,provider",
+                "security_id,holder,shares,change,report_period,extra",
                 date.min,
             ):
                 if not any(

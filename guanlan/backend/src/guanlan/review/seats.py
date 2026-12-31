@@ -133,6 +133,37 @@ def graph(rows):
     ]
 
 
+def performance(facts, days, bars, positions):
+    """按单日净买后的完整开市序列计算上涨比例，缺行情不计入有效样本。"""
+    # 严格截断到本版复盘日，只衡量历史净买披露在已到期窗口的表现。
+    stats = []
+    for period in (1, 3, 5, 10):
+        eligible = 0
+        results = []
+        for row in facts:
+            i = positions.get(row["day"])
+            if i is None or (row["net"] or 0) <= 0 or i + period >= len(days):
+                continue
+            eligible += 1
+            seq = [
+                bars.get(d, {}).get(row["symbol"], {}).get("change_pct")
+                for d in days[i + 1 : i + 1 + period]
+            ]
+            if None not in seq:
+                results.append(prod(1 + x for x in seq) - 1)
+        stats.append(
+            {
+                "period": period,
+                "eligible": eligible,
+                "samples": len(results),
+                "mean": avg(results),
+                "median": median(results) if results else None,
+                "positive": avg(x > 0 for x in results),
+            }
+        )
+    return stats
+
+
 def profiles(rows, days, pools, bars, themes, window):
     """按当日可见样本构建十三类观察指标。未知条件不进入分母。"""
     by_seat = defaultdict(list)
@@ -244,35 +275,6 @@ def profiles(rows, days, pools, bars, themes, window):
         )
         return stats
 
-    def performance(facts):
-        # 严格截断到本版复盘日，只衡量历史净买披露在已到期窗口的表现。
-        stats = []
-        for period in (1, 3, 5, 10):
-            eligible = 0
-            results = []
-            for row in facts:
-                i = positions[row["day"]]
-                if row["net"] <= 0 or i + period >= len(days):
-                    continue
-                eligible += 1
-                seq = [
-                    bars.get(d, {}).get(row["symbol"], {}).get("change_pct")
-                    for d in days[i + 1 : i + 1 + period]
-                ]
-                if None not in seq:
-                    results.append(prod(1 + x for x in seq) - 1)
-            stats.append(
-                {
-                    "period": period,
-                    "eligible": eligible,
-                    "samples": len(results),
-                    "mean": avg(results),
-                    "median": median(results) if results else None,
-                    "positive": avg(x > 0 for x in results),
-                }
-            )
-        return stats
-
     reports = []
     for code, facts in by_seat.items():
         chosen = [r for r in facts if r["day"] in days[-window:]]
@@ -305,7 +307,7 @@ def profiles(rows, days, pools, bars, themes, window):
                 "styles": measure(facts, days[-window:]),
                 "drift": recent,
                 "history": chosen,
-                "performance": performance(chosen),
+                "performance": performance(chosen,days,bars,positions),
             }
         )
     for name in {s["name"] for row in reports for s in row["styles"]}:

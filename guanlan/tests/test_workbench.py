@@ -163,6 +163,8 @@ def test_seats(cfg):
         c.post("login", json={"password": "test-password"})
         data = c.get("overview?section=seats&window=20").json()
         assert data["latest"] == str(day) and data["seats"]
+        assert c.get("overview?section=market").is_success
+        assert not any(r["interval"] for r in data["rankings"])
         assert all(row["net"] is not None for row in data["seats"])
         assert {row["side"] for row in data["rankings"]} == {"buy", "sell"}
         assert all(row["rank"] == 1 for row in data["rankings"])
@@ -172,11 +174,16 @@ def test_seats(cfg):
         assert data["profiles"][0]["score"] == 73
         assert data["profiles"][0]["direction"] == "偏净买"
         assert data["profiles"][0]["styles"] == ["重复参与", "首板为主"]
+        profile=c.get("overview?section=profiles&window=20").json()["profiles"][0]
+        assert [x["samples"] for x in profile["performance"]]==[19,17,15,10]
+        assert profile["performance"][2]["positive"]==0
         earlier = data["start"]
         past = c.get(f"overview?section=seats&window=5&day={earlier}").json()
         assert past["profiles"][0]["count"] == 5
         assert past["profiles"][0]["day"] == earlier
         assert past["profiles"][0]["score"] == 58
+        short=c.get(f"overview?section=profiles&window=5&day={earlier}").json()["profiles"][0]
+        assert short["performance"][2]["positive"] is None
 
 
 def test_profile_partial():

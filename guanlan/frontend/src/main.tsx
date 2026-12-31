@@ -5,7 +5,7 @@ import {Picks} from "./features/picks/Picks";
 import {Smart} from "./features/selection/Smart";
 
 import { GlobalSettingsPage } from "./pages/GlobalSettingsPage";
-import { DragonPage } from "./pages/DragonPage";
+import { ProfilesPage } from "./features/dragon/Dashboard";
 import { ReviewPage } from "./review/ReviewPage";
 import { SentimentPage } from "./pages/SentimentPage";
 import { StocksPage } from "./pages/StocksPage";
@@ -85,8 +85,7 @@ const MENU_GROUPS:MenuGroupDef[]=[
  {key:"/picks",title:"每日精选",icon:<FundOutlined/>},
  {key:"/selection",title:"智能选股",icon:<FilterOutlined/>}]},
  {path:"/radar",name:"游资分析",icon:<FundOutlined/>,children:[
- {key:"/hot-money/boards",title:"龙虎榜总览",icon:<DashboardOutlined/>},
- {key:"/hot-money/profiles",title:"游资看板",icon:<FundOutlined/>}]},
+ {key:"/hot-money/profiles",title:"游资资料",icon:<FundOutlined/>}]},
  {path:"/lab",name:"量化研究",icon:<FundOutlined/>,children:Object.entries(modules).map(([key,title])=>({key:key==="home"?"/quant":`/quant/${key}` as const,title,icon:<FundOutlined/>}))},
   {
     path: "/collection",
@@ -653,7 +652,7 @@ function WorkspaceShell({
 
           {tabs.some(t=>t.key==="/overview")&&<div hidden={activeKey!=="/overview"}><Overview active={activeKey==="/overview"}/></div>}
           {activeKey==="/picks"&&<Picks/>}
-          {(activeKey==="/hot-money/boards"||activeKey==="/hot-money/profiles")&&<DragonPage active section={activeKey.split("/")[2]}/>}
+          {activeKey==="/hot-money/profiles"&&<ProfilesPage/>}
           {(activeKey==="/quant"||activeKey.startsWith("/quant/"))&&<QuantPage key={activeKey} page={activeKey.split("/")[2]??"home"}/>}
           {tabs.some((tab) => tab.key === "/reviews") && (
             <div hidden={currentTab.key !== "/reviews"}>

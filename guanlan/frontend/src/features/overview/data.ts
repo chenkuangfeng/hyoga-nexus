@@ -12,6 +12,7 @@ export type Seat = {
   reasons: string[];
   evidence?: string;
   theme?: string;
+  stock_name?:string|null;
   streak?: number;
   turnover?: number;
   cap?: number;
@@ -21,7 +22,16 @@ export type RecordSeat = Omit<Seat, "buy" | "sell" | "net"> & {
   sell: number | null;
   net: number | null;
 };
+export type SeatPerformance = {
+  period: number;
+  eligible: number;
+  samples: number;
+  positive: number | null;
+  mean: number | null;
+  median: number | null;
+};
 export type Profile = {
+  performance?: SeatPerformance[];
   code: string;
   name: string;
   label: string | null;
@@ -55,6 +65,7 @@ export type Data = {
   rankings?: {
     code: string | null;
     event: string;
+    interval:boolean;
     symbol: string;
     reason: string;
     side: "buy" | "sell";

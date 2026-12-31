@@ -58,12 +58,10 @@ test("工作台、研究导航与批量评分", async ({ page }) => {
   await expect(page.getByText("选择已发布报告")).toBeVisible();
   await page.keyboard.press("Escape");
   await group("游资分析");
-  await menu("龙虎榜总览");
+  await menu("游资资料");
   await expect(
-    page.getByText("个股资金博弈", { exact: true }).first(),
+    page.getByPlaceholder("搜索网名、营业部或席位代码"),
   ).toBeVisible();
-  await menu("游资看板");
-  await expect(page.getByText("最近参与记录", { exact: true })).toBeVisible();
   await menu("每日精选");
   await page.getByText("历史推荐", { exact: true }).click();
   await expect(page.getByText("普通量化 T+5 胜率")).toBeVisible();

@@ -18,28 +18,6 @@ test("龙虎榜研究与相似案例", async ({ page }) => {
     page.getByRole("columnheader", { name: "相似日期", exact: true }),
   ).toBeVisible();
   await expect(page).toHaveURL(/#\/picks$/);
-  await page.getByRole("link", { name: "龙虎榜总览" }).click();
-  await page.getByRole("tab", { name: "个股资金博弈" }).click();
-  await expect(page.getByText(/仅汇总单日榜/)).toBeVisible();
-  await page.getByRole("link", { name: "游资看板" }).click();
-  await page.getByRole("tab", { name: "共买关系" }).click();
-  await expect(page.getByRole("img", { name: /共买次数/ })).toBeVisible();
-  await page.getByRole("tab", { name: "席位档案与排名" }).click();
-  await page.getByPlaceholder("搜索营业部或席位代码").fill("样本A");
-  await expect(
-    page
-      .getByRole("tabpanel", { name: "席位档案与排名" })
-      .getByRole("cell", { name: "样本A", exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("tabpanel", { name: "席位档案与排名" })
-    .getByRole("button", { name: "展开行" })
-    .first()
-    .click();
-  await page.getByRole("textbox", { name: /研究别名/ }).fill("示例标签");
-  await page.getByRole("textbox", { name: /依据/ }).fill("隔离测试");
-  await page.getByRole("button", { name: "保存标注" }).click();
-  await expect(page.getByText("已保存", { exact: true })).toBeVisible();
   await page.goto(url + "/#/quant/backtests");
   await page.getByText("历史样本回放", { exact: true }).click();
   await expect(page.getByText("历史版本验证")).toBeVisible();
@@ -71,4 +49,69 @@ test("龙虎榜研究与相似案例", async ({ page }) => {
   await page.locator(".ant-picker-cell-in-view").first().click();
   await expect(page.getByText(/回放 · 含后续修订/)).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("游资资料单入口与席位看板", async ({ page }) => {
+  const url = process.env.GUANLAN_DRAGON_URL,
+    password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需要龙虎榜隔离样本");
+  await page.goto(url + "/#/overview");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await page
+    .locator(".ant-menu-submenu-title")
+    .getByText("游资分析", { exact: true })
+    .click();
+  const menu = page.locator(".ant-menu");
+  for (const name of ["龙虎榜总览", "游资看板"])
+    await expect(menu.getByRole("link", { name })).toHaveCount(0);
+  await menu.getByRole("link", { name: "游资资料" }).first().click();
+  await page.getByPlaceholder("搜索网名、营业部或席位代码").fill("样本A");
+  const row = page.locator('tr[data-row-key="A"]');
+  await expect(row).toContainText("15 个样本");
+  await row.click();
+  const panel = page.getByRole("dialog");
+  await expect(panel.getByText("净买后表现", { exact: true })).toBeVisible();
+  await expect(panel.getByText("T+10", { exact: true })).toBeVisible();
+  await expect(panel.getByText("最近参与记录", { exact: true })).toBeVisible();
+  await panel.getByText(/网名与标注依据/).click();
+  await panel.getByLabel("研究别名").fill("示例网名");
+  await panel.getByLabel("依据", { exact: true }).fill("隔离测试");
+  await panel.getByRole("button", { name: "保存标注" }).click();
+  await expect(row).toContainText("示例网名");
+  await panel
+    .getByRole("button", { name: "SH.600001", exact: true })
+    .first()
+    .click();
+  const detail = page.getByRole("dialog", { name: /席位与资金结构/ });
+  await expect(detail.getByText(/买入席位 · 原始披露/)).toBeVisible();
+  await expect(detail.getByText(/卖出席位 · 原始披露/)).toBeVisible();
+  await expect(detail.getByText("最大席位买入占比")).toBeVisible();
+  await expect(detail.getByText(/无法判断是否离场/)).toBeVisible();
+});
+
+/** 只改写隔离样例的最新一日，核对减仓提示和历史日期切换。 */
+test("游资资料后续净卖不推断清仓", async ({ page }) => {
+  const url = process.env.GUANLAN_DRAGON_URL,
+    password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需要龙虎榜隔离样本");
+  await page.route("**/overview?section=profiles&*", async (route) => {
+    const response = await route.fetch(),
+      json = await response.json();
+    const row = json.seats.find(
+      (r: { code: string; day: string }) =>
+        r.code === "A" && r.day === json.day,
+    );
+    Object.assign(row, { buy: 5000, sell: 15000, net: -10000 });
+    await route.fulfill({ response, json });
+  });
+  await page.goto(url + "/#/hot-money/profiles");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await page.locator('tr[data-row-key="A"]').click();
+  await page.getByText("后续净卖", { exact: true }).click();
+  const detail = page.getByRole("dialog", { name: /席位与资金结构/ });
+  await expect(detail.getByText(/存在减仓迹象/)).toBeVisible();
+  await expect(detail.getByText(/无法确认清仓/)).toBeVisible();
+  await expect(detail.getByText("50.0%", { exact: true })).toBeVisible();
 });
