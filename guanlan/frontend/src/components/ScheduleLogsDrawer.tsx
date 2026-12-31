@@ -212,7 +212,6 @@ export function IndicatorLogs({
       message: [
         metric && errorSummary(metric),
         first && job.error && (ITEM_ERROR_LABELS[job.error] ?? job.error),
-        job.research?.detail,
       ]
         .filter(Boolean)
         .join(" · "),
@@ -246,11 +245,7 @@ export function IndicatorLogs({
           showExpandColumn: false,
           expandedRowKeys: records.filter((r) => r.message).map((r) => r.key),
           expandedRowRender: (r) => (
-            <div
-              className={r.job.research ? "gl-log-attempts" : "gl-log-error"}
-            >
-              {r.message}
-            </div>
+            <div className="gl-log-error">{r.message}</div>
           ),
         }}
         columns={[
@@ -260,7 +255,6 @@ export function IndicatorLogs({
             fixed: "left",
             render: (_, { job, metric }) =>
               metric?.dataset ??
-              job.research?.market ??
               (job.kind === "daily"
                 ? "日线"
                 : job.kind === "preview"
@@ -274,7 +268,7 @@ export function IndicatorLogs({
           {
             title: "编号",
             width: 68,
-            render: (_, { job }) => (job.research ? "—" : job.id),
+            render: (_, { job }) => job.id,
           },
           ...(names
             ? [

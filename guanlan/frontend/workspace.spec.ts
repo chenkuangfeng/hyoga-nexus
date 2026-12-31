@@ -693,7 +693,6 @@ async function workspaceScenario(page: Page, logsOnly = false) {
       }
       return route.fulfill({json:{ok:true}})
     }
-    if (path === "dragon/plans") return route.fulfill({json:{plans:[],logs:[],groups:{}}});
     if (path === "schedules/estimate") return route.fulfill({json:Object.fromEntries(req.postDataJSON().datasets.map((ds:string)=>[ds,{stocks:ds==="行情快照"?2:0,covered:0,requests:2,added:2}]))});
     if (path === "schedules/preview" && req.method() === "POST") {
       const body = req.postDataJSON();

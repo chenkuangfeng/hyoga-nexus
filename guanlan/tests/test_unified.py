@@ -28,7 +28,10 @@ def test_plan_api(cfg):
                 "dragon/following", json={"code": "A", "enabled": flag}
             ).is_success
             assert c.get("dragon/following").json() == (["A"] if flag else [])
-        assert c.post("dragon/plans/daily/run").is_success
+        assert c.get("dragon/plans").status_code == 404
+        for code in ("daily", "evaluation"):
+            assert c.post(f"dragon/plans/{code}/run").status_code == 404
+            assert c.put(f"dragon/plans/{code}", json={}).status_code == 404
 
         def save(code, parts, enabled=True, revision=0):
             return c.put(
@@ -135,9 +138,11 @@ def test_plan_api(cfg):
             )
         records = c.get("plans/base/logs").json()
         assert len(records) == 1
-        assert records[0]["plan_codes"] == ["base", "capital"]
+        assert records[0]["plan_codes"] == ["base"]
+        assert records[0]["dataset_plans"] == {"行业成员": "base"}
         workspace = c.get("workspace").json()["jobs"]
-        assert [r for r in workspace if r["id"] == logs[0]["id"]] == records
+        record, = [r for r in workspace if r["id"] == logs[0]["id"]]
+        assert record["plan_codes"] == ["base", "capital"]
         assert c.get("plans/close/logs").json() == []
 
 
@@ -340,3 +345,25 @@ def test_legacy_board_slots(cfg):
         db.execute("UPDATE collection_plan SET managed=false WHERE code='capital'")
         schedule(db, later)
         assert db.execute("SELECT count(*) n FROM job WHERE schedule_code='flows'").fetchone()["n"] == 2
+
+
+def test_remove_research_plans(cfg):
+    """下线计划的迁移不影响已保存的报告、实验和六项采集时钟。"""
+    from alembic import command
+    from alembic.config import Config
+
+    config = Config("alembic.ini")
+    command.downgrade(config, "045")
+    with cfg.db() as db:
+        db.execute("UPDATE dragon_schedule SET enabled=true")
+        db.execute("INSERT INTO dragon_run VALUES ('daily','old','SH','完成','旧记录',now())")
+        db.execute("INSERT INTO dragon_report VALUES ('SH',current_date,'18:00',now(),'{}')")
+        db.execute("INSERT INTO dragon_experiment(market,day,result) VALUES ('SH',current_date,'{}')")
+    command.upgrade(config, "head")
+    with cfg.db() as db:
+        assert db.execute("SELECT to_regclass('dragon_schedule') s, to_regclass('dragon_run') r").fetchone() == {
+            "s": None, "r": None,
+        }
+        assert db.execute("SELECT count(*) n FROM dragon_report").fetchone()["n"] == 1
+        assert db.execute("SELECT count(*) n FROM dragon_experiment").fetchone()["n"] == 1
+        assert db.execute("SELECT count(*) n FROM collection_plan").fetchone()["n"] == 6

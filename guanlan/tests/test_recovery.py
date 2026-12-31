@@ -313,12 +313,9 @@ def test_plan_log_window(cfg):
             now()-age*interval '1 day','[{"dataset":"日线","symbol":"SH.600519","market":"SH",
             "error":"incomplete","attempts":[{}]}]' FROM (VALUES
             ('prices','old',8),('boards','a',6),('universe','a',6),('boards','b',NULL)) t(owner,batch,age)""")
-        db.execute("""INSERT INTO dragon_run VALUES
-            ('daily','old','SH','完成','历史明细',now()-interval '8 days')""")
         rows = plans.recent_jobs(db, "close")
         assert len(rows) == 3 and rows[1]["batch_id"] == rows[2]["batch_id"] != rows[0]["batch_id"]
         reliability.compact(db, 7)
-        assert db.execute("SELECT detail FROM dragon_run WHERE slot='old'").fetchone()["detail"] == ""
         assert schedules.list_logs(db, "prices") == []
         old = db.execute("SELECT result,payload FROM job WHERE schedule_code='prices'").fetchone()
         assert old["result"] is None

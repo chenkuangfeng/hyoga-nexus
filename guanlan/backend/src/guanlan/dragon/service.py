@@ -1,7 +1,7 @@
-"""每日研究发布、独立结算和只读历史回放。"""
+"""龙虎榜历史报告、手动回放、实验与席位标注。"""
 
 import json
-from datetime import date, datetime, time
+from datetime import date, datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -13,70 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..config import Settings
 from ..market.windows import ZONE, cutoff
 from ..review.source import Source
-from .data import auction, outcome, prices
 from .study import research, stats
 
 Market = Literal["SH", "SZ", "BJ"]
-
-
-def publish(source: Source, edition: str) -> None:
-    """按固定截止点冻结；重复轮询不能覆盖任何旧结果。"""
-    at = datetime.combine(source.day, time.fromisoformat(edition), ZONE)
-    report = research(source, at)
-    report.update(cutoff=at)
-    source.db.execute(
-        """INSERT INTO dragon_report(market,day,edition,payload)
-        VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-        (source.market, source.day, edition, Jsonb(jsonable_encoder(report))),
-    )
-
-
-def refresh(source: Source, after: bool) -> None:
-    """只使用连续日历，晚到的竞价和日线允许补齐。"""
-    db = source.db
-    reports = db.execute(
-        """SELECT day,edition,payload->'selected' AS items,auction FROM dragon_report
-        WHERE market=%s AND day BETWEEN %s AND %s AND settlement IS NULL
-        AND jsonb_array_length(payload->'selected')>0 ORDER BY day DESC""",
-        (source.market, source.lower, source.day),
-    ).fetchall()
-    for r in reports:
-        if r["day"] not in source.days:
-            continue
-        days = source.days[source.days.index(r["day"]) :]
-        key = (source.market, r["day"], r["edition"])
-        if len(days) == 2 and not r["auction"]:
-            result = auction(source, r["items"])
-            if result:
-                db.execute(
-                    "UPDATE dragon_report SET auction=%s WHERE market=%s AND day=%s AND edition=%s",
-                    (Jsonb(result), *key),
-                )
-        if not after or len(days) < 3:
-            continue
-        bars = prices(source, {x["symbol"] for x in r["items"]}, days[0])
-        rows = [
-            dict(
-                symbol=x["symbol"],
-                prediction=x["estimate"]["win"],
-                **outcome(bars, x["symbol"], days),
-            )
-            for x in r["items"]
-        ]
-        if len(days) < 8 and any(x["status"] == "缺行情" for x in rows):
-            continue
-        db.execute(
-            "UPDATE dragon_report SET settlement=%s WHERE market=%s AND day=%s AND edition=%s",
-            (Jsonb(rows), *key),
-        )
-
-
-def tick(cfg: Settings, now: datetime | None = None) -> None:
-    """北京时间每分钟检查发布时点，缺失主版本允许独立补充。"""
-    now = (now or datetime.now(ZONE)).astimezone(ZONE)
-    from .plans import run_due
-
-    run_due(cfg, now, publish, refresh)
 
 
 def performance(rows: list) -> list:
@@ -126,10 +65,6 @@ class Alias(BaseModel):
 def router(authenticated, cfg: Settings) -> APIRouter:
     """个人登录后可回放或读取已发布报告；模型解释仅连接本机。"""
     api = APIRouter(prefix="/api/v1/dragon")
-
-    from .plans import register
-
-    register(api, authenticated,cfg)
 
     @api.get("/following")
     def following(db:Connection=authenticated):

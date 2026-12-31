@@ -62,34 +62,10 @@ export type Clock = {
   active: { id: number; state: string; progress: number; plan_code: string }[];
   last?: { state: string; created: string };
 };
-export type Study = {
-  code: string;
-  enabled: boolean;
-  options: {
-    auction?: boolean;
-    supplement?: boolean;
-    weekday?: number;
-    at?: string;
-    omit?: string;
-  };
-};
-export type Research = {
-  plans: Study[];
-  groups: Record<string, string>;
-  logs: {
-    code: string;
-    market: string;
-    slot: string;
-    updated_at: string;
-    state: string;
-    detail: string;
-  }[];
-};
 export type Item = {
   name: string;
   code: string;
-  clock?: Clock;
-  study?: Study;
+  clock: Clock;
   tasks: ScheduleTask[];
   selected: string[];
 };
@@ -130,7 +106,7 @@ export function Configure({
   pending: boolean;
   enable: boolean;
 }) {
-  const plan = row.clock!;
+  const plan = row.clock;
   const [kind, setKind] = useState(plan.schedule_type);
   const [config, setConfig] = useState(plan.config);
   const [enabled, setEnabled] = useState(

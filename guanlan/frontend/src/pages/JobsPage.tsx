@@ -1,8 +1,8 @@
 import { TaskSummary } from "../features/shared/TaskSummary";
 import { useQuery } from "@tanstack/react-query";
 import { request } from "../api";
-import type { Clock, Research } from "../components/ScheduleConfigDrawer";
-import { UnifiedPlans, studyName } from "../components/UnifiedPlans";
+import type { Clock } from "../components/ScheduleConfigDrawer";
+import { UnifiedPlans } from "../components/UnifiedPlans";
 import { ScheduleDiagnostics } from "../components/ScheduleDiagnostics";
 
 import { JobPoller } from "../components/JobProgress";
@@ -60,19 +60,7 @@ export function JobsPage({
     queryFn: () => request<Clock[]>("plans"),
     enabled: logsOnly,
   });
-  const studies = useQuery({
-    queryKey: ["dragon", "plans"],
-    queryFn: () => request<Research>("dragon/plans"),
-    enabled: logsOnly,
-    refetchInterval: 30000,
-  });
-  const options = [
-    ...(clocks ?? []).map((c) => ({ value: c.code, label: c.name })),
-    ...(studies.data?.plans ?? []).map((s) => ({
-      value: s.code,
-      label: studyName(s.code),
-    })),
-  ];
+  const options = (clocks ?? []).map((c) => ({ value: c.code, label: c.name }));
   const names = new Map(options.map((o) => [o.value, o.label]));
   // 按计划查库再截取最近记录，避免低频计划被其他计划的日志挤出。
   const byPlan = useQuery({
@@ -81,27 +69,8 @@ export function JobsPage({
     enabled: logsOnly && !!clocks?.some((c) => c.code === logFilter),
     refetchInterval: 10000,
   });
-  const research: Job[] = (studies.data?.logs ?? []).map((log, i) => ({
-    id: -1 - i,
-    kind: "research",
-    plan_codes: [log.code],
-    research: log,
-    created: log.updated_at,
-    finished_at: log.updated_at,
-    trigger_type: log.slot.includes("手动") ? "manual" : "scheduled",
-    state: log.state === "完成" ? "succeeded" : "failed",
-    progress: 100,
-    error: null,
-    result: null,
-  }));
   const filteredJobs =
-    logFilter === "all"
-      ? [...jobs, ...research]
-          .sort((a, b) => Date.parse(b.created) - Date.parse(a.created))
-          .slice(0, 30)
-      : clocks?.some((c) => c.code === logFilter)
-        ? (byPlan.data ?? [])
-        : research.filter((j) => j.plan_codes?.includes(logFilter));
+    logFilter === "all" ? jobs.slice(0, 30) : (byPlan.data ?? []);
 
   return (
     <PageContainer
@@ -153,7 +122,7 @@ export function JobsPage({
               size="small"
               onClick={() => {
                 onRefresh();
-                void studies.refetch();
+
                 if (clocks?.some((c) => c.code === logFilter))
                   void byPlan.refetch();
               }}

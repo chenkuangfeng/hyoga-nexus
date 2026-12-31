@@ -74,12 +74,6 @@ def compact(db, days):
     """清除过期采集明细。外键、幂等键及最近失败任务的最小重试范围独立保留。"""
     if not days:
         return
-    # 研究计划按 slot 判断是否已执行，清除文字明细但保留调度标记。
-    db.execute(
-        """UPDATE dragon_run SET detail='' WHERE detail<>''
-           AND updated_at < now()-make_interval(days=>%s)""",
-        (days,),
-    )
     db.execute(
         """WITH old AS (
            SELECT id FROM job j WHERE kind='collection'

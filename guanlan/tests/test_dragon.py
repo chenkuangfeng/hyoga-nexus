@@ -9,7 +9,6 @@ from guanlan import jobs
 from guanlan.api import create_app
 from guanlan.dragon.data import outcome, visible
 from guanlan.dragon.models import predict
-from guanlan.dragon.service import tick
 from guanlan.dragon.study import walk
 from guanlan.market.windows import ZONE
 
@@ -91,7 +90,7 @@ def test_models():
     assert today[0]["drivers"] and 0 <= today[0]["estimate"]["win"] <= 100
 
 
-def test_publish(cfg, local_plan):
+def test_history_and_replay(cfg, local_plan):
     now = datetime.now(ZONE).replace(hour=18, minute=0)
     with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as client:
         assert client.get("dragon?market=SH").status_code == 401
@@ -120,10 +119,10 @@ def test_publish(cfg, local_plan):
             == 422
         )
         assert jobs.run_one(cfg)
-        tick(cfg, now - timedelta(minutes=1))
-        assert not client.get("dragon?market=SH").json()["rows"]
-        tick(cfg, now)
-        tick(cfg, now + timedelta(minutes=16))
+        with cfg.db() as db:
+            db.execute("""INSERT INTO dragon_report(market,day,edition,payload)
+                       SELECT 'SH',%s,edition,'{"selected":[],"warnings":["历史样本"]}'
+                       FROM (VALUES ('18:00'),('18:15')) AS t(edition)""", (now.date(),))
         rows = client.get("dragon?market=SH").json()["rows"]
         assert len(rows) == 2 and rows[0]["warnings"]
         assert (
@@ -226,7 +225,6 @@ def seed(db, day):
 
 def test_roundtrip(cfg):
     from fastapi.encoders import jsonable_encoder
-    from guanlan.dragon.service import refresh
     from guanlan.dragon.study import research
     from guanlan.review.source import Source
     from psycopg.types.json import Jsonb
@@ -252,11 +250,8 @@ def test_roundtrip(cfg):
             "INSERT INTO dragon_report(market,day,edition,payload) VALUES('SH',%s,'18:00',%s)",
             (t, Jsonb(jsonable_encoder(report))),
         )
-        refresh(Source(db, "SH", day - timedelta(days=1)), False)
-        refresh(Source(db, "SH", day), True)
-        row = db.execute("SELECT * FROM dragon_report").fetchone()
-        assert row["settlement"][0]["profit"] == 9.75
-        assert row["auction"]["SH.600001"]["gap"] == 2
+        row = db.execute("SELECT payload FROM dragon_report").fetchone()
+        assert row["payload"]["selected"] == jsonable_encoder(report["selected"])
 
 
 def test_performance():

@@ -8,7 +8,6 @@ from guanlan import jobs, schedules
 from guanlan.api import create_app
 from guanlan.collection import engine, pools, query
 from guanlan.collection.catalog import Selection
-from guanlan.dragon.service import tick
 from guanlan.market.windows import ZONE
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
@@ -108,74 +107,6 @@ def test_dynamic(cfg, monkeypatch):
         plan.rules["日线"].board = "空板块"
         groups, _ = pools.resolve(db, plan.model_dump(), ["SH.600001"], day)
         assert not any(ds == "日线" for ds, _, _ in groups)
-
-
-def test_research_plans(cfg):
-    now = datetime.now(ZONE).replace(hour=18)
-    with TestClient(create_app(cfg), base_url="http://testserver/api/v1/") as c:
-        assert c.get("dragon/plans").status_code == 401
-        c.headers["X-Guanlan"] = "1"
-        assert c.post("login", json={"password": "test-password"}).is_success
-        assert len(c.get("dragon/plans").json()["plans"]) == 2
-        assert c.put("dragon/plans/daily", json={"enabled": False}).is_success
-        assert c.put(
-            "dragon/plans/evaluation", json={"enabled": True, "weekday": now.weekday()}
-        ).is_success
-        tick(cfg, now)
-        tick(cfg, now)
-        logs = c.get("dragon/plans").json()["logs"]
-        assert len(logs) == 3 and all(
-            r["code"] == "evaluation" and r["state"] == "完成" for r in logs
-        )
-
-
-def test_daily_restart_failure_isolation(cfg, local_plan):
-    """18:15 后启动，补充版和结算失败不撤销主版，下一分钟仅重试缺版。"""
-    from guanlan.dragon.plans import run_due
-    from guanlan.dragon.service import publish, refresh
-
-    now = datetime.now(ZONE).replace(hour=19, minute=1)
-    with cfg.db() as db:
-        assert engine.enqueue(db, "reference", "calendar", "manual")
-    assert jobs.run_one(cfg)
-    calls = []
-
-    def fail_supplement(source, edition):
-        calls.append(edition)
-        publish(source, edition)
-        if edition == "18:15":
-            source.db.execute("SELECT 1/0")
-
-    def fail_refresh(source, after):
-        raise ValueError("private detail")
-
-    run_due(cfg, now, fail_supplement, fail_refresh)
-    with cfg.db() as db:
-        row = db.execute(
-            "SELECT state,detail FROM dragon_run WHERE market='SH'"
-        ).fetchone()
-        assert row["state"] == "失败"
-        assert "发布 18:15 · DivisionByZero" in row["detail"]
-        assert "竞价与结算 · ValueError" in row["detail"]
-        assert "private detail" not in row["detail"]
-        assert [
-            r["edition"] for r in db.execute("SELECT edition FROM dragon_report")
-        ] == ["18:00"]
-
-    def retry(source, edition):
-        calls.append(edition)
-        publish(source, edition)
-
-    run_due(cfg, now + timedelta(minutes=1), retry, refresh)
-    assert calls == ["18:00", "18:15", "18:15"]
-    with cfg.db() as db:
-        assert db.execute("SELECT count(*) n FROM dragon_report").fetchone()["n"] == 2
-        assert (
-            db.execute("SELECT state FROM dragon_run WHERE market='SH'").fetchone()[
-                "state"
-            ]
-            == "完成"
-        )
 
 
 def test_independent_pool_windows(cfg):
@@ -313,29 +244,3 @@ def test_plan_diagnostics_fill(cfg):
             assert payload["operation"] == "history"
             assert payload["selection"]["datasets"] == ["日线"]
             assert payload["resolved"] == [["日线", "SH", ["SH.600001", "SH.600010"]]]
-
-
-def test_evaluation_reuses_completed_result(cfg, monkeypatch):
-    """手动和定时评估按市场、日期、版本及排除组去重，样本不足仍可重查。"""
-    from guanlan.dragon import experiments
-    from guanlan.dragon.plans import evaluate
-    from test_closing import NOW, prepare
-
-    calls = []
-
-    def run(source, omit):
-        calls.append(omit)
-        return {
-            "version": experiments.VERSION,
-            "omit": omit,
-            "comparison": [] if omit == "B" else [1],
-            "reason": "样本不足" if omit == "B" else None,
-        }
-
-    monkeypatch.setattr(experiments, "run", run)
-    with cfg.db() as db:
-        prepare(db, "auto", ["日线"])
-        for omit in ("A", "A", "B", "B"):
-            evaluate(db, "SH", NOW, {"omit": omit})
-        assert calls == ["A", "B", "B"]
-        assert db.execute("SELECT count(*) AS n FROM dragon_experiment").fetchone()["n"] == 2

@@ -1,9 +1,8 @@
 """从计划允许的本地数据构建单日榜研究集。区间和匿名披露只供核对。"""
 
 from collections import Counter, defaultdict
-from datetime import date, datetime, time
+from datetime import date, datetime
 
-from ..market.windows import ZONE
 from ..research.fundamentals import _day
 from ..review.seats import disclosures
 from ..review.source import Source
@@ -296,34 +295,6 @@ def outcome(bars: dict, symbol: str, days: list) -> dict:
         "gap": round(100 * (b["opening"] / a["closing"] - 1), 3),
         "profit": round(100 * (c["closing"] / b["opening"] - 1) - 0.25, 3),
     }
-
-
-def auction(source: Source, items: list) -> dict:
-    """仅展示开盘集合竞价参考价对应的历史情景，不改写原排名。"""
-    rows = source.facts(
-        "集合竞价",
-        {x["symbol"] for x in items},
-        source.day,
-        "auction_at,indicative_price",
-    )
-    result = {}
-    for r in sorted(rows, key=lambda x: x["auction_at"]):
-        stamp = r["auction_at"].astimezone(ZONE)
-        if (
-            stamp.date() != source.day
-            or not time(9, 25) <= stamp.time() < time(9, 30)
-            or not r["indicative_price"]
-        ):
-            continue
-        for item in items:
-            if item["symbol"] == r["symbol"]:
-                gap = round(100 * (r["indicative_price"] / item["close"] - 1), 2)
-                result[r["symbol"]] = {
-                    "gap": gap,
-                    "time": stamp.isoformat(),
-                    "scenario": item["scenarios"][bucket(gap)],
-                }
-    return result
 
 
 def bucket(gap: float) -> int:

@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 /** 使用无 Worker 的龙虎榜演示库，只预览计划，不保存或派发任务。 */
-test("分组管理、动态范围预览与两项研究计划", async ({ page }) => {
+test("六项采集计划与动态范围预览", async ({ page }) => {
   const url = process.env.GUANLAN_DRAGON_URL;
   const password = process.env.GUANLAN_E2E_PASSWORD;
   test.skip(!url || !password, "需独立研究测试库");
@@ -12,9 +12,9 @@ test("分组管理、动态范围预览与两项研究计划", async ({ page }) 
   await page.goto(url + "/#/jobs");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
-  await expect(page.getByText("龙虎榜模型评估", { exact: true })).toBeVisible();
-  await expect(page.getByText("龙虎榜每日研究", { exact: true })).toBeVisible();
-  await expect(page.locator("tbody tr[data-row-key]")).toHaveCount(8);
+  await expect(page.getByText("龙虎榜模型评估", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("龙虎榜每日研究", { exact: true })).toHaveCount(0);
+  await expect(page.locator("tbody tr[data-row-key]")).toHaveCount(6);
   await page
     .locator('tr[data-row-key="close"]')
     .getByRole("button", { name: /配\s*置/ })
@@ -74,16 +74,11 @@ test("分组管理、动态范围预览与两项研究计划", async ({ page }) 
   });
   await expect(page.getByText(/事件索引.*水位覆盖/).first()).toBeVisible();
   await page.keyboard.press("Escape");
-  await page
-    .locator('tr[data-row-key="evaluation"]')
-    .getByText("查看研究")
-    .click();
-  await expect(page).toHaveURL(/#\/hot-money\/lab$/);
-  await page.getByRole("link", { name: "任务中心" }).click();
+  await page.goto(url + "/#/tasks");
   await page.locator('.ant-select[aria-label="按计划任务筛选日志"]').click();
   const options = page.locator(".ant-select-item-option");
-  await expect(options).toHaveCount(9);
-  await expect(options.filter({ hasText: "龙虎榜每日研究" })).toHaveCount(1);
+  await expect(options).toHaveCount(7);
+  await expect(options.filter({ hasText: "龙虎榜每日研究" })).toHaveCount(0);
   const response = page.waitForResponse((r) =>
     r.url().endsWith("/plans/close/logs"),
   );

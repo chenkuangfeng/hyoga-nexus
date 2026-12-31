@@ -466,8 +466,7 @@ body {
 }
 
 /* 执行异常占用明细整行，长证券列表、日期范围及来源名称在容器内换行。 */
-.gl-log-error,
-.gl-log-attempts {
+.gl-log-error {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -475,14 +474,5 @@ body {
   overflow-wrap: anywhere;
   word-break: normal;
   line-height: 1.65;
-}
-
-
-
-.gl-log-error {
   color: var(--ant-color-error, #b42318);
-}
-
-.gl-log-attempts {
-  color: var(--ant-color-text-secondary, #616c7b);
 }
