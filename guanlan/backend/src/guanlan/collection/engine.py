@@ -51,7 +51,7 @@ from .catalog import (
     supported,
 )
 from .progress import DatasetProgress
-from .public_catalog import DATASETS
+from .public_catalog import DATASETS, DEFAULTS
 from .tables import (
     identity_components,
     incremental_ranges,
@@ -1561,6 +1561,7 @@ def run(cfg, task):
     # 同一计划先完成日线，再按证券分别计算，避免缺失输入被其他股票掩盖。
     # 先取得当日停牌状态，再决定是否需要日线。成员按小批次独立提交。
     member_batches = {}
+    ths_names = {}
     for ds, m, syms in sorted(
         targets,
         key=lambda t: -1 if (wide or single) and t[0] == "交易状态" else int(t[0] in DERIVED),
@@ -1569,6 +1570,19 @@ def run(cfg, task):
             size = 1 if m == "HK" else feeds.QUOTE_BATCH_SIZE
             for offset in range(0, len(syms), size):
                 parts.append((ds, m, syms[offset : offset + size], None))
+            continue
+        provider = plan.get("rules", {}).get(ds, {}).get("source") or plan["source"]
+        if provider == "ths" and ds in universe.BOARD_KINDS:
+            # 同花顺按名称独立提交，某个板块分页失败不影响同批其他已确认的板块。
+            kind = universe.BOARD_KINDS[ds]
+            names = plan.get("targets", {}).get(kind, DEFAULTS[kind])
+            if retry:
+                failed = retry["scope"][ds].get(m, [])
+                if "*" not in failed:
+                    names = [n for n in names if n in failed]
+            for name in names:
+                ths_names[len(parts)] = name
+                parts.append((ds, m, [], None))
             continue
         if ds in task["payload"].get("member_targets", {}):
             names = task["payload"]["member_targets"][ds]
@@ -1780,6 +1794,11 @@ def run(cfg, task):
                 item["symbol"] = f"{market} · {symbols[0]} 等 {len(symbols)} 只"
             results.append(item)
             cache["targets"] = plan.get("targets", {})
+            if index in ths_names:
+                name = ths_names[index]
+                item["members"] = [name]
+                item["symbol"] = f"同花顺 · {name}"
+                cache["targets"] = {universe.BOARD_KINDS[ds]: [name]}
             if index in member_batches:
                 batch_names = item["members"] = member_batches[index]
                 cache["targets"] = {universe.BOARD_KINDS[ds]: batch_names}
@@ -2383,6 +2402,25 @@ def run(cfg, task):
                             directories = cache.setdefault("board_codes", {})
                             if kind not in directories:
                                 directories[kind] = board_directory.codes(db, kind, end)
+                        cache.pop("ths_years", None)
+                        if index in ths_names and ds in feeds.public.RANGED and not force:
+                            from . import ths_boards
+
+                            subject = item["symbol"]
+                            observed = feeds.public.observed_days(
+                                db, ds, market, [], start, window_end,
+                                {universe.BOARD_KINDS[ds]: [subject]},
+                            )
+                            calendar = {
+                                row["business_date"]: row["is_open"] for row in db.execute(
+                                    """SELECT business_date,is_open FROM trade_calendar
+                                       WHERE market=%s AND business_date BETWEEN %s AND %s""",
+                                    (market, start, window_end),
+                                )
+                            }
+                            cache["ths_years"] = ths_boards.missing_years(
+                                start, window_end, observed.get(subject, set()), calendar
+                            )
                         if ds in DATASETS and source == "akshare" and not force:
                             cache["observed"] = feeds.public.observed_days(
                                 db, ds, market, symbols, start, window_end, cache["targets"]
@@ -2423,6 +2461,9 @@ def run(cfg, task):
                         window_groups[(day, day)] = symbols
                     elif source in ("local", "csv"):
                         window_groups[(start, end)] = symbols
+                    elif index in ths_names:
+                        if cache.get("ths_years", True):
+                            window_groups[(start, window_end)] = []
                     elif index in member_batches:
                         window_groups[(end if ds in universe.MEMBERS else start, window_end)] = []
                     elif latest_only:

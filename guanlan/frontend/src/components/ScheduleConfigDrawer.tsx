@@ -345,8 +345,11 @@ export function Configure({
           disabled={!r.enabled}
           all={expanded(r)}
           canUseDirectory={canExpand(r)}
-          directory={catalog.target_choices?.[k]}
-          examples={examples[k]}
+          ths={r.source === "ths"}
+          directory={
+            catalog.target_choices?.[r.source === "ths" ? "ths_" + k : k]
+          }
+          examples={r.source === "ths" ? [] : examples[k]}
           selected={values(k)}
           onAll={(value) =>
             setFull((prev) =>

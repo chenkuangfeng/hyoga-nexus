@@ -162,7 +162,7 @@ def retry_scope(db, code, base, plan):
             for m in key.split("/"):
                 scope[ds][m].add("*")
             continue
-        if ds in payload.get("member_targets", {}):
+        if ds in payload.get("member_targets", {}) or item.get("members"):
             values = item.get("members", [])
         elif ds == "行情快照" and plan["source"] != "csv":
             values = item.get("failed") or item.get("requested_symbols", [])

@@ -12,6 +12,7 @@ import { useState } from "react";
 
 interface Props {
   dataset: string;
+  ths?: boolean;
   label: string;
   directory?: string[];
   examples?: string[];
@@ -45,14 +46,18 @@ export function BoardTargets(p: Props) {
   }
   return (
     <Flex vertical gap={6} style={{ minWidth: 0 }}>
-      <Checkbox
-        aria-label={p.dataset + "全部目录成员"}
-        checked={p.all}
-        disabled={p.disabled || !p.canUseDirectory}
-        onChange={(e) => p.onAll(e.target.checked)}
-      >
-        全部{p.label}
-      </Checkbox>
+      {p.ths ? (
+        <Typography.Text type="secondary">同花顺 · 按名称采集</Typography.Text>
+      ) : (
+        <Checkbox
+          aria-label={p.dataset + "全部目录成员"}
+          checked={p.all}
+          disabled={p.disabled || !p.canUseDirectory}
+          onChange={(e) => p.onAll(e.target.checked)}
+        >
+          全部{p.label}
+        </Checkbox>
+      )}
       {p.all ? (
         <Typography.Text type="secondary">
           东方财富目录 ·{" "}
@@ -95,8 +100,12 @@ export function BoardTargets(p: Props) {
         <Flex vertical gap={12}>
           <Typography.Text type="secondary">
             {p.directory?.length
-              ? "东方财富本地目录"
-              : "暂无本地目录，以下为参考名称"}{" "}
+              ? p.ths
+                ? "同花顺本地目录"
+                : "东方财富本地目录"
+              : p.ths
+                ? "请先采集同花顺目录，或输入准确名称"
+                : "暂无本地目录，以下为参考名称"}{" "}
             · 同类手选名单共用，最多 20 项
           </Typography.Text>
           <Input.Search

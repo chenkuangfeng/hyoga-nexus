@@ -158,7 +158,7 @@ def test_capacity_and_history(cfg, local_plan, monkeypatch):
 
 def test_namespace_and_fallback(monkeypatch):
     """同名板块隔离保存，成交量和价格映射不能替换来源。"""
-    from guanlan.collection import boards, public
+    from guanlan.collection import boards
     from guanlan.collection.catalog import candidates
 
     plan = {"source": "auto", "targets": {"industry": ["半导体"]}}
@@ -168,16 +168,8 @@ def test_namespace_and_fallback(monkeypatch):
     assert candidates("auto", "行情快照", "HK") == ["tencent"]
     day = datetime.now(ZONE).date()
 
-    def fake(call, name, params):
-        assert name == "ths:行业日线"
-        yield (
-            0,
-            {"日期": str(day), "开盘价": 10, "收盘价": 11, "最高价": 12, "最低价": 9},
-        )
-
-    monkeypatch.setattr(public, "sdk", fake)
-    row = next(boards.history(None, "行业日线", day, day, plan))
-    assert row["subject"] == "同花顺 · 半导体" and row["original"]["收盘"] == 11
+    for dataset in ("行业日线", "行业成员"):
+        assert boards.subjects(dataset, {**plan, "source": "ths"}) == ["同花顺 · 半导体"]
 
     def fetch(url, params):
         if "newFLJK" in url:

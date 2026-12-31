@@ -101,7 +101,10 @@ FEEDS = {
         "宏观发布": STOCK,
     },
     "sina": {"行业成员": "SH", "概念成员": "SH", "盘口快照": STOCK, "行情快照": STOCK, "日线": STOCK, "分钟": STOCK, **dict.fromkeys(STATEMENTS, STOCK)},
-    "ths": {"行业日线": "SH", "概念日线": "SH", **dict.fromkeys(STATEMENTS, STOCK)},
+    "ths": {
+        **dict.fromkeys(("板块目录", "行业成员", "概念成员", "行业日线", "概念日线"), "SH"),
+        **dict.fromkeys(STATEMENTS, STOCK),
+    },
     "baostock": dict.fromkeys(
         ["日历", "日线", "估值", "复权因子", "交易状态", "证券", "公司行动", "历史成分"], STOCK
     ),
@@ -192,7 +195,10 @@ class Selection(TaskScope, extra="forbid"):
     def check(self):
         if len(set(self.all_boards)) != len(self.all_boards):
             raise ValueError("invalid_input")
-        for ds in self.all_boards:
+        full = set(self.all_boards)
+        if self.all_members:
+            full.update(ds for ds in self.datasets if ds in BOARD_KINDS and ds.endswith("成员"))
+        for ds in full:
             rule = self.rules.get(ds)
             provider = (rule and rule.source) or self.source
             if ds not in self.datasets or ds not in BOARD_KINDS or provider not in ("auto", "akshare"):
@@ -353,6 +359,8 @@ def candidates(source: str, ds: str, market: str, *, prefer_tushare=False) -> li
     """按供应商优先级返回该市场可执行的来源。"""
     if ds in DERIVED and source != "csv":
         return ["local"] if market in available_markets(source, ds) else []
+    if source == "auto" and ds == "板块目录":
+        return ["eastmoney"] if market in available_markets("eastmoney", ds) else []
     if source == "auto" and ds in BOARD_KINDS:
         # 目录与分析都按东财分类。其他来源只在用户显式指定时使用。
         return ["akshare"] if market in available_markets("akshare", ds) else []

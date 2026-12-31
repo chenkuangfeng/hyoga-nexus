@@ -26,23 +26,11 @@ def subjects(name, plan):
     names = plan.get("targets", {}).get(scope, DEFAULTS.get(scope))
     if name not in PREFIXES or plan["source"] == "akshare":
         return names
+    if plan["source"] == "ths":
+        return ["同花顺 · " + n for n in names]
     alternative = [PREFIXES[name] + n for n in names]
     # 自动采集已固定东财，历史其他来源仍以带前缀的独立名称供浏览。
     return names + alternative if plan["source"] == "auto" else alternative
-
-
-def history(call, name, start, end, cache):
-    """同花顺独立指数，按真实日期投影，不转换为东财指数点位。"""
-    jobs = list(public.requests_for(name, [], start, end, cache.get("targets", {})))
-    for index, row in public.sdk(call, "ths:" + name, [kw for _, _, kw in jobs]):
-        subject = PREFIXES[name] + jobs[index][0]
-        record = {
-            **row,
-            **{key: row[key + "价"] for key in ("开盘", "最高", "最低", "收盘")},
-        }
-        fact = public.map_row(name, subject, end, record)
-        if str(start) <= fact["trade_date"] <= str(end):
-            yield fact
 
 
 def members(call, name, end, cache):

@@ -79,11 +79,7 @@ def main() -> None:
                 send({"sse_directory": directory})
             # 此进程只服务当前 SDK 调用，不改写安装目录和其他任务。
             module._fetch_stock_uid = lambda: directory
-        alternate = {
-            "ths:行业日线": "stock_board_industry_index_ths",
-            "ths:概念日线": "stock_board_concept_index_ths",
-        }
-        function = alternate[name] if name in alternate else DATASETS[name].function
+        function = DATASETS[name].function
         if name == "深市ETF份额":
             # 锁定版 SDK 传递原始 xlsx 字节，pandas 3 要求文件对象。仅适配本次子进程。
             import pandas as pd
