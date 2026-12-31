@@ -1,3 +1,5 @@
+import { GroupTable, type GroupReport } from "./ModelList";
+import type { Definition } from "./ModelEditor";
 import { StudyReport, type StudyData } from "./FactorStudy";
 import { DiagnosticReport, type Diagnosis } from "./FeatureDiagnostics";
 import { StrategyReport, type StrategyData } from "./StrategyReport";
@@ -28,6 +30,8 @@ export type Job = {
       event_market?: string;
       close_cost: number;
       learning: {
+        algorithm?: string;
+        batch?: Definition["params"]["learning"]["batch"];
         series: string;
         target: string;
         horizon: number;
@@ -78,6 +82,13 @@ export type Result = Diagnosis &
   PersonalResult &
   Signal & {
     metric: PerformanceData;
+    groups?: GroupReport[];
+    criterion?: string;
+    progress?: { done: number; total: number; key: string };
+    mae?: number;
+    accuracy?: number;
+    completed?: number;
+    seconds?: number;
     horizon: number;
     passed: boolean;
     count: number;
@@ -104,7 +115,7 @@ export type Result = Diagnosis &
     prior_trials?: number;
     prior_runs?: number;
   };
-const fmt = (x: number, pct = true) =>
+const fmt = (x: number | null, pct = true) =>
   x == null ? "—" : pct ? (x * 100).toFixed(2) + "%" : x.toFixed(4);
 export const states = {
   queued: "排队",
@@ -118,7 +129,20 @@ export function Output({ job }: { job: Job & { result: Result } }) {
   const r = job.result,
     p = job.request.params;
   if (job.error) return <Alert type="warning" message={job.error} />;
-  if (!r)
+  if (job.state === "running" && r?.progress)
+    return (
+      <Alert
+        message={
+          "训练进度 " +
+          r.progress.done +
+          " / " +
+          r.progress.total +
+          " · " +
+          r.progress.key
+        }
+      />
+    );
+  if (job.state === "running" || job.state === "queued" || !r)
     return <Alert message={states[job.state] + " · 请确认 Worker 已运行"} />;
   if (["study", "mine", "monitor"].includes(p.kind))
     return <StudyReport mode={p.kind} data={r as unknown as StudyData} />;
@@ -150,29 +174,51 @@ export function Output({ job }: { job: Job & { result: Result } }) {
         <Alert
           type={r.passed ? "success" : "warning"}
           message={
-            r.passed
-              ? "可在模型中心审核，启用仅替换同系列版本"
-              : "未通过。各折 Rank IC 须可计算且平均为正，固定分段还要求测试段为正"
+            r.groups
+              ? r.passed
+                ? "通过评估，可在训练记录审核启用"
+                : "未通过评估，检查分组样本和预测表现"
+              : r.passed
+                ? "可在模型中心审核，启用仅替换同系列版本"
+                : "未通过。各折 Rank IC 须可计算且平均为正，固定分段还要求测试段为正"
           }
           description={
-            r.target + " · " + r.count + " 个样本 · " + r.days + " 日"
+            (r.criterion ? r.criterion + " · " : "") +
+            r.target +
+            " · " +
+            r.count +
+            " 个样本 · " +
+            r.days +
+            " 日"
           }
         />
-        <Table<Fold>
-          size="small"
-          rowKey="start"
-          dataSource={r.folds}
-          pagination={false}
-          scroll={{ x: 800 }}
-          columns={[
-            { title: "分段", dataIndex: "segment" },
-            { title: "训练至", dataIndex: "through" },
-            { title: "样本外", render: (_, x) => x.start + " 至 " + x.end },
-            { title: "Rank IC", render: (_, x) => fmt(x.rank_ic, false) },
-            { title: "验证日数", dataIndex: "signals" },
-            { title: "前 K 名平均标签收益", render: (_, x) => fmt(x.market) },
-          ]}
-        />
+        {r.groups ? (
+          <>
+            <span>
+              成功 {r.completed}/{r.groups.length} · Rank IC{" "}
+              {fmt(r.rank_ic, false)} · ICIR {fmt(r.icir, false)} · MAE{" "}
+              {fmt(r.mae ?? null, false)} · 方向准确率 {fmt(r.accuracy ?? null)}{" "}
+              · {r.seconds} 秒
+            </span>
+            <GroupTable groups={r.groups} id={job.id} />
+          </>
+        ) : (
+          <Table<Fold>
+            size="small"
+            rowKey="start"
+            dataSource={r.folds}
+            pagination={false}
+            scroll={{ x: 800 }}
+            columns={[
+              { title: "分段", dataIndex: "segment" },
+              { title: "训练至", dataIndex: "through" },
+              { title: "样本外", render: (_, x) => x.start + " 至 " + x.end },
+              { title: "Rank IC", render: (_, x) => fmt(x.rank_ic, false) },
+              { title: "验证日数", dataIndex: "signals" },
+              { title: "前 K 名平均标签收益", render: (_, x) => fmt(x.market) },
+            ]}
+          />
+        )}
         <div>
           特征重要性（分裂次数或标准化系数绝对值）{" "}
           {Object.entries(r.importance)

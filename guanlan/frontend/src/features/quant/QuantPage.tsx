@@ -17,13 +17,12 @@ import {
   Card,
   Flex,
   Space,
-  Table,
   Select,
   Drawer,
   Segmented,
 } from "antd";
 import { request } from "../../api";
-import { Experiment, types, type Kind, type Plan } from "./Experiment";
+import { Experiment, types, type Kind } from "./Experiment";
 import { Scenes, type Model, type Scene } from "./Signals";
 
 import { Output, type Job, type Result } from "./Output";
@@ -33,7 +32,6 @@ import { CustomFeature } from "./CustomFeature";
 
 const views: Record<string, Record<string, string>> = {
   factors: { factors: "因子目录", sets: "因子组合", lab: "分析记录" },
-  models: { models: "模型版本", training: "训练任务", plans: "训练方案" },
   strategies: { strategies: "策略版本", search: "参数优化" },
   signals: {
     signals: "历史信号",
@@ -43,16 +41,12 @@ const views: Record<string, Record<string, string>> = {
 };
 const kinds: Record<string, Kind[]> = {
   factors: ["factor", "study", "diagnostic", "mine", "monitor"],
-  models: ["market", "personal"],
   strategies: ["search"],
   backtests: ["strategy", "portfolio", "replay", "optimize"],
   signals: ["pick", "signal"],
 };
 const actions: Record<string, string> = {
   lab: "新建实验",
-  models: "新建训练",
-  training: "新建训练",
-  plans: "新建方案",
   strategies: "新建策略",
   search: "新建优化",
   datasets: "新建数据集",
@@ -69,7 +63,7 @@ type Panel = {
   id?: number;
   recipe?: Recipe;
   dataset?: Dataset;
-  plan?: Plan;
+
   factor?: FactorInfo;
 };
 /** 一个路由对应一类研究资源。抽屉只持有所选版本，关闭时丢弃未保存表单。 */
@@ -83,7 +77,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
   const show = (id: number) =>
     open({ mode: "report", title: "研究结果 #" + id, id });
   function form(source: Partial<Panel> = {}) {
-    setKind(view === "plans" ? "market" : (kinds[page]?.[0] ?? "market"));
+    setKind(kinds[page]?.[0] ?? "market");
     open({ mode: "form", title: actions[view], ...source });
   }
   const { message } = App.useApp();
@@ -96,7 +90,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
         recipes?: Recipe[];
         models: Model[];
         base: string[];
-        plans: Plan[];
+
         scenes: Scene[];
         factors: Record<string, FactorInfo>;
         datasets?: Dataset[];
@@ -110,6 +104,10 @@ export function QuantPage({ page = "home" }: { page?: string }) {
   const result = useQuery({
     queryKey: ["quant", selected, job?.state],
     enabled: !!selected,
+    refetchInterval: (q) =>
+      q.state.data && ["running", "queued"].includes(q.state.data.state)
+        ? 3000
+        : false,
     queryFn: () => request<Job & { result: Result }>("quant/runs/" + selected),
   });
   const submit = useMutation({
@@ -122,13 +120,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
       message.success("已提交任务 #" + x?.id);
       close();
       setView(
-        page === "models"
-          ? "training"
-          : page === "factors"
-            ? "lab"
-            : page === "strategies"
-              ? "search"
-              : page,
+        page === "factors" ? "lab" : page === "strategies" ? "search" : page,
       );
       setRevision((n) => n + 1);
       dir.refetch();
@@ -144,7 +136,6 @@ export function QuantPage({ page = "home" }: { page?: string }) {
   const refresh = () => {
     close();
     dir.refetch();
-    if (page === "models") setView("plans");
     setRevision((n) => n + 1);
   };
   const data = dir.data;
@@ -162,7 +153,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
     (j) => page === "home" || kinds[page]?.includes(j.request.params.kind),
   );
   const sample = page === "factors" ? "历史样本分析" : "历史样本回放";
-  const compare = page === "models" ? "预测评估" : "回测对比";
+  const compare = "回测对比";
   function analyze(features: string[], recipe?: Recipe) {
     setView("lab");
     setKind(
@@ -196,146 +187,128 @@ export function QuantPage({ page = "home" }: { page?: string }) {
   const keys = Object.keys(data.factors);
   return (
     <Card size="small" title={headings[page]}>
-      <Flex vertical gap={14}>
-        <Flex gap={10} wrap align="center" justify="space-between">
-          {views[page] ? (
-            <Segmented
-              value={view}
-              onChange={setView}
-              options={Object.entries(views[page]).map(([value, label]) => ({
-                value,
-                label,
-              }))}
+      {page === "models" ? (
+        <ModelList datasets={data.datasets ?? []} show={show} />
+      ) : (
+        <Flex vertical gap={14}>
+          <Flex gap={10} wrap align="center" justify="space-between">
+            {views[page] ? (
+              <Segmented
+                value={view}
+                onChange={setView}
+                options={Object.entries(views[page]).map(([value, label]) => ({
+                  value,
+                  label,
+                }))}
+              />
+            ) : (
+              <span>
+                共{" "}
+                {page === "datasets"
+                  ? (data.datasets?.length ?? 0)
+                  : jobs.length}{" "}
+                条记录
+              </span>
+            )}
+            <Space wrap>
+              <Button onClick={() => dir.refetch()} loading={dir.isFetching}>
+                刷新
+              </Button>
+              {["lab", "backtests"].includes(view) && (
+                <Button onClick={() => open({ mode: "sample", title: sample })}>
+                  {sample}
+                </Button>
+              )}
+              {page === "backtests" && (
+                <Button
+                  onClick={() => open({ mode: "compare", title: compare })}
+                >
+                  {compare}
+                </Button>
+              )}
+              {actions[view] && (
+                <Button type="primary" onClick={() => form()}>
+                  {actions[view]}
+                </Button>
+              )}
+            </Space>
+          </Flex>
+          {dir.error && (
+            <Alert type="error" message="刷新失败，当前显示上次读取的记录" />
+          )}
+          {view === "datasets" ? (
+            <DatasetList
+              items={data.datasets ?? []}
+              show={show}
+              refresh={refresh}
+              edit={(dataset) =>
+                form({ dataset, title: "编辑数据集 · 保存为新版本" })
+              }
+            />
+          ) : view === "factors" ? (
+            <FactorDirectory
+              items={all}
+              show={show}
+              checks={data.checks}
+              analyze={analyze}
+              create={(features) => {
+                setView("sets");
+                form({ draft: { features }, title: "新建组合" });
+              }}
+              dataset={(features) => {
+                setKind("market");
+                open({ mode: "dataset", title: "新建数据集", features });
+              }}
+              edit={(factor) =>
+                form({ factor, title: "编辑因子 · 另存为新编号" })
+              }
+            />
+          ) : view === "sets" ? (
+            <SetList
+              rows={rows}
+              factors={data.factors}
+              edit={(draft, recipe) =>
+                form({
+                  draft,
+                  recipe,
+                  title: recipe ? "编辑组合 · 保存为新版本" : "从模板新建组合",
+                })
+              }
+              analyze={(r) => analyze(r.body.features, r)}
+              event={(k) => analyze([k])}
+              history={(recipe) =>
+                open({
+                  mode: "history",
+                  title: recipe.name + " #" + recipe.id + " · 分析记录",
+                  recipe,
+                })
+              }
+            />
+          ) : view === "strategies" || view === "subscriptions" ? (
+            <Library
+              rows={rows}
+              subscription={view === "subscriptions"}
+              edit={(recipe) =>
+                form({ recipe, title: "编辑策略 · 保存为新版本" })
+              }
+              refresh={() => dir.refetch()}
+            />
+          ) : view === "scenes" ? (
+            <Scenes
+              items={data.scenes}
+              models={data.models}
+              refresh={() => dir.refetch()}
             />
           ) : (
-            <span>
-              共{" "}
-              {page === "datasets" ? (data.datasets?.length ?? 0) : jobs.length}{" "}
-              条记录
-            </span>
+            <JobList
+              key={view + revision}
+              jobs={jobs}
+              setSelected={show}
+              refresh={() => dir.refetch()}
+            />
           )}
-          <Space wrap>
-            <Button onClick={() => dir.refetch()} loading={dir.isFetching}>
-              刷新
-            </Button>
-            {["lab", "backtests"].includes(view) && (
-              <Button onClick={() => open({ mode: "sample", title: sample })}>
-                {sample}
-              </Button>
-            )}
-            {["models", "backtests"].includes(page) && (
-              <Button onClick={() => open({ mode: "compare", title: compare })}>
-                {compare}
-              </Button>
-            )}
-            {actions[view] && (
-              <Button type="primary" onClick={() => form()}>
-                {actions[view]}
-              </Button>
-            )}
-          </Space>
         </Flex>
-        {dir.error && (
-          <Alert type="error" message="刷新失败，当前显示上次读取的记录" />
-        )}
-        {view === "datasets" ? (
-          <DatasetList
-            items={data.datasets ?? []}
-            edit={(dataset) =>
-              form({ dataset, title: "编辑数据集 · 保存为新版本" })
-            }
-          />
-        ) : view === "plans" ? (
-          <Table
-            rowKey="name"
-            dataSource={data.plans}
-            columns={[
-              { title: "训练方案", dataIndex: "name" },
-              {
-                title: "训练间隔",
-                render: (_, x) =>
-                  x.interval_days ? x.interval_days + " 天" : "手动",
-              },
-              { title: "下次运行", dataIndex: "next_run" },
-              {
-                title: "操作",
-                render: (_, plan) => (
-                  <Button onClick={() => form({ plan, title: "编辑方案" })}>
-                    编辑
-                  </Button>
-                ),
-              },
-            ]}
-          />
-        ) : view === "models" ? (
-          <ModelList
-            models={data.models}
-            show={show}
-            refresh={() => dir.refetch()}
-          />
-        ) : view === "factors" ? (
-          <FactorDirectory
-            items={all}
-            show={show}
-            checks={data.checks}
-            analyze={analyze}
-            create={(features) => {
-              setView("sets");
-              form({ draft: { features }, title: "新建组合" });
-            }}
-            dataset={(features) => {
-              setKind("market");
-              open({ mode: "dataset", title: "新建数据集", features });
-            }}
-            edit={(factor) =>
-              form({ factor, title: "编辑因子 · 另存为新编号" })
-            }
-          />
-        ) : view === "sets" ? (
-          <SetList
-            rows={rows}
-            factors={data.factors}
-            edit={(draft, recipe) =>
-              form({
-                draft,
-                recipe,
-                title: recipe ? "编辑组合 · 保存为新版本" : "从模板新建组合",
-              })
-            }
-            analyze={(r) => analyze(r.body.features, r)}
-            event={(k) => analyze([k])}
-            history={(recipe) =>
-              open({
-                mode: "history",
-                title: recipe.name + " #" + recipe.id + " · 分析记录",
-                recipe,
-              })
-            }
-          />
-        ) : view === "strategies" || view === "subscriptions" ? (
-          <Library
-            rows={rows}
-            subscription={view === "subscriptions"}
-            edit={(recipe) =>
-              form({ recipe, title: "编辑策略 · 保存为新版本" })
-            }
-            refresh={() => dir.refetch()}
-          />
-        ) : view === "scenes" ? (
-          <Scenes
-            items={data.scenes}
-            models={data.models}
-            refresh={() => dir.refetch()}
-          />
-        ) : (
-          <JobList
-            key={view + revision}
-            jobs={jobs}
-            setSelected={show}
-            refresh={() => dir.refetch()}
-          />
-        )}
-      </Flex>
+      )}
       <Drawer
         width={
           view === "factors" && panel?.mode === "form"
@@ -352,10 +325,8 @@ export function QuantPage({ page = "home" }: { page?: string }) {
         ) : panel?.mode === "dataset" ? (
           <Experiment
             dataset
-            datasets={data.datasets}
             kind="market"
             models={data.models}
-            plans={data.plans}
             base={panel.features ?? []}
             keys={keys}
             factor="ROC20"
@@ -402,7 +373,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
           />
         ) : (
           <Flex vertical gap={16}>
-            {options.length > 1 && view !== "plans" && (
+            {options.length > 1 && (
               <Space>
                 研究方式
                 <Select
@@ -435,16 +406,13 @@ export function QuantPage({ page = "home" }: { page?: string }) {
             ) : (
               <Experiment
                 key={kind}
-                datasets={data.datasets}
                 dataset={page === "datasets"}
                 kind={kind}
                 models={data.models}
-                plans={data.plans}
-                plan={panel.plan}
                 base={data.base}
                 keys={keys}
                 factor={panel.features?.[0] ?? "ROC20"}
-                initial={panel.dataset?.body ?? panel.plan?.params ?? {}}
+                initial={panel.dataset?.body ?? {}}
                 {...run}
                 refresh={refresh}
               />

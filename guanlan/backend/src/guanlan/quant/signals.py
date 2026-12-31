@@ -14,6 +14,18 @@ def contract(artifact):
     """场景允许特征和算法迭代，锁定股票池、周期与单位。"""
     spec = Learning(**artifact["learning"])
     return {
+        **(
+            {
+                "dataset_id": spec.batch.dataset_id,
+                "mode": spec.batch.mode,
+                "scope": spec.batch.scope,
+                "members": spec.batch.values
+                if spec.batch.scope != "watch" or not spec.batch.follow_watch
+                else None,
+            }
+            if spec.batch
+            else {}
+        ),
         "target": spec.target,
         "horizon": spec.horizon,
         "universe": artifact["universe"],
@@ -37,6 +49,11 @@ def generate(db, inputs, version):
         raise Gap("模型已超过有效天数，请重新训练并审核")
     if day <= row["through"]:
         raise Gap("信号日必须晚于训练截止日")
+    spec = Learning(**artifact["learning"])
+    if spec.batch:
+        from .batch import base_pool, partitions
+
+        eligible = base_pool(db, inputs, spec.batch.pool)
     x = features(
         fields,
         artifact["features"],
@@ -48,6 +65,30 @@ def generate(db, inputs, version):
     if not mask.any():
         raise Gap("没有符合条件且特征完整的证券")
     symbols = eligible.columns[mask]
+    if spec.batch:
+        values = {}
+        for key, _, idx in partitions(db, eligible.iloc[-1:], spec.batch):
+            if key not in artifact["groups"]:
+                continue
+            idx = idx[mask[idx]]
+            if not len(idx):
+                continue
+            predictions = score(artifact["groups"][key], x[idx])
+            for j, v in zip(idx, predictions, strict=True):
+                if np.isfinite(v):
+                    values[eligible.columns[j]] = {
+                        "base": float(v),
+                        "total": float(v),
+                        "group": key,
+                    }
+        if not values:
+            raise Gap("当前范围无可用分组预测")
+        return {
+            "day": str(day),
+            "version": version,
+            "values": values,
+            "contract": contract(artifact),
+        }
     scores = score(artifact["model"], x[mask])
     if not np.isfinite(scores).all():
         raise Gap("预测结果无效")

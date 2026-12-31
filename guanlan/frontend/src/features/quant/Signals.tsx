@@ -40,7 +40,10 @@ export type Signal = {
   version: number;
   day: string;
   contract: Scene["contract"];
-  values: Record<string, { base: number; total: number; personal?: number }>;
+  values: Record<
+    string,
+    { base: number; total: number; personal?: number; group?: string }
+  >;
 };
 export const series = (s: string) => s.replace(/^market:/, "");
 export const target = (s: string) =>
@@ -59,7 +62,7 @@ export const versions = (models: Model[]) =>
         " " +
         target(m.learning!.target),
     }));
-/** 基础预测与个股覆盖分列，数值以标签单位显示。 */
+/** 显示实际负责推理的分组，数值以标签单位显示。 */
 export function SignalTable({ data }: { data: Signal }) {
   const pct = (x: number) => (100 * x).toFixed(3) + "%";
   return (
@@ -84,8 +87,11 @@ export function SignalTable({ data }: { data: Signal }) {
         columns={[
           { title: "排名", render: (_, r, i) => i + 1 },
           { title: "证券", dataIndex: "symbol" },
-          { title: "基础预测", render: (_, r) => pct(r.base) },
-          { title: "个股版本", dataIndex: "personal" },
+          {
+            title: "预测分组",
+            render: (_, r) =>
+              r.group ?? (r.personal ? "个股 #" + r.personal : "统一"),
+          },
           { title: "最终信号", render: (_, r) => pct(r.total) },
         ]}
       />

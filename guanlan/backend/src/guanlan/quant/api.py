@@ -19,14 +19,16 @@ def router(authenticated):
     from .recipes import freeze, register
 
     register(api, authenticated)
-    from . import custom
+    from . import custom, definitions
+
+    definitions.register(api, authenticated)
 
     custom.register(api, authenticated)
 
     @api.get("")
     def directory(db: Connection = authenticated):
         rows = db.execute(
-            "SELECT id,state,created_at,request,error FROM quant_experiment ORDER BY id DESC LIMIT 100"
+            """SELECT id,state,created_at,request,error, result->'progress' progress FROM quant_experiment ORDER BY id DESC LIMIT 100"""
         ).fetchall()
 
         models = db.execute(
@@ -51,7 +53,11 @@ def router(authenticated):
                 "SELECT * FROM quant_recipe WHERE kind NOT IN ('数据集','自定义特征') ORDER BY id DESC"
             ).fetchall(),
             "datasets": db.execute(
-                "SELECT id,name,body FROM quant_recipe WHERE kind='数据集' ORDER BY id DESC"
+                """SELECT d.id,d.name,d.body,p.id preview_id,p.state preview_state,p.flagged
+                FROM quant_recipe d LEFT JOIN LATERAL (
+                  SELECT id,state,result->'preview_summary'->'flagged' flagged FROM quant_experiment
+                  WHERE request->>'dataset'=d.id::text ORDER BY id DESC LIMIT 1
+                ) p ON true WHERE d.kind='数据集' ORDER BY d.id DESC"""
             ).fetchall(),
             "jobs": rows,
             "models": models,
@@ -73,6 +79,10 @@ def router(authenticated):
 
     @api.post("/runs", status_code=202)
     def submit(body: Experiment, db: Connection = authenticated):
+        if body.learning.batch is not None or (
+            body.diagnostic_pool and body.kind != "diagnostic"
+        ):
+            raise HTTPException(422, "invalid_input")
         end = cutoff(datetime.now(ZONE))
         if (
             body.end
@@ -145,6 +155,8 @@ def router(authenticated):
             rules = rules.model_copy(update=source["artifact"]["universe"])
         body.rules = rules
         data = {"params": body.model_dump(mode="json"), "rules": rules.model_dump()}
+        if body.diagnostic_pool:
+            data["pool"] = body.diagnostic_pool.model_dump()
         if body.kind == "personal":
             parent = db.execute(
                 """SELECT id,through,artifact FROM quant_model WHERE active AND parent IS NULL
@@ -244,7 +256,8 @@ def router(authenticated):
     ):
         """显式保存可复用训练模板；零间隔关闭重训。"""
         if (
-            body.kind != "market"
+            body.learning.batch is not None
+            or body.kind != "market"
             or not 0 < len(name.strip()) <= 48
             or not 0 <= interval <= 365
             or body.symbol
@@ -255,7 +268,7 @@ def router(authenticated):
         db.execute(
             """INSERT INTO quant_plan(name,params,interval_days,next_run) VALUES(%s,%s,%s,%s)
         ON CONFLICT(name) DO UPDATE SET params=excluded.params,interval_days=excluded.interval_days,
-        next_run=excluded.next_run,updated_at=now()""",
+        next_run=excluded.next_run,updated_at=now() WHERE quant_plan.params->'learning'->>'batch' IS NULL""",
             (
                 name.strip(),
                 Jsonb(body.model_dump(mode="json")),

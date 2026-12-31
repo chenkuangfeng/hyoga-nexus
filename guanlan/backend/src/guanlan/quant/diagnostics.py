@@ -10,10 +10,11 @@ from ..selection.store import Gap
 from .factors import compute
 
 
-def diagnose(inputs, spec, db=None):
+def diagnose(inputs, spec, db=None, preview=False):
     """按交易日先截断再求值，预热保留历史，训练段尾部隔离标签周期。"""
     fields, _, eligible = inputs
     dates = eligible.index
+    minimum = 1 if preview else 30
     window = "固定训练段"
     if spec.segments:
         start, end = spec.segments.train
@@ -25,10 +26,10 @@ def diagnose(inputs, spec, db=None):
         from .training import feature_columns
 
         available = eligible.to_numpy(dtype=bool, copy=True)
-        if (available.sum(axis=1) >= 30).sum() >= 60:
+        if (available.sum(axis=1) >= minimum).sum() >= 60:
             for column in feature_columns(fields, spec.features, spec, eligible, db):
                 available &= np.isfinite(column)
-        usable = np.flatnonzero(available.sum(axis=1) >= 30)
+        usable = np.flatnonzero(available.sum(axis=1) >= minimum)
         usable = usable[usable + spec.horizon < len(dates)]
         if len(usable) >= 60:
             window = "滚动首折训练段"
@@ -73,11 +74,16 @@ def diagnose(inputs, spec, db=None):
         if digest in seen:
             flags.append("重复 " + seen[digest])
         seen.setdefault(digest, key)
+        if preview and len(valid):
+            stats = [number(v) for v in np.percentile(valid, [5, 50, 95])]
+        else:
+            stats = []
         rows.append(
             {
                 "key": key,
                 "coverage": ratio,
                 "flags": flags,
+                **({"quantiles": stats} if preview else {}),
                 "preview": [number(v) for v in values[-3:]],
             }
         )
@@ -88,7 +94,32 @@ def diagnose(inputs, spec, db=None):
             row.update(peer=other.idxmax(), maximum=float(other.max()))
             if other.max() >= 0.95:
                 row["flags"].append("高度相关")
+    summary = {}
+    if preview:
+        from ..backtesting.data import target
+
+        raw, excess = target(fields, eligible, spec.horizon)
+        labels = (excess if spec.target == "excess" else raw).iloc[idx].to_numpy()[mask]
+        labels = labels[np.isfinite(labels)]
+        if spec.target == "up":
+            labels = (labels > 0).astype(float)
+        summary = {
+            "preview_summary": {
+                "stocks": int(pool.any().sum()),
+                "days": len(idx),
+                "target": spec.target,
+                "horizon": spec.horizon,
+                "labels": len(labels),
+                "distribution": [number(v) for v in np.percentile(labels, [5, 50, 95])]
+                if len(labels)
+                else [],
+                "positive": number((labels > 0).mean()) if len(labels) else None,
+                "flagged": sum(bool(r["flags"]) for r in rows),
+                "coverage": number(np.mean([r["coverage"] for r in rows])),
+            }
+        }
     return {
+        **summary,
         "start": str(pool.index[0]),
         "end": str(pool.index[-1]),
         "window": window,

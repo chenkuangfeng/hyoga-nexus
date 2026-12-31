@@ -129,7 +129,7 @@ def members(db, pool, subjects, concept=False):
     )
     rows = db.execute(
         f"""SELECT subject,business_date,array_agg(lpad(record_id,6,'0')) codes FROM {table}
-    WHERE subject=ANY(%s) AND business_date<=%s AND record_id ~ '^[0-9]{1, 6}$' GROUP BY 1,2 ORDER BY business_date DESC""",
+    WHERE subject=ANY(%s) AND business_date<=%s AND record_id ~ '^[0-9]{1,6}$' GROUP BY 1,2 ORDER BY business_date DESC""",
         (subjects, pool.index[-1]),
     ).fetchall()
     if not rows:

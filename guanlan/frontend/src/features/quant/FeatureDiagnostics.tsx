@@ -18,6 +18,7 @@ import { shortName } from "./featureCatalog";
 type Row = {
   key: string;
   flags: string[];
+  quantiles?: number[];
   coverage: number;
   maximum?: number;
   peer?: string;
@@ -25,6 +26,17 @@ type Row = {
 };
 export type Diagnosis = {
   window: string;
+  preview_summary?: {
+    stocks: number;
+    days: number;
+    labels: number;
+    coverage: number;
+    flagged: number;
+    distribution: number[];
+    positive: number | null;
+    horizon: number;
+    target: string;
+  };
   start: string;
   end: string;
   observations: number;
@@ -57,13 +69,14 @@ export function FeatureDiagnostics() {
   async function run() {
     setBusy(true);
     try {
-      const { learning, rules, days, end } = await form.validateFields(
-        [["learning"], ["rules"], ["days"], ["end"]],
+      const { learning, rules, days, end, pool } = await form.validateFields(
+        [["learning"], ["rules"], ["days"], ["end"], ["pool"]],
         { recursive: true },
       );
       const snapshot = JSON.stringify(form.getFieldsValue());
       const job = await request<{ id: number }>("quant/runs", "POST", {
         kind: "diagnostic",
+        diagnostic_pool: pool,
         learning,
         rules,
         days,
@@ -147,6 +160,7 @@ export function DiagnosticReport({
       ? []
       : [{ value: i, label: i + 1 + "–" + Math.min(i + 16, data.rows.length) }],
   );
+  const stats = data.preview_summary;
   const columns = data.rows.slice(colOffset, colOffset + 16);
   const block = data.rows.slice(offset, offset + 16);
   return (
@@ -156,6 +170,33 @@ export function DiagnosticReport({
         {data.observations} · 相关性样本 {data.sample} · 完整特征矩阵约{" "}
         {(data.memory / 1048576).toFixed(1)} MiB
       </Typography.Text>
+      {stats && (
+        <Alert
+          type={stats.flagged ? "warning" : "info"}
+          message={
+            stats.stocks +
+            " 只证券 · " +
+            stats.days +
+            " 日 · 特征平均覆盖率 " +
+            (stats.coverage * 100).toFixed(1) +
+            "% · " +
+            stats.flagged +
+            " 项质量提示"
+          }
+          description={
+            "训练段有效标签 " +
+            stats.labels +
+            " 条 · T+" +
+            stats.horizon +
+            " · 标签分位数（5% / 50% / 95%） " +
+            (stats.distribution.map((n) => n.toFixed(4)).join(" / ") || "—") +
+            " · 正值比例 " +
+            (stats.positive == null
+              ? "—"
+              : (stats.positive * 100).toFixed(1) + "%")
+          }
+        />
+      )}
       {remove && (
         <Flex gap={8}>
           <Button
@@ -213,6 +254,16 @@ export function DiagnosticReport({
                   ))
                 : "正常",
           },
+          ...(stats
+            ? [
+                {
+                  title: "特征分位数 P5 / P50 / P95",
+                  render: (_: unknown, r: Row) =>
+                    r.quantiles?.map((n) => n.toPrecision(3)).join(" / ") ||
+                    "—",
+                },
+              ]
+            : []),
           ...data.labels.map((title, i) => ({
             title,
             render: (_: unknown, r: Row) => r.preview[i]?.toPrecision(5) ?? "—",

@@ -1,29 +1,42 @@
 import { test, expect } from "@playwright/test";
 
 /** 仅连接独立测试库，验证训练配置真实往返。 */
-test("量化方案独立保存和提交", async ({ page }) => {
+test("数据集关联、分组模型编辑和训练", async ({ page }) => {
   const url = process.env.GUANLAN_QUANT_E2E_URL,
     password = process.env.GUANLAN_E2E_PASSWORD;
   test.skip(!url || !password, "需要隔离研究库");
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(url + "/#/quant/models");
+  const name = "训练" + Date.now();
+  await page.goto(url + "/#/quant/datasets");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "新建训练", exact: true }).click();
-  await expect(page.getByText("学习器 · task.model")).toBeVisible({
-    timeout: 20000,
-  });
-  await page.getByPlaceholder("方案名称").fill("短线测试");
-  await page.getByLabel("模型系列").fill("样本");
+  await page.getByRole("button", { name: "新建数据集" }).click();
+  await page.getByLabel("数据集名称").fill(name);
   await page.getByLabel("历史交易日").fill("180");
-  await page.getByText("保存或更新同名方案").click();
-  await expect(page.getByText("训练方案已保存")).toBeVisible();
-  await page.reload();
-  await page.getByRole("button", { name: "新建训练", exact: true }).click();
-  await page.getByRole("combobox", { name: "载入方案" }).press("Enter");
-  await page.getByText("短线测试", { exact: true }).last().click();
-  await expect(page.getByLabel("历史交易日")).toHaveValue("180");
+  await page.getByRole("button", { name: "保存数据集版本" }).click();
+  const row = page.getByRole("row").filter({ hasText: name });
+  await row.getByRole("button", { name: "创建模型" }).click();
+  await page.getByLabel("模型名称").fill(name);
+  await page.getByLabel("训练方式").press("Enter");
+  await page
+    .locator(".ant-select-item-option-content")
+    .filter({ hasText: "按股票训练" })
+    .click();
+  await page.getByLabel("训练范围").press("Enter");
+  await page
+    .locator(".ant-select-item-option-content")
+    .filter({ hasText: "指定股票" })
+    .click();
+  await page.getByLabel("证券代码").fill("SH.600000");
+  await page.getByLabel("证券代码").press("Enter");
+  await page.getByRole("button", { name: /^保\s*存$/ }).click();
+  await expect(page.getByText("模型已保存")).toBeVisible();
+  await page.goto(url + "/#/quant/models");
+  await row.getByRole("button", { name: /编\s*辑/ }).click();
+  await expect(page.getByText(/180 个交易日/)).toBeVisible();
+  await expect(page.getByLabel("历史交易日")).toHaveCount(0);
+  await page.getByText("高级参数").click();
   await page.getByText("编辑 workflow.yaml").click();
   const yaml = page.getByLabel("工作流 YAML");
   const source = await yaml.inputValue();
@@ -31,17 +44,14 @@ test("量化方案独立保存和提交", async ({ page }) => {
   await yaml.fill(source.replace("num_boost_round: 48", "num_boost_round: 64"));
   await page.getByRole("button", { name: "应用到表单" }).click();
   await expect(page.getByLabel("树数量 num_boost_round")).toHaveValue("64");
-  const response = page.waitForResponse(
-    (r) => r.url().endsWith("/quant/runs") && r.request().method() === "POST",
+  const pending = page.waitForResponse((r) =>
+    r.url().includes("/definitions?edit=true&train=true"),
   );
-  await page.getByRole("button", { name: /提交实验/ }).click();
-  const created = await response;
-  expect(created.status(), await created.text()).toBe(202);
-  await page
-    .getByRole("button", {
-      name: new RegExp("#" + (await created.json()).id + " 模型训练"),
-    })
-    .click();
+  await page.getByRole("button", { name: "保存并训练" }).click();
+  const res = await pending;
+  expect(res.ok(), await res.text()).toBeTruthy();
+  const job = (await res.json()).id;
+  await page.getByRole("button", { name: name + " #" + job }).click();
   await expect(page.getByText(/研究结果 #/)).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -195,10 +205,23 @@ test("历史策略报告、成交图和版本对比", async ({ page }) => {
   await page.goto(url + "/#/quant/backtests");
   await page.getByLabel("工作台密码").fill(password!);
   await page.keyboard.press("Enter");
-  await page
-    .getByRole("button", { name: /#1 策略回测/ })
-    .first()
-    .click();
+  await expect(
+    page.getByRole("button", { name: /#\d+ 策略回测/ }).first(),
+  ).toBeVisible();
+  const original = page.getByRole("button", { name: /#1 策略回测/ }).first();
+  while (!(await original.isVisible())) {
+    const next = page.locator(
+      ".ant-table-pagination .ant-pagination-next:not(.ant-pagination-disabled)",
+    );
+    await expect(next).toBeVisible();
+    const active = page.locator(
+      ".ant-table-pagination .ant-pagination-item-active",
+    );
+    const before = await active.innerText();
+    await next.click();
+    await expect(active).not.toHaveText(before);
+  }
+  await original.click();
   await expect(page.getByRole("img", { name: "每日净值" })).toBeVisible();
   for (const label of [
     "历史持仓",
@@ -266,16 +289,16 @@ test("数据集版本、中文释义与标准研究入口", async ({ page }) => 
   await expect(versions.last()).toContainText("225");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.goto(url + "/#/quant/models");
-  await page.getByRole("button", { name: "新建训练", exact: true }).click();
-  await page.getByLabel("模型系列").fill("独立模型");
-  await page.getByRole("combobox", { name: "载入数据集" }).press("Enter");
+  await page.getByRole("button", { name: "新建模型", exact: true }).click();
+  await page.getByLabel("模型名称").fill("独立模型");
+  await page.getByRole("combobox", { name: "关联数据集" }).press("Enter");
   await page
     .locator(".ant-select-item-option-content")
     .filter({ hasText: name })
     .first()
     .click();
-  await expect(page.getByLabel("历史交易日")).toHaveValue("226");
-  await expect(page.getByLabel("模型系列")).toHaveValue("独立模型");
+  await expect(page.getByText(/226 个交易日/)).toBeVisible();
+  await expect(page.getByLabel("模型名称")).toHaveValue("独立模型");
   await page.goto(url + "/#/quant/factors");
   await page
     .getByPlaceholder("搜索中文说明、编号、来源或公式")

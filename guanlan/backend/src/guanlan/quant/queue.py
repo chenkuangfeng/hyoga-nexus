@@ -12,7 +12,7 @@ from .configuration import Experiment, Learning
 from .plans import schedule, schedule_signals
 
 
-def calculate(db, req, rules, parent):
+def calculate(db, req, rules, parent, request=None, progress=None):
     """历史任务与每日清单共享数据口径，独立保存结果。"""
     from ..backtesting.data import panel
     from .research import experiment, factor_report
@@ -51,15 +51,26 @@ def calculate(db, req, rules, parent):
         from .study import analyze
 
         return analyze(inputs, req)
+    if req.kind == "diagnostic" and request and request.get("pool"):
+        from .batch import base_pool
+        from .configuration import Pool
+
+        inputs = (inputs[0], inputs[1], base_pool(db, inputs, Pool(**request["pool"])))
     if req.kind == "diagnostic":
         from .diagnostics import diagnose
 
-        return diagnose(inputs, req.learning, db)
+        return diagnose(
+            inputs, req.learning, db, preview=bool(request and request.get("dataset"))
+        )
     if req.kind in ("strategy", "pick", "search"):
         from .ranking import run
 
         return run(db, inputs, req)
     if req.kind == "market":
+        if req.learning.batch:
+            from .batch import train
+
+            return train(db, inputs, req.learning, request, progress)
         from .training import market
 
         return market(db, inputs, rules, req.learning)
@@ -98,6 +109,18 @@ def tick(cfg):
                 RETURNING id,request""").fetchone()
         if not row:
             return False
+
+        def progress(done, total, key):
+            with cfg.db() as writer:
+                if not writer.execute(
+                    """UPDATE quant_experiment SET result=%s WHERE id=%s AND state='running' RETURNING id""",
+                    (
+                        Jsonb({"progress": {"done": done, "total": total, "key": key}}),
+                        row["id"],
+                    ),
+                ).fetchone():
+                    raise Gap("任务已取消")
+
         error = None
         result = None
         try:
@@ -108,6 +131,8 @@ def tick(cfg):
                     Experiment(**row["request"]["params"]),
                     Rules(**row["request"]["rules"]),
                     row["request"].get("parent"),
+                    row["request"],
+                    progress,
                 )
         except Gap as exc:
             error = str(exc)

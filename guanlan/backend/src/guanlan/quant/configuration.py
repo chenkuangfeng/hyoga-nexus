@@ -50,6 +50,37 @@ class Handler(BaseModel, extra="forbid"):
         return self
 
 
+class Pool(BaseModel, extra="forbid"):
+    """数据集限定基础池，模型只可继续取交集。"""
+
+    indices: list[Literal["000300", "000905", "000016"]] = Field(
+        default_factory=list, max_length=3
+    )
+    symbols: list[str] = Field(default_factory=list, max_length=6000)
+    age: int = Field(0, ge=0, le=10000)
+
+    @model_validator(mode="after")
+    def codes(self):
+        import re
+
+        if any(not re.fullmatch(r"(SH|SZ|BJ)\.\d{6}", s) for s in self.symbols):
+            raise ValueError("请使用 SH.600000 格式")
+        return self
+
+
+class Batch(BaseModel, extra="forbid"):
+    """保留训练范围的来源及执行时自选股快照。"""
+
+    dataset_id: int = Field(gt=0)
+    mode: Literal["unified", "stock", "industry"] = "unified"
+    scope: Literal["all", "watch", "symbols", "industry", "concept"] = "all"
+    values: list[str] = Field(default_factory=list, max_length=6000)
+    pool: Pool = Field(default_factory=Pool)
+    description: str = Field("", max_length=200)
+    skip_short: bool = True
+    follow_watch: bool = True
+
+
 class Universe(BaseModel, extra="forbid"):
     """日线样本市场及流动性要求。"""
 
@@ -61,6 +92,8 @@ class Dataset(BaseModel, extra="forbid"):
     """冻结数据选择定义，不复制本地行情。"""
 
     name: str = Field(min_length=1, max_length=48, pattern=r"\S")
+    pool: Pool = Field(default_factory=Pool)
+    description: str = Field("", max_length=200)
     rules: Universe
     days: int = Field(ge=85, le=1260)
     end: date | None = None
@@ -80,6 +113,7 @@ class Dataset(BaseModel, extra="forbid"):
 class Learning(Handler):
     """系列用于版本切换，学习器参数不改变信号单位。"""
 
+    batch: Batch | None = None
     series: str = Field("通用", pattern=r"^[\w-]{1,32}$")
     algorithm: Literal["LightGBM", "Ridge", "CatBoost", "XGBoost"] = "LightGBM"
     max_age: int = Field(0, ge=0, le=3650)
@@ -129,6 +163,7 @@ class Experiment(BaseModel, extra="forbid"):
             raise ValueError("每次对比或消融最多 12 列")
         return self
 
+    diagnostic_pool: Pool | None = None
     set_id: int | None = Field(None, gt=0)
     recipe_id: int | None = Field(None, gt=0)
     recipe: Recipe | None = None

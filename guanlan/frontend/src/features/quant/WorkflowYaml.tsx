@@ -1,3 +1,4 @@
+import type { Dataset } from "./Datasets";
 import { Alert, Button, Drawer, Input, Space, type FormInstance } from "antd";
 import { useState } from "react";
 import { parse, stringify } from "yaml";
@@ -205,15 +206,27 @@ function decodePortfolio(text: string) {
 
 export function WorkflowYaml({
   backtest = false,
+  dataset,
   form,
   keys,
   setFixed,
 }: {
   backtest?: boolean;
+  dataset?: Dataset["body"];
   form: FormInstance;
   keys: string[];
   setFixed: (v: boolean) => void;
 }) {
+  function values(): Values {
+    const v = form.getFieldsValue(true);
+    return dataset
+      ? {
+          ...dataset,
+          rules: { ...dataset.rules, limit: 10 },
+          learning: { ...v, ...dataset.learning, series: v.name ?? "模型" },
+        }
+      : v;
+  }
   const [text, edit] = useState<string>();
   const [error, fail] = useState(false);
   return (
@@ -225,7 +238,7 @@ export function WorkflowYaml({
             stringify(
               backtest
                 ? portfolio(form.getFieldsValue(true))
-                : workflow(form.getFieldsValue(true)),
+                : workflow(values()),
             ),
           );
         }}
@@ -257,6 +270,36 @@ export function WorkflowYaml({
                     return;
                   }
                   const v = decode(text!, keys);
+                  if (dataset) {
+                    const current = workflow(values());
+                    if (
+                      JSON.stringify(workflow(v).task.dataset) !==
+                        JSON.stringify(current.task.dataset) ||
+                      v.learning.series !== current.experiment_name ||
+                      v.rules.limit !== 10
+                    )
+                      throw Error();
+                    const {
+                      algorithm,
+                      alpha,
+                      trees,
+                      depth,
+                      learning_rate,
+                      num_leaves,
+                      max_age,
+                    } = v.learning;
+                    form.setFieldsValue({
+                      algorithm,
+                      alpha,
+                      trees,
+                      depth,
+                      learning_rate,
+                      num_leaves,
+                      max_age,
+                    });
+                    edit(undefined);
+                    return;
+                  }
                   setFixed(!!v.learning.segments);
                   form.setFieldsValue(v);
                   edit(undefined);
@@ -277,7 +320,7 @@ export function WorkflowYaml({
               ? "配置无法往返，请检查字段、因子、算法及标签。"
               : backtest
                 ? "信号使用模型编号，交易费率使用比例。仅接受本地 TopkDropoutStrategy 配置。"
-                : "支持本地处理器、固定分段或滚动前推。可粘贴导出的 YAML 修改参数。应用后检查表单再提交。"
+                : "支持本地处理器、固定分段或滚动前推。模型仅允许修改算法参数，数据集与名称保持只读。应用后检查表单再提交。"
           }
         />
         <Input.TextArea

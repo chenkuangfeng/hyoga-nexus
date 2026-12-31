@@ -8,6 +8,26 @@ def schedule(db, day):
     for plan in db.execute(
         "SELECT * FROM quant_plan WHERE next_run<=%s FOR UPDATE", (day,)
     ).fetchall():
+        if plan["params"]["learning"].get("batch"):
+            from .definitions import enqueue
+
+            # next_run 记录基准日，按真实开市日计数，停机后最多补一次。
+            markets = ["SH", "SZ"] + (
+                ["BJ"] if plan["params"]["rules"]["include_bj"] else []
+            )
+            count = db.execute(
+                """SELECT count(*) n,max(business_date) last FROM (
+                SELECT business_date FROM trade_calendar WHERE market=ANY(%s) AND is_open AND business_date>%s AND business_date<=%s
+                GROUP BY business_date HAVING count(DISTINCT market)=%s) d""",
+                (markets, plan["next_run"], day, len(markets)),
+            ).fetchone()
+            if count["n"] >= plan["interval_days"] and count["last"] == day:
+                enqueue(db, plan, day)
+                db.execute(
+                    "UPDATE quant_plan SET next_run=%s WHERE name=%s",
+                    (day, plan["name"]),
+                )
+            continue
         params = {**plan["params"], "end": str(day)}
         db.execute(
             "INSERT INTO quant_experiment(request) VALUES(%s)",

@@ -1,5 +1,5 @@
 import { useFactorLabel } from "./FactorLabels";
-import { DatasetPicker, type Dataset } from "./Datasets";
+import { DatasetFields } from "./Datasets";
 import { number, required } from "./Fields";
 import { TrainingFields } from "./TrainingFields";
 import {
@@ -10,7 +10,6 @@ import {
   Flex,
   Form,
   Input,
-  InputNumber,
   Select,
   Switch,
 } from "antd";
@@ -37,19 +36,10 @@ export const types = {
   signal: "生成信号",
 };
 export type Kind = keyof typeof types;
-export type Plan = {
-  name: string;
-  interval_days: number;
-  next_run?: string;
-  params: Record<string, unknown>;
-};
 type Props = {
   dataset?: boolean;
-  datasets?: Dataset[];
   kind: Kind;
   models: Model[];
-  plan?: Plan;
-  plans: Plan[];
   base: string[];
   keys: string[];
   factor: string;
@@ -61,13 +51,12 @@ type Props = {
 /** 数据集、学习器和组合参数各自成组，切换任务重新挂载，避免隐藏参数串入下一次实验。 */
 export function Experiment({
   dataset = false,
-  datasets = [],
+
   kind,
   base,
   keys,
   models,
-  plan,
-  plans,
+
   initial,
   pending,
   submit,
@@ -84,28 +73,9 @@ export function Experiment({
   const extra = Form.useWatch("event_factor", form);
   const event = single || extra;
   const { message } = App.useApp();
-  const [name, setName] = useState(plan?.name ?? "");
-  const [interval, setIntervalDays] = useState(plan?.interval_days ?? 0);
-
   const train = kind === "market",
     rules = kind === "optimize" || kind === "replay",
     input = train || rules || kind === "factor";
-  const save = useMutation({
-    mutationFn: (v: object) =>
-      request(
-        "quant/plans?name=" +
-          encodeURIComponent(name) +
-          "&interval=" +
-          interval,
-        "POST",
-        { ...v, end: (v as { end?: string }).end || null, kind },
-      ),
-    onSuccess: () => {
-      message.success("训练方案已保存");
-      refresh();
-    },
-    onError: (e) => message.error(e.message),
-  });
   const createDataset = useMutation({
     mutationFn: (values: object) =>
       request<{ id: number }>("quant/datasets", "POST", values),
@@ -166,86 +136,12 @@ export function Experiment({
       }
     >
       <Flex vertical gap={12}>
-        {dataset && (
-          <DatasetPicker editing items={datasets} onLoad={setFixed} />
-        )}
-        {train && !dataset && (
-          <Flex wrap gap={8} align="center">
-            <Select
-              style={{ width: 260 }}
-              aria-label="载入方案"
-              placeholder="载入已保存的训练方案"
-              options={plans.map((p) => ({
-                value: p.name,
-                label: p.name + (p.next_run ? " · 下次 " + p.next_run : ""),
-              }))}
-              onChange={(v) => {
-                const p = plans.find((p) => p.name === v)!;
-                setFixed(
-                  !!(p.params.learning as { segments?: object }).segments,
-                );
-                form.setFieldsValue(p.params);
-                setName(p.name);
-                setIntervalDays(p.interval_days);
-              }}
-            />
-            <WorkflowYaml
-              form={form}
-              keys={keys}
-              setFixed={(v) => {
-                setFixed(v);
-                if (v) setIntervalDays(0);
-              }}
-            />
-            <Input
-              style={{ width: 180 }}
-              placeholder="方案名称"
-              value={name}
-              maxLength={48}
-              onChange={(e) => setName(e.target.value)}
-            />
-            <InputNumber
-              disabled={fixed}
-              aria-label="重训间隔"
-              addonBefore="每"
-              addonAfter="天重训 · 0 关闭"
-              min={0}
-              max={365}
-              precision={0}
-              value={interval}
-              onChange={(v) => setIntervalDays(v ?? 0)}
-            />
-            <Button
-              disabled={!name.trim()}
-              loading={save.isPending}
-              onClick={() =>
-                form.validateFields().then(
-                  (v) => save.mutate(v),
-                  () => {},
-                )
-              }
-            >
-              保存或更新同名方案
-            </Button>
-          </Flex>
-        )}
+        {dataset && <DatasetFields />}
         {input && (
           <Card
             size="small"
             title={
               dataset ? "股票池与历史窗口" : train ? "训练样本" : "样本范围"
-            }
-            extra={
-              train && !dataset && datasets.length ? (
-                <DatasetPicker
-                  editing={false}
-                  items={datasets}
-                  onLoad={(v) => {
-                    setFixed(v);
-                    if (v) setIntervalDays(0);
-                  }}
-                />
-              ) : null
             }
           >
             <Flex gap={18} wrap>
@@ -282,16 +178,7 @@ export function Experiment({
             </Flex>
           </Card>
         )}
-        {train && (
-          <TrainingFields
-            dataset={dataset}
-            fixed={fixed}
-            setFixed={(v) => {
-              setFixed(v);
-              if (v) setIntervalDays(0);
-            }}
-          />
-        )}
+        {train && <TrainingFields fixed={fixed} setFixed={setFixed} />}
         {kind === "factor" && (
           <Flex gap={16} wrap>
             {event ? (
@@ -384,9 +271,7 @@ export function Experiment({
               message={
                 kind === "signal"
                   ? "仅使用已审核模型，信号日须晚于训练截止日。"
-                  : kind === "personal"
-                    ? "请选择基础 20 项特征、五日超额收益的已启用父版本。"
-                    : "TopkDropoutStrategy 使用冻结的样本外预测，收盘排名，次日开盘先卖后买。持仓期末按收盘估值。"
+                  : "TopkDropoutStrategy 使用冻结的样本外预测，收盘排名，次日开盘先卖后买。持仓期末按收盘估值。"
               }
             />
             <Flex gap={18} wrap>
@@ -398,15 +283,6 @@ export function Experiment({
                   )}
                 />
               </Form.Item>
-              {kind === "personal" && (
-                <Form.Item
-                  name="symbol"
-                  label="证券代码"
-                  rules={[{ required: true, pattern: /^(SH|SZ|BJ)\.\d{6}$/ }]}
-                >
-                  <Input placeholder="SH.600000" />
-                </Form.Item>
-              )}
               {kind === "signal" && (
                 <Form.Item name="end" label="信号截至日">
                   <Input type="date" />
