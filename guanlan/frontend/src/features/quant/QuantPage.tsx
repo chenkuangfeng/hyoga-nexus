@@ -1,3 +1,5 @@
+import { Library, Editor, type Recipe } from "./Recipes";
+import { StrategyRun } from "./StrategyRun";
 import { modules as headings } from "./modules";
 import { FactorDirectory } from "./FactorDirectory";
 import { Compare } from "./Compare";
@@ -24,7 +26,10 @@ import { Output, states, type Job, type Result } from "./Output";
 /** 仅提交本地后台实验，选取历史任务可查看原参数与结果。 */
 export function QuantPage({ page = "home" }: { page?: string }) {
   const preset: Record<string, Kind> = {
-    strategies: "optimize",
+    newtest: "strategy",
+    pick: "pick",
+    search: "search",
+    evaluation: "market",
     backtests: "portfolio",
     training: "market",
     models: "market",
@@ -53,6 +58,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
     queryFn: () =>
       request<{
         jobs: Job[];
+        recipes?: Recipe[];
         models: Model[];
         base: string[];
         plans: Plan[];
@@ -95,6 +101,29 @@ export function QuantPage({ page = "home" }: { page?: string }) {
     id,
     ...x,
   }));
+  const rows = dir.data?.recipes ?? [];
+  const refresh = () => {
+    dir.refetch();
+  };
+  const filtering = (j: Job) => {
+    const type = j.request.params.kind;
+    const test = [
+      "strategy",
+      "search",
+      "portfolio",
+      "replay",
+      "optimize",
+    ].includes(type);
+    if (page === "reports" || page === "compare")
+      return test && j.state === "done";
+    if (page === "tasks") return test;
+    if (page === "evaluation") return type === "market" || type === "personal";
+    if (page === "records") return type === "signal" || type === "pick";
+    if (page === "running") return ["running", "queued"].includes(j.state);
+    return (
+      ["home", "recent"].includes(page) || type === kind || j.id === selected
+    );
+  };
   return (
     <Flex vertical gap={12}>
       <Card
@@ -131,10 +160,11 @@ export function QuantPage({ page = "home" }: { page?: string }) {
               size="small"
               items={Object.entries({
                 lab: "检验因子",
-                training: "训练模型",
-                backtests: "样本外回测",
-                models: "审核版本",
-                signals: "生成信号",
+                training: "训练模型（可选）",
+                editor: "创建策略",
+                newtest: "策略回测",
+                models: "审核模型（可选）",
+                pick: "策略选股",
                 scenes: "订阅场景",
               }).map(([key, t]) => ({
                 title: <a href={"#/quant/" + key}>{t}</a>,
@@ -143,12 +173,27 @@ export function QuantPage({ page = "home" }: { page?: string }) {
             <strong>{copy.kind ? "复制实验" : "最近实验"}</strong>
           </Flex>
         )}
-        {page === "scenes" ? (
-          <Scenes
-            items={dir.data?.scenes ?? []}
-            models={dir.data?.models ?? []}
-            refresh={() => dir.refetch()}
+        {!dir.data ? null : page === "editor" || page === "sets" ? (
+          <Editor
+            rows={rows}
+            keys={Object.keys(dir.data.factors)}
+            sets={page === "sets"}
+            models={dir.data.models}
+            refresh={refresh}
           />
+        ) : page === "strategies" ? (
+          <Library rows={rows} refresh={refresh} />
+        ) : page === "scenes" ? (
+          <Flex vertical gap={18}>
+            <strong>策略定时选股</strong>
+            <Library rows={rows} refresh={refresh} subscription />
+            <strong>模型场景订阅</strong>
+            <Scenes
+              items={dir.data?.scenes ?? []}
+              models={dir.data?.models ?? []}
+              refresh={() => dir.refetch()}
+            />
+          </Flex>
         ) : tab === "models" ? (
           <Flex vertical gap={12}>
             <Alert message="同系列仅启用一个版本。更换父模型会停用其个股模型。其他系列独立运行。" />
@@ -227,7 +272,14 @@ export function QuantPage({ page = "home" }: { page?: string }) {
             )}
             {dir.data &&
               (page !== "home" || copy.kind) &&
-              !["reports", "models"].includes(page) && (
+              [
+                "home",
+                "training",
+                "signals",
+                "backtests",
+                "lab",
+                "factors",
+              ].includes(page) && (
                 <>
                   <Tabs
                     activeKey={kind}
@@ -235,13 +287,14 @@ export function QuantPage({ page = "home" }: { page?: string }) {
                     items={Object.entries(types)
                       .filter(
                         ([k]) =>
-                          page === "home" ||
+                          (page === "home" &&
+                            !["strategy", "pick", "search"].includes(k)) ||
                           (
                             {
                               training: ["market", "personal"],
                               signals: ["signal"],
-                              backtests: ["portfolio", "replay"],
-                              strategies: ["optimize", "replay"],
+                              backtests: ["portfolio", "replay", "optimize"],
+
                               lab: ["factor"],
                               factors: ["factor"],
                             } as Record<string, string[]>
@@ -264,20 +317,24 @@ export function QuantPage({ page = "home" }: { page?: string }) {
                   />
                 </>
               )}
-            {page === "reports" && <Compare jobs={dir.data?.jobs ?? []} />}
+            {["newtest", "pick", "search"].includes(page) && (
+              <StrategyRun
+                page={page}
+                rows={rows}
+                submit={(v) => submit.mutate(v)}
+                pending={submit.isPending}
+              />
+            )}
+            {["compare", "evaluation", "recent"].includes(page) && (
+              <Compare jobs={dir.data.jobs.filter(filtering)} />
+            )}
             <Table<Job>
               rowKey="id"
               size="small"
               loading={dir.isLoading}
               pagination={{ pageSize: 5 }}
               scroll={{ x: 650 }}
-              dataSource={dir.data?.jobs.filter((j) =>
-                page === "reports"
-                  ? j.state === "done"
-                  : page === "home" ||
-                    j.request.params.kind === kind ||
-                    j.id === selected,
-              )}
+              dataSource={dir.data.jobs.filter(filtering)}
               columns={[
                 {
                   title: "任务",
@@ -291,6 +348,7 @@ export function QuantPage({ page = "home" }: { page?: string }) {
                   title: "研究对象",
                   render: (_, x) => {
                     const p = x.request.params;
+                    if (p.recipe) return p.recipe.name + " #" + p.recipe_id;
                     return p.kind === "market"
                       ? p.learning.series
                       : (p.symbol ??

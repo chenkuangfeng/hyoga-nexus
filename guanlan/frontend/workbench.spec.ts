@@ -23,6 +23,13 @@ test("工作台、研究导航与批量评分", async ({ page }) => {
       .getByRole("link", { name, exact: true })
       .first()
       .click({ timeout: 6000 });
+  const group = async (name: string) =>
+    page
+      .locator(".ant-menu-submenu-title")
+      .getByText(name, { exact: true })
+      .first()
+      .click();
+  await group("工作台");
   await menu("我的自选");
   await page.getByRole("button", { name: "综合评分", exact: true }).click();
   await expect(page.getByText("AI 评分 · 待接入")).toBeVisible();
@@ -37,14 +44,18 @@ test("工作台、研究导航与批量评分", async ({ page }) => {
   await page.locator(".ant-popconfirm .ant-btn-primary").click();
   await page.getByRole("button", { name: "运行已保存版本" }).click();
   await expect(page.getByText(/最终入选/)).toBeVisible({ timeout: 30000 });
+  await group("量化研究");
+  await group("因子研究");
   await menu("因子中心");
   await page.getByRole("button", { name: "收藏", exact: true }).first().click();
   await page.getByText("只看收藏", { exact: true }).click();
-  await menu("研究报告");
+  await group("回测中心");
+  await menu("回测报告");
   await menu("因子实验室");
   await expect(page.getByText("联合检验", { exact: false })).toBeVisible();
   await page.getByRole("tab", { name: "龙虎榜事件" }).click();
   await expect(page.getByText("选择已发布报告")).toBeVisible();
+  await group("游资分析");
   await menu("龙虎榜总览");
   await expect(
     page.getByText("个股资金博弈", { exact: true }).first(),
@@ -54,6 +65,7 @@ test("工作台、研究导航与批量评分", async ({ page }) => {
   await menu("每日精选");
   await page.getByText("历史推荐", { exact: true }).click();
   await expect(page.getByText("普通量化 T+5 胜率")).toBeVisible();
+  await group("采集管理");
   await menu("任务中心");
   await expect(page.getByText(/工作台任务 · 最近/)).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });

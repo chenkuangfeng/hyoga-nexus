@@ -19,6 +19,9 @@ import { request } from "../../api";
 import { versions, type Model } from "./Signals";
 
 export const types = {
+  strategy: "策略回测",
+  pick: "策略选股",
+  search: "参数优化",
   market: "模型训练",
   personal: "个股训练",
   factor: "因子检验",
@@ -94,6 +97,9 @@ export function Experiment({
     close_cost: 10,
     stop: 0,
     factor,
+    horizon: 5,
+    groups: 5,
+    preprocess: "原始",
     event_market: "SH",
     rules: {
       amount: 10000,
@@ -109,6 +115,8 @@ export function Experiment({
       series: "通用",
       max_age: 0,
       features: base,
+      transform: "原始",
+      missing: "剔除",
       horizon: 5,
       target: "excess",
       algorithm: "LightGBM",
@@ -229,6 +237,28 @@ export function Experiment({
         )}
         {kind === "factor" && (
           <Flex gap={16} wrap>
+            {number("通用预测周期", "horizon", 1, 60)}
+            {number("分层组数", "groups", 2, 20)}
+            <Form.Item name="preprocess" label="通用因子处理">
+              <Select
+                style={{ width: 140 }}
+                options={["原始", "MAD", "标准化", "行业中性", "市值中性"].map(
+                  (value) => ({
+                    value,
+                  }),
+                )}
+              />
+            </Form.Item>
+            <Form.Item name="peer" label="相关性对照">
+              <Select
+                allowClear
+                showSearch
+                style={{ width: 170 }}
+                options={keys
+                  .filter((k) => !k.startsWith("dragon."))
+                  .map((value) => ({ value }))}
+              />
+            </Form.Item>
             <Form.Item name="factor" label="通用因子" rules={required}>
               <Select
                 showSearch

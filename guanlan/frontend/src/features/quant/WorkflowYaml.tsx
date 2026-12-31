@@ -11,6 +11,8 @@ type Values = {
     max_age: number;
     algorithm: string;
     features: string[];
+    transform: string;
+    missing: string;
     target: string;
     horizon: number;
     alpha: number;
@@ -42,6 +44,8 @@ function workflow(v: Values) {
               history_days: v.days,
               end_time: v.end || null,
               feature: m.features,
+              transform: m.transform ?? "原始",
+              missing: m.missing ?? "剔除",
               label: { target: m.target, horizon: m.horizon },
             },
           },
@@ -54,13 +58,15 @@ function workflow(v: Values) {
         m.algorithm === "Ridge"
           ? { class: "Ridge", kwargs: { alpha: m.alpha } }
           : {
-              class: "LGBModel",
+              class: m.algorithm === "LightGBM" ? "LGBModel" : m.algorithm,
               kwargs: {
                 loss: m.target === "up" ? "binary" : "mse",
                 num_boost_round: m.trees,
                 max_depth: m.depth,
                 learning_rate: m.learning_rate,
-                num_leaves: m.num_leaves,
+                ...(m.algorithm === "LightGBM"
+                  ? { num_leaves: m.num_leaves }
+                  : {}),
               },
             },
       record: [
@@ -81,7 +87,16 @@ function decode(text: string, keys: string[]): Values {
   const s = dataset.kwargs.segments;
   const rolling =
     "rolling" in s && !Array.isArray(s.rolling) ? s.rolling : null;
-  const m = model.kwargs;
+  const m = model.kwargs as Partial<
+    Record<
+      | "alpha"
+      | "num_boost_round"
+      | "max_depth"
+      | "learning_rate"
+      | "num_leaves",
+      number
+    >
+  >;
   const values: Values = {
     days: h.history_days,
     end: h.end_time ?? undefined,
@@ -94,9 +109,13 @@ function decode(text: string, keys: string[]): Values {
       series: raw.experiment_name,
       max_age: raw.max_age_days,
       features: h.feature,
+      transform: h.transform,
+      missing: h.missing,
       target: h.label.target,
       horizon: h.label.horizon,
-      algorithm: model.class === "Ridge" ? "Ridge" : "LightGBM",
+      algorithm: ["Ridge", "CatBoost", "XGBoost"].includes(model.class)
+        ? model.class
+        : "LightGBM",
       trees: m.num_boost_round ?? 48,
       depth: m.max_depth ?? 4,
       learning_rate: m.learning_rate ?? 0.1,
@@ -110,6 +129,8 @@ function decode(text: string, keys: string[]): Values {
   const canonical = (obj: unknown) => stringify(obj, { sortMapEntries: true });
   if (
     canonical(workflow(values)) !== canonical(raw) ||
+    !["原始", "MAD", "标准化", "行业中性", "市值中性"].includes(h.transform) ||
+    !["剔除", "截面中位数"].includes(h.missing) ||
     !Array.isArray(h.feature) ||
     !h.feature.length ||
     h.feature.some((k) => !keys.includes(k) || k.startsWith("dragon.")) ||

@@ -1,3 +1,4 @@
+import {groups} from "./features/quant/modules";
 import {Research,modules} from "./features/quant/Research";
 import {Overview} from "./features/overview/Overview";
 import {Picks} from "./features/picks/Picks";
@@ -128,7 +129,14 @@ const PRO_LAYOUT_ROUTE = {
     path: group.path,
     name: group.name,
     icon: group.icon,
-    routes: group.children.map((child) => ({
+    routes: group.path === "/lab" ? groups.map(([name, items], index) => ({
+      path: "/lab/group-" + index,
+      name,
+      routes: Object.entries(items).map(([id, label]) => ({
+        path: id === "home" ? "/quant" : "/quant/" + id,
+        name: label,
+      })),
+    })) : group.children.map((child) => ({
       path: child.key,
       name: child.title,
       icon: child.icon,
@@ -136,7 +144,7 @@ const PRO_LAYOUT_ROUTE = {
   })),
 };
 
-const DEFAULT_OPEN_KEYS = MENU_GROUPS.map((g) => g.path);
+const DEFAULT_OPEN_KEYS: string[] = [];
 
 const HOME_TAB: WorkspaceTab = {
   key: "/overview",
@@ -554,11 +562,9 @@ function WorkspaceShell({
         logo={<BrandLogo primaryColor={themeSettings.primaryColor} />}
         layout={themeSettings.layout}
         siderMenuType={themeSettings.siderMenuType}
-        menu={{ defaultOpenAll: true, autoClose: false }}
-        openKeys={openKeys}
-        onOpenChange={(keys) => {
-          if (Array.isArray(keys)) setOpenKeys(keys);
-        }}
+        menu={{ defaultOpenAll: false, autoClose: false }}
+        /* 直接控制 Menu，避免 ProLayout 根据当前地址展开父级。 */
+        menuProps={{ openKeys, onOpenChange: setOpenKeys }}
         splitMenus={false}
         navTheme={siderHasDarkBg ? "realDark" : "light"}
         fixSiderbar

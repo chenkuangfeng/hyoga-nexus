@@ -25,6 +25,7 @@ def panel(db, end, rules, size):
     dx = {d: i for i, d in enumerate(days)}
     shape = (len(days), len(symbols))
     listed = np.zeros(shape, bool)
+    age = np.zeros(shape, np.int32)
     valid_name = listed.copy()
     import bisect
     import re
@@ -39,6 +40,8 @@ def panel(db, end, rules, size):
             else len(days)
         )
         listed[start:, i] = False
+        if r["list_date"]:
+            age[start:, i] = [(d - r["list_date"]).days for d in days[start:]]
         listed[a:b, i] = True
         valid_name[start:, i] = not re.search(
             r"^S?[*]?ST|^退市|退$", (r["name"] or "").strip().upper()
@@ -106,10 +109,12 @@ def panel(db, end, rules, size):
             f"{days[i]} {symbols[j]} 等 {missing.sum()} 个股票日缺交易状态、量额或行情"
         )
     raw = {k: frame(v) for k, v in raw.items()}
+    raw["age"] = frame(age)
+    raw["listed"] = frame(listed)
     active = frame(listed & (status != -1))
     eligible = frame(listed & (status == 1) & valid_name)
     raw["close"] = raw["close"].where(active)
-    prev = raw["close"].shift()
+    prev = raw["close"].ffill().shift()
     ratios = raw["base"] / prev
     if (
         ((prev.notna() & raw["close"].notna()) & (~np.isfinite(ratios) | (ratios <= 0)))
@@ -121,6 +126,7 @@ def panel(db, end, rules, size):
     f = {k: raw[k].where(active) / scale for k in ("open", "high", "low", "close")}
     f["volume"] = raw["volume"].where(active)
     f["vwap"] = raw["amount"] / f["volume"].replace(0, np.nan) / scale
+    raw["base_pool"] = eligible & (f["close"].rolling(21).count() == 21)
     eligible &= (raw["amount"].rolling(20).mean() >= rules.amount * 10000) & (
         f["close"].rolling(21).count() == 21
     )

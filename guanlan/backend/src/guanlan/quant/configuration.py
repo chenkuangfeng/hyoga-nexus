@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from ..selection.engine import Rules
 from .factors import BASE, registry
+from .strategy import Execution, Recipe
 
 
 class Segments(BaseModel, extra="forbid"):
@@ -34,7 +35,9 @@ class Learning(BaseModel, extra="forbid"):
     )
     horizon: int = Field(5, ge=1, le=60)
     target: Literal["excess", "return", "up"] = "excess"
-    algorithm: Literal["LightGBM", "Ridge"] = "LightGBM"
+    algorithm: Literal["LightGBM", "Ridge", "CatBoost", "XGBoost"] = "LightGBM"
+    transform: Literal["原始", "MAD", "标准化", "行业中性", "市值中性"] = "原始"
+    missing: Literal["剔除", "截面中位数"] = "剔除"
     max_age: int = Field(0, ge=0, le=3650)
     segments: Segments | None = None
     learning_rate: float = Field(0.1, gt=0, le=1)
@@ -65,8 +68,24 @@ class Experiment(BaseModel, extra="forbid"):
     """区间按所选市场共同交易日计，结束日不可超出已收盘范围。"""
 
     kind: Literal[
-        "factor", "replay", "optimize", "market", "personal", "signal", "portfolio"
+        "factor",
+        "replay",
+        "optimize",
+        "market",
+        "personal",
+        "signal",
+        "portfolio",
+        "strategy",
+        "pick",
+        "search",
     ]
+    recipe_id: int | None = Field(None, gt=0)
+    recipe: Recipe | None = None
+    execution: Execution = Field(default_factory=Execution)
+    horizon: int = Field(5, ge=1, le=60)
+    groups: int = Field(5, ge=2, le=20)
+    peer: str | None = None
+    preprocess: Literal["原始", "MAD", "标准化", "行业中性", "市值中性"] = "原始"
     rules: Rules = Field(default_factory=lambda: Rules(include_bj=False))
     learning: Learning = Field(default_factory=Learning)
     version: int | None = Field(None, gt=0)

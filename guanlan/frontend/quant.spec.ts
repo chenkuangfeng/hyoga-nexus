@@ -112,3 +112,78 @@ test("组合配置与绩效报告", async ({ page }) => {
   await expect(page.getByText("SH.600000")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("默认收起并从策略库发起回测", async ({ page }) => {
+  const url = process.env.GUANLAN_QUANT_E2E_URL,
+    password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需要隔离研究库");
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(url + "/#/quant");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("最近实验").first()).toBeVisible();
+  await expect(page.locator(".ant-menu-submenu-open")).toHaveCount(0);
+  await page.getByText("量化研究", { exact: true }).first().click();
+  await page.getByText("策略研究", { exact: true }).first().click();
+  await page.getByText("策略编辑器", { exact: true }).first().click();
+  const name = "回放" + Date.now();
+  await page.getByLabel("策略名称").fill(name);
+  await page.getByText("添加条件", { exact: true }).first().click();
+  await page.getByText("保存为新版本").click();
+  await expect(page.getByText(/已保存版本/)).toBeVisible();
+  await page.getByText("策略库", { exact: true }).first().click();
+  const row = page.getByRole("row").filter({ hasText: name });
+  await row.getByRole("button", { name: /回\s*测/ }).click();
+  await expect(page.getByText(new RegExp(name)).first()).toBeVisible();
+  const response = page.waitForResponse(
+    (r) => r.url().endsWith("/quant/runs") && r.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "运行回测" }).click();
+  const result = await response;
+  expect(result.status(), await result.text()).toBe(202);
+  expect(errors).toEqual([]);
+});
+
+/** 仅用于预先在隔离库运行过两份同口径日线策略的验收环境。 */
+test("历史策略报告、成交图和版本对比", async ({ page }) => {
+  const url = process.env.GUANLAN_QUANT_E2E_URL,
+    password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(
+    !url || !password || !process.env.GUANLAN_QUANT_REPORT_FIXTURES,
+    "需要隔离回测记录",
+  );
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(url + "/#/quant/compare");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await page
+    .getByRole("button", { name: /#1 策略回测/ })
+    .first()
+    .click();
+  await expect(page.getByRole("img", { name: "每日净值" })).toBeVisible();
+  for (const label of [
+    "历史持仓",
+    "公司行动",
+    "基准对照",
+    "市场环境",
+    "订单与拒单",
+    "个股分析",
+  ]) {
+    await page.getByRole("tab", { name: label, exact: true }).click();
+  }
+  await expect(page.getByRole("img", { name: "个股交易日线" })).toBeVisible();
+  await page.getByRole("combobox").first().click();
+  for (const id of [1, 2])
+    await page
+      .locator(".ant-select-item-option-content")
+      .filter({ hasText: "#" + id + " ·" })
+      .first()
+      .click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "复制参数" })).toHaveCount(2);
+  await page.getByRole("button", { name: "复制参数" }).first().click();
+  await expect(page.getByLabel("历史交易日（含预热）")).toHaveValue("50");
+  expect(errors).toEqual([]);
+});

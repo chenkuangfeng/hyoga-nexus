@@ -3,6 +3,7 @@ type Daily = {
   day: string;
   nav: number;
   cash: number;
+  receivable?: number;
   change: number;
   drawdown: number;
   picked: number;
@@ -90,16 +91,20 @@ function Curve({ rows, field }: { rows: Daily[]; field: "nav" | "drawdown" }) {
 export function Performance({
   data: m,
   version,
+  strategy = false,
 }: {
   data: PerformanceData;
   version: number;
+  strategy?: boolean;
 }) {
   const years = [...new Set(Object.keys(m.monthly).map((d) => d.slice(0, 4)))];
   return (
     <Flex vertical gap={16}>
       <Typography.Text type="secondary">
-        PortAnaRecord · 模型 #{version} · 每日换仓 · 年化 252 日 · 无风险利率 0
-        · 期末持仓按市值计入
+        {strategy
+          ? "策略 #" + version
+          : "PortAnaRecord · 模型 #" + version + " · 每日换仓"}{" "}
+        · 年化 252 日 · 无风险利率 0 · 期末持仓按市值计入
       </Typography.Text>
       {!m.filled && (
         <Alert
@@ -110,7 +115,7 @@ export function Performance({
       {m.stopped && (
         <Alert
           type="warning"
-          message={m.stopped + " 收盘触发回撤限制，后续只尝试卖出。"}
+          message={m.stopped + " 收盘触发组合风控，后续只尝试卖出。"}
         />
       )}
       <Flex justify="space-between" wrap gap={12}>
@@ -149,6 +154,15 @@ export function Performance({
                 pagination={false}
                 columns={[
                   { title: "年度", render: (_, y) => y },
+                  {
+                    title: "全年累计",
+                    render: (_, y) =>
+                      pct(
+                        Object.entries(m.monthly)
+                          .filter(([d]) => d.startsWith(y))
+                          .reduce((v, [, r]) => v * (1 + r), 1) - 1,
+                      ),
+                  },
                   ...Array.from({ length: 12 }, (_, i) => ({
                     title: i + 1 + "月",
                     render: (_: unknown, y: string) => {
@@ -247,7 +261,7 @@ export function Performance({
               />
             ),
           },
-        ]}
+        ].filter((x) => !strategy || x.key !== "grid")}
       />
     </Flex>
   );

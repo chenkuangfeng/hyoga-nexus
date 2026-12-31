@@ -22,6 +22,31 @@ def calculate(db, req, rules, parent):
 
         return fit_personal(db, parent, req.symbol)
     inputs = panel(db, req.end, rules, req.days)
+    from .supplement import supplement
+
+    if req.kind in ("market", "signal"):
+        supplement(
+            db,
+            inputs,
+            [
+                *req.learning.features,
+                "VAL.market_cap" if req.learning.transform == "市值中性" else None,
+            ],
+        )
+    if req.kind == "factor":
+        supplement(
+            db,
+            inputs,
+            [
+                req.factor,
+                req.peer,
+                "VAL.market_cap" if req.preprocess == "市值中性" else None,
+            ],
+        )
+    if req.kind in ("strategy", "pick", "search"):
+        from .ranking import run
+
+        return run(db, inputs, req)
     if req.kind == "market":
         from .training import market
 
@@ -39,7 +64,7 @@ def calculate(db, req, rules, parent):
             from .event_panel import report
 
             return report(db, inputs, req)
-        return factor_report(inputs, req.factor)
+        return factor_report(inputs, req.factor, req, db)
     return experiment(db, inputs, rules, req.kind == "optimize", req.cost)
 
 
@@ -53,6 +78,9 @@ def tick(cfg):
         with cfg.db() as db:
             schedule(db, cutoff(datetime.now(ZONE)))
             schedule_signals(db, cutoff(datetime.now(ZONE)))
+            from .recipes import schedule_picks
+
+            schedule_picks(db, cutoff(datetime.now(ZONE)))
             row = db.execute("""UPDATE quant_experiment SET state='running' WHERE id=(
                 SELECT id FROM quant_experiment WHERE state IN ('queued','running') ORDER BY id LIMIT 1 FOR UPDATE)
                 RETURNING id,request""").fetchone()

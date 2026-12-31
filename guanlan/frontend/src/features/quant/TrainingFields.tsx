@@ -1,3 +1,5 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { option, type Recipe } from "./Recipes";
 import { Alert, Button, Card, Flex, Form, Input, Select, Space } from "antd";
 import { number, required } from "./Fields";
 /** 训练参数和固定分段共同使用当前实验表单。 */
@@ -13,6 +15,10 @@ export function TrainingFields({
   setFixed: (v: boolean) => void;
 }) {
   const form = Form.useFormInstance();
+  const sets =
+    useQueryClient()
+      .getQueryData<{ recipes?: Recipe[] }>(["quant"])
+      ?.recipes?.filter((x) => x.kind === "因子组合") ?? [];
   const algorithm = Form.useWatch(["learning", "algorithm"], form);
   return (
     <>
@@ -48,6 +54,19 @@ export function TrainingFields({
           </Space>
         }
       >
+        {sets.length > 0 && (
+          <Select
+            placeholder="从因子组合载入"
+            style={{ width: 260 }}
+            options={sets.map(option)}
+            onChange={(id) =>
+              form.setFieldValue(
+                ["learning", "features"],
+                sets.find((x) => x.id === id)!.body.features,
+              )
+            }
+          />
+        )}
         <Form.Item
           label="输入因子 · 按列顺序保存"
           name={["learning", "features"]}
@@ -65,6 +84,20 @@ export function TrainingFields({
           />
         </Form.Item>
         <Flex gap={18} wrap>
+          <Form.Item name={["learning", "transform"]} label="截面处理">
+            <Select
+              style={{ width: 140 }}
+              options={["原始", "MAD", "标准化", "行业中性", "市值中性"].map(
+                (value) => ({ value }),
+              )}
+            />
+          </Form.Item>
+          <Form.Item name={["learning", "missing"]} label="缺失处理">
+            <Select
+              style={{ width: 140 }}
+              options={["剔除", "截面中位数"].map((value) => ({ value }))}
+            />
+          </Form.Item>
           <Form.Item
             label="预测目标"
             name={["learning", "target"]}
@@ -104,7 +137,9 @@ export function TrainingFields({
           <Form.Item label="算法" name={["learning", "algorithm"]}>
             <Select
               style={{ width: 150 }}
-              options={["LightGBM", "Ridge"].map((value) => ({ value }))}
+              options={["LightGBM", "Ridge", "CatBoost", "XGBoost"].map(
+                (value) => ({ value }),
+              )}
               onChange={(v) => {
                 if (
                   v === "Ridge" &&
@@ -125,7 +160,8 @@ export function TrainingFields({
                 1,
                 0.01,
               )}
-              {number("叶节点 num_leaves", ["learning", "num_leaves"], 2, 256)}
+              {algorithm === "LightGBM" &&
+                number("叶节点 num_leaves", ["learning", "num_leaves"], 2, 256)}
               {number("树数量 num_boost_round", ["learning", "trees"], 5, 500)}
               {number("最大深度 max_depth", ["learning", "depth"], 2, 12)}
             </>

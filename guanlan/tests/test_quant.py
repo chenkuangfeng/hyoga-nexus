@@ -83,6 +83,78 @@ def test_quant(cfg):
             assert rec["state"] == "done", rec
             if kind == "optimize":
                 assert len(rec["result"]["trials"]) == 3
+        combo = c.post(
+            "quant/recipes",
+            json={"name": "均线组合", "kind": "因子组合", "features": ["MA5", "ROC5"]},
+        )
+        assert combo.is_success
+        assert c.get("quant").json()["recipes"][0]["body"]["features"] == [
+            "MA5",
+            "ROC5",
+        ]
+        saved = c.post(
+            "quant/recipes",
+            json={
+                "name": "收益排序",
+                "kind": "多因子",
+                "include_bj": True,
+                "weights": [{"field": "ROC5", "weight": -1}],
+                "holding": 3,
+                "topk": 5,
+            },
+        )
+        assert saved.is_success, saved.text
+        version = saved.json()["id"]
+        assert (
+            c.post(
+                "quant/recipes",
+                json={"name": "非法", "kind": "规则", "entry": {"field": "__import__"}},
+            ).status_code
+            == 422
+        )
+        for kind, engine in [
+            ("pick", "快速"),
+            ("strategy", "快速"),
+            ("search", "快速"),
+            ("strategy", "精细"),
+        ]:
+            body = {
+                "kind": kind,
+                "days": 50,
+                "recipe_id": version,
+                "execution": {"engine": engine, "capacity": 100},
+            }
+            if kind == "search":
+                body["execution"]["search"] = {"topk": [2, 4]}
+            req = c.post("quant/runs", json=body)
+            assert req.status_code == 202, req.text
+            assert tick(cfg)
+            rec = c.get("quant/runs/" + str(req.json()["id"])).json()
+            assert rec["state"] == "done", rec
+            result = rec["result"]
+            if kind == "pick":
+                assert len(result["picks"]) == 5
+            else:
+                m = result["metric"]
+                assert m["filled"] > 0
+                assert len(result["search"]) == (2 if kind == "search" else 0)
+                for d in m["curve"]:
+                    total = sum(
+                        v["amount"] for v in m["positions"] if v["day"] == d["day"]
+                    )
+                    assert np.isclose(d["cash"] + total, d["nav"] * 1e6)
+        assert c.post(f"quant/recipes/{version}/subscribe?enabled=true").is_success
+        from guanlan.quant.recipes import schedule_picks
+
+        with cfg.db() as db:
+            schedule_picks(db, day)
+            schedule_picks(db, day)
+            assert (
+                db.execute(
+                    "SELECT count(*) n FROM quant_experiment WHERE request ? 'auto_pick'"
+                ).fetchone()["n"]
+                == 1
+            )
 
 
 def sample_panel(n=240):
@@ -123,6 +195,29 @@ def test_market(cfg):
             "INSERT INTO quant_experiment(request,state,result) VALUES('{}','done','{\"passed\":true}')"
         )
         install(db, 1, "market", inputs[0]["close"].index[-1], artifact, history)
+        from guanlan.quant.ranking import rank_panel
+        from guanlan.quant.strategy import Recipe
+
+        spec = Recipe(
+            name="复合",
+            kind="混合",
+            entry={
+                "children": [
+                    {"field": "close", "op": ">", "value": 0},
+                    {
+                        "join": "任一",
+                        "children": [
+                            {"field": "均价5", "op": ">", "value": "均价20"},
+                            {"field": "close", "op": "<", "value": 100},
+                        ],
+                    },
+                ]
+            },
+            weights=[{"field": "#1"}, {"field": "ROC5", "weight": -1}],
+        )
+        scores = rank_panel(db, inputs, spec)[0]
+        assert str(scores.first_valid_index()) == result["folds"][0]["start"]
+        assert scores.iloc[-1].isna().all()
         assert (
             read_model(db.execute("SELECT * FROM quant_model").fetchone()) == artifact
         )
@@ -409,3 +504,123 @@ def test_accounting():
     assert result["stopped"] == str(days[1])
     assert len(result["grid"]) == 2 and result["trades"][1][0] == str(days[2])
     assert result["monthly"]["2025-01"] == pytest.approx(result["net"])
+
+
+def test_strategy_matching():
+    """前一日容量、整手、限价与双边费率。"""
+    from guanlan.backtesting.strategy import match
+    from guanlan.quant.configuration import Experiment
+
+    req = Experiment(kind="strategy", cost=3)
+    assert match(req, "SH.600001", "买入", 10, 10, 50000, 20000, 0)[0] == 0
+    qty, price, fee, state = match(req, "SH.600001", "买入", 10, 11, 35000, 20000, 0)
+    assert qty == 300 and price == 10 and fee > 5 and state == "部分成交"
+    assert match(req, "SH.688001", "买入", 10, 11, 15000, 20000, 0)[0] == 0
+    assert match(req, "SH.600001", "卖出", 10, 9, 35000, 0, 50)[0] == 50
+
+
+def test_tree_roundtrip():
+    """模型与安全文本恢复后的分类、回归推理结果一致。"""
+    import pytest
+    from guanlan.quant.configuration import Learning
+
+    pytest.importorskip("xgboost")
+    pytest.importorskip("catboost")
+    from guanlan.quant.learner import export_model, fit, score
+
+    x = np.random.default_rng(41).normal(size=(120, 2))
+    for algorithm in ["CatBoost", "XGBoost"]:
+        for target in ["up", "return"]:
+            spec = Learning(
+                algorithm=algorithm, target=target, features=["ROC5", "MA5"], trees=5
+            )
+            model = fit(
+                x, (x[:, 0] > 0).astype(float) if target == "up" else x[:, 0], spec
+            )
+            payload, _, importance = export_model(model, spec)
+            assert len(importance) == 2
+            assert np.allclose(score(payload, x), score(model, x), atol=1e-6)
+
+
+def test_disclosure_and_costs():
+    """披露当日不回填因子，历史税率由实际成交日选择。"""
+    from datetime import date
+
+    from guanlan.backtesting.strategy import match
+    from guanlan.quant.configuration import Experiment
+    from guanlan.quant.supplement import supplement
+
+    inputs = sample_panel(45)
+
+    class Source:
+        def execute(self, *_):
+            return [
+                {
+                    "symbol": "SH.600000",
+                    "report_period": date(2022, 12, 31),
+                    "extra": {"filing_date": "2023-01-05"},
+                    "roe": 0.23,
+                }
+            ]
+
+    supplement(Source(), inputs, ["FIN.roe"])
+    col = inputs[0]["FIN.roe"]["SH.600000"]
+    assert col.iloc[:5].isna().all() and col.iloc[5] == 0.23
+    args = (Experiment(kind="strategy"), "SH.600001", "卖出", 10, 9, 100000, 0, 1000)
+    assert np.isclose(
+        match(*args, date(2023, 8, 25))[2] - match(*args, date(2023, 8, 28))[2], 5
+    )
+
+
+def test_entitlements():
+    """分红派付前只计应收，除权对价不重复换算持股。"""
+    from datetime import date
+
+    from guanlan.backtesting.actions import Entitlements
+
+    d, pay, end = date(2024, 1, 2), date(2024, 1, 5), date(2024, 1, 8)
+    symbol = "SH.600001"
+    event = {
+        "cash_per_share": 1,
+        "bonus_ratio": 0.1,
+        "transfer_ratio": 0,
+        "rights_ratio": 0,
+        "split_factor": None,
+        "tradable": "2024-01-04",
+        "pay_date": pay,
+    }
+    book = Entitlements(({(d, symbol): [event]}, {(end, symbol): 9}))
+    raw = {
+        "listed": pd.DataFrame({symbol: [True, True, False]}, index=[d, pay, end]),
+        "open": pd.DataFrame({symbol: [10, 10, 10]}, index=[d, pay, end]),
+    }
+    fields = {"open": raw["open"] * 1.2}
+    held = {symbol: {"qty": 100, "cost": 1200, "ratio": 1}}
+    assert book.settle(d, held, raw, fields) == (0, set())
+    assert book.pending[pay] == 100 and held[symbol]["qty"] == 110
+    assert book.settle(pay, held, raw, fields) == (100, set())
+    assert book.settle(end, held, raw, fields) == (990, {symbol})
+
+
+def test_processors_and_rebalance():
+    """截面仅使用可选证券。周、月调仓以收盘信号日为界。"""
+    from guanlan.backtesting.strategy import rebalance
+    from guanlan.quant.configuration import Learning
+    from guanlan.quant.strategy import Recipe
+    from guanlan.quant.training import features
+
+    inputs = sample_panel(50)
+    f, _, eligible = inputs
+    f["close"].iloc[-1, 0] = np.nan
+    spec = Learning(features=["ROC5"], transform="标准化", missing="截面中位数")
+    values = features(f, spec.features, spec=spec, eligible=eligible)
+    assert np.isfinite(values[-1]).all() and np.isclose(
+        values[-1, 0, 0], np.median(values[-1, :, 0])
+    )
+    days = pd.to_datetime(["2024-03-29", "2024-04-01", "2024-04-02", "2024-04-08"]).date
+    for cadence, flags in [
+        ("每周", [True, True, False, True]),
+        ("每月", [True, True, False, False]),
+    ]:
+        recipe = Recipe(kind="规则", name="日历", cadence=cadence)
+        assert [rebalance(days, i, recipe) for i in range(4)] == flags

@@ -11,6 +11,7 @@ from talib import abstract
 
 from ..dragon.factors import CATALOG
 from .expressions import ALPHA101
+from .supplement import EXTRA
 
 
 def _qlib():
@@ -228,6 +229,7 @@ def registry():
                 "formula": f.info["display_name"] + " " + str(dict(f.parameters)),
                 "output": i,
             }
+    items.update(EXTRA)
     for row in CATALOG:
         items["dragon." + row["id"]] = {
             "group": "龙虎榜 · " + row["category"],
@@ -239,6 +241,8 @@ def registry():
 def compute(key, fields):
     """计算单个注册因子。TA-Lib 按连续区间重新预热，禁用动态代码。"""
     with np.errstate(all="ignore"):
+        if key in EXTRA:
+            return fields[key] if key in fields else fields["close"] * np.nan
         if key.startswith("TA."):
             name = key.split(".")[1]
             index = registry()[key]["output"]

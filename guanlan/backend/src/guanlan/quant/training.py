@@ -12,7 +12,7 @@ from ..backtesting.portfolio import number
 from ..selection.store import Gap
 from .configuration import Learning
 from .factors import BASE, compute
-from .learner import fit, score
+from .learner import export_model, fit, score
 from .segments import splits
 
 
@@ -23,32 +23,44 @@ def digest(value):
     ).hexdigest()
 
 
-def features(fields, keys=BASE):
+def features(fields, keys=BASE, *, spec=None, eligible=None, db=None):
     """训练和收盘推理都只使用历史窗口可得的相同比例特征。"""
     shape = fields["close"].shape
     if np.prod(shape) * len(keys) > 200_000_000:
         raise Gap("特征矩阵过大，请缩短区间或减少特征")
     matrix = np.empty((*shape, len(keys)), dtype=np.float32)
+    from .research import transform
+
+    sectors = None
+    if spec and spec.transform == "行业中性":
+        from .ranking import industries
+
+        sectors = industries(db, eligible.index)
     for index, key in enumerate(keys):
-        matrix[:, :, index] = compute(key, fields).to_numpy(dtype=np.float32)
+        values = compute(key, fields)
+        if spec and (spec.transform != "原始" or spec.missing != "剔除"):
+            values = transform(values.where(eligible), fields, spec.transform, sectors)
+            if spec.missing == "截面中位数":
+                values = values.T.fillna(values.median(axis=1)).T
+        matrix[:, :, index] = values.to_numpy(dtype=np.float32)
     return matrix
 
 
 def market(db, inputs, rules, spec=None):
     """按交易日扩展训练窗口，隔离跨段标签。验证过程不读取选股候选。"""
-    import lightgbm
 
     spec = spec or Learning()
     f, _, eligible = inputs
     raw, excess = target(f, eligible, spec.horizon)
     labels = excess if spec.target == "excess" else raw
-    x = features(f, spec.features)
+    x = features(f, spec.features, spec=spec, eligible=eligible, db=db)
     y = labels.to_numpy()
     available = eligible.to_numpy() & np.isfinite(x).all(axis=2)
     good = np.isfinite(y) & available
     dates = list(labels.index)
-    usable = np.flatnonzero(good.sum(axis=1) >= 30)
-    if len(usable) < 60 or np.std(y[good]) < 1e-9:
+    usable = np.flatnonzero(available.sum(axis=1) >= 30)
+    usable = usable[usable + spec.horizon < len(dates)]
+    if len(usable) < 60 or not good.any() or np.std(y[good]) < 1e-9:
         raise Gap("训练至少需要 60 个有效样本日、每日 30 只及非恒定标签")
     outcome = (y > 0).astype(float) if spec.target == "up" else y
     predictions = np.full(y.shape, np.nan)
@@ -64,12 +76,24 @@ def market(db, inputs, rules, spec=None):
                 for i in range(len(dates))
             ]
         )[:, None]
-        usable = np.flatnonzero(good.sum(axis=1) >= 30)
+        usable = np.flatnonzero(available.sum(axis=1) >= 30)
+        usable = np.array(
+            [
+                i
+                for i in usable
+                if i + spec.horizon < len(dates)
+                and start <= dates[i]
+                and dates[i + spec.horizon] <= end
+            ],
+            dtype=int,
+        )
         if len(usable) < 60:
             raise Gap("指定区间内不足 60 个有效样本日")
     good[good.sum(axis=1) < 30] = False
     for segment_name, train, test in splits(usable, dates, spec):
         ix, jx = np.nonzero(good[train])
+        if not len(ix):
+            raise Gap("当前训练段缺少已到期标签")
         model = fit(x[train[ix], jx], outcome[train[ix], jx], spec)
         ix, jx = np.nonzero(available[test])
         predictions[test[ix], jx] = score(model, x[test[ix], jx])
@@ -78,6 +102,7 @@ def market(db, inputs, rules, spec=None):
         )
         segment = labels.iloc[test]
         common = scores.notna() & segment.notna()
+        common.loc[common.sum(axis=1) < 30] = False
         corr = (
             scores.where(common)
             .rank(axis=1)
@@ -102,12 +127,11 @@ def market(db, inputs, rules, spec=None):
             predictions[test] = np.nan
     ix, jx = np.nonzero(good)
     model = fit(x[ix, jx], outcome[ix, jx], spec)
-    linear = isinstance(model, dict)
-    importance = np.abs(model["coef"]) if linear else model.feature_importance()
+    payload, version, importance = export_model(model, spec)
     artifact = {
-        "model": model if linear else model.model_to_string(),
+        "model": payload,
         "features": spec.features,
-        "version": lightgbm.__version__ if not linear else "ridge-v1",
+        "version": version,
         "contract": "signal-v1",
         "learning": spec.model_dump(mode="json"),
         "universe": {"include_bj": rules.include_bj, "amount": rules.amount},

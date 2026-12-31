@@ -1,13 +1,36 @@
-/** 左侧导航和研究概览共用模块入口。 */
-export const modules: Record<string, string> = {
-  home: "研究工作台",
-  factors: "因子中心",
-  lab: "因子实验室",
-  training: "模型训练",
-  models: "模型中心",
-  signals: "信号中心",
-  strategies: "策略研究",
-  backtests: "回测中心",
-  reports: "研究报告",
-  scenes: "应用管理",
-};
+/** 路由键和二级菜单分组共用一份定义。 */
+export const groups = [
+  ["研究工作台", { home: "研究概览", recent: "最近实验", running: "运行任务" }],
+  ["因子研究", { factors: "因子中心", lab: "因子实验室", sets: "因子组合" }],
+  [
+    "模型研究",
+    { training: "模型训练", models: "模型中心", evaluation: "预测评估" },
+  ],
+  [
+    "策略研究",
+    { strategies: "策略库", editor: "策略编辑器", search: "参数优化" },
+  ],
+  [
+    "回测中心",
+    {
+      newtest: "新建回测",
+      backtests: "专项回测",
+      tasks: "回测任务",
+      reports: "回测报告",
+      compare: "回测对比",
+    },
+  ],
+  [
+    "信号中心",
+    {
+      pick: "策略选股",
+      signals: "模型预测",
+      records: "历史信号",
+      scenes: "信号订阅",
+    },
+  ],
+] as const;
+export const modules: Record<string, string> = Object.assign(
+  {},
+  ...groups.map(([, items]) => items),
+);

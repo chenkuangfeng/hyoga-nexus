@@ -7,7 +7,12 @@ import type { Job } from "./Output";
 import { types } from "./Experiment";
 type Report = Job & {
   result: {
-    metric?: { net: number; drawdown: number; excess?: number };
+    metric?: {
+      net: number;
+      drawdown: number;
+      excess?: number;
+      curve?: { day: string }[];
+    };
     folds?: { rank_ic: number | null }[];
     trials?: {
       test?: { net: number; drawdown: number; excess: number };
@@ -26,6 +31,11 @@ const scope = (r: Job) => {
     p.days,
     p.end,
     p.cost,
+    JSON.stringify({ ...p.execution, overrides: undefined, search: undefined }),
+    p.account,
+    p.horizon,
+    p.preprocess,
+    p.groups,
     r.request.rules.amount,
     p.kind === "market" || p.kind === "portfolio"
       ? JSON.stringify([
@@ -36,7 +46,7 @@ const scope = (r: Job) => {
           p.learning.folds,
         ])
       : "",
-    p.kind === "portfolio" ? p.close_cost : "",
+    p.close_cost,
     r.request.rules.include_bj,
     p.event_factor ? p.event_market : "",
   ].join("/");
@@ -48,9 +58,15 @@ export function Compare({ jobs }: { jobs: Job[] }) {
   const available = jobs.filter(
     (j) =>
       j.state === "done" &&
-      ["replay", "factor", "optimize", "portfolio", "market"].includes(
-        j.request.params.kind,
-      ),
+      [
+        "strategy",
+        "search",
+        "replay",
+        "factor",
+        "optimize",
+        "portfolio",
+        "market",
+      ].includes(j.request.params.kind),
   );
   const first = available.find((x) => x.id === ids[0]);
   const rows = useQueries({
@@ -78,7 +94,8 @@ export function Compare({ jobs }: { jobs: Job[] }) {
             " · " +
             (j.request.params.kind === "factor"
               ? j.request.params.factor
-              : types[j.request.params.kind]),
+              : (j.request.params.recipe?.name ??
+                types[j.request.params.kind])),
         }))}
       />
       {rows.some((r) => r.error) && (
@@ -92,7 +109,20 @@ export function Compare({ jobs }: { jobs: Job[] }) {
           pagination={false}
           scroll={{ x: 650 }}
           columns={[
-            { title: "报告", render: (_, r) => "#" + r.id },
+            {
+              title: "报告",
+              render: (_, r) =>
+                "#" + r.id + " " + (r.request.params.recipe?.name ?? ""),
+            },
+            {
+              title: "结算区间",
+              render: (_, r) => {
+                const rows = r.result.metric?.curve;
+                return rows?.length
+                  ? rows[0].day + " 至 " + rows.at(-1)?.day
+                  : "—";
+              },
+            },
             {
               title: "Rank IC",
               render: (_, r) =>
@@ -118,6 +148,20 @@ export function Compare({ jobs }: { jobs: Job[] }) {
               render: (_, r) => (
                 <Button
                   onClick={() => {
+                    if (
+                      ["strategy", "search"].includes(r.request.params.kind)
+                    ) {
+                      const page =
+                        r.request.params.kind === "search"
+                          ? "search"
+                          : "newtest";
+                      sessionStorage.setItem(
+                        "quant.replay." + page,
+                        JSON.stringify(r.request.params),
+                      );
+                      location.hash = "/quant/" + page;
+                      return;
+                    }
                     sessionStorage.setItem(
                       "gl.quant.copy",
                       JSON.stringify(r.request.params),

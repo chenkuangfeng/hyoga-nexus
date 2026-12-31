@@ -1,3 +1,4 @@
+import { StrategyReport, type StrategyData } from "./StrategyReport";
 import { Alert, Descriptions, Flex, Table, Tag, Typography } from "antd";
 import { PersonalReport, type PersonalResult } from "./PersonalReport";
 import { Performance, type PerformanceData } from "./Performance";
@@ -10,6 +11,13 @@ export type Job = {
   request: {
     params: {
       kind: Kind;
+      recipe?: { name: string };
+      recipe_id?: number;
+      account?: number;
+      execution?: object;
+      horizon?: number;
+      preprocess?: string;
+      groups?: number;
       version?: number;
       symbol?: string;
       event_factor?: string;
@@ -61,7 +69,8 @@ type Fold = {
   segment: string;
   market: number;
 };
-export type Result = PersonalResult &
+export type Result = StrategyData &
+  PersonalResult &
   Signal & {
     metric: PerformanceData;
     horizon: number;
@@ -76,6 +85,10 @@ export type Result = PersonalResult &
     rank_ic: number;
     icir: number;
     layers: number[];
+    decay?: Record<string, number>;
+    positive: number;
+    peer: number;
+    spread: number;
     periods: number[];
     event?: string;
     single?: number[];
@@ -102,6 +115,23 @@ export function Output({ job }: { job: Job & { result: Result } }) {
   if (job.error) return <Alert type="warning" message={job.error} />;
   if (!r)
     return <Alert message={states[job.state] + " · 请确认 Worker 已运行"} />;
+  if (p.kind === "pick")
+    return (
+      <Table
+        size="small"
+        title={() => r.day + " · 当日候选 " + r.picks.length + " 只"}
+        rowKey="symbol"
+        dataSource={r.picks}
+        columns={[
+          { title: "排名", render: (_, row) => r.picks.indexOf(row) + 1 },
+          { title: "证券", dataIndex: "symbol" },
+          { title: "行业", dataIndex: "sector" },
+          { title: "评分", render: (_, r) => r.score.toFixed(4) },
+        ]}
+      />
+    );
+  if (p.kind === "strategy" || p.kind === "search")
+    return <StrategyReport data={r} id={p.recipe_id!} />;
   if (p.kind === "signal") return <SignalTable data={r} />;
   if (p.kind === "portfolio")
     return <Performance data={r.metric} version={r.version} />;
@@ -171,7 +201,20 @@ export function Output({ job }: { job: Job & { result: Result } }) {
           ["IC", fmt(r.ic, false)],
           ["Rank IC", fmt(r.rank_ic, false)],
           ["ICIR", fmt(r.icir, false)],
-          ["低至高五组收益", r.layers.map((x) => fmt(x)).join(" / ")],
+          ...(r.decay
+            ? [
+                ["正 Rank IC 占比", fmt(r.positive)],
+                ["高低组收益差", fmt(r.spread)],
+                ["对照因子相关性", fmt(r.peer, false)],
+                [
+                  "预测周期与 Rank IC",
+                  Object.entries(r.decay)
+                    .map(([h, v]) => "T+" + h + " " + fmt(v, false))
+                    .join(" / "),
+                ],
+              ]
+            : []),
+          ["低至高分层收益", r.layers.map((x) => fmt(x)).join(" / ")],
           [
             "前中后三段 Rank IC",
             r.periods.map((x) => fmt(x, false)).join(" / "),

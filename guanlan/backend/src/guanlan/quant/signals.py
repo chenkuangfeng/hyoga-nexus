@@ -37,7 +37,13 @@ def generate(db, inputs, version):
         raise Gap("模型已超过有效天数，请重新训练并审核")
     if day <= row["through"]:
         raise Gap("信号日必须晚于训练截止日")
-    x = features(fields, artifact["features"])[-1]
+    x = features(
+        fields,
+        artifact["features"],
+        spec=Learning(**artifact["learning"]),
+        eligible=eligible,
+        db=db,
+    )[-1]
     mask = eligible.iloc[-1].to_numpy() & np.isfinite(x).all(axis=1)
     if not mask.any():
         raise Gap("没有符合条件且特征完整的证券")

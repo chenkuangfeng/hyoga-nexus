@@ -16,6 +16,9 @@ from .signals import contract
 def router(authenticated):
     """复用个人工作台会话，实验只读本地行情。"""
     api = APIRouter(prefix="/api/v1/quant")
+    from .recipes import freeze, register
+
+    register(api, authenticated)
 
     @api.get("")
     def directory(db: Connection = authenticated):
@@ -28,6 +31,9 @@ def router(authenticated):
         ).fetchall()
         return {
             "factors": registry(),
+            "recipes": db.execute(
+                "SELECT * FROM quant_recipe ORDER BY id DESC"
+            ).fetchall(),
             "jobs": rows,
             "models": models,
             "base": BASE,
@@ -56,6 +62,14 @@ def router(authenticated):
         ):
             raise HTTPException(422, "invalid_input")
         body.end = body.end or end
+        if body.peer and (
+            body.peer not in registry() or body.peer.startswith("dragon.")
+        ):
+            raise HTTPException(422, "invalid_input")
+        if body.kind in ("strategy", "pick", "search"):
+            freeze(db, body)
+        elif body.recipe is not None:
+            raise HTTPException(422, "invalid_input")
         rules = body.rules.model_copy(update={"automatic": False})
         if body.event_factor and body.event_market == "BJ" and not rules.include_bj:
             raise HTTPException(422, "invalid_input")
