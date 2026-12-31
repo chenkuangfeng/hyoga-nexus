@@ -1,8 +1,68 @@
 """龙虎榜看板按日绑定席位标注和涨停形态。只统计可核验的单日披露。"""
 
 from collections import defaultdict
+from datetime import date
 
-from ..review.seats import disclosures
+from ..review.seats import disclosures, is_interval
+
+
+def profiles(records, days):
+    """按单日榜可识别席位统计活跃分，方向只使用可核验净额。"""
+    groups = defaultdict(list)
+    for row in records:
+        if row["code"]:
+            groups[row["code"]].append(row)
+    result = []
+    for code, rows in groups.items():
+        last = max(rows, key=lambda r: r["day"])
+        active = len({r["day"] for r in rows})
+        stocks = len({r["symbol"] for r in rows})
+        known = [r["net"] for r in rows if r["net"] is not None]
+        buys = sum(n > 0 for n in known)
+        direction = "方向样本不足"
+        if len(known) >= 3:
+            if buys / len(known) >= 0.65:
+                direction = "偏净买"
+            elif sum(n < 0 for n in known) / len(known) >= 0.65:
+                direction = "偏净卖"
+            else:
+                direction = "方向均衡"
+        styles = []
+        if len(rows) >= 5:
+            repeated = 1 - stocks / len(rows)
+            if repeated >= 0.4:
+                styles.append("重复参与")
+            elif repeated <= 0.1:
+                styles.append("多股分散")
+        # 仅在涨停且能核实净买入的样本内描述板型。
+        boards = [r["streak"] for r in rows if (r["net"] or 0) > 0 and r.get("streak")]
+        if len(boards) >= 3:
+            first = boards.count(1) / len(boards)
+            if first >= 0.65:
+                styles.append("首板为主")
+            elif first <= 0.35:
+                styles.append("连板为主")
+        score = round(
+            50 * active / days + 30 * min(stocks / 10, 1) + 20 * min(len(rows) / 20, 1)
+        )
+        result.append(
+            {
+                "code": code,
+                "name": last["name"],
+                "label": last["label"],
+                "day": last["day"],
+                "active": active,
+                "stocks": stocks,
+                "count": len(rows),
+                "known": len(known),
+                "buys": buys,
+                "direction": direction,
+                "styles": styles,
+                "boards": len(boards),
+                "score": score,
+            }
+        )
+    return sorted(result, key=lambda r: (-r["score"], r["code"]))
 
 
 def snapshot(source, start, requested=None):
@@ -25,14 +85,33 @@ def snapshot(source, start, requested=None):
         (source.day, start),
     ):
         labels[alias["code"]].append(alias)
+    pool_rows = source.read("六类池", start=start)
+    sectors = {
+        (r["business_date"], r["security_id"]): r["industry"]
+        for r in pool_rows
+        if r.get("industry")
+    }
     pools = {
         (r["business_date"], r["security_id"]): r
-        for r in source.read("六类池", start=start)
+        for r in pool_rows
         if r["pool"] == "涨停"
     }
-    result = []
+    result, partial = [], []
+    codes = {}
     for row in seats:
-        if row["window"] != "单日" or row["net"] is None:
+        for detail in row["details"]:
+            codes[
+                detail["event_id"],
+                detail["side"],
+                detail["rank"],
+                row["symbol"],
+                row["day"],
+            ] = row["code"]
+        if (
+            row["window"] != "单日"
+            or row["conflict"]
+            or (row["net"] is None and not row["code"])
+        ):
             continue
         alias = next(
             (
@@ -43,7 +122,7 @@ def snapshot(source, start, requested=None):
             {},
         )
         item = pools.get((row["day"], row["symbol"]), {})
-        result.append(
+        (result if row["net"] is not None else partial).append(
             dict(
                 {
                     k: row[k]
@@ -72,6 +151,38 @@ def snapshot(source, start, requested=None):
     reasons = {
         e["event_id"]: e["reason"] for e in events if e["business_date"] == selected
     }
+    stocks = {}
+    changes = defaultdict(set)
+    for event in events:
+        if event["business_date"] != selected:
+            continue
+        symbol = event["security_id"]
+        item = pools.get((selected, symbol), {})
+        stocks[symbol] = {
+            "symbol": symbol,
+            "industry": sectors.get((selected, symbol)) or item.get("reason"),
+            "name": ((item.get("extra") or {}).get("raw_pool") or {}).get("name"),
+        }
+        if (
+            not is_interval(event, event["reason"])
+            and event.get("change_pct") is not None
+        ):
+            changes[symbol].add(event["change_pct"])
+    if stocks:
+        for master in source.read(
+            "证券", start=date.min, fields="business_date,provider,security_id,name"
+        ):
+            symbol = master["security_id"]
+            if (
+                symbol in stocks
+                and master["business_date"] <= selected
+                and master["name"]
+            ):
+                stocks[symbol]["name"] = master["name"]
+    for symbol, stock in stocks.items():
+        values = changes[symbol]
+        stock["change"] = next(iter(values)) if len(values) == 1 else None
+    days = len([d for d in source.days if d >= start])
     rankings = [
         {
             "event": r["event_id"],
@@ -80,6 +191,9 @@ def snapshot(source, start, requested=None):
             "side": r["side"],
             "rank": r["rank"],
             "name": r["dept_name"],
+            "code": codes.get(
+                (r["event_id"], r["side"], r["rank"], r["symbol"], selected)
+            ),
             "buy": r["buy"],
             "sell": r["sell"],
         }
@@ -92,6 +206,10 @@ def snapshot(source, start, requested=None):
     ]
     return {
         "seats": result,
+        "partial": partial,
+        "profiles": profiles(result + partial, days),
+        "days": days,
+        "stocks": list(stocks.values()),
         "latest": latest,
         "rankings": sorted(rankings, key=lambda r: (r["event"], r["side"], r["rank"])),
         "pool_days": len({day for day, _ in pools}),

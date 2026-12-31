@@ -9,6 +9,14 @@ from statistics import median
 from .metrics import avg, ranks
 
 
+def is_interval(event, reason):
+    """按实际披露起止日或原因识别多日榜，供个股与席位共用。"""
+    start, end = event.get("start_date"), event.get("end_date")
+    return bool((start and end and start != end) or re.search(
+        r"连续|累计|[二三五十2-9]个交易日", reason or ""
+    ))
+
+
 def disclosures(events, entries):
     """保留双侧排名和原因。无法确认金额或来源身份的行不参与合计。"""
     lookup = {r["event_id"]: r for r in events}
@@ -18,9 +26,7 @@ def disclosures(events, entries):
         day = row["business_date"]
         reason = event.get("reason") or row["event_id"].split("/")[-1]
         start, end = event.get("start_date"), event.get("end_date")
-        multi = (start and end and start != end) or re.search(
-            r"连续|累计|[二三五十2-9]个交易日", reason
-        )
+        multi = is_interval(event, reason)
         window = "区间" if multi else "单日"
         symbol = row["symbol"] or event.get("security_id")
         code = row.get("dept_code")

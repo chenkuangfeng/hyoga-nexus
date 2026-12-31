@@ -1,3 +1,7 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { request } from "../../api";
+import { Annotation, type Alias } from "./Annotation";
+import { Board, amount } from "./Board";
 import { useState } from "react";
 import {
   Alert,
@@ -7,55 +11,81 @@ import {
   Flex,
   Input,
   Segmented,
-  Select,
   Statistic,
   Table,
   Tag,
 } from "antd";
-import { usePanel, type Seat } from "../overview/data";
+import { usePanel, type Seat, type RecordSeat } from "../overview/data";
 import { Bars, sums } from "../shared/Charts";
 
 /** 交易日窗口直接读取披露，独立于历史研究发布是否成功。 */
 export function Dashboard({
   market,
-  day,
   profile,
-  onDay,
 }: {
   market: string;
-  day: string;
   profile: boolean;
-  onDay: (day: string) => void;
 }) {
-  const [window, setWindow] = useState(20),
+  const [day, onDay] = useState(""),
+    [window, setWindow] = useState(20),
     [code, setCode] = useState<string>(),
     [side, setSide] = useState("全部"),
     [rows, setRows] = useState<Seat[]>(),
-    [search, setSearch] = useState("");
+    [search, setSearch] = useState(""),
+    [mode, modeChange] = useState("全部席位");
   const query = usePanel("seats", market, day, window, true);
-  const data = query.data;
-  const all = data?.seats ?? [];
-  const [event, setEvent] = useState<string>();
-  const rankings = data?.rankings ?? [];
-  const events = new Map(rankings.map((r) => [r.event, r.symbol + " · " + r.reason]));
-  const selected = event && events.has(event) ? event : rankings[0]?.event;
-  const amount = (v: number | null) => v == null ? "未披露" : (v / 10000).toFixed(2);
-  const listed = all.filter(
-    (x) =>
-      x.code &&
-      (!search || [x.name, x.label, x.code].join(" ").includes(search)),
+  const data = query.data,
+    all = data?.seats ?? [],
+    profiles = data?.profiles ?? [];
+  const stamp = day || data?.latest || "";
+  const client = useQueryClient();
+  const following = useQuery({
+    queryKey: ["dragon", "following"],
+    queryFn: () => request<string[]>("dragon/following"),
+  });
+  const favorites = following.data ?? [];
+  const follow = useMutation({
+    mutationFn: (code: string) =>
+      request("dragon/following", "PUT", {
+        code,
+        enabled: !favorites.includes(code),
+      }),
+    onSuccess: () => following.refetch(),
+  });
+  const star = (key: string) => (
+    <Button
+      size="small"
+      disabled={!following.data || follow.isPending}
+      onClick={() => follow.mutate(key)}
+    >
+      {favorites.includes(key) ? "取消关注" : "+ 关注"}
+    </Button>
   );
-  const leaders = sums(
-    listed,
-    (r) => r.code!,
-    () => 1,
+  const listed = profiles.filter(
+    (r) =>
+      (mode === "全部席位" || favorites.includes(r.code)) &&
+      [r.name, r.label, r.code].join(" ").includes(search.trim()),
   );
-  const current =
-    leaders.find((x) => x.label === code)?.label ?? leaders[0]?.label;
-  const matches = profile
-    ? listed.filter((r) => r.code === current)
+  const active = profiles.find((r) => r.code === code);
+  const current = active?.code;
+  const aliases = useQuery({
+    queryKey: ["dragon", "aliases", stamp],
+    enabled: !!stamp && !!code,
+    queryFn: () =>
+      request<Record<string, Alias>>("dragon/aliases?day=" + stamp),
+  });
+  const history = [...all, ...(data?.partial ?? [])]
+    .filter((r) => r.code === code)
+    .sort((a, b) => a.day.localeCompare(b.day));
+  const changeDay = (v: string) => {
+    onDay(v);
+    setRows(undefined);
+    setCode(undefined);
+  };
+  const matches = code
+    ? all.filter((r) => r.code === current)
     : all.filter((r) => r.day === (day || data?.latest));
-  const sampled = matches.filter((r) => r.streak != null);
+  const sampled = history.filter((r) => r.streak != null);
   const common = new Set(
     matches.filter((r) => r.net > 0).map((r) => r.day + r.symbol),
   );
@@ -63,10 +93,14 @@ export function Dashboard({
     (r) =>
       r.code && r.code !== current && r.net > 0 && common.has(r.day + r.symbol),
   );
-  const visible = matches.filter(
-    (r) => side === "全部" || (side === "净买" ? r.net > 0 : r.net < 0),
+  const visible = (code ? history : matches).filter(
+    (r) =>
+      side === "全部" ||
+      (side === "净买"
+        ? r.net != null && r.net > 0
+        : r.net != null && r.net < 0),
   );
-  const names = new Map(listed.map((r) => [r.code, r.name]));
+
   const stocks = sums(
     matches,
     (r) => r.symbol,
@@ -84,8 +118,8 @@ export function Dashboard({
       />
     </Card>
   );
-  const table = (items: Seat[]) => (
-    <Table<Seat>
+  const table = (items: RecordSeat[]) => (
+    <Table<RecordSeat>
       size="small"
       scroll={{ x: 640 }}
       rowKey={(r) => r.day + r.symbol + r.name + r.code}
@@ -95,7 +129,7 @@ export function Dashboard({
         {
           title: "日期",
           render: (_, r) => (
-            <Button size="small" type="link" onClick={() => onDay(r.day)}>
+            <Button size="small" type="link" onClick={() => changeDay(r.day)}>
               {r.day}
             </Button>
           ),
@@ -105,103 +139,19 @@ export function Dashboard({
           render: (_, r) => <a href={"#/market/" + r.symbol}>{r.symbol}</a>,
         },
         { title: "营业部", render: (_, r) => r.name + " " + (r.label ?? "") },
-        { title: "净额（万）", render: (_, r) => (r.net / 1e4).toFixed(2) },
+        { title: "买入（万）", render: (_, r) => amount(r.buy) },
+        { title: "卖出（万）", render: (_, r) => amount(r.sell) },
+        { title: "净额（万）", render: (_, r) => amount(r.net) },
         { title: "原因", render: (_, r) => r.reasons.join("、") },
       ]}
     />
   );
-  return (
-    <Flex vertical gap={12}>
-      <Flex align="center" wrap gap={12}>
-        <Tag>
-          {profile
-            ? data?.start + " 至 " + data?.day
-            : day || data?.latest || "无披露"}
-        </Tag>
-        <Segmented
-          value={window}
-          onChange={setWindow}
-          options={[5, 20, 60, 120, 250].map((value) => ({
-            label: value + " 日",
-            value,
-          }))}
-        />
-        {profile && (
-          <>
-            <Input.Search
-              placeholder="搜索席位、别名或代码"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              style={{ width: 230 }}
-            />
-            <Select
-              style={{ width: 330, maxWidth: "100%" }}
-              placeholder="活跃席位"
-              value={current}
-              onChange={setCode}
-              options={leaders.map((x) => ({
-                value: x.label,
-                label:
-                  names.get(x.label) +
-                  " · " +
-                  x.label +
-                  " · " +
-                  x.value +
-                  " 次",
-              }))}
-            />
-          </>
-        )}
-      </Flex>
-      {query.error && (
-        <Alert
-          message={query.error.message}
-          action={<Button onClick={() => query.refetch()}>重试</Button>}
-        />
-      )}
-      {data?.latest && data.latest !== data.latest_trade && (
-        <Alert
-          type="info"
-          message={
-            "窗口内最后披露 " + data.latest + " · 最近开市 " + data.latest_trade
-          }
-        />
-      )}
-      {!profile && (
-        <Card size="small" title="个股买卖前五" extra={day || data?.latest}>
-          <Select
-            showSearch
-            optionFilterProp="label"
-            aria-label="选择股票和上榜原因"
-            placeholder="按股票代码或上榜原因搜索"
-            style={{ width: "100%", marginBottom: 12 }}
-            value={selected}
-            options={Array.from(events, ([value, label]) => ({ value, label }))}
-            onChange={setEvent}
-          />
-          <Table
-            size="small"
-            pagination={false}
-            scroll={{ x: 600 }}
-            rowKey={(r) => r.side + r.rank}
-            dataSource={rankings.filter((r) => r.event === selected)}
-            locale={{ emptyText: "当日暂无匹配的席位披露" }}
-            columns={[
-              { title: "名次", render: (_, r) => (r.side === "buy" ? "买" : "卖") + r.rank },
-              { title: "营业部", render: (_, r) => r.name || "未披露" },
-              { title: "买入（万）", align: "right", render: (_, r) => amount(r.buy) },
-              { title: "卖出（万）", align: "right", render: (_, r) => amount(r.sell) },
-            ]}
-          />
-          <p>仅列出实际披露名次。下方净额统计只含买卖金额均可核验的单日榜席位。</p>
-        </Card>
-      )}
+  const details = (
+    <>
       <Card
         size="small"
         loading={query.isLoading}
-        title={
-          profile ? (matches[0]?.name ?? "席位概览") : "单日榜 · 可核验披露"
-        }
+        title={code ? (matches[0]?.name ?? "席位概览") : "单日榜 · 可核验披露"}
       >
         <div className="gl-stats">
           {Object.entries({
@@ -225,21 +175,19 @@ export function Dashboard({
           <Bars
             signed
             points={sums(
-              profile ? matches : all,
+              code ? matches : all,
               (r) => r.day,
               (r) => r.net / 1e4,
             )
               .sort((a, b) => a.label.localeCompare(b.label))
               .slice(-7)}
             onPick={(p) =>
-              setRows(
-                (profile ? matches : all).filter((r) => r.day === p.label),
-              )
+              setRows((code ? matches : all).filter((r) => r.day === p.label))
             }
           />
         </Card>
         {chart("个股资金博弈", (r) => r.symbol)}
-        {profile
+        {code
           ? chart("近期参与原因 · 首项", (r) => r.reasons[0] || "其他")
           : chart(
               "活跃营业部",
@@ -265,7 +213,7 @@ export function Dashboard({
           />
         </Card>
       </div>
-      {profile && (
+      {code && (
         <>
           <Card size="small" title="交易风格 · 涨停样本" extra={current}>
             <Flex wrap gap={10}>
@@ -285,7 +233,8 @@ export function Dashboard({
               ))}
             </Flex>
             <p>
-              窗口内有涨停池记录的交易日 {data?.pool_days ?? 0} 天，当前席位匹配 {sampled.length} 条。含净买和净卖，未知字段不计次，标签可重叠。
+              窗口内有涨停池记录的交易日 {data?.pool_days ?? 0} 天，当前席位匹配{" "}
+              {sampled.length} 条。含净买和净卖，未知字段不计次，标签可重叠。
             </p>
           </Card>
           <div className="gl-dash">
@@ -311,6 +260,224 @@ export function Dashboard({
       >
         {table(visible)}
       </Card>
+    </>
+  );
+  return (
+    <Flex vertical gap={12}>
+      <Flex align="center" wrap gap={12}>
+        <Input
+          aria-label="上榜日期"
+          type="date"
+          style={{ width: 165 }}
+          value={day}
+          onChange={(e) => changeDay(e.target.value)}
+        />
+        <Button onClick={() => changeDay("")}>最新披露</Button>
+        <Tag>
+          {profile && data ? data.start + " 至 " + data.day : stamp || "无披露"}
+        </Tag>
+        <Segmented
+          value={window}
+          onChange={(v) => {
+            setWindow(v);
+            setRows(undefined);
+          }}
+          options={[5, 20, 60, 120, 250].map((value) => ({
+            label: value + " 日",
+            value,
+          }))}
+        />
+        {profile && (
+          <>
+            <Button
+              type="primary"
+              loading={query.isFetching}
+              onClick={() => {
+                setRows(undefined);
+                void query.refetch();
+              }}
+            >
+              重新量化
+            </Button>
+            <Button disabled>AI 评判 · 待接入</Button>
+            {data && (
+              <small>
+                计算于 {new Date(query.dataUpdatedAt).toLocaleTimeString()}
+              </small>
+            )}
+          </>
+        )}
+      </Flex>
+      {(following.error || follow.error) && (
+        <Alert type="error" message="关注操作失败" />
+      )}
+      {data?.days != null && data.days < window && (
+        <Alert
+          type="warning"
+          message={`日历仅覆盖 ${data.days} 天，评分按实际窗口计算`}
+        />
+      )}
+      {query.error && (
+        <Alert
+          message={query.error.message}
+          action={<Button onClick={() => query.refetch()}>重试</Button>}
+        />
+      )}
+      {data?.latest && data.latest !== data.latest_trade && (
+        <Alert
+          type="info"
+          message={
+            "窗口内最后披露 " + data.latest + " · 最近开市 " + data.latest_trade
+          }
+        />
+      )}
+      {!profile && data && (
+        <Board
+          key={stamp}
+          data={data}
+          day={stamp}
+          open={setCode}
+          onDay={changeDay}
+        />
+      )}
+      {profile && (
+        <Card size="small" title="游资分析 · 单日榜" loading={query.isLoading}>
+          <Flex wrap gap={12}>
+            <Segmented
+              options={["全部席位", "我的关注"]}
+              value={mode}
+              onChange={modeChange}
+            />
+            <Input
+              allowClear
+              placeholder="搜索席位、别名或代码"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              style={{ width: 250 }}
+            />
+          </Flex>
+          <p>
+            按席位代码统计，不能确认个人身份。活跃分满分 100，活跃日占比 50
+            分，覆盖 10 股得满 30 分，20 条记录得满 20
+            分，均按比例计分。仅代表披露活跃程度。
+          </p>
+          <Table
+            key={mode + search}
+            size="small"
+            rowKey="code"
+            dataSource={listed}
+            pagination={{ pageSize: 10, showSizeChanger: false }}
+            scroll={{ x: 790 }}
+            columns={[
+              {
+                title: "游资 / 席位",
+                render: (_, r) => (
+                  <a onClick={() => setCode(r.code)}>
+                    {r.label && <Tag color="blue">{r.label}</Tag>}
+                    {r.name} · {r.code}
+                  </a>
+                ),
+              },
+              {
+                title: "活跃分",
+                sorter: (a, b) => a.score - b.score,
+                render: (_, r) => <b style={{ color: "#3375cc" }}>{r.score}</b>,
+              },
+              {
+                title: "交易风格",
+                render: (_, r) => (
+                  <>
+                    <Tag>{r.direction}</Tag>
+                    {r.styles.map((t) => (
+                      <Tag color="blue" key={t}>
+                        {t}
+                      </Tag>
+                    ))}
+                  </>
+                ),
+              },
+              { title: "活跃日", dataIndex: "active" },
+              { title: "股票", dataIndex: "stocks" },
+              { title: "记录", dataIndex: "count" },
+              {
+                title: "净买 / 可核验",
+                render: (_, r) => r.buys + " / " + r.known,
+              },
+              { title: "最近上榜", dataIndex: "day" },
+              { title: "关注", render: (_, r) => star(r.code) },
+            ]}
+          />
+          {mode === "我的关注" &&
+            favorites
+              .filter(
+                (k) =>
+                  !profiles.some((r) => r.code === k) && k.includes(search),
+              )
+              .map((k) => (
+                <p key={k}>
+                  {k} · 窗口无单日样本 {star(k)}
+                </p>
+              ))}
+        </Card>
+      )}
+      <Drawer
+        width={910}
+        open={!!code}
+        title={active?.name || code}
+        onClose={() => setCode(undefined)}
+        extra={code && star(code)}
+      >
+        <Flex vertical gap={12}>
+          {code && (
+            <>
+              <Flex gap={8} wrap>
+                <Tag>
+                  {data?.start} 至 {data?.day}
+                </Tag>
+                <Tag color="blue">活跃分 {active?.score ?? "—"}</Tag>
+                {active?.styles.map((t) => (
+                  <Tag color="blue" key={t}>
+                    {t}
+                  </Tag>
+                ))}
+                <Tag>{active?.direction ?? "无单日样本"}</Tag>
+                <Tag>
+                  可核验 {active?.known ?? 0} / {active?.count ?? 0}
+                </Tag>
+              </Flex>
+              <p>
+                至少 3 条可核验记录，净买或净卖占比达到 65%
+                时标记偏向。净买且匹配涨停板型 {active?.boards ?? 0} 条，至少 3
+                条且同一板型达到 65% 才标记偏好。至少 5
+                条记录时，重复参与比例（1 − 股票数 / 记录数）达到 40%
+                标记重复参与，至多 10% 标记多股分散。金额单位为万元。
+              </p>
+
+              {aliases.data && (
+                <details>
+                  <summary>
+                    研究别名 · {aliases.data[code]?.label || "添加标注"}
+                  </summary>
+                  <Annotation
+                    key={code + stamp}
+                    day={stamp}
+                    code={code}
+                    alias={aliases.data[code]}
+                    reload={() => {
+                      void aliases.refetch();
+                      void client.invalidateQueries({
+                        queryKey: ["workbench", "overview"],
+                      });
+                    }}
+                  />
+                </details>
+              )}
+            </>
+          )}
+          {active ? details : <p>当前窗口无可评分的单日记录。</p>}
+        </Flex>
+      </Drawer>
+      {!profile && !code && details}
       <Drawer
         width={850}
         open={!!rows}

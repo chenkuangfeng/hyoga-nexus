@@ -16,7 +16,36 @@ export type Seat = {
   turnover?: number;
   cap?: number;
 };
-type Data = {
+export type RecordSeat = Omit<Seat, "buy" | "sell" | "net"> & {
+  buy: number | null;
+  sell: number | null;
+  net: number | null;
+};
+export type Profile = {
+  code: string;
+  name: string;
+  label: string | null;
+  day: string;
+  active: number;
+  stocks: number;
+  count: number;
+  known: number;
+  buys: number;
+  styles: string[];
+  boards: number;
+  direction: string;
+  score: number;
+};
+export type Data = {
+  profiles?: Profile[];
+  partial?: RecordSeat[];
+  days?: number;
+  stocks?: {
+    symbol: string;
+    name: string | null;
+    industry: string | null;
+    change: number | null;
+  }[];
   day: string;
   start: string;
   latest_trade: string;
@@ -24,6 +53,7 @@ type Data = {
   seats?: Seat[];
   pool_days?: number;
   rankings?: {
+    code: string | null;
     event: string;
     symbol: string;
     reason: string;

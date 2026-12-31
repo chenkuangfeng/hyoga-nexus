@@ -1,3 +1,4 @@
+import {Annotation,type Alias} from "../features/dragon/Annotation";
 import { Dashboard } from "../features/dragon/Dashboard";
 import { FactorLab, type LabSnapshot } from "./FactorLab";
 import { useState } from "react";
@@ -8,8 +9,6 @@ import {
   DatePicker,
   Empty,
   Flex,
-  Form,
-  InputNumber,
   Input,
   Select,
   Space,
@@ -128,74 +127,6 @@ function Network({ edges }: { edges: Edge[] }) {
         fields={{ left: "席位一", right: "席位二", ...measures }}
       />
     </>
-  );
-}
-
-type Alias = {
-  code: string;
-  label: string;
-  evidence: string;
-  since: string;
-  until_day: string;
-  confidence: number;
-};
-function Annotation({
-  code,
-  day,
-  alias,
-  reload,
-}: {
-  code: string;
-  day: string;
-  alias?: Alias;
-  reload: () => void;
-}) {
-  const save = useMutation({
-    mutationFn: (values: Alias) =>
-      request("dragon/alias", "PUT", { ...values, code }),
-    onSuccess: reload,
-  });
-  return (
-    <Form
-      layout="inline"
-      initialValues={
-        alias
-          ? {
-              label: alias.label,
-              since: alias.since,
-              until_day: alias.until_day,
-              evidence: alias.evidence,
-              confidence: alias.confidence,
-            }
-          : { since: day, until_day: day, confidence: 50 }
-      }
-      onFinish={(v) => save.mutate(v)}
-    >
-      <Form.Item name="label" label="研究别名" rules={[{ required: true }]}>
-        <Input maxLength={60} />
-      </Form.Item>
-      <Form.Item name="evidence" label="依据" rules={[{ required: true }]}>
-        <Input maxLength={300} />
-      </Form.Item>
-      <Form.Item
-        name="confidence"
-        label="置信度（%）"
-        rules={[{ required: true }]}
-      >
-        <InputNumber precision={0} min={0} max={100} />
-      </Form.Item>
-      <Form.Item name="since" label="起始" rules={[{ required: true }]}>
-        <Input type="date" />
-      </Form.Item>
-      <Form.Item name="until_day" label="截至" rules={[{ required: true }]}>
-        <Input type="date" />
-      </Form.Item>
-      <Button htmlType="submit" loading={save.isPending}>
-        保存标注
-      </Button>
-      {save.isSuccess && <Tag color="green">已保存</Tag>}
-      {save.isError && <Tag color="red">保存失败，请核对日期</Tag>}
-    </Form>
   );
 }
 
@@ -694,6 +625,10 @@ function MarketView({
   });
   return (
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+      {["boards","profiles"].includes(section) && active && (
+        <Dashboard key={market+section} market={market} profile={section==="profiles"} />
+      )}
+      <Typography.Text type="secondary">历史研究报告</Typography.Text>
       <Flex gap={10} wrap>
         <Select
           style={{ minWidth: 224 }}
@@ -717,14 +652,13 @@ function MarketView({
           刷新
         </Button>
       </Flex>
-      {["boards","profiles"].includes(section)&&<Dashboard market={market} day={choice?day:""} profile={section==="profiles"} onDay={d=>setChoice(d+" replay")}/> }
       {(result.error || directory.error) && (
         <Alert
           type="error"
           message="读取失败，请检查迁移、服务和日期是否已到 18 点"
         />
       )}
-      {!value && !directory.isFetching && (
+      {!value && !["boards","profiles"].includes(section) && !directory.isFetching && (
         <Empty description="尚无报告。请在计划任务配置日历、龙虎榜、席位、六类池和日线，或选择历史日期回放。" />
       )}
       {result.data && (

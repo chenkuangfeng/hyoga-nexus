@@ -176,6 +176,29 @@ def test_seats(cfg):
         assert all(row["net"] is not None for row in data["seats"])
         assert {row["side"] for row in data["rankings"]} == {"buy", "sell"}
         assert all(row["rank"] == 1 for row in data["rankings"])
+        assert {r["code"] for r in data["rankings"]} == {"A", "B"}
+        assert data["stocks"][0]["change"] == 0.1
+        assert data["stocks"][0]["industry"] == "样本题材"
+        assert data["profiles"][0]["score"] == 73
+        assert data["profiles"][0]["direction"] == "偏净买"
+        assert data["profiles"][0]["styles"] == ["重复参与", "首板为主"]
+        earlier = data["start"]
+        past = c.get(f"overview?section=seats&window=5&day={earlier}").json()
+        assert past["profiles"][0]["count"] == 5
+        assert past["profiles"][0]["day"] == earlier
+        assert past["profiles"][0]["score"] == 58
+
+
+def test_profile_partial():
+    """未知方向不推断净买，匿名席位不打分。"""
+    from guanlan.overview.seats import profiles
+
+    row = {"code": "A", "day": 1, "symbol": "S", "name": "甲", "label": None, "net": None}
+    result = profiles([row, dict(row, code=None)], 5)
+    assert len(result) == 1
+    assert result[0]["known"] == 0
+    assert result[0]["direction"] == "方向样本不足"
+    assert result[0]["score"] == 14
 
 
 def test_resume_and_cancel(cfg):
