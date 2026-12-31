@@ -156,7 +156,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     app.include_router(research_router(authenticated, cfg))
     app.include_router(review_router(authenticated))
     from .collection import plans
-    plans.register(app,authenticated)
+    plans.register(app, authenticated, cfg.job_detail_days)
     app.include_router(dragon_router(authenticated, cfg))
     app.include_router(screening_router(authenticated))
     app.include_router(selection_router(authenticated))
@@ -216,7 +216,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         return {
             "watchlist_symbols": watch_symbols,
             "watchlist_markets": watchlist.list_markets(db),
-            "jobs": plans.recent_jobs(db),
+            "jobs": plans.recent_jobs(db, days=cfg.job_detail_days),
             "schedules": schedules.list_tasks(db),
             "credentials": [
                 r["name"]
@@ -480,8 +480,9 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         row = db.execute(
             """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,payload ? 'quote_members' AS watchlist_refresh,trigger_type,created,finished_at,
                       state,generation,progress,dataset_progress,result,error
-               FROM job WHERE id=%s""",
-            (job_id,),
+               FROM job WHERE id=%s AND (kind<>'collection' OR %s=0 OR finished_at IS NULL
+               OR finished_at>=now()-make_interval(days=>%s))""",
+            (job_id, cfg.job_detail_days, cfg.job_detail_days),
         ).fetchone()
         if not row:
             raise HTTPException(404, "not_found")
@@ -714,7 +715,7 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
     @app.get("/api/v1/schedules/{code}/logs")
     def schedule_logs(code: str, limit: int = 30, db: Connection = authenticated):
         """按计划任务查看历史执行日志。"""
-        rows = schedules.list_logs(db, code, limit=limit)
+        rows = schedules.list_logs(db, code, limit=limit, days=cfg.job_detail_days)
         if rows is None:
             raise HTTPException(404, "not_found")
         return rows

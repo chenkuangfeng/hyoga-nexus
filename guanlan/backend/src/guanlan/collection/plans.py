@@ -360,8 +360,8 @@ def schedule(db, now):
     }
 
 
-def recent_jobs(db, code=None):
-    """先匹配计划再截取最近 30 条。旧任务可跨计划，工作台始终只返回一次。"""
+def recent_jobs(db, code=None, days=7):
+    """先匹配计划再截取最近 30 次执行。旧任务可跨计划，工作台始终只返回一次。"""
     where = ""
     args = []
     if code is not None:
@@ -380,15 +380,24 @@ def recent_jobs(db, code=None):
             + "))"
         )
         args[:0] = [code, code]
+    if days:
+        where = (" WHERE (" + where[7:] + ") AND " if where else " WHERE ") + (
+            "(kind<>'collection' OR finished_at IS NULL OR finished_at>=now()-make_interval(days=>%s))"
+        )
+        args.append(days)
     rows = db.execute(
-        """SELECT id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,
+        """WITH matched AS (
+        SELECT id, max(id) OVER (PARTITION BY CASE WHEN payload->>'plan_code' IS NOT NULL
+            AND request_key LIKE 'plan:%%' THEN regexp_replace(request_key, ':[^:]+$', '')
+            ELSE id::text END) AS batch_id FROM job"""
+        + where
+        + """), recent AS (SELECT *, dense_rank() OVER (ORDER BY batch_id DESC) AS pos FROM matched)
+        SELECT id,batch_id,kind,schedule_code,payload->>'stock_symbol' AS stock_symbol,
         payload ? 'quote_members' AS watchlist_refresh,trigger_type,created,finished_at,
         state,generation,progress,dataset_progress,result,error,
         payload->'stock_plans' AS stock_plans,
         payload->>'plan_code' AS plan_code,payload->'selection'->'datasets' AS datasets
-        FROM job"""
-        + where
-        + " ORDER BY id DESC LIMIT 30",
+        FROM job JOIN recent USING(id) WHERE pos<=30 ORDER BY id DESC""",
         args,
     ).fetchall()
     for row in rows:
@@ -420,7 +429,7 @@ class PoolWindows(BaseModel, extra="forbid"):
     pick_days: int = Field(strict=True, ge=1, le=2147483647)
 
 
-def register(app, authenticated):
+def register(app, authenticated, days=7):
     """计划统一保存、执行与停止。底层执行明细沿用任务中心。"""
 
     from . import diagnostics
@@ -447,7 +456,7 @@ def register(app, authenticated):
         """返回统一计划的执行明细，保留原任务编号用于进度及取消。"""
         if code not in NAMES:
             raise HTTPException(404, "not_found")
-        return recent_jobs(db, code)
+        return recent_jobs(db, code, days)
 
     @app.get("/api/v1/plans")
     def index(db=authenticated):

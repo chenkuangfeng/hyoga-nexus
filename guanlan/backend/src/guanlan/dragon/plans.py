@@ -37,7 +37,10 @@ def register(api, authenticated, cfg):
             ).fetchall(),
             "groups": {k: v[0] for k, v in GROUPS.items()},
             "logs": db.execute("""SELECT * FROM (SELECT *,row_number() OVER(
-            PARTITION BY code ORDER BY updated_at DESC) n FROM dragon_run) r WHERE n<=9 ORDER BY updated_at DESC""").fetchall(),
+            PARTITION BY code ORDER BY updated_at DESC) n FROM dragon_run
+            WHERE %s=0 OR updated_at>=now()-make_interval(days=>%s))
+            r WHERE n<=9 ORDER BY updated_at DESC""",
+            (cfg.job_detail_days, cfg.job_detail_days)).fetchall(),
         }
 
     @api.post("/plans/{code}/run")

@@ -1,3 +1,4 @@
+import { groupExecutions } from "./executionLogs";
 import type { Clock } from "./ScheduleConfigDrawer";
 import { useState } from "react";
 import {
@@ -33,6 +34,9 @@ export const JOB_STATE_META: Record<
 };
 
 const SKIP_LABELS: Record<string, string> = {
+  suspended: "当日停牌",
+  delisted: "已退市",
+  not_listed: "尚未上市",
   covered: "已覆盖或无需补采",
   gap_unavailable: "当前无可补采缺口",
   no_new_bars: "没有新增日线",
@@ -88,7 +92,7 @@ function datasetName(item: JobResultItem) {
 export function JobLogStatus({ job }: { job: Job }) {
   const meta = JOB_STATE_META[job.state] ?? { text: job.state, color: "default" };
   const failed = new Set<string>();
-  for (const item of job.result ?? []) {
+  for (const child of job.subtasks ?? [job]) for (const item of child.result ?? []) {
     if (!item.error) continue;
     const name = datasetName(item);
     if (name) failed.add(name);
@@ -107,12 +111,46 @@ export function JobLogStatus({ job }: { job: Job }) {
 
 /** 排队期间也可保持展开，轮询收到首份快照后自动显示。 */
 export function hasJobDetails(job: Job) {
-  return Boolean(job.result?.length || job.error || job.dataset_progress?.length ||
+  return Boolean(job.subtasks || job.result?.length || job.error || job.dataset_progress?.length ||
     job.state === "running" || job.state === "queued");
 }
 
-export function renderJobExpandedRow(job: Job) {
-  return <ExecutionDetails job={job} />;
+/** 汇总按任务计数，不用其中一个子任务的进度冒充整体进度。 */
+export function ExecutionProgress({ job }: { job: Job }) {
+  if (!job.subtasks) return <JobProgress job={job} />;
+  const counts = new Map<string, number>();
+  for (const child of job.subtasks) {
+    counts.set(child.state, (counts.get(child.state) ?? 0) + 1);
+  }
+  return <span>{job.subtasks.length} 个子任务<br />
+    {[...counts].map(([key, n]) => n + " " + (JOB_STATE_META[key]?.text ?? key)).join(" · ")}
+  </span>;
+}
+
+const taskNames: Record<string, string> = {
+  universe: "全市场行情", prices: "自选行情", boards: "板块数据",
+  flows: "资金流向", reference: "基础资料",
+};
+
+/** 展开后才能对具体任务发起停止，避免误操作同批其他任务。 */
+export function renderJobExpandedRow(job: Job, cancel: (id: number) => void, pending?: string) {
+  if (!job.subtasks) return <ExecutionDetails job={job} />;
+  return <Space direction="vertical" style={{ width: "100%" }}>
+    {job.subtasks.map(child => <div key={child.id}>
+      <Space wrap>
+        <strong>#{child.id} {taskNames[child.schedule_code ?? ""] ?? child.schedule_code}</strong>
+        <JobLogStatus job={child} />
+        <span style={{ display: "inline-block", width: 130 }}><JobProgress job={child} /></span>
+        {["running", "queued"].includes(child.state) &&
+          <Button size="small" danger disabled={Boolean(pending)}
+            onClick={() => cancel(child.id)}>停止 #{child.id}</Button>}
+      </Space>
+      <details>
+        <summary style={{ cursor: "pointer" }}>指标进度与采集明细</summary>
+        <ExecutionDetails job={child} />
+      </details>
+    </div>)}
+  </Space>;
 }
 
 /** 复用任务级轮询，已结束和历史作业以列表快照为准。 */
@@ -148,8 +186,11 @@ function ExecutionDetails({ job }: { job: Job }) {
         scroll={{ x: 630 }}
         dataSource={rows}
         columns={[
-          { title: "数据集", dataIndex: "dataset", render: (_, row) =>
-            row.dataset + (row.phase === "current" ? "（当日）" : row.phase === "history" ? "（历史维护）" : "") },
+          { title: "数据集", dataIndex: "dataset", render: (_, row) => <>
+            {row.dataset}{row.phase === "current" ? "（当日）" : row.phase === "history" ? "（历史维护）" : ""}
+            {!!row.unknown_listing && <div title="缺少上市日期的证券仍按实收检查，不据此跳过">
+              上市日期缺失 {row.unknown_listing}</div>}
+          </> },
           { title: "状态", render: (_, row) => {
             const done = row.success + row.skipped + row.failed;
             if (done === row.total) return row.failed ? <Tag color="warning">有失败</Tag> : "已完成";
@@ -160,8 +201,12 @@ function ExecutionDetails({ job }: { job: Job }) {
           { title: "已处理 / 总数", render: (_, row) =>
             (row.success + row.skipped + row.failed) + " / " + row.total + " " + row.unit },
           { title: "成功", dataIndex: "success" },
-          { title: "跳过", render: (_, row) => row.restored == null ? row.skipped :
-            <>已覆盖 {row.restored}{row.skipped > row.restored && <> · 其他 {row.skipped - row.restored}</>}</> },
+          { title: "跳过", render: (_, row) => <>
+            {row.skipped}
+            {Object.entries(row.skip_reasons ?? {}).map(([key, count]) =>
+              <div key={key}>{SKIP_LABELS[key]} {count}</div>)}
+            {!!row.restored && <div>已覆盖 {row.restored}</div>}
+          </> },
           { title: "剩余", render: (_, row) => row.total - row.success - row.skipped - row.failed },
           { title: "失败", dataIndex: "failed" },
           { title: "耗时", render: (_, row) => row.seconds < 60 ? row.seconds + "s" :
@@ -169,9 +214,7 @@ function ExecutionDetails({ job }: { job: Job }) {
         ]}
         expandable={{
           rowExpandable: row => Boolean(row.issues.length),
-          expandedRowRender: row => row.issues.map(issue =>
-            <IssueDetails key={issue.provider + ":" + issue.reason} issue={issue} />
-          ),
+          expandedRowRender: row => <DatasetIssues row={row} />,
         }}
       />
       {job.error && <Typography.Text type="danger">{job.error}</Typography.Text>}
@@ -183,19 +226,34 @@ function ExecutionDetails({ job }: { job: Job }) {
   );
 }
 
+/** 同股跨来源重试只在最终失败列表中出现一次，尝试详情按需展开。 */
+function DatasetIssues({ row }: { row: DatasetProgress }) {
+  const failed = new Set(row.issues.flatMap(issue =>
+    (issue.details ?? []).filter(detail => detail.failed).map(detail => detail.symbol)));
+  return <>
+    {failed.size > 0 && <div>
+      <Typography.Text type="danger">最终失败 {failed.size} 只</Typography.Text>
+      <div style={{ maxHeight: 120, overflow: "auto" }}>{[...failed].join("、")}</div>
+    </div>}
+    {row.issues.map(issue => <details key={issue.provider + ":" + issue.reason}>
+      <summary style={{ cursor: "pointer" }}>
+        {issue.provider && providerName(issue.provider) + " · "}
+        {ITEM_ERROR_LABELS[issue.reason] ?? issue.reason} × {issue.count}
+      </summary>
+      <IssueDetails issue={issue} />
+    </details>)}
+  </>;
+}
+
 /** 运行中随摘要更新，单次只渲染一页。旧任务没有逐次明细时保留原统计。 */
 function IssueDetails({ issue }: { issue: DatasetProgress["issues"][number] }) {
   const [page, setPage] = useState(1);
   const size = 20;
   const details = issue.details ?? [];
-  const failed = new Set(details.filter(d => d.failed).map(d => d.symbol));
   const current = Math.min(page, Math.max(1, Math.ceil(details.length / size)));
   return (
     <div style={{ paddingBlock: 4 }}>
-      {issue.provider && providerName(issue.provider) + " · "}
-      {ITEM_ERROR_LABELS[issue.reason] ?? issue.reason} × {issue.count}
-      {details.length > 0 && <>
-        <Typography.Text strong> · 最终失败 {failed.size} 只</Typography.Text>
+      {details.length > 0 ? <>
         <Pagination hideOnSinglePage showSizeChanger={false} size="small"
           current={current} pageSize={size} total={details.length} onChange={setPage} />
         {details.slice((current - 1) * size, current * size).map((d, index) => (
@@ -204,7 +262,7 @@ function IssueDetails({ issue }: { issue: DatasetProgress["issues"][number] }) {
             {d.symbol}{d.start && " · " + d.start}{d.end && d.end !== d.start && " 至 " + d.end}
           </div>
         ))}
-      </>}
+      </> : "仅有汇总记录"}
     </div>
   );
 }
@@ -299,7 +357,7 @@ interface ScheduleLogsDrawerProps {
 
 /**
  * 单项计划任务专属历史执行日志抽屉。
- * 支持按计划任务拉取最近 30 条执行记录、展开逐股数据源尝试与写入明细，并直接中止在途任务。
+ * 支持按计划任务拉取最近 30 次执行记录、展开逐股数据源尝试与写入明细，并直接中止在途任务。
  */
 export function ScheduleLogsDrawer({
   task,
@@ -357,12 +415,12 @@ export function ScheduleLogsDrawer({
               rowKey="id"
               loading={isLoading}
               scroll={{ x: 820 }}
-              dataSource={data ?? []}
+              dataSource={groupExecutions(data ?? [])}
               pagination={{ pageSize: 10, showSizeChanger: false }}
               locale={{ emptyText: "该计划任务尚无历史执行记录" }}
               expandable={{
                 rowExpandable: hasJobDetails,
-                expandedRowRender: renderJobExpandedRow,
+                expandedRowRender: job => renderJobExpandedRow(job, onCancelJob, pendingPath),
               }}
               columns={[
                 {
@@ -414,7 +472,7 @@ export function ScheduleLogsDrawer({
                   dataIndex: "progress",
                   width: 115,
                   render: (_, job) => (
-                    <JobProgress job={job} />
+                    <ExecutionProgress job={job} />
                   ),
                 },
                 {
@@ -422,7 +480,7 @@ export function ScheduleLogsDrawer({
                   key: "actions",
                   width: 74,
                   render: (_, job) =>
-                    ["queued", "running"].includes(job.state) ? (
+                    !job.subtasks && ["queued", "running"].includes(job.state) ? (
                       <Button
                         size="small"
                         danger

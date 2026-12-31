@@ -5,7 +5,8 @@ import type { Clock, Research } from "../components/ScheduleConfigDrawer";
 import { UnifiedPlans, studyName } from "../components/UnifiedPlans";
 import { ScheduleDiagnostics } from "../components/ScheduleDiagnostics";
 
-import { JobPoller, JobProgress } from "../components/JobProgress";
+import { groupExecutions } from "../components/executionLogs";
+import { JobPoller } from "../components/JobProgress";
 import { SourceManager } from "../components/SourceManager";
 import { useCatalog } from "../collection";
 import { useState } from "react";
@@ -17,6 +18,7 @@ import {
   type ProColumns,
 } from "@ant-design/pro-components";
 import {
+  ExecutionProgress,
   JobLogStatus,
   ScheduleLogsDrawer,
   formatDuration,
@@ -104,11 +106,11 @@ export function JobsPage({
   }));
   const filteredJobs =
     logFilter === "all"
-      ? [...jobs, ...research]
+      ? [...groupExecutions(jobs), ...research]
           .sort((a, b) => Date.parse(b.created) - Date.parse(a.created))
           .slice(0, 30)
       : clocks?.some((c) => c.code === logFilter)
-        ? (byPlan.data ?? [])
+        ? groupExecutions(byPlan.data ?? [])
         : research.filter((j) => j.plan_codes?.includes(logFilter));
 
   const logColumns: ProColumns<Job>[] = [
@@ -190,7 +192,7 @@ export function JobsPage({
       title: "进度",
       dataIndex: "progress",
       width: 145,
-      render: (_, job) => job.research?.detail ?? <JobProgress job={job} />,
+      render: (_, job) => job.research?.detail ?? <ExecutionProgress job={job} />,
     },
     {
       title: "操作",
@@ -198,7 +200,7 @@ export function JobsPage({
       width: 90,
       align: "right",
       render: (_, job) =>
-        ["queued", "running"].includes(job.state) ? (
+        !job.subtasks && ["queued", "running"].includes(job.state) ? (
           <Button
             size="small"
             danger
@@ -287,7 +289,7 @@ export function JobsPage({
           }}
           expandable={{
             rowExpandable: hasJobDetails,
-            expandedRowRender: renderJobExpandedRow,
+            expandedRowRender: job => renderJobExpandedRow(job, onCancelJob, pendingPath),
           }}
           locale={{ emptyText: "暂无执行日志" }}
         />

@@ -147,7 +147,7 @@ def retry_scope(db, code, base, plan):
         return None
     phases = defaultdict(dict)
     scope = defaultdict(lambda: defaultdict(set))
-    for item in job["result"] or []:
+    for item in job["result"] or payload.get("retry_targets", []):
         ds = item.get("dataset")
         if not item.get("error") or ds not in plan["datasets"]:
             continue

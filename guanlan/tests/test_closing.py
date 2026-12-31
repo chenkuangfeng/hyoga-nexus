@@ -443,3 +443,31 @@ def test_history_backup_can_return_to_primary(cfg, monkeypatch):
     assert calls == [
         (i, provider) for i in range(1, 5) for provider in ("eastmoney", "baostock")
     ] + [(5, "baostock"), (5, "eastmoney"), (6, "eastmoney")]
+
+
+def test_eligibility_batch(cfg):
+    """仅明确的边界和当日停牌可以过滤，未知证券仍须补采。"""
+    from datetime import date
+
+    from guanlan.collection import closing
+
+    members = [f"SH.{600000+i}" for i in range(100)]
+    day = date(2026, 12, 30)
+    calls = []
+
+    def fetch(dataset):
+        calls.append(dataset)
+        if dataset == "证券":
+            return [
+                {"security_id": members[0], "list_date": "1999-11-10", "delist_date": str(day)},
+                {"security_id": members[1], "list_date": "2026-12-31", "delist_date": None},
+            ]
+        return [
+            {"security_id": members[2], "suspended": True, "trade_date": str(day)},
+            {"security_id": members[3], "suspended": True, "trade_date": "2026-12-29"},
+            {"security_id": members[4], "suspended": False, "trade_date": str(day)},
+        ]
+
+    _, skips = closing.eligibility(cfg, members, day, fetch, True)
+    assert calls == ["证券", "交易状态"]
+    assert skips == {members[0]: "delisted", members[1]: "not_listed", members[2]: "suspended"}

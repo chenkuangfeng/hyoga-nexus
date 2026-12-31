@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+import subprocess
 import time
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -1150,7 +1151,8 @@ def _closing_batch(cfg, task, progress, fetcher, call, members, end, recurring, 
     market = members[0][:2]
     with cfg.db() as db:
         guard(db, task, progress)
-        wanted = closing.needed(db, ds, members, end, recurring)
+        wanted = [s for s in closing.needed(db, ds, members, end, recurring)
+                  if s not in task.get("close_skips", {})]
     outcomes = {s: {"skipped": "covered"} for s in members if s not in wanted}
     if not wanted or (snapshot_rows is None and len(wanted) < 2 and not task["payload"].get("initialize")):
         return outcomes
@@ -1234,7 +1236,8 @@ def _preferred_close(cfg, task, progress, fetcher, call, members, end, recurring
     if recurring and ds in ("日线","估值","资金分档"):
         with cfg.db() as db:
             guard(db, task, progress)
-            if not closing.needed(db, ds, members, end, True):
+            if not any(s not in task.get("close_skips", {})
+                       for s in closing.needed(db, ds, members, end, True)):
                 return {s: {"attempts": [], "skipped": "covered"} for s in members}
     if key not in snapshots:
         try:
@@ -1626,6 +1629,25 @@ def run(cfg, task):
         with cfg.db() as db:
             guard(db, task, progress)
 
+    cache["heartbeat"] = heartbeat
+
+    def fetch_scope(dataset):
+        """可选的批量补充沿用来源授权和节流。来源故障仍走原始补缺。"""
+        with cfg.db() as db:
+            if not sources.allowed(db, "baostock", dataset):
+                return []
+        task.update(vendor="baostock", dataset=dataset)
+        try:
+            request = "全市场交易状态" if dataset == "交易状态" else dataset
+            return list(feeds.baostock(lambda _: gate(cfg, task, progress, "baostock"),
+                                       request, "", [], end, end, cache))
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError, SourceError):
+            return []
+        finally:
+            task["dataset"] = ds
+            task.pop("vendor", None)
+
+    exclusions = None
     policies = task["payload"].get("stock_policies", {})
     tracker = task["dataset_tracker"] = DatasetProgress(parts, history_index, recurring, scheduled_days)
     status_missing = {}
@@ -1792,6 +1814,22 @@ def run(cfg, task):
                             tracker.row.pop(key, None)
                 item.update(phase_status[historical].pop(symbol, {"skipped": "covered"}))
                 continue
+            current_close = (
+                wide and recurring and not historical and not revision and not force
+                and ds in ("日线", "估值", "资金分档") and plan["source"] == "auto"
+            )
+            if exclusions is None and (current_close or index == fast_start):
+                try:
+                    task["listing_bounds"], exclusions = closing.eligibility(
+                        cfg, watch_symbols, end, fetch_scope, current_close
+                    )
+                except Stopped:
+                    return
+            task["close_skips"] = exclusions if current_close else {}
+            if current_close and "unknown_listing" not in tracker.row:
+                tracker.row["unknown_listing"] = sum(
+                    not task["listing_bounds"].get(s, (None,))[0] for s in watch_symbols
+                )
             if index == fast_start:
                 source = tushare.PROVIDER
                 try:
@@ -1845,6 +1883,16 @@ def run(cfg, task):
                         item["error"] = "scope_changed"
                         break
                 if symbol in history_covered:
+                    item["skipped"] = "covered"
+                    continue
+            # 先用公共区间批查，再裁剪单股，避免首只证券缩短整批的检查范围。
+            if historical and ds in ("日线", "估值", "资金分档") and not revision:
+                lo, hi = task.get("listing_bounds", {}).get(symbol, (None, None))
+                if lo:
+                    gap_start = max(gap_start, lo)
+                if hi:
+                    gap_end = min(gap_end, hi - timedelta(days=1))
+                if gap_start > gap_end:
                     item["skipped"] = "covered"
                     continue
             if ds == "交易状态" and symbol in status_errors:
@@ -1920,7 +1968,8 @@ def run(cfg, task):
                     break
                 finally:
                     task.pop("vendor", None)
-                missing = [s for s in members if set(outcomes[s]) == {"attempts"}]
+                missing = [s for s in members if s not in task["close_skips"]
+                           and set(outcomes[s]) == {"attempts"}]
                 if index in batches:
                     if len(missing) >= 2:
                         batches[index] = missing
@@ -1973,6 +2022,10 @@ def run(cfg, task):
                 if "error" in outcome:
                     continue
                 cutoff_stored = bool(outcome.get("received"))
+            if reason := task["close_skips"].get(symbol):
+                outcomes.pop(symbol, None)
+                item["skipped"] = reason
+                continue
             if symbol in outcomes:
                 outcome = outcomes.pop(symbol)
                 item.update(outcome)

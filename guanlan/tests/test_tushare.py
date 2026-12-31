@@ -35,7 +35,7 @@ def fetch(ds, rows, market="SH", start=DAY):
         if ds in ("证券", "日历", "指数")
         else ["BJ.920001" if market == "BJ" else "SH.600519"]
     )
-    result = list(licensed.daily(call, ds, market, symbols, start, DAY, TOKEN))
+    result = list(licensed.daily(call, ds, market, symbols, start, DAY, TOKEN.copy()))
     for row in result:
         engine.normalize(ds, market, row.copy())
     return result
@@ -488,3 +488,59 @@ def test_multi_valuation_preserves_current(cfg, monkeypatch):
             "tushare_pro": 2,
             "eastmoney": 2,
         }
+
+
+def test_stock_basic_shared(monkeypatch):
+    """各交易所共用一份名录且按代码隔离。"""
+    calls = []
+
+    def query(call, token, dataset, params):
+        calls.append(params)
+        for code, exchange in (("600000.SH", "SSE"), ("000001.SZ", "SZSE")):
+            yield {"ts_code": code, "exchange": exchange, "symbol": code[:6], "market": "主板",
+                       "name": "样本", "list_date": "20251201", "list_status": "L"}
+
+    monkeypatch.setattr(tushare, "_query", query)
+    cache = TOKEN.copy()
+    for market in ("SH", "SZ"):
+        rows = list(tushare.extract(None, "证券", market, [], DAY, DAY, cache))
+        assert len(rows) == 1 and rows[0]["exchange"] == market
+    assert calls == [{"list_status": "L"}]
+
+
+def test_close_skip_without_fallback(cfg, monkeypatch):
+    """退市、当日停牌与一只可交易证券同批时，不应为前两只请求备用源。"""
+    from guanlan import jobs
+    from guanlan.collection import closing, feeds
+    from test_closing import NOW, prepare
+
+    configure(cfg)
+    monkeypatch.setattr(closing, "MIN_SCOPE", 2)
+    calls = []
+
+    def auxiliary(call, ds, market, symbols, start, end, cache):
+        calls.append(ds)
+        if ds == "证券":
+            yield {"security_id": "SH.600001", "list_date": "2020-01-01", "delist_date": "2026-01-07"}
+        else:
+            yield {"security_id": "SH.600002", "trade_date": str(end), "suspended": True}
+
+    def request(self, method, url, **kwargs):
+        body = kwargs["json"]
+        calls.append(body["api_name"])
+        return httpx.Response(200, request=httpx.Request(method, url), json={
+            "code": 0, "data": {"fields": body["fields"].split(","),
+            "items": [["600003.SH", "20260108", 10, 12, 8, 11, 10, 20]]}})
+
+    monkeypatch.setattr(feeds, "baostock", auxiliary)
+    monkeypatch.setattr(engine.CollectionClient, "request", request)
+    with cfg.db() as db:
+        prepare(db, "auto", ["日线"])
+        db.execute("UPDATE security_master SET list_date=NULL")
+        assert engine.enqueue(db, "universe", "skip", "manual", operation="incremental", now=NOW)
+    assert jobs.run_one(cfg)
+    with cfg.db() as db:
+        job = db.execute("SELECT * FROM job WHERE request_key='skip'").fetchone()
+    assert job["state"] == "succeeded", job["result"]
+    assert job["dataset_progress"][0]["skip_reasons"] == {"delisted": 1, "suspended": 1}
+    assert calls == ["证券", "全市场交易状态", "daily"]

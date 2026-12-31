@@ -724,14 +724,27 @@ def baostock(call, ds, market, symbols, start, end, cache):
     for symbol in targets:
         call(None)
         query = json.dumps([ds, market, symbol, str(start), str(end)])
-        proc = subprocess.run(
-            [sys.executable, "-I", str(Path(__file__).with_name("bao_worker.py"))],
-            input=query,
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
+        args = [sys.executable, "-I", str(Path(__file__).with_name("bao_worker.py"))]
+        if ds in ("证券", "全市场交易状态") and cache.get("heartbeat"):
+            # 全量名录可能超过单次租期，等待期间响应停止并保证回收子进程。
+            with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) as child:
+                try:
+                    for step in range(9):
+                        try:
+                            out, err = child.communicate(query if not step else None, timeout=5)
+                            proc = subprocess.CompletedProcess(args, child.returncode, out, err)
+                            break
+                        except subprocess.TimeoutExpired:
+                            if step == 8:
+                                raise
+                            cache["heartbeat"]()
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+        else:
+            proc = subprocess.run(args, input=query, capture_output=True, text=True,
+                                  timeout=15, check=False)
         # 子进程识别到证券错配时保留错误类型，阻止自动切源。
         if proc.returncode == 42:
             raise ValueError("identity")

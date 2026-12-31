@@ -591,7 +591,7 @@ def update_task(
     return get_task(db, code, now=current)
 
 
-def list_logs(db: Connection, code: str, limit: int = 30) -> list[dict] | None:
+def list_logs(db: Connection, code: str, limit: int = 30, days: int = 7) -> list[dict] | None:
     """按计划任务编码查询历史执行日志；任务不存在返回 None。"""
     if not db.execute("SELECT 1 FROM schedule_task WHERE code=%s", (code,)).fetchone():
         return None
@@ -600,9 +600,10 @@ def list_logs(db: Connection, code: str, limit: int = 30) -> list[dict] | None:
         """SELECT id,kind,schedule_code,trigger_type,created,finished_at,
                   state,generation,progress,dataset_progress,result,error
            FROM job
-           WHERE schedule_code=%s
+           WHERE schedule_code=%s AND (kind<>'collection' OR %s=0 OR finished_at IS NULL
+               OR finished_at>=now()-make_interval(days=>%s))
            ORDER BY id DESC LIMIT %s""",
-        (code, capped),
+        (code, days, days, capped),
     ).fetchall()
 
 

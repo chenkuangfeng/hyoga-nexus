@@ -120,7 +120,7 @@ def test_recovery(cfg, monkeypatch, unified):
 
 
 def test_capacity_and_history(cfg, local_plan, monkeypatch):
-    """空间不足不出站，明细过期保留任务和最新结果。"""
+    """空间不足不出站，明细过期保留任务身份。"""
     with cfg.db() as db:
         first = jobs.run_schedule_now(db, "reference", "first")
     assert jobs.run_one(cfg)
@@ -128,10 +128,10 @@ def test_capacity_and_history(cfg, local_plan, monkeypatch):
         db.execute(
             "UPDATE job SET finished_at=now()-interval '100 days' WHERE id=%s", (first,)
         )
-        reliability.compact(db, 90)
+        reliability.compact(db, cfg.job_detail_days)
         assert db.execute("SELECT result FROM job WHERE id=%s", (first,)).fetchone()[
             "result"
-        ]
+        ] is None
         second = jobs.run_schedule_now(db, "reference", "second")
     monkeypatch.setattr(reliability, "has_space", lambda cfg: False)
     assert jobs.run_one(cfg)
@@ -139,7 +139,7 @@ def test_capacity_and_history(cfg, local_plan, monkeypatch):
         assert db.execute(
             "SELECT state,error FROM job WHERE id=%s", (second,)
         ).fetchone() == {"state": "failed", "error": "capacity"}
-        reliability.compact(db, 90)
+        reliability.compact(db, cfg.job_detail_days)
         assert (
             db.execute("SELECT result FROM job WHERE id=%s", (first,)).fetchone()[
                 "result"
@@ -294,3 +294,30 @@ def test_history_probe_priority(monkeypatch):
         assert state.daily_order("SH", sources) == sources
     state.record(*key, None)
     assert state.daily_order("SH", sources) == sources
+
+
+def test_plan_log_window(cfg):
+    """一次派发同组，旧终态清理后保留最小重试依据，长时间排队仍可见。"""
+    from guanlan.collection import plans
+
+    assert cfg.job_detail_days == 7
+    with cfg.db() as db:
+        db.execute("""INSERT INTO job(kind,schedule_code,request_key,payload,state,created,finished_at,result)
+            SELECT 'collection',owner,'plan:close:'||batch||':'||owner,'{"plan_code":"close"}',
+            CASE WHEN age IS NULL THEN 'queued' ELSE 'partial' END,now()-interval '10 days',
+            now()-age*interval '1 day','[{"dataset":"日线","symbol":"SH.600519","market":"SH",
+            "error":"incomplete","attempts":[{}]}]' FROM (VALUES
+            ('prices','old',8),('boards','a',6),('universe','a',6),('boards','b',NULL)) t(owner,batch,age)""")
+        db.execute("""INSERT INTO dragon_run VALUES
+            ('daily','old','SH','完成','历史明细',now()-interval '8 days')""")
+        rows = plans.recent_jobs(db, "close")
+        assert len(rows) == 3 and rows[1]["batch_id"] == rows[2]["batch_id"] != rows[0]["batch_id"]
+        reliability.compact(db, 7)
+        assert db.execute("SELECT detail FROM dragon_run WHERE slot='old'").fetchone()["detail"] == ""
+        assert schedules.list_logs(db, "prices") == []
+        old = db.execute("SELECT result,payload FROM job WHERE schedule_code='prices'").fetchone()
+        assert old["result"] is None
+        assert old["payload"]["retry_targets"] == [
+            {"dataset": "日线", "market": "SH", "symbol": "SH.600519", "error": True}
+        ]
+        assert all(r["result"] for r in plans.recent_jobs(db))

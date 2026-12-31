@@ -188,17 +188,24 @@ def extract(call, ds, market, symbols, start, end, cache):
     token = cache["token"]
     exchange = EXCHANGES.get(market)
     if ds == "证券":
-        seen = set()
-        for row in _query(call, token, ds, {"exchange": exchange, "list_status": "L"}):
+        # stock_basic 低积分账号额度紧张，同次任务只请求一次上市名录。
+        if "listings" not in cache:
+            rows = {}
+            for row in _query(call, token, ds, {"list_status": "L"}):
+                code = row["symbol"]
+                suffix = row["ts_code"][-2:]
+                if (
+                    suffix not in EXCHANGES or row["exchange"] != EXCHANGES[suffix]
+                    or row["ts_code"] != f"{code}.{suffix}" or row["list_status"] != "L"
+                    or row["ts_code"] in rows
+                ):
+                    raise ValueError("identity")
+                rows[row["ts_code"]] = row
+            cache["listings"] = rows
+        for row in cache["listings"].values():
+            if row["exchange"] != exchange:
+                continue
             code = row["symbol"]
-            if (
-                row["exchange"] != exchange
-                or row["ts_code"] != f"{code}.{market}"
-                or row["list_status"] != "L"
-                or code in seen
-            ):
-                raise ValueError("identity")
-            seen.add(code)
             yield {
                 "security_id": f"{market}.{code}",
                 "code": code,

@@ -93,6 +93,8 @@ export interface SchedulePreviewResult {
 }
 
 export interface Job {
+  batch_id?: number;
+  subtasks?: Job[];
   plan_codes?: string[];
   research?: { market: string; slot: string; detail: string };
   dataset_progress?: DatasetProgress[] | null;
@@ -327,6 +329,8 @@ export interface ThemeSettings {
 
 /** 已冻结的执行项按数据集和阶段分组，批次不折算成股票数量。 */
 export interface DatasetProgress {
+  unknown_listing?: number;
+  skip_reasons?: Record<string, number>;
   dataset: string;
   phase: "current" | "history" | null;
   unit: string;

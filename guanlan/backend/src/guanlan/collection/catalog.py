@@ -346,7 +346,7 @@ def candidates(source: str, ds: str, market: str, *, prefer_tushare=False) -> li
     providers = [p for p in FEEDS if p not in licensed.NAMES] if source == "auto" else [source]
     if source == "auto" and ds == "日线":
         providers.sort(key=lambda p: {"eastmoney": 0, "baostock": 1}.get(p, 2))
-    if source == "auto" and ds in ("复权因子", "交易状态"):
+    if source == "auto" and ds in ("复权因子", "交易状态", "证券"):
         providers.sort(key=lambda p: p != "baostock")
     if source == "auto" and prefer_tushare and ds in tushare.APIS:
         providers.insert(0, tushare.PROVIDER)

@@ -64,6 +64,9 @@ class DatasetProgress:
         if status != "failed" and self.index == self.checkpoint:
             self.checkpoint += 1
         row[status] += 1
+        if status == "skipped" and item["skipped"] in ("suspended", "delisted", "not_listed"):
+            reasons = row.setdefault("skip_reasons", {})
+            reasons[item["skipped"]] = reasons.get(item["skipped"], 0) + 1
         if item.get("error") == "no_data":
             row["empty"] = row.get("empty", 0) + 1
         errors = [a for a in item["attempts"] if a.get("error")]

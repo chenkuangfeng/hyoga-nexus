@@ -71,21 +71,36 @@ def has_space(cfg):
 
 
 def compact(db, days):
-    """每轮最多压缩十份过期终态明细，保留外键、幂等键、统计和各计划最新结果。"""
+    """清除过期采集明细。外键、幂等键及最近失败任务的最小重试范围独立保留。"""
     if not days:
         return
+    # 研究计划按 slot 判断是否已执行，清除文字明细但保留调度标记。
+    db.execute(
+        """UPDATE dragon_run SET detail='' WHERE detail<>''
+           AND updated_at < now()-make_interval(days=>%s)""",
+        (days,),
+    )
     db.execute(
         """WITH old AS (
-           SELECT id FROM job j WHERE kind='collection' AND result IS NOT NULL
+           SELECT id FROM job j WHERE kind='collection'
+           AND (result IS NOT NULL OR dataset_progress IS NOT NULL OR error IS NOT NULL
+                OR (payload ? 'retry_targets' AND EXISTS (
+                    SELECT FROM job n WHERE n.schedule_code=j.schedule_code AND n.id>j.id)))
            AND state IN ('succeeded','partial','failed','cancelled')
            AND finished_at < now() - make_interval(days=>%s)
-           AND (schedule_code IS NULL OR EXISTS (
-               SELECT 1 FROM job newer WHERE newer.schedule_code=j.schedule_code AND newer.id>j.id
-               AND newer.state IN ('succeeded','partial','failed','cancelled')))
+           AND NOT EXISTS (SELECT FROM job child WHERE child.state IN ('queued','running')
+                           AND child.payload->>'directory_job'=j.id::text)
            ORDER BY id LIMIT 10 FOR UPDATE SKIP LOCKED)
-           UPDATE job SET result=NULL, dataset_progress=(
-                SELECT jsonb_agg((row - 'current') || jsonb_build_object('issues', jsonb_build_array())) FROM jsonb_array_elements(dataset_progress) row
-           ) WHERE id IN (SELECT id FROM old)""",
+           UPDATE job j SET result=NULL, dataset_progress=NULL, error=NULL,
+           payload=CASE WHEN state IN ('partial','failed') AND schedule_code IS NOT NULL
+               AND NOT EXISTS (SELECT FROM job n WHERE n.schedule_code=j.schedule_code AND n.id>j.id)
+               THEN payload || jsonb_strip_nulls(jsonb_build_object('retry_targets',(
+                   SELECT jsonb_agg(jsonb_build_object('dataset',i->'dataset','market',i->'market',
+                       'symbol',i->'symbol','phase',i->'phase','members',i->'members',
+                       'failed',i->'failed','requested_symbols',i->'requested_symbols','error',true))
+                   FROM jsonb_array_elements(result) i WHERE i->>'error' IS NOT NULL)))
+               ELSE payload - 'retry_targets' END
+           WHERE id IN (SELECT id FROM old)""",
         (days,),
     )
 

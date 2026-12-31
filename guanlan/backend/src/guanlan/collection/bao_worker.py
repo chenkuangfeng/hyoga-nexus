@@ -186,14 +186,16 @@ def query(bs, ds, market, symbol, start, end):
         if code and r["code"] != code:
             raise ValueError("identity")
         if ds == "证券":
-            if r["code"].startswith(market.lower() + ".") and r["type"] == "1":
+            exchange = r["code"][:2].upper()
+            if (exchange in ("SH", "SZ") and market in ("", exchange)
+                    and re.fullmatch(r"(sh|sz)[.][0-9]{6}", r["code"]) and r["type"] == "1"):
                 listed = date.fromisoformat(r["ipoDate"]) if r["ipoDate"] else None
                 delisted = date.fromisoformat(r["outDate"]) if r["outDate"] else None
                 if listed and delisted and listed > delisted:
                     raise ValueError("invalid_listing_dates")
                 yield {
                     "security_id": r["code"].upper(),
-                    "exchange": market,
+                    "exchange": exchange,
                     "code": r["code"][3:],
                     "name": r["code_name"],
                     "valid_from": end,

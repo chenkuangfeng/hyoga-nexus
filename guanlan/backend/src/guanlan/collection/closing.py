@@ -1,6 +1,6 @@
 """全市场截止日的定向批量查询。只处理冻结代码，同一批内按证券隔离缺数。"""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from ..market.windows import ZONE
@@ -16,6 +16,7 @@ PROVIDERS = {
     "交易状态": "tencent",
 }
 SIZE = 50
+MIN_SCOPE = 100
 
 
 def groups(parts, source, limit):
@@ -323,3 +324,42 @@ def block_end(parts, index, limit, *, size=None):
     while stop < min(limit, index + (size or SIZE)) and parts[stop][:2] == parts[index][:2]:
         stop += 1
     return stop
+
+
+def eligibility(cfg, symbols, day, fetch, current):
+    """批量补充未登记的上市边界。缺行、未知状态、其他日期均不能证明停牌。"""
+    with cfg.db() as db:
+        listings = {
+            r["symbol"]: (r["list_date"], r["delist_date"])
+            for r in db.execute(
+                """SELECT DISTINCT ON (symbol) symbol,list_date,delist_date FROM security_master
+                WHERE symbol=ANY(%s) AND business_date<=%s
+                ORDER BY symbol,business_date DESC,updated_at DESC,id DESC""",
+                (symbols, day),
+            )
+        }
+        missing = {s for s in symbols if not listings.get(s, (None,))[0]}
+        halted = {s for s, _ in suspensions(db, symbols, day, day)} if current else set()
+    mainland = {s for s in symbols if s.startswith(("SH.", "SZ."))}
+    if len(mainland) >= MIN_SCOPE:
+        if missing & mainland:
+            for row in fetch("证券"):
+                symbol = row["security_id"]
+                if symbol in missing and symbol in mainland:
+                    lo, hi = row["list_date"], row["delist_date"]
+                    listings[symbol] = (
+                        date.fromisoformat(lo) if lo else None,
+                        listings.get(symbol, (None, None))[1] or (date.fromisoformat(hi) if hi else None),
+                    )
+        if current:
+            for row in fetch("交易状态"):
+                if (row["security_id"] in mainland and row["trade_date"] == day.isoformat()
+                        and row["suspended"] is True):
+                    halted.add(row["security_id"])
+    reasons = dict.fromkeys(halted, "suspended")
+    for symbol, (lo, hi) in listings.items():
+        if hi and day >= hi:
+            reasons[symbol] = "delisted"
+        elif lo and day < lo:
+            reasons[symbol] = "not_listed"
+    return listings, reasons

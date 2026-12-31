@@ -122,6 +122,7 @@ def prepare(
                 (members, end),
             )
         }
+        listings.update(task.get("listing_bounds", {}))
         calendars = defaultdict(int)
         for r in db.execute(
             """SELECT market,business_date FROM trade_calendar
