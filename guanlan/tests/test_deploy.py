@@ -38,6 +38,7 @@ def test_remote_deployment(tmp_path, failure):
         "docker": """
 if [[ ${REMOTE:-} ]]; then [[ ${ELEVATED:-} == 1 ]]; fi
 echo "$*" >> "$HOME/events"
+if [[ -z ${REMOTE:-} && $1 == image && $2 == prune ]]; then touch "$HOME/local-cleaned"; fi
 case "$*" in
   version*) echo linux/amd64 ;;
   buildx*) tar tf - > "$HOME/files"; grep -qx Dockerfile "$HOME/files"
@@ -79,6 +80,7 @@ esac
     failed = failure not in ("", "reuse", "rotation")
     assert (result.returncode != 0) == failed
     log = (tmp_path / "events").read_text() if (tmp_path / "events").exists() else ""
+    assert (tmp_path / "local-cleaned").exists() == (failure in ("", "rotation"))
     if failure == "config":
         assert not log
         return
@@ -96,6 +98,9 @@ esac
         assert (prod / "pre-00000003-20260101000000.dump").exists()
         return
     assert (prod / "pre-00000003-20260101000000.dump").exists() == failed
+    if not failed:
+        for ext in ("dump", "tar", "sha256"):
+            assert len(list(prod.glob(f"pre-*.{ext}"))) == (2 if ext == "dump" else 1)
     assert ("image rm guanlan-app:before-4bba16b1" in log) == (failure == "rotation")
     if failure == "backup":
         assert "start previous" in log and "alembic" not in log
@@ -104,7 +109,7 @@ esac
     assert log.index("SELECT 1") < log.index("stop -t 300") < log.index("alembic")
     assert "volume prune" not in log and "system prune" not in log
     assert log.count("image prune -f --filter label=guanlan.deployment=production") == (
-        0 if failed else 1
+        0 if failed else 1 if failure == "reuse" else 2
     )
     if failure == "migration":
         assert "rm previous" not in log and "run -d" not in log

@@ -65,7 +65,9 @@ deploy_remote() {
   )
 
   rotate_releases() {
-    local file base tag count=0
+    local file base tag
+    # 新组在轮换时仍须完整，校验失败保留所有旧组。
+    sha256sum -c "$backup.sha256" || return 0
     # 按文件名末尾的时间戳倒序。只允许清单精确对应本组的两个普通文件。
     for file in $(printf '%s\n' pre-*.sha256 | grep -E '^pre-[0-9a-f]{8}-[0-9]{14}\.sha256$' | sort -t- -k3,3r); do
       base=${file%.sha256}
@@ -74,8 +76,7 @@ deploy_remote() {
         echo "保留校验异常的备份 $base" >&2
         continue
       }
-      count=$((count + 1))
-      if ((count > 3)) && [[ $base != "$backup" ]]; then
+      if [[ ${base##*-} < $stamp ]]; then
         rm -- "$base.dump" "$base.tar" "$file" || echo "备份清理失败 $base" >&2
       fi
     done
@@ -185,6 +186,9 @@ else
   config_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["containerimage.config.digest"])' "$metadata")
   [[ $config_id =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
   docker save "$image" | gzip -1 | run_remote "$bind" "$image_id" "${commit:0:8}" "$config_id"
+  # 本地只构建 production，替换标签后旧版变为悬空镜像。
+  docker image prune -f --filter "label=guanlan.deployment=production" ||
+    echo "本机观澜旧镜像清理失败" >&2
 fi
 echo "首次部署请初始化账号：ssh -t -p $port $target sudo docker exec -it guanlan-app python -m guanlan init"
 if [[ $bind == 127.0.0.1 ]]; then

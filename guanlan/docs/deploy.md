@@ -59,7 +59,8 @@ ssh -t -p "$GUANLAN_SSH_PORT" "$GUANLAN_SSH_TARGET" sudo docker exec -it guanlan
 使用同机 `guanlan-pg`（15432 端口、guanlan 用户与库名）的 NAS，在服务器执行 `touch ~/guanlan-prod/.retain-releases` 启用发布轮换。移除此标志可停用。通过本仓库脚本发布时生效，不需要定时任务。
 
 - 升级先停旧服务，在 `~/guanlan-prod/` 生成 `pre-提交短号-时间戳` 同名的 PostgreSQL 自定义格式 `.dump`（排除 access_key 内容）和行情目录 `.tar`。读取检查后生成 `.sha256`。主密钥另行保管。恢复时先核对校验清单，数据库用 pg_restore 恢复到空库，行情包解到空仓库目录，保持 UID 10001 可读写。
-- 新服务健康检查成功后，保留 production 和最近的不同版本回滚镜像，仅轮换带生产标签的 `guanlan-app:before-提交短号[-时间戳]`。保留最近三组校验通过的备份，跳过散件、无校验清单和校验异常的文件。升级失败时不轮换，迁移后不自动回滚。
+- 新服务健康检查成功后，保留 production 和最近的不同版本回滚镜像，仅轮换带生产标签的 `guanlan-app:before-提交短号[-时间戳]`。保留最新一组校验通过的数据库与行情备份，跳过散件、无校验清单和校验异常的文件。升级失败时不轮换，迁移后不自动回滚。
+- 本地保留一份 production 镜像。新构建发布成功后清理带观澜生产标签的悬空镜像，不删除构建缓存和数据卷。
 
 在服务器检查日志和占用。
 
