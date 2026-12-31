@@ -124,6 +124,8 @@ def apply_parts(db, code, data):
             rules = {d: r for d, r in old.get("rules", {}).items() if d in keep}
             rules.update(part.get("rules", {}))
             raw = {**old, "datasets": keep + part.get("datasets", []), "rules": rules}
+            if owner == "boards":
+                raw["all_boards"] = [d for d in old.get("all_boards", []) if d in keep] + part.get("all_boards", [])
             if incoming:
                 if (
                     old["source"] != "csv"

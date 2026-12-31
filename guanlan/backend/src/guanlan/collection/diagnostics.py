@@ -2,7 +2,7 @@
 
 from fastapi import Header, HTTPException
 
-from . import engine, pools, recovery
+from . import engine, pools, recovery, universe
 from .catalog import PUBLIC
 from .plans import NAMES, members
 from .public_catalog import DATASETS, DEFAULTS
@@ -21,8 +21,8 @@ def scope_label(plan, name, settings):
     elif name in PUBLIC:
         spec = DATASETS.get(name)
         kind = spec.scope if spec else None
-        if name in ("行业成员", "概念成员") and plan.get("all_members"):
-            label = "全部目录成员"
+        if name in universe.full_boards(plan):
+            label = "全部行业" if kind == "industry" else "全部概念"
         elif kind in DEFAULTS:
             label = "、".join(plan.get("targets", {}).get(kind) or DEFAULTS[kind])
         else:

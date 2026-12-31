@@ -2054,7 +2054,7 @@ def test_auto_routes_follow_execution(monkeypatch):
     routes = query.catalog()["auto_routes"]
     assert routes["日线"]["SH"] == ["eastmoney", "baostock", "tencent", "sina"]
     assert routes["日线"]["BJ"] == ["tencent"]
-    assert routes["行业日线"]["SH"] == ["akshare", "ths"]
+    assert routes["行业日线"]["SH"] == ["akshare"]
     assert routes["技术指标"]["SH"] == ["local"]
     monkeypatch.setattr(catalog, "HAS_BAOSTOCK", False)
     assert query.catalog()["auto_routes"]["日线"]["SH"] == ["eastmoney", "tencent", "sina"]

@@ -138,34 +138,23 @@ test("基础数据按目录采集或指定名称，指数显示中文并提交�
   ).toHaveCount(0);
   await expect(drawer.getByText(/沪深300 · 000300/).first()).toBeVisible();
   await all.uncheck();
-  await expect(
-    drawer
-      .getByRole("row")
-      .filter({ hasText: "行业成员" })
-      .getByRole("combobox", { name: "industry对象" }),
-  ).toBeVisible();
-  await expect(
-    drawer
-      .getByRole("row")
-      .filter({ hasText: "概念成员" })
-      .getByRole("combobox", { name: "concept对象" }),
-  ).toBeVisible();
-  for (const [kind, example] of [
-    ["industry", "银行"],
-    ["concept", "人工智能"],
+  const concepts = drawer.getByRole("checkbox", {
+    name: "概念成员全部目录成员",
+  });
+  await expect(concepts).toBeChecked();
+  await concepts.uncheck();
+  for (const [label, example] of [
+    ["行业", "银行"],
+    ["概念板块", "人工智能"],
   ]) {
-    const input = drawer.getByRole("combobox", { name: kind + "对象" }).first();
-    await input.click();
-    await expect(
-      page.locator(".ant-select-item-option:visible").first(),
-    ).toBeVisible();
-    await input.fill(example);
-    await page
-      .locator(".ant-select-item-option:visible")
-      .filter({ hasText: example })
-      .first()
+    await drawer
+      .getByRole("button", { name: new RegExp("选择" + label + " ·") })
       .click();
-    await page.keyboard.press("Escape");
+    const dialog = page.getByRole("dialog", { name: "选择" + label });
+    await dialog.getByLabel("搜索" + label).fill(example);
+    await dialog.getByRole("checkbox", { name: example, exact: true }).check();
+    await dialog.getByRole("button", { name: /确定/ }).click();
+    await expect(dialog).toBeHidden();
   }
   await all.check();
   await drawer
@@ -189,8 +178,11 @@ test("基础数据按目录采集或指定名称，指数显示中文并提交�
   });
   const parts = body.parts;
   expect(parts.boards.targets.index).toContain("000852");
-  expect(parts.boards.all_members).toBe(true);
+  expect(parts.boards.all_members).toBe(false);
+  expect(parts.boards.all_boards).toEqual(["行业成员"]);
+  expect(parts.boards.targets.concept).toContain("人工智能");
   expect(parts.reference.datasets).toContain("板块目录");
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("六个计划的指标逐项唯一，全市场与个股只提交一种范围", async ({ page }) => {

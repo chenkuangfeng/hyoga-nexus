@@ -245,13 +245,17 @@ def enqueue(
             r["symbol"]: r["added_at"].isoformat()
             for r in db.execute("SELECT symbol,added_at FROM watchlist_item WHERE symbol=ANY(%s)", (selected,))
         }
-    members = [ds for ds, _, _ in targets if ds in universe.MEMBERS and (not fill or ds == fill)]
-    if selection.get("all_members") and members and directory_job:
+    full = universe.full_boards(selection)
+    members = [ds for ds, _, _ in targets if ds in full]
+    if members and directory_job:
         # 首次同步时本地目录可能为空，由领取事务在前置任务完成后冻结名称。
         payload["directory_job"] = directory_job
-    elif selection.get("all_members") and members:
-        payload["member_targets"] = universe.directory(db, {**selection, "datasets": members}, now.date())
-        if not payload["member_targets"]:
+    elif members:
+        # 目录缺失只影响依赖该类别的项目，不能连带跳过同一计划的指数或指定名单。
+        payload["member_targets"] = {
+            ds: universe.directory(db, {"datasets": [ds]}, now.date()).get(ds, []) for ds in members
+        }
+        if not plan_code and not any(payload["member_targets"].values()) and len(targets) == len(members):
             return None
     if retry:
         payload["retry"] = retry
@@ -1778,7 +1782,7 @@ def run(cfg, task):
             cache["targets"] = plan.get("targets", {})
             if index in member_batches:
                 batch_names = item["members"] = member_batches[index]
-                cache["targets"] = {universe.MEMBERS[ds]: batch_names}
+                cache["targets"] = {universe.BOARD_KINDS[ds]: batch_names}
                 item["symbol"] = f"{ds} · {batch_names[0]} 等 {len(batch_names)} 项"
             if index in carried:
                 tracker.finish()
@@ -2413,7 +2417,7 @@ def run(cfg, task):
                     elif source in ("local", "csv"):
                         window_groups[(start, end)] = symbols
                     elif index in member_batches:
-                        window_groups[(end, end)] = []
+                        window_groups[(end if ds in universe.MEMBERS else start, window_end)] = []
                     elif latest_only:
                         # 生效日和报告期通常早于采集日。日常更新只接收最近一条，
                         # 避免把历史全量带入日常任务。
@@ -2520,7 +2524,7 @@ def run(cfg, task):
                         all_empty &= cache.pop("confirmed_empty", False)
                         # 上市前的扩展窗口可能为空，不能因此丢弃有效尾段或推进空段水位。
                         # 公开源返回的行只证明对应业务日，不以请求起止日期推断历史已齐。
-                        if index in member_batches:
+                        if index in member_batches and ds in universe.MEMBERS:
                             observed = {
                                 fact["b"]["subject"] for fact in batch_by_key.values()
                             }

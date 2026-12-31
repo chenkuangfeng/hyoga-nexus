@@ -182,7 +182,7 @@ def _freeze_members(db: Connection, task: dict) -> None:
         and records
         and not any(r.get("error") for r in records)
     )
-    members = [ds for ds in payload["selection"]["datasets"] if ds in universe.MEMBERS]
+    members = universe.full_boards(payload["selection"])
     end = date.fromisoformat(payload["end"])
     payload["member_targets"] = {
         ds: universe.directory(db, {"datasets": [ds]}, end).get(ds, []) if ready else []

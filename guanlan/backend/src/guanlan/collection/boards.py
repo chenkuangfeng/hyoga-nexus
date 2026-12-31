@@ -20,13 +20,14 @@ def subjects(name, plan):
     """按当前计划展开可见的原始和带来源的主体，不扩大选定名称。"""
     if name not in DATASETS or plan["source"] == "csv":
         return None
-    if plan.get("all_members") and name in ("行业成员", "概念成员"):
+    if name in plan.get("all_boards", []) or (plan.get("all_members") and name in ("行业成员", "概念成员")):
         return None
     scope = DATASETS[name].scope
     names = plan.get("targets", {}).get(scope, DEFAULTS.get(scope))
     if name not in PREFIXES or plan["source"] == "akshare":
         return names
     alternative = [PREFIXES[name] + n for n in names]
+    # 自动采集已固定东财，历史其他来源仍以带前缀的独立名称供浏览。
     return names + alternative if plan["source"] == "auto" else alternative
 
 

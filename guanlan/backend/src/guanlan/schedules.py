@@ -534,7 +534,7 @@ def update_task(
         raise ScheduleError("invalid_input")
     selection = (
         collection.model_dump(
-            exclude={"rules", "retries", "retry_delay", "targets", "exchanges", "all_members"}
+            exclude={"rules", "retries", "retry_delay", "targets", "exchanges", "all_members", "all_boards"}
             - collection.model_fields_set
         )
         if collection

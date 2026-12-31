@@ -1,3 +1,4 @@
+import { BoardTargets } from "./BoardTargets";
 import { PlanTiming } from "./PlanTiming";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -131,14 +132,14 @@ export function Configure({
   const [targets, setTargets] = useState<Record<string, string[]>>(() =>
     Object.assign({}, ...row.tasks.map((t) => t.collection?.targets ?? {})),
   );
-  const [allMembers, setMembers] = useState(
-    row.tasks.find(
-      (t) =>
-        t.code === "boards" &&
-        t.collection?.datasets.some((ds) => members.includes(ds)),
-    )?.collection?.all_members ??
-      !row.selected.some((ds) => members.includes(ds)),
-  );
+  const [full, setFull] = useState<string[]>(() => {
+    const saved = row.tasks.find((t) => t.code === "boards")?.collection;
+    const legacy =
+      saved?.all_members ?? !row.selected.some((ds) => members.includes(ds));
+    return [
+      ...new Set([...(saved?.all_boards ?? []), ...(legacy ? members : [])]),
+    ];
+  });
   const [exchanges, setExchanges] = useState(
     row.tasks.find((t) => t.collection?.exchanges?.length)?.collection
       ?.exchanges ?? ["SH", "SZ", "BJ"],
@@ -302,15 +303,22 @@ export function Configure({
     );
   }
   const base = plan.code === "base";
-  const hasMembers =
-    base && items.some((i) => i.enabled && members.includes(i.ds));
-  const fullDirectory = hasMembers && allMembers;
+  const canExpand = (r: Draft) =>
+    ["auto", "akshare"].includes(r.source ?? "auto");
+  const expanded = (r: Draft) => full.includes(r.ds) && canExpand(r);
+  const fullDirectory =
+    base &&
+    items.some((i) => i.enabled && members.includes(i.ds) && expanded(i));
   const needsDirectory = (i: Draft) =>
     fullDirectory && i.ds === "板块目录" && selectable(i);
   const selected = items.filter((i) => i.enabled || needsDirectory(i));
   const kinds = [
-    ...new Set(selected.flatMap((r) => catalog.target_kinds?.[r.ds] ?? [])),
-  ].filter((k) => !fullDirectory || !["industry", "concept"].includes(k));
+    ...new Set(
+      selected
+        .filter((r) => !expanded(r))
+        .flatMap((r) => catalog.target_kinds?.[r.ds] ?? []),
+    ),
+  ];
   const values = (k: string) =>
     targets[k] ?? catalog.target_defaults?.[k] ?? [];
   // 目标按执行器与类别共享。行内显示具体联动项，保存协议仍使用原来的 targets。
@@ -329,81 +337,75 @@ export function Configure({
     const linked = Object.keys(catalog.target_kinds ?? {}).filter(
       (ds) => ds !== r.ds && catalog.target_kinds?.[ds] === k,
     );
-    const member = base && members.includes(r.ds);
+    if (k === "industry" || k === "concept")
+      return (
+        <BoardTargets
+          dataset={r.ds}
+          label={k === "industry" ? "行业" : "概念板块"}
+          disabled={!r.enabled}
+          all={expanded(r)}
+          canUseDirectory={canExpand(r)}
+          directory={catalog.target_choices?.[k]}
+          examples={examples[k]}
+          selected={values(k)}
+          onAll={(value) =>
+            setFull((prev) =>
+              value ? [...prev, r.ds] : prev.filter((d) => d !== r.ds),
+            )
+          }
+          onChange={(names) => setTargets({ ...targets, [k]: names })}
+        />
+      );
     const directory = catalog.target_choices?.[k];
     const choices = directory?.length ? directory : examples[k];
     return (
       <div style={{ display: "grid", gap: 4, minWidth: 0 }}>
-        {member && (
-          <Checkbox
-            aria-label={r.ds + "全部目录成员"}
-            checked={allMembers}
-            disabled={!r.enabled}
-            onChange={(e) => setMembers(e.target.checked)}
-          >
-            全部目录成员
-          </Checkbox>
-        )}
-        {(!member || !allMembers) && (
-          <>
-            <Typography.Text type="secondary">
-              {label} ·{" "}
-              {choices
-                ? (directory?.length ? "本地目录" : "参考名称") +
-                  choices.length +
-                  " 项，最多选 20 项"
-                : "可多选"}
-            </Typography.Text>
-            <Select
-              mode={k === "index" ? "multiple" : "tags"}
-              aria-label={k === "index" ? "指数选择" : k + "对象"}
-              style={{ width: "100%" }}
-              maxCount={20}
-              disabled={!r.enabled}
-              placeholder={
-                k === "index"
-                  ? "选择指数"
-                  : choices
-                    ? "搜索或输入名称后按回车"
-                    : "输入" + label + "后按回车"
-              }
-              status={r.enabled && !values(k).length ? "error" : undefined}
-              showSearch
-              optionFilterProp={k === "index" ? "label" : "value"}
-              options={
-                k === "index"
-                  ? [
-                      ...new Set([
-                        ...Object.keys(indices),
-                        ...(catalog.target_defaults?.index ?? []),
-                        ...row.tasks.flatMap(
-                          (t) => t.collection?.targets?.index ?? [],
-                        ),
-                      ]),
-                    ].map((value) => ({
-                      value,
-                      label: indices[value]
-                        ? indices[value] + " · " + value
-                        : value,
-                    }))
-                  : choices?.map((value) => ({ value, label: value }))
-              }
-              value={values(k)}
-              onChange={(v) => setTargets({ ...targets, [k]: v })}
-            />
-          </>
-        )}
-        {member && (
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            行业与概念共用此开关
-            {allMembers
-              ? selected.some((i) => i.ds === "板块目录")
-                ? "，先更新目录再采成员"
-                : "，使用本地目录"
-              : ""}
-          </Typography.Text>
-        )}
-        {linked.length > 0 && (!member || !allMembers) && (
+        <Typography.Text type="secondary">
+          {label} ·{" "}
+          {choices
+            ? (directory?.length ? "本地目录" : "参考名称") +
+              choices.length +
+              " 项，最多选 20 项"
+            : "可多选"}
+        </Typography.Text>
+        <Select
+          mode={k === "index" ? "multiple" : "tags"}
+          aria-label={k === "index" ? "指数选择" : k + "对象"}
+          style={{ width: "100%" }}
+          maxCount={20}
+          disabled={!r.enabled}
+          placeholder={
+            k === "index"
+              ? "选择指数"
+              : choices
+                ? "搜索或输入名称后按回车"
+                : "输入" + label + "后按回车"
+          }
+          status={r.enabled && !values(k).length ? "error" : undefined}
+          showSearch
+          optionFilterProp={k === "index" ? "label" : "value"}
+          options={
+            k === "index"
+              ? [
+                  ...new Set([
+                    ...Object.keys(indices),
+                    ...(catalog.target_defaults?.index ?? []),
+                    ...row.tasks.flatMap(
+                      (t) => t.collection?.targets?.index ?? [],
+                    ),
+                  ]),
+                ].map((value) => ({
+                  value,
+                  label: indices[value]
+                    ? indices[value] + " · " + value
+                    : value,
+                }))
+              : choices?.map((value) => ({ value, label: value }))
+          }
+          value={values(k)}
+          onChange={(v) => setTargets({ ...targets, [k]: v })}
+        />
+        {linked.length > 0 && (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             与{linked.map(datasetLabel).join("、")}共用名单
           </Typography.Text>
@@ -461,8 +463,14 @@ export function Configure({
           },
         ]),
       );
-    if (datasets.some((d) => ["行业成员", "概念成员"].includes(d)))
-      part.all_members = allMembers;
+    if (task.code === "boards") {
+      const chosen = rows.filter(expanded).map((r) => r.ds);
+      const memberRows = rows.filter((r) => members.includes(r.ds));
+      if (memberRows.length) part.all_members = memberRows.every(expanded);
+      part.all_boards = chosen.filter(
+        (ds) => !part.all_members || !members.includes(ds),
+      );
+    }
     parts[task.code] = part;
   }
   const timing = useQuery({

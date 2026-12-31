@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from ..market.providers.bse import history_start
 from ..market.windows import start_date
-from .catalog import available_markets
+from .catalog import BOARD_KINDS, available_markets
 from .status import suspensions
 
 
@@ -207,18 +207,30 @@ MEMBERS = {"行业成员": "industry", "概念成员": "concept"}
 EXTRAS = {"日线", "行情快照", "估值", "股本", "指标", "资金分档"}
 
 
+def full_boards(selection):
+    """返回显式使用完整目录的数据集，兼容旧的成员共用开关。"""
+    selected = set(selection.get("all_boards", []))
+    if selection.get("all_members"):
+        selected.update(MEMBERS)
+    return selected.intersection(selection["datasets"])
+
+
 def directory(db, selection, end):
-    """按所选成员类别冻结最新观测日的板块名称，任一类别缺目录时拒绝派发。"""
+    """冻结最新东财目录，兼容未标注分类体系的本地导入。"""
     result = {}
-    for dataset, kind in MEMBERS.items():
+    for dataset, kind in BOARD_KINDS.items():
         if dataset not in selection["datasets"]:
             continue
         rows = db.execute(
-            """SELECT DISTINCT name FROM board_catalog WHERE group_type=%s
-               AND business_date=(SELECT max(business_date) FROM board_catalog
-                   WHERE group_type=%s AND business_date<=%s)
+            """WITH directory AS (
+                   SELECT name,business_date FROM board_catalog
+                   WHERE group_type=%s AND business_date<=%s
+                     AND (taxonomy='eastmoney' OR (taxonomy IS NULL AND provider IN ('eastmoney','csv')))
+               )
+               SELECT DISTINCT name FROM directory
+               WHERE business_date=(SELECT max(business_date) FROM directory)
                AND nullif(trim(name),'') IS NOT NULL ORDER BY name""",
-            (kind, kind, end),
+            (kind, end),
         )
         names = [r["name"] for r in rows]
         if not names:

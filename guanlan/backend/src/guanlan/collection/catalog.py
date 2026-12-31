@@ -13,6 +13,8 @@ from . import licensed, tushare
 from .events import REPORTS, STOCK_FILTERS
 from .public_catalog import DATASETS, DEFAULTS
 
+BOARD_KINDS = {n: d.scope for n, d in DATASETS.items() if d.scope in {"industry", "concept"}}
+
 GROUPS = {
     # 保留各数据集原本的主计划，扩展授权仅由全市场计划显式选择。
     "universe": "日线 复权因子 交易状态 估值 股本 指标 资金分档",
@@ -176,6 +178,7 @@ class Selection(TaskScope, extra="forbid"):
     exchanges: list[Literal["SH", "SZ", "BJ"]] = Field(
         default_factory=list, max_length=3
     )
+    all_boards: list[str] = Field(default_factory=list, max_length=6)
     all_members: bool = Field(default=False, strict=True)
     targets: dict[str, list[str]] = Field(default_factory=dict)
     retries: int = Field(default=1, strict=True, ge=0, le=3)
@@ -187,6 +190,13 @@ class Selection(TaskScope, extra="forbid"):
 
     @model_validator(mode="after")
     def check(self):
+        if len(set(self.all_boards)) != len(self.all_boards):
+            raise ValueError("invalid_input")
+        for ds in self.all_boards:
+            rule = self.rules.get(ds)
+            provider = (rule and rule.source) or self.source
+            if ds not in self.datasets or ds not in BOARD_KINDS or provider not in ("auto", "akshare"):
+                raise ValueError("invalid_input")
         for ds, rule in self.rules.items():
             provider = rule.source or self.source
             if (
@@ -341,6 +351,9 @@ def candidates(source: str, ds: str, market: str, *, prefer_tushare=False) -> li
     """按供应商优先级返回该市场可执行的来源。"""
     if ds in DERIVED and source != "csv":
         return ["local"] if market in available_markets(source, ds) else []
+    if source == "auto" and ds in BOARD_KINDS:
+        # 目录与分析都按东财分类。其他来源只在用户显式指定时使用。
+        return ["akshare"] if market in available_markets("akshare", ds) else []
     # 东财日线包含成交额、换手率、振幅与涨跌幅，优先于基础价格源。
     providers = [p for p in FEEDS if p not in licensed.NAMES] if source == "auto" else [source]
     if source == "auto" and ds == "日线":

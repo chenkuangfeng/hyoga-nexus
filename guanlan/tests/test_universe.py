@@ -489,3 +489,63 @@ def test_single_stock_without_calendar_and_sparse_extension(cfg):
         assert universe.sparse_ranges(db, "复权因子", "SH.600004", lo, hi, cursor) == [
             (lo, date(2021, 12, 31)), (hi, hi)
         ]
+
+
+def test_board_scope_per_dataset(cfg, monkeypatch):
+    """行业日线全目录与概念日线手选共存，来源与日期范围独立核对。"""
+    from guanlan import schedules
+    from guanlan.collection import public
+    from guanlan.collection.catalog import BOARD_KINDS, Selection, candidates
+
+    assert len(BOARD_KINDS) == 6
+    assert all(candidates("auto", ds, "SH") == ["akshare"] for ds in BOARD_KINDS)
+    calls = []
+
+    def sdk(call, name, params):
+        calls.append((name, [p["symbol"] for p in params]))
+        for i, param in enumerate(params):
+            assert param["start_date"] < param["end_date"]
+            yield i, {"日期": param["end_date"], "收盘": 12.3}
+
+    monkeypatch.setattr(public, "sdk", sdk)
+    with cfg.db() as db:
+        seed_market(db)
+        schedules.update_task(db, "boards", collection=Selection(
+            source="auto", years=1, datasets=["行业日线", "概念日线"],
+            all_boards=["行业日线"], targets={"concept": ["人工智能"]},
+        ))
+        db.execute("""INSERT INTO board_catalog(market,business_date,provider,identity_key,job_id,name,group_type)
+            SELECT 'SH',current_date-1,'eastmoney',i::text,1,'板块'||i,'industry'
+            FROM generate_series(1,11) i""")
+        db.execute("""INSERT INTO board_catalog(market,business_date,provider,identity_key,job_id,name,group_type,taxonomy)
+            VALUES ('SH',current_date,'csv','other',1,'不同分类','industry','other')""")
+        job = engine.enqueue(db, "boards", "categories", "manual", operation="history")
+    assert jobs.run_one(cfg)
+    with cfg.db() as db:
+        row = db.execute("SELECT state,result FROM job WHERE id=%s", (job,)).fetchone()
+        assert row["state"] == "succeeded", row["result"]
+    assert [len(names) for _, names in calls] == [10, 1, 1]
+    assert calls[-1] == ("概念日线", ["人工智能"])
+
+
+def test_board_plans_keep_independent_directory_scopes(cfg):
+    """更新单个计划时保留其他计划的目录范围，手选可随时切回。"""
+    from guanlan.collection import plans
+
+    def update(code, names, full):
+        data = plans.Change(
+            revision=0, enabled=False, schedule_type="daily", config={"time": "16:00"},
+            parts={"boards": {"source": "auto", "years": 1, "datasets": names,
+                              "all_boards": full, "targets": {"concept": ["人工智能"]}}},
+        )
+        plans.apply_parts(db, code, data)
+
+    with cfg.db() as db:
+        update("base", ["行业成员", "概念成员"], ["行业成员"])
+        update("close", ["概念日线"], ["概念日线"])
+        update("capital", ["行业资金历史"], ["行业资金历史"])
+        update("close", ["概念日线"], [])
+        saved = db.execute("SELECT schedule_config FROM schedule_task WHERE code='boards'").fetchone()
+        plan = saved["schedule_config"]["collection"]
+        assert universe.full_boards(plan) == {"行业成员", "行业资金历史"}
+        assert plan["targets"]["concept"] == ["人工智能"]
