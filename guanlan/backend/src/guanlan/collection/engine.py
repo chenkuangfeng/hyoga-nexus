@@ -105,7 +105,7 @@ def enqueue(
         if (fill not in selection["datasets"] or initialize or trigger != "manual"
                 or retry_from is not None or repair or repairs or snapshot):
             raise ValueError("invalid_input")
-        initialize = code == "universe"
+        operation = "history"
     retry = None
     if retry_from is not None:
         if initialize or trigger != "manual" or repair or repairs or snapshot:
@@ -1707,7 +1707,7 @@ def run(cfg, task):
             task["window_mode"] = mode
             revision = overrides.get(ds, 0)
             # 分钟及逐笔水位精度为日，当日仍会产生新记录。
-            if mode == "incremental" and ds in ("分钟", "港股分钟", "逐笔成交"):
+            if mode in ("history", "incremental") and ds in ("分钟", "港股分钟", "逐笔成交"):
                 revision = max(1, revision)
             cache.update(operation=mode, revision=revision)
             task["market"] = market
@@ -2184,7 +2184,11 @@ def run(cfg, task):
             if prefer and not bulk and not supplement:
                 choices = [tushare.PROVIDER, *choices]
             stopped = False
+            status_history_only = False
             for source in choices:
+                if source == "tencent" and status_history_only:
+                    # 当日快照不能填补过去的交易状态，也不能掩盖历史段失败。
+                    continue
                 if planned and len({a["provider"] for a in item["attempts"]
                                     if a.get("error")=="no_data"}) >= 2:
                     # 多个来源均返回空时保留缺口，不再用相同窗口轮询所有候选。
@@ -2303,6 +2307,11 @@ def run(cfg, task):
                                 and strategy_of(ds) in ("watermark_7d", "watermark_3d", "period_upsert")
                                 and ds not in ("日线", "估值", "交易状态", "资金分档")):
                             missing = modes.missing(db, cursor_dataset, market, symbols, start, window_end)
+                            # 日期覆盖不代表当天分时已收齐。补历史空洞时也要取当天新增记录。
+                            if ds in ("分钟", "逐笔成交"):
+                                for intervals in missing.values():
+                                    if not intervals or intervals[-1][1] < window_end:
+                                        intervals.append((window_end, window_end))
                         gaps = None
                         if source == "local" and ds == "筹码分布" and not force:
                             gaps = indicators.chip_ranges(db, symbol, start, window_end)
@@ -2315,6 +2324,8 @@ def run(cfg, task):
                                 db, ds, symbol, gap_start, gap_end, single=not wide, force=force,
                                 incremental=mode == "incremental", revision=revision,
                             )
+                            if ds == "交易状态" and gaps and gaps[-1][1] < gap_end:
+                                status_history_only = True
                         if not mode and (recurring or single or (wide and task["payload"].get("fill"))) and ds in (
                             "复权因子", "股本", "指标", "财报头", "财报原项", "预告快报", "分部经营", *STATEMENTS,
                         ):

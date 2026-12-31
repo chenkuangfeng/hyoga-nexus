@@ -197,7 +197,7 @@ def test_public_intervals():
 
 
 def test_plan_window(cfg):
-    """保存的回看配置只应用于已授权的定时项目。"""
+    """旧回看配置不缩短默认查缺范围。"""
     from fastapi.testclient import TestClient
     from guanlan.api import create_app
 
@@ -221,9 +221,8 @@ def test_plan_window(cfg):
         ).is_success
     with cfg.db() as db:
         ids = plans.dispatch(db, "close", "schedule", NOW)
-        assert db.execute("SELECT payload FROM job WHERE id=%s", (ids[0],)).fetchone()[
-            "payload"
-        ]["revisions"] == {"日线": 2}
+        payload = db.execute("SELECT payload FROM job WHERE id=%s", (ids[0],)).fetchone()["payload"]
+        assert payload["operation"] == "history" and payload["revisions"] == {}
 
 
 def test_status_by_day(cfg, monkeypatch):
@@ -258,9 +257,38 @@ def test_status_by_day(cfg, monkeypatch):
         prepare(db, "baostock", ["交易状态", "日线"])
     for key in ("first", "repeat"):
         with cfg.db() as db:
-            ids = submit(db, key, "history", ["交易状态", "日线"])
+            ids = plans.dispatch(db, "close", key, NOW, manual=key == "first")
         assert jobs.run_one(cfg)
         with cfg.db() as db:
             job = db.execute("select * from job where id=%s", (ids[0],)).fetchone()
             assert job["state"] == "succeeded", job["result"]
     assert calls == [DAY, prior]
+
+
+def test_every_plan_default_scope(cfg):
+    """六个计划的普通请求都自动查缺，保留同批的快照、名录和实时项目。"""
+    examples = {
+        "base": ("reference", ["证券", "日历"]),
+        "live": ("realtime", ["热榜"]),
+        "close": ("prices", ["指数"]),
+        "capital": ("flows", ["龙虎榜", "席位"]),
+        "finance": ("events", ["IPO审核进度"]),
+        "other": ("macro", ["汇率"]),
+    }
+    assert examples.keys() == plans.NAMES.keys()
+    with cfg.db() as db:
+        for code, (owner, datasets) in examples.items():
+            schedules.update_task(
+                db, owner, collection=Selection(source="auto", datasets=datasets, years=2)
+            )
+            for manual in (True, False):
+                ids = plans.dispatch(db, code, str(manual), NOW, manual=manual)
+                assert ids, code
+                payload = db.execute(
+                    "SELECT payload FROM job WHERE id=ANY(%s) AND schedule_code=%s",
+                    (ids, owner),
+                ).fetchone()["payload"]
+                assert payload["operation"] == "history"
+                assert payload["selection"]["datasets"] == datasets
+                assert payload["selection"]["years"] == 2
+                db.execute("UPDATE job SET state='cancelled',finished_at=now() WHERE id=ANY(%s)", (ids,))

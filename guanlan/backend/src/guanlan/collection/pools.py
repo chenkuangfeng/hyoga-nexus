@@ -254,6 +254,7 @@ def follow_today(db, now, managed=None):
                 "scheduled",
                 now=now,
                 follow=narrowed,
+                operation="history",
                 only=list(narrowed),
                 plan_code=group,
             ):

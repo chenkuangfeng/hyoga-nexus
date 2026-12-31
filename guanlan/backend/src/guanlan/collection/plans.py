@@ -194,10 +194,8 @@ def dispatch(
     if previous:
         return [r["id"] for r in previous]
     revisions = operation.revisions if operation else {}
-    if not manual:
-        revisions = db.execute(
-            "SELECT revisions FROM collection_plan WHERE code=%s", (code,)
-        ).fetchone()["revisions"]
+    # 默认执行保留字典和快照，仅让可回放数据按历史范围求差。
+    # 显式 history 的兼容接口会过滤不可回放项目，不能用于默认的范围选择。
     previous_jobs = {}
     if operation:
         parts, previous_jobs = modes.scope(db, code, parts, operation)
@@ -218,13 +216,11 @@ def dispatch(
         parts, key=lambda o: (o not in ("universe", "flows", "reference"), o)
     ):
         old = previous_jobs.get(o)
-        mode = (
-            old["payload"].get("operation")
-            if old
-            else operation.mode
-            if operation
-            else None
-        )
+        mode = None if initialize else "history"
+        if old:
+            mode = old["payload"].get("operation")
+        elif operation:
+            mode = operation.mode
         job = engine.enqueue(
             db,
             o,
@@ -291,7 +287,7 @@ def _legacy_boards(db, now, stamp):
         ).fetchone()
     ]
     if missing:
-        engine.enqueue(db, "flows", key, "scheduled", now=now, only=missing)
+        engine.enqueue(db, "flows", key, "scheduled", now=now, only=missing, operation="history")
 
 
 def schedule(db, now):

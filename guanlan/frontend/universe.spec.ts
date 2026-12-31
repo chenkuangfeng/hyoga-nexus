@@ -22,7 +22,7 @@ test("全市场计划配置与本地选股", async ({ page }) => {
     .click();
   await expect(page.getByLabel("全市场范围").first()).toBeAttached();
   await page.getByRole("button", { name: "保存配置" }).click();
-  await expect(row.getByText("初始化 / 续采")).toBeEnabled();
+  await expect(row.getByText("立即执行")).toBeEnabled();
   await page
     .locator('tr[data-row-key="base"]')
     .getByRole("button", { name: /配\s*置/ })

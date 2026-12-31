@@ -250,7 +250,18 @@ def scheduled_gaps(
 
     table = table_name(dataset)
     column = "day" if dataset == "日线" else "business_date"
-    condition = " AND adjust='none'" if dataset == "日线" else ""
+    condition = ""
+    if dataset == "日线":
+        # 与入库校验一致，错误币种或显式成交量换算冲突不能算已覆盖。
+        currency = "HKD" if symbol.startswith("HK.") else "CNY"
+        condition = f""" AND adjust='none' AND currency='{currency}'
+            AND (raw_volume IS NULL OR volume IS NULL OR volume_unit IS NULL
+                 OR volume_unit NOT IN ('share','lot_100')
+                 OR try_cast(volume AS DECIMAL(38,8))=try_cast(raw_volume AS DECIMAL(32,8))
+                    *(CASE WHEN volume_unit='share' THEN 1 ELSE 100 END))"""
+    elif dataset == "交易状态":
+        # 腾讯快照不能证明历史状态和风险标记已经取得。
+        condition = " AND provider<>'tencent'"
     listing = db.execute(
         """SELECT list_date,delist_date FROM security_master WHERE symbol=%s AND business_date<=%s
            ORDER BY business_date DESC,updated_at DESC,id DESC LIMIT 1""", (symbol, end)

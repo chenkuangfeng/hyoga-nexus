@@ -8,6 +8,8 @@ from .data import load
 from .models import predict
 from .study import stats, walk
 
+VERSION = "dragon-2"
+
 
 def evaluate(rows: list, omit: str, folds: int = 3, span: int = 10) -> dict:
     """逐折清除测试起点尚未退出的样本；各方法在相同可选集合上按日取前五。"""
@@ -82,7 +84,7 @@ def evaluate(rows: list, omit: str, folds: int = 3, span: int = 10) -> dict:
         "comparison": comparison,
         "reason": None if comparison else "有效训练或测试数据不足，详见各折",
         "omit": omit,
-        "version": "dragon-2",
+        "version": VERSION,
     }
 
 

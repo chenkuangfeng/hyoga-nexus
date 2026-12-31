@@ -8,11 +8,7 @@ import {
   Button,
   Checkbox,
   Drawer,
-  Flex,
   Input,
-  InputNumber,
-  Modal,
-  Radio,
   Popconfirm,
   Select,
   Space,
@@ -135,135 +131,6 @@ function StudySettings({
   );
 }
 
-const operations = {
-  incremental: [
-    "增量更新",
-    "按水位更新新增数据。实时快照重新观测，首次采集可能需要建立历史基线。",
-  ],
-  history: [
-    "历史补齐",
-    "按已配置年限查缺，跳过无法回放的快照和字典。全市场优先处理收盘日。",
-  ],
-  resume: [
-    "断点续采",
-    "继续最近一次被停止或租约耗尽的计划，沿用原截止日和范围。配置或名单变化后请重新执行。",
-  ],
-  force: [
-    "强制刷新",
-    "忽略已有覆盖，按所选项目的配置年限重新请求或重算。全市场刷新可能耗时较长并消耗接口额度。",
-  ],
-} as const;
-type Mode = keyof typeof operations;
-
-/** 只发送当前选择，不在切换计划时复用上一次的强刷范围。 */
-function RunPlan({
-  row,
-  busy,
-  close,
-  submit,
-}: {
-  row: Item;
-  busy: boolean;
-  close: () => void;
-  submit: (data: unknown) => void;
-}) {
-  const [mode, setMode] = useState<Mode>("incremental");
-  const [datasets, select] = useState<string[]>([]);
-  const [revisions, revise] = useState<Record<string, number>>(
-    row.clock?.revisions ?? {},
-  );
-  const scope = datasets.length ? datasets : row.selected;
-  return (
-    <Modal
-      open
-      title={row.name + " · 执行计划"}
-      onCancel={close}
-      confirmLoading={busy}
-      okText={operations[mode][0]}
-      okButtonProps={{
-        danger: mode === "force",
-        disabled: mode === "force" && !datasets.length,
-      }}
-      onOk={() =>
-        submit({
-          mode,
-          datasets: mode === "resume" ? [] : datasets,
-          revisions:
-            mode === "incremental"
-              ? Object.fromEntries(
-                  Object.entries(revisions).filter(
-                    ([d, n]) => scope.includes(d) && n > 0,
-                  ),
-                )
-              : {},
-        })
-      }
-    >
-      <Flex vertical gap={16}>
-        <Radio.Group
-          value={mode}
-          onChange={(e) => {
-            setMode(e.target.value);
-            select([]);
-          }}
-        >
-          {Object.entries(operations).map(([key, [label]]) => (
-            <Radio.Button key={key} value={key}>
-              {label}
-            </Radio.Button>
-          ))}
-        </Radio.Group>
-        <Alert
-          type={mode === "force" ? "warning" : "info"}
-          showIcon
-          message={operations[mode][1]}
-        />
-        {mode !== "resume" && (
-          <Select
-            aria-label="执行数据集"
-            mode="multiple"
-            allowClear
-            value={datasets}
-            onChange={select}
-            placeholder={
-              mode === "force"
-                ? "请选择需要强制刷新的数据集"
-                : "全部已选数据集 · 可指定部分项目"
-            }
-            options={row.selected.map((value) => ({
-              value,
-              label: datasetLabel(value),
-            }))}
-          />
-        )}
-        {mode === "incremental" && (
-          <details>
-            <summary>本次修订回看天数（沿用计划，未设为 0）</summary>
-            <Typography.Text type="secondary">
-              仅适用于支持日期区间的项目，最多 366 天。
-            </Typography.Text>
-            <div style={{ maxHeight: 240, overflowY: "auto" }}>
-              {scope.map((d) => (
-                <Flex key={d} justify="space-between" align="center">
-                  {datasetLabel(d)}
-                  <InputNumber
-                    aria-label={d + "回看天数"}
-                    min={0}
-                    max={366}
-                    precision={0}
-                    value={revisions[d] ?? 0}
-                    onChange={(v) => revise({ ...revisions, [d]: v ?? 0 })}
-                  />
-                </Flex>
-              ))}
-            </div>
-          </details>
-        )}
-      </Flex>
-    </Modal>
-  );
-}
-
 /** 六个统一时钟与两项研究共用计划操作表。历史执行器仅用于查看日志、诊断和恢复。 */
 export function UnifiedPlans({
   tasks,
@@ -290,7 +157,6 @@ export function UnifiedPlans({
     queryFn: () => request<Research>("dragon/plans"),
     refetchInterval: 30000,
   });
-  const [execution, execute] = useState<Item>();
   const [pending, setPending] = useState("");
   const [view, show] = useState<{
     code: string;
@@ -349,10 +215,9 @@ export function UnifiedPlans({
           : action === "stop"
             ? "已停止"
             : action
-              ? "已提交"
+              ? "已提交，按计划自动检查并采集缺失数据"
               : "计划已保存",
       );
-      if (action === "run") execute(undefined);
       if (!action) show(undefined);
       refresh();
       await Promise.all([clocks.refetch(), studies.refetch()]);
@@ -398,6 +263,7 @@ export function UnifiedPlans({
     <>
       <ProTable<Item>
         headerTitle="计划调度管理"
+        tooltip="手动和定时执行都会按计划年限自动查缺，快照和名录更新到最新状态。"
         rowKey="code"
         search={false}
         pagination={false}
@@ -561,7 +427,7 @@ export function UnifiedPlans({
                     size="small"
                     disabled={!!r.clock && !r.selected.length}
                     loading={pending === r.code}
-                    onClick={() => (r.study ? act(r, "run") : execute(r))}
+                    onClick={() => act(r, "run")}
                   >
                     立即执行
                   </Button>
@@ -608,14 +474,6 @@ export function UnifiedPlans({
           },
         ]}
       />
-      {execution && (
-        <RunPlan
-          row={execution}
-          busy={pending === execution.code}
-          close={() => execute(undefined)}
-          submit={(data) => act(execution, "run", data)}
-        />
-      )}
       <Drawer
         title={view?.action + " · " + current?.name}
         width={

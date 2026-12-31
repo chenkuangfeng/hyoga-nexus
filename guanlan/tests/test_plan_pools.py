@@ -310,5 +310,32 @@ def test_plan_diagnostics_fill(cfg):
                 "SELECT payload FROM job WHERE id=%s", (result.json()["ids"][0],)
             ).fetchone()["payload"]
             assert payload["plan_code"] == "close"
+            assert payload["operation"] == "history"
             assert payload["selection"]["datasets"] == ["日线"]
             assert payload["resolved"] == [["日线", "SH", ["SH.600001", "SH.600010"]]]
+
+
+def test_evaluation_reuses_completed_result(cfg, monkeypatch):
+    """手动和定时评估按市场、日期、版本及排除组去重，样本不足仍可重查。"""
+    from guanlan.dragon import experiments
+    from guanlan.dragon.plans import evaluate
+    from test_closing import NOW, prepare
+
+    calls = []
+
+    def run(source, omit):
+        calls.append(omit)
+        return {
+            "version": experiments.VERSION,
+            "omit": omit,
+            "comparison": [] if omit == "B" else [1],
+            "reason": "样本不足" if omit == "B" else None,
+        }
+
+    monkeypatch.setattr(experiments, "run", run)
+    with cfg.db() as db:
+        prepare(db, "auto", ["日线"])
+        for omit in ("A", "A", "B", "B"):
+            evaluate(db, "SH", NOW, {"omit": omit})
+        assert calls == ["A", "B", "B"]
+        assert db.execute("SELECT count(*) AS n FROM dragon_experiment").fetchone()["n"] == 2

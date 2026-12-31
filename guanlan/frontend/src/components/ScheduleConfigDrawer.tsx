@@ -146,9 +146,6 @@ export function Configure({
           .every((t) => t.enabled) &&
         row.selected.length > 0),
   );
-  const [revisions, revise] = useState<Record<string, number>>(
-    plan.revisions ?? {},
-  );
   const [rate, setRate] = useState<number | null>(null);
   const { data: sources } = useSources();
   const [retries, setRetries] = useState<number | null>(null);
@@ -536,34 +533,6 @@ export function Configure({
         />{" "}
         次/分钟
       </Flex>
-      <details>
-        <summary>按数据集设置增量回看天数</summary>
-        <Typography.Text type="secondary">
-          留空沿用定时策略。填写 0 至 366
-          天后，该项按增量更新执行，历史缺口可单独补齐。快照和无日期参数的接口除外。
-        </Typography.Text>
-        <div style={{ maxHeight: 240, overflowY: "auto" }}>
-          {[...new Set(selected.map((i) => i.ds))].map((ds) => (
-            <Flex key={ds} justify="space-between" align="center">
-              {datasetLabel(ds)}
-              <InputNumber
-                aria-label={ds + "计划回看天数"}
-                min={0}
-                max={366}
-                precision={0}
-                placeholder="默认"
-                value={revisions[ds] ?? null}
-                onChange={(v) => {
-                  const next = { ...revisions };
-                  if (v === null) delete next[ds];
-                  else next[ds] = v;
-                  revise(next);
-                }}
-              />
-            </Flex>
-          ))}
-        </div>
-      </details>
       <Flex gap={8} wrap align="center">
         网络异常重试
         <InputNumber
@@ -886,11 +855,6 @@ export function Configure({
               config,
               parts,
               revision: plan.revision,
-              revisions: Object.fromEntries(
-                Object.entries(revisions).filter(([d]) =>
-                  selected.some((i) => i.ds === d),
-                ),
-              ),
               rate,
             })
           }

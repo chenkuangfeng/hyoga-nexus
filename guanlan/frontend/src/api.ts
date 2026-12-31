@@ -46,7 +46,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   gap_unavailable: "缺口已变化、超出计划范围或任务正在执行，请刷新覆盖后重试。",
   unsupported_source:"当前来源暂不支持所选数据集或市场",
   no_checkpoint: "最近一次计划没有可续采的中断任务",
-  no_history: "所选项目不支持历史回放，请使用增量更新",
+  no_history: "所选项目不支持历史回放，请直接执行计划",
   busy_or_empty: "请设置任务范围或等待当前同步结束",
   invalid_login: "密码错误或尚未初始化账号",
   invalid_input: "请检查名称、说明和证券代码格式",

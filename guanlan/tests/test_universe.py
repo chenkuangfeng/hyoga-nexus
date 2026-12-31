@@ -353,7 +353,7 @@ def test_minute_overlap(cfg, monkeypatch):
                 code,
                 collection=Selection(source="sina", datasets=["分钟"], years=1),
             )
-            assert engine.enqueue(db, code, code, "scheduled", now=now)
+            assert engine.enqueue(db, code, code, "scheduled", now=now, operation="history")
     with cfg.db() as db:
         first = jobs.claim(db)
         with cfg.db() as other:
@@ -366,7 +366,7 @@ def test_minute_overlap(cfg, monkeypatch):
         results = db.execute("SELECT state,result FROM job ORDER BY id").fetchall()
         assert all(r["state"] == "succeeded" for r in results), results
         assert results[-1]["result"][0]["skipped"] == "covered"
-        assert engine.enqueue(db, "realtime", "refresh", "scheduled", now=now)
+        assert engine.enqueue(db, "realtime", "refresh", "scheduled", now=now, operation="history")
     assert jobs.run_one(cfg)
     assert calls == ["分钟", "分钟"]
     with cfg.db() as db:
@@ -473,7 +473,7 @@ def test_single_stock_without_calendar_and_sparse_extension(cfg):
         seed_market(db)
         stock = "HK.00700"
         assert universe.scheduled_gaps(db, "日线", stock, lo, hi, single=True) == [(lo, hi)]
-        bars(db, stock, date(2022, 3, 1), 10)
+        bars(db, stock, date(2022, 3, 1), 10, currency="HKD")
         engine._advance_cursors(db, "日线", "HK", [stock], lo, hi)
         assert universe.scheduled_gaps(db, "日线", stock, lo, hi, single=True) == []
         assert universe.scheduled_gaps(

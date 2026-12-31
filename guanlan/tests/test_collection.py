@@ -662,7 +662,8 @@ def test_public_event_resume(cfg, browser, monkeypatch):
                 assert len(cursors) == 3
                 assert all(not c["symbol"] and c["earliest_date"] == c["latest_date"] - timedelta(days=30)
                            for c in cursors)
-    assert len(calls) == 6
+    # 重试只补未提交的窗口，第三次执行不再出站。
+    assert len(calls) == 4 and calls[3] == calls[1]
     data = browser.get("datasets/龙虎榜").json()
     assert data["total"] == 6 and {r["market"] for r in data["rows"]} == {"SH", "SZ", "BJ"}
     assert browser.get("datasets/龙虎榜?symbol=SZ.000001").json()["total"] == 2
@@ -719,7 +720,8 @@ def test_stock_event_resume(cfg, browser, monkeypatch, ds):
                 assert len(cursors) == 1
                 assert all(c["symbol"] == SYMBOL and c["earliest_date"] == c["latest_date"] - timedelta(days=30)
                            for c in cursors)
-    assert len(calls) == 6
+    # 重试只补未提交的窗口，第三次执行不再出站。
+    assert len(calls) == 4 and calls[3] == calls[1]
     data = browser.get(f"datasets/{ds}").json()
     assert data["total"] == 2
     assert browser.get(f"datasets/{ds}?symbol=SH.600519").json()["total"] == 2
@@ -1012,7 +1014,7 @@ def test_bao_status_flag(flag):
 
 
 def test_history_status_recovery(cfg, browser, monkeypatch, tmp_path):
-    """同市场两股独立推进，腾讯回退后恢复历史窗口，重复同步只重查尾段。"""
+    """同市场两股独立推进，腾讯回退后恢复历史窗口，已覆盖的股票不再重查。"""
     from guanlan.collection import catalog
     from guanlan.market.windows import start_date
 
@@ -1052,7 +1054,7 @@ def test_history_status_recovery(cfg, browser, monkeypatch, tmp_path):
         assert {row["symbol"] for row in recorded} == ({SYMBOL} if not attempt else set(calls))
     end = calls[SYMBOL][0][1]
     full = (start_date(end, 1), end)
-    assert calls[SYMBOL] == [full, (end - timedelta(days=7), end)]
+    assert calls[SYMBOL] == [full]
     assert calls[other] == [full, full]
     rows = browser.get("datasets/交易状态").json()["rows"]
     assert len(rows) == 2 and all(row["body"]["suspended"] for row in rows)
@@ -1061,14 +1063,17 @@ def test_history_status_recovery(cfg, browser, monkeypatch, tmp_path):
         assert row["body"]["risk_tag"] == "1"
         assert all(row["body"].get(k) is None for k in ("limit_up", "limit_down", "source_status"))
 
-    # 扩大回溯年限，模拟上市前无记录，仍需同步尾段并保留原历史起点。
+    # 扩大回溯年限，只请求缺少的前段。空响应不能改变原历史起点。
     plan["years"] = 2
     assert browser.patch(url, json={"collection": plan}).is_success
     assert browser.post(url + "/run", headers={"Idempotency-Key": "expand"}).is_success
     assert jobs.run_one(cfg)
-    assert browser.get(url + "/logs").json()[0]["state"] == "succeeded"
+    expanded = browser.get(url + "/logs").json()[0]
+    assert expanded["state"] == "failed"
+    assert all(item["error"] == "no_data" for item in expanded["result"])
     for windows in calls.values():
-        assert windows[2:] == [(start_date(end, 2), full[0]), (end - timedelta(days=7), end)]
+        assert windows[-1] == (start_date(end, 2), full[0] - timedelta(days=1))
+    assert len(calls[SYMBOL]) == 2 and len(calls[other]) == 3
     with cfg.db() as db:
         dates = db.execute(
             "SELECT earliest_date FROM sync_cursor WHERE dataset='交易状态:baostock'"
@@ -1863,7 +1868,8 @@ def test_daily_cursor_isolation(cfg, browser, monkeypatch):
     phase = 1
     plan["years"] = 2
     log, dates = run()
-    assert log["state"] == "succeeded"
+    # 已覆盖的尾段不再请求，缺失段没有有效记录时必须如实标记失败。
+    assert log["state"] == "partial"
     assert dates[SYMBOL] == first and dates[other] < first
     history = (SYMBOL, dates[other], first - timedelta(days=1))
     assert history in calls

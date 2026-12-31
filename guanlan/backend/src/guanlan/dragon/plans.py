@@ -72,7 +72,7 @@ def register(api, authenticated, cfg):
 def evaluate(db, market, now, options):
     """休市日回溯到最近已收盘交易日，沿用手动实验的并发锁和结果表。"""
     from ..market.windows import cutoff
-    from .experiments import run
+    from .experiments import VERSION, run
 
     if not db.execute("SELECT pg_try_advisory_xact_lock(7023,1) ok").fetchone()["ok"]:
         return None
@@ -82,11 +82,22 @@ def evaluate(db, market, now, options):
     ).fetchone()["day"]
     if not day:
         return "无交易日历"
+    # 手动和定时计划共享已完成的评估。数据不足时仍允许下次检查晚到样本。
+    previous = db.execute(
+        """SELECT result FROM dragon_experiment WHERE market=%s AND day=%s
+           AND result->>'omit'=%s AND result->>'version'=%s
+           ORDER BY created_at DESC,id DESC LIMIT 1""",
+        (market, day, options["omit"], VERSION),
+    ).fetchone()
+    if previous and previous["result"].get("comparison"):
+        return str(day) + " · 已有有效评估"
     result = run(Source(db, market, day), options["omit"])
-    db.execute(
-        "INSERT INTO dragon_experiment(market,day,result) VALUES(%s,%s,%s)",
-        (market, day, Jsonb(jsonable_encoder(result))),
-    )
+    encoded = jsonable_encoder(result)
+    if not previous or previous["result"] != encoded:
+        db.execute(
+            "INSERT INTO dragon_experiment(market,day,result) VALUES(%s,%s,%s)",
+            (market, day, Jsonb(encoded)),
+        )
     return str(day) + " · " + (result["reason"] or "滚动验证完成")
 
 

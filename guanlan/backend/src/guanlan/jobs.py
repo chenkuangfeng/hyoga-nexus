@@ -45,6 +45,7 @@ def run_schedule_now(
             initialize=initialize,
             retry_from=retry_from,
             fill=fill,
+            operation=None if initialize or fill or retry_from is not None else "history",
         )
         if not job_id:
             raise ValueError("busy_or_empty")
@@ -102,6 +103,7 @@ def schedule(db: Connection, now: datetime | None = None) -> None:
                 "scheduled",
                 now=local,
                 only=remaining if managed else None,
+                operation="history",
             )
         next_at = schedules.next_runs(
             row["schedule_type"],
