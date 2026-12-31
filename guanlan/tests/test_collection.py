@@ -2551,3 +2551,25 @@ def test_review_directory_recovery(cfg, browser):
     with cfg.db() as db:
         db.execute("ALTER TABLE unavailable_snapshot RENAME TO review_snapshot")
     assert browser.get("reviews").json()["versions"] == []
+
+
+@pytest.mark.parametrize(
+    "symbol,stamp,field46,expected",
+    [
+        ("HK.00700", "2026/12/31 09:55:43", "TENCENT", None),
+        ("SH.600519", "20261231101032", "2.52", "2.52"),
+    ],
+)
+def test_tencent_quote_pb_by_market(symbol, stamp, field46, expected):
+    """港股英文名不参与数值校验，沪市市净率正常保留。"""
+    from guanlan.collection.engine import normalize
+
+    market, code = symbol.split(".")
+    parts = ["1"] * 50
+    parts[2], parts[30], parts[46] = code, stamp, field46
+    body = f'v_{market.lower()}{code}="{"~".join(parts)}";'
+    quote = httpx.Response(200, text=body)
+    row = next(feeds.tencent(lambda url: quote, "行情快照", market, [symbol], DAY, DAY, {}))
+    normalize("行情快照", market, row)
+    assert row["last"] == "1"
+    assert row.get("pb") == expected

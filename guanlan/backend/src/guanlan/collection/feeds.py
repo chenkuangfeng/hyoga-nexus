@@ -242,7 +242,8 @@ def _quote_row(parts, symbol, market, ds):
             "turnover": ratio(_opt(38)),
             "pe_ttm": _opt(39),
             "amplitude": ratio(_opt(43)),
-            "pb": _opt(46),
+            # 港股第 46 号字段为英文名称，不能作为数值写入。
+            "pb": None if is_hk else _opt(46),
             **{
                 field: str(Decimal(parts[idx]) * 100000000)
                 for field, idx in (("float_cap", 44), ("market_cap", 45))
