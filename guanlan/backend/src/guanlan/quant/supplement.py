@@ -55,6 +55,16 @@ def visibility(extra):
 
 def supplement(db, inputs, keys):
     """缺失特征保留空值。财务按已披露的最新报告期向后填充。"""
+    from .library import prepare, requirements
+
+    keys = {k for k in keys if k}
+    deps = set().union(*(requirements(k) for k in keys))
+    load_extra(db, inputs, keys | deps)
+    prepare(db, inputs, keys)
+
+
+def load_extra(db, inputs, keys):
+    """按业务日期与披露时间展开基础列。"""
     f, _, eligible = inputs
     days = eligible.index
     wanted = EXTRA.keys() & set(keys) - f.keys()

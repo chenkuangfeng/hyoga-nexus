@@ -10,6 +10,7 @@ import talib
 from talib import abstract
 
 from ..dragon.factors import CATALOG
+from . import bank, library
 from .descriptions import describe
 from .expressions import ALPHA101
 from .supplement import EXTRA
@@ -238,16 +239,50 @@ def registry():
         }
     for key, item in items.items():
         item["description"] = describe(key, item["formula"])
+    items.update({k: bank.metadata(k) for k in bank.FORMULAS})
+    groups = {
+        "FLOW": "资金",
+        "SECTOR": "行业",
+        "VALUE": "估值与规模",
+        "QUALITY": "质量与成长",
+        "LIMIT": "涨停行为",
+        "RISK": "风险",
+        "SENT": "市场状态",
+    }
+    for key, (description, _) in library.LOCAL.items():
+        items[key] = {
+            "group": groups[key.split(".")[0]],
+            "description": description,
+            "formula": description,
+        }
+    for key, item in items.items():
+        deps = library.requirements(key)
+        if deps:
+            item["requires"] = sorted(deps)
+        if key in library.ALIASES:
+            item["alias"] = library.ALIASES[key]
+        if key in library.WARNINGS:
+            item["warning"] = library.WARNINGS[key]
+        if key.startswith("SENT."):
+            item["warning"] = "同日共享，无横截面区分度"
     return items
 
 
 def compute(key, fields):
     """计算单个注册因子。TA-Lib 按连续区间重新预热，禁用动态代码。"""
+    key = library.ALIASES.get(key, key)
     with np.errstate(all="ignore"):
+        if key in bank.FORMULAS:
+            return bank.calculate(key, fields)
+        if key in library.LOCAL:
+            return library.local(key, fields).replace([np.inf, -np.inf], np.nan)
         if key.startswith("X."):
-            from .custom import expression
+            from .custom import EXTERNAL, expression
 
-            return _read(expression(key), fields).replace([np.inf, -np.inf], np.nan)
+            return _read(
+                expression(key),
+                fields | {k: fields[v] for k, v in EXTERNAL.items() if v in fields},
+            ).replace([np.inf, -np.inf], np.nan)
         if key in EXTRA:
             return fields[key] if key in fields else fields["close"] * np.nan
         if key.startswith("TA."):

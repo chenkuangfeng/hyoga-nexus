@@ -127,6 +127,17 @@ function Chooser({
   const byId = new Map(features.map((x) => [x.id, x]));
   const presets = templates(data, features);
   const selected = presets.find((p) => p.label === preset) ?? presets[0];
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const k of draft) {
+    const identity = data.factors[k]?.alias ?? k;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    unique.push(k);
+  }
+  const clean = unique.filter(
+    (k) => !["常量", "近似常量"].includes(data.factors[k]?.warning ?? ""),
+  );
   const missing = draft.filter((k) => !byId.has(k));
   const groups = ["全部", "收藏", ...new Set(features.map((x) => x.category))];
   const matrix = visible.filter((x) => x.period !== undefined);
@@ -312,7 +323,13 @@ function Chooser({
                       >
                         <strong>{shortName(x.id)}</strong> · {x.description}
                         <small>
-                          {x.group} · {x.formula}
+                          {x.group} ·{" "}
+                          {x.alias
+                            ? "同义 " + x.alias + " · "
+                            : x.warning
+                              ? x.warning + " · "
+                              : ""}
+                          {x.formula}
                         </small>
                       </Checkbox>
                       <Button
@@ -343,6 +360,11 @@ function Chooser({
               清空
             </Button>
           </Flex>
+          {clean.length !== draft.length && (
+            <Button size="small" onClick={() => update(clean)}>
+              去重及去常量 · 可减 {draft.length - clean.length} 项
+            </Button>
+          )}
           {missing.length > 0 && (
             <Typography.Text type="danger">
               {missing.length} 个不可用，请移除

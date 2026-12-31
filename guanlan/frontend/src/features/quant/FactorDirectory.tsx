@@ -17,12 +17,14 @@ export function FactorDirectory({ items }: { items: Entry[] }) {
   });
   const [group, setGroup] = useState<string>(),
     [search, setSearch] = useState(""),
-    [only, setOnly] = useState(false);
+    [only, setOnly] = useState(false),
+    [flag, setFlag] = useState<string>();
   const visible = items.filter(
     (r) =>
       (!group || r.group === group) &&
+      (!flag || (flag === "别名" ? r.alias : r.warning)) &&
       (!only || favorites.includes(r.id)) &&
-      [r.id, r.group, r.formula, r.description]
+      [r.id, r.group, r.formula, r.description, r.alias, r.warning]
         .join(" ")
         .toLowerCase()
         .includes(search),
@@ -47,6 +49,18 @@ export function FactorDirectory({ items }: { items: Entry[] }) {
             value,
           }))}
         />
+        <Select
+          allowClear
+          style={{ width: 165 }}
+          placeholder="全部质量标记"
+          aria-label="质量标记"
+          value={flag}
+          onChange={setFlag}
+          options={[
+            { value: "别名", label: "重复别名" },
+            { value: "注意", label: "质量提示" },
+          ]}
+        />
         <Checkbox checked={only} onChange={(e) => setOnly(e.target.checked)}>
           只看收藏
         </Checkbox>
@@ -60,6 +74,17 @@ export function FactorDirectory({ items }: { items: Entry[] }) {
         columns={[
           { title: "因子", dataIndex: "id", render: shortName, width: 172 },
           { title: "来源", dataIndex: "group", width: 196 },
+          {
+            title: "质量与依赖",
+            width: 190,
+            render: (_, r) => (
+              <span>
+                {r.alias
+                  ? "同义 " + r.alias
+                  : (r.warning ?? r.requires?.join("、") ?? "—")}
+              </span>
+            ),
+          },
           { title: "中文说明", dataIndex: "description", width: 365 },
           {
             title: "公式与指标",

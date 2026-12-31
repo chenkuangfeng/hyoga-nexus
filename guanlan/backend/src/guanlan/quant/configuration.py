@@ -106,6 +106,9 @@ class Experiment(BaseModel, extra="forbid"):
     kind: Literal[
         "factor",
         "diagnostic",
+        "study",
+        "monitor",
+        "mine",
         "replay",
         "optimize",
         "market",
@@ -116,6 +119,16 @@ class Experiment(BaseModel, extra="forbid"):
         "pick",
         "search",
     ]
+
+    @model_validator(mode="after")
+    def study_limit(self):
+        if (
+            self.kind in ("study", "monitor", "mine")
+            and len(self.learning.features) > 12
+        ):
+            raise ValueError("每次对比或消融最多 12 列")
+        return self
+
     recipe_id: int | None = Field(None, gt=0)
     recipe: Recipe | None = None
     execution: Execution = Field(default_factory=Execution)
@@ -129,7 +142,7 @@ class Experiment(BaseModel, extra="forbid"):
     symbol: str | None = Field(None, pattern=r"^(SH|SZ|BJ)\.[0-9]{6}$")
     days: int = Field(120, ge=45, le=1260)
     end: date | None = None
-    factor: str = Field("ROC20", max_length=80)
+    factor: str = Field("ROC20", max_length=196)
     event_factor: str | None = Field(None, max_length=20)
     event_market: Literal["SH", "SZ", "BJ"] = "SH"
     n_drop: int = Field(2, ge=0, le=50)

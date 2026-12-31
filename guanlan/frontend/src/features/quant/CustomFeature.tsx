@@ -59,12 +59,13 @@ export function CustomFeature({ add }: { add: (key: string) => void }) {
       <Input
         aria-label="计算表达式"
         value={formula}
-        maxLength={77 - code.length}
+        maxLength={176}
         onChange={(e) => setFormula(e.target.value)}
       />
       <Typography.Text type="secondary">
-        可用 open、high、low、close、volume、vwap，四则运算、abs 及
-        ts_mean、ts_std、ts_delay、ts_delta、ts_max、ts_min、ts_sum。窗口为
+        可用
+        open、high、low、close、volume、vwap、main_net_inflow、main_net_ratio、market_cap、roe、pe、pb，四则运算、abs、log、cs_rank
+        及 ts_mean、ts_std、ts_delay、ts_delta、ts_max、ts_min、ts_sum。窗口为
         1～60 日，例如 ts_mean(close,5)/close。
       </Typography.Text>
       {error && <Alert message={error} type="error" />}

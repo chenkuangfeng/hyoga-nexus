@@ -47,7 +47,24 @@ export function templates(data: Directory, items: Feature[]) {
     items.filter(fn).map((x) => x.id);
   return [
     { label: "基础 20 项", keys: data.base },
-    ...["Qlib Alpha158", "Qlib Alpha360", "vn.py Alpha101"].map((label) => ({
+    {
+      label: "Alpha101 全集（含行业近似）",
+      keys: pick((x) => /^alpha\d+$/.test(x.id)).sort(
+        (a, b) => Number(a.slice(5)) - Number(b.slice(5)),
+      ),
+    },
+    {
+      label: "Alpha360 去常量",
+      keys: pick((x) => x.group === "Qlib Alpha360" && !x.warning),
+    },
+    { label: "风险与波动", keys: pick((x) => x.id.startsWith("RISK.")) },
+    { label: "行业与涨停", keys: pick((x) => /^(SECTOR|LIMIT)\./.test(x.id)) },
+    ...[
+      "Qlib Alpha158",
+      "Qlib Alpha360",
+      "vn.py Alpha101",
+      "国泰君安 Alpha191",
+    ].map((label) => ({
       label,
       keys: pick((x) => x.group === label),
     })),

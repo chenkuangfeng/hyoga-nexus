@@ -1,7 +1,18 @@
 /** 路由键和二级菜单分组共用一份定义。 */
 export const groups = [
   ["研究工作台", { home: "研究概览", recent: "最近实验", running: "运行任务" }],
-  ["因子研究", { factors: "因子中心", lab: "因子实验室", sets: "因子组合" }],
+  [
+    "因子研究",
+    {
+      factors: "因子中心",
+      lab: "因子实验室",
+      study: "因子对比",
+      diagnostic: "因子诊断",
+      sets: "因子组合",
+      mine: "AI 因子挖掘",
+      monitor: "因子监控",
+    },
+  ],
   [
     "模型研究",
     {

@@ -1,3 +1,4 @@
+import { FactorStudy } from "./FactorStudy";
 import type { Dataset } from "./Datasets";
 import type { FactorInfo } from "./FactorLabels";
 import { SampleReport } from "./SampleReport";
@@ -28,6 +29,10 @@ import { Output, states, type Job, type Result } from "./Output";
 /** 仅提交本地后台实验，选取历史任务可查看原参数与结果。 */
 export function QuantPage({ page = "home" }: { page?: string }) {
   const preset: Record<string, Kind> = {
+    study: "study",
+    monitor: "monitor",
+    diagnostic: "diagnostic",
+    mine: "mine",
     newtest: "strategy",
     pick: "pick",
     search: "search",
@@ -236,6 +241,15 @@ export function QuantPage({ page = "home" }: { page?: string }) {
           </Flex>
         ) : page === "factors" ? (
           <FactorDirectory items={all} />
+        ) : ["study", "mine", "monitor", "diagnostic"].includes(page) ? (
+          <FactorStudy
+            key={page}
+            page={page}
+            submit={(v) => submit.mutate(v)}
+            pending={submit.isPending}
+            jobs={dir.data.jobs}
+            select={setSelected}
+          />
         ) : (
           <Flex vertical gap={12}>
             {["training", "backtests", "lab"].includes(page) && (

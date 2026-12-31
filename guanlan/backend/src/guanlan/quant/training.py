@@ -43,13 +43,29 @@ def feature_columns(fields, keys, spec, eligible, db):
         from .ranking import industries
 
         sectors = industries(db, eligible.index)
+    from .library import ALIASES
+
+    requested = set(keys)
+    shared = {
+        target
+        for alias, target in ALIASES.items()
+        if alias in requested and target in requested
+    }
+    cache = {}
     for key in keys:
-        values = compute(key, fields)
+        primary = ALIASES.get(key, key)
+        if primary in cache:
+            yield cache[primary]
+            continue
+        values = compute(primary, fields)
         if spec and (spec.transform != "原始" or spec.missing != "剔除"):
             values = transform(values.where(eligible), fields, spec.transform, sectors)
             if spec.missing == "截面中位数":
                 values = values.T.fillna(values.median(axis=1)).T
-        yield values.to_numpy(dtype=np.float32)
+        column = values.to_numpy(dtype=np.float32)
+        if primary in shared:
+            cache[primary] = column
+        yield column
 
 
 def market(db, inputs, rules, spec=None):

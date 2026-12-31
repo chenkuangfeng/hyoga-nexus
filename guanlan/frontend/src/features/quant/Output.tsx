@@ -1,3 +1,4 @@
+import { StudyReport, type StudyData } from "./FactorStudy";
 import { DiagnosticReport, type Diagnosis } from "./FeatureDiagnostics";
 import { StrategyReport, type StrategyData } from "./StrategyReport";
 import { Alert, Descriptions, Flex, Table, Tag, Typography } from "antd";
@@ -10,6 +11,7 @@ export type Job = {
   state: "running" | "queued" | "done" | "cancelled" | "error";
   error: string;
   request: {
+    origin?: string;
     params: {
       kind: Kind;
       recipe?: { name: string };
@@ -117,6 +119,8 @@ export function Output({ job }: { job: Job & { result: Result } }) {
   if (job.error) return <Alert type="warning" message={job.error} />;
   if (!r)
     return <Alert message={states[job.state] + " · 请确认 Worker 已运行"} />;
+  if (["study", "mine", "monitor"].includes(p.kind))
+    return <StudyReport mode={p.kind} data={r as unknown as StudyData} />;
   if (p.kind === "diagnostic") return <DiagnosticReport data={r} />;
   if (p.kind === "pick")
     return (

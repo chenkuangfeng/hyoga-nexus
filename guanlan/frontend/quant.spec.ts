@@ -380,3 +380,82 @@ test("策略批量选择保留原权重并限制列数", async ({ page }) => {
     { field: "ROC10", weight: 1 },
   ]);
 });
+
+test("因子治理、候选消融与研究菜单", async ({ page }) => {
+  test.setTimeout(60000);
+  const url = process.env.GUANLAN_QUANT_E2E_URL,
+    password = process.env.GUANLAN_E2E_PASSWORD;
+  test.skip(!url || !password, "需要隔离研究库");
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(url + "/#/quant/factors");
+  await page.getByLabel("工作台密码").fill(password!);
+  await page.keyboard.press("Enter");
+  await page
+    .getByPlaceholder("搜索中文说明、编号、来源或公式")
+    .fill("A360.CLOSE20");
+  await expect(page.getByText("同义 ROC20", { exact: true })).toBeVisible();
+  await page.goto(url + "/#/quant/mine");
+  await expect(page.getByText("在 Nexus 对话创建")).toBeVisible();
+  const picker = page.getByRole("button", { name: "选择特征" });
+  await picker.click();
+  await page
+    .getByPlaceholder("搜索中文说明、编号、来源或公式")
+    .fill("A360.CLOSE20");
+  await page.getByRole("checkbox", { name: /A360.CLOSE20/ }).check();
+  await page.getByRole("button", { name: /去重及去常量/ }).click();
+  await page.getByRole("button", { name: "确认选择" }).click();
+  await expect(picker).toContainText("3/12");
+  const stats = {
+    ic: 0.02,
+    n: 40,
+    coverage: 1,
+    icir: 0.1,
+    positive: 0.55,
+    turnover: 0.15,
+    spread: 0.01,
+    layers: [0, 0, 0, 0, 0.01],
+  };
+  await page.route("**/quant/runs/*", (route) =>
+    route.fulfill({
+      json: {
+        state: "done",
+        request: { params: { kind: "mine" } },
+        result: {
+          combination: 0.04,
+          tried: 3,
+          boundary: "2025-01-01",
+          through: "2025-02-01",
+          horizon: 5,
+          rows: [
+            {
+              key: "ROC5",
+              development: stats,
+              holdout: stats,
+              increment: 0.02,
+              removed: 0.02,
+              status: "未触发",
+            },
+          ],
+        },
+      },
+    }),
+  );
+  const posted = page.waitForResponse(
+    (r) => r.url().endsWith("/quant/runs") && r.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "运行候选消融" }).click();
+  const response = await posted;
+  expect(response.status(), await response.text()).toBe(202);
+  expect(response.request().postDataJSON().kind).toBe("mine");
+  await expect(page.getByText(/留出段等权秩组合/)).toBeVisible();
+  for (const [key, title] of [
+    ["study", "对比因子"],
+    ["diagnostic", "检查特征质量"],
+    ["monitor", "检查近期表现"],
+  ]) {
+    await page.goto(url + "/#/quant/" + key);
+    await expect(page.getByRole("button", { name: title })).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});

@@ -18,7 +18,7 @@ def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def issue(db: Connection, scope: Literal["browser", "probe"]) -> str:
+def issue(db: Connection, scope: Literal["browser", "probe", "quant"]) -> str:
     """随机令牌仅签发时返回一次，库中仅保留摘要。"""
     token = secrets.token_urlsafe(32)
     db.execute("DELETE FROM access_key WHERE expires<=now()")

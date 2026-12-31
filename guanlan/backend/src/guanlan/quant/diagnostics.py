@@ -53,6 +53,8 @@ def diagnose(inputs, spec, db=None):
     sample = np.linspace(0, size - 1, min(size, 4096), dtype=int)
     rows = []
     cols = {}
+    from .library import ALIASES, WARNINGS
+
     seen = {}
     last = np.argwhere(mask)[-3:]
     for key in spec.features:
@@ -61,7 +63,9 @@ def diagnose(inputs, spec, db=None):
         valid = values[np.isfinite(values)]
         ratio = len(valid) / size
         digest = hashlib.sha256(values.tobytes()).digest()
-        flags = []
+        flags = [WARNINGS[key]] if key in WARNINGS else []
+        if ALIASES.get(key) in spec.features:
+            flags.append("别名 " + ALIASES[key])
         if ratio < 0.8:
             flags.append("缺失超过20%")
         if len(valid) and valid.min() == valid.max():

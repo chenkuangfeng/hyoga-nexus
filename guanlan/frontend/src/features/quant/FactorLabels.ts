@@ -1,6 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 
 export type FactorInfo = {
+  alias?: string;
+  warning?: string;
+  requires?: string[];
   group: string;
   formula: string;
   description: string;

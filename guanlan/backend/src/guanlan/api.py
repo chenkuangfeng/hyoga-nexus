@@ -99,25 +99,33 @@ def create_service() -> FastAPI:
 
 
 def create_app(settings: Settings | None = None, *, embedded: bool = False) -> FastAPI:
-    """构建独立 API，挂载受服务令牌保护的无状态 Streamable HTTP 探针。"""
+    """构建独立 API，挂载受服务令牌保护的探针与独立研究 MCP 服务。"""
     cfg = settings or Settings()
     mcp = FastMCP("guanlan", stateless_http=True, json_response=True)
     mcp.tool(name="get_capabilities")(service.capabilities)
+    from .quant.agent import server
+
+    research_mcp = server(cfg)
+    research_transport = research_mcp.streamable_http_app()
     transport = mcp.streamable_http_app()
     if cfg.master_key and cfg.master_key.get_secret_value():
         Fernet(cfg.master_key.get_secret_value())  # 启动时校验部署密钥格式
 
     @asynccontextmanager
     async def lifespan(_):
-        async with mcp.session_manager.run(), background(cfg, embedded) as states:
+        async with (
+            mcp.session_manager.run(),
+            research_mcp.session_manager.run(),
+            background(cfg, embedded) as states,
+        ):
             app.state.background = states
             yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
 
-    def probe(token: str) -> bool:
+    def authorize_mcp(token: str, scope: str) -> bool:
         with cfg.db() as db:
-            return service.authorized(db, token, "probe")
+            return service.authorized(db, token, scope)
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):
@@ -125,7 +133,9 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         if request.url.path.startswith("/mcp"):
             auth = request.headers.get("authorization", "")
             if not auth.startswith("Bearer ") or not await run_in_threadpool(
-                probe, auth[7:]
+                authorize_mcp,
+                auth[7:],
+                "quant" if request.url.path == "/mcp/quant" else "probe",
             ):
                 return JSONResponse(
                     {"detail": "invalid_token", "request_id": trace}, 401
@@ -728,5 +738,9 @@ def create_app(settings: Settings | None = None, *, embedded: bool = False) -> F
         def index():
             return FileResponse(frontend / "index.html")
 
-    app.mount("/", transport)
+    async def dispatch(scope, receive, send):
+        target = research_transport if scope["path"] == "/mcp/quant" else transport
+        await target(scope, receive, send)
+
+    app.mount("/", dispatch)
     return app
